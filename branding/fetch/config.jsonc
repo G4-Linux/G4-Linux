@@ -59,7 +59,7 @@
     {
       // Who made it, quietly, under the stripes.
       "type": "custom",
-      "format": "{#2}Made by the G4 Linux project in Aotearoa New Zealand"
+      "format": "{#2}Made by the G4 Linux project with Claude, in Aotearoa New Zealand"
     }
   ]
 }
