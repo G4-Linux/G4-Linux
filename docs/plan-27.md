@@ -129,6 +129,10 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 | Pictures | planned | WebP; PDFs (taking MuPDF's place as the viewer). |
 | Browser | planned | Cloudflare's "checking your browser" page (a tester); JavaScript speed without a JIT. |
 
+## 3a. One stack, minimal libraries (the owner's rule, 17 December)
+
+A new library comes in only when several parts of the system need it, so that the desktop stays unified and fast. One toolkit (GTK 3 with GLib, cairo, Pango); shared engines used by several parts (SQLite, libarchive, MuPDF, libmpv, GStreamer, OpenSSL/libcurl; WebKitGTK only for the Browser and Mail's HTML). A program that brings its own stack is replaced: VLC and qBittorrent brought Qt 6, and both are gone. Every new dependency names the other parts that use it, or it doesn't come in. The disc should fit a CD-R again.
+
 ## 4. The performance pass: a release gate (the user's call, 17 December)
 
 Before Tasman is released, once everything is built and working, every app and every part of the desktop gets measured and trimmed. A fast desktop is the sum of every small program, applet and daemon that runs, so the whole set is checked. This runs on the 12" PowerBook (1 GHz, 1.25 GB): the slowest common G4, so others only do better. A Mac mini with a Radeon 9200 is checked too, for the graphics.
