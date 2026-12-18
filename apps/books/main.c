@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Books (g4-books): G4 Linux's e-book reader.
  *
  *   g4-books                 the library (~/Books)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Mail's pictures, G4 Linux's own: thin line drawings for the toolbar
  * and sidebar, drawn with cairo at whatever size they're wanted, in the colour
  * of the text around them (so they're right in light and dark, dimmed when disabled

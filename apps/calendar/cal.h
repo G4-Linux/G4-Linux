@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Calendar: G4 Linux's calendar: Day, Week,
  * Month and Year, calendars with colours down the side, events made by dragging, alerts,

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* System Settings (g4-settings): G4 Linux's settings, in one window.
  *
  * Show All's grid of panes, each opened in place,

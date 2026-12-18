@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Contacts: G4 Linux's address book: groups
  * down the side, the people in the middle with search above them, and the card, with

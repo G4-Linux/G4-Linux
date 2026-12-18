@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Mail: G4 Linux's email program (mailboxes, the message list and the message, side by side).
  * Shared declarations for its parts:

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Disk Utility (g4-diskutil): G4 Linux's disk tool. */
 #pragma once
 #include <gtk/gtk.h>

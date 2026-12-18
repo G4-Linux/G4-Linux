@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Videos: G4 Linux's video player, and a library window.
  *
  *   main.c      the program: windows for files, the library, --thumbnail, the self-test

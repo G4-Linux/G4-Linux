@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Disk Utility: G4 Linux's disk tool.
  *
  *   g4-diskutil                  the window (one runs at a time; a second start shows it)
