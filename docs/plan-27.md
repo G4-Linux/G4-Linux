@@ -54,14 +54,14 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 
 G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can manage today, with our own artwork and words throughout.
 
-**The look (Minerale)**
+**The look (Minerale, in the modern layout)**
 - Title bars unified with toolbars, flat and light grey.
 - Translucent sidebars (the frosted glass we already draw).
 - Large, soft window shadows.
-- Light and Dark appearance, plus Auto, with an accent colour (a choice of eight).
+- Light and Dark appearance, plus Auto, with an accent colour (the Mac's eight).
 - Inter for San Francisco.
 - WhiteSur's flat icons.
-- The Dock: Modern is the usual style. Classic stays as the owner's choice.
+- The Dock: the modern Mac's is our Modern style. Classic stays as the owner's choice.
 
 **The shell**
 
@@ -75,7 +75,7 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 | Split View, full-screen apps | Snapping in g4-wm: done |
 | Screenshot toolbar with screen recording | Done, with the microphone (the owner's ask) |
 
-**The menu bar, to redo** (the owner, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
+**The menu bar, to redo as the modern Mac's** (the owner, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
 
 **Games and full screen** (the owner, 17 December; low priority): a game going full screen (SDL's mode switch, Chromium B.S.U. to 800x600) left the desktop broken until the screen was set back to 1024x768. To do:
 - the desktop (g4-shell, g4-wm, the compositor) follows screen-size changes and restores itself;
