@@ -19,7 +19,7 @@ trap cleanup EXIT
 sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 gcc -O2 -o $T/screentruth scripts/tests/screentruth.c -lX11 || exit 2
-gcc -O2 -o $T/setroot out/savers/setroot.c $(pkg-config --cflags --libs cairo-xlib x11) || exit 2
+gcc -O2 -o $T/setroot scripts/tests/setroot.c $(pkg-config --cflags --libs cairo-xlib x11) || exit 2
 cp -r apps/wm/. $T/wm/; (cd $T/wm && make g4-wm >/dev/null 2>&1) || exit 2
 W=$BR/usr/share/g4linux/wallpapers/AltiVec.jpg
 convert "$W" -resize 1024x768! $T/w1024.png; convert "$W" -resize 800x600! $T/w800.png
