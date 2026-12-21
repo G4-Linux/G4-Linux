@@ -58,6 +58,15 @@ sleep 2
 ok "Show opens Calendar at the event" 'grep -q -- "--show" $T/shown 2>/dev/null'
 ok "only one helper runs at a time" '$G --daemon; [ $? = 0 ]'
 ok "each alert given once" '[ "$(grep -c "Soon meeting" $T/notes.log)" = 1 ]'
+# A repeating reminder, "Completed" pressed: a done one stays, and it's due again next week.
+echo done > $T/press
+w=$((now - now % 60 + 120)); w=$((w - $(date +%s) < 8 ? w + 60 : w))
+printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTODO\r\nUID:todo-2\r\nDTSTAMP:20261201T000000Z\r\nSUMMARY:Water the plants\r\nDUE:%s\r\nRRULE:FREQ=WEEKLY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n' "$(utc $w)" > $R/todo-2.ics
+sleep $((w - $(date +%s) + 12))
+ok "a repeating reminder's alert" 'grep -q "Water the plants" $T/notes.log'
+ok "completed, it's due again in a week" 'grep -q "^DUE.*$(TZ=Pacific/Auckland date -d "@$((w + 7 * 86400))" +%Y%m%dT%H%M%S)\|^DUE:$(utc $((w + 7 * 86400)))" $R/todo-2.ics'
+ok "and this week's is kept as done" '[ "$(cat $R/*.ics | grep -c "^STATUS:COMPLETED")" -ge 1 ] && [ "$(cat $R/*.ics | grep -c "SUMMARY:Water the plants")" = 2 ]'
+rm -f $T/press
 # Started again: nothing said twice.
 kill $HELPER 2>/dev/null; sleep 1
 n=$(wc -l < $T/notes.log)

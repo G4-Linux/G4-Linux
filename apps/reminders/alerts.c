@@ -198,9 +198,7 @@ static void on_signal(GDBusConnection *c, const char *sender, const char *path, 
 	if (!r)
 		return;
 	if (!strcmp(key, "done")) {
-		r->done = TRUE;
-		r->done_at = now();
-		rem_reminder_save(r);
+		rem_reminder_complete(r);       /* (a repeating one: due its next time now) */
 		forget_gone();
 	} else if (!strcmp(key, "later")) {
 		g_key_file_set_int64(state, r->uid, "snoozed-for", reminder_alarm(r));

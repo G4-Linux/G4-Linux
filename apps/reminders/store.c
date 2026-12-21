@@ -9,6 +9,7 @@
  */
 #define FILE_UNDO_CODE
 #include "reminders.h"
+#include "repeat.h"
 
 #include <glib/gstdio.h>
 #include <libical/ical.h>
@@ -159,6 +160,7 @@ static void read_fields(Reminder *r)
 	g_free(r->title);
 	g_free(r->notes);
 	g_free(r->parent);
+	g_clear_pointer(&r->repeat, g_free);
 	r->title = r->notes = r->parent = NULL;
 	r->due = r->done_at = r->created = 0;
 	r->due_time = r->done = r->flagged = FALSE;
@@ -185,6 +187,12 @@ static void read_fields(Reminder *r)
 					r->due = local_seconds(d.year, d.month, d.day, d.hour, d.minute, d.second);
 			}
 		}
+	}
+	icalproperty *rr = r->due ? icalcomponent_get_first_property(t, ICAL_RRULE_PROPERTY) : NULL;
+	if (rr) {
+		char *rule = icalproperty_get_value_as_string_r(rr);
+		r->repeat = g_strdup(rule);
+		free(rule);
 	}
 	icalproperty *p = icalcomponent_get_first_property(t, ICAL_COMPLETED_PROPERTY);
 	r->done = icalcomponent_get_status(t) == ICAL_STATUS_COMPLETED || p;
@@ -251,11 +259,21 @@ static void write_fields(Reminder *r)
 		icalcomponent_add_property(t, icalproperty_new_description(r->notes));
 
 	remove_all(t, ICAL_DUE_PROPERTY);
-	/* Its alarms: one at the time it's due, so other programs remind too. */
+	/* Its alarms: one at the time it's due, so other programs remind too. Another program's own (a quarter of an
+	 * hour before) stay, while there's a time for them. */
 	icalcomponent *a;
-	while ((a = icalcomponent_get_first_component(t, ICAL_VALARM_COMPONENT))) {
-		icalcomponent_remove_component(t, a);
-		icalcomponent_free(a);
+	for (a = icalcomponent_get_first_component(t, ICAL_VALARM_COMPONENT); a;) {
+		icalcomponent *next = icalcomponent_get_next_component(t, ICAL_VALARM_COMPONENT);
+		icalproperty *tp = icalcomponent_get_first_property(a, ICAL_TRIGGER_PROPERTY);
+		struct icaltriggertype tr = {0};
+		if (tp)
+			tr = icalproperty_get_trigger(tp);
+		gboolean at_due = !tp || (icaltime_is_null_time(tr.time) && !icaldurationtype_as_int(tr.duration));
+		if (at_due || !r->due) {
+			icalcomponent_remove_component(t, a);
+			icalcomponent_free(a);
+		}
+		a = next;
 	}
 	if (r->due) {
 		icalcomponent_add_property(t, icalproperty_new_due(ical_local(r->due, !r->due_time)));
@@ -272,6 +290,31 @@ static void write_fields(Reminder *r)
 			icalcomponent_add_property(a, tp);
 			icalcomponent_add_component(t, a);
 		}
+	}
+
+	/* How it repeats: from its due date (DTSTART has to be there with a rule). */
+	icalproperty *rr = icalcomponent_get_first_property(t, ICAL_RRULE_PROPERTY);
+	if (r->repeat && r->due) {
+		char *was = rr ? icalproperty_get_value_as_string_r(rr) : NULL;
+		if (g_strcmp0(was, r->repeat)) {
+			g_autofree char *line = g_strconcat("RRULE:", r->repeat, NULL);
+			icalproperty *n = icalproperty_new_from_string(line);
+			if (n && icalproperty_isa(n) == ICAL_RRULE_PROPERTY) {
+				remove_all(t, ICAL_RRULE_PROPERTY);
+				remove_all(t, ICAL_EXDATE_PROPERTY);
+				icalcomponent_add_property(t, n);
+			} else if (n) {
+				icalproperty_free(n);
+			}
+		}
+		free(was);
+		remove_all(t, ICAL_DTSTART_PROPERTY);
+		icalcomponent_add_property(t, icalproperty_new_dtstart(ical_local(r->due, !r->due_time)));
+	} else if (rr) {
+		remove_all(t, ICAL_RRULE_PROPERTY);
+		remove_all(t, ICAL_RDATE_PROPERTY);
+		remove_all(t, ICAL_EXDATE_PROPERTY);
+		remove_all(t, ICAL_DTSTART_PROPERTY);
 	}
 
 	remove_all(t, ICAL_STATUS_PROPERTY);
@@ -330,6 +373,7 @@ static void reminder_free(Reminder *r)
 	g_free(r->title);
 	g_free(r->notes);
 	g_free(r->parent);
+	g_free(r->repeat);
 	g_free(r);
 }
 
@@ -581,6 +625,44 @@ gboolean rem_reminder_save(Reminder *r)
 	return TRUE;
 }
 
+gboolean rem_reminder_complete(Reminder *r)
+{
+	gint64 t = g_get_real_time() / G_USEC_PER_SEC;
+	if (r->repeat && r->due && !r->done) {
+		write_fields(r);
+		icalcomponent *before = icalcomponent_new_clone(r->cal), *copy = repeat_tick(r->cal, t);
+		if (copy) {
+			/* This time's record first: whatever happens after, what was done isn't lost. */
+			Reminder *d = g_new0(Reminder, 1);
+			d->list = r->list;
+			d->cal = copy;
+			d->uid = g_strdup(icalcomponent_get_uid(todo_of(d)));
+			g_autofree char *file = g_strconcat(d->uid, ".ics", NULL);
+			d->path = g_build_filename(r->list->dir, file, NULL);
+			read_fields(d);
+			if (rem_reminder_save(d)) {
+				read_fields(r);
+				if (rem_reminder_save(r)) {
+					g_ptr_array_add(items, d);
+					icalcomponent_free(before);
+					return TRUE;
+				}
+				remove_file(d->path);
+			}
+			reminder_free(d);
+			icalcomponent_free(r->cal);
+			r->cal = before;
+			read_fields(r);
+			return FALSE;
+		}
+		icalcomponent_free(before);
+	}
+	r->done = TRUE;
+	r->done_at = t;
+	rem_reminder_save(r);
+	return FALSE;
+}
+
 void rem_reminder_delete(Reminder *r)
 {
 	g_autoptr(GPtrArray) subs = rem_subtasks(r);
@@ -758,6 +840,76 @@ void rem_watch(GCallback changed, gpointer data)
 	if (!watch.monitors)
 		watch.monitors = g_ptr_array_new_with_free_func(g_object_unref);
 	watch_dirs();
+}
+
+/* ---- How often ---- */
+
+const char *const rem_repeat_names[] = {"Never", "Every Day", "Every Weekday", "Every Week", "Every 2 Weeks",
+					"Every Month", "Every Year", "Custom", NULL};
+
+static int by_len(const short *a, int max)
+{
+	int n = 0;
+	while (n < max && a[n] != ICAL_RECURRENCE_ARRAY_MAX)
+		n++;
+	return n;
+}
+
+Repeat rem_repeat_of(const char *rule)
+{
+	if (!rule || !*rule)
+		return REPEAT_NEVER;
+	struct icalrecurrencetype r = icalrecurrencetype_from_string(rule);
+	int days = by_len(r.by_day, ICAL_BY_DAY_SIZE), mdays = by_len(r.by_month_day, ICAL_BY_MONTHDAY_SIZE);
+	int months = by_len(r.by_month, ICAL_BY_MONTH_SIZE), pos = by_len(r.by_set_pos, ICAL_BY_SETPOS_SIZE);
+	if (r.count || !icaltime_is_null_time(r.until) || by_len(r.by_hour, ICAL_BY_HOUR_SIZE) ||
+	    by_len(r.by_minute, ICAL_BY_MINUTE_SIZE) || by_len(r.by_year_day, ICAL_BY_YEARDAY_SIZE) ||
+	    by_len(r.by_week_no, ICAL_BY_WEEKNO_SIZE))
+		return REPEAT_OTHER;
+	/* (the last of the 28th to the 31st: rem_repeat_rule's end of a month) */
+	gboolean month_end = pos == 1 && r.by_set_pos[0] == -1 && mdays > 1 && r.by_month_day[0] == 28;
+	gboolean one_day = !days && (month_end || (!pos && mdays <= 1));
+	switch (r.freq) {
+	case ICAL_DAILY_RECURRENCE:
+		return r.interval <= 1 && !days && !mdays && !months && !pos ? REPEAT_DAY : REPEAT_OTHER;
+	case ICAL_WEEKLY_RECURRENCE:
+		if (mdays || months || pos)
+			return REPEAT_OTHER;
+		if (days == 5 && r.interval <= 1) {
+			int bits = 0;
+			for (int i = 0; i < 5; i++)
+				bits |= 1 << r.by_day[i];
+			return bits == (1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6) ? REPEAT_WEEKDAY : REPEAT_OTHER;
+		}
+		return days > 1 ? REPEAT_OTHER : r.interval <= 1 ? REPEAT_WEEK : r.interval == 2 ? REPEAT_TWO_WEEKS : REPEAT_OTHER;
+	case ICAL_MONTHLY_RECURRENCE:
+		return r.interval <= 1 && !months && one_day ? REPEAT_MONTH : REPEAT_OTHER;
+	case ICAL_YEARLY_RECURRENCE:
+		return r.interval <= 1 && months <= 1 && one_day ? REPEAT_YEAR : REPEAT_OTHER;
+	default:
+		return REPEAT_OTHER;
+	}
+}
+
+char *rem_repeat_rule(Repeat how, gint64 due)
+{
+	g_autoptr(GDateTime) d = g_date_time_new_from_unix_local(due);
+	int day = g_date_time_get_day_of_month(d);
+	switch (how) {
+	case REPEAT_DAY: return g_strdup("FREQ=DAILY");
+	case REPEAT_WEEKDAY: return g_strdup("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+	case REPEAT_WEEK: return g_strdup("FREQ=WEEKLY");
+	case REPEAT_TWO_WEEKS: return g_strdup("FREQ=WEEKLY;INTERVAL=2");
+	case REPEAT_MONTH:
+		if (day <= 28)
+			return g_strdup("FREQ=MONTHLY");
+		return g_strdup_printf("FREQ=MONTHLY;BYMONTHDAY=28,29%s%s;BYSETPOS=-1", day > 29 ? ",30" : "", day > 30 ? ",31" : "");
+	case REPEAT_YEAR:
+		if (day == 29 && g_date_time_get_month(d) == 2)
+			return g_strdup("FREQ=YEARLY;BYMONTHDAY=28,29;BYMONTH=2;BYSETPOS=-1");
+		return g_strdup("FREQ=YEARLY");
+	default: return NULL;
+	}
 }
 
 /* ---- Times ---- */

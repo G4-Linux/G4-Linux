@@ -9,6 +9,8 @@
  * list, an iCalendar VTODO per reminder), as Reminders reads them; ticking one writes
  * it back done, as Reminders does, keeping everything else in the file. */
 #include "today.h"
+#include "repeat.h"
+#include <glib/gstdio.h>
 
 #include <libical/ical.h>
 #include <stdlib.h>
@@ -32,6 +34,8 @@ void treminder_free(TReminder *r)
 	g_free(r->path);
 	g_free(r->title);
 	g_free(r->list);
+	g_free(r->was);
+	g_free(r->copy);
 	g_free(r);
 }
 
@@ -274,9 +278,28 @@ GPtrArray *reminders_due(void)
 	return out;
 }
 
-/* Done (or not done again), as Reminders writes it. */
+static gboolean write_ical(const char *path, icalcomponent *c)
+{
+	char *out = icalcomponent_as_ical_string_r(c);
+	gboolean ok = g_file_set_contents_full(path, out, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+	free(out);
+	return ok;
+}
+
+/* Done (or not done again), as Reminders writes it. A repeating one is then due its next time, with this one kept,
+ * completed, beside it. */
 gboolean reminder_set_done(TReminder *r, gboolean done)
 {
+	if (!done && r->was) {
+		/* ticked by mistake: as it was */
+		if (!g_file_set_contents_full(r->path, r->was, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
+			return FALSE;
+		g_unlink(r->copy);
+		g_clear_pointer(&r->was, g_free);
+		g_clear_pointer(&r->copy, g_free);
+		r->done = FALSE;
+		return TRUE;
+	}
 	g_autofree char *text = NULL;
 	if (!g_file_get_contents(r->path, &text, NULL, NULL))
 		return FALSE;
@@ -286,6 +309,24 @@ gboolean reminder_set_done(TReminder *r, gboolean done)
 		if (c)
 			icalcomponent_free(c);
 		return FALSE;
+	}
+	if (done && !r->was) {
+		icalcomponent *copy = repeat_tick(c, g_get_real_time() / G_USEC_PER_SEC);
+		if (copy) {
+			g_autofree char *dir = g_path_get_dirname(r->path), *file = g_strconcat(icalcomponent_get_uid(first_todo(copy)), ".ics", NULL);
+			g_autofree char *path = g_build_filename(dir, file, NULL);
+			gboolean ok = write_ical(path, copy) && write_ical(r->path, c);
+			if (ok) {
+				r->was = g_steal_pointer(&text);
+				r->copy = g_steal_pointer(&path);
+				r->done = TRUE;
+			} else {
+				g_unlink(path);
+			}
+			icalcomponent_free(copy);
+			icalcomponent_free(c);
+			return ok;
+		}
 	}
 	icalproperty_kind kinds[] = {ICAL_STATUS_PROPERTY, ICAL_COMPLETED_PROPERTY, ICAL_PERCENTCOMPLETE_PROPERTY};
 	for (guint i = 0; i < G_N_ELEMENTS(kinds); i++) {
@@ -311,9 +352,7 @@ gboolean reminder_set_done(TReminder *r, gboolean done)
 	p = icalcomponent_get_first_property(t, ICAL_DTSTAMP_PROPERTY);
 	if (p)
 		icalproperty_set_dtstamp(p, now);
-	char *out = icalcomponent_as_ical_string_r(c);
-	gboolean ok = g_file_set_contents_full(r->path, out, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
-	free(out);
+	gboolean ok = write_ical(r->path, c);
 	icalcomponent_free(c);
 	if (ok)
 		r->done = done;

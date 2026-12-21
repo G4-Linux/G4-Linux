@@ -42,6 +42,7 @@ struct Reminder {
 	gint64 done_at;
 	int priority;           /* iCalendar's: 0 none, 1 high, 5 medium, 9 low */
 	gboolean flagged;
+	char *repeat;           /* an iCalendar rule ("FREQ=WEEKLY"), or NULL; it needs a due date */
 	char *parent;           /* the uid of the reminder it's a subtask of, or NULL */
 	gint64 created;
 	gint64 stamp;           /* the file's, when last read or written */
@@ -66,6 +67,8 @@ void rem_list_set_colour(List *l, const char *colour);
 void rem_list_delete(List *l);
 Reminder *rem_reminder_new(List *l, const char *title);
 gboolean rem_reminder_save(Reminder *r);
+/* Done: TRUE if it repeats, and so is now due its next time (this one is kept, completed, on its own). */
+gboolean rem_reminder_complete(Reminder *r);
 void rem_reminder_delete(Reminder *r);        /* its subtasks too */
 void rem_reminder_move(Reminder *r, List *to);
 GPtrArray *rem_subtasks(Reminder *r);         /* Reminder*, unowned */
@@ -90,6 +93,14 @@ gboolean reminder_is_today(Reminder *r);        /* due today, or before and not 
 gboolean reminder_overdue(Reminder *r);
 /* "Today, 3:00 pm", "Tomorrow", "Fri 19 Dec 2026, 9:30 am"... */
 char *reminder_due_text(Reminder *r);
+
+/* How often: the choices offered, and any other rule (from another program, kept as it is). */
+typedef enum {
+	REPEAT_NEVER, REPEAT_DAY, REPEAT_WEEKDAY, REPEAT_WEEK, REPEAT_TWO_WEEKS, REPEAT_MONTH, REPEAT_YEAR, REPEAT_OTHER,
+} Repeat;
+extern const char *const rem_repeat_names[];
+Repeat rem_repeat_of(const char *rule);
+char *rem_repeat_rule(Repeat how, gint64 due);  /* the 31st monthly: the last day of shorter months */
 
 /* ---- Saying when they're due: alerts.c (also a library: see reminder-alerts.h) ---- */
 

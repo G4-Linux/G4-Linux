@@ -28,6 +28,7 @@ typedef struct {
 	Reminder *r;
 	GtkWidget *row, *ring, *entry, *sub, *flag, *info;
 	gboolean show_list;
+	gboolean ticked;                /* a repeating one, just now: it's due its next time already */
 } Item;
 
 typedef struct {
@@ -190,7 +191,7 @@ static gboolean draw_ring(GtkWidget *da, cairo_t *cr, Item *it)
 	GtkStyleContext *sc = gtk_widget_get_style_context(da);
 	gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &fg);
 	cairo_set_line_width(cr, 1.3);
-	if (it->r->done) {
+	if (it->r->done || it->ticked) {
 		gdk_cairo_set_source_rgba(cr, &c);
 		cairo_arc(cr, cx, cy, r - .65, 0, 2 * G_PI);
 		cairo_stroke(cr);
@@ -355,6 +356,8 @@ static void item_update(Item *it)
 		else
 			g_string_append(m, esc);
 	}
+	if (r->repeat && r->due)
+		g_string_append_printf(m, "  ·  %s", rem_repeat_of(r->repeat) == REPEAT_OTHER ? "Repeats" : rem_repeat_names[rem_repeat_of(r->repeat)]);
 	if (it->show_list) {
 		g_autofree char *esc = g_markup_escape_text(r->list->name, -1);
 		g_string_append_printf(m, "%s%s", m->len ? "  ·  " : "", esc);
@@ -473,18 +476,28 @@ static gboolean finish_ticked(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
-static void set_done(Reminder *r, gboolean done)
+/* TRUE: it repeats, and is now due its next time. */
+static gboolean set_done(Reminder *r, gboolean done)
 {
-	r->done = done;
-	r->done_at = done ? now() : 0;
-	rem_reminder_save(r);
-	if (!done)
-		return;
-	/* Done with it, done with its subtasks. */
+	if (!done) {
+		r->done = FALSE;
+		r->done_at = 0;
+		rem_reminder_save(r);
+		return FALSE;
+	}
 	g_autoptr(GPtrArray) subs = rem_subtasks(r);
+	if (rem_reminder_complete(r)) {
+		/* Its subtasks are to be done again next time. */
+		for (guint i = 0; i < subs->len; i++)
+			if (((Reminder *)subs->pdata[i])->done)
+				set_done(subs->pdata[i], FALSE);
+		return TRUE;
+	}
+	/* Done with it, done with its subtasks. */
 	for (guint i = 0; i < subs->len; i++)
 		if (!((Reminder *)subs->pdata[i])->done)
 			set_done(subs->pdata[i], TRUE);
+	return FALSE;
 }
 
 static gboolean on_ring_press(GtkWidget *wd, GdkEventButton *e, Item *it)
@@ -492,11 +505,13 @@ static gboolean on_ring_press(GtkWidget *wd, GdkEventButton *e, Item *it)
 	(void)wd;
 	if (e->button != 1 || e->type != GDK_BUTTON_PRESS || !it->r)
 		return FALSE;
+	if (it->ticked)         /* (ticked a moment ago: a second click isn't its next time done) */
+		return TRUE;
 	if (it->r->unsaved && !commit(it)) {
 		refresh(NULL);
 		return TRUE;
 	}
-	set_done(it->r, !it->r->done);
+	it->ticked = set_done(it->r, !it->r->done);
 	item_update(it);
 	update_side();
 	/* A ticked one stays a moment, then leaves (unless completed ones are shown). */
@@ -510,7 +525,7 @@ static gboolean on_ring_press(GtkWidget *wd, GdkEventButton *e, Item *it)
 
 typedef struct {
 	Item *it;
-	GtkWidget *day, *time, *date_button, *calendar, *hour, *minute, *notes, *flag;
+	GtkWidget *day, *time, *repeat, *date_button, *calendar, *hour, *minute, *notes, *flag;
 	gboolean setting;
 } Info;
 
@@ -522,10 +537,37 @@ static void info_save(Info *in)
 	update_side();
 }
 
+static void info_dates(Info *in);
+
+/* Repeating goes with the date: from the new one, and not without one. */
+static void repeat_again(Reminder *r)
+{
+	Repeat how = rem_repeat_of(r->repeat);
+	if (how == REPEAT_OTHER && r->due)
+		return;
+	g_free(r->repeat);
+	r->repeat = r->due ? rem_repeat_rule(how, r->due) : NULL;
+}
+
+static void on_repeat(GtkComboBox *c, Info *in)
+{
+	Reminder *r = in->it->r;
+	int how = gtk_combo_box_get_active(c);
+	if (in->setting || how < 0 || how == REPEAT_OTHER)
+		return;
+	if (how && !r->due)
+		r->due = today_midnight();
+	g_free(r->repeat);
+	r->repeat = rem_repeat_rule(how, r->due);
+	info_dates(in);
+	info_save(in);
+}
+
 static void info_dates(Info *in)
 {
 	Reminder *r = in->it->r;
 	in->setting = TRUE;
+	gtk_combo_box_set_active(GTK_COMBO_BOX(in->repeat), rem_repeat_of(r->repeat));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(in->day), r->due != 0);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(in->time), r->due != 0 && r->due_time);
 	gtk_widget_set_sensitive(in->date_button, r->due != 0);
@@ -556,7 +598,11 @@ static void info_read_dates(Info *in)
 	r->due_time = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(in->time));
 	int h = r->due_time ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(in->hour)) : 0;
 	int mi = r->due_time ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(in->minute)) : 0;
+	gint64 was = r->due, day = local_time((int)y, (int)m + 1, (int)d, 0, 0);
 	r->due = local_time((int)y, (int)m + 1, (int)d, h, mi);
+	/* (only for another day: the end of each month, now the 28th, is still the end of each month) */
+	if (was < day || was >= day + 86400)
+		repeat_again(r);
 }
 
 static void on_day_toggled(GtkToggleButton *b, Info *in)
@@ -571,6 +617,7 @@ static void on_day_toggled(GtkToggleButton *b, Info *in)
 		r->due = 0;
 		r->due_time = FALSE;
 	}
+	repeat_again(r);
 	info_dates(in);
 	info_save(in);
 }
@@ -762,18 +809,25 @@ static void show_info(Item *it)
 	gtk_box_pack_end(GTK_BOX(timerow), gtk_label_new(":"), FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(timerow), in->hour, FALSE, FALSE, 0);
 	gtk_grid_attach(GTK_GRID(g), timerow, 1, 4, 2, 1);
-	gtk_grid_attach(GTK_GRID(g), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), 0, 5, 3, 1);
+	gtk_grid_attach(GTK_GRID(g), info_label("repeat"), 0, 5, 1, 1);
+	in->repeat = gtk_combo_box_text_new();
+	for (int i = 0; rem_repeat_names[i]; i++)
+		if (i != REPEAT_OTHER || rem_repeat_of(r->repeat) == REPEAT_OTHER)
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(in->repeat), rem_repeat_names[i]);
+	gtk_widget_set_halign(in->repeat, GTK_ALIGN_START);
+	gtk_grid_attach(GTK_GRID(g), in->repeat, 1, 5, 2, 1);
+	gtk_grid_attach(GTK_GRID(g), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), 0, 6, 3, 1);
 
-	gtk_grid_attach(GTK_GRID(g), info_label("priority"), 0, 6, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), info_label("priority"), 0, 7, 1, 1);
 	GtkWidget *pri = gtk_combo_box_text_new();
 	for (const char **p = (const char *[]){"None", "Low", "Medium", "High", NULL}; *p; p++)
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(pri), *p);
 	gtk_combo_box_set_active(GTK_COMBO_BOX(pri), !r->priority ? 0 : r->priority >= 6 ? 1 : r->priority == 5 ? 2 : 3);
 	g_signal_connect(pri, "changed", G_CALLBACK(on_priority), in);
 	gtk_widget_set_halign(pri, GTK_ALIGN_START);
-	gtk_grid_attach(GTK_GRID(g), pri, 1, 6, 2, 1);
+	gtk_grid_attach(GTK_GRID(g), pri, 1, 7, 2, 1);
 
-	gtk_grid_attach(GTK_GRID(g), info_label("list"), 0, 7, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), info_label("list"), 0, 8, 1, 1);
 	GtkWidget *lc = gtk_combo_box_text_new();
 	GPtrArray *ls = rem_lists();
 	for (guint i = 0; i < ls->len; i++)
@@ -781,9 +835,10 @@ static void show_info(Item *it)
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(lc), r->list->id);
 	g_signal_connect(lc, "changed", G_CALLBACK(on_list_chosen), in);
 	gtk_widget_set_halign(lc, GTK_ALIGN_START);
-	gtk_grid_attach(GTK_GRID(g), lc, 1, 7, 2, 1);
+	gtk_grid_attach(GTK_GRID(g), lc, 1, 8, 2, 1);
 
 	info_dates(in);
+	g_signal_connect(in->repeat, "changed", G_CALLBACK(on_repeat), in);
 	g_signal_connect(in->day, "toggled", G_CALLBACK(on_day_toggled), in);
 	g_signal_connect(in->time, "toggled", G_CALLBACK(on_time_toggled), in);
 	g_signal_connect(in->calendar, "day-selected", G_CALLBACK(on_date_chosen), in);
@@ -1341,7 +1396,8 @@ static void on_files_changed(gpointer u)
 {
 	(void)u;
 	w.reload_wanted = TRUE;
-	if (!busy())
+	/* (one ticked a moment ago stays till finish_ticked: the next mustn't jump under the pointer) */
+	if (!busy() && !w.going)
 		refresh(NULL);
 }
 
