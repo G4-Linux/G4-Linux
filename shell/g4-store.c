@@ -238,6 +238,8 @@ static void load_store(void)
 	}
 }
 
+static void screens_tidy(GPtrArray *all);
+
 /* The newest shelves from the website, for next time and now. */
 static void on_store_fetched(GObject *o, GAsyncResult *r, gpointer file)
 {
@@ -245,8 +247,11 @@ static void on_store_fetched(GObject *o, GAsyncResult *r, gpointer file)
 	if (g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, NULL)) {
 		g_autoptr(GKeyFile) k = g_key_file_new();
 		g_autofree char *dest = cache_path("store.conf");
-		if (g_key_file_load_from_file(k, part, G_KEY_FILE_NONE, NULL) && g_rename(part, dest) == 0) {
+		/* (an empty file is a key file too, and would be an empty shop) */
+		if (g_key_file_load_from_file(k, part, G_KEY_FILE_NONE, NULL) && g_key_file_has_key(k, "Store", "categories", NULL) &&
+		    g_rename(part, dest) == 0) {
 			load_store();
+			screens_tidy(apps);
 			if (strcmp(page, "search") && !g_str_has_prefix(page, "app:"))
 				show_page();
 			return;
@@ -1448,7 +1453,9 @@ typedef struct {
 static void on_fetched(GObject *o, GAsyncResult *r, gpointer u)
 {
 	Fetch *f = u;
-	gboolean ok = g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, NULL) && g_rename(f->part, f->file) == 0;
+	/* (Kept only if it's a picture: a page saying "sign in to this Wi-Fi" would stay for good.) */
+	gboolean ok = g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, NULL) && gdk_pixbuf_get_file_info(f->part, NULL, NULL) &&
+		      g_rename(f->part, f->file) == 0;
 	if (!ok)
 		g_unlink(f->part);
 	GtkWidget *w = g_weak_ref_get(&f->w);
@@ -1493,6 +1500,26 @@ static void picture_for(GtkWidget *w, const char *what, void (*ready)(GtkWidget 
 	f->ready = ready;
 	g_subprocess_wait_check_async(p, NULL, on_fetched, f);
 	g_object_unref(p);
+}
+
+/* The fetched ones no app shows any more (a new picture has a new name), and those cut short long ago. */
+static void screens_tidy(GPtrArray *all)
+{
+	g_autofree char *dir = cache_path("store-screens");
+	g_autoptr(GHashTable) used = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	for (guint i = 0; i < all->len; i++)
+		for (char **s = ((App *)all->pdata[i])->screens; s && *s; s++)
+			g_hash_table_add(used, g_compute_checksum_for_string(G_CHECKSUM_SHA1, *s, -1));
+	GDir *d = g_dir_open(dir, 0, NULL);
+	const char *n;
+	while (d && (n = g_dir_read_name(d))) {
+		g_autofree char *f = g_build_filename(dir, n, NULL);
+		struct stat st;
+		if (!g_hash_table_contains(used, n) && lstat(f, &st) == 0 && S_ISREG(st.st_mode) && time(NULL) - st.st_mtime > 86400)
+			g_unlink(f);
+	}
+	if (d)
+		g_dir_close(d);
 }
 
 /* -- One of them as large as the screen lets it: the arrow keys for the others, Escape back -- */
