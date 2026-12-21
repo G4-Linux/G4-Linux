@@ -4,9 +4,9 @@
 # person would, on a headless 1024x768 screen in the forge VM. Run by tests/run.sh flow
 # (after tests/run.sh build). Each check prints ok or FAIL; the exit status counts FAILs.
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 SRC=$REPO/apps/setup
-T=/tmp/g4setup
+T=${G4SETUP_T:-/tmp/g4setup}
 B=$T/build
 R=$T/root
 LOG=$T/flow.log
@@ -18,18 +18,21 @@ page_is() {
 	for _ in $(seq $(( ${3:-6} * 10 ))); do [ "$(grep '^page: ' "$1" | tail -n 1)" = "page: $2" ] && return 0; sleep .1; done
 	return 1
 }
-stop() { pkill -f "$B/g4-installer"; pkill -f "$B/g4-setup-assistant"; sleep .4; }
+. "$REPO/scripts/tests/own-procs.sh"
+APP= XV= WM=
+stop() { group_stop "$APP"; APP=; sleep .4; }
 DPY=${G4SETUP_DISPLAY:-:61}; BR=$HOME/work/buildroot-ppc; OUT=$REPO/out/setup
 . <(sed -n '/^export /p; /^settings_ini()/p; /^pretend() {/,/^}/p; /^xstart() {/,/^}/p; /^wm() /p; /^first_row() {/,/^}/p; /^continue_btn() {/,/^}/p' "$SRC/tests/run.sh")
 settings_ini
+for p in $REPO/languages/po/*.po; do l=${p##*/}; python3 -B $REPO/languages/g4tr.py compile "$p" "$T/mo/${l%.po}/LC_MESSAGES/g4linux.mo" > /dev/null; done
 pretend
 xstart 1024x768; wm
 
 echo "== Install G4 Linux"
 to_ready() {   # to_ready SCENARIO: start, and go on to "Ready to Install"
 	: > "$FAKE_LOG"
-	FAKE_SCENARIO=$1 FAKE_SPEED=.05 setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
-	page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+	FAKE_SCENARIO=$1 FAKE_SPEED=.05 setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+	page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
 	xdotool key Return; sleep .5
 	[ "$(grep '^page: ' $LOG | tail -n 1)" = "page: macos" ] && { xdotool key Return; sleep .4; }
 	page_is $LOG ready
@@ -61,11 +64,31 @@ check "A failure part way shows the failure page" grep -q '^page: failed' $LOG
 stop
 
 : > "$FAKE_LOG"
-FAKE_SCENARIO=blank setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
-page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+FAKE_SCENARIO=blank setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
 xdotool key Return; page_is $LOG ready; xdotool key Return; sleep 1; xdotool key Tab Return
 page_is $LOG done 20
 check "An empty disk and a USB stick: the Mac's own disk is chosen, not the stick" grep -qx 'DISK=/dev/sda' "$FAKE_LOG"
+stop
+
+# German: chosen on the first page, sent on, and what is agreed to stays as it is for g4-install.
+if locale -a 2>/dev/null | grep -qi '^de_DE' || [ -d "${LOCPATH:-/none}/de_DE.UTF-8" ]; then
+	: > "$FAKE_LOG"
+	FAKE_SCENARIO=macos-free FAKE_SPEED=.05 setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+	page_is $LOG language 10; sleep 2; xdotool key Down Return; page_is $LOG intro; sleep .4
+	xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; page_is $LOG macos; xdotool key Return
+	page_is $LOG ready; xdotool key Return; sleep 1; xdotool key Return; page_is $LOG done 20
+	check "In German: LANGUAGE is sent" grep -qx 'LANGUAGE=de_DE.UTF-8' "$FAKE_LOG"
+	check "...and CONFIRM is word for word as in English, with the disk's ID" grep -qx 'CONFIRM=free /dev/sda SER-sda:80026361856:1' "$FAKE_LOG"
+	stop
+else
+	echo "      (no German locale here: that part is left out)"
+fi
+
+# No catalogue on the disc: no question, and no way back to it.
+G4_LOCALEDIR=$T/none FAKE_SCENARIO=macos-free setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+page_is $LOG intro 10
+check "With English alone, the language isn't asked for" bash -c "! grep -q '^page: language' $LOG"
 stop
 
 # A long install, left alone: the screen is kept awake (the X server's idle time stays short).
@@ -81,8 +104,8 @@ d = x.XOpenDisplay(None); i = I(); s.XScreenSaverQueryInfo(ctypes.c_void_p(d), c
 print(i.idle)'
 }
 : > "$FAKE_LOG"
-FAKE_SCENARIO=blank FAKE_SPEED=1.5 setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
-page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+FAKE_SCENARIO=blank FAKE_SPEED=1.5 setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
 xdotool key Return; page_is $LOG ready; xdotool key Return; sleep 1; xdotool key Tab Return
 page_is $LOG install 10; sleep 16; idle=$(xidle)
 check "Installing, left alone for 16 s: the screen is kept awake (idle ${idle} ms)" test "${idle:-99999}" -lt 8000
@@ -91,8 +114,8 @@ stop
 
 # A slow CD: the disks come while Introduction is up, and the only disk is too small.
 : > "$FAKE_LOG"
-FAKE_SCENARIO=small FAKE_PROBE_DELAY=2 setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
-page_is $LOG intro 10; w=$(xdotool search --sync --onlyvisible --name "Install G4 Linux" | head -n 1)
+FAKE_SCENARIO=small FAKE_PROBE_DELAY=2 setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+page_is $LOG language 10; w=$(xdotool search --sync --onlyvisible --name "Install G4 Linux" | head -n 1); xdotool key Return; page_is $LOG intro; sleep .3; w=$(xdotool search --sync --onlyvisible --name "Install G4 Linux" | head -n 1)
 w1=$(xwininfo -id "$w" | awk '/Width:/ { print $2 }'); sleep 4; w2=$(xwininfo -id "$w" | awk '/Width:/ { print $2 }')
 check "A slow CD, the disks found while Introduction is up: the window keeps its width ($w1 px, then $w2 px)" test "$w1" = "$w2"
 xdotool key Return
@@ -103,8 +126,8 @@ stop
 
 # A disk over 2 TB only: Destination keeps it there.
 : > "$FAKE_LOG"
-FAKE_SCENARIO=big setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
-page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
+FAKE_SCENARIO=big setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
 check "A disk over 2 TB can't be chosen" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
 stop
 
@@ -145,11 +168,11 @@ copy_case 0
 check "A clean copy: copied, and the capabilities set as well" bash -c "grep -qx copied $T/copy/log && grep -q 'setcap cap_net_raw=ep' $T/copy/log"
 
 echo "== The Setup Assistant, before the login window (changing nothing)"
-G4_SETUP_DRY=1 G4_IWD_BUS=session dbus-run-session -- bash -c "
+G4_SETUP_DRY=1 G4_IWD_BUS=session setsid dbus-run-session -- bash -c "
 	python3 $REPO/scripts/tests/mock-iwd.py > $T/iwd.log 2>&1 &
 	sleep 1
-	exec $B/g4-setup-assistant --system" > $LOG 2>&1 < /dev/null &
-page_is $LOG welcome 10; sleep 2
+	exec $B/g4-setup-assistant --system" > $LOG 2>&1 < /dev/null & APP=$!
+page_is $LOG language 10; sleep 1; xdotool key Return; page_is $LOG welcome; sleep 2
 xdotool key Return; page_is $LOG region; sleep .6
 # Australia, then Adelaide
 xdotool key Down; sleep .3
@@ -189,7 +212,7 @@ $B/g4-setup-assistant --after-film > $LOG 2>&1
 ms=$(( ($(date +%s%N) - start) / 1000000 ))
 check "No marker: it exits at once, with no window (${ms} ms)" bash -c "[ $ms -lt 1500 ] && ! grep -q '^page:' $LOG"
 echo marker > $T/config/g4linux/setup-user
-G4_SETUP_ONLINE=1 setsid $B/g4-setup-assistant --after-film > $LOG 2>&1 < /dev/null &
+G4_SETUP_ONLINE=1 setsid $B/g4-setup-assistant --after-film > $LOG 2>&1 < /dev/null & APP=$!
 page_is $LOG appearance 10; sleep 2
 check "Already online: Wi-Fi is left out" bash -c "! grep -q '^page: wifi' $LOG"
 # Dark: the middle picture (the screen is 1024x768)
@@ -206,6 +229,6 @@ check "...and nothing sent" bash -c "! grep -q 'pkexec' $LOG"
 xdotool key Return; sleep 1
 check "Get Started: the marker goes, and it ends" bash -c "[ ! -e $T/config/g4linux/setup-user ] && ! pgrep -f '^$B/g4-setup-assistant' >/dev/null"
 stop
-pkill -f "g4s/wm/g4-wm"; pkill -f "Xvfb $DPY "
+group_stop "$WM" "$XV"
 echo "== $fails failed"
 exit $fails

@@ -109,6 +109,7 @@ quit_check() {
 #                                   Assistant makes it when the Mac first starts
 #   HOST= KEYBOARD= TIMEZONE=       (default: the Mac's kind, nz-mac, Pacific/Auckland)
 #   WIFI=yes|no DVDCSS=yes|no       (default yes: the AirPort's firmware, libdvdcss)
+#   LANGUAGE=de_DE.UTF-8            the installed system's (default: English, New Zealand)
 # Read, never run: a value is only ever a value.
 declare -A A=()
 read_answers() {
@@ -117,7 +118,7 @@ read_answers() {
 		key=${line%%=*}
 		[ "$key" != "$line" ] || continue
 		case "$key" in
-			DISK|LAYOUT|CONFIRM|FULLNAME|USERNAME|PASSWORD|HOST|KEYBOARD|TIMEZONE|WIFI|DVDCSS) A[$key]=${line#*=} ;;
+			DISK|LAYOUT|CONFIRM|FULLNAME|USERNAME|PASSWORD|HOST|KEYBOARD|TIMEZONE|WIFI|DVDCSS|LANGUAGE) A[$key]=${line#*=} ;;
 		esac
 	done
 }
@@ -203,7 +204,7 @@ choose_disk() {
 
 # The largest run of free space on DISK, in MiB: "START END", or nothing.
 free_space() {
-	parted -sm "$1" unit MiB print free 2>/dev/null | awk -F: '$5 == "free;" {
+	LC_ALL=C parted -sm "$1" unit MiB print free 2>/dev/null | awk -F: '$5 == "free;" {
 		s = $2; e = $3; sub(/MiB/, "", s); sub(/MiB/, "", e)
 		if (e - s > best) { best = e - s; bs = s; be = e } }
 		# (rounded to a whole MiB, either end can be just outside the space, or the disk)
@@ -222,7 +223,7 @@ choose_layout() {
 		msg "This disk can't be used" "$why\n\nChoose another."
 		choose_disk; choose_layout; return
 	fi
-	label=$(parted -sm "$DISK" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
+	label=$(LC_ALL=C parted -sm "$DISK" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
 	if [ "$auto" = 1 ]; then
 		[ -z "$label" ] || [ "$label" = unknown ] || fail "--auto only installs onto a blank disk, and $DISK is not blank."
 		LAYOUT=erase; return
@@ -257,7 +258,7 @@ choose_partitions() {
 	local list=()
 	while read -r num start end size fs name flags; do
 		list+=("$(part_of "$DISK" "$num")" "$size ${name:-} ${fs:-}")
-	done < <(parted -sm "$DISK" unit MiB print 2>/dev/null | awk -F: 'NR > 2 {
+	done < <(LC_ALL=C parted -sm "$DISK" unit MiB print 2>/dev/null | awk -F: 'NR > 2 {
 		gsub(/;/, "", $7); print $1, $2, $3, $4, ($5 == "" ? "-" : $5), ($6 == "" ? "-" : $6), $7 }')
 	ROOTPART=$(D --title "The system partition" --menu \
 		"Choose the partition for the system (at least 8 GB). It will be erased." 0 0 0 "${list[@]}") || exit 0
@@ -438,9 +439,9 @@ progress() {   # progress PERCENT TEXT
 
 # The partition named NAME made since the starts in BEFORE were noted: its number, or nothing unless there's
 # exactly one. Never by its name alone: a disk can hold an older G4 Linux, or another system's bootstrap.
-starts() { parted -sm "$1" unit s print | awk -F: '$1 ~ /^[0-9]+$/ { print $2 }'; }
+starts() { LC_ALL=C parted -sm "$1" unit s print | awk -F: '$1 ~ /^[0-9]+$/ { print $2 }'; }
 new_part() {
-	parted -sm "$1" unit s print | awk -F: -v name="$2" -v before="${3//$'\n'/ }" '
+	LC_ALL=C parted -sm "$1" unit s print | awk -F: -v name="$2" -v before="${3//$'\n'/ }" '
 		BEGIN { n = split(before, b, / +/); for (i = 1; i <= n; i++) old[b[i]] = 1 }
 		$1 ~ /^[0-9]+$/ && $6 == name && !($2 in old) { c++; num = $1 }
 		END { if (c == 1) print num }'
@@ -596,6 +597,10 @@ configure() {
 	for m in dev proc sys run; do mount --rbind "/$m" "$T/$m"; mount --make-rslave "$T/$m"; done
 	chroot "$T" /usr/libexec/g4linux/g4-setup --hostname "$HOST" --keyboard "$KEYBOARD" --timezone "$TZONE" >&3 2>&1 ||
 		fail "Could not apply the settings."
+	# (one g4-setup doesn't know is no reason to stop: the Setup Assistant asks again)
+	if [ -n "$(ans LANGUAGE)" ]; then
+		chroot "$T" /usr/libexec/g4linux/g4-setup --language "$(ans LANGUAGE)" >&3 2>&1 || note "the language $(ans LANGUAGE) was not set"
+	fi
 
 	if [ -n "$USERNAME" ]; then
 		groups=""
@@ -827,7 +832,7 @@ probe() {
 	printf 'need\t%s\n' "$NEED_MIB"
 	printf 'system\t%s\n' "$(. "$LIVE/etc/os-release" 2>/dev/null; echo "${PRETTY_NAME:-G4 Linux}")"
 	while IFS=$'\t' read -r name size model; do
-		label=$(parted -sm "$name" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
+		label=$(LC_ALL=C parted -sm "$name" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
 		free=0
 		if [ "$label" = mac ]; then
 			f=$(free_space "$name")

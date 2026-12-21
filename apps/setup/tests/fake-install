@@ -9,6 +9,7 @@
 #   small         an 8 GB disk only (too small: G4 Linux needs 8 GB and a little more)
 #   big           a 3 TB disk only (an Apple partition map can't describe it)
 #   fail          --answers stops with an error half way
+#   swapped       --answers finds another disk under the chosen one's name
 # --answers checks what g4-install checks (CONFIRM must name the layout, the disk and its ID) and
 # writes what it was told to FAKE_LOG (default /tmp/fake-install.log), without the password.
 # FAKE_SPEED: seconds per progress step (default 0.4). FAKE_PROBE_DELAY: seconds --probe
@@ -27,7 +28,7 @@ probe() {
 	echo "need${T}8192"
 	echo "system${T}G4 Linux 27 Tasman"
 	case "$scenario" in
-		macos-free|fail)
+		macos-free|fail|swapped)
 			echo "disk${T}/dev/sda${T}80026361856${T}Hitachi HTS541080G9AT00${T}mac${T}20480${T}ata${T}SER-sda:80026361856:1${T}ok"
 			echo "macos${T}/dev/sda${T}/dev/sda3${T}macosx${T}Mac OS X 10.5.8 (Leopard)${T}Macintosh HD" ;;
 		macos-full)
@@ -50,9 +51,13 @@ probe() {
 answers() {
 	declare -A A=()
 	while IFS= read -r line; do A[${line%%=*}]=${line#*=}; done
-	{ echo "---- $(date +%T)"; for k in DISK LAYOUT CONFIRM USERNAME; do echo "$k=${A[$k]:-}"; done; } >> "$log"
+	{ echo "---- $(date +%T)"; for k in DISK LAYOUT CONFIRM USERNAME LANGUAGE; do echo "$k=${A[$k]:-}"; done; } >> "$log"
 	if [ "${A[CONFIRM]:-}" != "${A[LAYOUT]:-} ${A[DISK]:-} $(probe | awk -F'\t' -v d="${A[DISK]:-}" '$1 == "disk" && $2 == d { print $8 }')" ]; then
 		echo "ERROR Nothing was changed: the installer wasn't told to go ahead (${A[LAYOUT]:-} on ${A[DISK]:-})."
+		exit 1
+	fi
+	if [ "$scenario" = swapped ]; then
+		echo "ERROR ${A[DISK]} isn't the disk you chose any more (was a disk unplugged, or plugged in?). Nothing was changed. Start the installer again."
 		exit 1
 	fi
 	step() { echo "PROGRESS $1 $2"; sleep "$speed"; }

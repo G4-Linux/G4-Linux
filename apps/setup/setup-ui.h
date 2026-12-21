@@ -62,3 +62,25 @@ GdkPixbuf *sui_logo(int size);
 GtkWidget *sui_icon(const char *name, int size);
 /* A disk, drawn here (no maker's mark): the Mac's own drive, or a USB stick. */
 GtkWidget *sui_drive(int size, gboolean usb);
+
+/* ---- Languages ---- */
+
+/* The languages G4 Linux speaks, each named, and asked for, in itself. English is the first. */
+typedef struct {
+	const char *locale;       /* de_DE.UTF-8 */
+	const char *name;         /* Deutsch */
+	const char *title, *go;   /* "Choose Your Language" and "Continue", in it */
+	const char *region;       /* the country to begin at: DE */
+} Language;
+extern const Language SUI_LANGUAGES[];
+extern const int SUI_N_LANGUAGES;
+
+/* The one in use (g4_tr_init's, or since chosen): its place in the list; 0, English, for one we don't have. */
+int sui_language(void);
+/* Is there a choice to offer: is another language's catalogue on this disc? (Without one, the question isn't asked.) */
+gboolean sui_language_choice(void);
+/* Another from now on, for this program and what it starts. FALSE: this disc hasn't its locale. */
+gboolean sui_set_language(int i);
+/* The page: a globe, the title and the list. Moving in the list changes the title, and go's label with it. */
+GtkWidget *sui_language_page(GtkWidget **list, GtkWidget *go, GCallback activated);
+int sui_language_chosen(GtkWidget *list);

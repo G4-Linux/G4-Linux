@@ -7,7 +7,7 @@
  *
  *   --system      before the login window, as root, when "Install G4 Linux" made no
  *                 account (/etc/g4linux/setup-pending; the g4-setup-assistant service
- *                 runs it in an X server of its own). Welcome; Country or Region (the
+ *                 runs it in an X server of its own). Language; Welcome; Country or Region (the
  *                 language's formats and the time zone); Keyboard (the kind this Mac has,
  *                 read from it); Wi-Fi (iwd); the account (name, picture, password). Then
  *                 it makes the account, and the login keychain from its password, sets the
@@ -44,6 +44,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #define G4_SETUP "/usr/libexec/g4linux/g4-setup"
 #define KEYCHAIND "/usr/libexec/g4-keychaind"
@@ -101,7 +102,7 @@ static gboolean run(const char *const *argv, const char *input, char **err)
 							  G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL);
 	if (!p) {
 		if (err)
-			*err = g_strdup_printf("%s couldn't be started.", argv[0]);
+			*err = g_strdup_printf(_("%s couldn't be started."), argv[0]);
 		return FALSE;
 	}
 	g_autofree char *e = NULL;
@@ -176,11 +177,11 @@ static GtkWidget *build_welcome(void)
 {
 	const Machine *m = sui_machine();
 	g_autoptr(GdkPixbuf) logo = sui_logo(132);
-	g_autofree char *sub = g_strdup_printf("Let's set up your %s. It takes a few minutes.", m->kind);
-	GtkWidget *p = page_new(NULL, logo, "Welcome", sub);
+	g_autofree char *sub = g_strdup_printf(_("Let's set up your %s. It takes a few minutes."), m->kind);
+	GtkWidget *p = page_new(NULL, logo, _("Welcome"), sub);
 	gtk_widget_set_valign(p, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(p, TRUE);
-	gtk_box_pack_start(GTK_BOX(p), sui_label("Kia ora, and welcome to G4 Linux 27 Tasman.", "gs-body", .5, 60), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(p), sui_label(_("Kia ora, and welcome to G4 Linux 27 Tasman."), "gs-body", .5, 60), FALSE, FALSE, 0);
 	return p;
 }
 
@@ -189,29 +190,48 @@ static GtkWidget *build_welcome(void)
 
 typedef struct {
 	const char *code, *name;
-	const char *lang;           /* LANG: English, in the country's own spelling where there is one */
-	const char *formats;        /* LC_TIME, LC_MONETARY, LC_PAPER, LC_MEASUREMENT (NULL: LANG's) */
+	const char *lang;           /* LANG in English: in the country's own spelling where there is one */
+	const char *formats;        /* the country's own locale (NULL: lang is): how it writes dates, money, paper sizes.
+				     * For someone whose language is that locale's, it's LANG too (de_AT in Austria) */
 	const char *zone;           /* the usual time zone */
 	const char *keyboard;       /* g4-setup's keyboard */
 } Country;
 
 static const Country REGIONS[] = {
-	{"NZ", "New Zealand", "en_NZ.UTF-8", NULL, "Pacific/Auckland", "nz-mac"},
-	{"AU", "Australia", "en_AU.UTF-8", NULL, "Australia/Sydney", "us-mac"},
-	{"GB", "United Kingdom", "en_GB.UTF-8", NULL, "Europe/London", "gb-mac"},
-	{"IE", "Ireland", "en_IE.UTF-8", NULL, "Europe/Dublin", "gb-mac"},
-	{"US", "United States", "en_US.UTF-8", NULL, "America/New_York", "us-mac"},
-	{"CA", "Canada", "en_CA.UTF-8", NULL, "America/Toronto", "us-mac"},
-	{"ZA", "South Africa", "en_ZA.UTF-8", NULL, "Africa/Johannesburg", "us-mac"},
-	{"SG", "Singapore", "en_SG.UTF-8", NULL, "Asia/Singapore", "us-mac"},
-	{"DE", "Germany", "en_GB.UTF-8", "de_DE.UTF-8", "Europe/Berlin", "de-mac"},
-	{"AT", "Austria", "en_GB.UTF-8", "de_AT.UTF-8", "Europe/Vienna", "de-mac"},
-	{"FR", "France", "en_GB.UTF-8", "fr_FR.UTF-8", "Europe/Paris", "fr-mac"},
-	{"ES", "Spain", "en_GB.UTF-8", "es_ES.UTF-8", "Europe/Madrid", "es-mac"},
-	{"IT", "Italy", "en_GB.UTF-8", "it_IT.UTF-8", "Europe/Rome", "it-mac"},
-	{"NL", "Netherlands", "en_GB.UTF-8", "nl_NL.UTF-8", "Europe/Amsterdam", "us-mac"},
+	{"NZ", N_("New Zealand"), "en_NZ.UTF-8", NULL, "Pacific/Auckland", "nz-mac"},
+	{"AU", N_("Australia"), "en_AU.UTF-8", NULL, "Australia/Sydney", "us-mac"},
+	{"GB", N_("United Kingdom"), "en_GB.UTF-8", NULL, "Europe/London", "gb-mac"},
+	{"IE", N_("Ireland"), "en_IE.UTF-8", NULL, "Europe/Dublin", "gb-mac"},
+	{"US", N_("United States"), "en_US.UTF-8", NULL, "America/New_York", "us-mac"},
+	{"CA", N_("Canada"), "en_CA.UTF-8", NULL, "America/Toronto", "us-mac"},
+	{"ZA", N_("South Africa"), "en_ZA.UTF-8", NULL, "Africa/Johannesburg", "us-mac"},
+	{"SG", N_("Singapore"), "en_SG.UTF-8", NULL, "Asia/Singapore", "us-mac"},
+	{"DE", N_("Germany"), "en_GB.UTF-8", "de_DE.UTF-8", "Europe/Berlin", "de-mac"},
+	{"AT", N_("Austria"), "en_GB.UTF-8", "de_AT.UTF-8", "Europe/Vienna", "de-mac"},
+	{"FR", N_("France"), "en_GB.UTF-8", "fr_FR.UTF-8", "Europe/Paris", "fr-mac"},
+	{"ES", N_("Spain"), "en_GB.UTF-8", "es_ES.UTF-8", "Europe/Madrid", "es-mac"},
+	{"IT", N_("Italy"), "en_GB.UTF-8", "it_IT.UTF-8", "Europe/Rome", "it-mac"},
+	{"NL", N_("Netherlands"), "en_GB.UTF-8", "nl_NL.UTF-8", "Europe/Amsterdam", "us-mac"},
+	{"BE", N_("Belgium"), "en_GB.UTF-8", "nl_BE.UTF-8", "Europe/Brussels", "fr-mac"},
+	{"CH", N_("Switzerland"), "en_GB.UTF-8", "de_CH.UTF-8", "Europe/Zurich", "ch-de-mac"},
+	{"PT", N_("Portugal"), "en_GB.UTF-8", "pt_PT.UTF-8", "Europe/Lisbon", "pt-mac"},
+	{"JP", N_("Japan"), "en_GB.UTF-8", "ja_JP.UTF-8", "Asia/Tokyo", "jp-mac"},
 };
 #define N_REGIONS ((int)G_N_ELEMENTS(REGIONS))
+
+/* The country's own locale for someone who reads LANGUAGE ("fr"): Belgium and Switzerland have one for each of theirs. */
+static const char *region_locale(const Country *r, const char *language)
+{
+	if (!r->formats)
+		return r->lang;
+	if (!strcmp(r->code, "BE") && !strncmp(language, "fr", 2))
+		return "fr_BE.UTF-8";
+	if (!strcmp(r->code, "CH") && !strncmp(language, "fr", 2))
+		return "fr_CH.UTF-8";
+	if (!strcmp(r->code, "CH") && !strncmp(language, "it", 2))
+		return "it_CH.UTF-8";
+	return r->formats;
+}
 
 static int region = 0;
 static char *zone;                  /* the time zone chosen */
@@ -281,12 +301,37 @@ static void on_region(GtkListBox *l, GtkListBoxRow *row, gpointer u)
 	fill_zones();
 }
 
+/* The row that's chosen, brought into view: once the list has its size, which it hasn't when its page is first shown. */
+static gboolean reveal_now(gpointer data)
+{
+	GtkListBox *l = data;
+	GtkListBoxRow *r = gtk_list_box_get_selected_row(l);
+	GtkAdjustment *a = gtk_list_box_get_adjustment(l);
+	GtkAllocation b;
+	if (r && a) {
+		gtk_widget_get_allocation(GTK_WIDGET(r), &b);
+		gtk_adjustment_clamp_page(a, b.y, b.y + b.height);
+	}
+	g_object_unref(l);
+	return G_SOURCE_REMOVE;
+}
+static void reveal_sized(GtkWidget *l, GdkRectangle *a, gpointer u)
+{
+	(void)a;
+	g_signal_handlers_disconnect_by_func(l, reveal_sized, u);
+	g_idle_add(reveal_now, g_object_ref(l));
+}
+
 /* The list has the keyboard, as the Mac's does: arrows choose, Return goes on. */
 static void focus_selected(GtkWidget *list)
 {
 	GtkListBoxRow *r = gtk_list_box_get_selected_row(GTK_LIST_BOX(list));
 	if (r)
 		gtk_widget_grab_focus(GTK_WIDGET(r));
+	if (gtk_widget_get_allocated_height(list) > 1)
+		g_idle_add(reveal_now, g_object_ref(list));
+	else
+		g_signal_connect(list, "size-allocate", G_CALLBACK(reveal_sized), NULL);
 }
 
 static void region_shown(void)
@@ -296,11 +341,11 @@ static void region_shown(void)
 
 static GtkWidget *build_region(void)
 {
-	GtkWidget *p = page_new("preferences-desktop-locale", NULL, "Select Your Country or Region",
-				"This sets your Mac's time zone, and how it writes dates, times and money.");
+	GtkWidget *p = page_new("preferences-desktop-locale", NULL, _("Select Your Country or Region"),
+				_("This sets your Mac's time zone, and how it writes dates, times and money."));
 	GtkWidget *sw = list_box(&region_list, 236);
 	for (int i = 0; i < N_REGIONS; i++) {
-		GtkWidget *l = sui_label(REGIONS[i].name, "gs-body", 0, 0);
+		GtkWidget *l = sui_label(_(REGIONS[i].name), "gs-body", 0, 0);
 		gtk_list_box_insert(GTK_LIST_BOX(region_list), l, -1);
 		g_object_set_data(G_OBJECT(gtk_widget_get_parent(l)), "region", GINT_TO_POINTER(i));
 	}
@@ -309,13 +354,17 @@ static GtkWidget *build_region(void)
 	gtk_box_pack_start(GTK_BOX(p), sw, FALSE, FALSE, 0);
 	zone_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_halign(zone_row, GTK_ALIGN_CENTER);
-	gtk_box_pack_start(GTK_BOX(zone_row), sui_label("Time zone:", "gs-body", 1, 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(zone_row), sui_label(_("Time zone:"), "gs-body", 1, 0), FALSE, FALSE, 0);
 	zone_combo = gtk_combo_box_text_new();
 	g_signal_connect(zone_combo, "changed", G_CALLBACK(on_zone), NULL);
 	gtk_box_pack_start(GTK_BOX(zone_row), zone_combo, FALSE, FALSE, 0);
 	sui_hideable(zone_row);
 	gtk_box_pack_start(GTK_BOX(p), zone_row, FALSE, FALSE, 6);
-	gtk_list_box_select_row(GTK_LIST_BOX(region_list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(region_list), 0));
+	int first = 0;              /* New Zealand; in another language, its country */
+	for (int i = 0; i < N_REGIONS; i++)
+		if (!strcmp(REGIONS[i].code, SUI_LANGUAGES[sui_language()].region))
+			first = i;
+	gtk_list_box_select_row(GTK_LIST_BOX(region_list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(region_list), first));
 	return p;
 }
 
@@ -324,19 +373,23 @@ static GtkWidget *build_region(void)
 
 typedef struct {
 	const char *id, *name, *xkb, *variant;
-	char kind;                  /* 'A' ANSI, 'I' ISO: the keyboards it's made for */
+	char kind;                  /* 'A' ANSI, 'I' ISO, 'J' JIS: the keyboards it's made for */
 } Layout;
 
 static const Layout LAYOUTS[] = {
-	{"nz-mac", "New Zealand", "nz", NULL, 'A'},
+	{"nz-mac", N_("New Zealand"), "nz", NULL, 'A'},
 	{"us-mac", "U.S.", "us", "mac", 'A'},
-	{"gb-mac", "British", "gb", "mac", 'I'},
-	{"de-mac", "German", "de", "mac", 'I'},
-	{"fr-mac", "French", "fr", "mac", 'I'},
-	{"es-mac", "Spanish", "es", "mac", 'I'},
-	{"it-mac", "Italian", "it", "mac", 'I'},
-	{"gb", "British (PC keyboard)", "gb", NULL, 'I'},
-	{"us", "U.S. (PC keyboard)", "us", NULL, 'A'},
+	{"gb-mac", N_("British"), "gb", "mac", 'I'},
+	{"de-mac", N_("German"), "de", "mac", 'I'},
+	{"fr-mac", N_("French"), "fr", "mac", 'I'},
+	{"es-mac", N_("Spanish"), "es", "mac", 'I'},
+	{"it-mac", N_("Italian"), "it", "mac", 'I'},
+	{"gb", N_("British (PC keyboard)"), "gb", NULL, 'I'},
+	{"us", N_("U.S. (PC keyboard)"), "us", NULL, 'A'},
+	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac", 'I'},
+	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac", 'I'},
+	{"pt-mac", N_("Portuguese"), "pt", "mac", 'I'},
+	{"jp-mac", N_("Japanese"), "jp", "mac", 'J'},
 };
 #define N_LAYOUTS ((int)G_N_ELEMENTS(LAYOUTS))
 
@@ -401,6 +454,13 @@ static int suggested_layout(void)
 	for (int i = 0; i < N_LAYOUTS; i++)
 		if (!strcmp(LAYOUTS[i].id, id))
 			k = i;
+	/* (Switzerland's French speakers have a layout of their own) */
+	if (!strcmp(LAYOUTS[k].id, "ch-de-mac") && !strncmp(SUI_LANGUAGES[sui_language()].locale, "fr", 2))
+		k++;
+	if (keyboard_kind == 'J')
+		for (int i = 0; i < N_LAYOUTS; i++)
+			if (LAYOUTS[i].kind == 'J')
+				return i;
 	if (keyboard_kind == 'I' && LAYOUTS[k].kind == 'A')
 		return 2;           /* British */
 	if (keyboard_kind == 'A' && LAYOUTS[k].kind == 'I' && !strcmp(LAYOUTS[k].id, "gb-mac"))
@@ -433,18 +493,18 @@ static void on_layout(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 static GtkWidget *build_keyboard(void)
 {
 	keyboard_kind = detect_keyboard();
-	GtkWidget *p = page_new("input-keyboard", NULL, "Select Your Keyboard", NULL);
+	GtkWidget *p = page_new("input-keyboard", NULL, _("Select Your Keyboard"), NULL);
 	const char *kind = sui_machine()->kind;
 	g_autofree char *say = keyboard_kind == 'I'
-		? g_strdup_printf("This %s's keyboard is the international (ISO) kind, with a key beside the left Shift.", kind)
-		: keyboard_kind == 'A' ? g_strdup_printf("This %s's keyboard is the American (ANSI) kind, as New Zealand's are.", kind)
-		: keyboard_kind == 'J' ? g_strdup_printf("This %s's keyboard is the Japanese (JIS) kind. Choose the layout nearest to it.", kind)
-		: g_strdup("Choose the layout printed on your keyboard.");
+		? g_strdup_printf(_("This %s's keyboard is the international (ISO) kind, with a key beside the left Shift."), kind)
+		: keyboard_kind == 'A' ? g_strdup_printf(_("This %s's keyboard is the American (ANSI) kind, as New Zealand's are."), kind)
+		: keyboard_kind == 'J' ? g_strdup_printf(_("This %s's keyboard is the Japanese (JIS) kind. Choose the layout nearest to it."), kind)
+		: g_strdup(_("Choose the layout printed on your keyboard."));
 	kind_label = sui_label(say, "gs-subtitle", .5, 64);
 	gtk_box_pack_start(GTK_BOX(p), kind_label, FALSE, FALSE, 0);
 	GtkWidget *sw = list_box(&layout_list, 206);
 	for (int i = 0; i < N_LAYOUTS; i++) {
-		GtkWidget *l = sui_label(LAYOUTS[i].name, "gs-body", 0, 0);
+		GtkWidget *l = sui_label(_(LAYOUTS[i].name), "gs-body", 0, 0);
 		gtk_list_box_insert(GTK_LIST_BOX(layout_list), l, -1);
 		g_object_set_data(G_OBJECT(gtk_widget_get_parent(l)), "layout", GINT_TO_POINTER(i));
 	}
@@ -452,7 +512,7 @@ static GtkWidget *build_keyboard(void)
 	g_signal_connect_swapped(layout_list, "row-activated", G_CALLBACK(next_page), NULL);
 	gtk_box_pack_start(GTK_BOX(p), sw, FALSE, FALSE, 0);
 	try_entry = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(try_entry), "Type here to try your keyboard");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(try_entry), _("Type here to try your keyboard"));
 	gtk_widget_set_size_request(try_entry, 420, -1);
 	gtk_widget_set_halign(try_entry, GTK_ALIGN_CENTER);
 	sui_class(try_entry, "gs-entry");
@@ -573,7 +633,7 @@ static void wifi_read(void)
 		n->path = g_strdup(np);
 		n->signal = signal;
 		if (!g_variant_lookup(props, "Name", "s", &n->name))
-			n->name = g_strdup("(no name)");
+			n->name = g_strdup(_("(no name)"));
 		if (!g_variant_lookup(props, "Type", "s", &n->type))
 			n->type = g_strdup("psk");
 		g_variant_lookup(props, "Connected", "b", &n->connected);
@@ -634,11 +694,11 @@ static void wifi_pw_update(void)
 	gtk_widget_set_visible(wifi_pw_row, needs || (n && !n->connected));
 	gtk_widget_set_visible(wifi_pw, needs);
 	if (n && !n->connected) {
-		g_autofree char *j = g_strdup_printf("Join “%s”", n->name);
+		g_autofree char *j = g_strdup_printf(_("Join “%s”"), n->name);
 		gtk_button_set_label(GTK_BUTTON(wifi_join), j);
 		if (!joining && !wifi_error) {
-			g_autofree char *say = needs ? g_strdup_printf("Type the password for “%s”, then Join.", n->name)
-						     : g_strdup_printf("“%s” is open: no password needed.", n->name);
+			g_autofree char *say = needs ? g_strdup_printf(_("Type the password for “%s”, then Join."), n->name)
+						     : g_strdup_printf(_("“%s” is open: no password needed."), n->name);
 			gtk_label_set_text(GTK_LABEL(wifi_status), say);
 		}
 	}
@@ -660,12 +720,12 @@ static void wifi_fill(void)
 		 * Linux driver for years, and could only use WEP, which anyone nearby can break. */
 		gboolean titanium = g_str_has_prefix(sui_machine()->model, "PowerBook3,");
 		gtk_label_set_text(GTK_LABEL(wifi_none), online()
-			? "This Mac is connected by Ethernet. You can join Wi-Fi later from the menu bar."
+			? _("This Mac is connected by Ethernet. You can join Wi-Fi later from the menu bar.")
 			: titanium
-			? "This PowerBook's AirPort card is the first kind, which can't join today's networks safely. Connect an "
-			  "Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), then join from the menu bar."
-			: "No Wi-Fi was found. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that "
-			  "work), or join a network later from the menu bar.");
+			? _("This PowerBook's AirPort card is the first kind, which can't join today's networks safely. Connect an "
+			  "Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), then join from the menu bar.")
+			: _("No Wi-Fi was found. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that "
+			  "work), or join a network later from the menu bar."));
 		return;
 	}
 	const char *connected = NULL;
@@ -711,8 +771,8 @@ static void wifi_fill(void)
 	wifi_filling = FALSE;
 status:
 	if (!joining && !wifi_error) {
-		g_autofree char *s = connected ? g_strdup_printf("Connected to “%s”.", connected)
-					       : g_strdup(nets->len ? "Choose a network to join." : "Looking for networks…");
+		g_autofree char *s = connected ? g_strdup_printf(_("Connected to “%s”."), connected)
+					       : g_strdup(nets->len ? _("Choose a network to join.") : _("Looking for networks…"));
 		gtk_label_set_text(GTK_LABEL(wifi_status), s);
 	}
 	wifi_pw_update();
@@ -780,14 +840,14 @@ static void on_joined(GObject *src, GAsyncResult *res, gpointer u)
 	}
 	if (e) {
 		g_autofree char *remote = g_dbus_error_get_remote_error(e);
-		g_autofree char *s = g_strdup_printf("Couldn't join “%s”. %s", name,
+		g_autofree char *s = g_strdup_printf(_("Couldn't join “%s”. %s"), name,
 			!g_strcmp0(remote, "net.connman.iwd.Failed") || !g_strcmp0(remote, "net.connman.iwd.InvalidFormat") ||
 			!g_strcmp0(remote, "net.connman.iwd.Agent.Error.Canceled")
-			? "Check the password and try again." : "Move closer to it, or try again.");
+			? _("Check the password and try again.") : _("Move closer to it, or try again."));
 		gtk_label_set_text(GTK_LABEL(wifi_status), s);
 		wifi_error = TRUE;
 	} else {
-		g_autofree char *s = g_strdup_printf("Connected to “%s”.", name);
+		g_autofree char *s = g_strdup_printf(_("Connected to “%s”."), name);
 		gtk_label_set_text(GTK_LABEL(wifi_status), s);
 		gtk_entry_set_text(GTK_ENTRY(wifi_pw), "");
 	}
@@ -802,7 +862,7 @@ static void wifi_join_now(void)
 	gboolean needs = !n->known && strcmp(n->type, "open");
 	const char *pw = gtk_entry_get_text(GTK_ENTRY(wifi_pw));
 	if (needs && strlen(pw) < 8 && !strcmp(n->type, "psk")) {
-		gtk_label_set_text(GTK_LABEL(wifi_status), "A Wi-Fi password has at least 8 characters.");
+		gtk_label_set_text(GTK_LABEL(wifi_status), _("A Wi-Fi password has at least 8 characters."));
 		wifi_error = TRUE;
 		return;
 	}
@@ -811,7 +871,7 @@ static void wifi_join_now(void)
 	g_free(pending_pw);
 	pending_pw = needs ? g_strdup(pw) : NULL;
 	joining = g_strdup(n->name);
-	g_autofree char *s = g_strdup_printf("Joining “%s”…", n->name);
+	g_autofree char *s = g_strdup_printf(_("Joining “%s”…"), n->name);
 	gtk_label_set_text(GTK_LABEL(wifi_status), s);
 	wifi_pw_update();
 	g_dbus_connection_call(iwd_bus(), IWD, n->path, "net.connman.iwd.Network", "Connect", NULL, NULL,
@@ -854,8 +914,8 @@ static void on_net_activated(GtkListBox *l, GtkListBoxRow *r, gpointer u)
 
 static GtkWidget *build_wifi(void)
 {
-	GtkWidget *p = page_new("network-wireless", NULL, "Select Your Wi-Fi Network",
-				"Join a network now to get updates and the App Store. You can also do it later from the menu bar.");
+	GtkWidget *p = page_new("network-wireless", NULL, _("Select Your Wi-Fi Network"),
+				_("Join a network now to get updates and the App Store. You can also do it later from the menu bar."));
 	wifi_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_box_pack_start(GTK_BOX(wifi_box), list_box(&wifi_list, 196), FALSE, FALSE, 0);
 	g_signal_connect(wifi_list, "row-selected", G_CALLBACK(on_net_selected), NULL);
@@ -866,11 +926,11 @@ static GtkWidget *build_wifi(void)
 	wifi_pw = gtk_entry_new();
 	gtk_entry_set_visibility(GTK_ENTRY(wifi_pw), FALSE);
 	gtk_entry_set_input_purpose(GTK_ENTRY(wifi_pw), GTK_INPUT_PURPOSE_PASSWORD);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(wifi_pw), "Password");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(wifi_pw), _("Password"));
 	gtk_widget_set_size_request(wifi_pw, 250, -1);
 	sui_class(wifi_pw, "gs-entry");
 	g_signal_connect_swapped(wifi_pw, "activate", G_CALLBACK(wifi_join_now), NULL);
-	wifi_join = sui_button("Join", NULL, G_CALLBACK(wifi_join_now), NULL);
+	wifi_join = sui_button(_("Join"), NULL, G_CALLBACK(wifi_join_now), NULL);
 	gtk_box_pack_start(GTK_BOX(wifi_pw_row), wifi_pw, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(wifi_pw_row), wifi_join, FALSE, FALSE, 0);
 	gtk_widget_set_no_show_all(wifi_pw, TRUE);
@@ -1057,9 +1117,9 @@ static GtkWidget *form_row(GtkWidget *grid, int row, const char *caption, GtkWid
 
 static GtkWidget *build_account(void)
 {
-	GtkWidget *p = page_new(NULL, NULL, "Create a Computer Account",
-				"Fill out the following to make your account. Its password also unlocks Passwords, "
-				"where G4 Linux keeps your other passwords.");
+	GtkWidget *p = page_new(NULL, NULL, _("Create a Computer Account"),
+				_("Fill out the following to make your account. Its password also unlocks Passwords, "
+				"where G4 Linux keeps your other passwords."));
 	/* (no icon in the header: the picture is the page's) */
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 26);
 	gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
@@ -1072,7 +1132,7 @@ static GtkWidget *build_account(void)
 	gtk_container_add(GTK_CONTAINER(face_btn), face_area);
 	g_signal_connect_swapped(face_btn, "clicked", G_CALLBACK(gtk_popover_popup), NULL);
 	gtk_box_pack_start(GTK_BOX(facecol), face_btn, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(facecol), sui_label("Click to choose", "gs-small", .5, 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(facecol), sui_label(_("Click to choose"), "gs-small", .5, 0), FALSE, FALSE, 0);
 	gtk_widget_set_valign(facecol, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(row), facecol, FALSE, FALSE, 0);
 	build_face_popover();
@@ -1082,13 +1142,13 @@ static GtkWidget *build_account(void)
 	GtkWidget *grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
-	full_entry = form_row(grid, 0, "Full name:", gtk_entry_new(), "Your name");
-	login_entry = form_row(grid, 1, "Account name:", gtk_entry_new(), NULL);
+	full_entry = form_row(grid, 0, _("Full name:"), gtk_entry_new(), _("Your name"));
+	login_entry = form_row(grid, 1, _("Account name:"), gtk_entry_new(), NULL);
 	gtk_entry_set_max_length(GTK_ENTRY(login_entry), 32);
-	GtkWidget *hint = sui_label("Your login, and the name of your home folder.", "gs-small", 0, 40);
+	GtkWidget *hint = sui_label(_("Your login, and the name of your home folder."), "gs-small", 0, 40);
 	gtk_grid_attach(GTK_GRID(grid), hint, 1, 2, 1, 1);
-	pw_entry = form_row(grid, 3, "Password:", gtk_entry_new(), "Required");
-	pw2_entry = form_row(grid, 4, "Verify:", gtk_entry_new(), "Type it again");
+	pw_entry = form_row(grid, 3, _("Password:"), gtk_entry_new(), _("Required"));
+	pw2_entry = form_row(grid, 4, _("Verify:"), gtk_entry_new(), _("Type it again"));
 	gtk_entry_set_max_length(GTK_ENTRY(pw_entry), 255);       /* (what a login takes) */
 	gtk_entry_set_max_length(GTK_ENTRY(pw2_entry), 255);
 	gtk_entry_set_visibility(GTK_ENTRY(pw_entry), FALSE);
@@ -1101,7 +1161,7 @@ static GtkWidget *build_account(void)
 	gtk_box_pack_start(GTK_BOX(row), grid, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p), row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p),
-			   sui_label("This account administers the Mac: its password is asked for before changes to the system.",
+			   sui_label(_("This account administers the Mac: its password is asked for before changes to the system."),
 				     "gs-note", .5, 66), FALSE, FALSE, 8);
 	acct_error = error_label();
 	gtk_box_pack_start(GTK_BOX(p), acct_error, FALSE, FALSE, 0);
@@ -1121,17 +1181,17 @@ static gboolean account_leave(void)
 	const char *why = NULL;
 	gboolean ok_login = g_regex_match_simple("^[a-z_][a-z0-9_-]{0,31}$", login, 0, 0);
 	if (!*f)
-		why = "Type your name.", gtk_widget_grab_focus(full_entry);
+		why = _("Type your name."), gtk_widget_grab_focus(full_entry);
 	else if (strchr(f, ':') || strchr(f, ','))
-		why = "Your name can't have a colon or a comma in it.";
+		why = _("Your name can't have a colon or a comma in it.");
 	else if (!ok_login)
-		why = "Use lower-case letters and digits for the account name, starting with a letter.", gtk_widget_grab_focus(login_entry);
+		why = _("Use lower-case letters and digits for the account name, starting with a letter."), gtk_widget_grab_focus(login_entry);
 	else if (!strcmp(login, "root") || !strcmp(login, "live") || (!dry && getpwnam(login)))
-		why = "That account name is taken: choose another.", gtk_widget_grab_focus(login_entry);
+		why = _("That account name is taken: choose another."), gtk_widget_grab_focus(login_entry);
 	else if (strlen(pw) < 4)
-		why = "Choose a password of at least 4 characters.", gtk_widget_grab_focus(pw_entry);
+		why = _("Choose a password of at least 4 characters."), gtk_widget_grab_focus(pw_entry);
 	else if (strcmp(pw, pw2))
-		why = "The two passwords are different. Type them again.", gtk_widget_grab_focus(pw2_entry);
+		why = _("The two passwords are different. Type them again."), gtk_widget_grab_focus(pw2_entry);
 	show_error(acct_error, why);
 	if (why)
 		return FALSE;
@@ -1208,7 +1268,7 @@ static gboolean make_keychain(const struct passwd *pw, const char *password, cha
 		return TRUE;        /* (no keychain on this system: g4-dm makes it at the first login if it comes) */
 	char rt[] = "/run/g4-setup-kc.XXXXXX";
 	if (!mkdtemp(rt) || chown(rt, pw->pw_uid, pw->pw_gid) != 0 || chmod(rt, 0700) != 0) {
-		*err = g_strdup("Couldn't make a folder for your login passwords' service.");
+		*err = g_strdup(_("Couldn't make a folder for your login passwords' service."));
 		return FALSE;
 	}
 	g_autofree char *home = g_strdup_printf("HOME=%s", pw->pw_dir), *xrt = g_strdup_printf("XDG_RUNTIME_DIR=%s", rt);
@@ -1248,7 +1308,7 @@ static gboolean make_keychain(const struct passwd *pw, const char *password, cha
 	g_unlink(sock);
 	g_rmdir(rt);
 	if (!ok)
-		*err = g_strdup("Your login passwords couldn't be set up. The login window sets them up at your first login instead.");
+		*err = g_strdup(_("Your login passwords couldn't be set up. The login window sets them up at your first login instead."));
 	return ok;
 }
 
@@ -1304,34 +1364,41 @@ static gboolean make_steps(char **errp)
 	const Country *r = &REGIONS[region];
 	const Layout *k = &LAYOUTS[layout];
 
-	SAY("Setting the keyboard, time zone and computer name…");
+	SAY(_("Setting the keyboard, time zone and computer name…"));
 	const char *set[] = {G4_SETUP, "--keyboard", k->id, "--timezone", zone ? zone : r->zone, "--hostname", host, NULL};
 	if (!run(set, NULL, &err))
 		return FALSE;
 
-	SAY("Setting how dates, times and money are written…");
-	const char *lang = r->lang, *formats = r->formats;
+	SAY(_("Setting how dates, times and money are written…"));
+	/* The language chosen, in the region's own locale where that's in it (German in Austria: de_AT), and the
+	 * region's formats beside it where it isn't (English in Germany, German in New Zealand). */
+	const Language *g = &SUI_LANGUAGES[sui_language()];
+	gboolean english = g == SUI_LANGUAGES;
+	const char *own = region_locale(r, g->locale);
+	const char *lang = english ? r->lang : !strncmp(own, g->locale, 2) ? own : g->locale;
+	const char *formats = strcmp(own, lang) ? own : NULL;
 	if (!ensure_locale(lang))
-		lang = "en_GB.UTF-8";
+		lang = english ? "en_GB.UTF-8" : g->locale;
 	if (formats && !ensure_locale(formats))
 		formats = NULL;
 	g_autofree char *base = g_strndup(lang, strcspn(lang, "."));
+	g_autofree char *chain = english ? g_strdup_printf("%s:en_GB:en", base) : g_strdup_printf("%s:%.2s", base, base);
 	g_autoptr(GString) env = g_string_new("# Written by the Setup Assistant (the Country or Region you chose).\n");
-	g_string_append_printf(env, "LANG=\"%s\"\nLC_COLLATE=\"C.UTF-8\"\nLANGUAGE=\"%s:en_GB:en\"\n", lang, base);
+	g_string_append_printf(env, "LANG=\"%s\"\nLC_COLLATE=\"C.UTF-8\"\nLANGUAGE=\"%s\"\n", lang, chain);
 	if (formats)
-		g_string_append_printf(env, "LC_TIME=\"%s\"\nLC_MONETARY=\"%s\"\nLC_PAPER=\"%s\"\nLC_MEASUREMENT=\"%s\"\n",
-				       formats, formats, formats, formats);
+		g_string_append_printf(env, "LC_TIME=\"%s\"\nLC_NUMERIC=\"%s\"\nLC_MONETARY=\"%s\"\nLC_PAPER=\"%s\"\nLC_MEASUREMENT=\"%s\"\n",
+				       formats, formats, formats, formats, formats);
 	g_autofree char *envfile = sui_sys("/etc/env.d/02locale");
 	if (dry)
 		g_printerr("would write %s:\n%s", envfile, env->str);
 	else if (!g_file_set_contents(envfile, env->str, -1, NULL)) {
-		err = g_strdup("Couldn't write the language's settings.");
+		err = g_strdup(_("Couldn't write the language's settings."));
 		return FALSE;
 	}
 	const char *envupd[] = {"env-update", NULL};
 	run(envupd, NULL, NULL);
 
-	SAY("Making your account…");
+	SAY(_("Making your account…"));
 	GString *groups = g_string_new(NULL);
 	const char *want[] = {"wheel", "users", "audio", "video", "cdrom", "usb", "input", "plugdev", "netdev"};
 	for (guint i = 0; i < G_N_ELEMENTS(want); i++)
@@ -1356,7 +1423,7 @@ static gboolean make_steps(char **errp)
 	struct passwd fake = {.pw_name = acct_login, .pw_uid = 1000, .pw_gid = 1000, .pw_dir = (char *)"/home/test"};
 	struct passwd *pw = dry ? &fake : getpwnam(acct_login);
 	if (!pw) {
-		err = g_strdup("The account was made, but can't be found.");
+		err = g_strdup(_("The account was made, but can't be found."));
 		return FALSE;
 	}
 	g_autofree char *home = g_strdup(pw->pw_dir);
@@ -1384,7 +1451,7 @@ static gboolean make_steps(char **errp)
 	}
 	write_as(marker, mk, strlen(mk), 0644, uid, gid);
 
-	SAY("Setting up your login passwords…");
+	SAY(_("Setting up your login passwords…"));
 	g_autofree char *kc_err = NULL;
 	if (!make_keychain(pw, acct_pw, &kc_err))
 		g_printerr("g4-setup-assistant: %s\n", kc_err);     /* (not fatal: g4-dm makes it at login) */
@@ -1408,7 +1475,7 @@ static void make_all(GTask *t, gpointer src, gpointer data, GCancellable *c)
 	if (make_steps(&err))
 		g_task_return_boolean(t, TRUE);
 	else
-		g_task_return_new_error(t, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", err ? err : "Something went wrong.");
+		g_task_return_new_error(t, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", err ? err : _("Something went wrong."));
 	g_free(err);
 }
 
@@ -1420,7 +1487,7 @@ static void on_made(GObject *src, GAsyncResult *res, gpointer u)
 	making_busy = FALSE;
 	gtk_spinner_stop(GTK_SPINNER(making_spinner));
 	if (!g_task_propagate_boolean(G_TASK(res), &e)) {
-		gtk_label_set_text(GTK_LABEL(making_label), "Your account couldn't be made.");
+		gtk_label_set_text(GTK_LABEL(making_label), _("Your account couldn't be made."));
 		show_error(making_error, e->message);
 		gtk_widget_show(making_retry);
 		return;
@@ -1445,7 +1512,7 @@ static void make_start(void)
 static GtkWidget *build_making(void)
 {
 	const char *kind = sui_machine()->kind;
-	g_autofree char *title = g_strdup_printf("Setting Up Your %s", kind);
+	g_autofree char *title = g_strdup_printf(_("Setting Up Your %s"), kind);
 	GtkWidget *p = page_new(NULL, NULL, title, NULL);
 	gtk_widget_set_valign(p, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(p, TRUE);
@@ -1456,7 +1523,7 @@ static GtkWidget *build_making(void)
 	gtk_box_pack_start(GTK_BOX(p), making_label, FALSE, FALSE, 0);
 	making_error = error_label();
 	gtk_box_pack_start(GTK_BOX(p), making_error, FALSE, FALSE, 0);
-	making_retry = sui_button("Try Again", NULL, G_CALLBACK(make_start), NULL);
+	making_retry = sui_button(_("Try Again"), NULL, G_CALLBACK(make_start), NULL);
 	gtk_widget_set_halign(making_retry, GTK_ALIGN_CENTER);
 	gtk_widget_set_no_show_all(making_retry, TRUE);
 	gtk_box_pack_start(GTK_BOX(p), making_retry, FALSE, FALSE, 0);
@@ -1475,9 +1542,9 @@ static GtkWidget *build_ready(void)
 {
 	const char *kind = sui_machine()->kind;
 	g_autoptr(GdkPixbuf) logo = sui_logo(110);
-	g_autofree char *title = g_strdup_printf("Your %s Is Ready", kind);
+	g_autofree char *title = g_strdup_printf(_("Your %s Is Ready"), kind);
 	GtkWidget *p = page_new(NULL, logo, title,
-				"G4 Linux welcomes you next, then helps you choose how it looks.");
+				_("G4 Linux welcomes you next, then helps you choose how it looks."));
 	gtk_widget_set_valign(p, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(p, TRUE);
 	return p;
@@ -1490,9 +1557,9 @@ static const struct {
 	const char *id, *name;
 	unsigned light, dark;
 } ACCENTS[] = {
-	{"blue", "Blue", 0x007aff, 0x0a84ff}, {"purple", "Purple", 0x953d96, 0xa550a7}, {"pink", "Pink", 0xf74f9e, 0xf74f9e},
-	{"red", "Red", 0xe0383e, 0xff5257}, {"orange", "Orange", 0xf7821b, 0xf7821b}, {"yellow", "Yellow", 0xffc600, 0xffc600},
-	{"green", "Green", 0x62ba46, 0x62ba46}, {"graphite", "Graphite", 0x989898, 0x8c8c8c},
+	{"blue", N_("Blue"), 0x007aff, 0x0a84ff}, {"purple", N_("Purple"), 0x953d96, 0xa550a7}, {"pink", N_("Pink"), 0xf74f9e, 0xf74f9e},
+	{"red", N_("Red"), 0xe0383e, 0xff5257}, {"orange", N_("Orange"), 0xf7821b, 0xf7821b}, {"yellow", N_("Yellow"), 0xffc600, 0xffc600},
+	{"green", N_("Green"), 0x62ba46, 0x62ba46}, {"graphite", N_("Graphite"), 0x989898, 0x8c8c8c},
 };
 #define N_ACCENTS ((int)G_N_ELEMENTS(ACCENTS))
 
@@ -1638,7 +1705,7 @@ static void appearance_redraw(void)
 		gtk_widget_queue_draw(mode_tile[i]);
 	for (int i = 0; i < N_ACCENTS; i++)
 		gtk_widget_queue_draw(accent_dot[i]);
-	gtk_label_set_text(GTK_LABEL(accent_name), ACCENTS[accent].name);
+	gtk_label_set_text(GTK_LABEL(accent_name), _(ACCENTS[accent].name));
 }
 
 static void on_mode(GtkButton *b, gpointer u)
@@ -1660,11 +1727,11 @@ static void on_accent(GtkButton *b, gpointer u)
 static GtkWidget *build_appearance(void)
 {
 	appearance_load();
-	GtkWidget *p = page_new("preferences-desktop-theme", NULL, "Choose Your Look",
-				"Select an appearance to see how it looks. You can change it later in System Settings.");
+	GtkWidget *p = page_new("preferences-desktop-theme", NULL, _("Choose Your Look"),
+				_("Select an appearance to see how it looks. You can change it later in System Settings."));
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
 	gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
-	const char *names[3] = {"Light", "Dark", "Auto"};
+	const char *names[3] = {N_("Light"), N_("Dark"), N_("Auto")};
 	for (int i = 0; i < 3; i++) {
 		GtkWidget *b = gtk_button_new();
 		sui_class(b, "gs-plain");
@@ -1673,19 +1740,19 @@ static GtkWidget *build_appearance(void)
 		gtk_widget_set_size_request(mode_tile[i], 172, 118);
 		g_signal_connect(mode_tile[i], "draw", G_CALLBACK(on_mode_draw), GINT_TO_POINTER(i));
 		gtk_box_pack_start(GTK_BOX(col), mode_tile[i], FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(col), sui_label(names[i], "gs-body", .5, 0), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(col), sui_label(_(names[i]), "gs-body", .5, 0), FALSE, FALSE, 0);
 		gtk_container_add(GTK_CONTAINER(b), col);
 		g_signal_connect(b, "clicked", G_CALLBACK(on_mode), GINT_TO_POINTER(i));
 		gtk_widget_set_focus_on_click(b, FALSE);      /* (Return still means Continue) */
 		gtk_box_pack_start(GTK_BOX(row), b, FALSE, FALSE, 0);
 	}
 	gtk_box_pack_start(GTK_BOX(p), row, FALSE, FALSE, 4);
-	gtk_box_pack_start(GTK_BOX(p), sui_label("Auto is Light by day and Dark from sunset, where you are.", "gs-note", .5, 60),
+	gtk_box_pack_start(GTK_BOX(p), sui_label(_("Auto is Light by day and Dark from sunset, where you are."), "gs-note", .5, 60),
 			   FALSE, FALSE, 0);
 	GtkWidget *acc = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
 	gtk_widget_set_halign(acc, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_top(acc, 16);
-	gtk_box_pack_start(GTK_BOX(acc), sui_label("Accent colour:", "gs-body", 1, 0), FALSE, FALSE, 8);
+	gtk_box_pack_start(GTK_BOX(acc), sui_label(_("Accent colour:"), "gs-body", 1, 0), FALSE, FALSE, 8);
 	for (int i = 0; i < N_ACCENTS; i++) {
 		GtkWidget *b = gtk_button_new();
 		sui_class(b, "gs-plain");
@@ -1693,12 +1760,12 @@ static GtkWidget *build_appearance(void)
 		gtk_widget_set_size_request(accent_dot[i], 26, 26);
 		g_signal_connect(accent_dot[i], "draw", G_CALLBACK(on_accent_draw), GINT_TO_POINTER(i));
 		gtk_container_add(GTK_CONTAINER(b), accent_dot[i]);
-		gtk_widget_set_tooltip_text(b, ACCENTS[i].name);
+		gtk_widget_set_tooltip_text(b, _(ACCENTS[i].name));
 		g_signal_connect(b, "clicked", G_CALLBACK(on_accent), GINT_TO_POINTER(i));
 		gtk_widget_set_focus_on_click(b, FALSE);
 		gtk_box_pack_start(GTK_BOX(acc), b, FALSE, FALSE, 0);
 	}
-	accent_name = sui_label(ACCENTS[accent].name, "gs-note", 0, 0);
+	accent_name = sui_label(_(ACCENTS[accent].name), "gs-note", 0, 0);
 	gtk_widget_set_size_request(accent_name, 70, -1);
 	gtk_box_pack_start(GTK_BOX(acc), accent_name, FALSE, FALSE, 8);
 	gtk_box_pack_start(GTK_BOX(p), acc, FALSE, FALSE, 0);
@@ -1806,9 +1873,9 @@ static void wall_credit_update(void)
 {
 	g_autofree char *base = wallpaper ? g_path_get_basename(wallpaper) : NULL;
 	Credit *c = base ? g_hash_table_lookup(credits, base) : NULL;
-	g_autofree char *s = c ? g_markup_printf_escaped("<b>%s</b>\nPhotograph by %s · %s", c->place, c->photographer, c->licence)
-			       : base && !strcmp(base, "AltiVec.jpg") ? g_strdup("<b>AltiVec</b>\nG4 Linux's own, after the G4's vector engine")
-			       : base && !strcmp(base, "tasman.jpg") ? g_strdup("<b>Tasman</b>\nG4 Linux's own")
+	g_autofree char *s = c ? g_markup_printf_escaped(_("<b>%s</b>\nPhotograph by %s · %s"), c->place, c->photographer, c->licence)
+			       : base && !strcmp(base, "AltiVec.jpg") ? g_strdup(_("<b>AltiVec</b>\nG4 Linux's own, after the G4's vector engine"))
+			       : base && !strcmp(base, "tasman.jpg") ? g_strdup(_("<b>Tasman</b>\nG4 Linux's own"))
 			       : g_strdup("");
 	gtk_label_set_markup(GTK_LABEL(wall_credit), s);
 }
@@ -1847,8 +1914,8 @@ static void on_wall_selected(GtkFlowBox *f, gpointer u)
 
 static GtkWidget *build_wallpaper(void)
 {
-	GtkWidget *p = page_new("preferences-desktop-wallpaper", NULL, "Choose Your Desktop Picture",
-				"Photographs of the Tasman, where G4 Linux 27 takes its name.");
+	GtkWidget *p = page_new("preferences-desktop-wallpaper", NULL, _("Choose Your Desktop Picture"),
+				_("Photographs of the Tasman, where G4 Linux 27 takes its name."));
 	wall_flow = gtk_flow_box_new();
 	gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(wall_flow), GTK_SELECTION_SINGLE);
 	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(wall_flow), 4);
@@ -1902,27 +1969,27 @@ static gboolean share;              /* send a report once the assistant has clos
 
 static GtkWidget *build_diagnostics(void)
 {
-	GtkWidget *p = page_new("help-browser", NULL, "Help Improve G4 Linux",
-				"G4 Linux is tuned for each G4, model by model. A report about this Mac helps the team make it run "
-				"better on yours.");
+	GtkWidget *p = page_new("help-browser", NULL, _("Help Improve G4 Linux"),
+				_("G4 Linux is tuned for each G4, model by model. A report about this Mac helps the team make it run "
+				"better on yours."));
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	sui_class(box, "gs-info");
 	gtk_widget_set_size_request(box, 470, -1);
 	gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
-	gtk_box_pack_start(GTK_BOX(box), sui_markup("<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi "
-						    "chips, the drivers in use, and their error messages.", "gs-body", 0, 62),
+	gtk_box_pack_start(GTK_BOX(box), sui_markup(_("<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi "
+						    "chips, the drivers in use, and their error messages."), "gs-body", 0, 62),
 			   FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(box), sui_markup("<b>It never has:</b> your name, your files, your passwords, the computer's "
-						    "name, network names, or hardware addresses.", "gs-body", 0, 62),
+	gtk_box_pack_start(GTK_BOX(box), sui_markup(_("<b>It never has:</b> your name, your files, your passwords, the computer's "
+						    "name, network names, or hardware addresses."), "gs-body", 0, 62),
 			   FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p), box, FALSE, FALSE, 4);
-	share_check = gtk_check_button_new_with_label("Share a report about this Mac with the G4 Linux team");
+	share_check = gtk_check_button_new_with_label(_("Share a report about this Mac with the G4 Linux team"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(share_check), FALSE);
 	gtk_widget_set_halign(share_check, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_top(share_check, 10);
 	gtk_box_pack_start(GTK_BOX(p), share_check, FALSE, FALSE, 0);
-	share_note = sui_label("It's sent once, to G4 Linux's website, as setup finishes. Your password is asked for, "
-			       "because the report reads the system's logs.", "gs-note", .5, 66);
+	share_note = sui_label(_("It's sent once, to G4 Linux's website, as setup finishes. Your password is asked for, "
+			       "because the report reads the system's logs."), "gs-note", .5, 66);
 	gtk_box_pack_start(GTK_BOX(p), share_note, FALSE, FALSE, 0);
 	return p;
 }
@@ -1948,19 +2015,19 @@ static GtkWidget *build_done(void)
 {
 	const char *kind = sui_machine()->kind;
 	g_autoptr(GdkPixbuf) logo = sui_logo(120);
-	g_autofree char *sub = g_strdup_printf("Your %s is ready. Enjoy G4 Linux.", kind);
-	GtkWidget *p = page_new(NULL, logo, "You're All Set", sub);
+	g_autofree char *sub = g_strdup_printf(_("Your %s is ready. Enjoy G4 Linux."), kind);
+	GtkWidget *p = page_new(NULL, logo, _("You're All Set"), sub);
 	gtk_widget_set_valign(p, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(p, TRUE);
 	GtkWidget *tips = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_widget_set_halign(tips, GTK_ALIGN_CENTER);
 	const char *lines[] = {
-		"<b>System Settings</b>, in the Dock, has everything you chose here, and more.",
-		"<b>Software Update</b> brings each new G4 Linux, big and small, from the menu bar.",
-		"<b>The App Store</b> has more programs, made to run well on a G4.",
+		N_("<b>System Settings</b>, in the Dock, has everything you chose here, and more."),
+		N_("<b>Software Update</b> brings each new G4 Linux, big and small, from the menu bar."),
+		N_("<b>The App Store</b> has more programs, made to run well on a G4."),
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(lines); i++)
-		gtk_box_pack_start(GTK_BOX(tips), sui_markup(lines[i], "gs-body", 0, 64), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(tips), sui_markup(_(lines[i]), "gs-body", 0, 64), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p), tips, FALSE, FALSE, 10);
 	return p;
 }
@@ -2121,9 +2188,9 @@ static void page_buttons(void)
 	gboolean busy = !strcmp(p->id, "making");
 	gtk_widget_set_visible(back_btn, !first && !busy && strcmp(p->id, "ready") && strcmp(p->id, "done"));
 	gtk_widget_set_visible(go_btn, !busy);
-	gtk_button_set_label(GTK_BUTTON(go_btn), p->go ? p->go : "Continue");
+	gtk_button_set_label(GTK_BUTTON(go_btn), p->go ? _(p->go) : _("Continue"));
 	gtk_widget_set_visible(link_btn, !strcmp(p->id, "wifi"));
-	gtk_button_set_label(GTK_BUTTON(link_btn), "Continue Without Wi-Fi");
+	gtk_button_set_label(GTK_BUTTON(link_btn), _("Continue Without Wi-Fi"));
 	if (!strcmp(p->id, "wifi"))
 		gtk_widget_set_visible(link_btn, station && !online());
 	gtk_widget_grab_default(go_btn);
@@ -2177,14 +2244,50 @@ static const char *ASSISTANT_CSS =
 	"flowboxchild { border-radius: 6px; padding: 3px; }"
 	"flowboxchild:selected { background-color: @g4_accent; }";
 
+/* ---- Language (--system, first) ---- */
+
+static GtkWidget *language_list;
+static int built_in = -1;           /* the language the other pages were made in */
+
+static GtkWidget *build_language(void)
+{
+	return sui_language_page(&language_list, go_btn, G_CALLBACK(next_page));
+}
+
+static void language_shown(void)
+{
+	gtk_button_set_label(GTK_BUTTON(go_btn), SUI_LANGUAGES[sui_language_chosen(language_list)].go);
+	focus_selected(language_list);
+}
+
+/* The other pages, in the language chosen: made now, and made again if it changes. */
+static gboolean language_leave(void)
+{
+	sui_set_language(sui_language_chosen(language_list));
+	if (built_in == sui_language())
+		return TRUE;
+	built_in = sui_language();
+	gtk_button_set_label(GTK_BUTTON(back_btn), _("Back"));
+	layout_by_hand = layout_ready = FALSE;
+	for (int i = cur + 1; i < n_pages; i++) {
+		if (pages[i].page)
+			gtk_widget_destroy(pages[i].page);
+		pages[i].page = pages[i].build();
+		gtk_widget_show_all(pages[i].page);
+		gtk_stack_add_named(GTK_STACK(stack), pages[i].page, pages[i].id);
+	}
+	return TRUE;
+}
+
 static Page SYSTEM_PAGES[] = {
+	{"language", build_language, language_shown, language_leave, sui_language_choice, NULL, NULL},
 	{"welcome", build_welcome, NULL, NULL, NULL, NULL, NULL},
 	{"region", build_region, region_shown, NULL, NULL, NULL, NULL},
 	{"keyboard", build_keyboard, keyboard_shown, NULL, NULL, NULL, NULL},
 	{"wifi", build_wifi, wifi_shown, NULL, NULL, NULL, NULL},
 	{"account", build_account, account_shown, account_leave, NULL, NULL, NULL},
 	{"making", build_making, making_shown, NULL, NULL, NULL, NULL},
-	{"ready", build_ready, NULL, NULL, NULL, "Continue", NULL},
+	{"ready", build_ready, NULL, NULL, NULL, N_("Continue"), NULL},
 };
 
 static Page USER_PAGES[] = {
@@ -2192,7 +2295,7 @@ static Page USER_PAGES[] = {
 	{"appearance", build_appearance, NULL, NULL, NULL, NULL, NULL},
 	{"wallpaper", build_wallpaper, wallpaper_shown, NULL, NULL, NULL, NULL},
 	{"diagnostics", build_diagnostics, NULL, diagnostics_leave, NULL, NULL, NULL},
-	{"done", build_done, done_shown, done_leave, NULL, "Get Started", NULL},
+	{"done", build_done, done_shown, done_leave, NULL, N_("Get Started"), NULL},
 };
 
 int main(int argc, char **argv)
@@ -2226,10 +2329,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	g4_tr_init();
 	gdk_set_allowed_backends("x11");
 	gtk_init(&argc, &argv);
 	g_set_prgname("g4-setup-assistant");
-	g_set_application_name("Setup Assistant");
+	g_set_application_name(_("Setup Assistant"));
 	sui_init(system_mode);
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, ASSISTANT_CSS, -1, NULL);
@@ -2257,7 +2361,7 @@ int main(int argc, char **argv)
 	backdrop = sui_frosted(chosen && g_file_test(chosen, G_FILE_TEST_EXISTS) ? chosen : NULL, SW, SH, .34);
 
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(win), "Setup Assistant");
+	gtk_window_set_title(GTK_WINDOW(win), _("Setup Assistant"));
 	gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
 	gtk_window_set_default_size(GTK_WINDOW(win), SW, SH);
 	gtk_window_move(GTK_WINDOW(win), 0, 0);
@@ -2296,8 +2400,8 @@ int main(int argc, char **argv)
 	sui_class(foot, "sa-footer");
 	sui_class(foot, "gs-buttons");
 	link_btn = sui_button("", "gs-link", G_CALLBACK(next_page), NULL);
-	back_btn = sui_button("Back", NULL, G_CALLBACK(prev_page), NULL);
-	go_btn = sui_button("Continue", "suggested-action", G_CALLBACK(next_page), NULL);
+	back_btn = sui_button(_("Back"), NULL, G_CALLBACK(prev_page), NULL);
+	go_btn = sui_button(_("Continue"), "suggested-action", G_CALLBACK(next_page), NULL);
 	gtk_widget_set_can_default(go_btn, TRUE);
 	gtk_box_pack_start(GTK_BOX(foot), link_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(foot), go_btn, FALSE, FALSE, 0);
@@ -2309,7 +2413,10 @@ int main(int argc, char **argv)
 
 	pages = system_mode ? SYSTEM_PAGES : USER_PAGES;
 	n_pages = system_mode ? (int)G_N_ELEMENTS(SYSTEM_PAGES) : (int)G_N_ELEMENTS(USER_PAGES);
-	for (int i = 0; i < n_pages; i++) {
+	/* (before the login window: only the language's page until it's chosen, unless a test starts further on) */
+	gboolean ask = system_mode && sui_language_choice() && (!start_at || !strcmp(start_at, "language"));
+	built_in = ask ? -1 : sui_language();
+	for (int i = 0; i < (ask ? 1 : n_pages); i++) {
 		pages[i].page = pages[i].build();
 		gtk_stack_add_named(GTK_STACK(stack), pages[i].page, pages[i].id);
 	}

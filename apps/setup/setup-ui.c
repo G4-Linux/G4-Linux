@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "g4tr.h"
 
 /* In the theme's colours (g4_*), so Light and Dark both hold. "gs-" for G4 Setup. */
 static const char *CSS =
@@ -469,30 +470,135 @@ cairo_surface_t *sui_frosted(const char *file, int w, int h, double dim)
 
 /* ---- Words ---- */
 
+/* "1.5 GB", "1,5 GB" (g4_num) or, in French, "1,5 Go" */
+static char *sized(double v, int decimals, const char *unit)
+{
+	g_autofree char *n = g4_num(v, decimals);
+	const char *say = !strcmp(unit, "TB") ? _("%s TB") : !strcmp(unit, "GB") ? _("%s GB") : _("%s MB");
+	return g_strdup_printf(say, n);
+}
+
 char *sui_size(guint64 bytes)
 {
 	if (bytes >= 1000000000000ull)
-		return g_strdup_printf("%.1f TB", bytes / 1e12);
+		return sized(bytes / 1e12, 1, "TB");
 	if (bytes >= 100000000000ull)
-		return g_strdup_printf("%.0f GB", bytes / 1e9);
+		return sized(bytes / 1e9, 0, "GB");
 	if (bytes >= 1000000000ull)
-		return g_strdup_printf("%.1f GB", bytes / 1e9);
-	return g_strdup_printf("%.0f MB", bytes / 1e6);
+		return sized(bytes / 1e9, 1, "GB");
+	return sized(bytes / 1e6, 0, "MB");
 }
 
 char *sui_remaining(double s)
 {
 	if (s < 0)
-		return g_strdup("Estimating time remaining…");
+		return g_strdup(_("Estimating time remaining…"));
 	if (s < 60)
-		return g_strdup("Less than a minute remaining");
+		return g_strdup(_("Less than a minute remaining"));
 	int m = (int)lround(s / 60);
 	if (m <= 1)
-		return g_strdup("About a minute remaining");
+		return g_strdup(_("About a minute remaining"));
 	if (m < 60)
-		return g_strdup_printf("About %d minutes remaining", m);
+		return g_strdup_printf(P_("About %d minute remaining", "About %d minutes remaining", m), m);
 	int hrs = m / 60, rest = m % 60;
 	if (rest < 5)
-		return g_strdup_printf("About %d hour%s remaining", hrs, hrs == 1 ? "" : "s");
-	return g_strdup_printf("About %d hour%s and %d minutes remaining", hrs, hrs == 1 ? "" : "s", rest);
+		return g_strdup_printf(P_("About %d hour remaining", "About %d hours remaining", hrs), hrs);
+	/* (rest is 5 to 59: always several minutes) */
+	return g_strdup_printf(P_("About %d hour and %d minutes remaining", "About %d hours and %d minutes remaining", hrs), hrs, rest);
+}
+
+/* ---- Languages ---- */
+
+/* (These are each in their own language already: nothing here is for the translators.) */
+const Language SUI_LANGUAGES[] = {
+	{"en_NZ.UTF-8", "English", "Choose Your Language", "Continue", "NZ"},                     /* no-tr */
+	{"de_DE.UTF-8", "Deutsch", "Sprache auswählen", "Fortfahren", "DE"},                      /* no-tr */
+	{"fr_FR.UTF-8", "Français", "Choisissez votre langue", "Continuer", "FR"},                /* no-tr */
+	{"es_ES.UTF-8", "Español", "Elige tu idioma", "Continuar", "ES"},                         /* no-tr */
+	{"it_IT.UTF-8", "Italiano", "Scegli la lingua", "Continua", "IT"},                        /* no-tr */
+	{"nl_NL.UTF-8", "Nederlands", "Kies je taal", "Ga door", "NL"},                           /* no-tr */
+	{"pt_PT.UTF-8", "Português", "Escolha o seu idioma", "Continuar", "PT"},                  /* no-tr */
+	{"ja_JP.UTF-8", "日本語", "言語を選択", "続ける", "JP"},                                      /* no-tr */
+};
+const int SUI_N_LANGUAGES = G_N_ELEMENTS(SUI_LANGUAGES);
+
+int sui_language(void)
+{
+	const char *l = g_getenv("LANGUAGE");
+	if (!l || !*l || g4_tr_state != 2)
+		return 0;
+	for (int i = 1; i < SUI_N_LANGUAGES; i++)
+		if (!strncmp(SUI_LANGUAGES[i].locale, l, 2))
+			return i;
+	return 0;
+}
+
+/* English always is; another once its catalogue is there (g4linux/languages) */
+static gboolean language_ready(int i)
+{
+	const char *dir = g_getenv("G4_LOCALEDIR");
+	g_autofree char *of = g_strndup(SUI_LANGUAGES[i].locale, 2);
+	g_autofree char *mo = g_build_filename(dir ? dir : "/usr/share/locale", of, "LC_MESSAGES", "g4linux.mo", NULL);
+	return i == 0 || g_file_test(mo, G_FILE_TEST_EXISTS);
+}
+
+gboolean sui_language_choice(void)
+{
+	for (int i = 1; i < SUI_N_LANGUAGES; i++)
+		if (language_ready(i))
+			return TRUE;
+	return FALSE;
+}
+
+gboolean sui_set_language(int i)
+{
+	return i == sui_language() || g4_tr_set(SUI_LANGUAGES[i].locale);
+}
+
+int sui_language_chosen(GtkWidget *list)
+{
+	GtkListBoxRow *r = gtk_list_box_get_selected_row(GTK_LIST_BOX(list));
+	return r ? gtk_list_box_row_get_index(r) : 0;
+}
+
+static void on_language_row(GtkListBox *l, GtkListBoxRow *r, gpointer go)
+{
+	if (!r)
+		return;
+	const Language *g = &SUI_LANGUAGES[gtk_list_box_row_get_index(r)];
+	gtk_label_set_text(GTK_LABEL(g_object_get_data(G_OBJECT(l), "title")), g->title);
+	gtk_button_set_label(GTK_BUTTON(go), g->go);
+}
+
+GtkWidget *sui_language_page(GtkWidget **list, GtkWidget *go, GCallback activated)
+{
+	GtkWidget *p = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10), *title = sui_label("", "gs-title", .5, 40);
+	g_autoptr(GdkPixbuf) logo = sui_logo(96);
+	gtk_box_pack_start(GTK_BOX(p), gtk_image_new_from_pixbuf(logo), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(p), title, FALSE, FALSE, 4);
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 262);
+	sui_class(sw, "gs-box");
+	gtk_widget_set_size_request(sw, 320, -1);
+	gtk_widget_set_halign(sw, GTK_ALIGN_CENTER);
+	*list = gtk_list_box_new();
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(*list), GTK_SELECTION_BROWSE);
+	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(*list), FALSE);
+	g_object_set_data(G_OBJECT(*list), "title", title);
+	for (int i = 0; i < SUI_N_LANGUAGES; i++) {
+		GtkWidget *l = sui_label(SUI_LANGUAGES[i].name, "gs-body", 0, 0);
+		gtk_list_box_insert(GTK_LIST_BOX(*list), l, -1);
+		/* (hidden, not left out: a row's place is its language's) */
+		gtk_widget_show_all(gtk_widget_get_parent(l));
+		gtk_widget_set_no_show_all(gtk_widget_get_parent(l), TRUE);
+		gtk_widget_set_visible(gtk_widget_get_parent(l), language_ready(i));
+	}
+	g_signal_connect(*list, "row-selected", G_CALLBACK(on_language_row), go);
+	g_signal_connect_swapped(*list, "row-activated", activated, NULL);
+	gtk_container_add(GTK_CONTAINER(sw), *list);
+	gtk_box_pack_start(GTK_BOX(p), sw, FALSE, FALSE, 0);
+	gtk_list_box_select_row(GTK_LIST_BOX(*list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(*list), sui_language()));
+	return p;
 }

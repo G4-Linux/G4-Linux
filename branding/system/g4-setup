@@ -7,6 +7,8 @@
 #                                keeping this machine's name, keyboard, time zone
 #   g4-setup --hostname NAME     the computer's name
 #   g4-setup --keyboard LAYOUT   keyboard: nz-mac, gb-mac, gb, us-mac, us, de-mac, fr-mac...
+#   g4-setup --language LOCALE [FORMATS]   the words' language (de_DE.UTF-8), and the region whose
+#                                dates, money and paper to use if it isn't that locale's
 #   g4-setup --timezone ZONE     e.g. Pacific/Auckland
 #   g4-setup --root DIR ...      act on the system mounted at DIR (the installer)
 #
@@ -78,7 +80,11 @@ set_keyboard() {
 		fr-mac) kmap=fr-latin1; layout=fr; variant=mac ;;
 		es-mac) kmap=es; layout=es; variant=mac ;;
 		it-mac) kmap=it; layout=it; variant=mac ;;
-		*) die "unknown keyboard: $1 (nz-mac gb-mac gb us-mac us de-mac fr-mac es-mac it-mac)" ;;
+		pt-mac) kmap=pt-latin1; layout=pt; variant=mac ;;
+		jp-mac) kmap=jp106; layout=jp; variant=mac ;;
+		ch-de-mac) kmap=sg-latin1; layout=ch; variant=de_mac ;;
+		ch-fr-mac) kmap=fr_CH-latin1; layout=ch; variant=fr_mac ;;
+		*) die "unknown keyboard: $1 (nz-mac gb-mac gb us-mac us de-mac fr-mac es-mac it-mac pt-mac jp-mac ch-de-mac ch-fr-mac)" ;;
 	esac
 	sed -i "s/^keymap=.*/keymap=\"$kmap\"/" "$R/etc/conf.d/keymaps"
 	keymap_service
@@ -95,6 +101,33 @@ set_keyboard() {
 	[ -n "$variant" ] && printf '    Option "XkbVariant" "%s"\n' "$variant" >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
 	echo "EndSection" >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
 	say "keyboard: $1"
+}
+
+# The locales ready made on every G4 Linux: each language it speaks and each country the Setup Assistant offers
+# (compiling one on a G4 takes a while; all of them together are well under a megabyte of the disc).
+LOCALES="en_NZ en_AU en_GB en_IE en_US en_CA en_ZA en_SG de_DE de_AT de_CH fr_FR fr_BE fr_CH es_ES it_IT it_CH
+	nl_NL nl_BE pt_PT pt_BR ja_JP"
+
+# set_language LOCALE [FORMATS]: /etc/env.d/02locale, which the login window, every session and every service's
+# environment (/etc/profile.env) come from. LC_NUMERIC is the region's, for AbiWord and Gnumeric; our own programs
+# keep the decimal point in what programs read (g4tr.h).
+set_language() {
+	local lang="$1" formats="${2:-}" base chain c
+	for c in "$lang" ${formats:+"$formats"}; do
+		[[ "$c" =~ ^[a-z][a-z]_[A-Z][A-Z]\.UTF-8$ ]] || die "not a locale: $c (de_DE.UTF-8)"
+	done
+	base="${lang%%.*}"
+	case "$base" in
+		# Programs with no New Zealand English use the British (colour, not color).
+		en_*) chain="$base:en_GB:en" ;;
+		*)    chain="$base:${base%%_*}" ;;
+	esac
+	{
+		printf 'LANG="%s"\nLC_COLLATE="C.UTF-8"\nLANGUAGE="%s"\n' "$lang" "$chain"
+		[ -z "$formats" ] || [ "$formats" = "$lang" ] ||
+			for c in LC_TIME LC_NUMERIC LC_MONETARY LC_PAPER LC_MEASUREMENT; do printf '%s="%s"\n' "$c" "$formats"; done
+	} > "$R/etc/env.d/02locale"
+	say "language: $lang${formats:+, formats: $formats}"
 }
 
 # service NAME RUNLEVEL: start NAME at boot, if it is installed.
@@ -318,10 +351,10 @@ image() {
 
 	# ---- This machine: name, language, time, keyboard (the installer asks) ----
 	set_hostname powerbook
-	printf '%s\n' "en_NZ.UTF-8 UTF-8" "en_GB.UTF-8 UTF-8" "en_US.UTF-8 UTF-8" "C.UTF-8 UTF-8" > "$R/etc/locale.gen"
+	# shellcheck disable=SC2086
+	{ printf '%s.UTF-8 UTF-8\n' $LOCALES; echo "C.UTF-8 UTF-8"; } > "$R/etc/locale.gen"
 	in_root locale-gen --quiet >/dev/null 2>&1 || in_root locale-gen >/dev/null || say "(locale-gen failed)"
-	# Programs with no New Zealand English use the British (colour, not color).
-	printf 'LANG="en_NZ.UTF-8"\nLC_COLLATE="C.UTF-8"\nLANGUAGE="en_NZ:en_GB:en"\n' > "$R/etc/env.d/02locale"
+	set_language en_NZ.UTF-8
 	set_timezone Pacific/Auckland
 	set_keyboard nz-mac
 
@@ -346,6 +379,12 @@ while [ $# -gt 0 ]; do
 		--hostname) set_hostname "${2:?}"; shift ;;
 		--keyboard) set_keyboard "${2:?}"; shift ;;
 		--timezone) set_timezone "${2:?}"; shift ;;
+		--language)
+			case "${3:-}" in
+				*_*.UTF-8) set_language "${2:?}" "$3"; shift 2 ;;
+				*) set_language "${2:?}"; shift ;;
+			esac
+			in_root env-update >/dev/null 2>&1 || true ;;
 		*) die "unknown option $1" ;;
 	esac
 	shift

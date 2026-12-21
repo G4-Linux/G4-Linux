@@ -27,14 +27,15 @@
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #define BACKEND "/usr/sbin/g4-install"
 #define TAIL_SECONDS 150        /* after the copy: the account's settings, GRUB, finishing */
 
-enum { P_INTRO, P_LICENCE, P_DEST, P_MACOS, P_READY, P_INSTALL, P_DONE, P_FAILED, N_PAGES };
-static const char *PAGE_ID[N_PAGES] = {"intro", "licence", "dest", "macos", "ready", "install", "done", "failed"};
-static const int PAGE_STEP[N_PAGES] = {0, 1, 2, 2, 3, 3, 4, 4};
-static const char *STEPS[] = {"Introduction", "Licence", "Destination", "Installation", "Summary"};
+enum { P_LANGUAGE, P_INTRO, P_LICENCE, P_DEST, P_MACOS, P_READY, P_INSTALL, P_DONE, P_FAILED, N_PAGES };
+static const char *PAGE_ID[N_PAGES] = {"language", "intro", "licence", "dest", "macos", "ready", "install", "done", "failed"};
+static const int PAGE_STEP[N_PAGES] = {0, 0, 1, 2, 2, 3, 3, 4, 4};
+static const char *STEPS[] = {N_("Introduction"), N_("Licence"), N_("Destination"), N_("Installation"), N_("Summary")};
 #define N_STEPS 5
 
 typedef struct {
@@ -51,8 +52,10 @@ typedef struct {
 	GPtrArray *macos;
 } Disk;
 
-static GtkWidget *win, *stack, *step_dot[N_STEPS], *step_label[N_STEPS], *back_btn, *go_btn, *extra_btn;
-static int page = P_INTRO, step_now;
+static GtkWidget *win, *stack, *step_dot[N_STEPS], *step_label[N_STEPS], *back_btn, *go_btn, *extra_btn,
+	*language_list, *page_of[N_PAGES];
+static GtkWidget *steps_box;
+static int page = P_LANGUAGE, step_now;
 static gboolean installing, probed, probe_failed;
 static char *probe_error;
 
@@ -103,7 +106,7 @@ static char *disk_name(const Disk *d)
 	const MacOs *m = disk_macosx(d);
 	if (m && m->volume && *m->volume)
 		return g_strdup(m->volume);
-	g_autofree char *model = g_strstrip(g_strdup(d->model && *d->model && strcmp(d->model, "disk") ? d->model : "Disk"));
+	g_autofree char *model = g_strstrip(g_strdup(d->model && *d->model && strcmp(d->model, "disk") ? d->model : _("Disk")));
 	if (g_utf8_strlen(model, -1) > 26) {
 		char *sp = strchr(model, ' ');
 		if (sp && sp - model >= 3)
@@ -119,7 +122,7 @@ static char *disk_contents(const Disk *d)
 {
 	const MacOs *m = disk_macosx(d);
 	if (m && d->g4linux)
-		return g_strdup_printf("%s and %s", m->name, d->g4linux);
+		return g_strdup_printf(_("%s and %s"), m->name, d->g4linux);
 	return g_strdup(m ? m->name : d->g4linux);
 }
 
@@ -205,7 +208,7 @@ static void parse_probe(const char *out)
 	if (!ended) {
 		probe_failed = TRUE;
 		g_free(probe_error);
-		probe_error = g_strdup("The installer couldn't look at this Mac's disks.");
+		probe_error = g_strdup(_("The installer couldn't look at this Mac's disks."));
 	}
 }
 
@@ -219,8 +222,9 @@ static void on_probed(GObject *src, GAsyncResult *res, gpointer u)
 	if (!g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, &err, &e) ||
 	    !g_subprocess_get_successful(G_SUBPROCESS(src))) {
 		probe_failed = TRUE;
-		probe_error = g_strdup_printf("The installer couldn't look at this Mac's disks%s%s", err && *err ? ": " : ".",
-					      err && *err ? g_strstrip(err) : "");
+		g_free(probe_error);
+		probe_error = err && *err ? g_strdup_printf(_("The installer couldn't look at this Mac's disks: %s"), g_strstrip(err))
+					  : g_strdup(_("The installer couldn't look at this Mac's disks."));
 		g_printerr("g4-installer: --probe failed: %s\n", e ? e->message : err ? err : "");
 	}
 	if (out)
@@ -241,7 +245,7 @@ static void probe(void)
 					   G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &e);
 	if (!p) {
 		probe_failed = probed = TRUE;
-		probe_error = g_strdup_printf("The installer couldn't start: %s", e->message);
+		probe_error = g_strdup_printf(_("The installer couldn't start: %s"), e->message);
 		return;
 	}
 	g_subprocess_communicate_utf8_async(p, NULL, NULL, on_probed, NULL);
@@ -289,6 +293,48 @@ static gboolean tick_remaining(gpointer u)
 	return G_SOURCE_CONTINUE;
 }
 
+/* What g4-install says, in English, as it works and if it fails: the words here are the ones it uses (installer/g4-install:
+ * progress and fail), so that they're translated. Any other is shown as it is. */
+static const char *const SAID[] = {
+	N_("Formatting"), N_("Copying the system from the CD"), N_("Creating your account and applying the settings"),
+	N_("Installing the boot loader (GRUB)"), N_("Finishing"), N_("Done"), N_("No disk was found to install to."),
+	N_("Copying the system failed."), N_("Could not apply the settings."), N_("Could not install GRUB."),
+	N_("Could not write GRUB's menu."),
+	/* %s: a disk or a partition, /dev/sda */
+	N_("%s isn't the disk you chose any more (was a disk unplugged, or plugged in?). It was left alone. Start the installer again."),
+	N_("%s isn't the disk you chose any more (was a disk unplugged, or plugged in?). Nothing was changed. Start the installer again."),
+	N_("There is no disk %s to install to."), N_("Could not write a partition map on %s."),
+	N_("Could not read the partitions on %s."), N_("Could not make the partitions on %s."),
+	N_("Could not tell which partitions on %s are the new ones, so nothing was formatted."),
+	N_("Could not format %s."), N_("Could not mount %s."),
+};
+
+/* TEXT with its %s as NAME */
+static char *filled(const char *text, const char *name)
+{
+	const char *at = strstr(text, "%s");
+	return at ? g_strdup_printf("%.*s%s%s", (int)(at - text), text, name, at + 2) : g_strdup(text);
+}
+
+static char *said(const char *s)
+{
+	int n = 0, all = 0;
+	if (sscanf(s, "Copying the system from the disc (%d%%)%n", &n, &all) == 1 && all && !s[all])
+		return g_strdup_printf(_("Copying the system from the disc (%d%%)"), n);
+	if (g_str_has_prefix(s, "Partitioning "))
+		return g_strdup_printf(_("Partitioning %s"), s + 13);
+	for (guint i = 0; i < G_N_ELEMENTS(SAID); i++) {
+		const char *name = strstr(SAID[i], "%s"), *rest = name ? name + 2 : NULL;
+		size_t before = name ? (size_t)(name - SAID[i]) : 0;
+		if (!name || strncmp(s, SAID[i], before) || !g_str_has_suffix(s + before, rest))
+			continue;
+		g_autofree char *dev = g_strndup(s + before, strlen(s + before) - strlen(rest));
+		if (*dev && !strchr(dev, ' '))
+			return filled(_(SAID[i]), dev);
+	}
+	return g_strdup(_(s));
+}
+
 static void install_line(const char *line)
 {
 	if (g_str_has_prefix(line, "PROGRESS ")) {
@@ -298,12 +344,13 @@ static void install_line(const char *line)
 			step_started = g_get_monotonic_time();
 		pct = CLAMP(p, 0, 100);
 		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(inst_bar), pct / 100.0);
-		gtk_label_set_text(GTK_LABEL(inst_status), g_strstrip(end));
+		g_autofree char *say = said(g_strstrip(end));
+		gtk_label_set_text(GTK_LABEL(inst_status), say);
 		show_remaining();
 	} else if (g_str_has_prefix(line, "ETA ")) {
 		/* (rsync's first guesses, before it knows its speed, are left out) */
-		if (pct >= 12 && atof(line + 4) > 0) {
-			copy_eta = atof(line + 4);
+		if (pct >= 12 && g_ascii_strtod(line + 4, NULL) > 0) {
+			copy_eta = g_ascii_strtod(line + 4, NULL);
 			show_remaining();
 		}
 	} else if (g_str_has_prefix(line, "MACOS ")) {
@@ -315,7 +362,8 @@ static void install_line(const char *line)
 		show_page(P_DONE);
 	} else if (g_str_has_prefix(line, "ERROR ")) {
 		installing = FALSE;
-		gtk_label_set_text(GTK_LABEL(fail_text), line + 6);
+		g_autofree char *say = said(line + 6);
+		gtk_label_set_text(GTK_LABEL(fail_text), say);
 		show_page(P_FAILED);
 	} else if (*line) {
 		g_printerr("g4-install: %s\n", line);
@@ -334,7 +382,7 @@ static void on_line(GObject *src, GAsyncResult *res, gpointer u)
 		/* Its end: without DONE or ERROR, it stopped by itself. */
 		if (installing) {
 			installing = FALSE;
-			gtk_label_set_text(GTK_LABEL(fail_text), "The installer stopped before it had finished.");
+			gtk_label_set_text(GTK_LABEL(fail_text), _("The installer stopped before it had finished."));
 			show_page(P_FAILED);
 		}
 		g_object_unref(in);
@@ -354,7 +402,11 @@ static void install_start(void)
 {
 	const char *layout = use_free ? "free" : "erase";
 	g_autoptr(GString) a = g_string_new(NULL);
+	/* (for g4-install, never translated: the disk that was agreed to, by its name and its ID) */
 	g_string_append_printf(a, "DISK=%s\nLAYOUT=%s\nCONFIRM=%s %s %s\n", chosen->dev, layout, layout, chosen->dev, chosen->id);
+	/* (English stays as the disc has it, New Zealand's; the Setup Assistant asks for the region) */
+	if (sui_language())
+		g_string_append_printf(a, "LANGUAGE=%s\n", SUI_LANGUAGES[sui_language()].locale);
 	g_auto(GStrv) argv = backend_argv("--answers");
 	g_autoptr(GError) e = NULL;
 	GSubprocess *p = g_subprocess_newv((const char *const *)argv,
@@ -388,21 +440,22 @@ static void ask_to_install(void)
 	g_autofree char *title = NULL, *detail = NULL;
 	const char *yes;
 	if (use_free) {
-		title = g_strdup_printf("Install G4 Linux in the free space on “%s”?", name);
-		detail = g_strdup_printf("%s and everything else on this disk stay as they are.", m ? m->name : "What's on the disk");
-		yes = "Install";
+		title = g_strdup_printf(_("Install G4 Linux in the free space on “%s”?"), name);
+		detail = m ? g_strdup_printf(_("%s and everything else on this disk stay as they are."), m->name)
+			   : g_strdup(_("Everything on this disk stays as it is."));
+		yes = _("Install");
 	} else {
-		title = g_strdup_printf("Erase “%s” and install G4 Linux?", name);
-		detail = contents ? g_strdup_printf("Everything on this %s disk will be erased, including %s. This can't be undone.", size, contents)
-			   : disk_blank(chosen) ? g_strdup_printf("This %s disk is empty. It will be formatted for G4 Linux.", size)
-						: g_strdup_printf("Everything on this %s disk will be erased. This can't be undone.", size);
-		yes = "Erase and Install";
+		title = g_strdup_printf(_("Erase “%s” and install G4 Linux?"), name);
+		detail = contents ? g_strdup_printf(_("Everything on this %s disk will be erased, including %s. This can't be undone."), size, contents)
+			   : disk_blank(chosen) ? g_strdup_printf(_("This %s disk is empty. It will be formatted for G4 Linux."), size)
+						: g_strdup_printf(_("Everything on this %s disk will be erased. This can't be undone."), size);
+		yes = _("Erase and Install");
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 					      use_free ? GTK_MESSAGE_QUESTION : GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", title);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
-	gtk_window_set_title(GTK_WINDOW(d), "Install G4 Linux");
-	GtkWidget *no = gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	gtk_window_set_title(GTK_WINDOW(d), _("Install G4 Linux"));
+	GtkWidget *no = gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_ACCEPT);
 	sui_class(b, use_free ? "suggested-action" : "destructive-action");
 	/* The buttons at the right, each its own width, as the Mac's sheets have them. */
@@ -512,7 +565,7 @@ static GtkWidget *notice(const char *cls, const char *icon, GtkWidget **label)
 static GtkWidget *build_intro(void)
 {
 	const Machine *m = sui_machine();
-	GtkWidget *box = page_box("Welcome to G4 Linux");
+	GtkWidget *box = page_box(_("Welcome to G4 Linux"));
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 22);
 	gtk_widget_set_margin_top(row, 10);
 	g_autoptr(GdkPixbuf) pic = sui_machine_picture(128);
@@ -522,24 +575,24 @@ static GtkWidget *build_intro(void)
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	g_autofree char *who = *m->detail ? g_strdup_printf("%s, %s", m->name, m->detail) : g_strdup(m->name);
 	g_autofree char *lead = g_markup_printf_escaped(
-		"You'll be guided through the steps to install <b>%s</b> on this %s.",
+		_("You'll be guided through the steps to install <b>%s</b> on this %s."),
 		system_name ? system_name : "G4 Linux 27 Tasman", m->kind);
 	gtk_box_pack_start(GTK_BOX(col), sui_markup(lead, "gs-big", 0, 44), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(col), sui_label(who, "gs-note", 0, 54), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(col),
-			   sui_label("G4 Linux is made for G4 Macs alone, from the kernel to the Dock. Installing takes a "
+			   sui_label(_("G4 Linux is made for G4 Macs alone, from the kernel to the Dock. Installing takes a "
 				     "while from a CD: you'll choose a disk, then the installer does the rest. Nothing is "
-				     "changed until you agree to it.",
+				     "changed until you agree to it."),
 				     "gs-body", 0, 54), FALSE, FALSE, 4);
 	gtk_box_pack_start(GTK_BOX(col),
-			   sui_label("When it restarts, the Setup Assistant helps you choose your region and keyboard, join "
-				     "Wi-Fi and make your account.", "gs-body", 0, 54), FALSE, FALSE, 0);
+			   sui_label(_("When it restarts, the Setup Assistant helps you choose your region and keyboard, join "
+				     "Wi-Fi and make your account."), "gs-body", 0, 54), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
 	GtkWidget *l;
 	intro_power = notice("gs-warning", "battery-caution", &l);
-	g_autofree char *pw = g_strdup_printf("This %s is running on its battery. Connect the power adapter before you "
-					      "install: if it ran out part of the way, the disk would be left half-written.", m->kind);
+	g_autofree char *pw = g_strdup_printf(_("This %s is running on its battery. Connect the power adapter before you "
+					      "install: if it ran out part of the way, the disk would be left half-written."), m->kind);
 	gtk_label_set_text(GTK_LABEL(l), pw);
 	sui_hideable(intro_power);
 	gtk_widget_set_visible(intro_power, !g_strcmp0(power, "no"));
@@ -548,7 +601,7 @@ static GtkWidget *build_intro(void)
 }
 
 static const char CREDITS[] =
-	"G4 Linux 27 Tasman\n"
+	N_("G4 Linux 27 Tasman\n"
 	"Made by the G4 Linux project with Claude, in Aotearoa New Zealand.\n\n"
 	"G4 Linux is free software. Its own programs (the installer, the desktop and its apps, Software "
 	"Update) are yours to use, study, share and change under the GNU General Public License, version 2 "
@@ -568,13 +621,13 @@ static const char CREDITS[] =
 	"works from the first start, as other distributions do.\n\n"
 	"G4 Linux comes with no warranty, to the extent the law allows (sections 11 and 12 below).\n\n"
 	"Mac, PowerBook, iBook and AltiVec are trademarks of their respective owners.\n\n"
-	"────────────────────────────────────────\n\n";
+	"────────────────────────────────────────\n\n");
 
 static GtkWidget *build_licence(void)
 {
-	GtkWidget *box = page_box("Licence");
-	gtk_box_pack_start(GTK_BOX(box), sui_label("G4 Linux is free software, and it stands on others' work. Here's how "
-						   "you may use it, and who made it possible.", "gs-body", 0, 64),
+	GtkWidget *box = page_box(_("Licence"));
+	gtk_box_pack_start(GTK_BOX(box), sui_label(_("G4 Linux is free software, and it stands on others' work. Here's how "
+						   "you may use it, and who made it possible."), "gs-body", 0, 64),
 			   FALSE, FALSE, 0);
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -592,14 +645,14 @@ static GtkWidget *build_licence(void)
 	GtkTextTag *mono = gtk_text_buffer_create_tag(buf, "m", "family", "monospace", "scale", .9, NULL);
 	GtkTextIter it;
 	gtk_text_buffer_get_start_iter(buf, &it);
-	const char *nl = strchr(CREDITS, '\n');
-	gtk_text_buffer_insert_with_tags(buf, &it, CREDITS, (int)(nl - CREDITS), bold, NULL);
-	gtk_text_buffer_insert(buf, &it, nl, -1);
+	const char *credits = _(CREDITS), *nl = strchr(credits, '\n');
+	gtk_text_buffer_insert_with_tags(buf, &it, credits, nl ? (int)(nl - credits) : 0, bold, NULL);
+	gtk_text_buffer_insert(buf, &it, nl ? nl : credits, -1);
 	g_autofree char *gpl_file = sui_data("setup/COPYING"), *gpl = NULL;
 	if (g_file_get_contents(gpl_file, &gpl, NULL, NULL) && g_utf8_validate(gpl, -1, NULL))
 		gtk_text_buffer_insert_with_tags(buf, &it, gpl, -1, mono, NULL);
 	else
-		gtk_text_buffer_insert(buf, &it, "The GNU General Public License, version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html", -1);
+		gtk_text_buffer_insert(buf, &it, _("The GNU General Public License, version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html"), -1);
 	gtk_container_add(GTK_CONTAINER(sw), tv);
 	gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
 	return box;
@@ -619,11 +672,11 @@ static GtkWidget *disk_tile(Disk *d)
 	gtk_box_pack_start(GTK_BOX(b), n, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(b), sui_label(size, "gs-note", .5, 0), FALSE, FALSE, 0);
 	const MacOs *m = disk_macosx(d);
-	const char *what = m ? m->name : d->g4linux ? d->g4linux : disk_blank(d) ? "Empty" : NULL;
+	const char *what = m ? m->name : d->g4linux ? d->g4linux : disk_blank(d) ? _("Empty") : NULL;
 	if (!disk_big_enough(d))
-		what = "Too small";
+		what = _("Too small");
 	else if (d->too_big)
-		what = "Too big";
+		what = _("Too big");
 	if (what) {
 		GtkWidget *w = sui_label(what, "gs-small", .5, 18);
 		gtk_box_pack_start(GTK_BOX(b), w, FALSE, FALSE, 0);
@@ -641,7 +694,7 @@ static void dest_update(void)
 	if (page == P_DEST)
 		gtk_widget_set_sensitive(go_btn, ok);
 	if (!chosen) {
-		gtk_label_set_text(GTK_LABEL(dest_info), disks && disks->len ? "Choose a disk." : "");
+		gtk_label_set_text(GTK_LABEL(dest_info), disks && disks->len ? _("Choose a disk.") : "");
 		gtk_widget_hide(dest_options);
 		gtk_widget_hide(dest_warn);
 		return;
@@ -652,15 +705,15 @@ static void dest_update(void)
 	g_autofree char *free_size = sui_size((guint64)chosen->free_mib * 1048576), *contents = disk_contents(chosen);
 	g_autofree char *info = NULL;
 	if (!disk_big_enough(chosen))
-		info = g_strdup_printf("“%s” is too small: G4 Linux needs at least %d GB.", name, (need_mib + 1023) / 1024);
+		info = g_strdup_printf(_("“%s” is too small: G4 Linux needs at least %d GB."), name, (need_mib + 1023) / 1024);
 	else if (chosen->too_big)
-		info = g_strdup_printf("“%s” (%s) is too big: a G4 can only start from a disk of up to 2 TB.", name, size);
+		info = g_strdup_printf(_("“%s” (%s) is too big: a G4 can only start from a disk of up to 2 TB."), name, size);
 	else if (contents && has_free)
-		info = g_strdup_printf("“%s” (%s) has %s on it, and %s free.", name, size, contents, free_size);
+		info = g_strdup_printf(_("“%s” (%s) has %s on it, and %s free."), name, size, contents, free_size);
 	else if (contents)
-		info = g_strdup_printf("“%s” (%s) has %s on it.", name, size, contents);
+		info = g_strdup_printf(_("“%s” (%s) has %s on it."), name, size, contents);
 	else if (disk_blank(chosen))
-		info = g_strdup_printf("“%s” (%s) is empty.", name, size);
+		info = g_strdup_printf(_("“%s” (%s) is empty."), name, size);
 	else
 		info = g_strdup_printf("“%s” (%s).", name, size);
 	gtk_label_set_text(GTK_LABEL(dest_info), info);
@@ -669,17 +722,18 @@ static void dest_update(void)
 	gboolean offer = !strcmp(chosen->label, "mac") && (m || has_free);
 	gtk_widget_set_visible(dest_options, offer && disk_fits(chosen));
 	if (offer) {
-		g_autofree char *lf = !has_free && m ? g_strdup_printf("Install beside %s", m->name)
-				      : m ? g_strdup_printf("Install beside %s, in the free space (%s)", m->name, free_size)
-					  : g_strdup_printf("Install in the free space (%s)", free_size);
+		g_autofree char *lf = !has_free && m ? g_strdup_printf(_("Install beside %s"), m->name)
+				      : m ? g_strdup_printf(_("Install beside %s, in the free space (%s)"), m->name, free_size)
+					  : g_strdup_printf(_("Install in the free space (%s)"), free_size);
 		gtk_button_set_label(GTK_BUTTON(dest_free_radio), lf);
 		gtk_widget_set_sensitive(dest_free_radio, has_free);
 		gtk_widget_set_visible(dest_free_note, !has_free);
 		if (!has_free) {
+			/* (!has_free: offered for its Mac OS X, so there is one) */
 			g_autofree char *why = g_strdup_printf(
-				"To keep %s, first make at least %d GB of room: in Mac OS X, open Disk Utility, choose the "
-				"disk, then Partition, and make its partition smaller. Then start the installer again.",
-				m ? m->name : "what's there", (need_mib + 1023) / 1024);
+				_("To keep %s, first make at least %d GB of room: in Mac OS X, open Disk Utility, choose the "
+				"disk, then Partition, and make its partition smaller. Then start the installer again."),
+				m ? m->name : "Mac OS X", (need_mib + 1023) / 1024);
 			gtk_label_set_text(GTK_LABEL(dest_free_note), why);
 			use_free = FALSE;
 		}
@@ -692,8 +746,8 @@ static void dest_update(void)
 	gboolean erase = !use_free && disk_fits(chosen);
 	gtk_widget_set_visible(dest_warn, erase && !disk_blank(chosen));
 	if (erase) {
-		g_autofree char *w = contents ? g_strdup_printf("Everything on “%s” will be erased, including %s.", name, contents)
-					      : g_strdup_printf("Everything on “%s” will be erased.", name);
+		g_autofree char *w = contents ? g_strdup_printf(_("Everything on “%s” will be erased, including %s."), name, contents)
+					      : g_strdup_printf(_("Everything on “%s” will be erased."), name);
 		gtk_label_set_text(GTK_LABEL(dest_warn_label), w);
 	}
 }
@@ -728,8 +782,8 @@ static void fill_disks(void)
 	if (!probed)
 		return;
 	if (probe_failed || !disks || !disks->len) {
-		gtk_label_set_text(GTK_LABEL(dest_wait), probe_failed ? probe_error : "No disk was found to install to. "
-				   "Check that the Mac's own drive is connected, then start the installer again.");
+		gtk_label_set_text(GTK_LABEL(dest_wait), probe_failed ? probe_error : _("No disk was found to install to. "
+				   "Check that the Mac's own drive is connected, then start the installer again."));
 		dest_update();
 		return;
 	}
@@ -760,8 +814,8 @@ static void fill_disks(void)
 
 static GtkWidget *build_dest(void)
 {
-	GtkWidget *box = page_box("Select a Destination");
-	gtk_box_pack_start(GTK_BOX(box), sui_label("Select the disk where you want to install G4 Linux.", "gs-body", 0, 64),
+	GtkWidget *box = page_box(_("Select a Destination"));
+	gtk_box_pack_start(GTK_BOX(box), sui_label(_("Select the disk where you want to install G4 Linux."), "gs-body", 0, 64),
 			   FALSE, FALSE, 0);
 	GtkWidget *frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	sui_class(frame, "gs-box");
@@ -777,7 +831,7 @@ static GtkWidget *build_dest(void)
 	g_signal_connect(dest_flow, "selected-children-changed", G_CALLBACK(on_disk_selected), NULL);
 	/* Return (or a double-click) on a disk: Continue */
 	g_signal_connect_swapped(dest_flow, "child-activated", G_CALLBACK(on_go), NULL);
-	dest_wait = sui_label("Looking at this Mac's disks…", "gs-note", .5, 56);
+	dest_wait = sui_label(_("Looking at this Mac's disks…"), "gs-note", .5, 56);
 	gtk_widget_set_vexpand(dest_wait, TRUE);
 	gtk_box_pack_start(GTK_BOX(frame), dest_wait, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(frame), dest_flow, TRUE, TRUE, 0);
@@ -786,10 +840,10 @@ static GtkWidget *build_dest(void)
 	dest_info = sui_label("", "gs-body", 0, 70);
 	gtk_box_pack_start(GTK_BOX(box), dest_info, FALSE, FALSE, 0);
 	dest_options = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-	dest_free_radio = gtk_radio_button_new_with_label(NULL, "Install in the free space");
+	dest_free_radio = gtk_radio_button_new_with_label(NULL, _("Install in the free space"));
 	dest_free_note = sui_label("", "gs-note", 0, 66);
 	gtk_widget_set_margin_start(dest_free_note, 26);
-	dest_erase_radio = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(dest_free_radio), "Erase the whole disk and install G4 Linux");
+	dest_erase_radio = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(dest_free_radio), _("Erase the whole disk and install G4 Linux"));
 	g_signal_connect(dest_free_radio, "toggled", G_CALLBACK(on_layout), NULL);
 	g_signal_connect(dest_erase_radio, "toggled", G_CALLBACK(on_layout), NULL);
 	gtk_box_pack_start(GTK_BOX(dest_options), dest_free_radio, FALSE, FALSE, 0);
@@ -841,7 +895,7 @@ static gboolean on_key_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 
 static GtkWidget *build_macos(void)
 {
-	GtkWidget *box = page_box("Mac OS X Stays One Key Away");
+	GtkWidget *box = page_box(_("Mac OS X Stays One Key Away"));
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 26);
 	gtk_widget_set_margin_top(row, 18);
 	GtkWidget *keys = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -864,29 +918,29 @@ static void fill_macos(void)
 	gtk_container_foreach(GTK_CONTAINER(macos_text), destroy_child, NULL);
 	const MacOs *m = chosen ? disk_macosx(chosen) : NULL;
 	const char *kind = sui_machine()->kind, *name = m ? m->name : "Mac OS X";
-	g_autofree char *lead = g_markup_printf_escaped("<b>%s</b> stays on this %s, just as it is.", name, kind);
+	g_autofree char *lead = g_markup_printf_escaped(_("<b>%s</b> stays on this %s, just as it is."), name, kind);
 	gtk_box_pack_start(GTK_BOX(macos_text), sui_markup(lead, "gs-big", 0, 46), FALSE, FALSE, 0);
-	g_autofree char *a = g_strdup_printf("G4 Linux becomes the %s's startup disk. To start %s instead, press X as the %s "
-					     "starts up: a line at the top of the screen says when.", kind, name, kind);
+	g_autofree char *a = g_strdup_printf(_("G4 Linux becomes the %s's startup disk. To start %s instead, press X as the %s "
+					     "starts up: a line at the top of the screen says when."), kind, name, kind);
 	gtk_box_pack_start(GTK_BOX(macos_text), sui_label(a, "gs-body", 0, 50), FALSE, FALSE, 0);
-	g_autofree char *b = g_strdup_printf("Or hold Option as the %s chimes, and choose the disk you want.", kind);
+	g_autofree char *b = g_strdup_printf(_("Or hold Option as the %s chimes, and choose the disk you want."), kind);
 	gtk_box_pack_start(GTK_BOX(macos_text), sui_label(b, "gs-body", 0, 50), FALSE, FALSE, 0);
 	for (guint i = 0; chosen && i < chosen->macos->len; i++) {
 		const MacOs *o = g_ptr_array_index(chosen->macos, i);
 		if (!strcmp(o->kind, "macos9")) {
-			g_autofree char *c = g_strdup_printf("%s is there too: press 9 as the %s starts.", o->name, kind);
+			g_autofree char *c = g_strdup_printf(_("%s is there too: press 9 as the %s starts."), o->name, kind);
 			gtk_box_pack_start(GTK_BOX(macos_text), sui_label(c, "gs-body", 0, 50), FALSE, FALSE, 0);
 		}
 	}
 	gtk_box_pack_start(GTK_BOX(macos_text),
-			   sui_label("Your files in Mac OS X stay where they are. G4 Linux can open them from Files.", "gs-note", 0, 54),
+			   sui_label(_("Your files in Mac OS X stay where they are. G4 Linux can open them from Files."), "gs-note", 0, 54),
 			   FALSE, FALSE, 6);
 	gtk_widget_show_all(macos_text);
 }
 
 static GtkWidget *build_ready(void)
 {
-	GtkWidget *box = page_box("Ready to Install");
+	GtkWidget *box = page_box(_("Ready to Install"));
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 20);
 	gtk_widget_set_margin_top(row, 16);
 	GtkWidget *drive = sui_drive(96, FALSE);
@@ -897,7 +951,7 @@ static GtkWidget *build_ready(void)
 	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
 	GtkWidget *l;
 	ready_warn = notice("gs-warning", "battery-caution", &l);
-	gtk_label_set_text(GTK_LABEL(l), "Connect the power adapter first: the installer mustn't be stopped half way.");
+	gtk_label_set_text(GTK_LABEL(l), _("Connect the power adapter first: the installer mustn't be stopped half way."));
 	sui_hideable(ready_warn);
 	gtk_box_pack_end(GTK_BOX(box), ready_warn, FALSE, FALSE, 0);
 	return box;
@@ -909,15 +963,16 @@ static void fill_ready(void)
 	g_autofree char *name = disk_name(chosen), *size = sui_size(chosen->bytes), *contents = disk_contents(chosen);
 	const MacOs *m = disk_macosx(chosen);
 	const char *kind = sui_machine()->kind;
-	g_autofree char *lead = g_markup_printf_escaped("<b>%s</b> will be installed on the disk “%s” (%s).",
+	g_autofree char *lead = g_markup_printf_escaped(_("<b>%s</b> will be installed on the disk “%s” (%s)."),
 							system_name ? system_name : "G4 Linux 27 Tasman", name, size);
 	gtk_box_pack_start(GTK_BOX(ready_text), sui_markup(lead, "gs-big", 0, 44), FALSE, FALSE, 0);
-	g_autofree char *how = use_free ? g_strdup_printf("It goes in the free space; %s stays as it is.", m ? m->name : "the rest of the disk")
-					 : contents ? g_strdup_printf("The whole disk is erased first, %s with it.", contents)
-					     : g_strdup("The whole disk is erased first.");
+	g_autofree char *how = use_free ? (m ? g_strdup_printf(_("It goes in the free space; %s stays as it is."), m->name)
+						      : g_strdup(_("It goes in the free space; the rest of the disk stays as it is.")))
+					 : contents ? g_strdup_printf(_("The whole disk is erased first, %s with it."), contents)
+					     : g_strdup(_("The whole disk is erased first."));
 	gtk_box_pack_start(GTK_BOX(ready_text), sui_label(how, "gs-body", 0, 50), FALSE, FALSE, 0);
-	g_autofree char *after = g_strdup_printf("Copying from the CD takes a while. When it's done, the %s restarts and the "
-						 "Setup Assistant helps you make your account.", kind);
+	g_autofree char *after = g_strdup_printf(_("Copying from the CD takes a while. When it's done, the %s restarts and the "
+						 "Setup Assistant helps you make your account."), kind);
 	gtk_box_pack_start(GTK_BOX(ready_text), sui_label(after, "gs-body", 0, 50), FALSE, FALSE, 0);
 	gtk_widget_show_all(ready_text);
 	gtk_widget_set_visible(ready_warn, !g_strcmp0(power, "no"));
@@ -925,7 +980,7 @@ static void fill_ready(void)
 
 static GtkWidget *build_install(void)
 {
-	GtkWidget *box = page_box("Installing G4 Linux");
+	GtkWidget *box = page_box(_("Installing G4 Linux"));
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_widget_set_valign(col, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(col, TRUE);
@@ -933,13 +988,13 @@ static GtkWidget *build_install(void)
 	gtk_widget_set_margin_end(col, 30);
 	g_autoptr(GdkPixbuf) logo = sui_logo(96);
 	gtk_box_pack_start(GTK_BOX(col), gtk_image_new_from_pixbuf(logo), FALSE, FALSE, 10);
-	inst_status = sui_label("Starting…", "gs-body", 0, 60);
+	inst_status = sui_label(_("Starting…"), "gs-body", 0, 60);
 	gtk_label_set_ellipsize(GTK_LABEL(inst_status), PANGO_ELLIPSIZE_END);
 	gtk_box_pack_start(GTK_BOX(col), inst_status, FALSE, FALSE, 0);
 	inst_bar = gtk_progress_bar_new();
 	sui_class(inst_bar, "gs-progress");
 	gtk_box_pack_start(GTK_BOX(col), inst_bar, FALSE, FALSE, 0);
-	inst_remaining = sui_label("Estimating time remaining…", "gs-note", 0, 60);
+	inst_remaining = sui_label(_("Estimating time remaining…"), "gs-note", 0, 60);
 	gtk_box_pack_start(GTK_BOX(col), inst_remaining, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), col, TRUE, TRUE, 0);
 	return box;
@@ -983,7 +1038,7 @@ static gboolean on_badge_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 
 static GtkWidget *result_page(const char *title, gboolean ok, GtkWidget **text)
 {
-	GtkWidget *box = page_box("Summary");
+	GtkWidget *box = page_box(_("Summary"));
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 	gtk_widget_set_valign(col, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(col, TRUE);
@@ -996,7 +1051,7 @@ static GtkWidget *result_page(const char *title, gboolean ok, GtkWidget **text)
 	gtk_widget_set_halign(*text, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(col), *text, FALSE, FALSE, 0);
 	if (!ok)
-		gtk_box_pack_start(GTK_BOX(col), sui_label("The details are in /var/log/g4-install.log.", "gs-note", .5, 60), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(col), sui_label(_("The details are in /var/log/g4-install.log."), "gs-note", .5, 60), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), col, TRUE, TRUE, 0);
 	return box;
 }
@@ -1006,18 +1061,19 @@ static void fill_done(void)
 	gtk_container_foreach(GTK_CONTAINER(done_text), destroy_child, NULL);
 	const char *kind = sui_machine()->kind;
 	g_autofree char *name = disk_name(chosen);
-	g_autofree char *a = g_strdup_printf("G4 Linux is installed on “%s”. When the %s restarts, the Setup Assistant helps you "
-					     "choose your region and make your account.", name, kind);
+	g_autofree char *a = g_strdup_printf(_("G4 Linux is installed on “%s”. When the %s restarts, the Setup Assistant helps you "
+					     "choose your region and make your account."), name, kind);
 	gtk_box_pack_start(GTK_BOX(done_text), sui_label(a, "gs-body", .5, 58), FALSE, FALSE, 0);
 	if (macos_after) {
-		g_autofree char *b = g_strdup_printf("%s is still here: press X as the %s starts, or hold Option as it chimes.",
+		g_autofree char *b = g_strdup_printf(_("%s is still here: press X as the %s starts, or hold Option as it chimes."),
 						     macos_after, kind);
 		gtk_box_pack_start(GTK_BOX(done_text), sui_label(b, "gs-body", .5, 58), FALSE, FALSE, 0);
 	}
 	if (nvram_note)
 		gtk_box_pack_start(GTK_BOX(done_text), sui_label(nvram_note, "gs-note", .5, 66), FALSE, FALSE, 0);
-	g_autofree char *c = g_strdup_printf("Hold the %s button as the %s restarts, and the CD comes out.",
-					     sui_machine_is_laptop() ? "trackpad" : "mouse", kind);
+	g_autofree char *c = g_strdup_printf(sui_machine_is_laptop()
+						     ? _("Hold the trackpad button as the %s restarts, and the CD comes out.")
+						     : _("Hold the mouse button as the %s restarts, and the CD comes out."), kind);
 	gtk_box_pack_start(GTK_BOX(done_text), sui_label(c, "gs-note", .5, 58), FALSE, FALSE, 4);
 	gtk_widget_show_all(done_text);
 }
@@ -1029,6 +1085,7 @@ static void show_page(int p)
 	page = p;
 	step_now = PAGE_STEP[p];
 	steps_update();
+	gtk_widget_set_opacity(steps_box, p == P_LANGUAGE ? 0 : 1);     /* (they are in the last language until this one is chosen) */
 	if (p == P_MACOS)
 		fill_macos();
 	else if (p == P_READY)
@@ -1037,21 +1094,62 @@ static void show_page(int p)
 		fill_done();
 	gtk_stack_set_visible_child_name(GTK_STACK(stack), PAGE_ID[p]);
 
-	gtk_widget_set_visible(back_btn, p > P_INTRO && p < P_INSTALL);
+	gtk_widget_set_visible(back_btn, p > (sui_language_choice() ? P_LANGUAGE : P_INTRO) && p < P_INSTALL);
 	gtk_widget_set_visible(go_btn, p != P_INSTALL);
 	gtk_widget_set_visible(extra_btn, p == P_DONE);
 	gtk_widget_set_sensitive(go_btn, TRUE);
 	sui_class(go_btn, "suggested-action");
-	const char *go = p == P_READY ? "Install…" : p == P_DONE ? "Restart" : p == P_FAILED ? "Quit" : "Continue";
+	const char *go = p == P_LANGUAGE ? SUI_LANGUAGES[sui_language_chosen(language_list)].go : p == P_READY ? _("Install…") : p == P_DONE ? _("Restart") : p == P_FAILED ? _("Quit") : _("Continue");
 	gtk_button_set_label(GTK_BUTTON(go_btn), go);
 	if (p == P_DEST)
 		dest_update();
 	gtk_widget_grab_default(go_btn);
-	if (p != P_INSTALL)
+	if (p == P_LANGUAGE)
+		gtk_widget_grab_focus(GTK_WIDGET(gtk_list_box_get_selected_row(GTK_LIST_BOX(language_list))));
+	else if (p != P_INSTALL)
 		gtk_widget_grab_focus(go_btn);
 	/* For the tests' pictures: the page shown, on standard error. */
 	if (g_getenv("G4_SETUP_SAY_PAGE"))
 		g_printerr("page: %s\n", PAGE_ID[p]);
+}
+
+/* A page put in its place, with its margins. */
+static void add_page(int i, GtkWidget *pg)
+{
+	gtk_widget_set_margin_top(pg, 22);
+	gtk_widget_set_margin_bottom(pg, 16);
+	gtk_widget_set_margin_start(pg, 26);
+	gtk_widget_set_margin_end(pg, 26);
+	gtk_stack_add_named(GTK_STACK(stack), pg, PAGE_ID[i]);
+	page_of[i] = pg;
+}
+
+/* Every word in the language chosen: the other pages are made now, and again if it changes. */
+static void speak(void)
+{
+	static int in = -1;
+	sui_set_language(sui_language_chosen(language_list));
+	if (in == sui_language())
+		return;
+	in = sui_language();
+	gtk_window_set_title(GTK_WINDOW(win), _("Install G4 Linux"));
+	for (int i = 0; i < N_STEPS; i++)
+		gtk_label_set_text(GTK_LABEL(step_label[i]), _(STEPS[i]));
+	gtk_button_set_label(GTK_BUTTON(extra_btn), _("Not Now"));
+	gtk_button_set_label(GTK_BUTTON(back_btn), _("Go Back"));
+	GtkWidget *(*build[N_PAGES])(void) = {NULL, build_intro, build_licence, build_dest, build_macos, build_ready, build_install, NULL, NULL};
+	chosen = NULL;
+	for (int i = P_INTRO; i < N_PAGES; i++) {
+		if (page_of[i])
+			gtk_widget_destroy(page_of[i]);
+		add_page(i, build[i] ? build[i]() : i == P_DONE ? result_page(_("The installation was completed successfully."), TRUE, &done_text)
+								: result_page(_("The installation failed."), FALSE, &fail_text));
+		gtk_widget_show_all(page_of[i]);
+	}
+	if (probed) {
+		gtk_widget_set_visible(intro_power, !g_strcmp0(power, "no"));
+		fill_disks();
+	}
 }
 
 static gboolean wants_macos_page(void)
@@ -1077,6 +1175,7 @@ static void on_go(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
 	switch (page) {
+	case P_LANGUAGE: speak(); show_page(P_INTRO); break;
 	case P_INTRO: show_page(P_LICENCE); break;
 	case P_LICENCE: show_page(P_DEST); break;
 	case P_DEST:
@@ -1090,10 +1189,17 @@ static void on_go(GtkButton *b, gpointer u)
 	}
 }
 
+/* (a double-click or Return in the list) */
+static void language_go(void)
+{
+	on_go(NULL, NULL);
+}
+
 static void on_back(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
 	switch (page) {
+	case P_INTRO: show_page(P_LANGUAGE); break;
 	case P_LICENCE: show_page(P_INTRO); break;
 	case P_DEST: show_page(P_LICENCE); break;
 	case P_MACOS: show_page(P_DEST); break;
@@ -1113,9 +1219,9 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 	if (!installing)
 		return FALSE;
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
-					      "G4 Linux is being installed.");
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Stopping now would leave the disk half-written. "
-						 "The installer closes by itself when it has finished.");
+					      _("G4 Linux is being installed."));
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Stopping now would leave the disk half-written. "
+						 "The installer closes by itself when it has finished."));
 	gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	return TRUE;
@@ -1133,9 +1239,10 @@ static const char *INSTALLER_CSS =
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	gtk_init(&argc, &argv);
 	g_set_prgname("g4-installer");
-	g_set_application_name("Install G4 Linux");
+	g_set_application_name(_("Install G4 Linux"));
 	sui_init(FALSE);
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, INSTALLER_CSS, -1, NULL);
@@ -1143,7 +1250,7 @@ int main(int argc, char **argv)
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(win), "Install G4 Linux");
+	gtk_window_set_title(GTK_WINDOW(win), _("Install G4 Linux"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-install");
 	gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -1160,7 +1267,7 @@ int main(int argc, char **argv)
 	gtk_widget_set_app_paintable(side, FALSE);
 	g_signal_connect(side, "draw", G_CALLBACK(on_sidebar_draw), NULL);
 	gtk_widget_set_margin_top(side, 0);
-	GtkWidget *steps = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	GtkWidget *steps = steps_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_widget_set_margin_top(steps, 52);
 	gtk_widget_set_margin_start(steps, 22);
 	for (int i = 0; i < N_STEPS; i++) {
@@ -1168,7 +1275,7 @@ int main(int argc, char **argv)
 		step_dot[i] = gtk_drawing_area_new();
 		gtk_widget_set_size_request(step_dot[i], 12, 18);
 		g_signal_connect(step_dot[i], "draw", G_CALLBACK(on_dot_draw), GINT_TO_POINTER(i));
-		step_label[i] = sui_label(STEPS[i], "gi-step", 0, 0);
+		step_label[i] = sui_label(_(STEPS[i]), "gi-step", 0, 0);
 		gtk_box_pack_start(GTK_BOX(row), step_dot[i], FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(row), step_label[i], FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(steps), row, FALSE, FALSE, 0);
@@ -1183,35 +1290,28 @@ int main(int argc, char **argv)
 	gtk_stack_set_transition_duration(GTK_STACK(stack), 160);
 	gtk_widget_set_size_request(stack, 556, 432);
 	gtk_container_set_border_width(GTK_CONTAINER(stack), 0);
-	GtkWidget *(*build[N_PAGES])(void) = {build_intro, build_licence, build_dest, build_macos, build_ready, build_install, NULL, NULL};
-	for (int i = 0; i < N_PAGES; i++) {
-		GtkWidget *pg = build[i] ? build[i]() : i == P_DONE ? result_page("The installation was completed successfully.", TRUE, &done_text)
-									: result_page("The installation failed.", FALSE, &fail_text);
-		gtk_widget_set_margin_top(pg, 22);
-		gtk_widget_set_margin_bottom(pg, 16);
-		gtk_widget_set_margin_start(pg, 26);
-		gtk_widget_set_margin_end(pg, 26);
-		gtk_stack_add_named(GTK_STACK(stack), pg, PAGE_ID[i]);
-	}
 	gtk_box_pack_start(GTK_BOX(right), stack, TRUE, TRUE, 0);
 	GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	sui_class(bottom, "gi-bottom");
 	sui_class(bottom, "gs-buttons");
 	gtk_container_set_border_width(GTK_CONTAINER(bottom), 14);
 	gtk_widget_set_size_request(bottom, -1, 58);     /* (the same height while the buttons are away) */
-	extra_btn = sui_button("Not Now", NULL, G_CALLBACK(on_not_now), NULL);
-	back_btn = sui_button("Go Back", NULL, G_CALLBACK(on_back), NULL);
-	go_btn = sui_button("Continue", "suggested-action", G_CALLBACK(on_go), NULL);
+	extra_btn = sui_button(_("Not Now"), NULL, G_CALLBACK(on_not_now), NULL);
+	back_btn = sui_button(_("Go Back"), NULL, G_CALLBACK(on_back), NULL);
+	go_btn = sui_button(_("Continue"), "suggested-action", G_CALLBACK(on_go), NULL);
 	gtk_widget_set_can_default(go_btn, TRUE);
 	gtk_box_pack_end(GTK_BOX(bottom), go_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(bottom), back_btn, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(bottom), extra_btn, FALSE, FALSE, 0);
 	gtk_widget_set_no_show_all(extra_btn, TRUE);
+	/* The language first; speak() makes the others, and makes them again if another is chosen */
+	add_page(P_LANGUAGE, sui_language_page(&language_list, go_btn, G_CALLBACK(language_go)));
 	gtk_box_pack_start(GTK_BOX(right), bottom, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), right, TRUE, TRUE, 0);
 
 	gtk_widget_show_all(win);
-	show_page(P_INTRO);
+	speak();      /* (in the language as it is: most people go straight on, and the window keeps its size) */
+	show_page(sui_language_choice() ? P_LANGUAGE : P_INTRO);
 	probe();
 	gtk_main();
 	return 0;

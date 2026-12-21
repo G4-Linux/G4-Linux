@@ -13,9 +13,9 @@
 #                                            person would, checking what it asked for
 # Run in the VM: bin/forge run apps/setup/tests/run.sh build
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 SRC=$REPO/apps/setup
-T=/tmp/g4setup
+T=${G4SETUP_T:-/tmp/g4setup}
 B=$T/build
 R=$T/root
 BR=$HOME/work/buildroot-ppc
@@ -32,6 +32,9 @@ export G4_INSTALL_BACKEND=$SRC/tests/fake-install FAKE_LOG=$T/fake-install.log
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>$BR/usr/share/fonts/inter</dir><cachedir>$T/fccache</cachedir></fontconfig>
 CONF
+# The catalogues, so that there's a language to choose (the first page).
+export G4_LOCALEDIR=$T/mo
+for p in $REPO/languages/po/*.po; do l=${p##*/}; python3 -B $REPO/languages/g4tr.py compile "$p" "$T/mo/${l%.po}/LC_MESSAGES/g4linux.mo" > /dev/null; done
 settings_ini() { printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\ngtk-enable-animations = %s\n' "${1:-false}" > $T/config/gtk-3.0/settings.ini; }
 settings_ini
 
@@ -70,14 +73,16 @@ DEV
 }
 
 xstart() {   # xstart WxH [desktop]: a fresh X server of that size (with the wallpaper on it)
-	pkill -f "Xvfb $DPY " 2>/dev/null; sleep .5
-	setsid Xvfb $DPY -screen 0 "${1}x24" -nolisten tcp +extension RANDR > $T/xvfb.log 2>&1 < /dev/null &
+	group_stop "$WM" "$XV"; WM=; sleep .5
+	setsid Xvfb $DPY -screen 0 "${1}x24" -nolisten tcp +extension RANDR > $T/xvfb.log 2>&1 < /dev/null & XV=$!
 	for _ in $(seq 50); do xdpyinfo > /dev/null 2>&1 && break; sleep .1; done
 	[ "${2:-}" = desktop ] && display -window root -resize "${1}^" -gravity center -extent "$1" \
 		$R/usr/share/g4linux/wallpapers/aoraki-dusk.jpg 2>/dev/null
 }
-wm() { setsid /tmp/g4s/wm/g4-wm > $T/wm.log 2>&1 < /dev/null & sleep 1; }
-stop() { pkill -f "$B/g4-installer" ; pkill -f "$B/g4-setup-assistant"; sleep .4; }
+wm() { setsid ${G4SETUP_WM:-/tmp/g4s/wm/g4-wm} > $T/wm.log 2>&1 < /dev/null & WM=$!; sleep 1; }
+. "$REPO/scripts/tests/own-procs.sh"
+APP= XV= WM=
+stop() { group_stop "$APP"; APP=; sleep .4; }
 shot() { import -window root "$1"; echo "   ${1#$REPO/}"; }
 page_is() {   # page_is LOG ID [SECONDS]: wait until the app says it's showing ID
 	for _ in $(seq $(( ${3:-6} * 10 ))); do [ "$(grep '^page: ' "$1" | tail -n 1)" = "page: $2" ] && return 0; sleep .1; done
@@ -108,8 +113,8 @@ click_in() {
 installer_shots() {   # installer_shots SIZE DIR
 	local size=$1 d=$2 log=$T/installer.log
 	xstart "$size" desktop; wm
-	FAKE_SCENARIO=macos-free FAKE_SPEED=1.2 setsid $B/g4-installer > $log 2>&1 < /dev/null &
-	page_is $log intro 10; sleep 2; shot $d/i01-introduction.png
+	FAKE_SCENARIO=macos-free FAKE_SPEED=1.2 setsid $B/g4-installer > $log 2>&1 < /dev/null & APP=$!
+	page_is $log language 10; sleep 2; xdotool key Return; page_is $log intro; sleep .6; shot $d/i01-introduction.png
 	xdotool key Return; page_is $log licence; sleep .8; shot $d/i02-licence.png
 	xdotool key Return; page_is $log dest; sleep 1.5; shot $d/i03-destination-beside-macos.png
 	# (the free space beside Mac OS X is chosen first, so Mac OS X's page comes next)
@@ -123,27 +128,27 @@ installer_shots() {   # installer_shots SIZE DIR
 	page_is $log done 60; sleep 1; shot $d/i08-done.png
 	stop
 	# Erase: a disk with Mac OS X and no room beside it
-	FAKE_SCENARIO=macos-full FAKE_SPEED=.2 setsid $B/g4-installer > $log 2>&1 < /dev/null &
-	page_is $log intro 10; sleep 2; xdotool key Return; page_is $log licence; xdotool key Return; page_is $log dest; sleep 1.5
+	FAKE_SCENARIO=macos-full FAKE_SPEED=.2 setsid $B/g4-installer > $log 2>&1 < /dev/null & APP=$!
+	page_is $log language 10; sleep 2; xdotool key Return; page_is $log intro; sleep .3; xdotool key Return; page_is $log licence; xdotool key Return; page_is $log dest; sleep 1.5
 	shot $d/i09-destination-erase-warning.png
 	xdotool key Return; page_is $log ready; sleep .8; xdotool key Return; sleep 1.5
 	shot $d/i10-confirm-erase-and-install.png
 	xdotool key Escape; sleep .6
 	stop
 	# A failed install
-	FAKE_SCENARIO=fail FAKE_SPEED=.2 setsid $B/g4-installer > $log 2>&1 < /dev/null &
-	page_is $log intro 10; sleep 2; xdotool key Return; page_is $log licence; xdotool key Return; page_is $log dest; sleep 1
+	FAKE_SCENARIO=fail FAKE_SPEED=.2 setsid $B/g4-installer > $log 2>&1 < /dev/null & APP=$!
+	page_is $log language 10; sleep 2; xdotool key Return; page_is $log intro; sleep .3; xdotool key Return; page_is $log licence; xdotool key Return; page_is $log dest; sleep 1
 	xdotool key Return; page_is $log macos; xdotool key Return; page_is $log ready; xdotool key Return; sleep 1.2
 	xdotool key Return
 	page_is $log failed 30; sleep .8; shot $d/i11-failed.png
 	stop
 	# On battery, an empty disk and a USB stick
-	FAKE_SCENARIO=blank FAKE_POWER=no setsid $B/g4-installer > $log 2>&1 < /dev/null &
-	page_is $log intro 10; sleep 2; shot $d/i12-introduction-on-battery.png
+	FAKE_SCENARIO=blank FAKE_POWER=no setsid $B/g4-installer > $log 2>&1 < /dev/null & APP=$!
+	page_is $log language 10; sleep 2; xdotool key Return; page_is $log intro; sleep .6; shot $d/i12-introduction-on-battery.png
 	xdotool key Return; page_is $log licence; xdotool key Return; page_is $log dest; sleep 1.2
 	shot $d/i13-destination-empty-disk.png
 	stop
-	pkill -f "g4s/wm/g4-wm" 2>/dev/null
+	group_stop "$WM"; WM=
 }
 
 assistant_shots() {   # assistant_shots SIZE DIR
@@ -151,27 +156,27 @@ assistant_shots() {   # assistant_shots SIZE DIR
 	# Before the login window: no window manager, as root would see it (here: changing nothing).
 	xstart "$size"
 	pretend
-	G4_SETUP_DRY=1 G4_IWD_BUS=session dbus-run-session -- bash -c "
+	G4_SETUP_DRY=1 G4_IWD_BUS=session setsid dbus-run-session -- bash -c "
 		python3 $REPO/scripts/tests/mock-iwd.py > $T/iwd.log 2>&1 &
 		sleep 1
-		exec $B/g4-setup-assistant --system" > $log 2>&1 < /dev/null &
-	page_is $log welcome 10; sleep 1.4; shot $d/a01-welcome.png
+		exec $B/g4-setup-assistant --system" > $log 2>&1 < /dev/null & APP=$!
+	page_is $log language 10; sleep 1; xdotool key Return; page_is $log welcome; sleep 1.4; shot $d/a01-welcome.png
 	xdotool key Return; page_is $log region; sleep 1; shot $d/a02-region.png
 	xdotool key Return; page_is $log keyboard; sleep 1; shot $d/a03-keyboard.png
 	xdotool key Return; page_is $log wifi; sleep 2; shot $d/a04-wifi.png
 	stop
 	# Wi-Fi with a network chosen and its password typed; then the account, filled in
-	G4_SETUP_DRY=1 G4_IWD_BUS=session dbus-run-session -- bash -c "
+	G4_SETUP_DRY=1 G4_IWD_BUS=session setsid dbus-run-session -- bash -c "
 		python3 $REPO/scripts/tests/mock-iwd.py > $T/iwd.log 2>&1 &
 		sleep 1
-		exec $B/g4-setup-assistant --system --page wifi" > $log 2>&1 < /dev/null &
+		exec $B/g4-setup-assistant --system --page wifi" > $log 2>&1 < /dev/null & APP=$!
 	page_is $log wifi 10; sleep 2
 	# the list's first row ("Kiwi Home"), clicked, then its password
 	first_row ${size%x*} ${size#*x}; sleep .8
 	xdotool type --delay 30 'g4linux2026'; sleep .5; shot $d/a05-wifi-password.png
 	xdotool key Return; sleep 2.5; shot $d/a06-wifi-joined.png
 	stop
-	G4_SETUP_DRY=1 setsid $B/g4-setup-assistant --system --page account > $log 2>&1 < /dev/null &
+	G4_SETUP_DRY=1 setsid $B/g4-setup-assistant --system --page account > $log 2>&1 < /dev/null & APP=$!
 	page_is $log account 10; sleep 1; shot $d/a07-account-empty.png
 	xdotool type --delay 25 'Aroha Ngata'; xdotool key Tab Tab; xdotool type --delay 25 'tasman27'; xdotool key Tab
 	xdotool type --delay 25 'tasman27'; sleep .5; shot $d/a08-account-filled.png
@@ -187,10 +192,10 @@ assistant_shots() {   # assistant_shots SIZE DIR
 	xstart "$size" desktop; wm
 	rm -rf $T/config/g4linux; mkdir -p $T/config/g4linux
 	echo marker > $T/config/g4linux/setup-user
-	G4_SETUP_ONLINE=0 G4_IWD_BUS=session dbus-run-session -- bash -c "
+	G4_SETUP_ONLINE=0 G4_IWD_BUS=session setsid dbus-run-session -- bash -c "
 		python3 $REPO/scripts/tests/mock-iwd.py > $T/iwd.log 2>&1 &
 		sleep 1
-		exec $B/g4-setup-assistant --after-film" > $log 2>&1 < /dev/null &
+		exec $B/g4-setup-assistant --after-film" > $log 2>&1 < /dev/null & APP=$!
 	page_is $log wifi 10; sleep 2; shot $d/a11-after-film-wifi.png
 	xdotool key Return; page_is $log appearance; sleep 1; shot $d/a12-appearance.png
 	xdotool key Return; page_is $log wallpaper; sleep 1.2; shot $d/a13-wallpaper.png
@@ -201,10 +206,10 @@ assistant_shots() {   # assistant_shots SIZE DIR
 	echo marker > $T/config/g4linux/setup-user
 	printf 'mode=dark\naccent=purple\n' > $T/config/g4linux/appearance
 	settings_ini; sed -i 's/G4$/G4/' $T/config/gtk-3.0/settings.ini
-	G4_SETUP_ONLINE=1 setsid $B/g4-setup-assistant --after-film --page appearance > $log 2>&1 < /dev/null &
+	G4_SETUP_ONLINE=1 setsid $B/g4-setup-assistant --after-film --page appearance > $log 2>&1 < /dev/null & APP=$!
 	page_is $log appearance 10; sleep 1; shot $d/a16-appearance-dark-chosen.png
 	stop
-	pkill -f "g4s/wm/g4-wm" 2>/dev/null
+	group_stop "$WM"; WM=
 }
 
 case "${1:-}" in
@@ -226,7 +231,7 @@ shots)
 		installer_shots "$size" "$d"
 		assistant_shots "$size" "$d"
 	done
-	pkill -f "Xvfb $DPY " ;;
+	group_stop "$XV" ;;
 flow)
 	"$SRC/tests/flow.sh" ;;
 *) sed -n '3,16p' "$0" ;;
