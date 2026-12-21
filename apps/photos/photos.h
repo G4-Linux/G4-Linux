@@ -119,6 +119,7 @@ GHashTable *db_known(Db *d);                 /* path -> Known, every photo index
 void db_put(Db *d, const char *path, gint64 mtime, gint64 size, const Exif *x);
 void db_drop(Db *d, const char *path);
 int db_count(void);
+extern void (*db_not_saved)(const char *why);  /* called when a change couldn't be written */
 
 /* ---- Keeping it in step (scan.c) ---- */
 
@@ -217,6 +218,8 @@ void window_show_photo(Photo *p);
 void window_after_import(gint64 import_id);
 void window_back_to_grid(void);
 void window_toast(const char *text);
+void window_alert(const char *what, const char *why);
+void window_not_saved(const char *why);
 gboolean window_dark(void);
 GPtrArray *window_library(void);
 Photo *library_find(gint64 id);

@@ -112,6 +112,36 @@ static sqlite3_stmt *prep(Db *d, const char *sql)
 	return st;
 }
 
+void (*db_not_saved)(const char *why);
+
+static gboolean say_not_saved(gpointer full)
+{
+	if (db_not_saved)
+		db_not_saved(GPOINTER_TO_INT(full) ? "The disk is full. Make some room, then do it again."
+						   : "The library couldn’t be written. Is your disk full, or your home folder read-only?");
+	return G_SOURCE_REMOVE;
+}
+
+/* A change that wasn't written: it's told (from any thread), never passed over. */
+static gboolean not_saved(Db *d, const char *what)
+{
+	int rc = sqlite3_errcode(d->s);
+	g_printerr("g4-photos: %s: %s\n", what, sqlite3_errmsg(d->s));
+	g_idle_add(say_not_saved, GINT_TO_POINTER(rc == SQLITE_FULL));
+	return FALSE;
+}
+
+/* A statement that changes something, done and freed. */
+static gboolean change(Db *d, sqlite3_stmt *st)
+{
+	if (!st)
+		return FALSE;
+	int rc = sqlite3_step(st);
+	gboolean ok = rc == SQLITE_DONE || rc == SQLITE_ROW || not_saved(d, "a change");
+	sqlite3_finalize(st);
+	return ok;
+}
+
 static void run(Db *d, const char *sql, gint64 a, gint64 b, const char *t)
 {
 	sqlite3_stmt *st = prep(d, sql);
@@ -128,8 +158,7 @@ static void run(Db *d, const char *sql, gint64 a, gint64 b, const char *t)
 		else
 			sqlite3_bind_null(st, 3);
 	}
-	sqlite3_step(st);
-	sqlite3_finalize(st);
+	change(d, st);
 }
 
 void db_begin(Db *d)
@@ -139,7 +168,10 @@ void db_begin(Db *d)
 
 void db_commit(Db *d)
 {
-	sqlite3_exec(d->s, "COMMIT", NULL, NULL, NULL);
+	if (sqlite3_exec(d->s, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
+		not_saved(d, "COMMIT");
+		sqlite3_exec(d->s, "ROLLBACK", NULL, NULL, NULL);   /* (or all that came after would be lost too) */
+	}
 }
 
 /* ---- Photos ---- */
@@ -275,8 +307,7 @@ void db_set_deleted(gint64 id, const char *trash_name, gint64 when)
 	else
 		sqlite3_bind_null(st, 2);
 	sqlite3_bind_int64(st, 3, trash_name ? when : 0);
-	sqlite3_step(st);
-	sqlite3_finalize(st);
+	change(main_db, st);
 }
 
 void db_forget(gint64 id)
@@ -301,8 +332,7 @@ void db_update_after_turn(Photo *p)
 	sqlite3_bind_int(s, 4, x.w);
 	sqlite3_bind_int(s, 5, x.h);
 	sqlite3_bind_int(s, 6, x.orient);
-	sqlite3_step(s);
-	sqlite3_finalize(s);
+	change(main_db, s);
 	p->mtime = st.st_mtime;
 	p->size = st.st_size;
 	p->orient = (guint8)x.orient;
@@ -376,8 +406,8 @@ gint64 db_put_full(Db *d, const char *path, gint64 mtime, gint64 size, const Exi
 	sqlite3_bind_int(st, 18, x->has_gps);
 	sqlite3_bind_int64(st, 19, import_id);
 	bind_text_or_null(st, 20, hash);
-	sqlite3_step(st);
-	sqlite3_finalize(st);
+	if (!change(d, st))
+		return 0;
 	sqlite3_stmt *q = prep(d, "SELECT id FROM photos WHERE path = ?1");
 	gint64 id = 0;
 	if (q) {
@@ -399,14 +429,12 @@ void db_drop(Db *d, const char *path)
 	sqlite3_stmt *st = prep(d, "DELETE FROM album_photos WHERE photo IN (SELECT id FROM photos WHERE path = ?1 AND deleted = 0)");
 	if (st) {
 		sqlite3_bind_text(st, 1, path, -1, SQLITE_TRANSIENT);
-		sqlite3_step(st);
-		sqlite3_finalize(st);
+		change(d, st);
 	}
 	st = prep(d, "DELETE FROM photos WHERE path = ?1 AND deleted = 0");
 	if (st) {
 		sqlite3_bind_text(st, 1, path, -1, SQLITE_TRANSIENT);
-		sqlite3_step(st);
-		sqlite3_finalize(st);
+		change(d, st);
 	}
 }
 
@@ -505,9 +533,7 @@ gint64 db_album_new(const char *name)
 		return 0;
 	sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_int64(st, 2, g_get_real_time() / G_USEC_PER_SEC);
-	sqlite3_step(st);
-	sqlite3_finalize(st);
-	return sqlite3_last_insert_rowid(main_db->s);
+	return change(main_db, st) ? sqlite3_last_insert_rowid(main_db->s) : 0;
 }
 
 void db_album_rename(gint64 id, const char *name)
@@ -581,9 +607,7 @@ gint64 db_import_begin(Db *d, const char *source)
 		return 0;
 	sqlite3_bind_int64(st, 1, g_get_real_time() / G_USEC_PER_SEC);
 	sqlite3_bind_text(st, 2, source, -1, SQLITE_TRANSIENT);
-	sqlite3_step(st);
-	sqlite3_finalize(st);
-	return sqlite3_last_insert_rowid(d->s);
+	return change(d, st) ? sqlite3_last_insert_rowid(d->s) : 0;
 }
 
 void db_import_end(Db *d, gint64 id, int count)

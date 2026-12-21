@@ -345,7 +345,9 @@ static void on_startup(GApplication *a, gpointer u)
 		g_printerr("g4-photos: GTK started %d ms after starting\n", (int)((g_get_monotonic_time() - timing_from) / 1000));
 	GError *err = NULL;
 	if (!db_open(&err)) {
-		GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "%s", err->message);
+		GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "Photos can’t open its library");
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Your photos are safe in Pictures. The disk may be full: make "
+							 "some room (empty the Trash, say), then open Photos again.\n\n%s", err->message);
 		gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 		g_error_free(err);
@@ -383,6 +385,7 @@ static void on_shutdown(GApplication *a, gpointer u)
 
 int main(int argc, char **argv)
 {
+	db_not_saved = window_not_saved;
 	if (g_getenv("G4_PHOTOS_TIMING"))
 		timing_from = g_get_monotonic_time();
 	setlocale(LC_ALL, "");

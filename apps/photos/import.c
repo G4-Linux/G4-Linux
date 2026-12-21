@@ -20,6 +20,7 @@
 #include <glib/gstdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -253,9 +254,10 @@ static void read_done(GObject *o, GAsyncResult *res, gpointer u)
 
 void import_open(const char *folder)
 {
+	char *again = g_strdup(folder);      /* (FOLDER may be source itself: the card read again after an import) */
 	g_free(source);
 	g_free(source_name);
-	source = g_strdup(folder);
+	folder = source = again;
 	/* A card's name: its folder's (a camera's EOS_DIGITAL, a phone's...). */
 	g_autofree char *base = g_path_get_basename(folder);
 	source_name = g_strdup(!strcmp(base, "DCIM") ? "Camera" : base);
@@ -277,7 +279,7 @@ typedef struct {
 	GPtrArray *photos;     /* Photo copies */
 	char *source;
 	gint64 import_id;
-	int done, total, copied;
+	int done, total, copied, failed;
 	char *error;
 } Job;
 
@@ -343,12 +345,21 @@ static char *copy_hashing(const char *from, const char *to, gint64 mtime, GCance
 	}
 	g_free(buf);
 	close(in);
-	if (fsync(out) < 0 || close(out) < 0)
+	int bad = fsync(out) < 0 ? errno : 0;
+	if (close(out) < 0 && !bad)
+		bad = errno;
+	if (ok && bad) {
+		g_set_error_literal(err, G_IO_ERROR, g_io_error_from_errno(bad), g_strerror(bad));
 		ok = FALSE;
+	}
 	if (ok) {
 		struct timespec ts[2] = {{.tv_nsec = UTIME_OMIT}, {.tv_sec = (time_t)mtime}};
 		utimensat(AT_FDCWD, part, ts, 0);
 		ok = g_rename(part, to) == 0;
+		if (!ok) {
+			int e = errno;
+			g_set_error_literal(err, G_IO_ERROR, g_io_error_from_errno(e), g_strerror(e));
+		}
 	}
 	if (!ok)
 		g_remove(part);   /* only the copy made here */
@@ -417,8 +428,15 @@ static void import_thread(GTask *t, gpointer src, gpointer data, GCancellable *c
 		GError *err = NULL;
 		g_autofree char *md5 = to ? copy_hashing(p->path, to, p->mtime, c, &err) : NULL;
 		if (!md5) {
-			if (!j->error && err)
-				j->error = g_strdup_printf("%s: %s", photo_name(p), err->message);
+			if (g_cancellable_is_cancelled(c)) {
+				g_clear_error(&err);
+				break;
+			}
+			j->failed++;
+			if (!j->error)
+				j->error = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NO_SPACE)
+						   ? g_strdup("Your disk is full.")
+						   : g_strdup_printf("“%s”: %s", photo_name(p), err ? err->message : "Its folder in Pictures couldn’t be made.");
 			g_clear_error(&err);
 			continue;
 		}
@@ -441,19 +459,23 @@ static void import_done(GObject *o, GAsyncResult *res, gpointer u)
 	busy = FALSE;
 	gtk_widget_hide(bar);
 	g_clear_object(&cancel);
-	if (j->error) {
-		g_autofree char *t = g_strdup_printf("Some couldn’t be imported. %s", j->error);
-		gtk_label_set_text(GTK_LABEL(note), t);
-	}
-	/* Those now in the library: dimmed. */
-	for (guint i = 0; items && i < items->len; i++)
-		((Photo *)items->pdata[i])->dupe = TRUE;
+	/* (read again: those now in the library are dimmed, those that failed are still new) */
 	if (source)
 		import_open(source);
 	if (j->copied)
 		window_after_import(j->import_id);
 	else
 		update_buttons();
+	if (j->failed) {
+		/* In a window of its own: whoever empties the card next has to know. */
+		g_autofree char *what = j->failed == 1 ? g_strdup("1 photo wasn’t imported")
+						       : g_strdup_printf("%d photos weren’t imported", j->failed);
+		g_autofree char *why = g_strdup_printf("%s\n\nKeep %s on the card until you’ve imported %s.",
+						       j->error, j->failed == 1 ? "it" : "them", j->failed == 1 ? "it" : "them");
+		window_alert(what, why);
+	} else if (j->error) {
+		window_alert("The photos weren’t imported", j->error);
+	}
 }
 
 static void start(gboolean chosen_only)
@@ -476,6 +498,19 @@ static void start(gboolean chosen_only)
 		g_ptr_array_add(j->photos, c);
 	}
 	if (!j->photos->len) {
+		job_free(j);
+		return;
+	}
+	/* Is there room for them? (and some to spare: the library and its thumbnails) */
+	guint64 need = 50 << 20;
+	for (guint i = 0; i < j->photos->len; i++)
+		need += (guint64)((Photo *)j->photos->pdata[i])->size;
+	struct statvfs v;
+	guint64 room = !statvfs(library_root(), &v) ? (guint64)v.f_bavail * v.f_frsize : G_MAXUINT64;
+	if (need > room) {
+		g_autofree char *a = g_format_size(need), *b = g_format_size(room);
+		g_autofree char *why = g_strdup_printf("They need %s, and your disk has %s free. Make some room, or choose fewer.", a, b);
+		window_alert("There isn’t room for these photos", why);
 		job_free(j);
 		return;
 	}

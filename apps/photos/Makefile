@@ -21,7 +21,7 @@ all: g4-photos
 g4-photos: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-$(OBJ): photos.h db.h Makefile
+$(OBJ): photos.h db.h g4save.h Makefile
 
 install: g4-photos
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications \

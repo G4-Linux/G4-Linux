@@ -816,6 +816,25 @@ static void delete_for_good(GPtrArray *these)
 	show_source();
 }
 
+void window_alert(const char *what, const char *why)
+{
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", what);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", why);
+	gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+}
+
+void window_not_saved(const char *why)
+{
+	static gboolean shown;
+	if (shown || !main_window)
+		return;          /* (one for a change that's many) */
+	shown = TRUE;
+	window_alert("Photos couldn’t save that change", why);
+	shown = FALSE;
+}
+
 /* ---- Albums ---- */
 
 static char *ask_name(const char *title, const char *now)
@@ -843,6 +862,8 @@ static char *ask_name(const char *title, const char *now)
 
 static void add_to_album(gint64 id)
 {
+	if (!id)
+		return;          /* (the album couldn't be made: said already) */
 	g_autoptr(GPtrArray) t = targets();
 	for (guint i = 0; i < t->len; i++)
 		db_album_add(id, ((Photo *)t->pdata[i])->id);

@@ -8,6 +8,7 @@
  *  - a PNG of 8 bits a colour by gdk-pixbuf, which keeps every pixel.
  * Either is written beside the original and moved over it only once it's complete.
  */
+#include "g4save.h"
 #include "photos.h"
 
 #include <errno.h>
@@ -147,15 +148,13 @@ gboolean rotate_file(const char *path, GError **err)
 		g_clear_object(&r);
 	}
 	if (ok) {
-		chmod(tmpl, st.st_mode & 07777);
-		GFile *from = g_file_new_for_path(tmpl), *to = g_file_new_for_path(path);
-		ok = g_file_move(from, to, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NO_FALLBACK_FOR_MOVE, NULL, NULL, NULL, err);
+		GFile *to = g_file_new_for_path(path);
+		ok = g4_save_commit(g_strdup(tmpl), path, err);   /* (written to the disk, then in its place) */
 		/* A second turn within the same second must still look changed (thumbnails go
 		 * by the time to the second). */
 		struct stat now;
 		if (ok && stat(path, &now) == 0 && now.st_mtime <= st.st_mtime)
 			g_file_set_attribute_uint64(to, G_FILE_ATTRIBUTE_TIME_MODIFIED, (guint64)st.st_mtime + 1, 0, NULL, NULL);
-		g_object_unref(from);
 		g_object_unref(to);
 	}
 	if (!ok)
