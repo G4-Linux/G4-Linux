@@ -30,6 +30,21 @@
 #              (nouveau.modeset=0 radeon.modeset=0), and X draws on the framebuffer
 #              Open Firmware left (fbdev, /dev/fb0), no OpenGL, no effects
 #
+# To choose for yourself: this file (10-g4-graphics.conf) is written afresh at every
+# start, so edits to it don't last. Put a Device section of your own in another file
+# beside it, 20-graphics.conf say (any name ending in .conf that sorts after 10-):
+#
+#   Section "Device"
+#       Identifier "My graphics"
+#       Driver     "radeon"
+#       Option     "DRI" "3"
+#   EndSection
+#
+# g4-graphics never touches that file, and while it's there writes no Device of its own:
+# yours is all X gets. Delete it to go back. GRUB's Safe graphics doesn't use it
+# (g4-graphics writes its own Device again, which X finds first), so a mistake in it can
+# always be put right.
+#
 #   g4-graphics          write /etc/X11/xorg.conf.d/10-g4-graphics.conf (at start-up)
 #   g4-graphics --show   say what it would write
 set -u
@@ -42,6 +57,16 @@ noglx='
 Section "Extensions"
 	Option "GLX" "Disable"
 EndSection'
+
+# A Device section of the person's own, in another file of xorg.conf.d: its name.
+own_device() {
+	local f
+	for f in "$(dirname "$OUT")"/*.conf; do
+		[ -f "$f" ] && [ "$f" != "$OUT" ] || continue
+		grep -qi '^[[:space:]]*Section[[:space:]]*"Device"' "$f" && { echo "$f"; return 0; }
+	done
+	return 1
+}
 
 # The display controller (PCI class 03) the kernel has a driver for: "driver vendor:device".
 chip() {
@@ -157,13 +182,22 @@ EndSection$noglx"
 	printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT"
 	exit 0
 fi
+if own=$(own_device); then
+	conf="# Written by g4-graphics at start-up: the graphics driver is chosen in
+# $own, so none is chosen here.$([ "$mode" = nogl ] && printf '\n# g4linux.graphics=nogl: no OpenGL.%s' "$noglx")"
+	if [ "${1:-}" = --show ]; then printf '%s\n' "$conf"; exit 0; fi
+	printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT"
+	exit 0
+fi
 if [ -z "$driver" ]; then
 	[ "${1:-}" = --show ] && echo "graphics: ${found:-no display controller}: left to X"
 	rm -f "$OUT"
 	exit 0
 fi
-conf="# Written by g4-graphics at start-up: this Mac's graphics chip ($ids,
-# the kernel's $drv${fam:+, $fam}), the driver X uses for it, and its 3D ($gl).
+conf="# Written by g4-graphics at every start-up, so edits here don't last: to choose for
+# yourself, put a Device section in 20-graphics.conf beside this file (it's left alone).
+# This Mac's graphics chip ($ids, the kernel's $drv${fam:+, $fam}), the driver X uses
+# for it, and its 3D ($gl).
 Section \"Device\"
 	Identifier \"G4 graphics\"
 	Driver \"$driver\""
@@ -171,7 +205,9 @@ Section \"Device\"
 	Option \"fbdev\" \"/dev/fb0\""
 # DRI3: today's Mesa reaches the chip only through it, and falls back to software
 # drawing without it (measured on the 12-inch: 0.2 frames a second in softpipe,
-# 21 on the GeForce FX).
+# 21 on the GeForce FX). On the Radeons from the 9500 on, X's radeon driver needs G4
+# Linux's patch for it (forge/portage/patches/x11-drivers/xf86-video-ati); today's Mesa
+# has no DRI2 to fall back on.
 # Mesa Amber's drivers speak only DRI2; X hands their programs Amber's GL library.
 if [ "$gl" = amber ]; then conf="$conf
 	Option \"DRI\" \"2\"
@@ -182,8 +218,8 @@ fi
 # No page flipping: a full-screen GL window (the compositor) is copied to the screen
 # instead. Flipped, a compositor that stops with the screen asleep left the panel
 # showing its last frame for good (seen on the 12-inch); the copy costs the GPU
-# little.
-case "$driver" in nouveau) conf="$conf
+# little. The Radeons over DRI3 the same: X's driver refuses those flips on a G4 anyway.
+case "$driver:$gl" in nouveau:*|radeon:mesa) conf="$conf
 	Option \"PageFlip\" \"off\"" ;; esac
 conf="$conf
 EndSection"

@@ -83,5 +83,22 @@ check "qs-radeon7500 (RV200), no line in the log: Amber, DRI2" "$(gl qs-radeon75
 check "mdd-9000pro (RV250), no line in the log: Amber, DRI2" "$(gl mdd-9000pro '')" "DRI2 amber "
 check "pm-9800pro (R350), no line in the log: today's Mesa, DRI3" "$(gl pm-9800pro '')" "DRI3 "
 check "cube-rage128pro: fbdev, no DRI" "$(gl cube-rage128pro '')" ""
+# Page flips off where the compositor draws over DRI3; the Radeons on Amber as they were.
+flips() { grep -c '"PageFlip" "off"' "$T/$1/xorg/10-g4-graphics.conf"; }
+check "pb15-9700: no page flips" "$(flips pb15-9700)" 1
+check "pb12-fx5200: no page flips" "$(flips pb12-fx5200)" 1
+check "ibook-9200 (Amber): left as it was" "$(flips ibook-9200)" 0
+# A Device section of the person's own: never touched, and none of ours beside it.
+own="$T/pb15-9700/xorg/20-graphics.conf"; ours="$T/pb15-9700/xorg/10-g4-graphics.conf"
+printf '  section "Device"\n\tIdentifier "Mine"\n\tDriver "modesetting"\nEndSection\n' > "$own"; was=$(cksum < "$own")
+gfx() { printf '%s\n' "$1" > "$T/cmdline"; G4_CMDLINE="$T/cmdline" G4_SYSFS="$T/pb15-9700/sys" G4_XORG_DIR="$T/pb15-9700/xorg" G4_ROOT="$T/root" G4_DMESG=true branding/system/g4-graphics; }
+gfx ""; gfx ""
+check "own 20-graphics.conf: untouched after two starts" "$(cksum < "$own")" "$was"
+check "own 20-graphics.conf: no Device of ours" "$(grep -c '^Section "Device"' "$ours")" 0
+gfx "g4linux.graphics=nogl"; check "own file, GRUB's no-OpenGL: GLX still off" "$(grep -c '"GLX" "Disable"' "$ours")" 1
+gfx "g4linux.graphics=safe"; check "own file, GRUB's Safe graphics: ours is back, and sorts first" "$(grep -c 'Driver "fbdev"' "$ours")" 1
+printf 'Section "InputClass"\nEndSection\n' > "$own"; gfx ""
+check "another file with no Device: ours as usual" "$(grep -c 'Driver "radeon"' "$ours")" 1
+rm -f "$own"
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

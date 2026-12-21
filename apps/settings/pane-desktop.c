@@ -10,6 +10,7 @@
  *   ~/.config/g4linux/effects     shadows, fade, genie, cube, wobbly: =1 or =0
  *                                 (g4-compositor reads it again on SIGUSR1)
  *   ~/.config/g4linux/no-effects, effects-on   the compositor off, or on at each login
+ *   ~/.config/g4linux/effects-problem   (read) why= the compositor left the desktop to X
  *   ~/.config/g4linux/menubar     processor=yes: the processor's load and temperature in
  *                                 the menu bar; programs=yes: the Programs menu in it
  *                                 (g4-shell --open menubar)
@@ -578,6 +579,28 @@ static void on_effect(GtkToggleButton *b, gpointer key)
 	signal_mine("g4-compositor", SIGUSR1);
 }
 
+/* Why the effects aren't on though they're wanted (g4-compositor's own words, written as
+ * it leaves the desktop to X): said under the switch, which shows them off. */
+static GtkWidget *fx_problem;
+static GFileMonitor *fx_watch;
+
+static void show_fx_problem(void)
+{
+	if (!fx_problem)
+		return;
+	g_autofree char *f = config_path("effects-problem"), *off = config_path("no-effects");
+	g_autoptr(KvFile) kv = kv_load(f, NULL);
+	const char *why = kv_get(kv, "why");
+	gboolean show = why && *why && !g_file_test(off, G_FILE_TEST_EXISTS) &&
+			!gdk_screen_is_composited(gdk_screen_get_default());
+	if (show) {
+		g_autofree char *text = g_strdup_printf("Smooth effects aren\xe2\x80\x99t on: %s. The desktop is drawn without them. "
+			"G4 Linux tries them again after a graphics update, or when you turn them on here.", why);
+		gtk_label_set_text(GTK_LABEL(fx_problem), text);
+	}
+	gtk_widget_set_visible(fx_problem, show);
+}
+
 static void fx_sensitive(gboolean on)
 {
 	for (int i = 0; i < 5; i++)
@@ -598,7 +621,8 @@ static void on_fx_switch(GObject *o, GParamSpec *ps, gpointer u)
 		g_file_set_contents(yes, "", 0, NULL);
 		g_autoptr(GPtrArray) running = my_processes("g4-compositor");
 		if (!running->len) {
-			const char *argv[] = {"g4-compositor", NULL};
+			/* (--try: asked for by hand, so tried even if it stopped the screen before.) */
+			const char *argv[] = {"g4-compositor", "--try", NULL};
 			spawn(argv);
 		}
 	} else {
@@ -607,6 +631,7 @@ static void on_fx_switch(GObject *o, GParamSpec *ps, gpointer u)
 		signal_mine("g4-compositor", SIGTERM);
 	}
 	fx_sensitive(on);
+	show_fx_problem();
 }
 
 static void on_composited(GdkScreen *s, gpointer u)
@@ -618,6 +643,20 @@ static void on_composited(GdkScreen *s, gpointer u)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fx_switch), gdk_screen_is_composited(s));
 	block_signals(fx_switch, on_fx_switch, FALSE);
 	fx_sensitive(gdk_screen_is_composited(s));
+	show_fx_problem();
+}
+
+/* It has said why it stopped: the switch back to off, and the reason under it. */
+static void on_fx_problem(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent e, gpointer u)
+{
+	(void)m; (void)f; (void)o; (void)e; (void)u;
+	/* (Only when there is one: other events come too, and the switch is then as the
+	 * person has just put it, with the compositor still starting.) */
+	g_autofree char *pf = config_path("effects-problem");
+	if (g_file_test(pf, G_FILE_TEST_EXISTS))
+		on_composited(gdk_screen_get_default(), NULL);
+	else
+		show_fx_problem();
 }
 
 /* ---- The menu bar ---- */
@@ -864,6 +903,15 @@ GtkWidget *desktop_build(void)
 		}
 		g_signal_connect(fx_switch, "notify::active", G_CALLBACK(on_fx_switch), NULL);
 		g_signal_connect(gdk_screen_get_default(), "composited-changed", G_CALLBACK(on_composited), NULL);
+		fx_problem = row_note(page, "");
+		gtk_widget_set_no_show_all(fx_problem, TRUE);
+		if (!fx_watch) {
+			g_autofree char *pf = config_path("effects-problem");
+			g_autoptr(GFile) file = g_file_new_for_path(pf);
+			fx_watch = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+			if (fx_watch) g_signal_connect(fx_watch, "changed", G_CALLBACK(on_fx_problem), NULL);
+		}
+		show_fx_problem();
 		row_note(page, "The desktop drawn by the graphics chip: windows fade, shrink into the Dock and turn on a cube. "
 			       "On a chip G4 Linux hasn't proven, it starts at each login only once turned on here.");
 	}

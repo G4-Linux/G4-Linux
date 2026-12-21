@@ -19,21 +19,28 @@ fail() { echo "FAIL  $*"; bad=$((bad + 1)); }
 # Coordinates below are relative to the window's client area (its toolbar's top left),
 # found each time the window opens (it takes each pane's height, and moves to fit).
 OX=0; OY=0
+# Settings' own window: the widest it has (a small helper window of GTK's can be listed first).
+main_window() {
+	local i
+	for i in $(timeout 5 xdotool search --onlyvisible --classname g4-settings 2>/dev/null); do
+		echo "$(xwininfo -id "$i" 2>/dev/null | sed -n 's/^ *Width: *//p') $i"
+	done | sort -rn | awk 'NR == 1 { print $2 }'
+}
 locate() {
-	local w x y; w=$(timeout 5 xdotool search --onlyvisible --classname g4-settings 2>/dev/null | head -1)
+	local w x y; w=$(main_window)
 	[ -n "$w" ] || return
 	# (xwininfo: xdotool counts the frame's offset twice under a reparenting window manager)
 	x=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left X: *//p'); y=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left Y: *//p')
 	OX=$x; OY=$y
 }
-title() { local w; w=$(timeout 5 xdotool search --onlyvisible --classname g4-settings | head -1); [ -n "$w" ] && xdotool getwindowname "$w"; }
+title() { local w; w=$(main_window); [ -n "$w" ] && xdotool getwindowname "$w"; }
 click() { xdotool mousemove $(($1 + OX)) $(($2 + OY)) click 1; sleep "${3:-.4}"; }
 key() { xdotool key --delay 60 "$@"; sleep .3; }
 type() { xdotool type --delay 40 "$1"; sleep .3; }
 # combo X Y KEY [N]: focus the combo (opened, then closed), and press KEY (Down, Up, Home, End) N times.
 combo() { xdotool mousemove $(($1 + OX)) $(($2 + OY)) click 1; sleep .5; xdotool key Escape; sleep .2; for _ in $(seq 1 "${4:-1}"); do xdotool key "$3"; sleep .25; done; sleep .4; }
 scroll() { xdotool mousemove $((340 + OX)) $((400 + OY)); for _ in $(seq 1 "$1"); do xdotool click 5; sleep .05; done; sleep .4; }
-shot() { local w h; w=$(timeout 5 xdotool search --onlyvisible --classname g4-settings | head -1); [ -n "$w" ] || return
+shot() { local w h; w=$(main_window); [ -n "$w" ] || return
 	locate; h=$(xwininfo -id "$w" | sed -n 's/.*Height: *//p'); $T/vmshot $REPO_OUT/check-$1.png $OX $OY 680 "$h" > /dev/null; }
 REPO_OUT=$HOME/G4-Linux/out/settings
 root_prop() { xprop -root "$1" 2>/dev/null | sed -n 's/^[^=]*= "\(.*\)"$/\1/p'; }
@@ -93,25 +100,35 @@ effects() {
 	start desktop
 	setsid $T/bin/g4-compositor < /dev/null > /dev/null 2>&1 &
 	sleep .5
-	scroll 6
-	click 251 427
+	click 576 97 .8       # (the pane's Desktop Effects tab)
+	click 247 135
 	[ -e $C/effects-on ] && [ ! -e $C/no-effects ] && pass "smooth effects on: effects-on, no no-effects (g4-session starts it at login)" || fail "effects-on/no-effects"
 	[ "$(grep -c started $T/fx.log)" = 1 ] && pass "the compositor already running: not started twice" || fail "started: $(cat $T/fx.log)"
-	click 54 587
-	[ "$(tr '\n' ' ' < $C/effects)" = "shadows=1 fade=1 genie=1 cube=1 wobbly=1 " ] &&
+	click 50 295
+	[ "$(tr '\n' ' ' < $C/effects)" = "shadows=0 fade=1 genie=1 cube=1 wobbly=1 " ] &&
 		pass "wobbly windows: effects has all five keys, wobbly=1 and the others as they were" || fail "effects: $(cat $C/effects)"
 	grep -q usr1 $T/fx.log && pass "the compositor told (SIGUSR1)" || fail "no SIGUSR1: $(cat $T/fx.log)"
-	click 54 459
-	[ "$(value $C/effects shadows)" = 0 ] && [ "$(value $C/effects wobbly)" = 1 ] && pass "window shadows off: shadows=0, wobbly still 1" || fail "effects: $(cat $C/effects)"
+	click 50 167
+	[ "$(value $C/effects shadows)" = 1 ] && [ "$(value $C/effects wobbly)" = 1 ] && pass "window shadows on: shadows=1, wobbly still 1" || fail "effects: $(cat $C/effects)"
 	shot effects
-	click 251 427 1
+	click 247 135 1
 	[ -e $C/no-effects ] && [ ! -e $C/effects-on ] && pass "smooth effects off: no-effects, effects-on gone" || fail "off files"
 	grep -q term $T/fx.log && ! pgrep -f "$T/bin/g4-compositor" > /dev/null && pass "the compositor stopped (SIGTERM)" || fail "not stopped: $(cat $T/fx.log)"
-	click 251 427 1
+	click 247 135 1
 	[ "$(grep -c started $T/fx.log)" = 2 ] && pass "on again: the compositor started" || fail "not restarted: $(cat $T/fx.log)"
-	pkill -f "$T/bin/g4-compositor"
+	pkill -f "$T/bin/g4-compositor"; sleep .3
+	# One that leaves the desktop to X, as the real one does where OpenGL can't show a frame.
+	cp $T/bin/g4-compositor $T/standin
+	printf '#!/bin/bash\necho "declined $*" >> %s/fx.log\nprintf "code=test\\nwhy=a test reason\\n" > %s/effects-problem\nexit 1\n' $T $C > $T/bin/g4-compositor
+	click 247 135; click 247 135 1; [ -e $C/no-effects ] || click 247 135 1     # (off, whatever it showed)
+	rm -f $T/fx.log $C/effects-problem
+	click 247 135 1.5; shot effects-declined
+	[ "$(cat $T/fx.log)" = "declined --try" ] && pass "turned on: started with --try (asked for by hand)" || fail "started: $(cat $T/fx.log 2>&1)"
+	[ -e $C/effects-on ] && pass "it declines: still wanted, for after an update (effects-on)" || fail "effects-on gone"
+	click 247 135 1.5
+	[ "$(grep -c declined $T/fx.log)" = 2 ] && pass "and the switch had gone back to off: one click tries again" || fail "tries: $(cat $T/fx.log)"
+	mv $T/standin $T/bin/g4-compositor; rm -f $C/effects-problem
 }
-
 keyboard() {
 	echo "== Keyboard & Trackpad"
 	setxkbmap us; xset r rate 660 25; xset r on; rm -f $C/input

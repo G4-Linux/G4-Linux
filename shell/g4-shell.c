@@ -3210,7 +3210,8 @@ static void on_effects(GtkCheckMenuItem *m, gpointer u)
 	if (gtk_check_menu_item_get_active(m)) {
 		g_unlink(off);
 		g_file_set_contents(on, "", 0, NULL);
-		run("pgrep -x g4-compositor >/dev/null || exec g4-compositor");
+		/* (--try: asked for by hand, so tried even if it stopped the screen before.) */
+		run("pgrep -x g4-compositor >/dev/null || exec g4-compositor --try");
 	} else {
 		g_unlink(on);
 		g_file_set_contents(off, "", 0, NULL);

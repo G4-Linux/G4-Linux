@@ -42,6 +42,9 @@
 #include <cairo.h>
 #include <stdint.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <glob.h>
 #include <math.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -51,6 +54,8 @@
 #include <sys/ipc.h>
 #include <sys/select.h>
 #include <sys/shm.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -343,8 +348,13 @@ static void trace_cpu(double *xm, double *wmm, double *shm, double *mem, double 
 
 static Atom atom_glass;
 
+static int starting;
+static void problem(const char *code, const char *why);
+static void proof_drawn(void), proof_shown(void);
+static int mark_gone;              /* (the first frame's mark: the next is drawn without it) */
 static void die(const char *why)
 {
+	if (starting) problem("start", why);     /* (System Settings says it) */
 	if (dpy && atom_glass) { XDeleteProperty(dpy, root, atom_glass); XSync(dpy, False); }   /* (programs draw their glass solid again) */
 	fprintf(stderr, "g4-compositor: %s: the desktop is drawn without it\n", why);
 	exit(1);
@@ -3414,6 +3424,7 @@ static void paint(void)
 				w->attached = 0;
 			}
 	if (debug) glFinish();
+	if (starting && all) proof_drawn();
 	double ts = now();
 	draw_s += ts - td;
 	if (subcopy) {
@@ -3477,6 +3488,7 @@ static void paint(void)
 	} else {
 		glXSwapBuffers(dpy, overlay);
 	}
+	if (starting && all) proof_shown();
 	swap_s += now() - ts;
 	trace_check(t);
 	if (tracing) {
@@ -3555,6 +3567,7 @@ static void paint(void)
 		}
 	}
 	dirty = animating(t);
+	if (mark_gone) { mark_gone = 0; full_damage = dirty = 1; }
 }
 
 /* ---- What happened to a window ---- */
@@ -4050,6 +4063,413 @@ static void check_fills_screen(double t)
 	}
 }
 
+/* ---- Can OpenGL show a picture here? ---- */
+
+/* Asked before the screen is taken, so that a Mac whose graphics can't do it keeps the
+ * desktop X draws, never a black screen (a Radeon 9700, whose frames never reached X):
+ *
+ *   - a test picture is drawn in a window nobody sees, by a child of its own, and looked
+ *     at through X. (Once: again when the graphics software changes, or last failed.)
+ *   - the first frame on the real screen is looked at the same way (proof_shown).
+ *   - effects-trying is there from before OpenGL is touched until the desktop has been
+ *     drawn for a while. Found at a start, the last one took X or the Mac with it: not
+ *     again, until the graphics software changes or the person asks (--try).
+ *
+ * All in ~/.config/g4linux: effects-checked (what passed), effects-trying, and
+ * effects-problem (code= and why=), which System Settings shows. */
+#define TRIAL 15                 /* seconds the desktop is drawn before it's trusted */
+#define EXIT_X_GONE 7            /* the child's: X went away under it */
+enum { PROOF_GOOD, PROOF_COPY, PROOF_BAD, PROOF_X_GONE };
+
+/* starting (above): until the first frame is seen: why it ended is kept. */
+static int asked;                /* --try: turned on by hand */
+static char trying_path[512];
+static volatile pid_t proof_child;
+
+static void state_path(char *path, size_t n, const char *name)
+{
+	const char *home = getenv("HOME");
+	snprintf(path, n, "%s/.config/g4linux/%s", home ? home : "", name);
+}
+
+/* Written whole, and on the disk before going on: the next thing may stop the Mac. */
+static void state_write(const char *name, const char *text)
+{
+	char path[512], tmp[520];
+	state_path(path, sizeof path, "");
+	path[strlen(path) - 1] = 0;
+	char *slash = strrchr(path, '/');
+	if (slash) { *slash = 0; mkdir(path, 0755); *slash = '/'; }
+	mkdir(path, 0755);
+	int dir = open(path, O_RDONLY | O_DIRECTORY);
+	state_path(path, sizeof path, name);
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd >= 0) {
+		int ok = write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !fsync(fd);
+		close(fd);
+		if (!ok || rename(tmp, path)) unlink(tmp);
+	}
+	if (dir >= 0) { fsync(dir); close(dir); }
+}
+
+static int state_read(const char *name, char *text, size_t n)
+{
+	char path[512];
+	state_path(path, sizeof path, name);
+	FILE *f = fopen(path, "r");
+	size_t k = f ? fread(text, 1, n - 1, f) : 0;
+	if (f) fclose(f);
+	text[k] = 0;
+	return f != NULL;
+}
+
+static void state_forget(const char *name)
+{
+	char path[512];
+	state_path(path, sizeof path, name);
+	unlink(path);
+}
+
+static void problem(const char *code, const char *why)
+{
+	char text[400];
+	snprintf(text, sizeof text, "code=%s\nwhy=%s\n", code, why);
+	state_write("effects-problem", text);
+}
+
+/* The graphics software, as one number: the kernel, X's drivers and their settings,
+ * Mesa's, and this program. */
+static uint64_t stack_now(void)
+{
+	static const char *files[] = {"/proc/self/exe", "/usr/lib*/libgallium-*.so", "/usr/lib*/libGLX_*.so.0.0.0",
+				      "/usr/lib*/dri/r200_dri.so", "/usr/lib*/xorg/modules/drivers/*_drv.so",
+				      "/usr/bin/Xorg", "/usr/libexec/Xorg"};
+	uint64_t h = 1469598103934665603ull;
+#define MIX(p, n) for (size_t i_ = 0; i_ < (size_t)(n); i_++) h = (h ^ ((const unsigned char *)(p))[i_]) * 1099511628211ull
+	struct utsname u;
+	if (!uname(&u)) { MIX(u.release, strlen(u.release)); MIX(u.version, strlen(u.version)); }
+	for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+		glob_t g;
+		if (glob(files[i], 0, NULL, &g)) continue;
+		for (size_t k = 0; k < g.gl_pathc; k++) {
+			struct stat st;
+			if (stat(g.gl_pathv[k], &st)) continue;
+			long long v[2] = {st.st_size, st.st_mtime};
+			MIX(g.gl_pathv[k], strlen(g.gl_pathv[k])); MIX(v, sizeof v);
+		}
+		globfree(&g);
+	}
+	/* (g4-graphics writes X's settings again at each start: what they say, not when.) */
+	glob_t g;
+	if (!glob("/etc/X11/xorg.conf.d/*.conf", 0, NULL, &g)) {
+		for (size_t k = 0; k < g.gl_pathc; k++) {
+			FILE *f = fopen(g.gl_pathv[k], "r");
+			char b[1024];
+			for (size_t n; f && (n = fread(b, 1, sizeof b, f)) > 0;) MIX(b, n);
+			if (f) fclose(f);
+		}
+		globfree(&g);
+	}
+#undef MIX
+	return h;
+}
+
+static int x_gone(Display *d) { (void)d; _exit(EXIT_X_GONE); }
+
+/* Is it these colours, at the middle of each quarter of the box? Frames can take a
+ * refresh or two to arrive: looked at until they do, two seconds at most. */
+static int quarters(Display *d, Drawable p, int bx, int by, int size, const unsigned char want[4][3])
+{
+	for (int tries = 0; tries < 40; tries++) {
+		XSync(d, False);
+		XImage *im = XGetImage(d, p, bx, by, size, size, AllPlanes, ZPixmap);
+		int good = im != NULL;
+		for (int q = 0; im && q < 4; q++) {
+			unsigned long px = XGetPixel(im, size / 4 + (q & 1) * size / 2, size / 4 + (q >> 1) * size / 2);
+			for (int c = 0; c < 3; c++)
+				if (abs((int)(px >> (16 - 8 * c) & 255) - want[q][c]) > 40) good = 0;
+		}
+		if (im) XDestroyImage(im);
+		if (good) return 1;
+		usleep(50000);
+	}
+	return 0;
+}
+
+/* The test picture, in the child: three small windowfuls, each looked at through X:
+ * plain shapes, a picture sent by the program, and one of X's own (a window's). */
+static int prove(char *why, size_t n)
+{
+	enum { S = 128, T = 64 };
+	static const unsigned char plain[4][3] = {{230, 20, 20}, {20, 200, 40}, {30, 60, 230}, {240, 200, 60}};
+	static const unsigned char sent[4][3] = {{20, 200, 200}, {200, 30, 200}, {240, 240, 240}, {20, 60, 160}};
+	static const unsigned char xs[4][3] = {{250, 140, 20}, {120, 20, 200}, {20, 150, 90}, {200, 220, 250}};
+#define NO(...) do { snprintf(why, n, __VA_ARGS__); return PROOF_BAD; } while (0)
+	XSetErrorHandler(ignore_errors);
+	Display *d = XOpenDisplay(NULL);
+	if (!d) return PROOF_X_GONE;
+	XSetIOErrorHandler(x_gone);
+	int scr = DefaultScreen(d), depth = DefaultDepth(d, scr), nc = 0;
+	Window rt = RootWindow(d, scr);
+	if (depth != 24) return PROOF_GOOD;     /* (only 24-bit screens are read here) */
+	int attr[] = {GLX_DOUBLEBUFFER, True, GLX_RED_SIZE, 1, GLX_GREEN_SIZE, 1, GLX_BLUE_SIZE, 1,
+		      GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT, None};
+	GLXFBConfig *fc = glXChooseFBConfig(d, scr, attr, &nc), use = NULL;
+	XVisualInfo *vi = NULL;
+	for (int i = 0; i < nc; i++) {
+		XVisualInfo *v = glXGetVisualFromFBConfig(d, fc[i]);
+		int z = 0, ms = 0;
+		glXGetFBConfigAttrib(d, fc[i], GLX_DEPTH_SIZE, &z);
+		glXGetFBConfigAttrib(d, fc[i], GLX_SAMPLES, &ms);
+		if (v && v->depth == depth && ms <= 1 && (!vi || z == 0)) { use = fc[i]; vi = v; if (z == 0) break; }
+	}
+	if (!vi) NO("there is no OpenGL for this Mac's screen");
+	/* The window is drawn into memory only (Composite), and clicks pass through it. */
+	XSetWindowAttributes wa = {.override_redirect = True, .border_pixel = 0, .background_pixel = 0,
+				   .colormap = XCreateColormap(d, rt, vi->visual, AllocNone)};
+	Window w = XCreateWindow(d, rt, 0, 0, S, S, 0, vi->depth, InputOutput, vi->visual,
+				 CWOverrideRedirect | CWBorderPixel | CWBackPixel | CWColormap, &wa);
+	XserverRegion none = XFixesCreateRegion(d, NULL, 0);
+	XFixesSetWindowShapeRegion(d, w, ShapeInput, 0, 0, none);
+	XCompositeRedirectWindow(d, w, CompositeRedirectManual);
+	XLowerWindow(d, w);
+	XMapWindow(d, w);
+	XSync(d, False);
+	Pixmap seen = XCompositeNameWindowPixmap(d, w);
+	GLXContext c = glXCreateNewContext(d, use, GLX_RGBA_TYPE, NULL, True);
+	if (!c || !glXMakeCurrent(d, w, c)) NO("OpenGL doesn't start here");
+	const char *renderer = (const char *)glGetString(GL_RENDERER), *ext = (const char *)glGetString(GL_EXTENSIONS);
+	if (!renderer || !ext) NO("OpenGL doesn't start here");
+	if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) { NO("OpenGL is drawn by the processor here, not the graphics chip"); }
+	if (!strstr(ext, "GL_ARB_texture_rectangle") && !strstr(ext, "GL_NV_texture_rectangle")) NO("this graphics chip has no rectangle textures");
+	glViewport(0, 0, S, S);
+	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, S, S, 0, -1, 1);
+	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+	for (int q = 0; q < 4; q++) {
+		int x = (q & 1) * S / 2, y = (q >> 1) * S / 2;
+		glColor3ub(plain[q][0], plain[q][1], plain[q][2]);
+		glBegin(GL_QUADS);
+		glVertex2i(x, y); glVertex2i(x + S / 2, y); glVertex2i(x + S / 2, y + S / 2); glVertex2i(x, y + S / 2);
+		glEnd();
+	}
+	glXSwapBuffers(d, w);
+	if (!quarters(d, seen, 0, 0, S, plain)) NO("what the graphics chip draws doesn't reach the screen");
+
+	/* A picture sent, as copied windows, menus' shadows and icons are. */
+	static uint32_t px[T * T];
+	Pixmap own = XCreatePixmap(d, rt, T, T, 24);
+	GC gc = XCreateGC(d, own, 0, NULL);
+	for (int q = 0; q < 4; q++) {
+		XSetForeground(d, gc, xs[q][0] << 16 | xs[q][1] << 8 | xs[q][2]);
+		XFillRectangle(d, own, gc, (q & 1) * T / 2, (q >> 1) * T / 2, T / 2, T / 2);
+	}
+	for (int i = 0; i < T * T; i++) {
+		const unsigned char *s = sent[(i / T >= T / 2) * 2 + (i % T >= T / 2)];
+		px[i] = 0xff000000u | s[0] << 16 | s[1] << 8 | s[2];
+	}
+	XSync(d, False);
+	PFNGLXBINDTEXIMAGEEXTPROC bind = (PFNGLXBINDTEXIMAGEEXTPROC)glXGetProcAddress((const GLubyte *)"glXBindTexImageEXT");
+	const char *glx = glXQueryExtensionsString(d, scr), *no = getenv("G4_TFP");
+	int copy = !glx || !strstr(glx, "GLX_EXT_texture_from_pixmap") || !bind || (no && !atoi(no));
+	GLXPixmap gp = None;
+	if (!copy) {
+		int all = 0;
+		GLXFBConfig *f = glXGetFBConfigs(d, scr, &all);
+		copy = 1;
+		for (int i = 0; i < all && copy; i++) {
+			XVisualInfo *v = glXGetVisualFromFBConfig(d, f[i]);
+			int rgb = 0, targets = 0, z = v ? v->depth : 0;
+			if (v) XFree(v);
+			if (z != 24) continue;
+			glXGetFBConfigAttrib(d, f[i], GLX_BIND_TO_TEXTURE_RGB_EXT, &rgb);
+			glXGetFBConfigAttrib(d, f[i], GLX_BIND_TO_TEXTURE_TARGETS_EXT, &targets);
+			if (!rgb || !(targets & GLX_TEXTURE_RECTANGLE_BIT_EXT)) continue;
+			int pa[] = {GLX_TEXTURE_TARGET_EXT, GLX_TEXTURE_RECTANGLE_EXT, GLX_TEXTURE_FORMAT_EXT, GLX_TEXTURE_FORMAT_RGB_EXT, None};
+			gp = glXCreatePixmap(d, f[i], own, pa);
+			copy = 0;
+		}
+	}
+	GLuint t[2];
+	glGenTextures(2, t);
+	glColor3f(1, 1, 1);
+	glEnable(GL_TEXTURE_RECTANGLE_ARB);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	for (int k = 0; k < (copy ? 1 : 2); k++) {
+		glBindTexture(GL_TEXTURE_RECTANGLE_ARB, t[k]);
+		glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		if (k == 0) glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, GL_RGB8, T, T, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, px);
+		else bind(d, gp, GLX_FRONT_LEFT_EXT, NULL);
+		glBegin(GL_QUADS);
+		glTexCoord2i(0, 0); glVertex2i(0, 0); glTexCoord2i(T, 0); glVertex2i(S, 0);
+		glTexCoord2i(T, T); glVertex2i(S, S); glTexCoord2i(0, T); glVertex2i(0, S);
+		glEnd();
+		glXSwapBuffers(d, w);
+		if (quarters(d, seen, 0, 0, S, k ? xs : sent)) continue;
+		if (k == 0) NO("pictures sent to the graphics chip come out wrong");
+		copy = 1;     /* (windows' own pictures don't arrive, but copies of them do) */
+	}
+	return copy ? PROOF_COPY : PROOF_GOOD;
+#undef NO
+}
+
+/* The picture tried in a child of its own, which is given ten seconds: a driver that
+ * crashes or waits for ever does it there. */
+static int prove_apart(char *why, size_t n)
+{
+	int p[2];
+	why[0] = 0;
+	if (pipe(p)) return PROOF_GOOD;
+	pid_t c = fork();
+	if (c < 0) { close(p[0]); close(p[1]); return PROOF_GOOD; }
+	if (c == 0) {
+		signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL); signal(SIGHUP, SIG_DFL);
+		close(p[0]);
+		int r = prove(why, n);
+		if (write(p[1], why, strlen(why)) < 0) r = PROOF_BAD;
+		_exit(r == PROOF_X_GONE ? EXIT_X_GONE : r);      /* (nothing tidied: that is code to go wrong too) */
+	}
+	proof_child = c;
+	close(p[1]);
+	fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
+	struct timeval t = {10, 0};
+	int k;
+	while ((k = select(p[0] + 1, &r, NULL, NULL, &t)) < 0 && errno == EINTR) { FD_ZERO(&r); FD_SET(p[0], &r); }
+	if (k <= 0) kill(c, SIGKILL);
+	ssize_t got = k > 0 ? read(p[0], why, n - 1) : 0;
+	why[got > 0 ? got : 0] = 0;
+	close(p[0]);
+	int st = 0;
+	while (waitpid(c, &st, 0) < 0 && errno == EINTR) ;
+	proof_child = 0;
+	if (WIFEXITED(st) && WEXITSTATUS(st) == EXIT_X_GONE) return PROOF_X_GONE;
+	if (WIFEXITED(st) && WEXITSTATUS(st) <= PROOF_BAD) return WEXITSTATUS(st);
+	snprintf(why, n, "%s", k <= 0 ? "the graphics chip stopped answering" : "the graphics driver stopped by itself");
+	return PROOF_BAD;
+}
+
+/* Told to stop (logging out, turned off): an ordinary end, not one to remember. */
+static pid_t drawing_child;
+static void on_term(int s)
+{
+	(void)s;
+	if (trying_path[0]) unlink(trying_path);
+	if (proof_child) kill(proof_child, SIGKILL);
+	if (drawing_child) kill(drawing_child, SIGTERM);
+	_exit(0);
+}
+
+/* Before anything here touches OpenGL. Returns only if the desktop is to be drawn. */
+static void ready(void)
+{
+	char now_[64], text[400], why[200] = "";
+	if (getenv("G4_NO_CHECK")) return;
+	/* (Settings may already say "read the effects again": nothing to read yet, and it
+	 * would end us.) */
+	signal(SIGUSR1, SIG_IGN); signal(SIGUSR2, SIG_IGN);
+	/* (One already drawing the screen: its notes are its own.) */
+	Display *d = XOpenDisplay(NULL);
+	if (!d) die("no display");
+	snprintf(now_, sizeof now_, "_NET_WM_CM_S%d", DefaultScreen(d));
+	int taken = XGetSelectionOwner(d, XInternAtom(d, now_, False)) != None;
+	XCloseDisplay(d);
+	if (taken) die("another compositor is running");
+	snprintf(now_, sizeof now_, "%016llx", (unsigned long long)stack_now());
+	if (!asked && state_read("effects-trying", text, sizeof text) && !strncmp(text, now_, 16)) {
+		problem("stopped", "the screen or the Mac stopped the last time they started");
+		die("it stopped the screen last time, and the graphics software is the same");
+	}
+	state_path(trying_path, sizeof trying_path, "effects-trying");
+	state_write("effects-trying", now_);
+	signal(SIGTERM, on_term); signal(SIGINT, on_term); signal(SIGHUP, on_term);
+	int passed = state_read("effects-checked", text, sizeof text) && !strncmp(text, now_, 16);
+	char was[8];
+	if (state_read("effects-problem", was, sizeof was) || asked) passed = 0;
+	if (!passed) {
+		double t0 = now();
+		int r = prove_apart(why, sizeof why);
+		if (r == PROOF_X_GONE) exit(1);         /* (effects-trying stays) */
+		if (r == PROOF_BAD) {
+			state_forget("effects-checked");
+			problem("test", why);
+			unlink(trying_path);
+			die(why);
+		}
+		snprintf(text, sizeof text, "%s %s\n", now_, r == PROOF_COPY ? "copy" : "good");
+		state_write("effects-checked", text);
+		say("the test picture reached the screen (%s), in %.0f ms", r == PROOF_COPY ? "windows copied" : "windows' own pictures too", (now() - t0) * 1e3);
+	}
+	if (strstr(text, " copy")) setenv("G4_TFP", "0", 1);
+	starting = 1;
+}
+
+/* The first whole frame on the real screen: some rows of it as OpenGL drew them, then
+ * the same rows as X has them. The overlay window begins with what was on the screen
+ * already, which can look just like the first frame: so that frame also carries a mark in
+ * the top left corner, four pixels high, of colours that weren't there. The next frame,
+ * straight after, is without it. */
+enum { ROWS = 8, MARK_W = 16, MARK_H = 4 };
+static unsigned long mark_px;
+static unsigned char *first_want;
+static int first_row(int i) { return (2 * i + 1) * sh / (2 * ROWS); }
+static void proof_drawn(void)
+{
+	if (!starting || first_want || DefaultDepth(dpy, screen) != 24) return;
+	if (!(first_want = malloc((size_t)sw * 4 * ROWS))) return;
+	XImage *im = XGetImage(dpy, overlay, MARK_W / 2, MARK_H / 2, 1, 1, AllPlanes, ZPixmap);
+	mark_px = ((im ? XGetPixel(im, 0, 0) : 0) & 0xffffff) ^ 0x808080;     /* (128 away in each colour) */
+	if (im) XDestroyImage(im);
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
+	glDisable(GL_BLEND);
+	glColor3ub(mark_px >> 16 & 255, mark_px >> 8 & 255, mark_px & 255);
+	glBegin(GL_QUADS);
+	glVertex2i(0, 0); glVertex2i(MARK_W, 0); glVertex2i(MARK_W, MARK_H); glVertex2i(0, MARK_H);
+	glEnd();
+	glColor4f(1, 1, 1, 1);
+	for (int i = 0; i < ROWS; i++)
+		glReadPixels(0, sh - 1 - first_row(i), sw, 1, GL_RGBA, GL_UNSIGNED_BYTE, first_want + (size_t)sw * 4 * i);
+}
+static void proof_shown(void)
+{
+	if (!starting) return;
+	double t0 = now();
+	int seen = first_want == NULL;
+	for (int tries = 0; tries < 30 && !seen; tries++) {
+		long lit = 0, wrong = 0;
+		XSync(dpy, False);
+		for (int i = 0; i < ROWS; i++) {
+			XImage *im = XGetImage(dpy, overlay, 0, first_row(i), sw, 1, AllPlanes, ZPixmap);
+			for (int x = 0; im && x < sw; x += 4) {
+				const unsigned char *g = first_want + ((size_t)sw * i + x) * 4;
+				unsigned long px = XGetPixel(im, x, 0);
+				if (g[0] < 32 && g[1] < 32 && g[2] < 32) continue;
+				lit++;
+				for (int c = 0; c < 3; c++)
+					if (abs((int)(px >> (16 - 8 * c) & 255) - g[c]) > 40) { wrong++; break; }
+			}
+			if (im) XDestroyImage(im);
+		}
+		XImage *im = XGetImage(dpy, overlay, MARK_W / 2, MARK_H / 2, 1, 1, AllPlanes, ZPixmap);
+		int marked = !im;
+		if (im) {
+			unsigned long px = XGetPixel(im, 0, 0);
+			marked = 1;
+			for (int c = 0; c < 24; c += 8)
+				if (abs((int)(px >> c & 255) - (int)(mark_px >> c & 255)) > 40) marked = 0;
+			XDestroyImage(im);
+		}
+		seen = marked && wrong * 2 <= lit;
+		if (!seen) usleep(50000);
+	}
+	free(first_want); first_want = NULL;
+	if (!seen) die("what the graphics chip draws doesn't reach the screen");
+	starting = 0;
+	mark_gone = 1;                 /* (drawn again at once, whole, without the mark) */
+	say("the first frame reached the screen (looked at in %.0f ms)", (now() - t0) * 1e3);
+	beat('S');
+}
+
 /* ---- Setting up ---- */
 
 static void claim_screen(void)
@@ -4057,7 +4477,7 @@ static void claim_screen(void)
 	char name[32];
 	snprintf(name, sizeof name, "_NET_WM_CM_S%d", screen);
 	Atom sel = XInternAtom(dpy, name, False);
-	if (XGetSelectionOwner(dpy, sel) != None) die("another compositor is running");
+	if (XGetSelectionOwner(dpy, sel) != None) starting = 0, die("another compositor is running");
 	Window w = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
 	Xutf8SetWMProperties(dpy, w, "g4-compositor", "g4-compositor", NULL, 0, NULL, NULL, NULL);
 	XSetSelectionOwner(dpy, sel, w, CurrentTime);
@@ -4067,45 +4487,86 @@ static void claim_screen(void)
 /* The watchdog: the compositor runs as a child, telling the parent as each frame
  * begins and ends (beat). A frame not ended in five seconds (the GPU stopped), it is
  * killed, and X draws the desktop again by itself. Between frames the watchdog waits
- * without a limit: a desktop at rest wakes neither of them. */
+ * without a limit: a desktop at rest wakes neither of them. (But once, when the first
+ * frame has been on the screen for TRIAL seconds: the graphics can be trusted.) */
 static void watchdog(void)
 {
 	int p[2];
 	if (pipe(p)) return;
 	pid_t child = fork();
-	if (child == 0) { close(p[0]); heartbeat = p[1]; return; }
+	if (child == 0) {
+		signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL); signal(SIGHUP, SIG_DFL);
+		close(p[0]); heartbeat = p[1];
+		return;
+	}
+	drawing_child = child;
 	close(p[1]);
 	/* (The signals are the compositor's: the watchdog, also called g4-compositor, is
 	 * signalled too by pkill and must outlive them.) */
 	signal(SIGUSR1, SIG_IGN);
 	signal(SIGUSR2, SIG_IGN);
-	int busy = 0;
+	int busy = 0, hung = 0;
+	double trusted_at = 0;
 	for (;;) {
+		if (trusted_at && now() >= trusted_at) {
+			trusted_at = 0;
+			unlink(trying_path);
+			trying_path[0] = 0;
+			state_forget("effects-problem");
+		}
 		fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
 		struct timeval t = {5, 0};
-		int n = select(p[0] + 1, &r, NULL, NULL, busy ? &t : NULL);
+		double left = trusted_at ? trusted_at - now() : 0;
+		if (trusted_at && !busy) { t.tv_sec = left > 0 ? (long)left : 0; t.tv_usec = left > 0 ? (long)((left - (long)left) * 1e6) : 0; }
+		int n = select(p[0] + 1, &r, NULL, NULL, busy || trusted_at ? &t : NULL);
 		char buf[64];
 		if (n > 0) {
 			ssize_t k = read(p[0], buf, sizeof buf);
 			if (k <= 0) break;
-			busy = buf[k - 1] == 'B';
+			busy = buf[k - 1] == 'B' || buf[k - 1] == 'S';       /* (S: said within a frame) */
+			if (trying_path[0] && memchr(buf, 'S', k)) trusted_at = now() + TRIAL;
 			continue;
 		}
-		if (n < 0) continue;
+		if (n < 0 || !busy) continue;
 		fprintf(stderr, "g4-compositor: the screen stopped being drawn: ending, X draws it again\n");
 		kill(child, SIGKILL);
+		hung = 1;
 		break;
 	}
 	int status;
 	waitpid(child, &status, 0);
-	exit(WIFEXITED(status) ? WEXITSTATUS(status) : 2);
+	if (trying_path[0]) {
+		/* Ended before it was trusted. By itself, with why (die): noted there. A crash,
+		 * a chip that stopped, or X gone from under it: effects-trying stays, and the
+		 * next login doesn't try again. (X also goes as the Mac shuts down.) */
+		int x_went = WIFEXITED(status) && WEXITSTATUS(status) == EXIT_X_GONE;
+		int crashed = hung || (WIFSIGNALED(status) && WTERMSIG(status) != SIGTERM);
+		if (crashed) problem("stopped", "the graphics chip stopped while drawing the desktop");
+		if (!crashed && !(x_went && access("/run/openrc/rc.stopping", F_OK))) unlink(trying_path);
+	}
+	exit(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_X_GONE ? 1 :
+	     WIFEXITED(status) ? WEXITSTATUS(status) : 2);
 }
 
 int main(int argc, char **argv)
 {
-	debug = argc > 1 && !strcmp(argv[1], "--debug");
+	int check = 0;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--debug")) debug = 1;
+		if (!strcmp(argv[i], "--try")) asked = 1;        /* (turned on by hand) */
+		if (!strcmp(argv[i], "--check")) check = 1;      /* (the test picture alone, and what it says) */
+	}
+	if (check) {
+		char why[200];
+		int r = prove_apart(why, sizeof why);
+		printf("%s\n", r == PROOF_GOOD ? "good: pictures and windows reach the screen"
+			: r == PROOF_COPY ? "good, with windows copied: X's own pictures don't reach OpenGL"
+			: r == PROOF_X_GONE ? "no display, or X stopped" : why);
+		return r == PROOF_GOOD || r == PROOF_COPY ? 0 : 1;
+	}
 	const char *s = getenv("G4_EFFECTS_SLOW");
 	if (s && atof(s) > 0) slow = atof(s);
+	ready();
 	watchdog();
 	beat('B');                       /* (setting up OpenGL counts as a frame) */
 	signal(SIGUSR1, on_usr1);
@@ -4147,6 +4608,7 @@ int main(int argc, char **argv)
 
 	claim_screen();
 	XSetErrorHandler(ignore_errors);
+	XSetIOErrorHandler(x_gone);
 	XGrabServer(dpy);
 	XCompositeRedirectSubwindows(dpy, root, CompositeRedirectManual);
 	overlay = XCompositeGetOverlayWindow(dpy, root);
