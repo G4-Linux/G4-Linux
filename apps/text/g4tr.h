@@ -15,7 +15,8 @@
  *
  * The C library's gettext reads one file for the whole system, /usr/share/locale/LANGUAGE/LC_MESSAGES/g4linux.mo
  * (g4linux/languages). Text for programs (a settings file, CSS, a command) is never marked, and numbers in it always
- * have a full stop: LC_NUMERIC stays C for the whole system (/etc/env.d/02locale), and g4_num is for the eye alone. */
+ * have a full stop: LC_NUMERIC is C inside our programs, and g4_num is for the eye alone. The environment is left as
+ * the person's: AbiWord and Gnumeric, started from ours, write 1,5 in Germany. */
 #ifndef G4TR_H
 #define G4TR_H
 #include <libintl.h>
@@ -59,6 +60,20 @@ G4TR_FORMAT(1) G4TR_FORMAT(2) G4TR_MAY inline const char *g4_tr_n(const char *on
 #define C_(ctx, s) g4_tr_ctx(ctx "\004" s, s)
 #define P_(one, many, n) g4_tr_n(one, many, n)
 
+/* GTK's, if the program has it (gtk_disable_setlocale, gdk_display_get_default) */
+extern void g4tr_gtk_keep(void) __asm__("gtk_disable_setlocale") __attribute__((weak));
+extern void *g4tr_gdk_display(void) __asm__("gdk_display_get_default") __attribute__((weak));
+
+/* A program that sets the locale itself keeps the full stop too. */
+G4TR_MAY char *g4_setlocale(int what, const char *locale)
+{
+	char *now = setlocale(what, locale);
+	if (!now || !locale || (what != LC_ALL && what != LC_NUMERIC))
+		return now;
+	setlocale(LC_NUMERIC, "C");
+	return setlocale(what, NULL);
+}
+
 /* After the locale has been set: which language is it? */
 G4TR_MAY void g4_tr_look(void)
 {
@@ -83,7 +98,9 @@ G4TR_MAY void g4_tr_init(void)
 	if (!setlocale(LC_ALL, ""))
 		setlocale(LC_CTYPE, "C.UTF-8");
 	setlocale(LC_NUMERIC, "C");
-	setenv("LC_NUMERIC", "C.UTF-8", 1);     /* (gtk_init sets the locale again, from the environment) */
+	/* gtk_init would set the locale again: it's told not to, unless it has already. */
+	if (g4tr_gtk_keep && !(g4tr_gdk_display && g4tr_gdk_display()))
+		g4tr_gtk_keep();
 	g4_tr_look();
 }
 
@@ -111,9 +128,8 @@ G4TR_MAY int g4_tr_set(const char *locale)
 		snprintf(chain, sizeof chain, "%s:%.*s", base, lang, base);
 	setenv("LANG", locale, 1);
 	setenv("LANGUAGE", chain, 1);
-	setenv("LC_NUMERIC", "C.UTF-8", 1);
 	setenv("LC_COLLATE", "C.UTF-8", 1);
-	static const char *const of_region[] = {"LC_ALL", "LC_MESSAGES", "LC_CTYPE", "LC_TIME", "LC_MONETARY", "LC_PAPER", "LC_MEASUREMENT"};
+	static const char *const of_region[] = {"LC_ALL", "LC_MESSAGES", "LC_CTYPE", "LC_TIME", "LC_MONETARY", "LC_NUMERIC", "LC_PAPER", "LC_MEASUREMENT"};
 	for (size_t i = 0; i < sizeof of_region / sizeof *of_region; i++)
 		unsetenv(of_region[i]);
 	/* (what the C library remembers of the language before goes, too) */
@@ -228,5 +244,7 @@ G4TR_MAY int g4_region_24h(void)
 {
 	return strstr(g4_date_pattern(G4_TIME), "%H") != NULL;
 }
+
+#define setlocale(what, locale) g4_setlocale((what), (locale))
 
 #endif

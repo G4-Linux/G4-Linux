@@ -34,6 +34,14 @@ if cc -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined $(pkg-con
 else
 	fail=1
 fi
+# a German session: we write 1.5 for programs, and those we start write 1,5 for the person (needs GTK, but no screen)
+if cc -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o "$T/k" "$here/tests/child-test.c" $(pkg-config --cflags --libs gtk+-3.0); then
+	for a in first late; do
+		env -u LC_ALL -u LC_NUMERIC -u LC_TIME -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 LOCPATH="$T" LANG=de_DE.UTF-8 "$T/k" $a || fail=1
+	done
+else
+	fail=1
+fi
 for p in "$here"/po/*.po; do
 	[ -f "$p" ] || continue
 	python3 "$here/g4tr.py" check "$p" || fail=1

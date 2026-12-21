@@ -45,7 +45,8 @@ Read the diff. Then:
   `strcmp`. `/* no-tr */` on a line keeps the script off it.
 - Dates: `g4_date(t, G4_DAY_YEAR)`. Numbers for people: `g4_num(v, 1)`, and
   `g4_count(n)` for one with thousands separators (not `%'d`). All follow the person's region; in New
-  Zealand they read exactly as before. Everything else keeps the full stop, since `LC_NUMERIC` is always `C`.
+  Zealand they read exactly as before. Everything else keeps the full stop, since `LC_NUMERIC`
+  is `C` in our programs. (Programs of others that we start follow the region.)
 - Give labels room: `gtk_label_set_line_wrap`, or an ellipsis, not a fixed width that just fits the English.
 - Update the dependencies in the Makefile if it lists headers.
 
