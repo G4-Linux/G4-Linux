@@ -1,3 +1,5 @@
+# branding-16-r1 (G4 Linux 27): g4-graphics leaves a graphics chip's settings alone where
+# someone has written their own; no page flipping on the Radeons today's Mesa draws.
 # branding-16 (G4 Linux 27): Bluetooth's settings (BlueZ's main.conf, bluealsa's conf.d, and the
 # udev rule that starts both as an adapter appears; g4-setup puts them in place), and printing's
 # setup: CUPS and Avahi after the login screen, no publishing, mDNS through the firewall, A4.

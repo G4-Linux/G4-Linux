@@ -15,6 +15,7 @@
 # as they connect (g4-settingsd, over bluez-alsa's D-Bus). Nothing new to link: GIO is GLib's.
 # r5: in Dark, g4-settingsd gives GTK programs the G4-Dark icons (icons-1-r6: WhiteSur's small
 # action and place icons drawn light) and G4's in Light, switching them as it does the theme.
+# r6: why Smooth effects are off, under their switch, where the graphics chip's test failed.
 EAPI=8
 inherit toolchain-funcs xdg
 

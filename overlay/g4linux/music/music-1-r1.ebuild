@@ -1,3 +1,4 @@
+# music-1-r1: playlists survive any file name and keep their order; Song Info; Up Next.
 # Music: G4 Linux's music player, in the spirit of iTunes 7: songs, albums, a cover
 # view drawn with OpenGL 1.x, and internet radio (g4-music).
 EAPI=8

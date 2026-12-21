@@ -1,3 +1,6 @@
+# shell-9-r3 (G4 Linux 27): the effects are tried on a test picture before they take the
+# screen, and left off, with the reason, where it doesn't arrive; the brightness keys'
+# picture on the laptops.
 # shell-9-r2 (G4 Linux 27): Bluetooth in the menu bar on a Mac with an adapter (on and off,
 # the devices paired, Connect to Network for a phone's Internet, Open Bluetooth Preferences…),
 # BlueZ's default pairing agent (the Mac's alert for a device asking to pair), and the volume
