@@ -30,7 +30,7 @@ python3 "$here/g4tr.py" compile "$T/de.po" "$T/loc/de/LC_MESSAGES/g4linux.mo" > 
 if cc -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined $(pkg-config --cflags glib-2.0) -o "$T/t" "$here/tests/g4tr-test.c" $(pkg-config --libs glib-2.0) -lm; then
 	# (the C library keeps a little of each language it has seen: its own, not ours)
 	echo leak:__argz_add_sep > "$T/lsan"
-	env -u LC_ALL LSAN_OPTIONS="suppressions=$T/lsan:print_suppressions=0" LOCPATH="$T" G4_LOCALEDIR="$T/loc" "$T/t" || fail=1
+	env -u LC_ALL -u LC_NUMERIC LSAN_OPTIONS="suppressions=$T/lsan:print_suppressions=0" LOCPATH="$T" G4_LOCALEDIR="$T/loc" "$T/t" || fail=1
 else
 	fail=1
 fi

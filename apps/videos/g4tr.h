@@ -83,6 +83,7 @@ G4TR_MAY void g4_tr_init(void)
 	if (!setlocale(LC_ALL, ""))
 		setlocale(LC_CTYPE, "C.UTF-8");
 	setlocale(LC_NUMERIC, "C");
+	setenv("LC_NUMERIC", "C.UTF-8", 1);     /* (gtk_init sets the locale again, from the environment) */
 	g4_tr_look();
 }
 

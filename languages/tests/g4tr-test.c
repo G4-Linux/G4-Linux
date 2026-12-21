@@ -55,6 +55,10 @@ int main(void)
 	/* and what's for programs still has points */
 	SAMEF(g_strdup_printf("%.2f", 1.5), "1.50");
 	if (fabs(strtod("1.5", NULL) - 1.5) > 1e-9) bad++, puts("FAIL: strtod");
+	/* (gtk_init does this, after g4_tr_init) */
+	setlocale(LC_ALL, "");
+	SAMEF(g_strdup_printf("%.2f", 1.5), "1.50");
+	SAME(_("Open"), "Öffnen");
 	/* English again, and a language that isn't there leaves all as it was */
 	if (g4_tr_set("xx_XX.UTF-8")) bad++, puts("FAIL: xx_XX");
 	SAME(_("Open"), "Öffnen");

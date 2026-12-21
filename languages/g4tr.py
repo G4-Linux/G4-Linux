@@ -125,6 +125,9 @@ def literals(src):
             if sig[j][0] == 'str': parts.append(unescape(sig[j][1][1:-1]))
             else: parts.append('\0'); glue = True
             j += 1
+        # a macro's text just before or after belongs to it: the two are one string
+        macro = lambda t: t[0] == 'id' and re.match(r'(PRI\w+|G_G\w+_FORMAT|[A-Z][A-Z0-9_]+)$', t[1])
+        if (i and macro(sig[i - 1])) or (j < n and macro(sig[j])): glue = True
         L = Lit()
         L.text = ''.join(parts); L.start = a; L.end = sig[j - 1][3]
         L.line = src.count('\n', 0, a) + 1; L.glue = glue
@@ -164,8 +167,8 @@ def sentence(t):
         w = s.split()
         return bool(re.match(r"^[“‘\"'(%A-Z0-9]", s) and (len(w) >= 2) and re.search(r'[a-z]{2}', re.sub(r'%\S*', '', s)))
     return False
-FONT = re.compile(r'^(Inter|JetBrains Mono|Monospace|Sans|Serif)\b.*(\d|%d|px)')
-NAMES = re.compile(r'^(G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort)$')
+FONT = re.compile(r'^JetBrains Mono$|^(Inter|JetBrains Mono|Monospace|Sans|Serif)\b.*(\d|%d|px)')
+NAMES = re.compile(r'^(G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort|Software Rasterizer|Mesa X11|GDI Generic|Rage 128)$')
 def phrase(t):
     """Lower-case words that may be a piece of a sentence: "the rest of the disk"."""
     return bool(re.match(r"^\s*[a-z][a-z’']*( [a-z][a-z’']*)+[ ,.]*$", t))
@@ -281,9 +284,13 @@ def cmd_mark_all(root, but=()):
             if any(f.endswith(('.c', '.h')) and 'g4tr.h"' in read(os.path.join(r, f)) for f in fs if f != 'g4tr.h'):
                 shutil.copyfile(os.path.join(here, 'g4tr.h'), os.path.join(r, 'g4tr.h'))
         # first in main
-        for f in files([p]):
+        mains = [f for f in files([p]) if re.search(r'^int main\(', read(f), re.M)]
+        for f in mains:
             s = read(f)
             if not k or 'g4_tr_init();' in s: continue
+            # (a folder of several programs: only those that show something)
+            near = [s] + [read(os.path.join(os.path.dirname(f), h)) for h in re.findall(r'#include "([^"]+)"', s) if h != 'g4tr.h' and os.path.exists(os.path.join(os.path.dirname(f), h))]
+            if len(mains) > 1 and not any(re.search(r'\b(_|N_|C_|P_)\("', x) for x in near): continue
             t = re.sub(r'(^int main\([^)]*\)\s*\{\n)', r'\1\tg4_tr_init();\n', s, count=1, flags=re.M)
             if t != s:
                 if not re.search(r'#include "(g4tr|g4menu)\.h"', t): t = re.sub(r'(^#include [<"].*\n)(?!#include)', r'\1#include "g4tr.h"\n', t, count=1, flags=re.M)
