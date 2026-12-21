@@ -7,6 +7,7 @@
  *   ~/.local/share/g4linux/reminders/LIST/color           its colour, #rrggbb
  *   ~/.local/share/g4linux/reminders/LIST/UID.ics         a VCALENDAR with one VTODO
  */
+#define FILE_UNDO_CODE
 #include "reminders.h"
 
 #include <glib/gstdio.h>
@@ -45,6 +46,32 @@ static gint64 file_stamp(const char *path)
 	return (gint64)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec + st.st_size;
 }
 
+/* ---- Undo ---- */
+
+static void remove_file(const char *path)
+{
+	FileChange *c = file_undo_begin(path);
+	g_unlink(path);
+	file_undo_end(c);
+}
+
+/* A file was put back, or taken away again: rem_reload() is to read it, however quick this was. */
+static void undo_wrote(const char *path)
+{
+	for (guint i = 0; i < items->len; i++)
+		if (!strcmp(((Reminder *)items->pdata[i])->path, path))
+			((Reminder *)items->pdata[i])->stamp = 0;
+	if (!g_str_has_suffix(path, ".ics")) {
+		g_autofree char *dir = g_path_get_dirname(path);
+		g_rmdir(dir);           /* (a list's, if its name or colour was the last thing in it) */
+	}
+}
+
+void rem_undo_start(void) { file_undo_start(); }
+void rem_undo_tag(const char *tag) { file_undo_tag(tag, 3); }
+
+FileUndoResult rem_undo(gboolean redo, char **path) { return file_undo(redo, undo_wrote, path); }
+
 static char *read_line(const char *dir, const char *name)
 {
 	g_autofree char *path = g_build_filename(dir, name, NULL);
@@ -59,7 +86,9 @@ static void write_line(const char *dir, const char *name, const char *value)
 {
 	g_autofree char *path = g_build_filename(dir, name, NULL);
 	g_autofree char *line = g_strconcat(value, "\n", NULL);
+	FileChange *c = file_undo_begin(path);
 	g_file_set_contents(path, line, -1, NULL);
+	file_undo_end(c);
 }
 
 static char *new_uid(void)
@@ -490,7 +519,7 @@ void rem_list_delete(List *l)
 	for (guint i = items->len; i-- > 0;) {
 		Reminder *r = items->pdata[i];
 		if (r->list == l) {
-			g_unlink(r->path);
+			remove_file(r->path);
 			g_ptr_array_remove_index(items, i);
 		}
 	}
@@ -498,7 +527,7 @@ void rem_list_delete(List *l)
 	const char *f;
 	while (d && (f = g_dir_read_name(d))) {
 		g_autofree char *p = g_build_filename(l->dir, f, NULL);
-		g_unlink(p);
+		remove_file(p);
 	}
 	if (d)
 		g_dir_close(d);
@@ -538,7 +567,9 @@ gboolean rem_reminder_save(Reminder *r)
 	if (!text)
 		return FALSE;
 	GError *e = NULL;
+	FileChange *c = file_undo_begin(r->path);
 	gboolean ok = g_file_set_contents(r->path, text, -1, &e);
+	file_undo_end(c);
 	free(text);
 	if (!ok) {
 		g_printerr("g4-reminders: %s\n", e->message);
@@ -555,7 +586,7 @@ void rem_reminder_delete(Reminder *r)
 	g_autoptr(GPtrArray) subs = rem_subtasks(r);
 	for (guint i = 0; i < subs->len; i++)
 		rem_reminder_delete(subs->pdata[i]);
-	g_unlink(r->path);
+	remove_file(r->path);
 	g_ptr_array_remove(items, r);
 }
 
@@ -565,7 +596,11 @@ void rem_reminder_move(Reminder *r, List *to)
 		return;
 	g_autofree char *file = g_path_get_basename(r->path);
 	g_autofree char *dest = g_build_filename(to->dir, file, NULL);
-	if (g_rename(r->path, dest) != 0)
+	FileChange *from = file_undo_begin(r->path), *there = file_undo_begin(dest);
+	gboolean moved = g_rename(r->path, dest) == 0;
+	file_undo_end(from);
+	file_undo_end(there);
+	if (!moved)
 		return;
 	g_free(r->path);
 	r->path = g_strdup(dest);
@@ -707,6 +742,10 @@ static void watch_dir(const char *dir)
 
 static void watch_dirs(void)
 {
+	/* (a list deleted and then put back has a new folder of the same name) */
+	for (guint i = watch.monitors->len; i-- > 0;)
+		if (!g_file_test(g_object_get_data(watch.monitors->pdata[i], "dir"), G_FILE_TEST_IS_DIR))
+			g_ptr_array_remove_index(watch.monitors, i);
 	watch_dir(rem_root());
 	for (guint i = 0; i < lists->len; i++)
 		watch_dir(((List *)lists->pdata[i])->dir);

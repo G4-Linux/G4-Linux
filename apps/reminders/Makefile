@@ -31,13 +31,20 @@ libg4reminders.a: $(LIB_OBJ)
 	rm -f $@
 	$(AR) rcs $@ $(LIB_OBJ)
 
-$(OBJ) $(LIB_OBJ): reminders.h reminder-alerts.h Makefile
+$(OBJ) $(LIB_OBJ): reminders.h reminder-alerts.h fileundo.h Makefile
 
 g4-reminders.pc: Makefile
 	printf '%s\n' 'prefix=$(PREFIX)' 'libdir=$(LIBDIR)' 'includedir=$${prefix}/include/g4linux' '' \
 		'Name: g4-reminders' 'Description: The alerts of G4 Linux reminders, for a daemon to give' \
 		'Version: 1.0' 'Requires: gio-2.0 libical' 'Libs: -L$${libdir}/g4linux -lg4reminders' \
 		'Cflags: -I$${includedir}' > $@
+
+# the store's tests, in a home of its own (it makes and removes it)
+reminders-test: test.c libg4reminders.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ test.c libg4reminders.a $(LDLIBS)
+
+test: reminders-test
+	./reminders-test
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications \
@@ -51,6 +58,6 @@ install: all
 	install -m 644 reminder-alerts.h $(DESTDIR)$(PREFIX)/include/g4linux/reminder-alerts.h
 
 clean:
-	rm -f g4-reminders libg4reminders.a g4-reminders.pc $(OBJ) $(LIB_OBJ)
+	rm -f g4-reminders reminders-test libg4reminders.a g4-reminders.pc $(OBJ) $(LIB_OBJ)
 
-.PHONY: all install clean
+.PHONY: all test install clean

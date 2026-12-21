@@ -128,6 +128,14 @@ static gboolean ask_yes(const char *what, const char *why, const char *yes)
 
 /* ---- Which reminders a view shows ---- */
 
+static void tell(const char *what, const char *why)
+{
+	GtkWidget *d = gtk_message_dialog_new(w.win, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", what);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", why);
+	gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+}
+
 static gboolean matches(Reminder *r, const char *q)
 {
 	if (!q || !*q)
@@ -384,6 +392,15 @@ static gboolean commit(Item *it)
 	return TRUE;
 }
 
+/* The title being typed is kept now, or an empty new one goes; the caller fills the list again. (Not left to the
+ * keyboard moving elsewhere: there may be nowhere for it to go.) */
+static void settle_typing(void)
+{
+	Item *it = w.popover_open ? NULL : focused_item();
+	if (it)
+		commit(it);
+}
+
 static gboolean later_refresh(gpointer u)
 {
 	(void)u;
@@ -484,6 +501,7 @@ typedef struct {
 
 static void info_save(Info *in)
 {
+	rem_undo_tag("info");
 	rem_reminder_save(in->it->r);
 	item_update(in->it);
 	update_side();
@@ -1292,8 +1310,7 @@ static void refresh(const char *select)
 
 static void show_view(View v, List *l)
 {
-	if (busy() && !w.popover_open)
-		gtk_widget_grab_focus(GTK_WIDGET(w.lists));     /* the title typed is kept first */
+	settle_typing();
 	w.view = v;
 	w.list = l;
 	if (v != V_SEARCH && *gtk_entry_get_text(GTK_ENTRY(w.search))) {
@@ -1437,12 +1454,71 @@ static void view_scheduled(void) { show_view(V_SCHEDULED, NULL); }
 static void view_all(void) { show_view(V_ALL, NULL); }
 static void view_flagged(void) { show_view(V_FLAGGED, NULL); }
 
+/* ---- Undo ---- */
+
+static void undo(gboolean redo)
+{
+	Item *it = focused_item();
+	if (w.popover_open) {
+		gtk_widget_error_bell(GTK_WIDGET(w.win));
+		return;
+	}
+	if (it && !redo) {
+		/* the words being typed go first: what they were before */
+		const char *was = it->r->unsaved ? "" : it->r->title;
+		if (strcmp(gtk_entry_get_text(GTK_ENTRY(it->entry)), was)) {
+			gtk_entry_set_text(GTK_ENTRY(it->entry), was);
+			gtk_editable_set_position(GTK_EDITABLE(it->entry), -1);
+			return;
+		}
+	}
+	settle_typing();
+	if (w.going) {
+		g_source_remove(w.going);
+		w.going = 0;
+	}
+	g_autofree char *path = NULL;
+	switch (rem_undo(redo, &path)) {
+	case FILE_UNDO_NONE:
+		gtk_widget_error_bell(GTK_WIDGET(w.win));
+		return;
+	case FILE_UNDO_CHANGED:
+		tell(redo ? "That can’t be redone." : "That can’t be undone.", "It has been changed since by something else.");
+		return;
+	case FILE_UNDO_FAILED:
+		tell("The change couldn’t be saved.", "The disk may be full.");
+		return;
+	case FILE_UNDO_DONE:
+		break;
+	}
+	w.reload_wanted = TRUE;
+	refresh(NULL);
+	Reminder *r = NULL;
+	for (guint i = 0; path && !r && i < rem_reminders()->len; i++)
+		if (!strcmp(((Reminder *)rem_reminders()->pdata[i])->path, path))
+			r = rem_reminders()->pdata[i];
+	if (!r)
+		return;
+	g_autofree char *uid = g_strdup(r->uid);
+	/* what came back is shown, even if it's in another list */
+	if (!r->done && !in_view(r, w.view, w.list, w.show_completed)) {
+		w.view = V_LIST;
+		w.list = r->list;
+	}
+	refresh(uid);
+}
+
+static void cmd_undo(void) { undo(FALSE); }
+static void cmd_redo(void) { undo(TRUE); }
+
 /* ---- The menu bar's menus (g4menu.h): each item an action of Reminders' ---- */
 
 #define ACTION(name, cmd) \
 	static void act_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; cmd(); }
 ACTION(new_reminder, cmd_new_reminder)
 ACTION(new_list, cmd_new_list)
+ACTION(undo, cmd_undo)
+ACTION(redo, cmd_redo)
 ACTION(close, cmd_close)
 ACTION(info, cmd_info)
 ACTION(flag, cmd_flag)
@@ -1465,6 +1541,7 @@ static void act_completed(GSimpleAction *a, GVariant *v, gpointer u)
 
 static const GActionEntry actions[] = {
 	{"new-reminder", act_new_reminder, NULL, NULL, NULL, {0}}, {"new-list", act_new_list, NULL, NULL, NULL, {0}},
+	{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
 	{"close", act_close, NULL, NULL, NULL, {0}}, {"quit", act_close, NULL, NULL, NULL, {0}},
 	{"show-info", act_info, NULL, NULL, NULL, {0}}, {"flag", act_flag, NULL, NULL, NULL, {0}},
 	{"mark-completed", act_complete, NULL, NULL, NULL, {0}},
@@ -1483,6 +1560,7 @@ static const G4Menu menu[] = {
 	{"New Reminder", "app.new-reminder", "<Primary>n"}, {"New List…", "app.new-list", "<Primary><Shift>n"},
 	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
 	{"Edit", NULL, NULL},
+	{"Undo", "app.undo", "<Primary>z"}, {"Redo", "app.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
 	{"Show Info", "app.show-info", "<Primary>i"}, {"Flag", "app.flag", "<Primary><Shift>f"},
@@ -1536,6 +1614,7 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	case GDK_KEY_n: shift ? cmd_new_list() : cmd_new_reminder(); break;
 	case GDK_KEY_f: shift ? cmd_flag() : cmd_find(); break;
 	case GDK_KEY_c: if (!shift) return FALSE; cmd_complete(); break;
+	case GDK_KEY_z: undo(shift); break;
 	case GDK_KEY_i: cmd_info(); break;
 	case GDK_KEY_bracketright: cmd_indent(); break;
 	case GDK_KEY_bracketleft: cmd_outdent(); break;
@@ -1940,6 +2019,7 @@ static void on_startup(GApplication *app, gpointer u)
 	settings_load();
 	rem_load();
 	rem_default_list();
+	rem_undo_start();
 	g4_colour_fallback();
 	GtkCssProvider *p = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(p, css, -1, NULL);

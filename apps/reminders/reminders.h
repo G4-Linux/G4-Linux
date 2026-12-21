@@ -14,6 +14,7 @@
 #pragma once
 
 #include <gio/gio.h>
+#include "fileundo.h"
 
 #define REMINDERS_APP_ID "org.g4linux.Reminders"
 #define REMINDERS_VERSION "1.0"
@@ -74,6 +75,14 @@ gboolean rem_reload(void);
 /* Call back (on the main loop, after a moment's quiet) when the files change; the
  * callback calls rem_reload() when it's ready to. */
 void rem_watch(GCallback changed, gpointer data);
+
+/* Undo: from rem_undo_start() on (the window's only: the daemon and Calendar don't), what's changed in one go
+ * can be undone in one go. rem_undo_tag(): the next change, soon after another of the same tag in the same
+ * file, is one with it (a time being set by its arrows). After FILE_UNDO_DONE the files have changed: call
+ * rem_reload(). path: the reminder's file that was put back or changed, or NULL. */
+void rem_undo_start(void);
+void rem_undo_tag(const char *tag);
+FileUndoResult rem_undo(gboolean redo, char **path);
 
 /* When to say a reminder is due: its time, or 9 in the morning of its day. 0: never. */
 gint64 reminder_alarm(Reminder *r);
