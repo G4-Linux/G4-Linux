@@ -104,12 +104,26 @@ static unsigned long *prop(Window w, const char *name, unsigned long *n)
 }
 
 /* ---- Light or Dark, and the accent ----
- * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a84ff mode=auto") when the look
+ * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a84ff mode=auto tint=blue apps=1") when the look
  * changes, and only then: the root's property changes come here already (on_root_event), so reading it
  * costs nothing. What GTK draws (menus, pop-ups, the theme's colour names in CSS) follows by itself; what the
  * shell draws itself (the bar's and the Dock's glass, Stacks, Search, notifications) reads this. */
 static gboolean look_dark;
 static double accent_rgb[3] = {.04, .47, .94};   /* G4 Linux's blue, until told otherwise */
+/* The accent's name, for the pictures that follow it (Files, the folders, the Trash), and whether
+ * every app of ours takes it too (Tint app icons): icon_named looks for those first. */
+static char look_tint[16];
+static gboolean look_apps;
+
+/* the word after `key` in look, if it's letters only (it becomes part of a path) */
+static void look_word(const char *look, const char *key, char *out, gsize size)
+{
+	const char *a = strstr(look, key);
+	gsize i = 0;
+	for (a = a ? a + strlen(key) : ""; g_ascii_islower(a[i]) && i < size - 1; i++)
+		out[i] = a[i];
+	out[i] = 0;
+}
 
 /* TRUE if it changed */
 static gboolean read_look(void)
@@ -120,11 +134,15 @@ static gboolean read_look(void)
 	unsigned char *data = NULL;
 	gboolean dark = FALSE;
 	double acc[3] = {.04, .47, .94};
+	char tint[sizeof look_tint] = "";
+	gboolean apps = FALSE;
 	gdk_x11_display_error_trap_push(gdk_display_get_default());
 	if (XGetWindowProperty(dpy, root, atom("_G4_APPEARANCE"), 0, 64, False, AnyPropertyType, &type, &format, &n,
 			       &left, &data) == Success && data && format == 8) {
 		g_autofree char *look = g_strndup((const char *)data, n);
 		dark = g_str_has_prefix(look, "dark");
+		look_word(look, " tint=", tint, sizeof tint);
+		apps = *tint && strstr(look, " apps=1");
 		const char *a = strstr(look, "accent=#");
 		unsigned int c;
 		if (a && sscanf(a + 8, "%6x", &c) == 1) {
@@ -136,8 +154,10 @@ static gboolean read_look(void)
 	if (data)
 		XFree(data);
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
-	gboolean changed = dark != look_dark || memcmp(acc, accent_rgb, sizeof acc);
+	gboolean changed = dark != look_dark || memcmp(acc, accent_rgb, sizeof acc) || strcmp(tint, look_tint) || apps != look_apps;
 	look_dark = dark;
+	look_apps = apps;
+	g_strlcpy(look_tint, tint, sizeof look_tint);
 	memcpy(accent_rgb, acc, sizeof acc);
 	return changed;
 }
@@ -419,6 +439,7 @@ typedef struct {
 	char *name, *cmd, **match;
 	gboolean pinned, trash;
 	cairo_surface_t *icon;
+	char *icon_name;                /* the name it came from, to load it again in another accent; NULL: its own window's */
 	GArray *wins;           /* Window */
 	char *bus, *path;       /* a GTK program's place on the session bus, while it runs (item_note_bus) */
 	guint watch;
@@ -457,6 +478,31 @@ static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
 
 static cairo_surface_t *launchpad_icon(void);
 
+/* The picture of `name` in the accent's colour, if it has one: icons/tint/ACCENT (every app of ours,
+ * when they are tinted), then icons/accent/ACCENT (Files, the folders, the Trash). */
+static GdkPixbuf *icon_tinted(const char *name)
+{
+	if (!*look_tint)
+		return NULL;
+	g_autofree char *base = NULL;
+	if (name[0] == '/') {   /* (the Dock's list has Photos and Videos by their files) */
+		if (!g_str_has_prefix(name, "/usr/share/icons/hicolor/") || !g_str_has_suffix(name, ".png"))
+			return NULL;
+		base = g_path_get_basename(name);
+		base[strlen(base) - 4] = 0;
+	} else
+		base = g_strdup(name);
+	const char *n = g_str_has_prefix(base, "g4-") ? base + 3 : base;
+	const char *in[] = {look_apps ? "tint" : NULL, "accent"};
+	for (guint i = 0; i < G_N_ELEMENTS(in); i++) {
+		g_autofree char *f = in[i] ? g_strconcat(DATA "/icons/", in[i], "/", look_tint, "/", n, ".png", NULL) : NULL;
+		GdkPixbuf *p = f && g_file_test(f, G_FILE_TEST_EXISTS) ? gdk_pixbuf_new_from_file(f, NULL) : NULL;
+		if (p)
+			return p;
+	}
+	return NULL;
+}
+
 static cairo_surface_t *icon_named(const char *name)
 {
 	/* The Mac's own picture if this system has it (a personal build), then the
@@ -482,14 +528,16 @@ static cairo_surface_t *icon_named(const char *name)
 	g_autofree char *mac_short = g4 ? g_strconcat(DATA "/icons/mac/", name + 3, ".png", NULL) : NULL;
 	g_autofree char *dock_short = g4 ? g_strconcat(DATA "/icons/dock/", name + 3, ".png", NULL) : NULL;
 	g_autoptr(GdkPixbuf) p = NULL;
-	if (name[0] == '/')
-		p = gdk_pixbuf_new_from_file(name, NULL);
-	else if (g_file_test(mac, G_FILE_TEST_EXISTS))
+	if (name[0] != '/' && g_file_test(mac, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(mac, NULL);
-	else if (g_file_test(dock, G_FILE_TEST_EXISTS))
-		p = gdk_pixbuf_new_from_file(dock, NULL);
 	else if (mac_short && g_file_test(mac_short, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(mac_short, NULL);
+	else if ((p = icon_tinted(name)))
+		;
+	else if (name[0] == '/')
+		p = gdk_pixbuf_new_from_file(name, NULL);
+	else if (g_file_test(dock, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(dock, NULL);
 	else if (dock_short && g_file_test(dock_short, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(dock_short, NULL);
 	else if (g_file_test(ours, G_FILE_TEST_EXISTS))
@@ -701,6 +749,7 @@ static void item_free(Item *it)
 	g_strfreev(it->match);
 	if (it->icon)
 		cairo_surface_destroy(it->icon);
+	g_free(it->icon_name);
 	g_array_free(it->wins, TRUE);
 	stack_free(it->stack);
 	g_free(it);
@@ -1746,13 +1795,13 @@ static gboolean trash_full(void)
 }
 
 /* Show the Trash full or empty, as it is. */
+static int trash_shown = -1;
 static void update_trash(void)
 {
-	static int was = -1;
-	int full = trash_full();
+	int full = trash_full(), was = trash_shown;
 	if (full == was || !items)
 		return;
-	was = full;
+	trash_shown = full;
 	for (guint i = 0; i < items->len; i++) {
 		Item *it = items->pdata[i];
 		cairo_surface_t *pic = it->trash ? icon_named(full ? "trash-full" : "trash") : NULL;
@@ -5055,13 +5104,17 @@ static void update_windows(void)
 			 * the theme's picture, then the one the program gives itself. */
 			Known *k = known_for(name, class);
 			g_autofree char *lower = g_ascii_strdown(class, -1);
-			cairo_surface_t *pic = k && k->icon ? icon_named(k->icon) : NULL;
+			const char *from = k && k->icon ? k->icon : lower;
+			cairo_surface_t *pic = icon_named(from);
 			if (!pic)
-				pic = icon_named(lower);
+				pic = icon_named(from = lower);
+			if (!pic)
+				from = NULL;
 			if (!pic)
 				pic = icon_of_window(v[i]);
 			class[0] = g_ascii_toupper(class[0]);
 			it = item_new(k && k->name ? k->name : class, NULL, match, pic, FALSE);
+			it->icon_name = g_strdup(from);
 			/* Before the right-hand end: the folders and the Trash, always last. */
 			g_ptr_array_insert(items, (int)right_start(), it);
 		}
@@ -5142,6 +5195,51 @@ static char *take_root_string(Atom a)
 
 /* Light or Dark, or the accent, changed (System Settings, or Auto at sunset or sunrise): what the shell
  * draws itself, again. (Its GTK parts have followed already.) */
+static char icons_tint[sizeof look_tint];   /* the accent the pictures shown were loaded in, and whether the apps were */
+static gboolean icons_apps;
+
+/* The Dock's folders again, and what Stacks and Search keep of the icon theme: when it changes. */
+static void on_icon_theme(void)
+{
+	type_icons_forget();
+	if (sr.icons)
+		g_hash_table_remove_all(sr.icons);
+	for (guint i = 0; items && i < items->len; i++) {
+		Item *it = items->pdata[i];
+		if (it->stack)
+			stack_compose(it->stack);
+	}
+}
+
+/* Another accent, or tinted apps on or off: the Dock's pictures and Launchpad's, loaded again (only then). */
+static void repaint_icons(void)
+{
+	if (!strcmp(icons_tint, look_tint) && icons_apps == look_apps)
+		return;
+	/* (between two accents, with the apps in their own colours, only Files and Applications differ) */
+	gboolean all = icons_apps || look_apps || !*icons_tint || !*look_tint;
+	g_strlcpy(icons_tint, look_tint, sizeof icons_tint);
+	icons_apps = look_apps;
+	trash_shown = -1;
+	for (guint i = 0; items && i < items->len; i++) {
+		Item *it = items->pdata[i];
+		gboolean ours = it->icon_name && !it->stack && !it->trash &&
+				(all || !strcmp(it->icon_name, "files") || !strcmp(it->icon_name, "g4-files") ||
+				 !strcmp(it->icon_name, "applications"));
+		cairo_surface_t *pic = ours ? icon_named(it->icon_name) : NULL;
+		if (pic) {
+			if (it->icon)
+				cairo_surface_destroy(it->icon);
+			it->icon = pic;
+		}
+	}
+	update_trash();
+	on_icon_theme();
+	lp_pictures_forget();
+	if (dock)
+		gtk_widget_queue_draw(dock);
+}
+
 static void look_changed(void)
 {
 	if (!read_look())
@@ -5149,6 +5247,7 @@ static void look_changed(void)
 	paint_bar_glass();
 	if (dock_w)
 		paint_dock_glass();
+	repaint_icons();
 	for (GList *l = gtk_window_list_toplevels(); l; l = g_list_delete_link(l, l))
 		gtk_widget_queue_draw(l->data);
 }
@@ -5449,6 +5548,7 @@ static void make_dock(void)
 		if (!pic && !g_strcmp0(icon, "launchpad"))
 			pic = launchpad_icon();      /* (drawn here when the icon set hasn't one) */
 		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL), pic, TRUE);
+		it->icon_name = g_strdup(icon);
 		it->trash = !g_strcmp0(icon, "trash");
 		g_ptr_array_add(items, it);
 		if (folder) {
@@ -5632,6 +5732,8 @@ int main(int argc, char **argv)
 	dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
 	root = DefaultRootWindow(dpy);
 	read_look();                          /* (Light or Dark, before anything is drawn) */
+	g_strlcpy(icons_tint, look_tint, sizeof icons_tint);
+	icons_apps = look_apps;
 	screen_w_new = gdk_window_get_width(gdk_screen_get_root_window(screen));
 	screen_h_new = gdk_window_get_height(gdk_screen_get_root_window(screen));
 	main_display(screen_w_new, screen_h_new);
@@ -5644,6 +5746,7 @@ int main(int argc, char **argv)
 
 	make_bar();
 	make_dock();
+	g_signal_connect(gtk_icon_theme_get_default(), "changed", G_CALLBACK(on_icon_theme), NULL);
 
 	/* The chosen wallpaper, or the first one. */
 	g_autofree char *f = settings_file("wallpaper"), *chosen = NULL;

@@ -1568,6 +1568,23 @@ static void launchpad_warm_later(void)
 	lp.warm_at = g_timeout_add_seconds(at ? atoi(at) : 60, lp_warm_start, NULL);
 }
 
+/* The programs' pictures let go (another accent), and made ahead again, a minute after the last change. */
+static void lp_pictures_forget(void)
+{
+	if (lp.warm)
+		g_source_remove(lp.warm);
+	if (lp.warm_at)
+		g_source_remove(lp.warm_at);
+	lp.warm = lp.warm_at = 0;
+	for (guint i = 0; lp.top && i < lp.top->len; i++) {
+		LpEntry *t = lp.top->pdata[i];
+		lp_uncell(t);
+		for (guint j = 0; t->kids && j < t->kids->len; j++)
+			lp_uncell(t->kids->pdata[j]);
+	}
+	launchpad_warm_later();
+}
+
 /* The screen changed size (a game, a projector): put away, and its pictures, made for
  * the old size, let go (the icons and names, the blurred background): made again when it
  * next opens, and ahead of that a minute on, if the screen is back at its size at login

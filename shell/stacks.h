@@ -296,11 +296,14 @@ static void stack_changed(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent
 /* ---- The Dock's icon for it ---- */
 
 /* An icon for a kind of file, from the icon theme, at a size; kept. */
+static GHashTable *type_icons;
+static void type_icons_forget(void) { g_clear_pointer(&type_icons, g_hash_table_destroy); }
+
 static cairo_surface_t *type_icon(const char *type, int size)
 {
-	static GHashTable *cache;
+	GHashTable *cache = type_icons;
 	if (!cache)
-		cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)cairo_surface_destroy);
+		cache = type_icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)cairo_surface_destroy);
 	g_autofree char *key = g_strdup_printf("%s@%d", type, size);
 	cairo_surface_t *s = g_hash_table_lookup(cache, key);
 	if (s)
