@@ -321,7 +321,25 @@ static char *disk_reason(int err, const char *dir_name)
 
 static gboolean disk_errno(int err)
 {
-	return err == ENOSPC || err == EDQUOT || err == EACCES || err == EPERM || err == EROFS || err == EIO;
+	return err == ENOSPC || err == EDQUOT || err == EACCES || err == EPERM || err == EROFS || err == EIO || err == EFBIG;
+}
+
+/* It worked, but not for everything: the first few names, and how many (freed here). */
+static void warn_of(Job *j, GPtrArray *names, const char *one, const char *many)
+{
+	if (names->len) {
+		GString *l = g_string_new(NULL);
+		for (guint i = 0; i < names->len && i < 5; i++) {
+			g_autofree char *shown = g_utf8_make_valid(names->pdata[i], -1);
+			g_string_append_printf(l, "%s“%s”", i ? ", " : "", shown);
+		}
+		if (names->len > 5)
+			g_string_append_printf(l, " and %u more", names->len - 5);
+		g_free(j->warning);
+		j->warning = names->len == 1 ? g_strdup_printf(one, l->str) : g_strdup_printf(many, names->len, l->str);
+		g_string_free(l, TRUE);
+	}
+	g_ptr_array_unref(names);
 }
 
 /* What libarchive said, for someone who doesn't know what libarchive is. */
@@ -393,7 +411,8 @@ static TryResult expand_libarchive(Job *j, const char *path, const char *tmp, gb
 	struct stat ast;
 	guint64 total = stat(path, &ast) == 0 ? (guint64)ast.st_size : 0;
 	g_autofree char *base = g_path_get_basename(path);
-	int entries = 0, skipped = 0;
+	int entries = 0;
+	GPtrArray *skipped = g_ptr_array_new_with_free_func(g_free);
 
 	*raw = FALSE;
 	set_progress(j, 0, total);
@@ -451,7 +470,7 @@ static TryResult expand_libarchive(Job *j, const char *path, const char *tmp, gb
 		PathKind pk = rawname ? clean_path(names, tmp, rawname, &dst) : PATH_EMPTY;
 		if (pk != PATH_OK || (type != AE_IFREG && type != AE_IFDIR && type != AE_IFLNK)) {
 			if (pk == PATH_UNSAFE || (pk == PATH_OK && type != AE_IFREG && type != AE_IFDIR && type != AE_IFLNK))
-				skipped++;
+				g_ptr_array_add(skipped, g_strdup(rawname));
 			g_free(dst);
 			archive_read_data_skip(a);
 			continue;
@@ -462,7 +481,7 @@ static TryResult expand_libarchive(Job *j, const char *path, const char *tmp, gb
 		if (hl) {
 			char *to = NULL;
 			if (clean_path(names, tmp, hl, &to) != PATH_OK) {
-				skipped++;
+				g_ptr_array_add(skipped, g_strdup(rawname));
 				archive_read_data_skip(a);
 				continue;
 			}
@@ -503,7 +522,7 @@ static TryResult expand_libarchive(Job *j, const char *path, const char *tmp, gb
 			/* Something it wouldn't write safely (through a link): leave it out. */
 			g_printerr("g4-archive: %s: left out %s: %s\n", j->name, archive_entry_pathname(e),
 				   archive_error_string(w));
-			skipped++;
+			g_ptr_array_add(skipped, g_path_get_basename(archive_entry_pathname(e)));
 			archive_read_data_skip(a);
 			continue;
 		}
@@ -555,8 +574,11 @@ out:
 	g_hash_table_unref(names);
 	if (stopped(j))
 		res = TRY_STOPPED;
-	if (res == TRY_OK && skipped)
-		g_printerr("g4-archive: %s: %d item(s) left out (unsafe paths or device files)\n", j->name, skipped);
+	if (res == TRY_OK)
+		warn_of(j, skipped, "%s was left out: it wouldn't have been safe to write, or isn't an ordinary file.",
+			"%u items were left out: they wouldn't have been safe to write, or aren't ordinary files. They are %s.");
+	else
+		g_ptr_array_unref(skipped);
 	return res;
 }
 
@@ -902,12 +924,16 @@ static TryResult expand_dmg(Job *j, const char *path, const char *tmp, char **re
 	d = g_dir_open(inner, 0, NULL);
 	for (const char *n; d && (n = g_dir_read_name(d));) {
 		g_autofree char *from = g_build_filename(inner, n, NULL), *to = g_build_filename(tmp, n, NULL);
-		rename(from, to);
+		if (rename(from, to) != 0) {
+			*reason = disk_reason(errno, j->dir_name);
+			r = TRY_FAILED;
+			break;
+		}
 	}
 	if (d)
 		g_dir_close(d);
 	remove_tree(inner);
-	return TRY_OK;
+	return r;
 }
 
 /* ---- The classic Mac's archives and disks (macarc.c) ---- */
@@ -1234,6 +1260,7 @@ static void compress(Job *j)
 			reason = disk_reason(archive_errno(a) ? archive_errno(a) : EIO, j->dir_name);
 	}
 	guint64 done = 0;
+	GPtrArray *changed = g_ptr_array_new_with_free_func(g_free);
 	char *buf = g_malloc(BLOCK);
 	for (guint i = 0; a && !reason && !stopped(j) && i < items->len; i++) {
 		Item *it = items->pdata[i];
@@ -1258,6 +1285,9 @@ static void compress(Job *j)
 				archive_entry_free(e);
 				break;
 			}
+			/* (its size now: it may have grown since it was listed) */
+			if (fstat(fdin, &it->st) == 0)
+				archive_entry_set_size(e, it->st.st_size);
 		} else if (!S_ISDIR(it->st.st_mode)) {
 			archive_entry_free(e);      /* devices and pipes: not in a zip */
 			continue;
@@ -1265,6 +1295,7 @@ static void compress(Job *j)
 		if (archive_write_header(a, e) < ARCHIVE_WARN)
 			reason = disk_reason(archive_errno(a) ? archive_errno(a) : EIO, j->dir_name);
 		archive_entry_free(e);
+		off_t left = it->st.st_size;
 		while (fdin >= 0 && !reason) {
 			ssize_t n = read(fdin, buf, BLOCK);
 			if (n < 0) {
@@ -1272,8 +1303,15 @@ static void compress(Job *j)
 				reason = g_strdup_printf("“%s” couldn't be read: %s.", shown, g_strerror(errno));
 				break;
 			}
-			if (n == 0)
-				break;
+			if (n == 0 || n > left) {
+				/* Shorter or longer than when it was opened: something is still writing it. */
+				if (n || left)
+					g_ptr_array_add(changed, g_path_get_basename(it->path));
+				n = MIN(n, left);
+				if (!n)
+					break;
+			}
+			left -= n;
 			if (archive_write_data(a, buf, n) < 0) {
 				reason = disk_reason(archive_errno(a) ? archive_errno(a) : EIO, j->dir_name);
 				break;
@@ -1303,10 +1341,16 @@ static void compress(Job *j)
 		chmod(tmp, 0666 & ~the_umask);
 		g_autofree char *name = compress_name_for(j->paths);
 		j->result = move_into_place(tmp, j->dir, name, FALSE);
-		if (j->result)
+		if (j->result) {
+			warn_of(j, changed, "%s changed while it was being compressed, so its copy in the archive may not be right. "
+					    "Compress it again once nothing is using it.",
+				"%u files changed while they were being compressed, so their copies in the archive may not be right: %s. "
+				"Compress them again once nothing is using them.");
 			return;
+		}
 		reason = disk_reason(errno, j->dir_name);
 	}
+	g_ptr_array_unref(changed);
 	if (fd >= 0)
 		unlink(tmp);
 	if (stopped(j)) {

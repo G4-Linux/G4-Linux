@@ -380,7 +380,8 @@ static void on_done(GObject *src, GAsyncResult *res, gpointer data)
 	if (j->warning && !j->error) {
 		if (g_getenv("G4_ARCHIVE_SAY"))
 			g_print("warning: %s: %s\n", j->name, j->warning);
-		g_autofree char *primary = g_strdup_printf("“%s” was only partly expanded.", j->name);
+		g_autofree char *primary = g_strdup_printf(j->kind == JOB_EXPAND ? "“%s” was only partly expanded."
+								      : "“%s” was compressed, but something changed.", j->name);
 		arc_error(primary, j->warning);
 	}
 	if (j->result && g_getenv("G4_ARCHIVE_SAY"))

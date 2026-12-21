@@ -91,8 +91,8 @@ void store_save(void)
 	g_autofree char *f = store_info_file();
 	g_autofree char *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0700);
-	g_key_file_save_to_file(k, f, NULL);
-	dirty = FALSE;
+	/* (not written: tried again with the next change, or when it closes) */
+	dirty = !g_key_file_save_to_file(k, f, NULL);
 }
 
 Video *store_get(const char *path)
