@@ -902,6 +902,7 @@ static void on_saved(gpointer data, gboolean ok, const char *error)
 	if (!ok) {
 		message(w, "The PDF couldn’t be saved.", error);
 		w->close_after_save = FALSE;
+		g_clear_pointer(&w->dup_path, g_free);   /* (or the next save would open the copy that failed) */
 		return;
 	}
 	if (w->dup_path) {

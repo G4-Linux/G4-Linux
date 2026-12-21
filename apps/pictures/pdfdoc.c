@@ -6,6 +6,7 @@
  * says what it wants; the newest list replaces the last, so pages scrolled past are
  * never drawn. Results go back to the main loop. A G4 has one processor, so one thread
  * is right: the window stays smooth because it never waits for MuPDF. */
+#include "g4save.h"
 #include "pdfdoc.h"
 
 #include <glib/gstdio.h>
@@ -364,14 +365,6 @@ static gboolean open_doc(Doc *d)
 
 /* Where a file is written before it takes the place of dest: beside it, hidden (".name.what"),
  * so a folder shown in Files doesn't flash a half-made file. */
-static char *hidden_beside(const char *dest, const char *what)
-{
-	g_autofree char *dir = g_path_get_dirname(dest), *base = g_path_get_basename(dest);
-	g_autofree char *name = g_strdup_printf(".%s.%s", base, what);
-	return g_build_filename(dir, name, NULL);
-}
-
-
 static void search_step(Doc *d)
 {
 	fz_context *ctx = d->ctx;
@@ -719,6 +712,7 @@ static void do_save(Doc *d, Task *t)
 {
 	fz_context *ctx = d->ctx;
 	const char *error = NULL;
+	g_autoptr(GError) e = NULL;
 	gboolean ok = FALSE;
 	fz_var(error);
 	fz_var(ok);
@@ -726,32 +720,42 @@ static void do_save(Doc *d, Task *t)
 		error = "Only PDFs can be saved with markup.";
 	} else {
 		pdf_write_options o = pdf_default_write_options;
-		gboolean in_place = !t->text;
-		const char *dest = in_place ? d->path : t->text;
-		g_autofree char *tmp = NULL;
-		fz_var(dest);
-		fz_var(tmp);
-		fz_try(ctx) {
-			if (in_place && pdf_can_be_saved_incrementally(ctx, d->pdf)) {
-				/* Just the changes, added to the end of the file. */
-				o.do_incremental = 1;
-				pdf_save_document(ctx, d->pdf, dest, &o);
-			} else {
-				/* The whole file, written beside it and then put in its place. */
-				tmp = hidden_beside(dest, "saving");
-				o.do_garbage = 1;
-				pdf_save_document(ctx, d->pdf, tmp, &o);
+		const char *dest = t->text ? t->text : d->path;
+		char *tmp = g4_save_begin(dest, &e);
+		gboolean added = !t->text && pdf_can_be_saved_incrementally(ctx, d->pdf);
+		if (tmp && added) {
+			/* Just the changes, added to the end of a copy of the file (never to the file: cut short, it'd be
+			 * damaged). */
+			g_autoptr(GFile) from = g_file_new_for_path(dest), to = g_file_new_for_path(tmp);
+			if (!g_file_copy(from, to, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, &e)) {
+				g4_save_abandon(tmp);
+				tmp = NULL;
 			}
-			ok = TRUE;
 		}
-		fz_catch(ctx)
-			error = fz_caught_message(ctx);
-		if (ok && tmp && g_rename(tmp, dest) != 0) {
-			ok = FALSE;
-			error = g_strerror(errno);
+		fz_var(tmp);
+		fz_var(dest);
+		fz_var(added);
+		if (tmp) {
+			fz_try(ctx) {
+				if (added)
+					o.do_incremental = 1;
+				else
+					o.do_garbage = 1;
+				pdf_save_document(ctx, d->pdf, tmp, &o);
+				ok = TRUE;
+			}
+			fz_catch(ctx)
+				error = fz_caught_message(ctx);
+			/* (and there was room: a last write that fell short isn't always told) */
+			if (ok)
+				ok = g4_save_room(tmp, 4096, &e);
+			if (ok)
+				ok = g4_save_commit(tmp, dest, &e);
+			else
+				g4_save_abandon(tmp);
 		}
-		if (!ok && tmp)
-			g_unlink(tmp);
+		if (e)
+			error = e->message;
 	}
 	Post *p = post_new(d, P_SAVED);
 	p->flag = ok;

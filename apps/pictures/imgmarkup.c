@@ -7,6 +7,8 @@
  *
  * A JPEG that has only been turned is turned without being decoded at all (jpegtran,
  * losslessly, its camera details kept), as long as its size fits JPEG's blocks. */
+#include "g4save.h"
+#include "jpegmeta.h"
 #include "pictures.h"
 #include "imgmarkup.h"
 #include "markup.h"
@@ -355,14 +357,6 @@ static void mk_redraw(gpointer data) { gtk_widget_queue_draw(((ImgMarkup *)data)
 
 /* Where a file is written before it takes the place of dest: beside it, hidden (".name.what"),
  * so a folder shown in Files doesn't flash a half-made file. */
-static char *hidden_beside(const char *dest, const char *what)
-{
-	g_autofree char *dir = g_path_get_dirname(dest), *base = g_path_get_basename(dest);
-	g_autofree char *name = g_strdup_printf(".%s.%s", base, what);
-	return g_build_filename(dir, name, NULL);
-}
-
-
 typedef struct {
 	char *src, *dest;
 	GArray *ops;
@@ -457,7 +451,9 @@ static gboolean turn_losslessly(SaveJob *j, GError **error)
 	if (orient < 1 || orient > 8 || camera_quarters[orient] < 0)
 		return FALSE;
 	int total = (((q + camera_quarters[orient]) % 4) + 4) % 4;
-	g_autofree char *tmp = hidden_beside(j->dest, "turning");
+	char *tmp = g4_save_begin(j->dest, error);
+	if (!tmp)
+		return FALSE;
 	char deg[8];
 	g_snprintf(deg, sizeof deg, "%d", total * 90);
 	const char *argv[] = {jt, "-copy", "all", "-perfect", "-rotate", deg, "-outfile", tmp, j->src, NULL};
@@ -466,7 +462,7 @@ static gboolean turn_losslessly(SaveJob *j, GError **error)
 	if (!g_spawn_sync(NULL, (char **)(total ? argv : argv0), NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 			  NULL, NULL, NULL, NULL, &status, NULL) || !g_spawn_check_wait_status(status, NULL)) {
 		/* Not a size jpegtran can turn without losing an edge: decoded instead. */
-		g_unlink(tmp);
+		g4_save_abandon(tmp);
 		return FALSE;
 	}
 	if (at >= 0 && g_file_get_contents(tmp, &data, &len, NULL)) {
@@ -477,16 +473,20 @@ static gboolean turn_losslessly(SaveJob *j, GError **error)
 			gboolean be = (at2 >> 40) & 1;
 			data[off] = be ? 0 : 1;
 			data[off + 1] = be ? 1 : 0;
-			g_file_set_contents(tmp, data, (gssize)len, NULL);
+			int fd = open(tmp, O_WRONLY | O_CLOEXEC);
+			gboolean set = fd >= 0 && pwrite(fd, data + off, 2, (off_t)off) == 2;
+			if (fd >= 0)
+				close(fd);
+			if (!set) {
+				g_free(data);
+				g4_save_fail(error, errno);
+				g4_save_abandon(tmp);
+				return FALSE;
+			}
 		}
 		g_free(data);
 	}
-	if (g_rename(tmp, j->dest) != 0) {
-		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno), "%s", g_strerror(errno));
-		g_unlink(tmp);
-		return FALSE;
-	}
-	return TRUE;
+	return g4_save_commit(tmp, j->dest, error);
 }
 
 static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *c)
@@ -526,16 +526,28 @@ static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *
 		cairo_surface_destroy(s);
 	}
 	const char *fmt = format_of(j->dest);
-	g_autofree char *tmp = hidden_beside(j->dest, "saving");
-	gboolean ok = !g_strcmp0(fmt, "jpeg") ? gdk_pixbuf_save(done, tmp, "jpeg", &e, "quality", "92", NULL)
-						: gdk_pixbuf_save(done, tmp, fmt ? fmt : "png", &e, NULL);
+	gboolean jpeg = !g_strcmp0(fmt, "jpeg");
+	char *bytes = NULL;
+	gsize len = 0;
+	gboolean ok = jpeg ? gdk_pixbuf_save_to_buffer(done, &bytes, &len, "jpeg", &e, "quality", "92", NULL)
+			   : gdk_pixbuf_save_to_buffer(done, &bytes, &len, fmt ? fmt : "png", &e, NULL);
 	g_object_unref(done);
-	if (ok && g_rename(tmp, j->dest) != 0) {
-		ok = FALSE;
-		g_set_error(&e, G_FILE_ERROR, g_file_error_from_errno(errno), "%s", g_strerror(errno));
+	if (ok && jpeg) {
+		/* What the camera wrote stays: when it was taken, above all. */
+		char *was = NULL;
+		gsize wl = 0;
+		GByteArray *with = g_file_get_contents(j->src, &was, &wl, NULL)
+					   ? jpeg_with_meta((guint8 *)was, wl, (guint8 *)bytes, len) : NULL;
+		g_free(was);
+		if (with) {
+			g_free(bytes);
+			len = with->len;
+			bytes = (char *)g_byte_array_free(with, FALSE);
+		}
 	}
+	ok = ok && g4_save_data(j->dest, bytes, (gssize)len, &e);
+	g_free(bytes);
 	if (!ok) {
-		g_unlink(tmp);
 		g_task_return_error(task, e);
 		return;
 	}
