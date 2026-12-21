@@ -14,7 +14,7 @@ trap 'losetup -d "$DISK"; rm -f "$img"' EXIT
 exec 3>>"$LOG"
 auto=1; LAYOUT=erase
 msg() { echo "$2"; }
-eval "$(sed -n '/^fail() {/,/^}/p; /^note() /p; /^part_of() {/,/^}/p; /^mib() /p; /^partition() {/,/^}/p; /^format() {/,/^}/p' "$INST")"
+eval "$(sed -n '/^fail() {/,/^}/p; /^note() /p; /^part_of() {/,/^}/p; /^mib() /p; /^starts() /p; /^new_part() {/,/^}/p; /^partition() {/,/^}/p; /^format() {/,/^}/p' "$INST")"
 partition && format && echo "installer chose: boot $BOOTPART, system $ROOTPART"
 echo "--- partition map:"
 parted -s "$DISK" print | sed -n '/^Number/,$p'

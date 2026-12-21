@@ -163,7 +163,8 @@ free_space() {
 	parted -sm "$1" unit MiB print free 2>/dev/null | awk -F: '$5 == "free;" {
 		s = $2; e = $3; sub(/MiB/, "", s); sub(/MiB/, "", e)
 		if (e - s > best) { best = e - s; bs = s; be = e } }
-		END { if (best > 0) printf "%d %d\n", bs + 1, be }'
+		# (rounded to a whole MiB, either end can be just outside the space, or the disk)
+		END { if (best > 10) printf "%d %d\n", bs + 1, be - 1 }'
 }
 
 choose_layout() {
@@ -378,24 +379,35 @@ progress() {   # progress PERCENT TEXT
 	esac
 }
 
+# The partition named NAME made since the starts in BEFORE were noted: its number, or nothing unless there's
+# exactly one. Never by its name alone: a disk can hold an older G4 Linux, or another system's bootstrap.
+starts() { parted -sm "$1" unit s print | awk -F: '$1 ~ /^[0-9]+$/ { print $2 }'; }
+new_part() {
+	parted -sm "$1" unit s print | awk -F: -v name="$2" -v before="${3//$'\n'/ }" '
+		BEGIN { n = split(before, b, / +/); for (i = 1; i <= n; i++) old[b[i]] = 1 }
+		$1 ~ /^[0-9]+$/ && $6 == name && !($2 in old) { c++; num = $1 }
+		END { if (c == 1) print num }'
+}
 partition() {
-	local start end n
+	local start end n m before=""
 	case "$LAYOUT" in
 		erase)
 			wipefs -aq "$DISK" >&3 2>&1
 			parted -s "$DISK" mklabel mac >&3 2>&1 || fail "Could not write a partition map on $DISK."
 			start=1; end=$(( $(mib "$DISK") - 1 )) ;;
 		free)
-			read -r start end <<<"$(free_space "$DISK")" ;;
+			read -r start end <<<"$(free_space "$DISK")"
+			before=$(starts "$DISK") && [ -n "$before" ] || fail "Could not read the partitions on $DISK." ;;
 	esac
 	if [ "$LAYOUT" != manual ]; then
 		parted -s -a optimal "$DISK" unit MiB mkpart bootstrap hfs "$start" $((start + 8)) >&3 2>&1 &&
 			parted -s -a optimal "$DISK" unit MiB mkpart g4linux ext4 $((start + 8)) "$end" >&3 2>&1 ||
 			fail "Could not make the partitions on $DISK."
-		n=$(parted -sm "$DISK" print | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
+		n=$(new_part "$DISK" bootstrap "$before"); m=$(new_part "$DISK" g4linux "$before")
+		[ -n "$n" ] && [ -n "$m" ] || fail "Could not tell which partitions on $DISK are the new ones, so nothing was formatted."
 		parted -s "$DISK" set "$n" boot on >&3 2>&1   # Apple_Bootstrap: Open Firmware's boot partition
 		BOOTPART=$(part_of "$DISK" "$n")
-		ROOTPART=$(part_of "$DISK" "$(parted -sm "$DISK" print | awk -F: '$6 == "g4linux" { print $1 }' | tail -n 1)")
+		ROOTPART=$(part_of "$DISK" "$m")
 		partprobe "$DISK" >&3 2>&1; udevadm settle 2>/dev/null; sleep 1
 	fi
 	note "boot: $BOOTPART system: $ROOTPART"
