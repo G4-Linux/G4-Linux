@@ -43,6 +43,8 @@ typedef struct {
 
 typedef struct {
 	char *dev, *model, *label, *tran;
+	char *id;               /* which disk it is, whatever its name: sent back in CONFIRM */
+	gboolean too_big;       /* over 2 TB: an Apple partition map can't describe it */
 	char *g4linux;          /* a G4 Linux on it already: its version (erased with it) */
 	guint64 bytes;
 	int free_mib;
@@ -122,6 +124,8 @@ static char *disk_contents(const Disk *d)
 }
 
 static gboolean disk_big_enough(const Disk *d) { return d->bytes / 1048576 >= (guint64)need_mib + 16; }
+/* G4 Linux can go on it (g4-install says no too, before it touches anything). */
+static gboolean disk_fits(const Disk *d) { return disk_big_enough(d) && !d->too_big; }
 static gboolean disk_has_free(const Disk *d) { return !strcmp(d->label, "mac") && d->free_mib >= need_mib; }
 static gboolean disk_blank(const Disk *d) { return !strcmp(d->label, "none") || !strcmp(d->label, "unknown") || !*d->label; }
 
@@ -139,7 +143,7 @@ static char **backend_argv(const char *mode)
 
 static void disk_free(Disk *d)
 {
-	g_free(d->dev), g_free(d->model), g_free(d->label), g_free(d->tran), g_free(d->g4linux);
+	g_free(d->dev), g_free(d->model), g_free(d->label), g_free(d->tran), g_free(d->g4linux), g_free(d->id);
 	if (d->macos)
 		g_ptr_array_unref(d->macos);
 	g_free(d);
@@ -173,6 +177,8 @@ static void parse_probe(const char *out)
 			d->label = g_strdup(f[4]);
 			d->free_mib = atoi(f[5]);
 			d->tran = g_strdup(f[6]);
+			d->id = g_strdup(n >= 8 ? f[7] : "");
+			d->too_big = n >= 9 && !strcmp(f[8], "big");
 			d->macos = g_ptr_array_new_with_free_func((GDestroyNotify)macos_free);
 			g_ptr_array_add(disks, d);
 		} else if (n >= 5 && !strcmp(f[0], "macos")) {
@@ -348,7 +354,7 @@ static void install_start(void)
 {
 	const char *layout = use_free ? "free" : "erase";
 	g_autoptr(GString) a = g_string_new(NULL);
-	g_string_append_printf(a, "DISK=%s\nLAYOUT=%s\nCONFIRM=%s %s\n", chosen->dev, layout, layout, chosen->dev);
+	g_string_append_printf(a, "DISK=%s\nLAYOUT=%s\nCONFIRM=%s %s %s\n", chosen->dev, layout, layout, chosen->dev, chosen->id);
 	g_auto(GStrv) argv = backend_argv("--answers");
 	g_autoptr(GError) e = NULL;
 	GSubprocess *p = g_subprocess_newv((const char *const *)argv,
@@ -616,18 +622,20 @@ static GtkWidget *disk_tile(Disk *d)
 	const char *what = m ? m->name : d->g4linux ? d->g4linux : disk_blank(d) ? "Empty" : NULL;
 	if (!disk_big_enough(d))
 		what = "Too small";
+	else if (d->too_big)
+		what = "Too big";
 	if (what) {
 		GtkWidget *w = sui_label(what, "gs-small", .5, 18);
 		gtk_box_pack_start(GTK_BOX(b), w, FALSE, FALSE, 0);
 	}
-	gtk_widget_set_sensitive(b, disk_big_enough(d));
+	gtk_widget_set_sensitive(b, disk_fits(d));
 	g_object_set_data(G_OBJECT(b), "disk", d);
 	return b;
 }
 
 static void dest_update(void)
 {
-	gboolean ok = chosen && disk_big_enough(chosen);
+	gboolean ok = chosen && disk_fits(chosen);
 	/* Continue is the disk's to allow only on Destination: the disks can come (the probe
 	 * end) while another page is up, slowly from a CD, and must leave its Continue be. */
 	if (page == P_DEST)
@@ -645,6 +653,8 @@ static void dest_update(void)
 	g_autofree char *info = NULL;
 	if (!disk_big_enough(chosen))
 		info = g_strdup_printf("“%s” is too small: G4 Linux needs at least %d GB.", name, (need_mib + 1023) / 1024);
+	else if (chosen->too_big)
+		info = g_strdup_printf("“%s” (%s) is too big: a G4 can only start from a disk of up to 2 TB.", name, size);
 	else if (contents && has_free)
 		info = g_strdup_printf("“%s” (%s) has %s on it, and %s free.", name, size, contents, free_size);
 	else if (contents)
@@ -657,7 +667,7 @@ static void dest_update(void)
 
 	/* The free space beside Mac OS X: offered when there's room, explained when there isn't. */
 	gboolean offer = !strcmp(chosen->label, "mac") && (m || has_free);
-	gtk_widget_set_visible(dest_options, offer && disk_big_enough(chosen));
+	gtk_widget_set_visible(dest_options, offer && disk_fits(chosen));
 	if (offer) {
 		g_autofree char *lf = !has_free && m ? g_strdup_printf("Install beside %s", m->name)
 				      : m ? g_strdup_printf("Install beside %s, in the free space (%s)", m->name, free_size)
@@ -679,7 +689,7 @@ static void dest_update(void)
 	}
 
 	/* What erasing costs, in red, whenever it's what will happen. */
-	gboolean erase = !use_free && disk_big_enough(chosen);
+	gboolean erase = !use_free && disk_fits(chosen);
 	gtk_widget_set_visible(dest_warn, erase && !disk_blank(chosen));
 	if (erase) {
 		g_autofree char *w = contents ? g_strdup_printf("Everything on “%s” will be erased, including %s.", name, contents)
@@ -733,9 +743,9 @@ static void fill_disks(void)
 		GtkWidget *t = disk_tile(d);
 		gtk_flow_box_insert(GTK_FLOW_BOX(dest_flow), t, -1);
 		GtkFlowBoxChild *c = GTK_FLOW_BOX_CHILD(gtk_widget_get_parent(t));
-		gtk_widget_set_sensitive(GTK_WIDGET(c), disk_big_enough(d));
+		gtk_widget_set_sensitive(GTK_WIDGET(c), disk_fits(d));
 		/* the Mac's own disk first: the first big enough, and not a USB stick if there's another */
-		if (disk_big_enough(d) && (!first || (!g_strcmp0(((Disk *)g_object_get_data(G_OBJECT(gtk_bin_get_child(GTK_BIN(first))), "disk"))->tran, "usb") &&
+		if (disk_fits(d) && (!first || (!g_strcmp0(((Disk *)g_object_get_data(G_OBJECT(gtk_bin_get_child(GTK_BIN(first))), "disk"))->tran, "usb") &&
 						     g_strcmp0(d->tran, "usb"))))
 			first = c;
 	}
@@ -1070,7 +1080,7 @@ static void on_go(GtkButton *b, gpointer u)
 	case P_INTRO: show_page(P_LICENCE); break;
 	case P_LICENCE: show_page(P_DEST); break;
 	case P_DEST:
-		if (chosen && disk_big_enough(chosen))
+		if (chosen && disk_fits(chosen))
 			show_page(wants_macos_page() ? P_MACOS : P_READY);
 		break;
 	case P_MACOS: show_page(P_READY); break;

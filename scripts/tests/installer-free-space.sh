@@ -4,7 +4,7 @@
 # whatever else on the disk has the same names, on five layouts (disk image files; nothing real is touched).
 set -u; INST=$1; W=$(mktemp -d /var/tmp/instfix.XXXX); cd $W
 eval "$(sed -n '/^starts() /p; /^new_part() {/,/^}/p; /^mib() /p; /^free_space() {/,/^}/p; /^part_of() {/,/^}/p; /^partition() {/,/^}/p' $INST)"
-fail(){ echo "REFUSED: $*"; exit 9; }; note(){ echo "$*"; }; exec 3>/dev/null; partprobe(){ :; }
+fail(){ echo "REFUSED: $*"; exit 9; }; note(){ echo "$*"; }; exec 3>/dev/null; partprobe(){ :; }; same_disk(){ :; }
 mib(){ echo $(( $(stat -c %s "$1") / 1048576 )); }; b(){ parted -s -a optimal d "$@"; }
 run(){ ( DISK=d LAYOUT=$1; eval "$(declare -f partition | sed 's/\[ -b "\$ROOTPART" \] && \[ -b "\$BOOTPART" \]/true/; s/part_of "\$DISK"/echo/g; s/^ *wipefs.*/:;/')"; partition ); echo "exit $?"; parted -s d unit MiB print | sed -n '/^Number/,$p'; }
 new(){ rm -f d; truncate -s 40G d; b mklabel mac; }

@@ -40,7 +40,7 @@ xdotool key Return; sleep 1; xdotool key Escape; sleep .8
 check "Cancel at the sheet: g4-install isn't run at all" test ! -s "$FAKE_LOG"
 xdotool key Return; sleep 1; xdotool key Return
 page_is $LOG done 20
-check "Install (the free space): CONFIRM names the layout and the disk" grep -qx 'CONFIRM=free /dev/sda' "$FAKE_LOG"
+check "Install (the free space): CONFIRM names the layout and the disk" grep -qx 'CONFIRM=free /dev/sda SER-sda:80026361856:1' "$FAKE_LOG"
 check "...and no account is asked for (the Setup Assistant makes it)" grep -qx 'USERNAME=' "$FAKE_LOG"
 check "...and it ends on Summary" grep -q '^page: done' $LOG
 stop
@@ -51,7 +51,7 @@ check "Erasing: Return at the sheet cancels, nothing is sent" test ! -s "$FAKE_L
 check "...and the installer stays on Ready to Install" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: ready"
 xdotool key Return; sleep 1; xdotool key Tab Return
 page_is $LOG done 20
-check "Erase and Install (Tab, then Return): CONFIRM=erase /dev/sda" grep -qx 'CONFIRM=erase /dev/sda' "$FAKE_LOG"
+check "Erase and Install (Tab, then Return): CONFIRM=erase /dev/sda" grep -qx 'CONFIRM=erase /dev/sda SER-sda:[0-9]*:1' "$FAKE_LOG"
 stop
 
 to_ready fail
@@ -99,6 +99,13 @@ xdotool key Return
 check "...and Continue still goes on, though no disk is big enough" page_is $LOG licence
 xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
 check "...and Destination keeps it there, saying the disk is too small" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
+stop
+
+# A disk over 2 TB only: Destination keeps it there.
+: > "$FAKE_LOG"
+FAKE_SCENARIO=big setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
+page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
+check "A disk over 2 TB can't be chosen" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
 stop
 
 echo "== g4-install's copy, rsync stood in for (a scratch folder, nothing mounted)"

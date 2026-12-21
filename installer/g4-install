@@ -101,8 +101,10 @@ quit_check() {
 # ---- The graphical installer's answers (--answers): KEY=VALUE lines on standard input ----
 #   DISK=/dev/sda                   the disk, one that --probe listed
 #   LAYOUT=erase|free               all of it, or the free space beside Mac OS X
-#   CONFIRM=LAYOUT DISK             what the person agreed to ("erase /dev/sda"): without
-#                                   it, word for word, nothing is touched
+#   CONFIRM=LAYOUT DISK ID          what the person agreed to ("erase /dev/sda ID", with the
+#                                   disk's ID from --probe): without it, word for word,
+#                                   nothing is touched. A name alone can become another
+#                                   disk's, if one is unplugged and another plugged in
 #   FULLNAME= USERNAME= PASSWORD=   an account now; with no USERNAME, none: the Setup
 #                                   Assistant makes it when the Mac first starts
 #   HOST= KEYBOARD= TIMEZONE=       (default: the Mac's kind, nz-mac, Pacific/Auckland)
@@ -140,22 +142,63 @@ part_of() {   # part_of DISK NUMBER: the device of partition NUMBER
 }
 mib() { echo $(( $(blockdev --getsize64 "$1") / 1048576 )); }
 
+# Which disk DISK is, whatever its name: SERIAL:BYTES:DISKSEQ. The serial number (or its
+# WWN, or "none"), its size, and the kernel's own count, a new one for each disk that is
+# plugged in: two disks without serials are still told apart. Nothing if it can't be read.
+disk_id() {
+	local ser size seq
+	size=$(blockdev --getsize64 "$1" 2>/dev/null) && [ "${size:-0}" -gt 0 ] || return 1
+	seq=$(cat "/sys/class/block/${1##*/}/diskseq" 2>/dev/null) && [ -n "$seq" ] || return 1
+	ser=$(lsblk -dno SERIAL "$1" 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+	[ -n "$ser" ] || ser=$(lsblk -dno WWN "$1" 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+	printf '%s:%s:%s\n' "${ser:-none}" "$size" "$seq"
+}
+# Asked again just before anything is written: DISK is still the disk that was agreed to
+# (and PARTITION, if given, is on it).
+same_disk() {   # same_disk [PARTITION]
+	[ -n "${DISK_ID:-}" ] && [ "$(disk_id "$DISK")" = "$DISK_ID" ] ||
+		fail "$DISK isn't the disk you chose any more (was a disk unplugged, or plugged in?). It was left alone. Start the installer again."
+	[ -z "${1:-}" ] || [ "$(part_disk "$1")" = "${DISK##*/}" ] ||
+		fail "$1 isn't on $DISK, so it was left alone. Start the installer again."
+}
+part_disk() {   # the disk partition PART is on, by the kernel's own record: "sda"
+	local d
+	d=$(readlink -f "/sys/class/block/${1##*/}") && [ -e "$d/partition" ] || return 1
+	d=${d%/*}; echo "${d##*/}"
+}
+
+# Whether G4 Linux can go on the disk: ok, small or big. An Apple partition map counts
+# in 32 bits: 2 TB with the usual 512-byte sectors, and no partition can be longer.
+NEED_MIB=8192
+disk_fit() {
+	local size ss
+	size=$(blockdev --getsize64 "$1" 2>/dev/null) || size=0
+	ss=$(blockdev --getss "$1" 2>/dev/null) || ss=512
+	# (and the boot partition's room; the emulator's test disks are 8 GB to the byte)
+	if [ $((size / 1048576)) -lt $((NEED_MIB + (auto ? 0 : 16))) ]; then echo small
+	elif [ $((size / ss)) -gt 4294967295 ]; then echo big
+	else echo ok; fi
+}
+
 choose_disk() {
 	local list=() line
+	local -A ids=()     # (as they are now: the menu can be up for a long time)
 	while IFS=$'\t' read -r name size model; do
 		list+=("$name" "$size  $model")
+		ids[$name]=$(disk_id "$name")
 	done < <(disks)
 	[ ${#list[@]} -gt 0 ] || fail "No disk was found to install to."
-	if [ "$auto" = 1 ]; then DISK="${list[0]}"; return; fi
+	if [ "$auto" = 1 ]; then DISK="${list[0]}"; DISK_ID=${ids[$DISK]}; return; fi
 	if [ "$ui" = answers ]; then
 		DISK=$(ans DISK)
 		local i
-		for ((i = 0; i < ${#list[@]}; i += 2)); do [ "${list[i]}" = "$DISK" ] && return; done
+		for ((i = 0; i < ${#list[@]}; i += 2)); do [ "${list[i]}" = "$DISK" ] && { DISK_ID=${ids[$DISK]}; return; }; done
 		fail "There is no disk ${DISK:-(none chosen)} to install to."
 	fi
 	DISK=$(D --title "Where to install" --menu \
 		"Choose the disk for G4 Linux. The $MAC's own drive is usually /dev/sda." \
-		0 0 0 "${list[@]}") || { quit_check; choose_disk; }
+		0 0 0 "${list[@]}") || { quit_check; choose_disk; return; }
+	DISK_ID=${ids[$DISK]:-}
 }
 
 # The largest run of free space on DISK, in MiB: "START END", or nothing.
@@ -168,7 +211,17 @@ free_space() {
 }
 
 choose_layout() {
-	local label fs opts=() free
+	local label fs opts=() free why=""
+	# Said before anything is touched, not found out once the disk is wiped.
+	case "$(disk_fit "$DISK")" in
+		small) why="$DISK is too small: G4 Linux needs a little more than $((NEED_MIB / 1024)) GB." ;;
+		big) why="$DISK is bigger than 2 TB, more than a G4 can start from (its Apple partition map can't describe it)." ;;
+	esac
+	if [ -n "$why" ]; then
+		[ "$ui" = dialog ] || fail "$why Nothing was changed."
+		msg "This disk can't be used" "$why\n\nChoose another."
+		choose_disk; choose_layout; return
+	fi
 	label=$(parted -sm "$DISK" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
 	if [ "$auto" = 1 ]; then
 		[ -z "$label" ] || [ "$label" = unknown ] || fail "--auto only installs onto a blank disk, and $DISK is not blank."
@@ -181,7 +234,7 @@ choose_layout() {
 			free)
 				[ "$label" = mac ] || fail "$DISK has no Mac partition map: there is no free space beside Mac OS X to use."
 				free=$(free_space "$DISK")
-				[ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge 8192 ] || fail "$DISK has less than 8 GB of free space." ;;
+				[ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ] || fail "$DISK has less than 8 GB of free space." ;;
 			*) fail "No way of using $DISK was chosen." ;;
 		esac
 		return
@@ -189,14 +242,14 @@ choose_layout() {
 	opts+=(erase "Erase the whole disk and install G4 Linux")
 	if [ "$label" = mac ]; then
 		free=$(free_space "$DISK")
-		if [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge 8192 ]; then
+		if [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ]; then
 			opts+=(free "Install into the free space ($(( (${free#* } - ${free% *}) / 1024 )) GB), keeping the rest")
 		fi
 		opts+=(manual "Use partitions I have made myself")
 	fi
 	LAYOUT=$(D --title "How to use $DISK" --menu \
 		"Erasing deletes everything on $DISK, Mac OS X included.\n\nTo keep Mac OS X, first make room with its Disk Utility, then choose the free space here." \
-		0 0 0 "${opts[@]}") || { quit_check; choose_layout; }
+		0 0 0 "${opts[@]}") || { quit_check; choose_layout; return; }
 	if [ "$LAYOUT" = manual ]; then choose_partitions; fi
 }
 
@@ -212,7 +265,7 @@ choose_partitions() {
 		"Choose a small partition (1 MB or more) for GRUB, which Open Firmware starts. It will be erased and formatted as HFS." \
 		0 0 0 "${list[@]}") || exit 0
 	[ "$ROOTPART" != "$BOOTPART" ] || fail "The system and the boot partition must be different."
-	[ "$(mib "$ROOTPART")" -ge 8192 ] || fail "$ROOTPART is smaller than 8 GB."
+	[ "$(mib "$ROOTPART")" -ge "$NEED_MIB" ] || fail "$ROOTPART is smaller than 8 GB."
 }
 
 # ---- The person, the machine ----
@@ -333,7 +386,11 @@ confirm() {
 	if [ "$ui" = answers ]; then
 		# Never a disk the person didn't agree to: the graphical installer sends this
 		# only after its "Erase and Install" (or "Install") was clicked.
-		[ "$(ans CONFIRM)" = "$LAYOUT $DISK" ] || fail "Nothing was changed: the installer wasn't told to go ahead ($LAYOUT on $DISK)."
+		case "$(ans CONFIRM)" in
+			"$LAYOUT $DISK $DISK_ID") ;;
+			"$LAYOUT $DISK "?*) fail "$DISK isn't the disk you chose any more (was a disk unplugged, or plugged in?). Nothing was changed. Start the installer again." ;;
+		esac
+		[ -n "$DISK_ID" ] && [ "$(ans CONFIRM)" = "$LAYOUT $DISK $DISK_ID" ] || fail "Nothing was changed: the installer wasn't told to go ahead ($LAYOUT on $DISK)."
 		return
 	fi
 	dialog --backtitle "$TITLE" --title "Ready to install" --defaultno --yes-label "Install" --no-label "Stop" \
@@ -390,6 +447,7 @@ new_part() {
 }
 partition() {
 	local start end n m before=""
+	same_disk
 	case "$LAYOUT" in
 		erase)
 			wipefs -aq "$DISK" >&3 2>&1
@@ -415,7 +473,9 @@ partition() {
 }
 
 format() {
+	same_disk "$ROOTPART"
 	mkfs.ext4 -q -F -L g4linux "$ROOTPART" >&3 2>&1 || fail "Could not format $ROOTPART."
+	same_disk "$BOOTPART"
 	hformat -l bootstrap "$BOOTPART" >&3 2>&1 || fail "Could not format $BOOTPART as HFS."
 }
 
@@ -747,9 +807,11 @@ install_all() {
 #   power yes|no|unknown            on the power adapter?
 #   need MIB                        the least room G4 Linux takes
 #   system PRETTY_NAME              what's on the CD
-#   disk DEVICE BYTES MODEL LABEL FREE_MIB TRANSPORT
+#   disk DEVICE BYTES MODEL LABEL FREE_MIB TRANSPORT ID FIT
 #                                   LABEL: parted's (mac, msdos, none...); FREE_MIB: the
 #                                   largest free run (Apple partition maps only)
+#                                   ID: which disk it is, for CONFIRM (disk_id);
+#                                   FIT: ok, small or big (over 2 TB)
 #   macos DISK PARTITION KIND NAME<TAB>VOLUME   each Mac OS found (g4-macos-boot --detect)
 #   g4linux DISK PARTITION VERSION  a G4 Linux already there (erased with its disk)
 #   end
@@ -762,7 +824,7 @@ probe() {
 		if [ "$(cat "$f/online" 2>/dev/null)" = 1 ]; then ac=yes; else ac=no; fi
 	done
 	printf 'power\t%s\n' "$ac"
-	printf 'need\t%s\n' 8192
+	printf 'need\t%s\n' "$NEED_MIB"
 	printf 'system\t%s\n' "$(. "$LIVE/etc/os-release" 2>/dev/null; echo "${PRETTY_NAME:-G4 Linux}")"
 	while IFS=$'\t' read -r name size model; do
 		label=$(parted -sm "$name" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
@@ -773,7 +835,7 @@ probe() {
 		fi
 		bytes=$(blockdev --getsize64 "$name" 2>/dev/null || echo 0)
 		tran=$(lsblk -dno TRAN "$name" 2>/dev/null | tr -d ' ')
-		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}"
+		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}" "$(disk_id "$name")" "$(disk_fit "$name")"
 		/usr/libexec/g4linux/g4-macos-boot --detect "$name" 2>/dev/null | while read -r kind dev n rest; do
 			vol=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
 			printf 'macos\t%s\t%s\t%s\t%s\t%s\n' "$name" "$dev" "$kind" "$rest" "$vol"
