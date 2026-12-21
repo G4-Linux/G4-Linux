@@ -1,0 +1,19 @@
+G4 Linux: the 15-inch iMac G4 (PowerMac4,2) sleeps only when its display driver can wake.
+
+Every other G4 in the table that can sleep is PMAC_MB_MAY_SLEEP: sleep is offered once
+the display driver has said it can bring the chip back (PMAC_FTR_DEVICE_CAN_WAKE).
+PowerMac4,2 alone is PMAC_MB_CAN_SLEEP, from the days of its own framebuffer driver, so
+it offers "deep" sleep whatever drives the screen. This kernel's nouveau has no code to
+restart its GeForce2 MX after the PMU has cut its power, so the screen would stay dark.
+(Read from the source; no PowerMac4,2 has tried it.)
+--- a/arch/powerpc/platforms/powermac/feature.c
++++ b/arch/powerpc/platforms/powermac/feature.c
+@@ -2154,7 +2154,7 @@
+ 	},
+ 	{	"PowerMac4,2",			"Flat panel iMac",
+ 		PMAC_TYPE_FLAT_PANEL_IMAC,	pangea_features,
+-		PMAC_MB_CAN_SLEEP
++		PMAC_MB_MAY_SLEEP
+ 	},
+ 	{	"PowerMac4,4",			"eMac",
+ 		PMAC_TYPE_EMAC,			core99_features,
