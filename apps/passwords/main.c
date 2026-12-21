@@ -22,7 +22,7 @@
 /* (fixed when built: a test build may name stand-ins, an installed one never reads them
  * from its environment) */
 #ifndef LOCK_AUTH
-#define LOCK_AUTH "/usr/libexec/g4-lock-auth"
+#define LOCK_AUTH "/usr/libexec/g4-lock/g4-lock-auth"
 #endif
 #ifndef HELPER
 #define HELPER "/usr/libexec/g4-settings-helper"
