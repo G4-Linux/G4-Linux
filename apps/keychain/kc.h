@@ -7,6 +7,7 @@
 #include <sqlite3.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <sys/types.h>
 
 #define KC_KEY 32             /* AES-256 */
@@ -58,6 +59,8 @@ sqlite3_int64 kc_item_put(sqlite3 *db, const char *kind, const char *service, co
 int kc_item_delete(sqlite3 *db, const char *kind, const char *service, const char *account);
 int kc_item_delete_id(sqlite3 *db, sqlite3_int64 id);
 /* Every row's names (no secrets), or only one kind's: calls f for each. */
+/* Those after an id, by id, until f says stop (false). */
+int kc_item_list_after(sqlite3 *db, const char *kind, sqlite3_int64 after, bool (*f)(const KcRow *row, void *data), void *data);
 int kc_item_list(sqlite3 *db, const char *kind, void (*f)(const KcRow *row, void *data), void *data);
 void kc_row_free(KcRow *row);
 

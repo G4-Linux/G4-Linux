@@ -246,6 +246,26 @@ int kc_item_delete_id(sqlite3 *db, sqlite3_int64 id)
 	return rc == SQLITE_DONE && sqlite3_changes(db) > 0 ? 0 : -1;
 }
 
+int kc_item_list_after(sqlite3 *db, const char *kind, sqlite3_int64 after, bool (*f)(const KcRow *row, void *data), void *data)
+{
+	sqlite3_stmt *s = NULL;
+	if (sqlite3_prepare_v2(db, "SELECT id, kind, service, account, label, created, modified FROM items "
+				   "WHERE id > ?1 AND (?2 = '' OR kind = ?2) ORDER BY id", -1, &s, NULL) != SQLITE_OK)
+		return -1;
+	sqlite3_bind_int64(s, 1, after);
+	sqlite3_bind_text(s, 2, kind ? kind : "", -1, SQLITE_STATIC);
+	int r;
+	bool more = true;
+	while (more && (r = sqlite3_step(s)) == SQLITE_ROW) {
+		KcRow row;
+		row_from(s, &row);
+		more = f(&row, data);
+		kc_row_free(&row);
+	}
+	sqlite3_finalize(s);
+	return !more || r == SQLITE_DONE ? 0 : -1;
+}
+
 int kc_item_list(sqlite3 *db, const char *kind, void (*f)(const KcRow *row, void *data), void *data)
 {
 	sqlite3_stmt *s = NULL;

@@ -338,6 +338,18 @@ static void list_row(const KcRow *row, void *data)
 	reply_int(row->modified);
 }
 
+/* A part of a long list: as many rows as fit (the client asks again after the last of them). */
+static bool list_part(const KcRow *row, void *data)
+{
+	size_t before = reply_len;
+	list_row(row, data);
+	if (reply_len <= sizeof rep)
+		return true;
+	if (before > sizeof "ok")       /* (one alone that doesn't fit is an error) */
+		reply_len = before;
+	return false;
+}
+
 static bool names_ok(const char *kind, const char *service, const char *account)
 {
 	return *kind && strlen(kind) < 32 && strlen(service) < NAME_MAX_LEN && strlen(account) < NAME_MAX_LEN;
@@ -378,6 +390,10 @@ static void handle(char **a, int n)
 	} else if (!strcmp(v, "list") && n <= 2) {
 		reply_start("ok");
 		kc_item_list(db, n == 2 ? a[1] : NULL, list_row, NULL);
+	} else if (!strcmp(v, "list") && n == 3) {
+		reply_start("ok");
+		if (kc_item_list_after(db, a[1], strtoll(a[2], NULL, 10), list_part, NULL) != 0)
+			reply_err("bad");
 	} else if (!strcmp(v, "get") && n == 4) {
 		size_t sl = 0;
 		char aad[3 * NAME_MAX_LEN + 16];

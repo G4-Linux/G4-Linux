@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -231,33 +232,62 @@ int kc_reset(void)
 	return simple(q);
 }
 
+static int by_name(const void *a, const void *b)
+{
+	const KcItem *x = a, *y = b;
+	int c = strcmp(x->kind, y->kind);
+	c = c ? c : strcmp(x->service, y->service);
+	return c ? c : strcmp(x->account, y->account);
+}
+
+/* In as many parts as it takes: an answer holds a few hundred, and a list that's cut short is an
+ * error, not a shorter list. (A service from before this answers "bad" to the question for a part:
+ * it's asked as it used to be.) */
 int kc_list(const char *kind, KcItem **items, size_t *count)
 {
-	char *buf = malloc(KC_PACKET_MAX + 1);
-	char **f = NULL;
-	int n = 0;
-	const char *q[] = {"list", kind, NULL};
-	int r = buf ? ask(q, buf, KC_PACKET_MAX + 1, &f, &n) : KC_FAIL;
-	*items = NULL;
-	*count = 0;
-	if (r == KC_OK) {
-		size_t rows = (size_t)(n - 1) / 6;
-		KcItem *it = calloc(rows ? rows : 1, sizeof *it);
-		for (size_t i = 0; it && i < rows; i++) {
-			char **g = f + 1 + i * 6;
-			it[i].id = strtoll(g[0], NULL, 10);
-			it[i].kind = strdup(g[1]);
-			it[i].service = strdup(g[2]);
-			it[i].account = strdup(g[3]);
-			it[i].label = strdup(g[4]);
-			it[i].modified = strtoll(g[5], NULL, 10);
+	char *buf = malloc(KC_PACKET_MAX + 1), after[32] = "0";
+	KcItem *it = calloc(1, sizeof *it);
+	size_t have = 0;
+	int r = buf && it ? KC_OK : KC_FAIL;
+	bool old = false;
+	while (r == KC_OK) {
+		char **f = NULL;
+		int n = 0;
+		const char *part[] = {"list", kind ? kind : "", after, NULL}, *whole[] = {"list", kind, NULL};
+		r = ask(old ? whole : part, buf, KC_PACKET_MAX + 1, &f, &n);
+		if (r == KC_FAIL && !old && !have) {
+			old = true;
+			r = KC_OK;
+			continue;
 		}
-		*items = it;
-		*count = it ? rows : 0;
-		r = it ? KC_OK : KC_FAIL;
+		size_t rows = r == KC_OK ? (size_t)(n - 1) / 6 : 0;
+		KcItem *more = rows ? realloc(it, (have + rows) * sizeof *it) : NULL;
+		if (more)
+			it = more;
+		else if (rows)
+			r = KC_FAIL;
+		for (size_t i = 0; more && i < rows; i++, have++) {
+			char **g = f + 1 + i * 6;
+			it[have] = (KcItem){.id = strtoll(g[0], NULL, 10), .kind = strdup(g[1]), .service = strdup(g[2]),
+					    .account = strdup(g[3]), .label = strdup(g[4]), .modified = strtoll(g[5], NULL, 10)};
+			if (!it[have].kind || !it[have].service || !it[have].account || !it[have].label)
+				r = KC_FAIL;
+			snprintf(after, sizeof after, "%s", g[0]);
+		}
+		free(f);
+		if (old || !rows)
+			break;
 	}
-	free(f);
 	free(buf);
+	if (r != KC_OK) {
+		kc_items_free(it, have);
+		it = NULL;
+		have = 0;
+	} else if (have > 1) {
+		qsort(it, have, sizeof *it, by_name);
+	}
+	*items = it;
+	*count = have;
 	return r;
 }
 
