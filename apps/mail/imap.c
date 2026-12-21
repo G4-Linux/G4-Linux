@@ -30,6 +30,7 @@ struct Imap {
 	char *host;
 	int port;
 	gboolean have_line;       /* line holds the next one already (read, then handed back) */
+	gboolean in_login;        /* (a refusal then is about signing in) */
 	guint caps_gen;           /* counts the times the server said its capabilities */
 };
 
@@ -416,7 +417,10 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 					say++;
 			}
 			int code = MAIL_ERR_PROTO;
-			if (strstr(text, "[AUTHENTICATIONFAILED]") || strstr(text, "[AUTHORIZATIONFAILED]") ||
+			if (strstr(text, "[UNAVAILABLE]") || strstr(text, "[SERVERBUG]") || strstr(text, "[INUSE]") || strstr(text, "[LIMIT]"))
+				/* the server's own trouble (RFC 5530), not the password's: tried again later */
+				code = im->in_login ? MAIL_ERR_NET : MAIL_ERR_PROTO;
+			else if (strstr(text, "[AUTHENTICATIONFAILED]") || strstr(text, "[AUTHORIZATIONFAILED]") ||
 			    strstr(text, "[EXPIRED]") || strstr(text, "[PRIVACYREQUIRED]") || alert_about_login(text))
 				code = MAIL_ERR_AUTH;
 			g_set_error(err, MAIL_ERROR, code, "%s", *say ? say : "The server refused.");
@@ -685,6 +689,7 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 		}
 		/* (the capabilities before logging in choose how; after it, they may be more) */
 		guint gen = im->caps_gen;
+		im->in_login = TRUE;
 		if (!(bearer ? authenticate_bearer(im, user, pass, err) : authenticate(im, user, pass, err)))
 			goto fail;
 		if (im->caps_gen == gen) {
@@ -692,6 +697,7 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 			if (!cmd(im, NULL, NULL, err, "CAPABILITY"))
 				goto fail;
 		}
+		im->in_login = FALSE;
 	}
 	if (imap_has(im, "ENABLE") && imap_has(im, "CONDSTORE"))
 		cmd(im, NULL, NULL, NULL, "ENABLE CONDSTORE");
@@ -796,7 +802,10 @@ static void on_list(Imap *im, const char *kind, guint32 n, Node *data, gpointer 
 			f->name = g_strdup("Inbox");
 		} else {
 			f->role = role_from_flags(flags);
-			if (!f->role)
+			if (f->role)
+				f->flags |= FOLDER_SPECIAL;
+			/* by its name: only at the top, or just under the Inbox (never Projects/Sent) */
+			else if (leaf == display || (!g_ascii_strncasecmp(display, "INBOX", 5) && leaf == display + 6))
 				f->role = role_from_name(leaf);
 			f->name = g_strdup(leaf);
 		}
@@ -847,16 +856,18 @@ gboolean imap_list(Imap *im, GPtrArray *out, GError **err)
 		f->unseen = f->total = -1;
 		g_ptr_array_insert(out, 0, f);
 	}
-	/* one folder per role: the first that claims it */
+	/* one folder per role: the one the server says it is, else the first with such a name */
 	for (int r = ROLE_INBOX; r <= ROLE_FLAGGED; r++) {
-		gboolean seen = FALSE;
+		ImapFolder *is = NULL;
 		for (guint i = 0; i < out->len; i++) {
 			ImapFolder *f = out->pdata[i];
-			if (f->role != r)
-				continue;
-			if (seen)
+			if (f->role == r && (!is || (!(is->flags & FOLDER_SPECIAL) && (f->flags & FOLDER_SPECIAL))))
+				is = f;
+		}
+		for (guint i = 0; i < out->len; i++) {
+			ImapFolder *f = out->pdata[i];
+			if (f->role == r && f != is)
 				f->role = ROLE_NONE;
-			seen = TRUE;
 		}
 	}
 	return TRUE;
@@ -1372,6 +1383,38 @@ gboolean imap_move(Imap *im, const char *uidset, const char *dest, GError **err)
 		ok = cmd(im, NULL, NULL, err, "UID MOVE %s %s", uidset, q);
 	else
 		ok = cmd(im, NULL, NULL, err, "UID COPY %s %s", uidset, q) && imap_expunge_uids(im, uidset, err);
+	g_free(q);
+	return ok;
+}
+
+gboolean imap_create(Imap *im, const char *path, GError **err)
+{
+	char *q = imap_quote(path);
+	gboolean ok = cmd(im, NULL, NULL, err, "CREATE %s", q);
+	if (ok)
+		cmd(im, NULL, NULL, NULL, "SUBSCRIBE %s", q);
+	g_free(q);
+	return ok;
+}
+
+gboolean imap_rename(Imap *im, const char *path, const char *to, GError **err)
+{
+	char *q = imap_quote(path), *t = imap_quote(to);
+	gboolean ok = cmd(im, NULL, NULL, err, "RENAME %s %s", q, t);
+	if (ok) {
+		cmd(im, NULL, NULL, NULL, "UNSUBSCRIBE %s", q);
+		cmd(im, NULL, NULL, NULL, "SUBSCRIBE %s", t);
+	}
+	g_free(q);
+	g_free(t);
+	return ok;
+}
+
+gboolean imap_delete_folder(Imap *im, const char *path, GError **err)
+{
+	char *q = imap_quote(path);
+	cmd(im, NULL, NULL, NULL, "UNSUBSCRIBE %s", q);
+	gboolean ok = cmd(im, NULL, NULL, err, "DELETE %s", q);
 	g_free(q);
 	return ok;
 }

@@ -128,7 +128,7 @@ typedef struct {
 	char *subject, *body;          /* UTF-8; the body in plain text */
 	char *in_reply_to, *references;
 	GPtrArray *attachments;        /* Attach* */
-	gboolean include_bcc;          /* drafts and the Sent copy keep Bcc; the copy sent doesn't */
+	gboolean draft;                /* as it is, half-typed addresses and all */
 	char *msgid;                   /* set if NULL */
 } Outgoing;
 
@@ -152,6 +152,9 @@ enum {
 	MAIL_ERR_TIMEOUT,
 	MAIL_ERR_NO_PASSWORD,
 	MAIL_ERR_SIGNIN,       /* signed in with Google or Microsoft, and that sign-in has ended: sign in again */
+	MAIL_ERR_LATER,        /* sending: this message, not now (the server's 4xx, or the connection broke on it) */
+	MAIL_ERR_UNKNOWN,      /* sending: the server had all of it, and never said whether it took it */
+	MAIL_ERR_DISK,         /* it couldn't be written down here, so it wasn't done */
 };
 
 typedef struct {
@@ -191,9 +194,11 @@ typedef struct Node {
 	GPtrArray *kids;       /* Node*, for lists */
 } Node;
 
-enum { F_SEEN = 1, F_ANSWERED = 2, F_FLAGGED = 4, F_DELETED = 8, F_DRAFT = 16, F_FORWARDED = 32, F_JUNK = 64 };
-enum { ROLE_NONE, ROLE_INBOX, ROLE_DRAFTS, ROLE_SENT, ROLE_JUNK, ROLE_TRASH, ROLE_ARCHIVE, ROLE_ALL, ROLE_FLAGGED };
-enum { FOLDER_NOSELECT = 1, FOLDER_HASCHILDREN = 2 };
+enum { F_SEEN = 1, F_ANSWERED = 2, F_FLAGGED = 4, F_DELETED = 8, F_DRAFT = 16, F_FORWARDED = 32, F_JUNK = 64,
+       F_GONE = 1024 /* here only: moved or deleted, the server not told yet */ };
+enum { ROLE_NONE, ROLE_INBOX, ROLE_DRAFTS, ROLE_SENT, ROLE_JUNK, ROLE_TRASH, ROLE_ARCHIVE, ROLE_ALL, ROLE_FLAGGED,
+       ROLE_OUTBOX /* Mail's own: messages waiting to be sent */ };
+enum { FOLDER_NOSELECT = 1, FOLDER_HASCHILDREN = 2, FOLDER_SPECIAL = 4 /* the server says what it's for */ };
 
 typedef struct {
 	char *path, *name;     /* path as the server has it (modified UTF-7); name for people */
@@ -239,6 +244,9 @@ GBytes *imap_fetch_message(Imap *im, guint32 uid, GError **err);
 gboolean imap_store(Imap *im, const char *uidset, gboolean add, int flags, GError **err);
 gboolean imap_move(Imap *im, const char *uidset, const char *dest, GError **err);
 gboolean imap_expunge_uids(Imap *im, const char *uidset, GError **err);
+gboolean imap_create(Imap *im, const char *path, GError **err);       /* and subscribed */
+gboolean imap_rename(Imap *im, const char *path, const char *to, GError **err);
+gboolean imap_delete_folder(Imap *im, const char *path, GError **err);
 gboolean imap_append(Imap *im, const char *path, int flags, GBytes *msg, guint32 *new_uid, GError **err);
 gboolean imap_noop(Imap *im, GError **err);
 /* IDLE on the selected folder until something changes there (TRUE), the time is up
@@ -255,8 +263,12 @@ gboolean imap_refusal_is_auth(const char *text);   /* "[ALERT] Application-speci
 void node_free(Node *n);
 
 /* ---- smtp.c ---- */
+/* HANDING is called when all of the message has gone but the line that ends it: FALSE stops it there, and the
+ * server has nothing. After it, no answer is MAIL_ERR_UNKNOWN. */
+typedef gboolean (*SmtpHanding)(gpointer u);
+extern int smtp_final_wait_ms;            /* how long the server may take to say it has it (10 minutes) */
 gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer,
-		   const char *from, GPtrArray *rcpts, GBytes *msg, GError **err);
+		   const char *from, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err);
 gboolean smtp_check(const char *host, int port, gboolean tls, const char *user, const char *secret, gboolean bearer,
 		    GError **err);
 
@@ -280,6 +292,8 @@ typedef struct Account {
 	/* while running */
 	struct Worker *worker;
 	char *status;                  /* the last problem, for people, or NULL */
+	gboolean waiting;              /* (it's that messages wait to be sent) */
+	guint send_timer;              /* sync.c's: for a message that was put off */
 	char *tls_summary;
 } Account;
 
@@ -331,7 +345,7 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err);
  * an access token, refreshed and tried once more if the server refuses one Mail had
  * kept. Blocking: from a thread. */
 Imap *account_imap_connect(Account *a, GError **err);
-gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, GError **err);   /* msg NULL: only log in */
+gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err);   /* msg NULL: only log in */
 
 /* Passwords (and sign-in tokens): the login keychain, else the Secret Service, else a
  * file only you can read. */
@@ -413,6 +427,7 @@ guint32 store_max_uid(sqlite3 *db, gint64 folder);
 void store_add_headers(sqlite3 *db, gint64 folder, GPtrArray *headers);   /* ImapHeader* */
 void store_set_preview(sqlite3 *db, gint64 folder, guint32 uid, const char *preview);
 void store_remove_uids(sqlite3 *db, gint64 folder, const guint32 *uids, guint n);
+void store_mark_uid(sqlite3 *db, gint64 folder, guint32 uid, gboolean add, int flags);
 void store_set_flags_uid(sqlite3 *db, gint64 folder, guint32 uid, int flags);
 void store_set_flags(sqlite3 *db, gint64 msg, int flags);
 void store_remove_msg(sqlite3 *db, gint64 msg);
@@ -422,13 +437,67 @@ void store_put_body(sqlite3 *db, gint64 msg, GBytes *raw);
 GArray *store_thread(sqlite3 *db, gint64 thread, const gint64 *folders, int nfolders);  /* gint64 ids, newest first */
 int store_unseen(sqlite3 *db, const gint64 *folders, int n);
 gboolean store_begin(sqlite3 *db);
-void store_commit(sqlite3 *db);
+gboolean store_commit(sqlite3 *db);                /* FALSE: none of it was kept */
 GPtrArray *store_recent_addresses(sqlite3 *db, int max);      /* char* "Name <addr>" */
+
+/* What Mail has still to do on the server (store.c): kept until it's done, in order. */
+#define LOCAL_UID 0xf0000000u                 /* UIDs from here up: a message that's only on this Mac so far */
+typedef enum {                                /* (kept in the cache: these numbers stay as they are) */
+	OP_FLAGS, OP_MOVE, OP_DELETE, OP_APPEND, OP_DISCARD, OP_SEND, OP_MOVE_BACK,
+} OpKind;
+typedef struct {
+	gint64 id;
+	char *account;
+	OpKind kind;
+	gint64 folder, dest;
+	GArray *uids;                         /* guint32 */
+	gboolean add;                         /* flags: put on, or taken off; delete: for good, not to the Trash */
+	int flags, role;                      /* append: the flags it gets, and which mailbox */
+	gint64 local;                         /* the row that shows it meanwhile */
+	char *key;                            /* a Message-ID (append: a draft's; discard); move back: several, by line */
+	char *rcpts;                          /* send: one address a line */
+	GBytes *raw;                          /* append, send: the message */
+	gint64 orig;                          /* send: the message replied to or forwarded, and what it's marked with */
+	int orig_flag;
+	char *error;                          /* refused, in the server's words */
+	int state;                            /* send: OP_WAITING... */
+	int tries;                            /* put off this many times, */
+	gint64 next_at, since;                /* until then; and waiting since */
+	char *note;                           /* why it was put off, or can't be told */
+	gboolean told;                        /* the person knows it's in trouble */
+} Op;
+enum { OP_WAITING, OP_HANDING /* being handed over */, OP_UNKNOWN /* it may have been sent */ };
+void op_free(Op *o);
+gint64 store_outbox(sqlite3 *db, const char *acct, gboolean make);
+gint64 store_op_add(sqlite3 *db, Op *o, gint64 show_in, int show_flags);
+Op *store_op(sqlite3 *db, gint64 id);
+Op *store_op_next(sqlite3 *db, const char *acct, gboolean send, gint64 after);
+gint64 store_send_due(sqlite3 *db, const char *acct);
+gboolean store_op_handing(sqlite3 *db, gint64 id);
+gboolean store_op_not_handed(sqlite3 *db, gint64 id);
+gboolean store_op_unknown(sqlite3 *db, gint64 id, const char *why);
+gboolean store_op_resend(sqlite3 *db, gint64 id);
+void store_op_later(sqlite3 *db, const Op *o, const char *why);
+void store_op_told(sqlite3 *db, gint64 id);
+gint64 store_ask_about(sqlite3 *db);
+Op *store_op_for_local(sqlite3 *db, gint64 msg);
+int store_ops_waiting(sqlite3 *db, const char *acct, gboolean send);     /* acct NULL: every account's */
+gboolean store_op_tidy(sqlite3 *db, gint64 id, gint64 folder, guint32 uid);
+gboolean store_op_done(sqlite3 *db, gint64 id);
+void store_op_error(sqlite3 *db, gint64 id, const char *error);
+void store_ops_retry(sqlite3 *db, const char *acct);
+gboolean store_op_busy(sqlite3 *db, gint64 id, gboolean busy);
+void store_ops_idle(sqlite3 *db);
+void store_drop_drafts(sqlite3 *db, const char *acct, const char *key, gint64 but);
+GArray *store_uids_of(sqlite3 *db, gint64 folder, const char *msgid);
+gboolean store_op_sent(sqlite3 *db, Op *o, gboolean keep_copy);
+void store_local_arrived(sqlite3 *db, gint64 msg, gint64 folder, guint32 uid);
+void store_set_gone(sqlite3 *db, gint64 folder, const guint32 *uids, guint n, gboolean gone);
 
 /* ---- sync.c ---- */
 typedef enum {
 	EV_STATUS, EV_FOLDERS, EV_FOLDER_CHANGED, EV_BODY, EV_ERROR, EV_CERT, EV_NEW_MAIL,
-	EV_SEARCH, EV_DONE, EV_ONLINE,
+	EV_SEARCH, EV_ONLINE, EV_SENT,
 } EventKind;
 
 typedef struct {
@@ -438,14 +507,10 @@ typedef struct {
 	GBytes *bytes;
 	GArray *ids;           /* gint64 */
 	char *text;
-	int code;              /* MAIL_ERR_..., or a job's result */
+	int code;              /* MAIL_ERR_...; EV_SENT: -1, sent */
 	CertInfo *cert;
-	gpointer tag;          /* the job's caller's */
-	guint32 uid;
 } Event;
 void event_free(Event *e);
-
-typedef void (*JobDone)(Event *e, gpointer user);
 
 void sync_start(Account *a);
 void sync_stop(Account *a);
@@ -453,13 +518,26 @@ void sync_restart(Account *a);
 void sync_get_mail(Account *a);                       /* folders, the inbox, the open folder */
 void sync_open_folder(Account *a, gint64 folder);      /* the folder being looked at */
 void sync_fetch_body(Account *a, gint64 msg);
-void sync_set_flags(Account *a, gint64 folder, GArray *uids, gboolean add, int flags);
-void sync_move(Account *a, gint64 folder, GArray *uids, gint64 dest);
-void sync_delete(Account *a, gint64 folder, GArray *uids);   /* to the Trash, or for good from it */
-void sync_expunge(Account *a, gint64 folder, GArray *uids);  /* for good, wherever it is (an old draft) */
-void sync_append(Account *a, int role, GBytes *msg, int flags, guint32 replaces_uid, JobDone done, gpointer user);
+/* Changes: written down (store.c's ops) and shown here at once, done on the server when it can be reached. The
+ * op's number, or 0. */
+gint64 sync_set_flags(Account *a, gint64 folder, GArray *uids, gboolean add, int flags);
+gint64 sync_move(Account *a, gint64 folder, GArray *uids, gint64 dest, int role);
+gint64 sync_delete(Account *a, gint64 folder, GArray *uids, gboolean forever);   /* to the Trash, or for good */
+gint64 sync_move_back(Account *a, gint64 now_in, gint64 dest, const char *msgids);
+gboolean sync_save_draft(Account *a, const char *key, GBytes *msg);
+void sync_discard_uid(Account *a, gint64 folder, guint32 uid);
+void sync_discard_draft(Account *a, const char *key, gint64 folder, guint32 uid);
 void sync_search(Account *a, gint64 folder, const char *text, guint serial);
-void sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, JobDone done, gpointer user);
+gboolean sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, gint64 orig, int orig_flag);
+void sync_send_waiting(Account *a);
+gboolean sync_sending(void);
+void sync_resend(Account *a, gint64 op);               /* one that may have been sent: the person says to */
+void sync_do_waiting(Account *a);
+gboolean sync_busy(void);
+extern void (*sync_idle_hook)(void);
+void sync_retry(Account *a);
+void sync_network_changed(Account *a);
+GBytes *without_bcc(GBytes *msg);
 /* the main thread's handler for events from the workers (window.c) */
 void ui_event(Event *e);
 /* a new message's window: its toolbar shares the lights' row (no title row), glass menus (window.c) */
@@ -505,6 +583,9 @@ void window_cert_closed(const char *acct);
 void window_select_message(gint64 msg);
 void window_refresh_list(void);
 void window_update_counts(void);
+void window_ask_unknown(gint64 msg);                       /* a message that may have been sent: what to do? */
+void window_draft_changed(Account *a);                      /* a draft or an Outbox message came or went */
+void mail_quit(void);                                       /* (main.c) drafts kept, what's being sent finished */
 Account *window_current_account(void);
 gint64 window_current_folder(void);
 
@@ -525,6 +606,7 @@ typedef enum { C_NEW, C_REPLY, C_REPLY_ALL, C_FORWARD, C_DRAFT } ComposeKind;
 void compose_new(Account *a, const char *mailto, char **attach);   /* attach: file paths, or NULL */
 void compose_from(ComposeKind kind, gint64 msg, Message *m);
 gboolean compose_any_open(void);
+void compose_save_all(void);
 
 /* ---- prefs.c ---- */
 void prefs_show(int page);

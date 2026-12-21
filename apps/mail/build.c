@@ -251,27 +251,33 @@ static void header_line(GString *o, const char *name, const char *value)
 	g_string_append_printf(o, "%s: %s\r\n", name, value);
 }
 
-static gboolean add_list(GString *o, const char *name, const char *typed, GPtrArray *all, GError **err)
+/* (DRAFT: as typed so far, whether they're addresses yet or not) */
+static gboolean add_list(GString *o, const char *name, const char *typed, gboolean draft, GError **err)
 {
-	if (!typed || !*g_strstrip(g_strdup(typed)))
+	if (!typed || !typed[strspn(typed, " \t\r\n,")])
 		return TRUE;
 	GPtrArray *list = addr_parse(typed);
 	for (guint i = 0; i < list->len; i++) {
 		Addr *a = list->pdata[i];
+		if (draft && !addr_valid(a->addr)) {
+			char *t = str_squash(typed), *v = encode_header_words(t, strlen(name) + 2);
+			header_line(o, name, v);
+			g_free(v);
+			g_free(t);
+			addr_list_free(list);
+			return TRUE;
+		}
 		if (!addr_valid(a->addr)) {
 			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "“%s” isn’t an email address.", a->addr);
 			addr_list_free(list);
 			return FALSE;
 		}
 	}
-	if (list->len && o) {
+	if (list->len) {
 		char *v = encode_address_list(list, strlen(name) + 2);
 		header_line(o, name, v);
 		g_free(v);
 	}
-	if (all)
-		for (guint i = 0; i < list->len; i++)
-			g_ptr_array_add(all, g_strdup(((Addr *)list->pdata[i])->addr));
 	addr_list_free(list);
 	return TRUE;
 }
@@ -355,8 +361,9 @@ GBytes *build_message(Outgoing *m, GError **err)
 	g_free(fv);
 	addr_list_free(from);
 
-	if (!add_list(o, "To", m->to, NULL, err) || !add_list(o, "Cc", m->cc, NULL, err) ||
-	    !add_list(m->include_bcc ? o : NULL, "Bcc", m->bcc, NULL, err)) {
+	/* (Bcc too: the copy that's kept has it; sync.c takes it out of the one that's sent) */
+	if (!add_list(o, "To", m->to, m->draft, err) || !add_list(o, "Cc", m->cc, m->draft, err) ||
+	    !add_list(o, "Bcc", m->bcc, m->draft, err)) {
 		g_string_free(o, TRUE);
 		return NULL;
 	}
@@ -396,7 +403,8 @@ GBytes *build_message(Outgoing *m, GError **err)
 		/* the line break before a boundary belongs to the boundary, not the text */
 		g_string_append(o, "\r\n");
 		for (guint i = 0; i < m->attachments->len; i++)
-			if (!add_attachment(o, boundary, m->attachments->pdata[i], err)) {
+			/* (a draft is saved even if a file to go with it has gone) */
+			if (!add_attachment(o, boundary, m->attachments->pdata[i], m->draft ? NULL : err) && !m->draft) {
 				g_free(body);
 				g_free(text);
 				g_string_free(o, TRUE);

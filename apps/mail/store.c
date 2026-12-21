@@ -2,16 +2,24 @@
 /* The local cache: one SQLite file, ~/.local/share/g4linux/mail/cache.db, readable
  * only by its owner. It keeps each folder's message headers (for the list, search and
  * threads) and the messages read recently (the last 300, so going back to one is
- * instant and works without the network). It's only a cache: deleting it loses
- * nothing that's on the server.
+ * instant and works without the network).
+ *
+ * It also keeps what Mail has still to do (ops): messages to send, drafts and Sent copies
+ * to put on the server, flags, moves and deletions made here that the server hasn't been
+ * told of yet. So nothing is lost if the network is away, Mail quits or the Mac loses
+ * power; each is done, in the order it was made, when the server can be reached. A
+ * message that's only here so far (in the Outbox, or a draft not on the server yet) is a
+ * row like any other, with a UID from LOCAL_UID up; one moved or deleted here is hidden
+ * (F_GONE) until the server has done it.
  *
  * Each thread opens its own connection; WAL lets the window read while a worker
  * writes. */
 #include "mail.h"
 #include <glib/gstdio.h>
 
-#define KEEP_BODIES 300
+#define KEEP_BODIES "300"
 #define MAX_BODY (24 << 20)
+#define KEEP_AT 253402300799   /* (a message only here: its text is never the oldest) */
 
 static const char *SCHEMA =
 	"CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY, account TEXT NOT NULL, path TEXT NOT NULL,"
@@ -26,6 +34,11 @@ static const char *SCHEMA =
 	"CREATE INDEX IF NOT EXISTS msgs_thread ON msgs(thread);"
 	"CREATE INDEX IF NOT EXISTS msgs_msgid ON msgs(msgid);"
 	"CREATE TABLE IF NOT EXISTS bodies(msg INTEGER PRIMARY KEY, raw BLOB, at INTEGER);"
+	"CREATE TABLE IF NOT EXISTS ops(id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, kind INTEGER NOT NULL,"
+	" folder INTEGER DEFAULT 0, dest INTEGER DEFAULT 0, uids TEXT, adding INTEGER DEFAULT 0, flags INTEGER DEFAULT 0,"
+	" role INTEGER DEFAULT 0, local INTEGER DEFAULT 0, key TEXT, rcpts TEXT, raw BLOB, orig INTEGER DEFAULT 0,"
+	" orig_flag INTEGER DEFAULT 0, busy INTEGER DEFAULT 0, error TEXT, state INTEGER DEFAULT 0, tries INTEGER DEFAULT 0,"
+	" next_at INTEGER DEFAULT 0, since INTEGER DEFAULT 0, note TEXT, told INTEGER DEFAULT 0);"
 	"PRAGMA user_version = 1;";
 
 void folder_free(Folder *f)
@@ -55,13 +68,28 @@ void msg_free(Msg *m)
 	g_free(m);
 }
 
-static void exec(sqlite3 *db, const char *sql)
+/* (each thread has its own connection) something in the transaction it's in has failed: none of it is kept */
+static __thread gboolean tx_failed;
+
+static gboolean exec(sqlite3 *db, const char *sql)
 {
 	char *e = NULL;
-	if (sqlite3_exec(db, sql, NULL, NULL, &e) != SQLITE_OK) {
-		g_printerr("g4-mail: cache: %s\n", e ? e : "?");
-		sqlite3_free(e);
-	}
+	if (sqlite3_exec(db, sql, NULL, NULL, &e) == SQLITE_OK)
+		return TRUE;
+	g_printerr("g4-mail: cache: %s\n", e ? e : "?");
+	sqlite3_free(e);
+	return FALSE;
+}
+
+/* A statement that writes. FALSE: it didn't (the disk is full, say), and store_commit will say so too. */
+static gboolean run(sqlite3_stmt *s)
+{
+	int rc = s ? sqlite3_step(s) : SQLITE_ERROR;
+	if (rc == SQLITE_DONE || rc == SQLITE_ROW)
+		return TRUE;
+	tx_failed = TRUE;
+	g_printerr("g4-mail: cache: %s\n", s ? sqlite3_errmsg(sqlite3_db_handle(s)) : "?");
+	return FALSE;
 }
 
 static sqlite3_stmt *prep(sqlite3 *db, const char *sql)
@@ -104,12 +132,33 @@ void store_close(sqlite3 *db)
 
 gboolean store_begin(sqlite3 *db)
 {
-	return sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK;
+	tx_failed = FALSE;
+	return exec(db, "BEGIN IMMEDIATE");
 }
 
-void store_commit(sqlite3 *db)
+/* TRUE: everything since store_begin is kept. FALSE: something failed, and none of it is. */
+gboolean store_commit(sqlite3 *db)
 {
-	exec(db, "COMMIT");
+	gboolean open = !sqlite3_get_autocommit(db);       /* (a full disk can have ended it already) */
+	if (open && !tx_failed && exec(db, "COMMIT"))
+		return TRUE;
+	if (!sqlite3_get_autocommit(db))
+		exec(db, "ROLLBACK");
+	return FALSE;
+}
+
+/* What's written between these is on the disk when it's said to be, a power cut or not. (Not in a transaction.) */
+static void durable(sqlite3 *db, gboolean on)
+{
+	exec(db, on ? "PRAGMA synchronous=FULL" : "PRAGMA synchronous=NORMAL");
+}
+
+/* The cache couldn't be opened, and is only in memory (store_open): nothing can be promised, and no other
+ * thread sees it. */
+static gboolean only_memory(sqlite3 *db)
+{
+	const char *f = sqlite3_db_filename(db, "main");
+	return !f || !*f;
 }
 
 /* ---- Folders ---- */
@@ -177,15 +226,18 @@ gint64 store_folder_role(sqlite3 *db, const char *acct, int role)
 	return id;
 }
 
-static void forget_folder(sqlite3 *db, gint64 id)
+/* (up to: UIDs below it, so LOCAL_UID keeps what's only here) */
+static void forget_folder(sqlite3 *db, gint64 id, gint64 up_to)
 {
-	sqlite3_stmt *s = prep(db, "DELETE FROM bodies WHERE msg IN (SELECT id FROM msgs WHERE folder=?)");
+	sqlite3_stmt *s = prep(db, "DELETE FROM bodies WHERE msg IN (SELECT id FROM msgs WHERE folder=? AND uid<?)");
 	sqlite3_bind_int64(s, 1, id);
-	sqlite3_step(s);
+	sqlite3_bind_int64(s, 2, up_to);
+	run(s);
 	sqlite3_finalize(s);
-	s = prep(db, "DELETE FROM msgs WHERE folder=?");
+	s = prep(db, "DELETE FROM msgs WHERE folder=? AND uid<?");
 	sqlite3_bind_int64(s, 1, id);
-	sqlite3_step(s);
+	sqlite3_bind_int64(s, 2, up_to);
+	run(s);
 	sqlite3_finalize(s);
 }
 
@@ -207,14 +259,14 @@ void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *list)
 		sqlite3_bind_text(up, 4, d, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_int(up, 5, f->role);
 		sqlite3_bind_int(up, 6, f->flags);
-		sqlite3_step(up);
+		run(up);
 		if (f->unseen >= 0 && f->total >= 0) {
 			sqlite3_reset(cnt);
 			sqlite3_bind_int(cnt, 1, f->unseen);
 			sqlite3_bind_int(cnt, 2, f->total);
 			sqlite3_bind_text(cnt, 3, acct, -1, SQLITE_TRANSIENT);
 			sqlite3_bind_text(cnt, 4, f->path, -1, SQLITE_TRANSIENT);
-			sqlite3_step(cnt);
+			run(cnt);
 		}
 	}
 	sqlite3_finalize(up);
@@ -222,14 +274,14 @@ void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *list)
 	/* folders gone from the server go from the cache */
 	for (guint i = 0; i < old->len; i++) {
 		Folder *f = old->pdata[i];
-		gboolean still = FALSE;
+		gboolean still = f->role == ROLE_OUTBOX;   /* (Mail's own, never the server's) */
 		for (guint j = 0; j < list->len && !still; j++)
 			still = !strcmp(((ImapFolder *)list->pdata[j])->path, f->path);
 		if (!still) {
-			forget_folder(db, f->id);
+			forget_folder(db, f->id, G_MAXINT64);
 			sqlite3_stmt *d = prep(db, "DELETE FROM folders WHERE id=?");
 			sqlite3_bind_int64(d, 1, f->id);
-			sqlite3_step(d);
+			run(d);
 			sqlite3_finalize(d);
 		}
 	}
@@ -244,7 +296,7 @@ void store_folder_set_state(sqlite3 *db, gint64 id, gint64 uidvalidity, gint64 u
 	sqlite3_bind_int64(s, 2, uidnext);
 	sqlite3_bind_int64(s, 3, modseq);
 	sqlite3_bind_int64(s, 4, id);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 }
 
@@ -254,23 +306,23 @@ void store_folder_set_counts(sqlite3 *db, gint64 id, int unseen, int total)
 	sqlite3_bind_int(s, 1, unseen);
 	sqlite3_bind_int(s, 2, total);
 	sqlite3_bind_int64(s, 3, id);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 }
 
 void store_folder_recount(sqlite3 *db, gint64 id)
 {
-	sqlite3_stmt *s = prep(db, "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=?1 AND (flags & 9)=0),"
-				   " total=(SELECT COUNT(*) FROM msgs WHERE folder=?1) WHERE id=?1");
+	sqlite3_stmt *s = prep(db, "UPDATE folders SET unseen=(SELECT COUNT(*) FROM msgs WHERE folder=?1 AND (flags & 1033)=0),"
+				   " total=(SELECT COUNT(*) FROM msgs WHERE folder=?1 AND (flags & 1024)=0) WHERE id=?1");
 	sqlite3_bind_int64(s, 1, id);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 }
 
 void store_folder_clear(sqlite3 *db, gint64 id)
 {
 	store_begin(db);
-	forget_folder(db, id);
+	forget_folder(db, id, LOCAL_UID);
 	store_commit(db);
 }
 
@@ -279,10 +331,14 @@ void store_forget_account(sqlite3 *db, const char *acct)
 	GPtrArray *fs = store_folders(db, acct);
 	store_begin(db);
 	for (guint i = 0; i < fs->len; i++)
-		forget_folder(db, ((Folder *)fs->pdata[i])->id);
+		forget_folder(db, ((Folder *)fs->pdata[i])->id, G_MAXINT64);
 	sqlite3_stmt *s = prep(db, "DELETE FROM folders WHERE account=?");
 	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
-	sqlite3_step(s);
+	run(s);
+	sqlite3_finalize(s);
+	s = prep(db, "DELETE FROM ops WHERE account=?");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	run(s);
 	sqlite3_finalize(s);
 	store_commit(db);
 	g_ptr_array_free(fs, TRUE);
@@ -293,7 +349,7 @@ void store_forget_account(sqlite3 *db, const char *acct)
 GArray *store_uids(sqlite3 *db, gint64 folder)
 {
 	GArray *a = g_array_new(FALSE, FALSE, sizeof(guint32));
-	sqlite3_stmt *s = prep(db, "SELECT uid FROM msgs WHERE folder=? ORDER BY uid");
+	sqlite3_stmt *s = prep(db, "SELECT uid FROM msgs WHERE folder=? AND uid<4026531840 ORDER BY uid");
 	sqlite3_bind_int64(s, 1, folder);
 	while (sqlite3_step(s) == SQLITE_ROW) {
 		guint32 u = (guint32)sqlite3_column_int64(s, 0);
@@ -305,7 +361,7 @@ GArray *store_uids(sqlite3 *db, gint64 folder)
 
 guint32 store_max_uid(sqlite3 *db, gint64 folder)
 {
-	sqlite3_stmt *s = prep(db, "SELECT MAX(uid) FROM msgs WHERE folder=?");
+	sqlite3_stmt *s = prep(db, "SELECT MAX(uid) FROM msgs WHERE folder=? AND uid<4026531840");
 	sqlite3_bind_int64(s, 1, folder);
 	guint32 u = sqlite3_step(s) == SQLITE_ROW ? (guint32)sqlite3_column_int64(s, 0) : 0;
 	sqlite3_finalize(s);
@@ -341,13 +397,13 @@ static gint64 thread_of(sqlite3 *db, sqlite3_stmt *by_id, ImapHeader *h, gint64 
 	return t;
 }
 
-void store_add_headers(sqlite3 *db, gint64 folder, GPtrArray *hs)
+/* (in the caller's transaction) */
+static void add_headers(sqlite3 *db, gint64 folder, GPtrArray *hs)
 {
-	store_begin(db);
 	sqlite3_stmt *ins = prep(db, "INSERT INTO msgs(folder, uid, flags, date, size, from_name, from_addr, to_list, cc_list,"
 				 " reply_to, subject, msgid, in_reply_to, refs, thread, preview, attach)"
 				 " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-				 " ON CONFLICT(folder, uid) DO UPDATE SET flags=excluded.flags,"
+				 " ON CONFLICT(folder, uid) DO UPDATE SET flags=excluded.flags | (msgs.flags & 1024),"
 				 " preview=COALESCE(excluded.preview, msgs.preview)");
 	sqlite3_stmt *by_id = prep(db, "SELECT thread FROM msgs WHERE msgid=? LIMIT 1");
 	for (guint i = 0; i < hs->len; i++) {
@@ -370,11 +426,16 @@ void store_add_headers(sqlite3 *db, gint64 folder, GPtrArray *hs)
 		sqlite3_bind_int64(ins, 15, thread_of(db, by_id, h, folder));
 		sqlite3_bind_text(ins, 16, h->preview, -1, SQLITE_TRANSIENT);
 		sqlite3_bind_int(ins, 17, h->attach);
-		if (sqlite3_step(ins) != SQLITE_DONE)
-			g_printerr("g4-mail: cache: %s\n", sqlite3_errmsg(db));
+		run(ins);
 	}
 	sqlite3_finalize(ins);
 	sqlite3_finalize(by_id);
+}
+
+void store_add_headers(sqlite3 *db, gint64 folder, GPtrArray *hs)
+{
+	store_begin(db);
+	add_headers(db, folder, hs);
 	store_commit(db);
 }
 
@@ -384,7 +445,7 @@ void store_set_preview(sqlite3 *db, gint64 folder, guint32 uid, const char *prev
 	sqlite3_bind_text(s, 1, preview, -1, SQLITE_TRANSIENT);
 	sqlite3_bind_int64(s, 2, folder);
 	sqlite3_bind_int64(s, 3, uid);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 }
 
@@ -397,24 +458,35 @@ void store_remove_uids(sqlite3 *db, gint64 folder, const guint32 *uids, guint n)
 		sqlite3_reset(b);
 		sqlite3_bind_int64(b, 1, folder);
 		sqlite3_bind_int64(b, 2, uids[i]);
-		sqlite3_step(b);
+		run(b);
 		sqlite3_reset(m);
 		sqlite3_bind_int64(m, 1, folder);
 		sqlite3_bind_int64(m, 2, uids[i]);
-		sqlite3_step(m);
+		run(m);
 	}
 	sqlite3_finalize(b);
 	sqlite3_finalize(m);
 	store_commit(db);
 }
 
-void store_set_flags_uid(sqlite3 *db, gint64 folder, guint32 uid, int flags)
+void store_mark_uid(sqlite3 *db, gint64 folder, guint32 uid, gboolean add, int flags)
 {
-	sqlite3_stmt *s = prep(db, "UPDATE msgs SET flags=? WHERE folder=? AND uid=?");
+	sqlite3_stmt *s = prep(db, add ? "UPDATE msgs SET flags=flags | ? WHERE folder=? AND uid=?"
+				       : "UPDATE msgs SET flags=flags & ~? WHERE folder=? AND uid=?");
 	sqlite3_bind_int(s, 1, flags);
 	sqlite3_bind_int64(s, 2, folder);
 	sqlite3_bind_int64(s, 3, uid);
-	sqlite3_step(s);
+	run(s);
+	sqlite3_finalize(s);
+}
+
+void store_set_flags_uid(sqlite3 *db, gint64 folder, guint32 uid, int flags)
+{
+	sqlite3_stmt *s = prep(db, "UPDATE msgs SET flags=? | (flags & 1024) WHERE folder=? AND uid=?");
+	sqlite3_bind_int(s, 1, flags);
+	sqlite3_bind_int64(s, 2, folder);
+	sqlite3_bind_int64(s, 3, uid);
+	run(s);
 	sqlite3_finalize(s);
 }
 
@@ -423,7 +495,7 @@ void store_set_flags(sqlite3 *db, gint64 msg, int flags)
 	sqlite3_stmt *s = prep(db, "UPDATE msgs SET flags=? WHERE id=?");
 	sqlite3_bind_int(s, 1, flags);
 	sqlite3_bind_int64(s, 2, msg);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 }
 
@@ -431,11 +503,11 @@ void store_remove_msg(sqlite3 *db, gint64 msg)
 {
 	sqlite3_stmt *s = prep(db, "DELETE FROM bodies WHERE msg=?");
 	sqlite3_bind_int64(s, 1, msg);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 	s = prep(db, "DELETE FROM msgs WHERE id=?");
 	sqlite3_bind_int64(s, 1, msg);
-	sqlite3_step(s);
+	run(s);
 	sqlite3_finalize(s);
 }
 
@@ -479,34 +551,39 @@ GBytes *store_body(sqlite3 *db, gint64 msg)
 		b = g_bytes_new(sqlite3_column_blob(s, 0), sqlite3_column_bytes(s, 0));
 	sqlite3_finalize(s);
 	if (b) {
-		s = prep(db, "UPDATE bodies SET at=? WHERE msg=?");
+		s = prep(db, "UPDATE bodies SET at=? WHERE msg=? AND at<253402300799");
 		sqlite3_bind_int64(s, 1, g_get_real_time() / G_USEC_PER_SEC);
 		sqlite3_bind_int64(s, 2, msg);
-		sqlite3_step(s);
+		run(s);
 		sqlite3_finalize(s);
 	}
 	return b;
 }
 
-void store_put_body(sqlite3 *db, gint64 msg, GBytes *raw)
+static void put_body(sqlite3 *db, gint64 msg, GBytes *raw, gint64 at)
 {
 	gsize n;
 	const void *d = g_bytes_get_data(raw, &n);
-	if (n > MAX_BODY)
-		return;
 	sqlite3_stmt *s = prep(db, "INSERT OR REPLACE INTO bodies(msg, raw, at) VALUES(?,?,?)");
 	sqlite3_bind_int64(s, 1, msg);
 	sqlite3_bind_blob(s, 2, d ? d : "", (int)n, SQLITE_TRANSIENT);
-	sqlite3_bind_int64(s, 3, g_get_real_time() / G_USEC_PER_SEC);
-	sqlite3_step(s);
+	sqlite3_bind_int64(s, 3, at);
+	run(s);
 	sqlite3_finalize(s);
-	exec(db, "DELETE FROM bodies WHERE msg NOT IN (SELECT msg FROM bodies ORDER BY at DESC LIMIT 300)");
+}
+
+void store_put_body(sqlite3 *db, gint64 msg, GBytes *raw)
+{
+	if (g_bytes_get_size(raw) > MAX_BODY)
+		return;
+	put_body(db, msg, raw, g_get_real_time() / G_USEC_PER_SEC);
+	exec(db, "DELETE FROM bodies WHERE msg NOT IN (SELECT msg FROM bodies ORDER BY at DESC LIMIT " KEEP_BODIES ")");
 }
 
 GArray *store_thread(sqlite3 *db, gint64 thread, const gint64 *folders, int n)
 {
 	GArray *a = g_array_new(FALSE, FALSE, sizeof(gint64));
-	GString *q = g_string_new("SELECT id FROM msgs WHERE thread=? AND folder IN (");
+	GString *q = g_string_new("SELECT id FROM msgs WHERE thread=? AND (flags & 1024)=0 AND folder IN (");
 	for (int i = 0; i < n; i++)
 		g_string_append_printf(q, "%s%" G_GINT64_FORMAT, i ? "," : "", folders[i]);
 	g_string_append(q, ") ORDER BY date DESC, uid DESC LIMIT 200");
@@ -576,4 +653,528 @@ GPtrArray *store_recent_addresses(sqlite3 *db, int max)
 	sqlite3_finalize(s);
 	g_hash_table_unref(seen);
 	return out;
+}
+
+/* ---- What Mail has still to do ---- */
+
+/* A message that's only here, as a row of FOLDER: its words read from the message itself. */
+static gint64 add_local(sqlite3 *db, gint64 folder, guint32 uid, int flags, GBytes *raw)
+{
+	Message *m = mime_parse(raw);
+	ImapHeader *h = g_new0(ImapHeader, 1);
+	h->uid = uid;
+	h->flags = flags;
+	h->date = m->date;
+	h->size = (gint64)g_bytes_get_size(raw);
+	GPtrArray *from = addr_parse(m->from);
+	if (from->len) {
+		h->from_name = g_strdup(((Addr *)from->pdata[0])->name);
+		h->from_addr = g_strdup(((Addr *)from->pdata[0])->addr);
+	}
+	addr_list_free(from);
+	h->to_list = g_strdup(m->to);
+	h->cc_list = g_strdup(m->cc);
+	h->reply_to = g_strdup(m->reply_to);
+	h->subject = g_strdup(m->subject);
+	h->msgid = g_strdup(m->msgid);
+	h->in_reply_to = g_strdup(m->in_reply_to);
+	h->refs = g_strdup(m->refs);
+	gboolean html = FALSE;
+	const Part *p = mime_best_text(m, FALSE, &html);
+	char *t = p ? mime_part_text(p) : NULL;
+	if (t && html) {
+		char *x = html_to_text(t, strlen(t));
+		g_free(t);
+		t = x;
+	}
+	h->preview = t ? make_preview(t, 220) : NULL;
+	g_free(t);
+	GPtrArray *att = g_ptr_array_new(), *hs = g_ptr_array_new_with_free_func((GDestroyNotify)imap_header_free);
+	mime_attachments(m, att);
+	h->attach = att->len > 0;
+	g_ptr_array_free(att, TRUE);
+	mime_free(m);
+	g_ptr_array_add(hs, h);
+	add_headers(db, folder, hs);
+	g_ptr_array_free(hs, TRUE);
+	sqlite3_stmt *s = prep(db, "SELECT id FROM msgs WHERE folder=? AND uid=?");
+	sqlite3_bind_int64(s, 1, folder);
+	sqlite3_bind_int64(s, 2, uid);
+	gint64 id = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	sqlite3_finalize(s);
+	if (id)
+		put_body(db, id, raw, KEEP_AT);
+	return id;
+}
+
+gint64 store_outbox(sqlite3 *db, const char *acct, gboolean make)
+{
+	gint64 id = store_folder_role(db, acct, ROLE_OUTBOX);
+	if (id || !make)
+		return id;
+	/* ("*" can't be in a mailbox's name: never one of the server's) */
+	sqlite3_stmt *s = prep(db, "INSERT OR IGNORE INTO folders(account, path, name, delim, role) VALUES(?,'*outbox*','Outbox','',?)");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(s, 2, ROLE_OUTBOX);
+	run(s);
+	sqlite3_finalize(s);
+	return store_folder_role(db, acct, ROLE_OUTBOX);
+}
+
+void op_free(Op *o)
+{
+	if (!o)
+		return;
+	g_free(o->account);
+	if (o->uids)
+		g_array_unref(o->uids);
+	g_free(o->key);
+	g_free(o->rcpts);
+	g_free(o->error);
+	g_free(o->note);
+	if (o->raw)
+		g_bytes_unref(o->raw);
+	g_free(o);
+}
+
+#define OP_COLS "id, account, kind, folder, dest, uids, adding, flags, role, local, key, rcpts, raw, orig, orig_flag, error, state, tries, next_at, since, note, told"
+
+static Op *op_row(sqlite3_stmt *s)
+{
+	Op *o = g_new0(Op, 1);
+	o->id = sqlite3_column_int64(s, 0);
+	o->account = col_str(s, 1);
+	o->kind = sqlite3_column_int(s, 2);
+	o->folder = sqlite3_column_int64(s, 3);
+	o->dest = sqlite3_column_int64(s, 4);
+	const char *u = (const char *)sqlite3_column_text(s, 5);
+	o->uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+	while (u && *u) {
+		char *end;
+		guint32 v = (guint32)g_ascii_strtoull(u, &end, 10);
+		if (end == u)
+			break;
+		g_array_append_val(o->uids, v);
+		u = *end ? end + 1 : end;
+	}
+	o->add = sqlite3_column_int(s, 6);
+	o->flags = sqlite3_column_int(s, 7);
+	o->role = sqlite3_column_int(s, 8);
+	o->local = sqlite3_column_int64(s, 9);
+	o->key = col_str(s, 10);
+	o->rcpts = col_str(s, 11);
+	if (sqlite3_column_type(s, 12) == SQLITE_BLOB)
+		o->raw = g_bytes_new(sqlite3_column_blob(s, 12), sqlite3_column_bytes(s, 12));
+	o->orig = sqlite3_column_int64(s, 13);
+	o->orig_flag = sqlite3_column_int(s, 14);
+	o->error = col_str(s, 15);
+	o->state = sqlite3_column_int(s, 16);
+	o->tries = sqlite3_column_int(s, 17);
+	o->next_at = sqlite3_column_int64(s, 18);
+	o->since = sqlite3_column_int64(s, 19);
+	o->note = col_str(s, 20);
+	o->told = sqlite3_column_int(s, 21);
+	return o;
+}
+
+/* The first thing to do for an account that hasn't been refused: a message to send after the op AFTER, whose
+ * time to be tried again has come, that isn't being sent and can't have been already; or anything else (one
+ * being done as well: they go in order). */
+Op *store_op_next(sqlite3 *db, const char *acct, gboolean send, gint64 after)
+{
+	sqlite3_stmt *s = prep(db, send ? "SELECT " OP_COLS " FROM ops WHERE account=? AND kind=5 AND error IS NULL AND busy=0"
+					  " AND state=0 AND id>? AND next_at<=? ORDER BY id LIMIT 1"
+					: "SELECT " OP_COLS " FROM ops WHERE account=? AND kind!=5 AND error IS NULL AND id>?"
+					  " AND next_at<=? ORDER BY id LIMIT 1");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, after);
+	sqlite3_bind_int64(s, 3, g_get_real_time() / G_USEC_PER_SEC);
+	Op *o = sqlite3_step(s) == SQLITE_ROW ? op_row(s) : NULL;
+	sqlite3_finalize(s);
+	return o;
+}
+
+/* When the next message to send is due to be tried (0: there's none waiting; the past: now). */
+gint64 store_send_due(sqlite3 *db, const char *acct)
+{
+	sqlite3_stmt *s = prep(db, "SELECT MIN(MAX(next_at, 1)) FROM ops WHERE account=? AND kind=5 AND error IS NULL AND busy=0 AND state=0");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	gint64 at = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	sqlite3_finalize(s);
+	return at;
+}
+
+Op *store_op(sqlite3 *db, gint64 id)
+{
+	sqlite3_stmt *s = prep(db, "SELECT " OP_COLS " FROM ops WHERE id=?");
+	sqlite3_bind_int64(s, 1, id);
+	Op *o = sqlite3_step(s) == SQLITE_ROW ? op_row(s) : NULL;
+	sqlite3_finalize(s);
+	return o;
+}
+
+Op *store_op_for_local(sqlite3 *db, gint64 msg)
+{
+	sqlite3_stmt *s = prep(db, "SELECT " OP_COLS " FROM ops WHERE local=? LIMIT 1");
+	sqlite3_bind_int64(s, 1, msg);
+	Op *o = sqlite3_step(s) == SQLITE_ROW ? op_row(s) : NULL;
+	sqlite3_finalize(s);
+	return o;
+}
+
+static int count_ops(sqlite3 *db, const char *sql, const char *acct)
+{
+	sqlite3_stmt *s = prep(db, sql);
+	if (acct)
+		sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	int n = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int(s, 0) : 0;
+	sqlite3_finalize(s);
+	return n;
+}
+
+int store_ops_waiting(sqlite3 *db, const char *acct, gboolean send)
+{
+	if (acct)
+		return count_ops(db, send ? "SELECT COUNT(*) FROM ops WHERE account=? AND kind=5 AND error IS NULL AND state=0"
+					  : "SELECT COUNT(*) FROM ops WHERE account=? AND kind!=5 AND error IS NULL", acct);
+	return count_ops(db, send ? "SELECT COUNT(*) FROM ops WHERE kind=5 AND error IS NULL AND state=0"
+				  : "SELECT COUNT(*) FROM ops WHERE kind!=5 AND error IS NULL", NULL);
+}
+
+static gint64 insert_op(sqlite3 *db, const Op *o)
+{
+	GString *u = g_string_new(NULL);
+	for (guint i = 0; o->uids && i < o->uids->len; i++)
+		g_string_append_printf(u, "%s%u", i ? "," : "", g_array_index(o->uids, guint32, i));
+	sqlite3_stmt *s = prep(db, "INSERT INTO ops(account, kind, folder, dest, uids, adding, flags, role, local, key, rcpts, raw,"
+				   " orig, orig_flag, since) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+	sqlite3_bind_text(s, 1, o->account, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(s, 2, o->kind);
+	sqlite3_bind_int64(s, 3, o->folder);
+	sqlite3_bind_int64(s, 4, o->dest);
+	sqlite3_bind_text(s, 5, u->str, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(s, 6, o->add);
+	sqlite3_bind_int(s, 7, o->flags);
+	sqlite3_bind_int(s, 8, o->role);
+	sqlite3_bind_int64(s, 9, o->local);
+	sqlite3_bind_text(s, 10, o->key, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(s, 11, o->rcpts, -1, SQLITE_TRANSIENT);
+	if (o->raw) {
+		gsize n;
+		const void *d = g_bytes_get_data(o->raw, &n);
+		sqlite3_bind_blob(s, 12, d ? d : "", (int)n, SQLITE_TRANSIENT);
+	}
+	sqlite3_bind_int64(s, 13, o->orig);
+	sqlite3_bind_int(s, 14, o->orig_flag);
+	sqlite3_bind_int64(s, 15, g_get_real_time() / G_USEC_PER_SEC);
+	gboolean ok = run(s);
+	sqlite3_finalize(s);
+	g_string_free(u, TRUE);
+	return ok ? sqlite3_last_insert_rowid(db) : 0;
+}
+
+/* A thing to do, kept. One with a message of its own (to send, or a draft) shows it in FOLDER until it's
+ * done. 0: it couldn't be kept (the disk is full, say), and nothing has changed. */
+gint64 store_op_add(sqlite3 *db, Op *o, gint64 show_in, int show_flags)
+{
+	if (only_memory(db))
+		return 0;
+	durable(db, TRUE);
+	gint64 id = 0;
+	if (store_begin(db)) {
+		id = insert_op(db, o);
+		if (id && show_in && o->raw) {
+			o->local = add_local(db, show_in, LOCAL_UID + (guint32)(id & 0x0fffffff), show_flags, o->raw);
+			sqlite3_stmt *s = prep(db, "UPDATE ops SET local=? WHERE id=?");
+			sqlite3_bind_int64(s, 1, o->local);
+			sqlite3_bind_int64(s, 2, id);
+			run(s);
+			sqlite3_finalize(s);
+			if (!o->local)
+				tx_failed = TRUE;
+			store_folder_recount(db, show_in);
+		}
+		if (!store_commit(db))
+			id = 0;
+	}
+	durable(db, FALSE);
+	return id;
+}
+
+static void op_exec(sqlite3 *db, const char *sql, gint64 id)
+{
+	sqlite3_stmt *s = prep(db, sql);
+	sqlite3_bind_int64(s, 1, id);
+	run(s);
+	sqlite3_finalize(s);
+}
+
+/* Done (or not wanted any more): the op, and the message that was only here for it. FALSE: it wasn't there any
+ * more, or it still is (it couldn't be written). */
+gboolean store_op_done(sqlite3 *db, gint64 id)
+{
+	if (!store_begin(db))
+		return FALSE;
+	op_exec(db, "DELETE FROM bodies WHERE msg IN (SELECT m.id FROM msgs m, ops o WHERE o.id=? AND m.id=o.local AND m.uid>=4026531840)", id);
+	op_exec(db, "DELETE FROM msgs WHERE uid>=4026531840 AND id=(SELECT local FROM ops WHERE id=? AND local!=0)", id);
+	op_exec(db, "DELETE FROM ops WHERE id=?", id);
+	gboolean was = sqlite3_changes(db) > 0;
+	return store_commit(db) && was;
+}
+
+/* A draft is on the server: what's left to do is to take its earlier savings away (all but UID). */
+gboolean store_op_tidy(sqlite3 *db, gint64 id, gint64 folder, guint32 uid)
+{
+	if (!store_begin(db))
+		return FALSE;
+	op_exec(db, "DELETE FROM bodies WHERE msg IN (SELECT m.id FROM msgs m, ops o WHERE o.id=? AND m.id=o.local AND m.uid>=4026531840)", id);
+	op_exec(db, "DELETE FROM msgs WHERE uid>=4026531840 AND id=(SELECT local FROM ops WHERE id=? AND local!=0)", id);
+	sqlite3_stmt *s = prep(db, "UPDATE ops SET kind=4, adding=1, uids='', local=0, raw=NULL, busy=0, state=0, folder=?, flags=? WHERE id=?");
+	sqlite3_bind_int64(s, 1, folder);
+	sqlite3_bind_int64(s, 2, uid);
+	sqlite3_bind_int64(s, 3, id);
+	run(s);
+	sqlite3_finalize(s);
+	return store_commit(db);
+}
+
+/* The server refused it: kept, with its words, until it's tried again (or taken away). */
+void store_op_error(sqlite3 *db, gint64 id, const char *error)
+{
+	sqlite3_stmt *s = prep(db, "UPDATE ops SET error=?, busy=0 WHERE id=?");
+	sqlite3_bind_text(s, 1, error, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, id);
+	run(s);
+	sqlite3_finalize(s);
+}
+
+/* What was refused, or put off, once more. Not a message that may have been sent already: that's for a person
+ * to say (store_op_resend). */
+void store_ops_retry(sqlite3 *db, const char *acct)
+{
+	sqlite3_stmt *s = prep(db, "UPDATE ops SET error=NULL, next_at=0 WHERE account=? AND state!=2");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	run(s);
+	sqlite3_finalize(s);
+}
+
+/* It's about to be the server's: a message whose last line goes next, or a copy to be put in a mailbox. On
+ * the disk before it is, so that if we never hear whether the server took it, that's known. FALSE: it
+ * couldn't be written, and it mustn't go. */
+gboolean store_op_handing(sqlite3 *db, gint64 id)
+{
+	durable(db, TRUE);
+	gboolean ok = FALSE;
+	if (store_begin(db)) {
+		op_exec(db, "UPDATE ops SET state=1 WHERE id=?", id);
+		gboolean was = sqlite3_changes(db) > 0;
+		ok = store_commit(db) && was;
+	}
+	durable(db, FALSE);
+	return ok;
+}
+
+/* The server said no after all: it hasn't got it. FALSE: that couldn't be written (it stays "may have been"). */
+gboolean store_op_not_handed(sqlite3 *db, gint64 id)
+{
+	tx_failed = FALSE;
+	op_exec(db, "UPDATE ops SET state=0 WHERE id=?", id);
+	return !tx_failed;
+}
+
+/* It may have been sent, and nobody can tell from here. It's never sent again by itself. */
+gboolean store_op_unknown(sqlite3 *db, gint64 id, const char *why)
+{
+	tx_failed = FALSE;
+	sqlite3_stmt *s = prep(db, "UPDATE ops SET state=2, busy=0, note=? WHERE id=?");
+	sqlite3_bind_text(s, 1, why, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, id);
+	run(s);
+	sqlite3_finalize(s);
+	return !tx_failed;
+}
+
+/* (someone has said so) the same message, with the same Message-ID, once more */
+gboolean store_op_resend(sqlite3 *db, gint64 id)
+{
+	tx_failed = FALSE;
+	op_exec(db, "UPDATE ops SET state=0, busy=0, error=NULL, note=NULL, next_at=0, tries=0 WHERE id=? AND state=2", id);
+	return !tx_failed;
+}
+
+/* Not now, the server says (its reason: WHY): again after a while, longer each time. The message stays. */
+void store_op_later(sqlite3 *db, const Op *o, const char *why)
+{
+	static const int minutes[] = {1, 5, 15, 30, 60, 120, 240};
+	gint64 wait = minutes[MIN(o->tries, (int)G_N_ELEMENTS(minutes) - 1)] * 60;
+	sqlite3_stmt *s = prep(db, "UPDATE ops SET busy=0, tries=tries+1, next_at=?, note=? WHERE id=?");
+	sqlite3_bind_int64(s, 1, g_get_real_time() / G_USEC_PER_SEC + wait);
+	sqlite3_bind_text(s, 2, why, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 3, o->id);
+	run(s);
+	sqlite3_finalize(s);
+}
+
+void store_op_told(sqlite3 *db, gint64 id)
+{
+	op_exec(db, "UPDATE ops SET told=1 WHERE id=?", id);
+}
+
+/* Being sent (so it can't be edited or taken back). FALSE: it's gone, or it is already. */
+gboolean store_op_busy(sqlite3 *db, gint64 id, gboolean busy)
+{
+	sqlite3_stmt *s = prep(db, busy ? "UPDATE ops SET busy=1 WHERE id=? AND busy=0" : "UPDATE ops SET busy=0 WHERE id=?");
+	sqlite3_bind_int64(s, 1, id);
+	run(s);
+	gboolean ok = sqlite3_changes(db) > 0;
+	sqlite3_finalize(s);
+	return ok;
+}
+
+/* As Mail starts: nothing is being sent. A message that was being handed over when Mail stopped may have
+ * been sent, so it waits for a word; anything else that was refused is tried once more. (If this can't be
+ * written, one half handed over is still never picked: store_op_next wants state 0.) */
+void store_ops_idle(sqlite3 *db)
+{
+	if (!store_begin(db))
+		return;
+	tx_failed |= !exec(db, "UPDATE ops SET state=2, note='Mail stopped just as this message was handed to the mail server.'"
+			       " WHERE kind=5 AND state=1");
+	tx_failed |= !exec(db, "UPDATE ops SET busy=0, error=NULL");
+	store_commit(db);
+}
+
+/* A message that may have been sent, that nobody has been asked about yet (its row, or 0). */
+gint64 store_ask_about(sqlite3 *db)
+{
+	sqlite3_stmt *s = prep(db, "SELECT local FROM ops WHERE kind=5 AND state=2 AND told=0 ORDER BY id LIMIT 1");
+	gint64 id = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	sqlite3_finalize(s);
+	return id;
+}
+
+/* The drafts KEY (a Message-ID) not on the server yet, but the op BUT: forgotten, for a newer one or because
+ * it's sent. */
+void store_drop_drafts(sqlite3 *db, const char *acct, const char *key, gint64 but)
+{
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	sqlite3_stmt *s = prep(db, "SELECT id FROM ops WHERE account=? AND key=? AND kind=3 AND role=2 AND id!=?");
+	sqlite3_bind_text(s, 1, acct, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(s, 2, key, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 3, but);
+	while (sqlite3_step(s) == SQLITE_ROW) {
+		gint64 id = sqlite3_column_int64(s, 0);
+		g_array_append_val(ids, id);
+	}
+	sqlite3_finalize(s);
+	for (guint i = 0; i < ids->len; i++)
+		store_op_done(db, g_array_index(ids, gint64, i));
+	g_array_unref(ids);
+}
+
+/* A message that was only here is on the server now: the same row, with its UID there. */
+void store_local_arrived(sqlite3 *db, gint64 msg, gint64 folder, guint32 uid)
+{
+	store_begin(db);
+	/* (the server's own row may have come first) */
+	sqlite3_stmt *s = prep(db, "DELETE FROM msgs WHERE folder=? AND uid=? AND id!=?");
+	sqlite3_bind_int64(s, 1, folder);
+	sqlite3_bind_int64(s, 2, uid);
+	sqlite3_bind_int64(s, 3, msg);
+	run(s);
+	sqlite3_finalize(s);
+	s = prep(db, "UPDATE msgs SET folder=?, uid=? WHERE id=?");
+	sqlite3_bind_int64(s, 1, folder);
+	sqlite3_bind_int64(s, 2, uid);
+	sqlite3_bind_int64(s, 3, msg);
+	run(s);
+	sqlite3_finalize(s);
+	s = prep(db, "UPDATE bodies SET at=? WHERE msg=?");
+	sqlite3_bind_int64(s, 1, g_get_real_time() / G_USEC_PER_SEC);
+	sqlite3_bind_int64(s, 2, msg);
+	run(s);
+	sqlite3_finalize(s);
+	store_commit(db);
+}
+
+/* Moved or deleted here (or not, after all: undone, or refused): out of sight till the server has done it. */
+void store_set_gone(sqlite3 *db, gint64 folder, const guint32 *uids, guint n, gboolean gone)
+{
+	store_begin(db);
+	sqlite3_stmt *s = prep(db, gone ? "UPDATE msgs SET flags=flags|1024 WHERE folder=? AND uid=?"
+				       : "UPDATE msgs SET flags=flags&~1024 WHERE folder=? AND uid=?");
+	for (guint i = 0; i < n; i++) {
+		sqlite3_reset(s);
+		sqlite3_bind_int64(s, 1, folder);
+		sqlite3_bind_int64(s, 2, uids[i]);
+		run(s);
+	}
+	sqlite3_finalize(s);
+	store_commit(db);
+	store_folder_recount(db, folder);
+}
+
+/* The server's copies of the message with this Message-ID, in FOLDER. */
+GArray *store_uids_of(sqlite3 *db, gint64 folder, const char *msgid)
+{
+	GArray *a = g_array_new(FALSE, FALSE, sizeof(guint32));
+	sqlite3_stmt *s = prep(db, "SELECT uid FROM msgs WHERE msgid=? AND folder=? AND uid<4026531840 ORDER BY uid");
+	sqlite3_bind_text(s, 1, msgid, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, folder);
+	while (msgid && *msgid && sqlite3_step(s) == SQLITE_ROW) {
+		guint32 u = (guint32)sqlite3_column_int64(s, 0);
+		g_array_append_val(a, u);
+	}
+	sqlite3_finalize(s);
+	return a;
+}
+
+/* Sent. In one step, so it's never sent twice and never lost: it leaves the Outbox, and becomes a copy to put
+ * in Sent (KEEP_COPY; not where the provider keeps its own) and a mark on the message it answers. FALSE: that
+ * couldn't be written, and it's in the Outbox as it was, to be treated as one that may have been sent. */
+gboolean store_op_sent(sqlite3 *db, Op *o, gboolean keep_copy)
+{
+	gint64 outbox = store_folder_role(db, o->account, ROLE_OUTBOX), sent = store_folder_role(db, o->account, ROLE_SENT);
+	Msg *m = o->orig ? store_msg(db, o->orig) : NULL;
+	durable(db, TRUE);
+	if (!store_begin(db)) {
+		durable(db, FALSE);
+		msg_free(m);
+		return FALSE;
+	}
+	if (keep_copy) {
+		sqlite3_stmt *s = prep(db, "UPDATE ops SET kind=3, role=3, flags=1, busy=0, state=0, tries=0, next_at=0, note=NULL, error=NULL WHERE id=?");
+		sqlite3_bind_int64(s, 1, o->id);
+		run(s);
+		sqlite3_finalize(s);
+		if (sent) {
+			s = prep(db, "UPDATE msgs SET folder=? WHERE id=?");
+			sqlite3_bind_int64(s, 1, sent);
+			sqlite3_bind_int64(s, 2, o->local);
+			run(s);
+			sqlite3_finalize(s);
+		}
+	} else {
+		op_exec(db, "DELETE FROM bodies WHERE msg=(SELECT local FROM ops WHERE id=? AND local!=0)", o->id);
+		op_exec(db, "DELETE FROM msgs WHERE uid>=4026531840 AND id=(SELECT local FROM ops WHERE id=? AND local!=0)", o->id);
+		op_exec(db, "DELETE FROM ops WHERE id=?", o->id);
+	}
+	if (m) {
+		store_set_flags(db, m->id, m->flags | o->orig_flag);
+		if (m->uid < LOCAL_UID) {
+			Op mark = {.account = o->account, .kind = OP_FLAGS, .folder = m->folder, .add = TRUE, .flags = o->orig_flag};
+			mark.uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+			g_array_append_val(mark.uids, m->uid);
+			insert_op(db, &mark);
+			g_array_unref(mark.uids);
+		}
+	}
+	gboolean ok = store_commit(db);
+	durable(db, FALSE);
+	msg_free(m);
+	if (outbox)
+		store_folder_recount(db, outbox);
+	if (sent)
+		store_folder_recount(db, sent);
+	return ok;
 }

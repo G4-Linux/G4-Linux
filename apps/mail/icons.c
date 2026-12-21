@@ -352,7 +352,7 @@ IconId role_icon(int role)
 	switch (role) {
 	case ROLE_INBOX: return IC_INBOX;
 	case ROLE_DRAFTS: return IC_DRAFTS;
-	case ROLE_SENT: return IC_SENT;
+	case ROLE_SENT: case ROLE_OUTBOX: return IC_SENT;
 	case ROLE_JUNK: return IC_JUNK;
 	case ROLE_TRASH: return IC_TRASH;
 	case ROLE_ARCHIVE: return IC_ARCHIVE;

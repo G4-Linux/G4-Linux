@@ -6,10 +6,11 @@
  * carries the original's. Addresses complete from Contacts' cards and from people
  * you've written to or heard from.
  *
- * Drafts are saved to the account's Drafts mailbox on the server, 30 seconds after a
- * change and when the window closes, each save replacing the last. Sending goes by
- * SMTP in the background; then a copy goes to Sent (unless the provider keeps its
- * own), the draft is deleted, and the original is marked answered or forwarded.
+ * Drafts are saved in the account's Drafts mailbox 15 seconds after a change, when the
+ * window closes and when Mail quits, each save replacing the last. Send puts the message
+ * in the Outbox and the window goes; it's sent in the background, now or when the server
+ * can be reached; then a copy goes to Sent (unless the provider keeps its own), and the
+ * original is marked answered or forwarded. (sync.c)
  *
  * A mailto: link may fill in the addresses, subject and text, never attachments:
  * a link can't make Mail send your files. */
@@ -20,13 +21,14 @@ typedef struct {
 	GtkWidget *win, *to, *cc, *bcc, *subject, *from, *body, *attach_flow, *send_btn, *bcc_row, *from_row, *attach_wrap;
 	GtkTextBuffer *buf;
 	ComposeKind kind;
+	int orig_flag;               /* what the message answered is marked with, once this is sent */
 	char *in_reply_to, *references, *msgid;
 	gint64 orig_msg;
 	GPtrArray *attach;           /* Attach* */
 	guint32 draft_uid;
 	gint64 draft_folder;
 	char *draft_acct;
-	gboolean dirty, sending, closing;
+	gboolean dirty, closing, unsaved_said;
 	guint autosave;
 } Compose;
 
@@ -52,6 +54,7 @@ static gboolean blank(const char *s)
 }
 
 static char *signature_block(Account *a);
+static gboolean has_content(Compose *c);
 
 static Account *chosen_account(Compose *c)
 {
@@ -297,7 +300,7 @@ static void complete_addresses(GtkWidget *entry)
 
 /* ---- Building what's sent ---- */
 
-static Outgoing *outgoing(Compose *c, gboolean with_bcc)
+static Outgoing *outgoing(Compose *c)
 {
 	Account *a = chosen_account(c);
 	Outgoing *o = g_new0(Outgoing, 1);
@@ -311,7 +314,6 @@ static Outgoing *outgoing(Compose *c, gboolean with_bcc)
 	o->in_reply_to = g_strdup(c->in_reply_to);
 	o->references = g_strdup(c->references);
 	o->attachments = c->attach;
-	o->include_bcc = with_bcc;
 	o->msgid = g_strdup(c->msgid);
 	return o;
 }
@@ -339,63 +341,48 @@ static void compose_destroy(Compose *c)
 
 /* ---- Drafts ---- */
 
-static void on_draft_saved(Event *e, gpointer u)
-{
-	Compose *c = u;
-	if (!g_list_find(composes, c))
-		return;
-	if (e->code) {
-		if (!c->closing)
-			message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The draft couldn’t be saved on the server.", e->text);
-		return;
-	}
-	c->draft_uid = e->uid;
-	c->draft_folder = e->folder;
-	g_free(c->draft_acct);
-	c->draft_acct = g_strdup(e->acct);
-}
-
-static void save_draft(Compose *c)
+/* Kept in Drafts: here at once, and on the server when it can be reached. FALSE: it couldn't be kept (said). */
+static gboolean save_draft(Compose *c)
 {
 	Account *a = chosen_account(c);
 	if (!a)
-		return;
+		return FALSE;
 	if (!c->msgid)
 		c->msgid = new_message_id(a->email);
-	Outgoing *o = outgoing(c, TRUE);
-	/* a draft may have half-typed addresses: keep what's there, checked or not */
-	GError *e = NULL;
-	GBytes *b = build_message(o, &e);
-	if (!b) {
-		/* addresses that aren't addresses yet: save without them rather than lose the text */
-		g_clear_error(&e);
-		g_free(o->to), o->to = g_strdup("");
-		g_free(o->cc), o->cc = g_strdup("");
-		g_free(o->bcc), o->bcc = g_strdup("");
-		b = build_message(o, NULL);
-	}
-	if (b) {
-		/* a draft from another account (From changed) leaves that account too */
-		Account *old = c->draft_acct ? account_by_id(c->draft_acct) : NULL;
-		guint32 replaces = old == a ? c->draft_uid : 0;
-		if (old && old != a && c->draft_uid) {
-			GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
-			g_array_append_val(u, c->draft_uid);
-			sync_expunge(old, c->draft_folder, u);
-			g_array_unref(u);
-		}
-		sync_append(a, ROLE_DRAFTS, b, F_SEEN | F_DRAFT, replaces, on_draft_saved, c);
-		g_bytes_unref(b);
-		c->dirty = FALSE;
-	}
+	Outgoing *o = outgoing(c);
+	o->draft = TRUE;
+	GBytes *b = build_message(o, NULL);
 	outgoing_free(o);
+	gboolean ok = b && sync_save_draft(a, c->msgid, b);
+	if (b)
+		g_bytes_unref(b);
+	if (!ok) {
+		if (!c->unsaved_said)
+			message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The draft couldn’t be saved.",
+				       "The disk may be full. Keep this window open, or copy your text somewhere else.");
+		c->unsaved_said = TRUE;
+		return FALSE;
+	}
+	c->unsaved_said = FALSE;
+	/* a draft from another account (From changed), or one without a Message-ID of its own, leaves its old place */
+	Account *old = c->draft_acct ? account_by_id(c->draft_acct) : NULL;
+	if (old && old != a)
+		sync_discard_draft(old, c->msgid, c->draft_folder, c->draft_uid);
+	else if (old && c->draft_uid)
+		sync_discard_uid(old, c->draft_folder, c->draft_uid);
+	c->draft_uid = 0;
+	g_free(c->draft_acct);
+	c->draft_acct = g_strdup(a->id);
+	c->dirty = FALSE;
+	window_draft_changed(a);
+	return TRUE;
 }
 
 static gboolean on_autosave(gpointer u)
 {
 	Compose *c = u;
 	c->autosave = 0;
-	if (c->dirty && !c->sending)
+	if (c->dirty)
 		save_draft(c);
 	return G_SOURCE_REMOVE;
 }
@@ -404,87 +391,31 @@ static void changed(Compose *c)
 {
 	c->dirty = TRUE;
 	if (!c->autosave)
-		c->autosave = g_timeout_add_seconds(30, on_autosave, c);
+		c->autosave = g_timeout_add_seconds(15, on_autosave, c);
 }
 
 static void delete_draft(Compose *c)
 {
 	Account *a = c->draft_acct ? account_by_id(c->draft_acct) : NULL;
-	if (!a || !c->draft_uid)
+	if (!a)
 		return;
-	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
-	g_array_append_val(u, c->draft_uid);
-	sync_expunge(a, c->draft_folder, u);
-	store_remove_uids(ui_db, c->draft_folder, &c->draft_uid, 1);
-	store_folder_recount(ui_db, c->draft_folder);
-	g_array_unref(u);
+	sync_discard_draft(a, c->msgid, c->draft_folder, c->draft_uid);
 	c->draft_uid = 0;
-	window_update_counts();
+	g_clear_pointer(&c->draft_acct, g_free);
+	window_draft_changed(a);
+}
+
+/* Every message being written, kept as a draft (Mail is quitting). */
+void compose_save_all(void)
+{
+	for (GList *l = composes; l; l = l->next) {
+		Compose *c = l->data;
+		if (c->dirty && has_content(c))
+			save_draft(c);
+	}
 }
 
 /* ---- Sending ---- */
-
-static void sent_flags(Compose *c)
-{
-	if (!c->orig_msg)
-		return;
-	Msg *m = store_msg(ui_db, c->orig_msg);
-	if (!m)
-		return;
-	int flag = c->kind == C_FORWARD ? F_FORWARDED : F_ANSWERED;
-	store_set_flags(ui_db, m->id, m->flags | flag);
-	Folder *f = store_folder(ui_db, m->folder);
-	Account *a = f ? account_by_id(f->account) : NULL;
-	if (a) {
-		GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
-		g_array_append_val(u, m->uid);
-		sync_set_flags(a, m->folder, u, TRUE, flag);
-		g_array_unref(u);
-	}
-	folder_free(f);
-	msg_free(m);
-}
-
-typedef struct {
-	Compose *c;
-	GBytes *copy;
-	char *acct;
-} Sending;
-
-static void on_sent(Event *e, gpointer u)
-{
-	Sending *s = u;
-	Compose *c = s->c;
-	Account *a = account_by_id(s->acct);
-	if (!g_list_find(composes, c)) {
-		g_bytes_unref(s->copy);
-		g_free(s->acct);
-		g_free(s);
-		return;
-	}
-	c->sending = FALSE;
-	gtk_widget_set_sensitive(c->win, TRUE);
-	if (e->code) {
-		set_title(c);
-		if (e->cert && a)
-			cert_sheet(GTK_WINDOW(c->win), a, e->cert);
-		else if (e->code == 3 && a)
-			/* the password, app password or sign-in was refused: ask for it (then Send again) */
-			password_sheet(GTK_WINDOW(c->win), a, e->text);
-		else
-			message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The message couldn’t be sent.", e->text);
-	} else {
-		if (a && !a->server_saves_sent)
-			sync_append(a, ROLE_SENT, s->copy, F_SEEN, 0, NULL, NULL);
-		delete_draft(c);
-		sent_flags(c);
-		c->dirty = FALSE;
-		compose_destroy(c);
-	}
-	g_bytes_unref(s->copy);
-	g_free(s->acct);
-	g_free(s);
-}
 
 static gsize attachments_size(Compose *c)
 {
@@ -502,8 +433,6 @@ static gsize attachments_size(Compose *c)
 
 static void on_send(Compose *c)
 {
-	if (c->sending)
-		return;
 	Account *a = chosen_account(c);
 	if (!a) {
 		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_INFO, "Add an account to send mail.", NULL);
@@ -539,39 +468,40 @@ static void on_send(Compose *c)
 		if (r != GTK_RESPONSE_OK)
 			return;
 	}
-	if (!c->msgid)
-		c->msgid = new_message_id(a->email);
-	Outgoing *o = outgoing(c, FALSE);
+	/* (its own Message-ID, not its draft's: the two are never taken for one another) */
+	char *draft = c->msgid;
+	c->msgid = new_message_id(a->email);
+	Outgoing *o = outgoing(c);
 	GError *e = NULL;
 	GBytes *msg = build_message(o, &e);
-	o->include_bcc = TRUE;
-	GBytes *copy = msg ? build_message(o, NULL) : NULL;
-	if (!msg) {
-		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The message can’t be sent.", e->message);
-		g_error_free(e);
-		outgoing_free(o);
+	GPtrArray *rcpts = g_ptr_array_new_with_free_func(g_free);
+	if (msg) {
+		/* everyone it goes to: To, Cc and Bcc */
+		const char *lists[] = {o->to, o->cc, o->bcc};
+		for (int i = 0; i < 3; i++) {
+			GPtrArray *l = addr_parse(lists[i]);
+			for (guint k = 0; k < l->len; k++)
+				g_ptr_array_add(rcpts, g_strdup(((Addr *)l->pdata[k])->addr));
+			addr_list_free(l);
+		}
+	}
+	gboolean ok = msg && sync_send(a, rcpts, msg, c->orig_msg, c->orig_flag);
+	g_free(c->msgid);
+	c->msgid = draft;
+	g_ptr_array_free(rcpts, TRUE);
+	if (msg)
+		g_bytes_unref(msg);
+	outgoing_free(o);
+	if (!ok) {
+		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The message can’t be sent.",
+			       e ? e->message : "It couldn’t be put in the Outbox: the disk may be full.");
+		g_clear_error(&e);
 		return;
 	}
-	/* everyone it goes to: To, Cc and Bcc */
-	GPtrArray *rcpts = g_ptr_array_new_with_free_func(g_free);
-	const char *lists[] = {o->to, o->cc, o->bcc};
-	for (int i = 0; i < 3; i++) {
-		GPtrArray *l = addr_parse(lists[i]);
-		for (guint k = 0; k < l->len; k++)
-			g_ptr_array_add(rcpts, g_strdup(((Addr *)l->pdata[k])->addr));
-		addr_list_free(l);
-	}
-	Sending *s = g_new0(Sending, 1);
-	s->c = c;
-	s->copy = copy;
-	s->acct = g_strdup(a->id);
-	c->sending = TRUE;
-	gtk_window_set_title(GTK_WINDOW(c->win), "Sending…");
-	gtk_widget_set_sensitive(c->win, FALSE);
-	sync_send(a, rcpts, msg, on_sent, s);
-	g_ptr_array_free(rcpts, TRUE);
-	g_bytes_unref(msg);
-	outgoing_free(o);
+	delete_draft(c);
+	c->dirty = FALSE;
+	window_draft_changed(a);
+	compose_destroy(c);
 }
 
 /* ---- Closing ---- */
@@ -595,26 +525,25 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *ev, Compose *c)
 {
 	(void)w;
 	(void)ev;
-	if (c->sending)
-		return TRUE;
 	if (c->closing || !c->dirty || !has_content(c)) {
-		if (c->dirty && c->draft_uid && !has_content(c))
+		if (!c->closing && c->dirty && c->draft_acct && !has_content(c))
 			delete_draft(c);
 		return FALSE;
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(c->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
 					      "Do you want to save this message as a draft?");
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Drafts are kept in the Drafts mailbox on your mail server.");
-	gtk_dialog_add_buttons(GTK_DIALOG(d), c->draft_uid ? "Delete Draft" : "Don’t Save", GTK_RESPONSE_REJECT, "Cancel",
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "It’s kept in the Drafts mailbox, on your mail server too.");
+	gtk_dialog_add_buttons(GTK_DIALOG(d), c->draft_acct ? "Delete Draft" : "Don’t Save", GTK_RESPONSE_REJECT, "Cancel",
 			       GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 	if (r == GTK_RESPONSE_CANCEL || r == GTK_RESPONSE_DELETE_EVENT)
 		return TRUE;
-	if (r == GTK_RESPONSE_ACCEPT)
-		save_draft(c);
-	else
+	if (r == GTK_RESPONSE_ACCEPT) {
+		if (!save_draft(c))
+			return TRUE;            /* (not kept: the window stays, with the text) */
+	} else
 		delete_draft(c);
 	c->closing = TRUE;
 	return FALSE;
@@ -1000,14 +929,61 @@ static char *prefixed(const char *prefix, const char *subject)
 	return g_strdup_printf("%s %s", prefix, s);
 }
 
+/* A message's attachments, as this one's (a forward's; a draft's own). */
+static void attach_from(Compose *c, Message *m)
+{
+	GPtrArray *att = g_ptr_array_new();
+	mime_attachments(m, att);
+	for (guint i = 0; i < att->len; i++) {
+		const Part *p = att->pdata[i];
+		Attach *x = g_new0(Attach, 1);
+		x->data = !strcmp(p->type, "message") ? g_bytes_new(p->body, p->body_len) : mime_decode_body(p);
+		x->name = g_strdup(p->filename ? p->filename : !strcmp(p->type, "message") ? "Message.eml" : "Attachment");
+		x->type = g_strdup_printf("%s/%s", p->type, p->subtype);
+		g_ptr_array_add(c->attach, x);
+	}
+	g_ptr_array_free(att, TRUE);
+	refresh_attachments(c);
+}
+
+/* A message waiting in the Outbox, to change: a draft again, and not sent as it was. */
+static gboolean out_of_outbox(gint64 id, Message *m, Compose *c, Account *a)
+{
+	Op *o = store_op_for_local(ui_db, id);
+	gboolean ok = FALSE;
+	if (o && o->kind == OP_SEND && o->state == OP_WAITING && store_op_busy(ui_db, o->id, TRUE)) {
+		/* (a draft first, then out: at no point is it nowhere, and it's never both sent and being written) */
+		if (sync_save_draft(a, m->msgid, o->raw)) {
+			ok = store_op_done(ui_db, o->id);
+			if (!ok)
+				sync_discard_draft(a, m->msgid, 0, 0);
+		}
+		if (!ok)
+			store_op_busy(ui_db, o->id, FALSE);
+		c->orig_msg = o->orig;
+		c->orig_flag = o->orig_flag;
+		store_folder_recount(ui_db, store_outbox(ui_db, a->id, FALSE));
+		window_draft_changed(a);
+	}
+	op_free(o);
+	return ok;
+}
+
 void compose_from(ComposeKind kind, gint64 id, Message *m)
 {
+	if (kind == C_DRAFT)     /* (open already: that window) */
+		for (GList *l = composes; l; l = l->next)
+			if (m->msgid && !g_strcmp0(((Compose *)l->data)->msgid, m->msgid)) {
+				gtk_window_present(GTK_WINDOW(((Compose *)l->data)->win));
+				return;
+			}
 	Msg *row = store_msg(ui_db, id);
 	Folder *f = row ? store_folder(ui_db, row->folder) : NULL;
 	Account *a = f ? account_by_id(f->account) : window_current_account();
 	Compose *c = compose_window(a);
 	c->kind = kind;
 	c->orig_msg = kind == C_DRAFT ? 0 : id;
+	c->orig_flag = kind == C_FORWARD ? F_FORWARDED : F_ANSWERED;
 	char *text = message_text(m);
 	char *sig = signature_block(a);
 	if (kind == C_DRAFT) {
@@ -1024,9 +1000,24 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 		c->references = g_strdup(m->refs);
 		c->msgid = g_strdup(m->msgid);
 		set_body(c, text, 0);
-		c->draft_uid = row ? row->uid : 0;
+		attach_from(c, m);
+		/* (its Message-ID finds it on the server; one without goes by its number) */
+		c->draft_uid = row && row->uid < LOCAL_UID && (!m->msgid || !*m->msgid) ? row->uid : 0;
+		if (c->msgid && !*c->msgid)
+			g_clear_pointer(&c->msgid, g_free);
 		c->draft_folder = row ? row->folder : 0;
 		c->draft_acct = g_strdup(a ? a->id : NULL);
+		if (f && f->role == ROLE_OUTBOX && a && !out_of_outbox(id, m, c, a)) {
+			c->dirty = FALSE;
+			compose_destroy(c);
+			g_free(text);
+			g_free(sig);
+			folder_free(f);
+			msg_free(row);
+			message_dialog(NULL, GTK_MESSAGE_WARNING, "This message can’t be changed now.",
+				       "It’s being sent, or it couldn’t be taken out of the Outbox because the disk is full.");
+			return;
+		}
 	} else {
 		/* "On 15 December 2026 at 7:30 am, Mere Ngata <mere@example.org> wrote:" */
 		char *when = fmt_long_date(m->date ? m->date : row ? row->date : 0);
@@ -1046,18 +1037,7 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 			gtk_entry_set_text(GTK_ENTRY(c->subject), s);
 			g_free(s);
 			/* the original's attachments go too */
-			GPtrArray *att = g_ptr_array_new();
-			mime_attachments(m, att);
-			for (guint i = 0; i < att->len; i++) {
-				const Part *p = att->pdata[i];
-				Attach *x = g_new0(Attach, 1);
-				x->data = !strcmp(p->type, "message") ? g_bytes_new(p->body, p->body_len) : mime_decode_body(p);
-				x->name = g_strdup(p->filename ? p->filename : !strcmp(p->type, "message") ? "Message.eml" : "Attachment");
-				x->type = g_strdup_printf("%s/%s", p->type, p->subtype);
-				g_ptr_array_add(c->attach, x);
-			}
-			g_ptr_array_free(att, TRUE);
-			refresh_attachments(c);
+			attach_from(c, m);
 		} else {
 			if (setting_bool("quote", TRUE)) {
 				char *q = quote(text);

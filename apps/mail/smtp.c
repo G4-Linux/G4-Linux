@@ -15,13 +15,16 @@ typedef struct {
 	char *host;
 	int code;
 	GString *text;       /* the reply's text, all lines */
+	gboolean in_message; /* it's about a message now, not about us */
 } Smtp;
 
-static gboolean reply(Smtp *s, GError **err)
+int smtp_final_wait_ms = 600000;     /* RFC 5321, 4.5.3.2.6: servers look a message over before they say yes */
+
+static gboolean reply_in(Smtp *s, int wait_ms, GError **err)
 {
 	g_string_truncate(s->text, 0);
 	for (int n = 0; n < 200; n++) {
-		if (!conn_read_line(s->c, s->line, 120000, err))
+		if (!conn_read_line(s->c, s->line, wait_ms, err))
 			return FALSE;
 		const char *l = s->line->str;
 		if (s->line->len < 3 || !g_ascii_isdigit(l[0]) || !g_ascii_isdigit(l[1]) || !g_ascii_isdigit(l[2])) {
@@ -38,6 +41,11 @@ static gboolean reply(Smtp *s, GError **err)
 	}
 	g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s’s answer went on too long.", s->host);
 	return FALSE;
+}
+
+static gboolean reply(Smtp *s, GError **err)
+{
+	return reply_in(s, 120000, err);
 }
 
 /* Send a command (secret: don't log it) and read the reply; want: the first digit expected. */
@@ -58,7 +66,8 @@ static gboolean say(Smtp *s, int want, gboolean secret, GError **err, const char
 	if (!ok || !reply(s, err))
 		return FALSE;
 	if (s->code / 100 != want) {
-		int code = s->code == 535 || s->code == 534 || s->code == 530 ? MAIL_ERR_AUTH : MAIL_ERR_PROTO;
+		/* 4xx: not now. About the message (a mailbox that's full, say), only it waits; about us, all do */
+		int code = s->code / 100 == 4 ? (s->in_message ? MAIL_ERR_LATER : MAIL_ERR_NET) : s->code == 535 || s->code == 534 || s->code == 530 ? MAIL_ERR_AUTH : MAIL_ERR_PROTO;
 		g_set_error(err, MAIL_ERROR, code, "%s", s->text->str);
 		return FALSE;
 	}
@@ -234,13 +243,15 @@ gboolean smtp_check(const char *host, int port, gboolean tls, const char *user, 
 }
 
 gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, const char *pass, gboolean bearer,
-		   const char *from, GPtrArray *rcpts, GBytes *msg, GError **err)
+		   const char *from, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err)
 {
 	Smtp s = {0};
 	gboolean ok = smtp_open(&s, host, port, tls, user, pass, bearer, err);
 	gsize n = 0;
 	const char *d = g_bytes_get_data(msg, &n);
+	gboolean handed = FALSE;
 	if (ok) {
+		s.in_message = TRUE;
 		gboolean utf8 = str_has_8bit(from, -1);
 		for (guint i = 0; i < rcpts->len; i++)
 			utf8 |= str_has_8bit(rcpts->pdata[i], -1);
@@ -297,15 +308,34 @@ gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, c
 		if (ok) {
 			if (!bol)
 				g_string_append(o, "\r\n");
-			g_string_append(o, ".\r\n");
-			ok = conn_write(s.c, o->str, o->len, err) && reply(&s, err);
-			if (ok && s.code / 100 != 2) {
-				g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s", s.text->str);
+			ok = !o->len || conn_write(s.c, o->str, o->len, err);
+		}
+		if (ok && handing && !handing(u)) {
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full, so the message wasn’t sent.");
+			ok = FALSE;
+			conn_wake(s.c);         /* (no QUIT: it would be a line of the message) */
+		}
+		if (ok) {
+			/* from here the server may have it, whatever happens to us or the connection */
+			handed = TRUE;
+			GError *e = NULL;
+			ok = conn_write(s.c, ".\r\n", 3, &e) && reply_in(&s, smtp_final_wait_ms, &e);
+			if (!ok) {
+				g_set_error(err, MAIL_ERROR, MAIL_ERR_UNKNOWN, "%s", e->message);
+				g_error_free(e);
+			} else if (s.code / 100 != 2) {
+				/* a plain no: it hasn't got it. (Any other number makes no sense here.) */
+				g_set_error(err, MAIL_ERROR, s.code / 100 == 4 ? MAIL_ERR_LATER : s.code / 100 == 5 ? MAIL_ERR_PROTO
+					    : MAIL_ERR_UNKNOWN, "%s", s.text->str);
 				ok = FALSE;
 			}
 		}
 		g_string_free(o, TRUE);
 	}
+	/* the connection broke on this message, before it was the server's: the others needn't wait for it */
+	if (!ok && s.in_message && !handed && err && *err && (*err)->domain == MAIL_ERROR &&
+	    ((*err)->code == MAIL_ERR_NET || (*err)->code == MAIL_ERR_TIMEOUT || (*err)->code == MAIL_ERR_TLS))
+		(*err)->code = MAIL_ERR_LATER;
 	smtp_free(&s);
 	return ok;
 }

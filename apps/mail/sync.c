@@ -9,8 +9,13 @@
  *   the idler    a second connection that waits in IDLE on the Inbox, and asks the
  *                worker to look when something arrives (or, on a server without
  *                IDLE, asks every few minutes).
- *   sending      each message in a thread of its own, so a big attachment going out
- *                doesn't hold up reading.
+ *   sending      the Outbox's messages, one after another, in a thread of its own, so a
+ *                big attachment going out doesn't hold up reading.
+ *
+ * What's changed here (flags, moves, deletions, drafts, messages to send) is written down
+ * first (store.c's ops), then done on the server in the order it was made, now or when it
+ * can next be reached: without the network, Mail goes on working, and nothing is lost by
+ * quitting. The worker does what's waiting before it asks the server what's there.
  *
  * A big folder is brought in newest first, 400 headers at a time, so the list fills
  * from the top while the rest comes in behind; after that only what changed is
@@ -22,20 +27,14 @@
 #define PREVIEW_UPTO 2000       /* previews for the newest messages of a big folder */
 #define PREVIEW_BYTES 900
 
-typedef enum { J_FOLDERS, J_SYNC, J_MORE, J_BODY, J_FLAGS, J_MOVE, J_DELETE, J_APPEND, J_SEARCH, J_STOP } JobKind;
+typedef enum { J_FOLDERS, J_SYNC, J_MORE, J_BODY, J_OPS, J_SEARCH, J_RECONNECT, J_STOP } JobKind;
 
 typedef struct {
 	JobKind kind;
-	gint64 folder, msg, dest;
-	GArray *uids;
-	gboolean add, full, forever;
-	int flags, role, tries;
-	GBytes *bytes;
-	guint32 replaces;
+	gint64 folder, msg;
+	gboolean full;
 	char *text;
 	guint serial;
-	JobDone done;
-	gpointer user;
 } Job;
 
 typedef struct Worker {
@@ -52,6 +51,17 @@ typedef struct Worker {
 	gboolean announced;      /* EV_ONLINE sent for this connection */
 	gboolean inbox_ready;    /* the Inbox was synced once: what comes after is new mail */
 	int backoff;
+	gint64 retry_at;         /* couldn't connect: not before then (monotonic) */
+	gint nudge;              /* counts up when it's worth trying again now (Get Mail, the network is back) */
+	gint nudged;             /* (the worker's: the last one it saw) */
+	gint64 my_op;            /* the thing this worker is doing (it marks it busy) */
+	int not_mine;
+	gint64 bad_op;           /* the thing to do the connection broke on last, and how often */
+	int bad_times;
+	gboolean filled_special; /* fill_next's: Drafts and Sent are done, */
+	gint64 filled;           /* and the last mailbox it asked for */
+	gboolean troubled;       /* the last thing done had a problem to show */
+	gint bodies;             /* messages asked for and not yet fetched */
 	gboolean idle_works;
 } Worker;
 
@@ -59,10 +69,6 @@ static void job_free(Job *j)
 {
 	if (!j)
 		return;
-	if (j->uids)
-		g_array_unref(j->uids);
-	if (j->bytes)
-		g_bytes_unref(j->bytes);
 	g_free(j->text);
 	g_free(j);
 }
@@ -81,31 +87,16 @@ void event_free(Event *e)
 	g_free(e);
 }
 
-typedef struct {
-	Event *e;
-	JobDone done;
-	gpointer user;
-} Posted;
-
 static gboolean dispatch(gpointer p)
 {
-	Posted *ps = p;
-	if (ps->done)
-		ps->done(ps->e, ps->user);
-	else
-		ui_event(ps->e);
-	event_free(ps->e);
-	g_free(ps);
+	ui_event(p);
+	event_free(p);
 	return G_SOURCE_REMOVE;
 }
 
-static void post_to(Event *e, JobDone done, gpointer user)
+static void post(Event *e)
 {
-	Posted *ps = g_new0(Posted, 1);
-	ps->e = e;
-	ps->done = done;
-	ps->user = user;
-	g_main_context_invoke(NULL, dispatch, ps);
+	g_main_context_invoke(NULL, dispatch, e);
 }
 
 static Event *ev(Worker *w, EventKind k)
@@ -116,20 +107,19 @@ static Event *ev(Worker *w, EventKind k)
 	return e;
 }
 
-static void post(Event *e)
-{
-	post_to(e, NULL, NULL);
-}
-
 static void status(Worker *w, int code, const char *fmt, ...) G_GNUC_PRINTF(3, 4);
 static void status(Worker *w, int code, const char *fmt, ...)
 {
+	if (g_atomic_int_get(&w->stop))
+		return;                 /* (cut off by quitting: no problem of the server's) */
 	Event *e = ev(w, code ? EV_ERROR : EV_STATUS);
 	va_list ap;
 	va_start(ap, fmt);
 	e->text = fmt ? g_strdup_vprintf(fmt, ap) : NULL;
 	va_end(ap);
 	e->code = code;
+	if (code)
+		w->troubled = TRUE;
 	post(e);
 }
 
@@ -169,6 +159,13 @@ static void push_sync(Worker *w, gint64 folder, gboolean full)
 	push(w, j, FALSE);
 }
 
+static Job *ops_job(void)
+{
+	Job *j = g_new0(Job, 1);
+	j->kind = J_OPS;
+	return j;
+}
+
 /* ---- Connecting ---- */
 
 static void drop(Worker *w)
@@ -199,6 +196,12 @@ static gboolean ensure(Worker *w)
 		return TRUE;
 	if (w->blocked)
 		return FALSE;
+	int nudge = g_atomic_int_get(&w->nudge);
+	if (nudge != w->nudged)
+		w->backoff = 0;
+	else if (g_get_monotonic_time() < w->retry_at)
+		return FALSE;
+	w->nudged = nudge;
 	GError *e = NULL;
 	status(w, 0, "Connecting to %s…", w->a->imap_host);
 	Imap *im = open_imap(w, &e);
@@ -215,6 +218,7 @@ static gboolean ensure(Worker *w)
 		} else if (e->code != MAIL_ERR_CANCELLED) {
 			status(w, MAIL_ERR_NET, "%s", e->message);
 			w->backoff = w->backoff ? MIN(w->backoff * 2, 300) : 5;
+			w->retry_at = g_get_monotonic_time() + w->backoff * G_USEC_PER_SEC;
 		}
 		g_error_free(e);
 		return FALSE;
@@ -230,6 +234,12 @@ static gboolean ensure(Worker *w)
 		w->announced = TRUE;
 	}
 	return TRUE;
+}
+
+static int cmp_uid(gconstpointer a, gconstpointer b)
+{
+	guint32 x = *(const guint32 *)a, y = *(const guint32 *)b;
+	return x < y ? -1 : x > y;
 }
 
 static gboolean select_folder(Worker *w, Folder *f, ImapSelected *sel, GError **err)
@@ -489,7 +499,7 @@ static void do_sync(Worker *w, sqlite3 *db, gint64 folder, gboolean full)
 	g_hash_table_remove(w->queued, &folder);
 	g_mutex_unlock(&w->lock);
 	Folder *f = store_folder(db, folder);
-	if (!f || (f->flags & FOLDER_NOSELECT)) {
+	if (!f || (f->flags & FOLDER_NOSELECT) || f->role == ROLE_OUTBOX) {
 		folder_free(f);
 		return;
 	}
@@ -654,97 +664,307 @@ static void do_body(Worker *w, sqlite3 *db, gint64 msg)
 	folder_free(f);
 }
 
-static gboolean do_change(Worker *w, sqlite3 *db, Job *j)
+/* The account's mailbox for ROLE, made on the server if it has none (Trash, Drafts, Sent, Junk, Archive). */
+static Folder *role_folder(Worker *w, sqlite3 *db, int role, GError **err)
 {
-	Folder *f = store_folder(db, j->folder);
-	if (!f)
-		return TRUE;
-	GError *e = NULL;
-	char *set = uidset_from_array((guint32 *)j->uids->data, j->uids->len);
-	gboolean ok = select_folder(w, f, NULL, &e);
-	if (ok) {
-		if (j->kind == J_FLAGS) {
-			ok = imap_store(w->im, set, j->add, j->flags, &e);
+	gint64 id = store_folder_role(db, w->a->id, role);
+	if (!id) {      /* (perhaps the list just hasn't been read yet, or it was made elsewhere) */
+		do_folders(w, db);
+		if (!w->im) {
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "The connection broke.");
+			return NULL;
+		}
+		id = store_folder_role(db, w->a->id, role);
+	}
+	if (id)
+		return store_folder(db, id);
+	static const char *const names[] = {[ROLE_DRAFTS] = "Drafts", [ROLE_SENT] = "Sent", [ROLE_JUNK] = "Junk",
+					    [ROLE_TRASH] = "Trash", [ROLE_ARCHIVE] = "Archive"};
+	if (role < 0 || role >= (int)G_N_ELEMENTS(names) || !names[role]) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "This account has no such mailbox.");
+		return NULL;
+	}
+	/* (some servers keep every mailbox under the Inbox) */
+	GPtrArray *all = store_folders(db, w->a->id);
+	char *prefix = NULL;
+	for (guint i = 0; i < all->len; i++) {
+		Folder *f = all->pdata[i];
+		if (f->role == ROLE_INBOX || f->role == ROLE_OUTBOX)
+			continue;
+		if (f->delim && !g_ascii_strncasecmp(f->path, "INBOX", 5) && f->path[5] == f->delim) {
+			if (!prefix)
+				prefix = g_strdup_printf("INBOX%c", f->delim);
 		} else {
-			gint64 dest = j->dest;
-			if (j->kind == J_DELETE)
-				dest = f->role == ROLE_TRASH || j->forever ? 0 : store_folder_role(db, w->a->id, ROLE_TRASH);
-			Folder *d = dest ? store_folder(db, dest) : NULL;
-			if (d)
-				ok = imap_move(w->im, set, d->path, &e);
-			else
-				ok = imap_expunge_uids(w->im, set, &e);
+			g_clear_pointer(&prefix, g_free);
+			break;
+		}
+	}
+	g_ptr_array_free(all, TRUE);
+	char *path = g_strconcat(prefix ? prefix : "", names[role], NULL);
+	g_free(prefix);
+	gboolean ok = imap_create(w->im, path, err);
+	g_free(path);
+	if (!ok)
+		return NULL;
+	do_folders(w, db);
+	id = w->im ? store_folder_role(db, w->a->id, role) : 0;
+	if (!id && err && !*err)
+		g_set_error(err, MAIL_ERROR, w->im ? MAIL_ERR_PROTO : MAIL_ERR_NET, "The server has no %s mailbox.", names[role]);
+	return id ? store_folder(db, id) : NULL;
+}
+
+/* The messages of the selected mailbox with this Message-ID. */
+static gboolean find_by_msgid(Worker *w, const char *key, GArray *uids, GError **err)
+{
+	if (!key || key[0] != '<' || strlen(key) < 6)
+		return TRUE;                    /* (nothing to look for: never "every message") */
+	char *q = imap_quote(key), *crit = g_strdup_printf("HEADER Message-ID %s", q);
+	gboolean ok = imap_uid_search(w->im, crit, uids, err);
+	g_free(crit);
+	g_free(q);
+	return ok;
+}
+
+static gboolean expunge_array(Worker *w, sqlite3 *db, gint64 folder, GArray *uids, GError **err)
+{
+	if (!uids->len)
+		return TRUE;
+	char *set = uidset_from_array((guint32 *)uids->data, uids->len);
+	gboolean ok = imap_expunge_uids(w->im, set, err);
+	g_free(set);
+	if (ok)
+		store_remove_uids(db, folder, (guint32 *)uids->data, uids->len);
+	return ok;
+}
+
+static gboolean op_append(Worker *w, sqlite3 *db, Op *o, GError **err)
+{
+	Folder *d = role_folder(w, db, o->role, err);
+	if (!d)
+		return FALSE;
+	guint32 uid = 0;
+	gboolean ok = TRUE, there = FALSE;
+	if (o->state && o->role != ROLE_DRAFTS) {
+		/* it was given to the server before, and we never heard: is it there? (A draft goes again whatever:
+		 * its text may be newer, and the older are tidied away) */
+		Message *m = mime_parse(o->raw);
+		GArray *had = g_array_new(FALSE, FALSE, sizeof(guint32));
+		ImapSelected sel;
+		ok = imap_select(w->im, d->path, FALSE, &sel, err) && find_by_msgid(w, m->msgid, had, err);
+		if (ok && had->len) {
+			there = TRUE;
+			uid = g_array_index(had, guint32, had->len - 1);
+		}
+		g_array_unref(had);
+		mime_free(m);
+	} else if (!store_op_handing(db, o->id)) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full.");
+		ok = FALSE;
+	}
+	if (ok && !there)
+		ok = imap_append(w->im, d->path, o->flags, o->raw, &uid, err);
+	if (ok) {
+		if (uid)
+			store_local_arrived(db, o->local, d->id, uid);
+		if (o->role == ROLE_DRAFTS && o->key) {
+			/* it's there: next, this draft's earlier savings go (written down as well) */
+			ok = store_op_tidy(db, o->id, d->id, uid);
+		} else {
+			ok = store_op_done(db, o->id);
+		}
+		if (ok)
+			o->id = 0;              /* (seen to) */
+		else
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full.");
+		store_folder_recount(db, d->id);
+		changed(w, d->id, NULL);
+		push_sync(w, d->id, FALSE);
+	}
+	folder_free(d);
+	return ok;
+}
+
+static gboolean op_discard(Worker *w, sqlite3 *db, Op *o, GError **err)
+{
+	gint64 id = store_folder_role(db, w->a->id, ROLE_DRAFTS);
+	Folder *d = id ? store_folder(db, id) : NULL;
+	if (!d)
+		return TRUE;                    /* (no Drafts, so no draft) */
+	ImapSelected sel;
+	GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+	gboolean ok = imap_select(w->im, d->path, FALSE, &sel, err);
+	if (ok && o->folder == d->id && sel.uidvalidity == d->uidvalidity)
+		g_array_append_vals(uids, o->uids->data, o->uids->len);
+	ok = ok && find_by_msgid(w, o->key, uids, err);
+	if (ok && o->add) {     /* (all but the one just saved: flags is its UID, or 0 for the last) */
+		g_array_sort(uids, cmp_uid);
+		guint32 keep = o->flags ? (guint32)o->flags : uids->len ? g_array_index(uids, guint32, uids->len - 1) : 0;
+		for (guint i = uids->len; i-- > 0;)
+			if (g_array_index(uids, guint32, i) >= keep)
+				g_array_remove_index(uids, i);
+	}
+	ok = ok && expunge_array(w, db, d->id, uids, err);
+	g_array_unref(uids);
+	store_folder_recount(db, d->id);
+	changed(w, d->id, NULL);
+	folder_free(d);
+	return ok;
+}
+
+/* Undo a move the server has made already: found where they went by their Message-IDs, and moved back. */
+static gboolean op_move_back(Worker *w, sqlite3 *db, Op *o, GError **err)
+{
+	Folder *from = store_folder(db, o->folder), *to = store_folder(db, o->dest);
+	gboolean ok = TRUE;
+	if (from && to) {
+		ImapSelected sel;
+		GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+		ok = imap_select(w->im, from->path, FALSE, &sel, err);
+		gchar **keys = g_strsplit(o->key ? o->key : "", "\n", -1);
+		for (int i = 0; ok && keys[i]; i++)
+			ok = find_by_msgid(w, keys[i], uids, err);
+		g_strfreev(keys);
+		if (ok && uids->len) {
+			g_array_sort(uids, cmp_uid);
+			char *set = uidset_from_array((guint32 *)uids->data, uids->len);
+			ok = imap_move(w->im, set, to->path, err);
+			g_free(set);
+			if (ok)
+				store_remove_uids(db, from->id, (guint32 *)uids->data, uids->len);
+			store_folder_recount(db, from->id);
+			changed(w, from->id, NULL);
+			push_sync(w, to->id, FALSE);
+		}
+		g_array_unref(uids);
+	}
+	folder_free(from);
+	folder_free(to);
+	return ok;
+}
+
+static gboolean op_change(Worker *w, sqlite3 *db, Op *o, GError **err)
+{
+	Folder *f = store_folder(db, o->folder);
+	if (!f || !o->uids->len) {
+		folder_free(f);
+		return TRUE;
+	}
+	ImapSelected sel;
+	gboolean ok = imap_select(w->im, f->path, FALSE, &sel, err);
+	if (ok && f->uidvalidity && sel.uidvalidity != f->uidvalidity) {
+		/* the server has renumbered the mailbox since: these numbers are other messages now */
+		push_sync(w, f->id, TRUE);
+		folder_free(f);
+		return TRUE;
+	}
+	if (ok) {
+		char *set = uidset_from_array((guint32 *)o->uids->data, o->uids->len);
+		if (o->kind == OP_FLAGS) {
+			ok = imap_store(w->im, set, o->add, o->flags, err);
+			if (ok) {       /* (what the server said while this waited may have been written over it) */
+				store_begin(db);
+				for (guint i = 0; i < o->uids->len; i++)
+					store_mark_uid(db, f->id, g_array_index(o->uids, guint32, i), o->add, o->flags);
+				store_commit(db);
+			}
+		} else {
+			Folder *d = o->kind == OP_MOVE ? (o->dest ? store_folder(db, o->dest) : role_folder(w, db, o->role, err))
+				  : o->add || f->role == ROLE_TRASH ? NULL : role_folder(w, db, ROLE_TRASH, err);
+			if (d) {
+				/* (making a Trash may have left the mailbox) */
+				ok = select_folder(w, f, NULL, err) && imap_move(w->im, set, d->path, err);
+			} else if (o->kind == OP_DELETE && (o->add || f->role == ROLE_TRASH)) {
+				ok = imap_expunge_uids(w->im, set, err);
+			} else {
+				/* (nowhere to put them: never deleted for good instead) */
+				ok = FALSE;
+				if (err && !*err)
+					g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "The mailbox to move them to is gone.");
+			}
 			if (ok) {
-				store_remove_uids(db, j->folder, (guint32 *)j->uids->data, j->uids->len);
+				store_remove_uids(db, f->id, (guint32 *)o->uids->data, o->uids->len);
 				if (d)
 					push_sync(w, d->id, FALSE);
 			}
 			folder_free(d);
 		}
+		g_free(set);
 	}
-	g_free(set);
-	gboolean retry = FALSE;
-	if (!ok) {
-		if (is_net(e)) {
-			drop(w);
-			retry = TRUE;
-		} else {
-			status(w, MAIL_ERR_PROTO, "%s couldn’t change the messages: %s", w->a->imap_host, e->message);
-			push_sync(w, j->folder, TRUE);
-		}
-		g_error_free(e);
+	if (ok) {
+		store_folder_recount(db, f->id);
+		changed(w, f->id, NULL);
 	}
-	store_folder_recount(db, j->folder);
-	changed(w, j->folder, NULL);
 	folder_free(f);
-	return !retry;
+	return ok;
 }
 
-static gboolean do_append(Worker *w, sqlite3 *db, Job *j)
+/* The next thing waiting to be done on the server. FALSE: nothing is, or the connection went. */
+static gboolean do_op(Worker *w, sqlite3 *db)
 {
-	gint64 dest = store_folder_role(db, w->a->id, j->role);
-	Event *x = ev(w, EV_DONE);
-	x->tag = j->user;
+	Op *o = w->im ? store_op_next(db, w->a->id, FALSE, 0) : NULL;
+	if (!o)
+		return FALSE;
+	if (!store_op_busy(db, o->id, TRUE) && w->my_op != o->id) {
+		/* being taken back just now (Undo), which is over in a moment; or it can't be written, and then
+		 * it's left till later rather than done and forgotten */
+		op_free(o);
+		g_usleep(20000);
+		return ++w->not_mine < 25;
+	}
+	w->not_mine = 0;
+	w->my_op = o->id;
 	GError *e = NULL;
-	gboolean retry = FALSE;
-	Folder *d = dest ? store_folder(db, dest) : NULL;
-	if (!d) {
-		x->code = 1;
-		x->text = g_strdup(j->role == ROLE_DRAFTS ? "This account has no Drafts mailbox." : "This account has no Sent mailbox.");
+	gboolean ok = TRUE, more = TRUE;
+	switch (o->kind) {
+	case OP_FLAGS: case OP_MOVE: case OP_DELETE: ok = op_change(w, db, o, &e); break;
+	case OP_APPEND: ok = op_append(w, db, o, &e); break;
+	case OP_DISCARD: ok = op_discard(w, db, o, &e); break;
+	case OP_MOVE_BACK: ok = op_move_back(w, db, o, &e); break;
+	case OP_SEND: break;
+	}
+	if (ok && o->id && !store_op_done(db, o->id)) {
+		g_set_error(&e, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full.");
+		ok = FALSE;
+	}
+	if (ok) {
+		w->my_op = 0;
+	} else if (e && e->code == MAIL_ERR_DISK) {
+		/* (perhaps done, but it can't be written down: once more when it can be. What's done twice does no
+		 * harm, and a copy is looked for first: op_append) */
+		more = FALSE;
+		status(w, MAIL_ERR_DISK, "Mail can’t save what it has done. %s", e->message);
+	} else if (!e || is_net(e) || e->code == MAIL_ERR_CANCELLED) {
+		store_op_busy(db, o->id, FALSE);
+		drop(w);                        /* it waits, and goes first when we're connected again */
+		w->backoff = 5;
+		w->retry_at = g_get_monotonic_time() + w->backoff * G_USEC_PER_SEC;
+		more = FALSE;
+		/* (one that breaks the connection every time mustn't stop everything after it) */
+		w->bad_times = w->bad_op == o->id ? w->bad_times + 1 : 1;
+		w->bad_op = o->id;
+		if (w->bad_times >= 5) {
+			store_op_error(db, o->id, e ? e->message : "The connection broke.");
+			w->bad_times = 0;
+		}
 	} else {
-		guint32 uid = 0;
-		if (imap_append(w->im, d->path, j->flags, j->bytes, &uid, &e)) {
-			x->uid = uid;
-			x->folder = dest;
-			if (j->replaces) {
-				char *set = g_strdup_printf("%u", j->replaces);
-				if (select_folder(w, d, NULL, NULL)) {
-					imap_expunge_uids(w->im, set, NULL);
-					store_remove_uids(db, dest, &j->replaces, 1);
-				}
-				g_free(set);
-			}
-			push_sync(w, dest, FALSE);
+		const char *say = e->message;
+		if (o->kind == OP_APPEND) {
+			/* (still here, in its mailbox, and tried again the next time Mail starts or gets mail) */
+			store_op_error(db, o->id, say);
+			status(w, MAIL_ERR_PROTO, "%s wouldn’t keep the %s: %s", w->a->imap_host,
+			       o->role == ROLE_DRAFTS ? "draft" : "sent message", say);
 		} else {
-			if (is_net(e) && j->tries < 2) {
-				drop(w);
-				retry = TRUE;
-			}
-			x->code = 1;
-			x->text = g_strdup(e->message);
-			g_error_free(e);
+			store_op_done(db, o->id);
+			if (o->kind == OP_MOVE || o->kind == OP_DELETE)
+				store_set_gone(db, o->folder, (guint32 *)o->uids->data, o->uids->len, FALSE);
+			status(w, MAIL_ERR_PROTO, "%s couldn’t change the messages: %s", w->a->imap_host, say);
+			push_sync(w, o->folder, TRUE);
+			changed(w, o->folder, NULL);
 		}
 	}
-	folder_free(d);
-	if (retry) {
-		event_free(x);
-		return FALSE;
-	}
-	if (j->done)
-		post_to(x, j->done, j->user);
-	else
-		event_free(x);
-	return TRUE;
+	g_clear_error(&e);
+	op_free(o);
+	return more;
 }
 
 static void do_search(Worker *w, sqlite3 *db, Job *j)
@@ -755,7 +975,7 @@ static void do_search(Worker *w, sqlite3 *db, Job *j)
 	x->code = (int)j->serial;
 	x->ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	GError *e = NULL;
-	if (f && select_folder(w, f, NULL, &e)) {
+	if (f && f->role != ROLE_OUTBOX && select_folder(w, f, NULL, &e)) {
 		GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
 		char *crit;
 		if (str_has_8bit(j->text, -1)) {
@@ -791,6 +1011,47 @@ static void do_search(Worker *w, sqlite3 *db, Job *j)
 	folder_free(f);
 }
 
+/* The mailboxes never opened yet, one at a time while there's nothing else to do: Drafts and Sent first, so
+ * they can be read and searched without the network. Not Junk, the Trash or all of a Gmail, nor huge ones:
+ * those come in when they're opened. */
+static void fill_next(Worker *w, sqlite3 *db)
+{
+	if (!w->im || !w->inbox_ready || w->blocked || g_hash_table_size(w->more) || g_async_queue_length(w->q) > 0)
+		return;
+	sqlite3_stmt *s = NULL;
+	gint64 id = 0;
+	sqlite3_prepare_v2(db, "SELECT id FROM folders WHERE account=? AND id>? AND COALESCE(uidvalidity,0)=0 AND (flags & 1)=0"
+			       " AND role IN (0,2,3,6) AND total BETWEEN 1 AND 20000 ORDER BY id LIMIT 1", -1, &s, NULL);
+	static const char *const special = "SELECT id FROM folders WHERE account=? AND id!=? AND COALESCE(uidvalidity,0)=0"
+					   " AND role IN (2,3) AND total>0 ORDER BY role LIMIT 1";
+	if (!w->filled_special) {
+		sqlite3_finalize(s);
+		sqlite3_prepare_v2(db, special, -1, &s, NULL);
+	}
+	sqlite3_bind_text(s, 1, w->a->id, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, w->filled);
+	if (sqlite3_step(s) == SQLITE_ROW)
+		id = sqlite3_column_int64(s, 0);
+	sqlite3_finalize(s);
+	if (id) {
+		w->filled = id;
+		push_sync(w, id, FALSE);
+	} else if (!w->filled_special) {
+		w->filled_special = TRUE;
+		w->filled = 0;
+		push(w, ops_job(), FALSE);      /* (round again, for the others) */
+	}
+}
+
+/* Someone wants to read a message: (it was put at the front of the queue). */
+static gboolean body_waiting(Worker *w)
+{
+	gboolean yes = g_atomic_int_get(&w->bodies) > 0;
+	if (yes)
+		push(w, ops_job(), FALSE);      /* (the rest of what's waiting, after it) */
+	return yes;
+}
+
 static gpointer worker_main(gpointer p)
 {
 	Worker *w = p;
@@ -799,7 +1060,9 @@ static gpointer worker_main(gpointer p)
 	first->kind = J_FOLDERS;
 	push(w, first, TRUE);
 	while (!stopping(w)) {
-		Job *j = g_async_queue_timeout_pop(w->q, (w->backoff ? w->backoff : 120) * G_USEC_PER_SEC);
+		fill_next(w, db);
+		gint64 wait = w->backoff && !w->im ? MAX(w->retry_at - g_get_monotonic_time(), 0) + 100000 : 120 * G_USEC_PER_SEC;
+		Job *j = g_async_queue_timeout_pop(w->q, wait);
 		if (stopping(w)) {
 			job_free(j);
 			break;
@@ -822,9 +1085,16 @@ static gpointer worker_main(gpointer p)
 			}
 			continue;
 		}
+		if (j->kind == J_BODY)
+			g_atomic_int_add(&w->bodies, -1);
 		if (j->kind == J_STOP) {
 			job_free(j);
 			break;
+		}
+		if (j->kind == J_RECONNECT) {
+			/* (the network changed: the connection it was made on may be dead without saying so) */
+			drop(w);
+			j->kind = J_FOLDERS;
 		}
 		if (!ensure(w)) {
 			if (j->kind == J_BODY) {
@@ -834,19 +1104,6 @@ static gpointer worker_main(gpointer p)
 							      : "Mail can’t reach the server just now.");
 				post(x);
 				job_free(j);
-			} else if (j->kind == J_APPEND || j->kind == J_FLAGS || j->kind == J_MOVE || j->kind == J_DELETE) {
-				/* changes wait for the connection */
-				if (w->blocked) {
-					if (j->kind == J_APPEND && j->done) {
-						Event *x = ev(w, EV_DONE);
-						x->code = 1;
-						x->text = g_strdup("Mail can’t connect to this account.");
-						post_to(x, j->done, j->user);
-					}
-					job_free(j);
-				} else {
-					push(w, j, TRUE);
-				}
 			} else {
 				if (j->kind == J_SYNC) {
 					g_mutex_lock(&w->lock);
@@ -855,28 +1112,37 @@ static gpointer worker_main(gpointer p)
 				}
 				job_free(j);
 			}
-			/* wait before trying again (a new job may come in sooner) */
-			for (int i = 0; i < (w->backoff ? w->backoff : 5) * 10 && !stopping(w) && !w->blocked; i++)
-				g_usleep(100000);
+			/* (the next try is after a while: what's waiting to be done stays written down) */
 			continue;
 		}
-		gboolean finished = TRUE;
+		w->troubled = FALSE;
+		/* what was changed here goes first, so what the server then says is what it is now
+		 * (a message someone is waiting to read comes before all) */
+		if (j->kind != J_BODY)
+			while (!stopping(w) && do_op(w, db))
+				if (body_waiting(w))
+					break;
+		if (!w->im) {
+			if (j->kind == J_SYNC) {
+				g_mutex_lock(&w->lock);
+				g_hash_table_remove(w->queued, &j->folder);
+				g_mutex_unlock(&w->lock);
+			}
+			job_free(j);
+			push(w, g_new0(Job, 1), FALSE);    /* (J_FOLDERS: connected again, and everything looked at) */
+			continue;
+		}
 		switch (j->kind) {
 		case J_FOLDERS: do_folders(w, db); break;
 		case J_SYNC: do_sync(w, db, j->folder, j->full); break;
 		case J_MORE: do_more(w, db, j->folder); break;
 		case J_BODY: do_body(w, db, j->msg); break;
-		case J_FLAGS: case J_MOVE: case J_DELETE: finished = do_change(w, db, j); break;
-		case J_APPEND: finished = do_append(w, db, j); break;
+		case J_OPS: break;
 		case J_SEARCH: do_search(w, db, j); break;
-		case J_STOP: break;
-		}
-		if (!finished && ++j->tries < 3) {
-			push(w, j, TRUE);
-			continue;
+		case J_RECONNECT: case J_STOP: break;
 		}
 		job_free(j);
-		if (w->im)
+		if (w->im && !w->troubled)
 			status(w, 0, NULL);
 	}
 	drop(w);
@@ -889,14 +1155,15 @@ static gpointer worker_main(gpointer p)
 static gpointer idler_main(gpointer p)
 {
 	Worker *w = p;
-	int backoff = 0;
+	int backoff = 0, nudge = 0;
 	while (!stopping(w)) {
 		if (w->blocked || backoff) {
-			for (int i = 0; i < MAX(backoff, 2) * 10 && !stopping(w); i++)
-				g_usleep(100000);
+			for (int i = 0; i < MAX(backoff, 2) * 4 && !stopping(w) && g_atomic_int_get(&w->nudge) == nudge; i++)
+				g_usleep(250000);
 			if (w->blocked)
 				continue;
 		}
+		nudge = g_atomic_int_get(&w->nudge);
 		GError *e = NULL;
 		Imap *im = open_imap(w, &e);
 		if (!im) {
@@ -916,8 +1183,8 @@ static gpointer idler_main(gpointer p)
 			g_mutex_unlock(&w->lock);
 			imap_close(im);
 			int every = setting_int("check-minutes", 5);
-			for (int i = 0; i < MAX(every, 1) * 600 && !stopping(w); i++)
-				g_usleep(100000);
+			for (int i = 0; i < MAX(every, 1) * 120 && !stopping(w); i++)
+				g_usleep(500000);
 			continue;
 		}
 		w->idle_works = TRUE;
@@ -939,7 +1206,7 @@ static gpointer idler_main(gpointer p)
 		g_mutex_unlock(&w->lock);
 		imap_close(im);
 		if (!stopping(w))
-			backoff = 5;
+			backoff = g_atomic_int_get(&w->nudge) == nudge ? 5 : 1;
 	}
 	return NULL;
 }
@@ -1010,6 +1277,7 @@ void sync_get_mail(Account *a)
 	if (!w)
 		return;
 	w->blocked = FALSE;
+	g_atomic_int_inc(&w->nudge);
 	Job *j = g_new0(Job, 1);
 	j->kind = J_FOLDERS;
 	push(w, j, FALSE);
@@ -1045,75 +1313,136 @@ void sync_fetch_body(Account *a, gint64 msg)
 	Job *j = g_new0(Job, 1);
 	j->kind = J_BODY;
 	j->msg = msg;
+	g_atomic_int_inc(&w->bodies);
 	push(w, j, TRUE);
 }
 
-static void change_job(Account *a, JobKind k, gint64 folder, GArray *uids, gboolean add, int flags, gint64 dest)
+/* The network came back, or changed: the connections made on the old one may be dead. */
+void sync_network_changed(Account *a)
 {
 	Worker *w = W(a);
-	if (!w || !uids || !uids->len)
+	if (!w)
 		return;
+	g_atomic_int_inc(&w->nudge);
 	Job *j = g_new0(Job, 1);
-	j->kind = k;
-	j->folder = folder;
-	j->uids = g_array_ref(uids);
-	j->add = add;
-	j->flags = flags;
-	j->dest = dest;
+	j->kind = J_RECONNECT;
 	push(w, j, TRUE);
+	g_mutex_lock(&w->lock);
+	imap_wake(w->idle_im);
+	g_mutex_unlock(&w->lock);
 }
 
-void sync_set_flags(Account *a, gint64 folder, GArray *uids, gboolean add, int flags)
+/* ---- Changes: written down, then done ---- */
+
+/* What's written down and not done: seen to now. */
+void sync_do_waiting(Account *a)
 {
-	change_job(a, J_FLAGS, folder, uids, add, flags, 0);
+	if (W(a))
+		push(W(a), ops_job(), TRUE);
 }
 
-void sync_move(Account *a, gint64 folder, GArray *uids, gint64 dest)
+/* Something still to tell a server that can be reached (Mail waits a moment for it before it quits). */
+gboolean sync_busy(void)
 {
-	change_job(a, J_MOVE, folder, uids, FALSE, 0, dest);
-}
-
-void sync_delete(Account *a, gint64 folder, GArray *uids)
-{
-	change_job(a, J_DELETE, folder, uids, FALSE, 0, 0);
-}
-
-void sync_expunge(Account *a, gint64 folder, GArray *uids)
-{
-	/* change_job, marked to skip the Trash */
-	Worker *w = W(a);
-	if (!w || !uids || !uids->len)
-		return;
-	Job *j = g_new0(Job, 1);
-	j->kind = J_DELETE;
-	j->forever = TRUE;
-	j->folder = folder;
-	j->uids = g_array_ref(uids);
-	push(w, j, TRUE);
-}
-
-void sync_append(Account *a, int role, GBytes *msg, int flags, guint32 replaces, JobDone done, gpointer user)
-{
-	Worker *w = W(a);
-	if (!w) {
-		if (done) {
-			Event *e = g_new0(Event, 1);
-			e->kind = EV_DONE;
-			e->code = 1;
-			e->text = g_strdup("This account is turned off.");
-			post_to(e, done, user);
-		}
-		return;
+	for (guint i = 0; i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		Worker *w = W(a);
+		if (!w)
+			continue;
+		g_mutex_lock(&w->lock);
+		gboolean on = w->im != NULL;
+		g_mutex_unlock(&w->lock);
+		if (on && store_ops_waiting(ui_db, a->id, FALSE))
+			return TRUE;
 	}
-	Job *j = g_new0(Job, 1);
-	j->kind = J_APPEND;
-	j->role = role;
-	j->bytes = g_bytes_ref(msg);
-	j->flags = flags;
-	j->replaces = replaces;
-	j->done = done;
-	j->user = user;
-	push(w, j, FALSE);
+	return FALSE;
+}
+
+static gint64 add_op(Account *a, Op *o, gint64 show_in, int show_flags)
+{
+	o->account = a->id;
+	gint64 id = store_op_add(ui_db, o, show_in, show_flags);
+	Worker *w = W(a);
+	if (id && w && o->kind != OP_SEND)
+		push(w, ops_job(), TRUE);
+	return id;
+}
+
+gint64 sync_set_flags(Account *a, gint64 folder, GArray *uids, gboolean add, int flags)
+{
+	Op o = {.kind = OP_FLAGS, .folder = folder, .uids = uids, .add = add, .flags = flags};
+	return a && uids->len ? add_op(a, &o, 0, 0) : 0;
+}
+
+/* (DEST 0: the account's mailbox for ROLE, made if there's none) */
+gint64 sync_move(Account *a, gint64 folder, GArray *uids, gint64 dest, int role)
+{
+	Op o = {.kind = OP_MOVE, .folder = folder, .uids = uids, .dest = dest, .role = role};
+	return a && uids->len ? add_op(a, &o, 0, 0) : 0;
+}
+
+gint64 sync_delete(Account *a, gint64 folder, GArray *uids, gboolean forever)
+{
+	Op o = {.kind = OP_DELETE, .folder = folder, .uids = uids, .add = forever};
+	return a && uids->len ? add_op(a, &o, 0, 0) : 0;
+}
+
+gint64 sync_move_back(Account *a, gint64 now_in, gint64 dest, const char *msgids)
+{
+	Op o = {.kind = OP_MOVE_BACK, .folder = now_in, .dest = dest, .key = (char *)msgids};
+	return a ? add_op(a, &o, 0, 0) : 0;
+}
+
+/* A draft, in Drafts here at once and on the server when it can be. KEY is its Message-ID: saving it again
+ * replaces it. FALSE: it couldn't be kept. */
+gboolean sync_save_draft(Account *a, const char *key, GBytes *msg)
+{
+	gint64 drafts = store_folder_role(ui_db, a->id, ROLE_DRAFTS);
+	Op o = {.kind = OP_APPEND, .role = ROLE_DRAFTS, .flags = F_SEEN | F_DRAFT, .key = (char *)key, .raw = msg};
+	GArray *old = drafts ? store_uids_of(ui_db, drafts, key) : NULL;
+	o.account = a->id;
+	gint64 id = store_op_add(ui_db, &o, drafts, F_SEEN | F_DRAFT);
+	if (id) {
+		store_drop_drafts(ui_db, a->id, key, id);
+		if (old)        /* (the server's copy is out of date: out of sight, and gone when this one is there) */
+			store_set_gone(ui_db, drafts, (guint32 *)old->data, old->len, TRUE);
+		if (W(a))
+			push(W(a), ops_job(), TRUE);
+	}
+	if (old)
+		g_array_unref(old);
+	return id != 0;
+}
+
+/* A draft with no Message-ID (another program's), by its number: replaced by one that has. */
+void sync_discard_uid(Account *a, gint64 folder, guint32 uid)
+{
+	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
+	g_array_append_val(u, uid);
+	store_set_gone(ui_db, folder, &uid, 1, TRUE);
+	sync_delete(a, folder, u, TRUE);
+	g_array_unref(u);
+}
+
+/* The draft KEY isn't wanted any more (sent, or thrown away). UID: the server's, if it has no Message-ID. */
+void sync_discard_draft(Account *a, const char *key, gint64 folder, guint32 uid)
+{
+	if (key)
+		store_drop_drafts(ui_db, a->id, key, 0);
+	gint64 drafts = store_folder_role(ui_db, a->id, ROLE_DRAFTS);
+	GArray *uids = drafts && key ? store_uids_of(ui_db, drafts, key) : g_array_new(FALSE, FALSE, sizeof(guint32));
+	if (uid && uid < LOCAL_UID && folder == drafts) {
+		gboolean have = FALSE;
+		for (guint i = 0; i < uids->len && !have; i++)
+			have = g_array_index(uids, guint32, i) == uid;
+		if (!have)
+			g_array_append_val(uids, uid);
+	}
+	if (drafts)
+		store_set_gone(ui_db, drafts, (guint32 *)uids->data, uids->len, TRUE);
+	Op o = {.kind = OP_DISCARD, .folder = drafts, .uids = uids, .key = (char *)key};
+	add_op(a, &o, 0, 0);
+	g_array_unref(uids);
 }
 
 void sync_search(Account *a, gint64 folder, const char *text, guint serial)
@@ -1129,48 +1458,234 @@ void sync_search(Account *a, gint64 folder, const char *text, guint serial)
 	push(w, j, TRUE);
 }
 
+/* ---- Sending: the Outbox ---- */
+
+static GHashTable *sending;           /* (the main thread's) accounts whose Outbox is being sent */
+
 typedef struct {
-	Account *a;           /* a copy */
-	GPtrArray *rcpts;
-	GBytes *msg;
-	JobDone done;
-	gpointer user;
-} Send;
+	Account *a;                   /* a copy */
+	gboolean again;               /* asked for while it was at it */
+} Sender;
+
+/* The message as it goes out: the copy kept has who it was blind-copied to, and nobody else may see that. */
+GBytes *without_bcc(GBytes *msg)
+{
+	gsize n;
+	const char *d = g_bytes_get_data(msg, &n);
+	const char *end = g_strstr_len(d, n, "\r\n\r\n");
+	const char *p = d, *stop = end ? end + 2 : d + n;
+	GString *o = g_string_sized_new(n + 1);
+	while (p < stop) {
+		const char *e = memchr(p, '\n', stop - p);
+		e = e ? e + 1 : stop;
+		while (e < stop && (*e == ' ' || *e == '\t')) {    /* (folded: its other lines) */
+			const char *x = memchr(e, '\n', stop - e);
+			e = x ? x + 1 : stop;
+		}
+		if (g_ascii_strncasecmp(p, "Bcc:", 4))
+			g_string_append_len(o, p, e - p);
+		p = e;
+	}
+	g_string_append_len(o, stop, d + n - stop);
+	return g_string_free_to_bytes(o);
+}
+
+static gboolean sender_finished(gpointer p);
+static void wait_to_send(Account *a);
+void (*sync_idle_hook)(void);         /* the Outbox isn't being sent any more */
+
+static Event *send_event(Sender *s, int code, gint64 folder)
+{
+	Event *e = g_new0(Event, 1);
+	e->kind = EV_SENT;
+	e->acct = g_strdup(s->a->id);
+	e->code = code;
+	e->folder = folder;
+	return e;
+}
+
+typedef struct {
+	sqlite3 *db;
+	gint64 op;
+} Handing;
+
+static gboolean handing(gpointer u)
+{
+	Handing *h = u;
+	return store_op_handing(h->db, h->op);
+}
+
+/* Send one. FALSE: the rest needn't be tried now (no network, or a sign-in or certificate to see to). */
+static gboolean send_one(Sender *s, sqlite3 *db, Op *o, gint64 outbox)
+{
+	GPtrArray *rcpts = g_ptr_array_new_with_free_func(g_free);
+	gchar **v = g_strsplit(o->rcpts ? o->rcpts : "", "\n", -1);
+	for (int i = 0; v[i]; i++)
+		if (*v[i])
+			g_ptr_array_add(rcpts, g_strdup(v[i]));
+	g_strfreev(v);
+	GBytes *msg = without_bcc(o->raw);
+	GError *e = NULL;
+	Handing h = {db, o->id};
+	gboolean ok = account_smtp(s->a, rcpts, msg, handing, &h, &e);
+	g_bytes_unref(msg);
+	g_ptr_array_free(rcpts, TRUE);
+	if (ok && store_op_sent(db, o, !s->a->server_saves_sent)) {
+		Event *x = send_event(s, -1, outbox);
+		x->msg = o->orig;
+		post(x);
+		return TRUE;
+	}
+	if (ok)         /* sent, and it can't be written down: never a reason to send it again */
+		g_set_error(&e, MAIL_ERROR, MAIL_ERR_UNKNOWN, "The message was sent, but Mail couldn’t save that. The disk may be full.");
+	int code = e->domain == MAIL_ERROR ? e->code : MAIL_ERR_NET;
+	gboolean go_on = FALSE;
+	switch (code) {
+	case MAIL_ERR_UNKNOWN:
+		/* (if this can't be written either, the disk still says it was being handed over, and it stays busy) */
+		store_op_unknown(db, o->id, e->message);
+		go_on = TRUE;
+		break;
+	case MAIL_ERR_PROTO:
+	case MAIL_ERR_LATER:
+		/* the server said no to this message, or not now: it stays, with the reason, and the next is tried */
+		go_on = TRUE;
+		if (!store_op_not_handed(db, o->id))
+			break;                  /* (as above: it isn't tried again without a word) */
+		if (code == MAIL_ERR_PROTO)
+			store_op_error(db, o->id, e->message);
+		else
+			store_op_later(db, o, e->message);
+		break;
+	default:        /* anything else would stop them all */
+		store_op_busy(db, o->id, FALSE);
+	}
+	Event *x = send_event(s, code, outbox);
+	x->msg = o->local;
+	x->text = g_strdup(e->message);
+	if (code == MAIL_ERR_CERT)
+		x->cert = conn_take_cert_problem();
+	post(x);
+	g_error_free(e);
+	return go_on;
+}
 
 static gpointer send_main(gpointer p)
 {
-	Send *s = p;
-	GError *e = NULL;
-	Event *x = g_new0(Event, 1);
-	x->kind = EV_DONE;
-	x->acct = g_strdup(s->a->id);
-	gboolean ok = account_smtp(s->a, s->rcpts, s->msg, &e);
-	if (!ok) {
-		/* 3: a sign-in problem, for compose to ask again */
-		x->code = e->code == MAIL_ERR_CERT ? 2
-			: e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD || e->code == MAIL_ERR_SIGNIN ? 3 : 1;
-		x->text = g_strdup(e->message);
-		if (e->code == MAIL_ERR_CERT)
-			x->cert = conn_take_cert_problem();
-		g_error_free(e);
+	Sender *s = p;
+	sqlite3 *db = store_open();
+	gint64 outbox = store_folder_role(db, s->a->id, ROLE_OUTBOX), last = 0;
+	gboolean go_on = TRUE;
+	Op *o;
+	/* once through, first to last: each is tried at most once however it goes */
+	while (go_on && (o = store_op_next(db, s->a->id, TRUE, last))) {
+		last = o->id;
+		if (store_op_busy(db, o->id, TRUE))     /* (else it's just been taken back, or can't be written) */
+			go_on = send_one(s, db, o, outbox);
+		op_free(o);
 	}
-	post_to(x, s->done, s->user);
-	g_ptr_array_free(s->rcpts, TRUE);
-	g_bytes_unref(s->msg);
-	account_free(s->a);
-	g_free(s);
+	store_close(db);
+	g_main_context_invoke(NULL, sender_finished, s);
 	return NULL;
 }
 
-void sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, JobDone done, gpointer user)
+static gboolean sender_finished(gpointer p)
 {
-	Send *s = g_new0(Send, 1);
+	Sender *s = p;
+	Account *a = account_by_id(s->a->id);
+	g_hash_table_remove(sending, s->a->id);
+	if (a) {
+		/* (the time for one put off may have come, or be the next to wait for) */
+		gboolean again = s->again;
+		if (again)
+			sync_send_waiting(a);
+		else
+			wait_to_send(a);
+	}
+	account_free(s->a);
+	g_free(s);
+	if (sync_idle_hook && !sync_sending())
+		sync_idle_hook();
+	return G_SOURCE_REMOVE;
+}
+
+gboolean sync_sending(void)
+{
+	return sending && g_hash_table_size(sending);
+}
+
+/* One timer for each account: until the first message that was put off is due. */
+static gboolean send_due(gpointer u)
+{
+	Account *a = account_by_id(u);
+	if (a) {
+		a->send_timer = 0;
+		sync_send_waiting(a);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void wait_to_send(Account *a)
+{
+	gint64 at = store_send_due(ui_db, a->id), t = g_get_real_time() / G_USEC_PER_SEC;
+	if (a->send_timer)
+		g_source_remove(a->send_timer);
+	a->send_timer = 0;
+	/* (one that's due and wasn't sent has the network to wait for: window.c's resend) */
+	if (at > t)
+		a->send_timer = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, (guint)MIN(at - t + 1, 3600), send_due, g_strdup(a->id), g_free);
+}
+
+/* (someone has said to) one that may have been sent goes again, as it was */
+void sync_resend(Account *a, gint64 op)
+{
+	if (store_op_resend(ui_db, op))
+		sync_send_waiting(a);
+}
+
+/* What's in the account's Outbox and due: sent now (one thread at a time). */
+void sync_send_waiting(Account *a)
+{
+	if (!a || !a->enabled)
+		return;
+	gint64 at = store_send_due(ui_db, a->id);
+	if (!at || at > g_get_real_time() / G_USEC_PER_SEC) {
+		if (at && !(sending && g_hash_table_contains(sending, a->id)))
+			wait_to_send(a);
+		return;
+	}
+	if (!sending)
+		sending = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	Sender *was = g_hash_table_lookup(sending, a->id);
+	if (was) {
+		was->again = TRUE;
+		return;
+	}
+	Sender *s = g_new0(Sender, 1);
 	s->a = account_copy(a);
-	s->rcpts = g_ptr_array_new_with_free_func(g_free);
-	for (guint i = 0; i < rcpts->len; i++)
-		g_ptr_array_add(s->rcpts, g_strdup(rcpts->pdata[i]));
-	s->msg = g_bytes_ref(msg);
-	s->done = done;
-	s->user = user;
+	g_hash_table_insert(sending, g_strdup(a->id), s);
 	g_thread_unref(g_thread_new("mail-send", send_main, s));
+}
+
+/* A message to send, with its Bcc: in the Outbox (kept) first, then on its way. ORIG is marked with ORIG_FLAG
+ * (answered, forwarded) once it's sent. FALSE: it couldn't be kept, so it isn't being sent either. */
+gboolean sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, gint64 orig, int orig_flag)
+{
+	GString *r = g_string_new(NULL);
+	for (guint i = 0; i < rcpts->len; i++)
+		g_string_append_printf(r, "%s%s", i ? "\n" : "", (char *)rcpts->pdata[i]);
+	Op o = {.kind = OP_SEND, .rcpts = r->str, .raw = msg, .orig = orig, .orig_flag = orig_flag};
+	gint64 id = add_op(a, &o, store_outbox(ui_db, a->id, TRUE), F_SEEN);
+	g_string_free(r, TRUE);
+	if (!id)
+		return FALSE;
+	sync_send_waiting(a);
+	return TRUE;
+}
+
+/* Everything that was refused, once more (Get Mail). */
+void sync_retry(Account *a)
+{
+	store_ops_retry(ui_db, a->id);
+	sync_send_waiting(a);
 }

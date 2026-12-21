@@ -13,6 +13,7 @@
  * by you: the umask is 077 from the start. */
 #include "mail.h"
 #include <glib/gstdio.h>
+#include <glib-unix.h>
 #include <locale.h>
 #include <sys/stat.h>
 
@@ -357,6 +358,93 @@ static int on_command_line(GApplication *ga, GApplicationCommandLine *cl, gpoint
 	return 0;
 }
 
+/* ---- Quitting ---- */
+
+static gboolean quitting;
+
+static gboolean quit_when_done(gpointer u)
+{
+	static int waited;
+	(void)u;
+	/* a message on its way has a minute; drafts, copies and marks, a few seconds (they're kept, and done the
+	 * next time, if the server is slow) */
+	waited++;
+	if ((sync_sending() && waited < 60 * 4) || (sync_busy() && waited < 5 * 4))
+		return G_SOURCE_CONTINUE;
+	g_application_quit(G_APPLICATION(app));
+	return G_SOURCE_REMOVE;
+}
+
+void mail_quit(void)
+{
+	if (quitting)
+		return;
+	compose_save_all();
+	int n = sync_sending() ? 0 : store_ops_waiting(ui_db, NULL, TRUE);
+	if (n && main_window) {
+		char *t = n == 1 ? g_strdup("One message hasn’t been sent yet.") : g_strdup_printf("%d messages haven’t been sent yet.", n);
+		GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
+		g_free(t);
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", "Mail will send what’s in the Outbox the next time it’s open.");
+		gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Quit", GTK_RESPONSE_OK, NULL);
+		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+		int r = gtk_dialog_run(GTK_DIALOG(d));
+		gtk_widget_destroy(d);
+		if (r != GTK_RESPONSE_OK)
+			return;
+	}
+	quitting = TRUE;
+	for (GList *l = gtk_application_get_windows(app); l; l = l->next)
+		gtk_widget_hide(l->data);
+	if (quit_when_done(NULL))
+		g_timeout_add(250, quit_when_done, NULL);
+}
+
+static void on_window_removed(GtkApplication *ga, GtkWindow *w, gpointer u)
+{
+	(void)w;
+	(void)u;
+	if (!gtk_application_get_windows(ga))
+		mail_quit();
+}
+
+/* (logging out, or shutting down: what's being written is kept, and no questions) */
+static gboolean on_term(gpointer u)
+{
+	(void)u;
+	compose_save_all();
+	g_application_quit(G_APPLICATION(app));
+	return G_SOURCE_REMOVE;
+}
+
+static void on_network(GNetworkMonitor *m, gboolean up, gpointer u)
+{
+	(void)u;
+	(void)m;
+	static gint64 last;
+	gint64 now = g_get_monotonic_time();
+	if (!up || now - last < 3 * G_USEC_PER_SEC)     /* (a new address comes in several changes) */
+		return;
+	last = now;
+	for (guint i = 0; i < accounts->len; i++) {
+		sync_network_changed(accounts->pdata[i]);
+		sync_send_waiting(accounts->pdata[i]);
+	}
+}
+
+/* (Mail stopped while a message was being handed over, the last time) */
+static gboolean ask_later(gpointer u)
+{
+	(void)u;
+	gint64 id;
+	while (main_window && (id = store_ask_about(ui_db))) {
+		window_ask_unknown(id);
+		if (store_ask_about(ui_db) == id)
+			break;                  /* (it can't be written that it was asked) */
+	}
+	return G_SOURCE_REMOVE;
+}
+
 static void on_startup(GApplication *ga, gpointer u)
 {
 	(void)ga;
@@ -367,7 +455,16 @@ static void on_startup(GApplication *ga, gpointer u)
 	apply_appearance();
 	window_menus_install();
 	accounts_load();
+	ui_db = store_open();
+	store_ops_idle(ui_db);
+	g_timeout_add(1500, ask_later, NULL);
 	notify_init();
+	/* Mail goes when its last window does, but not before what's being sent is (mail_quit) */
+	g_application_hold(ga);
+	g_signal_connect_after(ga, "window-removed", G_CALLBACK(on_window_removed), NULL);
+	g_unix_signal_add(SIGTERM, on_term, NULL);
+	g_unix_signal_add(SIGHUP, on_term, NULL);
+	g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(on_network), NULL);
 	for (guint i = 0; i < accounts->len; i++)
 		sync_start(accounts->pdata[i]);
 }

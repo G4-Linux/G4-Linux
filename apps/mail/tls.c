@@ -14,6 +14,7 @@
  * post-quantum X25519MLKEM768 wherever the server offers it, as it does by default.
  * TLS 1.2 is the oldest accepted. */
 #include "mail.h"
+#include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -379,8 +380,18 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 
 static void ssl_error(GError **err, int code, const char *what, Conn *c)
 {
+	int gone = errno;
 	unsigned long e = ERR_get_error();
 	char buf[256] = "";
+	/* (the other end hung up: that has plain words, and OpenSSL's aren't) */
+	gboolean closed = !e || ERR_GET_REASON(e) == SSL_R_UNEXPECTED_EOF_WHILE_READING ||
+			  (ERR_SYSTEM_ERROR(e) && (ERR_GET_REASON(e) == EPIPE || ERR_GET_REASON(e) == ECONNRESET));
+	if (code == MAIL_ERR_NET && closed) {
+		ERR_clear_error();
+		g_set_error(err, MAIL_ERROR, code, "The connection to %s was lost%s%s.", c->host,
+			    !e && gone ? ": " : "", !e && gone ? g_strerror(gone) : "");
+		return;
+	}
 	if (e)
 		ERR_error_string_n(e, buf, sizeof buf);
 	ERR_clear_error();
@@ -452,6 +463,8 @@ Conn *conn_open(const char *host, int port, gboolean tls, int timeout_s, GError 
 	c->fd = -1;
 	c->host = g_strdup(host);
 	c->port = port;
+	/* (a server that hangs up while it's written to is an error to be told, never the end of Mail) */
+	signal(SIGPIPE, SIG_IGN);
 	c->timeout_ms = (timeout_s > 0 ? timeout_s : 60) * 1000;
 	if (pipe2(c->wake, O_CLOEXEC | O_NONBLOCK) < 0) {
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s", g_strerror(errno));

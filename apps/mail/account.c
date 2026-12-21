@@ -783,7 +783,7 @@ Imap *account_imap_connect(Account *a, GError **err)
 	return im;
 }
 
-gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, GError **err)
+gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, SmtpHanding handing, gpointer u, GError **err)
 {
 	const char *user = a->smtp_user && *a->smtp_user ? a->smtp_user : a->email;
 	gboolean fresh = FALSE, ok = FALSE;
@@ -792,7 +792,8 @@ gboolean account_smtp(Account *a, GPtrArray *rcpts, GBytes *msg, GError **err)
 		char *secret = credential(a, round > 0, &fresh, &e);
 		if (!secret && a->oauth)
 			break;
-		ok = msg ? smtp_send(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, secret, a->oauth, a->email, rcpts, msg, &e)
+		ok = msg ? smtp_send(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, secret, a->oauth, a->email, rcpts, msg,
+				     handing, u, &e)
 			 : smtp_check(a->smtp_host, a->smtp_port, a->smtp_sec == SEC_TLS, user, secret, a->oauth, &e);
 		wipe_free(secret);
 		if (ok || !a->oauth || fresh || !e || e->code != MAIL_ERR_AUTH)

@@ -5,6 +5,11 @@
  *   mail-test imap HOST PORT tls|starttls USER    log in, list, select, fetch
  *   mail-test smtp HOST PORT tls|starttls USER FROM TO   send a message
  *   mail-test sync HOST PORT USER       the worker brings the whole Inbox in (timed)
+ *   mail-test faults HOST SMTPPORT IMAPPORT USER LOG   sending to a server that goes wrong, and on a full disk
+ *                                       (scripts/tests/mail-faults.py; run by scripts/tests/mail-faults.sh)
+ *   mail-test queue PORT add TO SUBJECT | run SECONDS     (mail-faults.sh kills these)
+ *   mail-test ops HOST PORT SMTPPORT USER   changes, drafts and sending with the network away, then back
+ *                                       (USER's own mailbox: what it adds, it takes away)
  *   mail-test idle HOST PORT USER SECONDS   the worker waits; a delivery must arrive
  *   mail-test autoconfig EMAIL          find the settings
  *   mail-test apppw HOST                against scripts/tests/mail-fake-provider.py: Gmail's
@@ -36,6 +41,7 @@ static int fails, passes;
 
 static GMainLoop *loop;
 static GAsyncQueue *events;
+sqlite3 *ui_db;
 int setting_int(const char *key, int def) { (void)key; return def; }
 
 void ui_event(Event *e)
@@ -354,7 +360,19 @@ static void t_build(void)
 			}
 		CHECK(crlf, "CRLF line ends");
 		CHECK(short_lines, "lines of 78 or fewer");
-		CHECK(!g_strstr_len(d, n, "secret@example.com"), "no Bcc in the copy that's sent");
+		CHECK(g_strstr_len(d, n, "secret@example.com"), "the copy that's kept has its Bcc");
+		GBytes *out = without_bcc(b);
+		CHECK(!g_strstr_len(g_bytes_get_data(out, NULL), g_bytes_get_size(out), "secret@example.com"), "no Bcc in the copy that's sent");
+		CHECK(g_strstr_len(g_bytes_get_data(out, NULL), g_bytes_get_size(out), "\r\nSubject:"), "the rest is as it was");
+		g_bytes_unref(out);
+		static const char fold[] = "To: a@b.c\r\nBCC: x@y.z,\r\n w@y.z\r\nSubject: s\r\n\r\nBcc: in the text\r\n";
+		GBytes *fb = g_bytes_new_static(fold, sizeof fold - 1);
+		out = without_bcc(fb);
+		char *ft = g_strndup(g_bytes_get_data(out, NULL), g_bytes_get_size(out));
+		SAME(ft, "To: a@b.c\r\nSubject: s\r\n\r\nBcc: in the text\r\n");
+		g_free(ft);
+		g_bytes_unref(out);
+		g_bytes_unref(fb);
 		CHECK(!g_strstr_len(d, n, "User-Agent") && !g_strstr_len(d, n, "X-Mailer"), "no program name");
 		Message *m = mime_parse(b);
 		SAME(m->subject, o.subject);
@@ -383,7 +401,6 @@ static void t_build(void)
 		mime_free(m);
 		g_bytes_unref(b);
 	}
-	o.include_bcc = TRUE;
 	g_clear_pointer(&o.msgid, g_free);
 	b = build_message(&o, NULL);
 	CHECK(b && g_strstr_len(g_bytes_get_data(b, NULL), g_bytes_get_size(b), "Bcc: secret@example.com"), "Bcc kept in a draft");
@@ -606,7 +623,7 @@ static int t_smtp(int argc, char **argv)
 	g_ptr_array_add(r, argv[7]);
 	gint64 t0 = g_get_monotonic_time();
 	gboolean ok = smtp_send(argv[2], atoi(argv[3]), !strcmp(argv[4], "tls"), argv[5], g_getenv("G4_MAIL_TEST_PASSWORD"), FALSE,
-				argv[6], r, b, &e);
+				argv[6], r, b, NULL, NULL, &e);
 	printf("smtp: %s in %d ms\n", ok ? "sent" : e->message, (int)((g_get_monotonic_time() - t0) / 1000));
 	return ok ? 0 : 1;
 }
@@ -687,6 +704,640 @@ static int t_sync(int argc, char **argv)
 	store_close(db);
 	g_usleep(500000);
 	return want >= 0 && total >= want ? 0 : 1;
+}
+
+
+/* ---- Working without the network ---- */
+
+static Imap *look(Account *a, int port)
+{
+	GError *e = NULL;
+	char *pw = secret_lookup(a->id);
+	Imap *im = imap_connect(a->imap_host, port, TRUE, a->imap_user, pw, FALSE, &e);
+	wipe_free(pw);
+	CHECK(im, "looking at the server: %s", e ? e->message : "?");
+	g_clear_error(&e);
+	return im;
+}
+
+/* The messages on the server in PATH with SUBJECT (what the server says, not the cache). */
+static GArray *there(Imap *im, const char *path, const char *subject)
+{
+	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
+	ImapSelected s;
+	GError *e = NULL;
+	char *c = g_strdup_printf("SUBJECT \"%s\"", subject);
+	CHECK(imap_select(im, path, FALSE, &s, &e) && imap_uid_search(im, c, u, &e), "%s: %s", path, e ? e->message : "?");
+	g_clear_error(&e);
+	g_free(c);
+	return u;
+}
+
+static int count_there(Imap *im, const char *path, const char *subject)
+{
+	GArray *u = there(im, path, subject);
+	int n = (int)u->len;
+	g_array_unref(u);
+	return n;
+}
+
+static gboolean flagged_there(Imap *im, const char *path, const char *subject, const char *crit)
+{
+	char *s = g_strdup_printf("%s\" %s SUBJECT \"%s", subject, crit, subject);
+	int n = count_there(im, path, s);
+	g_free(s);
+	return n > 0;
+}
+
+static Msg *here(gint64 folder, const char *subject, gboolean gone)
+{
+	sqlite3_stmt *s;
+	sqlite3_prepare_v2(ui_db, "SELECT id FROM msgs WHERE folder=? AND subject=? AND (flags & 1024)=? ORDER BY uid DESC LIMIT 1", -1, &s, NULL);
+	sqlite3_bind_int64(s, 1, folder);
+	sqlite3_bind_text(s, 2, subject, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int(s, 3, gone ? 1024 : 0);
+	gint64 id = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	sqlite3_finalize(s);
+	return id ? store_msg(ui_db, id) : NULL;
+}
+
+static gboolean wait_done(Account *a, int secs)
+{
+	gint64 end = g_get_monotonic_time() + (gint64)secs * G_USEC_PER_SEC;
+	while (g_get_monotonic_time() < end) {
+		Event *e = wait_event(0, EV_ONLINE);
+		if (e)
+			event_free(e);
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(20000);
+		if (!store_ops_waiting(ui_db, a->id, FALSE) && !store_ops_waiting(ui_db, a->id, TRUE) && !sync_sending())
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static GBytes *test_message(Account *a, const char *subject, const char *to, const char *bcc, const char *body, gboolean draft,
+			    char **msgid, GPtrArray *att)
+{
+	Outgoing o = {0};
+	o.from_name = "Test";
+	o.from_addr = a->email;
+	o.to = (char *)to;
+	o.bcc = (char *)bcc;
+	o.subject = (char *)subject;
+	o.body = (char *)body;
+	o.draft = draft;
+	o.attachments = att;
+	o.msgid = msgid && *msgid ? g_strdup(*msgid) : NULL;
+	GError *e = NULL;
+	GBytes *b = build_message(&o, &e);
+	CHECK(b, "building “%s”: %s", subject, e ? e->message : "?");
+	if (msgid && !*msgid)
+		*msgid = g_strdup(o.msgid);
+	g_clear_error(&e);
+	g_free(o.msgid);
+	return b;
+}
+
+static GArray *uids_of(Msg *m)
+{
+	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
+	if (m)
+		g_array_append_val(u, m->uid);
+	return u;
+}
+
+static gboolean drafts_known(Account *a)
+{
+	Folder *f = store_folder(ui_db, store_folder_role(ui_db, a->id, ROLE_DRAFTS));
+	gboolean yes = f && f->uidvalidity;
+	folder_free(f);
+	return yes;
+}
+
+static int t_ops(int argc, char **argv)
+{
+	if (argc < 6)
+		return 2;
+	char *av[] = {argv[2], argv[3], argv[5]};
+	Account *a = test_account(3, av, 0);
+	int port = atoi(argv[3]), smtp_port = atoi(argv[4]);
+	a->smtp_user = g_strdup(a->email);
+	a->smtp_sec = SEC_TLS;
+	a->smtp_port = smtp_port;
+	ui_db = store_open();
+	char *tag = g_strdup_printf("ops%x", g_random_int());
+	char *subj[5];
+	for (int i = 0; i < 5; i++)
+		subj[i] = g_strdup_printf("%s-%d", tag, i);
+	Imap *im = look(a, port);
+	if (!im)
+		return 1;
+	GError *e = NULL;
+	guint32 uid;
+	for (int i = 0; i < 4; i++) {
+		GBytes *b = test_message(a, subj[i], "mere@example.org", NULL, "Kia ora.\n", FALSE, NULL, NULL);
+		CHECK(imap_append(im, "INBOX", 0, b, &uid, &e), "append: %s", e ? e->message : "?");
+		g_clear_error(&e);
+		g_bytes_unref(b);
+	}
+	sync_start(a);
+	gint64 inbox = 0;
+	Msg *m[4] = {0};
+	/* (and Drafts has been read, to count it) */
+	for (int i = 0; i < 1500 && !((m[3] || (m[3] = here(inbox, subj[3], FALSE))) && drafts_known(a)); i++) {
+		Event *x = wait_event(0, EV_ONLINE);
+		if (x)
+			event_free(x);
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(20000);
+		inbox = store_folder_role(ui_db, a->id, ROLE_INBOX);
+	}
+	for (int i = 0; i < 3; i++)
+		m[i] = here(inbox, subj[i], FALSE);
+	CHECK(m[0] && m[1] && m[2] && m[3], "the messages came in");
+	if (!m[0] || !m[1] || !m[2] || !m[3])
+		return 1;
+	sync_stop(a);
+	g_usleep(300000);
+
+	/* the network goes away */
+	printf("offline\n");
+	a->imap_port = a->smtp_port = 1;
+	sync_start(a);
+	gint64 trash = store_folder_role(ui_db, a->id, ROLE_TRASH), junk = store_folder_role(ui_db, a->id, ROLE_JUNK);
+	gint64 drafts = store_folder_role(ui_db, a->id, ROLE_DRAFTS);
+	GArray *u[4];
+	for (int i = 0; i < 4; i++)
+		u[i] = uids_of(m[i]);
+	sync_set_flags(a, inbox, u[0], TRUE, F_SEEN);
+	sync_set_flags(a, inbox, u[0], FALSE, F_SEEN);
+	sync_set_flags(a, inbox, u[0], TRUE, F_FLAGGED);
+	sync_move(a, inbox, u[1], junk, 0);
+	store_set_gone(ui_db, inbox, (guint32 *)u[1]->data, 1, TRUE);
+	gint64 op = sync_move(a, inbox, u[2], 0, ROLE_TRASH);
+	store_set_gone(ui_db, inbox, (guint32 *)u[2]->data, 1, TRUE);
+	/* moved, and undone before the server knew */
+	gint64 op3 = sync_move(a, inbox, u[3], junk, 0);
+	store_set_gone(ui_db, inbox, (guint32 *)u[3]->data, 1, TRUE);
+	CHECK(op && op3 && store_op_busy(ui_db, op3, TRUE) && store_op_done(ui_db, op3), "a move is taken back");
+	store_set_gone(ui_db, inbox, (guint32 *)u[3]->data, 1, FALSE);
+	Msg *x = here(inbox, subj[1], FALSE);
+	CHECK(!x, "a moved message is out of sight at once");
+	msg_free(x);
+	x = here(inbox, subj[3], FALSE);
+	CHECK(x, "an undone move is back at once");
+	msg_free(x);
+
+	/* a draft, saved twice, with an attachment and an address half typed */
+	Attach at = {.name = "notes.txt", .type = "text/plain", .data = g_bytes_new_static("attached", 8)};
+	GPtrArray *atts = g_ptr_array_new();
+	g_ptr_array_add(atts, &at);
+	char *key = NULL;
+	GBytes *d1 = test_message(a, subj[4], "mere@exam, tom@example.net, half", NULL, "First.\n", TRUE, &key, atts);
+	CHECK(sync_save_draft(a, key, d1), "a draft is kept");
+	GBytes *d2 = test_message(a, subj[4], "mere@exam, tom@example.net, half", NULL, "Second.\n", TRUE, &key, atts);
+	CHECK(sync_save_draft(a, key, d2), "a draft is kept again");
+	g_bytes_unref(d1);
+	g_bytes_unref(d2);
+	x = here(drafts, subj[4], FALSE);
+	CHECK(x && x->uid >= LOCAL_UID && x->attach, "the draft is in Drafts, with its attachment");
+	msg_free(x);
+	Folder *f = store_folder(ui_db, drafts);
+	int before = f ? f->total : -1;
+	folder_free(f);
+
+	/* a message sent, blind-copied */
+	char *sent_subject = g_strdup_printf("%s-sent", tag);
+	GBytes *b = test_message(a, sent_subject, a->email, "secret@example.com", "Sent offline.\n", FALSE, NULL, NULL);
+	GPtrArray *r = g_ptr_array_new();
+	g_ptr_array_add(r, a->email);
+	g_ptr_array_add(r, "secret@example.com");
+	CHECK(sync_send(a, r, b, m[0]->id, F_ANSWERED), "a message goes in the Outbox");
+	g_bytes_unref(b);
+	Event *ev = wait_event(20, EV_SENT);
+	CHECK(ev && ev->code == MAIL_ERR_NET, "it says it couldn't be sent yet (%d)", ev ? ev->code : 99);
+	if (ev)
+		event_free(ev);
+	gint64 outbox = store_outbox(ui_db, a->id, FALSE);
+	x = here(outbox, sent_subject, FALSE);
+	CHECK(x, "it's in the Outbox");
+	msg_free(x);
+	int waiting = store_ops_waiting(ui_db, a->id, FALSE);
+	CHECK(waiting == 6, "all that's to do is written down (%d)", waiting);
+	sync_stop(a);
+	for (int i = 0; i < 50 && sync_sending(); i++) {
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(20000);
+	}
+	store_close(ui_db);
+
+	/* Mail starts again, and the network is there */
+	printf("online\n");
+	ui_db = store_open();
+	store_ops_idle(ui_db);
+	a->imap_port = port;
+	a->smtp_port = smtp_port;
+	sync_start(a);
+	sync_send_waiting(a);
+	CHECK(wait_done(a, 60), "everything waiting is done");
+	CHECK(count_there(im, "INBOX", subj[0]) == 1, "the first is in the Inbox");
+	CHECK(flagged_there(im, "INBOX", subj[0], "UNSEEN FLAGGED ANSWERED"), "read, then unread, then flagged, then answered: in that order");
+	Folder *jf = store_folder(ui_db, junk), *tf = store_folder(ui_db, trash), *df = store_folder(ui_db, drafts);
+	gint64 sent = store_folder_role(ui_db, a->id, ROLE_SENT);
+	Folder *sf = store_folder(ui_db, sent);
+	CHECK(count_there(im, "INBOX", subj[1]) == 0 && count_there(im, jf->path, subj[1]) == 1, "the second was moved");
+	CHECK(count_there(im, "INBOX", subj[2]) == 0 && count_there(im, tf->path, subj[2]) == 1, "the third is in the Trash");
+	CHECK(count_there(im, "INBOX", subj[3]) == 1 && count_there(im, jf->path, subj[3]) == 0, "the fourth never moved");
+	GArray *du = there(im, df->path, subj[4]);
+	CHECK(du->len == 1, "one draft on the server (%u)", du->len);
+	if (du->len == 1) {
+		b = imap_fetch_message(im, g_array_index(du, guint32, 0), &e);
+		CHECK(b, "the draft: %s", e ? e->message : "?");
+		if (b) {
+			Message *p = mime_parse(b);
+			gboolean html;
+			char *t = mime_part_text(mime_best_text(p, FALSE, &html));
+			CHECK(t && strstr(t, "Second."), "the draft is the last one saved");
+			CHECK(p->to && strstr(p->to, "half") && strstr(p->to, "tom@example.net"), "its addresses are kept as typed [%s]", p->to);
+			GPtrArray *pa = g_ptr_array_new();
+			mime_attachments(p, pa);
+			CHECK(pa->len == 1, "its attachment is kept");
+			g_ptr_array_free(pa, TRUE);
+			g_free(t);
+			mime_free(p);
+			g_bytes_unref(b);
+		}
+	}
+	g_array_unref(du);
+	f = store_folder(ui_db, drafts);
+	CHECK(f && f->total == before, "Drafts still counts one (%d, was %d)", f ? f->total : -1, before);
+	folder_free(f);
+	GArray *su = there(im, sf->path, sent_subject);
+	CHECK(su->len == 1, "one copy in Sent (%u)", su->len);
+	if (su->len) {
+		b = imap_fetch_message(im, g_array_index(su, guint32, 0), NULL);
+		CHECK(b && g_strstr_len(g_bytes_get_data(b, NULL), g_bytes_get_size(b), "secret@example.com"), "the Sent copy keeps who was blind-copied");
+		g_clear_pointer(&b, g_bytes_unref);
+	}
+	g_array_unref(su);
+	su = there(im, "INBOX", sent_subject);
+	for (int i = 0; i < 50 && !su->len; i++) {
+		g_array_unref(su);
+		g_usleep(100000);
+		su = there(im, "INBOX", sent_subject);
+	}
+	CHECK(su->len == 1, "it arrived once (%u)", su->len);
+	if (su->len) {
+		b = imap_fetch_message(im, g_array_index(su, guint32, 0), NULL);
+		CHECK(b && !g_strstr_len(g_bytes_get_data(b, NULL), g_bytes_get_size(b), "secret@example.com"), "and doesn't tell who was blind-copied");
+		g_clear_pointer(&b, g_bytes_unref);
+	}
+	g_array_unref(su);
+	x = here(outbox, sent_subject, FALSE);
+	CHECK(!x, "the Outbox is empty");
+	msg_free(x);
+
+	/* undo, once the server has moved it */
+	sync_move_back(a, trash, inbox, m[2]->msgid);
+	CHECK(wait_done(a, 30), "the undo is done");
+	CHECK(count_there(im, "INBOX", subj[2]) == 1 && count_there(im, tf->path, subj[2]) == 0, "the third is back in the Inbox");
+	/* the draft saved again, then thrown away */
+	d1 = test_message(a, subj[4], "tom@example.net", NULL, "Third.\n", TRUE, &key, NULL);
+	sync_save_draft(a, key, d1);
+	g_bytes_unref(d1);
+	CHECK(wait_done(a, 30) && count_there(im, df->path, subj[4]) == 1, "saved again: still one draft");
+	sync_discard_draft(a, key, 0, 0);
+	CHECK(wait_done(a, 30) && count_there(im, df->path, subj[4]) == 0, "thrown away: none");
+
+	/* tidy */
+	const char *paths[] = {"INBOX", jf->path, tf->path, sf->path, df->path};
+	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
+		GArray *all = there(im, paths[i], tag);
+		if (all->len) {
+			char *set = uidset_from_array((guint32 *)all->data, all->len);
+			imap_expunge_uids(im, set, NULL);
+			g_free(set);
+		}
+		g_array_unref(all);
+	}
+	imap_close(im);
+	sync_stop(a);
+	g_usleep(300000);
+	for (int i = 0; i < 4; i++) {
+		msg_free(m[i]);
+		g_array_unref(u[i]);
+	}
+	for (int i = 0; i < 5; i++)
+		g_free(subj[i]);
+	folder_free(jf);
+	folder_free(tf);
+	folder_free(df);
+	folder_free(sf);
+	g_bytes_unref(at.data);
+	g_ptr_array_free(atts, TRUE);
+	g_ptr_array_free(r, TRUE);
+	g_free(key);
+	g_free(sent_subject);
+	g_free(tag);
+	store_close(ui_db);
+	printf("%d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
+
+/* ---- Sending to servers that go wrong (scripts/tests/mail-faults.py) ---- */
+
+static const char *fault_log;
+
+static int logged(const char *event, const char *who)
+{
+	char *t = NULL, *want = g_strdup_printf("%s %s ", event, who);
+	int n = 0;
+	g_file_get_contents(fault_log, &t, NULL, NULL);
+	for (char *p = t; p && (p = strstr(p, want)); p++)
+		n += p == t || p[-1] == '\n';
+	g_free(want);
+	g_free(t);
+	return n;
+}
+
+static void spin_until_sent(int ms)
+{
+	gint64 end = g_get_monotonic_time() + ms * 1000;
+	do {
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(5000);
+	} while (sync_sending() && g_get_monotonic_time() < end);
+}
+
+static int last_code(void)
+{
+	int code = -99;
+	Event *e;
+	while ((e = g_async_queue_try_pop(events))) {
+		if (e->kind == EV_SENT)
+			code = e->code;
+		event_free(e);
+	}
+	return code;
+}
+
+static gint64 queue_one(Account *a, const char *to, const char *subject, gsize pad)
+{
+	char *addr = g_strdup_printf("%s@example.com", to), *body = g_strnfill(pad, 'x');
+	for (gsize i = 70; i < pad; i += 71)
+		body[i] = '\n';
+	GBytes *b = test_message(a, subject, addr, NULL, body, FALSE, NULL, NULL);
+	Op o = {.kind = OP_SEND, .rcpts = addr, .raw = b, .account = a->id};
+	gint64 id = store_op_add(ui_db, &o, store_outbox(ui_db, a->id, TRUE), F_SEEN);
+	g_bytes_unref(b);
+	g_free(addr);
+	g_free(body);
+	return id;
+}
+
+static int state_of(gint64 id, char **note, int *tries, gint64 *next)
+{
+	Op *o = store_op(ui_db, id);
+	int r = !o ? -1 : o->kind != OP_SEND ? 10 + (int)o->kind : o->error ? 9 : o->state;
+	if (note)
+		*note = o ? g_strdup(o->note) : NULL;
+	if (tries)
+		*tries = o ? o->tries : 0;
+	if (next)
+		*next = o ? o->next_at : 0;
+	op_free(o);
+	return r;
+}
+
+static void sql(const char *q)
+{
+	char *e = NULL;
+	if (sqlite3_exec(ui_db, q, NULL, NULL, &e))
+		printf("  sql: %s\n", e);
+	sqlite3_free(e);
+}
+
+/* The disk full: the write-ahead log emptied, so that the next thing written needs room, then no room. */
+static void fill_disk(gboolean full)
+{
+	char *p = g_build_filename(g_get_home_dir(), "filler", NULL);
+	if (full) {
+		sql("PRAGMA wal_checkpoint(TRUNCATE)");
+		FILE *f = fopen(p, "w");
+		static char z[4096];
+		setvbuf(f, NULL, _IONBF, 0);
+		while (fwrite(z, 1, sizeof z, f) == sizeof z)
+			;
+		while (fwrite(z, 1, 1, f) == 1)
+			;
+		fclose(f);
+	} else {
+		remove(p);
+	}
+	g_free(p);
+}
+
+/* Everything that could send it again by itself: Get Mail, the timer, and Mail starting. */
+static void try_hard(Account *a)
+{
+	for (int i = 0; i < 3; i++) {
+		sync_retry(a);
+		spin_until_sent(6000);
+	}
+	store_ops_idle(ui_db);
+	sync_send_waiting(a);
+	spin_until_sent(6000);
+}
+
+static int t_faults(int argc, char **argv)
+{
+	if (argc < 7)
+		return 2;
+	char *av[] = {argv[2], argv[4], argv[5]};
+	Account *a = test_account(3, av, 0);
+	a->smtp_user = g_strdup(a->email);
+	a->smtp_sec = SEC_TLS;
+	a->smtp_port = atoi(argv[3]);
+	fault_log = argv[6];
+	smtp_final_wait_ms = 2000;
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	ui_db = store_open();
+	store_ops_idle(ui_db);
+	gboolean small = g_getenv("G4_MAIL_TEST_SMALL_DISK") != NULL;
+	char *note = NULL;
+	int tries;
+	gint64 next, id, t = 0;
+
+	printf("taken, and no answer\n");
+	const char *lost[] = {"close", "stall"};
+	for (int i = 0; i < 2; i++) {
+		id = queue_one(a, lost[i], "Lost", 100);
+		sync_send_waiting(a);
+		spin_until_sent(8000);
+		CHECK(last_code() == MAIL_ERR_UNKNOWN, "%s: it says it can't tell", lost[i]);
+		CHECK(state_of(id, NULL, NULL, NULL) == OP_UNKNOWN, "%s: kept as one that may have been sent", lost[i]);
+		try_hard(a);
+		CHECK(logged("TAKEN", lost[i]) == 1, "%s: the server has it once (%d)", lost[i], logged("TAKEN", lost[i]));
+		sync_resend(a, id);
+		spin_until_sent(8000);
+		CHECK(logged("TAKEN", lost[i]) == 2, "%s: and again only when someone says so", lost[i]);
+		CHECK(state_of(id, NULL, NULL, NULL) == OP_UNKNOWN, "%s: which may have been sent as well", lost[i]);
+		/* the same Message-ID both times */
+		char *all = NULL, *w = g_strdup_printf("TAKEN %s ", lost[i]);
+		g_file_get_contents(fault_log, &all, NULL, NULL);
+		char *one = strstr(all, w), *two = strstr(one + 1, w);
+		CHECK(!strncmp(one, two, strcspn(one, "\n") + 1), "%s: the same Message-ID", lost[i]);
+		g_free(all);
+		g_free(w);
+	}
+
+	printf("not now, or no: the others go on\n");
+	const char *later[] = {"full", "busy", "break"};
+	for (int i = 0; i < 3; i++) {
+		char *after = g_strdup_printf("ok-after-%s", later[i]);
+		/* (break: far more than the connection holds, so it breaks before the end is reached) */
+		id = queue_one(a, later[i], "Later", i == 2 ? 6000000 : 100);
+		queue_one(a, after, "After", 100);
+		sync_send_waiting(a);
+		spin_until_sent(8000);
+		CHECK(logged("TAKEN", after) == 1, "%s: the message after it is sent", later[i]);
+		CHECK(state_of(id, &note, &tries, &next) == OP_WAITING && tries == 1, "%s: it waits", later[i]);
+		gint64 first = next - g_get_real_time() / G_USEC_PER_SEC;
+		CHECK(first > 30 && first <= 60, "%s: for a minute (%d)", later[i], (int)first);
+		CHECK(note && *note, "%s: with the reason", later[i]);
+		printf("  %s\n", note);
+		g_free(note);
+		int n = (int)logged(i == 1 ? "REFUSED" : i == 2 ? "BROKE" : "RCPT", later[i]);
+		sync_send_waiting(a);
+		spin_until_sent(3000);
+		CHECK((int)logged(i == 1 ? "REFUSED" : i == 2 ? "BROKE" : "RCPT", later[i]) == n && n == 1, "%s: not tried before its time", later[i]);
+		sql("UPDATE ops SET next_at=1 WHERE next_at>0");
+		sync_send_waiting(a);
+		spin_until_sent(8000);
+		state_of(id, NULL, &tries, &next);
+		CHECK(tries == 2 && next - g_get_real_time() / G_USEC_PER_SEC > 200, "%s: then longer (%d)", later[i], tries);
+		CHECK(logged("TAKEN", later[i]) == 0, "%s: never taken", later[i]);
+		store_op_done(ui_db, id);
+		g_free(after);
+	}
+	id = queue_one(a, "no", "No", 100);
+	queue_one(a, "ok-after-no", "After", 100);
+	sync_send_waiting(a);
+	spin_until_sent(8000);
+	CHECK(state_of(id, NULL, NULL, NULL) == 9 && logged("TAKEN", "ok-after-no") == 1, "no: refused, and the next goes");
+	store_op_done(ui_db, id);
+
+	if (small) {
+		printf("a full disk\n");
+		id = queue_one(a, "ok-full1", "Full", 100);
+		fill_disk(TRUE);
+		gint64 none = queue_one(a, "ok-full2", "Not kept", 300000);
+		CHECK(!none, "a message that can't be kept says so");
+		CHECK(!sync_save_draft(a, "<draft@test>", g_bytes_new_static("Subject: x\r\n\r\nx", 16)), "so does a draft");
+		struct timespec c0, c1;
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
+		t = g_get_monotonic_time();
+		sync_send_waiting(a);
+		spin_until_sent(5000);
+		clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
+		CHECK(!sync_sending() && g_get_monotonic_time() - t < 4 * G_USEC_PER_SEC && c1.tv_sec - c0.tv_sec < 2, "the sender doesn't go round and round");
+		CHECK(logged("TAKEN", "ok-full1") == 0, "what can't be written down isn't sent");
+		fill_disk(FALSE);
+		sqlite3_stmt *s;
+		sqlite3_prepare_v2(ui_db, "SELECT (SELECT COUNT(*) FROM msgs WHERE subject='Not kept'), (SELECT COUNT(*) FROM ops WHERE rcpts LIKE 'ok-full2%')", -1, &s, NULL);
+		sqlite3_step(s);
+		CHECK(!sqlite3_column_int(s, 0) && !sqlite3_column_int(s, 1), "nothing is left of it");
+		sqlite3_finalize(s);
+		sync_retry(a);
+		spin_until_sent(8000);
+		CHECK(logged("TAKEN", "ok-full1") == 1, "and goes once there's room (%d)", logged("TAKEN", "ok-full1"));
+
+		/* full while the server is thinking: sent, and it can't be written that it was */
+		for (int with_room = 0; with_room < 2; with_room++) {
+			char *who = g_strdup_printf("slow-%d", with_room);
+			id = queue_one(a, who, "Slow", 100);
+			smtp_final_wait_ms = 10000;
+			sync_send_waiting(a);
+			for (int i = 0; i < 1000 && !logged("TAKEN", who); i++)
+				g_usleep(5000);
+			fill_disk(TRUE);
+			clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
+			spin_until_sent(9000);
+			clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
+			CHECK(!sync_sending() && c1.tv_sec - c0.tv_sec < 3, "%s: the sender stops", who);
+			CHECK(last_code() == MAIL_ERR_UNKNOWN, "%s: it says it couldn't be written", who);
+			if (with_room)
+				fill_disk(FALSE);
+			try_hard(a);
+			CHECK(logged("TAKEN", who) == 1, "%s: sent once (%d)", who, logged("TAKEN", who));
+			fill_disk(FALSE);
+			try_hard(a);
+			CHECK(logged("TAKEN", who) == 1, "%s: still once, with room (%d)", who, logged("TAKEN", who));
+			CHECK(state_of(id, NULL, NULL, NULL) == OP_UNKNOWN, "%s: and it's for a person to say", who);
+			g_free(who);
+		}
+	}
+
+	printf("a copy for Sent, its answer lost\n");
+	char *tag = g_strdup_printf("lost%x", g_random_int());
+	id = queue_one(a, "ok-sent", tag, 100);
+	char *flag = g_build_filename(g_getenv("G4_MAIL_TEST_FLAGS"), "lose-append", NULL);
+	g_file_set_contents(flag, "", 0, NULL);
+	sync_start(a);
+	sync_send_waiting(a);
+	int lost_before = logged("LOST", "append");
+	gboolean done = FALSE;
+	for (int i = 0; i < 2000 && !done; i++) {
+		spin_until_sent(20);
+		g_usleep(10000);
+		done = !store_ops_waiting(ui_db, a->id, FALSE) && state_of(id, NULL, NULL, NULL) == -1;
+	}
+	CHECK(done, "the copy is in Sent");
+	CHECK(logged("LOST", "append") == lost_before + 1 || lost_before == 1, "(the answer was lost)");
+	Imap *im = look(a, atoi(argv[4]));
+	Folder *sf = store_folder(ui_db, store_folder_role(ui_db, a->id, ROLE_SENT));
+	if (im && sf) {
+		GArray *u = there(im, sf->path, tag);
+		CHECK(u->len == 1, "once (%u)", u->len);
+		if (u->len) {
+			char *set = uidset_from_array((guint32 *)u->data, u->len);
+			imap_expunge_uids(im, set, NULL);
+			g_free(set);
+		}
+		g_array_unref(u);
+	}
+	imap_close(im);
+	folder_free(sf);
+	sync_stop(a);
+	g_usleep(300000);
+	store_close(ui_db);
+	printf("%d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
+/* Mail's Outbox, in a process that can be killed: add a message; or start, as Mail does, and send. */
+static int t_queue(int argc, char **argv)
+{
+	char *av[] = {"localhost", "1", "kill@example.com"};
+	Account *a = test_account(3, av, 0);
+	a->smtp_sec = SEC_TLS;
+	a->smtp_port = atoi(argv[2]);
+	smtp_final_wait_ms = 1500;
+	ui_db = store_open();
+	if (!strcmp(argv[3], "add") && argc > 5)
+		return queue_one(a, argv[4], argv[5], 60000) ? 0 : 1;
+	store_ops_idle(ui_db);
+	sync_retry(a);
+	spin_until_sent(argc > 4 ? atoi(argv[4]) * 1000 : 5000);
+	sqlite3_stmt *s;
+	sqlite3_prepare_v2(ui_db, "SELECT COALESCE(SUM(state=0),0), COALESCE(SUM(state=2),0) FROM ops WHERE kind=5", -1, &s, NULL);
+	sqlite3_step(s);
+	printf("waiting %d unknown %d\n", sqlite3_column_int(s, 0), sqlite3_column_int(s, 1));
+	sqlite3_finalize(s);
+	store_close(ui_db);
+	return 0;
 }
 
 static int t_idle(int argc, char **argv)
@@ -958,7 +1609,7 @@ static gboolean send_ok(Account *a, const char *subject)
 	GPtrArray *r = g_ptr_array_new();
 	g_ptr_array_add(r, "mere@example.org");
 	GError *e = NULL;
-	gboolean ok = b && account_smtp(a, r, b, &e);
+	gboolean ok = b && account_smtp(a, r, b, NULL, NULL, &e);
 	if (!ok)
 		printf("  SMTP %s: %s\n", a->email, e ? e->message : "?");
 	g_clear_error(&e);
@@ -1204,6 +1855,12 @@ int main(int argc, char **argv)
 		r = t_smtp(argc, argv);
 	} else if (!strcmp(what, "sync") && argc >= 4) {
 		r = t_sync(argc, argv);
+	} else if (!strcmp(what, "faults")) {
+		r = t_faults(argc, argv);
+	} else if (!strcmp(what, "queue") && argc >= 4) {
+		r = t_queue(argc, argv);
+	} else if (!strcmp(what, "ops")) {
+		r = t_ops(argc, argv);
 	} else if (!strcmp(what, "idle") && argc >= 4) {
 		r = t_idle(argc, argv);
 	} else if (!strcmp(what, "oauth")) {

@@ -35,7 +35,7 @@ struct Viewer {
 	Message *parsed;
 	GArray *thread;
 	char *initials;
-	gboolean remote_ok, is_draft;
+	gboolean remote_ok, is_draft, is_outbox, may_be_sent;
 	char *html;                 /* the HTML shown, for loading it again with pictures */
 #ifdef HAVE_WEBKIT
 	MailWeb *web;               /* (made the first time an HTML message is shown) */
@@ -339,6 +339,10 @@ static void show_html(Viewer *v, const char *html)
 static void on_load_remote(GtkButton *b, Viewer *v)
 {
 	(void)b;
+	if (v->is_draft && v->is_outbox && v->may_be_sent) {
+		window_ask_unknown(v->msg);
+		return;
+	}
 	if (v->is_draft) {
 		compose_from(C_DRAFT, v->msg, v->parsed);
 		return;
@@ -720,8 +724,26 @@ static void render(Viewer *v, GBytes *raw)
 	char *text = p ? mime_part_text(p) : g_strdup("");
 	gtk_widget_hide(v->banner);
 	if (v->is_draft) {
-		gtk_label_set_text(GTK_LABEL(v->banner_label), "This message is a draft.");
-		gtk_button_set_label(GTK_BUTTON(v->banner_btn), "Edit");
+		Op *o = v->is_outbox ? store_op_for_local(ui_db, v->msg) : NULL;
+		char *when = NULL;
+		if (o && o->next_at > g_get_real_time() / G_USEC_PER_SEC) {
+			GDateTime *d = g_date_time_new_from_unix_local(o->next_at);
+			when = g_date_time_format(d, "%-l:%M %P");
+			g_date_time_unref(d);
+		}
+		gboolean unknown = o && o->state == OP_UNKNOWN;
+		char *t = !v->is_outbox ? g_strdup("This message is a draft.")
+			  : unknown ? g_strdup("This may already have been sent.")
+			  : when ? g_strdup_printf("%s. Mail will try again at %s.\n%s",
+						  o->since && g_get_real_time() / G_USEC_PER_SEC - o->since > 86400 ? "Still not sent after more than a day" : "Not sent yet", when, o->note ? o->note : "")
+			  : o && o->error ? g_strdup_printf("This message couldn’t be sent: %s", o->error)
+			  : g_strdup("This message is waiting to be sent.");
+		gtk_label_set_text(GTK_LABEL(v->banner_label), t);
+		g_free(t);
+		g_free(when);
+		op_free(o);
+		v->may_be_sent = unknown;
+		gtk_button_set_label(GTK_BUTTON(v->banner_btn), unknown ? "Choose…" : "Edit");
 		gtk_widget_show_all(v->banner);
 	}
 	if (is_html) {
@@ -754,7 +776,8 @@ static void show_one(Viewer *v, gint64 msg)
 		return;
 	}
 	Folder *f = store_folder(ui_db, v->m->folder);
-	v->is_draft = f && f->role == ROLE_DRAFTS;
+	v->is_outbox = f && f->role == ROLE_OUTBOX;
+	v->is_draft = f && (f->role == ROLE_DRAFTS || v->is_outbox);
 	folder_free(f);
 	gtk_stack_set_visible_child_name(GTK_STACK(v->stack), "message");
 	gtk_widget_hide(v->details_grid);
@@ -879,10 +902,14 @@ Viewer *viewer_new(void)
 	v->banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	add_class(v->banner, "banner");
 	v->banner_label = gtk_label_new("");
+	gtk_label_set_line_wrap(GTK_LABEL(v->banner_label), TRUE);
+	gtk_label_set_width_chars(GTK_LABEL(v->banner_label), 24);
+	gtk_label_set_max_width_chars(GTK_LABEL(v->banner_label), 24);  /* (it gets all there is) */
 	gtk_label_set_xalign(GTK_LABEL(v->banner_label), 0);
 	gtk_box_pack_start(GTK_BOX(v->banner), v->banner_label, TRUE, TRUE, 0);
 	v->banner_btn = gtk_button_new_with_label("Load Remote Content");
 	g_signal_connect(v->banner_btn, "clicked", G_CALLBACK(on_load_remote), v);
+	gtk_widget_set_valign(v->banner_btn, GTK_ALIGN_CENTER);
 	gtk_box_pack_end(GTK_BOX(v->banner), v->banner_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(page), v->banner, FALSE, FALSE, 0);
 
