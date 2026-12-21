@@ -181,6 +181,8 @@ static gint by_due(gconstpointer a, gconstpointer b)
 
 static gboolean draw_ring(GtkWidget *da, cairo_t *cr, Item *it)
 {
+	if (!it->r)             /* (an empty new one, on its way out) */
+		return TRUE;
 	int wd = gtk_widget_get_allocated_width(da), ht = gtk_widget_get_allocated_height(da);
 	double cx = wd / 2.0, cy = ht / 2.0, r = 9;
 	GdkRGBA c, fg;
@@ -447,6 +449,19 @@ static void on_entry_activate(GtkEntry *e, Item *it)
 		new_reminder_after(r);
 	else
 		refresh(NULL);
+}
+
+/* Escape: done typing; an empty new one goes. */
+static gboolean on_entry_key(GtkWidget *e, GdkEventKey *k, Item *it)
+{
+	(void)e;
+	if (k->keyval != GDK_KEY_Escape || !it->r)
+		return FALSE;
+	if (commit(it))
+		gtk_widget_grab_focus(it->row);
+	else
+		refresh(NULL);
+	return TRUE;
 }
 
 static gboolean finish_ticked(gpointer u)
@@ -1100,6 +1115,7 @@ static Item *item_new(Reminder *r, int depth, gboolean show_list)
 	gtk_entry_set_has_frame(GTK_ENTRY(it->entry), FALSE);
 	gtk_entry_set_text(GTK_ENTRY(it->entry), r->title ? r->title : "");
 	g_signal_connect(it->entry, "activate", G_CALLBACK(on_entry_activate), it);
+	g_signal_connect(it->entry, "key-press-event", G_CALLBACK(on_entry_key), it);
 	g_signal_connect(it->entry, "focus-in-event", G_CALLBACK(on_entry_focus_in), it);
 	g_signal_connect(it->entry, "focus-out-event", G_CALLBACK(on_entry_focus_out), it);
 	it->sub = gtk_label_new("");
