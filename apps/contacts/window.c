@@ -163,9 +163,55 @@ void window_show(Contact *c)
 
 /* ---- Menus on a person ---- */
 
-static Contact *menu_contact;
+static Contact *menu_contact, *menu_group;
 
 static void act_edit(GtkMenuItem *i, gpointer u) { (void)i; (void)u; card_edit(TRUE); }
+
+void window_forget(Contact *c, Book *b)
+{
+	if (c && c == cur_person)
+		cur_person = NULL;
+	if (c && c == cur_group)
+		cur_group = NULL;
+	if (c && c == menu_contact)
+		menu_contact = NULL;
+	if (c && c == menu_group)
+		menu_group = NULL;
+	if (b && b == cur_book)
+		cur_book = NULL;
+}
+
+/* Undo and redo: a card or group made, changed, deleted, put in a group or imported. */
+static void undo(gboolean redo)
+{
+	if (card_undo_note(redo))
+		return;
+	if (card_editing()) {
+		window_status("Finish changing this card first.", FALSE);
+		gtk_widget_error_bell(main_window);
+		return;
+	}
+	g_autofree char *uid = NULL;
+	switch (store_undo(redo, &uid)) {
+	case FILE_UNDO_NONE:
+		gtk_widget_error_bell(main_window);
+		return;
+	case FILE_UNDO_CHANGED:
+		window_status(redo ? "That can’t be redone: the card has been changed since."
+				   : "That can’t be undone: the card has been changed since.", TRUE);
+		return;
+	case FILE_UNDO_FAILED:
+		window_status("The change couldn’t be saved. The disk may be full.", TRUE);
+		return;
+	case FILE_UNDO_DONE:
+		break;
+	}
+	Contact *c = uid ? contact_find(uid) : NULL;
+	window_reload_books();
+	if (c && !c->group)
+		window_show(c);
+	window_sync(FALSE);
+}
 
 static void delete_contact(Contact *c)
 {
@@ -174,7 +220,7 @@ static void delete_contact(Contact *c)
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
 					      "Delete the card “%s”?", c->display);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), c->book->account ?
-		"It's deleted from the server too, and from your other devices." : "This can't be undone.");
+		"It's deleted from the server too, and from your other devices." : "To bring it back, choose Undo before you quit Contacts.");
 	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
 	GtkWidget *d = gtk_dialog_add_button(GTK_DIALOG(m), "Delete", GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(d), "destructive-action");
@@ -381,7 +427,6 @@ static void group_rename(Contact *g)
 	gtk_widget_destroy(d);
 }
 
-static Contact *menu_group;
 static void act_rename_group(GtkMenuItem *i, gpointer u) { (void)i; (void)u; group_rename(menu_group); }
 static void act_export_group(GtkMenuItem *i, gpointer u)
 {
@@ -620,13 +665,8 @@ static void synced(SyncResult *r, gpointer u)
 	gtk_spinner_stop(GTK_SPINNER(status_spin));
 	gtk_widget_hide(status_spin);
 	if (r->changed->len || r->removed->len) {
-		Contact *keep = cur_person;
-		g_autofree char *uid = keep ? g_strdup(keep->uid) : NULL;
 		store_rescan();
 		store_watch(NULL);
-		cur_person = uid ? contact_find(uid) : NULL;
-		if (cur_group && !contact_find(cur_group->uid))
-			cur_group = NULL;
 		window_reload_books();
 	}
 	if (g_hash_table_size(r->errors)) {
@@ -752,6 +792,9 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	if (cmd && !(m & GDK_MOD1_MASK)) {
 		switch (k) {
 		case GDK_KEY_n: shift ? window_new_group() : window_new_contact(FALSE); return TRUE;
+		case GDK_KEY_z:
+			undo(shift);
+			return TRUE;
 		case GDK_KEY_f: gtk_widget_grab_focus(search); return TRUE;
 		case GDK_KEY_l: if (cur_person) card_edit(!card_editing()); return TRUE;
 		case GDK_KEY_o: window_import(NULL); return TRUE;
@@ -787,6 +830,8 @@ static void a_import(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void
 static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_export_all(NULL, NULL); }
 static void a_print(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; card_print(GTK_WINDOW(main_window)); }
 static void a_refresh(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_sync(TRUE); }
+static void a_undo(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; undo(FALSE); }
+static void a_redo(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; undo(TRUE); }
 static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
 
 /* Edit Card (Command-L) and Delete: the card shown, as the keys do */
@@ -811,6 +856,7 @@ static const GActionEntry actions[] = {
 	{"new-contact", a_new, NULL, NULL, NULL, {0}}, {"new-company", a_new_company, NULL, NULL, NULL, {0}},
 	{"new-group", a_new_group, NULL, NULL, NULL, {0}}, {"import", a_import, NULL, NULL, NULL, {0}},
 	{"export", a_export, NULL, NULL, NULL, {0}}, {"refresh", a_refresh, NULL, NULL, NULL, {0}},
+	{"undo", a_undo, NULL, NULL, NULL, {0}}, {"redo", a_redo, NULL, NULL, NULL, {0}},
 	{"find", a_find, NULL, NULL, NULL, {0}}, {"edit-card", a_edit_card, NULL, NULL, NULL, {0}},
 	{"delete", a_delete, NULL, NULL, NULL, {0}}, {"print", a_print, NULL, NULL, NULL, {0}},
 };
@@ -827,6 +873,7 @@ static const G4Menu menu[] = {
 	{"-", NULL, NULL}, {"Print…", "app.print", "<Primary>p"},
 	{"-", NULL, NULL}, {"Refresh", "app.refresh", "<Primary>r"},
 	{"Edit", NULL, NULL},
+	{"Undo", "app.undo", "<Primary>z"}, {"Redo", "app.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Delete", "app.delete", NULL}, {"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
 	{"Edit Card", "app.edit-card", "<Primary>l"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
@@ -888,14 +935,8 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 
 static void store_changed(void)
 {
-	g_autofree char *uid = cur_person ? g_strdup(cur_person->uid) : NULL;
-	cur_person = uid ? contact_find(uid) : NULL;
-	if (cur_group && !contact_find(cur_group->uid))
-		cur_group = NULL;
-	if (cur_book && !store_book_for_dir(cur_book->dir))
-		cur_book = NULL;
-	if (!card_editing())
-		window_reload_books();
+	/* (what's gone has been forgotten: window_forget) */
+	window_reload_books();
 }
 
 static void on_destroy(GtkWidget *w, gpointer u)

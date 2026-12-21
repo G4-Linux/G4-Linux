@@ -111,6 +111,7 @@ static void on_startup(GApplication *a, gpointer u)
 	prefs_load();
 	store_init();
 	store_load();
+	store_undo_start();
 	gdk_set_program_class("Contacts");
 	gtk_window_set_default_icon_name("g4-contacts");
 	static const GActionEntry acts[] = {{.name = "show-card", .activate = act_show, .parameter_type = "s"}};

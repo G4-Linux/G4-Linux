@@ -3,6 +3,7 @@
  * per address book, a .vcf file per card. Groups are cards too, as Apple's and the
  * vCard 4.0 standard make them: X-ADDRESSBOOKSERVER-KIND:group (or KIND:group) with
  * a line naming each member by UID. */
+#define FILE_UNDO_CODE
 #include "contacts.h"
 
 #include <errno.h>
@@ -78,6 +79,7 @@ static void contact_free(Contact *c)
 	if (!c)
 		return;
 	card_forget(c);
+	window_forget(c, NULL);
 	contact_clear(c);
 	vcard_free(c->card);
 	g_clear_object(&c->photo);
@@ -89,6 +91,7 @@ static void book_free(Book *b)
 {
 	if (!b)
 		return;
+	window_forget(NULL, b);
 	g_ptr_array_unref(b->cards);
 	g_free(b->dir);
 	g_free(b->id);
@@ -339,6 +342,35 @@ static Book *book_from(VdirInfo *i)
 	return b;
 }
 
+/* A card changed by something else (the sync, another program): the same Contact, with what's in the file now.
+ * The window may be showing it, or somebody changing it: what they've typed stays (card_merge), and goes
+ * with this at Done. A picture they've chosen is kept too. */
+static void take_over(Contact *c, Contact *now)
+{
+	card_merge(c, now);
+	VCard *was = c->card;
+	c->card = now->card;
+	now->card = was;
+	c->mtime = now->mtime;
+	c->size = now->size;
+	if (c->photo_new) {
+		vcard_remove(c->card, "PHOTO");
+		VProp *p = vcard_get(was, "PHOTO");
+		if (p) {
+			g_autofree char *line = g_strdup(p->value);
+			VProp *n = vprop_new("PHOTO", line);
+			for (guint i = 0; i < p->params->len; i++)
+				g_ptr_array_add(n->params, g_strdup(p->params->pdata[i]));
+			vcard_add(c->card, n);
+		}
+	} else {
+		g_clear_object(&c->photo);
+		c->photo_tried = FALSE;
+	}
+	contact_free(now);
+	contact_refresh(c);
+}
+
 void store_reload_book(Book *b)
 {
 	VdirInfo *i = vdir_info(b->dir);
@@ -363,7 +395,13 @@ void store_reload_book(Book *b)
 			if (g_stat(path, &st) == 0 && (gint64)st.st_mtim.tv_sec * 1000000 + st.st_mtim.tv_nsec / 1000 == old->mtime &&
 			    st.st_size == old->size)
 				continue;
+			Contact *now = read_card(b, name);
+			if (now) {
+				take_over(old, now);
+				continue;
+			}
 			g_ptr_array_remove(b->cards, old);
+			continue;
 		}
 		Contact *c = read_card(b, name);
 		if (c)
@@ -371,8 +409,10 @@ void store_reload_book(Book *b)
 	}
 	if (d)
 		g_dir_close(d);
+	/* (one deleted elsewhere while it's being changed here is kept: Done writes it again) */
 	for (guint k = 0; k < b->cards->len; k++)
-		if (!g_hash_table_contains(seen, ((Contact *)b->cards->pdata[k])->file))
+		if (!g_hash_table_contains(seen, ((Contact *)b->cards->pdata[k])->file) &&
+		    !(card_editing() && card_contact() == b->cards->pdata[k]))
 			g_ptr_array_remove_index(b->cards, k--);
 }
 
@@ -627,6 +667,25 @@ static void write_fields(Contact *c)
 	}
 }
 
+static char *made_uid;          /* the card just made, until it's first changed */
+
+/* The same card, whenever it was last changed. */
+static gboolean same_but_rev(const char *a, const char *b)
+{
+	while (*a || *b) {
+		if (g_str_has_prefix(a, "REV:"))
+			a += strcspn(a, "\n"), a += *a == '\n';
+		if (g_str_has_prefix(b, "REV:"))
+			b += strcspn(b, "\n"), b += *b == '\n';
+		gsize n = strcspn(a, "\n"), m = strcspn(b, "\n");
+		if (n != m || memcmp(a, b, n))
+			return FALSE;
+		a += n + (a[n] == '\n');
+		b += m + (b[m] == '\n');
+	}
+	return TRUE;
+}
+
 gboolean contact_save(Contact *c, GError **err)
 {
 	if (!book_writable(c->book)) {
@@ -692,7 +751,23 @@ gboolean contact_save(Contact *c, GError **err)
 	set_text(c->card, "REV", rev);
 	g_autofree char *text = vcard_write(v);
 	g_autofree char *path = g_build_filename(c->book->dir, c->file, NULL);
-	if (!vdir_write(path, text, strlen(text), err))
+	c->photo_new = FALSE;
+	/* Done, and nothing changed: nothing to write, to undo or to send. */
+	g_autofree char *old = NULL;
+	if (g_file_get_contents(path, &old, NULL, NULL) && same_but_rev(old, text)) {
+		contact_refresh(c);
+		return TRUE;
+	}
+	/* (a new card and what's first typed in it are one change) */
+	if (made_uid && !g_strcmp0(made_uid, c->uid)) {
+		file_undo_tag("new card", 0);
+		if (old)
+			g_clear_pointer(&made_uid, g_free);
+	}
+	FileChange *fc = file_undo_begin(path);
+	gboolean ok = vdir_write(path, text, strlen(text), err);
+	file_undo_end(fc);
+	if (!ok)
 		return FALSE;
 	GStatBuf st;
 	if (g_stat(path, &st) == 0) {
@@ -729,6 +804,8 @@ Contact *contact_new(Book *b, gboolean company)
 		c->first = g_strdup("");
 		c->last = g_strdup("");
 	}
+	g_free(made_uid);
+	made_uid = g_strdup(c->uid);
 	GError *err = NULL;
 	if (!contact_save(c, &err)) {
 		g_printerr("g4-contacts: %s\n", err->message);
@@ -764,7 +841,11 @@ gboolean contact_delete(Contact *c, GError **err)
 {
 	Book *b = c->book;
 	g_autofree char *path = g_build_filename(b->dir, c->file, NULL);
-	if (g_unlink(path) != 0 && errno != ENOENT) {
+	FileChange *fc = file_undo_begin(path);
+	int gone = g_unlink(path) == 0 ? 0 : errno;
+	file_undo_end(fc);
+	if (gone && gone != ENOENT) {
+		errno = gone;
 		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), "Couldn't delete the card: %s", g_strerror(errno));
 		return FALSE;
 	}
@@ -783,6 +864,45 @@ gboolean contact_delete(Contact *c, GError **err)
 			}
 	}
 	return TRUE;
+}
+
+/* ---- Undo ---- */
+
+static void undo_wrote(const char *path)
+{
+	for (guint i = 0; i < books->len; i++) {
+		Book *b = books->pdata[i];
+		for (guint k = 0; k < b->cards->len; k++) {
+			Contact *c = b->cards->pdata[k];
+			g_autofree char *p = g_build_filename(b->dir, c->file, NULL);
+			if (!strcmp(p, path))
+				c->mtime = 0;           /* (read again, however quick this was) */
+		}
+	}
+}
+
+void store_undo_start(void) { file_undo_start(); }
+
+FileUndoResult store_undo(gboolean redo, char **uid)
+{
+	*uid = NULL;
+	g_autofree char *path = NULL;
+	FileUndoResult r = file_undo(redo, undo_wrote, &path);
+	if (r != FILE_UNDO_DONE)
+		return r;
+	store_rescan();
+	for (guint i = 0; path && i < books->len; i++) {
+		Book *b = books->pdata[i];
+		for (guint k = 0; k < b->cards->len; k++) {
+			Contact *c = b->cards->pdata[k];
+			g_autofree char *p = g_build_filename(b->dir, c->file, NULL);
+			if (!strcmp(p, path)) {
+				g_free(*uid);
+				*uid = g_strdup(c->uid);
+			}
+		}
+	}
+	return r;
 }
 
 void group_add(Contact *g, Contact *c)
@@ -877,6 +997,7 @@ gboolean contact_set_photo(Contact *c, const char *path, GError **err)
 		g_ptr_array_add(p->params, g_strdup("TYPE=JPEG"));
 	}
 	vcard_add(c->card, p);
+	c->photo_new = TRUE;
 	g_clear_object(&c->photo);
 	c->photo_tried = FALSE;
 	return TRUE;
@@ -884,6 +1005,7 @@ gboolean contact_set_photo(Contact *c, const char *path, GError **err)
 
 void contact_clear_photo(Contact *c)
 {
+	c->photo_new = TRUE;
 	vcard_remove(c->card, "PHOTO");
 	g_clear_object(&c->photo);
 	c->photo_tried = FALSE;
@@ -941,8 +1063,10 @@ int import_vcf(const char *path, Book *into, GError **err)
 		g_autofree char *file = old ? g_strdup(old->file) : vdir_item_name(uid, ".vcf");
 		g_autofree char *out = g_build_filename(into->dir, file, NULL);
 		g_autofree char *data = vcard_write(v);
+		FileChange *fc = file_undo_begin(out);
 		if (vdir_write(out, data, strlen(data), NULL))
 			n++;
+		file_undo_end(fc);
 	}
 	store_reload_book(into);
 	return n;

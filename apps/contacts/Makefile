@@ -42,10 +42,16 @@ g4-contacts: $(OBJ) $(KC_OBJ)
 kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(SRC:.c=.o): contacts.h ../dav/dav.h Makefile
+$(SRC:.c=.o): contacts.h fileundo.h textundo.h ../dav/dav.h Makefile
 
 dav-%.o: ../dav/%.c ../dav/dav.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+# undo and the sync, against a server of its own (scripts/tests/contacts-undo-sync.sh)
+contacts-test: test.o vcard.o store.o $(DAV:%.c=dav-%.o) $(KC_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test.o: contacts.h fileundo.h ../dav/dav.h Makefile
 
 install: g4-contacts
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications \
@@ -55,6 +61,6 @@ install: g4-contacts
 	install -m 644 g4-contacts.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/g4-contacts.svg
 
 clean:
-	rm -f g4-contacts $(OBJ) kc-client.o
+	rm -f g4-contacts contacts-test test.o $(OBJ) kc-client.o
 
 .PHONY: all install clean

@@ -28,6 +28,7 @@
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
 #include "../dav/dav.h"
+#include "fileundo.h"
 
 #define CONTACTS_APP_ID "org.g4linux.Contacts"
 #define CONTACTS_VERSION "1.0"
@@ -107,6 +108,7 @@ struct Contact {
 	gint64 mtime, size;     /* its file's, when read */
 	GdkPixbuf *photo;       /* its picture, once decoded */
 	gboolean photo_tried;
+	gboolean photo_new;     /* chosen or removed, not yet saved */
 };
 
 extern GPtrArray *books;                /* Book*, accounts' first, then On My Mac */
@@ -126,6 +128,9 @@ Contact *group_new(Book *b, const char *name);
 /* Write the card's fields back into its vCard, then to its file. */
 gboolean contact_save(Contact *c, GError **err);
 gboolean contact_delete(Contact *c, GError **err);
+void store_undo_start(void);            /* the window's changes can be undone from here on */
+/* After FILE_UNDO_DONE the cards have been read again; uid: the last one put back or changed, or NULL. */
+FileUndoResult store_undo(gboolean redo, char **uid);
 void contact_refresh(Contact *c);       /* the fields again from the vCard */
 void field_free(Field *f);
 Field *field_new(const char *label, const char *value);
@@ -152,6 +157,7 @@ extern GtkWidget *main_window;
 void window_new(void);
 void window_refresh(void);              /* the list again (and the card) */
 void window_show(Contact *c);           /* select a card */
+void window_forget(Contact *c, Book *b);        /* it's going away (one or the other) */
 void window_status(const char *msg, gboolean error);
 void window_sync(gboolean force);
 void window_import(const char *path);
@@ -168,6 +174,8 @@ GtkWidget *card_new(void);
 void card_show(Contact *c);             /* NULL: none */
 void card_edit(gboolean on);            /* Edit, or Done */
 gboolean card_editing(void);
+gboolean card_undo_note(gboolean redo);
+void card_merge(Contact *c, Contact *now);      /* c has been changed elsewhere, to now */
 Contact *card_contact(void);
 void card_print(GtkWindow *parent);   /* File › Print */
 void card_forget(Contact *c);           /* it's going away */

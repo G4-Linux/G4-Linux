@@ -4,6 +4,7 @@
  * the birthday and the notes. Edit turns it into fields where it stands: a red minus
  * takes a line away, "add phone" (and so on) adds one, and the labels can be any word. */
 #include "contacts.h"
+#include "textundo.h"
 #include "g4print.h"
 
 #include <stdlib.h>
@@ -35,6 +36,16 @@ Contact *card_contact(void)
 gboolean card_editing(void)
 {
 	return editing && cur;
+}
+
+/* Undo, while the note's being typed: FALSE if it isn't. */
+gboolean card_undo_note(gboolean redo)
+{
+	if (!card_editing() || !e_note || !gtk_widget_has_focus(e_note))
+		return FALSE;
+	if (!(redo ? text_redo(GTK_TEXT_VIEW(e_note)) : text_undo(GTK_TEXT_VIEW(e_note))))
+		gtk_widget_error_bell(e_note);
+	return TRUE;
 }
 
 void card_forget(Contact *c)
@@ -544,6 +555,7 @@ static void build(void)
 		e_note = gtk_text_view_new();
 		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(e_note), GTK_WRAP_WORD_CHAR);
 		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(e_note)), cur->note ? cur->note : "", -1);
+		text_undo_attach(GTK_TEXT_VIEW(e_note));
 		GtkWidget *f = gtk_frame_new(NULL);
 		gtk_widget_set_size_request(f, -1, 70);
 		gtk_container_add(GTK_CONTAINER(f), e_note);
@@ -573,6 +585,99 @@ static char *entry_text(GtkWidget *e)
 		return NULL;
 	}
 	return s;
+}
+
+static gboolean same_field(const Field *a, const Field *b)
+{
+	if (g_strcmp0(a->value, b->value))
+		return FALSE;
+	for (int i = 0; i < 7; i++)
+		if (g_strcmp0(a->parts[i], b->parts[i]))
+			return FALSE;
+	return TRUE;
+}
+
+static gboolean has_field(GPtrArray *fields, const Field *f)
+{
+	for (guint i = 0; i < fields->len; i++)
+		if (same_field(fields->pdata[i], f))
+			return TRUE;
+	return FALSE;
+}
+
+/* The row as it was put there from f, not changed since. */
+static gboolean row_is(FRow *r, FieldKind k, const Field *f)
+{
+	if (r->kind != k)
+		return FALSE;
+	if (k != F_ADDRESS) {
+		g_autofree char *v = entry_text(r->value);
+		return !g_strcmp0(v, f->value);
+	}
+	GtkWidget *e[] = {r->street, r->city, r->region, r->code, r->country};
+	for (int i = 0; i < 5; i++) {
+		g_autofree char *v = entry_text(e[i]);
+		if (g_strcmp0(v ? v : "", f->parts[i + 2] ? f->parts[i + 2] : ""))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static void merge_entry(GtkWidget *e, const char *was, const char *now)
+{
+	g_autofree char *t = entry_text(e);
+	if (g_strcmp0(was ? was : "", now ? now : "") && !strcmp(t ? t : "", was ? was : ""))
+		gtk_entry_set_text(GTK_ENTRY(e), now ? now : "");
+}
+
+/* The card being changed here was changed elsewhere (another device, through the sync), from c to now: what's
+ * different there goes into the fields nobody has touched here, so that Done keeps both. */
+void card_merge(Contact *c, Contact *now)
+{
+	if (!card_editing() || c != cur || !e_first)
+		return;
+	merge_entry(e_first, c->first, now->first);
+	merge_entry(e_last, c->last, now->last);
+	merge_entry(e_org, c->org, now->org);
+	merge_entry(e_job, c->job, now->job);
+	merge_entry(e_nick, c->nickname, now->nickname);
+	if (g_strcmp0(c->bday, now->bday)) {
+		g_autofree char *t = entry_text(e_bday), *b = t ? parse_bday(t) : NULL;
+		if (!g_strcmp0(b && *b ? b : NULL, c->bday)) {
+			g_autofree char *n = bday_words(now->bday);
+			gtk_entry_set_text(GTK_ENTRY(e_bday), n ? n : "");
+		}
+	}
+	GtkTextBuffer *nb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(e_note));
+	GtkTextIter a, z;
+	gtk_text_buffer_get_bounds(nb, &a, &z);
+	g_autofree char *note = gtk_text_buffer_get_text(nb, &a, &z, FALSE);
+	if (g_strcmp0(c->note, now->note) && !strcmp(note, c->note ? c->note : ""))
+		gtk_text_buffer_set_text(nb, now->note ? now->note : "", -1);
+	for (int k = 0; k < F_KINDS; k++) {
+		for (guint i = 0; i < c->fields[k]->len; i++) {
+			Field *f = c->fields[k]->pdata[i];
+			for (guint j = 0; j < frows->len && !has_field(now->fields[k], f); j++) {
+				FRow *r = frows->pdata[j];
+				if (row_is(r, k, f)) {
+					gtk_widget_destroy(r->box);
+					g_ptr_array_remove_index(frows, j);
+					break;
+				}
+			}
+		}
+		for (guint i = 0; i < now->fields[k]->len; i++) {
+			Field *f = now->fields[k]->pdata[i];
+			gboolean there = has_field(c->fields[k], f);
+			for (guint j = 0; j < frows->len && !there; j++)
+				there = row_is(frows->pdata[j], k, f);
+			if (!there) {
+				FRow *r = add_frow(k, f);
+				gtk_box_pack_start(GTK_BOX(sections[k]), r->box, FALSE, FALSE, 0);
+				gtk_widget_show_all(r->box);
+			}
+		}
+	}
 }
 
 /* Done: what's in the fields becomes the card. */
