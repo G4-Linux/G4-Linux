@@ -1138,7 +1138,9 @@ static gboolean delete_local(GArray *ids)
 /* From the Trash, or from any mailbox with Delete Now: for good, so it asks. */
 static gboolean sure_forever(guint n)
 {
-	char *t = n == 1 ? g_strdup("Delete this message permanently?") : g_strdup_printf("Delete %'u messages permanently?", n);
+	char *many = g4_count(n);
+	char *t = n == 1 ? g_strdup("Delete this message permanently?") : g_strdup_printf("Delete %s messages permanently?", many);
+	g_free(many);
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
 	g_free(t);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s taken off the mail server too. You can’t undo this.", n == 1 ? "It’s" : "They’re");
@@ -1876,7 +1878,7 @@ static void update_title(void)
 	if (view.flagged)
 		total = order ? (int)order->len : 0;
 	char *t;
-	char *nt = g_strdup_printf("%'d", total);
+	char *nt = g4_count(total);
 	if (!view.name)
 		t = g_strdup(APP_NAME);
 	else if (unseen && view.role != ROLE_SENT && view.role != ROLE_DRAFTS)

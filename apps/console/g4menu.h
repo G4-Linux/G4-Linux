@@ -14,6 +14,9 @@
  *                                           (Pin Note or Unpin Note: a label that changes is a new item)
  *   {"{Decimal Places"} ... {"}"}           a submenu given here, its items until "}"
  *
+ * The labels are written in English and shown in the person's language (g4tr.h): the table needs no marks, since
+ * languages/g4tr.py finds it by its type. A label the program makes itself (g4_menu_part) it translates itself.
+ *
  * A key is written with Control (<Primary>), as GTK shows it in a window's own menu bar elsewhere ("Ctrl+N"),
  * and set for its action with Command (Super) as well, as the programs' own keys have always been; g4-shell
  * shows it as the Mac does, "⌘N". Cut, Copy, Paste and Select All are only shown, not set, so a text field
@@ -31,6 +34,7 @@
 #define G4MENU_H
 #include <gtk/gtk.h>
 #include <string.h>
+#include "g4tr.h"
 
 typedef struct {
 	const char *label, *action, *key;
@@ -104,8 +108,8 @@ static gboolean g4_menu_package(G4MenuPackage *pkg)
 		while ((v = strchr(v, '-')) && !g_ascii_isdigit(v[1]))
 			v++;
 		const char *r = v ? strstr(v + 1, "-r") : NULL;   /* ("Version 1 (r2)", as the Mac writes a build) */
-		pkg->version = !v ? NULL : r ? g_strdup_printf("Version %.*s (%s)", (int)(r - v - 1), v + 1, r + 1)
-				   : g_strdup_printf("Version %s", v + 1);
+		pkg->version = !v ? NULL : r ? g_strdup_printf(_("Version %.*s (%s)"), (int)(r - v - 1), v + 1, r + 1)
+				   : g_strdup_printf(_("Version %s"), v + 1);
 		pkg->licence = g4_menu_pkg_file(dir, "LICENSE");
 		pkg->what = g4_menu_pkg_file(dir, "DESCRIPTION");
 		found = TRUE;
@@ -147,10 +151,10 @@ static void g4_menu_about(GSimpleAction *a, GVariant *p, gpointer u)
 	if (!icon)
 		icon = gtk_window_get_default_icon_name();
 	g_autofree char *release = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME), *site = g_get_os_info(G_OS_INFO_KEY_HOME_URL);
-	g_autofree char *part = g_strdup_printf("Part of %s", release ? release : "G4 Linux");
-	g_autofree char *comments = pkg.what ? g_strdup_printf("%s\n\n%s", pkg.what, part) : g_strdup(part);
+	g_autofree char *part = g_strdup_printf(_("Part of %s"), release ? release : "G4 Linux");
+	g_autofree char *comments = pkg.what ? g_strdup_printf("%s\n\n%s", _(pkg.what), part) : g_strdup(part);
 	GtkLicense lt = g4_menu_licence(pkg.licence);
-	shown = g_object_new(GTK_TYPE_ABOUT_DIALOG, "program-name", g_get_application_name(), "version", pkg.version,
+	shown = g_object_new(GTK_TYPE_ABOUT_DIALOG, "program-name", _(g_get_application_name()), "version", pkg.version,
 			     "logo-icon-name", icon ? icon : g_get_prgname(), "comments", comments, "license-type", lt,
 			     "website", site ? site : "https://g4linux.com", "website-label", "g4linux.com", NULL);
 	if (lt == GTK_LICENSE_CUSTOM)   /* (one GTK has no words for: its name) */
@@ -265,6 +269,7 @@ static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 	for (guint i = 0; i < G_N_ELEMENTS(standard); i++)
 		if (!g_action_map_lookup_action(G_ACTION_MAP(app), standard[i].name))
 			g_action_map_add_action_entries(G_ACTION_MAP(app), &standard[i], 1, app);
+	g4_tr_init();
 	GMenu *own = g_menu_new(), *bar = g_menu_new(), *section = NULL;
 	GMenu *stack[4];
 	int depth = 0, menus = 0;
@@ -276,13 +281,13 @@ static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 		if (!m[i].action && strcmp(l, "-") && strcmp(l, "}") && l[0] != '{' && l[0] != '=') {   /* a menu */
 			GMenu *menu = menus++ ? g_menu_new() : g_object_ref(own);
 			if (menus > 1)
-				g_menu_append_submenu(bar, l, G_MENU_MODEL(menu));
+				g_menu_append_submenu(bar, _(l), G_MENU_MODEL(menu));
 			else if (!g_strcmp0(g_get_application_name(), g_get_prgname()))
 				g_set_application_name(l);   /* (what the window's own menu bar calls it, elsewhere) */
 			section = g_menu_new();
 			g_menu_append_section(menu, NULL, G_MENU_MODEL(section));
 			if (menus == 1 && !about) {   /* About NAME, first, a line below it */
-				g_autofree char *t = g_strdup_printf("About %s", l);
+				g_autofree char *t = g_strdup_printf(_("About %s"), _(l));
 				g_menu_append(section, t, "app.about");
 				g_object_unref(section);
 				section = g_menu_new();
@@ -300,7 +305,7 @@ static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 			g_object_unref(section);
 		} else if (l[0] == '{' && depth < 3) {                      /* a submenu, given here */
 			GMenu *sub = g_menu_new();
-			g_menu_append_submenu(section, l + 1, G_MENU_MODEL(sub));
+			g_menu_append_submenu(section, _(l + 1), G_MENU_MODEL(sub));
 			stack[++depth] = sub;
 			section = g_menu_new();
 			g_menu_append_section(sub, NULL, G_MENU_MODEL(section));
@@ -321,11 +326,11 @@ static void g4_menus_set(GtkApplication *app, const G4Menu *m, int n)
 			g_object_unref(part);
 		} else if (l[0] == '+') {                                 /* a submenu the program fills */
 			GMenu *sub = g_menu_new();
-			g_menu_append_submenu(section, l + 1, G_MENU_MODEL(sub));
+			g_menu_append_submenu(section, _(l + 1), G_MENU_MODEL(sub));
 			g_object_set_data_full(G_OBJECT(app), m[i].action, g_object_ref(sub), g_object_unref);
 			g_object_unref(sub);
 		} else {                                                  /* an item */
-			GMenuItem *it = g_menu_item_new(l, m[i].action);
+			GMenuItem *it = g_menu_item_new(_(l), m[i].action);
 			if (m[i].key)
 				g_menu_item_set_attribute(it, "accel", "s", m[i].key);
 			g_menu_append_item(section, it);
