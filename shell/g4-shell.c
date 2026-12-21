@@ -34,6 +34,7 @@
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
 #include "volume.h"
+#include "brightness.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
 #include <unistd.h>
@@ -4172,21 +4173,24 @@ static void set_sound(double v, int mute)
 	gtk_widget_queue_draw(sound_area);
 }
 
-/* ---- The volume keys, and the picture they bring up ---- */
+/* ---- The volume and brightness keys, and the picture they bring up ---- */
 
 /* As on the Mac: a dark rounded square low in the middle of the screen, a
- * speaker and sixteen blocks for the level, gone a moment after the last
- * press. With the compositor's glass, the frosted desktop under it, darkened;
+ * speaker (or a sun, for the screen's brightness) and sixteen blocks for the
+ * level, gone a moment after the last press. With the compositor's glass, the frosted desktop under it, darkened;
  * without, what is under it is copied as it appears, and darkened. */
 #define BEZEL 200
 static GtkWidget *bezel;
 static cairo_surface_t *bezel_under;
-static guint bezel_timer;
+static guint bezel_timer, bezel_follow;
+static double bright = -1;           /* shown instead of the volume, if 0 or more */
 
 static gboolean bezel_hide(gpointer u)
 {
 	(void)u;
 	bezel_timer = 0;
+	if (bezel_follow) g_source_remove(bezel_follow);
+	bezel_follow = 0;
 	gtk_widget_hide(bezel);
 	g_clear_pointer(&bezel_under, cairo_surface_destroy);
 	return G_SOURCE_REMOVE;
@@ -4212,6 +4216,21 @@ static void speaker(cairo_t *cr, double cx, double cy, int waves)
 	}
 }
 
+/* A sun: a disc and eight rays. */
+static void sun(cairo_t *cr, double cx, double cy)
+{
+	cairo_arc(cr, cx, cy, 15, 0, 2 * G_PI);
+	cairo_fill(cr);
+	cairo_set_line_width(cr, 5);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	for (int i = 0; i < 8; i++) {
+		double a = i * G_PI / 4;
+		cairo_move_to(cr, cx + 24 * cos(a), cy + 24 * sin(a));
+		cairo_line_to(cr, cx + 33 * cos(a), cy + 33 * sin(a));
+		cairo_stroke(cr);
+	}
+}
+
 static gboolean on_bezel_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -4231,8 +4250,9 @@ static gboolean on_bezel_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	double level = muted ? 0 : CLAMP(volume, 0, 1);
 	int waves = level <= 0 ? 0 : level < .34 ? 1 : level < .67 ? 2 : 3;
 	cairo_set_source_rgba(cr, 1, 1, 1, .92);
-	speaker(cr, BEZEL / 2.0 - 2, 86, waves);
-	int lit = (int)lround(level * 16);
+	if (bright >= 0) sun(cr, BEZEL / 2.0, 86);
+	else speaker(cr, BEZEL / 2.0 - 2, 86, waves);
+	int lit = bright >= 0 ? brightness_blocks(bright) : (int)lround(level * 16);
 	for (int i = 0; i < 16; i++) {
 		cairo_rectangle(cr, 21 + i * 10, 160, 8, 8);
 		cairo_set_source_rgba(cr, 1, 1, 1, i < lit ? .92 : .22);
@@ -4271,9 +4291,12 @@ static void show_bezel(void)
 
 /* The keys (on the PowerBook, F3 to F5): down and up in sixteenths, either
  * bringing the sound back if it was off, and mute. */
-static KeyCode key_up, key_down, key_mute;
+static KeyCode key_up, key_down, key_mute, key_brighter, key_dimmer;
 static void volume_key(KeyCode k)
 {
+	bright = -1;
+	if (bezel_follow) g_source_remove(bezel_follow);
+	bezel_follow = 0;
 	static double before = .5;           /* for a control with no on/off switch */
 	if (hardware_test) {                 /* the preview: no sound card */
 		if (k == key_mute)
@@ -4302,14 +4325,38 @@ static void volume_key(KeyCode k)
 	show_bezel();
 }
 
+/* The brightness keys (F1 and F2): pbbuttonsd changes the level (brightness.h); here,
+ * the picture, following it for as long as it's up. */
+static gboolean follow_brightness(gpointer u)
+{
+	(void)u;
+	double v = brightness_read();
+	if (v >= 0 && brightness_blocks(v) != brightness_blocks(bright))
+		gtk_widget_queue_draw(bezel);
+	if (v >= 0) bright = v;
+	return G_SOURCE_CONTINUE;       /* (until the picture goes: bezel_hide) */
+}
+
+static void brightness_key(void)
+{
+	double v = brightness_read();
+	if (v < 0)
+		return;                 /* no backlight: a desktop Mac, a keyboard that has the keys */
+	bright = v;
+	show_bezel();
+	if (!bezel_follow) bezel_follow = g_timeout_add(50, follow_brightness, NULL);
+}
+
 static void grab_volume_keys(void)
 {
 	key_up = XKeysymToKeycode(dpy, XF86XK_AudioRaiseVolume);
 	key_down = XKeysymToKeycode(dpy, XF86XK_AudioLowerVolume);
 	key_mute = XKeysymToKeycode(dpy, XF86XK_AudioMute);
-	KeyCode keys[] = {key_up, key_down, key_mute};
+	key_brighter = XKeysymToKeycode(dpy, XF86XK_MonBrightnessUp);
+	key_dimmer = XKeysymToKeycode(dpy, XF86XK_MonBrightnessDown);
+	KeyCode keys[] = {key_up, key_down, key_mute, key_brighter, key_dimmer};
 	gdk_x11_display_error_trap_push(gdk_display_get_default());
-	for (int i = 0; i < 3; i++)
+	for (guint i = 0; i < G_N_ELEMENTS(keys); i++)
 		if (keys[i])
 			XGrabKey(dpy, keys[i], AnyModifier, root, False, GrabModeAsync, GrabModeAsync);
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
@@ -5237,6 +5284,11 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	if (ev->type == KeyPress && ev->xkey.keycode &&
 	    (ev->xkey.keycode == key_up || ev->xkey.keycode == key_down || ev->xkey.keycode == key_mute)) {
 		volume_key(ev->xkey.keycode);
+		return GDK_FILTER_REMOVE;
+	}
+	if (ev->type == KeyPress && ev->xkey.keycode &&
+	    (ev->xkey.keycode == key_brighter || ev->xkey.keycode == key_dimmer)) {
+		brightness_key();
 		return GDK_FILTER_REMOVE;
 	}
 	/* Command-Shift-3, 4 and 5, Command-Space, Command-Control-Escape (capture.h). */
