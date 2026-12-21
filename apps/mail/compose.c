@@ -15,6 +15,7 @@
  * A mailto: link may fill in the addresses, subject and text, never attachments:
  * a link can't make Mail send your files. */
 #include "mail.h"
+#include "textundo.h"
 #include <glib/gstdio.h>
 
 typedef struct {
@@ -589,6 +590,11 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, Compose *c)
 			compose_destroy(c);
 		return TRUE;
 	}
+	/* from the Subject, on to the message (From is a pop-up that's seldom wanted) */
+	if (k == GDK_KEY_Tab && !mods && gtk_window_get_focus(GTK_WINDOW(c->win)) == c->subject) {
+		gtk_widget_grab_focus(c->body);
+		return TRUE;
+	}
 	return FALSE;
 }
 
@@ -635,6 +641,22 @@ static void act_send(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void
 static void act_attach(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; on_attach(c); }
 static void act_save_draft(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; save_draft(c); }
 
+static void act_undo(GSimpleAction *a, GVariant *v, gpointer c)
+{
+	(void)a;
+	(void)v;
+	if (!text_undo(GTK_TEXT_VIEW(((Compose *)c)->body)))
+		gtk_widget_error_bell(((Compose *)c)->body);
+}
+
+static void act_redo(GSimpleAction *a, GVariant *v, gpointer c)
+{
+	(void)a;
+	(void)v;
+	if (!text_redo(GTK_TEXT_VIEW(((Compose *)c)->body)))
+		gtk_widget_error_bell(((Compose *)c)->body);
+}
+
 /* Close, as Command-W: it asks about the draft first */
 static void act_close(GSimpleAction *a, GVariant *v, gpointer data)
 {
@@ -653,6 +675,7 @@ static Compose *compose_window(Account *a)
 	/* the menu bar's Send, Attach Files…, Save and Close are this window's (win.*) */
 	const GActionEntry actions[] = {
 		{"send", act_send, NULL, NULL, NULL, {0}}, {"attach", act_attach, NULL, NULL, NULL, {0}},
+		{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
 		{"save-draft", act_save_draft, NULL, NULL, NULL, {0}}, {"close", act_close, NULL, NULL, NULL, {0}},
 	};
 	g_action_map_add_action_entries(G_ACTION_MAP(c->win), actions, G_N_ELEMENTS(actions), c);
@@ -739,6 +762,7 @@ static Compose *compose_window(Account *a)
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(c->body), 14);
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(c->body), 14);
 	c->buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->body));
+	text_undo_attach(GTK_TEXT_VIEW(c->body));
 	g_signal_connect_swapped(c->buf, "changed", G_CALLBACK(changed), c);
 	GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
 	add_class(sc, "compose-body");
@@ -859,6 +883,7 @@ void compose_new(Account *a, const char *mailto, char **attach)
 		add_file(c, attach[i]);
 	refresh_attachments(c);
 	c->dirty = FALSE;
+	text_undo_clear(GTK_TEXT_VIEW(c->body));
 	set_title(c);
 	gtk_widget_grab_focus(c->to);
 	gtk_window_present(GTK_WINDOW(c->win));
@@ -1085,6 +1110,7 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 	msg_free(row);
 	set_title(c);
 	c->dirty = FALSE;
+	text_undo_clear(GTK_TEXT_VIEW(c->body));
 	gtk_widget_grab_focus(kind == C_FORWARD || !*gtk_entry_get_text(GTK_ENTRY(c->to)) ? c->to : c->body);
 	gtk_window_present(GTK_WINDOW(c->win));
 }
