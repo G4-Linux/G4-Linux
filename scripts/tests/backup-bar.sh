@@ -37,7 +37,9 @@ gcc -shared -fPIC -o $T/looks.so $T/looks.c -ldl || exit 2
 export PATH=$T/bin:$PATH LOOKS=$T/looks XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_RUNTIME_DIR=$T/run NO_AT_BRIDGE=1 G4_SHELL_TEST=1
 D=; for n in $(seq 231 260); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
 Xvfb :$D -screen 0 1024x768x24 -noreset -nolisten tcp > /dev/null 2>&1 & X=$!; sleep 1; export DISPLAY=:$D
-up() { group_stop $S; GTK_THEME=${THEME:-G4} LD_PRELOAD=$T/looks.so setsid dbus-run-session -- $T/shell/g4-shell > $T/log 2>&1 & S=$!; sleep 4; kill -0 $S || { tail -5 $T/log; exit 2; }; bar > $T/without; }
+# (a busy machine can take longer than any fixed wait to draw the bar: until something is there, and it stays as it is)
+settled() { local a= b i; for i in $(seq 60); do b=$(bar); [ "$b" = "$a" ] && [ "$(convert $T/bar.png -format '%k' info:)" -gt 1 ] && { echo "$b" > $T/without; return; }; a=$b; sleep 1; done; echo "the bar never settled"; tail -5 $T/log; exit 2; }
+up() { group_stop $S; GTK_THEME=${THEME:-G4} LD_PRELOAD=$T/looks.so setsid dbus-run-session -- $T/shell/g4-shell > $T/log 2>&1 & S=$!; sleep 4; kill -0 $S || { tail -5 $T/log; exit 2; }; settled; }
 say() { printf '%s\n' "$2" > $K/$1.new; mv $K/$1.new $K/$1; }        # (as keys_write_at does)
 # The bar's right-hand side but for the clock; is the item there: is it wider than without?
 bar() { import -window root -crop 360x22+664+0 +repage $T/bar.png; convert $T/bar.png -format '%#' info:; }
