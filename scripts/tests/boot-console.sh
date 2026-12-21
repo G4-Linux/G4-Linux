@@ -62,8 +62,8 @@ elif [ -n "$disk" ]; then
   read -r off size < <(python3 "$ROOT/scripts/tests/apm-partition.py" "$disk" g4linux)
   loop=$(sudo losetup -f --show -r -o "$off" --sizelimit "$size" "$disk")
   mnt="$T/mnt"; mkdir -p "$mnt"
-  if sudo mount -r "$loop" "$mnt" 2>/dev/null && [ -f "$mnt/boot/grub/grub.cfg" ]; then
-    sudo cp "$mnt/boot/grub/grub.cfg" "$T/grub.cfg"
+  if sudo mount -r -o noload "$loop" "$mnt" 2>/dev/null && [ -f "$mnt/boot/grub/grub.cfg" ]; then
+    sudo cat "$mnt/boot/grub/grub.cfg" > "$T/grub.cfg"   # (ours to read: GRUB keeps it 0600)
     k=$(awk '$1 == "linux" { print $2; exit }' "$T/grub.cfg"); i=$(awk '$1 == "initrd" { print $2; exit }' "$T/grub.cfg")
     sudo cp "$mnt$k" "$T/vmlinux"; [ -n "$i" ] && sudo cp "$mnt$i" "$T/initrd"
     sudo chown "$(id -u)" "$T"/*
