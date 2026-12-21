@@ -9,8 +9,8 @@ code 2.52.6 actually has and the features this build compiles in.
 Markers for scripts/security/webkit-watch.py (it reports only what is newer than these, and any CVE id not
 in this file):
 - webkit-watch: webkitglib/2.52 03b8919f00ffb620ffcd1c2e073610fa2c5d167b
-- webkit-watch: webkitglib/2.54 4bd62eaed7ad38e87817e40b582119fabb89827e
-- webkit-watch: apple-notes-through 2026-12-14
+- webkit-watch: webkitglib/2.54 192aa27bf2301981ff5aafb3e029623587328988
+- webkit-watch: apple-notes-through 2026-12-21
 
 ## Summary
 
@@ -139,6 +139,40 @@ place, caught by verify.py or by eye and redone by hand; two others with the sam
 Dropped from the round: 169e6e30662d (transcodeChosenFiles is PLATFORM(MAC) only), e64a4f86c077
 (CVE-2026-112666: 2.52 has no customizable-select ::checkmark), 20b4e50ef04a (superseded upstream by the change
 in 0148), c622873bef10 (CVE-2026-112653: DFG-only barrier elision).
+
+## Patches 0152-0166 (round of 22 December 2026, in r430)
+
+webkitglib/2.54 from 4bd62eaed7ad to 192aa27bf230, and Apple's 27.3.1 notes of 21 December (one WebKit CVE,
+CVE-2026-145443: Private Relay, Apple only). This build now has the RegExp JIT (0036-0040), so YarrJIT.cpp fixes
+reach it; the DFG, FTL and WebAssembly are still not built. Upstream's new tests are in the patches.
+
+| Patch | What | Upstream | Port |
+|---|---|---|---|
+| 0152 | YARR EOL string list backtracking should use units of 16-bit words | 03ef54c14d64 | applied as published |
+| 0153 | RenderLayer negative-z paint list re-entrancy UAF | 0771dff3b3c8 | applied as published |
+| 0154 | Avoid running a page-defined Array.prototype getter while generating an IndexedDB index key | 48fa894536ed | applied as published |
+| 0155 | fastArrayJoin needs to double-check the structureID | 9748c971ae95 | second hunk placed by hand (2.52 has no holesKnownToBeOK reset there) |
+| 0156 | [JSC] Cancel Atomics.waitAsync tickets on the owning VM's thread | bb42a8b03708 | DeferredWorkTimer.h placed by hand (constructor not exported in 2.52) |
+| 0157 | Public API weak containers should take the API lock when clearing | d16ccb0fe260 | GLib half (JSManagedValue.mm is Cocoa only) |
+| 0158 | UserActionElementSet::hasFlag returns true even when the flag was never set | 7c5e34d56ff2 | applied as published |
+| 0159 | CSSPageRule.selectorText setter accepts general selectors | 49680f96a87d | CSSPageRule.cpp placed by hand (no protect() there in 2.52); changed WPT expectations left out |
+| 0160 | Removing all user content while a user script is being injected crashes WebUserContentController::forEachUserScript() | d0e98de30bca | applied as published; the TestRunner addition left out |
+| 0161 | MediaSource destructor refs itself via sourceclose on the worker MediaSourceHandle path, causing a RefCounted RELEASE_ASSERT crash | 192aa27bf230 | applied as published |
+| 0162 | Permissions Policy parser issue leads to permission bypass | f5cff43a5094 | applied as published |
+| 0163 | AX: Use-after-free in <function> iterating a live <vector> freed by aria-owns re-entrancy | 27c6d2688e36 | applied as published |
+| 0164 | AX: Use-after-free in AXCoreObject::appendRadioButtonDescendants iterating a live accessibility children vector freed by aria-owns re-entrancy | c65a1535c0fb | applied as published |
+| 0165 | AX: getOrCreateSlow() resolves style for canvas fallback content while a caller holds a CheckedPtr to a renderer | 93e5bca8fa13 | AXObjectCache.cpp first hunk placed by hand (protectedDocument() in 2.52) |
+| 0166 | Type-check renderer in RenderLayerBacking::updateDirectlyCompositedBackgroundImage | 043a5c45d3e3 | placed by hand (2.52 also checks hasBackgroundImage() there) |
+
+Not taken from this range:
+- Not in this build: 097856c2defa (ANGLE), edd6d3718a6a (WebGPU), 9f9650327d68 and 728ab041ab08 (WebAssembly),
+  bad33b809ee3, a02cae685faa, 9a5e20b9b887 and aa68d8fc5553 (DFG/FTL), af555c7290fb (Web Extensions, Cocoa),
+  560c18069d76 (JIT cage, Apple hardware).
+- b51edc991750 (CachedScript buffer against a compiler thread): the concurrent reader is the WebAssembly source
+  provider, which isn't built.
+- Still to judge: 375ea3a88537 (uninitialised latency in the GPU process's audio proxy; one-line fix, doesn't
+  apply as is) and 0998448ff40d (Private Click Measurement, partly Cocoa).
+- Not security: the CMake, LBSE, hyphenation, icon database and test-bot commits.
 
 ## Queue: applicable, not yet ported
 
@@ -297,6 +331,7 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-43821 | Safari 26.6 | WebKit | No | iOS-only: network process temp-directory exemption (74d0c628ff2d) | none |
 | CVE-2026-64718 | Safari 26.6 | WebKit Canvas | No | Cocoa-only: PathCG (95f9f59bb141); G4 Linux draws with Cairo | none |
 | CVE-2026-64780 | WSA-2026-0006 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (OMG SIMD, 07b292e71f8a) | none |
+| CVE-2026-145443 | Safari 27.3.1 | WebKit | No | Apple-only: IP address exposed with iCloud Private Relay on (bug 336615) | none |
 | CVE-2026-65352 | iOS 26.6.1 | WebKit | No | Cocoa-only: iCloud Private Relay for WebTransport | none |
 | CVE-2026-84518 | Safari 27 | Safari | No | Safari application (not WebKit) | none |
 | CVE-2026-86872 | Safari 27 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (block types, 44781232833d) | none |

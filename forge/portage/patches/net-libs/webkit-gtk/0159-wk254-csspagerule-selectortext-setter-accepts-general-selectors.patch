@@ -1,0 +1,135 @@
+CSSPageRule.selectorText setter accepts general selectors
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://189000492); WebKit bug 328350.
+Upstream: 49680f96a87d on webkitglib/2.54 = 678277418da2 (321067.504@safari-7626-branch).
+Port:     CSSPageRule.cpp placed by hand (no protect() there in 2.52); changed WPT expectations left
+          out.
+Code:     WebCore/css/CSSPageRule.cpp, WebCore/css/CSSSelector.cpp,
+          WebCore/css/parser/CSSParser.cpp.
+Test:     included: LayoutTests/fast/css/page-rule-selector-text-general-selector-expected.txt,
+          LayoutTests/fast/css/page-rule-selector-text-general-selector.html.
+
+--- a/Source/WebCore/css/CSSPageRule.cpp
++++ b/Source/WebCore/css/CSSPageRule.cpp
+@@ -23,9 +23,11 @@
+ #include "CSSPageRule.h"
+ 
+ #include "CSSPageDescriptors.h"
++#include "CSSParser.h"
+ #include "CSSSelectorParser.h"
+ #include "CSSSerializationContext.h"
+ #include "CSSStyleSheet.h"
++#include "CSSTokenizer.h"
+ #include "CommonAtomStrings.h"
+ #include "Document.h"
+ #include "StyleProperties.h"
+@@ -65,13 +67,14 @@ void CSSPageRule::setSelectorText(const String& selectorText)
+ {
+     RefPtr sheet = parentStyleSheet();
+     RefPtr sheetContents = sheet ? &sheet->contents() : nullptr;
+-    auto selectorList = CSSSelectorParser::parseSelectorList(selectorText, parserContext(), sheetContents.get());
+-    if (!selectorList)
++    CSSTokenizer tokenizer(selectorText);
++    auto selectorList = CSSParser::parsePageSelector(tokenizer.tokenRange(), sheetContents.get());
++    if (selectorList.isEmpty())
+         return;
+ 
+     CSSStyleSheet::RuleMutationScope mutationScope(this);
+ 
+-    m_pageRule->wrapperAdoptSelectorList(WTF::move(*selectorList));
++    m_pageRule->wrapperAdoptSelectorList(WTF::move(selectorList));
+ }
+ 
+ String CSSPageRule::cssText() const
+--- a/Source/WebCore/css/CSSSelector.cpp
++++ b/Source/WebCore/css/CSSSelector.cpp
+@@ -257,7 +257,7 @@ unsigned CSSSelector::specificityForPage() const
+     for (const CSSSelector* component = this; component; component = component->precedingInComplexSelector()) {
+         switch (component->match()) {
+         case Match::Tag:
+-            s += tagQName().localName() == starAtom() ? 0 : 4;
++            s += component->tagQName().localName() == starAtom() ? 0 : 4;
+             break;
+         case Match::PagePseudoClass:
+             switch (component->pagePseudoClass()) {
+--- a/Source/WebCore/css/parser/CSSParser.cpp
++++ b/Source/WebCore/css/parser/CSSParser.cpp
+@@ -278,9 +278,11 @@ CSSSelectorList CSSParser::parsePageSelector(CSSParserTokenRange range, StyleShe
+     if (!range.atEnd())
+         return { }; // Parse error; extra tokens in @page selector
+ 
++    auto& defaultNamespace = styleSheet ? styleSheet->defaultNamespace() : starAtom();
++
+     std::unique_ptr<MutableCSSSelector> selector;
+     if (!typeSelector.isNull() && pseudo.isNull())
+-        selector = makeUnique<MutableCSSSelector>(QualifiedName(nullAtom(), typeSelector, styleSheet->defaultNamespace()));
++        selector = makeUnique<MutableCSSSelector>(QualifiedName(nullAtom(), typeSelector, defaultNamespace));
+     else {
+         selector = makeUnique<MutableCSSSelector>();
+         if (!pseudo.isNull()) {
+@@ -289,7 +291,7 @@ CSSSelectorList CSSParser::parsePageSelector(CSSParserTokenRange range, StyleShe
+                 return { };
+         }
+         if (!typeSelector.isNull())
+-            selector->appendTagInComplexSelector(QualifiedName(nullAtom(), typeSelector, styleSheet->defaultNamespace()));
++            selector->appendTagInComplexSelector(QualifiedName(nullAtom(), typeSelector, defaultNamespace));
+     }
+ 
+     selector->setForPage();
+--- /dev/null
++++ b/LayoutTests/fast/css/page-rule-selector-text-general-selector-expected.txt
+@@ -0,0 +1,20 @@
++Setting CSSPageRule.selectorText should only accept page selectors.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS rule.selectorText is ""
++PASS rule.selectorText is ""
++PASS rule.selectorText is ""
++PASS rule.selectorText is ""
++PASS rule.selectorText is ""
++PASS rule.selectorText is ""
++PASS internals.pageProperty('margin-left', 0) is "20"
++PASS rule.selectorText is ":first"
++PASS rule.selectorText is "named"
++PASS rule.selectorText is "named:left"
++PASS rule.selectorText is ""
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+--- /dev/null
++++ b/LayoutTests/fast/css/page-rule-selector-text-general-selector.html
+@@ -0,0 +1,30 @@
++<!DOCTYPE html>
++<style>
++@namespace ns url(http://example.com);
++@page { margin: 10px; }
++@page { margin: 20px; }
++</style>
++<script src="../../resources/js-test.js"></script>
++<script>
++description("Setting CSSPageRule.selectorText should only accept page selectors.");
++
++const sheet = document.styleSheets[0];
++const rule = sheet.cssRules[1];
++
++for (const selectorText of ["ns|* .cls", "ns|* :hover", "ns|* [b]", "div.cls", "a, b", ":hover"]) {
++    rule.selectorText = selectorText;
++    shouldBeEqualToString("rule.selectorText", "");
++}
++
++if (window.internals)
++    shouldBeEqualToString("internals.pageProperty('margin-left', 0)", "20");
++
++rule.selectorText = ":first";
++shouldBeEqualToString("rule.selectorText", ":first");
++rule.selectorText = "named";
++shouldBeEqualToString("rule.selectorText", "named");
++rule.selectorText = "named:left";
++shouldBeEqualToString("rule.selectorText", "named:left");
++rule.selectorText = "";
++shouldBeEqualToString("rule.selectorText", "");
++</script>

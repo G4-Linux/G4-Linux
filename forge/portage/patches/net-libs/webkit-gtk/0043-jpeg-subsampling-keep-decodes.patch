@@ -1,0 +1,100 @@
+0022's subsampled JPEGs are decoded once, not on every paint (G4 Linux, on top of 0022).
+The cause: a frame cached from a subsampled decode was marked partial. ImageDecoder's
+fetchFrameMetaDataAtIndex asks frameIsCompleteAtIndex, which looked at the decoder's own full-size
+buffer, never decoded on that path. So the next look at the frame (frameAtIndexCacheIfNeeded,
+from currentFrameOrientation on each draw) threw the image away, and the next draw decoded the JPEG
+again from the start in a new decoder. Scrolling 30 steps past a few photos meant 36 full decodes.
+- JPEGImageDecoder::frameIsCompleteAtIndex: a whole-image subsampled decode is a complete frame.
+- The decoder keeps each subsampled decode it makes, as it keeps its full-size frame, so any other
+  re-request (decoded-data pruning, a level asked again) costs nothing either.
+
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
+@@ -600,14 +600,23 @@ PlatformImagePtr JPEGImageDecoder::createFrameImageAtIndex(size_t index, Subsamp
+     if (level == SubsamplingLevel::Default || index)
+         return ScalableImageDecoder::createFrameImageAtIndex(index, level, options);
+ 
+-    // Only a fully received image is subsampled; until then it is drawn as it arrives.
++    // Only a fully received image is subsampled; until then it is drawn as it arrives. A level
++    // decoded before is handed out again, as the full-size frame is.
++    unsigned slot = static_cast<unsigned>(std::min(level, SubsamplingLevel::Last)) - 1;
+     RefPtr<const SharedBuffer> data;
+     {
+         Locker locker { m_lock };
+         if (failed() || !isAllDataReceived() || size().isEmpty())
+             data = nullptr;
+-        else
++        else {
+             data = m_data;
++            if (m_subsampledDataSize != data->size()) {
++                m_subsampledImages = { };
++                m_subsampledDataSize = data->size();
++            }
++            if (m_subsampledImages[slot])
++                return m_subsampledImages[slot];
++        }
+     }
+     if (!data)
+         return ScalableImageDecoder::createFrameImageAtIndex(index, SubsamplingLevel::Default, options);
+@@ -625,9 +634,32 @@ PlatformImagePtr JPEGImageDecoder::createFrameImageAtIndex(size_t index, Subsamp
+     }
+     if (!image)
+         return ScalableImageDecoder::createFrameImageAtIndex(index, SubsamplingLevel::Default, options);
++    {
++        Locker locker { m_lock };
++        m_subsampledImages[slot] = image;
++    }
+     return image;
+ }
+ 
++bool JPEGImageDecoder::frameIsCompleteAtIndex(size_t index) const
++{
++    // A subsampled decode of the whole image is a complete frame too, though this decoder's own
++    // full-size buffer may never have been decoded: taken for a partial frame, it was thrown away
++    // the next time the frame cache looked at it (on every paint) and decoded again.
++    if (ScalableImageDecoder::frameIsCompleteAtIndex(index))
++        return true;
++    if (index)
++        return false;
++    Locker locker { m_lock };
++    if (failed() || !isAllDataReceived())
++        return false;
++    for (const auto& image : m_subsampledImages) {
++        if (image)
++            return true;
++    }
++    return false;
++}
++
+ ScalableImageDecoderFrame* JPEGImageDecoder::frameBufferAtIndex(size_t index)
+ {
+     if (index)
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
+@@ -27,6 +27,7 @@
+ #pragma once
+ 
+ #include "ScalableImageDecoder.h"
++#include <array>
+ #include <stdio.h> // Needed by jpeglib.h for FILE.
+ 
+ // ICU defines TRUE and FALSE macros, breaking libjpeg v9 headers
+@@ -63,6 +64,7 @@ namespace WebCore {
+         // its size with libjpeg-turbo's DCT scaling. (G4 Linux)
+         IntSize frameSizeAtIndex(size_t, SubsamplingLevel) const final;
+         PlatformImagePtr createFrameImageAtIndex(size_t, SubsamplingLevel, const DecodingOptions&) final;
++        bool frameIsCompleteAtIndex(size_t) const final;
+         unsigned scaleDenominator() const { return m_scaleDenominator; }
+         // CAUTION: setFailed() deletes |m_reader|.  Be careful to avoid
+         // accessing deleted memory, especially when calling this from inside
+@@ -96,6 +98,10 @@ namespace WebCore {
+ 
+         std::unique_ptr<JPEGImageReader> m_reader;
+         unsigned m_scaleDenominator { 1 };
++        // Each subsampled decode made (levels 1 to 3), kept for the decoder's life like its
++        // full-size frame, and the data size they were made from. Guarded by m_lock.
++        std::array<PlatformImagePtr, 3> m_subsampledImages;
++        size_t m_subsampledDataSize { 0 };
+ #if USE(LCMS)
+         LCMSTransformPtr m_iccTransform;
+ #endif

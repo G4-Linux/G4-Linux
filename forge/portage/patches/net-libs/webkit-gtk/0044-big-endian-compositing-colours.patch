@@ -1,0 +1,47 @@
+Accelerated compositing in the right colours on big-endian machines (G4 Linux). Text came out pink
+with red stuck at 255: two channel-order bugs, one after the other.
+- TextureMapper: the ARGB-to-RGBA matrix for big-endian textures (Cairo's ARGB32 is A, R, G, B in
+  memory there, uploaded as GL_RGBA bytes) was the transpose of the right one; the shader computes
+  matrix * texel with the matrix column-major, so it gave B, A, R, G.
+- AcceleratedSurface: the shared-memory target reads the frame back as GL_BGRA bytes, which the UI
+  process reads as Cairo's ARGB32, A, R, G, B on big-endian: each pixel is now reversed after the read.
+Not covered: the DMA-BUF path maps buffers in the UI process as ARGB32 when the format is
+DRM_FORMAT_ARGB8888, which is little-endian by definition (on big-endian that's DRM_FORMAT_BGRA8888).
+
+--- a/Source/WebCore/platform/graphics/texmap/TextureMapper.cpp
++++ b/Source/WebCore/platform/graphics/texmap/TextureMapper.cpp
+@@ -466,8 +466,12 @@ static TransformationMatrix colorSpaceMatrixForFlags(OptionSet<TextureMapperFlag
+     TransformationMatrix matrix;
+     if (flags.contains(TextureMapperFlags::ShouldConvertTextureBGRAToRGBA))
+         matrix.setMatrix(0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+-    else if (flags.contains(TextureMapperFlags::ShouldConvertTextureARGBToRGBA))
+-        matrix.setMatrix(0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0);
++    else if (flags.contains(TextureMapperFlags::ShouldConvertTextureARGBToRGBA)) {
++        // The texel holds A, R, G, B in its r, g, b, a; the shader computes matrix * texel and the
++        // matrix goes to GL column-major (m11..m14 the first column): r <- g, g <- b, b <- a, a <- r.
++        // (G4 Linux: was the transpose, which gave B, A, R, G.)
++        matrix.setMatrix(0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
++    }
+ 
+     return matrix;
+ }
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
+@@ -514,6 +514,17 @@ AcceleratedSurface::RenderTargetSHMImage::~RenderTargetSHMImage()
+ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame(Vector<IntRect, 1>&& damageRects)
+ {
+     glReadPixels(0, 0, m_bitmap->size().width(), m_bitmap->size().height(), GL_BGRA, GL_UNSIGNED_BYTE, m_bitmap->mutableSpan().data());
++#if CPU(BIG_ENDIAN)
++    // GL_BGRA bytes are B, G, R, A; the UI process reads the buffer as Cairo's ARGB32, a native
++    // word per pixel, which on a big-endian machine is A, R, G, B in memory. (G4 Linux)
++    auto pixels = m_bitmap->mutableSpan();
++    for (size_t offset = 0; offset + 4 <= pixels.size(); offset += 4) {
++        uint32_t pixel;
++        memcpy(&pixel, pixels.data() + offset, 4);
++        pixel = __builtin_bswap32(pixel);
++        memcpy(pixels.data() + offset, &pixel, 4);
++    }
++#endif
+     RenderTargetShareableBuffer::didRenderFrame(WTF::move(damageRects));
+ }
+ 

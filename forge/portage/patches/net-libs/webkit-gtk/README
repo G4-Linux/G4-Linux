@@ -36,7 +36,7 @@ instructions.)
              colour profiles in the right byte order (TYPE_ARGB_8): a ProPhoto orange showed as
              223,0,41 instead of 255,114,0.
 0022         JPEGs decoded at the size they're shown (libjpeg-turbo DCT scaling, subsampling for
-             Cairo ports). WEBKIT_DISABLE_IMAGE_SUBSAMPLING=1 turns it off.
+             Cairo ports). WEBKIT_DISABLE_IMAGE_SUBSAMPLING=1 turns it off. Needs 0043.
 0023         images drawn with the cheap filter while the view scrolls, high quality once it
              stops. WEBKIT_HIGH_QUALITY_IMAGES_WHILE_SCROLLING=1 turns it off.
 0024         scrolling without accelerated compositing: the view's pixels moved on the X server
@@ -61,6 +61,17 @@ instructions.)
              Real 12" PowerBook (7447A, 998 MHz), best of 3: SunSpider 6523 ms with the C_LOOP
              LLInt (0018-0020 and a profile-guided build) -> 5320 ms; Octane 176.4 -> 215.1;
              regexp-dna 1158 -> 88 ms.
+0041         a scroll step repaints the scrollbar where its thumb was and is, not the whole
+             scrollbar (with a theme that has no steppers, as ours). Real 12" PowerBook, our
+             launch page, 64 px a frame: 141-146 ms a frame -> 126-127 ms, 95th percentile
+             222-243 -> 191-198 ms.
+0043         0022's subsampled JPEGs are kept once decoded: they were taken for partial frames and
+             decoded again on every repaint while on screen (scroll frames of up to 1.5 s).
+0044-0045    accelerated compositing on big-endian: the right colours in the texture mapper and in
+             the read-back to the UI process, and off by default for apps that don't choose. (With
+             WebGL off, as here, it's off in any case.) Checked in emulation only.
+(0042, update rectangles packed into a smaller bitmap, made no difference on a PowerBook and is not
+here; there is no 0029 or 0026 either, a diagnostic and a patch that is part of 0024.)
 
 Speed notes (2026-12-18). Tried, but no help, so not added: -O3 (on the whole of
 JavaScriptCore or only the LLInt), and bmalloc instead of glibc malloc (malloc is ~1.5% of
@@ -79,3 +90,7 @@ Tools: overlay/.shchk/jsperf (not published).
              yet (use-after-free, data races with GC threads, IPC checks), the ones that apply to
              2.52. Gaps (0108-0109, 0137, 0141-0142) are on purpose. Each header says how it was
              ported; upstream's test is in the patch (LayoutTests/, JSTests/) where there is one.
+0152-0166    the next round, from webkitglib/2.54 up to 192aa27bf230 (21 Dec 2026): the RegExp JIT's
+             end-of-line string lists, Array.prototype.join, Atomics.waitAsync, weak API values,
+             paint order lists, IndexedDB keys, @page selectors, user scripts, MediaSource in
+             workers, Permissions-Policy parsing, accessibility. None has a CVE yet.
