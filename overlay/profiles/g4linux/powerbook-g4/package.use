@@ -139,6 +139,11 @@ app-office/homebank -ofx
 net-misc/remmina vnc rdp -appindicator
 # FreeRDP only as far as Remmina uses it: no SDL client, FUSE drive mapping or USB redirection.
 net-misc/freerdp:3 -sdl -fuse -usb
+# Liferea's GObject introspection needs JSON-GLib's (its .gir; and its typelib, 28 kB, for
+# Liferea's plugins).
+dev-libs/json-glib introspection
+# FileZilla's wxWidgets: GTK 3 on X, without SDL sound, OpenGL, spelling or GStreamer.
+x11-libs/wxGTK -sdl -opengl -spell -gstreamer
 
 # QuakeSpasm plays the shareware episode at once: its data as the default id1.
 games-fps/quake1-demodata symlink

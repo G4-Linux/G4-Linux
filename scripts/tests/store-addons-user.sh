@@ -67,8 +67,9 @@ down)
 	for m in tmp/.X11-unix proc sys dev; do mountpoint -q "$R/$m" && sudo umount -l "$R/$m"; done
 	echo down ;;
 install)
-	sudo tar -x -C "$R" -f "$S/payload/$2.tar" && sudo chroot "$R" /usr/bin/env QEMU_CPU=7447a /sbin/ldconfig &&
-		echo "installed $2" ;;
+	# (and what Portage's postinst would do: the library cache, GSettings' compiled schemas)
+	sudo tar -x -C "$R" -f "$S/payload/$2.tar" && sudo chroot "$R" /usr/bin/env QEMU_CPU=7447a /bin/sh -c \
+		"/sbin/ldconfig && glib-compile-schemas /usr/share/glib-2.0/schemas" && echo "installed $2" ;;
 user) as_live "$2" ;;
 bg) echo "started group $(started "$S/bg-$(date +%s).log" "$2")" ;;
 stopbg) sudo kill -- -"$2" 2>/dev/null; sed -i "/^$2\$/d" "$PIDS" ;;

@@ -129,6 +129,10 @@ Linux's repository. Featured:
   see it everywhere. Remove it and G4 Linux's own look comes back.
 - **Help Improve G4 Linux**: see [Helping](#helping).
 
+Apps from other projects follow Light and Dark too. FileZilla, built
+on another toolkit, takes its colours when it starts: after switching between
+Light and Dark, quit and reopen it for its lists to match.
+
 ## Installing software
 
 G4 Linux's repository has thousands of programs and libraries, ready-built for

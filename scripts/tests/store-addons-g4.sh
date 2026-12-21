@@ -115,7 +115,7 @@ serve)
 	(cd "$DIR" && setsid python3 -m http.server $PORT --bind 0.0.0.0 > $V/http.log 2>&1 & echo $! > $V/http.pid)
 	sleep 1; echo "serving $DIR on $PORT" ;;
 install)
-	ser "t0=\$(date +%s); curl -fsS http://10.0.2.2:$PORT/$2.tar | tar -x -C / && ldconfig && echo installed $2 in \$((\$(date +%s) - t0)) s" 900 ;;
+	ser "t0=\$(date +%s); curl -fsS http://10.0.2.2:$PORT/$2.tar | tar -x -C / && ldconfig && glib-compile-schemas /usr/share/glib-2.0/schemas && echo installed $2 in \$((\$(date +%s) - t0)) s" 900 ;;
 run) ser "$2" "${3:-120}" ;;
 user)
 	# As the live account, with its session's display and bus (the command from a file it can read).

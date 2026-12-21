@@ -1,0 +1,22 @@
+Liferea: its item view drawn without accelerated compositing.
+
+With WebKitGTK's default policy, Liferea's item and feed views were composited through GL
+layers, which on big-endian PowerPC came out in the wrong colours: dark text pink, the red
+channel left full. G4 Linux's own WebKit programs (Browser, Mail) set the policy to never,
+and so now does Liferea: its pages draw as theirs do, correctly, and a G4's graphics lose
+nothing by it. (G4 Linux)
+
+--- a/src/webkit/webkit.c
++++ b/src/webkit/webkit.c
+@@ -643,6 +643,11 @@
+ 	webkit_settings_set_user_agent (settings, user_agent);
+ 	g_free (user_agent);
+ 
++	/* G4 Linux: pages drawn without accelerated compositing, as G4 Linux's own Browser and
++	   Mail draw them: its GL layers come out in the wrong colours on big-endian PowerPC
++	   (dark text pink), and on a G4's graphics they gain nothing. */
++	webkit_settings_set_hardware_acceleration_policy (settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
++
+ 	conf_signal_connect (
+ 		"changed::" DISABLE_JAVASCRIPT,
+ 		G_CALLBACK (liferea_webkit_disable_javascript_cb),

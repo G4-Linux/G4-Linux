@@ -26,7 +26,7 @@ ATOMS=("$@")
 	games-strategy/wesnoth games-strategy/freeciv games-simulation/lincity-ng games-strategy/lgeneral
 	games-action/chromium-bsu games-arcade/opentyrian games-puzzle/frozen-bubble games-puzzle/pingus
 	games-roguelike/nethack games-board/gnuchess games-board/xboard games-emulation/fceux games-emulation/mgba media-gfx/tuxpaint
-	app-office/homebank dev-util/geany app-cdr/xfburn x11-misc/grsync net-misc/remmina
+	app-office/homebank dev-util/geany app-cdr/xfburn x11-misc/grsync net-misc/remmina net-news/liferea net-ftp/filezilla
 	# G4 Linux's own add-ons that aren't on the disc (the disc's build makes the rest): Dictionary's words.
 	g4linux/dictionary-data
 )
@@ -77,6 +77,14 @@ if ! "$ROOT/scripts/tests/store-conf-check.sh" > "$L/store-conf-check" 2>&1; the
 	exit 1
 fi
 tail -n 1 "$L/store-conf-check" >> "$L/SUMMARY"
+# And each add-on's libraries: every one its packages need is on the disc or declared, so
+# comes with it (scripts/tests/store-needed-check.sh: no undeclared, automagic links).
+if ! "$ROOT/scripts/tests/store-needed-check.sh" > "$L/store-needed-check" 2>&1; then
+	grep FAIL "$L/store-needed-check" >&2
+	echo "== add-on library check FAILED: see out/logs/addons/store-needed-check" | tee -a "$L/SUMMARY" >&2
+	exit 1
+fi
+tail -n 1 "$L/store-needed-check" >> "$L/SUMMARY"
 # Store notes (for store.conf, from cubeengine.com/wiki/Performance_Guide, for a G4's 64 MB
 # GeForce FX / Radeon): sauerbraten's open= is
 #   sauerbraten -w800 -h600 -b16 -a0 -f0 "-xmaxtexsize 128; texcompress 128; shaderdetail 0; dynshadow 0; grass 0; waterreflect 0; waterrefract 0; vsync 0"

@@ -2,3 +2,8 @@
 # (WAD files, little-endian by design, read correctly by Chocolate Doom on PowerPC):
 # G4 Linux tests it on the 12-inch PowerBook.
 games-fps/freedoom-data
+
+# Gentoo masks the programs built on WebKitGTK on big-endian, because WebKitGTK 2.54 and
+# later (Skia, JavaScriptCore) are broken there. G4 Linux stays on WebKitGTK 2.52 (see
+# package.accept_keywords), which works on PowerPC, so the App Store's feed reader can use it.
+net-news/liferea
