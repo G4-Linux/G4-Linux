@@ -143,6 +143,8 @@ static int sync_all(void)
 		g_printerr("g4-calendar: %s\n", (char *)v);
 		status = 1;
 	}
+	for (guint i = 0; i < r->notes->len; i++)
+		g_printerr("g4-calendar: %s\n", (char *)r->notes->pdata[i]);
 	sync_result_free(r);
 	g_free(t.root);
 	return status;

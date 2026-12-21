@@ -18,4 +18,14 @@ curl -s -u bob:builder-test -X MKCOL $U -H "Content-Type: application/xml" -o /d
 export HOME=$W/home XDG_RUNTIME_DIR=$W/run; unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME DBUS_SESSION_BUS_ADDRESS
 printf '[Account bob-1]\nname=Test Server\nprovider=other\nuser=bob\ncaldav=\ncarddav=http://127.0.0.1:%s/\ncalendars=false\ncontacts=true\nrefresh-minutes=15\n' $P > $HOME/.config/g4linux/accounts.ini
 printf '[Passwords]\nbob-1=builder-test\n' > $HOME/.config/g4linux/account-passwords; chmod 600 $HOME/.config/g4linux/account-passwords
-"$T" $U bob:builder-test
+"$T" $U bob:builder-test || bad=1
+# cut short at every step, and with no room to write
+"$T" $U bob:builder-test --cut || bad=1
+# a disk that is really full: 1 MB of memory as the data folder, in a name space of its own (nothing needs root)
+if unshare -Urm true 2>/dev/null; then
+	mkdir -p $HOME/.local/share/small
+	XDG_DATA_HOME=$HOME/.local/share/small unshare -Urm bash -c 'mount -t tmpfs -o size=1m none "$XDG_DATA_HOME" && exec "$@"' - "$T" $U bob:builder-test --full || bad=1
+else
+	echo "NOT TESTED: a full disk (no name spaces for users here)"
+fi
+exit ${bad:-0}

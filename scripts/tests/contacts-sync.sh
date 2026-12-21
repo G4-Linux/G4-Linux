@@ -7,7 +7,7 @@
 set -u
 REPO=$HOME/G4-Linux
 S=$REPO/scripts/tests/calendar-app.sh
-T=/tmp/g4cal
+T=/var/tmp/g4cal
 BOOKS=$T/home/.local/share/g4linux/contacts
 SRV=http://127.0.0.1:5232
 AUTH=bob:builder-test

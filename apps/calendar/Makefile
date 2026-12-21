@@ -58,7 +58,7 @@ KC_OBJ = kc-client.o
 endif
 
 SRC = main.c settings.c time.c store.c recur.c birthdays.c grid.c month.c year.c window.c editor.c prefs.c io.c daemon.c selftest.c
-DAV = accounts.c http.c sync.c accounts-ui.c
+DAV = accounts.c http.c sync.c merge.c accounts-ui.c
 OBJ = $(SRC:.c=.o) $(DAV:%.c=dav-%.o)
 
 all: g4-calendar

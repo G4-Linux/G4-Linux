@@ -335,6 +335,31 @@ static void cal_register(GDBusConnection *c)
 
 /* ---- Sync, and changes ---- */
 
+/* What a sync has to say: an edit kept beside another device's, or one the server doesn't allow. */
+static void tell(const char *app, const char *icon, SyncResult *r)
+{
+	if (!r->notes->len)
+		return;
+	GString *s = g_string_new("");
+	for (guint i = 0; i < r->notes->len && i < 3; i++) {
+		g_autofree char *e = g_markup_escape_text(r->notes->pdata[i], -1);
+		g_string_append_printf(s, "%s%s", s->len ? "\n" : "", e);
+	}
+	if (r->notes->len > 3)
+		g_string_append_printf(s, "\nAnd %u more.", r->notes->len - 3);
+	if (bus) {
+		const char *actions[] = {NULL};
+		GVariantBuilder hints;
+		g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+		g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string(icon));
+		g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+				       "org.freedesktop.Notifications", "Notify",
+				       g_variant_new("(susss^asa{sv}i)", app, 0u, icon, app, s->str, actions, &hints, -1),
+				       NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL, NULL);
+	}
+	g_string_free(s, TRUE);
+}
+
 static void synced(SyncResult *r, gpointer u)
 {
 	(void)u;
@@ -345,6 +370,7 @@ static void synced(SyncResult *r, gpointer u)
 	g_hash_table_iter_init(&it, r->errors);
 	while (g_hash_table_iter_next(&it, &k, &v))
 		g_printerr("g4-calendar: sync: %s\n", (char *)v);
+	tell("Calendar", "g4-calendar", r);
 	schedule(0);
 }
 
@@ -362,6 +388,7 @@ static void contacts_synced(SyncResult *r, gpointer u)
 	g_hash_table_iter_init(&it, r->errors);
 	while (g_hash_table_iter_next(&it, &k, &v))
 		g_printerr("g4-calendar: contacts sync: %s\n", (char *)v);
+	tell("Contacts", "g4-contacts", r);
 	schedule(0);
 }
 

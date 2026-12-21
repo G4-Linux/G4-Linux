@@ -138,6 +138,7 @@ typedef struct {
 	GPtrArray *changed;     /* folders whose items, name or colour changed (char*) */
 	GPtrArray *removed;     /* folders taken away (the server no longer has them) */
 	GHashTable *errors;     /* account id -> what went wrong, in a sentence */
+	GPtrArray *notes;       /* what somebody should know: a second copy kept, a change not allowed (char*) */
 	int fetched, sent, deleted;
 } SyncResult;
 
@@ -150,6 +151,13 @@ void sync_start(const SyncTarget *t, const char *account_id, gboolean force, Syn
 SyncResult *sync_now(const SyncTarget *t, const char *account_id, gboolean force);
 void sync_result_free(SyncResult *r);
 gboolean sync_running(void);
+
+/* An item changed here and on another device since base (as last synced; NULL: not known): both changes in one,
+ * or NULL if they changed the same thing. dav_second_copy: ours as an item of its own, its name marked. merge.c. */
+char *dav_merge(const char *base, const char *ours, const char *theirs);
+char *dav_second_copy(const char *ours, const char *uid);
+char *dav_item_title(const char *text);
+gboolean dav_same(const char *a, const char *b);        /* say the same, however they're written */
 
 /* The vdir roots: ~/.local/share/g4linux/calendars, or .../contacts. */
 char *vdir_root(DavKind kind);

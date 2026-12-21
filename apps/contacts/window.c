@@ -669,14 +669,16 @@ static void synced(SyncResult *r, gpointer u)
 		store_watch(NULL);
 		window_reload_books();
 	}
-	if (g_hash_table_size(r->errors)) {
+	if (g_hash_table_size(r->errors) || r->notes->len) {
 		GString *s = g_string_new("");
+		for (guint i = 0; i < r->notes->len; i++)
+			g_string_append_printf(s, "%s%s", s->len ? "\n" : "", (char *)r->notes->pdata[i]);
 		GHashTableIter it;
 		gpointer k, v;
 		g_hash_table_iter_init(&it, r->errors);
 		while (g_hash_table_iter_next(&it, &k, &v))
 			g_string_append_printf(s, "%s%s", s->len ? "\n" : "", (char *)v);
-		window_status(s->str, TRUE);
+		window_status(s->str, g_hash_table_size(r->errors) > 0);
 		g_string_free(s, TRUE);
 	} else {
 		g_autoptr(GDateTime) now = g_date_time_new_now_local();
@@ -1027,6 +1029,11 @@ void window_new(void)
 	status_label = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(status_label), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(status_label), PANGO_ELLIPSIZE_END);
+	/* A long message takes more lines; the sidebar stays as wide as it is. */
+	gtk_label_set_line_wrap(GTK_LABEL(status_label), TRUE);
+	gtk_label_set_lines(GTK_LABEL(status_label), 5);
+	gtk_label_set_width_chars(GTK_LABEL(status_label), 1);
+	gtk_label_set_max_width_chars(GTK_LABEL(status_label), 1);
 	gtk_style_context_add_class(gtk_widget_get_style_context(status_label), "sidebar-status");
 	gtk_box_pack_start(GTK_BOX(st), status_spin, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(st), status_label, TRUE, TRUE, 0);

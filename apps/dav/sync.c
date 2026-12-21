@@ -21,6 +21,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -275,6 +276,10 @@ typedef struct {
 	int fetched, sent, deleted;
 	gboolean readonly;
 	GKeyFile *state;                /* its .g4sync.ini, for checkpoints */
+	GHashTable *theirs;             /* files whose change here the server doesn't allow */
+	GPtrArray *resend;              /* files to send once the fetching's done: merged, or a second copy */
+	GPtrArray *notes;               /* the result's */
+	gboolean later;                 /* something couldn't be put in place: the next sync looks again */
 } Coll;
 
 static const char *ext_of(const SyncTarget *t) { return t->kind == DAV_CALDAV ? ".ics" : ".vcf"; }
@@ -351,6 +356,123 @@ static gboolean looks_right(const SyncTarget *t, const char *data, gsize len)
 
 static void save_items(Coll *c, GKeyFile *k);
 
+/* Where the tests cut a sync short: G4_SYNC_DIE=N, at the Nth step; G4_SYNC_FULL=N, no room from the Nth write on. */
+#ifdef SYNC_TEST
+static void sync_step(void)
+{
+	static int n;
+	const char *at = g_getenv("G4_SYNC_DIE");
+	if (at && ++n == atoi(at))
+		_exit(99);
+}
+static gboolean sync_full(void)
+{
+	static int n;
+	const char *at = g_getenv("G4_SYNC_FULL");
+	return at && ++n >= atoi(at);
+}
+#define STEP() sync_step()
+#else
+#define STEP() do { } while (0)
+#define sync_full() FALSE
+#endif
+
+static gboolean put_file(const char *path, const char *data, gsize len)
+{
+	gboolean ok = !sync_full() && vdir_write(path, data, len, NULL);
+	STEP();
+	return ok;
+}
+
+/* ---- What each item was at the last sync ----
+ *
+ * To put two changes together, what it was before either has to be known. It's a second name (a hard link) for the
+ * same file, in .g4base: changing an item writes a new file in its place, so the old one stays there, and until
+ * then it takes no room. (If a link can't be made, or a program wrote into the file itself, there's nothing to
+ * go by, and base_text says so: its sum isn't the one in the state.) */
+
+static char *base_path(Coll *c, const char *file)
+{
+	return g_build_filename(c->dir, ".g4base", file, NULL);
+}
+
+static void base_forget(Coll *c, const char *file)
+{
+	g_autofree char *b = base_path(c, file);
+	g_unlink(b);
+}
+
+static void base_keep(Coll *c, const char *file)
+{
+	g_autofree char *b = base_path(c, file), *path = g_build_filename(c->dir, file, NULL);
+	GStatBuf x, y;
+	if (g_stat(path, &x) != 0 || (g_stat(b, &y) == 0 && x.st_ino == y.st_ino && x.st_dev == y.st_dev))
+		return;
+	g_unlink(b);
+	if (link(path, b) != 0 && errno == ENOENT) {
+		g_autofree char *d = g_path_get_dirname(b);
+		g_mkdir(d, 0700);
+		if (link(path, b) != 0)
+			return;
+	}
+	STEP();
+}
+
+static char *base_text(Coll *c, const char *file, const ItemState *s)
+{
+	g_autofree char *b = base_path(c, file);
+	char *text = NULL;
+	gsize len;
+	if (!s || !g_file_get_contents(b, &text, &len, NULL))
+		return NULL;
+	g_autofree char *sum = g_compute_checksum_for_data(G_CHECKSUM_SHA1, (const guchar *)text, len);
+	if (g_strcmp0(sum, s->sha))
+		g_clear_pointer(&text, g_free);
+	return text;
+}
+
+/* Is this text the one .g4base has, whatever the state says? A base is put there only once the file itself has what
+ * came of it: then the file is already a change to this very text (the last sync was cut short after that). */
+static gboolean base_is(Coll *c, const char *file, const char *text)
+{
+	g_autofree char *b = base_path(c, file), *was = NULL;
+	return g_file_get_contents(b, &was, NULL, NULL) && !strcmp(was, text);
+}
+
+/* Ours, as an item of its own beside theirs. Its name comes of what it says: a sync cut short and done again finds
+ * it there, and doesn't make another. FALSE: it couldn't be written (a full disk). */
+static gboolean keep_beside(Coll *c, const char *file, const char *ours)
+{
+	g_autofree char *what = g_strconcat(file, "\n", ours, NULL);
+	g_autofree char *id = g_compute_checksum_for_string(G_CHECKSUM_SHA1, what, -1);
+	for (int n = 0; ; n++) {
+		g_autofree char *hex = n ? g_strdup_printf("%s%d", id, n) : g_strdup(id);
+		g_autofree char *sum = n ? g_compute_checksum_for_string(G_CHECKSUM_SHA1, hex, -1) : g_strdup(id);
+		g_autofree char *low = g_strdup_printf("%.8s-%.4s-5%.3s-8%.3s-%.12s", sum, sum + 8, sum + 13, sum + 17, sum + 20);
+		g_autofree char *uid = g_ascii_strup(low, -1), *copy = dav_second_copy(ours, uid);
+		g_autofree char *name = vdir_item_name(uid, ext_of(c->t)), *path = g_build_filename(c->dir, name, NULL);
+		g_autofree char *there = NULL;
+		const char *text = copy ? copy : ours;
+		if (g_file_get_contents(path, &there, NULL, NULL)) {
+			if (!dav_same(there, text))     /* (a server may have put it in its own words) */
+				continue;       /* (somebody has changed that one since: another) */
+		} else if (!put_file(path, text, strlen(text))) {
+			return FALSE;
+		}
+		g_ptr_array_add(c->resend, g_steal_pointer(&name));
+		return TRUE;
+	}
+}
+
+/* An item from the server, put in place. If it was changed here too, both changes are in what's written, or ours is
+ * kept beside it. The order matters: the power can fail, or the disk be full, at any step.
+ *   1. a second copy, if there's to be one
+ *   2. the new base, under another name
+ *   3. the file itself, in one go: until then it's all ours, from then on it's what came of both
+ *   4. the new base, in the old one's place
+ * and then the state (at the end, or here if both had changed). Until 3 nothing but ours counts, and the next sync does
+ * it all again. After 3 the old base and state still fit together, and merging again gives the same. After 4 the base
+ * isn't the state's, and base_is() knows it. If anything can't be written the file is left as it was. */
 static void got_item(const char *href, const char *etag, const char *data, gsize len, gpointer user)
 {
 	Coll *c = user;
@@ -359,9 +481,56 @@ static void got_item(const char *href, const char *etag, const char *data, gsize
 	g_autofree char *key = href_key(c->coll, href);
 	const char *known = g_hash_table_lookup(c->file_of, key);
 	g_autofree char *file = known ? g_strdup(known) : name_for_href(c, href);
-	g_autofree char *path = g_build_filename(c->dir, file, NULL);
-	if (!vdir_write(path, data, len, NULL))
-		return;
+	g_autofree char *path = g_build_filename(c->dir, file, NULL), *base = base_path(c, file);
+	g_autofree char *out = g_strconcat(base, ".out", NULL), *next = g_strconcat(base, ".next", NULL);
+	g_autofree char *bdir = g_path_get_dirname(base);
+	g_mkdir(bdir, 0700);
+
+	/* What's here now, if it isn't what was last synced: changed since, perhaps while this sync was at work. */
+	ItemState *old = g_hash_table_lookup(c->items, file);
+	GStatBuf was, now;
+	gboolean had = g_stat(path, &was) == 0;
+	g_autofree char *ours = NULL, *sum = NULL, *both = NULL, *note = NULL;
+	gsize olen = 0;
+	if (had && !c->readonly && !g_hash_table_contains(c->theirs, file)) {
+		if (!g_file_get_contents(path, &ours, &olen, NULL))
+			goto later;
+		sum = g_compute_checksum_for_data(G_CHECKSUM_SHA1, (const guchar *)ours, olen);
+	}
+	gboolean changed = sum && (!old || strcmp(sum, old->sha));
+	if (changed) {
+		g_autofree char *b = base_is(c, file, data) ? g_strdup(data) : base_text(c, file, old);
+		both = dav_merge(b, ours, data);
+		if (!both) {
+			if (!keep_beside(c, file, ours))
+				goto later;
+			g_autofree char *title = dav_item_title(ours);
+			note = g_strdup_printf("“%s” was changed here and on another device. Both versions are kept.", title);
+		}
+	}
+	gboolean mixed = both && strcmp(both, data);
+	if (mixed && !put_file(next, data, len))
+		goto later;
+	if (!put_file(out, mixed ? both : data, mixed ? strlen(both) : len))
+		goto later;
+	/* (saved by somebody in this very moment: theirs waits for the next sync) */
+	gboolean has = g_stat(path, &now) == 0;
+	if (has != had || (has && (was.st_ino != now.st_ino || was.st_size != now.st_size || was.st_mtime != now.st_mtime)))
+		goto later;
+	if (g_rename(out, path) != 0)
+		goto later;
+	STEP();
+	if (mixed) {
+		if (g_rename(next, base) != 0)
+			g_unlink(base);
+		STEP();
+		g_ptr_array_add(c->resend, g_strdup(file));
+	} else {
+		base_keep(c, file);
+	}
+	if (note)
+		g_ptr_array_add(c->notes, g_steal_pointer(&note));
+
 	ItemState *s = g_new0(ItemState, 1);
 	s->etag = g_strdup(etag);
 	s->sha = g_compute_checksum_for_data(G_CHECKSUM_SHA1, (const guchar *)data, len);
@@ -370,10 +539,15 @@ static void got_item(const char *href, const char *etag, const char *data, gsize
 	g_hash_table_replace(c->file_of, g_strdup(key), g_strdup(file));
 	c->changed = TRUE;
 	c->fetched++;
-	if (c->state && c->fetched % 50 == 0) {
+	if (c->state && (changed || c->fetched % 50 == 0)) {
 		save_items(c, c->state);
 		state_save(c->dir, c->state, NULL);
 	}
+	return;
+later:
+	c->later = TRUE;
+	g_unlink(out);
+	g_unlink(next);
 }
 
 static void load_items(Coll *c, GKeyFile *k)
@@ -444,6 +618,15 @@ static gboolean has_local_changes(Coll *c, GHashTable *files)
 static void drop_file(Coll *c, const char *file)
 {
 	g_autofree char *path = g_build_filename(c->dir, file, NULL);
+	/* (changed while this sync was at work: it stays, and is sent as a new one next time) */
+	ItemState *s = g_hash_table_lookup(c->items, file);
+	g_autofree char *now = file_sha(c->dir, file);
+	base_forget(c, file);
+	STEP();
+	if (s && now && !c->readonly && strcmp(now, s->sha) && !g_hash_table_contains(c->theirs, file)) {
+		g_hash_table_remove(c->items, file);
+		return;
+	}
 	if (g_unlink(path) == 0) {
 		c->changed = TRUE;
 		c->deleted++;
@@ -462,6 +645,7 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	char *etag = NULL;
 	if (!dav_put(c->client, url, ctype_of(c->t), data, len, if_match, create, &etag, err))
 		return FALSE;
+	STEP();                         /* (the server has it, and nothing here says so) */
 	g_autofree char *hk = href_key(c->coll, href);  /* (href may be the old state's, which goes) */
 	ItemState *s = g_new0(ItemState, 1);
 	/* Without an etag from the server, the next sync fetches it back (servers may
@@ -471,6 +655,7 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	s->href = g_strdup(href);
 	g_hash_table_replace(c->items, g_strdup(file), s);
 	g_hash_table_replace(c->file_of, g_steal_pointer(&hk), g_strdup(file));
+	base_keep(c, file);
 	c->sent++;
 	return TRUE;
 }
@@ -538,6 +723,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 				g_clear_error(&e);
 				g_ptr_array_add(fetch, g_strdup(rhref));       /* changed there: keep theirs */
 			}
+			base_forget(c, file);
 			g_hash_table_remove(c->items, file);
 		} else if (g_strcmp0(now, s->sha)) {
 			/* Changed here. */
@@ -547,14 +733,22 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			} else if (!rhref) {
 				/* and deleted there: what somebody has just written isn't thrown away. It goes
 				 * back as a new one, below. */
+				base_forget(c, file);
 				g_hash_table_remove(c->items, file);
 			} else if (c->readonly) {
 				g_ptr_array_add(fetch, g_strdup(rhref));
 			} else if (!send_file(c, file, s->href, s->etag, FALSE, &e)) {
 				if (e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_NOT_FOUND ||
 							       e->code == DAV_ERR_AUTH)) {
+					if (e->code == DAV_ERR_AUTH) {
+						g_autofree char *path = g_build_filename(c->dir, file, NULL), *text = NULL;
+						g_file_get_contents(path, &text, NULL, NULL);
+						g_autofree char *title = dav_item_title(text ? text : "");
+						g_ptr_array_add(c->notes, g_strdup_printf("The server doesn’t allow “%s” to be changed, so it’s as it was.", title));
+						g_hash_table_add(c->theirs, g_strdup(file));
+					}
 					g_clear_error(&e);
-					g_ptr_array_add(fetch, g_strdup(rhref));
+					g_ptr_array_add(fetch, g_strdup(rhref));        /* (put together with ours: got_item) */
 				} else {
 					g_propagate_error(err, e);
 					return FALSE;
@@ -563,8 +757,10 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 		} else if (!rhref) {
 			drop_file(c, file);                                     /* deleted there */
 			g_hash_table_remove(files, file);
-		} else if (g_strcmp0(retag, s->etag) || !*s->etag) {
-			g_ptr_array_add(fetch, g_strdup(rhref));                /* changed there */
+		} else {
+			base_keep(c, file);
+			if (g_strcmp0(retag, s->etag) || !*s->etag)
+				g_ptr_array_add(fetch, g_strdup(rhref));        /* changed there */
 		}
 	}
 	/* New here. */
@@ -578,11 +774,11 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 		if (!send_file(c, key, esc, NULL, TRUE, &e)) {
 			if (e->domain == DAV_ERROR && e->code == DAV_ERR_CONFLICT) {
 				/* It's there already (an earlier sync was cut short after sending it):
-				 * this file is that item. Take the server's copy of it. */
+				 * this file is that item. Fetched, and put together with this if they differ. */
 				g_clear_error(&e);
 				ItemState *s = g_new0(ItemState, 1);
 				s->etag = g_strdup("");
-				s->sha = g_strdup(val);
+				s->sha = g_strdup("");
 				s->href = g_strdup(esc);
 				g_hash_table_replace(c->items, g_strdup(key), s);
 				g_hash_table_replace(c->file_of, g_strdup(hk), g_strdup(key));
@@ -605,6 +801,25 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			g_ptr_array_add(fetch, g_strdup(val));
 	if (fetch->len && !dav_fetch(client, t->kind, col->href, fetch, got_item, c, err))
 		return FALSE;
+	/* Both changes in one, and second copies: to the server. (Changed there yet again: the next sync's.) */
+	for (guint i = 0; i < c->resend->len; i++) {
+		const char *file = c->resend->pdata[i];
+		ItemState *s = g_hash_table_lookup(c->items, file);
+		if (s && !*s->etag)
+			continue;
+		g_autofree char *sha = file_sha(c->dir, file);
+		if (!sha || (s && !strcmp(sha, s->sha)))
+			continue;               /* sent already: a second copy that an earlier sync made */
+		g_autofree char *esc = g_uri_escape_string(file, "@+", FALSE);
+		GError *e = NULL;
+		if (!send_file(c, file, s ? s->href : esc, s ? s->etag : NULL, !s, &e)) {
+			if (e->domain != DAV_ERROR || (e->code != DAV_ERR_CONFLICT && e->code != DAV_ERR_AUTH && e->code != DAV_ERR_NOT_FOUND)) {
+				g_propagate_error(err, e);
+				return FALSE;
+			}
+			g_clear_error(&e);
+		}
+	}
 	/* The collection's tag now (it changed if we sent anything). */
 	if (c->sent || c->deleted) {
 		DavCollection *now = dav_collection_info(client, col->href, NULL);
@@ -614,7 +829,9 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			dav_collection_free(now);
 		}
 	}
-	if (col->ctag)
+	if (c->later)
+		g_key_file_remove_key(k, "Collection", "ctag", NULL);
+	else if (col->ctag)
 		g_key_file_set_string(k, "Collection", "ctag", col->ctag);
 	return TRUE;
 }
@@ -626,6 +843,8 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 		.t = t, .client = client, .dir = dir, .coll = col->href, .readonly = col->readonly,
 		.items = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)item_free),
 		.file_of = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free),
+		.theirs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL),
+		.resend = g_ptr_array_new_with_free_func(g_free), .notes = res->notes,
 	};
 	g_autoptr(GKeyFile) k = state_load(dir);
 	c.state = k;
@@ -633,8 +852,10 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 	g_autoptr(GHashTable) files = local_files(&c);
 	g_autofree char *old_ctag = g_key_file_get_string(k, "Collection", "ctag", NULL);
 	gboolean ok = sync_items(&c, col, files, force, old_ctag, k, err);
+	STEP();
 	save_items(&c, k);
 	state_save(dir, k, NULL);
+	STEP();
 	if (c.changed)
 		g_ptr_array_add(res->changed, g_strdup(dir));
 	res->fetched += c.fetched;
@@ -642,6 +863,8 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 	res->deleted += c.deleted;
 	g_hash_table_unref(c.items);
 	g_hash_table_unref(c.file_of);
+	g_hash_table_unref(c.theirs);
+	g_ptr_array_unref(c.resend);
 	return ok;
 }
 
@@ -831,6 +1054,7 @@ void sync_result_free(SyncResult *r)
 	g_ptr_array_unref(r->changed);
 	g_ptr_array_unref(r->removed);
 	g_hash_table_unref(r->errors);
+	g_ptr_array_unref(r->notes);
 	g_free(r);
 }
 
@@ -840,6 +1064,7 @@ SyncResult *sync_now(const SyncTarget *t, const char *account_id, gboolean force
 	res->changed = g_ptr_array_new_with_free_func(g_free);
 	res->removed = g_ptr_array_new_with_free_func(g_free);
 	res->errors = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	res->notes = g_ptr_array_new_with_free_func(g_free);
 	g_autoptr(GPtrArray) accounts = accounts_load();
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *a = accounts->pdata[i];

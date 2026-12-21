@@ -8,7 +8,7 @@
 set -u
 REPO=$HOME/G4-Linux
 S=$REPO/scripts/tests/calendar-app.sh
-T=/tmp/g4cal
+T=/var/tmp/g4cal
 CALS=$T/home/.local/share/g4linux/calendars
 SRV=http://127.0.0.1:5232
 AUTH=alice:wonderland-test
@@ -68,12 +68,23 @@ curl -s -u $AUTH -X DELETE $SRV/alice/work/monthly-31.ics -o /dev/null
 cal --sync > /dev/null
 ok "deleted there, deleted here" '! grep -lq "UID:monthly-31" $D/*.ics'
 
-# Both changed: the server's copy wins.
+# Both changed the same thing: the server's copy stays, and ours beside it, marked.
 f=$(grep -l "UID:piano" $D/*.ics)
 sed -i 's/SUMMARY:Piano lesson$/SUMMARY:Piano (changed here)/; s/SUMMARY:Piano lesson\r/SUMMARY:Piano (changed here)\r/' $f
 curl -s -u $AUTH $SRV/alice/work/piano.ics | sed 's/SUMMARY:Piano lesson\r/SUMMARY:Piano (changed there)\r/' | put work/piano.ics > /dev/null
 cal --sync > /dev/null
 ok "a conflict keeps the server's copy" 'grep -q "changed there" $(grep -l "UID:piano" $D/*.ics)'
+ok "and ours beside it, marked" '[ "$(cat $D/*.ics | grep -c "changed here) (other version)")" = 1 ]'
+ok "on the server too" '[ "$(curl -s -u $AUTH $SRV/alice/work/ | grep -c "changed here) (other version)")" = 1 ]'
+cal --sync > /dev/null
+ok "and only once" '[ "$(cat $D/*.ics | grep -c "Piano (changed")" = 2 ] && [ "$(curl -s -u $AUTH $SRV/alice/work/ | grep -c "Piano (changed")" = 2 ]'
+
+# Both changed, different things: both changes, one event (three lines: one day of it is an event of its own).
+f=$(grep -l "UID:piano" $D/*.ics)
+sed -i 's/SUMMARY:Piano (changed there)/SUMMARY:Piano with Mere/' $f
+curl -s -u $AUTH $SRV/alice/work/piano.ics | sed 's/^END:VEVENT/LOCATION:Town hall\r\nEND:VEVENT/' | put work/piano.ics > /dev/null
+cal --sync > /dev/null
+ok "changes to different things are put together" '[ "$(curl -s -u $AUTH $SRV/alice/work/piano.ics | grep -c "Piano with Mere\|Town hall")" = 3 ] && [ "$(grep -c "Piano with Mere\|Town hall" $f)" = 3 ]'
 
 # A calendar made here on the account (as Calendar's New Calendar does).
 N=$CALS/$(sed -n 's/^\[Account \(.*\)\]/\1/p' $T/home/.config/g4linux/accounts.ini)-new-test1234

@@ -3,6 +3,10 @@
  * runs it. The server is also changed directly, as another device would, through curl. */
 #include "contacts.h"
 #include "../dav/dav.h"
+#include <fcntl.h>
+#include <glib/gstdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 GtkApplication *app;
 GtkWidget *main_window;
@@ -55,6 +59,8 @@ static int here(const char *words)
 	return (int)l->len;
 }
 
+static int notes;                       /* what the last sync had to say */
+
 static void sync_it(void)
 {
 	SyncTarget t = {.kind = DAV_CARDDAV, .root = vdir_root(DAV_CARDDAV)};
@@ -64,6 +70,7 @@ static void sync_it(void)
 	g_hash_table_iter_init(&it, r->errors);
 	while (g_hash_table_iter_next(&it, &k, &v))
 		CHECK(FALSE, "sync: %s", (char *)v);
+	notes = (int)r->notes->len;
 	sync_result_free(r);
 	g_free(t.root);
 	store_rescan();
@@ -123,12 +130,170 @@ static void other_device(const char *last, const char *from, const char *to, con
 	g_autofree char *now = g_strjoinv(to, parts), *r = curl("PUT", file, now);
 }
 
+/* ---- A sync cut short ---- */
+
+static char *self;
+
+/* A sync in a program of its own, stopped at a step (G4_SYNC_DIE) or with no room from a write on (G4_SYNC_FULL). */
+static int sync_child(const char *what, int n)
+{
+	g_auto(GStrv) env = g_get_environ();
+	g_autofree char *v = g_strdup_printf("%d", n);
+	if (what)
+		env = g_environ_setenv(env, what, v, TRUE);
+	char *argv[] = {self, (char *)url, (char *)auth, "--sync", NULL};
+	int st = 0;
+	CHECK(g_spawn_sync(NULL, argv, env, 0, NULL, NULL, NULL, NULL, &st, NULL), "started");
+	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static void add_there(const char *file, const char *line)
+{
+	g_autofree char *card = curl("GET", file, NULL);
+	char *end = strstr(card, "END:VCARD");
+	CHECK(end, "the server's card %s", file);
+	if (!end)
+		return;
+	g_autofree char *head = g_strndup(card, end - card), *more = g_strconcat(head, line, "\r\nEND:VCARD\r\n", NULL);
+	g_free(curl("PUT", file, more));
+}
+
+enum { BOTH, SAME, THEIRS, AGAIN, CASES };
+static const char *const case_name[] = {"different things", "the same thing", "only there", "different things, and there again after the cut"};
+
+/* One card changed as the case says; file: its file's name, path: where it is. */
+static void prepare(Book *b, int how, const char *last, char **file, char **path)
+{
+	make(b, "Ana", last);
+	CHECK(sync_child(NULL, 0) == 0, "sent");
+	Contact *c = one(last);
+	*file = g_strdup(c ? c->file : "");
+	*path = g_build_filename(b->dir, *file, NULL);
+	if (how == SAME)
+		other_device(last, "Ana", "Anahera", *file);
+	else
+		add_there(*file, "TITLE:Baker");
+	if (how != THEIRS)
+		rename_to(one(last), "Anika");
+	turn();
+}
+
+/* Our file is ours or finished, whatever happened. */
+static void whole(int how, const char *path, const char *when, int n)
+{
+	g_autofree char *now = NULL;
+	g_file_get_contents(path, &now, NULL, NULL);
+	gboolean ours = now && strstr(now, "FN:Anika"), theirs = now && strstr(now, "FN:Anahera");
+	CHECK(now && g_str_has_suffix(g_strchomp(now), "END:VCARD"), "%s %d: a whole card", when, n);
+	if (how == THEIRS)
+		return;
+	if (how == SAME && theirs) {    /* then ours is beside it already */
+		g_autofree char *dir = g_path_get_dirname(path), *all = NULL;
+		const char *argv[] = {"grep", "-rlE", "--include=*.vcf", "--exclude-dir=.g4base", "FN:Anika .*other version", dir, NULL};
+		g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &all, NULL, NULL, NULL);
+		ours = all && *all;
+	}
+	CHECK(ours, "%s %d (%s): our change is there\n%s", when, n, case_name[how], now);
+}
+
+static void settled(int how, const char *last, const char *when, int n)
+{
+	for (int i = 0; i < 2; i++)
+		CHECK(sync_child(NULL, 0) == 0, "synced");
+	store_rescan();
+	turn();
+	g_autoptr(GPtrArray) all = store_people(NULL, NULL, last);
+	int second = 0;
+	for (guint i = 0; i < all->len; i++)
+		second += strstr(((Contact *)all->pdata[i])->last, "(other version)") != NULL;
+	g_autofree char *mine = g_strdup_printf("FN:Anika %s", last), *hers = g_strdup_printf("FN:Anahera %s", last), *any = g_strdup_printf(" %s", last);
+	(void)any;
+	if (how == SAME)
+		CHECK(all->len == 2 && second == 1 && there(mine) == 1 && there(hers) == 1, "%s %d: both, once each (%u, %d; %d, %d)", when, n,
+		      all->len, second, there(mine), there(hers));
+	else if (how == AGAIN)
+		CHECK(all->len - second == 1 && second <= 1 && there(mine) >= 1, "%s %d: ours kept, no more than one beside it (%u, %d)", when, n, all->len, second);
+	else
+		CHECK(all->len == 1 && !second && there(how == THEIRS ? "FN:Ana " : mine) >= 1, "%s %d (%s): one card (%u)", when, n, case_name[how], all->len);
+	if (how != SAME) {
+		int jobs = 0;
+		for (guint i = 0; i < all->len; i++) {
+			g_autofree char *p = g_build_filename(((Contact *)all->pdata[i])->book->dir, ((Contact *)all->pdata[i])->file, NULL), *t = NULL;
+			g_file_get_contents(p, &t, NULL, NULL);
+			jobs += t && strstr(t, "TITLE:Baker") && (how != AGAIN || strstr(t, "NOTE:Later"));
+		}
+		CHECK(jobs == 1, "%s %d (%s): theirs too (%d)", when, n, case_name[how], jobs);
+	}
+	/* out of the way of the next */
+	for (guint i = 0; i < all->len; i++)
+		contact_delete(all->pdata[i], NULL);
+	turn();
+	CHECK(sync_child(NULL, 0) == 0, "cleared");
+	store_rescan();
+	turn();
+}
+
+static void cut_short(Book *b)
+{
+	for (int how = 0; how < CASES; how++) {
+		int n = 1, st = 99;
+		for (; st == 99 && n < 40; n++) {
+			g_autofree char *last = g_strdup_printf("Cut%c%c", 'a' + how, 'a' + n), *file = NULL, *path = NULL;
+			prepare(b, how, last, &file, &path);
+			st = sync_child("G4_SYNC_DIE", n);
+			CHECK(st == 99 || st == 0, "cut at %d: %d", n, st);
+			whole(how, path, "cut at", n);
+			if (how == AGAIN)
+				add_there(file, "NOTE:Later");
+			settled(how, last, "cut at", n);
+		}
+		g_print("  %s: cut at each of %d steps\n", case_name[how], n - 2);
+		CHECK(n > 4 && n < 40, "steps: %d", n);
+		for (n = 1; how != AGAIN && n <= 4; n++) {
+			g_autofree char *last = g_strdup_printf("Full%c%c", 'a' + how, 'a' + n), *file = NULL, *path = NULL;
+			prepare(b, how, last, &file, &path);
+			CHECK(sync_child("G4_SYNC_FULL", n) == 0, "no room, and no crash");
+			whole(how, path, "no room from write", n);
+			settled(how, last, "no room from write", n);
+		}
+	}
+}
+
+/* The same on a disk that is really full (a small file system of the test's own: contacts-undo-sync.sh). */
+static void full_disk(Book *b)
+{
+	for (int how = 0; how < AGAIN; how++)
+		for (int room = 0; room < 3; room++) {
+			g_autofree char *last = g_strdup_printf("Real%c%c", 'a' + how, 'a' + room), *file = NULL, *path = NULL;
+			prepare(b, how, last, &file, &path);
+			g_autofree char *fill = g_build_filename(b->dir, ".filler", NULL);
+			int fd = open(fill, O_WRONLY | O_CREAT | O_TRUNC, 0600), sz = 0;
+			char block[4096] = {1};
+			while (write(fd, block, sizeof block) == sizeof block)
+				sz++;
+			CHECK(sz > 0 && ftruncate(fd, (off_t)(sz - room) * 4096) == 0, "filled");
+			close(fd);
+			sync_child(NULL, 0);
+			whole(how, path, "pages free", room);
+			g_unlink(fill);
+			settled(how, last, "pages free", room);
+		}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3)
 		return 2;
 	url = argv[1];                  /* the address book's, with its last slash */
 	auth = argv[2];
+	self = argv[0];
+	if (argc > 3 && !strcmp(argv[3], "--sync")) {
+		SyncTarget t = {.kind = DAV_CARDDAV, .root = vdir_root(DAV_CARDDAV)};
+		SyncResult *r = sync_now(&t, NULL, FALSE);
+		int st = g_hash_table_size(r->errors) ? 1 : 0;
+		sync_result_free(r);
+		return st;
+	}
 	store_init();
 	store_load();
 	store_undo_start();
@@ -140,6 +305,15 @@ int main(int argc, char **argv)
 	if (!b) {
 		g_print("FAIL no address book came down\n");
 		return 1;
+	}
+
+	if (argc > 3) {
+		if (!strcmp(argv[3], "--full"))
+			full_disk(b);
+		else
+			cut_short(b);
+		g_print("%s: %d passed, %d failed\n", argv[3], passes, fails);
+		return fails ? 1 : 0;
 	}
 
 	g_print("changed, synced, undone, synced\n");
@@ -208,7 +382,19 @@ int main(int argc, char **argv)
 	other_device("Between", "Tom", "Thom", file);
 	CHECK(undo(FALSE) == FILE_UNDO_DONE, "undo, not knowing of theirs");
 	sync_it();
-	only("Thom", "Between", "theirs is kept, once");
+	CHECK(notes == 1, "said so");
+	CHECK(here("Between") == 2 && here("Thomas") == 1 && here("(other version)") == 1, "both kept: %d", here("Between"));
+	CHECK(there("FN:Thom Between") == 1 && there("(other version)\r\n") >= 1, "there too");
+	sync_it();
+	CHECK(notes == 0 && here("Between") == 2, "and no more of them");
+	{
+		g_autoptr(GPtrArray) l = store_people(NULL, NULL, "(other version)");
+		if (l->len)
+			contact_delete(l->pdata[0], NULL);
+	}
+	turn();
+	sync_it();
+	only("Thom", "Between", "the other one deleted");
 	/* deleted here and undone, changed there between */
 	contact_delete(one("Between"), NULL);
 	turn();
@@ -228,7 +414,30 @@ int main(int argc, char **argv)
 	undo(FALSE);
 	sync_it();
 	sync_it();
-	only("Theo", "Between", "put back in both places: once");
+	CHECK(here("Theo Between") == 1 && here("(other version)") == 1 && here("Between") == 2, "put back in both places, not the same: both kept");
+
+	g_print("changed here and on another device, different things\n");
+	{
+		Contact *n = make(b, "Wiremu", "Both");
+		sync_it();
+		g_autofree char *f = g_strdup(n ? one("Both")->file : "");
+		rename_to(one("Both"), "Wirihana");
+		g_autofree char *card = curl("GET", f, NULL);
+		char *end = strstr(card, "END:VCARD");
+		CHECK(end, "the server's card");
+		if (end) {
+			g_autofree char *head = g_strndup(card, end - card), *more = g_strconcat(head, "TEL;TYPE=CELL:021 777\r\nEND:VCARD\r\n", NULL);
+			g_free(curl("PUT", f, more));
+		}
+		sync_it();
+		CHECK(notes == 0, "nothing to say");
+		only("Wirihana", "Both", "our name");
+		CHECK(here("021 777") == 1 && there("021 777") == 1, "and their phone, here and there");
+		g_autofree char *now = curl("GET", f, NULL);
+		CHECK(strstr(now, "Wirihana") && strstr(now, "021 777"), "both in the server's one card");
+		sync_it();
+		only("Wirihana", "Both", "settled");
+	}
 
 	g_print("deleted on another device, changed here\n");
 	make(b, "Hana", "Kept");

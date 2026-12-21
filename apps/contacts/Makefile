@@ -31,7 +31,7 @@ KC_OBJ = kc-client.o
 endif
 
 SRC = main.c vcard.c store.c window.c card.c prefs.c
-DAV = accounts.c http.c sync.c accounts-ui.c
+DAV = accounts.c http.c sync.c merge.c accounts-ui.c
 OBJ = $(SRC:.c=.o) $(DAV:%.c=dav-%.o)
 
 all: g4-contacts
@@ -48,8 +48,15 @@ dav-%.o: ../dav/%.c ../dav/dav.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # undo and the sync, against a server of its own (scripts/tests/contacts-undo-sync.sh)
-contacts-test: test.o vcard.o store.o $(DAV:%.c=dav-%.o) $(KC_OBJ)
+dav-sync-test.o: ../dav/sync.c ../dav/dav.h Makefile
+	$(CC) $(CFLAGS) -DSYNC_TEST -c -o $@ $<
+
+contacts-test: test.o vcard.o store.o dav-sync-test.o $(filter-out dav-sync.o,$(DAV:%.c=dav-%.o)) $(KC_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+# two changes to one card or event, put together (no server needed)
+merge-test: ../dav/merge-test.c ../dav/merge.c ../dav/dav.h Makefile
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ ../dav/merge-test.c ../dav/merge.c $(LDLIBS)
 
 test.o: contacts.h fileundo.h ../dav/dav.h Makefile
 
@@ -61,6 +68,6 @@ install: g4-contacts
 	install -m 644 g4-contacts.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/g4-contacts.svg
 
 clean:
-	rm -f g4-contacts contacts-test test.o $(OBJ) kc-client.o
+	rm -f g4-contacts contacts-test merge-test test.o dav-sync-test.o $(OBJ) kc-client.o
 
 .PHONY: all install clean
