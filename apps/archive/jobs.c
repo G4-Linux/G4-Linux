@@ -675,7 +675,11 @@ static int run_tool(Job *j, const char *const *argv, void (*line)(Job *j, const 
 		    gpointer data, char **output)
 {
 	GError *err = NULL;
-	GSubprocess *p = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &err);
+	/* What it says is read (a full disk, a password), so in English whatever the person's language;
+	 * UTF-8 still, for the files' names. */
+	g_autoptr(GSubprocessLauncher) l = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
+	g_subprocess_launcher_setenv(l, "LC_ALL", "C.UTF-8", TRUE);
+	GSubprocess *p = g_subprocess_launcher_spawnv(l, argv, &err);
 	if (!p) {
 		g_printerr("g4-archive: %s: %s\n", argv[0], err->message);
 		g_error_free(err);
