@@ -21,7 +21,7 @@ all: g4-voicememos
 g4-voicememos: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-$(OBJ): voicememos.h Makefile
+$(OBJ): voicememos.h g4save.h Makefile
 
 install: g4-voicememos
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications \

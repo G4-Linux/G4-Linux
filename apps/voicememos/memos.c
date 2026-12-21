@@ -11,6 +11,7 @@
 #include <string.h>
 
 static char *dir;
+static gboolean name_taken(const char *name);
 
 const char *memos_dir(void)
 {
@@ -64,6 +65,49 @@ void memo_free(Memo *m)
 static gboolean is_recording(const char *f)
 {
 	return f[0] != '.' && (g_str_has_suffix(f, ".opus") || g_str_has_suffix(f, ".ogg") || g_str_has_suffix(f, ".oga"));
+}
+
+gboolean memo_worth_keeping(const char *path)
+{
+	GStatBuf sb;
+	return g_stat(path, &sb) == 0 && sb.st_size > 1500;
+}
+
+/* A recording is ".NAME.opus.part" while it's made. One there when Voice Memos opens was cut short: the
+ * battery ran out, or Voice Memos was killed. It plays up to there, so it's given its name. (One a minute old or
+ * less may be another Voice Memos' at work; a trim's copy is ".g4-saving…": the recording itself is there.) */
+int memos_recover(void)
+{
+	int found = 0;
+	GDir *d = g_dir_open(memos_dir(), 0, NULL);
+	const char *f;
+	g_autoptr(GPtrArray) parts = g_ptr_array_new_with_free_func(g_free);
+	while (d && (f = g_dir_read_name(d)))
+		if (f[0] == '.' && g_str_has_suffix(f, ".part"))
+			g_ptr_array_add(parts, g_strdup(f));
+	if (d)
+		g_dir_close(d);
+	for (guint i = 0; i < parts->len; i++) {
+		const char *part = parts->pdata[i];
+		g_autofree char *path = g_build_filename(memos_dir(), part, NULL);
+		g_autofree char *file = g_strndup(part + 1, strlen(part) - 6);
+		GStatBuf sb;
+		if (!is_recording(file) || g_stat(path, &sb) != 0 || time(NULL) - sb.st_mtime < 60)
+			continue;
+		if (!memo_worth_keeping(path)) {
+			g_unlink(path);
+			continue;
+		}
+		const char *dot = strrchr(file, '.');
+		g_autofree char *stem = g_strndup(file, dot - file), *name = NULL;
+		for (int n = 1; !name || name_taken(name); n++) {
+			g_free(name);
+			name = n == 1 ? g_strdup_printf("%s (recovered)", stem) : g_strdup_printf("%s (recovered %d)", stem, n);
+		}
+		g_autofree char *to_file = g_strconcat(name, dot, NULL), *to = g_build_filename(memos_dir(), to_file, NULL);
+		found += g_rename(path, to) == 0;
+	}
+	return found;
 }
 
 static gint newest_first(gconstpointer a, gconstpointer b)

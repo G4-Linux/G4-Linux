@@ -8,6 +8,7 @@
  * themselves: a pause leaves no gap in the file. Trim decodes a recording into the same
  * kind of encoder, keeping only the part chosen. Playing is playbin's. */
 #include "voicememos.h"
+#include "g4save.h"
 
 #include <glib/gstdio.h>
 #include <gst/gst.h>
@@ -85,16 +86,18 @@ typedef struct {
 	GstElement *pipe, *src;
 	gint64 pushed;
 	guint watch;
+	void (*fault)(gpointer);   /* it can't be written any more, while samples still come */
 	void (*ended)(gpointer, gboolean ok, const char *error);
 	gpointer data;
 } Encoder;
 
 static Encoder *encoder_new(const char *path, GError **error)
 {
+	/* (unbuffered: else the last 64 KB, a quarter of a minute of speech, is lost if it's cut short) */
 	const char *enc = have_opus ? "opusenc bitrate=32000 audio-type=voice complexity=4"
 				    : "vorbisenc quality=0.35";
 	g_autofree char *desc = g_strdup_printf("appsrc name=src format=time block=true max-bytes=400000 caps=" RAW_CAPS
-						" ! audioconvert ! %s ! oggmux ! filesink name=out", enc);
+						" ! audioconvert ! %s ! oggmux ! filesink name=out buffer-mode=unbuffered", enc);
 	GstElement *pipe = gst_parse_launch(desc, error);
 	if (!pipe)
 		return NULL;
@@ -141,11 +144,35 @@ static gboolean encoder_bus(GstBus *bus, GstMessage *m, gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+static gboolean encoder_fault(GstBus *bus, GstMessage *m, gpointer u)
+{
+	(void)bus;
+	Encoder *e = u;
+	if (GST_MESSAGE_TYPE(m) != GST_MESSAGE_ERROR)
+		return G_SOURCE_CONTINUE;
+	e->watch = 0;
+	/* (this lets go of a push that waits for room in the queue, which nothing empties now) */
+	gst_element_set_state(e->pipe, GST_STATE_NULL);
+	e->fault(e->data);
+	return G_SOURCE_REMOVE;
+}
+
+static void encoder_on_fault(Encoder *e, void (*fault)(gpointer), gpointer data)
+{
+	e->fault = fault;
+	e->data = data;
+	GstBus *bus = gst_element_get_bus(e->pipe);
+	e->watch = gst_bus_add_watch(bus, encoder_fault, e);
+	gst_object_unref(bus);
+}
+
 /* No more samples: the file is finished, and then ended is called. */
 static void encoder_end(Encoder *e, void (*ended)(gpointer, gboolean, const char *), gpointer data)
 {
 	e->ended = ended;
 	e->data = data;
+	if (e->watch)
+		g_source_remove(e->watch);
 	GstBus *bus = gst_element_get_bus(e->pipe);
 	e->watch = gst_bus_add_watch(bus, encoder_bus, e);
 	gst_object_unref(bus);
@@ -227,10 +254,32 @@ struct Recorder {
 	gint64 samples;
 	gboolean paused, stopping;
 	guint watch;
-	char *path;
+	char *path, *why;          /* why it stopped before Done, or NULL */
 	RecorderDone done;
 	gpointer data;
 };
+
+/* Stopped by a fault, not by Done: what was recorded until then is kept. */
+static void recorder_stop(Recorder *r, const char *why)
+{
+	g_free(r->why);
+	r->why = g_strdup(why);
+	recorder_finish(r);
+}
+
+static void cant_write(gpointer u)
+{
+	Recorder *r = u;
+	if (r->watch)
+		g_source_remove(r->watch);
+	r->watch = 0;
+	g_mutex_lock(&r->lock);
+	r->stopping = TRUE;
+	g_mutex_unlock(&r->lock);
+	gst_element_set_state(r->capture, GST_STATE_NULL);
+	if (r->done)
+		r->done(r, FALSE, "It can’t be saved any further: the disk may be full.", r->data);
+}
 
 static GstFlowReturn on_capture(GstElement *sink, gpointer u)
 {
@@ -269,14 +318,10 @@ static gboolean capture_bus(GstBus *bus, GstMessage *m, gpointer u)
 	g_autofree char *dbg = NULL;
 	gst_message_parse_error(m, &err, &dbg);
 	g_printerr("g4-voicememos: %s (%s)\n", err ? err->message : "?", dbg ? dbg : "");
-	g_autofree char *why = g_strdup(err ? err->message : "The microphone couldn't be opened.");
 	g_clear_error(&err);
 	r->watch = 0;
-	RecorderDone done = r->done;
-	gpointer data = r->data;
-	recorder_cancel(r);
-	if (done)
-		done(r, FALSE, why, data);
+	recorder_stop(r, recorder_samples(r) ? "The microphone stopped working, or was unplugged."
+					     : "The microphone couldn’t be opened.");
 	return G_SOURCE_REMOVE;
 }
 
@@ -303,6 +348,7 @@ Recorder *recorder_start(const char *path, RecorderDone done, gpointer data, GEr
 		recorder_free(r);
 		return NULL;
 	}
+	encoder_on_fault(r->enc, cant_write, r);
 	GstElement *sink = gst_bin_get_by_name(GST_BIN(cap), "sink");
 	g_signal_connect(sink, "new-sample", G_CALLBACK(on_capture), r);
 	gst_object_unref(sink);
@@ -349,7 +395,7 @@ static void on_written(gpointer u, gboolean ok, const char *error)
 {
 	Recorder *r = u;
 	if (r->done)
-		r->done(r, ok, error, r->data);
+		r->done(r, ok, r->why ? r->why : error, r->data);
 }
 
 void recorder_finish(Recorder *r)
@@ -392,6 +438,7 @@ void recorder_free(Recorder *r)
 	g_byte_array_unref(r->peaks.peaks);
 	g_mutex_clear(&r->lock);
 	g_free(r->level.buf);
+	g_free(r->why);
 	g_free(r->path);
 	g_free(r);
 }
@@ -497,6 +544,7 @@ void player_seek(Player *p, double secs)
 
 typedef struct {
 	GstElement *pipe;
+	guint watch;
 	Encoder *enc;
 	Peaks peaks;
 	gint64 at, from, to;
@@ -552,13 +600,34 @@ static void decode_finished(Decode *d, gboolean ok)
 static void on_trim_written(gpointer u, gboolean ok, const char *error)
 {
 	Decode *d = u;
-	if (ok && g_rename(d->tmp, d->out) != 0)
-		ok = FALSE;
+	/* The whole recording goes to the Trash, under a name that says so; then the trimmed one takes its place. */
+	if (ok) {
+		const char *dot = strrchr(d->out, '.');
+		g_autofree char *whole = g_strdup_printf("%.*s (before trimming)%s", (int)(dot - d->out), d->out, dot);
+		g_autoptr(GFile) from = g_file_new_for_path(d->out), to = g_file_new_for_path(whole);
+		if (link(d->out, whole) == 0 || (errno != EEXIST && g_file_copy(from, to, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL)))
+			g_file_trash(to, NULL, NULL);    /* (no Trash here: it stays beside the trimmed one) */
+		g_autoptr(GError) e = NULL;
+		ok = g4_save_commit(g_strdup(d->tmp), d->out, &e);
+		if (!ok)
+			g_printerr("g4-voicememos: %s\n", e->message);
+	}
 	if (!ok) {
 		g_printerr("g4-voicememos: trimming: %s\n", error ? error : "couldn't replace the recording");
 		g_unlink(d->tmp);
 	}
 	decode_finished(d, ok);
+}
+
+static void trim_cant_write(gpointer u)
+{
+	Decode *d = u;
+	g_printerr("g4-voicememos: trimming: the file can't be written\n");
+	if (d->watch)
+		g_source_remove(d->watch);
+	gst_element_set_state(d->pipe, GST_STATE_NULL);
+	g_unlink(d->tmp);
+	decode_finished(d, FALSE);
 }
 
 static gboolean decode_bus(GstBus *bus, GstMessage *m, gpointer u)
@@ -568,6 +637,7 @@ static gboolean decode_bus(GstBus *bus, GstMessage *m, gpointer u)
 	if (GST_MESSAGE_TYPE(m) != GST_MESSAGE_EOS && GST_MESSAGE_TYPE(m) != GST_MESSAGE_ERROR)
 		return G_SOURCE_CONTINUE;
 	gboolean ok = GST_MESSAGE_TYPE(m) == GST_MESSAGE_EOS;
+	d->watch = 0;
 	if (!ok) {
 		GError *err = NULL;
 		gst_message_parse_error(m, &err, NULL);
@@ -607,10 +677,15 @@ void decode_file(const char *path, gint64 from, gint64 to, const char *out, Deco
 	if (out) {
 		/* Written beside it, then put in its place once whole. */
 		d->out = g_strdup(out);
-		g_autofree char *dir = g_path_get_dirname(out), *base = g_path_get_basename(out);
-		g_autofree char *tmpname = g_strdup_printf(".%s.part", base);
-		d->tmp = g_build_filename(dir, tmpname, NULL);
-		d->enc = encoder_new(d->tmp, NULL);
+		d->tmp = g4_save_begin(out, NULL);
+		d->enc = d->tmp ? encoder_new(d->tmp, NULL) : NULL;
+		if (!d->enc) {
+			if (d->tmp)
+				g_unlink(d->tmp);
+			decode_finished(d, FALSE);
+			return;
+		}
+		encoder_on_fault(d->enc, trim_cant_write, d);
 	}
 	GstElement *in = gst_bin_get_by_name(GST_BIN(pipe), "in");
 	g_object_set(in, "location", path, NULL);
@@ -619,7 +694,7 @@ void decode_file(const char *path, gint64 from, gint64 to, const char *out, Deco
 	g_signal_connect(sink, "new-sample", G_CALLBACK(on_decoded), d);
 	gst_object_unref(sink);
 	GstBus *bus = gst_element_get_bus(pipe);
-	gst_bus_add_watch(bus, decode_bus, d);
+	d->watch = gst_bus_add_watch(bus, decode_bus, d);
 	gst_object_unref(bus);
 	gst_element_set_state(pipe, GST_STATE_PLAYING);
 }

@@ -68,6 +68,13 @@ static void tell(const char *what, const char *why)
 	gtk_widget_destroy(m);
 }
 
+static gboolean tell_recovered(gpointer n)
+{
+	tell(GPOINTER_TO_INT(n) == 1 ? "A recording was recovered." : "Some recordings were recovered.",
+	     "Voice Memos, or the computer, stopped while recording. What was recorded until then is in the list.");
+	return G_SOURCE_REMOVE;
+}
+
 static double secs_of(gint64 samples) { return (double)samples / RATE; }
 
 static double duration(void)
@@ -633,15 +640,22 @@ static void on_recorded(Recorder *r, gboolean ok, const char *error, gpointer u)
 	if (w.tick)
 		g_source_remove(w.tick);
 	w.tick = 0;
-	g_autofree char *final = memos_path_for(w.rec_name);
-	if (ok && g_rename(w.rec_part, final) == 0) {
-		Memo m = {final, w.rec_name, w.rec_started, recorder_samples(r), recorder_peaks(r)};
-		memo_remember(&m);
-		g_byte_array_unref(m.peaks);
+	g_autofree char *final = memos_path_for(w.rec_name), *said = NULL;
+	/* Whatever went wrong, what was recorded is kept: a file that was cut short plays up to there. */
+	gboolean some = recorder_samples(r) > 0 && memo_worth_keeping(w.rec_part);
+	if (some && g_rename(w.rec_part, final) == 0) {
+		if (ok) {
+			Memo m = {final, w.rec_name, w.rec_started, recorder_samples(r), recorder_peaks(r)};
+			memo_remember(&m);
+			g_byte_array_unref(m.peaks);
+		}
+		if (error)
+			said = g_strdup_printf("%s What was recorded until then is saved as “%s”.", error, w.rec_name);
+	} else if (some) {
+		said = g_strdup("It will be in the list the next time you open Voice Memos.");
 	} else {
 		g_unlink(w.rec_part);
-		if (!w.quit_after)
-			tell("The recording couldn’t be made.", error ? error : "Is a microphone connected, and turned up?");
+		said = g_strdup(error ? error : "Is a microphone connected, and turned up?");
 	}
 	recorder_free(r);
 	w.rec = NULL;
@@ -659,6 +673,8 @@ static void on_recorded(Recorder *r, gboolean ok, const char *error, gpointer u)
 	rescan(final);
 	show_memo(memo_at_path(final));
 	read_next();
+	if (said)
+		tell(some ? "The recording stopped." : "The recording couldn’t be made.", said);
 }
 
 static void cmd_record(void)
@@ -753,8 +769,9 @@ static void on_trimmed(gboolean ok, GByteArray *peaks, gint64 samples, gpointer 
 		if (m == w.cur)
 			show_memo(m);
 	} else {
-		tell("The recording couldn’t be trimmed.", NULL);
 		update_controls();
+		set_time_label(w.pos);
+		tell("The recording couldn’t be trimmed.", "It’s as it was. The disk may be full.");
 	}
 	g_free(path);
 	read_next();
@@ -1294,7 +1311,10 @@ static void on_startup(GApplication *app, gpointer u)
 	w.player = player_new(on_ended, NULL);
 	menus_install();
 	build();
+	int found = memos_recover();
 	rescan(NULL);
+	if (found)
+		g_idle_add(tell_recovered, GINT_TO_POINTER(found));
 	if (w.memos->len) {
 		Memo *m = w.memos->pdata[0];
 		fill_list(m->path);

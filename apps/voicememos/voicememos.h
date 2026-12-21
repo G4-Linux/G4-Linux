@@ -65,6 +65,8 @@ void memo_free(Memo *m);
 char *memos_new_name(void);                     /* "New Recording 3" */
 char *memos_path_for(const char *name);
 void memo_remember(Memo *m);                    /* its date and length, and waveform */
+gboolean memo_worth_keeping(const char *path);   /* a file with sound in it, not only its beginning */
+int memos_recover(void);                         /* recordings cut short last time, put in the list */
 gboolean memo_rename(Memo *m, const char *name, GError **error);
 gboolean memo_delete(Memo *m, GError **error);  /* to the Trash */
 gboolean memo_load_peaks(Memo *m);              /* from the cache, if it's still right */
