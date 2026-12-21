@@ -18,7 +18,7 @@ case "$*" in
 *--deselect*) grep -vxF "$last" $w > $w.new; mv $w.new $w ;;
 *--noreplace*) echo "$last" >> $w ;;
 *--depclean*kept) printf 'Calculating dependencies... done!\n  x-a/kept-1.0 pulled in by:\n    @selected requires x-a/other\n    x-a/user-2.0-r1 requires >=x-a/kept-0.9\n\n>>> No packages selected for removal by depclean\n' ;;
-*--depclean*loose) rmdir /var/db/pkg/x-a/loose-1.0; echo '>>> Unmerging (1 of 1) x-a/loose-1.0...' ;;
+*--depclean*loose) trap 'echo interrupted; exit 130' INT; sleep .8 & wait $!; rmdir /var/db/pkg/x-a/loose-1.0; echo '>>> Unmerging (1 of 1) x-a/loose-1.0...' ;;
 esac
 E
 chmod +x /var/bin/emerge
@@ -31,4 +31,7 @@ for w in "" --watched; do
 	bash "$G4" remove $w x-a/loose < /dev/null > /var/out 2>&1; c=$?
 	ok "remove $w: one that isn't: gone" '[ $c = 0 ] && ! [ -e /var/db/pkg/x-a/loose-1.0 ] && grep -q "^Done" /var/out && ! grep -q loose /var/lib/portage/world'
 done
+mkdir -p /var/db/pkg/x-a/loose-1.0; printf 'x-a/loose\n' > /var/lib/portage/world
+(for i in 1 2 3 4 5 6 7 8 9 10; do echo stop; sleep .2; done) 2> /dev/null | bash "$G4" remove --watched x-a/loose > /var/out 2>&1; c=${PIPESTATUS[1]}
+ok "remove --watched: asked to stop, it goes on to its end" '[ $c = 0 ] && ! [ -e /var/db/pkg/x-a/loose-1.0 ] && ! grep -q interrupted /var/out'
 exit $f

@@ -198,7 +198,8 @@ for line in sys.stdin:
 		# depclean removes them only if nothing else needs them, and (--verbose) says what does;
 		# but it ends well either way, so look.
 		log=$(mktemp) || exit 1
-		run emerge --depclean --verbose --ask=n --color=n "${atoms[@]}" 2>&1 | tee "$log"
+		# (It isn't listening for "stop": an unmerge is never ended half-way.)
+		run emerge --depclean --verbose --ask=n --color=n "${atoms[@]}" 2>&1 < /dev/null | tee "$log"
 		code=${PIPESTATUS[0]}
 		kept=()
 		for a in "${atoms[@]}"; do
