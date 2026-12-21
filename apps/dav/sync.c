@@ -462,6 +462,7 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	char *etag = NULL;
 	if (!dav_put(c->client, url, ctype_of(c->t), data, len, if_match, create, &etag, err))
 		return FALSE;
+	g_autofree char *hk = href_key(c->coll, href);  /* (href may be the old state's, which goes) */
 	ItemState *s = g_new0(ItemState, 1);
 	/* Without an etag from the server, the next sync fetches it back (servers may
 	 * change what they're sent); that costs one fetch, and loses nothing. */
@@ -469,7 +470,7 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	s->sha = g_compute_checksum_for_data(G_CHECKSUM_SHA1, (const guchar *)data, len);
 	s->href = g_strdup(href);
 	g_hash_table_replace(c->items, g_strdup(file), s);
-	g_hash_table_replace(c->file_of, href_key(c->coll, href), g_strdup(file));
+	g_hash_table_replace(c->file_of, g_steal_pointer(&hk), g_strdup(file));
 	c->sent++;
 	return TRUE;
 }
@@ -540,9 +541,13 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			g_hash_table_remove(c->items, file);
 		} else if (g_strcmp0(now, s->sha)) {
 			/* Changed here. */
-			if (!rhref) {
+			if (!rhref && c->readonly) {
 				drop_file(c, file);                             /* and deleted there */
 				g_hash_table_remove(files, file);
+			} else if (!rhref) {
+				/* and deleted there: what somebody has just written isn't thrown away. It goes
+				 * back as a new one, below. */
+				g_hash_table_remove(c->items, file);
 			} else if (c->readonly) {
 				g_ptr_array_add(fetch, g_strdup(rhref));
 			} else if (!send_file(c, file, s->href, s->etag, FALSE, &e)) {

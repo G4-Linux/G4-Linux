@@ -104,7 +104,8 @@ python3 $REPO/scripts/tests/calendar-data.py big $T/mid.ics 400
 sed -i 's/UID:big-/UID:mid-/' $T/mid.ics
 D=$(acct_dir /alice/work/)
 cal --import $T/mid.ics --calendar "Work (server)" > /dev/null
-( cal --sync > /dev/null 2>&1 & p=$!; sleep 4; kill -9 $p 2>/dev/null; pkill -9 -f "g4-calendar --sync" ) ; sleep 1
+# ($S becomes g4-calendar itself, so $! is it: nothing is stopped by name)
+( $S cal --sync > /dev/null 2>&1 & p=$!; sleep 4; kill -9 $p 2>/dev/null ) ; sleep 1
 before=$(server_count work)
 cal --sync > /dev/null
 ok "cut short after $before items, then finished" '[ "$(server_count work)" -ge 400 ]'
