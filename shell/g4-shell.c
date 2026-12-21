@@ -484,15 +484,9 @@ static GdkPixbuf *icon_tinted(const char *name)
 {
 	if (!*look_tint)
 		return NULL;
-	g_autofree char *base = NULL;
-	if (name[0] == '/') {   /* (the Dock's list has Photos and Videos by their files) */
-		if (!g_str_has_prefix(name, "/usr/share/icons/hicolor/") || !g_str_has_suffix(name, ".png"))
-			return NULL;
-		base = g_path_get_basename(name);
-		base[strlen(base) - 4] = 0;
-	} else
-		base = g_strdup(name);
-	const char *n = g_str_has_prefix(base, "g4-") ? base + 3 : base;
+	if (name[0] == '/')
+		return NULL;
+	const char *n = g_str_has_prefix(name, "g4-") ? name + 3 : name;
 	const char *in[] = {look_apps ? "tint" : NULL, "accent"};
 	for (guint i = 0; i < G_N_ELEMENTS(in); i++) {
 		g_autofree char *f = in[i] ? g_strconcat(DATA "/icons/", in[i], "/", look_tint, "/", n, ".png", NULL) : NULL;
@@ -521,6 +515,14 @@ static cairo_surface_t *icon_named(const char *name)
 			name = alias[i][1];
 			break;
 		}
+	/* The Dock's list has Photos and Videos by their files: the same pictures as by their names. */
+	const char *file = name[0] == '/' ? name : NULL;
+	g_autofree char *base = NULL;
+	if (file && g_str_has_prefix(file, "/usr/share/icons/hicolor/") && g_str_has_suffix(file, ".png")) {
+		base = g_path_get_basename(file);
+		base[strlen(base) - 4] = 0;
+		name = base;
+	}
 	g_autofree char *mac = g_strconcat(DATA "/icons/mac/", name, ".png", NULL);
 	g_autofree char *dock = g_strconcat(DATA "/icons/dock/", name, ".png", NULL);
 	g_autofree char *ours = g_strconcat(DATA "/icons/apps/", name, ".png", NULL);
@@ -534,15 +536,15 @@ static cairo_surface_t *icon_named(const char *name)
 		p = gdk_pixbuf_new_from_file(mac_short, NULL);
 	else if ((p = icon_tinted(name)))
 		;
-	else if (name[0] == '/')
-		p = gdk_pixbuf_new_from_file(name, NULL);
-	else if (g_file_test(dock, G_FILE_TEST_EXISTS))
+	else if (name[0] != '/' && g_file_test(dock, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(dock, NULL);
 	else if (dock_short && g_file_test(dock_short, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(dock_short, NULL);
+	else if (file && g_file_test(file, G_FILE_TEST_EXISTS))
+		p = gdk_pixbuf_new_from_file(file, NULL);
 	else if (g_file_test(ours, G_FILE_TEST_EXISTS))
 		p = gdk_pixbuf_new_from_file(ours, NULL);
-	else
+	else if (name[0] != '/')
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, 128, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
 	if (!p && !strcmp(name, "launchpad"))
 		return launchpad_icon();          /* (drawn, when the icon set hasn't one: launchpad.h) */
@@ -5227,6 +5229,8 @@ static void repaint_icons(void)
 				(all || !strcmp(it->icon_name, "files") || !strcmp(it->icon_name, "g4-files") ||
 				 !strcmp(it->icon_name, "applications"));
 		cairo_surface_t *pic = ours ? icon_named(it->icon_name) : NULL;
+		if (ours && !pic && all)          /* (no plain one: not the last accent's, left behind) */
+			pic = icon_named("program");
 		if (pic) {
 			if (it->icon)
 				cairo_surface_destroy(it->icon);
