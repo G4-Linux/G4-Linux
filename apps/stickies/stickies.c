@@ -16,6 +16,7 @@
 #include "linger.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
+#include "textundo.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdlib.h>
@@ -459,6 +460,18 @@ static void on_populate(GtkTextView *tv, GtkWidget *popup, Note *n)
 
 static void act_new(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; new_note_from(n); }
 static void act_delete(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; delete_note(n); }
+static void act_undo(GSimpleAction *a, GVariant *v, gpointer n)
+{
+	(void)a; (void)v;
+	if (!text_undo(GTK_TEXT_VIEW(((Note *)n)->view)))
+		gtk_widget_error_bell(((Note *)n)->view);
+}
+static void act_redo(GSimpleAction *a, GVariant *v, gpointer n)
+{
+	(void)a; (void)v;
+	if (!text_redo(GTK_TEXT_VIEW(((Note *)n)->view)))
+		gtk_widget_error_bell(((Note *)n)->view);
+}
 static void act_bigger(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; bigger(n, 1); }
 static void act_smaller(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; (void)v; bigger(n, -1); }
 static void act_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; quit_all(); }
@@ -469,6 +482,7 @@ static void act_fold(GSimpleAction *a, GVariant *v, gpointer n) { (void)a; set_f
 
 static const GActionEntry note_actions[] = {
 	{"new-note", act_new, NULL, NULL, NULL, {0}}, {"delete-note", act_delete, NULL, NULL, NULL, {0}},
+	{"undo", act_undo, NULL, NULL, NULL, {0}}, {"redo", act_redo, NULL, NULL, NULL, {0}},
 	{"bigger", act_bigger, NULL, NULL, NULL, {0}}, {"smaller", act_smaller, NULL, NULL, NULL, {0}},
 	{"colour", NULL, "i", "0", act_colour, {0}}, {"float", NULL, NULL, "false", act_float, {0}},
 	{"see-through", NULL, NULL, "true", act_see, {0}}, {"fold", NULL, NULL, "false", act_fold, {0}},
@@ -480,6 +494,7 @@ static const G4Menu menu[] = {
 	{"File", NULL, NULL},
 	{"New Note", "win.new-note", "<Primary>n"}, {"-", NULL, NULL}, {"Delete Note…", "win.delete-note", "<Primary>w"},
 	{"Edit", NULL, NULL},
+	{"Undo", "win.undo", "<Primary>z"}, {"Redo", "win.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Select All", "app.select-all", "<Primary>a"},
 	{"Font", NULL, NULL},
@@ -741,6 +756,7 @@ static Note *note_new(const char *id, int colour, int x, int y, int w, int h, co
 	gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(n->view), 6);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(n->view)), text, -1);
 	g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(n->view)), "changed", G_CALLBACK(on_text_changed), n);
+	text_undo_attach(GTK_TEXT_VIEW(n->view));       /* (after what was there: that can't be undone) */
 	g_signal_connect(n->view, "populate-popup", G_CALLBACK(on_populate), n);
 	n->font = gtk_css_provider_new();
 	gtk_style_context_add_provider(gtk_widget_get_style_context(n->view), GTK_STYLE_PROVIDER(n->font),
