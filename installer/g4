@@ -14,6 +14,9 @@
 #                          version (or -), description, between tabs (the App Store's)
 #
 # A PACKAGE is a name (vlc) or a category and a name (media-video/vlc).
+# (install and remove take --watched first, for the App Store: a line "stop" on the
+# standard input ends an install before its next package is put in place, never half-way
+# through one, and it goes on to the end if whoever was reading what it says has gone.)
 set -uo pipefail
 
 KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
@@ -98,12 +101,54 @@ resolve() {
 	done
 }
 
+# A command's lines passed on as it says them, for the App Store. "stop" on the standard
+# input interrupts it, once nothing is being merged (exit 130).
+WATCH='
+import os, select, signal, subprocess, sys
+signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+signal.signal(signal.SIGINT, signal.SIG_DFL)   # (started in the background it can be ignored, and what is started here would ignore the stop)
+p = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+out, watch, buf, merging, asked, sent, deaf = p.stdout.fileno(), [p.stdout.fileno(), 0], b"", 0, False, False, False
+while True:
+    ready = select.select(watch, [], [])[0]
+    if out in ready:
+        data = os.read(out, 65536)
+        if not data:
+            break
+        buf += data
+        *lines, buf = buf.split(b"\n")
+        for line in lines:
+            if line.startswith(b">>> Installing ("):
+                merging += 1
+            elif line.startswith((b">>> Completed (", b">>> Failed to install")):
+                merging = max(0, merging - 1)
+        while data and not deaf:
+            try:
+                data = data[os.write(1, data):]
+            except OSError:
+                deaf = True
+    if 0 in ready:
+        said = os.read(0, 256)
+        if not said:
+            watch.remove(0)
+        elif b"stop" in said:
+            asked = True
+    if asked and not sent and not merging:
+        sent = True
+        p.send_signal(signal.SIGINT)
+code = p.wait()
+sys.exit(130 if sent and code else code if code >= 0 else 128 - code)
+'
+watched=
+run() { if [ -n "$watched" ]; then python3 -c "$WATCH" "$@"; else "$@"; fi; }
+
 emerge_g4() {
-	emerge --getbinpkgonly --binpkg-respect-user-patches=n --ask=n --quiet-build=y --color=n --nospinner \
+	run emerge --getbinpkgonly --binpkg-respect-user-patches=n --ask=n --quiet-build=y --color=n --nospinner \
 		--exclude g4linux/personal --exclude sys-firmware/b43-firmware "$@"
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
+[ "${1:-}" = --watched ] && { watched=1; shift; }
 case "$cmd" in
 	search)
 		[ $# -gt 0 ] || die "search for what? (g4 search WORD)"
@@ -129,7 +174,7 @@ for line in sys.stdin:
 		;;
 	install)
 		[ $# -gt 0 ] || die "install what? (g4 install PACKAGE)"
-		as_root "$cmd" "$@"
+		as_root "$cmd" ${watched:+--watched} "$@"
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
 		say "Installing ${atoms[*]}..."
@@ -137,7 +182,7 @@ for line in sys.stdin:
 		;;
 	remove)
 		[ $# -gt 0 ] || die "remove what? (g4 remove PACKAGE)"
-		as_root "$cmd" "$@"
+		as_root "$cmd" ${watched:+--watched} "$@"
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
 		# Add-ons from the App Store (g4linux/help, g4linux/mac-look) may go; the core stays.
@@ -148,9 +193,27 @@ for line in sys.stdin:
 					die "$a is part of G4 Linux itself" ;;
 			esac
 		done
+		chosen=$(grep -xF "$(printf '%s\n' "${atoms[@]}")" /var/lib/portage/world 2>/dev/null)
 		emerge --deselect --ask=n --quiet "${atoms[@]}" >/dev/null 2>&1
-		# depclean removes them only if nothing else needs them, and says what does.
-		emerge --depclean --ask=n --color=n "${atoms[@]}" && say "Done."
+		# depclean removes them only if nothing else needs them, and (--verbose) says what does;
+		# but it ends well either way, so look.
+		log=$(mktemp) || exit 1
+		run emerge --depclean --verbose --ask=n --color=n "${atoms[@]}" 2>&1 | tee "$log"
+		code=${PIPESTATUS[0]}
+		kept=()
+		for a in "${atoms[@]}"; do
+			compgen -G "/var/db/pkg/$a-[0-9]*" >/dev/null && kept+=("$a")
+		done
+		if [ ${#kept[@]} -gt 0 ]; then
+			# Still here: still what you chose, or the next clean-up would take it unasked.
+			[ -z "$chosen" ] || emerge --noreplace --ask=n --quiet $chosen >/dev/null 2>&1
+			needs=$(awk '/ pulled in by:$/ { on = 1; next } on && /^ +[a-z@]/ { print $1; next } { on = 0 }' "$log" |
+				sed -E 's/-[0-9][^-]*(-r[0-9]+)?$//; s/^@.*/G4 Linux/' | sort -u | head -n 5 | paste -sd, - | sed 's/,/, /g')
+			rm -f "$log"
+			die "${kept[*]} is still needed by ${needs:-something else}"
+		fi
+		rm -f "$log"
+		[ "$code" = 0 ] && say "Done."
 		;;
 	catalogue)
 		catalogue
