@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Calendar's and Contacts' screenshots (out/app-shots/), and the UI checks between
+# Calendar's and Contacts' screenshots (out/calendar-apps/), and the UI checks between
 # them: a birthday from Contacts in Calendar, adding an account through Settings'
 # dialog (the made-up test user on the local Radicale only), light and dark.
 # Clicks are at positions measured on calendar-app.sh's 1024x768 screen with g4-wm.
@@ -16,10 +16,10 @@ $S build | head -2
 curl -s -o /dev/null http://127.0.0.1:5232/ || $S radicale
 $S stop >/dev/null 2>&1
 $S home >/dev/null
-python3 $D week /tmp/g4cal/week.ics 2026-12-14
+python3 $D week /var/tmp/g4cal/week.ics 2026-12-14
 $S cal --list 2026-12-17 >/dev/null
-$S cal --import /tmp/g4cal/week.ics --calendar Work >/dev/null
-$S contacts --import /tmp/g4cal/cards.vcf >/dev/null
+$S cal --import /var/tmp/g4cal/week.ics --calendar Work >/dev/null
+$S contacts --import /var/tmp/g4cal/cards.vcf >/dev/null
 
 # Calendar: the week, with a birthday from Contacts (Aroha's, 19 December).
 $S start --view week --date 2026-12-17; sleep 1
@@ -38,7 +38,7 @@ X xdotool type --delay 25 "http://127.0.0.1:5232/"; sleep .3
 $S shot cal-add-filled
 key Return; sleep 6
 $S shot cal-add-done
-grep -q "user=alice" /tmp/g4cal/home/.config/g4linux/accounts.ini && echo "PASS an account added through the dialog" || echo "FAIL account dialog"
+grep -q "user=alice" /var/tmp/g4cal/home/.config/g4linux/accounts.ini && echo "PASS an account added through the dialog" || echo "FAIL account dialog"
 X xdotool key --window $(win "^Calendar Settings$") Escape 2>/dev/null; sleep .5
 W=$(win "^Calendar Settings$"); [ -n "$W" ] && X xdotool windowclose $W 2>/dev/null; sleep 1
 key ctrl+2; sleep 4; $S shot cal-with-account

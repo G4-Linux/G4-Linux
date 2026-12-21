@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Calendar (apps/calendar) and Contacts (apps/contacts) on a headless screen in the forge
 # VM (x86-64): Xvfb :81, the build root's G4 theme, icons and Inter, g4-wm for the
-# frames, a scratch home in /tmp/g4cal, a session bus of its own, and a local CalDAV
+# frames, a scratch home in /var/tmp/g4cal, a session bus of its own, and a local CalDAV
 # and CardDAV server (Radicale, on 127.0.0.1:5232, with made-up test users only).
 #   scripts/tests/calendar-app.sh build              compile g4-calendar, g4-contacts, vmshot, g4-wm
 #   scripts/tests/calendar-app.sh home               a fresh scratch home
@@ -10,19 +10,20 @@
 #   scripts/tests/calendar-app.sh contacts ARGS...   the same for g4-contacts
 #   scripts/tests/calendar-app.sh start [ARGS]       start Xvfb (once), the bus, g4-wm and g4-calendar ARGS
 #   scripts/tests/calendar-app.sh start-contacts [ARGS]
-#   scripts/tests/calendar-app.sh shot NAME [X Y W H] screenshot -> out/app-shots/NAME.png
+#   scripts/tests/calendar-app.sh shot NAME [X Y W H] screenshot -> out/calendar-apps/NAME.png
 #   scripts/tests/calendar-app.sh x CMD...           run a command (xdotool...) with the test's environment
 #   scripts/tests/calendar-app.sh radicale | radicale-stop
 #   scripts/tests/calendar-app.sh stop | log
 # Run in the VM: bin/forge run scripts/tests/calendar-app.sh build
 set -u
 REPO=$HOME/G4-Linux
-T=/tmp/g4cal
+. "$(dirname "$0")/own-procs.sh"
+T=/var/tmp/g4cal
 B=$T/build
 BR=$HOME/work/buildroot-ppc
-OUT=$REPO/out/app-shots
+OUT=$REPO/out/calendar-apps
 DPY=${G4CAL_DISPLAY:-:81}
-mkdir -p $T/home $T/runtime $OUT
+mkdir -p $T/home $T/runtime $T/pids $OUT
 chmod 700 $T/runtime
 export DISPLAY=$DPY HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/share
 export XDG_CACHE_HOME=$T/home/.cache XDG_STATE_HOME=$T/home/.local/state XDG_RUNTIME_DIR=$T/runtime
@@ -33,6 +34,22 @@ export TZ=Pacific/Auckland G4_CALENDAR_NO_UNIQUE=1 G4_CONTACTS_NO_UNIQUE=1 PATH=
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>$BR/usr/share/fonts/inter</dir><cachedir>$T/fccache</cachedir></fontconfig>
 CONF
+# What it starts is signalled only through what it saved then, never by name: the VM is shared. NAME's group and
+# when its leader started (so that a number used again since isn't taken for it).
+began() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+own_start() {   # NAME LOG CMD...
+	local n=$1 log=$2; shift 2
+	setsid "$@" > "$log" 2>&1 < /dev/null &
+	echo "$! $(began $!)" > $T/pids/$n
+}
+own_alive() { local p t; read -r p t 2>/dev/null < $T/pids/$1 && [ -n "$t" ] && [ "$(began "$p")" = "$t" ]; }
+own_stop() {
+	local n p t
+	for n in "$@"; do
+		own_alive $n && { read -r p t < $T/pids/$n; group_stop "$p"; }
+		rm -f $T/pids/$n
+	done
+}
 gtk_settings() {
 	mkdir -p $HOME/.config/gtk-3.0
 	printf '[Settings]\ngtk-theme-name = %s\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\ngtk-enable-animations = false\ngtk-decoration-layout = close,minimize,maximize:\n' \
@@ -62,7 +79,7 @@ build)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	ls -la $B/apps/calendar/g4-calendar $B/apps/contacts/g4-contacts $T/wm/g4-wm 2>/dev/null | awk '{print $5, $9}' ;;
 home)
-	pkill -f "$B/apps/calendar/g4-calendar" 2>/dev/null; pkill -f "$B/apps/contacts/g4-contacts" 2>/dev/null
+	own_stop calendar contacts
 	rm -rf $T/home && mkdir -p $T/home && gtk_settings && echo "fresh home in $T/home" ;;
 cal)
 	shift; bus; gtk_settings; exec $B/apps/calendar/g4-calendar "$@" ;;
@@ -71,22 +88,22 @@ contacts)
 start|start-contacts)
 	which=$1; shift; gtk_settings
 	if ! xdpyinfo >/dev/null 2>&1; then
-		setsid Xvfb $DPY -screen 0 1024x768x24 -nolisten tcp +extension RANDR > $T/xvfb.log 2>&1 < /dev/null &
+		own_start xvfb $T/xvfb.log Xvfb $DPY -screen 0 1024x768x24 -nolisten tcp +extension RANDR
 		sleep 2
 	fi
 	xsetroot -solid '#5f7896' 2>/dev/null
 	bus
 	if [ -z "${G4CAL_NO_WM:-}" ] && ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
-		setsid $T/wm/g4-wm > $T/wm.log 2>&1 < /dev/null &
+		own_start wm $T/wm.log $T/wm/g4-wm
 		sleep 1
 	fi
-	if [ $which = start ]; then prog=$B/apps/calendar/g4-calendar; name='^Calendar$'; else prog=$B/apps/contacts/g4-contacts; name='^Contacts$'; fi
-	pkill -f "$prog" 2>/dev/null; sleep .3
-	setsid $prog "$@" > $T/app.log 2>&1 < /dev/null &
+	if [ $which = start ]; then app=calendar; name='^Calendar$'; else app=contacts; name='^Contacts$'; fi
+	own_stop $app
+	own_start $app $T/app.log $B/apps/$app/g4-$app "$@"
 	for _ in $(seq 1 40); do xdotool search --name "$name" >/dev/null 2>&1 && break; sleep .3; done
-	sleep 1.5; pgrep -f "$prog" > /dev/null && echo started || { echo died; cat $T/app.log; } ;;
+	sleep 1.5; own_alive $app && echo started || { echo died; cat $T/app.log; } ;;
 shot)
-	$B/vmshot $OUT/$2.png ${3:-} ${4:-} ${5:-} ${6:-} && echo "out/app-shots/$2.png" ;;
+	$B/vmshot $OUT/$2.png ${3:-} ${4:-} ${5:-} ${6:-} && echo "out/calendar-apps/$2.png" ;;
 x)
 	shift; bus; "$@" ;;
 radicale)
@@ -105,19 +122,19 @@ filesystem_folder = $T/radicale/collections
 [logging]
 level = warning
 CONF
-	pkill -f "radicale --config $T/radicale/config" 2>/dev/null; sleep .3
-	setsid python3 -m radicale --config $T/radicale/config > $T/radicale/log 2>&1 < /dev/null &
+	own_stop radicale
+	own_start radicale $T/radicale/log python3 -m radicale --config $T/radicale/config
 	for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:5232/ && break; sleep .3; done
 	curl -s -o /dev/null -w 'radicale: %{http_code}\n' http://127.0.0.1:5232/ ;;
 radicale-stop)
-	pkill -f "radicale --config $T/radicale/config"; echo "radicale stopped" ;;
+	own_stop radicale; echo "radicale stopped" ;;
 stop)
-	pkill -f "$B/apps/calendar/g4-calendar"; pkill -f "$B/apps/contacts/g4-contacts"
+	own_stop calendar contacts
 	[ -f $T/bus.pid ] && kill "$(cat $T/bus.pid)" 2>/dev/null; rm -f $T/bus $T/bus.pid
 	echo stopped ;;
 stop-all)
 	"$0" stop; "$0" radicale-stop
-	pkill -f "$T/wm/g4-wm"; pkill -f "Xvfb $DPY"; echo "all stopped" ;;
+	own_stop wm xvfb; echo "all stopped" ;;
 log)
 	cat $T/app.log ;;
 *)

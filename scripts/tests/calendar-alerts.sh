@@ -7,8 +7,8 @@
 # Run in the VM after calendar-app.sh build:  bin/forge run scripts/tests/calendar-alerts.sh
 set -u
 REPO=$HOME/G4-Linux
-G=${G4CAL_BIN:-/tmp/g4cal/build/apps/calendar/g4-calendar}
-T=/tmp/g4cal-alerts
+G=${G4CAL_BIN:-/var/tmp/g4cal/build/apps/calendar/g4-calendar}
+T=/var/tmp/g4cal-alerts
 rm -rf $T && mkdir -p $T/home $T/stub $T/runtime && chmod 700 $T/runtime
 export HOME=$T/home XDG_DATA_HOME=$T/home/.local/share XDG_CONFIG_HOME=$T/home/.config XDG_CACHE_HOME=$T/home/.cache
 export XDG_STATE_HOME=$T/home/.local/state XDG_RUNTIME_DIR=$T/runtime TZ=Pacific/Auckland LANG=en_NZ.UTF-8 LC_ALL=en_NZ.UTF-8
@@ -40,9 +40,9 @@ mkdir -p $XDG_STATE_HOME/g4linux && printf '[Alerts]\nlast-look=%s\n' $((now - 3
 dbus-daemon --session --fork --print-address=3 --print-pid=4 3>$T/bus 4>$T/bus.pid
 export DBUS_SESSION_BUS_ADDRESS=$(cat $T/bus)
 echo snooze > $T/press
-python3 $REPO/scripts/tests/fake-notifications.py $T/notes.log $T/press > $T/fake.log 2>&1 &
+python3 $REPO/scripts/tests/fake-notifications.py $T/notes.log $T/press > $T/fake.log 2>&1 & FAKE=$!
 sleep 1
-$G --daemon > $T/daemon.log 2>&1 &
+$G --daemon > $T/daemon.log 2>&1 & HELPER=$!
 sleep 4
 ok "a missed alert is given when the helper starts" 'grep -q "Missed while off" $T/notes.log'
 ok "Show and Snooze are offered" 'grep "Missed while off" $T/notes.log | head -1 | grep -q "\"snooze\", \"Snooze\""'
@@ -59,11 +59,11 @@ ok "Show opens Calendar at the event" 'grep -q -- "--show" $T/shown 2>/dev/null'
 ok "only one helper runs at a time" '$G --daemon; [ $? = 0 ]'
 ok "each alert given once" '[ "$(grep -c "Soon meeting" $T/notes.log)" = 1 ]'
 # Started again: nothing said twice.
-kill $(pgrep -f "^$G --daemon") 2>/dev/null; sleep 1
+kill $HELPER 2>/dev/null; sleep 1
 n=$(wc -l < $T/notes.log)
-$G --daemon > $T/daemon2.log 2>&1 & sleep 5
+$G --daemon > $T/daemon2.log 2>&1 & HELPER=$!; sleep 5
 ok "started again, nothing is said twice" '[ "$(wc -l < $T/notes.log)" = "$n" ]'
-kill $(pgrep -f "^$G --daemon") $(pgrep -f "fake-notifications.py $T") 2>/dev/null
+kill $HELPER $FAKE 2>/dev/null
 kill $(cat $T/bus.pid) 2>/dev/null
 echo "--- notifications:"; cut -c1-150 $T/notes.log
 echo "alert tests: $pass passed, $fail failed"
