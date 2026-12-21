@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build the live CD's initramfs: a static busybox and live/initramfs/init,
+# Build the live CD's initramfs: a static busybox, live/initramfs/init and the kernel's
+# HFS+ modules (for a disc macOS burned, which has no ISO 9660: the kernel has that built in),
 # packed as a compressed cpio archive. Runs inside the forge VM:
 #   bin/forge initramfs        -> $WORK/live/initramfs.xz
 #
@@ -20,6 +21,13 @@ tmp="$(mktemp -d)"; trap 'sudo rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{bin,dev,proc,sys,mnt/cdrom,mnt/lower,mnt/rw,mnt/root}
 cp "$bb" "$tmp/bin/busybox"
 install -m 0755 "$ROOT/live/initramfs/init" "$tmp/init"
+# (Of the kernel on the CD, from the same build. hfsplus needs nls_utf8 to mount anything.)
+krel="$(cat "$ROOT/out/kernel/current/release")"
+mkdir -p "$tmp/lib"
+for m in nls/nls_utf8 hfsplus/hfsplus; do
+  tar -xOf "$ROOT/out/kernel/current/modules.tar" "lib/modules/$krel/kernel/fs/$m.ko" > "$tmp/lib/${m##*/}.ko" ||
+    { echo "the kernel $krel has no module $m" >&2; exit 1; }
+done
 # The console must exist before devtmpfs is mounted, for the kernel's own output.
 sudo mknod -m 600 "$tmp/dev/console" c 5 1
 sudo mknod -m 666 "$tmp/dev/null" c 1 3

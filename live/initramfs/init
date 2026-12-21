@@ -3,7 +3,8 @@
 # G4 Linux live CD: the first program the kernel runs.
 #
 # Finds the CD, or the USB stick the CD's image was written to (the whole stick
-# is the image, so it mounts as the CD does), mounts its compressed system
+# is the image, so it mounts as the CD does; a CD macOS burned has only the image's HFS+
+# side), mounts its compressed system
 # (g4linux/root.sfs) read-only,
 # lays a writable layer in RAM over it, and starts the real system. The CD,
 # the pristine system and the RAM layer stay reachable under /mnt/live for
@@ -42,18 +43,46 @@ iso() {
 	dd if="$1" bs=2048 skip=16 count=1 2>/dev/null | dd bs=1 skip=1 count=5 2>/dev/null | grep -q CD001
 }
 
+# A disc macOS burned from the image: only its HFS+ volume, in an Apple partition map, no
+# ISO 9660 ("ER" at the start of the disc: the kernel's HFS+ finds the volume through the
+# map). On a disk's partition: the volume itself, "H+" 1024 bytes in.
+hfs() {
+	{ : < "$1"; } 2>/dev/null || return 1
+	case "$1" in
+	/dev/sr*) [ "$(dd if="$1" bs=512 count=1 2>/dev/null | dd bs=1 count=2 2>/dev/null)" = ER ] ;;
+	*) dd if="$1" bs=512 skip=2 count=1 2>/dev/null | dd bs=1 count=2 2>/dev/null | grep -qE '^H[+X]' ;;
+	esac
+}
+
+# (HFS+ and the character set it needs are modules, loaded only for such a disc.)
+hfs_modules() {
+	[ -z "$hfs_loaded" ] || return 0
+	hfs_loaded=1
+	insmod /lib/nls_utf8.ko && insmod /lib/hfsplus.ko
+}
+
+try_disc() {   # try_disc DEVICE TYPE: mounted, if it is the G4 Linux disc
+	mount -t "$2" -o ro "$1" /mnt/cdrom 2>/dev/null || return 1
+	[ -f /mnt/cdrom/g4linux/root.sfs ] && return 0
+	umount /mnt/cdrom
+	return 1
+}
+
 say "looking for the G4 Linux CD"
 found=
+hfs_loaded=
 for try in $(seq 1 30); do
 	for dev in /dev/sr* /dev/sd* /dev/hd* /dev/vd*; do
 		[ -b "$dev" ] || continue
-		iso "$dev" || continue
-		mount -t iso9660 -o ro "$dev" /mnt/cdrom 2>/dev/null || continue
-		if [ -f /mnt/cdrom/g4linux/root.sfs ]; then
-			found="$dev"
-			break 2
-		fi
-		umount /mnt/cdrom
+		iso "$dev" && try_disc "$dev" iso9660 && found="$dev" && break 2
+	done
+	# Then HFS+: CDs at once, disks (the Mac's own among them, read only) if no CD has
+	# come up in a few seconds.
+	hdevs="/dev/sr*"
+	[ "$try" -lt 8 ] || hdevs="/dev/sr* /dev/sd* /dev/hd* /dev/vd*"
+	for dev in $hdevs; do
+		[ -b "$dev" ] || continue
+		hfs "$dev" && hfs_modules && try_disc "$dev" hfsplus && found="$dev" && break 2
 	done
 	sleep 1
 done

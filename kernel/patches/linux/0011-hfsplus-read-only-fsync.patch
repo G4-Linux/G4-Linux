@@ -1,0 +1,20 @@
+G4 Linux: fsync on a read-only HFS+ volume writes nothing.
+
+hfsplus_file_fsync() always commits the volume header, also on a volume mounted
+read-only. The loop driver syncs its file as it is set up, so mounting the live
+system (g4linux/root.sfs) from the HFS+ side of a CD sent the CD drive a write:
+"I/O error, dev sr0, sector 16 op 0x1:(WRITE)" over the quiet start-up screen.
+As ext4 does, there is nothing to do on a read-only file system.
+--- a/fs/hfsplus/inode.c
++++ b/fs/hfsplus/inode.c
+@@ -374,6 +374,10 @@
+ 	hfs_dbg("inode->i_ino %llu, start %llu, end %llu\n",
+ 		inode->i_ino, start, end);
+ 
++	/* A read-only volume's header isn't ours to write (a CD's can't be). */
++	if (sb_rdonly(sb))
++		return 0;
++
+ 	error = file_write_and_wait_range(file, start, end);
+ 	if (error)
+ 		return error;

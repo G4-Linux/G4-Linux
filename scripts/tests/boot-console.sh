@@ -31,9 +31,17 @@ while [ $# -gt 0 ]; do
   shift
 done
 OUT="$ROOT/out/boot/$name"; rm -rf "$OUT"; mkdir -p "$OUT"
-T="$WORK/boot-console-$name"; sudo rm -rf "$T"; mkdir -p "$T"
+T="$WORK/boot-console-$name"; mnt="$T/mnt"; loop=""; qpid=""
+disk_down() {   # the installed disk's partition let go of
+  if mountpoint -q "$mnt"; then sudo umount "$mnt" || return 1; fi
+  if [ -n "$loop" ]; then sudo losetup -d "$loop"; loop=""; fi
+}
+trap '[ -z "$qpid" ] || kill "$qpid" 2>/dev/null || true; disk_down || true' EXIT
+# (Never through a disk an earlier run left mounted there: the rm runs as root.)
+disk_down || { echo "$mnt is still mounted" >&2; exit 1; }
+sudo rm -rf --one-file-system "$T"; mkdir -p "$T"
 
-QEMU=(qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m 1280 -g 1024x768x32
+QEMU=(qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m "${G4_QEMU_MEM:-1280}" -g 1024x768x32
       -netdev user,id=n0 -device sungem,netdev=n0)
 args=""
 if [ -n "$iso" ]; then
@@ -61,17 +69,15 @@ elif [ -n "$disk" ]; then
   QEMU+=(-drive "file=$disk,format=raw,if=ide,index=0")
   read -r off size < <(python3 "$ROOT/scripts/tests/apm-partition.py" "$disk" g4linux)
   loop=$(sudo losetup -f --show -r -o "$off" --sizelimit "$size" "$disk")
-  mnt="$T/mnt"; mkdir -p "$mnt"
+  mkdir -p "$mnt"
   if sudo mount -r -o noload "$loop" "$mnt" 2>/dev/null && [ -f "$mnt/boot/grub/grub.cfg" ]; then
     sudo cat "$mnt/boot/grub/grub.cfg" > "$T/grub.cfg"   # (ours to read: GRUB keeps it 0600)
     k=$(awk '$1 == "linux" { print $2; exit }' "$T/grub.cfg"); i=$(awk '$1 == "initrd" { print $2; exit }' "$T/grub.cfg")
-    sudo cp "$mnt$k" "$T/vmlinux"; [ -n "$i" ] && sudo cp "$mnt$i" "$T/initrd"
-    sudo chown "$(id -u)" "$T"/*
+    sudo cat "$mnt$k" > "$T/vmlinux"; [ -z "$i" ] || sudo cat "$mnt$i" > "$T/initrd"
     args=$(awk '$1 == "linux" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }' "$T/grub.cfg")
   fi
-  mountpoint -q "$mnt" && sudo umount "$mnt"
-  sudo losetup -d "$loop"
-  [ -f "$T/vmlinux" ] || { echo "no /boot/grub/grub.cfg with a kernel on $disk" >&2; exit 1; }
+  disk_down
+  [ -s "$T/vmlinux" ] || { echo "no /boot/grub/grub.cfg with a kernel on $disk" >&2; exit 1; }
   QEMU+=(-kernel "$T/vmlinux")
   [ -f "$T/initrd" ] && QEMU+=(-initrd "$T/initrd")
 fi
@@ -84,7 +90,7 @@ SOCK="$T/monitor"
 "${QEMU[@]}" -display none -serial "file:$OUT/console.log" -monitor "unix:$SOCK,server,nowait" \
   2> "$OUT/qemu-stderr.log" &
 qpid=$!
-trap 'kill $qpid 2>/dev/null || true' EXIT
+{ echo -1000 | sudo -n tee "/proc/$qpid/oom_score_adj" >/dev/null; } 2>/dev/null || true   # (as scripts/qemu-cd.sh)
 shot() {
   local ppm="$T/screen.ppm"; rm -f "$ppm"
   echo "screendump $ppm" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || return 0

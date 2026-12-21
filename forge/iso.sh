@@ -8,7 +8,9 @@
 #
 # Open Firmware (hold C at the chime) boots GRUB from the CD's HFS+ side;
 # GRUB loads the kernel and the initramfs; the initramfs mounts
-# g4linux/root.sfs. GRUB's own grub-mkrescue runs inside the build root, so
+# g4linux/root.sfs. The disc starts in both shapes it is burned in: the ISO as it is, and
+# the one macOS makes of it, which writes only the HFS+ side with a new partition map
+# around it (scripts/tests/macos-burn.py), no ISO 9660 left. GRUB's own grub-mkrescue runs inside the build root, so
 # the boot loader and its modules always come from the same GRUB.
 # Read whole before it runs, so that editing it during a long build is safe.
 {
@@ -58,10 +60,41 @@ date -u +%Y-%m-%d | sudo tee "$BR$stage/g4linux/built" >/dev/null
 
 log "Writing the CD image (grub-mkrescue, emulated)"
 chroot_mount "$BR"
-in_chroot "$BR" "grub-mkrescue --compress=xz -o /tmp/g4linux.iso $stage -- -volid G4LINUX" 2>&1 |
+# GRUB's core, which Open Firmware starts, must find the rest of GRUB. grub-mkrescue's
+# looks only for ISO 9660 on the whole disc ("unknown filesystem" on a disc macOS burned),
+# so ours takes its place: it reads HFS+ and Apple's partition map too, and looks for the
+# disc by g4linux/root.sfs: the disc it started from, then that disc's partitions, then
+# anywhere. grub-mkrescue has no option for this, so it is given an "xorriso" that puts our
+# core into the tree it laid out, then runs the real one. (Modules: xzio and gcry_crc
+# because --compress=xz packs the rest.)
+core="/tmp/g4-core"
+sudo rm -rf "$BR$core"; sudo mkdir -p "$BR$core"
+sudo tee "$BR$core/early.cfg" >/dev/null <<'EOF'
+search.file /g4linux/root.sfs root $root $root,
+set prefix=($root)/boot/grub
+EOF
+sudo tee "$BR$core/xorriso" >/dev/null <<EOF
+#!/bin/sh
+for a; do
+	c="\$a/boot/grub/powerpc-ieee1275/core.elf"
+	[ ! -f "\$c" ] || cp $core/core.elf "\$c" || exit 1
+done
+exec xorriso "\$@"
+EOF
+sudo chmod 755 "$BR$core/xorriso"
+in_chroot "$BR" "grub-mkimage -O powerpc-ieee1275 -p '()/boot/grub' -c $core/early.cfg -o $core/core.elf \
+  iso9660 hfsplus part_apple search_fs_file xzio gcry_crc"
+in_chroot "$BR" "grub-mkrescue --compress=xz --xorriso=$core/xorriso -o /tmp/g4linux.iso $stage -- -volid G4LINUX" 2>&1 |
   grep -vE '^xorriso : (UPDATE|NOTE)' || true
 [ -s "$BR/tmp/g4linux.iso" ] || { echo "grub-mkrescue made no CD image" >&2; exit 1; }
-sudo rm -rf "$BR$stage"
+# (Our core, under each name the firmware may start it by.)
+for f in boot/grub/powerpc.elf System/Library/CoreServices/grub.elf; do
+  rm -f "$LIVE/core.elf"
+  xorriso -osirrox on -indev "$BR/tmp/g4linux.iso" -extract "/$f" "$LIVE/core.elf" >/dev/null 2>&1 || true
+  cmp -s "$BR$core/core.elf" "$LIVE/core.elf" || { echo "the CD's /$f isn't G4 Linux's GRUB core" >&2; exit 1; }
+done
+rm -f "$LIVE/core.elf"
+sudo rm -rf "$BR$stage" "$BR$core"
 mkdir -p "$ROOT/out"
 sudo mv "$BR/tmp/g4linux.iso" "$ISO.part"
 sudo chown "$(id -u):$(id -g)" "$ISO.part"; mv "$ISO.part" "$ISO"

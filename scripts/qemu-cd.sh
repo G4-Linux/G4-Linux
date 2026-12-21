@@ -15,12 +15,15 @@
 #   --from-disk      boot the hard disk instead of the CD (after installing)
 #   --minutes N      how long --check waits (default 12)
 #   --iso FILE       another CD image (default out/g4linux.iso)
+#   --mac-burned     the CD image is a disc as macOS burns it (scripts/tests/macos-burn.py):
+#                    only the HFS+ side, which this firmware can read and starts as a Mac does
+#   --until REGEX    with --check: done as soon as the serial console says REGEX
 #   --login PASSWORD with --check, after start-up: type PASSWORD into the login
 #                    window, then photograph the desktop that follows
 #   --after N        ...for N minutes (default 4)
 #
-# The emulated machine has the PowerBook's 1.25 GB of memory and its
-# 1024x768 screen.
+# The emulated machine has the PowerBook's 1.25 GB of memory (G4_QEMU_MEM=MB: another
+# amount) and its 1024x768 screen.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,12 +32,14 @@ ISO="$ROOT/out/g4linux.iso"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 INITRD="$WORK/live/initramfs.xz"
 
-check=0; direct=0; append=""; disk=""; from_disk=0; minutes=12; login_pw=""; after=4
+check=0; direct=0; burned=0; until_re=""; append=""; disk=""; from_disk=0; minutes=12; login_pw=""; after=4
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --direct) direct=1 ;;
     --append) append="$2"; shift ;;
+    --mac-burned) burned=1 ;;
+    --until) until_re="$2"; shift ;;
     --login) login_pw="$2"; shift ;;
     --after) after="$2"; shift ;;
     --disk) disk="$2"; shift ;;
@@ -46,7 +51,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-QEMU=(qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m 1280 -g 1024x768x32
+QEMU=(qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m "${G4_QEMU_MEM:-1280}" -g 1024x768x32
       -netdev user,id=n0 -device sungem,netdev=n0)
 if [ "$from_disk" = 0 ]; then
   [ -f "$ISO" ] || { echo "no CD image: run bin/forge iso" >&2; exit 1; }
@@ -68,12 +73,15 @@ elif [ "$from_disk" = 1 ]; then
   bootpart=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
   QEMU+=(-boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf")
 else
+  # (A disc macOS burned: its HFS+ volume is one OpenBIOS does read, so the blessed folder's
+  # "tbxi" file, BootX, starts GRUB, as on a Mac.)
   # A PowerBook holding C starts BootX from the CD's HFS+ side (checked with
   # macOS: blessed folder, type tbxi), and BootX starts GRUB. The emulator's
   # firmware, OpenBIOS, can't read that HFS+ volume ("mac-parts: Unable to
   # determine filesystem"), and won't run a CHRP script at power-on, so it is
   # pointed at the same GRUB on the ISO 9660 side.
-  QEMU+=(-boot d -prom-env 'boot-device=cd:,\boot\grub\powerpc.elf')
+  if [ "$burned" = 1 ]; then QEMU+=(-boot d -prom-env 'boot-device=cd:2,\\:tbxi')
+  else QEMU+=(-boot d -prom-env 'boot-device=cd:,\boot\grub\powerpc.elf'); fi
 fi
 
 if [ "$check" = 0 ]; then
@@ -91,6 +99,8 @@ rm -f "$SHOTS"/cd-*.png
   2> "$ROOT/out/logs/qemu-cd-stderr.log" &
 qpid=$!
 trap 'kill $qpid 2>/dev/null || true; rm -f "$SOCK"' EXIT
+# If the VM runs out of memory, a compiler goes rather than a two-hour test (it did, twice).
+{ echo -1000 | sudo -n tee "/proc/$qpid/oom_score_adj" >/dev/null; } 2>/dev/null || true
 
 shot() {   # shot NAME: save the emulated screen as out/screens/NAME.png
   local ppm="$WORK/screen.ppm"
@@ -125,6 +135,7 @@ while :; do
   shot "cd-$(printf %02d $n)"
   if grep -qE "Kernel panic|rescue shell" "$LOG"; then verdict=FAILED; break; fi
   if grep -q "login:" "$LOG"; then verdict=PASS; shot "cd-$(printf %02d $n)-login"; break; fi
+  if [ -n "$until_re" ] && grep -aqE "$until_re" "$LOG"; then verdict="PASS ($until_re)"; break; fi
   [ "$elapsed" -ge $((minutes * 60)) ] && break
 done
 # A quiet start-up shows no login prompt on the serial console: try the login

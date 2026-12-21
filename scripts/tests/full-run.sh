@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Everything after the package build, in order, stopping at the first failure:
-# the system image, its check, the CD image, then three runs of the emulated
-# G4: the live desktop, an unattended install onto a blank disk, the
-# installed disk starting by itself (Open Firmware, GRUB, the login screen),
-# and the CD upgrading that installed disk in place, keeping its account.
+# the system image, its check, the CD image, then runs of the emulated
+# G4: the live desktop (also from the disc as macOS burns it), an unattended
+# install onto a blank disk, and the installed disk starting by itself (Open
+# Firmware, GRUB, the login window) and logging in.
 # Runs inside the forge VM:
 #
 #   bin/forge run scripts/tests/full-run.sh          the full edition (out/g4linux.iso)
 #   bin/forge run scripts/tests/full-run.sh --cd     the CD edition (out/g4linux-cd.iso)
 #   bin/forge run scripts/tests/full-run.sh --public the public edition a release carries (out/g4linux-public.iso)
-#   ... --from iso|live|install|disk                 start at that step
+#   ... --from iso|live|burned|install|disk   start at that step
 #
 # Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
 # Read whole before it runs, so that editing it during a long build is safe.
@@ -43,7 +43,7 @@ fi
 export G4_ISO="$ROOT/$iso"
 disk="$WORK/test-disk-$edition.img"
 logs="$ROOT/out/logs"; mkdir -p "$logs"
-case "$from" in image|iso|live|install|disk) ;; *) echo "--from: one of image iso live install disk" >&2; exit 2 ;; esac
+case "$from" in image|iso|live|burned|install|disk) ;; *) echo "--from: one of image iso live burned install disk" >&2; exit 2 ;; esac
 started=0
 
 step() {   # step NAME: true when NAME is to run (from --from on)
@@ -85,10 +85,34 @@ if step live; then
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-live.log" && fail live "out/logs/full-run-$edition-live.log"
 fi
 
+if step burned; then
+  # The disc macOS makes of the ISO: only its HFS+ side, in a new partition map, nothing of
+  # ISO 9660. (Two CDs burned so stopped at GRUB's "unknown filesystem" on a PowerBook.)
+  # The whole way to the desktop, then an install from it until the system is being copied.
+  burned="$WORK/test-burned-$edition.iso"
+  python3 "$ROOT/scripts/tests/macos-burn.py" "$G4_ISO" "$burned" | sed 's/^/   /'
+  [ "${PIPESTATUS[0]}" = 0 ] || fail burned "the lines above"
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$burned" --mac-burned --minutes 15 > "$logs/full-run-$edition-burned.log" 2>&1
+  grep -E "^== " "$logs/full-run-$edition-burned.log" | sed 's/^/   /'
+  up=no; desktop_up && up=yes
+  keep_screens burned
+  [ "$up" = yes ] || fail burned "out/screens/$edition-burned: the desktop did not come up"
+  grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-burned.log" && fail burned "out/logs/full-run-$edition-burned.log"
+  rm -f "$disk"
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$burned" --direct --append "g4linux.install=auto" --disk "$disk" \
+    --until "g4-install: +[2-7][0-9]%" --minutes 60 > "$logs/full-run-$edition-burned-install.log" 2>&1
+  grep -E "^== |g4-install" "$logs/full-run-$edition-burned-install.log" | tail -n 3 | sed 's/^/   /'
+  keep_screens burned-install
+  grep -q "^== PASS" "$logs/full-run-$edition-burned-install.log" ||
+    fail burned "out/logs/full-run-$edition-burned-install.log: the installer did not get to copying the system"
+  rm -f "$burned" "$disk"
+fi
+
 if step install; then
   rm -f "$disk"
+  # (It ends when the installer turns the Mac off: about two hours emulated, more under load.)
   "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --direct --append "g4linux.install=auto" \
-    --disk "$disk" --minutes 120 > "$logs/full-run-$edition-install.log" 2>&1
+    --disk "$disk" --minutes 240 > "$logs/full-run-$edition-install.log" 2>&1
   grep -E "^== |g4-install" "$logs/full-run-$edition-install.log" | tail -n 8 | sed 's/^/   /'
   keep_screens install
   grep -q "g4-install: finished" "$logs/full-run-$edition-install.log" ||
@@ -100,7 +124,7 @@ fi
 
 if step disk; then
   # The installed disk on its own, then logging in as the test account.
-  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux > "$logs/full-run-$edition-disk.log" 2>&1
+  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux --after 10 > "$logs/full-run-$edition-disk.log" 2>&1
   grep -E "^== |login:" "$logs/full-run-$edition-disk.log" | tail -n 4 | sed 's/^/   /'
   up=no; desktop_up && up=yes
   keep_screens disk
