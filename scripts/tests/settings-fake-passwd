@@ -1,0 +1,37 @@
+#!/bin/bash
+# A stand-in for Gentoo's passwd (pam_unix, then pam_passwdqc's prompts): the old
+# password is "old-secret"; a new one under 8 letters is weak; three tries.
+echo "Changing password for $(id -un)."
+printf "Current password: "
+read -rs old; echo
+if [ "$old" != "old-secret" ]; then
+	echo "passwd: Authentication token manipulation error"
+	echo "passwd: password unchanged"
+	exit 10
+fi
+cat <<'EOT'
+
+You can now choose the new password.
+
+A valid password should be a mix of upper and lower case letters,
+digits, and other characters.  You can use a password containing
+at least 8 characters.
+
+EOT
+for try in 1 2 3; do
+	printf "Enter new password: "
+	read -rs new; echo
+	if [ ${#new} -lt 8 ]; then
+		echo "Weak password: too short."
+		echo "Try again."
+		continue
+	fi
+	printf "Re-type new password: "
+	read -rs again; echo
+	if [ "$new" != "$again" ]; then echo "They don't match; try again."; continue; fi
+	printf '%s -> %s\n' "$old" "$new" > /tmp/g4s/passwd.log
+	echo "passwd: password updated successfully"
+	exit 0
+done
+echo "passwd: Have exhausted maximum number of retries for service"
+exit 10

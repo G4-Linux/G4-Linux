@@ -351,6 +351,7 @@ static GtkWidget *pw_entry(GtkWidget *grid, int row, const char *label)
 	gtk_entry_set_input_purpose(GTK_ENTRY(e), GTK_INPUT_PURPOSE_PASSWORD);
 	gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
 	gtk_widget_set_hexpand(e, TRUE);
+	gtk_label_set_mnemonic_widget(GTK_LABEL(l), e);
 	gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), e, 1, row, 1, 1);
 	return e;
@@ -459,6 +460,7 @@ GtkWidget *users_build(void)
 	gtk_widget_set_size_request(face_area, FACE + 6, FACE + 6);
 	gtk_widget_add_events(face_area, GDK_BUTTON_PRESS_MASK);
 	gtk_widget_set_tooltip_text(face_area, "Click to choose your picture");
+	ui_name(face_area, "Your picture");
 	g_signal_connect(face_area, "draw", G_CALLBACK(on_face_draw), NULL);
 	g_signal_connect(face_area, "button-press-event", G_CALLBACK(on_face_click), NULL);
 	gtk_box_pack_start(GTK_BOX(top), face_area, FALSE, FALSE, 0);

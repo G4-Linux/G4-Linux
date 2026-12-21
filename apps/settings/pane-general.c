@@ -246,6 +246,7 @@ GtkWidget *general_build(void)
 		gtk_container_add(GTK_CONTAINER(b), d);
 		g_signal_connect(b, "clicked", G_CALLBACK(on_appear), GINT_TO_POINTER(i));
 		gtk_widget_set_tooltip_text(b, i == 0 ? "Light, always" : i == 1 ? "Dark, always" : "Dark from sunset to sunrise");
+		ui_name(b, names[i]);
 		appear_btn[i] = d;
 		gtk_box_pack_start(GTK_BOX(col), b, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(col), gtk_label_new(names[i]), FALSE, FALSE, 0);
@@ -263,6 +264,7 @@ GtkWidget *general_build(void)
 		gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 		gtk_style_context_add_class(gtk_widget_get_style_context(b), "g4s-swatch");
 		gtk_widget_set_tooltip_text(b, accents[i].name);
+		ui_name(b, accents[i].name);
 		GtkWidget *d = gtk_drawing_area_new();
 		gtk_widget_set_size_request(d, 22, 22);
 		g_signal_connect(d, "draw", G_CALLBACK(on_accent_draw), GINT_TO_POINTER(i));

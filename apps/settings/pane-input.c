@@ -250,6 +250,7 @@ GtkWidget *input_build(void)
 	g_signal_connect(delay_scale, "value-changed", G_CALLBACK(on_repeat), NULL);
 	GtkWidget *test = gtk_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(test), "Type here to try them");
+	ui_name(test, "Type here to try the repeat rate and delay");
 	group_row(g, NULL, test);
 
 	g = group_new(page, "Layout");

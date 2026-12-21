@@ -241,6 +241,7 @@ static void lock_show(void)
 	gtk_image_set_pixel_size(img, 20);   /* (the 16-pixel glyphs, open and shut, drawn larger) */
 	gtk_label_set_text(GTK_LABEL(lock_label), unlocked ? "Click the lock to prevent further changes." : "Click the lock to make changes.");
 	gtk_widget_set_tooltip_text(lock_button, unlocked ? "Lock" : "Unlock: an administrator's password");
+	ui_name(lock_button, unlocked ? "Lock" : "Unlock");
 }
 
 /* This process, as polkit names a subject: pid, start time, uid (so that a recycled pid can't pass) */
@@ -389,16 +390,15 @@ static GtkWidget *make_footer(void)
 	lock_button = gtk_button_new_from_icon_name("changes-prevent-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR);
 	gtk_button_set_relief(GTK_BUTTON(lock_button), GTK_RELIEF_NONE);
 	gtk_style_context_add_class(gtk_widget_get_style_context(lock_button), "g4s-lock");
-	gtk_widget_set_can_focus(lock_button, FALSE);
 	g_signal_connect(lock_button, "clicked", G_CALLBACK(on_lock), NULL);
 	gtk_box_pack_start(GTK_BOX(footer), lock_button, FALSE, FALSE, 0);
 	lock_label = gtk_label_new("");
 	gtk_style_context_add_class(gtk_widget_get_style_context(lock_label), "g4s-lock-words");
 	gtk_box_pack_start(GTK_BOX(footer), lock_label, FALSE, FALSE, 0);
 	help_button = gtk_button_new_with_label("?");
+	ui_name(help_button, "Help");
 	gtk_style_context_add_class(gtk_widget_get_style_context(help_button), "g4s-help-button");
 	gtk_widget_set_tooltip_text(help_button, "Help");
-	gtk_widget_set_can_focus(help_button, FALSE);
 	gtk_widget_set_valign(help_button, GTK_ALIGN_CENTER);
 	g_signal_connect(help_button, "clicked", G_CALLBACK(on_help), NULL);
 	gtk_box_pack_end(GTK_BOX(footer), help_button, FALSE, FALSE, 0);
@@ -801,6 +801,7 @@ static GtkWidget *tool_button(const char *icon, const char *tip, GCallback cb)
 {
 	GtkWidget *b = gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_BUTTON);
 	gtk_widget_set_tooltip_text(b, tip);
+	ui_name(b, tip);
 	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
 	gtk_widget_set_can_focus(b, FALSE);
 	g_signal_connect(b, "clicked", cb, NULL);

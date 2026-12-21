@@ -303,6 +303,7 @@ static GtkWidget *add_tile(const char *file)
 	gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
 	GtkWidget *child = gtk_flow_box_child_new();
 	gtk_widget_set_tooltip_text(child, name);
+	ui_name(child, name);
 	gtk_container_add(GTK_CONTAINER(child), box);
 	g_object_set_data_full(G_OBJECT(child), "file", g_strdup(file), g_free);
 	g_object_set_data(G_OBJECT(child), "image", image);
@@ -869,6 +870,7 @@ GtkWidget *desktop_build(void)
 	mag_switch = switch_new(FALSE, NULL, NULL);
 	group_row(g, "Magnification", mag_switch);
 	group_row(g, NULL, slider_new(40, 192, 1, "Min", "Max", &mag_scale));
+	ui_name(mag_scale, "Magnified size");
 	gtk_range_set_value(GTK_RANGE(mag_scale), 128);
 	g_signal_connect(size_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);

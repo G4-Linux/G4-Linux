@@ -10,21 +10,26 @@
 #   scripts/tests/settings-app.sh shot NAME      screenshot -> out/settings/NAME.png
 #   scripts/tests/settings-app.sh x CMD...       run a command (xdotool...) with the test's environment
 #   scripts/tests/settings-app.sh stop | log
-# Run in the VM: bin/forge run scripts/tests/settings-app.sh build
+# Run in the VM, in a system of its own (isolate.sh: this installs policies and restarts polkit,
+# which mustn't reach the other builders there):
+#   bin/forge run scripts/tests/isolate.sh dbus-run-session -- bash -c \
+#     'P=scripts/tests/settings-app.sh; $P build && $P root && $P polkit-on && $P start && ...'
+# G4S_A11Y=1: the accessibility bus on, for ui.py. G4_BUILDROOT: the PowerPC build root (theme, icons).
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SRC=$REPO/apps/settings
 T=/tmp/g4s
 B=$T/build
 R=$T/root
-BR=$HOME/work/buildroot-ppc
-OUT=$REPO/out/settings
+BR=${G4_BUILDROOT:-$HOME/work/buildroot-ppc}
+OUT=${G4S_OUT:-$REPO/out/settings}
 DPY=${G4S_DISPLAY:-:78}
 mkdir -p $T/home $T/config/gtk-3.0 $T/runtime $OUT
 chmod 700 $T/runtime
 export DISPLAY=$DPY HOME=$T/home XDG_CONFIG_HOME=$T/config XDG_RUNTIME_DIR=$T/runtime XDG_CACHE_HOME=$T/home/.cache
 export XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share
 export FONTCONFIG_FILE=$T/fonts.conf LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0
+[ -n "${G4S_A11Y:-}" ] && unset NO_AT_BRIDGE
 export G4_SETTINGS_ROOT=$R G4_SETTINGS_NO_UNIQUE=1 TZ=Pacific/Auckland PATH=$T/bin:$PATH
 [ -f $T/fonts.conf ] || cat > $T/fonts.conf <<CONF
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
@@ -35,12 +40,11 @@ printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name
 case "${1:-}" in
 build)
 	rm -rf $B && mkdir -p $B && cp -a $SRC/. $B/ && cd $B || exit 1
-	make -j8 CFLAGS="-O1 -g" all test-helper TEST_ROOT=$R > build.log 2>&1
+	make -j3 CFLAGS="-O1 -g" all test-helper TEST_ROOT=$R > build.log 2>&1
 	echo "make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"
 	grep -E 'warning|error' build.log | head -20
 	# The drift saver, from the lock screen's source.
 	mkdir -p $T/lock && cp -a $REPO/apps/lock/. $T/lock/ && (cd $T/lock && make -s savers/drift CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
-	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	# G4 Linux's window manager, so focus and dialogs behave as on the desktop.
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	ls -la $B/g4-settings $B/g4-settingsd $B/g4-settings-helper $B/g4-settings-helper-test $T/lock/savers/drift $T/wm/g4-wm | awk '{print $5, $9}' ;;
@@ -94,6 +98,7 @@ FX
 	printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\n' > $T/config/gtk-3.0/settings.ini
 	echo "pretend system in $R" ;;
 polkit-on)
+	[ -n "${G4_ISOLATED:-}" ] || { echo "settings-app.sh: polkit-on only inside scripts/tests/isolate.sh"; exit 1; }
 	# The test helper where the policy says, the policy, g4-power and its policy, and a
 	# rule that lets this account do each action (logging which action pkexec asked about).
 	sudo install -m 755 $B/g4-settings-helper-test /usr/libexec/g4-settings-helper
@@ -105,6 +110,7 @@ polkit-on)
 		sudo tee /etc/polkit-1/rules.d/49-g4s-test.rules > /dev/null
 	sudo systemctl restart polkit; sleep 1; echo "polkit: on" ;;
 polkit-off)
+	[ -n "${G4_ISOLATED:-}" ] || { echo "settings-app.sh: polkit-off only inside scripts/tests/isolate.sh"; exit 1; }
 	sudo rm -f /usr/libexec/g4-settings-helper /usr/share/polkit-1/actions/org.g4linux.settings.policy /usr/bin/g4-power \
 		/usr/share/polkit-1/actions/org.g4linux.power.policy /etc/polkit-1/rules.d/49-g4s-test.rules
 	sudo rm -rf /etc/g4linux
@@ -125,7 +131,7 @@ start)
 	for _ in $(seq 1 30); do xdotool search --name '^System Settings$' >/dev/null 2>&1 && break; sleep .3; done
 	sleep 1.5; pgrep -f "$B/g4-settings" > /dev/null && echo started || { echo died; cat $T/settings.log; } ;;
 shot)
-	$T/vmshot $OUT/$2.png ${3:-} ${4:-} ${5:-} ${6:-} && echo "out/settings/$2.png" ;;
+	import -window root ${5:+-crop ${5}x${6}+${3}+${4} +repage} $OUT/$2.png && echo "$OUT/$2.png" ;;
 x)
 	shift; "$@" ;;
 stop)

@@ -147,6 +147,24 @@ void row_set_visible(GtkWidget *row, gboolean on)
 		settings_fit();
 }
 
+void ui_name(GtkWidget *w, const char *name)
+{
+	atk_object_set_name(gtk_widget_get_accessible(w), name);
+}
+
+/* The control in a row its caption is for: w itself, or the first in it that takes the keys. */
+static GtkWidget *first_control(GtkWidget *w)
+{
+	if (GTK_IS_BUTTON(w) || GTK_IS_SCALE(w) || GTK_IS_ENTRY(w) || GTK_IS_COMBO_BOX(w))
+		return w;
+	GtkWidget *found = NULL;
+	GList *kids = GTK_IS_CONTAINER(w) ? gtk_container_get_children(GTK_CONTAINER(w)) : NULL;
+	for (GList *l = kids; l && !found; l = l->next)
+		found = first_control(l->data);
+	g_list_free(kids);
+	return found;
+}
+
 /* A form's row: "Name:" on the left, lined up on the right; the control beside it.
  * A checkbox carries its own words, in the controls' column. */
 GtkWidget *group_row(GtkWidget *group, const char *label, GtkWidget *control)
@@ -177,6 +195,10 @@ GtkWidget *group_row(GtkWidget *group, const char *label, GtkWidget *control)
 	gtk_widget_set_valign(cap, GTK_ALIGN_CENTER);
 	add_class(cap, "g4s-caption");
 	gtk_box_pack_start(GTK_BOX(row), cap, FALSE, FALSE, 0);
+	/* (the caption names the control, for a screen reader; a button keeps its own words) */
+	GtkWidget *named = label ? first_control(control) : NULL;
+	if (named && !GTK_IS_BUTTON(named))
+		gtk_label_set_mnemonic_widget(GTK_LABEL(cap), named);
 	g_object_set_data(G_OBJECT(row), "label", cap);
 	gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
 	/* A slider (or anything that should stretch) takes the room; the rest sit at the

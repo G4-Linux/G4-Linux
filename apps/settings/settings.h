@@ -129,6 +129,8 @@ GtkWidget *group_new(GtkWidget *page, const char *heading); /* a group; NULL: no
 GtkWidget *group_row(GtkWidget *group, const char *label, GtkWidget *control);
 GtkWidget *group_add(GtkWidget *group, GtkWidget *child);   /* a row of anything */
 void row_set_visible(GtkWidget *row, gboolean on);          /* a row, with the line above it */
+/* What a screen reader calls a control that shows no words of its own (and how the tests find it). */
+void ui_name(GtkWidget *w, const char *name);
 GtkWidget *note_new(const char *text);                      /* small grey words */
 GtkWidget *row_note(GtkWidget *page, const char *text);    /* small grey words below a group */
 GtkWidget *page_finish(GtkWidget *page);                    /* headed groups as tabs (main.c, once built) */
