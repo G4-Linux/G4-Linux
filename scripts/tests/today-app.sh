@@ -47,7 +47,7 @@ build)
 	(cd $B/apps/today && make -j8 > build.log 2>&1; echo "today: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head)
 	(cd $B/apps/calendar && make -j8 LIBSECRET=0 > build.log 2>&1; echo "calendar: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)")
 	ln -sf $B/apps/today/g4-today $B/bin/g4-today; ln -sf $B/apps/calendar/g4-calendar $B/bin/g4-calendar
-	gcc -O1 -o $B/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $B/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	gcc -O1 -o $B/strut $REPO/scripts/tests/today-strut.c $(pkg-config --cflags --libs gtk+-3.0 x11)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -3)
 	ls -la $B/apps/today/g4-today | awk '{print $5, $9}' ;;

@@ -75,7 +75,7 @@ build)
 		ln -sf $B/apps/contacts/g4-contacts $B/g4-contacts
 	fi
 	ln -sf $B/apps/calendar/g4-calendar $B/g4-calendar
-	gcc -O1 -o $B/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $B/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	ls -la $B/apps/calendar/g4-calendar $B/apps/contacts/g4-contacts $T/wm/g4-wm 2>/dev/null | awk '{print $5, $9}' ;;
 home)

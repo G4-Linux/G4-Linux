@@ -40,7 +40,7 @@ build)
 	make -j8 CFLAGS="-O1 -g" g4-settings g4-settingsd libg4-appearance.so > build.log 2>&1
 	mkdir -p $T/gtkpath/modules && cp libg4-appearance.so $T/gtkpath/modules/
 	echo "settings: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head -20
-	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	if [ ! -x $T/wm/g4-wm ]; then
 		mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s CFLAGS="-O1" > build.log 2>&1)
 		[ -x $T/wm/g4-wm ] || cp /tmp/g4mt/wm/g4-wm $T/wm/ 2>/dev/null

@@ -52,7 +52,7 @@ build)
 	for p in g4-mail g4-pictures; do
 		printf '#!/bin/sh\necho "%s $*" >> %s/opened\n' "$p" "$T" > $B/bin/$p; chmod 755 $B/bin/$p
 	done
-	gcc -O1 -o $B/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $B/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -3)
 	ls -la $B/photos/g4-photos | awk '{print $5, $9}' ;;
 data)

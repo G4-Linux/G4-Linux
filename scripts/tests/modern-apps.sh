@@ -48,7 +48,7 @@ prog() {
 case "${1:-}" in
 build)
 	shift
-	[ -x $T/vmshot ] || gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	[ -x $T/vmshot ] || gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	if [ ! -x $T/wm/g4-wm ] || [ -n "${WM:-}" ]; then
 		rm -rf $T/wm && mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean >/dev/null 2>&1; make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	fi

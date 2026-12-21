@@ -95,7 +95,7 @@ build)
 		 echo "$app: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head -20)
 		ln -sf $B/apps/$app/g4-$app $B/bin/g4-$app
 	done
-	[ -x $T/vmshot ] || gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	[ -x $T/vmshot ] || gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	if [ ! -x $T/wm/g4-wm ] || [ -n "${MOD_WM:-}" ]; then
 		mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	fi ;;

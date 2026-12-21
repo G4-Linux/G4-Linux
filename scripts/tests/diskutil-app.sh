@@ -47,7 +47,7 @@ build)
 	make -j8 CFLAGS="-O2" all test TEST_DIR=$S > build.log 2>&1
 	echo "make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"
 	grep -E 'warning|error' build.log | head -20
-	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	ls -la $B/g4-diskutil $B/g4-diskutil-test $B/g4-diskutil-helper $B/g4-diskutil-helper-test $T/wm/g4-wm | awk '{print $5, $9}' ;;
 sticks)

@@ -47,7 +47,7 @@ build)
 		rm -rf $T/wm && mkdir -p $T/wm && git -C $REPO archive HEAD apps/wm | tar -x -C $T/wm --strip-components=2
 		(cd $T/wm && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	fi
-	gcc -O1 -o $T/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	# Stand-ins for the programs things open in: each notes how it was asked ($T/opened).
 	mkdir -p $T/bin
 	for p in g4-pictures g4-files g4-settings g4-run xdg-open g4-browser; do

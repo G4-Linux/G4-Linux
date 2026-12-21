@@ -50,7 +50,7 @@ build)
 	(cd $B/videos && make -j8 > build.log 2>&1; echo "videos: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head)
 	ln -sf $B/videos/g4-videos $B/bin/g4-videos
 	printf '#!/bin/sh\necho "g4-shell $*" >> %s/opened\n' "$T" > $B/bin/g4-shell; chmod 755 $B/bin/g4-shell
-	gcc -O1 -o $B/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $B/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -3)
 	ls -la $B/videos/g4-videos | awk '{print $5, $9}' ;;
 data)
