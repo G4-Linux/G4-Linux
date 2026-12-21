@@ -17,11 +17,16 @@ polkit.addRule(function(action, subject) {
 	    id == "org.freedesktop.udisks2.nvme-format-namespace") {
 		return subject.local && subject.active ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
 	}
+	// Only what's listed. (All of udisks once was, and that let any program the owner ran take over the
+	// system's own disk, and so the Mac, with TakeOwnership.) Anything else keeps its own answer: mostly the password.
 	if (subject.isInGroup("wheel") && subject.local && subject.active &&
-	    (id.indexOf("org.freedesktop.udisks2.") == 0 ||
-	     id.indexOf("org.freedesktop.login1.") == 0)) {
+	    (/^org\.freedesktop\.udisks2\.(filesystem-mount(-system|-other-seat)?|filesystem-unmount-others|encrypted-unlock(-system|-other-seat)?|encrypted-lock-others|eject-media(-system|-other-seat)?|power-off-drive(-system|-other-seat)?|loop-setup|rescan|cancel-job)$/.test(id) ||
+	     /^org\.freedesktop\.login1\.(power-off|reboot|halt|suspend|hibernate)(-multiple-sessions|-ignore-inhibit)?$/.test(id))) {
 		return polkit.Result.YES;
 	}
+	// Making everything on a disk one's own is changing what's on it.
+	if (id.indexOf("org.freedesktop.udisks2.filesystem-take-ownership") == 0)
+		return subject.local && subject.active ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
 	// Printers: an administrator at the Mac adds, deletes, pauses and resumes them, and sets the paper
 	// size, with no password, as on the Mac (System Settings' Printers & Scanners).
 	if (subject.isInGroup("wheel") && subject.local && subject.active &&
