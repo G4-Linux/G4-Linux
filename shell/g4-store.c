@@ -25,13 +25,14 @@
  *
  * (For tests: G4_STORE_DATA instead of /usr/share/g4linux, G4_STORE_PKGDB instead of
  * /var/db/pkg, G4_STORE_INDEX for the package list, G4_STORE_REPOS instead of
- * /var/db/repos, G4_STORE_OFFLINE: the website not asked.)
+ * /var/db/repos, G4_STORE_OFFLINE: the website not asked, G4_STORE_ROOM: the disk's free bytes.)
  */
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
-#include <glob.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include "g4menu.h"
 
@@ -39,14 +40,14 @@
 #define STORE_URL "https://g4linux.com/store.conf"
 
 typedef struct {
-	char *name, *package, *blurb, *icon, *open, *category, *banner, *group;
+	char *name, *package, *blurb, *icon, *open, *category, *banner, *group, *keywords;
 	char **screens;
 	gboolean featured, curated;
 } App;
 
 /* What the repository's list says of a package. */
 typedef struct {
-	char *version, *license;
+	char *version, *license, *needs;     /* (needs: its RDEPEND and PDEPEND) */
 	gint64 size;
 } Info;
 
@@ -58,13 +59,18 @@ static GPtrArray *everything;    /* the whole repository (g4 catalogue), for sea
 static gboolean everything_asked;
 static char **categories;
 static char *page;               /* discover, create, work, play, develop, own, categories, updates,
-				  * search, cat:NAME, app:PACKAGE */
+				  * search, cat:NAME, app:PACKAGE#NAME (two apps may share a package) */
 static char *before_app;         /* the page an app's page goes back to */
 static GHashTable *index_info;   /* category/name -> Info, once read */
+static GHashTable *have;         /* category/name -> its version: what is installed */
+static GHashTable *places;       /* page -> how far down it was, for Back */
+static gboolean everything_done; /* (its list came, or never will) */
+static char *first_found;        /* the search's first result: Return opens it */
 static GPtrArray *rings;         /* the progress rings showing (weak: gone with their pages) */
 static guint ring_tick;
 static double ring_spin;
 static gint64 started;           /* (when it started: G4_STORE_TIMING says how soon it showed) */
+static double put_at;            /* how far down to put the page, once it's that long */
 static guint page_gen;           /* counts the pages shown: a page's late work checks it's still up */
 static gulong rest_hook;         /* Discover's rows, waiting for the cards to be drawn */
 
@@ -77,19 +83,27 @@ static struct {
 	GDataInputStream *out;
 	char *line;
 	double fraction;         /* how far, 0 to 1; below 0 while not yet known */
+	gboolean stopping;       /* asked to stop: it does before its next package goes in */
+	gboolean exited, ok;     /* it has ended (well); its last lines may still be coming */
+	int code;
+	guint wait;
+	GString *said;           /* the last of what it said, for when it goes wrong */
 } job;
 static GQueue waiting = G_QUEUE_INIT;
 
 /* What is installing, along the bottom of the window, whichever page shows. */
 static struct {
-	GtkWidget *revealer, *icon_box, *name, *status, *bar, *next;
+	GtkWidget *revealer, *icon_box, *name, *status, *bar, *next, *stop;
 	guint pulse;
 } act;
+static GtkWidget *page_status;   /* an app's page says it too */
 
 static void show_page(void);
+static void put_back(void);
 static void refresh_actions(GtkWidget *w, gpointer u);
 static void show_activity(void);
 static void go(const char *where);
+static App *find_app(const char *where);
 
 /* ---- Where things are ---- */
 
@@ -136,7 +150,7 @@ static char *cache_path(const char *name)
 static void app_free(App *a)
 {
 	g_free(a->name); g_free(a->package); g_free(a->blurb); g_free(a->icon);
-	g_free(a->open); g_free(a->category); g_free(a->banner); g_free(a->group);
+	g_free(a->open); g_free(a->category); g_free(a->banner); g_free(a->group); g_free(a->keywords);
 	g_strfreev(a->screens);
 	g_free(a);
 }
@@ -146,7 +160,7 @@ static App *app_dup(const App *a)
 	App *c = g_new0(App, 1);
 	c->name = g_strdup(a->name); c->package = g_strdup(a->package); c->blurb = g_strdup(a->blurb);
 	c->icon = g_strdup(a->icon); c->open = g_strdup(a->open); c->category = g_strdup(a->category);
-	c->banner = g_strdup(a->banner); c->group = g_strdup(a->group);
+	c->banner = g_strdup(a->banner); c->group = g_strdup(a->group); c->keywords = g_strdup(a->keywords);
 	c->screens = g_strdupv(a->screens);
 	c->featured = a->featured; c->curated = a->curated;
 	return c;
@@ -201,6 +215,7 @@ static void load_store(void)
 		a->category = g_key_file_get_string(k, *g, "category", NULL);
 		a->banner = g_key_file_get_string(k, *g, "banner", NULL);
 		a->group = g_key_file_get_string(k, *g, "group", NULL);
+		a->keywords = g_key_file_get_string(k, *g, "keywords", NULL);
 		a->screens = g_key_file_get_string_list(k, *g, "screenshots", NULL, NULL);
 		a->featured = g_key_file_get_boolean(k, *g, "featured", NULL);
 		a->curated = TRUE;
@@ -259,6 +274,7 @@ static void info_free(Info *i)
 {
 	g_free(i->version);
 	g_free(i->license);
+	g_free(i->needs);
 	g_free(i);
 }
 
@@ -270,10 +286,26 @@ static char *index_path(void)
 		return g_strdup(t);
 	g_autofree char *mine = cache_path("Packages");
 	const char *where[] = {"/var/cache/g4linux/Packages", mine};
-	for (guint i = 0; i < G_N_ELEMENTS(where); i++)
-		if (g_file_test(where[i], G_FILE_TEST_IS_REGULAR))
-			return g_strdup(where[i]);
-	return NULL;
+	const char *newest = NULL;
+	gint64 when = 0;
+	for (guint i = 0; i < G_N_ELEMENTS(where); i++) {
+		GStatBuf st;
+		if (!g_stat(where[i], &st) && S_ISREG(st.st_mode) && (!newest || st.st_mtime > when)) {
+			newest = where[i];
+			when = st.st_mtime;
+		}
+	}
+	return g_strdup(newest);
+}
+
+/* "media-video/vlc-3.0.24-r1": where its version starts (0: it has none). */
+static gsize version_at(const char *cpv)
+{
+	gsize at = 0;
+	for (const char *d = cpv; (d = strchr(d, '-')); d++)
+		if (d > cpv && g_ascii_isdigit(d[1]))
+			at = d + 1 - cpv;
+	return at;
 }
 
 /* Versions, newest last: dotted numbers as numbers, then the revision. */
@@ -290,7 +322,7 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 	g_autofree char *path = index_path(), *raw = NULL;
 	if (path && g_file_get_contents(path, &raw, NULL, NULL)) {
 		g_autofree char *text = g_strconcat(raw, "\n\n", NULL);    /* (the last block ends too) */
-		char *cpv = NULL, *license = NULL;
+		char *cpv = NULL, *license = NULL, *needs = NULL;
 		gint64 size = -1;
 		for (char *line = text, *next; line; line = next) {
 			next = strchr(line, '\n');
@@ -299,29 +331,23 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 			if (!*line) {
 				/* A package's block ends: kept if it's the newest of its name. */
 				if (cpv) {
-					GMatchInfo *m = NULL;
-					static GRegex *re;
-					if (!re)
-						re = g_regex_new("^(.+?)-(\\d[^-]*(?:-r\\d+)?)$", 0, 0, NULL);
-					if (g_regex_match(re, cpv, 0, &m)) {
-						char *cp = g_match_info_fetch(m, 1), *ver = g_match_info_fetch(m, 2);
+					gsize at = version_at(cpv);
+					if (at) {
+						g_autofree char *cp = g_strndup(cpv, at - 1);
 						Info *had = g_hash_table_lookup(h, cp);
-						if (!had || vercmp(ver, had->version) > 0) {
+						if (!had || vercmp(cpv + at, had->version) > 0) {
 							Info *i = g_new0(Info, 1);
-							i->version = ver;
-							i->license = license;
+							i->version = g_strdup(cpv + at);
+							i->license = g_steal_pointer(&license);
+							i->needs = g_steal_pointer(&needs);
 							i->size = size;
-							license = NULL;
-							g_hash_table_replace(h, cp, i);
-						} else {
-							g_free(cp);
-							g_free(ver);
+							g_hash_table_replace(h, g_steal_pointer(&cp), i);
 						}
 					}
-					g_match_info_free(m);
 				}
 				g_clear_pointer(&cpv, g_free);
 				g_clear_pointer(&license, g_free);
+				g_clear_pointer(&needs, g_free);
 				size = -1;
 				continue;
 			}
@@ -329,11 +355,16 @@ static void read_index(GTask *t, gpointer src, gpointer data, GCancellable *c)
 				cpv = g_strdup(line + 5);
 			else if (g_str_has_prefix(line, "LICENSE: "))
 				license = g_strdup(line + 9);
-			else if (g_str_has_prefix(line, "SIZE: "))
+			else if (g_str_has_prefix(line, "RDEPEND: ") || g_str_has_prefix(line, "PDEPEND: ")) {
+				char *more = g_strjoin(" ", needs ? needs : "", line + 9, NULL);
+				g_free(needs);
+				needs = more;
+			} else if (g_str_has_prefix(line, "SIZE: "))
 				size = g_ascii_strtoll(line + 6, NULL, 10);
 		}
 		g_free(cpv);
 		g_free(license);
+		g_free(needs);
 	}
 	g_task_return_pointer(t, h, (GDestroyNotify)g_hash_table_unref);
 }
@@ -371,36 +402,150 @@ static Info *info_of(const char *package)
 
 /* ---- What is installed ---- */
 
-/* Its installed version (Portage keeps a folder for each installed package), or NULL. */
+/* Portage keeps a folder for each installed package: all read at once (a look for each app on a
+ * page was most of the time a G4 took to show it), and again when a page is made. */
+static void read_installed(void)
+{
+	if (have)
+		g_hash_table_unref(have);
+	have = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+	GDir *top = g_dir_open(pkgdb(), 0, NULL);
+	for (const char *c; top && (c = g_dir_read_name(top));) {
+		g_autofree char *path = g_build_filename(pkgdb(), c, NULL);
+		GDir *d = g_dir_open(path, 0, NULL);
+		for (const char *n; d && (n = g_dir_read_name(d));) {
+			gsize at = version_at(n);
+			if (!at || *n == '-')           /* ("-MERGING-...": not there yet) */
+				continue;
+			g_autofree char *name = g_strndup(n, at - 1), *cp = g_strconcat(c, "/", name, NULL);
+			const char *had = g_hash_table_lookup(have, cp);
+			if (!had || vercmp(n + at, had) > 0)
+				g_hash_table_replace(have, g_steal_pointer(&cp), g_strdup(n + at));
+		}
+		if (d)
+			g_dir_close(d);
+	}
+	if (top)
+		g_dir_close(top);
+}
+
+/* Its installed version, or NULL. */
 static char *installed_version(const char *package)
 {
-	g_autofree char *pattern = g_strdup_printf("%s/%s-[0-9]*", pkgdb(), package);
-	glob_t g;
-	char *v = NULL;
-	if (glob(pattern, GLOB_NOSORT, NULL, &g) == 0 && g.gl_pathc > 0) {
-		const char *slash = strrchr(package, '/');
-		const char *name = slash ? slash + 1 : package;
-		const char *base = strrchr(g.gl_pathv[0], '/');
-		base = base ? base + 1 : g.gl_pathv[0];
-		if (g_str_has_prefix(base, name) && base[strlen(name)] == '-')
-			v = g_strdup(base + strlen(name) + 1);
-	}
-	globfree(&g);
-	return v;
+	if (!have)
+		read_installed();
+	return g_strdup(g_hash_table_lookup(have, package));
 }
 
 static gboolean installed(const char *package)
 {
-	g_autofree char *v = installed_version(package);
-	return v != NULL;
+	if (!have)
+		read_installed();
+	return g_hash_table_contains(have, package);
 }
 
 /* A newer version than this Mac's in the repository: it comes with Software Update. */
 static gboolean has_update(App *a)
 {
-	g_autofree char *have = installed_version(a->package);
+	g_autofree char *v = installed_version(a->package);
 	Info *i = info_of(a->package);
-	return have && i && i->version && vercmp(i->version, have) > 0;
+	return v && i && i->version && vercmp(i->version, v) > 0;
+}
+
+/* ---- What an app needs (from the repository's list) ---- */
+
+typedef struct {
+	GHashTable *seen;
+	gint64 size;
+	int count;
+} Needs;
+
+/* ">=media-libs/x264-0.1:0/9=[flag]" -> "media-libs/x264"; NULL for what blocks it. */
+static char *atom_name(const char *t)
+{
+	if (*t == '!' || !strchr(t, '/'))
+		return NULL;
+	const char *s = t + strspn(t, "<>=~");
+	g_autofree char *n = g_strndup(s, strcspn(s, ":["));
+	gsize at = s != t ? version_at(n) : 0;
+	return at ? g_strndup(n, at - 1) : g_steal_pointer(&n);
+}
+
+/* The names in T up to its closing bracket (one thing only, if ONE), into OUT: where it got to.
+ * Of "|| ( a b )", what is installed already, else the first the repository has. */
+static char **read_needs(char **t, GPtrArray *out, gboolean one, int deep)
+{
+	while (*t && strcmp(*t, ")") && deep < 64) {
+		if (!strcmp(*t, "||") && t[1] && !strcmp(t[1], "(")) {
+			g_autoptr(GPtrArray) best = NULL;
+			int best_is = 0;
+			for (t += 2; *t && strcmp(*t, ")");) {
+				g_autoptr(GPtrArray) this = g_ptr_array_new_with_free_func(g_free);
+				char **was = t;
+				t = read_needs(t, this, TRUE, deep + 1);
+				if (t == was)
+					t++;
+				int is = 3;
+				for (guint i = 0; i < this->len; i++)
+					is = MIN(is, installed(this->pdata[i]) ? 3 : g_hash_table_contains(index_info, this->pdata[i]) ? 2 : 1);
+				if (is > best_is) {
+					g_clear_pointer(&best, g_ptr_array_unref);
+					best = g_steal_pointer(&this);
+					best_is = is;
+				}
+			}
+			for (guint i = 0; best && i < best->len; i++)
+				g_ptr_array_add(out, g_strdup(best->pdata[i]));
+			if (*t)
+				t++;
+		} else if (!strcmp(*t, "(")) {
+			t = read_needs(t + 1, out, FALSE, deep + 1);
+			if (*t)
+				t++;
+		} else {
+			char *n = atom_name(*t++);
+			if (n)
+				g_ptr_array_add(out, n);
+			else if (t[-1][0] && t[-1][strlen(t[-1]) - 1] == '?')
+				continue;               /* (a condition: what follows is what counts) */
+		}
+		if (one)
+			break;
+	}
+	return t;
+}
+
+static void need(Needs *n, const char *package)
+{
+	Info *i = g_hash_table_lookup(index_info, package);
+	if (!i || g_hash_table_contains(n->seen, package))
+		return;
+	g_hash_table_add(n->seen, g_strdup(package));
+	n->size += MAX(i->size, 0);
+	n->count++;
+	if (!i->needs)
+		return;
+	g_auto(GStrv) t = g_strsplit_set(i->needs, " \t", -1);
+	g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
+	for (char **at = t; *at; at = *at ? at + 1 : at)        /* (past a stray bracket) */
+		at = read_needs(at, names, FALSE, 0);
+	for (guint k = 0; k < names->len; k++)
+		if (!installed(names->pdata[k]))
+			need(n, names->pdata[k]);
+}
+
+/* What getting it downloads, in bytes, and how many packages with it that aren't here
+ * yet. -1: not known. */
+static gint64 download_of(const char *package, int *others)
+{
+	*others = 0;
+	if (!index_info || !g_hash_table_contains(index_info, package))
+		return -1;
+	Needs n = {g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL), 0, 0};
+	need(&n, package);
+	g_hash_table_unref(n.seen);
+	*others = n.count - 1;
+	return n.size;
 }
 
 /* G4 Linux's own core: the store doesn't offer to remove it. */
@@ -440,8 +585,13 @@ static void on_catalogue(GObject *o, GAsyncResult *r, gpointer u)
 {
 	(void)u;
 	g_autofree char *out = NULL;
-	if (!g_subprocess_communicate_utf8_finish(G_SUBPROCESS(o), r, &out, NULL, NULL) || !out || !*out)
+	everything_done = TRUE;
+	if (!g_subprocess_communicate_utf8_finish(G_SUBPROCESS(o), r, &out, NULL, NULL) || !out || !*out ||
+	    !g_subprocess_get_successful(G_SUBPROCESS(o))) {
+		if (page && !strcmp(page, "search"))
+			show_page();             /* (it isn't still looking) */
 		return;
+	}
 	take_catalogue(out);
 	g_autofree char *f = cache_path("catalogue");
 	g_file_set_contents(f, out, -1, NULL);
@@ -458,13 +608,17 @@ static void fetch_everything(void)
 	GStatBuf st;
 	if (g_file_get_contents(f, &text, NULL, NULL) && !g_stat(f, &st)) {
 		take_catalogue(text);
-		if (time(NULL) - st.st_mtime < 6 * 3600)
+		if (time(NULL) - st.st_mtime < 6 * 3600) {
+			everything_done = TRUE;
 			return;          /* (fresh enough) */
+		}
 	}
 	const char *argv[] = {"g4", "catalogue", NULL};
 	GSubprocess *p = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
 	if (p)
 		g_subprocess_communicate_utf8_async(p, NULL, NULL, on_catalogue, NULL);
+	else
+		everything_done = TRUE;
 }
 
 /* ---- Installing and removing, one at a time ---- */
@@ -531,16 +685,43 @@ static gboolean on_ring_tick(gpointer u)
 	return G_SOURCE_CONTINUE;
 }
 
+static void finish_job(void);
+
+/* The page as it is, its buttons (and an app's page) made again. */
+static void renew(void)
+{
+	read_installed();
+	if (g_str_has_prefix(page, "app:") || !strcmp(page, "updates"))
+		show_page();
+	else
+		refresh_actions(content, NULL);
+}
+
 static void on_line(GObject *o, GAsyncResult *r, gpointer u)
 {
 	(void)u;
 	g_autofree char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(o), r, NULL, NULL);
-	if (!line)
+	if (G_DATA_INPUT_STREAM(o) != job.out)
+		return;                  /* (a job that's done) */
+	if (!line) {
+		g_clear_object(&job.out);
+		if (job.exited)
+			finish_job();
 		return;
+	}
+	if (*line) {
+		g_string_append_printf(job.said, "%s\n", line);
+		if (job.said->len > 12000) {
+			const char *nl = strchr(job.said->str + 4000, '\n');
+			g_string_erase(job.said, 0, nl ? nl + 1 - job.said->str : 4000);
+		}
+	}
 	double f = -1;
 	char *said = plain(line, &f);
 	if (f > job.fraction)
 		job.fraction = f;
+	if (said && job.stopping)
+		g_clear_pointer(&said, g_free);
 	if (said) {
 		g_free(job.line);
 		job.line = said;
@@ -552,38 +733,140 @@ static void on_line(GObject *o, GAsyncResult *r, gpointer u)
 	g_data_input_stream_read_line_async(job.out, G_PRIORITY_DEFAULT, NULL, on_line, NULL);
 }
 
-static void on_job_done(GObject *o, GAsyncResult *r, gpointer u)
+/* Why it didn't work, in words. *AGAIN: trying again may do. */
+static char *reason(gboolean removing, const char *said, gboolean *again)
+{
+	*again = !removing;
+	const char *by = strstr(said, " is still needed by ");
+	if (by) {
+		/* By their names here, where they have one. */
+		by += strlen(" is still needed by ");
+		g_autofree char *list = g_strndup(by, strcspn(by, "\n"));
+		g_auto(GStrv) names = g_strsplit(list, ", ", -1);
+		for (char **n = names; *n; n++) {
+			App *a = strchr(*n, '/') ? find_app(*n) : NULL;
+			char *better = g_strdup(a ? a->name : strchr(*n, '/') ? strchr(*n, '/') + 1 : *n);
+			g_free(*n);
+			*n = better;
+		}
+		g_autofree char *all = g_strjoinv(", ", names);
+		return g_strdup_printf("It's still needed by %s.", all);
+	}
+	static const struct { const char *sign, *words; } signs[] = {
+		{"No space left", "Your disk is full. Make some room (emptying the Trash may do it), then try again."},
+		{"Disk quota", "Your disk is full. Make some room (emptying the Trash may do it), then try again."},
+		{"Read-only file system", "Your disk can't be written to just now. Restart your Mac, then try again."},
+		{"ignature", "What was downloaded didn't carry G4 Linux's signature, so it wasn't installed. Try again in a while."},
+		{"o digest", "What was downloaded wasn't right, so it wasn't installed. Try again in a while."},
+		{"Is this Mac online", "G4 Linux's website couldn't be reached. Check that this Mac is online, then try again."},
+		{"resolve host", "G4 Linux's website couldn't be reached. Check that this Mac is online, then try again."},
+		{"Name or service not known", "G4 Linux's website couldn't be reached. Check that this Mac is online, then try again."},
+		{"etwork is unreachable", "This Mac isn't online. Join a network, then try again."},
+		{"onnection timed out", "G4 Linux's website took too long to answer. Try again in a while."},
+		{"onnection refused", "G4 Linux's website couldn't be reached. Try again in a while."},
+		{"has no package", "It isn't in G4 Linux's repository just now. Try again in a while."},
+		{"unlock", "Something else is being installed. Try again when it's done."},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(signs); i++)
+		if (strstr(said, signs[i].sign))
+			return g_strdup(signs[i].words);
+	return g_strdup(removing ? "It's still here, and nothing else was changed." : "Something went wrong while it was being installed.");
+}
+
+static void queue(App *a, gboolean remove);
+
+static void went_wrong(App *a, gboolean removing, const char *said)
+{
+	gboolean again;
+	g_autofree char *why = reason(removing, said, &again);
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+					      removing ? "%s wasn't removed" : "%s wasn't installed", a->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", why);
+	if (*said) {
+		GtkWidget *e = gtk_expander_new("Details"), *sw = gtk_scrolled_window_new(NULL, NULL), *t = gtk_text_view_new();
+		gtk_text_view_set_editable(GTK_TEXT_VIEW(t), FALSE);
+		gtk_text_view_set_monospace(GTK_TEXT_VIEW(t), TRUE);
+		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(t), GTK_WRAP_WORD_CHAR);
+		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(t)), said, -1);
+		gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 170);
+		gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(sw), 460);
+		gtk_container_add(GTK_CONTAINER(sw), t);
+		gtk_container_add(GTK_CONTAINER(e), sw);
+		gtk_box_pack_end(GTK_BOX(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d))), e, FALSE, FALSE, 0);
+		gtk_widget_show_all(e);
+	}
+	if (again) {
+		gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Try Again", GTK_RESPONSE_ACCEPT, NULL);
+		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	} else {
+		gtk_dialog_add_button(GTK_DIALOG(d), "OK", GTK_RESPONSE_OK);
+		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	}
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	if (r == GTK_RESPONSE_ACCEPT)
+		queue(a, removing);
+}
+
+static gboolean on_waited(gpointer u)
 {
 	(void)u;
-	GError *e = NULL;
-	gboolean ok = g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, &e);
-	int code = g_subprocess_get_if_exited(G_SUBPROCESS(o)) ? g_subprocess_get_exit_status(G_SUBPROCESS(o)) : -1;
+	job.wait = 0;
+	finish_job();
+	return G_SOURCE_REMOVE;
+}
+
+/* It has ended, and all it said has been read. */
+static void finish_job(void)
+{
 	App *a = job.app;
-	gboolean removing = job.removing;
+	gboolean removing = job.removing, ok = job.ok, stopped = job.stopping && job.code == 130;
+	int code = job.code;
+	g_autofree char *said = g_string_free(job.said, FALSE);
+	job.said = NULL;
+	if (job.wait)
+		g_source_remove(job.wait);
+	job.wait = 0;
 	g_clear_object(&job.out);
 	g_clear_object(&job.proc);
 	g_clear_pointer(&job.line, g_free);
 	job.app = NULL;
+	job.stopping = job.exited = FALSE;
+	read_installed();
 	show_activity();
+	renew();
+	if (removing && ok && installed(a->package))
+		ok = FALSE;              /* (it said it was done, but it's here) */
 	/* pkexec: 126 when the password wasn't given, 127 when it was refused. */
-	if (!ok && code != 126 && code != 127) {
-		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
-						      removing ? "%s wasn't removed" : "%s didn't install", a->name);
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s",
-			removing ? "Something else may still need it. A Terminal's `g4 remove` says what."
-				 : "Is this Mac online? A Terminal's `g4 install` shows the whole story.");
-		gtk_dialog_run(GTK_DIALOG(d));
-		gtk_widget_destroy(d);
+	if (!ok && !stopped && code != 126 && code != 127) {
+		if (!gtk_widget_get_visible(win))
+			gtk_window_present(GTK_WINDOW(win));    /* (closed while it worked: this is why it's back) */
+		went_wrong(a, removing, said);
 	}
-	g_clear_error(&e);
 	app_free(a);
 	start_next();
 	/* Closed while it worked: done now. */
-	if (!job.app && !gtk_widget_get_visible(win)) {
+	if (!job.app && !gtk_widget_get_visible(win))
 		g_application_quit(g_application_get_default());
-		return;
-	}
-	show_page();
+}
+
+static void on_job_done(GObject *o, GAsyncResult *r, gpointer u)
+{
+	(void)u;
+	job.ok = g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, NULL);
+	job.code = g_subprocess_get_if_exited(G_SUBPROCESS(o)) ? g_subprocess_get_exit_status(G_SUBPROCESS(o)) : -1;
+	job.exited = TRUE;
+	if (!job.out)
+		finish_job();
+	else                             /* its last lines (a service it started may keep the pipe open) */
+		job.wait = g_timeout_add(700, on_waited, NULL);
+}
+
+/* An older g4 can't be asked to stop. */
+static gboolean g4_can_stop(void)
+{
+	g_autofree char *path = g_find_program_in_path("g4"), *text = NULL;
+	return path && g_file_get_contents(path, &text, NULL, NULL) && strstr(text, "--watched");
 }
 
 static void start_next(void)
@@ -593,11 +876,21 @@ static void start_next(void)
 	job.app = g_queue_pop_head(&waiting);
 	job.removing = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(win), job.app->package)) == 2;
 	g_object_set_data(G_OBJECT(win), job.app->package, NULL);
-	const char *argv[] = {"pkexec", "/usr/bin/g4", job.removing ? "remove" : "install", job.app->package, NULL};
+	const char *argv[6] = {"pkexec", "/usr/bin/g4", job.removing ? "remove" : "install"};
+	int n = 3;
+	if (g4_can_stop())
+		argv[n++] = "--watched";
+	argv[n] = job.app->package;
 	g_autoptr(GError) e = NULL;
-	job.proc = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &e);
+	job.said = g_string_new(NULL);
+	job.stopping = job.exited = FALSE;
+	job.proc = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+					   G_SUBPROCESS_FLAGS_STDERR_MERGE, &e);
 	if (!job.proc) {
-		g_clear_pointer(&job.app, app_free);
+		g_string_append(job.said, e->message);
+		job.ok = FALSE;
+		job.code = -1;
+		finish_job();            /* (says so, and goes on to the next) */
 		return;
 	}
 	job.line = g_strdup(job.removing ? "Removing…" : "Starting…");
@@ -612,17 +905,83 @@ static void start_next(void)
 
 static void queue(App *a, gboolean remove)
 {
+	if (g_object_get_data(G_OBJECT(win), a->package) || (job.app && !strcmp(job.app->package, a->package)))
+		return;
 	g_object_set_data(G_OBJECT(win), a->package, GINT_TO_POINTER(remove ? 2 : 1));
 	g_queue_push_tail(&waiting, app_dup(a));
 	start_next();
 	show_activity();
-	show_page();
+	renew();
+}
+
+/* The ring clicked, or Stop: what waits its turn is let go; what is installing stops
+ * before its next package goes in (g4 sees to it). */
+static void stop(const char *package)
+{
+	if (job.app && !strcmp(job.app->package, package)) {
+		if (job.removing || job.stopping || job.exited || !g4_can_stop())
+			return;
+		GOutputStream *in = g_subprocess_get_stdin_pipe(job.proc);
+		if (!g_output_stream_write_all(in, "stop\n", 5, NULL, NULL, NULL))
+			return;
+		g_output_stream_flush(in, NULL, NULL);
+		job.stopping = TRUE;
+		g_free(job.line);
+		job.line = g_strdup("Stopping…");
+		show_activity();
+		return;
+	}
+	for (GList *l = waiting.head; l; l = l->next)
+		if (!strcmp(((App *)l->data)->package, package)) {
+			g_object_set_data(G_OBJECT(win), package, NULL);
+			app_free(l->data);
+			g_queue_delete_link(&waiting, l);
+			show_activity();
+			renew();
+			return;
+		}
+}
+
+/* Something that may stop it, said before the password's asked for: go on anyway? */
+static gboolean go_on(const char *title, const char *text)
+{
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", title);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", text);
+	gtk_dialog_add_buttons(GTK_DIALOG(d), "Try Anyway", GTK_RESPONSE_ACCEPT, "Cancel", GTK_RESPONSE_CANCEL, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	return r == GTK_RESPONSE_ACCEPT;
+}
+
+/* Online, and room for it? Its packages are about a quarter of what they unpack to, and
+ * for a while both are there. */
+static gboolean ready_for(App *a)
+{
+	if (!g_getenv("G4_STORE_OFFLINE") && !g_network_monitor_get_network_available(g_network_monitor_get_default()) &&
+	    !go_on("This Mac isn't online", "Apps come from G4 Linux's website. Join a network, then try again."))
+		return FALSE;
+	int others;
+	gint64 down = download_of(a->package, &others);
+	struct statvfs v;
+	const char *test = g_getenv("G4_STORE_ROOM");
+	guint64 room = test ? g_ascii_strtoull(test, NULL, 10) :
+		       !statvfs(pkgdb(), &v) ? (guint64)v.f_bavail * v.f_frsize : G_MAXUINT64;
+	guint64 wants = down > 0 ? (guint64)down * 5 + (30 << 20) : 0;
+	if (wants > room) {
+		g_autofree char *w = g_format_size(wants), *f = g_format_size(room), *title = NULL, *text = NULL;
+		title = g_strdup_printf("There may not be room for %s", a->name);
+		text = g_strdup_printf("It needs about %s while it's installed, and your disk has %s free. Make some room, then try again.", w, f);
+		return go_on(title, text);
+	}
+	return TRUE;
 }
 
 static void on_get(GtkButton *b, App *a)
 {
 	(void)b;
-	queue(a, FALSE);
+	if (ready_for(a))
+		queue(a, FALSE);
 }
 
 static void on_open(GtkButton *b, App *a)
@@ -699,9 +1058,11 @@ static gboolean on_ring_draw(GtkWidget *w, cairo_t *cr, App *a)
 		cairo_arc(cr, c, c, r, ring_spin, ring_spin + G_PI * .6);
 		cairo_stroke(cr);
 	}
-	/* A small square in the middle, as the Mac's. */
-	cairo_rectangle(cr, c - 3, c - 3, 6, 6);
-	cairo_fill(cr);
+	/* A small square in the middle: a click stops it. */
+	if (!(mine && (job.removing || job.stopping))) {
+		cairo_rectangle(cr, c - 3, c - 3, 6, 6);
+		cairo_fill(cr);
+	}
 	return TRUE;
 }
 
@@ -710,6 +1071,12 @@ static void on_ring_gone(gpointer data, GObject *gone)
 	(void)data;
 	if (rings)
 		g_ptr_array_remove(rings, gone);
+}
+
+static void on_ring_click(GtkButton *b, gpointer u)
+{
+	(void)u;
+	stop(g_object_get_data(G_OBJECT(b), "package"));
 }
 
 static GtkWidget *ring(App *a)
@@ -722,10 +1089,17 @@ static GtkWidget *ring(App *a)
 		rings = g_ptr_array_new();
 	g_ptr_array_add(rings, d);
 	g_object_weak_ref(G_OBJECT(d), on_ring_gone, NULL);
-	const char *said = NULL;
-	if (busy_with(a, &said) && said)
-		gtk_widget_set_tooltip_text(d, said);
-	return d;
+	GtkWidget *b = gtk_button_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "store-ring");
+	gtk_container_add(GTK_CONTAINER(b), d);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	gboolean mine = job.app && !strcmp(job.app->package, a->package);
+	g_autofree char *name = g_strdup_printf(mine && job.removing ? "Removing %s" : "Stop installing %s", a->name);
+	atk_object_set_name(gtk_widget_get_accessible(b), name);
+	gtk_widget_set_tooltip_text(b, name);
+	g_object_set_data_full(G_OBJECT(b), "package", g_strdup(a->package), g_free);
+	g_signal_connect(b, "clicked", G_CALLBACK(on_ring_click), NULL);
+	return b;
 }
 
 static GtkWidget *pill(const char *text, GCallback cb, App *a, gboolean white)
@@ -805,6 +1179,18 @@ static gboolean on_tile_draw(GtkWidget *w, cairo_t *cr, App *a)
 	cairo_set_source(cr, p);
 	cairo_fill(cr);
 	cairo_pattern_destroy(p);
+	/* What kind of thing it is, in white; else its first letter. */
+	g_autofree char *glyph = a->icon ? g_strconcat(a->icon, "-symbolic", NULL) : NULL;
+	GtkIconInfo *info = glyph ? gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), glyph, (int)(s * .56), GTK_ICON_LOOKUP_FORCE_SIZE) : NULL;
+	GdkRGBA white = {1, 1, 1, 1};
+	GdkPixbuf *g = info && gtk_icon_info_is_symbolic(info) ? gtk_icon_info_load_symbolic(info, &white, NULL, NULL, NULL, NULL, NULL) : NULL;
+	g_clear_object(&info);
+	if (g) {
+		gdk_cairo_set_source_pixbuf(cr, g, floor((s - gdk_pixbuf_get_width(g)) / 2), floor((s - gdk_pixbuf_get_height(g)) / 2));
+		cairo_paint(cr);
+		g_object_unref(g);
+		return TRUE;
+	}
 	PangoLayout *l = gtk_widget_create_pango_layout(w, NULL);
 	g_autofree char *m = g_markup_printf_escaped("<span size='%d' weight='600'>%.1s</span>", (int)(s * .5 * PANGO_SCALE),
 						     a->name);
@@ -821,8 +1207,13 @@ static gboolean on_tile_draw(GtkWidget *w, cairo_t *cr, App *a)
 static GtkWidget *icon(App *a, int size)
 {
 	GtkIconTheme *t = gtk_icon_theme_get_default();
-	if (a->icon && gtk_icon_theme_has_icon(t, a->icon)) {
-		GtkWidget *i = gtk_image_new_from_icon_name(a->icon, GTK_ICON_SIZE_DIALOG);
+	/* Its own; for one with only its kind's ("applications-games"), its package's once it's
+	 * installed, else a coloured tile with that on it. */
+	const char *own = a->icon, *slash = strchr(a->package, '/');
+	if (!own || g_str_has_prefix(own, "applications-"))
+		own = slash ? slash + 1 : NULL;
+	if (own && gtk_icon_theme_has_icon(t, own)) {
+		GtkWidget *i = gtk_image_new_from_icon_name(own, GTK_ICON_SIZE_DIALOG);
 		gtk_image_set_pixel_size(GTK_IMAGE(i), size);
 		gtk_widget_set_valign(i, GTK_ALIGN_CENTER);
 		return i;
@@ -852,17 +1243,57 @@ static gboolean on_app_click(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	if (e->type != GDK_BUTTON_PRESS || e->button != 1)
 		return FALSE;
-	g_autofree char *where = g_strconcat("app:", (const char *)g_object_get_data(G_OBJECT(w), "package"), NULL);
-	go(where);
+	go(g_object_get_data(G_OBJECT(w), "where"));
 	return TRUE;
+}
+
+static void on_row_activated(GtkFlowBox *f, GtkFlowBoxChild *c, gpointer u)
+{
+	(void)f; (void)u;
+	go(g_object_get_data(G_OBJECT(gtk_bin_get_child(GTK_BIN(c))), "where"));
+}
+
+static gboolean on_card_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)u;
+	if (!gtk_widget_has_focus(w) || (e->keyval != GDK_KEY_Return && e->keyval != GDK_KEY_KP_Enter && e->keyval != GDK_KEY_space))
+		return FALSE;
+	go(g_object_get_data(G_OBJECT(w), "where"));
+	return TRUE;
+}
+
+/* A card can be reached with Tab: a line round it says it's the one. */
+static gboolean on_card_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	if (gtk_widget_has_visible_focus(w)) {
+		GdkRGBA c;
+		if (!gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_selected_bg_color", &c))
+			gdk_rgba_parse(&c, "#0a84ff");
+		gdk_cairo_set_source_rgba(cr, &c);
+		cairo_set_line_width(cr, 3);
+		cairo_rectangle(cr, 1.5, 1.5, gtk_widget_get_allocated_width(w) - 3, gtk_widget_get_allocated_height(w) - 3);
+		cairo_stroke(cr);
+	}
+	return FALSE;
 }
 
 static GtkWidget *clickable(GtkWidget *child, App *a)
 {
 	GtkWidget *e = gtk_event_box_new();
 	gtk_container_add(GTK_CONTAINER(e), child);
-	g_object_set_data_full(G_OBJECT(e), "package", g_strdup(a->package), g_free);
+	g_object_set_data_full(G_OBJECT(e), "where", g_strconcat("app:", a->package, "#", a->name, NULL), g_free);
 	g_signal_connect(e, "button-press-event", G_CALLBACK(on_app_click), NULL);
+	return e;
+}
+
+static GtkWidget *card_of(GtkWidget *child, App *a)
+{
+	GtkWidget *e = clickable(child, a);
+	gtk_widget_set_can_focus(e, TRUE);
+	atk_object_set_name(gtk_widget_get_accessible(e), a->name);
+	g_signal_connect(e, "key-press-event", G_CALLBACK(on_card_key), NULL);
+	g_signal_connect_after(e, "draw", G_CALLBACK(on_card_draw), NULL);
 	return e;
 }
 
@@ -876,7 +1307,11 @@ static GtkWidget *row(App *a)
 	gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
 	gtk_label_set_line_wrap(GTK_LABEL(name), FALSE);
 	gtk_box_pack_start(GTK_BOX(words), name, FALSE, FALSE, 0);
-	GtkWidget *blurb = label("%s", a->blurb, "store-dim");
+	/* (thirty rows that all begin "G4 Linux's own:" say nothing: the two lines are for what it does) */
+	const char *line = a->blurb && g_str_has_prefix(a->blurb, "G4 Linux's own: ") ? a->blurb + strlen("G4 Linux's own: ") : a->blurb;
+	g_autofree char *first = line && *line ? g_utf8_strup(line, g_utf8_next_char(line) - line) : g_strdup("");
+	g_autofree char *said = g_strconcat(first, line && *line ? g_utf8_next_char(line) : "", NULL);
+	GtkWidget *blurb = label("%s", said, "store-dim");
 	gtk_label_set_max_width_chars(GTK_LABEL(blurb), 34);
 	gtk_label_set_lines(GTK_LABEL(blurb), 2);
 	gtk_label_set_ellipsize(GTK_LABEL(blurb), PANGO_ELLIPSIZE_END);
@@ -897,6 +1332,7 @@ static GtkWidget *grid(GPtrArray *list, guint most)
 	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(f), 2);
 	gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(f), 22);
 	gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(f), 0);
+	g_signal_connect(f, "child-activated", G_CALLBACK(on_row_activated), NULL);
 	for (guint i = 0; i < list->len && (!most || i < most); i++)
 		gtk_flow_box_insert(GTK_FLOW_BOX(f), row(list->pdata[i]), -1);
 	return f;
@@ -989,66 +1425,297 @@ static gboolean on_shot_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_paint(cr);
 	}
 	cairo_restore(cr);
-	cairo_set_source_rgba(cr, 0, 0, 0, .14);
-	cairo_set_line_width(cr, 1);
+	GdkRGBA c;
+	if (gtk_widget_has_visible_focus(w) && gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_selected_bg_color", &c)) {
+		gdk_cairo_set_source_rgba(cr, &c);
+		cairo_set_line_width(cr, 5);
+	} else {
+		cairo_set_source_rgba(cr, 0, 0, 0, .14);
+		cairo_set_line_width(cr, 1);
+	}
 	cairo_stroke(cr);
 	return TRUE;
 }
 
-static void shot_load(GtkWidget *d, const char *file, int height)
+/* A picture in screens_of's words, for W: READY gets its file (at once if it's here, else
+ * when it has been fetched), or NULL if there's none to be had. */
+typedef struct {
+	GWeakRef w;
+	char *file, *part;
+	void (*ready)(GtkWidget *w, const char *file);
+} Fetch;
+
+static void on_fetched(GObject *o, GAsyncResult *r, gpointer u)
 {
-	GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(file, -1, height, TRUE, NULL);
-	if (!p)
+	Fetch *f = u;
+	gboolean ok = g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, NULL) && g_rename(f->part, f->file) == 0;
+	if (!ok)
+		g_unlink(f->part);
+	GtkWidget *w = g_weak_ref_get(&f->w);
+	if (w) {
+		f->ready(w, ok ? f->file : NULL);
+		g_object_unref(w);
+	}
+	g_weak_ref_clear(&f->w);
+	g_free(f->file);
+	g_free(f->part);
+	g_free(f);
+}
+
+static void picture_for(GtkWidget *w, const char *what, void (*ready)(GtkWidget *w, const char *file))
+{
+	if (!g_str_has_prefix(what, "url:")) {
+		ready(w, what);
 		return;
-	g_object_set_data_full(G_OBJECT(d), "pixbuf", p, g_object_unref);
-	gtk_widget_set_size_request(d, gdk_pixbuf_get_width(p), gdk_pixbuf_get_height(p));
-	gtk_widget_queue_draw(d);
-}
-
-static void on_shot_fetched(GObject *o, GAsyncResult *r, gpointer u)
-{
-	GWeakRef *ref = u;
-	GtkWidget *d = g_weak_ref_get(ref);
-	if (g_subprocess_wait_check_finish(G_SUBPROCESS(o), r, NULL) && d) {
-		const char *f = g_object_get_data(G_OBJECT(d), "file");
-		g_autofree char *part = g_strconcat(f, ".part", NULL);
-		if (g_rename(part, f) == 0)
-			shot_load(d, f, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(d), "height")));
 	}
-	if (d)
-		g_object_unref(d);
-	g_weak_ref_clear(ref);
-	g_free(ref);
+	g_auto(GStrv) a = g_strsplit(what + 4, "|", 2);
+	if (g_file_test(a[1], G_FILE_TEST_IS_REGULAR)) {
+		ready(w, a[1]);
+		return;
+	}
+	static guint n;
+	GSubprocess *p = NULL;
+	g_autofree char *dir = g_path_get_dirname(a[1]), *part = g_strdup_printf("%s.%d-%u.part", a[1], (int)getpid(), n++);
+	if (!g_getenv("G4_STORE_OFFLINE")) {
+		g_mkdir_with_parents(dir, 0755);
+		const char *argv[] = {"curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10",
+				      "--max-time", "30", "--max-filesize", "4000000", "-o", part, a[0], NULL};
+		p = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
+	}
+	if (!p) {
+		ready(w, NULL);
+		return;
+	}
+	Fetch *f = g_new0(Fetch, 1);
+	g_weak_ref_init(&f->w, w);
+	f->file = g_strdup(a[1]);
+	f->part = g_steal_pointer(&part);
+	f->ready = ready;
+	g_subprocess_wait_check_async(p, NULL, on_fetched, f);
+	g_object_unref(p);
 }
 
-static GtkWidget *shot(const char *what, int height)
+/* -- One of them as large as the screen lets it: the arrow keys for the others, Escape back -- */
+
+static struct {
+	GtkWidget *win;
+	GPtrArray *files;
+	guint at;
+	GdkPixbuf *pix;
+} view;
+
+static void view_show(int step)
 {
-	GtkWidget *d = gtk_drawing_area_new();
-	gtk_widget_set_size_request(d, height * 4 / 3, height);
-	g_signal_connect(d, "draw", G_CALLBACK(on_shot_draw), NULL);
-	if (g_str_has_prefix(what, "url:")) {
-		g_auto(GStrv) f = g_strsplit(what + 4, "|", 2);
-		g_object_set_data_full(G_OBJECT(d), "file", g_strdup(f[1]), g_free);
-		g_object_set_data(G_OBJECT(d), "height", GINT_TO_POINTER(height));
-		if (g_file_test(f[1], G_FILE_TEST_IS_REGULAR)) {
-			shot_load(d, f[1], height);
-		} else if (!g_getenv("G4_STORE_OFFLINE")) {
-			g_autofree char *dir = g_path_get_dirname(f[1]), *part = g_strconcat(f[1], ".part", NULL);
-			g_mkdir_with_parents(dir, 0755);
-			const char *argv[] = {"curl", "-fsSL", "--max-time", "30", "--max-filesize", "4000000", "-o", part,
-					      f[0], NULL};
-			GSubprocess *p = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
-			if (p) {
-				GWeakRef *ref = g_new0(GWeakRef, 1);
-				g_weak_ref_init(ref, d);
-				g_subprocess_wait_check_async(p, NULL, on_shot_fetched, ref);
-				g_object_unref(p);
-			}
+	guint n = view.files->len;
+	view.at = (view.at + n + step) % n;
+	g_clear_object(&view.pix);
+	view.pix = gdk_pixbuf_new_from_file(view.files->pdata[view.at], NULL);
+	gtk_widget_queue_draw(view.win);
+}
+
+/* The arrows at the sides (when there's more than one), and the cross. */
+#define VIEW_EDGE 64
+
+static void view_disc(cairo_t *cr, double x, double y)
+{
+	cairo_arc(cr, x, y, 17, 0, 2 * G_PI);
+	cairo_set_source_rgba(cr, 0, 0, 0, .55);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, .35);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_set_line_width(cr, 2.4);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+}
+
+static gboolean on_view_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	double wd = gtk_widget_get_allocated_width(w), ht = gtk_widget_get_allocated_height(w);
+	cairo_set_source_rgb(cr, .07, .07, .08);
+	cairo_paint(cr);
+	if (view.pix) {
+		double pw = gdk_pixbuf_get_width(view.pix), ph = gdk_pixbuf_get_height(view.pix), k = MIN(1, MIN(wd / pw, ht / ph));
+		cairo_save(cr);
+		cairo_translate(cr, floor((wd - pw * k) / 2), floor((ht - ph * k) / 2));
+		cairo_scale(cr, k, k);
+		gdk_cairo_set_source_pixbuf(cr, view.pix, 0, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	}
+	double m = floor(ht / 2);
+	if (view.files->len > 1) {
+		view_disc(cr, 32, m);
+		cairo_move_to(cr, 35, m - 7); cairo_line_to(cr, 28, m); cairo_line_to(cr, 35, m + 7);
+		cairo_stroke(cr);
+		view_disc(cr, wd - 32, m);
+		cairo_move_to(cr, wd - 35, m - 7); cairo_line_to(cr, wd - 28, m); cairo_line_to(cr, wd - 35, m + 7);
+		cairo_stroke(cr);
+		double x = wd / 2 - (view.files->len - 1) * 8;
+		for (guint i = 0; i < view.files->len; i++) {
+			cairo_arc(cr, x + i * 16, ht - 18, 4, 0, 2 * G_PI);
+			cairo_set_source_rgba(cr, 0, 0, 0, .5);
+			cairo_fill_preserve(cr);
+			cairo_set_source_rgba(cr, 1, 1, 1, i == view.at ? 1 : .4);
+			cairo_fill(cr);
 		}
-	} else {
-		shot_load(d, what, height);
 	}
-	return d;
+	view_disc(cr, 32, 32);
+	cairo_move_to(cr, 26, 26); cairo_line_to(cr, 38, 38); cairo_move_to(cr, 38, 26); cairo_line_to(cr, 26, 38);
+	cairo_stroke(cr);
+	return TRUE;
+}
+
+static gboolean on_view_click(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	if (e->type != GDK_BUTTON_PRESS || e->button != 1)
+		return TRUE;
+	gboolean more = view.files->len > 1;
+	if (more && e->x < VIEW_EDGE && e->y > VIEW_EDGE)
+		view_show(-1);
+	else if (more && e->x > gtk_widget_get_allocated_width(w) - VIEW_EDGE)
+		view_show(1);
+	else
+		gtk_widget_destroy(w);
+	return TRUE;
+}
+
+static gboolean on_view_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)u;
+	switch (e->keyval) {
+	case GDK_KEY_Left: case GDK_KEY_Up: view_show(-1); return TRUE;
+	case GDK_KEY_Right: case GDK_KEY_Down: view_show(1); return TRUE;
+	case GDK_KEY_Escape: case GDK_KEY_space: case GDK_KEY_Return: case GDK_KEY_w: gtk_widget_destroy(w); return TRUE;
+	}
+	return FALSE;
+}
+
+static void on_view_gone(GtkWidget *w, gpointer u)
+{
+	(void)w; (void)u;
+	g_clear_object(&view.pix);
+	g_clear_pointer(&view.files, g_ptr_array_unref);
+	view.win = NULL;
+}
+
+static void view_open(GtkWidget *shot)
+{
+	if (view.win)
+		return;
+	view.files = g_ptr_array_new_with_free_func(g_free);
+	view.at = 0;
+	GList *all = gtk_container_get_children(GTK_CONTAINER(gtk_widget_get_parent(shot)));
+	for (GList *l = all; l; l = l->next) {
+		const char *f = g_object_get_data(l->data, "file");
+		if (!f)
+			continue;
+		if (l->data == shot)
+			view.at = view.files->len;
+		g_ptr_array_add(view.files, g_strdup(f));
+	}
+	g_list_free(all);
+	view.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_title(GTK_WINDOW(view.win), "Screenshot");
+	gtk_window_set_transient_for(GTK_WINDOW(view.win), GTK_WINDOW(win));
+	gtk_window_set_modal(GTK_WINDOW(view.win), TRUE);
+	gtk_window_set_decorated(GTK_WINDOW(view.win), FALSE);
+	gtk_widget_set_app_paintable(view.win, TRUE);
+	gtk_window_fullscreen(GTK_WINDOW(view.win));
+	gtk_widget_add_events(view.win, GDK_BUTTON_PRESS_MASK | GDK_KEY_PRESS_MASK);
+	g_signal_connect(view.win, "draw", G_CALLBACK(on_view_draw), NULL);
+	g_signal_connect(view.win, "button-press-event", G_CALLBACK(on_view_click), NULL);
+	g_signal_connect(view.win, "key-press-event", G_CALLBACK(on_view_key), NULL);
+	g_signal_connect(view.win, "destroy", G_CALLBACK(on_view_gone), NULL);
+	view_show(0);
+	gtk_widget_show(view.win);
+}
+
+static gboolean on_shot_click(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	if (e->type != GDK_BUTTON_PRESS || e->button != 1 || !g_object_get_data(G_OBJECT(w), "file"))
+		return FALSE;
+	view_open(w);
+	return TRUE;
+}
+
+static gboolean on_shot_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)u;
+	if ((e->keyval != GDK_KEY_Return && e->keyval != GDK_KEY_space) || !g_object_get_data(G_OBJECT(w), "file"))
+		return FALSE;
+	view_open(w);
+	return TRUE;
+}
+
+/* An app's page: its pictures' row, and the line instead of it when none can be had. */
+#define SHOT_HEIGHT 290
+
+static void on_shot(GtkWidget *d, const char *file)
+{
+	GdkPixbuf *p = file ? gdk_pixbuf_new_from_file_at_scale(file, -1, SHOT_HEIGHT, TRUE, NULL) : NULL;
+	if (p) {
+		g_object_set_data_full(G_OBJECT(d), "pixbuf", p, g_object_unref);
+		g_object_set_data_full(G_OBJECT(d), "file", g_strdup(file), g_free);
+		gtk_widget_set_size_request(d, gdk_pixbuf_get_width(p), gdk_pixbuf_get_height(p));
+		gtk_widget_set_can_focus(d, TRUE);
+		gtk_widget_queue_draw(d);
+		return;
+	}
+	/* No empty box for it; and with none left, no empty row. */
+	GtkWidget *row_box = gtk_widget_get_parent(d);
+	gtk_widget_set_no_show_all(d, TRUE);
+	gtk_widget_hide(d);
+	int left = 0;
+	GList *all = gtk_container_get_children(GTK_CONTAINER(row_box));
+	for (GList *l = all; l; l = l->next)
+		left += !gtk_widget_get_no_show_all(l->data);
+	g_list_free(all);
+	if (left)
+		return;
+	GtkWidget *sw = g_object_get_data(G_OBJECT(row_box), "row"), *note = g_object_get_data(G_OBJECT(row_box), "note");
+	gtk_widget_set_no_show_all(sw, TRUE);
+	gtk_widget_hide(sw);
+	gtk_widget_set_no_show_all(note, FALSE);
+	gtk_widget_show_all(note);
+}
+
+static void add(GtkWidget *w);
+
+static void add_shots(App *a)
+{
+	g_autoptr(GPtrArray) shots = screens_of(a);
+	if (!shots->len)
+		return;
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL), *note = label("%s", "Its pictures can't be fetched just now.", "store-dim");
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), SHOT_HEIGHT + 10);
+	GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+	gtk_container_add(GTK_CONTAINER(sw), row_box);
+	gtk_widget_set_no_show_all(note, TRUE);
+	g_object_set_data(G_OBJECT(row_box), "row", sw);
+	g_object_set_data(G_OBJECT(row_box), "note", note);
+	add(sw);
+	add(note);
+	g_autoptr(GPtrArray) made = g_ptr_array_new();
+	for (guint i = 0; i < shots->len; i++) {
+		GtkWidget *d = gtk_drawing_area_new();
+		gtk_widget_set_size_request(d, SHOT_HEIGHT * 4 / 3, SHOT_HEIGHT);
+		gtk_widget_set_valign(d, GTK_ALIGN_START);
+		gtk_widget_add_events(d, GDK_BUTTON_PRESS_MASK | GDK_KEY_PRESS_MASK);
+		g_autofree char *name = g_strdup_printf("Screenshot %u of %u", i + 1, shots->len);
+		atk_object_set_name(gtk_widget_get_accessible(d), name);
+		g_signal_connect(d, "draw", G_CALLBACK(on_shot_draw), NULL);
+		g_signal_connect(d, "button-press-event", G_CALLBACK(on_shot_click), NULL);
+		g_signal_connect(d, "key-press-event", G_CALLBACK(on_shot_key), NULL);
+		gtk_box_pack_start(GTK_BOX(row_box), d, FALSE, FALSE, 0);
+		g_ptr_array_add(made, d);
+	}
+	for (guint i = 0; i < made->len; i++)
+		picture_for(made->pdata[i], shots->pdata[i], on_shot);
 }
 
 /* ---- The big cards ---- */
@@ -1101,17 +1768,23 @@ static gboolean on_hero_draw(GtkWidget *w, cairo_t *cr, App *a)
 	return FALSE;
 }
 
+static void on_hero_picture(GtkWidget *bg, const char *file)
+{
+	GdkPixbuf *p = file ? gdk_pixbuf_new_from_file_at_scale(file, -1, 210, TRUE, NULL) : NULL;
+	if (p) {
+		g_object_set_data_full(G_OBJECT(bg), "pixbuf", p, g_object_unref);
+		gtk_widget_queue_draw(bg);
+	}
+}
+
 static GtkWidget *hero(App *a, const char *kicker)
 {
 	GtkWidget *o = gtk_overlay_new(), *bg = gtk_drawing_area_new();
 	gtk_widget_set_size_request(bg, -1, 236);
 	g_signal_connect(bg, "draw", G_CALLBACK(on_hero_draw), a);
 	g_autoptr(GPtrArray) shots = screens_of(a);
-	if (shots->len && !g_str_has_prefix(shots->pdata[0], "url:")) {
-		GdkPixbuf *p = gdk_pixbuf_new_from_file_at_scale(shots->pdata[0], -1, 210, TRUE, NULL);
-		if (p)
-			g_object_set_data_full(G_OBJECT(bg), "pixbuf", p, g_object_unref);
-	}
+	if (shots->len)
+		picture_for(bg, shots->pdata[0], on_hero_picture);
 	gtk_container_add(GTK_CONTAINER(o), bg);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 26);
@@ -1131,7 +1804,7 @@ static GtkWidget *hero(App *a, const char *kicker)
 	gtk_box_pack_start(GTK_BOX(act_row), action(a, TRUE), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), act_row, FALSE, FALSE, 0);
 	gtk_overlay_add_overlay(GTK_OVERLAY(o), box);
-	return clickable(o, a);
+	return card_of(o, a);
 }
 
 /* A smaller card: a label, its name and line, and its icon large at the right. */
@@ -1154,13 +1827,19 @@ static GtkWidget *card(App *a, const char *kicker)
 	gtk_box_pack_start(GTK_BOX(words), act_row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(c), words, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(c), icon(a, 96), FALSE, FALSE, 0);
-	return clickable(c, a);
+	return card_of(c, a);
 }
 
 /* ---- The pages ---- */
 
-static App *find_app(const char *package)
+/* PACKAGE, or PACKAGE#NAME (Neverball and Neverputt are one package). */
+static App *find_app(const char *where)
 {
+	const char *hash = strchr(where, '#');
+	g_autofree char *package = hash ? g_strndup(where, hash - where) : g_strdup(where);
+	for (guint i = 0; hash && apps && i < apps->len; i++)
+		if (!strcmp(((App *)apps->pdata[i])->package, package) && !strcmp(((App *)apps->pdata[i])->name, hash + 1))
+			return apps->pdata[i];
 	for (guint i = 0; apps && i < apps->len; i++)
 		if (!strcmp(((App *)apps->pdata[i])->package, package))
 			return apps->pdata[i];
@@ -1194,6 +1873,17 @@ static void discover_lists(GPtrArray *featured, GPtrArray *own, GPtrArray *games
 	}
 }
 
+/* Made for the G4: the light and quick ones G4 Linux's team chose. */
+static void made_for_g4(GPtrArray *made)
+{
+	static const char *chosen[] = {"Browser", "Music", "Videos", "Pictures", "Photos", "Text", "Calendar", "Notes",
+				       "Voice Memos", "Claude"};
+	for (guint c = 0; c < G_N_ELEMENTS(chosen); c++)
+		for (guint i = 0; i < apps->len; i++)
+			if (!strcmp(((App *)apps->pdata[i])->name, chosen[c]))
+				g_ptr_array_add(made, apps->pdata[i]);
+}
+
 /* Discover's rows under the cards: built once the cards are on the screen, so a G4
  * shows the page sooner (they're most of its widgets). */
 static gboolean discover_rest(gpointer gen)
@@ -1203,25 +1893,20 @@ static gboolean discover_rest(gpointer gen)
 	g_autoptr(GPtrArray) featured = g_ptr_array_new(), made = g_ptr_array_new(), own = g_ptr_array_new(),
 			     games = g_ptr_array_new();
 	discover_lists(featured, own, games);
-	/* Made for the G4: the light and quick ones G4 Linux's team chose. */
-	static const char *chosen[] = {"Browser", "Music", "Videos", "Pictures", "Photos", "Text", "Calendar", "Notes",
-				       "Voice Memos", "Claude"};
-	for (guint c = 0; c < G_N_ELEMENTS(chosen); c++)
-		for (guint i = 0; i < apps->len; i++)
-			if (!strcmp(((App *)apps->pdata[i])->name, chosen[c]))
-				g_ptr_array_add(made, apps->pdata[i]);
+	made_for_g4(made);
 	GtkWidget *rows[6];
-	rows[0] = heading("Made for the G4", "play");
+	rows[0] = heading("Made for the G4", "made");
 	rows[1] = grid(made, 6);
 	g_ptr_array_sort(own, by_name);
 	rows[2] = heading("G4 Linux's Own Apps", "own");
 	rows[3] = grid(own, 6);
-	rows[4] = heading("Games We Love", "play");
+	rows[4] = heading("Games We Love", "cat:Games");
 	rows[5] = grid(games, 6);
 	for (int i = 0; i < 6; i++) {
 		add(rows[i]);
 		gtk_widget_show_all(rows[i]);
 	}
+	put_back();
 	if (g_getenv("G4_STORE_TIMING") && started)
 		g_printerr("g4-store: Discover's rows %.0f ms after starting\n", (g_get_monotonic_time() - started) / 1000.0);
 	return G_SOURCE_REMOVE;
@@ -1266,7 +1951,7 @@ static void discover_page(void)
 static const char *group_title(const char *g)
 {
 	return !strcmp(g, "create") ? "Create" : !strcmp(g, "work") ? "Work" : !strcmp(g, "play") ? "Play" :
-	       !strcmp(g, "develop") ? "Develop" : "G4 Linux's Own Apps";
+	       !strcmp(g, "develop") ? "Develop" : !strcmp(g, "made") ? "Made for the G4" : "G4 Linux's Own Apps";
 }
 
 static const char *group_words(const char *g)
@@ -1274,20 +1959,73 @@ static const char *group_words(const char *g)
 	return !strcmp(g, "create") ? "Pictures, writing and recordings." :
 	       !strcmp(g, "work") ? "Get things done: mail and the web, documents, calendars and files." :
 	       !strcmp(g, "play") ? "Games, music, films and radio." :
-	       !strcmp(g, "develop") ? "Write programs on your Mac." : "Made by G4 Linux, for the G4.";
+	       !strcmp(g, "develop") ? "Write programs on your Mac." :
+	       !strcmp(g, "made") ? "Light and quick on any G4." : "Made by G4 Linux, for the G4.";
+}
+
+/* What kind of game it is, from its package: 61 of them in one list is no way to choose. */
+static const char *genre_of(App *a)
+{
+	static const struct { const char *prefix, *genre; } genres[] = {
+		{"games-puzzle/", "Puzzles"}, {"games-board/", "Board and Card Games"}, {"games-arcade/", "Arcade"},
+		{"games-action/", "Action"}, {"games-fps/", "Action"}, {"games-sports/", "Action"},
+		{"games-rpg/", "Adventures and Role-Playing"}, {"games-roguelike/", "Adventures and Role-Playing"},
+		{"games-engines/", "Adventures and Role-Playing"},
+		{"games-strategy/", "Strategy and Building"}, {"games-simulation/", "Strategy and Building"},
+		{"games-emulation/", "Consoles and Classic Computers"}, {"app-emulation/", "Consoles and Classic Computers"},
+		{"g4linux/play", "Consoles and Classic Computers"},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(genres); i++)
+		if (g_str_has_prefix(a->package, genres[i].prefix))
+			return genres[i].genre;
+	return NULL;
+}
+
+/* LIST by name: the games by their kind, under headings, what isn't a game first. */
+static void add_list(GPtrArray *list)
+{
+	static const char *order[] = {NULL, "Arcade", "Action", "Puzzles", "Board and Card Games", "Adventures and Role-Playing",
+				      "Strategy and Building", "Consoles and Classic Computers"};
+	g_ptr_array_sort(list, by_name);
+	for (guint g = 0; g < G_N_ELEMENTS(order); g++) {
+		g_autoptr(GPtrArray) some = g_ptr_array_new();
+		for (guint i = 0; i < list->len; i++)
+			if (genre_of(list->pdata[i]) == order[g] || !g_strcmp0(genre_of(list->pdata[i]), order[g]))
+				g_ptr_array_add(some, list->pdata[i]);
+		if (!some->len)
+			continue;
+		if (order[g])
+			add(heading(order[g], NULL));
+		add(grid(some, 0));
+	}
+}
+
+static void on_back(GtkButton *b, gpointer u);
+
+static void add_back(void)
+{
+	GtkWidget *back = gtk_button_new_with_label("‹ Back");
+	gtk_style_context_add_class(gtk_widget_get_style_context(back), "store-link");
+	gtk_widget_set_halign(back, GTK_ALIGN_START);
+	g_signal_connect(back, "clicked", G_CALLBACK(on_back), NULL);
+	add(back);
 }
 
 static void group_page(const char *g)
 {
+	gboolean made = !strcmp(g, "made"), own = !strcmp(g, "own");
+	if (made || own)
+		add_back();
 	add(page_title(group_title(g), group_words(g)));
 	g_autoptr(GPtrArray) list = g_ptr_array_new();
-	for (guint i = 0; i < apps->len; i++) {
+	if (made)
+		made_for_g4(list);
+	for (guint i = 0; i < apps->len && !made; i++) {
 		App *a = apps->pdata[i];
-		if (!strcmp(g, "own") ? g_str_has_prefix(a->package, "g4linux/") && !a->featured : !strcmp(group_of(a), g))
+		if (own ? g_str_has_prefix(a->package, "g4linux/") && !a->featured : !strcmp(group_of(a), g))
 			g_ptr_array_add(list, a);
 	}
-	g_ptr_array_sort(list, by_name);
-	add(grid(list, 0));
+	add_list(list);
 }
 
 static void on_category(GtkButton *b, gpointer name)
@@ -1332,6 +2070,7 @@ static void categories_page(void)
 
 static void category_page(const char *c)
 {
+	add_back();
 	add(page_title(c, NULL));
 	g_autoptr(GPtrArray) list = g_ptr_array_new();
 	for (guint i = 0; i < apps->len; i++) {
@@ -1339,8 +2078,7 @@ static void category_page(const char *c)
 		if (a->category && !strcmp(a->category, c))
 			g_ptr_array_add(list, a);
 	}
-	g_ptr_array_sort(list, by_name);
-	add(grid(list, 0));
+	add_list(list);
 }
 
 /* What Software Update last found (System Settings keeps it): "available", "current"... */
@@ -1397,61 +2135,153 @@ static void updates_page(void)
 	gtk_box_pack_end(GTK_BOX(su), b, FALSE, FALSE, 0);
 	add(su);
 	/* Apps that have newer versions (they come with it), then the rest installed. */
-	g_autoptr(GPtrArray) newer = g_ptr_array_new(), have = g_ptr_array_new();
+	g_autoptr(GPtrArray) newer = g_ptr_array_new(), rest = g_ptr_array_new();
 	for (guint i = 0; i < apps->len; i++) {
 		App *a = apps->pdata[i];
 		if (installed(a->package))
-			g_ptr_array_add(has_update(a) ? newer : have, a);
+			g_ptr_array_add(has_update(a) ? newer : rest, a);
 	}
 	if (newer->len) {
 		add(heading("Updates for Your Apps", NULL));
 		add(grid(newer, 0));
 	}
-	g_ptr_array_sort(have, by_name);
+	g_ptr_array_sort(rest, by_name);
 	add(heading("Installed", NULL));
-	if (have->len)
-		add(grid(have, 0));
+	if (rest->len)
+		add(grid(rest, 0));
 	else if (!newer->len)
 		add(label("%s", "Apps you get from the App Store are listed here.", "store-dim"));
 }
 
-static gboolean matches(App *a, char **words)
+/* How well TEXT holds WORD: a whole word, the start of one, in the middle of one (words of
+ * four letters or more), or not at all (0). */
+static int holds(const char *text, const char *word, int whole, int start, int middle)
 {
-	g_autofree char *text = g_utf8_strdown(a->name, -1), *more = g_utf8_strdown(a->blurb ? a->blurb : "", -1),
-			*pkg = g_utf8_strdown(a->package, -1);
-	for (char **w = words; *w; w++)
-		if (**w && !strstr(text, *w) && !strstr(more, *w) && !strstr(pkg, *w))
-			return FALSE;
-	return TRUE;
+	int best = 0;
+	gsize n = strlen(word);
+	for (const char *p = text; p && (p = strstr(p, word)); p++) {
+		gboolean begins = p == text || !(g_ascii_isalnum(p[-1]) || (guchar)p[-1] >= 0x80);
+		gboolean ends = !p[n] || !(g_ascii_isalnum(p[n]) || (guchar)p[n] >= 0x80) || (p[n] == 's' && !g_ascii_isalnum(p[n + 1]));
+		best = MAX(best, begins ? (ends ? whole : start) : n >= 4 ? middle : 0);
+	}
+	return best;
+}
+
+typedef struct {
+	App *a;
+	int score, words;           /* (words: how many of those looked for it has) */
+} Found;
+
+/* Its name counts most, then what people call such a thing (store.conf's keywords), its shelf,
+ * and its line. */
+static Found look(App *a, char **words)
+{
+	Found f = {a, 0, 0};
+	g_autofree char *name = g_utf8_strdown(a->name, -1), *line = g_utf8_strdown(a->blurb ? a->blurb : "", -1),
+			*key = g_utf8_strdown(a->keywords ? a->keywords : "", -1), *pkg = g_utf8_strdown(a->package, -1),
+			*shelf = g_strdup_printf("%s %s %s", a->category ? a->category : "", a->curated ? group_title(group_of(a)) : "",
+						 a->curated && genre_of(a) ? genre_of(a) : ""), *where = g_utf8_strdown(shelf, -1);
+	for (char **w = words; *w; w++) {
+		int s = MAX(holds(name, *w, 100, 70, 30), holds(key, *w, 60, 40, 0));
+		s = MAX(s, MAX(holds(where, *w, 25, 20, 0), holds(line, *w, 25, 12, 4)));
+		s = MAX(s, holds(pkg, *w, 20, 10, 5));
+		if (!s)
+			continue;
+		if (g_str_has_prefix(name, *w))
+			s += 25;
+		f.score += s;
+		f.words++;
+	}
+	return f;
+}
+
+static int best_first(gconstpointer pa, gconstpointer pb)
+{
+	const Found *a = pa, *b = pb;
+	return a->words != b->words ? b->words - a->words : a->score != b->score ? b->score - a->score : g_utf8_collate(a->a->name, b->a->name);
+}
+
+/* What was typed as words to look for: small ones left out, "games" as "game". */
+static char **words_of(const char *typed)
+{
+	static const char *small[] = {"a", "an", "and", "app", "apps", "for", "in", "of", "on", "or", "program", "software", "the", "to", "with"};
+	g_autofree char *q = g_utf8_strdown(typed, -1);
+	g_auto(GStrv) all = g_strsplit_set(q, " \t,", -1);
+	GPtrArray *keep = g_ptr_array_new(), *any = g_ptr_array_new_with_free_func(g_free);
+	for (char **w = all; *w; w++) {
+		if (!**w)
+			continue;
+		g_ptr_array_add(any, g_strdup(*w));
+		gboolean skip = FALSE;
+		for (guint i = 0; i < G_N_ELEMENTS(small) && !skip; i++)
+			skip = !strcmp(*w, small[i]);
+		if (skip)
+			continue;
+		gsize n = strlen(*w);
+		g_ptr_array_add(keep, n > 3 && (*w)[n - 1] == 's' && (*w)[n - 2] != 's' ? g_strndup(*w, n - 1) : g_strdup(*w));
+	}
+	if (!keep->len)             /* (only small words: those, then) */
+		for (guint i = 0; i < any->len; i++)
+			g_ptr_array_add(keep, g_strdup(any->pdata[i]));
+	g_ptr_array_unref(any);
+	g_ptr_array_add(keep, NULL);
+	return (char **)g_ptr_array_free(keep, FALSE);
 }
 
 static void search_page(void)
 {
-	g_autofree char *q = g_utf8_strdown(gtk_entry_get_text(GTK_ENTRY(search)), -1);
-	g_auto(GStrv) words = g_strsplit_set(g_strstrip(q), " \t", -1);
-	g_autofree char *title = g_strdup_printf("Results for “%s”", gtk_entry_get_text(GTK_ENTRY(search)));
+	const char *typed = gtk_entry_get_text(GTK_ENTRY(search));
+	g_auto(GStrv) words = words_of(typed);
+	int n = g_strv_length(words);
+	g_clear_pointer(&first_found, g_free);
+	g_autofree char *title = g_strdup_printf("Results for “%s”", typed);
 	add(page_title(title, NULL));
+	if (!n)
+		return;
+	g_autoptr(GArray) found = g_array_new(FALSE, FALSE, sizeof(Found)), others = g_array_new(FALSE, FALSE, sizeof(Found));
+	for (guint i = 0; i < apps->len; i++) {
+		Found f = look(apps->pdata[i], words);
+		if (f.words)
+			g_array_append_val(found, f);
+	}
+	g_array_sort(found, best_first);
+	/* Those with every word; if there are none, those that come closest. */
 	g_autoptr(GPtrArray) list = g_ptr_array_new(), more = g_ptr_array_new();
-	for (guint i = 0; i < apps->len; i++)
-		if (matches(apps->pdata[i], words))
-			g_ptr_array_add(list, apps->pdata[i]);
-	if (list->len)
-		add(grid(list, 0));
+	int most = found->len ? g_array_index(found, Found, 0).words : 0;
+	for (guint i = 0; i < found->len && g_array_index(found, Found, i).words == most; i++)
+		g_ptr_array_add(list, g_array_index(found, Found, i).a);
 	/* Then everything else in the repository: libraries and tools by their package names. */
-	for (guint i = 0; everything && i < everything->len && more->len < 60; i++) {
+	g_autoptr(GHashTable) shelved = g_hash_table_new(g_str_hash, g_str_equal);
+	for (guint i = 0; i < apps->len; i++)
+		g_hash_table_add(shelved, ((App *)apps->pdata[i])->package);
+	for (guint i = 0; everything && i < everything->len; i++) {
 		App *a = everything->pdata[i];
-		gboolean shelved = FALSE;
-		for (guint j = 0; j < apps->len && !shelved; j++)
-			shelved = !strcmp(((App *)apps->pdata[j])->package, a->package);
-		if (!shelved && matches(a, words))
-			g_ptr_array_add(more, a);
+		if (g_hash_table_contains(shelved, a->package))
+			continue;
+		Found f = look(a, words);
+		if (f.words == n)
+			g_array_append_val(others, f);
+	}
+	g_array_sort(others, best_first);
+	for (guint i = 0; i < others->len && i < 40; i++)
+		g_ptr_array_add(more, g_array_index(others, Found, i).a);
+	if (list->len) {
+		App *a = list->pdata[0];
+		first_found = g_strconcat("app:", a->package, "#", a->name, NULL);
+		if (most < n)
+			add(label("%s", "Nothing has all of those words. These come closest:", "store-dim"));
+		add(grid(list, 40));
 	}
 	if (more->len) {
-		add(heading("More in G4 Linux's Repository", NULL));
+		if (!first_found)
+			first_found = g_strconcat("app:", ((App *)more->pdata[0])->package, NULL);
+		add(heading("Tools and Libraries", NULL));
+		add(label("%s", "Everything else in G4 Linux's repository, by package name. Most are for the Terminal, or for other apps to use.", "store-dim"));
 		add(grid(more, 0));
 	}
 	if (!list->len && !more->len)
-		add(label("%s", everything ? "Nothing found." : "Looking through G4 Linux's repository…", "store-dim"));
+		add(label("%s", everything_done ? "Nothing found. Try another word for it, or look through Categories."
+						: "Looking through G4 Linux's repository…", "store-dim"));
 }
 
 /* Where it comes from: G4 Linux's own, or the project that makes it (its homepage, from
@@ -1503,20 +2333,22 @@ static void info_row(GtkWidget *grid_w, int row_i, const char *what, const char 
 	gtk_grid_attach(GTK_GRID(grid_w), v, 1, row_i, 1, 1);
 }
 
+static void go_to(const char *where);
+
 static void on_back(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	go(before_app ? before_app : "discover");
+	const char *to = g_str_has_prefix(page, "app:") ? before_app : g_str_has_prefix(page, "cat:") ? "categories" : "discover";
+	g_autofree char *where = g_strdup(to ? to : "discover");
+	double *at = places ? g_hash_table_lookup(places, where) : NULL;
+	put_at = at ? *at : 0;
+	go_to(where);
 }
 
 static void app_page(const char *package)
 {
 	App *a = find_app(package);
-	GtkWidget *back = gtk_button_new_with_label("‹ Back");
-	gtk_style_context_add_class(gtk_widget_get_style_context(back), "store-link");
-	gtk_widget_set_halign(back, GTK_ALIGN_START);
-	g_signal_connect(back, "clicked", G_CALLBACK(on_back), NULL);
-	add(back);
+	add_back();
 	if (!a) {
 		add(label("%s", "This app isn't in the App Store now.", "store-dim"));
 		return;
@@ -1538,6 +2370,7 @@ static void app_page(const char *package)
 	gtk_box_pack_start(GTK_BOX(words), label("%s", by, "store-dim"), FALSE, FALSE, 0);
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_margin_top(buttons, 8);
+	gtk_widget_set_size_request(buttons, -1, 32);     /* (its ring is taller than GET: the page stays still) */
 	gtk_box_pack_start(GTK_BOX(buttons), action(a, FALSE), FALSE, FALSE, 0);
 	const char *said = NULL;
 	if (installed(a->package) && !core(a->package) && !busy_with(a, &said)) {
@@ -1546,23 +2379,18 @@ static void app_page(const char *package)
 		g_signal_connect(r, "clicked", G_CALLBACK(on_remove), a);
 		gtk_box_pack_start(GTK_BOX(buttons), r, FALSE, FALSE, 0);
 	}
-	if (busy_with(a, &said) && said)
-		gtk_box_pack_start(GTK_BOX(buttons), label("%s", said, "store-dim"), FALSE, FALSE, 0);
+	if (busy_with(a, &said) && said) {
+		GtkWidget *l = label("%s", said, "store-dim");
+		gtk_box_pack_start(GTK_BOX(buttons), l, FALSE, FALSE, 0);
+		if (job.app && !strcmp(job.app->package, a->package)) {
+			page_status = l;
+			g_object_add_weak_pointer(G_OBJECT(l), (gpointer *)&page_status);
+		}
+	}
 	gtk_box_pack_start(GTK_BOX(words), buttons, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(top), words, TRUE, TRUE, 0);
 	add(top);
-	/* Its screenshots, side by side. */
-	g_autoptr(GPtrArray) shots = screens_of(a);
-	if (shots->len) {
-		GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
-		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-		gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 300);
-		GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-		for (guint s = 0; s < shots->len; s++)
-			gtk_box_pack_start(GTK_BOX(row_box), shot(shots->pdata[s], 290), FALSE, FALSE, 0);
-		gtk_container_add(GTK_CONTAINER(sw), row_box);
-		add(sw);
-	}
+	add_shots(a);
 	/* Information, as the Mac's. */
 	add(heading("Information", NULL));
 	GtkWidget *g = gtk_grid_new();
@@ -1572,17 +2400,23 @@ static void app_page(const char *package)
 	info_row(g, r++, "Made by", g_str_has_prefix(a->package, "g4linux/") ? "G4 Linux" : by + strlen("From "));
 	if (a->category)
 		info_row(g, r++, "Category", a->category);
-	if (i && i->size > 0) {
-		g_autofree char *size = g_format_size(i->size), *with = g_strdup_printf("%s (and what it needs)", size);
-		info_row(g, r++, "Size", with);
+	int others;
+	gint64 down = download_of(a->package, &others);
+	if (down > 0) {
+		g_autofree char *size = g_format_size(down), *own = g_format_size(MAX(i->size, 0)), *all = NULL;
+		all = others > 0 && !installed(a->package)
+			      ? g_strdup_printf("%s to download: %s for %s, and %d more %s it needs", size, own, a->name, others,
+						others == 1 ? "package" : "packages")
+			      : g_strdup_printf("%s to download", own);
+		info_row(g, r++, "Size", all);
 	}
-	g_autofree char *have = installed_version(a->package);
+	g_autofree char *mine = installed_version(a->package);
 	if (i && i->version) {
-		g_autofree char *v = have && vercmp(i->version, have) > 0 ? g_strdup_printf("%s (this Mac has %s)", i->version, have)
+		g_autofree char *v = mine && vercmp(i->version, mine) > 0 ? g_strdup_printf("%s (this Mac has %s)", i->version, mine)
 								     : g_strdup(i->version);
 		info_row(g, r++, "Version", v);
-	} else if (have) {
-		info_row(g, r++, "Version", have);
+	} else if (mine) {
+		info_row(g, r++, "Version", mine);
 	}
 	if (license)
 		info_row(g, r++, "Licence", license);
@@ -1591,9 +2425,32 @@ static void app_page(const char *package)
 	g_free(license);
 }
 
+/* The page where it was (or, by Back, where it was left), once it's long enough: laid
+ * out, and not yet drawn. */
+static gboolean on_put_back(gpointer gen)
+{
+	if (GPOINTER_TO_UINT(gen) == page_gen) {
+		GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
+		if (gtk_adjustment_get_upper(v) - gtk_adjustment_get_page_size(v) >= put_at || strcmp(page, "discover")) {
+			gtk_adjustment_set_value(v, put_at);
+			put_at = 0;
+		}
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void put_back(void)
+{
+	if (put_at > 0)
+		g_idle_add_full(GDK_PRIORITY_REDRAW - 5, on_put_back, GUINT_TO_POINTER(page_gen), NULL);
+}
+
 static void show_page(void)
 {
 	page_gen++;
+	if (put_at <= 0)
+		put_at = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)));
+	read_installed();
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(content));
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
@@ -1614,6 +2471,7 @@ static void show_page(void)
 	else
 		group_page(page);
 	gtk_widget_show_all(content);
+	put_back();
 	/* The Updates row's count: what Software Update last found. */
 	g_autofree char *state = update_found(NULL, NULL);
 	gtk_widget_set_visible(updates_badge, state && !strcmp(state, "available"));
@@ -1655,6 +2513,10 @@ static void show_activity(void)
 	g_autofree char *title = g_markup_printf_escaped(job.removing ? "<b>Removing %s</b>" : "<b>Installing %s</b>", job.app->name);
 	gtk_label_set_markup(GTK_LABEL(act.name), title);
 	gtk_label_set_text(GTK_LABEL(act.status), job.line ? job.line : "");
+	if (page_status)
+		gtk_label_set_text(GTK_LABEL(page_status), job.line ? job.line : "");
+	gtk_widget_set_visible(act.stop, !job.removing);
+	gtk_widget_set_sensitive(act.stop, !job.stopping);
 	if (job.fraction >= 0) {
 		if (act.pulse)
 			g_source_remove(act.pulse), act.pulse = 0;
@@ -1680,6 +2542,13 @@ static void show_activity(void)
 	gtk_label_set_text(GTK_LABEL(act.next), next->str);
 	gtk_widget_set_visible(act.next, n > 0);
 	g_string_free(next, TRUE);
+}
+
+static void on_act_stop(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	if (job.app)
+		stop(job.app->package);
 }
 
 static GtkWidget *activity_bar(void)
@@ -1714,6 +2583,12 @@ static GtkWidget *activity_bar(void)
 	gtk_box_pack_start(GTK_BOX(words), act.bar, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(words), act.next, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), words, TRUE, TRUE, 0);
+	act.stop = gtk_button_new_with_label("Stop");
+	gtk_widget_set_valign(act.stop, GTK_ALIGN_CENTER);
+	gtk_widget_set_no_show_all(act.stop, TRUE);
+	gtk_widget_show(gtk_bin_get_child(GTK_BIN(act.stop)));
+	g_signal_connect(act.stop, "clicked", G_CALLBACK(on_act_stop), NULL);
+	gtk_box_pack_end(GTK_BOX(box), act.stop, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(act.revealer), box);
 	return act.revealer;
 }
@@ -1743,6 +2618,19 @@ static void go(const char *where)
 {
 	if (page && !strcmp(page, where))
 		return;
+	put_at = 0;
+	go_to(where);
+}
+
+static void go_to(const char *where)
+{
+	GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
+	if (page) {
+		if (!places)
+			places = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+		double at = gtk_adjustment_get_value(v);
+		g_hash_table_replace(places, g_strdup(page), g_memdup2(&at, sizeof at));
+	}
 	if (g_str_has_prefix(where, "app:") && page && !g_str_has_prefix(page, "app:")) {
 		g_free(before_app);
 		before_app = g_strdup(page);
@@ -1755,7 +2643,7 @@ static void go(const char *where)
 		mark = "discover";
 	if (g_str_has_prefix(mark, "cat:"))
 		mark = "categories";
-	if (!strcmp(mark, "own"))
+	if (!strcmp(mark, "own") || !strcmp(mark, "made"))
 		mark = "discover";
 	/* (Search results: none of them.) */
 	GtkListBoxRow *row = NULL;
@@ -1767,19 +2655,21 @@ static void go(const char *where)
 			row = r;
 	}
 	g_object_set_data(G_OBJECT(sidebar), "quiet", GINT_TO_POINTER(1));
+	g_object_set_data(G_OBJECT(sidebar), "marked", row);
 	if (row)
 		gtk_list_box_select_row(GTK_LIST_BOX(sidebar), row);
 	else
 		gtk_list_box_unselect_all(GTK_LIST_BOX(sidebar));
 	g_object_set_data(G_OBJECT(sidebar), "quiet", NULL);
-	gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)), 0);
+	gtk_adjustment_set_value(v, 0);
 	show_page();
 }
 
-static void on_side(GtkListBox *lb, GtkListBoxRow *r, gpointer u)
+static void on_side(GtkListBox *lb, GtkListBoxRow *r, gpointer again)
 {
-	(void)lb; (void)u;
-	if (!r || g_object_get_data(G_OBJECT(sidebar), "quiet"))
+	(void)lb;
+	/* (GTK says a row is selected when it only gets the focus: not news, if it's the one marked) */
+	if (!r || (!again && r == g_object_get_data(G_OBJECT(sidebar), "marked")) || g_object_get_data(G_OBJECT(sidebar), "quiet"))
 		return;
 	gtk_entry_set_text(GTK_ENTRY(search), "");
 	go(g_object_get_data(G_OBJECT(r), "page"));
@@ -1802,10 +2692,53 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 		g_free(before_search);
 		before_search = g_strdup(page);
 	}
-	if (page && !strcmp(page, "search"))
+	if (page && !strcmp(page, "search")) {
+		gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller)), 0);
 		show_page();
-	else
+	} else {
 		go("search");
+	}
+}
+
+/* Return in the search: its first result; Down: into the results. */
+static void on_search_return(GtkEntry *e, gpointer u)
+{
+	(void)u;
+	if (*gtk_entry_get_text(e))
+		on_search(GTK_SEARCH_ENTRY(e), NULL);   /* (typed faster than it looks) */
+	if (page && !strcmp(page, "search") && first_found) {
+		g_autofree char *where = g_strdup(first_found);
+		go(where);
+	}
+}
+
+static gboolean on_search_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)w; (void)u;
+	if (e->keyval != GDK_KEY_Down)
+		return FALSE;
+	gtk_widget_child_focus(content, GTK_DIR_TAB_FORWARD);
+	return TRUE;
+}
+
+/* (a click on the row it's under already: up from an app's page, or a shelf's) */
+static void on_side_again(GtkListBox *lb, GtkListBoxRow *r, gpointer u)
+{
+	(void)u;
+	on_side(lb, r, r);
+}
+
+/* Tab goes from the sidebar to the page (row by row, it would have changed the page at each). */
+static gboolean on_side_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)w; (void)u;
+	if (e->keyval == GDK_KEY_Tab)
+		gtk_widget_child_focus(content, GTK_DIR_TAB_FORWARD);
+	else if (e->keyval == GDK_KEY_ISO_Left_Tab)
+		gtk_widget_grab_focus(search);
+	else
+		return FALSE;
+	return TRUE;
 }
 
 static GtkWidget *side(const char *title, const char *where, const char *icon_name)
@@ -1834,7 +2767,9 @@ static const char *CSS =
 	".store-side-row:selected image, .store-side-row:selected label { color: @theme_fg_color; }"
 	".store-side-row image { color: alpha(@theme_fg_color, 0.6); }"
 	".store-badge { background: #ff3b30; color: white; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; }"
+	".store-content, .store-content flowbox, .store-content flowboxchild { background-color: @theme_base_color; }"
 	".store-content { padding: 22px 26px 26px; }"
+	".store-content flowboxchild:focus { outline: 2px solid @theme_selected_bg_color; outline-offset: -2px; -gtk-outline-radius: 8px; }"
 	".store-h1 { font-size: 26px; font-weight: 700; }"
 	".store-h2 { font-size: 19px; font-weight: 700; }"
 	".store-lead { font-size: 15px; }"
@@ -1851,6 +2786,8 @@ static const char *CSS =
 	".store-pill-white { background-color: rgba(255,255,255,0.92); }"
 	".store-pill-white label { color: #0a5fd8; }"
 	".store-pill-white:hover { background-color: white; }"
+	".store-ring { background: none; border: none; box-shadow: none; padding: 2px; min-height: 0; min-width: 0; }"
+	".store-ring:hover { background-color: alpha(@theme_fg_color, 0.08); border-radius: 15px; }"
 	".store-link { background: none; border: none; box-shadow: none; padding: 2px 4px; min-height: 0; }"
 	".store-link label { color: @theme_selected_bg_color; }"
 	".store-hero label { color: white; text-shadow: 0 1px 2px alpha(black, 0.3); }"
@@ -1895,11 +2832,18 @@ static void g4_colour_fallback(void)
 /* ---- The menu bar's menus (g4menu.h): each item an action of the App Store's ---- */
 
 static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_window_close(GTK_WINDOW(win)); }
+static void a_back(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	if (g_str_has_prefix(page, "app:") || g_str_has_prefix(page, "cat:") || !strcmp(page, "own") || !strcmp(page, "made"))
+		on_back(NULL, NULL);
+}
 static void a_search(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
 static void a_go(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; go(g_variant_get_string(v, NULL)); }
 
 static const GActionEntry actions[] = {
 	{"close", a_close, NULL, NULL, NULL, {0}}, {"search", a_search, NULL, NULL, NULL, {0}},
+	{"back", a_back, NULL, NULL, NULL, {0}},
 	{"go", a_go, "s", NULL, NULL, {0}},
 };
 
@@ -1912,6 +2856,7 @@ static const G4Menu menu[] = {
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL}, {"Search", "app.search", "<Primary>f"},
 	{"Store", NULL, NULL},
+	{"Back", "app.back", "<Primary>bracketleft"}, {"-", NULL, NULL},
 	{"Discover", "app.go::discover", "<Primary>1"}, {"Create", "app.go::create", "<Primary>2"},
 	{"Work", "app.go::work", "<Primary>3"}, {"Play", "app.go::play", "<Primary>4"},
 	{"Develop", "app.go::develop", "<Primary>5"}, {"Categories", "app.go::categories", "<Primary>6"},
@@ -1955,6 +2900,8 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_widget_set_margin_end(search, 14);
 	gtk_widget_set_margin_top(search, 14);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
+	g_signal_connect(search, "activate", G_CALLBACK(on_search_return), NULL);
+	g_signal_connect(search, "key-press-event", G_CALLBACK(on_search_key), NULL);
 	gtk_box_pack_start(GTK_BOX(left), search, FALSE, FALSE, 0);
 	sidebar = gtk_list_box_new();
 	side("Discover", "discover", "starred-symbolic");
@@ -1970,6 +2917,8 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_widget_set_no_show_all(updates_badge, TRUE);
 	gtk_box_pack_end(GTK_BOX(up), updates_badge, FALSE, FALSE, 0);
 	g_signal_connect(sidebar, "row-selected", G_CALLBACK(on_side), NULL);
+	g_signal_connect(sidebar, "key-press-event", G_CALLBACK(on_side_key), NULL);
+	g_signal_connect(sidebar, "row-activated", G_CALLBACK(on_side_again), NULL);
 	gtk_box_pack_start(GTK_BOX(left), sidebar, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), left, FALSE, FALSE, 0);
 
