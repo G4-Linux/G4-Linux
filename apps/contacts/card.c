@@ -275,6 +275,35 @@ static GtkWidget *value_label(const char *text, const char *link)
 	return l;
 }
 
+/* An address in Maps: in its search field, and nowhere else until the person presses Return there. */
+static void open_in_maps(GtkWidget *b, gpointer u)
+{
+	(void)u;
+	g_autofree char *arg = g_strconcat("--search=", (const char *)g_object_get_data(G_OBJECT(b), "address"), NULL);
+	char *argv[] = {(char *)"g4-maps", arg, NULL};
+	g_autoptr(GError) err = NULL;
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err))
+		window_status(err->message, TRUE);
+}
+
+static GtkWidget *address_value(const char *text)
+{
+	g_autofree char *maps = g_find_program_in_path("g4-maps");
+	if (!maps || !*text)
+		return value_label(text, NULL);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *b = gtk_button_new_with_label("Open in Maps");
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	g_object_set_data_full(G_OBJECT(b), "address", g_strjoinv(", ", lines), g_free);
+	gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "add-link");
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "in-maps");
+	gtk_widget_set_halign(b, GTK_ALIGN_START);
+	g_signal_connect(b, "clicked", G_CALLBACK(open_in_maps), NULL);
+	gtk_box_pack_start(GTK_BOX(box), value_label(text, NULL), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), b, FALSE, FALSE, 0);
+	return box;
+}
+
 static void rule(GtkWidget *box)
 {
 	GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -503,7 +532,7 @@ static void build(void)
 				Field *f = fs->pdata[i];
 				if (k == F_ADDRESS) {
 					g_autofree char *t = address_text(f);
-					row(content, f->label, value_label(t, NULL));
+					row(content, f->label, address_value(t));
 					continue;
 				}
 				g_autofree char *link = NULL;

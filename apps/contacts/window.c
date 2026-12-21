@@ -910,6 +910,7 @@ static const char CSS[] =
 	".g4contacts .card .key-edit { color: @g4_accent; font-size: 12px; }"
 	".g4contacts .card .rule { background: @g4_separator; min-height: 1px; }"
 	".g4contacts .card .add-link { padding: 0 4px; min-height: 0; color: @g4_accent; }"
+	".g4contacts .card .add-link.in-maps { padding: 0; border: none; }"
 	".g4contacts .card .minus { min-height: 16px; min-width: 16px; padding: 0; border-radius: 9px; background: #ff3b30;"
 	"  color: white; border: none; font-weight: 700; }"
 	".g4contacts .card .bottom { border-top: 1px solid @g4_separator; padding: 8px 12px; }"

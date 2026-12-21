@@ -515,6 +515,28 @@ static void on_cal_chosen(GtkMenuItem *i, gpointer u)
 	gtk_widget_set_tooltip_text(ed->calbtn, ed->cal->name);
 }
 
+/* The place in Maps: in its search field, and nowhere else until the person presses Return there. */
+static void loc_in_maps(GtkEntry *e, GtkEntryIconPosition at, GdkEvent *ev, gpointer u)
+{
+	(void)at; (void)ev; (void)u;
+	g_autofree char *arg = g_strconcat("--search=", gtk_entry_get_text(e), NULL);
+	char *argv[] = {(char *)"g4-maps", arg, NULL};
+	g_autoptr(GError) err = NULL;
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err))
+		g_printerr("g4-calendar: %s\n", err->message);
+}
+
+static void loc_changed(GtkEditable *ed, gpointer u)
+{
+	(void)u;
+	g_autofree char *maps = g_find_program_in_path("g4-maps");
+	GtkEntry *e = GTK_ENTRY(ed);
+	gboolean on = maps && *gtk_entry_get_text(e);
+	gtk_entry_set_icon_from_icon_name(e, GTK_ENTRY_ICON_SECONDARY, on ? "mark-location-symbolic" : NULL);
+	if (on)
+		gtk_entry_set_icon_tooltip_text(e, GTK_ENTRY_ICON_SECONDARY, "Open in Maps");
+}
+
 static GtkWidget *calendar_button(Ed *e)
 {
 	GtkWidget *b = gtk_menu_button_new();
@@ -640,6 +662,9 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	e->loc = gtk_entry_new();
 	gtk_entry_set_text(GTK_ENTRY(e->loc), e->loc0);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(e->loc), "Add Location");
+	g_signal_connect(e->loc, "changed", G_CALLBACK(loc_changed), NULL);
+	g_signal_connect(e->loc, "icon-press", G_CALLBACK(loc_in_maps), NULL);
+	loc_changed(GTK_EDITABLE(e->loc), NULL);
 	gtk_style_context_add_class(gtk_widget_get_style_context(e->loc), "plain");
 	if (!ev->cal->birthdays)
 		gtk_box_pack_start(GTK_BOX(top), e->loc, FALSE, FALSE, 0);
