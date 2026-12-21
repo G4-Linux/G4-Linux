@@ -12,7 +12,6 @@
  */
 #include "music.h"
 #include <stdlib.h>
-#include <taglib/tag_c.h>
 
 #define MB "https://musicbrainz.org/ws/2"
 #define CAA "https://coverartarchive.org"
@@ -215,7 +214,8 @@ static gboolean save_known(gpointer u)
 	gpointer k, v;
 	g_hash_table_iter_init(&it, known);
 	while (g_hash_table_iter_next(&it, &k, &v)) {
-		json_builder_set_member_name(jb, k);
+		g_autofree char *name = lib_json_name(k);
+		json_builder_set_member_name(jb, name);
 		json_builder_add_string_value(jb, v);
 	}
 	json_builder_end_object(jb);
@@ -251,7 +251,7 @@ static void load_known(void)
 	for (GList *l = keys; l; l = l->next) {
 		const char *v = sget(o, l->data);
 		if (v)
-			g_hash_table_replace(known, g_strdup(l->data), g_strdup(v));
+			g_hash_table_replace(known, lib_json_name_back(l->data), g_strdup(v));
 	}
 }
 
@@ -462,39 +462,31 @@ typedef struct {
 
 static void write_tags(Album *a, const char *album, const char *album_artist, int year, GPtrArray *changes)
 {
-	int written = 0, failed = 0;
+	GPtrArray *edits = g_ptr_array_new_with_free_func((GDestroyNotify)tag_edit_free);
 	for (guint i = 0; i < changes->len; i++) {
 		Change *c = changes->pdata[i];
-		TagLib_File *f = taglib_file_new(c->t->path);
-		if (!f || !taglib_file_is_valid(f)) {
-			failed++;
-			if (f)
-				taglib_file_free(f);
-			continue;
-		}
-		TagLib_Tag *tag = taglib_file_tag(f);
+		TagEdit *e = tag_edit_new(c->t->path);
+		char n[16];
 		if (c->title)
-			taglib_tag_set_title(tag, c->title);
+			tag_edit_set(e, TAG_TITLE, c->title);
 		if (c->artist)
-			taglib_tag_set_artist(tag, c->artist);
+			tag_edit_set(e, TAG_ARTIST, c->artist);
 		if (album)
-			taglib_tag_set_album(tag, album);
-		if (year)
-			taglib_tag_set_year(tag, year);
-		if (c->number)
-			taglib_tag_set_track(tag, c->number);
+			tag_edit_set(e, TAG_ALBUM, album);
 		if (album_artist)
-			taglib_property_set(f, "ALBUMARTIST", album_artist);
-		if (taglib_file_save(f))
-			written++;
-		else
-			failed++;
-		taglib_file_free(f);
+			tag_edit_set(e, TAG_ALBUM_ARTIST, album_artist);
+		if (year) {
+			g_snprintf(n, sizeof n, "%d", year);
+			tag_edit_set(e, TAG_YEAR, n);
+		}
+		if (c->number) {
+			g_snprintf(n, sizeof n, "%d", c->number);
+			tag_edit_set(e, TAG_NUMBER, n);
+		}
+		g_ptr_array_add(edits, e);
 	}
-	g_autofree char *m = failed ? g_strdup_printf("Updated %d songs of “%s”; %d couldn't be changed.", written, a->title, failed)
-				    : g_strdup_printf("Updated %d songs of “%s”.", written, album ? album : a->title);
-	ui_status(m);
-	lib_scan();
+	g_autofree char *m = g_strdup_printf("Updated %u songs of “%s”.", edits->len, album ? album : a->title);
+	tags_write(edits, m);
 }
 
 static void change_free(Change *c)

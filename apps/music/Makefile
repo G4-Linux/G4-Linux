@@ -10,7 +10,7 @@ override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKG
 	-DMUSIC_DATADIR='"$(PREFIX)/share/g4linux/music"'
 override LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-SRCS = main.c library.c player.c panel.c grid.c pages.c views.c covers.c radio.c online.c cd.c mpris.c
+SRCS = main.c library.c player.c panel.c grid.c pages.c views.c covers.c radio.c online.c tags.c cd.c mpris.c
 OBJS = $(SRCS:.c=.o)
 
 all: g4-music

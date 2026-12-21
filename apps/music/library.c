@@ -6,8 +6,8 @@
  * discoverer for the few files TagLib can't read). What it learns is kept in
  * ~/.cache/g4linux/music/library.json, so the next start shows the library at once;
  * after that only files whose size or time changed are read again. A second thread
- * finds each album's cover: a picture in its folder (cover.jpg, folder.jpg, front.jpg
- * ...) or one inside a song, scaled to 256 pixels square and kept in
+ * finds each album's cover: a picture inside a song, or one in its folder (cover.jpg,
+ * folder.jpg, front.jpg ...), scaled to 256 pixels square and kept in
  * ~/.cache/g4linux/music/covers/. Play counts and playlists are the person's own, in
  * ~/.local/share/g4linux/music/.
  */
@@ -140,11 +140,25 @@ char *lib_album_key(const char *album_artist, const char *album, const char *dir
 	return g_strconcat(who, "\x1f", what, NULL);
 }
 
+/* A file's name as words to show. A name from an old disk may not be UTF-8: then it's read as
+ * Western European, which is what most of those are. */
+static char *name_words(const char *path)
+{
+	char *base = g_path_get_basename(path);
+	if (g_utf8_validate(base, -1, NULL))
+		return base;
+	char *w = g_convert(base, -1, "UTF-8", "WINDOWS-1252", NULL, NULL, NULL);
+	if (!w)
+		w = g_utf8_make_valid(base, -1);
+	g_free(base);
+	return w;
+}
+
 static void finish_track(Track *t)
 {
 	if (!t->title || !*t->title) {
 		g_free(t->title);
-		g_autofree char *base = g_path_get_basename(t->path);
+		g_autofree char *base = name_words(t->path);
 		char *dot = strrchr(base, '.');
 		if (dot && dot != base)
 			*dot = 0;
@@ -334,10 +348,35 @@ GStrv lib_folders(void)
 
 /* ---- JSON out ---- */
 
-static void put_str(GString *o, const char *s)
+/* JSON is UTF-8, but a file's name is any bytes at all, and one such name made the whole file unreadable
+ * (every playlist gone). So a string that isn't UTF-8 is written as BYTES and its bytes as %XX. */
+#define BYTES "bytes:"
+
+char *lib_json_name(const char *s)
 {
+	if (!s)
+		return g_strdup("");
+	if (g_utf8_validate(s, -1, NULL) && !g_str_has_prefix(s, BYTES))
+		return g_strdup(s);
+	g_autofree char *e = g_uri_escape_bytes((const guint8 *)s, strlen(s), "/ ");
+	return g_strconcat(BYTES, e, NULL);
+}
+
+char *lib_json_name_back(const char *s)
+{
+	if (s && g_str_has_prefix(s, BYTES)) {
+		g_autoptr(GBytes) b = g_uri_unescape_bytes(s + strlen(BYTES), -1, NULL, NULL);
+		if (b)
+			return g_strndup(g_bytes_get_data(b, NULL), g_bytes_get_size(b));
+	}
+	return g_strdup(s);
+}
+
+static void put_str(GString *o, const char *raw)
+{
+	g_autofree char *s = lib_json_name(raw);
 	g_string_append_c(o, '"');
-	for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
 		if (*p == '"' || *p == '\\')
 			g_string_append_c(o, '\\'), g_string_append_c(o, *p);
 		else if (*p < 0x20)
@@ -398,7 +437,7 @@ typedef struct {
 	gint64 mtime, size;
 } Seen;
 
-enum { MSG_CACHED, MSG_PROGRESS, MSG_DONE };
+enum { MSG_CACHED, MSG_PROGRESS, MSG_DONE, MSG_AGAIN };
 
 typedef struct {
 	int kind;
@@ -445,7 +484,7 @@ static gint64 jint(JsonObject *o, const char *k)
 static char *jdup(JsonObject *o, const char *k)
 {
 	const char *s = jstr(o, k);
-	return s && *s ? g_strdup(s) : NULL;
+	return s && *s ? lib_json_name_back(s) : NULL;
 }
 
 static void load_index(Scan *s)
@@ -471,7 +510,7 @@ static void load_index(Scan *s)
 	m->art = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	for (guint i = 0; a && i < json_array_get_length(a); i++) {
 		JsonObject *o = json_array_get_object_element(a, i);
-		const char *path = o ? jstr(o, "p") : NULL;
+		g_autofree char *path = o ? lib_json_name_back(jstr(o, "p")) : NULL;
 		if (!path)
 			continue;
 		Track *t = g_new0(Track, 1);
@@ -507,7 +546,7 @@ static void load_index(Scan *s)
 		for (GList *l = keys; l; l = l->next) {
 			const char *v = jstr(ao, l->data);
 			if (v)
-				g_hash_table_replace(m->art, g_strdup(l->data), g_strdup(v));
+				g_hash_table_replace(m->art, lib_json_name_back(l->data), g_strdup(v));
 		}
 	}
 	post(m);
@@ -739,6 +778,71 @@ static void start_scan(GHashTable *known);
 
 static gint64 scan_began;
 
+/* A song moved or renamed outside Music is a song gone and a song new, alike in size, time, length and name:
+ * its play count, when it was added and its places in playlists go with it. Two alike: neither is guessed. */
+static char *likeness(const Track *t)
+{
+	return g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %d %d", t->size, t->mtime, t->length, t->number);
+}
+
+static void follow_moved(GPtrArray *found, GHashTable *seen)
+{
+	g_autoptr(GHashTable) gone = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	g_autoptr(GHashTable) fresh = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	for (guint i = 0; i < lib_tracks->len; i++) {
+		Track *t = lib_tracks->pdata[i];
+		if (t->path[0] != '/' || g_hash_table_contains(seen, t->path))
+			continue;
+		char *k = likeness(t);
+		g_hash_table_replace(gone, k, g_hash_table_contains(gone, k) ? NULL : t);
+	}
+	if (!g_hash_table_size(gone))
+		return;
+	for (guint i = 0; i < found->len; i++) {
+		Track *t = found->pdata[i];
+		if (g_hash_table_contains(by_path, t->path))
+			continue;
+		char *k = likeness(t);
+		g_hash_table_replace(fresh, k, g_hash_table_contains(fresh, k) ? NULL : t);
+	}
+	g_autoptr(GHashTable) moved = g_hash_table_new(g_str_hash, g_str_equal);   /* old path -> new path */
+	GHashTableIter it;
+	gpointer k, v;
+	g_hash_table_iter_init(&it, fresh);
+	while (g_hash_table_iter_next(&it, &k, &v)) {
+		Track *t = v, *was = g_hash_table_lookup(gone, k);
+		if (!t || !was)
+			continue;
+		t->added = was->added;
+		gint64 *st = g_hash_table_lookup(stats, was->path);
+		if (st) {
+			gint64 *c = g_new(gint64, 2);
+			c[0] = st[0];
+			c[1] = st[1];
+			g_hash_table_replace(stats, g_strdup(t->path), c);
+			g_hash_table_remove(stats, was->path);
+		}
+		g_hash_table_insert(moved, was->path, t->path);
+	}
+	if (!g_hash_table_size(moved))
+		return;
+	gboolean listed = FALSE;
+	for (guint i = 0; i < lib_playlists->len; i++) {
+		GPtrArray *paths = ((Playlist *)lib_playlists->pdata[i])->paths;
+		for (guint n = 0; n < paths->len; n++) {
+			const char *to = g_hash_table_lookup(moved, paths->pdata[n]);
+			if (!to)
+				continue;
+			g_free(paths->pdata[n]);
+			paths->pdata[n] = g_strdup(to);
+			listed = TRUE;
+		}
+	}
+	if (listed)
+		lib_save_playlists();
+	lib_save_stats();
+}
+
 static void timed(const char *what, int n, gint64 since)
 {
 	if (g_getenv("G4_MUSIC_DEBUG"))
@@ -770,6 +874,9 @@ static gboolean on_scan_msg(gpointer data)
 		gboolean changed = m->tracks->len > 0;
 		int nread = m->tracks->len;
 		gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+		gboolean whole = m->kind == MSG_DONE;
+		if (had_index && whole)
+			follow_moved(m->tracks, m->seen);
 		for (guint i = 0; i < m->tracks->len; i++) {
 			Track *t = m->tracks->pdata[i], *was = g_hash_table_lookup(by_path, t->path);
 			if (was) {
@@ -777,19 +884,20 @@ static gboolean on_scan_msg(gpointer data)
 				g_hash_table_remove(by_path, was->path);
 				g_ptr_array_remove_fast(lib_tracks, was);   /* (drops its ref) */
 			} else {
-				t->added = had_index ? now : t->mtime;
+				if (!t->added)
+					t->added = had_index ? now : t->mtime;
 			}
 			adopt(t);
 		}
 		/* Songs no longer there go, unless their whole folder is missing (a disk
 		 * not plugged in): those stay until it's back. */
-		for (guint i = lib_tracks->len; i-- > 0;) {
+		for (guint i = whole ? lib_tracks->len : 0; i-- > 0;) {
 			Track *t = lib_tracks->pdata[i];
 			if (t->path[0] != '/' || g_hash_table_contains(m->seen, t->path))
 				continue;
 			gboolean away = FALSE;
 			for (char **f = m->missing; *f && !away; f++)
-				away = g_str_has_prefix(t->path, *f);
+				away = g_str_has_prefix(t->path, *f) && t->path[strlen(*f)] == '/';
 			if (away)
 				continue;
 			g_hash_table_remove(by_path, t->path);
@@ -798,9 +906,13 @@ static gboolean on_scan_msg(gpointer data)
 		}
 		g_ptr_array_unref(m->tracks);
 		m->tracks = NULL;
-		g_hash_table_unref(m->seen);
-		g_strfreev(m->missing);
-		lib_scanning = FALSE;
+		if (whole) {
+			g_hash_table_unref(m->seen);
+			g_strfreev(m->missing);
+			lib_scanning = FALSE;
+		} else if (lib_scanning) {
+			scan_again = TRUE;       /* (it may have read them before they changed) */
+		}
 		timed("looked at the folders", m->count, scan_began);
 		if (g_getenv("G4_MUSIC_DEBUG"))
 			g_printerr("music: %d of them read anew\n", nread);
@@ -816,8 +928,9 @@ static gboolean on_scan_msg(gpointer data)
 			save_index();
 		}
 		had_index = TRUE;
-		ui_status(NULL);
-		if (scan_again) {
+		if (whole)
+			ui_status(NULL);
+		if (whole && scan_again) {
 			scan_again = FALSE;
 			lib_scan();
 		}
@@ -860,6 +973,30 @@ void lib_scan(void)
 		g_hash_table_replace(known, g_strdup(t->path), k);
 	}
 	start_scan(known);
+}
+
+static gpointer again_thread(gpointer data)
+{
+	GPtrArray *paths = data;
+	ScanMsg *m = g_new0(ScanMsg, 1);
+	m->kind = MSG_AGAIN;
+	m->tracks = g_ptr_array_new();
+	m->count = paths->len;
+	for (guint i = 0; i < paths->len; i++) {
+		struct stat st, dst;
+		g_autofree char *dir = g_path_get_dirname(paths->pdata[i]);
+		if (!stat(paths->pdata[i], &st))
+			g_ptr_array_add(m->tracks, read_track(paths->pdata[i], &st, stat(dir, &dst) ? 0 : dst.st_mtime));
+	}
+	g_ptr_array_unref(paths);
+	post(m);
+	return NULL;
+}
+
+void lib_read_again(GPtrArray *paths)
+{
+	scan_began = g_get_monotonic_time();
+	g_thread_unref(g_thread_new("music-again", again_thread, g_ptr_array_ref(paths)));
 }
 
 Track *lib_find(const char *path)
@@ -1065,6 +1202,10 @@ static gpointer cover_thread(gpointer data)
 		CoverJob *j = jobs->pdata[i];
 		g_autoptr(GdkPixbuf) pix = NULL;
 		g_autoptr(GHashTable) dirs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+		/* The songs' own artwork first: it's what the person chose, or what the song came with. */
+		for (int k = 0; j->paths[k] && k < 4 && !pix; k++)
+			if ((pix = embedded_picture(j->paths[k])))
+				j->how = g_strdup("embedded");
 		for (char **p = j->paths; *p && !pix; p++) {
 			char *dir = g_path_get_dirname(*p);
 			if (!g_hash_table_add(dirs, dir))
@@ -1073,9 +1214,6 @@ static gpointer cover_thread(gpointer data)
 			if (img && (pix = pixbuf_from_file(img)))
 				j->how = g_strdup("file");
 		}
-		for (int k = 0; j->paths[k] && k < 4 && !pix; k++)
-			if ((pix = embedded_picture(j->paths[k])))
-				j->how = g_strdup("embedded");
 		if (pix && !lib_save_cover_jpeg(pix, j->file)) {
 			g_free(j->how);
 			j->how = NULL;
@@ -1127,6 +1265,79 @@ static void cover_worker_start(void)
 	g_thread_unref(g_thread_new("music-covers", cover_thread, jobs));
 }
 
+/* ---- Files that are the person's own (play counts, playlists) ---- */
+
+/* A file written before names were kept as above: its strings that aren't UTF-8, made as they are now. */
+static char *mend(const char *d, gsize n)
+{
+	GString *o = g_string_sized_new(n + 64);
+	for (gsize i = 0; i < n;) {
+		if (d[i] != '"') {
+			g_string_append_c(o, d[i++]);
+			continue;
+		}
+		gsize end = i + 1;
+		while (end < n && d[end] != '"')
+			end += d[end] == '\\' && end + 1 < n ? 2 : 1;
+		if (end >= n || g_utf8_validate(d + i + 1, end - i - 1, NULL)) {
+			end = MIN(end, n - 1);
+			g_string_append_len(o, d + i, end - i + 1);
+		} else {
+			g_autoptr(GString) raw = g_string_new(NULL);
+			for (gsize k = i + 1; k < end; k++) {
+				if (d[k] == '\\' && k + 1 < end)
+					k++;
+				g_string_append_c(raw, d[k]);
+			}
+			put_str(o, raw->str);
+		}
+		i = end + 1;
+	}
+	return g_string_free(o, FALSE);
+}
+
+/* FILE's JSON; NULL when there's none. One that can't be read is kept beside it, under another name, so
+ * that saving later never writes over what was in it. */
+static JsonParser *read_own(const char *file)
+{
+	g_autofree char *d = NULL;
+	gsize n = 0;
+	g_autoptr(GError) e = NULL;
+	if (!g_file_get_contents(file, &d, &n, &e)) {
+		if (!g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+			g_printerr("music: %s\n", e->message);
+		return NULL;
+	}
+	g_autofree char *ok = g_utf8_validate(d, n, NULL) ? NULL : mend(d, n);
+	JsonParser *p = json_parser_new();
+	if (json_parser_load_from_data(p, ok ? ok : d, ok ? -1 : (gssize)n, NULL) && json_parser_get_root(p))
+		return p;
+	g_object_unref(p);
+	g_autofree char *aside = g_strdup_printf("%s.unreadable-%" G_GINT64_FORMAT, file, g_get_real_time() / G_USEC_PER_SEC);
+	if (rename(file, aside) == 0)
+		g_printerr("music: %s couldn't be read; kept as %s\n", file, aside);
+	return NULL;
+}
+
+/* Saved, or the person told (once: a full disk would say it with every song). */
+static void write_own(const char *file, GString *o)
+{
+	static gboolean told;
+	g_autoptr(GError) e = NULL;
+	if (g_file_set_contents(file, o->str, o->len, &e)) {
+		told = FALSE;
+		return;
+	}
+	g_printerr("music: %s\n", e->message);
+	if (!told && app_window) {
+		told = TRUE;
+		ui_show_error("Your playlists and play counts couldn't be saved",
+			      g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOSPC)
+				      ? "The disk is full. Make some room, then change a playlist to save them again."
+				      : e->message);
+	}
+}
+
 /* ---- Play counts ---- */
 
 static char *stats_file(void)
@@ -1138,9 +1349,9 @@ static char *stats_file(void)
 static void load_stats(void)
 {
 	stats = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-	g_autoptr(JsonParser) p = json_parser_new();
 	g_autofree char *f = stats_file();
-	if (!json_parser_load_from_file(p, f, NULL))
+	g_autoptr(JsonParser) p = read_own(f);
+	if (!p)
 		return;
 	JsonNode *root = json_parser_get_root(p);
 	if (!root || !JSON_NODE_HOLDS_OBJECT(root))
@@ -1155,7 +1366,7 @@ static void load_stats(void)
 		gint64 *v = g_new0(gint64, 2);
 		v[0] = json_array_get_length(a) > 0 ? json_array_get_int_element(a, 0) : 0;
 		v[1] = json_array_get_length(a) > 1 ? json_array_get_int_element(a, 1) : 0;
-		g_hash_table_replace(stats, g_strdup(l->data), v);
+		g_hash_table_replace(stats, lib_json_name_back(l->data), v);
 	}
 }
 
@@ -1175,7 +1386,7 @@ void lib_save_stats(void)
 	}
 	g_string_append(o, "\n}\n");
 	g_autofree char *f = stats_file();
-	g_file_set_contents(f, o->str, o->len, NULL);
+	write_own(f, o);
 	g_string_free(o, TRUE);
 }
 
@@ -1234,19 +1445,23 @@ void playlist_add(Playlist *p, Track *t)
 		g_ptr_array_add(p->paths, g_strdup(t->path));
 }
 
-static void load_playlists(void)
+void playlist_free(Playlist *p)
 {
-	g_autoptr(JsonParser) p = json_parser_new();
-	g_autofree char *f = playlists_file();
-	if (!json_parser_load_from_file(p, f, NULL))
-		return;
+	g_free(p->name);
+	g_ptr_array_unref(p->paths);
+	g_free(p);
+}
+
+static void take_playlists(JsonParser *p)
+{
 	JsonNode *root = json_parser_get_root(p);
 	if (!root || !JSON_NODE_HOLDS_ARRAY(root))
 		return;
 	JsonArray *a = json_node_get_array(root);
 	for (guint i = 0; i < json_array_get_length(a); i++) {
-		JsonObject *o = json_array_get_object_element(a, i);
-		const char *name = o ? jstr(o, "name") : NULL;
+		JsonNode *n = json_array_get_element(a, i);
+		JsonObject *o = JSON_NODE_HOLDS_OBJECT(n) ? json_node_get_object(n) : NULL;
+		g_autofree char *name = o ? jdup(o, "name") : NULL;
 		if (!name)
 			continue;
 		Playlist *pl = playlist_new(name);
@@ -1254,12 +1469,31 @@ static void load_playlists(void)
 		for (guint k = 0; paths && k < json_array_get_length(paths); k++) {
 			const char *s = json_array_get_string_element(paths, k);
 			if (s)
-				g_ptr_array_add(pl->paths, g_strdup(s));
+				g_ptr_array_add(pl->paths, lib_json_name_back(s));
 		}
 	}
 }
 
-void lib_save_playlists(void)
+static void load_playlists(void)
+{
+	g_autofree char *f = playlists_file();
+	g_autoptr(JsonParser) p = read_own(f);
+	if (p)
+		take_playlists(p);
+}
+
+void lib_playlists_from_text(const char *text)
+{
+	g_autoptr(JsonParser) p = json_parser_new();
+	if (!json_parser_load_from_data(p, text, -1, NULL))
+		return;
+	for (guint i = 0; i < lib_playlists->len; i++)
+		playlist_free(lib_playlists->pdata[i]);
+	g_ptr_array_set_size(lib_playlists, 0);
+	take_playlists(p);
+}
+
+char *lib_playlists_text(void)
 {
 	GString *o = g_string_new("[");
 	for (guint i = 0; i < lib_playlists->len; i++) {
@@ -1275,9 +1509,75 @@ void lib_save_playlists(void)
 		g_string_append(o, "]}");
 	}
 	g_string_append(o, "\n]\n");
-	g_autofree char *f = playlists_file();
-	g_file_set_contents(f, o->str, o->len, NULL);
+	return g_string_free(o, FALSE);
+}
+
+void lib_save_playlists(void)
+{
+	GString *o = g_string_new(NULL);
+	g_autofree char *t = lib_playlists_text(), *f = playlists_file();
+	g_string_append(o, t);
+	write_own(f, o);
 	g_string_free(o, TRUE);
+}
+
+/* ---- Playlists as files other players read ---- */
+
+char *playlist_as_m3u(Playlist *p)
+{
+	GString *o = g_string_new("#EXTM3U\n");
+	for (guint i = 0; i < p->paths->len; i++) {
+		Track *t = lib_find(p->paths->pdata[i]);
+		if (t)
+			g_string_append_printf(o, "#EXTINF:%d,%s%s%s\n", t->length, t->artist ? t->artist : "",
+					       t->artist ? " - " : "", t->title);
+		g_string_append_printf(o, "%s\n", (char *)p->paths->pdata[i]);
+	}
+	return g_string_free(o, FALSE);
+}
+
+/* The songs FILE lists that are here, as a new playlist; NULL: none are. Names are relative to FILE's folder,
+ * whole paths or file: addresses, with / or \\ between folders. */
+Playlist *playlist_from_file(const char *file, int *missing)
+{
+	g_autofree char *d = NULL, *dir = g_path_get_dirname(file), *base = name_words(file);
+	*missing = 0;
+	if (!g_file_get_contents(file, &d, NULL, NULL))
+		return NULL;
+	char *dot = strrchr(base, '.');
+	if (dot && dot != base)
+		*dot = 0;
+	g_autoptr(GPtrArray) got = g_ptr_array_new_with_free_func(g_free);
+	g_auto(GStrv) lines = g_strsplit_set(g_str_has_prefix(d, "\xef\xbb\xbf") ? d + 3 : d, "\r\n", -1);
+	for (char **l = lines; *l; l++) {
+		char *s = g_strstrip(*l);
+		if (!g_ascii_strncasecmp(s, "File", 4) && g_ascii_isdigit(s[4]) && strchr(s, '='))
+			s = strchr(s, '=') + 1;             /* (.pls) */
+		else if (!*s || *s == '#' || *s == '[' || !g_ascii_strncasecmp(s, "Title", 5) ||
+			 !g_ascii_strncasecmp(s, "Length", 6) || !g_ascii_strncasecmp(s, "NumberOfEntries", 15) ||
+			 !g_ascii_strncasecmp(s, "Version", 7)) {
+			if (!g_str_has_suffix(file, ".m3u") && !g_str_has_suffix(file, ".m3u8"))
+				continue;
+			if (!*s || *s == '#')
+				continue;
+		}
+		g_autofree char *path = g_str_has_prefix(s, "file:") ? g_filename_from_uri(s, NULL, NULL)
+				       : g_path_is_absolute(s) ? g_strdup(s) : g_build_filename(dir, s, NULL);
+		if (path && !g_file_test(path, G_FILE_TEST_EXISTS)) {
+			g_strdelimit(path, "\\", '/');
+		}
+		g_autofree char *real = path ? g_canonicalize_filename(path, NULL) : NULL;
+		if (real && lib_find(real))
+			g_ptr_array_add(got, g_steal_pointer(&real));
+		else
+			(*missing)++;
+	}
+	if (!got->len)
+		return NULL;
+	Playlist *p = playlist_new(base);
+	for (guint i = 0; i < got->len; i++)
+		g_ptr_array_add(p->paths, g_strdup(got->pdata[i]));
+	return p;
 }
 
 GPtrArray *lib_playlist_tracks(Playlist *p)

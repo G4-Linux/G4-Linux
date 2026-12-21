@@ -15,6 +15,7 @@
  *              (or with cairo, in strips, when there is no hardware GL)
  *   radio.c    the radio stations by genre
  *   online.c   album details and artwork from MusicBrainz and the Cover Art Archive
+ *   tags.c     Song Info: changing songs' details and artwork, safely
  *   cd.c       audio CDs: finding one, playing it, importing it
  *   mpris.c    MPRIS 2 on the session bus, for media keys and the like
  */
@@ -92,6 +93,7 @@ void ui_shuffle_toggle(void);
 void ui_back(void);                 /* from an album's page */
 void ui_shuffle_album(Album *a);
 void ui_repeat_next(void);
+void ui_playlist_move(GArray *places, int before);   /* songs of the playlist shown; before -1: to the end */
 
 /* ---- library.c ---- */
 extern GPtrArray *lib_tracks;      /* Track*, owned (one ref each) */
@@ -106,10 +108,16 @@ Track *track_new_from_file(const char *path);
 void lib_init(void);
 void lib_scan(void);               /* look again at the folders (in the background) */
 GStrv lib_folders(void);           /* the folders searched, the Music folder first */
+void lib_read_again(GPtrArray *paths);   /* these songs changed: read them, without looking at every folder */
 Track *lib_find(const char *path);
 void lib_played(Track *t);
 void lib_save_stats(void);
 void lib_save_playlists(void);
+char *lib_playlists_text(void);
+void lib_playlists_from_text(const char *text);  /* (Undo) */
+void playlist_free(Playlist *p);
+char *playlist_as_m3u(Playlist *p);
+Playlist *playlist_from_file(const char *file, int *missing);  /* .m3u, .m3u8, .pls */
 Playlist *playlist_new(const char *name);
 void playlist_add(Playlist *p, Track *t);
 GPtrArray *lib_recent(void);
@@ -125,6 +133,8 @@ char *lib_album_key(const char *album_artist, const char *album, const char *dir
 gboolean lib_is_audio(const char *name);
 gboolean lib_save_cover_jpeg(GdkPixbuf *src, const char *file);
 GdkPixbuf *lib_square(GdkPixbuf *src, int size);
+char *lib_json_name(const char *s);         /* any bytes as UTF-8, for JSON; and back */
+char *lib_json_name_back(const char *s);
 char *fold(const char *s);
 char *sort_key(const char *s);
 
@@ -152,6 +162,11 @@ void player_set_repeat(Repeat r);
 void player_library_changed(void);
 gboolean player_have(const char *element);
 GPtrArray *player_up_next(guint max);
+void player_queue_add(GPtrArray *tracks, gboolean next);   /* next, or last */
+void player_queue_jump(guint k);                           /* k: from the next song, 0 */
+void player_queue_remove(guint k);
+void player_queue_move(guint from, guint to);
+void player_queue_clear(void);
 void player_shutdown(void);
 
 /* ---- panel.c ---- */
@@ -195,6 +210,14 @@ char *nice_length(gint64 secs);                  /* "48 minutes", "3.6 hours" */
 
 /* ---- views.c ---- */
 GtkWidget *songs_view_new(gboolean album_columns);
+GtkWidget *songs_view_new_playlist(void);        /* in the playlist's order */
+void songs_view_set_places(GtkWidget *view, GPtrArray *tracks, GArray *places);
+GArray *songs_view_selected_places(GtkWidget *view);
+void songs_view_page(GtkWidget *view, const char *page);
+void songs_view_can_drag(GtkWidget *view);
+void songs_view_can_move(GtkWidget *view, gboolean on);
+#define SONGS_TARGET "application/x-g4-music-songs"
+extern GPtrArray *songs_dragged;                 /* Track*, while songs are dragged */
 GtkWidget *songs_view_new_album(void);           /* #, name, (artist), time; no headings */
 void songs_view_show_artist(GtkWidget *view, gboolean on);
 void songs_view_set(GtkWidget *view, GPtrArray *tracks);
@@ -225,6 +248,22 @@ void online_get_album_info(Album *a);
 void online_get_artwork(Album *a);
 void online_cd_lookup(const char *discid, int tracks);
 SoupSession *online_session(void);
+
+/* ---- tags.c ---- */
+typedef enum { TAG_TITLE, TAG_ARTIST, TAG_ALBUM, TAG_ALBUM_ARTIST, TAG_COMPOSER, TAG_GENRE, TAG_YEAR, TAG_NUMBER, TAG_DISC, TAG_N } TagField;
+typedef struct {
+	char *path;
+	char *to[TAG_N];           /* NULL: left as it is; "": taken away */
+	GBytes *art;               /* a JPEG or PNG; NULL: left */
+	gboolean drop_art;
+} TagEdit;
+TagEdit *tag_edit_new(const char *path);
+void tag_edit_set(TagEdit *e, TagField f, const char *value);
+void tag_edit_free(TagEdit *e);
+gboolean tags_write_one(TagEdit *e, GError **err);
+void tags_write(GPtrArray *edits, const char *what);
+gboolean tags_writing(void);
+void ui_song_info(GPtrArray *tracks);
 
 /* ---- cd.c ---- */
 typedef struct {

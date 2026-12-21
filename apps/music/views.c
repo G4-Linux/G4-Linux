@@ -7,7 +7,8 @@
  */
 #include "music.h"
 
-enum { C_NOW, C_NUM, C_NAME, C_TIME, C_ARTIST, C_ALBUM, C_GENRE, C_PLAYS };
+enum { C_NOW, C_NUM, C_NAME, C_TIME, C_ARTIST, C_ALBUM, C_GENRE, C_PLAYS, C_ORDER };
+enum { M_TRACK, M_ORDER };         /* the model: the song, and its place in the playlist */
 
 /* The rows' two colours: the theme's content and every-other-row colours (g4_content,
  * g4_row_alt), Light or Dark, read again whenever the theme changes. (Until then, Light's.) */
@@ -63,6 +64,12 @@ static void cell(GtkTreeViewColumn *col, GtkCellRenderer *r, GtkTreeModel *m, Gt
 	char buf[32];
 	const char *s = NULL;
 	switch (which) {
+	case C_ORDER: {
+		int at;
+		gtk_tree_model_get(m, it, M_ORDER, &at, -1);
+		g_snprintf(buf, sizeof buf, "%d", at + 1), s = buf;
+		break;
+	}
 	case C_NUM:
 		if (t->number)
 			g_snprintf(buf, sizeof buf, "%d", t->number), s = buf;
@@ -111,6 +118,12 @@ static int sort_fn(GtkTreeModel *m, GtkTreeIter *ia, GtkTreeIter *ib, gpointer d
 		return 0;
 	int c = 0;
 	switch (GPOINTER_TO_INT(data)) {
+	case C_ORDER: {
+		int pa, pb;
+		gtk_tree_model_get(m, ia, M_ORDER, &pa, -1);
+		gtk_tree_model_get(m, ib, M_ORDER, &pb, -1);
+		return pa - pb;
+	}
 	case C_NUM: c = a->disc - b->disc; if (!c) c = a->number - b->number; break;
 	case C_NAME: c = strcmp(a->k_title, b->k_title); break;
 	case C_TIME: c = a->length - b->length; break;
@@ -171,6 +184,225 @@ static GdkPixbuf *make_speaker(void)
 	return p;
 }
 
+/* ---- Dragging songs: onto a playlist in the sidebar, to another place in the playlist shown,
+ * or out to a folder (their files) ---- */
+
+GPtrArray *songs_dragged;                 /* Track*, a ref each, while a drag goes on */
+static GtkWidget *drag_from;
+
+GArray *songs_view_selected_places(GtkWidget *v)
+{
+	GArray *a = g_array_new(FALSE, FALSE, sizeof(int));
+	GtkTreeModel *m;
+	GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(GTK_TREE_VIEW(v)), &m);
+	for (GList *l = rows; l; l = l->next) {
+		GtkTreeIter it;
+		int at;
+		if (gtk_tree_model_get_iter(m, &it, l->data)) {
+			gtk_tree_model_get(m, &it, M_ORDER, &at, -1);
+			g_array_append_val(a, at);
+		}
+	}
+	g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+	return a;
+}
+
+static void on_drag_begin(GtkWidget *v, GdkDragContext *c, gpointer u)
+{
+	(void)u;
+	g_clear_pointer(&songs_dragged, g_ptr_array_unref);
+	songs_dragged = g_ptr_array_new_with_free_func((GDestroyNotify)track_unref);
+	GtkTreeModel *m;
+	GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(GTK_TREE_VIEW(v)), &m);
+	for (GList *l = rows; l; l = l->next) {
+		GtkTreeIter it;
+		if (gtk_tree_model_get_iter(m, &it, l->data))
+			g_ptr_array_add(songs_dragged, track_ref(row_track(m, &it)));
+	}
+	g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+	drag_from = v;
+	gtk_drag_set_icon_name(c, "audio-x-generic", 8, 8);
+}
+
+static void on_drag_end(GtkWidget *v, GdkDragContext *c, gpointer u)
+{
+	(void)v; (void)c; (void)u;
+	g_clear_pointer(&songs_dragged, g_ptr_array_unref);
+	drag_from = NULL;
+}
+
+static void on_drag_get(GtkWidget *v, GdkDragContext *c, GtkSelectionData *d, guint info, guint time, gpointer u)
+{
+	(void)v; (void)c; (void)time; (void)u;
+	if (info == 0) {
+		gtk_selection_data_set(d, gtk_selection_data_get_target(d), 8, (const guchar *)"songs", 5);
+		return;
+	}
+	GPtrArray *uris = g_ptr_array_new_with_free_func(g_free);
+	for (guint i = 0; songs_dragged && i < songs_dragged->len; i++) {
+		Track *t = songs_dragged->pdata[i];
+		char *uri = t->path[0] == '/' ? g_filename_to_uri(t->path, NULL, NULL) : NULL;
+		if (uri)
+			g_ptr_array_add(uris, uri);
+	}
+	g_ptr_array_add(uris, NULL);
+	gtk_selection_data_set_uris(d, (char **)uris->pdata);
+	g_ptr_array_unref(uris);
+}
+
+/* A press on one of several rows chosen would choose it alone before the drag began: so the choice waits for
+ * the button to come up. */
+static gboolean no_choosing(GtkTreeSelection *s, GtkTreeModel *m, GtkTreePath *p, gboolean on, gpointer u)
+{
+	(void)s; (void)m; (void)p; (void)on; (void)u;
+	return FALSE;
+}
+
+static gboolean on_drag_press(GtkWidget *v, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	GtkTreePath *p = NULL;
+	GtkTreeSelection *s = gtk_tree_view_get_selection(GTK_TREE_VIEW(v));
+	if (e->type == GDK_BUTTON_PRESS && e->button == 1 && !(e->state & gtk_accelerator_get_default_mod_mask()) &&
+	    gtk_tree_selection_count_selected_rows(s) > 1 && e->window == gtk_tree_view_get_bin_window(GTK_TREE_VIEW(v)) &&
+	    gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(v), e->x, e->y, &p, NULL, NULL, NULL)) {
+		if (gtk_tree_selection_path_is_selected(s, p)) {
+			gtk_tree_selection_set_select_function(s, no_choosing, NULL, NULL);
+			g_object_set_data(G_OBJECT(v), "choose-later", GINT_TO_POINTER(1));
+		}
+		gtk_tree_path_free(p);
+	}
+	return FALSE;
+}
+
+static void choose_again(GtkWidget *v)
+{
+	gtk_tree_selection_set_select_function(gtk_tree_view_get_selection(GTK_TREE_VIEW(v)), NULL, NULL, NULL);
+	g_object_set_data(G_OBJECT(v), "choose-later", NULL);
+}
+
+static gboolean on_drag_release(GtkWidget *v, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	if (!g_object_get_data(G_OBJECT(v), "choose-later"))
+		return FALSE;
+	choose_again(v);
+	GtkTreePath *p = NULL;
+	if (!drag_from && gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(v), e->x, e->y, &p, NULL, NULL, NULL)) {
+		GtkTreeSelection *s = gtk_tree_view_get_selection(GTK_TREE_VIEW(v));
+		gtk_tree_selection_unselect_all(s);
+		gtk_tree_selection_select_path(s, p);
+		gtk_tree_path_free(p);
+	}
+	return FALSE;
+}
+
+static void on_drag_begun(GtkWidget *v, GdkDragContext *c, gpointer u)
+{
+	(void)c; (void)u;
+	choose_again(v);
+}
+
+static gboolean in_order(GtkWidget *v)
+{
+	int id;
+	GtkSortType o;
+	GtkTreeSortable *s = GTK_TREE_SORTABLE(gtk_tree_view_get_model(GTK_TREE_VIEW(v)));
+	return gtk_tree_sortable_get_sort_column_id(s, &id, &o) && id == C_ORDER && o == GTK_SORT_ASCENDING;
+}
+
+/* The row the songs would go before, and the line that shows it; -1: at the end. */
+static int drop_row(GtkWidget *v, int x, int y, gboolean show)
+{
+	GtkTreePath *p = NULL;
+	GtkTreeViewDropPosition at;
+	GtkTreeView *tv = GTK_TREE_VIEW(v);
+	if (!gtk_tree_view_get_dest_row_at_pos(tv, x, y, &p, &at)) {
+		if (show)
+			gtk_tree_view_set_drag_dest_row(tv, NULL, GTK_TREE_VIEW_DROP_BEFORE);
+		return -1;
+	}
+	gboolean after = at == GTK_TREE_VIEW_DROP_AFTER || at == GTK_TREE_VIEW_DROP_INTO_OR_AFTER;
+	if (show)
+		gtk_tree_view_set_drag_dest_row(tv, p, after ? GTK_TREE_VIEW_DROP_AFTER : GTK_TREE_VIEW_DROP_BEFORE);
+	int row = gtk_tree_path_get_indices(p)[0] + after;
+	gtk_tree_path_free(p);
+	return row;
+}
+
+static gboolean on_drag_motion(GtkWidget *v, GdkDragContext *c, int x, int y, guint time, gpointer u)
+{
+	(void)u;
+	gboolean ok = drag_from == v && in_order(v) && g_object_get_data(G_OBJECT(v), "can-move");
+	if (ok)
+		drop_row(v, x, y, TRUE);
+	gdk_drag_status(c, ok ? GDK_ACTION_MOVE : 0, time);
+	return TRUE;
+}
+
+static void on_drag_leave(GtkWidget *v, GdkDragContext *c, guint time, gpointer u)
+{
+	(void)c; (void)time; (void)u;
+	gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(v), NULL, GTK_TREE_VIEW_DROP_BEFORE);
+}
+
+static gboolean on_drag_drop(GtkWidget *v, GdkDragContext *c, int x, int y, guint time, gpointer u)
+{
+	(void)u;
+	gboolean ok = drag_from == v && in_order(v) && g_object_get_data(G_OBJECT(v), "can-move");
+	if (ok) {
+		int row = drop_row(v, x, y, FALSE), before = -1;
+		GtkTreeModel *m = gtk_tree_view_get_model(GTK_TREE_VIEW(v));
+		GtkTreeIter it;
+		if (row >= 0 && gtk_tree_model_iter_nth_child(m, &it, NULL, row))
+			gtk_tree_model_get(m, &it, M_ORDER, &before, -1);
+		g_autoptr(GArray) places = songs_view_selected_places(v);
+		ui_playlist_move(places, before);
+	}
+	gtk_drag_finish(c, ok, FALSE, time);
+	return TRUE;
+}
+
+static void allow_dragging(GtkWidget *v, gboolean to_here)
+{
+	static const GtkTargetEntry out[] = {{(char *)SONGS_TARGET, GTK_TARGET_SAME_APP, 0}, {(char *)"text/uri-list", GTK_TARGET_OTHER_APP, 1}};
+	gtk_drag_source_set(v, GDK_BUTTON1_MASK, out, 2, GDK_ACTION_COPY | GDK_ACTION_MOVE);
+	g_signal_connect(v, "button-press-event", G_CALLBACK(on_drag_press), NULL);
+	g_signal_connect(v, "button-release-event", G_CALLBACK(on_drag_release), NULL);
+	g_signal_connect(v, "drag-begin", G_CALLBACK(on_drag_begin), NULL);
+	g_signal_connect(v, "drag-begin", G_CALLBACK(on_drag_begun), NULL);
+	g_signal_connect(v, "drag-end", G_CALLBACK(on_drag_end), NULL);
+	g_signal_connect(v, "drag-data-get", G_CALLBACK(on_drag_get), NULL);
+	if (!to_here)
+		return;
+	gtk_drag_dest_set(v, 0, out, 1, GDK_ACTION_MOVE);
+	g_signal_connect(v, "drag-motion", G_CALLBACK(on_drag_motion), NULL);
+	g_signal_connect(v, "drag-leave", G_CALLBACK(on_drag_leave), NULL);
+	g_signal_connect(v, "drag-drop", G_CALLBACK(on_drag_drop), NULL);
+}
+
+void songs_view_can_drag(GtkWidget *v)
+{
+	allow_dragging(v, FALSE);
+}
+
+void songs_view_can_move(GtkWidget *v, gboolean on)
+{
+	g_object_set_data(G_OBJECT(v), "can-move", GINT_TO_POINTER(on));
+}
+
+/* A playlist's songs: in the playlist's own order until a heading is clicked; the first heading goes back to it. */
+GtkWidget *songs_view_new_playlist(void)
+{
+	GtkWidget *v = songs_view_new(TRUE);
+	GtkTreeViewColumn *n = column(v, "", C_ORDER, 40, FALSE, 1);
+	gtk_tree_view_move_column_after(GTK_TREE_VIEW(v), n, gtk_tree_view_get_column(GTK_TREE_VIEW(v), 0));
+	gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(gtk_tree_view_get_model(GTK_TREE_VIEW(v))), C_ORDER, GTK_SORT_ASCENDING);
+	gtk_tree_view_column_set_fixed_width(gtk_tree_view_get_column(GTK_TREE_VIEW(v), 2), 150);   /* (Name gives it room) */
+	allow_dragging(v, TRUE);
+	return v;
+}
+
 GtkWidget *songs_view_new(gboolean full)
 {
 	if (!speaker)
@@ -179,8 +411,8 @@ GtkWidget *songs_view_new(gboolean full)
 		grey = pango_attr_list_new();
 		pango_attr_list_insert(grey, pango_attr_foreground_alpha_new(0.55 * 65535));
 	}
-	GtkListStore *store = gtk_list_store_new(1, G_TYPE_POINTER);
-	for (int i = C_NUM; i <= C_PLAYS; i++)
+	GtkListStore *store = gtk_list_store_new(2, G_TYPE_POINTER, G_TYPE_INT);
+	for (int i = C_NUM; i <= C_ORDER; i++)
 		gtk_tree_sortable_set_sort_func(GTK_TREE_SORTABLE(store), i, sort_fn, GINT_TO_POINTER(i), NULL);
 	GtkWidget *v = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
 	g_object_unref(store);
@@ -211,22 +443,91 @@ GtkWidget *songs_view_new(gboolean full)
 	return v;
 }
 
+/* What the list shows ("Songs", a playlist, a search): set again for the same, it stays where it was. */
+void songs_view_page(GtkWidget *v, const char *page)
+{
+	g_object_set_data_full(G_OBJECT(v), "page", g_strdup(page), g_free);
+}
+
 void songs_view_set(GtkWidget *v, GPtrArray *tracks)
+{
+	songs_view_set_places(v, tracks, NULL);
+}
+
+/* (places: each song's place in the playlist, when the ones shown aren't all of it) */
+void songs_view_set_places(GtkWidget *v, GPtrArray *tracks, GArray *places)
 {
 	GtkTreeView *tv = GTK_TREE_VIEW(v);
 	GtkListStore *store = GTK_LIST_STORE(gtk_tree_view_get_model(tv));
 	int id;
 	GtkSortType order;
 	gtk_tree_sortable_get_sort_column_id(GTK_TREE_SORTABLE(store), &id, &order);
+	/* The same list read again (a song's details changed, one was added): what was chosen stays chosen, and
+	 * the list where it was. The view keeps the songs it shows: the library may have let go of them. */
+	GPtrArray *old = g_object_get_data(G_OBJECT(v), "tracks");
+	g_autoptr(GHashTable) chosen = g_hash_table_new(g_str_hash, g_str_equal);
+	const char *page = g_object_get_data(G_OBJECT(v), "page"), *before = g_object_get_data(G_OBJECT(v), "page-before");
+	gboolean same = old && page && !g_strcmp0(page, before);
+	g_object_set_data_full(G_OBJECT(v), "page-before", g_strdup(page), g_free);
+	GList *rows = same ? gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(tv), NULL) : NULL;
+	/* The row to hold still: a chosen one in sight (it may sort elsewhere now: the list follows it), or the top one */
+	g_autofree char *hold = NULL;
+	double hold_at = 0;
+	GtkTreePath *first = NULL, *last = NULL;
+	gboolean seen = same && gtk_widget_get_realized(v) && gtk_tree_view_get_visible_range(tv, &first, &last);
+	for (GList *l = rows; l; l = l->next) {
+		GtkTreeIter it;
+		if (!gtk_tree_model_get_iter(GTK_TREE_MODEL(store), &it, l->data))
+			continue;
+		Track *t = row_track(GTK_TREE_MODEL(store), &it);
+		g_hash_table_add(chosen, t->path);
+		if (seen && !hold && gtk_tree_path_compare(l->data, first) >= 0 && gtk_tree_path_compare(l->data, last) <= 0) {
+			GdkRectangle row, all;
+			gtk_tree_view_get_cell_area(tv, l->data, NULL, &row);
+			gtk_tree_view_get_visible_rect(tv, &all);
+			hold = g_strdup(t->path);
+			hold_at = all.height > row.height ? CLAMP((double)row.y / (all.height - row.height), 0, 1) : 0;
+		}
+	}
+	GtkTreeIter top;
+	if (seen && !hold && gtk_tree_path_get_indices(first)[0] > 0 && gtk_tree_model_get_iter(GTK_TREE_MODEL(store), &top, first))
+		hold = g_strdup(row_track(GTK_TREE_MODEL(store), &top)->path);
+	gtk_tree_path_free(first);
+	gtk_tree_path_free(last);
+	g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+	GPtrArray *keep = g_ptr_array_new_with_free_func((GDestroyNotify)track_unref);
+	for (guint i = 0; tracks && i < tracks->len; i++)
+		g_ptr_array_add(keep, track_ref(tracks->pdata[i]));
+	if (old)
+		g_ptr_array_ref(old);
+	g_object_set_data_full(G_OBJECT(v), "tracks", keep, (GDestroyNotify)g_ptr_array_unref);
 	g_object_ref(store);
 	gtk_tree_view_set_model(tv, NULL);
 	gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(store), GTK_TREE_SORTABLE_UNSORTED_SORT_COLUMN_ID, order);
 	gtk_list_store_clear(store);
 	for (guint i = 0; tracks && i < tracks->len; i++)
-		gtk_list_store_insert_with_values(store, NULL, -1, 0, tracks->pdata[i], -1);
+		gtk_list_store_insert_with_values(store, NULL, -1, M_TRACK, tracks->pdata[i],
+						  M_ORDER, places ? g_array_index(places, int, i) : (int)i, -1);
 	if (id >= 0)
 		gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(store), id, order);
 	gtk_tree_view_set_model(tv, GTK_TREE_MODEL(store));
+	if (hold || g_hash_table_size(chosen)) {
+		GtkTreeIter it;
+		GtkTreeModel *m = GTK_TREE_MODEL(store);
+		for (gboolean ok = gtk_tree_model_get_iter_first(m, &it); ok; ok = gtk_tree_model_iter_next(m, &it)) {
+			const char *path = row_track(m, &it)->path;
+			if (g_hash_table_contains(chosen, path))
+				gtk_tree_selection_select_iter(gtk_tree_view_get_selection(tv), &it);
+			if (hold && !strcmp(path, hold)) {
+				GtkTreePath *p = gtk_tree_model_get_path(m, &it);
+				gtk_tree_view_scroll_to_cell(tv, p, NULL, TRUE, hold_at, 0);
+				gtk_tree_path_free(p);
+				g_clear_pointer(&hold, g_free);
+			}
+		}
+	}
+	if (old)
+		g_ptr_array_unref(old);
 	g_object_unref(store);
 }
 

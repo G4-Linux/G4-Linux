@@ -32,7 +32,7 @@ static int errors;                 /* one after another */
 static GCancellable *resolving;
 static gboolean tried_fallback;
 static gboolean buffering;
-static guint retry_id;
+static guint retry_id, skip_id;
 
 static void station_free(Station *s)
 {
@@ -134,6 +134,10 @@ static void set_track(Track *t)
 
 static void clear_station(void)
 {
+	/* (another song chosen: a skip past the last one, waiting, mustn't skip this) */
+	if (skip_id)
+		g_source_remove(skip_id);
+	skip_id = 0;
 	station_free(player_station);
 	player_station = NULL;
 	g_clear_pointer(&player_stream_title, g_free);
@@ -218,6 +222,72 @@ void player_play_list(GPtrArray *tracks, int index)
 		straight_order();
 		play_pos(index);
 	}
+}
+
+/* Songs into the queue: next, or after everything in it. (In the queue itself as well as the order, so they
+ * keep their place when Shuffle goes off.) */
+void player_queue_add(GPtrArray *tracks, gboolean next)
+{
+	if (!tracks->len)
+		return;
+	if (!player_track || !queue) {
+		gboolean was = player_shuffle;
+		player_shuffle = FALSE;          /* (in the order given) */
+		player_play_list(tracks, 0);
+		player_shuffle = was;
+		return;
+	}
+	int now = g_array_index(order, int, pos);
+	int q = next ? now + 1 : (int)queue->len, o = next ? pos + 1 : (int)order->len, n = tracks->len;
+	for (guint i = 0; i < order->len; i++)
+		if (g_array_index(order, int, i) >= q)
+			g_array_index(order, int, i) += n;
+	for (int i = 0; i < n; i++) {
+		int at_queue = q + i;
+		g_ptr_array_insert(queue, at_queue, track_ref(tracks->pdata[i]));
+		g_array_insert_val(order, o + i, at_queue);
+	}
+	plan_next();
+	mpris_changed();
+}
+
+/* K counts from the song after this one: 0 is next. */
+void player_queue_jump(guint k)
+{
+	if (pos >= 0 && pos + 1 + k < order->len)
+		play_pos(pos + 1 + k);
+}
+
+void player_queue_remove(guint k)
+{
+	guint p = pos + 1 + k;
+	if (pos < 0 || p >= order->len)
+		return;
+	int q = g_array_index(order, int, p);
+	g_array_remove_index(order, p);
+	g_ptr_array_remove_index(queue, q);
+	for (guint i = 0; i < order->len; i++)
+		if (g_array_index(order, int, i) > q)
+			g_array_index(order, int, i)--;
+	plan_next();
+	mpris_changed();
+}
+
+void player_queue_move(guint from, guint to)
+{
+	guint a = pos + 1 + from, b = pos + 1 + to;
+	if (pos < 0 || a >= order->len || b >= order->len || a == b)
+		return;
+	int q = g_array_index(order, int, a);
+	g_array_remove_index(order, a);
+	g_array_insert_val(order, b, q);
+	plan_next();
+}
+
+void player_queue_clear(void)
+{
+	while (pos >= 0 && (guint)pos + 1 < order->len)
+		player_queue_remove(order->len - pos - 2);
 }
 
 void player_set_shuffle(gboolean on)
@@ -506,6 +576,7 @@ static gboolean retry_station(gpointer u)
 static gboolean skip_on(gpointer u)
 {
 	(void)u;
+	skip_id = 0;
 	player_next();
 	return G_SOURCE_REMOVE;
 }
@@ -609,7 +680,7 @@ static gboolean on_bus(GstBus *bus, GstMessage *m, gpointer u)
 					      "Playing CDs needs GStreamer's CD plug-in (gst-plugins-cdparanoia).");
 				player_stop();
 			} else if (++errors < 3 && following(pos, TRUE) >= 0) {
-				g_timeout_add(500, skip_on, NULL);
+				skip_id = g_timeout_add(500, skip_on, NULL);
 			} else {
 				player_stop();
 			}
