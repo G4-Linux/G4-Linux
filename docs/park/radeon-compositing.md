@@ -142,6 +142,12 @@ f. **If a composited r200 still can't hold 30 fps at 1024x768 after (a) to (e)**
     an EXA path (radeon_dri3.c: exaMoveInPixmap). That's what today's Mesa needs, as it
     has no DRI2. Not yet seen on hardware: check the X log ("DRI3 enabled") and
     `glxinfo -B` (renderer "ATI RV350", not llvmpipe) on the first 9600.
+  - **Seen on hardware since (22 December, a 15-inch with the Mobility 9700, on 2026.12.5):**
+    the renderer is ATI RV350, but no frame reached X: with EXA, xf86-video-ati's DRI3
+    could never import a buffer on a chip before R600, and would have ended X at the
+    first full-screen one. Fixed in forge/portage/patches/x11-drivers/xf86-video-ati (not
+    yet tried on a real Radeon). Today's Mesa has no DRI2 at all: `legacy-x11` in its
+    build options is an empty list.
   - One fragility: the family comes from dmesg's "initializing kernel modesetting (...)"
     line. That's fine at start-up, which is when it runs. Were it ever run later, the
     line could have scrolled out of the ring buffer, and an r200 would get today's Mesa,

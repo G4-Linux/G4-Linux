@@ -1,0 +1,156 @@
+OpenGL over DRI3 with EXA, on the Radeons before R600 (9500 to X1950)
+
+Today's Mesa reaches the chip only over DRI3. With EXA (the only acceleration for these
+chips here) xf86-video-ati 22.0.0's DRI3 could never work on them:
+
+- radeon_set_shared_pixmap_backing() described every imported buffer with the surface
+  manager, which exists only from R600 on (radeon_kms.c). Without one
+  radeon_surface_initialize() fails, so every import did, whatever its tiling: "dri3_alloc_
+  render_buffer: xcb_dri3_pixmap_from_buffer failed", BadAlloc, and a black screen once
+  the compositor drew the desktop (a PowerBook G4 15", Mobility Radeon 9700).
+- radeon_present_check_flip() looked up glamor's pixmap private, whose key is registered
+  only with glamor: an assertion failure, ending the X server at the first full-screen
+  frame. Hidden by the first until now.
+- The import closed its caller's descriptor, which the server then closed again.
+- An export (texture from pixmap) didn't force the pixmap onto the GPU on 32 MB cards, or
+  submit the drawing queued for it, as the DRI2 path does.
+
+Checked with the driver's own functions on a pretend R300 screen (original: fails and
+aborts; patched: passes). Not yet run on a real Radeon.
+
+diff -ru a/src/radeon_bo_helper.c b/src/radeon_bo_helper.c
+--- a/src/radeon_bo_helper.c
++++ b/src/radeon_bo_helper.c
+@@ -502,15 +502,22 @@
+ #endif
+ 
+     bo->bo.radeon = radeon_gem_bo_open_prime(info->bufmgr, ihandle, size);
+-    if (!bo)
+-        goto error;
++    if (!bo->bo.radeon) {
++	free(bo);
++	close(ihandle);
++	return FALSE;
++    }
+ 
+     bo->ref_count = 1;
+     ret = radeon_set_pixmap_bo(ppix, bo);
+     if (!ret)
+ 	goto error;
+ 
+-    if (surface) {
++    /* Only R600 and later have a surface manager. Before them a pixmap is
++     * described by its pitch and tiling flags alone, and
++     * radeon_surface_initialize() can only fail.
++     */
++    if (surface && info->surf_man) {
+ 	struct radeon_exa_pixmap_priv *driver_priv;
+ 	uint32_t tiling_flags;
+ 
+diff -ru a/src/radeon_dri3.c b/src/radeon_dri3.c
+--- a/src/radeon_dri3.c
++++ b/src/radeon_dri3.c
+@@ -158,6 +158,7 @@
+ 					    CARD8 bpp)
+ {
+ 	PixmapPtr pixmap;
++	int shared_fd;
+ 
+ #ifdef USE_GLAMOR
+ 	/* Avoid generating a GEM flink name if possible */
+@@ -200,11 +201,18 @@
+ 					NULL))
+ 		goto free_pixmap;
+ 
+-	if (screen->SetSharedPixmapBacking(pixmap, (void*)(intptr_t)fd))
++	/* SetSharedPixmapBacking closes the descriptor it is given, and so does
++	 * our caller: give it one of its own.
++	 */
++	shared_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
++	if (shared_fd < 0)
++		goto free_pixmap;
++
++	if (screen->SetSharedPixmapBacking(pixmap, (void*)(intptr_t)shared_fd))
+ 		return pixmap;
+ 
+ free_pixmap:
+-	fbDestroyPixmap(pixmap);
++	screen->DestroyPixmap(pixmap);
+ 	return NULL;
+ }
+ 
+@@ -213,12 +221,12 @@
+ 				      CARD16 *stride,
+ 				      CARD32 *size)
+ {
+-	struct radeon_buffer *bo;
+-	int fd;
+-#ifdef USE_GLAMOR
+ 	ScrnInfoPtr scrn = xf86ScreenToScrn(screen);
+ 	RADEONInfoPtr info = RADEONPTR(scrn);
++	struct radeon_buffer *bo;
++	int fd;
+ 
++#ifdef USE_GLAMOR
+ 	if (info->use_glamor) {
+ 		int ret = glamor_fd_from_pixmap(screen, pixmap, stride, size);
+ 
+@@ -233,13 +241,19 @@
+ 	}
+ #endif
+ 
++	/* As for DRI2: a pixmap wanted by a client goes to the GPU even where EXA
++	 * pixmaps are otherwise kept in system memory (32 MB cards), with whatever
++	 * software drawing it has had, and drawing still queued is submitted before
++	 * the client reads it.
++	 */
++	info->exa_force_create = TRUE;
++	exaMoveInPixmap(pixmap);
++	info->exa_force_create = FALSE;
+ 	bo = radeon_get_pixmap_bo(pixmap);
+-	if (!bo) {
+-		exaMoveInPixmap(pixmap);
+-		bo = radeon_get_pixmap_bo(pixmap);
+-		if (!bo)
+-			return -1;
+-	}
++	if (!bo)
++		return -1;
++
++	radeon_cs_flush_indirect(scrn);
+ 
+ 	if (pixmap->devKind > UINT16_MAX)
+ 		return -1;
+diff -ru a/src/radeon_present.c b/src/radeon_present.c
+--- a/src/radeon_present.c
++++ b/src/radeon_present.c
+@@ -255,7 +255,7 @@
+     ScreenPtr screen = window->drawable.pScreen;
+     ScrnInfoPtr scrn = xf86_crtc->scrn;
+ #ifdef USE_GLAMOR
+-    struct radeon_pixmap *priv = radeon_get_pixmap_private(pixmap);
++    struct radeon_pixmap *priv = NULL;
+ #endif
+     xf86CrtcConfigPtr config = XF86_CRTC_CONFIG_PTR(scrn);
+     RADEONInfoPtr info = RADEONPTR(scrn);
+@@ -281,13 +281,19 @@
+ #endif
+ 
+ #ifdef USE_GLAMOR
++    /* The key of glamor's pixmap private is registered only with glamor: with
++     * EXA, looking it up is an assertion failure, which ends the X server.
++     */
++    if (info->use_glamor)
++	priv = radeon_get_pixmap_private(pixmap);
++
+     if (priv && priv->fb_failed)
+ 	return FALSE;
+ #endif
+ 
+     if (!radeon_pixmap_get_fb(pixmap)) {
+ #ifdef USE_GLAMOR
+-	if (!priv)
++	if (!priv && info->use_glamor)
+ 	    priv = radeon_get_pixmap_private(pixmap);
+ 
+ 	if (priv && !priv->fb_failed) {
