@@ -212,12 +212,14 @@ sqlite3_int64 kc_item_put(sqlite3 *db, const char *kind, const char *service, co
 	sqlite3_bind_int64(s, 5, now);
 	sqlite3_bind_int64(s, 6, now);
 	sqlite3_bind_blob(s, 7, sealed, (int)len, SQLITE_STATIC);
-	if (sqlite3_step(s) == SQLITE_ROW)
+	int rc = sqlite3_step(s);
+	if (rc == SQLITE_ROW)
 		id = sqlite3_column_int64(s, 0);
-	while (sqlite3_step(s) == SQLITE_ROW)
-		;
+	while (rc == SQLITE_ROW)
+		rc = sqlite3_step(s);
 	sqlite3_finalize(s);
-	return id;
+	/* (its number comes before it's written: only DONE says it was. A full disk is found here.) */
+	return rc == SQLITE_DONE ? id : -1;
 }
 
 int kc_item_delete(sqlite3 *db, const char *kind, const char *service, const char *account)
