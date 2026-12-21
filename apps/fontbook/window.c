@@ -381,7 +381,7 @@ static void install(Win *w, char **paths)
 	}
 	fonts_install(paths, installed, w, &bad);
 	if (bad) {
-		char *t = g_strdup_printf("These aren\xe2\x80\x99t fonts Font Book can install: %s.", bad);
+		char *t = g_strdup_printf("%s. They may not be fonts Font Book can use, or your disk may be full.", bad);
 		tell(w->win, "Some files weren\xe2\x80\x99t installed", t);
 		g_free(t);
 		g_free(bad);
@@ -1197,7 +1197,7 @@ static void on_install(GtkButton *b, FileWin *f)
 	gtk_widget_set_sensitive(f->button, FALSE);
 	fonts_install(paths, file_installed, f, &bad);
 	if (bad)
-		tell(f->win, "This file isn\xe2\x80\x99t a font Font Book can install", NULL);
+		tell(f->win, "This font couldn\xe2\x80\x99t be installed", "It may not be a font Font Book can use, or your disk may be full.");
 	g_free(bad);
 }
 

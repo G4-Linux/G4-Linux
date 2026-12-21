@@ -7,6 +7,7 @@
  * are left alone, but any font may be turned off: fontconfig is told to pass it over,
  * in ~/.config/fontconfig/conf.d/80-g4-fontbook.conf (a <rejectfont> of its files), so
  * no program sees it. The fonts G4 Linux draws its menus and windows with can't be. */
+#include "g4save.h"
 #include "fontbook.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -585,14 +586,29 @@ void fonts_install(char **paths, void (*done)(gpointer), gpointer data, char **b
 			continue;
 		}
 		FcPatternDestroy(p);
-		char *to = g_build_filename(d, base, NULL);
-		if (strcmp(paths[i], to)) {
-			GFile *a = g_file_new_for_path(paths[i]), *b = g_file_new_for_path(to);
-			if (!g_file_copy(a, b, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, NULL))
-				g_string_append_printf(no, "%s%s", no->len ? ", " : "", base);
-			g_object_unref(a);
-			g_object_unref(b);
+		/* Another font may have this file's name ("font.ttf"): both are kept. The same font again: once is enough. */
+		char *to = g_build_filename(d, base, NULL), *font = NULL;
+		gsize n = 0;
+		gboolean have = FALSE;
+		if (strcmp(paths[i], to) && g_file_get_contents(paths[i], &font, &n, NULL)) {
+			const char *dot = strrchr(base, '.');
+			int stem = dot ? (int)(dot - base) : (int)strlen(base);
+			for (int k = 2; g_file_test(to, G_FILE_TEST_EXISTS); k++) {
+				char *old = NULL;
+				gsize on = 0;
+				have = g_file_get_contents(to, &old, &on, NULL) && on == n && !memcmp(old, font, n);
+				g_free(old);
+				if (have)
+					break;
+				g_free(to);
+				char *name = g_strdup_printf("%.*s %d%s", stem, base, k, dot ? dot : "");
+				to = g_build_filename(d, name, NULL);
+				g_free(name);
+			}
 		}
+		if (strcmp(paths[i], to) && !have && (!font || !g4_save_data(to, font, (gssize)n, NULL)))
+			g_string_append_printf(no, "%s%s", no->len ? ", " : "", base);
+		g_free(font);
 		g_free(to);
 		g_free(base);
 	}
@@ -641,21 +657,33 @@ gboolean fonts_remove(Family *f, char **err)
 
 /* ---- A file opened, not installed ---- */
 
+static gboolean same_file(const char *a, const char *b)
+{
+	GStatBuf x, y;
+	if (g_stat(a, &x) != 0 || g_stat(b, &y) != 0 || x.st_size != y.st_size)
+		return FALSE;
+	char *p = NULL, *q = NULL;
+	gsize n = 0, m = 0;
+	gboolean r = g_file_get_contents(a, &p, &n, NULL) && g_file_get_contents(b, &q, &m, NULL) && n == m && !memcmp(p, q, n);
+	g_free(p);
+	g_free(q);
+	return r;
+}
+
+/* (this very font, whatever its file is called: another may have the same name) */
 gboolean fonts_file_installed(const char *path)
 {
 	GPtrArray *a = fonts_families();
-	char *base = g_path_get_basename(path);
-	gboolean r = FALSE;
-	for (guint i = 0; i < a->len && !r; i++) {
+	for (guint i = 0; i < a->len; i++) {
 		Family *f = a->pdata[i];
-		for (guint j = 0; j < f->faces->len && !r; j++) {
-			char *b = g_path_get_basename(((Face *)f->faces->pdata[j])->file);
-			r = !strcmp(b, base) || !strcmp(((Face *)f->faces->pdata[j])->file, path);
-			g_free(b);
+		for (guint k = 0; k < f->faces->len; k++) {
+			Face *x = f->faces->pdata[k];
+			for (guint j = 0; j <= (x->also ? x->also->len : 0); j++)
+				if (same_file(path, j ? x->also->pdata[j - 1] : x->file))
+					return TRUE;
 		}
 	}
-	g_free(base);
-	return r;
+	return FALSE;
 }
 
 Family *fonts_preview_file(const char *path)

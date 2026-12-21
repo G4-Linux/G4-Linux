@@ -24,7 +24,7 @@ all: g4-fontbook
 g4-fontbook: $(OBJS)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(PKG_LIBS)
 
-%.o: %.c fontbook.h
+%.o: %.c fontbook.h g4save.h
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(PKG_CFLAGS) -c -o $@ $<
 
 install: g4-fontbook
