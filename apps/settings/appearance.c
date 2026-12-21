@@ -43,8 +43,39 @@ void appearance_load(Appearance *a)
 	const char *m = kv_get(kv, "mode");
 	a->mode = m && !g_ascii_strcasecmp(m, "dark") ? APPEAR_DARK : m && !g_ascii_strcasecmp(m, "auto") ? APPEAR_AUTO : APPEAR_LIGHT;
 	a->accent = accent_named(kv_get(kv, "accent"), 0);
+	a->accent_chosen = accent_named(kv_get(kv, "accent"), -1) >= 0;
 	const char *h = kv_get(kv, "highlight");
+	const char *t = kv_get(kv, "tint-apps");
+	a->tint_apps = t && !g_ascii_strcasecmp(t, "yes");
 	a->highlight = !h || !g_ascii_strcasecmp(h, "accent") ? -1 : accent_named(h, -1);
+}
+
+static gboolean icons_installed(const char *name)
+{
+	g_autofree char *rel = g_strdup_printf("/usr/share/icons/%s/index.theme", name);
+	g_autofree char *path = g4_system_path(rel);
+	return g_file_test(path, G_FILE_TEST_EXISTS);
+}
+
+gboolean appearance_can_tint(void)
+{
+	return icons_installed("G4-blue-apps");
+}
+
+char *appearance_icons(const Appearance *a, gboolean dark)
+{
+	const char *id = accents[a->accent].id;
+	for (int d = dark ? 1 : 0; d >= 0; d--) {
+		const char *base = d ? "G4-Dark" : "G4";
+		g_autofree char *accent = g_strdup_printf("%s-%s", base, id), *apps = g_strdup_printf("%s-apps", accent);
+		if (a->tint_apps && icons_installed(apps))
+			return g_steal_pointer(&apps);
+		if (a->accent && icons_installed(accent))
+			return g_steal_pointer(&accent);
+		if (!d || icons_installed(base))
+			return g_strdup(base);
+	}
+	return g_strdup("G4");
 }
 
 gboolean appearance_save(const Appearance *a)
@@ -52,8 +83,10 @@ gboolean appearance_save(const Appearance *a)
 	g_autofree char *path = file_path();
 	g_autoptr(KvFile) kv = kv_load(path, "# Light, Dark or Auto, and the accent: System Settings' General pane writes this.");
 	kv_set(kv, "mode", a->mode == APPEAR_DARK ? "dark" : a->mode == APPEAR_AUTO ? "auto" : "light");
-	kv_set(kv, "accent", accents[CLAMP(a->accent, 0, N_ACCENTS - 1)].id);
+	if (a->accent_chosen)
+		kv_set(kv, "accent", accents[CLAMP(a->accent, 0, N_ACCENTS - 1)].id);
 	kv_set(kv, "highlight", a->highlight < 0 ? "accent" : accents[a->highlight].id);
+	kv_set(kv, "tint-apps", a->tint_apps ? "yes" : "no");
 	return kv_save(kv);
 }
 

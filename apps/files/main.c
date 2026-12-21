@@ -491,6 +491,14 @@ static GdkPixbuf *load_icon(GIcon *icon, int size)
 {
 	if (size > 24)
 		return load_icon_at(icon, size);
+	/* (G4's own have small drawings of the same picture: those as they are) */
+	GtkIconInfo *ii = icon ? gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_default(), icon, size, 0) : NULL;
+	const char *file = ii ? gtk_icon_info_get_filename(ii) : NULL;
+	GdkPixbuf *own = file && strstr(file, "/icons/G4") && gtk_icon_info_get_base_size(ii) == size ? gtk_icon_info_load_icon(ii, NULL) : NULL;
+	g_clear_object(&ii);
+	if (own && gdk_pixbuf_get_width(own) == size && gdk_pixbuf_get_height(own) == size)
+		return own;
+	g_clear_object(&own);
 	GdkPixbuf *big = load_icon_at(icon, 32);
 	int w = gdk_pixbuf_get_width(big), h = gdk_pixbuf_get_height(big);
 	double k = (double)size / MAX(w, h);
@@ -987,6 +995,46 @@ static gboolean theme_later(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+/* Another icon theme (Light or Dark, or another accent: g4-settingsd): the pictures kept are
+ * the old one's. Once for however many times GTK says so. */
+static guint icons_soon;
+int icons_serial;
+
+static gboolean icons_later(gpointer u)
+{
+	(void)u;
+	static char *had;
+	icons_soon = 0;
+	char *now = NULL;
+	g_object_get(gtk_settings_get_default(), "gtk-icon-theme-name", &now, NULL);
+	if (had && !g_strcmp0(now, had)) {      /* (a program installed: its icon was simply missing) */
+		g_free(now);
+		return G_SOURCE_REMOVE;
+	}
+	g_free(had);
+	had = now;
+	if (icon_sizes) {
+		GHashTableIter it;
+		gpointer c;
+		g_hash_table_iter_init(&it, icon_sizes);
+		while (g_hash_table_iter_next(&it, NULL, &c)) {
+			g_hash_table_remove_all(((SizeCache *)c)->surf);
+			g_hash_table_remove_all(((SizeCache *)c)->pix);
+		}
+	}
+	icons_serial++;
+	win_icons_changed();
+	return G_SOURCE_REMOVE;
+}
+
+static void on_icons_changed(GtkIconTheme *t, gpointer u)
+{
+	(void)t;
+	(void)u;
+	if (!icons_soon)
+		icons_soon = g_idle_add(icons_later, NULL);
+}
+
 static void on_theme_changed(GObject *o, GParamSpec *p, gpointer u)
 {
 	(void)o;
@@ -1261,6 +1309,7 @@ static void on_startup(GApplication *a, gpointer u)
 	theme_colours_update();
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(on_theme_changed), NULL);   /* (a switch, by libg4-appearance) */
+	g_signal_connect(gtk_icon_theme_get_default(), "changed", G_CALLBACK(on_icons_changed), NULL);
 	char *m = g_find_program_in_path("mutool");
 	have_mutool = m != NULL;
 	g_free(m);

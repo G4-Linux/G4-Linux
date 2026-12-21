@@ -6,7 +6,7 @@
 #   bin/forge run scripts/tests/settings-checks.sh [SECTION...]
 # It runs in a system of its own (isolate.sh): it installs polkit rules, restarts polkit and ends
 # programs by name, none of which may reach the VM the other builders use.
-# Sections: desktop effects keyboard energy lock users password datetime wifi search
+# Sections: general desktop effects keyboard energy lock users password datetime wifi search
 # (all of them when none is named). Screenshots: out/settings/check-*.png.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -55,9 +55,50 @@ tab() { ui click "radio button" "$1"; sleep .5; }
 check() { ui click "check box" "$1"; sleep "${2:-.4}"; }
 radio() { ui click "radio button" "$1"; sleep "${2:-.4}"; }
 choose() { ui choose "$1" "$2"; sleep "${3:-.6}"; }
+# within SECONDS COMMAND...: true as soon as the command is (a busy machine takes its time).
+within() { local n=$(($1 * 5)); shift; while ! "$@" > /dev/null 2>&1; do n=$((n - 1)); [ $n -gt 0 ] || return 1; sleep .2; done; }
+last_ran() { [ "$(sudo tail -1 $R/ran 2>/dev/null)" = "$1" ]; }
 root_prop() { xprop -root "$1" 2>/dev/null | sed -n 's/^[^=]*= "\(.*\)"$/\1/p'; }
 value() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1; }   # value FILE KEY
 start() { rm -f $T/fx.log; xprop -root -remove _G4_OPEN 2>/dev/null; xprop -root -remove _G4_WALLPAPER 2>/dev/null; $S start "$@" > /dev/null; locate; }
+
+general() {
+	echo "== General (the accent and the icons, with the real g4-settingsd)"
+	local i=$R/usr/share/icons d n
+	rm -f $C/appearance
+	# (the pretend system belongs to root, as a real one does)
+	sudo -n mkdir -p "$i" $R/etc/gtk-3.0 && sudo -n chown "$ME" "$i" $R/etc/gtk-3.0 || { fail "no folder for the icons"; return; }
+	printf '[Settings]\ngtk-theme-name=G4\ngtk-icon-theme-name=G4\n' > $R/etc/gtk-3.0/settings.ini
+	for d in G4 G4-Dark G4-purple G4-Dark-purple; do mkdir -p "$i/$d"; echo "[Icon Theme]" > "$i/$d/index.theme"; done
+	start general            # (this brings the screen up, which the daemon needs)
+	XDG_CONFIG_HOME=$T/config G4_SETTINGS_ROOT=$R $T/build/g4-settingsd > $T/settingsd.log 2>&1 < /dev/null & d=$!
+	sleep 1.5
+	kill -0 $d 2>/dev/null || { fail "g4-settingsd: $(tail -2 $T/settingsd.log)"; return; }
+	icons() { python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk; print(Gtk.Settings.get_default().props.gtk_icon_theme_name)' 2>/dev/null; }
+	button Dark 1; button Light 1
+	[ "$(value $C/appearance mode)" = light ] && [ -z "$(value $C/appearance accent)" ] && pass "no accent in the file until one is chosen" || fail "accent before one is chosen: $(value $C/appearance accent)"
+	button Purple 1
+	[ "$(icons)" = G4-purple ] && pass "accent Purple: programs told of the icons G4-purple" || fail "accent Purple: icons $(icons)"
+	[[ "$(root_prop _G4_APPEARANCE)" = "light accent=#"*" mode=light tint=purple" ]] && pass "and the Dock (_G4_APPEARANCE tint=purple)" || fail "_G4_APPEARANCE: $(root_prop _G4_APPEARANCE)"
+	button Dark 1
+	[ "$(icons)" = G4-Dark-purple ] && pass "Dark: G4-Dark-purple" || fail "Dark: icons $(icons)"
+	button Green 1
+	[ "$(icons)" = G4-Dark ] && pass "Green, whose icons aren't installed: G4-Dark" || fail "Green: icons $(icons)"
+	n=$(python3 "$HERE/ui.py" g4-settings tree | grep -c 'Tint app icons')
+	[ "$n" = 0 ] && pass "Tint app icons: not shown without the icons for it" || fail "Tint app icons shown without them"
+	for d in G4-blue-apps G4-purple-apps; do mkdir -p "$i/$d"; echo "[Icon Theme]" > "$i/$d/index.theme"; done
+	start general; button Light 1; button Purple 1
+	[ "$(icons)" = G4-purple ] && pass "Tint app icons off to begin with" || fail "before the switch: icons $(icons)"
+	check "Tint app icons" 1
+	[ "$(icons)" = G4-purple-apps ] && [[ "$(root_prop _G4_APPEARANCE)" = *" tint=purple apps=1" ]] &&
+		pass "Tint app icons on: G4-purple-apps, and apps=1 for the Dock" || fail "switched on: $(icons), $(root_prop _G4_APPEARANCE)"
+	button Blue 1
+	[ "$(icons)" = G4-blue-apps ] && pass "Blue with it on: G4-blue-apps" || fail "Blue: icons $(icons)"
+	check "Tint app icons" 1
+	[ "$(icons)" = G4 ] && [ "$(value $C/appearance tint-apps)" = no ] && pass "off again: G4" || fail "off again: $(icons)"
+	shot general
+	kill $d 2>/dev/null
+}
 
 desktop() {
 	echo "== Desktop & Dock"
@@ -230,8 +271,8 @@ users() {
 	echo "== Users & Login"
 	rm -f $T/home/.face; sudo rm -f $R/ran $R/var/lib/g4linux/pictures/$ME.png
 	start users
-	ui click text "Full name"; sleep .3; key ctrl+a; type "Aroha Tester"; key Return; sleep 1.5
-	[ "$(sudo tail -1 $R/ran 2>/dev/null)" = "usermod -c Aroha Tester -- $ME" ] && pass "full name: helper ran usermod -c 'Aroha Tester' -- $ME" || fail "name: $(sudo cat $R/ran 2>&1)"
+	ui click text "Full name"; sleep 1; key ctrl+a; type "Aroha Tester"; key Return
+	within 10 last_ran "usermod -c Aroha Tester -- $ME" && pass "full name: helper ran usermod -c 'Aroha Tester' -- $ME" || fail "name: $(sudo cat $R/ran 2>&1)"
 	tab Login
 	check "Log in as" 1.5
 	grep -qx "autologin=$ME" $R/etc/g4linux/login.conf && pass "log in automatically: login.conf autologin=$ME" || fail "autologin: $(grep autologin $R/etc/g4linux/login.conf)"
@@ -240,7 +281,8 @@ users() {
 	grep -qx "autologin=" $R/etc/g4linux/login.conf && pass "automatic login off: autologin=" || fail "autologin off: $(grep autologin $R/etc/g4linux/login.conf)"
 	tab Account; button "Choose a Picture" 1.5
 	shot users-chooser
-	key ctrl+l; type "$R/usr/share/g4linux/wallpapers/tasman.jpg"; key Return; sleep 2
+	key ctrl+l; sleep .5; type "$R/usr/share/g4linux/wallpapers/tasman.jpg"; key Return
+	within 15 test -s $T/home/.face; sleep .5
 	size=$(python3 -c "import struct; d=open('$T/home/.face','rb').read(); print('%dx%d' % struct.unpack('>II', d[16:24]) if d[:8]==b'\x89PNG\r\n\x1a\n' else 'not a PNG')" 2>&1)
 	[ "$size" = 256x256 ] && pass "picture: ~/.face, a 256 x 256 PNG cut from the middle (the lock screen's)" || fail "face: $size"
 	sudo cmp -s $T/home/.face $R/var/lib/g4linux/pictures/$ME.png && pass "picture: the login window's copy, /var/lib/g4linux/pictures/$ME.png" || fail "login copy missing"
@@ -342,7 +384,7 @@ search() {
 	[ "$(title)" = "Date & Time" ] && pass "search 'time zone': Date & Time" || fail "search: $(title)"
 }
 
-for s in ${@:-desktop effects keyboard energy lock users password datetime wifi search}; do "$s"; done
+for s in ${@:-general desktop effects keyboard energy lock users password datetime wifi search}; do "$s"; done
 $S stop > /dev/null
 echo "== $ok passed, $bad failed"
 [ $bad = 0 ]

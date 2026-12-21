@@ -44,6 +44,7 @@ struct Covers {
 	cairo_surface_t *surf;
 	int sw, sh;
 	GHashTable *icon_tex;
+	int icons;              /* icons_serial, as it was when they were made */
 	int T;
 	Hit hits[64];
 	int nhits;
@@ -301,8 +302,9 @@ static void render(Covers *c, int W, int H, gboolean full)
 	double S, yc, floor_y, text_y;
 	layout(c, W, H, &S, &yc, &floor_y, &text_y);
 	int T = MIN(256, MAX(64, ((int)S + 31) / 32 * 32));
-	if (T != c->T) {
+	if (T != c->T || c->icons != icons_serial) {
 		c->T = T;
+		c->icons = icons_serial;
 		g_hash_table_remove_all(c->icon_tex);
 	}
 	int floor_limit = MAX(0, (int)(text_y - 4));

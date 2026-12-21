@@ -195,6 +195,8 @@ extern gint64 g4_t_start;      /* when the program started, for --fps */
 cairo_surface_t *icon_surface(GIcon *icon, int size);
 cairo_surface_t *surface_from_pixbuf(GdkPixbuf *pb);  /* premultiplied, for painting often */
 int kind_category(const char *type, gboolean is_dir, gboolean is_app);
+extern int icons_serial;            /* one more at each new icon theme */
+void win_icons_changed(void);       /* window.c */
 GdkPixbuf *icon_pixbuf(GIcon *icon, int size);
 GIcon *icon_for_names(const char *first, ...) G_GNUC_NULL_TERMINATED;
 char *format_date(gint64 t);

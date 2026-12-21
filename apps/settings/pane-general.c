@@ -10,7 +10,7 @@
 #include <gdk/gdkx.h>
 #include <string.h>
 
-static GtkWidget *appear_btn[3], *accent_btn[N_ACCENTS], *accent_name, *hl_combo, *auto_note, *auto_row, *daemon_note;
+static GtkWidget *appear_btn[3], *accent_btn[N_ACCENTS], *accent_name, *hl_combo, *auto_note, *auto_row, *daemon_note, *tint_check;
 static GtkListStore *hl_store;
 static Appearance cur;
 static gboolean filling;
@@ -214,6 +214,15 @@ static void on_accent(GtkButton *b, gpointer u)
 {
 	(void)b;
 	cur.accent = GPOINTER_TO_INT(u);
+	cur.accent_chosen = TRUE;
+	save();
+}
+
+static void on_tint(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)p;
+	(void)u;
+	cur.tint_apps = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o));
 	save();
 }
 
@@ -277,6 +286,10 @@ GtkWidget *general_build(void)
 	gtk_box_pack_start(GTK_BOX(acc), circles, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(acc), accent_name, FALSE, FALSE, 0);
 	group_row(g, "Accent colour", acc);
+	if (appearance_can_tint()) {
+		tint_check = switch_new(FALSE, G_CALLBACK(on_tint), NULL);
+		group_row(g, "Tint app icons", tint_check);
+	}
 
 	/* the highlight: a pop-up with each colour's sample */
 	GtkListStore *s = hl_store = gtk_list_store_new(2, GDK_TYPE_PIXBUF, G_TYPE_STRING);
@@ -301,13 +314,14 @@ GtkWidget *general_build(void)
 	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(hl_combo), tr, "text", 1);
 	g_signal_connect(hl_combo, "changed", G_CALLBACK(on_highlight), NULL);
 	group_row(g, "Highlight colour", hl_combo);
-	row_note(page, "The accent colours buttons, selections, switches and sliders; the highlight colours words you "
+	row_note(page, "The accent colours buttons, selections, switches, sliders and folders; the highlight colours words you "
 		       "select. Programs change as soon as you choose.");
 	daemon_note = row_note(page, "Programs follow these settings while g4-settingsd runs (it starts with the desktop).");
 	gtk_widget_set_no_show_all(daemon_note, TRUE);
 	general_shown();
 	/* (the look changed elsewhere, or Auto at sunset: what the pane shows follows) */
 	g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(general_shown), NULL);
+	g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(general_shown), NULL);
 	return page;
 }
 
@@ -316,6 +330,8 @@ void general_shown(void)
 	filling = TRUE;
 	appearance_load(&cur);
 	gtk_combo_box_set_active(GTK_COMBO_BOX(hl_combo), cur.highlight < 0 ? 0 : cur.highlight + 1);
+	if (tint_check)
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tint_check), cur.tint_apps);
 	filling = FALSE;
 	refresh();
 }

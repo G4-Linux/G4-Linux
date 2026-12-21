@@ -492,12 +492,12 @@ static void apply_look(void)
 	/* G4's icons in Dark are G4-Dark's: WhiteSur's small action and place icons (toolbars,
 	 * buttons, lists), dark grey in G4, drawn light, so other programs' icons show on a
 	 * dark window (our own programs' are symbolic: GTK colours those). GTK programs change
-	 * over as they are, as for the theme. */
+	 * over as they are, as for the theme. The folders, Files and the Trash are in the accent. */
+	gboolean apps_tinted = FALSE;
 	if (icons) {
-		g_autofree char *dark_index = g4_system_path("/usr/share/icons/G4-Dark/index.theme");
-		gboolean g4_dark = g4 && appear_dark && !g_ascii_strcasecmp(icons, "G4") &&
-				   g_file_test(dark_index, G_FILE_TEST_EXISTS);
-		changed |= xs_put("Net/IconThemeName", g4_dark ? "G4-Dark" : icons, 0, FALSE);
+		g_autofree char *ours = g4 && !g_ascii_strcasecmp(icons, "G4") ? appearance_icons(&a, appear_dark) : NULL;
+		changed |= xs_put("Net/IconThemeName", ours ? ours : icons, 0, FALSE);
+		apps_tinted = ours && g_str_has_suffix(ours, "-apps");
 	}
 	/* The menu bar (g4-shell) shows the program in front's own menus, as the Mac's: GTK
 	 * programs (GtkApplicationWindow) don't draw their own menu bar, nor their own menu
@@ -515,11 +515,12 @@ static void apply_look(void)
 		changed |= xs_put("Gtk/Modules", mods, 0, FALSE);
 	}
 	/* For what isn't GTK (g4-wm's frames, g4-shell's menu bar and Dock, the compositor):
-	 * the same choice on the root window, as "dark accent=#0a84ff", to watch for. */
+	 * the same choice on the root window, as "dark accent=#0a84ff mode=auto tint=blue apps=1", to watch
+	 * for (tint names the accent, for icons; apps=1: the apps' icons are in it too). */
 	const AccentColor *ac = &accents[a.accent];
-	g_autofree char *look = g_strdup_printf("%s accent=#%06x mode=%s", appear_dark ? "dark" : "light",
+	g_autofree char *look = g_strdup_printf("%s accent=#%06x mode=%s tint=%s%s", appear_dark ? "dark" : "light",
 						appear_dark ? ac->dark : ac->light,
-						a.mode == APPEAR_AUTO ? "auto" : appear_dark ? "dark" : "light");
+						a.mode == APPEAR_AUTO ? "auto" : appear_dark ? "dark" : "light", ac->id, apps_tinted ? " apps=1" : "");
 	static char *last_look;
 	if (g_strcmp0(look, last_look)) {   /* (only when it changes: those watching wake only then) */
 		Atom look_atom = XInternAtom(dpy, "_G4_APPEARANCE", False), utf8 = XInternAtom(dpy, "UTF8_STRING", False);

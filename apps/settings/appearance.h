@@ -9,6 +9,7 @@
  *   ~/.config/g4linux/appearance
  *     mode=light|dark|auto
  *     accent=blue|purple|pink|red|orange|yellow|green|graphite
+ *     tint-apps=yes|no      the apps' icons in the accent too (if the icons for that are installed)
  *     highlight=accent|blue|purple|pink|red|orange|yellow|green|graphite
  *
  * GLib only, for the daemon. */
@@ -29,14 +30,22 @@ extern const AccentColor accents[N_ACCENTS];
 
 typedef struct {
 	AppearMode mode;
-	int accent;                /* accents[] */
+	int accent;                /* accents[] (blue until one is chosen) */
+	gboolean accent_chosen;    /* somebody chose it; until then the file has no accent */
 	int highlight;             /* accents[], or -1: the accent's */
+	gboolean tint_apps;        /* Tint app icons */
 } Appearance;
 
 void appearance_load(Appearance *a);
 gboolean appearance_save(const Appearance *a);
 /* Dark now? (Auto: from sunset to sunrise.) */
 gboolean appearance_is_dark(const Appearance *a, time_t now);
+/* The icon theme for this choice, where the person's is G4's: G4 or G4-Dark, then -ACCENT
+ * (folders, Files and the Trash in it; blue is G4's own), then -apps with Tint app icons:
+ * the nearest of these that is installed. */
+char *appearance_icons(const Appearance *a, gboolean dark);
+/* The icons for Tint app icons are installed. */
+gboolean appearance_can_tint(void);
 /* When Auto next changes, or 0 if it never does (polar day or night). */
 time_t appearance_next_change(const Appearance *a, time_t now);
 

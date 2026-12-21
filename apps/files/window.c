@@ -2778,6 +2778,17 @@ static void rebuild_sidebars(void)
 		sidebar_build(l->data);
 }
 
+void win_icons_changed(void)
+{
+	rebuild_sidebars();
+	for (GList *l = windows; l; l = l->next) {
+		Win *w = l->data;
+		pathbar_update(w);
+		if (gtk_widget_get_mapped(w->window))
+			gtk_widget_queue_draw(w->window);
+	}
+}
+
 static void on_mount_removed(GVolumeMonitor *m, GMount *mount, gpointer u)
 {
 	(void)m;
