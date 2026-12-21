@@ -25,10 +25,12 @@
  *   --size WxH         the first window's size
  *   --op KIND ARGS     run one operation as a window would (ops.c), print what it
  *                      made, and quit when it is done: copy|move DEST SRC...,
- *                      duplicate|trash SRC..., put-back ORIGINAL-PATH..., rename SRC
- *                      NEW-NAME, empty-trash. G4_FILES_TEST_ANSWER=keep|replace|stop
- *                      answers when a name is taken. Only with G4_FILES_NO_UNIQUE=1:
- *                      never in the copy already running.
+ *                      duplicate|trash|delete SRC..., put-back ORIGINAL-PATH...,
+ *                      rename SRC NEW-NAME, empty-trash.
+ *                      G4_FILES_TEST_ANSWER=keep|replace|skip|stop answers when a name
+ *                      is taken (merge,keep: merge for two folders, else keep), and
+ *                      G4_FILES_TEST_THEN=undo,redo is done afterwards. Only with
+ *                      G4_FILES_NO_UNIQUE=1: never in the copy already running.
  *
  * G4_FILES_NO_UNIQUE=1 runs a separate copy even when one is running.
  */
@@ -810,6 +812,28 @@ static void cleanup_temp(void)
 		g_rmdir(dir);
 }
 
+static void align_label(GtkWidget *w, gpointer unused)
+{
+	(void)unused;
+	if (GTK_IS_LABEL(w)) {
+		gtk_label_set_xalign(GTK_LABEL(w), 0);
+		gtk_label_set_justify(GTK_LABEL(w), GTK_JUSTIFY_LEFT);
+		gtk_widget_set_halign(w, GTK_ALIGN_FILL);
+	}
+}
+
+/* A question or a message, ready to show: its words in one column (GTK centres each line
+ * that is short, and starts each long one at the left), and the keyboard on the button
+ * RESPONSE, so Return answers and doesn't tick a box instead. */
+void message_ready(GtkWidget *d, int response)
+{
+	gtk_container_foreach(GTK_CONTAINER(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d))), align_label, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), response);
+	GtkWidget *b = gtk_dialog_get_widget_for_response(GTK_DIALOG(d), response);
+	if (b)
+		gtk_widget_grab_focus(b);
+}
+
 void show_error(GtkWindow *parent, const char *primary, const char *secondary)
 {
 	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_DESTROY_WITH_PARENT | (parent ? GTK_DIALOG_MODAL : 0),
@@ -818,6 +842,7 @@ void show_error(GtkWindow *parent, const char *primary, const char *secondary)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", secondary);
 	gtk_window_set_title(GTK_WINDOW(d), "Files");
 	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
+	message_ready(d, GTK_RESPONSE_OK);
 	gtk_widget_show(d);
 }
 
@@ -1021,6 +1046,8 @@ static int run_test_op(GApplicationCommandLine *cl, const char *op, char **args,
 		kind = OP_DUPLICATE;
 	} else if (!strcmp(op, "trash") && n >= 1) {
 		kind = OP_TRASH;
+	} else if (!strcmp(op, "delete") && n >= 1) {
+		kind = OP_DELETE;
 	} else if (!strcmp(op, "put-back") && n >= 1) {
 		kind = OP_PUT_BACK;
 	} else if (!strcmp(op, "empty-trash")) {

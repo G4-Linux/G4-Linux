@@ -262,7 +262,7 @@ char *prefs_rename_name(GtkWindow *parent, GFile *file, const char *typed)
 						 "If you make this change, your document may open in a different program.");
 	gtk_dialog_add_button(GTK_DIALOG(d), keep, GTK_RESPONSE_REJECT);
 	gtk_dialog_add_button(GTK_DIALOG(d), use, GTK_RESPONSE_ACCEPT);
-	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_REJECT);
+	message_ready(d, GTK_RESPONSE_REJECT);
 	gtk_window_set_title(GTK_WINDOW(d), "");
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);

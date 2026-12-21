@@ -131,12 +131,12 @@ n_dst=$(find "$T/dst/Program Folder" -name '._*' | wc -l)
 [ "$n_src" -gt 0 ] && [ "$n_src" = "$n_dst" ] && cmp -s "$T/sit/Program Folder/._Simple App" "$T/dst/Program Folder/._Simple App" &&
 	ok "a folder copied with the $n_src companions in it" || bad folder "$n_src vs $n_dst"
 
-# Another disk (/tmp is tmpfs here): the move becomes a copy, the companion too.
+# Another disk (/tmp is tmpfs here): both are moved there.
 X=/tmp/g4-files-appledouble-x
 rm -rf "$X"
 mkdir -p "$X"
 op move "$X" "$T/dst/Café Menu"
-has "$X/Café Menu" "$AD" && has "$T/dst/Café Menu" "$AD" && ok "a move to another disk copies, the companion too" ||
+has "$X/Café Menu" "$AD" && gone "$T/dst/Café Menu" && ok "a move to another disk: the companion moves too" ||
 	bad otherdisk "$(ls -A "$X") $(cat "$T/op.log")"
 rm -rf "$X"
 

@@ -17,7 +17,6 @@
 #include <string.h>
 #include <time.h>
 
-#define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
 
 /* A window: its tabs are Wins, each a page of its stack (see "Tabs"). */
 struct Frame {
@@ -1588,7 +1587,19 @@ static void win_do(Win *w, const char *a)
 		ops_copy_clipboard(files);
 		g_list_free_full(files, g_object_unref);
 	} else if (!strcmp(a, "paste")) {
-		ops_paste(w);
+		ops_paste(w, FALSE);
+	} else if (!strcmp(a, "move-here")) {
+		ops_paste(w, TRUE);
+	} else if (!strcmp(a, "undo") || !strcmp(a, "redo")) {
+		undo_run(gw, a[0] == 'r');
+	} else if (!strcmp(a, "delete-now")) {
+		GList *sel = win_selected(w), *files = NULL;
+		for (GList *l = sel; l; l = l->next)
+			if (!(w->desk && desk_is_volume(l->data)))      /* (never a disk) */
+				files = g_list_append(files, g_object_ref(((Entry *)l->data)->file));
+		ops_delete_ask(gw, files, FALSE);
+		g_list_free_full(files, g_object_unref);
+		g_list_free(sel);
 	} else if (!strcmp(a, "new-folder")) {
 		if (w->desk)
 			desk_action(w->desk, "new-folder");
@@ -1824,9 +1835,10 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			menu_add(menu, w, "Open in New Window", "open-window", TRUE);
 		}
 		menu_sep(menu);
-		if (in_trash)
+		if (in_trash) {
 			menu_add(menu, w, "Put Back", "put-back", TRUE);
-		else
+			menu_add(menu, w, "Delete Immediately…", "delete-now", TRUE);
+		} else
 			menu_add(menu, w, "Move to Trash", "trash", TRUE);
 		menu_sep(menu);
 		menu_add(menu, w, "Get Info", "info", TRUE);
@@ -2261,8 +2273,11 @@ gboolean win_key(Win *w, GdkEventKey *e)
 		case GDK_KEY_c:
 			win_do(w, "copy");
 			return TRUE;
+		case GDK_KEY_z:
+			win_do(w, shift ? "redo" : "undo");
+			return TRUE;
 		case GDK_KEY_v:
-			win_do(w, "paste");
+			win_do(w, e->state & (GDK_MOD1_MASK | GDK_MOD5_MASK) ? "move-here" : "paste");
 			return TRUE;
 		case GDK_KEY_e:
 			win_do(w, "eject");
@@ -2284,6 +2299,8 @@ gboolean win_key(Win *w, GdkEventKey *e)
 		case GDK_KEY_Delete:
 			if (shift)
 				win_do(w, "empty-trash");
+			else if (e->state & (GDK_MOD1_MASK | GDK_MOD5_MASK))
+				win_do(w, "delete-now");
 			else
 				win_do(w, "trash");
 			return TRUE;
@@ -3828,7 +3845,7 @@ static void act_edit(GSimpleAction *a, GVariant *v, gpointer f)
 			gtk_editable_copy_clipboard(e);
 		else if (!strcmp(n, "paste"))
 			gtk_editable_paste_clipboard(e);
-		else
+		else if (!strcmp(n, "select-all"))
 			gtk_editable_select_region(e, 0, -1);
 	} else if (w && strcmp(n, "cut"))
 		win_do(w, n);   /* (copy, paste, select-all: Files has no Cut of files, as Finder hasn't) */
@@ -3845,6 +3862,8 @@ static const GActionEntry frame_actions[] = {
 	{"empty-trash", act_do, NULL, NULL, NULL, {0}}, {"view-options", act_do, NULL, NULL, NULL, {0}},
 	{"merge", act_do, NULL, NULL, NULL, {0}}, {"tab-window", act_do, NULL, NULL, NULL, {0}},
 	{"find", act_find, NULL, NULL, NULL, {0}},
+	{"undo", act_edit, NULL, NULL, NULL, {0}}, {"redo", act_edit, NULL, NULL, NULL, {0}},
+	{"move-here", act_edit, NULL, NULL, NULL, {0}}, {"delete-now", act_do, NULL, NULL, NULL, {0}},
 	{"cut", act_edit, NULL, NULL, NULL, {0}}, {"copy", act_edit, NULL, NULL, NULL, {0}},
 	{"paste", act_edit, NULL, NULL, NULL, {0}}, {"select-all", act_edit, NULL, NULL, NULL, {0}},
 	{"view", NULL, "i", "0", act_view, {0}},
@@ -3867,11 +3886,14 @@ static const G4Menu menu[] = {
 	{"Close Window", "win.close-tab", "<Primary>w"}, {"-", NULL, NULL},
 	{"Get Info", "win.info", "<Primary>i"}, {"Rename", "win.rename", NULL}, {"Compress", "win.compress", NULL},
 	{"Duplicate", "win.duplicate", "<Primary>d"}, {"Quick Look", "win.quickview", "<Primary>y"},
-	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"}, {"-", NULL, NULL},
+	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"},
+	{"Delete Immediately…", "win.delete-now", "<Primary><Alt>BackSpace"}, {"-", NULL, NULL},
 	{"Eject", "win.eject", "<Primary>e"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
 	{"-", NULL, NULL}, {"Tags…", "win.tags", NULL},
 	{"Edit", NULL, NULL},
+	{"=", "undo-items", NULL}, {"-", NULL, NULL},
 	{"Cut", "win.cut", "<Primary>x"}, {"Copy", "win.copy", "<Primary>c"}, {"Paste", "win.paste", "<Primary>v"},
+	{"Move Item Here", "win.move-here", "<Primary><Alt>v"},
 	{"Select All", "win.select-all", "<Primary>a"},
 	{"View", NULL, NULL},
 	{"as Icons", "win.view(0)", "<Primary>1"}, {"as List", "win.view(1)", "<Primary>2"},
@@ -3923,6 +3945,25 @@ static void frame_menus(Frame *f)
 void files_menus_install(void)
 {
 	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	files_menus_undo();
+}
+
+/* Edit > Undo and Redo, saying what they would act on; dimmed with nothing to. */
+void files_menus_undo(void)
+{
+	GMenu *m = g_object_get_data(G_OBJECT(app), "undo-items");
+	if (!m)
+		return;
+	g_menu_remove_all(m);
+	for (int redo = 0; redo < 2; redo++) {
+		const char *what = undo_label(redo);
+		char *label = g_strdup_printf("%s%s%s", redo ? "Redo" : "Undo", what ? " " : "", what ? what : "");
+		GMenuItem *it = g_menu_item_new(label, what ? (redo ? "win.redo" : "win.undo") : "win.nothing");
+		g_menu_item_set_attribute(it, "accel", "s", redo ? "<Primary><Shift>z" : "<Primary>z");
+		g_menu_append_item(m, it);
+		g_object_unref(it);
+		g_free(label);
+	}
 }
 
 /* g4-wm draws the title bar in the toolbar's colour, with no line between: one band. */

@@ -212,6 +212,7 @@ gboolean file_is_trash(GFile *f);
 GIcon *file_place_icon(GFile *f, gboolean is_dir);
 const char *temp_dir(void);
 void show_error(GtkWindow *parent, const char *primary, const char *secondary);
+void message_ready(GtkWidget *d, int response);   /* a message dialog, its default button RESPONSE */
 
 /* ---- Windows ---- */
 
@@ -464,7 +465,7 @@ void grid_set_look(Grid *g, int spacing, int text_px, gboolean label_right, gboo
 
 /* ---- Operations: everything that changes files, through GIO only ---- */
 
-typedef enum { OP_COPY, OP_MOVE, OP_DUPLICATE, OP_TRASH, OP_EMPTY_TRASH, OP_PUT_BACK } OpKind;
+typedef enum { OP_COPY, OP_MOVE, OP_DUPLICATE, OP_TRASH, OP_EMPTY_TRASH, OP_PUT_BACK, OP_DELETE, OP_STEPS } OpKind;
 
 /* The classic Mac's AppleDouble companion: "._NAME" beside NAME holds NAME's resource
  * fork and Finder details (type, creator), as macOS and Archive Utility write them on
@@ -486,11 +487,12 @@ extern gboolean ops_test_mode;             /* g4-files --op: printing, not dialo
 void ops_test_answer(const char *answer);  /* keep, replace or stop when a name is taken */
 
 void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest);
+void ops_delete_ask(GtkWindow *parent, GList *files, gboolean no_trash);   /* Delete Immediately */
 void ops_new_folder(Win *w);
 void ops_rename(GtkWindow *parent, GFile *file, const char *new_name);
 void ops_empty_trash(GtkWindow *parent);
 void ops_copy_clipboard(GList *files);
-void ops_paste(Win *w);
+void ops_paste(Win *w, gboolean move);   /* move: Move Item Here */
 gboolean ops_can_paste(void);
 void ops_eject_mount(GtkWindow *parent, GMount *m);
 gboolean ops_same_fs(GFile *a, GFile *b);
@@ -498,6 +500,25 @@ void ops_set_tag(GtkWindow *parent, GList *files, int tag, gboolean on);
 gboolean ops_can_rotate(Entry *e);
 void ops_rotate_left(GtkWindow *parent, GList *entries);   /* Entry* */
 void ops_tag_drop(GtkWindow *parent, GList *files, GFile *tag_place);
+
+/* The Command key, or Control: for shortcuts */
+#define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
+
+/* Undo and Redo (undo.c) */
+typedef enum { STEP_MOVE, STEP_TRASH, STEP_RESTORE, STEP_MKDIR, STEP_RMDIR } StepKind;
+typedef struct {
+	StepKind kind;
+	GFile *a, *b;
+	guint64 ino;
+} Step;
+Step *step_new(StepKind kind, GFile *a, GFile *b, guint64 ino);
+void steps_free(GList *steps);
+void undo_push(GList *steps, char *name);               /* takes both */
+void undo_run(GtkWindow *parent, gboolean redo);
+void undo_done(gboolean redo, GList *steps, const char *name);
+const char *undo_label(gboolean redo);
+void ops_run_steps(GtkWindow *parent, GList *steps, const char *name, gboolean redo);   /* takes STEPS */
+void files_menus_undo(void);                            /* window.c: Edit > Undo and Redo, as they are now */
 
 /* Drag and drop: text/uri-list, Finder's rules for move and copy. */
 extern const GtkTargetEntry uri_targets[];

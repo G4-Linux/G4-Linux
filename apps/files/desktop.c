@@ -51,7 +51,6 @@ static gboolean label_right, previews = TRUE;
 #define LABEL_GAP 5      /* between an icon and its name */
 #define EDGE_R 8         /* between the screen's right edge and the first column */
 #define EDGE_T 6         /* under the menu bar */
-#define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
 
 enum { DS_NONE, DS_GRID, DS_NAME, DS_KIND, DS_DATE, DS_SIZE, DS_TAGS, N_DS };
 static const char *const sort_keys[N_DS] = {"none", "grid", "name", "kind", "date", "size", "tags"};
@@ -1745,8 +1744,11 @@ gboolean desk_key(Desktop *d, GdkEventKey *e)
 		case GDK_KEY_c:
 			win_action(d->w, "copy");
 			return TRUE;
+		case GDK_KEY_z:
+			win_action(d->w, shift ? "redo" : "undo");
+			return TRUE;
 		case GDK_KEY_v:
-			win_action(d->w, "paste");
+			win_action(d->w, e->state & (GDK_MOD1_MASK | GDK_MOD5_MASK) ? "move-here" : "paste");
 			return TRUE;
 		case GDK_KEY_a:
 			desk_select_all(d);
@@ -2147,12 +2149,12 @@ static void da_edit(GSimpleAction *a, GVariant *v, gpointer data)
 			gtk_editable_copy_clipboard(GTK_EDITABLE(f));
 		else if (!strcmp(n, "paste"))
 			gtk_editable_paste_clipboard(GTK_EDITABLE(f));
-		else
+		else if (!strcmp(n, "select-all"))
 			gtk_editable_select_region(GTK_EDITABLE(f), 0, -1);
 	} else if (!strcmp(n, "select-all"))
 		desk_select_all(d);
 	else if (strcmp(n, "cut"))
-		win_action(d->w, n);   /* (copy, paste) */
+		win_action(d->w, n);   /* (undo, redo, copy, paste, move-here) */
 }
 
 static const GActionEntry desk_actions[] = {
@@ -2163,6 +2165,8 @@ static const GActionEntry desk_actions[] = {
 	{"eject", da_eject, NULL, NULL, NULL, {0}}, {"tags", da_do, NULL, NULL, NULL, {0}},
 	{"preferences", da_do, NULL, NULL, NULL, {0}}, {"empty-trash", da_do, NULL, NULL, NULL, {0}},
 	{"view-options", da_do, NULL, NULL, NULL, {0}},
+	{"undo", da_edit, NULL, NULL, NULL, {0}}, {"redo", da_edit, NULL, NULL, NULL, {0}},
+	{"move-here", da_edit, NULL, NULL, NULL, {0}}, {"delete-now", da_do, NULL, NULL, NULL, {0}},
 	{"cut", da_edit, NULL, NULL, NULL, {0}}, {"copy", da_edit, NULL, NULL, NULL, {0}},
 	{"paste", da_edit, NULL, NULL, NULL, {0}}, {"select-all", da_edit, NULL, NULL, NULL, {0}},
 	{"go", da_go, "s", NULL, NULL, {0}}, {"use-stacks", NULL, NULL, "false", da_stacks, {0}},
