@@ -4697,11 +4697,13 @@ static void load_menubar(void)
 		read_hardware();
 }
 
+static void backup_tick(void);
 static gboolean tick(gpointer u)
 {
 	(void)u;
 	update_trash();
 	read_help();
+	backup_tick();
 	clock_update();
 	static int n;
 	if (n++ % 6 == 0)
@@ -4895,6 +4897,7 @@ static GtkWidget *panel(const char *role)
 #include "hotcorners.h"
 #include "globalmenu.h"
 #include "bluetooth.h"
+#include "backup.h"
 
 static void make_bar(void)
 {
@@ -4945,7 +4948,7 @@ static void make_bar(void)
 	globalmenu_start(row, programs, go, win);
 
 	/* The right-hand side, as the Mac's: the extras first (the recording's stop button,
-	 * Help, the processor when it's asked for), then Bluetooth, Wi-Fi, Sound, the battery, the clock,
+	 * Help, the processor when it's asked for, Backups), then Bluetooth, Wi-Fi, Sound, the battery, the clock,
 	 * Search and the notifications. Each drawing is as wide as what it draws and each
 	 * item has the same padding (.g4-right), so they're all the same distance apart. */
 	gtk_style_context_add_class(gtk_widget_get_style_context(right), "g4-right");
@@ -4962,6 +4965,7 @@ static void make_bar(void)
 	stats_item = bar_item(right, stats_area, NULL);
 	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
 
+	backup_bar_item(right);               /* (backup.h: only while a backup runs or needs looking at) */
 	bluetooth_bar_item(right);            /* (bluetooth.h: only on a Mac with Bluetooth) */
 
 	GtkWidget *net = gtk_menu_new();
