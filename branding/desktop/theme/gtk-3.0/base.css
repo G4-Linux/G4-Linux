@@ -63,7 +63,8 @@ textview text selection, textview text selection:focus, entry selection, entry s
 spinbutton selection {
 	background-color: @g4_highlight; color: @g4_text; }
 iconview:selected, .view:selected { border-radius: 5px; }
-treeview.view:hover { background-color: transparent; }
+/* (not a chosen row: it came after the rule above, so one under the pointer was white on white in a list without the keyboard) */
+treeview.view:hover:not(:selected) { background-color: transparent; }
 treeview.view.cell:selected, treeview.view:selected { border-color: @g4_accent; }
 rubberband, .rubberband, iconview rubberband, .view rubberband { background-color: alpha(@g4_accent, 0.14); border: 1px solid alpha(@g4_accent, 0.6); }
 
@@ -112,7 +113,8 @@ buttonbox.linked button, .linked > button { border-radius: 0; }
 .linked > button:first-child { border-radius: 6px 0 0 6px; }
 .linked > button:last-child { border-radius: 0 6px 6px 0; }
 .linked > button:only-child { border-radius: 6px; }
-messagedialog .dialog-action-area button { border-radius: 6px; margin: 4px; }
+/* (GTK links these buttons, which would leave them without their right edges and outer corners; :nth-child(n) outranks that) */
+messagedialog .dialog-action-area button:nth-child(n) { border-style: solid; border-radius: 6px; margin: 4px; }
 messagedialog .dialog-vbox, messagedialog .dialog-action-area { background-color: @g4_window; }
 messagedialog .dialog-action-area { padding: 4px 12px 12px; }
 messagedialog label.title { font-weight: 600; }
