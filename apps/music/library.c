@@ -12,6 +12,7 @@
  * ~/.local/share/g4linux/music/.
  */
 #include "music.h"
+#include "g4save.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -590,8 +591,14 @@ static void walk(Scan *s, const char *dir, int depth)
 	GPtrArray *subdirs = g_ptr_array_new_with_free_func(g_free);
 	struct dirent *e;
 	while ((e = readdir(d))) {
-		if (e->d_name[0] == '.')
+		if (e->d_name[0] == '.') {
+			/* a song's changed copy, from a save that was cut short: the song itself is there, as it was */
+			struct stat c;
+			if (g_str_has_prefix(e->d_name, ".g4-saving-") && !fstatat(fd, e->d_name, &c, AT_SYMLINK_NOFOLLOW) &&
+			    S_ISREG(c.st_mode) && g4_save_leftover(e->d_name, &c))
+				unlinkat(fd, e->d_name, 0);
 			continue;
+		}
 		gboolean is_dir = e->d_type == DT_DIR, is_file = e->d_type == DT_REG;
 		struct stat st;
 		gboolean have_st = FALSE;
@@ -1324,7 +1331,7 @@ static void write_own(const char *file, GString *o)
 {
 	static gboolean told;
 	g_autoptr(GError) e = NULL;
-	if (g_file_set_contents(file, o->str, o->len, &e)) {
+	if (g4_save_data(file, o->str, o->len, &e)) {
 		told = FALSE;
 		return;
 	}
@@ -1332,7 +1339,7 @@ static void write_own(const char *file, GString *o)
 	if (!told && app_window) {
 		told = TRUE;
 		ui_show_error("Your playlists and play counts couldn't be saved",
-			      g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOSPC)
+			      g_error_matches(e, G_IO_ERROR, G_IO_ERROR_NO_SPACE)
 				      ? "The disk is full. Make some room, then change a playlist to save them again."
 				      : e->message);
 	}

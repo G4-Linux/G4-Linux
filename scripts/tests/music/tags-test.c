@@ -69,6 +69,21 @@ int main(int argc, char **argv)
 		return 2;
 	taglib_set_string_management_enabled(0);
 	const char *dir = argv[1];
+	if (argc == 4) {
+		/* tags-test FILE TITLE N: its title N times (killed part-way, or on a full disk); the title and length after */
+		for (int i = 0; i < atoi(argv[3]); i++) {
+			g_autofree char *t = g_strdup_printf("%s %d", argv[2], i);
+			TagEdit *e = tag_edit_new(argv[1]);
+			tag_edit_set(e, TAG_TITLE, t);
+			g_autoptr(GError) err = NULL;
+			if (!tags_write_one(e, &err)) {
+				g_print("refused: %s\n", err ? err->message : "(no reason given)");
+				return 3;
+			}
+			tag_edit_free(e);
+		}
+		return 0;
+	}
 	char *art = NULL;
 	gsize an;
 	g_autofree char *af = g_build_filename(dir, "art.jpg", NULL);

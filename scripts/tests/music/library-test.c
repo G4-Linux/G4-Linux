@@ -66,6 +66,20 @@ int main(int argc, char **argv)
 		lib_save_stats();
 		g_autofree char *t = read_all(lists), *i = read_all(index);
 		check("what's written is UTF-8", g_utf8_validate(t, -1, NULL) && g_utf8_validate(i, -1, NULL) && *t && *i);
+	} else if (!strcmp(argv[1], "spin")) {
+		/* a playlist changed for ever, until it's killed; 40 songs more, then none */
+		Playlist *p = lib_playlists->pdata[0];
+		for (int i = 0;; i++) {
+			playlist_add(p, lib_find(plain));
+			if (i % 40 == 39)
+				g_ptr_array_set_size(p->paths, 1);
+			lib_save_playlists();
+		}
+	} else if (!strcmp(argv[1], "full")) {
+		playlist_new("One too many");
+		lib_save_playlists();
+		g_print("saved: %s\n", strstr(read_all(lists), "One too many") ? "yes" : "no");
+		return 0;
 	} else if (!strcmp(argv[1], "again")) {
 		check("both playlists are back", lib_playlists->len == 2);
 		Playlist *b = lib_playlists->len == 2 ? lib_playlists->pdata[1] : NULL;

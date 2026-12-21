@@ -8,6 +8,7 @@
  * changed are written).
  */
 #include "music.h"
+#include "g4save.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -120,41 +121,26 @@ static gboolean reads_back(const char *copy, const char *was, TagEdit *e)
 
 gboolean tags_write_one(TagEdit *e, GError **err)
 {
-	/* (a link: the song it leads to is changed, not the link) */
-	g_autofree char *real = realpath(e->path, NULL);
 	struct stat st;
-	if (!real || stat(real, &st))
-		return fail(err, g_strerror(errno));
-	if (access(real, W_OK))
-		return fail(err, "You can't change this file: it's locked, or on a disc that can only be read.");
-	g_autofree char *dir = g_path_get_dirname(real), *base = g_path_get_basename(real);
+	if (stat(e->path, &st))
+		return g4_save_fail(err, errno);
 	struct statvfs v;
-	guint64 need = (guint64)st.st_size + (e->art ? g_bytes_get_size(e->art) : 0) + (1 << 20);
-	if (!statvfs(dir, &v) && (guint64)v.f_bavail * v.f_frsize < need)
-		return fail(err, "The disk is full.");
-	/* TagLib knows a file by its ending; a name starting with a full stop isn't taken for a song. */
-	const char *dot = strrchr(base, '.');
-	g_autofree char *name = g_strdup_printf(".g4-music-%d-%u%s", (int)getpid(), g_random_int(), dot ? dot : "");
-	g_autofree char *copy = g_build_filename(dir, name, NULL);
-	g_autoptr(GFile) from = g_file_new_for_path(real), to = g_file_new_for_path(copy);
-	gboolean ok = g_file_copy(from, to, G_FILE_COPY_ALL_METADATA, NULL, NULL, NULL, err) && change(copy, e, err);
-	if (ok) {
-		int fd = open(copy, O_RDONLY | O_CLOEXEC);
-		ok = fd >= 0 && fsync(fd) == 0;
-		if (fd >= 0)
-			ok = close(fd) == 0 && ok;
-		ok = ok && reads_back(copy, real, e);     /* (TagLib doesn't say when a write fell short) */
-		if (ok) {
-			struct timespec t[2] = {{0, UTIME_NOW}, {0, UTIME_NOW}};
-			utimensat(AT_FDCWD, copy, t, 0);          /* (so it's seen to have changed) */
-			ok = rename(copy, real) == 0;
-		}
-		if (!ok)
-			fail(err, "The change couldn't be written.");
+	guint64 need = (guint64)st.st_size + (e->art ? g_bytes_get_size(e->art) : 0) + 65536;
+	if (!statvfs(e->path, &v) && (guint64)v.f_bavail * v.f_frsize < need)
+		return g4_save_fail(err, ENOSPC);
+	char *copy = g4_save_begin(e->path, err);       /* (hidden, so it isn't taken for a song) */
+	if (!copy)
+		return FALSE;
+	g_autoptr(GFile) from = g_file_new_for_path(e->path), to = g_file_new_for_path(copy);
+	/* (TagLib doesn't say when a write fell short: there was room, and it reads back) */
+	goffset more = 262144 + (e->art ? (goffset)g_bytes_get_size(e->art) : 0);
+	if (!g_file_copy(from, to, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, err) || !g4_save_room(copy, more, err) ||
+	    !change(copy, e, err) || !g4_save_room(copy, 65536, err) ||
+	    (!reads_back(copy, e->path, e) && !fail(err, "The change couldn't be written."))) {
+		g4_save_abandon(copy);
+		return FALSE;
 	}
-	if (!ok)
-		unlink(copy);
-	return ok;
+	return g4_save_commit(copy, e->path, err);
 }
 
 /* ---- Many, away from the window ---- */
@@ -334,7 +320,11 @@ static void take_picture(Info *i, const char *file)
 	char *d = NULL;
 	gsize n = 0;
 	if (!p) {
-		ui_show_error("That isn't a picture Music can use", "Choose a JPEG or PNG picture.");
+		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(i->win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "That isn't a picture Music can use");
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Choose a JPEG or PNG picture.");
+		gtk_dialog_run(GTK_DIALOG(d));
+		gtk_widget_destroy(d);
 		return;
 	}
 	if (!g_file_get_contents(file, &d, &n, NULL))

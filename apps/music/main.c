@@ -21,6 +21,7 @@
  * Settings in ~/.config/g4linux/music.conf.
  */
 #include "music.h"
+#include "g4save.h"
 #include "g4menu.h"
 #include "g4glass.h"
 #include "g4frame.h"
@@ -417,6 +418,7 @@ static void refresh(void)
 				secs += ((Track *)shown->pdata[i])->length;
 			g_autofree char *len = nice_length(secs);
 			g_autofree char *sub = shown->len ? g_strdup_printf("%u song%s, %s", shown->len, shown->len == 1 ? "" : "s", len)
+							  : *q ? g_strdup_printf("No songs here match “%s”.", q)
 							  : g_strdup(page == P_MOST ? "The songs you play most come here."
 										   : "Drag songs here from Songs or an album, or right-click them: Add to Playlist.");
 			gtk_label_set_text(GTK_LABEL(list_sub), sub);
@@ -921,7 +923,6 @@ static GtkWidget *upnext_sw, *upnext_list, *upnext_none, *upnext_clear;
 #define UPNEXT_MAX 100
 
 static void fill_upnext(void);
-static void new_upnext_list(void);
 
 static void on_upnext_row(GtkListBox *l, GtkListBoxRow *r, gpointer u)
 {
@@ -944,53 +945,74 @@ static void on_upnext_clear(GtkButton *b, gpointer u)
 	fill_upnext();
 }
 
-static int upnext_dragged = -1;
+/* Dragging a song to another place. (Followed here, not with GTK's drag and drop: in a popover that loses the
+ * first click after each drag.) */
+static int upnext_dragged = -1, upnext_over = -1;
+static double upnext_x, upnext_y;
 
-static gboolean upnext_fill_soon(gpointer u)
+static void upnext_mark(int k)
+{
+	if (k == upnext_over)
+		return;
+	gtk_list_box_drag_unhighlight_row(GTK_LIST_BOX(upnext_list));
+	upnext_over = k;
+	GtkListBoxRow *r = k >= 0 ? gtk_list_box_get_row_at_index(GTK_LIST_BOX(upnext_list), k) : NULL;
+	if (r)
+		gtk_list_box_drag_highlight_row(GTK_LIST_BOX(upnext_list), r);
+}
+
+static void on_upnext_begin(GtkGestureDrag *g, double x, double y, gpointer u)
+{
+	(void)g; (void)u;
+	upnext_x = x;
+	upnext_y = y;
+	upnext_dragged = upnext_over = -1;
+}
+
+static void on_upnext_update(GtkGestureDrag *g, double dx, double dy, gpointer u)
 {
 	(void)u;
+	GtkListBoxRow *from = gtk_list_box_get_row_at_y(GTK_LIST_BOX(upnext_list), upnext_y);
+	if (upnext_dragged < 0) {
+		if (!from || !gtk_drag_check_threshold(upnext_list, upnext_x, upnext_y, upnext_x + dx, upnext_y + dy))
+			return;
+		upnext_dragged = gtk_list_box_row_get_index(from);
+		gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);     /* (so it isn't a click) */
+		gtk_widget_set_opacity(GTK_WIDGET(from), 0.4);
+	}
+	double y = upnext_y + dy;
+	GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(upnext_sw));
+	double top = gtk_adjustment_get_value(a), page = gtk_adjustment_get_page_size(a);
+	if (y < top + 16)
+		gtk_adjustment_set_value(a, top - 12);
+	else if (y > top + page - 16)
+		gtk_adjustment_set_value(a, top + 12);
+	GtkListBoxRow *r = gtk_list_box_get_row_at_y(GTK_LIST_BOX(upnext_list), y);
+	upnext_mark(r ? gtk_list_box_row_get_index(r) : -1);
+}
+
+static void on_upnext_end(GtkGestureDrag *g, double dx, double dy, gpointer u)
+{
+	(void)g; (void)dx; (void)dy; (void)u;
+	int from = upnext_dragged, to = upnext_over;
+	if (from < 0)
+		return;
+	upnext_mark(-1);
+	upnext_dragged = -1;
+	if (to >= 0 && to != from)
+		player_queue_move(from, to);
 	fill_upnext();
-	return G_SOURCE_REMOVE;
 }
 
-static void on_upnext_drag(GtkWidget *w, GdkDragContext *c, gpointer row)
+static void on_upnext_cancel(GtkGesture *g, GdkEventSequence *seq, gpointer u)
 {
-	(void)w; (void)c;
-	upnext_dragged = gtk_list_box_row_get_index(row);
-}
-
-/* (filled again only now: the row dragged has to last as long as its drag) */
-static void on_upnext_drag_end(GtkWidget *w, GdkDragContext *c, gpointer u)
-{
-	(void)w; (void)c; (void)u;
+	(void)g; (void)seq; (void)u;
+	if (upnext_dragged < 0 || !upnext_list)
+		return;
+	upnext_mark(-1);
 	upnext_dragged = -1;
-	g_idle_add(upnext_fill_soon, NULL);
+	fill_upnext();
 }
-
-static gboolean on_upnext_motion(GtkWidget *w, GdkDragContext *c, int x, int y, guint time, gpointer u)
-{
-	(void)x; (void)u;
-	GtkListBoxRow *r = gtk_list_box_get_row_at_y(GTK_LIST_BOX(w), y);
-	if (r)
-		gtk_list_box_drag_highlight_row(GTK_LIST_BOX(w), r);
-	gdk_drag_status(c, r ? GDK_ACTION_MOVE : 0, time);
-	return TRUE;
-}
-
-static gboolean on_upnext_drop(GtkWidget *w, GdkDragContext *c, int x, int y, guint time, gpointer u)
-{
-	(void)x; (void)u;
-	GtkListBoxRow *r = gtk_list_box_get_row_at_y(GTK_LIST_BOX(w), y);
-	int to = r ? gtk_list_box_row_get_index(r) : -1;
-	gtk_list_box_drag_unhighlight_row(GTK_LIST_BOX(w));
-	gtk_drag_finish(c, to >= 0, FALSE, time);
-	if (to >= 0 && upnext_dragged >= 0)
-		player_queue_move(upnext_dragged, to);
-	upnext_dragged = -1;
-	return TRUE;
-}
-
-static const GtkTargetEntry UPNEXT_TARGET[] = {{(char *)"application/x-g4-music-upnext", GTK_TARGET_SAME_APP, 0}};
 
 static void fill_upnext(void)
 {
@@ -1006,7 +1028,7 @@ static void fill_upnext(void)
 	gtk_widget_set_visible(upnext_clear, next->len > 0);
 	for (guint i = 0; i < next->len; i++) {
 		Track *t = next->pdata[i];
-		GtkWidget *row = gtk_list_box_row_new(), *ev = gtk_event_box_new();
+		GtkWidget *row = gtk_list_box_row_new();
 		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6), *words = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 		gtk_style_context_add_class(gtk_widget_get_style_context(h), "upnext-row");
 		GtkWidget *name = gtk_label_new(t->title), *who = gtk_label_new(t->artist ? t->artist : "");
@@ -1024,33 +1046,17 @@ static void fill_upnext(void)
 		gtk_widget_set_tooltip_text(x, "Remove from Up Next");
 		g_signal_connect(x, "clicked", G_CALLBACK(on_upnext_remove), row);
 		gtk_box_pack_end(GTK_BOX(h), x, FALSE, FALSE, 0);
-		gtk_container_add(GTK_CONTAINER(ev), h);
-		gtk_container_add(GTK_CONTAINER(row), ev);
-		gtk_drag_source_set(ev, GDK_BUTTON1_MASK, UPNEXT_TARGET, 1, GDK_ACTION_MOVE);
-		gtk_drag_source_set_icon_name(ev, "audio-x-generic");
-		g_signal_connect(ev, "drag-begin", G_CALLBACK(on_upnext_drag), row);
-		g_signal_connect(ev, "drag-end", G_CALLBACK(on_upnext_drag_end), NULL);
+		gtk_container_add(GTK_CONTAINER(row), h);
 		gtk_container_add(GTK_CONTAINER(upnext_list), row);
 	}
 	gtk_widget_show_all(upnext_list);
-}
-
-static void new_upnext_list(void)
-{
-	upnext_list = gtk_list_box_new();
-	gtk_list_box_set_selection_mode(GTK_LIST_BOX(upnext_list), GTK_SELECTION_NONE);
-	g_signal_connect(upnext_list, "row-activated", G_CALLBACK(on_upnext_row), NULL);
-	gtk_drag_dest_set(upnext_list, 0, UPNEXT_TARGET, 1, GDK_ACTION_MOVE);
-	g_signal_connect(upnext_list, "drag-motion", G_CALLBACK(on_upnext_motion), NULL);
-	g_signal_connect(upnext_list, "drag-drop", G_CALLBACK(on_upnext_drop), NULL);
-	gtk_container_add(GTK_CONTAINER(upnext_sw), upnext_list);
-	gtk_widget_show_all(upnext_sw);
 }
 
 static void on_upnext_closed(GtkWidget *pop, gpointer u)
 {
 	(void)u;
 	upnext_list = NULL;
+	upnext_dragged = -1;
 	gtk_widget_destroy(pop);
 }
 
@@ -1076,7 +1082,18 @@ static void on_upnext(GtkButton *b, gpointer u)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
 	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 420);
-	new_upnext_list();
+	upnext_list = gtk_list_box_new();
+	gtk_list_box_set_selection_mode(GTK_LIST_BOX(upnext_list), GTK_SELECTION_NONE);
+	g_signal_connect(upnext_list, "row-activated", G_CALLBACK(on_upnext_row), NULL);
+	GtkGesture *drag = gtk_gesture_drag_new(upnext_list);
+	gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+	gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);   /* (before the rows) */
+	g_signal_connect(drag, "drag-begin", G_CALLBACK(on_upnext_begin), NULL);
+	g_signal_connect(drag, "drag-update", G_CALLBACK(on_upnext_update), NULL);
+	g_signal_connect(drag, "drag-end", G_CALLBACK(on_upnext_end), NULL);
+	g_signal_connect(drag, "cancel", G_CALLBACK(on_upnext_cancel), NULL);
+	g_signal_connect_swapped(upnext_list, "destroy", G_CALLBACK(g_object_unref), drag);
+	gtk_container_add(GTK_CONTAINER(sw), upnext_list);
 	gtk_box_pack_start(GTK_BOX(v), sw, TRUE, TRUE, 0);
 	gtk_widget_set_size_request(v, 280, -1);
 	gtk_container_add(GTK_CONTAINER(pop), v);
@@ -1728,7 +1745,7 @@ static void act_export(GtkMenuItem *i, gpointer data)
 	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
 		g_autofree char *f = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d)), *text = playlist_as_m3u(p);
 		g_autoptr(GError) e = NULL;
-		if (f && !g_file_set_contents(f, text, -1, &e))
+		if (f && !g4_save_data(f, text, -1, &e))
 			ui_show_error("The playlist couldn't be exported", e->message);
 	}
 	gtk_widget_destroy(d);
