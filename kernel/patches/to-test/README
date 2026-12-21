@@ -14,7 +14,7 @@ kernel normally and look for "TMDS PLL: Open Firmware's setting" in dmesg and a 
 
 0012-appletouch-quiet-sensors-out-of-the-position.patch: the 2005 PowerBooks' and iBook's USB
 trackpads (appletouch) jitter (a tester's 12-inch 1.5 GHz, PowerBook6,8): since 2014 every
-sensor's noise counts towards the position. To test (Help session, his Mac): this kernel, then
+sensor's noise counts towards the position. To test (Help session, that Mac): this kernel, then
 the pointer with a still finger and slow moves at threshold 5, 7 and 9 (writable at run time in
 /sys/module/appletouch/parameters/threshold), cold and warm.
 

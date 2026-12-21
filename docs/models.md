@@ -1,6 +1,6 @@
 # Every G4 Mac: the model matrix, and what each model needs
 
-For G4 Linux 27 Tasman (docs/plan-27.md, section 1), which supports every G4 Mac (the owner,
+For G4 Linux 27 Tasman (docs/plan-27.md, section 1), which supports every G4 Mac (decided
 18 December): the PowerBook G4 and iBook G4, the iMac G4 and eMac, every Power Mac G4 from
 the PCI Graphics model to the Mirrored Drive Doors, the G4 Cube and the Mac mini G4 (and the
 Xserve G4 runs it too). For each: what it is made of, what G4 Linux does with each part today,
@@ -34,7 +34,7 @@ section 6). Patches 60 and 61 change its ADB trackpad on purpose, as a Mac behav
 | PowerBook3,4 | Titanium DVI, Apr 2002 | 667/800 MHz 7455 | Mobility Radeon 7500 (RV200) | 32 MB | 15.2" 1152x768; DVI (Radeon's own TMDS) |
 | PowerBook3,5 | Titanium, Nov 2002 | 867 MHz/1 GHz 7455 | Mobility Radeon 9000 (RV250) | 32/64 MB | 15.2" 1280x854; DVI (own TMDS) |
 | PowerBook6,1 | 12", Jan 2003 | 867 MHz 7455 | GeForce4 420 Go (NV17) | 32 MB | 12.1" 1024x768 |
-| PowerBook6,2 | 12", Sep 2003 (the owner's) | 1 GHz 7447A | GeForce FX Go5200 (NV34) | 32 MB | 12.1" 1024x768 |
+| PowerBook6,2 | 12", Sep 2003 (the project's own) | 1 GHz 7447A | GeForce FX Go5200 (NV34) | 32 MB | 12.1" 1024x768 |
 | PowerBook6,4 | 12", Apr 2004 | 1.33 GHz 7447 | GeForce FX Go5200 (NV34) | 32 MB | 12.1" 1024x768 |
 | PowerBook6,8 | 12", Jan 2005 (a tester's) | 1.5 GHz 7447A | GeForce FX Go5200 (NV34) | 64 MB | 12.1" 1024x768 |
 | PowerBook5,1 | 17", Jan 2003 | 1 GHz 7455 | GeForce4 440 Go (NV17) | 64 MB | 17" 1440x900 |
@@ -219,9 +219,9 @@ pbbuttonsd's `TPMode=drag` said (tap, and drag after a tap).
 
 ### A tester's jittery pointer (12-inch 1.5 GHz, PowerBook6,8)
 
-What he saw: the pointer "a bit jittery", a "dither" that came back after every start of G4
-Linux, but not under Sorbet Leopard (Mac OS X 10.5) on the same Mac; worse since he had the
-top case off (new fan, re-pasted CPU and GPU, an mSATA caddy). It ran hot ("it has really
+What they saw: the pointer "a bit jittery", a "dither" that came back after every start of G4
+Linux, but not under Sorbet Leopard (Mac OS X 10.5) on the same Mac; worse since the
+top case was off (new fan, re-pasted CPU and GPU, an mSATA caddy). It ran hot ("it has really
 exercised my replacement fan").
 
 What the driver does (appletouch.c, 7.3.9): each report is two rows of capacitive sensors;
@@ -238,11 +238,11 @@ or scrolls. Fountain and Geyser 1 also report a fuzz of 16 (the driver's table),
 libinput uses as its hysteresis (about 1.7 mm with libinput's size hint for Apple pads),
 so the small wobble left is filtered: what gets through is the larger pull of the noise.
 
-The fix, in order, all in a Help session with the tester (who has the Help app):
+The fix, in order, all in a Help session with that Mac's owner (who has the Help app):
 1. **Look, without changing anything:** `g4-report --facts` (the pad's USB id, whether it
    is Fountain, the driver's threshold, "17\" model detected" if noise fooled the size
-   check); then `libinput debug-events --device /dev/input/eventN` while he holds a finger
-   still and then moves slowly: jitter with one finger, or BTN_TOOL_DOUBLETAP flickering.
+   check); then `libinput debug-events --device /dev/input/eventN` while they hold a finger
+   still and then move slowly: jitter with one finger, or BTN_TOOL_DOUBLETAP flickering.
    `echo 1 > /sys/module/appletouch/parameters/debug` logs invalid samples.
 2. **The threshold, live:** `echo 7 > /sys/module/appletouch/parameters/threshold`, then 9.
    This removes phantom fingers but, today, not the pull on the position.
@@ -250,7 +250,7 @@ The fix, in order, all in a Help session with the tester (who has the Help app):
    threshold left out of the position on the Geyser 1/2-handled pads (all the G4 ones;
    the MacBooks' Geyser 3/4 untouched). Compiled against 7.3.9 with G4 Linux's
    configuration, warnings on. Then step 2 again, cold and after half an hour's work.
-4. **Keep what works** for his Mac: `appletouch.threshold=N` on the kernel's command line
+4. **Keep what works** for that Mac: `appletouch.threshold=N` on the kernel's command line
    (appletouch is built in, so modprobe.d can't set it): GRUB_CMDLINE_LINUX in
    /etc/default/grub, then grub-mkconfig. If several 2005 Macs settle on the same value,
    it goes into the kernel's command line for them all.
@@ -294,7 +294,7 @@ PowerBooks' fan control. What there is:
   degrees)".
 - A 12-inch 1.5 GHz (PowerBook6,8) owner, 2007: "without the therm_adt746x module, fan
   management seems to be exactly like under OS X": that is, Mac OS X leaves the chip as
-  Open Firmware set it up. Under Mac OS X his CPU topped out at about 69°C; under Linux
+  Open Firmware set it up. Under Mac OS X that CPU topped out at about 69°C; under Linux
   without the module, 76°C; and "when the CPU temp stays above 70-72 Celsius for some time
   the Powerbook just stops hard".
 - A 15-inch 1.67 GHz owner with iStat Menus, under Mac OS X: fans at 0 rpm "until my
@@ -358,7 +358,7 @@ then set so that the driver starts where Tmin says.
 
 ### What to do
 
-1. **Today, for a tester:** GRUB's Graphics menu, "Safe graphics": Open Firmware's own
+1. **Today:** GRUB's Graphics menu, "Safe graphics": Open Firmware's own
    picture on the DVI screen (no 3D, no effects).
 2. **Patch 10 (boot menu):** a "Mac mini: a DVI screen that stays dark" entry in the CD's
    Graphics submenu, and on installed Macs only when the model is PowerMac10,x
@@ -477,12 +477,12 @@ least 128 MB above it, and GRUB's own image already sits at 2 MiB. The kernel co
 to 0 after GRUB has gone, as before. Only GRUB's start-up changes: on a Mac already
 installed it changes nothing until GRUB is installed again (g4-install's grub-install; a
 Tasman install, since Tasman is a fresh install only), and on the CD it is the CD's GRUB.
-For the 12-inch 6,2 the difference is where GRUB keeps its heap: one CD start with the owner
-confirms it, the first time he tries a Tasman CD.
+For the 12-inch 6,2 the difference is where GRUB keeps its heap: one CD start on it
+confirms it, the first time a Tasman CD is tried.
 
 **Patch 00 moves it into the build** (forge/portage/patches/sys-boot/grub/), with the test
 recorded in its header. Then: rebuild sys-boot/grub in the build root (the CD's
-grub-mkrescue and the installer's grub-install both take it from there), and ask the tester to
+grub-mkrescue and the installer's grub-install both take it from there), and ask that tester to
 try the next test CD (a CD-R fits: Tasman's disc is under 700 MiB).
 
 ## 7. A Help session with a new model: ten minutes
@@ -589,11 +589,11 @@ everything else GPL-2.0-or-later.
 |---|---|---|
 | a tester | PowerBook6,8 (12" 1.5 GHz) | trackpad jitter (section 2: look, threshold live, then the to-test kernel); the pad's USB id; its fan chip and Open Firmware's limits (it runs hot: no change proposed for the 12-inch until seen); sleep hang on lid close (already known: lid blanks the screen now) |
 | a tester | Mac mini (10,1 or 10,2) | DVI on a digital screen: section 4, step by step; Safe graphics meanwhile |
-| a tester | 15" ("2004": PowerBook5,4 †; their 2014 fan readings were on a 1.5 GHz A1106) | the fan chip's Apple settings (Tmin) and Open Firmware's limits, to settle the +5; the RV350's effects at 30 fps (to add it to gpu_proven); DRI3 on EXA ("DRI3 enabled", renderer r300); keyboard light with i2c-dev loaded. Their dual boot (GRUB offered no Leopard on 2026.12.4) is answered by 21e7b41 (an Open Firmware menu before GRUB: press X for Mac OS X): a fresh Tasman install on his dual-boot disk confirms it |
+| a tester | 15" ("2004": PowerBook5,4 †; their 2014 fan readings were on a 1.5 GHz A1106) | the fan chip's Apple settings (Tmin) and Open Firmware's limits, to settle the +5; the RV350's effects at 30 fps (to add it to gpu_proven); DRI3 on EXA ("DRI3 enabled", renderer r300); keyboard light with i2c-dev loaded. Their dual boot (GRUB offered no Leopard on 2026.12.4) is answered by 21e7b41 (an Open Firmware menu before GRUB: press X for Mac OS X): a fresh Tasman install on that dual-boot disk confirms it |
 | a tester | PowerBook6,5 (iBook G4 14", Boot ROM 4.8.7f1) | the next test CD with patch 00 starts without the Open Firmware workaround |
 | a tester | iBook G4 2004 (installed) | Boot ROM version (did it need the workaround?); RV280 effects at 1024x768 |
 | anyone | Titanium, 17-inch, 2005 15", iBook mid 2005, late mini | the † cells, by `g4-report --facts` in ten minutes |
-| The owner | PowerBook6,2 | one start from a Tasman test CD with patch 00 (GRUB's heap moved); patches 60 and 61 on his trackpad (section 2's list); that i2c-dev stays unloaded (`lsmod`); the G4 menu's Restart still saying "the PowerBook" (70) |
+| the project | PowerBook6,2 | one start from a Tasman test CD with patch 00 (GRUB's heap moved); patches 60 and 61 on its trackpad (section 2's list); that i2c-dev stays unloaded (`lsmod`); the G4 menu's Restart still saying "the PowerBook" (70) |
 | anyone with a desktop G4 | each family in the desktop matrix | the ten minutes of section 7 with its desktop lines; sound from the line out (72); a second internal disk if they have one (74); every † |
 | a Mirrored Drive Doors owner | PowerMac3,6 | therm_windtunnel's fan curve against Mac OS X's (section 10) |
 | a Cube owner | PowerMac5,1 | USB sound, the TAU's temperature, a long load with the top clear |
@@ -660,7 +660,7 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
   CPU's temperature from a DS1775, driven by therm_windtunnel (G4 Linux had it off; the
   kernel builder's patch builds it and g4-thermal loads it there). Its author tuned it "upon empirical observations of the
   'AppleFan' driver under Mac OS X", holding the CPU at about 57°C: fan level 11 (slowest)
-  to 55°C, then faster each half degree to full speed past 60°C. He tested it only on a
+  to 55°C, then faster each half degree to full speed past 60°C. It was tested only on a
   2003 dual 1.25 GHz. Its readings are in its own sysfs files (`cpu_temperature`,
   `case_temperature`), which the menu bar's Activity doesn't read yet (it reads
   therm_adt746x's or hwmon's): a small change to shell/stats.h for whoever owns it. The
@@ -708,7 +708,7 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
   Cancel, Shut Down). Plan, for whoever owns the shell and the login window:
   `HandlePowerKey=ignore` in apps/lock/logind-g4linux.conf, and g4-shell (and g4-login)
   take XF86PowerOff to the Shut Down question. It changes the 12-inch's button too, so it
-  waits for the owner. The ADC display's brightness buttons are the appledisplay driver's.
+  waits for a decision. The ADC display's brightness buttons are the appledisplay driver's.
 - **pbbuttonsd on the Yikes:** a CUDA Mac has no PMU for it, so it would fail at every
   start. Plan: g4-setup enables it only where /dev/pmu exists, or its conf.d returns early.
 
