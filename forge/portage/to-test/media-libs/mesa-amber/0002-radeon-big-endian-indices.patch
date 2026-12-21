@@ -1,0 +1,50 @@
+r200 and r100 (Mesa Amber 21.3.9): right triangle indices on big-endian
+
+Short strips and fans are drawn as triangles with 16-bit indices, added one after another
+to a buffer the chip fetches as byte-swapped 32-bit words. EMIT_ELT allows for that;
+EMIT_TWO_ELTS wrote two indices as one 32-bit word, right only at an even place. After an
+odd number of indices (one triangle is three) every pair that followed was exchanged with
+its neighbours: wrong triangles.
+
+Checked: Amber's own macros, run as big-endian PowerPC code and read back as the chip
+does: 14 of 32 starts and counts wrong before, none after. Not run on a real Radeon.
+glxgears draws only quads and quad strips (even counts), so this is probably NOT the
+corruption reported on a Mac mini. To try: put this file in
+forge/portage/patches/media-libs/mesa-amber/ and rebuild mesa-amber.
+
+diff -ru a/src/mesa/drivers/dri/r200/r200_tcl.c b/src/mesa/drivers/dri/r200/r200_tcl.c
+--- a/src/mesa/drivers/dri/r200/r200_tcl.c
++++ b/src/mesa/drivers/dri/r200/r200_tcl.c
+@@ -227,7 +227,14 @@
+ 	(void)rmesa; } while (0)
+ #endif
+ 
++#ifdef MESA_BIG_ENDIAN
++/* One 32-bit write is the right order only at an even place: one index each. */
++#define EMIT_TWO_ELTS(dest, offset, x, y) do {			\
++	EMIT_ELT(dest, offset, x);				\
++	EMIT_ELT(dest, (offset) + 1, y); } while (0);
++#else
+ #define EMIT_TWO_ELTS(dest, offset, x, y)  *(GLuint *)((dest)+offset) = ((y)<<16)|(x);
++#endif
+ 
+ 
+ 
+diff -ru a/src/mesa/drivers/dri/radeon/radeon_tcl.c b/src/mesa/drivers/dri/radeon/radeon_tcl.c
+--- a/src/mesa/drivers/dri/radeon/radeon_tcl.c
++++ b/src/mesa/drivers/dri/radeon/radeon_tcl.c
+@@ -218,7 +218,14 @@
+ 	(void)rmesa; } while (0)
+ #endif
+ 
++#ifdef MESA_BIG_ENDIAN
++/* One 32-bit write is the right order only at an even place: one index each. */
++#define EMIT_TWO_ELTS(dest, offset, x, y) do {			\
++	EMIT_ELT(dest, offset, x);				\
++	EMIT_ELT(dest, (offset) + 1, y); } while (0);
++#else
+ #define EMIT_TWO_ELTS(dest, offset, x, y)  *(GLuint *)(dest+offset) = ((y)<<16)|(x);
++#endif
+ 
+ 
+ 

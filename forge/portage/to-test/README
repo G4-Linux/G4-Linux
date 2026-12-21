@@ -8,3 +8,13 @@ GeForce4 driver (nouveau_vieux) on big-endian: vertex colours as floats in softw
 TnL, byte and short vertex arrays through the CPU, no 16-bit texels. For the iMac G4s,
 the first eMac, the GeForce Power Mac G4s and the GeForce4 Go PowerBooks (6,1 and 5,1).
 The patch's own header says how to try it.
+
+media-libs/mesa-amber/0002-radeon-big-endian-indices.patch: Mesa Amber's Radeon drivers
+(r100, r200) on big-endian: wrong triangles after an odd number of 16-bit indices. For
+the Radeon 7000 to 9200 Macs. scripts/tests/gl/r200-look.sh on a Mac mini or an iBook G4
+shows glxgears each way.
+
+x11-drivers/xf86-video-ati/0002-real-vram-test-option.patch: Option "RealVRAM", off unless
+set: the Radeon driver counts a 32 MB card's own memory, not its 128 MB PCI window. A test,
+not a fix. scripts/tests/gl/vram-look.py measures it before and after on a 32 MB Radeon
+(Mac mini, iBook G4), with no new driver.

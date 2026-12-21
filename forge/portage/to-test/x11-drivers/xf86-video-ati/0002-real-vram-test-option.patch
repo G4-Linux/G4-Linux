@@ -1,0 +1,49 @@
+A test option, off unless asked for: Option "RealVRAM" (32 MB Radeons before R600)
+
+The kernel's DRM_RADEON_GEM_INFO gives vram_visible as the size of the card's PCI window,
+not of its memory: 128 MB on a Mac mini G4 whose Radeon 9200 has 32. The driver takes it
+for the card's memory, so it lets X's pixmaps into video memory, which it means to do only
+above 32 MB, and sets the limit for one batch of drawing at about 100 MB. With the option
+on it uses the smaller of the two sizes; so on a 32 MB card pixmaps stay in system memory
+until OpenGL asks for one (radeon_dri2.c), and the limit is the card's.
+
+Not a fix: whether it helps or slows the desktop is what scripts/tests/gl/vram-look.py
+measures. That needs no new driver: on a 32 MB card its Option "EXAPixmaps" "off", which
+the driver has always had, is the part of this that matters. (The other part, the limit,
+can only be reached by a batch that writes to more than about 24 MB of buffers: a 1080p
+frame's colour and depth are 16.) Compiled, not run on a Radeon.
+
+diff -ru a/src/radeon.h b/src/radeon.h
+--- a/src/radeon.h
++++ b/src/radeon.h
+@@ -163,6 +163,7 @@
+     OPTION_SW_CURSOR,
+     OPTION_PAGE_FLIP,
+     OPTION_EXA_PIXMAPS,
++    OPTION_REAL_VRAM,
+     OPTION_COLOR_TILING,
+     OPTION_COLOR_TILING_2D,
+ #ifdef RENDER
+diff -ru a/src/radeon_kms.c b/src/radeon_kms.c
+--- a/src/radeon_kms.c
++++ b/src/radeon_kms.c
+@@ -86,6 +86,7 @@
+ #endif
+     { OPTION_EXA_VSYNC,      "EXAVSync",         OPTV_BOOLEAN, {0}, FALSE },
+     { OPTION_EXA_PIXMAPS,    "EXAPixmaps",	 OPTV_BOOLEAN,   {0}, FALSE },
++    { OPTION_REAL_VRAM,      "RealVRAM",         OPTV_BOOLEAN,   {0}, FALSE },
+     { OPTION_ZAPHOD_HEADS,   "ZaphodHeads",      OPTV_STRING,  {0}, FALSE },
+     { OPTION_SWAPBUFFERS_WAIT,"SwapbuffersWait", OPTV_BOOLEAN, {0}, FALSE },
+     { OPTION_DELETE_DP12,    "DeleteUnusedDP12Displays", OPTV_BOOLEAN, {0}, FALSE},
+@@ -2001,6 +2002,11 @@
+ 	if (!drmCommandWriteRead(pRADEONEnt->fd, DRM_RADEON_GEM_INFO, &mminfo, sizeof(mminfo)))
+ 	{
+ 	    info->vram_size = mminfo.vram_visible;
++	    /* The kernel's "visible" is the PCI window's size, which on the chips before
++	     * the R600 can be more than the card has (128 MB for a 32 MB Radeon 9200). */
++	    if (xf86ReturnOptValBool(info->Options, OPTION_REAL_VRAM, FALSE) &&
++		info->vram_size > mminfo.vram_size)
++		info->vram_size = mminfo.vram_size;
+ 	    info->gart_size = mminfo.gart_size;
+ 	    xf86DrvMsg(pScrn->scrnIndex, X_INFO,
+ 		       "mem size init: gart size :%llx vram size: s:%llx visible:%llx\n",
