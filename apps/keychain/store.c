@@ -53,6 +53,19 @@ sqlite3 *kc_store_open(const char *path)
 	return db;
 }
 
+/* How much is in it. -1: that couldn't be read. */
+int kc_store_rows(sqlite3 *db, sqlite3_int64 *n)
+{
+	sqlite3_stmt *s = NULL;
+	if (sqlite3_prepare_v2(db, "SELECT (SELECT count(*) FROM meta) + (SELECT count(*) FROM items)", -1, &s, NULL) != SQLITE_OK)
+		return -1;
+	int rc = sqlite3_step(s);
+	if (rc == SQLITE_ROW)
+		*n = sqlite3_column_int64(s, 0);
+	sqlite3_finalize(s);
+	return rc == SQLITE_ROW ? 0 : -1;
+}
+
 int kc_meta_get(sqlite3 *db, const char *k, void *buf, size_t size, size_t *len)
 {
 	sqlite3_stmt *s = NULL;

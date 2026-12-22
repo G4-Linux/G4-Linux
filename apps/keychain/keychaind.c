@@ -128,11 +128,13 @@ static int unwrap_master(const char *pw, unsigned char into[KC_KEY])
 	return ok ? 0 : -1;
 }
 
+/* Only a store that's surely empty is a new one. One that can't be read just now, or is damaged, isn't: a new key in the
+ * place of its own would shut everything in it for good. (Then the login password doesn't open it, and Passwords offers a
+ * new keychain, with this one kept aside.) */
 static bool have_keychain(void)
 {
-	unsigned char w[KC_SEALED(KC_KEY)];
-	size_t wl = 0;
-	return kc_meta_get(db, "wrapped", w, sizeof w, &wl) == 0 && wl == sizeof w;
+	sqlite3_int64 rows = 0;
+	return kc_store_rows(db, &rows) != 0 || rows > 0;
 }
 
 static int make_keychain(const char *pw)

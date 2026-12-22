@@ -46,6 +46,7 @@ typedef struct {
 } KcRow;
 
 sqlite3 *kc_store_open(const char *path);
+int kc_store_rows(sqlite3 *db, sqlite3_int64 *n);
 int kc_meta_get(sqlite3 *db, const char *k, void *buf, size_t size, size_t *len);
 int kc_meta_set(sqlite3 *db, const char *k, const void *v, size_t len);
 int kc_meta_int(sqlite3 *db, const char *k, sqlite3_int64 *v);
