@@ -920,11 +920,21 @@ static gboolean asked(void)
 	return up;
 }
 
+/* A panel that's still open goes before its window does. (It gives the keyboard back to what had it: with the window
+ * half taken apart, GTK would go on with something that's gone.) */
+static void panel_away(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	if (GTK_IS_POPOVER(w))
+		gtk_widget_hide(w);
+}
+
 /* May the window close? Asks about unsaved changes: Save, Don't Save or Cancel. */
 static gboolean doc_may_close(Doc *d)
 {
 	if (asked())
 		return FALSE;
+	gtk_container_forall(GTK_CONTAINER(d->win), panel_away, NULL);
 	if (d->loading || !edited(d) || (!d->path && gtk_text_buffer_get_char_count(tb(d)) == 0))
 		return TRUE;
 	if (d->asking)
