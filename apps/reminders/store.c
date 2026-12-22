@@ -618,6 +618,8 @@ Reminder *rem_reminder_new(List *l, const char *title)
 	return r;
 }
 
+void (*rem_not_saved)(void);
+
 gboolean rem_reminder_save(Reminder *r)
 {
 	write_fields(r);
@@ -629,7 +631,10 @@ gboolean rem_reminder_save(Reminder *r)
 	gboolean ok = g_file_set_contents(r->path, text, -1, &e);
 	file_undo_end(c);
 	free(text);
+	r->failed = !ok;
 	if (!ok) {
+		if (rem_not_saved)
+			rem_not_saved();
 		g_printerr("g4-reminders: %s\n", e->message);
 		g_clear_error(&e);
 		return FALSE;

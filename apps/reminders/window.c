@@ -115,7 +115,7 @@ static void update_side(void)
 	fill_lists();
 }
 
-static gboolean ask_yes(const char *what, const char *why, const char *yes)
+static gboolean ask_yes(const char *what, const char *why, const char *yes, int normally)
 {
 	GtkWidget *m = gtk_message_dialog_new(w.win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
@@ -124,7 +124,7 @@ static gboolean ask_yes(const char *what, const char *why, const char *yes)
 	gtk_window_set_title(GTK_WINDOW(m), _("Reminders"));
 	gtk_dialog_add_button(GTK_DIALOG(m), "_Cancel", GTK_RESPONSE_CANCEL);
 	add_class(gtk_dialog_add_button(GTK_DIALOG(m), yes, GTK_RESPONSE_ACCEPT), "destructive-action");
-	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
+	gtk_dialog_set_default_response(GTK_DIALOG(m), normally);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 	return r == GTK_RESPONSE_ACCEPT;
@@ -138,6 +138,41 @@ static void tell(const char *what, const char *why)
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", why);
 	gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
+}
+
+/* ---- What can't be written (the disk is full...) stays on the screen, and that's said ---- */
+
+static guint saying;
+
+static gboolean say_not_saved(gpointer u)
+{
+	(void)u;
+	tell(_("The change couldn’t be saved."), _("The disk may be full."));
+	saying = 0;
+	return G_SOURCE_REMOVE;
+}
+
+/* (after whatever is going on: the keyboard may be leaving a title just now) */
+static void on_not_saved(void)
+{
+	if (!saying)
+		saying = g_idle_add(say_not_saved, NULL);
+}
+
+/* Those are tried once more, before Reminders closes. FALSE: some still can't be, and somebody wants to keep them. */
+static gboolean may_close(void)
+{
+	gboolean all = TRUE;
+	for (guint i = 0; i < rem_reminders()->len; i++) {
+		Reminder *r = rem_reminders()->pdata[i];
+		if (r->failed && !rem_reminder_save(r))
+			all = FALSE;
+	}
+	if (saying)     /* (asked about below instead) */
+		g_source_remove(saying);
+	saying = 0;
+	return all || ask_yes(_("Some changes can’t be saved. Close Reminders anyway?"), _("The disk may be full."), _("_Close Anyway"),
+			      GTK_RESPONSE_CANCEL);
 }
 
 static gboolean matches(Reminder *r, const char *q)
@@ -948,7 +983,7 @@ static void cmd_delete(void)
 		g_autofree char *what = g_strdup_printf("Delete “%s” and its %u subtask%s?", r->title, subs->len,
 							subs->len == 1 ? "" : "s");
 		g_autofree char *path = g_strdup(r->path);
-		if (!ask_yes(what, NULL, "_Delete"))
+		if (!ask_yes(what, NULL, "_Delete", GTK_RESPONSE_ACCEPT))
 			return;
 		/* While it asked, the rows may have been made again, another been chosen, or this one gone. */
 		r = by_path(path);
@@ -1137,7 +1172,7 @@ static void delete_list(List *l)
 	g_autofree char *why = n ? g_strdup_printf("Its %d reminder%s will be deleted too.", n, n == 1 ? "" : "s") : NULL;
 	g_autofree char *id = g_strdup(l->id);
 	/* (it may have gone while this asked) */
-	if (!ask_yes(what, why, "_Delete") || !(l = rem_list_by_id(id)))
+	if (!ask_yes(what, why, "_Delete", GTK_RESPONSE_ACCEPT) || !(l = rem_list_by_id(id)))
 		return;
 	settle_typing();
 	clear_items();
@@ -1809,6 +1844,10 @@ static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 {
 	(void)wd; (void)e; (void)u;
 	settle_typing();
+	if (!may_close()) {
+		refresh(NULL);
+		return TRUE;
+	}
 	settings_save();
 	return FALSE;
 }
@@ -2161,6 +2200,7 @@ static void on_startup(GApplication *app, gpointer u)
 		w.view = V_TODAY;
 	refresh(NULL);
 	gtk_window_set_focus(w.win, NULL);
+	rem_not_saved = on_not_saved;
 	rem_watch(G_CALLBACK(on_files_changed), NULL);
 	const char *test = g_getenv("G4_REMINDERS_TEST");
 	if (test && *test) {

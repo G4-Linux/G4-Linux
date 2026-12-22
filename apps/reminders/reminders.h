@@ -47,6 +47,7 @@ struct Reminder {
 	gint64 created;
 	gint64 stamp;           /* the file's, when last read or written */
 	gboolean unsaved;       /* new, and not yet written */
+	gboolean failed;        /* its last change couldn't be written: it's only here */
 };
 
 /* The colours a list can have: the G4's rainbow, and two quieter ones. */
@@ -67,6 +68,7 @@ void rem_list_set_colour(List *l, const char *colour);
 void rem_list_delete(List *l);
 Reminder *rem_reminder_new(List *l, const char *title);
 gboolean rem_reminder_save(Reminder *r);
+extern void (*rem_not_saved)(void);           /* called when one can't be written (the window says so) */
 /* Done: TRUE if it repeats, and so is now due its next time (this one is kept, completed, on its own). */
 gboolean rem_reminder_complete(Reminder *r);
 void rem_reminder_delete(Reminder *r);        /* its subtasks too */

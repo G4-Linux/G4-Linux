@@ -7,7 +7,9 @@ static GtkWidget *info;         /* (a window's pop-ups aren't among its children
 #include "window.c"
 #include <glib/gstdio.h>
 #include <libical/ical.h>
+#include <signal.h>
 #include <stdio.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #define DONE (-1)
@@ -358,9 +360,11 @@ static int s_info_time(int n)
 			return 1;
 		g_autoptr(GPtrArray) all = g_ptr_array_new();
 		collect(info, all);
+		GtkWidget *time = NULL;
 		for (guint i = 0; i < all->len; i++)
 			if (GTK_IS_CHECK_BUTTON(all->pdata[i]) && !g_strcmp0(gtk_button_get_label(all->pdata[i]), "At a Time"))
-				gtk_toggle_button_set_active(all->pdata[i], TRUE);
+				time = all->pdata[i];
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(time), TRUE);
 		/* (afresh: some of it was made again) */
 		g_ptr_array_set_size(all, 0);
 		collect(info, all);
@@ -447,6 +451,58 @@ static int s_show(int n)
 	return DONE;
 }
 
+/* No room on the disk: nothing more can be written, for a while. */
+static void disk_full(gboolean full)
+{
+	struct rlimit l;
+	signal(SIGXFSZ, SIG_IGN);
+	getrlimit(RLIMIT_FSIZE, &l);
+	l.rlim_cur = full ? 0 : l.rlim_max;
+	setrlimit(RLIMIT_FSIZE, &l);
+}
+
+/* A title changed then: it says that it isn't saved; Close asks, and stays; and with room again, Close saves it. */
+static int s_full(int n)
+{
+	static int waited;
+	GtkWidget *d = sheet();
+	switch (n) {
+	case 0:
+		pick(milk);
+		gtk_widget_grab_focus(selected_item()->entry);
+		gtk_entry_set_text(GTK_ENTRY(selected_item()->entry), "Milk and honey");
+		disk_full(TRUE);
+		from_menu("new-reminder");
+		return 1;
+	case 1:
+		if (!d && ++waited < 20)
+			return 1;
+		disk_full(FALSE);
+		check(d != NULL, "a change that can't be saved: it says so");
+		if (!d)
+			return DONE;
+		disk_full(TRUE);
+		answer(d);
+		from_menu("close");
+		return 2;
+	case 2:
+		if (!d || waited++ < 30)
+			return 2;
+		disk_full(FALSE);
+		check(w.win && kept("SUMMARY:Milk and honey") == 0, "Close asks first");
+		gtk_dialog_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+		return 3;
+	case 3:
+		if (d || waited++ < 40)
+			return 3;
+		check(gtk_widget_get_mapped(GTK_WIDGET(w.win)), "and Cancel keeps it open");
+		from_menu("close");
+	}
+	return ENDS;
+}
+
+static void s_full_after(void) { check(kept("SUMMARY:Milk and honey") == 1, "with room on the disk again, Close saves it"); }
+
 /* Close while it asks. */
 static int s_close(int n)
 {
@@ -489,7 +545,7 @@ static const struct {
 	{"twice", s_twice, NULL}, {"info-delete", s_info_delete, NULL},
 	{"info-close", s_info_close, s_info_close_after}, {"info-time", s_info_time, s_info_time_after},
 	{"title-new", s_title_new, NULL}, {"title-indent", s_title_indent, NULL},
-	{"title-close", s_title_close, s_title_close_after}, {"show", s_show, NULL},
+	{"title-close", s_title_close, s_title_close_after}, {"show", s_show, NULL}, {"full", s_full, s_full_after},
 };
 static guint now_at;
 
