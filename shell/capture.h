@@ -351,8 +351,7 @@ static void thumb_open(void)
 		return;
 	}
 	g_autofree char *q = g_shell_quote(th.file);
-	g_autofree char *cmd = th.video ? g_strdup_printf("xdg-open %s || g4-run media vlc %s", q, q)
-					: g_strdup_printf("exec g4-pictures %s", q);
+	g_autofree char *cmd = g_strdup_printf(th.video ? "exec xdg-open %s" : "exec g4-pictures %s", q);
 	run(cmd);
 }
 
@@ -1828,8 +1827,7 @@ static void rec_note_act(const char *key, gpointer data)
 {
 	const char *file = data;
 	g_autofree char *q = g_shell_quote(file);
-	g_autofree char *cmd = !strcmp(key, "show") ? g_strdup_printf("exec g4-files %s", q)
-						    : g_strdup_printf("xdg-open %s || g4-run media vlc %s", q, q);
+	g_autofree char *cmd = g_strdup_printf(!strcmp(key, "show") ? "exec g4-files %s" : "exec xdg-open %s", q);
 	run(cmd);
 }
 
