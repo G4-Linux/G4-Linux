@@ -67,7 +67,7 @@ start_screen() {
 	local i
 	if [ -z "$(saved_procs xvfb)" ]; then
 		rm -f "$T/display"
-		setsid Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp +extension RANDR +extension XVideo 5> "$T/display.new" > "$T/xvfb.log" 2>&1 < /dev/null &
+		setsid Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp -noreset +extension RANDR +extension XVideo 5> "$T/display.new" > "$T/xvfb.log" 2>&1 < /dev/null &
 		save_proc xvfb $!
 		for i in $(seq 300); do [ -s "$T/display.new" ] && break; sleep .2; done
 		mv "$T/display.new" "$T/display"
@@ -80,9 +80,15 @@ start_screen() {
 		export DBUS_SESSION_BUS_ADDRESS=$(cat "$T/bus")
 	fi
 	if [ -z "$(saved_procs wm)" ]; then
-		setsid "$T/wm/g4-wm" > "$T/wm.log" 2>&1 < /dev/null &
-		save_proc wm $!
-		for i in $(seq 300); do xprop -root _NET_SUPPORTING_WM_CHECK 2> /dev/null | grep -q 'window id' && break; sleep .2; done
+		i=$((SECONDS + 120))
+		until xprop -root _NET_SUPPORTING_WM_CHECK 2> /dev/null | grep -q 'window id'; do
+			[ $SECONDS -lt $i ] || { echo "no window manager: $(tail -n 1 "$T/wm.log")"; exit 1; }
+			if [ -z "$(saved_procs wm)" ]; then     # (again, if a busy machine's screen turned it away)
+				setsid "$T/wm/g4-wm" > "$T/wm.log" 2>&1 < /dev/null &
+				save_proc wm $!
+			fi
+			sleep .2
+		done
 		xset r off
 	fi
 	echo "started on $DISPLAY"
