@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Files' windows closed with work of theirs still to come, or just done: Get Info on folders, once the size has been counted and while it
-# still is; one whose copy asks what to do about a name that's taken. Files must live through all of it, with the desktop
-# and whatever it is copying. A screen, a bus and a home of its own; Files under the memory checker. In the build VM:
+# still is; Columns, as something is chosen; one whose copy asks what to do about a name that's taken. Files must live through all of it,
+# with the desktop and whatever it is copying. A screen, a bus and a home of its own; Files under the memory checker. In the build VM:
 #   scripts/tests/files-info.sh [APPS/FILES]
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd) A=$(cd "${1:-$S/apps/files}" && pwd) W=${INFO_DIR:-}
@@ -38,6 +38,23 @@ one() { # one WHAT FOLDER KEY SECONDS: everything in FOLDER chosen, Get Info, SE
 	else echo "   FAILED: $1 (of $n windows $(infos | wc -l) are left; Files $(kill -0 $P 2>/dev/null && echo runs || echo stopped))"; grep -aE -m1 -A7 'ERROR: AddressSanitizer|CRITICAL' $W/log | cut -c1-150; bad=1; fi
 	kill $P 2>/dev/null; wait $P 2>/dev/null; P=
 }
+columns() { # a window in Columns, closed in the same moment as something is chosen in it: the columns would have moved along just after
+	local a w _; $W/files/g4-files $W/few > $W/log 2>&1 & P=$!
+	for _ in $(seq 80); do xdotool search --onlyvisible --name "^few\$" > /dev/null 2>&1 && break; sleep .25; done; sleep 1; a=$(windows)
+	$W/files/g4-files --view columns $W/many > $W/log2 2>&1; for _ in $(seq 40); do xdotool search --onlyvisible --name "^many\$" > /dev/null 2>&1 && break; sleep .25; done; sleep 2
+	w=$(windows | grep -vxF "$a" | tail -1); python3 - "$w" <<-'P'
+		import sys
+		from gi.repository import Gio, GLib
+		bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+		for a in "select-all", "close-tab":
+		    bus.call("org.g4linux.Files", sys.argv[1], "org.gtk.Actions", "Activate", GLib.Variant("(sava{sv})", (a, [], {})), None, 0, -1, None, None)
+		bus.flush_sync(None)
+	P
+	sleep 2
+	if [ -n "$w" ] && [ "$(windows)" = "$a" ] && kill -0 $P 2>/dev/null && ! grep -aqE 'ERROR: AddressSanitizer|CRITICAL' $W/log; then echo "   ok: a window in Columns, closed as something is chosen"
+	else echo "   FAILED: a window in Columns, closed as something is chosen (Files $(kill -0 $P 2>/dev/null && echo runs || echo stopped))"; grep -aE -m1 -A7 'ERROR: AddressSanitizer|CRITICAL' $W/log | cut -c1-150; bad=1; fi
+	kill $P 2>/dev/null; wait $P 2>/dev/null; P=
+}
 question() { # a copy asks about a name that's taken, and its window is closed instead (from the menu bar). A copy left waiting keeps Files going for ever
 	local a b q _; $W/files/g4-files $W/few > $W/log 2>&1 & P=$!
 	for _ in $(seq 80); do xdotool search --onlyvisible --name "^few\$" > /dev/null 2>&1 && break; sleep .25; done; sleep 1; a=$(windows | tail -1); act "$a" select-all; sleep .5; act "$a" copy; sleep .5
@@ -49,6 +66,7 @@ question() { # a copy asks about a name that's taken, and its window is closed i
 	kill $P 2>/dev/null; wait $P 2>/dev/null; P=
 }
 question
+columns
 one "the size counted, closed with Escape" $W/few Escape 2
 one "the size counted, closed with Command-W" $W/few super+w 2
 one "still counting, closed with Escape" $W/many Escape 0

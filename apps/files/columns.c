@@ -336,6 +336,9 @@ static void col_sel_changed(GtkTreeSelection *s, Col *col)
 void columns_set_root(Columns *c, GtkTreeModel *model, GFile *root)
 {
 	truncate_to(c, 0);
+	if (c->scroll_id)          /* (its window may be closing) */
+		g_source_remove(c->scroll_id);
+	c->scroll_id = 0;
 	c->active = 0;
 	if (model && root)
 		col_add(c, root, model);
