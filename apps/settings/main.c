@@ -64,13 +64,13 @@ static Pane panes[] = {
 #define N_PANES G_N_ELEMENTS(panes)
 
 static GtkWidget *stack, *home, *back_button, *forward_button, *search, *account_name_label, *face_area;
-static GtkWidget *tiles[N_PANES];
+static GtkWidget *tiles[N_PANES], *bands[2];
 static Pane *current;               /* NULL: Show All */
 static GPtrArray *history;          /* Pane * (NULL for Show All), for back and forward */
 static guint here;                  /* where in it */
 
 #define WINDOW_W 668
-#define COLUMNS 8                   /* Show All's pictures to a row */
+#define COLUMNS 8                   /* Show All's pictures to a row: fewer with text too large for that (place_tiles) */
 #define TILE 40                     /* ...their size, and their symbols' */
 #define TILE_GLYPH 24
 #define MAX_H 640                   /* a pane's height, at most (fit_window keeps it on the screen) */
@@ -440,13 +440,20 @@ static Pane *pane_named(const char *id)
 	return NULL;
 }
 
-/* The pane's page, scrolled if it's taller than the screen has room for. */
-static GtkWidget *make_page(Pane *p)
+/* What scrolls if it's taller than the screen has room for */
+static GtkWidget *scrolled(void)
 {
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
 	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), MAX_H);
+	return scroll;
+}
+
+/* The pane's page */
+static GtkWidget *make_page(Pane *p)
+{
+	GtkWidget *scroll = scrolled();
 	gtk_style_context_add_class(gtk_widget_get_style_context(scroll), "g4s-content");
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	g_object_set(col, "margin-start", 24, "margin-end", 24, "margin-top", 6, "margin-bottom", 20, NULL);
@@ -456,16 +463,11 @@ static GtkWidget *make_page(Pane *p)
 	return scroll;
 }
 
-/* The window the height of what it shows, as the Mac's settings window does: within
- * the screen's room between the menu bar and the Dock, and moved up if its bottom would
- * go past it. */
-static void fit_window(void)
+/* The screen's room for the window, between the menu bar and the Dock. (Before it is shown, on the
+ * screen it will open on: so that it opens at its size at once, rather than opening at another, then
+ * laid out and drawn again.) */
+static GdkRectangle screen_area(void)
 {
-	GtkWidget *child = gtk_stack_get_visible_child(GTK_STACK(stack));
-	if (!child)
-		return;
-	/* (Before it is shown, on the screen it will open on: so that it opens at its size
-	 * at once, rather than opening at another, then laid out and drawn again.) */
 	GdkWindow *gw = gtk_widget_get_window(settings_window);
 	GdkDisplay *dpy = gdk_display_get_default();
 	GdkMonitor *mon = gw ? gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw) : gdk_display_get_primary_monitor(dpy);
@@ -474,35 +476,52 @@ static void fit_window(void)
 	GdkRectangle area = {0, 0, 1024, 768};
 	if (mon)
 		gdk_monitor_get_workarea(mon, &area);
-	int min, nat, tmin, tnat;
-	gtk_widget_get_preferred_height_for_width(child, WINDOW_W, &min, &nat);
+	return area;
+}
+
+/* The window the height of what it shows, as the Mac's settings window does: within
+ * the screen's room, and moved up if its bottom would go past it. With larger text it is as wide as
+ * what it shows needs, and what is wider than the screen scrolls sideways. */
+static void fit_window(void)
+{
+	GtkWidget *child = gtk_stack_get_visible_child(GTK_STACK(stack));
+	if (!child)
+		return;
+	GdkRectangle area = screen_area();
+	int min, nat, tmin, tnat, w;
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(child), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_widget_get_preferred_width(child, &w, NULL);
+	if (w > area.width)
+		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(child), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+	w = MIN(MAX(w, WINDOW_W), area.width);
+	gtk_widget_get_preferred_height_for_width(child, w, &min, &nat);
 	/* (A pane's own column, margins and all: the scrolled window asks a little less of it than
 	 * it takes, so a pane that fits would scroll.) */
-	if (GTK_IS_SCROLLED_WINDOW(child)) {
-		GtkWidget *view = gtk_bin_get_child(GTK_BIN(child));
-		GtkWidget *col = GTK_IS_BIN(view) ? gtk_bin_get_child(GTK_BIN(view)) : NULL;
-		int cmin, cnat;
-		if (col) {
-			gtk_widget_get_preferred_height_for_width(col, WINDOW_W, &cmin, &cnat);
-			nat = MAX(nat, cnat);
-		}
+	GtkWidget *view = gtk_bin_get_child(GTK_BIN(child));
+	GtkWidget *col = GTK_IS_BIN(view) ? gtk_bin_get_child(GTK_BIN(view)) : NULL;
+	int cmin, cnat;
+	if (col) {
+		gtk_widget_get_preferred_height_for_width(col, w, &cmin, &cnat);
+		nat = MAX(nat, cnat);
 	}
 	GtkWidget *bar = g_object_get_data(G_OBJECT(settings_window), "toolbar");
-	gtk_widget_get_preferred_height_for_width(bar, WINDOW_W, &tmin, &tnat);
+	gtk_widget_get_preferred_height_for_width(bar, w, &tmin, &tnat);
 	if (footer && gtk_widget_get_visible(footer)) {   /* (the lock and "?" under the pane) */
 		int fmin, fnat;
-		gtk_widget_get_preferred_height_for_width(footer, WINDOW_W, &fmin, &fnat);
+		gtk_widget_get_preferred_height_for_width(footer, w, &fmin, &fnat);
 		tnat += fnat;
 	}
 	int room = area.height - 34 - tnat;        /* (34: the window's title bar, and a little air) */
 	int h = tnat + MIN(MAX(nat, 200) + 6, room);     /* (+6: no scroll bar for a pane that fits) */
-	gtk_window_resize(GTK_WINDOW(settings_window), WINDOW_W, h);
+	gtk_window_resize(GTK_WINDOW(settings_window), w, h);
 	if (!gtk_widget_get_mapped(settings_window))
 		return;                 /* (where it goes: GTK_WIN_POS_CENTER, as it is shown) */
 	int x, y;
 	gtk_window_get_position(GTK_WINDOW(settings_window), &x, &y);
-	if (y + h + 30 > area.y + area.height)
-		gtk_window_move(GTK_WINDOW(settings_window), x, MAX(area.y, area.y + area.height - h - 30));
+	gboolean low = y + h + 30 > area.y + area.height, right = w > WINDOW_W && x + w > area.x + area.width;
+	if (low || right)
+		gtk_window_move(GTK_WINDOW(settings_window), right ? MAX(area.x, area.x + area.width - w) : x,
+				low ? MAX(area.y, area.y + area.height - h - 30) : y);
 }
 
 /* A pane grew or shrank (a row shown or hidden): the window again, once it's laid out. */
@@ -723,14 +742,13 @@ static GtkWidget *make_home(void)
 
 	for (int band = 0; band < 2; band++) {
 		gtk_box_pack_start(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
-		GtkWidget *grid = gtk_grid_new();
+		GtkWidget *grid = bands[band] = gtk_grid_new();
 		gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
 		gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
 		g_object_set(grid, "margin-start", 6, "margin-end", 6, "margin-top", 14, "margin-bottom", 14, NULL);
 		GtkWidget *bg = gtk_event_box_new();
 		gtk_style_context_add_class(gtk_widget_get_style_context(bg), band ? "g4s-band" : "g4s-band-alt");
 		gtk_container_add(GTK_CONTAINER(bg), grid);
-		int n = 0;
 		for (guint i = 0; i < N_PANES; i++) {
 			Pane *p = &panes[i];
 			if (p->section != (band == 1))
@@ -749,16 +767,71 @@ static GtkWidget *make_home(void)
 			gtk_widget_set_tooltip_text(b, _(p->title));
 			g_signal_connect(b, "clicked", G_CALLBACK(on_tile), p);
 			gtk_widget_set_valign(b, GTK_ALIGN_START);
-			gtk_grid_attach(GTK_GRID(grid), b, n % COLUMNS, n / COLUMNS, 1, 1);
-			tiles[i] = b;
-			n++;
+			tiles[i] = g_object_ref_sink(b);
 		}
-		/* (Empty places keep the columns the same width in both bands.) */
-		for (; n < COLUMNS; n++)
-			gtk_grid_attach(GTK_GRID(grid), gtk_label_new(""), n, 0, 1, 1);
 		gtk_box_pack_start(GTK_BOX(box), bg, FALSE, FALSE, 0);
 	}
-	return box;
+	GtkWidget *scroll = scrolled();
+	gtk_container_add(GTK_CONTAINER(scroll), box);
+	return scroll;
+}
+
+static void take_out(GtkWidget *w, gpointer grid)
+{
+	gtk_container_remove(grid, w);
+}
+
+static int columns;                 /* the pictures to a row, as they are laid out now */
+static void lay_tiles(int cols)
+{
+	int n[2] = {0, 0};
+	columns = cols;
+	for (int band = 0; band < 2; band++)
+		gtk_container_foreach(GTK_CONTAINER(bands[band]), take_out, bands[band]);
+	for (guint i = 0; i < N_PANES; i++) {
+		int band = panes[i].section ? 1 : 0;
+		gtk_grid_attach(GTK_GRID(bands[band]), tiles[i], n[band] % cols, n[band] / cols, 1, 1);
+		n[band]++;
+	}
+	/* (Empty places keep the columns the same width in both bands.) */
+	for (int band = 0; band < 2; band++)
+		for (; n[band] < cols; n[band]++) {
+			GtkWidget *empty = gtk_label_new("");
+			gtk_grid_attach(GTK_GRID(bands[band]), empty, n[band], 0, 1, 1);
+			gtk_widget_show(empty);
+		}
+}
+
+/* Eight to a row, or as many as the screen has room for with text this large */
+static void place_tiles(void)
+{
+	int widest = 1, w;
+	for (guint i = 0; i < N_PANES; i++) {
+		gtk_widget_get_preferred_width(tiles[i], &w, NULL);
+		widest = MAX(widest, w);
+	}
+	int cols = CLAMP((screen_area().width - 30) / widest, 1, COLUMNS);      /* (30: the margins, and a scroll bar) */
+	if (cols != columns)
+		lay_tiles(cols);
+}
+
+/* The text's size changed: laid out again, once what's shown has its new sizes. */
+static guint text_wait;
+static gboolean text_size_later(gpointer u)
+{
+	(void)u;
+	text_wait = 0;
+	if (settings_window) {
+		place_tiles();
+		fit_window();
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void on_text_size(void)
+{
+	if (!text_wait)
+		text_wait = g_timeout_add(100, text_size_later, NULL);
 }
 
 /* ---- The window ---- */
@@ -918,7 +991,7 @@ static void make_window(GtkApplication *app)
 	gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
 
 	stack = gtk_stack_new();
-	gtk_stack_set_vhomogeneous(GTK_STACK(stack), FALSE);
+	gtk_stack_set_homogeneous(GTK_STACK(stack), FALSE);
 	gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
 	home = make_home();
 	gtk_stack_add_named(GTK_STACK(stack), home, "all");
@@ -926,7 +999,10 @@ static void make_window(GtkApplication *app)
 	gtk_box_pack_start(GTK_BOX(box), make_footer(), FALSE, FALSE, 0);
 	/* Its parts shown, not yet the window: it is shown once at its size (fit_window),
 	 * by gtk_window_present. */
+	lay_tiles(COLUMNS);
 	gtk_widget_show_all(box);
+	place_tiles();
+	g_signal_connect_object(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(on_text_size), settings_window, G_CONNECT_SWAPPED);
 }
 
 static int on_command_line(GApplication *app, GApplicationCommandLine *cl, gpointer u)
