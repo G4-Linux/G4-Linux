@@ -109,6 +109,19 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   Mail treat a server as one without MOVE and UIDPLUS, for the tests.
 - `mail-test boxes HOST PORT USER` (password in G4_MAIL_TEST_PASSWORD) runs it against a test server. Not tested: Gmail.
 
+## A damaged store, and one thread for the window's (2026-12-22)
+
+- `on_main()` queues what a thread has for the main loop. Never `g_main_context_invoke`: when nobody holds the main context
+  it runs the function at once, on the calling thread. The sender's last step then used `ui_db` (NOMUTEX) from its own
+  thread while the test's main thread used it too, and SQLite's memory was damaged: crashes, or "file is not a database",
+  with the file on the disk unharmed. In Mail itself `g_application_run` holds the context for as long as it runs.
+  `prep()` now says so (g_critical) if the window's store is used by a second thread.
+- SQLite's log tells of damage on any thread: it's noted in `cache.db.check`, and the person is told once. The next start
+  reads the whole store if it's noted (else only its first page), and puts a damaged one aside as `cache-damaged-DATE.db`.
+  What can be read of the Outbox, and drafts and copies on their way, goes in the new one. Messages from the Outbox are
+  never sent by themselves then: Mail asks about each. Flags and moves still to be sent are lost.
+- `mail-test breaks` (a connection cut in a big message, over and over) and `mail-test damaged`; mail-faults.sh runs both.
+
 ## Bugs found and fixed while testing
 - Unpadded base64 lost its end.
 - UTF-16 with no BOM was read in the host's byte order.

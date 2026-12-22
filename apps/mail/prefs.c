@@ -1248,7 +1248,7 @@ static gpointer setup_thread(gpointer u)
 	s->log = g_string_free(log, FALSE);
 	s->ok = ok;
 	/* the main loop takes it from here (and joins this thread) */
-	g_main_context_invoke(NULL, setup_done_cb, s);
+	on_main(setup_done_cb, s);
 	return GINT_TO_POINTER(ok);
 }
 

@@ -367,7 +367,7 @@ static int on_command_line(GApplication *ga, GApplicationCommandLine *cl, gpoint
 
 /* ---- Quitting ---- */
 
-static gboolean quitting;
+static gboolean quitting, no_question;   /* (the store's damaged: the next start asks about what's in the Outbox) */
 
 static gboolean quit_when_done(gpointer u)
 {
@@ -387,7 +387,7 @@ void mail_quit(void)
 	if (quitting)
 		return;
 	compose_save_all();
-	int n = sync_sending() ? 0 : store_ops_waiting(ui_db, NULL, TRUE);
+	int n = sync_sending() || no_question ? 0 : store_ops_waiting(ui_db, NULL, TRUE);
 	if (n && main_window) {
 		char *t = n == 1 ? g_strdup("One message hasn’t been sent yet.") : g_strdup_printf("%d messages haven’t been sent yet.", n);
 		GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
@@ -440,10 +440,50 @@ static void on_network(GNetworkMonitor *m, gboolean up, gpointer u)
 }
 
 /* (Mail stopped while a message was being handed over, the last time) */
+static char *damage_said;              /* store_check's */
+
+static void on_quit_answer(GtkDialog *d, int r, gpointer u)
+{
+	(void)u;
+	gtk_widget_destroy(GTK_WIDGET(d));
+	if (r != GTK_RESPONSE_OK)
+		return;
+	no_question = TRUE;
+	mail_quit();
+}
+
+/* Found while Mail's running: a new one can only be made by the next start. */
+static void on_damaged(void)
+{
+	GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "Mail’s own copy of your mail may be damaged.");
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
+		"Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server.");
+	gtk_dialog_add_buttons(GTK_DIALOG(d), "Not Now", GTK_RESPONSE_CANCEL, "Quit Mail", GTK_RESPONSE_OK, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	gtk_window_set_title(GTK_WINDOW(d), APP_NAME);
+	g_signal_connect(d, "response", G_CALLBACK(on_quit_answer), NULL);
+	gtk_widget_show(d);
+}
+
+static gboolean ask_later(gpointer u);
+
+static void ask_next(GtkWidget *d, gpointer u)
+{
+	(void)d;
+	(void)u;
+	g_timeout_add(100, ask_later, NULL);
+}
+
 static gboolean ask_later(gpointer u)
 {
 	(void)u;
 	gint64 id;
+	if (damage_said && main_window) {
+		GtkWidget *d = message_dialog(main_window, GTK_MESSAGE_WARNING, "Mail’s own copy of your mail was damaged, so Mail has made a new one.", damage_said);
+		g_clear_pointer(&damage_said, g_free);
+		g_signal_connect(d, "destroy", G_CALLBACK(ask_next), NULL);     /* (what's asked about needs this said first) */
+		return G_SOURCE_REMOVE;
+	}
 	while (main_window && (id = store_ask_about(ui_db))) {
 		window_ask_unknown(id);
 		if (store_ask_about(ui_db) == id)
@@ -462,6 +502,8 @@ static void on_startup(GApplication *ga, gpointer u)
 	apply_appearance();
 	window_menus_install();
 	accounts_load();
+	damage_said = store_check();
+	store_damaged_hook = on_damaged;
 	ui_db = store_open();
 	store_ops_idle(ui_db);
 	g_timeout_add(1500, ask_later, NULL);

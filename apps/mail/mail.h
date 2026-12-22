@@ -471,6 +471,9 @@ typedef struct {
 } Op;
 enum { OP_WAITING, OP_HANDING /* being handed over */, OP_UNKNOWN /* it may have been sent */ };
 void op_free(Op *o);
+#define SALVAGED "Mail’s own copy of your mail was damaged, so Mail can’t tell whether this message was sent."
+char *store_check(void);                      /* when Mail starts: a damaged store put aside, and what to say (or NULL) */
+extern void (*store_damaged_hook)(void);      /* it was found to be damaged (in the main loop, once) */
 gint64 store_outbox(sqlite3 *db, const char *acct, gboolean make);
 gint64 store_op_add(sqlite3 *db, Op *o, gint64 show_in, int show_flags);
 Op *store_op(sqlite3 *db, gint64 id);
@@ -581,6 +584,7 @@ GtkWidget *message_dialog(GtkWindow *parent, GtkMessageType type, const char *pr
 /* ---- window.c ---- */
 extern GtkWindow *main_window;
 extern sqlite3 *ui_db;
+void on_main(GSourceFunc fn, gpointer data);  /* in the main loop, and only there (g_main_context_invoke can run it here) */
 GtkWindow *window_new(void);
 void window_menus_install(void);   /* the menu bar's menus (once, at start) */
 void window_folders_changed(const char *acct);

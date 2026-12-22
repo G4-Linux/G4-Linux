@@ -2545,8 +2545,8 @@ void window_ask_unknown(gint64 id)
 						    : g_strdup("A message may already have been sent.");
 		GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", t);
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-			"The mail server was given the message, but didn’t confirm it. If you send it again, people may get it twice.\n\n%s",
-			o->note ? o->note : "");
+			"%sIf you send it again, people may get it twice.\n\n%s",
+			g_strcmp0(o->note, SALVAGED) ? "The mail server was given the message, but didn’t confirm it. " : "", o->note ? o->note : "");
 		gtk_dialog_add_buttons(GTK_DIALOG(d), "Leave in Outbox", GTK_RESPONSE_CANCEL, "Mark as Sent", R_SENT, "Send Again", R_AGAIN, NULL);
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
 		gtk_window_set_title(GTK_WINDOW(d), APP_NAME);

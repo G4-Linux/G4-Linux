@@ -11,6 +11,8 @@
  *   mail-test queue PORT add TO SUBJECT | run SECONDS     (mail-faults.sh kills these)
  *   mail-test ops HOST PORT SMTPPORT USER   changes, drafts and sending with the network away, then back
  *                                       (USER's own mailbox: what it adds, it takes away)
+ *   mail-test breaks HOST SMTPPORT IMAPPORT USER LOG TIMES [SIZE]   a connection cut, over and over
+ *   mail-test damaged                   a damaged store, when Mail starts
  *   mail-test boxes HOST PORT USER      mailboxes made, renamed and deleted
  *   mail-test idle HOST PORT USER SECONDS   the worker waits; a delivery must arrive
  *   mail-test autoconfig EMAIL          find the settings
@@ -1353,6 +1355,137 @@ static int t_faults(int argc, char **argv)
 	return fails ? 1 : 0;
 }
 
+/* A big message whose connection breaks before its end, and one after it, TIMES over. */
+static int t_breaks(int argc, char **argv)
+{
+	if (argc < 8)
+		return 2;
+	char *av[] = {argv[2], argv[4], argv[5]};
+	Account *a = test_account(3, av, 0);
+	a->smtp_user = g_strdup(a->email);
+	a->smtp_sec = SEC_TLS;
+	a->smtp_port = atoi(argv[3]);
+	fault_log = argv[6];
+	smtp_final_wait_ms = 20000;
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	ui_db = store_open();
+	int times = atoi(argv[7]);
+	for (int i = 0; i < times && !fails; i++) {
+		char *who = g_strdup_printf("break-%d-%d", (int)getpid(), i), *after = g_strdup_printf("ok-after-%d-%d", (int)getpid(), i);
+		int tries;
+		gint64 id = queue_one(a, who, "Later", argc > 8 ? atoi(argv[8]) : 6000000), next;
+		queue_one(a, after, "After", 100);
+		sync_send_waiting(a);
+		spin_until_sent(120000);
+		CHECK(logged("TAKEN", after) == 1, "%d: the message after it is sent (%d)", i, logged("TAKEN", after));
+		CHECK(state_of(id, NULL, &tries, &next) == OP_WAITING && tries == 1, "%d: it waits (%d)", i, tries);
+		sql("UPDATE ops SET next_at=1 WHERE next_at>0");
+		sync_send_waiting(a);
+		spin_until_sent(120000);
+		CHECK(state_of(id, NULL, &tries, &next) == OP_WAITING && tries == 2, "%d: and again (%d)", i, tries);
+		CHECK(logged("TAKEN", who) == 0, "%d: never taken", i);
+		sqlite3_stmt *st;
+		sqlite3_prepare_v2(ui_db, "PRAGMA quick_check", -1, &st, NULL);
+		CHECK(st && sqlite3_step(st) == SQLITE_ROW && !g_strcmp0((char *)sqlite3_column_text(st, 0), "ok"), "%d: the store is whole", i);
+		sqlite3_finalize(st);
+		store_op_done(ui_db, id);
+		g_free(who);
+		g_free(after);
+	}
+	store_close(ui_db);
+	printf("breaks: %d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
+/* ---- A damaged store ---- */
+
+static int seen_damage;
+static void on_seen(void) { seen_damage++; }
+
+static int count_of(sqlite3 *db, const char *q)
+{
+	sqlite3_stmt *s = NULL;
+	sqlite3_prepare_v2(db, q, -1, &s, NULL);
+	int n = s && sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int(s, 0) : -1;
+	sqlite3_finalize(s);
+	return n;
+}
+
+static void scribble(const char *path, long from, long n)
+{
+	FILE *f = fopen(path, "r+b");
+	fseek(f, from, SEEK_SET);
+	for (long i = 0; i < n; i++)
+		fputc((int)(i * 37 + 23) & 0xff, f);
+	fclose(f);
+}
+
+static int t_damaged(void)
+{
+	char *av[] = {"localhost", "1", "aroha@g4test.nz"};
+	Account *a = test_account(3, av, 0);
+	char *path = g_build_filename(dir_data(), "cache.db", NULL), *mark = g_strconcat(path, ".check", NULL);
+	store_damaged_hook = on_seen;
+	/* 0: only marked; 1: the first page; 2: pages here and there, found by the thorough look; 3: found while running */
+	for (int how = 0; how < 4; how++) {
+		remove(path);
+		CHECK(!store_check(), "%d: no store yet: nothing said", how);
+		ui_db = store_open();
+		sql("PRAGMA wal_autocheckpoint=0");
+		sql("BEGIN; CREATE TABLE pad(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000) INSERT INTO pad SELECT randomblob(900) FROM n; COMMIT");
+		queue_one(a, "first", "One", 2000);
+		queue_one(a, "second", "Two", 20000);
+		GBytes *d = g_bytes_new_static("Subject: a draft\r\n\r\nKia ora", 28);
+		Op o = {.kind = OP_APPEND, .role = ROLE_DRAFTS, .flags = F_DRAFT, .key = "<draft@test>", .raw = d, .account = a->id};
+		CHECK(store_op_add(ui_db, &o, 0, 0), "%d: a draft waits too", how);
+		g_bytes_unref(d);
+		sql("PRAGMA wal_checkpoint(TRUNCATE)");
+		int page = count_of(ui_db, "SELECT rootpage FROM sqlite_master WHERE name='pad'");
+		store_close(ui_db);
+		if (how == 1)
+			scribble(path, 0, 3000);
+		if (how >= 2)
+			scribble(path, (long)(page - 1) * 4096, 4096);
+		if (how == 3) {
+			int before = seen_damage;
+			ui_db = store_open();
+			count_of(ui_db, "SELECT SUM(length(x)) FROM pad");
+			count_of(ui_db, "SELECT SUM(length(x)) FROM pad");
+			for (int i = 0; i < 20; i++)
+				g_main_context_iteration(NULL, FALSE);
+			CHECK(seen_damage == before + 1 && g_file_test(mark, G_FILE_TEST_EXISTS), "noticed while it's used: told once, and marked");
+			store_close(ui_db);
+		} else if (how != 1) {
+			g_file_set_contents(mark, "", 0, NULL);
+		}
+		char *said = store_check();
+		CHECK(!g_file_test(mark, G_FILE_TEST_EXISTS), "%d: the mark is gone", how);
+		CHECK((said != NULL) == (how > 0), "%d: said: %s", how, SAID(said));
+		ui_db = store_open();
+		int n = count_of(ui_db, "SELECT COUNT(*) FROM ops WHERE kind=5"), un = count_of(ui_db, "SELECT COUNT(*) FROM ops WHERE kind=5 AND state=2 AND told=0");
+		if (how == 0)
+			CHECK(n == 2 && un == 0 && count_of(ui_db, "SELECT COUNT(*) FROM pad") == 3000, "a store that's whole is left as it is (%d)", n);
+		if (how == 1)
+			CHECK(n == 0 && strstr(SAID(said), "couldn’t be read"), "the first page gone: it says the Outbox couldn't be read (%d)", n);
+		if (how >= 2) {
+			CHECK(n == 2 && un == 2 && strstr(SAID(said), "2 messages"), "%d: both kept, to be asked about (%d, %d)", how, n, un);
+			CHECK(count_of(ui_db, "SELECT COUNT(*) FROM ops WHERE kind=3 AND length(raw)=28") == 1, "%d: and the draft", how);
+			CHECK(count_of(ui_db, "SELECT COUNT(*) FROM msgs JOIN folders ON folders.id=folder WHERE role=11 OR path='*outbox*'") == 2, "%d: shown in the Outbox", how);
+			CHECK(!store_send_due(ui_db, a->id), "%d: neither goes by itself", how);
+		}
+		if (said) {
+			char *kept = strstr(said, "/cache-damaged-");
+			CHECK(kept && g_str_has_suffix(kept, ".db"), "%d: it says where the old one is", how);
+			g_usleep(1100000);      /* (its name has the second) */
+		}
+		CHECK(count_of(ui_db, "PRAGMA quick_check") != -1 && !store_check(), "%d: the new one is whole", how);
+		store_close(ui_db);
+		g_free(said);
+	}
+	printf("damaged: %d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
 /* Mail's Outbox, in a process that can be killed: add a message; or start, as Mail does, and send. */
 static int t_queue(int argc, char **argv)
 {
@@ -2099,6 +2232,10 @@ int main(int argc, char **argv)
 		r = t_faults(argc, argv);
 	} else if (!strcmp(what, "queue") && argc >= 4) {
 		r = t_queue(argc, argv);
+	} else if (!strcmp(what, "damaged")) {
+		r = t_damaged();
+	} else if (!strcmp(what, "breaks")) {
+		r = t_breaks(argc, argv);
 	} else if (!strcmp(what, "boxes")) {
 		r = t_boxes(argc, argv);
 	} else if (!strcmp(what, "ops")) {

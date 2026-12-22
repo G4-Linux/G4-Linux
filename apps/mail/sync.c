@@ -94,9 +94,16 @@ static gboolean dispatch(gpointer p)
 	return G_SOURCE_REMOVE;
 }
 
+/* Always queued. g_main_context_invoke runs FN at once, on this thread, whenever nobody's in the main loop, and what's
+ * run here uses the window's store and lists, which are the main thread's alone. */
+void on_main(GSourceFunc fn, gpointer data)
+{
+	g_idle_add_full(G_PRIORITY_DEFAULT, fn, data, NULL);
+}
+
 static void post(Event *e)
 {
-	g_main_context_invoke(NULL, dispatch, e);
+	on_main(dispatch, e);
 }
 
 static Event *ev(Worker *w, EventKind k)
@@ -1739,7 +1746,7 @@ static gpointer send_main(gpointer p)
 		op_free(o);
 	}
 	store_close(db);
-	g_main_context_invoke(NULL, sender_finished, s);
+	on_main(sender_finished, s);
 	return NULL;
 }
 

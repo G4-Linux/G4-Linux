@@ -4,6 +4,7 @@
 # counts what it took. In the build VM, with a good test mail server running (mail-server.sh, or its like):
 #   mail-faults.sh MAIL_TEST SRV IMAPS_PORT USER      SRV: that server's folder (server.pem, server.key, ca.pem);
 #                                                     G4_MAIL_TEST_PASSWORD: USER's password; ROUNDS: random kills (60)
+#                                                     BREAKS: a connection cut in a big message, over and over (10)
 # It signals only processes it started. No root: the small disk is a tmpfs in a user namespace.
 set -u
 T=$1 SRV=$2 IMAP=$3 USER_=$4
@@ -17,6 +18,11 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
 sleep 1; kill -0 $S || { cat $W/server.out; exit 1; }
 LOG=$W/srv/faults.log bad=0
 unshare -Urm bash -c "mount -t tmpfs -o size=64m tmpfs $W/home && G4_MAIL_TEST_SMALL_DISK=1 exec $T faults localhost 20466 20994 $USER_ $LOG" || { echo "faults: exit $?"; bad=1; }
+
+rm -rf $W/home; mkdir $W/home
+$T breaks localhost 20466 20994 $USER_ $LOG ${BREAKS:-10} || { echo "breaks: exit $?"; bad=1; }
+rm -rf $W/home; mkdir $W/home
+$T damaged || { echo "damaged: exit $?"; bad=1; }
 
 taken() { grep -c "^TAKEN $1 " $LOG; }
 fresh() { rm -rf $W/home; mkdir $W/home; $T queue 20466 add $1 Kill || { echo "FAIL add $1"; bad=1; }; }

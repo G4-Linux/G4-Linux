@@ -93,9 +93,23 @@ static gboolean run(sqlite3_stmt *s)
 	return FALSE;
 }
 
+/* The window's connection has no locks (NOMUTEX): used by a second thread, SQLite's memory of the store is damaged,
+ * and Mail can crash, or find that "file is not a database". */
+static void one_thread(sqlite3 *db)
+{
+	static GThread *ui;
+	if (db != ui_db || !db)
+		return;
+	if (!g_atomic_pointer_get(&ui))
+		g_atomic_pointer_set(&ui, g_thread_self());
+	else if (g_atomic_pointer_get(&ui) != g_thread_self())
+		g_critical("the window's store used by another thread");
+}
+
 static sqlite3_stmt *prep(sqlite3 *db, const char *sql)
 {
 	sqlite3_stmt *s = NULL;
+	one_thread(db);
 	if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK)
 		g_printerr("g4-mail: cache: %s\n", sqlite3_errmsg(db));
 	return s;
@@ -107,8 +121,176 @@ static char *col_str(sqlite3_stmt *s, int i)
 	return t ? g_strdup((const char *)t) : NULL;
 }
 
+/* ---- A damaged store ---- */
+
+void (*store_damaged_hook)(void);
+static gint salvaging, damage_seen;
+
+static char *check_mark(void) { return g_build_filename(dir_data(), "cache.db.check", NULL); }
+
+static gboolean tell_damaged(gpointer u)
+{
+	(void)u;
+	if (store_damaged_hook)
+		store_damaged_hook();
+	return G_SOURCE_REMOVE;
+}
+
+/* SQLite says what goes wrong here, on whichever thread. Damage is noted on the disk, for the next start to look into. */
+static void on_sqlite_log(void *u, int rc, const char *text)
+{
+	(void)u;
+	rc &= 0xff;
+	if ((rc != SQLITE_CORRUPT && rc != SQLITE_NOTADB) || g_atomic_int_get(&salvaging) || !g_atomic_int_compare_and_exchange(&damage_seen, 0, 1))
+		return;
+	g_printerr("g4-mail: the cache is damaged: %s\n", text);
+	char *m = check_mark();
+	g_file_set_contents(m, "", 0, NULL);
+	g_free(m);
+	on_main(tell_damaged, NULL);
+}
+
+static void store_init(void)
+{
+	static gsize once;
+	if (g_once_init_enter(&once)) {
+		sqlite3_config(SQLITE_CONFIG_LOG, on_sqlite_log, NULL);
+		g_once_init_leave(&once, 1);
+	}
+}
+
+/* Is the store in PATH damaged? THOROUGH reads all of it. (Not to be opened, or busy, isn't damaged.) */
+static gboolean is_damaged(const char *path, gboolean thorough)
+{
+	sqlite3 *db = NULL;
+	sqlite3_stmt *s = NULL;
+	gboolean bad = FALSE;
+	int rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL);
+	if (rc == SQLITE_OK) {
+		sqlite3_busy_timeout(db, 15000);
+		rc = sqlite3_prepare_v2(db, thorough ? "PRAGMA quick_check(1)" : "SELECT COUNT(*) FROM sqlite_master", -1, &s, NULL);
+		if (rc == SQLITE_OK) {
+			rc = sqlite3_step(s);
+			if (rc == SQLITE_ROW && thorough)
+				bad = g_strcmp0((const char *)sqlite3_column_text(s, 0), "ok") != 0;
+			sqlite3_finalize(s);
+		}
+	}
+	rc &= 0xff;
+	sqlite3_close(db);
+	return bad || rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
+}
+
+/* The messages in the Outbox, and drafts and copies on their way to the server, from OLD to DB: those that can be read. */
+static int salvage(sqlite3 *old, sqlite3 *db)
+{
+	int sends = 0;
+	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
+	/* (from both ends: what's damaged may be in the middle) */
+	static const char *const LISTS[] = {"SELECT id FROM ops WHERE kind IN (3, 5) ORDER BY id",
+					    "SELECT id FROM ops WHERE kind IN (3, 5) ORDER BY id DESC"};
+	for (int pass = 0; pass < 2; pass++) {
+		sqlite3_stmt *s = NULL;
+		sqlite3_prepare_v2(old, LISTS[pass], -1, &s, NULL);
+		while (s && sqlite3_step(s) == SQLITE_ROW) {
+			gint64 id = sqlite3_column_int64(s, 0);
+			gboolean known = FALSE;
+			for (guint i = 0; i < ids->len; i++)
+				known |= g_array_index(ids, gint64, i) == id;
+			if (!known)
+				g_array_append_val(ids, id);
+		}
+		sqlite3_finalize(s);
+	}
+	for (guint i = 0; i < ids->len; i++) {
+		sqlite3_stmt *s = NULL;
+		sqlite3_prepare_v2(old, "SELECT account, kind, flags, role, key, rcpts, raw FROM ops WHERE id=?", -1, &s, NULL);
+		sqlite3_bind_int64(s, 1, g_array_index(ids, gint64, i));
+		if (s && sqlite3_step(s) == SQLITE_ROW && sqlite3_column_bytes(s, 6) > 0 && sqlite3_column_text(s, 0)) {
+			Op o = {.kind = sqlite3_column_int(s, 1), .flags = sqlite3_column_int(s, 2), .role = sqlite3_column_int(s, 3)};
+			o.account = col_str(s, 0);
+			o.key = col_str(s, 4);
+			o.rcpts = col_str(s, 5);
+			int n = sqlite3_column_bytes(s, 6);
+			const void *raw = sqlite3_column_blob(s, 6);
+			o.raw = raw ? g_bytes_new(raw, (gsize)n) : NULL;
+			if (o.raw && o.kind == OP_SEND && o.rcpts) {
+				gint64 id = store_op_add(db, &o, store_outbox(db, o.account, TRUE), F_SEEN);
+				/* (what the store says of it can be out of date: nothing goes twice without asking) */
+				if (id && store_op_unknown(db, id, SALVAGED))
+					sends++;
+			} else if (o.raw && o.kind == OP_APPEND && o.role) {
+				store_op_add(db, &o, 0, 0);
+			}
+			if (o.raw)
+				g_bytes_unref(o.raw);
+			g_free(o.account);
+			g_free(o.key);
+			g_free(o.rcpts);
+		}
+		sqlite3_finalize(s);
+	}
+	g_array_unref(ids);
+	return sends;
+}
+
+char *store_check(void)
+{
+	store_init();
+	char *path = g_build_filename(dir_data(), "cache.db", NULL), *mark = check_mark(), *say = NULL;
+	gboolean marked = g_file_test(mark, G_FILE_TEST_EXISTS), stuck = FALSE;
+	g_atomic_int_set(&salvaging, 1);
+	if (g_file_test(path, G_FILE_TEST_EXISTS) && is_damaged(path, marked)) {
+		GDateTime *t = g_date_time_new_now_local();
+		char *when = g_date_time_format(t, "%Y-%m-%d-%H%M%S"), *name = g_strdup_printf("cache-damaged-%s.db", when);
+		char *aside = g_build_filename(dir_data(), name, NULL);
+		static const char *const PARTS[] = {"-wal", "-shm", ""};
+		gboolean moved = TRUE;
+		for (gsize i = 0; i < G_N_ELEMENTS(PARTS); i++) {
+			char *a = g_strconcat(path, PARTS[i], NULL), *b = g_strconcat(aside, PARTS[i], NULL);
+			moved = g_rename(a, b) == 0 || (*PARTS[i] && !g_file_test(a, G_FILE_TEST_EXISTS));
+			g_free(a);
+			g_free(b);
+		}
+		if (moved) {
+			sqlite3 *old = NULL, *db = store_open();
+			gboolean listed = FALSE;
+			int n = 0;
+			if (sqlite3_open_v2(aside, &old, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL) == SQLITE_OK) {
+				sqlite3_stmt *s = NULL;
+				listed = sqlite3_prepare_v2(old, "SELECT COUNT(*) FROM ops", -1, &s, NULL) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW;
+				sqlite3_finalize(s);
+				n = salvage(old, db);
+			}
+			sqlite3_close(old);
+			store_close(db);
+			char *box = n == 1 ? g_strdup("One message was kept from the Outbox. Mail can’t tell whether it was sent, so it will ask you.")
+				  : n ? g_strdup_printf("%d messages were kept from the Outbox. Mail can’t tell whether they were sent, so it will ask you about each.", n)
+				  : listed ? g_strdup("The Outbox was empty. If you’ve just sent something, check that it’s in Sent.")
+				  : g_strdup("The Outbox couldn’t be read. If you’ve just sent something, check that it’s in Sent.");
+			say = g_strdup_printf("Your messages are still on the mail server, and Mail will fetch them again. %s\n\n"
+					      "The damaged file was kept: %s", box, aside);
+			g_free(box);
+		} else {
+			stuck = TRUE;
+			say = g_strdup_printf("Mail couldn’t move the damaged file out of the way: %s", path);
+		}
+		g_free(aside);
+		g_free(name);
+		g_free(when);
+		g_date_time_unref(t);
+	}
+	if (marked && !stuck)
+		g_unlink(mark);
+	g_atomic_int_set(&salvaging, 0);
+	g_free(mark);
+	g_free(path);
+	return say;
+}
+
 sqlite3 *store_open(void)
 {
+	store_init();
 	char *path = g_build_filename(dir_data(), "cache.db", NULL);
 	sqlite3 *db = NULL;
 	if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
