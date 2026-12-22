@@ -24,6 +24,15 @@ while [ $# -gt 0 ]; do
 		*) echo "g4-get: unknown argument: $1 (try --help)" >&2; exit 2 ;;
 	esac
 done
+# Only the personal edition's Macs have an iMac that builds for them. Any other gets the
+# same from G4 Linux's own releases: no program asking a network who serves packages, and
+# nothing pointed at one that answers.
+if [ "$(cat /etc/g4linux-edition 2>/dev/null)" != personal ]; then
+	[ ${#pretend[@]} -eq 0 ] && [ -z "$from" ] || { echo "g4-get: --from and --pretend are for G4 Linux's builders (try: g4 help)" >&2; exit 2; }
+	[ "$update" = 1 ] && exec g4-update
+	[ ${#sets[@]} -gt 0 ] || sets=(apps media web)
+	exec g4 install "${sets[@]/#/g4linux/}"
+fi
 if [ "$(id -u)" != 0 ]; then
 	exec sudo "$0" "${args[@]}"
 fi

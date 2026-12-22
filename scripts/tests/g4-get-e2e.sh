@@ -30,6 +30,7 @@ sleep 1
 
 mount -t overlay overlay -o "lowerdir=$IMG,upperdir=$T/upper,workdir=$T/work" "$T/root" || exit 1
 chroot_mount "$T/root"
+echo personal > "$T/root/etc/g4linux-edition"      # (g4-get looks for an iMac on the personal edition only)
 echo "== sets in the image: $(ls "$T/root/var/db/pkg/g4linux/" | tr '\n' ' ')"
 
 echo "== g4-get --pretend"
