@@ -1,0 +1,1975 @@
+# G4 Linux: nl. "unreviewed": a machine wrote it, and a native speaker is still to read it.
+msgid ""
+msgstr ""
+"Project-Id-Version: G4 Linux 27\n"
+"Language: nl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+# unreviewed
+#: calculator/engine.c:135
+#: calculator/number.c:258
+msgid "Not a number"
+msgstr "Geen getal"
+
+# unreviewed
+#: calculator/engine.c:135
+#: calculator/number.c:260
+msgid "Error"
+msgstr "Fout"
+
+# unreviewed
+#: calculator/g4-calculator.desktop:5
+msgid "Do sums: basic, scientific or for programmers, with a paper tape"
+msgstr "Rekenen: eenvoudig, wetenschappelijk of voor programmeurs, met een papierrol"
+
+# unreviewed
+#: calculator/g4menu.h:111
+#, c-format
+msgid "Version %.*s (%s)"
+msgstr "Versie %.*s (%s)"
+
+# unreviewed
+#: calculator/g4menu.h:112
+#, c-format
+msgid "Version %s"
+msgstr "Versie %s"
+
+# unreviewed
+#: calculator/g4menu.h:154
+#, c-format
+msgid "Part of %s"
+msgstr "Onderdeel van %s"
+
+# unreviewed
+#: calculator/g4menu.h:290
+#, c-format
+msgid "About %s"
+msgstr "Over %s"
+
+# unreviewed
+#: calculator/tape.c:140
+#: calculator/tape.c:313
+msgid "Paper Tape"
+msgstr "Papierrol"
+
+# unreviewed
+#: calculator/tape.c:165
+msgid "Clear"
+msgstr "Wis"
+
+# unreviewed
+#: calculator/tape.c:166
+msgid "Save As…"
+msgstr "Bewaar als…"
+
+# unreviewed
+#: calculator/tape.c:167
+msgid "Print…"
+msgstr "Druk af…"
+
+# unreviewed
+#: calculator/tape.c:168
+msgid "Clear the tape"
+msgstr "Wis de papierrol"
+
+# unreviewed
+#: calculator/tape.c:228
+msgid "Save Paper Tape"
+msgstr "Bewaar de papierrol"
+
+# unreviewed
+#: calculator/tape.c:229
+msgid "Save"
+msgstr "Bewaar"
+
+# unreviewed
+#: calculator/tape.c:232
+msgid "Paper Tape.txt"
+msgstr "Papierrol.txt"
+
+# unreviewed
+#: calculator/tape.c:240
+msgid "The paper tape couldn't be saved."
+msgstr "De papierrol kan niet worden bewaard."
+
+# unreviewed
+#. A program's name.
+#: calculator/g4-calculator.desktop:3
+#: calculator/g4-calculator.desktop:4
+#: calculator/tape.c:242
+#: calculator/tape.c:327
+#: calculator/window.c:1119
+#: calculator/window.c:844
+msgid "Calculator"
+msgstr "Rekenmachine"
+
+# unreviewed
+#: calculator/tape.c:290
+msgid "Calculator: Paper Tape"
+msgstr "Rekenmachine: papierrol"
+
+# unreviewed
+#: calculator/tape.c:325
+msgid "The paper tape couldn't be printed."
+msgstr "De papierrol kan niet worden afgedrukt."
+
+# unreviewed
+#: calculator/window.c:41
+msgid "Clear (Esc)"
+msgstr "Wis (Esc)"
+
+# unreviewed
+#: calculator/window.c:137
+#: calculator/window.c:42
+msgid "Change sign (n)"
+msgstr "Wijzig het teken (n)"
+
+# unreviewed
+#: calculator/window.c:43
+msgid "Percent (%)"
+msgstr "Procent (%)"
+
+# unreviewed
+#: calculator/window.c:106
+#: calculator/window.c:44
+msgid "Divide (/)"
+msgstr "Deel (/)"
+
+# unreviewed
+#: calculator/window.c:114
+#: calculator/window.c:48
+msgid "Multiply (*)"
+msgstr "Vermenigvuldig (*)"
+
+# unreviewed
+#: calculator/window.c:122
+#: calculator/window.c:52
+msgid "Subtract (-)"
+msgstr "Trek af (-)"
+
+# unreviewed
+#: calculator/window.c:130
+#: calculator/window.c:56
+msgid "Add (+)"
+msgstr "Tel op (+)"
+
+# unreviewed
+#: calculator/window.c:138
+#: calculator/window.c:59
+msgid "Equals (Return)"
+msgstr "Is gelijk aan (Return)"
+
+# unreviewed
+#: calculator/window.c:65
+msgid "Open bracket"
+msgstr "Haakje openen"
+
+# unreviewed
+#: calculator/window.c:66
+msgid "Close bracket"
+msgstr "Haakje sluiten"
+
+# unreviewed
+#: calculator/window.c:67
+msgid "Clear the memory"
+msgstr "Wis het geheugen"
+
+# unreviewed
+#: calculator/window.c:68
+msgid "Add to the memory"
+msgstr "Tel op bij het geheugen"
+
+# unreviewed
+#: calculator/window.c:69
+msgid "Subtract from the memory"
+msgstr "Trek af van het geheugen"
+
+# unreviewed
+#: calculator/window.c:70
+msgid "The number in the memory"
+msgstr "Het getal in het geheugen"
+
+# unreviewed
+#: calculator/window.c:71
+msgid "The second functions"
+msgstr "De tweede functies"
+
+# unreviewed
+#: calculator/window.c:74
+msgid "x to the power y (^)"
+msgstr "x tot de macht y (^)"
+
+# unreviewed
+#: calculator/window.c:77
+msgid "One over x (r)"
+msgstr "Eén gedeeld door x (r)"
+
+# unreviewed
+#: calculator/window.c:78
+msgid "Square root (q)"
+msgstr "Vierkantswortel (q)"
+
+# unreviewed
+#: calculator/window.c:79
+msgid "Cube root"
+msgstr "Derdemachtswortel"
+
+# unreviewed
+#: calculator/window.c:80
+msgid "The yth root of x"
+msgstr "De y-demachtswortel van x"
+
+# unreviewed
+#: calculator/window.c:83
+msgid "Factorial (!)"
+msgstr "Faculteit (!)"
+
+# unreviewed
+#: calculator/window.c:87
+msgid "The number e"
+msgstr "Het getal e"
+
+# unreviewed
+#: calculator/window.c:88
+msgid "Times ten to the power (e)"
+msgstr "Maal tien tot de macht (e)"
+
+# unreviewed
+#: calculator/window.c:438
+#: calculator/window.c:644
+#: calculator/window.c:89
+msgid "Rad"
+msgstr "Rad"
+
+# unreviewed
+#: calculator/window.c:89
+msgid "Angles in radians or degrees"
+msgstr "Hoeken in radialen of graden"
+
+# unreviewed
+#: calculator/window.c:93
+msgid "Pi (p)"
+msgstr "Pi (p)"
+
+# unreviewed
+#: calculator/window.c:94
+msgid "Rand"
+msgstr "Rand"
+
+# unreviewed
+#: calculator/window.c:94
+msgid "A random number between 0 and 1"
+msgstr "Een willekeurig getal tussen 0 en 1"
+
+# unreviewed
+#: calculator/window.c:99
+msgid "AND (&amp;)"
+msgstr "AND (&amp;)"
+
+# unreviewed
+#: calculator/window.c:104
+msgid "Clear all (Esc)"
+msgstr "Wis alles (Esc)"
+
+# unreviewed
+#: calculator/window.c:105
+msgid "Clear the number"
+msgstr "Wis het getal"
+
+# unreviewed
+#: calculator/window.c:112
+msgid "Rotate left one bit"
+msgstr "Roteer één bit naar links"
+
+# unreviewed
+#: calculator/window.c:113
+msgid "Rotate right one bit"
+msgstr "Roteer één bit naar rechts"
+
+# unreviewed
+#: calculator/window.c:115
+msgid "Shift left one bit"
+msgstr "Verschuif één bit naar links"
+
+# unreviewed
+#: calculator/window.c:116
+msgid "Shift right one bit"
+msgstr "Verschuif één bit naar rechts"
+
+# unreviewed
+#: calculator/window.c:120
+msgid "NOT: every bit flipped, the one's complement (~)"
+msgstr "NOT: elke bit omgekeerd, het één-complement (~)"
+
+# unreviewed
+#: calculator/window.c:121
+msgid "Two's complement"
+msgstr "Twee-complement"
+
+# unreviewed
+#: calculator/window.c:123
+msgid "Shift x left y bits (&lt;)"
+msgstr "Verschuif x y bits naar links (&lt;)"
+
+# unreviewed
+#: calculator/window.c:124
+msgid "Shift x right y bits (&gt;)"
+msgstr "Verschuif x y bits naar rechts (&gt;)"
+
+# unreviewed
+#: calculator/window.c:131
+msgid "The bytes in the other order (big- and little-endian)"
+msgstr "De bytes in de andere volgorde (big-endian en little-endian)"
+
+# unreviewed
+#: calculator/window.c:132
+msgid "The 16-bit words in the other order"
+msgstr "De 16-bits woorden in de andere volgorde"
+
+# unreviewed
+#: calculator/window.c:136
+msgid "The remainder (%)"
+msgstr "De rest (%)"
+
+# unreviewed
+#: calculator/window.c:142
+msgid "Delete the last digit (Backspace)"
+msgstr "Verwijder het laatste cijfer (Backspace)"
+
+# unreviewed
+#: calculator/window.c:444
+msgid "( open"
+msgstr "( open"
+
+# unreviewed
+#: calculator/window.c:444
+msgid "(( open"
+msgstr "(( open"
+
+# unreviewed
+#: calculator/window.c:600
+msgid "Hexadecimal, base 16"
+msgstr "Hexadecimaal, grondtal 16"
+
+# unreviewed
+#: calculator/window.c:600
+msgid "Decimal, base 10"
+msgstr "Decimaal, grondtal 10"
+
+# unreviewed
+#: calculator/window.c:600
+msgid "Octal, base 8"
+msgstr "Octaal, grondtal 8"
+
+# unreviewed
+#: calculator/window.c:611
+#, c-format
+msgid "Numbers of %d bits"
+msgstr "Getallen van %d bits"
+
+# unreviewed
+#: calculator/window.c:615
+msgid "Signed"
+msgstr "Met teken"
+
+# unreviewed
+#: calculator/window.c:618
+msgid "The top bit is the sign (two's complement)"
+msgstr "De hoogste bit is het teken (twee-complement)"
+
+# unreviewed
+#: calculator/window.c:620
+msgid "bits"
+msgstr "bits"
+
+# unreviewed
+#: calculator/window.c:642
+msgid "AC"
+msgstr "AC"
+
+# unreviewed
+#: calculator/window.c:644
+msgid "Deg"
+msgstr "Deg"
+
+# unreviewed
+#: calculator/window.c:845
+msgid "Hide Calculator"
+msgstr "Verberg Rekenmachine"
+
+# unreviewed
+#: calculator/window.c:845
+msgid "Quit Calculator"
+msgstr "Stop Rekenmachine"
+
+# unreviewed
+#: calculator/window.c:846
+msgid "File"
+msgstr "Archief"
+
+# unreviewed
+#: calculator/window.c:847
+msgid "Save Tape As…"
+msgstr "Bewaar papierrol als…"
+
+# unreviewed
+#: calculator/window.c:847
+msgid "Print Tape…"
+msgstr "Druk papierrol af…"
+
+# unreviewed
+#: calculator/window.c:848
+msgid "Close"
+msgstr "Sluit"
+
+# unreviewed
+#: calculator/window.c:849
+msgid "Edit"
+msgstr "Wijzig"
+
+# unreviewed
+#: calculator/window.c:850
+#: calculator/window.c:917
+msgid "Copy"
+msgstr "Kopieer"
+
+# unreviewed
+#: calculator/window.c:850
+#: calculator/window.c:918
+msgid "Paste"
+msgstr "Plak"
+
+# unreviewed
+#: calculator/window.c:851
+msgid "Clear Tape"
+msgstr "Wis papierrol"
+
+# unreviewed
+#: calculator/window.c:852
+msgid "View"
+msgstr "Weergave"
+
+# unreviewed
+#: calculator/window.c:853
+#: calculator/window.c:920
+msgid "Basic"
+msgstr "Standaard"
+
+# unreviewed
+#. A program's name.
+#: calculator/g4-calculator.desktop:16
+#: calculator/window.c:853
+#: calculator/window.c:920
+msgid "Scientific"
+msgstr "Wetenschappelijk"
+
+# unreviewed
+#. A program's name.
+#: calculator/g4-calculator.desktop:20
+#: calculator/window.c:854
+#: calculator/window.c:920
+msgid "Programmer"
+msgstr "Programmeur"
+
+# unreviewed
+#: calculator/window.c:855
+msgid "Show Thousands Separators"
+msgstr "Toon scheidingstekens voor duizendtallen"
+
+# unreviewed
+#: calculator/window.c:856
+msgid "Decimal Places"
+msgstr "Decimalen"
+
+# unreviewed
+#: calculator/window.c:856
+msgid "As Many as Needed"
+msgstr "Zoveel als nodig"
+
+# unreviewed
+#: calculator/window.c:857
+msgid "0"
+msgstr "0"
+
+# unreviewed
+#: calculator/window.c:857
+msgid "1"
+msgstr "1"
+
+# unreviewed
+#: calculator/window.c:857
+msgid "2"
+msgstr "2"
+
+# unreviewed
+#: calculator/window.c:858
+msgid "3"
+msgstr "3"
+
+# unreviewed
+#: calculator/window.c:858
+msgid "4"
+msgstr "4"
+
+# unreviewed
+#: calculator/window.c:858
+msgid "5"
+msgstr "5"
+
+# unreviewed
+#: calculator/window.c:859
+msgid "6"
+msgstr "6"
+
+# unreviewed
+#: calculator/window.c:859
+msgid "7"
+msgstr "7"
+
+# unreviewed
+#: calculator/window.c:859
+msgid "8"
+msgstr "8"
+
+# unreviewed
+#: calculator/window.c:860
+msgid "9"
+msgstr "9"
+
+# unreviewed
+#: calculator/window.c:860
+msgid "10"
+msgstr "10"
+
+# unreviewed
+#: calculator/window.c:860
+msgid "11"
+msgstr "11"
+
+# unreviewed
+#: calculator/window.c:861
+msgid "12"
+msgstr "12"
+
+# unreviewed
+#: calculator/window.c:861
+msgid "13"
+msgstr "13"
+
+# unreviewed
+#: calculator/window.c:861
+msgid "14"
+msgstr "14"
+
+# unreviewed
+#: calculator/window.c:862
+msgid "15"
+msgstr "15"
+
+# unreviewed
+#: calculator/window.c:863
+msgid "Degrees"
+msgstr "Graden"
+
+# unreviewed
+#: calculator/window.c:863
+msgid "Radians"
+msgstr "Radialen"
+
+# unreviewed
+#: calculator/window.c:864
+msgid "Window"
+msgstr "Venster"
+
+# unreviewed
+#: calculator/window.c:865
+msgid "Minimise"
+msgstr "Minimaliseer"
+
+# unreviewed
+#: calculator/window.c:865
+msgid "Zoom"
+msgstr "Zoom"
+
+# unreviewed
+#: calculator/window.c:866
+#: calculator/window.c:930
+msgid "Show Paper Tape"
+msgstr "Toon papierrol"
+
+# unreviewed
+#: calculator/window.c:930
+msgid "Hide Paper Tape"
+msgstr "Verberg papierrol"
+
+# unreviewed
+#: calculator/window.c:1135
+msgid "Click a bit to flip it"
+msgstr "Klik op een bit om die om te keren"
+
+# unreviewed
+#: G4
+#: Linux.desktop:4
+#: setup/Install
+msgid "Install G4 Linux on this Mac's disk"
+msgstr "Installeer G4 Linux op de schijf van deze Mac"
+
+# unreviewed
+#: setup/assistant.c:105
+#, c-format
+msgid "%s couldn't be started."
+msgstr "%s kan niet worden gestart."
+
+# unreviewed
+#: setup/assistant.c:180
+#, c-format
+msgid "Let's set up your %s. It takes a few minutes."
+msgstr "We gaan je %s instellen. Het duurt maar een paar minuten."
+
+# unreviewed
+#: setup/assistant.c:181
+msgid "Welcome"
+msgstr "Welkom"
+
+# unreviewed
+#: setup/assistant.c:184
+msgid "Kia ora, and welcome to G4 Linux 27 Tasman."
+msgstr "Kia ora, en welkom bij G4 Linux 27 Tasman."
+
+# unreviewed
+#: setup/assistant.c:201
+#: setup/assistant.c:355
+msgid "New Zealand"
+msgstr "Nieuw-Zeeland"
+
+# unreviewed
+#: setup/assistant.c:202
+msgid "Australia"
+msgstr "Australië"
+
+# unreviewed
+#: setup/assistant.c:203
+msgid "United Kingdom"
+msgstr "Verenigd Koninkrijk"
+
+# unreviewed
+#: setup/assistant.c:204
+msgid "Ireland"
+msgstr "Ierland"
+
+# unreviewed
+#: setup/assistant.c:205
+msgid "United States"
+msgstr "Verenigde Staten"
+
+# unreviewed
+#: setup/assistant.c:206
+msgid "Canada"
+msgstr "Canada"
+
+# unreviewed
+#: setup/assistant.c:207
+msgid "South Africa"
+msgstr "Zuid-Afrika"
+
+# unreviewed
+#: setup/assistant.c:208
+msgid "Singapore"
+msgstr "Singapore"
+
+# unreviewed
+#: setup/assistant.c:209
+msgid "Germany"
+msgstr "Duitsland"
+
+# unreviewed
+#: setup/assistant.c:210
+msgid "Austria"
+msgstr "Oostenrijk"
+
+# unreviewed
+#: setup/assistant.c:211
+msgid "France"
+msgstr "Frankrijk"
+
+# unreviewed
+#: setup/assistant.c:212
+msgid "Spain"
+msgstr "Spanje"
+
+# unreviewed
+#: setup/assistant.c:213
+msgid "Italy"
+msgstr "Italië"
+
+# unreviewed
+#: setup/assistant.c:214
+msgid "Netherlands"
+msgstr "Nederland"
+
+# unreviewed
+#: setup/assistant.c:215
+msgid "Belgium"
+msgstr "België"
+
+# unreviewed
+#: setup/assistant.c:216
+msgid "Switzerland"
+msgstr "Zwitserland"
+
+# unreviewed
+#: setup/assistant.c:217
+msgid "Portugal"
+msgstr "Portugal"
+
+# unreviewed
+#: setup/assistant.c:218
+msgid "Japan"
+msgstr "Japan"
+
+# unreviewed
+#: setup/assistant.c:319
+msgid "Select Your Country or Region"
+msgstr "Kies je land of regio"
+
+# unreviewed
+#: setup/assistant.c:320
+msgid "This sets your Mac's time zone, and how it writes dates, times and money."
+msgstr "Dit bepaalt de tijdzone van je Mac en hoe datums, tijden en bedragen worden geschreven."
+
+# unreviewed
+#: setup/assistant.c:332
+msgid "Time zone:"
+msgstr "Tijdzone:"
+
+# unreviewed
+#: setup/assistant.c:357
+msgid "British"
+msgstr "Brits"
+
+# unreviewed
+#: setup/assistant.c:358
+msgid "German"
+msgstr "Duits"
+
+# unreviewed
+#: setup/assistant.c:359
+msgid "French"
+msgstr "Frans"
+
+# unreviewed
+#: setup/assistant.c:360
+msgid "Spanish"
+msgstr "Spaans"
+
+# unreviewed
+#: setup/assistant.c:361
+msgid "Italian"
+msgstr "Italiaans"
+
+# unreviewed
+#: setup/assistant.c:362
+msgid "British (PC keyboard)"
+msgstr "Brits (pc-toetsenbord)"
+
+# unreviewed
+#: setup/assistant.c:363
+msgid "U.S. (PC keyboard)"
+msgstr "VS (pc-toetsenbord)"
+
+# unreviewed
+#: setup/assistant.c:364
+msgid "Swiss German"
+msgstr "Zwitsers-Duits"
+
+# unreviewed
+#: setup/assistant.c:365
+msgid "Swiss French"
+msgstr "Zwitsers-Frans"
+
+# unreviewed
+#: setup/assistant.c:366
+msgid "Portuguese"
+msgstr "Portugees"
+
+# unreviewed
+#: setup/assistant.c:367
+msgid "Japanese"
+msgstr "Japans"
+
+# unreviewed
+#: setup/assistant.c:471
+msgid "Select Your Keyboard"
+msgstr "Kies je toetsenbord"
+
+# unreviewed
+#: setup/assistant.c:474
+#, c-format
+msgid "This %s's keyboard is the international (ISO) kind, with a key beside the left Shift."
+msgstr "Het toetsenbord van je %s is het internationale type (ISO), met een toets naast de linker-Shift."
+
+# unreviewed
+#: setup/assistant.c:475
+#, c-format
+msgid "This %s's keyboard is the American (ANSI) kind, as New Zealand's are."
+msgstr "Het toetsenbord van je %s is het Amerikaanse type (ANSI), zoals in Nieuw-Zeeland."
+
+# unreviewed
+#: setup/assistant.c:476
+#, c-format
+msgid "This %s's keyboard is the Japanese (JIS) kind. Choose the layout nearest to it."
+msgstr "Het toetsenbord van je %s is het Japanse type (JIS). Kies de indeling die er het meest op lijkt."
+
+# unreviewed
+#: setup/assistant.c:477
+msgid "Choose the layout printed on your keyboard."
+msgstr "Kies de indeling die op je toetsenbord staat."
+
+# unreviewed
+#: setup/assistant.c:490
+msgid "Type here to try your keyboard"
+msgstr "Typ hier om je toetsenbord te proberen"
+
+# unreviewed
+#: setup/assistant.c:611
+msgid "(no name)"
+msgstr "(geen naam)"
+
+# unreviewed
+#: setup/assistant.c:672
+#, c-format
+msgid "Join “%s”"
+msgstr "Verbind met ‘%s’"
+
+# unreviewed
+#: setup/assistant.c:675
+#, c-format
+msgid "Type the password for “%s”, then Join."
+msgstr "Typ het wachtwoord van ‘%s’ en klik op Verbind."
+
+# unreviewed
+#: setup/assistant.c:676
+#, c-format
+msgid "“%s” is open: no password needed."
+msgstr "‘%s’ is open: er is geen wachtwoord nodig."
+
+# unreviewed
+#: setup/assistant.c:698
+msgid "This Mac is connected by Ethernet. You can join Wi-Fi later from the menu bar."
+msgstr "Deze Mac is verbonden via ethernet. Je kunt later vanuit de menubalk verbinding maken met wifi."
+
+# unreviewed
+#: setup/assistant.c:700
+msgid "This PowerBook's AirPort card is the first kind, which can't join today's networks safely. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), then join from the menu bar."
+msgstr "De AirPort-kaart van deze PowerBook is van de eerste generatie en kan niet veilig verbinding maken met de netwerken van nu. Sluit nu een ethernetkabel of een USB-wifi-adapter aan (in Help staat welke werken) en maak dan verbinding vanuit de menubalk."
+
+# unreviewed
+#: setup/assistant.c:702
+msgid "No Wi-Fi was found. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), or join a network later from the menu bar."
+msgstr "Er is geen wifi gevonden. Sluit nu een ethernetkabel of een USB-wifi-adapter aan (in Help staat welke werken), of maak later verbinding vanuit de menubalk."
+
+# unreviewed
+#: setup/assistant.c:749
+#: setup/assistant.c:825
+#, c-format
+msgid "Connected to “%s”."
+msgstr "Verbonden met ‘%s’."
+
+# unreviewed
+#: setup/assistant.c:750
+msgid "Choose a network to join."
+msgstr "Kies een netwerk."
+
+# unreviewed
+#: setup/assistant.c:750
+msgid "Looking for networks…"
+msgstr "Netwerken zoeken…"
+
+# unreviewed
+#: setup/assistant.c:818
+#, c-format
+msgid "Couldn't join “%s”. %s"
+msgstr "Kan geen verbinding maken met ‘%s’. %s"
+
+# unreviewed
+#: setup/assistant.c:821
+msgid "Check the password and try again."
+msgstr "Controleer het wachtwoord en probeer het opnieuw."
+
+# unreviewed
+#: setup/assistant.c:821
+msgid "Move closer to it, or try again."
+msgstr "Ga dichterbij staan of probeer het opnieuw."
+
+# unreviewed
+#: setup/assistant.c:840
+msgid "A Wi-Fi password has at least 8 characters."
+msgstr "Een wifiwachtwoord heeft minstens 8 tekens."
+
+# unreviewed
+#: setup/assistant.c:849
+#, c-format
+msgid "Joining “%s”…"
+msgstr "Verbinding maken met ‘%s’…"
+
+# unreviewed
+#: setup/assistant.c:892
+msgid "Select Your Wi-Fi Network"
+msgstr "Kies je wifinetwerk"
+
+# unreviewed
+#: setup/assistant.c:893
+msgid "Join a network now to get updates and the App Store. You can also do it later from the menu bar."
+msgstr "Maak nu verbinding om updates en de App Store te krijgen. Je kunt dit ook later doen vanuit de menubalk."
+
+# unreviewed
+#: setup/assistant.c:904
+msgid "Password"
+msgstr "Wachtwoord"
+
+# unreviewed
+#: setup/assistant.c:908
+msgid "Join"
+msgstr "Verbind"
+
+# unreviewed
+#: setup/assistant.c:1095
+msgid "Create a Computer Account"
+msgstr "Maak een computeraccount aan"
+
+# unreviewed
+#: setup/assistant.c:1096
+msgid "Fill out the following to make your account. Its password also unlocks Passwords, where G4 Linux keeps your other passwords."
+msgstr "Vul de velden in om je account aan te maken. Het wachtwoord ontgrendelt ook Wachtwoorden, waar G4 Linux je andere wachtwoorden bewaart."
+
+# unreviewed
+#: setup/assistant.c:1110
+msgid "Click to choose"
+msgstr "Klik om te kiezen"
+
+# unreviewed
+#: setup/assistant.c:1120
+msgid "Full name:"
+msgstr "Volledige naam:"
+
+# unreviewed
+#: setup/assistant.c:1120
+msgid "Your name"
+msgstr "Je naam"
+
+# unreviewed
+#: setup/assistant.c:1121
+msgid "Account name:"
+msgstr "Accountnaam:"
+
+# unreviewed
+#: setup/assistant.c:1123
+msgid "Your login, and the name of your home folder."
+msgstr "Je inlognaam en de naam van je thuismap."
+
+# unreviewed
+#: setup/assistant.c:1125
+msgid "Password:"
+msgstr "Wachtwoord:"
+
+# unreviewed
+#: setup/assistant.c:1125
+msgid "Required"
+msgstr "Vereist"
+
+# unreviewed
+#: setup/assistant.c:1126
+msgid "Verify:"
+msgstr "Bevestig:"
+
+# unreviewed
+#: setup/assistant.c:1126
+msgid "Type it again"
+msgstr "Typ het nog een keer"
+
+# unreviewed
+#: setup/assistant.c:1139
+msgid "This account administers the Mac: its password is asked for before changes to the system."
+msgstr "Deze account beheert de Mac: het wachtwoord wordt gevraagd voordat het systeem wordt gewijzigd."
+
+# unreviewed
+#: setup/assistant.c:1159
+msgid "Type your name."
+msgstr "Typ je naam."
+
+# unreviewed
+#: setup/assistant.c:1161
+msgid "Your name can't have a colon or a comma in it."
+msgstr "Je naam mag geen dubbele punt of komma bevatten."
+
+# unreviewed
+#: setup/assistant.c:1163
+msgid "Use lower-case letters and digits for the account name, starting with a letter."
+msgstr "Gebruik kleine letters en cijfers voor de accountnaam en begin met een letter."
+
+# unreviewed
+#: setup/assistant.c:1165
+msgid "That account name is taken: choose another."
+msgstr "Die accountnaam is al in gebruik: kies een andere."
+
+# unreviewed
+#: setup/assistant.c:1167
+msgid "Choose a password of at least 4 characters."
+msgstr "Kies een wachtwoord van minstens 4 tekens."
+
+# unreviewed
+#: setup/assistant.c:1169
+msgid "The two passwords are different. Type them again."
+msgstr "De twee wachtwoorden zijn verschillend. Typ ze opnieuw."
+
+# unreviewed
+#: setup/assistant.c:1246
+msgid "Couldn't make a folder for your login passwords' service."
+msgstr "Er kan geen map worden gemaakt voor de voorziening van je inlogwachtwoorden."
+
+# unreviewed
+#: setup/assistant.c:1286
+msgid "Your login passwords couldn't be set up. The login window sets them up at your first login instead."
+msgstr "Je inlogwachtwoorden kunnen niet worden ingesteld. Het inlogvenster doet dit als je voor het eerst inlogt."
+
+# unreviewed
+#: setup/assistant.c:1342
+msgid "Setting the keyboard, time zone and computer name…"
+msgstr "Toetsenbord, tijdzone en computernaam instellen…"
+
+# unreviewed
+#: setup/assistant.c:1347
+msgid "Setting how dates, times and money are written…"
+msgstr "Notatie van datums, tijden en bedragen instellen…"
+
+# unreviewed
+#: setup/assistant.c:1370
+msgid "Couldn't write the language's settings."
+msgstr "De taalinstellingen kunnen niet worden opgeslagen."
+
+# unreviewed
+#: setup/assistant.c:1376
+msgid "Making your account…"
+msgstr "Je account aanmaken…"
+
+# unreviewed
+#: setup/assistant.c:1401
+msgid "The account was made, but can't be found."
+msgstr "De account is aangemaakt, maar kan niet worden gevonden."
+
+# unreviewed
+#: setup/assistant.c:1429
+msgid "Setting up your login passwords…"
+msgstr "Je inlogwachtwoorden instellen…"
+
+# unreviewed
+#: setup/assistant.c:1453
+msgid "Something went wrong."
+msgstr "Er is iets misgegaan."
+
+# unreviewed
+#: setup/assistant.c:1465
+msgid "Your account couldn't be made."
+msgstr "Je account kan niet worden aangemaakt."
+
+# unreviewed
+#: setup/assistant.c:1490
+#, c-format
+msgid "Setting Up Your %s"
+msgstr "Je %s wordt ingesteld"
+
+# unreviewed
+#: setup/assistant.c:1501
+msgid "Try Again"
+msgstr "Probeer opnieuw"
+
+# unreviewed
+#: setup/assistant.c:1520
+#, c-format
+msgid "Your %s Is Ready"
+msgstr "Je %s is klaar"
+
+# unreviewed
+#: setup/assistant.c:1522
+msgid "G4 Linux welcomes you next, then helps you choose how it looks."
+msgstr "G4 Linux heet je nu welkom en helpt je daarna het uiterlijk te kiezen."
+
+# unreviewed
+#: setup/assistant.c:1535
+msgid "Blue"
+msgstr "Blauw"
+
+# unreviewed
+#: setup/assistant.c:1535
+msgid "Purple"
+msgstr "Paars"
+
+# unreviewed
+#: setup/assistant.c:1535
+msgid "Pink"
+msgstr "Roze"
+
+# unreviewed
+#: setup/assistant.c:1536
+msgid "Red"
+msgstr "Rood"
+
+# unreviewed
+#: setup/assistant.c:1536
+msgid "Orange"
+msgstr "Oranje"
+
+# unreviewed
+#: setup/assistant.c:1536
+msgid "Yellow"
+msgstr "Geel"
+
+# unreviewed
+#: setup/assistant.c:1537
+msgid "Green"
+msgstr "Groen"
+
+# unreviewed
+#: setup/assistant.c:1537
+msgid "Graphite"
+msgstr "Grafiet"
+
+# unreviewed
+#: setup/assistant.c:1705
+msgid "Choose Your Look"
+msgstr "Kies je weergave"
+
+# unreviewed
+#: setup/assistant.c:1706
+msgid "Select an appearance to see how it looks. You can change it later in System Settings."
+msgstr "Selecteer een weergave om te zien hoe die eruitziet. Je kunt dit later wijzigen in Systeeminstellingen."
+
+# unreviewed
+#: setup/assistant.c:1709
+msgid "Light"
+msgstr "Licht"
+
+# unreviewed
+#: setup/assistant.c:1709
+msgid "Dark"
+msgstr "Donker"
+
+# unreviewed
+#: setup/assistant.c:1709
+msgid "Auto"
+msgstr "Automatisch"
+
+# unreviewed
+#: setup/assistant.c:1725
+msgid "Auto is Light by day and Dark from sunset, where you are."
+msgstr "Automatisch is overdag licht en vanaf zonsondergang donker, op de plek waar je bent."
+
+# unreviewed
+#: setup/assistant.c:1730
+msgid "Accent colour:"
+msgstr "Accentkleur:"
+
+# unreviewed
+#: setup/assistant.c:1851
+#, c-format
+msgid ""
+"<b>%s</b>\n"
+"Photograph by %s · %s"
+msgstr ""
+"<b>%s</b>\n"
+"Foto van %s · %s"
+
+# unreviewed
+#: setup/assistant.c:1852
+msgid ""
+"<b>AltiVec</b>\n"
+"G4 Linux's own, after the G4's vector engine"
+msgstr ""
+"<b>AltiVec</b>\n"
+"Van G4 Linux zelf, naar de vectoreenheid van de G4"
+
+# unreviewed
+#: setup/assistant.c:1853
+msgid ""
+"<b>Tasman</b>\n"
+"G4 Linux's own"
+msgstr ""
+"<b>Tasman</b>\n"
+"Van G4 Linux zelf"
+
+# unreviewed
+#: setup/assistant.c:1892
+msgid "Choose Your Desktop Picture"
+msgstr "Kies je bureaubladafbeelding"
+
+# unreviewed
+#: setup/assistant.c:1893
+msgid "Photographs of the Tasman, where G4 Linux 27 takes its name."
+msgstr "Foto’s van Tasman, de streek waar G4 Linux 27 naar is genoemd."
+
+# unreviewed
+#: setup/assistant.c:1947
+msgid "Help Improve G4 Linux"
+msgstr "Help G4 Linux te verbeteren"
+
+# unreviewed
+#: setup/assistant.c:1948
+msgid "G4 Linux is tuned for each G4, model by model. A report about this Mac helps the team make it run better on yours."
+msgstr "G4 Linux wordt per G4-model afgestemd. Een rapport over deze Mac helpt het team om het op die van jou beter te laten werken."
+
+# unreviewed
+#: setup/assistant.c:1954
+msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, the drivers in use, and their error messages."
+msgstr "<b>Een rapport bevat:</b> het model van deze Mac, de processor, de chips voor beeld, geluid en wifi, de gebruikte drivers en hun foutmeldingen."
+
+# unreviewed
+#: setup/assistant.c:1957
+msgid "<b>It never has:</b> your name, your files, your passwords, the computer's name, network names, or hardware addresses."
+msgstr "<b>Het bevat nooit:</b> je naam, je bestanden, je wachtwoorden, de computernaam, netwerknamen of hardwareadressen."
+
+# unreviewed
+#: setup/assistant.c:1961
+msgid "Share a report about this Mac with the G4 Linux team"
+msgstr "Stuur een rapport over deze Mac naar het G4 Linux-team"
+
+# unreviewed
+#: setup/assistant.c:1966
+msgid "It's sent once, to G4 Linux's website, as setup finishes. Your password is asked for, because the report reads the system's logs."
+msgstr "Het wordt één keer verstuurd, naar de website van G4 Linux, als het instellen klaar is. Je wachtwoord wordt gevraagd omdat het rapport de systeemlogboeken leest."
+
+# unreviewed
+#: setup/assistant.c:1993
+#, c-format
+msgid "Your %s is ready. Enjoy G4 Linux."
+msgstr "Je %s is klaar. Veel plezier met G4 Linux."
+
+# unreviewed
+#: setup/assistant.c:1994
+msgid "You're All Set"
+msgstr "Helemaal klaar"
+
+# unreviewed
+#: setup/assistant.c:2000
+msgid "<b>System Settings</b>, in the Dock, has everything you chose here, and more."
+msgstr "<b>Systeeminstellingen</b>, in het Dock, bevat alles wat je hier hebt gekozen, en meer."
+
+# unreviewed
+#: setup/assistant.c:2001
+msgid "<b>Software Update</b> brings each new G4 Linux, big and small, from the menu bar."
+msgstr "<b>Software-update</b> brengt elke nieuwe G4 Linux, groot en klein, vanuit de menubalk."
+
+# unreviewed
+#: setup/assistant.c:2002
+msgid "<b>The App Store</b> has more programs, made to run well on a G4."
+msgstr "<b>De App Store</b> heeft meer programma’s, gemaakt om goed te werken op een G4."
+
+# unreviewed
+#: setup/assistant.c:2166
+#: setup/assistant.c:2265
+#: setup/assistant.c:2379
+#: setup/installer.c:1102
+#: setup/installer.c:1301
+msgid "Continue"
+msgstr "Ga door"
+
+# unreviewed
+#: setup/assistant.c:2168
+msgid "Continue Without Wi-Fi"
+msgstr "Ga door zonder wifi"
+
+# unreviewed
+#: setup/assistant.c:2245
+#: setup/assistant.c:2378
+msgid "Back"
+msgstr "Terug"
+
+# unreviewed
+#: setup/assistant.c:2273
+msgid "Get Started"
+msgstr "Aan de slag"
+
+# unreviewed
+#: setup/assistant.c:2311
+#: setup/assistant.c:2339
+msgid "Setup Assistant"
+msgstr "Configuratie-assistent"
+
+# unreviewed
+#: setup/installer.c:38
+msgid "Introduction"
+msgstr "Inleiding"
+
+# unreviewed
+#: setup/installer.c:38
+#: setup/installer.c:628
+msgid "Licence"
+msgstr "Licentie"
+
+# unreviewed
+#: setup/installer.c:38
+msgid "Destination"
+msgstr "Bestemming"
+
+# unreviewed
+#: setup/installer.c:38
+msgid "Installation"
+msgstr "Installatie"
+
+# unreviewed
+#: setup/installer.c:1041
+#: setup/installer.c:38
+msgid "Summary"
+msgstr "Samenvatting"
+
+# unreviewed
+#: setup/installer.c:109
+msgid "Disk"
+msgstr "Schijf"
+
+# unreviewed
+#: setup/installer.c:125
+#, c-format
+msgid "%s and %s"
+msgstr "%s en %s"
+
+# unreviewed
+#: setup/installer.c:211
+#: setup/installer.c:227
+msgid "The installer couldn't look at this Mac's disks."
+msgstr "Het installatieprogramma kan de schijven van deze Mac niet bekijken."
+
+# unreviewed
+#: setup/installer.c:226
+#, c-format
+msgid "The installer couldn't look at this Mac's disks: %s"
+msgstr "Het installatieprogramma kan de schijven van deze Mac niet bekijken: %s"
+
+# unreviewed
+#: setup/installer.c:248
+#, c-format
+msgid "The installer couldn't start: %s"
+msgstr "Het installatieprogramma kan niet starten: %s"
+
+# unreviewed
+#: setup/installer.c:299
+msgid "Formatting"
+msgstr "Formatteren"
+
+# unreviewed
+#: setup/installer.c:299
+msgid "Copying the system from the CD"
+msgstr "Systeem kopiëren van de cd"
+
+# unreviewed
+#: setup/installer.c:299
+msgid "Creating your account and applying the settings"
+msgstr "Je account aanmaken en de instellingen toepassen"
+
+# unreviewed
+#: setup/installer.c:300
+msgid "Installing the boot loader (GRUB)"
+msgstr "Opstartprogramma (GRUB) installeren"
+
+# unreviewed
+#: setup/installer.c:300
+msgid "Finishing"
+msgstr "Afronden"
+
+# unreviewed
+#: setup/installer.c:300
+msgid "Done"
+msgstr "Klaar"
+
+# unreviewed
+#: setup/installer.c:300
+msgid "No disk was found to install to."
+msgstr "Er is geen schijf gevonden om op te installeren."
+
+# unreviewed
+#: setup/installer.c:301
+msgid "Copying the system failed."
+msgstr "Het kopiëren van het systeem is mislukt."
+
+# unreviewed
+#: setup/installer.c:301
+msgid "Could not apply the settings."
+msgstr "De instellingen kunnen niet worden toegepast."
+
+# unreviewed
+#: setup/installer.c:301
+msgid "Could not install GRUB."
+msgstr "GRUB kan niet worden geïnstalleerd."
+
+# unreviewed
+#: setup/installer.c:302
+msgid "Could not write GRUB's menu."
+msgstr "Het menu van GRUB kan niet worden geschreven."
+
+# unreviewed
+#: setup/installer.c:304
+#, c-format
+msgid "%s isn't the disk you chose any more (was a disk unplugged, or plugged in?). It was left alone. Start the installer again."
+msgstr "%s is niet meer de schijf die je hebt gekozen (is er een schijf losgekoppeld of aangesloten?). De schijf is niet aangeraakt. Start het installatieprogramma opnieuw."
+
+# unreviewed
+#: setup/installer.c:305
+#, c-format
+msgid "%s isn't the disk you chose any more (was a disk unplugged, or plugged in?). Nothing was changed. Start the installer again."
+msgstr "%s is niet meer de schijf die je hebt gekozen (is er een schijf losgekoppeld of aangesloten?). Er is niets gewijzigd. Start het installatieprogramma opnieuw."
+
+# unreviewed
+#: setup/installer.c:306
+#, c-format
+msgid "There is no disk %s to install to."
+msgstr "Er is geen schijf %s om op te installeren."
+
+# unreviewed
+#: setup/installer.c:306
+#, c-format
+msgid "Could not write a partition map on %s."
+msgstr "Er kan geen partitiekaart worden geschreven op %s."
+
+# unreviewed
+#: setup/installer.c:307
+#, c-format
+msgid "Could not read the partitions on %s."
+msgstr "De partities op %s kunnen niet worden gelezen."
+
+# unreviewed
+#: setup/installer.c:307
+#, c-format
+msgid "Could not make the partitions on %s."
+msgstr "De partities op %s kunnen niet worden gemaakt."
+
+# unreviewed
+#: setup/installer.c:308
+#, c-format
+msgid "Could not tell which partitions on %s are the new ones, so nothing was formatted."
+msgstr "Het is niet duidelijk welke partities op %s de nieuwe zijn, dus er is niets geformatteerd."
+
+# unreviewed
+#: setup/installer.c:309
+#, c-format
+msgid "Could not format %s."
+msgstr "%s kan niet worden geformatteerd."
+
+# unreviewed
+#: setup/installer.c:309
+#, c-format
+msgid "Could not mount %s."
+msgstr "%s kan niet worden geactiveerd."
+
+# unreviewed
+#: setup/installer.c:323
+#, c-format
+msgid "Copying the system from the disc (%d%%)"
+msgstr "Systeem kopiëren van de installatieschijf (%d%%)"
+
+# unreviewed
+#: setup/installer.c:325
+#, c-format
+msgid "Partitioning %s"
+msgstr "%s partitioneren"
+
+# unreviewed
+#: setup/installer.c:385
+msgid "The installer stopped before it had finished."
+msgstr "Het installatieprogramma is gestopt voordat het klaar was."
+
+# unreviewed
+#: setup/installer.c:443
+#, c-format
+msgid "Install G4 Linux in the free space on “%s”?"
+msgstr "G4 Linux installeren in de vrije ruimte op ‘%s’?"
+
+# unreviewed
+#: setup/installer.c:444
+#, c-format
+msgid "%s and everything else on this disk stay as they are."
+msgstr "%s en al het andere op deze schijf blijven zoals ze zijn."
+
+# unreviewed
+#: setup/installer.c:445
+msgid "Everything on this disk stays as it is."
+msgstr "Alles op deze schijf blijft zoals het is."
+
+# unreviewed
+#: setup/installer.c:446
+msgid "Install"
+msgstr "Installeer"
+
+# unreviewed
+#: setup/installer.c:448
+#, c-format
+msgid "Erase “%s” and install G4 Linux?"
+msgstr "‘%s’ wissen en G4 Linux installeren?"
+
+# unreviewed
+#: setup/installer.c:449
+#, c-format
+msgid "Everything on this %s disk will be erased, including %s. This can't be undone."
+msgstr "Alles op deze schijf van %s wordt gewist, ook %s. Dit kan niet ongedaan worden gemaakt."
+
+# unreviewed
+#: setup/installer.c:450
+#, c-format
+msgid "This %s disk is empty. It will be formatted for G4 Linux."
+msgstr "Deze schijf van %s is leeg. Hij wordt geformatteerd voor G4 Linux."
+
+# unreviewed
+#: setup/installer.c:451
+#, c-format
+msgid "Everything on this %s disk will be erased. This can't be undone."
+msgstr "Alles op deze schijf van %s wordt gewist. Dit kan niet ongedaan worden gemaakt."
+
+# unreviewed
+#: setup/installer.c:452
+msgid "Erase and Install"
+msgstr "Wis en installeer"
+
+# unreviewed
+#. A program's name.
+#: G4
+#: Linux.desktop:3
+#: setup/Install
+#: setup/installer.c:1135
+#: setup/installer.c:1245
+#: setup/installer.c:1253
+#: (and 1 more)
+msgid "Install G4 Linux"
+msgstr "Installeer G4 Linux"
+
+# unreviewed
+#: calculator/tape.c:229
+#: setup/installer.c:458
+msgid "Cancel"
+msgstr "Annuleer"
+
+# unreviewed
+#: setup/installer.c:568
+msgid "Welcome to G4 Linux"
+msgstr "Welkom bij G4 Linux"
+
+# unreviewed
+#: setup/installer.c:578
+#, c-format
+msgid "You'll be guided through the steps to install <b>%s</b> on this %s."
+msgstr "Je wordt stap voor stap geholpen om <b>%s</b> te installeren op je %s."
+
+# unreviewed
+#: setup/installer.c:583
+msgid "G4 Linux is made for G4 Macs alone, from the kernel to the Dock. Installing takes a while from a CD: you'll choose a disk, then the installer does the rest. Nothing is changed until you agree to it."
+msgstr "G4 Linux is alleen voor G4-Macs gemaakt, van de kernel tot het Dock. Installeren vanaf een cd duurt even: jij kiest een schijf en het installatieprogramma doet de rest. Er wordt niets gewijzigd totdat je akkoord gaat."
+
+# unreviewed
+#: setup/installer.c:588
+msgid "When it restarts, the Setup Assistant helps you choose your region and keyboard, join Wi-Fi and make your account."
+msgstr "Na de herstart helpt de Configuratie-assistent je om je regio en toetsenbord te kiezen, verbinding te maken met wifi en je account aan te maken."
+
+# unreviewed
+#: setup/installer.c:594
+#, c-format
+msgid "This %s is running on its battery. Connect the power adapter before you install: if it ran out part of the way, the disk would be left half-written."
+msgstr "Je %s werkt op de batterij. Sluit de lichtnetadapter aan voordat je installeert: als de batterij halverwege leeg raakt, blijft de schijf half beschreven achter."
+
+# unreviewed
+#: setup/installer.c:604
+msgid ""
+"G4 Linux 27 Tasman\n"
+"Made by the G4 Linux project with Claude, in Aotearoa New Zealand.\n"
+"\n"
+"G4 Linux is free software. Its own programs (the installer, the desktop and its apps, Software Update) are yours to use, study, share and change under the GNU General Public License, version 2 or (at your option) any later version. Its patches to the Linux kernel are under version 2 only, as the kernel is. Its artwork is under Creative Commons Attribution-ShareAlike 4.0. The GPL's own words follow below.\n"
+"\n"
+"G4 Linux stands on the work of thousands of people, and thanks them:\n"
+"  •  Linux, and Gentoo, from which G4 Linux is built\n"
+"  •  GNU, X.Org, Mesa, GTK, GLib, cairo and Pango\n"
+"  •  WebKitGTK, GStreamer, mpv, SQLite, OpenSSL, curl, MuPDF and libarchive\n"
+"  •  WhiteSur, the icons by Vince Liu (GPL-3.0)\n"
+"  •  Inter, the typeface by Rasmus Andersson (SIL Open Font License)\n"
+"  •  The Tasman photographs, each credited by place and photographer in Desktop & Dock\n"
+"  •  The welcome's music, made for G4 Linux with ElevenLabs\n"
+"Every program keeps its own licence: each package's is named in /var/db/pkg (its LICENSE file).\n"
+"\n"
+"The AirPort Extreme's firmware is Broadcom's and isn't open source: G4 Linux carries it so Wi-Fi works from the first start, as other distributions do.\n"
+"\n"
+"G4 Linux comes with no warranty, to the extent the law allows (sections 11 and 12 below).\n"
+"\n"
+"Mac, PowerBook, iBook and AltiVec are trademarks of their respective owners.\n"
+"\n"
+"────────────────────────────────────────\n"
+"\n"
+msgstr ""
+"G4 Linux 27 Tasman\n"
+"Gemaakt door het G4 Linux-project met Claude, in Aotearoa Nieuw-Zeeland.\n"
+"\n"
+"G4 Linux is vrije software. De eigen programma’s (het installatieprogramma, het bureaublad en de apps, Software-update) mag je gebruiken, bestuderen, delen en wijzigen onder de GNU General Public License, versie 2 of (naar keuze) een latere versie. De wijzigingen in de Linux-kernel vallen alleen onder versie 2, net als de kernel zelf. Het beeldmateriaal valt onder Creative Commons Naamsvermelding-GelijkDelen 4.0. De tekst van de GPL staat hieronder, in het Engels.\n"
+"\n"
+"G4 Linux bouwt voort op het werk van duizenden mensen en bedankt hen:\n"
+"  •  Linux en Gentoo, waaruit G4 Linux is opgebouwd\n"
+"  •  GNU, X.Org, Mesa, GTK, GLib, cairo en Pango\n"
+"  •  WebKitGTK, GStreamer, mpv, SQLite, OpenSSL, curl, MuPDF en libarchive\n"
+"  •  WhiteSur, de symbolen van Vince Liu (GPL-3.0)\n"
+"  •  Inter, het lettertype van Rasmus Andersson (SIL Open Font License)\n"
+"  •  De foto’s van Tasman, elk met plaats en fotograaf vermeld in Bureaublad en Dock\n"
+"  •  De welkomstmuziek, gemaakt voor G4 Linux met ElevenLabs\n"
+"Elk programma houdt zijn eigen licentie: die van elk pakket staat in /var/db/pkg (in het bestand LICENSE).\n"
+"\n"
+"De firmware van de AirPort Extreme-kaart is van Broadcom en is niet open source: G4 Linux levert die mee zodat wifi vanaf de eerste start werkt, zoals andere distributies ook doen.\n"
+"\n"
+"G4 Linux wordt zonder garantie geleverd, voor zover de wet dat toestaat (artikelen 11 en 12 hieronder).\n"
+"\n"
+"Mac, PowerBook, iBook en AltiVec zijn merken van hun respectieve eigenaars.\n"
+"\n"
+"────────────────────────────────────────\n"
+"\n"
+
+# unreviewed
+#: setup/installer.c:629
+msgid "G4 Linux is free software, and it stands on others' work. Here's how you may use it, and who made it possible."
+msgstr "G4 Linux is vrije software en bouwt voort op het werk van anderen. Hier staat hoe je het mag gebruiken en wie het mogelijk heeft gemaakt."
+
+# unreviewed
+#: setup/installer.c:655
+msgid "The GNU General Public License, version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html"
+msgstr "De GNU General Public License, versie 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html"
+
+# unreviewed
+#: setup/installer.c:675
+msgid "Empty"
+msgstr "Leeg"
+
+# unreviewed
+#: setup/installer.c:677
+msgid "Too small"
+msgstr "Te klein"
+
+# unreviewed
+#: setup/installer.c:679
+msgid "Too big"
+msgstr "Te groot"
+
+# unreviewed
+#: setup/installer.c:697
+msgid "Choose a disk."
+msgstr "Kies een schijf."
+
+# unreviewed
+#: setup/installer.c:708
+#, c-format
+msgid "“%s” is too small: G4 Linux needs at least %d GB."
+msgstr "‘%s’ is te klein: G4 Linux heeft minstens %d GB nodig."
+
+# unreviewed
+#: setup/installer.c:710
+#, c-format
+msgid "“%s” (%s) is too big: a G4 can only start from a disk of up to 2 TB."
+msgstr "‘%s’ (%s) is te groot: een G4 kan alleen opstarten vanaf een schijf van maximaal 2 TB."
+
+# unreviewed
+#: setup/installer.c:712
+#, c-format
+msgid "“%s” (%s) has %s on it, and %s free."
+msgstr "Op ‘%s’ (%s) staat %s, en %s is vrij."
+
+# unreviewed
+#: setup/installer.c:714
+#, c-format
+msgid "“%s” (%s) has %s on it."
+msgstr "Op ‘%s’ (%s) staat %s."
+
+# unreviewed
+#: setup/installer.c:716
+#, c-format
+msgid "“%s” (%s) is empty."
+msgstr "‘%s’ (%s) is leeg."
+
+# unreviewed
+#: setup/installer.c:725
+#, c-format
+msgid "Install beside %s"
+msgstr "Installeer naast %s"
+
+# unreviewed
+#: setup/installer.c:726
+#, c-format
+msgid "Install beside %s, in the free space (%s)"
+msgstr "Installeer naast %s, in de vrije ruimte (%s)"
+
+# unreviewed
+#: setup/installer.c:727
+#, c-format
+msgid "Install in the free space (%s)"
+msgstr "Installeer in de vrije ruimte (%s)"
+
+# unreviewed
+#: setup/installer.c:734
+#, c-format
+msgid "To keep %s, first make at least %d GB of room: in Mac OS X, open Disk Utility, choose the disk, then Partition, and make its partition smaller. Then start the installer again."
+msgstr "Om %s te behouden, maak je eerst minstens %d GB ruimte: open Schijfhulpprogramma in Mac OS X, kies de schijf en dan Partitie, en maak de partitie kleiner. Start daarna het installatieprogramma opnieuw."
+
+# unreviewed
+#: setup/installer.c:749
+#, c-format
+msgid "Everything on “%s” will be erased, including %s."
+msgstr "Alles op ‘%s’ wordt gewist, ook %s."
+
+# unreviewed
+#: setup/installer.c:750
+#, c-format
+msgid "Everything on “%s” will be erased."
+msgstr "Alles op ‘%s’ wordt gewist."
+
+# unreviewed
+#: setup/installer.c:785
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
+msgstr "Er is geen schijf gevonden om op te installeren. Controleer of de interne schijf van de Mac is aangesloten en start het installatieprogramma opnieuw."
+
+# unreviewed
+#: setup/installer.c:817
+msgid "Select a Destination"
+msgstr "Kies een bestemming"
+
+# unreviewed
+#: setup/installer.c:818
+msgid "Select the disk where you want to install G4 Linux."
+msgstr "Selecteer de schijf waarop je G4 Linux wilt installeren."
+
+# unreviewed
+#: setup/installer.c:834
+msgid "Looking at this Mac's disks…"
+msgstr "De schijven van deze Mac bekijken…"
+
+# unreviewed
+#: setup/installer.c:843
+msgid "Install in the free space"
+msgstr "Installeer in de vrije ruimte"
+
+# unreviewed
+#: setup/installer.c:846
+msgid "Erase the whole disk and install G4 Linux"
+msgstr "Wis de hele schijf en installeer G4 Linux"
+
+# unreviewed
+#: setup/installer.c:898
+msgid "Mac OS X Stays One Key Away"
+msgstr "Mac OS X blijft één toets ver weg"
+
+# unreviewed
+#: setup/installer.c:921
+#, c-format
+msgid "<b>%s</b> stays on this %s, just as it is."
+msgstr "<b>%s</b> blijft op je %s, precies zoals het is."
+
+# unreviewed
+#: setup/installer.c:923
+#, c-format
+msgid "G4 Linux becomes the %s's startup disk. To start %s instead, press X as the %s starts up: a line at the top of the screen says when."
+msgstr "G4 Linux wordt het opstartsysteem van je %s. Om in plaats daarvan %s te starten, druk je op X terwijl je %s opstart: een regel boven in het scherm geeft aan wanneer."
+
+# unreviewed
+#: setup/installer.c:926
+#, c-format
+msgid "Or hold Option as the %s chimes, and choose the disk you want."
+msgstr "Of houd Option ingedrukt bij het opstartgeluid van je %s en kies de gewenste schijf."
+
+# unreviewed
+#: setup/installer.c:931
+#, c-format
+msgid "%s is there too: press 9 as the %s starts."
+msgstr "%s is er ook: druk op 9 terwijl je %s opstart."
+
+# unreviewed
+#: setup/installer.c:936
+msgid "Your files in Mac OS X stay where they are. G4 Linux can open them from Files."
+msgstr "Je bestanden in Mac OS X blijven waar ze zijn. G4 Linux kan ze openen vanuit Bestanden."
+
+# unreviewed
+#: setup/installer.c:943
+msgid "Ready to Install"
+msgstr "Klaar om te installeren"
+
+# unreviewed
+#: setup/installer.c:954
+msgid "Connect the power adapter first: the installer mustn't be stopped half way."
+msgstr "Sluit eerst de lichtnetadapter aan: de installatie mag niet halverwege stoppen."
+
+# unreviewed
+#: setup/installer.c:966
+#, c-format
+msgid "<b>%s</b> will be installed on the disk “%s” (%s)."
+msgstr "<b>%s</b> wordt geïnstalleerd op de schijf ‘%s’ (%s)."
+
+# unreviewed
+#: setup/installer.c:969
+#, c-format
+msgid "It goes in the free space; %s stays as it is."
+msgstr "Het komt in de vrije ruimte; %s blijft zoals het is."
+
+# unreviewed
+#: setup/installer.c:970
+msgid "It goes in the free space; the rest of the disk stays as it is."
+msgstr "Het komt in de vrije ruimte; de rest van de schijf blijft zoals die is."
+
+# unreviewed
+#: setup/installer.c:971
+#, c-format
+msgid "The whole disk is erased first, %s with it."
+msgstr "Eerst wordt de hele schijf gewist, ook %s."
+
+# unreviewed
+#: setup/installer.c:972
+msgid "The whole disk is erased first."
+msgstr "Eerst wordt de hele schijf gewist."
+
+# unreviewed
+#: setup/installer.c:974
+#, c-format
+msgid "Copying from the CD takes a while. When it's done, the %s restarts and the Setup Assistant helps you make your account."
+msgstr "Kopiëren van de cd duurt even. Daarna start je %s opnieuw op en helpt de Configuratie-assistent je om je account aan te maken."
+
+# unreviewed
+#: setup/installer.c:983
+msgid "Installing G4 Linux"
+msgstr "G4 Linux wordt geïnstalleerd"
+
+# unreviewed
+#: setup/installer.c:991
+msgid "Starting…"
+msgstr "Starten…"
+
+# unreviewed
+#: setup/installer.c:997
+#: setup/setup-ui.c:495
+msgid "Estimating time remaining…"
+msgstr "Resterende tijd schatten…"
+
+# unreviewed
+#: setup/installer.c:1054
+msgid "The details are in /var/log/g4-install.log."
+msgstr "De details staan in /var/log/g4-install.log."
+
+# unreviewed
+#: setup/installer.c:1064
+#, c-format
+msgid "G4 Linux is installed on “%s”. When the %s restarts, the Setup Assistant helps you choose your region and make your account."
+msgstr "G4 Linux is geïnstalleerd op ‘%s’. Als je %s opnieuw opstart, helpt de Configuratie-assistent je om je regio te kiezen en je account aan te maken."
+
+# unreviewed
+#: setup/installer.c:1068
+#, c-format
+msgid "%s is still here: press X as the %s starts, or hold Option as it chimes."
+msgstr "%s is er nog: druk op X terwijl je %s opstart, of houd Option ingedrukt bij het opstartgeluid."
+
+# unreviewed
+#: setup/installer.c:1075
+#, c-format
+msgid "Hold the trackpad button as the %s restarts, and the CD comes out."
+msgstr "Houd de trackpadknop ingedrukt terwijl je %s opnieuw opstart, dan komt de cd eruit."
+
+# unreviewed
+#: setup/installer.c:1076
+#, c-format
+msgid "Hold the mouse button as the %s restarts, and the CD comes out."
+msgstr "Houd de muisknop ingedrukt terwijl je %s opnieuw opstart, dan komt de cd eruit."
+
+# unreviewed
+#: setup/installer.c:1102
+msgid "Install…"
+msgstr "Installeer…"
+
+# unreviewed
+#: setup/installer.c:1102
+msgid "Restart"
+msgstr "Herstart"
+
+# unreviewed
+#: setup/installer.c:1102
+msgid "Quit"
+msgstr "Stop"
+
+# unreviewed
+#: setup/installer.c:1138
+#: setup/installer.c:1299
+msgid "Not Now"
+msgstr "Niet nu"
+
+# unreviewed
+#: setup/installer.c:1139
+#: setup/installer.c:1300
+msgid "Go Back"
+msgstr "Ga terug"
+
+# unreviewed
+#: setup/installer.c:1145
+msgid "The installation was completed successfully."
+msgstr "De installatie is voltooid."
+
+# unreviewed
+#: setup/installer.c:1146
+msgid "The installation failed."
+msgstr "De installatie is mislukt."
+
+# unreviewed
+#: setup/installer.c:1222
+msgid "G4 Linux is being installed."
+msgstr "G4 Linux wordt geïnstalleerd."
+
+# unreviewed
+#: setup/installer.c:1223
+msgid "Stopping now would leave the disk half-written. The installer closes by itself when it has finished."
+msgstr "Als je nu stopt, blijft de schijf half beschreven achter. Het installatieprogramma sluit vanzelf als het klaar is."
+
+# unreviewed
+#: setup/setup-ui.c:477
+#, c-format
+msgid "%s TB"
+msgstr "%s TB"
+
+# unreviewed
+#: setup/setup-ui.c:477
+#, c-format
+msgid "%s GB"
+msgstr "%s GB"
+
+# unreviewed
+#: setup/setup-ui.c:477
+#, c-format
+msgid "%s MB"
+msgstr "%s MB"
+
+# unreviewed
+#: setup/setup-ui.c:497
+msgid "Less than a minute remaining"
+msgstr "Nog minder dan een minuut"
+
+# unreviewed
+#: setup/setup-ui.c:500
+msgid "About a minute remaining"
+msgstr "Nog ongeveer een minuut"
+
+# unreviewed
+#: setup/setup-ui.c:502
+#, c-format
+msgid "About %d minute remaining"
+msgid_plural "About %d minutes remaining"
+msgstr[0] "Nog ongeveer %d minuut"
+msgstr[1] "Nog ongeveer %d minuten"
+
+# unreviewed
+#: setup/setup-ui.c:505
+#, c-format
+msgid "About %d hour remaining"
+msgid_plural "About %d hours remaining"
+msgstr[0] "Nog ongeveer %d uur"
+msgstr[1] "Nog ongeveer %d uur"
+
+# unreviewed
+#: setup/setup-ui.c:507
+#, c-format
+msgid "About %d hour and %d minutes remaining"
+msgid_plural "About %d hours and %d minutes remaining"
+msgstr[0] "Nog ongeveer %d uur en %d minuten"
+msgstr[1] "Nog ongeveer %d uur en %d minuten"
