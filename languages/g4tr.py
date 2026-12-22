@@ -67,7 +67,7 @@ SHOWS = {
 }
 
 # Files whose words go to another program (a helper's lines to its window, a log; helpers with special rights stay clear of locales) or to Claude, not to a person here.
-SKIP = re.compile(r'(^|/)(claude-g4/.*|helper\.c|keychaind\.c|g4-activity-altivec\.c|g4-activity-signal\.c|dm/.*|g4-compositor\.c|test\.c|log\.c|g4tr\.h)$')
+SKIP = re.compile(r'(^|/)(claude-g4/.*|helper\.c|keychaind\.c|g4-activity-altivec\.c|g4-activity-signal\.c|dm/.*|backups/(accounts|disk|import|main|restore|run|snap|util)\.c|g4-compositor\.c|test\.c|log\.c|g4tr\.h)$')
 COMPARE = re.compile(r'^(strcmp|strncmp|strcasecmp|strncasecmp|strstr|g_strcmp0|g_str_equal|g_str_has_prefix|g_str_has_suffix|strlen|starts|has_prefix)$')
 
 def tokens(src):
@@ -88,6 +88,13 @@ def unescape(s):
         return {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', 'e': '\033', '\n': ''}.get(c, c)
     return re.sub(r'\\(x[0-9a-fA-F]+|[0-7]{1,3}|.|\n)', r, s, flags=re.S)
 
+def shown_here(src):
+    """note() and say() write to a log in one program and in a window in another: those of this file that show their words."""
+    out = set()
+    for m in re.finditer(r'^static [\w *]+?\b(note|say)\([^;{]*\)\n\{\n(.*?)^\}', src, re.M | re.S):
+        if re.search(r'gtk_|set_text|_label\(', m[2]) and not re.search(r'stderr|g_printerr|syslog', m[2]): out.add(m[1])
+    return out
+
 def literals(src):
     """Every string literal (runs joined), with the call it's an argument of."""
     toks = [t for t in tokens(src)]
@@ -96,6 +103,7 @@ def literals(src):
     for t in toks:
         if t[0] == 'com' and 'no-tr' in t[1]:
             skip.add(src.count('\n', 0, t[2]))
+    here = shown_here(src)
     out, stack = [], []       # stack: [kind, name, argno, is_init]
     i, n = 0, len(sig)
     while i < n:
@@ -133,7 +141,7 @@ def literals(src):
         L.line = src.count('\n', 0, a) + 1; L.glue = glue
         calls = [f for f in stack if f[0] == '(' and f[1]]
         inner = next((f for f in reversed(stack) if f[0] != '['), None)
-        L.calls = [c[1] for c in calls]
+        L.calls = [c[1] for c in calls if c[1] not in here]
         L.call = next((f[1] for f in reversed(stack) if f[0] == '(' and f[1] and f[1] not in ()), '')
         L.arg = next((f[2] for f in reversed(stack) if f[0] == '(' and f[1]), 0)
         L.mark = L.call if L.call in MARKS and stack and stack[-1][1] == L.call else None
@@ -168,7 +176,7 @@ def sentence(t):
         return bool(re.match(r"^[“‘\"'(%A-Z0-9]", s) and (len(w) >= 2) and re.search(r'[a-z]{2}', re.sub(r'%\S*', '', s)))
     return False
 FONT = re.compile(r'^JetBrains Mono$|^(Inter|JetBrains Mono|Monospace|Sans|Serif)\b.*(\d|%d|px)')
-NAMES = re.compile(r'^(G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort|Software Rasterizer|Mesa X11|GDI Generic|Rage 128)$')
+NAMES = re.compile(r'^(SF (Pro( Text)?|Mono)|Lucida (Grande|Console)|Helvetica( Neue)?|PT Mono|Andale Mono|Courier New|Times New Roman|DejaVu \w+|Noto Color Emoji|G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort|Software Rasterizer|Mesa X11|GDI Generic|Rage 128)$')
 def machine(t):
     """For a program, though it has words in it: a key with its values, a kept picture's name, a file's signature, an address."""
     s = re.sub(r'<[^<>]*>', '', t)

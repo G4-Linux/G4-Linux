@@ -31,11 +31,14 @@ for what, src, want in (
     ('an address to type over', 'void f(void){ gtk_entry_set_placeholder_text(e, "https://"); }', None),
     ('a file\'s signature', 'static const char p[] = "StuffIt (c)1997-\\xFF\\xFF Aladdin, Inc.";', None),
     ('markup with no words', 'void f(void){ x = g_strdup_printf("%s <span size=\'small\'>%s</span>", a, b); }', None),
+    ('a font\'s name', 'static const char *t[] = {"Lucida Grande", "SF Pro Text", "DejaVu Sans"};', None),
     ('left alone when asked', 'void f(void){ gtk_label_new("Inter"); /* no-tr */ }', None),
     ('a menu table', 'static const G4Menu M[] = {{"Save Tape As", "win.save", "<Primary>s"}};', None)):
     ok(what, marked(src), want or src)
 ok('a macro before', marked('void f(void){ gtk_label_new(MARK " (Sound). It goes away"); }'), 'void f(void){ gtk_label_new(MARK " (Sound). It goes away"); }')
 ok('the app\'s own name', marked('void f(void){ g_set_application_name("Calendar"); gdk_set_program_class("Calendar"); }'), 'void f(void){ g_set_application_name(_("Calendar")); gdk_set_program_class("Calendar"); }')
+ok('note() that logs', marked('static void note(const char *t)\n{\n\tfprintf(stderr, "%s", t);\n}\nvoid f(void){ note("Some words."); }'), 'static void note(const char *t)\n{\n\tfprintf(stderr, "%s", t);\n}\nvoid f(void){ note("Some words."); }')
+ok('note() that shows', marked('static void note(const char *t)\n{\n\tgtk_label_set_text(l, t);\n}\nvoid f(void){ note("Some words."); }'), 'static void note(const char *t)\n{\n\tgtk_label_set_text(l, t);\n}\nvoid f(void){ note(_("Some words.")); }')
 ok('one word asked for', marked('void f(void){ item(m, "Copy"); }', ['Copy']), 'void f(void){ item(m, _("Copy")); }')
 M = g4tr.Msg
 def probs(id_, s, plural=None, flags=('c-format',), forms=2):
