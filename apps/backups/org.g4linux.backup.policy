@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What Backups asks of its engine (/usr/bin/g4-backup), each through its own action, by the engine's first
+     argument (pkexec's exec.argv1). Choosing the disk, and what's kept on it, takes an administrator's
+     password once. From then on whoever is at the Mac can back it up, check the backups, and get their own
+     files back: for that the engine stops being root and acts as the person asking, before it reads or writes
+     anything for them. Anything not here (import, scan) falls to pkexec's own action, for administrators. -->
+<policyconfig>
+  <vendor>G4 Linux</vendor>
+  <vendor_url>https://g4linux.com</vendor_url>
+
+  <action id="org.g4linux.backup.run">
+    <description>Back up this Mac</description>
+    <message>Backups needs an administrator's password to back up this Mac.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">run</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.stop">
+    <description>Stop a backup</description>
+    <message>Backups needs an administrator's password to stop a backup.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">stop</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.verify">
+    <description>Check the backups</description>
+    <message>Backups needs an administrator's password to check the backups.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">verify</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.browse">
+    <description>Look in the backups for your own files</description>
+    <message>Backups needs an administrator's password to look in the backups.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">browse</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.restore">
+    <description>Restore your own files from a backup</description>
+    <message>Backups needs an administrator's password to restore files.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">restore</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.problems">
+    <description>See what couldn't be backed up</description>
+    <message>Backups needs an administrator's password to see what couldn't be backed up.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">problems</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.setup">
+    <description>Choose the disk this Mac is backed up to</description>
+    <message>Backups needs an administrator's password to keep this Mac's backups on that disk.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">setup</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.set">
+    <description>Change how this Mac is backed up</description>
+    <message>Backups needs an administrator's password to change how this Mac is backed up.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">set</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.forget">
+    <description>Stop backing up this Mac</description>
+    <message>Backups needs an administrator's password to stop backing up this Mac.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">forget</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.link">
+    <description>Give an old account's backups to somebody</description>
+    <message>These backups were made by an account with another number, before this Mac was set up again. An administrator's password lets the account here of the same name look in them.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">link</annotate>
+  </action>
+
+  <action id="org.g4linux.backup.remove">
+    <description>Delete a backup</description>
+    <message>Backups needs an administrator's password to delete a backup.</message>
+    <icon_name>g4-backups</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/g4-backup</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">remove</annotate>
+  </action>
+</policyconfig>

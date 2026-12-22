@@ -14,7 +14,7 @@ To have this happen by itself, turn on **Automatically keep my Mac up to date**.
 
 A new version of G4 Linux may come the same way. It downloads first, then installs as this Mac restarts. That can take about an hour, and your Mac restarts twice.
 
-- Copy anything you can't replace to another disk first.
+- [Back up](backups) this Mac first.
 - Keep a laptop plugged in.
 
 Your files stay as they are.

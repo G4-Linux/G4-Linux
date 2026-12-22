@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Backups, by themselves: each hour, a look at whether one is due, the backup disk is here and the Mac isn't on
+# battery (g4-backup decides). With no disk chosen this ends at once. Never from the disc.
+[ -e /etc/g4linux/backup.conf ] || exit 0
+grep -qs 'g4linux.live' /proc/cmdline && exit 0
+exec /usr/bin/g4-backup run --auto > /dev/null 2>&1

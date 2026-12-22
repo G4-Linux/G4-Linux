@@ -45,6 +45,8 @@ To empty it, choose Empty Trash from the Files menu.
 
 > Emptying the Trash deletes the files for good. Check what's in it first.
 
+If you've emptied it already, you may still get the file back from a [backup](backups#restore).
+
 ## Discs, USB sticks and other disks {#disks}
 
 A disk you plug in, or a disc you put in, appears in the list at the left of the window.

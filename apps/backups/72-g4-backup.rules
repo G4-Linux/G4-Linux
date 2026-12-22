@@ -1,0 +1,3 @@
+# G4 Linux: a disk plugged in. The backup disk: back up, if one is due. Another, when none has been chosen:
+# the desktop asks once whether to use it. (g4-backup goes into the background itself, at once.)
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", KERNEL=="sd*", RUN+="/usr/bin/g4-backup plugged $env{DEVNAME}"

@@ -1,0 +1,5 @@
+# G4 Linux: where Backups leaves word for the desktop (the menu bar watches it), and what it knows of the last backup
+# (its window watches that: made here, as GLib looks for a missing folder every four seconds, for as long as it's open)
+d /run/g4-backup 0755 root root -
+d /run/g4-backup/desktop 0755 root root -
+d /var/lib/g4linux/backup 0755 root root -

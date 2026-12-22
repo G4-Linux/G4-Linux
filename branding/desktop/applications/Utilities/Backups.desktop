@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Backups
+Comment=Keep your files on another disk, and go back to any day's version
+Exec=g4-backups
+Icon=g4-backups
+Terminal=false

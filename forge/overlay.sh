@@ -123,6 +123,7 @@ pack g4linux/keychain "g4-keychain-@PV@.tar.gz" "$ROOT/apps" keychain passwords
 pack g4linux/setup "g4-setup-@PV@.tar.gz" "$ROOT/apps" setup
 pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
+pack g4linux/backups "g4-backups-@PV@.tar.gz" "$ROOT/apps" backups
 [ -z "$SUMS" ] || exit 0
 "$ROOT/forge/icons.sh"      # (G4 Linux's icons: drawn here, not in the emulated build)
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.

@@ -85,6 +85,12 @@ Section=This Mac
 Words=install software app game get remove uninstall g4 command
 Apps=g4-store
 
+[backups]
+Title=Backups
+Section=This Mac
+Words=back up copy restore recover undelete lost deleted earlier version disk drive external
+Apps=g4-backups
+
 [updates]
 Title=Updates
 Section=This Mac

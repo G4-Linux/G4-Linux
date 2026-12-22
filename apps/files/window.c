@@ -1591,6 +1591,21 @@ static GMount *mount_at(GFile *f)
 	return m;
 }
 
+/* Is it something Backups keeps (in the home folder; the Trash isn't)? */
+static gboolean versions_can(GFile *f)
+{
+	g_autofree char *p = g_file_get_path(f);
+	const char *h = g_get_home_dir();
+	size_t n = strlen(h);
+	return p && !strncmp(p, h, n) && p[n] == '/' && !file_is_trash(f) && !g_str_has_prefix(p + n, "/.local/share/Trash");
+}
+
+/* ... and is this Mac backed up at all? (Without that, only the menu bar's File menu offers it.) */
+static gboolean versions_offer(GFile *f)
+{
+	return versions_can(f) && g_file_test("/etc/g4linux/backup.conf", G_FILE_TEST_EXISTS);
+}
+
 static void win_do(Win *w, const char *a)
 {
 	GtkWindow *gw = GTK_WINDOW(w->window);
@@ -1712,6 +1727,18 @@ static void win_do(Win *w, const char *a)
 		if (sel && !sel->next && markup_can(sel->data))
 			markup_open(gw, ((Entry *)sel->data)->file);
 		g_list_free(sel);
+	} else if (!strcmp(a, "versions")) {
+		/* Backups shows it on the dates it was different; with nothing chosen, the folder itself. */
+		GList *files = win_selected_files(w);
+		GFile *f = files ? files->data : win_target_dir(w);
+		g_autofree char *path = versions_can(f) ? g_file_get_path(f) : NULL;
+		const char *argv[] = {"g4-backups", path ? "--versions" : NULL, path, NULL};
+		GError *err = NULL;
+		if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err)) {
+			show_error(gw, _("Backups can’t be opened."), err->message);
+			g_error_free(err);
+		}
+		g_list_free_full(files, g_object_unref);
 	} else if (!strcmp(a, "compress")) {
 		GList *sel = win_selected(w);
 		compress_items(w, sel);
@@ -1898,6 +1925,8 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			g_free(cl);
 		}
 		menu_add(menu, w, _("Duplicate"), "duplicate", !in_trash);
+		if (n == 1 && versions_offer(e->file))
+			menu_add(menu, w, _("Restore an Earlier Version…"), "versions", TRUE);
 		char *qv = n == 1 ? g_strdup_printf(_("Quick View “%s”"), e->name) : g_strdup_printf(_("Quick View %d Items"), n);
 		menu_add(menu, w, qv, "quickview", TRUE);
 		g_free(qv);
@@ -1940,6 +1969,8 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_add(menu, w, _("New Folder"), "new-folder", !in_trash && !virt);
 		menu_add(menu, w, _("New Tab"), "new-tab", TRUE);
 		menu_add(menu, w, _("Get Info"), "info", !virt);
+		if (!virt && versions_offer(dir))
+			menu_add(menu, w, _("Restore an Earlier Version…"), "versions", TRUE);
 		menu_sep(menu);
 		menu_add(menu, w, _("Paste Items"), "paste", !in_trash && !virt && ops_can_paste());
 		menu_sep(menu);
@@ -3926,7 +3957,7 @@ static const GActionEntry frame_actions[] = {
 	{"tags", act_do, NULL, NULL, NULL, {0}}, {"preferences", act_do, NULL, NULL, NULL, {0}},
 	{"empty-trash", act_do, NULL, NULL, NULL, {0}}, {"view-options", act_do, NULL, NULL, NULL, {0}},
 	{"merge", act_do, NULL, NULL, NULL, {0}}, {"tab-window", act_do, NULL, NULL, NULL, {0}},
-	{"find", act_find, NULL, NULL, NULL, {0}}, {"connect", act_connect, NULL, NULL, NULL, {0}},
+	{"versions", act_do, NULL, NULL, NULL, {0}}, {"find", act_find, NULL, NULL, NULL, {0}}, {"connect", act_connect, NULL, NULL, NULL, {0}},
 	{"goto", act_goto, NULL, NULL, NULL, {0}},
 	{"undo", act_edit, NULL, NULL, NULL, {0}}, {"redo", act_edit, NULL, NULL, NULL, {0}},
 	{"move-here", act_edit, NULL, NULL, NULL, {0}}, {"delete-now", act_do, NULL, NULL, NULL, {0}},
@@ -3952,6 +3983,7 @@ static const G4Menu menu[] = {
 	{"Close Window", "win.close-tab", "<Primary>w"}, {"-", NULL, NULL},
 	{"Get Info", "win.info", "<Primary>i"}, {"Rename", "win.rename", NULL}, {"Compress", "win.compress", NULL},
 	{"Duplicate", "win.duplicate", "<Primary>d"}, {"Quick View", "win.quickview", "<Primary>y"},
+	{"Restore an Earlier Version…", "win.versions", NULL},
 	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"},
 	{"Delete Immediately…", "win.delete-now", "<Primary><Alt>BackSpace"}, {"-", NULL, NULL},
 	{"Eject", "win.eject", "<Primary>e"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
