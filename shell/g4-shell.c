@@ -2423,7 +2423,6 @@ static void about(GtkMenuItem *m, gpointer u)
 		about_row(grid, 2, _("Graphics"), gpu);
 	about_row(grid, 3, _("System"), os);
 	about_row(grid, 4, _("Kernel"), kern);
-	about_row(grid, 5, _("Made by"), _("The G4 Linux project with Claude, in Aotearoa New Zealand"));
 	gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 18);
 	GtkWidget *more = gtk_button_new_with_label(_("More Info…"));
 	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
