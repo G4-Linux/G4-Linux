@@ -235,6 +235,21 @@ if [ "$DISKS" = 1 ]; then
 	check "... the next copy there clears what the crash left, and works" \
 		eval '[ "$left" = 1 ] && [ "$(ls -A "$T/small" | grep -c "^.g4-copying-")" = 0 ] && same ref/Big "$T/small/Big" && [ ! -e from/Big ] && [ -f "$T/small/._Big" ]'
 	rm -rf "$T/small/Big" "$T/small/._Big"
+	# --- Many small files merged onto another disk: flushed together, not one by one
+	fresh
+	mkdir -p from/Many/sub "$T/small/Many/sub"; for i in $(seq 1200); do echo $i > from/Many/$i; done; echo s > from/Many/sub/s; echo k > "$T/small/Many/kept"; cp -a from/Many ref
+	cp -a "$T/small/Many" ref2
+	G4_FILES_TEST_FLUSHES=1 G4_FILES_TEST_ANSWER=merge,keep op move "$T/small" from/Many
+	check "1200 files merged onto another disk: all there, gone here, in 2 flushes" \
+		eval '[ ! -e from/Many ] && [ "$(find "$T/small/Many" -type f | wc -l)" = 1202 ] && [ "$(cat "$T/small/Many/777")" = 777 ] && [ "$(grep -c "^flushed" "$T/op.log")" = 2 ]'
+	cp -a ref from/Many; rm -rf "$T/small/Many"; cp -a ref2 "$T/small/Many"
+	G4_FILES_TEST_ANSWER=merge,keep und undo move "$T/small" from/Many
+	check "... undone: both as they were" eval 'same ref from/Many && same ref2 "$T/small/Many"'
+	# --- Undo a move from another disk that replaced a file: the old one is back
+	echo new > "$T/small/r"; echo old > to/r
+	G4_FILES_TEST_ANSWER=replace und undo move to "$T/small/r"
+	check "undo a move from another disk that replaced a file: both are back" eval '[ "$(cat to/r)" = old ] && [ "$(cat "$T/small/r")" = new ]'
+	rm -rf "$T/small/Many" "$T/small/r"
 	# --- FAT
 	fresh
 	truncate -s 4500M from/film.iso; echo q > 'from/what?.txt'; echo fine > from/fine.txt

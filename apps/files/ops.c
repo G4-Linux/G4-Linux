@@ -16,8 +16,8 @@
  *    (syncfs) and matches, and nothing has touched them since they were read (twin_whole).
  *    A disk mounted inside a folder is never emptied with it.
  *  - Nothing half copied ever has the item's name, even after a crash: a copy is made in a
- *    hidden folder beside where it goes and renamed when it is whole (copy_whole). On a
- *    server it is made in place, and taken away if it fails or the person presses Stop.
+ *    hidden folder beside where it goes and renamed when it is whole (copy_whole). A
+ *    server that can't rename gets it in place, taken away if it fails or is stopped.
  *    One item that can't be copied doesn't stop the others; it is named at the end.
  *  - What a job did is kept as steps that undo it (undo.c). Undoing a copy moves it to
  *    the Trash, never deletes it, and nothing is ever written over by Undo or Redo.
@@ -86,6 +86,9 @@ typedef struct Job {
 	gboolean flushing;
 	GHashTable *seen;               /* a move to another disk: each file read, as it was (see seen_note) */
 	char **mounts;                  /* where disks are mounted, as the job began */
+	GPtrArray *settle;              /* Pending: moved to another disk, their originals still to go */
+	GArray *disks;                  /* DiskFd: the disks written to by a move */
+	int renames;                    /* the server there can rename: 1 yes, -1 no, 0 not asked */
 	GFile *swept;                   /* the folder last cleared of what a crash left */
 	gboolean ask_inside;
 	GList *created;
@@ -707,6 +710,23 @@ static GPtrArray *children_of(GFile *dir, GCancellable *cancel, GError **err)
 	return a;
 }
 
+/* g_file_delete, but straight to the disk where F is on one: through GIO each file would
+ * also be told, over D-Bus, to gvfs's store of metadata:: attributes, which nothing here
+ * uses. In a job of thousands of small files that is nearly all of the time. */
+static gboolean remove_file(GFile *f, GCancellable *cancel, GError **err)
+{
+	const char *p = g_file_peek_path(f);
+	if (!p || !g_file_is_native(f))
+		return g_file_delete(f, cancel, err);
+	if (g_cancellable_set_error_if_cancelled(cancel, err))
+		return FALSE;
+	if (!remove(p))
+		return TRUE;
+	int e = errno;
+	g_set_error_literal(err, G_IO_ERROR, e == ENOTEMPTY || e == EEXIST ? G_IO_ERROR_NOT_EMPTY : g_io_error_from_errno(e), g_strerror(e));
+	return FALSE;
+}
+
 /* ---- A file as it was when the copying of it began ----
  *
  * Its original goes only if nothing has touched it since: its change time (which any write,
@@ -816,7 +836,7 @@ static gboolean remove_twin(Job *j, GFile *a, GFile *b, guint64 dev)
 	if (!is_dir(a)) {
 		struct stat st = {0};
 		const char *p = g_file_peek_path(a);
-		if (!same_file(a, b) || !seen_unchanged(j, a) || (p && lstat(p, &st)) || !g_file_delete(a, NULL, NULL))
+		if (!same_file(a, b) || !seen_unchanged(j, a) || (p && lstat(p, &st)) || !remove_file(a, NULL, NULL))
 			return FALSE;
 		if (st.st_nlink > 1) {  /* (which changed the file's other links' time) */
 			Seen k = {.dev = st.st_dev, .ino = st.st_ino}, *s = g_hash_table_lookup(j->seen, &k);
@@ -834,7 +854,7 @@ static gboolean remove_twin(Job *j, GFile *a, GFile *b, guint64 dev)
 		g_object_unref(t);
 	}
 	g_clear_pointer(&kids, g_ptr_array_unref);
-	return all && g_file_delete(a, NULL, NULL);     /* (a folder goes only when it is empty) */
+	return all && remove_file(a, NULL, NULL);     /* (a folder goes only when it is empty) */
 }
 
 /* ---- Disks mounted inside folders ---- */
@@ -916,7 +936,7 @@ static void remove_copy(GFile *a, GFile *b)
 		g_clear_pointer(&kids, g_ptr_array_unref);
 	} else if (!same_file(a, b))
 		return;
-	g_file_delete(a, NULL, NULL);
+	remove_file(a, NULL, NULL);
 }
 
 /* One file. If it can't be copied whole, no part of it is left at DST. */
@@ -933,7 +953,7 @@ static gboolean copy_file(Job *j, GFile *src, GFile *dst, goffset size, GFileCop
 	seen_note(j, src);
 	gboolean ok = g_file_copy(src, dst, fl | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, j->cancel, progress_cb, j, &e);
 	if (!ok && there == G_FILE_TYPE_UNKNOWN && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_EXISTS))
-		g_file_delete(dst, NULL, NULL);         /* (the part of it written here) */
+		remove_file(dst, NULL, NULL);         /* (the part of it written here) */
 	g_mutex_lock(&j->lock);
 	j->file_base += size;
 	j->done_bytes = j->file_base;
@@ -964,7 +984,7 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 		return FALSE;
 	GPtrArray *kids = children_of(src, j->cancel, err);
 	if (!kids) {
-		g_file_delete(dst, NULL, NULL);
+		remove_file(dst, NULL, NULL);
 		return FALSE;
 	}
 	gboolean ok = TRUE;
@@ -1022,10 +1042,35 @@ static gboolean flush_disk(Job *j, GFile *dir, int fd)
 	j->flushing = TRUE;
 	g_mutex_unlock(&j->lock);
 	gboolean ok = syncfs(fd) == 0;
+	if (ops_test_mode && g_getenv("G4_FILES_TEST_FLUSHES"))
+		g_printerr("flushed\n");
 	g_mutex_lock(&j->lock);
 	j->flushing = FALSE;
 	g_mutex_unlock(&j->lock);
 	return ok;
+}
+
+/* A disk written to by a move, opened before the first write to it (see disk_open). */
+typedef struct {
+	guint64 dev;
+	int fd;
+	GFile *dir;
+	gboolean ok;
+} DiskFd;
+
+static void disk_note(Job *j, GFile *dir)
+{
+	DiskFd d = {.dev = dev_of(dir)};
+	if (!j->disks)
+		j->disks = g_array_new(FALSE, TRUE, sizeof(DiskFd));
+	for (guint i = 0; i < j->disks->len; i++) {
+		DiskFd *o = &g_array_index(j->disks, DiskFd, i);
+		if (o->dev == d.dev && (d.dev || g_file_equal(o->dir, dir)))
+			return;
+	}
+	d.fd = disk_open(dir);
+	d.dir = g_object_ref(dir);
+	g_array_append_val(j->disks, d);
 }
 
 /* ---- Copies are made out of sight, and appear whole ----
@@ -1047,7 +1092,7 @@ static void discard(GFile *f)
 			discard(kids->pdata[i]);
 		g_clear_pointer(&kids, g_ptr_array_unref);
 	}
-	g_file_delete(f, NULL, NULL);
+	remove_file(f, NULL, NULL);
 }
 
 static void sweep(Job *j, GFile *dir)
@@ -1077,21 +1122,110 @@ static void sweep(Job *j, GFile *dir)
 		g_dir_close(d);
 }
 
+static guint64 modified_at(GFile *f)
+{
+	GFileInfo *i = g_file_query_info(f, "time::modified", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	guint64 t = i ? g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED) : 0;
+	g_clear_object(&i);
+	return t;
+}
+
+/* What crashes left in DIR, on a server. No lock tells whether another computer is still at
+ * work there, so only what is a week older than MINE, just made: by the server's clock. */
+static void server_sweep(Job *j, GFile *dir, GFile *mine)
+{
+	guint64 now = modified_at(mine);
+	if (!now || (j->swept && g_file_equal(j->swept, dir)))
+		return;
+	g_set_object(&j->swept, dir);
+	GPtrArray *kids = children_of(dir, j->cancel, NULL);
+	for (guint i = 0; kids && i < kids->len; i++) {
+		char *n = g_file_get_basename(kids->pdata[i]);
+		guint64 t = g_str_has_prefix(n, STAGE) && strlen(n) == strlen(STAGE) + 6 ? modified_at(kids->pdata[i]) : 0;
+		if (t && t + 7 * 24 * 3600 < now)
+			discard(kids->pdata[i]);
+		g_free(n);
+	}
+	g_clear_pointer(&kids, g_ptr_array_unref);
+}
+
+/* A folder of our own in DIR, on a server; NULL if it can't be made (ERR), or if the server
+ * can't rename (no ERR: tried on the empty folder, before anything is copied into it). */
+static GFile *server_stage(Job *j, GFile *dir, GError **err)
+{
+	GFile *made = NULL;
+	for (int i = 0; i < 2 && j->renames >= 0; i++) {
+		char *n = g_strdup_printf(STAGE "%06x", g_random_int() & 0xffffff);
+		GFile *f = g_file_get_child(dir, n);
+		g_free(n);
+		if (!made) {
+			if (!g_file_make_directory(f, j->cancel, err)) {
+				g_object_unref(f);
+				return NULL;
+			}
+			made = f;
+			if (j->renames > 0)
+				break;
+			continue;
+		}
+		if (g_file_move(made, f, G_FILE_COPY_NO_FALLBACK_FOR_MOVE, j->cancel, NULL, NULL, NULL)) {
+			j->renames = 1;
+			g_object_unref(made);
+			made = f;
+		} else {
+			j->renames = -1;
+			remove_file(made, NULL, NULL);
+			g_clear_object(&made);
+			g_object_unref(f);
+		}
+	}
+	return made;
+}
+
+/* copy_whole, onto a server: out of sight and renamed, as on a disk, where it can rename. */
+static gboolean server_copy(Job *j, GFile *src, GFile *dst, GFile *dir, gboolean overwrite, GError **err)
+{
+	GError *e = NULL;
+	gboolean ok;
+	GFile *stage = server_stage(j, dir, &e);
+	if (e)
+		ok = FALSE;
+	else if (stage) {
+		server_sweep(j, dir, stage);
+		GFile *part = twin_of(dst, stage);
+		ok = copy_tree(j, src, part, &e);
+		if (ok) {
+			test_kill("copied");
+			ok = g_file_move(part, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_NO_FALLBACK_FOR_MOVE | (overwrite ? G_FILE_COPY_OVERWRITE : 0),
+					 j->cancel, NULL, NULL, &e);
+		}
+		discard(stage);
+		g_object_unref(part);
+		g_object_unref(stage);
+	} else {
+		gboolean folder = is_dir(src);
+		if (folder)
+			ok = copy_tree(j, src, dst, &e);
+		else {
+			GFileInfo *i = g_file_query_info(src, "standard::size", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+			ok = copy_file(j, src, dst, i ? g_file_info_get_size(i) : 0, overwrite ? G_FILE_COPY_OVERWRITE : 0, &e);
+			g_clear_object(&i);
+		}
+		if (!ok && folder && is_fatal(e))
+			remove_copy(dst, src);
+	}
+	if (e)
+		g_propagate_error(err, e);
+	return ok;
+}
+
 /* SRC to DST, which isn't there (or, to OVERWRITE, is a file): all of it, or ERR. */
 static gboolean copy_whole(Job *j, GFile *src, GFile *dst, gboolean overwrite, GError **err)
 {
 	GFile *dir = g_file_get_parent(dst);
 	const char *path = dir ? g_file_peek_path(dir) : NULL;
-	if (!path) {                    /* on a server, whose files can't always be renamed */
-		gboolean there = is_dir(src) && !overwrite, ok;
-		if (overwrite) {
-			GFileInfo *i = g_file_query_info(src, "standard::size", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-			ok = copy_file(j, src, dst, i ? g_file_info_get_size(i) : 0, G_FILE_COPY_OVERWRITE, err);
-			g_clear_object(&i);
-		} else
-			ok = copy_tree(j, src, dst, err);
-		if (!ok && there && is_fatal(err ? *err : NULL))
-			remove_copy(dst, src);
+	if (!path) {
+		gboolean ok = dir && server_copy(j, src, dst, dir, overwrite, err);
 		g_clear_object(&dir);
 		return ok;
 	}
@@ -1180,6 +1314,102 @@ static gboolean trash_noted(Job *j, GFile *f, GError **err)
 	return ok;
 }
 
+/* ---- The originals of a move to another disk ----
+ *
+ * Each is kept until its copy is known to be on that disk. The disk is flushed for many of
+ * them at once, not for each: a stick takes a good part of a second over every flush,
+ * however little there is to write. */
+typedef struct {
+	GFile *src, *dst, *dir;         /* dst NULL: a folder merged, to go if it is empty now */
+	GFile *ad;
+	char *ad_info, *src_info, *name;
+	guint64 dev;
+	gboolean whole;
+} Pending;
+
+static void pending_free(gpointer v)
+{
+	Pending *p = v;
+	g_object_unref(p->src);
+	g_clear_object(&p->dst);
+	g_clear_object(&p->dir);
+	g_clear_object(&p->ad);
+	g_free(p->ad_info);
+	g_free(p->src_info);
+	g_free(p->name);
+	g_free(p);
+}
+
+static void settle_one(Job *j, Pending *p, int *kept)
+{
+	if (!p->dst) {
+		if (remove_file(p->src, NULL, NULL))          /* (only if nothing is left in it) */
+			job_step(j, STEP_MKDIR, p->src, NULL, 0);
+		return;
+	}
+	gboolean flushed = FALSE, native = g_file_peek_path(p->dir) != NULL;
+	guint64 dev = dev_of(p->dir);
+	for (guint i = 0; i < j->disks->len; i++) {
+		DiskFd *d = &g_array_index(j->disks, DiskFd, i);
+		if (native ? d->dev == dev : g_file_equal(d->dir, p->dir))
+			flushed = d->ok;
+	}
+	gboolean same = p->whole && flushed && twin_whole(j, p->src, p->dst, p->dev);
+	gboolean gone = same && remove_twin(j, p->src, p->dst, p->dev);
+	if (gone && p->ad) {
+		GFile *to = appledouble_path(p->dst);
+		if (to && !g_file_equal(p->ad, to) && same_file(p->ad, to) && seen_unchanged(j, p->ad) && remove_file(p->ad, NULL, NULL) && p->ad_info)
+			g_unlink(p->ad_info);
+		g_clear_object(&to);
+	}
+	if (!gone && ++*kept <= 5) {
+		char *n = g_strdup_printf(!p->whole ? "“%s” is still where it was, whole, because not everything in it could be copied."
+					  : !flushed ? "“%s” is still where it was, because the disk didn’t confirm it has the copy."
+					  : !same ? "“%s” was copied, but the original is still where it was: it was changed meanwhile, or can’t be removed."
+					  : "“%s” was copied, but not all of the original could be taken away.", p->name);
+		add_note(j, n);
+		g_free(n);
+	}
+	if (gone && p->src_info)
+		g_unlink(p->src_info);
+	if (gone && !p->src_info)
+		job_step(j, STEP_MOVE, p->dst, p->src, 0);
+	else if (gone || !same)         /* (else some of it may be only in the copy: Undo mustn't trash that) */
+		job_step(j, STEP_TRASH, p->dst, NULL, file_ino(p->dst));
+}
+
+static void settle(Job *j)
+{
+	if (!j->settle || !j->settle->len)
+		return;
+	int kept = 0;
+	for (guint i = 0; j->disks && i < j->disks->len; i++) {
+		DiskFd *d = &g_array_index(j->disks, DiskFd, i);
+		d->ok = flush_disk(j, d->dir, d->fd);
+	}
+	test_kill("flushed");
+	if (ops_test_mode && g_getenv("G4_FILES_TEST_MEANWHILE") && system(g_getenv("G4_FILES_TEST_MEANWHILE")))
+		g_printerr("g4-files --op: G4_FILES_TEST_MEANWHILE failed\n");
+	for (guint i = 0; i < j->settle->len; i++)
+		settle_one(j, j->settle->pdata[i], &kept);
+	if (kept > 5) {
+		char *n = g_strdup_printf("%d more originals are still where they were.", kept - 5);
+		add_note(j, n);
+		g_free(n);
+	}
+	g_ptr_array_set_size(j->settle, 0);
+	g_clear_pointer(&j->seen, g_hash_table_unref);
+}
+
+static void settle_add(Job *j, Pending *p)
+{
+	if (!j->settle)
+		j->settle = g_ptr_array_new_with_free_func(pending_free);
+	g_ptr_array_add(j->settle, p);
+	if (j->settle->len >= 1000)     /* (so a crash leaves few in both places, and memory is bounded) */
+		settle(j);
+}
+
 static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move);
 
 /* Folder SRC into the folder DST: what is only in SRC goes there, a folder in both is
@@ -1213,8 +1443,26 @@ static void merge_tree(Job *j, GFile *src, GFile *dst, gboolean move)
 			break;
 	}
 	g_ptr_array_unref(kids);
-	if (move && g_file_delete(src, NULL, NULL))     /* (only if nothing is left in it) */
-		job_step(j, STEP_MKDIR, src, NULL, 0);
+	if (move) {                     /* the folder itself, after what was in it */
+		Pending *p = g_new0(Pending, 1);
+		p->src = g_object_ref(src);
+		settle_add(j, p);
+	}
+}
+
+/* A move on one disk (or server). In a merge, which may be thousands, straight to the disk,
+ * for the same reason as remove_file. */
+static gboolean move_file(Job *j, GFile *src, GFile *dst, GError **err)
+{
+	const char *a = g_file_peek_path(src), *b = g_file_peek_path(dst);
+	if (j->merging && a && b && g_file_is_native(src) && g_file_is_native(dst)) {
+		if (g_cancellable_set_error_if_cancelled(j->cancel, err))
+			return FALSE;
+		if (!renameat2(AT_FDCWD, a, AT_FDCWD, b, RENAME_NOREPLACE))
+			return TRUE;
+	}                               /* (anything amiss: GIO finds what, and says so) */
+	return g_file_move(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NO_FALLBACK_FOR_MOVE,
+			   j->cancel, progress_cb, j, err);
 }
 
 /* One item to dst, asking when the name is taken. Returns FALSE to stop the job. */
@@ -1246,15 +1494,14 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 	for (; !mounted;) {
 		GError *err = NULL;
 		gboolean ok, across = FALSE;
-		int errors = j->n_errors, sync_fd = -1;
+		int errors = j->n_errors;
 		if (g_file_query_file_type(dst, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) != G_FILE_TYPE_UNKNOWN && !overwrite) {
 			ok = FALSE;
 			err = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_EXISTS, "");
 		} else {
 			ok = FALSE;
 			if (move && !overwrite) {
-				ok = g_file_move(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NO_FALLBACK_FOR_MOVE,
-						 j->cancel, progress_cb, j, &err);
+				ok = move_file(j, src, dst, &err);
 				across = !ok && (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) ||
 						 g_error_matches(err, G_IO_ERROR, G_IO_ERROR_WOULD_RECURSE));
 				if (ok) {
@@ -1267,8 +1514,10 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 			if (across) {           /* a copy; or a move to another disk, a copy first */
 				g_clear_error(&err);
 				if (move) {
-					sync_fd = disk_open(dst_dir);
-					j->seen = g_hash_table_new_full(seen_hash, seen_equal, g_free, NULL);
+					if (dst_dir)
+						disk_note(j, dst_dir);
+					if (!j->seen)
+						j->seen = g_hash_table_new_full(seen_hash, seen_equal, g_free, NULL);
 				}
 				/* (the same folder mounted twice is one disk to ops_same_fs, two to rename) */
 				if (move && mount_in(j, src, FALSE))
@@ -1277,58 +1526,37 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 					ok = copy_whole(j, src, dst, overwrite, &err);
 			}
 		}
-		if (!ok) {
-			g_clear_pointer(&j->seen, g_hash_table_unref);
-			if (sync_fd >= 0)
-				close(sync_fd);
-		}
 		if (ok) {
 			g_mutex_lock(&j->lock);
 			if (!j->merging)
 				j->created = g_list_append(j->created, g_object_ref(dst));
 			g_mutex_unlock(&j->lock);
-			gboolean copied = across, whole = j->n_errors == errors, split = FALSE;
-			if (copied && move) {
-				/* The originals go only when every one of them, and the companion, is safely
-				 * on the other disk, and is still what was copied. */
+			if (across && move) {
+				/* The original goes once the copy is known to be on the disk (settle). */
 				test_kill("placed");
 				if (ad)
 					seen_note(j, ad);
-				gboolean ad_ok = carry_appledouble(j, ad, NULL, dst, FALSE);
-				guint64 dev = dev_of(src);
-				gboolean flushed = whole && ad_ok && flush_disk(j, dst_dir, sync_fd);
-				if (flushed)
-					test_kill("flushed");
-				if (flushed && ops_test_mode && g_getenv("G4_FILES_TEST_MEANWHILE") && system(g_getenv("G4_FILES_TEST_MEANWHILE")))
-					g_printerr("g4-files --op: G4_FILES_TEST_MEANWHILE failed\n");
-				gboolean same = flushed && twin_whole(j, src, dst, dev), gone = same && remove_twin(j, src, dst, dev);
-				if (gone && ad) {
-					GFile *to = appledouble_path(dst);
-					if (to && !g_file_equal(ad, to) && same_file(ad, to) && seen_unchanged(j, ad) && g_file_delete(ad, NULL, NULL) && ad_info)
-						g_unlink(ad_info);
-					g_clear_object(&to);
-				}
-				if (!gone) {
-					char *n = g_strdup_printf(!whole || !ad_ok ? "“%s” is still where it was, whole, because not everything in it could be copied."
-								  : !flushed ? "“%s” is still where it was, because the disk didn’t confirm it has the copy."
-								  : !same ? "“%s” was copied, but the original is still where it was: it was changed meanwhile, or can’t be removed."
-								  : "“%s” was copied, but not all of the original could be taken away.", name);
-					add_note(j, n);
-					g_free(n);
-					split = same;           /* (some of it may be only in the copy now) */
-				}
-				copied = !gone;
-			} else
-				carry_appledouble(j, ad, ad_info, dst, move);
-			if (src_info && !copied)
+				Pending *p = g_new0(Pending, 1);
+				p->src = g_object_ref(src);
+				p->dst = g_object_ref(dst);
+				p->dir = g_object_ref(dst_dir);
+				p->dev = dev_of(src);
+				p->name = g_strdup(name);
+				p->whole = j->n_errors == errors;
+				p->ad = ad ? g_object_ref(ad) : NULL;
+				p->ad_info = g_strdup(ad_info);
+				p->src_info = g_strdup(src_info);
+				p->whole &= carry_appledouble(j, ad, NULL, dst, FALSE);
+				settle_add(j, p);
+				break;
+			}
+			carry_appledouble(j, ad, ad_info, dst, move);
+			if (src_info)
 				g_unlink(src_info);
-			if (move && !copied && !disk)
+			if (move && !disk)
 				job_step(j, STEP_MOVE, dst, src, 0);
-			else if (!split)                /* (Undo would put the only copy in the Trash) */
+			else
 				job_step(j, STEP_TRASH, dst, NULL, file_ino(dst));
-			g_clear_pointer(&j->seen, g_hash_table_unref);
-			if (sync_fd >= 0)
-				close(sync_fd);
 			break;
 		}
 		if (is_fatal(err)) {            /* stopped, or the disk is full or gone */
@@ -1374,8 +1602,11 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 				j->merging--;
 				if (!j->merging)
 					j->created = g_list_append(j->created, g_object_ref(dst));
-				if (src_info && !g_file_query_exists(src, NULL))
-					g_unlink(src_info);
+				if (src_info) {
+					settle(j);
+					if (!g_file_query_exists(src, NULL))
+						g_unlink(src_info);
+				}
 				go = !g_cancellable_is_cancelled(j->cancel);
 				break;
 			}
@@ -1415,9 +1646,11 @@ static void run_step(Job *j, Step *s)
 {
 	char *name = item_name(s->a);
 	GError *err = NULL;
+	if (s->kind != STEP_MOVE)       /* (what it does may need the place of something moved) */
+		settle(j);
 	if (s->kind == STEP_MKDIR || s->kind == STEP_RMDIR) {
 		gboolean make = s->kind == STEP_MKDIR;
-		if (make ? g_file_make_directory(s->a, NULL, NULL) : g_file_delete(s->a, NULL, NULL))
+		if (make ? g_file_make_directory(s->a, NULL, NULL) : remove_file(s->a, NULL, NULL))
 			job_step(j, make ? STEP_RMDIR : STEP_MKDIR, s->a, NULL, 0);
 		g_free(name);           /* (not there to make, or not empty: nothing lost either way) */
 		return;
@@ -1499,7 +1732,7 @@ static void delete_tree(Job *j, GFile *f)
 		g_clear_pointer(&kids, g_ptr_array_unref);
 	}
 	int before = j->n_errors;
-	if (!g_cancellable_is_cancelled(j->cancel) && (err || !g_file_delete(f, j->cancel, &err)) && err) {
+	if (!g_cancellable_is_cancelled(j->cancel) && (err || !remove_file(f, j->cancel, &err)) && err) {
 		/* (a folder with something left in it: what is left has been named) */
 		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) && !(before && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY))) {
 			char *name = item_name(f);
@@ -1732,6 +1965,7 @@ static gpointer job_thread(gpointer p)
 		break;
 	}
 	}
+	settle(j);
 	if (sync_fd >= 0)
 		close(sync_fd);
 	g_mutex_lock(&j->lock);
@@ -2000,6 +2234,15 @@ static gboolean job_finished(gpointer p)
 	g_list_free_full(j->sources, g_object_unref);
 	g_list_free_full(j->no_trash, g_object_unref);
 	g_strfreev(j->mounts);
+	for (guint i = 0; j->disks && i < j->disks->len; i++) {
+		DiskFd *d = &g_array_index(j->disks, DiskFd, i);
+		if (d->fd >= 0)
+			close(d->fd);
+		g_object_unref(d->dir);
+	}
+	g_clear_pointer(&j->disks, g_array_unref);
+	g_clear_pointer(&j->settle, g_ptr_array_unref);
+	g_clear_pointer(&j->seen, g_hash_table_unref);
 	g_clear_object(&j->swept);
 	steps_free(j->steps);
 	steps_free(j->todo);
@@ -2032,7 +2275,7 @@ static void job_start(Job *j, GtkWindow *parent)
 	jobs = g_list_append(jobs, j);
 	g_application_hold(G_APPLICATION(app));
 	j->thread = g_thread_new("files-op", job_thread, j);
-	if (!progress_timer)
+	if (!progress_timer && !ops_test_mode)          /* (a window, even hidden, would keep --op from ending) */
 		progress_timer = g_timeout_add(200, progress_tick, NULL);
 }
 

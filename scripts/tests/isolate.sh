@@ -11,8 +11,13 @@ set -u
 if [ "${1:-}" != --inside ]; then
 	S=${G4_ISOLATE_DIR:-$HOME/work/isolate}.$$
 	mkdir -p "$S"
+	# (sudo keeps no variables: those the tests are given come along by hand)
+	V=()
+	while IFS= read -r -d '' v; do
+		case $v in G4*|FILES_SRC=*|MACARC_SRC=*|CFLAGS_EXTRA=*|ASAN_OPTIONS=*|UBSAN_OPTIONS=*) V+=("$v") ;; esac
+	done < <(env -0)
 	sudo -n unshare --mount --pid --fork --kill-child --mount-proc --uts --ipc --net --propagation private \
-		bash "$0" --inside "$S" "$(id -u)" "$(id -g)" "$HOME" "$PWD" "$@"
+		bash "$0" --inside "$S" "$(id -u)" "$(id -g)" "$HOME" "$PWD" env "${V[@]}" "$@"
 	r=$?
 	sudo -n rm -rf --one-file-system "$S"
 	exit $r
