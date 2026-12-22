@@ -857,6 +857,8 @@ static void build_form(Part *p)
 		gtk_grid_attach(GTK_GRID(p->form), p->act, 1, r++, 1, 1);
 	}
 	gtk_widget_show_all(p->form);
+	if (p->done_btn)                /* (after a question, whose Cancel had it) */
+		sheet_escape(p->sheet, p->done_btn);
 }
 
 /* Changes that lose data, or could, ask first: in the form, in plain words. */
@@ -889,6 +891,7 @@ static void ask(Part *p, const char *question, const char *button, GCallback yes
 	g_signal_connect(yesb, "clicked", yes, p);
 	gtk_widget_show_all(p->form);
 	gtk_widget_grab_focus(no);
+	sheet_escape(p->sheet, no);     /* (nothing while a change is made: neither can be pressed) */
 }
 
 static void on_ask(GtkButton *b, gpointer u)
@@ -1079,7 +1082,8 @@ void partition_start(const Item *it)
 	gtk_container_add(GTK_CONTAINER(sw), p->log_view);
 	gtk_container_add(GTK_CONTAINER(p->expander), sw);
 	gtk_box_pack_start(GTK_BOX(body), p->expander, FALSE, FALSE, 0);
-	p->done_btn = sheet_button(s, "Done", TRUE, on_done, p);
+	p->done_btn = sheet_button(s, "Done", BTN_GO, on_done, p);
+	sheet_escape(s, p->done_btn);
 	rebuild(p);
 	sheet_show(s);
 }

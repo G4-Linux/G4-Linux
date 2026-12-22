@@ -372,8 +372,8 @@ void burn_start(const Item *selected)
 	gtk_widget_set_no_show_all(b->problem, TRUE);
 	sheet_note(s, "The slowest speed is chosen, as a disc burned slowly is one more drives can read: a 12-inch "
 		      "PowerBook's Combo drive reads DVD-Rs burned at 4× but not always those burned faster.");
-	sheet_button(s, "Cancel", FALSE, on_cancel, b);
-	b->burn_btn = sheet_button(s, "Burn", TRUE, on_burn, b);
+	sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, b);
+	b->burn_btn = sheet_button(s, "Burn", BTN_DESTROYS, on_burn, b);
 	sheet_show(s);
 	ask_disc(b);
 }

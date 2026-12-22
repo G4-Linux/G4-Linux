@@ -545,6 +545,27 @@ static void on_blank(Sheet *s, gpointer u)
 	e->job = helper_run(args, NULL, on_blank_line, on_blank_done, e);
 }
 
+/* ", with its volumes “Backups” and “PHOTOS”,": what a disk's Erase says goes with it; "" if none. */
+static char *volume_names(const Item *d)
+{
+	g_autoptr(GPtrArray) v = g_ptr_array_new();
+	for (guint i = 0; i < d->kids->len; i++) {
+		const Item *k = d->kids->pdata[i];
+		if (!k->hidden && !k->whole_fs && k->name)
+			g_ptr_array_add(v, k->name);
+	}
+	if (!v->len)
+		return g_strdup("");
+	GString *o = g_string_new(v->len == 1 ? ", with its volume " : ", with its volumes ");
+	guint shown = v->len > 6 ? 5 : v->len;
+	for (guint i = 0; i < shown; i++)
+		g_string_append_printf(o, "%s“%s”", !i ? "" : i + 1 == v->len ? " and " : ", ", (char *)v->pdata[i]);
+	if (shown < v->len)
+		g_string_append_printf(o, " and %u more", v->len - shown);
+	g_string_append_c(o, ',');
+	return g_string_free(o, FALSE);
+}
+
 void erase_start(const Item *it)
 {
 	const char *why;
@@ -570,24 +591,28 @@ void erase_start(const Item *it)
 		Sheet *s = sheet_new(it, title,
 				     "Everything on the disc will be erased, and can't be got back. Erasing takes a few minutes.");
 		e->sheet = s;
-		sheet_button(s, "Cancel", FALSE, on_cancel, e);
-		sheet_button(s, "Erase", TRUE, on_blank, e);
+		sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, e);
+		sheet_button(s, "Erase", BTN_DESTROYS, on_blank, e);
 		sheet_show(s);
 		return;
 	}
 
 	g_autofree char *title = g_strdup_printf("Erase “%s”?", it->name);
 	g_autofree char *text = NULL;
-	if (it->is_disk)
-		text = g_strdup_printf("Everything on “%s” (%s, %s) will be erased, and can't be got back. Give it a name, and "
-				       "choose a format and a partition map.", it->name, size, model);
+	if (it->is_disk) {
+		/* (Its volumes by name: the surest sign that it's the wrong disk) */
+		g_autofree char *vols = volume_names(it), *about = !strcmp(model, it->name) ? g_strdup(size) : g_strdup_printf("%s, %s", size, model);
+		text = g_strdup_printf("Everything on “%s” (%s)%s will be erased, and can't be got back. Give it a name, and "
+				       "choose a format and a partition map.", it->name, about, vols);
+	}
 	else
 		text = g_strdup_printf("Everything on the volume “%s” (%s, on %s) will be erased, and can't be got back. The "
 				       "disk's other volumes are left as they are.", it->name, size, model);
 	Sheet *s = sheet_new(it, title, text);
 	e->sheet = s;
 	e->name = gtk_entry_new();
-	gtk_entry_set_text(GTK_ENTRY(e->name), "Untitled");
+	/* A volume keeps its name and format, unless the person changes them. */
+	gtk_entry_set_text(GTK_ENTRY(e->name), !it->is_disk && it->label ? it->label : "Untitled");
 	gtk_entry_set_activates_default(GTK_ENTRY(e->name), FALSE);
 	sheet_form_row(s, "Name:", e->name);
 	e->format = gtk_combo_box_text_new();
@@ -600,7 +625,9 @@ void erase_start(const Item *it)
 			continue;
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(e->format), formats[i].id, formats[i].name);
 	}
-	gtk_combo_box_set_active_id(GTK_COMBO_BOX(e->format), "fat32");
+	const char *now = it->is_disk ? NULL : !g_strcmp0(it->fstype, "vfat") ? "fat32" : it->fstype;
+	if (!now || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(e->format), now))
+		gtk_combo_box_set_active_id(GTK_COMBO_BOX(e->format), "fat32");
 	sheet_form_row(s, "Format:", e->format);
 	if (it->is_disk) {
 		e->scheme = gtk_combo_box_text_new();
@@ -616,8 +643,8 @@ void erase_start(const Item *it)
 	e->hint = sheet_note(s, "");
 	g_signal_connect(e->format, "changed", G_CALLBACK(update_hint), e);
 	update_hint(NULL, e);
-	sheet_button(s, "Cancel", FALSE, on_cancel, e);
-	sheet_button(s, "Erase", TRUE, on_erase, e);
+	sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, e);
+	sheet_button(s, "Erase", BTN_DESTROYS, on_erase, e);
 	sheet_show(s);
 	gtk_widget_grab_focus(e->name);
 }

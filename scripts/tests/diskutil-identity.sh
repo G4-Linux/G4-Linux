@@ -6,7 +6,7 @@
 # helper (erase, restore, First Aid, burn, blank), then the app itself on a screen of its
 # own (erase, First Aid, restore, partition), with the swap before the click and again at every step the
 # app goes through after it, each beside the same thing without the swap, which must work.
-#   bin/forge run sudo scripts/tests/diskutil-identity.sh [helper|app]
+#   bin/forge run sudo scripts/tests/diskutil-identity.sh [helper|app|keys]
 # ONLY=erase, firstaid, restore, add, delete, shrink or grow: that part of the app's. SHOTS=a folder for screenshots.
 # CFLAGS_EXTRA=-fsanitize=address: built with it.
 set -u
@@ -171,10 +171,30 @@ app_tests() {
 	quit_app; losetup -d $D 2>/dev/null
 }
 
+# Escape cancels, and Return in a sheet that has just opened erases nothing.
+key_tests() {
+	echo "== the keyboard"
+	systemctl start udisks2; [ -n "$XPID" ] || start_x
+	head -c 20000000 /dev/urandom > $T/image; plug_new() { quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone; stick Chosen; plug Chosen; before=$(sum Chosen); : > $T/script.log; }
+	key() { xdotool windowfocus --sync "$(xdotool search --onlyvisible --name '^Disk Utility$' | tail -1)"; xdotool key "$1"; }
+	local before t i
+	for t in "$D erase" "${D}p1 erase" "$D restore"; do
+		set -- $t
+		plug_new; app $1 $2; key Escape
+		for i in $(seq 300); do grep -q 'app: sheet closed' $T/app.log && break; sleep .1; done; shot key-Escape-$2-${1#$D}
+		grep -q 'app: sheet closed' $T/app.log && ! grep -q 'app: finished' $T/app.log && [ "$(sum Chosen)" = "$before" ] && alive && pass "Escape cancels $2 ${1#/dev/}" || { fail "Escape in $2 $1"; times; }
+		plug_new; app $1 $2; key Return; sleep 5; shot key-Return-$2-${1#$D}
+		grep -q "app: udisks \(Format\|Unmount\)" $T/app.log; i=$?; quit_app
+		[ $i != 0 ] && [ ! -s $T/asked ] && [ "$(sum Chosen)" = "$before" ] && pass "Return at once in $2 ${1#/dev/}: nothing written" || { fail "Return in $2 $1: $([ "$(sum Chosen)" = "$before" ] && echo untouched || echo WRITTEN TO)"; times; }
+	done
+	losetup -d $D
+}
+
 case "${1:-all}" in
+keys) key_tests ;;
 helper) helper_tests ;;
 app) app_tests ;;
-*) helper_tests; app_tests ;;
+*) helper_tests; app_tests; key_tests ;;
 esac
 echo "== $ok passed, $bad failed${skipped:+, DISCS SKIPPED}"
 [ $bad = 0 ] || exit 1

@@ -46,7 +46,7 @@ void show_error(const char *primary, const char *secondary)
 		return;
 	}
 	Sheet *s = sheet_new_glyph(GLYPH_INFO, primary, secondary);
-	sheet_button(s, "OK", TRUE, NULL, NULL);
+	sheet_button(s, "OK", BTN_GO, NULL, NULL);
 	sheet_show(s);
 }
 
@@ -1287,7 +1287,7 @@ void info_start(const Item *it)
 	info_row(g, &row, "Powered on:", hours);
 	info_row(g, &row, "G4 Linux:", it->locked ? it->locked : d->locked);
 	gtk_box_pack_start(GTK_BOX(sheet_body(s)), sw, FALSE, FALSE, 0);
-	sheet_button(s, "Done", TRUE, NULL, NULL);
+	sheet_button(s, "Done", BTN_GO, NULL, NULL);
 	sheet_show(s);
 }
 

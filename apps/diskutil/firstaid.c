@@ -361,7 +361,7 @@ void first_aid_start(const Item *it)
 				  "checked, then mounted again.", it->name);
 	Sheet *s = sheet_new(it, title, text);
 	a->sheet = s;
-	sheet_button(s, "Cancel", FALSE, on_cancel, a);
-	sheet_button(s, "Run", TRUE, on_run, a);
+	sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, a);
+	sheet_button(s, "Run", BTN_GO, on_run, a);
 	sheet_show(s);
 }

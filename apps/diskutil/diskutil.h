@@ -134,7 +134,11 @@ GtkWidget *sheet_body(Sheet *s);               /* a box to add fields to */
 GtkWidget *sheet_form(Sheet *s);               /* a grid of "Name:" and field rows */
 int sheet_form_row(Sheet *s, const char *caption, GtkWidget *field);
 GtkWidget *sheet_note(Sheet *s, const char *text);
-GtkWidget *sheet_button(Sheet *s, const char *label, gboolean primary, SheetFn fn, gpointer data);
+/* What a sheet's button does: Escape presses BTN_CANCEL. The keyboard starts on BTN_GO, but
+ * on BTN_CANCEL in a sheet with a BTN_DESTROYS, so Return alone never erases anything. */
+typedef enum { BTN_GO, BTN_CANCEL, BTN_DESTROYS } ButtonKind;
+GtkWidget *sheet_button(Sheet *s, const char *label, ButtonKind kind, SheetFn fn, gpointer data);
+void sheet_escape(Sheet *s, GtkWidget *b);      /* Escape presses b instead (until it goes); NULL: nothing */
 void sheet_show(Sheet *s);
 void sheet_close(Sheet *s);
 gboolean sheet_open(void);

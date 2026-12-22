@@ -510,8 +510,8 @@ void new_image_start(const Item *it, gboolean folder)
 		sheet_note(s, "A CD/DVD master can be burned to a disc, and opened on a Mac or PC. A Linux disk image can be "
 			      "opened in Disk Utility and changed.");
 	}
-	sheet_button(s, "Cancel", FALSE, on_cancel, n);
-	sheet_button(s, "Save", TRUE, on_save, n);
+	sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, n);
+	sheet_button(s, "Save", BTN_GO, on_save, n);
 	sheet_show(s);
 	gtk_widget_grab_focus(n->name);
 }

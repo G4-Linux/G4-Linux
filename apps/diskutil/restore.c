@@ -217,7 +217,7 @@ void restore_start(const Item *it)
 	if (looks_bootable(base))
 		sheet_note(s, "To make a G4 Linux start-up stick, restore it from the G4 Linux .iso: a G4 can then start up from "
 			      "it through Open Firmware.");
-	sheet_button(s, "Cancel", FALSE, on_cancel, r);
-	sheet_button(s, "Restore", TRUE, on_restore, r);
+	sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, r);
+	sheet_button(s, "Restore", BTN_DESTROYS, on_restore, r);
 	sheet_show(s);
 }

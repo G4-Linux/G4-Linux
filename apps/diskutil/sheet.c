@@ -20,7 +20,8 @@ struct Sheet {
 	guint pulse_id;
 	SheetFn stop_fn;
 	gpointer stop_data;
-	GtkWidget *cancel_btn;
+	GtkWidget *cancel_btn, *start_btn;      /* what Escape presses; where the keyboard starts */
+	gboolean destroys;
 	gboolean closing;
 };
 
@@ -169,17 +170,19 @@ static void on_button(GtkButton *b, gpointer u)
 {
 	(void)b;
 	Btn *x = u;
+	if (x->s->closing)              /* (answered already: a second Escape, as it goes) */
+		return;
 	if (x->fn)
 		x->fn(x->s, x->data);
 	else
 		sheet_close(x->s);
 }
 
-GtkWidget *sheet_button(Sheet *s, const char *label, gboolean primary, SheetFn fn, gpointer data)
+GtkWidget *sheet_button(Sheet *s, const char *label, ButtonKind kind, SheetFn fn, gpointer data)
 {
 	GtkWidget *b = gtk_button_new_with_label(label);
 	gtk_widget_set_size_request(b, 86, -1);
-	if (primary)
+	if (kind != BTN_CANCEL)
 		gtk_style_context_add_class(gtk_widget_get_style_context(b), "suggested-action");
 	Btn *x = g_new0(Btn, 1);
 	x->s = s;
@@ -187,9 +190,18 @@ GtkWidget *sheet_button(Sheet *s, const char *label, gboolean primary, SheetFn f
 	x->data = data;
 	g_signal_connect_data(b, "clicked", G_CALLBACK(on_button), x, (GClosureNotify)(void (*)(void))g_free, 0);
 	gtk_box_pack_start(GTK_BOX(s->buttons), b, FALSE, FALSE, 0);
-	if (!fn && !s->cancel_btn)
-		s->cancel_btn = b;
+	if (kind == BTN_CANCEL || !fn)
+		sheet_escape(s, b);
+	if (kind == BTN_DESTROYS)
+		s->destroys = TRUE;
+	if (!s->start_btn || (kind == BTN_GO && !s->destroys))
+		s->start_btn = b;
 	return b;
+}
+
+void sheet_escape(Sheet *s, GtkWidget *b)
+{
+	g_set_weak_pointer(&s->cancel_btn, b);
 }
 
 #ifdef TEST_HOOKS
@@ -226,16 +238,15 @@ void sheet_show(Sheet *s)
 	gtk_overlay_add_overlay(GTK_OVERLAY(overlay), s->revealer);
 	gtk_widget_show_all(s->revealer);
 	gtk_grab_add(s->revealer);
-	/* The first thing to type in, or the last button. */
+	if (s->start_btn)
+		gtk_widget_grab_focus(s->start_btn);
+#ifdef TEST_HOOKS
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(s->buttons));
 	GList *last = g_list_last(kids);
-	if (last)
-		gtk_widget_grab_focus(last->data);
-#ifdef TEST_HOOKS
 	if (last && g_getenv("G4_DISKUTIL_TEST_PRESS"))
 		g_timeout_add_once((guint)atoi(g_getenv("G4_DISKUTIL_TEST_PRESS")), test_press, g_object_ref(last->data));
-#endif
 	g_list_free(kids);
+#endif
 	window_busy(TRUE);
 	test_trace("sheet shown");
 }
@@ -244,6 +255,7 @@ static void destroy_sheet(Sheet *s)
 {
 	if (s->pulse_id)
 		g_source_remove(s->pulse_id);
+	sheet_escape(s, NULL);
 	gtk_widget_destroy(s->revealer);
 	g_free(s);
 }
@@ -259,6 +271,7 @@ void sheet_close(Sheet *s)
 	if (!s || s->closing)
 		return;
 	s->closing = TRUE;
+	test_trace("sheet closed");
 	gtk_grab_remove(s->revealer);
 	if (current == s) {
 		current = NULL;
@@ -296,7 +309,8 @@ void sheet_progress(Sheet *s, const char *title)
 	clear(s->buttons);
 	s->form = NULL;
 	s->form_rows = 0;
-	s->cancel_btn = NULL;
+	s->start_btn = NULL;
+	s->destroys = FALSE;
 	gtk_label_set_text(GTK_LABEL(s->title), title);
 	gtk_widget_hide(s->text);
 	s->bar = gtk_progress_bar_new();
@@ -430,7 +444,8 @@ void sheet_done(Sheet *s, gboolean ok, const char *title, const char *text)
 		gtk_widget_destroy(s->stop_btn);
 	s->stop_btn = NULL;
 	s->stop_fn = NULL;
-	GtkWidget *b = sheet_button(s, "Done", TRUE, on_done, NULL);
+	GtkWidget *b = sheet_button(s, "Done", BTN_GO, on_done, NULL);
+	sheet_escape(s, b);
 	gtk_widget_show(b);
 	gtk_widget_grab_focus(b);
 }
