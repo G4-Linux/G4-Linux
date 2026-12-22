@@ -15,8 +15,12 @@
 //   g4-remote reports                      the reports Macs have sent
 //   g4-remote report PATH                  one of them
 //
-// Every message is signed with the team's key (help-key.pem, Ed25519): a Mac acts on
-// nothing that isn't. The website knows the team by the maintainer's token
+// A session's code is its name and a check made from its Mac's own random value
+// (G4-7K2Q-PX3M-9TQA-4RWE). ID is best that whole code, as the owner reads it out: then it
+// is their Mac, and not another the website shows under that name.
+//
+// Every message is signed with the team's key (help-key.pem, Ed25519), for that one Mac: a
+// Mac acts on nothing that isn't. The website knows the team by the maintainer's token
 // (maintainer-token). Both are in ~/.config/g4linux-help (G4_HELP_DIR); G4_HELP_BASE
 // overrides the website's address.
 import crypto from "node:crypto";
@@ -47,9 +51,39 @@ async function call(method, op, { query = {}, body, raw } = {}) {
   return { status: r.status, data: text ? JSON.parse(text) : {} };
 }
 
+// The check a Mac shows its owner: g4-help-agent's check_code().
+function checkCode(nonce) {
+  const A = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+  let n = crypto.createHash("sha256").update("g4-help code\n" + nonce).digest().readBigUInt64BE(0), s = "";
+  for (let i = 0; i < 8; i++, n /= 31n) s += A[Number(n % 31n)];
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+const codeOf = (s) => (s.nonce ? `${s.id}-${checkCode(s.nonce)}` : s.id);
+
+// A session's random value, as the website gives it. The first one seen is kept: it must not
+// become another. (None: a session begun by a Help from before this; signed as it expects.)
+const SEEN = path.join(DIR, "seen.json");
+const nonces = new Map();
+async function nonceOf(id) {
+  if (nonces.has(id)) return nonces.get(id);
+  const s = (await call("GET", "sessions")).data.sessions.find((x) => x.id === id);
+  if (!s) throw new Error(`no session ${id} on the website`);
+  const nonce = String(s.nonce || "");
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(SEEN, "utf8")); } catch {}
+  for (const [k, v] of Object.entries(seen)) if (Date.now() - v.at > 3 * 24 * 3600 * 1000) delete seen[k];
+  if (seen[id] && seen[id].nonce !== nonce) throw new Error(`${id} is not the Mac it was: signing nothing for it`);
+  seen[id] ??= { nonce, at: Date.now() };
+  fs.writeFileSync(SEEN, JSON.stringify(seen), { mode: 0o600 });
+  nonces.set(id, nonce);
+  return nonce;
+}
+
 async function send(id, type, payload) {
+  const nonce = await nonceOf(id);
+  const head = nonce ? `g4-help 2\n${id}\n${nonce}` : `g4-help\n${id}`;
   const { data } = await call("POST", "reserve", { body: { id } });
-  const msg = Buffer.concat([Buffer.from(`g4-help\n${id}\n${data.seq}\n${type}\n`), Buffer.from(payload)]);
+  const msg = Buffer.concat([Buffer.from(`${head}\n${data.seq}\n${type}\n`), Buffer.from(payload)]);
   const sig = crypto.sign(null, msg, KEY).toString("base64");
   await call("POST", "send", { body: { id, seq: data.seq, type, payload, sig } });
   return data.seq;
@@ -66,9 +100,17 @@ async function result(id, seq) {
   throw new Error("no answer from the Mac");
 }
 
-// The session: named first, or the one in use.
-function session(args) {
-  if (/^G4-[2-9A-Z]{4}-[2-9A-Z]{4}$/.test(args[0] || "")) return [args[0], args.slice(1)];
+// The session: named first, or the one in use. A whole code (with its check) must be the
+// one the website shows.
+async function named(code) {
+  const m = /^(G4-[2-9A-Z]{4}-[2-9A-Z]{4})(?:-([2-9A-Z]{4}-[2-9A-Z]{4}))?$/.exec(code || "");
+  if (!m) return null;
+  if (m[2] && checkCode(await nonceOf(m[1])) !== m[2]) throw new Error(`the website shows another Mac as ${m[1]}: its code isn't ${code}`);
+  return m[1];
+}
+async function session(args) {
+  const id = await named(args[0]);
+  if (id) return [id, args.slice(1)];
   if (fs.existsSync(CURRENT)) return [fs.readFileSync(CURRENT, "utf8").trim(), args];
   throw new Error("which session? (g4-remote use ID, or g4-remote wait)");
 }
@@ -81,7 +123,7 @@ switch (cmd) {
     if (!data.sessions.length) console.log("No sessions.");
     for (const s of data.sessions) {
       const seen = Math.round((Date.now() - s.lastSeen) / 1000);
-      console.log(`${s.id}  ${String(s.status).padEnd(8)} ${s.model} (${s.name || "?"}), G4 Linux ${s.version} ${s.edition}, seen ${seen}s ago`);
+      console.log(`${codeOf(s)}  ${String(s.status).padEnd(8)} ${s.model} (${s.name || "?"}), G4 Linux ${s.version} ${s.edition}, seen ${seen}s ago`);
     }
     break;
   }
@@ -92,22 +134,25 @@ switch (cmd) {
       const fresh = (await call("GET", "sessions")).data.sessions.filter((s) => !known.has(s.id));
       if (fresh.length) {
         fs.writeFileSync(CURRENT, fresh[0].id + "\n", { mode: 0o600 });
-        console.log(`${fresh[0].id}  ${fresh[0].model} (${fresh[0].name || "?"}), G4 Linux ${fresh[0].version} ${fresh[0].edition}`);
+        console.log(`${codeOf(fresh[0])}  ${fresh[0].model} (${fresh[0].name || "?"}), G4 Linux ${fresh[0].version} ${fresh[0].edition}`);
         break;
       }
       await sleep(5000);
     }
     break;
   }
-  case "use":
-    fs.writeFileSync(CURRENT, rest[0] + "\n", { mode: 0o600 });
+  case "use": {
+    const id = await named(rest[0]);
+    if (!id) throw new Error("use ID, as the Mac shows it");
+    fs.writeFileSync(CURRENT, id + "\n", { mode: 0o600 });
     break;
+  }
   case "run": {
     // --timeout SECONDS: let the command run longer than the Mac's 3 minutes (an hour at most)
     let limit = null;
     const ti = rest.indexOf("--timeout");
     if (ti >= 0) { limit = parseInt(rest[ti + 1], 10); rest.splice(ti, 2); }
-    let [id, [command]] = session(rest);
+    let [id, [command]] = await session(rest);
     if (limit) command = `# timeout=${limit}\n` + command;
     const out = await result(id, await send(id, "run", command));
     process.stdout.write(out.stdout);
@@ -116,13 +161,13 @@ switch (cmd) {
     break;
   }
   case "note": {
-    const [id, [kind, ...text]] = session(rest);
+    const [id, [kind, ...text]] = await session(rest);
     if (!["found", "fixed", "info"].includes(kind)) throw new Error("note [ID] found|fixed|info TEXT");
     await send(id, "note", JSON.stringify({ kind, text: text.join(" ") }));
     break;
   }
   case "put": {
-    const [id, [file, dest, mode = "644"]] = session(rest);
+    const [id, [file, dest, mode = "644"]] = await session(rest);
     const bytes = fs.readFileSync(file), name = fileName(file);
     const parts = Math.max(1, Math.ceil(bytes.length / PART));
     for (let i = 0; i < parts; i++)
@@ -135,7 +180,7 @@ switch (cmd) {
     break;
   }
   case "get": {
-    const [id, [remote, file]] = session(rest);
+    const [id, [remote, file]] = await session(rest);
     const name = fileName(remote);
     const out = await result(id, await send(id, "get", JSON.stringify({ path: remote, name })));
     if (out.exit) {
@@ -152,7 +197,7 @@ switch (cmd) {
     break;
   }
   case "end": {
-    const [id] = session(rest);
+    const [id] = await session(rest);
     await call("POST", "end", { body: { id } });
     break;
   }
@@ -167,6 +212,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 21).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 25).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }

@@ -46,7 +46,7 @@ remote() { node scripts/g4-remote.mjs "$@"; }
 
 # 1. The owner starts a session: the Mac prints its code, the team sees it.
 code=$(agent start | tail -1)
-check "the Mac starts a session ($code)" '[[ "$code" =~ ^G4-[2-9A-Z]{4}-[2-9A-Z]{4}$ ]]'
+check "the Mac starts a session ($code)" '[[ "$code" =~ ^G4(-[2-9A-Z]{4}){4}$ ]]'
 check "the team sees it" 'remote sessions | grep -q "$code"'
 remote use "$code"
 

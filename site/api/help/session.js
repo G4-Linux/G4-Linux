@@ -5,15 +5,18 @@ export const POST = handle(async (request) => {
   await limited("sessions", 30, 3600);
   const b = await body(request, 4096);
   const r = db();
+  // The Mac's own random value, part of what the team signs (g4-help-agent): kept for the
+  // team to read, and given back so the Mac knows it was. Older Macs send none.
+  const nonce = typeof b.nonce === "string" && /^[A-Za-z0-9_-]{22}$/.test(b.nonce) ? b.nonce : "";
   const s = secret(), now = Date.now(), seconds = sessionSeconds(b);
   for (let tries = 0; tries < 5; tries++) {
     const id = sessionId(), key = `help:s:${id}`;
     if (!(await r.hsetnx(key, "id", id))) continue;
     const expires = now + seconds * 1000;
-    await r.hset(key, { secretHash: hash(s), created: now, expires, lastSeen: now, teamSeen: 0, status: "waiting", ...machine(b) });
+    await r.hset(key, { secretHash: hash(s), created: now, expires, lastSeen: now, teamSeen: 0, status: "waiting", nonce, ...machine(b) });
     await r.expire(key, seconds);
     await r.zadd("help:sessions", { score: now, member: id });
-    return json({ id, secret: s, expires });
+    return json({ id, secret: s, expires, nonce });
   }
   throw new HttpError(503, "try again");
 });

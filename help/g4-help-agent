@@ -26,7 +26,7 @@ A session ends when its owner presses Stop, when the team ends it, or after four
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
-import base64, hashlib, http.client, io, json, os, re, select, signal, socket, ssl, subprocess, sys, tempfile, time
+import base64, hashlib, http.client, io, json, os, re, secrets, select, signal, socket, ssl, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 
 KEY = os.environ.get("G4_HELP_KEY", "/usr/share/g4linux/keys/g4linux-help.pub")
@@ -228,11 +228,28 @@ def machine():
     return m
 
 
-def signed(sid, msg):
-    """The G4 Linux team's signature over the session, the message's number, its kind
-    and its text: a message can't be moved to another session, or changed."""
+ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+
+def check_code(nonce):
+    """The last half of a session's code, made from this Mac's own random value (g4-remote
+    makes the same): the team compares it with what the owner reads out, so the website
+    can't show them another Mac's session as this one."""
+    n, s = int.from_bytes(hashlib.sha256(b"g4-help code\n" + nonce.encode()).digest()[:8], "big"), ""
+    for _ in range(8):
+        n, d = divmod(n, len(ALPHABET))
+        s += ALPHABET[d]
+    return f"{s[:4]}-{s[4:]}"
+
+
+def signed(sid, msg, nonce=None):
+    """The G4 Linux team's signature over the session, this Mac's random value for it, the
+    message's number, its kind and its text: a message can't be changed, moved to another
+    session, or kept and sent again to another Mac given the same session's name. (A session
+    begun before Macs made a random value goes on without, to its end.)"""
+    head = f"g4-help 2\n{sid}\n{nonce}" if nonce else f"g4-help\n{sid}"
     try:
-        text = f"g4-help\n{sid}\n{int(msg['seq'])}\n{msg['type']}\n".encode() + str(msg["payload"]).encode()
+        text = f"{head}\n{int(msg['seq'])}\n{msg['type']}\n".encode() + str(msg["payload"]).encode()
         sig = base64.b64decode(msg["sig"], validate=True)
     except (KeyError, ValueError, TypeError):
         return False
@@ -418,7 +435,7 @@ class Agent:
                     self.save()
                     if not fresh:
                         continue
-                    if not signed(sid, m):
+                    if not signed(sid, m, self.s.get("nonce")):
                         append(LOG, "refused", "a message not signed by the G4 Linux team")
                         continue
                     busy = time.time()
@@ -517,9 +534,10 @@ def start():
     for f in (NOTES, LOG, STATE):
         write(f, "")
     m = machine()
+    nonce = secrets.token_urlsafe(16)
     state(status="connecting", **m)
     try:
-        r = request("POST", "/session", dict(m, hours=hours()))
+        r = request("POST", "/session", dict(m, hours=hours(), nonce=nonce))
     except urllib.error.HTTPError as e:
         # The website answered: say what it said (help sessions not open yet, busy...).
         try:
@@ -535,10 +553,20 @@ def start():
         sys.exit(f"g4-help-agent: {why}")
     # Four hours (or help.conf's) by this Mac's own clock, whatever the website says.
     expires = min(r["expires"] / 1000, time.time() + hours() * 3600)
-    s = {"id": r["id"], "secret": r["secret"], "expires": expires, "after": 0, "done": []}
+    s = {"id": r["id"], "secret": r["secret"], "nonce": nonce, "expires": expires, "after": 0, "done": []}
+    if r.get("nonce") != nonce:
+        # A website from before this: the team couldn't sign for this Mac alone.
+        try:
+            request("DELETE", f"/session?id={s['id']}", secret=s["secret"])
+        except (OSError, ValueError, Gone):
+            pass
+        why = "G4 Linux's website isn't ready for this version of Help yet. Please try again later."
+        state(status="error", error=why)
+        sys.exit(f"g4-help-agent: {why}")
+    code = f"{r['id']}-{check_code(nonce)}"
     write(SESSION, json.dumps(s), 0o600)
-    state(status="waiting", id=r["id"], started=int(time.time()), expires=int(expires), error="", team_ago=-1)
-    print(r["id"])
+    state(status="waiting", id=code, started=int(time.time()), expires=int(expires), error="", team_ago=-1)
+    print(code)
     sys.stdout.flush()
     daemon(s)
 

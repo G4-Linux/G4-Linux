@@ -1,0 +1,78 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a help session must hold to, whatever the website does: everything on 127.0.0.1, with
+# throwaway keys and stand-ins for the database and the files (help-server.mjs). The Macs are
+# agents in private mounts; nothing outside a temporary folder is touched.
+#   bin/forge run scripts/tests/help-sessions.sh
+set -u
+cd "$(dirname "$0")/../.."
+T=$(mktemp -d /var/tmp/help-sessions.XXXX); fails=0; PIDS=()
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+PORT=$(free_port); EVIL=$(free_port); B=http://127.0.0.1:$PORT/api/help
+check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+within() { local n=$1; shift; for ((i = 0; i < n * 4; i++)); do eval "$*" && return 0; sleep 0.25; done; return 1; }
+finish() {   # only what this test started, by the numbers it kept
+  for a in "$T"/*/agent.pid; do [ -f "$a" ] && kill -9 "$(cut -d' ' -f1 "$a")" 2>/dev/null; done
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; rm -rf "$T"
+}
+trap finish EXIT
+mkdir -p "$T"/{keys,files}
+openssl genpkey -algorithm ed25519 -out "$T/keys/help-key.pem" 2>/dev/null
+openssl pkey -in "$T/keys/help-key.pem" -pubout -out "$T/help.pub"; echo test-token > "$T/keys/maintainer-token"
+serve() { G4_HELP_MAINTAINER_TOKEN=test-token node scripts/tests/help-server.mjs "$PORT" "$T/files" > "$T/server.log" 2>&1 & server=$!; PIDS+=($server); within 40 'curl -s -o /dev/null $B'; }
+serve
+# mac NAME PORT COMMAND: a Mac of that name. AGENT: another g4-help-agent.
+mac() {
+  local d=$T/$1 port=$2; shift 2
+  G4_HELP_CONF=/nonexistent G4_HELP_MODEL="TEST Mac" G4_HELP_BASE=http://127.0.0.1:$port/api/help G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$d \
+    unshare -rm sh -c "mount -t tmpfs none /root; exec python3 ${AGENT:-help/g4-help-agent} \"\$@\"" sh "$@"
+}
+remote() { G4_HELP_DIR=$T/keys G4_HELP_BASE=$B timeout 60 node scripts/g4-remote.mjs "$@"; }
+status() { sed -n 's/^status=//p' "$T/$1/state"; }
+
+echo "== Signed for one Mac"
+code=$(mac a "$PORT" start | tail -1); id=${code:0:12}
+check "a session's code has a check of the Mac's own ($code)" '[[ "$code" =~ ^G4(-[2-9A-Z]{4}){4}$ ]] && grep -qx "id=$code" $T/a/state'
+check "the team sees the same one" 'remote sessions | grep -q "^$code "'
+remote use "$code"; out=$(remote run "echo ran >> $T/marker; echo hello")
+check "a command runs" '[ "$out" = hello ] && [ "$(wc -l < $T/marker)" = 1 ]'
+check "a code whose check isn't this Mac's is refused" '! remote run "$id-2222-2222" "echo no >> $T/marker" 2>$T/err && grep -q "another Mac" $T/err && [ "$(wc -l < $T/marker)" = 1 ]'
+# The website keeps what the team signed, and gives it to another Mac under the same name.
+secret=$(python3 -c "import json; print(json.load(open('$T/a/session'))['secret'])")
+curl -s -H "Authorization: Bearer $secret" "$B/poll?id=$id&after=0" > "$T/kept.json"
+python3 - "$EVIL" "$id" "$T/kept.json" <<'PY' > "$T/evil.log" 2>&1 & PIDS+=($!)
+import http.server, json, sys, time
+port, sid, kept = int(sys.argv[1]), sys.argv[2], json.load(open(sys.argv[3]))["messages"]
+class H(http.server.BaseHTTPRequestHandler):
+    def out(self, d):
+        b = json.dumps(d).encode(); self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.out({"id": sid, "secret": "s", "expires": (time.time() + 3600) * 1000, "nonce": d.get("nonce", "")})
+    def do_GET(self):
+        self.out({"status": "working", "now": 1, "teamSeen": 1, "messages": kept if self.path.endswith("after=0") else []})
+    def do_DELETE(self):
+        self.out({})
+    def log_message(self, *a): pass
+s = http.server.ThreadingHTTPServer.__new__(http.server.ThreadingHTTPServer)
+import socketserver
+socketserver.TCPServer.__init__(s, ("127.0.0.1", port), H); s.serve_forever()
+PY
+within 20 'curl -s -o /dev/null http://127.0.0.1:$EVIL/'
+mac c "$EVIL" start > /dev/null; within 10 'grep -q ^refused $T/c/log'
+check "kept messages do nothing on another Mac given the same session" '[ "$(wc -l < $T/marker)" = 1 ] && grep -q "^refused" $T/c/log'
+mac c "$EVIL" stop
+
+echo "== Sessions already open (a Help from before this)"
+if [ -n "${OLD_AGENT:-}" ]; then
+  old=$(AGENT=$OLD_AGENT mac o "$PORT" start | tail -1)
+  check "an old Help's session still works" '[[ "$old" =~ ^G4(-[2-9A-Z]{4}){2}$ ]] && [ "$(remote run $old "echo still")" = still ]'
+  kill -TERM "$(cat $T/o/agent.pid)"; within 10 '[ "$(status o)" = paused ]'
+  mac o "$PORT" resume
+  check "...and goes on with the new Help after a restart" '[ "$(remote run $old "echo after")" = after ]'
+  mac o "$PORT" stop
+  check "...and Stop ends it" '[ "$(status o)" = ended ]'
+else echo "(not tested: OLD_AGENT=FILE, a g4-help-agent from before)"; fi
+
+mac a "$PORT" stop
+echo "help-sessions: $fails failed"; [ $fails = 0 ]
