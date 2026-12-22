@@ -2247,6 +2247,7 @@ gboolean win_key(Win *w, GdkEventKey *e)
 				go_path(w, g_file_test("/Applications", G_FILE_TEST_IS_DIR) ? "/Applications" : "/usr/share/applications");
 				return TRUE;
 			case GDK_KEY_c: go_path(w, "/"); return TRUE;
+			case GDK_KEY_g: goto_folder(w); return TRUE;
 			case GDK_KEY_p: win_do(w, "preview"); return TRUE;
 
 			case GDK_KEY_t: {
@@ -3788,6 +3789,7 @@ static void act_do(GSimpleAction *a, GVariant *v, gpointer f)
 }
 
 static void act_find(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) open_search(((Frame *)f)->active); }
+static void act_goto(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) goto_folder(((Frame *)f)->active); }
 static void act_connect(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) server_connect(((Frame *)f)->active); }
 static void act_back(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_back(((Frame *)f)->active); }
 static void act_forward(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_forward(((Frame *)f)->active); }
@@ -3877,6 +3879,7 @@ static const GActionEntry frame_actions[] = {
 	{"empty-trash", act_do, NULL, NULL, NULL, {0}}, {"view-options", act_do, NULL, NULL, NULL, {0}},
 	{"merge", act_do, NULL, NULL, NULL, {0}}, {"tab-window", act_do, NULL, NULL, NULL, {0}},
 	{"find", act_find, NULL, NULL, NULL, {0}}, {"connect", act_connect, NULL, NULL, NULL, {0}},
+	{"goto", act_goto, NULL, NULL, NULL, {0}},
 	{"undo", act_edit, NULL, NULL, NULL, {0}}, {"redo", act_edit, NULL, NULL, NULL, {0}},
 	{"move-here", act_edit, NULL, NULL, NULL, {0}}, {"delete-now", act_do, NULL, NULL, NULL, {0}},
 	{"cut", act_edit, NULL, NULL, NULL, {0}}, {"copy", act_edit, NULL, NULL, NULL, {0}},
@@ -3927,6 +3930,7 @@ static const G4Menu menu[] = {
 	{"Home", "win.go::home", "<Primary><Shift>h"}, {"Computer", "win.go::computer", "<Primary><Shift>c"},
 	{"Applications", "win.go::applications", "<Primary><Shift>a"}, {"-", NULL, NULL},
 	{"Trash", "win.go::trash", "<Primary><Shift>t"}, {"-", NULL, NULL},
+	{"Go to Folder…", "win.goto", "<Primary><Shift>g"},
 	{"Connect to Server…", "win.connect", "<Primary>k"},
 	{"Window", NULL, NULL},
 	{"Minimise", "app.minimise", "<Primary>m"}, {"Zoom", "app.zoom", NULL}, {"-", NULL, NULL},

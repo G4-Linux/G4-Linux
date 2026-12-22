@@ -196,7 +196,9 @@ static void on_connected(GObject *src, GAsyncResult *res, gpointer p)
 		to = g_mount_get_default_location(m);
 		g_object_unref(m);
 	}
-	if (g_list_find(windows, a->w))
+	if (a->w->desk)          /* (asked from the desktop) */
+		win_new(to, a->w->mode);
+	else if (g_list_find(windows, a->w))
 		win_go(a->w, to, TRUE, NULL);
 	g_object_unref(to);
 	gtk_widget_destroy(a->d);

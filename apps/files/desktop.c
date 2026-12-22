@@ -1715,6 +1715,15 @@ static void type_ahead(Desktop *d, gunichar c, guint32 time)
 	g_free(want);
 }
 
+static void go_to(Desktop *d, const char *name)
+{
+	GFile *place = files_place(name);
+	if (place) {
+		win_new(place, d->w->mode);
+		g_object_unref(place);
+	}
+}
+
 gboolean desk_key(Desktop *d, GdkEventKey *e)
 {
 	if (d->rename_key)
@@ -1765,6 +1774,24 @@ gboolean desk_key(Desktop *d, GdkEventKey *e)
 		case GDK_KEY_j:
 			view_options_show(d->w);
 			return TRUE;
+		case GDK_KEY_k:
+			server_connect(d->w);
+			return TRUE;
+		}
+		if (shift) {             /* the Go menu's places, each in a new window */
+			static const struct { guint key; const char *place; } go[] = {
+				{GDK_KEY_f, "recents"}, {GDK_KEY_o, "documents"}, {GDK_KEY_d, "desktop"}, {GDK_KEY_l, "downloads"},
+				{GDK_KEY_h, "home"}, {GDK_KEY_c, "computer"}, {GDK_KEY_a, "applications"}, {GDK_KEY_t, "trash"},
+			};
+			if (k == GDK_KEY_g) {
+				goto_folder(d->w);
+				return TRUE;
+			}
+			for (guint i = 0; i < G_N_ELEMENTS(go); i++)
+				if (k == go[i].key) {
+					go_to(d, go[i].place);
+					return TRUE;
+				}
 		}
 		return FALSE;
 	}
@@ -2128,11 +2155,21 @@ static void da_stacks(GSimpleAction *a, GVariant *v, gpointer d)
 static void da_go(GSimpleAction *a, GVariant *v, gpointer d)
 {
 	(void)a;
-	GFile *place = files_place(g_variant_get_string(v, NULL));
-	if (place) {
-		win_new(place, ((Desktop *)d)->w->mode);
-		g_object_unref(place);
-	}
+	go_to(d, g_variant_get_string(v, NULL));
+}
+
+static void da_goto(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a;
+	(void)v;
+	goto_folder(((Desktop *)d)->w);
+}
+
+static void da_connect(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a;
+	(void)v;
+	server_connect(((Desktop *)d)->w);
 }
 
 /* Edit: the name being typed under an icon, else the icons */
@@ -2169,6 +2206,7 @@ static const GActionEntry desk_actions[] = {
 	{"move-here", da_edit, NULL, NULL, NULL, {0}}, {"delete-now", da_do, NULL, NULL, NULL, {0}},
 	{"cut", da_edit, NULL, NULL, NULL, {0}}, {"copy", da_edit, NULL, NULL, NULL, {0}},
 	{"paste", da_edit, NULL, NULL, NULL, {0}}, {"select-all", da_edit, NULL, NULL, NULL, {0}},
+	{"goto", da_goto, NULL, NULL, NULL, {0}}, {"connect", da_connect, NULL, NULL, NULL, {0}},
 	{"go", da_go, "s", NULL, NULL, {0}}, {"use-stacks", NULL, NULL, "false", da_stacks, {0}},
 	{"clean-up", da_clean_up, NULL, NULL, NULL, {0}},
 };
