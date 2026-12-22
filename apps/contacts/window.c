@@ -130,6 +130,17 @@ void window_refresh(void)
 		card_show(cur_person);
 }
 
+static guint finish_id;
+
+static gboolean finish_card(gpointer u)
+{
+	(void)u;
+	finish_id = 0;
+	if (card_editing() && card_contact() != cur_person)
+		card_edit(FALSE);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_person(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 {
 	(void)lb; (void)u;
@@ -139,10 +150,11 @@ static void on_person(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 	if (c == cur_person)
 		return;
 	cur_person = c;
-	if (card_editing())
-		card_edit(FALSE);       /* keep what was typed, as the Mac does; then this one */
-	else
+	/* What was typed is kept, then this one is shown: in a moment, for that makes the rows again, and the list isn't done with this one. */
+	if (!card_editing())
 		card_show(c);
+	else if (!finish_id)
+		finish_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE, finish_card, NULL, NULL);
 }
 
 void window_show(Contact *c)
@@ -164,8 +176,27 @@ void window_show(Contact *c)
 /* ---- Menus on a person ---- */
 
 static Contact *menu_contact, *menu_group;
+/* What a question is about, and the cards whose file is being chosen: syncing can take them away meanwhile (window_forget). */
+static Contact *asked;
+static Book *asked_book;
+static GPtrArray *exporting;
 
-static void act_edit(GtkMenuItem *i, gpointer u) { (void)i; (void)u; card_edit(TRUE); }
+static void act_edit(GtkMenuItem *i, gpointer u)
+{
+	(void)i; (void)u;
+	if (menu_contact && menu_contact == card_contact())
+		card_edit(TRUE);
+}
+
+/* A question about C is asked: what was answered, and C as it is then, NULL if it has gone. */
+static int ask_about(GtkWidget *question, Contact **c)
+{
+	asked = *c;
+	int r = gtk_dialog_run(GTK_DIALOG(question));
+	*c = asked;
+	asked = NULL;
+	return r;
+}
 
 void window_forget(Contact *c, Book *b)
 {
@@ -177,6 +208,12 @@ void window_forget(Contact *c, Book *b)
 		menu_contact = NULL;
 	if (c && c == menu_group)
 		menu_group = NULL;
+	if (c && c == asked)
+		asked = NULL;
+	if (c && exporting)
+		g_ptr_array_remove(exporting, c);
+	if (b && b == asked_book)
+		asked_book = NULL;
 	if (b && b == cur_book)
 		cur_book = NULL;
 }
@@ -224,9 +261,9 @@ static void delete_contact(Contact *c)
 	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *d = gtk_dialog_add_button(GTK_DIALOG(m), _("Delete"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(d), "destructive-action");
-	int r = gtk_dialog_run(GTK_DIALOG(m));
+	int r = ask_about(m, &c);
 	gtk_widget_destroy(m);
-	if (r != GTK_RESPONSE_ACCEPT)
+	if (r != GTK_RESPONSE_ACCEPT || !c)
 		return;
 	if (c == cur_person)
 		cur_person = NULL;
@@ -248,7 +285,10 @@ static void export_cards(GPtrArray *cards, const char *name)
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
 	g_autofree char *file = g_strconcat(name, ".vcf", NULL);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), file);
-	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+	exporting = cards;
+	int r = gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc));
+	exporting = NULL;
+	if (r == GTK_RESPONSE_ACCEPT && cards->len) {
 		g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
 		GError *err = NULL;
 		if (!export_vcf(cards, path, &err)) {
@@ -271,9 +311,10 @@ static void act_export(GtkMenuItem *i, gpointer u)
 
 static void act_add_to(GtkMenuItem *i, gpointer u)
 {
-	(void)i;
-	if (menu_contact) {
-		group_add(u, menu_contact);
+	(void)u;
+	Contact *g = contact_find(g_object_get_data(G_OBJECT(i), "group"));
+	if (g && menu_contact) {
+		group_add(g, menu_contact);
 		window_sync(FALSE);
 	}
 }
@@ -309,8 +350,9 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 			Contact *g = groups->pdata[k];
 			GtkWidget *gi = gtk_check_menu_item_new_with_label(g->display);
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(gi), group_has(g, c));
+			g_object_set_data_full(G_OBJECT(gi), "group", g_strdup(g->uid), g_free);
 			if (!group_has(g, c))
-				g_signal_connect(gi, "activate", G_CALLBACK(act_add_to), g);
+				g_signal_connect(gi, "activate", G_CALLBACK(act_add_to), NULL);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), gi);
 		}
 		it = gtk_menu_item_new_with_label(_("Add to Group"));
@@ -333,7 +375,7 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	}
 	gtk_widget_show_all(m);
-	gtk_menu_attach_to_widget(GTK_MENU(m), w, NULL);
+	gtk_menu_attach_to_widget(GTK_MENU(m), people, NULL);   /* (not to the row: finishing a card makes them all again) */
 	gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e);
 	return TRUE;
 }
@@ -417,7 +459,7 @@ static void group_rename(Contact *g)
 	gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
 	gtk_box_pack_start(GTK_BOX(area), e, FALSE, FALSE, 0);
 	gtk_widget_show_all(area);
-	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK && *gtk_entry_get_text(GTK_ENTRY(e))) {
+	if (ask_about(d, &g) == GTK_RESPONSE_OK && g && *gtk_entry_get_text(GTK_ENTRY(e))) {
 		contact_catch_up(g);
 		g_free(g->group_name);
 		g->group_name = g_strdup(gtk_entry_get_text(GTK_ENTRY(e)));
@@ -428,36 +470,48 @@ static void group_rename(Contact *g)
 	gtk_widget_destroy(d);
 }
 
-static void act_rename_group(GtkMenuItem *i, gpointer u) { (void)i; (void)u; group_rename(menu_group); }
+static void act_rename_group(GtkMenuItem *i, gpointer u)
+{
+	(void)i; (void)u;
+	if (menu_group)
+		group_rename(menu_group);
+}
 static void act_export_group(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
+	if (!menu_group)
+		return;
 	g_autoptr(GPtrArray) list = store_people(menu_group->book, menu_group, NULL);
 	export_cards(list, menu_group->display);
 }
 static void act_delete_group(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
+	Contact *g = menu_group;
+	if (!g)
+		return;
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					      _("Delete the group “%s”?"), menu_group->display);
+					      _("Delete the group “%s”?"), g->display);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), _("The people in it stay in your contacts."));
 	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
 	gtk_dialog_add_button(GTK_DIALOG(m), _("Delete"), GTK_RESPONSE_ACCEPT);
-	int r = gtk_dialog_run(GTK_DIALOG(m));
+	int r = ask_about(m, &g);
 	gtk_widget_destroy(m);
-	if (r != GTK_RESPONSE_ACCEPT)
+	if (r != GTK_RESPONSE_ACCEPT || !g)
 		return;
-	if (cur_group == menu_group)
+	if (cur_group == g)
 		cur_group = NULL;
-	contact_delete(menu_group, NULL);
+	contact_delete(g, NULL);
 	window_reload_books();
 	window_sync(FALSE);
 }
 
+/* (the list's own: its rows have no window, so they aren't told of a press) */
 static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u;
-	Contact *g = g_object_get_data(G_OBJECT(w), "group");
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(w), (int)e->y);
+	Contact *g = row ? g_object_get_data(G_OBJECT(row), "group") : NULL;
 	if (!g || e->type != GDK_BUTTON_PRESS || e->button != 3 || !book_writable(g->book))
 		return FALSE;
 	menu_group = g;
@@ -466,6 +520,8 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	g_signal_connect(it, "activate", G_CALLBACK(act_rename_group), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	it = gtk_menu_item_new_with_label(_("Export Group vCard…"));
+	g_autoptr(GPtrArray) people_in = store_people(g->book, g, NULL);
+	gtk_widget_set_sensitive(it, people_in->len > 0);
 	g_signal_connect(it, "activate", G_CALLBACK(act_export_group), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
@@ -492,7 +548,6 @@ static GtkWidget *side_row(const char *text, Book *b, Contact *g, gboolean top)
 	if (g) {
 		gtk_drag_dest_set(row, GTK_DEST_DEFAULT_ALL, drag_targets, 1, GDK_ACTION_COPY);
 		g_signal_connect(row, "drag-data-received", G_CALLBACK(group_drop), NULL);
-		g_signal_connect(row, "button-press-event", G_CALLBACK(on_side_press), NULL);
 	}
 	gtk_widget_show_all(row);
 	gtk_container_add(GTK_CONTAINER(side), row);
@@ -628,7 +683,10 @@ void window_import(const char *given)
 	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
 	gtk_dialog_add_button(GTK_DIALOG(m), _("Import"), GTK_RESPONSE_ACCEPT);
 	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
+	asked_book = b;
 	int r = cards->len ? gtk_dialog_run(GTK_DIALOG(m)) : GTK_RESPONSE_CANCEL;
+	b = asked_book;
+	asked_book = NULL;
 	gtk_widget_destroy(m);
 	if (!cards->len) {
 		window_status(_("There are no cards in that file."), TRUE);
@@ -636,6 +694,10 @@ void window_import(const char *given)
 	}
 	if (r != GTK_RESPONSE_ACCEPT)
 		return;
+	if (!b) {
+		window_status(_("There's no address book to add to."), TRUE);
+		return;
+	}
 	GError *err = NULL;
 	int n = import_vcf(path, b, &err);
 	if (n < 0) {
@@ -949,6 +1011,9 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	(void)w; (void)u;
 	if (card_editing())
 		card_edit(FALSE);
+	if (finish_id)
+		g_source_remove(finish_id);
+	finish_id = 0;
 	if (sync_timer)
 		g_source_remove(sync_timer);
 	sync_timer = 0;
@@ -1020,6 +1085,7 @@ void window_new(void)
 	gtk_widget_set_size_request(sbox, 180, -1);
 	gtk_box_pack_start(GTK_BOX(sbox), g4_frame_lights_space(FRAME_ROW), FALSE, FALSE, 0);
 	side = gtk_list_box_new();
+	g_signal_connect(side, "button-press-event", G_CALLBACK(on_side_press), NULL);
 	gtk_list_box_set_header_func(GTK_LIST_BOX(side), side_header, NULL, NULL);
 	g_signal_connect(side, "row-selected", G_CALLBACK(on_side), NULL);
 	GtkWidget *ssw = gtk_scrolled_window_new(NULL, NULL);

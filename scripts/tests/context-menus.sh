@@ -1,13 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # A right-click's menu does what's chosen from it, with the keys and with the pointer; and what syncing takes away while
-# its menu is open is left alone, and so is everything else: in Stickies, Notes, Reminders and Calendar, built here from
-# this tree. Its own screen, bus and folder; it waits for results.
+# its menu is open is left alone, and so is everything else: in Stickies, Notes, Reminders, Calendar and Contacts, built
+# here from this tree. Its own screen, bus and folder; it waits for results.
 #   scripts/tests/context-menus.sh [APPS [PROGRAM...]]       (the folder with the programs, if it's another tree's; which)
 # Needs gcc, GTK 3, SQLite, libical, libsoup 3, libxml2, Xvfb, xdotool, python3 with Pillow. G4_KEEP=1 keeps the folder.
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd) APPS=$(realpath "${1:-$(dirname "$0")/../../apps}")
-shift; WANTED=" ${*:-stickies notes reminders calendar} "
+shift; WANTED=" ${*:-stickies notes reminders calendar contacts} "
 wants() { [[ $WANTED = *" $1 "* ]]; }
 T=$(mktemp -d "${TMPDIR:-/var/tmp}/context-menus.XXXXXX") H=$T/home
 mkdir -p "$T/build" "$H"
@@ -156,6 +156,39 @@ alive || begin calendar
 colour ff00ff list; xdotool mousemove $((PX + 40)) $((PY + 2)) click 1; settled; on_event; keys Down Return; xdotool type --clearmodifiers Dinner; settled
 mv "$C" "$T/test"; until_true '! colour ff00ff list'; shot calendar-gone; keys Escape; xdotool mousemove $((X + 500)) $((Y + 500)) click 1; settled
 now "a calendar that goes while an event of it is open: Calendar is still there, and doesn't bring it back" 'alive && [ ! -e "$C" ]'
+fi
+
+if wants contacts; then echo "== Contacts"
+P=$H/.local/share/g4linux/contacts/personal; mkdir -p "$P"; echo personal > "$P/displayname"
+card() { printf '%s\r\n' BEGIN:VCARD VERSION:3.0 "UID:$1" "N:$3;$2;;;" "FN:$2 $3" END:VCARD > "$P/$1.vcf"; }
+card ana Ana Able; card bo Bo Baker; card cy Cy Carter
+printf '%s\r\n' BEGIN:VCARD VERSION:3.0 UID:team N:Team FN:Team X-ADDRESSBOOKSERVER-KIND:group END:VCARD > "$P/team.vcf"
+cards() { ls "$P"/*.vcf | wc -l; }
+# (a sync takes one away, or brings one back. Two seconds are plenty for Contacts to see it; if not, this only proves less)
+away() { mv "$P/$1.vcf" "$T/"; sleep 2; settled; }
+back() { mv "$T/$1.vcf" "$P/"; sleep 2; settled; }
+# (the people: at 83, 110 and 137; the group at 146)
+begin contacts; n=$(windows); menu 295 137; shot contacts-person; keys Up Return; shot contacts-delete
+check "Delete Card, from a person's menu: it asks" '[ "$(windows)" = $((n + 1)) ]'
+keys Tab Return; check "...and the card goes, no other" '[ ! -e "$P/cy.vcf" ] && [ "$(cards)" = 3 ]'
+menu 295 83; keys Down Down Right Return
+check "Add to Group, and the group from its own menu" 'grep -q "MEMBER.*ana" "$P/team.vcf"'
+menu 295 110; keys Up Return; away bo; keys Tab Return; settled; shot contacts-gone
+now "a card that goes while it asks: no other does, and Contacts is still there" 'alive && [ -e "$P/ana.vcf" ] && [ "$(cards)" = 2 ]'
+alive || begin contacts
+menu 89 146; shot contacts-group; keys Down Return; check "Rename Group, from a group's menu: it asks for the name" 'titled "^Rename Group"'
+xdotool type --clearmodifiers Crew; settled; keys Return; check "...and the group has it" 'grep -q "^FN:Crew" "$P/team.vcf"'
+menu 89 146; keys Down Return; away team; xdotool type --clearmodifiers Band; settled; keys Return; settled
+now "a group that goes while its name is asked for stays away" 'alive && [ "$(cards)" = 1 ] && ! grep -qs Band "$P"/*.vcf'
+alive || begin contacts
+back bo; back team; n=$(windows); keys ctrl+n; xdotool type --clearmodifiers Zed; settled; menu 295 110; shot contacts-typed; keys Up Return; shot contacts-typed-asks
+check "another person right-clicked while a card is being typed: it's kept, and their menu works" 'grep -qs "^FN:Zed" "$P"/*.vcf && [ "$(windows)" = $((n + 1)) ]'
+keys Escape; alive || begin contacts
+keys ctrl+n; xdotool type --clearmodifiers Yan; settled; menu 295 110 1; keys Down Down Up; shot contacts-clicked
+check "...the same with a plain click, and the arrow keys after it" 'alive && grep -qs "^FN:Yan" "$P"/*.vcf'
+alive || begin contacts
+n=$(cards); menu 89 146; keys Up Return; shot contacts-group-asks; keys Tab Return
+check "Delete Group: it goes, its people stay" '[ ! -e "$P/team.vcf" ] && [ -e "$P/ana.vcf" ] && [ "$(cards)" = $((n - 1)) ]'
 fi
 
 stop_saved app; cat "$T/app.log" >> "$T/all.log"

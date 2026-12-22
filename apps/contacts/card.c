@@ -139,7 +139,8 @@ static void choose_picture(GtkMenuItem *i, gpointer u)
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), f);
 	g_autofree char *pics = g_build_filename(g_get_home_dir(), "Pictures", NULL);
 	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(fc), pics);
-	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT && cur) {
+	g_autofree char *uid = g_strdup(cur->uid);              /* (it can go meanwhile, and another be shown) */
+	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT && cur && !g_strcmp0(cur->uid, uid)) {
 		g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
 		GError *err = NULL;
 		if (!contact_set_photo(cur, path, &err)) {
@@ -841,9 +842,9 @@ static void on_share(GtkButton *b, gpointer u)
 	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Export vCard"), GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_SAVE,
 							       _("Export"), _("Cancel"));
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
-	g_autofree char *name = g_strconcat(cur->display, ".vcf", NULL);
+	g_autofree char *name = g_strconcat(cur->display, ".vcf", NULL), *uid = g_strdup(cur->uid);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), name);
-	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
+	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT && cur && !g_strcmp0(cur->uid, uid)) {
 		g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
 		g_autoptr(GPtrArray) one = g_ptr_array_new();
 		g_ptr_array_add(one, cur);
