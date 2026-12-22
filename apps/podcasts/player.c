@@ -197,8 +197,56 @@ static void toc_add(GString *s, GList *entries, int depth, int *n)
 
 /* ---- Beginning, stopping ---- */
 
+static void on_source(GstElement *b, GstElement *src, gpointer u);
+static gboolean on_bus(GstBus *b, GstMessage *m, gpointer u);
+
+/* GStreamer starts when something is first played: with its list of plugins it takes a good part of a second, and
+ * several MB, that looking through one's shows doesn't need */
+static gboolean need(void)
+{
+	if (bin)
+		return TRUE;
+	gst_init(NULL, NULL);
+	bin = g4_audio_new("podcasts", "scaletempo");
+	if (!bin) {
+		g_printerr("g4-podcasts: GStreamer's playbin is missing\n");
+		return FALSE;
+	}
+	const char *sink = g_getenv("G4_PODCASTS_SINK");         /* (for the tests: no sound card there) */
+	if (sink) {
+		GstElement *s = gst_parse_bin_from_description(sink, TRUE, NULL);
+		if (s)
+			g_object_set(bin, "audio-sink", s, NULL);
+	}
+	g_signal_connect(bin, "source-setup", G_CALLBACK(on_source), NULL);
+	GstBus *b = gst_element_get_bus(bin);
+	gst_bus_add_watch(b, on_bus, NULL);
+	gst_object_unref(b);
+	g4_audio_volume(bin, volume_);
+	return TRUE;
+}
+
+static void stop(gboolean forget);
+static guint wait_timer;
+
+/* Playing or held, as it should be now. Asked again each time GStreamer has settled (on_bus): a seek, as a change of
+ * speed is, goes on by itself for a while, and what it was doing before could win over a Pause asked for meanwhile. */
+static void as_wanted(void)
+{
+	if (bin && ready && player_on)
+		gst_element_set_state(bin, player_paused || player_waiting ? GST_STATE_PAUSED : GST_STATE_PLAYING);
+}
+
 static void begin(void)
 {
+	if (wait_timer)
+		g_source_remove(wait_timer);
+	wait_timer = 0;
+	if (!need()) {
+		stop(FALSE);
+		window_message(_("This episode couldn't be played."));
+		return;
+	}
 	g_autofree char *path = playing->file && !tried ? g_build_filename(data_dir(), "downloads", playing->file, NULL) : NULL;
 	local = path && g_file_test(path, G_FILE_TEST_IS_REGULAR);
 	g_autofree char *uri = local ? g_filename_to_uri(path, NULL, NULL) : g_strdup(playing->url);
@@ -248,7 +296,11 @@ void player_play(gint64 id, double from)
 
 static void stop(gboolean forget)
 {
-	gst_element_set_state(bin, GST_STATE_NULL);
+	if (wait_timer)
+		g_source_remove(wait_timer);
+	wait_timer = 0;
+	if (bin)
+		gst_element_set_state(bin, GST_STATE_NULL);
 	gint64 id = playing ? playing->id : 0;
 	player_on = player_paused = player_waiting = ready = FALSE;
 	if (forget)
@@ -281,9 +333,7 @@ void player_toggle(void)
 	player_paused = !player_paused;
 	if (player_paused)
 		keep_place();
-	/* (still waiting for the network: it'll be as asked once it's there) */
-	if (ready && !player_waiting)
-		gst_element_set_state(bin, player_paused ? GST_STATE_PAUSED : GST_STATE_PLAYING);
+	as_wanted();
 	timers();
 	announce();
 	list_changed(playing->id);
@@ -322,7 +372,8 @@ void player_skip(double by)
 void player_set_volume(double v)
 {
 	volume_ = CLAMP(v, 0, 1);
-	g4_audio_volume(bin, volume_);
+	if (bin)
+		g4_audio_volume(bin, volume_);
 	g4_mpris_changed();
 }
 
@@ -397,8 +448,7 @@ static void on_ready(void)
 		}
 		go_to = 0;
 	}
-	if (!player_paused && !player_waiting)
-		gst_element_set_state(bin, GST_STATE_PLAYING);
+	as_wanted();
 	announce();
 }
 
@@ -418,6 +468,18 @@ static void finished(void)
 	list_changed(id);
 }
 
+static gboolean on_empty(gpointer u)
+{
+	(void)u;
+	wait_timer = 0;
+	if (player_on && ready && !player_waiting) {
+		player_waiting = TRUE;
+		as_wanted();
+		announce();
+	}
+	return G_SOURCE_REMOVE;
+}
+
 static gboolean on_bus(GstBus *b, GstMessage *m, gpointer u)
 {
 	(void)b; (void)u;
@@ -428,6 +490,17 @@ static gboolean on_bus(GstBus *b, GstMessage *m, gpointer u)
 		if (!ready) {
 			player_waiting = FALSE;
 			on_ready();
+		} else {
+			as_wanted();
+		}
+		break;
+	case GST_MESSAGE_STATE_CHANGED:
+		if (GST_MESSAGE_SRC(m) == GST_OBJECT(bin)) {
+			GstState now, next;
+			gst_message_parse_state_changed(m, NULL, &now, &next);
+			if (next == GST_STATE_VOID_PENDING && now >= GST_STATE_PAUSED &&
+			    now != (player_paused || player_waiting ? GST_STATE_PAUSED : GST_STATE_PLAYING))
+				as_wanted();
 		}
 		break;
 	case GST_MESSAGE_EOS:
@@ -437,12 +510,18 @@ static gboolean on_bus(GstBus *b, GstMessage *m, gpointer u)
 		if (!local && ready) {
 			int pct;
 			gst_message_parse_buffering(m, &pct);
-			gboolean wait = pct < 100;
-			if (wait != player_waiting) {
-				player_waiting = wait;
-				if (!player_paused)
-					gst_element_set_state(bin, wait ? GST_STATE_PAUSED : GST_STATE_PLAYING);
-				announce();
+			/* (after each seek it's empty for a moment, which isn't worth stopping for) */
+			if (pct < 100 && !player_waiting && !wait_timer) {
+				wait_timer = g_timeout_add(250, on_empty, NULL);
+			} else if (pct >= 100) {
+				if (wait_timer)
+					g_source_remove(wait_timer);
+				wait_timer = 0;
+				if (player_waiting) {
+					player_waiting = FALSE;
+					as_wanted();
+					announce();
+				}
 			}
 		}
 		break;
@@ -550,23 +629,7 @@ static const G4Mpris mpris = {
 
 void player_init(void)
 {
-	bin = g4_audio_new("podcasts", "scaletempo");
-	if (!bin) {
-		g_printerr("g4-podcasts: GStreamer's playbin is missing\n");
-		exit(1);
-	}
-	const char *sink = g_getenv("G4_PODCASTS_SINK");         /* (for the tests: no sound card there) */
-	if (sink) {
-		GstElement *s = gst_parse_bin_from_description(sink, TRUE, NULL);
-		if (s)
-			g_object_set(bin, "audio-sink", s, NULL);
-	}
-	g_signal_connect(bin, "source-setup", G_CALLBACK(on_source), NULL);
-	GstBus *b = gst_element_get_bus(bin);
-	gst_bus_add_watch(b, on_bus, NULL);
-	gst_object_unref(b);
 	volume_ = setting("volume", 60) / 100.0;
-	g4_audio_volume(bin, volume_);
 	rate_ = CLAMP(setting("rate", 100) / 100.0, 0.8, 2.0);
 	/* What was playing last time is there again, paused */
 	Episode *e = store_episode(db, setting("last", 0));
@@ -582,22 +645,25 @@ void player_init(void)
 
 void player_shutdown(void)
 {
-	if (!bin)
-		return;
 	keep_place();
 	set_setting("last", playing ? (int)playing->id : 0);
 	set_setting("volume", (int)(volume_ * 100 + 0.5));
 	player_on = FALSE;
 	timers();
+	if (wait_timer)
+		g_source_remove(wait_timer);
+	wait_timer = 0;
 	if (sleep_timer)
 		g_source_remove(sleep_timer);
 	sleep_timer = 0;
 	g4_mpris_stop();
-	gst_element_set_state(bin, GST_STATE_NULL);
-	GstBus *b = gst_element_get_bus(bin);
-	gst_bus_remove_watch(b);
-	gst_object_unref(b);
-	gst_object_unref(bin);
-	bin = NULL;
+	if (bin) {
+		gst_element_set_state(bin, GST_STATE_NULL);
+		GstBus *b = gst_element_get_bus(bin);
+		gst_bus_remove_watch(b);
+		gst_object_unref(b);
+		gst_object_unref(bin);
+		bin = NULL;
+	}
 	show_free_playing();
 }

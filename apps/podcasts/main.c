@@ -199,7 +199,13 @@ static void activate(GApplication *a, gpointer u)
 		return;
 	}
 	g_action_map_add_action_entries(G_ACTION_MAP(a), actions, G_N_ELEMENTS(actions), NULL);
-	g4_menus_set(GTK_APPLICATION(a), menu, G_N_ELEMENTS(menu));
+	/* (without a directory to search there's no Find Shows) */
+	static G4Menu shown[G_N_ELEMENTS(menu)];
+	int n = 0;
+	for (guint i = 0; i < G_N_ELEMENTS(menu); i++)
+		if (net_can_search() || g_strcmp0(menu[i].action, "app.view::find"))
+			shown[n++] = menu[i];
+	g4_menus_set(GTK_APPLICATION(a), shown, n);
 	net_start();
 	player_init();
 	window_new(GTK_APPLICATION(a));
@@ -226,7 +232,6 @@ int main(int argc, char **argv)
 	g_set_application_name(APP_NAME);
 	gdk_set_program_class(APP_NAME);
 	gdk_set_allowed_backends("x11");
-	gst_init(NULL, NULL);
 	xmlInitParser();                 /* (before any thread uses it) */
 	settings = g_key_file_new();
 	g_autofree char *sf = settings_file();

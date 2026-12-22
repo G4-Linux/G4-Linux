@@ -248,6 +248,11 @@ void store_show_remove(Store *s, gint64 id)
 	DO(s, "COMMIT", "");
 }
 
+void store_show_no_art(Store *s, gint64 id)
+{
+	DO(s, "UPDATE shows SET art = NULL WHERE id = ?", "i", id);
+}
+
 void store_show_keep(Store *s, gint64 id, int keep)
 {
 	DO(s, "UPDATE shows SET keep = ? WHERE id = ?", "ii", (gint64)keep, id);
@@ -654,11 +659,14 @@ GArray *store_wanted(Store *s)
 
 /* Downloads that have done their work go: those played more than DAYS ago (less than 0: they stay), then, while
  * ROOM more bytes don't fit under LIMIT (0: no limit), the ones played, longest ago first. What hasn't been
- * played is never taken; nor is BUT, the one playing. */
+ * played is never taken; nor is BUT, the one playing. If that wouldn't make the room, none is taken for it. */
 int store_clean(Store *s, gint64 limit, int days, gint64 room, gint64 but)
 {
 	int gone = 0;
 	gint64 last = 0;
+	if (room > 0 && limit > 0 && room > limit - number(prep(s, "SELECT coalesce(sum(file_size), 0) FROM episodes WHERE file IS NOT NULL"
+								   " AND (played != 1 OR id = ?)", "i", but)))
+		limit = 0;
 	for (;;) {
 		gint64 id = 0;
 		if (days >= 0)

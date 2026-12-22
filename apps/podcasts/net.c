@@ -22,9 +22,8 @@
 #include <sys/statvfs.h>
 #include "g4tr.h"
 
-#define DIRECTORY "https://gpodder.net"
 #define REDIRECTS 8
-#define MAX_ART (8 * 1024 * 1024)
+#define MAX_ART (16 * 1024 * 1024)               /* (some are PNGs of 11 MB; how large it is as a picture, art.c minds) */
 #define MAX_EPISODE ((gint64)4 * 1024 * 1024 * 1024)
 #define DISK_ROOM ((gint64)300 * 1024 * 1024)    /* left free on the disk, whatever the limit */
 
@@ -46,6 +45,7 @@ typedef struct {
 	int fresh;
 	gboolean changed;
 	gint64 have;                     /* J_ADD: its address led to this one, which is here already */
+	gboolean big;                    /* what was asked for is too big to take */
 } Job;
 
 typedef struct {
@@ -69,6 +69,7 @@ static gint64 download_id;
 static double download_part;
 static GHashTable *downloads;            /* ids waiting or under way (window's side) */
 static gint64 downloads_limit;           /* bytes; 0: no limit */
+static gint64 downloads_but;             /* the episode playing: its file stays */
 
 static void job_free(Job *j)
 {
@@ -92,6 +93,7 @@ typedef struct {
 	gboolean moved;                  /* every redirection on the way was permanent (and there was one) */
 	guint status;
 	char *why;                       /* it couldn't be asked: said for a person */
+	gboolean big;                    /* longer than was wanted */
 } Answer;
 
 static void answer_clear(Answer *a)
@@ -162,7 +164,9 @@ static GBytes *read_all(Answer *a, gsize max, GCancellable *stop)
 	g_autofree guint8 *buf = g_malloc(32768);
 	for (;;) {
 		gssize n = g_input_stream_read(a->in, buf, 32768, stop, NULL);
-		if (n < 0 || all->len + (gsize)MAX(n, 0) > max)
+		if (n > 0 && all->len + (gsize)n > max)
+			a->big = TRUE;
+		if (n < 0 || a->big)
 			return NULL;
 		if (!n)
 			return g_byte_array_free_to_bytes(g_steal_pointer(&all));
@@ -386,6 +390,9 @@ static void do_get(Worker *w, Job *j)
 	Answer a;
 	if (ask(w, j->url, NULL, NULL, leaving, &a) && a.status == 200)
 		j->bytes = read_all(&a, j->max, leaving);
+	j->big = a.big;
+	if (!j->bytes)
+		g_debug("%s didn't come: status %u, %s", j->url, a.status, a.why ? a.why : a.big ? "too big" : "cut off");
 	answer_clear(&a);
 }
 
@@ -397,6 +404,11 @@ static void do_art(Worker *w, Job *j)
 	gsize n = 0;
 	const char *d = j->bytes ? g_bytes_get_data(j->bytes, &n) : NULL;
 	j->changed = d && art_store(key, d, n);
+	if (d && !j->changed)
+		g_debug("%s isn't a picture to show (%zu bytes)", j->url, n);
+	/* (one that can't be used isn't fetched again, until the feed changes) */
+	if (j->big || (d && !j->changed))
+		store_show_no_art(w->store, j->id);
 }
 
 static void found_free(Found *f)
@@ -409,6 +421,11 @@ static const char *directory(void)
 {
 	const char *t = g_getenv("G4_PODCASTS_DIRECTORY");
 	return t ? t : DIRECTORY;
+}
+
+gboolean net_can_search(void)
+{
+	return *directory() != 0;
 }
 
 static char *member(JsonObject *o, const char *name, gsize max)
@@ -524,7 +541,7 @@ static gboolean download_some(Worker *w, Job *j)
 		return FALSE;
 	}
 	g_mutex_lock(&lock);
-	gint64 limit = downloads_limit;
+	gint64 limit = downloads_limit, but = downloads_but;
 	download_stop = g_object_ref(stop);
 	download_id = j->id;
 	download_part = 0;
@@ -568,6 +585,9 @@ static gboolean download_some(Worker *w, Job *j)
 		/* (an absurd length is only that, not one that overflows) */
 		gint64 total = len > 0 ? MIN((gint64)len, MAX_EPISODE + 1) + r.from : 0, got = r.from;
 		const char *type = soup_message_headers_get_content_type(h, NULL);
+		/* (many feeds don't say how big an episode is, or say it wrong: room is made now that it's known) */
+		if (limit > 0 && total <= limit && used + total > limit && store_clean(w->store, limit, -1, total, but))
+			used = store_downloads_size(w->store);
 		if (a.status == 206 && !on)
 			j->why = g_strdup(_("The server sent another part of the episode than was asked for."));
 		else if (type && (g_str_has_prefix(type, "text/") || strstr(type, "html")))
@@ -712,7 +732,9 @@ static gboolean job_done(gpointer u)
 		if (j->added != ADD_FAILED || j->kind == J_FEED) {
 			Show *s = j->id ? store_show(db, j->id) : NULL;
 			g_autofree char *key = art_key(j->id);
-			if (s && s->art && (j->changed || j->kind == J_ADD) && !art_get(key, ART_GRID))
+			/* (a picture that didn't come is asked for again when its show is, twice a day at most, though the
+			 * show may never change again) */
+			if (s && s->art && !j->why && !art_get(key, ART_GRID))
 				net_art(s->id, s->art);
 			show_free(s);
 		}
@@ -894,6 +916,7 @@ void net_download(gint64 id, gboolean by_hand)
 	episode_free_(e);
 	g_mutex_lock(&lock);
 	downloads_limit = limit;
+	downloads_but = playing ? playing->id : 0;
 	g_mutex_unlock(&lock);
 	g_hash_table_add(downloads, g_memdup2(&id, sizeof id));
 	Job *j = g_new0(Job, 1);

@@ -85,9 +85,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, body, "application/rss+xml", ETag=tag)
         if parts[0] == "show" and parts[-1] in SHOWS:
             return self.send(200, f"<html><head><link rel=alternate type='application/rss+xml' href='/feed/{parts[-1]}'></head></html>".encode(), "text/html")
+        if u.path == "/pixel.gif":
+            return self.send(200, b"GIF89a", "image/gif")
         if parts[0] == "art":
             f = os.path.join(DIR, os.path.basename(u.path))
             return self.send(200, open(f, "rb").read(), "image/png") if os.path.exists(f) else self.send(404)
+        if parts[0] == "absurd":                      # the rest of it is all but 2^63 bytes long
+            a = int((self.headers.get("Range") or "bytes=0-").split("=")[1].split("-")[0])
+            end = 2**63 - 2
+            self.send_response(206)
+            for k, v in (("Content-Type", "audio/mpeg"), ("ETag", '"tone"'), ("Content-Range", f"bytes {a}-{end}/{end + 1}"),
+                         ("Content-Length", str(2**63 - 101)), ("Connection", "close")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(b"x" * 5000)
+            self.close_connection = True
+            LOG.write(f"{time.time():.1f} 206 {self.path} range={self.headers.get('Range', '-')}\n")
+            return
         if parts[0] in ("audio", "slow"):
             data = open(os.path.join(DIR, "tone.mp3"), "rb").read()
             code, head, a = 200, {"Accept_Ranges": "bytes", "ETag": '"tone"'}, 0

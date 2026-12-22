@@ -9,7 +9,7 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 gstreamer-1.0 libsoup-3.0 libxml-2.0 json-glib-1.0 sqlite3 x11
+PKGS = gtk+-3.0 gstreamer-1.0 libsoup-3.0 libxml-2.0 json-glib-1.0 sqlite3 libpng x11
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 

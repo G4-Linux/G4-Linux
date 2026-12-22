@@ -5,8 +5,15 @@
  * picture is a small file read with no scaling, and stays in memory while there are few enough.
  *
  * A picture is from a stranger: only a JPEG, PNG, GIF or WebP is looked at (by its first bytes, whatever the
- * server calls it), and one more than 6000 pixels a side, or 24 million in all, isn't decoded.
+ * server calls it), and one more than 6000 pixels a side, or 16 million in all, isn't decoded.
+ *
+ * Memory: 3000 pixels square is 27 MB or more decoded, a lot for a Mac with 256. A JPEG is made smaller as it's
+ * decoded, and so is a PNG, a row at a time, here (the loader would hold all of it). The kinds that have to be
+ * decoded whole (an interlaced PNG, GIF, WebP) may only be as large as fits in a thirty-second of the memory.
  */
+#include <png.h>
+#include <setjmp.h>
+#include <unistd.h>
 #include "podcasts.h"
 #include "g4save.h"
 #include "g4transport.h"
@@ -38,12 +45,13 @@ typedef struct {
 	int w, h;                        /* no larger than this... */
 	gboolean square;                 /* ...or no smaller, to be cut square */
 	gboolean ok;
+	double most;                     /* pixels */
 } Fit;
 
 static void on_size(GdkPixbufLoader *l, int w, int h, gpointer u)
 {
 	Fit *f = u;
-	if (w < 1 || h < 1 || w > 6000 || h > 6000 || (gint64)w * h > 16000000) {
+	if (w < 1 || h < 1 || w > 6000 || h > 6000 || (double)w * h > f->most) {
 		f->ok = FALSE;
 		gdk_pixbuf_loader_set_size(l, 0, 0);     /* (only looked at: not decoded) */
 		return;
@@ -71,13 +79,124 @@ static const char *kind_of(const guchar *d, gsize n)
 	return NULL;
 }
 
+/* ---- A PNG, a row at a time ---- */
+
+typedef struct {
+	const guchar *d;
+	gsize n;
+} Bytes;
+
+static void png_take(png_structp p, png_bytep out, png_size_t n)
+{
+	Bytes *b = png_get_io_ptr(p);
+	if (n > b->n)
+		png_error(p, "cut short");
+	memcpy(out, b->d, n);
+	b->d += n;
+	b->n -= n;
+}
+
+static void png_quiet(png_structp p, png_const_charp s) { (void)p; (void)s; }
+static void png_fail(png_structp p, png_const_charp s) { (void)s; png_longjmp(p, 1); }
+
+/* NULL: not one for this (interlaced, not larger than what's wanted, or broken). Each pixel wanted is the mean of those
+ * it stands for. A thin one, or one too large, says so in *no. */
+static GdkPixbuf *png_small(const guchar *d, gsize n, const Fit *want, gboolean *no)
+{
+	Bytes b = {d, n};
+	/* (volatile: they're looked at after a longjmp) */
+	guchar *volatile row = NULL;
+	guint32 *volatile sum = NULL;
+	GdkPixbuf *volatile out = NULL;
+	volatile gboolean done = FALSE;
+	png_infop info = NULL;
+	png_structp p = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_fail, png_quiet);
+	if (!p)
+		return NULL;
+	info = png_create_info_struct(p);
+	if (!info || setjmp(png_jmpbuf(p)))
+		goto end;
+	png_set_read_fn(p, &b, png_take);
+	png_set_user_limits(p, 6000, 6000);
+	png_read_info(p, info);
+	guint w = png_get_image_width(p, info), h = png_get_image_height(p, info);
+	Fit f = *want;
+	double x = (double)f.w / w, y = (double)f.h / h, k = f.square ? MAX(x, y) : MIN(1, MIN(x, y));
+	if ((double)w * h > 16e6 || w * k * h * k > 4e6) {
+		*no = TRUE;
+		goto end;
+	}
+	if (k >= 1 || png_get_interlace_type(p, info) != PNG_INTERLACE_NONE)
+		goto end;
+	guint W = MAX(1, (guint)(w * k + 0.5)), H = MAX(1, (guint)(h * k + 0.5));
+	png_set_expand(p);
+	png_set_scale_16(p);
+	png_set_gray_to_rgb(p);
+	png_set_add_alpha(p, 255, PNG_FILLER_AFTER);
+	png_read_update_info(p, info);
+	if (png_get_rowbytes(p, info) != (gsize)w * 4)
+		goto end;
+	row = g_malloc((gsize)w * 4);
+	sum = g_new0(guint32, (gsize)W * 5);     /* red, green, blue (each by its alpha), alpha, how many */
+	out = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, (int)W, (int)H);
+	if (!out)
+		goto end;
+	guchar *pix = gdk_pixbuf_get_pixels(out);
+	int stride = gdk_pixbuf_get_rowstride(out);
+	for (guint r = 0, at = 0; r < h; r++) {
+		png_read_row(p, row, NULL);
+		const guchar *a = row;
+		guint32 *s = sum;
+		for (guint c = 0, e = 0; c < w; c++, a += 4) {
+			s[0] += a[0] * a[3] / 255;
+			s[1] += a[1] * a[3] / 255;
+			s[2] += a[2] * a[3] / 255;
+			s[3] += a[3];
+			s[4]++;
+			for (e += W; e >= w; e -= w)
+				s += 5;
+		}
+		if ((guint64)(r + 1) * H / h == at)
+			continue;
+		guchar *o = pix + (gsize)at * stride;
+		for (guint c = 0; c < W; c++, o += 4) {
+			const guint32 *t = sum + c * 5;
+			guint m = MAX(1, t[4]), A = t[3] / m;
+			for (int i = 0; i < 3; i++)
+				o[i] = A ? MIN(255, (guint)((guint64)t[i] * 255 / MAX(1, t[3]))) : 0;
+			o[3] = A;
+		}
+		memset(sum, 0, (gsize)W * 5 * sizeof *sum);
+		at++;
+	}
+	done = TRUE;
+end:
+	png_destroy_read_struct(&p, &info, NULL);
+	g_free(row);
+	g_free(sum);
+	if (!done && out) {
+		g_object_unref(out);
+		out = NULL;
+	}
+	return out;
+}
+
+static GdkPixbuf *cut_square(GdkPixbuf *p, int w, int h);
+
 static GdkPixbuf *decode(const guchar *d, gsize n, int w, int h, gboolean square)
 {
 	const char *kind = kind_of(d, n);
+	double memory = (double)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE);
+	Fit f = {w, h, square, TRUE, !g_strcmp0(kind, "jpeg") ? 16e6 : CLAMP(memory / 32 / 4, 1.5e6, 16e6)};
+	if (!g_strcmp0(kind, "png")) {
+		gboolean no = FALSE;
+		GdkPixbuf *small = png_small(d, n, &f, &no);
+		if (small || no)
+			return small && square ? cut_square(small, w, h) : small;
+	}
 	GdkPixbufLoader *l = kind ? gdk_pixbuf_loader_new_with_type(kind, NULL) : NULL;
 	if (!l)
 		return NULL;
-	Fit f = {w, h, square, TRUE};
 	g_signal_connect(l, "size-prepared", G_CALLBACK(on_size), &f);
 	gboolean ok = TRUE;
 	for (gsize at = 0; ok && f.ok && at < n; at += 65536)
@@ -87,7 +206,12 @@ static GdkPixbuf *decode(const guchar *d, gsize n, int w, int h, gboolean square
 	if (p)
 		g_object_ref(p);
 	g_object_unref(l);
-	if (p && square) {
+	return p && square ? cut_square(p, w, h) : p;
+}
+
+static GdkPixbuf *cut_square(GdkPixbuf *p, int w, int h)
+{
+	if (p) {
 		int W = gdk_pixbuf_get_width(p), H = gdk_pixbuf_get_height(p), s = MIN(W, H);
 		if (W != w || H != h) {
 			GdkPixbuf *cut = gdk_pixbuf_new_subpixbuf(p, (W - s) / 2, (H - s) / 2, s, s);

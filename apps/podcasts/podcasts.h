@@ -21,7 +21,12 @@
 
 #define APP_NAME "Podcasts"
 #define APP_ID "org.g4linux.Podcasts"
+#ifndef USER_AGENT
 #define USER_AGENT "G4LinuxPodcasts/1 (https://g4linux.com)"
+#endif
+/* The directory Find Shows searches. "" turns the search off, and the app shows no sign of it: shows are added by
+ * their address or a list. (Tests: G4_PODCASTS_DIRECTORY, which may be empty too.) */
+#define DIRECTORY ""
 
 typedef struct {
 	gint64 id;
@@ -58,6 +63,7 @@ Show *store_show(Store *s, gint64 id);
 gint64 store_show_by_url(Store *s, const char *url);
 gint64 store_show_add(Store *s, const char *url, const char *title);    /* the one there is, if there is one */
 void store_show_remove(Store *s, gint64 id);                            /* its downloads too */
+void store_show_no_art(Store *s, gint64 id);
 void store_show_keep(Store *s, gint64 id, int keep);
 void show_free(Show *s);
 
@@ -115,6 +121,7 @@ typedef struct {
 	char *title, *author, *about, *url, *logo;
 } Found;
 typedef void (*FoundFunc)(GPtrArray *found, const char *why, int serial);
+gboolean net_can_search(void);
 int net_search(const char *words, FoundFunc done);
 typedef void (*BytesFunc)(GBytes *b, gpointer u);
 void net_get(const char *url, gsize max, BytesFunc done, gpointer u);    /* (b NULL: it didn't come) */

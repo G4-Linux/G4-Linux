@@ -751,14 +751,16 @@ static GtkWidget *make_shows(void)
 	GtkWidget *l = gtk_label_new(_("Find Something to Listen To"));
 	add_class(l, "big");
 	gtk_box_pack_start(GTK_BOX(shows_empty), l, FALSE, FALSE, 0);
-	l = gtk_label_new(_("Search for a show, add one by its address,\nor bring your list from another program."));
+	l = gtk_label_new(net_can_search() ? _("Search for a show, add one by its address,\nor bring your list from another program.")
+					  : _("Add a show by its address,\nor bring your list from another program."));
 	gtk_label_set_justify(GTK_LABEL(l), GTK_JUSTIFY_CENTER);
 	add_class(l, "g4-subtitle");
 	gtk_box_pack_start(GTK_BOX(shows_empty), l, FALSE, FALSE, 0);
 	GtkWidget *bs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_halign(bs, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_top(bs, 6);
-	gtk_box_pack_start(GTK_BOX(bs), pill(_("Find Shows"), G_CALLBACK(on_find_clicked)), FALSE, FALSE, 0);
+	if (net_can_search())
+		gtk_box_pack_start(GTK_BOX(bs), pill(_("Find Shows"), G_CALLBACK(on_find_clicked)), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bs), pill(_("Add by Address…"), G_CALLBACK(on_add_clicked)), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bs), pill(_("Import a List…"), G_CALLBACK(on_import_clicked)), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(shows_empty), bs, FALSE, FALSE, 0);
@@ -1140,7 +1142,7 @@ static void go(Page p)
 
 void window_go(const char *name)
 {
-	for (int i = 0; i < P_COUNT; i++)
+	for (int i = 0; i < (net_can_search() ? P_COUNT : P_FIND); i++)
 		if (!strcmp(name, PAGES[i].name))
 			go((Page)i);
 	if (page == P_FIND)
@@ -1250,7 +1252,7 @@ static GtkWidget *make_sidebar(void)
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_start(GTK_BOX(side), search, FALSE, FALSE, 0);
 	sidebar = gtk_list_box_new();
-	for (int i = 0; i < P_COUNT; i++) {
+	for (int i = 0; i < (net_can_search() ? P_COUNT : P_FIND); i++) {
 		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *l = gtk_label_new(_(PAGES[i].title));
 		gtk_box_pack_start(GTK_BOX(h), icon(PAGES[i].glyph, 14), FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(h), l, FALSE, FALSE, 0);

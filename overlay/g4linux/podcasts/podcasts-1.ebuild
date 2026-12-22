@@ -17,6 +17,7 @@ DEPEND="
 	dev-libs/json-glib
 	dev-libs/libxml2:=
 	media-libs/gstreamer:1.0
+	media-libs/libpng:=
 	net-libs/libsoup:3.0
 	x11-libs/gtk+:3[X]
 	x11-libs/libX11

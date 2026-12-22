@@ -15,7 +15,7 @@ if [ "$what" != app ]; then
 	nice "$W/feed-test" "${ROUNDS:-300}"
 	# (without the sanitizers: it's the memory that's measured)
 	nice gcc -O1 -g -std=gnu11 -Wall -Wextra -I"$ROOT/apps/podcasts" "$HERE/podcasts/art-test.c" "$ROOT/apps/podcasts/art.c" \
-		-o "$W/art-test" $(pkg-config --cflags --libs gtk+-3.0) -lm
+		-o "$W/art-test" $(pkg-config --cflags --libs gtk+-3.0 libpng) -lm
 	rm -rf "$W/pictures"; python3 -I "$HERE/podcasts/art-pictures.py" "$W/pictures"
 	nice "$W/art-test" "$W/pictures"
 fi
