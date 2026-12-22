@@ -267,8 +267,11 @@ void release_disk(void)
 
 /* ---- Through udisks: unmount, mount, eject ---- */
 
+#define NOT_IT "This isn't the disk that was there when you chose it, so it was left alone."
+
 typedef struct {
 	GPtrArray *paths;    /* object paths of file systems to unmount */
+	char *device, *ident;   /* the disk they were on (NULL: not known) */
 	guint next;
 	JobDone done;
 	gpointer data;
@@ -276,15 +279,22 @@ typedef struct {
 
 static void unmount_next(Unmount *u);
 
+static void unmount_end(Unmount *u, gboolean ok, const char *why)
+{
+	u->done(ok, why, u->data);
+	g_ptr_array_free(u->paths, TRUE);
+	g_free(u->device);
+	g_free(u->ident);
+	g_free(u);
+}
+
 static void on_unmounted(GObject *src, GAsyncResult *res, gpointer p)
 {
 	Unmount *u = p;
 	g_autoptr(GError) e = NULL;
 	if (!udisks_filesystem_call_unmount_finish(UDISKS_FILESYSTEM(src), res, &e)) {
 		g_autofree char *why = udisks_error(e);
-		u->done(FALSE, why, u->data);
-		g_ptr_array_free(u->paths, TRUE);
-		g_free(u);
+		unmount_end(u, FALSE, why);
 		return;
 	}
 	unmount_next(u);
@@ -301,19 +311,24 @@ static void unmount_next(Unmount *u)
 		const char *const *mp = udisks_filesystem_get_mount_points(fs);
 		if (!mp || !mp[0])
 			continue;
+		/* (Another stick with its name may be in the middle of a copy.) */
+		if (u->ident && !same_disk(u->device, u->ident)) {
+			unmount_end(u, FALSE, NOT_IT);
+			return;
+		}
 		set_proxy_timeout(fs);
 		udisks_filesystem_call_unmount(fs, no_options(), NULL, on_unmounted, u);
 		return;
 	}
-	u->done(TRUE, NULL, u->data);
-	g_ptr_array_free(u->paths, TRUE);
-	g_free(u);
+	unmount_end(u, TRUE, NULL);
 }
 
 void unmount_all(const Item *it, JobDone done, gpointer data)
 {
 	Unmount *u = g_new0(Unmount, 1);
 	u->paths = g_ptr_array_new_with_free_func(g_free);
+	u->device = g_strdup(item_disk(it)->device);
+	u->ident = g_strdup(item_disk(it)->ident);
 	u->done = done;
 	u->data = data;
 	if (it->is_disk) {
@@ -376,7 +391,7 @@ void mount_volume(const char *device, JobDone done, gpointer data)
 }
 
 typedef struct {
-	char *path, *drive_path;
+	char *path, *drive_path, *device, *ident;
 	gboolean loop, ejectable, poweroff;
 	JobDone done;
 	gpointer data;
@@ -386,6 +401,8 @@ static void eject_free(Eject *x)
 {
 	g_free(x->path);
 	g_free(x->drive_path);
+	g_free(x->device);
+	g_free(x->ident);
 	g_free(x);
 }
 
@@ -420,6 +437,11 @@ static void eject_unmounted(gboolean ok, const char *error, gpointer p)
 		eject_free(x);
 		return;
 	}
+	if (x->ident && !same_disk(x->device, x->ident)) {
+		x->done(FALSE, NOT_IT, x->data);
+		eject_free(x);
+		return;
+	}
 	UDisksClient *c = model_client();
 	if (x->loop) {
 		UDisksObject *o = udisks_client_peek_object(c, x->path);
@@ -451,6 +473,8 @@ void eject_item(const Item *it, JobDone done, gpointer data)
 	Eject *x = g_new0(Eject, 1);
 	x->path = g_strdup(d->path);
 	x->drive_path = g_strdup(d->drive_path);
+	x->device = g_strdup(d->device);
+	x->ident = g_strdup(d->ident);
 	x->loop = d->loop;
 	x->ejectable = d->ejectable && !d->loop && (d->optical || d->media == MEDIA_CARD || !d->can_poweroff);
 	x->poweroff = d->can_poweroff;

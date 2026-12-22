@@ -629,9 +629,10 @@ void erase_start(const Item *it)
 						       : g_strdup(d->name);
 
 	if (d->optical) {
-		g_autofree char *title = g_strdup_printf("Erase the %s in “%s”?", d->disc ? d->disc : "disc", d->name);
+		g_autofree char *title = g_strdup_printf("Erase the disc in “%s”?", d->name);
 		Sheet *s = sheet_new(it, title,
-				     "Everything on the disc will be erased, and can't be got back. Erasing takes a few minutes.");
+				     "Whatever disc is in the drive now will be erased, with everything on it, and can't be got back. "
+				     "If you're not sure which one it is, eject it and look. Erasing takes a few minutes.");
 		e->sheet = s;
 		sheet_button(s, "Cancel", BTN_CANCEL, on_cancel, e);
 		sheet_button(s, "Erase", BTN_DESTROYS, on_blank, e);

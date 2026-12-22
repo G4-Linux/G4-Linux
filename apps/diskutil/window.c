@@ -35,6 +35,7 @@ const Item *window_selected(void) { return model_find(selected_key); }
 
 void show_error(const char *primary, const char *secondary)
 {
+	test_trace("error: %s %s", primary, secondary ? secondary : "");
 	if (sheet_open()) {
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", primary);
@@ -659,8 +660,18 @@ static void on_eject_done(gboolean ok, const char *error, gpointer u)
 	model_refresh();
 }
 
+/* Unmount and Eject: only what is there now. (One that can't be told for certain can still be
+ * ejected: that's what the person was told to do.) */
+static gboolean leave_known(const Item *it)
+{
+	const Item *d = item_disk(it);
+	return d->optical || item_stuck(d) || task_known(d);
+}
+
 static void do_eject(const Item *it)
 {
+	if (!leave_known(it))
+		return;
 	eject_item(it, on_eject_done, g_strdup(item_disk(it)->name));
 }
 
@@ -715,6 +726,8 @@ static void do_mount(const Item *it)
 		unmounted = !mounted;
 	}
 	if (mounted) {
+		if (!leave_known(it))
+			return;
 		unmount_all(it, on_unmount_done, g_strdup(it->name));
 		return;
 	}
@@ -1324,6 +1337,12 @@ void window_open_sheet(const char *name)
 		restore_start(it);
 	else if (!strcmp(name, "info") && it)
 		info_start(it);
+#ifdef TEST_HOOKS
+	else if (!strcmp(name, "eject") && it)
+		do_eject(it);
+	else if (!strcmp(name, "unmount") && it)
+		do_mount(it);
+#endif
 	else if (!strcmp(name, "newimage") && it)
 		new_image_start(it, FALSE);
 	else if (!strcmp(name, "newimage-folder"))

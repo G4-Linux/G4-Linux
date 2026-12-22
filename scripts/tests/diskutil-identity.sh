@@ -6,7 +6,7 @@
 # helper (erase, restore, First Aid, burn, blank), then the app itself on a screen of its
 # own (erase, First Aid, restore, partition), with the swap before the click and again at every step the
 # app goes through after it, each beside the same thing without the swap, which must work.
-#   bin/forge run sudo scripts/tests/diskutil-identity.sh [helper|app|slow|image|unclear|keys]
+#   bin/forge run sudo scripts/tests/diskutil-identity.sh [helper|app|slow|image|eject|unclear|keys]
 # ONLY=erase, firstaid, restore, add, delete, shrink or grow: that part of the app's. SHOTS=a folder for screenshots.
 # CFLAGS_EXTRA=-fsanitize=address: built with it.
 set -u
@@ -49,9 +49,17 @@ stick() {
 }
 gone() { for _ in $(seq ${1:-300}); do [ -e /sys/block/$N/loop ] || return 0; sleep .1; done; return 1; }
 # Who has the disk open, or mounted in a namespace of its own (another program of this shared VM may, for a moment)
-holders() { ls -l /proc/[0-9]*/fd 2>/dev/null | grep "$D"; grep -l "$D" /proc/[0-9]*/mountinfo 2>/dev/null | while read -r n; do n=${n#/proc/}; echo "mounted for ${n%%/*}: $(tr '\0' ' ' < /proc/${n%%/*}/cmdline | cut -c1-120)"; done; }
+holders() {
+	ls -l /proc/[0-9]*/fd 2>/dev/null | grep "$D" | head -5
+	local f p ns seen=" "
+	grep -l "$D" /proc/[0-9]*/mountinfo 2>/dev/null | while read -r f; do     # (one program for each namespace)
+		p=${f#/proc/}; p=${p%%/*}; ns=$(readlink /proc/$p/ns/mnt 2>/dev/null) || continue
+		[[ $seen == *" $ns "* ]] && continue
+		seen="$seen$ns "; echo "mounted in $ns$([ "$ns" = "$(readlink /proc/self/ns/mnt)" ] && echo " (this one)"): $(tr '\0\n' '  ' 2>/dev/null < /proc/$p/cmdline | cut -c1-120)"
+	done
+}
 sum() { sync; sha1sum < "$S/$1.img"; }
-plug() { losetup -P $D "$S/$1.img" || exit 1; udevadm settle; }                 # into the same name
+plug() { gone 900 || { echo "note  $D is still in use:"; holders; }; losetup -P $D "$S/$1.img" || exit 1; udevadm settle; }                 # into the same name
 swap() { umount ${D}p* 2>/dev/null; losetup -d $D; for _ in $(seq 50); do [ -e /sys/block/$N/loop ] || break; sleep .1; done; plug "$1"; }
 H() { env -i PKEXEC_UID=$WHO $T/bin/g4-diskutil-helper "$@" < "${IN:-/dev/null}" > $T/out 2> $T/err; st=$?; msg=$(tail -1 $T/err); }
 
@@ -124,7 +132,7 @@ app() { quit_app; rm -f $EV/*; : > $T/asked; : > $T/app.log; local sheet=$2 part
 	G4_DISKUTIL_TEST_PART=$part G4_DISKUTIL_TEST_FORMAT=$format G4_DISKUTIL_TEST_EVENTS=$EV G4_DISKUTIL_TEST_STOP=${3:-} G4_DISKUTIL_TEST_PRESS=1 G4_DISKUTIL_TEST_IMAGE=$T/image $T/src/g4-diskutil-test --select "$1" --sheet "$sheet" >> $T/app.log 2>&1 & APP=$!
 	until_log "\(sheet shown\|reached ${3:-nothing}\$\)"; }
 say() { echo "T $(date +%s.%3N) script: $*" >> $T/script.log; }
-until_log() { for _ in $(seq 1800); do grep -q "app: $1" $T/app.log && return; kill -0 $APP 2>/dev/null || break; sleep .1; done; echo "note  the app never said: $1"; return 1; }
+until_log() { for _ in $(seq 1800); do grep -q "app: $1" $T/app.log && return; kill -0 $APP 2>/dev/null || break; sleep .1; done; echo "note  the app never said: $1 ($(alive && echo running || { wait $APP; echo "ended, $?"; }))"; tail -5 $T/app.log | cut -c1-300; return 1; }
 press() { [ -n "${UNSEEN:-}" ] || grep -q 'app: sheet shown: ' $T/app.log || { fail "the test pressed before there was a sheet"; times; }; say press; touch $EV/press; }
 go() { say go; touch $EV/go; }
 finished() { until_log finished; alive && up=1 || up=0; }
@@ -132,7 +140,10 @@ times() { sort -k2n $T/script.log $T/app.log | grep '^T ' | cut -c1-200; }
 # The stick is pulled out and another put in, as far as the kernel lets it: a disk that's held
 # keeps its name, and the other gets another one.
 pull() {
-	say "swap begins"; umount ${D}p* 2>/dev/null; losetup -d $D; how="another name"
+	say "swap begins"; local i
+	for i in $(seq 30); do grep -q "^${D}p" /proc/mounts || break; umount ${D}p* 2>$T/umount.err; sleep .1; done
+	! grep -q "^${D}p" /proc/mounts || echo "note  $(cat $T/umount.err)"
+	losetup -d $D; how="another name"
 	gone 20 && losetup -P $D $S/Other.img && how="same name"
 	udevadm settle; say "swap done ($how)"
 }
@@ -222,6 +233,30 @@ image_tests() {
 	quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone
 }
 
+# Unmount and Eject leave another stick alone: someone may be copying to it. (Swapped in the instant between
+# the check and udisks's work, it can still be unmounted, if nothing on it is open; it isn't ejected then.)
+eject_tests() {
+	echo "== Unmount and Eject"
+	systemctl start udisks2; [ -n "$XPID" ] || start_x
+	local t step n try M=/run/media/du-test-$$; mkdir -p $M
+	# (Another program of this shared VM can copy the mount into a namespace of its own just then: the stick
+	# is still in use, and the other gets another name. Then it's done again.)
+	for t in eject unmount; do for step in same list checked1; do for try in 1 2 3 4 5 6; do
+		quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone; stick Chosen; stick Other; plug Chosen; : > $T/script.log
+		mount ${D}p1 $M; udevadm settle; sleep 1; n="$t, swapped at $step"
+		if [ $step = same ]; then app $D $t list; go; for _ in $(seq 600); do grep -q " $M " /proc/mounts || [ $t = eject -a -e /sys/block/$N/loop ] || break; ! grep -q "app: error: " $T/app.log || break; sleep .1; done; sleep 1
+			if grep -q "app: error: .*\(busy\|in use\)" $T/app.log && [ $try -lt 6 ]; then echo "note  $t: $(sed -n "s/.*app: error: //p" $T/app.log)"; continue; fi
+			! grep -q " $M " /proc/mounts && { [ $t = unmount ] || [ ! -e /sys/block/$N/loop ]; } && pass "$t, the same stick: done" || { fail "$t, the same stick"; times; }; break; fi
+		[ "$t $step" != "unmount checked1" ] || break
+		app $D $t $step; grep -q "reached $step\$" $T/app.log || { fail "$t never came to $step"; times; break; }
+		pull; [ "$how" = "same name" ] || { echo "note  $n: the stick was still in use by:"; holders; [ $try -lt 6 ] || { echo "SKIP  $n"; skipped=1; }; continue; }
+		mount ${D}p1 $M; go; sleep 6
+		[ "$how" = "same name" ] && { [ $step = checked1 ] || grep -q " $M " /proc/mounts; } && [ "$(cat /sys/block/$N/loop/backing_file)" = $S/Other.img ] && pass "$n: the other is still there$([ $step = checked1 ] || echo ", and mounted")" || { fail "$n ($how): the other was $(grep -q " $M " /proc/mounts || echo unmounted) $([ -e /sys/block/$N/loop ] || echo ejected)"; times; }
+		break
+	done; done; done
+	quit_app; umount $M 2>/dev/null; losetup -d $D 2>/dev/null; gone; rmdir $M 2>/dev/null
+}
+
 # udev or udisks never says which disk its record is about: nothing is written, and after a
 # while the person is told what to do, not to wait for ever.
 unclear_tests() {
@@ -264,10 +299,11 @@ case "${1:-all}" in
 keys) key_tests ;;
 slow) slow_tests ;;
 image) image_tests ;;
+eject) eject_tests ;;
 unclear) unclear_tests ;;
 helper) helper_tests ;;
 app) app_tests ;;
-*) helper_tests; app_tests; slow_tests; image_tests; unclear_tests; key_tests ;;
+*) helper_tests; app_tests; slow_tests; image_tests; eject_tests; unclear_tests; key_tests ;;
 esac
 echo "== $ok passed, $bad failed${skipped:+, SOME SKIPPED}"
 [ $bad = 0 ] || exit 1
