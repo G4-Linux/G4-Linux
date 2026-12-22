@@ -174,7 +174,7 @@ static const char *group_of(App *a)
 	const char *p = a->package ? a->package : "";
 	static const struct { const char *prefix, *group; } rules[] = {
 		{"games-", "play"}, {"media-video/", "play"}, {"media-sound/", "play"}, {"g4linux/music", "play"},
-		{"g4linux/radio", "play"}, {"net-misc/yt-dlp", "play"},
+		{"g4linux/radio", "play"}, {"g4linux/podcasts", "play"}, {"net-misc/yt-dlp", "play"},
 		{"media-gfx/", "create"}, {"g4linux/pictures", "create"}, {"g4linux/voicememos", "create"},
 		{"g4linux/text", "create"},
 		{"dev-", "develop"}, {"g4linux/terminal", "develop"}, {"g4linux/claude", "develop"},
