@@ -3449,6 +3449,11 @@ static void paint(void)
 		if (y0 < 0) y0 = 0;
 		if (x1 > sw) x1 = sw;
 		if (y1 > sh) y1 = sh;
+		/* The chip draws it now, while this waits. Otherwise the drawing only begins with
+		 * the copy below, and that reached the 12-inch PowerBook's screen 5 ms after the
+		 * refresh, with the panel reading the window's lines already: 69 of 100 pictures
+		 * of a dragged window were torn; 2 or 3 are now. */
+		glFlush();
 		/* At the refresh, so it doesn't tear. While frames come one after another (an
 		 * effect, the Dock), every other refresh: thirty a second, steady. The GeForce
 		 * FX can't hold sixty, and a frame that misses a refresh makes the motion
