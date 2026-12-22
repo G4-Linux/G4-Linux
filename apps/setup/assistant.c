@@ -1687,11 +1687,18 @@ static char *config_file(const char *name)
 static gboolean accent_chosen;        /* here or earlier: until then the desktop's own is used, whatever that comes to be */
 static void appearance_save(void)
 {
-	g_autofree char *f = config_file("appearance"), *dir = g_path_get_dirname(f);
+	g_autofree char *f = config_file("appearance"), *dir = g_path_get_dirname(f), *was = NULL;
+	g_autoptr(GString) rest = g_string_new(NULL);
+	/* (The rest of a look that came with somebody's files, another highlight colour or tinted icons, stays as it is.) */
+	g_auto(GStrv) lines = g_strsplit(g_file_get_contents(f, &was, NULL, NULL) ? was : "", "\n", -1);
+	for (char **l = lines; *l; l++)
+		if (g_str_has_prefix(*l, "highlight=") || g_str_has_prefix(*l, "tint-apps="))
+			g_string_append_printf(rest, "%s\n", *l);
 	g_autofree char *text = g_strdup_printf("# Light, Dark or Auto, and the accent: System Settings' General pane writes this.\n"
-						"mode=%s\n%s%s%shighlight=accent\n",
+						"mode=%s\n%s%s%s%s%s",
 						mode == 1 ? "dark" : mode == 2 ? "auto" : "light",
-						accent_chosen ? "accent=" : "", accent_chosen ? ACCENTS[accent].id : "", accent_chosen ? "\n" : "");
+						accent_chosen ? "accent=" : "", accent_chosen ? ACCENTS[accent].id : "", accent_chosen ? "\n" : "",
+						strstr(rest->str, "highlight=") ? "" : "highlight=accent\n", rest->str);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(f, text, -1, NULL);
 }
