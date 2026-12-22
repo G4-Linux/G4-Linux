@@ -203,6 +203,12 @@ if want session; then
 	MS=600 app "do=win.new|type=only here|wait|wait|wait|wait|wait|wait|wait|crash" "$J"
 	(trap '' XFSZ; ulimit -f 0; G4_LATHE_TEST="wait|wait|wait|wait|crash" timeout 60 "$APP" "$J" 2>&1 < /dev/null | cat > /dev/null)
 	is "it comes back when nothing can be written: what was kept is still kept" "$(cat "$W"/data/g4linux/lathe/unsaved/*.txt 2>/dev/null)" "only here"
+	fresh; mkdir -p "$W/config/g4linux"; I=$W/config/g4linux/lathe-sessions.ini
+	printf '[~/other]\nleft=1:1:1::/x\nthis makes no sense\n[Lathe]\nrecent=/one;/two;\n' > "$I"
+	app "open=$J/n.txt|wait|quit" "$J"
+	is "a line that makes no sense among the tabs costs only itself, and the file is kept" "$(grep -c '/one;/two;' "$I"), $(ls "$I"-damaged-* 2>/dev/null | wc -l)" "1, 1"
+	was=$(md5sum < "$I"); chmod 000 "$I"; app "open=$J/lib/x.py|wait|quit" "$J"; chmod 600 "$I"
+	[ "$(id -u)" = 0 ] || is "tabs that can't be read aren't written over" "$(md5sum < "$I")" "$was"
 fi
 
 if want git; then
@@ -298,6 +304,10 @@ if want tasks; then
 	printf 'all:\n\tsleep 60 & echo $$! > pid; wait\n' > "$K/Makefile"
 	app "do=win.task::build|until=busy 1|wait|wait|wait|wait|do=win.task::stop|until=busy 0" "$K"
 	is "Stop stops it" "$(kill -0 "$(cat "$K/pid")" 2>/dev/null && echo running)" ""
+	fresh; mkdir -p "$W/config/g4linux"; I=$W/config/g4linux/lathe-tasks.ini
+	printf '[/one]\nbuild=make one\nthis makes no sense\n[/two]\nbuild=make two\n' > "$I"
+	app "do=win.task::edit|until=asking 1|wait|answer=-5|wait|wait" "$K"
+	is "a project's own tasks saved: the other projects' stay" "$(grep -c '^build=make' "$I"), $(grep -c '^build=$' "$I")" "2, 1"
 fi
 
 if want lsp; then

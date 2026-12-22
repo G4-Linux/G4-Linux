@@ -6,6 +6,7 @@
  * What a project's tasks run comes from its Makefile and the like, or from the person's own
  * settings (~/.config/g4linux/lathe-tasks.ini), never from a settings file inside the
  * project; and nothing runs until it's asked for. */
+#include "g4keep.h"
 #include "lathe.h"
 #include "place.h"
 #include "profiles.h"
@@ -445,7 +446,7 @@ static char *own_task(Win *w, const char *id)
 		return NULL;
 	g_autofree char *f = tasks_ini(), *g = group_of(w);
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL);
+	g4_keep_load(k, f);
 	char *s = g_key_file_get_string(k, g, id, NULL);
 	if (s && !*g_strstrip(s))
 		g_clear_pointer(&s, g_free);
@@ -548,12 +549,14 @@ static void edit_tasks(Win *w)
 	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK) {
 		g_autofree char *f = tasks_ini(), *grp = group_of(w), *dir = g_path_get_dirname(f);
 		g_autoptr(GKeyFile) k = g_key_file_new();
-		g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL);
+		gboolean read = g4_keep_load(k, f);
 		for (int i = 0; i < 3; i++)
 			g_key_file_set_string(k, grp, ids[i], gtk_entry_get_text(GTK_ENTRY(e[i])));
 		g_mkdir_with_parents(dir, 0700);
 		g_autoptr(GError) err = NULL;
-		if (!g_key_file_save_to_file(k, f, &err))
+		if (!read)              /* (every project's are in there: they aren't written over) */
+			tell(w, _("The tasks can’t be kept."), f);
+		else if (!g_key_file_save_to_file(k, f, &err))
 			tell(w, _("The tasks can’t be kept."), err->message);
 	}
 	gtk_widget_destroy(d);

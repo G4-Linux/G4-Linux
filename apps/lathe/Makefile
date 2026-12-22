@@ -23,7 +23,7 @@ all: g4-lathe
 g4-lathe: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-$(OBJ): g4tr.h lathe.h edit.h buf.h syntax.h file.h Makefile
+$(OBJ): g4tr.h g4keep.h lathe.h edit.h buf.h syntax.h file.h Makefile
 window.o: g4menu.h g4glass.h g4frame.h
 main.o: linger.h
 panel.o place.o: place.h

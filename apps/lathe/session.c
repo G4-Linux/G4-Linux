@@ -7,6 +7,7 @@
  *
  * An unsaved file's copy is written a few seconds after a change and goes when it's saved or
  * closed. One left by a Lathe that's no longer running comes back at the next start. */
+#include "g4keep.h"
 #include "lathe.h"
 
 #include <glib/gstdio.h>
@@ -21,16 +22,20 @@
 
 static char *ini(void) { return g_build_filename(g_get_user_config_dir(), "g4linux", "lathe-sessions.ini", NULL); }
 
+static gboolean unread;                /* it's there but couldn't be read: it's left as it is */
+
 static GKeyFile *read_ini(void)
 {
 	GKeyFile *k = g_key_file_new();
 	g_autofree char *p = ini();
-	g_key_file_load_from_file(k, p, G_KEY_FILE_NONE, NULL);
+	unread = !g4_keep_load(k, p);
 	return k;
 }
 
 static void write_ini(GKeyFile *k)
 {
+	if (unread)
+		return;
 	g_autofree char *p = ini(), *dir = g_path_get_dirname(p);
 	g_mkdir_with_parents(dir, 0700);
 	g_autoptr(GError) e = NULL;
