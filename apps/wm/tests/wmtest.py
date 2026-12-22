@@ -1002,7 +1002,9 @@ def t_restart(s):
     os.kill(pid, signal.SIGHUP)
     time.sleep(0.3)
     check(wait_for(lambda: s.prop(s.root, '_NET_SUPPORTING_WM_CHECK') and s.wm.poll() is None, 5), 'running again')
-    check(wait_for(lambda: set(s.clients()) == set(before), 5), 'every window taken back')
+    # (The list of windows stays from before: in a frame again, or on the root in between?)
+    check(wait_for(lambda: set(s.clients()) == set(before) and
+                   all(s.win(w).query_tree().parent.id != s.root.id for w in before), 10), 'every window taken back')
     time.sleep(0.5)
     after = frames_snapshot(s)
     for w in before:
@@ -3171,10 +3173,9 @@ def t_look(s):
     check(wait_for(lambda: s.active() == front), 'in front')
     xdo('key', 'super+alt+Left')
     check(wait_for(lambda: assist(s) is not None), 'the cards')
-    time.sleep(0.3)
     area, cards = assist(s)
     x, y, w, h = cards[back]
-    check(look_near(look_px(s, x + 1, y + h // 2), hexrgb(orange), 3), "the chosen card's edge the accent %r" %
+    check(wait_for(lambda: look_near(look_px(s, x + 1, y + h // 2), hexrgb(orange), 3)), "the chosen card's edge the accent %r" %
           (look_px(s, x + 1, y + h // 2),))
     s.shot('snap-assist-dark')
     xdo('key', 'Escape')
@@ -3370,8 +3371,9 @@ def t_desktops_dynamic(s):
           'four at first: %r %r' % (d, names_raw(s)))
     set_count(s, 5)
     check(wait_for(lambda: desk_props(s)['n'] == 5), 'one more: five')
-    d = desk_props(s)
-    check(d['vp'] == 10 and d['wa'] == 20 and names_raw(s)[-1] == 'Desktop 5', 'its lists: %r %r' % (d, names_raw(s)))
+    # (The count is one property and its lists are others, each set in its turn.)
+    check(wait_for(lambda: desk_props(s)['vp'] == 10 and desk_props(s)['wa'] == 20 and names_raw(s)[-1] == 'Desktop 5'),
+          'its lists: %r %r' % (desk_props(s), names_raw(s)))
     # A pager names them; one more keeps those names.
     s.root.change_property(s.atom('_NET_DESKTOP_NAMES'), s.atom('UTF8_STRING'), 8, b'Work\0Play\0Mail\0Music\0Five\0')
     s.d.sync()
