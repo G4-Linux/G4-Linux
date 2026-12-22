@@ -37,8 +37,12 @@ cryptography, SQLite for the store, PAM (already there) for "show".
 - `items(id, kind, service, account, label, created, modified, secret)`, unique on
   (kind, service, account).
   - The kinds are `web` (service = the site's origin), `mail` (Mail's account id) and
-    `account` (Calendar and Contacts' account id).
+    `account` (Calendar and Contacts' account id), and those written in Passwords itself:
+    `web` too, `password` (service = any name) and `note` (a secure note; service = its title).
   - Names are kept in the clear, so the list shows while locked, as on the Mac.
+    Nothing secret belongs in one: Passwords drops a user and password from a typed address.
+  - An answer is one packet of at most 32 KB, a few hundred names, so `list KIND AFTER-ID` gives
+    them in parts, and kc_list asks until there are no more.
 - Wi-Fi passwords aren't copied in: iwd keeps them (/var/lib/iwd, root's), and Passwords
   reads them through g4-settings-helper, which asks for the password (polkit).
 

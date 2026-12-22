@@ -7,6 +7,9 @@
  * administrator's password itself (polkit), as the Mac's System keychain does.
  *
  *   g4-passwords                    the window
+ * New ones are written here too: a website's or anything else's password (one is suggested if
+ * wanted), and secure notes; double-click one to change it.
+ *
  *   g4-passwords --check-keychain   at login (g4-session): if the keychain's password isn't the
  *                                   login password, offers to update it or make a new one
  *
@@ -14,6 +17,10 @@
  * window closes; one copied is taken off the clipboard after a minute if it's still there. */
 #include <gtk/gtk.h>
 #include <string.h>
+#include <errno.h>
+#include <signal.h>
+#include <sys/random.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -29,12 +36,14 @@
 #endif
 #define CLIPBOARD_SECONDS 60
 
-enum { C_ID, C_KIND, C_NAME, C_ACCOUNT, C_WHERE, C_DATE, C_MODIFIED, C_SERVICE, C_PATH, C_N };
+enum { C_ID, C_KIND, C_NAME, C_ACCOUNT, C_WHERE, C_DATE, C_MODIFIED, C_SERVICE, C_PATH, C_RAW, C_LABEL, C_N };   /* (C_RAW: its account as it's kept) */
 
 typedef struct {
 	GtkApplication *app;
 	GtkWidget *win, *side, *search, *view, *bar, *bar_label, *bar_button, *empty;
-	GtkWidget *detail, *d_name, *d_account, *d_where, *d_pw, *d_show, *d_copy, *d_delete, *padlock;
+	GtkWidget *detail, *d_name, *d_account, *d_where, *d_pw, *d_show, *d_copy, *d_delete, *padlock, *d_secret;
+	gboolean unread;             /* the list couldn't be had: said so, not shown as none */
+	guint hide;                  /* a shown password, hidden again after a minute */
 	GtkListStore *store;
 	GtkTreeModel *filter, *sorted;   /* the view shows sorted, made from filter, made from store */
 	const char *section;         /* NULL: all; else a kind */
@@ -53,6 +62,8 @@ static const char *where_word(const char *kind)
 	if (!g_strcmp0(kind, "mail")) return "Mail";
 	if (!g_strcmp0(kind, "account")) return "Calendar & Contacts";
 	if (!g_strcmp0(kind, "wifi")) return "Wi-Fi";
+	if (!g_strcmp0(kind, "note")) return "Secure Note";
+	if (!g_strcmp0(kind, "password")) return "Password";
 	return kind;
 }
 
@@ -88,7 +99,7 @@ static void friendly(const char *kind, const char *service, char **name, char **
 
 /* ---- The list ---- */
 
-static void add_row(gint64 id, const char *kind, const char *service, const char *account, gint64 modified, const char *path)
+static void add_row(gint64 id, const char *kind, const char *service, const char *account, gint64 modified, const char *path, const char *label)
 {
 	char *name = NULL, *acct = NULL;
 	friendly(kind, service, &name, &acct);
@@ -101,7 +112,8 @@ static void add_row(gint64 id, const char *kind, const char *service, const char
 	gtk_list_store_append(p.store, &it);
 	gtk_list_store_set(p.store, &it, C_ID, id, C_KIND, kind, C_NAME, name,
 			   C_ACCOUNT, acct && *acct ? acct : account, C_WHERE, where_word(kind),
-			   C_DATE, date ? date : "", C_MODIFIED, modified, C_SERVICE, service, C_PATH, path, -1);
+			   C_DATE, date ? date : "", C_MODIFIED, modified, C_SERVICE, service, C_PATH, path, C_RAW, account,
+			   C_LABEL, label ? label : "", -1);
 	g_free(name);
 	g_free(acct);
 }
@@ -127,12 +139,13 @@ static void add_wifi(void)
 		const char *name = NULL, *type = NULL;
 		if (known && g_variant_lookup(known, "Name", "&s", &name) && g_variant_lookup(known, "Type", "&s", &type) &&
 		    !g_strcmp0(type, "psk"))
-			add_row(-1, "wifi", name, "", 0, path);
+			add_row(-1, "wifi", name, "", 0, path, NULL);
 		g_variant_unref(ifaces);
 	}
 }
 
 static void forget_shown(void);
+static void refilter(void);
 
 static void update_bar(void)
 {
@@ -144,6 +157,8 @@ static void update_bar(void)
 		msg = "Your login passwords are locked.", btn = "Unlock…";
 	else if (st == KC_STATE_MISMATCH)
 		msg = "Your login passwords are still locked with your old login password.", btn = "Update…";
+	else if (p.unread)
+		msg = "Your login passwords couldn't be read just now. They haven't been changed.";
 	gtk_label_set_text(GTK_LABEL(p.bar_label), msg ? msg : "");
 	gtk_button_set_label(GTK_BUTTON(p.bar_button), btn ? btn : "");
 	gtk_widget_set_visible(p.bar_button, btn != NULL);
@@ -166,9 +181,11 @@ static void reload(void)
 	gtk_list_store_clear(p.store);
 	KcItem *items = NULL;
 	size_t n = 0;
-	if (kc_list(NULL, &items, &n) == KC_OK)
+	int r = kc_list(NULL, &items, &n);
+	p.unread = r != KC_OK && r != KC_NOSERVICE;
+	if (r == KC_OK)
 		for (size_t i = 0; i < n; i++)
-			add_row(items[i].id, items[i].kind, items[i].service, items[i].account, items[i].modified, "");
+			add_row(items[i].id, items[i].kind, items[i].service, items[i].account, items[i].modified, "", items[i].label);
 	kc_items_free(items, n);
 	add_wifi();
 	update_bar();
@@ -269,10 +286,12 @@ static gboolean login_password_ok(const char *pw)
 	while ((n = read(out, buf, sizeof buf)) > 0)
 		g_string_append_len(said, buf, n);
 	close(out);
-	int status = 0;
-	waitpid(pid, &status, 0);
+	int status = -1;
+	pid_t w;
+	while ((w = waitpid(pid, &status, 0)) < 0 && errno == EINTR)
+		;
 	g_spawn_close_pid(pid);
-	ok = ok && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+	ok = ok && w == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
 	     (g_str_has_prefix(said->str, "ok") || strstr(said->str, "\nok"));
 	g_string_free(said, TRUE);
 	return ok;
@@ -315,7 +334,8 @@ static char *fetch_secret(const char *why)
 		out[strcspn(out, "\n")] = 0;
 		return out;
 	}
-	g_autofree char *text = g_strdup_printf("Passwords wants to %s the password for “%s”. Enter your login password to allow it.", why, name);
+	g_autofree char *text = g_strdup_printf("Passwords wants to %s %s “%s”. Enter your login password to allow it.", why,
+						    !g_strcmp0(kind, "note") ? "the note" : "the password for", name);
 	char *pw = ask_password("Enter your login password", text, "Allow");
 	if (!pw)
 		return NULL;
@@ -340,8 +360,19 @@ static char *fetch_secret(const char *why)
 	return copy;
 }
 
+static gboolean hide_again(gpointer u)
+{
+	(void)u;
+	p.hide = 0;
+	forget_shown();
+	return G_SOURCE_REMOVE;
+}
+
 static void forget_shown(void)
 {
+	if (p.hide)
+		g_source_remove(p.hide);
+	p.hide = 0;
 	p.showing_guard = TRUE;
 	if (p.d_show)
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p.d_show), FALSE);
@@ -367,8 +398,15 @@ static void on_show(GtkToggleButton *b, gpointer u)
 		forget_shown();
 		return;
 	}
+	if (strchr(s, '\n')) {     /* (a note of several lines: opened, not squeezed into the field) */
+		free_pw(s);
+		forget_shown();
+		say_error("This note has several lines.", "Double-click it in the list to read it all.");
+		return;
+	}
 	gtk_entry_set_text(GTK_ENTRY(p.d_pw), s);
 	gtk_entry_set_visibility(GTK_ENTRY(p.d_pw), TRUE);
+	p.hide = g_timeout_add_seconds(60, hide_again, NULL);
 	free_pw(s);
 }
 
@@ -411,10 +449,12 @@ static void delete_selected(void)
 	g_autofree char *kind = NULL, *name = NULL, *path = NULL;
 	gtk_tree_model_get(p.sorted, &it, C_ID, &id, C_KIND, &kind, C_NAME, &name, C_PATH, &path, -1);
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(p.win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "Delete the password for “%s”?", name);
+					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+					      !g_strcmp0(kind, "note") ? "Delete the note “%s”?" : "Delete the password for “%s”?", name);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s",
-		!g_strcmp0(kind, "wifi") ? "Your Mac forgets this network: you'll need its password to join it again."
-					 : "The program that kept it will ask for it again.");
+		!g_strcmp0(kind, "wifi") ? "Your Mac forgets this network: you'll need its password to join it again." :
+		!g_strcmp0(kind, "mail") || !g_strcmp0(kind, "account") ? "The program that kept it will ask for it again."
+									: "It can't be brought back.");
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);   /* (as Keychain Access's) */
 	gtk_style_context_add_class(gtk_widget_get_style_context(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_OK)),
@@ -439,6 +479,318 @@ static void delete_selected(void)
 	reload();
 }
 
+/* ---- New ones, and changing them ---- */
+
+static void unlock_or_update(void);
+static void reload(void);
+
+typedef struct {
+	GtkWidget *d, *name, *account, *pw, *show, *note, *ok;
+	const char *kind;            /* NULL: a new password (its kind follows from its name) */
+} Sheet;
+
+/* "example.com/login" -> "https://example.com" (what a website's are kept by), or NULL when it's a
+ * name for something else ("Alarm code"). */
+static char *site_of(const char *typed)
+{
+	const char *h = strstr(typed, "://");
+	if (h && !g_str_has_prefix(typed, "http://") && !g_str_has_prefix(typed, "https://"))
+		return NULL;
+	const char *host = h ? h + 3 : typed;
+	g_autofree char *whole = g_strndup(host, strcspn(host, "/?#"));
+	const char *at = h ? strrchr(whole, '@') : NULL;        /* (an address with a password in it: never kept, names aren't locked) */
+	g_autofree char *only = g_strdup(at ? at + 1 : whole);
+	const char *dot = strchr(only, '.');
+	if (strpbrk(only, " \t@") || (!h && (!dot || dot == only || !dot[1] || !g_ascii_isalpha(only[strlen(only) - 1]))))
+		return NULL;
+	g_autofree char *low = g_utf8_strdown(only, -1);
+	return g_strconcat(h && g_str_has_prefix(typed, "http://") ? "http://" : "https://", low, NULL);
+}
+
+/* Three groups of six letters and figures, none of them easily taken for another: about 100 bits. */
+static gboolean suggest(char out[21])
+{
+	static const char from[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+	const unsigned n = sizeof from - 1, most = 256 - 256 % n;
+	int i = 0;
+	while (i < 20) {
+		unsigned char b;
+		if (i == 6 || i == 13) {
+			out[i++] = '-';
+			continue;
+		}
+		if (getrandom(&b, 1, 0) != 1) {
+			if (errno == EINTR)
+				continue;
+			return FALSE;
+		}
+		if (b < most)            /* (each as likely as the next) */
+			out[i++] = from[b % n];
+	}
+	out[20] = 0;
+	return TRUE;
+}
+
+static void on_suggest(GtkButton *b, Sheet *s)
+{
+	(void)b;
+	char pw[21];
+	if (!suggest(pw))
+		return;
+	gtk_entry_set_text(GTK_ENTRY(s->pw), pw);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->show), TRUE);
+	explicit_bzero(pw, sizeof pw);
+}
+
+static void on_sheet_show(GtkToggleButton *b, Sheet *s)
+{
+	gtk_entry_set_visibility(GTK_ENTRY(s->pw), gtk_toggle_button_get_active(b));
+}
+
+static char *note_text(Sheet *s)
+{
+	GtkTextIter a, z;
+	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(s->note));
+	gtk_text_buffer_get_bounds(b, &a, &z);
+	return gtk_text_buffer_get_text(b, &a, &z, FALSE);
+}
+
+/* Save, once there's a name and something to keep. */
+static void on_sheet_changed(GtkWidget *w, Sheet *s)
+{
+	(void)w;
+	g_autofree char *name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s->name))));
+	gboolean full;
+	if (s->note) {
+		char *t = note_text(s);
+		full = *t != 0;
+		free_pw(t);
+	} else {
+		full = gtk_entry_get_text_length(GTK_ENTRY(s->pw)) > 0;
+	}
+	gtk_dialog_set_response_sensitive(GTK_DIALOG(s->d), GTK_RESPONSE_OK, *name && full);
+}
+
+static void sheet_row(GtkWidget *g, int row, const char *title, GtkWidget *w)
+{
+	GtkWidget *l = gtk_label_new_with_mnemonic(title);
+	gtk_label_set_xalign(GTK_LABEL(l), 1);
+	gtk_label_set_mnemonic_widget(GTK_LABEL(l), w);
+	gtk_grid_attach(GTK_GRID(g), l, 0, row, 1, 1);
+	gtk_widget_set_hexpand(w, TRUE);
+	gtk_grid_attach(GTK_GRID(g), w, 1, row, 1, 1);
+}
+
+/* Is there one by these names already? (Asked by name; when that can't be told, -1.) */
+static int kept(const char *kind, const char *service, const char *account)
+{
+	int r = KC_FAIL;
+	free_pw(kc_get(kind, service, account, &r));
+	return r == KC_OK ? 1 : r == KC_NOTFOUND ? 0 : -1;
+}
+
+/* The list on the one just kept, out from under a search or another section if need be. */
+static void show_row(const char *kind, const char *service, const char *account)
+{
+	GtkTreeIter it;
+	if (p.section && strcmp(p.section, kind))
+		gtk_list_box_select_row(GTK_LIST_BOX(p.side), gtk_list_box_get_row_at_index(GTK_LIST_BOX(p.side), 0));
+	gtk_entry_set_text(GTK_ENTRY(p.search), "");
+	refilter();
+	for (gboolean ok = gtk_tree_model_get_iter_first(p.sorted, &it); ok; ok = gtk_tree_model_iter_next(p.sorted, &it)) {
+		g_autofree char *k = NULL, *sv = NULL, *ac = NULL;
+		gtk_tree_model_get(p.sorted, &it, C_KIND, &k, C_SERVICE, &sv, C_RAW, &ac, -1);
+		if (strcmp(k, kind) || strcmp(sv, service) || g_strcmp0(ac, account))
+			continue;
+		g_autoptr(GtkTreePath) path = gtk_tree_model_get_path(p.sorted, &it);
+		gtk_tree_view_set_cursor(GTK_TREE_VIEW(p.view), path, NULL, FALSE);
+		gtk_widget_grab_focus(p.view);
+		return;
+	}
+}
+
+static gboolean unlocked_now(void)
+{
+	if (kc_state() == KC_NOSERVICE) {
+		say_error("Your login passwords aren't open in this session.", "Log out and in again, then try once more.");
+		return FALSE;
+	}
+	if (kc_state() != KC_STATE_UNLOCKED)
+		unlock_or_update();
+	return kc_state() == KC_STATE_UNLOCKED;
+}
+
+/* The sheet for a password or a note. OLD: the row being changed (its id), or -1 for a new one;
+ * SECRET: what it holds. Mail's, and Calendar and Contacts', keep their names: only the password changes. */
+static void sheet(gboolean note, gint64 old, const char *kind, const char *service, const char *account, const char *label,
+		  const char *shown_name, const char *shown_account, const char *secret)
+{
+	Sheet s = {0};
+	gboolean fixed = kind && (!strcmp(kind, "mail") || !strcmp(kind, "account"));
+	s.d = gtk_dialog_new_with_buttons(note ? (old < 0 ? "New Secure Note" : "Secure Note") : old < 0 ? "New Password" : "Change Password",
+					  GTK_WINDOW(p.win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					  "Cancel", GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_OK, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(s.d), GTK_RESPONSE_OK);
+	gtk_window_set_default_size(GTK_WINDOW(s.d), note ? 460 : 440, note ? 340 : -1);
+	GtkWidget *g = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(g), 10);
+	gtk_grid_set_column_spacing(GTK_GRID(g), 10);
+	gtk_container_set_border_width(GTK_CONTAINER(g), 18);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(s.d))), g, TRUE, TRUE, 0);
+	GtkWidget *foot = gtk_widget_get_parent(gtk_dialog_get_widget_for_response(GTK_DIALOG(s.d), GTK_RESPONSE_OK));
+	gtk_widget_set_margin_end(foot, 16);
+	gtk_widget_set_margin_bottom(foot, 14);
+	s.name = gtk_entry_new();
+	gtk_entry_set_text(GTK_ENTRY(s.name), shown_name ? shown_name : "");
+	gtk_entry_set_max_length(GTK_ENTRY(s.name), 250);
+	gtk_entry_set_activates_default(GTK_ENTRY(s.name), TRUE);
+	gtk_widget_set_sensitive(s.name, !fixed);
+	if (note) {
+		sheet_row(g, 0, "Title:", s.name);
+		s.note = gtk_text_view_new();
+		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(s.note), GTK_WRAP_WORD_CHAR);
+		gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(s.note), FALSE);
+		gtk_text_view_set_left_margin(GTK_TEXT_VIEW(s.note), 6);
+		gtk_text_view_set_top_margin(GTK_TEXT_VIEW(s.note), 6);
+		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.note)), secret ? secret : "", -1);
+		GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+		gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_IN);
+		gtk_container_add(GTK_CONTAINER(sw), s.note);
+		gtk_widget_set_vexpand(sw, TRUE);
+		sheet_row(g, 1, "Note:", sw);
+		gtk_widget_set_valign(gtk_grid_get_child_at(GTK_GRID(g), 0, 1), GTK_ALIGN_START);
+		gtk_label_set_mnemonic_widget(GTK_LABEL(gtk_grid_get_child_at(GTK_GRID(g), 0, 1)), s.note);
+		GtkWidget *tip = gtk_label_new("The note is locked with your login password. Its title isn't, so keep secrets out of it.");
+		gtk_label_set_line_wrap(GTK_LABEL(tip), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(tip), 50);
+		gtk_label_set_xalign(GTK_LABEL(tip), 0);
+		gtk_style_context_add_class(gtk_widget_get_style_context(tip), "dim-label");
+		gtk_grid_attach(GTK_GRID(g), tip, 1, 2, 1, 1);
+		g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.note)), "changed", G_CALLBACK(on_sheet_changed), &s);
+	} else {
+		sheet_row(g, 0, "Website or name:", s.name);
+		gtk_entry_set_placeholder_text(GTK_ENTRY(s.name), "example.com");
+		s.account = gtk_entry_new();
+		gtk_entry_set_text(GTK_ENTRY(s.account), shown_account ? shown_account : "");
+		gtk_entry_set_max_length(GTK_ENTRY(s.account), 250);
+		gtk_entry_set_activates_default(GTK_ENTRY(s.account), TRUE);
+		gtk_widget_set_sensitive(s.account, !fixed);
+		sheet_row(g, 1, "User name:", s.account);
+		GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *give = gtk_button_new_with_label("Suggest");
+		s.pw = gtk_entry_new();
+		gtk_entry_set_visibility(GTK_ENTRY(s.pw), FALSE);
+		gtk_entry_set_input_purpose(GTK_ENTRY(s.pw), GTK_INPUT_PURPOSE_PASSWORD);
+		gtk_entry_set_activates_default(GTK_ENTRY(s.pw), TRUE);
+		gtk_entry_set_width_chars(GTK_ENTRY(s.pw), 24);
+		gtk_entry_set_text(GTK_ENTRY(s.pw), secret ? secret : "");
+		gtk_style_context_add_class(gtk_widget_get_style_context(s.pw), "password");
+		gtk_box_pack_start(GTK_BOX(line), s.pw, TRUE, TRUE, 0);
+		gtk_widget_set_tooltip_text(give, "A strong password made for this one place");
+		gtk_box_pack_start(GTK_BOX(line), give, FALSE, FALSE, 0);
+		sheet_row(g, 2, "Password:", line);
+		s.show = gtk_check_button_new_with_label("Show password");
+		gtk_grid_attach(GTK_GRID(g), s.show, 1, 3, 1, 1);
+		g_signal_connect(s.show, "toggled", G_CALLBACK(on_sheet_show), &s);
+		g_signal_connect(give, "clicked", G_CALLBACK(on_suggest), &s);
+		g_signal_connect(s.pw, "changed", G_CALLBACK(on_sheet_changed), &s);
+	}
+	g_signal_connect(s.name, "changed", G_CALLBACK(on_sheet_changed), &s);
+	on_sheet_changed(NULL, &s);
+	gtk_widget_show_all(g);
+	gtk_widget_grab_focus(note && old >= 0 ? s.note : fixed ? s.pw : s.name);
+	gtk_widget_show(s.d);
+	/* Kept only when it has been: until then the sheet stays, with what was typed. */
+	while (gtk_dialog_run(GTK_DIALOG(s.d)) == GTK_RESPONSE_OK) {
+		g_autofree char *name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s.name))));
+		g_autofree char *acct = fixed ? g_strdup(account) : note ? g_strdup("") : g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s.account))));
+		g_autofree char *site = note || fixed ? NULL : site_of(name);
+		if (site) {              /* (its name is its address, and no more of what was typed) */
+			g_free(name);
+			name = g_strdup(strstr(site, "://") + 3);
+		}
+		const char *k = fixed ? kind : note ? "note" : site ? "web" : "password", *sv = fixed ? service : site ? site : name;
+		char *text = note ? note_text(&s) : g_strdup(gtk_entry_get_text(GTK_ENTRY(s.pw)));
+		if (strlen(text) > 8000) {
+			free_pw(text);
+			say_error("This is too long to keep here.", "A note can hold about 8,000 letters. Make it shorter, or two notes of it.");
+			continue;
+		}
+		gboolean same = old >= 0 && !strcmp(k, kind) && !strcmp(sv, service) && !g_strcmp0(acct, account);
+		int there = same ? 0 : kept(k, sv, acct);
+		if (there < 0) {
+			free_pw(text);
+			say_error(note ? "The note wasn't saved." : "The password wasn't saved.",
+				  "Passwords couldn't tell whether you have one by this name already.");
+			continue;
+		}
+		if (there) {
+			GtkWidget *q = gtk_message_dialog_new(GTK_WINDOW(s.d), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+							      note ? "You already have a note called “%s”." : "You already have a password for “%s”.", name);
+			gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(q), "%s", "If you replace it, the old one can't be brought back.");
+			gtk_dialog_add_buttons(GTK_DIALOG(q), "Replace", GTK_RESPONSE_OK, "Cancel", GTK_RESPONSE_CANCEL, NULL);
+			gtk_dialog_set_default_response(GTK_DIALOG(q), GTK_RESPONSE_CANCEL);
+			gboolean yes = gtk_dialog_run(GTK_DIALOG(q)) == GTK_RESPONSE_OK;
+			gtk_widget_destroy(q);
+			if (!yes) {
+				free_pw(text);
+				continue;
+			}
+		}
+		int r = kc_set(k, sv, acct, fixed && label ? label : name, text);
+		free_pw(text);
+		if (r != KC_OK) {
+			say_error(note ? "The note wasn't saved." : "The password wasn't saved.",
+				  r == KC_FAIL ? "Your disk may be full." : kc_strerror(r));
+			continue;
+		}
+		if (old >= 0 && !same && kc_delete_id(old) != KC_OK)    /* (the new one's kept: only now does the old one go) */
+			say_error("It was saved, but the one with the old name is still there.", NULL);
+		reload();
+		show_row(k, sv, acct);
+		break;
+	}
+	if (s.pw)
+		wipe_entry(s.pw);
+	if (s.note)
+		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.note)), "", -1);
+	gtk_widget_destroy(s.d);
+}
+
+static void change_selected(void)
+{
+	GtkTreeIter it;
+	if (!selected(&it))
+		return;
+	gint64 id;
+	g_autofree char *kind = NULL, *service = NULL, *raw = NULL, *label = NULL, *name = NULL, *account = NULL;
+	gtk_tree_model_get(p.sorted, &it, C_ID, &id, C_KIND, &kind, C_SERVICE, &service, C_RAW, &raw, C_LABEL, &label,
+			   C_NAME, &name, C_ACCOUNT, &account, -1);
+	if (!strcmp(kind, "wifi"))
+		return;              /* (iwd's: joined again with the new one) */
+	char *secret = fetch_secret(!strcmp(kind, "note") ? "open" : "change");
+	if (!secret)
+		return;
+	if (unlocked_now())
+		sheet(!strcmp(kind, "note"), id, kind, service, raw, label, name, account, secret);
+	free_pw(secret);
+}
+
+static void on_activated(GtkTreeView *v, GtkTreePath *path, GtkTreeViewColumn *c, gpointer u)
+{
+	(void)v; (void)path; (void)c; (void)u;
+	change_selected();
+}
+
+static void copy_account(void)
+{
+	GtkTreeIter it;
+	g_autofree char *account = NULL;
+	if (selected(&it))
+		gtk_tree_model_get(p.sorted, &it, C_ACCOUNT, &account, -1);
+	if (account && *account)
+		gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), account, -1);
+}
+
 /* ---- Locking ---- */
 
 static void unlock_or_update(void)
@@ -456,7 +808,10 @@ static void unlock_or_update(void)
 		}
 	} else if (st == KC_STATE_LOCKED || st == KC_STATE_NONE) {
 		char *pw = ask_password("Unlock your login passwords", "Enter your login password.", "Unlock");
-		if (pw) {
+		if (pw && st == KC_STATE_NONE && !login_password_ok(pw)) {
+			free_pw(pw);         /* (the first unlock makes the keychain: never with a slip of the fingers) */
+			say_error("That isn't your login password.", NULL);
+		} else if (pw) {
 			int r = kc_unlock(pw);
 			free_pw(pw);
 			if (r != KC_OK)
@@ -476,9 +831,12 @@ static void on_selection(GtkTreeSelection *s, gpointer u)
 	GtkTreeIter it;
 	gboolean any = gtk_tree_selection_get_selected(s, &m, &it);
 	gtk_widget_set_sensitive(p.detail, any);
-	g_autofree char *name = NULL, *account = NULL, *where = NULL;
+	g_autofree char *name = NULL, *account = NULL, *where = NULL, *kind = NULL;
 	if (any)
-		gtk_tree_model_get(m, &it, C_NAME, &name, C_ACCOUNT, &account, C_WHERE, &where, -1);
+		gtk_tree_model_get(m, &it, C_NAME, &name, C_ACCOUNT, &account, C_WHERE, &where, C_KIND, &kind, -1);
+	gboolean note = !g_strcmp0(kind, "note");
+	gtk_label_set_text(GTK_LABEL(p.d_secret), note ? "Note:" : "Password:");
+	gtk_button_set_label(GTK_BUTTON(p.d_show), note ? "Show note" : "Show password");
 	gtk_label_set_text(GTK_LABEL(p.d_name), name ? name : "");
 	gtk_label_set_text(GTK_LABEL(p.d_account), account && *account ? account : "—");
 	gtk_label_set_text(GTK_LABEL(p.d_where), where ? where : "");
@@ -486,6 +844,8 @@ static void on_selection(GtkTreeSelection *s, gpointer u)
 	GAction *d = g_action_map_lookup_action(G_ACTION_MAP(p.app), "delete");
 	g_simple_action_set_enabled(G_SIMPLE_ACTION(c), any);
 	g_simple_action_set_enabled(G_SIMPLE_ACTION(d), any);
+	g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(p.app), "change")), any && g_strcmp0(kind, "wifi"));
+	g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(p.app), "copy-account")), account && *account);
 }
 
 static void refilter(void)
@@ -493,6 +853,11 @@ static void refilter(void)
 	gtk_tree_model_filter_refilter(GTK_TREE_MODEL_FILTER(p.filter));
 	GtkTreeIter it;
 	gboolean any = gtk_tree_model_get_iter_first(p.filter, &it);
+	gtk_label_set_text(GTK_LABEL(p.empty), *gtk_entry_get_text(GTK_ENTRY(p.search)) ? "Nothing here matches your search"
+						: p.section && !strcmp(p.section, "note") ? "No Secure Notes\nMake one with File, New Secure Note"
+						: p.section && !strcmp(p.section, "wifi") ? "No Wi-Fi Passwords"
+						: "No Passwords\nMake one with the + button");
+	gtk_label_set_justify(GTK_LABEL(p.empty), GTK_JUSTIFY_CENTER);
 	gtk_widget_set_visible(p.empty, !any);
 }
 
@@ -517,6 +882,13 @@ static void act(GSimpleAction *a, GVariant *v, gpointer u)
 		copy_password();
 	else if (!strcmp(n, "delete"))
 		delete_selected();
+	else if (!strcmp(n, "new") || !strcmp(n, "new-note")) {
+		if (unlocked_now())
+			sheet(!strcmp(n, "new-note"), -1, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+	} else if (!strcmp(n, "change"))
+		change_selected();
+	else if (!strcmp(n, "copy-account"))
+		copy_account();
 	else if (!strcmp(n, "lock")) {
 		kc_lock();
 		reload();
@@ -592,7 +964,9 @@ static void kind_glyph(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m
 	else if (kind && !strcmp(kind, "mail"))
 		icon = "mail-unread-symbolic";
 	else if (kind && !strcmp(kind, "web"))
-		icon = "web-browser-symbolic";
+		icon = "globe-symbolic";
+	else if (kind && !strcmp(kind, "note"))
+		icon = "text-x-generic-symbolic";
 	else if (kind && !strcmp(kind, "account"))
 		icon = "x-office-calendar-symbolic";
 	g_object_set(r, "icon-name", icon, NULL);
@@ -650,7 +1024,8 @@ static void build_window(void)
 	gtk_widget_set_valign(p.padlock, GTK_ALIGN_CENTER);
 	gtk_widget_set_no_show_all(p.padlock, TRUE);
 	g_signal_connect(p.padlock, "clicked", G_CALLBACK(on_padlock), NULL);
-	p.d_copy = tool_button("edit-copy-symbolic", "Copy Password (Cmd-C)", "app.copy-password");
+	p.d_copy = tool_button("edit-copy-symbolic", "Copy Password (Shift-Cmd-C)", "app.copy-password");
+	gtk_box_pack_start(GTK_BOX(tb), tool_button("list-add-symbolic", "New Password (Cmd-N)", "app.new"), FALSE, FALSE, 0);
 	p.d_delete = tool_button("user-trash-symbolic", "Delete…", "app.delete");
 	gtk_box_pack_start(GTK_BOX(tb), p.d_copy, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tb), p.d_delete, FALSE, FALSE, 0);
@@ -688,10 +1063,11 @@ static void build_window(void)
 	gtk_box_pack_start(GTK_BOX(side), head, FALSE, FALSE, 0);
 	p.side = gtk_list_box_new();
 	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("All Passwords", NULL, "dialog-password-symbolic"), -1);
-	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("Websites", "web", "web-browser-symbolic"), -1);
+	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("Websites", "web", "globe-symbolic"), -1);
 	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("Mail", "mail", "mail-unread-symbolic"), -1);
 	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("Calendar & Contacts", "account", "x-office-calendar-symbolic"), -1);
 	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("Wi-Fi", "wifi", "network-wireless-symbolic"), -1);
+	gtk_list_box_insert(GTK_LIST_BOX(p.side), section_row("Secure Notes", "note", "text-x-generic-symbolic"), -1);
 	g_signal_connect(p.side, "row-selected", G_CALLBACK(on_section), NULL);
 	gtk_box_pack_start(GTK_BOX(side), p.side, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(panes), side, FALSE, FALSE, 0);
@@ -721,7 +1097,7 @@ static void build_window(void)
 	gtk_grid_attach(GTK_GRID(grid), p.d_name, 1, 0, 3, 1);
 	p.d_where = field(GTK_GRID(grid), 1, "Kind:");
 	p.d_account = field(GTK_GRID(grid), 2, "Account:");
-	GtkWidget *pt = gtk_label_new("Password:");
+	GtkWidget *pt = p.d_secret = gtk_label_new("Password:");
 	gtk_label_set_xalign(GTK_LABEL(pt), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pt), "key");
 	gtk_grid_attach(GTK_GRID(grid), pt, 1, 3, 1, 1);
@@ -737,7 +1113,7 @@ static void build_window(void)
 	gtk_box_pack_start(GTK_BOX(right), grid, FALSE, FALSE, 0);
 
 	p.store = gtk_list_store_new(C_N, G_TYPE_INT64, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
-				     G_TYPE_STRING, G_TYPE_INT64, G_TYPE_STRING, G_TYPE_STRING);
+				     G_TYPE_STRING, G_TYPE_INT64, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
 	p.filter = gtk_tree_model_filter_new(GTK_TREE_MODEL(p.store), NULL);
 	gtk_tree_model_filter_set_visible_func(GTK_TREE_MODEL_FILTER(p.filter), visible, NULL, NULL);
 	GtkTreeModel *sorted = gtk_tree_model_sort_new_with_model(p.filter);
@@ -773,6 +1149,7 @@ static void build_window(void)
 		gtk_tree_view_append_column(GTK_TREE_VIEW(p.view), c);
 	}
 	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(p.view)), "changed", G_CALLBACK(on_selection), NULL);
+	g_signal_connect(p.view, "row-activated", G_CALLBACK(on_activated), NULL);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(scroll), p.view);
@@ -797,12 +1174,18 @@ static void build_menus(void)
 {
 	const GActionEntry acts[] = {
 		{"copy-password", act, NULL, NULL, NULL, {0}}, {"delete", act, NULL, NULL, NULL, {0}},
+		{"new", act, NULL, NULL, NULL, {0}}, {"new-note", act, NULL, NULL, NULL, {0}},
+		{"change", act, NULL, NULL, NULL, {0}}, {"copy-account", act, NULL, NULL, NULL, {0}},
 		{"lock", act, NULL, NULL, NULL, {0}}, {"unlock", act, NULL, NULL, NULL, {0}},
 		{"find", act, NULL, NULL, NULL, {0}}, {"close", act, NULL, NULL, NULL, {0}}, {"quit", act, NULL, NULL, NULL, {0}},
 	};
 	g_action_map_add_action_entries(G_ACTION_MAP(p.app), acts, G_N_ELEMENTS(acts), NULL);
 	const struct { const char *menu, *label, *action, *accel; } items[] = {
+		{"File", "New Password…", "app.new", "<Primary>n"},
+		{"File", "New Secure Note…", "app.new-note", "<Primary><Shift>n"},
 		{"File", "Close Window", "app.close", "<Primary>w"},
+		{"Edit", "Change…", "app.change", "<Primary>e"},
+		{"Edit", "Copy User Name", "app.copy-account", "<Primary><Alt>c"},
 		{"Edit", "Copy Password", "app.copy-password", "<Primary><Shift>c"},
 		{"Edit", "Delete…", "app.delete", NULL},
 		{"Edit", "Find", "app.find", "<Primary>f"},
@@ -898,6 +1281,8 @@ static int check_keychain(void)
 
 int main(int argc, char **argv)
 {
+	signal(SIGPIPE, SIG_IGN);
+	setrlimit(RLIMIT_CORE, &(struct rlimit){0, 0});      /* (it holds secrets: none in a crash's file) */
 	if (argc == 2 && !strcmp(argv[1], "--check-keychain")) {
 		g_set_application_name("Passwords");
 		return check_keychain();
