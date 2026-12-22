@@ -5194,6 +5194,7 @@ static GtkWidget *panel(const char *role)
 /* ---- G4 Linux 27: notifications, in place of dunst (notify.h) ---- */
 #include "notify.h"
 /* ---- end of notifications ---- */
+#include "camsign.h"
 
 /* ---- G4 Linux 27: screenshots and recording, Search, folders in the Dock ---- */
 #include "capture.h"
@@ -5278,6 +5279,7 @@ static void make_bar(void)
 	stats_item = bar_item(right, stats_area, NULL);
 	g_signal_connect(stats_item, "button-press-event", G_CALLBACK(on_stats), NULL);
 
+	camera_bar_item(right);               /* (camsign.h: only while a program has a camera open) */
 	backup_bar_item(right);               /* (backup.h: only while a backup runs or needs looking at) */
 	bluetooth_bar_item(right);            /* (bluetooth.h: only on a Mac with Bluetooth) */
 
