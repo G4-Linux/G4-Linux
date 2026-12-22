@@ -8,19 +8,25 @@
 # kf_get FILE GROUP KEY: the value (empty, and status 1, if it isn't set).
 kf_get() {
 	[ -f "$1" ] || return 1
-	awk -v g="$2" -v k="$3" '
+	G="$2" K="$3" awk '
+		BEGIN { g = ENVIRON["G"]; k = ENVIRON["K"] }
 		/^\[.*\]$/ { cur = substr($0, 2, length($0) - 2); next }
 		(g == "" || cur == g) && index($0, k "=") == 1 { print substr($0, length(k) + 2); found = 1; exit }
 		END { exit !found }' "$1"
 }
 
-# kf_set FILE GROUP KEY VALUE: set it (the group made if missing), the rest left as it is.
+# kf_set FILE GROUP KEY VALUE: set it (the group made if missing), the rest left as it is:
+# whose the file is and who may read it (it may hold passwords), and a link to it a link.
+# The value goes in as it is (awk's own -v would undo its \n and \\). Status 1, and the
+# file as it was, if it can't be written.
 kf_set() {
-	local f="$1" g="$2" k="$3" v="$4" tmp
-	mkdir -p "$(dirname "$f")"; [ -f "$f" ] || : > "$f"
+	local f="$1" tmp
+	mkdir -p "$(dirname "$f")"; [ -f "$f" ] || : > "$f" || return 1
+	f=$(readlink -f "$f") || return 1
 	tmp="$f.migrate.$$"
-	awk -v g="$g" -v k="$k" -v v="$v" '
-		BEGIN { cur = ""; done = 0; seen = (g == "") }
+	cp -p "$f" "$tmp" || { rm -f "$tmp"; return 1; }
+	G="$2" K="$3" V="$4" awk '
+		BEGIN { g = ENVIRON["G"]; k = ENVIRON["K"]; v = ENVIRON["V"]; cur = ""; done = 0; seen = (g == "") }
 		/^\[.*\]$/ {
 			if (cur == g && !done) { print k "=" v; done = 1 }
 			cur = substr($0, 2, length($0) - 2); if (cur == g) seen = 1
@@ -32,7 +38,7 @@ kf_set() {
 				if (!seen) print "[" g "]"
 				print k "=" v
 			}
-		}' "$f" > "$tmp" && mv -f "$tmp" "$f"
+		}' "$f" > "$tmp" && sync -f "$tmp" 2>/dev/null && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
 }
 
 # new_default FILE GROUP KEY OLD NEW: a new release's new default, without overriding a
@@ -42,8 +48,8 @@ kf_set() {
 new_default() {
 	local cur
 	cur=$(kf_get "$1" "$2" "$3") || return 0
-	[ "$cur" = "$4" ] && kf_set "$1" "$2" "$3" "$5"
-	return 0
+	[ "$cur" = "$4" ] || return 0
+	kf_set "$1" "$2" "$3" "$5"      # (its status: a migration that failed is tried again)
 }
 
 # move_setting FROM_FILE FROM_GROUP FROM_KEY TO_FILE TO_GROUP TO_KEY: the setting copied

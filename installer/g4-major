@@ -471,6 +471,10 @@ boot() {
 		note "restore asked for at start-up"
 		put state=restore why="asked at start-up"
 	fi
+	# A copy that was being made, or deleted, when the Mac stopped.
+	if [ -d "$SNAP.partial" ] && [[ ! "$(stage)" =~ ^(ready|snapshot)$ ]]; then
+		( nice -n 19 rm -rf "$SNAP.partial" ) </dev/null >/dev/null 2>&1 &
+	fi
 	case "$(stage)" in
 		ready|snapshot)
 			if on_battery_low; then
@@ -934,7 +938,11 @@ cancel() {
 forget_now() {
 	load
 	[ -d "$SNAP" ] || return 0
-	rm -rf "$SNAP" /var/db/repos/gentoo.old /var/db/repos/g4linux.old
+	# Out of the way in one step first: cut short, half of it must never look like a whole
+	# system that can be put back (boot deletes what is left).
+	rm -rf "$SNAP.partial"
+	mv "$SNAP" "$SNAP.partial" && sync -f "$(dirname "$SNAP")" 2>/dev/null
+	rm -rf "$SNAP.partial" /var/db/repos/gentoo.old /var/db/repos/g4linux.old
 	note "the previous system's copy is deleted"
 	[ "${1:-}" = quiet ] || say "The previous system's copy is deleted."
 }
