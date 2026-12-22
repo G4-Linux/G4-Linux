@@ -114,9 +114,23 @@ static void find_person(void)
 
 /* ---- Drawing ---- */
 
-static void text(cairo_t *cr, const char *s, const char *font, double x, double y, double alpha)
+/* A layout to draw words with. On a picture with see-through parts they're smoothed in grey: the colours that smooth
+ * them on a screen have no see-through of their own there, and kept in a file they came back as others. */
+static PangoLayout *words_on(cairo_t *cr)
 {
 	PangoLayout *l = pango_cairo_create_layout(cr);
+	if (cairo_surface_get_content(cairo_get_target(cr)) != CAIRO_CONTENT_COLOR) {
+		cairo_font_options_t *o = cairo_font_options_create();
+		cairo_font_options_set_antialias(o, CAIRO_ANTIALIAS_GRAY);
+		pango_cairo_context_set_font_options(pango_layout_get_context(l), o);
+		cairo_font_options_destroy(o);
+	}
+	return l;
+}
+
+static void text(cairo_t *cr, const char *s, const char *font, double x, double y, double alpha)
+{
+	PangoLayout *l = words_on(cr);
 	PangoFontDescription *d = pango_font_description_from_string(font);
 	int w, h;
 	pango_layout_set_font_description(l, d);
@@ -318,7 +332,7 @@ static cairo_surface_t *face_card(void)
 	g_autofree char *picture = face && !stat(pic, &st) ? g_strdup_printf("%lld %lld", (long long)st.st_size,
 									     (long long)st.st_mtime)
 							   : g_strdup("none");
-	g_autofree char *key = g_strdup_printf("1 %s|%s|%d\n", name, picture, colour);
+	g_autofree char *key = g_strdup_printf("2 %s|%s|%d\n", name, picture, colour);
 	cairo_surface_t *s = kept("lock-card", key, CARD_W, CARD_H);
 	if (s)
 		return s;
@@ -340,13 +354,13 @@ static cairo_surface_t *hint_picture(void)
 	static cairo_surface_t *s;
 	if (s)
 		return s;
-	const char *key = "1 Enter Password|Inter Medium 13px|.72\n";
+	const char *key = "2 Enter Password|Inter Medium 13px|.72\n";
 	if ((s = kept("lock-hint", key, HINT_W, HINT_H)))
 		return s;
 	s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, HINT_W, HINT_H);
 	cairo_t *cr = cairo_create(s);
 	fonts_ok = true;
-	PangoLayout *l = pango_cairo_create_layout(cr);
+	PangoLayout *l = words_on(cr);
 	PangoFontDescription *d = pango_font_description_from_string("Inter Medium 13px");
 	int tw, th;
 	pango_layout_set_font_description(l, d);
