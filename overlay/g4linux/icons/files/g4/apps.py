@@ -120,6 +120,9 @@ app("maps", ["#6fb84a", "#377a24"], q(29.8, 11, 4.4, 41, 2.2, "#7a4a22") + f("M1
 # Camera: a box camera, its lens and flash
 app("camera", ["#6a78dc", "#37429c"], q(17.4, 14.6, 11, 6, 2, "#c9cff8") + q(10.8, 18.6, 42.4, 30.6, 6, W) + q(10.8, 28, 42.4, 4, 0, "#ffb13d") + c(32, 34, 11.4, W) + c(32, 34, 9.2, "#2b3377") + c(32, 34, 4.4, "#7f8ff5") + c(29.8, 31.8, 1.6, W) + q(42.6, 22, 6.4, 3.6, 1.2, "#c9cff8"),
     ".ppp...... wwwwwwwwww wwwddddwpw aaddddddaa wwddppddww wwddppddww wwddddddww wwwddddwww wwwwwwwwww ..........", dict(p="#aab4f5", d="#2b3377", a="#ffb13d"))
+# Scan: a flatbed with its lid up, the light on its way along the glass
+app("scan", ["#a8937c", "#6b5844"], f("M17.6 11.6H46.4Q48.8 11.6 49.2 13.8L52.4 33H11.6L14.8 13.8Q15.2 11.6 17.6 11.6Z", "#d9c7b1") + f("M19.6 15.2H44.4L47 29H17Z", "#fbf6ef") + q(10.8, 31, 42.4, 19.4, 4.6, W) + q(15.2, 35, 33.6, 7.4, 1.8, "#4a3a2b") + q(27, 33.4, 5.6, 10.6, 1.8, "#5ff0b4") + q(15.2, 45, 9, 2.4, 1.2, "#cdb9a2"),
+    ".pppppppp. .pwwwwwwp. .pwwwwwwp. .pppppppp. wwwwwwwwww wdddaadddw wdddaadddw wwwwwwwwww wppwwwwwww ..........", dict(p="#d3bfa7", a="#5ff0b4", d="#4a3a2b"))
 # MSX Games: a plain cartridge
 app("msx-games", ["#e8604f", "#a82f2b"], f("M17.4 12.8H46.6Q50 12.8 50 16.2V42H46V51.2H18V42H14V16.2Q14 12.8 17.4 12.8Z", W) + q(19.6, 18.4, 24.8, 16.6, 2.2, "#ffcf6b") + "".join(q(21.4 + i * 5.6, 44.6, 3.4, 6.6, 0, "#d9893b") for i in range(4)),
     "wwwwwwwwww waaaaaaaaw waaaaaaaaw waaaaaaaaw waaaaaaaaw wwwwwwwwww wwwwwwwwww .wdwddwdw. .wdwddwdw. ..........", dict(a="#ffcf6b", d="#d9893b"))

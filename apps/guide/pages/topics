@@ -47,10 +47,10 @@ Words=picture camera card import album slideshow favourite
 Apps=g4-photos
 
 [camera]
-Title=Camera
+Title=Camera and Scan
 Section=Your things
-Words=webcam photo video selfie film record effect mirror privacy
-Apps=g4-camera
+Words=webcam photo video selfie film record effect mirror scan scanner document pdf privacy
+Apps=g4-camera;g4-scan#scan
 
 [lathe]
 Title=Lathe

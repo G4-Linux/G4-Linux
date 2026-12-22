@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Scan
+GenericName=Scanner
+Comment=Scan pages and pictures with a scanner on the network
+Exec=g4-scan
+Icon=g4-scan
+Terminal=false
+StartupNotify=true
+StartupWMClass=Scan
+Categories=GTK;Graphics;Scanning;
+Keywords=scan;scanner;document;pdf;photo;airscan;

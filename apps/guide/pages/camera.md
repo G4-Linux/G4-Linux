@@ -1,4 +1,4 @@
-# Camera
+# Camera and Scan
 
 ## Taking photos {#camera}
 
@@ -21,3 +21,16 @@ New photos show in Photos by themselves. Videos are in your **Videos** folder, a
 A small green camera shows in the menu bar whenever a program is using your camera, whichever program it is. Click it to see its name. While a window fills the whole screen, it's in the corner at the top right.
 
 Camera itself turns the camera off when its window is closed, in the Dock or on another desktop, and when the screen is locked or off. Locking the screen ends a video too, and keeps it.
+
+## Scanning a page {#scan}
+
+**Scan** works with scanners on your network that need no driver, as most printers with a scanner made since about 2012 are. It can't use a scanner that's connected by USB.
+
+1. Put the page on the glass, open Scan and click your scanner.
+2. Click **Overview** to see the whole glass. Drag over the part you want.
+3. Choose where to save it and in which format. PDF is good for letters, JPEG for photos.
+4. Click **Scan**.
+
+Turn on **Several pages in one PDF** to scan one page after another. Click **Save** after the last.
+
+If your scanner isn't in the list, press {Command-K} and type its address, such as 192.168.1.20.

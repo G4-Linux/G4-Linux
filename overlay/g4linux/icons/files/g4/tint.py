@@ -22,9 +22,9 @@ def fit(L,C,h):          # the strongest colour of this hue and lightness that a
     return hexa(L,C,h)
 # The tile's lightness, top and bottom, for each app: neighbours differ, and white motifs always show.
 DEEP=(.40,.28); MID=(.58,.46); FULL=(.68,.55); SOFT=(.76,.64)
-STEP=dict(launchpad=DEEP,browser=MID,calendar=FULL,photos=SOFT,terminal=DEEP,music=SOFT,videos=MID,store=FULL,settings=MID,activity=DEEP,books=MID,lathe=DEEP,torrents=DEEP,fontbook=MID,dictionary=MID,wifi=FULL,program=FULL,reminders=SOFT,contacts=SOFT,calculator=FULL,passwords=MID,console=MID,maps=MID,camera=MID,guide=DEEP)
+STEP=dict(launchpad=DEEP,browser=MID,calendar=FULL,photos=SOFT,terminal=DEEP,music=SOFT,videos=MID,store=FULL,settings=MID,activity=DEEP,books=MID,lathe=DEEP,torrents=DEEP,fontbook=MID,dictionary=MID,wifi=FULL,program=FULL,reminders=SOFT,contacts=SOFT,calculator=FULL,passwords=MID,console=MID,maps=MID,camera=MID,scan=FULL,guide=DEEP)
 KEEP={"#0b1220","#1b1c20","#ffffff"}
-APPS="browser launchpad mail calendar photos terminal music videos store settings activity archives backups books calculator console contacts dictionary diskutil editor fontbook install mixer notes passwords pictures program reminders stickies torrents update voicememos wifi help radio lathe podcasts clock maps camera guide".split()
+APPS="browser launchpad mail calendar photos terminal music videos store settings activity archives backups books calculator console contacts dictionary diskutil editor fontbook install mixer notes passwords pictures program reminders stickies torrents update voicememos wifi help radio lathe podcasts clock maps camera scan guide".split()
 def recolour(svg,name,acc):
     aL,aC,ah=lch(ACC[acc]); yel=acc=="yellow"
     g=re.search(r'<linearGradient id="t".*?</linearGradient>',svg).group(0); t0,t1=re.findall(r'stop-color="(#[0-9a-f]{6})"',g)

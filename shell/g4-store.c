@@ -179,7 +179,7 @@ static const char *group_of(App *a)
 		{"games-", "play"}, {"media-video/", "play"}, {"media-sound/", "play"}, {"g4linux/music", "play"},
 		{"g4linux/radio", "play"}, {"g4linux/podcasts", "play"}, {"net-misc/yt-dlp", "play"},
 		{"media-gfx/", "create"}, {"g4linux/pictures", "create"}, {"g4linux/voicememos", "create"},
-		{"g4linux/text", "create"}, {"g4linux/camera", "create"},
+		{"g4linux/text", "create"}, {"g4linux/camera", "create"}, {"g4linux/scan", "create"},
 		{"dev-", "develop"}, {"g4linux/terminal", "develop"},
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(rules); i++)

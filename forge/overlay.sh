@@ -103,6 +103,7 @@ pack g4linux/stickies "g4-stickies-@PV@.tar.gz" "$ROOT/apps" stickies
 pack g4linux/words "g4-words-@PV@.tar.gz" "$ROOT/apps" words
 pack g4linux/podcasts "g4-podcasts-@PV@.tar.gz" "$ROOT/apps" podcasts
 pack g4linux/voicememos "g4-voicememos-@PV@.tar.gz" "$ROOT/apps" voicememos
+pack g4linux/scan "g4-scan-@PV@.tar.gz" "$ROOT/apps" scan
 pack g4linux/camera "g4-camera-@PV@.tar.gz" "$ROOT/apps" camera
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures
 pack g4linux/books "g4-books-@PV@.tar.gz" "$ROOT/apps" books

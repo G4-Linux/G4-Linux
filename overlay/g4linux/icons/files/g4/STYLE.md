@@ -58,6 +58,7 @@ If an icon needs an effect to be interesting, it has the wrong object.
 | program | #a3adbb | #6d7787 |
 | radio | #c96a4a | #8a3a22 |
 | reminders | #ffd447 | #e3a008 |
+| scan | #a8937c | #6b5844 |
 | settings | #9a72ea | #6d45c4 |
 | stickies | #8ea4bc | #5b708a |
 | store | #45b4f5 | #1a7fd6 |

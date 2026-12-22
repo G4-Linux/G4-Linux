@@ -12,6 +12,8 @@ An older printer may need a driver of its own. G4 Linux says so when you add it,
 
 Press {Command-P} in the program, choose the printer, and click **Print**.
 
+If your printer has a scanner too, see [Scanning a page](camera#scan).
+
 ## When nothing comes out {#trouble}
 
 Open [Printers settings](settings:printers). It says what the printer needs, such as paper or ink.

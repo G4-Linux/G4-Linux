@@ -10,7 +10,7 @@ Keep the photos on the card until Photos says they've been imported.
 
 Photos brings in photos only. If the card has videos or RAW photos too, it says so. Copy those with [Files](files) before you empty the card.
 
-To take a photo with a webcam, see [Camera](camera).
+To take a photo with a webcam, or scan one that's on paper, see [Camera and Scan](camera).
 
 ## Looking through them
 
