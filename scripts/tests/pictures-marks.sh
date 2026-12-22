@@ -141,7 +141,7 @@ pdf two; busy; drag 420 330 600 450; keys ctrl+w; until_true 'asks || gone'; key
 check "drawn on, Close, Save: closed by itself" gone
 now "...with the box in the file" '[ "$(marks "$F")" = 1 ]'
 pdf three; busy; drag 420 330 600 450; keys ctrl+s ctrl+w; until_true 'asks || gone'
-now "Save, then Close at once: closed without a question" gone
+check "Save, then Close at once: closed without a question" gone     # (its window goes a moment before it does)
 now "...with the box in the file" '[ "$(marks "$F")" = 1 ]'
 pdf four; busy; drag 420 330 600 450; keys ctrl+q; until_true 'asks || gone'
 now "Quit asks too" asks; keys Return; check "...and saves" 'gone && [ "$(marks "$F")" = 1 ]'
