@@ -1543,9 +1543,26 @@ static gboolean on_key(GtkWidget *x, GdkEventKey *k, Win *w)
 
 /* ---- Closing ---- */
 
+/* A question is up already, and comes to the front. (The menu bar is another program: its Quit and Close arrive even so,
+ * and would take the question's window from under it. About isn't a question: it keeps nothing waiting.) */
+static gboolean asked(void)
+{
+	GList *l = gtk_window_list_toplevels();
+	gboolean up = FALSE;
+	for (GList *p = l; p; p = p->next)
+		if (GTK_IS_DIALOG(p->data) && gtk_window_get_modal(p->data) && gtk_widget_get_visible(p->data)) {
+			gtk_window_present(p->data);
+			up = TRUE;
+		}
+	g_list_free(l);
+	return up;
+}
+
 /* TRUE when nothing unsaved is left in the way */
 static gboolean may_close(Win *w)
 {
+	if (asked())
+		return FALSE;
 	g_autoptr(GPtrArray) dirty = g_ptr_array_new();
 	for (guint i = 0; i < w->docs->len; i++) {
 		Doc *d = w->docs->pdata[i];
