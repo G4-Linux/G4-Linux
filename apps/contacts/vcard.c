@@ -187,6 +187,8 @@ static void fold(GString *out, const char *line)
 		gsize cut = at + limit;
 		while (cut > at && ((guchar)line[cut] & 0xc0) == 0x80)
 			cut--;
+		if (cut == at)          /* (not UTF-8: nowhere to stop, so anywhere) */
+			cut = at + limit;
 		g_string_append_len(out, line + at, cut - at);
 		g_string_append(out, "\r\n ");
 		at = cut;

@@ -1,0 +1,19 @@
+BEGIN:VCARD
+VERSION:2.1
+N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=54=C4=81;=
+=48;;;
+TEL;CELL:1
+PHOTO;ENCODING=b;TYPE=JPEG:AAAA
+ BBBB=
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Tui;Hana;;;
+FN:Hana Tui
+item1.EMAIL;TYPE=INTERNET,HOME;TYPE="pref":hana@example.com
+item1.X-ABLabel:_$!<HomePage>!$_
+TEL;TYPE=CELL:+64 21 000 000
+NOTE:a\nb\, c\; d\\ and a line long enough to be folded, because it goes on well past
+  seventy-five bytes, with māori words in it: tēnā koe
+UID:1
+END:VCARD
