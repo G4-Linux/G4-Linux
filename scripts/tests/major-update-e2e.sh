@@ -20,6 +20,8 @@
 #                during the installation: the previous system comes back by itself
 #   ladder       the new system's first start-ups: GRUB's menu at each, the previous
 #                kernel at the third, the previous system at the fourth
+# G4_SEPARATE_HOME=1: the stand-in's /home is a file system of its own, as on an older Mac
+# with a disk over 128 GiB (installer/g4-install's home_split).
 # With none: all of them. Log: out/logs/major-update-e2e.log
 # G4_MAJOR_PORT=8098 (and so on) runs its own stand-in and mirror on that port, beside
 # another run: the log is then out/logs/major-update-e2e-PORT.log.
@@ -49,6 +51,15 @@ serve() {   # serve [BYTES_PER_SECOND]
   echo "the mirror didn't start" >&2; return 1
 }
 unserve() { [ -n "$server" ] && kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; server=""; }
+separate_home() {   # /home on its own (chroot_umount lets go of it with the rest)
+  [ -n "${G4_SEPARATE_HOME:-}" ] || return 0
+  local img="$W/home-$PORT.img" m
+  rm -f "$img"; truncate -s 2G "$img"; mkfs.ext4 -q -F -L g4home "$img"; m=$(mktemp -d)
+  sudo mount "$img" "$m" && sudo rsync -aHAX "$T/home/" "$m/" && sudo umount "$m" && rmdir "$m" &&
+    sudo find "$T/home" -mindepth 1 -delete && sudo mount "$img" "$T/home" ||
+    { echo "couldn't put /home on its own file system" | tee -a "$LOG"; exit 3; }
+  echo "UUID=$(sudo blkid -s UUID -o value "$img")  /home  ext4  noatime,commit=60  0 2" | sudo tee -a "$T/etc/fstab" >/dev/null
+}
 fresh() {   # a new stand-in from the ready copy (DIR: elsewhere, as on a small disk)
   chroot_umount "$T" 2>/dev/null
   # (The forge VM is shared: never fill its disk. A stand-in takes about 4 GB.)
@@ -61,6 +72,7 @@ fresh() {   # a new stand-in from the ready copy (DIR: elsewhere, as on a small 
   sudo install -m 644 "$ROOT/installer/migrate-lib.sh" "$T/usr/libexec/g4linux/"
   sudo install -m 755 "$ROOT/installer/g4-update-boot.initd" "$T/etc/init.d/g4-update-boot"
   sudo install -m 755 "$ROOT/installer/45_g4linux_update" "$T/etc/grub.d/45_g4linux_update"
+  separate_home
   chroot_mount "$T"
   # A second person, who chose a bigger magnification (the new default mustn't override it).
   in_chroot "$T" "id tui >/dev/null 2>&1 || useradd -m -u 1001 -s /bin/bash tui" >> "$LOG" 2>&1

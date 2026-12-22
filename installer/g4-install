@@ -87,6 +87,7 @@ msg() {
 	esac
 }
 fail() {
+	[ -z "${LEFT:-}" ] || set -- "$* $LEFT"
 	note "FAILED: $*"
 	if [ "$ui" = answers ]; then say_line ERROR "$*"; exit 1; fi
 	msg "Something went wrong" "$*\n\nThe details are in $LOG. Nothing more has been changed."
@@ -183,18 +184,65 @@ part_disk() {   # the disk partition PART is on, by the kernel's own record: "sd
 	d=${d%/*}; echo "${d##*/}"
 }
 
-# Whether G4 Linux can go on the disk: ok, small or big. An Apple partition map counts
+# The kernel module DISK is reached through, if it is one (a SCSI card's, or FireWire's).
+# The installed system has no initramfs, so it couldn't start from such a disk: only a
+# driver built into the kernel is there in time. (A built-in driver can have a /sys/module
+# folder too, but only a loaded module's has "initstate".)
+disk_module() {
+	local d m sys=${G4_SYS:-/sys}
+	d=$(readlink -f "$sys/class/block/${1##*/}/device" 2>/dev/null) && [ -d "$d" ] || return 1
+	while [ -n "$d" ] && [ "$d" != / ] && [ "$d" != "$sys" ]; do
+		m=$(readlink -f "$d/driver/module" 2>/dev/null) && [ -e "$m/initstate" ] && { echo "${m##*/}"; return 0; }
+		d=${d%/*}
+	done
+	return 1
+}
+
+# Whether G4 Linux can go on the disk: ok, small, big, or module (it couldn't start). An Apple partition map counts
 # in 32 bits: 2 TB with the usual 512-byte sectors, and no partition can be longer.
 NEED_MIB=8192
 disk_fit() {
 	local size ss
 	size=$(blockdev --getsize64 "$1" 2>/dev/null) || size=0
 	ss=$(blockdev --getss "$1" 2>/dev/null) || ss=512
+	if disk_module "$1" >/dev/null; then echo module; return; fi
 	# (and the boot partition's room; the emulator's test disks are 8 GB to the byte)
 	if [ $((size / 1048576)) -lt $((NEED_MIB + (auto ? 0 : 16))) ]; then echo small
 	elif [ $((size / ss)) -gt 4294967295 ]; then echo big
 	else echo ok; fi
 }
+
+# The Macs with KeyLargo's own ATA (the G4s before the ATA-100 ones, and the Yikes): their Open
+# Firmware reads only a disk's first 128 GiB, and GRUB reads the kernel through it. So on
+# a bigger disk the system goes below that line, whole, and people's files get a partition of
+# their own after it (/home). Told by the driver of the controller the disk is on, not by the
+# model: pata-pci-macio (ATA-100) and the cards have no such limit.
+FW_LINE=131072      # MiB
+SYSTEM_MIB=40960    # the system's share of such a disk: itself, its updates and add-ons
+HOME_MIB=8192       # less than this for /home isn't worth a partition of its own
+fw_line() {   # fw_line DISK: whether DISK has the limit, and goes past it
+	local d sys=${G4_SYS:-/sys}
+	[ "$(mib "$1" 2>/dev/null || echo 0)" -gt "$FW_LINE" ] || return 1
+	d=$(readlink -f "$sys/class/block/${1##*/}/device" 2>/dev/null) && [ -d "$d" ] || return 1
+	while [ -n "$d" ] && [ "$d" != / ] && [ "$d" != "$sys" ]; do
+		case "$(basename "$(readlink "$d/driver" 2>/dev/null)")" in pata-macio|pata_cmd64x) return 0 ;; esac
+		d=${d%/*}
+	done
+	return 1
+}
+# (If too little is past the line for a /home, "only" and where one partition must end.)
+# home_split DISK START END (MiB; START is the boot partition's): where the system must end so
+# that all of it is below the line, the rest being /home's. Nothing if one partition will do;
+# "far" if the space starts too near the line, or past it, to hold the system.
+home_split() {
+	local first=$(($2 + 8)) last
+	fw_line "$1" && [ "$3" -gt "$FW_LINE" ] || return 0
+	last=$((first + SYSTEM_MIB)); [ "$last" -gt "$FW_LINE" ] && last=$FW_LINE
+	if [ $((last - first)) -lt "$NEED_MIB" ]; then echo far
+	elif [ $(($3 - last)) -lt "$HOME_MIB" ]; then echo "only $FW_LINE"
+	else echo "$last"; fi
+}
+FAR="The free space is past the disk's first 128 GB, which is all this Mac's firmware can start from. Make the room nearer the start of the disk, or erase the whole disk."
 
 choose_disk() {
 	local list=() name size model id
@@ -232,6 +280,7 @@ choose_layout() {
 	case "$(disk_fit "$DISK")" in
 		small) why="$DISK is too small: G4 Linux needs a little more than $((NEED_MIB / 1024)) GB." ;;
 		big) why="$DISK is bigger than 2 TB, more than a G4 can start from (its Apple partition map can't describe it)." ;;
+		module) why="G4 Linux can't start from $DISK: it is on a SCSI card or FireWire. An internal ATA or Serial ATA disk is needed." ;;
 	esac
 	if [ -n "$why" ]; then
 		[ "$ui" = dialog ] || fail "$why Nothing was changed."
@@ -250,7 +299,8 @@ choose_layout() {
 			free)
 				[ "$label" = mac ] || fail "$DISK has no Mac partition map: there is no free space beside Mac OS X to use."
 				free=$(free_space "$DISK")
-				[ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ] || fail "$DISK has less than 8 GB of free space." ;;
+				[ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ] || fail "$DISK has less than 8 GB of free space."
+				[ "$(home_split "$DISK" $free)" != far ] || fail "$FAR" ;;
 			*) fail "No way of using $DISK was chosen." ;;
 		esac
 		return
@@ -258,7 +308,9 @@ choose_layout() {
 	opts+=(erase "Erase the whole disk and install G4 Linux")
 	if [ "$label" = mac ]; then
 		free=$(free_space "$DISK")
-		if [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ]; then
+		if [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ] && [ "$(home_split "$DISK" $free)" = far ]; then
+			msg "The free space can't be used" "$FAR"
+		elif [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ]; then
 			opts+=(free "Install into the free space ($(( (${free#* } - ${free% *}) / 1024 )) GB), keeping the rest")
 		fi
 		opts+=(manual "Use partitions I have made myself")
@@ -282,6 +334,11 @@ choose_partitions() {
 		0 0 0 "${list[@]}") || exit 0
 	[ "$ROOTPART" != "$BOOTPART" ] || fail "The system and the boot partition must be different."
 	[ "$(mib "$ROOTPART")" -ge "$NEED_MIB" ] || fail "$ROOTPART is smaller than 8 GB."
+	local p s=${G4_SYS:-/sys}/class/block
+	for p in "$ROOTPART" "$BOOTPART"; do   # (in sectors of 512 bytes, as /sys has them)
+		fw_line "$DISK" && [ $(( $(cat "$s/${p##*/}/start") + $(cat "$s/${p##*/}/size") )) -gt $((FW_LINE * 2048)) ] || continue
+		fail "$p goes past the disk's first 128 GB, which is all this Mac's firmware can start from. Make a system partition that ends before that, and use the rest for something else."
+	done
 }
 
 # ---- The person, the machine ----
@@ -384,6 +441,7 @@ ask_wifi() {
 	ask "Wi-Fi" "This ${MAC:-Mac}'s AirPort Extreme card needs Broadcom's firmware to work. It isn't open source: Broadcom made it, and G4 Linux carries it, as other distributions do.\n\nInstall it, so Wi-Fi works from the first start?" || WIFI=no
 }
 
+has_home() { LC_ALL=C parted -sm "$1" print 2>/dev/null | awk -F: '$6 == "g4home" { f = 1 } END { exit !f }'; }
 confirm() {
 	local what
 	case "$LAYOUT" in
@@ -391,6 +449,18 @@ confirm() {
 		free)   what="use the free space on $DISK (the rest is kept)" ;;
 		manual) what="erase $ROOTPART (system) and $BOOTPART (boot)" ;;
 	esac
+	# (A big disk in an older Mac: said plainly, as it isn't what other Macs get.)
+	local split=""
+	case "$LAYOUT" in
+		erase) split=$(home_split "$DISK" 1 $(( $(mib "$DISK") - 1 ))) ;;
+		free) split=$(home_split "$DISK" $(free_space "$DISK")) ;;
+	esac
+	case "$split" in
+		only*) what="$what\n  - leave the last $(( ($(free_space "$DISK" | cut -d' ' -f2) - FW_LINE + 1023) / 1024 )) GB of that space unused, because this ${MAC:-Mac}'s firmware can only start from a disk's first 128 GB"; split="" ;;
+	esac
+	# (A /home of an earlier G4 Linux that this layout doesn't erase.)
+	[ "$LAYOUT" != manual ] || ! has_home "$DISK" || what="$what\n  - not use the g4home partition that is on this disk: the files on it stay, but the new system won't show them"
+	[ -z "$split" ] || what="$what\n  - make two partitions: the system's (up to $((SYSTEM_MIB / 1024)) GB), and one for everyone's files with the rest, because this ${MAC:-Mac}'s firmware can only start from a disk's first 128 GB"
 	# Mac OS X (or 9) staying on this disk: said plainly that G4 Linux becomes the startup
 	# disk, and how to start the Mac OS (testers lost their way back to Leopard).
 	local stays="" macos
@@ -462,7 +532,7 @@ new_part() {
 		END { if (c == 1) print num }'
 }
 partition() {
-	local start end n m before=""
+	local start end n m h="" before="" split
 	# Kept open until the installer ends: a disk that's open keeps its name even if it's
 	# unplugged, so no other can take it between a check and what is written after it.
 	exec {DISK_OPEN}<"$DISK" || fail "Could not open $DISK."
@@ -476,26 +546,42 @@ partition() {
 			read -r start end <<<"$(free_space "$DISK")"
 			before=$(starts "$DISK") && [ -n "$before" ] || fail "Could not read the partitions on $DISK." ;;
 	esac
+	HOMEPART=
 	if [ "$LAYOUT" != manual ]; then
+		split=$(home_split "$DISK" "$start" "$end")
+		[ "$split" != far ] || fail "$FAR"
+		case "$split" in only*) end=${split#only }; split="" ;; esac
+		[ "$LAYOUT" != free ] || LEFT="Some new, empty partitions may have been left on $DISK. Nothing that was there was changed."
 		parted -s -a optimal "$DISK" unit MiB mkpart bootstrap hfs "$start" $((start + 8)) >&3 2>&1 &&
-			parted -s -a optimal "$DISK" unit MiB mkpart g4linux ext4 $((start + 8)) "$end" >&3 2>&1 ||
+			parted -s -a optimal "$DISK" unit MiB mkpart g4linux ext4 $((start + 8)) "${split:-$end}" >&3 2>&1 &&
+			{ [ -z "$split" ] || parted -s -a optimal "$DISK" unit MiB mkpart g4home ext4 "$split" "$end" >&3 2>&1; } ||
 			fail "Could not make the partitions on $DISK."
 		n=$(new_part "$DISK" bootstrap "$before"); m=$(new_part "$DISK" g4linux "$before")
-		[ -n "$n" ] && [ -n "$m" ] || fail "Could not tell which partitions on $DISK are the new ones, so nothing was formatted."
+		[ -z "$split" ] || h=$(new_part "$DISK" g4home "$before")
+		[ -n "$n" ] && [ -n "$m" ] && { [ -z "$split" ] || [ -n "$h" ]; } || fail "Could not tell which partitions on $DISK are the new ones, so nothing was formatted."
 		parted -s "$DISK" set "$n" boot on >&3 2>&1   # Apple_Bootstrap: Open Firmware's boot partition
 		BOOTPART=$(part_of "$DISK" "$n")
 		ROOTPART=$(part_of "$DISK" "$m")
+		[ -z "$h" ] || HOMEPART=$(part_of "$DISK" "$h")
 		partprobe "$DISK" >&3 2>&1; udevadm settle 2>/dev/null; sleep 1
 	fi
-	note "boot: $BOOTPART system: $ROOTPART"
-	[ -b "$ROOTPART" ] && [ -b "$BOOTPART" ] || fail "The new partitions did not appear ($BOOTPART, $ROOTPART)."
+	note "boot: $BOOTPART system: $ROOTPART${HOMEPART:+ home: $HOMEPART}"
+	[ -b "$ROOTPART" ] && [ -b "$BOOTPART" ] && { [ -z "$HOMEPART" ] || [ -b "$HOMEPART" ]; } || fail "The new partitions did not appear ($BOOTPART, $ROOTPART)."
 }
 
 format() {
+	LEFT=
 	same_disk "$ROOTPART"
 	mkfs.ext4 -q -F -L g4linux "$ROOTPART" >&3 2>&1 || fail "Could not format $ROOTPART."
+	if [ -n "${HOMEPART:-}" ]; then
+		same_disk "$HOMEPART"
+		mkfs.ext4 -q -F -L g4home "$HOMEPART" >&3 2>&1 || fail "Could not format $HOMEPART."
+	fi
 	same_disk "$BOOTPART"
 	hformat -l bootstrap "$BOOTPART" >&3 2>&1 || fail "Could not format $BOOTPART as HFS."
+	# hformat leaves the volume's ID (8 bytes in its header) empty: with one, fstab can name
+	# it by UUID, which doesn't move as /dev/sda2 does.
+	head -c 8 /dev/urandom | dd of="$BOOTPART" bs=1 seek=1140 conv=notrunc status=none 2>&3 || note "(no ID for the boot partition)"
 }
 
 # The kernel for this Mac. The CD carries two: sys-kernel/g4linux-kernel for a Mac with
@@ -565,6 +651,11 @@ rsync_attrs_only() {
 copy_system() {
 	mkdir -p "$T"
 	mount -o noatime "$ROOTPART" "$T" || fail "Could not mount $ROOTPART."
+	if [ -n "${HOMEPART:-}" ]; then
+		# (The folder under it can't be written to: should /home ever not be mounted, nobody's
+		# files go to the system's partition, to be hidden the next time it is.)
+		mkdir -p "$T/home" && { chattr +i "$T/home" 2>&3 || true; } && mount -o noatime "$HOMEPART" "$T/home" || fail "Could not mount $HOMEPART."
+	fi
 	local pct last=0 started=$SECONDS rc errs
 	errs=$(mktemp) || fail "Could not make a temporary file."
 	# (Its progress, a line rewritten after each \r, read as it comes: through tr it would
@@ -598,16 +689,19 @@ copy_system() {
 }
 
 configure() {
-	local uuid groups g
+	local uuid boot groups g
 	uuid=$(blkid -s UUID -o value "$ROOTPART")
+	boot=$(blkid -p -s UUID -o value "$BOOTPART" 2>/dev/null) && [ -n "$boot" ] && boot="UUID=$boot" || boot=$BOOTPART
 	cat > "$T/etc/fstab" <<-EOF
 	# Written by g4-install.
 	# <device>                                <mount>     <type>  <options>          <dump> <pass>
 	UUID=$uuid  /           ext4    noatime,commit=60  0      1
-	$BOOTPART                                 /boot/NWBB  hfs     noauto             0      0
+	$boot  /boot/NWBB  hfs     noauto             0      0
 	/swapfile                                 none        swap    sw,pri=10          0      0
 	tmpfs                                     /tmp        tmpfs   nosuid,nodev,mode=1777,size=25%  0  0
 	EOF
+	[ -z "${HOMEPART:-}" ] || printf '%s\n' "# Everyone's files: the system is below the line this Mac's firmware can start from (128 GB)." \
+		"UUID=$(blkid -s UUID -o value "$HOMEPART")  /home       ext4    noatime,commit=60  0      2" >> "$T/etc/fstab"
 	mkdir -p "$T/boot/NWBB"
 	# A second, slower tier of swap behind the compressed memory, for big compiles.
 	fallocate -l 2G "$T/swapfile" && chmod 600 "$T/swapfile" && mkswap -q "$T/swapfile" >&3 2>&1
@@ -690,12 +784,14 @@ bootloader() {
 	GRUB_TIMEOUT=3
 	# The boot screen (g4-splash) instead of the penguin and the messages.
 	GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0"
-	# No initramfs here, so the kernel finds its root by device name, not UUID.
+	# No initramfs here, so the kernel finds its root itself: by g4linux.root, the UUID,
+	# whatever the disk is called today; a kernel that doesn't know that uses root=/dev/...
 	GRUB_DISABLE_LINUX_UUID=true
+	GRUB_CMDLINE_LINUX="g4linux.root=$(grub-probe --target=fs_uuid / 2>/dev/null || true)"
 	GRUB_DISABLE_RECOVERY=false
 	# First, the newest kernel of this Mac's kind (one processor, or the dual Power Macs'),
 	# should /boot ever hold both (a disk moved from another Mac). Asked at each grub-mkconfig.
-	GRUB_TOP_LEVEL="/boot/vmlinux-$(/usr/libexec/g4linux/g4-kernel-flavour --newest 2>/dev/null)"
+	GRUB_TOP_LEVEL="/boot/vmlinux-$(/usr/libexec/g4linux/g4-kernel-flavour --newest 2>/dev/null || true)"
 	EOF
 	# The disk's name in the Mac's startup picker (hold Option at the chime):
 	# "G4 Linux 2026.12" rather than GRUB's distributor name and version.
@@ -859,7 +955,7 @@ probe() {
 	return 1
 }
 probe_disks() {
-	local name size model id label free bytes tran kind dev n rest vol f list
+	local name size model id label free bytes tran kind dev n rest vol f list halves part
 	list=$(disks)
 	while IFS=$'\t' read -r name size model id; do
 		[ -n "$name" ] || continue
@@ -871,7 +967,15 @@ probe_disks() {
 		fi
 		bytes=$(blockdev --getsize64 "$name" 2>/dev/null || echo 0)
 		tran=$(lsblk -dno TRAN "$name" 2>/dev/null | tr -d ' ')
+		# (after the disk's own line: which ways of using it would give /home its own partition)
+		halves=""
+		[ -z "$(home_split "$name" 1 $((bytes / 1048576 - 1)))" ] || halves=erase
+		if [ "$free" -gt 0 ]; then
+			part=$(home_split "$name" $f)
+			if [ "$part" = far ]; then free=0; halves="$halves far"; elif [ "${part%% *}" = only ]; then halves="$halves cut"; elif [ -n "$part" ]; then halves="$halves free"; fi
+		fi
 		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}" "$id" "$(disk_fit "$name")"
+		[ -z "$halves" ] || printf 'home\t%s\t%s\t%s\n' "$name" "$halves" "$((SYSTEM_MIB / 1024))"
 		/usr/libexec/g4linux/g4-macos-boot --detect "$name" 2>/dev/null | while read -r kind dev n rest; do
 			vol=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
 			printf 'macos\t%s\t%s\t%s\t%s\t%s\n' "$name" "$dev" "$kind" "$rest" "$vol"

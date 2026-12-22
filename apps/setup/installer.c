@@ -46,6 +46,12 @@ typedef struct {
 	char *dev, *model, *label, *tran;
 	char *id;               /* which disk it is, whatever its name: sent back in CONFIRM */
 	gboolean too_big;       /* over 2 TB: an Apple partition map can't describe it */
+	gboolean no_start;      /* on a SCSI card or FireWire: the installed system couldn't start */
+	/* An older Mac's firmware starts only from a disk's first 128 GB: on a bigger one, people's
+	 * files get their own partition when the disk is erased, or when its free space is used;
+	 * or the free space is past that, and can't be used. */
+	gboolean home_erase, home_free, free_far, free_cut;
+	int system_gb;          /* the system's share then */
 	char *g4linux;          /* a G4 Linux on it already: its version (erased with it) */
 	guint64 bytes;
 	int free_mib;
@@ -128,7 +134,7 @@ static char *disk_contents(const Disk *d)
 
 static gboolean disk_big_enough(const Disk *d) { return d->bytes / 1048576 >= (guint64)need_mib + 16; }
 /* G4 Linux can go on it (g4-install says no too, before it touches anything). */
-static gboolean disk_fits(const Disk *d) { return disk_big_enough(d) && !d->too_big; }
+static gboolean disk_fits(const Disk *d) { return disk_big_enough(d) && !d->too_big && !d->no_start; }
 static gboolean disk_has_free(const Disk *d) { return !strcmp(d->label, "mac") && d->free_mib >= need_mib; }
 static gboolean disk_blank(const Disk *d) { return !strcmp(d->label, "none") || !strcmp(d->label, "unknown") || !*d->label; }
 
@@ -182,8 +188,20 @@ static void parse_probe(const char *out)
 			d->tran = g_strdup(f[6]);
 			d->id = g_strdup(n >= 8 ? f[7] : "");
 			d->too_big = n >= 9 && !strcmp(f[8], "big");
+			d->no_start = n >= 9 && !strcmp(f[8], "module");
 			d->macos = g_ptr_array_new_with_free_func((GDestroyNotify)macos_free);
 			g_ptr_array_add(disks, d);
+		} else if (n >= 4 && !strcmp(f[0], "home")) {
+			for (guint i = 0; i < disks->len; i++) {
+				Disk *d = g_ptr_array_index(disks, i);
+				if (strcmp(d->dev, f[1]))
+					continue;
+				d->home_erase = strstr(f[2], "erase") != NULL;
+				d->home_free = strstr(f[2], "free") != NULL;
+				d->free_far = strstr(f[2], "far") != NULL;
+				d->free_cut = strstr(f[2], "cut") != NULL;
+				d->system_gb = atoi(f[3]);
+			}
 		} else if (n >= 5 && !strcmp(f[0], "macos")) {
 			for (guint i = 0; i < disks->len; i++) {
 				Disk *d = g_ptr_array_index(disks, i);
@@ -307,6 +325,7 @@ static const char *const SAID[] = {
 	N_("Could not read the partitions on %s."), N_("Could not make the partitions on %s."),
 	N_("Could not tell which partitions on %s are the new ones, so nothing was formatted."),
 	N_("Could not format %s."), N_("Could not mount %s."),
+	N_("Some new, empty partitions may have been left on %s. Nothing that was there was changed."),
 };
 
 /* TEXT with its %s as NAME */
@@ -319,6 +338,11 @@ static char *filled(const char *text, const char *name)
 static char *said(const char *s)
 {
 	int n = 0, all = 0;
+	const char *left = strstr(s, " Some new, empty partitions");       /* said after what went wrong */
+	if (left && left > s) {
+		g_autofree char *wrong = g_strndup(s, left - s), *a = said(wrong), *b = said(left + 1);
+		return g_strdup_printf("%s %s", a, b);
+	}
 	if (sscanf(s, "Copying the system from the disc (%d%%)%n", &n, &all) == 1 && all && !s[all])
 		return g_strdup_printf(_("Copying the system from the disc (%d%%)"), n);
 	if (g_str_has_prefix(s, "Partitioning "))
@@ -673,7 +697,9 @@ static GtkWidget *disk_tile(Disk *d)
 	gtk_box_pack_start(GTK_BOX(b), sui_label(size, "gs-note", .5, 0), FALSE, FALSE, 0);
 	const MacOs *m = disk_macosx(d);
 	const char *what = m ? m->name : d->g4linux ? d->g4linux : disk_blank(d) ? _("Empty") : NULL;
-	if (!disk_big_enough(d))
+	if (d->no_start)
+		what = _("Can't start");       /* TR: under a disk's picture, as "Too small" is: G4 Linux can't start from it */
+	else if (!disk_big_enough(d))
 		what = _("Too small");
 	else if (d->too_big)
 		what = _("Too big");
@@ -704,7 +730,9 @@ static void dest_update(void)
 	gboolean has_free = disk_has_free(chosen);
 	g_autofree char *free_size = sui_size((guint64)chosen->free_mib * 1048576), *contents = disk_contents(chosen);
 	g_autofree char *info = NULL;
-	if (!disk_big_enough(chosen))
+	if (chosen->no_start)
+		info = g_strdup_printf(_("G4 Linux can't start from “%s”: it is on a SCSI card or FireWire. Choose an internal ATA or Serial ATA disk."), name);
+	else if (!disk_big_enough(chosen))
 		info = g_strdup_printf(_("“%s” is too small: G4 Linux needs at least %d GB."), name, (need_mib + 1023) / 1024);
 	else if (chosen->too_big)
 		info = g_strdup_printf(_("“%s” (%s) is too big: a G4 can only start from a disk of up to 2 TB."), name, size);
@@ -730,7 +758,11 @@ static void dest_update(void)
 		gtk_widget_set_visible(dest_free_note, !has_free);
 		if (!has_free) {
 			/* (!has_free: offered for its Mac OS X, so there is one) */
-			g_autofree char *why = g_strdup_printf(
+			g_autofree char *why = chosen->free_far ? g_strdup_printf(
+				/* TR: the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name */
+				_("The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. "
+				"To keep %s, make the room nearer the start of the disk."),
+				sui_machine()->kind, m ? m->name : "Mac OS X") : g_strdup_printf(
 				_("To keep %s, first make at least %d GB of room: in Mac OS X, open Disk Utility, choose the "
 				"disk, then Partition, and make its partition smaller. Then start the installer again."),
 				m ? m->name : "Mac OS X", (need_mib + 1023) / 1024);
@@ -971,6 +1003,15 @@ static void fill_ready(void)
 					 : contents ? g_strdup_printf(_("The whole disk is erased first, %s with it."), contents)
 					     : g_strdup(_("The whole disk is erased first."));
 	gtk_box_pack_start(GTK_BOX(ready_text), sui_label(how, "gs-body", 0, 50), FALSE, FALSE, 0);
+	if (use_free ? chosen->home_free : chosen->home_erase) {
+		g_autofree char *home = g_strdup_printf(_("There will be two partitions: up to %d GB for the system, and the rest for everyone's files. "
+							  "This %s's firmware can only start from a disk's first 128 GB."), chosen->system_gb, kind);
+		gtk_box_pack_start(GTK_BOX(ready_text), sui_label(home, "gs-body", 0, 50), FALSE, FALSE, 0);
+	}
+	if (use_free && chosen->free_cut) {
+		g_autofree char *cut = g_strdup_printf(_("The end of the free space stays unused: this %s's firmware can only start from a disk's first 128 GB."), kind);
+		gtk_box_pack_start(GTK_BOX(ready_text), sui_label(cut, "gs-body", 0, 50), FALSE, FALSE, 0);
+	}
 	g_autofree char *after = g_strdup_printf(_("Copying from the CD takes a while. When it's done, the %s restarts and the "
 						 "Setup Assistant helps you make your account."), kind);
 	gtk_box_pack_start(GTK_BOX(ready_text), sui_label(after, "gs-body", 0, 50), FALSE, FALSE, 0);

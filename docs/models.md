@@ -689,13 +689,14 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
   the laptops. Hold C for the CD, Option for the picker. The oldest (the Yikes, the
   Sawtooth) probably can't start from a USB stick, their firmware being older than Apple's
   USB booting †: the CD, or the disk.
-- **The 128 GiB line.** Open Firmware on the ATA-66 Macs (the Yikes, Sawtooth, Gigabit,
-  Digital Audio, Cube, and probably the 2002 iMac G4 and eMac †) reads only a disk's first
-  128 GiB, and GRUB reads the kernel through it. The installer makes one ext4 partition
-  after the 8 MiB bootstrap, so on a bigger disk the kernel can land past the line. Plan
-  (not patched: only a real Mac with a big disk shows it): on those models, with a disk
-  over 128 GiB, a 1 GiB /boot right after the bootstrap. Until then: install into free
-  space within the first 128 GiB (the installer's "free space" choice).
+- **The 128 GiB line.** Open Firmware on the Macs with KeyLargo's own ATA (the Yikes,
+  Sawtooth, Gigabit, Digital Audio, Cube, the first Titaniums, and probably the 2002 iMac
+  G4 and eMac †) reads only a disk's first 128 GiB, and GRUB reads the kernel through it.
+  On a bigger disk there the installer makes the system's partition up to 40 GB, ending
+  below the line, and a second one (g4home, /home) with the rest, and says so before it
+  starts. It goes by the driver of the disk's controller (pata-macio or pata_cmd64x), not
+  the model; every other Mac keeps one partition. Free space past the line is refused.
+  Tested on pretend disks (scripts/tests/installer-consent.sh), not on a real Mac.
 - **A second internal disk** (patch 74). The installer set the firmware's boot-device to
   `hd` whenever the disk was on the same controller as `hd`, so a Power Mac's slave disk
   would have started the master. It now compares the unit too: the master stays `hd` (every

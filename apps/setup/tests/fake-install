@@ -8,6 +8,8 @@
 #   g4linux       a 60 GB disk with G4 Linux 2026.12.5 on it
 #   small         an 8 GB disk only (too small: G4 Linux needs 8 GB and a little more)
 #   big           a 3 TB disk only (an Apple partition map can't describe it)
+#   olderbig      a 250 GB disk in a Mac whose firmware starts from the first 128 GB only
+#   scsi          a disk on a SCSI card only (the installed system couldn't start from it)
 #   fail          --answers stops with an error half way
 #   swapped       --answers finds another disk under the chosen one's name
 # --answers checks what g4-install checks (CONFIRM must name the layout, the disk and its ID) and
@@ -37,6 +39,11 @@ probe() {
 		blank)
 			echo "disk${T}/dev/sda${T}60011642880${T}FUJITSU MHV2060AH${T}none${T}0${T}ata${T}SER-sda:60011642880:1${T}ok"
 			echo "disk${T}/dev/sdb${T}4009754624${T}SanDisk Cruzer${T}msdos${T}0${T}usb${T}SER-sdb:4009754624:1${T}small" ;;
+		olderbig)
+			echo "disk${T}/dev/sda${T}250059350016${T}WDC WD2500JB${T}none${T}0${T}ata${T}SER-sda:250059350016:1${T}ok"
+			echo "home${T}/dev/sda${T}erase${T}40" ;;
+		scsi)
+			echo "disk${T}/dev/sda${T}36703918080${T}QUANTUM ATLAS10K3${T}none${T}0${T}${T}SER-sda:36703918080:1${T}module" ;;
 		small)
 			echo "disk${T}/dev/sda${T}8589934592${T}QEMU HARDDISK${T}none${T}0${T}ata${T}SER-sda:8589934592:1${T}small" ;;
 		big)

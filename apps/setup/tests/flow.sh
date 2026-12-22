@@ -132,6 +132,13 @@ page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep
 check "A disk over 2 TB can't be chosen" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
 stop
 
+# A SCSI card's disk only, which the installed system couldn't start from: the same.
+: > "$FAKE_LOG"
+FAKE_SCENARIO=scsi setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
+page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
+check "A disk the installed system couldn't start from can't be chosen" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
+stop
+
 echo "== g4-install's copy, rsync stood in for (a scratch folder, nothing mounted)"
 copy_case() {   # copy_case EXIT ERROR-LINE...: copy_system with rsync failing so; its log -> $T/copy/log
 	local code=$1; shift
