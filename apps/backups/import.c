@@ -469,6 +469,31 @@ static int file_at(int dir, const char *rel, struct stat *st)
 	return r;
 }
 
+/* What rsync was at when the power went (told to stop, it clears that away itself): a half copy, as big as the biggest file there is.
+ * ".NAME.a1B2c3" is one only where the disk has a NAME, or a .NAME, that's no smaller, and nothing (it says so: it can be read) of just
+ * this name; nor is a new account given that. */
+typedef struct { const Origin *o; int cleared; } Halves;
+static int half_clear(int dir, const char *name, const char *rel, const struct stat *st, void *u)
+{
+	Halves *h = u;
+	struct stat a;
+	errno = 0;
+	if (!S_ISREG(st->st_mode) || st->st_nlink != 1 || !temp_name(name) || file_at(h->o->from, rel, &a) || errno != ENOENT)
+		return 0;
+	char *skel = xasprintf("%s/%s", P("/etc/skel"), rel), *of = xstrdup(rel), *dot = of + strlen(rel) - strlen(name);
+	int half = 0;
+	of[strlen(rel) - 7] = 0;
+	for (int i = 0; i < 2 && !half; i++) {
+		half = !left_out(h->o, of) && file_at(h->o->from, of, &a) && st->st_size <= a.st_size;
+		memmove(dot, dot + 1, strlen(dot));
+	}
+	if (half && lstat(skel, &a) && !unlinkat(dir, name, 0))
+		h->cleared++;
+	free(skel);
+	free(of);
+	return 0;
+}
+
 /* What an import that was cut short had brought isn't in this one's SUMS: rsync saw a file of the right size and date, and left it. A
  * backup has a list of its own to go by (manifest_check). Of a copy made by hand, both sides are read. One that can't be read on its
  * disk any more stays as it is: UNSURE. */
@@ -639,6 +664,11 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 	if (!sums || fchdir(o->from))
 		return X_FAIL;
 	setvbuf(sums, NULL, _IOLBF, 0);
+	Halves halves = {o, 0};
+	if (again && !fstat(home, &st))
+		walk(home, "", st.st_dev, 100, half_clear, &halves);
+	if (halves.cleared)
+		syncfs(home);          /* (ext4 gives the space back once it has written that down) */
 	job_progress = 1;
 	import_args(&a, o, own_face);
 	strs_add(&a, "./");

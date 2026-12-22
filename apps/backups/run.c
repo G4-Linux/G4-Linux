@@ -1949,12 +1949,17 @@ static void tries_find(int mac, Strs *tries)
 
 /* What rsync hadn't finished when a run was cut short has a name of its own (".NAME.a1B2c3") and isn't any use now. It can be
  * as big as the biggest file there is, so it goes before a backup does. */
-static int temp_clear(int dir, const char *name, const char *rel, const struct stat *st, void *cleared)
+int temp_name(const char *name)
 {
 	size_t n = strlen(name);
+	return name[0] == '.' && n > 8 && name[n - 7] == '.' &&
+	       strspn(name + n - 6, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == 6;
+}
+
+static int temp_clear(int dir, const char *name, const char *rel, const struct stat *st, void *cleared)
+{
 	(void)rel;
-	if (S_ISREG(st->st_mode) && st->st_nlink == 1 && name[0] == '.' && n > 8 && name[n - 7] == '.' &&
-	    strspn(name + n - 6, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == 6 && !unlinkat(dir, name, 0))
+	if (S_ISREG(st->st_mode) && st->st_nlink == 1 && temp_name(name) && !unlinkat(dir, name, 0))
 		++*(int *)cleared;
 	return 0;
 }

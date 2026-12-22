@@ -3788,6 +3788,49 @@ def t_cutcopy():
     plug()
 
 
+def t_cutpower():
+    """The power goes while files are brought: rsync has no time to clear up what it was at. The next go does, and takes nothing else for that"""
+    fresh_homes(2)
+    u = new_disk(400)
+    os.makedirs(MNT, exist_ok=True)
+    sh("mount", DEV, MNT)
+    want = old_home(MNT + "/hana")
+    # (names of people's own that look like a half copy's, beside the file they'd be of)
+    for n, size in (("Pictures/film.mov", 80 << 20), (".bashrc", 900), (".bashrc.backup", 800), ("Pictures/.film.mov.poster", 700), ("Pictures/.old.a1B2c3", 600)):
+        want[n] = d = rnd.randbytes(size)
+        put(MNT + "/hana/" + n, d, 0)
+    sh("umount", MNT)
+    put(ROOT + "/etc/g4linux/setup-pending", b"", 0)
+    skel = [".bashrc.sample", ".xinitrc.sample"]
+    account("hemi", 1007)
+    for n in skel:
+        put(ROOT + "/etc/skel/" + n, b"an example\n", 0)
+
+    def halves(h):
+        return sorted(os.path.relpath(d + "/" + n, h) for d, _, f in os.walk(h) for n in f if re.search(r"^\..+\.\w{6}$", n) and os.path.relpath(d + "/" + n, h) not in want)
+    try:
+        for what in ("film.mov", "bashrc"):
+            h = account("hemi", 1007)
+            p = subprocess.Popen([ENGINE, "import", "copy", u, "hana", "hemi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"ASAN_OPTIONS": "detect_leaks=0"})
+            kids = under_way(p, h + "/Pictures", "film.mov", ".film.mov.poster")
+            if what == "bashrc":                    # (over too soon to be caught: made as rsync names it)
+                put(h + "/.bashrc.Zq81xY", want[".bashrc"][:512], 1007)
+            signal_all([p.pid] + children(p.pid), signal.SIGSTOP)
+            signal_all(children(p.pid) + [p.pid], signal.SIGKILL)
+            p.communicate(timeout=60)
+            with open(ROOT + "/run/g4-backup/lock") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            left = [x for x in halves(h) if x not in skel]
+            ok(kids and any(what in x for x in left), "(cut off with a half copy of %s there)" % what, left)
+            r = g4("import", "copy", u, "hana", "hemi")
+            ok(r.st == 0 and "lost 0\n" in r.out, "it goes on", (r.st, r.out[-300:], r.err))
+            ok(halves(h) == skel, "the half copy has gone, and what a new account is given hasn't", halves(h))
+            check_copy(h, want, 1007, "nor have files whose names only look like that")
+    finally:
+        for n in skel:
+            os.unlink(ROOT + "/etc/skel/" + n)
+
+
 def t_linkedaway():
     """A folder that has moved to another disk since, with a link in its place: put back, it's on the Mac's own again, and needs its room there"""
     a, b = fresh_homes(5)

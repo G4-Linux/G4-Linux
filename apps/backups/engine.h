@@ -178,6 +178,7 @@ typedef struct { char *login, *home, *name; uid_t uid; gid_t gid; int gone; } Us
 int users_list(User **out);
 int cmd_run(int automatic, int now);
 int cmd_verify(const char *snap, int all, uid_t who);
+int temp_name(const char *name);                   /* ".NAME.a1B2c3": as rsync calls what it hasn't finished */
 int tick(void);                                    /* often, from long work: 0, or an exit status to stop with */
 void job_alone(void);                              /* from now on it goes on whether anybody's waiting for it or not */
 void job_state(const char *state);
