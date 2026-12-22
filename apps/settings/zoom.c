@@ -226,22 +226,32 @@ static void take_keys(int scroll)
 	for (unsigned l = 0; l < 4; l++) {
 		for (unsigned i = 0; i < sizeof syms / sizeof *syms; i++) {
 			KeyCode k = XKeysymToKeycode(dpy, syms[i]);
-			if (k)
-				XGrabKey(dpy, k, Mod1Mask | Mod4Mask | locks[l], root, False, GrabModeAsync, GrabModeAsync);
+			/* (with Shift too: many keyboards have = or 8 on a key's upper half) */
+			for (unsigned shift = 0; k && shift <= ShiftMask; shift += ShiftMask)
+				XGrabKey(dpy, k, Mod1Mask | Mod4Mask | shift | locks[l], root, False, GrabModeAsync, GrabModeAsync);
 		}
 		for (int b = Button4; scroll && b <= Button5; b++)
 			XGrabButton(dpy, b, ControlMask | locks[l], root, False, ButtonPressMask, GrabModeAsync, GrabModeAsync, None, None);
 	}
 }
 
+static int key_does(KeySym s)
+{
+	return s == XK_equal || s == XK_plus || s == XK_KP_Add ? '+' : s == XK_minus || s == XK_KP_Subtract ? '-' : s == XK_8 ? '8' : 0;
+}
+
 static void on_key(XKeyEvent *e)
 {
-	KeySym s = XLookupKeysym(e, 0);
-	if (s == XK_equal || s == XK_KP_Add)
+	/* The sign it types as it's pressed (a Japanese keyboard's - is = with Shift), or else the key's other one: Shift
+	 * doesn't matter where only one of them is Zoom's (a German keyboard's = is on the 0, a French one's 8 on the !). */
+	int shift = !!(e->state & ShiftMask), does = key_does(XLookupKeysym(e, shift));
+	if (!does)
+		does = key_does(XLookupKeysym(e, !shift));
+	if (does == '+')
 		set_zoom(zoom * 5 / 4);
-	else if (s == XK_minus || s == XK_KP_Subtract)
+	else if (does == '-')
 		set_zoom(zoom * 4 / 5);
-	else if (s == XK_8)
+	else if (does == '8')
 		set_zoom(zoom == NORMAL ? last : NORMAL);
 }
 
