@@ -25,8 +25,9 @@ fetch() {
 	curl -fsSL --retry 2 --max-time 300 -o "$new" "$binhost/Packages" ||
 		{ rm -f "$new"; fail "could not fetch the list of packages. Is this Mac online?"; }
 	good "$new" "$sum" || { rm -f "$new"; fail "the list of packages isn't the one this release was signed with: not using it."; }
-	# (Without its URI line Portage would look for the packages beside the copy.)
-	sed '/^$/q' "$new" | grep -q '^URI: ' || { rm -f "$new"; fail "the list of packages doesn't say where they are."; }
+	# (Without its URI line Portage would look for the packages beside the copy. Not grep -q: it
+	# leaves at the first match, and sed, cut off as it writes, would count as "not there".)
+	[ -n "$(sed -n '/^$/q; /^URI: /p' "$new")" ] || { rm -f "$new"; fail "the list of packages doesn't say where they are."; }
 	chmod 644 "$new" && mv -f "$new" "$dir/Packages" || fail "can't write in $dir."
 }
 

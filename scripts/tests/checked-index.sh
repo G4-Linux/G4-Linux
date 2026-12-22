@@ -80,6 +80,8 @@ out=$(mac g4-update --index 2>&1)
 check "a release not offered yet (held): by its own signed update.json" '[ "$out" = "$kept/Packages" ]'
 disc; echo '{}' >> "$S/download/v2027.1/update.json"
 out=$(mac g4-update --index 2>&1); rc=$?; check "...which must be signed too" '[ $rc != 0 ]'
+{ printf 'ARCH: ppc\nURI: %s/download\nUSE: ' "$U"; head -c 200000 /dev/zero | tr '\0' x; printf '\n\n'; tail -n +4 "$W/good"; } > "$P"; publish "$J" "$P"; disc
+out=$(mac g4-update --index 2>&1); rc=$?; check "a list with much after its address is taken" '[ $rc = 0 ]'; disc
 grep -v '^URI' "$W/good" > "$P"; publish "$J" "$P"
 out=$(mac g4-update --index 2>&1); rc=$?; check "a list that doesn't say where the packages are is refused" '[ $rc != 0 ]'
 

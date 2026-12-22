@@ -776,7 +776,7 @@ health() {
 	local b
 	for b in /usr/bin/X /usr/bin/g4-shell /usr/bin/g4-login /usr/sbin/g4-dm /usr/bin/python3 /usr/bin/emerge; do
 		[ -e "$b" ] || continue
-		ldd "$(readlink -f "$b")" 2>/dev/null | grep -q 'not found' && problems+=("$b is missing a library")
+		[[ "$(ldd "$(readlink -f "$b")" 2>/dev/null)" == *'not found'* ]] && problems+=("$b is missing a library")
 	done
 	python3 - <<-'PY' || problems+=("something this Mac wants isn't installed")
 	import sys, portage
