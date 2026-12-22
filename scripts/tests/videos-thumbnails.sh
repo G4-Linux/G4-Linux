@@ -3,7 +3,7 @@
 # Videos' thumbnails are made without anyone asking, as soon as the library shows. So a file that's only called a video, and has
 # addresses inside (a playlist, a stream's list, an edit list), mustn't make them ask the Internet for anything. The server here
 # is on 127.0.0.1, and writes down what it's asked for. A real video still has its thumbnail, its length and its size; so has
-# one the helper was held up on, and one that's cut short.
+# one the helper was held up on, wherever that was, and one that's cut short.
 #   scripts/tests/videos-thumbnails.sh       (in the VM: it needs libmpv and ffmpeg, no screen; a minute)
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd)
@@ -51,6 +51,26 @@ for i in 1 2 3 4 5; do
 	wait "$H"; r=$?; H=; [ $held = yes ] && break
 done
 check "held up for 16 s, the video open (held: $held): a thumbnail all the same (exit $r)" '[ $held = yes ] && [ $r = 0 ] && [ -s "$T/out.png" ]'
+# ...and held up just as mpv has its picture ready, which it only says once: "late" keeps the helper waiting right there.
+cat > "$T/late.c" <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <mpv/client.h>
+#include <unistd.h>
+mpv_event *mpv_wait_event(mpv_handle *m, double t)
+{
+	mpv_event *(*real)(mpv_handle *, double) = (mpv_event *(*)(mpv_handle *, double))dlsym(RTLD_NEXT, "mpv_wait_event");
+	mpv_event *e = real(m, t);
+	if (e->event_id == MPV_EVENT_PLAYBACK_RESTART) {
+		sleep(2);
+		(void)!write(2, "late\n", 5);
+	}
+	return e;
+}
+C
+cc -shared -fPIC -o "$T/late.so" "$T/late.c" -ldl || exit 1; rm -f "$T/out.png"
+LD_PRELOAD="$T/late.so" timeout 100 "$T/videos/g4-videos" --thumbnail "$PWD/real.mp4" "$T/out.png" 256 > "$T/said" 2>&1; r=$?
+check "held up for 2 s as the picture is ready ($(grep -c late "$T/said") time): a thumbnail all the same (exit $r)" 'grep -q late "$T/said" && [ $r = 0 ] && [ -s "$T/out.png" ]'
 # A recording cut short: the one whole picture it has is its first.
 ffmpeg -v error -f lavfi -i testsrc2=duration=20:size=640x360:rate=25 -f lavfi -i sine=duration=20 -c:v libx264 -pix_fmt yuv420p -c:a aac whole.ts < /dev/null || exit 1
 head -c $(($(stat -c %s whole.ts) / 20)) whole.ts > "cut short.ts"; rm -f "$T/out.png"

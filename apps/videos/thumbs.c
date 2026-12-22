@@ -257,6 +257,14 @@ static GdkPixbuf *by_ffmpegthumbnailer(const char *in, int size)
 	return pb;
 }
 
+/* Whether mpv has shown a picture: that one stays, and can be drawn from then on. (MPV_RENDER_UPDATE_FRAME is there for a fifth
+ * of a second after a new one; this helper can wait longer than that for the processor, and it's the only one there'll be.) */
+static gboolean has_picture(mpv_handle *m)
+{
+	int is = 0;
+	return mpv_get_property(m, "vo-configured", MPV_FORMAT_FLAG, &is) >= 0 && is;
+}
+
 int thumbnail_main(const char *in, const char *out, int size)
 {
 	mpv_handle *m = mpv_create();
@@ -328,7 +336,7 @@ int thumbnail_main(const char *in, const char *out, int size)
 			mpv_get_property(m, "dwidth", MPV_FORMAT_INT64, &w);
 			mpv_get_property(m, "dheight", MPV_FORMAT_INT64, &h);
 		}
-		if (loaded && restarted && w > 0 && h > 0 && (mpv_render_context_update(rc) & MPV_RENDER_UPDATE_FRAME)) {
+		if (loaded && restarted && w > 0 && h > 0 && has_picture(m)) {
 			/* The frame, at the thumbnail's size: "rgb0" is red first in memory whatever
 			 * the processor, so it goes straight into a pixbuf's order. */
 			int tw = w >= h ? size : (int)(size * w / h), th = w >= h ? (int)(size * h / w) : size;
