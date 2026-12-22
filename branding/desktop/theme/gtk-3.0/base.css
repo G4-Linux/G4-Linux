@@ -55,7 +55,7 @@ scrolledwindow undershoot, scrolledwindow overshoot { background: none; border: 
 *:selected, *:selected:focus, *:selected:backdrop, .view:selected, .view:selected:focus, iconview:selected,
 iconview:selected:focus, treeview.view:selected, treeview.view:selected:focus, row:selected, list row:selected,
 flowbox flowboxchild:selected {
-	background-color: @g4_accent; background-image: none; color: #ffffff; }
+	background-color: @g4_accent; background-image: none; color: @g4_on_accent; }
 row:selected:backdrop, list row:selected:backdrop, treeview.view:selected:backdrop, .view:selected:backdrop,
 iconview:selected:backdrop, flowbox flowboxchild:selected:backdrop {
 	background-color: @g4_unfocused_selection; color: @g4_text; }
@@ -75,11 +75,11 @@ menubar > menuitem:hover, .menubar > menuitem:hover { background-color: @g4_cont
 menu, .menu, .context-menu { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 0; padding: 5px; margin: 0; }
 .csd menu, .csd .menu, .csd .context-menu { border-radius: 7px; }
 menu menuitem, .menu menuitem { color: @g4_text; padding: 3px 10px; min-height: 17px; border-radius: 5px; }
-menu menuitem:hover, .menu menuitem:hover { background-color: @g4_accent; color: #ffffff; }
-menu menuitem:hover > *, .menu menuitem:hover > * { color: #ffffff; }
+menu menuitem:hover, .menu menuitem:hover { background-color: @g4_accent; color: @g4_on_accent; }
+menu menuitem:hover > *, .menu menuitem:hover > * { color: @g4_on_accent; }
 menu menuitem:disabled, menu menuitem label:disabled { color: @g4_text_disabled; }
 menu menuitem accelerator { color: @g4_text_secondary; }
-menu menuitem:hover accelerator { color: #ffffff; }
+menu menuitem:hover accelerator { color: @g4_on_accent; }
 menu separator, .menu separator { background-color: @g4_separator; min-height: 1px; margin: 5px 10px; }
 popover.background { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }
 tooltip, tooltip.background { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 0; color: @g4_text; }
@@ -94,8 +94,8 @@ button:active, button:checked { background-color: @g4_control_active; background
 button:disabled { background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
 button:disabled label { color: @g4_text_disabled; }
 button.suggested-action, button.default, dialog button.default, messagedialog button.suggested-action {
-	background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: #ffffff; }
-button.suggested-action label, button.default label { color: #ffffff; }
+	background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: @g4_on_accent; }
+button.suggested-action label, button.default label { color: @g4_on_accent; }
 button.suggested-action:hover, button.default:hover { background-color: @g4_accent_hover; }
 button.suggested-action:active, button.default:active { background-color: @g4_accent_active; }
 button.destructive-action { background-color: @g4_control; background-image: none; border-color: @g4_border; color: @g4_destructive; }
@@ -130,11 +130,14 @@ entry image { color: @g4_text_secondary; }
 spinbutton button { border: none; border-radius: 0; background-color: transparent; box-shadow: none; }
 textview text { caret-color: @g4_text; }
 
+/* (GTK draws these at .55 of the words' colour, 3.6:1 on a light window; at .65 it is 4.9:1, and 5.3:1 in Dark) */
+.dim-label, .titlebar:not(headerbar) .subtitle, headerbar .subtitle { opacity: .65; }
+
 /* ---- Ticks, switches, sliders, progress ---- */
 check, radio, treeview.view check, treeview.view radio { border: 1px solid @g4_border; background-color: @g4_control; background-image: none; box-shadow: none; color: #ffffff; min-width: 13px; min-height: 13px; }
 check { border-radius: 4px; }
 check:checked, check:indeterminate, radio:checked, radio:indeterminate, treeview.view check:checked, treeview.view radio:checked,
-treeview.view check:indeterminate, treeview.view radio:indeterminate { background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: #ffffff; }
+treeview.view check:indeterminate, treeview.view radio:indeterminate { background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: @g4_on_accent; }
 check:checked:disabled, check:indeterminate:disabled, radio:checked:disabled, radio:indeterminate:disabled,
 check:checked:disabled:backdrop, check:indeterminate:disabled:backdrop, radio:checked:disabled:backdrop, radio:indeterminate:disabled:backdrop {
 	background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
@@ -160,12 +163,12 @@ button:checked:backdrop, button:active:backdrop { background-color: @g4_control_
 button:disabled:backdrop, button:checked:disabled, button:checked:disabled:backdrop {
 	background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
 button.flat:backdrop, toolbar button:backdrop, .toolbar button:backdrop, button.link:backdrop { background-color: transparent; border-color: transparent; }
-button.suggested-action:backdrop, button.default:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; color: #ffffff; }
+button.suggested-action:backdrop, button.default:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; color: @g4_on_accent; }
 entry:backdrop, spinbutton:not(.vertical):backdrop { background-color: @g4_content; color: @g4_text; border-color: @g4_border; }
 entry:disabled:backdrop, spinbutton:disabled, spinbutton:disabled:backdrop { background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
 spinbutton:disabled button { background-color: transparent; color: @g4_text_disabled; }
 check:backdrop, radio:backdrop { background-color: @g4_control; border-color: @g4_border; }
-check:checked:backdrop, radio:checked:backdrop, check:indeterminate:backdrop, radio:indeterminate:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; color: #ffffff; }
+check:checked:backdrop, radio:checked:backdrop, check:indeterminate:backdrop, radio:indeterminate:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; color: @g4_on_accent; }
 check:disabled:backdrop, radio:disabled:backdrop { background-color: @g4_control_disabled; border-color: @g4_separator; }
 switch:backdrop { background-color: @g4_trough; border-color: @g4_border; }
 switch:checked:backdrop { background-color: @g4_accent; border-color: @g4_accent_border; }
@@ -237,7 +240,7 @@ scrolledwindow junction, scrolledwindow junction:backdrop { background-color: @g
 menubar:backdrop, .menubar:backdrop { background-color: @g4_window; }
 menu:backdrop, .menu:backdrop, .context-menu:backdrop, menu > arrow:backdrop, .menu > arrow:backdrop, .context-menu > arrow:backdrop { background-color: @g4_menu; }
 menu menuitem:backdrop, .menu menuitem:backdrop, .context-menu menuitem:backdrop { color: @g4_text; }
-menu menuitem:backdrop:hover, .menu menuitem:backdrop:hover, .context-menu menuitem:backdrop:hover { background-color: @g4_accent; color: #ffffff; }
+menu menuitem:backdrop:hover, .menu menuitem:backdrop:hover, .context-menu menuitem:backdrop:hover { background-color: @g4_accent; color: @g4_on_accent; }
 menu menuitem:disabled:backdrop, .menu menuitem:disabled:backdrop, .context-menu menuitem:disabled:backdrop { color: @g4_text_disabled; }
 menu menuitem check:backdrop, menu menuitem radio:backdrop { color: inherit; background: none; border: none; }
 popover.background:backdrop { background-color: @g4_menu; }
@@ -319,7 +322,7 @@ infobar.warning { background-color: @g4_warning_bg; }
 infobar.error { background-color: @g4_error_bg; }
 infobar > revealer > box { background-color: transparent; border-color: @g4_border; color: @g4_text; }
 calendar { background-color: @g4_content; color: @g4_text; border: 1px solid @g4_separator; }
-calendar:selected { background-color: @g4_accent; color: #ffffff; border-radius: 6px; }
+calendar:selected { background-color: @g4_accent; color: @g4_on_accent; border-radius: 6px; }
 calendar.header { background-color: @g4_header; border-bottom: 1px solid @g4_separator; }
 
 /* ---- Side bars ---- */
@@ -413,7 +416,7 @@ entry.search image, entry.g4-search image { color: @g4_text_secondary; }
 /* Pop-up buttons: the chevrons on a square of the accent, at the right */
 combobox button.combo arrow, button.g4-popup arrow {
 	min-width: 16px; min-height: 16px; margin: 0 -8px 0 7px; border-radius: 4px;
-	background-color: @g4_accent; color: #ffffff; -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); }
+	background-color: @g4_accent; color: @g4_on_accent; -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); }
 combobox button.combo:disabled arrow, button.g4-popup:disabled arrow { background-color: @g4_control_disabled; color: @g4_text_disabled; }
 .g4-toolbar combobox button.combo arrow, .g4-toolbar button.g4-popup arrow { background-color: transparent; color: @g4_glyph; margin: 0 -2px 0 4px; }
 
@@ -532,6 +535,7 @@ button.circular:focus:not(.osd), button.circular:focus:hover:not(.osd), .g4-segm
 checkbutton:focus, radiobutton:focus, scale:focus { outline-offset: 1px; }
 row:selected:focus, list row:selected:focus, flowboxchild:selected:focus, button.suggested-action:focus, button.suggested-action:focus:hover,
 .g4-segmented > button:checked:focus {
-	outline-color: #ffffff; outline-offset: -4px; }
+	outline-color: @g4_on_accent; outline-offset: -4px; }
+.g4-segmented > button:checked:focus { outline-color: #ffffff; }
 .g4-sidebar row:selected:focus { outline-color: @g4_accent; outline-offset: -2px; }
 treeview.view:focus { outline-width: 0; }

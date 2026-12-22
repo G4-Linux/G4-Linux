@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Light or Dark, and the accent colour, as G4 Linux's settings choose them.
  *
- * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a84ff mode=auto",
- * "light accent=#007aff mode=light"), and only when the look changes: g4-wm reads it as
+ * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a74e0 mode=auto",
+ * "light accent=#0071eb mode=light"), and only when the look changes: g4-wm reads it as
  * it starts and again when the property changes (no polling), and then draws every
  * frame, and whatever else of its own is showing, again. With no property (no daemon):
  * Light, and Blue.
@@ -16,8 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BLUE_LIGHT 0x007aff
-#define BLUE_DARK 0x0a84ff
+#define BLUE_LIGHT 0x0071eb
+#define BLUE_DARK 0x0a74e0
 
 Look look;
 
@@ -117,7 +117,7 @@ static unsigned parse_hex(const char *s, unsigned fallback)
 	return end - s == 6 ? (unsigned)v : fallback;
 }
 
-/* "dark accent=#0a84ff mode=auto": the look it says. */
+/* "dark accent=#0a74e0 mode=auto": the look it says. */
 static Look parse(const char *s)
 {
 	bool is_dark = false;

@@ -30,7 +30,7 @@ static const char CSS[] =
 	".g4-fontbook .families, .g4-fontbook .families treeview { background: @g4_content; }"
 	".g4-fontbook .families { border-right: 1px solid @g4_separator; }"
 	".g4-fontbook .families treeview { font-size: 13px; -GtkTreeView-vertical-separator: 0; }"
-	".g4-fontbook .families treeview:selected { background-color: @g4_accent; color: #ffffff; }"
+	".g4-fontbook .families treeview:selected { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-fontbook .families treeview:selected:backdrop { background-color: @g4_unfocused_selection; color: @g4_text; }"
 	".g4-fontbook .preview, .g4-fontbook .preview viewport, .g4-fontbook .preview textview, .g4-fontbook .preview text { background: @g4_content; color: @g4_text; }"
 	".g4-fontbook .preview label { color: @g4_text; }"
@@ -38,7 +38,7 @@ static const char CSS[] =
 	".g4-fontbook .preview .info-key { color: @g4_text_secondary; font-size: 12px; }"
 	".g4-fontbook .footer { border-top: 1px solid @g4_separator; padding: 8px 14px; background: @g4_window; }"
 	".g4-fontbook .muted { color: @g4_text_secondary; font-size: 12px; }"
-	".g4-fontbook .install { font-size: 13px; padding: 3px 14px; border-radius: 6px; background: @g4_accent; color: #ffffff; border: none; box-shadow: none; }"
+	".g4-fontbook .install { font-size: 13px; padding: 3px 14px; border-radius: 6px; background: @g4_accent; color: @g4_on_accent; border: none; box-shadow: none; }"
 	".g4-fontbook .install:disabled { background: @g4_control; color: @g4_text_secondary; }";
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own

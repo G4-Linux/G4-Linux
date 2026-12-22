@@ -13,7 +13,7 @@
 
 /* The Mac's accent colours, each as Light and Dark show it. */
 const AccentColor accents[N_ACCENTS] = {
-	{"blue", "Blue", 0x007aff, 0x0a84ff},
+	{"blue", "Blue", 0x0071eb, 0x0a74e0},
 	{"purple", "Purple", 0x953d96, 0xa550a7},
 	{"pink", "Pink", 0xf74f9e, 0xf74f9e},
 	{"red", "Red", 0xe0383e, 0xff5257},
@@ -267,13 +267,30 @@ static void hex(char out[8], unsigned rgb)
 	g_snprintf(out, 8, "#%06x", rgb & 0xffffff);
 }
 
+/* White words on yellow, orange and green are hard to read (1.6 to 2.6:1): dark ones there (6.5:1 and more). */
+static double white_on(unsigned rgb)
+{
+	double y = 0;
+	const double part[] = {.2126, .7152, .0722};
+	for (int i = 0; i < 3; i++) {
+		double v = (rgb >> (16 - 8 * i) & 0xff) / 255.0;
+		y += part[i] * (v <= .04045 ? v / 12.92 : pow((v + .055) / 1.055, 2.4));
+	}
+	return 1.05 / (y + .05);
+}
+
 /* The accent's and highlight's lines, for both the theme and the colours alone. */
 static void accent_lines(GString *o, const Appearance *a, gboolean dark)
 {
 	const AccentColor *c = &accents[CLAMP(a->accent, 0, N_ACCENTS - 1)];
 	char acc[8], hl[8];
+	double white = white_on(dark ? c->dark : c->light);
 	hex(acc, dark ? c->dark : c->light);
-	g_string_append_printf(o, "@define-color g4_accent %s;\n", acc);
+	g_string_append_printf(o, "@define-color g4_accent %s;\n@define-color g4_on_accent %s;\n", acc,
+			       white < 2.8 ? "#1d1d1f" : "#ffffff");
+	/* (White stays on pink, graphite and the red of Dark, about 3:1: the words of a button are semi-bold there.) */
+	if (white >= 2.8 && white < 3.5)
+		g_string_append(o, "button.suggested-action label, button.default label { font-weight: 600; }\n");
 	if (a->highlight >= 0) {
 		const AccentColor *h = &accents[a->highlight];
 		hex(hl, dark ? h->dark : h->light);

@@ -209,7 +209,7 @@ static void g4_panel_inside(GtkWidget *wd, cairo_t *cr, int w, int h, const G4Pa
 	g4_colour(wd, "g4_text", &ink, 0x1d1d1f);
 	g4_colour(wd, "g4_text_secondary", &ink2, 0x6e6e73);
 	g4_colour(wd, "g4_text_tertiary", &ink3, 0xa5a5aa);
-	g4_colour(wd, "g4_accent", &accent, 0x007aff);
+	g4_colour(wd, "g4_accent", &accent, 0x0071eb);
 	int art = h - 2;
 	double x0 = h + 8, x1 = w - 9, tw = x1 - x0, cx = (x0 + x1) / 2, inner = tw - 44;
 	G4Now n = {.frac = -1};

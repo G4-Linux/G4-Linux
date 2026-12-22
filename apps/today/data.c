@@ -223,7 +223,7 @@ GPtrArray *reminders_due(void)
 			continue;
 		g_autofree char *name = first_line(dir, "displayname");
 		g_autofree char *colour = first_line(dir, "color");
-		guint32 col = colour && colour[0] == '#' ? (guint32)strtoul(colour + 1, NULL, 16) : 0x007aff;
+		guint32 col = colour && colour[0] == '#' ? (guint32)strtoul(colour + 1, NULL, 16) : 0x0071eb;
 		GDir *d = g_dir_open(dir, 0, NULL);
 		const char *fn;
 		while (d && (fn = g_dir_read_name(d))) {

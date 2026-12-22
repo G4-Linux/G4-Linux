@@ -312,7 +312,7 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
 	ui_colour(wd, "g4_text", &k.ink, 0x1d1d1f);
 	ui_colour(wd, "g4_text_secondary", &k.ink2, 0x6e6e73);
 	ui_colour(wd, "g4_text_tertiary", &k.ink3, 0xa5a5aa);
-	ui_colour(wd, "g4_accent", &k.accent, 0x007aff);
+	ui_colour(wd, "g4_accent", &k.accent, 0x0071eb);
 	rounded(cr, 0.5, 0.5, w - 1, h - 1, 4);
 	set(cr, &k.bg, 1);
 	cairo_fill_preserve(cr);

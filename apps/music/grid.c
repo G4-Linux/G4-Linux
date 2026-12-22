@@ -618,7 +618,7 @@ static gboolean on_area_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 	ui_colour(w, "g4_content", &bg, 0xffffff);
 	ui_colour(w, "g4_text", &ink, 0x1d1d1f);
 	ui_colour(w, "g4_text_secondary", &ink2, 0x6e6e73);
-	ui_colour(w, "g4_accent", &accent, 0x007aff);
+	ui_colour(w, "g4_accent", &accent, 0x0071eb);
 	gdk_cairo_set_source_rgba(cr, &bg);
 	cairo_paint(cr);
 	if (!g->albums || !g->albums->len || !g->cols)

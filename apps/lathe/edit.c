@@ -182,7 +182,7 @@ static void colours_need(GtkWidget *w)
 	GtkStyleContext *c = gtk_widget_get_style_context(w);
 	C.bg = named(c, "g4_content", "#ffffff");
 	C.dark = C.bg.red + C.bg.green + C.bg.blue < 1.5;
-	GdkRGBA accent = named(c, "g4_accent", "#007aff");
+	GdkRGBA accent = named(c, "g4_accent", "#0071eb");
 	for (int i = 0; i < S_COUNT; i++) {
 		GdkRGBA v = pick(inks[i].light, inks[i].dark);
 		C.style[i] = (Ink){v.red, v.green, v.blue, inks[i].bold};

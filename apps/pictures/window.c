@@ -2112,7 +2112,7 @@ static const char CSS[] =
 	".g4-pictures .g4-sidebar treeview.view { padding: 2px 0; }"
 	".g4-pictures .g4-sidebar treeview.view:selected, .g4-pictures .g4-sidebar treeview.view:selected:backdrop {"
 	"  background-color: @g4_sidebar_selection; color: @g4_text; border-radius: 6px; }"
-	".g4-pictures .g4-sidebar treeview.view:selected:focus { background-color: @g4_accent; color: #ffffff; }"
+	".g4-pictures .g4-sidebar treeview.view:selected:focus { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-pictures .info { background: mix(@g4_window, @g4_content, 0.4); border-left: 1px solid @g4_separator; }"
 	".g4-pictures .info > viewport > box { padding: 14px 14px; }"
 	".g4-pictures .info .name { font-weight: 600; font-size: 14px; }"
@@ -2124,8 +2124,8 @@ static const char CSS[] =
 	".g4-pictures .markup-bar { background-color: @g4_toolbar; background-image: none; border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }"
 	".g4-pictures .markup-bar button { min-height: 22px; min-width: 24px; padding: 0 6px; }"
 	".g4-pictures .markup-bar button.more { min-width: 12px; padding: 0 2px; }"
-	".g4-pictures .markup-bar button.suggested-action { padding: 0 12px; color: #ffffff; }"
-	".g4-pictures .markup-bar button.suggested-action label { color: #ffffff; }";
+	".g4-pictures .markup-bar button.suggested-action { padding: 0 12px; color: @g4_on_accent; }"
+	".g4-pictures .markup-bar button.suggested-action label { color: @g4_on_accent; }";
 
 /* ---- The menu bar's menus (g4menu.h): each item an action of the window's (win.*); a PDF's window has
  * its own of the same names (pdfwin.c), and what one hasn't is dimmed there ---- */

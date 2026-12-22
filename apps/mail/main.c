@@ -156,7 +156,7 @@ static const char *CSS_COLOURS =
 	".g4mail menuitem:hover label, .g4mail-aux menuitem:hover label { color: #ffffff; }"
 	/* (words on the accent: the rule above would make them dark) */
 	".g4mail-aux row:selected:not(:backdrop) label, .g4mail-aux button.suggested-action:not(:disabled) label,"
-	" .g4mail-aux button.default:not(:disabled) label { color: #ffffff; }"
+	" .g4mail-aux button.default:not(:disabled) label { color: @g4_on_accent; }"
 	".g4mail-aux button.suggested-action:disabled label, .g4mail-aux button.default:disabled label { color: @g4_text_disabled; }"
 	".g4mail-aux label.problem { color: @g4_destructive; }"
 	".g4mail .favbar { background-color: mix(@g4_toolbar_bottom, @g4_sidebar, 0.5); border-bottom: 1px solid @g4_toolbar_line; }"

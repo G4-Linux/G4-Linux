@@ -341,7 +341,7 @@ static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 		PangoLayout *l = gtk_widget_create_pango_layout(wd, w->message ? w->message : "Opening…");
 		int tw, th;
 		pango_layout_get_pixel_size(l, &tw, &th);
-		GdkRGBA ink = theme_colour(wd, "g4_text_secondary", "#6e6e73");
+		GdkRGBA ink = theme_colour(wd, "g4_text_secondary", "#66666b");
 		gdk_cairo_set_source_rgba(cr, &ink);
 		cairo_move_to(cr, (vw - tw) / 2.0, (vh - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
@@ -398,7 +398,7 @@ static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 			}
 		}
 		if (w->sel && w->sel_page == i && w->sel->len) {
-			GdkRGBA sel = theme_colour(wd, "g4_accent", "#007aff");
+			GdkRGBA sel = theme_colour(wd, "g4_accent", "#0071eb");
 			cairo_set_source_rgba(cr, sel.red, sel.green, sel.blue, .28);
 			quads(cr, (float *)w->sel->data, (int)(w->sel->len / 8));
 			cairo_fill(cr);
@@ -439,7 +439,7 @@ static gboolean draw_thumbs(GtkWidget *wd, cairo_t *cr, PWin *w)
 	int tw = gtk_widget_get_allocated_width(wd), th = gtk_widget_get_allocated_height(wd);
 	if (!w->npages)
 		return FALSE;
-	GdkRGBA ink = theme_colour(wd, "g4_text_secondary", "#6e6e73"), accent = theme_colour(wd, "g4_accent", "#007aff");
+	GdkRGBA ink = theme_colour(wd, "g4_text_secondary", "#66666b"), accent = theme_colour(wd, "g4_accent", "#0071eb");
 	double each = thumb_each(w), ty = gtk_adjustment_get_value(w->tadj);
 	int a = MAX(0, (int)(ty / each)), b = MIN(w->npages - 1, (int)((ty + th) / each));
 	PangoLayout *l = gtk_widget_create_pango_layout(wd, "");

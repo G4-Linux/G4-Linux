@@ -154,7 +154,7 @@ static cairo_surface_t *mark_of(int m, GtkTreeIter *it)
 	}
 	if (marks[on][m])
 		return marks[on][m];
-	g4_colour(tree, "g4_accent", &accent, 0x007aff);
+	g4_colour(tree, "g4_accent", &accent, 0x0071eb);
 	g4_colour(tree, "g4_text_tertiary", &grey, 0xa5a5aa);
 	if (on)
 		accent = grey = ink;

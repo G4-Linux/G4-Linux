@@ -104,7 +104,7 @@ static unsigned long *prop(Window w, const char *name, unsigned long *n)
 }
 
 /* ---- Light or Dark, and the accent ----
- * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a84ff mode=auto tint=blue apps=1") when the look
+ * g4-settingsd sets _G4_APPEARANCE on the root window ("dark accent=#0a74e0 mode=auto tint=blue apps=1") when the look
  * changes, and only then: the root's property changes come here already (on_root_event), so reading it
  * costs nothing. What GTK draws (menus, pop-ups, the theme's colour names in CSS) follows by itself; what the
  * shell draws itself (the bar's and the Dock's glass, Stacks, Search, notifications) reads this. */
@@ -5740,9 +5740,9 @@ static const char *CSS =
 	".g4-bar menubar > menuitem { padding: 0 9px; margin: 0; min-height: 22px; border: none; border-radius: 0;"
 	"  color: rgba(0,0,0,.85); font-family: Inter; font-size: 13.5px; font-weight: 400;"
 	"  text-shadow: none; background: none; box-shadow: none; }"
-	".g4-bar menubar > menuitem:hover { background: @g4_accent; color: #fff; }"
+	".g4-bar menubar > menuitem:hover { background: @g4_accent; color: @g4_on_accent; }"
 	".g4-bar.dark menubar > menuitem { color: rgba(255,255,255,.85); }"
-	".g4-bar.dark menubar > menuitem:hover { background: @g4_accent; color: #fff; }"
+	".g4-bar.dark menubar > menuitem:hover { background: @g4_accent; color: @g4_on_accent; }"
 	".g4-bar .g4-app { font-weight: 700; }"
 	".g4-bar menubar > menuitem.g4-logo { padding: 0 9px 0 16px; }"
 	".g4-bar menubar.g4-right > menuitem { padding: 0 8px; }"
@@ -5752,10 +5752,10 @@ static const char *CSS =
 	"window.g4-glass.popup menu { background: @g4_menu_glass; border-color: @g4_menu_glass_border; }"
 	"menu menuitem { color: @g4_text; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
 	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
-	"menu menuitem:hover { background: @g4_accent; color: #fff; }"
+	"menu menuitem:hover { background: @g4_accent; color: @g4_on_accent; }"
 	"menu menuitem:disabled { color: @g4_text_disabled; }"
 	"menu menuitem .g4-keys, menu menuitem accelerator { color: @g4_text_disabled; }"
-	"menu menuitem:hover .g4-keys, menu menuitem:hover accelerator { color: rgba(255,255,255,.75); }"
+	"menu menuitem:hover .g4-keys, menu menuitem:hover accelerator { color: alpha(@g4_on_accent,.75); }"
 	"menu separator { background: @g4_separator; min-height: 1px; margin: 5px 11px; }"
 	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
 	/* the one chosen of several (the front window, View's choices) with a tick, as the Mac marks it: not a dot */
@@ -5763,7 +5763,7 @@ static const char *CSS =
 	".g4-pop { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }"
 	".g4-pop calendar { background: @g4_menu; color: @g4_text; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
 	".g4-pop calendar.header { border: none; font-weight: 600; background: none; }"
-	".g4-pop calendar:selected { background: @g4_accent; color: #fff; border-radius: 6px; }"
+	".g4-pop calendar:selected { background: @g4_accent; color: @g4_on_accent; border-radius: 6px; }"
 	".g4-pop label { color: @g4_text; font-family: Inter; font-size: 13px; }"
 	".g4-pop .g4-app { font-weight: 600; }"
 	".g4-pop .g4-stat { color: @g4_text_secondary; font-size: 12px; }"
@@ -5778,7 +5778,7 @@ static const char *CSS =
 	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: @g4_text; }"
 	".g4-walls flowboxchild:hover { background: @g4_hover; }"
 	".g4-walls flowboxchild:selected { background: @g4_accent; }"
-	".g4-walls flowboxchild:selected label { color: #fff; }"
+	".g4-walls flowboxchild:selected label { color: @g4_on_accent; }"
 	/* Search's field: big, light, on the window's own glass. */
 	".g4-search entry { background: transparent; border: none; box-shadow: none; outline: none; padding: 0;"
 	"  min-height: 0; font-family: Inter; font-size: 22px; font-weight: 300; color: @g4_text; caret-color: @g4_text; }"

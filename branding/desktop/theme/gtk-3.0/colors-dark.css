@@ -2,7 +2,8 @@
  * colors-light.css. The frosted sidebars and menus are flat greys here: on a G4 there
  * is no compositor to blur behind them for free. */
 
-@define-color g4_accent #0a84ff;
+@define-color g4_accent #0a74e0;
+@define-color g4_on_accent #ffffff;
 @define-color g4_highlight mix(@g4_accent, #1e1e1e, 0.55);
 
 @define-color g4_window #323234;
@@ -23,7 +24,7 @@
 @define-color g4_segment_on #8c8c90;
 @define-color g4_search #4a4a4d;
 @define-color g4_sidebar_selection #4a4a4d;
-@define-color g4_sidebar_heading #7e7e83;
+@define-color g4_sidebar_heading #96969b;
 @define-color g4_panel #424245;
 @define-color g4_panel_border #262628;
 @define-color g4_sidebar_glass rgba(44, 45, 48, 0.62);
@@ -36,7 +37,7 @@
 @define-color g4_light_off_rim #434346;
 
 @define-color g4_text #e5e5e7;
-@define-color g4_text_secondary #98989d;
+@define-color g4_text_secondary #a4a4a9;
 @define-color g4_text_tertiary #6c6c70;
 @define-color g4_text_disabled #636366;
 @define-color g4_link #3b94ff;

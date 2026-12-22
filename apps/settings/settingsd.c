@@ -542,7 +542,7 @@ static void apply_look(void)
 		changed |= xs_put("Gtk/Modules", mods, 0, FALSE);
 	}
 	/* For what isn't GTK (g4-wm's frames, g4-shell's menu bar and Dock, the compositor):
-	 * the same choice on the root window, as "dark accent=#0a84ff mode=auto tint=blue apps=1", to watch
+	 * the same choice on the root window, as "dark accent=#0a74e0 mode=auto tint=blue apps=1", to watch
 	 * for (tint names the accent, for icons; apps=1: the apps' icons are in it too). */
 	const AccentColor *ac = &accents[a.accent];
 	g_autofree char *look = g_strdup_printf("%s accent=#%06x mode=%s tint=%s%s", appear_dark ? "dark" : "light",

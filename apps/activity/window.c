@@ -1358,7 +1358,7 @@ static const char CSS[] =
 	"  border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator; padding: 3px 4px; }"
 	/* GTK draws the arrow up for biggest first: the Mac draws it down. */
 	".g4-activity treeview.processes header button image { -gtk-icon-transform: rotate(180deg); }"
-	".g4-activity treeview.processes:selected { background-color: @g4_accent; color: #ffffff; }"
+	".g4-activity treeview.processes:selected { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-activity .under-table { background: @g4_window; border-top: 1px solid @g4_separator; padding: 12px 12px 13px; }"
 	".g4-activity .panel { background: @g4_content; border: 1px solid @g4_border; border-radius: 4px; min-height: 100px; }"
 	".g4-activity .panel .col { padding: 5px 12px 4px; }"
@@ -1375,7 +1375,7 @@ static const char CSS[] =
 	".g4-activity-dialog { background: @g4_window; }"
 	".g4-activity-dialog label { font-family: Inter; font-size: 13px; color: @g4_text; }"
 	/* (words on the accent: the rule for every label would make them dark) */
-	".g4-activity-dialog button.suggested-action:not(:disabled) label, .g4-activity-dialog button.default:not(:disabled) label { color: #ffffff; }"
+	".g4-activity-dialog button.suggested-action:not(:disabled) label, .g4-activity-dialog button.default:not(:disabled) label { color: @g4_on_accent; }"
 	".g4-activity-dialog .title { font-weight: 700; }"
 	".g4-activity-dialog button { min-width: 74px; }"
 	".g4-inspect { background: @g4_window; }"

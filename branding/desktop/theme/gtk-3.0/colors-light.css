@@ -5,7 +5,8 @@
 
 /* The accent (selections, focus rings, default buttons, switches, sliders) and the
  * highlight (selected text) */
-@define-color g4_accent #007aff;
+@define-color g4_accent #0071eb;
+@define-color g4_on_accent #ffffff;             /* words on it (dark on yellow, orange and green: appearance.c) */
 @define-color g4_highlight mix(@g4_accent, #ffffff, 0.7);
 
 /* Surfaces */
@@ -29,7 +30,7 @@
 @define-color g4_segment_on #727276;          /* a segmented control's chosen segment (white words) */
 @define-color g4_search #ffffff;
 @define-color g4_sidebar_selection #cfcfd2;   /* a source list's chosen row: grey, full width */
-@define-color g4_sidebar_heading #9b9ba0;
+@define-color g4_sidebar_heading #66666b;
 @define-color g4_panel #fafafb;               /* a panel set into a toolbar (Music's now playing) */
 @define-color g4_panel_border #cdcdd1;
 /* Frosted glass (the compositor draws the frost; these tint it): the solid colours above stay the look without glass */
@@ -47,7 +48,7 @@
 
 /* Words */
 @define-color g4_text #1d1d1f;
-@define-color g4_text_secondary #6e6e73;
+@define-color g4_text_secondary #66666b;
 @define-color g4_text_tertiary #a5a5aa;
 @define-color g4_text_disabled #b0b0b5;
 @define-color g4_link #0068da;

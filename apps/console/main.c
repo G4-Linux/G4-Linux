@@ -33,7 +33,7 @@ static const char CSS[] =
 	".g4-console .d-time { font-size: 12px; color: @g4_text_secondary; }"
 	".g4-console .d-text { font-family: 'JetBrains Mono', monospace; font-size: 12px; }"
 	".g4-console .page { background: @g4_content; color: @g4_text_secondary; }"
-	".g4-console .unlock { font-size: 13px; padding: 3px 14px; border-radius: 6px; background: @g4_accent; color: #ffffff; border: none; box-shadow: none; }"
+	".g4-console .unlock { font-size: 13px; padding: 3px 14px; border-radius: 6px; background: @g4_accent; color: @g4_on_accent; border: none; box-shadow: none; }"
 	".g4-console paned > separator { background: @g4_separator; min-height: 1px; }";
 
 static void on_startup(GApplication *a, gpointer u)

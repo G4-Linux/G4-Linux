@@ -911,7 +911,7 @@ static const char *CSS =
 	".g4-files .g4-bottombar scale trough { min-height: 3px; background: @g4_trough; border: none; border-radius: 2px; }"
 	".g4-files .g4-bottombar scale slider { min-width: 11px; min-height: 11px; margin: -5px; border-radius: 6px; background: #ffffff; border: 1px solid @g4_border; }"
 	".g4-files treeview.view, .g4-files-aux treeview.view { background-color: transparent; }"
-	".g4-files treeview.view:selected, .g4-files-aux treeview.view:selected { background-color: @g4_accent; color: #ffffff; }"
+	".g4-files treeview.view:selected, .g4-files-aux treeview.view:selected { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-files treeview.view:selected:backdrop { background-color: @g4_unfocused_selection; color: @g4_text; }"
 	".g4-files treeview.view header button { background: @g4_header; border: none; border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator;"
 	"  box-shadow: none; padding: 1px 6px; min-height: 18px; }"

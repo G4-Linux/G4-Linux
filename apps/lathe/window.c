@@ -1995,7 +1995,7 @@ static const char base_css[] =
 	".g4lathe notebook > header > tabs > tab label { font-weight: normal; font-size: 9pt; }\n"
 	".g4lathe notebook > header > tabs > arrow { margin: 0; padding: 0; min-width: 16px; }\n"
 	".g4lathe .g4-sidebar treeview.view check { border: 1px solid @g4_border; background-color: @g4_control; border-radius: 3px; min-width: 13px; min-height: 13px; }\n"
-	".g4lathe .g4-sidebar treeview.view check:checked { background-color: @g4_accent; border-color: @g4_accent; color: #ffffff; }\n"
+	".g4lathe .g4-sidebar treeview.view check:checked { background-color: @g4_accent; border-color: @g4_accent; color: @g4_on_accent; }\n"
 	".g4lathe tab .tab-dot { font-size: 6.75pt; color: @g4_text_secondary; }\n"
 	".g4lathe tab button.tab-close { opacity: 0; min-width: 16px; min-height: 16px; padding: 0; margin: 0;"
 	" border-radius: 8px; border: none; background: none; box-shadow: none; color: @g4_text_secondary; }\n"
@@ -2004,11 +2004,11 @@ static const char base_css[] =
 	/* The palette and the completions */
 	".g4lathe .palette { background-color: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 8px; padding: 8px; }\n"
 	".g4lathe .palette treeview.view { background-color: transparent; }\n"
-	".g4lathe .palette treeview.view:selected { background-color: @g4_accent; color: #ffffff; border-radius: 4px; }\n"
+	".g4lathe .palette treeview.view:selected { background-color: @g4_accent; color: @g4_on_accent; border-radius: 4px; }\n"
 	".lathe-complete, .lathe-complete-list { background-color: @g4_menu; }\n"
 	".lathe-complete-list { border: 1px solid @g4_menu_border; }\n"
 	".lathe-complete treeview.view { background-color: @g4_menu; }\n"
-	".lathe-complete treeview.view:selected { background-color: @g4_accent; color: #ffffff; }\n"
+	".lathe-complete treeview.view:selected { background-color: @g4_accent; color: @g4_on_accent; }\n"
 	/* The terminal's panel */
 	".g4lathe .panel-bar { padding: 2px 8px; background-color: @g4_window; border-top: 1px solid @g4_toolbar_line; border-bottom: 1px solid @g4_toolbar_line; }\n"
 	".g4lathe .panel-bar label { font-size: 9pt; }\n"

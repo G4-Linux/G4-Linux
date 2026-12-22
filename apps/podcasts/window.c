@@ -630,7 +630,7 @@ static void art_cell_render(GtkCellRenderer *r, cairo_t *cr, GtkWidget *w, const
 	}
 	GdkRGBA ink, accent;
 	g4_colour(w, "g4_text", &ink, 0x1d1d1f);
-	g4_colour(w, "g4_accent", &accent, 0x007aff);
+	g4_colour(w, "g4_accent", &accent, 0x0071eb);
 	g4_ink(cr, &ink, 0.10);
 	cairo_set_line_width(cr, 1);
 	cairo_rectangle(cr, x + 0.5, y + 0.5, ART_GRID - 1, ART_GRID - 1);

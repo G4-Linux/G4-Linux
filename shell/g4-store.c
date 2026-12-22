@@ -1050,7 +1050,7 @@ static gboolean on_ring_draw(GtkWidget *w, cairo_t *cr, App *a)
 	GdkRGBA fg, accent;
 	gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &fg);
 	if (!gtk_style_context_lookup_color(sc, "theme_selected_bg_color", &accent))
-		gdk_rgba_parse(&accent, "#0a84ff");
+		gdk_rgba_parse(&accent, "#0a74e0");
 	cairo_set_line_width(cr, 2.6);
 	cairo_arc(cr, c, c, r, 0, 2 * G_PI);
 	cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, .16);
@@ -1280,7 +1280,7 @@ static gboolean on_card_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	if (gtk_widget_has_visible_focus(w)) {
 		GdkRGBA c;
 		if (!gtk_style_context_lookup_color(gtk_widget_get_style_context(w), "theme_selected_bg_color", &c))
-			gdk_rgba_parse(&c, "#0a84ff");
+			gdk_rgba_parse(&c, "#0a74e0");
 		gdk_cairo_set_source_rgba(cr, &c);
 		cairo_set_line_width(cr, 3);
 		cairo_rectangle(cr, 1.5, 1.5, gtk_widget_get_allocated_width(w) - 3, gtk_widget_get_allocated_height(w) - 3);

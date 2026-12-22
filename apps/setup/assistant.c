@@ -1557,7 +1557,7 @@ static const struct {
 	const char *id, *name;
 	unsigned light, dark;
 } ACCENTS[] = {
-	{"blue", N_("Blue"), 0x007aff, 0x0a84ff}, {"purple", N_("Purple"), 0x953d96, 0xa550a7}, {"pink", N_("Pink"), 0xf74f9e, 0xf74f9e},
+	{"blue", N_("Blue"), 0x0071eb, 0x0a74e0}, {"purple", N_("Purple"), 0x953d96, 0xa550a7}, {"pink", N_("Pink"), 0xf74f9e, 0xf74f9e},
 	{"red", N_("Red"), 0xe0383e, 0xff5257}, {"orange", N_("Orange"), 0xf7821b, 0xf7821b}, {"yellow", N_("Yellow"), 0xffc600, 0xffc600},
 	{"green", N_("Green"), 0x62ba46, 0x62ba46}, {"graphite", N_("Graphite"), 0x989898, 0x8c8c8c},
 };
