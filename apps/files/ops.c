@@ -1474,10 +1474,14 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 	GFileInfo *info = g_file_query_info(src, "standard::type,standard::size", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, j->cancel, err);
 	if (!info)
 		return FALSE;
-	gboolean dir = g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY;
+	GFileType type = g_file_info_get_file_type(info);
 	goffset size = g_file_info_get_size(info);
 	g_object_unref(info);
-	if (!dir)
+	if (type == G_FILE_TYPE_SPECIAL) {      /* (to a server, gvfs would read a pipe, and wait for ever) */
+		g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("it is a pipe or a socket, which only the program that made it can use."));
+		return FALSE;
+	}
+	if (type != G_FILE_TYPE_DIRECTORY)
 		return copy_file(j, src, dst, size, 0, err);
 	/* The folder this very copy is being made in, met by a way that couldn't be seen
 	 * beforehand (a folder of it mounted elsewhere): not part of what is copied. */

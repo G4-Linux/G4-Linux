@@ -108,6 +108,10 @@ op copy "$U" from/R
 check "a read-only folder: there, read-only, nothing hidden left" eval '[ "$(cat "$T/srv/R/r")" = r ] && [ "$(stat -c %a "$T/srv/R")" = 555 ] && [ "$(ls -A "$T/srv")" = R ]'
 chmod 755 from/R "$T/srv/R" 2>/dev/null
 fresh
+mkdir from/D; mkfifo from/D/pipe; echo z > from/D/z
+op copy "$U" from/D
+check "a pipe in a folder: named, and what comes after it is there" eval 'said "pipe" && [ "$(ls -A "$T/srv/D")" = z ]'
+fresh
 mkdir -p from/D/sub; head -c 1M /dev/urandom > from/D/big; echo s > from/D/sub/s; echo f > from/f; cp -a from ref
 timeout 20 gio mount "sftp://$(id -un)@127.0.0.1:2224/" < /dev/null > "$T/op.log" 2>&1
 op copy "${U/:2222/:2224}" from/D from/f
