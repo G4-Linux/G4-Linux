@@ -18,6 +18,8 @@
  *   g4-splash            run if the kernel command line says "splash"
  *   g4-splash --force    run regardless (for trying it out)
  *   g4-splash --demo     fill over five seconds, then exit
+ *   g4-splash --still    draw the G4 in grey, as the start begins, and exit: for the live
+ *                        CD's first program, while it looks for the disc (live/initramfs/init)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -333,21 +335,25 @@ static void draw_columns(int x0, int x1, double edge)
 	}
 }
 
+/* The dark gradient, the G4 in grey and the line of colour at the bottom edge: each pixel once, as it's
+ * to be, so that nothing is seen to change where the same picture is there already (--still's). */
 static void draw_all(void)
 {
 	for (int y = 0; y < H; y++) {
+		const unsigned char *c = y >= LY && y < LY + LH ? cover + (size_t)(y - LY) * LW : NULL;
 		int r, g, b;
 		background(y, &r, &g, &b);
-		for (int x = 0; x < W; x++)
-			put(x, y, r, g, b);
-	}
-	for (int y = H - 4; y < H; y++)
 		for (int x = 0; x < W; x++) {
-			unsigned char c[3];
-			colour_at((double)x / W, c);
-			put(x, y, c[0], c[1], c[2]);
+			unsigned char line[3];
+			int k = c && x >= LX && x < LX + LW ? c[x - LX] : 0;
+			if (y < H - 4) {
+				put(x, y, r + (UNLIT[0] - r) * k / 255, g + (UNLIT[1] - g) * k / 255, b + (UNLIT[2] - b) * k / 255);
+			} else {
+				colour_at((double)x / W, line);
+				put(x, y, line[0], line[1], line[2]);
+			}
 		}
-	draw_columns(0, LW, -8);
+	}
 }
 
 /* All of it, as it is with SHOWN of the G4 full: on a screen that's new to us. */
@@ -415,8 +421,6 @@ static int take_console(void)
 		if (tty < 0)
 			return -1;
 	}
-	ioctl(tty0, VT_ACTIVATE, vt);
-	ioctl(tty0, VT_WAITACTIVE, vt);
 	/* Process control of the console: the kernel will not switch away from
 	 * a console in graphics mode on its own, so it must ask us (SIGUSR1),
 	 * and we let go at once. Without this, X starting on another console
@@ -425,7 +429,11 @@ static int take_console(void)
 	signal(SIGUSR2, SIG_IGN);
 	struct vt_mode vm = {.mode = VT_PROCESS, .relsig = SIGUSR1, .acqsig = SIGUSR2};
 	ioctl(tty, VT_SETMODE, &vm);
+	/* In graphics mode before it comes to the front: a console in text mode has its text
+	 * drawn then, and with none, the picture that's there (--still's) went black for a moment. */
 	ioctl(tty, KDSETMODE, KD_GRAPHICS);
+	ioctl(tty0, VT_ACTIVATE, vt);
+	ioctl(tty0, VT_WAITACTIVE, vt);
 	struct termios t;
 	if (tcgetattr(tty, &saved) == 0) {
 		t = saved;
@@ -631,14 +639,29 @@ static const char *wait_for_screen(void)
 	return wrong;
 }
 
+/* The picture as the start begins, on whatever console is in front, and no more: what is said there
+ * later (that there's no disc, say) is drawn over it. 0 if it's there. (fsync: the driver may keep a
+ * copy of the screen that it shows from time to time.) */
+static int draw_still(void)
+{
+	if (open_screen())
+		return 1;
+	choose_colours(BOOT_COLOUR);
+	draw_afresh(0);
+	fsync(screen);
+	close_screen();
+	return 0;
+}
+
 #ifndef SPLASH_TEST
 int main(int argc, char **argv)
 {
-	int force = 0, demo = 0;
+	int force = 0, demo = 0, still = 0;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--force")) force = 1;
 		else if (!strcmp(argv[i], "--demo")) force = demo = 1;
-		else { fprintf(stderr, "usage: g4-splash [--force|--demo]\n"); return 2; }
+		else if (!strcmp(argv[i], "--still")) still = 1;
+		else { fprintf(stderr, "usage: g4-splash [--force|--demo|--still]\n"); return 2; }
 	}
 	if (!force) {
 		char cmd[4096] = "";
@@ -651,6 +674,8 @@ int main(int argc, char **argv)
 		if (!found)
 			return 0;
 	}
+	if (still)
+		return draw_still();
 
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);

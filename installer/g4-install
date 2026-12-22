@@ -684,8 +684,9 @@ copy_system() {
 	local pct last=0 started=$SECONDS rc errs
 	errs=$(mktemp) || fail "Could not make a temporary file."
 	# (Its progress, a line rewritten after each \r, read as it comes: through tr it would
-	# wait for 4 KB at a time. Its errors to the log, and kept, to read below.)
-	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2> "$errs" |
+	# wait for 4 KB at a time. Its errors to the log, and kept, to read below. The disc's ready-made
+	# list of services stays behind: this Mac's are a little different, and it keeps its own.)
+	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 --exclude='/var/cache/rc/*' "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2> "$errs" |
 		while read -r -d $'\r' _ pct _; do
 			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
 			# (rsync's figure can pass 100% while it finishes: files the live system

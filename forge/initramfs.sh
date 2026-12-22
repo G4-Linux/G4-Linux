@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build the live CD's initramfs: a static busybox, live/initramfs/init and the kernel's
+# Build the live CD's initramfs: a static busybox, live/initramfs/init, the start-up screen's
+# program (static too: it draws the G4 before there's a system) and the kernel's
 # HFS+ modules (for a disc macOS burned, which has no ISO 9660: the kernel has that built in)
 # and FireWire modules (for a CD drive or a disk on FireWire),
 # packed as a compressed cpio archive. Runs inside the forge VM:
 #   bin/forge initramfs        -> $WORK/live/initramfs.xz
 #
-# For tests, BUSYBOX=FILE uses another static busybox and OUT=FILE writes
-# somewhere else.
+# For tests, BUSYBOX=FILE uses another static busybox, SPLASH=FILE another static g4-splash
+# (none: it's left out), and OUT=FILE writes somewhere else.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,9 +20,24 @@ file "$bb" 2>/dev/null | grep -q "statically linked" ||
   { echo "no static busybox in the build root: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 1; }
 
 tmp="$(mktemp -d)"; trap 'sudo rm -rf "$tmp"' EXIT
+
+splash="${SPLASH:-}"
+if [ -z "$splash" ]; then
+  # (Without the release's name, which only comes later: it needs no font.)
+  b="$(mktemp -d "$BR/var/tmp/g4-splash.XXXXXX")"; trap 'sudo rm -rf "$tmp" "$b"' EXIT
+  cp "$ROOT/splash/g4-splash.c" "$ROOT/splash/mark.h" "$b/"
+  in_chroot "$BR" "cd ${b#"$BR"} && gcc -O2 -std=gnu99 -Wall -Wextra -DNO_WORDS -static -s -o g4-splash g4-splash.c -lm" ||
+    { echo "the start-up screen's program couldn't be built for the initramfs" >&2; exit 1; }
+  splash="$b/g4-splash"
+fi
 mkdir -p "$tmp"/{bin,dev,proc,sys,mnt/cdrom,mnt/lower,mnt/rw,mnt/root}
 cp "$bb" "$tmp/bin/busybox"
 install -m 0755 "$ROOT/live/initramfs/init" "$tmp/init"
+if [ "$splash" != none ]; then
+  file "$splash" | grep -q "PowerPC.*statically linked" ||
+    { echo "$splash isn't a static program for the G4" >&2; exit 1; }
+  install -m 0755 "$splash" "$tmp/bin/g4-splash"
+fi
 # (Of the kernel on the CD, from the same build. hfsplus needs nls_utf8 to mount anything,
 # FireWire's three need crc-itu-t.)
 krel="$(cat "$ROOT/out/kernel/current/release")"

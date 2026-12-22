@@ -296,6 +296,16 @@ while IFS= read -r l; do bad "$l"; done < <(
   sudo python3 -I "$ROOT/scripts/tests/image-names.py" "$IMG" "$me" "$(hostname -s | sed 's/^lima-//')" \
     "$(getent passwd "$me" | cut -d: -f5 | cut -d, -f1)" "$project" 2>&1 || echo "the search for names came to no end")
 
+# OpenRC's list of services, ready made (forge/image.sh). One that's older than a service's script or its
+# settings is made again at every start from the disc, before anything is on the screen.
+list="$IMG/var/cache/rc/deptree"
+if ! grep -qs "_service='g4-splash'" "$list"; then
+  bad "no ready-made list of services (/var/cache/rc/deptree)"
+else
+  late="$(find "$IMG/etc/init.d" "$IMG/etc/conf.d" "$IMG/etc/rc.conf" -newer "$list" -printf ' /%P' -quit)"
+  [ -z "$late" ] || bad "the list of services is older than what it's made from:$late"
+fi
+
 size=$(sudo du -sm "$IMG" | cut -f1)
 echo "image: ${size} MB uncompressed, kernel $release, $problems problem(s)"
 [ "$problems" -eq 0 ]

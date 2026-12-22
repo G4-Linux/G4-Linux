@@ -388,6 +388,13 @@ if [ -x "$IMG/usr/libexec/g4linux/g4-setup" ]; then
 else
   echo "   (g4linux/branding has no g4-setup yet: skipped)"
 fi
+# OpenRC's list of which service waits for which, made once, here, after the last change to any of them.
+# A Mac keeps its own as it shuts down, but the disc can't: at every start it read all the services'
+# scripts again to make one, before the first of them ran and anything was on the screen.
+in_chroot "$IMG" 'set -e; mkdir -p /run/openrc /var/cache/rc
+  /usr/libexec/rc/bin/rc-depend -u
+  cp -p /run/openrc/deptree /run/openrc/depconfig /var/cache/rc/
+  rm -r /run/openrc'
 chroot_umount "$IMG"; trap - EXIT
 # Static nodes for the first moments of boot, before devtmpfs is mounted.
 [ -e "$IMG/dev/console" ] || sudo mknod -m 600 "$IMG/dev/console" c 5 1

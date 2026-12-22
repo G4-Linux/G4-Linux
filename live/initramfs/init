@@ -28,6 +28,12 @@ rescue() {
 	setsid cttyhack sh
 }
 
+# The G4, in grey, while the disc is looked for and its system starts: the start-up screen itself
+# (g4-splash there) can't come before that, and on a real drive the screen stayed black for so long
+# that nobody knew if the Mac was starting. It draws one picture and ends. Without "splash", or where
+# the screen has too few colours until its driver loads, nothing is drawn. (Never waited for.)
+[ ! -x /bin/g4-splash ] || g4-splash --still 2>/dev/null &
+
 quiet=0
 grep -qw quiet /proc/cmdline && quiet=1
 say() { [ "$quiet" = 1 ] || echo "g4linux: $*"; }

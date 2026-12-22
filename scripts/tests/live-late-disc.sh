@@ -5,7 +5,8 @@
 # that starts from a USB stick has an empty one. The emulator's has its disc at once.
 #   normal: the disc is in the Mac's drive: it's found at once, and no module is loaded for it
 #   late:   the drive is empty; FireWire's drivers are loaded (all there, and they fit the
-#           kernel: the emulator has no FireWire of its own), and then the disc goes in
+#           kernel: the emulator has no FireWire of its own), and then the disc goes in; the
+#           grey G4 is on the screen all that time
 #   stick:  the Mac's drive is empty, and the disc's image is on a USB stick
 # The disc's system is a few lines that say they ran. (The late disc goes into a USB drive:
 # the emulator's own, once opened while it's empty, has the kernel turn its interrupt off,
@@ -42,7 +43,7 @@ mac() {
   true > "$LOG"
   qemu-system-ppc -M mac99,via=pmu,usb=on -cpu 7450 -m 256 -nodefaults -vga std \
     -kernel "$ROOT/out/kernel/current/vmlinux" -initrd "$T/initramfs.xz" \
-    -append "g4linux.live console=ttyS0 loglevel=4" "$@" \
+    -append "g4linux.live splash console=ttyS0 loglevel=4" "$@" \
     -monitor "unix:$T/monitor,server=on,wait=off" \
     -display none -serial "file:$LOG" 2>"$T/qemu.err" &
   qpid=$!
@@ -76,6 +77,21 @@ if [ "${1:-late}" = late ]; then
   sleep 10; ! grep -q "Kernel panic" "$LOG" && ! grep -q "found it" "$LOG"; check $? "and goes on looking"
   says 60 "looking on FireWire too"; check $? "on FireWire too, after a few seconds"
   ! grep -q "insmod:" "$LOG"; check $? "with nothing said against its drivers"
+  python3 - "$T/monitor" "$T/screen.ppm" <<'PY'; check $? "and the G4 is on the screen, in grey"
+import os, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(1)
+s.sendall(f"screendump {sys.argv[2]}\n".encode())
+size = -1
+for _ in range(50):             # (written when it has stopped growing)
+    time.sleep(0.2); now = os.path.getsize(sys.argv[2]) if os.path.exists(sys.argv[2]) else -1
+    if now > 0 and now == size: break
+    size = now
+data = open(sys.argv[2], "rb").read(); head = data.split(b"\n", 3)
+w, h = map(int, head[1].split()); px = head[3]
+grey = sum(abs(px[i] - 54) < 9 and abs(px[i + 1] - 58) < 9 and abs(px[i + 2] - 68) < 9 for i in range(0, w * h * 3, 33)) / (w * h / 11)
+print(f"      {w}x{h}, {grey:.1%} of it the G4's grey")
+sys.exit(not 0.04 < grey < 0.2)
+PY
   python3 - "$T/monitor" "$T/disc.iso" <<'PY'
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])

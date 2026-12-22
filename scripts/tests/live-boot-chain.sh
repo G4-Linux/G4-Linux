@@ -16,8 +16,8 @@ LOG="$ROOT/out/logs/live-boot-chain.log"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 [ -x "$T/busybox" ] || { echo "no test busybox: run scripts/tests/busybox-cross.sh" >&2; exit 2; }
 
-# 1. The initramfs, with the test busybox.
-BUSYBOX="$T/busybox" OUT="$T/initramfs.xz" "$ROOT/forge/initramfs.sh" || exit 1
+# 1. The initramfs, with the test busybox (and no start-up picture: there's no build root to make it in yet).
+SPLASH=none BUSYBOX="$T/busybox" OUT="$T/initramfs.xz" "$ROOT/forge/initramfs.sh" || exit 1
 
 # 2. A CD holding the squashed test system.
 if [ ! -f "$T/cd/g4linux/root.sfs" ] || [ "$(stat -c %s "$T/cd/g4linux/root.sfs")" -lt 100000000 ] ||

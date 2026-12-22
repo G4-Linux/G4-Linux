@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The boot screen when its screen changes under it (the graphics chip's driver takes over from Open
  * Firmware's framebuffer), or has too few colours until then; and as it hands the screen over, to X
- * or to someone at the keyboard.
+ * or to someone at the keyboard. And the still picture the live CD's first program has it draw.
  * The kernel's part is played by the functions below.   make test-screen */
 #include <errno.h>
 #include <stdarg.h>
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -36,12 +37,16 @@ static void new_screen(int w, int h, int bits)
 /* ---- The consoles ---- */
 
 static int front = 8, wanted, x_graphics, x_process, x_takes_after, when_released = -1;
+static int ours_graphics, ours_process, as_it_came = -1;        /* our own console, and how it was as it came to the front */
+static int flushed;
 
 static int fake_open(const char *path, int flags, ...)
 {
 	(void)flags;
 	if (!strcmp(path, "/dev/tty7"))
 		return X_FD;
+	if (!strcmp(path, "/dev/tty8"))
+		return OUR_FD;
 	if (strcmp(path, "/dev/fb0") || n < 0 || !s[n].there) {
 		errno = ENODEV;
 		return -1;
@@ -90,6 +95,14 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 		((struct vt_stat *)arg)->v_active = front;
 		return 0;
 	}
+	if (fd == OUR_FD && what == KDSETMODE)
+		ours_graphics = (long)arg == KD_GRAPHICS;
+	if (fd == OUR_FD && what == VT_SETMODE)
+		ours_process = ((struct vt_mode *)arg)->mode == VT_PROCESS;
+	if (fd == TTY0_FD && what == VT_ACTIVATE) {
+		front = (int)(long)arg;
+		as_it_came = ours_graphics && ours_process;
+	}
 	if (fd == X_FD && what == KDSETMODE)
 		x_graphics = (long)arg == KD_GRAPHICS;
 	if (fd == X_FD && what == VT_GETMODE)
@@ -108,10 +121,21 @@ static void *fake_mmap(void *a, size_t len, int prot, int flags, int fd, off_t o
 }
 
 /* (A screen that's gone: freed as it's let go, so that drawing on it afterwards is caught.) */
+static uint32_t picture(int *spilt);
+static uint32_t still_picture;          /* what was on the last one */
 static int fake_munmap(void *a, size_t len)
 {
+	int spilt;
 	(void)len;
+	if (n >= 0 && a == s[n].mem)
+		still_picture = picture(&spilt);
 	free(a);
+	return 0;
+}
+
+static int fake_fsync(int fd)
+{
+	flushed += fd == SCREEN_FD + n;
 	return 0;
 }
 
@@ -145,6 +169,7 @@ static int fake_gettime(int which, struct timespec *t)
 #define ioctl fake_ioctl
 #define mmap fake_mmap
 #define munmap fake_munmap
+#define fsync fake_fsync
 #define usleep fake_usleep
 #define clock_gettime fake_gettime
 #define SPLASH_TEST
@@ -173,6 +198,17 @@ static uint32_t picture(int *spilt)
 			*spilt += row[x] != 0x5a;
 	}
 	return h;
+}
+
+/* Someone looking at the newest screen, all the time. */
+static unsigned char *as_it_was;
+static volatile int eye_shut, looks, changed;
+static void *eye(void *mem)
+{
+	size_t size = (size_t)s[n].pitch * s[n].h;
+	for (; !eye_shut; looks++)
+		changed += memcmp(mem, as_it_was, size) != 0;
+	return NULL;
 }
 
 /* What a boot that had that screen from the start would show. */
@@ -224,6 +260,37 @@ int main(void)
 	close_screen();
 	new_screen(1024, 768, 8);
 	check("one we can't draw on (8 bits)", keep_screen() == 0 && !fb && open_now == 0);
+
+	/* The still picture, before there's a system: the same as the one that comes after it. */
+	words_at = 0;
+	new_screen(1024, 768, 32);
+	front = 1;
+	check("the still picture is drawn", !draw_still());
+	check("...it's shown, and the screen let go", flushed == 1 && !fb && open_now == 0);
+	check("...on the console that's in front", front == 1 && !ours_graphics && as_it_came == -1);
+	check("...and it's the one the start-up screen begins with", still_picture == from_the_start(1024, 768, 32, 0, 0));
+	size_t size = (size_t)s[n].pitch * s[n].h;
+	as_it_was = malloc(size);
+	if (!as_it_was)
+		return 2;
+	memcpy(as_it_was, s[n].mem, size);
+	pthread_t other;
+	if (pthread_create(&other, NULL, eye, s[n].mem))
+		return 2;
+	for (int i = 0; i < 40 || (looks < 20 && i < 4000); i++)
+		draw_all();
+	eye_shut = 1;
+	pthread_join(other, NULL);
+	check("...drawn over itself, it's never seen to change", looks >= 20 && !changed);
+	free(as_it_was);
+	close_screen();
+	new_screen(1024, 768, 8);
+	check("none at 8 bits", draw_still() && !fb && open_now == 0 && flushed == 1);
+
+	/* Our console. */
+	tty0 = TTY0_FD;
+	check("a console of our own", !take_console() && tty == OUR_FD && front == 8);
+	check("...in graphics mode before it comes to the front: what's on the screen stays", as_it_came == 1);
 
 	/* Open Firmware's 8 bits, and the driver's screen later, or never. */
 	char dir[] = "/var/tmp/g4-splash-XXXXXX";
