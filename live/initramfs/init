@@ -24,7 +24,7 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null
 rescue() {
 	echo
 	echo "g4linux: $*"
-	echo "g4linux: starting a rescue shell (type 'exit' to try booting anyway)"
+	echo "g4linux: starting a rescue shell (type 'exit' to go on)"
 	setsid cttyhack sh
 }
 
@@ -103,6 +103,7 @@ found=
 others=
 hfs_loaded=
 firewire_loaded=
+while [ -z "$found" ]; do          # (again after the rescue shell: the disc may be there by then)
 for try in $(seq 1 60); do
 	[ "$try" -lt 5 ] || firewire_modules
 	for dev in /dev/sr* /dev/sd* /dev/hd* /dev/vd*; do
@@ -119,7 +120,9 @@ for try in $(seq 1 60); do
 	done
 	sleep 1
 done
-[ -n "$found" ] || rescue "no G4 Linux CD or USB stick found"
+[ -n "$found" ] || rescue "no G4 Linux CD or USB stick found (\"exit\" looks for it again)"
+[ -n "$found" ] || [ ! -f /mnt/cdrom/g4linux/root.sfs ] || found="/mnt/cdrom, mounted by hand"
+done
 say "found it on $found"
 
 mount -t squashfs -o loop,ro /mnt/cdrom/g4linux/root.sfs /mnt/lower ||

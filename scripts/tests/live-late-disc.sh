@@ -11,11 +11,13 @@
 #   older:  another G4 Linux disc is there too: in the drive, with this one's image on a stick; on a stick,
 #           with this disc going into a drive half way through; and alone. This one's own system is started
 #           each time it's there, and the other one only when it isn't
+#   rescue: no disc for so long that the rescue shell comes; then it goes in, and "exit" finds it (or
+#           takes the one mounted by hand)
 # The disc's system is a few lines that say they ran. (The late disc goes into a USB drive:
 # the emulator's own, once opened while it's empty, has the kernel turn its interrupt off,
 # "nobody cared", and works no more until the next start.)
 # Runs inside the forge VM, with the build root's static busybox (or BUSYBOX=FILE):
-#   scripts/tests/live-late-disc.sh [normal|late|stick|older]     -> PASS or FAIL, log in out/logs/
+#   scripts/tests/live-late-disc.sh [normal|late|stick|older|rescue]     -> PASS or FAIL, log in out/logs/
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -53,7 +55,7 @@ mac() {
     -kernel "$ROOT/out/kernel/current/vmlinux" -initrd "$T/initramfs.xz" \
     -append "g4linux.live splash console=ttyS0 loglevel=4" "$@" \
     -monitor "unix:$T/monitor,server=on,wait=off" \
-    -display none -serial "file:$LOG" 2>"$T/qemu.err" &
+    -display none -chardev "socket,id=line,path=$T/line,server=on,wait=off,logfile=$LOG" -serial chardev:line 2>"$T/qemu.err" &
   qpid=$!
 }
 cd="if=none,id=cd,media=cdrom,readonly=on"; inside="ide-cd,bus=ide.1,unit=0,drive=cd"
@@ -135,5 +137,17 @@ if [ "${1:-older}" = older ]; then
   mac -drive "$cd,format=raw,file=$T/older.iso" -device "$inside"
   says 300 "the OLDER system runs"; check $? "an older one alone: taken in the end"
   grep -a "another G4 Linux\|looking on FireWire\|system runs" "$LOG"; off
+fi
+if [ "${1:-rescue}" = rescue ]; then
+  mac -drive "$cd" -device usb-storage,drive=cd
+  says 600 "starting a rescue shell"; check $? "no disc: after a minute, the rescue shell"
+  put_in; sleep 3; printf 'exit\n' | socat - "UNIX-CONNECT:$T/line" > /dev/null
+  says 90 "the disc's system runs"; check $? "the disc goes in, \"exit\": it's found, and its system starts"
+  off
+  mac -drive "$cd" -device usb-storage,drive=cd
+  says 600 "starting a rescue shell"; put_in; sleep 3
+  printf 'mount -t iso9660 -o ro /dev/sr0 /mnt/cdrom\nexit\n' | socat - "UNIX-CONNECT:$T/line" > /dev/null
+  says 90 "found it on /mnt/cdrom" && says 90 "the disc's system runs"; check $? "or it's mounted there by hand: that one is taken"
+  off
 fi
 exit "$fail"
