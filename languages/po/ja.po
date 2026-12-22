@@ -50,69 +50,69 @@ msgid "About %s"
 msgstr "%sについて"
 
 # unreviewed
-#: calculator/tape.c:140
-#: calculator/tape.c:313
-msgid "Paper Tape"
-msgstr "計算テープ"
-
-# unreviewed
-#: calculator/tape.c:165
-msgid "Clear"
-msgstr "消去"
-
-# unreviewed
-#: calculator/tape.c:166
-msgid "Save As…"
-msgstr "別名で保存…"
-
-# unreviewed
-#: calculator/tape.c:167
-msgid "Print…"
-msgstr "プリント…"
-
-# unreviewed
-#: calculator/tape.c:168
-msgid "Clear the tape"
-msgstr "テープを消去"
-
-# unreviewed
-#: calculator/tape.c:228
-msgid "Save Paper Tape"
-msgstr "計算テープを保存"
-
-# unreviewed
-#: calculator/tape.c:229
-msgid "Save"
-msgstr "保存"
-
-# unreviewed
-#: calculator/tape.c:232
-msgid "Paper Tape.txt"
-msgstr "計算テープ.txt"
-
-# unreviewed
-#: calculator/tape.c:240
-msgid "The paper tape couldn't be saved."
-msgstr "計算テープを保存できませんでした。"
-
-# unreviewed
 #. A program's name.
 #: calculator/g4-calculator.desktop:3
 #: calculator/g4-calculator.desktop:4
-#: calculator/tape.c:242
-#: calculator/tape.c:327
-#: calculator/window.c:1119
-#: calculator/window.c:844
+#: calculator/main.c:100
+#: calculator/tape.c:259
+#: calculator/tape.c:344
+#: calculator/window.c:1118
 msgid "Calculator"
 msgstr "計算機"
 
 # unreviewed
-#: calculator/tape.c:290
+#: calculator/tape.c:157
+#: calculator/tape.c:330
+msgid "Paper Tape"
+msgstr "計算テープ"
+
+# unreviewed
+#: calculator/tape.c:182
+msgid "Clear"
+msgstr "消去"
+
+# unreviewed
+#: calculator/tape.c:183
+msgid "Save As…"
+msgstr "別名で保存…"
+
+# unreviewed
+#: calculator/tape.c:184
+msgid "Print…"
+msgstr "プリント…"
+
+# unreviewed
+#: calculator/tape.c:185
+msgid "Clear the tape"
+msgstr "テープを消去"
+
+# unreviewed
+#: calculator/tape.c:245
+msgid "Save Paper Tape"
+msgstr "計算テープを保存"
+
+# unreviewed
+#: calculator/tape.c:246
+msgid "Save"
+msgstr "保存"
+
+# unreviewed
+#: calculator/tape.c:249
+msgid "Paper Tape.txt"
+msgstr "計算テープ.txt"
+
+# unreviewed
+#: calculator/tape.c:257
+msgid "The paper tape couldn't be saved."
+msgstr "計算テープを保存できませんでした。"
+
+# unreviewed
+#: calculator/tape.c:307
 msgid "Calculator: Paper Tape"
 msgstr "計算機: 計算テープ"
 
 # unreviewed
-#: calculator/tape.c:325
+#: calculator/tape.c:342
 msgid "The paper tape couldn't be printed."
 msgstr "計算テープをプリントできませんでした。"
 
@@ -432,13 +432,13 @@ msgstr "編集"
 
 # unreviewed
 #: calculator/window.c:850
-#: calculator/window.c:917
+#: calculator/window.c:916
 msgid "Copy"
 msgstr "コピー"
 
 # unreviewed
 #: calculator/window.c:850
-#: calculator/window.c:918
+#: calculator/window.c:917
 msgid "Paste"
 msgstr "ペースト"
 
@@ -454,7 +454,7 @@ msgstr "表示"
 
 # unreviewed
 #: calculator/window.c:853
-#: calculator/window.c:920
+#: calculator/window.c:919
 msgid "Basic"
 msgstr "基本"
 
@@ -462,7 +462,7 @@ msgstr "基本"
 #. A program's name.
 #: calculator/g4-calculator.desktop:16
 #: calculator/window.c:853
-#: calculator/window.c:920
+#: calculator/window.c:919
 msgid "Scientific"
 msgstr "科学"
 
@@ -470,7 +470,7 @@ msgstr "科学"
 #. A program's name.
 #: calculator/g4-calculator.desktop:20
 #: calculator/window.c:854
-#: calculator/window.c:920
+#: calculator/window.c:919
 msgid "Programmer"
 msgstr "プログラマ"
 
@@ -586,27 +586,17 @@ msgstr "ウインドウ"
 
 # unreviewed
 #: calculator/window.c:865
-msgid "Minimise"
-msgstr "しまう"
-
-# unreviewed
-#: calculator/window.c:865
-msgid "Zoom"
-msgstr "拡大／縮小"
-
-# unreviewed
-#: calculator/window.c:866
-#: calculator/window.c:930
+#: calculator/window.c:929
 msgid "Show Paper Tape"
 msgstr "計算テープを表示"
 
 # unreviewed
-#: calculator/window.c:930
+#: calculator/window.c:929
 msgid "Hide Paper Tape"
 msgstr "計算テープを隠す"
 
 # unreviewed
-#: calculator/window.c:1135
+#: calculator/window.c:1134
 msgid "Click a bit to flip it"
 msgstr "ビットをクリックすると反転します"
 
@@ -618,568 +608,585 @@ msgid "Install G4 Linux on this Mac's disk"
 msgstr "このMacのディスクにG4 Linuxをインストール"
 
 # unreviewed
-#: setup/assistant.c:105
+#: setup/assistant.c:106
 #, c-format
 msgid "%s couldn't be started."
 msgstr "%sを起動できませんでした。"
 
 # unreviewed
-#: setup/assistant.c:180
+#: setup/assistant.c:181
 #, c-format
 msgid "Let's set up your %s. It takes a few minutes."
 msgstr "%sを設定しましょう。数分で終わります。"
 
 # unreviewed
-#: setup/assistant.c:181
+#: setup/assistant.c:182
 msgid "Welcome"
 msgstr "ようこそ"
 
 # unreviewed
-#: setup/assistant.c:184
+#: setup/assistant.c:185
 msgid "Kia ora, and welcome to G4 Linux 27 Tasman."
 msgstr "Kia ora。G4 Linux 27 Tasmanへようこそ。"
 
 # unreviewed
-#: setup/assistant.c:201
-#: setup/assistant.c:355
+#: setup/assistant.c:202
+#: setup/assistant.c:383
 msgid "New Zealand"
 msgstr "ニュージーランド"
 
 # unreviewed
-#: setup/assistant.c:202
+#: setup/assistant.c:203
 msgid "Australia"
 msgstr "オーストラリア"
 
 # unreviewed
-#: setup/assistant.c:203
+#: setup/assistant.c:204
 msgid "United Kingdom"
 msgstr "イギリス"
 
 # unreviewed
-#: setup/assistant.c:204
+#: setup/assistant.c:205
 msgid "Ireland"
 msgstr "アイルランド"
 
 # unreviewed
-#: setup/assistant.c:205
+#: setup/assistant.c:206
 msgid "United States"
 msgstr "アメリカ合衆国"
 
 # unreviewed
-#: setup/assistant.c:206
+#: setup/assistant.c:207
 msgid "Canada"
 msgstr "カナダ"
 
 # unreviewed
-#: setup/assistant.c:207
+#: setup/assistant.c:208
 msgid "South Africa"
 msgstr "南アフリカ"
 
 # unreviewed
-#: setup/assistant.c:208
+#: setup/assistant.c:209
 msgid "Singapore"
 msgstr "シンガポール"
 
 # unreviewed
-#: setup/assistant.c:209
+#: setup/assistant.c:210
 msgid "Germany"
 msgstr "ドイツ"
 
 # unreviewed
-#: setup/assistant.c:210
+#: setup/assistant.c:211
 msgid "Austria"
 msgstr "オーストリア"
 
 # unreviewed
-#: setup/assistant.c:211
+#: setup/assistant.c:212
 msgid "France"
 msgstr "フランス"
 
 # unreviewed
-#: setup/assistant.c:212
+#: setup/assistant.c:213
 msgid "Spain"
 msgstr "スペイン"
 
 # unreviewed
-#: setup/assistant.c:213
+#: setup/assistant.c:214
 msgid "Italy"
 msgstr "イタリア"
 
 # unreviewed
-#: setup/assistant.c:214
+#: setup/assistant.c:215
 msgid "Netherlands"
 msgstr "オランダ"
 
 # unreviewed
-#: setup/assistant.c:215
+#: setup/assistant.c:216
 msgid "Belgium"
 msgstr "ベルギー"
 
 # unreviewed
-#: setup/assistant.c:216
+#: setup/assistant.c:217
 msgid "Switzerland"
 msgstr "スイス"
 
 # unreviewed
-#: setup/assistant.c:217
+#: setup/assistant.c:218
 msgid "Portugal"
 msgstr "ポルトガル"
 
 # unreviewed
-#: setup/assistant.c:218
+#: setup/assistant.c:219
 msgid "Japan"
 msgstr "日本"
 
 # unreviewed
-#: setup/assistant.c:319
+#: setup/assistant.c:345
 msgid "Select Your Country or Region"
 msgstr "国または地域を選択"
 
 # unreviewed
-#: setup/assistant.c:320
+#: setup/assistant.c:346
 msgid "This sets your Mac's time zone, and how it writes dates, times and money."
 msgstr "Macの時間帯と、日付、時刻、通貨の書き方が決まります。"
 
 # unreviewed
-#: setup/assistant.c:332
+#: setup/assistant.c:358
 msgid "Time zone:"
 msgstr "時間帯:"
 
 # unreviewed
-#: setup/assistant.c:357
+#: setup/assistant.c:385
 msgid "British"
 msgstr "イギリス"
 
 # unreviewed
-#: setup/assistant.c:358
+#: setup/assistant.c:386
 msgid "German"
 msgstr "ドイツ"
 
 # unreviewed
-#: setup/assistant.c:359
+#: setup/assistant.c:387
 msgid "French"
 msgstr "フランス"
 
 # unreviewed
-#: setup/assistant.c:360
+#: setup/assistant.c:388
 msgid "Spanish"
 msgstr "スペイン"
 
 # unreviewed
-#: setup/assistant.c:361
+#: setup/assistant.c:389
 msgid "Italian"
 msgstr "イタリア"
 
 # unreviewed
-#: setup/assistant.c:362
+#: setup/assistant.c:390
 msgid "British (PC keyboard)"
 msgstr "イギリス（PCキーボード）"
 
 # unreviewed
-#: setup/assistant.c:363
+#: setup/assistant.c:391
 msgid "U.S. (PC keyboard)"
 msgstr "アメリカ（PCキーボード）"
 
 # unreviewed
-#: setup/assistant.c:364
+#: setup/assistant.c:392
 msgid "Swiss German"
 msgstr "スイス（ドイツ語）"
 
 # unreviewed
-#: setup/assistant.c:365
+#: setup/assistant.c:393
 msgid "Swiss French"
 msgstr "スイス（フランス語）"
 
 # unreviewed
-#: setup/assistant.c:366
+#: setup/assistant.c:394
 msgid "Portuguese"
 msgstr "ポルトガル"
 
 # unreviewed
-#: setup/assistant.c:367
+#: setup/assistant.c:395
 msgid "Japanese"
 msgstr "日本語"
 
 # unreviewed
-#: setup/assistant.c:471
-msgid "Select Your Keyboard"
-msgstr "キーボードを選択"
-
-# unreviewed
-#: setup/assistant.c:474
-#, c-format
-msgid "This %s's keyboard is the international (ISO) kind, with a key beside the left Shift."
-msgstr "この%sのキーボードは国際配列（ISO）で、左Shiftキーの隣にキーが1つあります。"
-
-# unreviewed
-#: setup/assistant.c:475
-#, c-format
-msgid "This %s's keyboard is the American (ANSI) kind, as New Zealand's are."
-msgstr "この%sのキーボードは、ニュージーランドと同じアメリカ配列（ANSI）です。"
-
-# unreviewed
-#: setup/assistant.c:476
-#, c-format
-msgid "This %s's keyboard is the Japanese (JIS) kind. Choose the layout nearest to it."
-msgstr "この%sのキーボードは日本語配列（JIS）です。最も近い配列を選択してください。"
-
-# unreviewed
-#: setup/assistant.c:477
-msgid "Choose the layout printed on your keyboard."
-msgstr "キーボードに印刷されている配列を選択してください。"
-
-# unreviewed
-#: setup/assistant.c:479
+#: setup/assistant.c:480
 #, c-format
 msgid "To type %s, hold the small Enter key beside the arrow keys."
 msgstr "%sを入力するには、矢印キーの隣にある小さなEnterキーを押したままにします。"
 
 # unreviewed
-#: setup/assistant.c:490
+#: setup/assistant.c:512
+msgid "Select Your Keyboard"
+msgstr "キーボードを選択"
+
+# unreviewed
+#: setup/assistant.c:515
+#, c-format
+msgid "This %s's keyboard is the international (ISO) kind, with a key beside the left Shift."
+msgstr "この%sのキーボードは国際配列（ISO）で、左Shiftキーの隣にキーが1つあります。"
+
+# unreviewed
+#: setup/assistant.c:516
+#, c-format
+msgid "This %s's keyboard is the American (ANSI) kind, as New Zealand's are."
+msgstr "この%sのキーボードは、ニュージーランドと同じアメリカ配列（ANSI）です。"
+
+# unreviewed
+#: setup/assistant.c:517
+#, c-format
+msgid "This %s's keyboard is the Japanese (JIS) kind. Choose the layout nearest to it."
+msgstr "この%sのキーボードは日本語配列（JIS）です。最も近い配列を選択してください。"
+
+# unreviewed
+#: setup/assistant.c:518
+msgid "Choose the layout printed on your keyboard."
+msgstr "キーボードに印刷されている配列を選択してください。"
+
+# unreviewed
+#: setup/assistant.c:531
 msgid "Type here to try your keyboard"
 msgstr "ここに入力してキーボードを試せます"
 
 # unreviewed
-#: setup/assistant.c:611
+#: setup/assistant.c:654
 msgid "(no name)"
 msgstr "（名前なし）"
 
 # unreviewed
-#: setup/assistant.c:672
+#: setup/assistant.c:715
 #, c-format
 msgid "Join “%s”"
 msgstr "“%s”に接続"
 
 # unreviewed
-#: setup/assistant.c:675
+#: setup/assistant.c:718
 #, c-format
 msgid "Type the password for “%s”, then Join."
 msgstr "“%s”のパスワードを入力し、“接続”をクリックしてください。"
 
 # unreviewed
-#: setup/assistant.c:676
+#: setup/assistant.c:719
 #, c-format
 msgid "“%s” is open: no password needed."
 msgstr "“%s”はパスワードなしで接続できます。"
 
 # unreviewed
-#: setup/assistant.c:698
+#: setup/assistant.c:741
 msgid "This Mac is connected by Ethernet. You can join Wi-Fi later from the menu bar."
 msgstr "このMacはEthernetで接続されています。Wi-Fiにはあとでメニューバーから接続できます。"
 
 # unreviewed
-#: setup/assistant.c:700
+#: setup/assistant.c:743
 msgid "This PowerBook's AirPort card is the first kind, which can't join today's networks safely. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), then join from the menu bar."
 msgstr "このPowerBookのAirPortカードは初代のもので、現在のネットワークに安全に接続できません。EthernetケーブルまたはUSB Wi-Fiアダプタを接続し（使えるものは“ヘルプ”にあります）、メニューバーから接続してください。"
 
 # unreviewed
-#: setup/assistant.c:702
+#: setup/assistant.c:745
 msgid "No Wi-Fi was found. Connect an Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), or join a network later from the menu bar."
 msgstr "Wi-Fiが見つかりませんでした。EthernetケーブルまたはUSB Wi-Fiアダプタを接続するか（使えるものは“ヘルプ”にあります）、あとでメニューバーから接続してください。"
 
 # unreviewed
-#: setup/assistant.c:749
-#: setup/assistant.c:825
+#: setup/assistant.c:792
+#: setup/assistant.c:868
 #, c-format
 msgid "Connected to “%s”."
 msgstr "“%s”に接続しました。"
 
 # unreviewed
-#: setup/assistant.c:750
+#: setup/assistant.c:793
 msgid "Choose a network to join."
 msgstr "ネットワークを選択してください。"
 
 # unreviewed
-#: setup/assistant.c:750
+#: setup/assistant.c:793
 msgid "Looking for networks…"
 msgstr "ネットワークを探しています…"
 
 # unreviewed
-#: setup/assistant.c:818
+#: setup/assistant.c:861
 #, c-format
 msgid "Couldn't join “%s”. %s"
 msgstr "“%s”に接続できませんでした。%s"
 
 # unreviewed
-#: setup/assistant.c:821
+#: setup/assistant.c:864
 msgid "Check the password and try again."
 msgstr "パスワードを確認して、もう一度試してください。"
 
 # unreviewed
-#: setup/assistant.c:821
+#: setup/assistant.c:864
 msgid "Move closer to it, or try again."
 msgstr "もっと近づくか、もう一度試してください。"
 
 # unreviewed
-#: setup/assistant.c:840
+#: setup/assistant.c:883
 msgid "A Wi-Fi password has at least 8 characters."
 msgstr "Wi-Fiのパスワードは8文字以上です。"
 
 # unreviewed
-#: setup/assistant.c:849
+#: setup/assistant.c:892
 #, c-format
 msgid "Joining “%s”…"
 msgstr "“%s”に接続しています…"
 
 # unreviewed
-#: setup/assistant.c:892
+#: setup/assistant.c:935
 msgid "Select Your Wi-Fi Network"
 msgstr "Wi-Fiネットワークを選択"
 
 # unreviewed
-#: setup/assistant.c:893
+#: setup/assistant.c:936
 msgid "Join a network now to get updates and the App Store. You can also do it later from the menu bar."
 msgstr "今接続すると、アップデートとApp Storeを利用できます。あとでメニューバーから接続することもできます。"
 
 # unreviewed
-#: setup/assistant.c:904
+#: setup/assistant.c:947
 msgid "Password"
 msgstr "パスワード"
 
 # unreviewed
-#: setup/assistant.c:908
+#: setup/assistant.c:951
 msgid "Join"
 msgstr "接続"
 
 # unreviewed
-#: setup/assistant.c:1095
+#: setup/assistant.c:1144
 msgid "Create a Computer Account"
 msgstr "コンピュータアカウントを作成"
 
 # unreviewed
-#: setup/assistant.c:1096
+#: setup/assistant.c:1145
 msgid "Fill out the following to make your account. Its password also unlocks Passwords, where G4 Linux keeps your other passwords."
 msgstr "次の項目を入力してアカウントを作成します。このパスワードで“パスワード”も開きます。G4 Linuxはほかのパスワードをそこに保管します。"
 
 # unreviewed
-#: setup/assistant.c:1110
+#: setup/assistant.c:1159
 msgid "Click to choose"
 msgstr "クリックして選択"
 
 # unreviewed
-#: setup/assistant.c:1120
+#: setup/assistant.c:1169
 msgid "Full name:"
 msgstr "フルネーム:"
 
 # unreviewed
-#: setup/assistant.c:1120
+#: setup/assistant.c:1169
 msgid "Your name"
 msgstr "あなたの名前"
 
 # unreviewed
-#: setup/assistant.c:1121
+#: setup/assistant.c:1170
 msgid "Account name:"
 msgstr "アカウント名:"
 
 # unreviewed
-#: setup/assistant.c:1123
+#: setup/assistant.c:1172
 msgid "Your login, and the name of your home folder."
 msgstr "ログイン名とホームフォルダの名前になります。"
 
 # unreviewed
-#: setup/assistant.c:1125
+#: setup/assistant.c:1174
 msgid "Password:"
 msgstr "パスワード:"
 
 # unreviewed
-#: setup/assistant.c:1125
+#: setup/assistant.c:1174
 msgid "Required"
 msgstr "必須"
 
 # unreviewed
-#: setup/assistant.c:1126
+#: setup/assistant.c:1175
 msgid "Verify:"
 msgstr "確認:"
 
 # unreviewed
-#: setup/assistant.c:1126
+#: setup/assistant.c:1175
 msgid "Type it again"
 msgstr "もう一度入力"
 
 # unreviewed
-#: setup/assistant.c:1139
+#: setup/assistant.c:1188
 msgid "This account administers the Mac: its password is asked for before changes to the system."
 msgstr "このアカウントはMacの管理者です。システムを変更する前にパスワードを求められます。"
 
 # unreviewed
-#: setup/assistant.c:1159
+#: setup/assistant.c:1223
 msgid "Type your name."
 msgstr "名前を入力してください。"
 
 # unreviewed
-#: setup/assistant.c:1161
+#: setup/assistant.c:1225
 msgid "Your name can't have a colon or a comma in it."
 msgstr "名前にコロンやコンマは使えません。"
 
 # unreviewed
-#: setup/assistant.c:1163
+#: setup/assistant.c:1227
 msgid "Use lower-case letters and digits for the account name, starting with a letter."
 msgstr "アカウント名には英小文字と数字を使い、英字で始めてください。"
 
 # unreviewed
-#: setup/assistant.c:1165
+#: setup/assistant.c:1229
 msgid "That account name is taken: choose another."
 msgstr "そのアカウント名はすでに使われています。別の名前を選んでください。"
 
 # unreviewed
-#: setup/assistant.c:1167
+#: setup/assistant.c:1231
 msgid "Choose a password of at least 4 characters."
 msgstr "4文字以上のパスワードを選んでください。"
 
 # unreviewed
-#: setup/assistant.c:1169
+#: setup/assistant.c:1233
 msgid "The two passwords are different. Type them again."
 msgstr "2つのパスワードが一致しません。もう一度入力してください。"
 
 # unreviewed
-#: setup/assistant.c:1246
+#: setup/assistant.c:1313
 msgid "Couldn't make a folder for your login passwords' service."
 msgstr "ログインパスワードのサービス用フォルダを作成できませんでした。"
 
 # unreviewed
-#: setup/assistant.c:1286
+#: setup/assistant.c:1353
 msgid "Your login passwords couldn't be set up. The login window sets them up at your first login instead."
 msgstr "ログインパスワードを設定できませんでした。最初にログインするときに、ログインウインドウが設定します。"
 
 # unreviewed
-#: setup/assistant.c:1342
+#: setup/assistant.c:1411
 msgid "Setting the keyboard, time zone and computer name…"
 msgstr "キーボード、時間帯、コンピュータ名を設定しています…"
 
 # unreviewed
-#: setup/assistant.c:1347
+#: setup/assistant.c:1416
 msgid "Setting how dates, times and money are written…"
 msgstr "日付、時刻、通貨の書き方を設定しています…"
 
 # unreviewed
-#: setup/assistant.c:1370
+#: setup/assistant.c:1439
 msgid "Couldn't write the language's settings."
 msgstr "言語の設定を書き込めませんでした。"
 
 # unreviewed
-#: setup/assistant.c:1376
+#: setup/assistant.c:1445
 msgid "Making your account…"
 msgstr "アカウントを作成しています…"
 
 # unreviewed
-#: setup/assistant.c:1401
+#: setup/assistant.c:1473
 msgid "The account was made, but can't be found."
 msgstr "アカウントは作成されましたが、見つかりません。"
 
+#: setup/assistant.c:1504
+msgid "Bringing your files…"
+msgstr ""
+
 # unreviewed
-#: setup/assistant.c:1429
+#: setup/assistant.c:1513
 msgid "Setting up your login passwords…"
 msgstr "ログインパスワードを設定しています…"
 
 # unreviewed
-#: setup/assistant.c:1453
+#: setup/assistant.c:1538
 msgid "Something went wrong."
 msgstr "問題が起きました。"
 
+#: setup/assistant.c:1550
+msgid "Your account is made, but your files aren’t all in it."
+msgstr ""
+
 # unreviewed
-#: setup/assistant.c:1465
+#: setup/assistant.c:1550
 msgid "Your account couldn't be made."
 msgstr "アカウントを作成できませんでした。"
 
 # unreviewed
-#: setup/assistant.c:1490
+#: setup/assistant.c:1601
 #, c-format
 msgid "Setting Up Your %s"
 msgstr "%sを設定しています"
 
 # unreviewed
-#: setup/assistant.c:1501
+#: setup/assistant.c:1612
+#: setup/installer.c:905
 msgid "Try Again"
 msgstr "やり直す"
 
+#: setup/assistant.c:1616
+msgid "Choose Other Files…"
+msgstr ""
+
+#: setup/assistant.c:1620
+msgid "Go On Without Them"
+msgstr ""
+
 # unreviewed
-#: setup/assistant.c:1520
+#: setup/assistant.c:1640
 #, c-format
 msgid "Your %s Is Ready"
 msgstr "%sの準備ができました"
 
 # unreviewed
-#: setup/assistant.c:1522
+#: setup/assistant.c:1642
 msgid "G4 Linux welcomes you next, then helps you choose how it looks."
 msgstr "次に、G4 Linuxからのごあいさつのあと、外観を選びます。"
 
 # unreviewed
-#: setup/assistant.c:1535
+#: setup/assistant.c:1666
 msgid "Blue"
 msgstr "ブルー"
 
 # unreviewed
-#: setup/assistant.c:1535
+#: setup/assistant.c:1666
 msgid "Purple"
 msgstr "パープル"
 
 # unreviewed
-#: setup/assistant.c:1535
+#: setup/assistant.c:1666
 msgid "Pink"
 msgstr "ピンク"
 
 # unreviewed
-#: setup/assistant.c:1536
+#: setup/assistant.c:1667
 msgid "Red"
 msgstr "レッド"
 
 # unreviewed
-#: setup/assistant.c:1536
+#: setup/assistant.c:1667
 msgid "Orange"
 msgstr "オレンジ"
 
 # unreviewed
-#: setup/assistant.c:1536
+#: setup/assistant.c:1667
 msgid "Yellow"
 msgstr "イエロー"
 
 # unreviewed
-#: setup/assistant.c:1537
+#: setup/assistant.c:1668
 msgid "Green"
 msgstr "グリーン"
 
 # unreviewed
-#: setup/assistant.c:1537
+#: setup/assistant.c:1668
 msgid "Graphite"
 msgstr "グラファイト"
 
 # unreviewed
-#: setup/assistant.c:1705
+#: setup/assistant.c:1846
 msgid "Choose Your Look"
 msgstr "外観モードを選択"
 
 # unreviewed
-#: setup/assistant.c:1706
+#: setup/assistant.c:1847
 msgid "Select an appearance to see how it looks. You can change it later in System Settings."
 msgstr "選択すると、見た目を確認できます。あとで“システム設定”で変更できます。"
 
 # unreviewed
-#: setup/assistant.c:1709
+#: setup/assistant.c:1850
 msgid "Light"
 msgstr "ライト"
 
 # unreviewed
-#: setup/assistant.c:1709
+#: setup/assistant.c:1850
 msgid "Dark"
 msgstr "ダーク"
 
 # unreviewed
-#: setup/assistant.c:1709
+#: setup/assistant.c:1850
 msgid "Auto"
 msgstr "自動"
 
 # unreviewed
-#: setup/assistant.c:1725
+#: setup/assistant.c:1866
 msgid "Auto is Light by day and Dark from sunset, where you are."
 msgstr "“自動”では、昼間はライト、現在地の日の入りからはダークになります。"
 
 # unreviewed
-#: setup/assistant.c:1730
+#: setup/assistant.c:1871
 msgid "Accent colour:"
 msgstr "アクセントカラー:"
 
 # unreviewed
-#: setup/assistant.c:1851
+#: setup/assistant.c:1992
 #, c-format
 msgid ""
 "<b>%s</b>\n"
@@ -1189,7 +1196,7 @@ msgstr ""
 "写真: %s · %s"
 
 # unreviewed
-#: setup/assistant.c:1852
+#: setup/assistant.c:1993
 msgid ""
 "<b>AltiVec</b>\n"
 "G4 Linux's own, after the G4's vector engine"
@@ -1198,7 +1205,7 @@ msgstr ""
 "G4 Linux制作。G4のベクトル演算ユニットにちなんで"
 
 # unreviewed
-#: setup/assistant.c:1853
+#: setup/assistant.c:1994
 msgid ""
 "<b>Tasman</b>\n"
 "G4 Linux's own"
@@ -1207,101 +1214,216 @@ msgstr ""
 "G4 Linux制作"
 
 # unreviewed
-#: setup/assistant.c:1892
+#: setup/assistant.c:2033
 msgid "Choose Your Desktop Picture"
 msgstr "壁紙を選択"
 
 # unreviewed
-#: setup/assistant.c:1893
+#: setup/assistant.c:2034
 msgid "Photographs of the Tasman, where G4 Linux 27 takes its name."
 msgstr "G4 Linux 27の名前の由来、タスマン地方の写真です。"
 
 # unreviewed
-#: setup/assistant.c:1947
+#: setup/assistant.c:2088
 msgid "Help Improve G4 Linux"
 msgstr "G4 Linuxの改善に協力"
 
 # unreviewed
-#: setup/assistant.c:1948
+#: setup/assistant.c:2089
 msgid "G4 Linux is tuned for each G4, model by model. A report about this Mac helps the team make it run better on yours."
 msgstr "G4 LinuxはG4の機種ごとに調整されています。このMacのレポートは、お使いの機種での動作をよくするのに役立ちます。"
 
 # unreviewed
-#: setup/assistant.c:1954
+#: setup/assistant.c:2095
 msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, the drivers in use, and their error messages."
 msgstr "<b>レポートに含まれるもの:</b> このMacの機種、プロセッサ、グラフィックス・サウンド・Wi-Fiのチップ、使用中のドライバとそのエラーメッセージ。"
 
 # unreviewed
-#: setup/assistant.c:1957
+#: setup/assistant.c:2098
 msgid "<b>It never has:</b> your name, your files, your passwords, the computer's name, network names, or hardware addresses."
 msgstr "<b>決して含まれないもの:</b> 名前、ファイル、パスワード、コンピュータ名、ネットワーク名、ハードウェアアドレス。"
 
 # unreviewed
-#: setup/assistant.c:1961
+#: setup/assistant.c:2102
 msgid "Share a report about this Mac with the G4 Linux team"
 msgstr "このMacのレポートをG4 Linuxチームに送信"
 
 # unreviewed
-#: setup/assistant.c:1966
+#: setup/assistant.c:2107
 msgid "It's sent once, to G4 Linux's website, as setup finishes. Your password is asked for, because the report reads the system's logs."
 msgstr "設定の終了時に、G4 LinuxのWebサイトへ一度だけ送信します。システムの記録を読むため、パスワードの入力を求められます。"
 
 # unreviewed
-#: setup/assistant.c:1993
+#: setup/assistant.c:2134
 #, c-format
 msgid "Your %s is ready. Enjoy G4 Linux."
 msgstr "%sの準備ができました。G4 Linuxをお楽しみください。"
 
 # unreviewed
-#: setup/assistant.c:1994
+#: setup/assistant.c:2135
 msgid "You're All Set"
 msgstr "設定完了"
 
 # unreviewed
-#: setup/assistant.c:2000
+#: setup/assistant.c:2141
 msgid "<b>System Settings</b>, in the Dock, has everything you chose here, and more."
 msgstr "Dockの<b>システム設定</b>には、ここで選んだ項目のすべてと、そのほかの設定があります。"
 
 # unreviewed
-#: setup/assistant.c:2001
+#: setup/assistant.c:2142
 msgid "<b>Software Update</b> brings each new G4 Linux, big and small, from the menu bar."
 msgstr "<b>ソフトウェアアップデート</b>は、大小すべての新しいG4 Linuxをメニューバーから届けます。"
 
 # unreviewed
-#: setup/assistant.c:2002
+#: setup/assistant.c:2143
 msgid "<b>The App Store</b> has more programs, made to run well on a G4."
 msgstr "<b>App Store</b>には、G4で快適に動くように作られたプログラムがさらにあります。"
 
 # unreviewed
-#: setup/assistant.c:2166
-#: setup/assistant.c:2265
-#: setup/assistant.c:2379
-#: setup/installer.c:1102
-#: setup/installer.c:1301
+#: setup/assistant.c:2308
+#: setup/assistant.c:2410
+#: setup/assistant.c:2524
+#: setup/installer.c:1186
+#: setup/installer.c:1413
 msgid "Continue"
 msgstr "続ける"
 
 # unreviewed
-#: setup/assistant.c:2168
+#: setup/assistant.c:2310
 msgid "Continue Without Wi-Fi"
 msgstr "Wi-Fiなしで続ける"
 
 # unreviewed
-#: setup/assistant.c:2245
-#: setup/assistant.c:2378
+#: setup/assistant.c:2389
+#: setup/assistant.c:2523
 msgid "Back"
 msgstr "戻る"
 
 # unreviewed
-#: setup/assistant.c:2273
+#: setup/assistant.c:2418
 msgid "Get Started"
 msgstr "始める"
 
 # unreviewed
-#: setup/assistant.c:2311
-#: setup/assistant.c:2339
+#. A program's name.
+#: Assistant.desktop:3
+#: setup/Setup
+#: setup/assistant.c:2456
+#: setup/assistant.c:2484
 msgid "Setup Assistant"
 msgstr "設定アシスタント"
+
+#: setup/bring.h:86
+msgid "Don’t bring anything"
+msgstr ""
+
+#: setup/bring.h:86
+msgid "Start with an empty home folder."
+msgstr ""
+
+#: setup/bring.h:104
+msgid "a disk with no name"
+msgstr ""
+
+#: setup/bring.h:106
+#, c-format
+msgid "The files in “%s”"
+msgstr ""
+
+#: setup/bring.h:106
+#, c-format
+msgid "%s’s files"
+msgstr ""
+
+#: setup/bring.h:109
+#, c-format
+msgid "A copy of a home folder, on %s"
+msgstr ""
+
+#. a backup: the Mac it is of, its day, the disk it is on
+#: setup/bring.h:111
+#, c-format
+msgid "%s, %s, on %s"
+msgstr ""
+
+#: setup/bring.h:121
+msgid "Files are copied, and stay on the disk too."
+msgstr ""
+
+#: setup/bring.h:122
+msgid "Connect the disk with your backup, or with a copy of your home folder. It’s listed here when it’s found."
+msgstr ""
+
+#: setup/bring.h:206
+msgid "Bring Your Files From a Backup"
+msgstr ""
+
+#: setup/bring.h:207
+msgid "Were your files on this Mac before, or on another one? They can be put in your new account now."
+msgstr ""
+
+#: setup/bring.h:265
+#, c-format
+msgid "They need %s, and this Mac’s disk has room for %s. Choose “Don’t bring anything”, and copy what you want from the disk later, in Files."
+msgstr ""
+
+#: setup/bring.h:268
+msgid "That disk isn’t connected any more."
+msgstr ""
+
+#: setup/bring.h:268
+#: setup/bring.h:291
+msgid "Those files can’t be read."
+msgstr ""
+
+#: setup/bring.h:294
+msgid "Seeing how much there is…"
+msgstr ""
+
+#: setup/bring.h:327
+msgid "Your files couldn’t be brought: g4-backup didn’t start."
+msgstr ""
+
+#: setup/bring.h:338
+#, c-format
+msgid "Bringing your files: %d%%. This can take a while."
+msgstr ""
+
+#: setup/bring.h:343
+msgid "Checking that they’re all here…"
+msgstr ""
+
+#: setup/bring.h:358
+#, c-format
+msgid "%d thing couldn’t be brought from the backup. A file in your home folder says which."
+msgid_plural "%d things couldn’t be brought from the backup. A file in your home folder lists them."
+msgstr[0] ""
+msgstr[1] ""
+
+#: setup/bring.h:361
+#, c-format
+msgid "What had been brought first is in the folder “%s” in your home folder."
+msgstr ""
+
+#: setup/bring.h:365
+msgid "Old Mac programs and fonts can have a hidden part (a resource fork). G4 Linux can’t see those on this disk, so keep it until you’ve checked them."
+msgstr ""
+
+#: setup/bring.h:372
+msgid "The disk was disconnected before all your files were here. Connect it again, then choose Try Again."
+msgstr ""
+
+#: setup/bring.h:373
+msgid "There isn’t enough room on this Mac for your files."
+msgstr ""
+
+#: setup/bring.h:374
+msgid "There are files in this account already, so nothing was brought into it. Yours are still on the disk."
+msgstr ""
+
+#: setup/bring.h:375
+msgid "Not all of your files could be brought. They’re still on the disk."
+msgstr ""
 
 # unreviewed
 #: setup/installer.c:38
@@ -1310,7 +1432,7 @@ msgstr "はじめに"
 
 # unreviewed
 #: setup/installer.c:38
-#: setup/installer.c:628
+#: setup/installer.c:678
 msgid "Licence"
 msgstr "使用許諾"
 
@@ -1325,214 +1447,238 @@ msgid "Installation"
 msgstr "インストール"
 
 # unreviewed
-#: setup/installer.c:1041
+#: setup/installer.c:1125
 #: setup/installer.c:38
 msgid "Summary"
 msgstr "概要"
 
 # unreviewed
-#: setup/installer.c:109
+#: setup/installer.c:115
 msgid "Disk"
 msgstr "ディスク"
 
 # unreviewed
-#: setup/installer.c:125
+#: setup/installer.c:131
 #, c-format
 msgid "%s and %s"
 msgstr "%sと%s"
 
 # unreviewed
-#: setup/installer.c:211
-#: setup/installer.c:227
+#: setup/installer.c:231
+#: setup/installer.c:253
 msgid "The installer couldn't look at this Mac's disks."
 msgstr "インストーラはこのMacのディスクを調べられませんでした。"
 
 # unreviewed
-#: setup/installer.c:226
+#: setup/installer.c:249
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
+msgstr "インストーラが調べている間に、接続されているディスクが変わりました。ディスクは今のまま接続しておき、“やり直す”をクリックしてください。"
+
+# unreviewed
+#: setup/installer.c:252
 #, c-format
 msgid "The installer couldn't look at this Mac's disks: %s"
 msgstr "インストーラはこのMacのディスクを調べられませんでした: %s"
 
 # unreviewed
-#: setup/installer.c:248
+#: setup/installer.c:275
 #, c-format
 msgid "The installer couldn't start: %s"
 msgstr "インストーラを起動できませんでした: %s"
 
 # unreviewed
-#: setup/installer.c:299
+#: setup/installer.c:339
 msgid "Formatting"
 msgstr "フォーマット中"
 
 # unreviewed
-#: setup/installer.c:299
+#: setup/installer.c:339
 msgid "Copying the system from the CD"
 msgstr "CDからシステムをコピー中"
 
 # unreviewed
-#: setup/installer.c:299
+#: setup/installer.c:339
 msgid "Creating your account and applying the settings"
 msgstr "アカウントの作成と設定の適用中"
 
 # unreviewed
-#: setup/installer.c:300
+#: setup/installer.c:340
 msgid "Installing the boot loader (GRUB)"
 msgstr "ブートローダ（GRUB）をインストール中"
 
 # unreviewed
-#: setup/installer.c:300
+#: setup/installer.c:340
 msgid "Finishing"
 msgstr "仕上げ中"
 
 # unreviewed
-#: setup/installer.c:300
+#: setup/installer.c:340
 msgid "Done"
 msgstr "完了"
 
 # unreviewed
-#: setup/installer.c:300
+#: setup/installer.c:340
 msgid "No disk was found to install to."
 msgstr "インストールできるディスクが見つかりませんでした。"
 
+#: setup/installer.c:341
+msgid "G4 Linux is already being installed."
+msgstr ""
+
+#: setup/installer.c:342
+msgid "Part of the disc can't be read, so nothing was changed. Burn it again at a low speed (4x), or start from a USB stick."
+msgstr ""
+
 # unreviewed
-#: setup/installer.c:301
+#: setup/installer.c:343
 msgid "Copying the system failed."
 msgstr "システムのコピーに失敗しました。"
 
 # unreviewed
-#: setup/installer.c:301
+#: setup/installer.c:343
 msgid "Could not apply the settings."
 msgstr "設定を適用できませんでした。"
 
 # unreviewed
-#: setup/installer.c:301
+#: setup/installer.c:343
 msgid "Could not install GRUB."
 msgstr "GRUBをインストールできませんでした。"
 
 # unreviewed
-#: setup/installer.c:302
+#: setup/installer.c:344
 msgid "Could not write GRUB's menu."
 msgstr "GRUBのメニューを書き込めませんでした。"
 
 # unreviewed
-#: setup/installer.c:304
+#: setup/installer.c:346
 #, c-format
 msgid "%s isn't the disk you chose any more (was a disk unplugged, or plugged in?). It was left alone. Start the installer again."
 msgstr "%sは選択したディスクではなくなりました（ディスクを取り外したか、接続しましたか？）。このディスクには何もしていません。もう一度インストーラを開いてください。"
 
 # unreviewed
-#: setup/installer.c:305
+#: setup/installer.c:347
 #, c-format
 msgid "%s isn't the disk you chose any more (was a disk unplugged, or plugged in?). Nothing was changed. Start the installer again."
 msgstr "%sは選択したディスクではなくなりました（ディスクを取り外したか、接続しましたか？）。何も変更していません。もう一度インストーラを開いてください。"
 
 # unreviewed
-#: setup/installer.c:306
+#: setup/installer.c:348
 #, c-format
 msgid "There is no disk %s to install to."
 msgstr "インストール先のディスク%sがありません。"
 
 # unreviewed
-#: setup/installer.c:306
+#: setup/installer.c:348
 #, c-format
 msgid "Could not write a partition map on %s."
 msgstr "%sにパーティションマップを書き込めませんでした。"
 
 # unreviewed
-#: setup/installer.c:307
+#: setup/installer.c:349
 #, c-format
 msgid "Could not read the partitions on %s."
 msgstr "%sのパーティションを読み込めませんでした。"
 
 # unreviewed
-#: setup/installer.c:307
+#: setup/installer.c:349
 #, c-format
 msgid "Could not make the partitions on %s."
 msgstr "%sにパーティションを作成できませんでした。"
 
 # unreviewed
-#: setup/installer.c:308
+#: setup/installer.c:350
 #, c-format
 msgid "Could not tell which partitions on %s are the new ones, so nothing was formatted."
 msgstr "%sのどのパーティションが新しいものか判別できなかったため、何もフォーマットしていません。"
 
 # unreviewed
-#: setup/installer.c:309
+#: setup/installer.c:351
 #, c-format
 msgid "Could not format %s."
 msgstr "%sをフォーマットできませんでした。"
 
 # unreviewed
-#: setup/installer.c:309
+#: setup/installer.c:351
 #, c-format
 msgid "Could not mount %s."
 msgstr "%sをマウントできませんでした。"
 
 # unreviewed
-#: setup/installer.c:323
+#: setup/installer.c:352
+#, c-format
+msgid "Some new, empty partitions may have been left on %s. Nothing that was there was changed."
+msgstr "%sに新しい空のパーティションが残っている可能性があります。もともとあったものは何も変更されていません。"
+
+# unreviewed
+#: setup/installer.c:371
 #, c-format
 msgid "Copying the system from the disc (%d%%)"
 msgstr "インストールディスクからシステムをコピー中（%d%%）"
 
+#: setup/installer.c:373
+#, c-format
+msgid "Checking the disc (%d%%)"
+msgstr ""
+
 # unreviewed
-#: setup/installer.c:325
+#: setup/installer.c:375
 #, c-format
 msgid "Partitioning %s"
 msgstr "%sにパーティションを作成中"
 
 # unreviewed
-#: setup/installer.c:385
+#: setup/installer.c:435
 msgid "The installer stopped before it had finished."
 msgstr "インストーラが途中で停止しました。"
 
 # unreviewed
-#: setup/installer.c:443
+#: setup/installer.c:493
 #, c-format
 msgid "Install G4 Linux in the free space on “%s”?"
 msgstr "“%s”の空き領域にG4 Linuxをインストールしますか？"
 
 # unreviewed
-#: setup/installer.c:444
+#: setup/installer.c:494
 #, c-format
 msgid "%s and everything else on this disk stay as they are."
 msgstr "%sと、このディスクのほかの内容はすべてそのまま残ります。"
 
 # unreviewed
-#: setup/installer.c:445
+#: setup/installer.c:495
 msgid "Everything on this disk stays as it is."
 msgstr "このディスクの内容はすべてそのまま残ります。"
 
 # unreviewed
-#: setup/installer.c:446
+#: setup/installer.c:496
 msgid "Install"
 msgstr "インストール"
 
 # unreviewed
-#: setup/installer.c:448
+#: setup/installer.c:498
 #, c-format
 msgid "Erase “%s” and install G4 Linux?"
 msgstr "“%s”を消去してG4 Linuxをインストールしますか？"
 
 # unreviewed
-#: setup/installer.c:449
+#: setup/installer.c:499
 #, c-format
 msgid "Everything on this %s disk will be erased, including %s. This can't be undone."
 msgstr "この%sのディスクの内容は、%sも含めてすべて消去されます。この操作は取り消せません。"
 
 # unreviewed
-#: setup/installer.c:450
+#: setup/installer.c:500
 #, c-format
 msgid "This %s disk is empty. It will be formatted for G4 Linux."
 msgstr "この%sのディスクは空です。G4 Linux用にフォーマットされます。"
 
 # unreviewed
-#: setup/installer.c:451
+#: setup/installer.c:501
 #, c-format
 msgid "Everything on this %s disk will be erased. This can't be undone."
 msgstr "この%sのディスクの内容はすべて消去されます。この操作は取り消せません。"
 
 # unreviewed
-#: setup/installer.c:452
+#: setup/installer.c:502
 msgid "Erase and Install"
 msgstr "消去してインストール"
 
@@ -1541,48 +1687,48 @@ msgstr "消去してインストール"
 #: G4
 #: Linux.desktop:3
 #: setup/Install
-#: setup/installer.c:1135
-#: setup/installer.c:1245
-#: setup/installer.c:1253
+#: setup/installer.c:1219
+#: setup/installer.c:1339
+#: setup/installer.c:1353
 #: (and 1 more)
 msgid "Install G4 Linux"
 msgstr "G4 Linuxをインストール"
 
 # unreviewed
-#: calculator/tape.c:229
-#: setup/installer.c:458
+#: calculator/tape.c:246
+#: setup/installer.c:508
 msgid "Cancel"
 msgstr "キャンセル"
 
 # unreviewed
-#: setup/installer.c:568
+#: setup/installer.c:618
 msgid "Welcome to G4 Linux"
 msgstr "ようこそG4 Linuxへ"
 
 # unreviewed
-#: setup/installer.c:578
+#: setup/installer.c:628
 #, c-format
 msgid "You'll be guided through the steps to install <b>%s</b> on this %s."
 msgstr "<b>%s</b>をこの%sにインストールする手順をご案内します。"
 
 # unreviewed
-#: setup/installer.c:583
+#: setup/installer.c:633
 msgid "G4 Linux is made for G4 Macs alone, from the kernel to the Dock. Installing takes a while from a CD: you'll choose a disk, then the installer does the rest. Nothing is changed until you agree to it."
 msgstr "G4 Linuxは、カーネルからDockまで、G4搭載Macのためだけに作られています。CDからのインストールには時間がかかります。ディスクを選べば、あとはインストーラが行います。同意するまで、何も変更されません。"
 
 # unreviewed
-#: setup/installer.c:588
+#: setup/installer.c:638
 msgid "When it restarts, the Setup Assistant helps you choose your region and keyboard, join Wi-Fi and make your account."
 msgstr "再起動すると、設定アシスタントが地域とキーボードの選択、Wi-Fiへの接続、アカウントの作成をお手伝いします。"
 
 # unreviewed
-#: setup/installer.c:594
+#: setup/installer.c:644
 #, c-format
 msgid "This %s is running on its battery. Connect the power adapter before you install: if it ran out part of the way, the disk would be left half-written."
 msgstr "この%sはバッテリーで動作しています。インストールの前に電源アダプタを接続してください。途中でバッテリーが切れると、ディスクは書きかけのままになります。"
 
 # unreviewed
-#: setup/installer.c:604
+#: setup/installer.c:654
 msgid ""
 "G4 Linux 27 Tasman\n"
 "Made by the G4 Linux project with Claude, in Aotearoa New Zealand.\n"
@@ -1633,340 +1779,330 @@ msgstr ""
 "\n"
 
 # unreviewed
-#: setup/installer.c:629
+#: setup/installer.c:679
 msgid "G4 Linux is free software, and it stands on others' work. Here's how you may use it, and who made it possible."
 msgstr "G4 Linuxは自由ソフトウェアで、多くの人々の仕事の上に成り立っています。使用条件と、協力してくださった方々をご紹介します。"
 
 # unreviewed
-#: setup/installer.c:655
+#: setup/installer.c:705
 msgid "The GNU General Public License, version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html"
 msgstr "GNU General Public License バージョン2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html"
 
 # unreviewed
-#: setup/installer.c:675
+#: setup/installer.c:725
 msgid "Empty"
 msgstr "空"
 
 # unreviewed
-#: setup/installer.c:677
-msgid "Too small"
-msgstr "小さすぎます"
-
-# unreviewed
-#: setup/installer.c:679
-msgid "Too big"
-msgstr "大きすぎます"
-
-# unreviewed
-#: setup/installer.c:328
-#, c-format
-msgid "Some new, empty partitions may have been left on %s. Nothing that was there was changed."
-msgstr "%sに新しい空のパーティションが残っている可能性があります。もともとあったものは何も変更されていません。"
-
-# unreviewed
 #. under a disk's picture, as "Too small" is: G4 Linux can't start from it
-#: setup/installer.c:701
+#: setup/installer.c:727
 msgid "Can't start"
 msgstr "起動できません"
 
 # unreviewed
-#: setup/installer.c:734
+#: setup/installer.c:729
+msgid "Too small"
+msgstr "小さすぎます"
+
+# unreviewed
+#: setup/installer.c:731
+msgid "Too big"
+msgstr "大きすぎます"
+
+# unreviewed
+#: setup/installer.c:755
+msgid "Choose a disk."
+msgstr "ディスクを選択してください。"
+
+# unreviewed
+#: setup/installer.c:766
 #, c-format
 msgid "G4 Linux can't start from “%s”: it is on a SCSI card or FireWire. Choose an internal ATA or Serial ATA disk."
 msgstr "G4 Linuxは“%s”から起動できません。SCSIカードまたはFireWireに接続されています。内蔵のATAまたはSerial ATAのディスクを選択してください。"
 
 # unreviewed
-#. the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name
-#: setup/installer.c:763
-#, c-format
-msgid "The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. To keep %s, make the room nearer the start of the disk."
-msgstr "空き領域がディスクの先頭から128 GBより後ろにあります。この%sのファームウェアは、先頭の128 GBからしか起動できません。%sを残すには、ディスクの先頭に近いところに空きを作ってください。"
-
-# unreviewed
-#: setup/installer.c:1007
-#, c-format
-msgid "There will be two partitions: up to %d GB for the system, and the rest for everyone's files. This %s's firmware can only start from a disk's first 128 GB."
-msgstr "パーティションを2つ作ります。システム用に最大%d GB、残りは全員のファイル用です。この%sのファームウェアは、ディスクの先頭の128 GBからしか起動できません。"
-
-# unreviewed
-#: setup/installer.c:1012
-#, c-format
-msgid "The end of the free space stays unused: this %s's firmware can only start from a disk's first 128 GB."
-msgstr "空き領域の終わりの部分は使われません。この%sのファームウェアは、ディスクの先頭の128 GBからしか起動できません。"
-
-# unreviewed
-#: setup/installer.c:697
-msgid "Choose a disk."
-msgstr "ディスクを選択してください。"
-
-# unreviewed
-#: setup/installer.c:708
+#: setup/installer.c:768
 #, c-format
 msgid "“%s” is too small: G4 Linux needs at least %d GB."
 msgstr "“%s”は小さすぎます。G4 Linuxには%d GB以上必要です。"
 
 # unreviewed
-#: setup/installer.c:710
+#: setup/installer.c:770
 #, c-format
 msgid "“%s” (%s) is too big: a G4 can only start from a disk of up to 2 TB."
 msgstr "“%s”（%s）は大きすぎます。G4が起動できるのは2 TBまでのディスクだけです。"
 
 # unreviewed
-#: setup/installer.c:712
+#: setup/installer.c:772
 #, c-format
 msgid "“%s” (%s) has %s on it, and %s free."
 msgstr "“%s”（%s）には%sがあり、%sの空きがあります。"
 
 # unreviewed
-#: setup/installer.c:714
+#: setup/installer.c:774
 #, c-format
 msgid "“%s” (%s) has %s on it."
 msgstr "“%s”（%s）には%sがあります。"
 
 # unreviewed
-#: setup/installer.c:716
+#: setup/installer.c:776
 #, c-format
 msgid "“%s” (%s) is empty."
 msgstr "“%s”（%s）は空です。"
 
 # unreviewed
-#: setup/installer.c:725
+#: setup/installer.c:785
 #, c-format
 msgid "Install beside %s"
 msgstr "%sと並べてインストール"
 
 # unreviewed
-#: setup/installer.c:726
+#: setup/installer.c:786
 #, c-format
 msgid "Install beside %s, in the free space (%s)"
 msgstr "%sと並べて、空き領域（%s）にインストール"
 
 # unreviewed
-#: setup/installer.c:727
+#: setup/installer.c:787
 #, c-format
 msgid "Install in the free space (%s)"
 msgstr "空き領域（%s）にインストール"
 
 # unreviewed
-#: setup/installer.c:734
+#. the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name
+#: setup/installer.c:796
+#, c-format
+msgid "The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. To keep %s, make the room nearer the start of the disk."
+msgstr "空き領域がディスクの先頭から128 GBより後ろにあります。この%sのファームウェアは、先頭の128 GBからしか起動できません。%sを残すには、ディスクの先頭に近いところに空きを作ってください。"
+
+# unreviewed
+#: setup/installer.c:799
 #, c-format
 msgid "To keep %s, first make at least %d GB of room: in Mac OS X, open Disk Utility, choose the disk, then Partition, and make its partition smaller. Then start the installer again."
 msgstr "%sを残すには、先に%d GB以上の空きを作ります。Mac OS Xで“ディスクユーティリティ”を開き、ディスク、“パーティション”の順に選択して、パーティションを小さくしてください。そのあと、もう一度インストーラを開いてください。"
 
 # unreviewed
-#: setup/installer.c:749
+#: setup/installer.c:814
 #, c-format
 msgid "Everything on “%s” will be erased, including %s."
 msgstr "“%s”の内容は、%sも含めてすべて消去されます。"
 
 # unreviewed
-#: setup/installer.c:750
+#: setup/installer.c:815
 #, c-format
 msgid "Everything on “%s” will be erased."
 msgstr "“%s”の内容はすべて消去されます。"
 
 # unreviewed
-#: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
-msgstr "インストールできるディスクが見つかりませんでした。Macの内蔵ディスクが接続されていることを確認して、“やり直す”をクリックしてください。"
-
-# unreviewed
-#: setup/installer.c:785
-msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
-msgstr "インストーラが調べている間に、接続されているディスクが変わりました。ディスクは今のまま接続しておき、“やり直す”をクリックしてください。"
-
-# unreviewed
-#: setup/installer.c:817
-msgid "Select a Destination"
-msgstr "インストール先を選択"
-
-# unreviewed
-#: setup/installer.c:818
-msgid "Select the disk where you want to install G4 Linux."
-msgstr "G4 Linuxをインストールするディスクを選択してください。"
-
-# unreviewed
-#: setup/installer.c:834
+#: setup/installer.c:849
+#: setup/installer.c:902
 msgid "Looking at this Mac's disks…"
 msgstr "このMacのディスクを調べています…"
 
 # unreviewed
-#: setup/installer.c:843
+#: setup/installer.c:853
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr "インストールできるディスクが見つかりませんでした。Macの内蔵ディスクが接続されていることを確認して、“やり直す”をクリックしてください。"
+
+# unreviewed
+#: setup/installer.c:885
+msgid "Select a Destination"
+msgstr "インストール先を選択"
+
+# unreviewed
+#: setup/installer.c:886
+msgid "Select the disk where you want to install G4 Linux."
+msgstr "G4 Linuxをインストールするディスクを選択してください。"
+
+# unreviewed
+#: setup/installer.c:916
 msgid "Install in the free space"
 msgstr "空き領域にインストール"
 
 # unreviewed
-#: setup/installer.c:846
+#: setup/installer.c:919
 msgid "Erase the whole disk and install G4 Linux"
 msgstr "ディスク全体を消去してG4 Linuxをインストール"
 
 # unreviewed
-#: setup/installer.c:898
+#: setup/installer.c:973
 msgid "Mac OS X Stays One Key Away"
 msgstr "Mac OS Xはキー1つで起動できます"
 
 # unreviewed
-#: setup/installer.c:921
+#: setup/installer.c:996
 #, c-format
 msgid "<b>%s</b> stays on this %s, just as it is."
 msgstr "<b>%s</b>は、この%sにそのまま残ります。"
 
 # unreviewed
-#: setup/installer.c:923
+#: setup/installer.c:998
 #, c-format
 msgid "G4 Linux becomes the %s's startup disk. To start %s instead, press X as the %s starts up: a line at the top of the screen says when."
 msgstr "この%sは、G4 Linuxで起動するようになります。代わりに%sを起動するには、%sの起動中にXキーを押します。押すタイミングは画面の上部に表示されます。"
 
 # unreviewed
-#: setup/installer.c:926
+#: setup/installer.c:1001
 #, c-format
 msgid "Or hold Option as the %s chimes, and choose the disk you want."
 msgstr "または、%sの起動音が鳴ったらOptionキーを押したままにして、使いたいディスクを選びます。"
 
 # unreviewed
-#: setup/installer.c:931
+#: setup/installer.c:1006
 #, c-format
 msgid "%s is there too: press 9 as the %s starts."
 msgstr "%sもあります。%sの起動中に9キーを押してください。"
 
 # unreviewed
-#: setup/installer.c:936
+#: setup/installer.c:1011
 msgid "Your files in Mac OS X stay where they are. G4 Linux can open them from Files."
 msgstr "Mac OS Xのファイルは元の場所に残ります。G4 Linuxでは“ファイル”から開けます。"
 
 # unreviewed
-#: setup/installer.c:943
+#: setup/installer.c:1018
 msgid "Ready to Install"
 msgstr "インストールの準備完了"
 
 # unreviewed
-#: setup/installer.c:954
+#: setup/installer.c:1029
 msgid "Connect the power adapter first: the installer mustn't be stopped half way."
 msgstr "先に電源アダプタを接続してください。インストールを途中で止めることはできません。"
 
 # unreviewed
-#: setup/installer.c:966
+#: setup/installer.c:1041
 #, c-format
 msgid "<b>%s</b> will be installed on the disk “%s” (%s)."
 msgstr "<b>%s</b>をディスク“%s”（%s）にインストールします。"
 
 # unreviewed
-#: setup/installer.c:969
+#: setup/installer.c:1044
 #, c-format
 msgid "It goes in the free space; %s stays as it is."
 msgstr "空き領域を使います。%sはそのまま残ります。"
 
 # unreviewed
-#: setup/installer.c:970
+#: setup/installer.c:1045
 msgid "It goes in the free space; the rest of the disk stays as it is."
 msgstr "空き領域を使います。ディスクのほかの部分はそのまま残ります。"
 
 # unreviewed
-#: setup/installer.c:971
+#: setup/installer.c:1046
 #, c-format
 msgid "The whole disk is erased first, %s with it."
 msgstr "最初に、%sも含めてディスク全体を消去します。"
 
 # unreviewed
-#: setup/installer.c:972
+#: setup/installer.c:1047
 msgid "The whole disk is erased first."
 msgstr "最初に、ディスク全体を消去します。"
 
 # unreviewed
-#: setup/installer.c:974
+#: setup/installer.c:1050
+#, c-format
+msgid "There will be two partitions: up to %d GB for the system, and the rest for everyone's files. This %s's firmware can only start from a disk's first 128 GB."
+msgstr "パーティションを2つ作ります。システム用に最大%d GB、残りは全員のファイル用です。この%sのファームウェアは、ディスクの先頭の128 GBからしか起動できません。"
+
+# unreviewed
+#: setup/installer.c:1055
+#, c-format
+msgid "The end of the free space stays unused: this %s's firmware can only start from a disk's first 128 GB."
+msgstr "空き領域の終わりの部分は使われません。この%sのファームウェアは、ディスクの先頭の128 GBからしか起動できません。"
+
+# unreviewed
+#: setup/installer.c:1058
 #, c-format
 msgid "Copying from the CD takes a while. When it's done, the %s restarts and the Setup Assistant helps you make your account."
 msgstr "CDからのコピーには時間がかかります。終わると%sが再起動し、設定アシスタントがアカウントの作成をお手伝いします。"
 
 # unreviewed
-#: setup/installer.c:983
+#: setup/installer.c:1067
 msgid "Installing G4 Linux"
 msgstr "G4 Linuxをインストール中"
 
 # unreviewed
-#: setup/installer.c:991
+#: setup/installer.c:1075
 msgid "Starting…"
 msgstr "開始しています…"
 
 # unreviewed
-#: setup/installer.c:997
+#: setup/installer.c:1081
 #: setup/setup-ui.c:495
 msgid "Estimating time remaining…"
 msgstr "残り時間を計算しています…"
 
 # unreviewed
-#: setup/installer.c:1054
+#: setup/installer.c:1138
 msgid "The details are in /var/log/g4-install.log."
 msgstr "詳細は/var/log/g4-install.logにあります。"
 
 # unreviewed
-#: setup/installer.c:1064
+#: setup/installer.c:1148
 #, c-format
 msgid "G4 Linux is installed on “%s”. When the %s restarts, the Setup Assistant helps you choose your region and make your account."
 msgstr "G4 Linuxを“%s”にインストールしました。%sが再起動すると、設定アシスタントが地域の選択とアカウントの作成をお手伝いします。"
 
 # unreviewed
-#: setup/installer.c:1068
+#: setup/installer.c:1152
 #, c-format
 msgid "%s is still here: press X as the %s starts, or hold Option as it chimes."
 msgstr "%sも残っています。%sの起動中にXキーを押すか、起動音が鳴ったらOptionキーを押したままにしてください。"
 
 # unreviewed
-#: setup/installer.c:1075
+#: setup/installer.c:1159
 #, c-format
 msgid "Hold the trackpad button as the %s restarts, and the CD comes out."
 msgstr "%sの再起動中にトラックパッドのボタンを押したままにすると、CDが出てきます。"
 
 # unreviewed
-#: setup/installer.c:1076
+#: setup/installer.c:1160
 #, c-format
 msgid "Hold the mouse button as the %s restarts, and the CD comes out."
 msgstr "%sの再起動中にマウスのボタンを押したままにすると、CDが出てきます。"
 
 # unreviewed
-#: setup/installer.c:1102
+#: setup/installer.c:1186
 msgid "Install…"
 msgstr "インストール…"
 
 # unreviewed
-#: setup/installer.c:1102
+#: setup/installer.c:1186
 msgid "Restart"
 msgstr "再起動"
 
 # unreviewed
-#: setup/installer.c:1102
+#: setup/installer.c:1186
 msgid "Quit"
 msgstr "終了"
 
 # unreviewed
-#: setup/installer.c:1138
-#: setup/installer.c:1299
+#: setup/installer.c:1222
+#: setup/installer.c:1411
 msgid "Not Now"
 msgstr "今はしない"
 
 # unreviewed
-#: setup/installer.c:1139
-#: setup/installer.c:1300
+#: setup/installer.c:1223
+#: setup/installer.c:1412
 msgid "Go Back"
 msgstr "戻る"
 
 # unreviewed
-#: setup/installer.c:1145
+#: setup/installer.c:1229
 msgid "The installation was completed successfully."
 msgstr "インストールが完了しました。"
 
 # unreviewed
-#: setup/installer.c:1146
+#: setup/installer.c:1230
 msgid "The installation failed."
 msgstr "インストールに失敗しました。"
 
 # unreviewed
-#: setup/installer.c:1222
+#: setup/installer.c:1306
 msgid "G4 Linux is being installed."
 msgstr "G4 Linuxをインストールしています。"
 
 # unreviewed
-#: setup/installer.c:1223
+#: setup/installer.c:1307
 msgid "Stopping now would leave the disk half-written. The installer closes by itself when it has finished."
 msgstr "今止めると、ディスクは書きかけのままになります。インストーラは終わると自動的に閉じます。"
 
@@ -2018,3 +2154,9 @@ msgstr[0] "残り約%d時間"
 msgid "About %d hour and %d minutes remaining"
 msgid_plural "About %d hours and %d minutes remaining"
 msgstr[0] "残り約%d時間%d分"
+
+#~ msgid "Minimise"
+#~ msgstr "しまう"
+
+#~ msgid "Zoom"
+#~ msgstr "拡大／縮小"
