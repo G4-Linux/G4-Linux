@@ -2179,6 +2179,15 @@ static int t_mailboxes(void)
 	listed(db, one);
 	CHECK(number(db, "SELECT COUNT(*) FROM folders") == 1 && number(db, "SELECT COUNT(*) FROM msgs") == 1 &&
 	      number(db, "SELECT COUNT(*) FROM missing") == 0, "then they go too");
+	/* the server numbers a mailbox again, with things still to do in it and in another */
+	sqlite3_exec(db, "INSERT INTO ops(account, kind, folder, uids, flags) SELECT 't', k, id, '7', 9 FROM folders,"
+			 " (SELECT 0 AS k UNION SELECT 1 UNION SELECT 2 UNION SELECT 4) WHERE path='INBOX';"
+			 "INSERT INTO ops(account, kind, folder, uids) VALUES('t', 2, 999, '7');"
+			 "INSERT INTO ops(account, kind, raw) VALUES('t', 5, 'x')", NULL, NULL, NULL);
+	store_folder_clear(db, number(db, "SELECT id FROM folders WHERE path='INBOX'"));
+	CHECK(number(db, "SELECT COUNT(*) FROM ops WHERE kind IN (0, 1, 2) AND folder!=999") == 0, "renumbered: nothing's done to messages by their old numbers");
+	CHECK(number(db, "SELECT COUNT(*) FROM ops WHERE kind=4 AND uids='' AND flags=0") == 1, "a draft's older copies are found by its name");
+	CHECK(number(db, "SELECT COUNT(*) FROM ops") == 3, "the rest is still to do");
 	sqlite3_close(db);
 	printf("mailboxes: %d passed, %d failed\n", passes, fails);
 	return fails ? 1 : 0;

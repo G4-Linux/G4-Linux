@@ -626,10 +626,17 @@ void store_folder_recount(sqlite3 *db, gint64 id)
 	sqlite3_finalize(s);
 }
 
+static void op_exec(sqlite3 *db, const char *sql, gint64 id);
+
+/* The server has numbered this mailbox's messages again. What waited to be done to them by number goes too: it would be
+ * done to others (they stay as they are on the server). A draft's older copies are found by its Message-ID, and the
+ * last is kept. */
 void store_folder_clear(sqlite3 *db, gint64 id)
 {
 	store_begin(db);
 	forget_folder(db, id, LOCAL_UID);
+	op_exec(db, "DELETE FROM ops WHERE folder=? AND kind IN (0, 1, 2)", id);
+	op_exec(db, "UPDATE ops SET uids='', flags=0 WHERE folder=? AND kind=4", id);
 	store_commit(db);
 }
 
