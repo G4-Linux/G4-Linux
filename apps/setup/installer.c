@@ -734,6 +734,12 @@ static GtkWidget *disk_tile(Disk *d)
 	return b;
 }
 
+/* A choice too long for the screen, as with larger text: on two lines, or it would push the buttons off it */
+static void on_two_lines(GtkWidget *radio)
+{
+	gtk_label_set_line_wrap(GTK_LABEL(gtk_bin_get_child(GTK_BIN(radio))), TRUE);
+}
+
 static void dest_update(void)
 {
 	gboolean ok = chosen && disk_fits(chosen);
@@ -776,6 +782,7 @@ static void dest_update(void)
 				      : m ? g_strdup_printf(_("Install beside %s, in the free space (%s)"), m->name, free_size)
 					  : g_strdup_printf(_("Install in the free space (%s)"), free_size);
 		gtk_button_set_label(GTK_BUTTON(dest_free_radio), lf);
+		on_two_lines(dest_free_radio);
 		gtk_widget_set_sensitive(dest_free_radio, has_free);
 		gtk_widget_set_visible(dest_free_note, !has_free);
 		if (!has_free) {
@@ -906,6 +913,8 @@ static GtkWidget *build_dest(void)
 	dest_free_note = sui_label("", "gs-note", 0, 66);
 	gtk_widget_set_margin_start(dest_free_note, 26);
 	dest_erase_radio = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(dest_free_radio), _("Erase the whole disk and install G4 Linux"));
+	on_two_lines(dest_free_radio);
+	on_two_lines(dest_erase_radio);
 	g_signal_connect(dest_free_radio, "toggled", G_CALLBACK(on_layout), NULL);
 	g_signal_connect(dest_erase_radio, "toggled", G_CALLBACK(on_layout), NULL);
 	gtk_box_pack_start(GTK_BOX(dest_options), dest_free_radio, FALSE, FALSE, 0);
@@ -1324,7 +1333,7 @@ int main(int argc, char **argv)
 	gtk_window_set_title(GTK_WINDOW(win), _("Install G4 Linux"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-install");
 	gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
-	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER_ALWAYS);     /* (as it grows too: its pages are made after it) */
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), NULL);
 	g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 
@@ -1361,7 +1370,19 @@ int main(int argc, char **argv)
 	gtk_stack_set_transition_duration(GTK_STACK(stack), 160);
 	gtk_widget_set_size_request(stack, 556, 432);
 	gtk_container_set_border_width(GTK_CONTAINER(stack), 0);
-	gtk_box_pack_start(GTK_BOX(right), stack, TRUE, TRUE, 0);
+	GtkWidget *pages = stack;
+	if (gdk_screen_get_resolution(gdk_screen_get_default()) > 96 * 1.6) {
+		/* Text at 175% or more: a page can be taller than the screen. It scrolls, and the buttons under it stay in view. */
+		GdkDisplay *d = gdk_display_get_default();
+		GdkMonitor *m = gdk_display_get_primary_monitor(d);
+		GdkRectangle room;
+		gdk_monitor_get_workarea(m ? m : gdk_display_get_monitor(d, 0), &room);
+		pages = gtk_scrolled_window_new(NULL, NULL);
+		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(pages), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+		gtk_widget_set_size_request(pages, MIN(800, room.width - 264), room.height - 110);
+		gtk_container_add(GTK_CONTAINER(pages), stack);
+	}
+	gtk_box_pack_start(GTK_BOX(right), pages, TRUE, TRUE, 0);
 	GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	sui_class(bottom, "gi-bottom");
 	sui_class(bottom, "gs-buttons");
