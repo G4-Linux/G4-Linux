@@ -306,6 +306,41 @@ static int s_look(int n)
 	return DONE;
 }
 
+static gboolean body_shown(void)
+{
+	GPtrArray *all = all_in(main_window);
+	gboolean yes = FALSE;
+	for (guint i = 0; i < all->len; i++)
+		if (GTK_IS_TEXT_VIEW(all->pdata[i])) {
+			GtkTextBuffer *b = gtk_text_view_get_buffer(all->pdata[i]);
+			GtkTextIter s, e;
+			gtk_text_buffer_get_bounds(b, &s, &e);
+			char *t = gtk_text_buffer_get_text(b, &s, &e, FALSE);
+			yes |= strstr(t, "The words of the message.") != NULL;
+			g_free(t);
+		}
+	g_ptr_array_free(all, TRUE);
+	return yes;
+}
+
+/* The look changed, Light to Dark say, with a message in the window. */
+static int s_restyle(int n)
+{
+	switch (n) {
+	case 0:
+		window_select_message(1);
+		return 1;
+	case 1:
+		if (!body_shown())
+			return 1;
+		window_refresh_list();
+		return 2;
+	case 2:
+		check(body_shown(), "the look changed: the message is still there");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -314,6 +349,7 @@ static const struct {
 	{"remove", s_remove, NULL},
 	{"answer", s_answer, s_answer_after},
 	{"look", s_look, NULL},
+	{"restyle", s_restyle, NULL},
 };
 static guint now;
 

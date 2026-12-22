@@ -847,8 +847,11 @@ void viewer_body_arrived(Viewer *v, gint64 msg, GBytes *raw, const char *error)
 
 void viewer_restyle(Viewer *v)
 {
-	if (v->msg && v->parsed)
-		render(v, v->parsed->raw);
+	if (!v->msg || !v->parsed)
+		return;
+	GBytes *raw = g_bytes_ref(v->parsed->raw);      /* (render frees what was read before, and this with it) */
+	render(v, raw);
+	g_bytes_unref(raw);
 }
 
 Viewer *viewer_new(void)
