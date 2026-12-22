@@ -1,0 +1,120 @@
+MediaSource destructor refs itself via sourceclose on the worker MediaSourceHandle path, causing a RefCounted RELEASE_ASSERT crash
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://188302212); WebKit bug 327630.
+Upstream: 192aa27bf230 on webkitglib/2.54 = 00779be2bf7b (321067.409@safari-7626-branch).
+Port:     applied as published.
+Code:     WebCore/Modules/mediasource/MediaSource.cpp, WebCore/Modules/mediasource/MediaSource.h.
+Test:     included:
+          LayoutTests/media/media-source/media-source-worker-handle-destroyed-while-open-crash-expected.txt,
+          LayoutTests/media/media-source/media-source-worker-handle-destroyed-while-open-crash.html.
+
+--- a/Source/WebCore/Modules/mediasource/MediaSource.cpp
++++ b/Source/WebCore/Modules/mediasource/MediaSource.cpp
+@@ -229,6 +229,7 @@ MediaSource::~MediaSource()
+     ALWAYS_LOG(LOGIDENTIFIER);
+ 
+     m_detachable = false;
++    m_isBeingDestroyed = true;
+ 
+ #if ENABLE(MEDIA_SOURCE_IN_WORKERS)
+     if (!isMainThread()) {
+@@ -1457,6 +1458,9 @@ ExceptionOr<Ref<SourceBufferPrivate>> MediaSource::createSourceBufferPrivate(con
+ 
+ void MediaSource::scheduleEvent(const AtomString& eventName)
+ {
++    if (m_isBeingDestroyed)
++        return;
++
+     DEBUG_LOG(LOGIDENTIFIER, "scheduling '", eventName, "'");
+ 
+     queueTaskToDispatchEvent(*this, TaskSource::MediaElement, Event::create(eventName, Event::CanBubble::No, Event::IsCancelable::No));
+--- a/Source/WebCore/Modules/mediasource/MediaSource.h
++++ b/Source/WebCore/Modules/mediasource/MediaSource.h
+@@ -243,6 +243,8 @@ private:
+     bool m_openDeferred { false };
+     bool m_sourceopenPending { false };
+     bool m_isAttached { false };
++    bool m_isBeingDestroyed { false };
++
+     std::optional<ReadyState> m_readyStateBeforeDetached;
+ #if ENABLE(MEDIA_SOURCE_IN_WORKERS)
+     RefPtr<MediaSourceHandle> m_handle;
+--- /dev/null
++++ b/LayoutTests/media/media-source/media-source-worker-handle-destroyed-while-open-crash-expected.txt
+@@ -0,0 +1 @@
++PASS if no crash.
+--- /dev/null
++++ b/LayoutTests/media/media-source/media-source-worker-handle-destroyed-while-open-crash.html
+@@ -0,0 +1,71 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script>
++// A worker MediaSource whose wrapper is already condemned gets attached through its handle,
++// so it is destroyed while open. Test passes if it does not crash.
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    testRunner.waitUntilDone();
++}
++
++const workerSource = `
++    const keepAlive = [];
++    for (let i = 0; i < 24; i++)
++        keepAlive.push(new MediaSource());
++
++    let garbage = [];
++    function churn(weak) {
++        for (let i = 0; i < 20000; i++)
++            garbage.push({ i });
++        if (garbage.length > 200000)
++            garbage = [];
++        if (weak.deref()) {
++            setTimeout(() => churn(weak), 0);
++            return;
++        }
++        postMessage({ condemned: true });
++    }
++
++    onmessage = () => {
++        let source = new MediaSource();
++        const handle = source.handle;
++        const weak = new WeakRef(source);
++        source = null;
++        postMessage({ handle }, [handle]);
++        setTimeout(() => churn(weak), 0);
++    };
++`;
++
++const maxAttempts = 20;
++let attempt = 0;
++let handle;
++const worker = new Worker(URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" })));
++
++function nextAttempt()
++{
++    if (++attempt > maxAttempts) {
++        worker.terminate();
++        document.body.textContent = "PASS if no crash.";
++        if (window.testRunner)
++            testRunner.notifyDone();
++        return;
++    }
++    worker.postMessage("go");
++}
++
++worker.onmessage = (event) => {
++    if (event.data.handle) {
++        handle = event.data.handle;
++        return;
++    }
++    const video = document.createElement("video");
++    video.srcObject = handle;
++    handle = null;
++    setTimeout(nextAttempt, 100);
++};
++
++nextAttempt();
++</script>
++</body>
++</html>

@@ -1,0 +1,104 @@
+AX: getOrCreateSlow() resolves style for canvas fallback content while a caller holds a CheckedPtr to a renderer
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://188735157); WebKit bug 326612.
+Upstream: 93e5bca8fa13 on webkitglib/2.54 = a00caec82d3c (321067.308@safari-7626-branch).
+Port:     AXObjectCache.cpp first hunk placed by hand (protectedDocument() in 2.52).
+Code:     WebCore/accessibility/AXObjectCache.cpp, WebCore/accessibility/AXObjectCache.h.
+Test:     included:
+          LayoutTests/accessibility/aria-owns-canvas-fallback-target-renderer-crash-expected.txt,
+          LayoutTests/accessibility/aria-owns-canvas-fallback-target-renderer-crash.html.
+
+--- a/Source/WebCore/accessibility/AXObjectCache.cpp
++++ b/Source/WebCore/accessibility/AXObjectCache.cpp
+@@ -811,7 +811,12 @@ AccessibilityObject* AXObjectCache::getOrCreateSlow(Node& node, IsPartOfRelation
+ 
+     // Fallback content is only focusable as long as the canvas is displayed and visible.
+     // Update the style before Element::isFocusable() gets called.
+-    if (inCanvasSubtree)
++    //
++    // Skip this when re-entered from getOrCreate(RenderObject&), whose callers hold a CheckedPtr to
++    // a renderer across that call: resolving style here can reconstruct and destroy that renderer.
++    // The update isn't lost, as the document stays marked for style resolution and is updated in the
++    // next rendering update, but isFocusable() below can see the previous style.
++    if (inCanvasSubtree && !m_isCreatingObjectForRenderer)
+         node.protectedDocument()->updateStyleIfNeeded();
+ 
+     RefPtr newObject = createFromNode(node);
+@@ -845,6 +850,12 @@ AccessibilityObject* AXObjectCache::getOrCreate(RenderObject& renderer)
+     // out from under us, causing memory safety issues (or CheckedPtr crashes if we're lucky).
+     AX_BROKEN_ASSERT(!renderer.needsLayout());
+ 
++    // |renderer| must stay alive until we return, because our callers hold a CheckedPtr to it across
++    // this call, so destroying it here traps in ~CheckedPtr even though the last use of it below is
++    // cacheAndInitializeWrapper(). recomputeIsIgnored() can re-enter the relations code and reach
++    // getOrCreateSlow(), so suppress the style resolution there that would tear the renderer down.
++    SetForScope creatingObjectForRenderer(m_isCreatingObjectForRenderer, true);
++
+     Ref object = createObjectFromRenderer(renderer);
+ 
+     // Will crash later if we have two objects for the same renderer.
+--- a/Source/WebCore/accessibility/AXObjectCache.h
++++ b/Source/WebCore/accessibility/AXObjectCache.h
+@@ -1001,6 +1001,10 @@ private:
+     bool m_performingDeferredCacheUpdate { false };
+     // True while remove(AXID) is tearing down an object.
+     bool m_isRemovingNode { false };
++    // True while getOrCreate(RenderObject&) is creating and initializing an object for a renderer.
++    // That renderer has to stay alive for the rest of the call, so getOrCreateSlow() skips resolving
++    // style while this is set.
++    bool m_isCreatingObjectForRenderer { false };
+     double m_loadingProgress { 0 };
+ 
+     unsigned m_cacheUpdateDeferredCount { 0 };
+--- /dev/null
++++ b/LayoutTests/accessibility/aria-owns-canvas-fallback-target-renderer-crash-expected.txt
+@@ -0,0 +1,9 @@
++This tests that an aria-owns relation whose target is inside canvas fallback content does not destroy the owner's renderer while the accessibility code is still holding it.
++
++PASS: typeof accessibilityController.accessibleElementById('target').childrenCount === 'number'
++PASS: did not crash.
++
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+--- /dev/null
++++ b/LayoutTests/accessibility/aria-owns-canvas-fallback-target-renderer-crash.html
+@@ -0,0 +1,36 @@
++<!DOCTYPE html>
++<html>
++<head>
++<script src="../resources/js-test.js"></script>
++<script src="../resources/accessibility-helper.js"></script>
++</head>
++<body>
++
++<!-- The aria-owns target lives inside <canvas> fallback content, so it has no renderer and
++     AXObjectCache::getOrCreateSlow() takes its "update style for canvas fallback" path. -->
++<canvas id="canvas"><div id="target" role="group">target</div></canvas>
++
++<!-- Setting src on a plug-in element makes it request a widget update, which forces its renderer
++     to be reconstructed on the next style resolution. -->
++<embed id="plugin"></embed>
++
++<script>
++var output = "This tests that an aria-owns relation whose target is inside canvas fallback content does not destroy the owner's renderer while the accessibility code is still holding it.\n\n";
++
++if (window.accessibilityController) {
++    accessibilityController.enableEnhancedAccessibility(true);
++
++    var plugin = document.getElementById("plugin");
++    plugin.src = "resources/does-not-exist.mp4";
++
++    // Pointing the plug-in's aria-owns at the canvas fallback content resolves style re-entrantly,
++    // from underneath the getOrCreate() call that is holding the plug-in's renderer.
++    plugin.ariaOwnsElements = [document.getElementById("target")];
++
++    output += expect("typeof accessibilityController.accessibleElementById('target').childrenCount", "'number'");
++    output += "PASS: did not crash.\n";
++    debug(output);
++}
++</script>
++</body>
++</html>

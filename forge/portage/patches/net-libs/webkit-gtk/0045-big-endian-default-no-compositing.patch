@@ -1,0 +1,20 @@
+WebKitSettings:hardware-acceleration-policy defaults to NEVER on big-endian builds (G4 Linux), so a
+WebKitGTK app that doesn't choose gets the non-composited path, the one used and tested there (old
+GPUs; GL 1.5 on an NV34). An app can still ask for ALWAYS.
+
+--- a/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitSettings.cpp
+@@ -1606,7 +1606,13 @@ static void webkit_settings_class_init(WebKitSettingsClass* klass)
+             _("Hardware Acceleration Policy"),
+             _("The policy to decide how to enable and disable hardware acceleration"),
+             WEBKIT_TYPE_HARDWARE_ACCELERATION_POLICY,
++#if CPU(BIG_ENDIAN)
++            // G4 Linux: on big-endian machines an app that doesn't choose gets the non-composited
++            // path, the one that is used and tested there (old GPUs, GL 1.5 on an NV34).
++            WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
++#else
+             WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
++#endif
+             readWriteConstructParamFlags);
+ 
+     /**

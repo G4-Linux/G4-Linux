@@ -1,0 +1,73 @@
+Removing all user content while a user script is being injected crashes WebUserContentController::forEachUserScript()
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://190574736); WebKit bug 329220.
+Upstream: d0e98de30bca on webkitglib/2.54 = 4f21fa88a4f0 (321067.615@safari-7626-branch).
+Port:     applied as published; the TestRunner addition left out.
+Code:     WebCore/page/UserContentController.cpp,
+          WebKit/WebProcess/UserContent/WebUserContentController.cpp.
+Test:     included:
+          LayoutTests/userscripts/remove-all-user-content-while-injecting-user-script-expected.txt,
+          LayoutTests/userscripts/remove-all-user-content-while-injecting-user-script.html.
+
+--- a/Source/WebCore/page/UserContentController.cpp
++++ b/Source/WebCore/page/UserContentController.cpp
+@@ -48,10 +48,15 @@ UserContentController::~UserContentController() = default;
+ 
+ void UserContentController::forEachUserScript(NOESCAPE const Function<void(DOMWrapperWorld&, const UserScript&)>& functor) const
+ {
+-    for (const auto& worldAndUserScriptVector : m_userScripts) {
+-        Ref world = worldAndUserScriptVector.key;
+-        for (const auto& userScript : *worldAndUserScriptVector.value)
+-            functor(world, *userScript);
++    auto userScripts = WTF::map(m_userScripts, [](const auto& worldAndUserScriptVector) {
++        return std::pair { Ref { worldAndUserScriptVector.key }, WTF::map(*worldAndUserScriptVector.value, [](const auto& userScript) {
++            return *userScript;
++        }) };
++    });
++
++    for (auto& [world, userScriptVector] : userScripts) {
++        for (const auto& userScript : userScriptVector)
++            functor(world, userScript);
+     }
+ }
+ 
+--- a/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
++++ b/Source/WebKit/WebProcess/UserContent/WebUserContentController.cpp
+@@ -640,7 +640,7 @@ void WebUserContentController::removeAllUserContent()
+ 
+ void WebUserContentController::forEachUserScript(NOESCAPE const Function<void(WebCore::DOMWrapperWorld&, const WebCore::UserScript&)>& functor) const
+ {
+-    for (const auto& worldAndUserScriptVector : m_userScripts) {
++    for (const auto& worldAndUserScriptVector : copyToVector(m_userScripts)) {
+         Ref key = worldAndUserScriptVector.key;
+         Ref world = key->coreWorld();
+         for (const auto& identifierUserScriptPair : worldAndUserScriptVector.value)
+--- /dev/null
++++ b/LayoutTests/userscripts/remove-all-user-content-while-injecting-user-script-expected.txt
+@@ -0,0 +1,5 @@
++CONSOLE MESSAGE: user script 1 injected
++CONSOLE MESSAGE: user script 2 injected
++PASS if no crash.
++
++
+--- /dev/null
++++ b/LayoutTests/userscripts/remove-all-user-content-while-injecting-user-script.html
+@@ -0,0 +1,17 @@
++<!DOCTYPE HTML>
++<html>
++<head>
++<script>
++if (window.testRunner) {
++    testRunner.dumpAsText();
++    // The first user script removes all user content while the user scripts are still being injected.
++    testRunner.addUserScript("console.log('user script 1 injected'); window.top.testRunner.removeAllUserContent();", true, true);
++    testRunner.addUserScript("console.log('user script 2 injected');", true, true);
++}
++</script>
++</head>
++<body>
++<p>PASS if no crash.</p>
++<iframe src="about:blank"></iframe>
++</body>
++</html>

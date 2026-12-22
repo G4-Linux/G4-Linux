@@ -1,0 +1,112 @@
+Avoid running a page-defined Array.prototype getter while generating an IndexedDB index key
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://188301144); WebKit bug 327252.
+Upstream: 48fa894536ed on webkitglib/2.54 = d12590daabae (321067.312@safari-7626-branch).
+Port:     applied as published.
+Code:     WebCore/bindings/js/IDBBindingUtilities.cpp.
+Test:     included:
+          LayoutTests/storage/indexeddb/put-index-key-reentrant-prototype-getter-expected.txt,
+          LayoutTests/storage/indexeddb/put-index-key-reentrant-prototype-getter.html.
+
+--- a/Source/WebCore/bindings/js/IDBBindingUtilities.cpp
++++ b/Source/WebCore/bindings/js/IDBBindingUtilities.cpp
+@@ -230,8 +230,12 @@ static RefPtr<IDBKey> createIDBKeyFromValue(JSGlobalObject& lexicalGlobalObject,
+ 
+             Vector<Ref<IDBKey>> subkeys;
+             for (size_t i = 0; i < length; i++) {
+-                JSValue item = array->getIndex(&lexicalGlobalObject, i);
++                JSValue item = array->getDirectIndex(&lexicalGlobalObject, i);
+                 RETURN_IF_EXCEPTION(scope, { });
++                if (!item) {
++                    subkeys.append(IDBKey::createInvalid());
++                    continue;
++                }
+                 RefPtr<IDBKey> subkey = createIDBKeyFromValue(lexicalGlobalObject, item, stack);
+                 RETURN_IF_EXCEPTION(scope, { });
+                 if (!subkey)
+--- /dev/null
++++ b/LayoutTests/storage/indexeddb/put-index-key-reentrant-prototype-getter-expected.txt
+@@ -0,0 +1,11 @@
++Tests that generating an index key for a stored value does not run a page-defined Array.prototype getter, so it cannot abort the transaction while the put operation is still using its arguments.
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS result is "complete"
++PASS getterFired is false
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+--- /dev/null
++++ b/LayoutTests/storage/indexeddb/put-index-key-reentrant-prototype-getter.html
+@@ -0,0 +1,68 @@
++<!DOCTYPE html>
++<html>
++<body>
++<script src="../../resources/js-test.js"></script>
++<script>
++description("Tests that generating an index key for a stored value does not run a page-defined Array.prototype getter, so it cannot abort the transaction while the put operation is still using its arguments.");
++jsTestIsAsync = true;
++
++let armed = false;
++let getterFired = false;
++
++Object.defineProperty(Array.prototype, 0, {
++    configurable: true,
++    get() {
++        if (!armed)
++            return undefined;
++        armed = false;
++        getterFired = true;
++        globalThis.transaction.abort();
++        return 1;
++    }
++});
++
++function openDatabase(name, onUpgrade)
++{
++    return new Promise(resolve => {
++        const deleteRequest = indexedDB.deleteDatabase(name);
++        deleteRequest.onsuccess = () => {
++            const openRequest = indexedDB.open(name);
++            openRequest.onupgradeneeded = event => onUpgrade(event.target.result);
++            openRequest.onsuccess = () => resolve(openRequest.result);
++            openRequest.onerror = () => resolve(null);
++        };
++    });
++}
++
++function putSparseArrayValue(db)
++{
++    return new Promise(resolve => {
++        const transaction = db.transaction("store", "readwrite");
++        globalThis.transaction = transaction;
++        getterFired = false;
++        armed = true;
++        // The indexed value is a sparse array; evaluating its index key reads index 0, which
++        // is a hole and would resolve to Array.prototype's getter if the key conversion did a
++        // prototype-chain [[Get]].
++        transaction.objectStore("store").put({ value: new Array(1) }, 1);
++        transaction.oncomplete = () => { armed = false; resolve("complete"); };
++        transaction.onabort = () => { armed = false; resolve("abort"); };
++    });
++}
++
++(async () => {
++    const db = await openDatabase("put-index-key-reentrant-prototype-getter", db => {
++        const store = db.createObjectStore("store");
++        store.createIndex("index", "value");
++    });
++
++    globalThis.result = await putSparseArrayValue(db);
++    shouldBeEqualToString("result", "complete");
++    shouldBeFalse("getterFired");
++
++    db.close();
++    finishJSTest();
++})();
++</script>
++</body>
++</html>

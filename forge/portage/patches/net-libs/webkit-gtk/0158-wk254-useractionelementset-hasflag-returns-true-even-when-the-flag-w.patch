@@ -1,0 +1,105 @@
+UserActionElementSet::hasFlag returns true even when the flag was never set
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://189013764); WebKit bug 326635.
+Upstream: 7c5e34d56ff2 on webkitglib/2.54 = 64028b3a6acd (321067.299@safari-7626-branch).
+Port:     applied as published.
+Code:     WebCore/dom/Element.cpp, WebCore/dom/UserActionElementSet.cpp.
+Test:     included: LayoutTests/fast/dom/adopt-checked-input-element-expected.txt,
+          LayoutTests/fast/dom/adopt-checked-input-element.html.
+
+--- a/Source/WebCore/dom/Element.cpp
++++ b/Source/WebCore/dom/Element.cpp
+@@ -2895,6 +2895,11 @@ void Element::didMoveToNewDocument(Document& oldDocument, Document& newDocument)
+             notifyAttributeChanged(classAttr, nullAtom(), getAttribute(classAttr));
+     }
+ 
++    if (isUserActionElement()) [[unlikely]] {
++        oldDocument.userActionElements().clearAllForElement(*this);
++        setUserActionElement(false);
++    }
++
+     if (isDefinedCustomElement()) [[unlikely]]
+         CustomElementReactionQueue::enqueueAdoptedCallbackIfNeeded(*this, oldDocument, newDocument);
+ 
+@@ -3244,6 +3249,7 @@ void Element::removedFromAncestor(RemovalType removalType, ContainerNode& oldPar
+     Styleable::fromElement(*this).elementWasRemoved();
+ 
+     document().userActionElements().clearAllForElement(*this);
++    setUserActionElement(false);
+ 
+     if (usesEffectiveTextDirection()) [[unlikely]] {
+         if (!hasValidTextDirectionState()) {
+--- a/Source/WebCore/dom/UserActionElementSet.cpp
++++ b/Source/WebCore/dom/UserActionElementSet.cpp
+@@ -44,7 +44,11 @@ bool UserActionElementSet::hasFlag(const Element& element, Flag flag) const
+     // Caller has the responsibility to check isUserActionElement before calling this.
+     ASSERT(element.isUserActionElement());
+ 
+-    return m_elements.get(element).contains(flag);
++    auto iterator = m_elements.find(element);
++    ASSERT(iterator != m_elements.end());
++    if (iterator == m_elements.end())
++        return false;
++    return iterator->value.contains(flag);
+ }
+ 
+ void UserActionElementSet::clearFlags(Element& element, OptionSet<Flag> flags)
+@@ -56,6 +60,9 @@ void UserActionElementSet::clearFlags(Element& element, OptionSet<Flag> flags)
+ 
+     auto iterator = m_elements.find(element);
+     ASSERT(iterator != m_elements.end());
++    if (iterator == m_elements.end())
++        return;
++
+     auto updatedFlags = iterator->value - flags;
+     if (updatedFlags.isEmpty()) {
+         element.setUserActionElement(false);
+--- /dev/null
++++ b/LayoutTests/fast/dom/adopt-checked-input-element-expected.txt
+@@ -0,0 +1,10 @@
++This tests adopting a checked input element. WebKit should not set random pseudo classes
++
++On success, you will see a series of "PASS" messages, followed by "TEST COMPLETE".
++
++
++PASS checkbox.matches(':hover') is false
++PASS successfullyParsed is true
++
++TEST COMPLETE
++
+--- /dev/null
++++ b/LayoutTests/fast/dom/adopt-checked-input-element.html
+@@ -0,0 +1,32 @@
++<!DOCTYPE html>
++<body>
++<script src="../../resources/js-test.js"></script>
++<script>
++
++description('This tests adopting a checked input element. WebKit should not set random pseudo classes');
++
++function spaceKeydown(element) {
++    element.dispatchEvent(new KeyboardEvent('keydown', { keyIdentifier: 'U+0020', bubbles: true, cancelable: true }));
++}
++
++function probe(element) {
++    return [':active', ':hover', ':focus', ':focus-within'].forEach((pseudo) => element.matches(pseudo));
++}
++
++const checkbox = document.createElement('input');
++checkbox.type = 'checkbox';
++spaceKeydown(checkbox);
++probe(checkbox);
++
++const docB = document.implementation.createHTMLDocument('docB');
++const otherCheckbox = docB.createElement('input');
++otherCheckbox.type = 'checkbox';
++spaceKeydown(otherCheckbox);
++probe(otherCheckbox);
++
++docB.adoptNode(checkbox);
++probe(docB.createElement('input'));
++
++shouldBeFalse(`checkbox.matches(':hover')`);
++
++</script>
