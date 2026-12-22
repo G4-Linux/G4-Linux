@@ -862,7 +862,6 @@ static const G4Menu menu[] = {
 	{"15", "app.places::15", NULL}, {"}", NULL, NULL},
 	{"-", NULL, NULL}, {"Degrees", "app.angles::degrees", NULL}, {"Radians", "app.angles::radians", NULL},
 	{"Window", NULL, NULL},
-	{"Minimise", "app.minimise", "<Primary>m"}, {"Zoom", "app.zoom", NULL}, {"-", NULL, NULL},
 	{"Show Paper Tape", "app.tape", "<Primary>t"},
 };
 

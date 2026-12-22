@@ -4036,7 +4036,6 @@ static const G4Menu menu[] = {
 	{"Go to Folder…", "win.goto", "<Primary><Shift>g"},
 	{"Connect to Server…", "win.connect", "<Primary>k"},
 	{"Window", NULL, NULL},
-	{"Minimise", "app.minimise", "<Primary>m"}, {"Zoom", "app.zoom", NULL}, {"-", NULL, NULL},
 	{"Show Previous Tab", "win.previous-tab", "<Primary><Shift>Tab"}, {"Show Next Tab", "win.next-tab", "<Primary>Tab"},
 	{"-", NULL, NULL},
 	{"Move Tab to New Window", "win.tab-window", NULL}, {"Merge All Windows", "win.merge", NULL},
