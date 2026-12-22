@@ -1125,21 +1125,35 @@ char *contact_initials(Contact *c)
 
 /* ---- Files in and out ---- */
 
+/* The file's text in UTF-8. Some older programs write UTF-16 as soon as a name has an accent, with the mark that says so at the
+ * start or without it; others Windows-1252. */
+char *vcf_text(const char *path, GError **err)
+{
+	g_autofree char *raw = NULL;
+	gsize len;
+	if (!g_file_get_contents(path, &raw, &len, err))
+		return NULL;
+	const guchar *b = (const guchar *)raw;
+	const char *from = g_utf8_validate(raw, (gssize)len, NULL) ? NULL : "WINDOWS-1252";
+	if (len > 1 && ((b[0] == 0xfe && b[1] == 0xff) || (!b[0] && b[1])))
+		from = "UTF-16BE";
+	else if (len > 1 && ((b[0] == 0xff && b[1] == 0xfe) || (b[0] && !b[1])))
+		from = "UTF-16LE";
+	if (!from)
+		return g_steal_pointer(&raw);
+	char *text = g_convert(raw, (gssize)len, "UTF-8", from, NULL, NULL, NULL);
+	return text ? text : g_strdup("");
+}
+
 int import_vcf(const char *path, Book *into, GError **err)
 {
 	if (!book_writable(into)) {
 		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("“%s” can't be changed."), into ? into->name : "");
 		return -1;
 	}
-	g_autofree char *text = NULL;
-	gsize len;
-	if (!g_file_get_contents(path, &text, &len, err))
+	g_autofree char *text = vcf_text(path, err);
+	if (!text)
 		return -1;
-	if (!g_utf8_validate(text, (gssize)len, NULL)) {
-		char *conv = g_convert(text, (gssize)len, "UTF-8", "WINDOWS-1252", NULL, NULL, NULL);
-		g_free(text);
-		text = conv;
-	}
 	g_autoptr(GPtrArray) cards = vcard_parse(text);
 	if (!cards->len) {
 		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("There are no cards (vCards) in the file."));

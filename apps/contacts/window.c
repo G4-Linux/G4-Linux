@@ -615,8 +615,7 @@ void window_import(const char *given)
 	Book *b = book_for_new();
 	if (!b)
 		return;
-	g_autofree char *text = NULL;
-	g_file_get_contents(path, &text, NULL, NULL);
+	g_autofree char *text = vcf_text(path, NULL);
 	g_autoptr(GPtrArray) cards = vcard_parse(text);
 	g_autofree char *base = g_path_get_basename(path);
 	g_autofree char *q = g_strdup_printf(P_("Add %u card to “%s”?", "Add %u cards to “%s”?", cards->len), cards->len, b->name);

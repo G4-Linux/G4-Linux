@@ -146,6 +146,7 @@ gboolean contact_set_photo(Contact *c, const char *path, GError **err);
 void contact_clear_photo(Contact *c);
 char *contact_initials(Contact *c);
 int import_vcf(const char *path, Book *into, GError **err);
+char *vcf_text(const char *path, GError **err);    /* a .vcf file's text, whatever it's written in, in UTF-8 */
 gboolean export_vcf(GPtrArray *cards, const char *path, GError **err);
 void store_watch(void (*changed)(void));
 /* The labels Contacts offers for each kind of field. */
