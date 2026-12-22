@@ -92,4 +92,5 @@ the words before a freeze|the last words before a freeze
 the installation's choices|layout erase user \(left out\) host \(left out\) keyboard nz-mac
 the groups|^audio: 1$
 X
+check "the report is for who asked for it alone, under a name no one can guess" '[ "$(stat -c %a $T/tmp/g4-report-*.txt)" = 600 ] && ls $T/tmp | grep -qE "^g4-report-[0-9]+-[0-9]+-[A-Za-z0-9]{6}\.txt$" && [ "$(ls $T/tmp | wc -l)" = 1 ]'
 echo "report-private: $fails failed"; [ $fails = 0 ]

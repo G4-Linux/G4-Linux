@@ -34,7 +34,11 @@ case "${1:-}" in
 esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 
-out="/tmp/g4-report-$(date +%Y%m%d-%H%M%S).txt"
+# Whoever asked for it: the report is theirs to read, and no one else's.
+who="${PKEXEC_UID:-${SUDO_UID:-0}}"
+umask 077
+out="$(mktemp "/tmp/g4-report-$(date +%Y%m%d-%H%M%S)-XXXXXX.txt")" || { echo "g4-report: can't write in /tmp" >&2; exit 1; }
+work="$(mktemp -d)" || exit 1; trap 'rm -rf "$work"' EXIT
 host="$(hostname 2>/dev/null)"
 section() { printf '\n===== %s =====\n' "$1"; }
 run() { printf '$ %s\n' "$*"; "$@" 2>&1; }
@@ -341,14 +345,14 @@ if [ -n "$facts_only" ]; then model_facts; exit 0; fi
 } > "$out" 2>&1
 
 tidy "$out" "$host" || { rm -f "$out"; echo "g4-report: could not take the names and addresses out, so there is no report" >&2; exit 1; }
-chmod 644 "$out"
+chown "$who" "$out" 2>/dev/null
 
 echo "The report is in $out ($(wc -l < "$out") lines)."
 if [ -n "$web" ]; then
 	home=$(. /etc/os-release; echo "${HOME_URL:-https://g4linux.com}")
 	base="${G4_HELP_BASE:-${home%/}/api/help}"
 	model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
-	python3 - "$out" "$model" "$answers" > "$out.json" <<'PY'
+	python3 - "$out" "$model" "$answers" > "$work/report.json" <<'PY'
 import json, sys
 report, model, answers = sys.argv[1:]
 a = {}
@@ -367,12 +371,10 @@ edition = open("/etc/g4linux-edition").read().strip() if __import__("os").path.e
 print(json.dumps({"model": model, "name": name, "version": osr.get("VERSION_ID", "").strip('"'),
                   "edition": edition, "answers": a, "report": open(report, errors="replace").read()}))
 PY
-	if reply=$(curl -fsS --max-time 120 -H "Content-Type: application/json" --data-binary "@$out.json" "$base/report"); then
+	if reply=$(curl -fsS --max-time 120 -H "Content-Type: application/json" --data-binary "@$work/report.json" "$base/report"); then
 		echo "Sent to G4 Linux: $(printf '%s' "$reply" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
-		rm -f "$out.json"
 	else
 		echo "Could not send it to G4 Linux's website. Is this Mac online?" >&2
-		rm -f "$out.json"
 		exit 1
 	fi
 fi
