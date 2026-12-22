@@ -50,7 +50,7 @@ char *store_folder_name(gint64 id);
 GPtrArray *store_notes(gint64 folder, const char *search, Sort sort);
 NoteInfo *store_note_info(gint64 id);
 gint64 store_note_new(gint64 folder);
-char *store_note_body(gint64 id);
+char *store_note_body(gint64 id);               /* NULL: it can't be read */
 /* Save a note: its body (editor.c's format), its words for searching, the title and
  * the line under it for the list, and the names of its pictures. */
 void store_note_save(gint64 id, const char *body, const char *plain, const char *title, const char *snippet,
@@ -60,7 +60,7 @@ void store_note_move(gint64 id, gint64 folder);
 void store_note_trash(gint64 id);
 void store_note_restore(gint64 id);
 void store_note_destroy(gint64 id);
-void store_tidy(void);          /* Recently Deleted after 30 days, and pictures no note has */
+void store_tidy(void);          /* Recently Deleted after 30 days, and pictures taken out that no note has */
 void folder_free(Folder *f);
 void note_info_free(NoteInfo *n);
 

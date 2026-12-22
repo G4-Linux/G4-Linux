@@ -27,6 +27,7 @@ static const char schema[] =
 	"  picture TEXT, pinned INTEGER NOT NULL DEFAULT 0,"
 	"  created INTEGER NOT NULL, modified INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);"
 	"CREATE TABLE IF NOT EXISTS pictures (note INTEGER NOT NULL, name TEXT NOT NULL);"
+	"CREATE TABLE IF NOT EXISTS taken_out (name TEXT PRIMARY KEY, at INTEGER NOT NULL);"
 	"CREATE INDEX IF NOT EXISTS notes_folder ON notes(folder, deleted);"
 	"CREATE INDEX IF NOT EXISTS pictures_note ON pictures(note);";
 
@@ -77,6 +78,39 @@ static char *col_text(sqlite3_stmt *st, int i)
 	return s ? g_strdup((const char *)s) : NULL;
 }
 
+/* Whether a question gets an answer at all: SQLite opens any file, and only says that it can't read it when it's
+ * first asked something. */
+static gboolean answers(const char *sql)
+{
+	sqlite3_stmt *st = prep(sql);
+	int r = st ? sqlite3_step(st) : SQLITE_ERROR;
+	sqlite3_finalize(st);
+	return r == SQLITE_ROW;
+}
+
+/* The names in an answer, or NULL if it couldn't be given to its end (a full disk, a damaged file). What may be
+ * deleted is asked this way: no answer, or half of one, must never count as "no note has it". */
+static GPtrArray *names(sqlite3_stmt *st)
+{
+	GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+	int r = SQLITE_ERROR;
+	while (st && (r = sqlite3_step(st)) == SQLITE_ROW) {
+		char *name = col_text(st, 0);
+		if (name)
+			g_ptr_array_add(out, name);
+	}
+	if (r != SQLITE_DONE) {
+		warn("reading");
+		g_clear_pointer(&out, g_ptr_array_unref);
+	}
+	sqlite3_finalize(st);
+	return out;
+}
+
+/* That no note, unless it's note ?1, has picture x: by the list kept of them, and by what the notes themselves say. */
+#define NO_OTHER_HAS "NOT EXISTS (SELECT 1 FROM pictures p WHERE p.name = x.name AND p.note <> ?1) " \
+		     "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id <> ?1 AND instr(n.body, x.name))"
+
 const char *store_dir(void)
 {
 	if (!dir)
@@ -93,6 +127,20 @@ char *store_picture_view_path(const char *name)
 {
 	g_autofree char *view = g_strconcat("view-", name, NULL);
 	return g_build_filename(store_dir(), "pictures", view, NULL);
+}
+
+/* The notes can't be read, and why. A full disk is the likeliest: SQLite needs a little room beside the file even to
+ * read it, and calls the want of it "disk I/O error". */
+static void cant_read(const char *path, GError **error)
+{
+	g_autoptr(GFile) f = g_file_new_for_path(store_dir());
+	g_autoptr(GFileInfo) i = g_file_query_filesystem_info(f, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, NULL);
+	if (i && g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_FILESYSTEM_FREE) < 100 * 1024)
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_NOSPC, "%s",
+			    _("The disk is full. Make some room on it, then open Notes again. Your notes are still there."));
+	else
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, _("Can't open %s: %s"), path, sqlite3_errmsg(db));
+	store_close();
 }
 
 gboolean store_open(GError **error)
@@ -114,8 +162,14 @@ gboolean store_open(GError **error)
 	exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=OFF;");
 	exec(schema);
 	sqlite3_stmt *st = prep("PRAGMA user_version");
-	int version = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
+	int version = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
 	sqlite3_finalize(st);
+	/* (a window with no notes in it has to mean that there are none) */
+	if (version < 0 || !answers("SELECT count(*) FROM folders") || !answers("SELECT count(*) FROM notes") ||
+	    !answers("SELECT count(*) FROM pictures")) {
+		cant_read(path, error);
+		return FALSE;
+	}
 	if (version < 1) {
 		st = prep("INSERT OR IGNORE INTO folders (id, name, created) VALUES (?, 'Notes', ?)");
 		sqlite3_bind_int64(st, 1, FOLDER_NOTES);
@@ -339,12 +393,17 @@ char *store_note_body(gint64 id)
 {
 	sqlite3_stmt *st = prep("SELECT body FROM notes WHERE id = ?");
 	if (!st)
-		return g_strdup("");
+		return NULL;
 	sqlite3_bind_int64(st, 1, id);
 	char *body = sqlite3_step(st) == SQLITE_ROW ? col_text(st, 0) : NULL;
+	if (!body)
+		warn("reading");
 	sqlite3_finalize(st);
-	return body ? body : g_strdup("");
+	return body;
 }
+
+static void by_id(const char *sql, gint64 id);
+static void set_int(const char *sql, gint64 value, gint64 id);
 
 void store_note_save(gint64 id, const char *body, const char *plain, const char *title, const char *snippet,
 		     GPtrArray *pictures)
@@ -365,11 +424,9 @@ void store_note_save(gint64 id, const char *body, const char *plain, const char 
 		sqlite3_bind_int64(st, 7, id);
 		done(st);
 	}
-	st = prep("DELETE FROM pictures WHERE note = ?");
-	if (st) {
-		sqlite3_bind_int64(st, 1, id);
-		done(st);
-	}
+	/* A picture that isn't in it any longer is remembered, for store_tidy(). */
+	set_int("INSERT OR REPLACE INTO taken_out (at, name) SELECT ?1, name FROM pictures WHERE note = ?2", now(), id);
+	by_id("DELETE FROM pictures WHERE note = ?", id);
 	for (guint i = 0; pictures && i < pictures->len; i++) {
 		st = prep("INSERT INTO pictures (note, name) VALUES (?, ?)");
 		if (!st)
@@ -378,6 +435,7 @@ void store_note_save(gint64 id, const char *body, const char *plain, const char 
 		sqlite3_bind_text(st, 2, pictures->pdata[i], -1, SQLITE_TRANSIENT);
 		done(st);
 	}
+	by_id("DELETE FROM taken_out WHERE name IN (SELECT name FROM pictures WHERE note = ?)", id);
 	exec("COMMIT");
 }
 
@@ -411,6 +469,15 @@ void store_note_restore(gint64 id)
 		"THEN folder ELSE ? END WHERE id = ?", FOLDER_NOTES, id);
 }
 
+static void picture_delete(const char *name)
+{
+	if (strchr(name, '/'))
+		return;
+	g_autofree char *a = store_picture_path(name), *b = store_picture_view_path(name);
+	g_unlink(a);
+	g_unlink(b);
+}
+
 static void remove_pictures_of(gint64 id)
 {
 	sqlite3_stmt *st = prep("SELECT name FROM pictures WHERE note = ?");
@@ -419,12 +486,8 @@ static void remove_pictures_of(gint64 id)
 	sqlite3_bind_int64(st, 1, id);
 	while (sqlite3_step(st) == SQLITE_ROW) {
 		const char *name = (const char *)sqlite3_column_text(st, 0);
-		if (!name || strchr(name, '/'))
-			continue;
-		g_autofree char *a = store_picture_path(name);
-		g_autofree char *b = store_picture_view_path(name);
-		g_unlink(a);
-		g_unlink(b);
+		if (name)
+			picture_delete(name);
 	}
 	sqlite3_finalize(st);
 	by_id("DELETE FROM pictures WHERE note = ?", id);
@@ -453,28 +516,19 @@ void store_tidy(void)
 		store_note_destroy(g_array_index(old, gint64, i));
 	g_array_free(old, TRUE);
 
-	/* Pictures taken out of their notes a day or more ago (not sooner: Undo may
-	 * want them back). */
-	g_autofree char *pics = g_build_filename(store_dir(), "pictures", NULL);
-	GDir *d = g_dir_open(pics, 0, NULL);
-	if (!d)
-		return;
-	GHashTable *used = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-	st = prep("SELECT name FROM pictures");
-	while (st && sqlite3_step(st) == SQLITE_ROW)
-		g_hash_table_add(used, col_text(st, 0));
-	sqlite3_finalize(st);
-	const char *name;
-	gint64 day_ago = g_get_real_time() - (gint64)24 * 3600 * G_USEC_PER_SEC;
-	while ((name = g_dir_read_name(d))) {
-		const char *own = g_str_has_prefix(name, "view-") ? name + 5 : name;
-		if (g_hash_table_contains(used, own))
-			continue;
-		g_autofree char *path = g_build_filename(pics, name, NULL);
-		GStatBuf sb;
-		if (g_stat(path, &sb) == 0 && (gint64)sb.st_mtime * G_USEC_PER_SEC < day_ago)
-			g_unlink(path);
+	/* Pictures taken out of their notes a day or more ago (not sooner: Undo may want them back), if no note has them.
+	 * Only those that these notes took out: a picture they've never heard of may be from the notes that were here
+	 * before them, or on its way back from a backup, and stays. */
+	gint64 day_ago = now() - 24 * 3600;
+	st = prep("SELECT x.name FROM taken_out x WHERE x.at < ?2 AND " NO_OTHER_HAS);
+	if (st) {
+		sqlite3_bind_int64(st, 1, 0);           /* (no note is number 0: none at all) */
+		sqlite3_bind_int64(st, 2, day_ago);
 	}
-	g_dir_close(d);
-	g_hash_table_destroy(used);
+	g_autoptr(GPtrArray) gone = names(st);
+	if (!gone)
+		return;
+	for (guint i = 0; i < gone->len; i++)
+		picture_delete(gone->pdata[i]);
+	by_id("DELETE FROM taken_out WHERE at < ?", day_ago);
 }

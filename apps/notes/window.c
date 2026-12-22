@@ -19,7 +19,7 @@ typedef struct {
 	GtkWindow *win;
 	GtkWidget *side, *outer, *inner;
 	GtkWidget *folders, *notes, *list_stack, *list_empty;
-	GtkWidget *search, *date, *editor, *editor_stack;
+	GtkWidget *search, *date, *editor, *editor_stack, *unread;
 	GtkWidget *b_sidebar, *b_delete, *b_new, *b_style, *b_check, *b_picture, *b_table, *b_share;
 	GtkWidget *b_list, *b_gallery, *main_stack, *gallery;
 	gint64 folder;          /* the folder shown, or FOLDER_DELETED */
@@ -427,13 +427,16 @@ static void show_note(gint64 id)
 		save_now();
 	w.note = id;
 	NoteInfo *n = id ? store_note_info(id) : NULL;
-	if (!n) {
+	g_autofree char *body = n ? store_note_body(id) : NULL;
+	if (!body) {
+		/* (one that can't be read isn't shown as an empty one: what's typed there would be saved over it) */
+		gtk_label_set_text(GTK_LABEL(w.unread), n ? _("This note can’t be read.") : "");
+		note_info_free(n);
 		w.note = 0;
 		gtk_stack_set_visible_child_name(GTK_STACK(w.editor_stack), "none");
 		update_buttons();
 		return;
 	}
-	g_autofree char *body = store_note_body(id);
 	w.filling = TRUE;
 	editor_load(w.editor, body);
 	w.filling = FALSE;
@@ -1718,6 +1721,9 @@ static void build(void)
 	GtkWidget *none = gtk_event_box_new();
 	add_class(none, "note-pane");
 	add_class(none, "g4-content");
+	w.unread = gtk_label_new("");
+	add_class(w.unread, "list-empty");
+	gtk_container_add(GTK_CONTAINER(none), w.unread);
 	gtk_stack_add_named(GTK_STACK(w.editor_stack), none, "none");
 
 	w.inner = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
