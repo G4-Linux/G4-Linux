@@ -26,7 +26,7 @@ To see what else you can do with something in the Dock, right-click it.
 ## Clicking and scrolling
 
 - **Click** by pressing the trackpad's button, or by tapping the trackpad.
-- **Right-click** by pointing at something and pressing the small {Enter} key beside the space bar. With a mouse, press its right button.
+- **Right-click** by holding {Control} as you click, or by clicking with two fingers where the trackpad can. The small {Enter} key beside the space bar does it too. With a mouse, press its right button.
 
 Tapping, the pointer's speed and the direction of scrolling are in [Keyboard & Trackpad settings](settings:keyboard).
 
