@@ -25,8 +25,12 @@
 #define _GNU_SOURCE
 #include "apply.h"
 #include "appearance.h"
+#include "access.h"
 
 #include <X11/extensions/XInput2.h>
+#include <X11/extensions/Xfixes.h>
+#include <X11/Xcursor/Xcursor.h>
+#include <X11/Xresource.h>
 #include <X11/Xatom.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
@@ -83,6 +87,18 @@ static void apply_input(gboolean layout_too)
 	PointerReport r;
 	apply_pointers(dpy, &p, &r);
 	XFlush(dpy);
+}
+
+/* Accessibility's keys (access.h): nothing asked of X unless one is on, or was. */
+static void apply_access_keys(void)
+{
+	static gboolean were_on;
+	AccessPrefs p;
+	access_load(&p);
+	gboolean on = access_any_keys(&p);
+	if ((on || were_on) && !access_apply_keys(dpy, &p))
+		say("this X server can't do sticky, slow, bounce or mouse keys");
+	were_on = on;
 }
 
 /* ---- Screens ---- */
@@ -418,6 +434,158 @@ static gboolean have_module(void)
 	return have;
 }
 
+/* One line of the X resources ("Xft.dpi:\t96"), which Qt, xterm and libXcursor read as they start. */
+static void set_resource(const char *name, int value)
+{
+	Atom type;
+	int format;
+	unsigned long n = 0, left;
+	unsigned char *data = NULL;
+	Window root = RootWindow(dpy, 0);
+	GString *o = g_string_new(NULL);
+	if (XGetWindowProperty(dpy, root, XA_RESOURCE_MANAGER, 0, 1 << 18, False, XA_STRING, &type, &format, &n, &left, &data) == Success && data) {
+		g_autofree char *old = g_strndup((const char *)data, n);
+		g_auto(GStrv) lines = g_strsplit(old, "\n", -1);
+		gsize len = strlen(name);
+		for (char **l = lines; *l; l++)
+			if (**l && !(g_str_has_prefix(*l, name) && (*l)[len] == ':'))
+				g_string_append_printf(o, "%s\n", *l);
+	}
+	if (data)
+		XFree(data);
+	g_string_append_printf(o, "%s:\t%d\n", name, value);
+	XChangeProperty(dpy, root, XA_RESOURCE_MANAGER, XA_STRING, 8, PropModeReplace, (const unsigned char *)o->str, (int)o->len);
+	g_string_free(o, TRUE);
+}
+
+/* The pointer, where it is already in use (the desktop, window edges, open programs): X swaps each
+ * cursor of these names for the new size, whoever made it. */
+static void resize_cursors(const char *theme, int size)
+{
+	static const char *const names[] = {"left_ptr", "default", "arrow", "pointer", "hand1", "hand2", "text", "xterm", "ibeam", "watch", "wait",
+		"left_ptr_watch", "progress", "crosshair", "cross", "move", "fleur", "grab", "grabbing", "not-allowed",
+		"top_side", "bottom_side", "left_side", "right_side", "top_left_corner", "top_right_corner", "bottom_left_corner",
+		"bottom_right_corner", "sb_h_double_arrow", "sb_v_double_arrow", "n-resize", "s-resize", "e-resize", "w-resize",
+		"ne-resize", "nw-resize", "se-resize", "sw-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize",
+		"col-resize", "row-resize"};
+	if (theme && *theme)
+		XcursorSetTheme(dpy, theme);
+	XcursorSetDefaultSize(dpy, size);
+	for (gsize i = 0; i < G_N_ELEMENTS(names); i++) {
+		Cursor c = XcursorLibraryLoadCursor(dpy, names[i]);
+		if (c) {
+			XFixesChangeCursorByName(dpy, c, names[i]);
+			XFreeCursor(dpy, c);
+		}
+	}
+}
+
+/* Zoom (zoom.c) runs only while it's switched on. Never waited for here: it's asked to end, killed if it hasn't a
+ * second later, and collected by the main context; another starts only then, since the keys are the first one's. */
+static struct {
+	GPid pid;
+	gboolean want, want_scroll, scroll;
+	guint ending;                   /* asked to end: the timer that insists */
+} zoom;
+
+static gboolean zoom_insist(gpointer u)
+{
+	(void)u;
+	if (zoom.pid)
+		kill(zoom.pid, SIGKILL);
+	return G_SOURCE_CONTINUE;       /* (until it's collected) */
+}
+
+static void zoom_step(void);
+static void zoom_ended(GPid pid, gint status, gpointer u)
+{
+	(void)status;
+	(void)u;
+	g_spawn_close_pid(pid);
+	zoom.pid = 0;
+	if (zoom.ending) {
+		g_source_remove(zoom.ending);
+		zoom.ending = 0;
+		zoom_step();
+	}                               /* (by itself: not again until the settings change) */
+}
+
+static void zoom_step(void)
+{
+	if (zoom.pid) {
+		if ((!zoom.want || zoom.scroll != zoom.want_scroll) && !zoom.ending) {
+			kill(zoom.pid, SIGTERM);
+			zoom.ending = g_timeout_add(1000, zoom_insist, NULL);
+		}
+	} else if (zoom.want) {
+		const char *program = g_getenv("G4_ZOOM_PROGRAM");      /* (the tests') */
+		char *argv[] = {(char *)(program ? program : ZOOM), zoom.want_scroll ? NULL : "--no-scroll", NULL};
+		g_autoptr(GError) e = NULL;
+		zoom.scroll = zoom.want_scroll;
+		if (g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &zoom.pid, &e)) {
+			g_child_watch_add(zoom.pid, zoom_ended, NULL);
+		} else {
+			zoom.pid = 0;
+			say("Zoom: %s", e->message);
+		}
+	}
+}
+
+static void apply_zoom(const AccessPrefs *p)
+{
+	zoom.want = p->zoom;
+	zoom.want_scroll = p->zoom_scroll;
+	zoom_step();
+}
+
+/* Text and pointer size, over what settings.ini has (0: not said); and _G4_ACCESS on the root window for
+ * what isn't GTK (g4-shell, g4-wm, the compositor): "text=130 pointer=48 contrast=1 motion=reduced", only
+ * what's chosen, and no property when nothing is. TRUE if an XSETTING changed. */
+static gboolean apply_access_look(const AccessPrefs *p, int ini_dpi, int ini_cursor)
+{
+	static int pointer_now;         /* 0: as the session started */
+	static int text_now = 100;
+	static char *said;
+	gboolean changed = FALSE;
+	int dpi = (ini_dpi > 0 ? ini_dpi : 96 * 1024) * p->text_size / 100;
+	int usual = ini_cursor > 0 ? ini_cursor : 24, cursor = p->pointer_size > 24 ? p->pointer_size : usual;
+	if (ini_dpi > 0 || p->text_size != 100 || xs_find("Xft/DPI"))
+		changed |= xs_put("Xft/DPI", NULL, dpi, TRUE);
+	if (p->text_size != text_now) {
+		set_resource("Xft.dpi", dpi / 1024);
+		text_now = p->text_size;
+	}
+	if (ini_cursor > 0 || cursor != usual || xs_find("Gtk/CursorThemeSize"))
+		changed |= xs_put("Gtk/CursorThemeSize", NULL, cursor, TRUE);
+	if (cursor != (pointer_now ? pointer_now : usual)) {
+		XSetting *t = xs_find("Gtk/CursorThemeName");
+		set_resource("Xcursor.size", cursor);
+		resize_cursors(t ? t->str : NULL, cursor);
+		pointer_now = cursor;
+	}
+	GString *o = g_string_new(NULL);
+	if (p->text_size != 100)
+		g_string_append_printf(o, " text=%d", p->text_size);
+	if (cursor != usual)
+		g_string_append_printf(o, " pointer=%d", cursor);
+	if (p->contrast)
+		g_string_append(o, " contrast=1");
+	if (p->reduce_motion)
+		g_string_append(o, " motion=reduced");
+	g_autofree char *s = g_string_free(o, FALSE);
+	if (g_strcmp0(s, said ? said : "")) {
+		Atom a = XInternAtom(dpy, "_G4_ACCESS", False);
+		if (*s)
+			XChangeProperty(dpy, DefaultRootWindow(dpy), a, XInternAtom(dpy, "UTF8_STRING", False), 8, PropModeReplace,
+					(const unsigned char *)s + 1, (int)strlen(s) - 1);
+		else
+			XDeleteProperty(dpy, DefaultRootWindow(dpy), a);
+		g_free(said);
+		said = g_steal_pointer(&s);
+	}
+	return changed;
+}
+
 /* Write the Appearance theme (only when it changed): in the slot not in use, a new name, so that GTK reads it
  * again; or, IN_PLACE (with libg4-appearance), in the same one, for programs started from now on. */
 static const char *appearance_theme(const Appearance *a, gboolean dark, gboolean in_place)
@@ -468,6 +636,7 @@ static void apply_look(void)
 	g_autofree char *sys = g4_system_path("/etc/gtk-3.0/settings.ini");
 	g_autofree char *user = g_build_filename(g_get_user_config_dir(), "gtk-3.0", "settings.ini", NULL);
 	const char *files[] = {sys, user};
+	int ini_dpi = 0, ini_cursor = 0;        /* (Accessibility's sizes go over these) */
 	gboolean changed = FALSE;
 	g_autofree char *theme = NULL, *modules = NULL, *icons = NULL;
 	for (int f = 0; f < 2; f++) {
@@ -483,7 +652,12 @@ static void apply_look(void)
 				if (!e && v) {
 					g_strstrip(v);
 					int n = !g_ascii_strcasecmp(v, "true") ? 1 : !g_ascii_strcasecmp(v, "false") ? 0 : atoi(v);
-					changed |= xs_put(INI_MAP[i].xname, NULL, n, TRUE);
+					if (!strcmp(INI_MAP[i].xname, "Xft/DPI"))
+						ini_dpi = n;
+					else if (!strcmp(INI_MAP[i].xname, "Gtk/CursorThemeSize"))
+						ini_cursor = n;
+					else
+						changed |= xs_put(INI_MAP[i].xname, NULL, n, TRUE);
 				}
 			} else {
 				g_autofree char *v = g_key_file_get_string(k, "Settings", INI_MAP[i].ini, &e);
@@ -510,6 +684,12 @@ static void apply_look(void)
 	/* Appearance is for G4's theme: someone who chose another keeps theirs. */
 	Appearance a;
 	appearance_load(&a);
+	AccessPrefs acc;
+	access_load(&acc);
+	apply_zoom(&acc);
+	a.contrast = acc.contrast;
+	a.ring = acc.reach_all;
+	changed |= apply_access_look(&acc, ini_dpi, ini_cursor);
 	time_t now = time(NULL);
 	gboolean appear_dark = appearance_is_dark(&a, now);
 	auto_next = appearance_next_change(&a, now);
@@ -628,6 +808,7 @@ int main(int argc, char **argv)
 	}
 	Window root = DefaultRootWindow(dpy);
 	apply_input(TRUE);
+	apply_access_keys();
 	apply_sound();
 	int rr_event = 0, rr_error = 0;
 	gboolean rr = XRRQueryExtension(dpy, &rr_event, &rr_error);
@@ -715,6 +896,7 @@ int main(int argc, char **argv)
 		if (input_at && t >= input_at) {
 			input_at = 0;
 			apply_input(TRUE);
+			apply_access_keys();    /* (a new layout or keyboard starts with X's own) */
 		}
 		if (screens_at && t >= screens_at) {
 			screens_at = 0;
@@ -793,7 +975,10 @@ int main(int argc, char **argv)
 							look_at = now_ms() + 50;
 					} else if (!strcmp(name, "appearance"))
 						look_at = now_ms() + 20;
-					else if (!strcmp(name, "input"))
+					else if (!strcmp(name, "access")) {
+						look_at = now_ms() + 20;
+						apply_access_keys();
+					} else if (!strcmp(name, "input"))
 						input_at = now_ms() + 100;
 					else if (!strcmp(name, "displays"))
 						tint_due = TRUE;

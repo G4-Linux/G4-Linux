@@ -27,6 +27,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi  # noqa: E402
 
 S = Atspi.StateType
+Atspi.set_timeout(8000, 20000)  # (a busy machine: its own are 0.8 s, and 15 s as a program starts)
 
 
 def die(text):
@@ -149,7 +150,9 @@ def main():
         x, y, w, h = box(o)
         click(x + w / 2, y + h / 2)
         time.sleep(.5)
-        i = find(name, "menu item", args[1])
+        # (its own item: another pop-up may have one of the same name)
+        own = [c for c, _ in walk(o, hidden=True) if role(c) == "menu item" and args[1] in names(c)]
+        i = own[0] if own else find(name, "menu item", args[1])
         x, y, w, h = box(i)
         click(x + w / 2, y + h / 2)
     else:

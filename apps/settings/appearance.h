@@ -34,6 +34,7 @@ typedef struct {
 	gboolean accent_chosen;    /* somebody chose it; until then the file has no accent */
 	int highlight;             /* accents[], or -1: the accent's */
 	gboolean tint_apps;        /* Tint app icons */
+	gboolean contrast, ring;   /* Accessibility's (access.h): g4-settingsd fills them in; not kept in this file */
 } Appearance;
 
 void appearance_load(Appearance *a);

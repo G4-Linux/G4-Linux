@@ -267,6 +267,23 @@ static void hex(char out[8], unsigned rgb)
 	g_snprintf(out, 8, "#%06x", rgb & 0xffffff);
 }
 
+static double luminance(unsigned rgb)
+{
+	double l = 0;
+	const double part[3] = {.2126, .7152, .0722};
+	for (int i = 0; i < 3; i++) {
+		double v = (rgb >> (16 - 8 * i) & 255) / 255.0;
+		l += part[i] * (v <= .03928 ? v / 12.92 : pow((v + .055) / 1.055, 2.4));
+	}
+	return l;
+}
+
+static unsigned darker(unsigned rgb)
+{
+	unsigned r = (rgb >> 16 & 255) * 95 / 100, g = (rgb >> 8 & 255) * 95 / 100, b = (rgb & 255) * 95 / 100;
+	return r << 16 | g << 8 | b;
+}
+
 /* White words on yellow, orange and green are hard to read (1.6 to 2.6:1): dark ones there (6.5:1 and more). */
 static double white_on(unsigned rgb)
 {
@@ -299,11 +316,49 @@ static void accent_lines(GString *o, const Appearance *a, gboolean dark)
 	}
 }
 
+/* Accessibility's lines, last so that they win: stronger colours, and a ring round the control in focus. Nothing
+ * with both off. Words are 7:1 or more on every surface, and edges 3:1 (scripts/tests/access-contrast.py). */
+static void access_lines(GString *o, const Appearance *a, gboolean dark)
+{
+	if (a->contrast) {
+		g_string_append(o, dark ? "@define-color g4_text #ffffff;\n@define-color g4_text_secondary #dcdce0;\n"
+					  "@define-color g4_text_tertiary #cfcfd4;\n@define-color g4_text_disabled #a8a8ad;\n"
+					  "@define-color g4_sidebar_heading #dcdce0;\n@define-color g4_glyph #f0f0f2;\n@define-color g4_link #a6cfff;\n"
+					  "@define-color g4_destructive #ffb0ab;\n@define-color g4_border #a0a0a5;\n@define-color g4_separator #909095;\n"
+					  "@define-color g4_toolbar_line #909095;\n@define-color g4_toolbar_button_border #a0a0a5;\n"
+					  "@define-color g4_menu_border #a0a0a5;\n@define-color g4_panel_border #a0a0a5;\n"
+					  "@define-color g4_scroll_slider #b0b0b5;\n@define-color g4_segment_on #5c5c60;\n"
+					  "@define-color g4_search #2c2c2e;\n@define-color g4_panel #2c2c2e;\n"
+					: "@define-color g4_text #000000;\n@define-color g4_text_secondary #3c3c40;\n"
+					  "@define-color g4_text_tertiary #45454a;\n@define-color g4_text_disabled #6a6a6f;\n"
+					  "@define-color g4_sidebar_heading #3c3c40;\n@define-color g4_glyph #2c2c2e;\n@define-color g4_link #003f8a;\n"
+					  "@define-color g4_destructive #8f0f08;\n@define-color g4_border #6e6e73;\n@define-color g4_separator #7c7c81;\n"
+					  "@define-color g4_toolbar_line #6e6e73;\n@define-color g4_toolbar_button_border #6e6e73;\n"
+					  "@define-color g4_menu_border #6e6e73;\n@define-color g4_panel_border #6e6e73;\n"
+					  "@define-color g4_scroll_slider #6e6e73;\n@define-color g4_segment_on #3c3c40;\n");
+		/* (white words on the accent: every accent dark enough for them) */
+		const AccentColor *c = &accents[CLAMP(a->accent, 0, N_ACCENTS - 1)];
+		unsigned rgb = dark ? c->dark : c->light;
+		for (int i = 0; i < 40 && 1.05 / (luminance(rgb) + .05) < (dark ? 4.6 : 7.0); i++)
+			rgb = darker(rgb);
+		g_string_append_printf(o, "@define-color g4_accent #%06x;\n@define-color g4_on_accent #ffffff;\n", rgb);
+	}
+	if (a->contrast || a->ring) {
+		/* (in the words' colour, not the accent: seen on a selected row, a blue button and in graphite too) */
+		g_string_append(o, "@define-color g4_focus_ring @g4_text;\n"
+				   "*:focus, .g4-sidebar row:focus, .g4-sidebar row:selected:focus, treeview.view:focus {\n"
+				   "  outline-color: @g4_text; outline-style: solid; outline-width: 2px; outline-offset: -2px; }\n");
+	}
+}
+
 char *appearance_colours_css(const Appearance *a, gboolean dark, const char *theme_dir)
 {
 	GString *o = g_string_new("/* g4-appearance: the colours alone, laid over the theme by libg4-appearance */\n");
+	if (a->ring)
+		g_string_append(o, "/* g4-access: reach */\n");
 	g_string_append_printf(o, "@import url(\"%s/colors-%s.css\");\n", theme_dir, dark ? "dark" : "light");
 	accent_lines(o, a, dark);
+	access_lines(o, a, dark);
 	return g_string_free(o, FALSE);
 }
 
@@ -318,5 +373,6 @@ char *appearance_css(const Appearance *a, gboolean dark, const char *theme_dir)
 	g_string_append_printf(o, "@import url(\"%s/colors-%s.css\");\n", theme_dir, dark ? "dark" : "light");
 	g_string_append_printf(o, "@import url(\"%s/base.css\");\n", theme_dir);
 	accent_lines(o, a, dark);
+	access_lines(o, a, dark);
 	return g_string_free(o, FALSE);
 }

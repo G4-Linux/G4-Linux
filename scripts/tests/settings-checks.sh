@@ -6,7 +6,7 @@
 #   bin/forge run scripts/tests/settings-checks.sh [SECTION...]
 # It runs in a system of its own (isolate.sh): it installs polkit rules, restarts polkit and ends
 # programs by name, none of which may reach the VM the other builders use.
-# Sections: general desktop effects keyboard energy lock users password datetime wifi search
+# Sections: general desktop effects keyboard energy lock users password datetime wifi access search
 # (all of them when none is named). Screenshots: out/settings/check-*.png.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -359,6 +359,47 @@ wifi() {
 	[ "$(root_prop _G4_OPEN)" = wifi ] && pass "Wi-Fi Settings…: _G4_OPEN wifi" || fail "_G4_OPEN: $(root_prop _G4_OPEN)"
 }
 
+access() {
+	echo "== Accessibility (each control's line in ~/.config/g4linux/access, and what the real g4-settingsd makes of it)"
+	local a=$C/access d c
+	rm -f $a $C/appearance
+	# (the module g4-settingsd names in every program: it has pop-ups fit text of another size)
+	mkdir -p $T/gtk/modules && cp $T/build/libg4-appearance.so $T/gtk/modules/ || { fail "no libg4-appearance"; return; }
+	local GTK_PATH=$T/gtk; export GTK_PATH
+	start access
+	XDG_CONFIG_HOME=$T/config G4_SETTINGS_ROOT=$R $T/build/g4-settingsd > $T/settingsd.log 2>&1 < /dev/null & d=$!
+	sleep 1.5
+	kill -0 $d 2>/dev/null || { fail "g4-settingsd: $(tail -2 $T/settingsd.log)"; return; }
+	within 30 python3 "$HERE/ui.py" g4-settings at "combo box" "Text size" || { fail "the pane didn't show"; kill $d; return; }
+	is() { [ "$(value $a "$1")" = "$2" ]; }
+	says() { [[ " $(root_prop _G4_ACCESS) " = *" $1 "* ]]; }
+	[ ! -e $a ] && [ -z "$(root_prop _G4_ACCESS)" ] && pass "opened: nothing written, nothing said" || fail "opened: $(cat $a 2>&1), $(root_prop _G4_ACCESS)"
+	choose "Text size" "Larger (130%)"
+	within 20 is text-size 130 && within 20 says text=130 && pass "Text size: the file, and every program told" || fail "text: $(cat $a), $(root_prop _G4_ACCESS)"
+	choose "Pointer size" Large
+	within 20 says pointer=48 && pass "Pointer size Large: 48" || fail "pointer: $(root_prop _G4_ACCESS)"
+	choose "Pointer size" Standard; choose "Text size" Standard
+	bare() { ! says text=130 && ! says pointer=48; }
+	within 20 bare && pass "both Standard again" || fail "Standard: $(root_prop _G4_ACCESS)"
+	check "Increase contrast"
+	within 20 says contrast=1 && pass "Increase contrast" || fail "contrast: $(root_prop _G4_ACCESS)"
+	check "Reduce motion"
+	within 20 says motion=reduced && pass "Reduce motion" || fail "motion: $(root_prop _G4_ACCESS)"
+	shot access
+	check "Increase contrast"; check "Reduce motion"
+	tab Keyboard
+	for c in "Reach every control with Tab" "Sticky keys: press Shift, Control, Option and Command one at a time" \
+		 "Slow keys: a key counts only when it's held" "Ignore the same key pressed again quickly"; do
+		rm -f $T/was; cp $a $T/was 2>/dev/null; check "$c"
+		changed() { ! cmp -s $a $T/was; }
+		within 20 changed && pass "$c: written" || fail "$c: not written: $(cat $a)"
+		check "$c"; sleep .5
+	done
+	unsaid() { [ -z "$(root_prop _G4_ACCESS)" ]; }
+	within 20 unsaid && pass "all off again: nothing said" || fail "all off: $(root_prop _G4_ACCESS)"
+	kill $d 2>/dev/null
+}
+
 search() {
 	echo "== Show All, back and forward, search"
 	start
@@ -384,7 +425,7 @@ search() {
 	[ "$(title)" = "Date & Time" ] && pass "search 'time zone': Date & Time" || fail "search: $(title)"
 }
 
-for s in ${@:-general desktop effects keyboard energy lock users password datetime wifi search}; do "$s"; done
+for s in ${@:-general desktop effects keyboard energy lock users password datetime wifi access search}; do "$s"; done
 $S stop > /dev/null
 echo "== $ok passed, $bad failed"
 [ $bad = 0 ]

@@ -17,12 +17,12 @@ LDFLAGS ?=
 # Kept apart from CFLAGS, so a CFLAGS given on the command line keeps them.
 WARN = -std=gnu11 -Wall -Wextra
 PRINTERS_DIR = $(LIBDIR)/g4-settings
-DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)/g4-settingsd"' \
+DEFS = -DHELPER='"$(LIBEXECDIR)/g4-settings-helper"' -DSETTINGSD='"$(LIBEXECDIR)/g4-settingsd"' -DZOOM='"$(LIBEXECDIR)/g4-zoom"' \
 	-DGTK_MODULE='"$(GTK_MODULE_DIR)/libg4-appearance.so"' -DPRINTERS_MODULE='"$(PRINTERS_DIR)/g4-settings-printers.so"'
 
 # (gmodule-export: the Printers & Scanners module uses the window's own parts, ui.c's and util.c's)
 APP_PKGS = gtk+-3.0 alsa x11 xrandr xi xkbfile gmodule-export-2.0
-DAEMON_PKGS = glib-2.0 gio-2.0 x11 xrandr xi xkbfile
+DAEMON_PKGS = glib-2.0 gio-2.0 x11 xrandr xi xkbfile xcursor xfixes
 APP_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(APP_PKGS))
 APP_LIBS := $(shell $(PKG_CONFIG) --libs $(APP_PKGS)) -lutil -lm
 DAEMON_LIBS := $(shell $(PKG_CONFIG) --libs $(DAEMON_PKGS)) -lm
@@ -35,8 +35,8 @@ KC_OBJ = kc-client.o
 DEFS += -DHAVE_KEYCHAIN -I$(KC_DIR)
 endif
 
-SHARED = apply.c kv.c appearance.c
-APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
+SHARED = apply.c kv.c appearance.c access.c
+APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-access.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
 	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-bluetooth.c pane-datetime.c pane-update.c printers-module.c
 APP_OBJ = $(APP_SRC:.c=.o)
 SHARED_OBJ = $(SHARED:.c=.o)
@@ -44,9 +44,9 @@ SHARED_OBJ = $(SHARED:.c=.o)
 # Printers & Scanners, with CUPS's library (cups.pc), when CUPS is there to build it with.
 PRINTERS ?= $(shell $(PKG_CONFIG) --exists cups && echo g4-settings-printers.so)
 
-all: g4-settings g4-settingsd g4-settings-helper libg4-appearance.so $(PRINTERS)
+all: g4-settings g4-settingsd g4-zoom g4-settings-helper libg4-appearance.so $(PRINTERS)
 
-$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h kv.h volume.h appearance.h btagent.h Makefile
+$(APP_OBJ) $(SHARED_OBJ) settingsd.o: %.o: %.c settings.h apply.h access.h kv.h volume.h appearance.h btagent.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(APP_CFLAGS) -c -o $@ $<
 
 g4-settings: $(APP_OBJ) $(SHARED_OBJ) $(KC_OBJ)
@@ -57,6 +57,9 @@ kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 
 g4-settingsd: settingsd.o $(SHARED_OBJ)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ settingsd.o $(SHARED_OBJ) $(DAEMON_LIBS)
+
+g4-zoom: zoom.c Makefile
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ zoom.c $(shell $(PKG_CONFIG) --cflags --libs x11 xext xrender xfixes xdamage) -lm
 
 # The GTK 3 module every GTK program loads (Gtk/Modules): a Light/Dark switch without reading the theme again.
 libg4-appearance.so: appearance-module.c Makefile
@@ -87,6 +90,7 @@ install: all
 		$(DESTDIR)$(PREFIX)/share/polkit-1/actions
 	install -m 755 g4-settings $(DESTDIR)$(PREFIX)/bin/g4-settings
 	install -m 755 g4-settingsd $(DESTDIR)$(LIBEXECDIR)/g4-settingsd
+	install -m 755 g4-zoom $(DESTDIR)$(LIBEXECDIR)/g4-zoom
 	install -m 755 g4-settings-helper $(DESTDIR)$(LIBEXECDIR)/g4-settings-helper
 	install -d $(DESTDIR)$(GTK_MODULE_DIR)
 	install -m 755 libg4-appearance.so $(DESTDIR)$(GTK_MODULE_DIR)/libg4-appearance.so
@@ -98,7 +102,7 @@ install: all
 	install -m 755 g4-auto-update.cron $(DESTDIR)/etc/cron.daily/g4-auto-update
 
 clean:
-	rm -f g4-settings g4-settingsd g4-settings-helper g4-settings-helper-test libg4-appearance.so \
+	rm -f g4-settings g4-settingsd g4-zoom g4-settings-helper g4-settings-helper-test libg4-appearance.so \
 		g4-settings-printers.so *.o
 
 .PHONY: all install clean test-helper

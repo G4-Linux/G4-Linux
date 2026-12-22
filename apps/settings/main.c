@@ -27,6 +27,9 @@ static Pane panes[] = {
 	{"general", "General", "preferences-desktop-appearance-symbolic", .50, .51, .56,
 	 "appearance light dark auto night accent colour color highlight theme", FALSE, general_build, general_shown, NULL,
 	 NULL, NULL},
+	{"access", "Accessibility", "preferences-desktop-accessibility-symbolic", .10, .45, .93,
+	 "accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see",
+	 FALSE, access_build, access_shown, access_hidden, NULL, NULL},
 	{"desktop", "Desktop & Dock", "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
 	 "wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor",
 	 FALSE, desktop_build, desktop_shown, NULL, NULL, NULL},
@@ -165,6 +168,10 @@ static const struct {
 	{"general", "Appearance makes every window Light or Dark; Auto is Light by day and Dark from sunset to sunrise.\n\n"
 		    "The accent colour is for buttons, selections, switches and sliders. The highlight colour is behind words you "
 		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop).", NULL},
+	{"access", "Seeing: larger text and a larger pointer, stronger colours, and less movement. Programs change as soon as "
+		   "you choose; what a program draws itself may keep its size.\n\nKeyboard: Tab reaches every button, with a "
+		   "clear ring around the one in use. Sticky keys let you press Command, then C, one after the other.\n\n"
+		   "Pointer: the keypad moves the pointer.", NULL},
 	{"desktop", "Wallpaper: G4 Linux's own pictures, and yours in Pictures \xe2\x80\xba Wallpapers. Choose a Picture\xe2\x80\xa6 takes "
 		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, and magnification under the "
 		    "pointer.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "

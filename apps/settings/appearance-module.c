@@ -20,6 +20,66 @@
 static GtkCssProvider *colours;
 static char *at_start;   /* Gtk/ColorScheme as it was when this program started: its theme has those colours */
 
+/* ---- Accessibility: every control from the keyboard ----
+ * "g4-access: reach" in the scheme (System Settings, Accessibility): buttons and sliders that programs keep
+ * out of Tab's way take their turn. A hook on GtkWidget's "map" is there only while it's on. */
+#define REACH "/* g4-access: reach */"
+static gulong map_hook;
+static GQuark made;             /* (on a widget: it was us) */
+
+static void reach_one(GtkWidget *w)
+{
+	if (gtk_widget_get_can_focus(w) || !(GTK_IS_BUTTON(w) || GTK_IS_SCALE(w) || GTK_IS_SWITCH(w)))
+		return;
+	GtkWidget *up = gtk_widget_get_parent(w);
+	if ((up && (GTK_IS_TREE_VIEW(up) || GTK_IS_COMBO_BOX(up))) ||
+	    gtk_style_context_has_class(gtk_widget_get_style_context(w), "titlebutton"))
+		return;                 /* (a list's headings, a pop-up's own button, the window's three) */
+	g_object_set_qdata(G_OBJECT(w), made, GINT_TO_POINTER(gtk_widget_get_focus_on_click(w) ? 2 : 1));
+	gtk_widget_set_can_focus(w, TRUE);
+	gtk_widget_set_focus_on_click(w, FALSE);     /* (a click still leaves the keyboard where it was) */
+}
+
+static void reach_all(GtkWidget *w, gpointer on)
+{
+	int was;
+	if (on && gtk_widget_get_mapped(w)) {
+		reach_one(w);
+	} else if (!on && (was = GPOINTER_TO_INT(g_object_get_qdata(G_OBJECT(w), made)))) {
+		gtk_widget_set_can_focus(w, FALSE);
+		gtk_widget_set_focus_on_click(w, was == 2);
+		g_object_set_qdata(G_OBJECT(w), made, NULL);
+	}
+	if (GTK_IS_CONTAINER(w))
+		gtk_container_forall(GTK_CONTAINER(w), reach_all, on);
+}
+
+static gboolean on_map(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
+{
+	(void)h; (void)n; (void)u;
+	reach_one(g_value_get_object(&v[0]));
+	return TRUE;
+}
+
+static void reach(gboolean on)
+{
+	if (on == (map_hook != 0))
+		return;
+	made = g_quark_from_static_string("g4-access-reach");
+	guint map = g_signal_lookup("map", GTK_TYPE_WIDGET);
+	if (on) {
+		g_type_class_unref(g_type_class_ref(GTK_TYPE_WIDGET));
+		map_hook = g_signal_add_emission_hook(map, 0, on_map, NULL, NULL);
+	} else {
+		g_signal_remove_emission_hook(map, map_hook);
+		map_hook = 0;
+	}
+	GList *tops = gtk_window_list_toplevels();
+	for (GList *l = tops; l; l = l->next)
+		reach_all(l->data, GINT_TO_POINTER(on));
+	g_list_free(tops);
+}
+
 /* ---- Names ----
  * A button that shows only a picture has no name for a screen reader; its tooltip says what it is
  * ("Reply All", or "Back (Cmd-[)": without the keys). GTK asks a control's class for its name, so this
@@ -74,6 +134,7 @@ static void on_scheme(GtkSettings *s, GParamSpec *ps, gpointer u)
 	(void)u;
 	g_autofree char *scheme = NULL;
 	g_object_get(s, "gtk-color-scheme", &scheme, NULL);
+	reach(scheme && strstr(scheme, REACH));
 	gboolean ours = scheme && g_str_has_prefix(scheme, MARK) && g4_theme(s);
 	if (g_getenv("G4_APPEARANCE_DEBUG"))
 		g_printerr("libg4-appearance: scheme %s, ours %d, at start %s, laid over %d\n", scheme ? "set" : "none", ours,
@@ -151,6 +212,27 @@ static void command_keys(void)
 	}
 }
 
+/* Text of another size (Settings > Accessibility): a menu or pop-up that has been open once keeps the height it
+ * had then, and hides its first and last items behind arrows. Measured again, all of them, the next time they open. */
+static void measure_again(GtkWidget *w, gpointer u)
+{
+	g_signal_emit_by_name(w, "style-updated");      /* (GTK leaves a hidden one's until it's shown: too late to measure) */
+	gtk_widget_queue_resize(w);
+	if (GTK_IS_CONTAINER(w))
+		gtk_container_forall(GTK_CONTAINER(w), measure_again, u);
+}
+
+static void on_text_size(GtkSettings *s, GParamSpec *ps, gpointer u)
+{
+	(void)s;
+	(void)ps;
+	GList *tops = gtk_window_list_toplevels();
+	for (GList *l = tops; l; l = l->next)
+		if (GTK_IS_BIN(l->data) && GTK_IS_MENU(gtk_bin_get_child(GTK_BIN(l->data))))
+			measure_again(l->data, u);
+	g_list_free(tops);
+}
+
 G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv);
 G_MODULE_EXPORT const gchar *g_module_check_init(GModule *module);
 
@@ -158,6 +240,11 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 {
 	(void)argc;
 	(void)argv;
+	/* (once, even if GTK starts it again: a class's function put in place of itself would call itself for ever) */
+	static gboolean started;
+	if (started)
+		return;
+	started = TRUE;
 	names_from_tooltips();
 	command_keys();
 	GtkSettings *s = gtk_settings_get_default();
@@ -166,8 +253,10 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 	g_object_get(s, "gtk-color-scheme", &at_start, NULL);
 	if (g_getenv("G4_APPEARANCE_DEBUG"))
 		g_printerr("libg4-appearance: loaded, scheme at start %s\n", at_start && *at_start ? "set" : "none");
+	reach(at_start && strstr(at_start, REACH));
 	g_signal_connect(s, "notify::gtk-color-scheme", G_CALLBACK(on_scheme), NULL);
 	g_signal_connect(s, "notify::gtk-theme-name", G_CALLBACK(on_theme), NULL);
+	g_signal_connect(s, "notify::gtk-xft-dpi", G_CALLBACK(on_text_size), NULL);
 }
 
 /* (kept loaded: GTK may unload modules a settings change no longer names, and its handlers are connected) */

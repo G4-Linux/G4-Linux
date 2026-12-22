@@ -6,6 +6,7 @@
  * desktop already uses:
  *
  *   General             ~/.config/g4linux/appearance: Light, Dark, Auto, the accent (g4-settingsd)
+ *   Accessibility       ~/.config/g4linux/access: text, pointer, contrast, motion, keys (g4-settingsd)
  *   Desktop & Dock      ~/.config/g4linux/{wallpaper,dock-size,dock-style,effects}  (g4-shell, g4-compositor)
  *   Displays            the screens through XRandR; ~/.config/g4linux/displays; the backlight
  *   Sound               ALSA's mixer; ~/.asoundrc for the output; ~/.config/g4linux/sound
@@ -25,7 +26,7 @@
  * The choices X forgets at logout (keyboard, trackpad, screens, the night tint) are
  * applied again at login by g4-settingsd (settingsd.c, apply.c).
  *
- *   g4-settings [PANE]    open System Settings (at PANE: general, desktop, displays, sound,
+ *   g4-settings [PANE]    open System Settings (at PANE: general, access, desktop, displays, sound,
  *                         keyboard, energy, lock, users, wifi, bluetooth, datetime, update, printers)
  *   g4-settings --apply   apply the session's settings once (g4-settingsd --once)
  */
@@ -74,6 +75,9 @@ void settings_lock_refresh(void);   /* the footer's lock again (after a change t
 
 GtkWidget *general_build(void);
 void general_shown(void);
+GtkWidget *access_build(void);
+void access_shown(void);
+void access_hidden(void);
 GtkWidget *desktop_build(void);
 void desktop_shown(void);
 GtkWidget *displays_build(void);
