@@ -3713,6 +3713,34 @@ def comm(pid):
         return ""
 
 
+def t_linkedaway():
+    """A folder that has moved to another disk since, with a link in its place: put back, it's on the Mac's own again, and needs its room there"""
+    a, b = fresh_homes(5)
+    away = T + "/away"
+    shutil.rmtree(away, ignore_errors=True)
+    g4("setup", new_disk(200))
+    for i in range(10):
+        put("%s/Big/%d.raw" % (a, i), rnd.randbytes(4 << 20))
+    os.chown(a + "/Big", A, A)
+    g4("run")
+    s = snaps()[-1]
+    shutil.move(a + "/Big", away)
+    os.symlink(away, a + "/Big")
+    os.lchown(a + "/Big", A, A)
+    undo = small_home(30)
+    try:
+        was = look(a)
+        r = g4("restore", s, ".", "--merge", uid=A)
+        ok(r.st == 8 and "room" in r.err and not differ(was, look(a)), "there's no room for it: said before anything's touched", (r.st, r.err, differ(was, look(a))[:3], os.listdir(a)))
+    finally:
+        undo()
+    r = g4("restore", s, ".", "--merge", uid=A)
+    kept = [x for x in os.listdir(a) if x.startswith("Before Restoring")]
+    ok(r.st == 0 and not os.path.islink(a + "/Big") and len(os.listdir(a + "/Big")) == 10 and len(os.listdir(away)) == 10 and kept and os.path.islink("%s/%s/Big" % (a, kept[0])),
+       "with room, it's back: a folder, with the link among what was replaced, and the other disk's own as they were", (r.st, r.err, kept))
+    shutil.rmtree(away)
+
+
 TESTS = [n[2:] for n in list(globals()) if n.startswith("t_")]
 if __name__ == "__main__" and sys.argv[1:2] == ["--race"]:
     race(*sys.argv[2:])

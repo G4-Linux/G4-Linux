@@ -369,7 +369,11 @@ static int want_add(int dir, const char *name, const char *rel, const struct sta
 	static const unsigned char none[16];
 	(void)dir;
 	(void)name;
-	int here = w->over >= 0 && !fstatat(w->over, rel, &now, AT_SYMLINK_NOFOLLOW) && (now.st_mode & S_IFMT) == (st->st_mode & S_IFMT);
+	/* (not through a link: where a folder has become one since, it comes back as a folder, with a copy of its own of all that's in it) */
+	int fd = w->over >= 0 ? open_beneath(w->over, rel, O_PATH) : -1;
+	int here = fd >= 0 && !fstat(fd, &now) && (now.st_mode & S_IFMT) == (st->st_mode & S_IFMT);
+	if (fd >= 0)
+		close(fd);
 	if (S_ISREG(st->st_mode)) {
 		/* (rsync's own rule: the same size and the same date, and it isn't copied) */
 		if (here && now.st_size == st->st_size && now.st_mtim.tv_sec == st->st_mtim.tv_sec &&
