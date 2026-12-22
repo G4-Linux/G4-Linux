@@ -3,7 +3,7 @@
 # Calendar's alerts (g4-calendar --daemon) with a stand-in notification service
 # (fake-notifications.py), on a bus and in a home of their own: an alert due in a
 # moment, one missed while the Mac was off, one too old to give, a repeating event's,
-# a reminder's (Reminders' alerts, linked into the same helper), Snooze and Show.
+# a reminder's (Reminders' alerts, linked into the same helper), Snooze and Show, one that's new, and a clock that's put right.
 # Run in the VM after calendar-app.sh build:  bin/forge run scripts/tests/calendar-alerts.sh
 set -u
 HERE=$(dirname "$(realpath "$0")")
@@ -82,6 +82,23 @@ kill $HELPER 2>/dev/null; sleep 1
 n=$(wc -l < $T/notes.log)
 $G --daemon > $T/daemon2.log 2>&1 & HELPER=$!; sleep 5
 ok "started again, nothing is said twice" '[ "$(wc -l < $T/notes.log)" = "$n" ]'
+# One that's new, and due in a moment.
+t=$(date +%s); ev new "Just added" $((t + 910)) $((t + 1800)) -PT15M
+sleep 14
+ok "a new event's alert is on time" 'grep -q "Just added" $T/notes.log'
+# With nothing to say, nothing is written: a hard disk can rest.
+noted() { stat -c "%i %y" $XDG_STATE_HOME/g4linux/calendar-alerts.ini; }
+was=$(noted); sleep 63
+ok "a quiet minute writes nothing" '[ "$(noted)" = "$was" ]'
+# A clock ten years ahead when the helper starts, and put right a moment later.
+kill $HELPER; sleep 1
+cc -shared -fPIC -O1 -o $T/clock.so $HERE/clock-offset.c -ldl
+echo 315360000 > $T/offset
+CLOCK_OFFSET=$T/offset LD_PRELOAD=$T/clock.so $G --daemon > $T/daemon3.log 2>&1 & HELPER=$!; sleep 4
+echo 0 > $T/offset
+t=$(date +%s); ev right "Right again" $((t + 910)) $((t + 1800)) -PT15M
+sleep 14
+ok "alerts go on when the clock has been put right" 'grep -q "Right again" $T/notes.log'
 kill $HELPER $FAKE 2>/dev/null
 kill $(cat $T/bus.pid) 2>/dev/null
 echo "--- notifications:"; cut -c1-150 $T/notes.log

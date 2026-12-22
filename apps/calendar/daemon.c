@@ -189,7 +189,12 @@ static gboolean look(gpointer u)
 	timer = 0;
 	settings_load();
 	gint64 now = now_s();
+	if (last_look > now + 3600)             /* the clock was far ahead, and has been put right */
+		last_look = now - 1;
+	last_look = MAX(last_look, now - LATE_LIMIT);   /* (or far behind: what's older isn't said, so it isn't looked for) */
 	Look lk = {.from = last_look, .to = now};
+	static gint64 kept;
+	gboolean keep = now < kept || now - kept >= 3600;
 	if (now > last_look) {
 		/* Only events with alerts are worked through (most have none: on a G4 that's
 		 * the difference between a moment's work each minute and none to speak of). */
@@ -226,6 +231,7 @@ static gboolean look(gpointer u)
 		g_auto(GStrv) v = g_key_file_get_string_list(state, "Snoozed", keys[i], &n, NULL);
 		if (n < 2) {
 			g_key_file_remove_key(state, "Snoozed", keys[i], NULL);
+			keep = TRUE;
 			continue;
 		}
 		gint64 at = g_ascii_strtoll(v[0], NULL, 10);
@@ -239,10 +245,21 @@ static gboolean look(gpointer u)
 			say(f[0], g_ascii_strtoll(f[1], NULL, 10), f[2], f[5], g_ascii_strtoll(f[1], NULL, 10),
 			    g_ascii_strtoll(f[3], NULL, 10), atoi(f[4]));
 		g_key_file_remove_key(state, "Snoozed", keys[i], NULL);
+		keep = TRUE;
 	}
-	state_save();
+	/* Noted when something was said, or else once an hour: every minute would keep a hard disk from ever resting. */
+	if (keep || lk.said) {
+		state_save();
+		kept = now;
+	}
 	schedule(lk.next);
 	return G_SOURCE_REMOVE;
+}
+
+/* Something has changed: there may be an alert in it that's due before the next look. */
+static void look_soon(void)
+{
+	schedule(now_s() + 2);
 }
 
 /* ---- What the person did with a notification ---- */
@@ -271,7 +288,7 @@ static void on_signal(GDBusConnection *c, const char *sender, const char *path, 
 		const char *t = g_getenv("G4_CALENDAR_SNOOZE_SECONDS");
 		gint64 wait = t && atoi(t) > 0 ? atoi(t) : SNOOZE;
 		snooze(what, now_s() + wait);
-		schedule(now_s() + wait);
+		look_soon();
 	} else if (!strcmp(key, "default") && f[0] && f[1]) {
 		g_autofree char *q = g_shell_quote(f[0]);
 		g_autofree char *cmd = g_strdup_printf("g4-calendar --show %s --at %s", q, f[1]);
@@ -372,7 +389,7 @@ static void synced(SyncResult *r, gpointer u)
 	while (g_hash_table_iter_next(&it, &k, &v))
 		g_printerr("g4-calendar: sync: %s\n", (char *)v);
 	tell(_("Calendar"), "g4-calendar", r);
-	schedule(0);
+	look_soon();
 }
 
 /* Address books synced: the Birthdays calendar may have changed. */
@@ -390,7 +407,7 @@ static void contacts_synced(SyncResult *r, gpointer u)
 	while (g_hash_table_iter_next(&it, &k, &v))
 		g_printerr("g4-calendar: contacts sync: %s\n", (char *)v);
 	tell(_("Contacts"), "g4-contacts", r);
-	schedule(0);
+	look_soon();
 }
 
 static gboolean sync_tick(gpointer u)
@@ -408,7 +425,7 @@ static gboolean sync_tick(gpointer u)
 			every = a->refresh;
 	}
 	gint64 now = now_s();
-	if (every && now - last_sync >= every * 60 && !sync_running()) {
+	if (every && (now < last_sync || now - last_sync >= every * 60) && !sync_running()) {
 		last_sync = now;
 		if (cals)
 			sync_start(&target, NULL, FALSE, synced, NULL);
@@ -420,7 +437,7 @@ static gboolean sync_tick(gpointer u)
 
 static void store_changed(void)
 {
-	schedule(0);
+	look_soon();
 }
 
 static void on_name_acquired(GDBusConnection *c, const char *name, gpointer u)
@@ -458,7 +475,7 @@ int daemon_main(void)
 	GError *e = NULL;
 	last_look = g_key_file_get_int64(state, "Alerts", "last-look", &e);
 	if (e || last_look > now) {
-		last_look = now;
+		last_look = now - 1;
 		g_clear_error(&e);
 	}
 	last_look = MAX(last_look, now - LATE_LIMIT);
