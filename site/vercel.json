@@ -53,6 +53,12 @@
       ]
     }
   ],
+  "crons": [
+    {
+      "path": "/api/help/tidy",
+      "schedule": "17 14 * * *"
+    }
+  ],
   "functions": {
     "api/help/*.js": {
       "maxDuration": 60

@@ -38,6 +38,7 @@ function command([name, ...a]) {
     }
     case "del": { let n = 0; for (const x of a) if (live(x) !== undefined) { data.delete(x); expiry.delete(x); n++; } return n; }
     case "incr": { const v = Number(live(k) ?? 0) + 1; data.set(k, S(v)); return v; }
+    case "incrby": { const v = Number(live(k) ?? 0) + Number(a[1]); data.set(k, S(v)); return v; }
     case "expire": { if (live(k) === undefined) return 0; expiry.set(k, Date.now() + Number(a[1]) * 1000); return 1; }
     case "hset": {
       const h = live(k) ?? new Map(); let n = 0;

@@ -15,6 +15,7 @@
 //   g4-remote end [ID]                     end the session
 //   g4-remote reports                      the reports Macs have sent
 //   g4-remote report PATH                  one of them
+//   g4-remote tidy [--now]                 what the website's daily tidy would delete (or, do it)
 //
 // A session's code is its name and a check made from its Mac's own random value
 // (G4-7K2Q-PX3M-9TQA-4RWE). ID is best that whole code, as the owner reads it out: then it
@@ -37,9 +38,14 @@ const CURRENT = path.join(DIR, "current");
 const PART = 3 * 1024 * 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// What others wrote (a Mac's name, a command's output), for this terminal: nothing it would
+// obey as a command. As it came when it goes to a file or a program.
+const plain = (v) => String(v ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ");
+const shown = (text, to) => (to.isTTY ? String(text).replace(/[^\P{C}\n\t]/gu, "\ufffd") : text);
+
 async function call(method, op, { query = {}, body, raw } = {}) {
-  const url = new URL(`${BASE}/admin`);
-  url.searchParams.set("op", op);
+  const url = new URL(`${BASE}/${op === "tidy" ? "tidy" : "admin"}`);
+  if (op !== "tidy") url.searchParams.set("op", op);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
   const r = await fetch(url, {
     method,
@@ -124,7 +130,7 @@ switch (cmd) {
     if (!data.sessions.length) console.log("No sessions.");
     for (const s of data.sessions) {
       const seen = Math.round((Date.now() - s.lastSeen) / 1000);
-      console.log(`${codeOf(s)}  ${String(s.status).padEnd(8)} ${s.model} (${s.name || "?"}), G4 Linux ${s.version} ${s.edition}, seen ${seen}s ago`);
+      console.log(`${codeOf(s)}  ${plain(s.status).padEnd(8)} ${plain(s.model)} (${plain(s.name) || "?"}), G4 Linux ${plain(s.version)} ${plain(s.edition)}, seen ${seen}s ago`);
     }
     break;
   }
@@ -135,7 +141,7 @@ switch (cmd) {
       const fresh = (await call("GET", "sessions")).data.sessions.filter((s) => !known.has(s.id));
       if (fresh.length) {
         fs.writeFileSync(CURRENT, fresh[0].id + "\n", { mode: 0o600 });
-        console.log(`${codeOf(fresh[0])}  ${fresh[0].model} (${fresh[0].name || "?"}), G4 Linux ${fresh[0].version} ${fresh[0].edition}`);
+        console.log(`${codeOf(fresh[0])}  ${plain(fresh[0].model)} (${plain(fresh[0].name) || "?"}), G4 Linux ${plain(fresh[0].version)} ${plain(fresh[0].edition)}`);
         break;
       }
       await sleep(5000);
@@ -156,8 +162,8 @@ switch (cmd) {
     let [id, [command]] = await session(rest);
     if (limit) command = `# timeout=${limit}\n` + command;
     const out = await result(id, await send(id, "run", command));
-    process.stdout.write(out.stdout);
-    process.stderr.write(out.stderr);
+    process.stdout.write(shown(out.stdout, process.stdout));
+    process.stderr.write(shown(out.stderr, process.stderr));
     process.exitCode = out.exit;
     break;
   }
@@ -175,8 +181,8 @@ switch (cmd) {
       await call("POST", "put", { query: { id, name, part: i }, raw: bytes.subarray(i * PART, (i + 1) * PART) });
     const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
     const out = await result(id, await send(id, "put", JSON.stringify({ name, parts, sha256, dest, mode })));
-    process.stdout.write(out.stdout);
-    process.stderr.write(out.stderr);
+    process.stdout.write(shown(out.stdout, process.stdout));
+    process.stderr.write(shown(out.stderr, process.stderr));
     process.exitCode = out.exit;
     break;
   }
@@ -185,7 +191,7 @@ switch (cmd) {
     const name = fileName(remote);
     const out = await result(id, await send(id, "get", JSON.stringify({ path: remote, name })));
     if (out.exit) {
-      process.stderr.write(out.stderr);
+      process.stderr.write(shown(out.stderr, process.stderr));
       process.exitCode = out.exit;
       break;
     }
@@ -212,7 +218,12 @@ switch (cmd) {
     console.log(JSON.stringify(data, null, 1));
     break;
   }
+  case "tidy": {
+    const { data: t } = await call("GET", "tidy", { query: rest[0] === "--now" ? {} : { dry: 1 } });
+    console.log(`${t.dry ? "Would delete" : "Deleted"} ${t.files} files of sessions that are over and ${t.reports} reports (${t.bytes} bytes)`);
+    break;
+  }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 26).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 27).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }

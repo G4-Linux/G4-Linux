@@ -1,5 +1,5 @@
 // POST {id, seq, exit, stdout, stderr, ms}: what came of a message the Mac acted on.
-import { db, json, body, handle, macSession, sessionTtl } from "../../lib/help.js";
+import { db, json, body, handle, macSession, sessionTtl, HttpError } from "../../lib/help.js";
 
 export const POST = handle(async (request) => {
   const b = await body(request, 600 * 1024);
@@ -7,6 +7,9 @@ export const POST = handle(async (request) => {
   const clip = (s) => (typeof s === "string" ? s.slice(-256 * 1024) : "");
   const out = { seq: Number(b.seq), exit: Number(b.exit), ms: Number(b.ms) || 0, stdout: clip(b.stdout), stderr: clip(b.stderr), at: Date.now() };
   const r = db();
+  // Only for a message there was: else a stranger's session could fill the database.
+  const sent = Number(await r.get(`help:s:${b.id}:seq`)) || 0;
+  if (!Number.isInteger(out.seq) || out.seq < 1 || out.seq > sent) throw new HttpError(409, "no such message");
   await r.hset(`help:s:${b.id}:out`, { [String(out.seq)]: out });
   await r.expire(`help:s:${b.id}:out`, sessionTtl(meta));
   return json({ ok: true });

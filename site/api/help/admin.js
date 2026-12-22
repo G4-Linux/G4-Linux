@@ -8,7 +8,7 @@
 //   GET  ?op=fetch&id=&name=&part=N            a part of a file from the Mac
 //   GET  ?op=reports                           the reports received
 //   GET  ?op=report&path=                      one of them
-import { db, json, body, bytes, handle, maintainer, session, store, validName, part, MAX_SESSION_SECONDS, sessionTtl, HttpError } from "../../lib/help.js";
+import { db, json, body, bytes, handle, maintainer, session, store, validName, part, sessionTtl, tidySessions, HttpError } from "../../lib/help.js";
 
 const TYPES = ["run", "note", "put", "get"];
 
@@ -24,16 +24,8 @@ export const GET = handle(async (request) => {
   const r = db();
   switch (q.get("op")) {
     case "sessions": {
-      await r.zremrangebyscore("help:sessions", 0, Date.now() - MAX_SESSION_SECONDS * 1000);
-      const ids = await r.zrange("help:sessions", 0, -1);
-      const sessions = [];
-      for (const id of ids) {
-        const m = await r.hgetall(`help:s:${id}`);
-        if (m && m.id) {
-          delete m.secretHash;
-          sessions.push(m);
-        }
-      }
+      const sessions = await tidySessions();
+      for (const m of sessions) delete m.secretHash;
       return json({ sessions });
     }
     case "result": {
@@ -89,6 +81,13 @@ export const POST = handle(async (request) => {
       if (typeof b.payload !== "string" || typeof b.sig !== "string") throw new HttpError(400, "payload and sig");
       if (b.payload.length > 96 * 1024) throw new HttpError(413, "too large: send a file with put");
       const m = { seq: Number(b.seq), type: b.type, payload: b.payload, sig: b.sig.slice(0, 200), at: Date.now() };
+      if (b.type === "get") {      // the file the Mac may then send (api/help/file.js)
+        let name;
+        try { name = JSON.parse(b.payload).name; } catch {}
+        if (!validName(name)) throw new HttpError(400, "bad name");
+        await r.hset(`${key}:asked`, { [name]: 1 });
+        await r.expire(`${key}:asked`, sessionTtl(meta));
+      }
       await r.rpush(`${key}:msg`, m);
       await r.expire(`${key}:msg`, sessionTtl(meta));
       if (meta.status === "waiting") await r.hset(key, { status: "working" });

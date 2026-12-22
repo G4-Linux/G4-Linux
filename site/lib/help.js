@@ -31,6 +31,8 @@ export function sessionTtl(meta) {
 }
 // A file moves in parts no bigger than this: a function's request is at most 4.5 MB.
 export const PART_BYTES = 3 * 1024 * 1024;
+// All that one session's Mac may send as files.
+export const SESSION_BYTES = 256 * 1024 * 1024;
 const MAX_BODY = 1024 * 1024;
 
 let redis;
@@ -115,16 +117,25 @@ export function handle(fn) {
   };
 }
 
-// At most `limit` of something in each `seconds` (across everyone). Counted in Redis;
-// without it (or if it fails), nothing is held back: a report still arrives.
-export async function limited(what, limit, seconds) {
-  if (!hasDb()) return;
+// Who is asking, for limited(): Vercel's word for the sender's address, never kept as it is
+// (hashed with a secret, and gone from Redis within two of limited()'s periods). "" elsewhere.
+export function sender(request) {
+  const ip = request.headers.get("x-real-ip") || "";
+  return ip && crypto.createHmac("sha256", process.env.G4_HELP_MAINTAINER_TOKEN || "-").update(ip).digest("hex").slice(0, 24);
+}
+
+// At most `limit` of something in each `seconds`: across everyone, or for one sender if
+// `what` names them. Counted in Redis; without it (or if it fails), nothing is held back: a
+// report still arrives. {strict}: then nothing is let through.
+export async function limited(what, limit, seconds, { strict = false } = {}) {
+  if (!hasDb() && !strict) return;
   const key = `help:limit:${what}:${Math.floor(Date.now() / 1000 / seconds)}`;
   let n;
   try {
     n = await db().incr(key);
     if (n === 1) await db().expire(key, seconds * 2);
   } catch (e) {
+    if (strict) throw e;
     console.error("rate limit skipped:", e.message);
     return;
   }
@@ -180,17 +191,53 @@ export function maintainer(request) {
   if (!want || !same(bearer(request), want)) throw new HttpError(403, "not the G4 Linux team");
 }
 
-// Everything a session keeps, gone: when the Mac or the team ends it.
+// Everything a session keeps, gone: when the Mac or the team ends it, or its time is up.
 export async function forget(id) {
   const r = db();
-  await r.del(`help:s:${id}`, `help:s:${id}:msg`, `help:s:${id}:seq`, `help:s:${id}:out`);
-  await r.zrem("help:sessions", id);
+  await r.del(`help:s:${id}`, `help:s:${id}:msg`, `help:s:${id}:seq`, `help:s:${id}:out`, `help:s:${id}:asked`, `help:s:${id}:bytes`);
   const s = store();
   await s.del((await s.list(`files/${id}/`)).map((f) => f.path));
+  await r.zrem("help:sessions", id);      // (last: if a step fails, tidySessions finds it again)
 }
+
+// Sessions whose time was up with nobody to end them (a Mac that was switched off): Redis has
+// let go of them, and their files go now. Returns the sessions still running, as they are.
+export async function tidySessions(most = 20) {
+  const r = db(), live = [];
+  for (const id of await r.zrange("help:sessions", 0, -1)) {
+    const m = await r.hgetall(`help:s:${id}`);
+    if (m && m.id) live.push(m);
+    else if (most-- > 0) await forget(id);
+  }
+  return live;
+}
+
+// What the daily tidy (api/help/tidy.js) takes away: files whose session is over, and, if
+// G4_HELP_REPORT_DAYS says for how long they're kept, older reports. {dry}: only says which.
+export async function tidyFiles({ dry = false, now = Date.now() } = {}) {
+  const live = new Set((dry ? await liveSessions() : await tidySessions(1000)).map((m) => m.id));
+  const old = (await store().list("files/")).filter((f) => !live.has(f.path.split("/")[1]) && now - new Date(f.at) > 3600 * 1000);
+  const days = Number(process.env.G4_HELP_REPORT_DAYS);
+  const reports = days >= 1 ? (await store().list("reports/")).filter((f) => now - new Date(f.at) > days * 86400 * 1000) : [];
+  const paths = [...old, ...reports].map((f) => f.path);
+  if (!dry) for (let i = 0; i < paths.length; i += 500) await store().del(paths.slice(i, i + 500));
+  return { dry, files: old.length, reports: reports.length, bytes: [...old, ...reports].reduce((n, f) => n + f.size, 0) };
+}
+async function liveSessions() {
+  const r = db(), live = [];
+  for (const id of await r.zrange("help:sessions", 0, -1)) {
+    const m = await r.hgetall(`help:s:${id}`);
+    if (m && m.id) live.push(m);
+  }
+  return live;
+}
+
+// Text from a Mac, or from anyone, on one line and with nothing in it that a terminal obeys
+// or that turns its direction round.
+export const plain = (v) => String(v).replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ");
 
 // What a Mac may say about itself, kept short.
 export function machine(b) {
-  const clip = (v, n = 80) => (typeof v === "string" ? v.slice(0, n) : "");
+  const clip = (v, n = 80) => (typeof v === "string" ? plain(v).slice(0, n) : "");
   return { model: clip(b.model, 40), name: clip(b.name), version: clip(b.version, 20), edition: clip(b.edition, 20) };
 }
