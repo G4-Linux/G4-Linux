@@ -24,3 +24,6 @@ clean:
 .PHONY: all clean
 # (g4-shell asks RandR which display is the main one, with the menu bar and the Dock.)
 g4-shell: override LDLIBS += $(shell $(PKG_CONFIG) --libs xrandr)
+# (the G4: branding/art/make-mark.py)
+g4-shell: menu-mark.h
+g4-welcome: mark.h

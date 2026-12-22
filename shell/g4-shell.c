@@ -5040,6 +5040,70 @@ static GtkWidget *drawing(int w, GCallback draw)
 	return a;
 }
 
+/* ---- The G4, at the left of the menu bar ----
+ *
+ * One grey picture set by hand, pixel by pixel (menu-mark.h), given its colour here: the accent chosen
+ * in Settings, deepened (lightened, in Dark) only as far as it takes to stand out from the bar. An accent that
+ * wouldn't be itself any more by then (yellow in Light), and graphite, are plain instead: the colour of the
+ * bar's words. So is the G4 of an open menu, white on the accent. */
+#include "menu-mark.h"
+#define MENU_MARK_ACCENT TRUE       /* FALSE: always plain black or white */
+
+static double luminance(const double c[3])
+{
+	double l = 0;
+	static const double part[3] = {.2126, .7152, .0722};
+	for (int k = 0; k < 3; k++)
+		l += part[k] * (c[k] <= .03928 ? c[k] / 12.92 : pow((c[k] + .055) / 1.055, 2.4));
+	return l;
+}
+
+/* The accent as the mark wears it on a light or dark bar; FALSE: plain. */
+static gboolean mark_colour(gboolean dark, double out[3])
+{
+	static const double bars[2][3] = {{.925, .925, .925}, {.169, .169, .169}};
+	double bar = luminance(bars[dark]), hi = 0, lo = 1;
+	for (int k = 0; k < 3; k++) {
+		hi = MAX(hi, accent_rgb[k]);
+		lo = MIN(lo, accent_rgb[k]);
+	}
+	if (!MENU_MARK_ACCENT || hi - lo < .1)
+		return FALSE;
+	for (double f = 0; f <= .3; f += .01) {
+		for (int k = 0; k < 3; k++)
+			out[k] = dark ? accent_rgb[k] + (1 - accent_rgb[k]) * f : accent_rgb[k] * (1 - f);
+		double l = luminance(out), ratio = dark ? (l + .05) / (bar + .05) : (bar + .05) / (l + .05);
+		if (ratio >= 3.2)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean draw_mark(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	static cairo_surface_t *mask;
+	(void)u;
+	if (!mask) {
+		mask = cairo_image_surface_create(CAIRO_FORMAT_A8, MENU_MARK_W, MENU_MARK_H);
+		unsigned char *d = cairo_image_surface_get_data(mask);
+		for (int y = 0; y < MENU_MARK_H; y++)
+			memcpy(d + y * cairo_image_surface_get_stride(mask), menu_mark[y], MENU_MARK_W);
+		cairo_surface_mark_dirty(mask);
+	}
+	GtkStateFlags state = gtk_widget_get_state_flags(gtk_widget_get_parent(w));
+	double c[3];
+	if (!(state & GTK_STATE_FLAG_PRELIGHT) && mark_colour(bar_dark, c)) {
+		cairo_set_source_rgb(cr, c[0], c[1], c[2]);
+	} else {
+		GdkRGBA words;
+		GtkStyleContext *s = gtk_widget_get_style_context(w);
+		gtk_style_context_get_color(s, gtk_style_context_get_state(s), &words);
+		gdk_cairo_set_source_rgba(cr, &words);
+	}
+	cairo_mask_surface(cr, mask, 0, (gtk_widget_get_allocated_height(w) - MENU_MARK_H) / 2);
+	return FALSE;
+}
+
 static GtkWidget *panel(const char *role)
 {
 	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -5090,7 +5154,7 @@ static void make_bar(void)
 	g_signal_connect(g4, "show", G_CALLBACK(on_g4_menu), NULL);
 	menu_add(g4, "About", G_CALLBACK(about), NULL);
 	style_menu(g4);
-	GtkWidget *logo = bar_item(left, gtk_image_new_from_file(DATA "/icons/menu-g4.png"), g4);
+	GtkWidget *logo = bar_item(left, drawing(MENU_MARK_W, G_CALLBACK(draw_mark)), g4);
 	gtk_style_context_add_class(gtk_widget_get_style_context(logo), "g4-logo");   /* (where the Mac's apple is) */
 
 	app_label = gtk_label_new("");

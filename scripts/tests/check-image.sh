@@ -117,7 +117,7 @@ sudo grep -qE '^autologin=[^[:space:]]' "$IMG/etc/g4linux/login.conf" 2>/dev/nul
 ls "$IMG"/var/db/pkg/x11-wm/windowmaker-* >/dev/null 2>&1 && bad "Window Maker (WINGs) is still on the image"
 
 # The look, Software Update's key, the browser's post-quantum TLS.
-for f in /usr/share/g4linux/icons/menu-g4.png /usr/share/g4linux/welcome-g4.png /usr/share/g4linux/sounds/welcome.wav \
+for f in /usr/share/g4linux/welcome-g4.png /usr/share/g4linux/sounds/welcome.wav \
          /usr/share/themes/G4/gtk-3.0/gtk.css /usr/share/icons/G4/index.theme \
          /usr/share/icons/G4-Own/index.theme /usr/share/icons/macOS/index.theme /usr/share/icons/default/index.theme \
          /etc/fonts/conf.d/11-g4-rendering.conf /etc/gnutls/config /usr/share/g4linux/keys/g4linux-release.gpg \
