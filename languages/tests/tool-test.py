@@ -31,6 +31,8 @@ for what, src, want in (
     ('an address to type over', 'void f(void){ gtk_entry_set_placeholder_text(e, "https://"); }', None),
     ('a file\'s signature', 'static const char p[] = "StuffIt (c)1997-\\xFF\\xFF Aladdin, Inc.";', None),
     ('markup with no words', 'void f(void){ x = g_strdup_printf("%s <span size=\'small\'>%s</span>", a, b); }', None),
+    ('--help\'s words', 'static const GOptionEntry E[] = {{"new", 0, 0, G_OPTION_ARG_NONE, 0, "Start a new note", 0}};', None),
+    ('Windows\' name for a time zone', 'static const char *z[] = {"New Zealand Standard Time"};', None),
     ('a font\'s name', 'static const char *t[] = {"Lucida Grande", "SF Pro Text", "DejaVu Sans"};', None),
     ('left alone when asked', 'void f(void){ gtk_label_new("Inter"); /* no-tr */ }', None),
     ('a menu table', 'static const G4Menu M[] = {{"Save Tape As", "win.save", "<Primary>s"}};', None)):

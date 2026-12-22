@@ -78,7 +78,7 @@ def tokens(src):
     return out
 
 class Lit:
-    __slots__ = ('text', 'start', 'end', 'line', 'call', 'arg', 'mark', 'init', 'func', 'glue', 'calls', 'markargs', 'nxt', 'menu', 'static', 'markname', 'markarg')
+    __slots__ = ('text', 'start', 'end', 'line', 'call', 'arg', 'mark', 'init', 'func', 'glue', 'calls', 'markargs', 'nxt', 'menu', 'help', 'static', 'markname', 'markarg')
 
 def unescape(s):
     def r(m):
@@ -119,6 +119,7 @@ def literals(src):
                 init = prev in ('=', ',', '{', '(') or (prev == ')' and bool(stack) and stack[-1][0] == '(')
                 f = ['{', 'init' if init else '', 0]
                 if prev == '=' and any(t[1] == 'G4Menu' for t in sig[max(0, i - 7):i]): f[1] = 'init'; f.append('menu')
+                if prev == '=' and any(t[1] == 'GOptionEntry' for t in sig[max(0, i - 7):i]): f.append('help')
                 if init and stack and len(stack[-1]) == 4 and stack[-1][3] == 'menu': f.append('row')
                 stack.append(f)
             elif s in ')]}':
@@ -147,6 +148,8 @@ def literals(src):
         L.mark = L.call if L.call in MARKS and stack and stack[-1][1] == L.call else None
         L.init = bool(inner and inner[0] == '{' and inner[1] == 'init')
         # file-scope or static tables can't call a function
+        # (what --help says in Terminal stays English, as the options themselves are)
+        L.help = inner is not None and inner[1] == 'init' and any(len(f) > 3 and f[3] == 'help' for f in stack)
         L.func = any(f[0] == '{' and f[1] == '' for f in stack)
         L.nxt = sig[j][1] if j < n else ''
         L.menu = bool(stack and len(stack[-1]) == 4 and stack[-1][3] == 'row' and stack[-1][2] == 0)
@@ -176,7 +179,7 @@ def sentence(t):
         return bool(re.match(r"^[“‘\"'(%A-Z0-9]", s) and (len(w) >= 2) and re.search(r'[a-z]{2}', re.sub(r'%\S*', '', s)))
     return False
 FONT = re.compile(r'^JetBrains Mono$|^(Inter|JetBrains Mono|Monospace|Sans|Serif)\b.*(\d|%d|px)')
-NAMES = re.compile(r'^(SF (Pro( Text)?|Mono)|Lucida (Grande|Console)|Helvetica( Neue)?|PT Mono|Andale Mono|Courier New|Times New Roman|DejaVu \w+|Noto Color Emoji|G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort|Software Rasterizer|Mesa X11|GDI Generic|Rage 128)$')
+NAMES = re.compile(r'^([\w. ]+ Standard Time|Coordinated Universal Time|SF (Pro( Text)?|Mono)|Lucida (Grande|Console)|Helvetica( Neue)?|PT Mono|Andale Mono|Courier New|Times New Roman|DejaVu \w+|Noto Color Emoji|G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort|Software Rasterizer|Mesa X11|GDI Generic|Rage 128)$')
 def machine(t):
     """For a program, though it has words in it: a key with its values, a kept picture's name, a file's signature, an address."""
     s = re.sub(r'<[^<>]*>', '', t)
@@ -191,6 +194,7 @@ def word(t):
 def verdict(L):
     """'yes' for people; 'maybe' a word that may be; None not."""
     if L.mark or L.markname: return None
+    if L.help: return None
     if L.menu: return None      # (a menu's table: g4menu.h translates it, extract finds it)
     if any(NEVER.match(c) for c in L.calls[-1:]): return None
     if any(c in MARKS for c in L.calls): return None
