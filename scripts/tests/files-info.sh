@@ -20,7 +20,7 @@ make -s -B -j3 -C $W/files CFLAGS="$C" LDFLAGS="$C" > $W/build.log 2>&1 || { tai
 mkdir -p "$HOME/.config/gtk-3.0" $W/few/{Letters,Photographs,Music} $W/again/Letters $W/many/Everything; for i in 1 2 3; do echo hello > $W/few/Letters/$i.txt; done
 for i in $(seq 200); do mkdir $W/many/Everything/$i; (cd $W/many/Everything/$i && seq 60 | xargs touch); done
 printf '[Settings]\ngtk-enable-animations = false\n' > $HOME/.config/gtk-3.0/settings.ini
-Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp 5> $W/display > /dev/null 2>&1 & X=$!
+Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp -noreset -r 5> $W/display > /dev/null 2>&1 & X=$!
 for _ in $(seq 100); do [ -s $W/display ] && break; sleep .1; done
 export DISPLAY=:$(cat $W/display) LANG=C.UTF-8 NO_AT_BRIDGE=1 GDK_BACKEND=x11 ASAN_OPTIONS=detect_leaks=0:max_free_fill_size=65536:free_fill_byte=165      # (freed memory is written over: a library that reaches for it is caught too)
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME WAYLAND_DISPLAY GTK_MODULES
