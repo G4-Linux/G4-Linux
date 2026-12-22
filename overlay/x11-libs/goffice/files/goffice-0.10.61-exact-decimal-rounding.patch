@@ -1,0 +1,117 @@
+Print numbers with the right digits where long double is a pair of doubles.
+
+go_dtoa asks the FPU whether to round up, by adding a small number to a big one
+in long double. PowerPC's long double holds that sum exactly, so any number with
+digits left over was rounded up: 23.1 was shown and exported as 23.2, and pi's
+last digit was wrong. Decide with integers instead, and round hex output (%a)
+without the same trick.
+
+That part is from goffice's master (4449f04d, "make this work even if long double
+is deficient", and 2c32cd14, 6fb2ea92), without its other changes to the file.
+
+Its working array was also too short for PowerPC's long double (106 bits of
+mantissa, but a double's exponents): numbers above about 1e252 were written before
+the array's start, on the stack, and came out wrong. Give it the room. Master
+still has this one.
+
+--- a/goffice/math/go-dtoa.c
++++ b/goffice/math/go-dtoa.c
+@@ -142,8 +142,16 @@
+ 
+ static int fmt_fp(FAKE_FILE *f, long double y, int w, int p, int fl, int t)
+ {
++	/*
++	 * Below, r (the units) is put LDBL_MANT_DIG+1 from the end, and a large
++	 * number needs (LDBL_MAX_EXP*log10(2))/9+1 places before it.  PowerPC's
++	 * long double has a long mantissa and a double's exponents: without the
++	 * extra LDBL_MANT_DIG there were 27 places, and numbers above 1e252 or
++	 * so, which need up to 35, were written before the start of the array.
++	 */
+ 	uint32_t big[(LDBL_MANT_DIG+28)/29 + 1          // mantissa expansion
+-		+ (LDBL_MAX_EXP+LDBL_MANT_DIG+28+8)/9]; // exponent expansion
++		+ (LDBL_MAX_EXP+LDBL_MANT_DIG+28+8)/9   // exponent expansion
++		+ LDBL_MANT_DIG];
+ 	uint32_t *a, *d, *r, *z;
+ #ifdef MUSL_ORIGINAL
+ 	int e2=0, e, i, j, l;
+@@ -180,26 +188,21 @@
+ 	if (y) e2--;
+ 
+ 	if ((t|32)=='a') {
+-		long double round = 8.0;
+-		int re;
+-
+ 		if (t&32) prefix += 9;
+ 		pl += 2;
+ 
+-		if (p<0 || p>=LDBL_MANT_DIG/4-1) re=0;
+-		else re=LDBL_MANT_DIG/4-1-p;
+-
+-		if (re) {
+-			while (re--) round*=16;
+-			if (*prefix=='-') {
+-				y=-y;
+-				y-=round;
+-				y+=round;
+-				y=-y;
+-			} else {
+-				y+=round;
+-				y-=round;
+-			}
++		/*
++		 * Round y, in [1,2) or zero, to p hex digits.  The scaling and
++		 * the floor are exact, so this doesn't depend on how long double
++		 * rounds, unlike adding and subtracting a large number.
++		 */
++		if (p>=0 && p<(LDBL_MANT_DIG-1+3)/4) {
++			long double s = ldexpl (y, 4 * p);
++			long double fs = floorl (s);
++			long double frac = s - fs;
++			if (frac > 0.5L || (frac == 0.5L && fmodl (fs, 2) != 0))
++				fs += 1;
++			y = ldexpl (fs, -4 * p);
+ 		}
+ 
+ 		estr=fmt_u(e2<0 ? -e2 : e2, ebuf);
+@@ -284,28 +287,22 @@
+ 		x = *d % i;
+ 		/* Are there any significant digits past j? */
+ 		if (x || d+1!=z) {
+-#ifdef MUSL_ORIGINAL
+-			long double round = CONCAT(0x1p,LDBL_MANT_DIG);
+-#else
+-			long double round = 2 / LDBL_EPSILON;
+-#endif
+-			long double small;
+-#ifdef MUSL_ORIGINAL
+-			if (*d/i & 1) round += 2;
+-#else
+ 			/*
+-			 * For ties-away-from-zero, just pretend we have
+-			 * an odd digit.
++			 * musl probes whether round+small differs from round, letting
++			 * the FPU decide.  That needs a long double with one fixed
++			 * mantissa.  PowerPC's is a pair of doubles that holds the
++			 * sum exactly, so every number was rounded up.  Decide with
++			 * integers: x is the part below the rounding position and
++			 * i/2 is exactly half.  A tie goes to even, or away from
++			 * zero if asked.  With i==1000000000 the digit before is in
++			 * the previous group.
+ 			 */
+-			if ((fl & FLAG_TIES_AWAY_0) || (*d/i & 1)) round += 2;
+-#endif
+-			if (x<i/2) small=0x0.8p0;
+-			else if (x==i/2 && d+1==z) small=0x1.0p0;
+-			else small=0x1.8p0;
+-			if (pl && *prefix=='-') round*=-1, small*=-1;
++			gboolean odd = (fl & FLAG_TIES_AWAY_0) || (*d/i & 1) ||
++				(i == 1000000000 && d > a && (d[-1] & 1));
++			gboolean round_up = x > i/2 ||
++				(x == i/2 && (d+1 != z || odd));
+ 			*d -= x;
+-			/* Decide whether to round by probing round+small */
+-			if (round+small != round) {
++			if (round_up) {
+ 				*d = *d + i;
+ 				while (*d > 999999999) {
+ 					*d--=0;
