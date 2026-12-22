@@ -204,6 +204,11 @@ if want git; then
 	echo changed >> "$G/b.txt"
 	app "until=change M off b.txt|git:discard=b.txt|wait|wait|answer=-6|wait|dump=$D|git:discard=b.txt|wait|wait|answer=-5|wait|wait|wait|wait|wait|wait" "$G"
 	has "Discard: Cancel" "$D" "change M off b.txt"; is "Discard" "$(cat "$G/b.txt")" x
+	N=$W/home/names; git init -q "$N"; for f in 'n[1].txt' n1.txt; do echo first > "$N/$f"; done; git -C "$N" add .; git -C "$N" commit -qm one
+	for f in 'n[1].txt' n1.txt; do echo "a day's work" > "$N/$f"; done
+	app "until=change M off n[1].txt|git:tick=n[1].txt|until=change M on n[1].txt|dump=$D|git:tick=n[1].txt|until=change M off n[1].txt|git:discard=n[1].txt|until=asking 1|answer=-5|wait|wait|wait|wait|wait|wait" "$N"
+	has "a name with brackets in it: only that file is ticked" "$D" "change M off n1.txt"
+	is "...and only that one is discarded" "$(cat "$N/n[1].txt"), $(cat "$N/n1.txt")" "first, a day's work"
 	app "open=$G/d/a.txt|until=branch main|git:new-branch=side|until=branch side|goto=1:1|type=S|do=win.save|wait|git:tick=d/a.txt|until=change M on|git:commit=On side|until=git-note |wait|wait|wait|wait|wait|wait|git:branch=main|until=branch main|wait|wait|wait|text=$A" "$G"
 	is "a new branch, a commit on it" "$(git -C "$G" log -1 --format=%s side)" "On side"
 	is "switched back, and the open file with it" "$(git -C "$G" branch --show-current) $(head -1 "$A")" "main 1"

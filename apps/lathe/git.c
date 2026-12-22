@@ -73,8 +73,15 @@ static void run(Win *w, gboolean writes, const char *input, Done f, gpointer dat
 		g_ptr_array_add(a, "-c");
 		g_ptr_array_add(a, "core.hooksPath=/dev/null");
 	}
-	for (; *args; args++)
-		g_ptr_array_add(a, (gpointer)*args);
+	/* (what comes after "--" is a file's name, which git would take for a pattern: n[1].txt is n1.txt as well) */
+	g_autoptr(GPtrArray) names = NULL;
+	for (; *args; args++) {
+		if (names)
+			g_ptr_array_add(names, g_strconcat(":(literal)", *args, NULL));
+		g_ptr_array_add(a, names ? names->pdata[names->len - 1] : (gpointer)*args);
+		if (!names && !strcmp(*args, "--"))
+			names = g_ptr_array_new_with_free_func(g_free);
+	}
 	g_ptr_array_add(a, NULL);
 	g_autoptr(GSubprocessLauncher) l = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE |
 								     (input ? G_SUBPROCESS_FLAGS_STDIN_PIPE : 0));
