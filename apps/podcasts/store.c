@@ -635,7 +635,12 @@ gint64 store_downloads_size(Store *s)
 
 void store_downloaded(Store *s, gint64 id, const char *file, gint64 size)
 {
-	DO(s, "UPDATE episodes SET file = ?, file_size = ?, file_at = ? WHERE id = ?", "siii", file, size, now(), id);
+	/* (its show was removed while it came: nothing would ever count the file, or take it away) */
+	if (DO(s, "UPDATE episodes SET file = ?, file_size = ?, file_at = ? WHERE id = ?", "siii", file, size, now(), id) &&
+	    !sqlite3_changes(s->q)) {
+		g_autofree char *p = download_path(file);
+		g_unlink(p);
+	}
 }
 
 void store_undownload(Store *s, gint64 id)

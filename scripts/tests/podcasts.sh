@@ -37,7 +37,7 @@ if [ "$what" = all ] || [ "$what" = net ]; then
 	trap 'kill "$S" 2> /dev/null || true' EXIT
 	for _ in $(seq 100); do [ -s "$N/port" ] && break; sleep .1; done
 	bad=0
-	for t in redirect slow hasty; do
+	for t in redirect slow hasty gone; do
 		b=net; [ $t = hasty ] && b=net-hasty
 		mkdir -p "$N/$t"
 		env HOME="$N/$t" XDG_DATA_HOME="$N/$t/data" XDG_CACHE_HOME="$N/$t/cache" TEST_CERT="$N/c.pem" DBUS_SESSION_BUS_ADDRESS=disabled: \

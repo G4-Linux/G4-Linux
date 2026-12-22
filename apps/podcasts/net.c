@@ -555,6 +555,15 @@ static gint64 disk_free(void)
 	return statvfs(data_dir(), &v) == 0 ? (gint64)v.f_bavail * (gint64)v.f_frsize : G_MAXINT64;
 }
 
+/* Whether an episode is still in the library: its show may have been removed while it comes */
+static gboolean still_there(Store *s, gint64 id)
+{
+	Episode *e = store_episode(s, id);
+	gboolean there = e != NULL;
+	episode_free_(e);
+	return there;
+}
+
 /* TRUE: the line went dead with more of it here than before, so it's worth going on at once */
 static gboolean download_some(Worker *w, Job *j)
 {
@@ -623,7 +632,7 @@ static gboolean download_some(Worker *w, Job *j)
 			j->why = g_strdup(_("Downloads have reached the space set for them in Preferences."));
 		else if (disk_free() - (total - got) < DISK_ROOM)
 			j->why = g_strdup(_("There isn't enough room on the disk."));
-		else if ((fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | (on ? O_APPEND : O_TRUNC), 0600)) < 0)
+		else if ((fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | (r.from ? O_APPEND : O_TRUNC), 0600)) < 0)
 			j->why = g_strdup(_("The download can't be saved."));
 		if (fd >= 0) {
 			g_autofree char *etag = header(&a, "ETag"), *mod = header(&a, "Last-Modified");
@@ -646,6 +655,8 @@ static gboolean download_some(Worker *w, Job *j)
 					checked = got;
 					if (disk_free() < DISK_ROOM)
 						j->why = g_strdup(_("There isn't enough room on the disk."));
+					if (!still_there(w->store, j->id))
+						g_cancellable_cancel(stop);
 				}
 				if (got > MAX_EPISODE || (limit > 0 && used + got > limit))
 					j->why = g_strdup(_("Downloads have reached the space set for them in Preferences."));
@@ -676,7 +687,7 @@ static gboolean download_some(Worker *w, Job *j)
 	g_clear_object(&download_stop);
 	download_id = 0;
 	g_mutex_unlock(&lock);
-	if (dropped && !j->changed) {
+	if ((dropped && !j->changed) || !still_there(w->store, j->id)) {
 		g_unlink(part);
 		g_unlink(tagfile);
 	}

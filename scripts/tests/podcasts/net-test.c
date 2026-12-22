@@ -2,7 +2,7 @@
 /* Podcasts' own net.c, store.c and feed.c without a window, against net-server.py: a feed that comes a few bytes at a
  * time, one that never ends, and one whose server sends http on to https. podcasts.sh builds and runs it:
  *
- *   net-test PORT redirect | slow | hasty      (hasty: built with -DPATIENCE=2) */
+ *   net-test PORT redirect | slow | hasty | gone      (hasty: built with -DPATIENCE=2) */
 #include "podcasts.h"
 #include <libxml/parser.h>
 #include <stdio.h>
@@ -168,6 +168,40 @@ static void hasty(const char *port)
 	ok("others can be asked for again", last == ADD_OK && count(other) == 5, NULL);
 }
 
+/* What's in the downloads' folder */
+static int kept(void)
+{
+	g_autofree char *d = g_build_filename(data_dir(), "downloads", NULL);
+	g_autoptr(GDir) in = g_dir_open(d, 0, NULL);
+	int n = 0;
+	while (in && g_dir_read_name(in))
+		n++;
+	return n;
+}
+
+static void gone(const char *port)
+{
+	for (int large = 0; large < 2; large++) {
+		gint64 id = add(words("http://localhost:%s/two.xml", port));
+		g_autoptr(GPtrArray) eps = store_episodes(db, LIST_SHOW, id, NULL);
+		ok("a show is added", last == ADD_OK && eps->len == 2, NULL);
+		if (eps->len != 2)
+			return;
+		Episode *e = eps->pdata[0], *f = eps->pdata[1];
+		net_download(large == (strstr(e->url, "large") != NULL) ? e->id : f->id, TRUE);
+		for (int i = 0; i < 100 && !kept(); i++)
+			rest(100);
+		rest(1000);
+		ok(large ? "a large episode is coming" : "an episode is coming", kept() > 0, NULL);
+		store_show_remove(db, id);
+		int tenths = 0;
+		for (; tenths < 100 && kept(); tenths++)
+			rest(100);
+		ok(large ? "its show is removed: it stops, and nothing of it stays" : "its show is removed: the file doesn't stay when it's all here",
+		   !kept(), words("%d kept after %.1f s", kept(), tenths / 10.0));
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3)
@@ -183,7 +217,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	net_start();
-	(!strcmp(argv[2], "redirect") ? redirect : !strcmp(argv[2], "slow") ? slow : hasty)(argv[1]);
+	(!strcmp(argv[2], "redirect") ? redirect : !strcmp(argv[2], "slow") ? slow : !strcmp(argv[2], "gone") ? gone : hasty)(argv[1]);
 	net_stop();
 	store_close(db);
 	return bad != 0;

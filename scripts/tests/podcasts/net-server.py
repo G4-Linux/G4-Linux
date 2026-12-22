@@ -5,7 +5,8 @@
   net-server.py PORTFILE CERTIFICATE KEY
 
 /plain.xml: a feed. /sent-on.xml: over http, sent on to https at the same address. /to-plain.xml: sent on to the first.
-/slow.xml, /endless.xml: whole the first time; then a few bytes at a time, or without end."""
+/slow.xml, /endless.xml: whole the first time; then a few bytes at a time, or without end.
+/two.xml: a feed with two episodes here, /small.mp3 (three seconds) and /large.mp3 (100 MB, half a minute)."""
 import os, socket, ssl, sys, threading, time
 
 portfile, cert, key = sys.argv[1:4]
@@ -51,6 +52,15 @@ def serve(c):
             while True:
                 c.sendall(b" ")
                 time.sleep(0.2)
+        elif path == "/two.xml":
+            b = rss("two", 2).replace(b"localhost/0.mp3", b"localhost:%d/small.mp3" % port).replace(b"localhost/1.mp3", b"localhost:%d/large.mp3" % port)
+            send("200 OK", "Content-Type: application/rss+xml\r\n", b)
+        elif path in ("/small.mp3", "/large.mp3"):
+            piece, times = (10000, 30) if path == "/small.mp3" else (500000, 200)
+            c.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {piece * times}\r\nConnection: close\r\n\r\n".encode())
+            for _ in range(times):
+                c.sendall(bytes(piece))
+                time.sleep(0.1)
         else:
             send("200 OK", "Content-Type: application/rss+xml\r\n", rss(path.strip("/").split(".")[0], 5))
     except OSError:
