@@ -12,10 +12,13 @@ SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror test"
 
+# The engine: r420 at least. It decodes a photo again on every repaint, so g4-browser.c turns that way of decoding off
+# while r420 is installed. When that workaround is taken out (r430 has the cure), this must ask for -r430: without the
+# workaround, r420 stalls for a second or more on pages with photos.
 # libsoup is WebKit's own (the public suffix list; Reader's fetches); libxml2 is WebKit's
 # too, and Calendar's and Contacts' (Reader parses pages with it).
 DEPEND="
-	net-libs/webkit-gtk:4.1
+	>=net-libs/webkit-gtk-2.52.6-r420:4.1
 	net-libs/libsoup:3.0
 	dev-libs/libxml2
 	x11-libs/gtk+:3

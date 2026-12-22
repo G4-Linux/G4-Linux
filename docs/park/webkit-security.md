@@ -142,6 +142,8 @@ in 0148), c622873bef10 (CVE-2026-112653: DFG-only barrier elision).
 
 ## Patches 0152-0166 (round of 22 December 2026, in r430)
 
+(Not in G4 Linux 27's first disc: it carries r420, without these fifteen.)
+
 webkitglib/2.54 from 4bd62eaed7ad to 192aa27bf230, and Apple's 27.3.1 notes of 21 December (one WebKit CVE,
 CVE-2026-145443: Private Relay, Apple only). This build now has the RegExp JIT (0036-0040), so YarrJIT.cpp fixes
 reach it; the DFG, FTL and WebAssembly are still not built. Upstream's new tests are in the patches.

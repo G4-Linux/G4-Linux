@@ -590,6 +590,14 @@ int main(int argc, char **argv)
 	setlocale(LC_ALL, "");
 	g4_tr_init();
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
+	/* Web engine r420 alone decodes a photo in a message again on every repaint: off, as in the
+	 * Browser (g4-browser.c says why, and why a person's own 0 is taken away). Here, before
+	 * there are threads. */
+	const char *subsampling = g_getenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING");
+	if (!subsampling && g_file_test("/var/db/pkg/net-libs/webkit-gtk-2.52.6-r420", G_FILE_TEST_IS_DIR))
+		g_setenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING", "1", TRUE);
+	else if (!g_strcmp0(subsampling, "0"))
+		g_unsetenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING");
 	gdk_set_allowed_backends("x11");
 	/* WM_CLASS ("g4-mail", "Mail"): the menu bar and the Dock know it by that */
 	g_set_prgname("g4-mail");
