@@ -342,6 +342,8 @@ static gboolean is_cpt(const uint8_t *p, size_t n)
 	int entries = be16(p + at);
 	size_t start = at;
 	at += 3 + p[at + 2];
+	if (at > n)
+		return FALSE;
 	for (int i = 0; i < entries; i++) {
 		if (at >= n)
 			return FALSE;
@@ -566,20 +568,16 @@ static GArray *fork_extents(const Hfs *h, uint32_t id, uint8_t fork, const Exten
 			g_array_append_val(a, first[i]);
 			blocks += first[i].count;
 		}
-	for (gboolean more = TRUE; more && h->overflow;) {
-		more = FALSE;
-		for (guint i = 0; i < h->overflow->len; i++) {
-			const OverflowRec *r = &g_array_index(h->overflow, OverflowRec, i);
-			if (r->id != id || r->fork != fork || r->fabn != blocks)
-				continue;
-			for (int k = 0; k < 3; k++)
-				if (r->ext[k].count) {
-					g_array_append_val(a, r->ext[k]);
-					blocks += r->ext[k].count;
-				}
-			more = TRUE;
-			break;
-		}
+	/* (the file keeps them in order: once through is enough, and always ends) */
+	for (guint i = 0; h->overflow && i < h->overflow->len; i++) {
+		const OverflowRec *r = &g_array_index(h->overflow, OverflowRec, i);
+		if (r->id != id || r->fork != fork || r->fabn != blocks)
+			continue;
+		for (int k = 0; k < 3; k++)
+			if (r->ext[k].count) {
+				g_array_append_val(a, r->ext[k]);
+				blocks += r->ext[k].count;
+			}
 	}
 	return a;
 }
@@ -618,9 +616,11 @@ static gboolean tree_load(const Hfs *h, uint32_t id, uint32_t size, const Extent
 	t->size = 0;
 	if (!size || size > (64u << 20) || size % 512)
 		return FALSE;
-	GArray *a = fork_extents(h, id, 0, ext);
-	t->data = g_malloc(size);
+	t->data = g_try_malloc(size);
+	if (!t->data)
+		return FALSE;
 	t->size = size;
+	GArray *a = fork_extents(h, id, 0, ext);
 	gboolean ok = fork_read(h, a, 0, t->data, size);
 	g_array_unref(a);
 	return ok;
@@ -857,8 +857,8 @@ hidden:;
 		uint8_t *rsrc = NULL;
 		if (f->rlen) {
 			GArray *a = fork_extents(&h, f->id, 0xFF, f->rext);
-			rsrc = g_malloc(f->rlen);
-			gboolean ok = fork_read(&h, a, 0, rsrc, f->rlen);
+			rsrc = g_try_malloc(f->rlen);
+			gboolean ok = rsrc && fork_read(&h, a, 0, rsrc, f->rlen);
 			g_array_unref(a);
 			if (!ok) {
 				g_free(rsrc);
@@ -930,6 +930,46 @@ static void put_unwrapped(Ctx *c, const char *dir, const char *name, const Meta 
 	put_file(c, dir, name, m, data, dlen, rsrc, rlen);
 }
 
+/* What BinHex decodes to, growing. FALSE: there isn't the memory. */
+typedef struct {
+	uint8_t *p;
+	size_t len, cap;
+} Out;
+
+static gboolean out_room(Out *o, size_t cap)
+{
+	uint8_t *p = g_try_realloc(o->p, cap);
+	if (!p)
+		return FALSE;
+	o->p = p;
+	o->cap = cap;
+	return TRUE;
+}
+
+static gboolean out_run(Out *o, uint8_t byte, size_t n)
+{
+	if (!n)
+		return TRUE;
+	if (n > o->cap - o->len && !out_room(o, (o->cap + n) * 2))
+		return FALSE;
+	memset(o->p + o->len, byte, n);
+	o->len += n;
+	return TRUE;
+}
+
+/* How long it all is, once its header is there; 0: not known yet; 1: never right. */
+static size_t binhex_length(const Out *o)
+{
+	if (!o->len || o->len < (size_t)o->p[0] + 22)
+		return 0;
+	const uint8_t *d = o->p + 1 + o->p[0] + 1;
+	uint32_t dlen = be32(d + 10), rlen = be32(d + 14);
+	if (o->p[0] < 1 || o->p[0] > 63 || dlen > MAX_FORK || rlen > MAX_FORK ||
+	    (uint64_t)dlen + rlen > MAX_FORK)
+		return 1;
+	return (size_t)o->p[0] + 22 + dlen + 2 + rlen + 2;
+}
+
 static void expand_binhex(Ctx *c, const uint8_t *p, size_t n, const char *dir)
 {
 	size_t at = binhex_start(p, n);
@@ -937,10 +977,11 @@ static void expand_binhex(Ctx *c, const uint8_t *p, size_t n, const char *dir)
 	memset(val, -1, sizeof val);
 	for (int i = 0; HQX[i]; i++)
 		val[(uint8_t)HQX[i]] = i;
-	GByteArray *out = g_byte_array_sized_new(MIN(n, (size_t)64 << 20) * 3 / 4 + 16);
+	Out out = {0};
+	size_t need = 0;
 	uint32_t acc = 0;
 	int bits = 0, last = 0;
-	gboolean marker = FALSE, closed = FALSE;
+	gboolean marker = FALSE, closed = FALSE, room = TRUE;
 	for (; at < n; at++) {
 		uint8_t ch = p[at];
 		if (ch == ':') {
@@ -961,26 +1002,34 @@ static void expand_binhex(Ctx *c, const uint8_t *p, size_t n, const char *dir)
 		if (marker) {
 			marker = FALSE;
 			if (byte == 0) {
-				g_byte_array_append(out, (const guint8[]){0x90}, 1);
+				room = out_run(&out, 0x90, 1);
 				last = 0x90;
 			} else {
-				for (int k = 1; k < byte; k++)
-					g_byte_array_append(out, (const guint8[]){last}, 1);
+				room = out_run(&out, last, byte - 1);
 			}
 		} else if (byte == 0x90) {
 			marker = TRUE;
 		} else {
-			g_byte_array_append(out, &byte, 1);
+			room = out_run(&out, byte, 1);
 			last = byte;
 		}
-		if (out->len > MAX_FORK) {
-			closed = FALSE;
+		if (room && !need && (need = binhex_length(&out)) > out.cap)
+			room = out_room(&out, need);
+		if (!room)
+			break;
+		/* all of it is here: nothing after it matters */
+		if (need && out.len >= need) {
+			closed = TRUE;
 			break;
 		}
 	}
-	const uint8_t *d = out->data;
-	size_t len = out->len;
+	const uint8_t *d = out.p;
+	size_t len = out.len;
 	g_autofree char *name = NULL;
+	if (!room) {
+		c->reason = g_strdup("There isn't enough memory to expand it.");
+		goto done;
+	}
 	if (len < 1 + 1 + 1 + 4 + 4 + 2 + 4 + 4 + 2 || d[0] < 1 || d[0] > 63 || len < (size_t)d[0] + 22) {
 		c->reason = g_strdup("The BinHex file is damaged or incomplete.");
 		goto done;
@@ -1011,7 +1060,7 @@ static void expand_binhex(Ctx *c, const uint8_t *p, size_t n, const char *dir)
 	note(c, name);
 	put_unwrapped(c, dir, name, &m, d + dat, dlen, d + rs, rlen);
 done:
-	g_byte_array_unref(out);
+	g_free(out.p);
 }
 
 static void expand_macbinary(Ctx *c, const uint8_t *p, size_t n, const char *dir)
@@ -1086,7 +1135,10 @@ static uint8_t *sit_fork(int method, const uint8_t *in, size_t inlen, uint32_t o
 {
 	if (outlen > MAX_FORK)
 		return NULL;
-	uint8_t *out = g_malloc(outlen ? outlen : 1);
+	/* (sizes are the archive's word: more than there is mustn't end the program) */
+	uint8_t *out = g_try_malloc(outlen ? outlen : 1);
+	if (!out)
+		return NULL;
 	int checked = 0;
 	if (sit_decompress(method, in, inlen, out, outlen, &checked) != 0 ||
 	    (crc16 && !checked && crc16_arc(0, out, outlen) != crc)) {
@@ -1314,14 +1366,14 @@ static void expand_sit5(Ctx *c, const uint8_t *p, size_t n, const char *top)
 				break;
 			g_hash_table_replace(dirs, GUINT_TO_POINTER((guint)offs), path);
 			k.at = datastart;
-			numentries += numfiles;
+			numentries = MIN(numentries + numfiles, 1 << 24);
 			continue;
 		}
 		sit_item(c, parent, name, &m, p, n, datastart, rmethod & 0x0f, rlen, rcomp, rcrc, dmethod & 0x0f,
 			 dlen, dcomp, dcrc, locked);
-		k.at = datastart + (size_t)rcomp + dcomp;
-		if (k.at > n)
+		if ((uint64_t)datastart + rcomp + dcomp > n)
 			break;
+		k.at = datastart + (size_t)rcomp + dcomp;
 	}
 	if (k.bad && !c->reason && !c->written)
 		c->reason = g_strdup("The StuffIt archive is damaged or incomplete.");
@@ -1374,8 +1426,8 @@ static gboolean cpt_dir(Ctx *c, Cur *k, const char *dir, int entries, int depth)
 			c->locked++;
 			continue;
 		}
-		uint8_t *rsrc = g_malloc(rlen ? rlen : 1), *data = g_malloc(dlen ? dlen : 1);
-		gboolean ok = (!rlen || cpt_decompress(flags & 2, k->p + at, rcomp, rsrc, rlen) == 0) &&
+		uint8_t *rsrc = g_try_malloc(rlen ? rlen : 1), *data = g_try_malloc(dlen ? dlen : 1);
+		gboolean ok = rsrc && data && (!rlen || cpt_decompress(flags & 2, k->p + at, rcomp, rsrc, rlen) == 0) &&
 			      (!dlen || cpt_decompress(flags & 4, k->p + at + rcomp, dcomp, data, dlen) == 0);
 		/* One fork: its CRC-32 is there to check. */
 		if (ok && !(rlen && dlen))

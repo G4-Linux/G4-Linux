@@ -12,6 +12,7 @@
 #   2. unar, if installed, reads each the same: the files are right
 #   3. macarc-cli (AddressSanitizer, UBSan) reads each, strictly: ours is right
 #   4. damaged copies, ROUNDS of each (default 40): no sanitizer report, no hang
+#   4b. the files made to harm of scripts/tests/fuzz, each read once
 #   5. the same check built for the G4 (big-endian) in the build root
 set -uo pipefail
 
@@ -81,6 +82,18 @@ echo "   $pass of $(echo "$cases" | wc -l)"
 echo "== 4. Damaged copies ($ROUNDS of each)"
 python3 fuzz.py ./macarc-cli files "$ROUNDS" | tail -1 | sed 's/^/   /'
 [ "${PIPESTATUS[0]}" = 0 ] || fails=$((fails + 1))
+
+echo "== 4b. Files made to harm (scripts/tests/fuzz): an answer in 10 seconds, no sanitizer report"
+python3 "$ROOT/scripts/tests/fuzz/binary-seeds.py" harm || fails=$((fails + 1))
+for f in harm/archive_mac/*; do
+	rm -rf o; mkdir o
+	out=$(timeout 10 ./macarc-cli "$f" o 2>&1); r=$?
+	if [ $r -ge 124 ] || grep -q -e Sanitizer -e 'runtime error' <<<"$out"; then
+		echo "   FAIL $(basename "$f") ($r)"
+		fails=$((fails + 1))
+	fi
+done
+echo "   $(ls harm/archive_mac | wc -l) files"
 
 echo "== 5. Built for the G4, big-endian (build root)"
 cat > ppc.sh <<EOF
