@@ -266,6 +266,48 @@ static void effect_tests(void)
 	vis_free(v);
 }
 
+/* The music over, in full screen: a minute of it dim and slow, every effect, and never dark */
+static double light(Vis *v)
+{
+	Picture p = vis_picture(v);
+	double all = 0;
+	for (int i = 0; i < p.w * p.h; i++)
+		all += 0.299 * (p.px[i] >> 16 & 255) + 0.587 * (p.px[i] >> 8 & 255) + 0.114 * (p.px[i] & 255);
+	return all / (p.w * p.h);
+}
+
+static void idle_tests(void)
+{
+	static Heard h;
+	for (int e = 0; e < n_effects; e++) {
+		Vis *v = vis_new(5);
+		vis_set_shape(v, 1024, 768);
+		vis_set_level(v, 0);
+		vis_set_sharp(v, false);        /* (all of the picture in the pixels) */
+		vis_show_effect(v, e);
+		vis_set_playing(v, true);
+		for (int i = 0; i < 90; i++) {
+			for (int b = 0; b < BANDS; b++)
+				h.band[b] = 0.5f;
+			h.level = h.bass = h.mid = h.treble = 0.5f;
+			h.on_beat = i % 15 == 0;
+			vis_frame(v, &h, 0.05f);
+		}
+		vis_set_playing(v, false);
+		vis_set_idling(v, true);
+		double least = 1e9;
+		bool goes = true;
+		for (int i = 0; i < 600; i++) {
+			listener_idle(&h, 0.1f, i * 0.1);
+			goes &= vis_frame(v, &h, 0.1f);
+			if (i > 20)
+				least = fmin(least, light(v));
+		}
+		CHECK(goes && least > 7, "%s, the music over: goes on, at its darkest %.1f of 255", effects[e].id, least);
+		vis_free(v);
+	}
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -280,6 +322,7 @@ int main(void)
 	ring_test();
 	listen_tests();
 	effect_tests();
+	idle_tests();
 	printf("%s (%s)\n", bad ? "FAILED" : "all passed", K->name);
 	return bad != 0;
 }

@@ -36,7 +36,7 @@ struct Vis {
 	Overlay o;
 	int cur, old;
 	float since, melting;           /* seconds the effect has shown; of the melt gone */
-	bool lock, calm, sharp, playing, fresh, want_change;
+	bool lock, calm, sharp, playing, idling, fresh, want_change;
 	float t, go, light, clock;      /* the effects' time; its speed 0..1; brightness; real time */
 	float still;                    /* seconds paused */
 	uint32_t rnd;
@@ -388,6 +388,13 @@ void vis_show_effect(Vis *v, int which)
 
 void vis_step_effect(Vis *v, int by) { vis_show_effect(v, v->cur + by); }
 
+void vis_set_idling(Vis *v, bool idling)
+{
+	if (idling && !v->idling)
+		v->still = 0;
+	v->idling = idling;
+}
+
 void vis_set_playing(Vis *v, bool playing)
 {
 	if (playing != v->playing)
@@ -596,11 +603,13 @@ bool vis_frame(Vis *v, const Heard *a, float dt)
 	v->clock += dt;
 	if (v->playing)
 		v->go += (1 - v->go) * (1 - expf(-dt / 0.35f));
+	else if (v->idling)
+		v->go += (0.45f - v->go) * (1 - expf(-dt / 1.2f));
 	else if ((v->still += dt) > 4 || v->melting >= MELT)
 		v->go *= expf(-dt / 0.8f);
-	float light = v->playing ? 1 : 0.6f;
+	float light = v->playing ? 1 : v->idling ? 0.75f : 0.6f;
 	v->light += (light - v->light) * (1 - expf(-dt / (v->playing ? 0.5f : 1.4f)));
-	if (!v->playing && v->still > 6 && v->melting >= MELT)
+	if (!v->playing && !v->idling && v->still > 6 && v->melting >= MELT)
 		return false;
 
 	direct(v, a);

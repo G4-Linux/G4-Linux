@@ -110,6 +110,7 @@ typedef struct Listener Listener;
 Listener *listener_new(void);
 void listener_free(Listener *l);
 void listener_reset(Listener *l);
+void listener_idle(Heard *h, float dt, double t);       /* no sound, but a picture that breathes slowly instead of going out */
 /* What is heard at running time `ns` (the ring may well hold more: it looks ahead). dt: seconds since the last call. */
 void listener_hear(Listener *l, const Ring *r, int64_t ns, float dt, Heard *out);
 void listener_quiet(Heard *h, float dt);        /* nothing playing: everything dies away */
@@ -181,6 +182,7 @@ void vis_lock_effect(Vis *v, bool on);
 bool vis_locked(const Vis *v);
 void vis_new_track(Vis *v);
 void vis_set_playing(Vis *v, bool playing);
+void vis_set_idling(Vis *v, bool idling);        /* while not playing: dim and slow, but it goes on */
 /* Makes the next frame. False: it's still (paused and settled); no need to call until playing. */
 bool vis_frame(Vis *v, const Heard *a, float dt);
 typedef struct {

@@ -58,6 +58,7 @@ static GPtrArray *open_files;
 static gboolean refreshing;
 static GtkWidget *menu_list;       /* the song list a context menu is for */
 static GtkWidget *visual_btn;
+static GtkWidget *visual_play;      /* play and pause over the visualiser's full screen, while it is there */
 static gboolean visual_on;         /* the visualiser is over the pages */
 
 static gboolean library_page(Page p)
@@ -460,6 +461,7 @@ static void visual_show(gboolean on)
 	if (a)
 		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(on));
 	if (on) {
+		gtk_widget_realize(gtk_stack_get_child_by_name(GTK_STACK(stack), "visual"));    /* (the stack gives it the keys at once) */
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), "visual");
 		gtk_widget_grab_focus(gtk_stack_get_visible_child(GTK_STACK(stack)));
 	} else {
@@ -473,6 +475,8 @@ static cairo_surface_t *visual_art(void)
 {
 	return player_track && player_track->alb ? art_surface(player_track->alb, 256) : NULL;
 }
+
+static GtkWidget *visual_controls(void);
 
 static void visual_left(void)
 {
@@ -1186,8 +1190,12 @@ void ui_state_changed(void)
 		g = "stop";
 	else if (player_playing && !player_paused)
 		g = "pause";
+	if (!player_playing)
+		visual_ended(player_station ? _("Stopped") : _("Finished"));
 	visual_playing(player_playing && !player_paused);
 	glyph_button_set_glyph(play_btn, g);
+	if (visual_play)
+		glyph_button_set_glyph(visual_play, g);
 	gtk_widget_set_tooltip_text(play_btn, !strcmp(g, "play") ? "Play" : !strcmp(g, "stop") ? "Stop" : "Pause");
 	panel_update();
 }
@@ -2091,6 +2099,18 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	return FALSE;
 }
 
+/* ...and its buttons there */
+static GtkWidget *visual_controls(void)
+{
+	GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6), *prev = glyph_button_new("prev", 16, on_prev), *next = glyph_button_new("next", 16, on_next);
+	visual_play = glyph_button_new(player_station && player_playing ? "stop" : player_playing && !player_paused ? "pause" : "play", 20, on_play);
+	g_signal_connect(visual_play, "destroy", G_CALLBACK(gtk_widget_destroyed), &visual_play);
+	gtk_box_pack_start(GTK_BOX(b), prev, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), visual_play, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), next, FALSE, FALSE, 0);
+	return b;
+}
+
 /* From the visualiser's full screen: the songs, the volume, play and pause */
 static gboolean key_for_visual(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
@@ -2426,7 +2446,7 @@ static void build_window(void)
 	gtk_stack_add_named(GTK_STACK(stack), cdview, "cd");
 	album_page = album_page_new();
 	gtk_stack_add_named(GTK_STACK(stack), album_page, "album");
-	static const VisualHost host = {.key = key_for_visual, .left = visual_left, .save = save_settings, .art = visual_art};
+	static const VisualHost host = {.key = key_for_visual, .left = visual_left, .save = save_settings, .art = visual_art, .controls = visual_controls};
 	VisualHost vh = host;
 	vh.settings = settings;
 	gtk_stack_add_named(GTK_STACK(stack), visual_new(&vh), "visual");

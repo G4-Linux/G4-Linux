@@ -84,6 +84,14 @@ static struct {
 	GSource *clock;
 	gint64 due, last;
 	gboolean playing, shown, hidden;
+	/* not going: what to say, and until when */
+	enum {GOING, PAUSED, ENDED, RESTING} state;
+	double state_from, shown_at;
+	const char *ended;              /* the word for it, while nothing plays */
+	gboolean waiting;               /* the clock is on a slow round, not a frame's */
+	gboolean went;                  /* music has played since the whole screen was taken */
+	cairo_surface_t *art;           /* the last song's artwork */
+	GtkWidget *bar;                 /* full screen's controls */
 	/* keeping up */
 	int fixed_level, frames, over, short_of;
 	gboolean skipped;
@@ -217,25 +225,44 @@ static void card_make(const char *big, const char *small, cairo_surface_t *art, 
 	V.card_for = seconds;
 }
 
+/* The song's artwork: the last one's too, once it has ended */
+static cairo_surface_t *art_now(void)
+{
+	cairo_surface_t *a = V.ended || !V.host.art ? NULL : V.host.art();
+	if (a && a != V.art) {
+		if (V.art)
+			cairo_surface_destroy(V.art);
+		V.art = cairo_surface_reference(a);
+	}
+	return V.art;
+}
+
+/* What's under the song's name: who by; or, when it isn't going, why */
+static const char *card_word(void)
+{
+	return V.state == PAUSED ? _("Paused") : V.state == ENDED ? V.ended : V.state == RESTING ? _("Resting while the Mac cools") : V.title ? V.artist : NULL;
+}
+
 static void card_song(void)
 {
 	V.card_due = FALSE;
-	if (!V.title && !V.artist)
+	const char *name = V.title ? V.title : V.artist;
+	if (!name && V.state == GOING)
 		return;
-	cairo_surface_t *art = V.host.art ? V.host.art() : NULL;
-	card_make(V.title ? V.title : V.artist, V.title ? V.artist : NULL, art, 7);
+	cairo_surface_t *art = name ? art_now() : NULL;
+	card_make(name ? name : _("Nothing is playing"), name ? card_word() : NULL, art, 7);
 	V.card_song = TRUE;
-	V.card_bare = !art;
+	V.card_bare = name && !art;
 }
 
 /* The artwork is read in the background, and may come after the words: they move over for it */
 static void card_look_again(void)
 {
 	cairo_surface_t *art;
-	if (!V.card_song || !V.card_bare || !V.host.art || now_s() - V.card_from > 5 || !(art = V.host.art()))
+	if (!V.card_song || !V.card_bare || (V.state == GOING && now_s() - V.card_from > 5) || !(art = art_now()))
 		return;
 	double from = V.card_from;
-	card_make(V.title ? V.title : V.artist, V.title ? V.artist : NULL, art, 7);
+	card_make(V.title ? V.title : V.artist, card_word(), art, 7);
 	V.card_song = TRUE;
 	V.card_from = from;
 }
@@ -243,7 +270,7 @@ static void card_look_again(void)
 static double card_alpha(void)
 {
 	double t = now_s() - V.card_from, in = V.card_for > 3 ? 1.0 : 0.25, out = V.card_for > 3 ? 1.6 : 0.5;
-	if (V.resting && V.card && V.card_song)
+	if (V.state != GOING && V.card && V.card_song)  /* (it stays as long as that does) */
 		return MIN(t, 1);
 	if (!V.card || t >= V.card_for)
 		return 0;
@@ -484,6 +511,8 @@ static gint64 frame_us(void)
 {
 	if (V.heat >= 2)
 		return 83333;
+	if (V.state != GOING && V.win)
+		return 100000;          /* (slow and dim: ten a second are plenty) */
 	if (!front()->ctx)
 		return 60000;
 	static const int pace[4] = {33333, 50000, 66667, 83333};
@@ -643,12 +672,46 @@ static void keep_cool(double t)
 	if ((V.heat == 3) != V.resting) {
 		V.resting = V.heat == 3;
 		vis_set_playing(V.vis, V.playing && !V.resting);
-		if (V.resting)
-			V.card_due = TRUE;      /* its name stays with the still picture */
-		else
-			V.card_from = now_s() - V.card_for + 1.6;
 	}
 	V.calm_since = g_get_monotonic_time();
+}
+
+/* Going, or why not. Then the song's name stays, with a word for it; and in full screen, where there is nothing else to see,
+ * the picture goes on, dim and slow, for a minute. It is never left dark with no word. */
+static void look_at_state(void)
+{
+	int is = V.playing ? (V.resting ? RESTING : GOING) : V.ended ? ENDED : PAUSED;
+	double now = now_s();
+	if (is != (int)V.state) {
+		if (is == GOING)
+			V.card_from = now - V.card_for + 1.6;
+		else
+			V.card_due = TRUE;
+		V.state = is;
+		V.state_from = now;
+		if (V.debug)
+			g_printerr("music: the visualiser: %s\n", (const char *[]){"going", "paused", "the list has ended", "resting"}[is]);
+	} else if (is != GOING && !V.card_due && (!V.card_song || !V.card) && card_alpha() <= 0) {
+		V.card_due = TRUE;      /* (after a word about something else) */
+	}
+	V.went |= is == GOING;
+	vis_set_idling(V.vis, V.win && !V.resting && (is == PAUSED || is == ENDED) && now - V.state_from < 60);
+}
+
+/* Full screen's controls and the pointer: there while someone moves it or presses a key, and for three seconds after */
+static void look_at_bar(double now)
+{
+	if (V.pointer_hidden || now - V.moved < 3)
+		return;
+	GdkWindow *w = gtk_widget_get_window(V.win);
+	int y = -1;
+	gdk_window_get_device_position(w, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default())), NULL, &y, NULL);
+	if (V.bar && gtk_widget_get_visible(V.bar) && y >= 0 && y < gtk_widget_get_allocated_height(V.bar))
+		return;                         /* (it's on them) */
+	V.pointer_hidden = TRUE;
+	gdk_window_set_cursor(w, V.blank);
+	if (V.bar)
+		gtk_widget_hide(V.bar);
 }
 
 static gboolean on_clock(gpointer u)
@@ -685,7 +748,14 @@ static gboolean on_clock(gpointer u)
 		g_source_set_ready_time(V.clock, t + 50000);
 		return G_SOURCE_CONTINUE;
 	}
+	V.waiting = FALSE;
 	keep_cool(t / 1e6);
+	look_at_state();
+	/* The list has ended: the desktop back, unless someone is there */
+	if (V.win && V.state == ENDED && V.went && !V.measure && now_s() - MAX(V.state_from, V.moved) > 10) {
+		visual_set_full(FALSE);
+		return G_SOURCE_CONTINUE;
+	}
 	double c0 = cpu_ms();
 	float dt = V.last ? (float)((t - V.last) / 1e6) : 1 / 30.0f;
 	gint64 gap = V.last ? t - V.last : 0;
@@ -695,6 +765,8 @@ static gboolean on_clock(gpointer u)
 	int64_t ns;
 	if (V.playing && !V.resting && tap_ring() && tap_heard(AHEAD, &ns))
 		listener_hear(V.ear, tap_ring(), ns, dt, &V.heard);
+	else if (V.win && !V.resting)
+		listener_idle(&V.heard, dt, t / 1e6);
 	else
 		listener_quiet(&V.heard, dt);
 	gboolean more = vis_frame(V.vis, &V.heard, dt);
@@ -703,9 +775,12 @@ static gboolean on_clock(gpointer u)
 	if (V.card_bare && V.all_frames % 8 == 0)
 		card_look_again();
 	double solid = card_alpha();
-	gboolean card = V.resting ? solid < 1 || V.card_drawn != V.card_no : solid > 0;
+	gboolean card = V.state != GOING && V.card_song ? solid < 1 || V.card_drawn != V.card_no : solid > 0;
 	V.card_drawn = V.card_no;
-	if (more || card) {
+	/* (A still picture over the whole screen is shown again now and then: were it ever lost there, nothing would bring it back.) */
+	gboolean again = V.win && V.state != GOING && now_s() - V.shown_at > 1.5;
+	if (more || card || again) {
+		V.shown_at = now_s();
 		if (s->ctx) {
 			double from = now_s();
 			present_gl(s, TRUE);
@@ -720,10 +795,7 @@ static gboolean on_clock(gpointer u)
 	}
 	double wall = now_s();
 	if (V.win) {
-		if (!V.pointer_hidden && wall - V.moved > 2) {
-			V.pointer_hidden = TRUE;
-			gdk_window_set_cursor(gtk_widget_get_window(V.win), V.blank);
-		}
+		look_at_bar(wall);
 		/* The screen stays awake while music plays over all of it, and only then */
 		if (V.playing && !V.resting && !V.measure && wall - V.kept_awake > 25) {
 			V.kept_awake = wall;
@@ -731,12 +803,19 @@ static gboolean on_clock(gpointer u)
 			XFlush(V.dpy);
 		}
 	}
-	keep_up(cpu_ms() - c0, (double)gap);
+	if (V.state == GOING)
+		keep_up(cpu_ms() - c0, (double)gap);
 	if (!V.measure && V.debug && wall - V.all_since / 1e6 >= 5)
 		report(stderr, wall - V.all_since / 1e6);
 	if (!more && !card && !V.measure) {
 		V.last = 0;
+		if (V.win) {
+			V.waiting = TRUE;
+			g_source_set_ready_time(V.clock, g_get_monotonic_time() + 2 * G_USEC_PER_SEC);
+			return G_SOURCE_CONTINUE;
+		}
 		if (V.resting && V.playing) {   /* only to see whether it has cooled */
+			V.waiting = TRUE;
 			g_source_set_ready_time(V.clock, g_get_monotonic_time() + 10 * G_USEC_PER_SEC);
 			return G_SOURCE_CONTINUE;
 		}
@@ -770,7 +849,8 @@ static void wake(void)
 		g_source_set_ready_time(V.clock, -1);
 		g_source_attach(V.clock, NULL);
 	}
-	if (g_source_get_ready_time(V.clock) < 0 || V.resting) {
+	if (g_source_get_ready_time(V.clock) < 0 || V.waiting) {
+		V.waiting = FALSE;
 		V.due = V.since = g_get_monotonic_time();
 		V.frames = 0;
 		V.cost = 0;
@@ -897,6 +977,8 @@ static void leave(void)
 		V.host.left();
 }
 
+static void pointer_back(void);
+
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)u;
@@ -904,6 +986,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		stop_measuring("a key was pressed");
 		return TRUE;
 	}
+	if (V.win && e->keyval != GDK_KEY_Escape)
+		pointer_back();                 /* (whatever the key: how to get out is there to read) */
 	guint mods = e->state & gtk_accelerator_get_default_mod_mask();
 	if (mods == GDK_CONTROL_MASK || mods == GDK_SUPER_MASK || mods == GDK_META_MASK) {
 		if (!V.win)
@@ -987,9 +1071,14 @@ static void popup(GdkEvent *e)
 static void pointer_back(void)
 {
 	V.moved = now_s();
-	if (V.pointer_hidden && V.win)
+	if (V.pointer_hidden && V.win) {
 		gdk_window_set_cursor(gtk_widget_get_window(V.win), NULL);
+		if (V.bar)
+			gtk_widget_show(V.bar);
+	}
 	V.pointer_hidden = FALSE;
+	if (V.win)
+		wake();
 }
 
 static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u)
@@ -1131,6 +1220,27 @@ static gboolean begin(void)
 	return TRUE;
 }
 
+static void on_leave_full(GtkWidget *b, gpointer u) { (void)b; (void)u; visual_set_full(FALSE); }
+
+/* Along the top: Music's buttons, and the way out. Shown as full screen begins, too. */
+static GtkWidget *bar_new(void)
+{
+	GtkWidget *all = gtk_event_box_new(), *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12), *l = gtk_label_new(_("Escape: leave full screen"));
+	GtkWidget *out = gtk_button_new_with_label(_("Leave Full Screen"));
+	gtk_style_context_add_class(gtk_widget_get_style_context(all), "background");
+	gtk_container_set_border_width(GTK_CONTAINER(b), 8);
+	gtk_widget_set_can_focus(out, FALSE);
+	g_signal_connect(out, "clicked", G_CALLBACK(on_leave_full), NULL);
+	if (V.host.controls)
+		gtk_box_pack_start(GTK_BOX(b), V.host.controls(), FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(b), out, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(b), l, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(all), b);
+	gtk_widget_set_valign(all, GTK_ALIGN_START);
+	g_signal_connect(all, "destroy", G_CALLBACK(gtk_widget_destroyed), &V.bar);
+	return all;
+}
+
 gboolean visual_is_full(void) { return V.win != NULL; }
 
 static gboolean on_full_delete(GtkWidget *w, GdkEvent *e, gpointer u)
@@ -1154,8 +1264,10 @@ void visual_set_full(gboolean on)
 		if (V.page.area)
 			gtk_widget_grab_focus(V.page.area);
 		shown_changed();
-		if (V.vis && V.shown && V.page.live)
+		if (V.vis && V.shown && V.page.live) {
 			V.card_from = 0;        /* (made for the other size) */
+			V.card_song = FALSE;
+		}
 		wake();
 		return;
 	}
@@ -1172,7 +1284,12 @@ void visual_set_full(gboolean on)
 	V.moved = now_s();
 	V.kept_awake = 0;
 	V.pointer_hidden = FALSE;
-	gtk_container_add(GTK_CONTAINER(w), area_new(&V.full));
+	V.went = V.playing;
+	V.state_from = V.moved;
+	GtkWidget *over = gtk_overlay_new();
+	gtk_container_add(GTK_CONTAINER(over), area_new(&V.full));
+	gtk_overlay_add_overlay(GTK_OVERLAY(over), V.bar = bar_new());
+	gtk_container_add(GTK_CONTAINER(w), over);
 	g_signal_connect(w, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(w, "delete-event", G_CALLBACK(on_full_delete), NULL);
 	GdkScreen *sc = gdk_screen_get_default();
@@ -1191,17 +1308,32 @@ void visual_set_full(gboolean on)
 void visual_playing(gboolean playing)
 {
 	V.playing = playing;
+	if (playing && V.ended) {
+		V.ended = NULL;
+		V.card_due = TRUE;      /* (the same song again: its name, too) */
+	}
 	if (V.vis)
 		vis_set_playing(V.vis, playing && !V.resting);
 	wake();
 }
 
+void visual_ended(const char *word)
+{
+	V.ended = word;
+	wake();
+}
+
 void visual_song(const char *title, const char *artist)
 {
+	if (!title && !artist)
+		return;                         /* (the last one's name stays for "Finished") */
 	if (!g_strcmp0(title, V.title) && !g_strcmp0(artist, V.artist))
 		return;
 	g_free(V.title);
 	g_free(V.artist);
+	if (V.art)
+		cairo_surface_destroy(V.art);
+	V.art = NULL;
 	V.title = g_strdup(title && *title ? title : NULL);
 	V.artist = g_strdup(artist && *artist ? artist : NULL);
 	if (V.vis && (V.title || V.artist))

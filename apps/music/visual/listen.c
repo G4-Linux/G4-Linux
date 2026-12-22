@@ -316,6 +316,31 @@ static float toward(float v, float to, float dt, float up, float down)
 	return v + (to - v) * (1 - expf(-dt / (to > v ? up : down)));
 }
 
+void listener_idle(Heard *h, float dt, double t)
+{
+	float slow = (float)fmod(t, 6283.18), all = 0;
+	for (int b = 0; b < BANDS; b++) {
+		float v = 0.34f + 0.16f * sinf(slow * 0.7f + b * 0.31f) + 0.08f * sinf(slow * 1.1f - b * 0.17f);
+		h->band[b] = toward(h->band[b], v, dt, 1.2f, 1.2f);
+		all += h->band[b] / BANDS;
+	}
+	for (int i = 0; i < WAVE; i++) {
+		float w = 0.16f * sinf(6.2832f * 3 * i / WAVE + slow * 0.9f) + 0.08f * sinf(6.2832f * 5 * i / WAVE - slow * 0.6f);
+		h->wave[0][i] = toward(h->wave[0][i], w, dt, 0.6f, 0.6f);
+		h->wave[1][i] = toward(h->wave[1][i], w, dt, 0.6f, 0.6f);
+	}
+	h->bass = toward(h->bass, all, dt, 1.2f, 1.2f);
+	h->mid = toward(h->mid, all, dt, 1.2f, 1.2f);
+	h->treble = toward(h->treble, all, dt, 1.2f, 1.2f);
+	h->level = toward(h->level, 0.4f, dt, 1.2f, 1.2f);
+	/* A soft beat now and then: some effects are lit by nothing else */
+	h->on_beat = floor(t / 1.6) != floor((t - dt) / 1.6);
+	h->beats += h->on_beat;
+	h->beat = h->on_beat ? 0.5f : h->beat * expf(-dt / 0.6f);
+	h->hit *= expf(-dt / 0.2f);
+	h->on_hit = h->moment = h->sound = false;
+}
+
 void listener_quiet(Heard *h, float dt)
 {
 	for (int b = 0; b < BANDS; b++)
