@@ -1221,15 +1221,8 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 	}
 	if (!ask_back(c, err))
 		return FALSE;
-	/* The collection's tag now (it changed if we sent anything). */
-	if (c->sent || c->deleted) {
-		DavCollection *now = dav_collection_info(client, col->href, NULL);
-		if (now) {
-			g_free(col->ctag);
-			col->ctag = g_strdup(now->ctag);
-			dav_collection_free(now);
-		}
-	}
+	/* The tag is the one from before we looked. If we sent anything it's another by now, and the next sync looks again: something
+	 * may have changed there since, on another device, and that tag would hide it. */
 	if (c->later)
 		g_key_file_remove_key(k, "Collection", "ctag", NULL);
 	else if (col->ctag)

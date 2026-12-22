@@ -755,25 +755,6 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 	return found;
 }
 
-DavCollection *dav_collection_info(DavClient *c, const char *href, GError **err)
-{
-	xmlDoc *doc = NULL;
-	g_autofree char *final = NULL;
-	g_autoptr(GPtrArray) rs = propfind(c, href, "0", COLLECTIONS_XML, &final, &doc, err);
-	if (!rs)
-		return NULL;
-	DavCollection *out = NULL;
-	for (guint i = 0; i < rs->len && !out; i++) {
-		out = as_collection(rs->pdata[i], DAV_CALDAV, final);
-		if (!out)
-			out = as_collection(rs->pdata[i], DAV_CARDDAV, final);
-	}
-	xmlFreeDoc(doc);
-	if (!out)
-		g_set_error(err, DAV_ERROR, DAV_ERR_NOT_FOUND, _("The calendar or address book isn't on the server."));
-	return out;
-}
-
 static const char LIST_XML[] =
 	"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
 	"<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getetag/><d:resourcetype/></d:prop></d:propfind>";

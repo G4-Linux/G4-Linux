@@ -66,5 +66,17 @@ etag() {
 	: > $W/refuse
 	title item-5 item-5 Lunch; sync; one_more
 	ok "sent, and not asked for again" 'get one item-5 | grep -q Lunch && [ $(grep -c REPORT $W/refuse.count) = 0 ]'
+
+	# Another device changes something in the very moment that ours is sent.
+	get one item-6 | sed "s/^END:\(VEVENT\|VCARD\)/$a\r\nEND:\1/" > $W/item-6
+	echo "curl -s -u $A -X PUT --data-binary @$W/item-6 $U-one/item-6.$ext -H 'Content-Type: $ctype' -o /dev/null" > $W/refuse.meanwhile
+	echo "PUT meanwhile" > $W/refuse
+	title item-5 Lunch Brunch; sync
+	: > $W/refuse
+	ok "both are on the server" 'get one item-5 | grep -q Brunch && get one item-6 | grep -q "$a"'
+	sync
+	ok "changed elsewhere in the same moment: it comes with the next sync" 'grep -q "$a" $D/item-6.$ext'
+	sync
+	ok "and then there's nothing to look for" '[ $(grep -c "^PUT\|^REPORT\|^GET\|^DELETE" $W/refuse.count) = 0 ]'
 }
 both etag "changes over the right version"

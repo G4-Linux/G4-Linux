@@ -112,8 +112,6 @@ void dav_collection_free(DavCollection *c);
 
 /* The person's calendars or address books (DavCollection*). */
 GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err);
-/* One collection's own details (to see whether its ctag changed), or NULL. */
-DavCollection *dav_collection_info(DavClient *c, const char *href, GError **err);
 /* What's in a collection: href (as the server wrote it) -> etag. */
 GHashTable *dav_list(DavClient *c, const char *coll, GError **err);
 /* Fetch items, many at a time. fn is called for each with its href, etag and data. */
