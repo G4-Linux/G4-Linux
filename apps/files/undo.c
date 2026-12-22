@@ -11,6 +11,9 @@
  *                     several items may have come from there
  *   STEP_MKDIR A      the folder A is made (a merge took it away when it was empty)
  *   STEP_RMDIR A      and taken away, if it is empty
+ *
+ * MOVE and TRASH note which item was put at A, and only ever act on that one: something
+ * else may have been saved or copied there since, under the same name.
  */
 #include "files.h"
 
@@ -31,6 +34,8 @@ Step *step_new(StepKind kind, GFile *a, GFile *b, guint64 ino)
 	s->a = g_object_ref(a);
 	s->b = b ? g_object_ref(b) : NULL;
 	s->ino = ino;
+	if (kind == STEP_MOVE || kind == STEP_TRASH)
+		s->which = which_item(a);
 	return s;
 }
 

@@ -202,5 +202,28 @@ if fresh; mkdir -p a/D/in m; echo x > a/D/f && sudo -n mount --bind a/D/in m; th
 	sudo -n umount m
 fi
 
+# --- Undo and Redo act on what the operation put there, not on what has its name now
+between() { G4_FILES_TEST_BETWEEN="$1" undone "${@:2}"; }
+fresh; echo orig > a/f
+between "rm $W/b/f; echo elses$round > $W/b/f" undo copy b a/f
+check "undo a copy, another file there now: left, and said" '[ "$(cat b/f)" = elses$round ] && said "isn’t the same item any more" && ! in_trash elses$round'
+fresh; echo orig > a/f
+between "rm $W/b/f; echo elses > $W/b/f" undo move b a/f
+check "undo a move, another file there now: left where it is" '[ "$(cat b/f)" = elses ] && [ ! -e a/f ] && said "isn’t the same item any more"'
+fresh; mkdir a/D; echo orig > a/D/f
+between "rm -r $W/b/D; mkdir $W/b/D; echo elses > $W/b/D/f" undo copy b a/D
+check "undo a copied folder, another folder there now: left" '[ "$(cat b/D/f)" = elses ]'
+fresh; echo orig > "$W/a/f"
+between "rm $FAT/f; sleep 2.1; echo elses > $FAT/f" undo copy "$FAT" a/f
+check "undo a copy to FAT, another file there now: left" '[ "$(cat "$FAT/f")" = elses ]'
+fresh; echo orig > a/f
+between "echo more >> $W/b/f" undo copy b a/f
+check "a copy written to since is still the copy: Undo takes it to the Trash" '[ ! -e b/f ]'
+fresh; echo orig > a/f
+undone undo,redo,undo copy b a/f;  check "undo, redo, undo a copy" '[ ! -e b/f ] && [ "$(cat a/f)" = orig ]'
+undone undo,redo,undo move b a/f;  check "undo, redo, undo a move" '[ ! -e b/f ] && [ "$(cat a/f)" = orig ]'
+undone undo,redo move "$FAT" a/f;  check "undo and redo a move to FAT" '[ ! -e a/f ] && [ "$(cat "$FAT/f")" = orig ]'
+undone undo,redo,undo trash "$FAT/f"; check "undo, redo, undo the Trash on FAT" '[ "$(cat "$FAT/f")" = orig ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" = 0 ]

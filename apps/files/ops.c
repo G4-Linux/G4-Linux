@@ -1630,6 +1630,46 @@ static guint64 file_ino(GFile *f)
 	return p && !lstat(p, &st) ? (guint64)st.st_ino : 0;
 }
 
+Which which_item(GFile *f)
+{
+	Which w = {0};
+	struct statx x;
+	const char *p = g_file_peek_path(f);
+	if (p) {
+		if (statx(AT_FDCWD, p, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &x))
+			return w;
+		w.known = TRUE;
+		w.ino = no_inodes(p) ? 0 : x.stx_ino;
+		if (x.stx_mask & STATX_BTIME) {
+			w.born_sec = x.stx_btime.tv_sec;
+			w.born_nsec = x.stx_btime.tv_nsec;
+		}
+		w.sized = !w.ino && !(x.stx_mask & STATX_BTIME);
+		w.size = S_ISDIR(x.stx_mode) ? 0 : (gint64)x.stx_size;
+		w.changed = S_ISDIR(x.stx_mode) ? 0 : x.stx_mtime.tv_sec;
+	} else if (!g_main_context_is_owner(NULL)) {    /* (a server is never waited for by the windows) */
+		GFileInfo *i = g_file_query_info(f, "standard::type,standard::size,time::modified", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+		if (i) {
+			gboolean dir = g_file_info_get_file_type(i) == G_FILE_TYPE_DIRECTORY;
+			w.known = w.sized = TRUE;
+			w.size = dir ? 0 : g_file_info_get_size(i);
+			w.changed = dir ? 0 : (gint64)g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED);
+			g_object_unref(i);
+		}
+	}
+	return w;
+}
+
+/* What is at F is W still (its contents may have been changed: it is the same item). */
+gboolean still_item(GFile *f, const Which *w)
+{
+	if (!w->known)
+		return TRUE;
+	Which n = which_item(f);
+	return n.known && n.ino == w->ino && n.born_sec == w->born_sec && n.born_nsec == w->born_nsec &&
+	       (!w->sized || (n.size == w->size && n.changed == w->changed));
+}
+
 static void job_step(Job *j, StepKind kind, GFile *a, GFile *b, guint64 ino)
 {
 	j->steps = g_list_prepend(j->steps, step_new(kind, a, b, ino));
@@ -2042,6 +2082,8 @@ static void run_step(Job *j, Step *s)
 	if (s->kind == STEP_TRASH) {
 		if (!g_file_query_exists(s->a, NULL))
 			add_error(j, "“%s” isn’t there any more.", name);
+		else if (!still_item(s->a, &s->which))
+			add_error(j, "“%s” was left where it is, because it isn’t the same item any more.", name);
 		else if (!trash_noted(j, s->a, &err)) {
 			item_error(j, name, "moved to the Trash", err);
 			g_error_free(err);
@@ -2058,6 +2100,8 @@ static void run_step(Job *j, Step *s)
 	GFile *dir = g_file_get_parent(to);
 	if (!from || !g_file_query_exists(from, NULL))
 		add_error(j, s->kind == STEP_RESTORE ? "“%s” isn’t in the Trash any more." : "“%s” isn’t there any more.", name);
+	else if (s->kind == STEP_MOVE && !still_item(from, &s->which))
+		add_error(j, "“%s” was left where it is, because it isn’t the same item any more.", name);
 	else if (!dir || !g_file_query_exists(dir, NULL))
 		add_error(j, "“%s” couldn’t go back, because the folder it was in is gone.", name);
 	else if (g_file_query_file_type(to, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) != G_FILE_TYPE_UNKNOWN) {

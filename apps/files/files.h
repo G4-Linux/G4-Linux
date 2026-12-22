@@ -507,11 +507,24 @@ void ops_tag_drop(GtkWindow *parent, GList *files, GFile *tag_place);
 #define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
 
 /* Undo and Redo (undo.c) */
+/* Which item is at a place, not what it is called: its inode number and when that was made
+ * (a number is used again once its file has gone). A disk or server that has neither: its
+ * size and date. */
+typedef struct {
+	gboolean known, sized;
+	guint64 ino;
+	gint64 born_sec, size, changed;
+	guint32 born_nsec;
+} Which;
+Which which_item(GFile *f);
+gboolean still_item(GFile *f, const Which *w);
+
 typedef enum { STEP_MOVE, STEP_TRASH, STEP_RESTORE, STEP_MKDIR, STEP_RMDIR } StepKind;
 typedef struct {
 	StepKind kind;
 	GFile *a, *b;
 	guint64 ino;
+	Which which;    /* MOVE, TRASH: the very item at A that the operation put there */
 } Step;
 Step *step_new(StepKind kind, GFile *a, GFile *b, guint64 ino);
 void steps_free(GList *steps);
