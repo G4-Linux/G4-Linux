@@ -197,6 +197,9 @@ These are on the disc, and in Launchpad:
 - **Files**, for your folders and disks. Press the space bar to look at a file without opening it.
 - **Photos** and **Pictures**: your library and albums, and one picture or PDF at a time, with tools
   to crop, draw and sign.
+- **Camera**, for photos, and videos of up to ten minutes. Choose a webcam that needs no driver of its
+  own (its box says "UVC" or "USB Video Class"), or a FireWire camera, and it appears when you plug it
+  in. Space takes the picture. The menu bar shows a green camera while any program has one open.
 - **Music**, **Podcasts** and **Videos**: your songs, CDs and radio stations, the shows you follow,
   and films. On a DVD, choose the title and chapter from Videos' menus: it doesn't show the disc's own.
 - **Notes**, **Reminders**, **Stickies**, **Voice Memos**, **Books** and **Calculator**.

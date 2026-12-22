@@ -81,6 +81,7 @@ on GTK for the G4.
 | Web and mail | Browser (WebKitGTK 2.52: tabs, an ad and tracker blocker, a Reader, sound and video, post-quantum TLS), Mail, Calendar, Contacts |
 | Writing | Text, Notes, Reminders, Stickies, Dictionary, Books |
 | Pictures | Photos, Pictures (photographs and PDFs, with Markup), AVIF, HEIC and WebP |
+| Cameras | Camera: photos and videos from USB webcams (UVC, and many older kinds) and FireWire cameras (IIDC); a sign in the menu bar while any program has a camera open |
 | Music and video | Music (your songs, CDs, internet radio), Podcasts, Videos (films and DVDs), Voice Memos; FFmpeg 8 with AltiVec, AV1 (dav1d), mpv and yt-dlp underneath |
 | Making things | Lathe, an editor for programs; Terminal; Python 3.14, GCC 16 and QuickJS-ng (`qjs`) |
 | Looking after it | System Settings, App Store, Software Update, Passwords, Activity Monitor, System Information, Console, Font Book, Calculator |
