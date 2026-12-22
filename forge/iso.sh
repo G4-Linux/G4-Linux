@@ -34,7 +34,7 @@ case "$ISO" in /*) ;; *) ISO="$ROOT/$ISO" ;; esac
 [ -x "$BR/usr/bin/grub-mkrescue" ] && [ -x "$BR/usr/bin/xorriso" ] ||
   { echo "the build root needs GRUB and xorriso: bin/forge br emerge -1 sys-boot/grub dev-libs/libisoburn" >&2; exit 1; }
 
-OUT="$LIVE/initramfs.xz" "$ROOT/forge/initramfs.sh"
+SYSTEM="$LIVE/root.sfs" OUT="$LIVE/initramfs.xz" "$ROOT/forge/initramfs.sh"
 
 # Every file in the system image must read back. Not by mounting it here: this VM's
 # kernel lacks xz's PowerPC filter (CONFIG_XZ_DEC_POWERPC), so a mounted test reports

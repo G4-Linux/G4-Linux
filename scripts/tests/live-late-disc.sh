@@ -8,11 +8,14 @@
 #           kernel: the emulator has no FireWire of its own), and then the disc goes in; the
 #           grey G4 is on the screen all that time
 #   stick:  the Mac's drive is empty, and the disc's image is on a USB stick
+#   older:  another G4 Linux disc is there too: in the drive, with this one's image on a stick; on a stick,
+#           with this disc going into a drive half way through; and alone. This one's own system is started
+#           each time it's there, and the other one only when it isn't
 # The disc's system is a few lines that say they ran. (The late disc goes into a USB drive:
 # the emulator's own, once opened while it's empty, has the kernel turn its interrupt off,
 # "nobody cared", and works no more until the next start.)
 # Runs inside the forge VM, with the build root's static busybox (or BUSYBOX=FILE):
-#   scripts/tests/live-late-disc.sh [normal|late|stick]     -> PASS or FAIL, log in out/logs/
+#   scripts/tests/live-late-disc.sh [normal|late|stick|older]     -> PASS or FAIL, log in out/logs/
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -24,7 +27,6 @@ T="$(mktemp -d /var/tmp/live-late-disc.XXXXXX)" || exit 2
 qpid=
 trap '[ -z "$qpid" ] || kill "$qpid" 2>/dev/null; rm -rf "${T:?}"' EXIT
 
-BUSYBOX="$BB" OUT="$T/initramfs.xz" "$ROOT/forge/initramfs.sh" || exit 1
 mkdir -p "$T/sys"/{bin,sbin,dev,proc,sys,mnt} "$T/cd/g4linux"
 cp "$BB" "$T/sys/bin/busybox"
 cat > "$T/sys/sbin/init" <<'INIT'
@@ -36,6 +38,12 @@ INIT
 chmod 755 "$T/sys/sbin/init"
 mksquashfs "$T/sys" "$T/cd/g4linux/root.sfs" -noappend -all-root -quiet >/dev/null &&
   xorriso -as mkisofs -quiet -V G4LINUX -R -J -o "$T/disc.iso" "$T/cd" 2>/dev/null || exit 1
+SYSTEM="$T/cd/g4linux/root.sfs" BUSYBOX="$BB" OUT="$T/initramfs.xz" "$ROOT/forge/initramfs.sh" || exit 1
+if [ "${1:-older}" = older ]; then
+  sed -i "s/the disc's system runs/the OLDER system runs/" "$T/sys/sbin/init"; mkdir -p "$T/older/g4linux"
+  mksquashfs "$T/sys" "$T/older/g4linux/root.sfs" -noappend -all-root -quiet >/dev/null &&
+    xorriso -as mkisofs -quiet -V G4LINUX -R -J -o "$T/older.iso" "$T/older" 2>/dev/null || exit 1
+fi
 mkdir -p "$(dirname "$LOG")"
 
 # mac DRIVE...: the emulated G4 starts, with these drives
@@ -60,6 +68,14 @@ says() {
     sleep 1
   done
   return 1
+}
+put_in() {   # the disc goes into the drive that was empty
+  python3 - "$T/monitor" "$T/disc.iso" <<'PY'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+time.sleep(.5); s.sendall(("change cd %s raw\n" % sys.argv[2]).encode())
+time.sleep(1); s.close()
+PY
 }
 fail=0
 check() { if [ "$1" = 0 ]; then echo "PASS  $2"; else echo "FAIL  $2"; grep -m1 "Kernel panic" "$LOG" || tail -12 "$LOG"; fail=1; fi; }
@@ -92,12 +108,7 @@ grey = sum(abs(px[i] - 54) < 9 and abs(px[i + 1] - 58) < 9 and abs(px[i + 2] - 6
 print(f"      {w}x{h}, {grey:.1%} of it the G4's grey")
 sys.exit(not 0.04 < grey < 0.2)
 PY
-  python3 - "$T/monitor" "$T/disc.iso" <<'PY'
-import socket, sys, time
-s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
-time.sleep(.5); s.sendall(("change cd %s raw\n" % sys.argv[2]).encode())
-time.sleep(1); s.close()
-PY
+  put_in
   says 60 "found it on /dev/sr0"; check $? "the disc goes in, and it's found"
   says 90 "the disc's system runs"; check $? "and its system starts"
   grep -a "the disc's system runs" "$LOG"
@@ -109,5 +120,20 @@ if [ "${1:-stick}" = stick ]; then
   says 300 "found it on /dev/sd"; check $? "the Mac's drive empty, and a USB stick: the stick is found"
   says 90 "the disc's system runs"; check $? "and its system starts"
   off
+fi
+if [ "${1:-older}" = older ]; then
+  stick="if=none,id=stick,readonly=on,format=raw"
+  mac -drive "$cd,format=raw,file=$T/older.iso" -device "$inside" -drive "$stick,file=$T/disc.iso" -device usb-storage,drive=stick
+  says 300 "the (disc's|OLDER) system runs"; grep -q "found it on /dev/sd" "$LOG" && grep -q "the disc's system runs" "$LOG"
+  check $? "an older disc in the drive, this one's image on a stick: the stick's system starts"
+  grep -a "another G4 Linux\|system runs" "$LOG"; off
+  mac -drive "$stick,file=$T/older.iso" -device usb-storage,drive=stick -drive "$cd" -device usb-storage,drive=cd
+  says 300 "another G4 Linux is on"; check $? "an older one on a stick, and a drive with no disc yet: seen, and not taken"
+  sleep 10; ! grep -q "system runs" "$LOG"; check $? "nor ten seconds later"
+  put_in; says 60 "the disc's system runs"; check $? "the disc goes in: its system starts"
+  ! grep -q "OLDER" "$LOG"; check $? "and not the older one"; grep -a "system runs" "$LOG"; off
+  mac -drive "$cd,format=raw,file=$T/older.iso" -device "$inside"
+  says 300 "the OLDER system runs"; check $? "an older one alone: taken in the end"
+  grep -a "another G4 Linux\|looking on FireWire\|system runs" "$LOG"; off
 fi
 exit "$fail"

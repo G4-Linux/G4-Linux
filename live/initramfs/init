@@ -80,15 +80,27 @@ firewire_modules() {
 	say "looking on FireWire too"
 }
 
+# The system this kernel came with: the first bytes of its file, which say when it was made and how big it
+# is, are in /system (forge/initramfs.sh).
+own() { [ ! -s /system ] || cmp -s -n 96 /system /mnt/cdrom/g4linux/root.sfs; }
+
+# Another G4 Linux, on an older disc left in the drive or on a stick, may have no modules for this kernel. It's taken
+# only once this one's own has had half a minute to come up (a CD drive can take that long to get going).
 try_disc() {   # try_disc DEVICE TYPE: mounted, if it is the G4 Linux disc
+	case "$others" in *" $1 "*) [ "$try" -ge 30 ] || return 1 ;; esac
 	mount -t "$2" -o ro "$1" /mnt/cdrom 2>/dev/null || return 1
-	[ -f /mnt/cdrom/g4linux/root.sfs ] && return 0
+	if [ -f /mnt/cdrom/g4linux/root.sfs ]; then
+		own || [ "$try" -ge 30 ] && return 0
+		others="$others $1 "
+		say "another G4 Linux is on $1: looking for the one this kernel came with"
+	fi
 	umount /mnt/cdrom
 	return 1
 }
 
 say "looking for the G4 Linux CD"
 found=
+others=
 hfs_loaded=
 firewire_loaded=
 for try in $(seq 1 60); do

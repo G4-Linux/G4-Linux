@@ -7,6 +7,7 @@
 # packed as a compressed cpio archive. Runs inside the forge VM:
 #   bin/forge initramfs        -> $WORK/live/initramfs.xz
 #
+# SYSTEM=FILE is the system image of the same disc (forge/iso.sh): of all it finds, the start takes that one first.
 # For tests, BUSYBOX=FILE uses another static busybox, SPLASH=FILE another static g4-splash
 # (none: it's left out), and OUT=FILE writes somewhere else.
 set -euo pipefail
@@ -33,6 +34,7 @@ fi
 mkdir -p "$tmp"/{bin,dev,proc,sys,mnt/cdrom,mnt/lower,mnt/rw,mnt/root}
 cp "$bb" "$tmp/bin/busybox"
 install -m 0755 "$ROOT/live/initramfs/init" "$tmp/init"
+[ -z "${SYSTEM:-}" ] || head -c 96 "$SYSTEM" > "$tmp/system"   # (squashfs's header: its time, its size)
 if [ "$splash" != none ]; then
   file "$splash" | grep -q "PowerPC.*statically linked" ||
     { echo "$splash isn't a static program for the G4" >&2; exit 1; }
