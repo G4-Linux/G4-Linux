@@ -1244,7 +1244,9 @@ static void on_destroy(GtkWidget *w, gpointer u)
 		g_source_remove(tick_id);
 	if (sync_timer)
 		g_source_remove(sync_timer);
-	tick_id = sync_timer = 0;
+	if (search_id)
+		g_source_remove(search_id);
+	tick_id = sync_timer = search_id = 0;
 	store_flush();
 	main_window = NULL;
 }
@@ -1284,6 +1286,8 @@ static void store_changed(void)
 static void loaded(gpointer u)
 {
 	(void)u;
+	if (!main_window)       /* (closed while the calendars were still being read) */
+		return;
 	window_refresh();
 	if (*gtk_entry_get_text(GTK_ENTRY(search)))
 		run_search(NULL);
