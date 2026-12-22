@@ -1,0 +1,39 @@
+G4 Linux: colours an 8-bit screen can count on, loaded through Open Firmware.
+
+A Mac starts Linux with its screen at 8 bits per pixel, and offb, which "Safe graphics"
+uses, can neither raise that nor set the palette of most chips (every NVIDIA one). So
+the colours 40 to 255 were whatever Open Firmware, or the logo, had left there. While
+Open Firmware can still be called, load a cube of 6 x 6 x 6 colours into them on every
+display, whatever its chip. xf86-video-fbdev (forge/portage/patches/x11-drivers/
+xf86-video-fbdev) draws with the same cube. 0 to 15 stay the text console's.
+This replaces the logo's 187 colours, which were set the same way and which the logo loads
+again itself where it is drawn, so start-up makes 29 more calls to Open Firmware, not 216.
+(Compiled against 7.3.9 with G4 Linux's configuration. Not run on a Mac yet.)
+--- a/arch/powerpc/kernel/prom_init.c
++++ b/arch/powerpc/kernel/prom_init.c
+@@ -2505,13 +2505,19 @@
+ 					   clut[2]) != 0)
+ 				break;
+ 
+-#ifdef CONFIG_LOGO_LINUX_CLUT224
+-		clut = PTRRELOC(logo_linux_clut224.clut);
+-		for (i = 0; i < logo_linux_clut224.clutsize; i++, clut += 3)
+-			if (prom_set_color(ih, i + 32, clut[0], clut[1],
+-					   clut[2]) != 0)
++		/*
++		 * Colours 40 to 255: a cube of 6 x 6 x 6. offb can't set the
++		 * palette of most chips (all of NVIDIA's), so this is the last
++		 * chance to give an 8-bit X screen colours it can know. The
++		 * same numbers are in xf86-video-fbdev's dither8.h. (Linux set
++		 * its logo's 187 colours here. The logo is drawn only on chips
++		 * whose palette can be set, and there it loads its own.)
++		 */
++		for (i = 0; i < 216; i++)
++			if (prom_set_color(ih, i + 40, (i / 36) * 0x33,
++					   (i / 6 % 6) * 0x33,
++					   (i % 6) * 0x33) != 0)
+ 				break;
+-#endif /* CONFIG_LOGO_LINUX_CLUT224 */
+ 
+ #ifdef CONFIG_PPC_EARLY_DEBUG_BOOTX
+ 		if (prom_getprop(node, "linux,boot-display", NULL, 0) !=

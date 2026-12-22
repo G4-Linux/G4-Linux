@@ -1,0 +1,291 @@
+Draw at 32 bits on an 8-bit screen the kernel can't change
+
+A G4 Mac starts Linux at 8 bits per pixel, and offb (Open Firmware's frame buffer: "Safe
+graphics", and any chip without a driver) has no way to set a mode: asked for 32 it says
+yes and changes nothing. fbdev defaults to 24/32 on an 8-bit console, so X stopped with
+"mode initialization failed" and Safe graphics never reached the desktop.
+
+Ask first (FB_ACTIVATE_TEST). If the screen stays at 8, X draws into a 32-bit shadow and
+its changes are shown in a cube of 6 x 6 x 6 colours with a 4 x 4 dither (dither8.h). The
+palette is set through the kernel where it can be, and is otherwise the one the kernel
+loaded through Open Firmware (kernel/patches/linux/0013). Screens that can change depth
+are used exactly as before.
+
+--- a/src/fbdev.c
++++ b/src/fbdev.c
+@@ -8,6 +8,8 @@
+ #endif
+ 
+ #include <string.h>
++#include <sys/ioctl.h>
++#include <linux/fb.h>
+ 
+ /* all driver need this */
+ #include "xf86.h"
+@@ -24,6 +26,7 @@
+ #include "fb.h"
+ 
+ #include "fbdevhw.h"
++#include "dither8.h"
+ 
+ #include "xf86xv.h"
+ 
+@@ -179,6 +182,7 @@
+ 	int				rotate;
+ 	Bool				shadowFB;
+         Bool                            shadow24;
++	Bool				dither8;	/* 32 bits drawn, 8 shown */
+ 	void				*shadow;
+ 	CloseScreenProcPtr		CloseScreen;
+ 	CreateScreenResourcesProcPtr	CreateScreenResources;
+@@ -223,11 +227,57 @@
+ FBDevIdentify(int flags)
+ {
+ 	xf86PrintChipsets(FBDEV_NAME, "driver for framebuffer", FBDevChipsets);
++}
++
++/* Whether the kernel's 8-bit frame buffer stays 8-bit when asked for 32 (offb: it has no
++ * way to set a mode, and says yes without changing anything). */
++static Bool
++fbdevStays8(ScrnInfoPtr pScrn)
++{
++    struct fb_var_screeninfo var;
++    int fd = fbdevHWGetFD(pScrn);
++
++    if (ioctl(fd, FBIOGET_VSCREENINFO, &var) != 0 || var.bits_per_pixel != 8)
++	return FALSE;
++    var.bits_per_pixel = 32;
++    var.red.offset = 16;
++    var.green.offset = 8;
++    var.blue.offset = 0;
++    var.red.length = var.green.length = var.blue.length = 8;
++    var.activate = FB_ACTIVATE_TEST;
++    return ioctl(fd, FBIOPUT_VSCREENINFO, &var) != 0 || var.bits_per_pixel != 32;
++}
++
++/* The colours dither8.h draws with. A chip whose palette the kernel can't set refuses
++ * them, or takes no notice: it has them already, from the kernel's start. */
++static void
++fbdevDither8Palette(ScrnInfoPtr pScrn)
++{
++    unsigned short red[216], green[216], blue[216];
++    struct fb_cmap cmap;
++    int i;
++
++    for (i = 0; i < 216; i++) {
++	red[i] = (i / 36) * 0x3333;
++	green[i] = (i / 6 % 6) * 0x3333;
++	blue[i] = (i % 6) * 0x3333;
++    }
++    memset(&cmap, 0, sizeof(cmap));
++    cmap.start = DITHER8_BASE;
++    cmap.len = 216;
++    cmap.red = red;
++    cmap.green = green;
++    cmap.blue = blue;
++    if (ioctl(fbdevHWGetFD(pScrn), FBIOPUTCMAP, &cmap) != 0)
++	xf86DrvMsgVerb(pScrn->scrnIndex, X_INFO, 2,
++		       "the kernel can't set this chip's palette\n");
+ }
+ 
+ static Bool
+ fbdevSwitchMode(ScrnInfoPtr pScrn, DisplayModePtr mode)
+ {
++    if (FBDEVPTR(pScrn)->dither8)
++	return TRUE;	/* the one mode there is */
+     return fbdevHWSwitchMode(pScrn, mode);
+ }
+ 
+@@ -240,6 +290,11 @@
+ static Bool
+ fbdevEnterVT(ScrnInfoPtr pScrn)
+ {
++    if (FBDEVPTR(pScrn)->dither8) {
++	pScrn->vtSema = TRUE;
++	fbdevDither8Palette(pScrn);
++	return TRUE;
++    }
+     return fbdevHWEnterVT(pScrn);
+ }
+ 
+@@ -439,6 +494,7 @@
+ 					     "fbdev")))
+ 		return FALSE;
+ 	default_depth = fbdevHWGetDepth(pScrn,&fbbpp);
++	fPtr->dither8 = FALSE;
+ 
+ 	if (default_depth == 8) do {
+ 	    /* trust the command line */
+@@ -460,6 +516,11 @@
+ 		       "Console is 8bpp, defaulting to 32bpp\n");
+ 	    default_depth = 24;
+ 	    fbbpp = 32;
++	    if (fbdevStays8(pScrn)) {
++		xf86DrvMsg(pScrn->scrnIndex, X_INFO, "The kernel can't change that:"
++			   " drawing at 32bpp, shown in 8bpp's colours\n");
++		fPtr->dither8 = TRUE;
++	    }
+ 	} while (0);
+ 
+         fPtr->shadow24 = FALSE;
+@@ -525,13 +586,17 @@
+                        "24bpp requires shadow framebuffer, forcing\n");
+             fPtr->shadowFB = TRUE;
+         }
++	if (fPtr->dither8) {
++	    fPtr->shadowFB = TRUE;
++	    dither8_init();
++	}
+ 
+ 	debug = xf86ReturnOptValBool(fPtr->Options, OPTION_DEBUG, FALSE);
+ 
+ 	/* rotation */
+ 	fPtr->rotate = FBDEV_ROTATE_NONE;
+ 	s = xf86GetOptValString(fPtr->Options, OPTION_ROTATE);
+-	if (s && !fPtr->shadow24)
++	if (s && !fPtr->shadow24 && !fPtr->dither8)
+ 	{
+ 	  if(!xf86NameCmp(s, "CW"))
+ 	  {
+@@ -672,6 +737,44 @@
+     shadowUpdatePacked(pScreen, pBuf);
+ }
+ 
++/* The shadow's changed parts onto the 8-bit screen (dither8.h). Whole words of four
++ * pixels go to the chip where they can: its memory isn't cached. */
++static void
++fbdevUpdateDither8(ScreenPtr pScreen, shadowBufPtr pBuf)
++{
++    RegionPtr damage = DamageRegion(pBuf->pDamage);
++    PixmapPtr pShadow = pBuf->pPixmap;
++    int nbox = RegionNumRects(damage);
++    BoxPtr pbox = RegionRects(damage);
++    CARD32 line[2048];
++    CARD32 size;
++
++    for (; nbox--; pbox++) {
++	int x1 = pbox->x1 & ~3, x2 = min((pbox->x2 + 3) & ~3, pShadow->drawable.width);
++	int x, y;
++
++	for (y = pbox->y1; y < pbox->y2; y++) {
++	    const CARD32 *src = (const CARD32 *)((const CARD8 *)pShadow->devPrivate.ptr +
++						 y * pShadow->devKind);
++
++	    for (x = x1; x < x2; x += sizeof(line)) {
++		int n = min(x2 - x, (int)sizeof(line)), i;
++		CARD8 *dst = (*pBuf->window)(pScreen, y, x, SHADOW_WINDOW_WRITE,
++					     &size, pBuf->closure);
++
++		if (!dst)
++		    return;
++		dither8_row((unsigned char *)line,
++			    (const unsigned int *)(src + x), x, y, n);
++		for (i = 0; i < n >> 2; i++)
++		    ((volatile CARD32 *)dst)[i] = line[i];
++		for (i = n & ~3; i < n; i++)
++		    ((volatile CARD8 *)dst)[i] = ((CARD8 *)line)[i];
++	    }
++	}
++    }
++}
++
+ static Bool
+ FBDevCreateScreenResources(ScreenPtr pScreen)
+ {
+@@ -690,7 +793,9 @@
+ 
+     pPixmap = pScreen->GetScreenPixmap(pScreen);
+ 
+-    if (fPtr->shadow24)
++    if (fPtr->dither8)
++        update = fbdevUpdateDither8;
++    else if (fPtr->shadow24)
+         update = fbdevUpdate32to24;
+     else if (fPtr->rotate)
+         update = fbdevUpdateRotatePacked;
+@@ -724,6 +829,8 @@
+ static void
+ fbdevLoadPalette(ScrnInfoPtr pScrn, int num, int *i, LOCO *col, VisualPtr pVis)
+ {
++    if (FBDEVPTR(pScrn)->dither8)
++	return;	/* the palette is dither8.h's, not a gamma ramp */
+     fbdevHWLoadPalette(pScrn, num, i, col, pVis);
+ }
+ 
+@@ -770,7 +877,10 @@
+ 
+ 	fbdevHWSave(pScrn);
+ 
+-	if (!fbdevHWModeInit(pScrn, pScrn->currentMode)) {
++	if (fPtr->dither8) {
++		pScrn->vtSema = TRUE;
++		fbdevDither8Palette(pScrn);
++	} else if (!fbdevHWModeInit(pScrn, pScrn->currentMode)) {
+ 		xf86DrvMsg(pScrn->scrnIndex,X_ERROR,"mode initialization failed\n");
+ 		return FALSE;
+ 	}
+@@ -920,7 +1030,9 @@
+ 	    return FALSE;
+ 	}
+ 
+-	if (!fPtr->rotate)
++	if (fPtr->dither8)
++	  xf86DrvMsg(pScrn->scrnIndex, X_INFO, "8-bit screen; disabling DGA\n");
++	else if (!fPtr->rotate)
+ 	  FBDevDGAInit(pScrn, pScreen);
+ 	else {
+ 	  xf86DrvMsg(pScrn->scrnIndex, X_INFO, "display rotated; disabling DGA\n");
+--- /dev/null
++++ b/src/dither8.h
+@@ -0,0 +1,51 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * A 32-bit picture on an 8-bit screen whose depth can't be changed (the kernel's offb on
++ * Open Firmware's frame buffer, which a Mac leaves at 8 bits per pixel): colours 40 to
++ * 255 are a cube of 6 x 6 x 6, and a 4 x 4 pattern mixes them for those between. 0 to
++ * 39 stay the text console's. G4 Linux's kernel loads the same cube through Open
++ * Firmware as it starts (prom_init), for the chips whose palette offb can't set.
++ */
++#ifndef DITHER8_H
++#define DITHER8_H
++
++#define DITHER8_BASE	40
++
++/* [row and column of the pattern][level]: the cube's step, times the channel's stride. */
++static unsigned char dither8_r[16][256], dither8_g[16][256], dither8_b[16][256];
++
++static void
++dither8_init(void)
++{
++    static const unsigned char bayer[16] = {
++	0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
++    };
++    int i, v;
++
++    for (i = 0; i < 16; i++)
++	for (v = 0; v < 256; v++) {
++	    /* 0 to 5: v * 5 / 255, rounded up in more of the cells the further it is
++	     * on the way to the next step. The cube's own levels come out exact. */
++	    int q = (v * 5 * 16 + (2 * bayer[i] + 1) * 255 / 2) / (255 * 16);
++
++	    dither8_r[i][v] = DITHER8_BASE + q * 36;
++	    dither8_g[i][v] = q * 6;
++	    dither8_b[i][v] = q;
++	}
++}
++
++/* One row of N pixels, the first at column X of screen row Y. */
++static void
++dither8_row(unsigned char *dst, const unsigned int *src, int x, int y, int n)
++{
++    int row = (y & 3) << 2;
++
++    while (n-- > 0) {
++	unsigned int p = *src++;
++	int i = row | (x++ & 3);
++
++	*dst++ = dither8_r[i][(p >> 16) & 0xff] + dither8_g[i][(p >> 8) & 0xff] +
++	    dither8_b[i][p & 0xff];
++    }
++}
++#endif

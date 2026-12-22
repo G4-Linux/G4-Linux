@@ -35,17 +35,6 @@ Compiled against 7.3.9 with G4 Linux's configuration (W=1). To test: dmesg says
 radeon.connector_table=12 on the kernel's command line is the same table (and the
 check for the other ADC+DVI Mac Radeons: the MDD's 9000 Pro, the 9800 Pro Mac).
 
-0015-aty128fb-requested-region-is-zero.patch: aty128fb took pcim_request_region()'s 0
-(success) for failure, so on 7.3.9 it never binds: every Rage 128 Mac (the first
-Titanium, the Cube, the early Power Mac G4s, the Xserve G4) is left on offb, Open
-Firmware's frame buffer, without aty128fb's mode setting, backlight or sleep. Found in
-QEMU's mac99 with ati-vga's Rage 128 Pro (scripts/tests/graphics-qemu-ati.sh); with the fix
-(built as a module and loaded on the same emulated Mac) it binds there. To test on
-a Rage 128 Mac: dmesg has no "cannot reserve frame buffer memory"; /sys/class/graphics/
-fb0/name is "ATY Rage128" (not "OFfb ..."); g4-graphics writes Driver "fbdev"; on the
-Titanium 3,2 the brightness keys work (aty128fb's backlight). The text console comes up
-at 8 bits per pixel, aty128fb's own default: not a fault (X sets its own depth, 24).
-
 0016-nouveau-imac-g4-brightness.patch: brightness for the iMac G4's own screen (PowerMac4,2,
 4,5, 6,1, 6,3), which nouveau offers only on LVDS and eDP panels. Compiled against 7.3.9 with
 G4 Linux's configuration (W=1). To test: dmesg says "iMac G4: backlight level 0x..."; between

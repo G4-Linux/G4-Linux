@@ -1,0 +1,198 @@
+G4 Linux: aty128fb runs on Rage 128 Macs, in the mode Open Firmware chose.
+
+1. pcim_request_region() returns 0 on success, but aty128fb took 0 for a failure, as the
+old request_mem_region() had it. So it gave up on every Rage 128 ("cannot reserve frame
+buffer memory") and the Mac stayed on Open Firmware's 8-bit frame buffer, with no mode
+setting, backlight or sleep: the first Titanium (PowerBook3,2), the Cube, the PCI, AGP
+and Gigabit Power Mac G4s, the Xserve G4 and the G3 PowerBooks. Seen in QEMU's mac99 with
+a Rage 128 Pro; with the test the right way round the driver binds there and replaces
+offb. (atyfb_base.c has the same test; G4 Linux doesn't build atyfb.)
+
+2. Once it binds, it would set 1024x768 at 60 Hz on every desktop Mac, which a flat panel
+on the ADC port may not show. Unless the start-up options name a mode or the model has
+its own, keep the timing Open Firmware is already showing: read from the chip, and used
+only if its size agrees with the device tree's and its rate is 50 to 120 Hz. Otherwise
+1024x768, as before. The log says which.
+
+3. aty128fb tells the kernel that a Rage 128 M3 (the first Titanium, two G3 PowerBooks)
+can be woken, so once it binds those Macs would offer a sleep that cuts the chip's power,
+which nobody has tried on this kernel. That now takes aty128fb.pmac_sleep=1, as nouveau's
+does (nouveau.pmac_sleep).
+(Part 2 was tested as plain C against the driver's own mode code: 8 modes on each of the
+4 clock dividers come back exactly, bad readings are ignored. Compiled against 7.3.9 with
+G4 Linux's configuration. No real Rage 128 Mac has run either part yet.)
+--- a/drivers/video/fbdev/aty/aty128fb.c
++++ b/drivers/video/fbdev/aty/aty128fb.c
+@@ -339,7 +339,9 @@
+ static char *mode_option = NULL;
+ 
+ #ifdef CONFIG_PPC_PMAC
+-static int default_vmode = VMODE_1024_768_60;
++/* Sleep that cuts the chip's power: not offered until a Mac has woken from it. */
++static int pmac_sleep;
++static int default_vmode;	/* 0: the firmware's, or 1024x768 at 60 Hz */
+ static int default_cmode = CMODE_8;
+ #endif
+ 
+@@ -1843,6 +1845,90 @@
+ 	pci_restore_state(par->pdev);
+ 	aty128_do_resume(par->pdev);
+ 	console_unlock();
++}
++#endif /* CONFIG_PPC_PMAC */
++
++#ifdef CONFIG_PPC_PMAC
++/*
++ * The mode Open Firmware is showing, for a Mac whose screen isn't built in: it
++ * chose one the screen can show, which 1024x768 may not be (a flat panel on
++ * ADC). Read from the chip and believed only if it agrees with the size in
++ * the device tree and makes sense; otherwise VAR stays as it is.
++ */
++static void aty128_firmware_mode(const struct aty128fb_par *par,
++				 struct pci_dev *pdev,
++				 struct fb_var_screeninfo *var)
++{
++	static const u8 post_div[] = { 1, 2, 4, 8, 3, 0, 6, 12 };
++	struct device_node *dn = pci_device_to_OF_node(pdev), *child;
++	struct fb_var_screeninfo fw = *var;
++	struct aty128_crtc crtc = { };
++	u32 width = 0, height = 0, gen, div, post, vclk, htotal, vtotal, hz;
++
++	if (!dn)
++		return;
++	if (of_property_read_u32(dn, "width", &width) ||
++	    of_property_read_u32(dn, "height", &height)) {
++		/* a card with two outputs has a node for each */
++		for_each_child_of_node(dn, child) {
++			if (of_property_present(child, "linux,opened") &&
++			    !of_property_read_u32(child, "width", &width) &&
++			    !of_property_read_u32(child, "height", &height)) {
++				of_node_put(child);
++				break;
++			}
++		}
++	}
++
++	gen = aty_ld_le32(CRTC_GEN_CNTL);
++	/* on, and neither interlaced nor double-scanned */
++	if (!width || !height || !(gen & 0x02000000) || (gen & 3))
++		return;
++
++	crtc.gen_cntl = gen;
++	crtc.h_total = aty_ld_le32(CRTC_H_TOTAL_DISP);
++	crtc.h_sync_strt_wid = aty_ld_le32(CRTC_H_SYNC_STRT_WID);
++	crtc.v_total = aty_ld_le32(CRTC_V_TOTAL_DISP);
++	crtc.v_sync_strt_wid = aty_ld_le32(CRTC_V_SYNC_STRT_WID);
++	if (aty128_crtc_to_var(&crtc, &fw))
++		return;
++
++	/* bits 8 and 9 choose among the four dividers */
++	div = aty_ld_pll(PPLL_DIV_0 +
++			 ((aty_ld_le32(CLOCK_CNTL_INDEX) >> 8) & 3));
++	post = post_div[(div & PPLL_POST3_DIV_MASK) >> 16];
++	if (!post || !par->constants.ref_divider)
++		return;
++	vclk = par->constants.ref_clk * (div & PPLL_FB3_DIV_MASK) /
++		(par->constants.ref_divider * post);	/* in 10 kHz */
++	htotal = fw.xres + fw.left_margin + fw.right_margin + fw.hsync_len;
++	vtotal = fw.yres + fw.upper_margin + fw.lower_margin + fw.vsync_len;
++	hz = vclk * 10000 / htotal / vtotal;
++
++	if (fw.xres != ALIGN(width, 8) || fw.yres != height ||
++	    fw.xres < 640 || fw.yres < 480 ||
++	    (s32)fw.left_margin < 0 || (s32)fw.right_margin < 0 ||
++	    (s32)fw.upper_margin < 0 || (s32)fw.lower_margin < 0 ||
++	    hz < 50 || hz > 120) {
++		pr_info("aty128fb: firmware's mode not used: %ux%u, chip has %ux%u at %u Hz\n",
++			width, height, fw.xres, fw.yres, hz);
++		return;
++	}
++
++	/* the timing is the firmware's, the colours are VAR's */
++	fw.pixclock = 100000000 / vclk;
++	fw.xres_virtual = fw.xres;
++	fw.yres_virtual = fw.yres;
++	fw.xoffset = 0;
++	fw.yoffset = 0;
++	fw.bits_per_pixel = var->bits_per_pixel;
++	fw.red = var->red;
++	fw.green = var->green;
++	fw.blue = var->blue;
++	fw.transp = var->transp;
++	*var = fw;
++	pr_info("aty128fb: keeping the firmware's mode, %ux%u at %u Hz\n",
++		fw.xres, fw.yres, hz);
+ }
+ #endif /* CONFIG_PPC_PMAC */
+ 
+@@ -1885,8 +1971,10 @@
+ 	var = default_var;
+ #ifdef CONFIG_PPC_PMAC
+ 	if (machine_is(powermac)) {
++		bool keep_mode = false;
++
+ 		/* Indicate sleep capability */
+-		if (par->chip_gen == rage_M3) {
++		if (par->chip_gen == rage_M3 && pmac_sleep == 1) {
+ 			pmac_call_feature(PMAC_FTR_DEVICE_CAN_WAKE, NULL, 0, 1);
+ #if 0 /* Disable the early video resume hack for now as it's causing problems,
+        * among others we now rely on the PCI core restoring the config space
+@@ -1903,9 +1991,6 @@
+ 			if (!mac_find_mode(&var, info, mode_option, 8))
+ 				var = default_var;
+ 		} else {
+-			if (default_vmode <= 0 || default_vmode > VMODE_MAX)
+-				default_vmode = VMODE_1024_768_60;
+-
+ 			/* iMacs need that resolution
+ 			 * PowerMac2,1 first r128 iMacs
+ 			 * PowerMac2,2 summer 2000 iMacs
+@@ -1928,6 +2013,11 @@
+ 			/* PowerBook Titanium */
+ 			if (of_machine_is_compatible("PowerBook3,2"))
+ 				default_vmode = VMODE_1152_768_60;
++
++			if (default_vmode <= 0 || default_vmode > VMODE_MAX) {
++				default_vmode = VMODE_1024_768_60;
++				keep_mode = true;
++			}
+ 
+ 			if (default_cmode > 16)
+ 				default_cmode = CMODE_32;
+@@ -1938,6 +2028,8 @@
+ 
+ 			if (mac_vmode_to_var(default_vmode, default_cmode, &var))
+ 				var = default_var;
++			if (keep_mode)
++				aty128_firmware_mode(par, pdev, &var);
+ 		}
+ 	} else
+ #endif /* CONFIG_PPC_PMAC */
+@@ -2017,14 +2109,14 @@
+ 	}
+ 
+ 	fb_addr = pci_resource_start(pdev, 0);
+-	if (!pcim_request_region(pdev, 0, "aty128fb FB")) {
++	if (pcim_request_region(pdev, 0, "aty128fb FB")) {
+ 		printk(KERN_ERR "aty128fb: cannot reserve frame "
+ 				"buffer memory\n");
+ 		return -ENODEV;
+ 	}
+ 
+ 	reg_addr = pci_resource_start(pdev, 2);
+-	if (!pcim_request_region(pdev, 2, "aty128fb MMIO")) {
++	if (pcim_request_region(pdev, 2, "aty128fb MMIO")) {
+ 		printk(KERN_ERR "aty128fb: cannot reserve MMIO region\n");
+ 		return -ENODEV;
+ 	}
+@@ -2461,6 +2553,10 @@
+ MODULE_AUTHOR("(c)1999-2003 Brad Douglas <brad@neruo.com>");
+ MODULE_DESCRIPTION("FBDev driver for ATI Rage128 / Pro cards");
+ MODULE_LICENSE("GPL");
++#ifdef CONFIG_PPC_PMAC
++module_param_named(pmac_sleep, pmac_sleep, int, 0400);
++MODULE_PARM_DESC(pmac_sleep, "Offer the Mac's own sleep on a Rage 128 M3 (0: no, the default; 1: yes)");
++#endif
+ module_param(mode_option, charp, 0);
+ MODULE_PARM_DESC(mode_option, "Specify resolution as \"<xres>x<yres>[-<bpp>][@<refresh>]\" ");
+ module_param_named(nomtrr, mtrr, invbool, 0);
