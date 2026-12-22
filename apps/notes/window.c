@@ -1389,7 +1389,8 @@ static void popup(GtkWidget *m, GdkEvent *e)
 static void on_move_item(GtkMenuItem *i, gpointer u)
 {
 	(void)u;
-	cmd_move(get_id(g_object_get_data(G_OBJECT(i), "note-row")), get_id(i));
+	/* (the note by its number, which this menu has: its row may have been made again meanwhile) */
+	cmd_move(get_id(gtk_widget_get_parent(GTK_WIDGET(i))), get_id(i));
 }
 
 static void on_recover_item(GtkMenuItem *i, gpointer u)
@@ -1419,13 +1420,13 @@ static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 	} else {
 		item(m, n->pinned ? _("Unpin Note") : _("Pin Note"), 0, 0, cmd_pin);
 		GtkWidget *sub = submenu(m, _("Move To"));
+		set_id(sub, n->id);
 		g_autoptr(GPtrArray) fs = store_folders();
 		for (guint i = 0; i < fs->len; i++) {
 			Folder *f = fs->pdata[i];
 			GtkWidget *it = item(sub, f->name, 0, 0, NULL);
 			gtk_widget_set_sensitive(it, f->id != n->folder);
 			set_id(it, f->id);
-			g_object_set_data(G_OBJECT(it), "note-row", row);
 			g_signal_connect(it, "activate", G_CALLBACK(on_move_item), NULL);
 		}
 		line(m);

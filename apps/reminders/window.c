@@ -1525,8 +1525,22 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 	}
 }
 
-static void on_edit_list_item(GtkMenuItem *i, List *l) { (void)i; edit_list(l); }
-static void on_delete_list_item(GtkMenuItem *i, List *l) { (void)i; delete_list(l); }
+/* (the list by its id: they may have been read again while the menu was open, or it may have gone) */
+static void on_edit_list_item(GtkMenuItem *i, const char *id)
+{
+	(void)i;
+	List *l = rem_list_by_id(id);
+	if (l)
+		edit_list(l);
+}
+
+static void on_delete_list_item(GtkMenuItem *i, const char *id)
+{
+	(void)i;
+	List *l = rem_list_by_id(id);
+	if (l)
+		delete_list(l);
+}
 
 static void popup(GtkWidget *m, GdkEvent *e)
 {
@@ -1558,8 +1572,10 @@ static gboolean on_lists_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 	mitem(m, "New List…", G_CALLBACK(cmd_new_list), NULL);
 	if (l) {
 		line(m);
-		mitem(m, "Rename List…", G_CALLBACK(on_edit_list_item), l);
-		mitem(m, "Delete List…", G_CALLBACK(on_delete_list_item), l);
+		char *id = g_strdup(l->id);
+		g_object_set_data_full(G_OBJECT(m), "list-id", id, g_free);     /* (goes with the menu) */
+		mitem(m, "Rename List…", G_CALLBACK(on_edit_list_item), id);
+		mitem(m, "Delete List…", G_CALLBACK(on_delete_list_item), id);
 	}
 	popup(m, (GdkEvent *)e);
 	return TRUE;

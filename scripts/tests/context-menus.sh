@@ -45,6 +45,8 @@ n=$(notes); bar; xdotool mousemove_relative 40 16 click 1; settled
 check "...and with the pointer" '[ "$(notes)" = $((n + 1)) ]'
 until_true colour > /dev/null; c=$(colour); bar; keys Down Down Right Down Return
 check "Colour, and one from its own menu" '[ -n "$(colour)" ] && [ "$(colour)" != "$c" ]'
+n=$(notes); bar; keys Up Up Return; shot stickies-delete; keys Return
+check "Delete Note: it asks, and the note goes" '[ "$(notes)" = $((n - 1)) ]'
 
 echo "== Notes"
 ask() { python3 -c "
@@ -59,6 +61,20 @@ check "Pin Note, from the note's menu" '[ "$(ask "select pinned from notes where
 f=$(ask "select count(*) from folders"); menu 82 108; shot notes-folder; keys Down Return
 check "New Folder, from the folders' menu: it asks for a name" 'titled "^New Folder"'
 keys Return; check "...and makes it" '[ "$(ask "select count(*) from folders")" = $((f + 1)) ]'
+# (what's below can't be done any other way. Folders: Notes at 108, the next at 131)
+in_folder() { [ "$(ask "select count(*) from notes, folders where notes.title = 'Shopping' and notes.deleted = 0 and folders.id = notes.folder and folders.name = '$1'")" = 1 ]; }
+menu 82 108 1; menu 268 94; keys Down Down Right Return
+check "Move To, and the new folder from its own menu" 'in_folder "New Folder"'
+menu 82 131; shot notes-second; keys Down Down Return
+check "Rename Folder: it asks for the name" 'titled "^Rename Folder"'
+xdotool type --clearmodifiers Shops; settled; keys Return; check "...and has it" 'in_folder Shops'
+menu 82 131; keys Down Down Down Return; shot notes-delete; keys Return
+check "Delete Folder: it asks, the folder goes, its note to Recently Deleted" \
+	'[ "$(ask "select count(*) from folders")" = $f ] && [ "$(ask "select deleted > 0 from notes where title = '\''Shopping'\''")" = 1 ]'
+menu 82 131 1; menu 268 94; shot notes-back; keys Down Return
+check "Put Back: the deleted note is in Notes again" 'in_folder Notes'
+menu 82 108 1; menu 268 94; keys Up Return
+check "Delete, from the note's menu" '[ "$(ask "select deleted > 0 from notes where title = '\''Shopping'\''")" = 1 ]'
 
 echo "== Reminders"
 R=$H/.local/share/g4linux/reminders
@@ -69,6 +85,17 @@ check "Flag, from a reminder's menu" 'grep -rqs "^X-G4LINUX-FLAGGED:TRUE" "$R"'
 l=$(lists); menu 99 259; shot reminders-list; keys Down Return
 check "New List, from a list's menu: it asks for a name" 'titled "^New List"'
 keys Return; check "...and makes it" '[ "$(lists)" = $((l + 1)) ]'
+# (nor these. Lists: Reminders at 259, the next at 290)
+menu 99 290; shot reminders-second; keys Down Down Return
+check "Rename List: it asks for the name" 'titled "^Rename List"'
+xdotool type --clearmodifiers Groceries; settled; keys Return; check "...and has it" 'grep -qsx Groceries "$R"/*/displayname'
+menu 99 290; keys Down Down Down Return; shot reminders-delete; keys Return
+check "Delete List: it asks, and the list goes" '[ "$(lists)" = $l ] && ! grep -qsx Groceries "$R"/*/displayname'
+now "...the other, and its reminder, as they were" 'grep -rqs "^SUMMARY:Milk" "$R"'
+# (a sync takes a list away while its menu is open. Two seconds are plenty for Reminders to see it; if not, this only proves less)
+menu 99 259; keys Down Return; keys Return; until_true '[ "$(lists)" = $((l + 1)) ]'; settled; menu 99 290
+mv "$(dirname "$(grep -lsx "New List" "$R"/*/displayname)")" "$T/gone"; sleep 2; settled; keys Down Down Return; settled
+now "a list that goes while its menu is open: its Rename does nothing, and Reminders is still there" '[ -d "$T/gone" ] && [ -n "$(saved_procs app)" ] && ! titled "^Rename List"'
 
 stop_saved app; cat "$T/app.log" >> "$T/all.log"
 now "no critical warning" '! grep -E "CRITICAL|AddressSanitizer|runtime error" "$T/all.log"'
