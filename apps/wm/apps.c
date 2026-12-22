@@ -335,6 +335,19 @@ static cairo_surface_t *picture_named(const char *name)
 	return NULL;
 }
 
+/* The same by the name a launcher has for it: "g4-dictionary" is dictionary, "mail-client" mail. */
+static cairo_surface_t *picture_of_launcher(const char *icon)
+{
+	static const char *const other[][2] = {
+		{"mail-client", "mail"}, {"dialog-password", "passwords"}, {"help-browser", "help"},
+		{"network-wireless", "wifi"}, {"multimedia-volume-control", "mixer"},
+	};
+	for (guint i = 0; icon && i < G_N_ELEMENTS(other); i++)
+		if (!strcmp(icon, other[i][0]))
+			return picture_named(other[i][1]);
+	return icon && g_str_has_prefix(icon, "g4-") ? picture_named(icon + 3) : NULL;
+}
+
 /* A picture at a size, square, in the middle; a small one not blown up past 1.5 times
  * (it would be blurred: smaller, it's sharp). */
 static cairo_surface_t *at_size(cairo_surface_t *src, int size)
@@ -374,7 +387,7 @@ cairo_surface_t *app_icon(Client *c, int size)
 		cairo_surface_destroy(src);
 	} else if ((s = client_icon(c, size))) {
 		/* (The one it gives itself, already at the size.) */
-	} else if ((src = picture_named("program"))) {
+	} else if ((src = picture_of_launcher(c->app_icon)) || (src = picture_named("program"))) {
 		s = at_size(src, size);
 		cairo_surface_destroy(src);
 	} else {
