@@ -428,7 +428,8 @@ void tags_popover(GtkWidget *relative_to, Win *w, GList *files)
 	}
 	pop_sync(t);
 	gtk_container_add(GTK_CONTAINER(pop), v);
-	g_signal_connect(pop, "closed", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (not at once: GTK isn't done with a panel when it says it's closed, nor with what in it had the keyboard) */
+	g_signal_connect(pop, "closed", G_CALLBACK(menu_destroy_later), NULL);
 	gtk_widget_show_all(v);
 	gtk_popover_popup(GTK_POPOVER(pop));
 }
