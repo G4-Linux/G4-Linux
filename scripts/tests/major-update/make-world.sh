@@ -235,10 +235,10 @@ json.dump({"version": v, "revision": 0, "binhost": f"{url}/download/packages-{v}
 PY
 python3 "$ROOT/forge/update-meta.py" "$W/u27.json" "$FX/policy.conf" "$W/old.json" 2027 0 "$URL/download/packages-2027" \
   "$URL/download/v2027/repos-2027.tar.xz" "Tasman (a test release)." "G4 Linux 27 Tasman" 27 \
-  "$(size "$SRV/download/packages-2027/Packages")" "$inst"
+  "$(size "$SRV/download/packages-2027/Packages")" "$inst" "$SRV/download/packages-2027/Packages"
 python3 "$ROOT/forge/update-meta.py" "$SRV/latest/download/update.json" "$FX/policy.conf" "$W/u27.json" 2028 0 \
   "$URL/download/packages-2028" "$URL/download/v2028/repos-2028.tar.xz" "Central (a fake release, for the tests)." \
-  "G4 Linux 28 Central" 28 "$(size "$SRV/download/packages-2028/Packages")" "$inst"
+  "G4 Linux 28 Central" 28 "$(size "$SRV/download/packages-2028/Packages")" "$inst" "$SRV/download/packages-2028/Packages"
 tsign "$SRV/latest/download/update.json"
 
 # ---- 5. The Tasman stand-in, ready to copy for each test ----
@@ -253,7 +253,7 @@ done
 # This tree's Software Update, as Tasman's installer package installs it.
 sudo install -m 755 "$ROOT/installer/g4-update" "$T/usr/bin/g4-update"
 sudo install -d "$T/usr/libexec/g4linux/migrate.d/user"
-sudo install -m 755 "$ROOT/installer/g4-update-pick" "$ROOT/installer/g4-major" "$ROOT/installer/g4-migrate" "$T/usr/libexec/g4linux/"
+sudo install -m 755 "$ROOT/installer/g4-update-pick" "$ROOT/installer/g4-index" "$ROOT/installer/g4-major" "$ROOT/installer/g4-migrate" "$T/usr/libexec/g4linux/"
 sudo install -m 644 "$ROOT/installer/migrate-lib.sh" "$T/usr/libexec/g4linux/"
 sudo install -m 755 "$ROOT/installer/g4-update-boot.initd" "$T/etc/init.d/g4-update-boot"
 sudo install -m 755 "$ROOT/installer/45_g4linux_update" "$T/etc/grub.d/45_g4linux_update"

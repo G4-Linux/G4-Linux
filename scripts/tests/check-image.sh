@@ -165,7 +165,7 @@ files="/etc/skel/.config/gtk-3.0/bookmarks"
 # Not part of G4 Linux: a build root that had it before mustn't bring it along.
 [ ! -e "$IMG/usr/bin/claude-g4" ] || bad "claude-g4 is on the image"
 # Software Update's year's releases in place (docs/park/major-updates.md).
-files="$files /usr/libexec/g4linux/g4-major /usr/libexec/g4linux/g4-update-pick /usr/libexec/g4linux/g4-migrate
+files="$files /usr/libexec/g4linux/g4-major /usr/libexec/g4linux/g4-update-pick /usr/libexec/g4linux/g4-index /usr/libexec/g4linux/g4-migrate
        /usr/libexec/g4linux/migrate-lib.sh /etc/init.d/g4-update-boot /etc/runlevels/boot/g4-update-boot
        /etc/grub.d/45_g4linux_update"
 if has_set apps; then

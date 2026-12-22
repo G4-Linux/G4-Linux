@@ -57,7 +57,26 @@ case "$pretty" in
 esac
 fpr="$(GNUPGHOME="$KEYHOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
 sign() { GNUPGHOME="$KEYHOME" gpg --batch --yes --local-user "$fpr" --detach-sign --output "$1.sig" "$1"; }
+# Whether FILE is as G4 Linux's release key signed it (FILE.sig), as a Mac checks it.
+# (Not gpgv, which the VM hasn't: gpg with that keyring alone.)
+signed() {
+  local home rc; home=$(mktemp -d)
+  gpg --homedir "$home" --batch --no-default-keyring --keyring "$ROOT/branding/system/g4linux-release.gpg" --verify "$1.sig" "$1" >/dev/null 2>&1; rc=$?
+  rm -rf "$home"; return $rc
+}
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
+
+# The update.json published now. What it says of the other lines goes into this one, which
+# is signed: so it must be ours itself.
+previous="$OUT/published-update.json"
+if [ -n "${G4_PUBLISHED_UPDATE_JSON:-}" ]; then cp "$G4_PUBLISHED_UPDATE_JSON" "$previous"   # (given by hand: trusted)
+else
+  for x in "" .sig; do
+    curl -fsSL --retry 2 -o "$previous$x" "${BASE%/download}/latest/download/update.json$x" ||
+      { echo "could not fetch the update.json$x published now (${BASE%/download}/latest/download/)" >&2; exit 1; }
+  done
+  signed "$previous" || { echo "the update.json published now is not signed with G4 Linux's key: stopping" >&2; exit 1; }
+fi
 
 # ---- 1. The packages: those the public image has, as it has them ----
 # Some came ready-made in Gentoo's base system and were never built here
@@ -249,6 +268,13 @@ PY
 if [ -n "$UPDATE" ]; then
   log "Comparing with $PREV"
   curl -fsSL --retry 2 -o "$OUT/previous-Packages" "$BASE/$PREV/Packages" || { echo "could not fetch $PREV's index" >&2; exit 1; }
+  # Its entries go into this release's index: it must be the one we made. By the signed
+  # update.json, or (a release from before that named its index) by our own copy of it.
+  sum="$(python3 "$ROOT/installer/g4-update-pick" "$previous" --index "$BASE/$PREV")"
+  mine="$ROOT/out/release/${PREV#packages-}/packages/Packages"
+  [ -n "$sum" ] || [ ! -f "$mine" ] || sum="$(sha512sum < "$mine" | cut -d' ' -f1)"
+  [ -n "$sum" ] || { echo "nothing says what $PREV's index should be: neither the published update.json nor $mine" >&2; exit 1; }
+  [ "$(sha512sum < "$OUT/previous-Packages" | cut -d' ' -f1)" = "$sum" ] || { echo "$PREV's index on GitHub is not the one we made: stopping" >&2; exit 1; }
   sudo python3 "$ROOT/forge/release-index.py" same "$OUT/previous-Packages" "$stage" || exit 1
 fi
 
@@ -311,11 +337,6 @@ where="v$VERSION"; [ -n "$UPDATE" ] && where="$TAG"
 # the others' from the update.json published now. Its top stays the 2026.12 line's, the
 # only part Software Update as 2026.12.x reads, so those Macs are never offered another
 # year's release in place; 27 onward read which versions may come to each ("from").
-previous="$OUT/published-update.json"
-if [ -n "${G4_PUBLISHED_UPDATE_JSON:-}" ]; then cp "$G4_PUBLISHED_UPDATE_JSON" "$previous"
-else curl -fsSL --retry 2 -o "$previous" "${BASE%/download}/latest/download/update.json" ||
-  { echo "could not fetch the update.json published now (${BASE%/download}/latest/download/update.json)" >&2; exit 1; }
-fi
 # The space a Mac needs: the system's packages (the download; not the App Store's add-ons,
 # which only the Macs that have them fetch), and the system installed (vdb SIZEs).
 download=$(python3 - "$OUT/packages/Packages" "$IMG/var/db/pkg" <<'PY'
@@ -331,7 +352,7 @@ PY
 )
 installed=$(cat "$IMG"/var/db/pkg/*/*/SIZE 2>/dev/null | awk '{ s += $1 } END { printf "%.0f", s }')
 python3 "$ROOT/forge/update-meta.py" "$OUT/update.json" "$ROOT/forge/update-policy.conf" "$previous" \
-  "$VERSION" "${UPDATE:-0}" "$BASE/$TAG" "$BASE/$where/$REPOS" "$text" "$pretty" "$shown" "$download" "$installed" ||
+  "$VERSION" "${UPDATE:-0}" "$BASE/$TAG" "$BASE/$where/$REPOS" "$text" "$pretty" "$shown" "$download" "$installed" "$OUT/packages/Packages" ||
   { echo "update.json was not written (see above)" >&2; exit 1; }
 sign "$OUT/update.json"
 

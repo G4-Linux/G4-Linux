@@ -42,7 +42,7 @@ src_install() {
 	# release in place: prepared as the Mac runs, installed at a restart with the previous
 	# system kept to go back to, checked as the new one starts (docs/park/major-updates.md).
 	exeinto /usr/libexec/g4linux
-	doexe g4-update-pick g4-major g4-migrate
+	doexe g4-update-pick g4-index g4-major g4-migrate
 	insinto /usr/libexec/g4linux
 	doins migrate-lib.sh
 	keepdir /usr/libexec/g4linux/migrate.d/user

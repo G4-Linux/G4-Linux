@@ -285,24 +285,28 @@ static void info_free(Info *i)
 	g_free(i);
 }
 
-/* The list `g4` keeps: Portage's Packages index of G4 Linux's packages. */
+/* The list `g4` keeps: Portage's Packages index of G4 Linux's packages, checked against
+ * the release's signature. Portage's settings name the system's copy (sync-uri =
+ * file:///...); before Software Update has run there is only one's own. */
 static char *index_path(void)
 {
 	const char *t = g_getenv("G4_STORE_INDEX");
 	if (t && *t)
 		return g_strdup(t);
 	g_autofree char *mine = cache_path("Packages");
-	const char *where[] = {"/var/cache/g4linux/Packages", mine};
-	const char *newest = NULL;
-	gint64 when = 0;
-	for (guint i = 0; i < G_N_ELEMENTS(where); i++) {
-		GStatBuf st;
-		if (!g_stat(where[i], &st) && S_ISREG(st.st_mode) && (!newest || st.st_mtime > when)) {
-			newest = where[i];
-			when = st.st_mtime;
+	g_autofree char *conf = NULL;
+	if (g_file_get_contents("/etc/portage/binrepos.conf/g4linux.conf", &conf, NULL, NULL)) {
+		char *at = strstr(conf, "\nsync-uri = file://");
+		if (at) {
+			at += strlen("\nsync-uri = file://");
+			at[strcspn(at, "\r\n")] = 0;
+			char *path = g_build_filename(at, "Packages", NULL);
+			if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+				return path;
+			g_free(path);
 		}
 	}
-	return g_strdup(newest);
+	return g_file_test(mine, G_FILE_TEST_IS_REGULAR) ? g_steal_pointer(&mine) : NULL;
 }
 
 /* "media-video/vlc-3.0.24-r1": where its version starts (0: it has none). */

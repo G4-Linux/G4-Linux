@@ -3,6 +3,7 @@
 """g4-update-pick: which release this Mac may update to, from update.json.
 
   g4-update-pick UPDATE.JSON VERSION REVISION      shell assignments (U_*), for g4-update
+  g4-update-pick UPDATE.JSON --index BINHOST       the SHA-512 of BINHOST's index, or nothing
 
 update.json, format 2 (forge/update-meta.py writes it), lists the newest release of each
 line still offered, and for each the oldest version that may come to it in place ("from"):
@@ -12,7 +13,8 @@ line still offered, and for each the oldest version that may come to it in place
    "releases": [{"version": "2028", "revision": 0, "name": "G4 Linux 28 Central",
                  "shown": "28", "from": "2027", "binhost": ..., "repos": ..., "notes": ...,
                  "offline": true, "size": {"download": N, "installed": N}}, ...],
-   "install": {"version": "2028", "name": "G4 Linux 28 Central", "url": "https://..."}}
+   "install": {"version": "2028", "name": "G4 Linux 28 Central", "url": "https://..."},
+   "indexes": {BINHOST: SHA-512 of its list of packages, for each release still in use}}
 
 The top-level version, binhost, repos and notes are for Software Update as 2026.12.x has it
 (format 1, which reads nothing else): they describe that line's own newest release, so those
@@ -33,6 +35,7 @@ Output (shell-quoted):
   U_INSTALL_VERSION U_INSTALL_NAME U_INSTALL_URL   a release only a new install reaches
   U_THIS_SHOWN this Mac's version as people see it (27, 27.1; 2026.12.5)
   U_HERE_BINHOST   where this Mac's own release's packages are
+  U_INDEX          the SHA-512 of U_BINHOST's index (g4-index checks it; empty: not said)
 """
 import json
 import re
@@ -104,6 +107,13 @@ def newest(es):
     return max(es, key=lambda e: (key(e["version"]), int(e.get("revision", 0) or 0)), default=None)
 
 
+def index_of(d, binhost):
+    """The SHA-512 the file gives for BINHOST's index, or ""."""
+    every = d.get("indexes")
+    s = every.get(str(binhost).rstrip("/"), "") if isinstance(every, dict) else ""
+    return s if isinstance(s, str) and re.fullmatch(r"[0-9a-f]{128}", s) else ""
+
+
 def main(path, cur, rev):
     d = json.load(open(path))
     rev = int(rev or 0)
@@ -122,7 +132,7 @@ def main(path, cur, rev):
         out.update(STATE="available", VERSION=v, REVISION=r, KIND=k,
                    NAME=best.get("name") or "G4 Linux " + shown(v),
                    SHOWN=best.get("shown") or shown(v),
-                   BINHOST=best.get("binhost", ""), REPOS=best.get("repos", ""),
+                   BINHOST=best.get("binhost", ""), INDEX=index_of(d, best.get("binhost", "")), REPOS=best.get("repos", ""),
                    NOTES=best.get("notes", ""), FROM=best.get("from", "0"),
                    OFFLINE=1 if best.get("offline", k == "major") else 0,
                    DOWNLOAD=int(size.get("download", 0) or 0), INSTALLED=int(size.get("installed", 0) or 0))
@@ -146,7 +156,7 @@ def main(path, cur, rev):
                    INSTALL_URL=inst.get("url") or DOWNLOAD_PAGE)
         if not best:
             out["STATE"] = "new-install"
-    for k in ("VERSION", "NAME", "SHOWN", "BINHOST", "REPOS", "NOTES", "FROM", "KIND",
+    for k in ("VERSION", "NAME", "SHOWN", "BINHOST", "INDEX", "REPOS", "NOTES", "FROM", "KIND",
               "INSTALL_VERSION", "INSTALL_NAME", "INSTALL_URL"):
         out.setdefault(k, "")
     for k in ("REVISION", "OFFLINE", "DOWNLOAD", "INSTALLED"):
@@ -158,4 +168,7 @@ def main(path, cur, rev):
 if __name__ == "__main__":
     if len(sys.argv) != 4:
         sys.exit("usage: g4-update-pick UPDATE.JSON VERSION REVISION")
-    main(*sys.argv[1:])
+    if sys.argv[2] == "--index":
+        print(index_of(json.load(open(sys.argv[1])), sys.argv[3]))
+    else:
+        main(*sys.argv[1:])

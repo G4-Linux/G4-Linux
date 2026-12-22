@@ -1,0 +1,27 @@
+Binpkg: refuse a package offered under another's name or version
+
+A signed package says what it is (CATEGORY and PF, inside the signature). The index it was
+found by has no signature, and named it: an old package, signed when it was new, could be
+offered as a newer version, installed, and recorded as that version. They must agree.
+
+--- a/lib/_emerge/Binpkg.py
++++ b/lib/_emerge/Binpkg.py
+@@ -347,6 +347,18 @@
+         await self._bintree.dbapi.unpack_metadata(
+             self.settings, infloc, loop=self.scheduler
+         )
++        for k, want in (("CATEGORY", pkg.category), ("PF", pkg.pf)):
++            try:
++                with open(os.path.join(infloc, k), encoding="utf-8", errors="replace") as f:
++                    own = f.read().strip()
++            except FileNotFoundError:
++                continue
++            if own and own != want:
++                raise portage.exception.InvalidBinaryPackageFormat(
++                    f"it was offered as {pkg.cpv}, but its own {k} is {own}: "
++                    "not installing it"
++                )
++
+         check_missing_metadata = ("CATEGORY", "PF")
+         for k, v in zip(
+             check_missing_metadata,

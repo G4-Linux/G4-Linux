@@ -65,6 +65,35 @@ offer() {
 fetch() { curl -fsSL --retry 2 --max-time 1800 -o "$2" "$1"; }
 signed() { gpgv --keyring "$KEYRING" "$1.sig" "$1" >/dev/null 2>&1; }
 
+# own_index: this Mac's own release's list of packages, for g4 (before Software Update has
+# run, Portage's settings name its address only): checked, and its path printed. As root,
+# Portage reads that copy from then on; anyone else's is their own.
+own_index() {
+	local at sum file
+	at=$(sed -n 's/^ *sync-uri *= *//p' /etc/portage/binrepos.conf/g4linux.conf 2>/dev/null | head -n 1)
+	case "$at" in file://*) [ -s "${at#file://}/Packages" ] && { say "${at#file://}/Packages"; return 0; }; at="" ;; esac
+	describe || return $?
+	file="$CACHE/update.json"
+	[ -n "$at" ] || at="$U_HERE_BINHOST"
+	[ -n "$at" ] || { say "The newest release doesn't say where this Mac's packages are." >&2; return 1; }
+	sum=$(python3 "$LIBEXEC/g4-update-pick" "$file" --index "$at")
+	if [ -z "$sum" ]; then
+		# A release not offered to everyone yet (or no more) has its own update.json, signed too.
+		file="$CACHE/own.json"
+		fetch "$BASE/download/v$(current)/update.json" "$file" 2>/dev/null &&
+			fetch "$BASE/download/v$(current)/update.json.sig" "$file.sig" 2>/dev/null && signed "$file" &&
+			sum=$(python3 "$LIBEXEC/g4-update-pick" "$file" --index "$at")
+	fi
+	if [ "$(id -u)" = 0 ]; then
+		"$LIBEXEC/g4-index" use "$at" "$sum" "G4 Linux $(current)" || return 1
+		say "$(sed -n 's/^sync-uri = file:\/\///p' /etc/portage/binrepos.conf/g4linux.conf)/Packages"
+	else
+		local mine="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux"
+		"$LIBEXEC/g4-index" fetch "$at" "$sum" "$mine" || return 1
+		say "$mine/Packages"
+	fi
+}
+
 # The release this Mac may update to: version, where its packages are, notes (U_*).
 describe() {
 	# Only root keeps a cache; a check by anyone else uses a temporary one.
@@ -119,7 +148,7 @@ for a in "$@"; do
 		--check) action=check ;;
 		--status) action=status ;;
 		--local) local_only=1 ;;
-		--where) action=where ;;
+		--index) action=index ;;
 		-y|--yes) yes=1 ;;
 		--auto) auto=1 ;;
 		--cancel) action=cancel ;;
@@ -143,11 +172,7 @@ case "$action" in
 		say "G4 Linux is up to date ($U_THIS_SHOWN)."
 		[ -n "$U_INSTALL_VERSION" ] && say "$U_INSTALL_NAME is available as a new install: $U_INSTALL_URL"
 		exit 1 ;;
-	where)
-		# Where this Mac's release's packages are (for g4, before Software Update has run).
-		describe || exit $?
-		[ -n "$U_HERE_BINHOST" ] || exit 1
-		say "$U_HERE_BINHOST"; exit 0 ;;
+	index) own_index; exit $? ;;
 	cancel) [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; exec "$MAJOR" cancel ;;
 	restore) [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; exec "$MAJOR" restore ;;
 esac
@@ -185,7 +210,7 @@ if [ "$U_OFFLINE" = 1 ]; then
 		read -r -p "Download $U_NAME now, to install at the next restart? [Y/n] " answer
 		case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
 	fi
-	export U_VERSION U_REVISION U_NAME U_SHOWN U_BINHOST U_REPOS U_NOTES U_DOWNLOAD U_INSTALLED
+	export U_VERSION U_REVISION U_NAME U_SHOWN U_BINHOST U_INDEX U_REPOS U_NOTES U_DOWNLOAD U_INSTALLED
 	"$MAJOR" prepare
 	exit $?
 fi
@@ -194,7 +219,9 @@ if [ "$yes" != 1 ]; then
 	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
 fi
 
-# 1. The package settings this release was built with, so its packages match.
+# 1. Its list of packages, checked, and the package settings it was built with, so its
+#    packages match. (Both here before anything is changed.)
+"$LIBEXEC/g4-index" fetch "$U_BINHOST" "$U_INDEX" "$CACHE/index" || fail "not updating."
 say "Fetching the package settings..."
 fetch "$U_REPOS" "$CACHE/repos.tar.xz" && fetch "$U_REPOS.sig" "$CACHE/repos.tar.xz.sig" || fail "could not fetch them."
 signed "$CACHE/repos.tar.xz" || fail "they are not signed with G4 Linux's key."
@@ -208,17 +235,11 @@ for r in gentoo g4linux; do
 	mv "$CACHE/repos/$r" "/var/db/repos/$r"
 done
 
-# 2. Where the packages are, and that each must carry G4 Linux's signature. (Not Gentoo's
-#    own server: it has them for any PowerPC, under a key that is refused here.)
-mkdir -p /etc/portage/binrepos.conf
+# 2. Where the packages are (the checked list), and that each must carry G4 Linux's
+#    signature. (Not Gentoo's own server: it has them for any PowerPC, under a key that is
+#    refused here.)
+"$LIBEXEC/g4-index" use "$U_BINHOST" "$U_INDEX" "G4 Linux $U_VERSION" || fail "not updating."
 rm -f /etc/portage/binrepos.conf/gentoo.conf
-cat > /etc/portage/binrepos.conf/g4linux.conf <<EOF
-# Written by g4-update: G4 Linux $U_VERSION's ready-built packages.
-[g4linux]
-priority = 10
-sync-uri = $U_BINHOST
-verify-signature = true
-EOF
 
 # 3. This Mac's kernel (one processor, or the dual Power Macs': g4-kernel-flavour), its
 #    newest brought by the update, and the one running kept beside it until next time

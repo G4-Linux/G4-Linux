@@ -2,26 +2,32 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """update.json for a release: what Software Update reads at releases/latest/download.
 
-  update-meta.py OUT POLICY PREVIOUS VERSION REVISION BINHOST REPOS NOTES NAME SHOWN DOWNLOAD INSTALLED
+  update-meta.py OUT POLICY PREVIOUS VERSION REVISION BINHOST REPOS NOTES NAME SHOWN DOWNLOAD INSTALLED INDEX
 
 OUT        the update.json to write (unsigned; release.sh signs it)
 POLICY     forge/update-policy.conf
 PREVIOUS   the update.json published now (latest/download/update.json), or "" for none:
-           the other lines' newest releases are carried over from it
+           the other lines' newest releases are carried over from it, so release.sh checks
+           its signature first
 VERSION, REVISION, BINHOST, REPOS   this release (as release.sh had them)
 NOTES      the notes' first paragraph
 NAME, SHOWN   "G4 Linux 28 Central", "28" (os-release's PRETTY_NAME and VERSION)
 DOWNLOAD, INSTALLED   bytes: all its packages, and the installed system (for the space check)
+INDEX      its list of packages (out/release/VERSION/packages/Packages)
 
 Format 2 (installer/g4-update-pick reads it): "releases" lists each line's newest release
 with "from", the oldest version that may take it in place (POLICY). The top-level fields are
 the legacy line's newest release, for Software Update as 2026.12.x has it, which reads only
 those: so it never offers a 2026.12.x Mac anything but its own line. "install" is the newest
-release, for Macs that can't reach it in place.
+release, for Macs that can't reach it in place. "indexes" gives the SHA-512 of each
+release's list of packages, by its BINHOST: Portage's index has no signature of its own, and
+Macs use only the one named here (installer/g4-index). Every release's stays, for the Macs
+installed from its disc that haven't updated yet.
 
 It refuses to write a file whose top isn't the legacy line, or a release whose line POLICY
 doesn't name.
 """
+import hashlib
 import json
 import os
 import re
@@ -67,7 +73,7 @@ def published(path):
     return out
 
 
-def main(out, policy, previous, version, revision, binhost, repos, notes, name, shown, download, installed):
+def main(out, policy, previous, version, revision, binhost, repos, notes, name, shown, download, installed, index):
     p = read_policy(policy)
     this = {"version": version, "revision": int(revision), "binhost": binhost, "repos": repos,
             "notes": notes, "name": name, "shown": shown,
@@ -93,11 +99,16 @@ def main(out, policy, previous, version, revision, binhost, repos, notes, name, 
     # is the legacy line's own release, so those Macs never cross to another year in place.
     assert line(legacy["version"]) == p["legacy"]
     newest = releases[0]
+    indexes = {}
+    if previous and os.path.exists(previous):
+        indexes.update(json.load(open(previous)).get("indexes") or {})
+    indexes[binhost.rstrip("/")] = hashlib.sha512(open(index, "rb").read()).hexdigest()
     doc = {
         "version": legacy["version"], "revision": int(legacy.get("revision", 0)),
         "binhost": legacy["binhost"], "repos": legacy["repos"], "notes": legacy.get("notes", ""),
         "format": 2,
         "releases": releases,
+        "indexes": indexes,
         "install": {"version": newest["version"], "name": newest.get("name") or "G4 Linux " + newest["version"],
                     "url": p["install"]},
     }
@@ -107,6 +118,6 @@ def main(out, policy, previous, version, revision, binhost, repos, notes, name, 
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 13:
+    if len(sys.argv) != 14:
         sys.exit(__doc__)
     main(*sys.argv[1:])

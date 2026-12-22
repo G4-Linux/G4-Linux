@@ -19,8 +19,6 @@
 # through one, and it goes on to the end if whoever was reading what it says has gone.)
 set -uo pipefail
 
-KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
-CACHE=/var/cache/g4linux
 export BINPKG_GPG_VERIFY_GPG_HOME=/etc/portage/g4linux-gnupg PORTAGE_TRUST_HELPER=
 export FEATURES="${FEATURES:-} binpkg-request-signature"
 
@@ -28,26 +26,20 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'g4: %s\n' "$*" >&2; exit 1; }
 as_root() { [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; }
 
-# Where the packages are: what Software Update set up for this release, or else what
-# the newest release says (update.json, checked against G4 Linux's key).
-binhost() {
-	local b
-	b=$(sed -n 's/^ *sync-uri *= *//p' /etc/portage/binrepos.conf/g4linux.conf 2>/dev/null | head -n 1)
-	if [ -z "$b" ]; then
-		b=$(g4-update --where 2>/dev/null) || true
-	fi
-	[ -n "$b" ] || die "can't tell where G4 Linux's packages are. Is this Mac online?"
-	printf '%s\n' "$b"
-}
-
-# The repository's list of packages, fetched at most once an hour.
+# The repository's list of packages: the copy Portage reads too, checked against the
+# release's signature (g4-update --index, g4-index). Before Software Update has run, an
+# ordinary user gets their own, looked at again after an hour. (A personal Mac fed by the
+# iMac, g4-get, has no release: its list as it is.)
 index() {
-	local dir="$CACHE" f
-	[ -w "$dir" ] 2>/dev/null || mkdir -p "$dir" 2>/dev/null || dir="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux"
-	mkdir -p "$dir"; f="$dir/Packages"
-	if [ ! -s "$f" ] || [ -n "$(find "$f" -mmin +60 2>/dev/null)" ]; then
-		curl -fsSL --retry 2 --max-time 120 -o "$f.new" "$(binhost)/Packages" && mv "$f.new" "$f" ||
-			{ rm -f "$f.new"; [ -s "$f" ] || die "could not fetch the list of packages. Is this Mac online?"; }
+	local conf=/etc/portage/binrepos.conf/g4linux.conf mine="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux" at f
+	at=$(sed -n 's/^ *sync-uri *= *//p' "$conf" 2>/dev/null | head -n 1)
+	f="$mine/Packages"
+	if grep -qs '^\[g4-imac\]' "$conf"; then
+		mkdir -p "$mine" && curl -fsSL --retry 2 --max-time 120 -o "$f.new" "$at/Packages" && mv -f "$f.new" "$f" ||
+			die "could not fetch the list of packages from $at."
+	elif [ "$(id -u)" = 0 ] || [ "${at#file://}" != "$at" ] || [ -z "$(find "$f" -size +0 -mmin -60 2>/dev/null)" ]; then
+		f=$(g4-update --index) || die "no list of packages to go by (see above)."
+		[ "$f" != "$mine/Packages" ] || touch "$f"
 	fi
 	printf '%s\n' "$f"
 }
@@ -55,7 +47,9 @@ index() {
 # One line per package the repository has: category/name, version, installed version
 # (or -), description, from the index and Gentoo's metadata cache.
 catalogue() {
-	python3 - "$(index)" <<'PY'
+	local list
+	list=$(index) || return 1
+	python3 - "$list" <<'PY'
 import glob, os, re, sys
 newest = {}
 for block in open(sys.argv[1]).read().split("\n\n"):
@@ -85,7 +79,7 @@ PY
 # category/name for each PACKAGE, from the repository's list.
 resolve() {
 	local p cat
-	cat=$(catalogue)
+	cat=$(catalogue) && [ -n "$cat" ] || exit 1
 	for p in "$@"; do
 		case "$p" in
 			*/*) awk -F'\t' -v p="$p" '$1 == p { found = 1 } END { exit !found }' <<<"$cat" || die "G4 Linux has no package $p (try: g4 search ${p#*/})"

@@ -25,7 +25,7 @@
 # up again, or undone, at the next start-up. See docs/park/major-updates.md.
 #
 # prepare takes what g4-update picked from update.json: U_VERSION U_REVISION U_NAME
-# U_SHOWN U_BINHOST U_REPOS U_NOTES U_DOWNLOAD U_INSTALLED (in the environment).
+# U_SHOWN U_BINHOST U_INDEX U_REPOS U_NOTES U_DOWNLOAD U_INSTALLED (in the environment).
 set -uo pipefail
 export LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -36,6 +36,8 @@ FAILED=/.g4linux-replaced             # a system put aside by a restore, deleted
 PROGRESS=/run/g4linux/update-progress # "FRACTION TEXT": g4-splash fills the G4 with it
 LOG=/var/log/g4-update.log
 KEYRING=/usr/share/g4linux/keys/g4linux-release.gpg
+INDEX="${LIBEXEC:-/usr/libexec/g4linux}/g4-index"
+KEEP=/var/lib/g4linux/packages        # each release's checked list of packages (g4-index)
 CONF=/etc/g4linux/update.conf
 GRACE_DAYS=14            # how long the previous system can be put back after an update
 WATCH_SECONDS=900        # how long a new system has to reach its login window
@@ -126,9 +128,11 @@ prepare() {
 	mkdir -p "$STAGE" "$STATE"
 	S=()     # (a new update: nothing carried over from the last one's record)
 	put state=preparing version="$v" revision="${U_REVISION:-0}" name="$name" shown="${U_SHOWN:-$v}" \
-		binhost="$U_BINHOST" from="$(. /etc/os-release; echo "$VERSION_ID")" from_kernel="$(uname -r)"
+		binhost="$U_BINHOST" index="${U_INDEX:-}" from="$(. /etc/os-release; echo "$VERSION_ID")" from_kernel="$(uname -r)"
 
-	# 1. The package settings it was built with, signed.
+	# 1. Its list of packages, the one it was signed with, and the package settings it was
+	#    built with, signed.
+	"$INDEX" fetch "$U_BINHOST" "${U_INDEX:-}" "$STAGE/index" || fail "$name's list of packages can't be used."
 	say "Fetching the package settings..."
 	local tarball="$STAGE/repos.tar.xz"
 	curl -fsSL --retry 3 --max-time 1800 -o "$tarball" "$U_REPOS" &&
@@ -157,7 +161,7 @@ prepare() {
 	auto-sync = no
 	priority = 100
 	EOF
-	binrepo > "$STAGE/config/etc/portage/binrepos.conf/g4linux.conf"
+	binrepo "$STAGE/index" > "$STAGE/config/etc/portage/binrepos.conf/g4linux.conf"
 	ln -s "$STAGE/repos/g4linux/profiles/$PROFILE" "$STAGE/config/etc/portage/make.profile"
 	# G4 Linux's own keyring checks the packages; Gentoo's trust helper (getuto) has no
 	# part in it, and would fail here anyway, on a ROOT with no /etc/portage of its own.
@@ -225,12 +229,12 @@ read_release_rules() {
 	fi
 }
 
-binrepo() {
+binrepo() {   # binrepo DIR: Portage's settings for the checked list in DIR
 	cat <<-EOF
 	# Written by g4-update: $(get name)'s ready-built packages.
 	[g4linux]
 	priority = 10
-	sync-uri = $(get binhost)
+	sync-uri = file://$1
 	verify-signature = true
 	EOF
 }
@@ -265,12 +269,10 @@ emerge_new() {
 fetch_plan() {
 	local pkgdir
 	pkgdir=$(PORTAGE_CONFIGROOT="$STAGE/config" portageq envvar PKGDIR 2>/dev/null)
-	python3 - "$1" "$(get binhost)" "${pkgdir:-/var/cache/binpkgs}" "$STAGE/Packages" <<-'PY' || return 1
+	python3 - "$1" "$(get binhost)" "${pkgdir:-/var/cache/binpkgs}" "$STAGE/index/Packages" <<-'PY' || return 1
 	import hashlib, os, subprocess, sys
 	from portage.versions import catpkgsplit
-	plan, binhost, pkgdir, index = sys.argv[1:]
-	if subprocess.call(["curl", "-fsSL", "--retry", "3", "-o", index, binhost.rstrip("/") + "/Packages"]) != 0:
-	    sys.exit("could not fetch the release's index")
+	plan, binhost, pkgdir, index = sys.argv[1:]     # (the index: checked, by prepare)
 	blocks = [dict(l.split(": ", 1) for l in b.splitlines() if ": " in l) for b in open(index).read().split("\n\n") if b.strip()]
 	header, entries = blocks[0], blocks[1:]
 	base = header.get("URI", binhost).rstrip("/")
@@ -595,7 +597,11 @@ apply() {
 		done
 		[ -d /var/db/repos/gentoo ] && [ -d /var/db/repos/g4linux ] || { restore_soon "its package settings went missing"; return; }
 		mkdir -p /etc/portage/binrepos.conf && rm -f /etc/portage/binrepos.conf/gentoo.conf
-		binrepo > /etc/portage/binrepos.conf/g4linux.conf
+		# (Beside the previous release's list, which its own settings name if it is put back.)
+		local list="$KEEP/$(basename "$(get binhost)")"
+		mkdir -p "$list" && cp "$STAGE/index/Packages" "$list/Packages" || { restore_soon "its list of packages went missing"; return; }
+		chmod 644 "$list/Packages"
+		binrepo "$list" > /etc/portage/binrepos.conf/g4linux.conf
 		ln -sfn "../../var/db/repos/g4linux/profiles/$PROFILE" /etc/portage/make.profile
 		sync; mark repos
 	fi

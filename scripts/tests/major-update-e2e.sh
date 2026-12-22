@@ -57,7 +57,7 @@ fresh() {   # a new stand-in from the ready copy (DIR: elsewhere, as on a small 
   sudo rsync -aHAX --delete "$W/t27-ready/" "$T/"
   # This tree's Software Update, as it is now.
   sudo install -m 755 "$ROOT/installer/g4-update" "$T/usr/bin/g4-update"
-  sudo install -m 755 "$ROOT/installer/g4-update-pick" "$ROOT/installer/g4-major" "$ROOT/installer/g4-migrate" "$T/usr/libexec/g4linux/"
+  sudo install -m 755 "$ROOT/installer/g4-update-pick" "$ROOT/installer/g4-index" "$ROOT/installer/g4-major" "$ROOT/installer/g4-migrate" "$T/usr/libexec/g4linux/"
   sudo install -m 644 "$ROOT/installer/migrate-lib.sh" "$T/usr/libexec/g4linux/"
   sudo install -m 755 "$ROOT/installer/g4-update-boot.initd" "$T/etc/init.d/g4-update-boot"
   sudo install -m 755 "$ROOT/installer/45_g4linux_update" "$T/etc/grub.d/45_g4linux_update"
@@ -428,6 +428,16 @@ if [ "$PORT" != 8097 ]; then
            releases/download/packages-2027/Packages releases/download/packages-2028/Packages; do
     rm -f "$SRV/$f"; sed "s|127.0.0.1:8097|127.0.0.1:$PORT|g" "$W/srv/$f" > "$SRV/$f"
   done
+  # The lists of packages just changed (their addresses): update.json's sums of them again.
+  python3 - "$SRV" <<'PY'
+import hashlib, json, os, sys
+srv = sys.argv[1]
+p = os.path.join(srv, "releases/latest/download/update.json")
+d = json.load(open(p))
+for at in d.get("indexes", {}):
+    d["indexes"][at] = hashlib.sha512(open(os.path.join(srv, at.split("/", 3)[3], "Packages"), "rb").read()).hexdigest()
+json.dump(d, open(p, "w"))
+PY
   rm -f "$SRV/releases/latest/download/update.json.sig"
   fpr=$(GNUPGHOME="$W/keys/gnupg" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ { print $10; exit }')
   GNUPGHOME="$W/keys/gnupg" gpg --batch --yes --local-user "$fpr" --detach-sign \

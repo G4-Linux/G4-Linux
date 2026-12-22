@@ -78,7 +78,7 @@ sudo rsync -aHAX --delete --exclude=/boot/NWBB/ --exclude=/boot/grub/ --exclude=
 sudo rm -f "$MNT/swapfile"
 grep -v swapfile "$W/fstab.installed" | sudo tee "$MNT/etc/fstab" >/dev/null
 sudo install -m 755 "$ROOT/installer/g4-update" "$MNT/usr/bin/g4-update"
-sudo install -m 755 "$ROOT/installer/g4-update-pick" "$ROOT/installer/g4-major" "$ROOT/installer/g4-migrate" "$MNT/usr/libexec/g4linux/"
+sudo install -m 755 "$ROOT/installer/g4-update-pick" "$ROOT/installer/g4-index" "$ROOT/installer/g4-major" "$ROOT/installer/g4-migrate" "$MNT/usr/libexec/g4linux/"
 sudo install -m 644 "$ROOT/installer/migrate-lib.sh" "$MNT/usr/libexec/g4linux/"
 sudo install -m 755 "$ROOT/installer/g4-update-boot.initd" "$MNT/etc/init.d/g4-update-boot"
 sudo install -m 755 "$ROOT/installer/45_g4linux_update" "$MNT/etc/grub.d/45_g4linux_update"
@@ -127,6 +127,16 @@ for f in releases/latest/download/update.json releases/download/packages-2026.12
          releases/download/packages-2027/Packages releases/download/packages-2028/Packages; do
   rm -f "$W/srv-$PORT/$f"; sed "s|127.0.0.1:8097|127.0.0.1:$PORT|g" "$W/srv/$f" > "$W/srv-$PORT/$f"
 done
+# The lists of packages just changed (their addresses): update.json's sums of them again.
+python3 - "$W/srv-$PORT" <<'PY'
+import hashlib, json, os, sys
+srv = sys.argv[1]
+p = os.path.join(srv, "releases/latest/download/update.json")
+d = json.load(open(p))
+for at in d.get("indexes", {}):
+    d["indexes"][at] = hashlib.sha512(open(os.path.join(srv, at.split("/", 3)[3], "Packages"), "rb").read()).hexdigest()
+json.dump(d, open(p, "w"))
+PY
 FPR=$(GNUPGHOME="$W/keys/gnupg" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ { print $10; exit }')
 rm -f "$W/srv-$PORT/releases/latest/download/update.json.sig"
 GNUPGHOME="$W/keys/gnupg" gpg --batch --yes --local-user "$FPR" --detach-sign \

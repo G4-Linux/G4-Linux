@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-index: a release's list of packages (Portage's index), checked before Portage reads it.
+#
+#   g4-index fetch BINHOST SHA512 DIR   DIR/Packages: BINHOST's, if it is the one the release
+#                                       was signed with; fetched only if it isn't there yet
+#   g4-index use BINHOST SHA512 TITLE   the same, kept in $KEEP/NAME, and Portage pointed at it
+#
+# Each package carries G4 Linux's signature, but the index names them: an index changed on its
+# way could offer an old package, signed when it was new, as today's. So its SHA-512 is in
+# update.json ("indexes"), which is signed, and Portage reads this checked copy (sync-uri =
+# file://...). The packages themselves still come from the address in the index's URI line.
+set -uo pipefail
+KEEP="${G4_INDEX_KEEP:-/var/lib/g4linux/packages}"
+CONF="${G4_BINREPO_CONF:-/etc/portage/binrepos.conf/g4linux.conf}"
+fail() { printf 'g4-index: %s\n' "$*" >&2; exit 1; }
+good() { [ -f "$1" ] && [ "$(sha512sum < "$1" | cut -d' ' -f1)" = "$2" ]; }
+
+fetch() {
+	local binhost="${1%/}" sum="$2" dir="$3" new
+	[[ "$sum" =~ ^[0-9a-f]{128}$ ]] || fail "the release doesn't say what its list of packages should be."
+	good "$dir/Packages" "$sum" && return 0
+	mkdir -p "$dir" || fail "can't write in $dir."
+	new="$(mktemp "$dir/.Packages.XXXXXX")" || fail "can't write in $dir."
+	curl -fsSL --retry 2 --max-time 300 -o "$new" "$binhost/Packages" ||
+		{ rm -f "$new"; fail "could not fetch the list of packages. Is this Mac online?"; }
+	good "$new" "$sum" || { rm -f "$new"; fail "the list of packages isn't the one this release was signed with: not using it."; }
+	# (Without its URI line Portage would look for the packages beside the copy.)
+	sed '/^$/q' "$new" | grep -q '^URI: ' || { rm -f "$new"; fail "the list of packages doesn't say where they are."; }
+	chmod 644 "$new" && mv -f "$new" "$dir/Packages" || fail "can't write in $dir."
+}
+
+use() {
+	local binhost="${1%/}" sum="$2" title="$3" name dir
+	name="$(basename "$binhost" | tr -cd 'A-Za-z0-9._-')"
+	case "$name" in ""|.*) fail "not a release's address: $binhost" ;; esac
+	dir="$KEEP/$name"
+	fetch "$binhost" "$sum" "$dir"
+	mkdir -p "$(dirname "$CONF")" && cat > "$CONF.new" <<-CONF && mv -f "$CONF.new" "$CONF" || fail "can't write $CONF."
+	# Written by Software Update: $title's ready-built packages, from $binhost
+	# (this list of them checked against the release's signature: g4-index).
+	[g4linux]
+	priority = 10
+	sync-uri = file://$dir
+	verify-signature = true
+	CONF
+	# The last few releases' lists stay: a release put back (g4-major) has its own again.
+	touch "$dir"
+	ls -1dt "$KEEP"/*/ 2>/dev/null | tail -n +5 | while IFS= read -r old; do rm -rf "$old"; done
+}
+
+case "${1:-}" in
+	fetch) [ $# = 4 ] || fail "fetch BINHOST SHA512 DIR"; fetch "$2" "$3" "$4" ;;
+	use) [ $# = 4 ] || fail "use BINHOST SHA512 TITLE"; umask 022; use "$2" "$3" "$4" ;;
+	*) sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

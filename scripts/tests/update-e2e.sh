@@ -47,11 +47,12 @@ for d in "$ROOT"/out/release/*/; do
   n=$(basename "$d"); [ "$n" = "$V" ] && continue; [ -d "$d/packages" ] || continue
   mkdir -p "$SRV/releases/download/packages-$n" && ln -sf "$d"packages/* "$SRV/releases/download/packages-$n/"
 done
-python3 - "$SRV/releases/latest/download/update.json" "$V" "$BASE" <<'PY'
-import json, sys
-out, v, base = sys.argv[1:]
+python3 - "$SRV/releases/latest/download/update.json" "$V" "$BASE" "$SRV/releases/download/packages-$V/Packages" <<'PY'
+import hashlib, json, sys
+out, v, base, index = sys.argv[1:]
 json.dump({"version": v, "binhost": f"{base}/download/packages-{v}",
-           "repos": f"{base}/download/v{v}/repos-{v}.tar.xz", "notes": "A test release."}, open(out, "w"))
+           "repos": f"{base}/download/v{v}/repos-{v}.tar.xz", "notes": "A test release.",
+           "indexes": {f"{base}/download/packages-{v}": hashlib.sha512(open(index, "rb").read()).hexdigest()}}, open(out, "w"))
 PY
 GNUPGHOME="$KEYHOME" gpg --batch --yes --detach-sign --output "$SRV/releases/latest/download/update.json.sig" \
   "$SRV/releases/latest/download/update.json"

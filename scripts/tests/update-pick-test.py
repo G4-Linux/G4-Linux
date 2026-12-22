@@ -5,6 +5,7 @@ as 2026.12.x has it reads from the same file. Runs anywhere with Python 3:
 
     python3 scripts/tests/update-pick-test.py
 """
+import hashlib
 import json
 import os
 import shlex
@@ -156,8 +157,10 @@ def meta(previous, version, revision, policy_lines, name="", shown=""):
         prev = os.path.join(tmp, "prev.json")
         json.dump(previous, open(prev, "w"))
     out = os.path.join(tmp, "out.json")
+    index = os.path.join(tmp, "Packages")
+    open(index, "w").write(f"URI: {GH}\n\nCPV: app-misc/x-{version}.{revision}\n")
     r = subprocess.run([sys.executable, META, out, pol, prev, version, str(revision), f"{GH}/packages-{version}",
-                        f"{GH}/v{version}/repos-{version}.tar.xz", f"notes of {version}", name, shown, "1000", "2000"],
+                        f"{GH}/v{version}/repos-{version}.tar.xz", f"notes of {version}", name, shown, "1000", "2000", index],
                        capture_output=True, text=True)
     return (json.load(open(out)) if r.returncode == 0 else None), r
 
@@ -185,6 +188,22 @@ g = pick(d28, "2027.1")
 check("with 'from 2028 2027': a 27.1 Mac is offered 28 in place", g["VERSION"] == "2028" and g["KIND"] == "major")
 check("...and the top is still 2026.12.5", d28["version"] == "2026.12.5" and not old_client(d28, "2026.12.5", 1))
 check("the download page keeps its #download", d28["install"]["url"] == "https://g4linux.com/#download")
+
+
+# ---- The lists of packages: update.json's SHA-512 of each release's ----
+def sum_of(doc, binhost):
+    p = os.path.join(tmp, "sums.json")
+    json.dump(doc, open(p, "w"))
+    return subprocess.run([sys.executable, PICK, p, "--index", binhost], capture_output=True, text=True).stdout.strip()
+
+
+made = hashlib.sha512(open(os.path.join(tmp, "Packages"), "rb").read()).hexdigest()   # (28's: the last written)
+check("a release's file gives the SHA-512 of its list of packages", sum_of(d28, f"{GH}/packages-2028") == made)
+check("...a Mac offered it is told that sum", g["INDEX"] == made)
+check("...and earlier releases' stay, for the Macs still on them", len(sum_of(d28, f"{GH}/packages-2027")) == 128)
+check("a list no release named has none", sum_of(d28, f"{GH}/packages-1999") == "")
+check("nor has one whose sum isn't one", sum_of({"indexes": {f"{GH}/p": "abc; reboot"}}, f"{GH}/p") == "")
+check("a file that names no lists says so", pick(rel("2026.12.5"), "2026.12.4")["INDEX"] == "")
 
 print("update-pick: %d failed" % fails)
 sys.exit(1 if fails else 0)
