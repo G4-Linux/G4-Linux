@@ -202,7 +202,7 @@ gboolean memo_load_peaks(Memo *m)
 	gboolean ok = len >= sizeof h;
 	if (ok) {
 		memcpy(&h, data, sizeof h);
-		ok = !memcmp(h.magic, "G4PK", 4) && h.size == size && h.mtime == mtime && len == sizeof h + h.count;
+		ok = !memcmp(h.magic, "G4PK", 4) && h.size == size && h.mtime == mtime && h.count == len - sizeof h;
 	}
 	if (ok) {
 		if (m->peaks)
