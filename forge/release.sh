@@ -211,10 +211,10 @@ def dep_cps(text):
             top.append(toks[i]); i += 1
     walk(top, out)
     return out
-def needs(cpv):
+def needs(cpv, db=brvdb, kinds=("RDEPEND", "PDEPEND", "IDEPEND")):
     out = set()
-    for f in ("RDEPEND", "PDEPEND"):
-        path = os.path.join(brvdb, cpv, f)
+    for f in kinds:
+        path = os.path.join(db, cpv, f)
         if os.path.exists(path): out |= dep_cps(open(path).read())
     return out
 def take(cpv, why):
@@ -235,7 +235,10 @@ def take(cpv, why):
     return True
 addons = ["media-plugins/gst-plugins-soup"] + [l.split("=", 1)[1].strip() for l in open(storeconf) if l.startswith("package=")]
 seen, extra = set(), 0
-queue = [(cp, cp) for cp in addons if cp not in on_disc]
+# What the disc's own packages ask for at the moment they're installed (IDEPEND: the C library's is locale-gen). The disc is made
+# without it, but a Mac needs it for a newer one of them: Portage would leave the old one there, and say that all went well.
+at_install = {d: cpv for cpvs in on_disc.values() for cpv in cpvs for d in needs(cpv, vdb, ("IDEPEND",)) if d not in on_disc}
+queue = [(cp, cp) for cp in addons if cp not in on_disc] + list(at_install.items())
 while queue:
     cp, why = queue.pop(0)
     if cp in seen or cp in on_disc: continue
@@ -255,13 +258,15 @@ while queue:
             open(os.path.join(stage, "CHOSEN"), "a").write(f"{b['CPV']}\t{b.get('BUILD_TIME', '')}\t{b['PATH']}\n")
             taken += 1
             if cp not in addons: extra += 1
-        queue += [(d, why) for d in dep_cps(b.get("RDEPEND", "") + " " + b.get("PDEPEND", "")) if d not in seen and d not in on_disc]
+        queue += [(d, why) for d in dep_cps(" ".join(b.get(k, "") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))) if d not in seen and d not in on_disc]
         continue
     for cpv in in_br[cp]:
         if take(cpv, why):
             if cp not in addons: extra += 1
             queue += [(d, why) for d in needs(cpv) if d not in seen and d not in on_disc]
-print(f"   App Store add-ons: {len([a for a in addons if a not in on_disc])}, with {extra} packages they need that the CD hasn't")
+print(f"   App Store add-ons: {len([a for a in addons if a not in on_disc])}, with {extra} packages that they or the CD's own ask for and the CD hasn't")
+staged = {cp_of(*line.split("\t")[0].split("/")) for line in open(os.path.join(stage, "CHOSEN"))} if taken else set()
+missing += [f"{cp} ({at_install[cp]} asks for it when it's installed)" for cp in sorted(at_install) if cp not in staged]
 print(f"   {taken} packages; {len(missing)} without a ready-built package")
 if missing:
     open(os.path.join(stage, "MISSING"), "w").write("\n".join(missing) + "\n")
