@@ -10,7 +10,8 @@
  * due, while the window is open. When Podcasts isn't open, nothing runs.
  *
  * Each answer has a greatest size, counted unpacked. Redirections are followed here, not by libsoup, so one
- * that's permanent can be remembered, and only ever to http or https.
+ * that's permanent can be remembered, and only ever to http or https. What a feed says is written when all of it
+ * is here, not as it comes: a slow server would keep the window from writing anything meanwhile.
  *
  * The directory is gpodder.net's: open to any program, without an account or a key. It's asked only when the
  * person searches, and told only the words typed. G4_PODCASTS_DIRECTORY is another, for the tests.
@@ -23,6 +24,9 @@
 #include "g4tr.h"
 
 #define REDIRECTS 8
+#ifndef PATIENCE
+#define PATIENCE (5 * 60)                       /* seconds for one small thing, however slowly it drips: others wait behind it */
+#endif
 #define MAX_ART (16 * 1024 * 1024)               /* (some are PNGs of 11 MB; how large it is as a picture, art.c minds) */
 #define MAX_EPISODE ((gint64)4 * 1024 * 1024 * 1024)
 #define DISK_ROOM ((gint64)300 * 1024 * 1024)    /* left free on the disk, whatever the limit */
@@ -162,11 +166,12 @@ static GBytes *read_all(Answer *a, gsize max, GCancellable *stop)
 {
 	g_autoptr(GByteArray) all = g_byte_array_new();
 	g_autofree guint8 *buf = g_malloc(32768);
+	gint64 until = g_get_monotonic_time() + PATIENCE * G_USEC_PER_SEC;
 	for (;;) {
 		gssize n = g_input_stream_read(a->in, buf, 32768, stop, NULL);
 		if (n > 0 && all->len + (gsize)n > max)
 			a->big = TRUE;
-		if (n < 0 || a->big)
+		if (n < 0 || a->big || g_get_monotonic_time() > until)
 			return NULL;
 		if (!n)
 			return g_byte_array_free_to_bytes(g_steal_pointer(&all));
@@ -210,6 +215,11 @@ static char *header(Answer *a, const char *name)
 	return v && strlen(v) < 512 && g_utf8_validate(v, -1, NULL) ? g_strdup(v) : NULL;
 }
 
+static void keep_episode(const FeedEpisode *e, gpointer u)
+{
+	g_ptr_array_add(u, feed_episode_copy(e));
+}
+
 /* One feed, asked for and kept. For a show being added, PAGE is what came if it wasn't a feed (it may be a web
  * page that names one). FALSE: *why says what's wrong. */
 static gboolean feed(Worker *w, gint64 show, const char *url, FeedState *f, Job *j, GBytes **page, char **why)
@@ -239,18 +249,27 @@ static gboolean feed(Worker *w, gint64 show, const char *url, FeedState *f, Job 
 		answer_clear(&a);
 		return FALSE;
 	}
-	if (!f && strcmp(a.url, url) && (j->have = store_show_by_url(w->store, a.url))) {
-		answer_clear(&a);
-		return FALSE;
+	if (!f && strcmp(a.url, url)) {
+		j->have = store_show_by_url(w->store, a.url);
+		if (j->have == show)             /* (itself: only from http to https) */
+			j->have = 0;
+		if (j->have) {
+			answer_clear(&a);
+			return FALSE;
+		}
 	}
-	Merge *m = store_merge_begin(w->store, show);
-	FeedParser *p = feed_parser_new(store_merge_episode, m);
+	g_autoptr(GPtrArray) came = g_ptr_array_new_with_free_func((GDestroyNotify)feed_episode_free);
+	FeedParser *p = feed_parser_new(keep_episode, came);
 	g_autofree char *buf = g_malloc(32768);
 	g_autoptr(GByteArray) head = page ? g_byte_array_new() : NULL;
 	gsize all = 0;
 	gssize n = 0;
-	gboolean more = TRUE, long_ = FALSE;
+	gboolean more = TRUE, long_ = FALSE, late = FALSE;
+	gint64 until = g_get_monotonic_time() + PATIENCE * G_USEC_PER_SEC;
 	while ((n = g_input_stream_read(a.in, buf, 32768, leaving, NULL)) > 0) {
+		late = g_get_monotonic_time() > until;
+		if (late)
+			break;
 		all += (gsize)n;
 		if (all > FEED_MAX_BYTES) {
 			long_ = TRUE;
@@ -265,15 +284,21 @@ static gboolean feed(Worker *w, gint64 show, const char *url, FeedState *f, Job 
 	}
 	FeedShow *s = feed_parser_end(p);
 	/* (a feed longer than is read keeps what came, the newest being first; one cut off by the network doesn't) */
-	gboolean whole = n >= 0 || !more, good = whole && s->feed && (s->episodes || (s->title && !long_));
+	gboolean whole = (n >= 0 && !late) || !more, good = whole && s->feed && (s->episodes || (s->title && !long_));
 	g_autofree char *etag = header(&a, "ETag"), *modified = header(&a, "Last-Modified");
 	gint64 age = MAX(max_age(&a), (gint64)s->ttl * 60);
-	ok = store_merge_end(m, s, etag, modified, age, good, &j->fresh);
+	if (good) {
+		Merge *m = store_merge_begin(w->store, show);
+		for (guint i = 0; i < came->len; i++)
+			store_merge_episode(came->pdata[i], m);
+		ok = store_merge_end(m, s, etag, modified, age, &j->fresh);
+	}
 	j->changed = ok;
 	if (ok && a.moved)
 		store_feed_moved(w->store, show, a.url);
 	if (!ok) {
-		*why = g_strdup(!whole	     ? _("The connection to the server was lost.")
+		*why = g_strdup(late	     ? _("The server isn't answering.")
+				: !whole     ? _("The connection to the server was lost.")
 				: !s->feed   ? _("This address isn't a podcast.")
 				: good	     ? _("What the feed says couldn't be saved. Is the disk full?")
 					     : _("The feed is damaged, or has no episodes."));

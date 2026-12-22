@@ -241,7 +241,8 @@ void store_show_remove(Store *s, gint64 id)
 	sqlite3_finalize(st);
 	for (guint i = 0; i < files->len; i++)
 		store_undownload(s, g_array_index(files, gint64, i));
-	DO(s, "BEGIN IMMEDIATE", "");
+	if (!DO(s, "BEGIN IMMEDIATE", ""))
+		return;
 	DO(s, "DELETE FROM queue WHERE episode IN (SELECT id FROM episodes WHERE show = ?)", "i", id);
 	DO(s, "DELETE FROM episodes WHERE show = ?", "i", id);
 	DO(s, "DELETE FROM shows WHERE id = ?", "i", id);
@@ -374,7 +375,8 @@ void store_all_played(Store *s, gint64 show)
 
 void store_queue_add(Store *s, gint64 id, gboolean first)
 {
-	DO(s, "BEGIN IMMEDIATE", "");
+	if (!DO(s, "BEGIN IMMEDIATE", ""))
+		return;
 	DO(s, "DELETE FROM queue WHERE episode = ?", "i", id);
 	DO(s, first ? "INSERT INTO queue SELECT coalesce(min(place), 0) - 1, ? FROM queue"
 		    : "INSERT INTO queue SELECT coalesce(max(place), 0) + 1, ? FROM queue", "i", id);
@@ -389,7 +391,8 @@ void store_queue_remove(Store *s, gint64 id)
 /* The order given: the ids of all that's in it */
 void store_queue_order(Store *s, GArray *ids)
 {
-	DO(s, "BEGIN IMMEDIATE", "");
+	if (!DO(s, "BEGIN IMMEDIATE", ""))
+		return;
 	for (guint i = 0; i < ids->len; i++)
 		DO(s, "UPDATE queue SET place = ? WHERE episode = ?", "ii", (gint64)i, g_array_index(ids, gint64, i));
 	DO(s, "COMMIT", "");
@@ -429,7 +432,8 @@ Merge *store_merge_begin(Store *s, gint64 show)
 	m->s = s;
 	m->show = show;
 	m->came = now();
-	m->bad = !DO(s, "BEGIN IMMEDIATE", "");
+	/* (it may have been removed while its feed came) */
+	m->bad = !DO(s, "BEGIN IMMEDIATE", "") || !number(prep(s, "SELECT count(*) FROM shows WHERE id = ?", "i", show));
 	m->first = !number(prep(s, "SELECT count(*) FROM episodes WHERE show = ?", "i", show));
 	m->seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
 	m->find = prep(s, "SELECT id, sum FROM episodes WHERE show = ? AND guid = ?", "");
@@ -537,14 +541,14 @@ static gint64 next_check(Store *s, gint64 show, gint64 max_age)
 	return now() + MAX(wait, MIN(max_age, 24 * HOUR));
 }
 
-gboolean store_merge_end(Merge *m, const FeedShow *f, const char *etag, const char *modified, gint64 max_age, gboolean keep, int *fresh)
+gboolean store_merge_end(Merge *m, const FeedShow *f, const char *etag, const char *modified, gint64 max_age, int *fresh)
 {
 	Store *s = m->s;
 	sqlite3_finalize(m->put);
 	sqlite3_finalize(m->find);
 	sqlite3_finalize(m->alike);
 	sqlite3_finalize(m->rename);
-	gboolean ok = keep && !m->bad;
+	gboolean ok = !m->bad;
 	if (ok) {
 		ok = DO(s, "UPDATE shows SET title = coalesce(?, title), author = ?, about = ?, link = ?, art = ?, etag = ?, modified = ?,"
 			   " checked = ?, failures = 0, error = NULL, ended = 0 WHERE id = ?", "sssssssii",
@@ -594,7 +598,9 @@ void store_feed_failed(Store *s, gint64 show, const char *why, gint64 retry_afte
 
 void store_feed_moved(Store *s, gint64 show, const char *url)
 {
-	if (!store_show_by_url(s, url))
+	/* (from http to https, the one that has the address is the show itself) */
+	gint64 had = store_show_by_url(s, url);
+	if (!had || had == show)
 		DO(s, "UPDATE shows SET url = ? WHERE id = ?", "si", url, show);
 }
 

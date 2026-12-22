@@ -31,6 +31,8 @@ typedef struct {
 } FeedShow;
 
 typedef void (*FeedEpisodeFunc)(const FeedEpisode *e, gpointer u);
+FeedEpisode *feed_episode_copy(const FeedEpisode *e);
+void feed_episode_free(FeedEpisode *e);
 
 /* Feed text in as it comes; each episode goes to the function as it's read. */
 typedef struct FeedParser FeedParser;

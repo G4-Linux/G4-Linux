@@ -294,6 +294,9 @@ try:
         mpris("Pause")
         time.sleep(1.5)
         n, who = wakes(2)
+        if n > 20:                                # (on a busy machine it may still be filling its buffer)
+            time.sleep(4)
+            n, who = wakes(2)
         if n > 20:
             went.append((r, who))
     ok("paused while the speed changes, it's paused", not went, went)

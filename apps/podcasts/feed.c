@@ -210,7 +210,16 @@ struct FeedParser {
 	gboolean stop;
 };
 
-static void episode_free(FeedEpisode *e)
+FeedEpisode *feed_episode_copy(const FeedEpisode *e)
+{
+	FeedEpisode *c = g_memdup2(e, sizeof *e);
+	char **words[] = {&c->guid, &c->title, &c->notes, &c->link, &c->url, &c->type, &c->art, &c->chapters_url, &c->chapters};
+	for (guint i = 0; i < G_N_ELEMENTS(words); i++)
+		*words[i] = g_strdup(*words[i]);
+	return c;
+}
+
+void feed_episode_free(FeedEpisode *e)
 {
 	if (!e)
 		return;
@@ -443,7 +452,7 @@ static void episode_done(FeedParser *p)
 			p->stop = TRUE;
 		}
 	}
-	episode_free(e);
+	feed_episode_free(e);
 }
 
 static void on_end(void *ctx, const xmlChar *local, const xmlChar *prefix, const xmlChar *uri)
@@ -583,7 +592,7 @@ FeedShow *feed_parser_end(FeedParser *p)
 		xmlFreeParserCtxt(p->x);
 	}
 	/* (an episode cut off in the middle isn't kept) */
-	episode_free(p->ep);
+	feed_episode_free(p->ep);
 	g_string_free(p->text, TRUE);
 	g_string_free(p->chapters, TRUE);
 	FeedShow *s = p->show;

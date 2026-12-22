@@ -83,7 +83,7 @@ void store_queue_remove(Store *s, gint64 id);
 void store_queue_order(Store *s, GArray *ids);
 gint64 store_queue_first(Store *s);
 
-/* Refreshing: what a feed said, written as it's read */
+/* Refreshing: what a feed said, written once all of it is here */
 typedef struct {
 	char *etag, *modified;
 	int failures;
@@ -92,8 +92,7 @@ typedef struct Merge Merge;
 void store_feed_state(Store *s, gint64 show, FeedState *st);
 Merge *store_merge_begin(Store *s, gint64 show);
 void store_merge_episode(const FeedEpisode *e, gpointer merge);
-gboolean store_merge_end(Merge *m, const FeedShow *f, const char *etag, const char *modified, gint64 max_age, gboolean keep,
-			 int *fresh);
+gboolean store_merge_end(Merge *m, const FeedShow *f, const char *etag, const char *modified, gint64 max_age, int *fresh);
 void store_feed_same(Store *s, gint64 show, gint64 max_age);            /* nothing new (304) */
 void store_feed_failed(Store *s, gint64 show, const char *why, gint64 retry_after, gboolean gone);
 void store_feed_moved(Store *s, gint64 show, const char *url);
