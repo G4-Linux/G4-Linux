@@ -19,10 +19,14 @@ jobs:
         run: |
           set -e
           for f in $(git ls-files | grep -E '\.sh$|\.initd$|^bin/forge$|^installer/g4-[a-z-]+$|^branding/system/g4-setup$|^branding/desktop/g4-session$|^branding/fetch/fetch-info$'); do
-            # Plain sh only where the file says so (#!/bin/sh, OpenRC's scripts); bash otherwise.
-            if head -n 1 "$f" | grep -qE '^#!(/bin/sh|/sbin/openrc-run)'; then sh -n "$f"; else bash -n "$f"; fi
+            # Plain sh only where the file says so (#!/bin/sh, OpenRC's scripts); Python is next; bash otherwise.
+            case $(head -n 1 "$f") in
+              '#!'*python*) ;;
+              '#!/bin/sh'*|'#!/sbin/openrc-run'*) sh -n "$f" ;;
+              *) bash -n "$f" ;;
+            esac
           done
       - name: Python parses
-        run: python3 -m py_compile $(git ls-files '*.py')
+        run: python3 -m py_compile $(git ls-files '*.py') $(git grep -lIE '^#!.*python' -- installer help)
       - name: The homepage builds
         run: python3 site/build.py
