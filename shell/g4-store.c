@@ -177,7 +177,7 @@ static const char *group_of(App *a)
 		{"g4linux/radio", "play"}, {"g4linux/podcasts", "play"}, {"net-misc/yt-dlp", "play"},
 		{"media-gfx/", "create"}, {"g4linux/pictures", "create"}, {"g4linux/voicememos", "create"},
 		{"g4linux/text", "create"},
-		{"dev-", "develop"}, {"g4linux/terminal", "develop"}, {"g4linux/claude", "develop"},
+		{"dev-", "develop"}, {"g4linux/terminal", "develop"},
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(rules); i++)
 		if (g_str_has_prefix(p, rules[i].prefix))
@@ -1910,7 +1910,7 @@ static void discover_lists(GPtrArray *featured, GPtrArray *own, GPtrArray *games
 static void made_for_g4(GPtrArray *made)
 {
 	static const char *chosen[] = {"Browser", "Music", "Videos", "Pictures", "Photos", "Text", "Calendar", "Notes",
-				       "Voice Memos", "Claude"};
+				       "Voice Memos"};
 	for (guint c = 0; c < G_N_ELEMENTS(chosen); c++)
 		for (guint i = 0; i < apps->len; i++)
 			if (!strcmp(((App *)apps->pdata[i])->name, chosen[c]))

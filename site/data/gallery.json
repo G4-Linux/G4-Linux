@@ -110,12 +110,6 @@
       "text": "qBittorrent, with its search engine ready in its own tab."
     },
     {
-      "id": "claude",
-      "src": "out/screens/apps/claude.png",
-      "title": "Claude",
-      "text": "G4 Linux's own Claude client, written in C. It asks for your API key the first time."
-    },
-    {
       "id": "files",
       "src": "out/screens/u5/files-covers-own.png",
       "title": "Files",

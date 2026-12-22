@@ -1,4 +1,5 @@
 # The base of a G4 Linux PowerBook: boot, hardware, networking, admin tools.
+# system-5-r1: the Claude client is no longer part of G4 Linux.
 # system-5: finding things on the local network by name (DNS-SD and .local, as Bonjour does):
 # Avahi and nss-mdns, 1.8 MB installed, 0.2 MB of the disc. Printing finds printers with them
 # (CUPS, the print dialog), and they serve whatever else looks for a Mac or a printer by name
@@ -54,7 +55,6 @@ RDEPEND="
 	media-sound/bluez-alsa
 	dev-util/dialog
 	g4linux/branding
-	g4linux/claude-g4
 	g4linux/installer
 	g4linux/splash
 	g4linux/wifi-firmware

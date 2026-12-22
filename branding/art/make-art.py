@@ -10,7 +10,6 @@ building the packages doesn't need it.
   login-logo.png        the G4 for the login panel
   icons/g4linux.png    the dock's top tile
   icons/install.png     the live CD's "Install" tile
-  icons/claude.png      the Claude client's tile
 """
 import math
 import os
@@ -96,21 +95,9 @@ def install_icon(img):
     img.alpha_composite(big.resize((64, 64), Image.LANCZOS))
 
 
-def claude_icon(img):
-    big = Image.new("RGBA", (256, 256))
-    d = ImageDraw.Draw(big)
-    # A speech bubble with a prompt in it.
-    d.rounded_rectangle([20, 34, 236, 184], radius=36, fill=(236, 228, 214, 255), outline=(120, 90, 70, 255), width=6)
-    d.polygon([(70, 178), (60, 232), (122, 180)], fill=(236, 228, 214, 255))
-    d.line([(70, 84), (106, 110), (70, 136)], fill=(204, 120, 92, 255), width=16, joint="curve")
-    d.line([(124, 138), (180, 138)], fill=(204, 120, 92, 255), width=16)
-    img.alpha_composite(big.resize((64, 64), Image.LANCZOS))
-
-
 if __name__ == "__main__":
     wallpaper()
     g4(108).save(os.path.join(HERE, "login-logo.png"), optimize=True)   # fits WDM's 206x136 frame
     icon_tile(g4linux_icon, "g4linux.png")
     icon_tile(install_icon, "install.png")
-    icon_tile(claude_icon, "claude.png")
     print("artwork written to", HERE)

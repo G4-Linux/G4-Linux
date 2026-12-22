@@ -56,7 +56,6 @@
     "media-sound/alsa-utils",
     "dev-util/dialog",
     "g4linux/branding",
-    "g4linux/claude-g4",
     "g4linux/installer",
     "g4linux/splash",
     "g4linux/wifi-firmware"
@@ -258,10 +257,6 @@
   },
   "g4linux/browser": {
    "version": "4",
-   "status": "built"
-  },
-  "g4linux/claude-g4": {
-   "version": "0.1",
    "status": "built"
   },
   "g4linux/files": {

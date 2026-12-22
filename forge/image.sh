@@ -68,7 +68,7 @@ elif [ "${G4_PARTIAL:-0}" != 1 ]; then
   echo "no dual-processor kernel: run bin/forge kernel --flavour smp (or G4_PARTIAL=1 for a test image)" >&2; exit 1
 fi
 # The last three are lists of programs: rebuilt so that a change to a list is one to the image.
-for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/claude-g4 g4linux/browser \
+for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux/browser \
          g4linux/desktop g4linux/apps g4linux/system; do
   installed_pvr "$BR" "$p" >/dev/null && own="$own $p"
 done
@@ -151,7 +151,7 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
 # (Not the forge's scratch folders in it, overlay/.shchk and the like.)
 sudo rsync -a --delete --delete-excluded --exclude='/.*' "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
 # (Never the personal extras' sources: they are Apple's and Broadcom's.)
-for f in "$WORK"/distfiles/claude-g4-*.tar.gz "$WORK"/distfiles/g4-*.tar.gz; do
+for f in "$WORK"/distfiles/g4-*.tar.gz; do
   case "$(basename "$f")" in g4-personal-*) continue ;; esac
   [ -f "$f" ] && sudo cp "$f" "$IMG/var/cache/distfiles/"
 done
@@ -318,9 +318,9 @@ echo "$EDITION" | sudo tee "$IMG/etc/g4linux-edition" >/dev/null
 # The compiler wrappers that sent jobs to the forge's helper.
 sudo rm -rf "$IMG/usr/lib/distcc" "$IMG/etc/distcc"
 # Documentation (Gentoo keeps it compressed, so it costs its full size on the
-# disc) and translations other than English. G4 Linux's own documents stay.
+# disc) and translations other than English.
 log "Removing documentation and translations other than English"
-sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 ! -name 'claude-g4-*' -exec rm -rf {} +
+sudo find "$IMG/usr/share/doc" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 sudo rm -rf "$IMG"/usr/share/info/* "$IMG"/usr/share/gtk-doc/*
 sudo find "$IMG/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name en ! -name 'en_*' -exec rm -rf {} +
 

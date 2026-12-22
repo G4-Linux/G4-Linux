@@ -30,7 +30,6 @@ pdf|mupdf /PDF_FILE|mupdf|60
 netsurf|netsurf-gtk3|netsurf-gtk3|120
 calculator|g4-calculator|g4-calculator|60
 archive|g4-archive|g4-archive|60
-claude|g4-terminal --title=Claude --role=claude -x claude-g4|g4-terminal|60
 chat|g4-terminal --title=WeeChat --role=weechat -x weechat|g4-terminal|60
 geany|geany|geany|90
 store|env G4_STORE_OFFLINE=1 g4-store|g4-store|120

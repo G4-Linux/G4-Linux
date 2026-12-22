@@ -159,8 +159,6 @@ Everything is on the disc and in the Applications folder:
 - **Lathe**, for writing programs. Open a folder and its files are at the side: Command-P goes to one by a few letters
   of its name, Shift-Command-P finds any command. Command-R builds and runs, and F8 goes to the next mistake the
   compiler found. With Git from the App Store it shows what you've changed, and commits, pulls and pushes.
-- **Claude**: G4 Linux's own Claude client. The first time, it asks for a
-  Claude Console API key (console.anthropic.com, Settings ▸ API keys).
 - **Music**: Audacious, in its classic skinned look. **VLC** plays videos and
   DVDs, with their menus.
 - **Web video**: on a YouTube, Vimeo or Dailymotion page, **Watch in mpv** in

@@ -25,7 +25,6 @@
         {"name": "NetSurf", "atom": "www-client/netsurf", "text": "A light browser with its own engine."},
         {"name": "qBittorrent", "atom": "net-p2p/qbittorrent", "text": "Torrents, with its search tab."},
         {"name": "WeeChat", "atom": "net-irc/weechat", "text": "IRC chat."},
-        {"name": "claude-g4", "atom": "g4linux/claude-g4", "own": true, "text": "Talk to Claude from a terminal: a client written in C whose tools ask before they act."},
         {"name": "curl", "atom": "net-misc/curl", "text": "HTTP/2, DNS HTTPS records, HSTS."},
         {"name": "OpenSSH", "atom": "net-misc/openssh", "text": "Post-quantum key exchange by default."},
         {"name": "yt-dlp", "atom": "net-misc/yt-dlp", "text": "Save videos to watch offline."}

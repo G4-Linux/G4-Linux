@@ -158,10 +158,12 @@ release="$(cat "$ROOT/out/kernel/current/release" 2>/dev/null)"
 xf=$(ls "$IMG/var/db/pkg/xfce-base" "$IMG/var/db/pkg/x11-terms" 2>/dev/null | grep -E "^(thunar|exo|xfconf|libxfce|tumbler|xfce4-terminal)" | tr "\n" " ")
 [ -z "$xf" ] || bad "XFCE on the image: $xf"
 programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
-          g4-shell g4-login g4-welcome claude-g4 fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
+          g4-shell g4-login g4-welcome fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl"
 files="/etc/skel/.config/gtk-3.0/bookmarks"
+# Not part of G4 Linux: a build root that had it before mustn't bring it along.
+[ ! -e "$IMG/usr/bin/claude-g4" ] || bad "claude-g4 is on the image"
 # Software Update's year's releases in place (docs/park/major-updates.md).
 files="$files /usr/libexec/g4linux/g4-major /usr/libexec/g4linux/g4-update-pick /usr/libexec/g4linux/g4-migrate
        /usr/libexec/g4linux/migrate-lib.sh /etc/init.d/g4-update-boot /etc/runlevels/boot/g4-update-boot

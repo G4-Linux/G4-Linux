@@ -25,7 +25,7 @@ pack() {
   # Reproducible: the same sources always give the same tarball and Manifest.
   tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
-      --exclude="$dir/claude-g4" --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
+      --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
       --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" --exclude="$dir/test-quiet" \
       --exclude="$dir/g4-browser" --exclude="$dir/tools" \
       --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
@@ -66,7 +66,6 @@ open(manifest, "w").write("".join(keep) + "DIST {} {} BLAKE2B {} SHA512 {}\n".fo
 PY2
 }
 
-pack g4linux/claude-g4 "claude-g4-@PV@.tar.gz" "$ROOT/apps" claude-g4
 pack g4linux/branding "g4-branding-@PV@.tar.gz" "$ROOT" branding
 pack g4linux/installer "g4-installer-@PV@.tar.gz" "$ROOT" installer
 pack g4linux/splash "g4-splash-@PV@.tar.gz" "$ROOT" splash branding/system/os-release
