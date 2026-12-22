@@ -611,6 +611,7 @@ int main(int argc, char **argv)
 	gst_init(&argc, &argv);
 	GtkApplication *app = gtk_application_new("org.g4linux.Radio", G_APPLICATION_DEFAULT_FLAGS);
 	g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+	g_signal_connect(app, "shutdown", G_CALLBACK(g_application_quit), NULL);        /* (stations that come now are for a window that's gone) */
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	if (player)
 		gst_element_set_state(player, GST_STATE_NULL);
