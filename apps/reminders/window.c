@@ -1551,6 +1551,9 @@ static void undo(gboolean redo)
 		g_source_remove(w.going);
 		w.going = 0;
 	}
+	/* (what others have written is known first) */
+	w.reload_wanted = TRUE;
+	refresh(NULL);
 	g_autofree char *path = NULL;
 	switch (rem_undo(redo, &path)) {
 	case FILE_UNDO_NONE:

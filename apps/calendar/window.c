@@ -915,6 +915,28 @@ static void act_about(GtkMenuItem *i, gpointer u)
 
 /* ---- Keys: Control, or Command (Super), as on the Mac ---- */
 
+/* Undo and redo: an event made, changed, moved or deleted, or a file imported. */
+static void undo(gboolean redo)
+{
+	switch (store_undo(redo)) {
+	case FILE_UNDO_NONE:
+		gtk_widget_error_bell(main_window);
+		return;
+	case FILE_UNDO_CHANGED:
+		window_status(redo ? "That can’t be redone: the event has been changed since, by Mail or by syncing."
+				   : "That can’t be undone: the event has been changed since, by Mail or by syncing.", TRUE);
+		break;
+	case FILE_UNDO_FAILED:
+		window_status("The change couldn’t be saved. The disk may be full.", TRUE);
+		break;
+	case FILE_UNDO_DONE:
+		window_sync(FALSE);
+		break;
+	}
+	window_select(NULL);
+	window_refresh();
+}
+
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)w; (void)u;
@@ -949,11 +971,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_z:
 			if (typing)
 				return FALSE;
-			if (undo_last()) {
-				window_select(NULL);
-				window_refresh();
-				window_sync(FALSE);
-			}
+			undo(shift);
 			return TRUE;
 		case GDK_KEY_Left: step(-1); return TRUE;
 		case GDK_KEY_Right: step(1); return TRUE;
@@ -1037,11 +1055,13 @@ static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
 static void a_undo(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a; (void)v; (void)u;
-	if (undo_last()) {
-		window_select(NULL);
-		window_refresh();
-		window_sync(FALSE);
-	}
+	undo(FALSE);
+}
+
+static void a_redo(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	undo(TRUE);
 }
 
 static void a_delete(GSimpleAction *a, GVariant *v, gpointer u)
@@ -1071,7 +1091,7 @@ static const GActionEntry actions[] = {
 	{"import", a_import, NULL, NULL, NULL, {0}}, {"export", a_export, NULL, NULL, NULL, {0}},
 	{"print", a_print, NULL, NULL, NULL, {0}},
 	{"close", a_quit, NULL, NULL, NULL, {0}},
-	{"undo", a_undo, NULL, NULL, NULL, {0}}, {"delete", a_delete, NULL, NULL, NULL, {0}},
+	{"undo", a_undo, NULL, NULL, NULL, {0}}, {"redo", a_redo, NULL, NULL, NULL, {0}}, {"delete", a_delete, NULL, NULL, NULL, {0}},
 	{"edit-event", a_edit, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
 	{"view", NULL, "i", "2", a_view, {0}},
 	{"today", a_today, NULL, NULL, NULL, {0}}, {"go-to-date", a_goto, NULL, NULL, NULL, {0}},
@@ -1089,7 +1109,7 @@ static const G4Menu menu[] = {
 	{"-", NULL, NULL}, {"Import…", "app.import", "<Primary>o"}, {"Export Calendar…", "app.export", NULL},
 	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL}, {"Print…", "app.print", "<Primary>p"},
 	{"Edit", NULL, NULL},
-	{"Undo", "app.undo", "<Primary>z"}, {"-", NULL, NULL},
+	{"Undo", "app.undo", "<Primary>z"}, {"Redo", "app.redo", "<Primary><Shift>z"}, {"-", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Delete", "app.delete", NULL}, {"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
 	{"Edit Event", "app.edit-event", "<Primary>e"}, {"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},

@@ -51,9 +51,84 @@ static int count_at(GArray *a, int minutes)
 	return n;
 }
 
+/* What's changed so far is one step, as the window's main loop has it. */
+static void step(void)
+{
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+}
+
+static gboolean holds(const char *path, const char *text)
+{
+	g_autofree char *now = NULL;
+	return g_file_get_contents(path, &now, NULL, NULL) && strstr(now, text);
+}
+
+/* Undo, when Mail or a sync has written since. */
+static void undo_tests(Calendar *c, Calendar *other)
+{
+	gint64 s = day_at(day_start(2027, 6, 1), 9 * 60);
+	Event *e = event_new(c, s, s + 3600, FALSE, "Before");
+	step();
+	g_autofree char *uid = g_strdup(e->uid), *path = g_build_filename(c->dir, e->file, NULL), *text = NULL;
+	icalcomponent_set_summary(event_master(e), "After");
+	event_save(e, NULL);
+	step();
+	check("undone, and redone", store_undo(FALSE) == FILE_UNDO_DONE && holds(path, "SUMMARY:Before") && store_undo(TRUE) == FILE_UNDO_DONE &&
+				    holds(path, "SUMMARY:After") && !g_strcmp0(icalcomponent_get_summary(event_master(event_find_uid(uid))), "After"));
+
+	/* an answer from Mail, after the change */
+	g_file_get_contents(path, &text, NULL, NULL);
+	GString *g = g_string_new(text);
+	g_string_replace(g, "SUMMARY:After", "ATTENDEE;PARTSTAT=ACCEPTED:mailto:tom@example.net\r\nSUMMARY:After", 1);
+	g_file_set_contents(path, g->str, -1, NULL);
+	check("not undone over another's change", store_undo(FALSE) == FILE_UNDO_CHANGED && holds(path, "PARTSTAT=ACCEPTED") && holds(path, "SUMMARY:After"));
+	check("which is what's shown", g_strcmp0(event_master(event_find_uid(uid)) ? "yes" : NULL, NULL) &&
+				       icalcomponent_get_first_property(event_master(event_find_uid(uid)), ICAL_ATTENDEE_PROPERTY));
+
+	/* undone, then changed: no redo over it */
+	e = event_find_uid(uid);
+	icalcomponent_set_summary(event_master(e), "Again");
+	event_save(e, NULL);
+	step();
+	store_undo(FALSE);
+	g_file_set_contents(path, text, -1, NULL);
+	check("nor redone", store_undo(TRUE) == FILE_UNDO_CHANGED && holds(path, "SUMMARY:After"));
+
+	/* deleted, and a sync brings it back */
+	store_rescan();
+	event_delete(event_find_uid(uid), NULL);
+	step();
+	g_file_set_contents(path, g->str, -1, NULL);
+	check("a deletion isn't undone over one that's back", store_undo(FALSE) == FILE_UNDO_CHANGED && holds(path, "PARTSTAT=ACCEPTED"));
+
+	/* deleted, and it's back in another calendar */
+	store_rescan();
+	event_delete(event_find_uid(uid), NULL);
+	step();
+	g_autofree char *there = g_build_filename(other->dir, "from-a-server.ics", NULL);
+	g_file_set_contents(there, text, -1, NULL);
+	check("nor made a second one of", store_undo(FALSE) == FILE_UNDO_CHANGED && !g_file_test(path, G_FILE_TEST_EXISTS) && event_find_uid(uid));
+
+	/* moved between calendars: one step, there and back */
+	event_move_to(event_find_uid(uid), c, NULL);
+	step();
+	check("moved back to its calendar", store_undo(FALSE) == FILE_UNDO_DONE && event_find_uid(uid)->cal == other);
+	check("and again", store_undo(TRUE) == FILE_UNDO_DONE && event_find_uid(uid)->cal == c);
+
+	/* one that was in two calendars all along: deleted from one, and undone */
+	g_file_set_contents(there, text, -1, NULL);
+	store_rescan();
+	event_delete(g_hash_table_lookup(c->by_file, strrchr(path, '/') + 1), NULL);
+	step();
+	check("a copy that was there before is no reason", store_undo(FALSE) == FILE_UNDO_DONE && g_file_test(path, G_FILE_TEST_EXISTS));
+	g_string_free(g, TRUE);
+}
+
 int self_test(void)
 {
 	store_load_now();
+	store_undo_start();
 	g_autofree char *root = vdir_root(DAV_CALDAV);
 	g_autofree char *dir = vdir_create(root, NULL, "Self Test", "#34c759", NULL);
 	store_rescan();
@@ -69,12 +144,12 @@ int self_test(void)
 	RepeatRule r = {.repeat = REPEAT_WEEKLY, .ends = ENDS_COUNT, .count = 8};
 	rule_set(event_master(e), &r, FALSE);
 	event_save(e, NULL);
+	step();
 	g_autoptr(GArray) a = occs(c);
 	check("eight Mondays", a->len == 8 && count_at(a, 9 * 60) == 8);
 
 	/* Only 15 March: at 11, and renamed. */
 	Occ o = *find_on(a, 2027, 3, 15);
-	undo_mark(e);
 	icalcomponent *t = occ_target(&o, SCOPE_ONE, NULL);
 	icalcomponent_set_summary(t, "Moved");
 	gint64 ns = day_at(day_start(2027, 3, 15), 11 * 60);
@@ -83,6 +158,7 @@ int self_test(void)
 	p = icalcomponent_get_first_property(t, ICAL_DTEND_PROPERTY);
 	set_prop_time(p, ns + 3600, FALSE);
 	event_save(e, NULL);
+	step();
 	g_array_unref(a);
 	a = occs(c);
 	Occ *m = find_on(a, 2027, 3, 15);
@@ -92,14 +168,13 @@ int self_test(void)
 	/* Delete only 22 March. */
 	o = *find_on(a, 2027, 3, 22);
 	occ_delete(&o, SCOPE_ONE, NULL);
+	step();
 	g_array_unref(a);
 	a = occs(c);
 	check("only that one deleted", a->len == 7 && !find_on(a, 2027, 3, 22));
 
 	/* From 5 April on: at 2 pm. */
 	o = *find_on(a, 2027, 4, 5);
-	undo_begin();
-	undo_mark(e);
 	Event *split = NULL;
 	t = occ_target(&o, SCOPE_FUTURE, &split);
 	ns = day_at(day_start(2027, 4, 5), 14 * 60);
@@ -110,7 +185,7 @@ int self_test(void)
 	event_save(e, NULL);
 	if (split)
 		event_save(split, NULL);
-	undo_end();
+	step();
 	g_array_unref(a);
 	a = occs(c);
 	check("this and those after: a new series", split != NULL && split != e && g_strcmp0(split->uid, e->uid));
@@ -121,16 +196,19 @@ int self_test(void)
 	/* Delete the new series from 12 April. */
 	o = *find_on(a, 2027, 4, 12);
 	occ_delete(&o, SCOPE_FUTURE, NULL);
+	step();
 	g_array_unref(a);
 	a = occs(c);
 	check("delete this and those after", a->len == 5 && find_on(a, 2027, 4, 5) && !find_on(a, 2027, 4, 12));
 
 	/* Undo, twice: the deletion, then the split. */
-	undo_last();
+	step();
+	store_undo(FALSE);
 	g_array_unref(a);
 	a = occs(c);
 	check("undo brings them back", a->len == 7);
-	undo_last();
+	step();
+	store_undo(FALSE);
 	store_reload_dir(c->dir);
 	g_array_unref(a);
 	a = occs(c);
@@ -176,7 +254,8 @@ int self_test(void)
 		;
 	e = event_find_uid(uid);
 	check("and theirs is read", e && !g_strcmp0(icalcomponent_get_summary(event_master(e)), "Theirs"));
-	/* and one that's only waited for */
+	/* and one that's only waited for (a file's time moves on every few ms: two writes in one, as long as each other, look the same) */
+	g_usleep(20000);
 	g_file_set_contents(path, text, -1, NULL);
 	for (gint64 end = g_get_monotonic_time() + 5 * G_USEC_PER_SEC; g_get_monotonic_time() < end;) {
 		g_main_context_iteration(NULL, FALSE);
@@ -186,6 +265,14 @@ int self_test(void)
 			break;
 	}
 	check("a change is noticed by itself", e && !g_strcmp0(icalcomponent_get_summary(event_master(e)), "Weekly"));
+	{
+		g_autofree char *dir2 = vdir_create(root, NULL, "Self Test 2", "#ff9500", NULL);
+		store_rescan();
+		undo_tests(c, store_find_dir(dir2));
+		vdir_delete(dir2, NULL);
+		store_rescan();
+		e = event_find_uid(uid);
+	}
 	g_unlink(path);
 	check("nor one it deleted brought back", e && !event_save(e, &err) && !g_file_test(path, G_FILE_TEST_EXISTS));
 	g_clear_error(&err);

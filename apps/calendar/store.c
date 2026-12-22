@@ -12,6 +12,7 @@
  * to work out occurrences) and for those opened or changed; others are read again when
  * opened. Writing keeps everything the file had, as other programs and servers wrote
  * it: only what was changed changes. */
+#define FILE_UNDO_CODE
 #include "cal.h"
 
 #include <errno.h>
@@ -956,7 +957,9 @@ gboolean event_save(Event *e, GError **err)
 	stamp(e->root);
 	char *data = icalcomponent_as_ical_string_r(e->root);
 	g_autofree char *path = g_build_filename(e->cal->dir, e->file, NULL);
+	FileChange *fc = file_undo_begin(path);
 	gboolean ok = vdir_write(path, data, strlen(data), err);
+	file_undo_end(fc);
 	free(data);
 	if (!ok)
 		return FALSE;
@@ -993,7 +996,6 @@ Event *event_new(Calendar *c, gint64 start, gint64 end, gboolean allday, const c
 	e->file = vdir_item_name(uid, ".ics");
 	e->root = root;
 	g_autofree char *path = g_build_filename(c->dir, e->file, NULL);
-	undo_mark_new(path);
 	GError *err = NULL;
 	if (!event_save(e, &err)) {
 		g_printerr("g4-calendar: %s\n", err->message);
@@ -1027,7 +1029,6 @@ Event *event_from_root(Calendar *c, icalcomponent *root, GError **err)
 	}
 	e->file = g_steal_pointer(&name);
 	g_autofree char *path = g_build_filename(c->dir, e->file, NULL);
-	undo_mark_new(path);
 	if (!event_save(e, err)) {
 		event_free(e);
 		return NULL;
@@ -1045,9 +1046,11 @@ gboolean event_delete(Event *e, GError **err)
 		return FALSE;
 	}
 	g_autofree char *path = g_build_filename(c->dir, e->file, NULL);
-	undo_mark(e);
-	if (g_unlink(path) != 0 && errno != ENOENT) {
-		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), _("Couldn't delete the event: %s"), g_strerror(errno));
+	FileChange *fc = file_undo_begin(path);
+	int bad = g_unlink(path) != 0 ? errno : 0;
+	file_undo_end(fc);
+	if (bad && bad != ENOENT) {
+		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(bad), _("Couldn't delete the event: %s"), g_strerror(bad));
 		return FALSE;
 	}
 	remove_event(c, e);
@@ -1066,21 +1069,17 @@ gboolean event_move_to(Event *e, Calendar *to, GError **err)
 	}
 	icalcomponent *copy = icalcomponent_new_clone(root);
 	Calendar *from = e->cal;
-	undo_begin();
 	Event *n = g_new0(Event, 1);
 	n->cal = to;
 	n->file = vdir_item_name(e->uid, ".ics");
 	n->root = copy;
 	g_autofree char *path = g_build_filename(to->dir, n->file, NULL);
-	undo_mark_new(path);
 	if (!event_save(n, err)) {
-		undo_end();
 		event_free(n);
 		return FALSE;
 	}
 	add_event(to, n);
 	gboolean ok = event_delete(e, err);
-	undo_end();
 	index_changed(from);
 	return ok;
 }
@@ -1100,92 +1099,44 @@ Event *event_find_uid(const char *uid)
 
 /* ---- Undo ---- */
 
-typedef struct {
-	char *path;
-	char *data;             /* what it held; NULL: it didn't exist */
-	guint group;
-} Undo;
-
-static GQueue undos = G_QUEUE_INIT;
-static guint undo_group, undo_counter;
-static gboolean grouping;
-
-static void undo_free(Undo *u)
+/* A file was put back, or taken away again: it's read, however quick this was. */
+static void undo_wrote(const char *path)
 {
-	g_free(u->path);
-	g_free(u->data);
-	g_free(u);
+	g_autofree char *dir = g_path_get_dirname(path), *file = g_path_get_basename(path);
+	Calendar *c = store_find_dir(dir);
+	Event *e = c ? g_hash_table_lookup(c->by_file, file) : NULL;
+	if (e)
+		e->mtime = -1;
 }
 
-static void undo_push(const char *path, char *data)
+static char *where(const char *uid, const char *not)
 {
-	Undo *u = g_new0(Undo, 1);
-	u->path = g_strdup(path);
-	u->data = data;
-	u->group = grouping ? undo_group : ++undo_counter;
-	g_queue_push_head(&undos, u);
-	while (g_queue_get_length(&undos) > 60)
-		undo_free(g_queue_pop_tail(&undos));
-}
-
-void undo_begin(void)
-{
-	grouping = TRUE;
-	undo_group = ++undo_counter;
-}
-
-void undo_end(void)
-{
-	grouping = FALSE;
-}
-
-void undo_mark(Event *e)
-{
-	if (!e->cal->dir)
-		return;
-	g_autofree char *path = g_build_filename(e->cal->dir, e->file, NULL);
-	char *data = NULL;
-	g_file_get_contents(path, &data, NULL, NULL);
-	undo_push(path, data);
-}
-
-void undo_mark_new(const char *path)
-{
-	undo_push(path, NULL);
-}
-
-gboolean undo_possible(void)
-{
-	return !g_queue_is_empty(&undos);
-}
-
-gboolean undo_last(void)
-{
-	Undo *first = g_queue_peek_head(&undos);
-	if (!first)
-		return FALSE;
-	guint group = first->group;
-	g_autoptr(GHashTable) dirs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-	while ((first = g_queue_peek_head(&undos)) && first->group == group) {
-		Undo *u = g_queue_pop_head(&undos);
-		if (u->data)
-			vdir_write(u->path, u->data, strlen(u->data), NULL);
-		else
-			g_unlink(u->path);
-		/* Read it again even if its time and size look the same (file times are coarse:
-		 * an undo straight after a change can write within the same few milliseconds). */
-		g_autofree char *dir = g_path_get_dirname(u->path), *file = g_path_get_basename(u->path);
-		Calendar *c = store_find_dir(dir);
-		Event *e = c ? g_hash_table_lookup(c->by_file, file) : NULL;
-		if (e)
-			e->mtime = -1;
-		g_hash_table_add(dirs, g_steal_pointer(&dir));
-		undo_free(u);
+	for (guint i = 0; calendars && i < calendars->len; i++) {
+		Calendar *c = calendars->pdata[i];
+		for (guint k = 0; c->dir && k < c->events->len; k++) {
+			Event *e = c->events->pdata[k];
+			if (g_strcmp0(e->uid, uid))
+				continue;
+			g_autofree char *p = g_build_filename(c->dir, e->file, NULL);
+			if (strcmp(p, not) && g_file_test(p, G_FILE_TEST_EXISTS))
+				return g_steal_pointer(&p);
+		}
 	}
-	GHashTableIter it;
-	gpointer key;
-	g_hash_table_iter_init(&it, dirs);
-	while (g_hash_table_iter_next(&it, &key, NULL))
-		store_reload_dir(key);
-	return TRUE;
+	return NULL;
+}
+
+void store_undo_start(void)
+{
+	file_undo_start();
+	file_undo_where = where;
+}
+
+FileUndoResult store_undo(gboolean redo)
+{
+	g_autofree char *path = NULL;
+	store_rescan();                         /* (what others have written is known first) */
+	FileUndoResult r = file_undo(redo, undo_wrote, &path);
+	if (r == FILE_UNDO_DONE)
+		store_rescan();
+	return r;
 }

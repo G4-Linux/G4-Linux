@@ -760,6 +760,21 @@ int main(int argc, char **argv)
 	sync_it();
 	CHECK(here("Theo Between") == 1 && here("(other version)") == 1 && here("Between") == 2, "put back in both places, not the same: both kept");
 
+	/* deleted here, and back since in another address book (moved there on another device) */
+	{
+		g_autofree char *root = vdir_root(DAV_CARDDAV), *dir = vdir_create(root, NULL, "Elsewhere", "#ff9500", NULL);
+		Contact *x = make(b, "Hana", "Elsewhere");
+		g_autofree char *from = g_build_filename(b->dir, x->file, NULL), *to = g_build_filename(dir, "from-a-server.vcf", NULL), *card = NULL;
+		g_file_get_contents(from, &card, NULL, NULL);
+		contact_delete(x, NULL);
+		turn();
+		g_file_set_contents(to, card, -1, NULL);
+		CHECK(undo(FALSE) == FILE_UNDO_CHANGED && here("Elsewhere") == 1, "not made a second one of (%d)", here("Elsewhere"));
+		vdir_delete(dir, NULL);
+		store_rescan();
+		turn();
+	}
+
 	g_print("changed here and on another device, different things\n");
 	{
 		Contact *n = make(b, "Wiremu", "Both");

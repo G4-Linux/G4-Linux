@@ -141,12 +141,9 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 		window_refresh();
 		return;
 	}
-	undo_begin();
-	undo_mark(e);
 	Event *split = NULL;
 	icalcomponent *c = occ_target(o, scope, &split);
 	if (!c) {
-		undo_end();
 		return;
 	}
 	gboolean master = !split && scope != SCOPE_ONE;
@@ -160,7 +157,6 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 		window_status(err->message, TRUE);
 		g_error_free(err);
 	}
-	undo_end();
 	window_select(NULL);
 	window_refresh();
 	window_sync(FALSE);
@@ -298,12 +294,9 @@ static void commit(Ed *e)
 		g_error_free(err);
 		return;
 	}
-	undo_begin();
-	undo_mark(ev);
 	Event *split = NULL;
 	icalcomponent *c = rule_changed ? event_master(ev) : occ_target(&o, scope, &split);
 	if (!c) {
-		undo_end();
 		return;
 	}
 	if (text) {
@@ -331,7 +324,6 @@ static void commit(Ed *e)
 		window_status(err->message, TRUE);
 		g_clear_error(&err);
 	}
-	undo_end();
 	window_select(NULL);
 	window_refresh();
 	window_sync(FALSE);

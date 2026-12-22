@@ -89,3 +89,5 @@ They're tested on the forge VM against a local Radicale, with made-up test users
 - Tests: `scripts/tests/calendar-invite.py G4-CALENDAR`; `scripts/tests/mail-invite.sh BAR-TEST DIR` (the bar, with a screen).
 - A save first checks that the file is the one that was read (`event_current`): Mail's `--answer` and syncing write the same files, and
   the window hears of it up to a second later.
+- Undo and redo are `fileundo.h`, the same as in Reminders and Contacts: a step is undone only if every file is still as that step
+  left it, and a deletion only if the event isn't back since under another name or in another calendar (`file_undo_where`).

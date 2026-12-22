@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Undo and redo for programs that keep each thing in a small file of its own (Reminders, Contacts): what a
+/* Undo and redo for programs that keep each thing in a small file of its own (Reminders, Contacts, Calendar): what a
  * change did to the files is put back, or done again.
  *
  *   file_undo_start()             from here on, what's changed can be undone (a window's; a daemon doesn't)
@@ -10,6 +10,8 @@
  *   file_undo(redo, wrote, &path) wrote(p) is called for each file written or removed: read it again;
  *                                 path: the last one written, or NULL
  * A file changed since by something else (a sync, another program) is left alone: FILE_UNDO_CHANGED.
+ * So is one deleted here that's back since under another name (moved to another calendar on another device, say),
+ * if the program says where a thing is: file_undo_where = f. There would be two of it.
  * GLib only. The file that keeps the files says #define FILE_UNDO_CODE first; others get only the results'
  * names. Shared by the apps that need it (a copy in each, like g4menu.h). */
 #ifndef FILEUNDO_H
@@ -27,6 +29,7 @@ typedef enum { FILE_UNDO_NONE, FILE_UNDO_DONE, FILE_UNDO_CHANGED, FILE_UNDO_FAIL
 typedef struct {
 	char *path;
 	GBytes *before, *after;         /* NULL: there was no file */
+	char *twin;                     /* deleted, and there was another with its UID: that one */
 } FileChange;
 
 typedef struct {
@@ -43,11 +46,14 @@ static FileStep *fundo_step;            /* the one being made */
 static guint fundo_source;
 static const char *fundo_tag;
 static int fundo_seconds;
+/* The file with this UID, other than NOT; NULL: none. The caller frees it. */
+static char *(*file_undo_where)(const char *uid, const char *not);
 
 static void fundo_change_free(gpointer p)
 {
 	FileChange *c = p;
 	g_free(c->path);
+	g_free(c->twin);
 	g_clear_pointer(&c->before, g_bytes_unref);
 	g_clear_pointer(&c->after, g_bytes_unref);
 	g_free(c);
@@ -66,6 +72,27 @@ static GBytes *fundo_contents(const char *path)
 	return g_file_get_contents(path, &s, &n, NULL) ? g_bytes_new_take(s, n) : NULL;
 }
 
+/* Where the thing WHAT was (the file at PATH) is now, if not there. */
+static char *fundo_where(GBytes *what, const char *path)
+{
+	if (!file_undo_where || !what)
+		return NULL;
+	g_autofree char *s = g_strndup(g_bytes_get_data(what, NULL), g_bytes_get_size(what)), *uid = NULL;
+	for (char *p = s; p && !uid; p = strchr(p, '\n')) {
+		p += *p == '\n';
+		if (g_ascii_strncasecmp(p, "UID", 3) || (p[3] != ':' && p[3] != ';') || !(p = strchr(p, ':')))
+			continue;
+		GString *u = g_string_new(NULL);
+		for (p++; *p && (*p != '\n' || p[1] == ' ' || p[1] == '\t'); p++)       /* (a long line is folded) */
+			if (*p == '\n')
+				p++;
+			else if (*p != '\r')
+				g_string_append_c(u, *p);
+		uid = g_string_free(u, FALSE);
+	}
+	return uid && *uid ? file_undo_where(uid, path) : NULL;
+}
+
 static gboolean fundo_same(GBytes *a, GBytes *b)
 {
 	return a == b || (a && b && g_bytes_equal(a, b));
@@ -80,6 +107,8 @@ static void fundo_join(FileStep *s, FileChange *c)
 			continue;
 		g_clear_pointer(&o->after, g_bytes_unref);
 		o->after = g_steal_pointer(&c->after);
+		g_free(o->twin);
+		o->twin = g_steal_pointer(&c->twin);
 		fundo_change_free(c);
 		if (fundo_same(o->before, o->after))
 			g_ptr_array_remove_index(s->changes, i);
@@ -138,6 +167,8 @@ static void file_undo_end(FileChange *c)
 		fundo_change_free(c);
 		return;
 	}
+	if (!c->after)
+		c->twin = fundo_where(c->before, c->path);
 	g_queue_clear_full(&fundo_redos, fundo_step_free);
 	if (!fundo_step) {
 		fundo_step = g_new0(FileStep, 1);
@@ -176,7 +207,14 @@ static FileUndoResult file_undo(gboolean redo, void (*wrote)(const char *path), 
 	for (guint i = 0; i < n; i++) {
 		FileChange *c = s->changes->pdata[i];
 		g_autoptr(GBytes) now = fundo_contents(c->path);
-		if (!fundo_same(now, redo ? c->before : c->after)) {
+		gboolean ok = fundo_same(now, redo ? c->before : c->after);
+		if (ok && !redo && !c->after) {
+			g_autofree char *at = fundo_where(c->before, c->path);
+			ok = !at || !g_strcmp0(at, c->twin);
+			for (guint k = 0; k < n && !ok; k++)    /* (moved by this step itself) */
+				ok = !strcmp(((FileChange *)s->changes->pdata[k])->path, at);
+		}
+		if (!ok) {
 			fundo_step_free(s);
 			return FILE_UNDO_CHANGED;
 		}

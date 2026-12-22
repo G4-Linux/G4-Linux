@@ -33,6 +33,7 @@
 #include <gtk/gtk.h>
 #include <libical/ical.h>
 #include "../dav/dav.h"
+#include "fileundo.h"
 
 #define CAL_APP_ID "org.g4linux.Calendar"
 #define CAL_VERSION "1.0"
@@ -208,14 +209,9 @@ gboolean event_save(Event *e, GError **err);
 gboolean event_delete(Event *e, GError **err);
 gboolean event_move_to(Event *e, Calendar *to, GError **err);
 Event *event_find_uid(const char *uid);
-/* Undo: each change keeps what the file held before. Marks between undo_begin and
- * undo_end are undone together. */
-void undo_begin(void);
-void undo_end(void);
-void undo_mark(Event *e);               /* call before changing (or deleting) e */
-void undo_mark_new(const char *path);   /* a file about to be made */
-gboolean undo_last(void);
-gboolean undo_possible(void);
+/* Undo and redo (fileundo.h): what's written or deleted before the main loop's next turn is one step. */
+void store_undo_start(void);            /* (a window's) */
+FileUndoResult store_undo(gboolean redo);
 /* For the daemon: a fresh look at everything. */
 void store_free_all(void);
 

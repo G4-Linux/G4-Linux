@@ -68,7 +68,21 @@ static void undo_wrote(const char *path)
 	}
 }
 
-void rem_undo_start(void) { file_undo_start(); }
+static char *where(const char *uid, const char *not)
+{
+	for (guint i = 0; i < items->len; i++) {
+		Reminder *r = items->pdata[i];
+		if (!strcmp(r->uid, uid) && strcmp(r->path, not) && g_file_test(r->path, G_FILE_TEST_EXISTS))
+			return g_strdup(r->path);
+	}
+	return NULL;
+}
+
+void rem_undo_start(void)
+{
+	file_undo_start();
+	file_undo_where = where;
+}
 void rem_undo_tag(const char *tag) { file_undo_tag(tag, 3); }
 
 FileUndoResult rem_undo(gboolean redo, char **path) { return file_undo(redo, undo_wrote, path); }

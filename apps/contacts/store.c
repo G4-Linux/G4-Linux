@@ -904,12 +904,33 @@ static void undo_wrote(const char *path)
 	}
 }
 
-void store_undo_start(void) { file_undo_start(); }
+static char *where(const char *uid, const char *not)
+{
+	for (guint i = 0; i < books->len; i++) {
+		Book *b = books->pdata[i];
+		for (guint k = 0; k < b->cards->len; k++) {
+			Contact *c = b->cards->pdata[k];
+			if (g_strcmp0(c->uid, uid))
+				continue;
+			g_autofree char *p = g_build_filename(b->dir, c->file, NULL);
+			if (strcmp(p, not) && g_file_test(p, G_FILE_TEST_EXISTS))
+				return g_steal_pointer(&p);
+		}
+	}
+	return NULL;
+}
+
+void store_undo_start(void)
+{
+	file_undo_start();
+	file_undo_where = where;
+}
 
 FileUndoResult store_undo(gboolean redo, char **uid)
 {
 	*uid = NULL;
 	g_autofree char *path = NULL;
+	store_rescan();                         /* (what others have written is known first) */
 	FileUndoResult r = file_undo(redo, undo_wrote, &path);
 	if (r != FILE_UNDO_DONE)
 		return r;

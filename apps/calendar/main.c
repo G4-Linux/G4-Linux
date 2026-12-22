@@ -186,6 +186,7 @@ static void on_startup(GApplication *app, gpointer u)
 {
 	(void)u;
 	start();
+	store_undo_start();
 	gdk_set_program_class("Calendar");
 	gtk_window_set_default_icon_name("g4-calendar");
 	static const GActionEntry acts[] = {{.name = "show-event", .activate = act_show, .parameter_type = "s"}};

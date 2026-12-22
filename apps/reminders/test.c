@@ -19,6 +19,7 @@ static void turn(void)
 static FileUndoResult go(gboolean redo)
 {
 	g_autofree char *p = NULL;
+	rem_reload();
 	FileUndoResult r = rem_undo(redo, &p);
 	rem_reload();
 	return r;
@@ -128,6 +129,23 @@ static void undo_tests(void)
 	g_autofree char *new = g_strconcat(text, "\r\n", NULL);
 	g_file_set_contents(path, new, -1, NULL);
 	CHECK(go(FALSE) == FILE_UNDO_CHANGED && titled("Soy milk"), "what something else wrote is left alone");
+
+	/* deleted here, and back since in another list (moved there on another device) */
+	{
+		List *l = rem_list_new("Elsewhere", rem_colours[2]);
+		turn();
+		g_autofree char *dir = g_path_get_dirname(add(l, "Something")->path), *there = g_build_filename(dir, "from-a-server.ics", NULL), *ics = NULL;
+		Reminder *x = add(rem_default_list(), "Lemons");
+		g_file_get_contents(x->path, &ics, NULL, NULL);
+		rem_reminder_delete(x);
+		turn();
+		g_file_set_contents(there, ics, -1, NULL);
+		int lemons = 0;
+		CHECK(go(FALSE) == FILE_UNDO_CHANGED, "not made a second one of");
+		for (guint i = 0; i < rem_reminders()->len; i++)
+			lemons += !strcmp(((Reminder *)rem_reminders()->pdata[i])->title, "Lemons");
+		CHECK(lemons == 1, "there's one (%d)", lemons);
+	}
 
 	for (int i = 0; i < 100; i++) {
 		g_autofree char *t = g_strdup_printf("Item %d", i);

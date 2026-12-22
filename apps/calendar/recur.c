@@ -582,7 +582,6 @@ gboolean occ_delete(Occ *o, Scope s, GError **err)
 	icalcomponent *m = root ? master_of(root) : NULL;
 	if (!m)
 		return event_delete(e, err);
-	undo_mark(e);
 	if (s == SCOPE_ONE) {
 		icalcomponent *ov = find_override(root, m, o->rid);
 		if (ov) {
