@@ -374,8 +374,11 @@ GBytes *build_message(Outgoing *m, GError **err)
 	if (!m->msgid)
 		m->msgid = new_message_id(m->from_addr);
 	header_line(o, "Message-ID", m->msgid);
-	if (m->in_reply_to && *m->in_reply_to)
-		header_line(o, "In-Reply-To", m->in_reply_to);
+	if (m->in_reply_to && *m->in_reply_to) {
+		char *sq = str_squash(m->in_reply_to);  /* (somebody else's: with no line's end in it) */
+		header_line(o, "In-Reply-To", sq);
+		g_free(sq);
+	}
 	if (m->references && *m->references) {
 		char *sq = str_squash(m->references);
 		GString *f = g_string_new(NULL);

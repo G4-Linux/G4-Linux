@@ -357,6 +357,27 @@ static void t_html(void)
 	g_free(t);
 }
 
+/* The message answered can have a lone CR in its Message-ID: some servers take one for a line's end, and "." after it for the message's. */
+static void t_lone_ends(void)
+{
+	static const char raw[] = "From: b@example.org\r\nSubject: x\r\nMessage-ID: <a\r.\rMAIL FROM:b@example.org>\r\n"
+				  "References: <c\r.\rd@example.org>\r\n\r\nHello\r.\rthere\r\n";
+	GBytes *in = g_bytes_new_static(raw, sizeof raw - 1);
+	Message *m = mime_parse(in);
+	Outgoing o = {.from_addr = (char *)"a@example.org", .to = (char *)"b@example.org", .subject = m->subject, .body = (char *)"Hello\r.\rthere\n",
+		      .in_reply_to = m->msgid, .references = m->refs};
+	GBytes *b = build_message(&o, NULL);
+	gsize n = 0, lone = 0;
+	const char *d = b ? g_bytes_get_data(b, &n) : NULL;
+	for (gsize i = 0; i < n; i++)
+		lone += (d[i] == '\r' && (i + 1 == n || d[i + 1] != '\n')) || (d[i] == '\n' && (!i || d[i - 1] != '\r'));
+	CHECK(n && g_strstr_len(d, (gssize)n, "In-Reply-To: <a") && !lone, "a reply has whole line ends only (%d lone)", (int)lone);
+	g_bytes_unref(b);
+	g_free(o.msgid);
+	mime_free(m);
+	g_bytes_unref(in);
+}
+
 static void t_build(void)
 {
 	Outgoing o = {0};
@@ -2350,6 +2371,7 @@ int main(int argc, char **argv)
 		t_addresses();
 		t_html();
 		t_build();
+		t_lone_ends();
 		t_imap_parse();
 		t_app_password_units();
 		t_oauth_units();
