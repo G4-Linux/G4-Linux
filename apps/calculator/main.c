@@ -8,6 +8,7 @@
  * more on a G4. */
 #include "calculator.h"
 #include "linger.h"
+#include "g4tr.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +76,7 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
 			usage();
@@ -85,11 +87,11 @@ int main(int argc, char **argv)
 			return 0;
 		}
 		if (!strcmp(argv[i], "--self-test"))
-			return calc_self_test();
+			return calc_self_test() | (calc_region_test() != 0);
 	}
 	/* WM_CLASS ("g4-calculator", "Calculator"): the menu bar calls it Calculator. */
 	g_set_prgname("g4-calculator");
-	g_set_application_name("Calculator");
+	g_set_application_name(_("Calculator"));
 	gdk_set_program_class("Calculator");
 	gboolean unique = have_session_bus() && !g_getenv("G4_CALCULATOR_NO_UNIQUE");
 	calc_app = gtk_application_new(CALC_APP_ID, G_APPLICATION_HANDLES_COMMAND_LINE |

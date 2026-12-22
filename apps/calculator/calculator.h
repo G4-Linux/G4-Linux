@@ -159,6 +159,12 @@ void calc_startup(void);
 /* ---- The paper tape: tape.c ---- */
 
 void tape_add(const char *line, gpointer data);
+
+/* Numbers as the region writes them (region.c); each to be freed */
+const char *calc_point_sign(void);
+char *calc_to_region(const char *s);
+char *calc_from_region(const char *s);
+int calc_region_test(void);
 void tape_clear(void);
 void tape_show(GtkWindow *beside, gboolean on);
 gboolean tape_visible(void);

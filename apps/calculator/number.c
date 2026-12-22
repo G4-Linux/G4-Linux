@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "g4tr.h"
 
 Dec dec_nan(void)
 {
@@ -254,9 +255,9 @@ static void put_whole(GString *s, const char *d, int n, gboolean seps)
 static char *format(Dec x, gboolean seps, int maxsig)
 {
 	if (dec_is_nan(x))
-		return g_strdup("Not a number");
+		return g_strdup(_("Not a number"));
 	if (dec_is_inf(x))
-		return g_strdup("Error");
+		return g_strdup(_("Error"));
 	if (x == 0)
 		return g_strdup("0");
 	gboolean neg = x < 0;

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 /* Each operation's rank: the higher are done first. */
 static const int RANK[OP_COUNT] = {
@@ -131,7 +132,7 @@ static char *value_text(Calc *c)
 char *calc_display(Calc *c)
 {
 	if (c->error)
-		return g_strdup(c->error == ERR_NAN ? "Not a number" : "Error");
+		return g_strdup(c->error == ERR_NAN ? _("Not a number") : _("Error"));
 	if (c->entering)
 		return entry_display(c);
 	return prog(c) ? calc_int_format(c, c->ix, c->base, c->seps) : show(c, c->x, c->seps);
@@ -1190,8 +1191,9 @@ int calc_self_test(void)
 		c.tape = self_tape_add;
 		calc_feed(&c, cases[i].keys);
 		g_autofree char *got = calc_display(&c);
-		gboolean ok = !strcmp(got, cases[i].want);
-		printf("%s  %-44s %s%s%s\n", ok ? "ok  " : "FAIL", cases[i].keys, got, ok ? "" : "   wanted ", ok ? "" : cases[i].want);
+		const char *want = _(cases[i].want);     /* ("Error" is said in the person's language) */
+		gboolean ok = !strcmp(got, want);
+		printf("%s  %-44s %s%s%s\n", ok ? "ok  " : "FAIL", cases[i].keys, got, ok ? "" : "   wanted ", ok ? "" : want);
 		bad += !ok;
 		g_string_free(c.expr, TRUE);
 		g_free(c.cur);

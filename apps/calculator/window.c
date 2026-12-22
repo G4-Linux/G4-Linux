@@ -38,108 +38,108 @@ typedef struct {
 } KeyDef;
 
 static const KeyDef BASIC[] = {
-	{"AC", NULL, K_CLEAR, 0, 0, 0, S_FN, 0, 0, 1, 1, "Clear (Esc)"},
-	{"±", NULL, K_NEG, 0, 0, 0, S_FN, 1, 0, 1, 1, "Change sign (n)"},
-	{"%", NULL, K_PCT, 0, 0, 0, S_FN, 2, 0, 1, 1, "Percent (%)"},
-	{"÷", NULL, K_OP, OP_DIV, 0, 0, S_OP, 3, 0, 1, 1, "Divide (/)"},
+	{"AC", NULL, K_CLEAR, 0, 0, 0, S_FN, 0, 0, 1, 1, N_("Clear (Esc)")},
+	{"±", NULL, K_NEG, 0, 0, 0, S_FN, 1, 0, 1, 1, N_("Change sign (n)")},
+	{"%", NULL, K_PCT, 0, 0, 0, S_FN, 2, 0, 1, 1, N_("Percent (%)")},
+	{"÷", NULL, K_OP, OP_DIV, 0, 0, S_OP, 3, 0, 1, 1, N_("Divide (/)")},
 	{"7", NULL, K_DIGIT, 7, 0, 0, S_DIGIT, 0, 1, 1, 1, NULL},
 	{"8", NULL, K_DIGIT, 8, 0, 0, S_DIGIT, 1, 1, 1, 1, NULL},
 	{"9", NULL, K_DIGIT, 9, 0, 0, S_DIGIT, 2, 1, 1, 1, NULL},
-	{"×", NULL, K_OP, OP_MUL, 0, 0, S_OP, 3, 1, 1, 1, "Multiply (*)"},
+	{"×", NULL, K_OP, OP_MUL, 0, 0, S_OP, 3, 1, 1, 1, N_("Multiply (*)")},
 	{"4", NULL, K_DIGIT, 4, 0, 0, S_DIGIT, 0, 2, 1, 1, NULL},
 	{"5", NULL, K_DIGIT, 5, 0, 0, S_DIGIT, 1, 2, 1, 1, NULL},
 	{"6", NULL, K_DIGIT, 6, 0, 0, S_DIGIT, 2, 2, 1, 1, NULL},
-	{"−", NULL, K_OP, OP_SUB, 0, 0, S_OP, 3, 2, 1, 1, "Subtract (-)"},
+	{"−", NULL, K_OP, OP_SUB, 0, 0, S_OP, 3, 2, 1, 1, N_("Subtract (-)")},
 	{"1", NULL, K_DIGIT, 1, 0, 0, S_DIGIT, 0, 3, 1, 1, NULL},
 	{"2", NULL, K_DIGIT, 2, 0, 0, S_DIGIT, 1, 3, 1, 1, NULL},
 	{"3", NULL, K_DIGIT, 3, 0, 0, S_DIGIT, 2, 3, 1, 1, NULL},
-	{"+", NULL, K_OP, OP_ADD, 0, 0, S_OP, 3, 3, 1, 1, "Add (+)"},
+	{"+", NULL, K_OP, OP_ADD, 0, 0, S_OP, 3, 3, 1, 1, N_("Add (+)")},
 	{"0", NULL, K_DIGIT, 0, 0, 0, S_DIGIT, 0, 4, 2, 1, NULL},
 	{".", NULL, K_POINT, 0, 0, 0, S_DIGIT, 2, 4, 1, 1, NULL},
-	{"=", NULL, K_EQUALS, 0, 0, 0, S_OP, 3, 4, 1, 1, "Equals (Return)"},
+	{"=", NULL, K_EQUALS, 0, 0, 0, S_OP, 3, 4, 1, 1, N_("Equals (Return)")},
 	{NULL, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL},
 };
 
 #define SF (S_FN | S_SMALL)
 static const KeyDef SCIENTIFIC[] = {
-	{"(", NULL, K_OPEN, 0, 0, 0, SF, 0, 0, 1, 1, "Open bracket"},
-	{")", NULL, K_CLOSE, 0, 0, 0, SF, 1, 0, 1, 1, "Close bracket"},
-	{"mc", NULL, K_MEM, MEM_CLEAR, 0, 0, SF, 2, 0, 1, 1, "Clear the memory"},
-	{"m+", NULL, K_MEM, MEM_ADD, 0, 0, SF, 3, 0, 1, 1, "Add to the memory"},
-	{"m−", NULL, K_MEM, MEM_SUB, 0, 0, SF, 4, 0, 1, 1, "Subtract from the memory"},
-	{"mr", NULL, K_MEM, MEM_RECALL, 0, 0, SF, 5, 0, 1, 1, "The number in the memory"},
-	{"2<sup>nd</sup>", NULL, K_SECOND, 0, 0, 0, SF, 0, 1, 1, 1, "The second functions"},
+	{"(", NULL, K_OPEN, 0, 0, 0, SF, 0, 0, 1, 1, N_("Open bracket")},
+	{")", NULL, K_CLOSE, 0, 0, 0, SF, 1, 0, 1, 1, N_("Close bracket")},
+	{"mc", NULL, K_MEM, MEM_CLEAR, 0, 0, SF, 2, 0, 1, 1, N_("Clear the memory")},
+	{"m+", NULL, K_MEM, MEM_ADD, 0, 0, SF, 3, 0, 1, 1, N_("Add to the memory")},
+	{"m−", NULL, K_MEM, MEM_SUB, 0, 0, SF, 4, 0, 1, 1, N_("Subtract from the memory")},
+	{"mr", NULL, K_MEM, MEM_RECALL, 0, 0, SF, 5, 0, 1, 1, N_("The number in the memory")},
+	{"2<sup>nd</sup>", NULL, K_SECOND, 0, 0, 0, SF, 0, 1, 1, 1, N_("The second functions")},
 	{"x<sup>2</sup>", NULL, K_FN, F_SQUARE, 0, 0, SF, 1, 1, 1, 1, NULL},
 	{"x<sup>3</sup>", NULL, K_FN, F_CUBE, 0, 0, SF, 2, 1, 1, 1, NULL},
-	{"x<sup>y</sup>", NULL, K_OP, OP_POW, 0, 0, SF, 3, 1, 1, 1, "x to the power y (^)"},
+	{"x<sup>y</sup>", NULL, K_OP, OP_POW, 0, 0, SF, 3, 1, 1, 1, N_("x to the power y (^)")},
 	{"e<sup>x</sup>", "y<sup>x</sup>", K_FN, F_EXP, K_OP, OP_YPOWX, SF, 4, 1, 1, 1, NULL},
 	{"10<sup>x</sup>", "2<sup>x</sup>", K_FN, F_TENX, K_FN, F_TWOX, SF, 5, 1, 1, 1, NULL},
-	{"<sup>1</sup>/x", NULL, K_FN, F_RECIP, 0, 0, SF, 0, 2, 1, 1, "One over x (r)"},
-	{"<sup>2</sup>√x", NULL, K_FN, F_SQRT, 0, 0, SF, 1, 2, 1, 1, "Square root (q)"},
-	{"<sup>3</sup>√x", NULL, K_FN, F_CBRT, 0, 0, SF, 2, 2, 1, 1, "Cube root"},
-	{"<sup>y</sup>√x", NULL, K_OP, OP_ROOT, 0, 0, SF, 3, 2, 1, 1, "The yth root of x"},
+	{"<sup>1</sup>/x", NULL, K_FN, F_RECIP, 0, 0, SF, 0, 2, 1, 1, N_("One over x (r)")},
+	{"<sup>2</sup>√x", NULL, K_FN, F_SQRT, 0, 0, SF, 1, 2, 1, 1, N_("Square root (q)")},
+	{"<sup>3</sup>√x", NULL, K_FN, F_CBRT, 0, 0, SF, 2, 2, 1, 1, N_("Cube root")},
+	{"<sup>y</sup>√x", NULL, K_OP, OP_ROOT, 0, 0, SF, 3, 2, 1, 1, N_("The yth root of x")},
 	{"ln", "log<sub>y</sub>", K_FN, F_LN, K_OP, OP_LOGY, SF, 4, 2, 1, 1, NULL},
 	{"log<sub>10</sub>", "log<sub>2</sub>", K_FN, F_LOG10, K_FN, F_LOG2, SF, 5, 2, 1, 1, NULL},
-	{"x!", NULL, K_FN, F_FACT, 0, 0, SF, 0, 3, 1, 1, "Factorial (!)"},
+	{"x!", NULL, K_FN, F_FACT, 0, 0, SF, 0, 3, 1, 1, N_("Factorial (!)")},
 	{"sin", "sin<sup>−1</sup>", K_FN, F_SIN, K_FN, F_ASIN, SF, 1, 3, 1, 1, NULL},
 	{"cos", "cos<sup>−1</sup>", K_FN, F_COS, K_FN, F_ACOS, SF, 2, 3, 1, 1, NULL},
 	{"tan", "tan<sup>−1</sup>", K_FN, F_TAN, K_FN, F_ATAN, SF, 3, 3, 1, 1, NULL},
-	{"e", NULL, K_CONST, CONST_E, 0, 0, SF, 4, 3, 1, 1, "The number e"},
-	{"EE", NULL, K_EE, 0, 0, 0, SF, 5, 3, 1, 1, "Times ten to the power (e)"},
-	{"Rad", NULL, K_RADDEG, 0, 0, 0, SF, 0, 4, 1, 1, "Angles in radians or degrees"},
+	{"e", NULL, K_CONST, CONST_E, 0, 0, SF, 4, 3, 1, 1, N_("The number e")},
+	{"EE", NULL, K_EE, 0, 0, 0, SF, 5, 3, 1, 1, N_("Times ten to the power (e)")},
+	{N_("Rad"), NULL, K_RADDEG, 0, 0, 0, SF, 0, 4, 1, 1, N_("Angles in radians or degrees")},
 	{"sinh", "sinh<sup>−1</sup>", K_FN, F_SINH, K_FN, F_ASINH, SF, 1, 4, 1, 1, NULL},
 	{"cosh", "cosh<sup>−1</sup>", K_FN, F_COSH, K_FN, F_ACOSH, SF, 2, 4, 1, 1, NULL},
 	{"tanh", "tanh<sup>−1</sup>", K_FN, F_TANH, K_FN, F_ATANH, SF, 3, 4, 1, 1, NULL},
-	{"π", NULL, K_CONST, CONST_PI, 0, 0, SF, 4, 4, 1, 1, "Pi (p)"},
-	{"Rand", NULL, K_CONST, CONST_RAND, 0, 0, SF, 5, 4, 1, 1, "A random number between 0 and 1"},
+	{"π", NULL, K_CONST, CONST_PI, 0, 0, SF, 4, 4, 1, 1, N_("Pi (p)")},
+	{N_("Rand"), NULL, K_CONST, CONST_RAND, 0, 0, SF, 5, 4, 1, 1, N_("A random number between 0 and 1")},
 	{NULL, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL},
 };
 
 static const KeyDef PROGRAMMER[] = {
-	{"AND", NULL, K_OP, OP_AND, 0, 0, SF, 0, 0, 1, 1, "AND (&amp;)"},
+	{"AND", NULL, K_OP, OP_AND, 0, 0, SF, 0, 0, 1, 1, N_("AND (&amp;)")},
 	{"OR", NULL, K_OP, OP_OR, 0, 0, SF, 1, 0, 1, 1, "OR (|)"},
 	{"D", NULL, K_DIGIT, 13, 0, 0, S_DIGIT, 2, 0, 1, 1, NULL},
 	{"E", NULL, K_DIGIT, 14, 0, 0, S_DIGIT, 3, 0, 1, 1, NULL},
 	{"F", NULL, K_DIGIT, 15, 0, 0, S_DIGIT, 4, 0, 1, 1, NULL},
-	{"AC", NULL, K_CLEAR_ALL, 0, 0, 0, SF, 5, 0, 1, 1, "Clear all (Esc)"},
-	{"C", NULL, K_CLEAR_ENTRY, 0, 0, 0, SF, 6, 0, 1, 1, "Clear the number"},
-	{"÷", NULL, K_OP, OP_DIV, 0, 0, S_OP, 7, 0, 1, 1, "Divide (/)"},
+	{"AC", NULL, K_CLEAR_ALL, 0, 0, 0, SF, 5, 0, 1, 1, N_("Clear all (Esc)")},
+	{"C", NULL, K_CLEAR_ENTRY, 0, 0, 0, SF, 6, 0, 1, 1, N_("Clear the number")},
+	{"÷", NULL, K_OP, OP_DIV, 0, 0, S_OP, 7, 0, 1, 1, N_("Divide (/)")},
 	{"NOR", NULL, K_OP, OP_NOR, 0, 0, SF, 0, 1, 1, 1, NULL},
 	{"XOR", NULL, K_OP, OP_XOR, 0, 0, SF, 1, 1, 1, 1, "XOR (^)"},
 	{"A", NULL, K_DIGIT, 10, 0, 0, S_DIGIT, 2, 1, 1, 1, NULL},
 	{"B", NULL, K_DIGIT, 11, 0, 0, S_DIGIT, 3, 1, 1, 1, NULL},
 	{"C", NULL, K_DIGIT, 12, 0, 0, S_DIGIT, 4, 1, 1, 1, NULL},
-	{"RoL", NULL, K_FN, F_ROL, 0, 0, SF, 5, 1, 1, 1, "Rotate left one bit"},
-	{"RoR", NULL, K_FN, F_ROR, 0, 0, SF, 6, 1, 1, 1, "Rotate right one bit"},
-	{"×", NULL, K_OP, OP_MUL, 0, 0, S_OP, 7, 1, 1, 1, "Multiply (*)"},
-	{"&lt;&lt;", NULL, K_FN, F_SHL1, 0, 0, SF, 0, 2, 1, 1, "Shift left one bit"},
-	{"&gt;&gt;", NULL, K_FN, F_SHR1, 0, 0, SF, 1, 2, 1, 1, "Shift right one bit"},
+	{"RoL", NULL, K_FN, F_ROL, 0, 0, SF, 5, 1, 1, 1, N_("Rotate left one bit")},
+	{"RoR", NULL, K_FN, F_ROR, 0, 0, SF, 6, 1, 1, 1, N_("Rotate right one bit")},
+	{"×", NULL, K_OP, OP_MUL, 0, 0, S_OP, 7, 1, 1, 1, N_("Multiply (*)")},
+	{"&lt;&lt;", NULL, K_FN, F_SHL1, 0, 0, SF, 0, 2, 1, 1, N_("Shift left one bit")},
+	{"&gt;&gt;", NULL, K_FN, F_SHR1, 0, 0, SF, 1, 2, 1, 1, N_("Shift right one bit")},
 	{"7", NULL, K_DIGIT, 7, 0, 0, S_DIGIT, 2, 2, 1, 1, NULL},
 	{"8", NULL, K_DIGIT, 8, 0, 0, S_DIGIT, 3, 2, 1, 1, NULL},
 	{"9", NULL, K_DIGIT, 9, 0, 0, S_DIGIT, 4, 2, 1, 1, NULL},
-	{"NOT", NULL, K_FN, F_NOT, 0, 0, SF, 5, 2, 1, 1, "NOT: every bit flipped, the one's complement (~)"},
-	{"2's", NULL, K_FN, F_TWOS, 0, 0, SF, 6, 2, 1, 1, "Two's complement"},
-	{"−", NULL, K_OP, OP_SUB, 0, 0, S_OP, 7, 2, 1, 1, "Subtract (-)"},
-	{"X&lt;&lt;Y", NULL, K_OP, OP_SHL, 0, 0, SF, 0, 3, 1, 1, "Shift x left y bits (&lt;)"},
-	{"X&gt;&gt;Y", NULL, K_OP, OP_SHR, 0, 0, SF, 1, 3, 1, 1, "Shift x right y bits (&gt;)"},
+	{"NOT", NULL, K_FN, F_NOT, 0, 0, SF, 5, 2, 1, 1, N_("NOT: every bit flipped, the one's complement (~)")},
+	{"2's", NULL, K_FN, F_TWOS, 0, 0, SF, 6, 2, 1, 1, N_("Two's complement")},
+	{"−", NULL, K_OP, OP_SUB, 0, 0, S_OP, 7, 2, 1, 1, N_("Subtract (-)")},
+	{"X&lt;&lt;Y", NULL, K_OP, OP_SHL, 0, 0, SF, 0, 3, 1, 1, N_("Shift x left y bits (&lt;)")},
+	{"X&gt;&gt;Y", NULL, K_OP, OP_SHR, 0, 0, SF, 1, 3, 1, 1, N_("Shift x right y bits (&gt;)")},
 	{"4", NULL, K_DIGIT, 4, 0, 0, S_DIGIT, 2, 3, 1, 1, NULL},
 	{"5", NULL, K_DIGIT, 5, 0, 0, S_DIGIT, 3, 3, 1, 1, NULL},
 	{"6", NULL, K_DIGIT, 6, 0, 0, S_DIGIT, 4, 3, 1, 1, NULL},
 	{"(", NULL, K_OPEN, 0, 0, 0, SF, 5, 3, 1, 1, NULL},
 	{")", NULL, K_CLOSE, 0, 0, 0, SF, 6, 3, 1, 1, NULL},
-	{"+", NULL, K_OP, OP_ADD, 0, 0, S_OP, 7, 3, 1, 1, "Add (+)"},
-	{"<span size='small'>byte flip</span>", NULL, K_FN, F_BYTEFLIP, 0, 0, SF, 0, 4, 1, 1, "The bytes in the other order (big- and little-endian)"},
-	{"<span size='small'>word flip</span>", NULL, K_FN, F_WORDFLIP, 0, 0, SF, 1, 4, 1, 1, "The 16-bit words in the other order"},
+	{"+", NULL, K_OP, OP_ADD, 0, 0, S_OP, 7, 3, 1, 1, N_("Add (+)")},
+	{"<span size='small'>byte flip</span>", NULL, K_FN, F_BYTEFLIP, 0, 0, SF, 0, 4, 1, 1, N_("The bytes in the other order (big- and little-endian)")},
+	{"<span size='small'>word flip</span>", NULL, K_FN, F_WORDFLIP, 0, 0, SF, 1, 4, 1, 1, N_("The 16-bit words in the other order")},
 	{"1", NULL, K_DIGIT, 1, 0, 0, S_DIGIT, 2, 4, 1, 1, NULL},
 	{"2", NULL, K_DIGIT, 2, 0, 0, S_DIGIT, 3, 4, 1, 1, NULL},
 	{"3", NULL, K_DIGIT, 3, 0, 0, S_DIGIT, 4, 4, 1, 1, NULL},
-	{"mod", NULL, K_OP, OP_MOD, 0, 0, SF, 5, 4, 1, 1, "The remainder (%)"},
-	{"±", NULL, K_NEG, 0, 0, 0, SF, 6, 4, 1, 1, "Change sign (n)"},
-	{"=", NULL, K_EQUALS, 0, 0, 0, S_OP, 7, 4, 1, 2, "Equals (Return)"},
+	{"mod", NULL, K_OP, OP_MOD, 0, 0, SF, 5, 4, 1, 1, N_("The remainder (%)")},
+	{"±", NULL, K_NEG, 0, 0, 0, SF, 6, 4, 1, 1, N_("Change sign (n)")},
+	{"=", NULL, K_EQUALS, 0, 0, 0, S_OP, 7, 4, 1, 2, N_("Equals (Return)")},
 	{"FF", NULL, K_DIGITS, 1, 0, 0, SF, 0, 5, 1, 1, NULL},
 	{"00", NULL, K_DIGITS, 0, 0, 0, SF, 1, 5, 1, 1, NULL},
 	{"0", NULL, K_DIGIT, 0, 0, 0, S_DIGIT, 2, 5, 3, 1, NULL},
-	{"⌫", NULL, K_BACK, 0, 0, 0, SF, 5, 5, 2, 1, "Delete the last digit (Backspace)"},
+	{"⌫", NULL, K_BACK, 0, 0, 0, SF, 5, 5, 2, 1, N_("Delete the last digit (Backspace)")},
 	{NULL, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL},
 };
 
@@ -351,7 +351,7 @@ static GtkWidget *make_key(const KeyDef *k, int h)
 {
 	GtkWidget *b = gtk_button_new();
 	GtkWidget *l = gtk_label_new(NULL);
-	gtk_label_set_markup(GTK_LABEL(l), k->label);
+	gtk_label_set_markup(GTK_LABEL(l), k->kind == K_POINT ? calc_point_sign() : _(k->label));
 	gtk_container_add(GTK_CONTAINER(b), l);
 	add_class(b, "key");
 	int style = k->style & ~S_SMALL;
@@ -362,7 +362,7 @@ static GtkWidget *make_key(const KeyDef *k, int h)
 	gtk_widget_set_focus_on_click(b, FALSE);
 	gtk_widget_set_size_request(b, KEY_W * k->w + (k->w - 1), h * k->h + (k->h - 1));
 	if (k->tip)
-		gtk_widget_set_tooltip_markup(b, k->tip);
+		gtk_widget_set_tooltip_markup(b, _(k->tip));
 	g_object_set_data(G_OBJECT(b), "def", (gpointer)k);
 	g_signal_connect(b, "clicked", G_CALLBACK(on_key_clicked), NULL);
 	return b;
@@ -404,7 +404,7 @@ static gboolean draw_display(GtkWidget *wd, cairo_t *cr, gpointer data)
 	int w = gtk_widget_get_allocated_width(wd), h = gtk_widget_get_allocated_height(wd);
 	ink(cr, 0x37393c, 1);
 	cairo_paint(cr);
-	g_autofree char *text = calc_display(&calc);
+	g_autofree char *plain = calc_display(&calc), *text = calc.error ? g_strdup(plain) : calc_to_region(plain);
 	gboolean prog = calc.mode == MODE_PROGRAMMER;
 	double px = prog ? 36 : 50, room = w - 2 * 14;
 	PangoLayout *l = text_layout(wd, text, DIGITS_FONT, PANGO_WEIGHT_ULTRALIGHT, px);
@@ -430,18 +430,18 @@ static gboolean draw_display(GtkWidget *wd, cairo_t *cr, gpointer data)
 		for (int i = 0; i < 3 && !calc.error; i++) {
 			if (BASES[i] == calc.base)
 				continue;
-			g_autofree char *n = calc_int_format(&calc, v, BASES[i], TRUE);
+			g_autofree char *plain = calc_int_format(&calc, v, BASES[i], TRUE), *n = calc_to_region(plain);
 			g_string_append_printf(note, "%s%s  %s", note->len ? "     " : "", BASES[i] == 16 ? "HEX" : BASES[i] == 10 ? "DEC" : "OCT", n);
 		}
 	} else {
 		if (calc.mode == MODE_SCIENTIFIC && !calc.degrees)
-			g_string_append(note, "Rad");
+			g_string_append(note, _("Rad"));
 		if (calc.have_memory && calc.mode == MODE_SCIENTIFIC)
 			g_string_append_printf(note, "%sM", note->len ? "   " : "");
 	}
 	int open = calc_open_brackets(&calc);
 	if (open)
-		g_string_append_printf(note, "%s%s", note->len ? "   " : "", open == 1 ? "( open" : "(( open");
+		g_string_append_printf(note, "%s%s", note->len ? "   " : "", open == 1 ? _("( open") : _("(( open"));
 	if (note->len) {
 		PangoLayout *n = text_layout(wd, note->str, "Inter", PANGO_WEIGHT_NORMAL, 11);
 		pango_layout_set_ellipsize(n, PANGO_ELLIPSIZE_END);
@@ -457,7 +457,7 @@ static gboolean draw_display(GtkWidget *wd, cairo_t *cr, gpointer data)
 
 static void copy_number(void)
 {
-	g_autofree char *t = calc_copy_text(&calc);
+	g_autofree char *plain = calc_copy_text(&calc), *t = plain ? calc_to_region(plain) : NULL;
 	if (!t) {
 		gtk_widget_error_bell(GTK_WIDGET(W->win));
 		return;
@@ -471,7 +471,8 @@ static void on_paste_text(GtkClipboard *cb, const char *text, gpointer data)
 	(void)data;
 	if (!W)
 		return;
-	if (!calc_paste(&calc, text))
+	g_autofree char *number = calc_from_region(text);
+	if (!calc_paste(&calc, number))
 		gtk_widget_error_bell(GTK_WIDGET(W->win));
 	refresh();
 }
@@ -596,27 +597,27 @@ static GtkWidget *make_strip(void)
 	add_class(bases, "linked");
 	GSList *g = NULL;
 	static const char *const bname[3] = {"Hex", "Dec", "Oct"};
-	static const char *const btip[3] = {"Hexadecimal, base 16", "Decimal, base 10", "Octal, base 8"};
+	static const char *const btip[3] = {N_("Hexadecimal, base 16"), N_("Decimal, base 10"), N_("Octal, base 8")};
 	for (int i = 0; i < 3; i++) {
-		W->b_base[i] = segment(bases, &g, bname[i], btip[i]);
+		W->b_base[i] = segment(bases, &g, bname[i], _(btip[i]));
 		g_signal_connect(W->b_base[i], "toggled", G_CALLBACK(on_base), GINT_TO_POINTER(BASES[i]));
 	}
 	GtkWidget *words = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(words, "linked");
 	g = NULL;
 	for (int i = 0; i < 4; i++) {
-		char n[8], tip[48];
+		char n[8];
 		g_snprintf(n, sizeof n, "%d", WORDS[i]);
-		g_snprintf(tip, sizeof tip, "Numbers of %d bits", WORDS[i]);
+		g_autofree char *tip = g_strdup_printf(_("Numbers of %d bits"), WORDS[i]);
 		W->b_bits[i] = segment(words, &g, n, tip);
 		g_signal_connect(W->b_bits[i], "toggled", G_CALLBACK(on_bits), GINT_TO_POINTER(WORDS[i]));
 	}
-	W->b_signed = gtk_toggle_button_new_with_label("Signed");
+	W->b_signed = gtk_toggle_button_new_with_label(_("Signed"));
 	gtk_widget_set_can_focus(W->b_signed, FALSE);
 	gtk_widget_set_focus_on_click(W->b_signed, FALSE);
-	gtk_widget_set_tooltip_text(W->b_signed, "The top bit is the sign (two's complement)");
+	gtk_widget_set_tooltip_text(W->b_signed, _("The top bit is the sign (two's complement)"));
 	g_signal_connect(W->b_signed, "toggled", G_CALLBACK(on_signed), NULL);
-	GtkWidget *bits_label = gtk_label_new("bits");
+	GtkWidget *bits_label = gtk_label_new(_("bits"));
 	add_class(bits_label, "dim");
 	gtk_box_pack_start(GTK_BOX(strip), bases, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(strip), W->b_signed, FALSE, FALSE, 0);
@@ -638,9 +639,9 @@ static void refresh(void)
 		const KeyDef *k = def_of(b);
 		GtkWidget *l = gtk_bin_get_child(GTK_BIN(b));
 		if (k->kind == K_CLEAR)
-			gtk_label_set_text(GTK_LABEL(l), calc_shows_c(&calc) ? "C" : "AC");
+			gtk_label_set_text(GTK_LABEL(l), calc_shows_c(&calc) ? "C" : _("AC"));
 		else if (k->kind == K_RADDEG)
-			gtk_label_set_text(GTK_LABEL(l), calc.degrees ? "Rad" : "Deg");
+			gtk_label_set_text(GTK_LABEL(l), calc.degrees ? _("Rad") : _("Deg"));
 		else if (k->label2)
 			gtk_label_set_markup(GTK_LABEL(l), calc.second ? k->label2 : k->label);
 		if (k->kind == K_SECOND)
@@ -913,12 +914,12 @@ static void on_context_mode(GtkMenuItem *mi, gpointer data)
 static GtkWidget *context_menu(void)
 {
 	GtkWidget *m = gtk_menu_new();
-	item(m, "Copy", GDK_KEY_c, C, cmd_copy);
-	item(m, "Paste", GDK_KEY_v, C, cmd_paste);
+	item(m, _("Copy"), GDK_KEY_c, C, cmd_copy);
+	item(m, _("Paste"), GDK_KEY_v, C, cmd_paste);
 	line(m);
-	static const char *const names[MODE_COUNT] = {"Basic", "Scientific", "Programmer"};
+	static const char *const names[MODE_COUNT] = {N_("Basic"), N_("Scientific"), N_("Programmer")};
 	for (int i = 0; i < MODE_COUNT; i++) {
-		GtkWidget *mi = gtk_check_menu_item_new_with_label(names[i]);
+		GtkWidget *mi = gtk_check_menu_item_new_with_label(_(names[i]));
 		gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(mi), TRUE);
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), calc.mode == i);
 		gtk_accel_label_set_accel(GTK_ACCEL_LABEL(gtk_bin_get_child(GTK_BIN(mi))), GDK_KEY_1 + i, C);
@@ -926,7 +927,7 @@ static GtkWidget *context_menu(void)
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), mi);
 	}
 	line(m);
-	GtkWidget *t = item(m, tape_visible() ? "Hide Paper Tape" : "Show Paper Tape", GDK_KEY_t, C, toggle_tape);
+	GtkWidget *t = item(m, tape_visible() ? _("Hide Paper Tape") : _("Show Paper Tape"), GDK_KEY_t, C, toggle_tape);
 	(void)t;
 	gtk_widget_show_all(m);
 	gtk_menu_attach_to_widget(GTK_MENU(m), GTK_WIDGET(W->win), NULL);
@@ -1075,7 +1076,7 @@ static gboolean test_step(gpointer data)
 		if (g4_menu_bar_in(W ? W->win : NULL))
 			gtk_menu_shell_deactivate(GTK_MENU_SHELL(g4_menu_bar_in(W ? W->win : NULL)));
 	} else if (!strcmp(c, "display")) {
-		g_autofree char *d = calc_display(&calc);
+		g_autofree char *plain = calc_display(&calc), *d = calc_to_region(plain);
 		g_printerr("g4-calculator: test: display %s\n", d);
 	} else if (!strcmp(c, "quit")) {
 		gtk_widget_destroy(GTK_WIDGET(W->win));
@@ -1115,7 +1116,7 @@ static void window_new(void)
 	W->win = GTK_WINDOW(win);
 	add_class(win, "g4calc");
 	gtk_window_set_icon_name(W->win, "g4-calculator");
-	gtk_window_set_title(W->win, "Calculator");
+	gtk_window_set_title(W->win, _("Calculator"));
 	gtk_window_set_resizable(W->win, FALSE);
 	g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), NULL);
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
@@ -1131,7 +1132,7 @@ static void window_new(void)
 	W->bits = gtk_drawing_area_new();
 	gtk_widget_set_size_request(W->bits, -1, BITS_H);
 	gtk_widget_add_events(W->bits, GDK_BUTTON_PRESS_MASK);
-	gtk_widget_set_tooltip_text(W->bits, "Click a bit to flip it");
+	gtk_widget_set_tooltip_text(W->bits, _("Click a bit to flip it"));
 	g_signal_connect(W->bits, "draw", G_CALLBACK(draw_bits), NULL);
 	g_signal_connect(W->bits, "button-press-event", G_CALLBACK(on_bits_click), NULL);
 	gtk_box_pack_start(GTK_BOX(W->box), W->bits, FALSE, FALSE, 0);

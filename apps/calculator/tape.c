@@ -5,6 +5,7 @@
 #include "calculator.h"
 
 #include <string.h>
+#include "g4tr.h"
 
 static GString *text;                   /* every line, each ending in \n */
 static GtkWidget *win, *view;
@@ -55,9 +56,10 @@ static void scroll_down(void)
 	gtk_text_buffer_delete_mark(buf, m);
 }
 
-void tape_add(const char *line, gpointer data)
+void tape_add(const char *plain, gpointer data)
 {
 	(void)data;
+	g_autofree char *line = calc_to_region(plain);
 	if (!text)
 		text = g_string_new("");
 	g_string_append_printf(text, "%s\n", line);
@@ -135,7 +137,7 @@ static void make(void)
 {
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4tape");
-	gtk_window_set_title(GTK_WINDOW(win), "Paper Tape");
+	gtk_window_set_title(GTK_WINDOW(win), _("Paper Tape"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-calculator");
 	gtk_window_set_default_size(GTK_WINDOW(win), 260, 360);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), NULL);
@@ -160,10 +162,10 @@ static void make(void)
 
 	GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_style_context_add_class(gtk_widget_get_style_context(bottom), "bottom");
-	GtkWidget *clear = gtk_button_new_with_label("Clear");
-	GtkWidget *save = gtk_button_new_with_label("Save As…");
-	GtkWidget *print = gtk_button_new_with_label("Print…");
-	gtk_widget_set_tooltip_text(clear, "Clear the tape");
+	GtkWidget *clear = gtk_button_new_with_label(_("Clear"));
+	GtkWidget *save = gtk_button_new_with_label(_("Save As…"));
+	GtkWidget *print = gtk_button_new_with_label(_("Print…"));
+	gtk_widget_set_tooltip_text(clear, _("Clear the tape"));
 	g_signal_connect(clear, "clicked", G_CALLBACK(on_clear), NULL);
 	g_signal_connect(save, "clicked", G_CALLBACK(on_save), NULL);
 	g_signal_connect(print, "clicked", G_CALLBACK(on_print), NULL);
@@ -223,11 +225,11 @@ gboolean tape_save_to(const char *path, GError **error)
 
 void tape_save_as(GtkWindow *parent)
 {
-	GtkWidget *d = gtk_file_chooser_dialog_new("Save Paper Tape", parent, GTK_FILE_CHOOSER_ACTION_SAVE,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(_("Save Paper Tape"), parent, GTK_FILE_CHOOSER_ACTION_SAVE,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Save"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
-	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d), "Paper Tape.txt");
+	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d), _("Paper Tape.txt"));
 	const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
 	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d), docs ? docs : g_get_home_dir());
 	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
@@ -235,9 +237,9 @@ void tape_save_as(GtkWindow *parent)
 		GError *err = NULL;
 		if (path && !tape_save_to(path, &err)) {
 			GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
-							      "The paper tape couldn't be saved.");
+							      _("The paper tape couldn't be saved."));
 			gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", err->message);
-			gtk_window_set_title(GTK_WINDOW(m), "Calculator");
+			gtk_window_set_title(GTK_WINDOW(m), _("Calculator"));
 			gtk_dialog_run(GTK_DIALOG(m));
 			gtk_widget_destroy(m);
 			g_clear_error(&err);
@@ -285,7 +287,7 @@ static void on_draw(GtkPrintOperation *op, GtkPrintContext *pc, int page, gpoint
 	Job *j = data;
 	cairo_t *cr = gtk_print_context_get_cairo_context(pc);
 	cairo_set_source_rgb(cr, 0, 0, 0);
-	PangoLayout *head = print_layout(pc, "Calculator: Paper Tape", TRUE);
+	PangoLayout *head = print_layout(pc, _("Calculator: Paper Tape"), TRUE);
 	cairo_move_to(cr, 0, 0);
 	pango_cairo_show_layout(cr, head);
 	g_object_unref(head);
@@ -308,7 +310,7 @@ static gboolean run_print(GtkWindow *parent, const char *pdf)
 	while (j.n > 0 && !j.lines[j.n - 1][0])
 		j.n--;
 	GtkPrintOperation *op = gtk_print_operation_new();
-	gtk_print_operation_set_job_name(op, "Paper Tape");
+	gtk_print_operation_set_job_name(op, _("Paper Tape"));
 	gtk_print_operation_set_unit(op, GTK_UNIT_POINTS);
 	gtk_print_operation_set_embed_page_setup(op, TRUE);
 	g_signal_connect(op, "begin-print", G_CALLBACK(on_begin), &j);
@@ -320,9 +322,9 @@ static gboolean run_print(GtkWindow *parent, const char *pdf)
 								   : GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, parent, &err);
 	if (r == GTK_PRINT_OPERATION_RESULT_ERROR && !pdf) {
 		GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
-						      "The paper tape couldn't be printed.");
+						      _("The paper tape couldn't be printed."));
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", err ? err->message : "");
-		gtk_window_set_title(GTK_WINDOW(m), "Calculator");
+		gtk_window_set_title(GTK_WINDOW(m), _("Calculator"));
 		gtk_dialog_run(GTK_DIALOG(m));
 		gtk_widget_destroy(m);
 	}

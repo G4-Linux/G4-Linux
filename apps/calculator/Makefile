@@ -13,7 +13,7 @@ PKGS = gtk+-3.0
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-SRC = main.c number.c engine.c window.c tape.c
+SRC = main.c number.c engine.c window.c tape.c region.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-calculator
@@ -21,7 +21,8 @@ all: g4-calculator
 g4-calculator: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-$(OBJ): calculator.h Makefile
+$(OBJ): calculator.h g4tr.h Makefile
+window.o: g4menu.h
 main.o: linger.h
 
 check: g4-calculator
