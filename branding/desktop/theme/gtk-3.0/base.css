@@ -89,7 +89,9 @@ tooltip * { color: @g4_text; background-color: transparent; padding: 1px; }
 button, spinbutton button, combobox button, filechooser button {
 	min-height: 18px; padding: 3px 11px; border: 1px solid @g4_border; border-radius: 6px;
 	background-color: @g4_control; background-image: none; color: @g4_text; box-shadow: 0 1px 1px @g4_shadow; }
-button:hover { background-color: @g4_control_hover; background-image: none; }
+/* (under the pointer, every colour again: widgets.css has GTK's own there, dark words and a white edge) */
+button:hover { background-color: @g4_control_hover; background-image: none; border-color: @g4_border; color: @g4_text; box-shadow: 0 1px 1px @g4_shadow; text-shadow: none; -gtk-icon-shadow: none; }
+spinbutton:not(.vertical) button:hover { background-color: @g4_hover; color: @g4_text; }
 button:active, button:checked { background-color: @g4_control_active; background-image: none; color: @g4_text; box-shadow: none; }
 button:disabled { background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
 button:disabled label { color: @g4_text_disabled; }
@@ -106,7 +108,7 @@ button.suggested-action:disabled label, button.default:disabled label { color: @
 button.image-button { padding: 3px 6px; }
 button.flat, toolbar button, .toolbar button, .flat, button.link, infobar button.close, tab button {
 	background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }
-button.flat:hover, toolbar button:hover, .toolbar button:hover { background-color: @g4_hover; border-color: transparent; }
+button.flat:hover, toolbar button:hover, .toolbar button:hover { background-color: @g4_hover; border-color: transparent; box-shadow: none; }
 button.flat:active, toolbar button:active, button.flat:checked, toolbar button:checked { background-color: @g4_control_active; border-color: transparent; }
 toolbar button:disabled, button.flat:disabled { background-color: transparent; border-color: transparent; }
 buttonbox.linked button, .linked > button { border-radius: 0; }
