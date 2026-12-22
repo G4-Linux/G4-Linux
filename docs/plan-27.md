@@ -129,7 +129,7 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 | Music | planned | Test CD import with a real CD; playlists; iPod sync (the classic iPods G4s were made for). |
 | Text | planned | Printing, spelling, dropping a file on the window. |
 | Pictures | planned | WebP; PDFs (taking MuPDF's place as the viewer). |
-| Browser | in progress | JavaScript 5-13% faster (80259cd); PGO under way; Cloudflare needs WebAssembly, which needs a JIT. Cloudflare's "checking your browser" page (a tester); JavaScript speed without a JIT. |
+| Browser | in progress | JavaScript 5-13% faster (80259cd); PGO under way; Cloudflare needs WebAssembly, which needs a JIT. Cloudflare's "checking your browser" page (reported by a tester); JavaScript speed without a JIT. |
 
 ## 3a. One stack, minimal libraries (the owner's rule, 17 December)
 
@@ -185,5 +185,5 @@ The screensaver work's findings set the rules: no needless clears, an opaque fir
 ## How it's tested
 
 - Testers get each part early, on their own Macs, through Help sessions and test builds, so it's had weeks of use, not days, before anyone else sees it. 2026.12.5 stays the release on Software Update meanwhile.
-- Help sessions on every model that connects. The Mac mini, a tester's PowerBook and the 12-inch are the first three.
+- Help sessions on every model that connects. The Mac mini, a 1.5 GHz PowerBook and the 12-inch are the first three.
 - 27 ships only when it's solid: g4-wm with every program people use (dialogs, menus, full-screen games and video, old Java and Tk programs), sleep, and the Radeons, each used for a while on more than one model. No date until then.
