@@ -786,7 +786,17 @@ typedef struct {
 	char *printer;
 	guint timer;
 	gboolean paused, asking;
+	int setting;            /* pauses and resumes that haven't been answered */
 } Queue;
+
+/* Its window is closed, and nothing more will be told to it. */
+static void queue_free(Queue *qw)
+{
+	if (qw->win || qw->asking || qw->setting)
+		return;
+	g_free(qw->printer);
+	g_free(qw);
+}
 
 typedef struct {
 	int n;
@@ -841,8 +851,7 @@ static void on_queue(GObject *src, GAsyncResult *res, gpointer u)
 		return;
 	if (!qw->win) {
 		queue_scan_free(q);
-		g_free(qw->printer);
-		g_free(qw);
+		queue_free(qw);
 		return;
 	}
 	GtkListBoxRow *sel = gtk_list_box_get_selected_row(GTK_LIST_BOX(qw->list));
@@ -906,14 +915,16 @@ static void on_queue_done(gboolean ok, const char *error, gpointer u)
 	Queue *qw = u;
 	if (!ok && error)
 		message(_("The printer couldn’t be paused or resumed."), error);
-	if (qw->win)
-		queue_refresh(qw);
+	qw->setting--;
+	queue_refresh(qw);
+	queue_free(qw);         /* (if its window was closed meanwhile) */
 }
 
 static void on_pause(GtkButton *b, Queue *qw)
 {
 	(void)b;
 	const char *args[] = {qw->paused ? "printer-resume" : "printer-pause", qw->printer, NULL};
+	qw->setting++;
 	run_helper(args, NULL, on_queue_done, qw);
 }
 
@@ -960,10 +971,7 @@ static void on_queue_destroy(GtkWidget *w, Queue *qw)
 	qw->win = NULL;
 	if (qw->timer)
 		g_source_remove(qw->timer);
-	if (!qw->asking) {
-		g_free(qw->printer);
-		g_free(qw);
-	}
+	queue_free(qw);
 }
 
 static void open_queue(const char *printer, const char *title)

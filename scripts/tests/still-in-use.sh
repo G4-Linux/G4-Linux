@@ -3,7 +3,8 @@
 # A row, a panel or a window that goes while something still uses it. Each program is built with the address
 # sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
 # with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
-#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music]
+#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music] [printers]
+# (printers: with CUPS's headers in /usr/include, or CUPS_INC=/folder/that/has/cups)
 set -u
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/still-in-use.XXXXXX")
@@ -12,7 +13,7 @@ trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
-groups=${*:-photos reminders books music}
+groups=${*:-photos reminders books music printers}
 
 mkdir -p "$W/apps" "$W/bin"
 gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
@@ -82,6 +83,19 @@ for n in "one", "two", "three":
     w = wave.open(sys.argv[1] + "/" + n + ".wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 160000); w.close()
 P
 	hands "Music: Find while Up Next is open" $'wait 3\nrow Songs\nwait 1\nact play\nwait 1\ntip Up Next\nwait 1\nkey Tab\nkey Control+f\nwait 2' "$W/apps/music/g4-music"
+fi
+
+# Settings: a printer's window closed before the helper has answered (or while the password is asked for)
+if want printers; then
+	inc=${CUPS_INC:-/usr/include} pk="gtk+-3.0 gmodule-export-2.0 x11 xrandr xi xkbfile" A=$SRC/apps/settings
+	if [ ! -e "$inc/cups/cups.h" ]; then echo "NOT TESTED: printers (no CUPS headers in $inc)"; else
+		home printers; mkdir "$W/inc"; cp -R "$inc/cups" "$W/inc/"
+		printf '#!/bin/sh\nsleep 3\n' > "$W/bin/pkexec"; chmod +x "$W/bin/pkexec"
+		if gcc -std=gnu11 -O1 -g -fsanitize=address -fno-omit-frame-pointer -I"$A" -I"$W/inc" $(pkg-config --cflags $pk) -o "$W/printer-queue" \
+			"$SRC/scripts/tests/printer-queue.c" "$A/util.c" "$A/ui.c" $(pkg-config --libs $pk) -l:libcups.so.2 -lm > "$W/printers.build" 2>&1; then
+			CUPS_SERVER=$W/no-server hands "Printers: a printer's window closed while it's being paused" $'wait 1\nbutton Pause\nclose\nwait 6' "$W/printer-queue"
+		else tail -5 "$W/printers.build"; no "the printer's window builds"; fi
+	fi
 fi
 
 echo "still-in-use: $pass passed, $fail failed"
