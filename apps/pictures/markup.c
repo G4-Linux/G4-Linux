@@ -4,6 +4,7 @@
  * line width and colour; rotate, crop and size; then undo, Duplicate and Done. The
  * glyphs are drawn here, so they look the same in any icon theme. Signatures are drawn
  * once with the trackpad and kept in ~/.local/share/g4linux/signatures.ini. */
+#include "g4keep.h"
 #include "markup.h"
 
 #include <math.h>
@@ -229,13 +230,14 @@ static char *sig_file(void)
 	return g_build_filename(g_get_user_data_dir(), "g4linux", "signatures.ini", NULL);
 }
 
-static void sigs_load(Markup *m)
+/* FALSE: they're there but can't be read. */
+static gboolean sigs_load(GPtrArray **sigs)
 {
-	m->sigs = g_ptr_array_new_with_free_func((GDestroyNotify)g_array_unref);
+	*sigs = g_ptr_array_new_with_free_func((GDestroyNotify)g_array_unref);
 	g_autofree char *f = sig_file();
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
-		return;
+	if (!g4_keep_load(k, f))
+		return FALSE;
 	g_auto(GStrv) keys = g_key_file_get_keys(k, "Signatures", NULL, NULL);
 	for (char **key = keys; key && *key; key++) {
 		g_autofree char *v = g_key_file_get_string(k, "Signatures", *key, NULL);
@@ -253,18 +255,24 @@ static void sigs_load(Markup *m)
 			MkPt gap = {NAN, NAN};
 			g_array_append_val(a, gap);
 		}
-		g_ptr_array_add(m->sigs, a);
+		g_ptr_array_add(*sigs, a);
 	}
+	return TRUE;
 }
 
-static void sigs_save(Markup *m)
+/* One more, after those in the file: another window may have made one since this one read them. */
+static void sigs_add(GArray *made)
 {
+	g_autoptr(GPtrArray) sigs = NULL;
+	if (!sigs_load(&sigs))
+		return;                 /* (never written over what couldn't be read) */
+	g_ptr_array_add(sigs, g_array_ref(made));
 	g_autofree char *f = sig_file();
 	g_autofree char *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0700);
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	for (guint i = 0; i < m->sigs->len; i++) {
-		GArray *a = m->sigs->pdata[i];
+	for (guint i = 0; i < sigs->len; i++) {
+		GArray *a = sigs->pdata[i];
 		GString *s = g_string_new("");
 		for (guint j = 0; j < a->len; j++) {
 			MkPt p = g_array_index(a, MkPt, j);
@@ -393,7 +401,7 @@ static gboolean make_signature(Markup *m)
 		}
 		g_ptr_array_add(m->sigs, g_array_ref(p.pts));
 		m->sig_chosen = (int)m->sigs->len - 1;
-		sigs_save(m);
+		sigs_add(p.pts);
 		made = TRUE;
 	}
 	g_array_unref(p.pts);
@@ -743,7 +751,7 @@ Markup *markup_new(GtkWindow *parent, const MarkupHooks *hooks, gpointer data)
 	m->shape_tool = T_RECT;
 	m->width_i = 1;
 	gdk_rgba_parse(&m->colour, colour_names[1]);
-	sigs_load(m);
+	sigs_load(&m->sigs);
 
 	GtkWidget *bar = m->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "markup-bar");

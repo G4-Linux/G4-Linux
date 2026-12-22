@@ -32,13 +32,13 @@ all: g4-pictures pdf.so
 g4-pictures: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-$(OBJ): g4save.h jpegmeta.h pictures.h markup.h imgmarkup.h pdf.h Makefile
+$(OBJ): g4save.h g4keep.h jpegmeta.h pictures.h markup.h imgmarkup.h pdf.h Makefile
 window.o: override CFLAGS += -DPDF_MODULE_PATH='"$(MODULE_DIR)/pdf.so"'
 
 pdf.so: $(PDF_OBJ)
 	$(CC) $(PDF_CFLAGS) $(LDFLAGS) -shared -Wl,--as-needed -o $@ $(PDF_OBJ) $(PDF_LIBS)
 
-pdf-%.o: %.c g4save.h pdf.h pdfdoc.h markup.h Makefile
+pdf-%.o: %.c g4save.h g4keep.h pdf.h pdfdoc.h markup.h Makefile
 	$(CC) $(PDF_CFLAGS) -c -o $@ $<
 
 install: all
