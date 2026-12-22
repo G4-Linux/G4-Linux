@@ -328,8 +328,10 @@ n=$(ls "$OUT/packages" | wc -l)
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
 REPOS="repos-$FULL.tar.xz"
-# (Not the forge's scratch folders in G4 Linux's repository: overlay/.shchk and the like.)
-sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
+# (Not the forge's scratch folders in G4 Linux's repository: overlay/.shchk and the like. All of it root's, and only
+# root may write there, whoever's it is here: the updaters unpack it as it is, and Portage runs what's in it as root.)
+sudo tar -C "$BR/var/db/repos" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+  --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
 sign "$OUT/$REPOS"
 
 # ---- 4. What Software Update reads ----

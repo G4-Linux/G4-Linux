@@ -148,8 +148,13 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
 
 # G4 Linux's own package repository, as plain files rather than a bind mount,
 # and the sources of its local packages so they can be rebuilt on the machine.
-# (Not the forge's scratch folders in it, overlay/.shchk and the like.)
-sudo rsync -a --delete --delete-excluded --exclude='/.*' "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
+# (Not the forge's scratch folders in it, overlay/.shchk and the like.) It belongs to root, and only
+# root may write there: Portage runs what's in it as root, and the build machine's own user and group
+# are numbers that a person's account can have on the Mac (the first one's group is 1000).
+sudo rsync -a --chown=root:root --chmod=Du=rwx,Dgo=rx,Fu=rwX,Fgo=rX --delete --delete-excluded --exclude='/.*' \
+  "$ROOT/overlay/" "$IMG/var/db/repos/g4linux/"
+# (And Portage's two folders that were mounted from the build machine: its user's again, 250.)
+sudo chown 250:250 "$IMG/var/cache/binpkgs" "$IMG/var/cache/distfiles"
 # (Never the personal extras' sources: they are Apple's and Broadcom's.)
 for f in "$WORK"/distfiles/g4-*.tar.gz; do
   case "$(basename "$f")" in g4-personal-*) continue ;; esac
