@@ -1,0 +1,139 @@
+nouveau: set the GPU's byte order again on resume
+
+nvkm_device_endianness() switches the GPU's registers to big-endian (PMC_BOOT_1,
+0x000004) on a big-endian CPU, but only when the device is first probed. A GPU that
+loses power in a suspend, or is reset by going from D3hot to D0, comes back
+little-endian: from then on every register nouveau reads or writes on resume is
+byte-swapped, starting with the init scripts that should bring its memory back.
+
+With nouveau.pmac_sleep=1, do it first in nvkm_device_preinit(), which every resume
+goes through (and every start: nothing is written if the order is right already).
+Without it (the default) the GPU isn't touched, and nothing changes.
+
+Found by reading the code, for the GeForce FX Go5200 of the 12-inch PowerBook G4;
+not yet tried on one.
+
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/core/device.h b/drivers/gpu/drm/nouveau/include/nvkm/core/device.h
+index 954a89d..2ab8a2f 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/core/device.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/core/device.h
+@@ -162,4 +162,8 @@ extern const struct nvkm_sclass nvkm_udevice_sclass;
+ #define nvdev_debug(d,f,a...) nvdev_printk((d), DEBUG,   info, f, ##a)
+ #define nvdev_trace(d,f,a...) nvdev_printk((d), TRACE,   info, f, ##a)
+ #define nvdev_spam(d,f,a...)  nvdev_printk((d),  SPAM,    dbg, f, ##a)
++
++#ifdef CONFIG_PPC_PMAC
++extern int nouveau_pmac_sleep;	/* nouveau.pmac_sleep, in nouveau_drm.c */
++#endif
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
+index d5833e7..7d15b4c 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -119,7 +119,7 @@ module_param_named(runpm, nouveau_runtime_pm, int, 0400);
+ #ifdef CONFIG_PPC_PMAC
+ MODULE_PARM_DESC(pmac_sleep, "PowerMacs: let the machine sleep (suspend to RAM) with its "
+ 		 "GeForce, put to sleep and woken with it (default: 0, no)");
+-static int nouveau_pmac_sleep = 0;
++int nouveau_pmac_sleep = 0;
+ module_param_named(pmac_sleep, nouveau_pmac_sleep, int, 0400);
+ #endif
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+index a2ed8c4..9c78e5e 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -2989,6 +2989,37 @@ nvkm_device_fini(struct nvkm_device *device, enum nvkm_suspend_state suspend)
+ 	return ret;
+ }
+ 
++/* returns true if the GPU is in the CPU native byte order */
++static inline bool
++nvkm_device_endianness(struct nvkm_device *device)
++{
++#ifdef __BIG_ENDIAN
++	const bool big_endian = true;
++#else
++	const bool big_endian = false;
++#endif
++
++	/* Read NV_PMC_BOOT_1, and assume non-functional endian switch if it
++	 * doesn't contain the expected values.
++	 */
++	u32 pmc_boot_1 = nvkm_rd32(device, 0x000004);
++	if (pmc_boot_1 && pmc_boot_1 != 0x01000001)
++		return !big_endian; /* Assume GPU is LE in this case. */
++
++	/* 0 means LE and 0x01000001 means BE GPU. Condition is true when
++	 * GPU/CPU endianness don't match.
++	 */
++	if (big_endian == !pmc_boot_1) {
++		nvkm_wr32(device, 0x000004, 0x01000001);
++		nvkm_rd32(device, 0x000000);
++		if (nvkm_rd32(device, 0x000004) != (big_endian ? 0x01000001 : 0x00000000))
++			return !big_endian; /* Assume GPU is LE on any unexpected read-back. */
++	}
++
++	/* CPU/GPU endianness should (hopefully) match. */
++	return true;
++}
++
+ static int
+ nvkm_device_preinit(struct nvkm_device *device)
+ {
+@@ -2999,6 +3030,17 @@ nvkm_device_preinit(struct nvkm_device *device)
+ 	nvdev_trace(device, "preinit running...\n");
+ 	time = ktime_to_us(ktime_get());
+ 
++#ifdef CONFIG_PPC_PMAC
++	/* A GPU that has been powered off or reset since it was probed (a
++	 * suspend) is little-endian again: on a big-endian CPU every register
++	 * would read and write byte-swapped.
++	 */
++	if (nouveau_pmac_sleep && !nvkm_device_endianness(device)) {
++		ret = -ENOSYS;
++		goto fail;
++	}
++#endif
++
+ 	nvkm_intr_unarm(device);
+ 
+ 	if (device->func->preinit) {
+@@ -3107,37 +3149,6 @@ nvkm_device_del(struct nvkm_device **pdevice)
+ 	}
+ }
+ 
+-/* returns true if the GPU is in the CPU native byte order */
+-static inline bool
+-nvkm_device_endianness(struct nvkm_device *device)
+-{
+-#ifdef __BIG_ENDIAN
+-	const bool big_endian = true;
+-#else
+-	const bool big_endian = false;
+-#endif
+-
+-	/* Read NV_PMC_BOOT_1, and assume non-functional endian switch if it
+-	 * doesn't contain the expected values.
+-	 */
+-	u32 pmc_boot_1 = nvkm_rd32(device, 0x000004);
+-	if (pmc_boot_1 && pmc_boot_1 != 0x01000001)
+-		return !big_endian; /* Assume GPU is LE in this case. */
+-
+-	/* 0 means LE and 0x01000001 means BE GPU. Condition is true when
+-	 * GPU/CPU endianness don't match.
+-	 */
+-	if (big_endian == !pmc_boot_1) {
+-		nvkm_wr32(device, 0x000004, 0x01000001);
+-		nvkm_rd32(device, 0x000000);
+-		if (nvkm_rd32(device, 0x000004) != (big_endian ? 0x01000001 : 0x00000000))
+-			return !big_endian; /* Assume GPU is LE on any unexpected read-back. */
+-	}
+-
+-	/* CPU/GPU endianness should (hopefully) match. */
+-	return true;
+-}
+-
+ int
+ nvkm_device_ctor(const struct nvkm_device_func *func,
+ 		 const struct nvkm_device_quirk *quirk,

@@ -7,6 +7,7 @@
 #     the palette for 8-bit screens, the Rage 128's own driver, the eMac's screen; the
 #     15-inch iMac G4 no longer offers a Sleep it can't wake from (0012); cameras as modules.
 #     And a file's resource fork shows on an HFS+ disk (0022).
+#     The Mac's own sleep is in it, and off: nouveau.pmac_sleep=1 or radeon.pmac_sleep=1 (0030-0035).
 # 7.3.9-r3: the CD's HFS+ side writes nothing on a read-only volume (0011).
 # 7.3.9-r2: a quiet start says nothing before the splash: prom_init now reads the boot
 #     arguments (0010 used a phandle test that skipped /chosen on a Mac).

@@ -9,18 +9,18 @@ With nouveau.pmac_sleep=1, nouveau says it (PMAC_FTR_DEVICE_CAN_WAKE) once the
 GPU is up, and quiets and restores the UniNorth AGP bridge around the GPU's own
 suspend and resume, as radeonfb does (pmac_suspend/resume_agp_for_card; nouveau
 leaves AGP off on PowerPC, but the bridge is told all the same). Nothing else is
-new: nouveau already evicts VRAM to system memory and, on resume, posts a GPU it
-finds unposted (its CRTC registers read zero, as after the PMU has cut its power)
-with the BIOS's init scripts. On a PowerMac those are in the image Open Firmware
-keeps (NVDA,BMP): on the 12-inch PowerBook G4 (NV34M, BMP 5.38) it is the first
+new here: nouveau already evicts VRAM to system memory, and posts the GPU with the
+BIOS's init scripts on every resume (0033 has to set its byte order first). On a
+PowerMac those are in the image Open Firmware keeps (NVDA,BMP): on the 12-inch PowerBook G4 (NV34M, BMP 5.38) it is the first
 2947 bytes of the VBIOS, x86 code left out, with all seven init scripts and the
-script, macro and condition tables inside it.
+script, macro and condition tables inside it; they set the PLLs, the memory timings
+and the SDRAM up from nothing.
 
 Off by default until it has been tried on each machine: with it off, nothing
 changes.
 
 diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
-index 6424d0fa1..44316d1a1 100644
+index 6424d0fa..d5833e77 100644
 --- a/drivers/gpu/drm/nouveau/nouveau_drm.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
 @@ -32,6 +32,11 @@
@@ -49,9 +49,9 @@ index 6424d0fa1..44316d1a1 100644
 +#ifdef CONFIG_PPC_PMAC
 +/* A PowerMac's own GeForce (one Open Firmware describes) that can sleep with the
 + * machine: the NV11, NV17/18 and NV34 of PowerBooks, iMacs and eMacs. The PMU's
-+ * sleep may cut its power: on resume nouveau then finds it unposted (its CRTCs read
-+ * zero) and posts it with the init scripts in the BIOS image Open Firmware keeps
-+ * (NVDA,BMP), as for a card no firmware has posted.
++ * sleep may cut its power: nouveau posts a GPU again on every resume, here with the
++ * init scripts in the BIOS image Open Firmware keeps (NVDA,BMP), which set up its
++ * PLLs and memory from nothing.
 + */
 +static bool
 +nouveau_pmac_can_sleep(struct nouveau_drm *drm, struct pci_dev *pdev)
@@ -87,7 +87,7 @@ index 6424d0fa1..44316d1a1 100644
  	pci_disable_device(pdev);
 +#ifdef CONFIG_PPC_PMAC
 +	/* (the UniNorth AGP bridge quiet before the GPU sleeps, as radeonfb has it) */
-+	if (machine_is(powermac))
++	if (nouveau_pmac_sleep && machine_is(powermac))
 +		pmac_suspend_agp_for_card(pdev);
 +#endif
  	pci_set_power_state(pdev, PCI_D3hot);
@@ -98,7 +98,7 @@ index 6424d0fa1..44316d1a1 100644
  		return ret;
  	pci_set_master(pdev);
 +#ifdef CONFIG_PPC_PMAC
-+	if (machine_is(powermac))
++	if (nouveau_pmac_sleep && machine_is(powermac))
 +		pmac_resume_agp_for_card(pdev);
 +#endif
  

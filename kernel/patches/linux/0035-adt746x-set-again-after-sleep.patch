@@ -1,0 +1,59 @@
+therm_adt746x: set the fan controller up again after a sleep
+
+The driver sets the ADT7460/7467's limits once, at probe, and writes a fan speed only
+when it changes. A chip that lost its settings in the Mac's sleep, or that firmware
+reprogrammed on wake, would stay that way. With therm_adt746x.pmac_sleep=1, after a
+freeze (any suspend) the limits are written again and the next speed always is. Without
+it (the default) nothing changes. Not tried on a Mac after a real sleep yet.
+
+diff --git a/drivers/macintosh/therm_adt746x.c b/drivers/macintosh/therm_adt746x.c
+index 1ac29a5..f291a8e 100644
+--- a/drivers/macintosh/therm_adt746x.c
++++ b/drivers/macintosh/therm_adt746x.c
+@@ -72,6 +72,11 @@ module_param(verbose, bool, 0);
+ MODULE_PARM_DESC(verbose,"Verbose log operations "
+ 		 "(default 0)");
+ 
++static int pmac_sleep;
++module_param(pmac_sleep, int, 0400);
++MODULE_PARM_DESC(pmac_sleep,"Set the chip up again after the machine's sleep "
++		 "(default 0)");
++
+ struct thermostat {
+ 	struct i2c_client	*clt;
+ 	u8			temps[3];
+@@ -280,13 +285,33 @@ static void update_fans_speed (struct thermostat *th)
+ 	}
+ }
+ 
++static void set_limit(struct thermostat *th, int i);
++
++/* After a sleep the chip may have lost its settings, or the firmware changed
++ * them: set the limits again, and have the fans' speed really written.
++ */
++static void thermostat_woken(struct thermostat *th)
++{
++	int i;
++
++	if (th->type == ADT7460)
++		write_reg(th, CONFIG_REG, 1);
++	for (i = 0; i < 3; i++)
++		set_limit(th, i);
++	th->last_speed[0] = -2;
++	th->last_speed[1] = -2;
++	th->last_var[0] = -80;
++	th->last_var[1] = -80;
++}
++
+ static int monitor_task(void *arg)
+ {
+ 	struct thermostat* th = arg;
+ 
+ 	set_freezable();
+ 	while(!kthread_should_stop()) {
+-		try_to_freeze();
++		if (try_to_freeze() && pmac_sleep)
++			thermostat_woken(th);
+ 		msleep_interruptible(2000);
+ 
+ #ifndef DEBUG

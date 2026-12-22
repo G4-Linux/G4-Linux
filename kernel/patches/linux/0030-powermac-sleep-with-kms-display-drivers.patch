@@ -11,17 +11,19 @@ Users found sleep worked "with radeonfb compiled in" for this reason.
 - generic_dev_can_wake(): the first time it makes the machine able to sleep, it
   tells the PMU (pmu_sleep_capability_changed()), which sets its ops again so the
   suspend core offers "deep" and makes it the default (unless mem_sleep_default=
-  says otherwise).
+  says otherwise). It is done from a work item: a
+  probe that waited for the suspend core could deadlock with a suspend under way,
+  which waits for probes.
 - /proc/pmu/options takes fake_sleep=1: suspend to RAM then suspends and resumes
   every device, but the PMU isn't asked to sleep (the machine stays on for five
   seconds). It has been in via-pmu all along (__fake_sleep), with no way to set
   it; with it a display driver's sleep and wake can be tried without the risk of
   a machine that never wakes.
 
-Nothing changes until a display driver says the machine can wake (see 0011).
+Nothing changes until a display driver says the machine can wake (see 0031).
 
 diff --git a/arch/powerpc/platforms/powermac/feature.c b/arch/powerpc/platforms/powermac/feature.c
-index 2cc257f75..a8265e511 100644
+index 2cc257f7..66e2db91 100644
 --- a/arch/powerpc/platforms/powermac/feature.c
 +++ b/arch/powerpc/platforms/powermac/feature.c
 @@ -1859,8 +1859,15 @@ generic_dev_can_wake(struct device_node *node, long param, long value)
@@ -42,7 +44,7 @@ index 2cc257f75..a8265e511 100644
  }
  
 diff --git a/drivers/macintosh/via-pmu.c b/drivers/macintosh/via-pmu.c
-index 8c652c150..33b01f1fc 100644
+index 8c652c15..dd89448b 100644
 --- a/drivers/macintosh/via-pmu.c
 +++ b/drivers/macintosh/via-pmu.c
 @@ -166,6 +166,7 @@ static int pmu_version;
@@ -102,7 +104,7 @@ index 8c652c150..33b01f1fc 100644
  static int __init register_pmu_pm_ops(void)
  {
  	if (pmu_kind == PMU_OHARE_BASED)
-@@ -2341,10 +2354,25 @@ static int __init register_pmu_pm_ops(void)
+@@ -2341,10 +2354,34 @@ static int __init register_pmu_pm_ops(void)
  	ppc_md.suspend_disable_irqs = pmac_suspend_disable_irqs;
  	ppc_md.suspend_enable_irqs = pmac_suspend_enable_irqs;
  	suspend_set_ops(&pmu_pm_ops);
@@ -116,20 +118,29 @@ index 8c652c150..33b01f1fc 100644
 + * module, such as radeon, or nouveau) has them worked out again, so that
 + * "deep" (the PMU's sleep) is offered.
 + */
-+void pmu_sleep_capability_changed(void)
++static void pmu_sleep_offer(struct work_struct *work)
 +{
-+	if (!pmu_pm_ops_registered)
-+		return;
 +	suspend_set_ops(&pmu_pm_ops);
 +	if (pmu_sleep_valid(PM_SUSPEND_MEM))
 +		pr_info("PMU: sleep (suspend to RAM) is offered: the display can wake\n");
++}
++static DECLARE_WORK(pmu_sleep_offer_work, pmu_sleep_offer);
++
++/* Called from a display driver's probe: suspend_set_ops() waits for a suspend
++ * under way, which itself waits for probes to finish, so it's done from a
++ * work item rather than here.
++ */
++void pmu_sleep_capability_changed(void)
++{
++	if (pmu_pm_ops_registered)
++		schedule_work(&pmu_sleep_offer_work);
 +}
 +
  device_initcall(register_pmu_pm_ops);
  #endif
  
 diff --git a/include/linux/pmu.h b/include/linux/pmu.h
-index c677442d0..409e9ca05 100644
+index c677442d..409e9ca0 100644
 --- a/include/linux/pmu.h
 +++ b/include/linux/pmu.h
 @@ -87,4 +87,12 @@ extern int pmu_sys_suspended;

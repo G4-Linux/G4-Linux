@@ -1,0 +1,348 @@
+powermac: PMU: a timed wake from sleep, and where a hung sleep stopped
+
+For /proc/pmu/options, on Core99 Macs that can sleep:
+
+- wake_after=N: the next sleep (only) is to end by itself after N seconds. The PMU
+  has a wake timer that Linux never used: Open Firmware's via-pmu/rtc node sets it
+  with command 0x80 and the time (write-wake), and reads it with 0x88 (read-wake);
+  via-pmu's table of command lengths agrees. A Debian user sent both from Linux on
+  an iBook in 2004 (debian-powerpc, 8 June 2004, "Poweron timer on iBook G3"). 0x82,
+  used here to clear it, is inferred from that table and the older Power Manager.
+  That the timer wakes a sleeping G4 is not proven yet. What it reads back is logged.
+- ac_wakeup=1: plugging the power adapter in wakes the Mac too.
+- sleep_trace=1: each stage of a suspend is noted in the PMU's clock, the one thing
+  that survives a forced power-off, as pm_trace does on x86. After a hang the next
+  start logs the stage, and failed_stage and failed_ago give it to programs. The
+  clock is wrong from a hang until it is set again. Off by default.
+
+diff --git a/drivers/macintosh/via-pmu.c b/drivers/macintosh/via-pmu.c
+index dd89448b..fd857a48 100644
+--- a/drivers/macintosh/via-pmu.c
++++ b/drivers/macintosh/via-pmu.c
+@@ -167,6 +167,51 @@ static int drop_interrupts;
+ #if defined(CONFIG_SUSPEND) && defined(CONFIG_PPC32)
+ static int option_lid_wakeup = 1;
+ static int __fake_sleep;
++static int option_ac_wakeup;		/* wake when the power adapter is plugged in */
++static unsigned int option_wake_after;	/* seconds; for the next sleep only */
++static int option_sleep_trace;
++static unsigned int pmu_failed_stage;	/* where the last traced sleep stopped */
++static unsigned int pmu_failed_ago;	/* ... and how long before this start, s */
++
++/*
++ * Sleep tracing. A sleep that hangs leaves nothing behind: the screen is off
++ * and memory is lost with the power. The PMU's clock is kept, so with
++ * sleep_trace=1 in /proc/pmu/options each stage of a suspend is noted in it,
++ * as x86's pm_trace does with its RTC: the clock reads PMU_TRACE_MAGIC, the
++ * stage, then the seconds since (it goes on counting). It is put right as soon
++ * as the suspend ends; meanwhile pmu_get_time() still gives the true time. If
++ * the machine had to be restarted, the next boot finds and reports the stage,
++ * and the clock is wrong until it is set again.
++ */
++#define PMU_TRACE_MAGIC		0x5a000000u	/* (1951, as a date) */
++#define PMU_TRACE_MAGIC_MASK	0xff000000u
++
++enum pmu_sleep_stage {
++	PMU_STAGE_NONE,
++	PMU_STAGE_DEVICES,	/* suspending devices */
++	PMU_STAGE_LATE,		/* ... late, then with interrupts off */
++	PMU_STAGE_PLATFORM,	/* devices suspended; the core next */
++	PMU_STAGE_ENTER,	/* the PMU told to sleep, and asleep, up to... */
++	PMU_STAGE_AWAKE,	/* ... the processor back, the PMU answering */
++	PMU_STAGE_RESUME_NOIRQ,	/* resuming devices, interrupts off, then early */
++	PMU_STAGE_RESUME,	/* resuming devices */
++	PMU_NUM_STAGES
++};
++
++static const char * const pmu_stage_names[PMU_NUM_STAGES] = {
++	[PMU_STAGE_NONE]	 = "none",
++	[PMU_STAGE_DEVICES]	 = "suspending devices",
++	[PMU_STAGE_LATE]	 = "suspending devices, late or with interrupts off",
++	[PMU_STAGE_PLATFORM]	 = "devices suspended, before the PMU's sleep",
++	[PMU_STAGE_ENTER]	 = "going to sleep, asleep, or waking the processor",
++	[PMU_STAGE_AWAKE]	 = "processor awake, before devices resume",
++	[PMU_STAGE_RESUME_NOIRQ] = "resuming devices, interrupts off or early",
++	[PMU_STAGE_RESUME]	 = "resuming devices",
++};
++
++static bool pmu_tracing;	/* the clock holds a stage */
++static u32 pmu_trace_raw;	/* what was last written to the clock... */
++static u32 pmu_trace_true;	/* ... and the time it was then */
+ #endif /* CONFIG_SUSPEND && CONFIG_PPC32 */
+ static unsigned long async_req_locks;
+ 
+@@ -907,7 +952,14 @@ static int pmu_options_proc_show(struct seq_file *m, void *v)
+ 	    pmac_call_feature(PMAC_FTR_SLEEP_STATE,NULL,0,-1) >= 0) {
+ 		seq_printf(m, "lid_wakeup=%d\n", option_lid_wakeup);
+ 		seq_printf(m, "fake_sleep=%d\n", __fake_sleep);
++		seq_printf(m, "ac_wakeup=%d\n", option_ac_wakeup);
++		seq_printf(m, "wake_after=%u\n", option_wake_after);
++		seq_printf(m, "sleep_trace=%d\n", option_sleep_trace);
+ 	}
++	/* (the stage at which the last traced sleep stopped; 0: none did) */
++	if (pmu_kind == PMU_KEYLARGO_BASED)
++		seq_printf(m, "failed_stage=%u\nfailed_ago=%u\n",
++			   pmu_failed_stage, pmu_failed_ago);
+ #endif
+ 	if (pmu_kind == PMU_KEYLARGO_BASED)
+ 		seq_printf(m, "server_mode=%d\n", option_server_mode);
+@@ -962,6 +1014,14 @@ static ssize_t pmu_options_proc_write(struct file *file,
+ 			__fake_sleep = ((*val) == '1');
+ 			pr_info("PMU: fake sleep %s\n", __fake_sleep ? "on" : "off");
+ 		}
++		if (!strcmp(label, "ac_wakeup"))
++			option_ac_wakeup = ((*val) == '1');
++		if (!strcmp(label, "sleep_trace"))
++			option_sleep_trace = ((*val) == '1');
++		/* wake_after=N: the next sleep ends by itself after N seconds */
++		if (!strcmp(label, "wake_after") &&
++		    kstrtouint(val, 10, &option_wake_after))
++			return -EINVAL;
+ 	}
+ #endif
+ 	if (pmu_kind == PMU_KEYLARGO_BASED && !strcmp(label, "server_mode")) {
+@@ -1739,29 +1799,26 @@ pmu_enable_irled(int on)
+ /* Offset between Unix time (1970-based) and Mac time (1904-based) */
+ #define RTC_OFFSET	2082844800
+ 
+-time64_t pmu_get_time(void)
++static int pmu_read_rtc(u32 *now)
+ {
+ 	struct adb_request req;
+-	u32 now;
+ 
+ 	if (pmu_request(&req, NULL, 1, PMU_READ_RTC) < 0)
+-		return 0;
++		return -ENXIO;
+ 	pmu_wait_complete(&req);
+ 	if (req.reply_len != 4)
+ 		pr_err("%s: got %d byte reply\n", __func__, req.reply_len);
+-	now = (req.reply[0] << 24) + (req.reply[1] << 16) +
+-	      (req.reply[2] << 8) + req.reply[3];
+-	return (time64_t)now - RTC_OFFSET;
++	*now = (req.reply[0] << 24) + (req.reply[1] << 16) +
++	       (req.reply[2] << 8) + req.reply[3];
++	return 0;
+ }
+ 
+-int pmu_set_rtc_time(struct rtc_time *tm)
++static int pmu_write_rtc(u32 now)
+ {
+-	u32 now;
+ 	struct adb_request req;
+ 
+-	now = lower_32_bits(rtc_tm_to_time64(tm) + RTC_OFFSET);
+ 	if (pmu_request(&req, NULL, 5, PMU_SET_RTC,
+-	                now >> 24, now >> 16, now >> 8, now) < 0)
++			now >> 24, now >> 16, now >> 8, now) < 0)
+ 		return -ENXIO;
+ 	pmu_wait_complete(&req);
+ 	if (req.reply_len != 0)
+@@ -1769,6 +1826,54 @@ int pmu_set_rtc_time(struct rtc_time *tm)
+ 	return 0;
+ }
+ 
++#if defined(CONFIG_SUSPEND) && defined(CONFIG_PPC32)
++/* The time, from what the clock reads while it holds a sleep stage. */
++static u32 pmu_trace_time(u32 raw)
++{
++	return pmu_tracing ? pmu_trace_true + (raw - pmu_trace_raw) : raw;
++}
++
++/* Note a stage of the suspend in the clock (NONE: put the clock right). Only
++ * the suspending task calls it, everyone else is frozen.
++ */
++static void pmu_trace_stage(enum pmu_sleep_stage stage)
++{
++	u32 raw, now;
++
++	if (stage == PMU_STAGE_NONE ? !pmu_tracing : !option_sleep_trace)
++		return;
++	if (pmu_kind != PMU_KEYLARGO_BASED || pmu_read_rtc(&raw))
++		return;
++	now = pmu_trace_time(raw);
++	raw = stage == PMU_STAGE_NONE ? now : PMU_TRACE_MAGIC | (stage << 16);
++	if (pmu_write_rtc(raw))
++		return;
++	pmu_trace_raw = raw;
++	pmu_trace_true = now;
++	pmu_tracing = stage != PMU_STAGE_NONE;
++}
++#else
++static inline u32 pmu_trace_time(u32 raw) { return raw; }
++#endif
++
++time64_t pmu_get_time(void)
++{
++	u32 now;
++
++	if (pmu_read_rtc(&now))
++		return 0;
++	return (time64_t)pmu_trace_time(now) - RTC_OFFSET;
++}
++
++int pmu_set_rtc_time(struct rtc_time *tm)
++{
++#if defined(CONFIG_SUSPEND) && defined(CONFIG_PPC32)
++	if (pmu_tracing)
++		return -EBUSY;
++#endif
++	return pmu_write_rtc(lower_32_bits(rtc_tm_to_time64(tm) + RTC_OFFSET));
++}
++
+ void
+ pmu_restart(void)
+ {
+@@ -1946,9 +2051,30 @@ static int powerbook_sleep_grackle(void)
+ 	return 0;
+ }
+ 
++/* Ask the PMU to wake the machine at a time by its own clock. The commands are
++ * the ones Open Firmware's rtc node uses (write-wake, read-wake).
++ */
++static void pmu_set_wake_timer(unsigned int seconds)
++{
++	struct adb_request req;
++	u32 at;
++
++	if (pmu_read_rtc(&at))
++		return;
++	at += seconds;
++	pmu_request(&req, NULL, 5, PMU_SET_WAKE_TIME,
++		    at >> 24, at >> 16, at >> 8, at);
++	pmu_wait_complete(&req);
++	pmu_request(&req, NULL, 1, PMU_GET_WAKE_TIME);
++	pmu_wait_complete(&req);
++	pr_info("PMU: wake timer: asked for %08x, reads back %*ph\n",
++		at, clamp(req.reply_len, 0, 8), req.reply);
++}
++
+ static int
+ powerbook_sleep_Core99(void)
+ {
++	unsigned int wake_after = option_wake_after;
+ 	unsigned long save_l2cr;
+ 	unsigned long save_l3cr;
+ 	struct adb_request req;
+@@ -1971,9 +2097,17 @@ powerbook_sleep_Core99(void)
+ 	pmu_wait_complete(&req);
+ 	pmu_request(&req, NULL, 4, PMU_POWER_EVENTS, PMU_PWR_SET_WAKEUP_EVENTS,
+ 		0, PMU_PWR_WAKEUP_KEY |
+-		(option_lid_wakeup ? PMU_PWR_WAKEUP_LID_OPEN : 0));
++		(option_lid_wakeup ? PMU_PWR_WAKEUP_LID_OPEN : 0) |
++		(option_ac_wakeup ? PMU_PWR_WAKEUP_AC_INSERT : 0));
+ 	pmu_wait_complete(&req);
+ 
++	pmu_trace_stage(PMU_STAGE_ENTER);
++	/* (after the trace, which changes the clock the timer goes by) */
++	if (wake_after) {
++		option_wake_after = 0;
++		pmu_set_wake_timer(wake_after);
++	}
++
+ 	/* Save the state of the L2 and L3 caches */
+ 	save_l3cr = _get_L3CR();	/* (returns -1 if not available) */
+ 	save_l2cr = _get_L2CR();	/* (returns -1 if not available) */
+@@ -2025,6 +2159,11 @@ powerbook_sleep_Core99(void)
+ 	pmu_unlock();
+ 	pmu_request(&req, NULL, 2, PMU_SYSTEM_READY, 2);
+ 	pmu_wait_complete(&req);
++	if (wake_after) {
++		pmu_request(&req, NULL, 1, PMU_CLEAR_WAKE_TIME);
++		pmu_wait_complete(&req);
++	}
++	pmu_trace_stage(PMU_STAGE_AWAKE);
+ 	pmu_request(&req, NULL, 2, PMU_SET_INTR_MASK, pmu_intr_mask);
+ 	pmu_wait_complete(&req);
+ 
+@@ -2340,15 +2479,76 @@ static int pmu_sleep_valid(suspend_state_t state)
+ 		&& (pmac_call_feature(PMAC_FTR_SLEEP_STATE, NULL, 0, -1) >= 0);
+ }
+ 
++/* The suspend core's steps, noted in the PMU's clock with sleep_trace=1 */
++static int pmu_sleep_begin(suspend_state_t state)
++{
++	pmu_trace_stage(PMU_STAGE_DEVICES);
++	return 0;
++}
++
++static int pmu_sleep_prepare(void)
++{
++	pmu_trace_stage(PMU_STAGE_LATE);
++	return 0;
++}
++
++static int pmu_sleep_prepare_late(void)
++{
++	pmu_trace_stage(PMU_STAGE_PLATFORM);
++	return 0;
++}
++
++static void pmu_sleep_wake(void)
++{
++	pmu_trace_stage(PMU_STAGE_RESUME_NOIRQ);
++}
++
++static void pmu_sleep_finish(void)
++{
++	pmu_trace_stage(PMU_STAGE_RESUME);
++}
++
++static void pmu_sleep_end(void)
++{
++	pmu_trace_stage(PMU_STAGE_NONE);
++}
++
+ static const struct platform_suspend_ops pmu_pm_ops = {
++	.begin = pmu_sleep_begin,
++	.prepare = pmu_sleep_prepare,
++	.prepare_late = pmu_sleep_prepare_late,
++	.wake = pmu_sleep_wake,
++	.finish = pmu_sleep_finish,
++	.recover = pmu_sleep_finish,
++	.end = pmu_sleep_end,
+ 	.enter = powerbook_sleep,
+ 	.valid = pmu_sleep_valid,
+ };
+ 
+ static bool pmu_pm_ops_registered;
+ 
++/* A traced sleep that never ended has left its stage in the clock. */
++static void __init pmu_find_failed_sleep(void)
++{
++	unsigned int stage;
++	u32 raw;
++
++	if (pmu_kind != PMU_KEYLARGO_BASED || pmu_read_rtc(&raw))
++		return;
++	if ((raw & PMU_TRACE_MAGIC_MASK) != PMU_TRACE_MAGIC)
++		return;
++	stage = (raw >> 16) & 0xff;
++	if (stage == PMU_STAGE_NONE || stage >= PMU_NUM_STAGES)
++		return;
++	pmu_failed_stage = stage;
++	pmu_failed_ago = raw & 0xffff;
++	pr_warn("PMU: the last sleep stopped at stage %u (%s), %u seconds ago; the clock needs setting\n",
++		stage, pmu_stage_names[stage], pmu_failed_ago);
++}
++
+ static int __init register_pmu_pm_ops(void)
+ {
++	pmu_find_failed_sleep();
+ 	if (pmu_kind == PMU_OHARE_BASED)
+ 		powerbook_sleep_init_3400();
+ 	ppc_md.suspend_disable_irqs = pmac_suspend_disable_irqs;
+diff --git a/include/uapi/linux/pmu.h b/include/uapi/linux/pmu.h
+index f2fc1bd8..edbb00e9 100644
+--- a/include/uapi/linux/pmu.h
++++ b/include/uapi/linux/pmu.h
+@@ -36,6 +36,9 @@
+ #define PMU_SHUTDOWN		0x7e	/* turn power off */
+ #define PMU_CPU_SPEED		0x7d	/* control CPU speed on some models */
+ #define PMU_SLEEP		0x7f	/* put CPU to sleep */
++#define PMU_SET_WAKE_TIME	0x80	/* set the time to wake from sleep (RTC seconds) */
++#define PMU_CLEAR_WAKE_TIME	0x82	/* no timed wake */
++#define PMU_GET_WAKE_TIME	0x88	/* read the time to wake from sleep */
+ #define PMU_POWER_EVENTS	0x8f	/* Send power-event commands to PMU */
+ #define PMU_I2C_CMD		0x9a	/* I2C operations */
+ #define PMU_RESET		0xd0	/* reset CPU */

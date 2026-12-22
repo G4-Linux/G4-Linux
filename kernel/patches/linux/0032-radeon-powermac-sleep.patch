@@ -20,14 +20,17 @@ framebuffer handling. As radeonfb_pm_init() decided it:
   mode registers from Open Firmware's ATY,MRT), before radeon resumes them;
 - the UniNorth AGP bridge is quieted and restored around it.
 
-With radeon.pmac_sleep=1 radeon says the machine can sleep (with 0010, which
+With radeon.pmac_sleep=1 radeon says the machine can sleep (with 0030, which
 offers "deep" when a module says it). Off by default, and nothing changes with it
 off: radeonfb's code has not been tried under radeon on a Mac yet. Other Radeon
 Macs (the Mac mini's 9200, desktops) have no way back from power off here, as
 under radeonfb, and are left as they were.
 
+One change to radeonfb's code: the loop that puts the chip in D2 gives up after ten
+tries (5 s) with a warning; it used to try for ever.
+
 diff --git a/drivers/gpu/drm/radeon/Makefile b/drivers/gpu/drm/radeon/Makefile
-index a8734b7d0..aea89e53e 100644
+index a8734b7d..aea89e53 100644
 --- a/drivers/gpu/drm/radeon/Makefile
 +++ b/drivers/gpu/drm/radeon/Makefile
 @@ -29,6 +29,7 @@ $(obj)/r600_cs.o: $(obj)/r600_reg_safe.h
@@ -39,7 +42,7 @@ index a8734b7d0..aea89e53e 100644
  # add KMS driver
  radeon-y += radeon_device.o radeon_asic.o radeon_kms.o \
 diff --git a/drivers/gpu/drm/radeon/radeon_device.c b/drivers/gpu/drm/radeon/radeon_device.c
-index 705c012fc..c9ff0dfb0 100644
+index 705c012f..c9ff0dfb 100644
 --- a/drivers/gpu/drm/radeon/radeon_device.c
 +++ b/drivers/gpu/drm/radeon/radeon_device.c
 @@ -46,6 +46,7 @@
@@ -80,7 +83,7 @@ index 705c012fc..c9ff0dfb0 100644
  	/* resume AGP if in use */
  	radeon_agp_resume(rdev);
 diff --git a/drivers/gpu/drm/radeon/radeon_kms.c b/drivers/gpu/drm/radeon/radeon_kms.c
-index 4a99c09f4..8e6e212f1 100644
+index 4a99c09f..8e6e212f 100644
 --- a/drivers/gpu/drm/radeon/radeon_kms.c
 +++ b/drivers/gpu/drm/radeon/radeon_kms.c
 @@ -40,6 +40,7 @@
@@ -111,10 +114,10 @@ index 4a99c09f4..8e6e212f1 100644
  	 * otherwise it should provide enough functionalities
 diff --git a/drivers/gpu/drm/radeon/radeon_pmac.c b/drivers/gpu/drm/radeon/radeon_pmac.c
 new file mode 100644
-index 000000000..180eae5a7
+index 00000000..4cfed5d1
 --- /dev/null
 +++ b/drivers/gpu/drm/radeon/radeon_pmac.c
-@@ -0,0 +1,2257 @@
+@@ -0,0 +1,2260 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * PowerMac sleep for radeon (KMS): radeonfb's PowerMac power management, carried
@@ -2115,8 +2118,10 @@ index 000000000..180eae5a7
 +static void radeonfb_whack_power_state(struct radeonfb_info *rinfo, pci_power_t state)
 +{
 +	u16 pwr_cmd;
++	int tries;
 +
-+	for (;;) {
++	/* (radeonfb tried for ever: a chip that never got there hung the machine) */
++	for (tries = 0; tries < 10; tries++) {
 +		pci_read_config_word(rinfo->pdev,
 +				     rinfo->pdev->pm_cap + PCI_PM_CTRL,
 +				     &pwr_cmd);
@@ -2128,6 +2133,8 @@ index 000000000..180eae5a7
 +				      pwr_cmd);
 +		msleep(500);
 +	}
++	if (tries == 10)
++		dev_warn(&rinfo->pdev->dev, "PowerMac sleep: the chip didn't go to D%d\n", state);
 +	rinfo->pdev->current_state = state;
 +}
 +
@@ -2237,14 +2244,14 @@ index 000000000..180eae5a7
 +	}
 +}
 +
-+/* At load: which sleep this Mac's Radeon can do, as radeonfb_pm_init() worked it
-+ * out; and, with radeon.pmac_sleep=1, the platform told that the machine can sleep. */
++/* At load, with radeon.pmac_sleep=1 only: which sleep this Mac's Radeon can do, as
++ * radeonfb_pm_init() worked it out, and the platform told that the machine can sleep. */
 +void radeon_pmac_sleep_init(struct pci_dev *pdev, void __iomem *mmio, int family,
 +			    unsigned long flags, u64 vram_size, resource_size_t vram_base)
 +{
 +	struct radeonfb_info *rinfo;
 +
-+	if (!machine_is(powermac) || !pci_device_to_OF_node(pdev) || pmac_rinfo)
++	if (!radeon_pmac_sleep || !machine_is(powermac) || !pci_device_to_OF_node(pdev) || pmac_rinfo)
 +		return;
 +	rinfo = kzalloc(sizeof(*rinfo), GFP_KERNEL);
 +	if (!rinfo)
@@ -2298,8 +2305,7 @@ index 000000000..180eae5a7
 +		 rinfo->pm_mode & radeon_pm_d2 ? "D2" : "",
 +		 rinfo->pm_mode == (radeon_pm_d2 | radeon_pm_off) ? ", " : "",
 +		 rinfo->pm_mode & radeon_pm_off ? "woken from power off" : "");
-+	if (radeon_pmac_sleep)
-+		pmac_call_feature(PMAC_FTR_DEVICE_CAN_WAKE, rinfo->of_node, 0, 1);
++	pmac_call_feature(PMAC_FTR_DEVICE_CAN_WAKE, rinfo->of_node, 0, 1);
 +}
 +
 +void radeon_pmac_sleep_fini(struct pci_dev *pdev)
@@ -2374,7 +2380,7 @@ index 000000000..180eae5a7
 +}
 diff --git a/drivers/gpu/drm/radeon/radeon_pmac.h b/drivers/gpu/drm/radeon/radeon_pmac.h
 new file mode 100644
-index 000000000..d58280b6f
+index 00000000..d58280b6
 --- /dev/null
 +++ b/drivers/gpu/drm/radeon/radeon_pmac.h
 @@ -0,0 +1,25 @@

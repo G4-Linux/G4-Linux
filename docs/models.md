@@ -105,8 +105,15 @@ Notes on the columns:
 - **Wi-Fi.** The Titaniums' original AirPort card (Lucent, 802.11b) has had no driver since
   Linux removed orinoco: a USB stick or Ethernet (00-powerbook6_2.config says so).
 - **Sleep.** Every model but the first 17-inch is "may sleep" in the kernel's table, which
-  becomes "can sleep" only when the graphics driver says it can bring the chip back
-  (kernel/patches/sleep). The motion sensor (SENSORS_AMS) is in the 2005 models.
+  becomes "can sleep" only when the graphics driver says it can bring the chip back. Since
+  kernel 7.3.9-r4 it does when asked: `nouveau.pmac_sleep=1` or `radeon.pmac_sleep=1` in the
+  kernel's arguments (linux/0030 to 0033), with `therm_adt746x.pmac_sleep=1` for the fan
+  controller (0035). Without them nothing sleeps and those drivers do nothing new. No G4 has
+  slept with it yet: only the steps before and after it have run, in QEMU. For trying it,
+  /proc/pmu/options (0034) has `fake_sleep=1` (every device sleeps and wakes, the Mac stays
+  on), `wake_after=N` (seconds) and `sleep_trace=1`: a sleep that hangs leaves its stage in
+  the Mac's clock, and the next start says which (`failed_stage`). The motion sensor
+  (SENSORS_AMS) is in the 2005 models.
 
 ### The desktops
 
