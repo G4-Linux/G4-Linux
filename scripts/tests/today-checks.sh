@@ -3,7 +3,7 @@
 # Today's checks, on the tests' headless screen (scripts/tests/today-app.sh), with a
 # stand-in for MET Norway (today-weather-server.py) so nothing goes out to the internet:
 # closing on Escape and on a click outside; the forecast asked for only while it's open,
-# and at most every 30 minutes; ticking a reminder; Do Not Disturb and Night Shift's
+# and at most every 30 minutes; ticking a reminder; Do Not Disturb and Night Tint's
 # files; Edit; the Notifications tab; a standalone g4-today quitting once it's closed; and
 # what the daemon costs while it's hidden.
 #   scripts/tests/today-checks.sh [--no-build]
@@ -78,7 +78,7 @@ check "ticking a reminder's ring completes it (ring at $RX,$RY: $(basename "${do
 	'[ "$(echo "$done_one" | grep -c .)" -eq 1 ] && grep -q "^COMPLETED:" $done_one && grep -q "^PERCENT-COMPLETE:100" $done_one'
 check "...and the panel stays open" 'visible'
 
-# The switches (Night Shift's, then Do Not Disturb's, at the top right).
+# The switches (Night Tint's, then Do Not Disturb's, at the top right).
 D=$H/.config/g4linux
 click 964 137
 v=$(cat $D/do-not-disturb 2> /dev/null || echo 0)
@@ -86,9 +86,9 @@ check "Do Not Disturb on: until 6 am ($(date -d @$v '+%a %H:%M' 2> /dev/null))" 
 click 964 137
 check "Do Not Disturb off: its file goes" '[ ! -e $D/do-not-disturb ]'
 click 964 96
-check "Night Shift on: mode=on, its other settings kept" 'grep -q "^mode=on" $D/displays && grep -q "^warmth=50" $D/displays && grep -q "^from=21:00" $D/displays'
+check "Night Tint on: mode=on, its other settings kept" 'grep -q "^mode=on" $D/displays && grep -q "^warmth=50" $D/displays && grep -q "^from=21:00" $D/displays'
 click 964 96
-check "Night Shift off: mode=off" 'grep -q "^mode=off" $D/displays'
+check "Night Tint off: mode=off" 'grep -q "^mode=off" $D/displays'
 
 # Edit: the widgets' list, then Done saves.
 click 853 682 1

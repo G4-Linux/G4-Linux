@@ -4,7 +4,7 @@
  * menus are): it slides in, a few frames at 30 a second, and takes the pointer and
  * keyboard while it's open, so a click outside it, or Escape, closes it.
  *
- * Today: Night Shift and Do Not Disturb, the date with a line about the day, and the
+ * Today: Night Tint and Do Not Disturb, the date with a line about the day, and the
  * widgets. Notifications: the day's history (notes.c). Edit: which widgets, in what
  * order, and their settings.
  *
@@ -47,7 +47,7 @@ gboolean panel_dark(void)
 	return dark;
 }
 
-/* ---- Night Shift: System Settings' night tint ---- */
+/* ---- Night Tint: System Settings' ---- */
 
 static char *displays_file(void)
 {
@@ -838,7 +838,7 @@ void panel_build(void)
 	gtk_widget_set_margin_top(today, 10);
 	GtkWidget *sbody;
 	GtkWidget *switches = card_new(NULL, NULL, &sbody);
-	gtk_box_pack_start(GTK_BOX(sbody), switch_row("night-light-symbolic", "NIGHT SHIFT", &ns_switch, 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(sbody), switch_row("night-light-symbolic", "NIGHT TINT", &ns_switch, 0), FALSE, FALSE, 0);
 	GtkWidget *r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(r2), "rule");
 	gtk_box_pack_start(GTK_BOX(sbody), r2, FALSE, FALSE, 0);

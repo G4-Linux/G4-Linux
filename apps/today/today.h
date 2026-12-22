@@ -2,7 +2,7 @@
 /*
  * Today (g4-today): Notification Center's Today view, as the Mac's. A panel of frosted
  * glass slides in from the right under the menu bar, the height of the screen above the
- * Dock: Today and Notifications along the top, Night Shift and Do Not Disturb, the date
+ * Dock: Today and Notifications along the top, Night Tint and Do Not Disturb, the date
  * in large type with a line about the day, then the widgets: Calendar (today's events
  * on a timeline), Reminders (due today, or late, with a tick to complete them), Weather
  * (MET Norway's forecast) and World Clock. Edit chooses and orders them.
@@ -19,7 +19,7 @@
  *   settings.c  ~/.config/g4linux/today.ini
  *
  * Do Not Disturb is ~/.config/g4linux/do-not-disturb, holding when it ends (seconds
- * since 1970): the menu bar shows no banners until then. Night Shift is the night tint
+ * since 1970): the menu bar shows no banners until then. Night Tint is the one
  * of System Settings' Displays (~/.config/g4linux/displays, [Night Tint] mode), which
  * g4-settingsd applies as the file changes.
  *
