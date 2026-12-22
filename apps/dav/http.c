@@ -397,7 +397,7 @@ static char *text(xmlNode *n)
 	if (!n)
 		return NULL;
 	xmlChar *t = xmlNodeGetContent(n);
-	char *out = g_strstrip(g_strdup((const char *)t));
+	char *out = t ? g_strstrip(g_strdup((const char *)t)) : NULL;
 	xmlFree(t);
 	return out;
 }
@@ -439,10 +439,17 @@ static xmlDoc *parse_xml(GBytes *b, GError **err)
 		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server sent an empty answer.");
 		return NULL;
 	}
-	/* No network, no entities expanded, no DTD loaded. */
+	/* No network, no DTD loaded; and none in the answer either, for its entities (each made
+	 * of ten of another, and so on) can turn a few hundred bytes into gigabytes when an
+	 * element's text is asked for. No server of calendars or contacts sends one. */
 	xmlDoc *doc = xmlReadMemory(data, (int)len, "reply.xml", NULL, XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
 	if (!doc)
 		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's answer wasn't readable XML.");
+	if (doc && doc->intSubset) {
+		xmlFreeDoc(doc);
+		doc = NULL;
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's answer wasn't a WebDAV one.");
+	}
 	return doc;
 }
 
@@ -831,7 +838,9 @@ static gboolean fetch_each(DavClient *c, const char *coll, GPtrArray *hrefs, gui
 		gsize len;
 		const char *data = g_bytes_get_data(r.body, &len);
 		g_autofree char *copy = g_strndup(data ? data : "", len);
-		fn(hrefs->pdata[i], r.etag ? r.etag : "", copy, len, user);
+		/* (text ends at a zero, so with one in it it's as if it weren't there: cut short, it could be sent back) */
+		if (!len || !memchr(data, 0, len))
+			fn(hrefs->pdata[i], r.etag ? r.etag : "", copy, len, user);
 		reply_clear(&r);
 	}
 	return TRUE;
