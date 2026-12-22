@@ -1709,7 +1709,10 @@ static void setup(GApplication *app, gpointer data)
 	 * (640 MB on 1.25 GB, 256 MB on 512 MB): gently from 60%, hard from 80%. WebKit counts
 	 * resident memory, shared libraries and all (about 150 MB for a page that's just
 	 * started on a G4), so lower points kept heavy pages in constant collecting and
-	 * purging while their scripts ran. The system's own memory pressure still applies. */
+	 * purging while their scripts ran.
+	 * NOTE: these do nothing yet. WebKit starts a page's monitor only with its own allocator,
+	 * and ours is built with the system's malloc. What works today is its check of the whole
+	 * Mac's memory, at 90% and 95% used. */
 	guint64 ram_mb = (guint64)sysconf(_SC_PHYS_PAGES) * (guint64)sysconf(_SC_PAGESIZE) / (1024 * 1024);
 	WebKitMemoryPressureSettings *mem = webkit_memory_pressure_settings_new();
 	webkit_memory_pressure_settings_set_memory_limit(mem, MAX(ram_mb / 2, 256));
