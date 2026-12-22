@@ -559,7 +559,8 @@ static void popup_menu(Note *n, GdkEvent *e)
 	GtkWidget *m = gtk_menu_new();
 	fill_menu(m, n);
 	gtk_widget_show_all(m);
-	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
+	g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_menu_popup_at_pointer(GTK_MENU(m), e);
 }
 

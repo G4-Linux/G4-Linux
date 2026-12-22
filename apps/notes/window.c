@@ -1370,7 +1370,8 @@ static void on_style_button(GtkButton *b, gpointer u)
 	}
 	gtk_widget_show_all(m);
 	gtk_menu_attach_to_widget(GTK_MENU(m), GTK_WIDGET(b), NULL);
-	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
+	g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
@@ -1379,7 +1380,8 @@ static void on_style_button(GtkButton *b, gpointer u)
 static void popup(GtkWidget *m, GdkEvent *e)
 {
 	gtk_widget_show_all(m);
-	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
+	g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_menu_popup_at_pointer(GTK_MENU(m), e);
 }
 

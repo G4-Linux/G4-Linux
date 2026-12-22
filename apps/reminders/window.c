@@ -1495,7 +1495,8 @@ static void on_delete_list_item(GtkMenuItem *i, List *l) { (void)i; delete_list(
 static void popup(GtkWidget *m, GdkEvent *e)
 {
 	gtk_widget_show_all(m);
-	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
+	g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_menu_popup_at_pointer(GTK_MENU(m), e);
 }
 
