@@ -407,8 +407,10 @@ void recorder_finish(Recorder *r)
 	r->stopping = TRUE;
 	peaks_flush(&r->peaks);
 	g_mutex_unlock(&r->lock);
-	gst_element_set_state(r->capture, GST_STATE_NULL);
+	/* (before the microphone is closed: that waits for its thread, which may be waiting in encoder_push() for a disk that
+	 * doesn't answer; told that this is the end, encoder_push() waits no longer) */
 	encoder_end(r->enc, on_written, r);
+	gst_element_set_state(r->capture, GST_STATE_NULL);
 }
 
 void recorder_cancel(Recorder *r)
@@ -420,9 +422,9 @@ void recorder_cancel(Recorder *r)
 	g_mutex_lock(&r->lock);
 	r->stopping = TRUE;
 	g_mutex_unlock(&r->lock);
-	gst_element_set_state(r->capture, GST_STATE_NULL);
-	if (r->enc)
+	if (r->enc)                     /* (first, as in recorder_finish) */
 		gst_element_set_state(r->enc->pipe, GST_STATE_NULL);
+	gst_element_set_state(r->capture, GST_STATE_NULL);
 	g_unlink(r->path);
 }
 
