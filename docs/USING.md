@@ -200,6 +200,8 @@ These are on the disc, and in Launchpad:
 - **Camera**, for photos, and videos of up to ten minutes. Choose a webcam that needs no driver of its
   own (its box says "UVC" or "USB Video Class"), or a FireWire camera, and it appears when you plug it
   in. Space takes the picture. The menu bar shows a green camera while any program has one open.
+- **Scan**, for pages and photos from a scanner on your network that needs no driver, as most printers
+  with a scanner made since about 2012 do. It can't use one that's connected by USB.
 - **Music**, **Podcasts** and **Videos**: your songs, CDs and radio stations, the shows you follow,
   and films. On a DVD, choose the title and chapter from Videos' menus: it doesn't show the disc's own.
 - **Notes**, **Reminders**, **Stickies**, **Voice Memos**, **Books** and **Calculator**.
