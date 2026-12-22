@@ -27,6 +27,10 @@ int act_needs = NEED_ALL;
 void (*procs_gone)(Proc *p);
 
 static int procfd = -1;
+/* Handles kept on processes' stat files. Never more than this: when a program has run wild and started
+ * thousands, that's when this app is opened, and one that holds a file for each can open nothing else. */
+#define KEEP_OPEN 128
+static int kept_open;
 static long page_size = 4096;
 static int ncpus = 1;
 static char buf[4096];
@@ -184,12 +188,20 @@ gboolean app_for(const char *prog, const char **name, const char **icon)
 
 /* ---- The processes ---- */
 
+static void stat_close(Proc *p)
+{
+	if (p->statfd < 0)
+		return;
+	close(p->statfd);
+	p->statfd = -1;
+	kept_open--;
+}
+
 static void proc_free(Proc *p)
 {
 	if (procs_gone)
 		procs_gone(p);
-	if (p->statfd >= 0)
-		close(p->statfd);
+	stat_close(p);
 	g_free(p->name);
 	g_free(p->comm);
 	g_free(p->key);
@@ -401,10 +413,8 @@ void procs_sample(void)
 			struct stat sb;
 			if (n > 0 && sample_no % 16 == 0 && fstat(p->statfd, &sb) == 0)
 				owner = sb.st_uid;          /* now and then: a process can change user */
-			if (n <= 0) {
-				close(p->statfd);
-				p->statfd = -1;
-			}
+			if (n <= 0)
+				stat_close(p);
 		}
 		if (n <= 0) {
 			char path[48];
@@ -441,10 +451,12 @@ void procs_sample(void)
 			fresh = TRUE;
 		}
 		if (fd >= 0) {
-			if (p->kthread || p->statfd >= 0)
+			if (p->kthread || p->statfd >= 0 || kept_open >= KEEP_OPEN)
 				close(fd);
-			else
+			else {
 				p->statfd = fd;
+				kept_open++;
+			}
 		}
 		p->seen = sample_no;
 		if (p->kthread) {
