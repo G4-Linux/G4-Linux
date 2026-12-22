@@ -8,6 +8,8 @@ Connect the camera, or put in its card. It appears at the left of the window whe
 
 Keep the photos on the card until Photos says they've been imported.
 
+Photos brings in photos only. If the card has videos or RAW photos too, it says so. Copy those with [Files](files) before you empty the card.
+
 ## Looking through them
 
 | To do this | Press |
