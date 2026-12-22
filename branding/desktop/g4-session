@@ -3,6 +3,10 @@
 # CD start it: settings first, the helpers, then the menu bar and Dock
 # (g4-shell) and g4-wm, which looks after the windows.
 
+# The login window's picture again, first of all: the screen is black after a login until
+# the desktop has drawn its wallpaper, which has all of this to wait for.
+g4-login --behind-session &
+
 # Terminal colours and fonts: G4 Linux's, then the person's own.
 xrdb -merge /usr/share/g4linux/Xresources
 [ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"

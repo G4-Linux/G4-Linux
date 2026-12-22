@@ -14,6 +14,8 @@
  *   g4-login --login-wallpaper FILE   FILE as this window shows it (blurred, dimmed, a
  *                         quarter of the screen's size), a PNG on standard output: run
  *                         as the person by g4-settingsd, which has the helper keep it
+ *   g4-login --behind-session   only this window's background, as the person's session
+ *                         begins: it stays until the desktop has drawn its own
  *
  * What it sends, from WDM's Greet.c: the name and the password, each a length
  * byte and that many bytes; then 0 to log in, or 2 (restart) or 3 (shut down)
@@ -893,6 +895,18 @@ static char *wallpaper_of(const char *home)
 	return g_strdup(path);
 }
 
+static void add_user(const struct passwd *p)
+{
+	User *v = g_new0(User, 1);
+	v->login = g_strdup(p->pw_name);
+	g_auto(GStrv) parts = g_strsplit(p->pw_gecos ? p->pw_gecos : "", ",", 2);
+	v->name = g_strdup(parts[0] && *parts[0] ? parts[0] : p->pw_name);
+	v->wallpaper = wallpaper_of(p->pw_dir);
+	v->picture = picture_of(v->login);
+	v->soft = soft_wallpaper_of(v->login);
+	g_ptr_array_add(users, v);
+}
+
 static void find_users(void)
 {
 	users = g_ptr_array_new();
@@ -901,14 +915,7 @@ static void find_users(void)
 	while ((p = getpwent()) && users->len < MAX_USERS) {
 		if (p->pw_uid < 1000 || p->pw_uid >= 60000 || !p->pw_shell || strstr(p->pw_shell, "nologin") || strstr(p->pw_shell, "/false"))
 			continue;
-		User *v = g_new0(User, 1);
-		v->login = g_strdup(p->pw_name);
-		g_auto(GStrv) parts = g_strsplit(p->pw_gecos ? p->pw_gecos : "", ",", 2);
-		v->name = g_strdup(parts[0] && *parts[0] ? parts[0] : p->pw_name);
-		v->wallpaper = wallpaper_of(p->pw_dir);
-		v->picture = picture_of(v->login);
-		v->soft = soft_wallpaper_of(v->login);
-		g_ptr_array_add(users, v);
+		add_user(p);
 	}
 	endpwent();
 }
@@ -1012,7 +1019,7 @@ static int login_wallpaper(const char *file)
  * while): the root window's background, which the X server shows by itself, until the
  * window (drawn over the same picture) is up. (g4-dm resets the X server at login: none
  * of it reaches the session.) */
-static void early_background(void)
+static void early_background(gboolean behind_session)
 {
 	Display *d = XOpenDisplay(NULL);
 	if (!d)
@@ -1029,8 +1036,22 @@ static void early_background(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_destroy(xs);
-	XSetWindowBackgroundPixmap(d, r, pm);
-	XClearWindow(d, r);
+	gboolean desktop = FALSE;       /* its wallpaper is there already: then that stays */
+	if (behind_session) {
+		XGrabServer(d);
+		int n;
+		Atom *had = XListProperties(d, r, &n), theirs = XInternAtom(d, "_XROOTPMAP_ID", False);
+		for (int i = 0; had && i < n; i++)
+			desktop |= had[i] == theirs;
+		if (had)
+			XFree(had);
+	}
+	if (!desktop) {
+		XSetWindowBackgroundPixmap(d, r, pm);
+		XClearWindow(d, r);
+	}
+	if (behind_session)
+		XUngrabServer(d);
 	XFreePixmap(d, pm);         /* (the background keeps it) */
 	XSync(d, False);
 	g_printerr("g4-login: the wallpaper shown %.0f ms after starting\n", (g_get_monotonic_time() / 1e6 - started) * 1000);
@@ -1077,6 +1098,16 @@ int main(int argc, char **argv)
 	started = g_get_monotonic_time() / 1e6;
 	if (argc == 3 && !strcmp(argv[1], "--login-wallpaper"))
 		return login_wallpaper(argv[2]);
+	/* (The X server is reset at the login, and black until the desktop is up, some seconds later: the picture
+	 * of whoever logged in fills them.) */
+	if (argc == 2 && !strcmp(argv[1], "--behind-session")) {
+		struct passwd *p = getpwuid(getuid());
+		users = g_ptr_array_new();
+		if (p)
+			add_user(p);
+		early_background(TRUE);
+		return 0;
+	}
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--test"))
 			testing = TRUE;
@@ -1095,7 +1126,7 @@ int main(int argc, char **argv)
 	find_users();
 	/* (Trying it with --test on a desktop: its background left alone, unless asked.) */
 	if (!testing || g_getenv("G4_LOGIN_EARLY"))
-		early_background();
+		early_background(FALSE);
 	gdk_set_allowed_backends("x11");
 	g_setenv("NO_AT_BRIDGE", "1", TRUE);      /* no accessibility bus at the login screen */
 	int none = 1;
