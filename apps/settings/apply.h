@@ -14,6 +14,7 @@
  *             tap-to-click=yes       trackpads (an ADB one through pbbuttonsd)
  *             tracking-speed=0       -100 (slow) to 100 (fast): libinput's Accel Speed
  *             natural-scrolling=no   content moves with the fingers
+ *             control-click=yes      Control and a click are a right click (G4 Linux's input driver)
  *
  *   displays  [Night Tint] mode=off|on|scheduled, warmth=0-100, from=21:00, to=07:00
  *             [Screens LVDS-1 VGA-1]  one group for each set of screens connected:
@@ -36,7 +37,7 @@
 
 /* Which settings the file has: only those are applied at login, so someone who never
  * changed them keeps what X and the system's xorg.conf.d give. */
-enum { PREF_LAYOUT = 1, PREF_REPEAT = 2, PREF_TAP = 4, PREF_SPEED = 8, PREF_NATURAL = 16 };
+enum { PREF_LAYOUT = 1, PREF_REPEAT = 2, PREF_TAP = 4, PREF_SPEED = 8, PREF_NATURAL = 16, PREF_CONTROL_CLICK = 32 };
 
 typedef struct {
 	unsigned set;           /* PREF_... */
@@ -47,6 +48,7 @@ typedef struct {
 	gboolean tap_to_click;
 	int tracking_speed;     /* -100 to 100 */
 	gboolean natural_scrolling;
+	gboolean control_click;
 } InputPrefs;
 
 typedef struct {
@@ -74,6 +76,7 @@ char *current_xkb_layout(Display *dpy);     /* "nz", "gb(mac)": the rules' layou
 typedef struct {
 	int touchpads;          /* devices with libinput's tapping */
 	int pointers;           /* devices with libinput's acceleration */
+	int control_clicks;     /* devices whose driver can make Control and a click a right click */
 	char touchpad_name[64];
 	gboolean adb_trackpad;  /* a G4 laptop's ADB trackpad, whose tapping pbbuttonsd sets */
 	gboolean adb_no_taps_typing; /* ...and pbbuttonsd ignores its taps while keys are typed */

@@ -5205,6 +5205,7 @@ static GtkWidget *panel(const char *role)
 #include "badges.h"
 #include "hotcorners.h"
 #include "globalmenu.h"
+#include "controlclick.h"
 #include "bluetooth.h"
 #include "keynav.h"
 #include "backup.h"
@@ -5423,11 +5424,13 @@ static void update_active(void)
 		gtk_label_set_text(GTK_LABEL(app_label), _(name));
 		gtk_widget_show(app_item);
 		gm_front(a);
+		cc_front(a);
 	} else {
 		/* Nothing in front: only the G4 menu, as the Mac shows only its own. */
 		last_active = None;
 		gtk_widget_hide(app_item);
 		gm_front(None);
+		cc_front(None);
 	}
 }
 
@@ -5787,6 +5790,8 @@ static GdkFilterReturn on_any_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
 	XEvent *ev = (XEvent *)x;
+	if (ev->type == PropertyNotify)
+		cc_property(&ev->xproperty);
 	if (ev->type == MappingNotify && ev->xmapping.request != MappingPointer) {
 		XRefreshKeyboardMapping(&ev->xmapping);
 		XUngrabKey(dpy, AnyKey, AnyModifier, root);

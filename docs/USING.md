@@ -75,7 +75,7 @@ them properly they turn themselves off.
 ## The trackpad and keyboard
 
 - **Click** by tapping the trackpad or pressing its button.
-- **Right-click:** point, then press the small **Enter** key beside the space
+- **Right-click:** hold **Control** and click, or press the small **Enter** key beside the space
   bar. The **right ⌘** key is the middle button.
 - **@, €, # and [ ]** on a laptop with a British, French, German, Italian, Portuguese,
   Spanish or Swiss keyboard, where some are the third sign on a key: hold the small

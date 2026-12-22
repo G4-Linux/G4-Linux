@@ -218,7 +218,7 @@ static volatile sig_atomic_t reread = 1;
 static struct { int shadows, fade, genie, cube, wobbly, glass; } fx;
 static long cur_desktop = -1;
 static struct { int on, dir; long from, to; double t0; } cube;
-/* The cube turned by hand: Control and a drag on the desktop turns it any way. */
+/* The cube turned by hand: Control, Option and a drag turn it any way. */
 static struct {
 	int on, held, settled, n, lx, ly, demo;    /* demo: turned by a script, not the pointer */
 	long base, expect;          /* the workspace it started on; the one Window Maker was asked for */
@@ -2180,7 +2180,9 @@ static int note_grab_error(Display *d, XErrorEvent *e) { (void)d; if (e->error_c
  * Option-drag unless changed), anywhere, over any window, and never passed on: g4-wm's
  * Option-drag (moving a window) is Option alone, so the two don't meet. Both are taken on
  * the root, with Caps Lock and Num Lock too, and held (GrabModeSync) until it's seen
- * where: what isn't the cube's goes on as it was (ReplayPointer). */
+ * where: what isn't the cube's goes on as it was (ReplayPointer).
+ * (The first way needs Settings' "Right-click by holding Control" off: the input driver
+ * makes a right click of it otherwise, and it opens the desktop's menu.) */
 static unsigned int cube_mods = ControlMask | Mod1Mask;      /* (0: none) */
 static Atom atom_desktop_icons;
 

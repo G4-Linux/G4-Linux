@@ -80,7 +80,7 @@ const char *key_layout_enter(const char *name)
 
 void input_prefs_load(InputPrefs *p)
 {
-	*p = (InputPrefs){.repeat = TRUE, .repeat_delay = 660, .repeat_rate = 25, .tap_to_click = TRUE};
+	*p = (InputPrefs){.repeat = TRUE, .repeat_delay = 660, .repeat_rate = 25, .tap_to_click = TRUE, .control_click = TRUE};
 	g_autofree char *f = g4_config_file("input");
 	g_autoptr(KvFile) kv = kv_load(f, NULL);
 	const char *v = kv_get(kv, "layout");
@@ -106,6 +106,10 @@ void input_prefs_load(InputPrefs *p)
 		p->set |= PREF_NATURAL;
 		p->natural_scrolling = kv_get_bool(kv, "natural-scrolling", FALSE);
 	}
+	if (kv_get(kv, "control-click")) {
+		p->set |= PREF_CONTROL_CLICK;
+		p->control_click = kv_get_bool(kv, "control-click", TRUE);
+	}
 }
 
 gboolean input_prefs_save(const InputPrefs *p)
@@ -125,6 +129,8 @@ gboolean input_prefs_save(const InputPrefs *p)
 		kv_set_int(kv, "tracking-speed", p->tracking_speed);
 	if (p->set & PREF_NATURAL)
 		kv_set_bool(kv, "natural-scrolling", p->natural_scrolling);
+	if (p->set & PREF_CONTROL_CLICK)
+		kv_set_bool(kv, "control-click", p->control_click);
 	return kv_save(kv);
 }
 
@@ -259,7 +265,7 @@ static gboolean get_prop(Display *dpy, int dev, Atom prop, int want_format, void
 }
 
 typedef struct {
-	Atom tap, accel, natural;
+	Atom tap, accel, natural, control;
 } Props;
 
 /* XInput 2, asked for at the newest version we know: a connection can't go back to an
@@ -276,7 +282,8 @@ static gboolean props_find(Display *dpy, Props *p)
 	p->tap = XInternAtom(dpy, "libinput Tapping Enabled", True);
 	p->accel = XInternAtom(dpy, "libinput Accel Speed", True);
 	p->natural = XInternAtom(dpy, "libinput Natural Scrolling Enabled", True);
-	return p->tap || p->accel || p->natural;
+	p->control = XInternAtom(dpy, "G4 Control Click Enabled", True);
+	return p->tap || p->accel || p->natural || p->control;
 }
 
 /* The ADB trackpad of every G4 laptop before 2005: to libinput a plain mouse (no
@@ -372,6 +379,11 @@ void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report)
 		}
 		if (a.natural && has_prop(dpy, d->deviceid, a.natural) && (p->set & PREF_NATURAL))
 			set_u8(dpy, d->deviceid, a.natural, p->natural_scrolling);
+		if (a.control && has_prop(dpy, d->deviceid, a.control)) {
+			r.control_clicks++;
+			if (p->set & PREF_CONTROL_CLICK)
+				set_u8(dpy, d->deviceid, a.control, p->control_click);
+		}
 	}
 	trap_off(dpy);
 	XIFreeDeviceInfo(info);
@@ -401,7 +413,7 @@ void input_current(Display *dpy, InputPrefs *p)
 		return;
 	int n = 0;
 	XIDeviceInfo *info = XIQueryDevice(dpy, XIAllDevices, &n);
-	gboolean got_tap = FALSE, got_accel = FALSE, got_natural = FALSE;
+	gboolean got_tap = FALSE, got_accel = FALSE, got_natural = FALSE, got_control = FALSE;
 	trap_on(dpy);
 	for (int i = 0; i < n; i++) {
 		XIDeviceInfo *d = &info[i];
@@ -422,6 +434,10 @@ void input_current(Display *dpy, InputPrefs *p)
 		if (a.natural && (pad || !got_natural) && get_prop(dpy, d->deviceid, a.natural, 8, &u8)) {
 			p->natural_scrolling = u8 != 0;
 			got_natural = TRUE;
+		}
+		if (a.control && !got_control && get_prop(dpy, d->deviceid, a.control, 8, &u8)) {
+			p->control_click = u8 != 0;
+			got_control = TRUE;
 		}
 	}
 	trap_off(dpy);

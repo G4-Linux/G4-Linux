@@ -212,6 +212,27 @@ static void command_keys(void)
 	}
 }
 
+/* ---- Command-click in every list ----
+ * GTK's lists add a row to those chosen with Control and a click, and don't know Command's; and Control and a click
+ * is a right click here (the input driver's: Settings, Keyboard & Trackpad). So a click with Command has Control too,
+ * seen as the event comes to a widget. Not a web page or a terminal, which know the two apart. */
+static gboolean on_any_press(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
+{
+	(void)h; (void)n; (void)u;
+	GtkWidget *w = g_value_get_object(&v[0]);
+	GdkEventButton *e = g_value_get_boxed(&v[1]);
+	if (e && e->button == 1 && (e->state & (GDK_SUPER_MASK | GDK_MOD4_MASK)) && !(e->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK)) &&
+	    !g_str_has_prefix(G_OBJECT_TYPE_NAME(w), "WebKit") && !g_str_has_prefix(G_OBJECT_TYPE_NAME(w), "Vte"))
+		e->state |= GDK_CONTROL_MASK;
+	return TRUE;
+}
+
+static void command_clicks(void)
+{
+	g_type_class_ref(GTK_TYPE_WIDGET);
+	g_signal_add_emission_hook(g_signal_lookup("button-press-event", GTK_TYPE_WIDGET), 0, on_any_press, NULL, NULL);
+}
+
 /* Text of another size (Settings > Accessibility): a menu or pop-up that has been open once keeps the height it
  * had then, and hides its first and last items behind arrows. Measured again, all of them, the next time they open. */
 static void measure_again(GtkWidget *w, gpointer u)
@@ -247,6 +268,7 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 	started = TRUE;
 	names_from_tooltips();
 	command_keys();
+	command_clicks();
 	GtkSettings *s = gtk_settings_get_default();
 	if (!s)
 		return;

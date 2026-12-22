@@ -123,6 +123,8 @@ static void on_login_layout(GtkButton *b, gpointer u)
 	run_helper(args, NULL, on_login_done, NULL);
 }
 
+static GtkWidget *control_switch;
+
 static void on_pointer(void)
 {
 	if (filling)
@@ -130,7 +132,8 @@ static void on_pointer(void)
 	prefs.tap_to_click = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tap_switch));
 	prefs.tracking_speed = (int)gtk_range_get_value(GTK_RANGE(speed_scale));
 	prefs.natural_scrolling = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(natural_switch));
-	prefs.set |= PREF_TAP | PREF_SPEED | PREF_NATURAL;
+	prefs.control_click = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(control_switch));
+	prefs.set |= PREF_TAP | PREF_SPEED | PREF_NATURAL | PREF_CONTROL_CLICK;
 	apply_pointers(dpy, &prefs, NULL);
 	XFlush(dpy);
 	save_soon();
@@ -144,7 +147,7 @@ void input_shown(void)
 	/* What the file says, over what X says now (for anything it doesn't). */
 	InputPrefs file;
 	input_prefs_load(&file);
-	prefs = (InputPrefs){.repeat = TRUE, .repeat_delay = 660, .repeat_rate = 25, .tap_to_click = TRUE};
+	prefs = (InputPrefs){.repeat = TRUE, .repeat_delay = 660, .repeat_rate = 25, .tap_to_click = TRUE, .control_click = TRUE};
 	input_current(dpy, &prefs);
 	prefs.set = file.set;
 	if (file.set & PREF_LAYOUT)
@@ -176,6 +179,8 @@ void input_shown(void)
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tap_switch), prefs.tap_to_click);
 	gtk_range_set_value(GTK_RANGE(speed_scale), prefs.tracking_speed);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(natural_switch), prefs.natural_scrolling);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(control_switch), prefs.control_click);
+	gtk_widget_set_sensitive(control_switch, r.control_clicks > 0);
 	gtk_widget_set_sensitive(tap_switch, r.touchpads > 0 || r.adb_trackpad);
 	gtk_widget_set_sensitive(speed_scale, r.pointers > 0);
 	gtk_widget_set_sensitive(natural_switch, r.pointers > 0);
@@ -316,8 +321,12 @@ GtkWidget *input_build(void)
 	natural_switch = switch_new(FALSE, G_CALLBACK(on_switch), NULL);
 	GtkWidget *nr = group_row(g, _("Natural scrolling"), natural_switch);
 	(void)nr;
+	control_switch = switch_new(TRUE, G_CALLBACK(on_switch), NULL);
+	group_row(g, _("Right-click by holding Control"), control_switch);
 	pad_note = row_note(page, "");
 	row_note(page, _("Natural scrolling: the page moves the way your fingers do, as on a touch screen."));
+	row_note(page, _("Holding Control as you click is a right-click with a mouse too. In a list, Command-click adds to what's chosen. "
+			 "Emulators, remote screens and full-screen games get the click as it is."));
 	input_shown();
 	return page;
 }

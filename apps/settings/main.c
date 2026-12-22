@@ -47,7 +47,7 @@ static Pane panes[] = {
 	{"sound", N_("Sound"), "audio-volume-high-symbolic", .96, .26, .36, N_("volume mute speakers headphones output alert beep"),
 	 TRUE, sound_build, sound_shown, sound_hidden, NULL, NULL},
 	{"keyboard", N_("Keyboard & Trackpad"), "input-keyboard-symbolic", .52, .53, .58,
-	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse"), TRUE, input_build,
+	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse control right click secondary menu"), TRUE, input_build,
 	 input_shown, NULL, NULL, NULL},
 	{"printers", N_("Printers & Scanners"), "printer-symbolic", .40, .42, .48,
 	 N_("printer print printing scanner airprint ipp queue paper a4 letter default cups"), TRUE, printers_build,
@@ -197,7 +197,7 @@ static const struct {
 	{"keyboard", N_("Keyboard: how fast a held key repeats, and how soon it starts.\n\nLayout: your keyboard's layout. Use at "
 		     "the Login Screen Too\xe2\x80\xa6 sets it for the login screen and the console as well, with an "
 		     "administrator's password.\n\nShortcuts: the keys for the desktop's overviews. Trackpad: tap to click, "
-		     "tracking speed, and natural scrolling (the page moves the way your fingers do)."), "the-trackpad-and-keyboard", "keyboard-shortcuts"},
+		     "tracking speed, natural scrolling (the page moves the way your fingers do), and right-clicking by holding Control."), "the-trackpad-and-keyboard", "keyboard-shortcuts"},
 	{"displays", N_("Resolution and refresh rate, for each screen. Detect Displays finds one just plugged in.\n\nWith two "
 		     "displays, Arrangement shows where they sit: drag one to match, or mirror them. The white bar marks the main "
 		     "display, with the menu bar and the Dock.\n\nBrightness, for the built-in display. Night Tint: warmer "

@@ -663,7 +663,7 @@ static const struct { const char *id, *name, *icon; double r, g, b; const char *
 	 N_("wireless headphones headset speaker mouse keyboard trackpad pair devices")},
 	{"sound", N_("Sound"), "audio-volume-high-symbolic", .96, .26, .36, N_("volume mute speakers headphones output alert beep")},
 	{"keyboard", N_("Keyboard & Trackpad"), "input-keyboard-symbolic", .52, .53, .58,
-	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse")},
+	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse control right click secondary menu")},
 	{"printers", N_("Printers & Scanners"), "printer-symbolic", .40, .42, .48,
 	 N_("printer print printing scanner airprint ipp queue paper a4 letter default cups")},
 	{"displays", N_("Displays"), "video-display-symbolic", .16, .56, .96,
