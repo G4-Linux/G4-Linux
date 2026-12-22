@@ -110,6 +110,17 @@ photo() {                                               # NAME [MORE STEPS]: a p
 build_screen; gtk_look "${DARK:-no}"; start_screen
 
 if [ "$PART" != photo ]; then
+echo "== The window goes on laying itself out"          # (its scroll bars once went unheard after its first layout, and at times all of it)
+slider() {                                              # how far down the scroll bar's knob begins
+	"$T/build/vmshot" "$T/bar.png" 936 108 2 620 > /dev/null
+	python3 -c "from PIL import Image; m = Image.open('$T/bar.png').convert('L'); print(next((y for y in range(m.height) if m.getpixel((0, y)) < 225), -1))"
+}
+F=$D/first.pdf; cp "$D/scan.pdf" "$F"; begin "$APP" "$F"; until_true 'grep -q "first page shown" "$T/app.log"'; settled
+was=$(slider); xdotool mousemove 500 400 click --repeat 12 --delay 40 5; settled; shot scrolled
+check "scrolled down: the scroll bar goes along" '[ "$was" -ge 0 ] && [ "$(slider)" -gt $((was + 20)) ]'
+xdotool mousemove 110 88 click 1; settled; xdotool mousemove 716 88 click 1
+check "the sidebar hidden, then Markup: its bar comes" 'blue 880 118'; shot first
+
 echo "== A PDF whose page is slow to draw"
 pdf one; busy; drag 420 330 600 450; keys ctrl+s
 check "a box drawn, and saved at once: it's in the file" '[ "$(marks "$F")" = 1 ]'
@@ -161,8 +172,8 @@ prlimit --fsize=unlimited --pid "$(saved_procs app | tail -1)"; keys ctrl+s
 check "...room made, and Save again: it's in the file" '[ "$(marks "$F")" = 1 ]'
 
 F=$D/side.pdf; cp "$D/scan.pdf" "$F"; begin "$APP" "$F"; until_true 'grep -q "first page shown" "$T/app.log"'; settled
-keys ctrl+plus; settled; xdotool mousemove 110 88 click 1; settled; xdotool mousemove 716 88 click 1; settled; shot bar
-now "zoomed in, the sidebar hidden, then Markup: its bar comes" 'blue 880 118'
+keys ctrl+plus; settled; xdotool mousemove 110 88 click 1; settled; xdotool mousemove 716 88 click 1
+check "zoomed in, the sidebar hidden, then Markup: its bar comes" 'blue 880 118'; shot bar
 
 pdf menus; drag 420 330 600 450; until_true 'titled "^• menus.pdf"'; settled
 xdotool mousemove 764 88 click 1; settled; keys Down Down Down Return

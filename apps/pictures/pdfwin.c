@@ -57,7 +57,7 @@ typedef struct {
 	GHashTable *thumb;      /* page -> cairo_surface_t */
 	gsize drawn_bytes;
 	gint64 clock;
-	guint wants_id, hbar_id;
+	guint wants_id, bars_id;
 	int last_page;          /* the page in the middle of the window */
 	/* Search */
 	int sid, found_pages;
@@ -215,15 +215,24 @@ static double fit_scale(PWin *w, int mode)
 	return CLAMP(s, .1, 8);
 }
 
-/* The scroll bar along the bottom, when a page is wider than the window. Not from relayout itself, which also runs while
- * GTK is laying the window out: what changes size then can leave it never laying anything out again (Markup's bar and
- * the search's wouldn't come). */
-static gboolean sync_hbar(gpointer data)
+/* The scroll bars: the one along the bottom, when a page is wider than the window, and each one's range. Not from relayout
+ * itself, which also runs while GTK is laying the window out (on_view_size): what asks for room then, as a scroll bar
+ * does at each new range, can leave it never laying anything out again (Markup's bar and the search's wouldn't come). */
+static gboolean sync_bars(gpointer data)
 {
 	PWin *w = data;
-	w->hbar_id = 0;
+	w->bars_id = 0;
 	gtk_widget_set_visible(w->hbar, w->total_w > gtk_widget_get_allocated_width(w->view) + 1);
+	g_signal_emit_by_name(w->vadj, "changed");
+	g_signal_emit_by_name(w->hadj, "changed");
+	g_signal_emit_by_name(w->tadj, "changed");
 	return G_SOURCE_REMOVE;
+}
+
+static void queue_bars(PWin *w)
+{
+	if (!w->bars_id)
+		w->bars_id = g_idle_add_full(GTK_PRIORITY_RESIZE, sync_bars, w, NULL);
 }
 
 /* Lay the pages out at the scale; keep: the page in view stays in view. */
@@ -249,8 +258,8 @@ static void relayout(PWin *w, gboolean keep)
 	double vh = gtk_widget_get_allocated_height(w->view), vw = gtk_widget_get_allocated_width(w->view);
 	gtk_adjustment_configure(w->vadj, gtk_adjustment_get_value(w->vadj), 0, w->total_h, 40, MAX(vh - 40, 40), vh);
 	gtk_adjustment_configure(w->hadj, gtk_adjustment_get_value(w->hadj), 0, MAX(w->total_w, vw), 40, vw, vw);
-	if (!w->hbar_id && gtk_widget_get_visible(w->hbar) != (w->total_w > vw + 1))
-		w->hbar_id = g_idle_add_full(GTK_PRIORITY_RESIZE, sync_hbar, w, NULL);
+	if (gtk_widget_get_visible(w->hbar) != (w->total_w > vw + 1))
+		queue_bars(w);
 	if (keep) {
 		double step = anchor + 1 < w->npages ? w->top[anchor + 1] - w->top[anchor] : page_h(w, anchor) + GAP;
 		gtk_adjustment_set_value(w->vadj, w->top[anchor] + frac * step);
@@ -623,8 +632,16 @@ static gboolean view_scroll(GtkWidget *wd, GdkEventScroll *e, PWin *w)
 static void on_view_size(GtkWidget *wd, GdkRectangle *r, PWin *w)
 {
 	(void)wd; (void)r;
+	/* (the scroll bars hear of it in a moment, not now: sync_bars) */
+	g_signal_handlers_block_matched(w->vadj, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w->vbar);
+	g_signal_handlers_block_matched(w->hadj, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w->hbar);
+	g_signal_handlers_block_matched(w->tadj, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w->tbar);
 	relayout(w, TRUE);
 	thumbs_layout(w);
+	g_signal_handlers_unblock_matched(w->vadj, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w->vbar);
+	g_signal_handlers_unblock_matched(w->hadj, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w->hbar);
+	g_signal_handlers_unblock_matched(w->tadj, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w->tbar);
+	queue_bars(w);
 }
 
 /* ---- The pointer on the pages: picking out text, or Markup ---- */
@@ -1485,8 +1502,8 @@ static void on_destroy(GtkWidget *wd, PWin *w)
 	remember_page(w);
 	if (w->wants_id)
 		g_source_remove(w->wants_id);
-	if (w->hbar_id)
-		g_source_remove(w->hbar_id);
+	if (w->bars_id)
+		g_source_remove(w->bars_id);
 	if (w->test_id)
 		g_source_remove(w->test_id);
 	doc_close(w->doc);
