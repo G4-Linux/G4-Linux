@@ -85,6 +85,29 @@ check "playlists killed 30 times while saving: every one there" $wrong 0
 echo "      ($(grep -o "1.ogg" "$P/playlists.json" | wc -l | tr -d " ") songs in the one it was changing)"
 chmod 600 "$P/playlists.json"; "$T/library" full "$M" > "$T/said" 2>&1
 check "private playlists stay private" "$(stat -c %a "$P/playlists.json") $(grep -c 'saved: yes' "$T/said")" "600 1"
+# a file the disk won't give (a read that fails) isn't written over
+cat > "$T/eio.c" <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+ssize_t read(int fd, void *b, size_t n)
+{
+	ssize_t (*real)(int, void *, size_t) = (ssize_t (*)(int, void *, size_t))dlsym(RTLD_NEXT, "read");
+	char l[64], p[4096];
+	snprintf(l, sizeof l, "/proc/self/fd/%d", fd);
+	ssize_t k = readlink(l, p, sizeof p - 1);
+	p[k > 0 ? k : 0] = 0;
+	return strstr(p, "/playlists.json") ? (errno = EIO, -1) : real(fd, b, n);
+}
+C
+gcc -shared -fPIC -o "$T/eio.so" "$T/eio.c" -ldl || exit 1
+was=$(state "$P/playlists.json")
+LD_PRELOAD="$T/eio.so" "$T/library" full "$M" > "$T/said" 2>&1
+check "playlists that can't be read just now: the file as it was" "$(state "$P/playlists.json")" "$was"
+check "...and it's said" "$(grep -c "left as they were" "$T/said")" 1
 # the playlists on a full disk
 mount -t tmpfs -o size=1m none "$D"; cp "$P"/*.json "$D/"; mv "$P" "$P.was"; ln -s "$D" "$P"; was=$(state "$D/playlists.json")
 head -c 4m /dev/zero > "$D/fill" 2>/dev/null

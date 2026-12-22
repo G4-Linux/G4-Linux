@@ -1303,16 +1303,22 @@ static char *mend(const char *d, gsize n)
 	return g_string_free(o, FALSE);
 }
 
-/* FILE's JSON; NULL when there's none. One that can't be read is kept beside it, under another name, so
- * that saving later never writes over what was in it. */
+static GHashTable *unread;              /* the files that are there but gave an error when they were read */
+
+/* FILE's JSON; NULL when there's none. One that makes no sense is kept beside it, under another name, and one the
+ * disk won't give isn't written while Music runs: saving later never writes over what was in it. */
 static JsonParser *read_own(const char *file)
 {
 	g_autofree char *d = NULL;
 	gsize n = 0;
 	g_autoptr(GError) e = NULL;
 	if (!g_file_get_contents(file, &d, &n, &e)) {
-		if (!g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+		if (!g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
 			g_printerr("music: %s\n", e->message);
+			if (!unread)
+				unread = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+			g_hash_table_add(unread, g_strdup(file));
+		}
 		return NULL;
 	}
 	g_autofree char *ok = g_utf8_validate(d, n, NULL) ? NULL : mend(d, n);
@@ -1331,10 +1337,14 @@ static void write_own(const char *file, GString *o)
 {
 	static gboolean told;
 	g_autoptr(GError) e = NULL;
-	if (g4_save_data(file, o->str, o->len, &e)) {
+	gboolean left = unread && g_hash_table_contains(unread, file);
+	if (!left && g4_save_data(file, o->str, o->len, &e)) {
 		told = FALSE;
 		return;
 	}
+	if (left)
+		g_set_error_literal(&e, G_IO_ERROR, G_IO_ERROR_FAILED,
+				    "They couldn't be read when Music opened, so they're left as they were. Quit Music, then open it again.");
 	g_printerr("music: %s\n", e->message);
 	if (!told && app_window) {
 		told = TRUE;
