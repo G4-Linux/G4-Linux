@@ -2136,7 +2136,7 @@ static char *command_output(const char *cmd)
 	return g_strstrip(out);
 }
 
-/* "G4 Linux 2026.12.2, update 1": the release, and the update Software Update last
+/* "G4 Linux 27 Tasman, update 1": the release, and the update Software Update last
  * installed (none on a fresh CD). Shown wherever the system's version is. */
 static char *os_version(void)
 {
@@ -2296,7 +2296,8 @@ static void about(GtkMenuItem *m, gpointer u)
 	g_autofree char *mem = hardware_test ? g_strdup("1.25 GB")
 		: command_output("awk '/^MemTotal/ { g = $2 / 1048576; printf \"%.2f GB\", int(g * 4 + .9) / 4 }' /proc/meminfo");
 	g_autofree char *gpu = hardware_test ? g_strdup(_("NVIDIA GeForce FX Go5200, 64 MB"))
-		: command_output("lspci 2>/dev/null | sed -n 's/.*VGA compatible controller: //p' | head -1 | cut -c1-46");
+		: command_output("lspci 2>/dev/null | sed -n '/VGA compatible controller: /{s/.*controller: //; s/ (rev .*//; s/ Corporation//; "
+				 "s/.*\\[AMD.ATI\\]/ATI/; s/ .*\\[\\(.*\\)\\]$/ \\1/; p}' | head -1 | cut -c1-46");   /* ("NVIDIA GeForce FX Go5200") */
 	g_autofree char *os = os_version();
 	g_autofree char *kern = command_output(hardware_test ? "echo \"Linux $(cat " DATA "/preview-kernel 2>/dev/null || ls /lib/modules | head -1)\"" : "uname -sr");
 	about_row(grid, 0, _("Processor"), cpu);
