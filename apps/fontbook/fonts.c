@@ -7,6 +7,7 @@
  * are left alone, but any font may be turned off: fontconfig is told to pass it over,
  * in ~/.config/fontconfig/conf.d/80-g4-fontbook.conf (a <rejectfont> of its files), so
  * no program sees it. The fonts G4 Linux draws its menus and windows with can't be. */
+#include "g4keep.h"
 #include "g4save.h"
 #include "fontbook.h"
 #include <ft2build.h>
@@ -341,6 +342,8 @@ static void collection_free(gpointer p)
 	g_free(c);
 }
 
+static gboolean collections_unread;       /* the file is there but couldn't be read: it's left alone */
+
 static void collections_load(void)
 {
 	if (collections)
@@ -348,8 +351,7 @@ static void collections_load(void)
 	collections = g_ptr_array_new_with_free_func(collection_free);
 	g_autofree char *path = collections_file();
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	if (!g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL))
-		return;
+	collections_unread = !g4_keep_load(k, path);
 	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
 	for (char **g = groups; *g; g++) {
 		g_autofree char *name = g_key_file_get_string(k, *g, "Name", NULL);
@@ -368,6 +370,8 @@ static void collections_load(void)
 
 static void collections_save(void)
 {
+	if (collections_unread)
+		return;
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	for (guint i = 0; i < collections->len; i++) {
 		Collection *c = collections->pdata[i];

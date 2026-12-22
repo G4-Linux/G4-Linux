@@ -27,7 +27,7 @@ all: g4-books
 g4-books: $(OBJS)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(PKG_LIBS) -lm
 
-%.o: %.c books.h
+%.o: %.c books.h g4keep.h
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(PKG_CFLAGS) -c -o $@ $<
 
 install: g4-books

@@ -348,7 +348,9 @@ static void spell_learn(const char *word)
 		return;
 	g_mkdir_with_parents(dir, 0700);
 	gsize n = 0;                    /* (another program may have added some since) */
-	g_file_get_contents(path, &t, &n, NULL);
+	g_autoptr(GError) e = NULL;
+	if (!g_file_get_contents(path, &t, &n, &e) && !g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+		return;                 /* (they're there but can't be read: they aren't written over) */
 	g_autofree char *now = g_strconcat(t ? t : "", n && t[n - 1] != '\n' ? "\n" : "", w, "\n", NULL);
 	g_file_set_contents(path, now, -1, NULL);
 }

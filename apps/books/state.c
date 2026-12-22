@@ -3,9 +3,11 @@
  * you last opened it; and the reader's look (font, size, theme, justified, pages or
  * scrolling). ~/.local/share/g4linux/books/books.ini, written when it changes. */
 #include "books.h"
+#include "g4keep.h"
 #include <string.h>
 
 static GKeyFile *kf;
+static gboolean unread;                 /* the file is there but couldn't be read: it's left alone */
 static char *kf_path;
 static Look look;
 static gboolean scrolling;
@@ -26,7 +28,7 @@ void state_load(void)
 		return;
 	kf = g_key_file_new();
 	kf_path = g_build_filename(g_get_user_data_dir(), "g4linux", "books", "books.ini", NULL);
-	g_key_file_load_from_file(kf, kf_path, G_KEY_FILE_NONE, NULL);
+	unread = !g4_keep_load(kf, kf_path);
 	char *f = g_key_file_get_string(kf, "Look", "Font", NULL);
 	look.font = f ? f : g_strdup("P052");
 	GError *e = NULL;
@@ -42,7 +44,7 @@ void state_load(void)
 
 void state_save(void)
 {
-	if (!kf)
+	if (!kf || unread)
 		return;
 	char *dir = g_path_get_dirname(kf_path);
 	g_mkdir_with_parents(dir, 0700);
