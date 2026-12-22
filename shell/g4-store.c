@@ -40,7 +40,7 @@
 #define STORE_URL "https://g4linux.com/store.conf"
 
 typedef struct {
-	char *name, *package, *blurb, *icon, *open, *category, *banner, *group, *keywords;
+	char *name, *package, *blurb, *icon, *own, *kind, *open, *category, *banner, *group, *keywords;
 	char **screens;
 	gboolean featured, curated;
 } App;
@@ -149,7 +149,7 @@ static char *cache_path(const char *name)
 
 static void app_free(App *a)
 {
-	g_free(a->name); g_free(a->package); g_free(a->blurb); g_free(a->icon);
+	g_free(a->name); g_free(a->package); g_free(a->blurb); g_free(a->icon); g_free(a->own); g_free(a->kind);
 	g_free(a->open); g_free(a->category); g_free(a->banner); g_free(a->group); g_free(a->keywords);
 	g_strfreev(a->screens);
 	g_free(a);
@@ -159,7 +159,7 @@ static App *app_dup(const App *a)
 {
 	App *c = g_new0(App, 1);
 	c->name = g_strdup(a->name); c->package = g_strdup(a->package); c->blurb = g_strdup(a->blurb);
-	c->icon = g_strdup(a->icon); c->open = g_strdup(a->open); c->category = g_strdup(a->category);
+	c->icon = g_strdup(a->icon); c->own = g_strdup(a->own); c->kind = g_strdup(a->kind); c->open = g_strdup(a->open); c->category = g_strdup(a->category);
 	c->banner = g_strdup(a->banner); c->group = g_strdup(a->group); c->keywords = g_strdup(a->keywords);
 	c->screens = g_strdupv(a->screens);
 	c->featured = a->featured; c->curated = a->curated;
@@ -211,6 +211,8 @@ static void load_store(void)
 		a->package = g_key_file_get_string(k, *g, "package", NULL);
 		a->blurb = g_key_file_get_string(k, *g, "blurb", NULL);
 		a->icon = g_key_file_get_string(k, *g, "icon", NULL);
+		a->own = g_key_file_get_string(k, *g, "own", NULL);
+		a->kind = g_key_file_get_string(k, *g, "kind", NULL);
 		a->open = g_key_file_get_string(k, *g, "open", NULL);
 		a->category = g_key_file_get_string(k, *g, "category", NULL);
 		a->banner = g_key_file_get_string(k, *g, "banner", NULL);
@@ -1212,12 +1214,16 @@ static gboolean on_tile_draw(GtkWidget *w, cairo_t *cr, App *a)
 static GtkWidget *icon(App *a, int size)
 {
 	GtkIconTheme *t = gtk_icon_theme_get_default();
-	/* Its own; for one with only its kind's ("applications-games"), its package's once it's
-	 * installed, else a coloured tile with that on it. */
-	const char *own = a->icon, *slash = strchr(a->package, '/');
-	if (!own || g_str_has_prefix(own, "applications-"))
-		own = slash ? slash + 1 : NULL;
-	if (own && gtk_icon_theme_has_icon(t, own)) {
+	/* Its own, once it's installed (own=, else its package's name); else our picture of its kind
+	 * (kind=puzzle: g4-genre-puzzle); else icon=; else a coloured tile. */
+	const char *slash = strchr(a->package, '/');
+	gboolean plain = !a->icon || g_str_has_prefix(a->icon, "applications-");
+	g_autofree char *kind = a->kind ? g_strconcat("g4-genre-", a->kind, NULL) : NULL;
+	const char *names[] = {a->own, slash && (plain || a->kind) ? slash + 1 : NULL, kind, plain ? NULL : a->icon}, *own = NULL;
+	for (guint n = 0; n < G_N_ELEMENTS(names) && !own; n++)
+		if (names[n] && gtk_icon_theme_has_icon(t, names[n]))
+			own = names[n];
+	if (own) {
 		GtkWidget *i = gtk_image_new_from_icon_name(own, GTK_ICON_SIZE_DIALOG);
 		gtk_image_set_pixel_size(GTK_IMAGE(i), size);
 		gtk_widget_set_valign(i, GTK_ALIGN_CENTER);
