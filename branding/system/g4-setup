@@ -285,6 +285,10 @@ settings() {
 	if [ -f "$R/etc/rc.conf" ]; then
 		sed -i '/^rc_quiet=/d' "$R/etc/rc.conf"
 		echo 'rc_quiet="YES"   # G4 Linux: only errors at start-up' >> "$R/etc/rc.conf"
+		# (5 seconds to end, what a service gets by itself, is too short on a busy Mac or one that runs from
+		# the disc: "sysklogd failed to stop", in red, put the text in front of the shutdown screen.)
+		grep -q '^retry=' "$R/etc/rc.conf" ||
+			echo 'retry="TERM/20/KILL/5"   # G4 Linux: a service has 20 seconds to end' >> "$R/etc/rc.conf"
 	fi
 	mkdir -p "$R/etc/modules-load.d"
 	echo "# G4 Linux: pkcs8_key_parser is built into the kernel, not a module to load." > "$R/etc/modules-load.d/pkcs8.conf"
