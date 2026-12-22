@@ -23,6 +23,7 @@ torrents|qbittorrent|qbittorrent|180
 files|g4-files|g4-files|60
 terminal|g4-terminal|g4-terminal|60
 lathe|g4-lathe|g4-lathe|60
+guide|g4-guide|g4-guide|60
 editor|g4-text|g4-text|60
 pictures|g4-pictures /usr/share/g4linux/wallpapers/AltiVec.jpg|g4-pictures|60
 pdf|mupdf /PDF_FILE|mupdf|60

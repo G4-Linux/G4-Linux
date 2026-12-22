@@ -38,10 +38,10 @@
 #define SR_DEPTH 8               /* how deep under home the files are looked for */
 #define SR_MAX_ENTRIES 150000    /* names kept, at most (about 8 MB) */
 
-enum { R_TOP, R_PROGRAM, R_PANE, R_CALC, R_CONVERT, R_FOLDER, R_FILE, R_WEB, R_DEFINE, R_KINDS };
+enum { R_TOP, R_PROGRAM, R_PANE, R_CALC, R_CONVERT, R_FOLDER, R_FILE, R_WEB, R_DEFINE, R_GUIDE, R_KINDS };
 static const char *sr_heads[] = {"Top Hit", "Programs", "System Settings", "Calculator", "Conversion",
-				 "Folders", "Documents", "Web", "Definition"};
-static const int sr_most[] = {1, 6, 4, 1, 1, 5, 10, 1, 1};
+				 "Folders", "Documents", "Web", "Definition", "Guide"};
+static const int sr_most[] = {1, 6, 4, 1, 1, 5, 10, 1, 1, 3};
 
 typedef struct {
 	int kind;                /* what it is (R_PROGRAM...); a top hit keeps its own kind */
@@ -1349,6 +1349,8 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 	if (h->kind == R_PANE) {
 		kind = g_strdup("System Settings");
 		more = g_strdup(h->detail);
+	} else if (h->kind == R_GUIDE) {
+		kind = g_strdup(h->detail);
 	} else if (h->kind == R_WEB) {
 		kind = g_strdup("DuckDuckGo, in the browser");
 	} else {
@@ -1496,6 +1498,25 @@ static void sr_build(void)
 		}
 		g_ptr_array_sort(groups[R_PROGRAM], by_program);
 		g_ptr_array_sort(groups[R_PANE], by_score);
+		/* The guide's pages (guidemenu.h), by their titles and the words people look for them by. */
+		for (int i = 0; guide_there() && gd.ids[i]; i++) {
+			g_autofree char *title = g_key_file_get_locale_string(gd.k, gd.ids[i], "Title", NULL, NULL),
+					*also = g_key_file_get_locale_string(gd.k, gd.ids[i], "Words", NULL, NULL);
+			int s = title ? name_score(title, low) * 2 : 0;
+			if (!s && title && also && strlen(low) >= 3 && name_score(also, low) >= 2)
+				s = 1;
+			if (!s)
+				continue;
+			Hit *h = g_new0(Hit, 1);
+			h->kind = R_GUIDE;
+			h->name = g_steal_pointer(&title);
+			h->cmd = g_strdup(gd.ids[i]);
+			h->icon = g_strdup("g4-guide");
+			h->detail = g_strdup(_("A page of the guide"));
+			h->score = s;
+			g_ptr_array_add(groups[R_GUIDE], h);
+		}
+		g_ptr_array_sort(groups[R_GUIDE], by_score);
 		if (sr.files && !strcmp(sr.files->q, trimmed)) {
 			for (guint i = 0; i < sr.files->folders->len; i++)
 				g_ptr_array_add(groups[R_FOLDER], hit_copy(sr.files->folders->pdata[i]));
@@ -1538,7 +1559,7 @@ static void sr_build(void)
 		g_array_unref(sr.rows);
 	sr.hits = g_ptr_array_new_with_free_func(hit_free);
 	sr.rows = g_array_new(FALSE, FALSE, sizeof(int));
-	int order[] = {R_TOP, R_CALC, R_CONVERT, R_PROGRAM, R_PANE, R_DEFINE, R_FOLDER, R_FILE, R_WEB};
+	int order[] = {R_TOP, R_CALC, R_CONVERT, R_PROGRAM, R_PANE, R_GUIDE, R_DEFINE, R_FOLDER, R_FILE, R_WEB};
 	for (guint g = 0; g < G_N_ELEMENTS(order); g++) {
 		GPtrArray *a = groups[order[g]];
 		if (!a->len)
@@ -1807,6 +1828,9 @@ static void sr_open(Hit *h, gboolean reveal)
 		run(cmd);
 		break;
 	}
+	case R_GUIDE:
+		guide_open("", h->cmd);
+		break;
 	case R_CALC:
 	case R_CONVERT:
 		gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), h->cmd, -1);

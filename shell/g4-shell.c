@@ -5062,6 +5062,7 @@ static GtkWidget *panel(const char *role)
 /* ---- G4 Linux 27: screenshots and recording, Search, folders in the Dock ---- */
 #include "capture.h"
 #include "shortcuts.h"
+#include "guidemenu.h"
 #include "search.h"
 #include "launchpad.h"
 #include "stacks.h"
@@ -5112,12 +5113,13 @@ static void make_bar(void)
 	menu_add(window_menu, "Minimise", NULL, NULL);
 	style_menu(window_menu);
 	GtkWidget *win = bar_item(rest, gtk_label_new("Window"), window_menu);
-	GtkWidget *mine[3] = {programs, go, win};
-	for (int i = 0; i < 3; i++) {
+	GtkWidget *help = bar_item(rest, gtk_label_new(_("Help")), gtk_menu_new());
+	GtkWidget *mine[4] = {programs, go, win, help};
+	for (int i = 0; i < 4; i++) {
 		gtk_widget_show_all(mine[i]);             /* (their words shown: then only the items come and go) */
 		gtk_widget_set_no_show_all(mine[i], TRUE);
 	}
-	globalmenu_start(row, programs, go, win);
+	globalmenu_start(row, programs, go, win, help);
 
 	/* The right-hand side, as the Mac's: the extras first (the recording's stop button,
 	 * Help, the processor when it's asked for, Backups), then Bluetooth, Wi-Fi, Sound, the battery, the clock,

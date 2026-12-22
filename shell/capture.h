@@ -199,6 +199,9 @@ static void grab_combo(KeySym sym, unsigned int mods)
 }
 
 static void shortcuts_grab(void);                              /* (shortcuts.h) */
+static void guide_keys_grab(void);                             /* (guidemenu.h) */
+static gboolean guide_key(const XKeyEvent *k, unsigned int mods);
+static void guide_help(void);
 static gboolean shortcut_run(KeySym sym, unsigned int mods, gboolean run_it);
 
 static void grab_desktop_keys(void)
@@ -213,6 +216,7 @@ static void grab_desktop_keys(void)
 	grab_combo(XK_space, Mod4Mask);
 	grab_combo(XK_Escape, Mod4Mask | ControlMask);
 	shortcuts_grab();                         /* Launchpad's and Look Up's (shortcuts.h) */
+	guide_keys_grab();                        /* Command-? (guidemenu.h) */
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
 }
 
@@ -3019,7 +3023,7 @@ static gboolean desktop_key(XKeyEvent *k)
 	unsigned int mods = k->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
 	gboolean ours = ((mods & ~ControlMask) == (Mod4Mask | ShiftMask) && (sym == XK_3 || sym == XK_4 || sym == XK_5)) ||
 			(sym == XK_space && mods == Mod4Mask) || (sym == XK_Escape && mods == (Mod4Mask | ControlMask)) ||
-			shortcut_run(sym, mods, FALSE);
+			guide_key(k, mods) || shortcut_run(sym, mods, FALSE);
 	if (ours && desktop_repeat(k))
 		return TRUE;             /* held: the same press, repeated */
 	gboolean ctrl = (mods & ControlMask) != 0;
@@ -3045,6 +3049,10 @@ static gboolean desktop_key(XKeyEvent *k)
 	}
 	if (sym == XK_space && mods == Mod4Mask) {
 		search_toggle();
+		return TRUE;
+	}
+	if (guide_key(k, mods)) {
+		guide_help();
 		return TRUE;
 	}
 	if (shortcut_run(sym, mods, TRUE))

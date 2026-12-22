@@ -1,0 +1,23 @@
+# The guide's pages, in the order they're shown. Each is NAME.md beside this file.
+#   Title     as in the list (and at the top of the page)
+#   Section   the heading it's under, given again for each page
+#   Words     what else people may type to find it
+#   Apps      the programs whose Help opens it; g4-files#tags opens it at that heading
+# A translation goes on a line of its own: Title[de]=..., Section[de]=..., Words[de]=...
+
+[getting-started]
+Title=Getting started
+Section=Welcome
+Words=start begin new basics desktop dock menu bar trackpad right-click launchpad windows spaces settings
+Apps=g4-shell
+
+[keyboard-shortcuts]
+Title=Keyboard shortcuts
+Section=Welcome
+Words=keys keyboard shortcut hotkey command option control fn screenshot
+
+[files]
+Title=Files and folders
+Section=Your things
+Words=file folder copy move rename delete trash usb disk drive tags zip compress server network search
+Apps=g4-files;g4-archive#zip

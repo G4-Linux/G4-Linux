@@ -24,7 +24,7 @@
  * programs the shell shows their menus (the XSETTINGs Gtk/ShellShowsMenubar and
  * Gtk/ShellShowsAppMenu), so they don't draw their own as well. A program that offers none
  * (AbiWord, games) keeps the bar as before: its name in bold (About, Hide, Quit), then Go
- * and Window.
+ * and Window. A program without a Help menu gets the guide's, last (guidemenu.h).
  */
 
 typedef struct {
@@ -39,10 +39,11 @@ typedef struct {
 
 static GHashTable *gm_windows;      /* Window -> GMenus */
 static GtkWidget *gm_row;           /* where they go: after the program's name */
-static GtkWidget *gm_go, *gm_window, *gm_programs, *gm_default_appmenu;
+static GtkWidget *gm_go, *gm_window, *gm_help, *gm_programs, *gm_default_appmenu;
 static GMenus *gm_shown;
 static GSimpleActionGroup *gm_shell;  /* "shell.": the shell's own items in programs' menus */
 static GMenu *gm_window_items;        /* Minimise, Zoom, Close; the windows; the desktops */
+static GMenu *gm_help_items;          /* NAME Help; the guide, its keyboard shortcuts */
 static GMenu *gm_app_items;           /* Hide NAME, Hide Others, Show All */
 static GMenu *gm_app_others;          /* Hide Others, Show All (for a program with its own Hide) */
 
@@ -80,6 +81,28 @@ static void gm_act(GSimpleAction *a, GVariant *p, gpointer u)
 		activate((Window)g_ascii_strtoull(g_variant_get_string(p, NULL), NULL, 16));
 	else if (!strcmp(what, "desktop") && p)
 		tell(root, "_NET_CURRENT_DESKTOP", g_variant_get_int32(p), 0, 0);
+	else if (!strcmp(what, "help"))
+		guide_help();
+	else if (!strcmp(what, "guide"))
+		guide_open("", NULL);
+	else if (!strcmp(what, "guide-keys"))
+		guide_open("keyboard-shortcuts", NULL);
+}
+
+/* The Help menu's items, for the program in front. (Command-? is the first one's.) */
+static void gm_help_now(void)
+{
+	Item *front = gm_front_item();
+	g_autofree char *program = guide_front(), *help = program && front ? g_strdup_printf(_("%s Help"), front->name) : NULL;
+	g_menu_remove_all(gm_help_items);
+	for (int i = help ? 0 : 1; i < 3; i++) {
+		GMenuItem *it = g_menu_item_new(!i ? help : i == 1 ? _("G4 Linux Guide") : _("Keyboard Shortcuts"),
+						!i ? "shell.help" : i == 1 ? "shell.guide" : "shell.guide-keys");
+		if (i == (help ? 0 : 1))
+			g_menu_item_set_attribute(it, "accel", "s", "<Primary>question");
+		g_menu_append_item(gm_help_items, it);
+		g_object_unref(it);
+	}
 }
 
 /* The Window menu's and the program menu's items, as they are now (made again as either
@@ -194,6 +217,7 @@ static void gm_menu_opening(GtkWidget *menu, gpointer u)
 {
 	(void)menu; (void)u;
 	gm_items_now();
+	gm_help_now();
 }
 
 /* The copy shown: the program's menus, its Window menu with the shell's items after its
@@ -204,6 +228,13 @@ static void gm_mirror(GMenus *m)
 	g_menu_remove_all(m->mirror);
 	int n = g_menu_model_get_n_items(m->model);
 	gboolean window = FALSE;
+	int help = -1;
+	for (int i = 0; i < n; i++) {
+		g_autofree char *label = NULL;
+		if (g_menu_model_get_item_attribute(m->model, i, G_MENU_ATTRIBUTE_LABEL, "s", &label) &&
+		    (!g_ascii_strcasecmp(label, "_Help") || !g_ascii_strcasecmp(label, "Help") || !strcmp(label, _("Help"))))
+			help = i;
+	}
 	for (int i = 0; i < n; i++) {
 		GMenuItem *it = g_menu_item_new_from_model(m->model, i);
 		if (!window && gm_is_window(m->model, i)) {
@@ -221,17 +252,12 @@ static void gm_mirror(GMenus *m)
 	}
 	if (n && !window) {
 		/* Its menus before Help, then Window; Help last, as on the Mac. */
-		int help = -1;
-		for (int i = 0; i < n; i++) {
-			g_autofree char *label = NULL;
-			if (g_menu_model_get_item_attribute(m->model, i, G_MENU_ATTRIBUTE_LABEL, "s", &label) &&
-			    (!g_ascii_strcasecmp(label, "_Help") || !g_ascii_strcasecmp(label, "Help")))
-				help = i;
-		}
 		GMenuItem *w = g_menu_item_new_submenu("Window", G_MENU_MODEL(gm_window_items));
 		g_menu_insert_item(m->mirror, help >= 0 ? help : n, w);
 		g_object_unref(w);
 	}
+	if (n && help < 0 && guide_there())
+		g_menu_append_submenu(m->mirror, _("Help"), G_MENU_MODEL(gm_help_items));
 	/* (The menus GTK made for it: the shell's items made current as each opens.) */
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(m->bar));
 	for (GList *k = kids; k; k = k->next) {
@@ -348,6 +374,7 @@ static void gm_rest(void)
 	gtk_widget_set_visible(gm_programs, gm_programs_wanted && !own);
 	gtk_widget_set_visible(gm_go, !own);
 	gtk_widget_set_visible(gm_window, !own);
+	gtk_widget_set_visible(gm_help, !own && guide_there());
 	if (gm_shown && gm_shown->bar)
 		gtk_widget_set_visible(gm_shown->bar, own);
 }
@@ -611,12 +638,13 @@ static gboolean gm_menu_shown(GSignalInvocationHint *h, guint n, const GValue *v
 	return TRUE;
 }
 
-static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go, GtkWidget *window)
+static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go, GtkWidget *window, GtkWidget *help)
 {
 	gm_row = row;
 	gm_programs = programs;
 	gm_go = go;
 	gm_window = window;
+	gm_help = help;
 	gm_default_appmenu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
 	g_object_ref(gm_default_appmenu);
 	g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, gm_menu_shown, NULL, NULL);
@@ -634,11 +662,20 @@ static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go,
 		{"close", gm_act, NULL, NULL, NULL, {0}}, {"hide", gm_act, NULL, NULL, NULL, {0}},
 		{"hide-others", gm_act, NULL, NULL, NULL, {0}}, {"show-all", gm_act, NULL, NULL, NULL, {0}},
 		{"window", gm_act, "s", "''", gm_state, {0}}, {"desktop", gm_act, "i", "0", gm_state, {0}},
+		{"help", gm_act, NULL, NULL, NULL, {0}}, {"guide", gm_act, NULL, NULL, NULL, {0}},
+		{"guide-keys", gm_act, NULL, NULL, NULL, {0}},
 	};
 	g_action_map_add_action_entries(G_ACTION_MAP(gm_shell), acts, G_N_ELEMENTS(acts), NULL);
 	gm_window_items = g_menu_new();
 	gm_app_items = g_menu_new();
 	gm_app_others = g_menu_new();
+	gm_help_items = g_menu_new();
+	/* (the Help menu beside Go and Window: the same items, made as it opens) */
+	GtkWidget *hm = gtk_menu_new_from_model(G_MENU_MODEL(gm_help_items));
+	gtk_widget_insert_action_group(hm, "shell", G_ACTION_GROUP(gm_shell));
+	g_signal_connect(hm, "show", G_CALLBACK(gm_menu_opening), NULL);
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(gm_help), hm);
+	gm_help_now();
 	gm_items_now();
 	gm_rest();
 }

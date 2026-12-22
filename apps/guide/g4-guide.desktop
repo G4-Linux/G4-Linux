@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Guide
+GenericName=User Guide
+Comment=How to do things with G4 Linux
+Exec=g4-guide
+Icon=g4-guide
+Terminal=false
+StartupNotify=true
+StartupWMClass=Guide
+Categories=GTK;Utility;Documentation;
+Keywords=help;guide;manual;how;learn;shortcuts;keyboard;tips;

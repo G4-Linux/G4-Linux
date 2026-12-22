@@ -1,0 +1,52 @@
+# Getting started
+
+Welcome to G4 Linux. This page shows you round the desktop. The rest of this guide is in the list on the left, and the search field at the top looks through every page as you type.
+
+## The menu bar
+
+The menu bar runs along the top of the screen.
+
+- The **G4 menu** is at the far left. It has System Settings, the App Store, your recent items, Sleep, Restart, Shut Down and Log Out.
+- Next come the menus of the program you're using. Its name is in bold.
+- At the right are the clock, Wi-Fi, the sound and, on a laptop, the battery. Click one to see more.
+
+Every program has a **Help** menu, which opens this guide at the right page. {Command-?} does the same.
+
+## The Dock
+
+The Dock is the row of pictures at the bottom of the screen. Click one to open that program.
+
+- **Files** shows your folders and disks.
+- **Launchpad** shows every program you have. Type a few letters to find one.
+- **Documents** and **Downloads** open to show what's inside them.
+- The **Trash** keeps what you throw away until you empty it.
+
+To see what else you can do with something in the Dock, right-click it.
+
+## Clicking and scrolling
+
+- **Click** by pressing the trackpad's button, or by tapping the trackpad.
+- **Right-click** by pointing at something and pressing the small {Enter} key beside the space bar. With a mouse, press its right button.
+
+Tapping, the pointer's speed and the direction of scrolling are in [Keyboard & Trackpad settings](settings:keyboard).
+
+## Windows
+
+The three buttons at the top left of a window close it, put it in the Dock, or make it fill the screen.
+
+Drag a window by its top edge to move it. Drag it to the left or right side of the screen, and it fills that half.
+
+## Finding things
+
+Press {Command-Space}, or click the magnifying glass in the menu bar. Then type the name of a program, a file or a setting, or a sum such as 12*7. Press {Return} to open what's chosen.
+
+## Making it yours
+
+- [General](settings:general) has Light and Dark, and the accent colour.
+- [Desktop & Dock](settings:desktop) has the wallpaper and the Dock's size.
+- [Users & Login](settings:users) has your picture and your password.
+
+## Next
+
+- [Keyboard shortcuts](keyboard-shortcuts)
+- [Files and folders](files)
