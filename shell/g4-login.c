@@ -657,16 +657,13 @@ static void field_marks(cairo_t *cr)
 
 static void on_changed(GtkEditable *e, gpointer u) { (void)e; (void)u; gtk_widget_queue_draw(win); }
 static void on_caps(GdkKeymap *k, gpointer u) { (void)k; (void)u; gtk_widget_queue_draw(win); }
-/* A click on the arrow: logging in. */
-static gboolean on_field_click(GtkWidget *w, GdkEventButton *e, gpointer u)
+/* Is this on the arrow? (A click there is the window's: the field takes only those where its words are.) */
+static gboolean on_arrow(double x, double y)
 {
-	(void)u;
-	if (e->type == GDK_BUTTON_PRESS && e->button == 1 && gtk_entry_get_text_length(GTK_ENTRY(w)) &&
-	    e->x > gtk_widget_get_allocated_width(w) - 28) {
-		log_in();
-		return TRUE;
-	}
-	return FALSE;
+	GtkAllocation a;
+	gtk_widget_get_allocation(pass_box, &a);
+	return gtk_widget_get_visible(pass_box) && gtk_entry_get_text_length(GTK_ENTRY(pass_box)) &&
+	       x >= a.x + a.width - 28 && x < a.x + a.width && y >= a.y && y < a.y + a.height;
 }
 
 /* ---- Doing things ---- */
@@ -733,16 +730,23 @@ static void press(int b)
 	else
 		power(b == B_SLEEP ? 5 : b == B_RESTART ? 2 : 3);
 }
+static void leave_buttons(void);
 static gboolean on_click(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
 	if (e->type != GDK_BUTTON_PRESS || waiting)
 		return FALSE;
+	if (key_button >= 0) {
+		leave_buttons();
+		gtk_widget_queue_draw(win);
+	}
 	int b = button_at(e->x, e->y), f = face_at(e->x, e->y);
 	if (b >= 0)
 		press(buttons[b]);
 	else if (f >= 0)
 		choose(f < (int)users->len ? f : -1);
+	else if (e->button == 1 && on_arrow(e->x, e->y))
+		log_in();
 	return FALSE;
 }
 static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
@@ -765,6 +769,16 @@ static void leave_buttons(void)
 	key_button = -1;
 	if (!listing)
 		gtk_widget_grab_focus(chosen < 0 ? name_box : pass_box);
+}
+/* A field has the keyboard again (a click in it, or a wrong password): no button has it now, or what's typed
+ * next would go to the button, and its first space would press it. */
+static void on_field_focus(GObject *field, GParamSpec *p, gpointer u)
+{
+	(void)p; (void)u;
+	if (key_button < 0 || !gtk_widget_is_focus(GTK_WIDGET(field)))
+		return;
+	key_button = -1;
+	gtk_widget_queue_draw(win);
 }
 static gboolean button_key(GdkEventKey *e)
 {
@@ -1130,8 +1144,9 @@ int main(int argc, char **argv)
 	g_object_set(pass_box, "caps-lock-warning", FALSE, NULL);    /* (ours: ⇪, in the field) */
 	g_signal_connect(pass_box, "activate", G_CALLBACK(on_enter), NULL);
 	g_signal_connect(pass_box, "changed", G_CALLBACK(on_changed), NULL);
-	g_signal_connect(pass_box, "button-press-event", G_CALLBACK(on_field_click), NULL);
 	g_signal_connect(name_box, "activate", G_CALLBACK(on_name_enter), NULL);
+	g_signal_connect(name_box, "notify::is-focus", G_CALLBACK(on_field_focus), NULL);
+	g_signal_connect(pass_box, "notify::is-focus", G_CALLBACK(on_field_focus), NULL);
 	g_signal_connect(gdk_keymap_get_for_display(gdk_display_get_default()), "state-changed", G_CALLBACK(on_caps), NULL);
 	gtk_window_move(GTK_WINDOW(win), 0, 0);
 	gtk_widget_show_all(win);
