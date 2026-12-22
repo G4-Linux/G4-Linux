@@ -663,8 +663,7 @@ static void on_add_response(GtkDialog *d, int response, AddWin *aw)
 			if (g_str_has_prefix(uri, "usb:")) {
 				g_autofree char *model = usb_model(g_object_get_data(G_OBJECT(row), "id"));
 				if (!model) {
-					gtk_label_set_text(GTK_LABEL(aw->note), _("This printer needs a driver G4 Linux doesn’t have yet: "
-							   "look for one in the App Store (Gutenprint, HP's printers, others)."));
+					gtk_label_set_text(GTK_LABEL(aw->note), _("This printer needs a driver of its own, which G4 Linux doesn’t have yet."));
 					return;
 				}
 				add_printer(title, uri, model);
@@ -1144,7 +1143,8 @@ G_MODULE_EXPORT GtkWidget *printers_module_build(void)
 	paper_combo = combo_new((const char *const *)paper_names, paper_now(), G_CALLBACK(on_paper), NULL);
 	group_row(g, _("Default paper size"), paper_combo);
 	row_note(page, _("Printers on your network that need no driver (AirPrint, IPP Everywhere, Mopria) are listed by "
-		       "themselves, and every program can print to them. Older printers' drivers are in the App Store."));
+		       "themselves, and every program can print to them. A printer that needs a driver of its own doesn’t "
+		       "work with G4 Linux yet."));
 	service_note = row_note(page, _("Printing (CUPS) isn’t running. Restarting the Mac starts it; so does "
 				      "sudo rc-service cupsd start in Terminal."));
 	gtk_widget_set_no_show_all(service_note, TRUE);
