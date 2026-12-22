@@ -20,8 +20,10 @@
 #include "spell.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define STICKIES_APP_ID "org.g4linux.Stickies"
 #define STICKIES_VERSION "1.0"
@@ -55,6 +57,8 @@ typedef struct {
 	int unzoomed;           /* the height before Zoom fitted the note to its words; 0 if not zoomed */
 } Note;
 
+#define NOBODYS "note-damaged"  /* (words in a damaged file, when whose they were can't be read) */
+
 static GtkApplication *app;
 static GPtrArray *notes;        /* Note* */
 static guint save_id;
@@ -71,11 +75,22 @@ static char *data_path(const char *name)
 	return g_build_filename(g_get_user_data_dir(), "g4linux", "stickies", name, NULL);
 }
 
-static void save_now(void)
+static void tell(const char *what, const char *more)
+{
+	GtkWidget *m = gtk_message_dialog_new(gtk_application_get_active_window(app), 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", what);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", more);
+	gtk_window_set_title(GTK_WINDOW(m), "Stickies");
+	g_signal_connect(m, "response", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_widget_show(m);
+}
+
+static gboolean save_now(GError **err)
 {
 	if (save_id)
 		g_source_remove(save_id);
 	save_id = 0;
+	if (!loaded)
+		return TRUE;    /* (they weren't read: nothing goes over them) */
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	for (guint i = 0; i < notes->len; i++) {
 		Note *n = notes->pdata[i];
@@ -102,18 +117,28 @@ static void save_now(void)
 	g_autofree char *path = data_path("stickies.ini");
 	g_autofree char *dir = g_path_get_dirname(path);
 	g_mkdir_with_parents(dir, 0700);
-	GError *e = NULL;
-	if (!g_key_file_save_to_file(k, path, &e)) {
-		g_printerr("g4-stickies: %s\n", e->message);
-		g_clear_error(&e);
-	}
+	return g_key_file_save_to_file(k, path, err);
 }
 
 static gboolean save_later_cb(gpointer u)
 {
+	static gboolean told;
 	(void)u;
 	save_id = 0;
-	save_now();
+	g_autoptr(GError) e = NULL;
+	if (save_now(&e)) {
+		told = FALSE;
+		return G_SOURCE_REMOVE;
+	}
+	/* What was typed is only on the screen now: tried again each minute, and said once. */
+	save_id = g_timeout_add_seconds(60, save_later_cb, NULL);
+	if (!told) {
+		told = TRUE;
+		if (g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOSPC))
+			tell("Your notes can’t be saved: the disk is full.", "Make some room on it. Stickies tries again every minute.");
+		else
+			tell("Your notes can’t be saved. Stickies tries again every minute.", e->message);
+	}
 	return G_SOURCE_REMOVE;
 }
 
@@ -142,18 +167,82 @@ static const char welcome[] =
 	"\xe2\x80\xa2 Right-click for a new note, its colour, and Float on Top.\n\n"
 	"Your notes are kept as you type, and are here again when you log in.";
 
-static void load(void)
+/* What's in the notes' file, or NULL. Where it's damaged, it's read line by line: one bad line doesn't take the other notes with it. */
+static GKeyFile *read_notes(const char *path, gboolean *damaged, GError **err)
 {
-	g_autofree char *path = data_path("stickies.ini");
-	g_autoptr(GKeyFile) k = g_key_file_new();
-	if (g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL)) {
+	g_autofree char *data = NULL;
+	gsize len;
+	if (!g_file_get_contents(path, &data, &len, err))
+		return NULL;
+	GKeyFile *k = g_key_file_new();
+	*damaged = !g_utf8_validate(data, (gssize)len, NULL) || !g_key_file_load_from_data(k, data, len, G_KEY_FILE_NONE, NULL);
+	if (!*damaged)
+		return k;
+	g_key_file_unref(k);
+	k = g_key_file_new();
+	for (gsize i = 0; i < len; i++)
+		if (!data[i])
+			data[i] = ' ';
+	g_autofree char *text = g_utf8_make_valid(data, (gssize)len), *id = g_strdup(NOBODYS);
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	for (int i = 0; lines[i]; i++) {
+		g_autoptr(GKeyFile) one = g_key_file_new();
+		g_autofree char *alone = g_strconcat("[x]\n", lines[i], "\n", NULL);
+		gboolean good = g_key_file_load_from_data(one, alone, (gsize)-1, G_KEY_FILE_NONE, NULL);
+		gsize n = 0;
+		if (lines[i][0] == '[') {
+			g_auto(GStrv) ids = good ? g_key_file_get_groups(one, &n) : NULL;
+			g_free(id);
+			id = n == 2 ? g_strdup(ids[1]) : g_strdup_printf(NOBODYS "-%d", i);
+			continue;
+		}
+		g_auto(GStrv) keys = good ? g_key_file_get_keys(one, "x", &n, NULL) : NULL;
+		if (n != 1)
+			continue;
+		if (g_key_file_has_key(k, id, keys[0], NULL)) {         /* (the next note's, and its first line is lost) */
+			g_free(id);
+			id = g_strdup_printf(NOBODYS "-%d", i);
+		}
+		g_autofree char *v = g_key_file_get_value(one, "x", keys[0], NULL);
+		g_key_file_set_value(k, id, keys[0], v);
+	}
+	return k;
+}
+
+/* FALSE: there are notes, and they can't be read. They're left as they are. */
+static gboolean load(void)
+{
+	g_autofree char *path = data_path("stickies.ini"), *kept = NULL;
+	g_autoptr(GError) e = NULL;
+	gboolean damaged = FALSE;
+	g_autoptr(GKeyFile) k = read_notes(path, &damaged, &e);
+	if (damaged) {
+		/* (a second name for the file: the next save puts a new one in the first one's place) */
+		g_autoptr(GDateTime) t = g_date_time_new_now_local();
+		g_autofree char *when = g_date_time_format(t, "stickies-damaged-%Y-%m-%d-%H%M%S.ini");
+		kept = data_path(when);
+		if (link(path, kept) != 0)
+			g_set_error_literal(&e, G_FILE_ERROR, G_FILE_ERROR_FAILED, g_strerror(errno));
+	}
+	if (e && !g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+		GtkWidget *m = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "Your notes can’t be opened.");
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "They’re still there. %s", e->message);
+		gtk_window_set_title(GTK_WINDOW(m), "Stickies");
+		gtk_dialog_run(GTK_DIALOG(m));
+		gtk_widget_destroy(m);
+		return FALSE;
+	}
+	if (k) {
 		gsize n;
 		g_auto(GStrv) groups = g_key_file_get_groups(k, &n);
 		for (gsize i = 0; i < n; i++) {
 			const char *g = groups[i];
+			gboolean nobodys = damaged && g_str_has_prefix(g, NOBODYS);
+			if (nobodys && !g_key_file_has_key(k, g, "text", NULL))
+				continue;
 			g_autofree char *c = g_key_file_get_string(k, g, "colour", NULL);
 			g_autofree char *text = g_key_file_get_string(k, g, "text", NULL);
-			Note *note = note_new(g, colour_named(c), g_key_file_get_integer(k, g, "x", NULL),
+			Note *note = note_new(nobodys ? NULL : g, colour_named(c), g_key_file_get_integer(k, g, "x", NULL),
 					      g_key_file_get_integer(k, g, "y", NULL),
 					      MAX(g_key_file_get_integer(k, g, "width", NULL), 120),
 					      MAX(g_key_file_get_integer(k, g, "height", NULL), 60), text ? text : "");
@@ -169,6 +258,11 @@ static void load(void)
 	for (guint i = 0; i < notes->len; i++)
 		note_show(notes->pdata[i]);
 	loaded = TRUE;
+	if (damaged) {
+		g_autofree char *where = g_strdup_printf("What could be read is here. The damaged file was kept: %s", kept);
+		tell("Some of your notes were damaged.", where);
+	}
+	return TRUE;
 }
 
 /* ---- A note's look ---- */
@@ -340,15 +434,38 @@ static void delete_note(Note *n)
 			return;
 	}
 	g_ptr_array_remove(notes, n);
-	save_now();
+	if (!save_now(NULL))
+		save_later();
 	gtk_widget_destroy(n->win);
 }
 
 static void quit_all(void)
 {
+	static gboolean asking;
+	if (asking)
+		return;
+	g_autoptr(GError) e = NULL;
+	if (!save_now(&e)) {
+		asking = TRUE;
+		GtkWidget *m = gtk_message_dialog_new(gtk_application_get_active_window(app), 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+						      "Your notes can’t be saved. Quit anyway?");
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "What you’ve changed since they were last saved will be lost. %s",
+							 e->message);
+		gtk_window_set_title(GTK_WINDOW(m), "Stickies");
+		gtk_dialog_add_button(GTK_DIALOG(m), "_Cancel", GTK_RESPONSE_CANCEL);
+		GtkWidget *quit = gtk_dialog_add_button(GTK_DIALOG(m), "_Quit Anyway", GTK_RESPONSE_ACCEPT);
+		gtk_style_context_add_class(gtk_widget_get_style_context(quit), "destructive-action");
+		gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_CANCEL);
+		int r = gtk_dialog_run(GTK_DIALOG(m));
+		gtk_widget_destroy(m);
+		asking = FALSE;
+		if (r != GTK_RESPONSE_ACCEPT) {
+			save_later();
+			return;
+		}
+	}
 	/* Quit says: not open at the next login. */
 	quitting = TRUE;
-	save_now();
 	g_autofree char *flag = data_path("open");
 	g_unlink(flag);
 	g_application_quit(G_APPLICATION(app));
@@ -857,7 +974,7 @@ static gboolean test_step(gpointer u)
 	else if (!strcmp(s, "bigger"))
 		bigger(n, 2);
 	else if (!strcmp(s, "save"))
-		save_now();
+		save_now(NULL);
 	else if (!strcmp(s, "menu")) {
 		GdkEvent *e = gdk_event_new(GDK_BUTTON_PRESS);
 		e->button.window = g_object_ref(gtk_widget_get_window(n->win));
@@ -876,6 +993,8 @@ static void on_activate(GApplication *a, gpointer u)
 {
 	(void)a; (void)u;
 	static gboolean started;
+	if (started && !loaded)
+		return;         /* (it's saying that the notes can't be opened) */
 	if (started) {
 		/* Opened again: every note to the front; or, every note deleted while Stickies
 		 * stayed running (linger.h), a new one. */
@@ -895,7 +1014,10 @@ static void on_activate(GApplication *a, gpointer u)
 	g_autofree char *dir = g_path_get_dirname(flag);
 	g_mkdir_with_parents(dir, 0700);
 	g_file_set_contents(flag, "", 0, NULL);
-	load();
+	if (!load()) {
+		g_application_quit(G_APPLICATION(app));
+		return;
+	}
 	const char *test = g_getenv("G4_STICKIES_TEST");
 	if (test && *test) {
 		test_steps = g_strsplit(test, ",", -1);
@@ -948,7 +1070,9 @@ static void on_shutdown(GApplication *a, gpointer u)
 	(void)a; (void)u;
 	if (!loaded)
 		return;
-	save_now();
+	g_autoptr(GError) e = NULL;
+	if (!save_now(&e))
+		g_printerr("g4-stickies: %s\n", e->message);
 	/* Every note deleted: nothing to bring back at the next login. */
 	if (!notes->len || quitting) {
 		g_autofree char *flag = data_path("open");
