@@ -61,7 +61,7 @@ SHOWS = {
  'gtk_stack_add_titled': [3], 'gtk_expander_new': [0], 'gtk_frame_new': [0], 'gtk_link_button_new_with_label': [1],
  'gtk_file_filter_set_name': [1], 'atk_object_set_name': [1], 'atk_object_set_description': [1], 'g_menu_append': [1],
  'g_menu_append_submenu': [1], 'g_menu_append_section': [1], 'g_menu_item_new': [0], 'g_menu_item_new_submenu': [0],
- 'gtk_message_dialog_new': [4], 'gtk_message_dialog_format_secondary_text': [1], 'g_application_set_name': [0],
+ 'gtk_message_dialog_new': [4], 'gtk_message_dialog_format_secondary_text': [1], 'g_application_set_name': [0], 'g_set_application_name': [0],
  # ours
  'sui_label': [0], 'sui_markup': [0], 'sui_button': [0], 'page_new': [2, 3], 'header': [2, 3], 'SAY': [0], 'show_error': [1],
 }

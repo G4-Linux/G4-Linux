@@ -30,6 +30,7 @@ for what, src, want in (
     ('a menu table', 'static const G4Menu M[] = {{"Save Tape As", "win.save", "<Primary>s"}};', None)):
     ok(what, marked(src), want or src)
 ok('a macro before', marked('void f(void){ gtk_label_new(MARK " (Sound). It goes away"); }'), 'void f(void){ gtk_label_new(MARK " (Sound). It goes away"); }')
+ok('the app\'s own name', marked('void f(void){ g_set_application_name("Calendar"); gdk_set_program_class("Calendar"); }'), 'void f(void){ g_set_application_name(_("Calendar")); gdk_set_program_class("Calendar"); }')
 ok('one word asked for', marked('void f(void){ item(m, "Copy"); }', ['Copy']), 'void f(void){ item(m, _("Copy")); }')
 M = g4tr.Msg
 def probs(id_, s, plural=None, flags=('c-format',), forms=2):
