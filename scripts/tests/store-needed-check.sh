@@ -10,20 +10,28 @@
 # And each package its packages declare, followed the same way, must be on the disc or have a
 # binary package: Portage on a Mac refuses to install the add-on otherwise. (Frozen-Bubble's
 # Perl modules were in the build root, but had no binary packages.)
+# And each of those packages must be the one the release would take: for a package that is
+# installed in the build root, forge/release.sh takes that version's, so a newer one that was
+# only put among the binary packages would never reach the App Store. Nor would one that has
+# an ebuild in overlay/ but was never built. (goffice, which shows numbers right, XBoard,
+# which brings an opponent, and openMSX were like that.)
 #   bin/forge run scripts/tests/store-needed-check.sh [CATEGORY/NAME...]
 #     (default: every package= in shell/store.conf with a binary package, but before= ones)
 #   STORE_PKGDIR=DIR[:DIR...]  binary packages elsewhere than the build root's ($WORK/binpkgs);
 #                      several: the first one's build of a package wins
 #   G4_IMAGE_VDB=DIR   the disc's installed-package database ($WORK/image-root/var/db/pkg)
-# Exit status 1, with each missing library and who needs it, if any is missing.
+#   G4_BUILDROOT_VDB=DIR  the build root's (its var/db/pkg); "none": not the release's choice
+#                      (packages that are only being tried, not in the build root yet)
+# Exit status 1, with each missing library and who needs it, and each package the release
+# would take an older one of, if there is any.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 python3 - "${STORE_PKGDIR:-$WORK/binpkgs}" "${G4_IMAGE_VDB:-$WORK/image-root/var/db/pkg}" \
-	"$ROOT/shell/store.conf" "$@" <<'PY'
-import os, re, sys
+	"${G4_BUILDROOT_VDB:-$BR/var/db/pkg}" "$ROOT/overlay" "$ROOT/shell/store.conf" "$@" <<'PY'
+import functools, os, re, sys
 
-pkgdir, vdb, conf, atoms = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+pkgdir, vdb, brvdb, overlay, conf, atoms = *sys.argv[1:6], sys.argv[6:]
 
 def sonames(field):
     """'ppc_32: libfoo.so.1 libbar.so.2' (one or more ABIs) -> the set of sonames"""
@@ -87,12 +95,30 @@ def absent(tree):
                 out |= min(each, key=len)
     return out
 
-# The binary packages: their newest build of each package, and of each of its slots.
-pkgs, slotted = {}, {}
+def vercmp(a, b):
+    """-1, 0 or 1: Portage's order of two versions (1.2b_rc3-r4)"""
+    def parts(v):
+        m = re.match(r"^([0-9.]+)([a-z]?)((?:_(?:alpha|beta|pre|rc|p)[0-9]*)*)(?:-r([0-9]+))?$", v)
+        nums, letter, suffixes, rev = m.groups()
+        order = {"alpha": 0, "beta": 1, "pre": 2, "rc": 3, "p": 5}
+        return (nums.split("."), letter, [(order[k], int(n or 0)) for k, n in
+                re.findall(r"_(alpha|beta|pre|rc|p)([0-9]*)", suffixes)] + [(4, 0)], int(rev or 0))
+    (na, la, sa, ra), (nb, lb, sb, rb) = parts(a), parts(b)
+    for i, (x, y) in enumerate(zip(na, nb)):
+        # (after the first, a number that starts with 0 is compared as a fraction is)
+        x, y = (x.rstrip("0"), y.rstrip("0")) if i and "0" in (x[:1], y[:1]) else (int(x), int(y))
+        if x != y:
+            return 1 if x > y else -1
+    x, y = (len(na), la, sa, ra), (len(nb), lb, sb, rb)
+    return (x > y) - (x < y)
+
+# The binary packages: their newest build of each package, and of each of its slots; and all.
+pkgs, slotted, builds = {}, {}, {}
 def keep(e):
     if "CPV" not in e:
         return
     cp = cp_of_cpv(e["CPV"])
+    builds.setdefault(cp, []).append(e)
     for table, key in ((pkgs, cp), (slotted, (cp, e.get("SLOT", "0").split("/")[0]))):
         if key not in table or int(e.get("BUILD_TIME", "0")) > int(table[key].get("BUILD_TIME", "0")):
             table[key] = e
@@ -104,6 +130,7 @@ for n, d in enumerate(reversed(pkgdir.split(":"))):
         for line in b.splitlines():
             k, _, v = line.partition(": ")
             e[k] = v
+        e["BUILT"] = e.get("BUILD_TIME", "")
         if n:
             e["BUILD_TIME"] = str(int(e.get("BUILD_TIME", "0")) + 1)  # (ties: the earlier directory)
         keep(e)
@@ -123,6 +150,59 @@ for cat in os.listdir(vdb):
         if os.path.exists(p):
             disc_provides |= sonames(open(p).read())
 
+# What forge/release.sh would put in the App Store of a package: each version installed in the
+# build root (the very build, or else that version's newest); of one that isn't, the newest build.
+in_br = {}      # CATEGORY/NAME -> [(CATEGORY/NAME-VERSION, slot, build time)]
+if brvdb != "none":
+    for cat in os.listdir(brvdb):
+        d = os.path.join(brvdb, cat)
+        for pf in os.listdir(d) if os.path.isdir(d) else ():
+            if pf.startswith("-MERGING-"):
+                continue
+            slot, built = ((open(os.path.join(d, pf, f)).read().strip() if os.path.exists(os.path.join(d, pf, f)) else "")
+                           for f in ("SLOT", "BUILD_TIME"))
+            in_br.setdefault(cp_of_cpv(f"{cat}/{pf}"), []).append((f"{cat}/{pf}", slot.split("/")[0], built))
+def ours(cp, slot):
+    """the newest version of our own ebuild for it in overlay/, or None"""
+    d, vs = os.path.join(overlay, cp), []
+    for f in os.listdir(d) if os.path.isdir(d) else ():
+        if f.endswith(".ebuild"):
+            m = re.search(r'^SLOT="?([^"/\n]*)', open(os.path.join(d, f)).read(), re.M)
+            if m and (m[1] == slot or "$" in m[1]):
+                vs.append(f[len(cp.split("/")[1]) + 1:-len(".ebuild")])
+    return max(vs, key=functools.cmp_to_key(vercmp), default=None)
+def newest(es):
+    return max(es, key=lambda e: int(e.get("BUILD_TIME", "0") or 0))
+def slot_of(e):
+    return e.get("SLOT", "0").split("/")[0]
+def older_taken(e):
+    """why the release would not have the newest package of this one's slot, or None"""
+    cp, slot = cp_of_cpv(e["CPV"]), slot_of(e)
+    ver = lambda e: e["CPV"][len(cp) + 1:]
+    order = functools.cmp_to_key(lambda a, b: vercmp(ver(a), ver(b)) or
+                                 int(a.get("BUILD_TIME", "0") or 0) - int(b.get("BUILD_TIME", "0") or 0))
+    best = max((b for b in builds[cp] if slot_of(b) == slot), key=order)
+    if cp not in in_br:
+        took, why = newest(builds[cp]), "the last one built"
+    else:
+        have = [(cpv, built) for cpv, s, built in in_br[cp] if s == slot]
+        if not have:
+            return f"nothing of slot {slot}, which isn't installed in the build root, but {ver(best)} is among the packages"
+        took, why = None, "installed in the build root"
+        for cpv, built in have:
+            same = [b for b in builds[cp] if b["CPV"] == cpv]
+            if not same:
+                return f"nothing: there is no package of {cpv}, {why}; the newest is {ver(best)}"
+            took = newest([b for b in same if b["BUILT"] == built] or same)
+    own = ours(cp, slot)
+    if own and vercmp(own, ver(took)) > 0 and vercmp(own, ver(best)) > 0:
+        return f"{ver(took)} ({why}), not our own {own}, which has no package yet"
+    if took is best:
+        return None
+    if took["CPV"] == best["CPV"]:
+        return f"an older build of {ver(took)} ({why}), not the newest"
+    return f"{ver(took)} ({why}), not {ver(best)}"
+
 if not atoms:
     name = pkg = before = None
     for line in open(conf).read().splitlines() + ["[end]"]:
@@ -136,7 +216,7 @@ if not atoms:
             before = line.split("=", 1)[1].strip()
     atoms = sorted(set(atoms))
 
-bad = 0
+bad, asked = 0, {}
 for atom in atoms:
     if atom in on_disc:
         continue
@@ -160,6 +240,7 @@ for atom in atoms:
         if e is None or e["CPV"] in brought:
             continue
         brought[e["CPV"]] = e
+        asked.setdefault((cp_of_cpv(e["CPV"]), slot_of(e)), (e, []))[1].append(atom)
         todo += list(dep_cps(e.get("RDEPEND", "")))
     have = set(disc_provides)
     for e in brought.values():
@@ -180,6 +261,13 @@ for atom in atoms:
             print(f"FAIL  {atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
     else:
         print(f"ok    {atom}: {len(brought)} packages, all they depend on, and every library they need, on the disc or with them")
-print(f"{len(atoms)} add-ons checked, {bad} with something missing")
-sys.exit(1 if bad else 0)
+old = 0
+for (cp, slot), (e, who) in sorted(asked.items()) if brvdb != "none" else ():
+    why = older_taken(e)
+    if why:
+        old += 1
+        print(f"FAIL  {cp}: the release would take {why} (for {', '.join(who[:4])}{' and more' if len(who) > 4 else ''})")
+print(f"{len(atoms)} add-ons checked, {bad} with something missing; "
+      + (f"{len(asked)} packages, {old} that the release would take an older one of" if brvdb != "none" else "not what the release would take"))
+sys.exit(1 if bad or old else 0)
 PY
