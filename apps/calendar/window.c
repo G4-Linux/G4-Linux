@@ -1180,6 +1180,7 @@ static void menus_install(void)
 	done = TRUE;
 	g_action_map_add_action_entries(G_ACTION_MAP(cal_app), actions, G_N_ELEMENTS(actions), NULL);
 	g4_menus_set(cal_app, menu, G_N_ELEMENTS(menu));
+	menus_update();         /* (the view it starts in has the tick) */
 }
 
 /* ---- The window ---- */
