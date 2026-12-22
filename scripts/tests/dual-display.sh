@@ -14,7 +14,7 @@ BR=$(ls -d /home/*/work/buildroot-ppc | head -1)
 T=$(mktemp -d /tmp/dual-display.XXXXXX); trap 'rm -rf $T' EXIT
 mkdir -p $T/shell && cp shell/*.h $T/shell/
 sed "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$BR/usr/share/g4linux\"|" shell/g4-shell.c > $T/shell/g4-shell.c
-gcc -O1 -std=gnu11 -w -o $T/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr) -lm || exit 2
+gcc -O1 -std=gnu11 -w -o $T/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr xi) -lm || exit 2
 cp -r apps/wm $T/wm && (cd $T/wm && make -s clean && make -s g4-wm) >/dev/null 2>&1 || exit 2
 cp -r apps/settings $T/settings && (cd $T/settings && make -s clean && make -s g4-settings g4-settingsd) >/dev/null 2>&1 || exit 2
 out=$(python3 scripts/tests/dual-display/shell_dualhead.py $T/g4-shell $T/wm/g4-wm 2>&1

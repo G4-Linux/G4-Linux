@@ -108,7 +108,7 @@ shell)
 	mkdir -p $T/shell
 	cp "$REPO"/shell/*.h $T/shell/
 	sed "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$BR/usr/share/g4linux\"|" "$REPO/shell/g4-shell.c" > $T/shell/g4-shell.c
-	gcc -O1 -std=gnu11 -w -o $T/shell/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr) -lm || exit 1
+	gcc -O1 -std=gnu11 -w -o $T/shell/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr xi) -lm || exit 1
 	python3 "$REPO/apps/wm/tests/shelltest.py" "$@" ;;
 memcheck)
 	# A plain build, as shipped (-O2, no sanitizers): does its memory stay put?

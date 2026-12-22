@@ -14,7 +14,7 @@ XV=
 trap 'group_stop $XV; rm -rf "${T:?}"' EXIT
 mkdir -p "$T/src" "$T/apps/Utilities" "$T/pix" "$T/themes/hicolor/128x128/apps" "$T/home"
 cp shell/*.h scripts/tests/launcher-pictures.c "$T/src/" && cp "$src" "$T/src/g4-shell.c"
-gcc -O1 -std=gnu11 -w -o "$T/try" "$T/src/launcher-pictures.c" $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr) -lm || exit 2
+gcc -O1 -std=gnu11 -w -o "$T/try" "$T/src/launcher-pictures.c" $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr xi) -lm || exit 2
 printf '[Icon Theme]\nName=Hicolor\nComment=x\nDirectories=128x128/apps\n[128x128/apps]\nSize=128\nType=Fixed\n' > "$T/themes/hicolor/index.theme"
 tile() { convert -size 128x128 "xc:#$2" "$T/themes/hicolor/128x128/apps/$1.png"; }
 tile g4-genre-board 00aa00; tile g4-genre-emulator 0000aa; tile g4-genre-tool 00aaaa; tile known aa00aa
