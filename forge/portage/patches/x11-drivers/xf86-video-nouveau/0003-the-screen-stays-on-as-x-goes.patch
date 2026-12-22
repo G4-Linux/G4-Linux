@@ -1,0 +1,24 @@
+The screen stays on as the X server ends or is reset
+
+As its screen is closed, the driver took its picture away with drmModeRmFB. The kernel turns a
+screen off that still shows the picture taken away, and a laptop's panel needs half a second to
+come back: black after every logout, at every login from the login window (the X server is reset
+then) and at the end of the Setup Assistant. With drmModeCloseFB the picture stays on the screen
+until the next one takes its place, the console's or the next X server's, and goes then.
+
+The kernel has that since 6.8, libdrm since 2.4.118. Where it hasn't, it's as before.
+
+--- a/src/drmmode_display.c
++++ b/src/drmmode_display.c
+@@ -1580,7 +1580,10 @@
+ 	drmmode_crtc = crtc->driver_private;
+ 	drmmode = drmmode_crtc->drmmode;
+ 
+-	if (drmmode->fb_id)
++	/* Closed, not removed: the kernel turns a screen off whose picture is removed, and an
++	 * LVDS panel takes half a second to come back. This way it stays until the next one is
++	 * shown, the console's or the next X server's, and goes then. (G4 Linux) */
++	if (drmmode->fb_id && drmModeCloseFB(drmmode->fd, drmmode->fb_id))
+ 		drmModeRmFB(drmmode->fd, drmmode->fb_id);
+ 	drmmode->fb_id = 0;
+ }

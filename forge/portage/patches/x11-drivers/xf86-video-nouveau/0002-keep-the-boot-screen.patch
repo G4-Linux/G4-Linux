@@ -7,9 +7,8 @@ went black there, until the login window had drawn its wallpaper. Now it's copie
 the server first starts, if it's the size and depth X's screen has; if not, black as before.
 Not on a GeForce 8 or later, whose screen the processor sees in tiles (no G4 has one).
 
-Compiled for the G4, not run on an NVIDIA chip. To try it: out of the package, or as the
-driver alone; Xorg.0.log then says "The console's picture (1024x768) stays until something is
-drawn". It belongs on top of 0001-gpu-pixmaps-for-compositing.patch.
+Seen on a 12-inch PowerBook G4 (GeForce FX Go5200): Xorg.0.log says "The console's picture
+(1024x768) stays until something is drawn". On top of 0001-gpu-pixmaps-for-compositing.patch.
 
 --- a/src/drmmode_display.c
 +++ b/src/drmmode_display.c
