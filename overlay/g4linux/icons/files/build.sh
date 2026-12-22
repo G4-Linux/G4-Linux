@@ -54,7 +54,7 @@ g4_index_dir() {
 	printf '\n[%s]\nSize=%s\nContext=%s\nType=Fixed\n' "${section}" "${size}" "${context}" >> "${index}" || die
 }
 
-# No Apple logo in G4 Linux's interface (the owner's rule). WhiteSur draws it in a few icons,
+# No Apple logo in G4 Linux's interface. WhiteSur draws it in a few icons,
 # in every size folder they have (and many names link to them): start-here and its KDE and
 # Whisker Menu names (the logo itself), computer and gnome-dev-computer (an iMac with it on
 # its chin), folder-apple, and the iPod mini. Each becomes a neutral one: G4 Linux's own mark

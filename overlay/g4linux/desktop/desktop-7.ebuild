@@ -7,7 +7,7 @@
 # drivers (Gutenprint, foo2zjs, HPLIP) are App Store add-ons. 13.5 MB installed, 2.6 MB of the
 # disc (forge/image.sh leaves out CUPS's test documents, manual and tools for driver makers).
 # desktop-6 (later): Help Improve G4 Linux (g4linux/help) is on the disc, installed with
-# every Mac rather than from the App Store (the owner, 18 December 2026).
+# every Mac rather than from the App Store.
 # desktop-6: WebP pictures in Pictures, Photos and Files' previews (gdk-pixbuf's WebP
 # loader, 67 KB; libwebp is already there for WebKit).
 # desktop-5: no picom: g4-compositor is G4 Linux's one compositor.

@@ -142,7 +142,7 @@ sudo rsync -aHAX --numeric-ids --one-file-system --delete --delete-excluded \
   --exclude='/var/log/portage/*' --exclude='/var/log/emerge.log' \
   --exclude='/var/log/emerge-fetch.log' --exclude='/var/log/distccd.log' \
   --exclude='/root/.bash_history' --exclude='/root/.cache' --exclude='/root/.lesshst' \
-  --exclude='/root/.distcc' \
+  --exclude='/root/.distcc' --exclude='/root/.dbus' --exclude='/root/.hcwd' \
   --exclude='/etc/resolv.conf' --exclude='/usr/src/*' \
   "$BR/" "$IMG/"
 

@@ -4,16 +4,32 @@
 # package's ebuild names a tarball; this makes those tarballs from the source
 # tree, puts them where Portage keeps downloads, and writes the Manifests.
 # Runs inside the forge VM: bin/forge overlay
+#   forge/overlay.sh --sums   writes nothing: prints each package made from this tree, its archive and the
+#                             archive's checksum as the sources give it now (for scripts/tests/check-sources.sh)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
-mkdir -p "$WORK/distfiles"
+SUMS=""; [ "${1:-}" != --sums ] || SUMS=1
+[ -n "$SUMS" ] || mkdir -p "$WORK/distfiles"
 
 # pack CATEGORY/PACKAGE TARBALL-PATTERN SOURCE-PARENT SOURCE-DIR [MORE-DIRS...]
 # The tarball pattern may use @PV@, the version from the newest ebuild (without its revision). More folders
 # under the same parent go in the tarball too (code shared by two packages: Calendar
 # and Contacts each carry apps/dav).
+# Reproducible: the same sources always give the same tarball and Manifest. (--mode: whoever unpacked them. A copy made
+# where new files are the group's to write too, as in the VM, gave other archives than the tree itself.)
+archive() {   # archive SOURCE-PARENT SOURCE-DIR [MORE-DIRS...]
+  local parent="$1" dir="$2"
+  shift 2
+  tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+      --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
+      --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
+      --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" --exclude="$dir/test-quiet" \
+      --exclude="$dir/g4-browser" --exclude="$dir/tools" \
+      --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
+      -cf - "$dir" "$@" | gzip -9n
+}
 pack() {
   local pkg="$1" pattern="$2" parent="$3" dir="$4" ebuild pv name out
   shift 4
@@ -22,14 +38,8 @@ pack() {
   pv="${pv%-r[0-9]*}"   # (the version, not the revision: the ebuilds name g4-${P}.tar.gz)
   name="${pattern//@PV@/$pv}"
   out="$WORK/distfiles/$name"
-  # Reproducible: the same sources always give the same tarball and Manifest.
-  tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-      --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
-      --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
-      --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" --exclude="$dir/test-quiet" \
-      --exclude="$dir/g4-browser" --exclude="$dir/tools" \
-      --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
-      -cf - "$dir" "$@" | gzip -9n > "$out.part"
+  if [ -n "$SUMS" ]; then echo "$pkg $name $(archive "$parent" "$dir" "$@" | sha512sum | cut -d' ' -f1)"; return; fi
+  archive "$parent" "$dir" "$@" > "$out.part"
   mv "$out.part" "$out"
   python3 - "$out" "$ROOT/overlay/$pkg/Manifest" <<'PY'
 import hashlib, os, sys
@@ -111,6 +121,7 @@ pack g4linux/keychain "g4-keychain-@PV@.tar.gz" "$ROOT/apps" keychain passwords
 pack g4linux/setup "g4-setup-@PV@.tar.gz" "$ROOT/apps" setup
 pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
+[ -z "$SUMS" ] || exit 0
 "$ROOT/forge/icons.sh"      # (G4 Linux's icons: drawn here, not in the emulated build)
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
@@ -137,13 +148,16 @@ for kflav in "" -smp; do
     cp "$(ls "$ROOT"/overlay/sys-kernel/g4linux-kernel/*.ebuild | sort -V | tail -n 1)" "$kdir/$kpn-$kpv.ebuild"
   [ -f "$kdir/metadata.xml" ] || cp "$ROOT/overlay/sys-kernel/g4linux-kernel/metadata.xml" "$kdir/"
   kout="$WORK/distfiles/$kpn-$kpv.tar.xz"
-  if [ ! -s "$kout" ] || [ "$kcur/vmlinux" -nt "$kout" ]; then
+  # (And not with the modules' links to the folder it was built in: the package kept them in its list of files.)
+  if [ ! -s "$kout" ] || [ "$kcur/vmlinux" -nt "$kout" ] ||
+     tar -tf "$kout" | grep -E '/lib/modules/[^/]+/(build|source)$' >/dev/null; then
     # The modules from modules.tar, unpacked on the VM's own disk (kernel/build.sh: a
     # modules/ folder on the Mac's disk loses xt_RATEEST.ko or xt_rateest.ko); a
     # modules/ folder only from kernels built before.
     kmod="$kcur"
     if [ -f "$kcur/modules.tar" ]; then
       kmod="$(mktemp -d)"; mkdir "$kmod/modules"; tar -xf "$kcur/modules.tar" -C "$kmod/modules"
+      rm -f "$kmod"/modules/lib/modules/*/build "$kmod"/modules/lib/modules/*/source
     fi
     tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
         -C "$kcur" -cf - vmlinux System.map config release -C "$kmod" modules | xz -T0 -6 > "$kout.part"

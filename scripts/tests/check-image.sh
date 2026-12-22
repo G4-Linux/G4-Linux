@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Check the assembled system image (forge/image.sh's output) before it goes on
 # a CD: every program the dock and menus start, every icon they name, every
-# service in a runlevel, the kernel and its modules, G4 Linux's own programs
-# and look, and that a public edition holds nothing it may not. Runs inside the forge VM:
+# service in a runlevel, the kernels and their modules, G4 Linux's own programs
+# and look, that each of its packages is made from these sources, that it holds
+# nothing of the machine it was made on, and a public edition nothing it may
+# not. Runs inside the forge VM (about three minutes):
 #
 #   scripts/tests/check-image.sh [IMAGE_ROOT]     default: $WORK/image-root
 #
@@ -150,18 +152,61 @@ if [ "$EDITION" != personal ]; then
   [ -z "$stray" ] || bad "the public edition holds wallpapers no package owns (the personal build's?): $(echo $stray | head -c 300)"
 fi
 
-# The kernel, its modules, and the programs that make G4 Linux what it is.
+# Both kernels (for one processor and for two) with their modules, the kernel build's very
+# files (not an older build's of the same name), and no third.
 release="$(cat "$ROOT/out/kernel/current/release" 2>/dev/null)"
-[ -f "$IMG/boot/vmlinux-$release" ] || bad "no kernel /boot/vmlinux-$release"
-[ -d "$IMG/lib/modules/$release" ] || [ -d "$IMG/usr/lib/modules/$release" ] || bad "no modules for $release"
+[ -n "$release" ] || bad "out/kernel/current has no kernel to compare the image's with"
+releases=" "
+for k in "$ROOT/out/kernel/current" "$ROOT/out/kernel/current-smp"; do
+  r="$(cat "$k/release" 2>/dev/null)" || continue
+  releases="$releases$r "
+  cmp -s "$k/vmlinux" "$IMG/boot/vmlinux-$r" || bad "/boot/vmlinux-$r isn't the kernel in ${k#"$ROOT"/}, or isn't there"
+  [ -s "$IMG/lib/modules/$r/modules.dep" ] || bad "kernel $r has no list of its modules (depmod)"
+  w="$(python3 - "$k/modules.tar" "$IMG" <<'PY'
+import os, sys, tarfile
+n, wrong = 0, []
+with tarfile.open(sys.argv[1]) as tar:
+    for m in tar:
+        if not m.isfile() or not m.name.endswith(".ko"): continue
+        n += 1
+        path = os.path.join(sys.argv[2], m.name)
+        same = os.path.isfile(path) and open(path, "rb").read() == tar.extractfile(m).read()
+        if not same: wrong.append(os.path.basename(m.name))
+if wrong or n < 100: print(f"{len(wrong)} of the kernel build's {n} modules aren't on the image as built: {' '.join(wrong[:5])}")
+PY
+)" || w="its modules could not be compared (${k#"$ROOT"/}/modules.tar)"
+  [ -z "$w" ] || bad "kernel $r: $w"
+done
+for v in "$IMG"/boot/vmlinux-*; do
+  case "$releases" in *" ${v##*/vmlinux-} "*) ;; *) bad "a kernel that isn't this release's: ${v#"$IMG"}" ;; esac
+done
+
+# G4 Linux's own packages: each one that the sets here ask for, with every program it
+# installed still there, and each made from these sources (by content: check-sources.sh).
+for s in system desktop apps web; do
+  has_set "$s" || continue
+  e="$(ls "$ROOT/overlay/g4linux/$s"/*.ebuild | sort -V | tail -n 1)"
+  for p in $(sed -n '/^RDEPEND="/,/^"/p' "$e" | grep -E '^[[:space:]]+(g4linux|sys-kernel)/' ); do
+    installed_pvr "$IMG" "$p" >/dev/null || bad "$p, which g4linux/$s asks for, isn't on the image"
+  done
+done
+while IFS= read -r f; do
+  [ -x "$IMG$f" ] || bad "$f, a program of ours, is gone from the image (or can't be run)"
+done < <(sudo cat "$IMG"/var/db/pkg/g4linux/*/CONTENTS 2>/dev/null | sed -nE 's/^obj ((\/usr)?\/s?bin\/.*) [0-9a-f]{32} [0-9]+$/\1/p')
+while IFS= read -r l; do bad "$l"; done < <(bash "$ROOT/scripts/tests/check-sources.sh" "$IMG" 2>&1 | grep -v "^G4 Linux's packages in ")
+
+while IFS= read -r l; do note "the sources name a program that isn't on the image: ${l#NOT THERE }"; done < <(
+  bash "$ROOT/scripts/tests/program-paths.sh" "$IMG" "$ROOT" | grep '^NOT THERE')
+
+# The programs that make G4 Linux what it is.
 # G4 Linux's own Files, Terminal, Text and Pictures: nothing of XFCE on the image.
 xf=$(ls "$IMG/var/db/pkg/xfce-base" "$IMG/var/db/pkg/x11-terms" 2>/dev/null | grep -E "^(thunar|exo|xfconf|libxfce|tumbler|xfce4-terminal)" | tr "\n" " ")
 [ -z "$xf" ] || bad "XFCE on the image: $xf"
 programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
           g4-shell g4-login g4-welcome fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
-          b43-fwcutter aplay curl"
-files="/etc/skel/.config/gtk-3.0/bookmarks"
+          b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts"
+files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words"
 # Not part of G4 Linux: a build root that had it before mustn't bring it along.
 [ ! -e "$IMG/usr/bin/claude-g4" ] || bad "claude-g4 is on the image"
 # Software Update's year's releases in place (docs/park/major-updates.md).
@@ -189,6 +234,53 @@ for f in $files; do
     [ -e "$IMG$f" ] || bad "missing $f"
   fi
 done
+
+# Every language and country the Setup Assistant offers has its formats (dates, numbers, money), and
+# C.UTF-8, every session's sorting order, is there; and not the whole world's, which came with the
+# build root (233 MB: g4-setup makes ours). The image's own locale, emulated, says what there is.
+there="$(sudo chroot "$IMG" /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/locale -a 2>/dev/null)"
+for l in C $(grep -ohE '"[a-z]{2}_[A-Z]{2}\.UTF-8"' "$ROOT"/apps/setup/assistant.c "$ROOT"/apps/setup/setup-ui.c | tr -d '"' | sed 's/\..*//' | sort -u); do
+  grep -qx "$l.utf8" <<<"$there" || bad "no formats for $l.UTF-8 (g4-setup's LOCALES)"
+done
+n=$(wc -l <<<"$there"); [ "$n" -lt 60 ] || bad "$n countries' formats are on the image: the build root's own (g4-setup --image makes ours)"
+
+# What the work on the image must not leave behind: stand-ins for the cache tools, logs, root's own
+# files, keys and memories of the build machine.
+for f in "$IMG"/usr/bin/.*.real; do [ -e "$f" ] && bad "a cache tool is still a stand-in: ${f#"$IMG"}"; done
+while IFS= read -r f; do bad "left behind: ${f#"$IMG"}"; done < <(
+  sudo find "$IMG"/var/log "$IMG"/root "$IMG"/home "$IMG"/tmp "$IMG"/var/tmp "$IMG"/var/lib/iwd "$IMG"/var/lib/bluetooth \
+    "$IMG"/var/lib/dhcpcd "$IMG"/var/lib/seedrng "$IMG"/var/lib/dbus "$IMG"/var/spool/cups "$IMG"/var/spool/mail \
+    -xdev -type f -size +0 2>/dev/null
+  sudo find "$IMG"/etc/ssh "$IMG"/etc/machine-id "$IMG"/etc/cups/ssl "$IMG"/etc/ssl/private -type f -size +0 \
+    \( -name 'ssh_host_*' -o -name machine-id -o -name '*.key' -o -name '*.pem' \) 2>/dev/null)
+
+# Every file belongs to somebody the image knows, none to a number that a person's account gets on the
+# Mac (1000 and up: the first account's own group is 1000). Portage runs what's in its repositories as root,
+# so there only root may write (Gentoo's tree is its own user's, portage).
+while IFS= read -r l; do bad "$l"; done < <(sudo find "$IMG" -xdev -printf '%U %G %m %y /%P\n' | awk -v p="$IMG/etc/passwd" -v g="$IMG/etc/group" '
+  BEGIN { while ((getline l < p) > 0) { split(l, f, ":"); user[f[3]] = f[1] }; while ((getline l < g) > 0) { split(l, f, ":"); group[f[3]] = f[1] } }
+  { split($5, d, "/"); top = "/" d[2] "/" d[3] (d[4] != "" ? "/" d[4] : "") (d[5] != "" ? "/" d[5] : "") }
+  !($1 in user) || !($2 in group) || ($1 >= 1000 && $1 < 65534) || ($2 >= 1000 && $2 < 65534) { n[top " belong to user " $1 ", group " $2 ", numbers of the build machine"]++; next }
+  $5 ~ /^\/var\/db\/repos\// && $4 != "l" && (($2 != 0 && substr($3, length($3) - 1, 1) ~ /[2367]/ && $2 != 250) || substr($3, length($3), 1) ~ /[2367]/) { n[top " can be written by others than root"]++ }
+  END { for (k in n) print n[k] " file(s) of " k }' | sort)
+
+# Nothing in it says who made it or where: no link to a session, no user or name of the build
+# machine, and in G4 Linux's own files its owner's name only in full, as in the credits (alone it's
+# a note or a quote), and no private key. (Every file but Gentoo's own tree is read once.
+# The names are asked of this machine, so that none is written here.)
+me="$(id -un)"; box="$(hostname -s | sed 's/^lima-//')"; full="$(getent passwd "$me" | cut -d: -f5 | cut -d, -f1)"; first="${full%% *}"
+[ -n "$first" ] && [ "$first" != "$full" ] || { first="$me"; full="$me"; }
+OWN='^\./(etc/|root/|home/|Applications/|usr/(s?bin|libexec|share)/(g4|g4linux)|var/db/(repos|pkg)/g4linux/|var/lib/)'
+while IFS= read -r l; do
+  f="${l%%:*}"; w="${l#*:}"
+  case "$w" in
+    "$me"|"$box") ;;
+    "$full") continue ;;                                                    # (the credits)
+    "$first"|*'PRIVATE KEY') [[ $f =~ $OWN ]] && [ "$f" != ./etc/udev/hwdb.bin ] || continue ;;
+  esac
+  bad "${f#.} says \"$w\""
+done < <(cd "$IMG" && sudo find . -xdev -path ./var/db/repos/gentoo -prune -o -type f -size +0 -print0 |
+         sudo xargs -0 -r grep -aHoE "claude[.]ai/[a-z]+/[A-Za-z0-9_]{6}|Claude-[S]ession|$me|$box|$first( ${full#* })?|BEGIN [A-Z ]*PRIVATE KEY" | sort -u)
 
 size=$(sudo du -sm "$IMG" | cut -f1)
 echo "image: ${size} MB uncompressed, kernel $release, $problems problem(s)"
