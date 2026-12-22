@@ -11,6 +11,7 @@
 #include "pidsig.h"
 
 #include <sys/wait.h>
+#include "g4tr.h"
 
 enum { ANS_CANCEL, ANS_OK, ANS_OTHER };
 
@@ -33,7 +34,7 @@ static Job *job_new(GtkWindow *parent, int pid, unsigned long long start)
 	j->pid = pid;
 	j->start = start;
 	Proc *p = procs_find(pid, start);
-	j->name = g_strdup(p ? p->name : "the process");
+	j->name = g_strdup(p ? p->name : _("the process"));
 	j->parent = parent;
 	if (parent)
 		g_object_add_weak_pointer(G_OBJECT(parent), (gpointer *)&j->parent);
@@ -177,7 +178,7 @@ static void told(int r, gpointer data)
 /* Something went wrong: the same alert, with OK alone. */
 static void tell(GtkWindow *parent, const char *title, const char *text)
 {
-	ask(parent, title, text ? text : "", NULL, NULL, NULL, "OK", told, NULL);
+	ask(parent, title, text ? text : "", NULL, NULL, NULL, _("OK"), told, NULL);
 }
 
 /* ---- Sending ---- */
@@ -212,7 +213,7 @@ static void on_helper_done(GPid child, gint status, gpointer data)
 	Job *j = data;
 	g_spawn_close_pid(child);
 	int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-	g_autofree char *head = g_strdup_printf("“%s” couldn't be quit.", j->name);
+	g_autofree char *head = g_strdup_printf(_("“%s” couldn't be quit."), j->name);
 	switch (code) {
 	case 0:
 		sent(j);
@@ -220,15 +221,15 @@ static void on_helper_done(GPid child, gint status, gpointer data)
 	case 126:                                       /* the password dialog was cancelled */
 		break;
 	case 127:
-		tell(j->parent, head, "Only an administrator can quit another user's process, and the password wasn't accepted.");
+		tell(j->parent, head, _("Only an administrator can quit another user's process, and the password wasn't accepted."));
 		break;
 	case 3:
-		tell(j->parent, head, "It is part of the system, which Activity Monitor won't stop.");
+		tell(j->parent, head, _("It is part of the system, which Activity Monitor won't stop."));
 		break;
 	case 4:
 		break;                                  /* it had quit already */
 	default:
-		tell(j->parent, head, "Sending it the signal failed.");
+		tell(j->parent, head, _("Sending it the signal failed."));
 		break;
 	}
 	job_free(j);
@@ -243,8 +244,8 @@ static void deliver_as_admin(Job *j)
 	if (!helper)
 		helper = ACT_HELPER;
 	if (!pkexec) {
-		g_autofree char *head = g_strdup_printf("“%s” belongs to another user.", j->name);
-		tell(j->parent, head, "Quitting it needs pkexec (polkit), which isn't installed.");
+		g_autofree char *head = g_strdup_printf(_("“%s” belongs to another user."), j->name);
+		tell(j->parent, head, _("Quitting it needs pkexec (polkit), which isn't installed."));
 		job_free(j);
 		return;
 	}
@@ -255,7 +256,7 @@ static void deliver_as_admin(Job *j)
 	GPid child;
 	GError *e = NULL;
 	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &child, &e)) {
-		g_autofree char *head = g_strdup_printf("“%s” couldn't be quit.", j->name);
+		g_autofree char *head = g_strdup_printf(_("“%s” couldn't be quit."), j->name);
 		tell(j->parent, head, e->message);
 		g_error_free(e);
 		job_free(j);
@@ -278,7 +279,7 @@ static void deliver(Job *j)
 			return;
 		}
 		if (e != EPERM) {
-			g_autofree char *head = g_strdup_printf("“%s” couldn't be quit.", j->name);
+			g_autofree char *head = g_strdup_printf(_("“%s” couldn't be quit."), j->name);
 			tell(j->parent, head, g_strerror(e));
 			job_free(j);
 			return;
@@ -304,8 +305,8 @@ static void on_quit_answer(int r, gpointer data)
 void quit_ask(GtkWindow *parent, int pid, unsigned long long start)
 {
 	Job *j = job_new(parent, pid, start);
-	g_autofree char *text = g_strdup_printf("Do you really want to quit “%s”?", j->name);
-	ask(parent, "Are you sure you want to quit this process?", text, NULL, "Force Quit", "Cancel", "Quit", on_quit_answer, j);
+	g_autofree char *text = g_strdup_printf(_("Do you really want to quit “%s”?"), j->name);
+	ask(parent, _("Are you sure you want to quit this process?"), text, NULL, _("Force Quit"), _("Cancel"), _("Quit"), on_quit_answer, j);
 }
 
 static void on_force_answer(int r, gpointer data)
@@ -323,15 +324,15 @@ static void on_force_answer(int r, gpointer data)
 void quit_force(GtkWindow *parent, int pid, unsigned long long start)
 {
 	Job *j = job_new(parent, pid, start);
-	g_autofree char *title = g_strdup_printf("“%s” hasn't quit.", j->name);
-	ask(parent, title, "It may be busy, or waiting for something. Force it to quit? Anything it hasn't saved will be lost.",
-	    NULL, NULL, "Cancel", "Force Quit", on_force_answer, j);
+	g_autofree char *title = g_strdup_printf(_("“%s” hasn't quit."), j->name);
+	ask(parent, title, _("It may be busy, or waiting for something. Force it to quit? Anything it hasn't saved will be lost."),
+	    NULL, NULL, _("Cancel"), _("Force Quit"), on_force_answer, j);
 }
 
 static const struct { int sig; const char *label; } SIGNALS[] = {
-	{SIGHUP, "Hangup (SIGHUP)"}, {SIGINT, "Interrupt (SIGINT)"}, {SIGQUIT, "Quit (SIGQUIT)"},
-	{SIGTERM, "Terminate (SIGTERM)"}, {SIGKILL, "Kill (SIGKILL)"}, {SIGSTOP, "Pause (SIGSTOP)"},
-	{SIGCONT, "Continue (SIGCONT)"}, {SIGUSR1, "User Defined 1 (SIGUSR1)"}, {SIGUSR2, "User Defined 2 (SIGUSR2)"},
+	{SIGHUP, N_("Hangup (SIGHUP)")}, {SIGINT, N_("Interrupt (SIGINT)")}, {SIGQUIT, N_("Quit (SIGQUIT)")},
+	{SIGTERM, N_("Terminate (SIGTERM)")}, {SIGKILL, N_("Kill (SIGKILL)")}, {SIGSTOP, N_("Pause (SIGSTOP)")},
+	{SIGCONT, N_("Continue (SIGCONT)")}, {SIGUSR1, N_("User Defined 1 (SIGUSR1)")}, {SIGUSR2, N_("User Defined 2 (SIGUSR2)")},
 };
 
 static void on_signal_answer(int r, gpointer data)
@@ -352,8 +353,8 @@ void signal_ask(GtkWindow *parent, int pid, unsigned long long start)
 	Job *j = job_new(parent, pid, start);
 	j->combo = gtk_combo_box_text_new();
 	for (guint i = 0; i < G_N_ELEMENTS(SIGNALS); i++)
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(j->combo), SIGNALS[i].label);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(j->combo), _(SIGNALS[i].label));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(j->combo), 3);
-	g_autofree char *text = g_strdup_printf("Choose the signal to send to “%s” (PID %d):", j->name, pid);
-	ask(parent, "Send a signal to this process?", text, j->combo, NULL, "Cancel", "Send", on_signal_answer, j);
+	g_autofree char *text = g_strdup_printf(_("Choose the signal to send to “%s” (PID %d):"), j->name, pid);
+	ask(parent, _("Send a signal to this process?"), text, j->combo, NULL, _("Cancel"), _("Send"), on_signal_answer, j);
 }

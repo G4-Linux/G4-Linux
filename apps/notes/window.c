@@ -68,7 +68,7 @@ static void tell(const char *what, const char *why)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", what);
 	if (why)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
-	gtk_window_set_title(GTK_WINDOW(m), "Notes");
+	gtk_window_set_title(GTK_WINDOW(m), _("Notes"));
 	gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 }
@@ -79,8 +79,8 @@ static gboolean confirm(const char *what, const char *why, const char *yes)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
 	if (why)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
-	gtk_window_set_title(GTK_WINDOW(m), "Notes");
-	gtk_dialog_add_button(GTK_DIALOG(m), "_Cancel", GTK_RESPONSE_CANCEL);
+	gtk_window_set_title(GTK_WINDOW(m), _("Notes"));
+	gtk_dialog_add_button(GTK_DIALOG(m), _("_Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(m), yes, GTK_RESPONSE_ACCEPT);
 	add_class(b, "destructive-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
@@ -93,7 +93,7 @@ static gboolean confirm(const char *what, const char *why, const char *yes)
 static char *ask_name(const char *title, const char *label, const char *initial, const char *ok)
 {
 	GtkWidget *d = gtk_dialog_new_with_buttons(title, w.win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "_Cancel", GTK_RESPONSE_CANCEL, ok, GTK_RESPONSE_ACCEPT, NULL);
+						   _("_Cancel"), GTK_RESPONSE_CANCEL, ok, GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
@@ -128,9 +128,9 @@ static char *short_date(gint64 t)
 	int days = g_date_time_get_day_of_year(n) - g_date_time_get_day_of_year(d) +
 		   (g_date_time_get_year(n) - g_date_time_get_year(d)) * 365;
 	if (days <= 0)
-		return g_date_time_format(d, "%-l:%M %p");
+		return g4_date(d, G4_TIME);
 	if (days == 1)
-		return g_strdup("Yesterday");
+		return g_strdup(_("Yesterday"));
 	if (days < 7)
 		return g_date_time_format(d, "%A");
 	return g_date_time_format(d, "%x");
@@ -139,7 +139,9 @@ static char *short_date(gint64 t)
 static char *long_date(gint64 t)
 {
 	g_autoptr(GDateTime) d = g_date_time_new_from_unix_local(t);
-	return d ? g_date_time_format(d, "%-e %B %Y at %-l:%M %p") : g_strdup("");
+	g_autofree char *day = g4_date(d, G4_DAY_YEAR), *at = g4_date(d, G4_TIME);
+	/* TR: a day and a time: "22 December 2026 at 3:05 PM" */
+	return d ? g_strdup_printf(_("%s at %s"), day, at) : g_strdup("");
 }
 
 static gboolean searching(void) { return *gtk_entry_get_text(GTK_ENTRY(w.search)) != 0; }
@@ -292,7 +294,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(h, "g4-inset-line");      /* (the line under it starts at the words, as the Mac's) */
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-	GtkWidget *t = gtk_label_new(*n->title ? n->title : "New Note");
+	GtkWidget *t = gtk_label_new(*n->title ? n->title : _("New Note"));
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
 	add_class(t, "note-title");
@@ -300,7 +302,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 	g_autofree char *when = short_date(w.sort == SORT_CREATED ? n->created : n->modified);
 	GtkWidget *d = gtk_label_new(when);
 	add_class(d, "note-date");
-	const char *line = *n->snippet ? n->snippet : n->picture ? "1 picture" : "No additional text";
+	const char *line = *n->snippet ? n->snippet : n->picture ? _("1 picture") : _("No additional text");
 	GtkWidget *s = gtk_label_new(line);
 	gtk_label_set_xalign(GTK_LABEL(s), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(s), PANGO_ELLIPSIZE_END);
@@ -311,7 +313,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 	gtk_box_pack_start(GTK_BOX(v), meta, FALSE, FALSE, 0);
 	if (searching() || w.folder == FOLDER_DELETED) {
 		/* Found anywhere: where it is. */
-		g_autofree char *fname = n->deleted ? g_strdup("Recently Deleted") : store_folder_name(n->folder);
+		g_autofree char *fname = n->deleted ? g_strdup(_("Recently Deleted")) : store_folder_name(n->folder);
 		GtkWidget *f = gtk_label_new(fname);
 		gtk_label_set_xalign(GTK_LABEL(f), 0);
 		add_class(f, "note-folder");
@@ -339,9 +341,9 @@ static void notes_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	GtkWidget *cur = gtk_list_box_row_get_header(row);
 	const char *want = NULL;
 	if (pinned && !before)
-		want = "Pinned";
+		want = _("Pinned");
 	else if (!pinned && was)
-		want = "Notes";
+		want = _("Notes");
 	if (!want) {
 		if (cur)
 			gtk_list_box_row_set_header(row, NULL);
@@ -378,7 +380,7 @@ static void fill_notes(gint64 select)
 		if (!pick || n->id == select)
 			pick = GTK_LIST_BOX_ROW(row);
 	}
-	gtk_label_set_text(GTK_LABEL(w.list_empty), searching() ? "No Results" : "No Notes");
+	gtk_label_set_text(GTK_LABEL(w.list_empty), searching() ? _("No Results") : _("No Notes"));
 	gtk_stack_set_visible_child_name(GTK_STACK(w.list_stack), notes->len ? "list" : "empty");
 	if (pick)
 		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), pick);
@@ -486,7 +488,7 @@ static void fill_folders(void)
 	}
 	int deleted = store_deleted_count();
 	if (deleted || w.folder == FOLDER_DELETED) {
-		GtkWidget *row = folder_row(FOLDER_DELETED, "Recently Deleted", deleted, "user-trash-symbolic");
+		GtkWidget *row = folder_row(FOLDER_DELETED, _("Recently Deleted"), deleted, "user-trash-symbolic");
 		gtk_list_box_insert(GTK_LIST_BOX(w.folders), row, -1);
 		if (w.folder == FOLDER_DELETED)
 			pick = row;
@@ -505,7 +507,7 @@ static void folder_heading(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u
 	(void)u;
 	if (before || gtk_list_box_row_get_header(row))
 		return;
-	GtkWidget *l = gtk_label_new("On My Mac");
+	GtkWidget *l = gtk_label_new(_("On My Mac"));
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	add_class(l, "g4-sidebar-heading");
 	gtk_list_box_row_set_header(row, l);
@@ -575,8 +577,8 @@ static void cmd_delete_note(void)
 		return;
 	gint64 next = neighbour(w.note);
 	if (n->deleted) {
-		g_autofree char *what = g_strdup_printf("Delete “%s” for good?", *n->title ? n->title : "New Note");
-		if (!confirm(what, "It can’t be put back.", "_Delete")) {
+		g_autofree char *what = g_strdup_printf(_("Delete “%s” for good?"), *n->title ? n->title : _("New Note"));
+		if (!confirm(what, _("It can’t be put back."), _("_Delete"))) {
 			note_info_free(n);
 			return;
 		}
@@ -608,7 +610,7 @@ static void cmd_pin(void)
 
 static void cmd_new_folder(void)
 {
-	g_autofree char *name = ask_name("New Folder", "Name of the new folder:", "New Folder", "_Make");
+	g_autofree char *name = ask_name(_("New Folder"), _("Name of the new folder:"), _("New Folder"), _("_Make"));
 	if (!name)
 		return;
 	gint64 id = store_folder_new(name);
@@ -624,7 +626,7 @@ static void cmd_rename_folder(gint64 id)
 	if (id <= 0 || id == FOLDER_NOTES)
 		return;
 	g_autofree char *old = store_folder_name(id);
-	g_autofree char *name = ask_name("Rename Folder", "New name for the folder:", old, "_Rename");
+	g_autofree char *name = ask_name(_("Rename Folder"), _("New name for the folder:"), old, _("_Rename"));
 	if (!name)
 		return;
 	store_folder_rename(id, name);
@@ -636,8 +638,8 @@ static void cmd_delete_folder(gint64 id)
 	if (id <= 0 || id == FOLDER_NOTES)
 		return;
 	g_autofree char *name = store_folder_name(id);
-	g_autofree char *what = g_strdup_printf("Delete the folder “%s”?", name);
-	if (!confirm(what, "Its notes go to Recently Deleted, where they wait 30 days.", "_Delete"))
+	g_autofree char *what = g_strdup_printf(_("Delete the folder “%s”?"), name);
+	if (!confirm(what, _("Its notes go to Recently Deleted, where they wait 30 days."), _("_Delete")))
 		return;
 	save_now();
 	store_folder_delete(id);
@@ -671,12 +673,12 @@ static void export_note(gboolean html)
 	if (!n)
 		return;
 	g_autofree char *body = store_note_body(w.note);
-	g_autofree char *safe = g_strdup(*n->title ? n->title : "Note");
+	g_autofree char *safe = g_strdup(*n->title ? n->title : _("Note"));
 	g_strdelimit(safe, "/\\:", '-');
 	g_autofree char *name = g_strconcat(safe, html ? ".html" : ".txt", NULL);
-	GtkWidget *d = gtk_file_chooser_dialog_new(html ? "Export as Web Page" : "Export as Text", w.win,
-						   GTK_FILE_CHOOSER_ACTION_SAVE, "_Cancel", GTK_RESPONSE_CANCEL,
-						   "_Export", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(html ? _("Export as Web Page") : _("Export as Text"), w.win,
+						   GTK_FILE_CHOOSER_ACTION_SAVE, _("_Cancel"), GTK_RESPONSE_CANCEL,
+						   _("_Export"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(d), TRUE);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(d), name);
 	const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
@@ -686,7 +688,7 @@ static void export_note(gboolean html)
 		g_autofree char *out = html ? export_html(body, n->title) : export_text(body);
 		GError *e = NULL;
 		if (path && !g_file_set_contents(path, out, -1, &e)) {
-			tell("The note couldn’t be exported.", e->message);
+			tell(_("The note couldn’t be exported."), e->message);
 			g_clear_error(&e);
 		}
 	}
@@ -705,7 +707,7 @@ static void cmd_print(void)
 		return;
 	g_autofree char *body = store_note_body(w.note);
 	g_autofree char *markup = export_markup(body ? body : "");
-	g4_print_markup(w.win, *n->title ? n->title : "Note", markup);
+	g4_print_markup(w.win, *n->title ? n->title : _("Note"), markup);
 	note_info_free(n);
 }
 
@@ -716,11 +718,11 @@ static void cmd_picture(void)
 {
 	if (!w.note || !gtk_text_view_get_editable(GTK_TEXT_VIEW(w.editor)))
 		return;
-	GtkWidget *d = gtk_file_chooser_dialog_new("Add a Picture", w.win, GTK_FILE_CHOOSER_ACTION_OPEN,
-						   "_Cancel", GTK_RESPONSE_CANCEL, "_Add", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(_("Add a Picture"), w.win, GTK_FILE_CHOOSER_ACTION_OPEN,
+						   _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Add"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(d), TRUE);
 	GtkFileFilter *f = gtk_file_filter_new();
-	gtk_file_filter_set_name(f, "Pictures");
+	gtk_file_filter_set_name(f, _("Pictures"));
 	gtk_file_filter_add_pixbuf_formats(f);
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d), f);
 	const char *pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
@@ -732,7 +734,7 @@ static void cmd_picture(void)
 		for (GSList *l = files; l; l = l->next) {
 			GError *e = NULL;
 			if (!editor_insert_picture(w.editor, l->data, &e)) {
-				tell("The picture couldn’t be added.", e ? e->message : NULL);
+				tell(_("The picture couldn’t be added."), e ? e->message : NULL);
 				g_clear_error(&e);
 			}
 		}
@@ -900,13 +902,13 @@ static void cmd_mail(void)
 	NoteInfo *n = store_note_info(w.note);
 	g_autofree char *body = store_note_body(w.note);
 	g_autofree char *text = export_text(body);
-	g_autofree char *subj = g_uri_escape_string(n && *n->title ? n->title : "Note", NULL, FALSE);
+	g_autofree char *subj = g_uri_escape_string(n && *n->title ? n->title : _("Note"), NULL, FALSE);
 	g_autofree char *words = g_uri_escape_string(text, NULL, FALSE);
 	g_autofree char *uri = g_strdup_printf("mailto:?subject=%s&body=%s", subj, words);
 	note_info_free(n);
 	g_autoptr(GError) e = NULL;
 	if (!g_app_info_launch_default_for_uri(uri, NULL, &e))
-		tell("The note couldn't be put in a message.", e ? e->message : "");
+		tell(_("The note couldn't be put in a message."), e ? e->message : "");
 }
 
 /* ---- The gallery: the folder's notes as cards ---- */
@@ -945,7 +947,7 @@ static gboolean draw_card(GtkWidget *wd, cairo_t *cr, Card *c)
 	pango_layout_set_font_description(pl, fd);
 	pango_layout_set_width(pl, (W - 16) * PANGO_SCALE);
 	pango_layout_set_ellipsize(pl, PANGO_ELLIPSIZE_END);
-	pango_layout_set_text(pl, *c->title ? c->title : "New Note", -1);
+	pango_layout_set_text(pl, *c->title ? c->title : _("New Note"), -1);
 	gdk_cairo_set_source_rgba(cr, &ink);
 	cairo_move_to(cr, 8, 8);
 	pango_cairo_show_layout(cr, pl);
@@ -996,7 +998,7 @@ static GtkWidget *card_new(NoteInfo *n)
 	gtk_widget_set_size_request(paper, 140, 104);
 	g_object_set_data_full(G_OBJECT(paper), "card", c, card_free);
 	g_signal_connect(paper, "draw", G_CALLBACK(draw_card), c);
-	GtkWidget *t = gtk_label_new(*n->title ? n->title : "New Note");
+	GtkWidget *t = gtk_label_new(*n->title ? n->title : _("New Note"));
 	gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
 	gtk_label_set_max_width_chars(GTK_LABEL(t), 18);
 	add_class(t, "card-title");
@@ -1242,7 +1244,7 @@ static void menus_note(void)
 {
 	NoteInfo *n = w.note ? store_note_info(w.note) : NULL;
 	GMenu *pin = g4_menu_part(notes_app, "pin");
-	const char *want = n && n->pinned ? "Unpin Note" : "Pin Note";
+	const char *want = n && n->pinned ? _("Unpin Note") : _("Pin Note");
 	g_autofree char *was = NULL;
 	if (pin && g_menu_model_get_n_items(G_MENU_MODEL(pin)))
 		g_menu_model_get_item_attribute(G_MENU_MODEL(pin), 0, G_MENU_ATTRIBUTE_LABEL, "s", &was);
@@ -1277,9 +1279,9 @@ static void on_style_button(GtkButton *b, gpointer u)
 	Para cur = editor_get_para(w.editor);
 	GtkWidget *m = gtk_menu_new();
 	static const struct { const char *label; Para p; } styles[] = {
-		{"Title", P_TITLE}, {"Heading", P_HEADING}, {"Subheading", P_SUBHEADING}, {"Body", P_BODY},
-		{"Monostyled", P_MONO}, {NULL, 0}, {"• Bulleted List", P_BULLET}, {"– Dashed List", P_DASH},
-		{"1. Numbered List", P_NUMBER},
+		{N_("Title"), P_TITLE}, {N_("Heading"), P_HEADING}, {N_("Subheading"), P_SUBHEADING}, {N_("Body"), P_BODY},
+		{N_("Monostyled"), P_MONO}, {NULL, 0}, {N_("• Bulleted List"), P_BULLET}, {N_("– Dashed List"), P_DASH},
+		{N_("1. Numbered List"), P_NUMBER},
 	};
 	static const Cmd cmds[] = {cmd_title, cmd_heading, cmd_subheading, cmd_body, cmd_mono, NULL,
 				   cmd_bullets, cmd_dashes, cmd_numbers};
@@ -1288,7 +1290,7 @@ static void on_style_button(GtkButton *b, gpointer u)
 			line(m);
 			continue;
 		}
-		GtkWidget *it = gtk_check_menu_item_new_with_label(styles[i].label);
+		GtkWidget *it = gtk_check_menu_item_new_with_label(_(styles[i].label));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), styles[i].p == cur);
 		g_signal_connect_swapped(it, "activate", G_CALLBACK(cmds[i]), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
@@ -1334,13 +1336,13 @@ static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 		return TRUE;
 	GtkWidget *m = gtk_menu_new();
 	if (n->deleted) {
-		GtkWidget *r = item(m, "Put Back", 0, 0, NULL);
+		GtkWidget *r = item(m, _("Put Back"), 0, 0, NULL);
 		set_id(r, n->id);
 		g_signal_connect(r, "activate", G_CALLBACK(on_recover_item), NULL);
-		item(m, "Delete for Good…", 0, 0, cmd_delete_note);
+		item(m, _("Delete for Good…"), 0, 0, cmd_delete_note);
 	} else {
-		item(m, n->pinned ? "Unpin Note" : "Pin Note", 0, 0, cmd_pin);
-		GtkWidget *sub = submenu(m, "Move To");
+		item(m, n->pinned ? _("Unpin Note") : _("Pin Note"), 0, 0, cmd_pin);
+		GtkWidget *sub = submenu(m, _("Move To"));
 		g_autoptr(GPtrArray) fs = store_folders();
 		for (guint i = 0; i < fs->len; i++) {
 			Folder *f = fs->pdata[i];
@@ -1351,11 +1353,11 @@ static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 			g_signal_connect(it, "activate", G_CALLBACK(on_move_item), NULL);
 		}
 		line(m);
-		item(m, "Export as Text…", 0, 0, cmd_export_text);
-		item(m, "Export as Web Page…", 0, 0, cmd_export_html);
-		item(m, "Print…", 0, 0, cmd_print);
+		item(m, _("Export as Text…"), 0, 0, cmd_export_text);
+		item(m, _("Export as Web Page…"), 0, 0, cmd_export_html);
+		item(m, _("Print…"), 0, 0, cmd_print);
 		line(m);
-		item(m, "Delete", 0, 0, cmd_delete_note);
+		item(m, _("Delete"), 0, 0, cmd_delete_note);
 	}
 	note_info_free(n);
 	popup(m, (GdkEvent *)e);
@@ -1372,14 +1374,14 @@ static gboolean on_folders_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 		return FALSE;
 	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
 	GtkWidget *m = gtk_menu_new();
-	item(m, "New Folder", 0, 0, cmd_new_folder);
+	item(m, _("New Folder"), 0, 0, cmd_new_folder);
 	gint64 id = row ? get_id(row) : 0;
 	if (id > 0 && id != FOLDER_NOTES) {
 		line(m);
-		GtkWidget *r = item(m, "Rename Folder…", 0, 0, NULL);
+		GtkWidget *r = item(m, _("Rename Folder…"), 0, 0, NULL);
 		set_id(r, id);
 		g_signal_connect(r, "activate", G_CALLBACK(on_rename_folder_item), NULL);
-		GtkWidget *d = item(m, "Delete Folder…", 0, 0, NULL);
+		GtkWidget *d = item(m, _("Delete Folder…"), 0, 0, NULL);
 		set_id(d, id);
 		g_signal_connect(d, "activate", G_CALLBACK(on_delete_folder_item), NULL);
 	}
@@ -1588,7 +1590,7 @@ static void build(void)
 {
 	GtkWidget *win = gtk_application_window_new(notes_app);
 	w.win = GTK_WINDOW(win);
-	gtk_window_set_title(w.win, "Notes");
+	gtk_window_set_title(w.win, _("Notes"));
 	gtk_window_set_default_size(w.win, set_w, set_h);
 	add_class(win, "notes-window");
 
@@ -1607,10 +1609,10 @@ static void build(void)
 	add_class(views, "g4-segmented");
 	w.b_list = gtk_toggle_button_new();
 	gtk_container_add(GTK_CONTAINER(w.b_list), gtk_image_new_from_icon_name("view-list-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_widget_set_tooltip_text(w.b_list, "Show the notes in a list");
+	gtk_widget_set_tooltip_text(w.b_list, _("Show the notes in a list"));
 	w.b_gallery = gtk_toggle_button_new();
 	gtk_container_add(GTK_CONTAINER(w.b_gallery), gtk_image_new_from_icon_name("view-grid-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_widget_set_tooltip_text(w.b_gallery, "Show the notes as a gallery");
+	gtk_widget_set_tooltip_text(w.b_gallery, _("Show the notes as a gallery"));
 	for (int i = 0; i < 2; i++) {
 		GtkWidget *b = i ? w.b_gallery : w.b_list;
 		gtk_widget_set_focus_on_click(b, FALSE);
@@ -1618,32 +1620,32 @@ static void build(void)
 		gtk_box_pack_start(GTK_BOX(views), b, FALSE, FALSE, 0);
 	}
 	gtk_widget_set_valign(views, GTK_ALIGN_CENTER);
-	w.b_sidebar = tool("sidebar-show-symbolic", "Show or hide the folders", cmd_sidebar);
-	w.b_delete = tool("user-trash-symbolic", "Delete the note", cmd_delete_note);
-	w.b_new = tool("document-edit-symbolic", "New note", cmd_new_note);
-	w.b_table = tool(NULL, "Add a table", cmd_table);
+	w.b_sidebar = tool("sidebar-show-symbolic", _("Show or hide the folders"), cmd_sidebar);
+	w.b_delete = tool("user-trash-symbolic", _("Delete the note"), cmd_delete_note);
+	w.b_new = tool("document-edit-symbolic", _("New note"), cmd_new_note);
+	w.b_table = tool(NULL, _("Add a table"), cmd_table);
 	gtk_container_add(GTK_CONTAINER(w.b_table), table_glyph());
-	w.b_check = tool("checkbox-checked-symbolic", "Make a checklist", cmd_checklist);
-	w.b_style = gtk_button_new_with_label("Aa");
-	gtk_widget_set_tooltip_text(w.b_style, "Title, headings and lists");
+	w.b_check = tool("checkbox-checked-symbolic", _("Make a checklist"), cmd_checklist);
+	w.b_style = gtk_button_new_with_label(_("Aa"));
+	gtk_widget_set_tooltip_text(w.b_style, _("Title, headings and lists"));
 	gtk_widget_set_focus_on_click(w.b_style, FALSE);
 	gtk_widget_set_valign(w.b_style, GTK_ALIGN_CENTER);
 	add_class(w.b_style, "style-button");
 	g_signal_connect(w.b_style, "clicked", G_CALLBACK(on_style_button), NULL);
-	w.b_picture = tool("image-x-generic-symbolic", "Add a picture", cmd_picture);
+	w.b_picture = tool("image-x-generic-symbolic", _("Add a picture"), cmd_picture);
 	w.b_share = gtk_menu_button_new();
 	gtk_container_add(GTK_CONTAINER(w.b_share), gtk_image_new_from_icon_name("document-send-symbolic", GTK_ICON_SIZE_MENU));
-	gtk_widget_set_tooltip_text(w.b_share, "Share the note");
+	gtk_widget_set_tooltip_text(w.b_share, _("Share the note"));
 	gtk_widget_set_focus_on_click(w.b_share, FALSE);
 	gtk_widget_set_valign(w.b_share, GTK_ALIGN_CENTER);
 	GMenu *share = g_menu_new();
-	g_menu_append(share, "Mail", "app.mail-note");
-	g_menu_append(share, "Export as Text…", "app.export-text");
-	g_menu_append(share, "Export as Web Page…", "app.export-html");
+	g_menu_append(share, _("Mail"), "app.mail-note");
+	g_menu_append(share, _("Export as Text…"), "app.export-text");
+	g_menu_append(share, _("Export as Web Page…"), "app.export-html");
 	gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(w.b_share), G_MENU_MODEL(share));
 	g_object_unref(share);
 	w.search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(w.search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(w.search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(w.search), 18);
 	gtk_widget_set_valign(w.search, GTK_ALIGN_CENTER);
 	g_signal_connect(w.search, "search-changed", G_CALLBACK(on_search), NULL);
@@ -1666,7 +1668,7 @@ static void build(void)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(fsw), w.folders);
 	gtk_box_pack_start(GTK_BOX(w.side), fsw, TRUE, TRUE, 0);
-	GtkWidget *nf = gtk_button_new_with_label("New Folder");
+	GtkWidget *nf = gtk_button_new_with_label(_("New Folder"));
 	gtk_button_set_image(GTK_BUTTON(nf), gtk_image_new_from_icon_name("list-add-symbolic", GTK_ICON_SIZE_MENU));
 	gtk_button_set_always_show_image(GTK_BUTTON(nf), TRUE);
 	gtk_button_set_relief(GTK_BUTTON(nf), GTK_RELIEF_NONE);
@@ -1686,7 +1688,7 @@ static void build(void)
 	GtkWidget *nsw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(nsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(nsw), w.notes);
-	w.list_empty = gtk_label_new("No Notes");
+	w.list_empty = gtk_label_new(_("No Notes"));
 	add_class(w.list_empty, "list-empty");
 	w.list_stack = gtk_stack_new();
 	add_class(w.list_stack, "notes-list-pane");
@@ -1928,7 +1930,7 @@ void notes_startup(void)
 	GError *e = NULL;
 	if (!store_open(&e)) {
 		GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
-						      "Notes can’t open its notes.");
+						      _("Notes can’t open its notes."));
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", e ? e->message : "");
 		gtk_dialog_run(GTK_DIALOG(m));
 		gtk_widget_destroy(m);

@@ -27,14 +27,15 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 static inline gboolean g4_save_fail(GError **err, int e)
 {
 	if (err && *err)
 		return FALSE;
-	const char *why = e == ENOSPC || e == EDQUOT ? "The disk is full."
-			: e == EROFS		     ? "This disk can only be read."
-			: e == EACCES || e == EPERM  ? "You can't change this file, or save in its folder."
+	const char *why = e == ENOSPC || e == EDQUOT ? _("The disk is full.")
+			: e == EROFS		     ? _("This disk can only be read.")
+			: e == EACCES || e == EPERM  ? _("You can't change this file, or save in its folder.")
 						     : g_strerror(e);
 	g_set_error_literal(err, G_IO_ERROR, g_io_error_from_errno(e), why);
 	return FALSE;

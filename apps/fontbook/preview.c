@@ -4,6 +4,7 @@
  * and Repertoire (every character it has, in a grid, only the rows in sight drawn). */
 #include "fontbook.h"
 #include <string.h>
+#include "g4tr.h"
 
 static void colours(GtkWidget *w, GdkRGBA *fg, GdkRGBA *quiet)
 {
@@ -94,7 +95,7 @@ static int sample_walk(GtkWidget *w, Sample *s, cairo_t *cr, int width)
 		int h = 26 + (t ? estimate(w, t, s->size, width) : 0);
 		if (cr && y + h >= top && y <= bottom) {
 			if (f->disabled) {
-				char *n = g_strdup_printf("%s \xe2\x80\x94 turned off", f->fullname);
+				char *n = g_strdup_printf(_("%s \xe2\x80\x94 turned off"), f->fullname);
 				pango_layout_set_text(name, n, -1);
 				g_free(n);
 			} else

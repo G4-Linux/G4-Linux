@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #define MAX_BYTES (48 * 1024 * 1024)    /* more would swamp a G4 */
 
@@ -45,19 +46,19 @@ static const guint16 win_latin1[32] = {
 };
 
 static const char *const names[ENC_COUNT] = {
-	"Unicode (UTF-8)", "Western (Windows Latin 1)", "Western (Mac Roman)",
-	"Unicode (UTF-16)", "Unicode (UTF-16)",
+	N_("Unicode (UTF-8)"), N_("Western (Windows Latin 1)"), N_("Western (Mac Roman)"),
+	N_("Unicode (UTF-16)"), N_("Unicode (UTF-16)"),
 };
 static const char *const shorts[ENC_COUNT] = {
-	"UTF-8", "Windows Latin 1", "Mac Roman", "UTF-16", "UTF-16",
+	"UTF-8", N_("Windows Latin 1"), N_("Mac Roman"), "UTF-16", "UTF-16",
 };
 
-const char *enc_name(Enc e) { return e >= 0 && e < ENC_COUNT ? names[e] : "?"; }
-const char *enc_short(Enc e) { return e >= 0 && e < ENC_COUNT ? shorts[e] : "?"; }
+const char *enc_name(Enc e) { return e >= 0 && e < ENC_COUNT ? _(names[e]) : "?"; }
+const char *enc_short(Enc e) { return e >= 0 && e < ENC_COUNT ? _(shorts[e]) : "?"; }
 
 const char *eol_name(Eol e)
 {
-	return e == EOL_CRLF ? "Windows (CRLF)" : e == EOL_CR ? "Classic Mac (CR)" : "Unix (LF)";
+	return e == EOL_CRLF ? _("Windows (CRLF)") : e == EOL_CR ? _("Classic Mac (CR)") : _("Unix (LF)");
 }
 
 const char *eol_short(Eol e)
@@ -91,7 +92,7 @@ static char *from_utf16(const guchar *s, gsize n, gboolean big, gsize *len, GErr
 {
 	if (n % 2) {                    /* (its last byte would be lost by saving) */
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-				    "The file isn't complete: it ends in the middle of a character.");
+				    _("The file isn't complete: it ends in the middle of a character."));
 		return NULL;
 	}
 	gsize units = n / 2;
@@ -102,7 +103,7 @@ static char *from_utf16(const guchar *s, gsize n, gboolean big, gsize *len, GErr
 		if (!u[i]) {            /* (the text would stop there, and saving lose the rest) */
 			g_free(u);
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-					    "It isn't a text file: it looks like a program, a picture or other data.");
+					    _("It isn't a text file: it looks like a program, a picture or other data."));
 			return NULL;
 		}
 	glong written = 0;
@@ -160,7 +161,7 @@ char *file_load(const char *path, Enc force, gsize *len, Format *fmt, GError **e
 	if (n > MAX_BYTES) {
 		g_free(raw);
 		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED,
-			    "It's %lu MB: too big to open here.", (unsigned long)(n >> 20));
+			    _("It's %lu MB: too big to open here."), (unsigned long)(n >> 20));
 		return NULL;
 	}
 	const guchar *s = (const guchar *)raw;
@@ -192,7 +193,7 @@ char *file_load(const char *path, Enc force, gsize *len, Format *fmt, GError **e
 		if (memchr(s + skip, 0, n - skip)) {
 			g_free(raw);
 			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-					    "It isn't a text file: it looks like a program, a picture or other data.");
+					    _("It isn't a text file: it looks like a program, a picture or other data."));
 			return NULL;
 		}
 		if (e == ENC_AUTO)
@@ -285,7 +286,7 @@ static char *encode(const char *text, gsize len, const Format *fmt, gsize *out_l
 				char ch[8] = {0};
 				g_unichar_to_utf8(c, ch);
 				g_set_error(error, G_CONVERT_ERROR, G_CONVERT_ERROR_ILLEGAL_SEQUENCE,
-					    "“%s” can't be written in %s.", ch, enc_name(e));
+					    _("“%s” can't be written in %s."), ch, enc_name(e));
 				g_string_free(out, TRUE);
 				return NULL;
 			}

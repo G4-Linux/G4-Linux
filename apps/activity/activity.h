@@ -170,6 +170,7 @@ gboolean act_has_window(void);
 /* The interval between samples, in seconds. */
 int act_interval(void);
 /* Bytes as "12.3 MB". */
+char *for_eye(char *s);          /* 1.5 as the region writes it, in place */
 char *format_bytes(double b);
 /* Seconds of processor time as "1:02.34". */
 char *format_time(double s);

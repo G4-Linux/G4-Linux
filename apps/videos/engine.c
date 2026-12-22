@@ -46,6 +46,7 @@
 #include <mpv/render_gl.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 /* (the little of OpenGL used here, found at run time: GDK loads the library) */
 #define GL_VERSION 0x1F02
@@ -258,9 +259,9 @@ static gboolean on_wake(gpointer p)
 			mpv_event_end_file *f = ev->data;
 			if (f->reason == MPV_END_FILE_REASON_ERROR && e->calls.failed)
 				e->calls.failed(e->u,
-						f->error == MPV_ERROR_UNKNOWN_FORMAT ? "It may be damaged, or not a video." :
-						f->error == MPV_ERROR_LOADING_FAILED ? "It couldn’t be opened. It may have been moved or deleted, or its disk taken out." :
-						f->error == MPV_ERROR_NOTHING_TO_PLAY ? "It has no picture or sound that Videos can play." :
+						f->error == MPV_ERROR_UNKNOWN_FORMAT ? _("It may be damaged, or not a video.") :
+						f->error == MPV_ERROR_LOADING_FAILED ? _("It couldn’t be opened. It may have been moved or deleted, or its disk taken out.") :
+						f->error == MPV_ERROR_NOTHING_TO_PLAY ? _("It has no picture or sound that Videos can play.") :
 						mpv_error_string(f->error));
 			break;
 		}
@@ -367,7 +368,7 @@ static void load(Engine *e)
 			mpv_command_async(e->mpv, 0, cmd);
 		}
 		if (!files->len && e->calls.failed)
-			e->calls.failed(e->u, "There are no videos in this folder.");
+			e->calls.failed(e->u, _("There are no videos in this folder."));
 		g_ptr_array_unref(files);
 		return;
 	}
@@ -791,7 +792,7 @@ const char *engine_renderer(Engine *e)
 	/* (which of the two mpv found it could use) */
 	static char vo[16];
 	char *cur = e->mpv ? mpv_get_property_string(e->mpv, "current-vo") : NULL;
-	g_strlcpy(vo, !g_strcmp0(cur, "xv") ? "XVideo" : !g_strcmp0(cur, "x11") ? "X11" : "XVideo or X11", sizeof vo);
+	g_strlcpy(vo, !g_strcmp0(cur, "xv") ? "XVideo" : !g_strcmp0(cur, "x11") ? "X11" : _("XVideo or X11"), sizeof vo);
 	mpv_free(cur);
 	return vo;
 }
@@ -882,16 +883,16 @@ static Choice *choice(gint64 id, char *label, gboolean selected)
 static const char *language(const char *code)
 {
 	static const char *const names[][2] = {
-		{"en", "English"}, {"eng", "English"}, {"mi", "Māori"}, {"mri", "Māori"}, {"mao", "Māori"}, {"fr", "French"},
-		{"fre", "French"}, {"fra", "French"}, {"de", "German"}, {"ger", "German"}, {"deu", "German"}, {"es", "Spanish"},
-		{"spa", "Spanish"}, {"it", "Italian"}, {"ita", "Italian"}, {"nl", "Dutch"}, {"dut", "Dutch"}, {"nld", "Dutch"},
-		{"pt", "Portuguese"}, {"por", "Portuguese"}, {"sv", "Swedish"}, {"swe", "Swedish"}, {"da", "Danish"},
-		{"dan", "Danish"}, {"no", "Norwegian"}, {"nor", "Norwegian"}, {"fi", "Finnish"}, {"fin", "Finnish"},
-		{"pl", "Polish"}, {"pol", "Polish"}, {"ru", "Russian"}, {"rus", "Russian"}, {"ja", "Japanese"},
-		{"jpn", "Japanese"}, {"zh", "Chinese"}, {"chi", "Chinese"}, {"zho", "Chinese"}, {"ko", "Korean"},
-		{"kor", "Korean"}, {"el", "Greek"}, {"gre", "Greek"}, {"he", "Hebrew"}, {"heb", "Hebrew"}, {"ar", "Arabic"},
-		{"ara", "Arabic"}, {"hi", "Hindi"}, {"hin", "Hindi"}, {"tr", "Turkish"}, {"tur", "Turkish"}, {"cs", "Czech"},
-		{"cze", "Czech"}, {"hu", "Hungarian"}, {"hun", "Hungarian"}, {"is", "Icelandic"}, {"ice", "Icelandic"},
+		{"en", N_("English")}, {"eng", N_("English")}, {"mi", "Māori"}, {"mri", "Māori"}, {"mao", "Māori"}, {"fr", N_("French")},
+		{"fre", N_("French")}, {"fra", N_("French")}, {"de", N_("German")}, {"ger", N_("German")}, {"deu", N_("German")}, {"es", N_("Spanish")},
+		{"spa", N_("Spanish")}, {"it", N_("Italian")}, {"ita", N_("Italian")}, {"nl", N_("Dutch")}, {"dut", N_("Dutch")}, {"nld", N_("Dutch")},
+		{"pt", N_("Portuguese")}, {"por", N_("Portuguese")}, {"sv", N_("Swedish")}, {"swe", N_("Swedish")}, {"da", N_("Danish")},
+		{"dan", N_("Danish")}, {"no", N_("Norwegian")}, {"nor", N_("Norwegian")}, {"fi", N_("Finnish")}, {"fin", N_("Finnish")},
+		{"pl", N_("Polish")}, {"pol", N_("Polish")}, {"ru", N_("Russian")}, {"rus", N_("Russian")}, {"ja", N_("Japanese")},
+		{"jpn", N_("Japanese")}, {"zh", N_("Chinese")}, {"chi", N_("Chinese")}, {"zho", N_("Chinese")}, {"ko", N_("Korean")},
+		{"kor", N_("Korean")}, {"el", N_("Greek")}, {"gre", N_("Greek")}, {"he", N_("Hebrew")}, {"heb", N_("Hebrew")}, {"ar", N_("Arabic")},
+		{"ara", N_("Arabic")}, {"hi", N_("Hindi")}, {"hin", N_("Hindi")}, {"tr", N_("Turkish")}, {"tur", N_("Turkish")}, {"cs", N_("Czech")},
+		{"cze", N_("Czech")}, {"hu", N_("Hungarian")}, {"hun", N_("Hungarian")}, {"is", N_("Icelandic")}, {"ice", N_("Icelandic")},
 	};
 	for (guint i = 0; code && i < G_N_ELEMENTS(names); i++)
 		if (!g_ascii_strcasecmp(code, names[i][0]))
@@ -913,15 +914,15 @@ GPtrArray *engine_tracks(Engine *e, const char *type)
 		number++;
 		const char *title = node_str(t, "title"), *lang = language(node_str(t, "lang")), *codec = node_str(t, "codec");
 		gint64 ch = node_int(t, "demux-channel-count", 0);
-		GString *l = g_string_new(title && *title ? title : lang ? lang : "");
+		GString *l = g_string_new(title && *title ? title : lang ? _(lang) : "");
 		if (!l->len)
-			g_string_printf(l, "%s %d", !strcmp(type, "sub") ? "Subtitles" : "Track", number);
+			g_string_printf(l, !strcmp(type, "sub") ? _("Subtitles %d") : _("Track %d"), number);
 		if (lang && title && *title && !strstr(title, lang))
-			g_string_append_printf(l, " (%s)", lang);
+			g_string_append_printf(l, " (%s)", _(lang));
 		if (!strcmp(type, "audio") && codec) {
 			g_autofree char *up = g_ascii_strup(codec, -1);
-			g_string_append_printf(l, " — %s%s", !strcmp(up, "AC3") ? "Dolby Digital" : !strcmp(up, "DTS") ? "DTS" : up,
-					       ch == 6 ? " 5.1" : ch == 2 ? " stereo" : ch == 1 ? " mono" : "");
+			g_string_append_printf(l, " — %s%s", !strcmp(up, "AC3") ? _("Dolby Digital") : !strcmp(up, "DTS") ? "DTS" : up,
+					       ch == 6 ? " 5.1" : ch == 2 ? _(" stereo") : ch == 1 ? _(" mono") : "");
 		}
 		if (node_int(t, "external", 0))
 			g_string_append(l, " (file)");
@@ -964,7 +965,7 @@ GPtrArray *engine_chapters(Engine *e)
 		/* (an audio CD's tracks; a DVD's chapters are "Chapter 1"...) */
 		char *label = t && *t && !g_str_has_prefix(t, "Chapter ") && !g_str_has_prefix(t, "Track ")
 				      ? g_strdup_printf("%s   %s", t, at)
-				      : g_strdup_printf("%s %d   %s", cd ? "Track" : "Chapter", i + 1, at);
+				      : g_strdup_printf(cd ? _("Track %d   %s") : _("Chapter %d   %s"), i + 1, at);
 		g_ptr_array_add(a, choice(i, label, i == cur));
 	}
 	mpv_free_node_contents(&n);
@@ -1000,9 +1001,9 @@ GPtrArray *engine_titles(Engine *e)
 		int num = 0, h = 0, m = 0, sec = 0;
 		char *label;
 		if (title && sscanf(title, "title: %d (%d:%d:%d", &num, &h, &m, &sec) == 4)
-			label = h ? g_strdup_printf("Title %d   %d:%02d:%02d", num, h, m, sec) : g_strdup_printf("Title %d   %d:%02d", num, m, sec);
+			label = h ? g_strdup_printf(_("Title %d   %d:%02d:%02d"), num, h, m, sec) : g_strdup_printf(_("Title %d   %d:%02d"), num, m, sec);
 		else
-			label = title && *title ? g_strdup(title) : g_strdup_printf("Title %d", (int)id + 1);
+			label = title && *title ? g_strdup(title) : g_strdup_printf(_("Title %d"), (int)id + 1);
 		g_ptr_array_add(a, choice(id, label, id == cur || node_int(t, "selected", 0)));
 	}
 	mpv_free_node_contents(&n);

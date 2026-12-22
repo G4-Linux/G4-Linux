@@ -6,6 +6,7 @@
  *
  * One window (org.g4linux.Console). GTK 3 and GLib only. */
 #include "console.h"
+#include "g4tr.h"
 
 GtkApplication *app;
 
@@ -57,8 +58,9 @@ static void on_activate(GApplication *a, gpointer u)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	g_set_prgname("g4-console");
-	g_set_application_name("Console");
+	g_set_application_name(_("Console"));
 	gdk_set_program_class("Console");
 	app = gtk_application_new("org.g4linux.Console", (GApplicationFlags)0);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);

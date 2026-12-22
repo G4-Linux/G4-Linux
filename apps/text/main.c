@@ -9,6 +9,7 @@
 #include "linger.h"
 
 #include <stdio.h>
+#include "g4tr.h"
 
 GtkApplication *text_app;
 gint64 text_started;
@@ -54,25 +55,26 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	text_started = g_get_monotonic_time();
 	/* WM_CLASS ("g4-text", "Text"): the menu bar calls it Text. (Set again once GTK
 	 * has started, in text_startup, in case starting resets it.) */
 	g_set_prgname("g4-text");
-	g_set_application_name("Text");
+	g_set_application_name(_("Text"));
 	gdk_set_program_class("Text");
 
 	gboolean unique = have_session_bus() && !g_getenv("G4_TEXT_NO_UNIQUE");
 	text_app = gtk_application_new(TEXT_APP_ID, G_APPLICATION_HANDLES_OPEN |
 				       (unique ? G_APPLICATION_DEFAULT_FLAGS : G_APPLICATION_NON_UNIQUE));
 	static const GOptionEntry options[] = {
-		{"version", 'v', 0, G_OPTION_ARG_NONE, NULL, "Show Text's version", NULL},
+		{"version", 'v', 0, G_OPTION_ARG_NONE, NULL, N_("Show Text's version"), NULL},
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
 	};
 	g_application_add_main_option_entries(G_APPLICATION(text_app), options);
 	g_application_set_option_context_parameter_string(G_APPLICATION(text_app), "[FILE…]");
 	g_application_set_option_context_summary(G_APPLICATION(text_app),
-		"Text: G4 Linux's text editor. Opens each FILE in its own window (a FILE that\n"
-		"doesn't exist yet is made when saved); with none, a new document.");
+		_("Text: G4 Linux's text editor. Opens each FILE in its own window (a FILE that\n"
+		"doesn't exist yet is made when saved); with none, a new document."));
 	g_signal_connect(text_app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
 	linger_install(text_app, text_quit);    /* open for five minutes after the last window (linger.h) */
 	g_signal_connect(text_app, "startup", G_CALLBACK(on_startup), NULL);

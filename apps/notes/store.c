@@ -10,6 +10,7 @@
 #include <sqlite3.h>
 #include <string.h>
 #include <time.h>
+#include "g4tr.h"
 
 static sqlite3 *db;
 static char *dir;
@@ -98,12 +99,12 @@ gboolean store_open(GError **error)
 {
 	g_autofree char *pics = g_build_filename(store_dir(), "pictures", NULL);
 	if (g_mkdir_with_parents(pics, 0700) != 0) {
-		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno), "Can't make %s", pics);
+		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno), _("Can't make %s"), pics);
 		return FALSE;
 	}
 	g_autofree char *path = g_build_filename(store_dir(), "notes.db", NULL);
 	if (sqlite3_open(path, &db) != SQLITE_OK) {
-		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "Can't open %s: %s", path, sqlite3_errmsg(db));
+		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, _("Can't open %s: %s"), path, sqlite3_errmsg(db));
 		sqlite3_close(db);
 		db = NULL;
 		return FALSE;
@@ -152,6 +153,15 @@ void note_info_free(NoteInfo *n)
 
 /* ---- Folders ---- */
 
+/* The first folder is "Notes" in the database, whatever language the person has: said in theirs. */
+static char *shown_name(gint64 id, char *name)
+{
+	if (id != 1 || g_strcmp0(name, "Notes"))
+		return name;
+	g_free(name);
+	return g_strdup(_("Notes"));
+}
+
 GPtrArray *store_folders(void)
 {
 	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)folder_free);
@@ -161,7 +171,7 @@ GPtrArray *store_folders(void)
 	while (st && sqlite3_step(st) == SQLITE_ROW) {
 		Folder *f = g_new0(Folder, 1);
 		f->id = sqlite3_column_int64(st, 0);
-		f->name = col_text(st, 1);
+		f->name = shown_name(f->id, col_text(st, 1));
 		f->count = sqlite3_column_int(st, 2);
 		g_ptr_array_add(out, f);
 	}
@@ -220,14 +230,14 @@ void store_folder_delete(gint64 id)
 char *store_folder_name(gint64 id)
 {
 	if (id == FOLDER_DELETED)
-		return g_strdup("Recently Deleted");
+		return g_strdup(_("Recently Deleted"));
 	sqlite3_stmt *st = prep("SELECT name FROM folders WHERE id = ?");
 	if (!st)
-		return g_strdup("Notes");
+		return g_strdup(_("Notes"));
 	sqlite3_bind_int64(st, 1, id);
 	char *name = sqlite3_step(st) == SQLITE_ROW ? col_text(st, 0) : NULL;
 	sqlite3_finalize(st);
-	return name ? name : g_strdup("Notes");
+	return name ? shown_name(id, name) : g_strdup(_("Notes"));
 }
 
 /* ---- Notes ---- */

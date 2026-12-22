@@ -13,6 +13,7 @@
 
 #include <glib/gstdio.h>
 #include <string.h>
+#include "g4tr.h"
 
 struct Db {
 	sqlite3 *s;
@@ -51,7 +52,7 @@ static Db *open_one(GError **err)
 	g_mkdir_with_parents(dir, 0700);
 	Db *d = g_new0(Db, 1);
 	if (sqlite3_open_v2(p, &d->s, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) {
-		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The library couldn’t be opened: %s", sqlite3_errmsg(d->s));
+		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, _("The library couldn’t be opened: %s"), sqlite3_errmsg(d->s));
 		sqlite3_close(d->s);
 		g_free(d);
 		return NULL;
@@ -59,7 +60,7 @@ static Db *open_one(GError **err)
 	sqlite3_busy_timeout(d->s, 10000);
 	char *msg = NULL;
 	if (sqlite3_exec(d->s, SCHEMA, NULL, NULL, &msg) != SQLITE_OK) {
-		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The library couldn’t be read: %s", msg);
+		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, _("The library couldn’t be read: %s"), msg);
 		sqlite3_free(msg);
 		sqlite3_close(d->s);
 		g_free(d);
@@ -117,8 +118,8 @@ void (*db_not_saved)(const char *why);
 static gboolean say_not_saved(gpointer full)
 {
 	if (db_not_saved)
-		db_not_saved(GPOINTER_TO_INT(full) ? "The disk is full. Make some room, then do it again."
-						   : "The library couldn’t be written. Is your disk full, or your home folder read-only?");
+		db_not_saved(GPOINTER_TO_INT(full) ? _("The disk is full. Make some room, then do it again.")
+						   : _("The library couldn’t be written. Is your disk full, or your home folder read-only?"));
 	return G_SOURCE_REMOVE;
 }
 

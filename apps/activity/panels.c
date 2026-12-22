@@ -6,6 +6,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define VALUES 8
 
@@ -39,7 +40,7 @@ static void stat_row(Panel *p, int i, GtkWidget *col, const char *key, const cha
 	act_add_class(row, "row");
 	if (last)
 		act_add_class(row, "last");
-	p->keys[i] = gtk_label_new(key);
+	p->keys[i] = gtk_label_new(_(key));
 	gtk_label_set_xalign(GTK_LABEL(p->keys[i]), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(p->keys[i]), PANGO_ELLIPSIZE_END);
 	p->vals[i] = gtk_label_new("");
@@ -102,7 +103,7 @@ static void panel(int tab, const char *title, const char *const *keys, const cha
 	gtk_box_pack_start(GTK_BOX(p->box), g, FALSE, FALSE, 0);
 	if (tab == TAB_CPU) {
 		p->divider2 = divider();
-		p->graph2_box = graph_box("ALTIVEC", 168, &p->graph2, GRAPH_ALTIVEC);
+		p->graph2_box = graph_box(_("ALTIVEC"), 168, &p->graph2, GRAPH_ALTIVEC);
 		gtk_box_pack_start(GTK_BOX(p->box), p->divider2, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(p->box), p->graph2_box, FALSE, FALSE, 0);
 	}
@@ -127,24 +128,24 @@ GtkWidget *panels_new(void)
 	holder = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_box_pack_start(GTK_BOX(bottom), holder, FALSE, FALSE, 0);
 
-	static const char *cpu[] = {"System:", "User:", "Idle:", "AltiVec:", NULL, "Threads:", "Processes:", "Load Average:", NULL};
+	static const char *cpu[] = {N_("System:"), N_("User:"), N_("Idle:"), N_("AltiVec:"), NULL, N_("Threads:"), N_("Processes:"), N_("Load Average:"), NULL};
 	static const char *cpu_cls[] = {"red", "blue", NULL, "green"};
-	panel(TAB_CPU, "CPU LOAD", cpu, cpu_cls);
-	static const char *mem[] = {"Physical Memory:", "Memory Used:", "Cached Files:", "Swap Used:", NULL,
-				    "App Memory:", "Kernel Memory:", "Compressed:", "Pressure:", NULL};
-	panel(TAB_MEMORY, "MEMORY PRESSURE", mem, NULL);
-	static const char *energy[] = {"Energy Saver:", "Processor:", "Graphics Core:", "Graphics Memory:", NULL,
-				       "Remaining Charge:", "Time Remaining:", "Power Source:", "Power Drawn:", NULL};
-	panel(TAB_ENERGY, "ENERGY IMPACT", energy, NULL);
-	static const char *disk[] = {"Reads in:", "Writes out:", "Reads in/sec:", "Writes out/sec:", NULL,
-				     "Data read:", "Data written:", "Data read/sec:", "Data written/sec:", NULL};
+	panel(TAB_CPU, _("CPU LOAD"), cpu, cpu_cls);
+	static const char *mem[] = {N_("Physical Memory:"), N_("Memory Used:"), N_("Cached Files:"), N_("Swap Used:"), NULL,
+				    N_("App Memory:"), N_("Kernel Memory:"), N_("Compressed:"), N_("Pressure:"), NULL};
+	panel(TAB_MEMORY, _("MEMORY PRESSURE"), mem, NULL);
+	static const char *energy[] = {N_("Energy Saver:"), N_("Processor:"), N_("Graphics Core:"), N_("Graphics Memory:"), NULL,
+				       N_("Remaining Charge:"), N_("Time Remaining:"), N_("Power Source:"), N_("Power Drawn:"), NULL};
+	panel(TAB_ENERGY, _("ENERGY IMPACT"), energy, NULL);
+	static const char *disk[] = {N_("Reads in:"), N_("Writes out:"), N_("Reads in/sec:"), N_("Writes out/sec:"), NULL,
+				     N_("Data read:"), N_("Data written:"), N_("Data read/sec:"), N_("Data written/sec:"), NULL};
 	static const char *disk_cls[] = {"blue", "red", NULL, NULL};
-	panel(TAB_DISK, "DATA READ AND WRITTEN", disk, disk_cls);
+	panel(TAB_DISK, _("DATA READ AND WRITTEN"), disk, disk_cls);
 	/* The right column: each network interface (up to four), in and out. */
-	static const char *net[] = {"Packets in:", "Packets out:", "Data received:", "Data sent:", NULL,
+	static const char *net[] = {N_("Packets in:"), N_("Packets out:"), N_("Data received:"), N_("Data sent:"), NULL,
 				    "", "", "", "", NULL};
 	static const char *net_cls[] = {"blue", "red", NULL, NULL};
-	panel(TAB_NETWORK, "DATA RECEIVED AND SENT", net, net_cls);
+	panel(TAB_NETWORK, _("DATA RECEIVED AND SENT"), net, net_cls);
 	return bottom;
 }
 
@@ -161,6 +162,13 @@ static void set(Panel *p, int i, const char *fmt, ...)
 		gtk_label_set_text(GTK_LABEL(p->vals[i]), s);
 }
 
+/* One number, its decimal point the region's. */
+static void set_num(Panel *p, int i, const char *fmt, double v)
+{
+	g_autofree char *s = for_eye(g_strdup_printf(fmt, v));
+	set(p, i, "%s", s);
+}
+
 static void set_bytes(Panel *p, int i, double b, const char *suffix)
 {
 	g_autofree char *s = format_bytes(b);
@@ -174,37 +182,24 @@ static char *format_rate(double b)
 		return g_strdup_printf("%.0f B/s", b);
 	if (b < 1024 * 1024)
 		return g_strdup_printf("%.0f KB/s", b / 1024);
-	return g_strdup_printf("%.1f MB/s", b / (1024 * 1024));
+	return for_eye(g_strdup_printf("%.1f MB/s", b / (1024 * 1024)));
 }
 
 /* 1234567 as "1,234,567". */
-static char *grouped(guint64 n)
-{
-	g_autofree char *s = g_strdup_printf("%" G_GUINT64_FORMAT, n);
-	GString *o = g_string_new("");
-	size_t len = strlen(s);
-	for (size_t i = 0; i < len; i++) {
-		if (i && (len - i) % 3 == 0)
-			g_string_append_c(o, ',');
-		g_string_append_c(o, s[i]);
-	}
-	return g_string_free(o, FALSE);
-}
-
 static void set_count(Panel *p, int i, guint64 n)
 {
-	g_autofree char *s = grouped(n);
+	g_autofree char *s = g4_count((long long)n);
 	set(p, i, "%s", s);
 }
 
 static const char *energy_saver_name(const char *mode)
 {
 	if (!strcmp(mode, "highest"))
-		return "Highest";
+		return _("Highest");
 	if (!strcmp(mode, "automatic"))
-		return "Automatic";
+		return _("Automatic");
 	if (!strcmp(mode, "reduced"))
-		return "Reduced";
+		return _("Reduced");
 	return mode;
 }
 
@@ -228,18 +223,19 @@ static void altivec_shown(Panel *p)
 	g_autofree char *tip = NULL;
 	if (none) {
 		/* A G4 whose counters can't be read (a 7400 or 7410, for one): said, not hidden. */
-		set(p, ALTIVEC_ROW, "%s", "Not available");
+		set(p, ALTIVEC_ROW, "%s", _("Not available"));
 		gtk_style_context_remove_class(val, "green");
 		gtk_style_context_add_class(val, "dim");
-		tip = g_strdup_printf("Not available on this G4: %c%s.", g_ascii_toupper(sys.altivec_why[0]), sys.altivec_why + 1);
+		const char *why = _(sys.altivec_why);
+		tip = g_strdup_printf(_("Not available on this G4: %c%s."), g_ascii_toupper(why[0]), why + 1);
 	} else if (on) {
-		set(p, ALTIVEC_ROW, "%.2f%%", sys.altivec);
+		set_num(p, ALTIVEC_ROW, "%.2f%%", sys.altivec);
 		gtk_style_context_remove_class(val, "dim");
 		gtk_style_context_add_class(val, "green");
-		tip = g_strdup_printf("The share of the processor's work that was AltiVec: %.1f%% of its "
-				      "instructions, %.1f million a second.%s", sys.altivec_share,
-				      sys.altivec_rate / 1e6, sys.altivec_own ? " Your own processes only: "
-				      "Activity Monitor's AltiVec helper hasn't its permission to count every process." : "");
+		g_autofree char *share = g4_num(sys.altivec_share, 1), *rate = g4_num(sys.altivec_rate / 1e6, 1);
+		tip = g_strdup_printf(_("The share of the processor's work that was AltiVec: %s%% of its "
+				      "instructions, %s million a second.%s"), share, rate, sys.altivec_own ? _(" Your own processes only: "
+				      "Activity Monitor's AltiVec helper hasn't its permission to count every process.") : "");
 	} else {
 		return;
 	}
@@ -252,13 +248,17 @@ static void fill(int tab)
 	Panel *p = &P[tab];
 	switch (tab) {
 	case TAB_CPU:
-		set(p, 0, "%.2f%%", sys.system);
-		set(p, 1, "%.2f%%", sys.user);
-		set(p, 2, "%.2f%%", sys.idle);
+		set_num(p, 0, "%.2f%%", sys.system);
+		set_num(p, 1, "%.2f%%", sys.user);
+		set_num(p, 2, "%.2f%%", sys.idle);
 		altivec_shown(p);
 		set_count(p, 4, sys.all_threads ? (guint64)sys.all_threads : (guint64)proc_totals.threads);
 		set_count(p, 5, (guint64)proc_totals.processes);
-		set(p, 6, "%.2f, %.2f, %.2f", sys.load[0], sys.load[1], sys.load[2]);
+		{
+			g_autofree char *a = g4_num(sys.load[0], 2), *b = g4_num(sys.load[1], 2), *c = g4_num(sys.load[2], 2);
+			const char *and = *g4_decimal() == ',' ? ";" : ",";   /* "0,52; 0,48" where a comma is the decimal's */
+			set(p, 6, "%s%s %s%s %s", a, and, b, and, c);
+		}
 		break;
 	case TAB_MEMORY:
 		set_bytes(p, 0, sys.mem_total, "");
@@ -267,31 +267,31 @@ static void fill(int tab)
 		if (sys.swap_total)
 			set_bytes(p, 3, sys.swap_used, "");
 		else
-			set(p, 3, "None");
+			set(p, 3, _("None"));
 		set_bytes(p, 4, sys.app, "");
 		set_bytes(p, 5, sys.kernel, "");
 		if (sys.have_zram) {
 			g_autofree char *used = format_bytes(sys.zram_used), *stored = format_bytes(sys.zram_stored);
-			set(p, 6, "%s", sys.zram_stored ? used : "Nothing");
-			gtk_widget_set_tooltip_text(p->rows[6], sys.zram_stored ? NULL : "Compressed memory (zram) holds nothing yet");
+			set(p, 6, "%s", sys.zram_stored ? used : _("Nothing"));
+			gtk_widget_set_tooltip_text(p->rows[6], sys.zram_stored ? NULL : _("Compressed memory (zram) holds nothing yet"));
 			if (sys.zram_stored) {
-				g_autofree char *tip = g_strdup_printf("%s of memory, compressed into %s", stored, used);
+				g_autofree char *tip = g_strdup_printf(_("%s of memory, compressed into %s"), stored, used);
 				gtk_widget_set_tooltip_text(p->rows[6], tip);
 			}
 		} else {
-			set(p, 6, "None");
+			set(p, 6, _("None"));
 		}
-		set(p, 7, "%s", sys.pressure < 30 ? "Normal" : sys.pressure < 60 ? "Warning" : "Critical");
+		set(p, 7, "%s", sys.pressure < 30 ? _("Normal") : sys.pressure < 60 ? _("Warning") : _("Critical"));
 		break;
 	case TAB_ENERGY:
 		if (sys.have_power) {
-			set(p, 0, "%s", sys.mode[0] ? energy_saver_name(sys.mode) : "On");
+			set(p, 0, "%s", sys.mode[0] ? energy_saver_name(sys.mode) : _("On"));
 		} else {
-			set(p, 0, "Not running");
-			gtk_widget_set_tooltip_text(p->rows[0], "Energy Saver isn't running (g4-power), so the graphics clocks aren't known");
+			set(p, 0, _("Not running"));
+			gtk_widget_set_tooltip_text(p->rows[0], _("Energy Saver isn't running (g4-power), so the graphics clocks aren't known"));
 		}
 		if (sys.cpu_mhz > 0 && sys.cpu_max_mhz > 0 && fabs(sys.cpu_max_mhz - sys.cpu_mhz) > 1)
-			set(p, 1, "%.0f of %.0f MHz", sys.cpu_mhz, sys.cpu_max_mhz);
+			set(p, 1, _("%.0f of %.0f MHz"), sys.cpu_mhz, sys.cpu_max_mhz);
 		else if (sys.cpu_mhz > 0)
 			set(p, 1, "%.0f MHz", sys.cpu_mhz);
 		else
@@ -307,16 +307,16 @@ static void fill(int tab)
 		if (sys.have_battery) {
 			set(p, 4, "%.0f%%", sys.battery_pc);
 			if (sys.minutes_left > 0)
-				set(p, 5, "%ld:%02ld%s", sys.minutes_left / 60, sys.minutes_left % 60, sys.charging ? " until full" : "");
+				set(p, 5, "%ld:%02ld%s", sys.minutes_left / 60, sys.minutes_left % 60, sys.charging ? _(" until full") : "");
 			else
-				set(p, 5, "%s", sys.adapter && sys.battery_pc > 98 ? "Charged" : "Calculating…");
+				set(p, 5, "%s", sys.adapter && sys.battery_pc > 98 ? _("Charged") : _("Calculating…"));
 		} else {
-			set(p, 4, "No battery");
+			set(p, 4, _("No battery"));
 			set(p, 5, "—");
 		}
-		set(p, 6, "%s", sys.adapter ? "Power Adapter" : "Battery");
+		set(p, 6, "%s", sys.adapter ? _("Power Adapter") : _("Battery"));
 		if (sys.watts > 0)
-			set(p, 7, "%.1f W", sys.watts);
+			set_num(p, 7, "%.1f W", sys.watts);
 		else
 			set(p, 7, "—");
 		break;
@@ -340,7 +340,7 @@ static void fill(int tab)
 			if (i >= sys.n_ifs) {
 				gtk_widget_set_visible(row, i == 0);
 				if (i == 0) {
-					gtk_label_set_text(GTK_LABEL(p->keys[4]), "No network");
+					gtk_label_set_text(GTK_LABEL(p->keys[4]), _("No network"));
 					set(p, 4, "%s", "");
 				}
 				continue;
@@ -438,7 +438,7 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 			PangoFontDescription *f = pango_font_description_from_string("Inter 9.5");
 			pango_layout_set_font_description(l, f);
 			pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
-			pango_layout_set_text(l, "Not available\non this G4", -1);
+			pango_layout_set_text(l, _("Not available\non this G4"), -1);
 			int tw, th;
 			pango_layout_get_pixel_size(l, &tw, &th);
 			gdk_cairo_set_source_rgba(cr, &c);

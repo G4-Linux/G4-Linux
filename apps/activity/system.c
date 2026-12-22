@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 Sys sys;
 int hist_count;
@@ -375,7 +376,7 @@ static void look_power(void)
 	if (slurp(info) > 0) {
 		have_pmu = TRUE;
 		if (!sys.have_power)
-			sys.adapter = text_number(sbuf, "AC Power", 1) != 0;
+			sys.adapter = text_number(sbuf, _("AC Power"), 1) != 0;
 	}
 	if (slurp(bat) > 0) {
 		char fl[32];

@@ -23,6 +23,7 @@
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 static GtkWidget *page, *head, *note, *btn_all, *btn_chosen, *bar, *cancel_btn, *progress;
 static Grid *grid;
@@ -210,8 +211,8 @@ static void update_buttons(void)
 	int chosen = 0;
 	for (guint i = 0; i < sel->len; i++)
 		chosen += !((Photo *)sel->pdata[i])->dupe;
-	g_autofree char *a = g_strdup_printf("Import All New Items (%d)", fresh);
-	g_autofree char *b = g_strdup_printf("Import %d Chosen", chosen);
+	g_autofree char *a = g_strdup_printf(_("Import All New Items (%d)"), fresh);
+	g_autofree char *b = g_strdup_printf(_("Import %d Chosen"), chosen);
 	gtk_button_set_label(GTK_BUTTON(btn_all), a);
 	gtk_button_set_label(GTK_BUTTON(btn_chosen), b);
 	gtk_widget_set_sensitive(btn_all, fresh > 0 && !busy);
@@ -232,12 +233,12 @@ static void update_buttons(void)
 static void show_items(void)
 {
 	int n = items ? (int)items->len : 0, fresh = count_new();
-	g_autofree char *sub = !items ? g_strdup("Reading…")
-			       : n == 0 ? g_strdup("No photos here")
-			       : g_strdup_printf("%d Item%s, %d New", n, n == 1 ? "" : "s", fresh);
+	g_autofree char *sub = !items ? g_strdup(_("Reading…"))
+			       : n == 0 ? g_strdup(_("No photos here"))
+			       : g_strdup_printf(P_("%d Item, %d New", "%d Items, %d New", n), n, fresh);
 	grid_set(grid, items, G_SOURCE, source_name, sub);
 	update_buttons();
-	gtk_label_set_text(GTK_LABEL(note), n && !fresh ? "Everything here is in your library already." : "");
+	gtk_label_set_text(GTK_LABEL(note), n && !fresh ? _("Everything here is in your library already.") : "");
 }
 
 static void read_done(GObject *o, GAsyncResult *res, gpointer u)
@@ -260,7 +261,7 @@ void import_open(const char *folder)
 	folder = source = again;
 	/* A card's name: its folder's (a camera's EOS_DIGITAL, a phone's...). */
 	g_autofree char *base = g_path_get_basename(folder);
-	source_name = g_strdup(!strcmp(base, "DCIM") ? "Camera" : base);
+	source_name = g_strdup(!strcmp(base, "DCIM") ? _("Camera") : base);
 	if (items)
 		g_ptr_array_unref(items);
 	items = NULL;
@@ -398,7 +399,7 @@ static gboolean step_shown(gpointer u)
 	Step *s = u;
 	if (s->total) {
 		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress), (double)s->done / s->total);
-		g_autofree char *t = g_strdup_printf("Importing %d of %d…", MIN(s->done + 1, s->total), s->total);
+		g_autofree char *t = g_strdup_printf(_("Importing %d of %d…"), MIN(s->done + 1, s->total), s->total);
 		gtk_progress_bar_set_text(GTK_PROGRESS_BAR(progress), t);
 	}
 	g_free(s);
@@ -411,7 +412,7 @@ static void import_thread(GTask *t, gpointer src, gpointer data, GCancellable *c
 	Job *j = data;
 	Db *d = db_thread_open();
 	if (!d) {
-		j->error = g_strdup("The library couldn’t be opened.");
+		j->error = g_strdup(_("The library couldn’t be opened."));
 		g_task_return_boolean(t, FALSE);
 		return;
 	}
@@ -435,8 +436,8 @@ static void import_thread(GTask *t, gpointer src, gpointer data, GCancellable *c
 			j->failed++;
 			if (!j->error)
 				j->error = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NO_SPACE)
-						   ? g_strdup("Your disk is full.")
-						   : g_strdup_printf("“%s”: %s", photo_name(p), err ? err->message : "Its folder in Pictures couldn’t be made.");
+						   ? g_strdup(_("Your disk is full."))
+						   : g_strdup_printf("“%s”: %s", photo_name(p), err ? err->message : _("Its folder in Pictures couldn’t be made."));
 			g_clear_error(&err);
 			continue;
 		}
@@ -468,13 +469,12 @@ static void import_done(GObject *o, GAsyncResult *res, gpointer u)
 		update_buttons();
 	if (j->failed) {
 		/* In a window of its own: whoever empties the card next has to know. */
-		g_autofree char *what = j->failed == 1 ? g_strdup("1 photo wasn’t imported")
-						       : g_strdup_printf("%d photos weren’t imported", j->failed);
-		g_autofree char *why = g_strdup_printf("%s\n\nKeep %s on the card until you’ve imported %s.",
-						       j->error, j->failed == 1 ? "it" : "them", j->failed == 1 ? "it" : "them");
+		g_autofree char *what = g_strdup_printf(P_("%d photo wasn’t imported", "%d photos weren’t imported", j->failed), j->failed);
+		g_autofree char *why = g_strdup_printf(P_("%s\n\nKeep it on the card until you’ve imported it.",
+							  "%s\n\nKeep them on the card until you’ve imported them.", j->failed), j->error);
 		window_alert(what, why);
 	} else if (j->error) {
-		window_alert("The photos weren’t imported", j->error);
+		window_alert(_("The photos weren’t imported"), j->error);
 	}
 }
 
@@ -509,8 +509,8 @@ static void start(gboolean chosen_only)
 	guint64 room = !statvfs(library_root(), &v) ? (guint64)v.f_bavail * v.f_frsize : G_MAXUINT64;
 	if (need > room) {
 		g_autofree char *a = g_format_size(need), *b = g_format_size(room);
-		g_autofree char *why = g_strdup_printf("They need %s, and your disk has %s free. Make some room, or choose fewer.", a, b);
-		window_alert("There isn’t room for these photos", why);
+		g_autofree char *why = g_strdup_printf(_("They need %s, and your disk has %s free. Make some room, or choose fewer."), a, b);
+		window_alert(_("There isn’t room for these photos"), why);
 		job_free(j);
 		return;
 	}
@@ -555,8 +555,8 @@ static void sel_changed(Grid *g)
 static void on_folder(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Import From", GTK_WINDOW(main_window),
-							       GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Choose", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Import From"), GTK_WINDOW(main_window),
+							       GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, _("Choose"), _("Cancel"));
 	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
 		g_autofree char *f = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
 		if (f)
@@ -572,8 +572,8 @@ GtkWidget *import_page(void)
 	page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_style_context_add_class(gtk_widget_get_style_context(head), "import-bar");
-	GtkWidget *other = gtk_button_new_with_label("Other Folder…");
-	gtk_widget_set_tooltip_text(other, "Import from a folder that isn’t a camera’s card");
+	GtkWidget *other = gtk_button_new_with_label(_("Other Folder…"));
+	gtk_widget_set_tooltip_text(other, _("Import from a folder that isn’t a camera’s card"));
 	g_signal_connect(other, "clicked", G_CALLBACK(on_folder), NULL);
 	gtk_box_pack_start(GTK_BOX(head), other, FALSE, FALSE, 0);
 	note = gtk_label_new("");
@@ -581,10 +581,10 @@ GtkWidget *import_page(void)
 	gtk_label_set_ellipsize(GTK_LABEL(note), PANGO_ELLIPSIZE_END);
 	gtk_style_context_add_class(gtk_widget_get_style_context(note), "dim-label");
 	gtk_box_pack_start(GTK_BOX(head), note, TRUE, TRUE, 0);
-	btn_all = gtk_button_new_with_label("Import All New Items");
+	btn_all = gtk_button_new_with_label(_("Import All New Items"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(btn_all), "suggested-action");
 	g_signal_connect(btn_all, "clicked", G_CALLBACK(on_all), NULL);
-	btn_chosen = gtk_button_new_with_label("Import Chosen");
+	btn_chosen = gtk_button_new_with_label(_("Import Chosen"));
 	g_signal_connect(btn_chosen, "clicked", G_CALLBACK(on_chosen), NULL);
 	gtk_widget_set_no_show_all(btn_chosen, TRUE);
 	gtk_box_pack_end(GTK_BOX(head), btn_all, FALSE, FALSE, 0);
@@ -595,7 +595,7 @@ GtkWidget *import_page(void)
 	progress = gtk_progress_bar_new();
 	gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(progress), TRUE);
 	gtk_widget_set_valign(progress, GTK_ALIGN_CENTER);
-	cancel_btn = gtk_button_new_with_label("Stop");
+	cancel_btn = gtk_button_new_with_label(_("Stop"));
 	g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), progress, TRUE, TRUE, 0);
 	gtk_box_pack_end(GTK_BOX(bar), cancel_btn, FALSE, FALSE, 0);

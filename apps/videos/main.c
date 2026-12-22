@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 GtkApplication *app;
 gint64 timing_from;
@@ -112,6 +113,7 @@ static void on_open(GApplication *a, GFile **files, int n, const char *hint, gpo
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	if (g_getenv("G4_VIDEOS_TIMING"))
 		timing_from = g_get_monotonic_time();
 	setlocale(LC_ALL, "");
@@ -142,7 +144,7 @@ int main(int argc, char **argv)
 	g_vfs_get_default();
 	g_unsetenv("GIO_USE_VFS");
 	g_set_prgname("g4-videos");
-	g_set_application_name("Videos");
+	g_set_application_name(_("Videos"));
 	app = gtk_application_new(VIDEOS_APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);

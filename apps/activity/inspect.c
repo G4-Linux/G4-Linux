@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 enum { T_MEMORY, T_STATS, T_FILES, T_ENV };
 
@@ -51,7 +52,7 @@ static long status_kb(const char *status, const char *key)
 
 static char *kb_text(long kb)
 {
-	return kb < 0 ? g_strdup("Not permitted") : format_bytes(kb * 1024.0);
+	return kb < 0 ? g_strdup(_("Not permitted")) : format_bytes(kb * 1024.0);
 }
 
 static void set_label(GtkWidget *l, const char *s)
@@ -72,8 +73,8 @@ static void set_text(GtkTextBuffer *b, const char *text, gboolean note)
 static void not_permitted(GtkTextBuffer *b, int err)
 {
 	set_text(b, err == EACCES
-		? "Not permitted: this process belongs to someone else, and Linux shows this only to them and to administrators."
-		: "The process has quit.", TRUE);
+		? _("Not permitted: this process belongs to someone else, and Linux shows this only to them and to administrators.")
+		: _("The process has quit."), TRUE);
 }
 
 /* /proc/net's sockets, by inode: "TCP 127.0.0.1:631 (listening)". */
@@ -150,16 +151,16 @@ static void read_files(Insp *in)
 		if (g_str_has_prefix(to, "socket:[")) {
 			g_autofree char *inode = g_strndup(to + 8, strcspn(to + 8, "]"));
 			const char *s = g_hash_table_lookup(socks, inode);
-			sock = s ? g_strdup(s) : g_strdup_printf("Socket (local, %s)", inode);
+			sock = s ? g_strdup(s) : g_strdup_printf(_("Socket (local, %s)"), inode);
 			shown = sock;
 		} else if (g_str_has_prefix(to, "pipe:[")) {
-			shown = "Pipe";
+			shown = _("Pipe");
 		} else if (g_str_has_prefix(to, "anon_inode:")) {
 			shown = to + 11;
 		}
 		g_string_append_printf(out, "%4d  %s\n", fd, shown);
 	}
-	set_text(in->files, out->len ? out->str : "No open files.", !out->len);
+	set_text(in->files, out->len ? out->str : _("No open files."), !out->len);
 	g_string_free(out, TRUE);
 	g_array_unref(fds);
 	g_hash_table_unref(socks);
@@ -175,7 +176,7 @@ static void read_env(Insp *in)
 		return;
 	}
 	if (!len) {
-		set_text(in->env, "No environment (or not permitted).", TRUE);
+		set_text(in->env, _("No environment (or not permitted)."), TRUE);
 		return;
 	}
 	for (gsize i = 0; i + 1 < len; i++)
@@ -195,7 +196,7 @@ static void read_maps(Insp *in)
 		return;
 	}
 	g_autofree char *text = g_utf8_make_valid(s, len);
-	set_text(in->maps, len ? text : "Not permitted.", !len);
+	set_text(in->maps, len ? text : _("Not permitted."), !len);
 }
 
 /* ---- Filling in ---- */
@@ -206,9 +207,9 @@ static void fill(Insp *in)
 	if (!p || !proc_alive(in->pid, in->start)) {
 		if (!in->gone) {
 			in->gone = TRUE;
-			g_autofree char *t = g_strdup_printf("%s (%d) has quit", in->name, in->pid);
+			g_autofree char *t = g_strdup_printf(_("%s (%d) has quit"), in->name, in->pid);
 			gtk_window_set_title(GTK_WINDOW(in->win), t);
-			set_label(in->state, "Quit");
+			set_label(in->state, C_("the process has quit", "Quit"));
 			gtk_widget_set_sensitive(in->quit, FALSE);
 		}
 		return;
@@ -221,14 +222,14 @@ static void fill(Insp *in)
 	gtk_widget_set_sensitive(in->parent_btn, parent && !parent->kthread && p->ppid > 0);
 	g_autofree char *user = g_strdup_printf("%s (%u)", p->user, (unsigned)p->uid);
 	set_label(in->user, user);
-	g_autofree char *cpu = g_strdup_printf("%.1f", p->cpu);
+	g_autofree char *cpu = for_eye(g_strdup_printf("%.1f", p->cpu));
 	set_label(in->cpu, cpu);
-	static const char *states[][2] = {{"R", "Running"}, {"S", "Sleeping"}, {"D", "Waiting for the disk"},
-					  {"T", "Stopped"}, {"t", "Being traced"}, {"I", "Idle"}};
-	const char *st = "Unknown";
+	static const char *states[][2] = {{"R", N_("Running")}, {"S", N_("Sleeping")}, {"D", N_("Waiting for the disk")},
+					  {"T", N_("Stopped")}, {"t", N_("Being traced")}, {"I", N_("Idle")}};
+	const char *st = _("Unknown");
 	for (guint i = 0; i < G_N_ELEMENTS(states); i++)
 		if (p->state == states[i][0][0])
-			st = states[i][1];
+			st = _(states[i][1]);
 	set_label(in->state, st);
 
 	int page = gtk_notebook_get_current_page(GTK_NOTEBOOK(in->notebook));
@@ -252,26 +253,26 @@ static void fill(Insp *in)
 	} else if (page == T_STATS) {
 		g_autofree char *status = read_whole(in->pid, "status", &len, &err);
 		g_autofree char *io = read_whole(in->pid, "io", &len, &err);
-		char s[10][96];
+		char s[10][320];   /* (room for a longer language) */
 		snprintf(s[0], sizeof s[0], "%d", p->threads);
 		g_autofree char *t = format_time(p->ticks / (double)proc_hz);
 		snprintf(s[1], sizeof s[1], "%s", t);
 		long vol = status ? status_kb(status, "\nvoluntary_ctxt_switches:") : -1;
 		long inv = status ? status_kb(status, "\nnonvoluntary_ctxt_switches:") : -1;
 		if (vol >= 0)
-			snprintf(s[2], sizeof s[2], "%ld (%ld when it had to wait its turn)", vol + inv, inv);
+			snprintf(s[2], sizeof s[2], _("%ld (%ld when it had to wait its turn)"), vol + inv, inv);
 		else
-			snprintf(s[2], sizeof s[2], "Not permitted");
-		snprintf(s[3], sizeof s[3], "%lu (%lu from the disk)", p->minflt + p->majflt, p->majflt);
+			snprintf(s[2], sizeof s[2], _("Not permitted"));
+		snprintf(s[3], sizeof s[3], _("%lu (%lu from the disk)"), p->minflt + p->majflt, p->majflt);
 		if (io) {
 			long rd = status_kb(io, "\nread_bytes:"), wr = status_kb(io, "\nwrite_bytes:");
 			long cr = status_kb(io, "\nsyscr:"), cw = status_kb(io, "\nsyscw:");
 			g_autofree char *rb = format_bytes(rd), *wb = format_bytes(wr);
-			snprintf(s[4], sizeof s[4], "%s (%ld reads)", rb, cr);
-			snprintf(s[5], sizeof s[5], "%s (%ld writes)", wb, cw);
+			snprintf(s[4], sizeof s[4], _("%s (%ld reads)"), rb, cr);
+			snprintf(s[5], sizeof s[5], _("%s (%ld writes)"), wb, cw);
 		} else {
-			snprintf(s[4], sizeof s[4], "Not permitted");
-			snprintf(s[5], sizeof s[5], "Not permitted");
+			snprintf(s[4], sizeof s[4], _("Not permitted"));
+			snprintf(s[5], sizeof s[5], _("Not permitted"));
 		}
 		snprintf(s[6], sizeof s[6], "%ld", p->nice);
 		snprintf(s[7], sizeof s[7], "%ld", p->priority);
@@ -283,8 +284,9 @@ static void fill(Insp *in)
 				btime = g_ascii_strtoll(strstr(stat, "\nbtime ") + 7, NULL, 10);
 		}
 		g_autoptr(GDateTime) when = g_date_time_new_from_unix_local(btime + (gint64)(p->start / proc_hz));
-		g_autofree char *ws = when ? g_date_time_format(when, "%-e %B %Y, %-l:%M %p") : g_strdup("—");
-		snprintf(s[8], sizeof s[8], "%s", g_strstrip(ws));
+		g_autofree char *day = g4_date(when, G4_DAY_YEAR), *at = g4_date(when, G4_TIME);
+		g_autofree char *ws = when ? g_strdup_printf("%s, %s", day, at) : g_strdup("—");
+		snprintf(s[8], sizeof s[8], "%s", ws);
 		g_autofree char *cmd = NULL;
 		{
 			gsize clen;
@@ -296,7 +298,7 @@ static void fill(Insp *in)
 						cmd[i] = ' ';
 			}
 		}
-		snprintf(s[9], sizeof s[9], "%s", cmd && *cmd ? cmd : "—");
+		snprintf(s[9], sizeof s[9], "%.95s", cmd && *cmd ? cmd : "—");
 		for (int i = 0; i < 10; i++)
 			set_label(in->stat[i], s[i]);
 	} else if (page == T_FILES) {
@@ -458,23 +460,23 @@ void inspect_open(GtkWindow *parent, int pid, unsigned long long start)
 	act_add_class(name, "name");
 	gtk_label_set_xalign(GTK_LABEL(name), 0);
 	gtk_grid_attach(GTK_GRID(g), name, 0, 0, 2, 1);
-	GtkWidget *pk = gtk_label_new("Parent Process:");
+	GtkWidget *pk = gtk_label_new(_("Parent Process:"));
 	act_add_class(pk, "key");
 	gtk_label_set_xalign(GTK_LABEL(pk), 1);
 	in->parent_btn = gtk_button_new_with_label("");
 	act_add_class(in->parent_btn, "link");
 	gtk_widget_set_can_focus(in->parent_btn, FALSE);
 	gtk_widget_set_halign(in->parent_btn, GTK_ALIGN_START);
-	gtk_widget_set_tooltip_text(in->parent_btn, "Inspect the process that started this one");
+	gtk_widget_set_tooltip_text(in->parent_btn, _("Inspect the process that started this one"));
 	g_signal_connect(in->parent_btn, "clicked", G_CALLBACK(on_parent), in);
 	gtk_grid_attach(GTK_GRID(g), pk, 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), in->parent_btn, 1, 1, 1, 1);
-	GtkWidget *pidl = info_row(g, 2, "PID:");
+	GtkWidget *pidl = info_row(g, 2, _("PID:"));
 	g_autofree char *pids = g_strdup_printf("%d", pid);
 	gtk_label_set_text(GTK_LABEL(pidl), pids);
-	in->user = info_row(g, 3, "User:");
-	in->cpu = info_row(g, 4, "% CPU:");
-	in->state = info_row(g, 5, "State:");
+	in->user = info_row(g, 3, _("User:"));
+	in->cpu = info_row(g, 4, _("% CPU:"));
+	in->state = info_row(g, 5, _("State:"));
 	gtk_box_pack_start(GTK_BOX(head), g, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(v), head, FALSE, FALSE, 0);
 
@@ -484,31 +486,31 @@ void inspect_open(GtkWindow *parent, int pid, unsigned long long start)
 	GtkWidget *mg = gtk_grid_new();
 	gtk_grid_set_column_spacing(GTK_GRID(mg), 8);
 	gtk_grid_set_row_spacing(GTK_GRID(mg), 3);
-	static const char *mkeys[] = {"Real Memory Size:", "Private Memory Size:", "Shared Memory Size:",
-				      "Proportional Size:", "Virtual Memory Size:", "Swapped Out:"};
+	static const char *mkeys[] = {N_("Real Memory Size:"), N_("Private Memory Size:"), N_("Shared Memory Size:"),
+				      N_("Proportional Size:"), N_("Virtual Memory Size:"), N_("Swapped Out:")};
 	for (int i = 0; i < 6; i++)
-		in->mem[i] = info_row(mg, i, mkeys[i]);
-	gtk_widget_set_tooltip_text(in->mem[3], "Its share of memory, with what it shares divided among those sharing it");
-	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), text_page(&in->maps, mg), gtk_label_new("Memory"));
+		in->mem[i] = info_row(mg, i, _(mkeys[i]));
+	gtk_widget_set_tooltip_text(in->mem[3], _("Its share of memory, with what it shares divided among those sharing it"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), text_page(&in->maps, mg), gtk_label_new(_("Memory")));
 
 	GtkWidget *sg = gtk_grid_new();
 	gtk_grid_set_column_spacing(GTK_GRID(sg), 8);
 	gtk_grid_set_row_spacing(GTK_GRID(sg), 5);
-	static const char *skeys[] = {"Threads:", "CPU Time:", "Context Switches:", "Page Faults:", "Disk Reads:",
-				      "Disk Writes:", "Nice:", "Priority:", "Started:", "Command:"};
+	static const char *skeys[] = {N_("Threads:"), N_("CPU Time:"), N_("Context Switches:"), N_("Page Faults:"), N_("Disk Reads:"),
+				      N_("Disk Writes:"), N_("Nice:"), N_("Priority:"), N_("Started:"), N_("Command:")};
 	for (int i = 0; i < 10; i++)
-		in->stat[i] = info_row(sg, i, skeys[i]);
+		in->stat[i] = info_row(sg, i, _(skeys[i]));
 	gtk_label_set_ellipsize(GTK_LABEL(in->stat[9]), PANGO_ELLIPSIZE_MIDDLE);
-	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), sg, gtk_label_new("Statistics"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), sg, gtk_label_new(_("Statistics")));
 
-	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), text_page(&in->files, NULL), gtk_label_new("Open Files and Ports"));
-	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), text_page(&in->env, NULL), gtk_label_new("Environment"));
+	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), text_page(&in->files, NULL), gtk_label_new(_("Open Files and Ports")));
+	gtk_notebook_append_page(GTK_NOTEBOOK(in->notebook), text_page(&in->env, NULL), gtk_label_new(_("Environment")));
 	g_signal_connect(in->notebook, "switch-page", G_CALLBACK(on_switched), NULL);
 	gtk_box_pack_start(GTK_BOX(v), in->notebook, TRUE, TRUE, 0);
 
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	in->quit = gtk_button_new_with_label("Quit…");
-	GtkWidget *close = gtk_button_new_with_label("Close");
+	in->quit = gtk_button_new_with_label(_("Quit…"));
+	GtkWidget *close = gtk_button_new_with_label(_("Close"));
 	g_signal_connect(in->quit, "clicked", G_CALLBACK(on_quit_btn), in);
 	g_signal_connect(close, "clicked", G_CALLBACK(on_close_btn), in);
 	gtk_box_pack_end(GTK_BOX(buttons), close, FALSE, FALSE, 0);

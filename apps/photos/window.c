@@ -151,7 +151,7 @@ void window_progress(int done, int total)
 	gtk_widget_set_visible(status_label, on);
 	gtk_widget_set_visible(status_bar, on);
 	if (on) {
-		g_autofree char *t = g_strdup_printf("Adding photos: %d of %d", done, total);
+		g_autofree char *t = g_strdup_printf(_("Adding photos: %d of %d"), done, total);
 		gtk_label_set_text(GTK_LABEL(status_label), t);
 		gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(status_bar), (double)done / total);
 	}
@@ -196,26 +196,30 @@ static int by_import(gconstpointer a, gconstpointer b)
 	return (x->taken > y->taken) - (x->taken < y->taken);
 }
 
+/* "22 December 2026  3:05 PM", as the region writes it. */
+static char *day_and_time(gint64 t)
+{
+	g_autoptr(GDateTime) at = g_date_time_new_from_unix_local(t);
+	g_autofree char *day = g4_date(at, G4_DAY_YEAR), *time = g4_date(at, G4_TIME);
+	return at ? g_strdup_printf("%s  %s", day, time) : g_strdup("");
+}
+
 static char *range_words(GPtrArray *a)
 {
 	if (!a->len)
 		return NULL;
-	static const char *const M[] = {"January", "February", "March", "April", "May", "June", "July", "August",
-					"September", "October", "November", "December"};
 	gint64 lo = G_MAXINT64, hi = G_MININT64;
 	for (guint i = 0; i < a->len; i++) {
 		const Photo *p = a->pdata[i];
 		lo = MIN(lo, p->taken);
 		hi = MAX(hi, p->taken);
 	}
-	struct tm A, B;
-	time_t ta = (time_t)lo, tb = (time_t)hi;
-	localtime_r(&ta, &A);
-	localtime_r(&tb, &B);
-	g_autofree char *n = a->len == 1 ? g_strdup("1 Photo") : g_strdup_printf("%u Photos", a->len);
-	if (A.tm_year == B.tm_year && A.tm_mon == B.tm_mon)
-		return g_strdup_printf("%s %d      %s", M[A.tm_mon], A.tm_year + 1900, n);
-	return g_strdup_printf("%s %d – %s %d      %s", M[A.tm_mon], A.tm_year + 1900, M[B.tm_mon], B.tm_year + 1900, n);
+	g_autoptr(GDateTime) A = g_date_time_new_from_unix_local(lo), B = g_date_time_new_from_unix_local(hi);
+	g_autofree char *n = g_strdup_printf(P_("%u Photo", "%u Photos", a->len), a->len);
+	if (!A || !B)
+		return g_steal_pointer(&n);
+	g_autofree char *from = g_date_time_format(A, C_("month and year", "%B %Y")), *to = g_date_time_format(B, C_("month and year", "%B %Y"));
+	return !strcmp(from, to) ? g_strdup_printf("%s      %s", from, n) : g_strdup_printf("%s – %s      %s", from, to, n);
 }
 
 static void set_shown(GPtrArray *a)
@@ -226,8 +230,8 @@ static void set_shown(GPtrArray *a)
 		g_ptr_array_unref(old);
 }
 
-static const char *const SLIDES[] = {"Slideshow", NULL};
-static const char *const DELETED_LINKS[] = {"Recover All", "Delete All", NULL};
+static const char *const SLIDES[] = {N_("Slideshow"), NULL};
+static const char *const DELETED_LINKS[] = {N_("Recover All"), N_("Delete All"), NULL};
 
 static void update_toolbar(void)
 {
@@ -244,11 +248,7 @@ static void update_toolbar(void)
 	if (viewer) {
 		Photo *p = viewer_photo();
 		if (p) {
-			time_t t = (time_t)p->taken;
-			struct tm tm;
-			localtime_r(&t, &tm);
-			char buf[64];
-			strftime(buf, sizeof buf, "%-d %B %Y  %-I:%M %p", &tm);
+			g_autofree char *buf = day_and_time(p->taken);
 			gtk_label_set_text(GTK_LABEL(title_label), buf);
 		}
 	}
@@ -285,12 +285,12 @@ static void show_source(void)
 			}
 			set_shown(a);
 			style = G_FIT;
-			g_autofree char *t = g_strdup_printf("Results for “%s”", q);
+			g_autofree char *t = g_strdup_printf(_("Results for “%s”"), q);
 			sub = range_words(a);
-			grid_set(grid, shown, style, t, sub ? sub : "No photos found");
+			grid_set(grid, shown, style, t, sub ? sub : _("No photos found"));
 			grid_set_zoom(grid, pset.zoom_all);
 			source = S_SEARCH;
-			gtk_label_set_text(GTK_LABEL(title_label), "Search");
+			gtk_label_set_text(GTK_LABEL(title_label), _("Search"));
 			update_toolbar();
 			return;
 		}
@@ -306,7 +306,7 @@ static void show_source(void)
 			if (((Photo *)library->pdata[i])->fav)
 				hold(a, library->pdata[i]);
 		set_shown(a);
-		title = "Favourites";
+		title = _("Favourites");
 		links = SLIDES;
 		break;
 	}
@@ -317,7 +317,7 @@ static void show_source(void)
 				hold(a, library->pdata[i]);
 		g_ptr_array_sort(a, by_import);
 		set_shown(a);
-		title = "Imports";
+		title = _("Imports");
 		style = G_IMPORTS;
 		grid_set_imports(grid, imports);
 		break;
@@ -340,7 +340,7 @@ static void show_source(void)
 		}
 		g_ptr_array_unref(a);
 		set_shown(keep);
-		title = "Recently Deleted";
+		title = _("Recently Deleted");
 		links = keep->len ? DELETED_LINKS : NULL;
 		break;
 	}
@@ -360,17 +360,17 @@ static void show_source(void)
 	}
 	case S_CARD:
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), "import");
-		gtk_label_set_text(GTK_LABEL(title_label), "Import");
+		gtk_label_set_text(GTK_LABEL(title_label), _("Import"));
 		update_toolbar();
 		return;
 	}
 	if (title) {
 		sub = range_words(shown);
 		if (!sub)
-			sub = g_strdup(source == S_DELETED ? "Photos you delete stay here until the Trash is emptied."
-				       : source == S_FAVOURITES ? "No favourites yet: the heart makes one."
-				       : source == S_IMPORTS ? "Photos you import from a camera are kept together here."
-				       : "No photos in this album yet: Add to Album, from a photo’s menu.");
+			sub = g_strdup(source == S_DELETED ? _("Photos you delete stay here until the Trash is emptied.")
+				       : source == S_FAVOURITES ? _("No favourites yet: the heart makes one.")
+				       : source == S_IMPORTS ? _("Photos you import from a camera are kept together here.")
+				       : _("No photos in this album yet: Add to Album, from a photo’s menu."));
 		gtk_label_set_text(GTK_LABEL(title_label), title);
 	}
 	grid_set(grid, shown, style, title, sub);
@@ -389,10 +389,10 @@ static void show_source(void)
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), page);
 	if (nothing)
 		gtk_label_set_markup(GTK_LABEL(empty_label),
-				     scan_running() ? "<span size='x-large' weight='bold'>Adding Photos…</span>\n\nThe pictures in your "
-						      "Pictures folder appear here as they’re found."
-						    : "<span size='x-large' weight='bold'>No Photos</span>\n\nPictures in your Pictures "
-						      "folder appear here. To bring in a camera’s, connect it or put in its card.");
+				     scan_running() ? _("<span size='x-large' weight='bold'>Adding Photos…</span>\n\nThe pictures in your "
+						      "Pictures folder appear here as they’re found.")
+						    : _("<span size='x-large' weight='bold'>No Photos</span>\n\nPictures in your Pictures "
+						      "folder appear here. To bring in a camera’s, connect it or put in its card."));
 	update_toolbar();
 }
 
@@ -506,7 +506,7 @@ void window_set_viewer_buttons(void)
 	gtk_widget_set_sensitive(fav_btn, any && !deleted);
 	g_object_set_data(G_OBJECT(fav_btn), "full", GINT_TO_POINTER(all_fav));
 	gtk_widget_queue_draw(fav_btn);
-	gtk_widget_set_tooltip_text(fav_btn, all_fav ? "Unfavourite" : "Favourite");
+	gtk_widget_set_tooltip_text(fav_btn, all_fav ? _("Unfavourite") : _("Favourite"));
 	gtk_widget_set_sensitive(info_btn, t->len == 1);
 	gtk_widget_set_sensitive(share_btn, any && !deleted);
 	gboolean rot = any && !deleted;
@@ -516,11 +516,7 @@ void window_set_viewer_buttons(void)
 	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer") && title_label) {
 		Photo *p = viewer_photo();
 		if (p) {
-			time_t tt = (time_t)p->taken;
-			struct tm tm;
-			localtime_r(&tt, &tm);
-			char buf[64];
-			strftime(buf, sizeof buf, "%-d %B %Y  %-I:%M %p", &tm);
+			g_autofree char *buf = day_and_time(p->taken);
 			gtk_label_set_text(GTK_LABEL(title_label), buf);
 		}
 	}
@@ -673,7 +669,7 @@ static void print_photos(void)
 	g_autoptr(GPtrArray) files = g_ptr_array_new();
 	for (guint i = 0; i < t->len; i++)
 		g_ptr_array_add(files, ((Photo *)t->pdata[i])->path);
-	g_autofree char *name = t->len == 1 ? g_strdup(photo_name(t->pdata[0])) : g_strdup_printf("%u Photos", t->len);
+	g_autofree char *name = t->len == 1 ? g_strdup(photo_name(t->pdata[0])) : g_strdup_printf(P_("%u Photo", "%u Photos", t->len), t->len);
 	g4_print_pictures(GTK_WINDOW(main_window), name, files);
 }
 
@@ -728,7 +724,7 @@ static gboolean ask(const char *title, const char *text, const char *yes)
 {
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", title);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", text);
-	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
 	g_autofree char *mn = g_strconcat("_", yes, NULL);   /* (Alt and its first letter) */
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), mn, GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "destructive-action");
@@ -742,8 +738,8 @@ static void delete_photos(void)
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len || source == S_DELETED || source == S_CARD)
 		return;
-	g_autofree char *title = t->len == 1 ? g_strdup("Delete this photo?") : g_strdup_printf("Delete these %u photos?", t->len);
-	if (!ask(title, "They go to the Trash, and stay in Recently Deleted until it’s emptied.", "Delete"))
+	g_autofree char *title = t->len == 1 ? g_strdup(_("Delete this photo?")) : g_strdup_printf(P_("Delete %u photo?", "Delete these %u photos?", t->len), t->len);
+	if (!ask(title, _("They go to the Trash, and stay in Recently Deleted until it’s emptied."), _("Delete")))
 		return;
 	gint64 now = g_get_real_time() / G_USEC_PER_SEC;
 	GString *errors = g_string_new("");
@@ -802,9 +798,9 @@ static void recover(GPtrArray *these)
 
 static void delete_for_good(GPtrArray *these)
 {
-	g_autofree char *title = these->len == 1 ? g_strdup("Delete this photo for good?")
-						 : g_strdup_printf("Delete these %u photos for good?", these->len);
-	if (!ask(title, "They’re taken out of the Trash. This can’t be undone.", "Delete"))
+	g_autofree char *title = these->len == 1 ? g_strdup(_("Delete this photo for good?"))
+						 : g_strdup_printf(P_("Delete %u photo for good?", "Delete these %u photos for good?", these->len), these->len);
+	if (!ask(title, _("They’re taken out of the Trash. This can’t be undone."), _("Delete")))
 		return;
 	undo_forget();                       /* (their numbers can go to new photos) */
 	g_autofree char *info_dir = g_build_filename(g_get_user_data_dir(), "Trash", "info", NULL);
@@ -834,7 +830,7 @@ void window_not_saved(const char *why)
 	if (shown || !main_window)
 		return;          /* (one for a change that's many) */
 	shown = TRUE;
-	window_alert("Photos couldn’t save that change", why);
+	window_alert(_("Photos couldn’t save that change"), why);
 	shown = FALSE;
 }
 
@@ -843,7 +839,7 @@ void window_not_saved(const char *why)
 static char *ask_name(const char *title, const char *now)
 {
 	GtkWidget *d = gtk_dialog_new_with_buttons(title, GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_ACCEPT, NULL);
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("OK"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	GtkWidget *e = gtk_entry_new();
 	gtk_entry_set_text(GTK_ENTRY(e), now ? now : "");
@@ -871,7 +867,7 @@ static void add_to_album(gint64 id)
 	for (guint i = 0; i < t->len; i++)
 		db_album_add(id, ((Photo *)t->pdata[i])->id);
 	rebuild_sidebar();
-	g_autofree char *msg = g_strdup_printf("%u photo%s added.", t->len, t->len == 1 ? "" : "s");
+	g_autofree char *msg = g_strdup_printf(P_("%u photo added.", "%u photos added.", t->len), t->len);
 	window_toast(msg);
 }
 
@@ -883,7 +879,7 @@ static void on_add_album(GtkMenuItem *m, gpointer u)
 
 static void new_album(gboolean with_chosen)
 {
-	g_autofree char *name = ask_name("New Album", "Untitled Album");
+	g_autofree char *name = ask_name(_("New Album"), _("Untitled Album"));
 	if (!name)
 		return;
 	gint64 id = db_album_new(name);
@@ -958,7 +954,7 @@ static void a_undo(GSimpleAction *a, GVariant *v, gpointer d)
 		if (o->album == u->album)
 			o->album = now;
 	}
-	g_autofree char *m = g_strdup_printf("Undone: %s", u->what);
+	g_autofree char *m = g_strdup_printf(_("Undone: %s"), u->what);
 	g_ptr_array_remove_index(undos, undos->len - 1);
 	undo_ticks();
 	rebuild_sidebar();
@@ -972,7 +968,7 @@ static void remove_from_album(void)
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len)
 		return;
-	changing(album_id, NULL, "Remove from Album");
+	changing(album_id, NULL, _("Remove from Album"));
 	for (guint i = 0; i < t->len; i++)
 		db_album_remove(album_id, ((Photo *)t->pdata[i])->id);
 	rebuild_sidebar();
@@ -1035,7 +1031,7 @@ static GtkWidget *album_menu(void)
 	}
 	if (albums->len)
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-	GtkWidget *m = gtk_menu_item_new_with_label("New Album…");
+	GtkWidget *m = gtk_menu_item_new_with_label(_("New Album…"));
 	g_signal_connect(m, "activate", G_CALLBACK(on_new_album), GINT_TO_POINTER(1));
 	gtk_menu_shell_append(GTK_MENU_SHELL(sub), m);
 	return sub;
@@ -1048,31 +1044,31 @@ static void on_menu(Grid *g, GdkEventButton *e)
 	GtkWidget *menu = gtk_menu_new();
 	gboolean any = t->len > 0;
 	if (source == S_DELETED) {
-		item(menu, "Recover", "recover", any);
-		item(menu, "Delete for Good…", "forget", any);
+		item(menu, _("Recover"), "recover", any);
+		item(menu, _("Delete for Good…"), "forget", any);
 	} else {
-		item(menu, "Open", "open", t->len == 1);
-		item(menu, "Slideshow", "slides", shown && shown->len);
+		item(menu, _("Open"), "open", t->len == 1);
+		item(menu, _("Slideshow"), "slides", shown && shown->len);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		gboolean all_fav = any;
 		for (guint i = 0; i < t->len; i++)
 			all_fav &= ((Photo *)t->pdata[i])->fav;
-		item(menu, all_fav ? "Unfavourite" : "Favourite", "fav", any);
+		item(menu, all_fav ? _("Unfavourite") : _("Favourite"), "fav", any);
 		gboolean rot = any;
 		for (guint i = 0; i < t->len; i++)
 			rot &= can_rotate(t->pdata[i]);
-		item(menu, "Rotate Left", "rotate", rot);
-		item(menu, "Edit in Pictures", "edit", t->len == 1);
-		item(menu, "Share in Mail", "mail", any);
-		item(menu, "Print…", "print", any);
-		GtkWidget *add = gtk_menu_item_new_with_label("Add to Album");
+		item(menu, _("Rotate Left"), "rotate", rot);
+		item(menu, _("Edit in Pictures"), "edit", t->len == 1);
+		item(menu, _("Share in Mail"), "mail", any);
+		item(menu, _("Print…"), "print", any);
+		GtkWidget *add = gtk_menu_item_new_with_label(_("Add to Album"));
 		gtk_widget_set_sensitive(add, any);
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(add), album_menu());
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), add);
 		if (source == S_ALBUM)
-			item(menu, "Remove from Album", "remove", any);
+			item(menu, _("Remove from Album"), "remove", any);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		item(menu, t->len > 1 ? "Delete Photos…" : "Delete Photo…", "delete", any);
+		item(menu, t->len > 1 ? _("Delete Photos…") : _("Delete Photo…"), "delete", any);
 	}
 	gtk_widget_show_all(menu);
 	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)e);
@@ -1128,42 +1124,43 @@ static void on_info(GtkButton *b, gpointer u)
 	gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_MIDDLE);
 	gtk_label_set_max_width_chars(GTK_LABEL(name), 40);
 	gtk_grid_attach(GTK_GRID(gr), name, 0, r++, 2, 1);
-	time_t tt = (time_t)p->taken;
-	struct tm tm;
-	localtime_r(&tt, &tm);
-	char when[80];
-	strftime(when, sizeof when, "%A, %-d %B %Y at %-I:%M %p", &tm);
-	info_row(gr, r++, "Taken", when);
+	g_autoptr(GDateTime) taken = g_date_time_new_from_unix_local(p->taken);
+	g_autofree char *day = g4_date(taken, G4_FULL), *time = g4_date(taken, G4_TIME);
+	/* TR: a day and a time: "22 December 2026 at 3:05 PM" */
+	g_autofree char *when = taken ? g_strdup_printf(_("%s at %s"), day, time) : NULL;
+	info_row(gr, r++, _("Taken"), when);
 	g_autofree char *camera = *x.model ? (*x.make && !g_str_has_prefix(x.model, x.make) ? g_strdup_printf("%s %s", x.make, x.model)
 										     : g_strdup(x.model))
 				  : NULL;
-	info_row(gr, r++, "Camera", camera);
-	info_row(gr, r++, "Lens", x.lens);
+	info_row(gr, r++, _("Camera"), camera);
+	info_row(gr, r++, _("Lens"), x.lens);
 	GString *ex = g_string_new("");
 	g_autofree char *exp = exif_exposure_words(x.exposure);
 	if (exp)
 		g_string_append(ex, exp);
-	if (x.fnumber > 0)
-		g_string_append_printf(ex, "%sƒ/%.1f", ex->len ? "   " : "", x.fnumber);
+	if (x.fnumber > 0) {
+		g_autofree char *stop = g4_num(x.fnumber, 1);
+		g_string_append_printf(ex, "%sƒ/%s", ex->len ? "   " : "", stop);
+	}
 	if (x.iso > 0)
 		g_string_append_printf(ex, "%sISO %d", ex->len ? "   " : "", x.iso);
 	if (x.focal > 0)
-		g_string_append_printf(ex, "%s%.0f mm", ex->len ? "   " : "", x.focal);
-	info_row(gr, r++, "Exposure", ex->str);
+		g_string_append_printf(ex, _("%s%.0f mm"), ex->len ? "   " : "", x.focal);
+	info_row(gr, r++, _("Exposure"), ex->str);
 	g_string_free(ex, TRUE);
-	g_autofree char *size = p->w > 0 ? g_strdup_printf("%d × %d   %.1f MP", p->w, p->h, p->w * (double)p->h / 1e6) : NULL;
-	info_row(gr, r++, "Size", size);
+	g_autofree char *mp = g4_num(p->w * (double)p->h / 1e6, 1), *size = p->w > 0 ? g_strdup_printf("%d × %d   %s MP", p->w, p->h, mp) : NULL;
+	info_row(gr, r++, _("Size"), size);
 	g_autofree char *bytes = g_format_size((guint64)p->size);
-	info_row(gr, r++, "File", bytes);
+	info_row(gr, r++, _("File"), bytes);
 	g_autofree char *place = x.has_gps ? exif_place_words(x.lat, x.lon) : NULL;
 	if (place && x.alt != 0) {
-		g_autofree char *with = g_strdup_printf("%s\n%.0f m above the sea", place, x.alt);
-		info_row(gr, r++, "Place", with);
+		g_autofree char *with = g_strdup_printf(_("%s\n%.0f m above the sea"), place, x.alt);
+		info_row(gr, r++, _("Place"), with);
 	} else
-		info_row(gr, r++, "Place", place);
+		info_row(gr, r++, _("Place"), place);
 	g_autofree char *where = g_path_get_dirname(p->path);
-	info_row(gr, r++, "Folder", where);
-	info_row(gr, r++, "Favourite", p->fav ? "Yes" : NULL);
+	info_row(gr, r++, _("Folder"), where);
+	info_row(gr, r++, _("Favourite"), p->fav ? _("Yes") : NULL);
 	gtk_container_add(GTK_CONTAINER(pop), gr);
 	gtk_widget_show_all(gr);
 	gtk_popover_popup(GTK_POPOVER(pop));
@@ -1271,13 +1268,13 @@ static void rebuild_sidebar(void)
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
-	side_row("camera-photo-symbolic", "Photos", new_row(S_LIBRARY, "Library"));
-	side_row("emblem-favorite-symbolic", "Favourites", new_row(S_FAVOURITES, "Library"));
-	side_row("document-save-symbolic", "Imports", new_row(S_IMPORTS, "Library"));
-	side_row("user-trash-symbolic", "Recently Deleted", new_row(S_DELETED, "Library"));
+	side_row("camera-photo-symbolic", _("Photos"), new_row(S_LIBRARY, _("Library")));
+	side_row("emblem-favorite-symbolic", _("Favourites"), new_row(S_FAVOURITES, _("Library")));
+	side_row("document-save-symbolic", _("Imports"), new_row(S_IMPORTS, _("Library")));
+	side_row("user-trash-symbolic", _("Recently Deleted"), new_row(S_DELETED, _("Library")));
 	g_autoptr(GPtrArray) cards = import_cards();
 	for (guint i = 0; i < cards->len; i++) {
-		Row *r = new_row(S_CARD, "Devices");
+		Row *r = new_row(S_CARD, _("Devices"));
 		r->card = g_strdup(cards->pdata[i]);
 		g_autofree char *base = g_path_get_basename(cards->pdata[i]);
 		side_row("media-flash-symbolic", base, r);
@@ -1285,14 +1282,14 @@ static void rebuild_sidebar(void)
 	g_autoptr(GPtrArray) albums = db_albums();
 	for (guint i = 0; i < albums->len; i++) {
 		Album *a = albums->pdata[i];
-		Row *r = new_row(S_ALBUM, "Albums");
+		Row *r = new_row(S_ALBUM, _("Albums"));
 		r->album = a->id;
 		r->name = g_strdup(a->name);
 		side_row("folder-pictures-symbolic", a->name, r);
 	}
-	Row *nr = new_row(S_ALBUM, "Albums");
+	Row *nr = new_row(S_ALBUM, _("Albums"));
 	nr->album = -1;
-	side_row("list-add-symbolic", "New Album…", nr);
+	side_row("list-add-symbolic", _("New Album…"), nr);
 	gtk_widget_show_all(side_list);
 	setting = FALSE;
 	select_current();
@@ -1334,7 +1331,7 @@ static void on_album_action(GtkMenuItem *m, gpointer u)
 {
 	Row *r = u;
 	if (!strcmp(gtk_menu_item_get_label(m), "Rename…")) {
-		g_autofree char *name = ask_name("Rename Album", r->name);
+		g_autofree char *name = ask_name(_("Rename Album"), r->name);
 		if (name) {
 			db_album_rename(r->album, name);
 			if (source == S_ALBUM && album_id == r->album) {
@@ -1344,8 +1341,8 @@ static void on_album_action(GtkMenuItem *m, gpointer u)
 			}
 		}
 	} else {
-		changing(r->album, r->name, "Delete Album");
-		g_autofree char *m = g_strdup_printf("The album “%s” was deleted. Its photos stay in your library. To bring it back, choose Edit > Undo.", r->name);
+		changing(r->album, r->name, _("Delete Album"));
+		g_autofree char *m = g_strdup_printf(_("The album “%s” was deleted. Its photos stay in your library. To bring it back, choose Edit > Undo."), r->name);
 		window_toast(m);
 		db_album_delete(r->album);
 		if (source == S_ALBUM && album_id == r->album) {
@@ -1366,9 +1363,9 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	if (!r || r->src != S_ALBUM || r->album <= 0)
 		return FALSE;
 	GtkWidget *menu = gtk_menu_new();
-	const char *labels[] = {"Rename…", "Delete Album"};
+	const char *labels[] = {N_("Rename…"), N_("Delete Album")};
 	for (int i = 0; i < 2; i++) {
-		GtkWidget *m = gtk_menu_item_new_with_label(labels[i]);
+		GtkWidget *m = gtk_menu_item_new_with_label(_(labels[i]));
 		g_signal_connect(m, "activate", G_CALLBACK(on_album_action), r);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
 	}
@@ -1714,7 +1711,7 @@ void window_new(void)
 
 	menus_install();
 	main_window = gtk_application_window_new(app);
-	gtk_window_set_title(GTK_WINDOW(main_window), "Photos");
+	gtk_window_set_title(GTK_WINDOW(main_window), _("Photos"));
 	gtk_window_set_icon_name(GTK_WINDOW(main_window), "g4-photos");
 	gtk_window_set_default_size(GTK_WINDOW(main_window), pset.width, pset.height);
 	gtk_style_context_add_class(gtk_widget_get_style_context(main_window), "g4photos");
@@ -1733,14 +1730,14 @@ void window_new(void)
 	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_set_size_request(lights, 62, -1);
 	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
-	back_btn = tool_icon("go-previous-symbolic", "Back to the photos");
+	back_btn = tool_icon("go-previous-symbolic", _("Back to the photos"));
 	g_signal_connect(back_btn, "clicked", G_CALLBACK(on_back), NULL);
 	gtk_widget_set_no_show_all(back_btn, TRUE);
 	gtk_box_pack_start(GTK_BOX(bar), back_btn, FALSE, FALSE, 0);
 	zoom = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 0.05);
 	gtk_scale_set_draw_value(GTK_SCALE(zoom), FALSE);
 	gtk_widget_set_size_request(zoom, 110, -1);
-	gtk_widget_set_tooltip_text(zoom, "Smaller or larger");
+	gtk_widget_set_tooltip_text(zoom, _("Smaller or larger"));
 	gtk_widget_set_can_focus(zoom, FALSE);
 	gtk_widget_set_no_show_all(zoom, TRUE);
 	g_signal_connect(zoom, "value-changed", G_CALLBACK(on_zoom), NULL);
@@ -1749,10 +1746,10 @@ void window_new(void)
 	views_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(views_box), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(views_box), "g4-segmented");
-	static const char *const names[4] = {"Years", "Months", "Days", "All Photos"};
+	static const char *const names[4] = {N_("Years"), N_("Months"), N_("Days"), N_("All Photos")};
 	GSList *group = NULL;
 	for (int i = 0; i < 4; i++) {
-		view_btn[i] = gtk_radio_button_new_with_label(group, names[i]);
+		view_btn[i] = gtk_radio_button_new_with_label(group, _(names[i]));
 		group = gtk_radio_button_get_group(GTK_RADIO_BUTTON(view_btn[i]));
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(view_btn[i]), FALSE);
 		gtk_widget_set_can_focus(view_btn[i], FALSE);
@@ -1771,16 +1768,16 @@ void window_new(void)
 	gtk_widget_set_valign(center, GTK_ALIGN_CENTER);
 	gtk_box_set_center_widget(GTK_BOX(bar), center);
 	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 14);
 	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), search, FALSE, FALSE, 0);
-	rot_btn = tool_icon("object-rotate-left-symbolic", "Rotate left (Ctrl+R)");
+	rot_btn = tool_icon("object-rotate-left-symbolic", _("Rotate left (Ctrl+R)"));
 	g_signal_connect(rot_btn, "clicked", G_CALLBACK(on_rotate), NULL);
 	/* The heart: drawn, an outline, or full for a favourite. */
 	fav_btn = gtk_button_new();
-	gtk_widget_set_tooltip_text(fav_btn, "Favourite (.)");
+	gtk_widget_set_tooltip_text(fav_btn, _("Favourite (.)"));
 	gtk_widget_set_can_focus(fav_btn, FALSE);
 	gtk_widget_set_valign(fav_btn, GTK_ALIGN_CENTER);
 	GtkWidget *hd = gtk_drawing_area_new();
@@ -1790,21 +1787,21 @@ void window_new(void)
 	g_signal_connect(fav_btn, "clicked", G_CALLBACK(on_fav), NULL);
 	share_btn = gtk_menu_button_new();
 	gtk_button_set_image(GTK_BUTTON(share_btn), gtk_image_new_from_icon_name("send-to-symbolic", GTK_ICON_SIZE_BUTTON));
-	gtk_widget_set_tooltip_text(share_btn, "Share");
+	gtk_widget_set_tooltip_text(share_btn, _("Share"));
 	gtk_widget_set_can_focus(share_btn, FALSE);
 	gtk_widget_set_valign(share_btn, GTK_ALIGN_CENTER);
 	GtkWidget *smenu = gtk_menu_new();
-	GtkWidget *mi = gtk_menu_item_new_with_label("Mail");
+	GtkWidget *mi = gtk_menu_item_new_with_label(_("Mail"));
 	g_signal_connect(mi, "activate", G_CALLBACK(mail_clicked), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(smenu), mi);
-	mi = gtk_menu_item_new_with_label("Edit in Pictures");
+	mi = gtk_menu_item_new_with_label(_("Edit in Pictures"));
 	g_signal_connect(mi, "activate", G_CALLBACK(edit_clicked), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(smenu), mi);
 	gtk_widget_show_all(smenu);
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(share_btn), smenu);
 	/* Info: a circled i, drawn (themes' "information" icons vary: a bulb, a balloon...). */
 	info_btn = gtk_button_new();
-	gtk_widget_set_tooltip_text(info_btn, "Info (Ctrl+I)");
+	gtk_widget_set_tooltip_text(info_btn, _("Info (Ctrl+I)"));
 	gtk_widget_set_can_focus(info_btn, FALSE);
 	gtk_widget_set_valign(info_btn, GTK_ALIGN_CENTER);
 	GtkWidget *id = gtk_drawing_area_new();

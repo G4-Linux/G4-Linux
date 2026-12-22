@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 typedef struct {
 	char *dev;
@@ -74,7 +75,7 @@ static gboolean iso_video_ts(int fd, char **label)
 	}
 	g_free(dir);
 	if (found && label)
-		*label = g_strdup(*vol ? vol : "DVD");
+		*label = g_strdup(*vol ? vol : _("DVD"));
 	return found;
 }
 
@@ -93,7 +94,7 @@ static int read_disc(const char *dev, char **label)
 		int ds = ioctl(fd, CDROM_DISC_STATUS, 0);
 		if (ds == CDS_AUDIO || ds == CDS_MIXED) {
 			kind = DISC_CD;
-			*label = g_strdup("Audio CD");
+			*label = g_strdup(_("Audio CD"));
 		} else if (iso_video_ts(fd, label))
 			kind = DISC_DVD;
 	}

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <time.h>
+#include "g4tr.h"
 
 GtkApplication *act_app;
 
@@ -98,6 +99,7 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
 			usage();
@@ -114,7 +116,7 @@ int main(int argc, char **argv)
 	}
 	/* WM_CLASS ("g4-activity", "Activity Monitor"): the menu bar calls it Activity Monitor. */
 	g_set_prgname("g4-activity");
-	g_set_application_name("Activity Monitor");
+	g_set_application_name(_("Activity Monitor"));
 	gdk_set_program_class("Activity Monitor");
 	gboolean unique = have_session_bus() && !g_getenv("G4_ACTIVITY_NO_UNIQUE");
 	act_app = gtk_application_new(ACT_APP_ID, unique ? G_APPLICATION_DEFAULT_FLAGS : G_APPLICATION_NON_UNIQUE);

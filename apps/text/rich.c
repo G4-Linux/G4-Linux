@@ -21,6 +21,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 #ifdef __GLIBC__
 #include <langinfo.h>
 #endif
@@ -655,7 +656,7 @@ typedef struct {
 } Style;
 
 static const Style styles[] = {{24, TRUE, FALSE}, {18, TRUE, FALSE}, {14, TRUE, FALSE}, {BASE_SIZE, FALSE, FALSE}, {11, FALSE, TRUE}};
-static const char *const style_names[] = {"Title", "Heading", "Subheading", "Body", "Monospaced"};
+static const char *const style_names[] = {N_("Title"), N_("Heading"), N_("Subheading"), N_("Body"), N_("Monospaced")};
 
 static void ed_style(CharFmt *c, gconstpointer arg)
 {
@@ -815,7 +816,7 @@ static GtkWidget *choices(Rich *r, GtkWidget *button, const char *const *labels,
 	GtkWidget *pop = gtk_popover_new(button);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	for (int i = 0; i < n; i++) {
-		GtkWidget *b = gtk_button_new_with_label(labels[i]);
+		GtkWidget *b = gtk_button_new_with_label(_(labels[i]));
 		gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 		gtk_widget_set_halign(gtk_bin_get_child(GTK_BIN(b)), GTK_ALIGN_START);
 		g_object_set_data(G_OBJECT(b), "rt-chosen", (gpointer)fn);
@@ -871,7 +872,7 @@ static void on_other_colour(GtkButton *b, Rich *r)
 	GtkWidget *pop = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER);
 	if (pop)
 		gtk_popover_popdown(GTK_POPOVER(pop));
-	GtkWidget *dlg = gtk_color_chooser_dialog_new(bg ? "Background Colour" : "Text Colour",
+	GtkWidget *dlg = gtk_color_chooser_dialog_new(bg ? _("Background Colour") : _("Text Colour"),
 						      GTK_WINDOW(gtk_widget_get_toplevel(r->bar)));
 	gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(dlg), FALSE);
 	if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) {
@@ -889,7 +890,7 @@ static void on_other_colour(GtkButton *b, Rich *r)
 static GtkWidget *colour_button(Rich *r, gboolean bg, GtkWidget **swatch)
 {
 	GtkWidget *mb = gtk_menu_button_new();
-	gtk_widget_set_tooltip_text(mb, bg ? "Background colour" : "Text colour");
+	gtk_widget_set_tooltip_text(mb, bg ? _("Background colour") : _("Text colour"));
 	*swatch = gtk_drawing_area_new();
 	gtk_widget_set_size_request(*swatch, 18, 13);
 	gtk_widget_set_valign(*swatch, GTK_ALIGN_CENTER);
@@ -917,13 +918,13 @@ static GtkWidget *colour_button(Rich *r, gboolean bg, GtkWidget **swatch)
 	gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 0);
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	if (bg) {
-		GtkWidget *none = gtk_button_new_with_label("No Colour");
+		GtkWidget *none = gtk_button_new_with_label(_("No Colour"));
 		g_object_set_data(G_OBJECT(none), "rt-colour", (gpointer)"");
 		g_object_set_data(G_OBJECT(none), "rt-bg", GINT_TO_POINTER(TRUE));
 		g_signal_connect(none, "clicked", G_CALLBACK(on_crayon), r);
 		gtk_box_pack_start(GTK_BOX(row), none, FALSE, FALSE, 0);
 	}
-	GtkWidget *other = gtk_button_new_with_label("Other…");
+	GtkWidget *other = gtk_button_new_with_label(_("Other…"));
 	g_object_set_data(G_OBJECT(other), "rt-bg", GINT_TO_POINTER(bg));
 	g_signal_connect(other, "clicked", G_CALLBACK(on_other_colour), r);
 	gtk_box_pack_end(GTK_BOX(row), other, FALSE, FALSE, 0);
@@ -1158,12 +1159,12 @@ static void build_bar(Rich *r)
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "format-bar");
 
-	GtkWidget *para = popup_button("¶", NULL, "Paragraph styles");
+	GtkWidget *para = popup_button("¶", NULL, _("Paragraph styles"));
 	choices(r, para, style_names, G_N_ELEMENTS(style_names), chose_style);
 	gtk_box_pack_start(GTK_BOX(bar), para, FALSE, FALSE, 0);
 
 	r->family = gtk_combo_box_text_new();
-	gtk_widget_set_tooltip_text(r->family, "Font");
+	gtk_widget_set_tooltip_text(r->family, _("Font"));
 	GList *cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(r->family));
 	if (cells)
 		g_object_set(cells->data, "ellipsize", PANGO_ELLIPSIZE_END, "width-chars", 11, "max-width-chars", 11, NULL);
@@ -1175,10 +1176,10 @@ static void build_bar(Rich *r)
 	gtk_box_pack_start(GTK_BOX(bar), r->family, FALSE, FALSE, 0);
 
 	r->face = gtk_combo_box_text_new();
-	gtk_widget_set_tooltip_text(r->face, "Typeface");
-	static const char *const faces[] = {"Regular", "Italic", "Bold", "Bold Italic"};
+	gtk_widget_set_tooltip_text(r->face, _("Typeface"));
+	static const char *const faces[] = {N_("Regular"), N_("Italic"), N_("Bold"), N_("Bold Italic")};
 	for (guint i = 0; i < G_N_ELEMENTS(faces); i++)
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(r->face), faces[i]);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(r->face), _(faces[i]));
 	cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(r->face));
 	if (cells)
 		g_object_set(cells->data, "ellipsize", PANGO_ELLIPSIZE_END, "width-chars", 7, "max-width-chars", 9, NULL);
@@ -1187,7 +1188,7 @@ static void build_bar(Rich *r)
 	gtk_box_pack_start(GTK_BOX(bar), r->face, FALSE, FALSE, 0);
 
 	r->size = gtk_combo_box_text_new_with_entry();
-	gtk_widget_set_tooltip_text(r->size, "Size");
+	gtk_widget_set_tooltip_text(r->size, _("Size"));
 	for (guint i = 0; i < G_N_ELEMENTS(sizes); i++) {
 		char z[8];
 		g_snprintf(z, sizeof z, "%g", sizes[i]);
@@ -1220,11 +1221,11 @@ static void build_bar(Rich *r)
 	gtk_style_context_add_class(gtk_widget_get_style_context(align), "g4-segmented");
 	static const char *const icons[] = {"format-justify-left-symbolic", "format-justify-center-symbolic",
 					    "format-justify-right-symbolic", "format-justify-fill-symbolic"};
-	static const char *const tips[] = {"Align left", "Centre", "Align right", "Justify"};
+	static const char *const tips[] = {N_("Align left"), N_("Centre"), N_("Align right"), N_("Justify")};
 	for (int i = 0; i < 4; i++) {
 		r->align[i] = gtk_toggle_button_new();
 		gtk_container_add(GTK_CONTAINER(r->align[i]), gtk_image_new_from_icon_name(icons[i], GTK_ICON_SIZE_MENU));
-		gtk_widget_set_tooltip_text(r->align[i], tips[i]);
+		gtk_widget_set_tooltip_text(r->align[i], _(tips[i]));
 		g_signal_connect(r->align[i], "toggled", G_CALLBACK(on_align), r);
 		gtk_box_pack_start(GTK_BOX(align), r->align[i], FALSE, FALSE, 0);
 	}
@@ -1237,12 +1238,12 @@ static void build_bar(Rich *r)
 	gtk_box_pack_start(GTK_BOX(sbox), r->spacing_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(sbox), gtk_image_new_from_icon_name("pan-down-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(spacing), sbox);
-	gtk_widget_set_tooltip_text(spacing, "Line spacing");
+	gtk_widget_set_tooltip_text(spacing, _("Line spacing"));
 	choices(r, spacing, spacing_names, G_N_ELEMENTS(spacing_names), chose_spacing);
 	gtk_box_pack_start(GTK_BOX(bar), spacing, FALSE, FALSE, 0);
 
-	GtkWidget *list = popup_button(NULL, "view-list-bullet-symbolic", "Lists");
-	static const char *const lists[] = {"None", "•  Bullets", "–  Dashes", "1.  Numbers"};
+	GtkWidget *list = popup_button(NULL, "view-list-bullet-symbolic", _("Lists"));
+	static const char *const lists[] = {N_("None"), N_("•  Bullets"), N_("–  Dashes"), N_("1.  Numbers")};
 	choices(r, list, lists, G_N_ELEMENTS(lists), chose_list);
 	gtk_box_pack_start(GTK_BOX(bar), list, FALSE, FALSE, 0);
 
@@ -1956,7 +1957,7 @@ gboolean rich_load(Rich *r, const char *data, gsize len, GError **error)
 	t.font_name = g_string_new(NULL);
 	t.deff = 0;
 	if (len < 5 || strncmp(data, "{\\rtf", 5)) {
-		g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "It isn't a rich text (RTF) document.");
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, _("It isn't a rich text (RTF) document."));
 		g_string_free(t.text, TRUE);
 		g_array_free(t.runs, TRUE);
 		g_array_free(t.paras, TRUE);

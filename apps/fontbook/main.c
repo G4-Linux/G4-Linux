@@ -10,6 +10,7 @@
  *
  * One program for all the windows (org.g4linux.FontBook). */
 #include "fontbook.h"
+#include "g4tr.h"
 
 GtkApplication *app;
 gint64 started;
@@ -107,9 +108,10 @@ static void on_open(GApplication *a, GFile **files, int n, const char *hint, gpo
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	started = g_get_monotonic_time();
 	g_set_prgname("g4-fontbook");
-	g_set_application_name("Font Book");
+	g_set_application_name(_("Font Book"));
 	gdk_set_program_class("Font Book");
 	app = gtk_application_new("org.g4linux.FontBook", G_APPLICATION_HANDLES_OPEN);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);

@@ -10,6 +10,7 @@
 #include "photos.h"
 
 #include <math.h>
+#include "g4tr.h"
 
 typedef struct {
 	char *path;
@@ -427,7 +428,7 @@ void slideshow_start(GPtrArray *photos, guint from)
 	show->list = g_ptr_array_ref(photos);
 	show->at = from < photos->len ? from : 0;
 	show->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(show->win), "Slideshow");
+	gtk_window_set_title(GTK_WINDOW(show->win), _("Slideshow"));
 	gtk_window_set_transient_for(GTK_WINDOW(show->win), GTK_WINDOW(main_window));
 	show->area = gtk_drawing_area_new();
 	gtk_widget_add_events(show->area, GDK_BUTTON_PRESS_MASK);

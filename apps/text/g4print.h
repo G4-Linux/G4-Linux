@@ -19,6 +19,7 @@
 #define G4PRINT_H
 #include <gtk/gtk.h>
 #include <string.h>
+#include "g4tr.h"
 
 static GtkPrintSettings *g4_print_kept;    /* what was chosen last, this run of the program */
 static GtkPageSetup *g4_print_kept_setup;
@@ -79,8 +80,8 @@ G_GNUC_UNUSED static GtkPrintOperationResult g4_print_run(GtkPrintOperation *op,
 		}
 	} else if (r == GTK_PRINT_OPERATION_RESULT_ERROR) {
 		GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "This couldn’t be printed.");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e ? e->message : "The printer didn’t say why.");
+						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, _("This couldn’t be printed."));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e ? e->message : _("The printer didn’t say why."));
 		gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 	}
@@ -100,7 +101,7 @@ G_GNUC_UNUSED static void g4_print_folio(GtkPrintOperation *op, GtkPrintContext 
 	PangoFontDescription *fd = pango_font_description_from_string("Sans 8");
 	pango_layout_set_font_description(l, fd);
 	pango_font_description_free(fd);
-	g_autofree char *t = g_strdup_printf("%d of %d", page + 1, n);
+	g_autofree char *t = g_strdup_printf(_("%d of %d"), page + 1, n);
 	pango_layout_set_text(l, t, -1);
 	int w, h;
 	pango_layout_get_pixel_size(l, &w, &h);

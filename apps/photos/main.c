@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 static gboolean opt_self_test, opt_version, opt_index;
 
@@ -168,7 +169,7 @@ static int self_test(void)
 		gsize n = make_tiff(t, be);
 		Exif x = {0};
 		const char *order = be ? "big-endian (MM, as Nikon's)" : "little-endian (II, as Canon's)";
-		g_autofree char *what = g_strdup_printf("EXIF %s: camera, lens, exposure, time and zone, place", order);
+		g_autofree char *what = g_strdup_printf(_("EXIF %s: camera, lens, exposure, time and zone, place"), order);
 		gboolean ok = exif_parse_tiff(t, n, &x, 0) && !strcmp(x.make, "Canon") && !strcmp(x.model, "EOS 5D Mark IV") &&
 			      !strcmp(x.lens, "EF24-70mm f/2.8L II USM") && x.orient == 6 && near(x.exposure, 0.004) &&
 			      near(x.fnumber, 5.6) && x.iso == 200 && near(x.focal, 35) && x.taken == g_date_time_to_unix(want) &&
@@ -365,9 +366,9 @@ static void on_startup(GApplication *a, gpointer u)
 		g_printerr("g4-photos: GTK started %d ms after starting\n", (int)((g_get_monotonic_time() - timing_from) / 1000));
 	GError *err = NULL;
 	if (!db_open(&err)) {
-		GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "Photos can’t open its library");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Your photos are safe in Pictures. The disk may be full: make "
-							 "some room (empty the Trash, say), then open Photos again.\n\n%s", err->message);
+		GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, _("Photos can’t open its library"));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Your photos are safe in Pictures. The disk may be full: make "
+							 "some room (empty the Trash, say), then open Photos again.\n\n%s"), err->message);
 		gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 		g_error_free(err);
@@ -405,6 +406,7 @@ static void on_shutdown(GApplication *a, gpointer u)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	db_not_saved = window_not_saved;
 	if (g_getenv("G4_PHOTOS_TIMING"))
 		timing_from = g_get_monotonic_time();
@@ -423,7 +425,7 @@ int main(int argc, char **argv)
 	g_vfs_get_default();
 	g_unsetenv("GIO_USE_VFS");
 	g_set_prgname("g4-photos");
-	g_set_application_name("Photos");
+	g_set_application_name(_("Photos"));
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--self-test"))
 			opt_self_test = TRUE;
@@ -453,14 +455,14 @@ int main(int argc, char **argv)
 		return index_only();
 	app = gtk_application_new(PHOTOS_APP_ID, G_APPLICATION_HANDLES_COMMAND_LINE);
 	static const GOptionEntry entries[] = {
-		{"import", 'i', 0, G_OPTION_ARG_FILENAME, NULL, "Import from a camera’s card (or any folder)", "FOLDER"},
-		{"index", 0, 0, G_OPTION_ARG_NONE, NULL, "Bring the index up to date, then quit", NULL},
-		{"self-test", 0, 0, G_OPTION_ARG_NONE, NULL, "Check EXIF, thumbnails' names, turning and the index", NULL},
-		{"version", 'v', 0, G_OPTION_ARG_NONE, NULL, "Show Photos' version", NULL},
+		{"import", 'i', 0, G_OPTION_ARG_FILENAME, NULL, N_("Import from a camera’s card (or any folder)"), "FOLDER"},
+		{"index", 0, 0, G_OPTION_ARG_NONE, NULL, N_("Bring the index up to date, then quit"), NULL},
+		{"self-test", 0, 0, G_OPTION_ARG_NONE, NULL, N_("Check EXIF, thumbnails' names, turning and the index"), NULL},
+		{"version", 'v', 0, G_OPTION_ARG_NONE, NULL, N_("Show Photos' version"), NULL},
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
 	};
 	g_application_add_main_option_entries(G_APPLICATION(app), entries);
-	g_application_set_option_context_summary(G_APPLICATION(app), "Photos: your pictures, by year, month and day.");
+	g_application_set_option_context_summary(G_APPLICATION(app), _("Photos: your pictures, by year, month and day."));
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);

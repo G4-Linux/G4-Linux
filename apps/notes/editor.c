@@ -21,6 +21,7 @@
 #include <glib/gstdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define MARGIN 22               /* the note's sides */
 #define INDENT 24               /* each step of a list in */
@@ -621,13 +622,13 @@ static void on_cell_popup(GtkEntry *cell, GtkWidget *menu, Table *t)
 		return;
 	int r, c;
 	cell_place(t, GTK_WIDGET(cell), &r, &c);
-	static const char *const names[] = {"Add Row Above", "Add Row Below", "Add Column Before", "Add Column After",
-					    "Delete Row", "Delete Column", "Delete Table"};
+	static const char *const names[] = {N_("Add Row Above"), N_("Add Row Below"), N_("Add Column Before"), N_("Add Column After"),
+					    N_("Delete Row"), N_("Delete Column"), N_("Delete Table")};
 	GtkWidget *sep = gtk_separator_menu_item_new();
 	gtk_widget_show(sep);
 	gtk_menu_shell_prepend(GTK_MENU_SHELL(menu), sep);
 	for (int i = G_N_ELEMENTS(names) - 1; i >= 0; i--) {
-		GtkWidget *it = gtk_menu_item_new_with_label(names[i]);
+		GtkWidget *it = gtk_menu_item_new_with_label(_(names[i]));
 		CellCmd *k = g_new(CellCmd, 1);
 		*k = (CellCmd){t, r, c, i};
 		g_signal_connect_data(it, "activate", G_CALLBACK(on_cell_cmd), k, (GClosureNotify)(void (*)(void))g_free, 0);

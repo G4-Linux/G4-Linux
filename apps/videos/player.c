@@ -20,6 +20,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 typedef struct {
 	GtkWidget *win, *overlay, *video, *top, *title, *bar, *play, *scrub, *t_now, *t_left, *vol, *full, *audio, *audio_name;
@@ -71,7 +72,7 @@ static void refresh(Player *p)
 	gtk_label_set_text(GTK_LABEL(p->t_left), dur > 0 ? left : "");
 	gboolean playing = !engine_paused(p->e) && !engine_ended(p->e);
 	set_icon(p->play, playing ? "media-playback-pause-symbolic" : "media-playback-start-symbolic", 26);
-	gtk_widget_set_tooltip_text(p->play, playing ? "Pause (Space)" : "Play (Space)");
+	gtk_widget_set_tooltip_text(p->play, playing ? _("Pause (Space)") : _("Play (Space)"));
 	set_icon(p->full, p->fullscreen ? "view-restore-symbolic" : "view-fullscreen-symbolic", 15);
 }
 
@@ -282,7 +283,7 @@ static void on_failed(gpointer u, const char *why)
 		return;
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(p->win), GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
-					      "“%s” can’t be played.", p->name);
+					      _("“%s” can’t be played."), p->name);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", why ? why : "");
 	gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
@@ -422,10 +423,10 @@ static void pick(GtkCheckMenuItem *it, Player *p)
 static void add_subtitle(GtkMenuItem *m, Player *p)
 {
 	(void)m;
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Add Subtitles", GTK_WINDOW(p->win), GTK_FILE_CHOOSER_ACTION_OPEN,
-							       "Add", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Add Subtitles"), GTK_WINDOW(p->win), GTK_FILE_CHOOSER_ACTION_OPEN,
+							       _("Add"), _("Cancel"));
 	GtkFileFilter *f = gtk_file_filter_new();
-	gtk_file_filter_set_name(f, "Subtitles");
+	gtk_file_filter_set_name(f, _("Subtitles"));
 	static const char *const pats[] = {"*.srt", "*.SRT", "*.ass", "*.ssa", "*.vtt", "*.sub", "*.idx", NULL};
 	for (int i = 0; pats[i]; i++)
 		gtk_file_filter_add_pattern(f, pats[i]);
@@ -455,7 +456,7 @@ static gboolean section(GtkWidget *menu, const char *heading, GPtrArray *choices
 	GSList *group = NULL;
 	gboolean any = FALSE;
 	if (with_off) {
-		GtkWidget *off = gtk_radio_menu_item_new_with_label(group, "Off");
+		GtkWidget *off = gtk_radio_menu_item_new_with_label(group, _("Off"));
 		group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(off));
 		g_object_set_data(G_OBJECT(off), "what", (gpointer)what);
 		g_object_set_data(G_OBJECT(off), "id", GINT_TO_POINTER(0));
@@ -490,19 +491,19 @@ static void fill_choices(GtkWidget *menu, Player *p)
 	g_autoptr(GPtrArray) list = engine_playlist(p->e);
 	gboolean cd = g_str_has_prefix(p->path, "cdda://");
 	if (audio->len > 1)
-		section(menu, "Sound", audio, "audio", p, FALSE);
+		section(menu, _("Sound"), audio, "audio", p, FALSE);
 	if (!p->audio_only) {
-		section(menu, "Subtitles", subs, "sub", p, TRUE);
-		GtkWidget *add = gtk_menu_item_new_with_label("Add Subtitle File…");
+		section(menu, _("Subtitles"), subs, "sub", p, TRUE);
+		GtkWidget *add = gtk_menu_item_new_with_label(_("Add Subtitle File…"));
 		g_signal_connect(add, "activate", G_CALLBACK(add_subtitle), p);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), add);
 	}
 	if (titles->len > 1)
-		section(menu, "Titles", titles, "title", p, FALSE);
+		section(menu, _("Titles"), titles, "title", p, FALSE);
 	if (chapters->len > 1)
-		section(menu, cd ? "Tracks" : "Chapters", chapters, "chapter", p, FALSE);
+		section(menu, cd ? _("Tracks") : _("Chapters"), chapters, "chapter", p, FALSE);
 	if (list->len > 1)
-		section(menu, "Playlist", list, "playlist", p, FALSE);
+		section(menu, _("Playlist"), list, "playlist", p, FALSE);
 }
 
 static void on_choose(GtkButton *b, Player *p)
@@ -510,7 +511,7 @@ static void on_choose(GtkButton *b, Player *p)
 	GtkWidget *m = gtk_menu_new();
 	fill_choices(m, p);
 	if (!gtk_container_get_children(GTK_CONTAINER(m))) {
-		GtkWidget *none = gtk_menu_item_new_with_label("Nothing to choose");
+		GtkWidget *none = gtk_menu_item_new_with_label(_("Nothing to choose"));
 		gtk_widget_set_sensitive(none, FALSE);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), none);
 	}
@@ -854,11 +855,11 @@ static GtkWidget *player_menu(Player *p)
 	struct {
 		const char *label;
 		GCallback cb;
-	} items[] = {{"Open File…", G_CALLBACK(m_open)}, {"Open Location…", G_CALLBACK(m_location)},
-		     {"Open Folder…", G_CALLBACK(m_folder)}, {"Show Library", G_CALLBACK(m_library)},
-		     {"New Screen Recording", G_CALLBACK(m_record)}, {NULL, NULL}, {"Movie Inspector", G_CALLBACK(m_info)}};
+	} items[] = {{N_("Open File…"), G_CALLBACK(m_open)}, {N_("Open Location…"), G_CALLBACK(m_location)},
+		     {N_("Open Folder…"), G_CALLBACK(m_folder)}, {N_("Show Library"), G_CALLBACK(m_library)},
+		     {N_("New Screen Recording"), G_CALLBACK(m_record)}, {NULL, NULL}, {N_("Movie Inspector"), G_CALLBACK(m_info)}};
 	for (guint i = 0; i < G_N_ELEMENTS(items); i++) {
-		GtkWidget *it = items[i].label ? gtk_menu_item_new_with_label(items[i].label) : gtk_separator_menu_item_new();
+		GtkWidget *it = items[i].label ? gtk_menu_item_new_with_label(_(items[i].label)) : gtk_separator_menu_item_new();
 		if (items[i].cb)
 			g_signal_connect(it, "activate", items[i].cb, p);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
@@ -994,7 +995,7 @@ void player_open(const char *path)
 	gboolean dvd = !stream && !cd && is_dvd(p->path);
 	p->local = file && !is_playlist_name(base);
 	if (cd)
-		p->name = g_strdup("Audio CD");
+		p->name = g_strdup(_("Audio CD"));
 	else if (stream) {
 		/* (its host, until it says its own name) */
 		g_autoptr(GUri) u = g_uri_parse(p->path, G_URI_FLAGS_NONE, NULL);
@@ -1041,14 +1042,14 @@ void player_open(const char *path)
 	gtk_container_add(GTK_CONTAINER(p->top), strip);
 	g_signal_connect(p->top, "button-press-event", G_CALLBACK(on_strip_press), p);
 	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	static const char *const tips[3] = {"Close", "Minimise", "Full Screen"};
+	static const char *const tips[3] = {N_("Close"), N_("Minimise"), N_("Full Screen")};
 	for (int i = 0; i < 3; i++) {
 		GtkWidget *b = gtk_button_new();
 		GtkWidget *d = gtk_drawing_area_new();
 		gtk_widget_set_size_request(d, 13, 13);
 		g_signal_connect(d, "draw", G_CALLBACK(draw_light), GINT_TO_POINTER(i));
 		gtk_container_add(GTK_CONTAINER(b), d);
-		gtk_widget_set_tooltip_text(b, tips[i]);
+		gtk_widget_set_tooltip_text(b, _(tips[i]));
 		gtk_widget_set_can_focus(b, FALSE);
 		gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
 		g_object_set_data(G_OBJECT(b), "light", GINT_TO_POINTER(i));
@@ -1110,15 +1111,15 @@ void player_open(const char *path)
 	gtk_box_pack_start(GTK_BOX(vbox), loud, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), vbox, FALSE, FALSE, 0);
 	GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-	GtkWidget *back = tool("media-seek-backward-symbolic", 20, "Back 15 seconds");
+	GtkWidget *back = tool("media-seek-backward-symbolic", 20, _("Back 15 seconds"));
 	g_signal_connect(back, "clicked", G_CALLBACK(on_back), p);
-	p->play = tool("media-playback-start-symbolic", 26, "Play (Space)");
+	p->play = tool("media-playback-start-symbolic", 26, _("Play (Space)"));
 	g_signal_connect(p->play, "clicked", G_CALLBACK(on_play), p);
-	GtkWidget *ahead = tool("media-seek-forward-symbolic", 20, "Ahead 15 seconds");
+	GtkWidget *ahead = tool("media-seek-forward-symbolic", 20, _("Ahead 15 seconds"));
 	g_signal_connect(ahead, "clicked", G_CALLBACK(on_ahead), p);
-	p->prev = tool("media-skip-backward-symbolic", 16, "Previous (Page Up)");
+	p->prev = tool("media-skip-backward-symbolic", 16, _("Previous (Page Up)"));
 	g_signal_connect(p->prev, "clicked", G_CALLBACK(on_prev), p);
-	p->next = tool("media-skip-forward-symbolic", 16, "Next (Page Down)");
+	p->next = tool("media-skip-forward-symbolic", 16, _("Next (Page Down)"));
 	g_signal_connect(p->next, "clicked", G_CALLBACK(on_next), p);
 	gtk_box_pack_start(GTK_BOX(mid), p->prev, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(mid), back, FALSE, FALSE, 0);
@@ -1128,11 +1129,11 @@ void player_open(const char *path)
 	gtk_widget_set_no_show_all(p->prev, TRUE);
 	gtk_widget_set_no_show_all(p->next, TRUE);
 	gtk_box_set_center_widget(GTK_BOX(row), mid);
-	p->full = tool("view-fullscreen-symbolic", 15, "Full Screen (F)");
+	p->full = tool("view-fullscreen-symbolic", 15, _("Full Screen (F)"));
 	g_signal_connect(p->full, "clicked", G_CALLBACK(on_full), p);
 	gtk_box_pack_end(GTK_BOX(row), p->full, FALSE, FALSE, 0);
 	/* Sound, subtitles, chapters, the playlist: QuickTime's speech bubble. */
-	p->choose = tool("media-view-subtitles-symbolic", 15, "Sound, Subtitles and Chapters");
+	p->choose = tool("media-view-subtitles-symbolic", 15, _("Sound, Subtitles and Chapters"));
 	g_signal_connect(p->choose, "clicked", G_CALLBACK(on_choose), p);
 	gtk_box_pack_end(GTK_BOX(row), p->choose, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(p->bar), row, FALSE, FALSE, 0);

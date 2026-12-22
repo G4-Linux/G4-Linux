@@ -5,6 +5,7 @@
  * of fifty thousand lines scrolls as one of fifty. Its own scroll bar (a window can't be
  * tall enough for every row). At the bottom, it stays at the bottom as messages come. */
 #include "console.h"
+#include "g4tr.h"
 #include <string.h>
 
 #define HEADER 24
@@ -88,10 +89,10 @@ static gboolean draw(GtkWidget *a, cairo_t *cr, View *v)
 	cairo_rectangle(cr, 0, HEADER - 1, W, 1);
 	cairo_fill(cr);
 	gdk_cairo_set_source_rgba(cr, &fg);
-	const char *heads[] = {"Type", "Time", "Process", "Message"};
+	const char *heads[] = {N_("Type"), N_("Time"), N_("Process"), N_("Message")};
 	int hx[] = {4, tx, px, mx};
 	for (int i = 0; i < 4; i++) {
-		pango_layout_set_text(head, heads[i], -1);
+		pango_layout_set_text(head, _(heads[i]), -1);
 		cairo_move_to(cr, hx[i] + 2, 5);
 		pango_cairo_show_layout(cr, head);
 	}

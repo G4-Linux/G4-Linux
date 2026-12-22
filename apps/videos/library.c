@@ -267,13 +267,12 @@ static char *when_words(gint64 t)
 	time_t now = time(NULL);
 	localtime_r(&tt, &tm);
 	localtime_r(&now, &nw);
-	char buf[64];
 	if (tm.tm_year == nw.tm_year && tm.tm_yday == nw.tm_yday)
-		return g_strdup("Today");
+		return g_strdup(_("Today"));
 	if (tm.tm_year == nw.tm_year && tm.tm_yday == nw.tm_yday - 1)
-		return g_strdup("Yesterday");
-	strftime(buf, sizeof buf, tm.tm_year == nw.tm_year ? "%-d %B" : "%-d %B %Y", &tm);
-	return g_strdup(buf);
+		return g_strdup(_("Yesterday"));
+	g_autoptr(GDateTime) at = g_date_time_new_from_unix_local(t);
+	return at ? g4_date(at, tm.tm_year == nw.tm_year ? G4_DAY : G4_DAY_YEAR) : g_strdup("");
 }
 
 static GtkWidget *card(const Item *i, int w, gboolean progress)
@@ -306,9 +305,9 @@ static GtkWidget *card(const Item *i, int w, gboolean progress)
 	gtk_widget_set_margin_start(t, 4);
 	gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
 	Video *v = store_get(i->path);
-	g_autofree char *when = i->cd ? g_strdup("In the drive") : i->dvd ? g_strdup("DVD") : when_words(i->mtime);
+	g_autofree char *when = i->cd ? g_strdup(_("In the drive")) : i->dvd ? g_strdup(_("DVD")) : when_words(i->mtime);
 	g_autofree char *left = progress && v && v->duration > 0 ? time_words(v->duration - v->position, FALSE) : NULL;
-	g_autofree char *sub = left ? g_strdup_printf("%s left", left) : g_strdup(when);
+	g_autofree char *sub = left ? g_strdup_printf(_("%s left"), left) : g_strdup(when);
 	GtkWidget *s = gtk_label_new(sub);
 	gtk_label_set_xalign(GTK_LABEL(s), 0);
 	gtk_widget_set_margin_start(s, 4);
@@ -389,7 +388,7 @@ static void fill(void)
 			}
 		}
 	if (cont->len) {
-		gtk_box_pack_start(GTK_BOX(now_box), heading("Continue Watching"), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(now_box), heading(_("Continue Watching")), FALSE, FALSE, 0);
 		GtkWidget *f = flow();
 		for (guint k = 0; k < cont->len && k < 8; k++) {
 			gtk_container_add(GTK_CONTAINER(f), card(cont->pdata[k], 236, TRUE));
@@ -410,14 +409,14 @@ static void fill(void)
 	}
 	g_hash_table_destroy(in_continue);
 	if (n) {
-		gtk_box_pack_start(GTK_BOX(now_box), heading("Recently Added"), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(now_box), heading(_("Recently Added")), FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(now_box), f, FALSE, FALSE, 0);
 	} else
 		gtk_widget_destroy(f);
 	if (!gtk_container_get_children(GTK_CONTAINER(now_box))) {
-		gtk_box_pack_start(GTK_BOX(now_box), heading("Nothing to Watch Yet"), FALSE, FALSE, 0);
-		note(now_box, *q ? "Nothing here has that in its name."
-				: "Videos you put in your Videos folder, and screen recordings on your Desktop, show here.");
+		gtk_box_pack_start(GTK_BOX(now_box), heading(_("Nothing to Watch Yet")), FALSE, FALSE, 0);
+		note(now_box, *q ? _("Nothing here has that in its name.")
+				: _("Videos you put in your Videos folder, and screen recordings on your Desktop, show here."));
 	}
 	/* Library: Videos, then Screen Recordings. */
 	for (int part = 0; part < 2; part++) {
@@ -431,14 +430,14 @@ static void fill(void)
 			count++;
 		}
 		if (count) {
-			gtk_box_pack_start(GTK_BOX(lib_box), heading(part ? "Screen Recordings" : "Videos"), FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(lib_box), heading(part ? _("Screen Recordings") : _("Videos")), FALSE, FALSE, 0);
 			gtk_box_pack_start(GTK_BOX(lib_box), g, FALSE, FALSE, 0);
 		} else
 			gtk_widget_destroy(g);
 	}
 	if (!gtk_container_get_children(GTK_CONTAINER(lib_box))) {
-		gtk_box_pack_start(GTK_BOX(lib_box), heading("No Videos"), FALSE, FALSE, 0);
-		note(lib_box, "Put videos in your Videos folder to see them here. Screen recordings appear by themselves.");
+		gtk_box_pack_start(GTK_BOX(lib_box), heading(_("No Videos")), FALSE, FALSE, 0);
+		note(lib_box, _("Put videos in your Videos folder to see them here. Screen recordings appear by themselves."));
 	}
 	gtk_widget_show_all(now_box);
 	gtk_widget_show_all(lib_box);
@@ -476,10 +475,10 @@ static void on_thumb(const char *path)
 
 void open_file_dialog(GtkWindow *parent)
 {
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Open", parent, GTK_FILE_CHOOSER_ACTION_OPEN, "Open", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Open"), parent, GTK_FILE_CHOOSER_ACTION_OPEN, _("Open"), _("Cancel"));
 	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(fc), TRUE);
 	GtkFileFilter *f = gtk_file_filter_new();
-	gtk_file_filter_set_name(f, "Videos and sound");
+	gtk_file_filter_set_name(f, _("Videos and sound"));
 	gtk_file_filter_add_mime_type(f, "video/*");
 	gtk_file_filter_add_mime_type(f, "audio/*");
 	gtk_file_filter_add_pattern(f, "*.m3u");
@@ -502,20 +501,20 @@ void open_file_dialog(GtkWindow *parent)
  * server), the last few kept to choose again. */
 void open_location_dialog(GtkWindow *parent)
 {
-	GtkWidget *d = gtk_dialog_new_with_buttons("Open Location", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Open", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Open Location"), parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Open"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
 	gtk_box_set_spacing(GTK_BOX(box), 8);
-	GtkWidget *l = gtk_label_new("Enter the address of a video or a radio station:");
+	GtkWidget *l = gtk_label_new(_("Enter the address of a video or a radio station:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
 	GtkWidget *combo = gtk_combo_box_text_new_with_entry();
 	for (int i = 0; vset.recent && vset.recent[i]; i++)
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), vset.recent[i]);
 	GtkWidget *entry = gtk_bin_get_child(GTK_BIN(combo));
-	gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "https://");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(entry), _("https://"));
 	gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(entry), 46);
 	/* (an address on the clipboard: offered) */
@@ -551,8 +550,8 @@ void open_location_dialog(GtkWindow *parent)
 /* A folder's videos, one after another (a playlist). */
 void open_folder_dialog(GtkWindow *parent)
 {
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Play a Folder", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-							       "Play", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Play a Folder"), parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+							       _("Play"), _("Cancel"));
 	const char *vids = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
 	if (vids)
 		gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(fc), vids);
@@ -760,7 +759,7 @@ void library_show(void)
 	}
 	win = gtk_application_window_new(app);
 	g_action_map_add_action_entries(G_ACTION_MAP(win), lib_actions, G_N_ELEMENTS(lib_actions), NULL);
-	gtk_window_set_title(GTK_WINDOW(win), "Videos");
+	gtk_window_set_title(GTK_WINDOW(win), _("Videos"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-videos");
 	gtk_window_set_default_size(GTK_WINDOW(win), vset.lib_w, vset.lib_h);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "videos-library");
@@ -777,10 +776,10 @@ void library_show(void)
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-segmented");
-	static const char *const names[2] = {"Watch Now", "Library"}, *const pages[2] = {"now", "library"};
+	static const char *const names[2] = {N_("Watch Now"), N_("Library")}, *const pages[2] = {"now", "library"};
 	GSList *group = NULL;
 	for (int i = 0; i < 2; i++) {
-		tabs[i] = gtk_radio_button_new_with_label(group, names[i]);
+		tabs[i] = gtk_radio_button_new_with_label(group, _(names[i]));
 		group = gtk_radio_button_get_group(GTK_RADIO_BUTTON(tabs[i]));
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(tabs[i]), FALSE);
 		gtk_widget_set_can_focus(tabs[i], FALSE);
@@ -790,7 +789,7 @@ void library_show(void)
 	gtk_widget_set_valign(tb, GTK_ALIGN_CENTER);
 	gtk_box_set_center_widget(GTK_BOX(bar), tb);
 	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 16);
 	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);

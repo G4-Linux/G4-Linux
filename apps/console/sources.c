@@ -22,6 +22,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #define MAX_READ (3 << 20)      /* a log's last 3 MB */
 #define MAX_LINE 4000           /* (a longer line is cut) */
@@ -63,20 +64,20 @@ GPtrArray *sources_find(void)
 	GPtrArray *a = g_ptr_array_new_with_free_func((GDestroyNotify)source_free);
 	char *mine = g_build_filename(g_get_user_data_dir(), "g4linux", NULL);
 	char *session = g_build_filename(mine, "session.log", NULL), *old = g_strconcat(session, ".old", NULL);
-	g_ptr_array_add(a, source_new("Session", session, SRC_FILE, 0));
-	g_ptr_array_add(a, source_new("Kernel", "kernel", SRC_KERNEL, 0));
+	g_ptr_array_add(a, source_new(_("Session"), session, SRC_FILE, 0));
+	g_ptr_array_add(a, source_new(_("Kernel"), "kernel", SRC_KERNEL, 0));
 	if (g_file_test("/var/log/messages", G_FILE_TEST_EXISTS))
-		g_ptr_array_add(a, source_new("System", "/var/log/messages", SRC_FILE, 0));
+		g_ptr_array_add(a, source_new(_("System"), "/var/log/messages", SRC_FILE, 0));
 	if (g_file_test("/var/log/syslog", G_FILE_TEST_EXISTS))
-		g_ptr_array_add(a, source_new("Everything", "/var/log/syslog", SRC_FILE, 0));
+		g_ptr_array_add(a, source_new(_("Everything"), "/var/log/syslog", SRC_FILE, 0));
 	if (g_file_test(old, G_FILE_TEST_EXISTS))
-		g_ptr_array_add(a, source_new("Previous Session", old, SRC_FILE, 1));
+		g_ptr_array_add(a, source_new(_("Previous Session"), old, SRC_FILE, 1));
 	if (g_file_test("/var/log/g4-dm.log", G_FILE_TEST_EXISTS))
-		g_ptr_array_add(a, source_new("Login Window", "/var/log/g4-dm.log", SRC_FILE, 1));
+		g_ptr_array_add(a, source_new(_("Login Window"), "/var/log/g4-dm.log", SRC_FILE, 1));
 	char *xorg = g_build_filename(g_get_user_data_dir(), "xorg", "Xorg.0.log", NULL);
 	const char *x = g_file_test("/var/log/Xorg.0.log", G_FILE_TEST_EXISTS) ? "/var/log/Xorg.0.log" : xorg;
 	if (g_file_test(x, G_FILE_TEST_EXISTS))
-		g_ptr_array_add(a, source_new("X Server", x, SRC_FILE, 1));
+		g_ptr_array_add(a, source_new(_("X Server"), x, SRC_FILE, 1));
 	/* the rest: /var/log's own logs, and ours */
 	const char *dirs[] = {"/var/log", mine};
 	for (int d = 0; d < 2; d++) {
@@ -328,7 +329,7 @@ static void kmsg_record(Source *s, char *rec, gssize n)
 	char when[32];
 	strftime(when, sizeof when, "%H:%M:%S", &tm);
 	GString *line = g_string_new(NULL);
-	g_string_append_printf(line, "%s.%03d kernel: ", when, (int)(((boot_wall + (gint64)usec) % G_USEC_PER_SEC) / 1000));
+	g_string_append_printf(line, _("%s.%03d kernel: "), when, (int)(((boot_wall + (gint64)usec) % G_USEC_PER_SEC) / 1000));
 	g_string_append_len(line, msg, (gssize)ml);
 	int lv = pri & 7;
 	add_line(s->text, s->entries, line->str, line->len, lv <= 3 ? 'E' : lv == 4 ? 'W' : 0);
@@ -401,7 +402,7 @@ static void helper_more(GObject *o, GAsyncResult *res, gpointer u)
 	if (!n) {      /* the helper ended: refused, or its file gone */
 		if (!s->entries->len) {
 			g_free(s->error);
-			s->error = g_strdup("It wasn\xe2\x80\x99t allowed.");
+			s->error = g_strdup(_("It wasn\xe2\x80\x99t allowed."));
 			s->elevated = FALSE;
 			notify(s, 0);
 		}
@@ -443,7 +444,7 @@ void source_unlock(Source *s)
 	g_ptr_array_unref(argv);
 	g_strfreev(el);
 	if (!s->helper) {
-		s->error = g_strdup(e ? e->message : "It couldn\xe2\x80\x99t be read.");
+		s->error = g_strdup(e ? e->message : _("It couldn\xe2\x80\x99t be read."));
 		g_clear_error(&e);
 		notify(s, 0);
 		return;

@@ -10,6 +10,7 @@
 #include "g4save.h"
 #include "fontbook.h"
 #include <ft2build.h>
+#include "g4tr.h"
 #include FT_FREETYPE_H
 #include FT_SFNT_NAMES_H
 #include <fontconfig/fcfreetype.h>
@@ -18,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *const collection_names[COL_N] = {"All Fonts", "Computer", "User", "English", "Fixed Width"};
+const char *const collection_names[COL_N] = {N_("All Fonts"), N_("Computer"), N_("User"), N_("English"), N_("Fixed Width")};
 
 static GPtrArray *families;       /* Family* */
 static GHashTable *by_name;       /* name -> Family* */
@@ -395,7 +396,7 @@ int collections_count(void)
 const char *collection_name(int c)
 {
 	if (c >= 0 && c < COL_N)
-		return collection_names[c];
+		return _(collection_names[c]);
 	Collection *k = coll(c);
 	return k ? k->name : "";
 }
@@ -406,7 +407,7 @@ int collection_new(void)
 	g_autofree char *name = NULL;
 	for (int n = 1;; n++) {
 		g_free(name);
-		name = n == 1 ? g_strdup("New Collection") : g_strdup_printf("New Collection %d", n);
+		name = n == 1 ? g_strdup(_("New Collection")) : g_strdup_printf(_("New Collection %d"), n);
 		gboolean taken = FALSE;
 		for (guint i = 0; i < collections->len && !taken; i++)
 			taken = !g_strcmp0(((Collection *)collections->pdata[i])->name, name);
@@ -508,7 +509,7 @@ gboolean fonts_protected(Family *f, char **why)
 	for (guint i = 0; i < G_N_ELEMENTS(mine) && !r; i++)
 		r = mine[i] && !g_ascii_strcasecmp(f->name, mine[i]);
 	if (r && why)
-		*why = g_strdup_printf("G4 Linux draws its menus, windows or symbols with \xe2\x80\x9c%s\xe2\x80\x9d, so it can\xe2\x80\x99t be turned off.", f->name);
+		*why = g_strdup_printf(_("G4 Linux draws its menus, windows or symbols with \xe2\x80\x9c%s\xe2\x80\x9d, so it can\xe2\x80\x99t be turned off."), f->name);
 	pango_font_description_free(d);
 	g_free(ui);
 	return r;
@@ -625,7 +626,7 @@ gboolean fonts_remove(Family *f, gboolean (*for_good)(gpointer data), gpointer d
 {
 	if (!f->user) {
 		if (err)
-			*err = g_strdup("Only your own fonts can be removed.");
+			*err = g_strdup(_("Only your own fonts can be removed."));
 		return FALSE;
 	}
 	GHashTable *done = g_hash_table_new(g_str_hash, g_str_equal);
@@ -654,7 +655,7 @@ gboolean fonts_remove(Family *f, gboolean (*for_good)(gpointer data), gpointer d
 			} else {
 				ok = FALSE;
 				if (good && err && !*err)          /* (Cancel is no fault) */
-					*err = g_strdup(e ? e->message : "It couldn't be removed.");
+					*err = g_strdup(e ? e->message : _("It couldn't be removed."));
 			}
 			g_clear_error(&e);
 			g_object_unref(file);
@@ -800,12 +801,12 @@ char *face_sfnt_name(Face *f, int id)
 static const struct {
 	const char *code, *name;
 } LANGS[] = {
-	{"en", "English"}, {"mi", "M\xc4\x81ori"}, {"fr", "French"}, {"de", "German"}, {"es", "Spanish"}, {"it", "Italian"},
-	{"pt", "Portuguese"}, {"nl", "Dutch"}, {"sv", "Swedish"}, {"da", "Danish"}, {"nb", "Norwegian"}, {"fi", "Finnish"},
-	{"is", "Icelandic"}, {"pl", "Polish"}, {"cs", "Czech"}, {"hu", "Hungarian"}, {"ro", "Romanian"}, {"tr", "Turkish"},
-	{"el", "Greek"}, {"ru", "Russian"}, {"uk", "Ukrainian"}, {"he", "Hebrew"}, {"ar", "Arabic"}, {"hi", "Hindi"},
-	{"th", "Thai"}, {"vi", "Vietnamese"}, {"zh-cn", "Chinese (Simplified)"}, {"zh-tw", "Chinese (Traditional)"},
-	{"ja", "Japanese"}, {"ko", "Korean"}, {"sm", "Samoan"}, {"to", "Tongan"},
+	{"en", N_("English")}, {"mi", "M\xc4\x81ori"}, {"fr", N_("French")}, {"de", N_("German")}, {"es", N_("Spanish")}, {"it", N_("Italian")},
+	{"pt", N_("Portuguese")}, {"nl", N_("Dutch")}, {"sv", N_("Swedish")}, {"da", N_("Danish")}, {"nb", N_("Norwegian")}, {"fi", N_("Finnish")},
+	{"is", N_("Icelandic")}, {"pl", N_("Polish")}, {"cs", N_("Czech")}, {"hu", N_("Hungarian")}, {"ro", N_("Romanian")}, {"tr", N_("Turkish")},
+	{"el", N_("Greek")}, {"ru", N_("Russian")}, {"uk", N_("Ukrainian")}, {"he", N_("Hebrew")}, {"ar", N_("Arabic")}, {"hi", N_("Hindi")},
+	{"th", N_("Thai")}, {"vi", N_("Vietnamese")}, {"zh-cn", N_("Chinese (Simplified)")}, {"zh-tw", N_("Chinese (Traditional)")},
+	{"ja", N_("Japanese")}, {"ko", N_("Korean")}, {"sm", N_("Samoan")}, {"to", N_("Tongan")},
 };
 
 char *face_languages(Face *f)
@@ -816,7 +817,7 @@ char *face_languages(Face *f)
 	GString *s = g_string_new(NULL);
 	for (guint i = 0; i < G_N_ELEMENTS(LANGS); i++)
 		if (FcLangSetHasLang(ls, (const FcChar8 *)LANGS[i].code) == FcLangEqual)
-			g_string_append_printf(s, "%s%s", s->len ? ", " : "", LANGS[i].name);
+			g_string_append_printf(s, "%s%s", s->len ? ", " : "", _(LANGS[i].name));
 	FcStrSet *all = FcLangSetGetLangs(ls);
 	FcStrList *l = FcStrListCreate(all);
 	int n = 0;
@@ -825,6 +826,6 @@ char *face_languages(Face *f)
 	FcStrListDone(l);
 	FcStrSetDestroy(all);
 	if (n > 12)
-		g_string_append_printf(s, "%s%d languages in all", s->len ? "; " : "", n);
+		g_string_append_printf(s, _("%s%d languages in all"), s->len ? "; " : "", n);
 	return g_string_free(s, !s->len);
 }

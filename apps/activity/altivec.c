@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #ifndef ACT_ALTIVEC
 #define ACT_ALTIVEC "/usr/libexec/g4linux/g4-activity-altivec"
@@ -43,6 +44,13 @@ static void close_pipes(void)
 		close(from);
 	to = from = -1;
 }
+
+#if 0   /* what the helper says, for the translators: it speaks English, and panels.c translates it */
+N_("Linux's counters for its processor aren't there")
+N_("Linux has no counter driver for its processor, a 7400 or 7410, yet")
+N_("its processor isn't a G4 whose counters this knows")
+N_("the sample ring couldn't be mapped")
+#endif
 
 /* Why there are no counters, if it said so ("no REASON"): not asked again. */
 static void heard_no(void)
@@ -85,7 +93,7 @@ void altivec_start(void)
 	if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
 				      &child, &to, &from, NULL, &e)) {
 		g_clear_error(&e);
-		g_strlcpy(sys.altivec_why, "Its helper isn't installed", sizeof sys.altivec_why);
+		g_strlcpy(sys.altivec_why, N_("Its helper isn't installed"), sizeof sys.altivec_why);
 		given_up = TRUE;
 		child = 0;
 		return;

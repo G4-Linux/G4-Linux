@@ -107,7 +107,7 @@ static gboolean untouched(Doc *d)
 static char *untitled_name(void)
 {
 	for (int n = 1;; n++) {
-		char *s = n == 1 ? g_strdup("Untitled") : g_strdup_printf("Untitled %d", n);
+		char *s = n == 1 ? g_strdup(_("Untitled")) : g_strdup_printf(_("Untitled %d"), n);
 		gboolean used = FALSE;
 		GList *docs = all_docs();
 		for (GList *l = docs; l && !used; l = l->next)
@@ -135,7 +135,7 @@ static void tell(GtkWindow *parent, const char *what, const char *why)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", what);
 	if (why)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
-	gtk_window_set_title(GTK_WINDOW(m), "Text");
+	gtk_window_set_title(GTK_WINDOW(m), _("Text"));
 	gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 }
@@ -147,7 +147,7 @@ static int ask(GtkWindow *parent, const char *what, const char *why, ...)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
 	if (why)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
-	gtk_window_set_title(GTK_WINDOW(m), "Text");
+	gtk_window_set_title(GTK_WINDOW(m), _("Text"));
 	va_list ap;
 	va_start(ap, why);
 	const char *label;
@@ -231,7 +231,7 @@ static void fill_recent(void)
 		n++;
 	}
 	g_list_free_full(items, (GDestroyNotify)gtk_recent_info_unref);
-	g_menu_append(clear, "Clear Menu", "app.clear-recent");
+	g_menu_append(clear, _("Clear Menu"), "app.clear-recent");
 	g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(text_app), "clear-recent")), n > 0);
 	g_menu_append_section(menu, NULL, G_MENU_MODEL(files));
 	g_menu_append_section(menu, NULL, G_MENU_MODEL(clear));
@@ -405,12 +405,8 @@ static void doc_title(Doc *d)
 static void doc_status(Doc *d)
 {
 	if (d->loading) {
-		char s[64];
 		int pc = d->feed_len ? (int)(d->feed_at * 100 / d->feed_len) : 0;
-		if (d->feed_len)
-			g_snprintf(s, sizeof s, "Opening…  %d%%", pc);
-		else
-			g_snprintf(s, sizeof s, "Opening…");
+		g_autofree char *s = d->feed_len ? g_strdup_printf(_("Opening…  %d%%"), pc) : g_strdup(_("Opening…"));
 		gtk_label_set_text(GTK_LABEL(d->status_left), s);
 		return;
 	}
@@ -420,7 +416,7 @@ static void doc_status(Doc *d)
 		g_string_append_printf(s, "%s  ·  ", gtk_source_language_get_name(l));
 	g_string_append_printf(s, "%s  ·  %s", enc_short(d->fmt.enc), eol_short(d->fmt.eol));
 	if (d->readonly)
-		g_string_append(s, "  ·  Read Only");
+		g_string_append(s, _("  ·  Read Only"));
 	gtk_label_set_text(GTK_LABEL(d->status_left), s->str);
 	g_string_free(s, TRUE);
 }
@@ -436,8 +432,7 @@ static void doc_position(Doc *d)
 		return;
 	d->last_line = line;
 	d->last_col = col;
-	char s[64];
-	g_snprintf(s, sizeof s, "Line %d, Column %d", line, col);
+	g_autofree char *s = g_strdup_printf(_("Line %d, Column %d"), line, col);
 	gtk_label_set_text(GTK_LABEL(d->status_right), s);
 }
 
@@ -510,7 +505,7 @@ static gboolean doc_read_rich(Doc *d, const char *path, GtkWindow *parent)
 	gsize len = 0;
 	if (!g_file_get_contents(path, &data, &len, &err)) {
 		g_autofree char *name = g_filename_display_basename(path);
-		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be opened."), name);
 		tell(parent, what, err->message);
 		return FALSE;
 	}
@@ -522,7 +517,7 @@ static gboolean doc_read_rich(Doc *d, const char *path, GtkWindow *parent)
 	gtk_source_buffer_end_not_undoable_action(d->buf);
 	if (!ok) {
 		g_autofree char *name = g_filename_display_basename(path);
-		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be opened."), name);
 		tell(parent, what, err->message);
 		return FALSE;
 	}
@@ -550,7 +545,7 @@ static gboolean doc_read(Doc *d, const char *path, Enc force, GtkWindow *parent)
 	g_autofree char *text = file_load(path, force, &len, &fmt, &err);
 	if (!text) {
 		g_autofree char *name = g_filename_display_basename(path);
-		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be opened."), name);
 		tell(parent, what, err->message);
 		return FALSE;
 	}
@@ -683,7 +678,7 @@ static void load_done(GObject *src, GAsyncResult *res, gpointer data)
 	if (!ok) {
 		loading(d, FALSE);
 		g_autofree char *name = g_filename_display_basename(l->path);
-		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be opened.", name);
+		g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be opened."), name);
 		tell(d->win, what, err->message);
 		if (l->fresh) {
 			gtk_widget_destroy(GTK_WIDGET(d->win));
@@ -771,7 +766,7 @@ static gboolean doc_write(Doc *d, const char *path)
 		g_autoptr(GError) err = NULL;
 		if (!g_file_set_contents(path, rtf, (gssize)len, &err)) {
 			g_autofree char *name = g_filename_display_basename(path);
-			g_autofree char *what = g_strdup_printf("The document “%s” couldn't be saved.", name);
+			g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be saved."), name);
 			tell(d->win, what, err->message);
 			return FALSE;
 		}
@@ -782,18 +777,18 @@ static gboolean doc_write(Doc *d, const char *path)
 			break;
 		g_autofree char *name = g_filename_display_basename(path);
 		if (g_error_matches(err, G_CONVERT_ERROR, G_CONVERT_ERROR_ILLEGAL_SEQUENCE)) {
-			g_autofree char *what = g_strdup_printf("“%s” has characters %s can't hold.", name,
+			g_autofree char *what = g_strdup_printf(_("“%s” has characters %s can't hold."), name,
 								enc_name(d->fmt.enc));
-			g_autofree char *why = g_strdup_printf("%s Save it as Unicode (UTF-8) instead? "
-							       "Newer programs all read it.", err->message);
-			if (ask(d->win, what, why, "Cancel", GTK_RESPONSE_CANCEL, "Save as UTF-8", GTK_RESPONSE_ACCEPT,
+			g_autofree char *why = g_strdup_printf(_("%s Save it as Unicode (UTF-8) instead? "
+							       "Newer programs all read it."), err->message);
+			if (ask(d->win, what, why, _("Cancel"), GTK_RESPONSE_CANCEL, _("Save as UTF-8"), GTK_RESPONSE_ACCEPT,
 				NULL) != GTK_RESPONSE_ACCEPT)
 				return FALSE;
 			d->fmt.enc = ENC_UTF8;
 			d->fmt.bom = FALSE;
 			continue;
 		}
-		g_autofree char *what = g_strdup_printf("The document “%s” couldn't be saved.", name);
+		g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be saved."), name);
 		tell(d->win, what, err->message);
 		return FALSE;
 	}
@@ -840,8 +835,8 @@ static gboolean doc_save_as(Doc *d)
 {
 	if (d->loading)
 		return FALSE;
-	GtkWidget *dlg = gtk_file_chooser_dialog_new("Save As", d->win, GTK_FILE_CHOOSER_ACTION_SAVE,
-						     "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *dlg = gtk_file_chooser_dialog_new(_("Save As"), d->win, GTK_FILE_CHOOSER_ACTION_SAVE,
+						     _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Save"), GTK_RESPONSE_ACCEPT, NULL);
 	GtkFileChooser *fc = GTK_FILE_CHOOSER(dlg);
 	g_signal_connect(dlg, "map-event", G_CALLBACK(fit_screen), NULL);
 	gtk_file_chooser_set_do_overwrite_confirmation(fc, TRUE);
@@ -891,10 +886,10 @@ static gboolean doc_may_close(Doc *d)
 	if (d->asking)
 		return FALSE;
 	gtk_window_present(d->win);
-	g_autofree char *what = g_strdup_printf("Do you want to save the changes you made in “%s”?", d->name);
+	g_autofree char *what = g_strdup_printf(_("Do you want to save the changes you made in “%s”?"), d->name);
 	d->asking = TRUE;
-	int r = ask(d->win, what, "Your changes will be lost if you don't save them.",
-		    "_Don't Save", GTK_RESPONSE_REJECT, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT,
+	int r = ask(d->win, what, _("Your changes will be lost if you don't save them."),
+		    _("_Don't Save"), GTK_RESPONSE_REJECT, _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Save"), GTK_RESPONSE_ACCEPT,
 		    NULL);
 	d->asking = FALSE;
 	if (r == GTK_RESPONSE_REJECT)
@@ -961,7 +956,7 @@ static void on_active(GObject *o, GParamSpec *p, Doc *d)
 		reload(d);
 		return;
 	}
-	g_autofree char *msg = g_strdup_printf("“%s” was changed by another program.", d->name);
+	g_autofree char *msg = g_strdup_printf(_("“%s” was changed by another program."), d->name);
 	gtk_label_set_text(GTK_LABEL(d->info_label), msg);
 	gtk_widget_show(d->info);
 }
@@ -1034,7 +1029,7 @@ static void kind_menu(Doc *d)
 	shown = rich;
 	GMenu *m = g4_menu_part(text_app, "kind");
 	g_menu_remove_all(m);
-	GMenuItem *it = g_menu_item_new(rich ? "Make Plain Text" : "Make Rich Text", "win.rich-text");
+	GMenuItem *it = g_menu_item_new(rich ? _("Make Plain Text") : _("Make Rich Text"), "win.rich-text");
 	g_menu_item_set_attribute(it, "accel", "s", "<Primary><Shift>t");
 	g_menu_append_item(m, it);
 	g_object_unref(it);
@@ -1063,9 +1058,9 @@ static void cmd_rich(Doc *d)
 	if (d->loading || d->big)
 		return;
 	if (d->rich) {
-		if (ask(d->win, "Convert this document to plain text?",
-			"Making it plain loses all its text styles (such as fonts and colours) and its paragraph formats.",
-			"Cancel", GTK_RESPONSE_CANCEL, "OK", GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
+		if (ask(d->win, _("Convert this document to plain text?"),
+			_("Making it plain loses all its text styles (such as fonts and colours) and its paragraph formats."),
+			_("Cancel"), GTK_RESPONSE_CANCEL, _("OK"), GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
 			return;
 		rich_off(d);
 		rename_for(d, ".txt");
@@ -1105,14 +1100,11 @@ static void find_count(Doc *d)
 	GtkTextIter s, e;
 	gtk_text_buffer_get_selection_bounds(tb(d), &s, &e);
 	int at = n > 0 ? gtk_source_search_context_get_occurrence_position(d->search, &s, &e) : 0;
-	char buf[64] = "";
-	if (n == 0)
-		g_snprintf(buf, sizeof buf, "Not found");
-	else if (n > 0 && at > 0)
-		g_snprintf(buf, sizeof buf, "%d of %d", at, n);
-	else if (n > 0)
-		g_snprintf(buf, sizeof buf, "%d found", n);
-	gtk_label_set_text(GTK_LABEL(d->find_count), buf);
+	g_autofree char *found = n == 0 ? g_strdup(_("Not found"))
+				 : n > 0 && at > 0 ? g_strdup_printf(_("%d of %d"), at, n)
+				 : n > 0 ? g_strdup_printf(P_("%d found", "%d found", n), n)
+					 : g_strdup("");
+	gtk_label_set_text(GTK_LABEL(d->find_count), found);
 }
 
 static void on_count(GObject *o, GParamSpec *p, Doc *d) { (void)o; (void)p; find_count(d); }
@@ -1233,9 +1225,8 @@ static void replace_all(Doc *d)
 	g_autoptr(GError) err = NULL;
 	guint n = gtk_source_search_context_replace_all(d->search, gtk_entry_get_text(GTK_ENTRY(d->replace_entry)),
 							-1, &err);
-	char buf[64];
-	g_snprintf(buf, sizeof buf, n == 1 ? "Replaced 1" : "Replaced %u", n);
-	gtk_label_set_text(GTK_LABEL(d->find_count), n ? buf : "Not found");
+	g_autofree char *done = g_strdup_printf(P_("Replaced %u", "Replaced %u", n), n);
+	gtk_label_set_text(GTK_LABEL(d->find_count), n ? done : _("Not found"));
 	d->replaced = n > 0;
 }
 
@@ -1284,15 +1275,15 @@ static GtkWidget *find_bar(Doc *d)
 	GtkSizeGroup *ends = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
 
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	d->replace_check = gtk_check_button_new_with_label("Replace");
+	d->replace_check = gtk_check_button_new_with_label(_("Replace"));
 	g_signal_connect(d->replace_check, "toggled", G_CALLBACK(on_replace_toggled), d);
-	d->case_check = gtk_check_button_new_with_label("Match Case");
+	d->case_check = gtk_check_button_new_with_label(_("Match Case"));
 	g_signal_connect(d->case_check, "toggled", G_CALLBACK(on_case), d);
 	gtk_box_pack_start(GTK_BOX(row), d->replace_check, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), d->case_check, FALSE, FALSE, 0);
 	d->find_entry = gtk_search_entry_new();
 	gtk_entry_set_width_chars(GTK_ENTRY(d->find_entry), 18);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(d->find_entry), "Find");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(d->find_entry), _("Find"));
 	g_signal_connect(d->find_entry, "search-changed", G_CALLBACK(on_find_changed), d);
 	g_signal_connect(d->find_entry, "key-press-event", G_CALLBACK(on_find_key), d);
 	d->find_count = gtk_label_new("");
@@ -1302,12 +1293,12 @@ static GtkWidget *find_bar(Doc *d)
 	GtkWidget *ends1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *pair = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pair), "linked");
-	gtk_box_pack_start(GTK_BOX(pair), small_button("◀", "Previous (Shift-Return)", G_CALLBACK(on_find_prev), d),
+	gtk_box_pack_start(GTK_BOX(pair), small_button("◀", _("Previous (Shift-Return)"), G_CALLBACK(on_find_prev), d),
 			   FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(pair), small_button("▶", "Next (Return)", G_CALLBACK(on_find_next), d),
+	gtk_box_pack_start(GTK_BOX(pair), small_button("▶", _("Next (Return)"), G_CALLBACK(on_find_next), d),
 			   FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ends1), pair, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(ends1), small_button("Done", NULL, G_CALLBACK(on_find_done), d), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(ends1), small_button(_("Done"), NULL, G_CALLBACK(on_find_done), d), FALSE, FALSE, 0);
 	gtk_size_group_add_widget(ends, ends1);
 	gtk_box_pack_end(GTK_BOX(row), ends1, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(row), d->find_entry, FALSE, FALSE, 0);
@@ -1317,12 +1308,12 @@ static GtkWidget *find_bar(Doc *d)
 	d->replace_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	d->replace_entry = gtk_entry_new();
 	gtk_entry_set_width_chars(GTK_ENTRY(d->replace_entry), 18);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(d->replace_entry), "Replace with");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(d->replace_entry), _("Replace with"));
 	g_signal_connect(d->replace_entry, "key-press-event", G_CALLBACK(on_find_key), d);
 	GtkWidget *ends2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	gtk_box_pack_start(GTK_BOX(ends2), small_button("Replace", "Replace this one, and find the next (Return)",
+	gtk_box_pack_start(GTK_BOX(ends2), small_button(_("Replace"), _("Replace this one, and find the next (Return)"),
 							G_CALLBACK(on_replace), d), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(ends2), small_button("All", "Replace every one", G_CALLBACK(on_replace_all), d),
+	gtk_box_pack_start(GTK_BOX(ends2), small_button(_("All"), _("Replace every one"), G_CALLBACK(on_replace_all), d),
 			   FALSE, FALSE, 0);
 	gtk_size_group_add_widget(ends, ends2);
 	g_object_unref(ends);
@@ -1351,14 +1342,14 @@ static void go_to_line(Doc *d, int line)
 
 static void cmd_goto(Doc *d)
 {
-	GtkWidget *dlg = gtk_dialog_new_with_buttons("Go to Line", d->win,
+	GtkWidget *dlg = gtk_dialog_new_with_buttons(_("Go to Line"), d->win,
 						     GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						     "_Cancel", GTK_RESPONSE_CANCEL, "_Go", GTK_RESPONSE_ACCEPT, NULL);
+						     _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Go"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	g_object_set(box, "margin", 12, NULL);
 	int lines = gtk_text_buffer_get_line_count(tb(d));
-	g_autofree char *label = g_strdup_printf("Line (1 to %d):", lines);
+	g_autofree char *label = g_strdup_printf(_("Line (1 to %d):"), lines);
 	GtkWidget *entry = gtk_entry_new();
 	gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(entry), 8);
@@ -1393,8 +1384,8 @@ static void cmd_revert(Doc *d)
 {
 	if (!d->exists || !edited(d))
 		return;
-	g_autofree char *what = g_strdup_printf("Revert “%s” to the version last saved?", d->name);
-	if (ask(d->win, what, "Your current changes will be lost.", "_Cancel", GTK_RESPONSE_CANCEL, "_Revert",
+	g_autofree char *what = g_strdup_printf(_("Revert “%s” to the version last saved?"), d->name);
+	if (ask(d->win, what, _("Your current changes will be lost."), _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Revert"),
 		GTK_RESPONSE_ACCEPT, NULL) == GTK_RESPONSE_ACCEPT)
 		reload(d);
 }
@@ -1516,7 +1507,7 @@ static gboolean mono_only(const PangoFontFamily *family, const PangoFontFace *fa
  * one, every plain window's. */
 static void cmd_font_rich(Doc *d)
 {
-	GtkWidget *dlg = gtk_font_chooser_dialog_new("Font", d->win);
+	GtkWidget *dlg = gtk_font_chooser_dialog_new(_("Font"), d->win);
 	GtkFontChooser *fc = GTK_FONT_CHOOSER(dlg);
 	gtk_font_chooser_set_level(fc, GTK_FONT_CHOOSER_LEVEL_FAMILY | GTK_FONT_CHOOSER_LEVEL_SIZE);
 	g_autofree char *fam = desktop_family();
@@ -1539,7 +1530,7 @@ static void cmd_font(Doc *d)
 		cmd_font_rich(d);
 		return;
 	}
-	GtkWidget *dlg = gtk_font_chooser_dialog_new(settings.mono ? "Fixed-Width Font" : "Font", d->win);
+	GtkWidget *dlg = gtk_font_chooser_dialog_new(settings.mono ? _("Fixed-Width Font") : _("Font"), d->win);
 	GtkFontChooser *fc = GTK_FONT_CHOOSER(dlg);
 	gtk_font_chooser_set_level(fc, GTK_FONT_CHOOSER_LEVEL_FAMILY | GTK_FONT_CHOOSER_LEVEL_SIZE);
 	if (settings.mono)
@@ -1666,9 +1657,9 @@ static void act_reopen(GSimpleAction *a, GVariant *v, gpointer data)
 	if (e < 0 || e > ENC_MAC_ROMAN || !d->path || !d->exists || d->loading)
 		return;
 	if (edited(d)) {
-		g_autofree char *what = g_strdup_printf("Reopen “%s” in another encoding?", d->name);
-		if (ask(d->win, what, "Your changes since it was saved will be lost.", "_Cancel", GTK_RESPONSE_CANCEL,
-			"_Reopen", GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
+		g_autofree char *what = g_strdup_printf(_("Reopen “%s” in another encoding?"), d->name);
+		if (ask(d->win, what, _("Your changes since it was saved will be lost."), _("_Cancel"), GTK_RESPONSE_CANCEL,
+			_("_Reopen"), GTK_RESPONSE_ACCEPT, NULL) != GTK_RESPONSE_ACCEPT)
 			return;
 	}
 	g_autofree char *path = g_strdup(d->path);
@@ -1826,7 +1817,7 @@ static void menus_install(void)
 	fill_choices("eol", "win.eol", EOL_COUNT, eol_label);
 	fill_choices("enc", "win.enc", ENC_UTF16LE + 1, enc_label);
 	fill_choices("reopen", "win.reopen", ENC_MAC_ROMAN + 1, enc_label);
-	g_menu_append(g4_menu_part(text_app, "recent"), "Clear Menu", "app.clear-recent");
+	g_menu_append(g4_menu_part(text_app, "recent"), _("Clear Menu"), "app.clear-recent");
 	kind_menu(NULL);
 }
 
@@ -2001,7 +1992,7 @@ static Doc *doc_new(void)
 	d->find = find_bar(d);
 	gtk_box_pack_start(GTK_BOX(box), d->find, FALSE, FALSE, 0);
 
-	d->info = gtk_info_bar_new_with_buttons("_Reload", 1, "_Keep Mine", 2, NULL);
+	d->info = gtk_info_bar_new_with_buttons(_("_Reload"), 1, _("_Keep Mine"), 2, NULL);
 	gtk_info_bar_set_message_type(GTK_INFO_BAR(d->info), GTK_MESSAGE_INFO);
 	d->info_label = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(d->info_label), 0);
@@ -2101,8 +2092,8 @@ void text_new_window(void)
 
 static void cmd_open(Doc *d)
 {
-	GtkWidget *dlg = gtk_file_chooser_dialog_new("Open", d ? d->win : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
-						     "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *dlg = gtk_file_chooser_dialog_new(_("Open"), d ? d->win : NULL, GTK_FILE_CHOOSER_ACTION_OPEN,
+						     _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Open"), GTK_RESPONSE_ACCEPT, NULL);
 	GtkFileChooser *fc = GTK_FILE_CHOOSER(dlg);
 	g_signal_connect(dlg, "map-event", G_CALLBACK(fit_screen), NULL);
 	gtk_file_chooser_set_select_multiple(fc, TRUE);
@@ -2128,7 +2119,7 @@ void text_open(GFile *file)
 	Doc *front = front_doc();
 	if (!path) {
 		g_autofree char *uri = g_file_get_uri(file);
-		tell(front ? front->win : NULL, "Text opens files on this computer only.", uri);
+		tell(front ? front->win : NULL, _("Text opens files on this computer only."), uri);
 		return;
 	}
 	GList *docs = all_docs();
@@ -2144,8 +2135,8 @@ void text_open(GFile *file)
 
 	if (g_file_test(path, G_FILE_TEST_IS_DIR)) {
 		g_autofree char *name = g_filename_display_basename(path);
-		g_autofree char *what = g_strdup_printf("“%s” is a folder.", name);
-		tell(front ? front->win : NULL, what, "Text opens files: choose one in the folder.");
+		g_autofree char *what = g_strdup_printf(_("“%s” is a folder."), name);
+		tell(front ? front->win : NULL, what, _("Text opens files: choose one in the folder."));
 		return;
 	}
 	Doc *d = untouched(front) ? front : NULL;

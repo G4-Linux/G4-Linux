@@ -33,10 +33,10 @@ static const struct {
 	const char *title;
 	int store_col, width;
 } VCOLS[N_V] = {
-	{"Process Name", C_KEY, 230}, {"% CPU", C_CPU, 70}, {"CPU Time", C_TIME, 86}, {"Threads", C_THREADS, 70},
-	{"Memory", C_MEM, 92}, {"Private Memory", C_PRIV, 116}, {"Shared Memory", C_SHARED, 112},
-	{"Energy Impact", C_ENERGY, 108}, {"Avg Energy Impact", C_AVG, 136}, {"Bytes Written", C_WRITTEN, 112},
-	{"Bytes Read", C_READ, 100}, {"PID", C_PID, 64}, {"User", C_USER, 96}, {"% AltiVec", C_ALTIVEC, 84},
+	{N_("Process Name"), C_KEY, 230}, {N_("% CPU"), C_CPU, 70}, {N_("CPU Time"), C_TIME, 86}, {N_("Threads"), C_THREADS, 70},
+	{N_("Memory"), C_MEM, 92}, {N_("Private Memory"), C_PRIV, 116}, {N_("Shared Memory"), C_SHARED, 112},
+	{N_("Energy Impact"), C_ENERGY, 108}, {N_("Avg Energy Impact"), C_AVG, 136}, {N_("Bytes Written"), C_WRITTEN, 112},
+	{N_("Bytes Read"), C_READ, 100}, {N_("PID"), C_PID, 64}, {N_("User"), C_USER, 96}, {N_("% AltiVec"), C_ALTIVEC, 84},
 };
 
 /* Each view's columns, in order, and what it sorts by at first. The Network view has
@@ -50,8 +50,8 @@ static const int TAB_COLS[N_TABS][8] = {
 	{V_NAME, V_CPU, V_THREADS, V_PID, V_USER, -1},
 };
 static const int TAB_SORT[N_TABS] = {C_CPU, C_MEM, C_ENERGY, C_WRITTEN, C_CPU};
-static const char *TAB_NAMES[N_TABS] = {"CPU", "Memory", "Energy", "Disk", "Network"};
-static const char *SHOW_TITLES[3] = {"My Processes", "All Processes", "Other Users' Processes"};
+static const char *TAB_NAMES[N_TABS] = {N_("CPU"), N_("Memory"), N_("Energy"), N_("Disk"), N_("Network")};
+static const char *SHOW_TITLES[3] = {N_("My Processes"), N_("All Processes"), N_("Other Users' Processes")};
 static const char *const SHOW_KEYS[3] = {"mine", "all", "others"};     /* (activity.conf's "processes") */
 
 /* What a row shows, to set only what has changed. The rows are places in the table,
@@ -102,23 +102,33 @@ void act_add_class(GtkWidget *w, const char *c)
 	gtk_style_context_add_class(gtk_widget_get_style_context(w), c);
 }
 
+/* Its decimal point as the region writes it ("1,5" in Germany), in place: for the eye, never for a program. */
+char *for_eye(char *s)
+{
+	const char *sign = g4_decimal();
+	char *dot = *sign != '.' && !sign[1] ? strchr(s, '.') : NULL;
+	if (dot)
+		*dot = *sign;
+	return s;
+}
+
 char *format_bytes(double b)
 {
 	if (b < 1024)
-		return g_strdup_printf("%.0f bytes", b);
+		return g_strdup_printf(_("%.0f bytes"), b);
 	if (b < 1024 * 1024)
-		return g_strdup_printf("%.1f KB", b / 1024);
+		return for_eye(g_strdup_printf("%.1f KB", b / 1024));
 	if (b < 1024.0 * 1024 * 1024)
-		return g_strdup_printf("%.1f MB", b / (1024 * 1024));
-	return g_strdup_printf("%.2f GB", b / (1024.0 * 1024 * 1024));
+		return for_eye(g_strdup_printf("%.1f MB", b / (1024 * 1024)));
+	return for_eye(g_strdup_printf("%.2f GB", b / (1024.0 * 1024 * 1024)));
 }
 
 char *format_time(double s)
 {
 	if (s < 60)
-		return g_strdup_printf("%.2f", s);
+		return for_eye(g_strdup_printf("%.2f", s));
 	if (s < 3600)
-		return g_strdup_printf("%d:%05.2f", (int)(s / 60), fmod(s, 60));
+		return for_eye(g_strdup_printf("%d:%05.2f", (int)(s / 60), fmod(s, 60)));
 	return g_strdup_printf("%d:%02d:%02d", (int)(s / 3600), (int)fmod(s / 60, 60), (int)fmod(s, 60));
 }
 
@@ -565,6 +575,7 @@ static void cell_text(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel 
 	case V_ALTIVEC:
 		gtk_tree_model_get(m, it, VCOLS[v].store_col, &d, -1);
 		snprintf(s, sizeof s, "%.1f", d);
+		for_eye(s);
 		break;
 	case V_TIME:
 		gtk_tree_model_get(m, it, C_TIME, &d, -1);
@@ -627,7 +638,7 @@ static void on_heading(GtkTreeViewColumn *c, gpointer data)
 
 static void sync_title(void)
 {
-	g_autofree char *t = g_strdup_printf("Activity Monitor (%s)", SHOW_TITLES[W.show]);
+	g_autofree char *t = g_strdup_printf(_("Activity Monitor (%s)"), _(SHOW_TITLES[W.show]));
 	gtk_window_set_title(W.win, t);
 }
 
@@ -791,7 +802,7 @@ static void radio_items(GtkWidget *menu, const char *const *labels, const int *v
 {
 	GSList *group = NULL;
 	for (int i = 0; i < n; i++) {
-		GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, labels[i]);
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, _(labels[i]));
 		group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), values[i] == current);
 		g_signal_connect(mi, "toggled", cb, GINT_TO_POINTER(values[i]));
@@ -817,16 +828,16 @@ static GtkWidget *action_menu(void)
 	unsigned long long start;
 	gboolean any = selected(&pid, &start);
 	GtkWidget *m = gtk_menu_new();
-	menu_item(m, "Inspect Process", G_CALLBACK(on_inspect_item), GDK_KEY_i, GDK_CONTROL_MASK, any);
-	menu_item(m, "Quit Process…", G_CALLBACK(on_quit_item), GDK_KEY_q, GDK_CONTROL_MASK | GDK_MOD1_MASK, any);
-	menu_item(m, "Send Signal to Process…", G_CALLBACK(on_signal_item), 0, 0, any);
+	menu_item(m, _("Inspect Process"), G_CALLBACK(on_inspect_item), GDK_KEY_i, GDK_CONTROL_MASK, any);
+	menu_item(m, _("Quit Process…"), G_CALLBACK(on_quit_item), GDK_KEY_q, GDK_CONTROL_MASK | GDK_MOD1_MASK, any);
+	menu_item(m, _("Send Signal to Process…"), G_CALLBACK(on_signal_item), 0, 0, any);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 	static const int shows[] = {SHOW_MINE, SHOW_ALL, SHOW_OTHERS};
 	radio_items(m, SHOW_TITLES, shows, 3, W.show, G_CALLBACK(on_show_item));
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	GtkWidget *upd = menu_item(m, "Update Frequency", NULL, 0, 0, TRUE);
+	GtkWidget *upd = menu_item(m, _("Update Frequency"), NULL, 0, 0, TRUE);
 	GtkWidget *sub = gtk_menu_new();
-	static const char *ilabels[] = {"Very Often (1 sec)", "Often (2 sec)", "Normally (5 sec)"};
+	static const char *ilabels[] = {N_("Very Often (1 sec)"), N_("Often (2 sec)"), N_("Normally (5 sec)")};
 	static const int ivals[] = {1, 2, 5};
 	radio_items(sub, ilabels, ivals, 3, W.interval, G_CALLBACK(on_interval_item));
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(upd), sub);
@@ -858,9 +869,9 @@ static gboolean on_tree_press(GtkWidget *wd, GdkEventButton *e, gpointer u)
 	gtk_tree_selection_select_path(W.sel, path);
 	gtk_tree_path_free(path);
 	GtkWidget *m = gtk_menu_new();
-	menu_item(m, "Inspect Process", G_CALLBACK(on_inspect_item), GDK_KEY_i, GDK_CONTROL_MASK, TRUE);
-	menu_item(m, "Quit Process…", G_CALLBACK(on_quit_item), 0, 0, TRUE);
-	menu_item(m, "Send Signal to Process…", G_CALLBACK(on_signal_item), 0, 0, TRUE);
+	menu_item(m, _("Inspect Process"), G_CALLBACK(on_inspect_item), GDK_KEY_i, GDK_CONTROL_MASK, TRUE);
+	menu_item(m, _("Quit Process…"), G_CALLBACK(on_quit_item), 0, 0, TRUE);
+	menu_item(m, _("Send Signal to Process…"), G_CALLBACK(on_signal_item), 0, 0, TRUE);
 	gtk_widget_show_all(m);
 	gtk_menu_attach_to_widget(GTK_MENU(m), GTK_WIDGET(W.win), NULL);
 	g_signal_connect(m, "deactivate", G_CALLBACK(on_menu_gone), NULL);
@@ -1069,7 +1080,7 @@ static GtkWidget *tool_button(int kind, const char *tip)
 static GtkTreeViewColumn *table_column(int v)
 {
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
-	gtk_tree_view_column_set_title(c, VCOLS[v].title);
+	gtk_tree_view_column_set_title(c, _(VCOLS[v].title));
 	gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
 	gtk_tree_view_column_set_fixed_width(c, VCOLS[v].width);
 	gtk_tree_view_column_set_resizable(c, TRUE);
@@ -1096,9 +1107,9 @@ static GtkWidget *toolbar(void)
 {
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	act_add_class(tb, "g4-toolbar");
-	W.stop = tool_button(GLYPH_STOP, "Quit the selected process (Ctrl-Alt-Q)");
-	W.info = tool_button(GLYPH_INFO, "Inspect the selected process (Ctrl-I)");
-	W.gear = tool_button(GLYPH_GEAR, "Inspect, quit or signal a process; which processes to show");
+	W.stop = tool_button(GLYPH_STOP, _("Quit the selected process (Ctrl-Alt-Q)"));
+	W.info = tool_button(GLYPH_INFO, _("Inspect the selected process (Ctrl-I)"));
+	W.gear = tool_button(GLYPH_GEAR, _("Inspect, quit or signal a process; which processes to show"));
 	g_signal_connect(W.stop, "clicked", G_CALLBACK(on_stop_btn), NULL);
 	g_signal_connect(W.info, "clicked", G_CALLBACK(on_info_btn), NULL);
 	g_signal_connect(W.gear, "clicked", G_CALLBACK(on_gear), NULL);
@@ -1113,11 +1124,11 @@ static GtkWidget *toolbar(void)
 	gtk_widget_set_valign(seg, GTK_ALIGN_CENTER);
 	GSList *group = NULL;
 	for (int t = 0; t < N_TABS; t++) {
-		W.seg[t] = gtk_radio_button_new_with_label(group, TAB_NAMES[t]);
+		W.seg[t] = gtk_radio_button_new_with_label(group, _(TAB_NAMES[t]));
 		group = gtk_radio_button_get_group(GTK_RADIO_BUTTON(W.seg[t]));
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(W.seg[t]), FALSE);
 		gtk_widget_set_focus_on_click(W.seg[t], FALSE);
-		g_autofree char *tip = g_strdup_printf("%s (Ctrl-%d)", TAB_NAMES[t], t + 1);
+		g_autofree char *tip = g_strdup_printf(_("%s (Ctrl-%d)"), _(TAB_NAMES[t]), t + 1);
 		gtk_widget_set_tooltip_text(W.seg[t], tip);
 		g_signal_connect(W.seg[t], "toggled", G_CALLBACK(on_segment), GINT_TO_POINTER(t));
 		gtk_box_pack_start(GTK_BOX(seg), W.seg[t], FALSE, FALSE, 0);
@@ -1125,7 +1136,7 @@ static GtkWidget *toolbar(void)
 	gtk_box_set_center_widget(GTK_BOX(tb), seg);
 
 	W.search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(W.search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(W.search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(W.search), 20);
 	gtk_widget_set_valign(W.search, GTK_ALIGN_CENTER);
 	g_signal_connect(W.search, "search-changed", G_CALLBACK(on_search), NULL);

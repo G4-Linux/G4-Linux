@@ -35,7 +35,7 @@ static void on_take_out_item(GtkMenuItem *mi, Win *w);
 static void set_title(Win *w)
 {
 	int n = fonts_count(w->collection);
-	char *t = g_strdup_printf("%s (%d Font%s)", collection_name(w->collection), n, n == 1 ? "" : "s");
+	char *t = g_strdup_printf(P_("%s (%d Font)", "%s (%d Fonts)", n), collection_name(w->collection), n);
 	gtk_window_set_title(GTK_WINDOW(w->win), t);
 	g_free(t);
 }
@@ -88,7 +88,7 @@ static void fill(Win *w)
 	}
 	w->quiet = FALSE;
 	set_title(w);
-	gtk_label_set_text(GTK_LABEL(w->none), *q ? "No fonts match\nyour search" : "No Fonts");
+	gtk_label_set_text(GTK_LABEL(w->none), *q ? _("No fonts match\nyour search") : _("No Fonts"));
 	gtk_widget_set_visible(w->none, gtk_tree_model_iter_n_children(GTK_TREE_MODEL(w->store), NULL) == 0);
 	GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(w->tree));
 	if (!picked && gtk_tree_model_get_iter_first(GTK_TREE_MODEL(w->store), &pick))
@@ -147,11 +147,11 @@ static const char *kind_of(Face *f)
 	if (!f->format)
 		return NULL;
 	if (!strcmp(f->format, "CFF"))
-		return "OpenType PostScript";
+		return _("OpenType PostScript");
 	if (!strcmp(f->format, "TrueType"))
-		return g_str_has_suffix(f->file, ".otf") ? "OpenType TrueType" : "TrueType";
+		return g_str_has_suffix(f->file, ".otf") ? _("OpenType TrueType") : _("TrueType");
 	if (!strcmp(f->format, "Type 1"))
-		return "PostScript Type 1";
+		return _("PostScript Type 1");
 	return f->format;
 }
 
@@ -177,20 +177,20 @@ static void fill_info(Win *w)
 		char *count = g_strdup_printf("%u", cs->len);
 		g_array_unref(cs);
 		int r = 1;
-		info_row(GTK_GRID(g), r++, "PostScript name", f->postscript);
-		info_row(GTK_GRID(g), r++, "Full name", f->fullname);
-		info_row(GTK_GRID(g), r++, "Family", f->family->name);
-		info_row(GTK_GRID(g), r++, "Style", f->style);
-		info_row(GTK_GRID(g), r++, "Kind", kind_of(f));
-		info_row(GTK_GRID(g), r++, "Language", langs);
-		info_row(GTK_GRID(g), r++, "Version", ver);
-		info_row(GTK_GRID(g), r++, "Location", f->file);
-		info_row(GTK_GRID(g), r++, "Installed for", f->user ? "You" : "Everyone on this computer");
-		info_row(GTK_GRID(g), r++, "Enabled", f->disabled ? "No" : "Yes");
-		info_row(GTK_GRID(g), r++, "Characters", count);
-		info_row(GTK_GRID(g), r++, "Fixed width", f->mono ? "Yes" : "No");
-		info_row(GTK_GRID(g), r++, "Designer", designer);
-		info_row(GTK_GRID(g), r++, "Copyright", copy);
+		info_row(GTK_GRID(g), r++, _("PostScript name"), f->postscript);
+		info_row(GTK_GRID(g), r++, _("Full name"), f->fullname);
+		info_row(GTK_GRID(g), r++, _("Family"), f->family->name);
+		info_row(GTK_GRID(g), r++, _("Style"), f->style);
+		info_row(GTK_GRID(g), r++, _("Kind"), kind_of(f));
+		info_row(GTK_GRID(g), r++, _("Language"), langs);
+		info_row(GTK_GRID(g), r++, _("Version"), ver);
+		info_row(GTK_GRID(g), r++, _("Location"), f->file);
+		info_row(GTK_GRID(g), r++, _("Installed for"), f->user ? _("You") : _("Everyone on this computer"));
+		info_row(GTK_GRID(g), r++, _("Enabled"), f->disabled ? _("No") : _("Yes"));
+		info_row(GTK_GRID(g), r++, _("Characters"), count);
+		info_row(GTK_GRID(g), r++, _("Fixed width"), f->mono ? _("Yes") : _("No"));
+		info_row(GTK_GRID(g), r++, _("Designer"), designer);
+		info_row(GTK_GRID(g), r++, _("Copyright"), copy);
 		g_free(ver);
 		g_free(copy);
 		g_free(designer);
@@ -235,7 +235,7 @@ static void show(Win *w)
 		w->quiet = TRUE;
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->toggle), on);
 		w->quiet = FALSE;
-		char *tip = g_strdup_printf(on ? "Turn off \xe2\x80\x9c%s\xe2\x80\x9d" : "Turn on \xe2\x80\x9c%s\xe2\x80\x9d", w->face ? w->face->fullname : w->family->name);
+		char *tip = g_strdup_printf(on ? _("Turn off \xe2\x80\x9c%s\xe2\x80\x9d") : _("Turn on \xe2\x80\x9c%s\xe2\x80\x9d"), w->face ? w->face->fullname : w->family->name);
 		gtk_widget_set_tooltip_text(w->toggle, tip);
 		g_free(tip);
 	}
@@ -320,7 +320,7 @@ static void turn(Win *w, gboolean on)
 		return;
 	char *why = NULL;
 	if (!on && fonts_protected(w->family, &why)) {
-		tell(w->win, "This font stays on", why);
+		tell(w->win, _("This font stays on"), why);
 		g_free(why);
 		show(w);
 		return;
@@ -338,9 +338,9 @@ static gboolean ask_for_good(gpointer data)
 {
 	Win *w = data;
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
-					      GTK_BUTTONS_NONE, "“%s” can’t be put in the Trash. Delete it for good?", w->family->name);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Its files can’t be brought back.");
-	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_ACCEPT, NULL);
+					      GTK_BUTTONS_NONE, _("“%s” can’t be put in the Trash. Delete it for good?"), w->family->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Its files can’t be brought back."));
+	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Delete"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
 	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT;
 	gtk_widget_destroy(d);
@@ -352,22 +352,22 @@ static void remove_family(Win *w)
 	if (!w->family)
 		return;
 	if (!w->family->user) {
-		char *t = g_strdup_printf("\xe2\x80\x9c%s\xe2\x80\x9d belongs to the computer, for everyone who uses it, so it can only be turned off.", w->family->name);
-		tell(w->win, "This font can\xe2\x80\x99t be removed", t);
+		char *t = g_strdup_printf(_("\xe2\x80\x9c%s\xe2\x80\x9d belongs to the computer, for everyone who uses it, so it can only be turned off."), w->family->name);
+		tell(w->win, _("This font can\xe2\x80\x99t be removed"), t);
 		g_free(t);
 		return;
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION,
-					      GTK_BUTTONS_NONE, "Remove \xe2\x80\x9c%s\xe2\x80\x9d?", w->family->name);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Its files go to the Trash. Documents that use it will show another font.");
-	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Remove", GTK_RESPONSE_ACCEPT, NULL);
+					      GTK_BUTTONS_NONE, _("Remove \xe2\x80\x9c%s\xe2\x80\x9d?"), w->family->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Its files go to the Trash. Documents that use it will show another font."));
+	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Remove"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_hide(d);
 	if (r == GTK_RESPONSE_ACCEPT) {
 		char *err = NULL;
 		if (!fonts_remove(w->family, ask_for_good, w, &err) && err)
-			tell(w->win, "The font couldn\xe2\x80\x99t be removed", err);
+			tell(w->win, _("The font couldn\xe2\x80\x99t be removed"), err);
 		g_free(err);
 	}
 	gtk_widget_destroy(d);
@@ -398,8 +398,8 @@ static void install(Win *w, char **paths)
 	}
 	fonts_install(paths, installed, w, &bad);
 	if (bad) {
-		char *t = g_strdup_printf("%s. They may not be fonts Font Book can use, or your disk may be full.", bad);
-		tell(w->win, "Some files weren\xe2\x80\x99t installed", t);
+		char *t = g_strdup_printf(_("%s. They may not be fonts Font Book can use, or your disk may be full."), bad);
+		tell(w->win, _("Some files weren\xe2\x80\x99t installed"), t);
 		g_free(t);
 		g_free(bad);
 	}
@@ -408,10 +408,10 @@ static void install(Win *w, char **paths)
 static void on_add(GtkButton *b, Win *w)
 {
 	(void)b;
-	GtkFileChooserNative *c = gtk_file_chooser_native_new("Add Fonts", GTK_WINDOW(w->win), GTK_FILE_CHOOSER_ACTION_OPEN, "Install", "Cancel");
+	GtkFileChooserNative *c = gtk_file_chooser_native_new(_("Add Fonts"), GTK_WINDOW(w->win), GTK_FILE_CHOOSER_ACTION_OPEN, _("Install"), _("Cancel"));
 	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(c), TRUE);
 	GtkFileFilter *ff = gtk_file_filter_new();
-	gtk_file_filter_set_name(ff, "Fonts");
+	gtk_file_filter_set_name(ff, _("Fonts"));
 	const char *pats[] = {"*.ttf", "*.otf", "*.ttc", "*.otc", "*.pfb", "*.pfa", "*.woff", "*.woff2", "*.TTF", "*.OTF"};
 	for (guint i = 0; i < G_N_ELEMENTS(pats); i++)
 		gtk_file_filter_add_pattern(ff, pats[i]);
@@ -501,14 +501,14 @@ static gboolean on_tree_press(GtkWidget *t, GdkEventButton *e, Win *w)
 	const char *name = w->face ? w->face->fullname : w->family->name;
 	gboolean on = w->face ? !w->face->disabled : w->family->off < (int)w->family->faces->len;
 	GtkWidget *menu = gtk_menu_new();
-	char *l = g_strdup_printf(on ? "Turn Off \xe2\x80\x9c%s\xe2\x80\x9d" : "Turn On \xe2\x80\x9c%s\xe2\x80\x9d", name);
+	char *l = g_strdup_printf(on ? _("Turn Off \xe2\x80\x9c%s\xe2\x80\x9d") : _("Turn On \xe2\x80\x9c%s\xe2\x80\x9d"), name);
 	GtkWidget *mi = gtk_menu_item_new_with_label(l);
 	g_free(l);
 	g_object_set_data(G_OBJECT(mi), "on", GINT_TO_POINTER(!on));
 	gtk_widget_set_sensitive(mi, on ? !fonts_protected(w->family, NULL) : TRUE);
 	g_signal_connect(mi, "activate", G_CALLBACK(on_turn_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
-	l = g_strdup_printf("Remove \xe2\x80\x9c%s\xe2\x80\x9d Family\xe2\x80\xa6", w->family->name);
+	l = g_strdup_printf(_("Remove \xe2\x80\x9c%s\xe2\x80\x9d Family\xe2\x80\xa6"), w->family->name);
 	mi = gtk_menu_item_new_with_label(l);
 	g_free(l);
 	gtk_widget_set_sensitive(mi, w->family->user);
@@ -526,22 +526,22 @@ static gboolean on_tree_press(GtkWidget *t, GdkEventButton *e, Win *w)
 	}
 	if (collections_count())
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-	GtkWidget *ni = gtk_menu_item_new_with_label("New Collection");
+	GtkWidget *ni = gtk_menu_item_new_with_label(_("New Collection"));
 	g_object_set_data(G_OBJECT(ni), "c", GINT_TO_POINTER(-1));
 	g_signal_connect(ni, "activate", G_CALLBACK(on_add_to_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(sub), ni);
-	mi = gtk_menu_item_new_with_label("Add to Collection");
+	mi = gtk_menu_item_new_with_label(_("Add to Collection"));
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), sub);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	if (w->collection >= COL_N) {
-		l = g_strdup_printf("Remove from \xe2\x80\x9c%s\xe2\x80\x9d", collection_name(w->collection));
+		l = g_strdup_printf(_("Remove from \xe2\x80\x9c%s\xe2\x80\x9d"), collection_name(w->collection));
 		mi = gtk_menu_item_new_with_label(l);
 		g_free(l);
 		g_signal_connect(mi, "activate", G_CALLBACK(on_take_out_item), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	}
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-	mi = gtk_menu_item_new_with_label("Show in Files");
+	mi = gtk_menu_item_new_with_label(_("Show in Files"));
 	g_signal_connect(mi, "activate", G_CALLBACK(on_show_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	gtk_widget_show_all(menu);
@@ -736,11 +736,11 @@ static gboolean on_side_press(GtkWidget *lb, GdkEventButton *e, Win *w)
 	if (c < COL_N)
 		return FALSE;
 	GtkWidget *menu = gtk_menu_new();
-	GtkWidget *mi = gtk_menu_item_new_with_label("Rename Collection");
+	GtkWidget *mi = gtk_menu_item_new_with_label(_("Rename Collection"));
 	g_object_set_data(G_OBJECT(mi), "c", GINT_TO_POINTER(c));
 	g_signal_connect(mi, "activate", G_CALLBACK(on_rename_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
-	g_autofree char *l = g_strdup_printf("Delete \xe2\x80\x9c%s\xe2\x80\x9d", collection_name(c));
+	g_autofree char *l = g_strdup_printf(_("Delete \xe2\x80\x9c%s\xe2\x80\x9d"), collection_name(c));
 	mi = gtk_menu_item_new_with_label(l);
 	g_object_set_data(G_OBJECT(mi), "c", GINT_TO_POINTER(c));
 	g_signal_connect(mi, "activate", G_CALLBACK(on_delete_item), w);
@@ -942,7 +942,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	(void)before;
 	(void)u;
 	int c = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "c"));
-	const char *h = c == COL_COMPUTER ? "Library" : c == COL_ENGLISH ? "Smart Collection" : c == COL_N ? "Collection" : NULL;
+	const char *h = c == COL_COMPUTER ? _("Library") : c == COL_ENGLISH ? _("Smart Collection") : c == COL_N ? _("Collection") : NULL;
 	if (h && !gtk_list_box_row_get_header(row)) {
 		GtkWidget *l = gtk_label_new(h);
 		add_class(l, "g4-sidebar-heading");
@@ -1069,16 +1069,16 @@ GtkWidget *fontbook_window(void)
 	add_class(vb, "linked");
 	add_class(vb, "g4-segmented");
 	gtk_widget_set_valign(vb, GTK_ALIGN_CENTER);
-	const char *tips[] = {"Sample", "Repertoire", "Custom", "Info"};
+	const char *tips[] = {N_("Sample"), N_("Repertoire"), N_("Custom"), N_("Info")};
 	for (int i = 0; i < 4; i++) {
-		w->views[i] = glyph_button(i ? w->views[0] : NULL, i, tips[i]);
+		w->views[i] = glyph_button(i ? w->views[0] : NULL, i, _(tips[i]));
 		gtk_box_pack_start(GTK_BOX(vb), w->views[i], FALSE, FALSE, 0);
 	}
 	gtk_box_pack_start(GTK_BOX(bar), vb, FALSE, FALSE, 0);
 	GtkWidget *add = gtk_button_new_with_label("+");
 	add_class(add, "wide");
 	gtk_widget_set_valign(add, GTK_ALIGN_CENTER);
-	gtk_widget_set_tooltip_text(add, "Add fonts (Command-O)");
+	gtk_widget_set_tooltip_text(add, _("Add fonts (Command-O)"));
 	g_signal_connect(add, "clicked", G_CALLBACK(on_add), w);
 	gtk_box_pack_start(GTK_BOX(bar), add, FALSE, FALSE, 18);
 	w->toggle = gtk_toggle_button_new();
@@ -1091,7 +1091,7 @@ GtkWidget *fontbook_window(void)
 	g_signal_connect(w->toggle, "toggled", G_CALLBACK(on_toggle), w);
 	gtk_box_pack_start(GTK_BOX(bar), w->toggle, FALSE, FALSE, 0);
 	w->search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), _("Search"));
 	gtk_widget_set_size_request(w->search, 260, -1);
 	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
@@ -1116,7 +1116,7 @@ GtkWidget *fontbook_window(void)
 	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(foot, "g4-sidebar-footer");
 	GtkWidget *plus = gtk_button_new_with_label("+");
-	gtk_widget_set_tooltip_text(plus, "New Collection");
+	gtk_widget_set_tooltip_text(plus, _("New Collection"));
 	gtk_widget_set_focus_on_click(plus, FALSE);
 	g_signal_connect(plus, "clicked", G_CALLBACK(on_new_collection), w);
 	gtk_box_pack_start(GTK_BOX(foot), plus, FALSE, FALSE, 0);
@@ -1167,7 +1167,7 @@ GtkWidget *fontbook_window(void)
 	gtk_entry_set_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(w->size_combo))), "36");
 	g_signal_connect(w->size_combo, "changed", G_CALLBACK(on_size_combo), w);
 	gtk_box_pack_end(GTK_BOX(top), w->size_combo, FALSE, FALSE, 0);
-	w->size_label = gtk_label_new("Size:");
+	w->size_label = gtk_label_new(_("Size:"));
 	gtk_box_pack_end(GTK_BOX(top), w->size_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(right), top, FALSE, FALSE, 0);
 	GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -1202,7 +1202,7 @@ GtkWidget *fontbook_window(void)
 	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(w->custom), 18);
 	GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w->custom));
 	gtk_text_buffer_create_tag(tb, "font", NULL);
-	gtk_text_buffer_set_text(tb, "The quick brown fox jumps over the lazy dog. Kia ora! 0123456789", -1);
+	gtk_text_buffer_set_text(tb, _("The quick brown fox jumps over the lazy dog. Kia ora! 0123456789"), -1);
 	g_signal_connect(tb, "changed", G_CALLBACK(on_custom_changed), w);
 	gtk_container_add(GTK_CONTAINER(sw), w->custom);
 	gtk_stack_add_named(GTK_STACK(w->stack), sw, "custom");
@@ -1233,7 +1233,7 @@ typedef struct {
 static void file_installed(gpointer data)
 {
 	FileWin *f = data;
-	gtk_button_set_label(GTK_BUTTON(f->button), "Installed");
+	gtk_button_set_label(GTK_BUTTON(f->button), _("Installed"));
 	gtk_widget_set_sensitive(f->button, FALSE);
 }
 
@@ -1244,7 +1244,7 @@ static void on_install(GtkButton *b, FileWin *f)
 	gtk_widget_set_sensitive(f->button, FALSE);
 	fonts_install(paths, file_installed, f, &bad);
 	if (bad)
-		tell(f->win, "This font couldn\xe2\x80\x99t be installed", "It may not be a font Font Book can use, or your disk may be full.");
+		tell(f->win, _("This font couldn\xe2\x80\x99t be installed"), _("It may not be a font Font Book can use, or your disk may be full."));
 	g_free(bad);
 }
 
@@ -1260,7 +1260,7 @@ GtkWidget *file_window(const char *path)
 {
 	Family *fam = fonts_preview_file(path);
 	if (!fam) {
-		tell(NULL, "This file isn\xe2\x80\x99t a font", path);
+		tell(NULL, _("This file isn\xe2\x80\x99t a font"), path);
 		return NULL;
 	}
 	FileWin *f = g_new0(FileWin, 1);
@@ -1283,13 +1283,13 @@ GtkWidget *file_window(const char *path)
 	gtk_box_pack_start(GTK_BOX(v), sw, TRUE, TRUE, 0);
 	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(foot, "footer");
-	char *n = g_strdup_printf("%u style%s", fam->faces->len, fam->faces->len == 1 ? "" : "s");
+	char *n = g_strdup_printf(P_("%u style", "%u styles", fam->faces->len), fam->faces->len);
 	GtkWidget *count = gtk_label_new(n);
 	g_free(n);
 	add_class(count, "muted");
 	gtk_box_pack_start(GTK_BOX(foot), count, FALSE, FALSE, 0);
 	gboolean have = fonts_file_installed(path);
-	f->button = gtk_button_new_with_label(have ? "Installed" : "Install Font");
+	f->button = gtk_button_new_with_label(have ? _("Installed") : _("Install Font"));
 	add_class(f->button, "install");
 	gtk_widget_set_sensitive(f->button, !have);
 	g_signal_connect(f->button, "clicked", G_CALLBACK(on_install), f);

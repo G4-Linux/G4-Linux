@@ -16,24 +16,11 @@ typedef struct {
 	gboolean errors_only;
 } Win;
 
-static char *thousands(guint n)
-{
-	char raw[24];
-	snprintf(raw, sizeof raw, "%u", n);
-	GString *s = g_string_new(NULL);
-	int len = (int)strlen(raw);
-	for (int i = 0; i < len; i++) {
-		if (i && (len - i) % 3 == 0)
-			g_string_append_c(s, ',');
-		g_string_append_c(s, raw[i]);
-	}
-	return g_string_free(s, FALSE);
-}
-
 static void set_title(Win *w)
 {
-	char *n = thousands(w->rows ? w->rows->len : 0), *t = g_strdup_printf("Console (%s message%s)", n, w->rows && w->rows->len == 1 ? "" : "s");
-	gtk_window_set_title(GTK_WINDOW(w->win), w->cur && w->cur->loaded ? t : "Console");
+	guint rows = w->rows ? w->rows->len : 0;
+	char *n = g4_count(rows), *t = g_strdup_printf(P_("Console (%s message)", "Console (%s messages)", rows), n);
+	gtk_window_set_title(GTK_WINDOW(w->win), w->cur && w->cur->loaded ? t : _("Console"));
 	g_free(n);
 	g_free(t);
 }
@@ -67,12 +54,12 @@ static void refresh(Win *w)
 	if (!s)
 		return;
 	if (s->locked && !s->elevated) {
-		char *t = g_strdup_printf("Only an administrator can read \xe2\x80\x9c%s\xe2\x80\x9d.", s->name);
+		char *t = g_strdup_printf(_("Only an administrator can read \xe2\x80\x9c%s\xe2\x80\x9d."), s->name);
 		gtk_label_set_text(GTK_LABEL(w->lock_label), t);
 		g_free(t);
 		gtk_stack_set_visible_child_name(GTK_STACK(w->stack), "locked");
 	} else if (s->error && (!s->entries || !s->entries->len)) {
-		char *t = g_strdup_printf("\xe2\x80\x9c%s\xe2\x80\x9d can\xe2\x80\x99t be read: %s", s->name, s->error);
+		char *t = g_strdup_printf(_("\xe2\x80\x9c%s\xe2\x80\x9d can\xe2\x80\x99t be read: %s"), s->name, s->error);
 		gtk_label_set_text(GTK_LABEL(w->empty_label), t);
 		g_free(t);
 		gtk_stack_set_visible_child_name(GTK_STACK(w->stack), "empty");
@@ -350,7 +337,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer data
 	int i = gtk_list_box_row_get_index(row);
 	Source *s = w->sources->pdata[i], *p = before ? w->sources->pdata[gtk_list_box_row_get_index(before)] : NULL;
 	if ((!p || p->section != s->section) && !gtk_list_box_row_get_header(row)) {
-		GtkWidget *h = gtk_label_new(s->section ? "Log Files" : "This Mac");
+		GtkWidget *h = gtk_label_new(s->section ? _("Log Files") : _("This Mac"));
 		add_class(h, "g4-sidebar-heading");
 		gtk_label_set_xalign(GTK_LABEL(h), 0);
 		gtk_list_box_row_set_header(row, h);
@@ -435,7 +422,7 @@ GtkWidget *console_window(void)
 	add_class(w->win, "g4-console");
 	g_signal_connect(w->win, "realize", G_CALLBACK(on_realize_unified), NULL);
 	gtk_window_set_default_size(GTK_WINDOW(w->win), 920, 600);
-	gtk_window_set_title(GTK_WINDOW(w->win), "Console");
+	gtk_window_set_title(GTK_WINDOW(w->win), _("Console"));
 	g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
 	g_signal_connect(w->win, "key-press-event", G_CALLBACK(on_key), w);
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -445,24 +432,24 @@ GtkWidget *console_window(void)
 	add_class(bar, "g4-toolbar");
 	add_class(bar, "with-scopes");
 	gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0);
-	GtkWidget *b = tool(bar, G_NOW, "Now", FALSE);
-	gtk_widget_set_tooltip_text(b, "Show the newest messages, and keep showing them");
+	GtkWidget *b = tool(bar, G_NOW, _("Now"), FALSE);
+	gtk_widget_set_tooltip_text(b, _("Show the newest messages, and keep showing them"));
 	g_signal_connect(b, "clicked", G_CALLBACK(on_now), w);
 	gtk_box_pack_start(GTK_BOX(bar), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), FALSE, FALSE, 12);
-	b = tool(bar, G_CLEAR, "Clear", FALSE);
-	gtk_widget_set_tooltip_text(b, "Hide the messages so far (Command-K)");
+	b = tool(bar, G_CLEAR, _("Clear"), FALSE);
+	gtk_widget_set_tooltip_text(b, _("Hide the messages so far (Command-K)"));
 	g_signal_connect(b, "clicked", G_CALLBACK(on_clear), w);
-	b = tool(bar, G_RELOAD, "Reload", FALSE);
-	gtk_widget_set_tooltip_text(b, "Read the log again (Command-R)");
+	b = tool(bar, G_RELOAD, _("Reload"), FALSE);
+	gtk_widget_set_tooltip_text(b, _("Read the log again (Command-R)"));
 	g_signal_connect(b, "clicked", G_CALLBACK(on_reload), w);
 	gtk_box_pack_start(GTK_BOX(bar), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), FALSE, FALSE, 12);
-	b = tool(bar, G_INFO, "Info", TRUE);
+	b = tool(bar, G_INFO, _("Info"), TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), TRUE);
 	g_signal_connect(b, "toggled", G_CALLBACK(on_info), w);
 	g_object_set_data(G_OBJECT(w->win), "info-button", b);
 	g_signal_connect_swapped(b, "toggled", G_CALLBACK(win_menus), w);
 	w->search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), _("Search"));
 	gtk_widget_set_valign(w->search, GTK_ALIGN_START);
 	gtk_widget_set_margin_top(w->search, 2);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
@@ -475,13 +462,13 @@ GtkWidget *console_window(void)
 	add_class(st, "plain");
 	gtk_container_add(GTK_CONTAINER(st), glyph(G_SIDEBAR, 20, 16));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(st), TRUE);
-	gtk_widget_set_tooltip_text(st, "Show or hide the logs");
+	gtk_widget_set_tooltip_text(st, _("Show or hide the logs"));
 	g_signal_connect(st, "toggled", G_CALLBACK(on_sidebar), w);
 	g_object_set_data(G_OBJECT(w->win), "side-button", st);
 	g_signal_connect_swapped(st, "toggled", G_CALLBACK(win_menus), w);
 	gtk_box_pack_start(GTK_BOX(sb), st, FALSE, FALSE, 0);
-	w->scope[0] = gtk_radio_button_new_with_label(NULL, "All Messages");
-	w->scope[1] = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(w->scope[0]), "Errors and Faults");
+	w->scope[0] = gtk_radio_button_new_with_label(NULL, _("All Messages"));
+	w->scope[1] = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(w->scope[0]), _("Errors and Faults"));
 	for (int i = 0; i < 2; i++) {
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(w->scope[i]), FALSE);
 		add_class(w->scope[i], "scope");
@@ -503,7 +490,7 @@ GtkWidget *console_window(void)
 		gtk_label_set_xalign(GTK_LABEL(l), 0);
 		gtk_box_pack_start(GTK_BOX(rb), l, TRUE, TRUE, 0);
 		gtk_container_add(GTK_CONTAINER(row), rb);
-		gtk_widget_set_tooltip_text(row, s->kind == SRC_KERNEL ? "The kernel\xe2\x80\x99s messages (dmesg)" : s->path);
+		gtk_widget_set_tooltip_text(row, s->kind == SRC_KERNEL ? _("The kernel\xe2\x80\x99s messages (dmesg)") : s->path);
 		gtk_list_box_insert(GTK_LIST_BOX(w->side), row, -1);
 	}
 	g_signal_connect(w->side, "row-selected", G_CALLBACK(on_side), w);
@@ -556,7 +543,7 @@ GtkWidget *console_window(void)
 	gtk_box_pack_start(GTK_BOX(inner), glyph(G_LOCK, 40, 30), FALSE, FALSE, 0);
 	w->lock_label = gtk_label_new(NULL);
 	gtk_box_pack_start(GTK_BOX(inner), w->lock_label, FALSE, FALSE, 0);
-	GtkWidget *ub = gtk_button_new_with_label("Read as Administrator\xe2\x80\xa6");
+	GtkWidget *ub = gtk_button_new_with_label(_("Read as Administrator\xe2\x80\xa6"));
 	add_class(ub, "unlock");
 	gtk_widget_set_halign(ub, GTK_ALIGN_CENTER);
 	g_signal_connect(ub, "clicked", G_CALLBACK(on_unlock), w);

@@ -9,6 +9,7 @@
 #include "linger.h"
 
 #include <stdio.h>
+#include "g4tr.h"
 
 static gboolean new_note;
 
@@ -62,22 +63,23 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	/* WM_CLASS ("g4-notes", "Notes"): the menu bar calls it Notes. */
 	g_set_prgname("g4-notes");
-	g_set_application_name("Notes");
+	g_set_application_name(_("Notes"));
 	gdk_set_program_class("Notes");
 
 	gboolean unique = have_session_bus() && !g_getenv("G4_NOTES_NO_UNIQUE");
 	notes_app = gtk_application_new(NOTES_APP_ID, G_APPLICATION_HANDLES_COMMAND_LINE |
 					(unique ? G_APPLICATION_DEFAULT_FLAGS : G_APPLICATION_NON_UNIQUE));
 	static const GOptionEntry options[] = {
-		{"new", 'n', 0, G_OPTION_ARG_NONE, &new_note, "Start a new note", NULL},
-		{"version", 'v', 0, G_OPTION_ARG_NONE, NULL, "Show Notes' version", NULL},
+		{"new", 'n', 0, G_OPTION_ARG_NONE, &new_note, N_("Start a new note"), NULL},
+		{"version", 'v', 0, G_OPTION_ARG_NONE, NULL, N_("Show Notes' version"), NULL},
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
 	};
 	g_application_add_main_option_entries(G_APPLICATION(notes_app), options);
 	g_application_set_option_context_summary(G_APPLICATION(notes_app),
-		"Notes: G4 Linux's notes, kept in ~/.local/share/g4linux/notes.");
+		_("Notes: G4 Linux's notes, kept in ~/.local/share/g4linux/notes."));
 	g_signal_connect(notes_app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
 	linger_install(notes_app, notes_quit);  /* open for five minutes after the last window (linger.h) */
 	g_signal_connect(notes_app, "startup", G_CALLBACK(on_startup), NULL);

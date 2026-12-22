@@ -23,6 +23,7 @@
 #include <math.h>
 #include <string.h>
 #include <time.h>
+#include "g4tr.h"
 
 typedef enum { I_TILE, I_HEAD, I_CARD } ItemKind;
 
@@ -93,17 +94,24 @@ static gint64 start_of(int key, int unit)   /* unit: 0 day, 1 month, 2 year */
 	return (gint64)mktime(&tm);
 }
 
-static const char *const MONTHS[] = {"January", "February", "March", "April", "May", "June", "July",
-				     "August", "September", "October", "November", "December"};
-static const char *const DAYS[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+/* A day or a month, as the region writes it. */
+static char *date_words(gint64 t, G4Date d)
+{
+	g_autoptr(GDateTime) at = g_date_time_new_from_unix_local(t);
+	return g4_date(at, d);
+}
+
+static char *month_words(gint64 t)
+{
+	g_autoptr(GDateTime) at = g_date_time_new_from_unix_local(t);
+	/* TR: a month and its year, for g_date_time_format: "December 2026" */
+	return at ? g_date_time_format(at, C_("month and year", "%B %Y")) : NULL;
+}
 
 static char *count_words(int n)
 {
-	if (n == 1)
-		return g_strdup("1 Photo");
-	if (n < 1000)
-		return g_strdup_printf("%d Photos", n);
-	return g_strdup_printf("%d,%03d Photos", n / 1000, n % 1000);
+	g_autofree char *many = g4_count(n);
+	return g_strdup_printf(P_("%s Photo", "%s Photos", n), many);
 }
 
 /* ---- Layout ---- */
@@ -424,18 +432,18 @@ static void draw_head(Grid *g, cairo_t *cr, Item *it, int top, const double fg[3
 	local(it->t, &tm);
 	g_autofree char *t = NULL, *sub = count_words(it->count);
 	if (g->style == G_DAYS)
-		t = g_strdup_printf("%s, %d %s %d", DAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon], tm.tm_year + 1900);
+		t = date_words(it->t, G4_FULL);
 	else if (g->style == G_IMPORTS) {
 		Import *im = it->import >= 0 ? g->imports->pdata[it->import] : NULL;
 		if (im) {
 			struct tm itm;
 			local(im->time, &itm);
-			t = g_strdup_printf("%d %s %d", itm.tm_mday, MONTHS[itm.tm_mon], itm.tm_year + 1900);
+			t = date_words(im->time, G4_DAY_YEAR);
 			g_free(sub);
-			sub = im->source && *im->source ? g_strdup_printf("%d Photo%s from %s", it->count, it->count == 1 ? "" : "s", im->source)
+			sub = im->source && *im->source ? g_strdup_printf(P_("%d Photo from %s", "%d Photos from %s", it->count), it->count, im->source)
 							: count_words(it->count);
 		} else
-			t = g_strdup("Earlier");
+			t = g_strdup(_("Earlier"));
 	}
 	PangoLayout *l = text(g, t ? t : "", 15, PANGO_WEIGHT_BOLD);
 	int lw, lh;
@@ -455,7 +463,7 @@ static void draw_card(Grid *g, cairo_t *cr, Item *it, int top, const double fg[3
 	struct tm tm;
 	local(it->t, &tm);
 	g_autofree char *t = g->style == G_YEARS ? g_strdup_printf("%d", tm.tm_year + 1900)
-						 : g_strdup_printf("%s %d", MONTHS[tm.tm_mon], tm.tm_year + 1900);
+						 : month_words(it->t);
 	g_autofree char *sub = count_words(it->count);
 	PangoLayout *l = text(g, t, g->style == G_YEARS ? 26 : 21, PANGO_WEIGHT_BOLD);
 	int lw, lh;
@@ -489,7 +497,7 @@ static void draw_header(Grid *g, cairo_t *cr, int top, int W, const double fg[3]
 		x += w + 22;
 	}
 	for (int i = 0; g->links && g->links[i] && i < 4; i++) {
-		l = text(g, g->links[i], 14, PANGO_WEIGHT_NORMAL);
+		l = text(g, _(g->links[i]), 14, PANGO_WEIGHT_NORMAL);
 		int w, h;
 		pango_layout_get_pixel_size(l, &w, &h);
 		show(cr, l, x, y + 54, acc, 1);

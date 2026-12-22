@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 /* What jpegtran must do so the photo, as shown, turns left and needs no orientation any
  * more: by the EXIF orientation it had (1 to 8). (Files' table.) */
@@ -48,7 +49,7 @@ static gboolean run_jpegtran(const char *src, const char *dst, int orient, const
 		return FALSE;
 	gboolean ok = g_spawn_check_wait_status(status, NULL);
 	if (!ok)
-		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", errout && *errout ? g_strstrip(errout) : "jpegtran couldn’t turn it.");
+		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", errout && *errout ? g_strstrip(errout) : _("jpegtran couldn’t turn it."));
 	g_free(errout);
 	return ok;
 }
@@ -116,7 +117,7 @@ gboolean rotate_file(const char *path, GError **err)
 	gboolean ok = fd >= 0;
 	if (!ok) {
 		int e = errno;
-		g_set_error(err, G_IO_ERROR, g_io_error_from_errno(e), "A copy couldn’t be made beside it: %s", g_strerror(e));
+		g_set_error(err, G_IO_ERROR, g_io_error_from_errno(e), _("A copy couldn’t be made beside it: %s"), g_strerror(e));
 		return FALSE;
 	}
 	close(fd);
@@ -138,7 +139,7 @@ gboolean rotate_file(const char *path, GError **err)
 	} else {
 		if (png_deep(path)) {
 			g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-					    "It has 16 bits a colour, and turning it here would lose half of them.");
+					    _("It has 16 bits a colour, and turning it here would lose half of them."));
 			ok = FALSE;
 		}
 		GdkPixbuf *pb = ok ? gdk_pixbuf_new_from_file(path, err) : NULL;
