@@ -6,9 +6,9 @@ Click the Wi-Fi picture in the menu bar, choose your network, and type its passw
 
 For a network that doesn't show its name, choose **Join Other Network**.
 
-## Turning on AirPort Extreme {#firmware}
+## AirPort Extreme {#firmware}
 
-An AirPort Extreme card needs its maker's software before it works. G4 Linux only uses it if you say so. If you didn't when you installed, choose **Turn On Wi-Fi** or **Get Wi-Fi Firmware** from the Wi-Fi menu.
+An AirPort Extreme card needs its maker's software before it works. G4 Linux carries it, so Wi-Fi is there from the start. If the Wi-Fi menu says **Turn On Wi-Fi** or **Get Wi-Fi Firmware**, this Mac hasn't got it in place: choose that.
 
 ## If this Mac has no Wi-Fi
 

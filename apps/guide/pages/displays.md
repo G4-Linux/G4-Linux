@@ -24,4 +24,4 @@ Night Tint makes the colours warmer after dark. It can be always on, or on betwe
 
 ## When the screen turns off {#off}
 
-[Energy Saver settings](settings:energy) say how soon the screen turns off, and [Screen Saver & Lock settings](settings:lock) say when the password is asked for.
+[Energy Saver settings](settings:energy) say how soon the screen turns off, and [Lock Screen settings](settings:lock) say when the password is asked for.

@@ -6,7 +6,7 @@ Most printers made in the last ten years need no driver. Turn the printer on, an
 
 To add one yourself, open [Printers settings](settings:printers) and click **+**. Choose the printer from the list, or type its address, such as 192.168.1.20.
 
-An older printer may need a driver. G4 Linux says so when you add it, and has drivers for many printers in the [App Store](app-store).
+An older printer may need a driver of its own. G4 Linux says so when you add it, and can't use that printer yet.
 
 ## Printing something
 

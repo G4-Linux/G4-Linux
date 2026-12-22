@@ -11,7 +11,7 @@ Say which Mac you have, what you did, and what happened. About This Mac, in the 
 
 **Help Improve G4 Linux** is in Launchpad. Choose Check and Send a Report from its File menu.
 
-It asks you to try a few things, such as the sound and the keys. Then it sends us this Mac's hardware, its drivers and its error messages. It leaves out your name, files, passwords and network names.
+It asks you to try a few things, such as the sound and the keys. Then it sends us this Mac's hardware, its drivers and its error messages. It leaves out your files, passwords and network names. Your log-in name and this Mac's address on your network can be in it.
 
 ## Let us look at it with you {#session}
 
@@ -19,6 +19,6 @@ If we've agreed on a time, choose Start a Help Session from the Session menu in 
 
 - While it runs, we can use any command on your Mac to find and fix the problem.
 - You see every command as it runs. We can't see your screen.
-- **Stop** ends it at once. It ends by itself after four hours at most.
+- **Stop** ends it at once. It ends by itself after four hours, unless you've set it longer.
 
 Only start a session with people you know are from G4 Linux.

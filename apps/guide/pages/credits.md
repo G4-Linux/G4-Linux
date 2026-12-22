@@ -21,7 +21,7 @@ Each of the many other projects is named with its licence in the App Store.
 
 ## Browser's blocking
 
-The lists are EasyList and EasyPrivacy, by [the EasyList authors](https://easylist.to/), and uBlock Origin's filters, by [Raymond Hill and contributors](https://github.com/uBlockOrigin/uAssets).
+The lists are EasyList and EasyPrivacy, by [the EasyList authors](https://easylist.to/).
 
 ## Weather, music and podcasts
 

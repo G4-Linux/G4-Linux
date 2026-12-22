@@ -4,7 +4,7 @@ Updates mend problems and keep this Mac safe. They bring G4 Linux and your apps 
 
 ## Updating
 
-Open [Software Update](settings:update), or choose it from the G4 menu. If there's something new, click **Update Now** and type your password.
+Open [Software Update](settings:update), in System Settings. The G4 menu says when there's something new. Click **Update Now** and type your password.
 
 You can go on working. If the update has a new kernel (the heart of the system), G4 Linux asks to restart when it's done.
 
