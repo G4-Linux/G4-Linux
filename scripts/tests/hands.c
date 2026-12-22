@@ -4,7 +4,7 @@
  *   right TEXT                the right button on those words         tip TEXT   a click on the button whose tooltip says so
  *   key NAME                  to the window in front (Control+f, Control+Shift+w: with those held)
  *   type TEXT                 there too: small letters and numbers       act NAME   an action of the program's
- *   close                     the close button of the window that was clicked in last     wait SECONDS     run COMMAND
+ *   close                     the close button of the window that was clicked in last     wait SECONDS     run COMMAND ($HANDS_PID: the program)
  * Clicks and keys go through the X server, on a connection of the module's own. At the end the program is ended with 0;
  * with 3 when half a minute doesn't bring what a step looks for. */
 #include <gtk/gtk.h>
@@ -49,7 +49,7 @@ static gboolean click(GType type, const char *text, unsigned button)
 {
 	Look l = {type, text, NULL};
 	GList *tops = gtk_window_list_toplevels();
-	for (GList *t = tops; t; t = t->next)
+	for (GList *t = g_list_last(tops); t; t = t->prev)      /* (the newest first) */
 		look(t->data, &l);
 	g_list_free(tops);
 	if (!l.found)
@@ -176,5 +176,7 @@ G_MODULE_EXPORT void gtk_module_init(int *c, char ***v)
 		return;
 	steps = g_strsplit(s, "\n", -1);
 	g_unsetenv("GTK_MODULES");      /* (not for what the program starts) */
+	g_autofree char *pid = g_strdup_printf("%d", (int)getpid());
+	g_setenv("HANDS_PID", pid, TRUE);
 	g_timeout_add(500, step, NULL);
 }

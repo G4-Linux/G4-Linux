@@ -859,5 +859,5 @@ void reader_open(const char *path)
 void reader_close_all(void)
 {
 	while (readers)
-		gtk_widget_destroy(((Reader *)readers->data)->win);
+		close_book(readers->data);
 }

@@ -32,10 +32,10 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=$W/bus
 
 build() { cp -R "$SRC/shell" "$W/" 2>/dev/null; cp -R "$SRC/apps/$1" "$W/apps/" && make -s -j${JOBS:-3} -C "$W/apps/$1" CFLAGS="-O1 -g -fsanitize=address -fno-omit-frame-pointer" LDFLAGS=-fsanitize=address > "$W/$1.build" 2>&1 || { tail -5 "$W/$1.build"; no "$1 builds"; return 1; }; }
 home() { export HOME=$W/home-$1 XDG_RUNTIME_DIR=$W/run-$1; mkdir -p "$HOME/Pictures" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"; mkdir -p "$HOME/.config/gtk-3.0"; printf '[Settings]\ngtk-enable-animations = false\n' > "$HOME/.config/gtk-3.0/settings.ini"; }
-hands() {       # NAME STEPS PROGRAM ARGS...: the program is still there after the steps
+hands() {       # NAME STEPS PROGRAM ARGS...: the program is still there after the steps (ENDS=1: or they end it, and it ends well)
 	local n=$1 s=$2 r; shift 2
 	HANDS=$s GTK_MODULES=$W/hands.so timeout -k 5 120 "$@" > "$W/log" 2>&1 < /dev/null; r=$?
-	if [ $r = 0 ] && grep -q '^hands: done' "$W/log" && ! grep -q AddressSanitizer "$W/log"; then ok "$n"; else
+	if [ $r = 0 ] && { [ -n "${ENDS:-}" ] || grep -q '^hands: done' "$W/log"; } && ! grep -q AddressSanitizer "$W/log"; then ok "$n"; else
 		no "$n (ended with $r after: $(grep '^hands:' "$W/log" | tail -1))"; grep -m1 -A9 'ERROR: AddressSanitizer' "$W/log" | cut -c1-140; fi
 }
 
@@ -71,6 +71,13 @@ for n in "Kea", "Tui":
 P
 	for p in "Table of Contents" Bookmarks Appearance; do
 		hands "Books: one of two books closed with its $p open" $'wait 2\ntip '"$p"$'\nwait 1\nkey Control+w\nwait 2' "$W/apps/books/g4-books" "$HOME/Books/Kea.epub" "$HOME/Books/Tui.epub"
+	done
+	# (Quit, and what logging out sends: each book's place is kept)
+	for q in "key Control+q" "run sh -c 'kill \$HANDS_PID'"; do
+		rm -rf "$HOME/.local"
+		ENDS=1 hands "Books: ended with two books and a panel open (${q%% *})" $'wait 2\ntip Bookmarks\nwait 1\n'"$q"$'\nwait 9' "$W/apps/books/g4-books" "$HOME/Books/Kea.epub" "$HOME/Books/Tui.epub"
+		n=$(grep -c '^Chapter=' "$HOME/.local/share/g4linux/books/books.ini" 2>/dev/null)
+		[ "$n" = 2 ] && ok "...and both places are kept" || no "...and both places are kept (${n:-none})"
 	done
 fi
 
