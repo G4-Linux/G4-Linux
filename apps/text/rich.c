@@ -30,6 +30,8 @@
 #define TAB_PT 36               /* the tab stops: every half inch, as TextEdit's */
 #define LIST_PT 36              /* a list's indent; its marker hangs half of it out */
 #define RULER_H 28
+#define MOST_PT 1584            /* the largest size and indents a file may ask for: 22 inches, as Word's page */
+#define DEEPEST 10000           /* groups inside groups, in a file: past these, the braces are only counted */
 
 typedef struct {
 	const char *family;     /* interned; NULL: the document's */
@@ -1564,6 +1566,8 @@ static Font *font_from(const char *name)
 {
 	Font *f = g_new0(Font, 1);
 	g_autofree char *n = g_strstrip(g_strdup(name));
+	if (strlen(n) > 100)            /* (a tag's name holds it: apply_char) */
+		*g_utf8_find_prev_char(n, n + 101) = 0;
 	char *dash = strrchr(n, '-');
 	if (dash) {
 		const char *face = dash + 1;
@@ -1640,6 +1644,10 @@ static void put(Rtf *t, RState *s, gunichar ch)
 {
 	if (s->dest == 1)
 		return;
+	/* No such character, or a zero, which GTK's text can't hold: one of either in the text and
+	 * it would take none of it. (Half of a pair is dealt with below.) */
+	if (!ch || ch > 0x10FFFF || (s->dest == 2 && ch >= 0xD800 && ch <= 0xDFFF))
+		ch = 0xFFFD;
 	if (s->dest == 2) {
 		if (ch == ';') {
 			g_hash_table_insert(t->fonts, GINT_TO_POINTER(t->font_n), font_from(t->font_name->str));
@@ -1761,7 +1769,7 @@ static void control(Rtf *t, RState *s, const char *w, gboolean has_n, int n)
 	else if (!strcmp(w, "ulnone")) s->u = FALSE;
 	else if (g_str_has_prefix(w, "ul") && strcmp(w, "ulc")) s->u = !has_n || n != 0;
 	else if (!strcmp(w, "strike") || !strcmp(w, "striked")) s->s = !has_n || n != 0;
-	else if (!strcmp(w, "fs") && has_n) s->size = n / 2.0;
+	else if (!strcmp(w, "fs") && has_n) s->size = n > 0 ? CLAMP(n / 2.0, 1, MOST_PT) : BASE_SIZE;
 	else if (!strcmp(w, "f") && has_n) s->font = n;
 	else if (!strcmp(w, "cf")) s->fg = n;
 	else if (!strcmp(w, "cb") || !strcmp(w, "highlight")) s->bg = n;
@@ -1770,10 +1778,10 @@ static void control(Rtf *t, RState *s, const char *w, gboolean has_n, int n)
 	else if (!strcmp(w, "qc")) s->p.align = 1;
 	else if (!strcmp(w, "qr")) s->p.align = 2;
 	else if (!strcmp(w, "qj")) s->p.align = 3;
-	else if (!strcmp(w, "li")) s->p.left = n / 20;
-	else if (!strcmp(w, "fi")) s->p.first = n / 20;
-	else if (!strcmp(w, "ri")) s->p.right = n / 20;
-	else if (!strcmp(w, "sl")) s->p.spacing = n > 0 ? n * 100 / 240 : 100;
+	else if (!strcmp(w, "li")) s->p.left = CLAMP(n / 20, -MOST_PT, MOST_PT);
+	else if (!strcmp(w, "fi")) s->p.first = CLAMP(n / 20, -MOST_PT, MOST_PT);
+	else if (!strcmp(w, "ri")) s->p.right = CLAMP(n / 20, -MOST_PT, MOST_PT);
+	else if (!strcmp(w, "sl")) s->p.spacing = n > 0 ? CLAMP(n, 24, 24000) * 100 / 240 : 100;
 	else if (!strcmp(w, "slmult") && n == 0) s->p.spacing = 100;
 }
 
@@ -1787,15 +1795,21 @@ static void rtf_parse(Rtf *t, const char *p, const char *end)
 	s.uc = 1;
 	s.p = para_default;
 	gboolean star = FALSE;
+	gsize deeper = 0;
 	while (p < end) {
 		char ch = *p;
 		if (ch == '{') {
-			g_array_append_val(stack, s);
+			if (stack->len < DEEPEST)
+				g_array_append_val(stack, s);
+			else
+				deeper++;
 			p++;
 		} else if (ch == '}') {
 			if (s.dest == 2 && t->font_name->len)
 				put(t, &s, ';');
-			if (stack->len) {
+			if (deeper) {
+				deeper--;
+			} else if (stack->len) {
 				int dest = s.dest;
 				ParaFmt para = s.p;
 				s = g_array_index(stack, RState, stack->len - 1);

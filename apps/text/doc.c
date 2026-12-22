@@ -89,10 +89,22 @@ static char *from_8bit(const guchar *s, gsize n, Enc e, gsize *len)
 
 static char *from_utf16(const guchar *s, gsize n, gboolean big, gsize *len, GError **error)
 {
+	if (n % 2) {                    /* (its last byte would be lost by saving) */
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+				    "The file isn't complete: it ends in the middle of a character.");
+		return NULL;
+	}
 	gsize units = n / 2;
 	gunichar2 *u = g_new(gunichar2, units + 1);
 	for (gsize i = 0; i < units; i++)
 		u[i] = big ? (gunichar2)(s[2 * i] << 8 | s[2 * i + 1]) : (gunichar2)(s[2 * i + 1] << 8 | s[2 * i]);
+	for (gsize i = 0; i < units; i++)
+		if (!u[i]) {            /* (the text would stop there, and saving lose the rest) */
+			g_free(u);
+			g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+					    "It isn't a text file: it looks like a program, a picture or other data.");
+			return NULL;
+		}
 	glong written = 0;
 	char *out = g_utf16_to_utf8(u, (glong)units, NULL, &written, error);
 	g_free(u);
