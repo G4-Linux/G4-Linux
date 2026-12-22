@@ -9,6 +9,8 @@
  * Pictures of a size the library hasn't got can't be the same, so most aren't read whole.
  * The copying hashes as it goes, so what's imported needs no reading again.
  *
+ * What Photos doesn't take in (videos, RAW photos, pictures it can't read) is counted, and said: somebody will empty the card.
+ *
  * Cards are found in /proc/self/mounts (mounted under /media, /run/media or /mnt, with a
  * DCIM folder), watched without polling: the kernel marks that file when mounts change.
  */
@@ -28,6 +30,7 @@
 static GtkWidget *page, *head, *note, *btn_all, *btn_chosen, *bar, *cancel_btn, *progress;
 static Grid *grid;
 static GPtrArray *items;       /* Photo, owned */
+static int others;             /* files on the card that can't be imported */
 static char *source, *source_name;
 static GCancellable *cancel;
 static gboolean busy;
@@ -110,15 +113,47 @@ void import_watch(void (*changed)(void))
 typedef struct {
 	char *folder;
 	GPtrArray *found;
+	int others;
 } Read;
 
-static void walk(const char *dir, GPtrArray *out, int depth)
+static gboolean ends_in(const char *name, const char *const *ends)
+{
+	const char *dot = strrchr(name, '.');
+	for (int i = 0; dot && ends[i]; i++)
+		if (!g_ascii_strcasecmp(dot + 1, ends[i]))
+			return TRUE;
+	return FALSE;
+}
+
+/* What a camera writes for itself, or beside a video: nobody will miss it */
+static const char *const FOR_THE_CAMERA[] = {"thm", "ctg", "lrv", "lrf", "dsc", "xml", "dat", "ind", "int", "inp", "bin", "mrk", "db", "ini", NULL};
+static const char *const VIDEOS[] = {"mts", "m2ts", "mp4", "mov", "avi", "mpg", "3gp", "mod", NULL};
+
+/* The videos that some cameras keep beside DCIM, in folders of their own */
+static const char *const VIDEO_FOLDERS[] = {"PRIVATE", "AVCHD", "MP_ROOT", "SD_VIDEO", NULL};
+
+static int videos_in(const char *dir, int depth)
+{
+	GDir *d = depth <= 8 && !g_file_test(dir, G_FILE_TEST_IS_SYMLINK) ? g_dir_open(dir, 0, NULL) : NULL;
+	int k = 0;
+	for (const char *n; d && (n = g_dir_read_name(d));) {
+		g_autofree char *p = g_build_filename(dir, n, NULL);
+		k += g_file_test(p, G_FILE_TEST_IS_DIR) ? videos_in(p, depth + 1) : ends_in(n, VIDEOS);
+	}
+	if (d)
+		g_dir_close(d);
+	return k;
+}
+
+static void walk(const char *dir, Read *r, int depth)
 {
 	if (depth > 8)
 		return;
 	GDir *d = g_dir_open(dir, 0, NULL);
-	if (!d)
+	if (!d) {
+		r->others++;
 		return;
+	}
 	const char *n;
 	while ((n = g_dir_read_name(d))) {
 		if (n[0] == '.')
@@ -127,10 +162,12 @@ static void walk(const char *dir, GPtrArray *out, int depth)
 		GStatBuf st;
 		if (g_stat(p, &st) == 0) {
 			if (S_ISDIR(st.st_mode))
-				walk(p, out, depth + 1);
-			else if (S_ISREG(st.st_mode) && st.st_size > 0 && image_is_picture(n)) {
+				walk(p, r, depth + 1);
+			else if (S_ISREG(st.st_mode) && st.st_size > 0) {
 				Exif x;
-				if (exif_read(p, &x)) {
+				if (!image_is_picture(n) || !exif_read(p, &x)) {
+					r->others += !ends_in(n, FOR_THE_CAMERA);
+				} else {
 					Photo *ph = photo_new();
 					ph->path = p;
 					p = NULL;
@@ -140,9 +177,11 @@ static void walk(const char *dir, GPtrArray *out, int depth)
 					ph->orient = (guint8)x.orient;
 					ph->w = x.orient >= 5 ? x.h : x.w;
 					ph->h = x.orient >= 5 ? x.w : x.h;
-					g_ptr_array_add(out, ph);
+					g_ptr_array_add(r->found, ph);
 				}
 			}
+		} else {
+			r->others++;
 		}
 		g_free(p);
 	}
@@ -177,7 +216,15 @@ static void read_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
 	Read *r = data;
 	r->found = g_ptr_array_new_with_free_func((GDestroyNotify)photo_free);
 	g_autofree char *dcim = g_build_filename(r->folder, "DCIM", NULL);
-	walk(g_file_test(dcim, G_FILE_TEST_IS_DIR) ? dcim : r->folder, r->found, 0);
+	if (g_file_test(dcim, G_FILE_TEST_IS_DIR)) {
+		walk(dcim, r, 0);
+		for (int i = 0; VIDEO_FOLDERS[i]; i++) {
+			g_autofree char *beside = g_build_filename(r->folder, VIDEO_FOLDERS[i], NULL);
+			r->others += videos_in(beside, 0);
+		}
+	} else {
+		walk(r->folder, r, 0);
+	}
 	g_ptr_array_sort(r->found, by_taken);
 	Db *d = db_thread_open();
 	for (guint i = 0; d && i < r->found->len; i++) {
@@ -230,6 +277,13 @@ static void update_buttons(void)
 	}
 }
 
+static char *others_words(const char *card, int n)
+{
+	return g_strdup_printf(P_("“%s” has %d other file that can’t be imported, such as a video or a RAW photo. To keep it, copy it with Files.",
+				  "“%s” has %d other files that can’t be imported, such as videos and RAW photos. To keep them, copy them with Files.", n),
+			       card, n);
+}
+
 static void show_items(void)
 {
 	int n = items ? (int)items->len : 0, fresh = count_new();
@@ -238,7 +292,8 @@ static void show_items(void)
 			       : g_strdup_printf(P_("%d Item, %d New", "%d Items, %d New", n), n, fresh);
 	grid_set(grid, items, G_SOURCE, source_name, sub);
 	update_buttons();
-	gtk_label_set_text(GTK_LABEL(note), n && !fresh ? _("Everything here is in your library already.") : "");
+	g_autofree char *more = others ? others_words(source_name, others) : NULL;
+	gtk_label_set_text(GTK_LABEL(note), more ? more : n && !fresh ? _("Everything here is in your library already.") : "");
 }
 
 static void read_done(GObject *o, GAsyncResult *res, gpointer u)
@@ -250,6 +305,7 @@ static void read_done(GObject *o, GAsyncResult *res, gpointer u)
 	if (items)
 		g_ptr_array_unref(items);
 	items = g_ptr_array_ref(r->found);
+	others = r->others;
 	show_items();
 }
 
@@ -265,6 +321,7 @@ void import_open(const char *folder)
 	if (items)
 		g_ptr_array_unref(items);
 	items = NULL;
+	others = 0;
 	show_items();
 	Read *r = g_new0(Read, 1);
 	r->folder = g_strdup(folder);
@@ -280,7 +337,7 @@ typedef struct {
 	GPtrArray *photos;     /* Photo copies */
 	char *source;
 	gint64 import_id;
-	int done, total, copied, failed;
+	int done, total, copied, failed, others;
 	char *error;
 } Job;
 
@@ -475,6 +532,9 @@ static void import_done(GObject *o, GAsyncResult *res, gpointer u)
 		window_alert(what, why);
 	} else if (j->error) {
 		window_alert(_("The photos weren’t imported"), j->error);
+	} else if (j->others && j->copied) {
+		g_autofree char *more = others_words(j->source, j->others);
+		window_toast(more);
 	}
 }
 
@@ -515,6 +575,7 @@ static void start(gboolean chosen_only)
 		return;
 	}
 	j->source = g_strdup(source_name);
+	j->others = others;
 	j->total = (int)j->photos->len;
 	busy = TRUE;
 	cancel = g_cancellable_new();
@@ -579,6 +640,8 @@ GtkWidget *import_page(void)
 	note = gtk_label_new("");
 	gtk_label_set_xalign(GTK_LABEL(note), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(note), PANGO_ELLIPSIZE_END);
+	gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
+	gtk_label_set_lines(GTK_LABEL(note), 4);
 	gtk_style_context_add_class(gtk_widget_get_style_context(note), "dim-label");
 	gtk_box_pack_start(GTK_BOX(head), note, TRUE, TRUE, 0);
 	btn_all = gtk_button_new_with_label(_("Import All New Items"));
