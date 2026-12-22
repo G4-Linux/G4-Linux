@@ -556,6 +556,44 @@ static int s_setup(int n)
 	return DONE;
 }
 
+/* A message in the Outbox opened to change it, and closed as it was. */
+static int s_outbox(int n)
+{
+	static int waited;
+	GtkWidget *d = sheet();
+	switch (n) {
+	case 0: {
+		send_something();
+		gint64 id = count("SELECT id FROM msgs WHERE subject='The offer'");
+		GBytes *raw = store_body(ui_db, id);
+		Message *m = mime_parse(raw);
+		compose_from(C_DRAFT, id, m);
+		mime_free(m);
+		g_bytes_unref(raw);
+		return 1;
+	}
+	case 1:
+		if (!letter())
+			return 1;
+		check(count(TO_SEND) == 0, "a message opened from the Outbox isn't sent while it's changed");
+		menu(letter(), "close");
+		return 2;
+	case 2:
+		if (!d && ++waited < 20)
+			return 2;
+		check(d && says(d, "as a draft"), "closed as it was: it says that it's a draft now");
+		if (!d)
+			return DONE;
+		answer(d, GTK_RESPONSE_ACCEPT);
+		return 3;
+	case 3:
+		if (letter())
+			return 3;
+		check(count("SELECT COUNT(*) FROM ops WHERE kind=3") == 1 && count("SELECT COUNT(*) FROM msgs WHERE subject='The offer'") == 1, "and it's kept, once");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -568,6 +606,7 @@ static const struct {
 	{"signature", s_signature, NULL},
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
+	{"outbox", s_outbox, NULL},
 };
 static guint now;
 

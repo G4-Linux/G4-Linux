@@ -1015,6 +1015,7 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 	Msg *row = store_msg(ui_db, id);
 	Folder *f = row ? store_folder(ui_db, row->folder) : NULL;
 	Account *a = f ? account_by_id(f->account) : window_current_account();
+	gboolean from_outbox = kind == C_DRAFT && f && f->role == ROLE_OUTBOX;
 	Compose *c = compose_window(a);
 	c->kind = kind;
 	c->orig_msg = kind == C_DRAFT ? 0 : id;
@@ -1119,7 +1120,7 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 	folder_free(f);
 	msg_free(row);
 	set_title(c);
-	c->dirty = FALSE;
+	c->dirty = from_outbox;         /* (closed as it is, it isn't sent any more: Mail asks) */
 	text_undo_clear(GTK_TEXT_VIEW(c->body));
 	spell_attach(GTK_TEXT_VIEW(c->body));        /* (what's quoted isn't for us to correct) */
 	gtk_widget_grab_focus(kind == C_FORWARD || !*gtk_entry_get_text(GTK_ENTRY(c->to)) ? c->to : c->body);
