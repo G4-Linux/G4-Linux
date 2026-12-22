@@ -449,6 +449,7 @@ class Agent:
         if self.leaving:
             state(status="paused", running="")
             return
+        self.end_all()
         try:
             self.call("DELETE", f"/session?id={sid}")
         except (urllib.error.URLError, OSError, ValueError, Gone):
@@ -476,6 +477,10 @@ class Agent:
             except (BlockingIOError, InterruptedError):
                 pass
 
+    def end_all(self):
+        """Everything the session started that still runs, ended: Stop means all of it."""
+        end_started(self.s.get("id"))
+
     def on_stop(self, *_):
         self.ending = True
         if self.proc:
@@ -488,13 +493,57 @@ class Agent:
         self.leaving = True
 
 
+def proc(pid, what):
+    try:
+        with open(f"/proc/{pid}/{what}", "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
 def running():
+    """The agent's process, if it's there. After a power cut its number may be another
+    program's: it must be this program, carrying a session."""
     try:
         pid = int(open(PIDFILE).read())
-        os.kill(pid, 0)
-        return pid
     except (OSError, ValueError):
         return 0
+    words = proc(pid, "cmdline").split(b"\0")
+    here = any(os.path.basename(a) == b"g4-help-agent" and b in (b"start", b"resume") for a, b in zip(words, words[1:]))
+    return pid if here and pid != os.getpid() else 0
+
+
+def started_by(sid):
+    """The processes a session's commands started, by the name in their environment
+    (Agent.run): also those in a session of their own (setsid, nohup), which no process
+    group reaches. Not the system's services: OpenRC starts them with an environment of
+    its own, and in a control group of its own, so one the team restarted stays."""
+    mark, own, found = b"G4_HELP_SESSION=" + sid.encode(), proc("self", "cgroup"), []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        if int(pid) == os.getpid() or mark not in proc(pid, "environ").split(b"\0"):
+            continue
+        group = proc(pid, "cgroup")
+        if b"openrc" in group and group != own:
+            continue
+        found.append(int(pid))
+    return found
+
+
+def end_started(sid):
+    if not sid:
+        return
+    for sig, tries in ((signal.SIGTERM, 12), (signal.SIGKILL, 12)):
+        for _ in range(tries):
+            left = started_by(sid)
+            for pid in left:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+            if not left:
+                return
+            time.sleep(0.25)
+    say(f"still running after Stop: {started_by(sid)}")
 
 
 def daemon(s):
@@ -587,22 +636,32 @@ def resume():
 
 def stop():
     need_root()
-    pid = running()
-    if pid:
-        os.kill(pid, signal.SIGUSR1)
-        for _ in range(80):
-            if not running():
-                break
-            time.sleep(0.25)
-        return
-    # Not running (the Mac is starting up, say): end it here and on the website.
+    pid, s = running(), {}
     try:
         s = json.load(open(SESSION))
+    except (OSError, ValueError):
+        pass
+    if pid:
+        os.kill(pid, signal.SIGUSR1)
+        end_started(s.get("id"))    # (now, even if the agent is waiting for the website)
+        for _ in range(32):
+            if not running():
+                return
+            time.sleep(0.25)
+        # Still there: it waits for the website, which may have gone away. Stop is Stop.
+        if running() == pid:
+            os.kill(pid, signal.SIGKILL)
+    # Not running (the Mac is starting up, or there was a power cut): end it here, and on
+    # the website.
+    end_started(s.get("id"))
+    if os.path.exists(PIDFILE):
+        os.remove(PIDFILE)
+    try:
         request("DELETE", f"/session?id={s['id']}", secret=s["secret"])
     except (OSError, ValueError, urllib.error.URLError, Gone, KeyError):
         pass
     if os.path.exists(SESSION) or read_state().get("status") not in ("", "ended", "error"):
-        Agent({}).finish()
+        Agent(s).finish()
 
 
 if __name__ == "__main__":

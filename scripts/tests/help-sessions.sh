@@ -74,5 +74,25 @@ if [ -n "${OLD_AGENT:-}" ]; then
   check "...and Stop ends it" '[ "$(status o)" = ended ]'
 else echo "(not tested: OLD_AGENT=FILE, a g4-help-agent from before)"; fi
 
-mac a "$PORT" stop
+echo "== Stop ends everything"
+remote run "setsid -f nohup sh -c 'while sleep 0.3; do date +%s%N > $T/bg; done' >/dev/null 2>&1; echo started" > /dev/null
+remote run "trap '' TERM; setsid -f nohup sh -c 'trap \"\" TERM; while sleep 0.3; do date +%s%N > $T/bg2; done' >/dev/null 2>&1" > /dev/null
+within 5 '[ -s $T/bg ] && [ -s $T/bg2 ]'
+mac a "$PORT" stop; x=$(cat "$T/bg" "$T/bg2"); sleep 1.5
+check "jobs in a session of their own end too, one that ignores the first request as well" '[ "$x" = "$(cat $T/bg $T/bg2)" ] && [ "$(status a)" = ended ]'
+
+mac d "$PORT" start > /dev/null; kill -9 "$(cat "$T/d/agent.pid")"; sleep 300 & by=$!; PIDS+=($by); echo $by > "$T/d/agent.pid"
+mac d "$PORT" stop
+check "after a power cut, Stop doesn't touch the program that has its number" 'kill -0 $by'
+check "...and the session is over, here and on the website" '[ "$(status d)" = ended ] && [ ! -e $T/d/session ] && ! remote sessions | grep -q "^G4-"'
+kill $by
+
+# The website takes the connection and never answers.
+code=$(mac e "$PORT" start | tail -1); remote run "$code" "setsid -f nohup sh -c 'while sleep 0.3; do date +%s%N > $T/bg3; done' >/dev/null 2>&1" > /dev/null
+kill -STOP "$server"; sleep 9; s0=$SECONDS; mac e "$PORT" stop & st=$!; PIDS+=($st)
+within 12 'x=$(cat "$T/bg3"); sleep 1; [ "$x" = "$(cat "$T/bg3")" ]'; took=$((SECONDS - s0)); x=$(cat "$T/bg3"); sleep 1.5
+check "what the session started ends at once even if the website never answers ($took s)" '[ "$x" = "$(cat $T/bg3)" ]'
+within 20 '[ ! -e $T/e/agent.pid ]'; check "...and the agent soon after ($((SECONDS - s0)) s)" '[ ! -e $T/e/agent.pid ]'
+kill -CONT "$server"; wait $st
+check "...and the session ends" '[ "$(status e)" = ended ]'
 echo "help-sessions: $fails failed"; [ $fails = 0 ]

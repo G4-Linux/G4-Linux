@@ -8,6 +8,7 @@
 //   g4-remote run [ID] [--timeout S] 'COMMAND'  run it on the Mac, as root (3 minutes, or S
 //                                          seconds); prints its output
 //   Long jobs: setsid -f nohup CMD > FILE 2>&1, then poll FILE (a running command holds the session).
+//   (Stop, or the session's end, ends those too.)
 //   g4-remote note [ID] found|fixed|info TEXT    show TEXT to the Mac's owner
 //   g4-remote put [ID] FILE DEST [MODE]    copy FILE to DEST on the Mac
 //   g4-remote get [ID] PATH FILE           copy PATH on the Mac to FILE here
@@ -212,6 +213,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 25).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 26).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }
