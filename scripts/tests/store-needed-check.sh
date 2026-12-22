@@ -17,6 +17,9 @@
 # which brings an opponent, and openMSX were like that.)
 #   bin/forge run scripts/tests/store-needed-check.sh [CATEGORY/NAME...]
 #     (default: every package= in shell/store.conf with a binary package, but before= ones)
+#   bin/forge run scripts/tests/store-needed-check.sh --release
+#     as forge/release.sh runs it before it starts: also fails for an app that has no package at
+#     all; what's wrong with a hidden one (untested=true) is said, but doesn't fail
 #   STORE_PKGDIR=DIR[:DIR...]  binary packages elsewhere than the build root's ($WORK/binpkgs);
 #                      several: the first one's build of a package wins
 #   G4_IMAGE_VDB=DIR   the disc's installed-package database ($WORK/image-root/var/db/pkg)
@@ -32,6 +35,9 @@ python3 - "${STORE_PKGDIR:-$WORK/binpkgs}" "${G4_IMAGE_VDB:-$WORK/image-root/var
 import functools, os, re, sys
 
 pkgdir, vdb, brvdb, overlay, conf, atoms = *sys.argv[1:6], sys.argv[6:]
+release = atoms == ["--release"]
+if release:
+    atoms = []
 
 def sonames(field):
     """'ppc_32: libfoo.so.1 libbar.so.2' (one or more ABIs) -> the set of sonames"""
@@ -203,26 +209,39 @@ def older_taken(e):
         return f"an older build of {ver(took)} ({why}), not the newest"
     return f"{ver(took)} ({why}), not {ver(best)}"
 
+hidden, shown, none_at_all = set(), set(), []
 if not atoms:
-    name = pkg = before = None
+    app = {}
     for line in open(conf).read().splitlines() + ["[end]"]:
-        if re.match(r"^\[.*\]$", line):
-            if name not in (None, "Store") and pkg and not before and pkg in pkgs:
-                atoms.append(pkg)
-            name, pkg, before = line[1:-1], None, None
-        elif re.match(r"^\s*package\s*=", line):
-            pkg = line.split("=", 1)[1].strip()
-        elif re.match(r"^\s*before\s*=", line):
-            before = line.split("=", 1)[1].strip()
+        m = re.match(r"^\[(.*)\]$", line)
+        if m:
+            pkg = app.get("package")
+            if app.get("name") not in (None, "Store") and pkg and not app.get("before"):
+                (hidden if app.get("untested", "").lower() == "true" else shown).add(pkg)
+                if pkg in pkgs:
+                    atoms.append(pkg)
+                elif release and pkg not in on_disc:
+                    none_at_all.append((app["name"], pkg))
+            app = {"name": m[1]}
+        elif "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            app[k.strip()] = v.strip()
     atoms = sorted(set(atoms))
+hidden -= shown     # (one package, two apps)
+def problem(who, text):
+    """says it; 1 if it counts: not for the release, if every app it's about is hidden"""
+    fails = not release or any(w not in hidden for w in who)
+    print("FAIL  " + text if fails else "      (hidden) " + text)
+    return int(fails)
 
 bad, asked = 0, {}
+for name, pkg in none_at_all:
+    bad += problem([pkg], f"[{name}] {pkg}: no package at all")
 for atom in atoms:
     if atom in on_disc:
         continue
     if atom not in pkgs:
-        print(f"FAIL  {atom}: no binary package in {pkgdir}")
-        bad += 1
+        bad += problem([atom], f"{atom}: no binary package in {pkgdir}")
         continue
     # What installing it brings: it, and what it declares, followed, but for what the disc has.
     # (A slot asked for is the disc's only if the disc has that slot: GTK 2 isn't GTK 3.)
@@ -254,19 +273,18 @@ for atom in atoms:
         for a in sorted(absent(dep_tree(e.get("RDEPEND", "")))):
             nopkg.setdefault(a, []).append(cp_of_cpv(cpv))
     for a, who in sorted(nopkg.items()):
-        print(f"FAIL  {atom}: {a}, which {', '.join(who)} depends on, has no binary package and isn't on the disc")
+        problem([atom], f"{atom}: {a}, which {', '.join(who)} depends on, has no binary package and isn't on the disc")
     if missing or nopkg:
-        bad += 1
+        bad += int(not release or atom not in hidden)
         for so, who in sorted(missing.items()):
-            print(f"FAIL  {atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
+            problem([atom], f"{atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
     else:
         print(f"ok    {atom}: {len(brought)} packages, all they depend on, and every library they need, on the disc or with them")
 old = 0
 for (cp, slot), (e, who) in sorted(asked.items()) if brvdb != "none" else ():
     why = older_taken(e)
     if why:
-        old += 1
-        print(f"FAIL  {cp}: the release would take {why} (for {', '.join(who[:4])}{' and more' if len(who) > 4 else ''})")
+        old += problem(who, f"{cp}: the release would take {why} (for {', '.join(who[:4])}{' and more' if len(who) > 4 else ''})")
 print(f"{len(atoms)} add-ons checked, {bad} with something missing; "
       + (f"{len(asked)} packages, {old} that the release would take an older one of" if brvdb != "none" else "not what the release would take"))
 sys.exit(1 if bad or old else 0)

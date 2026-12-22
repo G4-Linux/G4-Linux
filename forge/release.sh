@@ -68,6 +68,14 @@ signed() {
   gpg --homedir "$home" --batch --no-default-keyring --keyring "$ROOT/branding/system/g4linux-release.gpg" --verify "$1.sig" "$1" >/dev/null 2>&1; rc=$?
   rm -rf "$home"; return $rc
 }
+# The App Store's packages, before anything is made: every app that's shown has one, with all it
+# needs, and what's taken below is the newest of each. (A missing one is only a NOTE there.)
+log "Looking at the App Store's packages"
+if ! STORE_PKGDIR="$BR/var/cache/binpkgs" G4_IMAGE_VDB="$IMG/var/db/pkg" G4_BUILDROOT_VDB="$BR/var/db/pkg" \
+  bash "$ROOT/scripts/tests/store-needed-check.sh" --release > "$WORK/release-store-check"; then
+  { grep -v '^ok' "$WORK/release-store-check"; echo "the App Store would have old packages, or apps it can't install: stopping"; } >&2; exit 1
+fi
+grep -v '^ok' "$WORK/release-store-check"
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
 
 # The update.json published now. What it says of the other lines goes into this one, which
