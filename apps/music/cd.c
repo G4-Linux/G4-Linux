@@ -6,13 +6,16 @@
  * for next time. Double-click a song to play it (GStreamer's cdparanoiasrc, cdda://N),
  * or Import CD to copy it into the Music folder as Artist/Album/NN Name, in the
  * format chosen in Preferences (Opus unless another is chosen), with its tags and
- * cover.
+ * cover. A song that's there already is never written over: another CD of the same
+ * name goes into "Album 2", and of the same CD only the songs that are missing are
+ * imported.
  *
  * The drive (/dev/sr0, or G4_MUSIC_CD) is asked every three seconds whether it has a
  * disc; its table of contents is read once a disc.
  */
 #include "music.h"
 #include "g4tr.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/cdrom.h>
 #include <sys/ioctl.h>
@@ -235,7 +238,7 @@ void cd_eject(void)
 static struct {
 	gboolean on, stop;
 	GstElement *pipe;
-	guint index, done, timer;
+	guint index, done, had, timer;     /* had: songs of this CD that were here already */
 	char *dir, *tmp, *final, *ext, *format;
 	AudioCD *cd;               /* a copy of what's being imported */
 } imp;
@@ -282,6 +285,41 @@ static const char *encoder_of(const char *format)
 	return !strcmp(format, "vorbis") ? "vorbisenc" : !strcmp(format, "mp3") ? "lamemp3enc" : !strcmp(format, "flac") ? "flacenc" : "opusenc";
 }
 
+/* The disc's ID goes with its songs (the tag other programs have for it too), so that another CD's songs can be told
+ * from this one's: two CDs nobody knows the names of are both "Audio CD", with a "Track 1" each. */
+#define DISC_TAG "MUSICBRAINZ_DISCID"
+
+static gboolean of_this_disc(const char *song)
+{
+	TagLib_File *f = taglib_file_new(song);
+	char **v = f && taglib_file_is_valid(f) ? taglib_property_get(f, DISC_TAG) : NULL;
+	gboolean same = v && v[0] && !strcmp(v[0], imp.cd->discid);
+	if (v)
+		taglib_property_free(v);
+	if (f)
+		taglib_file_free(f);
+	return same;
+}
+
+/* T's file in DIR; N more than 1: "03 Name 2.opus". */
+static char *song_file(const char *dir, const Track *t, int n)
+{
+	g_autofree char *name = safe(t->title);
+	g_autofree char *no = n > 1 ? g_strdup_printf(" %d", n) : g_strdup("");
+	g_autofree char *base = g_strdup_printf("%02d %s%s.%s", t->number - imp.cd->first + 1, name, no, imp.ext);
+	return g_build_filename(dir, base, NULL);
+}
+
+static gboolean another_disc_in(const char *dir)
+{
+	for (guint i = 0; i < imp.cd->tracks->len; i++) {
+		g_autofree char *f = song_file(dir, imp.cd->tracks->pdata[i], 1);
+		if (g_file_test(f, G_FILE_TEST_EXISTS) && !of_this_disc(f))
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static void tag_file(const char *path, Track *t, AudioCD *c)
 {
 	TagLib_File *f = taglib_file_new(path);
@@ -301,6 +339,7 @@ static void tag_file(const char *path, Track *t, AudioCD *c)
 		taglib_property_set(f, "ALBUMARTIST", c->artist);
 	g_autofree char *count = g_strdup_printf("%d", c->ntracks);
 	taglib_property_set(f, "TRACKTOTAL", count);
+	taglib_property_set(f, DISC_TAG, c->discid);
 	g_autofree char *key = g_strconcat("cd:", c->discid, NULL);
 	g_autofree char *art = lib_cover_file(key);
 	gchar *data = NULL;
@@ -376,10 +415,13 @@ static gboolean on_import_bus(GstBus *b, GstMessage *m, gpointer u)
 		gst_element_set_state(imp.pipe, GST_STATE_NULL);
 		gst_object_unref(imp.pipe);
 		imp.pipe = NULL;
-		if (rename(imp.tmp, imp.final) == 0) {
-			tag_file(imp.final, imp.cd->tracks->pdata[imp.index], imp.cd);
-			imp.done++;
+		if (rename(imp.tmp, imp.final)) {
+			g_autofree char *msg = g_strdup_printf("Importing stopped: %s", g_strerror(errno));
+			import_end(msg);
+			return G_SOURCE_REMOVE;
 		}
+		tag_file(imp.final, imp.cd->tracks->pdata[imp.index], imp.cd);
+		imp.done++;
 		g_clear_pointer(&imp.tmp, g_free);
 		g_clear_pointer(&imp.final, g_free);
 		imp.index++;
@@ -399,16 +441,33 @@ static gboolean on_import_bus(GstBus *b, GstMessage *m, gpointer u)
 
 static void import_next(void)
 {
+	/* This CD's songs that are here already stay as they are (their names and pictures may have been changed since). */
+	for (; !imp.stop && imp.index < imp.cd->tracks->len; imp.index++) {
+		int n = 1;
+		for (;; n++) {
+			g_free(imp.final);
+			imp.final = song_file(imp.dir, imp.cd->tracks->pdata[imp.index], n);
+			if (!g_file_test(imp.final, G_FILE_TEST_EXISTS) || of_this_disc(imp.final))
+				break;
+		}
+		if (!g_file_test(imp.final, G_FILE_TEST_EXISTS))
+			break;
+		imp.had++;
+	}
 	if (imp.stop || imp.index >= imp.cd->tracks->len) {
-		g_autofree char *m = g_strdup_printf("Imported %u song%s from “%s”.", imp.done, imp.done == 1 ? "" : "s",
-						     imp.cd->title ? imp.cd->title : "Audio CD");
+		const char *title = imp.cd->title ? imp.cd->title : "Audio CD";
+		g_autofree char *m = NULL;
+		if (!imp.had || imp.stop)
+			m = g_strdup_printf("Imported %u song%s from “%s”.", imp.done, imp.done == 1 ? "" : "s", title);
+		else if (!imp.done)
+			m = g_strdup_printf(_("The songs of “%s” are in your library already."), title);
+		else
+			m = g_strdup_printf(P_("Imported %u song from “%s”. The others are in your library already.",
+					       "Imported %u songs from “%s”. The others are in your library already.", imp.done), imp.done, title);
 		import_end(m);
 		return;
 	}
 	Track *t = imp.cd->tracks->pdata[imp.index];
-	g_autofree char *name = safe(t->title);
-	g_autofree char *base = g_strdup_printf("%02d %s.%s", t->number - imp.cd->first + 1, name, imp.ext);
-	imp.final = g_build_filename(imp.dir, base, NULL);
 	imp.tmp = g_strconcat(imp.final, ".part", NULL);
 	const char *ext;
 	const char *chain = pipeline_for(imp.format, &ext);
@@ -477,11 +536,20 @@ void cd_import(void)
 	g_auto(GStrv) folders = lib_folders();
 	g_autofree char *who = safe(cd_now->artist ? cd_now->artist : "Unknown Artist");   /* no-tr */
 	g_autofree char *what = safe(cd_now->title ? cd_now->title : "Audio CD");   /* no-tr */
-	imp.dir = g_build_filename(folders[0], who, what, NULL);
-	g_mkdir_with_parents(imp.dir, 0755);
 	const char *ext;
 	pipeline_for(imp.format, &ext);
 	imp.ext = (char *)ext;
+	int n = 1;
+	for (;; n++) {
+		g_autofree char *name = n > 1 ? g_strdup_printf("%s %d", what, n) : g_strdup(what);
+		imp.dir = g_build_filename(folders[0], who, name, NULL);
+		if (!another_disc_in(imp.dir))
+			break;
+		g_free(imp.dir);
+	}
+	if (n > 1 && !imp.cd->title)
+		imp.cd->title = g_strdup_printf("Audio CD %d", n);   /* no-tr */
+	g_mkdir_with_parents(imp.dir, 0755);
 	imp.timer = g_timeout_add(500, import_progress, NULL);
 	cd_view_refresh();
 	import_next();
