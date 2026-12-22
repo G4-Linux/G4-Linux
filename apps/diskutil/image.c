@@ -107,7 +107,8 @@ static void ni_finish(NewImage *n, gboolean ok, const char *why)
 		g_source_remove(n->tick);
 		n->tick = 0;
 	}
-	if (n->was_mounted && n->path)
+	/* As it was before; but not another stick that has its name by now (mounting one writes to it). */
+	if (n->was_mounted && n->path && same_device(n->device, n->ident, FALSE))
 		mount_volume_path(n->path, NULL, NULL);
 	if (ok) {
 		g_autofree char *base = g_path_get_basename(n->out);

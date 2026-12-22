@@ -247,7 +247,7 @@ image_tests() {
 	echo "== an image of a stick"
 	systemctl start udisks2; [ -n "$XPID" ] || start_x
 	head -c 20000000 /dev/urandom > $T/image; mkdir -p $T/saved; export G4_DISKUTIL_TEST_SAVE=$T/saved
-	local step f n
+	local step f n i how before
 	for step in same drawn pressed checked1 checked2; do
 		away; stick Chosen; stick Other; plug Chosen; : > $T/script.log; rm -f $T/saved/*
 		if [ $step = same ]; then app $D newimage; press; how=none
@@ -256,6 +256,18 @@ image_tests() {
 		if [ -n "$f" ]; then cmp -s "$T/saved/$f" $S/Chosen.img && pass "$n: the image is of the stick that was chosen" || { fail "$n: “$f” isn't the chosen stick$(cmp -s "$T/saved/$f" $S/Other.img && echo ", it's the other")"; times; }
 		elif [ $step != same ] && grep -q 'app: finished failed' $T/app.log; then pass "$n: no image made"
 		else fail "$n: no image"; times; fi
+	done
+	# One volume, which was mounted: it's mounted again afterwards, but another stick's is left alone (mounting writes to it).
+	for step in same drawn checked1 checked2 checked3; do
+		away; stick Chosen; stick Other; plug Chosen; : > $T/script.log; rm -f $T/saved/*; before=$(sum Other); how=none
+		for i in $(seq 100); do udisksctl mount --no-user-interaction -b ${D}p1 > /dev/null 2>&1 && break; sleep .1; done; grep -q "^${D}p1 " /proc/mounts || { fail "the test couldn't mount its volume"; continue; }
+		if [ $step = same ]; then app ${D}p1 newimage; press
+		else app ${D}p1 newimage $step; [ $step = drawn ] || press; until_log "reached $step" || { fail "New Image of a volume never came to $step"; continue; }; pull; go; [ -e $EV/press ] || press; fi
+		until_log finished; for i in $(seq 100); do [ $step = same ] && ! grep -q "^${D}p1 " /proc/mounts || break; sleep .1; done; [ $step = same ] || sleep 2
+		f=$(ls $T/saved); n="New Image of a mounted volume, swapped at $step ($how)"
+		if [ $step = same ]; then [ "$(blkid -p -o value -s LABEL "$T/saved/$f")" = Chosen ] && grep -q "^${D}p1 " /proc/mounts && pass "$n: made, and the volume is mounted again" || { fail "$n: “$f”, $(grep -c "^${D}p1 " /proc/mounts) mounted"; times; }
+		elif [ "$(sum Other)" = "$before" ] && ! grep -q "app: udisks Mount" $T/app.log && { [ -z "$f" ] || [ "$(blkid -p -o value -s LABEL "$T/saved/$f")" = Chosen ]; }; then pass "$n: the other stick wasn't mounted, and is as it was"
+		else fail "$n: the other stick $([ "$(sum Other)" = "$before" ] && echo whole || echo CHANGED), $(grep "app: udisks Mount" $T/app.log), image: “$f”"; times; fi
 	done
 	unset G4_DISKUTIL_TEST_SAVE
 	away
