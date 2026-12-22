@@ -31,6 +31,7 @@ static GtkWidget *page, *head, *note, *btn_all, *btn_chosen, *bar, *cancel_btn, 
 static Grid *grid;
 static GPtrArray *items;       /* Photo, owned */
 static int others;             /* files on the card that can't be imported */
+static gboolean partly;        /* some of the card couldn't be read: there may be more on it */
 static char *source, *source_name;
 static GCancellable *cancel;
 static gboolean busy, closing;         /* photos are being copied; the window closes when that has stopped */
@@ -114,6 +115,7 @@ typedef struct {
 	char *folder;
 	GPtrArray *found;
 	int others;
+	gboolean partly;
 } Read;
 
 static gboolean ends_in(const char *name, const char *const *ends)
@@ -132,14 +134,18 @@ static const char *const VIDEOS[] = {"mts", "m2ts", "mp4", "mov", "avi", "mpg", 
 /* The videos that some cameras keep beside DCIM, in folders of their own */
 static const char *const VIDEO_FOLDERS[] = {"PRIVATE", "AVCHD", "MP_ROOT", "SD_VIDEO", NULL};
 
-static int videos_in(const char *dir, int depth)
+/* (A folder's list can break off at a bad place on the card, which g_dir_read_name() only tells by errno: that isn't its end.) */
+static int videos_in(const char *dir, int depth, Read *r)
 {
-	GDir *d = depth <= 8 && !g_file_test(dir, G_FILE_TEST_IS_SYMLINK) ? g_dir_open(dir, 0, NULL) : NULL;
+	g_autoptr(GError) e = NULL;
+	GDir *d = depth <= 8 && !g_file_test(dir, G_FILE_TEST_IS_SYMLINK) ? g_dir_open(dir, 0, &e) : NULL;
 	int k = 0;
-	for (const char *n; d && (n = g_dir_read_name(d));) {
+	for (const char *n; d && (errno = 0, n = g_dir_read_name(d));) {
 		g_autofree char *p = g_build_filename(dir, n, NULL);
-		k += g_file_test(p, G_FILE_TEST_IS_DIR) ? videos_in(p, depth + 1) : ends_in(n, VIDEOS);
+		k += g_file_test(p, G_FILE_TEST_IS_DIR) ? videos_in(p, depth + 1, r) : ends_in(n, VIDEOS);
 	}
+	if (d ? errno : e && !g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT) && !g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOTDIR))
+		r->partly = TRUE;
 	if (d)
 		g_dir_close(d);
 	return k;
@@ -151,11 +157,11 @@ static void walk(const char *dir, Read *r, int depth)
 		return;
 	GDir *d = g_dir_open(dir, 0, NULL);
 	if (!d) {
-		r->others++;
+		r->partly = TRUE;
 		return;
 	}
 	const char *n;
-	while ((n = g_dir_read_name(d))) {
+	while ((errno = 0, n = g_dir_read_name(d))) {
 		if (n[0] == '.')
 			continue;
 		char *p = g_build_filename(dir, n, NULL);
@@ -180,11 +186,15 @@ static void walk(const char *dir, Read *r, int depth)
 					g_ptr_array_add(r->found, ph);
 				}
 			}
-		} else {
+		} else if (errno == ENOENT) {
 			r->others++;
+		} else {
+			r->partly = TRUE;      /* (it may be a folder) */
 		}
 		g_free(p);
 	}
+	if (errno)
+		r->partly = TRUE;
 	g_dir_close(d);
 }
 
@@ -220,7 +230,7 @@ static void read_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
 		walk(dcim, r, 0);
 		for (int i = 0; VIDEO_FOLDERS[i]; i++) {
 			g_autofree char *beside = g_build_filename(r->folder, VIDEO_FOLDERS[i], NULL);
-			r->others += videos_in(beside, 0);
+			r->others += videos_in(beside, 0, r);
 		}
 	} else {
 		walk(r->folder, r, 0);
@@ -284,6 +294,12 @@ static char *others_words(const char *card, int n)
 			       card, n);
 }
 
+/* (Said in place of the others, which it has them keep too, and of "in your library already": somebody empties the card after it) */
+static char *partly_words(const char *card)
+{
+	return g_strdup_printf(_("Part of “%s” couldn’t be read, so it may have more photos than you see here. Keep everything that’s on it."), card);
+}
+
 static void show_items(void)
 {
 	int n = items ? (int)items->len : 0, fresh = count_new();
@@ -292,7 +308,7 @@ static void show_items(void)
 			       : g_strdup_printf(P_("%d Item, %d New", "%d Items, %d New", n), n, fresh);
 	grid_set(grid, items, G_SOURCE, source_name, sub);
 	update_buttons();
-	g_autofree char *more = others ? others_words(source_name, others) : NULL;
+	g_autofree char *more = partly ? partly_words(source_name) : others ? others_words(source_name, others) : NULL;
 	gtk_label_set_text(GTK_LABEL(note), more ? more : n && !fresh ? _("Everything here is in your library already.") : "");
 }
 
@@ -306,6 +322,7 @@ static void read_done(GObject *o, GAsyncResult *res, gpointer u)
 		g_ptr_array_unref(items);
 	items = g_ptr_array_ref(r->found);
 	others = r->others;
+	partly = r->partly;
 	show_items();
 }
 
@@ -322,6 +339,7 @@ void import_open(const char *folder)
 		g_ptr_array_unref(items);
 	items = NULL;
 	others = 0;
+	partly = FALSE;
 	show_items();
 	Read *r = g_new0(Read, 1);
 	r->folder = g_strdup(folder);
@@ -338,6 +356,7 @@ typedef struct {
 	char *source;
 	gint64 import_id;
 	int done, total, copied, failed, others;
+	gboolean partly;
 	char *error;
 } Job;
 
@@ -530,14 +549,18 @@ static void import_done(GObject *o, GAsyncResult *res, gpointer u)
 		window_after_import(j->import_id);
 	else
 		update_buttons();
+	g_autofree char *part = j->partly ? partly_words(j->source) : NULL;
 	if (j->failed) {
 		/* In a window of its own: whoever empties the card next has to know. */
 		g_autofree char *what = g_strdup_printf(P_("%d photo wasn’t imported", "%d photos weren’t imported", j->failed), j->failed);
 		g_autofree char *why = g_strdup_printf(P_("%s\n\nKeep it on the card until you’ve imported it.",
 							  "%s\n\nKeep them on the card until you’ve imported them.", j->failed), j->error);
-		window_alert(what, why);
+		g_autofree char *both = part ? g_strconcat(why, "\n\n", part, NULL) : NULL;
+		window_alert(what, both ? both : why);
 	} else if (j->error) {
 		window_alert(_("The photos weren’t imported"), j->error);
+	} else if (part && j->copied) {
+		window_alert(_("Some photos may be missing"), part);
 	} else if (j->others && j->copied) {
 		g_autofree char *more = others_words(j->source, j->others);
 		window_toast(more);
@@ -582,6 +605,7 @@ static void start(gboolean chosen_only)
 	}
 	j->source = g_strdup(source_name);
 	j->others = others;
+	j->partly = partly;
 	j->total = (int)j->photos->len;
 	busy = TRUE;
 	cancel = g_cancellable_new();

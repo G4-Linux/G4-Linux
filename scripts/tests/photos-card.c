@@ -2,10 +2,34 @@
 /* Photos' import (apps/photos/import.c) from a camera's card, without the rest of its window: photos-card.sh runs it.
  *   make FILE N       a picture, N its number
  *   look CARD         what it says of a card
- *   import CARD       the same, once everything new has been imported, and what it said in passing */
+ *   import CARD       the same, once everything new has been imported, and what it said in passing
+ * With MISSED=FILE the list of the folder that FILE is in breaks off without it, as at a bad place on the card. */
+#define _GNU_SOURCE
 #include "import.c"
+#include <dirent.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+#define WITH_A_BAD_PLACE(type, name) \
+	struct type *name(DIR *d) \
+	{ \
+		static __thread DIR *broken; \
+		const char *missed = getenv("MISSED"); \
+		struct type *(*real)(DIR *) = (struct type *(*)(DIR *))dlsym(RTLD_NEXT, #name); \
+		struct type *e = real(d); \
+		if (e && missed && !strcmp(e->d_name, missed)) { \
+			broken = d; \
+			e = real(d); \
+		} \
+		if (!e && broken == d) { \
+			broken = NULL; \
+			errno = EIO; \
+		} \
+		return e; \
+	}
+WITH_A_BAD_PLACE(dirent, readdir)
+WITH_A_BAD_PLACE(dirent64, readdir64)
 
 GtkWidget *main_window;
 static GMainLoop *loop;

@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Photos says what it leaves on a camera's card: videos, RAW photos, pictures it can't read. Somebody empties the card after it.
+# Photos says what it leaves on a camera's card: videos, RAW photos, pictures it can't read, and that a part of the card couldn't
+# be read. Somebody empties the card after it.
 #   scripts/tests/photos-card.sh            (built with AddressSanitizer and UBSan)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,5 +45,24 @@ says "a folder that isn't a card" "$(do_ look five)" "1 Item, 0 New | “five”
 picture six/DCIM/100PHOTO/IMG_7.JPG 7; touch -d "2019-07-07 12:00:00" "$T/six/DCIM/100PHOTO/IMG_7.JPG"
 mkdir -p "$HOME/Pictures/Photos/2019/07"; echo half > "$HOME/Pictures/Photos/2019/07/IMG_7.JPG.part"
 says "a photo that the power went out on, when it was imported before" "$(do_ import six)" "1 Item, 0 New | Everything here is in your library already.*"
+
+# A folder's list that breaks off at a bad place on the card, before it has come to IMG_8.JPG
+picture seven/DCIM/100PHOTO/IMG_1.JPG 1; picture seven/DCIM/100PHOTO/IMG_8.JPG 8; picture seven/DCIM/101PHOTO/IMG_2.JPG 2
+part="couldn’t be read, so it may have more photos than you see here. Keep everything that’s on it."
+says "a folder that can't be read to its end is told of, and not that everything is in the library" "$(MISSED=IMG_8.JPG do_ look seven)" \
+	"2 Items, 0 New | Part of “seven” $part"
+picture seven/DCIM/101PHOTO/IMG_9.JPG 9; file seven/DCIM/101PHOTO/MVI_9.MOV
+says "...the rest is imported all the same, and it's told in a window after it" "$(MISSED=IMG_8.JPG do_ import seven)" \
+	"3 Items, 0 New | Part of “seven” $part | in the library: 5 | Some photos may be missing: Part of “seven” $part"
+says "...and once it can be read, the photo is there, and new" "$(do_ look seven)" "4 Items, 1 New | “seven” has 1 other file that can’t be imported*"
+picture eight/DCIM/100PHOTO/IMG_1.JPG 1; file eight/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS
+says "the same with a folder of videos beside the photos'" "$(MISSED=00001.MTS do_ look eight)" "1 Item, 0 New | Part of “eight” $part"
+picture nine/DCIM/100PHOTO/IMG_1.JPG 1; file nine/PRIVATE
+says "a file with such a folder's name" "$(do_ look nine)" "1 Item, 0 New | Everything here is in your library already."
+if [ "$(id -u)" != 0 ]; then    # (root can open them all)
+	picture ten/DCIM/100PHOTO/IMG_1.JPG 1; picture ten/DCIM/101PHOTO/IMG_8.JPG 8; chmod 0 "$T/ten/DCIM/101PHOTO"
+	says "a folder that can't be opened" "$(do_ look ten)" "1 Item, 0 New | Part of “ten” $part"
+	chmod 755 "$T/ten/DCIM/101PHOTO"
+fi
 [ $bad = 0 ] && echo "photos-card: all passed" || echo "photos-card: FAILED"
 exit $bad
