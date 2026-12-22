@@ -72,7 +72,10 @@ typedef struct {
 	gboolean pre, space, after_break;   /* after a heading, rule, picture: no indent */
 	gboolean list_ordered;
 	int list_n;
+	int word;              /* bytes since the last place a line can end */
 } Builder;
+
+#define LONGEST_WORD 500       /* laying out one far longer takes minutes: past this, a line can end in it */
 
 static void flush(Builder *b)
 {
@@ -96,6 +99,7 @@ static void flush(Builder *b)
 	b->text = g_string_new(NULL);
 	b->attrs = pango_attr_list_new();
 	b->space = FALSE;
+	b->word = 0;
 }
 
 static void add_block(Builder *b, int kind, const char *img)
@@ -111,16 +115,28 @@ static void add_block(Builder *b, int kind, const char *img)
 
 static void add_text(Builder *b, const char *t)
 {
+	g_autofree char *valid = g_utf8_validate(t, -1, NULL) ? NULL : g_utf8_make_valid(t, -1);
+	if (valid)
+		t = valid;
 	for (const char *p = t; *p; p++) {
 		if (!b->pre && (*p == ' ' || *p == '\n' || *p == '\t' || *p == '\r')) {
 			if (!b->space && b->text->len)
 				g_string_append_c(b->text, ' ');
 			b->space = TRUE;
+			b->word = 0;
 			continue;
 		}
 		if (b->pre && *p == '\n') {
 			g_string_append(b->text, "\xe2\x80\xa8");   /* a line break that isn't a new paragraph */
+			b->word = 0;
 			continue;
+		}
+		/* (Chinese and Japanese have no spaces, but a line can end nearly anywhere) */
+		if (*p == ' ' || *p == '\t' || ((guchar)*p >= 0xe3 && (guchar)*p <= 0xe9))
+			b->word = 0;
+		else if (++b->word > LONGEST_WORD && ((guchar)*p & 0xc0) != 0x80) {
+			g_string_append(b->text, "\xe2\x80\x8b");
+			b->word = 0;
 		}
 		g_string_append_c(b->text, *p);
 		b->space = FALSE;
@@ -432,7 +448,7 @@ static GdkPixbuf *picture(Layouter *l, Block *k, int w, int h)
 		g_free(key);
 		return pb;
 	}
-	GBytes *data = epub_read(l->b, k->img);
+	GBytes *data = epub_picture_too_big(GPOINTER_TO_UINT(g_hash_table_lookup(l->b->pictures, k->img))) ? NULL : epub_read(l->b, k->img);
 	if (data) {
 		GdkPixbufLoader *ld = gdk_pixbuf_loader_new();
 		gdk_pixbuf_loader_set_size(ld, w, h);

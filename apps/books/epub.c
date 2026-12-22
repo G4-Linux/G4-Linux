@@ -24,16 +24,30 @@ static struct archive *zip_open(const char *path)
 	return a;
 }
 
-static GBytes *read_entry(struct archive *a, struct archive_entry *e)
+/* No more than this is read of one file, or of all a book's text: a few kilobytes of zip can
+ * hold gigabytes. (A long novel's text is about a megabyte, the Bible's five.) */
+#define MOST_TEXT (16 * 1024 * 1024)
+#define MOST_ALL_TEXT (48 * 1024 * 1024)
+#define MOST_PICTURE (32 * 1024 * 1024)
+
+/* One file, or NULL if it's longer than most. */
+static GBytes *read_entry(struct archive *a, struct archive_entry *e, gsize most)
 {
 	la_int64_t size = archive_entry_size(e);
-	if (size < 0 || size > 64 * 1024 * 1024)
+	if (size > (la_int64_t)most)
+		return NULL;
+	if (size < 0 || size > 1024 * 1024)     /* (believed when it's there) */
 		size = 0;
 	GByteArray *buf = g_byte_array_sized_new(size ? (guint)size : 4096);
 	char tmp[16384];
 	la_ssize_t n;
-	while ((n = archive_read_data(a, tmp, sizeof tmp)) > 0)
+	while ((n = archive_read_data(a, tmp, sizeof tmp)) > 0) {
+		if (buf->len + (gsize)n > most) {
+			g_byte_array_unref(buf);
+			return NULL;
+		}
 		g_byte_array_append(buf, (guint8 *)tmp, (guint)n);
+	}
 	return g_byte_array_free_to_bytes(buf);
 }
 
@@ -68,6 +82,12 @@ static void on_header_size(GdkPixbufLoader *l, int w, int h, gpointer p)
 static guint pack(guint w, guint h)
 {
 	return w && h ? (MIN(w, 65535) << 16) | MIN(h, 65535) : 0;
+}
+
+/* Too big to decode (50 megapixels is 150 to 200 MB). */
+gboolean epub_picture_too_big(guint packed)
+{
+	return (guint64)(packed >> 16) * (packed & 0xffff) > 50000000;
 }
 
 /* JPEG, PNG and GIF sizes read straight from their headers (no decoder started). */
@@ -137,6 +157,7 @@ static GHashTable *read_texts(const char *path, gboolean whole, GHashTable *pict
 	GHashTable *t = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_bytes_unref);
 	struct archive_entry *e;
 	gboolean container = FALSE, opf = FALSE;
+	gsize all = 0;
 	while (archive_read_next_header(a, &e) == ARCHIVE_OK) {
 		const char *name = archive_entry_pathname(e);
 		if (!name)
@@ -152,7 +173,12 @@ static GHashTable *read_texts(const char *path, gboolean whole, GHashTable *pict
 			archive_read_data_skip(a);
 			continue;
 		}
-		g_hash_table_insert(t, g_strdup(name), read_entry(a, e));
+		GBytes *text = read_entry(a, e, MIN(MOST_TEXT, MOST_ALL_TEXT - all));
+		if (!text)
+			continue;
+		/* (the last of a name counts: one named twice is counted twice) */
+		all += g_bytes_get_size(text);
+		g_hash_table_replace(t, g_strdup(name), text);
 		container |= !strcmp(name, "META-INF/container.xml");
 		opf |= g_str_has_suffix(name, ".opf");
 		if (!whole && container && opf)
@@ -172,10 +198,12 @@ GBytes *epub_read(EBook *b, const char *name)
 		return NULL;
 	GBytes *got = NULL;
 	struct archive_entry *e;
-	while (!got && archive_read_next_header(a, &e) == ARCHIVE_OK) {
+	gboolean found = FALSE;
+	while (!found && archive_read_next_header(a, &e) == ARCHIVE_OK) {
 		const char *n = archive_entry_pathname(e);
-		if (n && !strcmp(n, name))
-			got = read_entry(a, e);
+		found = n && !strcmp(n, name);
+		if (found)
+			got = read_entry(a, e, is_picture(name) ? MOST_PICTURE : MOST_TEXT);
 		else
 			archive_read_data_skip(a);
 	}
@@ -229,13 +257,41 @@ char *epub_resolve(const char *base, const char *href)
 
 /* ---- XML ---- */
 
+/* Takes every use of an entity out of n, its attributes and what's in it. */
+static void drop_entities(xmlNodePtr n)
+{
+	for (xmlNodePtr next; n; n = next) {
+		next = n->next;
+		if (n->type == XML_ENTITY_REF_NODE) {
+			xmlUnlinkNode(n);
+			xmlFreeNode(n);
+			continue;
+		}
+		if (n->type != XML_ELEMENT_NODE && n->type != XML_ATTRIBUTE_NODE)
+			continue;
+		if (n->type == XML_ELEMENT_NODE)
+			drop_entities((xmlNodePtr)n->properties);
+		drop_entities(n->children);
+	}
+}
+
 static xmlDocPtr parse_xml(GBytes *b)
 {
 	if (!b)
 		return NULL;
 	gsize n;
 	const char *d = g_bytes_get_data(b, &n);
-	return xmlReadMemory(d, (int)n, NULL, NULL, XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_RECOVER);
+	xmlDocPtr doc = xmlReadMemory(d, (int)n, NULL, NULL, XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_RECOVER);
+	/* An older book names its DTD, which is fine; but entities of its own, each made of ten
+	 * of another, and so on, would be gigabytes when the text is asked for. Without them,
+	 * those are left out. */
+	if (doc && doc->intSubset && doc->intSubset->entities) {
+		drop_entities(xmlDocGetRootElement(doc));
+		xmlDtdPtr dtd = doc->intSubset;
+		xmlUnlinkNode((xmlNodePtr)dtd);
+		xmlFreeDtd(dtd);
+	}
+	return doc;
 }
 
 static gboolean named(xmlNodePtr n, const char *name)
@@ -246,7 +302,7 @@ static gboolean named(xmlNodePtr n, const char *name)
 static char *attr(xmlNodePtr n, const char *name)
 {
 	xmlChar *v = xmlGetProp(n, (const xmlChar *)name);
-	char *r = v ? g_strdup((char *)v) : NULL;
+	char *r = v ? g_utf8_make_valid((char *)v, -1) : NULL;
 	xmlFree(v);
 	return r;
 }
@@ -254,7 +310,7 @@ static char *attr(xmlNodePtr n, const char *name)
 static char *text_of(xmlNodePtr n)
 {
 	xmlChar *c = xmlNodeGetContent(n);
-	char *r = c ? g_strstrip(g_strdup((char *)c)) : NULL;
+	char *r = c ? g_strstrip(g_utf8_make_valid((char *)c, -1)) : NULL;
 	xmlFree(c);
 	if (r) {   /* runs of white space as one space */
 		GString *s = g_string_new(NULL);
@@ -528,7 +584,7 @@ static void on_size(GdkPixbufLoader *l, int w, int h, gpointer p)
 {
 	int want = GPOINTER_TO_INT(p);
 	if (h > want)
-		gdk_pixbuf_loader_set_size(l, MAX(1, w * want / h), want);
+		gdk_pixbuf_loader_set_size(l, MAX(1, (int)MIN((gint64)w * want / h, 4 * want)), want);
 }
 
 GdkPixbuf *epub_cover(const char *path, int height)
@@ -538,11 +594,11 @@ GdkPixbuf *epub_cover(const char *path, int height)
 		return NULL;
 	GdkPixbuf *pb = NULL;
 	GBytes *data = b->cover ? epub_read(b, b->cover) : NULL;
-	if (data) {
+	gsize n = 0;
+	const guchar *d = data ? g_bytes_get_data(data, &n) : NULL;
+	if (d && !epub_picture_too_big(header_size(d, n))) {
 		GdkPixbufLoader *l = gdk_pixbuf_loader_new();
 		g_signal_connect(l, "size-prepared", G_CALLBACK(on_size), GINT_TO_POINTER(height));
-		gsize n;
-		const guchar *d = g_bytes_get_data(data, &n);
 		if (gdk_pixbuf_loader_write(l, d, n, NULL) && gdk_pixbuf_loader_close(l, NULL)) {
 			pb = gdk_pixbuf_loader_get_pixbuf(l);
 			if (pb)
@@ -550,8 +606,9 @@ GdkPixbuf *epub_cover(const char *path, int height)
 		} else
 			gdk_pixbuf_loader_close(l, NULL);
 		g_object_unref(l);
-		g_bytes_unref(data);
 	}
+	if (data)
+		g_bytes_unref(data);
 	epub_free(b);
 	return pb;
 }

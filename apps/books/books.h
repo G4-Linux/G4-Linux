@@ -37,6 +37,7 @@ EBook *epub_open(const char *path, gboolean whole, GError **error);  /* whole: e
 void epub_free(EBook *b);
 GBytes *epub_read(EBook *b, const char *name);          /* a file in it (a picture: read now) */
 char *epub_resolve(const char *base, const char *href);  /* href relative to the file base, decoded */
+gboolean epub_picture_too_big(guint packed);             /* a size as in pictures: too much to decode */
 GdkPixbuf *epub_cover(const char *path, int height);     /* the cover, height pixels high (or NULL) */
 
 /* ---- Laying a book out (render.c) ---- */
