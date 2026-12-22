@@ -234,9 +234,12 @@ class Page:
                 os.makedirs(os.path.dirname(os.path.join(OUT, dst)) or OUT, exist_ok=True)
                 shutil.copyfile(src, os.path.join(OUT, dst))
                 self.urls[rel] = "/" + dst
-        # The App Store's shelves, at a fixed address: Macs fetch the latest from here.
-        with open(os.path.join(SITE, "..", "shell", "store.conf")) as f:
-            open(os.path.join(OUT, "store.conf"), "w").write(store_tested(f.read()))
+        # The App Store's shelves, at fixed addresses: Macs fetch the latest from here.
+        # G4 Linux 27 reads store-27.conf; 2026.12.x, with its older packages, store.conf.
+        for name, src in (("store-27.conf", os.path.join(SITE, "..", "shell", "store.conf")),
+                          ("store.conf", os.path.join(SITE, "data", "store-2026.12.conf"))):
+            with open(src, encoding="utf-8") as f, open(os.path.join(OUT, name), "w", encoding="utf-8") as g:
+                g.write(store_tested(f.read()))
 
     def url(self, rel):
         if rel not in self.urls:

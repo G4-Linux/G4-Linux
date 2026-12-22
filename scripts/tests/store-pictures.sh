@@ -15,7 +15,7 @@ cp "$S/shell/store.conf" "$T/data/shell/"
 python3 -c 'import sys; from PIL import Image; [Image.new("RGB", (900, 600), c).save(f"{sys.argv[1]}/{c}.png") for c in ("red", "blue")]' "$T/www/store-screens"
 echo '<html>Sign in to this Wi-Fi</html>' > "$T/www/store-screens/portal.png"
 U=https://g4linux.com/store-screens
-printf '[Store]\ncategories=Games\n\n[Try]\npackage=app-x/try\ncategory=Games\nblurb=A test.\nscreenshots=%s/red.png;%s/portal.png;%s/missing.png;%s/blue.png\n' $U $U $U $U > "$T/www/store.conf"
+printf '[Store]\ncategories=Games\n\n[Try]\npackage=app-x/try\ncategory=Games\nblurb=A test.\nscreenshots=%s/red.png;%s/portal.png;%s/missing.png;%s/blue.png\n' $U $U $U $U > "$T/www/store-27.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 2 -subj /CN=g4linux.com -addext subjectAltName=DNS:g4linux.com 2> /dev/null
 cat > "$T/serve.py" <<'P'
 import http.server, os, ssl, sys
@@ -48,7 +48,7 @@ till 'grep -q portal $T/asked && grep -q missing $T/asked'; sleep 1.5
 ok "a page that's no picture, and one that's missing, aren't" '[ "$(ls $C/store-screens | wc -l)" = 2 ]'
 n=$(grep -c "red.png" "$T/asked"); open_at app:app-x/try; sleep 2
 ok "seen again, it isn't fetched again" '[ "$(grep -c red.png $T/asked)" = $n ]'
-: > "$T/www/store.conf"; m=$(grep -c "GET /store.conf" "$T/asked"); open_at discover
-till '[ "$(grep -c "GET /store.conf" $T/asked)" -gt $m ]'; sleep 1
+: > "$T/www/store-27.conf"; m=$(grep -c "GET /store-27.conf" "$T/asked"); open_at discover
+till '[ "$(grep -c "GET /store-27.conf" $T/asked)" -gt $m ]'; sleep 1
 ok "an empty list isn't taken: the shelves stay" 'grep -q app-x/try $C/store.conf && kill -0 $APP'
 echo "$([ $f = 0 ] && echo all passed || echo "$f failed")   ($T)"; exit $((f > 0))

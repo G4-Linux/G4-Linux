@@ -38,7 +38,9 @@
 #include "store-open.h"
 
 #define DATA "/usr/share/g4linux"
-#define STORE_URL "https://g4linux.com/store.conf"
+/* G4 Linux 27's own list. (2026.12's App Store reads store.conf there: its packages are older,
+ * and most of what's new in 27 can't be installed on it.) */
+#define STORE_URL "https://g4linux.com/store-27.conf"
 
 typedef struct {
 	char *name, *package, *blurb, *icon, *own, *kind, *open, *category, *banner, *group, *keywords;
