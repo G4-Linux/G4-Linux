@@ -368,6 +368,18 @@ static void draw_afresh(double shown)
 		draw_words(words_at);
 }
 
+/* The same on a screen that came while we were there (keep_screen); then that screen is put on the display. The
+ * kernel does that for a new driver's screen by itself only if the console in front is in text mode, and ours is
+ * in graphics: the G4 went on filling up where nobody saw it, and the display kept the old screen's last picture,
+ * or was black, until X set the mode. */
+static void draw_on_new(double shown)
+{
+	draw_afresh(shown);
+	struct fb_var_screeninfo v = var;
+	v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+	ioctl(screen, FBIOPUT_VSCREENINFO, &v);
+}
+
 /* ---- Our own console ---- */
 
 static int tty0 = -1, tty = -1, vt = 0;
@@ -713,7 +725,7 @@ int main(int argc, char **argv)
 		if (next > target) next = target;
 		int there = keep_screen();
 		if (there == 2)
-			draw_afresh(shown);
+			draw_on_new(shown);
 		if (there) {
 			screen_at = now();
 			if (next > shown) {

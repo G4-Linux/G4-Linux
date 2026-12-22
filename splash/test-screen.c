@@ -24,6 +24,10 @@
 enum { SCREEN_FD = 1000, X_FD = 7000, TTY0_FD = 7001, OUR_FD = 7002 };
 static struct { int w, h, bpp, pitch, there; unsigned char *mem; } s[16];
 static int n = -1, opened, open_now;    /* the newest; how often one was opened, and how many are open */
+static int on_display = -1;             /* the one the display shows: a driver's new one isn't there until it's asked for */
+static uint32_t shown_first;            /* and the picture that was on it as it came there */
+static int asked, refused;              /* how often it was asked for; the driver won't */
+static uint32_t picture(int *spilt);
 
 static void new_screen(int w, int h, int bits)
 {
@@ -82,6 +86,18 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 			v->red = s[i].bpp == 32 ? (struct fb_bitfield){16, 8, 0} : (struct fb_bitfield){11, 5, 0};
 			v->green = s[i].bpp == 32 ? (struct fb_bitfield){8, 8, 0} : (struct fb_bitfield){5, 6, 0};
 			v->blue = s[i].bpp == 32 ? (struct fb_bitfield){0, 8, 0} : (struct fb_bitfield){0, 5, 0};
+		} else if (what == FBIOPUT_VSCREENINFO) {       /* (the same mode again: only by force) */
+			struct fb_var_screeninfo *v = arg;
+			int spilt;
+			asked++;
+			if (refused || (int)v->xres != s[i].w || (int)v->yres != s[i].h || (int)v->bits_per_pixel != s[i].bpp) {
+				errno = EINVAL;
+				return -1;
+			}
+			if (v->activate == (FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE)) {
+				on_display = i;
+				shown_first = picture(&spilt);
+			}
 		} else {
 			struct fb_fix_screeninfo *f = arg;
 			memset(f, 0, sizeof *f);
@@ -121,7 +137,6 @@ static void *fake_mmap(void *a, size_t len, int prot, int flags, int fd, off_t o
 }
 
 /* (A screen that's gone: freed as it's let go, so that drawing on it afterwards is caught.) */
-static uint32_t picture(int *spilt);
 static uint32_t still_picture;          /* what was on the last one */
 static int fake_munmap(void *a, size_t len)
 {
@@ -233,12 +248,15 @@ int main(void)
 	check("a screen", !open_screen() && fb && W == 1024 && H == 768);
 	draw_afresh(0);
 	check("it stays", keep_screen() == 1 && keep_screen() == 1 && opened == 1);
+	check("...and nobody asks for it", !asked);
 	draw_columns(0, LW, 0.25 * LW);
 
 	new_screen(1280, 800, 32);
 	check("the driver's screen, larger", keep_screen() == 2 && W == 1280 && H == 800);
-	draw_afresh(0.25);
+	draw_on_new(0.25);
 	uint32_t p = picture(&spilt);
+	check("...is put on the display, with the picture on it already", on_display == n && shown_first == p);
+	check("...asked for once, and it stays", asked == 1 && keep_screen() == 1);
 	check("nothing drawn past its edge", !spilt);
 	check("only it is open", open_now == 1);
 	check("the picture of a quarter of the way", p == from_the_start(1280, 800, 32, 0.25, 0));
@@ -250,6 +268,15 @@ int main(void)
 	p = picture(&spilt);
 	check("nothing drawn past its edge, 16 bits", !spilt);
 	check("the picture, words and all", p == from_the_start(1440, 900, 16, 0.6, 130));
+
+	words_at = 0;
+	new_screen(1280, 1024, 32);
+	refused = 1;
+	keep_screen();
+	draw_on_new(0.5);
+	check("one that isn't put on the display when asked: drawn on all the same", on_display != n && keep_screen() == 1 &&
+	      picture(&spilt) == from_the_start(1280, 1024, 32, 0.5, 0) && !spilt);
+	refused = 0;
 
 	s[n].there = 0;
 	check("the screen goes", keep_screen() == 0 && !fb && open_now == 0);
@@ -300,9 +327,11 @@ int main(void)
 	tty0 = TTY0_FD;
 	front = 1;
 	double began = clock_now;
+	int before = asked;
 	driver_at = began + 7;
 	check("8 bits, and the driver seven seconds later", !wait_for_screen() && fb && W == 1280 && H == 854);
 	check("...no later than that", clock_now - began < 7.5);
+	check("...and it isn't asked for: the kernel has put it there, with a text console in front", asked == before && keep_screen() == 1);
 	close_screen();
 	new_screen(1024, 768, 8);
 	began = clock_now;
