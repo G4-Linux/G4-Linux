@@ -33,6 +33,7 @@ Output (shell-quoted):
   U_OFFLINE    1: installed at a restart, with a snapshot to go back to (majors); 0: as it runs
   U_DOWNLOAD U_INSTALLED   bytes, as the release says (0: not said)
   U_INSTALL_VERSION U_INSTALL_NAME U_INSTALL_URL   a release only a new install reaches
+  U_MADE       when the file was made (seconds since 1970; 0: not said)
   U_THIS_SHOWN this Mac's version as people see it (27, 27.1; 2026.12.5)
   U_HERE_BINHOST   where this Mac's own release's packages are
   U_INDEX          the SHA-512 of U_BINHOST's index (g4-index checks it; empty: not said)
@@ -118,7 +119,7 @@ def main(path, cur, rev):
     d = json.load(open(path))
     rev = int(rev or 0)
     every = entries(d)
-    out = {"STATE": "current", "THIS_SHOWN": shown(cur)}
+    out = {"STATE": "current", "MADE": d["made"] if isinstance(d.get("made"), int) else 0, "THIS_SHOWN": shown(cur)}
     # Where this Mac's own release's packages are (g4 install, before Software Update has
     # written binrepos.conf): its version's entry, else its year's newest.
     here = newest([e for e in every if key(e["version"]) == key(cur)]) or \

@@ -24,6 +24,9 @@ release's list of packages, by its BINHOST: Portage's index has no signature of 
 Macs use only the one named here (installer/g4-index). Every release's stays, for the Macs
 installed from its disc that haven't updated yet.
 
+"made" is when this file was made (seconds since 1970): a Mac that has seen a newer one takes
+no older (g4-update), so an old file, still signed, can't be put back in its place.
+
 It refuses to write a file whose top isn't the legacy line, or a release whose line POLICY
 doesn't name.
 """
@@ -32,6 +35,7 @@ import json
 import os
 import re
 import sys
+import time
 
 
 def key(v):
@@ -107,6 +111,7 @@ def main(out, policy, previous, version, revision, binhost, repos, notes, name, 
         "version": legacy["version"], "revision": int(legacy.get("revision", 0)),
         "binhost": legacy["binhost"], "repos": legacy["repos"], "notes": legacy.get("notes", ""),
         "format": 2,
+        "made": int(time.time()),
         "releases": releases,
         "indexes": indexes,
         "install": {"version": newest["version"], "name": newest.get("name") or "G4 Linux " + newest["version"],

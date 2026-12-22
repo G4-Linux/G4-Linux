@@ -16,11 +16,13 @@ gpg --batch --quiet --passphrase '' --quick-generate-key test@example.invalid ed
 gpg --batch --export > "$W/keys/g4linux-release.gpg"
 printf 'ARCH: ppc\nURI: %s/download\n\nCPV: app-misc/hello-1\nPATH: packages-2027.1/hello.gpkg.tar\n\n' "$U" > "$S/download/packages-2027.1/Packages"
 publish() {   # publish FILE [SUM-OF]: an update.json, signed, with the sum of that index
+  echo "${MADE:-2000}" > "$1.made"
   python3 - "$1" "$U" ${2:+"$2"} <<'PY'
 import hashlib, json, sys
 out, u = sys.argv[1:3]
 at = u + "/download/packages-2027.1"
 d = {"version": "2027.1", "revision": 0, "binhost": at, "repos": u + "/none", "notes": "", "format": 2, "releases": []}
+d["made"] = int(open(sys.argv[1] + ".made").read())
 if len(sys.argv) > 3:
     d["indexes"] = {at: hashlib.sha512(open(sys.argv[3], "rb").read()).hexdigest()}
 json.dump(d, open(out, "w"))
@@ -80,4 +82,12 @@ disc; echo '{}' >> "$S/download/v2027.1/update.json"
 out=$(mac g4-update --index 2>&1); rc=$?; check "...which must be signed too" '[ $rc != 0 ]'
 grep -v '^URI' "$W/good" > "$P"; publish "$J" "$P"
 out=$(mac g4-update --index 2>&1); rc=$?; check "a list that doesn't say where the packages are is refused" '[ $rc != 0 ]'
+
+printf '%s\n' "$(cat "$W/good")" "" > "$P"; publish "$J" "$P"; disc
+mac g4-update --index >/dev/null 2>&1; MADE=1000 publish "$J" "$P"
+out=$(mac g4-update --check 2>&1); rc=$?
+check "an older update.json than this Mac has seen is refused, though signed" '[ $rc = 3 ] && [[ "$out" == *"older than one"* ]]'
+out=$(person g4-update --check 2>&1); rc=$?; check "...for an ordinary user's look too" '[ $rc = 3 ]'
+MADE=3000 publish "$J" "$P"; out=$(mac g4-update --check 2>&1); rc=$?
+check "a newer one is taken" '[ $rc = 1 ] && [[ "$out" == *"up to date"* ]]'
 echo "checked-index: $fails failed"; [ $fails = 0 ]

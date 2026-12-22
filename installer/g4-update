@@ -48,6 +48,7 @@ KEEP_LOCAL="--exclude g4linux/personal --exclude sys-firmware/b43-firmware"
 # patches this Mac lacks, unless told not to.
 BINARY="--getbinpkgonly --binpkg-respect-user-patches=n"
 CACHE=/var/cache/g4linux/update
+MADE_FILE=/var/lib/g4linux/update-made     # when the newest update.json seen was made
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Software Update: %s\n' "$*" >&2; exit 1; }
@@ -107,6 +108,10 @@ describe() {
 	picked="$(python3 "$LIBEXEC/g4-update-pick" "$CACHE/update.json" "$(current)" "$(revision)")" ||
 		{ say "Software Update couldn't read the newest release's description." >&2; return 4; }
 	eval "$picked"
+	# Signed, but an older one than this Mac has seen before: put back by someone.
+	local seen; seen=$(cat "$MADE_FILE" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
+	[ "$U_MADE" -ge "$seen" ] || { say "The description of the newest release is older than one this Mac has seen: not using it." >&2; return 3; }
+	[ "$(id -u)" != 0 ] || [ "$U_MADE" = "$seen" ] || { mkdir -p "${MADE_FILE%/*}" && echo "$U_MADE" > "$MADE_FILE"; }
 }
 
 # Where a year's release is up to on this Mac (g4-major's stage: none, ready, trial...).
