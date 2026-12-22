@@ -14,6 +14,9 @@ enum { M_TRACK, M_ORDER };         /* the model: the song, and its place in the 
  * g4_row_alt), Light or Dark, read again whenever the theme changes. (Until then, Light's.) */
 static GdkRGBA stripe_a = {1, 1, 1, 1}, stripe_b = {0xf4 / 255.0, 0xf5 / 255.0, 0xf5 / 255.0, 1};
 
+static GdkPixbuf *speaker, *speaker_on;   /* in the accent colour, and to be read on it (the chosen row) */
+static GdkPixbuf *make_speaker(const GdkRGBA *c);
+
 static void on_songs_style(GtkWidget *v, gpointer u)
 {
 	(void)u;
@@ -30,9 +33,19 @@ static void on_songs_style(GtkWidget *v, gpointer u)
 		stripe_b = (GdkRGBA){stripe_a.red * .96 + fg.red * .04, stripe_a.green * .96 + fg.green * .04,
 				     stripe_a.blue * .96 + fg.blue * .04, 1};
 	}
+	static GdkRGBA had, had_on;
+	ui_colour(v, "g4_accent", &a, 0x0071eb);
+	ui_colour(v, "g4_on_accent", &b, 0xffffff);
+	if (!speaker || !gdk_rgba_equal(&a, &had) || !gdk_rgba_equal(&b, &had_on)) {
+		g_clear_object(&speaker);
+		g_clear_object(&speaker_on);
+		speaker = make_speaker(&a);
+		speaker_on = make_speaker(&b);
+		had = a;
+		had_on = b;
+	}
 	gtk_widget_queue_draw(v);
 }
-static GdkPixbuf *speaker, *speaker_white;   /* (white: on the chosen row's blue) */
 static PangoAttrList *grey;        /* numbers and times: the words' colour, fainter (white when chosen) */
 
 static Track *row_track(GtkTreeModel *m, GtkTreeIter *it)
@@ -59,9 +72,9 @@ static void cell(GtkTreeViewColumn *col, GtkCellRenderer *r, GtkTreeModel *m, Gt
 	g_object_set(r, "cell-background-rgba", row & 1 ? &stripe_b : &stripe_a, NULL);
 	if (which == C_NOW) {
 		GtkWidget *v = gtk_tree_view_column_get_tree_view(col);
-		gboolean blue = gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(v)), it) &&
+		gboolean lit = gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(v)), it) &&
 				!(gtk_widget_get_state_flags(v) & GTK_STATE_FLAG_BACKDROP);
-		g_object_set(r, "pixbuf", !is_playing(t) ? NULL : blue ? speaker_white : speaker, NULL);
+		g_object_set(r, "pixbuf", !is_playing(t) ? NULL : lit ? speaker_on : speaker, NULL);
 		return;
 	}
 	char buf[32];
@@ -179,9 +192,9 @@ static GtkTreeViewColumn *column(GtkWidget *view, const char *title, int which, 
 	return c;
 }
 
-static GdkPixbuf *make_speaker(double red, double green, double blue)
+static GdkPixbuf *make_speaker(const GdkRGBA *c)
 {
-	cairo_surface_t *s = ui_icon("speaker", 14, red, green, blue);
+	cairo_surface_t *s = ui_icon("speaker", 14, c->red, c->green, c->blue);
 	GdkPixbuf *p = gdk_pixbuf_get_from_surface(s, 0, 0, cairo_image_surface_get_width(s), cairo_image_surface_get_height(s));
 	cairo_surface_destroy(s);
 	return p;
@@ -408,10 +421,6 @@ GtkWidget *songs_view_new_playlist(void)
 
 GtkWidget *songs_view_new(gboolean full)
 {
-	if (!speaker) {
-		speaker = make_speaker(0.04, 0.47, 0.94);
-		speaker_white = make_speaker(1, 1, 1);
-	}
 	if (!grey) {
 		grey = pango_attr_list_new();
 		pango_attr_list_insert(grey, pango_attr_foreground_alpha_new(0.55 * 65535));
