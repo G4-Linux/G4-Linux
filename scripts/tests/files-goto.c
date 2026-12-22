@@ -61,6 +61,17 @@ int main(int argc, char **argv)
 	is("after “~”", last_part(tilde) == tilde + 1 ? "its end" : NULL, "its end");
 	is("after “~/Do”", last_part(two), "Do");
 	is("after “Do”", last_part(bare), "Do");
+	g_autofree char *order = g_strdup_printf("%s %s %s", (char *)names->pdata[0], (char *)names->pdata[1], (char *)names->pdata[2]);
+	is("in order, capitals or not", strstr(order, "Documents/ Downloads/") || !strcmp(order, ".config/ Documents/ Downloads/") ? "yes" : order, "yes");
+	g_autofree char *link = AT("a link");
+	is("a link to a folder", symlink(docs, link) ? "no link" : NULL, NULL);
+	g_ptr_array_unref(names);
+	names = goto_names(top);
+	g_autofree char *d9 = goto_common(names, "a l");
+	is("Tab after “a l”", d9, "a link/");
+	g_ptr_array_unref(names);
+	names = goto_names("/not/there");
+	is("a folder that isn't there", names->len ? "names" : NULL, NULL);
 	g_ptr_array_unref(names);
 	printf("%d failed\n", bad);
 	return bad != 0;

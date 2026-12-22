@@ -1732,6 +1732,21 @@ gboolean desk_key(Desktop *d, GdkEventKey *e)
 	guint k = gdk_keyval_to_lower(e->keyval);
 	d->menu_point = FALSE;
 	if (cmd) {
+		if (shift) {             /* the Go menu's places, each in a new window (before Command-O, D, C and A) */
+			static const struct { guint key; const char *place; } go[] = {
+				{GDK_KEY_f, "recents"}, {GDK_KEY_o, "documents"}, {GDK_KEY_d, "desktop"}, {GDK_KEY_l, "downloads"},
+				{GDK_KEY_h, "home"}, {GDK_KEY_c, "computer"}, {GDK_KEY_a, "applications"}, {GDK_KEY_t, "trash"},
+			};
+			if (k == GDK_KEY_g) {
+				goto_folder(d->w);
+				return TRUE;
+			}
+			for (guint i = 0; i < G_N_ELEMENTS(go); i++)
+				if (k == go[i].key) {
+					go_to(d, go[i].place);
+					return TRUE;
+				}
+		}
 		switch (k) {
 		case GDK_KEY_o:
 		case GDK_KEY_Down:
@@ -1777,21 +1792,6 @@ gboolean desk_key(Desktop *d, GdkEventKey *e)
 		case GDK_KEY_k:
 			server_connect(d->w);
 			return TRUE;
-		}
-		if (shift) {             /* the Go menu's places, each in a new window */
-			static const struct { guint key; const char *place; } go[] = {
-				{GDK_KEY_f, "recents"}, {GDK_KEY_o, "documents"}, {GDK_KEY_d, "desktop"}, {GDK_KEY_l, "downloads"},
-				{GDK_KEY_h, "home"}, {GDK_KEY_c, "computer"}, {GDK_KEY_a, "applications"}, {GDK_KEY_t, "trash"},
-			};
-			if (k == GDK_KEY_g) {
-				goto_folder(d->w);
-				return TRUE;
-			}
-			for (guint i = 0; i < G_N_ELEMENTS(go); i++)
-				if (k == go[i].key) {
-					go_to(d, go[i].place);
-					return TRUE;
-				}
 		}
 		return FALSE;
 	}

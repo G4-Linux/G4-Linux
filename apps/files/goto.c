@@ -3,6 +3,7 @@
  * below it as it's typed. Tab fills in what they have in common. "~" is the home folder, and
  * a path without a "/" in front begins in the folder shown. */
 #include "files.h"
+#include <dirent.h>
 #include <glib/gstdio.h>
 #include <string.h>
 
@@ -12,7 +13,9 @@ typedef struct {
 	Win *w;
 	GtkWidget *d, *entry, *list, *said, *go;
 	char *base;       /* the folder shown, or the home folder */
-	char *read;       /* the folder NAMES came from */
+	char *read;       /* the folder NAMES came from, or come from once READING is done */
+	GCancellable *reading;
+	gboolean tab;     /* Tab came while it was read */
 	GPtrArray *names; /* sorted, a "/" after each folder's */
 } Ask;
 
@@ -60,28 +63,42 @@ static char *there(const char *typed, const char *base)
 	return NULL;
 }
 
-static int by_name(gconstpointer a, gconstpointer b)
+typedef struct { char *key, *name; } Named;
+
+static int by_key(gconstpointer a, gconstpointer b)
 {
-	g_autofree char *x = g_utf8_casefold(*(char *const *)a, -1), *y = g_utf8_casefold(*(char *const *)b, -1);
-	int c = g_utf8_collate(x, y);
-	return c ? c : strcmp(*(char *const *)a, *(char *const *)b);
+	const Named *x = a, *y = b;
+	int c = strcmp(x->key, y->key);
+	return c ? c : strcmp(x->name, y->name);
 }
 
-/* The names in DIR. (Names that aren't UTF-8 can't be typed, so they're left out.) */
+/* The names in DIR; called in a thread. (Names that aren't UTF-8 can't be typed, so they're left out.) */
 GPtrArray *goto_names(const char *dir)
 {
-	GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
-	GDir *g = g_dir_open(dir, 0, NULL);
-	const char *n;
-	while (g && (n = g_dir_read_name(g))) {
-		if (!g_utf8_validate(n, -1, NULL))
+	GArray *all = g_array_new(FALSE, FALSE, sizeof(Named));
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !g_utf8_validate(e->d_name, -1, NULL))
 			continue;
-		g_autofree char *full = g_build_filename(dir, n, NULL);
-		g_ptr_array_add(names, g_file_test(full, G_FILE_TEST_IS_DIR) ? g_strconcat(n, "/", NULL) : g_strdup(n));
+		gboolean folder = e->d_type == DT_DIR;
+		if (e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) {   /* (only these are looked at one by one) */
+			g_autofree char *full = g_build_filename(dir, e->d_name, NULL);
+			folder = g_file_test(full, G_FILE_TEST_IS_DIR);
+		}
+		g_autofree char *folded = g_utf8_casefold(e->d_name, -1);
+		Named n = {g_utf8_collate_key_for_filename(folded, -1), folder ? g_strconcat(e->d_name, "/", NULL) : g_strdup(e->d_name)};
+		g_array_append_val(all, n);
 	}
-	if (g)
-		g_dir_close(g);
-	g_ptr_array_sort(names, by_name);
+	if (d)
+		closedir(d);
+	g_array_sort(all, by_key);
+	GPtrArray *names = g_ptr_array_new_full(all->len, g_free);
+	for (guint i = 0; i < all->len; i++) {
+		g_free(g_array_index(all, Named, i).key);
+		g_ptr_array_add(names, g_array_index(all, Named, i).name);
+	}
+	g_array_unref(all);
 	return names;
 }
 
@@ -125,6 +142,47 @@ static const char *last_part(const char *typed)
 	return s ? s + 1 : !strcmp(typed, "~") ? typed + 1 : typed;
 }
 
+static void list_fitting(Ask *a, const char *typed, const char *part);
+
+static void read_names(GTask *t, gpointer src, gpointer dir, GCancellable *c)
+{
+	(void)src;
+	(void)c;
+	g_task_return_pointer(t, goto_names(dir), (GDestroyNotify)g_ptr_array_unref);
+}
+
+static void put(Ask *a, const char *name);
+
+static void on_names(GObject *src, GAsyncResult *r, gpointer data)
+{
+	(void)src;
+	GPtrArray *names = g_task_propagate_pointer(G_TASK(r), NULL);
+	if (!names)          /* (given up: another folder is typed, or the window closed and DATA is gone) */
+		return;
+	Ask *a = data;
+	g_ptr_array_unref(a->names);
+	a->names = names;
+	g_clear_object(&a->reading);
+	const char *typed = gtk_entry_get_text(GTK_ENTRY(a->entry)), *part = last_part(typed);
+	list_fitting(a, typed, part);
+	if (a->tab) {
+		a->tab = FALSE;
+		g_autofree char *more = goto_common(a->names, part);
+		if (more)
+			put(a, more);
+		else
+			gtk_widget_error_bell(a->entry);
+	}
+}
+
+static void stop_reading(Ask *a)
+{
+	if (a->reading)
+		g_cancellable_cancel(a->reading);
+	g_clear_object(&a->reading);
+	a->tab = FALSE;
+}
+
 static void fill(Ask *a)
 {
 	const char *typed = gtk_entry_get_text(GTK_ENTRY(a->entry)), *part = last_part(typed);
@@ -133,9 +191,21 @@ static void fill(Ask *a)
 	if (g_strcmp0(dir, a->read)) {
 		g_free(a->read);
 		a->read = g_strdup(dir);
-		g_ptr_array_unref(a->names);
-		a->names = goto_names(dir);
+		g_ptr_array_set_size(a->names, 0);
+		stop_reading(a);
+		a->reading = g_cancellable_new();
+		/* In a thread: a big folder, or one on a server that doesn't answer, mustn't hold the typing. */
+		GTask *t = g_task_new(NULL, a->reading, on_names, a);
+		g_task_set_task_data(t, g_strdup(dir), g_free);
+		g_task_set_return_on_cancel(t, TRUE);
+		g_task_run_in_thread(t, read_names);
+		g_object_unref(t);
 	}
+	list_fitting(a, typed, part);
+}
+
+static void list_fitting(Ask *a, const char *typed, const char *part)
+{
 	GList *old = gtk_container_get_children(GTK_CONTAINER(a->list));
 	for (GList *l = old; l; l = l->next)
 		gtk_widget_destroy(l->data);
@@ -185,6 +255,10 @@ static gboolean on_key(GtkWidget *e, GdkEventKey *k, Ask *a)
 		return FALSE;
 	if (k->keyval == GDK_KEY_Tab) {
 		const char *typed = gtk_entry_get_text(GTK_ENTRY(a->entry));
+		if (*typed && a->reading) {
+			a->tab = TRUE;            /* (once the names are here) */
+			return TRUE;
+		}
 		g_autofree char *more = *typed ? goto_common(a->names, last_part(typed)) : NULL;
 		if (!*typed)
 			return FALSE;             /* (on to the list; with something typed, Down does that) */
@@ -248,8 +322,6 @@ static void on_row(GtkListBox *b, GtkListBoxRow *r, Ask *a)
 	(void)b;
 	g_autofree char *name = g_strdup(gtk_label_get_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(r)))));
 	put(a, name);
-	if (!g_str_has_suffix(name, "/"))
-		go_now(a);
 }
 
 static void on_response(GtkDialog *d, int r, Ask *a)
@@ -263,6 +335,7 @@ static void on_response(GtkDialog *d, int r, Ask *a)
 static void on_gone(GtkWidget *d, Ask *a)
 {
 	(void)d;
+	stop_reading(a);
 	g_ptr_array_unref(a->names);
 	g_free(a->read);
 	g_free(a->base);
@@ -299,7 +372,7 @@ void goto_folder(Win *w)
 	gtk_label_set_line_wrap_mode(GTK_LABEL(a->said), PANGO_WRAP_WORD_CHAR);
 	gtk_label_set_max_width_chars(GTK_LABEL(a->said), 44);
 	a->list = gtk_list_box_new();
-	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(a->list), FALSE);
+	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(a->list), TRUE);   /* (a click fills it in) */
 	atk_object_set_name(gtk_widget_get_accessible(a->list), "Names That Fit");
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_IN);
