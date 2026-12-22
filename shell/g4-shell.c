@@ -31,6 +31,7 @@
 #include <X11/Xutil.h>
 #include <X11/XF86keysym.h>
 #include <X11/extensions/Xrandr.h>
+#include <X11/extensions/shape.h>
 #include <cairo-xlib.h>
 #include <alsa/asoundlib.h>
 #include "volume.h"
@@ -470,6 +471,7 @@ static void stack_menu(Item *it, GtkWidget *menu);
 static void stack_free(Stack *s);
 static void stacks_draw_drop(cairo_t *cr, double *x, double *size);
 static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size);
+static gboolean badge_box(Item *it, double x, double y, double size, cairo_rectangle_int_t *q);
 static guint right_start(void);
 
 static GtkWidget *dock;
@@ -1272,6 +1274,123 @@ static void on_composited_changed(GdkScreen *s, gpointer u)
 	gtk_widget_queue_draw(dock);
 }
 
+/* An icon as it's drawn at this size: the picture in whole pixels (in twos when magnified), its foot where it was,
+ * a launch's hop above it. */
+static void icon_place(Item *it, double x, double size, int *px, int *ix, int *iy)
+{
+	double hop = it->hop > 0 ? 7 * fabs(sin(it->hop * G_PI / 13.5)) * size / ICON : 0;
+	*px = size > ICON + .5 ? ICON + 2 * (int)lround((size - ICON) / 2) : (int)lround(size);
+	*ix = (int)round(x + (size - *px) / 2);
+	*iy = (int)round(PAD - 1 + ICON - hop - *px);
+}
+
+/* An icon's outline, for cutting the Dock's window along it: in each row of its picture, from where to where it's at
+ * least half solid. Read once, and kept with the picture. */
+typedef struct {
+	short from[ICON_SRC], to[ICON_SRC];
+} Outline;
+static cairo_user_data_key_t outline_key;
+
+static const Outline *icon_outline(cairo_surface_t *icon)
+{
+	Outline *o = cairo_surface_get_user_data(icon, &outline_key);
+	if (o)
+		return o;
+	cairo_surface_t *a = cairo_image_surface_create(CAIRO_FORMAT_A8, ICON_SRC, ICON_SRC);
+	cairo_t *c = cairo_create(a);
+	cairo_set_source_surface(c, icon, 0, 0);
+	cairo_paint(c);
+	cairo_destroy(c);
+	cairo_surface_flush(a);
+	const unsigned char *row = cairo_image_surface_get_data(a);
+	o = g_new(Outline, 1);
+	for (int y = 0; y < ICON_SRC; y++, row += cairo_image_surface_get_stride(a)) {
+		int from = 0, to = ICON_SRC;
+		while (from < to && row[from] < 128) from++;
+		while (to > from && row[to - 1] < 128) to--;
+		o->from[y] = from;
+		o->to[y] = to;
+	}
+	cairo_surface_destroy(a);
+	cairo_surface_set_user_data(icon, &outline_key, o, g_free);
+	return o;
+}
+
+/* A box with round corners, into a region: the points at least half in it. */
+static void region_add_rounded(cairo_region_t *reg, int x, int y, int w, int h, int rad)
+{
+	rad = MIN(rad, MIN(w, h) / 2);
+	cairo_rectangle_int_t q = {x, y + rad, w, h - 2 * rad};
+	cairo_region_union_rectangle(reg, &q);
+	for (int k = 0; k < rad; k++) {
+		double dy = rad - k - .5;
+		int in = (int)lround(rad - sqrt(rad * rad - dy * dy));
+		q = (cairo_rectangle_int_t){x + in, y + k, w - 2 * in, 1};
+		cairo_region_union_rectangle(reg, &q);
+		q.y = y + h - 1 - k;
+		cairo_region_union_rectangle(reg, &q);
+	}
+}
+
+/* What the Dock shows above its bar, without a compositor: each magnified (or hopping) icon along its own outline, with
+ * its count, the keyboard's ring, and the name over the icon under the pointer. Whatever is behind shows all round them. */
+static void region_add_icons(cairo_region_t *reg, guint n, const double *x, const double *size)
+{
+	int px, ix, iy, most = 0, m = 0;
+	for (guint i = 0; i < n; i++) {
+		icon_place(items->pdata[i], x[i], size[i], &px, &ix, &iy);
+		most += MAX(0, -iy);
+	}
+	cairo_rectangle_int_t *rows = g_new(cairo_rectangle_int_t, most + 1), q;
+	for (guint i = 0; i < n; i++) {
+		Item *it = items->pdata[i];
+		icon_place(it, x[i], size[i], &px, &ix, &iy);
+		const Outline *o = it->icon && iy < 0 ? icon_outline(it->icon) : NULL;
+		for (int k = 0; o && k < px && iy + k < 0; k++) {
+			int s = (2 * k + 1) * ICON_SRC / (2 * px);
+			int from = (o->from[s] * px + ICON_SRC / 2) / ICON_SRC, to = (o->to[s] * px + ICON_SRC / 2) / ICON_SRC;
+			if (to > from)
+				rows[m++] = (cairo_rectangle_int_t){dock_bx + ix + from, dock_head + iy + k, to - from, 1};
+		}
+		if (badge_box(it, x[i], iy, size[i], &q))
+			region_add_rounded(reg, dock_bx + q.x, dock_head + q.y, q.width, q.height, q.height / 2);
+	}
+	cairo_region_t *cut = cairo_region_create_rectangles(rows, m);
+	cairo_region_union(reg, cut);
+	cairo_region_destroy(cut);
+	g_free(rows);
+	if (kn_dock_item >= 0 && kn_dock_item < (int)n) {
+		int k = kn_dock_item, side = (int)ceil(size[k]) + 6;
+		region_add_rounded(reg, dock_bx + (int)floor(x[k]) - 3, dock_head + PAD - 1 + ICON - (int)ceil(size[k]) - 3, side, side, 9);
+	}
+	if (tag_item >= 0 && tag_item < (int)n) {
+		Tag *t = tag_get(item_says(items->pdata[tag_item]));
+		int tx, ty;
+		tag_place(t, tag_item, x, size, &tx, &ty);
+		region_add_rounded(reg, dock_bx + tx, dock_head + ty, t->w, t->h, 7);
+	}
+}
+
+/* The Dock's window cut to a shape (NULL: none), told to the X server itself. GDK would cut each drawing of a frame
+ * along it as well, a rectangle at a time; this way only the finished frame is, as it's copied to the window. */
+static void cut_dock(const cairo_region_t *shape)
+{
+	Window w = GDK_WINDOW_XID(gtk_widget_get_window(dock));
+	int n = shape ? cairo_region_num_rectangles(shape) : 0;
+	if (!shape) {
+		XShapeCombineMask(dpy, w, ShapeBounding, 0, 0, None, ShapeSet);
+		return;
+	}
+	XRectangle *rs = g_new(XRectangle, n + 1);
+	for (int i = 0; i < n; i++) {
+		cairo_rectangle_int_t q;
+		cairo_region_get_rectangle(shape, i, &q);
+		rs[i] = (XRectangle){q.x, q.y, q.width, q.height};
+	}
+	XShapeCombineRectangles(dpy, w, ShapeBounding, 0, 0, rs, n, ShapeSet, YXBanded);
+	g_free(rs);
+}
+
 /* The Dock window is cut to the bar and the magnified icons above it. */
 static void shape_dock(void)
 {
@@ -1288,22 +1407,17 @@ static void shape_dock(void)
 		cairo_rectangle_int_t q = {dock_bx + (int)l + in, dock_head + y, bw - 2 * in, 1};
 		cairo_region_union_rectangle(reg, &q);
 	}
+	/* Cut to shape (without a compositor), it's what is drawn that shows (vis); clicks are
+	 * taken only on the bar and icons (reg). */
+	gboolean through = dock_see_through();
+	cairo_region_t *vis = cairo_region_copy(reg);
+	if (!through)
+		region_add_icons(vis, n, x, size);
 	for (guint i = 0; i < n; i++)
 		if (size[i] > ICON + 0.5) {
 			cairo_rectangle_int_t q = {dock_bx + (int)x[i], dock_head + PAD - 1 + ICON - (int)size[i], (int)ceil(size[i]), (int)size[i] - ICON + PAD};
 			cairo_region_union_rectangle(reg, &q);
 		}
-	/* Cut to shape (without a compositor), the name over the icon under the pointer
-	 * is in the shape too; clicks are taken only on the bar and icons (reg). */
-	gboolean through = dock_see_through();
-	cairo_region_t *vis = cairo_region_copy(reg);
-	if (tag_item >= 0 && tag_item < (int)n && !through) {
-		Tag *t = tag_get(item_says(items->pdata[tag_item]));
-		int tx, ty;
-		tag_place(t, tag_item, x, size, &tx, &ty);
-		cairo_rectangle_int_t q = {dock_bx + tx, dock_head + ty, t->w, t->h};
-		cairo_region_union_rectangle(vis, &q);
-	}
 	/* (Sent to the X server only when it's changed.) */
 	static cairo_region_t *last, *last_vis;
 	static gboolean last_through;
@@ -1323,10 +1437,10 @@ static void shape_dock(void)
 	if (through) {
 		/* Drawn see-through and blended by the compositor: the window keeps its
 		 * shape (none), and only where it takes clicks follows the icons. */
-		gdk_window_shape_combine_region(gw, NULL, 0, 0);
+		cut_dock(NULL);
 		gdk_window_input_shape_combine_region(gw, reg, 0, 0);
 	} else {
-		gdk_window_shape_combine_region(gw, vis, 0, 0);
+		cut_dock(vis);
 		gdk_window_input_shape_combine_region(gw, cairo_region_equal(reg, vis) ? NULL : reg, 0, 0);
 	}
 	cairo_region_destroy(reg);
@@ -1683,6 +1797,8 @@ static gboolean hop(gpointer u)
 		if (it->hop > 0) {
 			it->hop--;
 			more |= it->hop > 0;
+			if (!dock_see_through())
+				shape_dock();
 			redraw_dock();
 		}
 	}

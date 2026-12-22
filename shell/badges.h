@@ -117,6 +117,19 @@ static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size)
 	cairo_paint(cr);
 }
 
+/* About where the count is on an icon with its corner at x, y (the width guessed, a little wide): for the Dock's shape
+ * without a compositor. FALSE: there is none. */
+static gboolean badge_box(Item *it, double x, double y, double size, cairo_rectangle_int_t *q)
+{
+	Badge *b = badge_for(it);
+	if (!b || !b->visible || b->count <= 0)
+		return FALSE;
+	int d = (int)lround(MAX(14, size * .40)), chars = b->count > 99999 ? 6 : snprintf(NULL, 0, "%" G_GINT64_FORMAT, b->count);
+	int w = (int)ceil(MAX(d, d * (chars * .42 + .55)));
+	*q = (cairo_rectangle_int_t){(int)round(x + size - w * .78), (int)round(y - d * .18), w, d + 1};
+	return TRUE;
+}
+
 /* "application://g4-mail.desktop" -> "g4-mail" */
 static char *badge_app(const char *uri)
 {
