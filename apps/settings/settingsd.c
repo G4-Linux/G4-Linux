@@ -105,6 +105,28 @@ static gboolean same_layout(const ScreenLayout *a, const ScreenLayout *b)
 
 static void apply_tint(gboolean force);
 
+/* A display unplugged: X leaves its picture on, and the windows there out of sight, until told. */
+static gboolean unplugged_still_on(XRRScreenResources *res)
+{
+	gboolean found = FALSE;
+	for (int i = 0; i < res->noutput && !found; i++) {
+		XRROutputInfo *o = XRRGetOutputInfo(dpy, res, res->outputs[i]);
+		found = o && o->connection == RR_Disconnected && o->crtc;
+		if (o)
+			XRRFreeOutputInfo(o);
+	}
+	return found;
+}
+
+/* The main display: one that's on, or NULL. */
+static ScreenPlace *main_display(ScreenLayout *l)
+{
+	for (int i = 0; i < l->n; i++)
+		if (l->s[i].primary && l->s[i].on)
+			return &l->s[i];
+	return NULL;
+}
+
 static void screens_changed(gboolean at_login)
 {
 	/* Asking each connector (a probe), not X's last answer: a VGA port with no hot-plug
@@ -155,8 +177,13 @@ static void screens_changed(gboolean at_login)
 		}
 		have = TRUE;
 	}
+	gboolean gone = unplugged_still_on(res);
 	XRRFreeScreenResources(res);
-	if (have && !same_layout(&want, &now)) {
+	/* The menu bar and Dock need a display that's there. */
+	gboolean main_gone = !at_login && !main_display(&now);
+	for (int i = 0; i < want.n && main_gone && !main_display(&want); i++)
+		want.s[i].primary = want.s[i].on;
+	if (have && (gone || main_gone || !same_layout(&want, &now))) {
 		g_autofree char *error = NULL;
 		if (!layout_apply(dpy, &want, &error))
 			say("screens %s: %s", key, error ? error : "not arranged");

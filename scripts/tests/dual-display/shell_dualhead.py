@@ -59,6 +59,17 @@ def run_case(name, size, monitors):
         d = display.Display(dpy_n)
         root = d.screen().root
         A = lambda n: d.intern_atom(n)
+        # (The first g4-shell on a cold, busy machine can take longer than that.)
+        shown = lambda: [c for c in getattr(root.get_full_property(A('_NET_CLIENT_LIST'), Xatom.WINDOW), 'value', [])
+                         if A('_NET_WM_WINDOW_TYPE_DOCK') in getattr(d.create_resource_object('window', c).get_full_property(
+                             A('_NET_WM_WINDOW_TYPE'), Xatom.ATOM), 'value', [])]
+        for _ in range(60):
+            if len(shown()) >= 2:
+                break
+            time.sleep(1)
+        else:
+            print('(no menu bar and Dock after a minute)')
+        time.sleep(1)
         docks = []
         for c in (root.get_full_property(A('_NET_CLIENT_LIST'), Xatom.WINDOW) or type('', (), {'value': []})).value:
             w = d.create_resource_object('window', c)

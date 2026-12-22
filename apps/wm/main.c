@@ -280,28 +280,94 @@ static void adopt_windows(void)
  * work area follows the menu bar and Dock (update_workarea), which move by themselves. */
 static int randr_event = -1;    /* RandR's first event, if X has it */
 
+#define MAX_MONS 8
+
+/* The displays as they were (OLD) and are now: a window stays with its display when that has another
+ * place (one plugged in or out on its left; Displays). It's known by its size, so only where that's
+ * plain. Its new place is still to be fitted, or moved to: TRUE if it changed. */
+static bool follow_display(Client *c, const Rect *old, int n_old)
+{
+	Rect *now, f = frame_rect(c);
+	int n = monitor_list(&now), at = -1, to = -1, olds = 0, nows = 0;
+	int cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+	for (int i = 0; i < n_old && at < 0; i++)
+		if (cx >= old[i].x && cx < old[i].x + old[i].w && cy >= old[i].y && cy < old[i].y + old[i].h)
+			at = i;
+	if (at < 0)
+		return false;
+	for (int i = 0; i < n_old; i++)
+		olds += old[i].w == old[at].w && old[i].h == old[at].h;
+	for (int i = 0; i < n; i++)
+		if (now[i].w == old[at].w && now[i].h == old[at].h) {
+			nows++;
+			to = i;
+		}
+	if (olds != 1 || nows != 1)
+		return false;
+	int dx = now[to].x - old[at].x, dy = now[to].y - old[at].y;
+	if (!dx && !dy)
+		return false;
+	c->x += dx;
+	c->y += dy;
+	c->saved.x += dx;
+	c->saved.y += dy;
+	c->saved_fs.x += dx;
+	c->saved_fs.y += dy;
+	return true;
+}
+
+static int monitors_before(Rect *old)
+{
+	Rect *m;
+	int n = MIN(monitor_list(&m), MAX_MONS);
+	memcpy(old, m, n * sizeof *old);
+	return n;
+}
+
 /* The displays rearranged, or another made the main one, the screen the same size (Displays;
  * a display plugged in beside a mirrored one): no ConfigureNotify comes, so RandR says so.
  * The screens again; full-screen, zoomed and snapped windows to their display's new place. */
 static void displays_moved(void)
 {
-	Rect *m;
-	int n = monitor_list(&m);
-	Rect old[8];
-	int n_old = MIN(n, 8);
-	memcpy(old, m, n_old * sizeof *old);
+	Rect *m, old[MAX_MONS];
+	int n_old = monitors_before(old);
 	monitors_init();
-	n = monitor_list(&m);
+	int n = monitor_list(&m);
 	if (n == n_old && !memcmp(old, m, n * sizeof *m))
 		return;
 	say("the displays are arranged anew: %d of them", n);
 	for (Client *c = clients; c; c = c->next)
 		if (c->has_strut)
 			read_strut(c);
-	for (Client *c = clients; c; c = c->next)
-		if (c->fullscreen || c->max_v || c->max_h || c->snap)
+	for (Client *c = clients; c; c = c->next) {
+		bool placed = c->fullscreen || c->max_v || c->max_h || c->snap;
+		if (c->type == T_DOCK || c->type == T_DESKTOP)
+			continue;
+		bool moved = follow_display(c, old, n_old);
+		if (placed)
 			refit(c);
+		else if (moved && c->decorated)
+			move_resize(c, c->x, c->y, c->w, c->h);
+	}
 	dirty_workarea = dirty_stack = true;
+}
+
+/* The Dock's room is counted from the foot of the whole screen. With another screen, and the Dock's program
+ * yet to say it anew, it's put right here, or the windows would be fitted to a wrong height meanwhile. */
+static void strut_follows(Client *c, const Rect *old, int n_old, int osh)
+{
+	if (c->strut[3] <= 0)
+		return;
+	const Rect *was = NULL;
+	for (int i = 0; i < n_old && !was; i++)
+		if (c->strut[10] >= old[i].x && c->strut[10] < old[i].x + old[i].w)
+			was = &old[i];
+	if (!was)
+		return;
+	Rect now = monitor_at((int)c->strut[10], was->y + was->h / 2);
+	int below = osh - (was->y + was->h), below_now = sh - (now.y + now.h);
+	if ((below_now < below && c->strut[3] >= below) || (below_now > below && c->strut[3] < below_now))
+		c->strut[3] += below_now - below;
 }
 
 static void root_resized(int w, int h)
@@ -312,16 +378,37 @@ static void root_resized(int w, int h)
 	}
 	int osw = sw, osh = sh;
 	say("the screen is now %dx%d (was %dx%d)", w, h, osw, osh);
+	Rect old[MAX_MONS];
+	int n_old = monitors_before(old);
 	sw = w;
 	sh = h;
 	monitors_init();
 	for (Client *c = clients; c; c = c->next)
-		if (c->has_strut)
+		if (c->has_strut) {
 			read_strut(c);
+			strut_follows(c, old, n_old, osh);
+		}
 	int restored = 0, fitted = 0;
 	for (Client *c = clients; c; c = c->next) {
 		if (c->fullscreen || c->max_v || c->max_h || c->snap) {
+			/* (Its height is the work area's, which the Dock changes: its place across tells.) */
+			bool stayed = c->home.valid && c->x == c->fit.x && c->w == c->fit.w;
+			if (!stayed) {
+				c->home.sw = osw;
+				c->home.sh = osh;
+				c->home.r = (Rect){c->x, c->y, c->w, c->h};
+				c->home.valid = true;
+			}
+			follow_display(c, old, n_old);
+			if (stayed && c->home.sw == sw && c->home.sh == sh) {
+				c->x = c->home.r.x;     /* (the display it was on: refit fills that) */
+				c->y = c->home.r.y;
+				c->w = c->home.r.w;
+				c->h = c->home.r.h;
+				c->home.valid = false;
+			}
 			refit(c);
+			c->fit = (Rect){c->x, c->y, c->w, c->h};
 			continue;
 		}
 		if (!c->decorated || c->type == T_DOCK || c->type == T_DESKTOP)
@@ -342,6 +429,8 @@ static void root_resized(int w, int h)
 			c->home.r = now;
 			c->home.valid = true;
 		}
+		if (follow_display(c, old, n_old))
+			move_resize(c, c->x, c->y, c->w, c->h);
 		fit_to_screen(c);
 		c->fit = (Rect){c->x, c->y, c->w, c->h};
 		fitted++;
@@ -349,6 +438,48 @@ static void root_resized(int w, int h)
 	if (restored || fitted)
 		debug("%d window(s) given back their places, %d fitted", restored, fitted);
 	dirty_workarea = dirty_stack = true;
+}
+
+/* X tells of one change in several events, the first still with the size before, while the displays are
+ * already where they'll be: taken in once, when all of them have come (flush_dirty). */
+static bool dirty_screen;
+static int told_w, told_h;
+
+static void screen_told(int w, int h)
+{
+	told_w = w;
+	told_h = h;
+	dirty_screen = true;
+}
+
+static Bool is_screen_event(Display *d, XEvent *e, XPointer u)
+{
+	(void)d;
+	(void)u;
+	return (e->type == ConfigureNotify && e->xconfigure.window == root) ||
+	       (randr_event >= 0 && e->type == randr_event + RRScreenChangeNotify);
+}
+
+static void screen_event(XEvent *e)
+{
+	if (e->type == ConfigureNotify) {
+		screen_told(e->xconfigure.width, e->xconfigure.height);
+	} else {
+		XRRUpdateConfiguration(e);
+		XRRScreenChangeNotifyEvent *re = (XRRScreenChangeNotifyEvent *)e;
+		screen_told(re->width, re->height);
+	}
+}
+
+static void screen_settled(void)
+{
+	/* (Who changes it holds the server meanwhile: an answer means that it's done.) */
+	XEvent e;
+	XSync(dpy, False);
+	while (XCheckIfEvent(dpy, &e, is_screen_event, NULL))
+		screen_event(&e);
+	dirty_screen = false;
+	root_resized(told_w, told_h);            /* (the same size: displays_moved) */
 }
 
 static bool trace_on;           /* G4_WM_TRACE: every event about windows coming and going */
@@ -467,7 +598,7 @@ static void handle_event(XEvent *e)
 		break;
 	case ConfigureNotify:
 		if (e->xconfigure.window == root)
-			root_resized(e->xconfigure.width, e->xconfigure.height);
+			screen_event(e);
 		break;
 	case MappingNotify:
 		XRefreshKeyboardMapping(&e->xmapping);
@@ -503,9 +634,7 @@ static void handle_event(XEvent *e)
 		} else if (has_sync && e->type == sync_event + XSyncAlarmNotify) {
 			drag_sync_alarm(e);
 		} else if (randr_event >= 0 && e->type == randr_event + RRScreenChangeNotify) {
-			XRRUpdateConfiguration(e);
-			XRRScreenChangeNotifyEvent *re = (XRRScreenChangeNotifyEvent *)e;
-			root_resized(re->width, re->height);     /* (the same size: displays_moved) */
+			screen_event(e);
 		} else if (has_shape && e->type == shape_event + ShapeNotify) {
 			XShapeEvent *se = (XShapeEvent *)e;
 			if (se->kind == ShapeBounding && (c = client_of(se->window)))
@@ -518,6 +647,8 @@ static void handle_event(XEvent *e)
 /* What waited for the events to be handled: done once, however many asked. */
 static void flush_dirty(void)
 {
+	if (dirty_screen)
+		screen_settled();
 	if (dirty_titles) {
 		dirty_titles = false;
 		for (Client *c = clients; c; c = c->next)
