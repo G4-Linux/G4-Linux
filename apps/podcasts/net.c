@@ -958,6 +958,11 @@ double net_download_progress(gint64 id)
 	return p;
 }
 
+gboolean net_downloading(void)
+{
+	return downloads && g_hash_table_size(downloads) > 0;
+}
+
 void net_wanted(void)
 {
 	g_autoptr(GArray) a = store_wanted(db);

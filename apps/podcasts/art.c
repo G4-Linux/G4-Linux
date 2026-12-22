@@ -29,6 +29,7 @@ typedef struct {
 
 static GHashTable *kept;                 /* "size/key" */
 static guint clock_;
+guint art_changes;
 
 char *art_key(gint64 show)
 {
@@ -324,6 +325,7 @@ cairo_surface_t *art_get(const char *key, int size)
 
 void art_forget(const char *key)
 {
+	art_changes++;
 	for (guint i = 0; kept && i < G_N_ELEMENTS(SIZES); i++) {
 		g_autofree char *id = g_strdup_printf("%d/%s", SIZES[i], key);
 		g_hash_table_remove(kept, id);

@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * The episodes, and what's written about the one chosen. The list is a tree view of rows all of one height, each
- * drawn from the episode only when it's in sight, so a show with two thousand is as quick as one with ten. A dot
- * marks an episode not yet played, half a dot one begun; those played are faint.
+ * The episodes, and what's written about the one chosen. Each row is drawn here from its episode, once, when it comes
+ * in sight (rows.c keeps the pictures), so a show with two thousand is as quick as one with ten. A dot marks
+ * an episode not yet played, half a dot one begun; those played are faint.
  *
  * The notes are plain words with marks (notes.c), in a text view: nothing in them can run, and nothing is
  * fetched for them. If they have pictures, a line says so, and from where, and asks. A time in them ("12:34")
@@ -12,17 +12,15 @@
 #include "g4transport.h"
 #include "g4tr.h"
 
-#define ROW 50
+#define ROW 52
 #define MAX_PICTURE (4 * 1024 * 1024)
 
 static ListKind kind = LIST_LATEST;
 static gint64 show_id;
 static char *searching;
 static GPtrArray *rows;                  /* Episode* */
-static GtkListStore *model;              /* the row's number in rows */
-static GtkWidget *tree, *head, *left, *nothing, *nothing_title, *nothing_sub;
-static GtkTreeViewColumn *art_col;
-static gboolean loading;
+static gboolean filling;
+static GtkWidget *area, *head, *left, *nothing, *nothing_title, *nothing_sub;
 
 /* the notes' side */
 static GtkWidget *side, *title, *sub, *play, *get, *queue, *text, *ask, *ask_label, *side_stack;
@@ -132,32 +130,23 @@ void list_theme_changed(void)
 {
 	for (int i = 0; i < 2 * M_COUNT; i++)
 		g_clear_pointer(&marks[i / M_COUNT][i % M_COUNT], cairo_surface_destroy);
-	if (tree)
-		gtk_widget_queue_draw(tree);
+	rows_changed(-1);
 }
 
-static cairo_surface_t *mark_of(int m, GtkTreeIter *it)
+static cairo_surface_t *mark_of(int m, gboolean on, const GdkRGBA *ink)
 {
-	GdkRGBA accent, grey, ink;
-	int on = gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), it);
-	if (on) {
-		/* (which differs while another window has the keys) */
-		GtkStyleContext *sc = gtk_widget_get_style_context(tree);
-		gtk_style_context_save(sc);
-		gtk_style_context_set_state(sc, gtk_widget_get_state_flags(tree) | GTK_STATE_FLAG_SELECTED);
-		gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &ink);
-		gtk_style_context_restore(sc);
-		if (!gdk_rgba_equal(&ink, &chosen_ink))
-			for (int i = 0; i < M_COUNT; i++)
-				g_clear_pointer(&marks[1][i], cairo_surface_destroy);
-		chosen_ink = ink;
+	GdkRGBA accent, grey;
+	if (on && !gdk_rgba_equal(ink, &chosen_ink)) {   /* (which differs while another window has the keys) */
+		for (int i = 0; i < M_COUNT; i++)
+			g_clear_pointer(&marks[1][i], cairo_surface_destroy);
+		chosen_ink = *ink;
 	}
 	if (marks[on][m])
 		return marks[on][m];
-	g4_colour(tree, "g4_accent", &accent, 0x0071eb);
-	g4_colour(tree, "g4_text_tertiary", &grey, 0xa5a5aa);
+	g4_colour(area, "g4_accent", &accent, 0x0071eb);
+	g4_colour(area, "g4_text_tertiary", &grey, 0xa5a5aa);
 	if (on)
-		accent = grey = ink;
+		accent = grey = *ink;
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 14, 14);
 	cairo_t *cr = cairo_create(s);
 	g4_ink(cr, &accent, 1);
@@ -190,57 +179,63 @@ static cairo_surface_t *mark_of(int m, GtkTreeIter *it)
 	return marks[on][m] = s;
 }
 
-static Episode *at_iter(GtkTreeIter *it)
+static Episode *at_row(int i)
 {
-	int i;
-	gtk_tree_model_get(GTK_TREE_MODEL(model), it, 0, &i, -1);
 	return rows && i >= 0 && (guint)i < rows->len ? rows->pdata[i] : NULL;
 }
 
-static void state_cell(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer u)
+static void paint(cairo_t *cr, int i, int w, const GdkRGBA *ink, gboolean on)
 {
-	(void)c; (void)m; (void)u;
-	Episode *e = at_iter(it);
-	int k = !e ? M_NONE : playing && playing->id == e->id ? M_NOW : e->state == EP_NEW ? M_NEW : e->state == EP_PARTLY ? M_PARTLY : M_NONE;
-	g_object_set(r, "surface", mark_of(k, it), NULL);
-}
-
-static void here_cell(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer u)
-{
-	(void)c; (void)m; (void)u;
-	Episode *e = at_iter(it);
-	g_object_set(r, "surface", mark_of(e && e->file ? M_HERE : M_NONE, it), NULL);
-}
-
-static void art_cell(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer u)
-{
-	(void)c; (void)m; (void)u;
-	static cairo_surface_t *none;
-	Episode *e = at_iter(it);
-	g_autofree char *key = e ? art_key(e->show) : NULL;
-	cairo_surface_t *s = key ? art_get(key, ART_PANEL) : NULL;
-	if (!s) {
-		if (!none)
-			none = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ART_PANEL, ART_PANEL);
-		cairo_t *cr = cairo_create(none);
-		art_placeholder(cr, tree, 0, 0, ART_PANEL);
-		cairo_destroy(cr);
-		s = none;
-	}
-	g_object_set(r, "surface", s, NULL);
-}
-
-static void words_cell(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer u)
-{
-	(void)c; (void)m; (void)u;
-	Episode *e = at_iter(it);
+	Episode *e = at_row(i);
 	if (!e)
 		return;
+	gboolean rtl = gtk_widget_get_direction(area) == GTK_TEXT_DIR_RTL;
+#define PUT(x, wide) (rtl ? w - (x) - (wide) : (x))
+	int k = playing && playing->id == e->id ? M_NOW : e->state == EP_NEW ? M_NEW : e->state == EP_PARTLY ? M_PARTLY : M_NONE;
+	if (k) {
+		cairo_set_source_surface(cr, mark_of(k, on, ink), PUT(6, 14), (ROW - 14) / 2);
+		cairo_paint(cr);
+	}
+	if (e->file) {
+		cairo_set_source_surface(cr, mark_of(M_HERE, on, ink), PUT(w - 20, 14), (ROW - 14) / 2);
+		cairo_paint(cr);
+	}
+	int x = 26;
+	if (kind != LIST_SHOW) {
+		g_autofree char *key = art_key(e->show);
+		cairo_surface_t *s = art_get(key, ART_PANEL);
+		int ax = PUT(x + 4, ART_PANEL), ay = (ROW - ART_PANEL) / 2;
+		if (s) {
+			cairo_set_source_surface(cr, s, ax, ay);
+			cairo_paint(cr);
+		} else {
+			art_placeholder(cr, area, ax, ay, ART_PANEL);
+		}
+		x += ART_PANEL + 8;
+	}
+	x += 6;
+	int wide = MAX(20, w - x - 32), h;
 	g_autofree char *line = row_line(e);
 	g_autofree char *mk = g_markup_printf_escaped("<span weight=\"%s\" alpha=\"%s\">%s</span>\n<span size=\"smaller\" alpha=\"62%%\">%s</span>",
 						      e->state == EP_PLAYED ? "normal" : "medium",
 						      e->state == EP_PLAYED ? "58%" : "100%", e->title, line);
-	g_object_set(r, "markup", mk, NULL);
+	PangoLayout *l = gtk_widget_create_pango_layout(area, NULL);
+	pango_layout_set_markup(l, mk, -1);
+	pango_layout_set_width(l, wide * PANGO_SCALE);
+	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+	pango_layout_get_pixel_size(l, NULL, &h);
+	gdk_cairo_set_source_rgba(cr, ink);
+	cairo_move_to(cr, PUT(x, wide), (ROW - h) / 2);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+#undef PUT
+}
+
+static char *row_name(int i)
+{
+	Episode *e = at_row(i);
+	g_autofree char *line = e ? row_line(e) : NULL;
+	return e ? g_strdup_printf("%s, %s", e->title, line) : g_strdup("");
 }
 
 /* ---- The notes ---- */
@@ -506,14 +501,12 @@ static void show_side(Episode *e)
 
 static Episode *chosen(void)
 {
-	GtkTreeIter it;
-	return tree && gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), NULL, &it) ? at_iter(&it) : NULL;
+	return at_row(rows_at());
 }
 
-static void on_chosen(GtkTreeSelection *s, gpointer u)
+static void on_chosen(void)
 {
-	(void)s; (void)u;
-	if (loading)
+	if (filling)
 		return;
 	Episode *e = chosen();
 	show_side(e);
@@ -642,7 +635,7 @@ void list_menu_for(gint64 id, GdkEvent *ev)
 		return;
 	menu_id = id;
 	GtkWidget *m = gtk_menu_new();
-	gtk_menu_attach_to_widget(GTK_MENU(m), tree, NULL);
+	gtk_menu_attach_to_widget(GTK_MENU(m), area, NULL);
 	gboolean now = playing && playing->id == id && player_on && !player_paused;
 	item(m, now ? _("Pause") : e->state == EP_PARTLY ? _("Resume") : _("Play"), G_CALLBACK(m_play));
 	if (e->state == EP_PARTLY)
@@ -666,84 +659,38 @@ void list_menu_for(gint64 id, GdkEvent *ev)
 	gtk_menu_popup_at_pointer(GTK_MENU(m), ev);
 }
 
-static gboolean on_tree_press(GtkWidget *w, GdkEventButton *e, gpointer u)
+static void on_menu(int i, GdkEvent *ev)
 {
-	(void)u;
-	GtkTreePath *p = NULL;
-	if (e->type != GDK_BUTTON_PRESS || e->button != 3 || e->window != gtk_tree_view_get_bin_window(GTK_TREE_VIEW(w)) ||
-	    !gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(w), (int)e->x, (int)e->y, &p, NULL, NULL, NULL))
-		return FALSE;
-	gtk_tree_selection_select_path(gtk_tree_view_get_selection(GTK_TREE_VIEW(w)), p);
-	gtk_tree_path_free(p);
-	Episode *ep = chosen();
-	if (ep)
-		list_menu_for(ep->id, (GdkEvent *)e);
-	return TRUE;
-}
-
-static gboolean on_tree_menu_key(GtkWidget *w, gpointer u)
-{
-	(void)w; (void)u;
-	Episode *e = chosen();
+	Episode *e = at_row(i);
 	if (e)
-		list_menu_for(e->id, NULL);
-	return e != NULL;
+		list_menu_for(e->id, ev);
 }
 
-static void on_row(GtkTreeView *t, GtkTreePath *p, GtkTreeViewColumn *c, gpointer u)
+static void on_open(int i)
 {
-	(void)c; (void)u;
-	GtkTreeIter it;
-	Episode *e = gtk_tree_model_get_iter(gtk_tree_view_get_model(t), &it, p) ? at_iter(&it) : NULL;
+	Episode *e = at_row(i);
 	if (e)
 		do_play(e->id);
 }
 
 /* ---- Up Next's order: rows dragged, or moved with Option and the arrows ---- */
 
-static void save_order(void)
+static void on_moved(int from, int to)
 {
+	g_ptr_array_insert(rows, to, g_ptr_array_steal_index(rows, (guint)from));
 	g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(gint64));
-	GtkTreeIter it;
-	for (gboolean ok = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model), &it); ok;
-	     ok = gtk_tree_model_iter_next(GTK_TREE_MODEL(model), &it)) {
-		Episode *e = at_iter(&it);
-		if (e)
-			g_array_append_val(ids, e->id);
-	}
+	for (guint i = 0; i < rows->len; i++)
+		g_array_append_val(ids, ((Episode *)rows->pdata[i])->id);
 	store_queue_order(db, ids);
 }
 
-static void on_row_moved(GtkTreeModel *m, GtkTreePath *p, gpointer u)
+static gboolean on_remove(int i)
 {
-	(void)m; (void)p; (void)u;
-	if (!loading && kind == LIST_QUEUE)
-		save_order();
-}
-
-static gboolean on_tree_key(GtkWidget *w, GdkEventKey *e, gpointer u)
-{
-	(void)w; (void)u;
-	GtkTreeIter it, other;
-	guint mods = e->state & gtk_accelerator_get_default_mod_mask();
-	Episode *ep = chosen();
-	if (!ep || kind != LIST_QUEUE)
+	Episode *e = at_row(i);
+	if (!e || kind != LIST_QUEUE)
 		return FALSE;
-	if (mods == GDK_MOD1_MASK && (e->keyval == GDK_KEY_Up || e->keyval == GDK_KEY_Down) && !searching) {
-		gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), NULL, &it);
-		other = it;
-		if (e->keyval == GDK_KEY_Up ? gtk_tree_model_iter_previous(GTK_TREE_MODEL(model), &other)
-					    : gtk_tree_model_iter_next(GTK_TREE_MODEL(model), &other)) {
-			gtk_list_store_swap(model, &it, &other);
-			save_order();
-		}
-		return TRUE;
-	}
-	if (!mods && (e->keyval == GDK_KEY_Delete || e->keyval == GDK_KEY_BackSpace)) {
-		do_unqueue(ep->id);
-		return TRUE;
-	}
-	return FALSE;
+	do_unqueue(e->id);
+	return TRUE;
 }
 
 /* ---- Filling ---- */
@@ -764,33 +711,18 @@ static void say_nothing(void)
 
 static void fill(gint64 choose, double scroll)
 {
-	loading = TRUE;
 	if (rows)
 		g_ptr_array_unref(rows);
 	rows = store_episodes(db, kind, show_id, searching);
-	gtk_tree_view_set_model(GTK_TREE_VIEW(tree), NULL);
-	gtk_list_store_clear(model);
-	int at = -1;
-	for (guint i = 0; i < rows->len; i++) {
-		gtk_list_store_insert_with_values(model, NULL, -1, 0, (int)i, -1);
+	int at = rows->len ? 0 : -1;
+	for (guint i = 0; i < rows->len; i++)
 		if (((Episode *)rows->pdata[i])->id == choose)
 			at = (int)i;
-	}
-	gtk_tree_view_column_set_visible(art_col, kind != LIST_SHOW);
-	gtk_tree_view_set_model(GTK_TREE_VIEW(tree), GTK_TREE_MODEL(model));
-	gtk_tree_view_set_reorderable(GTK_TREE_VIEW(tree), kind == LIST_QUEUE && !searching);
-	if (at < 0 && rows->len)
-		at = 0;
-	if (at >= 0) {
-		GtkTreePath *p = gtk_tree_path_new_from_indices(at, -1);
-		gtk_tree_view_set_cursor(GTK_TREE_VIEW(tree), p, NULL, FALSE);
-		gtk_tree_path_free(p);
-	}
-	loading = FALSE;
+	filling = TRUE;
+	rows_set((int)rows->len, at, scroll, kind == LIST_QUEUE && !searching);
+	filling = FALSE;
 	say_nothing();
-	if (scroll >= 0)
-		gtk_adjustment_set_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tree)), scroll);
-	on_chosen(NULL, NULL);
+	on_chosen();
 }
 
 void list_set(ListKind k, gint64 show, const char *search)
@@ -802,13 +734,13 @@ void list_set(ListKind k, gint64 show, const char *search)
 	char *s = search && *search ? g_strdup(search) : NULL;
 	g_free(searching);
 	searching = s;
-	fill(was, same ? gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tree))) : -1);
+	fill(was, same ? rows_scrolled() : -1);
 }
 
 void list_reload(void)
 {
 	if (rows)
-		fill(list_selected(), gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tree))));
+		fill(list_selected(), rows_scrolled());
 }
 
 void list_changed(gint64 id)
@@ -826,7 +758,7 @@ void list_changed(gint64 id)
 			return;
 		episode_free_(e);
 		rows->pdata[i] = n;
-		gtk_widget_queue_draw(tree);
+		rows_changed((int)i);
 		if (chosen() == n) {
 			show_side(n);
 			g_autofree char *t = NULL, *url = NULL;
@@ -848,17 +780,14 @@ void list_select(gint64 id)
 {
 	for (guint i = 0; rows && i < rows->len; i++)
 		if (((Episode *)rows->pdata[i])->id == id) {
-			GtkTreePath *p = gtk_tree_path_new_from_indices((int)i, -1);
-			gtk_tree_view_set_cursor(GTK_TREE_VIEW(tree), p, NULL, FALSE);
-			gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(tree), p, NULL, TRUE, 0.3f, 0);
-			gtk_tree_path_free(p);
+			rows_choose((int)i, TRUE);
 			return;
 		}
 }
 
 void list_focus(void)
 {
-	gtk_widget_grab_focus(tree);
+	gtk_widget_grab_focus(area);
 }
 
 void list_place_header(GtkWidget *w)
@@ -895,19 +824,6 @@ static GtkWidget *button(const char *name, const char *cls, GCallback cb)
 	add_class(b, cls);
 	g_signal_connect(b, "clicked", cb, NULL);
 	return b;
-}
-
-static GtkTreeViewColumn *column(GtkCellRenderer *r, GtkTreeCellDataFunc f, int width, gboolean expand)
-{
-	GtkTreeViewColumn *c = gtk_tree_view_column_new();
-	gtk_tree_view_column_pack_start(c, r, TRUE);
-	gtk_tree_view_column_set_cell_data_func(c, r, f, NULL, NULL);
-	gtk_tree_view_column_set_sizing(c, GTK_TREE_VIEW_COLUMN_FIXED);
-	gtk_tree_view_column_set_fixed_width(c, width);
-	gtk_tree_view_column_set_expand(c, expand);
-	gtk_cell_renderer_set_fixed_size(r, -1, ROW);
-	gtk_tree_view_append_column(GTK_TREE_VIEW(tree), c);
-	return c;
 }
 
 static GtkWidget *scrolled(GtkWidget *w)
@@ -993,29 +909,25 @@ static gboolean on_progress(gpointer u)
 	(void)u;
 	Episode *e = chosen();
 	gboolean any = FALSE;
-	for (guint i = 0; rows && i < rows->len && !any; i++)
-		any = net_download_progress(((Episode *)rows->pdata[i])->id) >= 0;
+	for (guint i = 0; rows && i < rows->len; i++)
+		if (net_download_progress(((Episode *)rows->pdata[i])->id) >= 0) {
+			any = TRUE;
+			rows_changed((int)i);
+		}
 	if (!any || !window_seen()) {
 		refill_id = 0;
 		return G_SOURCE_REMOVE;
 	}
-	gtk_widget_queue_draw(tree);
 	if (e)
 		show_side(e);
 	return G_SOURCE_CONTINUE;
 }
 
 /* (drawn: if a download is going on, the figures move; the timer ends with it) */
-static gboolean on_tree_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+static void on_drawn(void)
 {
-	(void)w; (void)cr; (void)u;
-	if (!refill_id)
-		for (guint i = 0; rows && i < rows->len; i++)
-			if (net_download_progress(((Episode *)rows->pdata[i])->id) >= 0) {
-				refill_id = g_timeout_add_seconds(1, on_progress, NULL);
-				break;
-			}
-	return FALSE;
+	if (!refill_id && net_downloading())
+		refill_id = g_timeout_add_seconds(1, on_progress, NULL);
 }
 
 static void on_gone(GtkWidget *w, gpointer u)
@@ -1024,13 +936,17 @@ static void on_gone(GtkWidget *w, gpointer u)
 	if (refill_id)
 		g_source_remove(refill_id);
 	refill_id = 0;
-	loading = TRUE;
-	tree = NULL;
+	area = NULL;
 	notes_serial++;
 	links_clear();
 	g_clear_pointer(&rows, g_ptr_array_unref);
 	list_theme_changed();
 }
+
+static const RowsOf episodes = {
+	.height = ROW, .paint = paint, .name = row_name, .chosen = on_chosen, .open = on_open, .menu = on_menu,
+	.moved = on_moved, .remove = on_remove, .drawn = on_drawn,
+};
 
 GtkWidget *list_new(void)
 {
@@ -1039,28 +955,12 @@ GtkWidget *list_new(void)
 	add_class(v, "g4-content");
 	head = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_box_pack_start(GTK_BOX(v), head, FALSE, FALSE, 0);
-	model = gtk_list_store_new(1, G_TYPE_INT);
-	g_signal_connect(model, "row-deleted", G_CALLBACK(on_row_moved), NULL);
-	tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(model));
-	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(tree), FALSE);
-	gtk_tree_view_set_enable_search(GTK_TREE_VIEW(tree), FALSE);
-	add_class(tree, "episodes");
-	column(gtk_cell_renderer_pixbuf_new(), state_cell, 26, FALSE);
-	art_col = column(gtk_cell_renderer_pixbuf_new(), art_cell, ART_PANEL + 8, FALSE);
-	GtkCellRenderer *r = gtk_cell_renderer_text_new();
-	g_object_set(r, "ellipsize", PANGO_ELLIPSIZE_END, "xpad", 4, NULL);
-	column(r, words_cell, 200, TRUE);
-	column(gtk_cell_renderer_pixbuf_new(), here_cell, 26, FALSE);
-	gtk_tree_view_set_fixed_height_mode(GTK_TREE_VIEW(tree), TRUE);
-	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), "changed", G_CALLBACK(on_chosen), NULL);
-	g_signal_connect(tree, "row-activated", G_CALLBACK(on_row), NULL);
-	g_signal_connect(tree, "button-press-event", G_CALLBACK(on_tree_press), NULL);
-	g_signal_connect(tree, "popup-menu", G_CALLBACK(on_tree_menu_key), NULL);
-	g_signal_connect(tree, "key-press-event", G_CALLBACK(on_tree_key), NULL);
-	g_signal_connect_after(tree, "draw", G_CALLBACK(on_tree_draw), NULL);
-	g_signal_connect(tree, "destroy", G_CALLBACK(on_gone), NULL);
+	GtkWidget *list = rows_new(&episodes);
+	area = rows_area();
+	add_class(area, "episodes");
+	g_signal_connect(area, "destroy", G_CALLBACK(on_gone), NULL);
 	left = gtk_stack_new();
-	gtk_stack_add_named(GTK_STACK(left), scrolled(tree), "list");
+	gtk_stack_add_named(GTK_STACK(left), list, "list");
 	nothing = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_widget_set_valign(nothing, GTK_ALIGN_CENTER);
 	add_class(nothing, "empty");

@@ -127,6 +127,7 @@ typedef void (*BytesFunc)(GBytes *b, gpointer u);
 void net_get(const char *url, gsize max, BytesFunc done, gpointer u);    /* (b NULL: it didn't come) */
 void net_download(gint64 episode, gboolean by_hand);
 void net_download_cancel(gint64 episode);
+gboolean net_downloading(void);          /* anything, now or waiting */
 double net_download_progress(gint64 episode);            /* -1: isn't downloading; 0..1 */
 void net_wanted(void);                                   /* download what shows are set to */
 
@@ -134,6 +135,7 @@ void net_wanted(void);                                   /* download what shows 
 enum { ART_GRID = 150, ART_PAGE = 128, ART_PANEL = 40, ART_FOUND = 56 };
 gboolean art_store(const char *key, const char *data, gsize len);        /* (any thread) each size made and kept */
 cairo_surface_t *art_get(const char *key, int size);     /* not to be freed; NULL: none */
+extern guint art_changes;                /* goes up when a show has other artwork */
 void art_forget(const char *key);
 void art_remove(const char *key);
 cairo_surface_t *art_decode(const guchar *data, gsize len, int w, int h, gboolean square);   /* NULL: isn't a picture to show */
@@ -163,6 +165,27 @@ void player_chapter_step(int by);
 void player_sleep(int minutes);          /* 0: never mind */
 int player_sleep_left(void);             /* seconds; SLEEP_END; 0: not set */
 void player_library_changed(void);
+
+/* ---- rows.c: a list's view, its rows all of one height ---- */
+typedef struct {
+	int height;
+	void (*paint)(cairo_t *cr, int i, int w, const GdkRGBA *ink, gboolean chosen);
+	char *(*name)(int i);            /* its words, for a screen reader */
+	void (*chosen)(void);
+	void (*open)(int i);             /* Return, or two clicks */
+	void (*menu)(int i, GdkEvent *e);
+	void (*moved)(int from, int to); /* dragged, or Option and an arrow: the rows are put in order there */
+	gboolean (*remove)(int i);       /* Delete */
+	void (*drawn)(void);
+} RowsOf;
+GtkWidget *rows_new(const RowsOf *of);
+GtkWidget *rows_area(void);              /* what has the keys */
+void rows_set(int n, int chosen, double scroll, gboolean movable);       /* scroll -1: from the top */
+int rows_at(void);                       /* the one chosen, or -1 */
+void rows_choose(int i, gboolean middle);
+void rows_changed(int i);                /* drawn anew; -1: all */
+void rows_move(int from, int to);
+double rows_scrolled(void);
 
 /* ---- list.c ---- */
 GtkWidget *list_new(void);               /* the list and the notes */

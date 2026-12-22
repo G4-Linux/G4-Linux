@@ -13,7 +13,7 @@ PKGS = gtk+-3.0 gstreamer-1.0 libsoup-3.0 libxml-2.0 json-glib-1.0 sqlite3 libpn
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-SRC = main.c window.c list.c feed.c notes.c store.c net.c art.c player.c
+SRC = main.c window.c list.c rows.c feed.c notes.c store.c net.c art.c player.c
 OBJ = $(SRC:.c=.o)
 SHARED = g4audio.h g4frame.h g4glass.h g4menu.h g4mpris.h g4save.h g4tr.h g4transport.h
 
