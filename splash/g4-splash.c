@@ -449,6 +449,26 @@ static int gone_quiet(double t)
 	return t - heard > (lstat(RC_DIR "/starting/fsck", &st) == 0 ? 1800 : 300);
 }
 
+/* Has the disk check given up? A disk it can't mend by itself needs a person: OpenRC stops there, and
+ * what is left is messages and a login on the first console, no desktop. It leaves no record of that
+ * (failed/ is emptied as it goes), but a check that worked is in started/, and this one is nowhere; or
+ * still in starting/, with OpenRC itself gone (rc.starting is there for as long as it starts services). */
+static int check_failed(double t)
+{
+	static int checking;
+	static double gone;
+	struct stat st;
+	if (lstat(RC_DIR "/starting/fsck", &st) == 0 && lstat(RC_DIR "/rc.starting", &st) == 0) {
+		checking = 1;
+		gone = 0;
+	} else if (lstat(RC_DIR "/started/fsck", &st) == 0) {
+		checking = 0;
+	} else if (checking && !gone) {
+		gone = t;
+	}
+	return checking && gone && t - gone >= 1;
+}
+
 static volatile sig_atomic_t stop;
 static void on_signal(int sig) { (void)sig; stop = 1; }
 
@@ -550,6 +570,11 @@ int main(int argc, char **argv)
 			if (c == 27) { show_text = 1; stop = 1; }
 		if (demo && finished_at && now() - finished_at > 1.5)
 			break;
+		/* The disk needs a person: the messages, at once. */
+		if (check_failed(now())) {
+			show_text = 1;
+			break;
+		}
 		/* Nothing took over: show the text console's login prompt. (Not while
 		 * Software Update installs: that takes as long as it takes.) */
 		double frac;
