@@ -1375,10 +1375,18 @@ def t_close_focus(s):
     check(wait_for(lambda: s.active() == b), 'Y in front')
     d = s.make('Y Dialog', 200, 100, transient=b, cls='Yprog')
     check(wait_for(lambda: s.active() == d), 'its dialog')
+    bar = display.Display(s.dpy)      # (as the menu bar listens)
+    bar.screen().root.change_attributes(event_mask=X.PropertyChangeMask)
+    bar.sync()
     s.win(d).unmap()
     s.d.flush()
     check(wait_for(lambda: s.active() == b), 'the dialog gone: its window')
     check(wait_for(lambda: d not in s.clients()), 'let go of')
+    bar.sync()
+    told = [bar.next_event() for _ in range(bar.pending_events())]
+    told = [e for e in told if e.type == X.PropertyNotify and e.atom == s.atom('_NET_ACTIVE_WINDOW')]
+    bar.close()
+    check(len(told) == 1, 'said once which window is in front now, not first that none is (%d times)' % len(told))
     check(s.wm_state(d) in (None, 0), 'WM_STATE Withdrawn')
     check(s.prop(s.win(d), '_NET_WM_DESKTOP') is None, '_NET_WM_DESKTOP taken away')
     s.win(b).destroy()

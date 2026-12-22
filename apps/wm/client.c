@@ -1272,9 +1272,11 @@ void unmanage(Client *c, int how)
 	Client *next = was_active && how != U_EXITING ? next_focus(c) : NULL;
 	if (was_active) {
 		/* (Not left pointing at a window that's gone. Starting afresh, it stays: the
-		 * next one gives that window the focus back.) */
+		 * next one gives that window the focus back. With another to come to the front,
+		 * nobody is told of none in between: the menu bar would put the program's name
+		 * and menus away, and on a busy Mac it's seconds before it brings them back.) */
 		active = NULL;
-		if (how != U_EXITING)
+		if (how != U_EXITING && !next)
 			set_active_prop();
 	}
 
