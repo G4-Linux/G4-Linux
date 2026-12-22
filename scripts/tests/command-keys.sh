@@ -11,10 +11,13 @@ T=$(mktemp -d /var/tmp/command-keys.XXXXXX) || exit 2; P="$(pkg-config --cflags 
 cleanup() { exec 7>&-; [ -n "$C" ] && kill $C 2>/dev/null; [ -n "$X" ] && kill $X 2>/dev/null; rm -rf "${T:?}"; }
 trap cleanup EXIT
 gcc -O1 -g -Wall -Wextra $S -fPIC -shared -o $T/libg4-appearance.so apps/settings/appearance-module.c $P && gcc -O1 -g -Wall $S -o $T/fields scripts/tests/command-keys.c $P || exit 2
-for n in $(seq 240 279); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || break; done
-Xvfb :$n -screen 0 800x600x24 -nolisten tcp -noreset > /dev/null 2>&1 & X=$!
-export DISPLAY=:$n HOME=$T XDG_CONFIG_HOME=$T XDG_CACHE_HOME=$T NO_AT_BRIDGE=1 GTK_MODULES=$T/libg4-appearance.so; unset DBUS_SESSION_BUS_ADDRESS
-for i in $(seq 50); do [ -e /tmp/.X11-unix/X$n ] && break; sleep .2; done
+# (a screen number Xvfb picks itself; a runtime folder of its own and no session bus: without them a program can find the
+# shared one, and with it somebody else's window)
+Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp -noreset 3> $T/display > /dev/null 2>&1 & X=$!
+for i in $(seq 100); do [ -s $T/display ] && break; sleep .2; done; n=$(cat $T/display); [ -n "$n" ] || { echo "Xvfb didn't start"; exit 2; }
+mkdir -m 700 $T/runtime || exit 2
+export DISPLAY=:$n HOME=$T XDG_CONFIG_HOME=$T XDG_CACHE_HOME=$T XDG_RUNTIME_DIR=$T/runtime DBUS_SESSION_BUS_ADDRESS=disabled:
+export NO_AT_BRIDGE=1 GTK_MODULES=$T/libg4-appearance.so
 mkfifo $T/in; LD_PRELOAD=$PRE $T/fields < $T/in > $T/out 2> $T/err & C=$!; exec 7> $T/in
 for i in $(seq 100); do grep -q ready $T/out && break; sleep .1; done; grep -q ready $T/out || { echo "the fields didn't start"; cat $T/err; exit 2; }
 sleep 1; xdotool windowfocus --sync $(xdotool search --name '^cmdkeys$' | tail -1); sleep .5
