@@ -10,7 +10,22 @@ A program's own shortcuts are beside the commands in its menus.
 
 On a laptop, some keys along the top have a picture on them and change the brightness or the volume. To use one of those as F1, F2 and so on, hold down {fn} as well.
 
-For example, to press {F11} on a laptop, hold down fn and press the key marked F11. On a separate keyboard, press {F11} by itself.
+For example, {Control-F2} is {fn-Control-F2} on a laptop. On a separate keyboard, press {Control-F2} without fn.
+
+## The menu bar and the Dock {#menu-bar}
+
+| To do this | Press |
+|---|---|
+| Use the menu bar | {Control-Option-M}, or {Control-F2} |
+| Use the Dock | {Control-Option-D}, or {Control-F3} |
+| Move along it | {Left Arrow} and {Right Arrow}, or {Tab} |
+| Go to the first or last item | {Home} or {End} |
+| Open the chosen item's menu | {Down Arrow} |
+| Open the chosen item | {Return} or {Space} |
+| Go to a Dock item by name | The first letter of its name |
+| Leave | {Escape} |
+
+If you press nothing for 30 seconds, the keyboard goes back to your program.
 
 ## Search, Launchpad and looking up a word
 
@@ -118,6 +133,16 @@ The Text program has these too:
 | Lock the screen | {Control-Command-Q} |
 | Log out | {Shift-Command-Q} |
 
+## Logging in
+
+| To do this | Press |
+|---|---|
+| Choose who's logging in | {Left Arrow} or {Right Arrow}, then {Return} |
+| Go to the buttons at the bottom | {Down Arrow} |
+| Move along them | {Left Arrow} or {Right Arrow} |
+| Press one | {Return} or {Space} |
+| Go back | {Up Arrow} or {Escape} |
+
 ## Keys that differ between Macs {#differ}
 
 The 15-inch and 17-inch aluminium PowerBooks use F8, F9 and F10 for the light under the keyboard. On those Macs:
@@ -127,4 +152,4 @@ The 15-inch and 17-inch aluminium PowerBooks use F8, F9 and F10 for the light un
 
 ## Choosing your own
 
-[Keyboard & Trackpad settings](settings:keyboard) can change or turn off the shortcuts for Launchpad, seeing your windows, the desktop, and looking up a word.
+[Keyboard & Trackpad settings](settings:keyboard) can change or turn off the shortcuts for Launchpad, the menu bar, the Dock, seeing your windows, the desktop, and looking up a word.

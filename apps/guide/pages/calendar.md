@@ -17,6 +17,8 @@ When you change an event that repeats, Calendar asks whether you mean only that 
 
 Reminders of events appear at the top right of the screen, even when Calendar is closed.
 
+If someone invites you to an event by email, [answer it in Mail](mail#invitations) and it goes into Calendar.
+
 ## Contacts {#contacts}
 
 Press {Command-N} for a new card and fill in what you know. Press {Command-L} to change a card. To sort people into groups, press {Shift-Command-N} for a new group and drag cards onto it.

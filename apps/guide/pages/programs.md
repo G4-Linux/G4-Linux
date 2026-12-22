@@ -8,7 +8,7 @@ Text writes letters and plain text. Press {Command-N} for a new document and {Co
 
 ## Notes {#notes}
 
-Notes keeps what you jot down, and saves as you write. Press {Command-N} for a new note. {Shift-Command-L} makes a checklist, and {Option-Command-T} a table.
+Notes keeps what you jot down, and saves as you write. Press {Command-N} for a new note. {Shift-Command-L} makes a checklist, and {Option-Command-T} a table. The button with nine dots shows your notes as a gallery.
 
 ## Reminders {#reminders}
 

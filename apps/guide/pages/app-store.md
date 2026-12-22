@@ -4,7 +4,7 @@ The App Store has more programs and games, all built for the G4. Open it from th
 
 ## Getting an app
 
-Find an app by looking through the categories, or by typing in the search field. Click **Get**, and type your password when it's asked for. When it's done, click **Open**. You'll find the app in Launchpad too.
+Click **Categories** to look through the apps by kind, or type in the search field. Click **Get**, and type your password when it's asked for. When it's done, click **Open**. You'll find the app in Launchpad too.
 
 Everything carries G4 Linux's signature, and the App Store installs nothing without it.
 

@@ -6,9 +6,11 @@ Welcome to G4 Linux. This page shows you round the desktop. The rest of this gui
 
 The menu bar runs along the top of the screen.
 
-- The **G4 menu** is at the far left. It has System Settings, the App Store, your recent items, Sleep, Restart, Shut Down and Log Out.
+- The **G4 menu** is the G4 at the far left. It has System Settings, the App Store, your recent items, Sleep, Restart, Shut Down and Log Out.
 - Next come the menus of the program you're using. Its name is in bold.
 - At the right are the clock, Wi-Fi, the sound and, on a laptop, the battery. Click one to see more.
+
+You can use the menu bar and the Dock [from the keyboard](keyboard-shortcuts#menu-bar) too.
 
 Every program has a **Help** menu, which opens this guide at the right page. {Command-?} does the same.
 

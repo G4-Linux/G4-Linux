@@ -44,6 +44,31 @@ Mail, Notes, Stickies, Reminders, Calendar and Contacts put a red line under a w
 
 G4 Linux checks English as it's written where you live. Nothing is changed by itself. To turn it off, right-click where you write and choose **Check Spelling While Typing**.
 
+## Mailboxes {#mailboxes}
+
+A mailbox is a place to keep messages together, such as Bills or Family.
+
+- **To make one,** choose New Mailbox from the Mailbox menu. Choose where it goes and type its name.
+- **To put a message in it,** drag the message to the mailbox at the left of the window.
+- **To rename or delete one,** right-click it. The Mailbox menu can do it too.
+
+Mailboxes are kept on your mail server, so your other devices show the same ones.
+
+> Deleting a mailbox deletes it from your other devices too. Mail says where its messages go before you agree.
+
+## Invitations {#invitations}
+
+When a message invites you to something, the event is shown above the message.
+
+- **Accept** or **Maybe** puts it in Calendar.
+- **Decline** keeps it out, or takes it out if it was there.
+
+Mail sends your answer to the organizer. You can change it later with the same buttons. Nothing is put in your calendar or sent until you click one.
+
+The organizer's address is always shown, because anyone can write any name. If you don't know the address, don't answer.
+
+If an event is cancelled, the message has a button to take it out of Calendar.
+
 ## When mail doesn't arrive
 
 - Check that this Mac is [online](network).
