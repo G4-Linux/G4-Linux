@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Podcasts
+GenericName=Podcast Player
+Comment=Follow podcasts, and play or download their episodes
+Exec=g4-podcasts %u
+Icon=g4-podcasts
+Terminal=false
+StartupNotify=true
+StartupWMClass=Podcasts
+Categories=GTK;AudioVideo;Audio;Player;
+Keywords=podcast;show;episode;radio;feed;rss;opml;listen;
+MimeType=text/x-opml;text/x-opml+xml;application/rss+xml;x-scheme-handler/podcast;x-scheme-handler/feed;x-scheme-handler/pcast;
