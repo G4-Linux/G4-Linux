@@ -86,7 +86,7 @@ These work in the text fields of G4 Linux's own programs:
 |---|---|
 | Cut, copy or paste | {Command-X}, {Command-C} or {Command-V} |
 | Select everything | {Command-A} |
-| Move a word at a time | {Control-Left Arrow} or {Control-Right Arrow} |
+| Select a word at a time | {Control-Shift-Left Arrow} or {Control-Shift-Right Arrow} |
 | Go to the start or end of the line | {Home} or {End} |
 | Go to the start or end of the text | {Control-Home} or {Control-End} |
 | Select as you move | Add {Shift} |

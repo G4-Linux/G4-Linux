@@ -10,7 +10,7 @@ Everything carries G4 Linux's signature, and the App Store installs nothing with
 
 ## Removing an app
 
-Click **Installed**, find the app, and click **Remove**. You can get it again at any time.
+Click **Updates**, click the app under **Installed**, then click **Remove**. You can get it again at any time.
 
 ## If it can't be installed
 
