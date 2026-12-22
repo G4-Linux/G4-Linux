@@ -276,6 +276,9 @@ static gboolean on_key(GtkWidget *win, GdkEventKey *ev, Win *w)
 	case GDK_KEY_w:
 		gtk_widget_destroy(w->win);
 		return TRUE;
+	case GDK_KEY_q:
+		g_action_group_activate_action(G_ACTION_GROUP(g_application_get_default()), "quit", NULL);
+		return TRUE;
 	}
 	return FALSE;
 }

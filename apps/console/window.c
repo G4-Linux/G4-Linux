@@ -367,6 +367,7 @@ static gboolean on_key(GtkWidget *win, GdkEventKey *e, Win *w)
 	case GDK_KEY_k: on_clear(NULL, w); return TRUE;
 	case GDK_KEY_r: on_reload(NULL, w); return TRUE;
 	case GDK_KEY_w: gtk_widget_destroy(w->win); return TRUE;
+	case GDK_KEY_q: g_action_group_activate_action(G_ACTION_GROUP(g_application_get_default()), "quit", NULL); return TRUE;
 	case GDK_KEY_o: open_dialog(w); return TRUE;
 	case GDK_KEY_s: save_dialog(w); return TRUE;
 	}
