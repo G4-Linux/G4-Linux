@@ -155,7 +155,9 @@ void set_setting_str(const char *key, const char *v)
 /* The colours are the theme's (g4_*), so Mail is Light or Dark, with the accent, as
  * System Settings' General pane says, and changes with it. */
 static const char *CSS_COLOURS =
-	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: @g4_window; color: @g4_text; }"
+	/* (no grey of the window's own while the sidebar is glass: then g4glass.h paints it, everywhere but under that) */
+	"window.g4mail:not(.g4-glass), window.g4mail-aux, .g4mail-aux dialog { background-color: @g4_window; }"
+	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { color: @g4_text; }"
 	".g4mail label, .g4mail-aux label { color: @g4_text; }"
 	".g4mail menuitem:hover label, .g4mail-aux menuitem:hover label { color: #ffffff; }"
 	/* (words on the accent: the rule above would make them dark) */

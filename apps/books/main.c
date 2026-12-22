@@ -135,7 +135,8 @@ GtkWidget *glyph_new(const char *name, int size)
 static const char CSS[] =
 	/* (the toolbar, segmented control, search field and sidebar are the theme's: base.css, "Modern"; nothing here
 	 * sizes or colours what it does, as this comes after it whatever the selector) */
-	"window.g4-books { background: @g4_window; }"
+	/* (not while the sidebar is glass: then g4glass.h paints the grey, everywhere but under it) */
+	"window.g4-books:not(.g4-glass) { background: @g4_window; }"
 	".g4-books .g4-toolbar button { outline: none; }"
 	".g4-books .g4-segmented > button { min-width: 110px; }"
 	".g4-books .g4-sidebar row { min-height: 26px; }"

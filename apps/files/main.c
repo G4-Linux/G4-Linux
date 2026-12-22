@@ -851,7 +851,8 @@ void show_error(GtkWindow *parent, const char *primary, const char *secondary)
 
 /* (in the theme's colours, g4_*: Light and Dark both; Quick Look stays dark) */
 static const char *CSS =
-	"window.g4-files, window.g4-files-aux { background: @g4_window; }"
+	/* (not while the sidebar is glass: then g4glass.h paints the grey, everywhere but under it) */
+	"window.g4-files:not(.g4-glass), window.g4-files-aux { background: @g4_window; }"
 	/* (Files' words in Inter, 13 px; labels as the theme sets them, which sizes its sidebar headings, bottom bar and
 	 * segments itself: these rules come later than the theme's and would win) */
 	".g4-files entry, .g4-files-aux entry, .g4-files treeview, .g4-files-aux treeview { font-family: Inter; font-size: 13px; color: @g4_text; }"
