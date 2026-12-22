@@ -545,7 +545,7 @@ static void fill_menu(GtkWidget *m, Note *n)
 		gtk_widget_set_tooltip_text(st, "When the desktop's effects are on");
 	g_signal_connect(st, "toggled", G_CALLBACK(on_see_item), n);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), st);
-	mi(m, n->folded ? "Unfold" : "Fold", "<Control>m", G_CALLBACK(on_fold), n);
+	mi(m, n->folded ? "Unfold" : "Fold", "<Control><Shift>m", G_CALLBACK(on_fold), n);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
 	mi(m, "Bigger Text", "<Control>plus", G_CALLBACK(on_bigger), n);
 	mi(m, "Smaller Text", "<Control>minus", G_CALLBACK(on_smaller), n);
@@ -620,7 +620,7 @@ static const G4Menu menu[] = {
 	{"Bigger Text", "win.bigger", "<Primary>plus"}, {"Smaller Text", "win.smaller", "<Primary>minus"},
 	{"Window", NULL, NULL},
 	{"Float on Top", "win.float", "<Primary><Alt>f"}, {"See-Through When Floating", "win.see-through", "<Primary><Alt>t"},
-	{"-", NULL, NULL}, {"Fold", "win.fold", "<Primary>m"},
+	{"-", NULL, NULL}, {"Fold", "win.fold", "<Primary><Shift>m"},   /* (Command-M: Minimise) */
 	{"Colour", NULL, NULL},
 	{"Yellow", "win.colour(0)", "<Primary>1"}, {"Blue", "win.colour(1)", "<Primary>2"},
 	{"Green", "win.colour(2)", "<Primary>3"}, {"Pink", "win.colour(3)", "<Primary>4"},
