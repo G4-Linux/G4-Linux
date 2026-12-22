@@ -169,9 +169,7 @@ void birthdays_load(Calendar *c)
 {
 	for (guint i = 0; i < c->events->len; i++) {
 		Event *e = c->events->pdata[i];
-		editor_event_gone(e);
-		if (selected.ev == e)
-			memset(&selected, 0, sizeof selected);
+		event_gone(e, FALSE);
 		event_clear(e);
 	}
 	g_ptr_array_set_size(c->events, 0);

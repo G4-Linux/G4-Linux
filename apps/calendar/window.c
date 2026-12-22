@@ -364,6 +364,12 @@ static void on_cal_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 	current_cal = row ? g_object_get_data(G_OBJECT(row), "cal") : NULL;
 }
 
+void window_calendar_gone(Calendar *c)
+{
+	if (current_cal == c)
+		current_cal = NULL;
+}
+
 void window_reload_calendars(void)
 {
 	if (!cal_list)
@@ -535,10 +541,16 @@ static void cal_info(Calendar *c)
 {
 	if (!c || c->birthdays)
 		return;
-	g_autofree char *name = g_strdup(c->name);
+	g_autofree char *name = g_strdup(c->name), *was = g_strdup(name), *id = g_strdup(c->id);
 	guint32 color = c->color;
 	if (!cal_dialog(_("Calendar"), _("OK"), &name, &color, NULL))
 		return;
+	c = store_find_id(id);
+	if (!c) {                               /* (syncing took it away meanwhile) */
+		g_autofree char *s = g_strdup_printf(_("The calendar “%s” can’t be changed."), was);
+		window_status(s, TRUE);
+		return;
+	}
 	g_autofree char *hex = color_hex(color);
 	GError *err = NULL;
 	if (!vdir_set_name(c->dir, name, hex, &err)) {
@@ -567,9 +579,11 @@ static void cal_delete(Calendar *c)
 	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *del = gtk_dialog_add_button(GTK_DIALOG(m), _("Delete"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(del), "destructive-action");
+	g_autofree char *id = g_strdup(c->id);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
-	if (r != GTK_RESPONSE_ACCEPT)
+	c = store_find_id(id);          /* (gone meanwhile: that's what was asked for) */
+	if (r != GTK_RESPONSE_ACCEPT || !c)
 		return;
 	gboolean synced = c->account != NULL;
 	GError *err = NULL;
@@ -696,12 +710,24 @@ static gint by_start(gconstpointer a, gconstpointer b)
 	return x->start < y->start ? -1 : x->start > y->start;
 }
 
+static void on_search(GtkSearchEntry *e, gpointer u);
+
+static void found_free(gpointer o)
+{
+	occ_let_go(o);
+	g_free(o);
+}
+
 static void on_result(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 {
 	(void)lb; (void)u;
 	if (!row)
 		return;
 	Occ *o = g_object_get_data(G_OBJECT(row), "occ");
+	if (occ_gone(o)) {
+		on_search(NULL, NULL);          /* (what there is now) */
+		return;
+	}
 	Occ copy = *o;
 	gtk_entry_set_text(GTK_ENTRY(search), "");
 	window_go(day_floor(copy.start), VIEW_DAY);
@@ -713,9 +739,8 @@ static void on_result(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 static gboolean draw_dot(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	Calendar *c = g_object_get_data(G_OBJECT(w), "cal");
 	double r, g, b;
-	color_rgb(c->color, &r, &g, &b);
+	color_rgb(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "colour")), &r, &g, &b);
 	cairo_set_source_rgb(cr, r, g, b);
 	cairo_arc(cr, 5, gtk_widget_get_allocated_height(w) / 2.0, 4, 0, 2 * G_PI);
 	cairo_fill(cr);
@@ -765,12 +790,13 @@ static gboolean run_search(gpointer u)
 		GtkWidget *row = gtk_list_box_row_new();
 		Occ *keep = g_new(Occ, 1);
 		*keep = *o;
-		g_object_set_data_full(G_OBJECT(row), "occ", keep, g_free);
+		occ_hold(keep);
+		g_object_set_data_full(G_OBJECT(row), "occ", keep, found_free);
 		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		gtk_container_set_border_width(GTK_CONTAINER(box), 6);
 		GtkWidget *dot = gtk_drawing_area_new();
 		gtk_widget_set_size_request(dot, 10, -1);
-		g_object_set_data(G_OBJECT(dot), "cal", o->ev->cal);
+		g_object_set_data(G_OBJECT(dot), "colour", GUINT_TO_POINTER(o->ev->cal->color));
 		g_signal_connect(dot, "draw", G_CALLBACK(draw_dot), NULL);
 		gtk_box_pack_start(GTK_BOX(box), dot, FALSE, FALSE, 0);
 		GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);

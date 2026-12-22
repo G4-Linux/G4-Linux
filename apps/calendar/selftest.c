@@ -93,6 +93,39 @@ static Occ on_the_sixth(const char *uid)
 	return o;
 }
 
+/* An event goes while something holds an occurrence of it (an open menu, a question): it's told. */
+static void held_tests(Calendar *c, Calendar *other)
+{
+	gint64 s = day_at(day_start(2027, 9, 2), 9 * 60);
+	Event *e = event_new(c, s, s + 3600, FALSE, "Held");
+	g_autofree char *uid = g_strdup(e->uid), *path = g_build_filename(c->dir, e->file, NULL), *text = NULL;
+	Occ a = {.ev = e, .start = s}, b = {.ev = event_new(c, s, s + 3600, FALSE, "Another")}, d = {.ev = event_new(other, s, s + 3600, FALSE, "Elsewhere")};
+	occ_hold(&a);
+	occ_hold(&b);
+	occ_hold(&d);
+	g_file_get_contents(path, &text, NULL, NULL);
+	g_auto(GStrv) parts = g_strsplit(text, "SUMMARY:Held", 2);
+	g_autofree char *theirs = g_strjoinv("SUMMARY:Held, by them", parts);
+	g_file_set_contents(path, theirs, -1, NULL);
+	store_reload_dir(c->dir);
+	check("what holds an event that's changed meanwhile is told", !a.ev && !a.start && !a.deleted && b.ev && d.ev && event_find_uid(uid));
+	a.ev = event_find_uid(uid);
+	g_unlink(path);
+	store_reload_dir(c->dir);
+	check("...one that's deleted", !a.ev && a.deleted && b.ev && d.ev);
+	g_autofree char *dir = g_strdup(other->dir);
+	g_autofree char *hidden = g_build_filename(g_get_user_cache_dir(), "g4-calendar-self-test", NULL);
+	g_rename(dir, hidden);
+	store_rescan();
+	check("...and all of a calendar's that goes", !d.ev && d.deleted && b.ev && !store_find_dir(dir));
+	g_rename(hidden, dir);
+	store_rescan();
+	occ_let_go(&a);
+	occ_let_go(&b);
+	occ_let_go(&d);
+	event_delete(b.ev, NULL);
+}
+
 /* A change that can't be saved: nothing of it is left, for a later save to write. */
 static void full_tests(Calendar *c)
 {
@@ -383,6 +416,7 @@ int self_test(void)
 		check("and back", e && e->cal == other && event_move_to(e, c, NULL) && g_file_test(path, G_FILE_TEST_EXISTS));
 		undo_tests(c, other);
 		full_tests(c);
+		held_tests(c, other);
 		vdir_delete(dir2, NULL);
 		store_rescan();
 		e = event_find_uid(uid);

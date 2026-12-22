@@ -169,6 +169,7 @@ typedef struct {
 	icalcomponent *comp;    /* its VEVENT, if the event repeats (master or override) */
 	const char *summary, *location;
 	gboolean allday;
+	gboolean deleted;       /* (one that's held, below, its ev NULL: its event was deleted, not changed) */
 } Occ;
 
 extern GPtrArray *calendars;            /* Calendar*, in the sidebar's order */
@@ -209,6 +210,12 @@ gboolean event_save(Event *e, GError **err);
 gboolean event_delete(Event *e, GError **err);
 gboolean event_move_to(Event *e, Calendar *to, GError **err);
 Event *event_find_uid(const char *uid);
+/* One held while the main loop runs (an open menu's, a question's, the one being dragged, a found one) is given to
+ * occ_hold(): syncing or Mail can take its event away meanwhile, and its ev is NULL from then on. */
+void occ_hold(Occ *o);
+void occ_let_go(Occ *o);
+gboolean occ_gone(const Occ *o);        /* it was; the window says so */
+void event_gone(Event *e, gboolean deleted);    /* the store is about to free e */
 /* Undo and redo (fileundo.h): what's written or deleted before the main loop's next turn is one step. */
 void store_undo_start(void);            /* (a window's) */
 FileUndoResult store_undo(gboolean redo);
@@ -272,6 +279,7 @@ void window_new(void);
 void window_refresh(void);              /* redraw: something changed */
 void window_go(gint64 day, ViewKind v); /* show this day, in this view */
 void window_select(const Occ *o);
+void window_calendar_gone(Calendar *c); /* the store is about to free c */
 void window_status(const char *msg, gboolean error);
 void window_sync(gboolean force);
 void window_open_ics(GFile *f);         /* from Files: import it */
@@ -314,7 +322,7 @@ void mini_set(GtkWidget *m, gint64 day);
 /* ---- The event popover: editor.c ---- */
 
 void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean is_new);
-void editor_event_gone(Event *e);       /* the store is about to free e */
+void editor_event_gone(Event *e);
 gboolean editor_is_open(void);
 void editor_close(void);
 /* Ask how much of a repeating event a change is for; -1 if cancelled. */

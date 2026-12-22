@@ -306,12 +306,15 @@ void export_dialog(GtkWindow *parent, Calendar *c)
 	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Export"), parent, GTK_FILE_CHOOSER_ACTION_SAVE,
 							       _("Export"), _("Cancel"));
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
-	g_autofree char *name = g_strconcat(c->name, ".ics", NULL);
+	g_autofree char *name = g_strconcat(c->name, ".ics", NULL), *id = g_strdup(c->id);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), name);
 	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
 		g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
 		GError *err = NULL;
-		if (!export_ics(c, path, &err)) {
+		c = store_find_id(id);          /* (syncing can take it away meanwhile) */
+		if (!c) {
+			tell(parent, GTK_MESSAGE_WARNING, _("The calendar couldn't be exported."), name);
+		} else if (!export_ics(c, path, &err)) {
 			tell(parent, GTK_MESSAGE_WARNING, _("The calendar couldn't be exported."), err->message);
 			g_error_free(err);
 		}

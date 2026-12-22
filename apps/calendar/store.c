@@ -449,24 +449,55 @@ static Event *read_event(Calendar *c, const char *file)
 	return e;
 }
 
-static void add_event(Calendar *c, Event *e)
+static GPtrArray *held;                 /* Occ, not ours */
+
+void occ_hold(Occ *o)
 {
-	Event *old = g_hash_table_lookup(c->by_file, e->file);
-	if (old) {
-		g_hash_table_remove(c->by_file, old->file);
-		g_ptr_array_remove(c->events, old);
-	}
-	g_ptr_array_add(c->events, e);
-	g_hash_table_replace(c->by_file, e->file, e);
+	if (!held)
+		held = g_ptr_array_new();
+	g_ptr_array_add(held, o);
 }
 
-static void remove_event(Calendar *c, Event *e)
+void occ_let_go(Occ *o)
+{
+	g_ptr_array_remove_fast(held, o);
+}
+
+gboolean occ_gone(const Occ *o)
+{
+	if (o->ev)
+		return FALSE;
+	window_status(o->deleted ? _("This event has just been deleted by Mail or by syncing.")
+		      : _("This event has just been changed by Mail or by syncing. Look at it, then make your change again."), TRUE);
+	return TRUE;
+}
+
+void event_gone(Event *e, gboolean deleted)
 {
 	editor_event_gone(e);
 	if (selected.ev == e)
 		memset(&selected, 0, sizeof selected);
+	for (guint i = 0; held && i < held->len; i++) {
+		Occ *o = held->pdata[i];
+		if (o->ev == e)
+			*o = (Occ){.deleted = deleted};
+	}
+}
+
+static void remove_event(Calendar *c, Event *e, gboolean deleted)
+{
+	event_gone(e, deleted);
 	g_hash_table_remove(c->by_file, e->file);
 	g_ptr_array_remove(c->events, e);
+}
+
+static void add_event(Calendar *c, Event *e)
+{
+	Event *old = g_hash_table_lookup(c->by_file, e->file);
+	if (old)
+		remove_event(c, old, FALSE);
+	g_ptr_array_add(c->events, e);
+	g_hash_table_replace(c->by_file, e->file, e);
 }
 
 static gboolean stat_file(const char *dir, const char *file, gint64 *mtime, gint64 *size)
@@ -529,6 +560,9 @@ static gboolean pending_step(Pending *p)
 	gint64 mtime, size;
 	if (!stat_file(p->cal->dir, file, &mtime, &size))
 		return TRUE;
+	Event *have = g_hash_table_lookup(p->cal->by_file, file);
+	if (have && have->mtime == mtime && have->size == size)
+		return TRUE;                    /* (syncing brought something meanwhile, and all of it was read then) */
 	char **f = g_hash_table_lookup(p->index, file);
 	Event *e = f ? from_index(p->cal, file, f, mtime, size) : NULL;
 	if (!e) {
@@ -700,7 +734,7 @@ void store_reload_dir(const char *dir)
 			continue;
 		Event *n = read_event(c, name);
 		if (e)
-			remove_event(c, e);
+			remove_event(c, e, FALSE);
 		if (n)
 			add_event(c, n);
 		changed = TRUE;
@@ -710,13 +744,28 @@ void store_reload_dir(const char *dir)
 	for (guint k = 0; k < c->events->len; k++) {
 		Event *e = c->events->pdata[k];
 		if (!g_hash_table_contains(present, e->file)) {
-			remove_event(c, e);
+			remove_event(c, e, TRUE);
 			k--;
 			changed = TRUE;
 		}
 	}
 	if (changed)
 		index_changed(c);
+}
+
+/* C is about to be freed, with its events: nothing is to hold them any more. */
+static void calendar_gone(Calendar *c)
+{
+	for (guint i = 0; i < c->events->len; i++)
+		event_gone(c->events->pdata[i], TRUE);
+	window_calendar_gone(c);
+	for (GList *l = load_queue.head, *next; l; l = next) {
+		next = l->next;
+		if (((Pending *)l->data)->cal == c) {
+			pending_free(l->data);
+			g_queue_delete_link(&load_queue, l);
+		}
+	}
 }
 
 void store_rescan(void)
@@ -747,8 +796,7 @@ void store_rescan(void)
 	for (guint i = 0; i < calendars->len; i++) {
 		Calendar *c = calendars->pdata[i];
 		if (c->dir && !g_hash_table_contains(seen, c->dir)) {
-			if (selected.ev && selected.ev->cal == c)
-				memset(&selected, 0, sizeof selected);
+			calendar_gone(c);
 			g_ptr_array_remove_index(calendars, i--);
 		}
 	}
@@ -1061,7 +1109,7 @@ gboolean event_delete(Event *e, GError **err)
 		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(bad), _("Couldn't delete the event: %s"), g_strerror(bad));
 		return FALSE;
 	}
-	remove_event(c, e);
+	remove_event(c, e, TRUE);
 	index_changed(c);
 	return TRUE;
 }
@@ -1070,8 +1118,12 @@ gboolean event_move_to(Event *e, Calendar *to, GError **err)
 {
 	if (to == e->cal)
 		return TRUE;
+	if (!to) {                              /* (syncing took it away) */
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_NOENT, _("There's no calendar to add to."));
+		return FALSE;
+	}
 	if (!calendar_writable(to)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The calendar “%s” can’t be changed."), to ? to->name : "");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The calendar “%s” can’t be changed."), to->name);
 		return FALSE;
 	}
 	/* (its file here goes: what goes there must be what's in it now) */

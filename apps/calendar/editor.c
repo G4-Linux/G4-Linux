@@ -16,7 +16,7 @@ typedef struct {
 	GtkWidget *notes_hint;
 	Occ occ;
 	gboolean is_new, readonly, gone, filling;
-	Calendar *cal;                  /* chosen in the popover */
+	char *cal;                      /* the id of the calendar chosen in the popover */
 	RepeatRule rule0;
 	int alert0;
 	char *title0, *loc0, *notes0;
@@ -64,14 +64,23 @@ int ask_scope(GtkWindow *parent, gboolean deleting)
 	return r == 1 ? SCOPE_ONE : r == 2 ? SCOPE_FUTURE : -1;
 }
 
+/* The same, about O; -1 too if its event goes while it asks. */
+static int ask_about(GtkWindow *parent, Occ *o, gboolean deleting)
+{
+	occ_hold(o);
+	int scope = ask_scope(parent, deleting);
+	occ_let_go(o);
+	return scope >= 0 && occ_gone(o) ? -1 : scope;
+}
+
 gboolean delete_occ(GtkWindow *parent, Occ *o)
 {
-	if (!o->ev || !calendar_writable(o->ev->cal))
+	if (occ_gone(o) || !calendar_writable(o->ev->cal))
 		return FALSE;
 	GError *err = NULL;
 	int scope = SCOPE_ALL;
 	if (o->ev->recurs) {
-		scope = ask_scope(parent, TRUE);
+		scope = ask_about(parent, o, TRUE);
 		if (scope < 0)
 			return FALSE;
 	}
@@ -128,7 +137,7 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 		return;
 	int scope = SCOPE_ALL;
 	if (e->recurs) {
-		scope = ask_scope(parent, FALSE);
+		scope = ask_about(parent, o, FALSE);
 		if (scope < 0) {
 			window_refresh();
 			return;
@@ -282,12 +291,12 @@ static void commit(Ed *e)
 				(rule.ends == ENDS_COUNT && rule.count != e->rule0.count) ||
 				(rule.ends == ENDS_UNTIL && rule.until != e->rule0.until);
 	gboolean alert_changed = alert != e->alert0;
-	gboolean moved_cal = e->cal && e->cal != ev->cal;
+	gboolean moved_cal = strcmp(e->cal, ev->cal->id) != 0;
 	if (!times && !text && !rule_changed && !alert_changed && !moved_cal)
 		return;
 	int scope = SCOPE_ALL;
 	if (ev->recurs && !rule_changed && (times || text || alert_changed)) {
-		scope = ask_scope(GTK_WINDOW(main_window), FALSE);
+		scope = ask_about(GTK_WINDOW(main_window), &e->occ, FALSE);
 		if (scope < 0)
 			return;
 	}
@@ -325,7 +334,7 @@ static void commit(Ed *e)
 	if (!occ_save(ev, split, &err)) {
 		window_status(err->message, TRUE);
 		g_clear_error(&err);
-	} else if (moved_cal && !event_move_to(split ? split : ev, e->cal, &err)) {
+	} else if (moved_cal && !event_move_to(split ? split : ev, store_find_id(e->cal), &err)) {
 		window_status(err->message, TRUE);
 		g_clear_error(&err);
 	}
@@ -336,17 +345,27 @@ static void commit(Ed *e)
 
 /* ---- The popover's parts ---- */
 
+static gboolean destroy_later(gpointer pop)
+{
+	gtk_widget_destroy(pop);
+	g_object_unref(pop);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_closed(GtkPopover *p, gpointer u)
 {
-	(void)p; (void)u;
+	(void)u;
 	Ed *e = ed;
-	ed = NULL;
-	if (e) {
+	if (e && e->pop == GTK_WIDGET(p)) {
+		ed = NULL;
 		commit(e);
+		occ_let_go(&e->occ);
+		g_free(e->cal);
 		g_free(e->title0);
 		g_free(e->loc0);
 		g_free(e->notes0);
-		gtk_widget_destroy(e->pop);
+		/* (not now: what closed it isn't done with it, nor with the field that had the keyboard) */
+		g_idle_add(destroy_later, g_object_ref(e->pop));
 		g_free(e);
 	}
 }
@@ -505,10 +524,11 @@ static GtkWidget *key_label(const char *t)
 static gboolean draw_swatch(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	if (!ed || !ed->cal)
+	Calendar *c = ed ? store_find_id(ed->cal) : NULL;
+	if (!c)
 		return FALSE;
 	double r, g, b;
-	color_rgb(ed->cal->color, &r, &g, &b);
+	color_rgb(c->color, &r, &g, &b);
 	round_rect(cr, 1, 1, gtk_widget_get_allocated_width(w) - 2, gtk_widget_get_allocated_height(w) - 2, 3);
 	cairo_set_source_rgb(cr, r, g, b);
 	cairo_fill(cr);
@@ -517,12 +537,13 @@ static gboolean draw_swatch(GtkWidget *w, cairo_t *cr, gpointer u)
 
 static void on_cal_chosen(GtkMenuItem *i, gpointer u)
 {
-	(void)i;
+	(void)u;
 	if (!ed)
 		return;
-	ed->cal = u;
+	g_free(ed->cal);
+	ed->cal = g_strdup(g_object_get_data(G_OBJECT(i), "cal"));
 	gtk_widget_queue_draw(ed->calsw);
-	gtk_widget_set_tooltip_text(ed->calbtn, ed->cal->name);
+	gtk_widget_set_tooltip_text(ed->calbtn, gtk_menu_item_get_label(i));
 }
 
 /* The place in Maps: in its search field, and nowhere else until the person presses Return there. */
@@ -559,14 +580,15 @@ static GtkWidget *calendar_button(Ed *e)
 	gtk_box_pack_start(GTK_BOX(box), gtk_image_new_from_icon_name("pan-down-symbolic", GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(b), box);
 	gtk_widget_set_valign(b, GTK_ALIGN_START);
-	gtk_widget_set_tooltip_text(b, e->cal ? e->cal->name : "");
+	gtk_widget_set_tooltip_text(b, e->occ.ev->cal->name);
 	GtkWidget *m = gtk_menu_new();
 	for (guint i = 0; i < calendars->len; i++) {
 		Calendar *c = calendars->pdata[i];
 		if (!calendar_writable(c))
 			continue;
 		GtkWidget *mi = gtk_menu_item_new_with_label(c->name);
-		g_signal_connect(mi, "activate", G_CALLBACK(on_cal_chosen), c);
+		g_object_set_data_full(G_OBJECT(mi), "cal", g_strdup(c->id), g_free);
+		g_signal_connect(mi, "activate", G_CALLBACK(on_cal_chosen), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), mi);
 	}
 	gtk_widget_show_all(m);
@@ -632,9 +654,10 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	Ed *e = g_new0(Ed, 1);
 	ed = e;
 	e->occ = *o;
+	occ_hold(&e->occ);
 	e->is_new = is_new;
 	e->readonly = !calendar_writable(ev->cal);
-	e->cal = ev->cal;
+	e->cal = g_strdup(ev->cal->id);
 	e->title0 = g_strdup(o->summary ? o->summary : "");
 	const char *loc = comp ? icalcomponent_get_location(comp) : NULL;
 	const char *desc = comp ? icalcomponent_get_description(comp) : NULL;

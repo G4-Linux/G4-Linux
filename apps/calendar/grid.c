@@ -40,7 +40,8 @@ typedef struct {
 	DragMode drag;
 	double px, py;
 	gboolean moved;
-	Occ dragged;
+	Occ dragged;                    /* (held) */
+	gboolean drawn;                 /* the boxes are of what's in occ now */
 	int press_day, press_min;       /* where the press was: day index, minutes */
 	int cur_day, cur_min;
 	gint64 ghost_s, ghost_e;
@@ -113,14 +114,15 @@ void show_layout(cairo_t *cr, PangoLayout *l, double x, double y, const double r
 
 /* ---- The context menu ---- */
 
-static Occ menu_occ;
+static Occ menu_occ;                    /* (held: its event can go while the menu is open) */
 static GtkWidget *menu_widget;
 static GdkRectangle menu_at;
 
 static void menu_open(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
-	editor_open(menu_widget, &menu_at, &menu_occ, FALSE);
+	if (!occ_gone(&menu_occ))
+		editor_open(menu_widget, &menu_at, &menu_occ, FALSE);
 }
 
 static void menu_delete(GtkMenuItem *i, gpointer u)
@@ -135,10 +137,11 @@ static void menu_delete(GtkMenuItem *i, gpointer u)
 
 static void menu_move(GtkMenuItem *i, gpointer u)
 {
-	(void)i;
-	Calendar *to = u;
+	(void)u;
+	if (occ_gone(&menu_occ))
+		return;
 	GError *err = NULL;
-	if (!event_move_to(menu_occ.ev, to, &err)) {
+	if (!event_move_to(menu_occ.ev, store_find_id(g_object_get_data(G_OBJECT(i), "cal")), &err)) {
 		window_status(err->message, TRUE);
 		g_error_free(err);
 		return;
@@ -150,21 +153,26 @@ static void menu_move(GtkMenuItem *i, gpointer u)
 
 static void menu_contact(GtkMenuItem *i, gpointer u)
 {
-	(void)i; (void)u;
-	g_autofree char *q = g_shell_quote(menu_occ.ev->uid);
+	(void)u;
+	g_autofree char *q = g_shell_quote(g_object_get_data(G_OBJECT(i), "uid"));
 	g_autofree char *cmd = g_strdup_printf("g4-contacts --show %s", q);
 	g_spawn_command_line_async(cmd, NULL);
 }
 
 void event_menu(GtkWidget *w, GdkEvent *e, const Occ *o, const GdkRectangle *at)
 {
+	static gboolean holds;
 	menu_occ = *o;
+	if (!holds)
+		occ_hold(&menu_occ);
+	holds = TRUE;
 	menu_widget = w;
 	menu_at = *at;
 	GtkWidget *m = gtk_menu_new();
 	GtkWidget *i;
 	if (o->ev->cal->birthdays) {
 		i = gtk_menu_item_new_with_label(_("Show in Contacts"));
+		g_object_set_data_full(G_OBJECT(i), "uid", g_strdup(o->ev->uid), g_free);
 		g_signal_connect(i, "activate", G_CALLBACK(menu_contact), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	} else {
@@ -181,8 +189,9 @@ void event_menu(GtkWidget *w, GdkEvent *e, const Occ *o, const GdkRectangle *at)
 			GtkWidget *ci = gtk_check_menu_item_new_with_label(c->name);
 			gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(ci), TRUE);
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(ci), c == o->ev->cal);
+			g_object_set_data_full(G_OBJECT(ci), "cal", g_strdup(c->id), g_free);
 			if (c != o->ev->cal)
-				g_signal_connect(ci, "activate", G_CALLBACK(menu_move), c);
+				g_signal_connect(ci, "activate", G_CALLBACK(menu_move), NULL);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), ci);
 		}
 		i = gtk_menu_item_new_with_label(_("Calendar"));
@@ -225,6 +234,14 @@ static void reload(Grid *g)
 	if (g->occ)
 		g_array_unref(g->occ);
 	g->occ = store_range(g->first, add_days(g->first, g->ndays), FALSE);
+	g_array_set_size(g->boxes, 0);          /* (their events may have gone) */
+	g->drawn = FALSE;
+	if ((g->drag == DRAG_MOVE || g->drag == DRAG_RESIZE || g->drag == DRAG_DAYS_MOVE) && !g->dragged.ev) {
+		if (g->moved)
+			occ_gone(&g->dragged);
+		g->drag = DRAG_NONE;
+		g->moved = FALSE;
+	}
 	/* All-day rows needed: lanes of the long events. */
 	int lane_end[64];
 	int lanes = 0;
@@ -414,6 +431,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		reload(g);
 	update_adj(g);
 	g_array_set_size(g->boxes, 0);
+	g->drawn = TRUE;
 	const Palette *p = palette_now();
 	int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
 	double cw = col_w(g);
@@ -664,6 +682,8 @@ static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	Grid *g = grid_of(w);
 	gtk_widget_grab_focus(w);
+	if (!g->drawn)
+		return TRUE;                    /* (what was pressed isn't there any more: what is comes in a moment) */
 	int ty = top_y(g);
 	if (e->y < HEAD) {
 		if (e->button == 1 && e->type == GDK_BUTTON_PRESS && e->x > GUTTER && g->ndays > 1)
@@ -862,6 +882,7 @@ static void on_adj(GtkAdjustment *a, gpointer u)
 static void grid_free(gpointer data)
 {
 	Grid *g = data;
+	occ_let_go(&g->dragged);
 	if (g->occ)
 		g_array_unref(g->occ);
 	g_array_unref(g->boxes);
@@ -875,6 +896,7 @@ GtkWidget *grid_new(void)
 	g->rows = 1;
 	g->pending_hour = settings.day_start;
 	g->boxes = g_array_new(FALSE, TRUE, sizeof(Box));
+	occ_hold(&g->dragged);
 	g->box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	g->area = gtk_drawing_area_new();
 	gtk_widget_set_can_focus(g->area, TRUE);

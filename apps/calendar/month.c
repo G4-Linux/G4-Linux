@@ -25,7 +25,8 @@ typedef struct {
 	GArray *hits;
 	gboolean pressed, moved;
 	double px, py;
-	Occ dragged;
+	Occ dragged;                    /* (held) */
+	gboolean drawn;                 /* the hits are of what's in occ now */
 	int press_cell, cur_cell;
 	double scroll_acc;
 } Month;
@@ -40,6 +41,10 @@ static void reload(Month *mo)
 	if (mo->occ)
 		g_array_unref(mo->occ);
 	mo->occ = store_range(mo->first, add_days(mo->first, mo->rows * 7), FALSE);
+	g_array_set_size(mo->hits, 0);          /* (their events may have gone) */
+	mo->drawn = FALSE;
+	if (mo->pressed && mo->moved && occ_gone(&mo->dragged))
+		mo->pressed = FALSE;
 }
 
 static void cell_rect(Month *mo, int cell, double *x, double *y, double *w, double *h)
@@ -79,6 +84,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	if (!mo->occ)
 		reload(mo);
 	g_array_set_size(mo->hits, 0);
+	mo->drawn = TRUE;
 	const Palette *p = palette_now();
 	double W = gtk_widget_get_allocated_width(w);
 	cairo_set_source_rgb(cr, p->bg[0], p->bg[1], p->bg[2]);
@@ -284,7 +290,7 @@ static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	Month *mo = month_of(w);
 	gtk_widget_grab_focus(w);
-	if (e->y < HEAD)
+	if (e->y < HEAD || !mo->drawn)          /* (not drawn: what was pressed isn't there any more) */
 		return TRUE;
 	Hit *h = hit_at(mo, e->x, e->y);
 	int cell = cell_at(mo, e->x, e->y);
@@ -404,6 +410,7 @@ static gboolean on_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 static void month_free(gpointer data)
 {
 	Month *mo = data;
+	occ_let_go(&mo->dragged);
 	if (mo->occ)
 		g_array_unref(mo->occ);
 	g_array_unref(mo->hits);
@@ -414,6 +421,7 @@ GtkWidget *month_new(void)
 {
 	Month *mo = g_new0(Month, 1);
 	mo->hits = g_array_new(FALSE, TRUE, sizeof(Hit));
+	occ_hold(&mo->dragged);
 	mo->rows = 5;
 	mo->area = gtk_drawing_area_new();
 	gtk_widget_set_can_focus(mo->area, TRUE);
