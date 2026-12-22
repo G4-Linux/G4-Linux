@@ -2127,7 +2127,7 @@ static gboolean draw_search_item(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
 	ink(w, cr, 1);
-	magnifier(cr, gtk_widget_get_allocated_width(w) / 2.0, BAR / 2.0, 4.6, 1.6);
+	magnifier(cr, gtk_widget_get_allocated_width(w) / 2.0, gtk_widget_get_allocated_height(w) / 2.0, 4.6, 1.6);
 	return TRUE;
 }
 

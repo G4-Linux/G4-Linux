@@ -46,7 +46,10 @@
 #include <string.h>
 
 #define DATA "/usr/share/g4linux"
-#define BAR 22                /* height of the menu bar (the Mac's) */
+#define BAR bar_h             /* height of the menu bar: 22 (the Mac's), more with larger text (bar_measure) */
+static int bar_h = 22;
+static gboolean bar_measure(void);
+static void on_text_size(GObject *o, GParamSpec *p, gpointer u);
 #define ICON icon_px          /* a Dock icon, with the margins the Mac's own have (37 at first) */
 #define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
 #define GAP 1                 /* between icons */
@@ -4677,7 +4680,7 @@ static void read_help(void)
 static gboolean draw_help(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = BAR / 2.0, r = 6.2;
+	double cx = gtk_widget_get_allocated_width(w) / 2.0, cy = gtk_widget_get_allocated_height(w) / 2.0, r = 6.2;
 	gboolean away = help_status && (!strcmp(help_status, "reconnecting") || !strcmp(help_status, "paused"));
 	ink(w, cr, away ? .45 : 1);
 	cairo_set_line_width(cr, 3.2);
@@ -5040,7 +5043,7 @@ static GtkWidget *bar_item(GtkWidget *menubar, GtkWidget *child, GtkWidget *menu
 static GtkWidget *drawing(int w, GCallback draw)
 {
 	GtkWidget *a = gtk_drawing_area_new();
-	gtk_widget_set_size_request(a, w, BAR);
+	gtk_widget_set_size_request(a, w, 22);          /* (at least: it's given the bar's height, larger with larger text) */
 	g_signal_connect(a, "draw", draw, NULL);
 	return a;
 }
@@ -5143,6 +5146,8 @@ static GtkWidget *panel(const char *role)
 
 static void make_bar(void)
 {
+	bar_measure();
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(on_text_size), NULL);
 	bar = panel("menubar");
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-bar");
 	gtk_window_set_default_size(GTK_WINDOW(bar), SW, BAR);
@@ -5515,6 +5520,38 @@ static void main_display(int rw, int rh)
 	SH = g.height;
 }
 
+static void bar_place(void)
+{
+	gtk_widget_set_size_request(bar, SW, BAR);
+	gtk_window_resize(GTK_WINDOW(bar), SW, BAR);
+	gtk_window_move(GTK_WINDOW(bar), MX, MY);
+	if (gtk_widget_get_realized(bar))
+		gdk_window_move_resize(gtk_widget_get_window(bar), MX, MY, SW, BAR);
+	reserve(bar, BAR, 0);
+}
+
+/* Settings > Accessibility > Text size raises the dots an inch that text is drawn for: the bar grows with its
+ * words. TRUE if it changed. */
+static gboolean bar_measure(void)
+{
+	int dpi = -1, was = bar_h;
+	g_object_get(gtk_settings_get_default(), "gtk-xft-dpi", &dpi, NULL);
+	bar_h = dpi > 0 ? CLAMP((int)lround(22 * dpi / (96.0 * 1024)), 22, 44) : 22;
+	return bar_h != was;
+}
+
+static void on_text_size(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)o; (void)p; (void)u;
+	if (!bar || !bar_measure())
+		return;
+	paint_bar_glass();
+	bar_place();
+	place_icons();
+	note_place();
+	gtk_widget_queue_draw(bar);
+}
+
 static gboolean screen_settled(gpointer u)
 {
 	(void)u;
@@ -5538,12 +5575,7 @@ static gboolean screen_settled(gpointer u)
 	if (wall_file)
 		set_wallpaper(wall_file, FALSE);
 	/* The menu bar, the screen's width again; the Dock centred at its foot; their struts. */
-	gtk_widget_set_size_request(bar, SW, BAR);
-	gtk_window_resize(GTK_WINDOW(bar), SW, BAR);
-	gtk_window_move(GTK_WINDOW(bar), MX, MY);
-	if (gtk_widget_get_realized(bar))
-		gdk_window_move_resize(gtk_widget_get_window(bar), MX, MY, SW, BAR);
-	reserve(bar, BAR, 0);
+	bar_place();
 	layout_dock();
 	gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
 	gtk_window_resize(GTK_WINDOW(dock), dock_win_w(), dock_win_h());

@@ -425,7 +425,7 @@ static void stats_size(void)
 	int w;
 	gtk_widget_get_size_request(stats_area, &w, NULL);
 	if (w != want)
-		gtk_widget_set_size_request(stats_area, want, BAR);
+		gtk_widget_set_size_request(stats_area, want, 22);
 }
 
 static gboolean stats_tick(gpointer u)
