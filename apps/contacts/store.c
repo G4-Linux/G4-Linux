@@ -633,11 +633,37 @@ static gboolean standard(const char *label, const char *const *list)
 	return FALSE;
 }
 
-static void write_fields(Contact *c)
+static gboolean same_text(const char *a, const char *b)
+{
+	return !strcmp(a ? a : "", b ? b : "");
+}
+
+static gboolean same_fields(GPtrArray *a, GPtrArray *b)
+{
+	gboolean same = a->len == b->len;
+	for (guint i = 0; same && i < a->len; i++) {
+		Field *x = a->pdata[i], *y = b->pdata[i];
+		same = same_text(x->label, y->label) && same_text(x->value, y->value);
+		for (int q = 0; same && q < 7; q++)
+			same = same_text(x->parts[q], y->parts[q]);
+	}
+	return same;
+}
+
+static char *full_name(const Contact *c)
+{
+	g_autofree char *n = g_strstrip(g_strdup_printf("%s%s%s%s%s", c->prefix ? c->prefix : "", c->prefix ? " " : "",
+							c->first ? c->first : "", c->first && c->last ? " " : "", c->last ? c->last : ""));
+	return g_strdup((c->company && c->org) || !*n ? c->org : n);
+}
+
+static void write_fields(Contact *c, const Contact *was)
 {
 	VCard *v = c->card;
 	static const char *const names[F_KINDS] = {"TEL", "EMAIL", "ADR", "URL"};
 	for (int k = 0; k < F_KINDS; k++) {
+		if (same_fields(c->fields[k], was->fields[k]))
+			continue;
 		vcard_remove(v, names[k]);
 		for (guint i = 0; i < c->fields[k]->len; i++) {
 			Field *f = c->fields[k]->pdata[i];
@@ -731,22 +757,32 @@ gboolean contact_save(Contact *c, GError **err)
 			vcard_add(v, vprop_new(is_v4(c) ? "MEMBER" : "X-ADDRESSBOOKSERVER-MEMBER", urn));
 		}
 	} else {
+		/* What hasn't been changed here stays as its program wrote it, which may be more than is shown: a name that's only whole,
+		 * a second note, a birthday in words, an office of a department, a kind of phone that's new to us. */
+		Contact was = {.book = c->book, .file = c->file, .card = v};
+		contact_refresh(&was);
+		gboolean named = !same_text(c->last, was.last) || !same_text(c->first, was.first) || !same_text(c->middle, was.middle) ||
+				 !same_text(c->prefix, was.prefix) || !same_text(c->suffix, was.suffix);
 		const char *n[5] = {c->last, c->first, c->middle, c->prefix, c->suffix};
-		set_parts(v, "N", n, 5, TRUE);
-		g_autofree char *fn = c->company && c->org ? g_strdup(c->org)
-				     : g_strstrip(g_strdup_printf("%s%s%s%s%s", c->prefix ? c->prefix : "", c->prefix ? " " : "",
-								  c->first ? c->first : "", c->first && c->last ? " " : "",
-								  c->last ? c->last : ""));
-		set_text(v, "FN", *fn ? fn : c->org ? c->org : "");
+		if (named || !vcard_get(v, "N"))
+			set_parts(v, "N", n, 5, TRUE);
+		g_autofree char *fn = full_name(c), *fn_was = full_name(&was), *is = vcard_text(v, "FN");
+		if (named || !is || same_text(is, fn_was))
+			set_text(v, "FN", fn);
 		if (!vcard_get(v, "FN"))
 			vcard_add(v, vprop_new("FN", ""));
 		const char *org[2] = {c->org, c->dept};
-		set_parts(v, "ORG", org, c->dept ? 2 : 1, FALSE);
-		set_text(v, "TITLE", c->job);
-		set_text(v, "NOTE", c->note);
-		set_text(v, "NICKNAME", c->nickname);
-		vcard_remove(v, "BDAY");
-		if (c->bday && *c->bday) {
+		if (!same_text(c->org, was.org) || !same_text(c->dept, was.dept))
+			set_parts(v, "ORG", org, c->dept ? 2 : 1, FALSE);
+		if (!same_text(c->job, was.job))
+			set_text(v, "TITLE", c->job);
+		if (!same_text(c->note, was.note))
+			set_text(v, "NOTE", c->note);
+		if (!same_text(c->nickname, was.nickname))
+			set_text(v, "NICKNAME", c->nickname);
+		if (!same_text(c->bday, was.bday))
+			vcard_remove(v, "BDAY");
+		if (!same_text(c->bday, was.bday) && c->bday && *c->bday) {
 			if (g_str_has_prefix(c->bday, "--") && !is_v4(c)) {
 				/* 3.0 has no birthday without a year: Apple's way. */
 				g_autofree char *val = g_strdup_printf("1604%s", c->bday + 1);
@@ -757,9 +793,9 @@ gboolean contact_save(Contact *c, GError **err)
 				vcard_add(v, vprop_new("BDAY", c->bday));
 			}
 		}
-		if (is_v4(c)) {
+		if (c->company != was.company && is_v4(c)) {
 			set_text(v, "KIND", c->company ? "org" : NULL);
-		} else {
+		} else if (c->company != was.company) {
 			set_text(v, "X-ABShowAs", c->company ? "COMPANY" : NULL);
 			VProp *p = vcard_get(v, "X-ABSHOWAS");
 			if (p) {
@@ -767,7 +803,8 @@ gboolean contact_save(Contact *c, GError **err)
 				p->name = g_strdup("X-ABShowAs");
 			}
 		}
-		write_fields(c);
+		write_fields(c, &was);
+		contact_clear(&was);
 	}
 	g_autoptr(GDateTime) now = g_date_time_new_now_utc();
 	g_autofree char *rev = g_date_time_format(now, "%Y%m%dT%H%M%SZ");

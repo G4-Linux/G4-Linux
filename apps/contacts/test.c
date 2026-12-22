@@ -620,6 +620,51 @@ static void trouble(Book *b)
 	CHECK(g_rename(tp, back) == 0 && !vdir_unsent(root, "bob-1") && cards_in(back) == had + 1, "and it's this computer's own then");
 }
 
+/* A card as another program wrote it, with more in it than Contacts shows: a change made here leaves the rest as it was. */
+static void theirs(Book *b)
+{
+	static const char *const lines[] = {"FN:Plumber Bob", "ORG:Acme;Research;Lab 3", "TITLE;LANGUAGE=en:Fitter", "NICKNAME:Bob,Bobby",
+		"NOTE:One", "NOTE:Two", "BDAY;VALUE=text:circa 1950", "TEL;TYPE=CAR:+64 21 555 0100",
+		"item1.ADR;TYPE=HOME:;;1 Queen St;Auckland;;1010;New Zealand", "item1.X-ABADR:nz", "EMAIL;TYPE=INTERNET;TYPE=X-OLD:bob@example.com"};
+	const char *what[] = {"a web address", "a phone number", "the company", "the note", "the name"};
+	g_print("a card from another program, changed here\n");
+	g_autofree char *path = g_build_filename(b->dir, "theirs-1.vcf", NULL);
+	for (guint k = 0; k < G_N_ELEMENTS(what); k++) {
+		GString *t = g_string_new("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:theirs-1\r\nN:;;;;\r\n");
+		for (guint i = 0; i < G_N_ELEMENTS(lines); i++)
+			g_string_append_printf(t, "%s\r\n", lines[i]);
+		g_string_append(t, "END:VCARD\r\n");
+		g_file_set_contents(path, t->str, -1, NULL);
+		g_string_free(t, TRUE);
+		store_rescan();
+		Contact *c = contact_find("theirs-1");
+		CHECK(c, "it's read");
+		if (!c)
+			return;
+		Field *f = c->fields[F_PHONE]->pdata[0];
+		switch (k) {
+		case 0: g_ptr_array_add(c->fields[F_URL], field_new("home page", "https://example.com/bob")); break;
+		case 1: g_free(f->value), f->value = g_strdup("+64 21 555 0199"); break;
+		case 2: g_free(c->org), c->org = g_strdup("Pipes"); break;
+		case 3: g_free(c->note), c->note = g_strdup("Three"); break;
+		default: g_free(c->first), c->first = g_strdup("Robert"); break;
+		}
+		g_autofree char *now = NULL;
+		CHECK(contact_save(c, NULL), "saved");
+		g_file_get_contents(path, &now, NULL, NULL);
+		for (guint i = 0; now && i < G_N_ELEMENTS(lines); i++) {
+			const char *own[] = {"", "TEL", "ORG", "NOTE", "FN"};
+			g_autofree char *line = g_strdup_printf("\r\n%s\r\n", lines[i]);
+			if (!*own[k] || !g_str_has_prefix(lines[i], own[k]))
+				CHECK(strstr(now, line), "with %s changed, \"%s\" stays", what[k], lines[i]);
+		}
+		const char *new[] = {"https://example.com/bob", "+64 21 555 0199", "ORG:Pipes", "NOTE:Three", "FN:Robert"};
+		CHECK(now && strstr(now, new[k]), "%s is changed", what[k]);
+	}
+	g_unlink(path);
+	store_rescan();
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3)
@@ -660,6 +705,7 @@ int main(int argc, char **argv)
 		return fails ? 1 : 0;
 	}
 
+	theirs(b);
 	g_print("changed, synced, undone, synced\n");
 	make(b, "Aroha", "Edited");
 	sync_it();
