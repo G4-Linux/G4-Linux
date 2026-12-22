@@ -5,12 +5,13 @@ DESTDIR ?=
 PKG_CONFIG ?= pkg-config
 CC ?= cc
 CFLAGS ?= -O2
-PKGS = gtk+-3.0 gdk-x11-3.0 gstreamer-1.0 gstreamer-pbutils-1.0 gstreamer-tag-1.0 taglib_c json-glib-1.0 libsoup-3.0 gl x11
+PKGS = gtk+-3.0 gdk-x11-3.0 gstreamer-1.0 gstreamer-pbutils-1.0 gstreamer-tag-1.0 gstreamer-audio-1.0 taglib_c json-glib-1.0 libsoup-3.0 gl x11
 override CFLAGS += -std=gnu11 -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(PKGS)) \
 	-DMUSIC_DATADIR='"$(PREFIX)/share/g4linux/music"'
 override LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
-SRCS = main.c library.c player.c panel.c grid.c pages.c views.c covers.c radio.c online.c tags.c cd.c mpris.c
+SRCS = main.c library.c player.c panel.c grid.c pages.c views.c covers.c radio.c online.c tags.c cd.c mpris.c \
+	visual/kern.c visual/ring.c visual/tap.c visual/listen.c visual/fx.c visual/vis.c visual/heat.c visual/view.c
 OBJS = $(SRCS:.c=.o)
 
 all: g4-music
@@ -18,7 +19,10 @@ all: g4-music
 g4-music: $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-%.o: %.c music.h g4menu.h g4save.h g4glass.h g4frame.h
+visual/%.o: visual/%.c visual/vis.h visual/tap.h visual/visual.h visual/heat.h
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+%.o: %.c visual/visual.h music.h g4menu.h g4save.h g4glass.h g4frame.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 install: g4-music

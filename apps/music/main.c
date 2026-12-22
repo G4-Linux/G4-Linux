@@ -25,6 +25,7 @@
 #include "g4menu.h"
 #include "g4glass.h"
 #include "g4frame.h"
+#include "visual/visual.h"
 #include <locale.h>
 #include <math.h>
 #include <stdlib.h>
@@ -56,6 +57,8 @@ static gboolean start_play;
 static GPtrArray *open_files;
 static gboolean refreshing;
 static GtkWidget *menu_list;       /* the song list a context menu is for */
+static GtkWidget *visual_btn;
+static gboolean visual_on;         /* the visualiser is over the pages */
 
 static gboolean library_page(Page p)
 {
@@ -173,6 +176,17 @@ cairo_surface_t *ui_icon(const char *kind, int size, double r, double g, double 
 		cairo_set_line_width(cr, MAX(1, s * 0.08));
 		for (int i = 0; i < waves; i++) {
 			cairo_arc(cr, s * 0.50, s / 2, s * (0.18 + 0.17 * i), -G_PI / 3.2, G_PI / 3.2);
+			cairo_stroke(cr);
+		}
+	} else if (!strcmp(kind, "visual")) {
+		/* rays of sound about a point, long and short */
+		cairo_set_line_width(cr, MAX(1.2, s * 0.09));
+		cairo_arc(cr, s / 2, s / 2, s * 0.09, 0, 2 * G_PI);
+		cairo_fill(cr);
+		for (int i = 0; i < 10; i++) {
+			double a = i * G_PI / 5 - G_PI / 2, r1 = s * (i % 2 ? 0.36 : 0.47);
+			cairo_move_to(cr, s / 2 + s * 0.23 * cos(a), s / 2 + s * 0.23 * sin(a));
+			cairo_line_to(cr, s / 2 + r1 * cos(a), s / 2 + r1 * sin(a));
 			cairo_stroke(cr);
 		}
 	} else if (!strcmp(kind, "list")) {
@@ -328,7 +342,7 @@ static void tick_view(void)
 
 static void refresh(void)
 {
-	if (!stack)
+	if (!stack || visual_on)           /* (shown afresh when the visualiser goes) */
 		return;
 	refreshing = TRUE;
 	tick_view();
@@ -435,12 +449,48 @@ static void refresh(void)
 	refreshing = FALSE;
 }
 
+/* ---- The visualiser (visual/), a page over the others ---- */
+
+static void visual_show(gboolean on)
+{
+	if (on == visual_on || !stack)
+		return;
+	visual_on = on;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "visualiser");
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(on));
+	if (on) {
+		gtk_stack_set_visible_child_name(GTK_STACK(stack), "visual");
+		gtk_widget_grab_focus(gtk_stack_get_visible_child(GTK_STACK(stack)));
+	} else {
+		visual_set_full(FALSE);
+		refresh();
+	}
+	gtk_widget_queue_draw(visual_btn);
+}
+
+static cairo_surface_t *visual_art(void)
+{
+	return player_track && player_track->alb ? art_surface(player_track->alb, 256) : NULL;
+}
+
+static void visual_left(void)
+{
+	visual_show(FALSE);
+}
+
+static void visual_toggle(void)
+{
+	visual_show(!visual_on);
+}
+
 /* ---- An album's page ---- */
 
 void ui_open_album(Album *a)
 {
 	if (!a)
 		return;
+	visual_show(FALSE);
 	g_free(open_album);
 	open_album = g_strdup(a->key);
 	album_page_set(album_page, a, page_title());
@@ -560,6 +610,7 @@ static void go(Page p, Playlist *pl)
 	page_pl = pl;
 	g_clear_pointer(&open_album, g_free);
 	select_page_row();
+	visual_show(FALSE);
 	if (!same || !shown)
 		refresh();
 }
@@ -1109,6 +1160,12 @@ void ui_now_playing_changed(void)
 {
 	if (!app_window)
 		return;
+	if (player_track)
+		visual_song(player_track->title, player_track->artist);
+	else if (player_station)
+		visual_song(player_stream_title ? player_stream_title : player_station->name, player_stream_title ? player_station->name : NULL);
+	else
+		visual_song(NULL, NULL);
 	panel_update();
 	ui_state_changed();
 	ui_refresh_rows();
@@ -1129,6 +1186,7 @@ void ui_state_changed(void)
 		g = "stop";
 	else if (player_playing && !player_paused)
 		g = "pause";
+	visual_playing(player_playing && !player_paused);
 	glyph_button_set_glyph(play_btn, g);
 	gtk_widget_set_tooltip_text(play_btn, !strcmp(g, "play") ? "Play" : !strcmp(g, "stop") ? "Stop" : "Pause");
 	panel_update();
@@ -1860,6 +1918,7 @@ ACTION(artwork, act_artwork(NULL, NULL))
 ACTION(shuffle, ui_shuffle_toggle())
 ACTION(back, ui_back())
 ACTION(eject, cd_eject())
+ACTION(visual_full, visual_show(TRUE); visual_set_full(!visual_is_full()))
 ACTION(up_next, if (upnext_btn) on_upnext(GTK_BUTTON(upnext_btn), NULL))
 
 static void a_repeat(GSimpleAction *a, GVariant *v, gpointer u)
@@ -1881,7 +1940,15 @@ static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
 	go_named(g_variant_get_string(v, NULL));
 }
 
+static void a_visualiser(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a;
+	(void)u;
+	visual_show(g_variant_get_boolean(v));
+}
+
 static const GActionEntry actions[] = {
+	{"visualiser", NULL, NULL, "false", a_visualiser, {0}}, {"visual-full", a_visual_full, NULL, NULL, NULL, {0}},
 	{"preferences", a_prefs, NULL, NULL, NULL, {0}}, {"quit", a_quit, NULL, NULL, NULL, {0}},
 	{"close", a_quit, NULL, NULL, NULL, {0}}, {"new-playlist", a_new_playlist, NULL, NULL, NULL, {0}},
 	{"song-info", a_song_info, NULL, NULL, NULL, {0}}, {"play-next", a_play_next, NULL, NULL, NULL, {0}},
@@ -1921,6 +1988,7 @@ static const G4Menu menu[] = {
 	{"Recently Added", "app.view::recent", "<Primary>1"}, {"Artists", "app.view::artists", "<Primary>2"},
 	{"Albums", "app.view::albums", "<Primary>3"}, {"Songs", "app.view::songs", "<Primary>4"}, {"-", NULL, NULL},
 	{"Covers", "app.view::covers", "<Primary>5"}, {"Radio", "app.view::radio", NULL}, {"-", NULL, NULL},
+	{"Visualiser", "app.visualiser", "<Primary>t"}, {"Visualiser in Full Screen", "app.visual-full", "<Primary><Shift>t"}, {"-", NULL, NULL},
 	{"Back", "app.back", "<Primary>bracketleft"},
 	{"Controls", NULL, NULL},
 	{"Play", "app.play", "space"}, {"Next", "app.next", "<Primary>Right"}, {"Previous", "app.previous", "<Primary>Left"},
@@ -1960,8 +2028,15 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	gboolean typing = focus && GTK_IS_EDITABLE(focus);
 	guint mods = e->state & gtk_accelerator_get_default_mod_mask();
 	gboolean ctrl = mods == GDK_CONTROL_MASK || mods == GDK_SUPER_MASK || mods == GDK_META_MASK;
+	guint command = mods & ~GDK_SHIFT_MASK;
+	if ((mods & GDK_SHIFT_MASK) && (command == GDK_CONTROL_MASK || command == GDK_SUPER_MASK || command == GDK_META_MASK) &&
+	    (e->keyval == GDK_KEY_T || e->keyval == GDK_KEY_t)) {
+		a_visual_full(NULL, NULL, NULL);
+		return TRUE;
+	}
 	if (ctrl) {
 		switch (e->keyval) {
+		case GDK_KEY_t: visual_toggle(); return TRUE;
 		case GDK_KEY_Right: player_next(); return TRUE;
 		case GDK_KEY_Left: player_previous(); return TRUE;
 		case GDK_KEY_Up: gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) + 0.08); return TRUE;
@@ -2001,6 +2076,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		on_play();
 		return TRUE;
 	}
+	if (visual_on)
+		return FALSE;                   /* the rest are the visualiser's */
 	if (open_album && (e->keyval == GDK_KEY_Escape || e->keyval == GDK_KEY_BackSpace)) {
 		ui_back();
 		return TRUE;
@@ -2012,6 +2089,12 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		return TRUE;
 	}
 	return FALSE;
+}
+
+/* From the visualiser's full screen: the songs, the volume, play and pause */
+static gboolean key_for_visual(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	return on_key(w, e, u);
 }
 
 /* ---- The window ---- */
@@ -2082,6 +2165,7 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 	if (open_album) {
 		g_clear_pointer(&open_album, g_free);
 	}
+	visual_show(FALSE);
 	refresh();
 }
 
@@ -2245,6 +2329,14 @@ static void build_window(void)
 	gtk_widget_set_can_focus(upnext_btn, FALSE);
 	g_signal_connect(upnext_btn, "clicked", G_CALLBACK(on_upnext), NULL);
 	gtk_box_pack_end(GTK_BOX(top), upnext_btn, FALSE, FALSE, 0);
+	visual_btn = gtk_button_new();
+	gtk_style_context_add_class(gtk_widget_get_style_context(visual_btn), "flat");
+	gtk_container_add(GTK_CONTAINER(visual_btn), icon_image("visual", 16, 0x4a4a4f));
+	gtk_widget_set_tooltip_text(visual_btn, _("Visualiser"));
+	gtk_widget_set_valign(visual_btn, GTK_ALIGN_CENTER);
+	gtk_widget_set_can_focus(visual_btn, FALSE);
+	g_signal_connect(visual_btn, "clicked", G_CALLBACK(visual_toggle), NULL);
+	gtk_box_pack_end(GTK_BOX(top), visual_btn, FALSE, FALSE, 0);
 	GtkWidget *vol = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	gtk_widget_set_valign(vol, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_end(vol, 10);
@@ -2334,6 +2426,10 @@ static void build_window(void)
 	gtk_stack_add_named(GTK_STACK(stack), cdview, "cd");
 	album_page = album_page_new();
 	gtk_stack_add_named(GTK_STACK(stack), album_page, "album");
+	static const VisualHost host = {.key = key_for_visual, .left = visual_left, .save = save_settings, .art = visual_art};
+	VisualHost vh = host;
+	vh.settings = settings;
+	gtk_stack_add_named(GTK_STACK(stack), visual_new(&vh), "visual");
 	empty = make_empty();
 	gtk_stack_add_named(GTK_STACK(stack), empty, "empty");
 	gtk_box_pack_start(GTK_BOX(column), stack, TRUE, TRUE, 0);

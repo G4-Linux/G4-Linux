@@ -12,6 +12,7 @@ void track_unref(Track *t) { (void)t; }
 Track *lib_find(const char *p) { (void)p; return NULL; }
 void lib_played(Track *t) { (void)t; }
 void mpris_changed(void) {}
+void visual_prepare(GstElement *bin) { (void)bin; }
 void ui_now_playing_changed(void) {}
 void ui_state_changed(void) {}
 void ui_status(const char *s) { (void)s; }

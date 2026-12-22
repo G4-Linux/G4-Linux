@@ -8,6 +8,7 @@
  * playlist (.pls, .m3u) is read first for its stream.
  */
 #include "music.h"
+#include "visual/visual.h"
 #include <stdlib.h>
 
 #define FLAG_AUDIO 0x02
@@ -702,6 +703,7 @@ void player_init(void)
 		exit(1);
 	}
 	g_object_set(bin, "flags", FLAG_AUDIO | FLAG_SOFT_VOLUME, NULL);
+	visual_prepare(bin);
 	g_signal_connect(bin, "about-to-finish", G_CALLBACK(on_about_to_finish), NULL);
 	g_signal_connect(bin, "source-setup", G_CALLBACK(on_source_setup), NULL);
 	GstBus *b = gst_element_get_bus(bin);
