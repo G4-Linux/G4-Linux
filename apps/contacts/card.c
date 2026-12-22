@@ -725,6 +725,7 @@ static void commit(void)
 {
 	if (!cur || !e_first)
 		return;
+	contact_catch_up(cur);
 	g_free(cur->first);
 	g_free(cur->last);
 	g_free(cur->org);

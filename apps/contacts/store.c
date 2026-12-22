@@ -394,6 +394,24 @@ static void take_over(Contact *c, Contact *now)
 	contact_refresh(c);
 }
 
+/* As it was when it was read? */
+static gboolean as_read(const Contact *c)
+{
+	g_autofree char *path = g_build_filename(c->book->dir, c->file, NULL);
+	GStatBuf st;
+	return g_stat(path, &st) == 0 && (gint64)st.st_mtim.tv_sec * 1000000 + st.st_mtim.tv_nsec / 1000 == c->mtime &&
+	       st.st_size == c->size;
+}
+
+/* Before it's changed here: a sync may have written it this very second, and the news of that is still on its way. What's new
+ * in it is taken over first, so that a save doesn't put back what was there before. */
+void contact_catch_up(Contact *c)
+{
+	Contact *now = as_read(c) ? NULL : read_card(c->book, c->file);
+	if (now)
+		take_over(c, now);
+}
+
 void store_reload_book(Book *b)
 {
 	VdirInfo *i = vdir_info(b->dir);
@@ -413,10 +431,7 @@ void store_reload_book(Book *b)
 		g_hash_table_add(seen, g_strdup(name));
 		Contact *old = g_hash_table_lookup(have, name);
 		if (old) {
-			g_autofree char *path = g_build_filename(b->dir, name, NULL);
-			GStatBuf st;
-			if (g_stat(path, &st) == 0 && (gint64)st.st_mtim.tv_sec * 1000000 + st.st_mtim.tv_nsec / 1000 == old->mtime &&
-			    st.st_size == old->size)
+			if (as_read(old))
 				continue;
 			Contact *now = read_card(b, name);
 			if (now) {
@@ -916,6 +931,7 @@ gboolean contact_delete(Contact *c, GError **err)
 		Contact *g = b->cards->pdata[i];
 		if (!g->group)
 			continue;
+		contact_catch_up(g);
 		for (guint k = 0; k < g->members->len; k++)
 			if (!strcmp(g->members->pdata[k], uid)) {
 				g_ptr_array_remove_index(g->members, k);
@@ -988,6 +1004,7 @@ FileUndoResult store_undo(gboolean redo, char **uid)
 
 void group_add(Contact *g, Contact *c)
 {
+	contact_catch_up(g);
 	if (!g->group || c->book != g->book || group_has(g, c))
 		return;
 	g_ptr_array_add(g->members, g_strdup(c->uid));
@@ -996,6 +1013,7 @@ void group_add(Contact *g, Contact *c)
 
 void group_remove(Contact *g, Contact *c)
 {
+	contact_catch_up(g);
 	for (guint k = 0; g->group && k < g->members->len; k++)
 		if (!strcmp(g->members->pdata[k], c->uid)) {
 			g_ptr_array_remove_index(g->members, k);

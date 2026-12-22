@@ -418,6 +418,7 @@ static void group_rename(Contact *g)
 	gtk_box_pack_start(GTK_BOX(area), e, FALSE, FALSE, 0);
 	gtk_widget_show_all(area);
 	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK && *gtk_entry_get_text(GTK_ENTRY(e))) {
+		contact_catch_up(g);
 		g_free(g->group_name);
 		g->group_name = g_strdup(gtk_entry_get_text(GTK_ENTRY(e)));
 		contact_save(g, NULL);

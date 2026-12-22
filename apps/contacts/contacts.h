@@ -126,6 +126,7 @@ Contact *contact_find(const char *uid);
 Contact *contact_new(Book *b, gboolean company);
 Contact *group_new(Book *b, const char *name);
 /* Write the card's fields back into its vCard, then to its file. */
+void contact_catch_up(Contact *c);      /* before changing it: what a sync has just written is taken over */
 gboolean contact_save(Contact *c, GError **err);
 gboolean contact_delete(Contact *c, GError **err);
 void store_undo_start(void);            /* the window's changes can be undone from here on */

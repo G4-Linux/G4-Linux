@@ -61,7 +61,8 @@ static int here(const char *words)
 
 static int notes;                       /* what the last sync had to say */
 
-static void sync_it(void)
+/* A sync, and the window hasn't heard of what it wrote yet. */
+static void fetch(void)
 {
 	SyncTarget t = {.kind = DAV_CARDDAV, .root = vdir_root(DAV_CARDDAV)};
 	SyncResult *r = sync_now(&t, NULL, FALSE);
@@ -73,6 +74,11 @@ static void sync_it(void)
 	notes = (int)r->notes->len;
 	sync_result_free(r);
 	g_free(t.root);
+}
+
+static void sync_it(void)
+{
+	fetch();
 	store_rescan();
 	turn();
 }
@@ -753,6 +759,29 @@ int main(int argc, char **argv)
 	undo(FALSE);
 	sync_it();
 	only("Mere", "Deleted", "deleted and back with no sync between");
+
+	g_print("changed here just after a sync brought another device's change\n");
+	make(b, "Hana", "Moment");
+	Contact *f = group_new(b, "Football");
+	sync_it();
+	g_autofree char *team = g_strdup(f->file), *member = g_strdup_printf("X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:%s\r\nEND:VCARD", one("Deleted")->uid);
+	other_device("Football", "END:VCARD", member, team);
+	fetch();
+	group_add(f, one("Moment"));
+	CHECK(group_has(f, one("Moment")) && group_has(f, one("Deleted")), "both are in the group");
+	sync_it();
+	CHECK(there("X-ADDRESSBOOKSERVER-MEMBER") == 3, "there too (%d)", there("X-ADDRESSBOOKSERVER-MEMBER"));
+	other_device("Football", "FN:Football", "FN:Soccer", team);
+	fetch();
+	group_remove(f, one("Deleted"));
+	CHECK(!group_has(f, one("Deleted")) && group_has(f, one("Moment")), "one out of it again");
+	sync_it();
+	CHECK(there("FN:Soccer") == 1 && there("X-ADDRESSBOOKSERVER-MEMBER") == 2, "and its new name stays (%d)", there("FN:Soccer"));
+	contact_delete(f, NULL);
+	contact_delete(one("Moment"), NULL);
+	turn();
+	sync_it();
+	none("Moment", "tidied up");
 
 	g_print("changed on another device between\n");
 	make(b, "Tama", "Between");
