@@ -24,7 +24,8 @@ Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&
 for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3; done
 export DISPLAY=:$D
 # (No wallpaper pixmap: the compositor's own plain desktop, 31,36,51.)
-G4_PACE=33 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
+G4_PACE=33 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!
+for k in $(seq 60); do grep -q "renderer" $T/comp.log && break; sleep .25; done; sleep .5   # (a busy VM took more than 2 s)
 grep -q "renderer" $T/comp.log || { echo "   the compositor didn't start: $(tail -1 $T/comp.log)"; exit 2; }
 # Under it: a window whose bar moves along a step every 100 ms (xpaced, not asking to be told).
 $T/xpaced 100 100 60 none >/dev/null & PW=$!; sleep 1
