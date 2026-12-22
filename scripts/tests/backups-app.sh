@@ -165,6 +165,11 @@ flow)
 	me shot flow-into; me log
 	ok "a folder's things are listed by name" 'grep -qx "list: Documents Music Pictures Shed" $T/app.log'
 	ok "Restore Everything into another folder" 'cmp "$H"/Elsewhere/Home\ Folder*/Documents/Letters/Mere.txt "$D/Letters/Mere.txt"'
+	# named pipes, one of them a picture by its name: opened as files are, they'd keep the window waiting for somebody to write in them
+	mkfifo "$D/Pipe" "$D/Pipe.png"; sudo $G4_BACKUP_ENGINE run > /dev/null
+	G4_BACKUPS_TEST='date=2,go=Documents,find=Documents/Pipe,wait=1,find=Documents/Pipe.png,wait=1,list' BK_SETTLE=12 me start; me shot flow-pipe
+	ok "named pipes are chosen: the window goes on" 'grep -qx "test: done" $T/app.log && grep -q "^list: .*Pipe" $T/app.log'
+	rm "$D/Pipe" "$D/Pipe.png"
 	# folders left out
 	G4_BACKUPS_TEST="do=leave-out,wait=1,press=Add…,wait=1,press=$H/Music,wait=1,press=Leave Out,wait=1,press=Done" BK_SETTLE=10 me start; me shot flow-left
 	ok "Leave Out: written down" 'grep -qx Music "$H/.config/g4linux/backup-leave-out"'

@@ -221,8 +221,11 @@ static gboolean preview_now(gpointer u)
 	g_autofree char *info = dir ? g_strdup(when) : g_strdup_printf("%s\n%s%s%s", size, when, *now ? "\n" : "", now);
 	gtk_label_set_text(GTK_LABEL(pre_name), name);
 	gtk_label_set_text(GTK_LABEL(pre_info), info);
+	/* (only a file is opened: a named pipe would keep the window waiting until somebody writes in it) */
+	GStatBuf st;
+	gboolean file = !g_stat(p, &st) && S_ISREG(st.st_mode);
 	GdkPixbuf *pic = NULL;
-	if (!dir && g_content_type_is_a(type, "image/*") && bytes < 12 << 20)
+	if (file && g_content_type_is_a(type, "image/*") && bytes < 12 << 20)
 		pic = gdk_pixbuf_new_from_file_at_size(p, 200, 170, NULL);
 	if (pic) {
 		gtk_image_set_from_pixbuf(GTK_IMAGE(pre_pic), pic);
@@ -231,7 +234,7 @@ static gboolean preview_now(gpointer u)
 	}
 	gtk_image_set_from_gicon(GTK_IMAGE(pre_pic), ic, GTK_ICON_SIZE_DIALOG);
 	gtk_image_set_pixel_size(GTK_IMAGE(pre_pic), 64);
-	if (!dir && (g_content_type_is_a(type, "text/plain") || !bytes)) {
+	if (file && (g_content_type_is_a(type, "text/plain") || !bytes)) {
 		char b[4097];
 		FILE *f = g_fopen(p, "re");
 		size_t got = f ? fread(b, 1, sizeof b - 1, f) : 0;
