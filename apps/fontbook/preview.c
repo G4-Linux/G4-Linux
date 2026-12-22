@@ -44,6 +44,7 @@ typedef struct {
 	Family *family;
 	Face *face;        /* or NULL: all the family's */
 	int size, width, height;
+	guint fit_id;
 } Sample;
 
 /* How tall a face's sample will be, from its size and lines alone (no font loaded):
@@ -151,10 +152,27 @@ static gboolean sample_draw(GtkWidget *w, cairo_t *cr, Sample *s)
 	return FALSE;
 }
 
+/* (Measured again in a moment, not now: GTK is laying the window out and doesn't hear a new height that's asked for meanwhile, so in
+ * a window made narrower the last of the samples couldn't be scrolled to.) */
+static gboolean sample_fit(gpointer w)
+{
+	Sample *s = g_object_get_data(w, "sample");
+	s->fit_id = 0;
+	sample_measure(w, s);
+	return G_SOURCE_REMOVE;
+}
+
 static void sample_alloc(GtkWidget *w, GdkRectangle *a, Sample *s)
 {
-	if (a->width != s->width)
-		sample_measure(w, s);
+	if (a->width != s->width && !s->fit_id)
+		s->fit_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, sample_fit, w, NULL);
+}
+
+static void sample_free(Sample *s)
+{
+	if (s->fit_id)
+		g_source_remove(s->fit_id);
+	g_free(s);
 }
 
 GtkWidget *sample_new(void)
@@ -162,7 +180,7 @@ GtkWidget *sample_new(void)
 	GtkWidget *w = gtk_drawing_area_new();
 	Sample *s = g_new0(Sample, 1);
 	s->size = 36;
-	g_object_set_data_full(G_OBJECT(w), "sample", s, g_free);
+	g_object_set_data_full(G_OBJECT(w), "sample", s, (GDestroyNotify)sample_free);
 	g_signal_connect(w, "draw", G_CALLBACK(sample_draw), s);
 	g_signal_connect(w, "size-allocate", G_CALLBACK(sample_alloc), s);
 	return w;
@@ -184,6 +202,7 @@ typedef struct {
 	Face *face;
 	GArray *chars;     /* gunichar */
 	int size, cell, cols, width;
+	guint fit_id;
 } Rep;
 
 static void rep_measure(GtkWidget *w, Rep *r)
@@ -265,14 +284,24 @@ static gboolean rep_tip(GtkWidget *w, int x, int y, gboolean kb, GtkTooltip *tip
 	return TRUE;
 }
 
-static void rep_alloc(GtkWidget *w, GdkRectangle *a, Rep *r)
+static gboolean rep_fit(gpointer w)
 {
-	if (a->width != r->width)
-		rep_measure(w, r);
+	Rep *r = g_object_get_data(w, "rep");
+	r->fit_id = 0;
+	rep_measure(w, r);
+	return G_SOURCE_REMOVE;
+}
+
+static void rep_alloc(GtkWidget *w, GdkRectangle *a, Rep *r)     /* (as sample_alloc) */
+{
+	if (a->width != r->width && !r->fit_id)
+		r->fit_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, rep_fit, w, NULL);
 }
 
 static void rep_free(Rep *r)
 {
+	if (r->fit_id)
+		g_source_remove(r->fit_id);
 	if (r->chars)
 		g_array_unref(r->chars);
 	g_free(r);
