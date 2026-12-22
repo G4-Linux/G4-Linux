@@ -23,6 +23,7 @@ struct Item {
 	char *drive_path;      /* udisks object path of the drive, or NULL */
 	char *device;          /* /dev/sdb1 (a test drive: its file) */
 	char *name;            /* as the sidebar shows it */
+	char *ident;           /* which disk that device was when it was listed (ident.h) */
 	char *fstype, *fsversion, *label, *uuid, *usage;
 	char *mount;           /* the first place it is mounted, or NULL */
 	char *table;           /* a disk's partition map: "dos", "gpt", "mac", or NULL */
@@ -55,6 +56,19 @@ void model_init(ModelChanged changed, gpointer data);
 void model_refresh(void);
 GPtrArray *model_disks(void);           /* Item*, in sidebar order */
 Item *model_find(const char *device);
+/* Whether device is still the disk or volume it was when ident was noted: asked just
+ * before every change. resized: Disk Utility has just resized it. */
+gboolean same_device(const char *device, const char *ident, gboolean resized);
+gboolean same_disk(const char *device, const char *ident);     /* device, a volume perhaps new, is on that disk */
+#define OTHER_DISK "This isn't the disk that was chosen any more: was it unplugged, and another put in? Nothing was changed."
+#define OTHER_DISK_NOW "This isn't the disk that was chosen any more: was it unplugged, and another put in? Disk Utility stopped."
+#ifdef TEST_HOOKS
+void test_trace(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
+void test_reach(const char *step);      /* G4_DISKUTIL_TEST_STOP=STEP: wait there for the script */
+#else
+#define test_trace(...) ((void)0)
+#define test_reach(step) ((void)0)
+#endif
 UDisksClient *model_client(void);
 UDisksObject *item_object(const Item *it);
 UDisksBlock *item_block(const Item *it);
@@ -136,11 +150,17 @@ GtkWidget *sheet_extra(Sheet *s);               /* room below the log for a note
 /* ---- Running the helper and udisks (run.c) ---- */
 
 typedef struct Job Job;
-/* kind 'P' (progress: fraction 0..1, or -1 for busy), 'L' (a line for the log), 'I' (a fact) */
+/* args end with the disk's ident, "id=...", for everything but disc-info: the helper
+ * changes that disk, or none.
+ * kind 'P' (progress: fraction 0..1, or -1 for busy), 'L' (a line for the log), 'I' (a fact) */
 typedef void (*JobLine)(char kind, const char *text, double fraction, gpointer data);
 typedef void (*JobDone)(gboolean ok, const char *error, gpointer data); /* error NULL and !ok: cancelled */
 Job *helper_run(const char *const *args, const char *input, JobLine line, JobDone done, gpointer data);
 void job_cancel(Job *j);
+/* While a removable disk is held no other can have its name. For one task: from before its
+ * first change until release_disk(). ready may be called at once. */
+void hold_disk(const Item *it, const char *ident, JobDone ready, gpointer data);
+void release_disk(void);
 /* Unmount every mounted volume of an item (a disk: all of them), then call done. */
 void unmount_all(const Item *it, JobDone done, gpointer data);
 void mount_volume(const char *device, JobDone done, gpointer data);

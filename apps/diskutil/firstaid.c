@@ -66,7 +66,7 @@ gboolean first_aid_possible(const Item *it, const char **why)
 }
 
 typedef struct {
-	char *path, *device, *name, *fstype;
+	char *path, *device, *ident, *name, *fstype;
 	gboolean was_mounted, helper;
 } Target;
 
@@ -86,6 +86,7 @@ static void target_free(gpointer p)
 	Target *t = p;
 	g_free(t->path);
 	g_free(t->device);
+	g_free(t->ident);
 	g_free(t->name);
 	g_free(t->fstype);
 	g_free(t);
@@ -101,15 +102,23 @@ static void aid_free(Aid *a)
 
 static void next_target(Aid *a);
 
+static void on_mounted(gboolean ok, const char *why, gpointer u)
+{
+	(void)ok, (void)why;
+	release_disk();
+	next_target(u);
+}
+
 static void finish_target(Aid *a, const char *verdict, gboolean ok)
 {
 	Target *t = a->cur;
 	sheet_log(a->sheet, "%s", verdict);
 	if (!ok)
 		a->failed++;
-	if (t->was_mounted)
-		mount_volume_path(t->path, NULL, NULL);
-	next_target(a);
+	if (t->was_mounted && same_device(t->device, t->ident, FALSE))
+		mount_volume_path(t->path, on_mounted, a);
+	else
+		on_mounted(FALSE, NULL, a);
 }
 
 /* ---- Through udisks ---- */
@@ -168,6 +177,10 @@ static void on_checked(GObject *src, GAsyncResult *res, gpointer u)
 		finish_target(a, m, TRUE);
 		return;
 	}
+	if (!same_device(a->cur->device, a->cur->ident, FALSE)) {
+		finish_target(a, OTHER_DISK, FALSE);
+		return;
+	}
 	sheet_log(a->sheet, "Problems were found. Repairing the file system.");
 	sheet_set_progress(a->sheet, -1, "Repairing");
 	udisks_filesystem_call_repair(UDISKS_FILESYSTEM(src), no_options(), NULL, on_repaired, a);
@@ -212,7 +225,8 @@ static void on_helper_done(gboolean ok, const char *why, gpointer u)
 static void run_helper_on(Aid *a)
 {
 	sheet_log(a->sheet, "Checking and repairing the file system (%s) with fsck.", fs_name(a->cur->fstype, NULL));
-	const char *args[] = {"first-aid", a->cur->device, "repair", NULL};
+	g_autofree char *id = g_strconcat("id=", a->cur->ident, NULL);
+	const char *args[] = {"first-aid", a->cur->device, "repair", id, NULL};
 	g_free(a->helper_result);
 	a->helper_result = NULL;
 	a->job = helper_run(args, NULL, on_helper_line, on_helper_done, a);
@@ -241,9 +255,27 @@ static void on_unmounted(gboolean ok, const char *why, gpointer u)
 		finish_target(a, "The volume has gone: is the disk still plugged in?", FALSE);
 		return;
 	}
+	if (!same_device(a->cur->device, a->cur->ident, FALSE)) {
+		finish_target(a, OTHER_DISK, FALSE);
+		return;
+	}
 	sheet_log(a->sheet, "Checking the file system (%s).", fs_name(a->cur->fstype, NULL));
 	set_proxy_timeout(fs);
 	udisks_filesystem_call_check(fs, no_options(), NULL, on_checked, a);
+}
+
+static void on_held(gboolean ok, const char *why, gpointer u)
+{
+	Aid *a = u;
+	Item *v = ok ? model_find(a->cur->device) : NULL;
+	if (!v || !same_device(a->cur->device, a->cur->ident, FALSE)) {
+		g_autofree char *m = g_strdup(ok ? OTHER_DISK : why ? why : "It wasn't checked.");
+		finish_target(a, m, FALSE);
+		return;
+	}
+	if (a->cur->was_mounted)
+		sheet_log(a->sheet, "Unmounting “%s”.", a->cur->name);
+	unmount_all(v, on_unmounted, a);
 }
 
 static void next_target(Aid *a)
@@ -275,9 +307,7 @@ static void next_target(Aid *a)
 		finish_target(a, "The volume has gone: is the disk still plugged in?", FALSE);
 		return;
 	}
-	if (a->cur->was_mounted)
-		sheet_log(a->sheet, "Unmounting “%s”.", a->cur->name);
-	unmount_all(v, on_unmounted, a);
+	hold_disk(v, a->cur->ident, on_held, a);
 }
 
 static void on_run(Sheet *s, gpointer u)
@@ -300,6 +330,7 @@ static void add_target(Aid *a, const Item *v, const Item *d)
 	Target *t = g_new0(Target, 1);
 	t->path = g_strdup(v->path);
 	t->device = g_strdup(v->whole_fs ? d->device : v->device);
+	t->ident = g_strdup(v->whole_fs ? d->ident : v->ident);
 	t->name = g_strdup(v->name);
 	t->fstype = g_strdup(v->fstype);
 	t->was_mounted = v->mount != NULL;

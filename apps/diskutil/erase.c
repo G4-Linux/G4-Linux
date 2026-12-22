@@ -130,7 +130,7 @@ typedef struct {
 	Sheet *sheet;
 	GtkWidget *name, *format, *scheme, *hint;
 	gboolean disk, helper;
-	char *key, *path, *device, *old_name, *fmt, *scheme_id, *label, *new_path, *new_device;
+	char *key, *path, *device, *ident, *old_name, *fmt, *scheme_id, *label, *new_path, *new_device;
 	const Format *f;
 	const Scheme *sc;
 	guint64 size;
@@ -145,6 +145,7 @@ static void erase_free(Erase *e)
 	g_free(e->key);
 	g_free(e->path);
 	g_free(e->device);
+	g_free(e->ident);
 	g_free(e->old_name);
 	g_free(e->fmt);
 	g_free(e->scheme_id);
@@ -156,6 +157,7 @@ static void erase_free(Erase *e)
 
 static void finished(Erase *e, gboolean ok, const char *why)
 {
+	release_disk();
 	if (ok) {
 		sheet_log(e->sheet, "Erase process is complete.");
 		g_autofree char *t = g_strdup_printf("“%s” is ready to use. Click Done to continue.", e->label);
@@ -221,6 +223,12 @@ static gboolean wait_volume(gpointer u)
 	g_free(e->new_device);
 	e->new_device = g_strdup(udisks_block_get_device(b));
 	model_refresh();
+	if (!same_disk(e->new_device, e->ident)) {
+		sheet_log(e->sheet, "“%s” wasn't mounted: the disk was unplugged.", e->label);
+		g_clear_pointer(&e->new_device, g_free);
+		finished(e, TRUE, NULL);
+		return G_SOURCE_REMOVE;
+	}
 	mount_volume_path(e->new_path, on_mounted, e);
 	return G_SOURCE_REMOVE;
 }
@@ -278,6 +286,10 @@ static gboolean wait_table(gpointer u)
 		return G_SOURCE_REMOVE;
 	}
 	e->wait_id = 0;
+	if (!same_device(e->device, e->ident, FALSE)) {
+		finished(e, FALSE, OTHER_DISK_NOW);
+		return G_SOURCE_REMOVE;
+	}
 	sheet_set_progress(e->sheet, 0.5, "Making the volume");
 	sheet_log(e->sheet, "Making one volume across the disk, and formatting it as %s.", e->f->name);
 	const char *type = !strcmp(e->sc->id, "gpt") ? e->f->gpt_type : e->f->dos_type;
@@ -315,6 +327,10 @@ static void erase_with_udisks(Erase *e)
 	UDisksBlock *b = o ? udisks_object_peek_block(o) : NULL;
 	if (!b) {
 		finished(e, FALSE, "The disk has gone: is it still plugged in?");
+		return;
+	}
+	if (!same_device(e->device, e->ident, FALSE)) {
+		finished(e, FALSE, OTHER_DISK);
 		return;
 	}
 	set_proxy_timeout(b);
@@ -389,7 +405,8 @@ static void stop(Sheet *s, gpointer u)
 static void erase_with_helper(Erase *e)
 {
 	sheet_set_progress(e->sheet, -1, "Waiting for permission");
-	const char *args[] = {"erase", e->device, e->disk ? e->scheme_id : "-", e->fmt, e->label, NULL};
+	g_autofree char *id = g_strconcat("id=", e->ident, NULL);
+	const char *args[] = {"erase", e->device, e->disk ? e->scheme_id : "-", e->fmt, e->label, id, NULL};
 	sheet_on_stop(e->sheet, stop, e);
 	e->job = helper_run(args, NULL, on_helper_line, on_helper_done, e);
 }
@@ -406,6 +423,20 @@ static void on_unmounted(gboolean ok, const char *why, gpointer u)
 		erase_with_helper(e);
 	else
 		erase_with_udisks(e);
+}
+
+static void on_held(gboolean ok, const char *why, gpointer u)
+{
+	Erase *e = u;
+	const Item *it = ok ? model_find(e->key) : NULL;
+	if (!ok)
+		finished(e, FALSE, why);
+	else if (!it)
+		finished(e, FALSE, "The disk has gone: is it still plugged in?");
+	else if (!same_device(e->device, e->ident, FALSE))
+		finished(e, FALSE, OTHER_DISK);
+	else
+		unmount_all(it, on_unmounted, e);
 }
 
 static void on_erase(Sheet *s, gpointer u)
@@ -442,7 +473,7 @@ static void on_erase(Sheet *s, gpointer u)
 		finished(e, FALSE, "The disk has gone: is it still plugged in?");
 		return;
 	}
-	unmount_all(it, on_unmounted, e);
+	hold_disk(it, e->ident, on_held, e);
 }
 
 static void on_cancel(Sheet *s, gpointer u)
@@ -509,7 +540,8 @@ static void on_blank(Sheet *s, gpointer u)
 	sheet_progress(s, "Erasing the disc…");
 	sheet_log(s, "Erasing the disc in “%s” (%s).", e->old_name, e->device);
 	sheet_set_progress(s, -1, "Waiting for permission");
-	const char *args[] = {"blank", e->device, NULL};
+	g_autofree char *id = g_strconcat("id=", e->ident, NULL);
+	const char *args[] = {"blank", e->device, id, NULL};
 	e->job = helper_run(args, NULL, on_blank_line, on_blank_done, e);
 }
 
@@ -525,6 +557,7 @@ void erase_start(const Item *it)
 	e->key = item_key(it);
 	e->path = g_strdup(it->path);
 	e->device = g_strdup(it->device);
+	e->ident = g_strdup(it->ident);
 	e->old_name = g_strdup(it->name);
 	e->disk = it->is_disk;
 	e->size = it->size;

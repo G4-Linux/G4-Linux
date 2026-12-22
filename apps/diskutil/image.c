@@ -22,8 +22,17 @@ char *choose_file(const char *title, GtkFileChooserAction action, const char *su
 	/* Tests and screenshots give the file instead of choosing it. */
 	const char *env = action == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER ? "G4_DISKUTIL_TEST_FOLDER"
 			: action == GTK_FILE_CHOOSER_ACTION_SAVE ? "G4_DISKUTIL_TEST_SAVE" : "G4_DISKUTIL_TEST_IMAGE";
-	if (g_getenv(env))
+	if (g_getenv(env)) {
+		/* G4_DISKUTIL_TEST_WAIT: as long as somebody takes to choose it, in milliseconds */
+		guint wait = g_getenv("G4_DISKUTIL_TEST_WAIT") ? (guint)atoi(g_getenv("G4_DISKUTIL_TEST_WAIT")) : 0;
+		if (wait) {
+			GMainLoop *l = g_main_loop_new(NULL, FALSE);
+			g_timeout_add_once(wait, (GSourceOnceFunc)g_main_loop_quit, l);
+			g_main_loop_run(l);
+			g_main_loop_unref(l);
+		}
 		return g_strdup(g_getenv(env));
+	}
 #endif
 	GtkWidget *d = gtk_file_chooser_dialog_new(title, main_window(), action, "Cancel", GTK_RESPONSE_CANCEL,
 						   action == GTK_FILE_CHOOSER_ACTION_SAVE ? "Save" : "Choose", GTK_RESPONSE_ACCEPT, NULL);

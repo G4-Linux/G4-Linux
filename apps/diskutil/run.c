@@ -142,7 +142,7 @@ static void on_errs(GObject *src, GAsyncResult *res, gpointer u)
 	job_finish(j);
 }
 
-Job *helper_run(const char *const *args, const char *input, JobLine line, JobDone done, gpointer data)
+static Job *run_helper(const char *const *args, const char *input, GSubprocessFlags flags, JobLine line, JobDone done, gpointer data)
 {
 	g_autoptr(GPtrArray) a = g_ptr_array_new();
 	g_ptr_array_add(a, (gpointer) "pkexec");
@@ -150,7 +150,7 @@ Job *helper_run(const char *const *args, const char *input, JobLine line, JobDon
 	for (const char *const *p = args; *p; p++)
 		g_ptr_array_add(a, (gpointer)*p);
 	g_ptr_array_add(a, NULL);
-	g_autoptr(GSubprocessLauncher) l = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE);
+	g_autoptr(GSubprocessLauncher) l = g_subprocess_launcher_new(flags | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE);
 	/* The image, opened by us (as the person using Disk Utility), read by the helper. */
 	if (input)
 		g_subprocess_launcher_set_stdin_file_path(l, input);
@@ -176,6 +176,11 @@ Job *helper_run(const char *const *args, const char *input, JobLine line, JobDon
 	return j;
 }
 
+Job *helper_run(const char *const *args, const char *input, JobLine line, JobDone done, gpointer data)
+{
+	return run_helper(args, input, G_SUBPROCESS_FLAGS_NONE, line, done, data);
+}
+
 /* Stop: close our end of its output. Its next word finds no one listening, and it stops
  * what it's doing (it runs as root: it can't be sent a signal from here). */
 void job_cancel(Job *j)
@@ -185,6 +190,79 @@ void job_cancel(Job *j)
 	j->cancelled = TRUE;
 	g_cancellable_cancel(j->cancel);
 	g_input_stream_close(g_subprocess_get_stdout_pipe(j->proc), NULL, NULL);
+}
+
+/* ---- Holding a disk ---- */
+
+/* udisks is asked by name, and may do it only seconds later (when it has asked for a
+ * password, or is busy): a check here, just before, can't rule out another disk by then.
+ * So the helper keeps the disk open during a task, and no other can take its name. */
+typedef struct {
+	Job *job;
+	JobDone ready;       /* until it's held */
+	gpointer data;
+	guint alive_id;
+} Hold;
+static Hold *held;
+
+/* The helper lets go when it hears nothing for some minutes. */
+static gboolean still_alive(gpointer u)
+{
+	Hold *h = u;
+	g_output_stream_write_async(g_subprocess_get_stdin_pipe(h->job->proc), "\n", 1, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
+	return G_SOURCE_CONTINUE;
+}
+
+static void on_hold_line(char kind, const char *text, double frac, gpointer u)
+{
+	(void)frac;
+	Hold *h = u;
+	if (kind != 'I' || strcmp(text, "held") || !h->ready)
+		return;
+	JobDone ready = h->ready;
+	h->ready = NULL;
+	test_reach("held");
+	ready(TRUE, NULL, h->data);
+}
+
+static void on_hold_ended(gboolean ok, const char *why, gpointer u)
+{
+	Hold *h = u;
+	if (held == h)
+		held = NULL;
+	if (h->alive_id)
+		g_source_remove(h->alive_id);
+	if (h->ready)
+		h->ready(FALSE, ok ? "The disk couldn't be kept open." : why, h->data);
+	g_free(h);
+}
+
+void hold_disk(const Item *it, const char *ident, JobDone ready, gpointer data)
+{
+	release_disk();
+	/* (A disk inside the Mac stays where it is; a disk image's loop device goes only by its Eject.) */
+	if (!helper_can_write(item_disk(it))) {
+		ready(TRUE, NULL, data);
+		return;
+	}
+	Hold *h = held = g_new0(Hold, 1);
+	h->ready = ready;
+	h->data = data;
+	g_autofree char *id = g_strconcat("id=", ident, NULL), *device = g_strdup(it->device);
+	const char *args[] = {"hold", device, id, NULL};
+	Job *j = run_helper(args, NULL, G_SUBPROCESS_FLAGS_STDIN_PIPE, on_hold_line, on_hold_ended, h);
+	if (j) {                /* (else h has gone already) */
+		h->job = j;
+		h->alive_id = g_timeout_add_seconds(30, still_alive, h);
+	}
+}
+
+void release_disk(void)
+{
+	Hold *h = held;
+	held = NULL;
+	if (h && h->job)
+		job_cancel(h->job);     /* (it ends when it finds its output closed) */
 }
 
 /* ---- Through udisks: unmount, mount, eject ---- */

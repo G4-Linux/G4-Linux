@@ -19,7 +19,7 @@ enum { OFFLINE_SHRINK = 1 << 1, OFFLINE_GROW = 1 << 2, ONLINE_SHRINK = 1 << 3, O
 typedef struct {
 	gboolean free;
 	guint64 start, size;
-	char *key, *path, *device, *name, *fstype, *fsversion;
+	char *key, *path, *device, *ident, *name, *fstype, *fsversion;
 	gboolean mounted;
 	guint64 used;
 	gboolean have_used;
@@ -39,7 +39,7 @@ static const Kind kinds[] = {
 
 typedef struct {
 	Sheet *sheet;
-	char *disk_key, *disk_path, *disk_name, *table;
+	char *disk_key, *disk_path, *disk_device, *disk_ident, *disk_name, *table;
 	guint64 disk_size;
 	GPtrArray *slots;
 	int sel;
@@ -54,7 +54,11 @@ typedef struct {
 	gboolean resize_known;
 	guint64 grow_room;
 	/* The change being made */
-	char *op_path, *op_name, *op_fstype;
+	char *op_path, *op_device, *op_ident, *op_name, *op_fstype, *op_key, *op_why, *op_what;
+	JobDone op_next;
+	const Kind *add_kind;
+	guint64 add_start;
+	gboolean op_ok;
 	guint64 op_size, op_old;
 	gboolean op_was_mounted;
 	guint refresh_id, resize_q;
@@ -71,6 +75,7 @@ static void slot_free(gpointer x)
 	g_free(s->key);
 	g_free(s->path);
 	g_free(s->device);
+	g_free(s->ident);
 	g_free(s->name);
 	g_free(s->fstype);
 	g_free(s->fsversion);
@@ -113,6 +118,14 @@ gboolean partition_possible(const Item *it, const char **why)
 	return TRUE;
 }
 
+/* The disk this sheet is for, if it's still there: another one put in since may have
+ * taken its name. */
+static const Item *the_disk(Part *p)
+{
+	const Item *d = model_find(p->disk_key);
+	return d && !g_strcmp0(d->ident, p->disk_ident) && same_device(p->disk_device, p->disk_ident, FALSE) ? d : NULL;
+}
+
 /* ---- The map ---- */
 
 static void slots_build(Part *p)
@@ -121,7 +134,7 @@ static void slots_build(Part *p)
 		g_ptr_array_free(p->slots, TRUE);
 	p->slots = g_ptr_array_new_with_free_func(slot_free);
 	p->volumes = 0;
-	const Item *d = model_find(p->disk_key);
+	const Item *d = the_disk(p);
 	if (!d)
 		return;
 	g_free(p->table);
@@ -151,6 +164,7 @@ static void slots_build(Part *p)
 		s->key = item_key(v);
 		s->path = g_strdup(v->path);
 		s->device = g_strdup(v->device);
+		s->ident = g_strdup(v->ident);
 		s->name = g_strdup(v->name);
 		s->fstype = g_strdup(v->fstype);
 		s->fsversion = g_strdup(v->fsversion);
@@ -296,6 +310,8 @@ static gboolean do_rebuild(gpointer u)
 /* A change is done: say so, and redraw the map once udisks has caught up. */
 static void op_done(Part *p, gboolean ok, const char *why, const char *what)
 {
+	release_disk();
+	test_trace("finished %s: %s", ok ? "ok" : "failed", ok ? what : why ? why : "stopped");
 	set_busy(p, FALSE, NULL);
 	if (ok) {
 		say(p, "%s", what);
@@ -311,6 +327,48 @@ static void op_done(Part *p, gboolean ok, const char *why, const char *what)
 	if (p->refresh_id)
 		g_source_remove(p->refresh_id);
 	p->refresh_id = g_timeout_add(700, do_rebuild, p);
+}
+
+/* A change starts: the disk is held (hold_disk), what's on it is unmounted, then next. */
+static void on_held(gboolean ok, const char *why, gpointer u)
+{
+	Part *p = u;
+	const Item *it = ok ? model_find(p->op_key) : NULL;
+	if (!ok || !it)
+		op_done(p, FALSE, ok ? "It has gone: is the disk still plugged in?" : why, NULL);
+	else if (!the_disk(p))
+		op_done(p, FALSE, OTHER_DISK, NULL);
+	else
+		unmount_all(it, p->op_next, p);
+}
+
+static void start_change(Part *p, const Item *it, JobDone next)
+{
+	g_free(p->op_key);
+	p->op_key = item_key(it);
+	p->op_next = next;
+	hold_disk(it, it->ident, on_held, p);
+}
+
+/* The last step: the volume mounted (again), if it's still that disk; then done. */
+static void on_mounted(gboolean ok, const char *why, gpointer u)
+{
+	(void)ok, (void)why;
+	Part *p = u;
+	op_done(p, p->op_ok, p->op_why, p->op_what);
+}
+
+static void mount_then_done(Part *p, const char *path, const char *device, gboolean ok, const char *why, const char *what)
+{
+	g_free(p->op_why);
+	g_free(p->op_what);
+	p->op_ok = ok;
+	p->op_why = g_strdup(why);
+	p->op_what = g_strdup(what);
+	if (same_disk(device, p->disk_ident))
+		mount_volume_path(path, on_mounted, p);
+	else
+		on_mounted(FALSE, NULL, p);
 }
 
 /* ---- Delete ---- */
@@ -339,6 +397,10 @@ static void delete_unmounted(gboolean ok, const char *why, gpointer u)
 		op_done(p, FALSE, "The volume has gone.", NULL);
 		return;
 	}
+	if (!same_device(p->op_device, p->op_ident, FALSE)) {
+		op_done(p, FALSE, OTHER_DISK, NULL);
+		return;
+	}
 	set_proxy_timeout(pt);
 	udisks_partition_call_delete(pt, no_options(), NULL, on_deleted, p);
 }
@@ -350,7 +412,11 @@ static void on_delete_confirmed(GtkButton *b, gpointer u)
 	Slot *s = p->slots->pdata[p->sel];
 	g_free(p->op_path);
 	g_free(p->op_name);
+	g_free(p->op_device);
+	g_free(p->op_ident);
 	p->op_path = g_strdup(s->path);
+	p->op_device = g_strdup(s->device);
+	p->op_ident = g_strdup(s->ident);
 	p->op_name = g_strdup(s->name);
 	g_autofree char *st = g_strdup_printf("Deleting “%s”…", s->name);
 	say(p, "Deleting the volume “%s” (%s).", s->name, s->device);
@@ -360,7 +426,7 @@ static void on_delete_confirmed(GtkButton *b, gpointer u)
 		op_done(p, FALSE, "The volume has gone.", NULL);
 		return;
 	}
-	unmount_all(v, delete_unmounted, p);
+	start_change(p, v, delete_unmounted);
 }
 
 /* ---- Add ---- */
@@ -373,10 +439,46 @@ static void on_created(GObject *src, GAsyncResult *res, gpointer u)
 	gboolean ok = udisks_partition_table_call_create_partition_and_format_finish(UDISKS_PARTITION_TABLE(src), &created, res, &e);
 	g_autofree char *why = ok ? NULL : udisks_error(e);
 	g_autofree char *what = g_strdup_printf("Added “%s”.", p->op_name);
-	if (ok)
-		mount_volume_path(created, NULL, NULL);
 	p->sel = -1;
-	op_done(p, ok, why, what);
+	/* (Its object isn't here yet: what it's on is what's checked.) */
+	if (ok)
+		mount_then_done(p, created, p->disk_device, ok, why, what);
+	else
+		op_done(p, ok, why, what);
+}
+
+static void add_held(gboolean ok, const char *why, gpointer u)
+{
+	Part *p = u;
+	if (!ok) {
+		op_done(p, FALSE, why, NULL);
+		return;
+	}
+	UDisksObject *o = udisks_client_peek_object(model_client(), p->disk_path);
+	UDisksPartitionTable *t = o ? udisks_object_peek_partition_table(o) : NULL;
+	if (!t) {
+		op_done(p, FALSE, "The disk's partition map has gone.", NULL);
+		return;
+	}
+	if (!same_device(p->disk_device, p->disk_ident, FALSE)) {
+		op_done(p, FALSE, OTHER_DISK, NULL);
+		return;
+	}
+	const Kind *k = p->add_kind;
+	GVariantBuilder fo;
+	g_variant_builder_init(&fo, G_VARIANT_TYPE_VARDICT);
+	g_variant_builder_add(&fo, "{sv}", "label", g_variant_new_string(p->op_name));
+	if (!strcmp(k->id, "ext4"))
+		g_variant_builder_add(&fo, "{sv}", "take-ownership", g_variant_new_boolean(TRUE));
+	if (!strcmp(k->id, "fat32") && p->op_size >= 256 * MiB) {
+		const char *args[] = {"-F", "32", NULL};
+		g_variant_builder_add(&fo, "{sv}", "mkfs-args", g_variant_new_strv(args, -1));
+	}
+	gboolean gpt = !g_strcmp0(p->table, "gpt");
+	set_proxy_timeout(t);
+	udisks_partition_table_call_create_partition_and_format(t, p->add_start, p->op_size, gpt ? k->gpt_type : k->dos_type,
+								 gpt ? p->op_name : "", no_options(), k->udisks,
+								 g_variant_builder_end(&fo), NULL, on_created, p);
 }
 
 static void on_add(GtkButton *b, gpointer u)
@@ -395,30 +497,19 @@ static void on_add(GtkButton *b, gpointer u)
 	size = size / MiB * MiB;
 	if (size >= s->size - MiB)
 		size = s->size;
-	UDisksObject *o = udisks_client_peek_object(model_client(), p->disk_path);
-	UDisksPartitionTable *t = o ? udisks_object_peek_partition_table(o) : NULL;
-	if (!t) {
-		op_done(p, FALSE, "The disk's partition map has gone.", NULL);
-		return;
-	}
+	p->add_kind = k;
+	p->add_start = s->start;
+	p->op_size = size;
 	g_autofree char *sz = fmt_size(size);
 	g_autofree char *st = g_strdup_printf("Adding “%s”…", p->op_name);
 	say(p, "Adding a volume “%s” (%s, %s).", p->op_name, sz, k->name);
 	set_busy(p, TRUE, st);
-	GVariantBuilder fo;
-	g_variant_builder_init(&fo, G_VARIANT_TYPE_VARDICT);
-	g_variant_builder_add(&fo, "{sv}", "label", g_variant_new_string(p->op_name));
-	if (!strcmp(k->id, "ext4"))
-		g_variant_builder_add(&fo, "{sv}", "take-ownership", g_variant_new_boolean(TRUE));
-	if (!strcmp(k->id, "fat32") && size >= 256 * MiB) {
-		const char *args[] = {"-F", "32", NULL};
-		g_variant_builder_add(&fo, "{sv}", "mkfs-args", g_variant_new_strv(args, -1));
+	const Item *d = the_disk(p);
+	if (!d) {
+		op_done(p, FALSE, OTHER_DISK, NULL);
+		return;
 	}
-	gboolean gpt = !g_strcmp0(p->table, "gpt");
-	set_proxy_timeout(t);
-	udisks_partition_table_call_create_partition_and_format(t, s->start, size, gpt ? k->gpt_type : k->dos_type, gpt ? p->op_name : "",
-								 no_options(), k->udisks, g_variant_builder_end(&fo), NULL,
-								 on_created, p);
+	hold_disk(d, p->disk_ident, add_held, p);
 }
 
 /* ---- Resize ---- */
@@ -428,8 +519,9 @@ static void resize_remount(Part *p, gboolean ok, const char *why)
 	g_autofree char *a = fmt_size(p->op_old), *b = fmt_size(p->op_size);
 	g_autofree char *what = g_strdup_printf("Resized “%s” from %s to %s.", p->op_name, a, b);
 	if (p->op_was_mounted)
-		mount_volume_path(p->op_path, NULL, NULL);
-	op_done(p, ok, why, what);
+		mount_then_done(p, p->op_path, p->op_device, ok, why, what);
+	else
+		op_done(p, ok, why, what);
 }
 
 static void on_fs_resized(GObject *src, GAsyncResult *res, gpointer u);
@@ -450,6 +542,11 @@ static void on_part_resized(GObject *src, GAsyncResult *res, gpointer u)
 		UDisksFilesystem *fs = o ? udisks_object_peek_filesystem(o) : NULL;
 		if (!fs) {
 			resize_remount(p, FALSE, "The volume's file system has gone.");
+			return;
+		}
+		if (!same_device(p->op_device, p->op_ident, TRUE)) {
+			p->op_was_mounted = FALSE;
+			resize_remount(p, FALSE, OTHER_DISK_NOW);
 			return;
 		}
 		set_proxy_timeout(fs);
@@ -477,6 +574,11 @@ static void on_fs_resized(GObject *src, GAsyncResult *res, gpointer u)
 			resize_remount(p, FALSE, "The volume has gone.");
 			return;
 		}
+		if (!same_device(p->op_device, p->op_ident, TRUE)) {
+			p->op_was_mounted = FALSE;
+			resize_remount(p, FALSE, OTHER_DISK_NOW);
+			return;
+		}
 		set_proxy_timeout(pt);
 		udisks_partition_call_resize(pt, p->op_size, no_options(), NULL, on_part_resized, p);
 		return;
@@ -492,6 +594,10 @@ static void resize_unmounted(gboolean ok, const char *why, gpointer u)
 		return;
 	}
 	UDisksObject *o = udisks_client_peek_object(model_client(), p->op_path);
+	if (!same_device(p->op_device, p->op_ident, FALSE)) {
+		op_done(p, FALSE, OTHER_DISK, NULL);
+		return;
+	}
 	if (p->op_size < p->op_old) {
 		say(p, "Shrinking the file system first.");
 		UDisksFilesystem *fs = o ? udisks_object_peek_filesystem(o) : NULL;
@@ -520,7 +626,11 @@ static void on_resize_confirmed(GtkButton *b, gpointer u)
 	Slot *s = p->slots->pdata[p->sel];
 	g_free(p->op_path);
 	g_free(p->op_name);
+	g_free(p->op_device);
+	g_free(p->op_ident);
 	p->op_path = g_strdup(s->path);
+	p->op_device = g_strdup(s->device);
+	p->op_ident = g_strdup(s->ident);
 	p->op_name = g_strdup(s->name);
 	p->op_old = s->size;
 	p->op_size = p->want_size;
@@ -533,7 +643,7 @@ static void on_resize_confirmed(GtkButton *b, gpointer u)
 		op_done(p, FALSE, "The volume has gone.", NULL);
 		return;
 	}
-	unmount_all(v, resize_unmounted, p);
+	start_change(p, v, resize_unmounted);
 }
 
 /* ---- Making a partition map, on a disk that has none ---- */
@@ -560,6 +670,10 @@ static void map_unmounted(gboolean ok, const char *why, gpointer u)
 		op_done(p, FALSE, "The disk has gone.", NULL);
 		return;
 	}
+	if (!same_device(p->disk_device, p->disk_ident, FALSE)) {
+		op_done(p, FALSE, OTHER_DISK, NULL);
+		return;
+	}
 	set_proxy_timeout(b);
 	udisks_block_call_format(b, p->op_fstype, no_options(), NULL, on_map_made, p);
 }
@@ -572,12 +686,12 @@ static void on_map_confirmed(GtkButton *b, gpointer u)
 	p->op_fstype = g_strdup(p->want_scheme ? p->want_scheme : "dos");
 	say(p, "Writing a new %s on “%s”.", table_name(p->op_fstype), p->disk_name);
 	set_busy(p, TRUE, "Writing a partition map…");
-	const Item *d = model_find(p->disk_key);
+	const Item *d = the_disk(p);
 	if (!d) {
 		op_done(p, FALSE, "The disk has gone.", NULL);
 		return;
 	}
-	unmount_all(d, map_unmounted, p);
+	start_change(p, d, map_unmounted);
 }
 
 /* ---- The form under the map: for the chosen volume or free space ---- */
@@ -845,11 +959,41 @@ static void rebuild(Part *p)
 	gtk_widget_queue_draw(p->map);
 }
 
+#ifdef TEST_HOOKS
+/* G4_DISKUTIL_TEST_PART: pressing Done does this first, as if it had been chosen and agreed to. */
+static gboolean test_change(Part *p)
+{
+	static gboolean done;
+	const char *what = g_getenv("G4_DISKUTIL_TEST_PART");
+	if (!what || !*what || done)
+		return FALSE;
+	done = TRUE;
+	gboolean add = !strcmp(what, "add");
+	for (guint i = 0; i < p->slots->len; i++)
+		if (((Slot *)p->slots->pdata[i])->free == add)
+			p->sel = (int)i;
+	build_form(p);
+	if (add)
+		on_add(NULL, p);
+	else if (!strcmp(what, "delete"))
+		on_delete_confirmed(NULL, p);
+	else {
+		p->want_size = (strcmp(what, "grow") ? 150 : 250) * MiB;
+		on_resize_confirmed(NULL, p);
+	}
+	return TRUE;
+}
+#endif
+
 static void on_done(Sheet *s, gpointer u)
 {
 	Part *p = u;
 	if (p->busy)
 		return;
+#ifdef TEST_HOOKS
+	if (test_change(p))
+		return;
+#endif
 	if (p->refresh_id)
 		g_source_remove(p->refresh_id);
 	sheet_close(s);
@@ -857,11 +1001,18 @@ static void on_done(Sheet *s, gpointer u)
 		g_ptr_array_free(p->slots, TRUE);
 	g_free(p->disk_key);
 	g_free(p->disk_path);
+	g_free(p->disk_device);
+	g_free(p->disk_ident);
 	g_free(p->disk_name);
 	g_free(p->table);
 	g_free(p->op_path);
+	g_free(p->op_device);
+	g_free(p->op_ident);
 	g_free(p->op_name);
 	g_free(p->op_fstype);
+	g_free(p->op_key);
+	g_free(p->op_why);
+	g_free(p->op_what);
 	g_free(p->want_scheme);
 	g_free(p);
 }
@@ -876,12 +1027,14 @@ void partition_start(const Item *it)
 	p->sel = -1;
 	p->disk_key = item_key(d);
 	p->disk_path = g_strdup(d->path);
+	p->disk_device = g_strdup(d->device);
+	p->disk_ident = g_strdup(d->ident);
 	p->disk_name = g_strdup(d->name);
 	g_autofree char *title = g_strdup_printf("Partition “%s”", d->name);
 	g_autofree char *size = fmt_size(d->size);
 	g_autofree char *text = g_strdup_printf("Add, resize or delete the volumes on this %s disk (%s). Each change is made "
-						"when you click its button; Disk Utility asks first before anything is erased.",
-						table_name(d->table), size);
+						"when you click its button; Disk Utility asks first before anything is erased.%s",
+						table_name(d->table), size, d->media == MEDIA_CARD ? " Leave the card in until you're done." : "");
 	Sheet *s = sheet_new(it, title, text);
 	p->sheet = s;
 	GtkWidget *body = sheet_body(s);

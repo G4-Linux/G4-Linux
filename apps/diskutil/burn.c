@@ -27,7 +27,7 @@ Item *burn_drive(const Item *selected)
 
 typedef struct {
 	Sheet *sheet;
-	char *key, *device, *drive_name, *image, *image_name;
+	char *key, *device, *ident, *drive_name, *image, *image_name;
 	guint64 image_size;
 	GtkWidget *disc, *speed, *blank, *verify, *eject, *burn_btn, *check_btn, *problem;
 	gboolean present, is_blank, rw, info_done;
@@ -45,6 +45,7 @@ static void burn_free(Burn *b)
 {
 	g_free(b->key);
 	g_free(b->device);
+	g_free(b->ident);
 	g_free(b->drive_name);
 	g_free(b->image);
 	g_free(b->image_name);
@@ -66,7 +67,11 @@ static void on_info_line(char kind, const char *text, double frac, gpointer u)
 		return;
 	if (g_str_has_prefix(text, "present "))
 		b->present = atoi(text + 8) != 0;
-	else if (g_str_has_prefix(text, "media ")) {
+	else if (g_str_has_prefix(text, "id ")) {
+		/* The disc looked at: the only one this burns */
+		g_free(b->ident);
+		b->ident = g_strdup(text + 3);
+	} else if (g_str_has_prefix(text, "media ")) {
 		g_free(b->media);
 		/* "DVD-R sequential recording" says more than people need */
 		b->media = g_strdup(text + 6);
@@ -250,6 +255,8 @@ static void burn_now(Burn *b)
 	if (g_getenv("G4_DISKUTIL_TEST_SIMULATE"))
 		g_ptr_array_add(a, (gpointer) "simulate");
 #endif
+	g_autofree char *id = g_strconcat("id=", b->ident ? b->ident : "", NULL);
+	g_ptr_array_add(a, id);
 	g_ptr_array_add(a, NULL);
 	sheet_set_progress(b->sheet, -1, "Waiting for permission");
 	sheet_on_stop(b->sheet, stop, b);
@@ -310,9 +317,17 @@ void burn_start(const Item *selected)
 	Item *d = burn_drive(selected);
 	if (!d || window_is_busy())
 		return;
+	g_autofree char *key = item_key(d);
 	g_autofree char *image = choose_file("Choose a Disc Image to Burn", GTK_FILE_CHOOSER_ACTION_OPEN, NULL);
 	if (!image)
 		return;
+	/* The list was made again while the file was chosen: look the drive up afresh. (The
+	 * disc in it is looked at next.) */
+	d = model_find(key);
+	if (!d) {
+		show_error("That drive isn't there any more.", "Is it still plugged in?");
+		return;
+	}
 	GStatBuf st;
 	if (g_stat(image, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) {
 		show_error("That image can't be burned.", "It isn't a file with anything in it.");

@@ -5,7 +5,8 @@
      action, by the helper's first argument (pkexec's exec.argv1). Everything that writes
      to a disk asks for an administrator's password (G4 Linux's rules ask the
      administrator who is asking for their own), and keeps it a few minutes so a task's
-     steps ask once; looking at the disc in a drive needs none at the Mac itself. The
+     steps ask once; looking at the disc in a drive needs none at the Mac itself, nor does
+     holding a removable disk open (nothing on it is read or written). The
      helper (/usr/libexec/g4-diskutil-helper) checks every argument again, and writes only
      to removable disks and disc drives, never to the disk G4 Linux is running from. -->
 <policyconfig>
@@ -75,6 +76,19 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">first-aid</annotate>
+  </action>
+
+  <action id="org.g4linux.diskutil.hold">
+    <description>Keep a disk's name its own while it's changed</description>
+    <message>Disk Utility needs a password to keep a disk open.</message>
+    <icon_name>drive-harddisk</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-diskutil-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">hold</annotate>
   </action>
 
   <action id="org.g4linux.diskutil.disc-info">

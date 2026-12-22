@@ -10,6 +10,7 @@
  * bootstrap partition (where Open Firmware starts GRUB) is named as such. The helper
  * checks all of this again for itself before it writes anything. */
 #include "diskutil.h"
+#include "ident.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -33,7 +34,7 @@ static void item_free(gpointer p)
 		return;
 	char **strs[] = {&it->path, &it->drive_path, &it->device, &it->name, &it->fstype, &it->fsversion, &it->label, &it->uuid,
 			 &it->usage, &it->mount, &it->table, &it->ptype, &it->pname, &it->connection, &it->vendor, &it->model,
-			 &it->serial, &it->revision, &it->backing, &it->locked, &it->disc};
+			 &it->serial, &it->revision, &it->backing, &it->locked, &it->disc, &it->ident};
 	for (guint i = 0; i < G_N_ELEMENTS(strs); i++)
 		g_free(*strs[i]);
 	if (it->kids)
@@ -258,6 +259,88 @@ static gboolean held(const char *sysdir)
 	return any;
 }
 
+/* ---- Which disk it is ---- */
+
+static char *ident_now(const char *device)
+{
+	char id[IDENT_MAX];
+	return device && ident_of(device, id, sizeof id) ? g_strdup(id) : NULL;
+}
+
+#ifdef TEST_HOOKS
+/* With the time, to set beside the test script's own lines. */
+void test_trace(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	g_autofree char *m = g_strdup_vprintf(fmt, ap);
+	va_end(ap);
+	gint64 t = g_get_real_time();
+	fprintf(stderr, "T %" G_GINT64_FORMAT ".%03d app: %s\n", t / 1000000, (int)(t / 1000 % 1000), m);
+}
+
+void test_reach(const char *step)
+{
+	const char *at = g_getenv("G4_DISKUTIL_TEST_STOP"), *dir = g_getenv("G4_DISKUTIL_TEST_EVENTS");
+	static gboolean done;
+	test_trace("reached %s", step);
+	if (!dir || done || g_strcmp0(at, step))
+		return;
+	done = TRUE;
+	g_autofree char *here = g_build_filename(dir, "reached", NULL), *go = g_build_filename(dir, "go", NULL);
+	g_file_set_contents(here, step, -1, NULL);
+	while (access(go, F_OK))
+		g_usleep(20000);
+	test_trace("on from %s", step);
+}
+
+/* A check said yes: "checked1", "checked2" and so on are steps to stop at. And whatever
+ * else goes wrong, a test build changes only loop devices on files in the test's folder. */
+static gboolean checked(const char *device)
+{
+	static int n;
+	const char *sticks = g_getenv("G4_DISKUTIL_TEST_STICKS");
+	int loop = -1;
+	if (!sticks || sscanf(device, "/dev/loop%d", &loop) != 1)
+		return FALSE;
+	g_autofree char *p = g_strdup_printf("/sys/block/loop%d/loop/backing_file", loop), *file = NULL, *dir = g_strconcat(sticks, "/", NULL);
+	if (!g_file_get_contents(p, &file, NULL, NULL) || !g_str_has_prefix(file, dir)) {
+		test_trace("%s isn't the test's own", device);
+		return FALSE;
+	}
+	g_autofree char *step = g_strdup_printf("checked%d", ++n);
+	test_reach(step);
+	return TRUE;
+}
+
+/* Each call to udisks, as it goes out. */
+static GDBusMessage *trace_call(GDBusConnection *c, GDBusMessage *m, gboolean incoming, gpointer u)
+{
+	(void)c, (void)u;
+	const char *i = g_dbus_message_get_interface(m);
+	if (!incoming && i && g_str_has_prefix(i, "org.freedesktop.UDisks2"))
+		test_trace("udisks %s %s", g_dbus_message_get_member(m), g_dbus_message_get_path(m));
+	return m;
+}
+#else
+#define checked(device) TRUE
+#endif
+
+gboolean same_device(const char *device, const char *ident, gboolean resized)
+{
+	gboolean same = device && ident_same(device, ident, resized);
+	test_trace("same_device %s wanted %s: %s", device, ident, same ? "yes" : "NO");
+	return same && checked(device);
+}
+
+gboolean same_disk(const char *device, const char *ident)
+{
+	g_autofree char *now = ident_now(device);
+	gboolean same = now && ident && strcspn(now, "@") == strcspn(ident, "@") && !strncmp(now, ident, strcspn(now, "@"));
+	test_trace("same_disk %s wanted %s: %s", device, ident, same ? "yes" : "NO");
+	return same && checked(device);
+}
+
 /* ---- Building the list ---- */
 
 static char *bytestring(const char *s) { return s && *s ? g_strdup(s) : NULL; }
@@ -271,6 +354,7 @@ static void fill_volume(Item *v, UDisksObject *o, GArray *mounts)
 	UDisksBlock *b = udisks_object_peek_block(o);
 	v->path = g_strdup(g_dbus_object_get_object_path(G_DBUS_OBJECT(o)));
 	v->device = g_strdup(udisks_block_get_device(b));
+	v->ident = ident_now(v->device);
 	v->size = udisks_block_get_size(b);
 	v->read_only = udisks_block_get_read_only(b);
 	v->fstype = dup_nonempty(udisks_block_get_id_type(b));
@@ -345,6 +429,7 @@ static void fill_disk(Item *d, UDisksObject *o)
 	d->is_disk = TRUE;
 	d->path = g_strdup(g_dbus_object_get_object_path(G_DBUS_OBJECT(o)));
 	d->device = g_strdup(udisks_block_get_device(b));
+	d->ident = ident_now(d->device);
 	d->size = udisks_block_get_size(b);
 	d->read_only = udisks_block_get_read_only(b);
 	d->has_media = d->size > 0;
@@ -662,6 +747,7 @@ static void rebuild(void)
 		d->test = TRUE;
 		d->path = g_strdup("");
 		d->device = g_strdup(disc);
+		d->ident = ident_now(disc);
 		d->name = g_strdup("CD-RW Combo Drive");
 		d->media = MEDIA_OPTICAL;
 		d->section = SEC_DISC;
@@ -720,6 +806,9 @@ void model_init(ModelChanged changed, gpointer data)
 		disks = g_ptr_array_new_with_free_func(item_free);
 		return;
 	}
+#ifdef TEST_HOOKS
+	g_dbus_connection_add_filter(g_dbus_proxy_get_connection(G_DBUS_PROXY(udisks_client_get_manager(client))), trace_call, NULL, NULL);
+#endif
 	g_signal_connect(client, "changed", G_CALLBACK(on_client_changed), NULL);
 	rebuild();
 }

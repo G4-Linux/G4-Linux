@@ -42,7 +42,7 @@ gboolean restore_possible(const Item *it, const char **why)
 typedef struct {
 	Sheet *sheet;
 	GtkWidget *verify;
-	char *key, *device, *disk_name, *image, *image_name;
+	char *key, *device, *ident, *disk_name, *image, *image_name;
 	guint64 image_size;
 	gboolean do_verify;
 	Job *job;
@@ -52,6 +52,7 @@ static void restore_free(Restore *r)
 {
 	g_free(r->key);
 	g_free(r->device);
+	g_free(r->ident);
 	g_free(r->disk_name);
 	g_free(r->image);
 	g_free(r->image_name);
@@ -135,7 +136,8 @@ static void on_unmounted(gboolean ok, const char *why, gpointer u)
 		return;
 	}
 	sheet_set_progress(r->sheet, -1, "Waiting for permission");
-	const char *args[] = {"restore", r->device, r->do_verify ? "verify" : NULL, NULL};
+	g_autofree char *id = g_strconcat("id=", r->ident, NULL);
+	const char *args[] = {"restore", r->device, r->do_verify ? "verify" : id, r->do_verify ? id : NULL, NULL};
 	sheet_on_stop(r->sheet, stop, r);
 	r->job = helper_run(args, r->image, on_line, on_done, r);
 }
@@ -170,10 +172,18 @@ void restore_start(const Item *it)
 	if (!restore_possible(it, &why) || window_is_busy())
 		return;
 	const Item *d = item_disk(it);
+	g_autofree char *key = item_key(d), *ident = g_strdup(d->ident);
 	g_autofree char *ct = g_strdup_printf("Choose an Image to Restore to “%s”", d->name);
 	g_autofree char *image = choose_file(ct, GTK_FILE_CHOOSER_ACTION_OPEN, NULL);
 	if (!image)
 		return;
+	/* The list was made again while the file was chosen (the disk may have been changed,
+	 * too): look the disk up afresh. */
+	d = model_find(key);
+	if (!d || g_strcmp0(d->ident, ident)) {
+		show_error("That disk isn't there any more.", "Choose it again in the sidebar.");
+		return;
+	}
 	GStatBuf st;
 	if (g_stat(image, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) {
 		show_error("That image can't be restored.", "It isn't a file with anything in it.");
@@ -189,6 +199,7 @@ void restore_start(const Item *it)
 	Restore *r = g_new0(Restore, 1);
 	r->key = item_key(d);
 	r->device = g_strdup(d->device);
+	r->ident = g_strdup(d->ident);
 	r->disk_name = g_strdup(d->name);
 	r->image = g_strdup(image);
 	r->image_name = g_strdup(base);

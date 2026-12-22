@@ -57,6 +57,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -65,6 +66,7 @@
 #include <syslog.h>
 #include <time.h>
 #include <unistd.h>
+#include "ident.h"
 
 /* A test build (make test-helper) lets loop devices whose files are in TEST_DIR stand in
  * for USB sticks, and files there named *.disc stand in for disc drives; it keeps its
@@ -122,9 +124,11 @@ static __attribute__((noreturn, format(printf, 1, 2))) void fail(const char *fmt
 
 static __attribute__((noreturn)) void usage(void)
 {
-	fputs("usage: pkexec g4-diskutil-helper erase DEVICE mbr|gpt|apm|- fat32|exfat|hfsplus|ext4 NAME |\n"
-	      "         restore DISK [verify] < IMAGE | burn DRIVE SPEED [blank] [verify] [eject] [simulate] < IMAGE |\n"
-	      "         blank DRIVE | disc-info DRIVE | first-aid DEVICE check|repair\n", stderr);
+	fputs("usage: pkexec g4-diskutil-helper erase DEVICE mbr|gpt|apm|- fat32|exfat|hfsplus|ext4 NAME id=ID |\n"
+	      "         restore DISK [verify] id=ID < IMAGE |\n"
+	      "         burn DRIVE SPEED [blank] [verify] [eject] [simulate] id=ID < IMAGE |\n"
+	      "         blank DRIVE id=ID | first-aid DEVICE check|repair id=ID | disc-info DRIVE\n"
+	      "ID is which disk it is (ident.h): another one at the same name isn't touched.\n", stderr);
 	exit(2);
 }
 
@@ -763,6 +767,28 @@ static void human(unsigned long long b, char *out, size_t n)
 		sfmt(out, n, "%.0f MB", b / 1e6);
 }
 
+static const char *want_id;   /* which disk was chosen (id=, ident.h) */
+static int pin = -1;          /* the disk, kept open to the end */
+static bool holding;          /* only to keep it open: it may be mounted */
+static bool begun;            /* something on it may have been changed already */
+
+/* Fail unless the device is still the one that was chosen: asked again just before each
+ * thing that writes to it. */
+static void still_chosen(const Target *t)
+{
+	if (!want_id || !ident_same(t->path, want_id, false))
+		fail("%s isn't the disk that was chosen any more: was it unplugged, and another put in? %s", t->path,
+		     begun ? "Disk Utility stopped" : "Nothing was changed");
+}
+
+/* As run(), for a program that writes to the device. */
+static int run_on(const Target *t, const char *const argv[], LineFn fn, void *data)
+{
+	still_chosen(t);
+	begun = true;
+	return run(argv, fn, data);
+}
+
 /* Check that path names a device Disk Utility may change, and describe it in t. */
 static void check_target(const char *path, unsigned want, Target *t)
 {
@@ -781,6 +807,8 @@ static void check_target(const char *path, unsigned want, Target *t)
 		t->file = t->optical = true;
 		sfmt(t->name, sizeof t->name, "test drive");
 		sfmt(t->what, sizeof t->what, "test drive %s", path);
+		if (want_id)
+			still_chosen(t);
 		return;
 	}
 #endif
@@ -818,6 +846,16 @@ static void check_target(const char *path, unsigned want, Target *t)
 		fail("%s is a partition: this needs the whole disk", path);
 	if (!t->part && !(want & WANT_DISK))
 		fail("%s is a whole disk: this needs one of its partitions", path);
+	/* A disk that's open keeps its name even if it's unplugged, so no other can take it
+	 * while this runs. (Not a disc drive: that would lock its door.) */
+	if (!t->optical && pin < 0) {
+		char whole[PATH_MAX];
+		sfmt(whole, sizeof whole, "/dev/%s", t->disk);
+		pin = open(whole, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	}
+	still_chosen(t);
+	if (holding)
+		return;
 	check_unused(t);
 	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd >= 0) {
@@ -844,6 +882,8 @@ static int open_target(const Target *t, int flags)
 	struct stat st;
 	if (fstat(fd, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != t->rdev)
 		fail("%s changed while Disk Utility was using it", t->path);
+	still_chosen(t);
+	begun = true;
 	return fd;
 }
 
@@ -1001,14 +1041,14 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 		const char *parted = need_tool("parted", "parted");
 		progress(-1, "Erasing the disk");
 		const char *wipe[] = {wipefs, "--all", "--force", t.path, NULL};
-		if (run(wipe, NULL, NULL))
+		if (run_on(&t, wipe, NULL, NULL))
 			fail("couldn't clear %s", t.path);
 		const char *label = !strcmp(scheme, "mbr") ? "msdos" : !strcmp(scheme, "gpt") ? "gpt" : "mac";
 		say("L Writing a new partition map (%s)", !strcmp(scheme, "mbr") ? "Master Boot Record"
 							  : !strcmp(scheme, "gpt") ? "GUID Partition Map"
 										   : "Apple Partition Map");
 		const char *mklabel[] = {parted, "-s", t.path, "mklabel", label, NULL};
-		if (run(mklabel, NULL, NULL))
+		if (run_on(&t, mklabel, NULL, NULL))
 			fail("couldn't write a partition map on %s", t.path);
 		/* parted's names for the formats, so it marks the partition's type to match. */
 		const char *hint = !strcmp(fmt, "fat32") ? "fat32" : !strcmp(fmt, "exfat") ? "ntfs" : !strcmp(fmt, "ext4") ? "ext4" : "hfs+";
@@ -1026,7 +1066,7 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 		}
 		say("L Making one partition across the disk");
 		const char *mkpart[] = {parted, "-s", "-a", "optimal", t.path, "unit", "MiB", "mkpart", pname, hint, "1", "100%", NULL};
-		if (run(mkpart, NULL, NULL))
+		if (run_on(&t, mkpart, NULL, NULL))
 			fail("couldn't make a partition on %s", t.path);
 		last_partition = 0;
 		const char *print[] = {parted, "-sm", t.path, "unit", "MiB", "print", NULL};
@@ -1039,7 +1079,7 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 			char num[8];
 			sfmt(num, sizeof num, "%d", last_partition);
 			const char *lba[] = {parted, "-s", t.path, "set", num, "lba", "on", NULL};
-			run(lba, NULL, NULL);
+			run_on(&t, lba, NULL, NULL);
 		}
 		settle(&t);
 		size_t dl = strlen(t.path);
@@ -1056,7 +1096,7 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 			fail("the new partition %s didn't appear", part);
 	} else {
 		const char *wipe[] = {wipefs, "--all", "--force", t.path, NULL};
-		if (run(wipe, NULL, NULL))
+		if (run_on(&t, wipe, NULL, NULL))
 			fail("couldn't clear %s", t.path);
 	}
 
@@ -1076,23 +1116,23 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 		}
 		if (psize >= 256 * MiB) {
 			const char *a[] = {mkfs, "-F", "32", "-n", name, part, NULL};
-			r = run(a, NULL, NULL);
+			r = run_on(&t, a, NULL, NULL);
 		} else {
 			const char *a[] = {mkfs, "-n", name, part, NULL};
-			r = run(a, NULL, NULL);
+			r = run_on(&t, a, NULL, NULL);
 		}
 	} else if (!strcmp(fmt, "exfat")) {
 		say("L Formatting %s as ExFAT, named %s", part, name);
 		const char *a[] = {mkfs, "-L", name, part, NULL};
-		r = run(a, NULL, NULL);
+		r = run_on(&t, a, NULL, NULL);
 	} else if (!strcmp(fmt, "ext4")) {
 		say("L Formatting %s as Linux (ext4), named %s", part, name);
 		const char *a[] = {mkfs, "-F", "-q", "-L", name, "-E", owner, part, NULL};
-		r = run(a, NULL, NULL);
+		r = run_on(&t, a, NULL, NULL);
 	} else {
 		say("L Formatting %s as Mac OS Extended, named %s", part, name);
 		const char *a[] = {mkfs, "-v", name, part, NULL};
-		r = run(a, NULL, NULL);
+		r = run_on(&t, a, NULL, NULL);
 	}
 	if (r)
 		fail("couldn't format %s", part);
@@ -1120,7 +1160,7 @@ static void restore(const char *dev, bool verify)
 
 	/* Clear what's there first: an old GUID map keeps a copy at the end of the disk. */
 	const char *wipe[] = {wipefs, "--all", "--force", t.path, NULL};
-	if (run(wipe, NULL, NULL))
+	if (run_on(&t, wipe, NULL, NULL))
 		fail("couldn't clear %s", t.path);
 	int fd = open_target(&t, O_WRONLY);
 	const size_t CH = 1 * MiB;
@@ -1345,6 +1385,9 @@ static void disc_info(const char *dev)
 		check_target(dev, WANT_OPTICAL, &t);
 	Disc d;
 	read_disc(&t, &d, true);
+	char id[IDENT_MAX];
+	if (ident_of(dev, id, sizeof id))
+		say("I id %s", id);
 	say("I drive %s", d.drive);
 	say("I present %d", d.present);
 	if (d.present) {
@@ -1394,6 +1437,7 @@ static void blank_disc(const Target *t, bool rw, int lo, int hi)
 #ifdef TEST_DIR
 	next_as_caller = t->file;
 #endif
+	begun = true;
 	if (run(t->file ? at : a, burn_line, &s))
 		fail("the disc couldn't be erased");
 }
@@ -1775,7 +1819,7 @@ static void first_aid(const char *dev, const char *mode)
 		for (int pass = 1; pass <= 3; pass++) {
 			say("L %s the %s file system on %s", pass == 1 ? "Checking and repairing" : "Repairing again", what, t.path);
 			progress(-1, "Repairing");
-			r = run(fix, NULL, NULL);
+			r = run_on(&t, fix, NULL, NULL);
 			int m = fsck_meaning(ty, true, r);
 			if (m < 0) {
 				result = "failed";
@@ -1802,6 +1846,80 @@ static void first_aid(const char *dev, const char *mode)
 	note("%s: %s (exit %d)", what_now, result, r);
 	if (!strcmp(result, "failed"))
 		fail("the check couldn't be finished (%s stopped with %d)", chk[0], r);
+}
+
+/* ---- hold ---- */
+
+#ifdef TEST_DIR
+#define HOLD_DIR TEST_DIR "/holds"
+#else
+#define HOLD_DIR "/run/g4-diskutil"
+#endif
+#define HOLD_SILENCE 180        /* seconds without a word from Disk Utility (it says one every 30) */
+#define HOLDS_EACH 4            /* at once, for one person */
+
+/* A lock file of root's in HOLD_DIR, locked until this process ends; false if another has it. */
+static bool take_lock(const char *name)
+{
+	char p[PATH_MAX];
+	sfmt(p, sizeof p, HOLD_DIR "/%s", name);
+	int fd = open(p, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd < 0)
+		fail("can't open %s: %s", p, strerror(errno));
+	if (!flock(fd, LOCK_EX | LOCK_NB))
+		return true;
+	close(fd);
+	return false;
+}
+
+/* Keep the disk open during a task. A disk that's open keeps its name even if it's
+ * unplugged, so what Disk Utility then asks udisks to do by that name can't reach another.
+ * Nothing is read or written. This asks for no password at the Mac itself, so: removable
+ * disks only (check_target says which, not Disk Utility), one hold for a disk and
+ * HOLDS_EACH for a person, and it ends when Disk Utility closes a pipe, ends or falls silent. */
+static void hold(const char *dev)
+{
+	Target t;
+	holding = true;
+	check_target(dev, WANT_DISK | WANT_PART, &t);
+	if (pin < 0)
+		fail("can't open %s", dev);
+	struct stat st;
+	if ((mkdir(HOLD_DIR, 0700) && errno != EEXIST) || lstat(HOLD_DIR, &st) || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022))
+		fail("can't use " HOLD_DIR);
+	/* (The last task's hold may only now be ending: some seconds' patience.) */
+	char name[96];
+	bool got = false;
+	for (int i = 0; !got && i < 100; i++) {
+		if (i)
+			usleep(100000);
+		got = take_lock(t.disk);
+	}
+	if (!got)
+		fail("another task is still using this disk");
+	got = false;
+	for (int i = 0; !got && i < HOLDS_EACH; i++) {
+		sfmt(name, sizeof name, "person-%u-%d", (unsigned)caller_uid, i);
+		got = take_lock(name);
+	}
+	if (!got)
+		fail("too many disks are being changed at once");
+	still_chosen(&t);
+	int silence = HOLD_SILENCE;
+#ifdef TEST_DIR
+	if (!access(TEST_DIR "/short-holds", F_OK))
+		silence = 5;
+#endif
+	say("I held");
+	struct pollfd p[2] = {{.fd = STDIN_FILENO, .events = POLLIN}, {.fd = STDOUT_FILENO}};
+	for (;;) {
+		int n = poll(p, 2, silence * 1000);
+		if (n < 0 && errno == EINTR)
+			continue;
+		char word[64];
+		if (n <= 0 || p[1].revents || !p[0].revents || read(STDIN_FILENO, word, sizeof word) <= 0)
+			return;
+	}
 }
 
 /* ---- Starting ---- */
@@ -1836,6 +1954,12 @@ int main(int argc, char **argv)
 	const char *op = argv[1];
 	int n = argc - 2;
 	char **a = argv + 2;
+	/* Last, for everything but looking at a disc: which disk it's to be done to. */
+	if (strcmp(op, "disc-info")) {
+		if (n < 1 || strncmp(a[n - 1], "id=", 3) || !a[n - 1][3])
+			usage();
+		want_id = a[--n] + 3;
+	}
 	if (!strcmp(op, "erase") && n == 4)
 		erase(a[0], a[1], a[2], a[3]);
 	else if (!strcmp(op, "restore") && (n == 1 || (n == 2 && !strcmp(a[1], "verify"))))
@@ -1846,6 +1970,8 @@ int main(int argc, char **argv)
 		blank(a[0]);
 	else if (!strcmp(op, "disc-info") && n == 1)
 		disc_info(a[0]);
+	else if (!strcmp(op, "hold") && n == 1)
+		hold(a[0]);
 	else if (!strcmp(op, "first-aid") && n == 2)
 		first_aid(a[0], a[1]);
 	else

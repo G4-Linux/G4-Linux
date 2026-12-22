@@ -24,14 +24,14 @@ OBJ = $(SRC:.c=.o)
 
 all: g4-diskutil g4-diskutil-helper
 
-$(OBJ): %.o: %.c diskutil.h Makefile
+$(OBJ): %.o: %.c diskutil.h ident.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(PKG_CFLAGS) -c -o $@ $<
 
 g4-diskutil: $(OBJ)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(PKG_LIBS) -lm
 
 # libc only: nothing more runs as root than must.
-g4-diskutil-helper: helper.c Makefile
+g4-diskutil-helper: helper.c ident.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ helper.c
 
 # Test builds, for scripts/tests/diskutil-app.sh only, never for installing: the app
@@ -41,13 +41,13 @@ TEST_DIR ?= /tmp/g4du/sticks
 TEST_OBJ = $(SRC:%.c=test-%.o)
 test: g4-diskutil-test g4-diskutil-helper-test
 
-$(TEST_OBJ): test-%.o: %.c diskutil.h Makefile
+$(TEST_OBJ): test-%.o: %.c diskutil.h ident.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) -DTEST_HOOKS $(PKG_CFLAGS) -c -o $@ $<
 
 g4-diskutil-test: $(TEST_OBJ)
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $(TEST_OBJ) $(PKG_LIBS) -lm
 
-g4-diskutil-helper-test: helper.c Makefile
+g4-diskutil-helper-test: helper.c ident.h Makefile
 	$(CC) $(WARN) $(CFLAGS) -DTEST_DIR='"$(TEST_DIR)"' -o $@ helper.c
 
 install: all

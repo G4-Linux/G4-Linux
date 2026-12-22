@@ -192,6 +192,26 @@ GtkWidget *sheet_button(Sheet *s, const char *label, gboolean primary, SheetFn f
 	return b;
 }
 
+#ifdef TEST_HOOKS
+/* G4_DISKUTIL_TEST_PRESS: a sheet's last button (Erase, Run) pressed that many
+ * milliseconds after it is shown. */
+static void test_press(gpointer b)
+{
+	const char *dir = g_getenv("G4_DISKUTIL_TEST_EVENTS");
+	if (dir) {                      /* pressed when the script says so, not by the clock */
+		g_autofree char *press = g_build_filename(dir, "press", NULL);
+		if (access(press, F_OK)) {
+			g_timeout_add_once(20, test_press, b);
+			return;
+		}
+	}
+	test_reach("pressed");
+	if (gtk_widget_is_visible(b))
+		gtk_button_clicked(b);
+	g_object_unref(b);
+}
+#endif
+
 void sheet_show(Sheet *s)
 {
 	if (current)
@@ -211,8 +231,13 @@ void sheet_show(Sheet *s)
 	GList *last = g_list_last(kids);
 	if (last)
 		gtk_widget_grab_focus(last->data);
+#ifdef TEST_HOOKS
+	if (last && g_getenv("G4_DISKUTIL_TEST_PRESS"))
+		g_timeout_add_once((guint)atoi(g_getenv("G4_DISKUTIL_TEST_PRESS")), test_press, g_object_ref(last->data));
+#endif
 	g_list_free(kids);
 	window_busy(TRUE);
+	test_trace("sheet shown");
 }
 
 static void destroy_sheet(Sheet *s)
@@ -277,6 +302,9 @@ void sheet_progress(Sheet *s, const char *title)
 	s->bar = gtk_progress_bar_new();
 	gtk_widget_set_margin_top(s->bar, 4);
 	gtk_box_pack_start(GTK_BOX(s->body), s->bar, FALSE, FALSE, 0);
+	/* (Another card in the same reader has the same name: Disk Utility checks, but can't hold it.) */
+	if (!s->use_glyph && s->look.media == MEDIA_CARD)
+		sheet_note(s, "Leave the card in until this is done.");
 	s->status = wrap_label("", "du-sheet-note");
 	gtk_box_pack_start(GTK_BOX(s->body), s->status, FALSE, FALSE, 0);
 	s->expander = gtk_expander_new("Show Details");
@@ -378,6 +406,7 @@ static void on_done(Sheet *s, gpointer u)
 
 void sheet_done(Sheet *s, gboolean ok, const char *title, const char *text)
 {
+	test_trace("finished %s: %s %s", ok ? "ok" : "failed", title ? title : "", text ? text : "");
 	if (s->pulse_id) {
 		g_source_remove(s->pulse_id);
 		s->pulse_id = 0;

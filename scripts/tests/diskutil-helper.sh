@@ -8,18 +8,27 @@
 # First: scripts/tests/diskutil-app.sh build && ... polkit-on && ... sticks
 #   bin/forge run scripts/tests/diskutil-helper.sh
 set -u
-T=/tmp/g4du
+T=${G4DU_DIR:-/tmp/g4du}
 S=$T/sticks
-H=/usr/libexec/g4-diskutil-helper
+H=${G4DU_HELPER:-/usr/libexec/g4-diskutil-helper}
 PROD=$T/build/g4-diskutil-helper
 ISO=$T/images/g4linux-27-test.iso
 ok=0; bad=0
 pass() { echo "PASS  $*"; ok=$((ok + 1)); }
 fail() { echo "FAIL  $*"; bad=$((bad + 1)); }
+# Which disk it's to be done to, as the app says it (apps/diskutil/ident.h): the last
+# argument of everything but disc-info. (diskutil-identity.sh has what a wrong one does.)
+ident() {
+	local d=/sys/class/block/${1##*/} part=""
+	[ -f "$1" ] && { echo "file-$(stat -c %i "$1")"; return; }
+	[ -e "$d/diskseq" ] || [ -e "$d/partition" ] || { echo none; return; }
+	[ -e "$d/partition" ] && { part="@$(cat "$d/start")+$(cat "$d/size")"; d=$(dirname "$(readlink -f "$d")"); }
+	echo "$(cat "$d/diskseq"):$(($(cat "$d/size") * 512)):$part"
+}
 # run ARGS...: pkexec the helper (input from $IN); exit status in $st, stdout in $out, stderr in $msg
-run() { out=$(pkexec --disable-internal-agent $H "$@" 2>$T/err < "${IN:-/dev/null}"); st=$?; msg=$(tail -1 $T/err); }
+run() { local id=(); [ "$1" = disc-info ] || id=("id=$(ident "$2")"); out=$(pkexec --disable-internal-agent $H "$@" "${id[@]}" 2>$T/err < "${IN:-/dev/null}"); st=$?; msg=$(tail -1 $T/err); }
 # prod ARGS...: the helper as installed (not the test build), as pkexec would start it
-prod() { msg=$(sudo env -i PKEXEC_UID=$(id -u) $PROD "$@" 2>&1 < "${IN:-/dev/null}" >/dev/null); st=$?; }
+prod() { msg=$(sudo env -i PKEXEC_UID=$(id -u) $PROD "$@" "id=$(ident "$2")" 2>&1 < "${IN:-/dev/null}" >/dev/null); st=$?; }
 asked() { sleep .3; sudo journalctl -t g4du-test --since "-60s" --no-pager -o cat 2>/dev/null | grep diskutil | tail -1; }
 loopof() { losetup -j "$S/$1.img" | cut -d: -f1 | head -1; }
 L2=$(loopof "SanDisk Cruzer Blade"); L3=$(loopof "Kingston DataTraveler"); L4=$(loopof "SD Card")
@@ -43,7 +52,7 @@ other=$(losetup -a | grep -v "$S" | cut -d: -f1 | head -1)
 if [ -n "$other" ]; then
 	run erase $other mbr fat32 X; [ $st = 1 ] && pass "erase $other (someone else's) refused: $msg" || fail "erase $other: $st $msg"
 else
-	echo "skip  (no other loop device in the VM now)"
+	echo "SKIP  (no other loop device in the VM now)"; skipped=1
 fi
 
 echo "== refusals: names and arguments"
@@ -79,7 +88,7 @@ prod erase $L4 mbr fat32 X;      [ $st = 1 ] && [[ $msg == *"isn't a disk Disk U
 IN=$ISO prod restore $L4 verify; [ $st = 1 ] && pass "installed helper refuses restore to $L4" || fail "prod restore: $st $msg"
 IN=$ISO prod burn $S/Combo.cdr.disc 0; [ $st = 1 ] && pass "installed helper refuses a file as a disc drive: $msg" || fail "prod disc: $st $msg"
 prod erase /dev/vda gpt ext4 X;  [ $st = 1 ] && pass "installed helper refuses /dev/vda" || fail "prod vda: $st $msg"
-msg=$($PROD erase $L4 mbr fat32 X 2>&1); st=$?
+msg=$($PROD erase $L4 mbr fat32 X "id=$(ident $L4)" 2>&1); st=$?
 [ $st = 1 ] && [[ $msg == *"pkexec"* ]] && pass "refuses to run except as root through pkexec" || fail "no pkexec: $st $msg"
 
 echo "== erase"
@@ -152,15 +161,17 @@ rm -f $S/Disc.cdrw.disc $S/Sim.cdr.disc
 echo "== stopping when Disk Utility goes"
 head -c 60000000 /dev/urandom > $T/images/sixty.img
 set -o pipefail
-pkexec --disable-internal-agent $H restore $L4 verify < $T/images/sixty.img 2>/dev/null | head -c 20 > /dev/null; st=${PIPESTATUS[0]}
+pkexec --disable-internal-agent $H restore $L4 verify "id=$(ident $L4)" < $T/images/sixty.img 2>/dev/null | head -c 20 > /dev/null; st=${PIPESTATUS[0]}
 set +o pipefail
 sleep 1
 [ "$st" = 3 ] && pass "restore stops (exit 3) when its listener goes" || fail "stop: $st"
 sudo tail -1 $S/helper.log | grep -q "stopped" && pass "and the log says so" || fail "log: $(sudo tail -1 $S/helper.log)"
-pgrep -f "^/usr/libexec/g4-diskutil-helper" >/dev/null && fail "helper still running" || pass "nothing left running"
+pgrep -f "^$H " >/dev/null && fail "helper still running" || pass "nothing left running"
 rm -f $T/images/sixty.img
 
 echo "== the log"
 sudo grep -c "asked by $(id -un)" $S/helper.log | xargs -I{} echo "log lines naming who asked: {}"
 sudo grep -q "erase .*started" $S/helper.log && sudo grep -q "restore .*done" $S/helper.log && pass "the log has each task's start and end" || fail "log"
-echo "== $ok passed, $bad failed"
+echo "== $ok passed, $bad failed${skipped:+, ANOTHER LOOP DEVICE SKIPPED}"
+[ $bad = 0 ] || exit 1
+[ -z "${skipped:-}" ] || exit 77     # (nothing failed, but not all of it was tested)
