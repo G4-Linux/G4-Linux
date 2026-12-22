@@ -330,18 +330,27 @@ void merge_events(icalcomponent *root, GPtrArray *evs, icalcomponent *from)
 	gboolean series = FALSE;
 	for (guint i = 0; i < evs->len; i++)
 		series |= !is_override(evs->pdata[i]);
+	/* (an occurrence that's new here is told of as its series is) */
+	icalcomponent *like = NULL;
+	for (icalcomponent *c = icalcomponent_get_first_component(root, ICAL_VEVENT_COMPONENT); c;
+	     c = icalcomponent_get_next_component(root, ICAL_VEVENT_COMPONENT))
+		if (!like || (is_override(like) && !is_override(c)))
+			like = c;
 	g_autoptr(GPtrArray) add = g_ptr_array_new();
 	for (guint i = 0; i < evs->len; i++) {
 		icalcomponent *n = icalcomponent_new_clone(evs->pdata[i]), *was = match(root, evs->pdata[i], from);
-		if (was) {
+		icalcomponent *own = was ? was : like;
+		if (own) {
 			drop_all(n, ICAL_VALARM_COMPONENT);
-			for (icalcomponent *a = icalcomponent_get_first_component(was, ICAL_VALARM_COMPONENT); a;
-			     a = icalcomponent_get_next_component(was, ICAL_VALARM_COMPONENT))
+			for (icalcomponent *a = icalcomponent_get_first_component(own, ICAL_VALARM_COMPONENT); a;
+			     a = icalcomponent_get_next_component(own, ICAL_VALARM_COMPONENT))
 				icalcomponent_add_component(n, icalcomponent_new_clone(a));
-			if (!series) {
-				icalcomponent_remove_component(root, was);
-				icalcomponent_free(was);
-			}
+		}
+		if (was && !series) {
+			if (was == like)
+				like = n;
+			icalcomponent_remove_component(root, was);
+			icalcomponent_free(was);
 		}
 		g_ptr_array_add(add, n);
 	}
@@ -410,7 +419,12 @@ static gboolean take_out(Inv *in, GError **err)
 	icalcomponent *m = event_master(in->have);
 	if (!is_override(in->first) || !m || is_override(m))
 		return event_delete(in->have, err);
-	gboolean allday = icalproperty_get_dtstart(icalcomponent_get_first_property(m, ICAL_DTSTART_PROPERTY)).is_date;
+	icalproperty *start = icalcomponent_get_first_property(m, ICAL_DTSTART_PROPERTY);
+	if (!start) {
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The event in your calendar is damaged: it doesn’t say when it starts.");
+		return FALSE;
+	}
+	gboolean allday = icalproperty_get_dtstart(start).is_date;
 	for (guint i = 0; i < in->evs->len; i++) {
 		icalcomponent *was = match(in->have->root, in->evs->pdata[i], in->root);
 		if (was) {

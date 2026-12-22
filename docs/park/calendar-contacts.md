@@ -86,4 +86,6 @@ They're tested on the forge VM against a local Radicale, with made-up test users
 - Only the organizer an event already has can change or cancel it, never with an older SEQUENCE; a guest answers only for
   the address the message came from (which mail itself doesn't prove), and only if they were invited.
 - ORGANIZER is kept with SCHEDULE-AGENT=CLIENT, so that a CalDAV server doesn't send a second answer. The reply is without it.
-- `scripts/tests/calendar-invite.py G4-CALENDAR`.
+- Tests: `scripts/tests/calendar-invite.py G4-CALENDAR`; `scripts/tests/mail-invite.sh BAR-TEST DIR` (the bar, with a screen).
+- A save first checks that the file is the one that was read (`event_current`): Mail's `--answer` and syncing write the same files, and
+  the window hears of it up to a second later.

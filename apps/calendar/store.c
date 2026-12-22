@@ -915,8 +915,39 @@ static void stamp(icalcomponent *root)
 	}
 }
 
+static gboolean read_again(gpointer dir)
+{
+	store_reload_dir(dir);
+	if (watch_changed)
+		watch_changed();
+	return G_SOURCE_REMOVE;
+}
+
+/* E can be changed, and its file is the one that was read: Mail (an answer to an invitation) and syncing write here too,
+ * and a window hears of it a moment later. FALSE: it isn't; it's read again soon, and E is gone then. */
+gboolean event_current(Event *e, GError **err)
+{
+	if (!calendar_writable(e->cal)) {
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "The calendar “%s” can’t be changed.", e->cal ? e->cal->name : "");
+		return FALSE;
+	}
+	gint64 mtime = 0, size = 0;
+	if (!e->mtime || !e->cal->dir)          /* (new: not written yet) */
+		return TRUE;
+	gboolean there = stat_file(e->cal->dir, e->file, &mtime, &size);
+	if (there && mtime == e->mtime && size == e->size)
+		return TRUE;
+	g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_FAILED, there ? "This event has just been changed by Mail or by syncing. Look at it, then make your change again."
+		    : "This event has just been deleted by Mail or by syncing.");
+	e->mtime = -1;                          /* (read again even if it looks the same) */
+	g_idle_add_full(G_PRIORITY_DEFAULT, read_again, g_strdup(e->cal->dir), g_free);
+	return FALSE;
+}
+
 gboolean event_save(Event *e, GError **err)
 {
+	if (!event_current(e, err))
+		return FALSE;
 	if (!e->root || !e->cal->dir) {
 		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The event can't be saved.");
 		return FALSE;
@@ -1007,6 +1038,11 @@ Event *event_from_root(Calendar *c, icalcomponent *root, GError **err)
 gboolean event_delete(Event *e, GError **err)
 {
 	Calendar *c = e->cal;
+	/* (syncing would only bring it back) */
+	if (!calendar_writable(c)) {
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "The calendar “%s” can’t be changed.", c ? c->name : "");
+		return FALSE;
+	}
 	g_autofree char *path = g_build_filename(c->dir, e->file, NULL);
 	undo_mark(e);
 	if (g_unlink(path) != 0 && errno != ENOENT) {

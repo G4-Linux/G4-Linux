@@ -201,6 +201,7 @@ Event *event_from_root(Calendar *c, icalcomponent *root, GError **err);
 icalcomponent *event_root(Event *e);    /* read the file if not read */
 icalcomponent *event_master(Event *e);  /* the VEVENT without RECURRENCE-ID */
 /* After changing e->root: write the file and update the event's quick fields. */
+gboolean event_current(Event *e, GError **err);         /* not changed by another program since it was read */
 gboolean event_save(Event *e, GError **err);
 gboolean event_delete(Event *e, GError **err);
 gboolean event_move_to(Event *e, Calendar *to, GError **err);

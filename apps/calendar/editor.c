@@ -34,6 +34,7 @@ void editor_event_gone(Event *e)
 	if (ed && ed->occ.ev == e) {
 		ed->gone = TRUE;
 		gtk_popover_popdown(GTK_POPOVER(ed->pop));
+		window_status("The event you had open was changed by Mail or by syncing. Open it again to see it.", TRUE);
 	}
 }
 
@@ -66,14 +67,14 @@ gboolean delete_occ(GtkWindow *parent, Occ *o)
 {
 	if (!o->ev || !calendar_writable(o->ev->cal))
 		return FALSE;
+	GError *err = NULL;
 	int scope = SCOPE_ALL;
 	if (o->ev->recurs) {
 		scope = ask_scope(parent, TRUE);
 		if (scope < 0)
 			return FALSE;
 	}
-	GError *err = NULL;
-	if (!occ_delete(o, scope, &err)) {
+	if (!event_current(o->ev, &err) || !occ_delete(o, scope, &err)) {
 		window_status(err ? err->message : "The event couldn't be deleted.", TRUE);
 		g_clear_error(&err);
 		return FALSE;
@@ -132,6 +133,13 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 			return;
 		}
 	}
+	GError *err = NULL;
+	if (!event_current(e, &err)) {
+		window_status(err->message, TRUE);
+		g_error_free(err);
+		window_refresh();
+		return;
+	}
 	undo_begin();
 	undo_mark(e);
 	Event *split = NULL;
@@ -147,7 +155,6 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 		place(c, o, e, ns, ne, allday, master);
 	if (!allday)
 		ensure_vtimezone(event_root(e));
-	GError *err = NULL;
 	if (!event_save(e, &err) || (split && !event_save(split, &err))) {
 		window_status(err->message, TRUE);
 		g_error_free(err);
@@ -284,6 +291,12 @@ static void commit(Ed *e)
 		if (scope < 0)
 			return;
 	}
+	GError *err = NULL;
+	if (!event_current(ev, &err)) {
+		window_status(err->message, TRUE);
+		g_error_free(err);
+		return;
+	}
 	undo_begin();
 	undo_mark(ev);
 	Event *split = NULL;
@@ -310,12 +323,10 @@ static void commit(Ed *e)
 		event_set_alert(c, alert, allday);
 	if (!allday)
 		ensure_vtimezone(event_root(ev));
-	GError *err = NULL;
 	if (!event_save(ev, &err) || (split && !event_save(split, &err))) {
 		window_status(err->message, TRUE);
 		g_clear_error(&err);
-	}
-	if (moved_cal && !event_move_to(split ? split : ev, e->cal, &err)) {
+	} else if (moved_cal && !event_move_to(split ? split : ev, e->cal, &err)) {
 		window_status(err->message, TRUE);
 		g_clear_error(&err);
 	}

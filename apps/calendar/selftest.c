@@ -5,6 +5,7 @@
  * "Self Test", which it takes away afterwards. For the test scripts; prints PASS or
  * FAIL for each check. */
 #include "cal.h"
+#include <glib/gstdio.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -156,7 +157,46 @@ int self_test(void)
 	g_file_get_contents(path, &text, NULL, NULL);
 	check("written with its zone, and the zone's rules", text && strstr(text, "DTSTART;TZID=Pacific/Auckland:20270301T090000") &&
 						     strstr(text, "BEGIN:VTIMEZONE") && strstr(text, "TZID:Pacific/Auckland"));
+	/* Another program (Mail's g4-calendar --answer) writes it: a change made here before that's heard of isn't put over it. */
 	g_autoptr(GError) err = NULL;
+	g_autofree char *theirs = NULL, *now = NULL;
+	{
+		GString *g = g_string_new(text);
+		g_string_replace(g, "SUMMARY:Weekly", "SUMMARY:Theirs", 0);     /* (as long as it was) */
+		theirs = g_string_free(g, FALSE);
+	}
+	store_watch(NULL);
+	g_file_set_contents(path, theirs, -1, NULL);
+	icalcomponent_set_summary(event_master(e), "Mine");
+	gboolean saved = event_save(e, &err);
+	g_file_get_contents(path, &now, NULL, NULL);
+	check("not saved over another program's change", !saved && err && !g_strcmp0(now, theirs));
+	g_clear_error(&err);
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	e = event_find_uid(uid);
+	check("and theirs is read", e && !g_strcmp0(icalcomponent_get_summary(event_master(e)), "Theirs"));
+	/* and one that's only waited for */
+	g_file_set_contents(path, text, -1, NULL);
+	for (gint64 end = g_get_monotonic_time() + 5 * G_USEC_PER_SEC; g_get_monotonic_time() < end;) {
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(20000);
+		e = event_find_uid(uid);
+		if (e && !g_strcmp0(icalcomponent_get_summary(event_master(e)), "Weekly"))
+			break;
+	}
+	check("a change is noticed by itself", e && !g_strcmp0(icalcomponent_get_summary(event_master(e)), "Weekly"));
+	g_unlink(path);
+	check("nor one it deleted brought back", e && !event_save(e, &err) && !g_file_test(path, G_FILE_TEST_EXISTS));
+	g_clear_error(&err);
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	c->readonly = TRUE;
+	Event *ro = c->events->len ? c->events->pdata[0] : NULL;
+	check("a calendar that can't be changed isn't", ro && !event_delete(ro, &err) && err && strstr(err->message, "can’t be changed") && !event_save(ro, NULL));
+	g_clear_error(&err);
+	c->readonly = FALSE;
+
 	vdir_delete(c->dir, &err);
 	printf("self-test: %d passed, %d failed\n", passed, failed);
 	return failed ? 1 : 0;

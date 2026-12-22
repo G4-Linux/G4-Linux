@@ -150,5 +150,32 @@ fair = itip("PUBLISH", event(uid="fair", title="Fair", org=None, guests=()))
 check(tell(fair)["state"] == "here", "and is known to be there")
 check(tell(itip("CANCEL", event(uid="fair", org="eve@example.com", guests=())))["state"] == "other" and
       answer("remove", itip("CANCEL", event(uid="fair", org=None, guests=())))[0] != 0 and len(having("fair")) == 1, "nobody can cancel it by mail")
+
+# ---- One's own alerts, on occurrences that are new here; calendars and events that can't be changed ----
+al = lambda t: f"BEGIN:VALARM\nACTION:AUDIO\nTRIGGER:{t}\nEND:VALARM\n"
+yoga = event(uid="yoga", title="Yoga", extra="RRULE:FREQ=WEEKLY;COUNT=6\n" + al("-PT5M"))
+answer("accepted", itip("REQUEST", yoga))
+f = [p for p, t in files().items() if "UID:yoga" in t][0]
+t = re.sub(r"TRIGGER[^\r]*", "TRIGGER:-PT45M", f.read_bytes().decode()) if "VALARM" in f.read_bytes().decode() else \
+    f.read_bytes().decode().replace("END:VEVENT", "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Yoga\r\nTRIGGER:-PT45M\r\nEND:VALARM\r\nEND:VEVENT")
+f.write_bytes(t.encode())
+moved = event(uid="yoga", title="Yoga", start="20270121T190000", end="20270121T200000", seq=1,
+              extra="RECURRENCE-ID;TZID=Pacific/Auckland:20270121T180000\n" + al("-PT5M"))
+c, _, err = answer("accepted", itip("REQUEST", moved))
+y = having("yoga")[0]
+check(c == 0 and y.count("BEGIN:VEVENT") == 2 and y.count("PT45M") == 2 and "PT5M" not in y, f"a new occurrence has the series' alerts, not the sender's: {err} {y}")
+f.write_bytes(re.sub(r"(BEGIN:VEVENT(?:(?!RECURRENCE-ID|END:VEVENT).)*?)DTSTART[^\r]*\r\n", r"\1", y, count=1, flags=re.S).encode())
+c, _, err = answer("remove", itip("CANCEL", event(uid="yoga", seq=2, extra="RECURRENCE-ID;TZID=Pacific/Auckland:20270128T180000\n")))
+check(c in (0, 1) and "Sanitizer" not in err, f"a stored series without a start: {c} {err}")
+answer("accepted", itip("REQUEST", event(uid="locked")))
+f = [p for p, t in files().items() if "UID:locked" in t][0]
+ini = f.parent / ".g4sync.ini"
+old = ini.read_bytes() if ini.exists() else None
+ini.write_text("[Collection]\nreadonly=true\n" + (old or b"").decode().replace("[Collection]\n", ""))
+for how, m in (("remove", itip("CANCEL", event(uid="locked", seq=1))), ("declined", itip("REQUEST", event(uid="locked"))),
+               ("accepted", itip("REQUEST", event(uid="locked", seq=1)))):
+    c, out, err = answer(how, m)
+    check(c != 0 and "can\u2019t be changed" in err and not out and having("locked"), f"{how} in a calendar that can't be changed: {c} {err}")
+ini.write_bytes(old) if old is not None else ini.unlink()
 print(f"calendar-invite: {passed} passed, {failed} failed   ({home})")
 sys.exit(bool(failed))

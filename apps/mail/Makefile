@@ -56,7 +56,7 @@ g4-mail: $(OBJ) $(KC_OBJ)
 kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(OBJ) test.o: mail.h Makefile
+$(OBJ) test.o bar-test.o: mail.h Makefile
 viewer.o: web.h
 compose.o: textundo.h spell.h
 
@@ -69,6 +69,10 @@ g4-mail-web.so: web.c web.h Makefile
 mail-test: $(CORE:.c=.o) test.o $(KC_OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(CORE:.c=.o) test.o $(KC_OBJ) $(LDLIBS)
 
+# The invitation bar's: bar-test.c stands in for the rest (scripts/tests/mail-invite.sh, with a screen).
+bar-test: util.o mime.o build.o invite.o bar-test.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ util.o mime.o build.o invite.o bar-test.o $(LDLIBS)
+
 check: mail-test
 	./mail-test mime
 
@@ -79,6 +83,6 @@ install: g4-mail $(WEB)
 	install -Dm644 oauth.conf $(DESTDIR)$(PREFIX)/share/g4linux/mail/oauth.conf
 
 clean:
-	rm -f g4-mail g4-mail-web.so mail-test *.o
+	rm -f g4-mail g4-mail-web.so mail-test bar-test *.o
 
 .PHONY: all check install clean
