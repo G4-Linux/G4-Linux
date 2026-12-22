@@ -38,11 +38,30 @@ void rounded(cairo_t *cr, double x, double y, double w, double h, double r)
 	cairo_close_path(cr);
 }
 
+/* How much larger all of Disk Utility's text is: as much as Settings' text size says, and no more than the screen has room
+ * for. A sheet hangs in its window, so its buttons can only be reached if it fits: at 1.3 the tallest and the widest do on a
+ * screen of 1024 x 768, and on a larger one so does as much more. */
+static double text_k = 1;
+
+double text_scale(void) { return text_k; }
+
+void text_scale_set(void)
+{
+	GdkDisplay *d = gdk_display_get_default();
+	GdkWindow *w = main_window() ? gtk_widget_get_window(GTK_WIDGET(main_window())) : NULL;
+	GdkMonitor *m = w ? gdk_display_get_monitor_at_window(d, w) : gdk_display_get_primary_monitor(d);
+	GdkRectangle r = {0, 0, 1024, 768};
+	if (m || (m = gdk_display_get_monitor(d, 0)))
+		gdk_monitor_get_geometry(m, &r);
+	double wanted = gdk_screen_get_resolution(gdk_screen_get_default()) / 96, room = 1.3 * MIN(r.width / 1024.0, r.height / 768.0);
+	text_k = MAX(1, MIN(wanted, room));
+}
+
 double text_at(GtkWidget *w, cairo_t *cr, const char *s, double x, double y, int px, int weight, guint32 c, double align, double maxw)
 {
 	PangoLayout *l = gtk_widget_create_pango_layout(w, s);
 	PangoFontDescription *d = pango_font_description_from_string("Inter");
-	pango_font_description_set_absolute_size(d, px * PANGO_SCALE);
+	pango_font_description_set_absolute_size(d, px * text_k * PANGO_SCALE);
 	pango_font_description_set_weight(d, weight);
 	pango_layout_set_font_description(l, d);
 	if (maxw > 0) {

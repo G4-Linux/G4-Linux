@@ -23,6 +23,7 @@ static const char *CSS =
 	"window.g4-diskutil { background-color: @g4_window; }"
 	".g4-diskutil label, .g4-diskutil button, .g4-diskutil entry, .g4-diskutil treeview, .g4-diskutil combobox {"
 	"  font-family: Inter; font-size: 13px; }"
+	".g4-diskutil spinbutton { font-size: 13px; }"
 	".g4-diskutil label { color: @g4_text; }"
 	".g4-diskutil label:disabled { color: @g4_text_disabled; }"
 	/* The toolbar and sidebar are the theme's (.g4-toolbar, .g4-sidebar): each tool a button with its name below */
@@ -69,7 +70,8 @@ static const char *CSS =
 	".g4-diskutil .du-info-list label.du-key { color: @g4_text_secondary; }"
 	".g4-diskutil expander title label { font-size: 12px; }";
 
-static int width = 900, height = 580;
+static int width, height;       /* (--size) */
+static GtkCssProvider *css;
 static char *select_dev, *open_sheet;
 
 static gboolean do_open_sheet(gpointer u)
@@ -82,6 +84,39 @@ static gboolean do_open_sheet(gpointer u)
 #endif
 	window_open_sheet(open_sheet);
 	return G_SOURCE_REMOVE;
+}
+
+/* CSS, with every text size in it (px, or pt at 96 to the inch) as much larger as text_scale() says */
+static void css_load(void)
+{
+	GString *o = g_string_new(NULL);
+	const char *key = "font-size: ", *p = CSS, *f;
+	while ((f = strstr(p, key))) {
+		char *unit, n[G_ASCII_DTOSTR_BUF_SIZE];
+		f += strlen(key);
+		g_string_append_len(o, p, f - p);
+		double size = g_ascii_strtod(f, &unit) * (g_str_has_prefix(unit, "pt") ? 96 / 72.0 : 1);
+		g_string_append_printf(o, "%s%s", g_ascii_formatd(n, sizeof n, "%.2f", size * text_scale()), "px");
+		p = unit + 2;
+	}
+	g_string_append(o, p);
+	gtk_css_provider_load_from_data(css, o->str, -1, NULL);
+	g_string_free(o, TRUE);
+}
+
+/* The window for that text: 900 x 580, and as much more as larger text needs, where the screen has the room. */
+static void window_room(int *w, int *h)
+{
+	double k = text_scale();
+	*w = (int)(900 * MAX(1, k / 1.3));
+	*h = (int)(580 * (1 + 0.4 * (k - 1)));
+	GdkMonitor *m = gdk_display_get_primary_monitor(gdk_display_get_default());
+	if (m || (m = gdk_display_get_monitor(gdk_display_get_default(), 0))) {
+		GdkRectangle r;
+		gdk_monitor_get_workarea(m, &r);
+		*w = CLAMP(r.width - 4, 900, *w);
+		*h = CLAMP(r.height - 32, 580, *h);      /* (its title bar) */
+	}
 }
 
 static gboolean theme_later(gpointer u)
@@ -98,6 +133,19 @@ static void on_theme_changed(GObject *o, GParamSpec *ps, gpointer u)
 	(void)ps;
 	(void)u;
 	g_idle_add(theme_later, NULL);
+}
+
+/* Another text size in Settings, or another screen: less room, perhaps */
+static void on_text_room(gpointer u)
+{
+	int w, h, now_w, now_h;
+	text_scale_set();
+	css_load();
+	window_room(&w, &h);
+	gtk_window_get_size(main_window(), &now_w, &now_h);
+	if (now_w < w || now_h < h)
+		gtk_window_resize(main_window(), MAX(w, now_w), MAX(h, now_h));
+	on_theme_changed(NULL, NULL, u);
 }
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
@@ -130,14 +178,18 @@ static void activate(GtkApplication *a, gpointer u)
 	}
 	gdk_set_program_class("Disk Utility");   /* WM_CLASS ("g4-diskutil", "Disk Utility"): the menu bar's name */
 	g4_colour_fallback();
-	GtkCssProvider *p = gtk_css_provider_new();
-	gtk_css_provider_load_from_data(p, CSS, -1, NULL);
-	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),
+	text_scale_set();
+	css = gtk_css_provider_new();
+	css_load();
+	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-	g_object_unref(p);
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(on_theme_changed), NULL);
 	g_signal_connect(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(on_theme_changed), NULL);   /* (a switch, by libg4-appearance) */
+	if (!width)
+		window_room(&width, &height);
 	window_new(width, height);
+	g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(on_text_room), NULL);
+	g_signal_connect_swapped(gdk_screen_get_default(), "monitors-changed", G_CALLBACK(on_text_room), NULL);
 	if (select_dev)
 		window_select(select_dev);
 	if (open_sheet)

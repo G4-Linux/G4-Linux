@@ -8,6 +8,7 @@
  * What can't be done to the chosen disk is greyed out, with the reason in its tooltip;
  * the disk G4 Linux is running from says so under its name, with a lock. */
 #include "diskutil.h"
+#include <math.h>
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
 #include <string.h>
@@ -355,22 +356,22 @@ static gboolean bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		}
 	}
 	cairo_restore(cr);
-	/* The legend, three to a row as the Mac sets it out */
-	double col = BW / 3, y = H + 16;
+	/* The legend, three to a row */
+	double col = BW / 3, y = H + 16, k = text_scale(), row = round(46 * k);
 	for (guint i = 0; i < segs->len; i++) {
 		Seg *s = &g_array_index(segs, Seg, i);
-		double lx = x0 + (i % 3) * col, ly = y + (i / 3) * 46;
-		rounded(cr, lx + .5, ly + 3.5, 11, 11, 3);
+		double lx = x0 + (i % 3) * col, ly = y + (i / 3) * row;
+		rounded(cr, lx + .5, ly + round(9 * k) - 5.5, 11, 11, 3);
 		set_rgb(cr, s->outline ? base : s->rgb, 1);
 		cairo_fill_preserve(cr);
 		set_rgb(cr, s->outline ? edge : s->rgb, 1);
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
 		text_at(w, cr, s->name, lx + 20, ly, 13, 600, theme_rgb("g4_text", 0x1d1d1f), 0, col - 26);
-		text_at(w, cr, s->value, lx + 20, ly + 19, 13, 400, theme_rgb("g4_text_secondary", 0x6e6e73), 0, col - 26);
+		text_at(w, cr, s->value, lx + 20, ly + round(19 * k), 13, 400, theme_rgb("g4_text_secondary", 0x6e6e73), 0, col - 26);
 	}
 	int rows = (int)(segs->len + 2) / 3;
-	int want = (int)(H + 16 + rows * 46 - 6);
+	int want = (int)(H + 16 + rows * row - 6);
 	if (gtk_widget_get_allocated_height(w) != want)
 		gtk_widget_set_size_request(w, -1, want);
 	free_segs(segs);
@@ -1261,6 +1262,8 @@ void info_start(const Item *it)
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 300);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), (int)(300 * text_scale()));
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
 	gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);
 	gtk_style_context_add_class(gtk_widget_get_style_context(sw), "du-info-list");
 	GtkWidget *g = gtk_grid_new();

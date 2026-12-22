@@ -8,6 +8,7 @@
  * the file system can be resized (udisks says which). Master Boot Record and GUID maps
  * only: udisks can't change an Apple Partition Map (erase the disk with a new map). */
 #include "diskutil.h"
+#include <math.h>
 #include <string.h>
 
 #define MB (1000ULL * 1000ULL)
@@ -187,15 +188,16 @@ static void slots_build(Part *p)
 static gboolean map_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	Part *p = u;
-	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w) - 4, minw = 26, gap = 3;
+	double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w) - 4, minw = 26, gap = 3, k = text_scale();
 	guint n = p->slots ? p->slots->len : 0;
+	gtk_widget_set_size_request(w, 440, (int)round(60 * k));       /* (again, when the text size is changed) */
 	if (!n) {
 		rounded(cr, 1.5, 1.5, W - 3, H, 6);
 		set_rgb(cr, 0xffffff, 1);
 		cairo_fill_preserve(cr);
 		set_rgb(cr, 0xb9b9be, 1);
 		cairo_stroke(cr);
-		text_at(w, cr, p->table ? "No volumes" : "No partition map", W / 2, H / 2 - 8, 13, 500, 0x86868b, .5, 0);
+		text_at(w, cr, p->table ? "No volumes" : "No partition map", W / 2, H / 2 - 8 * k, 13, 500, 0x86868b, .5, 0);
 		return FALSE;
 	}
 	/* Each in proportion, the smallest still wide enough to click */
@@ -240,8 +242,8 @@ static gboolean map_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		guint32 tc = s->free || s->colour == 0xffcc00 ? 0x1d1d1f : 0xffffff;
 		g_autofree char *size = fmt_size(s->size);
 		if (sw > 64) {
-			text_at(w, cr, s->free ? "Free space" : s->name, x + 10, H / 2 - 16, 13, 600, tc, 0, sw - 18);
-			text_at(w, cr, size, x + 10, H / 2 + 1, 12, 400, tc, 0, sw - 18);
+			text_at(w, cr, s->free ? "Free space" : s->name, x + 10, H / 2 - 16 * k, 13, 600, tc, 0, sw - 18);
+			text_at(w, cr, size, x + 10, H / 2 + k, 12, 400, tc, 0, sw - 18);
 		}
 		x += sw + gap;
 	}
@@ -1044,7 +1046,7 @@ void partition_start(const Item *it)
 	p->sheet = s;
 	GtkWidget *body = sheet_body(s);
 	p->map = gtk_drawing_area_new();
-	gtk_widget_set_size_request(p->map, 440, 60);
+	gtk_widget_set_size_request(p->map, 440, (int)round(60 * text_scale()));
 	gtk_widget_add_events(p->map, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(p->map, "draw", G_CALLBACK(map_draw), p);
 	g_signal_connect(p->map, "button-press-event", G_CALLBACK(map_press), p);
@@ -1075,8 +1077,12 @@ void partition_start(const Item *it)
 	p->expander = gtk_expander_new("Show Details");
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_style_context_add_class(gtk_widget_get_style_context(sw), "du-log");
-	gtk_widget_set_size_request(sw, 440, 90);
+	/* (90 high where there's room; it gives way where there isn't, so that Done stays in the window) */
+	gtk_widget_set_size_request(sw, 440, 20);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 88);
 	p->log_view = gtk_text_view_new();
+	gtk_widget_set_size_request(p->log_view, -1, 88);
 	gtk_text_view_set_editable(GTK_TEXT_VIEW(p->log_view), FALSE);
 	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(p->log_view), GTK_WRAP_WORD_CHAR);
 	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(p->log_view), 6);

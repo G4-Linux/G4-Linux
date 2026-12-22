@@ -115,6 +115,8 @@ void draw_disk_outline(cairo_t *cr, const Item *it, double x, double y, double s
 GdkPixbuf *sidebar_icon(const Item *it, int size);
 void draw_app_icon(cairo_t *cr, double s);
 guint32 fs_colour(const Item *v);
+double text_scale(void);                /* 1, or more when Settings has a larger text size */
+void text_scale_set(void);              /* (again, when that or the screen has changed) */
 double text_at(GtkWidget *w, cairo_t *cr, const char *s, double x, double y, int px, int weight, guint32 c, double align, double maxw);
 
 /* ---- The window (window.c) ---- */
