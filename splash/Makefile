@@ -26,10 +26,13 @@ test: test-render.c g4-splash.c mark.h words.h
 test-colour: test-colour.c g4-splash.c mark.h
 	$(CC) $(CFLAGS) -Wno-unused-function -fsanitize=address,undefined -o $@ test-colour.c $(LDLIBS) && ./$@
 
+test-quiet: test-quiet.c g4-splash.c mark.h
+	$(CC) $(CFLAGS) -Wno-unused-function -fsanitize=address,undefined -o $@ test-quiet.c $(LDLIBS) && ./$@
+
 install: g4-splash
 	install -Dm755 g4-splash $(DESTDIR)$(PREFIX)/bin/g4-splash
 
 clean:
-	rm -f g4-splash mkwords words.h test-render test-colour *.ppm
+	rm -f g4-splash mkwords words.h test-render test-colour test-quiet *.ppm
 
-.PHONY: test test-colour install clean
+.PHONY: test test-colour test-quiet install clean

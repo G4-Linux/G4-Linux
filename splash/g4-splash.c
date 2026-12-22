@@ -372,6 +372,10 @@ static void release_console(int show_text)
 
 /* ---- How far the boot has got: OpenRC's own records ---- */
 
+#ifndef RC_DIR
+#define RC_DIR "/run/openrc"
+#endif
+
 static int count_dir(const char *path)
 {
 	DIR *d = opendir(path);
@@ -411,21 +415,38 @@ static double boot_progress(int *done)
 		*done = 0;
 		return installing;
 	}
-	int started = count_dir("/run/openrc/started");
+	int started = count_dir(RC_DIR "/started");
 	char level[32] = "";
-	FILE *f = fopen("/run/openrc/softlevel", "r");
+	FILE *f = fopen(RC_DIR "/softlevel", "r");
 	if (f) {
 		if (fgets(level, sizeof level, f))
 			level[strcspn(level, "\n")] = 0;
 		fclose(f);
 	}
 	struct stat st;
-	*done = stat("/run/openrc/started/display-manager", &st) == 0 ||
-		(strcmp(level, "default") == 0 && count_dir("/run/openrc/starting") == 0 &&
+	*done = stat(RC_DIR "/started/display-manager", &st) == 0 ||
+		(strcmp(level, "default") == 0 && count_dir(RC_DIR "/starting") == 0 &&
 		 started >= planned - 1);
 	if (started >= planned)
 		planned = started + 1;      /* services pulled in by others */
 	return *done ? 1.0 : (double)started / planned;
+}
+
+/* Has the start-up gone quiet at time T? Every service that starts counts as news, so a slow Mac
+ * keeps its picture however long it takes in all; five minutes with none, and the text console is
+ * more use. A disk being checked after a power cut is one service, and says nothing until it is
+ * done: it has half an hour. */
+static int gone_quiet(double t)
+{
+	static int most = -1;
+	static double heard;
+	struct stat st;
+	int started = count_dir(RC_DIR "/started");
+	if (started > most) {
+		most = started;
+		heard = t;
+	}
+	return t - heard > (lstat(RC_DIR "/starting/fsck", &st) == 0 ? 1800 : 300);
 }
 
 static volatile sig_atomic_t stop;
@@ -492,7 +513,7 @@ int main(int argc, char **argv)
 	make_words();
 	draw_all();
 
-	double start = now(), shown = 0, finished_at = 0;
+	double start = now(), shown = 0, finished_at = 0, installed = -1e9;
 	int show_text = 0;
 	while (!stop) {
 		int done = 0;
@@ -533,8 +554,9 @@ int main(int argc, char **argv)
 		 * Software Update installs: that takes as long as it takes.) */
 		double frac;
 		if (update_progress(&frac))
-			start = now();
-		else if ((finished_at && now() - finished_at > 45) || now() - start > 300) {
+			installed = now();
+		else if ((finished_at && now() - finished_at > 45) ||
+			 (gone_quiet(now()) && now() - installed > 300)) {
 			show_text = 1;
 			break;
 		}

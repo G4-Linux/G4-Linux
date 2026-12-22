@@ -23,6 +23,7 @@ __pycache__/
 /splash/mkwords
 /splash/words.h
 /splash/test-colour
+/splash/test-quiet
 /browser/g4-browser
 /browser/compile-blocklists
 /browser/filters/

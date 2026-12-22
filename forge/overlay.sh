@@ -26,7 +26,7 @@ pack() {
   tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
       --exclude="$dir/claude-g4" --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
-      --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" \
+      --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" --exclude="$dir/test-quiet" \
       --exclude="$dir/g4-browser" --exclude="$dir/tools" \
       --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
       -cf - "$dir" "$@" | gzip -9n > "$out.part"
