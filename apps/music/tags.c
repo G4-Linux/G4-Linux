@@ -165,6 +165,8 @@ static void batch_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
 {
 	(void)src; (void)c;
 	Batch *b = data;
+	static GMutex one;         /* (at a time: two that change the same song would each lose what the other changed) */
+	g_mutex_lock(&one);
 	gint64 said = g_get_monotonic_time();
 	for (guint i = 0; i < b->edits->len; i++) {
 		TagEdit *e = b->edits->pdata[i];
@@ -183,6 +185,7 @@ static void batch_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
 			g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, said_progress, b, NULL);
 		}
 	}
+	g_mutex_unlock(&one);
 	g_task_return_boolean(t, TRUE);
 }
 

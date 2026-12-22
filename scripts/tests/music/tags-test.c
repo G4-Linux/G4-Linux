@@ -115,6 +115,24 @@ int main(int argc, char **argv)
 		      is(p, "ARTIST", "Someone"));
 		tag_edit_free(e);
 	}
+	/* Two changes to one song at the same moment: Song Info, while the names that were found for its album are written */
+	g_application_set_default(g_application_new(NULL, G_APPLICATION_NON_UNIQUE));
+	g_autofree char *both = g_build_filename(dir, "s.flac", NULL);
+	int kept = 0;
+	for (int i = 0; i < 10; i++) {
+		g_autofree char *title = g_strdup_printf("Song %d", i), *artist = g_strdup_printf("Singer %d", i);
+		for (int j = 0; j < 2; j++) {
+			GPtrArray *edits = g_ptr_array_new_with_free_func((GDestroyNotify)tag_edit_free);
+			TagEdit *one = tag_edit_new(both);
+			tag_edit_set(one, j ? TAG_ARTIST : TAG_TITLE, j ? artist : title);
+			g_ptr_array_add(edits, one);
+			tags_write(edits, "");
+		}
+		while (tags_writing())
+			g_main_context_iteration(NULL, TRUE);
+		kept += is(both, "TITLE", title) && is(both, "ARTIST", artist);
+	}
+	check("two changes at the same moment, ten times: both stay", "s.flac", kept == 10);
 	/* What can't be changed is left as it was */
 	g_autofree char *no = g_build_filename(dir, "not a song.mp3", NULL), *was = NULL;
 	TagEdit *e = tag_edit_new(no);
