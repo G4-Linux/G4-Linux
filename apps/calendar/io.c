@@ -4,7 +4,8 @@
  * An imported file's events are split, one file per event (with any occurrences changed
  * on their own, which share its UID), each with the VTIMEZONEs its times name. An
  * event already in the calendar with the same UID is replaced: importing a newer copy
- * of a file updates it. Exporting writes a calendar's events into one file. */
+ * of a file updates it. The window says how many were, and Undo takes the whole import
+ * back. Exporting writes a calendar's events into one file. */
 #include "cal.h"
 
 #include <stdlib.h>
@@ -31,8 +32,14 @@ void add_vtimezones(icalcomponent *to, icalcomponent *from, GHashTable *tzids)
 	}
 }
 
-int import_ics(const char *path, Calendar *into, GError **err)
+/* More than this isn't kept for Undo: on a G4 that would take seconds, and megabytes. */
+#define UNDO_EVENTS 2000
+#define UNDO_BYTES (4 << 20)
+
+int import_ics(const char *path, Calendar *into, int *replaced, GError **err)
 {
+	if (replaced)
+		*replaced = 0;
 	if (!calendar_writable(into)) {
 		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("“%s” can't be changed."), into ? into->name : "");
 		return -1;
@@ -78,7 +85,12 @@ int import_ics(const char *path, Calendar *into, GError **err)
 		if (e->uid)
 			g_hash_table_insert(have, e->uid, e);
 	}
-	int count = 0;
+	int count = 0, n = 0;
+	for (guint ci = 0; ci < cals->len; ci++)
+		n += icalcomponent_count_components(cals->pdata[ci], ICAL_VEVENT_COMPONENT);
+	gboolean undo = n <= UNDO_EVENTS && len <= UNDO_BYTES;
+	if (!undo)
+		store_undo_forget();
 	for (guint ci = 0; ci < cals->len; ci++) {
 		icalcomponent *cal = cals->pdata[ci];
 		/* UID -> its VEVENTs */
@@ -127,10 +139,14 @@ int import_ics(const char *path, Calendar *into, GError **err)
 				merge_events(one, g, cal);
 			}
 			g_autofree char *file = old ? g_strdup(old->file) : vdir_item_name(uid, ".ics");
-			g_autofree char *out = g_build_filename(into->dir, file, NULL);
+			g_autofree char *out = g_build_filename(into->dir, file, NULL), *was = NULL;
 			char *text = icalcomponent_as_ical_string_r(one);
-			if (vdir_write(out, text, strlen(text), NULL))
+			gboolean other = replaced && old && g_file_get_contents(out, &was, NULL, NULL) && !dav_same(was, text);
+			if (store_put(out, text, undo)) {
 				count++;
+				if (other)
+					++*replaced;
+			}
 			free(text);
 			icalcomponent_free(one);
 		}
@@ -283,7 +299,7 @@ void import_dialog(GtkWindow *parent, const char *given)
 	while (gtk_events_pending())
 		gtk_main_iteration();
 	GError *err = NULL;
-	int count = import_ics(path, into, &err);
+	int replaced, count = import_ics(path, into, &replaced, &err);
 	if (gw)
 		gdk_window_set_cursor(gw, NULL);
 	if (busy)
@@ -296,7 +312,10 @@ void import_dialog(GtkWindow *parent, const char *given)
 	window_refresh();
 	window_sync(FALSE);
 	g_autofree char *msg = g_strdup_printf(P_("%d event added to “%s”.", "%d events added to “%s”.", count), count, into->name);
-	window_status(msg, FALSE);
+	g_autofree char *also = g_strdup_printf(P_("%d replaced an event that was already there.",
+						   "%d replaced events that were already there.", replaced), replaced);
+	g_autofree char *both = g_strconcat(msg, " ", also, NULL);
+	window_status_stays(replaced ? both : msg);
 }
 
 void export_dialog(GtkWindow *parent, Calendar *c)

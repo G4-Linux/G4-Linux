@@ -82,7 +82,7 @@ static int import_file(void)
 	for (int i = 0; opt_import[i]; i++) {
 		GError *err = NULL;
 		gint64 t0 = g_get_monotonic_time();
-		int n = import_ics(opt_import[i], c, &err);
+		int n = import_ics(opt_import[i], c, NULL, &err);
 		if (n < 0) {
 			g_printerr("g4-calendar: %s: %s\n", opt_import[i], err->message);
 			g_error_free(err);

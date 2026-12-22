@@ -219,6 +219,8 @@ void event_gone(Event *e, gboolean deleted);    /* the store is about to free e 
 /* Undo and redo (fileundo.h): what's written or deleted before the main loop's next turn is one step. */
 void store_undo_start(void);            /* (a window's) */
 FileUndoResult store_undo(gboolean redo);
+gboolean store_put(const char *path, const char *text, gboolean undo);  /* an imported event's file */
+void store_undo_forget(void);           /* something comes that can't be undone */
 /* For the daemon: a fresh look at everything. */
 void store_free_all(void);
 
@@ -281,6 +283,7 @@ void window_go(gint64 day, ViewKind v); /* show this day, in this view */
 void window_select(const Occ *o);
 void window_calendar_gone(Calendar *c); /* the store is about to free c */
 void window_status(const char *msg, gboolean error);
+void window_status_stays(const char *msg);              /* the end of the sync that's going on doesn't take it away */
 void window_sync(gboolean force);
 void window_open_ics(GFile *f);         /* from Files: import it */
 void window_new_event(void);
@@ -338,8 +341,9 @@ void prefs_open(GtkWindow *parent, int page);
 
 /* ---- Files: io.c ---- */
 
-/* Read events from an .ics file into a calendar; how many, or -1 (err). */
-int import_ics(const char *path, Calendar *into, GError **err);
+/* Read events from an .ics file into a calendar; how many, or -1 (err). REPLACED (or NULL): how many of them were there
+ * already, and not as they are in the file. */
+int import_ics(const char *path, Calendar *into, int *replaced, GError **err);
 gboolean export_ics(Calendar *c, const char *path, GError **err);
 void import_dialog(GtkWindow *parent, const char *path);
 void export_dialog(GtkWindow *parent, Calendar *c);

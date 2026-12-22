@@ -234,6 +234,54 @@ static void undo_tests(Calendar *c, Calendar *other)
 	g_string_free(g, TRUE);
 }
 
+static gboolean write_ics(const char *file, int n)
+{
+	GString *g = g_string_new("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n");
+	for (int i = 0; i < n; i++)
+		g_string_append_printf(g, "BEGIN:VEVENT\r\nUID:import-%d\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20270901T090000Z\r\n"
+				       "DTEND:20270901T100000Z\r\nSUMMARY:Choir %d\r\nEND:VEVENT\r\n", i, i);
+	g_string_append(g, "END:VCALENDAR\r\n");
+	gboolean ok = g_file_set_contents(file, g->str, -1, NULL);
+	g_string_free(g, TRUE);
+	return ok;
+}
+
+/* A file imported again takes back what was changed here since, or it goes into the wrong calendar: it's one step for Undo. */
+static void import_tests(Calendar *c, Calendar *other)
+{
+	int replaced = -1;
+	g_autofree char *file = g_build_filename(other->dir, ".import.ics", NULL);
+	check("a file imported", write_ics(file, 3) && import_ics(file, c, &replaced, NULL) == 3 && replaced == 0);
+	step();
+	Event *e = event_find_uid("import-1");
+	if (!e)
+		return;
+	g_autofree char *path = g_build_filename(c->dir, e->file, NULL);
+	icalcomponent_set_summary(event_master(e), "Changed here");
+	event_save(e, NULL);
+	step();
+	check("and again: one that was changed is replaced, and that's known", import_ics(file, c, &replaced, NULL) == 3 && replaced == 1 &&
+									       holds(path, "SUMMARY:Choir 1"));
+	step();
+	check("undone: the change is back", store_undo(FALSE) == FILE_UNDO_DONE && holds(path, "SUMMARY:Changed here") && event_find_uid("import-2"));
+	check("done again, and undone", store_undo(TRUE) == FILE_UNDO_DONE && holds(path, "SUMMARY:Choir 1") &&
+					store_undo(FALSE) == FILE_UNDO_DONE && holds(path, "SUMMARY:Changed here"));
+
+	guint had = other->events->len;
+	import_ics(file, other, &replaced, NULL);
+	step();
+	gboolean came = other->events->len == had + 3 && replaced == 0;
+	check("into the wrong calendar, and undone: none of it is left", came && store_undo(FALSE) == FILE_UNDO_DONE && other->events->len == had);
+
+	/* more than is kept: Undo doesn't take what was before it instead */
+	write_ics(file, 2001);
+	came = import_ics(file, other, &replaced, NULL) == 2001;
+	step();
+	check("a very large one isn't undone, nor what was before it", came && store_undo(FALSE) == FILE_UNDO_NONE && holds(path, "SUMMARY:Changed here") &&
+								       other->events->len == had + 2001);
+	g_unlink(file);
+}
+
 int self_test(void)
 {
 	store_load_now();
@@ -416,6 +464,7 @@ int self_test(void)
 		check("and back", e && e->cal == other && event_move_to(e, c, NULL) && g_file_test(path, G_FILE_TEST_EXISTS));
 		undo_tests(c, other);
 		full_tests(c);
+		import_tests(c, other);
 		held_tests(c, other);
 		vdir_delete(dir2, NULL);
 		store_rescan();

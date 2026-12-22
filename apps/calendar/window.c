@@ -602,6 +602,7 @@ static void cal_delete(Calendar *c)
 /* ---- Sync ---- */
 
 static SyncTarget target;
+static char *stays;             /* said when the sync has ended, rather than the time */
 
 static void synced(SyncResult *r, gpointer u)
 {
@@ -639,12 +640,14 @@ static void synced(SyncResult *r, gpointer u)
 		gboolean have = FALSE;
 		for (guint i = 0; i < accs->len; i++)
 			have |= ((Account *)accs->pdata[i])->calendars;
-		window_status(have ? msg : "", FALSE);
+		window_status(stays ? stays : have ? msg : "", FALSE);
 	}
+	g_clear_pointer(&stays, g_free);
 }
 
 void window_sync(gboolean force)
 {
+	g_clear_pointer(&stays, g_free);
 	g_autoptr(GPtrArray) accs = accounts_load();
 	gboolean any = FALSE;
 	for (guint i = 0; i < accs->len; i++)
@@ -692,6 +695,14 @@ void window_status(const char *msg, gboolean error)
 		gtk_style_context_add_class(sc, "error");
 	else
 		gtk_style_context_remove_class(sc, "error");
+}
+
+/* The same, and the sync that's going on doesn't take it away when it ends. */
+void window_status_stays(const char *msg)
+{
+	g_free(stays);
+	stays = status_spin && gtk_widget_get_visible(status_spin) ? g_strdup(msg) : NULL;
+	window_status(msg, FALSE);
 }
 
 /* ---- Search ---- */

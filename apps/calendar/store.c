@@ -1206,6 +1206,26 @@ void store_undo_start(void)
 	file_undo_where = where;
 }
 
+/* An event's file from an import, written as it is. All that are written in one go are one step for Undo. */
+gboolean store_put(const char *path, const char *text, gboolean undo)
+{
+	FileChange *fc = undo ? file_undo_begin(path) : NULL;
+	gboolean ok = vdir_write(path, text, strlen(text), NULL);
+	file_undo_end(fc);
+	return ok;
+}
+
+/* Something comes that can't be undone: nor can what was before it, which isn't what Undo would be asked for then. */
+void store_undo_forget(void)
+{
+	if (fundo_step) {
+		g_source_remove(fundo_source);
+		fundo_close(NULL);
+	}
+	g_queue_clear_full(&fundo_undos, fundo_step_free);
+	g_queue_clear_full(&fundo_redos, fundo_step_free);
+}
+
 FileUndoResult store_undo(gboolean redo)
 {
 	g_autofree char *path = NULL;
