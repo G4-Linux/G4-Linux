@@ -33,7 +33,7 @@ static GPtrArray *items;       /* Photo, owned */
 static int others;             /* files on the card that can't be imported */
 static char *source, *source_name;
 static GCancellable *cancel;
-static gboolean busy;
+static gboolean busy, closing;         /* photos are being copied; the window closes when that has stopped */
 
 /* ---- Cards ---- */
 
@@ -518,6 +518,11 @@ static void import_done(GObject *o, GAsyncResult *res, gpointer u)
 	busy = FALSE;
 	gtk_widget_hide(bar);
 	g_clear_object(&cancel);
+	if (closing) {
+		closing = FALSE;
+		gtk_window_close(GTK_WINDOW(main_window));
+		return;
+	}
 	/* (read again: those now in the library are dimmed, those that failed are still new) */
 	if (source)
 		import_open(source);
@@ -606,6 +611,14 @@ static void on_cancel(GtkButton *b, gpointer u)
 	(void)b; (void)u;
 	if (cancel)
 		g_cancellable_cancel(cancel);
+}
+
+gboolean import_busy(void) { return busy; }
+
+void import_stop_and_close(void)
+{
+	closing = TRUE;
+	g_cancellable_cancel(cancel);
 }
 
 static void sel_changed(Grid *g)

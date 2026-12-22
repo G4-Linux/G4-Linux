@@ -400,8 +400,9 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 
 static void on_shutdown(GApplication *a, gpointer u)
 {
-	(void)a; (void)u;
+	(void)u;
 	db_close();
+	g_application_quit(a);     /* (what the threads still send is for a window that's gone: not gone through any more) */
 }
 
 int main(int argc, char **argv)

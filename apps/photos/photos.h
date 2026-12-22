@@ -200,6 +200,8 @@ GtkWidget *import_page(void);
 void import_open(const char *folder);        /* a card's (or any) folder */
 GPtrArray *import_cards(void);               /* mounted folders with a DCIM: char* */
 void import_watch(void (*changed)(void));
+gboolean import_busy(void);
+void import_stop_and_close(void);            /* (the photo being copied is put away first) */
 
 /* ---- Turning (rotate.c) ---- */
 

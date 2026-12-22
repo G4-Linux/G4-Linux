@@ -1644,6 +1644,16 @@ static void on_style(GtkWidget *w, gpointer u)
 static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
+	/* An import isn't cut short unasked: whoever empties the card next has to know. */
+	if (import_busy()) {
+		if (!ask(_("Stop importing?"), _("Not all of these photos are in your library yet. Keep the others on the card until you’ve imported them."),
+			 _("Stop Importing")))
+			return TRUE;
+		if (import_busy()) {           /* (it may have come to its end meanwhile) */
+			import_stop_and_close();
+			return TRUE;
+		}
+	}
 	if (!(gdk_window_get_state(gtk_widget_get_window(w)) & (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN)))
 		gtk_window_get_size(GTK_WINDOW(w), &pset.width, &pset.height);
 	pset_save();
