@@ -34,6 +34,7 @@ static void sidebar_build(Win *w);
 static void win_set_title(Win *w, const char *title);
 static void frame_tabs_changed(Win *w);
 static void close_tab(Win *w);
+static void frame_destroy(Frame *f);
 static void tab_free(Win *w);
 static void grouped_queue(Win *w);
 static void preview_place(Win *w);
@@ -2247,7 +2248,7 @@ gboolean win_key(Win *w, GdkEventKey *e)
 		case GDK_KEY_q: {
 			GList *all = g_list_copy(frames);
 			for (GList *l = all; l; l = l->next)
-				gtk_widget_destroy(((Frame *)l->data)->window);
+				frame_destroy(l->data);
 			g_list_free(all);
 			return TRUE;
 		}
@@ -3797,11 +3798,33 @@ static void frame_tabs_changed(Win *w)
 	gtk_widget_show_all(plus);
 }
 
+/* A panel that's still open (Tags) goes before its window does. (It gives the keyboard back to what had it: with the window
+ * half taken apart, GTK would go on with something that's gone, and Files is the desktop as well.) */
+static void panel_away(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	if (GTK_IS_POPOVER(w))
+		gtk_widget_hide(w);
+}
+
+static gboolean on_frame_delete(GtkWidget *wid, GdkEvent *e, gpointer u)
+{
+	(void)e;
+	gtk_container_forall(GTK_CONTAINER(wid), panel_away, u);
+	return FALSE;
+}
+
+static void frame_destroy(Frame *f)
+{
+	on_frame_delete(f->window, NULL, NULL);
+	gtk_widget_destroy(f->window);
+}
+
 static void close_tab(Win *w)
 {
 	Frame *f = w->frame;
 	if (g_list_length(f->tabs) <= 1) {
-		gtk_widget_destroy(f->window);
+		frame_destroy(f);
 		return;
 	}
 	GList *link = g_list_find(f->tabs, w);
@@ -4084,6 +4107,7 @@ static Frame *frame_new(void)
 	first_window_size(&ww, &wh);
 	gtk_window_set_default_size(GTK_WINDOW(f->window), ww, wh);
 	gtk_window_set_icon_name(GTK_WINDOW(f->window), "g4-files");
+	g_signal_connect(f->window, "delete-event", G_CALLBACK(on_frame_delete), NULL);
 	g_signal_connect(f->window, "destroy", G_CALLBACK(on_frame_destroy), f);
 	g_signal_connect(f->window, "realize", G_CALLBACK(on_frame_realize), NULL);
 	g_signal_connect(f->window, "key-press-event", G_CALLBACK(on_frame_key), f);
@@ -4120,7 +4144,7 @@ static void frame_adopt(Frame *to, Win *w)
 	g4_glass_add(GTK_WINDOW(w->window), w->side);   /* (its sidebar's glass in its new window) */
 	to->tabs = g_list_append(to->tabs, w);
 	if (!from->tabs)
-		gtk_widget_destroy(from->window);
+		frame_destroy(from);
 	else if (!from->active)
 		frame_switch(from, from->tabs->data);
 	else

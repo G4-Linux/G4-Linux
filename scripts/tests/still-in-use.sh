@@ -115,6 +115,9 @@ fi
 if want files && build files; then
 	home files; mkdir "$HOME/Some"; echo kea > "$HOME/Some/kea.txt"
 	GIO_USE_VFS=local hands "Files: Find while the Tags panel is open" $'wait 3\nkey Control+a\nwait 1\ntip Tags\nwait 1\nkey Tab\nkey Control+f\nwait 2' "$W/apps/files/g4-files" "$HOME/Some"
+	for k in "key Control+w" "close"; do      # (close: as its red button does)
+		GIO_USE_VFS=local ENDS=1 hands "Files: a window closed while its Tags panel is open ($k)" $'wait 3\nkey Control+a\nwait 1\ntip Tags\nwait 1\nkey Tab\n'"$k"$'\nwait 3' "$W/apps/files/g4-files" "$HOME/Some"
+	done
 fi
 
 # Settings: a printer's window closed before the helper has answered (or while the password is asked for)
