@@ -35,6 +35,7 @@
 #include <sys/statvfs.h>
 #include <time.h>
 #include "g4menu.h"
+#include "store-open.h"
 
 #define DATA "/usr/share/g4linux"
 #define STORE_URL "https://g4linux.com/store.conf"
@@ -185,6 +186,8 @@ static const char *group_of(App *a)
 	return "work";
 }
 
+static GKeyFile *own_list;    /* the list that came with the system */
+
 static void load_store(void)
 {
 	g_autoptr(GKeyFile) k = g_key_file_new();
@@ -193,6 +196,11 @@ static void load_store(void)
 	if ((g_getenv("G4_STORE_OFFLINE") || !g_key_file_load_from_file(k, cached, G_KEY_FILE_NONE, NULL)) &&
 	    !g_key_file_load_from_file(k, shipped, G_KEY_FILE_NONE, NULL))
 		g_warning("no store.conf");
+	/* What Open runs is trusted as the system's own list has it (store-open.h). */
+	if (!own_list) {
+		own_list = g_key_file_new();
+		g_key_file_load_from_file(own_list, shipped, G_KEY_FILE_NONE, NULL);
+	}
 	/* The page's buttons and tiles point at the apps it was made from: those are kept
 	 * until it goes (the website's store.conf can come while an app's page is up). */
 	if (apps && !apps_shown)
@@ -1133,7 +1141,7 @@ static GtkWidget *action_now(App *a, gboolean white)
 		return pill("GET", G_CALLBACK(on_get), a, white);
 	if (has_update(a))
 		return pill("UPDATE", G_CALLBACK(on_update), a, white);
-	if (a->open && *a->open)
+	if (open_vouched(own_list, a->package, a->open, pkgdb()))
 		return pill("OPEN", G_CALLBACK(on_open), a, white);
 	GtkWidget *b = pill("INSTALLED", NULL, a, white);
 	gtk_widget_set_sensitive(b, FALSE);
