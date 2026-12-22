@@ -113,7 +113,7 @@ def uuid():
 
 def detach(lo, img):
     """Lets go of a loop device, if it's (still) this file's: where many are at work, its number can be somebody else's by now"""
-    if any(l.startswith(lo + ":") for l in sh("losetup", "-j", img, check=False).splitlines()):
+    if any(l.startswith(lo + ":") for f in (img, img + ".first", img + ".second") if os.path.exists(f) for l in sh("losetup", "-j", f, check=False).splitlines()):
         sh("losetup", "-d", lo, check=False)
 
 
@@ -130,15 +130,22 @@ def end_disk():
         loop = None
 
 
+GONE = ROOT + "/disk-gone"         # (the map keeps its size, by which the engine knows that a disk has gone: this says so in its place)
+
+
 def unplug():
     sh("dmsetup", "suspend", "--noflush", "--nolockfs", DM)
     sh("dmsetup", "load", DM, "--table", table("error"))
     sh("dmsetup", "resume", DM)
+    with open(GONE, "w"):
+        pass
 
 
 def plug():
     """As a new device: nothing the kernel remembered of it is kept"""
     global loop
+    if os.path.exists(GONE):
+        os.unlink(GONE)
     for _ in range(100):
         sh("dmsetup", "remove", DM, check=False)
         if not os.path.exists(DEV):
@@ -1941,7 +1948,6 @@ def t_checkpulled():
     sh("umount", MNT)
     put(ROOT + "/etc/g4linux/setup-pending", b"", 0)
     home = account("hemi", 1007)
-    gone = ROOT + "/disk-gone"
     p = subprocess.Popen([ENGINE, "import", "copy", u, "hana", "hemi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"ASAN_OPTIONS": "detect_leaks=0"})
     try:
         for l in p.stdout:
@@ -1950,14 +1956,14 @@ def t_checkpulled():
         worker = [int(x) for x in sh("pgrep", "-P", str(p.pid), check=False).split()]
         for w in worker:                           # (it looks for its disk every three seconds: held up for that long, in the middle)
             os.kill(w, signal.SIGSTOP)
-        put(gone, b"", 0)
+        put(GONE, b"", 0)
         time.sleep(3.5)
         for w in worker:
             os.kill(w, signal.SIGCONT)
         out, err = p.communicate(timeout=600)
     finally:
-        if os.path.exists(gone):
-            os.unlink(gone)
+        if os.path.exists(GONE):
+            os.unlink(GONE)
     ok(p.returncode == 5 and b"disconnected" in err, "the disk pulled out as the copies are read back: that's what is said", (p.returncode, out[-300:], err))
     lost = [n for n, d in want.items() if n.startswith("Pictures/") and (not os.path.isfile(home + "/" + n) or open(home + "/" + n, "rb").read() != d)]
     ok(not lost, "and none of what had come is taken away", (len(lost), lost[:5]))
@@ -2449,6 +2455,20 @@ def held_up(*a, uid=A, at=".g4-restore-"):
             signal_all(kids, signal.SIGSTOP)
             return p, kids
     raise SystemExit("the restore wasn't caught: %s" % (p.communicate(),))
+
+
+def some_of(kids, folder, n=5):
+    """Lets a restore that's held up go on until N files of FOLDER are copied, and holds it up again"""
+    home, end = HOMES + "/aroha", time.time() + 60
+    while time.time() < end:
+        for x in os.listdir(home):
+            at = "%s/%s/%s" % (home, x, folder)
+            if x.startswith(".g4-restore-") and os.path.isdir(at) and len([f for f in os.listdir(at) if f[0] != "."]) >= n:
+                return
+        signal_all(kids, signal.SIGCONT)
+        time.sleep(.005)
+        signal_all(kids, signal.SIGSTOP)
+    raise SystemExit("nothing was copied")
 
 
 def caught(file, at_least, **how):
@@ -3076,6 +3096,34 @@ def t_pulledrestore():
     ok(not bad, "%d of %d restores had the disk pulled out from under them: nothing lost, nothing half there, and it's said (seed %d)" % (cut, n, seed), bad[:3])
     ok(cut > 1, "(enough of them)", cut)
     ok(g4("verify", "--all").st == 0, "the backups are as they were")
+    # in the middle, and rsync has done what it can and ended before the engine looks at the disk (every three seconds); or not until after
+    for slow in (False, True):
+        for how, at in ((["Pictures", "--replace"], ".g4-restore-"), ([".", "--merge"], "Before Restoring")):
+            plug()
+            for x in os.listdir(a):
+                if x.startswith(("Before Restoring", "Pictures (", ".g4-restore", os.fsdecode(NOTE))):
+                    (shutil.rmtree if os.path.isdir(a + "/" + x) else os.unlink)(a + "/" + x)
+            for k in range(0, 40, 2):
+                put("%s/Pictures/%d.raw" % (a, k), b"newer %d" % k)
+            was = {k: v["sha"] for k, v in look(a).items() if "sha" in v}
+            p, kids = held_up(s, *how, at=at)
+            if at[0] == ".":
+                some_of(kids, "Pictures")
+            seen = "/proc/%d/root%s/run/g4-backup/view/%s/home/aroha/Pictures/" % (p.pid, ROOT, s)
+            for x in os.listdir(seen):     # (it has read them all once, to check them: the rest would come out of memory, and all be well)
+                f = os.open(seen + x, os.O_RDONLY)
+                os.posix_fadvise(f, 0, 0, os.POSIX_FADV_DONTNEED)
+                os.close(f)
+            unplug()
+            if not slow:
+                signal_all(kids, signal.SIGCONT)
+            out, err = p.communicate(timeout=60)
+            now, left = {k: v["sha"] for k, v in look(a).items() if "sha" in v}, os.listdir(a)
+            ok(p.returncode == 5 and err.startswith("g4-backup: The backup disk isn't connected any more.\n") and not re.search("^restored", out, re.M),
+               "pulled out in the middle (%s): that's what is said, not that it's restored" % " ".join(how), (p.returncode, out[-200:], err[:300]))
+            ok(not [x for x in left if x.startswith((".g4-restore", "Pictures ("))] and not [k for k, v in was.items() if v not in now.values()], "no half copies stay behind, and nothing's lost", left)
+            ok((NOTE in now) == (how[0] == "."), "a home folder that's put back in part has its note", left)
+    plug()
 
 
 def t_restorecut():
@@ -3536,6 +3584,7 @@ def t_alone():
     p.wait(timeout=120)
     ok(p.returncode == 3 and now() == was and not os.path.exists(note), "nobody's waiting for it any more before it begins: nothing's changed", p.returncode)
     p, kids = held_up(s, "Pictures", "--replace")
+    some_of(kids, "Pictures")
     k, out, err = told_to_stop(p, kids)
     ok(p.returncode == 3 and now() == was and not [x for x in os.listdir(a) if x.startswith(".g4-restore")], "one folder, told to stop: nothing's changed, and what was copied so far is gone",
        (p.returncode, k, out[-300:], err[-300:], os.listdir(a)))

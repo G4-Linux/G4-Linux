@@ -463,7 +463,7 @@ static int remove_in(Removing *r, int dir, const char *name, int depth)
 		for (int i = 0; i < names.n && !stop; i++) {
 			if (remove_in(r, fd, names.v[i], depth + 1))
 				bad = 1;
-			if (!(i & 63) && tick())
+			if (!(i & 63) && !geteuid() && tick())      /* (the backups' own; a person's half copies all go, whatever stopped them) */
 				stop = 1;
 		}
 		strs_free(&names);

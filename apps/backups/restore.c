@@ -475,9 +475,21 @@ static void read_last(uid_t who, const char *from, Strs *shut)
 	}
 }
 
+/* rsync couldn't read some of it (23, 24): because the disk has been pulled out? (A busy Mac says so a second or two after the first of them.) */
+static int pulled_out(int r)
+{
+	for (int i = 0; i < 40 && (r == 23 || r == 24); i++, usleep(50000))
+		if (disk_gone())
+			return 1;
+	return 0;
+}
+
 /* How it went; and "missing PATH" for each thing rsync couldn't give (it names them as they're FROM or TO) */
 static int copy_result(int r, Strs *problems, int full, const char *from, const char *to)
 {
+	r = pulled_out(r) ? -X_NODISK : r;
+	if (r == -X_NODISK)
+		fputs("g4-backup: The backup disk isn't connected any more.\n", stderr);
 	const char *const tops[] = {from, to};
 	Strs said = {0};
 	for (int i = 0; i < problems->n; i++) {
