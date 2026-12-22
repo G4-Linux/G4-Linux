@@ -3903,7 +3903,7 @@ static const G4Menu menu[] = {
 	{"New Tab", "win.new-tab", "<Primary>t"}, {"Open", "win.open", "<Primary>o"},
 	{"Close Window", "win.close-tab", "<Primary>w"}, {"-", NULL, NULL},
 	{"Get Info", "win.info", "<Primary>i"}, {"Rename", "win.rename", NULL}, {"Compress", "win.compress", NULL},
-	{"Duplicate", "win.duplicate", "<Primary>d"}, {"Quick Look", "win.quickview", "<Primary>y"},
+	{"Duplicate", "win.duplicate", "<Primary>d"}, {"Quick View", "win.quickview", "<Primary>y"},
 	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"},
 	{"Delete Immediately…", "win.delete-now", "<Primary><Alt>BackSpace"}, {"-", NULL, NULL},
 	{"Eject", "win.eject", "<Primary>e"}, {"-", NULL, NULL}, {"Find", "win.find", "<Primary>f"},
