@@ -1713,8 +1713,9 @@ static void setup(GApplication *app, gpointer data)
 	guint64 ram_mb = (guint64)sysconf(_SC_PHYS_PAGES) * (guint64)sysconf(_SC_PAGESIZE) / (1024 * 1024);
 	WebKitMemoryPressureSettings *mem = webkit_memory_pressure_settings_new();
 	webkit_memory_pressure_settings_set_memory_limit(mem, MAX(ram_mb / 2, 256));
-	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.6);
+	/* The hard point first: WebKit starts at 33% and 50%, and refuses a gentle point above the hard one. */
 	webkit_memory_pressure_settings_set_strict_threshold(mem, 0.8);
+	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.6);
 
 	/* Big scripts' compiled bytecode is kept between visits (WebKit patch 0025): a script the
 	 * browser has run before skips parsing, most of its start-up cost on a G4. A WebKit

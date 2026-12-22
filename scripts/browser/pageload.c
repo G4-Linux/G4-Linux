@@ -316,8 +316,8 @@ int main(int argc, char **argv)
 	guint64 ram_mb = (guint64)sysconf(_SC_PHYS_PAGES) * (guint64)sysconf(_SC_PAGESIZE) / (1024 * 1024);
 	WebKitMemoryPressureSettings *mem = webkit_memory_pressure_settings_new();
 	webkit_memory_pressure_settings_set_memory_limit(mem, old_memory ? 400 : MAX(ram_mb / 2, 256));
-	webkit_memory_pressure_settings_set_conservative_threshold(mem, old_memory ? 0.33 : 0.6);
 	webkit_memory_pressure_settings_set_strict_threshold(mem, old_memory ? 0.5 : 0.8);
+	webkit_memory_pressure_settings_set_conservative_threshold(mem, old_memory ? 0.33 : 0.6);
 	WebKitWebContext *ctx = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", dm, "memory-pressure-settings", mem, NULL));
 	webkit_memory_pressure_settings_free(mem);
