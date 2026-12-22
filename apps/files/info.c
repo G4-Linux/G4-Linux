@@ -85,7 +85,8 @@ static void size_start(GFile *f, GtkWidget *label, GtkWidget *win)
 	j->cancel = g_cancellable_new();
 	j->label = label;
 	g_object_add_weak_pointer(G_OBJECT(label), (gpointer *)&j->label);
-	g_signal_connect_swapped(win, "destroy", G_CALLBACK(g_cancellable_cancel), j->cancel);
+	/* (connect_object: once the size is known the job lets go of its cancellable, and closing the window must not reach for it) */
+	g_signal_connect_object(win, "destroy", G_CALLBACK(g_cancellable_cancel), j->cancel, G_CONNECT_SWAPPED);
 	gtk_label_set_text(GTK_LABEL(label), _("Calculating…"));
 	g_thread_unref(g_thread_new("files-size", size_thread, j));
 	j->timer = g_timeout_add(300, size_tick, j);
