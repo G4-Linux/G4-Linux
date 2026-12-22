@@ -7,6 +7,28 @@
 # comes as usual, and the console says how to carry on.
 PENDING=/etc/g4linux/setup-pending
 LOG=/var/log/g4-setup-assistant.log
+
+# --in-x: what xinit (below) runs on that X server: the assistant and, once the account is
+# made, the boot screen again. That X server ends now, and the login manager's is yet to start:
+# between the two there was the text console, then black. The boot screen has a console of its
+# own to come in front with, and gives way to the next X server as at every start. It isn't
+# relied on: if it doesn't run (no such program, no "splash" on the kernel's command line, no
+# screen it can draw on), or isn't in front within some three seconds, all goes on without it.
+if [ "${1:-}" = --in-x ]; then
+	/usr/libexec/g4linux/g4-setup-assistant --system
+	[ ! -e "$PENDING" ] && [ -x /usr/bin/g4-splash ] || exit 0
+	# (Its picture is drawn first, unseen: what the console had before X is there for a moment as X lets
+	# go. setsid: xinit ends what is left of its own process group.)
+	setsid sh -c '/usr/bin/g4-splash --still; exec /usr/bin/g4-splash' < /dev/null > /dev/null 2>&1 &
+	splash=$! n=0
+	echo "$splash" > /run/g4-splash.pid
+	while [ "$n" -lt 30 ] && kill -0 "$splash" 2> /dev/null && [ "$(cat /sys/class/tty/tty0/active)" = tty7 ]; do
+		sleep 0.1
+		n=$((n + 1))
+	done
+	exit 0
+fi
+
 [ -e "$PENDING" ] || exit 0
 [ -r /etc/profile.env ] && . /etc/profile.env
 export HOME=/root XCURSOR_THEME=macOS NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0
@@ -16,14 +38,14 @@ dir=$(mktemp -d /run/g4-setup.XXXXXX) || exit 1
 auth=""
 if command -v xauth >/dev/null 2>&1; then
 	export XAUTHORITY="$dir/Xauthority"
-	xauth -q -f "$XAUTHORITY" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" && auth="-auth $XAUTHORITY"
+	xauth -q -f "$XAUTHORITY" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" 2>> "$LOG" && auth="-auth $XAUTHORITY"
 fi
 tries=0
 while [ -e "$PENDING" ] && [ "$tries" -lt 3 ]; do
 	tries=$((tries + 1))
 	echo "---- $(date): the Setup Assistant (try $tries)" >> "$LOG"
 	# shellcheck disable=SC2086
-	xinit /usr/libexec/g4linux/g4-setup-assistant --system -- /usr/bin/X :0 vt7 $auth \
+	xinit /usr/libexec/g4linux/g4-setup-session --in-x -- /usr/bin/X :0 vt7 $auth \
 		-nolisten tcp -background none -noreset -fp /usr/share/fonts/misc/ >> "$LOG" 2>&1
 done
 rm -rf "$dir"
