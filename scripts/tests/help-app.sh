@@ -1,41 +1,43 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Help Improve G4 Linux on the preview's screen, in the states its owner sees: not
-# connected, and a session under way (with what the team found and fixed, and what
-# ran). Run in the VM with the preview mounted; look at out/screens/help/.
-#   scripts/tests/help-app.sh [BINARY]       (default: the installed g4-help)
+# Help Improve G4 Linux's window in the states its owner sees: not connected, a session under way (with what the
+# team found and fixed), and everything that ran. Built and run in the VM itself, on a screen and a bus of its own.
+#   scripts/tests/help-app.sh [FOLDER]       (the pictures go there; default: a new folder in ~/work)
 set -u
-cd "$(dirname "$0")/../.."
-BIN="${1:-g4-help}"
-D=out/screens/help; mkdir -p "$D"; DPY=7
-x() { DISPLAY=:$DPY xdotool "$@"; }
-shot() { DISPLAY=:$DPY import -window root "$D/$1.png"; }
-pkill -f "Xvfb :$DPY "; sleep 1
-Xvfb ":$DPY" -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
-DISPLAY=:$DPY xsetroot -solid '#3a5f8f'
-open_app() {
-  scripts/preview.sh user "DISPLAY=:$DPY G4_HELP_MODEL=PowerBook6,2 nohup dbus-run-session -- $BIN >/tmp/help-app.log 2>&1 &"
-  for _ in $(seq 1 60); do [ -n "$(x search --onlyvisible --name '^Help Improve G4 Linux$' 2>/dev/null)" ] && break; sleep 3; done
-  sleep 6
+S=$(cd "$(dirname "$0")/../.." && pwd); mkdir -p "$HOME/work"
+T=$(mktemp -d "$HOME/work/help-app.XXXXXX") || exit 1
+D=${1:-$T}; mkdir -p "$D"; f=0
+ok() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; f=$((f + 1)); fi; }
+${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra -Werror=format -I"$S/help" -o "$T/g4-help" "$S/help/g4-help.c" $(pkg-config --cflags --libs gtk+-3.0) -lm 2> "$T/cc"
+c=$?; cat "$T/cc"; ok "it builds, without a warning" '[ $c = 0 ] && [ ! -s "$T/cc" ]'; [ $c = 0 ] || exit 1
+
+exec 3<> <(:); Xvfb -displayfd 3 -screen 0 1024x768x24 -nolisten tcp > /dev/null 2>&1 & X=$!
+read -r -t 20 n <&3; export DISPLAY=:$n; mkdir -m 700 "$T/run"; export XDG_RUNTIME_DIR=$T/run XDG_CONFIG_HOME=$T/config HOME=$T
+trap 'kill $X 2> /dev/null' EXIT
+xsetroot -solid '#3a5f8f' 2> /dev/null
+state() { mkdir -p "$T/$1"; echo "$T/$1"; }
+
+# A session, as the agent writes it.
+now=$(date +%s); d=$(state session); echo $$ > "$d/agent.pid"
+printf 'status=working\nid=G4-0000-TEST\nstarted=%s\nexpires=%s\nteam_ago=4\nchecked=%s\nerror=\nrunning=dmesg --level=err,warn | tail -40\n' $((now - 600)) $((now + 13800)) "$now" > "$d/state"
+printf '%b' 'found\tThe brightness keys did nothing: the graphics driver had no control for this backlight.\nfixed\tThe brightness keys work now (F1 and F2). Try them!\ninfo\tRestarting the Mac in a minute to try a new kernel. The session carries on afterwards.\n' > "$d/notes"
+printf '%b' 'ran\tuname -a; cat /proc/cpuinfo\ndone\t0\t412\nran\tcat /sys/class/backlight/*/max_brightness\ndone\t1\t120\nput\t/boot/g4-test-vmlinux\t9437184\nrefused\ta message not signed by the G4 Linux team\nran\tdmesg --level=err,warn | tail -40\n' > "$d/log"
+
+shot() {  # NAME STATE [TAB]: opens the window on that state, pictures it, and closes it
+	name=$1
+	env G4_HELP_MODEL=PowerBook6,2 G4_HELP_NO_UNIQUE=1 G4_HELP_STATE="$T/$2" ${3:+G4_HELP_TAB="$3"} GTK_A11Y=none NO_AT_BRIDGE=1 \
+		dbus-run-session -- "$T/g4-help" > "$T/$name.log" 2>&1 & p=$!
+	w=; for _ in $(seq 60); do w=$(xdotool search --onlyvisible --name '^Help Improve G4 Linux' 2> /dev/null | head -1); [ -n "$w" ] && break; sleep .5; done
+	sleep 2; import -window root "$D/$name.png"
+	ok "$name: its window is there" '[ -n "$w" ]'
+	ok "$name: there is something in it" '[ "$(identify -format %k "$D/$name.png")" -gt 40 ]'
+	ok "$name: it has no complaints of its own" '! grep -E "g4-help:.*(CRITICAL|WARNING)" "$T/$name.log"'
+	[ -z "$w" ] || xdotool windowclose "$w"; sleep .5; kill $p 2> /dev/null; wait $p 2> /dev/null
 }
-# The app runs through QEMU's binfmt helper; the pattern matches neither itself nor this script.
-close_app() { scripts/preview.sh root "pkill -f 'binfmt.* [^ ]*[g]4-help'" >/dev/null 2>&1; sleep 2; }
-
-# 1. Not connected.
-scripts/preview.sh root 'rm -rf /var/lib/g4-help' >/dev/null
-open_app; shot not-connected; close_app
-
-# 2. A session under way.
-now=$(date +%s)
-scripts/preview.sh root "mkdir -p /var/lib/g4-help && cd /var/lib/g4-help && echo 1 > agent.pid &&
-printf 'status=working\nid=G4-7K2Q-PX3M\nstarted=$((now - 600))\nexpires=$((now + 13800))\nteam_ago=4\nchecked=$now\nerror=\nrunning=dmesg --level=err,warn | tail -40\n' > state &&
-printf 'found\tThe brightness keys did nothing: the graphics driver had no control for this backlight.\nfixed\tThe brightness keys work now (F1 and F2). Try them!\nfound\tThe AirPort card dropped out under load: a DMA limit in its driver.\ninfo\tRestarting the Mac in a minute to try a new kernel. The session carries on afterwards.\n' > notes &&
-printf 'ran\tuname -a; cat /proc/cpuinfo\ndone\t0\t412\nran\tdmesg | grep -i backlight\ndone\t0\t903\nran\tcat /sys/class/backlight/*/max_brightness\ndone\t1\t120\nput\t/boot/g4-test-vmlinux\t9437184\nrefused\ta message not signed by the G4 Linux team\nran\tdmesg --level=err,warn | tail -40\n' > log &&
-chmod 644 state notes log agent.pid" >/dev/null
-open_app; shot session
-x search --onlyvisible --name '^Help Improve G4 Linux$' windowactivate --sync 2>/dev/null
-x key Tab Tab Tab Right 2>/dev/null; sleep 3; shot session-log
-close_app
-scripts/preview.sh root 'rm -rf /var/lib/g4-help' >/dev/null
-pkill -f "Xvfb :$DPY "
-ls -la "$D"
+state none > /dev/null
+shot not-connected none
+shot session session
+shot session-log session log
+ok "a session doesn't look like none" '! cmp -s "$D/not-connected.png" "$D/session.png"'
+ok "Everything Run is another page" '! cmp -s "$D/session.png" "$D/session-log.png"'
+echo "$([ $f = 0 ] && echo all passed || echo "$f failed")   ($D)"; [ $f = 0 ]
