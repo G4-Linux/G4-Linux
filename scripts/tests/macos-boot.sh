@@ -47,16 +47,24 @@ d=$(G4_MODEL=PowerBook5,8 sh $B --detect /dev/sdb)
 echo "2. Open Firmware's boot script"
 s=$(G4_MODEL=PowerBook3,5 sh $B --script 2 /dev/sda)
 echo "$s" | head -1 | grep -q "^<CHRP-BOOT>$" && echo "$s" | tail -1 | grep -q "^</CHRP-BOOT>$" && ok "a <CHRP-BOOT> script" || no "not a CHRP script"
-echo "$s" | grep -qF 'ascii X of " Starting Mac OS X 10.5.8 (Leopard)..." type cr " hd:3,\\:tbxi" $boot endof' && ok "X: Mac OS X's blessed startup file on hd:3" || no "X: $(echo "$s" | grep 'ascii X')"
-echo "$s" | grep -qF 'ascii 9 of " Starting Mac OS 9..." type cr " hd:5,\\:tbxi" $boot endof' && ok "9: Mac OS 9 on hd:5" || no "9: $(echo "$s" | grep 'ascii 9')"
-[ "$(echo "$s" | grep -cF '" hd:2,\System\Library\CoreServices\grub.elf" $boot')" = 2 ] && ok "Return, and after 3 s: GRUB, as the installer points the firmware at it" || no "GRUB's path"
+# (The file is read as SGML: a "<" in the script would start a tag, and the script's end be lost.)
+b=$(echo "$s" | sed -n '/^<BOOT-SCRIPT>$/,/^<\/BOOT-SCRIPT>$/p' | sed '1d;$d')
+echo "$b" | grep -q '[<>]' && no "a bare < or > in the script: $(echo "$b" | grep -m1 '[<>]')" || ok "no bare < or > in the script"
+echo "$b" | sed 's/&lt;//g;s/&gt;//g' | grep -q '&' && no "an & of its own: $(echo "$b" | grep -m1 '&')" || ok "and no & but in &lt;"
+# word WORD NAME DEVICE: the line that makes start-WORD
+word() { echo "$s" | grep -qxF ": start-$1 \" Starting $2...\" type cr 100 ms free-script \" $3\" \$boot ;"; }
+word macosx "Mac OS X 10.5.8 (Leopard)" 'hd:3,\\:tbxi' && echo "$s" | grep -qx 'ascii X of start-macosx endof' && echo "$s" | grep -qx 'ascii x of start-macosx endof' &&
+	ok "X: Mac OS X's blessed startup file on hd:3" || no "X: $(echo "$s" | grep -i 'macosx')"
+word macos9 "Mac OS 9" 'hd:5,\\:tbxi' && echo "$s" | grep -qx 'ascii 9 of start-macos9 endof' && ok "9: Mac OS 9 on hd:5" || no "9: $(echo "$s" | grep 'macos9')"
+word linux "G4 Linux" 'hd:2,\System\Library\CoreServices\grub.elf' && echo "$s" | grep -qx 'd# 13 of start-linux endof' && [ "$(echo "$s" | grep -cx 'start-linux')" = 1 ] &&
+	ok "Return, and after 3 s: GRUB, as the installer points the firmware at it" || no "GRUB: $(echo "$s" | grep 'start-linux')"
 # Forth's structures balanced, and only ASCII (the firmware's font).
 c() { echo "$s" | grep -cw -- "$1"; }
 [ "$(c begin)" = "$(c until)" ] && [ "$(c case)" = "$(c endcase)" ] && [ "$(c of)" = "$(c endof)" ] && [ "$(echo "$s" | grep -cw if)" = "$(echo "$s" | grep -cw then)" ] &&
 	ok "begin/until, case/endcase, of/endof, if/then balanced" || no "unbalanced: begin $(c begin) until $(c until) case $(c case) endcase $(c endcase)"
 LC_ALL=C grep -q '[^ -~	]' <<< "$s" && no "not plain ASCII" || ok "plain ASCII"
 s=$(G4_MACOS_ROOTS="/dev/sda2=$T/sda2" sh $B --script 2 /dev/sda)
-echo "$s" | grep -q "Press X" && no "a menu with no Mac OS" || ok "no Mac OS: no menu lines"
+echo "$s" | grep -q "Press X\|macosx\|macos9" && no "a menu with no Mac OS" || ok "no Mac OS: no menu lines"
 
 echo "3. GRUB's entries (42_macos)"
 LIB=$(ls /usr/share/grub/grub-mkconfig_lib "$HOME"/work/buildroot-ppc/usr/share/grub/grub-mkconfig_lib 2>/dev/null | head -1)

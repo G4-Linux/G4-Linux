@@ -8,8 +8,8 @@
 #
 # We have no Apple software: the Mac OS volumes are pretend ones, made with hfsutils (HFS,
 # where a real Mac OS X is on HFS+: the only difference to g4-macos-boot is the type it
-# mounts). OpenBIOS doesn't run CHRP boot scripts, so the menu itself is checked here as
-# text; pressing X to start Mac OS X needs a real dual-boot Mac.
+# mounts). The menu itself is checked here as text; scripts/tests/macos-menu.sh runs it.
+# Pressing X to start Mac OS X needs a real dual-boot Mac.
 # Runs inside the forge VM:  bin/forge run scripts/tests/macos-disk.sh [MINUTES]
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -135,7 +135,7 @@ no() { echo "FAIL $*"; fail=$((fail + 1)); }
 out=$(tr -d '\r' < "$L")
 echo "$out" | grep -q "^macosx /dev/sda$xn $xn Mac OS X 10.5.8 (Leopard)$" && ok "Mac OS X 10.5.8 found on partition $xn" || no "Mac OS X not found"
 echo "$out" | grep -q "^macos9 /dev/sda$nn $nn Mac OS 9$" && ok "Mac OS 9 found on partition $nn (the emulated G4 is a PowerMac3,1, which starts it)" || no "Mac OS 9 not found"
-echo "$out" | grep -qF "ascii X of \" Starting Mac OS X 10.5.8 (Leopard)...\" type cr \" hd:$xn,\\\\:tbxi\" \$boot endof" &&
+echo "$out" | grep -qF ": start-macosx \" Starting Mac OS X 10.5.8 (Leopard)...\" type cr 100 ms free-script \" hd:$xn,\\\\:tbxi\" \$boot ;" &&
 	ok "the bootstrap's BootX is the menu: X starts hd:$xn's blessed startup file" || no "BootX isn't the menu"
 echo "$out" | grep "BootX" | grep -q "tbxi/chrp" && ok "BootX is still of type tbxi, creator chrp" || no "BootX's type: $(echo "$out" | grep -m1 'BootX')"
 echo "$out" | sed -n '/== macos-test: the bootstrap now/,/== macos-test: end/p' | grep -q "<OS-BADGE-ICONS>" &&

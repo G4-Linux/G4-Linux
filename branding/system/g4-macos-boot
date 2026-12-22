@@ -114,6 +114,16 @@ detect() {   # DISK
 # font has no more. "hd" is the firmware's name for the internal disk (the installer
 # points it at G4 Linux the same way); "\\:tbxi" is the blessed folder's startup file,
 # BootX for Mac OS X, the Mac OS ROM for Mac OS 9.
+#
+# The file is a kind of SGML: "<" in the script is written "&lt;". A bare one starts a tag,
+# which goes on to the next ">": the end of the script is lost, and nothing starts.
+#
+# Each start is a word made before anything is shown. free-script gives back the memory this
+# file was read into, before the firmware reads the next one to the same place (as yaboot's
+# first stage does); a firmware that has no word for that goes on without.
+start_word() {   # WORD NAME DEVICE: Forth's word start-WORD, on a line
+	printf ': start-%s " Starting %s..." type cr 100 ms free-script " %s" $boot ;\n' "$1" "$2" "$3"
+}
 script() {   # BOOT-PARTITION-NUMBER, then the detect lines on stdin
 	local boot="$1" kind dev n name x="" nine="" xname="" ninename=""
 	while read -r kind dev n name; do
@@ -132,6 +142,12 @@ script() {   # BOOT-PARTITION-NUMBER, then the detect lines on stdin
 	G4 Linux
 	</DESCRIPTION>
 	<BOOT-SCRIPT>
+	: free-script " release-load-area" \$find if load-base swap execute else 2drop then ;
+	$(start_word linux "G4 Linux" "$grub")
+	EOF
+	[ -n "$x" ] && start_word macosx "$xname" "hd:$x,\\\\:tbxi"
+	[ -n "$nine" ] && start_word macos9 "$ninename" "hd:$nine,\\\\:tbxi"
+	cat <<-EOF
 	" screen" output
 	cr cr
 	" G4 Linux starts in 3 seconds." type cr
@@ -145,17 +161,16 @@ script() {   # BOOT-PARTITION-NUMBER, then the detect lines on stdin
 	key? if
 	key case
 	EOF
-	[ -n "$x" ] && printf 'ascii x of " Starting %s..." type cr " hd:%s,\\\\:tbxi" $boot endof\n' "$xname" "$x" &&
-		printf 'ascii X of " Starting %s..." type cr " hd:%s,\\\\:tbxi" $boot endof\n' "$xname" "$x"
-	[ -n "$nine" ] && printf 'ascii 9 of " Starting %s..." type cr " hd:%s,\\\\:tbxi" $boot endof\n' "$ninename" "$nine"
+	[ -n "$x" ] && printf 'ascii %s of start-macosx endof\n' x X
+	[ -n "$nine" ] && echo "ascii 9 of start-macos9 endof"
 	cat <<-EOF
-	d# 13 of " $grub" \$boot endof
+	d# 13 of start-linux endof
 	endcase
 	then
-	dup get-msecs <
+	dup get-msecs &lt;
 	until
 	drop
-	" $grub" \$boot
+	start-linux
 	</BOOT-SCRIPT>
 	EOF
 	# (GRUB's picture of itself for the firmware's picker, kept: ICONS, from its BootX.)
