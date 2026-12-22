@@ -158,7 +158,7 @@ static void update_bar(void)
 	else if (st == KC_STATE_MISMATCH)
 		msg = "Your login passwords are still locked with your old login password.", btn = "Update…";
 	else if (p.unread)
-		msg = "Your login passwords couldn't be read just now. They haven't been changed.";
+		msg = "Your login passwords couldn't be read just now. They haven't been changed: log out and in again to see them.";
 	gtk_label_set_text(GTK_LABEL(p.bar_label), msg ? msg : "");
 	gtk_button_set_label(GTK_BUTTON(p.bar_button), btn ? btn : "");
 	gtk_widget_set_visible(p.bar_button, btn != NULL);
@@ -863,6 +863,7 @@ static void refilter(void)
 	GtkTreeIter it;
 	gboolean any = gtk_tree_model_get_iter_first(p.filter, &it);
 	gtk_label_set_text(GTK_LABEL(p.empty), *gtk_entry_get_text(GTK_ENTRY(p.search)) ? "Nothing here matches your search"
+						: p.unread ? ""
 						: p.section && !strcmp(p.section, "note") ? "No Secure Notes\nMake one with File, New Secure Note"
 						: p.section && !strcmp(p.section, "wifi") ? "No Wi-Fi Passwords"
 						: "No Passwords\nMake one with the + button");
