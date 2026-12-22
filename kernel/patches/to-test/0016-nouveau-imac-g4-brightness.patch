@@ -1,0 +1,53 @@
+G4 Linux: brightness on the iMac G4's own screen (to test)
+
+nouveau offers a backlight only for LVDS and eDP panels, and the iMac G4's (PowerMac4,2,
+4,5, 6,1, 6,3) is on TMDS, so it had no brightness keys or slider. Where Open Firmware's
+backlight node says "mnca", the PowerBooks' kind, and the register already holds a level in
+their range, it is offered the same way. The level is logged either way ("iMac G4:
+backlight level 0x..."), so one start tells whether the guess is right.
+(Read from the source, compiled against 7.3.9. No iMac G4 has run it.)
+--- a/drivers/gpu/drm/nouveau/nouveau_backlight.c
++++ b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+@@ -150,6 +150,31 @@
+ }
+ #endif
+ 
++#ifdef CONFIG_PMAC_BACKLIGHT
++/*
++ * The iMac G4's built-in panel is on TMDS, not LVDS. Its backlight is offered
++ * only where the firmware names the PowerBooks' kind and the register already
++ * holds a level within its range.
++ */
++static bool
++nv10_imac_panel(struct nouveau_drm *drm)
++{
++	int level;
++
++	if (drm->client.device.info.family > NV_DEVICE_INFO_V0_RANKINE ||
++	    !(of_machine_is_compatible("PowerMac4,2") ||
++	      of_machine_is_compatible("PowerMac4,5") ||
++	      of_machine_is_compatible("PowerMac6,1") ||
++	      of_machine_is_compatible("PowerMac6,3")) ||
++	    !pmac_has_backlight_type("mnca"))
++		return false;
++	level = (nvif_rd32(&drm->client.device.object, NV10_PMC_BACKLIGHT) &
++		 NV10_PMC_BACKLIGHT_LEVEL) >> 16;
++	NV_INFO(drm, "iMac G4: backlight level 0x%x\n", level);
++	return level >= NV10_BL_MIN && level <= NV10_BL_MAX;
++}
++#endif
++
+ static const struct backlight_ops nv40_bl_ops = {
+ 	.options = BL_CORE_SUSPENDRESUME,
+ 	.get_brightness = nv40_get_intensity,
+@@ -371,6 +396,10 @@
+ 		nv_encoder = find_encoder(connector, DCB_OUTPUT_LVDS);
+ 	else if (connector->connector_type == DRM_MODE_CONNECTOR_eDP)
+ 		nv_encoder = find_encoder(connector, DCB_OUTPUT_DP);
++#ifdef CONFIG_PMAC_BACKLIGHT
++	else if (nv10_imac_panel(drm))
++		nv_encoder = find_encoder(connector, DCB_OUTPUT_TMDS);
++#endif
+ 	else
+ 		return 0;
+ 

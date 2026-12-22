@@ -92,6 +92,10 @@ static void look_temperatures(Stats *s)
 			if (o && g_ascii_strtod(o + 1, NULL) > s->fan_rpm) s->fan_rpm = g_ascii_strtod(o + 1, NULL);
 		}
 	}
+	if (s->cpu_temp < 0) {                                      /* Mirrored Drive Doors: therm_windtunnel */
+		double t = file_number("/sys/devices/platform/temperature/cpu_temperature");
+		if (t > 0) s->cpu_temp = t;
+	}
 	if (s->cpu_temp < 0) {                                      /* other Macs: hwmon */
 		g_autoptr(GDir) h = g_dir_open("/sys/class/hwmon", 0, NULL);
 		for (const char *n; h && (n = g_dir_read_name(h));) {

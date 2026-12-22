@@ -45,3 +45,19 @@ a Rage 128 Mac: dmesg has no "cannot reserve frame buffer memory"; /sys/class/gr
 fb0/name is "ATY Rage128" (not "OFfb ..."); g4-graphics writes Driver "fbdev"; on the
 Titanium 3,2 the brightness keys work (aty128fb's backlight). The text console comes up
 at 8 bits per pixel, aty128fb's own default: not a fault (X sets its own depth, 24).
+
+0016-nouveau-imac-g4-brightness.patch: brightness for the iMac G4's own screen (PowerMac4,2,
+4,5, 6,1, 6,3), which nouveau offers only on LVDS and eDP panels. Compiled against 7.3.9 with
+G4 Linux's configuration (W=1). To test: dmesg says "iMac G4: backlight level 0x..."; between
+0x158 and 0x534 a /sys/class/backlight/nv_backlight appears: try its brightness at 0, 8 and
+15. No such line: `tr '\0' '\n' < /proc/device-tree/.../backlight/backlight-control` isn't
+"mnca" (find /proc/device-tree -name backlight-control), and this patch isn't the answer.
+
+0017-therm-windtunnel-fails-towards-cooling.patch: the Mirrored Drive Doors' fan (PowerMac3,6)
+goes to full speed when its thermometer can't be believed or isn't found, where it was left as
+it was. Compiled against 7.3.9 (W=1), and run against a pretend chip
+(scripts/tests/drive-doors-fan.sh). To test, on such a Mac: first g4-report --facts with
+today's kernel; then this one started cold and started warm: dmesg says "DS1775 digital
+thermometer" and "ADM1030 fan controller", cpu_temperature in
+/sys/devices/platform/temperature follows the work it does, and the fan is no louder than
+before. "fan at full speed" in dmesg on a healthy Mac means the patch is wrong there: send it.

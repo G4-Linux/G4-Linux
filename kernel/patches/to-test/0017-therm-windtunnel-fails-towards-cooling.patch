@@ -1,0 +1,185 @@
+G4 Linux: the Mirrored Drive Doors' fan fails towards cooling (to test)
+
+therm_windtunnel (PowerMac3,6) ignored a thermometer that read under 22 or over 60 C as it
+loaded, and then left the fan as the firmware had set it. And while it ran, a failed reading
+left the fan at its last speed for as long as the readings failed.
+
+Now: a thermometer Open Firmware describes is always used; one found by its address is used
+if it reads 5 to 110 C and looks like a DS1775. Three readings in a row that fail or are
+outside 5 to 110 C (about 24 seconds), or no thermometer at all, and the fan goes to full
+speed, by the chip's duty cycle (register 0x22, as the kernel's adm1031 driver sets it),
+until the thermometer reads again. The temperatures and speeds it normally uses are
+unchanged.
+(Compiled against 7.3.9; run against a pretend chip, scripts/tests/drive-doors-fan.sh. No
+Mirrored Drive Doors has run it.)
+--- a/drivers/macintosh/therm_windtunnel.c
++++ b/drivers/macintosh/therm_windtunnel.c
+@@ -66,9 +66,19 @@
+ 	int			downind;
+ 	int			upind;
+ 
+-	int			r0, r1, r20, r23, r25;	/* saved register */
++	int			r0, r1, r20, r22, r23, r25;	/* saved register */
++	int			saved;
++	int			bad;		/* implausible readings in a row */
++	int			full;		/* fan held at full speed */
+ } x;
+ 
++/*
++ * What a processor in a running Mac can read. Outside it the thermometer isn't
++ * believed, and the fan goes to full speed.
++ */
++#define PLAUSIBLE(t)		((t) >= 0x0500 && (t) <= 0x6e00)	/* 5 to 110 C */
++#define BAD_LIMIT		3	/* readings, 8 seconds apart */
++
+ #define T(x,y)			(((x)<<8) | (y)*0x100/10 )
+ 
+ static struct {
+@@ -164,6 +174,56 @@
+ 	printk(",  Fan: %d (tuned %+d)\n", 11-fan_setting, x.fan_level-fan_setting );
+ 
+ 	x.fan_level = fan_setting;
++}
++
++static void
++save_regs( void )
++{
++	if( x.saved )
++		return;
++	x.r0 = read_reg( x.fan, 0x00, 1 );
++	x.r1 = read_reg( x.fan, 0x01, 1 );
++	x.r20 = read_reg( x.fan, 0x20, 1 );
++	x.r22 = read_reg( x.fan, 0x22, 1 );
++	x.r23 = read_reg( x.fan, 0x23, 1 );
++	x.r25 = read_reg( x.fan, 0x25, 1 );
++	x.saved = 1;
++}
++
++/*
++ * Full speed whatever the chip measures: its automatic mode off (register 0,
++ * bit 7), and all of its duty cycle (register 0x22, as adm1031 sets it). Tried
++ * again at the next reading if a write fails.
++ */
++static void
++fan_full( const char *why )
++{
++	if( x.full )
++		return;
++	save_regs();
++	if( write_reg( x.fan, 0x01, 0x01, 1 ) ||
++	    write_reg( x.fan, 0x00, 0x15, 1 ) ||
++	    write_reg( x.fan, 0x22, 0x0f, 1 ) ) {
++		printk(KERN_ERR "therm_windtunnel: %s, and the fan can't be set\n", why );
++		return;
++	}
++	x.full = 1;
++	printk(KERN_WARNING "therm_windtunnel: %s: fan at full speed\n", why );
++}
++
++/* the thermometer is believed again */
++static void
++fan_auto( void )
++{
++	if( !x.full )
++		return;
++	if( (x.r22 >= 0 && write_reg( x.fan, 0x22, x.r22, 1 )) ||
++	    write_reg( x.fan, 0x00, 0x95, 1 ) )
++		return;
++	x.full = 0;
++	x.downind = 0xffff;
++	x.upind = -1;
++	printk(KERN_INFO "therm_windtunnel: the thermometer reads again\n" );
+ }
+ 
+ static void
+@@ -173,9 +233,16 @@
+ 
+ 	temp = read_reg( x.thermostat, 0, 2 );
+ 
+-	/* this actually occurs when the computer is loaded */
+-	if( temp < 0 )
++	/* a failed read actually occurs when the computer is loaded: not at the first */
++	if( !PLAUSIBLE(temp) ) {
++		if( ++x.bad >= BAD_LIMIT )
++			fan_full( "no plausible processor temperature" );
+ 		return;
++	}
++	x.bad = 0;
++	fan_auto();
++	if( x.full )
++		return;
+ 
+ 	casetemp = read_reg(x.fan, 0x0b, 1) << 8;
+ 	casetemp |= (read_reg(x.fan, 0x06, 1) & 0x7) << 5;
+@@ -213,11 +280,8 @@
+ 	int err;
+ 
+ 	/* save registers (if we unload the module) */
+-	x.r0 = read_reg( x.fan, 0x00, 1 );
+-	x.r1 = read_reg( x.fan, 0x01, 1 );
+-	x.r20 = read_reg( x.fan, 0x20, 1 );
+-	x.r23 = read_reg( x.fan, 0x23, 1 );
+-	x.r25 = read_reg( x.fan, 0x25, 1 );
++	save_regs();
++	fan_auto();
+ 
+ 	/* improve measurement resolution (convergence time 1.5s) */
+ 	if( (val=read_reg(x.thermostat, 1, 1)) >= 0 ) {
+@@ -270,7 +334,9 @@
+ 	write_reg( x.fan, 0x20, x.r20, 1 );
+ 	write_reg( x.fan, 0x23, x.r23, 1 );
+ 	write_reg( x.fan, 0x25, x.r25, 1 );
++	write_reg( x.fan, 0x22, x.r22, 1 );
+ 	write_reg( x.fan, 0x00, x.r0, 1 );
++	x.saved = x.full = 0;
+ }
+ 
+ static int control_loop(void *dummy)
+@@ -348,8 +414,15 @@
+ 	}
+ 	if (client == x.thermostat)
+ 		x.thermostat = NULL;
+-	else if (client == x.fan)
++	else if (client == x.fan) {
++		if (x.full) {	/* there was never a thermometer */
++			write_reg(x.fan, 0x01, x.r1, 1);
++			write_reg(x.fan, 0x22, x.r22, 1);
++			write_reg(x.fan, 0x00, x.r0, 1);
++			x.saved = x.full = 0;
++		}
+ 		x.fan = NULL;
++	}
+ 	else
+ 		printk(KERN_ERR "g4fan: bad client\n");
+ }
+@@ -381,8 +454,12 @@
+ 	if( (temp=read_reg(cl, 0, 2)) < 0 )
+ 		goto out;
+ 	
+-	/* temperature sanity check */
+-	if( temp < 0x1600 || temp > 0x3c00 )
++	/*
++	 * One that Open Firmware describes is the thermometer, whatever it reads now
++	 * (poll_temp judges that). One found by its address alone must look like a
++	 * DS1775: a plausible reading, its lowest four bits always 0.
++	 */
++	if( !cl->dev.of_node && (!PLAUSIBLE(temp) || (temp & 0x0f)) )
+ 		goto out;
+ 	hyst_temp = read_reg(cl, 2, 2);
+ 	os_temp = read_reg(cl, 3, 2);
+@@ -478,6 +555,15 @@
+ 		adap = i2c_get_adapter(++i);
+ 	}
+ 
++	/* A fan to run and nothing to run it by: cool, rather than leave it be. */
++	if (x.fan) {
++		mutex_lock(&x.lock);
++		if (!x.running)
++			fan_full("no processor thermometer found");
++		mutex_unlock(&x.lock);
++		return 0;
++	}
++
+ 	return -ENODEV;
+ }
+ 

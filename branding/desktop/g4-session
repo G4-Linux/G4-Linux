@@ -38,8 +38,13 @@ if command -v g4-calendar >/dev/null; then
 elif command -v g4-reminders >/dev/null; then
 	g4-reminders --daemon > /dev/null 2>&1 &
 fi
+# A Mac with 256 or 384 MB: what only makes things quicker or prettier isn't kept in memory.
+# (400,000 kB: what the kernel leaves of 384 MB is under it, and of 512 MB well over.)
+small_mac=
+[ "$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' "${G4_MEMINFO:-/proc/meminfo}")" -lt 400000 ] 2>/dev/null && small_mac=1
 # Notification Center's Today panel, kept built but hidden so the menu bar's ☰ opens it at once.
-command -v g4-today >/dev/null && g4-today --daemon > /dev/null 2>&1 &
+# (Without this one, ☰ starts it when it's wanted.)
+[ -z "$small_mac" ] && command -v g4-today >/dev/null && g4-today --daemon > /dev/null 2>&1 &
 command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
 
 # The lock screen and screen saver (g4-lock). If it ever stops while the screen is
@@ -115,7 +120,8 @@ open=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.open=//p' | head -n 1 |
 # was held at the login screen. It stops by itself where the chip can't do it.
 # On by itself only where G4 Linux has proven it: NVIDIA's GeForce FX (PCI 10de:03xx,
 # the 12-inch PowerBook's). On the Radeons it waits to be turned on in the G4 menu
-# (Desktop Effects > Smooth Effects, kept as ~/.config/g4linux/effects-on).
+# (Desktop Effects > Smooth Effects, kept as ~/.config/g4linux/effects-on), and so it does
+# on a Mac with little memory (small_mac, above), whatever its chip.
 gpu_proven() {
 	for d in /sys/class/drm/card[0-9]/device; do
 		[ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue
@@ -128,7 +134,7 @@ gpu_proven() {
 graphics=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.graphics=//p' | tail -n 1)
 case "$graphics" in safe|nogl|noeffects) effects_off=1 ;; *) effects_off= ;; esac
 if [ -z "$effects_off" ] && [ ! -e "/run/g4linux/basic-session-$(id -un)" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
-	command -v g4-compositor >/dev/null && { gpu_proven || [ -e "$HOME/.config/g4linux/effects-on" ]; }; then
+	command -v g4-compositor >/dev/null && { { [ -z "$small_mac" ] && gpu_proven; } || [ -e "$HOME/.config/g4linux/effects-on" ]; }; then
 	g4-compositor &
 fi
 
