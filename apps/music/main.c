@@ -1903,7 +1903,7 @@ static void act_reveal(GtkMenuItem *i, gpointer u)
 #define ACTION(name, ...) \
 	static void a_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; __VA_ARGS__; }
 ACTION(prefs, preferences())
-ACTION(quit, save_settings(); gtk_widget_destroy(app_window))
+ACTION(quit, if (app_window) gtk_window_close(GTK_WINDOW(app_window)))     /* (as its close button: a question that's open stays) */
 ACTION(new_playlist, new_playlist(NULL))
 ACTION(undo, undo())
 ACTION(play_next, act_queue(NULL, GINT_TO_POINTER(1)))
@@ -2060,7 +2060,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_i: act_song_info(NULL, NULL); return TRUE;
 		case GDK_KEY_l: act_reveal(NULL, NULL); return TRUE;
 		case GDK_KEY_e: if (cd_now) cd_eject(); return TRUE;
-		case GDK_KEY_q: case GDK_KEY_w: save_settings(); gtk_widget_destroy(app_window); return TRUE;
+		case GDK_KEY_q: case GDK_KEY_w: gtk_window_close(GTK_WINDOW(app_window)); return TRUE;
 		case GDK_KEY_r: ui_repeat_next(); return TRUE;
 		case GDK_KEY_s: ui_shuffle_toggle(); return TRUE;
 		default: break;

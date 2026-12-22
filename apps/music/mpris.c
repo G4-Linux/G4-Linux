@@ -174,10 +174,8 @@ static void call(GDBusConnection *c, const char *sender, const char *path, const
 		if (app_window)
 			gtk_window_present(GTK_WINDOW(app_window));
 	} else if (!strcmp(method, "Quit")) {
-		if (app_window) {
-			save_settings();
-			gtk_widget_destroy(app_window);
-		}
+		if (app_window)
+			gtk_window_close(GTK_WINDOW(app_window));
 	} else if (!strcmp(method, "Next")) {
 		player_next();
 	} else if (!strcmp(method, "Previous")) {
