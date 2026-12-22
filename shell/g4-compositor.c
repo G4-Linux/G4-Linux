@@ -3059,12 +3059,17 @@ static int animating(double t)
 }
 
 /* Where a window's effect draws: its frame and shadow, and for the Genie, the way
- * down to its Dock icon (the damage is one box, so it takes in the funnel). */
+ * down to its Dock icon: one box round the two, as the funnel lies between them. (Each
+ * for itself, they're kept apart once they're some way from each other, damage_rect: the
+ * funnel was cut off at the window's bottom edge, and nothing was seen to reach the Dock.) */
 static void damage_anim(Win *w)
 {
 	damage_win(w);
-	if (w->anim == A_MIN || w->anim == A_RESTORE)
-		damage_rect((int)w->icon[0] - 2, (int)w->icon[1] - 2, (int)w->icon[2] + 4, (int)w->icon[3] + 4);
+	if (w->anim == A_MIN || w->anim == A_RESTORE) {
+		int x0 = MIN(w->x, w->icon[0]) - 2, x1 = MAX(w->x + w->tw, w->icon[0] + w->icon[2]) + 2;
+		int y0 = MIN(w->y, w->icon[1]) - 2, y1 = MAX(w->y + w->th, w->icon[1] + w->icon[3]) + 2;
+		damage_rect(x0, y0, x1 - x0, y1 - y0);
+	}
 }
 
 /* Whether this frame's effects need the whole screen: the cube, and wobbly windows
@@ -3303,6 +3308,7 @@ static int late_damage;     /* (this frame: damage taken in after its pictures w
 static void paint(void)
 {
 	double t = now();
+	int turning = effects_whole();
 	only_boxes = 0;
 	int age = 0;
 	if (buffer_age) {
@@ -3569,11 +3575,14 @@ static void paint(void)
 	nbox = 0;
 	full_damage = 0;
 
-	/* Effects that have run their course. */
+	/* Effects that have run their course: one more frame, at once, without them. (Nothing else may be
+	 * about to change: the Genie's last picture stayed, a tiny window over the Dock's icon.) */
+	int over = 0;
 	for (Win *w = wins, *next; w; w = next) {
 		next = w->next;
 		if (w->anim && t - w->t0 >= w->dur) {
 			int was = w->anim;
+			over = 1;
 			/* Its last frame, drawn over (before it can be forgotten): where it played,
 			 * with region copies, or all of the screen. */
 			if (subcopy) damage_anim(w);
@@ -3587,7 +3596,10 @@ static void paint(void)
 			}
 		}
 	}
-	dirty = animating(t);
+	dirty = over || animating(t);
+	/* (The cube or the overview over with this frame: all of it once more, as it is at rest. What
+	 * they ask for as they end is forgotten just above, with this frame's own.) */
+	if (turning && !effects_whole()) full_damage = dirty = 1;
 	if (mark_gone) { mark_gone = 0; full_damage = dirty = 1; }
 }
 
