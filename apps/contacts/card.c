@@ -8,6 +8,7 @@
 #include "spell.h"
 #include "g4print.h"
 
+#include <langinfo.h>
 #include <stdlib.h>
 #include <string.h>
 #include "g4tr.h"
@@ -17,6 +18,7 @@ typedef struct {
 	GtkWidget *box, *label, *value;
 	GtkWidget *street, *city, *region, *code, *country;
 	char *pobox, *extended;         /* an address's parts not shown, kept */
+	const char *given;              /* a new address's country, filled in here */
 } FRow;
 
 static GtkWidget *root, *content, *edit_btn, *share_btn;
@@ -208,14 +210,14 @@ static char *bday_words(const char *b)
 	return day ? g4_date(day, y ? G4_DAY_YEAR : G4_DAY) : g_strdup(b);
 }
 
-/* "17/5/1990", "17 May 1990", "1990-05-17", "17/5" (no year). NULL if it isn't a date. */
+/* "17/5/1990", "17 May 1990", "1990-05-17", "17/5" (no year); 5/17 where the region writes the month first. NULL if it isn't a date. */
 static char *parse_bday(const char *s)
 {
 	g_autofree char *t = g_strstrip(g_utf8_strdown(s, -1));
 	if (!*t)
 		return g_strdup("");
 	static const char *const mon[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
-	g_auto(GStrv) parts = g_regex_split_simple("[\\s/.,-]+", t, 0, 0);
+	g_auto(GStrv) parts = g_regex_split_simple("[\\s/.,年月日-]+", t, 0, 0);
 	int nums[3], nn = 0, m = 0;
 	for (int i = 0; parts[i]; i++) {
 		if (!*parts[i])
@@ -246,13 +248,14 @@ static char *parse_bday(const char *s)
 		m = nums[1];
 		d = nums[2];
 	} else if (nn >= 2) {
-		d = nums[0];
-		m = nums[1];
+		gboolean month_first = !g_str_has_prefix(g4_date_pattern(G4_DAY), "%-d");
+		d = nums[month_first];
+		m = nums[!month_first];
 		y = nn == 3 ? nums[2] : 0;
 	}
 	if (y && y < 100)
 		y += y > 30 ? 1900 : 2000;
-	if (m < 1 || m > 12 || d < 1 || d > 31)
+	if (m < 1 || m > 12 || d < 1 || d > 31 || y > 9999 || !g_date_valid_dmy(d, m, y ? y : 2000))
 		return NULL;
 	return y ? g_strdup_printf("%04d-%02d-%02d", y, m, d) : g_strdup_printf("--%02d-%02d", m, d);
 }
@@ -428,6 +431,16 @@ static GtkWidget *small_entry(const char *placeholder, const char *text, int cha
 	return e;
 }
 
+/* The region's own country, in its own words ("New Zealand", "Deutschland"), or "". */
+static const char *own_country(void)
+{
+	locale_t l = newlocale(LC_ADDRESS_MASK, setlocale(LC_TIME, NULL), (locale_t)0);
+	const char *name = g_intern_string(l ? nl_langinfo_l(_NL_ADDRESS_COUNTRY_NAME, l) : "");
+	if (l)
+		freelocale(l);
+	return name;
+}
+
 static FRow *add_frow(FieldKind k, Field *f)
 {
 	FRow *r = g_new0(FRow, 1);
@@ -457,7 +470,8 @@ static FRow *add_frow(FieldKind k, Field *f)
 		r->city = small_entry(_("City"), f ? f->parts[3] : NULL, 10);
 		r->region = small_entry(_("Region"), f ? f->parts[4] : NULL, 8);
 		r->code = small_entry(_("Postcode"), f ? f->parts[5] : NULL, 6);
-		r->country = small_entry(_("Country"), f ? f->parts[6] : (f ? NULL : _("New Zealand")), 14);
+		r->given = f ? NULL : own_country();
+		r->country = small_entry(_("Country"), f ? f->parts[6] : r->given, 14);
 		r->pobox = g_strdup(f ? f->parts[0] : NULL);
 		r->extended = g_strdup(f ? f->parts[1] : NULL);
 		gtk_grid_attach(GTK_GRID(g), r->street, 0, 0, 2, 1);
@@ -581,7 +595,8 @@ static void build(void)
 		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 		gtk_box_pack_start(GTK_BOX(h), key(_("birthday"), TRUE), FALSE, FALSE, 0);
 		g_autofree char *b = bday_words(cur->bday);
-		e_bday = small_entry(_("17 May 1990, or 17/5"), b, 18);
+		g_autofree char *such = bday_words("1990-05-17");
+		e_bday = small_entry(such, b, 18);
 		gtk_box_pack_start(GTK_BOX(h), e_bday, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(content), h, FALSE, FALSE, 2);
 		h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -770,7 +785,10 @@ static void commit(void)
 			f->parts[4] = entry_text(r->region);
 			f->parts[5] = entry_text(r->code);
 			f->parts[6] = entry_text(r->country);
-			if (!f->parts[2] && !f->parts[3] && !f->parts[4] && !f->parts[5]) {
+			gboolean empty = !f->parts[6] || !g_strcmp0(f->parts[6], r->given);
+			for (int p = 0; p < 6; p++)
+				empty &= !f->parts[p];
+			if (empty) {
 				field_free(f);
 				continue;
 			}

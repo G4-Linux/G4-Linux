@@ -8,8 +8,8 @@ set -u
 CAL=${1:+$(realpath "$1")} tests=$(dirname "$(realpath "$0")")
 SRC=${2:-$(dirname "$(dirname "$tests")")/apps}
 W=$(mktemp -d /var/tmp/repeat-rules.XXXXXX) || exit 1
-P= pass=0 fail=0
-trap '[ -z "$P" ] || kill $P; echo "left in $W"' EXIT
+pass=0 fail=0
+trap '[ "${all_passed:-}" ] && rm -rf "${W:?}" || echo "left in $W"' EXIT
 ok() { if eval "$2"; then pass=$((pass + 1)); else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 for f in calendar/rrule.h today/rrule.h; do ok "$f is the same as Reminders'" 'cmp $SRC/reminders/rrule.h $SRC/$f'; done
 ok "repeat.h is the same in Reminders and Today" 'cmp $SRC/reminders/repeat.h $SRC/today/repeat.h'
@@ -49,4 +49,4 @@ if [ -n "$CAL" ]; then
 	ok "the helper goes back to sleep ($(cat $W/used)/100 s of processor in 5 s, 20 s after it began)" '[ -s $W/used ] && [ $(cat $W/used) -lt 10 ]'
 fi
 echo "repeat rules, and the programs with them: $pass passed, $fail failed"
-[ $fail = 0 ]
+[ $fail = 0 ] && all_passed=1
