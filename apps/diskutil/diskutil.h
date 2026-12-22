@@ -56,6 +56,10 @@ void model_init(ModelChanged changed, gpointer data);
 void model_refresh(void);
 GPtrArray *model_disks(void);           /* Item*, in sidebar order */
 Item *model_find(const char *device);
+gboolean item_known(const Item *it);      /* it and its volumes are what is there now, not an older record */
+gboolean item_stuck(const Item *it);      /* not known for so long that waiting won't help */
+void item_look_again(const Item *it);
+gboolean task_known(const Item *it);      /* the same; if not, says so to the person */
 /* Whether device is still the disk or volume it was when ident was noted: asked just
  * before every change. resized: Disk Utility has just resized it. */
 gboolean same_device(const char *device, const char *ident, gboolean resized);
@@ -64,6 +68,7 @@ gboolean same_disk(const char *device, const char *ident);     /* device, a volu
 #define OTHER_DISK_NOW "This isn't the disk that was chosen any more: was it unplugged, and another put in? Disk Utility stopped."
 #ifdef TEST_HOOKS
 void test_trace(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
+void model_test_rebuild(void);
 void test_reach(const char *step);      /* G4_DISKUTIL_TEST_STOP=STEP: wait there for the script */
 #else
 #define test_trace(...) ((void)0)

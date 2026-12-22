@@ -248,7 +248,8 @@ void sheet_show(Sheet *s)
 	g_list_free(kids);
 #endif
 	window_busy(TRUE);
-	test_trace("sheet shown");
+	test_trace("sheet shown: %s", gtk_label_get_text(GTK_LABEL(s->title)));
+	test_reach("drawn");
 }
 
 static void destroy_sheet(Sheet *s)

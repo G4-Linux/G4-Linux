@@ -1026,6 +1026,8 @@ void partition_start(const Item *it)
 	if (!partition_possible(it, &why) || window_is_busy())
 		return;
 	const Item *d = item_disk(it);
+	if (!task_known(d))
+		return;
 	Part *p = g_new0(Part, 1);
 	p->sel = -1;
 	p->disk_key = item_key(d);

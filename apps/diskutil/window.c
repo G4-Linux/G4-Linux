@@ -1291,6 +1291,23 @@ void info_start(const Item *it)
 	sheet_show(s);
 }
 
+gboolean task_known(const Item *it)
+{
+	if (item_known(it))
+		return TRUE;
+	if (!item_stuck(it))
+		show_error("This disk is still being looked at.", "Was it only just plugged in? Try again in a moment.");
+	else if (item_disk(it)->media == MEDIA_INTERNAL)
+		show_error("Disk Utility can't tell for certain which disk this is.",
+			   "So that the wrong disk is never changed, it leaves this one alone. Restart the Mac, then try again.");
+	else
+		show_error("Disk Utility can't tell for certain which disk this is.",
+			   "So that the wrong disk is never changed, it leaves this one alone. Eject it, unplug it, wait a few "
+			   "seconds and plug it in again. If that doesn't help, restart the Mac with the disk plugged in.");
+	item_look_again(it);
+	return FALSE;
+}
+
 /* For tests and screenshots: open a task's sheet as if its tool were clicked. */
 void window_open_sheet(const char *name)
 {

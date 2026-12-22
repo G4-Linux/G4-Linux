@@ -172,6 +172,8 @@ void restore_start(const Item *it)
 	if (!restore_possible(it, &why) || window_is_busy())
 		return;
 	const Item *d = item_disk(it);
+	if (!task_known(d))
+		return;
 	g_autofree char *key = item_key(d), *ident = g_strdup(d->ident);
 	g_autofree char *ct = g_strdup_printf("Choose an Image to Restore to “%s”", d->name);
 	g_autofree char *image = choose_file(ct, GTK_FILE_CHOOSER_ACTION_OPEN, NULL);
@@ -184,6 +186,8 @@ void restore_start(const Item *it)
 		show_error("That disk isn't there any more.", "Choose it again in the sidebar.");
 		return;
 	}
+	if (!task_known(d))
+		return;
 	GStatBuf st;
 	if (g_stat(image, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) {
 		show_error("That image can't be restored.", "It isn't a file with anything in it.");

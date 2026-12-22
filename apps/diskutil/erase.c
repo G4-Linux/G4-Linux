@@ -614,6 +614,8 @@ void erase_start(const Item *it)
 	if (it->whole_fs)
 		it = item_disk(it);
 	const Item *d = item_disk(it);
+	if (!d->optical && !task_known(it))
+		return;
 	Erase *e = g_new0(Erase, 1);
 	e->key = item_key(it);
 	e->path = g_strdup(it->path);

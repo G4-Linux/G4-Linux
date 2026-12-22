@@ -6,7 +6,7 @@
 # helper (erase, restore, First Aid, burn, blank), then the app itself on a screen of its
 # own (erase, First Aid, restore, partition), with the swap before the click and again at every step the
 # app goes through after it, each beside the same thing without the swap, which must work.
-#   bin/forge run sudo scripts/tests/diskutil-identity.sh [helper|app|keys]
+#   bin/forge run sudo scripts/tests/diskutil-identity.sh [helper|app|slow|image|unclear|keys]
 # ONLY=erase, firstaid, restore, add, delete, shrink or grow: that part of the app's. SHOTS=a folder for screenshots.
 # CFLAGS_EXTRA=-fsanitize=address: built with it.
 set -u
@@ -48,6 +48,8 @@ stick() {
 	mkfs.ext4 -q -F -L "$1" -E offset=1048576 "$S/$1.img" 200000k 2>/dev/null
 }
 gone() { for _ in $(seq ${1:-300}); do [ -e /sys/block/$N/loop ] || return 0; sleep .1; done; return 1; }
+# Who has the disk open, or mounted in a namespace of its own (another program of this shared VM may, for a moment)
+holders() { ls -l /proc/[0-9]*/fd 2>/dev/null | grep "$D"; grep -l "$D" /proc/[0-9]*/mountinfo 2>/dev/null | while read -r n; do n=${n#/proc/}; echo "mounted for ${n%%/*}: $(tr '\0' ' ' < /proc/${n%%/*}/cmdline | cut -c1-120)"; done; }
 sum() { sync; sha1sum < "$S/$1.img"; }
 plug() { losetup -P $D "$S/$1.img" || exit 1; udevadm settle; }                 # into the same name
 swap() { umount ${D}p* 2>/dev/null; losetup -d $D; for _ in $(seq 50); do [ -e /sys/block/$N/loop ] || break; sleep .1; done; plug "$1"; }
@@ -77,14 +79,16 @@ helper_tests() {
 	[ $st = 1 ] && [ "$(sum Chosen)" = "$before" ] && pass "a partition that has moved: refused" || fail "moved partition: $st $msg"
 	stick Chosen; swap Chosen
 	# hold: the name stays the disk's own while it lasts, and it ends by itself
-	local n p2; hold_it() { exec 8> >(exec env -i PKEXEC_UID=${2:-$WHO} $T/bin/g4-diskutil-helper hold $D "id=$1" > $T/held 2> $T/held.err); for n in $(seq 150); do [ -s $T/held ] || [ -s $T/held.err ] && break; sleep .1; done; }
+	local n p2; hold_it() { exec 8> >(exec env -i PKEXEC_UID=${2:-$WHO} $T/bin/g4-diskutil-helper hold $D "id=$1" > $T/held 2> $T/held.err); HP=$!; for n in $(seq 150); do [ -s $T/held ] || [ -s $T/held.err ] && break; sleep .1; done; }
 	id=$(ident $D); hold_it "$id"
 	grep -q '^I held' $T/held && pass "hold: held" || fail "hold: $(cat $T/held.err)"
 	mkdir -p $T/mnt; mount ${D}p1 $T/mnt && umount $T/mnt && pass "... it can still be mounted and unmounted" || fail "mount while held"
 	udisksctl mount --no-user-interaction -b ${D}p1 > /dev/null && udisksctl unmount --no-user-interaction -b ${D}p1 > /dev/null && pass "... and through udisks" || fail "udisks mount while held"
 	H hold $D "id=$id"; [ $st = 1 ] && [[ $msg == *"another task"* ]] && pass "... a second hold on the same disk: refused" || fail "second hold: $st $msg"
 	losetup -d $D; gone 10 && fail "the name was given up while held" || pass "... pulled out: the name stays taken"
-	exec 8>&-; gone 100 && pass "... let go: the name is free" || fail "still held after its pipe closed"
+	exec 8>&-; for n in $(seq 600); do kill -0 $HP 2>/dev/null || break; sleep .1; done; say "the helper ended"
+	kill -0 $HP 2>/dev/null && fail "hold: still there a minute after its pipe closed"
+	gone 600 && pass "... let go: the name is free" || { fail "the name isn't free a minute after the helper ended"; holders; }
 	plug Chosen; hold_it "$id"; grep -q "isn't the disk that was chosen" $T/held.err && pass "hold: another disk there now: refused" || fail "hold after a swap: $(cat $T/held $T/held.err)"; exec 8>&-
 	touch $S/short-holds; id=$(ident $D); hold_it "$id"; sleep 8; rm $S/short-holds; losetup -d $D; gone 100 && pass "hold: nothing heard for a while (5 s here, 180 s really): it ends" || fail "a silent hold lasts"; exec 8>&-; plug Chosen
 	for n in 0 1 2 3; do exec {p2}>> $S/holds/person-$WHO-$n; flock -n $p2; done; hold_it "$(ident $D)"; grep -q "too many" $T/held.err && pass "hold: a fifth for one person: refused" || fail "fifth hold: $(cat $T/held $T/held.err)"; exec 8>&-
@@ -115,13 +119,13 @@ start_x() {
 }
 # app DEVICE SHEET [STEP]: started with the sheet open. Nothing goes by the clock: its button
 # is pressed at press, and at STEP (a "reached" line of its log) it waits for go.
-app() { rm -f $EV/*; : > $T/asked; local sheet=$2 part="" format=fat32
+app() { quit_app; rm -f $EV/*; : > $T/asked; : > $T/app.log; local sheet=$2 part="" format=fat32
 	case $2 in hfs) sheet=erase format=hfsplus ;; add|delete|shrink|grow) sheet=partition part=$2 ;; esac
-	G4_DISKUTIL_TEST_PART=$part G4_DISKUTIL_TEST_FORMAT=$format G4_DISKUTIL_TEST_EVENTS=$EV G4_DISKUTIL_TEST_STOP=${3:-} G4_DISKUTIL_TEST_PRESS=1 G4_DISKUTIL_TEST_IMAGE=$T/image $T/src/g4-diskutil-test --select "$1" --sheet "$sheet" > $T/app.log 2>&1 & APP=$!
+	G4_DISKUTIL_TEST_PART=$part G4_DISKUTIL_TEST_FORMAT=$format G4_DISKUTIL_TEST_EVENTS=$EV G4_DISKUTIL_TEST_STOP=${3:-} G4_DISKUTIL_TEST_PRESS=1 G4_DISKUTIL_TEST_IMAGE=$T/image $T/src/g4-diskutil-test --select "$1" --sheet "$sheet" >> $T/app.log 2>&1 & APP=$!
 	until_log "\(sheet shown\|reached ${3:-nothing}\$\)"; }
 say() { echo "T $(date +%s.%3N) script: $*" >> $T/script.log; }
 until_log() { for _ in $(seq 1800); do grep -q "app: $1" $T/app.log && return; kill -0 $APP 2>/dev/null || break; sleep .1; done; echo "note  the app never said: $1"; return 1; }
-press() { say press; touch $EV/press; }
+press() { [ -n "${UNSEEN:-}" ] || grep -q 'app: sheet shown: ' $T/app.log || { fail "the test pressed before there was a sheet"; times; }; say press; touch $EV/press; }
 go() { say go; touch $EV/go; }
 finished() { until_log finished; alive && up=1 || up=0; }
 times() { sort -k2n $T/script.log $T/app.log | grep '^T ' | cut -c1-200; }
@@ -150,7 +154,7 @@ app_tests() {
 		new_sticks $2
 		[ $2 != firstaid ] || ! sound ${D}p1 || fail "the test's damaged volume isn't damaged"
 		app $1 $2; shot $2-${1#$D}-1; press; finished; shot $2-${1#$D}-2
-		steps=$(sed -n 's/.* app: reached //p' $T/app.log); quit_app
+		steps=$(sed -n 's/.* app: reached //p' $T/app.log | grep -v '^list$'); quit_app
 		case $2 in
 		erase) [ "$(blkid -p -o value -s TYPE ${D}p1)" = vfat ] ;;
 		firstaid) sound ${D}p1 ;;
@@ -163,8 +167,8 @@ app_tests() {
 		new_sticks $2; app $1 $2; pull; press; finished; shot $2-${1#$D}-3
 		untouched $2 && [ "$how" = "same name" ] && pass "$2 ${1#/dev/}, another stick there before the click: left as it was" || { fail "$2 $1 after a swap ($how): the other stick $([ "$(sum Other)" = "$before" ] && echo whole || echo CHANGED), app $up, helper asked: $(cat $T/asked)"; times; }
 		for step in $steps; do
-			new_sticks $2; app $1 $2 $step; press; until_log "reached $step" || { fail "$2 $1 never came to $step"; continue; }
-			pull; go; finished; quit_app
+			new_sticks $2; app $1 $2 $step; [ $step = drawn ] || grep -q "app: reached $step\$" $T/app.log || press; until_log "reached $step" || { fail "$2 $1 never came to $step"; continue; }
+			pull; go; [ -e $EV/press ] || { until_log "sheet shown"; press; }; finished; quit_app
 			[ "$(sum Other)" = "$before" ] && [ $up = 1 ] && pass "$2 ${1#/dev/}, swapped at $step (the other got $([ "$how" = "same name" ] && echo the same || echo another) name): the other left as it was" || { fail "$2 $1 swapped at $step ($how): the other stick $([ "$(sum Other)" = "$before" ] && echo whole || echo CHANGED), app $up"; times; }
 		done
 	done
@@ -175,6 +179,66 @@ app_tests() {
 		steps=$(blkid -p -o value -s UUID ${D}p1); [ -n "$steps" ] && grep -qx "made $steps" $T/home/g4linux/mac-disks && pass "a Mac OS Extended disk made here is noted" || { fail "made: '$steps', $(cat $T/home/g4linux/mac-disks 2>&1)"; tail -20 $T/app.log; }
 	else echo "SKIP  Mac OS Extended (no mkfs.hfsplus)"; skipped=1; fi
 	quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null
+}
+
+# A slow Mac: the app is held up while the stick is swapped, before it makes its list again and
+# opens the sheet from it (list), when the sheet has been drawn, and when the click is waiting.
+# Whatever the sheet says, only the stick it names may change.
+slow_tests() {
+	echo "== a slow Mac"
+	systemctl start udisks2; [ -n "$XPID" ] || start_x
+	head -c 20000000 /dev/urandom > $T/image; local n t step how before first said i
+	for i in $(seq ${TIMES:-4}); do for step in list drawn pressed; do for t in "$D erase" "${D}p1 erase" "$D restore" "$D delete"; do
+		set -- $t; quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone; stick Chosen; stick Other; plug Chosen; : > $T/script.log
+		before=$(sum Other); first=$(sum Chosen)
+		app $1 $2 $step; [ $step != pressed ] || press; until_log "reached $step" || { fail "$2 never came to $step"; continue; }
+		pull; go
+		until_log 'sheet shown'; [ -e $EV/press ] || press; for n in $(seq 600); do grep -q "app: \(finished\|sheet closed\)" $T/app.log && break; sleep .1; done; quit_app
+		said=$(sed -n 's/.*app: sheet shown: //p' $T/app.log | head -1); n="$i. $2 ${1#/dev/}, held up at $step ($how): the sheet said “$said”"
+		if [ "$(sum Other)" = "$before" ] && [ "$(sum Chosen)" = "$first" ]; then pass "$n; nothing changed"
+		elif [[ $said == *Other* ]] && [[ $said != *Chosen* ]] && [ "$(sum Chosen)" = "$first" ]; then pass "$n, and that one changed"
+		else fail "$n; Other $([ "$(sum Other)" = "$before" ] && echo whole || echo CHANGED), Chosen $([ "$(sum Chosen)" = "$first" ] && echo whole || echo CHANGED)"; times; fi
+	done; done; done
+	quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone
+}
+
+# New Image: what is saved as "Chosen" is Chosen, whole, or there's no image. (Someone may
+# erase the stick afterwards, sure that it's all in there.)
+image_tests() {
+	echo "== an image of a stick"
+	systemctl start udisks2; [ -n "$XPID" ] || start_x
+	head -c 20000000 /dev/urandom > $T/image; mkdir -p $T/saved; export G4_DISKUTIL_TEST_SAVE=$T/saved
+	local step f n
+	for step in same drawn pressed checked1 checked2; do
+		quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone; stick Chosen; stick Other; plug Chosen; : > $T/script.log; rm -f $T/saved/*
+		if [ $step = same ]; then app $D newimage; press; how=none
+		else app $D newimage $step; [ $step = drawn ] || press; until_log "reached $step" || { fail "New Image never came to $step"; continue; }; pull; go; [ -e $EV/press ] || press; fi
+		until_log finished; quit_app; f=$(ls $T/saved); n="New Image, swapped at $step ($how)"
+		if [ -n "$f" ]; then cmp -s "$T/saved/$f" $S/Chosen.img && pass "$n: the image is of the stick that was chosen" || { fail "$n: “$f” isn't the chosen stick$(cmp -s "$T/saved/$f" $S/Other.img && echo ", it's the other")"; times; }
+		elif [ $step != same ] && grep -q 'app: finished failed' $T/app.log; then pass "$n: no image made"
+		else fail "$n: no image"; times; fi
+	done
+	unset G4_DISKUTIL_TEST_SAVE
+	quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone
+}
+
+# udev or udisks never says which disk its record is about: nothing is written, and after a
+# while the person is told what to do, not to wait for ever.
+unclear_tests() {
+	echo "== a disk that can't be told for certain"
+	systemctl start udisks2; [ -n "$XPID" ] || start_x
+	head -c 20000000 /dev/urandom > $T/image; export G4_DISKUTIL_TEST_UNCLEAR=1
+	local t before
+	for t in "$D erase" "${D}p1 erase" "$D restore" "${D}p1 firstaid" "$D delete" "$D newimage"; do
+		set -- $t; quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone; stick Chosen; plug Chosen; : > $T/script.log; before=$(sum Chosen)
+		app $1 $2; grep -q 'sheet shown: This disk is still being looked at' $T/app.log && pass "$2 ${1#/dev/}, at first: still being looked at" || { fail "$2 $1 at first"; times; }
+		app $1 $2 list; sleep 11; go; until_log 'sheet shown'; shot unclear-$2-${1#$D}; press; sleep 2
+		grep -q "sheet shown: Disk Utility can't tell for certain which disk" $T/app.log && alive && pass "$2 ${1#/dev/}, after 11 seconds: says what to do" || { fail "$2 $1 after 11 seconds"; times; }
+		grep -q 'udisks Rescan' $T/app.log || fail "$2 $1: udisks wasn't asked to look again"
+		quit_app; [ "$(sum Chosen)" = "$before" ] && [ ! -s $T/asked ] && ! grep -q 'app: udisks \(Format\|Unmount\|CreatePartition\|Delete\|Repair\|OpenForBackup\)' $T/app.log && pass "$2 ${1#/dev/}: nothing written" || { fail "$2 $1 went on"; times; }
+	done
+	unset G4_DISKUTIL_TEST_UNCLEAR
+	umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null; gone
 }
 
 # Escape cancels, and Return in a sheet that has just opened erases nothing.
@@ -198,9 +262,12 @@ key_tests() {
 
 case "${1:-all}" in
 keys) key_tests ;;
+slow) slow_tests ;;
+image) image_tests ;;
+unclear) unclear_tests ;;
 helper) helper_tests ;;
 app) app_tests ;;
-*) helper_tests; app_tests; key_tests ;;
+*) helper_tests; app_tests; slow_tests; image_tests; unclear_tests; key_tests ;;
 esac
 echo "== $ok passed, $bad failed${skipped:+, SOME SKIPPED}"
 [ $bad = 0 ] || exit 1

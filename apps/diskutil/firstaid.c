@@ -344,6 +344,8 @@ void first_aid_start(const Item *it)
 	if (!first_aid_possible(it, &why) || window_is_busy())
 		return;
 	const Item *d = item_disk(it);
+	if (!task_known(it))
+		return;
 	Aid *a = g_new0(Aid, 1);
 	a->targets = g_ptr_array_new_with_free_func(target_free);
 	a->title_name = g_strdup(it->name);

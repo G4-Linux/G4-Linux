@@ -74,6 +74,11 @@ static char *select_dev, *open_sheet;
 static gboolean do_open_sheet(gpointer u)
 {
 	(void)u;
+	test_reach("list");
+#ifdef TEST_HOOKS
+	if (g_strcmp0(g_getenv("G4_DISKUTIL_TEST_STOP"), "list") == 0)
+		model_test_rebuild();   /* (from what udisks has told so far) */
+#endif
 	window_open_sheet(open_sheet);
 	return G_SOURCE_REMOVE;
 }

@@ -1383,11 +1383,19 @@ static void disc_info(const char *dev)
 		t.optical = true;
 	} else
 		check_target(dev, WANT_OPTICAL, &t);
+	/* The same disc before and after it was read: what is said is about the one the id names.
+	 * (Reading may be what makes the kernel notice a new disc, so it's read again then.) */
 	Disc d;
-	read_disc(&t, &d, true);
-	char id[IDENT_MAX];
-	if (ident_of(dev, id, sizeof id))
-		say("I id %s", id);
+	char before[IDENT_MAX], id[IDENT_MAX];
+	bool same = false;
+	for (int i = 0; i < 3 && !same; i++) {
+		ident_of(dev, before, sizeof before);
+		read_disc(&t, &d, true);
+		same = ident_of(dev, id, sizeof id) && !strcmp(before, id);
+	}
+	if (!same)
+		fail("The disc was changed while it was being looked at. Try again.");
+	say("I id %s", id);
 	say("I drive %s", d.drive);
 	say("I present %d", d.present);
 	if (d.present) {

@@ -326,6 +326,112 @@ static GDBusMessage *trace_call(GDBusConnection *c, GDBusMessage *m, gboolean in
 #define checked(device) TRUE
 #endif
 
+/* The identity of the disk (or volume) that udisks's record b is about: the names and sizes
+ * Disk Utility shows come from there, and the record can be older than what /dev/sdb is by
+ * now. udev's by-diskseq link in it says which disk it was made for. NULL if that isn't the
+ * one there now; udisks will soon have a new record, and the list is made again then. */
+typedef struct {
+	char *ident;    /* what's there by the kernel's word */
+	gint64 since;
+} Unclear;
+static GHashTable *unclear;     /* device: Unclear, while udisks's record of it is about something else */
+#define UNCLEAR_LONG (10 * G_USEC_PER_SEC)   /* a slow Mac's udev is done by then */
+
+static void unclear_free(gpointer p)
+{
+	Unclear *u = p;
+	g_free(u->ident);
+	g_free(u);
+}
+
+static void note_unclear(const char *dev, const char *id)
+{
+	if (!unclear)
+		unclear = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, unclear_free);
+	Unclear *u = g_hash_table_lookup(unclear, dev);
+	if (u && !strcmp(u->ident, id))
+		return;
+	u = g_new0(Unclear, 1);
+	u->ident = g_strdup(id);
+	u->since = g_get_monotonic_time();
+	g_hash_table_replace(unclear, g_strdup(dev), u);
+}
+
+static char *record_ident(UDisksBlock *b, UDisksPartition *p)
+{
+	const char *dev = udisks_block_get_device(b);
+	char *id = ident_now(dev);
+	if (!id)
+		note_unclear(dev, "");
+	if (!id || g_str_has_prefix(dev, "/dev/sr"))   /* (a drive's own name; its disc is the helper's to say) */
+		return id;
+	g_autofree char *link = g_strdup_printf("/dev/disk/by-diskseq/%.*s", (int)strcspn(id, ":"), id);
+	g_autofree char *part = g_strconcat(link, "-part", NULL);
+	gboolean same = FALSE;
+	const char *const *l = udisks_block_get_symlinks(b);
+	for (; l && *l && !same; l++)
+		same = p ? g_str_has_prefix(*l, part) : !strcmp(*l, link);
+	const char *at = strchr(id, '@');
+	if (p && (!at || g_ascii_strtoull(at + 1, NULL, 10) != udisks_partition_get_offset(p) / 512))
+		same = FALSE;
+#ifdef TEST_HOOKS
+	/* A udev or udisks that never says which disk its record is about */
+	if (g_getenv("G4_DISKUTIL_TEST_UNCLEAR"))
+		same = FALSE;
+#endif
+	if (!same) {
+		test_trace("the record of %s isn't about %s", dev, id);
+		note_unclear(dev, id);
+		g_clear_pointer(&id, g_free);
+	} else if (unclear)
+		g_hash_table_remove(unclear, dev);
+	return id;
+}
+
+static gboolean same_seq(const char *a, const char *b)
+{
+	return a && b && strcspn(a, ":") == strcspn(b, ":") && !strncmp(a, b, strcspn(a, ":"));
+}
+
+/* Whether what is shown of it, and of the volumes that would go with it, is about the disk there now. */
+gboolean item_known(const Item *it)
+{
+	const Item *d = item_disk(it);
+	if (!same_seq(d->ident, it->ident))
+		return FALSE;
+	for (guint i = 0; it->is_disk && it->kids && i < it->kids->len; i++) {
+		const Item *k = it->kids->pdata[i];
+		if (!same_seq(k->ident, it->ident))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static gboolean long_unclear(const Item *it)
+{
+	Unclear *u = !it->ident && unclear && it->device ? g_hash_table_lookup(unclear, it->device) : NULL;
+	return u && g_get_monotonic_time() - u->since > UNCLEAR_LONG;
+}
+
+/* Not known, and for so long that waiting won't help. */
+gboolean item_stuck(const Item *it)
+{
+	gboolean stuck = long_unclear(it) || long_unclear(item_disk(it));
+	for (guint i = 0; it->is_disk && it->kids && i < it->kids->len; i++)
+		stuck = stuck || long_unclear(it->kids->pdata[i]);
+	return stuck;
+}
+
+/* udev and udisks are asked to look at the disk afresh (it's only read). */
+void item_look_again(const Item *it)
+{
+	UDisksObject *o = udisks_client_peek_object(client, item_disk(it)->path);
+	UDisksBlock *b = o ? udisks_object_peek_block(o) : NULL;
+	if (b)
+		udisks_block_call_rescan(b, no_options(), NULL, NULL, NULL);
+	model_refresh();
+}
+
 gboolean same_device(const char *device, const char *ident, gboolean resized)
 {
 	gboolean same = device && ident_same(device, ident, resized);
@@ -354,7 +460,7 @@ static void fill_volume(Item *v, UDisksObject *o, GArray *mounts)
 	UDisksBlock *b = udisks_object_peek_block(o);
 	v->path = g_strdup(g_dbus_object_get_object_path(G_DBUS_OBJECT(o)));
 	v->device = g_strdup(udisks_block_get_device(b));
-	v->ident = ident_now(v->device);
+	v->ident = record_ident(b, udisks_object_peek_partition(o));
 	v->size = udisks_block_get_size(b);
 	v->read_only = udisks_block_get_read_only(b);
 	v->fstype = dup_nonempty(udisks_block_get_id_type(b));
@@ -429,7 +535,7 @@ static void fill_disk(Item *d, UDisksObject *o)
 	d->is_disk = TRUE;
 	d->path = g_strdup(g_dbus_object_get_object_path(G_DBUS_OBJECT(o)));
 	d->device = g_strdup(udisks_block_get_device(b));
-	d->ident = ident_now(d->device);
+	d->ident = record_ident(b, NULL);
 	d->size = udisks_block_get_size(b);
 	d->read_only = udisks_block_get_read_only(b);
 	d->has_media = d->size > 0;
@@ -781,6 +887,13 @@ static gboolean do_refresh(gpointer u)
 		on_changed(on_changed_data);
 	return G_SOURCE_REMOVE;
 }
+
+#ifdef TEST_HOOKS
+void model_test_rebuild(void)
+{
+	do_refresh(NULL);
+}
+#endif
 
 void model_refresh(void)
 {

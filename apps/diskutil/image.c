@@ -71,7 +71,7 @@ typedef struct {
 	Sheet *sheet;
 	GtkWidget *name, *where, *format;
 	gboolean folder;
-	char *key, *path, *src_name, *src_dir, *out;
+	char *key, *path, *device, *ident, *src_name, *src_dir, *out;
 	guint64 size;
 	gboolean optical, was_mounted, ok;
 	/* The copy */
@@ -90,6 +90,8 @@ static void ni_free(NewImage *n)
 		g_source_remove(n->tick);
 	g_free(n->key);
 	g_free(n->path);
+	g_free(n->device);
+	g_free(n->ident);
 	g_free(n->src_name);
 	g_free(n->src_dir);
 	g_free(n->out);
@@ -205,8 +207,14 @@ static void on_copied(GObject *src, GAsyncResult *res, gpointer u)
 	NewImage *n = u;
 	g_autoptr(GError) e = NULL;
 	gboolean ok = g_task_propagate_boolean(G_TASK(res), &e);
+	/* (A card reader keeps its name when the card is changed.) */
+	gboolean same = same_device(n->device, n->ident, FALSE);
 	close(n->in_fd);
 	n->in_fd = -1;
+	if (ok && !same) {
+		ni_finish(n, FALSE, "The disk was changed while it was being copied, so the image wasn't kept.");
+		return;
+	}
 	ni_finish(n, ok, ok || g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? NULL : e->message);
 }
 
@@ -224,6 +232,15 @@ static void on_opened(GObject *src, GAsyncResult *res, gpointer u)
 	n->in_fd = g_unix_fd_list_get(fds, g_variant_get_handle(handle), &e);
 	if (n->in_fd < 0) {
 		ni_finish(n, FALSE, e ? e->message : "The disk couldn't be opened.");
+		return;
+	}
+	/* It's open, so its name stays its own: an image is of the disk it's named for, or there's none
+	 * (someone may erase the disk, sure that it's all in the image). */
+	struct stat fs, ds;
+	if (fstat(n->in_fd, &fs) || stat(n->device, &ds) || fs.st_rdev != ds.st_rdev || !same_device(n->device, n->ident, FALSE)) {
+		close(n->in_fd);
+		n->in_fd = -1;
+		ni_finish(n, FALSE, "This isn't the disk that was there when you chose it, so no image was made.");
 		return;
 	}
 	sheet_log(n->sheet, "Copying every byte of “%s” to %s.", n->src_name, n->out);
@@ -473,8 +490,14 @@ void new_image_start(const Item *it, gboolean folder)
 			ni_free(n);
 			return;
 		}
+		if (!d->optical && !task_known(it)) {
+			ni_free(n);
+			return;
+		}
 		n->key = item_key(it);
 		n->path = g_strdup(it->path);
+		n->device = g_strdup(it->device);
+		n->ident = g_strdup(it->ident);
 		n->src_name = g_strdup(it->name);
 		n->size = it->size;
 		n->optical = d->optical;
