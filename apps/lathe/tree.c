@@ -438,7 +438,7 @@ GtkWidget *tree_new(Win *w)
 {
 	Tree *t = w->tree = g_new0(Tree, 1);
 	t->w = w;
-	t->folder = g_themed_icon_new("folder");
+	t->folder = g_themed_icon_new("folder-symbolic");       /* (in the text's colour: the small "folder" is dark in Dark too) */
 	t->watch = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
 	t->stale = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	t->store = gtk_tree_store_new(N_COLS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN, G_TYPE_ICON, G_TYPE_BOOLEAN);
