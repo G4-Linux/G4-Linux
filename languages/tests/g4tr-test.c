@@ -5,6 +5,19 @@
 #include <stdio.h>
 
 static int bad;
+
+/* The figures that begin a size: GLib's unit after them may be translated, so it isn't looked at. */
+static const struct { guint64 n; const char *en, *de; } sizes[] = {
+	{0, "0", "0"}, {1, "1", "1"}, {999, "999", "999"}, {1000, "1.0", "1,0"}, {1023, "1.0", "1,0"}, {1024, "1.0", "1,0"},
+	{1500, "1.5", "1,5"}, {99900, "99.9", "99,9"}, {999999, "1000.0", "1000,0"}, {1000000, "1.0", "1,0"},
+	{11400000, "11.4", "11,4"}, {123456789012, "123.5", "123,5"},
+};
+static void size_starts(guint64 n, const char *want)
+{
+	g_autofree char *s = g4_size(n), *figures = g_strndup(s, strspn(s, "0123456789.,"));
+	if (strcmp(figures, want))
+		bad++, printf("FAIL: %" G_GUINT64_FORMAT " bytes: \"%s\" should start \"%s\"\n", n, s, want);
+}
 #define SAME(got, want) do { g_autofree char *g_ = g_strdup(got); if (strcmp(g_, want)) { bad++; \
 	printf("FAIL line %d: \"%s\", not \"%s\"\n", __LINE__, g_, want); } } while (0)
 #define SAMEF(got, want) do { char *f_ = got; SAME(f_, want); g_free(f_); } while (0)
@@ -33,7 +46,12 @@ int main(void)
 	SAMEF(g4_num(1234.56, 1), "1234.6");
 	SAMEF(g4_count(999), "999");
 	SAMEF(g4_count(1234567), "1,234,567");
-	{ char *was = g_format_size(11400000); SAMEF(g4_size(11400000), was); g_free(was); }   /* English: GLib's, to the letter */
+	for (guint i = 0; i < G_N_ELEMENTS(sizes); i++) {   /* English: GLib's, to the letter */
+		char *was = g_format_size(sizes[i].n);
+		SAMEF(g4_size(sizes[i].n), was);
+		g_free(was);
+		size_starts(sizes[i].n, sizes[i].en);
+	}
 	SAMEF(g4_count(-1234), "-1,234");
 	if (g4_region_24h()) bad++, puts("FAIL: New Zealand with 24 hours");
 
@@ -52,7 +70,8 @@ int main(void)
 	SAMEF(g4_num(-0.25, 2), "-0,25");
 	SAMEF(g4_num(3, 0), "3");
 	SAMEF(g4_count(1234), "1.234");
-	{ char *s = g4_size(11400000); if (!g_str_has_prefix(s, "11,4")) { bad++; printf("FAIL: a size in Germany: %s\n", s); } g_free(s); }
+	for (guint i = 0; i < G_N_ELEMENTS(sizes); i++)
+		size_starts(sizes[i].n, sizes[i].de);
 	SAMEF(g_strdup_printf("%d", 1234), "1234");
 	/* and what's for programs still has points */
 	SAMEF(g_strdup_printf("%.2f", 1.5), "1.50");
