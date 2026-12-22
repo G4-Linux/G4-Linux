@@ -1103,6 +1103,20 @@ static void info_row(GtkWidget *gr, int row, const char *k, const char *v)
 	gtk_grid_attach(GTK_GRID(gr), b, 1, row, 1, 1);
 }
 
+static gboolean destroy_later(gpointer w)
+{
+	gtk_widget_destroy(w);
+	g_object_unref(w);
+	return G_SOURCE_REMOVE;
+}
+
+/* (Not at once: when a panel says it's closed, GTK isn't done with it, nor with what in it had the keyboard.) */
+static void on_panel_closed(GtkWidget *pop, gpointer u)
+{
+	(void)u;
+	g_idle_add(destroy_later, g_object_ref(pop));
+}
+
 static void on_info(GtkButton *b, gpointer u)
 {
 	(void)u;
@@ -1164,7 +1178,7 @@ static void on_info(GtkButton *b, gpointer u)
 	gtk_container_add(GTK_CONTAINER(pop), gr);
 	gtk_widget_show_all(gr);
 	gtk_popover_popup(GTK_POPOVER(pop));
-	g_signal_connect(pop, "closed", G_CALLBACK(gtk_widget_destroy), NULL);
+	g_signal_connect(pop, "closed", G_CALLBACK(on_panel_closed), NULL);
 }
 
 /* ---- A note at the bottom (errors, "added") ---- */
