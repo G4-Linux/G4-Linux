@@ -88,7 +88,8 @@ typedef enum {
 	DAV_ERR_BUSY,           /* too many requests, or busy (429, 503): not before dav_retry_at() */
 	DAV_ERR_FULL,           /* no room left on the server (507) */
 	DAV_ERR_SERVER,         /* another HTTP error */
-	DAV_ERR_NONE_FOUND      /* signed in, but no calendars or address books */
+	DAV_ERR_NONE_FOUND,     /* signed in, but no calendars or address books */
+	DAV_ERR_HERE            /* a folder on this computer can't be read, or went: nothing of it is sent */
 } DavErrorCode;
 
 typedef struct DavClient DavClient;
