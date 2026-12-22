@@ -3009,6 +3009,7 @@ int main(int argc, char **argv)
 	argc = keep;
 	GtkApplication *app = gtk_application_new("org.g4linux.Store", G_APPLICATION_DEFAULT_FLAGS);
 	g_signal_connect(app, "activate", G_CALLBACK(activate), start);
+	g_signal_connect(app, "shutdown", G_CALLBACK(g_application_quit), NULL);        /* (what still waits is for a window that's gone) */
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
 	return r;
