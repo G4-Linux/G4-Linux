@@ -7,6 +7,7 @@
  *   g4-calendar --sync               sync every account now, and say what happened
  *   g4-calendar --list FROM [TO]     the events from FROM to TO (YYYY-MM-DD), one a line
  *   g4-calendar --import FILE [--calendar NAME]
+ *   g4-calendar --invitation | --answer HOW   an invitation on standard input (Mail's: see invite.c)
  *   g4-calendar --add-account URL USER [NAME]   (the password on standard input)
  *
  * The first window stays running; a later g4-calendar hands it its files over D-Bus. */
@@ -20,7 +21,8 @@
 static char *opt_show, *opt_calendar, *opt_view, *opt_date;
 static gint64 opt_at;
 static gboolean opt_daemon, opt_sync, opt_version, opt_all, opt_self_test, opt_tsv;
-static char *opt_list, *opt_account;
+static char *opt_list, *opt_account, *opt_answer, *opt_me, *opt_from;
+static gboolean opt_invitation;
 static char **opt_import;
 static char **rest;                     /* the words after the options */
 
@@ -238,6 +240,10 @@ int main(int argc, char **argv)
 		{"at", 0, 0, G_OPTION_ARG_INT64, &opt_at, "With --show: which occurrence (seconds since 1970)", "T"},
 		{"view", 0, 0, G_OPTION_ARG_STRING, &opt_view, "Start in a view: day, week, month or year", "VIEW"},
 		{"date", 0, 0, G_OPTION_ARG_STRING, &opt_date, "Start at a date", "YYYY-MM-DD"},
+		{"invitation", 0, 0, G_OPTION_ARG_NONE, &opt_invitation, "Say what the invitation on standard input is", NULL},
+		{"answer", 0, 0, G_OPTION_ARG_STRING, &opt_answer, "Answer the invitation on standard input: accepted, tentative, declined, add, remove or update", "HOW"},
+		{"me", 0, 0, G_OPTION_ARG_STRING, &opt_me, "With those: your addresses, with commas", "ADDRESSES"},
+		{"from", 0, 0, G_OPTION_ARG_STRING, &opt_from, "With those: who sent the message", "ADDRESS"},
 		{"version", 'v', 0, G_OPTION_ARG_NONE, &opt_version, "Show Calendar's version", NULL},
 		{"self-test", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &opt_self_test, "Test changing repeating events", NULL},
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
@@ -267,6 +273,10 @@ int main(int argc, char **argv)
 	if (opt_self_test) {
 		start();
 		return self_test();
+	}
+	if (opt_invitation || opt_answer) {
+		start();
+		return invitation_main(opt_answer, opt_me, opt_from);
 	}
 	if (opt_list)
 		return list_events();

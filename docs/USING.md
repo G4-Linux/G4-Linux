@@ -180,6 +180,16 @@ deleted its messages move to the Trash (with Gmail they stay in All Mail).
 Drag messages from the list to a mailbox to move them there, or to the Trash to delete
 them. Command-Z puts them back.
 
+## Invitations in Mail
+
+When someone invites you to something, Mail shows what it is, when and where above the message, and tells you if you
+already have something on then. Click **Accept**, **Maybe** or **Decline**: the event goes into your calendar (or comes out
+of it), and your answer is sent to whoever invited you. If you're offline it waits in the Outbox. You can change your mind
+from the same message.
+
+If the event is cancelled, the message has a **Remove from Calendar** button. When people answer an invitation of yours,
+**Update Calendar** notes what they said. Double-click the event in Calendar to see who's coming.
+
 ## Spelling
 
 Mail, Notes, Stickies, Reminders, Calendar and Contacts check your spelling as you

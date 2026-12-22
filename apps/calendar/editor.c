@@ -737,6 +737,21 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 		gtk_box_pack_start(GTK_BOX(box), when, FALSE, FALSE, 0);
 	}
 
+	/* Who's invited, and what they've said. */
+	g_autofree char *guests = guest_list(comp);
+	if (guests) {
+		GtkWidget *gs = section(), *gl = gtk_label_new(guests), *gw = gtk_scrolled_window_new(NULL, NULL);
+		gtk_label_set_xalign(GTK_LABEL(gl), 0);
+		gtk_label_set_yalign(GTK_LABEL(gl), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(gl), PANGO_ELLIPSIZE_END);
+		gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(gw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+		gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(gw), 90);
+		gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(gw), TRUE);
+		gtk_container_add(GTK_CONTAINER(gw), gl);
+		gtk_box_pack_start(GTK_BOX(gs), gw, FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(box), gs, FALSE, FALSE, 0);
+	}
+
 	/* Notes. */
 	GtkWidget *ns = section();
 	GtkWidget *ov = gtk_overlay_new();

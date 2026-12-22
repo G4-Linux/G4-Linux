@@ -45,7 +45,7 @@ override CFLAGS += -std=gnu11 -Wall -Wextra $(DEFS) $(shell $(PKG_CONFIG) --cfla
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
 CORE = util.c mime.c build.c tls.c imap.c smtp.c store.c account.c oauth.c sync.c
-UI = main.c icons.c window.c viewer.c compose.c prefs.c notify.c contacts.c
+UI = main.c icons.c window.c viewer.c invite.c compose.c prefs.c notify.c contacts.c
 OBJ = $(CORE:.c=.o) $(UI:.c=.o)
 
 all: g4-mail $(WEB)

@@ -124,6 +124,9 @@ void set_setting_str(const char *key, const char *v)
 	".g4mail .details label { font-size: 13px; }" \
 	".g4mail .banner { padding: 6px 28px; }" \
 	".g4mail .banner button { min-height: 20px; padding: 0 10px; border-radius: 5px; }" \
+	".g4mail .invite { padding: 10px 28px 12px; }" \
+	".g4mail .invite-title { font-weight: 600; font-size: 14px; }" \
+	".g4mail .invite-note { padding-top: 4px; }" \
 	".g4mail .chip { padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; background: none; box-shadow: none; }" \
 	".g4mail .chip label { font-size: 12px; }" \
 	".g4mail .thread { padding: 3px 28px; }" \
@@ -181,6 +184,8 @@ static const char *CSS_COLOURS =
 	".g4mail .details label { color: @g4_link; }"
 	".g4mail .banner { background-color: mix(@g4_content, @g4_window, 0.5); border-bottom: 1px solid @g4_separator; }"
 	".g4mail .banner label { color: @g4_text_secondary; }"
+	".g4mail .invite label.invite-title, .g4mail .invite label.invite-when, .g4mail .invite label.invite-note,"
+	" .g4mail .invite button:not(:disabled) label { color: @g4_text; }"
 	".g4mail .chip:hover { background-color: @g4_hover; border-color: @g4_separator; }"
 	".g4mail .thread { background-color: mix(@g4_content, @g4_window, 0.3); border-bottom: 1px solid @g4_separator; }"
 	".g4mail .thread button:hover { background-color: @g4_hover; }"

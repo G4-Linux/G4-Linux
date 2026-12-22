@@ -334,6 +334,16 @@ gboolean export_ics(Calendar *c, const char *path, GError **err);
 void import_dialog(GtkWindow *parent, const char *path);
 void export_dialog(GtkWindow *parent, Calendar *c);
 
+void tzids_of(icalcomponent *c, GHashTable *out);
+void add_vtimezones(icalcomponent *to, icalcomponent *from, GHashTable *tzids);
+
+/* ---- Invitations: invite.c ---- */
+
+int invitation_main(const char *answer, const char *me, const char *from);
+void merge_events(icalcomponent *root, GPtrArray *evs, icalcomponent *from);
+char *guest_list(icalcomponent *v);
+const char *partstat_word(icalproperty *attendee);      /* "accepted", "tentative", "declined" or "none" */
+
 /* ---- Tests: selftest.c (g4-calendar --self-test) ---- */
 
 int self_test(void);

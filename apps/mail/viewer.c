@@ -28,6 +28,7 @@ struct Viewer {
 	GtkWidget *avatar, *sender, *date, *subject, *to_line, *details_btn, *details_grid;
 	GtkWidget *banner, *banner_label, *banner_btn;
 	GtkWidget *attach_flow;
+	Invite *invite;
 	GtkWidget *body_stack, *text_view, *loading;
 	GtkTextBuffer *buf;
 	gint64 msg;
@@ -513,6 +514,17 @@ static void on_save_all(GtkButton *b, Viewer *v)
 	g_ptr_array_free(att, TRUE);
 }
 
+static gboolean has_calendar(void)
+{
+	static int has = -1;
+	if (has < 0) {
+		char *p = g_find_program_in_path("g4-calendar");
+		has = p != NULL;
+		g_free(p);
+	}
+	return has;
+}
+
 static void show_attachments(Viewer *v, const char *html)
 {
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(v->attach_flow));
@@ -525,6 +537,9 @@ static void show_attachments(Viewer *v, const char *html)
 	int shown = 0;
 	for (guint i = 0; i < att->len; i++) {
 		const Part *p = att->pdata[i];
+		/* nor is an invitation that's shown above (one with a name can be saved) */
+		if (!p->filename && !strcmp(p->type, "text") && !strcmp(p->subtype, "calendar") && has_calendar())
+			continue;
 		/* pictures the HTML shows itself aren't listed */
 		if (html && p->cid) {
 			char *ref = g_strdup_printf("cid:%s", p->cid);
@@ -718,6 +733,8 @@ static void render(Viewer *v, GBytes *raw)
 	mime_free(v->parsed);
 	v->parsed = mime_parse(raw);
 	fill_header(v);
+	Account *acct = account_of_msg(v->m);
+	invite_show(v->invite, v->is_draft ? NULL : v->parsed, v->m, acct ? acct->id : NULL);
 	gboolean is_html = FALSE;
 	gboolean want_html = !setting_bool("prefer-plain", FALSE);
 	const Part *p = mime_best_text(v->parsed, want_html, &is_html);
@@ -785,6 +802,7 @@ static void show_one(Viewer *v, gint64 msg)
 	fill_header(v);
 	fill_thread(v);
 	gtk_widget_hide(v->banner);
+	invite_show(v->invite, NULL, NULL, NULL);
 	GBytes *raw = store_body(ui_db, msg);
 	if (raw) {
 		render(v, raw);
@@ -912,6 +930,10 @@ Viewer *viewer_new(void)
 	gtk_widget_set_valign(v->banner_btn, GTK_ALIGN_CENTER);
 	gtk_box_pack_end(GTK_BOX(v->banner), v->banner_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(page), v->banner, FALSE, FALSE, 0);
+
+	/* an invitation */
+	v->invite = invite_new();
+	gtk_box_pack_start(GTK_BOX(page), invite_widget(v->invite), FALSE, FALSE, 0);
 
 	/* the attachments */
 	GtkWidget *awrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

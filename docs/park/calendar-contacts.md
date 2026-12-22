@@ -74,6 +74,16 @@ They're tested on the forge VM against a local Radicale, with made-up test users
 
 - **Google:** it needs OAuth, so app passwords are refused; this is said in the dialog.
 - **Real accounts:** no real iCloud or Fastmail accounts were used, as asked.
-- **Calendar:** attendees and invitations; editing a second alert or a "Custom" repeat rule (both are kept); webcal subscriptions.
+- **Calendar:** inviting people from Calendar (answering is done: `invite.c`, below); editing a second alert or a "Custom" repeat rule (both are kept); webcal subscriptions.
 - **Contacts:** making a new address book on a server; "My Card".
 - **Speed on a real G4:** not measured.
+
+## Invitations (iTIP, RFC 5546; by mail, RFC 6047)
+
+- `apps/calendar/invite.c`, run by Mail: `g4-calendar --invitation --me=A,B --from=X` reads the calendar part on standard
+  input and prints `name<TAB>value` lines; `--answer=accepted|tentative|declined|add|remove|update` changes the calendar and,
+  for the first three, prints the reply. Mail has no libical, and no bar if there's no Calendar.
+- Only the organizer an event already has can change or cancel it, never with an older SEQUENCE; a guest answers only for
+  the address the message came from (which mail itself doesn't prove), and only if they were invited.
+- ORGANIZER is kept with SCHEDULE-AGENT=CLIENT, so that a CalDAV server doesn't send a second answer. The reply is without it.
+- `scripts/tests/calendar-invite.py G4-CALENDAR`.

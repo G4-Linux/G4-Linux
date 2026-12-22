@@ -441,6 +441,29 @@ static void t_build(void)
 	g_clear_error(&e);
 	g_ptr_array_free(o.attachments, TRUE);
 	g_free(o.msgid);
+
+	/* an answer to an invitation: the words, and the same for a calendar */
+	const char *ics = "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nSUMMARY:Kai \xc4\x81\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+	Outgoing r = {.from_name = "Aroha", .from_addr = "aroha@example.com", .to = "mere@example.org", .subject = "Accepted: Kai",
+		      .body = "Aroha has accepted.\n", .method = "REPLY", .calendar = g_bytes_new_static(ics, strlen(ics))};
+	b = build_message(&r, NULL);
+	CHECK(b != NULL, "an answer is built");
+	if (b) {
+		Message *m = mime_parse(b);
+		const Part *root = m->root;
+		CHECK(!strcmp(root->subtype, "alternative") && root->kids && root->kids->len == 2, "words and a calendar part");
+		if (root->kids && root->kids->len == 2) {
+			const Part *c = root->kids->pdata[1];
+			char *t = mime_part_text(c);
+			CHECK(!strcmp(c->type, "text") && !strcmp(c->subtype, "calendar") && t && strstr(t, "SUMMARY:Kai \xc4\x81"), "the calendar part: %s", t ? t : "");
+			g_free(t);
+			CHECK(g_strstr_len(g_bytes_get_data(b, NULL), g_bytes_get_size(b), "text/calendar; charset=utf-8; method=REPLY"), "its method");
+		}
+		mime_free(m);
+		g_bytes_unref(b);
+	}
+	g_bytes_unref(r.calendar);
+	g_free(r.msgid);
 }
 
 static void t_imap_parse(void)

@@ -389,7 +389,20 @@ GBytes *build_message(Outgoing *m, GError **err)
 	gboolean qp = needs_qp(body);
 	char *text = qp ? qp_encode(body, strlen(body)) : g_strdup(body);
 	const char *te = qp ? "quoted-printable" : "7bit";
-	if (!m->attachments || !m->attachments->len) {
+	if (m->calendar) {
+		/* (RFC 6047: the words, or for a calendar the same thing said its way) */
+		char hex[25], boundary[48];
+		random_hex(hex, 12);
+		g_snprintf(boundary, sizeof boundary, "=_g4mail_%s", hex);
+		gsize cn;
+		const guchar *cd = g_bytes_get_data(m->calendar, &cn);
+		char *b = b64_encode_lines(cd, cn);
+		g_string_append_printf(o, "Content-Type: multipart/alternative;\r\n boundary=\"%s\"\r\n\r\n"
+				       "--%s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: %s\r\n\r\n%s\r\n"
+				       "--%s\r\nContent-Type: text/calendar; charset=utf-8; method=%s\r\nContent-Transfer-Encoding: base64\r\n\r\n%s"
+				       "--%s--\r\n", boundary, boundary, te, text, boundary, m->method, b, boundary);
+		g_free(b);
+	} else if (!m->attachments || !m->attachments->len) {
 		g_string_append_printf(o, "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: %s\r\n\r\n", te);
 		g_string_append(o, text);
 	} else {

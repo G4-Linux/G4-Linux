@@ -153,7 +153,13 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
 - **Missing features:**
   - rich-text writing and spelling;
   - rules, junk filtering, VIPs, muting;
-  - folders: no creating or renaming, and no moving between accounts;
+  - no moving messages between accounts;
   - a stacked conversation view (one message at a time with a strip of the others).
 - **Accounts:** Mail keeps its own (~/.config/g4linux/mail/accounts.conf), separate from apps/dav's
   accounts.ini.
+
+## Invitations
+
+`invite.c` shows the bar and sends the answer through the Outbox; Calendar does the reading (calendar-contacts.md). The
+calendar is changed first, then the answer is queued: if queuing fails, Mail says so. The organizer's address is always
+shown beside the name, since anybody can write any name.

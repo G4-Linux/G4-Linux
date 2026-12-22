@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void tzids_of(icalcomponent *c, GHashTable *out)
+void tzids_of(icalcomponent *c, GHashTable *out)
 {
 	for (icalproperty *p = icalcomponent_get_first_property(c, ICAL_ANY_PROPERTY); p;
 	     p = icalcomponent_get_next_property(c, ICAL_ANY_PROPERTY)) {
@@ -20,7 +20,7 @@ static void tzids_of(icalcomponent *c, GHashTable *out)
 	}
 }
 
-static void add_vtimezones(icalcomponent *to, icalcomponent *from, GHashTable *tzids)
+void add_vtimezones(icalcomponent *to, icalcomponent *from, GHashTable *tzids)
 {
 	for (icalcomponent *z = icalcomponent_get_first_component(from, ICAL_VTIMEZONE_COMPONENT); z;
 	     z = icalcomponent_get_next_component(from, ICAL_VTIMEZONE_COMPONENT)) {
@@ -116,6 +116,15 @@ int import_ics(const char *path, Calendar *into, GError **err)
 				icalcomponent_add_component(one, icalcomponent_new_clone(g->pdata[k]));
 			const char *uid = icalcomponent_get_uid(g->pdata[0]);
 			Event *old = g_hash_table_lookup(have, uid);
+			/* (only some occurrences of a series that's here: the rest of it stays) */
+			gboolean series = FALSE;
+			for (guint k = 0; k < g->len; k++)
+				series |= !icalcomponent_get_first_property(g->pdata[k], ICAL_RECURRENCEID_PROPERTY);
+			if (old && !series && event_root(old)) {
+				icalcomponent_free(one);
+				one = icalcomponent_new_clone(old->root);
+				merge_events(one, g, cal);
+			}
 			g_autofree char *file = old ? g_strdup(old->file) : vdir_item_name(uid, ".ics");
 			g_autofree char *out = g_build_filename(into->dir, file, NULL);
 			char *text = icalcomponent_as_ical_string_r(one);

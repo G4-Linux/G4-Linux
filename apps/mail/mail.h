@@ -130,6 +130,8 @@ typedef struct {
 	GPtrArray *attachments;        /* Attach* */
 	gboolean draft;                /* as it is, half-typed addresses and all */
 	char *msgid;                   /* set if NULL */
+	GBytes *calendar;              /* an answer to an invitation: its iCalendar part, */
+	const char *method;            /* and what that is: "REPLY" (no attachments with these) */
 } Outgoing;
 
 GBytes *build_message(Outgoing *o, GError **err);
@@ -611,6 +613,12 @@ void viewer_print(Viewer *v, GtkWindow *parent);            /* File › Print */
 Message *viewer_message(Viewer *v);                         /* the parsed message, if loaded */
 void viewer_restyle(Viewer *v);
 void open_attachment(GtkWindow *parent, const Part *p, gboolean save);
+
+/* ---- invite.c ---- */
+typedef struct Invite Invite;
+Invite *invite_new(void);
+GtkWidget *invite_widget(Invite *v);
+void invite_show(Invite *v, Message *parsed, const Msg *m, const char *acct);   /* (parsed NULL: none) */
 
 /* ---- compose.c ---- */
 typedef enum { C_NEW, C_REPLY, C_REPLY_ALL, C_FORWARD, C_DRAFT } ComposeKind;
