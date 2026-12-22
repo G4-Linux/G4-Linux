@@ -403,10 +403,13 @@ settings() {
 	# The shutdown screen, which killprocs spares, to say so when a shutdown is slow.
 	service g4-splash-down default
 	service g4-splash-end shutdown
-	if [ -f "$R/etc/conf.d/killprocs" ] && ! grep -q g4-splash-down "$R/etc/conf.d/killprocs"; then
+	# (After a start with messages there's no such screen, and no number of it. The first line in
+	# 27 failed then, and killprocs with it: "error loading /etc/conf.d/killprocs".)
+	if [ -f "$R/etc/conf.d/killprocs" ] && ! grep -q 'g4-splash-down.pid 2>/dev/null || :' "$R/etc/conf.d/killprocs"; then
+		sed -i '/g4-splash-down/d' "$R/etc/conf.d/killprocs"
 		cat >> "$R/etc/conf.d/killprocs" <<-'EOF'
 			# G4 Linux's shutdown screen stays to the end (g4-splash-down).
-			killall5_opts="$killall5_opts $(sed -n 's/^\([0-9][0-9]*\)$/-o \1/p' /run/g4-splash-down.pid 2>/dev/null)"
+			killall5_opts="$killall5_opts $(sed -n 's/^\([0-9][0-9]*\)$/-o \1/p' /run/g4-splash-down.pid 2>/dev/null || :)"
 		EOF
 	fi
 	# (Started from the disc, everything runs from it: localmount can't close it, and said so in
