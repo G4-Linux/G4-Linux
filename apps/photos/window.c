@@ -1330,7 +1330,7 @@ static void on_side(GtkListBox *l, GtkListBoxRow *row, gpointer u)
 static void on_album_action(GtkMenuItem *m, gpointer u)
 {
 	Row *r = u;
-	if (!strcmp(gtk_menu_item_get_label(m), "Rename…")) {
+	if (g_object_get_data(G_OBJECT(m), "rename")) {   /* (not by its words: they're in the person's language) */
 		g_autofree char *name = ask_name(_("Rename Album"), r->name);
 		if (name) {
 			db_album_rename(r->album, name);
@@ -1366,6 +1366,7 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	const char *labels[] = {N_("Rename…"), N_("Delete Album")};
 	for (int i = 0; i < 2; i++) {
 		GtkWidget *m = gtk_menu_item_new_with_label(_(labels[i]));
+		g_object_set_data(G_OBJECT(m), "rename", GINT_TO_POINTER(i == 0));
 		g_signal_connect(m, "activate", G_CALLBACK(on_album_action), r);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
 	}
