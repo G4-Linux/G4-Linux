@@ -76,7 +76,7 @@ static gboolean keyboard_light(void)
 	return g_str_has_prefix(m ? m : machine.id ? machine.id : "", "PowerBook5,");
 }
 
-/* This Mac's default for one of them. */
+/* This Mac's default for one of them. (Read by combo_parse(), so never translated.) */
 static const char *shortcut_default(const char *action)
 {
 	gboolean lit = keyboard_light();
@@ -85,9 +85,9 @@ static const char *shortcut_default(const char *action)
 	if (!strcmp(action, "launchpad"))
 		return lit ? "none" : "F8";
 	if (!strcmp(action, "mission-control"))
-		return lit ? "Control+Up" : _("F9 Control+Up");
+		return lit ? "Control+Up" : "F9 Control+Up";
 	if (!strcmp(action, "application-windows"))
-		return lit ? "Control+Down" : _("F10 Control+Down");
+		return lit ? "Control+Down" : "F10 Control+Down";
 	if (!strcmp(action, "show-desktop"))
 		return "F11";
 	if (!strcmp(action, "look-up"))
@@ -97,9 +97,9 @@ static const char *shortcut_default(const char *action)
 	if (!strcmp(action, "log-out"))
 		return "Shift+Command+q";
 	if (!strcmp(action, "menu-bar"))
-		return _("Control+Option+m Control+F2");
+		return "Control+Option+m Control+F2";
 	if (!strcmp(action, "dock"))
-		return _("Control+Option+d Control+F3");
+		return "Control+Option+d Control+F3";
 	return "none";
 }
 
