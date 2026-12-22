@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Videos' thumbnails are made without anyone asking, as soon as the library shows. So a file that's only called a video, and has
 # addresses inside (a playlist, a stream's list, an edit list), mustn't make them ask the Internet for anything. The server here
-# is on 127.0.0.1, and writes down what it's asked for. A real video still has its thumbnail, its length and its size.
-#   scripts/tests/videos-thumbnails.sh       (in the VM: it needs libmpv and ffmpeg, no screen; half a minute)
+# is on 127.0.0.1, and writes down what it's asked for. A real video still has its thumbnail, its length and its size; so has
+# one the helper was held up on, and one that's cut short.
+#   scripts/tests/videos-thumbnails.sh       (in the VM: it needs libmpv and ffmpeg, no screen; a minute)
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd)
-T=$(mktemp -d "${TMPDIR:-/var/tmp}/videos-thumbnails.XXXXXX") || exit 1; P=; bad=0
-trap '[ -z "$P" ] || kill "$P" 2> /dev/null; rm -rf "${T:?}"' EXIT
+T=$(mktemp -d "${TMPDIR:-/var/tmp}/videos-thumbnails.XXXXXX") || exit 1; P= H=; bad=0
+trap '[ -z "$P" ] || kill "$P" 2> /dev/null; [ -z "$H" ] || kill -9 "$H" 2> /dev/null; rm -rf "${T:?}"' EXIT
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; bad=1; fi; }
 export HOME="$T/home" TMPDIR="$T" DBUS_SESSION_BUS_ADDRESS=disabled:; mkdir -p "$T/home/Videos"
 unset DISPLAY WAYLAND_DISPLAY XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_VIDEOS_DIR
@@ -42,5 +43,18 @@ done
 ffmpeg -v error -f lavfi -i testsrc=duration=12:size=320x240:rate=10 -c:v mpeg4 real.mp4 < /dev/null || exit 1
 said=$(timeout 100 "$T/videos/g4-videos" --thumbnail "$PWD/real.mp4" "$T/out.png" 256)
 check "a real video: its length and size ($said), and a thumbnail" '[ "$said" = "12.000 320 240 0" ] && [ "$(head -c 4 "$T/out.png" | tail -c 3)" = PNG ]'
+# Slow isn't the same as no picture: the helper held up for 16 s, with the video open.
+for i in 1 2 3 4 5; do
+	rm -f "$T/out.png"; "$T/videos/g4-videos" --thumbnail "$PWD/real.mp4" "$T/out.png" 256 > "$T/said" 2>&1 & H=$!; held=no
+	while [ -d "/proc/$H" ] && [ $held = no ]; do ls -l "/proc/$H/fd" 2> /dev/null | grep -q -- "-> $PWD/real.mp4" && kill -STOP "$H" && held=yes; sleep .01; done
+	[ $held = yes ] && { sleep 16; kill -CONT "$H"; }
+	wait "$H"; r=$?; H=; [ $held = yes ] && break
+done
+check "held up for 16 s, the video open (held: $held): a thumbnail all the same (exit $r)" '[ $held = yes ] && [ $r = 0 ] && [ -s "$T/out.png" ]'
+# A recording cut short: the one whole picture it has is its first.
+ffmpeg -v error -f lavfi -i testsrc2=duration=20:size=640x360:rate=25 -f lavfi -i sine=duration=20 -c:v libx264 -pix_fmt yuv420p -c:a aac whole.ts < /dev/null || exit 1
+head -c $(($(stat -c %s whole.ts) / 20)) whole.ts > "cut short.ts"; rm -f "$T/out.png"
+said=$(timeout 100 "$T/videos/g4-videos" --thumbnail "$PWD/cut short.ts" "$T/out.png" 256)
+check "a recording cut short: its first picture ($said)" '[ -s "$T/out.png" ]'
 [ $bad = 0 ] && echo "videos-thumbnails: all passed" || echo "videos-thumbnails: FAILED"
 exit $bad

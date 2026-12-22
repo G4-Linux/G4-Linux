@@ -8,16 +8,22 @@
  * a frame a tenth of the way in, by ffmpegthumbnailer where it's installed, else by mpv
  * itself (its software renderer, at the thumbnail's size). The helper also says how
  * long the video is and how big, for the library's cards. One that can't be made (sound
- * only, say) is noted in fail/g4-videos-1 and not tried again.
+ * only, say) is noted in fail/g4-videos-2 and not tried again; one there wasn't time or room
+ * for is left to the next time Videos opens. (fail/g4-videos-1 noted those too, for good.)
  */
 #include "videos.h"
 
 #include <glib/gstdio.h>
 #include <mpv/client.h>
 #include <mpv/render.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+/* The helper's exit: sound only, or not this time (a busy Mac, a full disk). */
+enum { NO_PICTURE = 2, NOT_NOW = 3 };
 
 void (*thumbs_ready)(const char *path);
 
@@ -50,7 +56,7 @@ static char *fail_file(const char *path)
 	g_autofree char *uri = g_filename_to_uri(path, NULL, NULL);
 	g_autofree char *md5 = g_compute_checksum_for_string(G_CHECKSUM_MD5, uri ? uri : path, -1);
 	g_autofree char *name = g_strconcat(md5, ".png", NULL);
-	return g_build_filename(root(), "fail", "g4-videos-1", name, NULL);
+	return g_build_filename(root(), "fail", "g4-videos-2", name, NULL);
 }
 
 static GdkPixbuf *cached(const char *file, gint64 mtime)
@@ -99,6 +105,11 @@ static void made(GObject *o, GAsyncResult *r, gpointer u)
 	gboolean ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(o), r, &out, NULL, &err) &&
 		      g_subprocess_get_if_exited(G_SUBPROCESS(o));
 	int status = ok ? g_subprocess_get_exit_status(G_SUBPROCESS(o)) : -1;
+	if (!ok && g_subprocess_get_if_signaled(G_SUBPROCESS(o))) {
+		int sig = g_subprocess_get_term_sig(G_SUBPROCESS(o));
+		if (sig == SIGTERM || sig == SIGKILL || sig == SIGHUP || sig == SIGINT)
+			status = NOT_NOW;   /* (stopped from outside: the video isn't to blame) */
+	}
 	double dur = 0;
 	int w = 0, h = 0, audio = 0;
 	if (out) {
@@ -108,7 +119,7 @@ static void made(GObject *o, GAsyncResult *r, gpointer u)
 			store_set_info(m->path, dur, w, h, audio);
 		}
 	}
-	if (status != 0) {
+	if (status != 0 && status != NOT_NOW) {
 		/* None to be had: noted, so it isn't tried again until the file changes. */
 		g_autofree char *ff = fail_file(m->path);
 		g_autofree char *uri = g_filename_to_uri(m->path, NULL, NULL);
@@ -133,6 +144,8 @@ static void next(void)
 	Make *m = g_queue_pop_head(&todo);
 	if (!m) {
 		store_save();
+		if (g_getenv("G4_VIDEOS_TEST"))
+			g_printerr("g4-videos: thumbnails done\n");
 		return;
 	}
 	g_autofree char *large = thumbs_cache_file(m->path, TRUE);
@@ -269,14 +282,20 @@ int thumbnail_main(const char *in, const char *out, int size)
 	}
 	const char *cmd[] = {"loadfile", in, NULL};
 	mpv_command(m, cmd);
-	gint64 until = g_get_monotonic_time() + 15 * G_USEC_PER_SEC;
+	/* 30 s of the processor's time, not the clock's: on a busy Mac, or from a slow disk, the
+	 * first frame can be long in coming. */
+	gint64 until = g_get_monotonic_time() + 180 * G_USEC_PER_SEC;
 	double dur = 0;
 	gint64 w = 0, h = 0;
 	g_autofree char *ft = g_find_program_in_path("ffmpegthumbnailer");
-	gboolean audio = FALSE, loaded = FALSE, restarted = FALSE, ffmpegthumb = ft != NULL;
+	gboolean audio = FALSE, loaded = FALSE, restarted = FALSE, from_start = FALSE, ffmpegthumb = ft != NULL;
 	GdkPixbuf *pb = NULL;
-	int result = 1;
-	while (g_get_monotonic_time() < until) {
+	int result = 1, waits = 0;
+	while (clock() / CLOCKS_PER_SEC < 30) {
+		if (g_get_monotonic_time() > until) {
+			result = NOT_NOW;
+			break;
+		}
 		mpv_event *ev = mpv_wait_event(m, 0.05);
 		if (ev->event_id == MPV_EVENT_FILE_LOADED) {
 			loaded = TRUE;
@@ -288,11 +307,22 @@ int thumbnail_main(const char *in, const char *out, int size)
 			mpv_free(vid);
 			if (audio || ffmpegthumb)
 				break;
-		} else if (ev->event_id == MPV_EVENT_PLAYBACK_RESTART)
+		} else if (ev->event_id == MPV_EVENT_PLAYBACK_RESTART) {
 			restarted = TRUE;
-		else if (ev->event_id == MPV_EVENT_END_FILE) {
+			waits = 0;
+		} else if (ev->event_id == MPV_EVENT_NONE && restarted && ++waits > 60) {
+			/* Playback is under way (or at the end of the file: mpv waits there, and says no more), and the
+			 * picture it starts with is ready by then. There's none: the file is cut short, or damaged. Opened
+			 * afresh, then, for its beginning (looking for that in the open file can end up past the one whole
+			 * picture there is); and failing that, there's none to be had. */
+			if (from_start || mpv_set_property_string(m, "start", "none") < 0 || mpv_command(m, cmd) < 0)
+				break;
+			from_start = TRUE;
+			restarted = FALSE;
+		} else if (ev->event_id == MPV_EVENT_END_FILE) {
+			/* (stopped: that's the one opened afresh, above. Any other end is the end: nothing more comes.) */
 			mpv_event_end_file *f = ev->data;
-			if (f->reason == MPV_END_FILE_REASON_ERROR)
+			if (f->reason != MPV_END_FILE_REASON_STOP)
 				break;
 		} else if (ev->event_id == MPV_EVENT_VIDEO_RECONFIG) {
 			mpv_get_property(m, "dwidth", MPV_FORMAT_INT64, &w);
@@ -340,9 +370,9 @@ int thumbnail_main(const char *in, const char *out, int size)
 			if (small && nf)
 				thumbs_save(small, nf, uri, (gint64)st.st_mtime);
 			g_clear_object(&small);
-			result = ok ? 0 : 1;
+			result = ok ? 0 : NOT_NOW;
 		}
 		g_object_unref(pb);
 	}
-	return audio ? 2 : result;
+	return audio ? NO_PICTURE : result;
 }
