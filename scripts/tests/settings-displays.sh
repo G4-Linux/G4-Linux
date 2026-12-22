@@ -17,9 +17,38 @@ ok=0; bad=0
 pass() { echo "PASS  $*"; ok=$((ok + 1)); }
 fail() { echo "FAIL  $*"; bad=$((bad + 1)); }
 
+# Two screens that aren't there (Xorg's dummy driver)
+dummy() {
+	cat <<-'X'
+	Section "Device"
+	    Identifier "dummy"
+	    Driver "dummy"
+	    VideoRam 65536
+	EndSection
+	Section "Monitor"
+	    Identifier "mon"
+	    HorizSync 5.0 - 1000.0
+	    VertRefresh 5.0 - 200.0
+	EndSection
+	Section "Screen"
+	    Identifier "screen"
+	    Device "dummy"
+	    Monitor "mon"
+	    DefaultDepth 24
+	    SubSection "Display"
+	        Depth 24
+	        Virtual 4096 2048
+	    EndSubSection
+	EndSection
+	Section "ServerFlags"
+	    Option "AutoAddDevices" "false"
+	EndSection
+	X
+}
 up() {
 	sudo pkill -f "Xorg :79" 2>/dev/null; sleep 1
-	sudo Xorg :79 -config $REPO/out/settings/vm/dummy.conf -noreset -nolisten tcp -logfile $T/xorg79.log > /dev/null 2>&1 &
+	mkdir -p $T $REPO/out/settings; dummy > $T/dummy.conf
+	sudo Xorg :79 -config $T/dummy.conf -noreset -nolisten tcp -logfile $T/xorg79.log > /dev/null 2>&1 &
 	for _ in $(seq 1 20); do xdpyinfo > /dev/null 2>&1 && break; sleep .5; done
 	xrandr --output DUMMY0 --mode 1024x768
 	for m in 1280x1024 1024x768 800x600; do xrandr --addmode DUMMY1 $m; done

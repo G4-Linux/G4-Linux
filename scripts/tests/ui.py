@@ -17,7 +17,8 @@ as it would for a person.
   ui.py APP tree [ALL]               list the controls showing (ALL: and those hidden)
 
 APP is the program's accessible name (g4-settings). NAME matches exactly, else as a beginning.
-Ends with 1, saying what was there, if the control isn't showing within five seconds."""
+Ends with 1, saying what was there, if the control isn't showing within five seconds (half a minute
+while there's none of its kind at all, as in a program that's just starting)."""
 import subprocess
 import sys
 import time
@@ -94,7 +95,7 @@ def find(name, kind, want, showing=True, wait=5.0):
                     loose = o
         if loose is not None:
             return loose
-        if time.time() > end:
+        if time.time() > (end if seen else end + 25):   # (nothing at all: a program that's starting, on a busy machine)
             die("no %s “%s” showing in %s; of those there are: %s" % (kind or "control", want, name, ", ".join(sorted(seen)) or "nothing"))
         time.sleep(.2)
 

@@ -7,7 +7,7 @@ set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/settings-app.sh
 T=/tmp/g4s
-OUT=$REPO/out/settings
+OUT=$REPO/out/settings; mkdir -p $OUT
 export DISPLAY=:78
 # (drift, in Lock Screen's preview, draws the wallpaper: the pretend system's Tasman)
 mkdir -p $T/config/g4linux; printf '%s' $T/root/usr/share/g4linux/wallpapers/tasman.jpg > $T/config/g4linux/wallpaper
@@ -28,7 +28,7 @@ open keyboard; frame 07-keyboard-trackpad
 open energy; frame 08-energy-saver
 open lock 3.5; frame 09-lock-screen
 open users; frame 10-users-login
-export G4_SETTINGS_PASSWD=$REPO/out/settings/vm/fake-passwd
+export G4_SETTINGS_PASSWD=$REPO/scripts/tests/settings-fake-passwd
 open users; client; xdotool mousemove $((CX + 319)) $((CY + 240)) click 1; sleep 1.2
 xdotool type --delay 40 old-secret; xdotool key Tab; xdotool type --delay 40 short; xdotool key Tab; xdotool type --delay 40 short; xdotool key Return; sleep 2.5
 $T/vmshot $OUT/11-change-password.png 0 0 1024 768; echo out/settings/11-change-password.png
