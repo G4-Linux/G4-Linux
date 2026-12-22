@@ -13,6 +13,7 @@
 #include <glib.h>
 #include <libical/ical.h>
 #include <string.h>
+#include "rrule.h"
 
 static int repeat_cmp(struct icaltimetype a, struct icaltimetype b)
 {
@@ -89,12 +90,14 @@ static icalcomponent *repeat_tick(icalcomponent *cal, gint64 now)
 	else if (ends && icaltime_is_utc(until))
 		until = repeat_wall(icaltime_as_timet_with_zone(until, icaltimezone_get_utc_timezone()), NULL);
 	r.until = icaltime_null_time();
-	icalrecur_iterator *it = icalrecur_iterator_new(r, start);
+	Rule *it = rule_new(r, start, icaltime_null_time());
+	if (it && !count)               /* (to count them, all are looked at) */
+		rule_from(it, wall);
 	struct icaltimetype n = icaltime_null_time();
 	int gone = 1;                   /* times used up: this one, and those that went by */
 	gboolean found = FALSE;
 	for (int i = 0; it && i < 40000 && !found; i++) {
-		n = icalrecur_iterator_next(it);
+		n = rule_next(it);
 		if (icaltime_is_null_time(n) || (ends && repeat_cmp(n, until) > 0) || (count && gone >= count))
 			break;
 		if (repeat_cmp(n, start) <= 0)
@@ -105,7 +108,7 @@ static icalcomponent *repeat_tick(icalcomponent *cal, gint64 now)
 			gone++;
 	}
 	if (it)
-		icalrecur_iterator_free(it);
+		rule_free(it);
 	if (!found)
 		return NULL;
 
@@ -131,6 +134,8 @@ static icalcomponent *repeat_tick(icalcomponent *cal, gint64 now)
 
 	struct icaltimetype next = due;
 	next.year = n.year, next.month = n.month, next.day = n.day;
+	if (!next.is_date)
+		next.hour = n.hour, next.minute = n.minute, next.second = n.second;
 	icalproperty_set_due(dp, next);
 	icalproperty *sp = icalcomponent_get_first_property(t, ICAL_DTSTART_PROPERTY);
 	if (sp) {

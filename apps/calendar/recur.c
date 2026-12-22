@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Repeating events and alerts.
  *
- * A repeating event's occurrences are worked out by libical from its rule (RRULE), in
+ * A repeating event's occurrences are worked out from its rule (RRULE; rrule.h, libical), in
  * the wall-clock time of its own zone, then each is turned into seconds with that
  * zone's rules: a meeting at 9 am every Monday stays at 9 am across a daylight-saving
  * change. Dates taken out (EXDATE) are skipped; occurrences changed on their own are
@@ -15,8 +15,9 @@
 
 #include <string.h>
 #include "g4tr.h"
+#include "rrule.h"
 
-#define MAX_STEPS 200000                /* a rule that never matches can't hang us */
+#define MAX_STEPS 200000                /* of one event: one every second for ever can't hang us */
 #define MAX_SHOWN 10000                 /* of one event at a time: one every second can't fill memory */
 
 static icalcomponent *master_of(icalcomponent *root)
@@ -149,22 +150,14 @@ static void each_start(icalcomponent *root, icalcomponent *m, gint64 skip_to, gi
 	if (rr) {
 		struct icalrecurrencetype r = icalproperty_get_rrule(rr);
 		until_to_wall(&r, &z, allday);
-		struct icaltimetype wall = ts;
-		wall.zone = NULL;
-		icalrecur_iterator *it = icalrecur_iterator_new(r, wall);
+		/* (two days more on either side: the clocks change) */
+		Rule *it = rule_new(r, ts, to == G_MAXINT64 ? icaltime_null_time() : unix_to_wall(to + 2 * DAY, &z, allday));
 		if (it) {
-			if (!r.count && skip_to > first + 2 * DAY) {
-				struct icaltimetype at = unix_to_wall(skip_to - 2 * DAY, &z, allday);
-				if (!allday) {
-					at.hour = ts.hour;
-					at.minute = ts.minute;
-					at.second = ts.second;
-				}
-				icalrecur_iterator_set_start(it, at);
-			}
+			if (!r.count && skip_to > first + 2 * DAY)
+				rule_from(it, unix_to_wall(skip_to - 2 * DAY, &z, allday));
 			int steps = 0;
-			for (struct icaltimetype n = icalrecur_iterator_next(it); !icaltime_is_null_time(n) && steps < MAX_STEPS;
-			     n = icalrecur_iterator_next(it), steps++) {
+			for (struct icaltimetype n = rule_next(it); !icaltime_is_null_time(n) && steps < MAX_STEPS;
+			     n = rule_next(it), steps++) {
 				gint64 t = wall_to_unix(n, &z);
 				while (xi < extra->len && xs[xi] < t) {
 					if (xs[xi] >= to || !fn(xs[xi], user))
@@ -175,7 +168,7 @@ static void each_start(icalcomponent *root, icalcomponent *m, gint64 skip_to, gi
 					goto done;
 			}
 done:
-			icalrecur_iterator_free(it);
+			rule_free(it);
 		}
 	}
 	for (; xi < extra->len; xi++)

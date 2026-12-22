@@ -21,7 +21,7 @@ all: g4-today
 g4-today: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-$(OBJ): today.h repeat.h Makefile
+$(OBJ): today.h repeat.h rrule.h Makefile
 
 # ticking reminders, without the panel
 today-test: test.o data.o
