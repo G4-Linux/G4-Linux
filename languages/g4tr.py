@@ -253,8 +253,16 @@ def cmd_scan(dirs):
     print('%d to see to' % n)
     return 1 if n else 0
 
+# Calls that find something by its name in a file, or keep it there.
+KEYS = re.compile(r'^(g_key_file_\w+|kv|kv_num|text_value|text_number|item_named)$')
+def both(lits, also=()):
+    """The same words a key and a label in one file: only a person can say which is which."""
+    keys = {L.text: L.line for L in lits if not L.mark and (L.key or any(KEYS.match(c) for c in L.calls[-1:]))}
+    return [(L, keys[L.text]) for L in lits if L.text in keys and (verdict(L) == 'yes' or verdict(L) == 'maybe' and L.text in also)]
+
+REFUSED = []
 def cmd_mark(dirs, also=()):
-    total = tables = 0
+    total = tables = 0; refused = []
     # what the program compares with is a word between programs, wherever else it's written
     compared = {}
     for f in files(dirs):
@@ -262,8 +270,12 @@ def cmd_mark(dirs, also=()):
             if COMPARE.match(L.call) and len(L.text) > 2: compared[L.text] = '%s:%d' % (f, L.line)
     for f in files(dirs):
         if os.path.basename(f) == 'g4tr.h': continue
-        src = read(f); out = src; k = 0
-        for L in sorted(literals(src), key=lambda L: -L.start):
+        src = read(f); out = src; k = 0; lits = literals(src); two = both(lits, also)
+        if two:
+            for L, at in two: print('%s:%d: REFUSED, the same words are a key at line %d: %s' % (f, L.line, at, repr(L.text)[:80]))
+            print('%s: nothing marked. Put _( ) round the label yourself, or /* no-tr */ at its line\'s end, then run this again' % f)
+            refused.append(f); continue
+        for L in sorted(lits, key=lambda L: -L.start):
             v = verdict(L)
             if v == 'maybe' and L.text in also: v = 'yes'
             if v == 'yes' and L.text in compared:
@@ -293,6 +305,7 @@ def cmd_mark(dirs, also=()):
             with open(f, 'w', encoding='utf-8', errors='surrogateescape') as h: h.write(out)
             print('%s: %d marked' % (f, k)); total += k
     print('%d marked, %d of them in tables' % (total, tables))
+    if refused: print('%d files REFUSED: %s' % (len(refused), ' '.join(refused))); REFUSED.extend(refused)
     return total
 
 def cmd_mark_all(root, but=()):
@@ -321,12 +334,13 @@ def cmd_mark_all(root, but=()):
                 if not re.search(r'#include "(g4tr|g4menu)\.h"', t): t = re.sub(r'(^#include [<"].*\n)(?!#include)', r'\1#include "g4tr.h"\n', t, count=1, flags=re.M)
                 with open(f, 'w', encoding='utf-8', errors='surrogateescape') as h: h.write(t)
                 if not os.path.exists(os.path.join(os.path.dirname(f), 'g4tr.h')): shutil.copyfile(os.path.join(here, 'g4tr.h'), os.path.join(os.path.dirname(f), 'g4tr.h'))
-        eye = [l for l in said.getvalue().splitlines() if re.search(r': (in a table|by hand|not marked)', l)]
+        eye = [l for l in said.getvalue().splitlines() if re.search(r': (in a table|by hand|not marked|REFUSED|nothing marked)', l)]
         for f in files([p]): eye += ['%s:%d: %s: %s' % (f, line, w, what) for line, w, what in sorted(trouble(read(f)))]
         print('\n== %s: %d marked, %d to see to' % (d, k, len(eye)))
         for l in eye: print('  ' + os.path.relpath(l, root) if False else '  ' + l.replace(root.rstrip('/') + '/', ''))
         n += k
     print('\n%d marked in all' % n)
+    if REFUSED: print('%d files REFUSED, nothing marked in them: %s' % (len(REFUSED), ' '.join(REFUSED)))
 
 # ---- .po, .pot and .mo ----
 
@@ -561,3 +575,4 @@ if __name__ == '__main__':
     elif c == 'compile': sys.exit(cmd_compile(r[0], r[1]))
     elif c == 'check': sys.exit(cmd_check(r))
     else: sys.exit(__doc__)
+    sys.exit(1 if REFUSED else 0)

@@ -410,7 +410,6 @@ int main(int argc, char **argv)
 	db_not_saved = window_not_saved;
 	if (g_getenv("G4_PHOTOS_TIMING"))
 		timing_from = g_get_monotonic_time();
-	setlocale(LC_ALL, "");
 	/* Big buffers (a photo decoded for the viewer, a megabyte or two) straight from the
 	 * system and straight back, rather than left in the heap after; and two heaps, not
 	 * one a thread: what's freed is given back, so the memory is what's in view. */

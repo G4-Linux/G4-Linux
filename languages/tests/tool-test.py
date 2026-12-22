@@ -44,6 +44,10 @@ ok('the app\'s own name', marked('void f(void){ g_set_application_name("Calendar
 ok('note() that logs', marked('static void note(const char *t)\n{\n\tfprintf(stderr, "%s", t);\n}\nvoid f(void){ note("Some words."); }'), 'static void note(const char *t)\n{\n\tfprintf(stderr, "%s", t);\n}\nvoid f(void){ note("Some words."); }')
 ok('note() that shows', marked('static void note(const char *t)\n{\n\tgtk_label_set_text(l, t);\n}\nvoid f(void){ note("Some words."); }'), 'static void note(const char *t)\n{\n\tgtk_label_set_text(l, t);\n}\nvoid f(void){ note(_("Some words.")); }')
 ok('a file\'s size', marked('void f(void){ char *s = g_format_size(n), *full = g_format_size_full(n, 0); }'), 'void f(void){ char *s = g4_size(n), *full = g_format_size_full(n, 0); }')
+src = 'void f(void){ x = text_number(info, "Mains Power", 1); gtk_label_new("Mains Power"); gtk_label_new("Open"); }'
+ok('a key and a label with the same words: the file is refused', (marked(src), bool(g4tr.REFUSED)), (src, True)); g4tr.REFUSED.clear()
+src = src.replace('gtk_label_new("Mains Power")', 'gtk_label_new(_("Mains Power"))')
+ok('until a person has marked the label', (marked(src), g4tr.REFUSED), (src.replace('gtk_label_new("Open")', 'gtk_label_new(_("Open"))'), []))
 ok('one word asked for', marked('void f(void){ item(m, "Copy"); }', ['Copy']), 'void f(void){ item(m, _("Copy")); }')
 M = g4tr.Msg
 def probs(id_, s, plural=None, flags=('c-format',), forms=2):
