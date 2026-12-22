@@ -307,6 +307,7 @@ static void on_term(int sig) { (void)sig; stop = 1; }
 
 int main(int argc, char **argv)
 {
+	umask(022);                  /* (its files are for all to read and root to write, whoever started it) */
 	if (argc == 4 && !strcmp(argv[1], "--set")) {
 		int m = mode_of(argv[3]);
 		if (m < 0 || (strcmp(argv[2], "adapter") && strcmp(argv[2], "battery"))) {
