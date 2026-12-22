@@ -11,6 +11,7 @@
 #   olderbig      a 250 GB disk in a Mac whose firmware starts from the first 128 GB only
 #   scsi          a disk on a SCSI card only (the installed system couldn't start from it)
 #   fail          --answers stops with an error half way
+#   unreadable    --answers finds a spot on the disc that can't be read, before anything is changed
 #   changing      the disks change while --probe looks, the first two times; then as blank
 #   none          no disk at all the first time; then as blank
 #   swapped       --answers finds another disk under the chosen one's name
@@ -38,7 +39,7 @@ probe() {
 		scenario=blank ;;
 	esac
 	case "$scenario" in
-		macos-free|fail|swapped)
+		macos-free|fail|unreadable|swapped)
 			echo "disk${T}/dev/sda${T}80026361856${T}Hitachi HTS541080G9AT00${T}mac${T}20480${T}ata${T}SER-sda:80026361856:1${T}ok"
 			echo "macos${T}/dev/sda${T}/dev/sda3${T}macosx${T}Mac OS X 10.5.8 (Leopard)${T}Macintosh HD" ;;
 		macos-full)
@@ -76,6 +77,10 @@ answers() {
 		exit 1
 	fi
 	step() { echo "PROGRESS $1 $2"; sleep "$speed"; }
+	for p in 0 25 50 75; do
+		[ "$scenario" = unreadable ] && [ "$p" = 50 ] && { echo "ERROR Part of the disc can't be read, so nothing was changed. Burn it again at a low speed (4x), or start from a USB stick."; exit 1; }
+		step 1 "Checking the disc ($p%)"
+	done
 	step 2 "Partitioning ${A[DISK]}"
 	step 6 "Formatting"
 	step 10 "Copying the system from the CD"

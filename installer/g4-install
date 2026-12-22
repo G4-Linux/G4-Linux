@@ -36,6 +36,7 @@
 set -uo pipefail
 
 LIVE=/mnt/live/lower        # the system on the CD, as it was built
+DISC=/mnt/live/cdrom/g4linux/root.sfs   # the one file it's in, there
 T=/mnt/target               # where the new system is assembled
 LOG=/var/log/g4-install.log
 TITLE="G4 Linux installer"
@@ -532,6 +533,20 @@ progress() {   # progress PERCENT TEXT
 	esac
 }
 
+# The disc read to the end of the system's file, before anything is changed: a spot the drive can't read would
+# otherwise only stop the copy, with the disk already erased. (What was read stays in memory where there's room,
+# and the copy needn't read it again.)
+check_disc() {
+	local size at=0
+	size=$(stat -c %s "$DISC" 2>/dev/null) || { note "no $DISC: the disc isn't checked"; return 0; }
+	while [ "$at" -lt "$size" ]; do
+		progress 1 "Checking the disc ($((at * 100 / size))%)"
+		dd if="$DISC" of=/dev/null bs=1M count=8 iflag=skip_bytes skip="$at" status=none 2>&3 ||
+			fail "Part of the disc can't be read, so nothing was changed. Burn it again at a low speed (4x), or start from a USB stick."
+		at=$((at + 8 * 1048576))
+	done
+}
+
 # The partition named NAME made since the starts in BEFORE were noted: its number, or nothing unless there's
 # exactly one. Never by its name alone: a disk can hold an older G4 Linux, or another system's bootstrap.
 starts() { LC_ALL=C parted -sm "$1" unit s print | awk -F: '$1 ~ /^[0-9]+$/ { print $2 }'; }
@@ -919,6 +934,7 @@ finish() {
 }
 
 install_all() {
+	check_disc
 	progress 2 "Partitioning $DISK"; partition
 	progress 6 "Formatting"; format
 	choose_kernel

@@ -338,6 +338,7 @@ static gboolean tick_remaining(gpointer u)
 static const char *const SAID[] = {
 	N_("Formatting"), N_("Copying the system from the CD"), N_("Creating your account and applying the settings"),
 	N_("Installing the boot loader (GRUB)"), N_("Finishing"), N_("Done"), N_("No disk was found to install to."),
+	N_("Part of the disc can't be read, so nothing was changed. Burn it again at a low speed (4x), or start from a USB stick."),
 	N_("Copying the system failed."), N_("Could not apply the settings."), N_("Could not install GRUB."),
 	N_("Could not write GRUB's menu."),
 	/* %s: a disk or a partition, /dev/sda */
@@ -367,6 +368,8 @@ static char *said(const char *s)
 	}
 	if (sscanf(s, "Copying the system from the disc (%d%%)%n", &n, &all) == 1 && all && !s[all])
 		return g_strdup_printf(_("Copying the system from the disc (%d%%)"), n);
+	if (sscanf(s, "Checking the disc (%d%%)%n", &n, &all) == 1 && all && !s[all])
+		return g_strdup_printf(_("Checking the disc (%d%%)"), n);
 	if (g_str_has_prefix(s, "Partitioning "))
 		return g_strdup_printf(_("Partitioning %s"), s + 13);
 	for (guint i = 0; i < G_N_ELEMENTS(SAID); i++) {
