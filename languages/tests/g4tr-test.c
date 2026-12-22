@@ -33,6 +33,7 @@ int main(void)
 	SAMEF(g4_num(1234.56, 1), "1234.6");
 	SAMEF(g4_count(999), "999");
 	SAMEF(g4_count(1234567), "1,234,567");
+	{ char *was = g_format_size(11400000); SAMEF(g4_size(11400000), was); g_free(was); }   /* English: GLib's, to the letter */
 	SAMEF(g4_count(-1234), "-1,234");
 	if (g4_region_24h()) bad++, puts("FAIL: New Zealand with 24 hours");
 
@@ -51,6 +52,7 @@ int main(void)
 	SAMEF(g4_num(-0.25, 2), "-0,25");
 	SAMEF(g4_num(3, 0), "3");
 	SAMEF(g4_count(1234), "1.234");
+	{ char *s = g4_size(11400000); if (!g_str_has_prefix(s, "11,4")) { bad++; printf("FAIL: a size in Germany: %s\n", s); } g_free(s); }
 	SAMEF(g_strdup_printf("%d", 1234), "1234");
 	/* and what's for programs still has points */
 	SAMEF(g_strdup_printf("%.2f", 1.5), "1.50");

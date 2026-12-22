@@ -268,7 +268,11 @@ def cmd_mark(dirs, also=()):
             out = out[:L.start] + ('N_(' if t else '_(') + out[L.start:L.end] + ')' + out[L.end:]
             k += 1
             if t: tables += 1; print('%s:%d: in a table: translate it where it is shown, _(...): %s' % (f, L.line, repr(L.text)[:80]))
-        if k:
+        sizes = 0
+        if not SKIP.search(f):      # a file's size is for the eye: with the region's decimal point
+            out, sizes = re.subn(r'\bg_format_size\(', 'g4_size(', out)
+            if sizes: print('%s: %d file sizes, now g4_size' % (f, sizes))
+        if k or sizes:
             if not re.search(r'#include "(g4tr|g4menu)\.h"', out):
                 m = list(re.finditer(r'^#include [<"].*$', out, re.M))
                 p = m[-1].end() if m else 0

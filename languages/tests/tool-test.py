@@ -39,6 +39,7 @@ ok('a macro before', marked('void f(void){ gtk_label_new(MARK " (Sound). It goes
 ok('the app\'s own name', marked('void f(void){ g_set_application_name("Calendar"); gdk_set_program_class("Calendar"); }'), 'void f(void){ g_set_application_name(_("Calendar")); gdk_set_program_class("Calendar"); }')
 ok('note() that logs', marked('static void note(const char *t)\n{\n\tfprintf(stderr, "%s", t);\n}\nvoid f(void){ note("Some words."); }'), 'static void note(const char *t)\n{\n\tfprintf(stderr, "%s", t);\n}\nvoid f(void){ note("Some words."); }')
 ok('note() that shows', marked('static void note(const char *t)\n{\n\tgtk_label_set_text(l, t);\n}\nvoid f(void){ note("Some words."); }'), 'static void note(const char *t)\n{\n\tgtk_label_set_text(l, t);\n}\nvoid f(void){ note(_("Some words.")); }')
+ok('a file\'s size', marked('void f(void){ char *s = g_format_size(n), *full = g_format_size_full(n, 0); }'), 'void f(void){ char *s = g4_size(n), *full = g_format_size_full(n, 0); }')
 ok('one word asked for', marked('void f(void){ item(m, "Copy"); }', ['Copy']), 'void f(void){ item(m, _("Copy")); }')
 M = g4tr.Msg
 def probs(id_, s, plural=None, flags=('c-format',), forms=2):
