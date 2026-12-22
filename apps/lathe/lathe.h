@@ -30,6 +30,7 @@ struct Doc {
 	Format fmt;
 	gboolean exists, asking;
 	gint64 mtime;           /* the file's, when read or saved */
+	gint64 unread;          /* the file's, when it couldn't be read again: tried once, and said once */
 	GPtrArray *views;       /* of View */
 	GArray *problems;       /* of Problem */
 	GArray *changes;        /* of DiffLine: lines changed since the last commit */

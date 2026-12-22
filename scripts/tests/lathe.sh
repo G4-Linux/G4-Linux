@@ -135,6 +135,12 @@ if want files; then
 	MS=600 app "goto=2:2|type=y|wait|wait|wait|wait|wait|wait|wait|wait|crash" "$F"
 	RECOVER=1 app "wait|wait|wait|do=win.save|wait|wait" "$F"
 	is "and they come back after a crash" "$(od -An -c < "$F" | tr -d ' \n')" 'a\r\nby\nc\r\n'
+	# an open file that turns into something that can't be read: said once, the text stays, and saving over it asks
+	T=$W/home/turned; mkdir -p "$T"; (cd "$T" && git init -q && echo line > run.log && echo a > a.txt && git add . && git commit -qm one && echo b > a.txt)
+	rm -f "$D"; (for i in $(seq 100); do [ -s "$D" ] && break; sleep .2; done; printf 'line\n\0\n' > "$T/run.log") &
+	app "open=$T/run.log|until=change M off a.txt|dump=$D|wait|wait|wait|wait|git:tick=a.txt|until=asking 1|dump=$D.1|answer=-5|until=change M on a.txt|git:tick=a.txt|wait|wait|wait|wait|wait|wait|dump=$D.2|answer=-5|wait|type=x|do=win.save|until=asking 1|dump=$D.3|answer=-6|wait|text=$A" "$T"
+	is "an open file that can't be read any more: said once" "$(cat "$D.1" "$D.2" | grep asking | tr '\n' ' ')" "asking 1 asking 0 "
+	is "...its text stays, and saving over it asks" "$(cat "$A"), $(grep asking "$D.3"), $(tr '\0' 0 < "$T/run.log" | tr '\n' ' ')" "xline, asking 1, line 0 "
 	# files that can't be opened whole, or aren't files
 	printf '\xff\xfea\0b\0c' > "$W/home/odd.txt"; mkfifo "$W/home/pipe"; truncate -s 3G "$W/home/huge"
 	echo t0 > "$W/home/t0.txt"; for f in odd.txt pipe huge; do

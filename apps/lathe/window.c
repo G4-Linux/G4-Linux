@@ -361,8 +361,10 @@ static void doc_reload(Doc *d, Enc enc)
 		edit_command(v->e, "unfold-all");
 		edit_goto(v->e, 0, 0, -1);
 	}
+	d->unread = file_mtime(d->path);        /* (before it's said: that window's going brings win_check() again) */
 	if (!doc_read(d, d->path, enc, FALSE))
 		return;
+	d->unread = 0;
 	doc_set_path(d, d->path);
 	recovery_drop(d);
 	for (guint i = 0; i < d->views->len; i++) {
@@ -1076,7 +1078,7 @@ void win_check(Win *w)
 		if (!d->path || !d->exists || d->diff)
 			continue;
 		gint64 now = file_mtime(d->path);
-		if (now == d->mtime || !now)
+		if (now == d->mtime || now == d->unread || !now)
 			continue;
 		if (!buf_modified(d->b)) {
 			doc_reload(d, d->fmt.enc);
