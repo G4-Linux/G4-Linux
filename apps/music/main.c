@@ -2461,7 +2461,9 @@ static void build_window(void)
 	gtk_widget_show_all(app_window);
 	fill_sidebar();
 	refresh();
-	gtk_widget_grab_focus(grid_area(grid));
+	/* The keys go to the page that's there (it opens on the one it was left on); with no songs yet, Albums has them */
+	if (!gtk_widget_child_focus(gtk_stack_get_visible_child(GTK_STACK(stack)), GTK_DIR_TAB_FORWARD))
+		gtk_widget_grab_focus(grid_area(grid));
 	ticker = g_timeout_add(250, tick, NULL);
 	g_signal_connect(app_window, "destroy", G_CALLBACK(on_gone), NULL);
 }
