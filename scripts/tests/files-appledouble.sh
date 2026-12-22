@@ -17,9 +17,12 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILES_SRC="${FILES_SRC:-$ROOT/apps/files}"
 MACARC_SRC="${MACARC_SRC:-$ROOT/apps/archive}"
-T="${G4T:-$HOME/g4-files-appledouble}"  # not /tmp: GIO keeps no Trash there
+# Its own new folder (G4T: another one, new or empty; it is kept). Not /tmp: GIO keeps no Trash there.
+if [ -n "${INNER:-}" ]; then T="${G4T:?}"
+elif [ -n "${G4T:-}" ]; then T=$G4T; mkdir -p "$T"; [ -z "$(ls -A "$T")" ] || { echo "$T isn't empty" >&2; exit 2; }
+else T=$(mktemp -d "$HOME/g4-files-appledouble.XXXXXX") || exit 1; fi
 [ -n "${INNER:-}" ] || {
-	rm -rf "$T"
+	KEEP=${G4T:-}
 	# The Trash made first: gvfs started before it exists never notices it arrive.
 	mkdir -p "$T/build" "$T/gen" "$T/home/.local/share/Trash/files" "$T/home/.local/share/Trash/info"
 	cp -r "$FILES_SRC"/. "$T/build/files"
@@ -32,13 +35,15 @@ T="${G4T:-$HOME/g4-files-appledouble}"  # not /tmp: GIO keeps no Trash there
 	[ "$n" -lt "$(cat /proc/sys/fs/inotify/max_user_instances)" ] ||
 		echo "note: all inotify instances are in use (old session buses?), so the Trash checks will fail;" \
 		     "raise fs.inotify.max_user_instances"
-	pkill -f "Xvfb :95" 2>/dev/null
-	setsid Xvfb :95 -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 < /dev/null &
-	sleep 1.5
-	INNER=1 G4T="$T" HOME="$T/home" DISPLAY=:95 G4_FILES_NO_UNIQUE=1 NO_AT_BRIDGE=1 \
+	# A screen of its own (the number Xvfb finds free), stopped by its PID: the VM is shared.
+	exec 3< <(exec Xvfb -displayfd 1 -screen 0 1024x768x24 -nolisten tcp 2>/dev/null)
+	XPID=$!
+	read -r N <&3 || { echo "FAIL: Xvfb didn't start"; exit 1; }
+	INNER=1 G4T="$T" HOME="$T/home" DISPLAY=:$N G4_FILES_NO_UNIQUE=1 NO_AT_BRIDGE=1 \
 		dbus-run-session -- bash "$0" 2>&1 | grep -v -e dbus-daemon -e inotify
 	r=${PIPESTATUS[0]}
-	pkill -f "Xvfb :95"
+	kill "$XPID"
+	[ -n "${KEEP:-}" ] || rm -r "${T:?}"
 	exit $r
 }
 
@@ -146,13 +151,14 @@ op empty-trash
 
 # --op never runs in the copy already running for the session (it would turn its
 # dialogs off): with one running, a second asks it, and it refuses.
-env -u G4_FILES_NO_UNIQUE setsid "$F" --daemon >/dev/null 2>&1 < /dev/null &
+env -u G4_FILES_NO_UNIQUE "$F" --daemon >/dev/null 2>&1 < /dev/null &
+DPID=$!
 sleep 3
 printf 'keep me' > "$T/keep"
 env -u G4_FILES_NO_UNIQUE timeout 30 "$F" --op trash "$T/keep" > "$T/op.log" 2>&1
 [ -f "$T/keep" ] && grep -q "runs only in a copy of its own" "$T/op.log" &&
 	ok "--op refused by the session's running copy" || bad unique "$(cat "$T/op.log")"
-pkill -f "$F --daemon"
+kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null
 
 echo "== $pass passed, $fail failed"
 [ $fail = 0 ]

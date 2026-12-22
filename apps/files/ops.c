@@ -13,7 +13,8 @@
  *    Two folders can be merged: only the files in both are asked about.
  *  - Nothing is deleted but by Empty Trash and Delete Immediately, which ask first; and
  *    the originals of a move to another disk, once all of the copy is on that disk
- *    (syncfs) and matches, and nothing has touched them since they were read (twin_whole).
+ *    (syncfs) and matches, and nothing has touched them since they were read (twin_whole),
+ *    and it has their tags and Mac details too (details_kept).
  *    A disk mounted inside a folder is never emptied with it.
  *  - Nothing half copied ever has the item's name, even after a crash: a copy is made in a
  *    hidden folder beside where it goes and renamed when it is whole (copy_whole). A
@@ -88,6 +89,10 @@ typedef struct Job {
 	char **mounts;                  /* where disks are mounted, as the job began */
 	GPtrArray *settle;              /* Pending: moved to another disk, their originals still to go */
 	GArray *disks;                  /* DiskFd: the disks written to by a move */
+	struct {
+		int n;
+		char *name, *disk;      /* the first of them, and where it was going */
+	} bare[2];                      /* originals kept: their copies lack details, or may lack (1) a part we can't see */
 	int renames;                    /* the server there can rename: 1 yes, -1 no, 0 not asked */
 	GFile *swept;                   /* the folder last cleared of what a crash left */
 	gboolean ask_inside;
@@ -857,6 +862,279 @@ static gboolean remove_twin(Job *j, GFile *a, GFile *b, guint64 dev)
 	return all && remove_file(a, NULL, NULL);     /* (a folder goes only when it is empty) */
 }
 
+/* ---- What a disk can't keep ----
+ *
+ * Tags and other extended attributes, and a classic Mac file's Finder details,
+ * don't fit on every disk (FAT and exFAT keep none, nor do most servers),
+ * and nothing says so when a file is copied there. An original goes only when its copy
+ * has all of them. Owners and permissions don't count: every disk has its own. */
+
+/* Finder details worth keeping, from an HFS+ disk's 32 bytes of them: a file's type,
+ * creator and flags (a label, a custom icon), a folder's flags. Not where its icon was. */
+static gboolean finder_matters(const guint8 *fi, ssize_t n, gboolean dir)
+{
+	static const guint8 none[8];
+	/* (Flags 0x100, the Finder has seen it, and 0x10, its extension is hidden, are on most files.) */
+	return n >= 10 && ((!dir && memcmp(fi, none, 8)) || (fi[8] & ~1) || (fi[9] & ~0x10));
+}
+
+/* Its Finder details are in the copy's companion ("._NAME"), as on a disk that can't have
+ * them any other way. */
+static gboolean in_companion(GFile *b, const guint8 *type, const guint8 *creator, const guint8 *flags)
+{
+	MacInfo mi;
+	return appledouble_read(b, &mi) && (!type || !memcmp(mi.type, type, 4)) && (!creator || !memcmp(mi.creator, creator, 4)) &&
+	       (!flags || (mi.flags & ~0x110) == (((flags[0] << 8) | flags[1]) & ~0x110));
+}
+
+/* Attributes nobody would miss: where a file came from, that it was, when it was last
+ * opened, what can be worked out again. Any other counts as the person's. */
+static gboolean attr_trivial(const char *name, const char *v, ssize_t n)
+{
+	static const char *const mac[] = {
+		"quarantine", "metadata:kMDItemWhereFroms", "metadata:kMDItemDownloadedDate", "lastuseddate#PS", "provenance", "macl",
+		"diskimages.recentcksum", "diskimages.fsck", "system.Security",         /* (the last: permissions) */
+	}, *const other[] = {"xdg.origin.url", "xdg.referrer.url", "mime_type", "DOSATTRIB"};
+	name = strchr(name, '.') + 1;           /* (after "osx." or "user.") */
+	if (g_str_has_prefix(name, "com.apple.")) {
+		for (guint i = 0; i < G_N_ELEMENTS(mac); i++)
+			if (!strcmp(name + 10, mac[i]))
+				return TRUE;
+		/* (TextEdit's, on every text it saves: what we'd take it for anyway) */
+		return !strcmp(name + 10, "TextEncoding") && n >= 5 && !g_ascii_strncasecmp(v, "utf-8", 5);
+	}
+	for (guint i = 0; i < G_N_ELEMENTS(other); i++)
+		if (!strcmp(name, other[i]))
+			return TRUE;
+	return FALSE;
+}
+
+/* ---- A newer Mac's tags ----
+ *
+ * On an HFS+ or APFS disk they are an attribute of their own, holding a binary property
+ * list: an array of strings, "Red\n6" (the name, and its colour's number). */
+#define MAC_TAGS "osx.com.apple.metadata:_kMDItemUserTags"
+
+static guint64 big_endian(const guint8 *p, guint n)
+{
+	guint64 v = 0;
+	while (n--)
+		v = v << 8 | *p++;
+	return v;
+}
+
+/* Where object REF of the list B, N bytes, starts, how many it holds, and its kind. */
+static const guint8 *plist_object(const guint8 *b, gsize n, guint64 ref, guint *kind, guint64 *count)
+{
+	const guint8 *t = b + n - 32;
+	guint size = t[6];
+	guint64 table = big_endian(t + 24, 8);
+	if (size < 1 || size > 8 || table > n - 32 || ref >= (n - 32 - table) / size)
+		return NULL;
+	guint64 at = big_endian(b + table + ref * size, size);
+	if (at < 8 || at >= table)
+		return NULL;
+	*kind = b[at] >> 4;
+	*count = b[at++] & 15;
+	if (*count == 15) {                     /* (15 or more: the number follows, as an integer) */
+		if (at >= table || b[at] >> 4 != 1 || (b[at] & 15) > 3 || at + 1 + (1u << (b[at] & 15)) > table)
+			return NULL;
+		guint len = 1u << (b[at] & 15);
+		*count = big_endian(b + at + 1, len);
+		at += 1 + len;
+	}
+	guint each = *kind == 10 ? t[7] : *kind == 6 ? 2 : 1;
+	return *count <= (table - at) / MAX(each, 1) ? b + at : NULL;
+}
+
+/* The names of the tags a Mac gave the file at PATH, spelled as ours; NULL: none, or not
+ * to be made out (*BAD). */
+static GPtrArray *mac_tags(const char *path, gboolean *bad)
+{
+	guint8 b[4096];
+	ssize_t n = lgetxattr(path, MAC_TAGS, b, sizeof b);
+	*bad = n < 0 && errno != ENODATA && errno != ENOTSUP;
+	if (n < 0)
+		return NULL;
+	*bad = TRUE;
+	guint kind = 0, ref = n >= 40 ? b[n - 32 + 7] : 0;
+	guint64 count = 0;
+	const guint8 *a = ref >= 1 && ref <= 8 && !memcmp(b, "bplist00", 8) ? plist_object(b, n, big_endian(b + n - 16, 8), &kind, &count) : NULL;
+	if (!a || kind != 10)
+		return NULL;
+	GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
+	for (guint64 i = 0; i < count; i++) {
+		guint64 len;
+		const guint8 *s = plist_object(b, n, big_endian(a + i * ref, ref), &kind, &len);
+		GString *u = g_string_new(NULL);
+		if (s && kind == 5)
+			g_string_append_len(u, (const char *)s, len);
+		else if (s && kind == 6) {
+			char *t = g_convert((const char *)s, len * 2, "UTF-8", "UTF-16BE", NULL, NULL, NULL);
+			g_string_append(u, t ? t : "");
+			g_free(t);
+		}
+		char *name = g_string_free(u, FALSE);
+		name[strcspn(name, "\n")] = 0;
+		g_strdelimit(name, ",", ' ');           /* (a comma ends a tag, in ours) */
+		g_strstrip(name);
+		if (!*name || !g_utf8_validate(name, -1, NULL)) {
+			g_free(name);
+			g_ptr_array_unref(out);
+			return NULL;
+		}
+		int k = tag_index(name);
+		if (k >= 0) {
+			g_free(name);
+			name = g_strdup(tag_names[k]);
+		}
+		g_ptr_array_add(out, name);
+	}
+	*bad = FALSE;
+	return out;
+}
+
+/* The tags of the file at PATH, as Files keeps them. */
+static char **own_tags(const char *path)
+{
+	char v[4096];
+	ssize_t n = lgetxattr(path, "user.xdg.tags", v, sizeof v - 1);
+	if (n < 0 && errno == ERANGE)
+		return NULL;                    /* (more than anyone has: left alone) */
+	v[MAX(n, 0)] = 0;
+	return g_strsplit(v, ",", -1);
+}
+
+static gboolean has_tag(char **tags, const char *name)
+{
+	for (; tags && *tags; tags++)
+		if (!strcmp(g_strstrip(*tags), name))
+			return TRUE;
+	return FALSE;
+}
+
+/* A Mac's tags on SRC become ours on its copy, DST (where the disk can keep them). */
+static void carry_mac_tags(GFile *src, GFile *dst)
+{
+	const char *p = g_file_peek_path(src), *q = g_file_peek_path(dst);
+	gboolean bad;
+	GPtrArray *tags = p && q ? mac_tags(p, &bad) : NULL;
+	if (!tags)
+		return;
+	char **have = own_tags(q);
+	if (!have) {
+		g_ptr_array_unref(tags);
+		return;
+	}
+	GString *all = g_string_new(NULL);
+	for (char **t = have; *t; t++)
+		if (*g_strstrip(*t))
+			g_string_append_printf(all, "%s%s", all->len ? "," : "", *t);
+	gsize before = all->len;
+	for (guint i = 0; i < tags->len; i++)
+		if (!has_tag(have, tags->pdata[i]))
+			g_string_append_printf(all, "%s%s", all->len ? "," : "", (char *)tags->pdata[i]);
+	struct stat st;
+	/* (If they can't be set, details_kept sees that they aren't there.) */
+	if (all->len > before && lsetxattr(q, "user.xdg.tags", all->str, all->len, 0) != 0 && errno == EACCES &&
+	    !lstat(q, &st) && !S_ISLNK(st.st_mode) && !chmod(q, (st.st_mode & 07777) | S_IWUSR)) {
+		/* (a copy of a file that's read-only is, too) */
+		if (lsetxattr(q, "user.xdg.tags", all->str, all->len, 0) != 0)
+			g_debug("no tags on %s: %s", q, g_strerror(errno));
+		if (chmod(q, st.st_mode & 07777) != 0)
+			g_debug("%s stays writable: %s", q, g_strerror(errno));
+	}
+	g_string_free(all, TRUE);
+	g_strfreev(have);
+	g_ptr_array_unref(tags);
+}
+
+/* The attribute NAME of the file at PATH, A, is B's too (or needn't be). */
+static gboolean attr_kept(const char *path, GFile *b, const char *name, gboolean dir)
+{
+	gboolean finder = !strcmp(name, "osx.com.apple.FinderInfo");
+	if (!g_str_has_prefix(name, "user.") && !g_str_has_prefix(name, "osx."))
+		return TRUE;                    /* (security., system., trusted.: this Mac's own) */
+	if (attr_trivial(name, "", 0))
+		return TRUE;
+	const char *bp = g_file_peek_path(b);
+	if (!strcmp(name, MAC_TAGS)) {
+		gboolean bad;
+		GPtrArray *tags = mac_tags(path, &bad);
+		char **have = bp ? own_tags(bp) : g_new0(char *, 1);
+		for (guint i = 0; tags && i < tags->len; i++)
+			bad |= !has_tag(have, tags->pdata[i]);
+		g_strfreev(have);
+		g_clear_pointer(&tags, g_ptr_array_unref);
+		if (!bad)
+			return TRUE;            /* (else: as it is, on a disk of the same kind?) */
+	}
+	ssize_t n = lgetxattr(path, name, NULL, 0);
+	if (n < 0)
+		return errno == ENODATA;        /* (gone since; or it can't be read, so can't have been copied) */
+	char *v = g_malloc(n + 1), *w = g_malloc(n + 1);
+	gboolean kept = FALSE;
+	if (lgetxattr(path, name, v, n) != n)
+		;
+	else if ((finder && !finder_matters((guint8 *)v, n, dir)) || attr_trivial(name, v, n))
+		kept = TRUE;
+	else if (bp && lgetxattr(bp, name, w, n) == n && lgetxattr(bp, name, NULL, 0) == n && !memcmp(v, w, n))
+		kept = TRUE;
+	else if (finder && n >= 10)
+		kept = in_companion(b, dir ? NULL : (guint8 *)v, dir ? NULL : (guint8 *)v + 4, (guint8 *)v + 8);
+	g_free(v);
+	g_free(w);
+	return kept;
+}
+
+/* The file at PATH is on a Mac OS Standard or Extended disk (HFS, HFS+). Linux shows
+ * nothing there of a file's resource fork, not even whether it has one, and for old
+ * programs and fonts that is where everything is. (Nor of a file a newer Mac compressed:
+ * it looks empty.) So no copy from such a disk can be known to be whole. */
+static gboolean part_unseen(const char *path)
+{
+	struct stat st;
+	struct statfs fs;
+	return !lstat(path, &st) && S_ISREG(st.st_mode) && !statfs(path, &fs) && (fs.f_type == 0x4244 || fs.f_type == 0x482b);
+}
+
+/* B, the copy of A, has everything A has besides what is in it: for a folder, all through.
+ * *UNSEEN: it may lack a part of A that can't be seen. */
+static gboolean details_kept(GFile *a, GFile *b, gboolean *unseen)
+{
+	const char *p = g_file_peek_path(a);
+	if (!p)
+		return TRUE;                    /* (on a server: none that could be asked for) */
+	if (part_unseen(p)) {
+		*unseen = TRUE;
+		return FALSE;
+	}
+	gboolean dir = is_dir(a), kept = TRUE;
+	ssize_t n = llistxattr(p, NULL, 0);
+	if (n < 0)
+		kept = errno == ENOTSUP;
+	else if (n > 0) {
+		char *names = g_malloc(n + 1);
+		n = llistxattr(p, names, n);
+		kept = n >= 0;                  /* (longer than a moment ago: being changed) */
+		names[MAX(n, 0)] = 0;
+		for (char *k = names; kept && k < names + n; k += strlen(k) + 1)
+			kept = attr_kept(p, b, k, dir);
+		g_free(names);
+	}
+	if (!kept || !dir)
+		return kept;
+	GPtrArray *kids = children_of(a, NULL, NULL);
+	kept = kids != NULL;
+	for (guint i = 0; kept && i < kids->len; i++) {
+		GFile *t = twin_of(kids->pdata[i], b);
+		kept = details_kept(kids->pdata[i], t, unseen);
+		g_object_unref(t);
+	}
+	g_clear_pointer(&kids, g_ptr_array_unref);
+	return kept;
+}
+
 /* ---- Disks mounted inside folders ---- */
 
 static char **mounts_now(void)
@@ -954,6 +1232,8 @@ static gboolean copy_file(Job *j, GFile *src, GFile *dst, goffset size, GFileCop
 	gboolean ok = g_file_copy(src, dst, fl | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, j->cancel, progress_cb, j, &e);
 	if (!ok && there == G_FILE_TYPE_UNKNOWN && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_EXISTS))
 		remove_file(dst, NULL, NULL);         /* (the part of it written here) */
+	if (ok)
+		carry_mac_tags(src, dst);
 	g_mutex_lock(&j->lock);
 	j->file_base += size;
 	j->done_bytes = j->file_base;
@@ -1008,8 +1288,10 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 	}
 	g_ptr_array_unref(kids);
 	/* The folder's dates and permissions last, so a read-only one is filled first. */
-	if (ok)
+	if (ok) {
 		g_file_copy_attributes(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, j->cancel, NULL);
+		carry_mac_tags(src, dst);
+	}
 	g_mutex_lock(&j->lock);
 	j->done_items++;
 	g_mutex_unlock(&j->lock);
@@ -1355,6 +1637,14 @@ static void settle_one(Job *j, Pending *p, int *kept)
 			flushed = d->ok;
 	}
 	gboolean same = p->whole && flushed && twin_whole(j, p->src, p->dst, p->dev);
+	gboolean unseen = FALSE, bare = same && !details_kept(p->src, p->dst, &unseen);
+	if (bare) {                     /* (said once for them all, by say_bare) */
+		if (!j->bare[unseen].n++) {
+			j->bare[unseen].name = g_strdup(p->name);
+			j->bare[unseen].disk = file_display_name(p->dir);
+		}
+		same = FALSE;
+	}
 	gboolean gone = same && remove_twin(j, p->src, p->dst, p->dev);
 	if (gone && p->ad) {
 		GFile *to = appledouble_path(p->dst);
@@ -1362,7 +1652,7 @@ static void settle_one(Job *j, Pending *p, int *kept)
 			g_unlink(p->ad_info);
 		g_clear_object(&to);
 	}
-	if (!gone && ++*kept <= 5) {
+	if (!gone && !bare && ++*kept <= 5) {
 		char *n = g_strdup_printf(!p->whole ? "“%s” is still where it was, whole, because not everything in it could be copied."
 					  : !flushed ? "“%s” is still where it was, because the disk didn’t confirm it has the copy."
 					  : !same ? "“%s” was copied, but the original is still where it was: it was changed meanwhile, or can’t be removed."
@@ -1399,6 +1689,27 @@ static void settle(Job *j)
 	}
 	g_ptr_array_set_size(j->settle, 0);
 	g_clear_pointer(&j->seen, g_hash_table_unref);
+}
+
+static void say_bare(Job *j)
+{
+	static const char *const one[] = {
+		"“%s” was copied to “%s”, but the original is still where it was, because its tags or Mac details can’t be kept there.",
+		"“%s” was copied to “%s”, but the original is still on the Mac disk: G4 Linux can’t see whether it has a hidden part "
+		"(a resource fork), which old Mac programs and fonts need.",
+	}, *const many[] = {
+		"%d items were copied to “%s”, but the originals are still where they were, because their tags or Mac details can’t be kept there.",
+		"%d items were copied to “%s”, but the originals are still on the Mac disk: G4 Linux can’t see whether they have a hidden part "
+		"(a resource fork), which old Mac programs and fonts need.",
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(j->bare); i++) {
+		if (!j->bare[i].n)
+			continue;
+		char *n = j->bare[i].n == 1 ? g_strdup_printf(one[i], j->bare[i].name, j->bare[i].disk)
+					    : g_strdup_printf(many[i], j->bare[i].n, j->bare[i].disk);
+		add_note(j, n);
+		g_free(n);
+	}
 }
 
 static void settle_add(Job *j, Pending *p)
@@ -1966,6 +2277,7 @@ static gpointer job_thread(gpointer p)
 	}
 	}
 	settle(j);
+	say_bare(j);
 	if (sync_fd >= 0)
 		close(sync_fd);
 	g_mutex_lock(&j->lock);
@@ -2244,6 +2556,10 @@ static gboolean job_finished(gpointer p)
 	g_clear_pointer(&j->settle, g_ptr_array_unref);
 	g_clear_pointer(&j->seen, g_hash_table_unref);
 	g_clear_object(&j->swept);
+	for (guint i = 0; i < G_N_ELEMENTS(j->bare); i++) {
+		g_free(j->bare[i].name);
+		g_free(j->bare[i].disk);
+	}
 	steps_free(j->steps);
 	steps_free(j->todo);
 	g_free(j->undo_name);

@@ -19,10 +19,12 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILES_SRC="${FILES_SRC:-$ROOT/apps/files}"
-T="${G4T:-$HOME/g4-files-trash}"        # not /tmp: GIO keeps no Trash there
+# Its own new folder (G4T: another one, new or empty; it is kept). Not /tmp: GIO keeps no Trash there.
+if [ -n "${INNER:-}" ]; then T="${G4T:?}"
+elif [ -n "${G4T:-}" ]; then T=$G4T; mkdir -p "$T"; [ -z "$(ls -A "$T")" ] || { echo "$T isn't empty" >&2; exit 2; }
+else T=$(mktemp -d "$HOME/g4-files-trash.XXXXXX") || exit 1; fi
 [ -n "${INNER:-}" ] || {
-	sudo -n umount "$T/vol" 2>/dev/null
-	rm -rf "$T"
+	KEEP=${G4T:-}
 	# The Trash made first: gvfs started before it exists never notices it arrive.
 	mkdir -p "$T/build" "$T/home/.local/share/Trash/files" "$T/home/.local/share/Trash/info" "$T/vol"
 	cp -r "$FILES_SRC"/. "$T/build/files"
@@ -34,14 +36,16 @@ T="${G4T:-$HOME/g4-files-trash}"        # not /tmp: GIO keeps no Trash there
 		sudo -n chown "$(id -u):$(id -g)" "$T/vol"
 		VOL=1
 	fi
-	pkill -f "Xvfb :94" 2>/dev/null
-	setsid Xvfb :94 -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 < /dev/null &
-	sleep 1.5
-	INNER=1 VOL=$VOL G4T="$T" HOME="$T/home" DISPLAY=:94 G4_FILES_NO_UNIQUE=1 NO_AT_BRIDGE=1 \
+	# A screen of its own (the number Xvfb finds free), stopped by its PID: the VM is shared.
+	exec 3< <(exec Xvfb -displayfd 1 -screen 0 1024x768x24 -nolisten tcp 2>/dev/null)
+	XPID=$!
+	read -r N <&3 || { echo "FAIL: Xvfb didn't start"; exit 1; }
+	INNER=1 VOL=$VOL G4T="$T" HOME="$T/home" DISPLAY=:$N G4_FILES_NO_UNIQUE=1 NO_AT_BRIDGE=1 \
 		dbus-run-session -- bash "$0" 2>&1 | grep -v -e dbus-daemon -e inotify -e portal -e pw.conf -e fuse -e "^$"
 	r=${PIPESTATUS[0]}
-	pkill -f "Xvfb :94"
-	[ "$VOL" = 1 ] && sudo -n umount "$T/vol"
+	kill "$XPID"
+	[ "$VOL" = 0 ] || sudo -n umount "$T/vol" || exit 1
+	[ -n "${KEEP:-}" ] || rm -r "${T:?}"
 	exit $r
 }
 
@@ -110,7 +114,7 @@ if [ "$VOL" = 1 ]; then
 	cycle "$T/vol/sub" "On the disk" "the disk's own Trash"
 	cycle "$T/vol" 'odd \ and ` name' "the disk's own Trash, a name with \\ and \`"
 else
-	echo "SKIP the disk's own Trash (no sudo to mount one)"
+	echo "SKIP the disk's own Trash (no sudo to mount one)"; skipped=1
 fi
 
 # The Trash window shows what trash:/// lists: one more round, seen there.
@@ -118,13 +122,15 @@ printf 'see me' > "$T/d/Seen"
 op trash "$T/d/Seen"
 op put-back "$T/d/Seen"
 op trash "$T/d/Seen"
-setsid "$F" --size 700x400 --view list trash:/// >/dev/null 2>&1 < /dev/null &
+"$F" --size 700x400 --view list trash:/// >/dev/null 2>&1 < /dev/null &
+WPID=$!
 sleep 4
 mkdir -p "$ROOT/out/tests"
 import -window root "$ROOT/out/tests/files-trash-window.png" 2>/dev/null
-pkill -f "$F --size"
+kill "$WPID" 2>/dev/null; wait "$WPID" 2>/dev/null
 trashed "$T/d/Seen" && ok "the Trash window lists it (out/tests/files-trash-window.png)" || bad window "[$(gio list -h trash:/// | tr '\n' ' ')]"
 op empty-trash
 
-echo "== $pass passed, $fail failed"
-[ $fail = 0 ]
+echo "== $pass passed, $fail failed${skipped:+, ANOTHER DISK SKIPPED}"
+[ $fail = 0 ] || exit 1
+[ -z "${skipped:-}" ] || exit 77        # (nothing failed, but not all of it was tested)
