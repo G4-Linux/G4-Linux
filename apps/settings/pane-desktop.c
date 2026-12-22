@@ -24,6 +24,7 @@
 #include <glib/gstdio.h>
 #include <signal.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define THUMB_W 128
 #define THUMB_H 96
@@ -341,7 +342,7 @@ static void update_credit(void)
 		if (!g_strcmp0(dir, sys))
 			c = g_hash_table_lookup(credits, base);
 	}
-	g_autofree char *text = c ? g_strdup_printf("%s. Photo: %s, %s.", c->place, c->photographer, c->licence) : NULL;
+	g_autofree char *text = c ? g_strdup_printf(_("%s. Photo: %s, %s."), c->place, c->photographer, c->licence) : NULL;
 	gtk_label_set_text(GTK_LABEL(credit_label), text ? text : "");
 	gtk_widget_set_visible(credit_label, text != NULL);
 }
@@ -374,11 +375,11 @@ static void on_pick(GtkFlowBox *f, GtkFlowBoxChild *c, gpointer u)
 static void on_choose(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	GtkWidget *d = gtk_file_chooser_dialog_new("Choose a Picture", GTK_WINDOW(settings_window), GTK_FILE_CHOOSER_ACTION_OPEN,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Choose", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(_("Choose a Picture"), GTK_WINDOW(settings_window), GTK_FILE_CHOOSER_ACTION_OPEN,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Choose"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_window_set_default_size(GTK_WINDOW(d), 700, 470);     /* within the 12-inch's screen */
 	GtkFileFilter *pics = gtk_file_filter_new();
-	gtk_file_filter_set_name(pics, "Pictures");
+	gtk_file_filter_set_name(pics, _("Pictures"));
 	gtk_file_filter_add_mime_type(pics, "image/jpeg");
 	gtk_file_filter_add_mime_type(pics, "image/png");
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d), pics);
@@ -388,7 +389,7 @@ static void on_choose(GtkButton *b, gpointer u)
 		g_autofree char *file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(d));
 		int w = 0, h = 0;
 		if (!file || !gdk_pixbuf_get_file_info(file, &w, &h) || w < 1 || h < 1) {
-			message("That file isn't a picture System Settings can show.", "Choose a JPEG or PNG picture.");
+			message(_("That file isn't a picture System Settings can show."), _("Choose a JPEG or PNG picture."));
 		} else {
 			set_wallpaper(file);
 			GList *kids = gtk_container_get_children(GTK_CONTAINER(flow));
@@ -488,7 +489,7 @@ static void style_save(GKeyFile *k)
 	g_autofree char *f = config_path("dock-style"), *dir = g_path_get_dirname(f);
 	g_mkdir_with_parents(dir, 0755);
 	if (!g_key_file_save_to_file(k, f, NULL)) {
-		message("The Dock's look couldn't be saved.", "~/.config/g4linux/dock-style couldn't be written.");
+		message(_("The Dock's look couldn't be saved."), "~/.config/g4linux/dock-style couldn't be written.");
 		return;
 	}
 	signal_mine("g4-shell", SIGTERM);
@@ -555,8 +556,8 @@ static gboolean on_shade_release(GtkWidget *w, GdkEvent *e, gpointer u)
 /* ---- Effects ---- */
 
 static const char *fx_keys[5] = {"shadows", "fade", "genie", "cube", "wobbly"};
-static const char *fx_names[5] = {"Window shadows", "Fade windows in and out", "Genie into the Dock",
-				  "Cube between workspaces", "Wobbly windows"};
+static const char *fx_names[5] = {N_("Window shadows"), N_("Fade windows in and out"), N_("Genie into the Dock"),
+				  N_("Cube between workspaces"), N_("Wobbly windows")};
 static const int fx_default[5] = {0, 1, 1, 1, 0};   /* as g4-compositor: shadows off unless chosen */
 
 static int effect_on(const char *key, int fallback)
@@ -595,8 +596,8 @@ static void show_fx_problem(void)
 	gboolean show = why && *why && !g_file_test(off, G_FILE_TEST_EXISTS) &&
 			!gdk_screen_is_composited(gdk_screen_get_default());
 	if (show) {
-		g_autofree char *text = g_strdup_printf("Smooth effects aren\xe2\x80\x99t on: %s. The desktop is drawn without them. "
-			"G4 Linux tries them again after a graphics update, or when you turn them on here.", why);
+		g_autofree char *text = g_strdup_printf(_("Smooth effects aren\xe2\x80\x99t on: %s. The desktop is drawn without them. "
+			"G4 Linux tries them again after a graphics update, or when you turn them on here."), why);
 		gtk_label_set_text(GTK_LABEL(fx_problem), text);
 	}
 	gtk_widget_set_visible(fx_problem, show);
@@ -684,8 +685,8 @@ static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
 static const char *const hc_ids[] = {"none", "mission-control", "application-windows", "desktop", "launchpad",
 				     "notification-center", "lock-screen"};
-static const char *const hc_labels[] = {"–", "All Windows", "Application Windows", "Desktop", "Launchpad",
-					"Notification Center", "Lock Screen"};
+static const char *const hc_labels[] = {"–", N_("All Windows"), N_("Application Windows"), N_("Desktop"), "Launchpad",
+					N_("Notification Center"), N_("Lock Screen")};
 
 static void on_corner(GtkComboBox *c, gpointer corner)
 {
@@ -725,7 +726,7 @@ static gboolean draw_little_screen(GtkWidget *w, cairo_t *cr, gpointer u)
 static void on_hot_corners(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	GtkWidget *d = gtk_dialog_new_with_buttons("Hot Corners", GTK_WINDOW(settings_window),
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Hot Corners"), GTK_WINDOW(settings_window),
 						   GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, "OK", GTK_RESPONSE_OK, NULL);
 	GtkWidget *grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
@@ -744,7 +745,7 @@ static void on_hot_corners(GtkButton *b, gpointer u)
 	for (int i = 0; i < 4; i++) {
 		GtkListStore *store = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
 		for (guint k = 0; k < G_N_ELEMENTS(hc_ids); k++)
-			gtk_list_store_insert_with_values(store, NULL, -1, 0, hc_ids[k], 1, hc_labels[k],
+			gtk_list_store_insert_with_values(store, NULL, -1, 0, hc_ids[k], 1, _(hc_labels[k]),
 							  2, fx || (k != 1 && k != 2), -1);
 		GtkWidget *c = gtk_combo_box_new_with_model(GTK_TREE_MODEL(store));
 		g_object_unref(store);
@@ -760,7 +761,7 @@ static void on_hot_corners(GtkButton *b, gpointer u)
 		gtk_grid_attach(GTK_GRID(grid), c, i & 1 ? 2 : 0, i & 2 ? 2 : 0, 1, 1);
 	}
 	if (!fx) {
-		GtkWidget *hint = note_new("All Windows and Application Windows need Desktop Effects, in Settings \xe2\x80\xba Desktop & Dock.");
+		GtkWidget *hint = note_new(_("All Windows and Application Windows need Desktop Effects, in Settings \xe2\x80\xba Desktop & Dock."));
 		gtk_widget_set_halign(hint, GTK_ALIGN_CENTER);
 		gtk_grid_attach(GTK_GRID(grid), hint, 0, 3, 3, 1);
 	}
@@ -816,7 +817,7 @@ GtkWidget *desktop_build(void)
 	thumb_queue = g_ptr_array_new();
 
 	/* Wallpaper */
-	GtkWidget *g = group_new(page, "Wallpaper");
+	GtkWidget *g = group_new(page, _("Wallpaper"));
 	flow = gtk_flow_box_new();
 	gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(flow), TRUE);
 	gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(flow), TRUE);
@@ -842,64 +843,64 @@ GtkWidget *desktop_build(void)
 	g_autofree char *now = current_wallpaper();
 	if (now && !g_ptr_array_find_with_equal_func(files, now, g_str_equal, NULL))
 		add_tile(now);
-	GtkWidget *choose = gtk_button_new_with_label("Choose a Picture…");
+	GtkWidget *choose = gtk_button_new_with_label(_("Choose a Picture…"));
 	g_signal_connect(choose, "clicked", G_CALLBACK(on_choose), NULL);
 	GtkWidget *row = group_row(g, NULL, choose);
-	gtk_box_pack_start(GTK_BOX(row), note_new("Your own pictures in Pictures › Wallpapers show here too."), TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(row), note_new(_("Your own pictures in Pictures › Wallpapers show here too.")), TRUE, TRUE, 0);
 
 	/* Dock */
-	g = group_new(page, "Dock");
+	g = group_new(page, _("Dock"));
 	/* Two buttons side by side, as the Mac's segmented controls: Classic first. */
 	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "g4s-seg");
 	for (int i = 0; i < 2; i++) {
-		style_buttons[i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(style_buttons[0]), "Modern")
-				     : gtk_radio_button_new_with_label(NULL, "Classic");
+		style_buttons[i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(style_buttons[0]), _("Modern"))
+				     : gtk_radio_button_new_with_label(NULL, _("Classic"));
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(style_buttons[i]), FALSE);
 		gtk_widget_set_size_request(style_buttons[i], 90, -1);
 		g_signal_connect(style_buttons[i], "toggled", G_CALLBACK(on_style), GINT_TO_POINTER(i));
 		gtk_box_pack_start(GTK_BOX(seg), style_buttons[i], FALSE, FALSE, 0);
 	}
-	group_row(g, "Style", seg);
-	group_row(g, "Glass", slider_new(0, 100, 1, "Light", "Dark", &shade_scale));
+	group_row(g, _("Style"), seg);
+	group_row(g, _("Glass"), slider_new(0, 100, 1, _("Light"), _("Dark"), &shade_scale));
 	g_signal_connect(shade_scale, "value-changed", G_CALLBACK(on_shade), NULL);
 	g_signal_connect(shade_scale, "button-press-event", G_CALLBACK(on_shade_press), NULL);
 	g_signal_connect(shade_scale, "button-release-event", G_CALLBACK(on_shade_release), NULL);
-	group_row(g, "Size", slider_new(28, 96, 1, "Small", "Large", &size_scale));
+	group_row(g, _("Size"), slider_new(28, 96, 1, _("Small"), _("Large"), &size_scale));
 	mag_switch = switch_new(FALSE, NULL, NULL);
-	group_row(g, "Magnification", mag_switch);
-	group_row(g, NULL, slider_new(40, 192, 1, "Min", "Max", &mag_scale));
-	ui_name(mag_scale, "Magnified size");
+	group_row(g, _("Magnification"), mag_switch);
+	group_row(g, NULL, slider_new(40, 192, 1, _("Min"), _("Max"), &mag_scale));
+	ui_name(mag_scale, _("Magnified size"));
 	gtk_range_set_value(GTK_RANGE(mag_scale), 128);
 	g_signal_connect(size_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_scale, "value-changed", G_CALLBACK(on_dock_scale), NULL);
 	g_signal_connect(mag_switch, "notify::active", G_CALLBACK(on_mag_switch), NULL);
 
 	/* Menu bar */
-	g = group_new(page, "Menu Bar");
+	g = group_new(page, _("Menu Bar"));
 	processor_switch = switch_new(FALSE, G_CALLBACK(on_processor), "processor");
-	group_row(g, "Show the processor and temperature", processor_switch);
+	group_row(g, _("Show the processor and temperature"), processor_switch);
 	programs_switch = switch_new(FALSE, G_CALLBACK(on_processor), "programs");
-	group_row(g, "Show the Programs menu", programs_switch);
-	row_note(page, "Its window has Activity Monitor and System Information. Activity Monitor is always in Utilities.");
+	group_row(g, _("Show the Programs menu"), programs_switch);
+	row_note(page, _("Its window has Activity Monitor and System Information. Activity Monitor is always in Utilities."));
 
 	/* Hot Corners */
-	g = group_new(page, "Hot Corners");
-	GtkWidget *corners = gtk_button_new_with_label("Hot Corners…");
+	g = group_new(page, _("Hot Corners"));
+	GtkWidget *corners = gtk_button_new_with_label(_("Hot Corners…"));
 	g_signal_connect(corners, "clicked", G_CALLBACK(on_hot_corners), NULL);
 	GtkWidget *hr = group_row(g, NULL, corners);
-	gtk_box_pack_start(GTK_BOX(hr), note_new("Something happens when the pointer reaches a corner of the screen."), TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(hr), note_new(_("Something happens when the pointer reaches a corner of the screen.")), TRUE, TRUE, 0);
 
 	/* Desktop effects: where G4 Linux's compositor is installed. */
 	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
 	if (compositor) {
-		g = group_new(page, "Desktop Effects");
+		g = group_new(page, _("Desktop Effects"));
 		fx_switch = switch_new(FALSE, NULL, NULL);
-		GtkWidget *r = group_row(g, "Smooth effects", fx_switch);
+		GtkWidget *r = group_row(g, _("Smooth effects"), fx_switch);
 		(void)r;
 		for (int i = 0; i < 5; i++) {
-			fx_checks[i] = gtk_check_button_new_with_label(fx_names[i]);
+			fx_checks[i] = gtk_check_button_new_with_label(_(fx_names[i]));
 			g_signal_connect(fx_checks[i], "toggled", G_CALLBACK(on_effect), (gpointer)fx_keys[i]);
 			group_add(g, fx_checks[i]);
 		}
@@ -914,8 +915,8 @@ GtkWidget *desktop_build(void)
 			if (fx_watch) g_signal_connect(fx_watch, "changed", G_CALLBACK(on_fx_problem), NULL);
 		}
 		show_fx_problem();
-		row_note(page, "The desktop drawn by the graphics chip: windows fade, shrink into the Dock and turn on a cube. "
-			       "On a chip G4 Linux hasn't proven, it starts at each login only once turned on here.");
+		row_note(page, _("The desktop drawn by the graphics chip: windows fade, shrink into the Dock and turn on a cube. "
+			       "On a chip G4 Linux hasn't proven, it starts at each login only once turned on here."));
 	}
 	desktop_shown();
 	return page;

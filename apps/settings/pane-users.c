@@ -18,6 +18,7 @@
 #include <pwd.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #define FACE 76
 
@@ -147,7 +148,7 @@ static void on_picture_done(gboolean ok, const char *error, gpointer u)
 	(void)u;
 	/* The lock screen has it already (~/.face); only the login window would miss it. */
 	if (!ok && error)
-		message("The login window couldn't be given your picture.", error);
+		message(_("The login window couldn't be given your picture."), error);
 }
 
 /* A square from the middle of the picture, 256 pixels, as PNG. */
@@ -155,7 +156,7 @@ static GBytes *square_png(const char *file, GError **e)
 {
 	int w = 0, h = 0;
 	if (!gdk_pixbuf_get_file_info(file, &w, &h) || w < 1 || h < 1) {
-		g_set_error_literal(e, G_FILE_ERROR, G_FILE_ERROR_INVAL, "That file isn't a picture.");
+		g_set_error_literal(e, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("That file isn't a picture."));
 		return NULL;
 	}
 	double k = 256.0 / MIN(w, h);
@@ -176,14 +177,14 @@ static void use_picture(const char *file)
 	g_autoptr(GError) e = NULL;
 	g_autoptr(GBytes) png = square_png(file, &e);
 	if (!png) {
-		message("That picture couldn't be used.", e ? e->message : NULL);
+		message(_("That picture couldn't be used."), e ? e->message : NULL);
 		return;
 	}
 	g_autofree char *f = g_build_filename(g_get_home_dir(), ".face", NULL);
 	gsize n;
 	const char *d = g_bytes_get_data(png, &n);
 	if (!g_file_set_contents(f, d, n, &e)) {
-		message("Your picture couldn't be saved.", e->message);
+		message(_("Your picture couldn't be saved."), e->message);
 		return;
 	}
 	load_face();
@@ -195,11 +196,11 @@ static void use_picture(const char *file)
 static void on_choose(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	GtkWidget *d = gtk_file_chooser_dialog_new("Choose Your Picture", GTK_WINDOW(settings_window), GTK_FILE_CHOOSER_ACTION_OPEN,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Choose", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(_("Choose Your Picture"), GTK_WINDOW(settings_window), GTK_FILE_CHOOSER_ACTION_OPEN,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Choose"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_window_set_default_size(GTK_WINDOW(d), 700, 470);     /* within the 12-inch's screen */
 	GtkFileFilter *pics = gtk_file_filter_new();
-	gtk_file_filter_set_name(pics, "Pictures");
+	gtk_file_filter_set_name(pics, _("Pictures"));
 	gtk_file_filter_add_mime_type(pics, "image/jpeg");
 	gtk_file_filter_add_mime_type(pics, "image/png");
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(d), pics);
@@ -232,7 +233,7 @@ static gboolean on_face_click(GtkWidget *w, GdkEventButton *e, gpointer u)
 	if (e->type != GDK_BUTTON_PRESS || e->button != 1)
 		return FALSE;
 	GtkWidget *menu = gtk_menu_new();
-	GtkWidget *a = gtk_menu_item_new_with_label("Choose a Picture…"), *b = gtk_menu_item_new_with_label("Remove Picture");
+	GtkWidget *a = gtk_menu_item_new_with_label(_("Choose a Picture…")), *b = gtk_menu_item_new_with_label(_("Remove Picture"));
 	g_signal_connect(a, "activate", G_CALLBACK(on_choose), NULL);
 	g_signal_connect(b, "activate", G_CALLBACK(on_remove), NULL);
 	gtk_widget_set_sensitive(b, face != NULL);
@@ -251,7 +252,7 @@ static void fill_name(void)
 	filling = TRUE;
 	gtk_entry_set_text(GTK_ENTRY(name_entry), real_name);
 	gtk_label_set_text(GTK_LABEL(name_label), *real_name ? real_name : g_get_user_name());
-	g_autofree char *says = g_strdup_printf("Log in as %s automatically", *real_name ? real_name : g_get_user_name());
+	g_autofree char *says = g_strdup_printf(_("Log in as %s automatically"), *real_name ? real_name : g_get_user_name());
 	gtk_button_set_label(GTK_BUTTON(auto_switch), says);
 	filling = FALSE;
 }
@@ -265,7 +266,7 @@ static void on_name_done(gboolean ok, const char *error, gpointer u)
 		want = NULL;
 		gtk_widget_queue_draw(face_area);
 	} else if (error) {
-		message("Your name couldn't be changed.", error);
+		message(_("Your name couldn't be changed."), error);
 	}
 	g_free(want);
 	fill_name();
@@ -280,7 +281,7 @@ static void name_commit(void)
 	if (!strcmp(want, real_name))
 		return;
 	if (!*want || strpbrk(want, ":,=\\") || strlen(want) > 64) {
-		message("That name can't be used.", "A name can't be empty, longer than 64 letters, or have : , = or \\ in it.");
+		message(_("That name can't be used."), _("A name can't be empty, longer than 64 letters, or have : , = or \\ in it."));
 		fill_name();
 		return;
 	}
@@ -314,7 +315,7 @@ static void on_pw_done(gboolean ok, const char *error, gpointer u)
 		gtk_dialog_response(GTK_DIALOG(d->dialog), GTK_RESPONSE_OK);
 		return;
 	}
-	gtk_label_set_text(GTK_LABEL(d->error), error ? error : "The password wasn't changed.");
+	gtk_label_set_text(GTK_LABEL(d->error), error ? error : _("The password wasn't changed."));
 	gtk_widget_show(d->error);
 	gtk_entry_set_text(GTK_ENTRY(d->new_e), "");
 	gtk_entry_set_text(GTK_ENTRY(d->again_e), "");
@@ -329,8 +330,8 @@ static void on_pw_response(GtkDialog *dialog, int response, gpointer u)
 	g_signal_stop_emission_by_name(dialog, "response");
 	const char *o = gtk_entry_get_text(GTK_ENTRY(d->old_e)), *n = gtk_entry_get_text(GTK_ENTRY(d->new_e));
 	const char *a = gtk_entry_get_text(GTK_ENTRY(d->again_e));
-	const char *problem = !*n ? "Type the new password." : strcmp(n, a) ? "The new password and its second typing don't match."
-				: strchr(n, '\n') ? "A password can't have a new line in it." : NULL;
+	const char *problem = !*n ? _("Type the new password.") : strcmp(n, a) ? _("The new password and its second typing don't match.")
+				: strchr(n, '\n') ? _("A password can't have a new line in it.") : NULL;
 	if (problem) {
 		gtk_label_set_text(GTK_LABEL(d->error), problem);
 		gtk_widget_show(d->error);
@@ -361,15 +362,15 @@ static void on_password(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
 	PwDialog d = {0};
-	d.dialog = gtk_dialog_new_with_buttons("Change Password", GTK_WINDOW(settings_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-					       "Cancel", GTK_RESPONSE_CANCEL, NULL);
-	d.ok = gtk_dialog_add_button(GTK_DIALOG(d.dialog), "Change Password", GTK_RESPONSE_APPLY);
+	d.dialog = gtk_dialog_new_with_buttons(_("Change Password"), GTK_WINDOW(settings_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					       _("Cancel"), GTK_RESPONSE_CANCEL, NULL);
+	d.ok = gtk_dialog_add_button(GTK_DIALOG(d.dialog), _("Change Password"), GTK_RESPONSE_APPLY);
 	gtk_style_context_add_class(gtk_widget_get_style_context(d.ok), "suggested-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(d.dialog), GTK_RESPONSE_APPLY);
 	gtk_window_set_resizable(GTK_WINDOW(d.dialog), FALSE);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d.dialog));
 	g_object_set(area, "margin", 18, "spacing", 10, NULL);
-	GtkWidget *t = gtk_label_new("Change the password for this account. Use it at the lock screen and the login window.");
+	GtkWidget *t = gtk_label_new(_("Change the password for this account. Use it at the lock screen and the login window."));
 	gtk_label_set_line_wrap(GTK_LABEL(t), TRUE);
 	gtk_label_set_max_width_chars(GTK_LABEL(t), 46);
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
@@ -377,9 +378,9 @@ static void on_password(GtkButton *b, gpointer u)
 	GtkWidget *grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
-	d.old_e = pw_entry(grid, 0, "Old password:");
-	d.new_e = pw_entry(grid, 1, "New password:");
-	d.again_e = pw_entry(grid, 2, "Verify:");
+	d.old_e = pw_entry(grid, 0, _("Old password:"));
+	d.new_e = pw_entry(grid, 1, _("New password:"));
+	d.again_e = pw_entry(grid, 2, _("Verify:"));
 	gtk_box_pack_start(GTK_BOX(area), grid, FALSE, FALSE, 0);
 	GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	d.spinner = gtk_spinner_new();
@@ -400,8 +401,8 @@ static void on_password(GtkButton *b, gpointer u)
 		;
 	gtk_widget_destroy(d.dialog);
 	if (r == GTK_RESPONSE_OK)
-		message("Your password has been changed.", "Use the new one at the lock screen, the login window, and when "
-							   "System Settings or the App Store asks.");
+		message(_("Your password has been changed."), _("Use the new one at the lock screen, the login window, and when "
+							   "System Settings or the App Store asks."));
 }
 
 /* ---- Logging in by itself ---- */
@@ -425,7 +426,7 @@ static void on_auto_done(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("Automatic login couldn't be changed.", error);
+		message(_("Automatic login couldn't be changed."), error);
 	fill_auto();
 }
 
@@ -459,8 +460,8 @@ GtkWidget *users_build(void)
 	face_area = gtk_drawing_area_new();
 	gtk_widget_set_size_request(face_area, FACE + 6, FACE + 6);
 	gtk_widget_add_events(face_area, GDK_BUTTON_PRESS_MASK);
-	gtk_widget_set_tooltip_text(face_area, "Click to choose your picture");
-	ui_name(face_area, "Your picture");
+	gtk_widget_set_tooltip_text(face_area, _("Click to choose your picture"));
+	ui_name(face_area, _("Your picture"));
 	g_signal_connect(face_area, "draw", G_CALLBACK(on_face_draw), NULL);
 	g_signal_connect(face_area, "button-press-event", G_CALLBACK(on_face_click), NULL);
 	gtk_box_pack_start(GTK_BOX(top), face_area, FALSE, FALSE, 0);
@@ -470,9 +471,9 @@ GtkWidget *users_build(void)
 	gtk_label_set_xalign(GTK_LABEL(name_label), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(name_label), "g4s-big");
 	gtk_box_pack_start(GTK_BOX(who), name_label, FALSE, FALSE, 0);
-	g_autofree char *acct = g_strdup_printf("Account: %s%s", g_get_user_name(), in_group("wheel") ? " · Administrator" : "");
+	g_autofree char *acct = g_strdup_printf(_("Account: %s%s"), g_get_user_name(), in_group("wheel") ? " · Administrator" : "");
 	gtk_box_pack_start(GTK_BOX(who), note_new(acct), FALSE, FALSE, 0);
-	GtkWidget *edit = gtk_button_new_with_label("Choose a Picture…");
+	GtkWidget *edit = gtk_button_new_with_label(_("Choose a Picture…"));
 	gtk_widget_set_halign(edit, GTK_ALIGN_START);
 	gtk_widget_set_margin_top(edit, 6);
 	g_signal_connect_swapped(edit, "clicked", G_CALLBACK(on_choose), NULL);
@@ -480,21 +481,21 @@ GtkWidget *users_build(void)
 	gtk_box_pack_start(GTK_BOX(top), who, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(page), top, FALSE, FALSE, 0);
 
-	GtkWidget *g = group_new(page, "Account");
+	GtkWidget *g = group_new(page, _("Account"));
 	name_entry = gtk_entry_new();
 	gtk_entry_set_max_length(GTK_ENTRY(name_entry), 64);
 	g_signal_connect(name_entry, "activate", G_CALLBACK(on_name_activate), NULL);
 	g_signal_connect(name_entry, "focus-out-event", G_CALLBACK(on_name_focus_out), NULL);
-	group_row(g, "Full name", name_entry);
-	GtkWidget *pw = gtk_button_new_with_label("Change Password…");
+	group_row(g, _("Full name"), name_entry);
+	GtkWidget *pw = gtk_button_new_with_label(_("Change Password…"));
 	g_signal_connect(pw, "clicked", G_CALLBACK(on_password), NULL);
-	group_row(g, "Password", pw);
+	group_row(g, _("Password"), pw);
 
-	g = group_new(page, "Login");
+	g = group_new(page, _("Login"));
 	auto_switch = switch_new(FALSE, G_CALLBACK(on_auto), NULL);
-	group_row(g, "Log in automatically", auto_switch);
-	row_note(page, "When this Mac starts up it goes straight to your desktop, without the login window. "
-				   "After you log out, the login window shows as usual. Changing this needs an administrator's password.");
+	group_row(g, _("Log in automatically"), auto_switch);
+	row_note(page, _("When this Mac starts up it goes straight to your desktop, without the login window. "
+				   "After you log out, the login window shows as usual. Changing this needs an administrator's password."));
 	users_shown();
 	return page;
 }

@@ -350,6 +350,7 @@ static GKeyFile *settings(const char *name)
 
 #include "glass.h"
 #include "g4glass.h"
+#include "g4tr.h"
 
 static char *wall_file;
 
@@ -4805,7 +4806,7 @@ static void load_clock(void)
 {
 	g_autofree char *f = settings_file("clock"), *text = NULL, *zone = NULL;
 	g_file_get_contents(f, &text, NULL, NULL);
-	clock_24 = conf_bool(text, "24-hour", FALSE);
+	clock_24 = conf_bool(text, "24-hour", g4_region_24h());
 	clock_weekday = conf_bool(text, "show-weekday", TRUE);
 	clock_date = conf_bool(text, "show-date", FALSE);
 	clock_flash = conf_bool(text, "flash-separators", FALSE);

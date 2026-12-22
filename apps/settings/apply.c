@@ -16,6 +16,7 @@
 #include <time.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
+#include "g4tr.h"
 
 char *g4_config_file(const char *name)
 {
@@ -41,15 +42,15 @@ static int trap_off(Display *d) { XSync(d, False); XSetErrorHandler(old_handler)
 /* g4-setup's keyboards (branding/system/g4-setup, set_keyboard): the same names, so the
  * login screen's layout and this account's can be the same one. */
 const KeyLayout key_layouts[] = {
-	{"nz-mac", "New Zealand", "nz", NULL},
-	{"gb-mac", "British (Mac keyboard)", "gb", "mac"},
+	{"nz-mac", N_("New Zealand"), "nz", NULL},
+	{"gb-mac", N_("British (Mac keyboard)"), "gb", "mac"},
 	{"gb", "British", "gb", NULL},
-	{"us-mac", "U.S. (Mac keyboard)", "us", "mac"},
+	{"us-mac", N_("U.S. (Mac keyboard)"), "us", "mac"},
 	{"us", "U.S.", "us", NULL},
-	{"de-mac", "German (Mac keyboard)", "de", "mac"},
-	{"fr-mac", "French (Mac keyboard)", "fr", "mac"},
-	{"es-mac", "Spanish (Mac keyboard)", "es", "mac"},
-	{"it-mac", "Italian (Mac keyboard)", "it", "mac"},
+	{"de-mac", N_("German (Mac keyboard)"), "de", "mac"},
+	{"fr-mac", N_("French (Mac keyboard)"), "fr", "mac"},
+	{"es-mac", N_("Spanish (Mac keyboard)"), "es", "mac"},
+	{"it-mac", N_("Italian (Mac keyboard)"), "it", "mac"},
 };
 const int n_key_layouts = G_N_ELEMENTS(key_layouts);
 
@@ -845,7 +846,7 @@ gboolean layout_apply(Display *dpy, const ScreenLayout *l, char **error)
 	Window root = DefaultRootWindow(dpy);
 	XRRScreenResources *res = XRRGetScreenResourcesCurrent(dpy, root);
 	if (!res) {
-		*error = g_strdup("X has no screens to arrange (no RandR).");
+		*error = g_strdup(_("X has no screens to arrange (no RandR)."));
 		return FALSE;
 	}
 	struct {
@@ -878,7 +879,7 @@ gboolean layout_apply(Display *dpy, const ScreenLayout *l, char **error)
 		want[n].x = l->s[i].x;
 		want[n].y = l->s[i].y;
 		if (l->s[i].on && !want[n].mode) {
-			*error = g_strdup_printf("%s can't show %d × %d.", l->s[i].name, l->s[i].w, l->s[i].h);
+			*error = g_strdup_printf(_("%s can't show %d × %d."), l->s[i].name, l->s[i].w, l->s[i].h);
 			ok = FALSE;
 		}
 		if (want[n].mode) {
@@ -891,15 +892,15 @@ gboolean layout_apply(Display *dpy, const ScreenLayout *l, char **error)
 		n++;
 	}
 	if (ok && minx == INT_MAX) {
-		*error = g_strdup("At least one screen must stay on.");
+		*error = g_strdup(_("At least one screen must stay on."));
 		ok = FALSE;
 	}
 	/* The top-left screen at 0,0. */
 	int sw = maxx - minx, sh = maxy - miny;
 	int min_w, min_h, max_w, max_h;
 	if (ok && XRRGetScreenSizeRange(dpy, root, &min_w, &min_h, &max_w, &max_h) && (sw > max_w || sh > max_h)) {
-		*error = g_strdup_printf("Together the screens would be %d × %d, and this graphics chip can drive at most %d × %d. "
-					 "Choose smaller sizes, or put them side by side the other way.", sw, sh, max_w, max_h);
+		*error = g_strdup_printf(_("Together the screens would be %d × %d, and this graphics chip can drive at most %d × %d. "
+					 "Choose smaller sizes, or put them side by side the other way."), sw, sh, max_w, max_h);
 		ok = FALSE;
 	}
 	/* CRTCs: each output's own, if it can keep it; then free ones. */
@@ -933,7 +934,7 @@ gboolean layout_apply(Display *dpy, const ScreenLayout *l, char **error)
 				}
 			}
 		if (!want[i].crtc) {
-			*error = g_strdup_printf("The graphics chip has no way left to drive %s.", want[i].info->name);
+			*error = g_strdup_printf(_("The graphics chip has no way left to drive %s."), want[i].info->name);
 			ok = FALSE;
 		}
 	}
@@ -972,7 +973,7 @@ gboolean layout_apply(Display *dpy, const ScreenLayout *l, char **error)
 				XRRFreeCrtcInfo(ci);
 			if (!same && XRRSetCrtcConfig(dpy, res, want[i].crtc, CurrentTime, want[i].x, want[i].y, want[i].mode,
 						      RR_Rotate_0, &want[i].id, 1) != RRSetConfigSuccess) {
-				*error = g_strdup_printf("X wouldn't set %s to that size.", want[i].info->name);
+				*error = g_strdup_printf(_("X wouldn't set %s to that size."), want[i].info->name);
 				ok = FALSE;
 			}
 		}
@@ -985,7 +986,7 @@ gboolean layout_apply(Display *dpy, const ScreenLayout *l, char **error)
 		XUngrabServer(dpy);
 		XSync(dpy, False);
 		if (e && ok) {
-			*error = g_strdup_printf("X refused the arrangement (error %d).", e);
+			*error = g_strdup_printf(_("X refused the arrangement (error %d)."), e);
 			ok = FALSE;
 		}
 	}

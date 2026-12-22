@@ -9,6 +9,7 @@
 
 #include <gdk/gdkx.h>
 #include <string.h>
+#include "g4tr.h"
 
 static GtkWidget *appear_btn[3], *accent_btn[N_ACCENTS], *accent_name, *hl_combo, *auto_note, *auto_row, *daemon_note, *tint_check;
 static GtkListStore *hl_store;
@@ -147,6 +148,12 @@ static GdkPixbuf *swatch(unsigned c)
 	return p;
 }
 
+/* A time of day, in minutes, as the region writes it: "6:24 pm", "18:24" */
+static char *minute_words(int m)
+{
+	return g4_region_24h() ? g_strdup_printf("%02d:%02d", m / 60, m % 60)
+			       : g_strdup_printf("%d:%02d %s", (m / 60 + 11) % 12 + 1, m % 60, m >= 720 ? C_("afternoon", "pm") : C_("morning", "am"));
+}
 
 static void refresh(void)
 {
@@ -154,7 +161,7 @@ static void refresh(void)
 		gtk_widget_queue_draw(appear_btn[i]);
 	for (int i = 0; i < N_ACCENTS; i++)
 		gtk_widget_queue_draw(accent_btn[i]);
-	gtk_label_set_text(GTK_LABEL(accent_name), accents[cur.accent].name);
+	gtk_label_set_text(GTK_LABEL(accent_name), _(accents[cur.accent].name));
 	int rise, set;
 	gboolean up;
 	g_autofree char *zone = NULL;
@@ -162,13 +169,14 @@ static void refresh(void)
 	sun_place(&lat, &lon, &zone);
 	g_autofree char *text = NULL;
 	if (sun_times(time(NULL), &rise, &set, &up))
-		text = g_strdup_printf("Auto is dark from sunset (%d:%02d %s today) to sunrise (%d:%02d %s), where your time zone "
-				       "(%s) says this Mac is.",
-				       (set / 60 + 11) % 12 + 1, set % 60, set >= 720 ? "pm" : "am", (rise / 60 + 11) % 12 + 1,
-				       rise % 60, rise >= 720 ? "pm" : "am", zone);
+	{
+		g_autofree char *down = minute_words(set), *back = minute_words(rise);
+		text = g_strdup_printf(_("Auto is dark from sunset (%s today) to sunrise (%s), where your time zone "
+				       "(%s) says this Mac is."), down, back, zone);
+	}
 	else
-		text = g_strdup_printf("Auto follows the sun where your time zone (%s) says this Mac is: today it %s.", zone,
-				       up ? "doesn't set" : "doesn't rise");
+		text = g_strdup_printf(up ? _("Auto follows the sun where your time zone (%s) says this Mac is: today it doesn't set.")
+					  : _("Auto follows the sun where your time zone (%s) says this Mac is: today it doesn't rise."), zone);
 	gtk_label_set_text(GTK_LABEL(auto_note), text);
 	gtk_widget_set_visible(auto_note, TRUE);
 	row_set_visible(auto_row, cur.mode == APPEAR_AUTO);
@@ -199,7 +207,7 @@ static void save(void)
 	if (filling)
 		return;
 	if (!appearance_save(&cur))
-		message("The appearance couldn't be saved.", NULL);
+		message(_("The appearance couldn't be saved."), NULL);
 	refresh();
 }
 
@@ -243,7 +251,7 @@ GtkWidget *general_build(void)
 
 	/* Appearance: three pictures, their names under */
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-	const char *names[] = {"Light", "Dark", "Auto"};
+	const char *names[] = {N_("Light"), N_("Dark"), N_("Auto")};
 	for (int i = 0; i < 3; i++) {
 		GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
 		GtkWidget *b = gtk_button_new();
@@ -254,14 +262,14 @@ GtkWidget *general_build(void)
 		g_signal_connect(d, "draw", G_CALLBACK(on_thumb_draw), GINT_TO_POINTER(i));
 		gtk_container_add(GTK_CONTAINER(b), d);
 		g_signal_connect(b, "clicked", G_CALLBACK(on_appear), GINT_TO_POINTER(i));
-		gtk_widget_set_tooltip_text(b, i == 0 ? "Light, always" : i == 1 ? "Dark, always" : "Dark from sunset to sunrise");
-		ui_name(b, names[i]);
+		gtk_widget_set_tooltip_text(b, i == 0 ? _("Light, always") : i == 1 ? _("Dark, always") : _("Dark from sunset to sunrise"));
+		ui_name(b, _(names[i]));
 		appear_btn[i] = d;
 		gtk_box_pack_start(GTK_BOX(col), b, FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(col), gtk_label_new(names[i]), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(col), gtk_label_new(_(names[i])), FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(row), col, FALSE, FALSE, 0);
 	}
-	group_row(g, "Appearance", row);
+	group_row(g, _("Appearance"), row);
 	auto_note = note_new("");
 	auto_row = group_row(g, NULL, auto_note);
 
@@ -285,17 +293,17 @@ GtkWidget *general_build(void)
 	accent_name = note_new("");
 	gtk_box_pack_start(GTK_BOX(acc), circles, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(acc), accent_name, FALSE, FALSE, 0);
-	group_row(g, "Accent colour", acc);
+	group_row(g, _("Accent colour"), acc);
 	if (appearance_can_tint()) {
 		tint_check = switch_new(FALSE, G_CALLBACK(on_tint), NULL);
-		group_row(g, "Tint app icons", tint_check);
+		group_row(g, _("Tint app icons"), tint_check);
 	}
 
 	/* the highlight: a pop-up with each colour's sample */
 	GtkListStore *s = hl_store = gtk_list_store_new(2, GDK_TYPE_PIXBUF, G_TYPE_STRING);
 	GtkTreeIter it;
 	GdkPixbuf *p = swatch(0xb3d7ff);
-	gtk_list_store_insert_with_values(s, &it, -1, 0, p, 1, "Accent Colour", -1);
+	gtk_list_store_insert_with_values(s, &it, -1, 0, p, 1, _("Accent Colour"), -1);
 	g_object_unref(p);
 	for (int i = 0; i < N_ACCENTS; i++) {
 		unsigned c = accents[i].light;
@@ -313,10 +321,10 @@ GtkWidget *general_build(void)
 	gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(hl_combo), tr, TRUE);
 	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(hl_combo), tr, "text", 1);
 	g_signal_connect(hl_combo, "changed", G_CALLBACK(on_highlight), NULL);
-	group_row(g, "Highlight colour", hl_combo);
-	row_note(page, "The accent colours buttons, selections, switches, sliders and folders; the highlight colours words you "
-		       "select. Programs change as soon as you choose.");
-	daemon_note = row_note(page, "Programs follow these settings while g4-settingsd runs (it starts with the desktop).");
+	group_row(g, _("Highlight colour"), hl_combo);
+	row_note(page, _("The accent colours buttons, selections, switches, sliders and folders; the highlight colours words you "
+		       "select. Programs change as soon as you choose."));
+	daemon_note = row_note(page, _("Programs follow these settings while g4-settingsd runs (it starts with the desktop)."));
 	gtk_widget_set_no_show_all(daemon_note, TRUE);
 	general_shown();
 	/* (the look changed elsewhere, or Auto at sunset: what the pane shows follows) */

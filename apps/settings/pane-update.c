@@ -25,6 +25,7 @@
 
 #include <string.h>
 #include <time.h>
+#include "g4tr.h"
 
 enum { S_UNKNOWN, S_CHECKING, S_CURRENT, S_AVAILABLE, S_OFFLINE, S_UNSIGNED, S_ERROR, S_UPDATING, S_DONE, S_FAILED,
        S_MAJOR, S_PREPARING, S_READY, S_NEWINSTALL, S_RESTORING };
@@ -156,15 +157,15 @@ static char *when(gint64 t)
 {
 	g_autoptr(GDateTime) then = g_date_time_new_from_unix_local(t);
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
-	g_autofree char *hour = g_date_time_format(then, "%-l:%M %p");
+	g_autofree char *hour = g4_date(then, G4_TIME);
 	int days = g_date_time_get_day_of_year(now) - g_date_time_get_day_of_year(then) +
 		   365 * (g_date_time_get_year(now) - g_date_time_get_year(then));
 	if (days == 0)
-		return g_strdup_printf("Today at %s", g_strstrip(hour));
+		return g_strdup_printf(_("Today at %s"), g_strstrip(hour));
 	if (days == 1)
-		return g_strdup_printf("Yesterday at %s", g_strstrip(hour));
-	g_autofree char *day = g_date_time_format(then, "%-d %B");
-	return g_strdup_printf("%s at %s", day, g_strstrip(hour));
+		return g_strdup_printf(_("Yesterday at %s"), g_strstrip(hour));
+	g_autofree char *day = g4_date(then, G4_DAY);
+	return g_strdup_printf(_("%s at %s"), day, g_strstrip(hour));
 }
 
 /* ---- Looking ---- */
@@ -219,15 +220,15 @@ static void read_status(const char *out, int code, gboolean all)
 		if (!g_strcmp0(state, "available")) {
 			su.state = restart ? S_MAJOR : S_AVAILABLE;
 			su.says = !g_strcmp0(kind, "packages")
-				? g_strdup_printf("G4 Linux %s update %s is available: updated packages.", shown ? shown : "", rev ? rev : "")
-				: g_strdup_printf("%s is available.", su.name ? su.name : "A new release of G4 Linux");
+				? g_strdup_printf(_("G4 Linux %s update %s is available: updated packages."), shown ? shown : "", rev ? rev : "")
+				: g_strdup_printf(_("%s is available."), su.name ? su.name : _("A new release of G4 Linux"));
 		} else if (!g_strcmp0(state, "new-install")) {
 			su.state = S_NEWINSTALL;
-			su.says = g_strdup_printf("%s is available as a new install.", su.install_name ? su.install_name : "A new G4 Linux");
+			su.says = g_strdup_printf(_("%s is available as a new install."), su.install_name ? su.install_name : _("A new G4 Linux"));
 		} else {
 			su.state = !g_strcmp0(state, "current") ? S_CURRENT : !g_strcmp0(state, "offline") ? S_OFFLINE
 				 : !g_strcmp0(state, "unsigned") ? S_UNSIGNED : S_ERROR;
-			su.says = g_strdup(su.state == S_ERROR ? "Software Update couldn't read the newest release." : "");
+			su.says = g_strdup(su.state == S_ERROR ? _("Software Update couldn't read the newest release.") : "");
 		}
 	}
 	/* How far a year's release has got on this Mac comes first. */
@@ -268,7 +269,7 @@ static void check_now(void)
 	if (!su.proc) {
 		su.state = S_ERROR;
 		g_free(su.says);
-		su.says = g_strdup("Software Update (g4-update) isn't installed.");
+		su.says = g_strdup(_("Software Update (g4-update) isn't installed."));
 		show_state();
 		return;
 	}
@@ -299,29 +300,29 @@ static char *progress_of(const char *line, double *frac)
 	char what[256];
 	if (g_str_has_prefix(l, "Fetching the package settings")) {
 		*frac = .03;
-		return g_strdup("Getting the release's settings…");
+		return g_strdup(_("Getting the release's settings…"));
 	}
 	/* A year's release, downloaded and checked (g4-major prepare). */
 	if (g_str_has_prefix(l, "Working out what changes")) {
 		*frac = .06;
-		return g_strdup("Working out what changes…");
+		return g_strdup(_("Working out what changes…"));
 	}
 	if (sscanf(l, "Downloading %d packages", &of) == 1) {
 		*frac = .08;
-		return g_strdup_printf("Downloading %d packages…", of);
+		return g_strdup_printf(_("Downloading %d packages…"), of);
 	}
 	if (sscanf(l, ">>> Fetching (%d of %d)", &n, &of) == 2 || sscanf(l, ">>> Fetching binary (%d of %d)", &n, &of) == 2) {
 		if (of > 0)
 			*frac = .08 + .8 * n / of;
-		return g_strdup_printf("Downloading %d of %d…", n, of);
+		return g_strdup_printf(_("Downloading %d of %d…"), n, of);
 	}
 	if (g_str_has_prefix(l, "Checking the packages' signatures")) {
 		*frac = .9;
-		return g_strdup("Checking every package's signature…");
+		return g_strdup(_("Checking every package's signature…"));
 	}
 	if (g_str_has_prefix(l, "Checking the space on the disk")) {
 		*frac = .96;
-		return g_strdup("Checking the space on the disk…");
+		return g_strdup(_("Checking the space on the disk…"));
 	}
 	if (g_str_has_prefix(l, "Restart to finish: ")) {
 		*frac = 1;
@@ -329,11 +330,11 @@ static char *progress_of(const char *line, double *frac)
 		su.major_name = g_strdup(l + strlen("Restart to finish: "));
 		g_free(su.major_stage);
 		su.major_stage = g_strdup("ready");
-		return g_strdup("Ready to install.");
+		return g_strdup(_("Ready to install."));
 	}
 	if (g_str_has_prefix(l, "Updating (")) {
 		*frac = .08;
-		return g_strdup("Working out what has changed…");
+		return g_strdup(_("Working out what has changed…"));
 	}
 	gboolean emerging = sscanf(l, ">>> Emerging binary (%d of %d) %255s", &n, &of, what) == 3;
 	if (emerging || sscanf(l, ">>> Installing (%d of %d) %255s", &n, &of, what) == 3) {
@@ -348,7 +349,7 @@ static char *progress_of(const char *line, double *frac)
 				*d = 0;
 				break;
 			}
-		return g_strdup_printf("Installing %d of %d: %s", n, of, name);
+		return g_strdup_printf(_("Installing %d of %d: %s"), n, of, name);
 	}
 	if (sscanf(l, ">>> Completed (%d of %d)", &n, &of) == 2) {
 		if (of > 0)
@@ -357,7 +358,7 @@ static char *progress_of(const char *line, double *frac)
 	}
 	if (g_str_has_prefix(l, "G4 Linux is now ")) {
 		*frac = 1;
-		return g_strdup("Finishing…");
+		return g_strdup(_("Finishing…"));
 	}
 	if (g_str_has_prefix(l, "A new kernel")) {
 		su.restart_needed = TRUE;
@@ -437,7 +438,7 @@ static void update_finished(void)
 		su.checked = time(NULL);
 		g_free(su.says);
 		g_free(su.notes_text);
-		su.says = g_strdup("Updated just now.");
+		su.says = g_strdup(_("Updated just now."));
 		su.notes_text = g_strdup("");
 		su.state = S_CURRENT;
 		save_found();
@@ -460,7 +461,7 @@ static void update_now(void)
 	su.proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &e, "pkexec",
 				   "/usr/bin/g4-update", "--yes", NULL);
 	if (!su.proc) {
-		message("Software Update couldn't start.", e ? e->message : NULL);
+		message(_("Software Update couldn't start."), e ? e->message : NULL);
 		return;
 	}
 	su.state = su.state == S_MAJOR ? S_PREPARING : S_UPDATING;
@@ -468,7 +469,7 @@ static void update_now(void)
 	su.restart_needed = FALSE;
 	su.exited = su.eof = FALSE;
 	g_clear_pointer(&su.last_line, g_free);
-	gtk_label_set_text(GTK_LABEL(su.line), "Starting…");
+	gtk_label_set_text(GTK_LABEL(su.line), _("Starting…"));
 	su.out = g_data_input_stream_new(g_subprocess_get_stdout_pipe(su.proc));
 	g_data_input_stream_read_line_async(su.out, G_PRIORITY_DEFAULT, NULL, on_update_line, NULL);
 	g_subprocess_wait_async(su.proc, NULL, on_updated, NULL);
@@ -486,7 +487,7 @@ static void on_restore_asked(gboolean ok, const char *error, gpointer u)
 	(void)u;
 	if (!ok) {
 		if (error)
-			message("The previous system couldn't be put back.", error);
+			message(_("The previous system couldn't be put back."), error);
 		return;
 	}
 	su.state = S_RESTORING;
@@ -499,7 +500,7 @@ static void on_cancelled(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("The update couldn't be cancelled.", error);
+		message(_("The update couldn't be cancelled."), error);
 	g_clear_pointer(&su.major_stage, g_free);
 	su.state = S_UNKNOWN;
 	check_now();
@@ -508,8 +509,8 @@ static void on_cancelled(gboolean ok, const char *error, gpointer u)
 static void on_cancel(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	if (!confirm("Cancel this update?", "What was downloaded is kept for now, so starting again is quicker.",
-		     "Cancel Update"))
+	if (!confirm(_("Cancel this update?"), _("What was downloaded is kept for now, so starting again is quicker."),
+		     _("Cancel Update")))
 		return;
 	const char *argv[] = {"/usr/bin/g4-update", "--cancel", NULL};
 	run_privileged(argv, NULL, on_cancelled, NULL);
@@ -531,17 +532,17 @@ static void on_button(GtkButton *b, gpointer u)
 		update_now();
 		break;
 	case S_READY: {
-		g_autofree char *title = g_strdup_printf("Restart and install %s?", su.major_name ? su.major_name : "the update");
+		g_autofree char *title = g_strdup_printf(_("Restart and install %s?"), su.major_name ? su.major_name : _("the update"));
 		g_autofree char *detail = g_strdup_printf(
-			"It takes about %d minutes, and your Mac restarts twice on the way: keep it plugged in. "
-			"Unsaved work in open apps may be lost.", su.minutes > 0 ? su.minutes : 60);
-		if (confirm(title, detail, "Restart and Install"))
+			_("It takes about %d minutes, and your Mac restarts twice on the way: keep it plugged in. "
+			"Unsaved work in open apps may be lost."), su.minutes > 0 ? su.minutes : 60);
+		if (confirm(title, detail, _("Restart and Install")))
 			restart_now();
 		break;
 	}
 	case S_RESTORING:
-		if (confirm("Restart now?", "The previous system is put back as your Mac starts. Your files stay as they are.",
-			    "Restart"))
+		if (confirm(_("Restart now?"), _("The previous system is put back as your Mac starts. Your files stay as they are."),
+			    _("Restart")))
 			restart_now();
 		break;
 	case S_NEWINSTALL:
@@ -556,9 +557,9 @@ static void on_restore_item(GtkButton *b, gpointer pop)
 {
 	(void)b;
 	gtk_popover_popdown(GTK_POPOVER(pop));
-	g_autofree char *title = g_strdup_printf("Put back %s?", su.previous ? su.previous : "the previous system");
-	if (!confirm(title, "It comes back as your Mac restarts. Your files stay as they are; programs you installed "
-		     "since the update will need installing again.", "Put Back"))
+	g_autofree char *title = g_strdup_printf(_("Put back %s?"), su.previous ? su.previous : _("the previous system"));
+	if (!confirm(title, _("It comes back as your Mac restarts. Your files stay as they are; programs you installed "
+		     "since the update will need installing again."), _("Put Back")))
 		return;
 	const char *argv[] = {"/usr/bin/g4-update", "--restore-previous", NULL};
 	run_privileged(argv, NULL, on_restore_asked, NULL);
@@ -567,8 +568,8 @@ static void on_restore_item(GtkButton *b, gpointer pop)
 static void on_restart(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	if (confirm("Restart now?", "The new kernel starts when this Mac starts again. Unsaved work in open apps "
-		    "may be lost.", "Restart"))
+	if (confirm(_("Restart now?"), _("The new kernel starts when this Mac starts again. Unsaved work in open apps "
+		    "may be lost."), _("Restart")))
 		restart_now();
 }
 
@@ -598,7 +599,7 @@ static void on_auto_done(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("Software Update's setting couldn't be changed.", error);
+		message(_("Software Update's setting couldn't be changed."), error);
 	auto_fill();          /* (as the file says now, either way) */
 }
 
@@ -659,105 +660,108 @@ static void show_state(void)
 	gboolean bar = FALSE, spin = FALSE;
 	switch (su.state) {
 	case S_CHECKING:
-		title = g_strdup("Checking for updates…");
+		title = g_strdup(_("Checking for updates…"));
 		spin = TRUE;
 		break;
 	case S_AVAILABLE:
-		title = g_strdup("An update is available for your Mac");
+		title = g_strdup(_("An update is available for your Mac"));
 		detail = g_strdup(su.says && *su.says ? su.says : "");
 		notes = su.notes_text;
-		button = "Update Now";
+		button = _("Update Now");
 		break;
 	case S_OFFLINE:
-		title = g_strdup("Software Update couldn't reach G4 Linux's releases");
-		detail = g_strdup("Is this Mac online?");
-		button = "Check Again";
+		title = g_strdup(_("Software Update couldn't reach G4 Linux's releases"));
+		detail = g_strdup(_("Is this Mac online?"));
+		button = _("Check Again");
 		break;
 	case S_UNSIGNED:
-		title = g_strdup("The newest release isn't signed with G4 Linux's key");
-		detail = g_strdup("Software Update only installs releases signed by G4 Linux, so it left this one alone.");
-		button = "Check Again";
+		title = g_strdup(_("The newest release isn't signed with G4 Linux's key"));
+		detail = g_strdup(_("Software Update only installs releases signed by G4 Linux, so it left this one alone."));
+		button = _("Check Again");
 		break;
 	case S_ERROR:
-		title = g_strdup("Software Update couldn't check for updates");
+		title = g_strdup(_("Software Update couldn't check for updates"));
 		detail = g_strdup(su.says && *su.says ? su.says : "");
-		button = "Check Again";
+		button = _("Check Again");
 		break;
 	case S_UPDATING:
-		title = g_strdup("Updating your Mac…");
+		title = g_strdup(_("Updating your Mac…"));
 		bar = TRUE;
 		break;
 	case S_MAJOR: {
-		title = g_strdup_printf("%s is available", su.name ? su.name : "A new release of G4 Linux");
-		g_autofree char *size = su.download > 0 ? g_format_size(su.download) : NULL;
-		detail = g_strdup_printf("It downloads now%s%s%s, then installs as your Mac restarts, which can take about an "
-					 "hour on a G4. Your files stay as they are, and the previous system is kept so you "
-					 "can go back to it.", size ? " (" : "", size ? size : "", size ? ")" : "");
+		title = g_strdup_printf(_("%s is available"), su.name ? su.name : _("A new release of G4 Linux"));
+		g_autofree char *size = su.download > 0 ? g4_size(su.download) : NULL;
+		detail = size ? g_strdup_printf(_("It downloads now (%s), then installs as your Mac restarts, which can take about an "
+						"hour on a G4. Your files stay as they are, and the previous system is kept so you "
+						"can go back to it."), size)
+			      : g_strdup(_("It downloads now, then installs as your Mac restarts, which can take about an "
+					   "hour on a G4. Your files stay as they are, and the previous system is kept so you "
+					   "can go back to it."));
 		notes = su.notes_text;
-		button = "Upgrade Now";
+		button = _("Upgrade Now");
 		break;
 	}
 	case S_PREPARING:
-		title = g_strdup_printf("Downloading %s…", su.name ? su.name : "the update");
+		title = g_strdup_printf(_("Downloading %s…"), su.name ? su.name : _("the update"));
 		bar = TRUE;
 		break;
 	case S_READY:
-		title = g_strdup_printf("%s is ready to install", su.major_name ? su.major_name : "The update");
-		detail = g_strdup_printf("Restart to install it: about %d minutes, and your Mac restarts twice on the way. "
+		title = g_strdup_printf(_("%s is ready to install"), su.major_name ? su.major_name : _("The update"));
+		detail = g_strdup_printf(_("Restart to install it: about %d minutes, and your Mac restarts twice on the way. "
 					 "Your files stay as they are, and the previous system is kept so you can go back "
-					 "to it.", su.minutes > 0 ? su.minutes : 60);
-		button = "Restart and Install";
+					 "to it."), su.minutes > 0 ? su.minutes : 60);
+		button = _("Restart and Install");
 		break;
 	case S_RESTORING:
-		title = g_strdup_printf("%s comes back when your Mac restarts", su.previous ? su.previous : "The previous system");
-		detail = g_strdup("Your files stay as they are.");
-		button = "Restart…";
+		title = g_strdup_printf(_("%s comes back when your Mac restarts"), su.previous ? su.previous : _("The previous system"));
+		detail = g_strdup(_("Your files stay as they are."));
+		button = _("Restart…");
 		break;
 	case S_NEWINSTALL:
-		title = g_strdup_printf("%s is available as a new install", su.install_name ? su.install_name : "A new G4 Linux");
-		detail = g_strdup_printf("Software Update can't bring %s to it in place. Install it from its disc, after "
-					 "copying your files somewhere safe: installing from the disc replaces this system.",
+		title = g_strdup_printf(_("%s is available as a new install"), su.install_name ? su.install_name : _("A new G4 Linux"));
+		detail = g_strdup_printf(_("Software Update can't bring %s to it in place. Install it from its disc, after "
+					 "copying your files somewhere safe: installing from the disc replaces this system."),
 					 release);
-		button = "Get It…";
+		button = _("Get It…");
 		break;
 	case S_DONE:
-		title = g_strdup_printf("Your Mac is up to date — %s", release);
-		detail = g_strdup(su.restart_needed ? "Updated just now. A new kernel is installed: restart to start it."
-						    : "Updated just now.");
+		title = g_strdup_printf(_("Your Mac is up to date — %s"), release);
+		detail = g_strdup(su.restart_needed ? _("Updated just now. A new kernel is installed: restart to start it.")
+						    : _("Updated just now."));
 		break;
 	case S_FAILED:
-		title = g_strdup("The update didn't finish");
-		detail = g_strdup_printf("%s What was done is kept: try again to finish.",
-					 su.last_line ? su.last_line : "It stopped.");
-		button = "Try Again";
+		title = g_strdup(_("The update didn't finish"));
+		detail = g_strdup_printf(_("%s What was done is kept: try again to finish."),
+					 su.last_line ? su.last_line : _("It stopped."));
+		button = _("Try Again");
 		break;
 	case S_CURRENT:
-		title = g_strdup_printf("Your Mac is up to date — %s", release);
-		detail = checked ? g_strdup_printf("Last checked: %s", checked) : NULL;
+		title = g_strdup_printf(_("Your Mac is up to date — %s"), release);
+		detail = checked ? g_strdup_printf(_("Last checked: %s"), checked) : NULL;
 		break;
 	default:
 		title = g_strdup(release);
-		detail = g_strdup("Software Update hasn't looked for updates yet.");
-		button = "Check Now";
+		detail = g_strdup(_("Software Update hasn't looked for updates yet."));
+		button = _("Check Now");
 		break;
 	}
 	/* What a year's release did, and can still undo. */
 	GString *more = g_string_new(detail ? detail : "");
 	if (!g_strcmp0(su.major_stage, "rolled-back") && su.state != S_READY && su.state != S_PREPARING)
-		g_string_append_printf(more, "%sThe last update didn't finish on this Mac, so it was put back as it was. "
-				       "Nothing of yours was changed.", more->len ? "\n\n" : "");
+		g_string_append_printf(more, _("%sThe last update didn't finish on this Mac, so it was put back as it was. "
+				       "Nothing of yours was changed."), more->len ? "\n\n" : "");
 	if (su.kernel_fallback && (su.state == S_CURRENT || su.state == S_DONE))
-		g_string_append_printf(more, "%sThe new kernel didn't start properly on this Mac, so it uses the one it "
-				       "had before (%s).", more->len ? "\n\n" : "", su.kernel_fallback);
+		g_string_append_printf(more, _("%sThe new kernel didn't start properly on this Mac, so it uses the one it "
+				       "had before (%s)."), more->len ? "\n\n" : "", su.kernel_fallback);
 	gboolean can_restore = !g_strcmp0(su.major_stage, "confirmed") && su.previous && su.previous_until > time(NULL);
 	if (can_restore && (su.state == S_CURRENT || su.state == S_DONE)) {
 		g_autoptr(GDateTime) until = g_date_time_new_from_unix_local(su.previous_until);
-		g_autofree char *day = g_date_time_format(until, "%-d %B");
-		g_string_append_printf(more, "%s%s can be put back until %s (Advanced…).", more->len ? "\n\n" : "",
+		g_autofree char *day = g4_date(until, G4_DAY);
+		g_string_append_printf(more, _("%s%s can be put back until %s (Advanced…)."), more->len ? "\n\n" : "",
 				       su.previous, day);
 	}
 	if (su.install_name && su.state == S_AVAILABLE)
-		g_string_append_printf(more, "%s%s is also available, as a new install.", more->len ? "\n\n" : "",
+		g_string_append_printf(more, _("%s%s is also available, as a new install."), more->len ? "\n\n" : "",
 				       su.install_name);
 	g_free(detail);
 	detail = g_string_free(more, FALSE);
@@ -768,7 +772,7 @@ static void show_state(void)
 	if (live_cd()) {
 		g_free(title);
 		g_free(detail);
-		title = g_strdup_printf("This is %s, running from the disc", release);
+		title = g_strdup_printf(_("This is %s, running from the disc"), release);
 		detail = NULL;
 		button = NULL;
 		notes = NULL;
@@ -843,7 +847,7 @@ GtkWidget *update_build(void)
 		GTK_ICON_SIZE_DIALOG);
 	gtk_image_set_pixel_size(GTK_IMAGE(icon), 128);
 	gtk_box_pack_start(GTK_BOX(side), icon, FALSE, FALSE, 0);
-	GtkWidget *name = gtk_label_new("Software Update");
+	GtkWidget *name = gtk_label_new(_("Software Update"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(name), "g4su-name");
 	gtk_box_pack_start(GTK_BOX(side), name, FALSE, FALSE, 4);
 	su.release = gtk_label_new("");
@@ -853,7 +857,7 @@ GtkWidget *update_build(void)
 	gtk_label_set_selectable(GTK_LABEL(su.release), TRUE);
 	gtk_style_context_add_class(gtk_widget_get_style_context(su.release), "g4su-release");
 	gtk_box_pack_start(GTK_BOX(side), su.release, FALSE, FALSE, 0);
-	su.about = gtk_button_new_with_label("About This Mac…");
+	su.about = gtk_button_new_with_label(_("About This Mac…"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(su.about), "g4su-link");
 	gtk_widget_set_halign(su.about, GTK_ALIGN_CENTER);
 	g_signal_connect(su.about, "clicked", G_CALLBACK(on_about), NULL);
@@ -897,14 +901,14 @@ GtkWidget *update_build(void)
 	gtk_box_pack_start(GTK_BOX(body), su.line, FALSE, FALSE, 0);
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_margin_top(buttons, 10);
-	su.button = gtk_button_new_with_label("Update Now");
+	su.button = gtk_button_new_with_label(_("Update Now"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(su.button), "suggested-action");
 	gtk_widget_set_no_show_all(su.button, TRUE);
 	g_signal_connect(su.button, "clicked", G_CALLBACK(on_button), NULL);
-	su.restart = gtk_button_new_with_label("Restart…");
+	su.restart = gtk_button_new_with_label(_(_("Restart…")));
 	gtk_widget_set_no_show_all(su.restart, TRUE);
 	g_signal_connect(su.restart, "clicked", G_CALLBACK(on_restart), NULL);
-	su.cancel = gtk_button_new_with_label("Cancel Update…");
+	su.cancel = gtk_button_new_with_label(_("Cancel Update…"));
 	gtk_widget_set_no_show_all(su.cancel, TRUE);
 	g_signal_connect(su.cancel, "clicked", G_CALLBACK(on_cancel), NULL);
 	gtk_box_pack_start(GTK_BOX(buttons), su.button, FALSE, FALSE, 0);
@@ -915,17 +919,17 @@ GtkWidget *update_build(void)
 
 	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	gtk_style_context_add_class(gtk_widget_get_style_context(foot), "g4su-foot");
-	su.auto_check = gtk_check_button_new_with_label("Automatically keep my Mac up to date");
+	su.auto_check = gtk_check_button_new_with_label(_("Automatically keep my Mac up to date"));
 	g_signal_connect(su.auto_check, "toggled", G_CALLBACK(on_auto), NULL);
 	gtk_box_pack_start(GTK_BOX(foot), su.auto_check, FALSE, FALSE, 0);
 	GtkWidget *advanced = gtk_menu_button_new();
-	gtk_button_set_label(GTK_BUTTON(advanced), "Advanced…");
+	gtk_button_set_label(GTK_BUTTON(advanced), _("Advanced…"));
 	GtkWidget *pop = gtk_popover_new(advanced), *items = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_set_border_width(GTK_CONTAINER(items), 6);
-	popover_item(items, "Check for Updates Now", G_CALLBACK(on_check_item), pop);
-	popover_item(items, "Show Software Update's Log", G_CALLBACK(on_log_item), pop);
-	popover_item(items, "Open the Software Update Window", G_CALLBACK(on_window_item), pop);
-	su.restore_item = popover_item(items, "Put Back the Previous System…", G_CALLBACK(on_restore_item), pop);
+	popover_item(items, _("Check for Updates Now"), G_CALLBACK(on_check_item), pop);
+	popover_item(items, _("Show Software Update's Log"), G_CALLBACK(on_log_item), pop);
+	popover_item(items, _("Open the Software Update Window"), G_CALLBACK(on_window_item), pop);
+	su.restore_item = popover_item(items, _("Put Back the Previous System…"), G_CALLBACK(on_restore_item), pop);
 	gtk_widget_show_all(items);
 	gtk_widget_set_no_show_all(su.restore_item, TRUE);
 	gtk_widget_hide(su.restore_item);
@@ -935,7 +939,7 @@ GtkWidget *update_build(void)
 	gtk_box_pack_end(GTK_BOX(right), foot, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(frame), right, TRUE, TRUE, 0);
 
-	su.live_note = row_note(page, "G4 Linux is running from the disc: install it to get updates.");
+	su.live_note = row_note(page, _("G4 Linux is running from the disc: install it to get updates."));
 	gtk_widget_set_no_show_all(su.live_note, TRUE);
 	/* (About This PowerBook, iBook...: as the G4 menu names it.) */
 	g_autofree char *mf = sys_path("/proc/device-tree/model"), *model = NULL;
@@ -947,7 +951,7 @@ GtkWidget *update_build(void)
 			g_auto(GStrv) f = g_strsplit(*l, "|", 4);
 			if (g_strv_length(f) == 4 && !strcmp(f[0], model) && g_str_has_suffix(f[2], " G4")) {
 				g_autofree char *kind = g_strndup(f[2], strlen(f[2]) - 3);
-				g_autofree char *label = g_strdup_printf("About This %s…", kind);
+				g_autofree char *label = g_strdup_printf(_("About This %s…"), kind);
 				gtk_button_set_label(GTK_BUTTON(su.about), label);
 			}
 		}

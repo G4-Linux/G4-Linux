@@ -7,6 +7,7 @@
 #include "settings.h"
 
 #include <string.h>
+#include "g4tr.h"
 
 static GtkWidget *state_label, *detail_label;
 
@@ -30,10 +31,10 @@ static void on_objects(GObject *o, GAsyncResult *res, gpointer u)
 	if (!state_label)
 		return;
 	if (!r) {
-		gtk_label_set_text(GTK_LABEL(state_label), have_wifi_card() ? "Wi-Fi isn't running" : "No Wi-Fi card");
-		gtk_label_set_text(GTK_LABEL(detail_label), have_wifi_card() ? "iwd, which looks after Wi-Fi, isn't answering."
-									     : "This Mac has no Wi-Fi card that Linux can use. "
-									       "A USB Wi-Fi stick works once plugged in.");
+		gtk_label_set_text(GTK_LABEL(state_label), have_wifi_card() ? _("Wi-Fi isn't running") : _("No Wi-Fi card"));
+		gtk_label_set_text(GTK_LABEL(detail_label), have_wifi_card() ? _("iwd, which looks after Wi-Fi, isn't answering.")
+									     : _("This Mac has no Wi-Fi card that Linux can use. "
+									       "A USB Wi-Fi stick works once plugged in."));
 		return;
 	}
 	/* The station (the card iwd drives): its state, and the network it has joined. */
@@ -67,19 +68,19 @@ static void on_objects(GObject *o, GAsyncResult *res, gpointer u)
 	}
 	const char *net = joined ? g_hash_table_lookup(names, joined) : NULL;
 	if (!have_device) {
-		gtk_label_set_text(GTK_LABEL(state_label), "No Wi-Fi card");
-		gtk_label_set_text(GTK_LABEL(detail_label), "iwd sees no Wi-Fi card. On an AirPort Extreme, the menu bar's Wi-Fi menu "
-								 "offers to fetch its firmware.");
+		gtk_label_set_text(GTK_LABEL(state_label), _("No Wi-Fi card"));
+		gtk_label_set_text(GTK_LABEL(detail_label), _("iwd sees no Wi-Fi card. On an AirPort Extreme, the menu bar's Wi-Fi menu "
+								 "offers to fetch its firmware."));
 	} else if (!powered) {
-		gtk_label_set_text(GTK_LABEL(state_label), "Wi-Fi is off");
-		gtk_label_set_text(GTK_LABEL(detail_label), "Turn it on in the Wi-Fi window.");
+		gtk_label_set_text(GTK_LABEL(state_label), _("Wi-Fi is off"));
+		gtk_label_set_text(GTK_LABEL(detail_label), _("Turn it on in the Wi-Fi window."));
 	} else if (net && state && !strcmp(state, "connected")) {
-		g_autofree char *s = g_strdup_printf("Connected to “%s”", net);
+		g_autofree char *s = g_strdup_printf(_("Connected to “%s”"), net);
 		gtk_label_set_text(GTK_LABEL(state_label), s);
-		gtk_label_set_text(GTK_LABEL(detail_label), "Choose another network from the Wi-Fi menu in the menu bar.");
+		gtk_label_set_text(GTK_LABEL(detail_label), _("Choose another network from the Wi-Fi menu in the menu bar."));
 	} else {
-		gtk_label_set_text(GTK_LABEL(state_label), state && !strcmp(state, "connecting") ? "Joining…" : "Not connected");
-		gtk_label_set_text(GTK_LABEL(detail_label), "Choose a network from the Wi-Fi menu in the menu bar.");
+		gtk_label_set_text(GTK_LABEL(state_label), state && !strcmp(state, "connecting") ? _("Joining…") : _("Not connected"));
+		gtk_label_set_text(GTK_LABEL(detail_label), _("Choose a network from the Wi-Fi menu in the menu bar."));
 	}
 }
 
@@ -87,7 +88,7 @@ void wifi_shown(void)
 {
 	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
 	if (!bus) {
-		gtk_label_set_text(GTK_LABEL(state_label), "Wi-Fi isn't available");
+		gtk_label_set_text(GTK_LABEL(state_label), _("Wi-Fi isn't available"));
 		return;
 	}
 	g_dbus_connection_call(bus, "net.connman.iwd", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL,
@@ -114,7 +115,7 @@ GtkWidget *wifi_build(void)
 	gtk_box_pack_start(GTK_BOX(row), gtk_image_new_from_icon_name("network-wireless", GTK_ICON_SIZE_DIALOG), FALSE, FALSE, 0);
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
 	gtk_widget_set_valign(col, GTK_ALIGN_CENTER);
-	state_label = gtk_label_new("Looking…");
+	state_label = gtk_label_new(_("Looking…"));
 	gtk_label_set_xalign(GTK_LABEL(state_label), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(state_label), "g4s-big");
 	detail_label = note_new("");
@@ -122,10 +123,10 @@ GtkWidget *wifi_build(void)
 	gtk_box_pack_start(GTK_BOX(col), detail_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
 	group_add(g, row);
-	GtkWidget *open = gtk_button_new_with_label("Wi-Fi Settings…");
+	GtkWidget *open = gtk_button_new_with_label(_("Wi-Fi Settings…"));
 	g_signal_connect(open, "clicked", G_CALLBACK(on_open), NULL);
 	GtkWidget *r2 = group_row(g, NULL, open);
-	gtk_box_pack_start(GTK_BOX(r2), note_new("Wi-Fi on or off, the networks this Mac has joined, and joining a hidden network."),
+	gtk_box_pack_start(GTK_BOX(r2), note_new(_("Wi-Fi on or off, the networks this Mac has joined, and joining a hidden network.")),
 			   TRUE, TRUE, 0);
 	wifi_shown();
 	return page;

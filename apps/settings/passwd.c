@@ -20,6 +20,7 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#include "g4tr.h"
 #ifdef HAVE_KEYCHAIN
 #include "kc-client.h"
 #endif
@@ -115,7 +116,7 @@ static void finish(Passwd *p, gboolean ok, const char *why)
 	g_autofree char *text = why ? g_strdup(why) : said(p);
 	if (!ok && (!text || !*text)) {
 		g_free(text);
-		text = g_strdup("passwd didn't change it.");
+		text = g_strdup(_("passwd didn't change it."));
 	}
 	p->done(ok, ok ? NULL : text, p->data);
 	g_string_free(p->out, TRUE);
@@ -177,7 +178,7 @@ static void maybe_done(Passwd *p)
 		g_autofree char *s = said(p);
 		g_autofree char *low = g_ascii_strdown(s, -1);
 		if (strstr(low, "authentication") || strstr(low, "incorrect") || !*s) {
-			finish(p, FALSE, "The current password isn't right.");
+			finish(p, FALSE, _("The current password isn't right."));
 			return;
 		}
 	}
@@ -238,7 +239,7 @@ static gboolean on_timeout(gpointer u)
 	Passwd *p = u;
 	p->timer = 0;
 	kill(p->pid, SIGKILL);
-	finish(p, FALSE, "passwd stopped answering.");
+	finish(p, FALSE, _("passwd stopped answering."));
 	return G_SOURCE_REMOVE;
 }
 
@@ -260,7 +261,7 @@ void passwd_change(const char *old_pw, const char *new_pw, PasswdDone done, gpoi
 	int fd = -1;
 	pid_t pid = forkpty(&fd, NULL, &tio, NULL);
 	if (pid < 0) {
-		done(FALSE, "Couldn't start passwd.", data);
+		done(FALSE, _("Couldn't start passwd."), data);
 		return;
 	}
 	if (pid == 0) {

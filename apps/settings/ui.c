@@ -7,6 +7,7 @@
  * have headings shows them as tabs: a segmented control across the top of one lightly
  * sunken box, one group at a time (page_finish); a pane without headings has no box. */
 #include "settings.h"
+#include "g4tr.h"
 
 /* The width of the settings' names, before their controls. */
 #define CAPTION_W 186
@@ -372,7 +373,7 @@ GtkWidget *combo_new(const char *const *labels, int active, GCallback changed, g
 {
 	GtkWidget *c = gtk_combo_box_text_new();
 	for (const char *const *l = labels; *l; l++)
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(c), *l);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(c), _(*l));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(c), active);
 	if (changed)
 		g_signal_connect(c, "changed", changed, data);
@@ -393,7 +394,7 @@ void message(const char *title, const char *detail)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", title);
 	if (detail)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
-	gtk_window_set_title(GTK_WINDOW(d), "System Settings");
+	gtk_window_set_title(GTK_WINDOW(d), _("System Settings"));
 	gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 }
@@ -404,11 +405,11 @@ gboolean confirm(const char *title, const char *detail, const char *yes)
 					      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", title);
 	if (detail)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
-	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_OK);
 	add_class(b, "suggested-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
-	gtk_window_set_title(GTK_WINDOW(d), "System Settings");
+	gtk_window_set_title(GTK_WINDOW(d), _("System Settings"));
 	gboolean ok = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
 	gtk_widget_destroy(d);
 	return ok;

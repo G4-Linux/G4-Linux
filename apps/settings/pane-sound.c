@@ -21,6 +21,7 @@
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
 #include <string.h>
+#include "g4tr.h"
 
 typedef struct {
 	int index;
@@ -75,7 +76,13 @@ static void read_cards(void)
 			c.builtin = !g_str_has_prefix(driver, "USB") && (strstr(driver, "PMac") || strstr(driver, "Apple") ||
 									 strstr(driver, "AOA") || strstr(snd_ctl_card_info_get_name(info), "PowerMac"));
 			if (c.builtin)
-				g_snprintf(c.name, sizeof c.name, "Built-in sound (%s)", snd_ctl_card_info_get_name(info));
+			{
+				g_autofree char *said = g_strdup_printf(_("Built-in sound (%s)"), snd_ctl_card_info_get_name(info));
+				const char *cut;
+				g_strlcpy(c.name, said, sizeof c.name);
+				if (!g_utf8_validate(c.name, -1, &cut))     /* (cut in the middle of a letter) */
+					c.name[cut - c.name] = 0;
+			}
 			else
 				g_strlcpy(c.name, snd_ctl_card_info_get_name(info), sizeof c.name);
 			g_array_append_val(cards, c);
@@ -159,11 +166,11 @@ static void fill_levels(void)
 		snd_mixer_selem_get_playback_volume_range(beep_elem, &lo, &hi);
 		if (hi > lo && snd_mixer_selem_get_playback_volume(beep_elem, 0, &v) == 0)
 			gtk_range_set_value(GTK_RANGE(alert_scale), CLAMP(100.0 * (v - lo) / (hi - lo), 0, 100));
-		gtk_label_set_text(GTK_LABEL(alert_note), "The alert sound plays through the speakers, at this volume.");
+		gtk_label_set_text(GTK_LABEL(alert_note), _("The alert sound plays through the speakers, at this volume."));
 	} else {
 		int v = alert_volume_load();
 		gtk_range_set_value(GTK_RANGE(alert_scale), v < 0 ? 50 : v);
-		gtk_label_set_text(GTK_LABEL(alert_note), "This sound card has no beep of its own: this is the alert bell's volume.");
+		gtk_label_set_text(GTK_LABEL(alert_note), _("This sound card has no beep of its own: this is the alert bell's volume."));
 	}
 	filling = FALSE;
 }
@@ -245,7 +252,7 @@ static void on_output(GtkToggleButton *b, gpointer u)
 	if (bt) {
 		sound_bt_choose(bt->address);
 		if (!sound_bt_write(bt))
-			message("The sound output couldn't be changed.", "~/.asoundrc couldn't be written.");
+			message(_("The sound output couldn't be changed."), "~/.asoundrc couldn't be written.");
 		open_mixer();
 		watch();
 		fill_levels();
@@ -261,7 +268,7 @@ static void on_output(GtkToggleButton *b, gpointer u)
 	kv_set(kv, "output", own ? "" : c->id);
 	kv_save(kv);
 	if (!sound_output_write(own ? NULL : c->id))
-		message("The sound output couldn't be changed.", "~/.asoundrc couldn't be written.");
+		message(_("The sound output couldn't be changed."), "~/.asoundrc couldn't be written.");
 	open_mixer();
 	watch();
 	fill_levels();
@@ -296,7 +303,7 @@ static void fill_outputs(void)
 	g_autoptr(GPtrArray) bts = sound_bt_outputs();
 	for (guint i = 0; i < bts->len; i++) {
 		BtOutput *o = bts->pdata[i];
-		g_autofree char *label = g_strdup_printf("%s (Bluetooth)", o->name);
+		g_autofree char *label = g_strdup_printf(_("%s (Bluetooth)"), o->name);
 		GtkWidget *r = first_radio ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(first_radio), label)
 					   : gtk_radio_button_new_with_label(NULL, label);
 		if (!first_radio)
@@ -314,15 +321,15 @@ static void fill_outputs(void)
 		group_add(out_group, r);
 	}
 	if (!cards->len && !bts->len) {
-		GtkWidget *none = gtk_label_new("This Mac has no sound card that Linux can play through.");
+		GtkWidget *none = gtk_label_new(_("This Mac has no sound card that Linux can play through."));
 		gtk_label_set_xalign(GTK_LABEL(none), 0);
 		group_add(out_group, none);
 	}
 	gtk_widget_show_all(out_group);
-	gtk_label_set_text(GTK_LABEL(out_note), ours ? "Sound plugged in through USB, and Bluetooth headphones and speakers "
+	gtk_label_set_text(GTK_LABEL(out_note), ours ? _("Sound plugged in through USB, and Bluetooth headphones and speakers "
 						      "while they're connected, show here. Sound goes to Bluetooth as it "
-						      "connects; while the output chosen is unplugged, it comes from the Mac's own."
-						    : "Your own ~/.asoundrc chooses the sound output: System Settings leaves it alone.");
+						      "connects; while the output chosen is unplugged, it comes from the Mac's own.")
+						    : _("Your own ~/.asoundrc chooses the sound output: System Settings leaves it alone."));
 	filling = FALSE;
 }
 
@@ -384,18 +391,18 @@ void sound_hidden(void)
 GtkWidget *sound_build(void)
 {
 	GtkWidget *page = page_new();
-	out_group = group_new(page, "Output");
+	out_group = group_new(page, _("Output"));
 	out_note = row_note(page, "");
 
-	GtkWidget *g = group_new(page, "Volume");
-	group_row(g, "Output volume", slider_new(0, 100, 1, NULL, NULL, &vol_scale));
+	GtkWidget *g = group_new(page, _("Volume"));
+	group_row(g, _("Output volume"), slider_new(0, 100, 1, NULL, NULL, &vol_scale));
 	g_signal_connect(vol_scale, "value-changed", G_CALLBACK(on_volume), NULL);
-	mute_check = gtk_check_button_new_with_label("Mute");
+	mute_check = gtk_check_button_new_with_label(_("Mute"));
 	g_signal_connect(mute_check, "toggled", G_CALLBACK(on_mute), NULL);
 	group_row(g, NULL, mute_check);
 
-	g = group_new(page, "Alerts");
-	group_row(g, "Alert volume", slider_new(0, 100, 1, NULL, NULL, &alert_scale));
+	g = group_new(page, _("Alerts"));
+	group_row(g, _("Alert volume"), slider_new(0, 100, 1, NULL, NULL, &alert_scale));
 	g_signal_connect(alert_scale, "value-changed", G_CALLBACK(on_alert), NULL);
 	alert_note = row_note(page, "");
 	sound_shown();

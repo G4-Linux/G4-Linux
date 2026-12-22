@@ -18,6 +18,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define ADAPTER "org.bluez.Adapter1"
 #define DEVICE "org.bluez.Device1"
@@ -29,7 +30,7 @@ static BtAgent *agent;
 static GtkWidget *rune_area, *state_label, *name_label, *power_button, *dev_group, *dev_list, *dev_note, *menubar_check;
 static gboolean shown, filling, we_discover, we_made_discoverable;
 static guint refill_timer;
-static GHashTable *busy;            /* device path -> what's happening ("Pairing…", "Connecting…") */
+static GHashTable *busy;            /* device path -> what's happening (_("Pairing…"), _("Connecting…")) */
 static gboolean powered;            /* the adapter's, as last seen */
 
 /* ---- The rune, drawn (not an icon: the same in every theme, Light and Dark) ---- */
@@ -129,19 +130,19 @@ static const char *error_words(GError *e)
 	if (strstr(r, "AuthenticationCanceled") || strstr(r, "Rejected") || g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED))
 		return NULL;
 	if (strstr(r, "AuthenticationFailed"))
-		return "The codes didn't match, or the device turned the pairing down.";
+		return _("The codes didn't match, or the device turned the pairing down.");
 	if (strstr(r, "AuthenticationTimeout") || strstr(r, "ConnectionAttemptFailed") || strstr(r, "PageTimeout") ||
 	    g_error_matches(e, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
-		return "Make sure the device is turned on, in reach, and ready to pair or connect.";
+		return _("Make sure the device is turned on, in reach, and ready to pair or connect.");
 	if (strstr(r, "AlreadyExists"))
-		return "The device is paired already.";
+		return _("The device is paired already.");
 	if (strstr(r, "NotReady") || strstr(r, "Blocked"))
-		return "Bluetooth is off.";
+		return _("Bluetooth is off.");
 	if (strstr(r, "NotAvailable") || strstr(r, "NotSupported"))
-		return "The device offers nothing this Mac can use: no sound, keys or pointer.";
+		return _("The device offers nothing this Mac can use: no sound, keys or pointer.");
 	if (strstr(r, "InProgress"))
-		return "The device is busy with another connection. Try again in a moment.";
-	return "Make sure the device is turned on and in reach.";
+		return _("The device is busy with another connection. Try again in a moment.");
+	return _("Make sure the device is turned on and in reach.");
 }
 
 /* ---- The window's state ---- */
@@ -223,7 +224,7 @@ static GPtrArray *devices(const char *adapter_path)
 		if (pc && g_variant_is_of_type(pc, G_VARIANT_TYPE_BYTE))
 			d->battery = g_variant_get_byte(pc);
 		if (!d->name)
-			d->name = g_strdup(d->address ? d->address : "Device");
+			d->name = g_strdup(d->address ? d->address : _("Device"));
 		g_ptr_array_add(out, d);
 	}
 	g_list_free_full(objs, g_object_unref);
@@ -259,7 +260,7 @@ static void on_connected(GObject *o, GAsyncResult *res, gpointer u)
 		g_hash_table_remove(busy, path);
 	if (!r) {
 		g_autofree char *name = bt_device_name(G_DBUS_CONNECTION(o), path);
-		call_done_message(e, "“%s” couldn't be connected.", name);
+		call_done_message(e, _("“%s” couldn't be connected."), name);
 	}
 	refill_soon();
 }
@@ -285,14 +286,14 @@ static void on_paired(GObject *o, GAsyncResult *res, gpointer u)
 		if (busy)
 			g_hash_table_remove(busy, path);
 		g_autofree char *name = bt_device_name(G_DBUS_CONNECTION(o), path);
-		call_done_message(e, "“%s” couldn't be paired.", name);
+		call_done_message(e, _("“%s” couldn't be paired."), name);
 		refill_soon();
 		return;
 	}
 	/* Paired: trusted (it may reconnect by itself, before anyone logs in), then connected. */
 	bt_set_trusted(G_DBUS_CONNECTION(o), path);
 	if (busy)
-		device_call(path, "Connect", "Connecting…", 45000, on_connected);
+		device_call(path, "Connect", _("Connecting…"), 45000, on_connected);
 }
 
 static void on_connect(GtkButton *b, gpointer u)
@@ -302,11 +303,11 @@ static void on_connect(GtkButton *b, gpointer u)
 	gboolean paired = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "paired"));
 	gboolean connected = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "connected"));
 	if (connected)
-		device_call(path, "Disconnect", "Disconnecting…", 20000, on_connected);
+		device_call(path, "Disconnect", _("Disconnecting…"), 20000, on_connected);
 	else if (paired)
-		device_call(path, "Connect", "Connecting…", 45000, on_connected);
+		device_call(path, "Connect", _("Connecting…"), 45000, on_connected);
 	else
-		device_call(path, "Pair", "Pairing…", 90000, on_paired);   /* (the person may take a while over a code) */
+		device_call(path, "Pair", _("Pairing…"), 90000, on_paired);   /* (the person may take a while over a code) */
 }
 
 static void on_removed(GObject *o, GAsyncResult *res, gpointer u)
@@ -315,7 +316,7 @@ static void on_removed(GObject *o, GAsyncResult *res, gpointer u)
 	g_autoptr(GError) e = NULL;
 	g_autoptr(GVariant) r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(o), res, &e);
 	if (!r && settings_window)
-		message("The device couldn't be removed.", e->message);
+		message(_("The device couldn't be removed."), e->message);
 	refill_soon();
 }
 
@@ -327,8 +328,8 @@ static void on_remove(GtkButton *b, gpointer u)
 	if (!adapter)
 		return;
 	g_autofree char *name = bt_device_name(g_dbus_proxy_get_connection(adapter), path);
-	g_autofree char *t = g_strdup_printf("Are you sure you want to remove “%s”?", name);
-	if (!confirm(t, "You'll need to pair it again to use it with this Mac.", "Remove"))
+	g_autofree char *t = g_strdup_printf(_("Are you sure you want to remove “%s”?"), name);
+	if (!confirm(t, _("You'll need to pair it again to use it with this Mac."), _("Remove")))
 		return;
 	g_dbus_connection_call(g_dbus_proxy_get_connection(adapter), BT_SERVICE, g_dbus_proxy_get_object_path(adapter),
 			       ADAPTER, "RemoveDevice", g_variant_new("(o)", path), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL,
@@ -342,7 +343,7 @@ static void on_power_set(GObject *o, GAsyncResult *res, gpointer u)
 	g_autoptr(GVariant) r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(o), res, &e);
 	gtk_widget_set_sensitive(power_button, TRUE);
 	if (!r && settings_window)
-		message("Bluetooth couldn't be turned on or off.", e->message);
+		message(_("Bluetooth couldn't be turned on or off."), e->message);
 	refill_soon();
 }
 
@@ -421,14 +422,14 @@ static GtkWidget *device_row(Dev *d)
 	if (doing)
 		state = g_strdup(doing);
 	else if (d->connected && d->battery >= 0)
-		state = g_strdup_printf("Connected · Battery %d%%", d->battery);
+		state = g_strdup_printf(_("Connected · Battery %d%%"), d->battery);
 	else
-		state = g_strdup(d->connected ? "Connected" : d->paired ? "Not Connected" : "");
+		state = g_strdup(d->connected ? _("Connected") : d->paired ? _("Not Connected") : "");
 	if (*state)
 		gtk_box_pack_start(GTK_BOX(col), note_new(state), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
 
-	GtkWidget *act = gtk_button_new_with_label(d->connected ? "Disconnect" : d->paired ? "Connect" : "Pair");
+	GtkWidget *act = gtk_button_new_with_label(d->connected ? _("Disconnect") : d->paired ? _("Connect") : _("Pair"));
 	gtk_widget_set_valign(act, GTK_ALIGN_CENTER);
 	g_object_set_data_full(G_OBJECT(act), "path", g_strdup(d->path), g_free);
 	g_object_set_data(G_OBJECT(act), "paired", GINT_TO_POINTER(d->paired));
@@ -440,7 +441,7 @@ static GtkWidget *device_row(Dev *d)
 		GtkWidget *rm = gtk_button_new_from_icon_name("window-close-symbolic", GTK_ICON_SIZE_MENU);
 		gtk_button_set_relief(GTK_BUTTON(rm), GTK_RELIEF_NONE);
 		gtk_widget_set_valign(rm, GTK_ALIGN_CENTER);
-		gtk_widget_set_tooltip_text(rm, "Remove this device");
+		gtk_widget_set_tooltip_text(rm, _("Remove this device"));
 		g_object_set_data_full(G_OBJECT(rm), "path", g_strdup(d->path), g_free);
 		g_signal_connect(rm, "clicked", G_CALLBACK(on_remove), NULL);
 		gtk_widget_set_sensitive(rm, !doing);
@@ -485,11 +486,11 @@ static void refill(void)
 	powered = adapter && prop_bool(adapter, "Powered");
 	gtk_widget_queue_draw(rune_area);
 	if (!adapter) {
-		gtk_label_set_text(GTK_LABEL(state_label), "Bluetooth: Not Available");
+		gtk_label_set_text(GTK_LABEL(state_label), _("Bluetooth: Not Available"));
 		gtk_label_set_text(GTK_LABEL(name_label),
-				   running || !have_hci() ? "This Mac has no Bluetooth that Linux can use. A USB Bluetooth "
-							    "adapter works as soon as it's plugged in."
-							  : "Bluetooth isn't running on this Mac.");
+				   running || !have_hci() ? _("This Mac has no Bluetooth that Linux can use. A USB Bluetooth "
+							    "adapter works as soon as it's plugged in.")
+							  : _("Bluetooth isn't running on this Mac."));
 		gtk_widget_hide(power_button);
 		gtk_widget_set_sensitive(dev_group, FALSE);
 		gtk_label_set_text(GTK_LABEL(dev_note), "");
@@ -498,12 +499,12 @@ static void refill(void)
 	}
 	gtk_widget_show(power_button);
 	gtk_widget_set_sensitive(dev_group, TRUE);
-	gtk_label_set_text(GTK_LABEL(state_label), powered ? "Bluetooth: On" : "Bluetooth: Off");
-	gtk_button_set_label(GTK_BUTTON(power_button), powered ? "Turn Bluetooth Off" : "Turn Bluetooth On");
+	gtk_label_set_text(GTK_LABEL(state_label), powered ? _("Bluetooth: On") : _("Bluetooth: Off"));
+	gtk_button_set_label(GTK_BUTTON(power_button), powered ? _("Turn Bluetooth Off") : _("Turn Bluetooth On"));
 	g_autofree char *alias = prop_str(adapter, "Alias");
 	g_autofree char *found = powered && prop_bool(adapter, "Discoverable")
-					 ? g_strdup_printf("Now discoverable as “%s”.", alias ? alias : "this Mac")
-					 : g_strdup(powered ? "" : "Turn Bluetooth on to use your Bluetooth devices.");
+					 ? g_strdup_printf(_("Now discoverable as “%s”."), alias ? alias : "this Mac")
+					 : g_strdup(powered ? "" : _("Turn Bluetooth on to use your Bluetooth devices."));
 	gtk_label_set_text(GTK_LABEL(name_label), found);
 
 	g_autoptr(GPtrArray) devs = devices(g_dbus_proxy_get_object_path(adapter));
@@ -519,7 +520,7 @@ static void refill(void)
 		group_add(dev_list, r);
 	}
 	if (!devs->len) {
-		GtkWidget *none = gtk_label_new(powered ? "No devices yet." : "No devices.");
+		GtkWidget *none = gtk_label_new(powered ? _("No devices yet.") : _("No devices."));
 		gtk_label_set_xalign(GTK_LABEL(none), 0);
 		gtk_style_context_add_class(gtk_widget_get_style_context(none), "dim-label");
 		group_add(dev_list, none);
@@ -527,9 +528,9 @@ static void refill(void)
 	gtk_widget_show_all(dev_list);
 	gboolean searching = powered && prop_bool(adapter, "Discovering");
 	gtk_label_set_text(GTK_LABEL(dev_note),
-			   !powered ? "" : searching ? "Looking for devices nearby. Turn a device on and make it ready to pair "
-						       "(its instructions say how), then click Pair."
-						     : nearby ? "" : "Devices nearby show here while this pane is open.");
+			   !powered ? "" : searching ? _("Looking for devices nearby. Turn a device on and make it ready to pair "
+						       "(its instructions say how), then click Pair.")
+						     : nearby ? "" : _("Devices nearby show here while this pane is open."));
 	/* (Bluetooth turned on while the pane is open: look, and be found.) */
 	if (shown)
 		search(TRUE);
@@ -606,21 +607,21 @@ GtkWidget *bluetooth_build(void)
 	gtk_box_pack_start(GTK_BOX(col), state_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(col), name_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(top), col, TRUE, TRUE, 0);
-	power_button = gtk_button_new_with_label("Turn Bluetooth Off");
+	power_button = gtk_button_new_with_label(_("Turn Bluetooth Off"));
 	gtk_widget_set_valign(power_button, GTK_ALIGN_CENTER);
 	g_signal_connect(power_button, "clicked", G_CALLBACK(on_power), NULL);
 	gtk_widget_set_no_show_all(power_button, TRUE);
 	gtk_box_pack_start(GTK_BOX(top), power_button, FALSE, FALSE, 0);
 	group_add(g, top);
 
-	dev_list = group_new(page, "Devices");
+	dev_list = group_new(page, _("Devices"));
 	dev_group = dev_list;
 	dev_note = row_note(page, "");
 	gtk_widget_set_margin_start(dev_note, 16);   /* (under the list, not the controls' column) */
 
 	g = group_new(page, NULL);
 	menubar_check = switch_new(TRUE, G_CALLBACK(on_menubar), NULL);
-	group_row(g, "Show Bluetooth in menu bar", menubar_check);
+	group_row(g, _("Show Bluetooth in menu bar"), menubar_check);
 
 	/* BlueZ: adapters, devices and batteries, as they come and go. */
 	g_autoptr(GError) e = NULL;

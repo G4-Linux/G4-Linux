@@ -27,6 +27,7 @@
 #include <gmodule.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 typedef struct {
 	char *name;             /* the queue's name; NULL: found nearby, not added */
@@ -93,23 +94,23 @@ static gboolean has_reason(Printer *p, const char *r)
 static char *status_words(Printer *p)
 {
 	if (!p->name)
-		return g_strdup("Nearby: not added yet");
+		return g_strdup(_("Nearby: not added yet"));
 	static const struct { const char *reason, *words; } why[] = {
-		{"media-jam", "Paper jam"}, {"media-empty", "Out of paper"}, {"media-needed", "Out of paper"},
-		{"marker-supply-empty", "Out of ink or toner"}, {"toner-empty", "Out of toner"},
-		{"door-open", "A door is open"}, {"cover-open", "The cover is open"},
-		{"offline", "Not responding"}, {"connecting-to-device", "Connecting to the printer…"},
-		{"timed-out", "Not responding"}, {"cups-missing-filter", "Can’t print this kind of document"},
-		{"marker-supply-low", "Ink or toner is low"}, {"toner-low", "Toner is low"}, {"media-low", "Paper is low"},
+		{"media-jam", N_("Paper jam")}, {"media-empty", N_("Out of paper")}, {"media-needed", N_("Out of paper")},
+		{"marker-supply-empty", N_("Out of ink or toner")}, {"toner-empty", N_("Out of toner")},
+		{"door-open", N_("A door is open")}, {"cover-open", N_("The cover is open")},
+		{"offline", N_("Not responding")}, {"connecting-to-device", N_("Connecting to the printer…")},
+		{"timed-out", N_("Not responding")}, {"cups-missing-filter", N_("Can’t print this kind of document")},
+		{"marker-supply-low", N_("Ink or toner is low")}, {"toner-low", N_("Toner is low")}, {"media-low", N_("Paper is low")},
 	};
 	const char *extra = NULL;
 	for (guint i = 0; i < G_N_ELEMENTS(why) && !extra; i++)
 		if (has_reason(p, why[i].reason))
-			extra = why[i].words;
-	const char *what = p->state == IPP_PSTATE_PROCESSING ? "Printing"
-			 : p->state == IPP_PSTATE_STOPPED ? (has_reason(p, "paused") ? "Paused" : "Stopped") : "Idle";
-	g_autofree char *jobs = p->jobs > 1 ? g_strdup_printf(", %d documents waiting", p->jobs)
-			      : p->jobs == 1 && p->state != IPP_PSTATE_PROCESSING ? g_strdup(", 1 document waiting") : g_strdup("");
+			extra = _(why[i].words);
+	const char *what = p->state == IPP_PSTATE_PROCESSING ? _("Printing")
+			 : p->state == IPP_PSTATE_STOPPED ? (has_reason(p, "paused") ? _("Paused") : _("Stopped")) : _("Idle");
+	g_autofree char *jobs = p->jobs > 1 ? g_strdup_printf(P_(", %d document waiting", ", %d documents waiting", p->jobs), p->jobs)
+			      : p->jobs == 1 && p->state != IPP_PSTATE_PROCESSING ? g_strdup_printf(P_(", %d document waiting", ", %d documents waiting", 1), 1) : g_strdup("");
 	if (extra)
 		return g_strdup_printf("%s%s: %s", what, jobs, extra);
 	return g_strdup_printf("%s%s", what, jobs);
@@ -317,10 +318,10 @@ static void show_detail(void)
 	gtk_widget_set_visible(empty_note, p == NULL);
 	gtk_widget_set_sensitive(minus_btn, p && p->name && !busy);
 	if (!p) {
-		gtk_label_set_text(GTK_LABEL(empty_note), !last ? "Looking for printers…"
-			: !last->running ? "Printing isn’t running on this Mac (CUPS isn’t answering)."
-			: "No printers yet. Printers on your network that need no driver appear here by themselves; "
-			  "click + to add one by its address.");
+		gtk_label_set_text(GTK_LABEL(empty_note), !last ? _("Looking for printers…")
+			: !last->running ? _("Printing isn’t running on this Mac (CUPS isn’t answering).")
+			: _("No printers yet. Printers on your network that need no driver appear here by themselves; "
+			  "click + to add one by its address."));
 		return;
 	}
 	gtk_image_set_from_icon_name(GTK_IMAGE(detail_icon), p->name ? "printer" : "printer-network", GTK_ICON_SIZE_DIALOG);
@@ -330,7 +331,7 @@ static void show_detail(void)
 	g_autofree char *full = p->message && *p->message && p->state != IPP_PSTATE_IDLE
 		? g_strdup_printf("%s\n%s", st, p->message) : g_strdup(st);
 	gtk_label_set_text(GTK_LABEL(detail_status), full);
-	gtk_label_set_text(GTK_LABEL(detail_kind), p->model && *p->model ? p->model : "Driverless printer");
+	gtk_label_set_text(GTK_LABEL(detail_kind), p->model && *p->model ? p->model : _("Driverless printer"));
 	gtk_label_set_text(GTK_LABEL(detail_place), p->location && *p->location ? p->location : "—");
 	gtk_widget_set_visible(queue_btn, p->name != NULL);
 	gtk_widget_set_visible(add_here_btn, p->name == NULL);
@@ -352,7 +353,7 @@ static void fill_defaults(void)
 		n++;
 	}
 	if (!n)
-		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(default_combo), "", "None");
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(default_combo), "", _("None"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(default_combo), MAX(active, 0));
 	gtk_widget_set_sensitive(default_combo, n > 0);
 	filling = FALSE;
@@ -515,8 +516,8 @@ static void add_printer(const char *info, const char *uri, const char *model)
 	const char *args[] = {"printer-add", name, uri, model, NULL};
 	busy = TRUE;
 	show_detail();
-	gtk_label_set_text(GTK_LABEL(detail_status), "Adding the printer: asking it what it can do…");
-	g_autofree char *what = g_strdup_printf("“%s” couldn’t be added.", info);
+	gtk_label_set_text(GTK_LABEL(detail_status), _("Adding the printer: asking it what it can do…"));
+	g_autofree char *what = g_strdup_printf(_("“%s” couldn’t be added."), info);
 	run_helper(args, NULL, on_helper_done, g_strdup(what));
 	g_free(chosen);
 	chosen = g_strdup(name);
@@ -538,13 +539,13 @@ static void on_minus(GtkButton *b, gpointer u)
 	Printer *p = chosen_printer();
 	if (!p || !p->name || busy)
 		return;
-	g_autofree char *title = g_strdup_printf("Delete “%s”?", p->info && *p->info ? p->info : p->name);
-	if (!confirm(title, "Its waiting documents are deleted with it. A printer on the network can be added again.",
-		     "Delete Printer"))
+	g_autofree char *title = g_strdup_printf(_("Delete “%s”?"), p->info && *p->info ? p->info : p->name);
+	if (!confirm(title, _("Its waiting documents are deleted with it. A printer on the network can be added again."),
+		     _("Delete Printer")))
 		return;
 	const char *args[] = {"printer-remove", p->name, NULL};
 	busy = TRUE;
-	g_autofree char *what = g_strdup_printf("“%s” couldn’t be deleted.", p->info && *p->info ? p->info : p->name);
+	g_autofree char *what = g_strdup_printf(_("“%s” couldn’t be deleted."), p->info && *p->info ? p->info : p->name);
 	run_helper(args, NULL, on_helper_done, g_strdup(what));
 	g_clear_pointer(&chosen, g_free);
 }
@@ -652,7 +653,7 @@ static void on_add_response(GtkDialog *d, int response, AddWin *aw)
 			g_autofree char *a = g_strstrip(g_strdup(addr));
 			gboolean ok = *a && !strpbrk(a, " \"'\\<>`");
 			if (!ok) {
-				gtk_label_set_text(GTK_LABEL(aw->note), "That isn’t an address: try one like 192.168.1.20 or printer.local.");
+				gtk_label_set_text(GTK_LABEL(aw->note), _("That isn’t an address: try one like 192.168.1.20 or printer.local."));
 				return;
 			}
 			g_autofree char *uri = strstr(a, "://") ? g_strdup(a) : g_strdup_printf("ipp://%s/ipp/print", a);
@@ -662,8 +663,8 @@ static void on_add_response(GtkDialog *d, int response, AddWin *aw)
 			if (g_str_has_prefix(uri, "usb:")) {
 				g_autofree char *model = usb_model(g_object_get_data(G_OBJECT(row), "id"));
 				if (!model) {
-					gtk_label_set_text(GTK_LABEL(aw->note), "This printer needs a driver G4 Linux doesn’t have yet: "
-							   "look for one in the App Store (Gutenprint, HP's printers, others).");
+					gtk_label_set_text(GTK_LABEL(aw->note), _("This printer needs a driver G4 Linux doesn’t have yet: "
+							   "look for one in the App Store (Gutenprint, HP's printers, others)."));
 					return;
 				}
 				add_printer(title, uri, model);
@@ -684,9 +685,9 @@ static void on_plus(GtkButton *b, gpointer u)
 	if (busy)
 		return;
 	AddWin *aw = g_new0(AddWin, 1);
-	GtkWidget *d = gtk_dialog_new_with_buttons("Add a Printer", GTK_WINDOW(settings_window),
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Add a Printer"), GTK_WINDOW(settings_window),
 						   GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT | GTK_DIALOG_USE_HEADER_BAR,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Add", GTK_RESPONSE_OK, NULL);
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Add"), GTK_RESPONSE_OK, NULL);
 	aw->dialog = d;
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
@@ -702,17 +703,17 @@ static void on_plus(GtkButton *b, gpointer u)
 	for (guint i = 0; last && i < last->printers->len; i++) {
 		Printer *p = last->printers->pdata[i];
 		if (!p->name)
-			add_row(aw->list, "printer-network", p->info, p->model && *p->model ? p->model : "On the network, no driver needed",
+			add_row(aw->list, "printer-network", p->info, p->model && *p->model ? p->model : _("On the network, no driver needed"),
 				p->uri, NULL);
 	}
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	gtk_box_pack_start(GTK_BOX(row), gtk_label_new("Or its address:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), gtk_label_new(_("Or its address:")), FALSE, FALSE, 0);
 	aw->address = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(aw->address), "192.168.1.20 or printer.local");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(aw->address), _("192.168.1.20 or printer.local"));
 	gtk_entry_set_activates_default(GTK_ENTRY(aw->address), TRUE);
 	gtk_box_pack_start(GTK_BOX(row), aw->address, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(area), row, FALSE, FALSE, 0);
-	aw->note = note_new("Looking for printers on USB…");
+	aw->note = note_new(_("Looking for printers on USB…"));
 	gtk_box_pack_start(GTK_BOX(area), aw->note, FALSE, FALSE, 0);
 	g_signal_connect(d, "response", G_CALLBACK(on_add_response), aw);
 	g_signal_connect(d, "destroy", G_CALLBACK(on_add_destroy), aw);
@@ -736,7 +737,7 @@ static void on_default(GtkComboBox *c, gpointer u)
 	for (int i = 0; i < n; i++)
 		dests[i].is_default = !dests[i].instance && !strcmp(dests[i].name, name);
 	if (n && cupsSetDests2(CUPS_HTTP_DEFAULT, n, dests) != 0)
-		message("The default printer couldn’t be set.", cupsLastErrorString());
+		message(_("The default printer couldn’t be set."), cupsLastErrorString());
 	cupsFreeDests(n, dests);
 	if (last) {
 		g_free(last->def);
@@ -745,7 +746,7 @@ static void on_default(GtkComboBox *c, gpointer u)
 }
 
 static const char *const papers[] = {"a4", "letter", "legal", "a5", "a3", "b5", "tabloid", NULL};
-static const char *const paper_names[] = {"A4", "US Letter", "US Legal", "A5", "A3", "B5", "Tabloid", NULL};
+static const char *const paper_names[] = {"A4", N_("US Letter"), N_("US Legal"), "A5", "A3", "B5", N_("Tabloid"), NULL};
 
 static int paper_now(void)
 {
@@ -763,7 +764,7 @@ static void on_paper_done(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("The paper size couldn’t be changed.", error);
+		message(_("The paper size couldn’t be changed."), error);
 	filling = TRUE;
 	gtk_combo_box_set_active(GTK_COMBO_BOX(paper_combo), paper_now());
 	filling = FALSE;
@@ -828,7 +829,7 @@ static void queue_buttons(Queue *qw)
 	gtk_widget_set_sensitive(qw->hold, row != NULL);
 	if (row)
 		gtk_button_set_label(GTK_BUTTON(qw->hold),
-				     GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "held")) ? "Resume" : "Hold");
+				     GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "held")) ? _("Resume") : _("Hold"));
 }
 
 static void on_queue(GObject *src, GAsyncResult *res, gpointer u)
@@ -855,12 +856,12 @@ static void on_queue(GObject *src, GAsyncResult *res, gpointer u)
 		cups_job_t *j = &q->jobs[i];
 		GtkWidget *row = gtk_list_box_row_new();
 		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-		GtkWidget *t = gtk_label_new(j->title && *j->title ? j->title : "Untitled");
+		GtkWidget *t = gtk_label_new(j->title && *j->title ? j->title : _("Untitled"));
 		gtk_label_set_xalign(GTK_LABEL(t), 0);
 		gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_MIDDLE);
-		const char *what = j->state == IPP_JSTATE_PROCESSING ? "Printing" : j->state == IPP_JSTATE_HELD ? "On hold"
-				 : j->state == IPP_JSTATE_STOPPED ? "Stopped" : "Waiting";
-		g_autofree char *size = g_format_size((guint64)j->size * 1024);
+		const char *what = j->state == IPP_JSTATE_PROCESSING ? _("Printing") : j->state == IPP_JSTATE_HELD ? _("On hold")
+				 : j->state == IPP_JSTATE_STOPPED ? _("Stopped") : _("Waiting");
+		g_autofree char *size = g4_size((guint64)j->size * 1024);
 		g_autofree char *sub = g_strdup_printf("%s · %s · %s", what, j->user ? j->user : "", size);
 		gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(box), note_new(sub), FALSE, FALSE, 0);
@@ -873,10 +874,10 @@ static void on_queue(GObject *src, GAsyncResult *res, gpointer u)
 			gtk_list_box_select_row(GTK_LIST_BOX(qw->list), GTK_LIST_BOX_ROW(row));
 	}
 	qw->paused = q->state == IPP_PSTATE_STOPPED;
-	gtk_button_set_label(GTK_BUTTON(qw->pause), qw->paused ? "Resume Printer" : "Pause Printer");
-	gtk_label_set_text(GTK_LABEL(qw->state), q->n ? (qw->paused ? "Paused" : q->state == IPP_PSTATE_PROCESSING ? "Printing"
-								       : "Waiting")
-						   : qw->paused ? "Paused: nothing waiting" : "Nothing waiting to print");
+	gtk_button_set_label(GTK_BUTTON(qw->pause), qw->paused ? _("Resume Printer") : _("Pause Printer"));
+	gtk_label_set_text(GTK_LABEL(qw->state), q->n ? (qw->paused ? _("Paused") : q->state == IPP_PSTATE_PROCESSING ? _("Printing")
+								       : _("Waiting"))
+						   : qw->paused ? _("Paused: nothing waiting") : _("Nothing waiting to print"));
 	queue_buttons(qw);
 	queue_scan_free(q);
 }
@@ -905,7 +906,7 @@ static void on_queue_done(gboolean ok, const char *error, gpointer u)
 {
 	Queue *qw = u;
 	if (!ok && error)
-		message("The printer couldn’t be paused or resumed.", error);
+		message(_("The printer couldn’t be paused or resumed."), error);
 	if (qw->win)
 		queue_refresh(qw);
 }
@@ -925,7 +926,7 @@ static void on_job_cancel(GtkButton *b, Queue *qw)
 		return;
 	int id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "job"));
 	if (cupsCancelJob2(CUPS_HTTP_DEFAULT, qw->printer, id, 0) != IPP_STATUS_OK)
-		message("The document couldn’t be deleted.", cupsLastErrorString());
+		message(_("The document couldn’t be deleted."), cupsLastErrorString());
 	queue_refresh(qw);
 }
 
@@ -943,7 +944,7 @@ static void on_job_hold(GtkButton *b, Queue *qw)
 	ippAddString(req, IPP_TAG_OPERATION, IPP_TAG_NAME, "requesting-user-name", NULL, cupsUser());
 	ippDelete(cupsDoRequest(CUPS_HTTP_DEFAULT, req, "/jobs/"));
 	if (cupsLastError() > IPP_STATUS_OK_CONFLICTING)
-		message("The document couldn’t be held or resumed.", cupsLastErrorString());
+		message(_("The document couldn’t be held or resumed."), cupsLastErrorString());
 	queue_refresh(qw);
 }
 
@@ -988,7 +989,7 @@ static void open_queue(const char *printer, const char *title)
 	gtk_box_pack_start(GTK_BOX(words), qw->state, FALSE, FALSE, 0);
 	gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(top), words, TRUE, TRUE, 0);
-	qw->pause = gtk_button_new_with_label("Pause Printer");
+	qw->pause = gtk_button_new_with_label(_("Pause Printer"));
 	gtk_widget_set_valign(qw->pause, GTK_ALIGN_CENTER);
 	g_signal_connect(qw->pause, "clicked", G_CALLBACK(on_pause), qw);
 	gtk_box_pack_end(GTK_BOX(top), qw->pause, FALSE, FALSE, 0);
@@ -1001,8 +1002,8 @@ static void open_queue(const char *printer, const char *title)
 	gtk_container_add(GTK_CONTAINER(scroll), qw->list);
 	gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-	qw->cancel_btn = gtk_button_new_with_label("Delete");
-	qw->hold = gtk_button_new_with_label("Hold");
+	qw->cancel_btn = gtk_button_new_with_label(_("Delete"));
+	qw->hold = gtk_button_new_with_label(_("Hold"));
 	g_signal_connect(qw->cancel_btn, "clicked", G_CALLBACK(on_job_cancel), qw);
 	g_signal_connect(qw->hold, "clicked", G_CALLBACK(on_job_hold), qw);
 	gtk_box_pack_start(GTK_BOX(bar), qw->cancel_btn, FALSE, FALSE, 0);
@@ -1081,9 +1082,9 @@ G_MODULE_EXPORT GtkWidget *printers_module_build(void)
 	GtkWidget *pm = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(pm), "linked");
 	GtkWidget *plus = gtk_button_new_with_label("+");
-	gtk_widget_set_tooltip_text(plus, "Add a printer");
+	gtk_widget_set_tooltip_text(plus, _("Add a printer"));
 	minus_btn = gtk_button_new_with_label("−");
-	gtk_widget_set_tooltip_text(minus_btn, "Delete the printer");
+	gtk_widget_set_tooltip_text(minus_btn, _("Delete the printer"));
 	g_signal_connect(plus, "clicked", G_CALLBACK(on_plus), NULL);
 	g_signal_connect(minus_btn, "clicked", G_CALLBACK(on_minus), NULL);
 	gtk_box_pack_start(GTK_BOX(pm), plus, FALSE, FALSE, 0);
@@ -1094,7 +1095,7 @@ G_MODULE_EXPORT GtkWidget *printers_module_build(void)
 
 	/* The one chosen */
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-	empty_note = note_new("Looking for printers…");
+	empty_note = note_new(_("Looking for printers…"));
 	gtk_widget_set_valign(empty_note, GTK_ALIGN_CENTER);
 	gtk_widget_set_no_show_all(empty_note, TRUE);
 	gtk_box_pack_start(GTK_BOX(right), empty_note, TRUE, TRUE, 0);
@@ -1109,11 +1110,11 @@ G_MODULE_EXPORT GtkWidget *printers_module_build(void)
 	gtk_label_set_line_wrap(GTK_LABEL(detail_name), TRUE);
 	gtk_style_context_add_class(gtk_widget_get_style_context(detail_name), "g4s-big");
 	gtk_box_pack_start(GTK_BOX(hv), detail_name, FALSE, FALSE, 0);
-	queue_btn = gtk_button_new_with_label("Open Print Queue…");
+	queue_btn = gtk_button_new_with_label(_("Open Print Queue…"));
 	gtk_widget_set_halign(queue_btn, GTK_ALIGN_START);
 	g_signal_connect(queue_btn, "clicked", G_CALLBACK(on_open_queue), NULL);
 	gtk_box_pack_start(GTK_BOX(hv), queue_btn, FALSE, FALSE, 0);
-	add_here_btn = gtk_button_new_with_label("Add Printer");
+	add_here_btn = gtk_button_new_with_label(_("Add Printer"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(add_here_btn), "suggested-action");
 	gtk_widget_set_halign(add_here_btn, GTK_ALIGN_START);
 	g_signal_connect(add_here_btn, "clicked", G_CALLBACK(on_add_here), NULL);
@@ -1124,9 +1125,9 @@ G_MODULE_EXPORT GtkWidget *printers_module_build(void)
 	GtkWidget *grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-	detail_place = detail_row(grid, 0, "Location:");
-	detail_kind = detail_row(grid, 1, "Kind:");
-	detail_status = detail_row(grid, 2, "Status:");
+	detail_place = detail_row(grid, 0, _("Location:"));
+	detail_kind = detail_row(grid, 1, _("Kind:"));
+	detail_status = detail_row(grid, 2, _("Status:"));
 	gtk_box_pack_start(GTK_BOX(detail_box), grid, FALSE, FALSE, 0);
 	/* (its parts shown now, and it shown or hidden by show_detail: no_show_all after show_all, which
 	 * does nothing to a widget that has it) */
@@ -1139,13 +1140,13 @@ G_MODULE_EXPORT GtkWidget *printers_module_build(void)
 	g = group_new(page, NULL);
 	default_combo = gtk_combo_box_text_new();
 	g_signal_connect(default_combo, "changed", G_CALLBACK(on_default), NULL);
-	group_row(g, "Default printer", default_combo);
+	group_row(g, _("Default printer"), default_combo);
 	paper_combo = combo_new((const char *const *)paper_names, paper_now(), G_CALLBACK(on_paper), NULL);
-	group_row(g, "Default paper size", paper_combo);
-	row_note(page, "Printers on your network that need no driver (AirPrint, IPP Everywhere, Mopria) are listed by "
-		       "themselves, and every program can print to them. Older printers' drivers are in the App Store.");
-	service_note = row_note(page, "Printing (CUPS) isn’t running. Restarting the Mac starts it; so does "
-				      "sudo rc-service cupsd start in Terminal.");
+	group_row(g, _("Default paper size"), paper_combo);
+	row_note(page, _("Printers on your network that need no driver (AirPrint, IPP Everywhere, Mopria) are listed by "
+		       "themselves, and every program can print to them. Older printers' drivers are in the App Store."));
+	service_note = row_note(page, _("Printing (CUPS) isn’t running. Restarting the Mac starts it; so does "
+				      "sudo rc-service cupsd start in Terminal."));
 	gtk_widget_set_no_show_all(service_note, TRUE);
 	show_detail();
 	printers_module_shown();

@@ -17,6 +17,7 @@
 
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 static GtkWidget *time_label, *date_label, *zone_label, *ntp_switch, *manual_row, *clock_switch, *region_combo, *city_combo;
 static GPtrArray *zones;            /* "Pacific/Auckland", sorted */
@@ -28,10 +29,10 @@ static gboolean filling;
 /* The menu bar clock's options: their keys, defaults and switches (24-hour's is
  * clock_switch). */
 static const struct { const char *key, *label; gboolean on; } clock_opts[] = {
-	{"show-clock", "Show the date and time in the menu bar", TRUE},
-	{"show-weekday", "Show the day of the week", TRUE},
-	{"show-date", "Show the date", FALSE},
-	{"flash-separators", "Flash the time separators", FALSE},
+	{"show-clock", N_("Show the date and time in the menu bar"), TRUE},
+	{"show-weekday", N_("Show the day of the week"), TRUE},
+	{"show-date", N_("Show the date"), FALSE},
+	{"flash-separators", N_("Flash the time separators"), FALSE},
 };
 static GtkWidget *clock_opt_switch[G_N_ELEMENTS(clock_opts)], *clock_preview;
 
@@ -42,7 +43,14 @@ static gboolean clock_opt(const char *key, gboolean fallback)
 	return kv_get_bool(kv, key, fallback);
 }
 
-static gboolean clock_24(void) { return clock_opt("24-hour", FALSE); }
+/* (English has no comma after the day here) */
+static gboolean day_in_english(void)
+{
+	const char *l = setlocale(LC_TIME, NULL);
+	return !l || g_str_has_prefix(l, "en") || *l == 'C' || !strcmp(l, "POSIX");
+}
+
+static gboolean clock_24(void) { return clock_opt("24-hour", g4_region_24h()); }
 
 /* What the menu bar shows, as g4-shell makes it. */
 static void clock_preview_update(GDateTime *now)
@@ -50,13 +58,13 @@ static void clock_preview_update(GDateTime *now)
 	if (!clock_preview)
 		return;
 	if (!clock_opt("show-clock", TRUE)) {
-		gtk_label_set_text(GTK_LABEL(clock_preview), "The menu bar shows no clock.");
+		gtk_label_set_text(GTK_LABEL(clock_preview), _("The menu bar shows no clock."));
 		return;
 	}
 	g_autofree char *fmt = g_strconcat(clock_opt("show-weekday", TRUE) ? "%a " : "", clock_opt("show-date", FALSE) ? "%-d %b " : "",
 					   clock_24() ? "%H:%M" : "%-I:%M %p", NULL);
 	g_autofree char *t = g_date_time_format(now, fmt);
-	g_autofree char *say = g_strdup_printf("The menu bar shows: %s", t);
+	g_autofree char *say = g_strdup_printf(_("The menu bar shows: %s"), t);
 	gtk_label_set_text(GTK_LABEL(clock_preview), say);
 }
 
@@ -113,7 +121,7 @@ static char *city_of(const char *z)
 {
 	const char *slash = strchr(z, '/');
 	if (!slash)
-		return g_strdup("Coordinated Universal Time");
+		return g_strdup(_("Coordinated Universal Time"));
 	g_autofree char *rest = g_strdup(slash + 1);
 	g_strdelimit(rest, "_", ' ');
 	g_auto(GStrv) parts = g_strsplit(rest, "/", -1);
@@ -144,7 +152,7 @@ static gboolean tick(gpointer u)
 		tz = g_time_zone_new_utc();
 	g_autoptr(GDateTime) now = g_date_time_new_now(tz);
 	g_autofree char *t = g_date_time_format(now, clock_24() ? "%H:%M:%S" : "%-I:%M:%S %p");
-	g_autofree char *d = g_date_time_format(now, "%A %-d %B %Y");
+	g_autofree char *d = day_in_english() ? g_date_time_format(now, "%A %-d %B %Y") : g4_date(now, G4_FULL);
 	g_autofree char *abbr = g_date_time_format(now, "%Z");
 	int offset = (int)(g_date_time_get_utc_offset(now) / G_TIME_SPAN_MINUTE);
 	g_autofree char *city = city_of(zone);
@@ -177,7 +185,7 @@ static void on_ntp_done(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("Network time couldn't be changed.", error);
+		message(_("Network time couldn't be changed."), error);
 	fill_ntp();
 }
 
@@ -194,7 +202,7 @@ static void on_set_done(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("The date and time couldn't be set.", error);
+		message(_("The date and time couldn't be set."), error);
 	tick(NULL);
 }
 
@@ -202,8 +210,8 @@ static void on_set_done(gboolean ok, const char *error, gpointer u)
 static void on_set_time(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
-	GtkWidget *d = gtk_dialog_new_with_buttons("Set Date & Time", GTK_WINDOW(settings_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Set", GTK_RESPONSE_OK, NULL);
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Set Date & Time"), GTK_WINDOW(settings_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Set"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	g_object_set(area, "margin", 16, "spacing", 10, NULL);
@@ -218,7 +226,7 @@ static void on_set_time(GtkButton *b, gpointer u)
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(m), g_date_time_get_minute(now));
 	gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(h), TRUE);
 	gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(m), TRUE);
-	gtk_box_pack_start(GTK_BOX(row), gtk_label_new("Time (24-hour):"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), gtk_label_new(_("Time (24-hour):")), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), h, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), gtk_label_new(":"), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), m, FALSE, FALSE, 0);
@@ -252,7 +260,7 @@ static void on_zone_done(gboolean ok, const char *error, gpointer u)
 		tick(NULL);
 	} else {
 		if (error)
-			message("The time zone couldn't be changed.", error);
+			message(_("The time zone couldn't be changed."), error);
 		/* The menus back to the zone this Mac has (not while someone is choosing again). */
 		datetime_shown();
 	}
@@ -383,26 +391,26 @@ GtkWidget *datetime_build(void)
 	gtk_box_pack_start(GTK_BOX(col), zone_label, FALSE, FALSE, 0);
 	group_add(g, col);
 
-	g = group_new(page, "Date & Time");
+	g = group_new(page, _("Date & Time"));
 	ntp_switch = switch_new(FALSE, G_CALLBACK(on_ntp), NULL);
-	group_row(g, "Set the date and time automatically", ntp_switch);
-	GtkWidget *set = gtk_button_new_with_label("Set…");
+	group_row(g, _("Set the date and time automatically"), ntp_switch);
+	GtkWidget *set = gtk_button_new_with_label(_("Set…"));
 	g_signal_connect(set, "clicked", G_CALLBACK(on_set_time), NULL);
-	manual_row = group_row(g, "Date and time", set);
-	row_note(page, "Automatically: from time servers on the internet (chrony), each time the Mac starts and every so often after.");
+	manual_row = group_row(g, _("Date and time"), set);
+	row_note(page, _("Automatically: from time servers on the internet (chrony), each time the Mac starts and every so often after."));
 
 	/* The menu bar's clock: the Mac's Clock tab. */
-	g = group_new(page, "Clock");
+	g = group_new(page, _("Clock"));
 	clock_switch = switch_new(FALSE, G_CALLBACK(on_24), NULL);
 	for (guint i = 0; i < G_N_ELEMENTS(clock_opts); i++) {
 		clock_opt_switch[i] = switch_new(clock_opts[i].on, G_CALLBACK(on_clock_opt), (gpointer)clock_opts[i].key);
-		group_row(g, clock_opts[i].label, clock_opt_switch[i]);
+		group_row(g, _(clock_opts[i].label), clock_opt_switch[i]);
 		if (i == 2)
-			group_row(g, "Use a 24-hour clock", clock_switch);
+			group_row(g, _("Use a 24-hour clock"), clock_switch);
 	}
 	clock_preview = row_note(page, "");
 
-	g = group_new(page, "Time Zone");
+	g = group_new(page, _("Time Zone"));
 	region_combo = gtk_combo_box_text_new();
 	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (guint i = 0; i < zones->len; i++) {
@@ -411,11 +419,11 @@ GtkWidget *datetime_build(void)
 			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(region_combo), r, r);
 	}
 	g_signal_connect(region_combo, "changed", G_CALLBACK(on_region), NULL);
-	group_row(g, "Region", region_combo);
+	group_row(g, _("Region"), region_combo);
 	city_combo = gtk_combo_box_text_new();
 	g_signal_connect(city_combo, "changed", G_CALLBACK(on_city), NULL);
-	group_row(g, "Closest city", city_combo);
-	row_note(page, "Changing the date, time or time zone needs an administrator's password: the lock below asks for it once.");
+	group_row(g, _("Closest city"), city_combo);
+	row_note(page, _("Changing the date, time or time zone needs an administrator's password: the lock below asks for it once."));
 	gtk_widget_show_all(page);
 	datetime_shown();
 	return page;

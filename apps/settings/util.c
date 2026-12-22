@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 char *config_path(const char *name)
 {
@@ -117,9 +118,9 @@ static void on_finished(GObject *o, GAsyncResult *res, gpointer u)
 		/* pkexec: the password window was closed. Nothing to say. */
 		job->done(FALSE, NULL, job->data);
 	} else if (status == 127) {
-		job->done(FALSE, "You aren't allowed to change this setting. An administrator of this Mac can.", job->data);
+		job->done(FALSE, _("You aren't allowed to change this setting. An administrator of this Mac can."), job->data);
 	} else {
-		const char *why = text && *text ? text : e ? e->message : "It stopped without saying why.";
+		const char *why = text && *text ? text : e ? e->message : _("It stopped without saying why.");
 		/* The helper's messages start "g4-settings-helper: ": the part after is for people. */
 		const char *colon = g_str_has_prefix(why, "g4-settings-helper: ") ? why + strlen("g4-settings-helper: ") : why;
 		job->done(FALSE, colon, job->data);
@@ -178,8 +179,8 @@ void shell_wallpaper(const char *file) { root_string("_G4_WALLPAPER", file); }
 char *say_duration(int s)
 {
 	if (s < 60)
-		return g_strdup_printf("%d second%s", s, s == 1 ? "" : "s");
+		return g_strdup_printf(P_("%d second", "%d seconds", s), s);
 	if (s < 3600 || s % 3600)
-		return g_strdup_printf("%d minute%s", s / 60, s / 60 == 1 ? "" : "s");
-	return g_strdup_printf("%d hour%s", s / 3600, s / 3600 == 1 ? "" : "s");
+		return g_strdup_printf(P_("%d minute", "%d minutes", s / 60), s / 60);
+	return g_strdup_printf(P_("%d hour", "%d hours", s / 3600), s / 3600);
 }

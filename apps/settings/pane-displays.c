@@ -20,6 +20,7 @@
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 typedef struct {
 	char name[32];          /* LVDS-1 */
@@ -47,13 +48,13 @@ static gboolean filling;                /* setting the controls from X: not a pe
 static const char *connector_label(const char *name)
 {
 	if (g_str_has_prefix(name, "VGA"))
-		return "VGA Display";
+		return _("VGA Display");
 	if (g_str_has_prefix(name, "DVI"))
-		return "DVI Display";
+		return _("DVI Display");
 	if (g_str_has_prefix(name, "HDMI"))
-		return "HDMI Display";
+		return _("HDMI Display");
 	if (g_str_has_prefix(name, "DP") || g_str_has_prefix(name, "DisplayPort"))
-		return "DisplayPort Display";
+		return _("DisplayPort Display");
 	if (g_str_has_prefix(name, "TV") || g_str_has_prefix(name, "S-video") || g_str_has_prefix(name, "Composite"))
 		return "TV";
 	return NULL;
@@ -142,7 +143,7 @@ static void read_screens(gboolean probe)
 		g_strlcpy(s->name, o->name, sizeof s->name);
 		s->builtin = output_is_builtin(o->name);
 		if (s->builtin)
-			g_strlcpy(s->label, "Built-in Display", sizeof s->label);
+			g_strlcpy(s->label, _("Built-in Display"), sizeof s->label);
 		else if (!edid_name(res->outputs[i], s->label, sizeof s->label))
 			g_strlcpy(s->label, connector_label(o->name) ? connector_label(o->name) : o->name, sizeof s->label);
 		s->sizes = g_array_new(FALSE, FALSE, 2 * sizeof(int));
@@ -175,7 +176,7 @@ static void read_screens(gboolean probe)
 	for (int i = 0; panel && i < n_screens; i++)
 		if (g_str_has_prefix(screens[i].name, panel)) {
 			screens[i].builtin = TRUE;
-			g_strlcpy(screens[i].label, "Built-in Display", sizeof screens[i].label);
+			g_strlcpy(screens[i].label, _("Built-in Display"), sizeof screens[i].label);
 			break;
 		}
 	if (selected >= n_screens)
@@ -213,8 +214,8 @@ static void fill(void);
 
 static void on_keep_tick_label(GtkWidget *label, int left)
 {
-	g_autofree char *s = g_strdup_printf("If you don't answer, the screens go back as they were in %d second%s.", left,
-					     left == 1 ? "" : "s");
+	g_autofree char *s = g_strdup_printf(P_("If you don't answer, the screens go back as they were in %d second.",
+						"If you don't answer, the screens go back as they were in %d seconds.", left), left);
 	gtk_label_set_text(GTK_LABEL(label), s);
 }
 
@@ -235,7 +236,7 @@ static void change(const ScreenLayout *want, gboolean ask)
 	ScreenLayout before = cur;
 	g_autofree char *error = NULL;
 	if (!layout_apply(dpy, want, &error)) {
-		message("The screens couldn't be set that way.", error);
+		message(_("The screens couldn't be set that way."), error);
 		layout_apply(dpy, &before, &error);
 		read_screens(FALSE);
 		fill();
@@ -247,8 +248,8 @@ static void change(const ScreenLayout *want, gboolean ask)
 		while (gtk_events_pending())
 			gtk_main_iteration();
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(settings_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Keep these display settings?");
-		gtk_window_set_title(GTK_WINDOW(d), "Keep Display Settings");
+						      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, _("Keep these display settings?"));
+		gtk_window_set_title(GTK_WINDOW(d), _("Keep Display Settings"));
 		gtk_window_set_position(GTK_WINDOW(d), GTK_WIN_POS_CENTER);
 		GtkWidget *area = gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d));
 		GtkWidget *label = gtk_label_new("");
@@ -257,8 +258,8 @@ static void change(const ScreenLayout *want, gboolean ask)
 		g_object_set_data(G_OBJECT(d), "label", label);
 		keep_left = 15;
 		on_keep_tick_label(label, keep_left);
-		gtk_dialog_add_button(GTK_DIALOG(d), "Go Back", GTK_RESPONSE_CANCEL);
-		GtkWidget *k = gtk_dialog_add_button(GTK_DIALOG(d), "Keep", GTK_RESPONSE_OK);
+		gtk_dialog_add_button(GTK_DIALOG(d), _("Go Back"), GTK_RESPONSE_CANCEL);
+		GtkWidget *k = gtk_dialog_add_button(GTK_DIALOG(d), _("Keep"), GTK_RESPONSE_OK);
 		gtk_style_context_add_class(gtk_widget_get_style_context(k), "suggested-action");
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 		guint t = g_timeout_add_seconds(1, keep_tick, d);
@@ -383,8 +384,8 @@ static void on_mirror(GtkToggleButton *b, gpointer u)
 			}
 		}
 		if (!bw) {
-			message("These screens have no size in common, so they can't show the same picture.",
-				"Put them side by side instead.");
+			message(_("These screens have no size in common, so they can't show the same picture."),
+				_("Put them side by side instead."));
 			filling = TRUE;
 			gtk_toggle_button_set_active(b, FALSE);
 			filling = FALSE;
@@ -767,7 +768,7 @@ static void on_helper_brightness(gboolean ok, const char *error, gpointer u)
 	static gboolean said;
 	if (!ok && error && !said) {
 		said = TRUE;
-		message("The brightness couldn't be changed.", error);
+		message(_("The brightness couldn't be changed."), error);
 	}
 }
 
@@ -846,7 +847,7 @@ static gboolean clock_24(void)
 {
 	g_autofree char *f = config_path("clock");
 	g_autoptr(KvFile) kv = kv_load(f, NULL);
-	return kv_get_bool(kv, "24-hour", FALSE);
+	return kv_get_bool(kv, "24-hour", g4_region_24h());
 }
 
 static void fill_times(GtkWidget *combo)
@@ -858,7 +859,7 @@ static void fill_times(GtkWidget *combo)
 		if (h24)
 			g_snprintf(text, sizeof text, "%02d:%02d", m / 60, m % 60);
 		else
-			g_snprintf(text, sizeof text, "%d:%02d %s", (m / 60 + 11) % 12 + 1, m % 60, m < 720 ? "am" : "pm");
+			g_snprintf(text, sizeof text, "%d:%02d %s", (m / 60 + 11) % 12 + 1, m % 60, m < 720 ? C_("morning", "am") : C_("afternoon", "pm"));
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), id, text);
 	}
 }
@@ -1025,14 +1026,14 @@ GtkWidget *displays_build(void)
 	GtkWidget *page = page_box = page_new();
 	int ev, er;
 	if (!XRRQueryExtension(dpy, &ev, &er)) {
-		group_row(group_new(page, NULL), "This screen can't be changed: X has no RandR.", NULL);
+		group_row(group_new(page, NULL), _("This screen can't be changed: X has no RandR."), NULL);
 		return page;
 	}
 
 	/* Arrangement (two screens or more) */
 	arrange_group = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_box_pack_start(GTK_BOX(page), arrange_group, FALSE, FALSE, 0);
-	GtkWidget *g = group_new(arrange_group, "Arrangement");
+	GtkWidget *g = group_new(arrange_group, _("Arrangement"));
 	arrange = gtk_drawing_area_new();
 	gtk_widget_set_size_request(arrange, -1, 190);
 	gtk_widget_add_events(arrange, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
@@ -1041,54 +1042,54 @@ GtkWidget *displays_build(void)
 	g_signal_connect(arrange, "motion-notify-event", G_CALLBACK(on_arrange_motion), NULL);
 	g_signal_connect(arrange, "button-release-event", G_CALLBACK(on_arrange_release), NULL);
 	group_add(g, arrange);
-	mirror_check = gtk_check_button_new_with_label("Mirror displays: show the same picture on each");
+	mirror_check = gtk_check_button_new_with_label(_("Mirror displays: show the same picture on each"));
 	g_signal_connect(mirror_check, "toggled", G_CALLBACK(on_mirror), NULL);
 	group_add(g, mirror_check);
 	which_combo = gtk_combo_box_text_new();
 	g_signal_connect(which_combo, "changed", G_CALLBACK(on_which), NULL);
-	group_row(g, "Change the size of", which_combo);
-	row_note(arrange_group, "Drag a display to put it where it sits beside the other. Click one to change its size below. "
-				"The white bar marks the main display, with the menu bar and the Dock: drag it to another display to move them there.");
+	group_row(g, _("Change the size of"), which_combo);
+	row_note(arrange_group, _("Drag a display to put it where it sits beside the other. Click one to change its size below. "
+				"The white bar marks the main display, with the menu bar and the Dock: drag it to another display to move them there."));
 
 	/* The screen's size and refresh */
-	g = group_new(page, "Resolution");
+	g = group_new(page, _("Resolution"));
 	size_combo = gtk_combo_box_text_new();
 	g_signal_connect(size_combo, "changed", G_CALLBACK(on_size), NULL);
-	group_row(g, "Resolution", size_combo);
+	group_row(g, _("Resolution"), size_combo);
 	rate_combo = gtk_combo_box_text_new();
 	g_signal_connect(rate_combo, "changed", G_CALLBACK(on_rate), NULL);
-	group_row(g, "Refresh rate", rate_combo);
-	GtkWidget *detect = gtk_button_new_with_label("Detect Displays");
+	group_row(g, _("Refresh rate"), rate_combo);
+	GtkWidget *detect = gtk_button_new_with_label(_("Detect Displays"));
 	g_signal_connect(detect, "clicked", G_CALLBACK(on_detect), NULL);
 	GtkWidget *drow = group_row(g, NULL, detect);
-	gtk_box_pack_start(GTK_BOX(drow), note_new("A screen plugged in shows here; if it doesn't, detect it."), TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(drow), note_new(_("A screen plugged in shows here; if it doesn't, detect it.")), TRUE, TRUE, 0);
 
 	/* Brightness */
 	bright_group = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_box_pack_start(GTK_BOX(page), bright_group, FALSE, FALSE, 0);
 	find_backlight();
-	g = group_new(bright_group, "Built-in Display");
-	group_row(g, "Brightness", slider_new(1, MAX(bright_max, 2), 1, NULL, NULL, &bright_scale));
+	g = group_new(bright_group, _("Built-in Display"));
+	group_row(g, _("Brightness"), slider_new(1, MAX(bright_max, 2), 1, NULL, NULL, &bright_scale));
 	g_signal_connect(bright_scale, "value-changed", G_CALLBACK(on_bright), NULL);
 
 	/* Night tint */
-	g = group_new(page, "Night Tint");
-	const char *modes[] = {"Off", "On", "Scheduled", NULL};
+	g = group_new(page, _("Night Tint"));
+	const char *modes[] = {N_("Off"), N_("On"), N_("Scheduled"), NULL};
 	tint_combo = combo_new(modes, 0, G_CALLBACK(on_tint_combo), NULL);
-	group_row(g, "Warmer colours after dark", tint_combo);
+	group_row(g, _("Warmer colours after dark"), tint_combo);
 	tint_hours = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	from_combo = gtk_combo_box_text_new();
 	to_combo = gtk_combo_box_text_new();
 	fill_times(from_combo);
 	fill_times(to_combo);
-	gtk_box_pack_start(GTK_BOX(tint_hours), gtk_label_new("From"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tint_hours), gtk_label_new(_("From")), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tint_hours), from_combo, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(tint_hours), gtk_label_new("to"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(tint_hours), gtk_label_new(_("to")), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(tint_hours), to_combo, FALSE, FALSE, 0);
 	g_signal_connect(from_combo, "changed", G_CALLBACK(on_tint_combo), NULL);
 	g_signal_connect(to_combo, "changed", G_CALLBACK(on_tint_combo), NULL);
-	hours_row = group_row(g, "Hours", tint_hours);
-	group_row(g, "Warmth", slider_new(0, 100, 1, "Less warm", "More warm", &tint_scale));
+	hours_row = group_row(g, _("Hours"), tint_hours);
+	group_row(g, _("Warmth"), slider_new(0, 100, 1, _("Less warm"), _("More warm"), &tint_scale));
 	g_signal_connect(tint_scale, "value-changed", G_CALLBACK(on_tint_scale), NULL);
 
 	g_signal_connect(gdk_screen_get_default(), "monitors-changed", G_CALLBACK(on_monitors_changed), NULL);

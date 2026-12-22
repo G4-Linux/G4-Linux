@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 #define LOCK_HEADER \
 	"# The lock screen and screen saver (g4-lock), from System Settings. What each\n" \
@@ -47,8 +48,8 @@ int lock_seconds(KvFile *kv, const char *key, int unit, int fallback)
 /* ---- Require the password ---- */
 
 static const int pass_after[] = {0, 5, 60, 300, 900, 3600, -1};
-static const char *pass_labels[] = {"Immediately", "After 5 seconds", "After 1 minute", "After 5 minutes",
-				    "After 15 minutes", "After 1 hour", "Never", NULL};
+static const char *pass_labels[] = {N_("Immediately"), N_("After 5 seconds"), N_("After 1 minute"), N_("After 5 minutes"),
+				    N_("After 15 minutes"), N_("After 1 hour"), N_("Never"), NULL};
 
 static void on_password(GtkComboBox *c, gpointer u)
 {
@@ -85,7 +86,7 @@ void password_combo_fill(GtkWidget *c)
 	/* The live disc's account has no password to ask for. */
 	gtk_widget_set_sensitive(c, !live_cd());
 	if (live_cd())
-		gtk_widget_set_tooltip_text(c, "On the live disc there's no password, so the screen isn't locked by itself.");
+		gtk_widget_set_tooltip_text(c, _("On the live disc there's no password, so the screen isn't locked by itself."));
 }
 
 /* ---- The savers ---- */
@@ -134,8 +135,8 @@ static void read_savers(void)
 	savers = g_ptr_array_new_with_free_func((GDestroyNotify)saver_free);
 	Saver *b = g_new0(Saver, 1);
 	b->name = g_strdup("blank");
-	b->title = g_strdup("Black screen");
-	b->comment = g_strdup("No screen saver: the screen just goes black.");
+	b->title = g_strdup(_("Black screen"));
+	b->comment = g_strdup(_("No screen saver: the screen just goes black."));
 	g_ptr_array_add(savers, b);
 	g_autofree char *dir = saver_dir();
 	g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
@@ -211,7 +212,7 @@ static void on_saver_exit(GPid pid, int status, gpointer u)
 	}
 	/* 3: "I can't run here" (no 3D, say). */
 	if (WIFEXITED(status) && WEXITSTATUS(status) == 3)
-		gtk_label_set_text(GTK_LABEL(preview_note), "This screen saver can't run here (it needs 3D graphics): the screen goes black instead.");
+		gtk_label_set_text(GTK_LABEL(preview_note), _("This screen saver can't run here (it needs 3D graphics): the screen goes black instead."));
 	gtk_widget_queue_draw(preview);
 }
 
@@ -297,7 +298,7 @@ static gboolean on_preview_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_paint(cr);
 	const Saver *s = chosen_saver();
 	if (!preview_win && s && !strcmp(s->name, "blank")) {
-		PangoLayout *l = gtk_widget_create_pango_layout(w, "The screen goes black");
+		PangoLayout *l = gtk_widget_create_pango_layout(w, _("The screen goes black"));
 		int tw, th;
 		pango_layout_get_pixel_size(l, &tw, &th);
 		cairo_set_source_rgba(cr, 1, 1, 1, .45);
@@ -337,8 +338,8 @@ static void on_saver(GtkListBox *l, GtkListBoxRow *row, gpointer u)
 }
 
 static const int start_after[] = {0, 1, 2, 5, 10, 20, 30, 60};
-static const char *start_labels[] = {"Never", "After 1 minute", "After 2 minutes", "After 5 minutes", "After 10 minutes",
-				     "After 20 minutes", "After 30 minutes", "After 1 hour", NULL};
+static const char *start_labels[] = {N_("Never"), N_("After 1 minute"), N_("After 2 minutes"), N_("After 5 minutes"), N_("After 10 minutes"),
+				     N_("After 20 minutes"), N_("After 30 minutes"), N_("After 1 hour"), NULL};
 
 static void on_start(GtkComboBox *c, gpointer u)
 {
@@ -432,7 +433,7 @@ GtkWidget *lock_build(void)
 {
 	GtkWidget *page = page_new();
 
-	GtkWidget *g = group_new(page, "Screen Saver");
+	GtkWidget *g = group_new(page, _("Screen Saver"));
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -457,22 +458,22 @@ GtkWidget *lock_build(void)
 	gtk_box_pack_start(GTK_BOX(row), right, FALSE, FALSE, 0);
 	group_add(g, row);
 	start_combo = combo_new(start_labels, 0, G_CALLBACK(on_start), NULL);
-	group_row(g, "Start the screen saver", start_combo);
+	group_row(g, _("Start the screen saver"), start_combo);
 	battery_switch = switch_new(FALSE, G_CALLBACK(on_switch), (gpointer) "saver-on-battery");
-	group_row(g, "Show it on battery too", battery_switch);
-	row_note(page, "On battery the screen just goes black, to save power, unless you choose to show the screen saver too.");
+	group_row(g, _("Show it on battery too"), battery_switch);
+	row_note(page, _("On battery the screen just goes black, to save power, unless you choose to show the screen saver too."));
 
-	g = group_new(page, "Lock");
+	g = group_new(page, _("Lock"));
 	lock_pass = password_combo_new();
-	group_row(g, "Require the password", lock_pass);
+	group_row(g, _("Require the password"), lock_pass);
 	lid_switch = switch_new(FALSE, G_CALLBACK(on_switch), (gpointer) "lock-on-lid");
-	group_row(g, "Lock when the lid closes", lid_switch);
-	GtkWidget *now = gtk_button_new_with_label("Lock Screen Now");
+	group_row(g, _("Lock when the lid closes"), lid_switch);
+	GtkWidget *now = gtk_button_new_with_label(_("Lock Screen Now"));
 	g_signal_connect(now, "clicked", G_CALLBACK(on_lock_now), NULL);
 	group_row(g, NULL, now);
-	row_note(page, "The password is asked for once the screen saver has started or the display has turned off.");
+	row_note(page, _("The password is asked for once the screen saver has started or the display has turned off."));
 	if (live_cd())
-		row_note(page, "On the live disc there's no password, so the screen isn't locked by itself.");
+		row_note(page, _("On the live disc there's no password, so the screen isn't locked by itself."));
 	lock_shown();
 	return page;
 }

@@ -6,6 +6,7 @@
 #include "settings.h"
 
 #include <gmodule.h>
+#include "g4tr.h"
 
 #ifndef PRINTERS_MODULE
 #define PRINTERS_MODULE "/usr/lib/g4-settings/g4-settings-printers.so"
@@ -43,7 +44,7 @@ GtkWidget *printers_build(void)
 		return m_build();
 	GtkWidget *page = page_new();
 	GtkWidget *g = group_new(page, NULL);
-	group_row(g, "Printing isn’t installed on this Mac.", NULL);
+	group_row(g, _("Printing isn’t installed on this Mac."), NULL);
 	return page;
 }
 

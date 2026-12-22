@@ -11,12 +11,13 @@
 #include "settings.h"
 
 #include <string.h>
+#include "g4tr.h"
 
 static const char *modes[] = {"highest", "automatic", "reduced"};
-static const char *mode_names[] = {"Highest", "Automatic", "Reduced"};
-static const char *mode_says[] = {"Full speed, always: the processor and graphics at their fastest.",
-				  "Fast when busy, cool and quiet when not.",
-				  "Slowest and coolest: the battery lasts longest."};
+static const char *mode_names[] = {N_("Highest"), N_("Automatic"), N_("Reduced")};
+static const char *mode_says[] = {N_("Full speed, always: the processor and graphics at their fastest."),
+				  N_("Fast when busy, cool and quiet when not."),
+				  N_("Slowest and coolest: the battery lasts longest.")};
 
 static GtkWidget *radios[2][3], *status, *service_note, *sleep_scale, *sleep_value, *pass_combo;
 static GtkWidget *battery_switch, *percent_switch;
@@ -57,7 +58,7 @@ static void on_set(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	if (!ok && error)
-		message("Energy Saver's setting couldn't be changed.", error);
+		message(_("Energy Saver's setting couldn't be changed."), error);
 	fill_modes();
 }
 
@@ -97,9 +98,9 @@ static gboolean fill_status(gpointer u)
 			charging = g_file_get_contents(sf, &st, NULL, NULL) && g_str_has_prefix(st, "Charging");
 		}
 	}
-	g_autofree char *s = pc < 0 ? g_strdup("Power source: Power Adapter")
-			     : g_strdup_printf("Power source: %s. Battery %.0f%%%s", ac ? "Power Adapter" : "Battery", pc,
-					       charging ? ", charging" : ac && pc > 98 ? ", charged" : "");
+	g_autofree char *s = pc < 0 ? g_strdup(_("Power source: Power Adapter"))
+			     : g_strdup_printf(_("Power source: %s. Battery %.0f%%%s"), ac ? _("Power Adapter") : _("Battery"), pc,
+					       charging ? _(", charging") : ac && pc > 98 ? _(", charged") : "");
 	gtk_label_set_text(GTK_LABEL(status), s);
 	return G_SOURCE_CONTINUE;
 }
@@ -109,7 +110,7 @@ static gboolean fill_status(gpointer u)
 static void show_sleep_value(int i)
 {
 	int m = sleeps[i];
-	g_autofree char *s = m ? say_duration(m * 60) : g_strdup("Never");
+	g_autofree char *s = m ? say_duration(m * 60) : g_strdup(_("Never"));
 	gtk_label_set_text(GTK_LABEL(sleep_value), s);
 }
 
@@ -179,25 +180,25 @@ GtkWidget *energy_build(void)
 	gtk_widget_set_margin_top(status, 12);
 	gtk_box_pack_start(GTK_BOX(page), status, FALSE, FALSE, 0);
 	for (int k = 0; k < 2; k++) {
-		GtkWidget *g = group_new(page, k ? "On Battery" : "On Power Adapter");
+		GtkWidget *g = group_new(page, k ? _("On Battery") : _("On Power Adapter"));
 		for (int i = 0; i < 3; i++) {
 			GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-			radios[k][i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(radios[k][0]), mode_names[i])
-					 : gtk_radio_button_new_with_label(NULL, mode_names[i]);
+			radios[k][i] = i ? gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(radios[k][0]), _(mode_names[i]))
+					 : gtk_radio_button_new_with_label(NULL, _(mode_names[i]));
 			gtk_box_pack_start(GTK_BOX(box), radios[k][i], FALSE, FALSE, 0);
-			GtkWidget *n = note_new(mode_says[i]);
+			GtkWidget *n = note_new(_(mode_says[i]));
 			gtk_widget_set_margin_start(n, 24);
 			gtk_box_pack_start(GTK_BOX(box), n, FALSE, FALSE, 0);
 			g_signal_connect(radios[k][i], "toggled", G_CALLBACK(on_mode), GINT_TO_POINTER(k * 3 + i));
 			group_add(g, box);
 		}
 	}
-	service_note = row_note(page, "Energy Saver's service (g4-power) isn't running: these apply once it starts.");
+	service_note = row_note(page, _("Energy Saver's service (g4-power) isn't running: these apply once it starts."));
 	gtk_widget_set_no_show_all(service_note, TRUE);
 
-	GtkWidget *g = group_new(page, "Display");
+	GtkWidget *g = group_new(page, _("Display"));
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-	GtkWidget *sl = slider_new(0, G_N_ELEMENTS(sleeps) - 1, 1, "1 min", "Never", &sleep_scale);
+	GtkWidget *sl = slider_new(0, G_N_ELEMENTS(sleeps) - 1, 1, _("1 min"), _("Never"), &sleep_scale);
 	for (guint i = 0; i < G_N_ELEMENTS(sleeps); i++)
 		gtk_scale_add_mark(GTK_SCALE(sleep_scale), i, GTK_POS_BOTTOM, NULL);
 	sleep_value = gtk_label_new("");
@@ -205,18 +206,18 @@ GtkWidget *energy_build(void)
 	gtk_label_set_xalign(GTK_LABEL(sleep_value), 1);
 	gtk_box_pack_start(GTK_BOX(row), sl, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(row), sleep_value, FALSE, FALSE, 0);
-	group_row(g, "Turn the display off after", row);
+	group_row(g, _("Turn the display off after"), row);
 	g_signal_connect(sleep_scale, "value-changed", G_CALLBACK(on_sleep), NULL);
 	pass_combo = password_combo_new();
-	group_row(g, "Require the password", pass_combo);
-	row_note(page, "The display dims 15 seconds before it turns off; any key or the trackpad wakes it. "
-		       "The password is asked for after the display turns off or the screen saver starts.");
+	group_row(g, _("Require the password"), pass_combo);
+	row_note(page, _("The display dims 15 seconds before it turns off; any key or the trackpad wakes it. "
+		       "The password is asked for after the display turns off or the screen saver starts."));
 
-	g = group_new(page, "Menu Bar");
+	g = group_new(page, _("Menu Bar"));
 	battery_switch = switch_new(TRUE, G_CALLBACK(on_menubar), "battery");
-	group_row(g, "Show battery status in the menu bar", battery_switch);
+	group_row(g, _("Show battery status in the menu bar"), battery_switch);
 	percent_switch = switch_new(FALSE, G_CALLBACK(on_menubar), "battery-percentage");
-	group_row(g, "Show the percentage", percent_switch);
+	group_row(g, _("Show the percentage"), percent_switch);
 	energy_shown();
 	return page;
 }
