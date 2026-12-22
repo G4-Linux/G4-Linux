@@ -87,6 +87,7 @@ typedef struct Job {
 	gboolean dest_fat, dest_dos;    /* its disk is FAT; is any format with DOS's rules for names */
 	gboolean flushing;
 	GHashTable *seen;               /* a move to another disk: each file read, as it was (see seen_note) */
+	GHashTable *seen_there;         /* ... and each read from a server: its date, by its address */
 	char **mounts;                  /* where disks are mounted, as the job began */
 	GPtrArray *settle;              /* Pending: moved to another disk, their originals still to go */
 	GArray *disks;                  /* DiskFd: the disks written to by a move */
@@ -723,13 +724,22 @@ static GPtrArray *children_of(GFile *dir, GCancellable *cancel, GError **err)
 	return a;
 }
 
+/* F's path, where F is on a disk of this computer; else NULL. g_file_peek_path isn't enough:
+ * gvfs shows each server it is connected to as a folder as well (its FUSE, under
+ * /run/user/UID/gvfs), and there a lock is seen by this computer alone, a file's number can
+ * change while nothing happens to it, and syncfs says yes to everything. */
+static const char *disk_path(GFile *f)
+{
+	return g_file_is_native(f) ? g_file_peek_path(f) : NULL;
+}
+
 /* g_file_delete, but straight to the disk where F is on one: through GIO each file would
  * also be told, over D-Bus, to gvfs's store of metadata:: attributes, which nothing here
  * uses. In a job of thousands of small files that is nearly all of the time. */
 static gboolean remove_file(GFile *f, GCancellable *cancel, GError **err)
 {
-	const char *p = g_file_peek_path(f);
-	if (!p || !g_file_is_native(f))
+	const char *p = disk_path(f);
+	if (!p)
 		return g_file_delete(f, cancel, err);
 	if (g_cancellable_set_error_if_cancelled(cancel, err))
 		return FALSE;
@@ -763,12 +773,26 @@ static gboolean seen_equal(gconstpointer a, gconstpointer b)
 	return x->ino == y->ino && x->dev == y->dev;
 }
 
+static guint64 modified_at(GFile *f)
+{
+	GFileInfo *i = g_file_query_info(f, "time::modified", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	guint64 t = i ? g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED) : 0;
+	g_clear_object(&i);
+	return t;
+}
+
 static void seen_note(Job *j, GFile *f)
 {
-	const char *p = g_file_peek_path(f);
+	const char *p = disk_path(f);
 	struct stat st;
 	struct timespec now;
-	if (!j->seen || !p || lstat(p, &st))
+	if (!j->seen)
+		return;
+	if (!p) {                       /* (on a server: its date is all there is to go by) */
+		g_hash_table_insert(j->seen_there, g_file_get_uri(f), GUINT_TO_POINTER((guint)modified_at(f)));
+		return;
+	}
+	if (lstat(p, &st))
 		return;
 	/* Changed this very moment: another change in the same tick of the kernel's clock
 	 * would look the same, so let it pass. */
@@ -793,11 +817,18 @@ static void seen_note(Job *j, GFile *f)
 
 static gboolean seen_unchanged(Job *j, GFile *f)
 {
-	const char *p = g_file_peek_path(f);
+	const char *p = disk_path(f);
 	struct stat st;
-	if (!p)
-		return TRUE;            /* (on a server: its size and date are all there is) */
-	if (!j->seen || lstat(p, &st))
+	if (!j->seen)
+		return FALSE;
+	if (!p) {
+		char *uri = g_file_get_uri(f);
+		gpointer date;
+		gboolean same = g_hash_table_lookup_extended(j->seen_there, uri, NULL, &date) && GPOINTER_TO_UINT(date) == (guint)modified_at(f);
+		g_free(uri);
+		return same;
+	}
+	if (lstat(p, &st))
 		return FALSE;
 	Seen k = {.dev = st.st_dev, .ino = st.st_ino}, *s = g_hash_table_lookup(j->seen, &k);
 	return s && (s->sec == G_MININT64 || (s->sec == st.st_ctim.tv_sec && s->nsec == st.st_ctim.tv_nsec));
@@ -814,7 +845,7 @@ static GFile *twin_of(GFile *kid, GFile *dir)
 static guint64 dev_of(GFile *f)
 {
 	struct stat st;
-	const char *p = g_file_peek_path(f);
+	const char *p = disk_path(f);
 	return p && !lstat(p, &st) ? (guint64)st.st_dev : 0;
 }
 
@@ -830,7 +861,7 @@ static gboolean twin_whole(Job *j, GFile *a, GFile *b, guint64 dev)
 	if (!is_dir(b))
 		return FALSE;
 	GPtrArray *kids = children_of(a, NULL, NULL);
-	const char *p = g_file_peek_path(a);
+	const char *p = disk_path(a);
 	gboolean all = kids && (!kids->len || !p || !access(p, W_OK | X_OK));
 	for (guint i = 0; all && i < kids->len; i++) {
 		GFile *t = twin_of(kids->pdata[i], b);
@@ -848,7 +879,7 @@ static gboolean remove_twin(Job *j, GFile *a, GFile *b, guint64 dev)
 		return FALSE;
 	if (!is_dir(a)) {
 		struct stat st = {0};
-		const char *p = g_file_peek_path(a);
+		const char *p = disk_path(a);
 		if (!same_file(a, b) || !seen_unchanged(j, a) || (p && lstat(p, &st)) || !remove_file(a, NULL, NULL))
 			return FALSE;
 		if (st.st_nlink > 1) {  /* (which changed the file's other links' time) */
@@ -1024,7 +1055,7 @@ static gboolean has_tag(char **tags, const char *name)
 /* A Mac's tags on SRC become ours on its copy, DST (where the disk can keep them). */
 static void carry_mac_tags(GFile *src, GFile *dst)
 {
-	const char *p = g_file_peek_path(src), *q = g_file_peek_path(dst);
+	const char *p = disk_path(src), *q = disk_path(dst);
 	gboolean bad;
 	GPtrArray *tags = p && q ? mac_tags(p, &bad) : NULL;
 	if (!tags)
@@ -1065,7 +1096,7 @@ static gboolean attr_kept(const char *path, GFile *b, const char *name, gboolean
 		return TRUE;                    /* (security., system., trusted.: this Mac's own) */
 	if (attr_trivial(name, "", 0))
 		return TRUE;
-	const char *bp = g_file_peek_path(b);
+	const char *bp = disk_path(b);
 	if (!strcmp(name, MAC_TAGS)) {
 		gboolean bad;
 		GPtrArray *tags = mac_tags(path, &bad);
@@ -1192,7 +1223,7 @@ static gboolean mac_disk_ours(const char *root, const char *id)
 /* SRC has been copied to DST: if that was off a Mac disk, for mac_note at the end. */
 static void mac_copied(Job *j, GFile *src, GFile *dst)
 {
-	const char *p = g_file_peek_path(src);
+	const char *p = disk_path(src);
 	if (j->mac_id || j->kind != OP_COPY || !p || !part_unseen(p))
 		return;
 	GFile *to = g_file_get_parent(dst);
@@ -1231,7 +1262,7 @@ static void mac_note(Job *j)
  * *UNSEEN: it may lack a part of A that can't be seen. */
 static gboolean details_kept(GFile *a, GFile *b, gboolean *unseen)
 {
-	const char *p = g_file_peek_path(a);
+	const char *p = disk_path(a);
 	if (!p)
 		return TRUE;                    /* (on a server: none that could be asked for) */
 	if (part_unseen(p)) {
@@ -1288,7 +1319,7 @@ static char **mounts_now(void)
 /* F's path with no links in the folders above it, as mounts are listed. */
 static char *true_path(GFile *f)
 {
-	const char *p = g_file_peek_path(f);
+	const char *p = disk_path(f);
 	char *dir = p ? g_path_get_dirname(p) : NULL, *b = p ? g_path_get_basename(p) : NULL;
 	char *real = dir ? realpath(dir, NULL) : NULL, *r = real ? g_build_filename(real, b, NULL) : NULL;
 	free(real);
@@ -1315,7 +1346,7 @@ static const char *mount_in(Job *j, GFile *f, gboolean at)
 static gboolean holds(GFile *a, GFile *f)
 {
 	struct stat want, st;
-	const char *ap = g_file_peek_path(a);
+	const char *ap = disk_path(a);
 	char *p = true_path(f);
 	gboolean yes = g_file_equal(a, f) || g_file_has_prefix(f, a);
 	if (!yes && ap && p && !stat(ap, &want))
@@ -1336,7 +1367,7 @@ static gboolean into_itself(GFile *src, GFile *dir)
 	if (g_file_equal(src, dir) || g_file_has_prefix(dir, src))
 		return TRUE;
 	struct stat want, st;
-	const char *sp = g_file_peek_path(src), *dp = g_file_peek_path(dir);
+	const char *sp = disk_path(src), *dp = disk_path(dir);
 	if (!sp || !dp || lstat(sp, &want) || !S_ISDIR(want.st_mode))
 		return FALSE;
 	char *real = realpath(dp, NULL), *p = real ? g_strdup(real) : NULL;
@@ -1358,7 +1389,7 @@ static gboolean into_itself(GFile *src, GFile *dir)
 static gboolean same_dir(GFile *a, GFile *b)
 {
 	struct stat x, y;
-	const char *p = g_file_peek_path(a), *q = g_file_peek_path(b);
+	const char *p = disk_path(a), *q = disk_path(b);
 	return g_file_equal(a, b) || (p && q && !stat(p, &x) && !stat(q, &y) && x.st_ino == y.st_ino && x.st_dev == y.st_dev);
 }
 
@@ -1367,7 +1398,7 @@ static gboolean same_dir(GFile *a, GFile *b)
 static gboolean same_item(GFile *a, GFile *b)
 {
 	struct stat x, y;
-	const char *p = g_file_peek_path(a), *q = g_file_peek_path(b);
+	const char *p = disk_path(a), *q = disk_path(b);
 	if (g_file_equal(a, b))
 		return TRUE;
 	if (!p || !q || lstat(p, &x) || lstat(q, &y) || x.st_ino != y.st_ino || x.st_dev != y.st_dev)
@@ -1449,7 +1480,7 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 	/* The folder this very copy is being made in, met by a way that couldn't be seen
 	 * beforehand (a folder of it mounted elsewhere): not part of what is copied. */
 	struct stat st;
-	const char *sp = g_file_peek_path(src);
+	const char *sp = disk_path(src);
 	if (j->stage_ino && sp && !lstat(sp, &st) && st.st_ino == j->stage_ino && st.st_dev == j->stage_dev)
 		return TRUE;
 	if (!g_file_make_directory(dst, j->cancel, err))
@@ -1499,7 +1530,7 @@ static gboolean is_regular(GFile *f)
  * syncfs tells of the errors in writing since then, even one another program was told of. */
 static int disk_open(GFile *dir)
 {
-	const char *path = dir ? g_file_peek_path(dir) : NULL;
+	const char *path = dir ? disk_path(dir) : NULL;
 	return path ? open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
 }
 
@@ -1508,7 +1539,7 @@ static int disk_open(GFile *dir)
  * from disk_open. */
 static gboolean flush_disk(Job *j, GFile *dir, int fd)
 {
-	if (!g_file_peek_path(dir))
+	if (!disk_path(dir))
 		return TRUE;            /* (a server: GIO waited for each file's close) */
 	if (fd < 0)
 		return FALSE;
@@ -1555,12 +1586,20 @@ static void disk_note(Job *j, GFile *dir)
  * one that isn't is what a crash left, and is cleared by the next copy to the same place. */
 #define STAGE ".g4-copying-"
 
+/* A read-only folder can't be emptied, or moved to another. */
+static void open_up(GFile *dir)
+{
+	const char *p = disk_path(dir);
+	if (p)
+		chmod(p, 0700);
+	else
+		g_file_set_attribute_uint32(dir, G_FILE_ATTRIBUTE_UNIX_MODE, 0700, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+}
+
 static void discard(GFile *f)
 {
-	const char *p = g_file_peek_path(f);
 	if (is_dir(f)) {
-		if (p)
-			chmod(p, 0700);
+		open_up(f);
 		GPtrArray *kids = children_of(f, NULL, NULL);
 		for (guint i = 0; kids && i < kids->len; i++)
 			discard(kids->pdata[i]);
@@ -1571,10 +1610,15 @@ static void discard(GFile *f)
 
 static void sweep(Job *j, GFile *dir)
 {
-	const char *path = g_file_peek_path(dir);
+	const char *path = disk_path(dir);
+	struct statfs fs;
 	if (!path || (j->swept && g_file_equal(j->swept, dir)))
 		return;
 	g_set_object(&j->swept, dir);
+	/* (On a server mounted as a disk, by SMB or a FUSE such as sshfs, another computer's lock
+	 * may not be seen either: what a crash left there stays.) */
+	if (statfs(path, &fs) || (guint32)fs.f_type == 0xff534d42 || (guint32)fs.f_type == 0xfe534d42 || (guint32)fs.f_type == 0x65735546)
+		return;
 	GDir *d = g_dir_open(path, 0, NULL);
 	const char *n;
 	while (d && (n = g_dir_read_name(d))) {
@@ -1594,14 +1638,6 @@ static void sweep(Job *j, GFile *dir)
 	}
 	if (d)
 		g_dir_close(d);
-}
-
-static guint64 modified_at(GFile *f)
-{
-	GFileInfo *i = g_file_query_info(f, "time::modified", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-	guint64 t = i ? g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED) : 0;
-	g_clear_object(&i);
-	return t;
 }
 
 /* What crashes left in DIR, on a server. No lock tells whether another computer is still at
@@ -1660,7 +1696,7 @@ static GFile *server_stage(Job *j, GFile *dir, GError **err)
 static gboolean server_copy(Job *j, GFile *src, GFile *dst, GFile *dir, gboolean overwrite, GError **err)
 {
 	GError *e = NULL;
-	gboolean ok;
+	gboolean ok, folder = is_dir(src);
 	GFile *stage = server_stage(j, dir, &e);
 	if (e)
 		ok = FALSE;
@@ -1670,14 +1706,17 @@ static gboolean server_copy(Job *j, GFile *src, GFile *dst, GFile *dir, gboolean
 		ok = copy_tree(j, src, part, &e);
 		if (ok) {
 			test_kill("copied");
+			if (folder)
+				open_up(part);
 			ok = g_file_move(part, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_NO_FALLBACK_FOR_MOVE | (overwrite ? G_FILE_COPY_OVERWRITE : 0),
 					 j->cancel, NULL, NULL, &e);
+			if (ok && folder)
+				g_file_copy_attributes(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, NULL, NULL);
 		}
 		discard(stage);
 		g_object_unref(part);
 		g_object_unref(stage);
 	} else {
-		gboolean folder = is_dir(src);
 		if (folder)
 			ok = copy_tree(j, src, dst, &e);
 		else {
@@ -1697,7 +1736,7 @@ static gboolean server_copy(Job *j, GFile *src, GFile *dst, GFile *dir, gboolean
 static gboolean copy_whole(Job *j, GFile *src, GFile *dst, gboolean overwrite, GError **err)
 {
 	GFile *dir = g_file_get_parent(dst);
-	const char *path = dir ? g_file_peek_path(dir) : NULL;
+	const char *path = dir ? disk_path(dir) : NULL;
 	if (!path) {
 		gboolean ok = dir && server_copy(j, src, dst, dir, overwrite, err);
 		g_clear_object(&dir);
@@ -1724,7 +1763,7 @@ static gboolean copy_whole(Job *j, GFile *src, GFile *dst, gboolean overwrite, G
 	gboolean ok = copy_tree(j, src, part, err), folder = ok && is_dir(part);
 	if (ok) {
 		test_kill("copied");
-		const char *from = g_file_peek_path(part), *to = g_file_peek_path(dst);
+		const char *from = disk_path(part), *to = disk_path(dst);
 		if (folder)
 			chmod(from, 0700);      /* (a read-only folder can't be moved to another) */
 		int e = 0;
@@ -1756,7 +1795,7 @@ static gboolean copy_whole(Job *j, GFile *src, GFile *dst, gboolean overwrite, G
 static guint64 file_ino(GFile *f)
 {
 	struct stat st;
-	const char *p = g_file_peek_path(f);
+	const char *p = disk_path(f);
 	return p && !lstat(p, &st) ? (guint64)st.st_ino : 0;
 }
 
@@ -1764,7 +1803,7 @@ Which which_item(GFile *f)
 {
 	Which w = {0};
 	struct statx x;
-	const char *p = g_file_peek_path(f);
+	const char *p = disk_path(f);
 	if (p) {
 		if (statx(AT_FDCWD, p, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS | STATX_BTIME, &x))
 			return w;
@@ -1867,7 +1906,7 @@ static void settle_one(Job *j, Pending *p, int *kept)
 			job_step(j, STEP_MKDIR, p->src, NULL, 0);
 		return;
 	}
-	gboolean flushed = FALSE, native = g_file_peek_path(p->dir) != NULL;
+	gboolean flushed = FALSE, native = disk_path(p->dir) != NULL;
 	guint64 dev = dev_of(p->dir);
 	for (guint i = 0; i < j->disks->len; i++) {
 		DiskFd *d = &g_array_index(j->disks, DiskFd, i);
@@ -1927,6 +1966,7 @@ static void settle(Job *j)
 	}
 	g_ptr_array_set_size(j->settle, 0);
 	g_clear_pointer(&j->seen, g_hash_table_unref);
+	g_clear_pointer(&j->seen_there, g_hash_table_unref);
 }
 
 static void say_bare(Job *j)
@@ -2003,8 +2043,8 @@ static void merge_tree(Job *j, GFile *src, GFile *dst, gboolean move)
  * for the same reason as remove_file. */
 static gboolean move_file(Job *j, GFile *src, GFile *dst, GError **err)
 {
-	const char *a = g_file_peek_path(src), *b = g_file_peek_path(dst);
-	if (j->merging && a && b && g_file_is_native(src) && g_file_is_native(dst)) {
+	const char *a = disk_path(src), *b = disk_path(dst);
+	if (j->merging && a && b) {
 		if (g_cancellable_set_error_if_cancelled(j->cancel, err))
 			return FALSE;
 		if (!renameat2(AT_FDCWD, a, AT_FDCWD, b, RENAME_NOREPLACE))
@@ -2070,8 +2110,10 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 				if (move) {
 					if (dst_dir)
 						disk_note(j, dst_dir);
-					if (!j->seen)
+					if (!j->seen) {
 						j->seen = g_hash_table_new_full(seen_hash, seen_equal, g_free, NULL);
+						j->seen_there = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+					}
 				}
 				/* (the same folder mounted twice is one disk to ops_same_fs, two to rename) */
 				if (move && mount_in(j, src, FALSE))
@@ -2810,6 +2852,7 @@ static gboolean job_finished(gpointer p)
 	g_clear_pointer(&j->disks, g_array_unref);
 	g_clear_pointer(&j->settle, g_ptr_array_unref);
 	g_clear_pointer(&j->seen, g_hash_table_unref);
+	g_clear_pointer(&j->seen_there, g_hash_table_unref);
 	g_clear_object(&j->swept);
 	g_free(j->mac_name);
 	g_free(j->mac_disk);

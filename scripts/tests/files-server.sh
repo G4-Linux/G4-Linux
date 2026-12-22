@@ -6,8 +6,9 @@
 #
 #   bin/forge run scripts/tests/isolate.sh bash scripts/tests/files-server.sh
 #
-# Needs sshd, Xvfb, gvfs, and its SFTP backend: G4_GVFS_ROOT is where a package with it
-# (Debian's gvfs-backends) was unpacked, if it isn't installed.
+# Needs sshd, Xvfb, gvfs, its SFTP backend, and its FUSE, by which G4 Linux has each server as a
+# folder too: G4_GVFS_ROOT is where packages with them (Debian's gvfs-backends and gvfs-fuse)
+# were unpacked, if they aren't installed. G4_NO_FUSE=1 tests without the FUSE.
 set -uo pipefail
 [ -n "${G4_ISOLATED:-}" ] || { echo "run it through scripts/tests/isolate.sh"; exit 1; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -20,13 +21,17 @@ if [ -z "${INNER:-}" ]; then
 		sudo -n rm -f /usr/share/gvfs/mounts/smb.mount /usr/share/gvfs/mounts/smb-browse.mount
 	fi
 	[ -x /usr/libexec/gvfsd-sftp ] || { echo "SKIPPED, nothing tested: no gvfsd-sftp (see G4_GVFS_ROOT)"; exit 77; }
+	[ -z "${G4_NO_FUSE:-}" ] || sudo -n rm -f /usr/libexec/gvfsd-fuse
 	cp -r "${FILES_SRC:-$ROOT/apps/files}" "$T/build/files"
 	make -s -B -j3 -C "$T/build/files" CFLAGS="-O1 -g -Wall -Wextra ${CFLAGS_EXTRA:--Werror}" LDFLAGS="${CFLAGS_EXTRA:-}" >/dev/null || { echo "FAIL: Files doesn't build"; exit 1; }
 	sudo -n ip link set lo up 2>/dev/null
 	ssh-keygen -q -t ed25519 -N '' -f "$T/ssh/host"; ssh-keygen -q -t ed25519 -N '' -f "$T/ssh/me"; cp "$T/ssh/me.pub" "$T/ssh/ok"
 	printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s\nAuthorizedKeysFile %s\nPidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' \
 		"$T/ssh/host" "$T/ssh/ok" > "$T/ssh/conf"
-	/usr/sbin/sshd -f "$T/ssh/conf" -D -E "$T/ssh/log" & 
+	/usr/sbin/sshd -f "$T/ssh/conf" -D -E "$T/ssh/log" &
+	# (another, that refuses to rename anything)
+	sed -e 's/^Port .*/Port 2224/' -e 's/internal-sftp$/internal-sftp -P rename,posix-rename/' "$T/ssh/conf" > "$T/ssh/conf2"
+	/usr/sbin/sshd -f "$T/ssh/conf2" -D -E "$T/ssh/log2" &
 	# (gvfs runs the ssh in PATH; ssh reads the real home's settings, whatever HOME says)
 	mkdir -p "$T/bin"
 	printf '#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -i %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$@"\n' "$T/ssh/me" > "$T/bin/ssh"
@@ -49,6 +54,8 @@ same() { diff -r "$1" "$2" > /dev/null 2>&1; }
 fresh() { rm -rf "$T/w" "$T/srv"; mkdir -p "$T/w/from" "$T/srv"; cd "$T/w" || exit 1; }
 timeout 20 gio mount "sftp://$(id -un)@127.0.0.1:2222/" < /dev/null > "$T/op.log" 2>&1
 gio list "$U" >> "$T/op.log" 2>&1 || { bad "connect" ""; tail -5 "$T/ssh/log"; exit 1; }
+fuse() { grep -q " $XDG_RUNTIME_DIR/gvfs fuse.gvfsd-fuse " /proc/mounts; }
+if [ -n "${G4_NO_FUSE:-}" ]; then check "no FUSE" eval '! fuse'; else check "gvfs's FUSE has the server as a folder, as on G4 Linux" fuse; fi
 
 fresh
 mkdir -p from/D/sub; head -c 3M /dev/urandom > from/D/big; echo s > from/D/sub/s; cp -a from ref
@@ -61,6 +68,10 @@ op move "$U" from/D
 check "a move to a server: there, gone here" eval 'same ref/D "$T/srv/D" && [ ! -e from/D ]'
 op move "$PWD/from" "$U/D"
 check "a move from a server: here, gone there" eval 'same ref/D from/D && [ ! -e "$T/srv/D" ]'
+mkdir "$T/srv/M"; echo one > "$T/srv/M/f"; touch -d '1 hour ago' "$T/srv/M/f"
+G4_FILES_TEST_MEANWHILE="echo two > '$T/srv/M/f'" op move "$PWD/from" "$U/M"
+check "... but not a file that was changed there meanwhile" eval '[ "$(cat "$T/srv/M/f")" = two ]'
+rm -rf "$T/srv/M" from/M
 mkdir -p "$T/srv/D"; echo old > "$T/srv/D/big"; echo k > "$T/srv/D/kept"
 G4_FILES_TEST_ANSWER=merge,keep op copy "$U" from/D
 check "merged into a folder on a server, both kept" eval '[ "$(cat "$T/srv/D/big")" = old ] && cmp -s "$T/srv/D/big 2" ref/D/big && [ -f "$T/srv/D/kept" ] && [ -f "$T/srv/D/sub/s" ]'
@@ -83,6 +94,25 @@ mkdir "$T/srv/ro"; chmod 555 "$T/srv/ro"
 op move "$U/ro" from/f
 check "a folder there that can't be written to: said, the original kept" eval 'said "permission" && [ -f from/f ]'
 chmod 755 "$T/srv/ro"
+fresh
+mkdir -p from/D "$T/srv/.g4-copying-0a1b2c/Film"; echo x > from/D/x; echo reel > "$T/srv/.g4-copying-0a1b2c/Film/reel 1"
+op copy "$U" from/D
+check "another computer's copy, going on in the same folder: not touched" [ -f "$T/srv/.g4-copying-0a1b2c/Film/reel 1" ]
+if fuse; then   # (gvfs's FUSE, without gvfs, is a server mounted as a disk)
+	rm -rf "$T/srv/D"; GIO_USE_VFS=local op copy "$(echo "$XDG_RUNTIME_DIR"/gvfs/sftp:*)$T/srv" from/D
+	check "... nor on a server mounted as a disk" eval 'same from/D "$T/srv/D" && [ -f "$T/srv/.g4-copying-0a1b2c/Film/reel 1" ]'
+fi
+fresh
+mkdir from/R; echo r > from/R/r; chmod 555 from/R
+op copy "$U" from/R
+check "a read-only folder: there, read-only, nothing hidden left" eval '[ "$(cat "$T/srv/R/r")" = r ] && [ "$(stat -c %a "$T/srv/R")" = 555 ] && [ "$(ls -A "$T/srv")" = R ]'
+chmod 755 from/R "$T/srv/R" 2>/dev/null
+fresh
+mkdir -p from/D/sub; head -c 1M /dev/urandom > from/D/big; echo s > from/D/sub/s; echo f > from/f; cp -a from ref
+timeout 20 gio mount "sftp://$(id -un)@127.0.0.1:2224/" < /dev/null > "$T/op.log" 2>&1
+op copy "${U/:2222/:2224}" from/D from/f
+check "a server that can't rename: all there, nothing hidden left" eval 'same ref/D "$T/srv/D" && same ref/f "$T/srv/f" && [ "$(ls -A "$T/srv" | wc -l)" = 2 ]'
+gio mount -u "sftp://$(id -un)@127.0.0.1:2224/" 2>/dev/null
 
 # Connect to Server, by hand: Go's Command-K, an address with nothing after the name, and the list.
 shot() { [ -z "${G4_SHOTS:-}" ] || import -window root "$G4_SHOTS/connect-$1.png"; }
