@@ -1617,13 +1617,13 @@ static void on_search(GtkSearchEntry *e, gpointer u)
  * comes after it whatever the selector. */
 static const char CSS[] =
 	".g4photos .tb-title { font-weight: 600; }"
-	".g4photos .g4-sidebar .status { font-size: 11px; color: @g4_text_secondary; padding: 2px 12px; }"
+	".g4photos .g4-sidebar .status { font-size: 8.25pt; color: @g4_text_secondary; padding: 2px 12px; }"
 	".g4photos .g4-sidebar progressbar { padding: 2px 12px 10px; }"
 	".g4photos .g4-sidebar row { min-height: 26px; }"
 	".g4photos .empty { color: @g4_text_secondary; background: @g4_content; }"
 	".g4photos .import-bar { padding: 8px 14px; background: @g4_content; border-bottom: 1px solid @g4_separator; }"
 	".g4photos .viewer-bg { background: @g4_content; }"
-	".g4photos .info-title { font-weight: 700; font-size: 14px; }"
+	".g4photos .info-title { font-weight: 700; font-size: 10.5pt; }"
 	".g4photos .toast { padding: 6px 14px; border-radius: 8px; background: alpha(#000000, 0.72); color: #ffffff; margin-bottom: 16px; }";
 
 static gboolean draw_heart(GtkWidget *w, cairo_t *cr, gpointer u)

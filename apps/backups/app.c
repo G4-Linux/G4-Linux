@@ -35,11 +35,11 @@ static int first_page;            /* open on the newest backup once the dates ar
 
 static const char CSS[] =
 	"window.g4-backups { background-color: @g4_window; color: @g4_text; }"
-	".bk-title { font-weight: 600; font-size: 14px; }"
+	".bk-title { font-weight: 600; font-size: 10.5pt; }"
 	".bk-top { background-color: @g4_toolbar; border-bottom: 1px solid @g4_toolbar_line; padding: 0 10px 0 14px; }"
-	".g4-backups label.bk-head { font-size: 22px; font-weight: 600; }"
+	".g4-backups label.bk-head { font-size: 16.5pt; font-weight: 600; }"
 	".g4-backups label.bk-dim, .g4-backups label.bk-under { color: @g4_text_secondary; }"
-	".g4-backups label.bk-small { color: @g4_text_secondary; font-size: 11px; }"
+	".g4-backups label.bk-small { color: @g4_text_secondary; font-size: 8.25pt; }"
 	".bk-page { padding: 24px 32px 24px; }"
 	".bk-card { background-color: @g4_content; border: 1px solid @g4_separator; border-radius: 8px; padding: 14px 16px; }"
 	".g4-backups label.bk-strong { font-weight: 600; }"
@@ -50,9 +50,9 @@ static const char CSS[] =
 	".g4-backups label.bk-where { font-weight: 500; }"
 	".bk-preview { padding: 16px 12px; border-left: 1px solid @g4_separator; background-color: @g4_window; }"
 	".g4-backups label.bk-name { font-weight: 600; }"
-	".bk-words, .bk-words text { font-size: 11px; background-color: @g4_content; color: @g4_text; }"
+	".bk-words, .bk-words text { font-size: 8.25pt; background-color: @g4_content; color: @g4_text; }"
 	".bk-foot { padding: 6px 14px; border-top: 1px solid @g4_separator; background-color: @g4_window; }"
-	".bk-dates row label.bk-sub { font-size: 11px; color: @g4_text_secondary; }"
+	".bk-dates row label.bk-sub { font-size: 8.25pt; color: @g4_text_secondary; }"
 	".bk-dates row.bk-date { min-height: 26px; }"
 	".bk-disks row:selected label { color: #ffffff; }"
 	"dialog.g4-backups .dialog-action-area { margin: 0 14px 14px; }";

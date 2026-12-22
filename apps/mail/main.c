@@ -105,51 +105,51 @@ void set_setting_str(const char *key, const char *v)
 #define CSS_COMMON \
 	".g4mail label, .g4mail entry, .g4mail button, .g4mail treeview, .g4mail textview, .g4mail menuitem," \
 	" .g4mail-aux label, .g4mail-aux entry, .g4mail-aux button, .g4mail-aux textview, .g4mail-aux treeview" \
-	" { font-family: Inter; font-size: 13px; }" \
+	" { font-family: Inter; font-size: 9.75pt; }" \
 	".g4mail .linked > button { border-radius: 0; border-right-width: 0; }" \
 	".g4mail .linked > button:first-child { border-radius: 5px 0 0 5px; }" \
 	".g4mail .linked > button:last-child { border-radius: 0 5px 5px 0; border-right-width: 1px; }" \
 	".g4mail .favbar { padding: 3px 10px; }" \
 	".g4mail .favbar button { border: none; background: none; box-shadow: none; padding: 1px 9px; min-height: 20px; border-radius: 5px; }" \
-	".g4mail .favbar button label { font-size: 13px; }" \
-	".g4mail .sidebar-head { font-size: 11px; font-weight: 700; padding: 10px 14px 2px; }" \
+	".g4mail .favbar button label { font-size: 9.75pt; }" \
+	".g4mail .sidebar-head { font-size: 8.25pt; font-weight: 700; padding: 10px 14px 2px; }" \
 	".g4mail .sortbar { padding: 4px 8px 4px 20px; min-height: 22px; }" \
 	".g4mail .sortbar button { border: none; background: none; box-shadow: none; padding: 0 4px; min-height: 18px; }" \
 	".g4mail .sortbar button label { font-weight: 600; }" \
-	".g4mail .status { font-size: 11px; padding: 4px 12px 6px; }" \
+	".g4mail .status { font-size: 8.25pt; padding: 4px 12px 6px; }" \
 	".g4mail .viewer-head { padding: 18px 22px 12px 28px; }" \
-	".g4mail .sender { font-size: 18px; font-weight: 600; }" \
-	".g4mail .subject { font-size: 14px; }" \
-	".g4mail .meta, .g4mail .date { font-size: 12px; }" \
+	".g4mail .sender { font-size: 13.5pt; font-weight: 600; }" \
+	".g4mail .subject { font-size: 10.5pt; }" \
+	".g4mail .meta, .g4mail .date { font-size: 9pt; }" \
 	".g4mail .details { padding: 0; border: none; background: none; box-shadow: none; min-height: 0; }" \
-	".g4mail .details label { font-size: 13px; }" \
+	".g4mail .details label { font-size: 9.75pt; }" \
 	".g4mail .banner { padding: 6px 28px; }" \
 	".g4mail .banner button { min-height: 20px; padding: 0 10px; border-radius: 5px; }" \
 	".g4mail .invite { padding: 10px 28px 12px; }" \
-	".g4mail .invite-title { font-weight: 600; font-size: 14px; }" \
+	".g4mail .invite-title { font-weight: 600; font-size: 10.5pt; }" \
 	".g4mail .invite-note { padding-top: 4px; }" \
 	".g4mail .chip { padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; background: none; box-shadow: none; }" \
-	".g4mail .chip label { font-size: 12px; }" \
+	".g4mail .chip label { font-size: 9pt; }" \
 	".g4mail .thread { padding: 3px 28px; }" \
 	".g4mail .thread button { border: none; background: none; box-shadow: none; padding: 2px 6px; border-radius: 5px; }" \
-	".g4mail .empty { font-size: 22px; }" \
+	".g4mail .empty { font-size: 16.5pt; }" \
 	".g4mail paned > separator { min-width: 1px; min-height: 1px; }" \
-	".g4mail textview.body text { font-family: Inter; font-size: 14px; }" \
+	".g4mail textview.body text { font-family: Inter; font-size: 10.5pt; }" \
 	".g4mail-aux .field-label { padding-left: 14px; }" \
 	".g4mail-aux .field entry { border: none; background: none; box-shadow: none; padding: 0 4px; min-height: 30px; }" \
 	".g4mail-aux .field { border-bottom: 1px solid; padding: 0 14px 0 0; }" \
-	".g4mail-aux textview.compose text { font-family: Inter; font-size: 14px; }" \
+	".g4mail-aux textview.compose text { font-family: Inter; font-size: 10.5pt; }" \
 	".g4mail-aux .prefbar { padding: 4px 8px 0; }" \
 	".g4mail-aux .prefbar button { border: none; background: none; box-shadow: none; padding: 4px 6px 3px; border-radius: 6px; min-width: 70px; }" \
-	".g4mail-aux .prefbar button label { font-size: 12px; }" \
+	".g4mail-aux .prefbar button label { font-size: 9pt; }" \
 	".g4mail-aux .form { padding: 18px 26px; }" \
 	".g4mail-aux .caption { }" \
-	".g4mail-aux .note { font-size: 12px; }" \
-	".g4mail-aux .big { font-size: 15px; font-weight: 600; }" \
-	".g4mail-aux .mono { font-family: \"JetBrains Mono\", monospace; font-size: 11px; }" \
+	".g4mail-aux .note { font-size: 9pt; }" \
+	".g4mail-aux .big { font-size: 11.25pt; font-weight: 600; }" \
+	".g4mail-aux .mono { font-family: \"JetBrains Mono\", monospace; font-size: 8.25pt; }" \
 	".g4mail-aux list row { padding: 6px 10px; }" \
 	".g4mail-aux .provider { padding: 5px 12px; }" \
-	".g4mail-aux .provider label { font-size: 15px; }" \
+	".g4mail-aux .provider label { font-size: 11.25pt; }" \
 	".g4mail-aux .app-password { padding-bottom: 6px; }"
 
 /* The colours are the theme's (g4_*), so Mail is Light or Dark, with the accent, as

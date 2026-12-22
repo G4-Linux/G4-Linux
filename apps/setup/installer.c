@@ -1309,7 +1309,7 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 
 static const char *INSTALLER_CSS =
 	".gi-sidebar { background-color: alpha(@g4_text, .03); border-right: 1px solid @g4_separator; }"
-	".gi-step { font-size: 13px; color: @g4_text_secondary; }"
+	".gi-step { font-size: 9.75pt; color: @g4_text_secondary; }"
 	".gi-step.gi-past { color: @g4_text; }"
 	".gi-step.gi-current { color: @g4_text; font-weight: 600; }"
 	".gi-bottom { border-top: 1px solid @g4_separator; }"

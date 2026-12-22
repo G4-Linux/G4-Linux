@@ -719,9 +719,9 @@ static GtkWidget *page(GtkWidget **box)
 static const char CSS[] =
 	".videos-library .page { background: @g4_content; padding: 6px 40px 30px; }"
 	".videos-library scrolledwindow, .videos-library viewport { background: @g4_content; }"
-	".videos-library .section { font-size: 19px; font-weight: 700; margin: 12px 0 6px; padding-top: 10px; }"
-	".videos-library .card-title { font-size: 13px; font-weight: 500; }"
-	".videos-library .card-sub { font-size: 11.5px; color: @g4_text_secondary; }"
+	".videos-library .section { font-size: 14.25pt; font-weight: 700; margin: 12px 0 6px; padding-top: 10px; }"
+	".videos-library .card-title { font-size: 9.75pt; font-weight: 500; }"
+	".videos-library .card-sub { font-size: 8.625pt; color: @g4_text_secondary; }"
 	".videos-library flowboxchild { padding: 0; }";
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own

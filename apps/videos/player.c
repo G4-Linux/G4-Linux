@@ -888,14 +888,14 @@ static GtkWidget *player_menu(Player *p)
 static const char CSS[] =
 	".videos-player { background: #000000; }"
 	".videos-player .strip { background: alpha(#1e1e1e, 0.62); padding: 0 8px; min-height: 26px; }"
-	".videos-player .strip label { color: #e6e6e6; font-size: 13px; }"
+	".videos-player .strip label { color: #e6e6e6; font-size: 9.75pt; }"
 	".videos-player .strip button { padding: 0; margin: 0 3px; min-width: 13px; min-height: 13px; border: none; background: none; box-shadow: none; }"
 	".videos-player .controls { background: alpha(#3a3632, 0.72); border-radius: 10px; padding: 6px 14px 8px;"
 	"  border: 1px solid alpha(#ffffff, 0.08); }"
 	".videos-player .controls button { color: #f2f2f2; padding: 2px 6px; min-height: 22px; background: none; border: none; box-shadow: none; }"
 	".videos-player .controls button:hover { color: #ffffff; background: alpha(#ffffff, 0.10); }"
 	".videos-player .controls image { color: #f2f2f2; }"
-	".videos-player .controls label { color: #e8e8e8; font-size: 12px; font-feature-settings: 'tnum'; }"
+	".videos-player .controls label { color: #e8e8e8; font-size: 9pt; font-feature-settings: 'tnum'; }"
 	".videos-player .controls scale trough { min-height: 3px; background: alpha(#ffffff, 0.30); border: none; border-radius: 2px; }"
 	".videos-player .controls scale highlight { background: alpha(#ffffff, 0.85); border: none; border-radius: 2px; }"
 	".videos-player .controls scale.volume highlight { background: #3b8af5; }"
@@ -904,7 +904,7 @@ static const char CSS[] =
 	".videos-player .controls scale.scrub slider { min-width: 3px; min-height: 13px; border-radius: 1px; margin: -6px -1px; }"
 	".videos-player .audio label { color: #e8e8e8; }"
 	".videos-player .audio image { color: alpha(#ffffff, 0.45); }"
-	".videos-player .audio .name { font-size: 16px; font-weight: 600; }";
+	".videos-player .audio .name { font-size: 12pt; font-weight: 600; }";
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
  * colors-light.css at the lowest priority, so when G4 is the theme its colours (Light or Dark) always win,

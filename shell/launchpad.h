@@ -1429,12 +1429,12 @@ static void lp_shape(void)
 /* The search field, as the Mac's: a small rounded one of frosted glass, white text. */
 static const char *LP_CSS =
 	".g4-lp entry { background: rgba(255,255,255,.20); border: 1px solid rgba(255,255,255,.28); border-radius: 6px;"
-	"  color: #fff; caret-color: #fff; font-family: Inter; font-size: 12px; min-height: 22px; padding: 0 6px;"
+	"  color: #fff; caret-color: #fff; font-family: Inter; font-size: 9pt; min-height: 22px; padding: 0 6px;"
 	"  box-shadow: none; outline: none; }"
 	".g4-lp entry image { color: rgba(255,255,255,.75); }"
 	".g4-lp entry selection { background: rgba(255,255,255,.35); color: #fff; }"
 	".g4-lp entry.g4-lp-empty { caret-color: transparent; }"
-	".g4-lp entry.g4-lp-name { background: rgba(0,0,0,.25); font-size: 20px; font-weight: 300; min-height: 34px; }";
+	".g4-lp entry.g4-lp-name { background: rgba(0,0,0,.25); font-size: 15pt; font-weight: 300; min-height: 34px; }";
 
 static void launchpad_open(void)
 {

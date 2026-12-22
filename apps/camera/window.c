@@ -1327,10 +1327,10 @@ static void on_destroy(GtkWidget *wd, gpointer u)
 static const char css[] =
 	".cam-window .cam-bar { background-color: @g4_toolbar; border-top: 1px solid @g4_toolbar_line; padding: 7px 14px; }\n"
 	".cam-window .cam-top { background-color: @g4_toolbar; }\n"
-	".cam-window .cam-title { font-weight: 600; font-size: 13px; }\n"
-	".cam-window .cam-sign { font-size: 12px; color: @g4_text_secondary; }\n"
+	".cam-window .cam-title { font-weight: 600; font-size: 9.75pt; }\n"
+	".cam-window .cam-sign { font-size: 9pt; color: @g4_text_secondary; }\n"
 	".cam-window .cam-bar button.g4-glyph-button { padding: 2px 4px; }\n"
-	".cam-window .cam-bar button.g4-glyph-button label { font-size: 11px; }\n"
+	".cam-window .cam-bar button.g4-glyph-button label { font-size: 8.25pt; }\n"
 	".cam-window .cam-bar button.g4-glyph-button:checked, .cam-window .cam-bar button.g4-glyph-button:checked:backdrop,\n"
 	".cam-window .cam-bar button.g4-glyph-button:checked:disabled { color: @g4_accent; background-image: none; "
 	"background-color: alpha(@g4_text, .1); border-color: transparent; box-shadow: none; }\n"

@@ -1144,7 +1144,7 @@ int main(int argc, char **argv)
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css,
 		"entry { background: rgba(255,255,255,.24); border: 1px solid rgba(255,255,255,.34); border-radius: 7px; color: #fff;"
-		"  caret-color: #fff; font-family: Inter; font-size: 13px; font-weight: 500; box-shadow: none; padding: 0 44px 0 10px;"
+		"  caret-color: #fff; font-family: Inter; font-size: 9.75pt; font-weight: 500; box-shadow: none; padding: 0 44px 0 10px;"
 		"  min-height: 26px; }"
 		"entry:focus { border-color: rgba(255,255,255,.62); box-shadow: none; }"
 		"entry:disabled { color: rgba(255,255,255,.6); background: rgba(255,255,255,.14); }"

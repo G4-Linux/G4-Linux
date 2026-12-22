@@ -90,21 +90,21 @@ static const char NOTE_XML[] =
 
 static const char *NOTE_CSS =
 	".g4-note { background: transparent; }"
-	".g4-note .g4-note-app { color: @g4_text_secondary; font-family: Inter; font-size: 11px; font-weight: 500; }"
-	".g4-note .g4-note-title { color: @g4_text; font-family: Inter; font-size: 13px; font-weight: 600; }"
-	".g4-note .g4-note-body { color: mix(@g4_text, @g4_text_secondary, 0.36); font-family: Inter; font-size: 12px; }"
-	".g4-note button { min-height: 18px; padding: 2px 12px; font-family: Inter; font-size: 12px; }"
+	".g4-note .g4-note-app { color: @g4_text_secondary; font-family: Inter; font-size: 8.25pt; font-weight: 500; }"
+	".g4-note .g4-note-title { color: @g4_text; font-family: Inter; font-size: 9.75pt; font-weight: 600; }"
+	".g4-note .g4-note-body { color: mix(@g4_text, @g4_text_secondary, 0.36); font-family: Inter; font-size: 9pt; }"
+	".g4-note button { min-height: 18px; padding: 2px 12px; font-family: Inter; font-size: 9pt; }"
 	".g4-note progressbar { margin-top: 6px; }"
 	".g4-note progressbar trough { min-height: 4px; border-radius: 2px; background: rgba(0,0,0,.12); border: none; }"
 	".g4-note progressbar progress { min-height: 4px; border-radius: 2px; background: @g4_accent; border: none; }"
 	".g4-notes { padding: 4px 0; }"
-	".g4-notes .g4-note-head { font-family: Inter; font-size: 13px; font-weight: 600; color: @g4_text; padding: 6px 14px; }"
+	".g4-notes .g4-note-head { font-family: Inter; font-size: 9.75pt; font-weight: 600; color: @g4_text; padding: 6px 14px; }"
 	".g4-notes .g4-note-item { padding: 7px 14px; border-top: 1px solid mix(@g4_separator, @g4_content, 0.2); }"
-	".g4-notes .g4-note-app { color: @g4_text_secondary; font-size: 11px; }"
-	".g4-notes .g4-note-title { color: @g4_text; font-size: 13px; font-weight: 600; }"
-	".g4-notes .g4-note-body { color: mix(@g4_text, @g4_text_secondary, 0.36); font-size: 12px; }"
-	".g4-notes .g4-note-none { color: mix(@g4_text_secondary, @g4_text_tertiary, 0.58); font-size: 13px; padding: 18px 14px; }"
-	".g4-notes button { min-height: 16px; padding: 1px 9px; font-size: 12px; }";
+	".g4-notes .g4-note-app { color: @g4_text_secondary; font-size: 8.25pt; }"
+	".g4-notes .g4-note-title { color: @g4_text; font-size: 9.75pt; font-weight: 600; }"
+	".g4-notes .g4-note-body { color: mix(@g4_text, @g4_text_secondary, 0.36); font-size: 9pt; }"
+	".g4-notes .g4-note-none { color: mix(@g4_text_secondary, @g4_text_tertiary, 0.58); font-size: 9.75pt; padding: 18px 14px; }"
+	".g4-notes button { min-height: 16px; padding: 1px 9px; font-size: 9pt; }";
 
 /* ---- Making what programs send safe ---- */
 

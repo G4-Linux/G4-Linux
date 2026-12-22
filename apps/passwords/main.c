@@ -1080,15 +1080,15 @@ static const char CSS[] =
 	/* The toolbar, sidebar and content are the theme's (.g4-toolbar, .g4-sidebar, .g4-content) */
 	".g4passwords .g4-sidebar row { min-height: 24px; }"
 	".g4passwords .summary { padding: 12px 18px 12px 16px; border-bottom: 1px solid @g4_separator; }"
-	".g4passwords .summary .name { font-weight: 700; font-size: 13px; }"
-	".g4passwords .summary .key { font-size: 11px; font-weight: 700; color: @g4_text_secondary; }"
-	".g4passwords .summary .value { font-size: 11px; }"
+	".g4passwords .summary .name { font-weight: 700; font-size: 9.75pt; }"
+	".g4passwords .summary .key { font-size: 8.25pt; font-weight: 700; color: @g4_text_secondary; }"
+	".g4passwords .summary .value { font-size: 8.25pt; }"
 	".g4passwords .password { font-family: monospace; min-height: 20px; }"
 	/* (its box seen in Dark too: there a field's border is the content's own colour) */
 	".g4passwords .summary .password { background-color: mix(@g4_content, @g4_search, 0.25);"
 	" border-color: mix(@g4_border, @g4_text_tertiary, 0.4); }"
 	".g4passwords treeview.view { -GtkTreeView-vertical-separator: 0; }"
-	".g4passwords .empty { color: @g4_text_secondary; font-size: 15px; }";
+	".g4passwords .empty { color: @g4_text_secondary; font-size: 11.25pt; }";
 
 /* The list's glyph for each kind kept */
 static void kind_glyph(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *it, gpointer u)

@@ -1672,8 +1672,8 @@ static const char css[] =
 	".notes-window .gallery flowboxchild:selected { background: none; }\n"
 	".notes-window .card-paper { background-color: @g4_content; border: 1px solid @g4_separator; border-radius: 6px; }\n"
 	".notes-window .gallery flowboxchild:selected .card-paper { border: 2px solid @g4_accent; }\n"
-	".notes-window .card-title { font-size: 11px; color: @g4_text; }\n"
-	".notes-window .card-date { font-size: 10px; color: @g4_text_secondary; }\n";
+	".notes-window .card-title { font-size: 8.25pt; color: @g4_text; }\n"
+	".notes-window .card-date { font-size: 7.5pt; color: @g4_text_secondary; }\n";
 
 static void build(void)
 {

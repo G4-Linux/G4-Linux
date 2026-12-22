@@ -498,7 +498,7 @@ static void reply_page(int fd, int status, const char *title, const char *text)
 		"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Mail</title><style>"
 		"body{font-family:Inter,sans-serif;background:#ececec;color:#1d1d1f;margin:0;display:flex;align-items:center;"
 		"justify-content:center;height:100vh}div{background:#fff;border-radius:10px;padding:28px 36px;max-width:420px;"
-		"box-shadow:0 1px 4px rgba(0,0,0,.15)}h1{font-size:17px;margin:0 0 8px}p{font-size:13px;margin:0;color:#555}"
+		"box-shadow:0 1px 4px rgba(0,0,0,.15)}h1{font-size:12.75pt;margin:0 0 8px}p{font-size:9.75pt;margin:0;color:#555}"
 		"@media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#eee}div{background:#2b2b2b}p{color:#aaa}}"
 		"</style></head><body><div><h1>%s</h1><p>%s</p></div></body></html>", esc_t, esc_x);
 	char *head = g_strdup_printf("HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %" G_GSIZE_FORMAT

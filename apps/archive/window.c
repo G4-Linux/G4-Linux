@@ -546,14 +546,14 @@ static const char CSS[] =
 	"window.g4-archive { background: @g4_window; }"
 	".g4-archive .job { padding: 13px 16px 12px 18px; }"
 	".g4-archive .job + .job { border-top: 1px solid @g4_separator; }"
-	".g4-archive .title { font-size: 13px; color: @g4_text; }"
-	".g4-archive .detail { font-size: 11px; color: @g4_text_secondary; }"
+	".g4-archive .title { font-size: 9.75pt; color: @g4_text; }"
+	".g4-archive .detail { font-size: 8.25pt; color: @g4_text_secondary; }"
 	".g4-archive progressbar trough { min-height: 6px; border-radius: 3px; background-color: @g4_trough; border: none; }"
 	".g4-archive progressbar progress { min-height: 6px; border-radius: 3px; background-color: @g4_accent; border: none; }"
 	".g4-archive button.stop { padding: 0; margin: 0 0 0 6px; min-width: 20px; min-height: 20px; border: none;"
 	"  background: none; box-shadow: none; outline: none; }"
-	".g4-archive-alert .primary { font-weight: 700; font-size: 13px; }"
-	".g4-archive-alert .secondary { font-size: 12px; color: @g4_text_secondary; }"
+	".g4-archive-alert .primary { font-weight: 700; font-size: 9.75pt; }"
+	".g4-archive-alert .secondary { font-size: 9pt; color: @g4_text_secondary; }"
 	".g4-archive-alert .dialog-action-area { padding: 0 18px 16px; }"
 	".g4-archive-alert .dialog-action-area button { min-width: 72px; }";
 

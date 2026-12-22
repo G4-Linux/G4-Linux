@@ -5917,7 +5917,7 @@ static const char *CSS =
 	 * and "Window" and a bold "Finder" come out as wide (measured: 51 and 42 px, the Mac's
 	 * 51 and 43). The open title in the accent colour, square. */
 	".g4-bar menubar > menuitem { padding: 0 9px; margin: 0; min-height: 22px; border: none; border-radius: 0;"
-	"  color: rgba(0,0,0,.85); font-family: Inter; font-size: 13.5px; font-weight: 400;"
+	"  color: rgba(0,0,0,.85); font-family: Inter; font-size: 10.125pt; font-weight: 400;"
 	"  text-shadow: none; background: none; box-shadow: none; }"
 	".g4-bar menubar > menuitem:hover { background: @g4_accent; color: @g4_on_accent; }"
 	".g4-bar.dark menubar > menuitem { color: rgba(255,255,255,.85); }"
@@ -5929,7 +5929,7 @@ static const char *CSS =
 	"menu { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 7px; padding: 5px; margin: 0; }"
 	/* (Frosted glass while the compositor draws it: g4glass.h gives the menu's window .g4-glass.) */
 	"window.g4-glass.popup menu { background: @g4_menu_glass; border-color: @g4_menu_glass_border; }"
-	"menu menuitem { color: @g4_text; font-family: Inter; font-size: 13px; font-weight: 400; padding: 3px 11px;"
+	"menu menuitem { color: @g4_text; font-family: Inter; font-size: 9.75pt; font-weight: 400; padding: 3px 11px;"
 	"  min-height: 17px; border-radius: 5px; text-shadow: none; }"
 	"menu menuitem:hover { background: @g4_accent; color: @g4_on_accent; }"
 	"menu menuitem:disabled { color: @g4_text_disabled; }"
@@ -5940,27 +5940,27 @@ static const char *CSS =
 	/* the one chosen of several (the front window, View's choices) with a tick, as the Mac marks it: not a dot */
 	"menu menuitem radio:checked { -gtk-icon-source: -gtk-recolor(url('resource:///org/gtk/libgtk/theme/Adwaita/assets/check-symbolic.svg')); }"
 	".g4-pop { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }"
-	".g4-pop calendar { background: @g4_menu; color: @g4_text; border: none; font-family: Inter; font-size: 13px; padding: 8px; }"
+	".g4-pop calendar { background: @g4_menu; color: @g4_text; border: none; font-family: Inter; font-size: 9.75pt; padding: 8px; }"
 	".g4-pop calendar.header { border: none; font-weight: 600; background: none; }"
 	".g4-pop calendar:selected { background: @g4_accent; color: @g4_on_accent; border-radius: 6px; }"
-	".g4-pop label { color: @g4_text; font-family: Inter; font-size: 13px; }"
+	".g4-pop label { color: @g4_text; font-family: Inter; font-size: 9.75pt; }"
 	".g4-pop .g4-app { font-weight: 600; }"
-	".g4-pop .g4-stat { color: @g4_text_secondary; font-size: 12px; }"
+	".g4-pop .g4-stat { color: @g4_text_secondary; font-size: 9pt; }"
 	".g4-about { background: @g4_window; color: @g4_text; font-family: Inter; }"
 	".g4-about .g4-key { color: @g4_text_secondary; }"
-	".g4-about .g4-update-title { font-size: 15px; font-weight: 600; }"
+	".g4-about .g4-update-title { font-size: 11.25pt; font-weight: 600; }"
 	".g4-walls scrolledwindow, .g4-walls viewport, .g4-walls flowbox { background: @g4_content; border: none; }"
 	".g4-walls flowbox { padding: 8px; }"
 	".g4-walls flowboxchild { padding: 6px 7px 5px; border-radius: 9px; }"
 	".g4-walls .g4-foot { padding: 9px 14px; border-top: 1px solid @g4_separator; background: @g4_window; }"
-	".g4-walls .g4-foot label { font-family: Inter; font-size: 13px; color: @g4_text_secondary; }"
-	".g4-walls flowboxchild label { font-family: Inter; font-size: 13px; color: @g4_text; }"
+	".g4-walls .g4-foot label { font-family: Inter; font-size: 9.75pt; color: @g4_text_secondary; }"
+	".g4-walls flowboxchild label { font-family: Inter; font-size: 9.75pt; color: @g4_text; }"
 	".g4-walls flowboxchild:hover { background: @g4_hover; }"
 	".g4-walls flowboxchild:selected { background: @g4_accent; }"
 	".g4-walls flowboxchild:selected label { color: @g4_on_accent; }"
 	/* Search's field: big, light, on the window's own glass. */
 	".g4-search entry { background: transparent; border: none; box-shadow: none; outline: none; padding: 0;"
-	"  min-height: 0; font-family: Inter; font-size: 22px; font-weight: 300; color: @g4_text; caret-color: @g4_text; }"
+	"  min-height: 0; font-family: Inter; font-size: 16.5pt; font-weight: 300; color: @g4_text; caret-color: @g4_text; }"
 	".g4-search entry image { color: @g4_text_secondary; }"
 	".g4-search entry selection { background: @g4_highlight; color: @g4_text; }";
 

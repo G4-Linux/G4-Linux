@@ -2387,7 +2387,7 @@ static const char base_css[] =
 	".g4text .format-bar { padding: 0 8px; }\n"
 	".g4text .format-bar button { padding: 0 6px; }\n"
 	".g4text .format-bar combobox button.combo { padding: 0 4px 0 8px; }\n"
-	".g4text .format-bar combobox entry { min-height: 20px; padding: 0 4px; border-radius: 5px 0 0 5px; font-size: 13px; }\n";
+	".g4text .format-bar combobox entry { min-height: 20px; padding: 0 4px; border-radius: 5px 0 0 5px; font-size: 9.75pt; }\n";
 
 /* Is the desktop dark now? (The theme's window colour, darker than half grey.) */
 static gboolean desktop_dark(void)

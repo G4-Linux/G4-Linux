@@ -1075,7 +1075,7 @@ static const char css[] =
 	/* (the sidebar, its selection and search field are the theme's: base.css, "Modern"; nothing here colours what
 	 * it does, as this comes after it whatever the selector) */
 	".vm-window .vm-side list row { padding: 8px 14px 8px 18px; border-bottom: 1px solid alpha(@g4_separator, .8); }\n"
-	".vm-window .vm-heading { font-weight: bold; font-size: 16px; padding: 0 18px 6px; }\n"
+	".vm-window .vm-heading { font-weight: bold; font-size: 12pt; padding: 0 18px 6px; }\n"
 	".vm-window .vm-side entry { margin: 0 14px 8px; }\n"
 	".vm-window .memo-name { font-weight: bold; }\n"
 	".vm-window .memo-meta { opacity: .65; font-size: 92%; }\n"

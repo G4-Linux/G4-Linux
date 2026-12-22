@@ -817,9 +817,9 @@ void update_shown(void)
 
 static const char *CSS =
 	".g4su-side { border-right: 1px solid alpha(@g4_text, .12); padding: 22px 18px; }"
-	".g4su-name { font-size: 15px; font-weight: 600; }"
-	".g4su-release { font-size: 12px; }"
-	".g4su-title { font-size: 15px; font-weight: 600; }"
+	".g4su-name { font-size: 11.25pt; font-weight: 600; }"
+	".g4su-release { font-size: 9pt; }"
+	".g4su-title { font-size: 11.25pt; font-weight: 600; }"
 	".g4su-main { padding: 26px 24px 8px 26px; }"
 	".g4su-foot { padding: 10px 18px 16px 26px; }"
 	".g4su-link { padding: 0; min-height: 0; border: none; background: none; box-shadow: none; color: @g4_accent; }";

@@ -1663,7 +1663,7 @@ static const char base_css[] =
 	".g4term notebook > header > tabs > tab:first-child { border-left: none; }\n"
 	".g4term notebook > header > tabs > tab:hover { background-color: mix(@g4_toolbar, @g4_text, 0.11); }\n"
 	".g4term notebook > header > tabs > tab:checked { background-color: @g4_toolbar; color: @g4_text; }\n"
-	".g4term notebook > header > tabs > tab label { font-weight: normal; font-size: 12px; }\n"
+	".g4term notebook > header > tabs > tab label { font-weight: normal; font-size: 9pt; }\n"
 	".g4term tab button.tab-close { opacity: 0; }\n"
 	".g4term tab:hover button.tab-close { opacity: 1; }\n"
 	".g4term tab button.tab-close { min-width: 16px; min-height: 16px; padding: 0; margin: 0;"

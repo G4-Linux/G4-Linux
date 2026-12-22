@@ -3360,7 +3360,7 @@ static void theme_colours(GtkWidget *w, gpointer u)
 /* In the theme's colours (g4_*), so it follows Light and Dark, and a switch between them. */
 static const char *CSS =
 	"window.g4-si { background: @g4_window; }"
-	".g4-si label { font-family: Inter; font-size: 13px; color: @g4_text; }"
+	".g4-si label { font-family: Inter; font-size: 9.75pt; color: @g4_text; }"
 	".g4-si .side, .g4-si .side list, .g4-si .side viewport { background: @g4_sidebar; border: none; }"
 	".g4-si .side { border-right: 1px solid @g4_separator; }"
 	".g4-si .side list { padding: 8px 0; }"
@@ -3368,21 +3368,21 @@ static const char *CSS =
 	".g4-si .side row:hover { background: @g4_hover; }"
 	".g4-si .side row:selected { background: @g4_accent; }"
 	".g4-si .side row:selected label { color: @g4_on_accent; }"
-	".g4-si .side .group { font-size: 11px; font-weight: 600; color: @g4_text_secondary; padding: 12px 20px 3px; }"
+	".g4-si .side .group { font-size: 8.25pt; font-weight: 600; color: @g4_text_secondary; padding: 12px 20px 3px; }"
 	".g4-si stack, .g4-si .page { background-color: @g4_window; }"
 	".g4-si .page { padding: 22px; }"
-	".g4-si .title { font-size: 21px; font-weight: 600; }"
-	".g4-si .name { font-size: 22px; font-weight: 600; }"
+	".g4-si .title { font-size: 15.75pt; font-weight: 600; }"
+	".g4-si .name { font-size: 16.5pt; font-weight: 600; }"
 	".g4-si .sub, .g4-si .key { color: @g4_text_secondary; }"
-	".g4-si .colhead { color: @g4_text_secondary; font-size: 12px; font-weight: 600; }"
+	".g4-si .colhead { color: @g4_text_secondary; font-size: 9pt; font-weight: 600; }"
 	".g4-si .heading { font-weight: 600; margin-top: 6px; }"
 	".g4-si .card { background: @g4_content; border: 1px solid @g4_separator; border-radius: 10px; padding: 14px 16px; }"
 	".g4-si .card.flush { padding: 4px 0; }"
-	".g4-si treeview.view { background: @g4_content; color: @g4_text; font-family: Inter; font-size: 13px; }"
+	".g4-si treeview.view { background: @g4_content; color: @g4_text; font-family: Inter; font-size: 9.75pt; }"
 	".g4-si treeview.view:selected { background: @g4_accent; color: @g4_on_accent; }"
 	".g4-si treeview.view header button { background: @g4_content; border: none; border-bottom: 1px solid @g4_separator;"
 	"  box-shadow: none; padding: 2px 8px; }"
-	".g4-si treeview.view header button label { color: @g4_text_secondary; font-size: 12px; font-weight: 600; }"
+	".g4-si treeview.view header button label { color: @g4_text_secondary; font-size: 9pt; font-weight: 600; }"
 	".g4-si scrolledwindow, .g4-si viewport { background: @g4_window; border: none; }";
 
 int main(int argc, char **argv)

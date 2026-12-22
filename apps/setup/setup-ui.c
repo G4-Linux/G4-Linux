@@ -9,15 +9,15 @@
 /* In the theme's colours (g4_*), so Light and Dark both hold. "gs-" for G4 Setup. */
 static const char *CSS =
 	"* { font-family: Inter, sans-serif; }"
-	".gs-title { font-size: 24px; font-weight: 600; color: @g4_text; }"
-	".gs-title-small { font-size: 17px; font-weight: 600; color: @g4_text; }"
-	".gs-subtitle { font-size: 13px; color: @g4_text_secondary; }"
-	".gs-body { font-size: 13px; color: @g4_text; }"
-	".gs-note { font-size: 12px; color: @g4_text_secondary; }"
-	".gs-small { font-size: 11px; color: @g4_text_secondary; }"
+	".gs-title { font-size: 18pt; font-weight: 600; color: @g4_text; }"
+	".gs-title-small { font-size: 12.75pt; font-weight: 600; color: @g4_text; }"
+	".gs-subtitle { font-size: 9.75pt; color: @g4_text_secondary; }"
+	".gs-body { font-size: 9.75pt; color: @g4_text; }"
+	".gs-note { font-size: 9pt; color: @g4_text_secondary; }"
+	".gs-small { font-size: 8.25pt; color: @g4_text_secondary; }"
 	".gs-strong { font-weight: 600; }"
-	".gs-big { font-size: 15px; font-weight: 600; color: @g4_text; }"
-	".gs-error { font-size: 12px; color: @g4_destructive; }"
+	".gs-big { font-size: 11.25pt; font-weight: 600; color: @g4_text; }"
+	".gs-error { font-size: 9pt; color: @g4_destructive; }"
 	".gs-box { background-color: @g4_content; border: 1px solid @g4_border; border-radius: 6px; }"
 	".gs-box list, .gs-box viewport, .gs-box scrolledwindow, .gs-box textview, .gs-box text { background-color: @g4_content; }"
 	".gs-box row { padding: 6px 12px; border-bottom: 1px solid alpha(@g4_separator, .6); }"
@@ -35,7 +35,7 @@ static const char *CSS =
 	"button.destructive-action { background-image: none; background-color: @g4_destructive; border-color: shade(@g4_destructive, .8); color: #ffffff; }"
 	"button.destructive-action label { color: #ffffff; }"
 	"button.destructive-action:hover { background-color: shade(@g4_destructive, 1.08); }"
-	"entry.gs-entry { min-height: 26px; font-size: 13px; }"
+	"entry.gs-entry { min-height: 26px; font-size: 9.75pt; }"
 	"progressbar.gs-progress trough { min-height: 8px; border-radius: 4px; }"
 	"progressbar.gs-progress progress { min-height: 8px; border-radius: 4px; background-image: none; background-color: @g4_accent; }";
 

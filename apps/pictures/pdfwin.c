@@ -1706,12 +1706,12 @@ static void on_fit(GtkButton *b, PWin *w)
 static const char css[] =
 
 	".g4-pdf .pdf-side .side-switch { margin: 6px 8px; }\n"
-	".g4-pdf .pdf-side .side-switch button { padding: 1px 8px; font-size: 11px; }\n"
+	".g4-pdf .pdf-side .side-switch button { padding: 1px 8px; font-size: 8.25pt; }\n"
 
 	".g4-pdf .pdf-side list row { padding: 5px 12px; }\n"
 	".g4-pdf .pdf-side .count { color: @g4_text_secondary; }\n"
 	".g4-pdf .search-bar { background-color: @g4_toolbar; background-image: none; border-bottom: 1px solid @g4_toolbar_line; padding: 2px 10px; }\n"
-	".g4-pdf .search-bar label { font-size: 12px; color: @g4_text_secondary; }\n"
+	".g4-pdf .search-bar label { font-size: 9pt; color: @g4_text_secondary; }\n"
 	".g4-pdf .search-bar button { min-height: 18px; padding: 0 7px; }\n"
 	".g4-pdf .markup-bar { background-image: linear-gradient(@g4_toolbar_top, @g4_toolbar_bottom); border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }\n"
 	".g4-pdf .markup-bar button { min-height: 22px; min-width: 24px; padding: 0 6px; }\n"

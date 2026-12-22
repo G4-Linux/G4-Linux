@@ -69,12 +69,12 @@ static const char CSS[] =
 	".g4-dictionary .g4-toolbar button { min-width: 26px; }"
 	".g4-dictionary .pair button:first-child { border-radius: 5px 0 0 5px; }"
 	".g4-dictionary .pair button:last-child { border-radius: 0 5px 5px 0; border-left-width: 0; }"
-	".g4-dictionary .size-small { font-size: 12px; } .g4-dictionary .size-big { font-size: 16px; }"
+	".g4-dictionary .size-small { font-size: 9pt; } .g4-dictionary .size-big { font-size: 12pt; }"
 	".g4-dictionary .scopebar { background-color: @g4_toolbar; background-image: none; border-bottom: 1px solid @g4_toolbar_line; padding: 0 12px 5px; }"
 	".g4-dictionary .scopebar button { border: none; background: none; box-shadow: none; padding: 1px 7px; min-height: 18px;"
-	"  border-radius: 5px; font-size: 12px; color: @g4_text; outline: none; }"
+	"  border-radius: 5px; font-size: 9pt; color: @g4_text; outline: none; }"
 	".g4-dictionary .scopebar button:checked { background: @g4_segment_on; color: #ffffff; }"
-	".g4-dictionary .wordlist treeview { font-size: 13px; }"
+	".g4-dictionary .wordlist treeview { font-size: 9.75pt; }"
 	".g4-dictionary .page, .g4-dictionary .page textview, .g4-dictionary .page text { background: @g4_content; color: @g4_text; }"
 	".g4-dictionary.lookup { background: @g4_content; } .g4-dictionary.lookup.clear { background: transparent; }"
 	".g4-dictionary.lookup .card { background: @g4_content; border: 1px solid @g4_menu_border; }"
@@ -82,8 +82,8 @@ static const char CSS[] =
 	".g4-dictionary.lookup.clear .footer { border-radius: 0 0 9px 9px; }"
 	".g4-dictionary.lookup textview, .g4-dictionary.lookup text, .g4-dictionary.lookup scrolledwindow { background: transparent; color: @g4_text; }"
 	".g4-dictionary .footer { border-top: 1px solid @g4_separator; padding: 3px 8px 4px 14px; }"
-	".g4-dictionary .footer label { font-size: 11px; color: @g4_text_secondary; }"
-	".g4-dictionary .footer button { border: none; background: none; box-shadow: none; padding: 1px 6px; font-size: 12px; color: @g4_link; }";
+	".g4-dictionary .footer label { font-size: 8.25pt; color: @g4_text_secondary; }"
+	".g4-dictionary .footer button { border: none; background: none; box-shadow: none; padding: 1px 6px; font-size: 9pt; color: @g4_link; }";
 
 static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointer u)
 {

@@ -1188,14 +1188,14 @@ static void menus_install(void)
  * theme's (.g4-toolbar, .g4-segmented, .g4-sidebar), as every program's. */
 static const char CSS[] =
 	".g4cal .g4-sidebar row { padding: 2px 10px 2px 16px; }"
-	".g4cal .sidebar-status { font-size: 11px; color: @g4_text_secondary; padding: 2px 12px; }"
+	".g4cal .sidebar-status { font-size: 8.25pt; color: @g4_text_secondary; padding: 2px 12px; }"
 	".g4cal .sidebar-status.error { color: @g4_destructive; }"
 	".g4cal .mini { border-top: 1px solid @g4_separator; }"
-	".g4cal .title { font-size: 26px; color: @g4_text; }"
-	".g4cal .subtitle { font-size: 13px; color: @g4_text_secondary; }"
+	".g4cal .title { font-size: 19.5pt; color: @g4_text; }"
+	".g4cal .subtitle { font-size: 9.75pt; color: @g4_text_secondary; }"
 	".g4cal .results row { border-bottom: 1px solid @g4_separator; }"
 	".g4cal popover.editor { padding: 0; }"
-	".g4cal popover.editor .title-entry { font-size: 17px; font-weight: 600; }"
+	".g4cal popover.editor .title-entry { font-size: 12.75pt; font-weight: 600; }"
 	".g4cal popover.editor entry.plain { border-color: transparent; background: transparent; box-shadow: none; }"
 	".g4cal popover.editor entry.plain:focus { border-color: alpha(@g4_accent, 0.6); background: @g4_content; }"
 	".g4cal popover.editor .section { border-top: 1px solid @g4_separator; padding: 8px 14px; }"

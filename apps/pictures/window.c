@@ -2232,13 +2232,13 @@ static void g4_colour_fallback(void)
 static const char CSS[] =
 	"window.g4-pictures { background: @g4_window; }"
 	/* (Inter; colours the theme's, which would otherwise lose to these rules) */
-	".g4-pictures label, .g4-pictures button, .g4-pictures treeview { font-family: Inter; font-size: 13px; }"
+	".g4-pictures label, .g4-pictures button, .g4-pictures treeview { font-family: Inter; font-size: 9.75pt; }"
 	/* The toolbar, its buttons and the sidebar are the theme's (.g4-toolbar, .g4-sidebar) */
 	".g4-pictures .g4-toolbar button { min-width: 26px; }"
 	".g4-pictures .note { background: @g4_warning_bg; border-bottom: 1px solid alpha(#f7821b, 0.4); padding: 3px 10px; }"
-	".g4-pictures .note label { font-size: 12px; color: @g4_text; }"
+	".g4-pictures .note label { font-size: 9pt; color: @g4_text; }"
 	".g4-pictures .note button { min-height: 20px; padding: 0 8px; border-radius: 5px; border: 1px solid @g4_border;"
-	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.95)); box-shadow: none; font-size: 12px; }"
+	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.95)); box-shadow: none; font-size: 9pt; }"
 	/* the chosen thumbnail in a grey rounded frame, as Preview's (the accent only while the list has the keys) */
 	".g4-pictures .g4-sidebar treeview.view { padding: 2px 0; }"
 	".g4-pictures .g4-sidebar treeview.view:selected, .g4-pictures .g4-sidebar treeview.view:selected:backdrop {"
@@ -2246,12 +2246,12 @@ static const char CSS[] =
 	".g4-pictures .g4-sidebar treeview.view:selected:focus { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-pictures .info { background: mix(@g4_window, @g4_content, 0.4); border-left: 1px solid @g4_separator; }"
 	".g4-pictures .info > viewport > box { padding: 14px 14px; }"
-	".g4-pictures .info .name { font-weight: 600; font-size: 14px; }"
-	".g4-pictures .info .section { font-weight: 600; font-size: 12px; color: @g4_text_secondary; margin-top: 8px; }"
-	".g4-pictures .info label { font-size: 12px; }"
+	".g4-pictures .info .name { font-weight: 600; font-size: 10.5pt; }"
+	".g4-pictures .info .section { font-weight: 600; font-size: 9pt; color: @g4_text_secondary; margin-top: 8px; }"
+	".g4-pictures .info label { font-size: 9pt; }"
 	".g4-pictures .info .key { color: @g4_text_secondary; }"
 	".g4-pictures .hud { background-color: rgba(28, 28, 30, 0.82); border-radius: 8px; padding: 5px 14px; }"
-	".g4-pictures .hud label { font-size: 12px; color: #f2f2f4; }"
+	".g4-pictures .hud label { font-size: 9pt; color: #f2f2f4; }"
 	".g4-pictures .markup-bar { background-color: @g4_toolbar; background-image: none; border-bottom: 1px solid @g4_toolbar_line; padding: 4px 10px; }"
 	".g4-pictures .markup-bar button { min-height: 22px; min-width: 24px; padding: 0 6px; }"
 	".g4-pictures .markup-bar button.more { min-width: 12px; padding: 0 2px; }"

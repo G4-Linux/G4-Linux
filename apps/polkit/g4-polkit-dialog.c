@@ -394,12 +394,12 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer u)
 
 /* (The words have the window's own colour, whatever the theme: Light and Dark each have theirs.) */
 static const char *CSS =
-	".g4-auth .g4-auth-title { font-family: Inter; font-weight: 700; font-size: 13px; }"
-	".g4-auth .g4-auth-text { font-family: Inter; font-size: 12px; }"
-	".g4-auth .g4-auth-detail { font-family: Inter; font-size: 11px; color: alpha(currentColor, .7); margin-top: 2px; }"
-	".g4-auth .g4-auth-key { font-family: Inter; font-size: 12px; }"
-	".g4-auth .g4-auth-name { font-family: Inter; font-size: 12px; font-weight: 600; }"
-	".g4-auth .g4-auth-note { font-family: Inter; font-size: 11px; color: alpha(currentColor, .7); }"
+	".g4-auth .g4-auth-title { font-family: Inter; font-weight: 700; font-size: 9.75pt; }"
+	".g4-auth .g4-auth-text { font-family: Inter; font-size: 9pt; }"
+	".g4-auth .g4-auth-detail { font-family: Inter; font-size: 8.25pt; color: alpha(currentColor, .7); margin-top: 2px; }"
+	".g4-auth .g4-auth-key { font-family: Inter; font-size: 9pt; }"
+	".g4-auth .g4-auth-name { font-family: Inter; font-size: 9pt; font-weight: 600; }"
+	".g4-auth .g4-auth-note { font-family: Inter; font-size: 8.25pt; color: alpha(currentColor, .7); }"
 	".g4-auth .g4-auth-note.g4-auth-error { color: @error_color; }";
 
 int main(int argc, char **argv)

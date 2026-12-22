@@ -977,11 +977,11 @@ static void on_destroy(GtkWidget *wd, gpointer u)
 static const char css[] =
 	".scan-window .scan-top { background-color: @g4_toolbar; }\n"
 	".scan-window .scan-middle { border-top: 1px solid @g4_toolbar_line; }\n"
-	".scan-window .scan-title { font-weight: 600; font-size: 13px; }\n"
+	".scan-window .scan-title { font-weight: 600; font-size: 9.75pt; }\n"
 	".scan-window .scan-list { padding: 8px; }\n"
 	".scan-window .scan-list row { padding: 6px 8px; border-radius: 6px; }\n"
 	".scan-window .scan-options { padding: 14px; border-left: 1px solid @g4_separator; }\n"
-	".scan-window .scan-options label.scan-key { font-size: 11px; color: @g4_text_secondary; }\n"
+	".scan-window .scan-options label.scan-key { font-size: 8.25pt; color: @g4_text_secondary; }\n"
 	".scan-window .scan-bar { background-color: @g4_toolbar; border-top: 1px solid @g4_toolbar_line; padding: 9px 14px; }\n"
 	".scan-window .scan-glass { background-color: @g4_window; }\n";
 

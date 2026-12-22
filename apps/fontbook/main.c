@@ -23,23 +23,23 @@ void add_class(GtkWidget *w, const char *cls)
 static const char CSS[] =
 	"window.g4-fontbook { background: @g4_window; }"
 	/* The toolbar, its segments, the search and the sidebar are the theme's (.g4-toolbar, .g4-segmented, .g4-sidebar) */
-	".g4-fontbook .g4-toolbar button.wide { min-width: 40px; font-size: 15px; }"
+	".g4-fontbook .g4-toolbar button.wide { min-width: 40px; font-size: 11.25pt; }"
 	".g4-fontbook .g4-sidebar row:first-child { margin-top: 6px; }"
 	".g4-fontbook .coll-glyph { color: @g4_glyph; }"
-	".g4-fontbook .g4-sidebar-footer button { font-size: 16px; min-width: 22px; }"
+	".g4-fontbook .g4-sidebar-footer button { font-size: 12pt; min-width: 22px; }"
 	".g4-fontbook .g4-sidebar row entry { min-height: 18px; padding: 0 4px; }"
 	".g4-fontbook .families, .g4-fontbook .families treeview { background: @g4_content; }"
 	".g4-fontbook .families { border-right: 1px solid @g4_separator; }"
-	".g4-fontbook .families treeview { font-size: 13px; -GtkTreeView-vertical-separator: 0; }"
+	".g4-fontbook .families treeview { font-size: 9.75pt; -GtkTreeView-vertical-separator: 0; }"
 	".g4-fontbook .families treeview:selected { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-fontbook .families treeview:selected:backdrop { background-color: @g4_unfocused_selection; color: @g4_text; }"
 	".g4-fontbook .preview, .g4-fontbook .preview viewport, .g4-fontbook .preview textview, .g4-fontbook .preview text { background: @g4_content; color: @g4_text; }"
 	".g4-fontbook .preview label { color: @g4_text; }"
-	".g4-fontbook .info-head { font-size: 17px; font-weight: 600; margin-bottom: 8px; }"
-	".g4-fontbook .preview .info-key { color: @g4_text_secondary; font-size: 12px; }"
+	".g4-fontbook .info-head { font-size: 12.75pt; font-weight: 600; margin-bottom: 8px; }"
+	".g4-fontbook .preview .info-key { color: @g4_text_secondary; font-size: 9pt; }"
 	".g4-fontbook .footer { border-top: 1px solid @g4_separator; padding: 8px 14px; background: @g4_window; }"
-	".g4-fontbook .muted { color: @g4_text_secondary; font-size: 12px; }"
-	".g4-fontbook .install { font-size: 13px; padding: 3px 14px; border-radius: 6px; background: @g4_accent; color: @g4_on_accent; border: none; box-shadow: none; }"
+	".g4-fontbook .muted { color: @g4_text_secondary; font-size: 9pt; }"
+	".g4-fontbook .install { font-size: 9.75pt; padding: 3px 14px; border-radius: 6px; background: @g4_accent; color: @g4_on_accent; border: none; box-shadow: none; }"
 	".g4-fontbook .install:disabled { background: @g4_control; color: @g4_text_secondary; }";
 
 /* The G4 theme's colour names (g4_text, g4_accent...), for when another GTK theme is in use: the theme's own
