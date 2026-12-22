@@ -578,8 +578,12 @@ void new_screen_recording(void)
 
 static void on_tab(GtkToggleButton *b, gpointer u)
 {
-	if (gtk_toggle_button_get_active(b))
-		gtk_stack_set_visible_child_name(GTK_STACK(stack), u);
+	if (!gtk_toggle_button_get_active(b))
+		return;
+	gtk_stack_set_visible_child_name(GTK_STACK(stack), u);
+	/* (the View menu's tick) */
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(win), "tab")),
+				  g_variant_new_int32(GTK_WIDGET(b) == tabs[1]));
 }
 
 static void on_search(GtkSearchEntry *e, gpointer u)
@@ -615,7 +619,7 @@ static void w_tab(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u;
 
 static const GActionEntry lib_actions[] = {
 	{"close", w_close, NULL, NULL, NULL, {0}}, {"find", w_find, NULL, NULL, NULL, {0}},
-	{"tab", w_tab, "i", NULL, NULL, {0}},
+	{"tab", NULL, "i", "0", w_tab, {0}},
 };
 
 static const G4Menu menu[] = {
