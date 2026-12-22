@@ -1107,12 +1107,20 @@ static void fill_upnext(void)
 	gtk_widget_show_all(upnext_list);
 }
 
+static gboolean destroy_later(gpointer w)
+{
+	gtk_widget_destroy(w);
+	g_object_unref(w);
+	return G_SOURCE_REMOVE;
+}
+
+/* (Not at once: when a panel says it's closed, GTK isn't done with it, nor with what in it had the keyboard.) */
 static void on_upnext_closed(GtkWidget *pop, gpointer u)
 {
 	(void)u;
 	upnext_list = NULL;
 	upnext_dragged = -1;
-	gtk_widget_destroy(pop);
+	g_idle_add(destroy_later, g_object_ref(pop));
 }
 
 static void on_upnext(GtkButton *b, gpointer u)

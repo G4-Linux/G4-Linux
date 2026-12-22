@@ -3,7 +3,7 @@
 # A row, a panel or a window that goes while something still uses it. Each program is built with the address
 # sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
 # with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
-#   scripts/tests/still-in-use.sh [photos] [reminders] [books]
+#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music]
 set -u
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/still-in-use.XXXXXX")
@@ -12,7 +12,7 @@ trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
-groups=${*:-photos reminders books}
+groups=${*:-photos reminders books music}
 
 mkdir -p "$W/apps" "$W/bin"
 gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
@@ -71,6 +71,17 @@ P
 	for p in "Table of Contents" Bookmarks Appearance; do
 		hands "Books: one of two books closed with its $p open" $'wait 2\ntip '"$p"$'\nwait 1\nkey Control+w\nwait 2' "$W/apps/books/g4-books" "$HOME/Books/Kea.epub" "$HOME/Books/Tui.epub"
 	done
+fi
+
+# Up Next, a panel with rows and a button, and the keyboard sent elsewhere
+if want music && build music; then
+	home music; mkdir "$HOME/Music"
+	python3 - "$HOME/Music" <<'P'
+import sys, wave
+for n in "one", "two", "three":
+    w = wave.open(sys.argv[1] + "/" + n + ".wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 160000); w.close()
+P
+	hands "Music: Find while Up Next is open" $'wait 3\nrow Songs\nwait 1\nact play\nwait 1\ntip Up Next\nwait 1\nkey Tab\nkey Control+f\nwait 2' "$W/apps/music/g4-music"
 fi
 
 echo "still-in-use: $pass passed, $fail failed"
