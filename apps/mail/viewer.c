@@ -28,7 +28,7 @@ struct Viewer {
 	GtkWidget *thread_box;
 	GtkWidget *avatar, *sender, *date, *subject, *to_line, *details_btn, *details_grid;
 	GtkWidget *banner, *banner_label, *banner_btn;
-	GtkWidget *attach_flow;
+	GtkWidget *attach_flow, *attach_menu;   /* (the menu open on an attachment, or the last one) */
 	Invite *invite;
 	GtkWidget *body_stack, *text_view, *loading;
 	GtkTextBuffer *buf;
@@ -499,8 +499,26 @@ static gboolean on_chip_press(GtkWidget *w, GdkEventButton *e, Viewer *v)
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), o);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), s);
 	gtk_widget_show_all(m);
+	g_clear_pointer(&v->attach_menu, gtk_widget_destroy);
+	v->attach_menu = m;
 	gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e);
 	return TRUE;
+}
+
+/* The message that was read goes, and with it what stands for a part of it: its attachments' buttons, and the menu open on one
+ * (the message can go meanwhile, dealt with on another computer). */
+static void forget_message(Viewer *v)
+{
+	if (v->attach_menu) {
+		gtk_menu_popdown(GTK_MENU(v->attach_menu));
+		g_clear_pointer(&v->attach_menu, gtk_widget_destroy);
+	}
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(v->attach_flow));
+	for (GList *l = kids; l; l = l->next)
+		gtk_widget_destroy(l->data);
+	g_list_free(kids);
+	mime_free(v->parsed);
+	v->parsed = NULL;
 }
 
 static void on_save_all(GtkButton *b, Viewer *v)
@@ -528,10 +546,6 @@ static gboolean has_calendar(void)
 
 static void show_attachments(Viewer *v, const char *html)
 {
-	GList *kids = gtk_container_get_children(GTK_CONTAINER(v->attach_flow));
-	for (GList *l = kids; l; l = l->next)
-		gtk_widget_destroy(l->data);
-	g_list_free(kids);
 	GPtrArray *att = g_ptr_array_new();
 	if (v->parsed)
 		mime_attachments(v->parsed, att);
@@ -731,7 +745,7 @@ static void fill_thread(Viewer *v)
 
 static void render(Viewer *v, GBytes *raw)
 {
-	mime_free(v->parsed);
+	forget_message(v);
 	v->parsed = mime_parse(raw);
 	fill_header(v);
 	Account *acct = account_of_msg(v->m);
@@ -785,8 +799,7 @@ static void show_one(Viewer *v, gint64 msg)
 	msg_free(v->m);
 	v->m = store_msg(ui_db, msg);
 	v->msg = msg;
-	mime_free(v->parsed);
-	v->parsed = NULL;
+	forget_message(v);
 	g_clear_pointer(&v->html, g_free);
 	if (!v->m) {
 		gtk_stack_set_visible_child_name(GTK_STACK(v->stack), "empty");
@@ -825,8 +838,7 @@ void viewer_show(Viewer *v, gint64 msg, GArray *thread)
 		v->msg = 0;
 		msg_free(v->m);
 		v->m = NULL;
-		mime_free(v->parsed);
-		v->parsed = NULL;
+		forget_message(v);
 		gtk_label_set_text(GTK_LABEL(v->empty_label), _("No Message Selected"));
 		gtk_stack_set_visible_child_name(GTK_STACK(v->stack), "empty");
 		return;

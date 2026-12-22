@@ -36,6 +36,12 @@ static const char INVITE[] =
 	"DTSTART:20270110T060000Z\r\nDTEND:20270110T080000Z\r\nSUMMARY:Dinner\r\nORGANIZER;CN=Mere Ngata:mailto:mere@example.org\r\n"
 	"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:ana@g4test.nz\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
+static const char ATTACHED[] =
+	"From: Mere Ngata <mere@example.org>\r\nTo: ana@g4test.nz\r\nSubject: Minutes\r\nDate: Mon, 21 Dec 2026 11:00:00 +1300\r\n"
+	"Message-ID: <minutes1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+	"--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe words of the message.\r\n"
+	"--b\r\nContent-Type: text/x-minutes; name=minutes.txt\r\nContent-Disposition: attachment; filename=minutes.txt\r\n\r\nAgreed.\r\n--b--\r\n";
+
 static void sql(sqlite3 *db, const char *q)
 {
 	char *e = NULL;
@@ -342,6 +348,100 @@ static int s_restyle(int n)
 		check(body_shown(), "the look changed: the message is still there");
 	}
 	return DONE;
+}
+
+/* A right-click on the attachment. */
+static gboolean ask_for_menu(gpointer b)
+{
+	GdkEvent *e = gdk_event_new(GDK_BUTTON_PRESS);
+	e->button.window = g_object_ref(gtk_widget_get_window(b));
+	e->button.button = 3;
+	gdk_event_set_device(e, gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(b))));
+	gtk_widget_event(b, e);
+	gdk_event_free(e);
+	g_object_unref(b);
+	return G_SOURCE_REMOVE;
+}
+
+static GtkWidget *in_a_menu(const char *label)
+{
+	GtkWidget *it = NULL;
+	GList *l = gtk_window_list_toplevels();
+	for (GList *k = l; k; k = k->next) {
+		GPtrArray *all = gtk_widget_get_mapped(k->data) ? all_in(k->data) : g_ptr_array_new();
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_MENU_ITEM(all->pdata[i]) && !g_strcmp0(gtk_menu_item_get_label(all->pdata[i]), label))
+				it = all->pdata[i];
+		g_ptr_array_free(all, TRUE);
+	}
+	g_list_free(l);
+	return it;
+}
+
+static gboolean attachment_menu(void)
+{
+	GPtrArray *all = all_in(main_window);
+	GtkWidget *b = NULL;
+	for (guint i = 0; i < all->len; i++)
+		if (GTK_IS_BUTTON(all->pdata[i]) && says(all->pdata[i], "minutes.txt") && gtk_widget_get_mapped(all->pdata[i]))
+			b = all->pdata[i];
+	g_ptr_array_free(all, TRUE);
+	if (b)
+		g_idle_add(ask_for_menu, g_object_ref(b));
+	return b != NULL;
+}
+
+/* An attachment's menu: what it's for, and then its message goes while it's open (deleted on another computer, say). */
+static int s_attachment(int n)
+{
+	static int waited;
+	GtkWidget *it = in_a_menu("Save to Downloads");
+	char *saved = g_build_filename(g_get_home_dir(), "minutes.txt", NULL), *t = NULL;
+	gboolean there = g_file_get_contents(saved, &t, NULL, NULL) && g_str_has_prefix(t, "Agreed.");
+	switch (n) {
+	case 0:
+		a_message(ui_db, 3, "Minutes", ATTACHED);
+		window_refresh_list();
+		n = 1;
+		break;
+	case 1:
+		window_select_message(3);
+		n = 2;
+		break;
+	case 2:
+		n = attachment_menu() ? 3 : 2;
+		break;
+	case 3:
+		if (it) {
+			gtk_menu_shell_activate_item(GTK_MENU_SHELL(gtk_widget_get_parent(it)), it, TRUE);
+			n = 4;
+		}
+		break;
+	case 4:
+		if (!there)
+			break;
+		check(TRUE, "an attachment saved, from its menu");
+		remove(saved);
+		n = attachment_menu() ? 5 : 4;
+		break;
+	case 5:
+		if (!it)
+			break;
+		sql(ui_db, "DELETE FROM msgs WHERE id=3");
+		window_refresh_list();
+		n = 6;
+		break;
+	case 6:
+		if (++waited < 10)      /* (half a second to be gone from the window) */
+			break;
+		if (it)
+			gtk_menu_shell_activate_item(GTK_MENU_SHELL(gtk_widget_get_parent(it)), it, TRUE);
+		check(!it && !there, "its message goes while it's open: the menu goes too");
+		n = DONE;
+	}
+	g_free(saved);
+	g_free(t);
+	return n;
 }
 
 /* An account removed, then Preferences closed: its signature was the one shown. */
@@ -705,6 +805,7 @@ static const struct {
 	{"answer", s_answer, s_answer_after},
 	{"look", s_look, NULL},
 	{"restyle", s_restyle, NULL},
+	{"attachment", s_attachment, NULL},
 	{"signature", s_signature, NULL},
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
