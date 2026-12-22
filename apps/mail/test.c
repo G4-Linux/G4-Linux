@@ -13,6 +13,7 @@
  *                                       (USER's own mailbox: what it adds, it takes away)
  *   mail-test breaks HOST SMTPPORT IMAPPORT USER LOG TIMES [SIZE]   a connection cut, over and over
  *   mail-test damaged                   a damaged store, when Mail starts
+ *   mail-test accounts make|show|change three accounts, and one more (scripts/tests/kept-lists.sh damages their file)
  *   mail-test boxes HOST PORT USER      mailboxes made, renamed and deleted
  *   mail-test idle HOST PORT USER SECONDS   the worker waits; a delivery must arrive
  *   mail-test autoconfig EMAIL          find the settings
@@ -2357,6 +2358,36 @@ static int t_boxes(int argc, char **argv)
 	return fails ? 1 : 0;
 }
 
+/* ---- The accounts' own file, between one start and the next ---- */
+
+static int t_accounts(const char *how)
+{
+	static const char *const who[] = {"one", "two", "three", "four"};
+	gboolean make = !strcmp(how, "make"), show = !strcmp(how, "show");
+	ui_db = store_open();
+	accounts_load();
+	for (guint i = 0; show && i < accounts->len; i++) {
+		Account *a = accounts->pdata[i];
+		printf("%s %s \"%s\", ", a->id, a->email, a->signature ? a->signature : "");
+	}
+	for (int i = make ? 0 : 3; !show && i < (make ? 3 : 4); i++) {
+		Account *a = account_new();
+		a->desc = g_strdup(who[i]);
+		a->email = g_strconcat(who[i], "@g4test.nz", NULL);
+		a->imap_host = g_strconcat("imap.", who[i], NULL);
+		a->smtp_host = g_strconcat("smtp.", who[i], NULL);
+		a->signature = g_strconcat("Kia ora, ", who[i], NULL);
+		g_ptr_array_add(accounts, a);
+		accounts_save();
+		char *in = g_strdup_printf("INSERT INTO folders(account, path, name, delim) VALUES('%s', 'INBOX', 'INBOX', '/')", a->id);
+		CHECK(sqlite3_exec(ui_db, in, NULL, NULL, NULL) == SQLITE_OK, "%s: another account's place: %s", a->email, a->id);
+		g_free(in);
+	}
+	printf("\n");
+	store_close(ui_db);
+	return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
@@ -2391,6 +2422,8 @@ int main(int argc, char **argv)
 		r = t_queue(argc, argv);
 	} else if (!strcmp(what, "damaged")) {
 		r = t_damaged();
+	} else if (!strcmp(what, "accounts") && argc >= 3) {
+		r = t_accounts(argv[2]);
 	} else if (!strcmp(what, "breaks")) {
 		r = t_breaks(argc, argv);
 	} else if (!strcmp(what, "boxes")) {

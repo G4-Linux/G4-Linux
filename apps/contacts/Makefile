@@ -44,7 +44,7 @@ kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 
 $(SRC:.c=.o): contacts.h fileundo.h textundo.h spell.h ../dav/dav.h Makefile
 
-dav-%.o: ../dav/%.c ../dav/dav.h Makefile
+dav-%.o: ../dav/%.c ../dav/dav.h ../dav/g4keep.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # undo and the sync, against a server of its own (scripts/tests/contacts-undo-sync.sh)

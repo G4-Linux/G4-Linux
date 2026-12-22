@@ -301,6 +301,7 @@ typedef struct Account {
 } Account;
 
 extern GPtrArray *accounts;        /* Account* */
+extern gboolean accounts_unread;   /* there are some, but they couldn't be read: nothing is written over them */
 void accounts_load(void);
 void accounts_save(void);
 Account *account_new(void);
@@ -428,6 +429,7 @@ void store_folder_set_counts(sqlite3 *db, gint64 id, int unseen, int total);
 void store_folder_clear(sqlite3 *db, gint64 id);
 void store_folder_recount(sqlite3 *db, gint64 id);
 void store_forget_account(sqlite3 *db, const char *acct);
+gboolean store_knows_account(sqlite3 *db, const char *acct);    /* mail of its, or something waiting, is here */
 GArray *store_uids(sqlite3 *db, gint64 folder);               /* guint32, ascending */
 guint32 store_max_uid(sqlite3 *db, gint64 folder);
 void store_add_headers(sqlite3 *db, gint64 folder, GPtrArray *headers);   /* ImapHeader* */

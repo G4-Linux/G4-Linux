@@ -3260,6 +3260,13 @@ static void on_focus_change(GtkWidget *w, GdkEvent *e, gpointer u)
 	gtk_widget_queue_draw(side_view);
 }
 
+/* (and no set-up: signing in again would only put another account beside those) */
+static void say_unread(gpointer u)
+{
+	(void)u;
+	message_dialog(main_window, GTK_MESSAGE_WARNING, _("Mail can’t read the list of your accounts."), _("It’s left as it is. Restart your Mac, then open Mail again."));
+}
+
 GtkWindow *window_new(void)
 {
 	sort_by = CLAMP(setting_int("sort-by", 0), 0, 3);
@@ -3461,7 +3468,9 @@ GtkWindow *window_new(void)
 		select_key("role:1");
 	update_toolbar();
 	gtk_widget_grab_focus(list_view);
-	if (!accounts->len)
+	if (accounts_unread)
+		g_idle_add_once(say_unread, NULL);
+	else if (!accounts->len)
 		g_idle_add_once((GSourceOnceFunc)setup_account_sheet, main_window);
 	return main_window;
 }

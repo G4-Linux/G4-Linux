@@ -71,7 +71,7 @@ kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 
 $(SRC:.c=.o): cal.h fileundo.h spell.h ../dav/dav.h Makefile
 
-dav-%.o: ../dav/%.c ../dav/dav.h Makefile
+dav-%.o: ../dav/%.c ../dav/dav.h ../dav/g4keep.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 reminder-alerts.o: Makefile

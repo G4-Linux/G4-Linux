@@ -22,6 +22,7 @@
 #include "mail.h"
 #include <curl/curl.h>
 #include <glib/gstdio.h>
+#include "g4keep.h"
 #include "g4tr.h"
 #ifdef HAVE_LIBSECRET
 #include <libsecret/secret.h>
@@ -31,6 +32,7 @@
 #endif
 
 GPtrArray *accounts;
+gboolean accounts_unread;               /* accounts.conf is there but couldn't be read: it's left alone */
 
 /* Where each provider that takes only app passwords has you make one, in its own
  * words for the buttons (their help pages, December 2026). */
@@ -224,7 +226,7 @@ void accounts_load(void)
 		accounts = g_ptr_array_new();
 	GKeyFile *k = g_key_file_new();
 	char *path = conf_path();
-	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	accounts_unread = !g4_keep_load(k, path);
 	gchar **groups = g_key_file_get_groups(k, NULL);
 	for (int i = 0; groups && groups[i]; i++) {
 		if (!g_str_has_prefix(groups[i], "Account "))
@@ -290,7 +292,8 @@ void accounts_save(void)
 		if (!a->id) {
 			for (int n = 1;; n++) {
 				char *id = g_strdup_printf("a%d", n);
-				if (!account_by_id(id)) {
+				/* (nor one whose mail is still here: its account was lost, and this isn't it) */
+				if (!account_by_id(id) && !(ui_db && store_knows_account(ui_db, id))) {
 					a->id = id;
 					break;
 				}
@@ -322,7 +325,8 @@ void accounts_save(void)
 	char *path = conf_path();
 	gsize n;
 	char *data = g_key_file_to_data(k, &n, NULL);
-	g_file_set_contents_full(path, data, n, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+	if (!accounts_unread)
+		g_file_set_contents_full(path, data, n, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
 	g_free(data);
 	g_free(path);
 	g_key_file_free(k);

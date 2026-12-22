@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* For kept-lists.sh: what Books keeps of three books (apps/books/state.c), Font Book's three collections
- * (apps/fontbook/fonts.c, with -DFONTS), or three words taught to the spelling (apps/words/spell.h, with -DWORDS), made,
- * shown, and changed as the program does it.   make | show | change */
+ * (apps/fontbook/fonts.c, with -DFONTS), three words taught to the spelling (apps/words/spell.h, with -DWORDS), or three
+ * accounts for Calendar and Contacts (apps/dav/accounts.c, with -DACCOUNTS), made, shown, and changed as the program
+ * does it.   make | show | change */
 #include <stdio.h>
 #include <string.h>
 #ifdef WORDS
@@ -16,6 +17,43 @@ static void make(void)
 
 static void show(void) { printf("%s %s %s\n", spell_right("zorgle") ? "yes" : "no", spell_right("Blorp") ? "yes" : "no", spell_right("quibnit") ? "yes" : "no"); }
 static void change(void) { spell_learn("another"); }
+#elif defined ACCOUNTS
+#include "dav.h"
+
+static void add(const char *name)
+{
+	g_autoptr(GPtrArray) list = accounts_load();
+	g_autoptr(GError) e = NULL;
+	Account *a = account_new(PROV_FASTMAIL);
+	g_free(a->id);
+	g_free(a->name);
+	g_free(a->user);
+	a->id = g_strconcat("fastmail-", name, NULL);
+	a->name = g_strdup(name);
+	a->user = g_strconcat(name, "@example.invalid", NULL);
+	g_ptr_array_add(list, a);
+	if (!accounts_save(list, &e))
+		printf("%s\n", e->message);
+}
+
+static void make(void)
+{
+	add("one");
+	add("two");
+	add("three");
+}
+
+static void show(void)
+{
+	g_autoptr(GPtrArray) list = accounts_load();
+	for (guint i = 0; i < list->len; i++) {
+		Account *a = list->pdata[i];
+		printf("%s %s, ", a->name, a->user);
+	}
+	puts("");
+}
+
+static void change(void) { add("four"); }
 #elif defined FONTS
 #include "fontbook.h"
 

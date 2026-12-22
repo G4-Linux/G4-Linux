@@ -59,6 +59,7 @@ kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 $(OBJ) test.o bar-test.o: mail.h Makefile
 viewer.o: web.h
 compose.o: textundo.h spell.h
+account.o: g4keep.h
 
 # The HTML view: WebKit's, a module (web.h).
 g4-mail-web.so: web.c web.h Makefile

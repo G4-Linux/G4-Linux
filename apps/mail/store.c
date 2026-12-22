@@ -1151,6 +1151,11 @@ int store_only_here(sqlite3 *db, const char *acct)
 	return count_ops(db, "SELECT COUNT(*) FROM ops WHERE account=? AND kind IN (3, 5)", acct);
 }
 
+gboolean store_knows_account(sqlite3 *db, const char *acct)
+{
+	return count_ops(db, "SELECT EXISTS (SELECT 1 FROM folders WHERE account=?1) + EXISTS (SELECT 1 FROM ops WHERE account=?1)", acct) > 0;
+}
+
 int store_ops_waiting(sqlite3 *db, const char *acct, gboolean send)
 {
 	if (acct)

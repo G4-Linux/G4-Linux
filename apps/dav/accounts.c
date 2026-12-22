@@ -7,6 +7,7 @@
 #include "dav.h"
 
 #include <string.h>
+#include "g4keep.h"
 #include "g4tr.h"
 #ifdef HAVE_LIBSECRET
 #include <libsecret/secret.h>
@@ -125,13 +126,18 @@ static gboolean key_bool(GKeyFile *k, const char *g, const char *key, gboolean d
 	return v;
 }
 
+/* The accounts are there but couldn't be read, once: a list made since then isn't all of them, and isn't written over them. */
+static int unread;
+
 GPtrArray *accounts_load(void)
 {
 	GPtrArray *list = g_ptr_array_new_with_free_func((GDestroyNotify)account_free);
 	g_autofree char *path = accounts_path();
 	g_autoptr(GKeyFile) k = g_key_file_new();
-	if (!g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL))
+	if (!g4_keep_load(k, path)) {
+		g_atomic_int_set(&unread, 1);
 		return list;
+	}
 	g_auto(GStrv) groups = g_key_file_get_groups(k, NULL);
 	for (int i = 0; groups[i]; i++) {
 		if (!g_str_has_prefix(groups[i], "Account "))
@@ -172,6 +178,11 @@ GPtrArray *accounts_load(void)
 
 gboolean accounts_save(GPtrArray *list, GError **err)
 {
+	if (g_atomic_int_get(&unread)) {
+		g_set_error_literal(err, G_FILE_ERROR, G_FILE_ERROR_IO,
+				    _("The list of your accounts can’t be read, so it isn’t changed. Restart your Mac, then try again."));
+		return FALSE;
+	}
 	g_autofree char *path = accounts_path();
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	g_key_file_set_comment(k, NULL, NULL,

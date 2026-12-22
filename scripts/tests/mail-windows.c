@@ -642,6 +642,17 @@ static void s_off_after(void)
 	check(count(TO_SEND) == 1, "and quitting doesn't ask about it each time");
 }
 
+/* The list of accounts is there but can't be read (a folder has its name here): that's said, and nobody's asked to sign in again. */
+static int s_unread(int n)
+{
+	int sheets;
+	GtkWidget *d = sheet_n(&sheets);
+	if (!d)
+		return n;
+	check(says(d, "can’t read the list of your accounts") && sheets == 1, "accounts that can't be read: it's said, and nothing's asked");
+	return DONE;
+}
+
 /* Mail's own window closed, with Preferences and a letter still open. */
 static int s_closed(int n)
 {
@@ -700,6 +711,7 @@ static const struct {
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
 	{"closed", s_closed, NULL},
+	{"unread", s_unread, NULL},
 };
 static guint now;
 
@@ -738,6 +750,12 @@ int main(int argc, char **argv)
 	}
 	printf("%s\n", argv[1]);
 	seed();
+	if (SCENARIOS[now].go == s_unread) {
+		char *p = g_build_filename(dir_config(), "accounts.conf", NULL);
+		remove(p);
+		g_mkdir_with_parents(p, 0700);
+		g_free(p);
+	}
 	g_timeout_add(50, tick, NULL);
 	argv[1] = NULL;
 	mail_main(1, argv);

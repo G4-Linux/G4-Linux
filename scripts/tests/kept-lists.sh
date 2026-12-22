@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Books' places and bookmarks, and Font Book's collections, outlast a damaged line in their file and a read of it that
 # fails: what can still be read is there, the damaged file is kept, and one that can't be read isn't written over. Nor are
-# the words that somebody taught the spelling.
-#   scripts/tests/kept-lists.sh        in the forge VM (gcc, GTK 3, fontconfig, python3); not as root; needs no screen
+# the words that somebody taught the spelling. The accounts of Mail, and those of Calendar and Contacts, the same way; and a
+# new one in Mail doesn't take the place of one that's lost, whose mail is still here.
+#   scripts/tests/kept-lists.sh        in the forge VM (gcc, GTK 3, fontconfig, sqlite, curl, python3); not as root; no screen
 set -u
 here=$(cd "$(dirname "$0")" && pwd); S=$(cd "$here/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/kept-lists.XXXXXX"); pass=0 fail=0
@@ -41,6 +42,17 @@ check books "$XDG_DATA_HOME/g4linux/books/books.ini" "id:one chapter 1, 1 marks;
 check fonts "$XDG_CONFIG_HOME/g4linux/font-collections" "Posters 2, Letters 2, Screens 2, " \
 	"[2]" "Families=DejaVu Serif;Letters;" \
 	"Posters 2, Letters 0, Screens 2, New Collection 0, " "Posters 2, Screens 2, New Collection 0, "
+build accounts gio-2.0 -DACCOUNTS -I"$S/apps/dav" "$S/apps/dav/accounts.c"
+check accounts "$XDG_CONFIG_HOME/g4linux/accounts.ini" "one one@example.invalid, two two@example.invalid, three three@example.invalid, " \
+	"[Account fastmail-two]" "name=two" \
+	"one one@example.invalid, Fastmail two@example.invalid, three three@example.invalid, four four@example.invalid, " \
+	"one one@example.invalid, three three@example.invalid, four four@example.invalid, "
+mkdir -p "$W/src"; cp -R "$S/apps/mail" "$S/apps/keychain" "$W/src/"; rm -f "$W"/src/*/*.o
+make -s -C "$W/src/mail" WEBKIT=0 CFLAGS="-g -O1 ${CFLAGS_EXTRA:-}" LDFLAGS="${CFLAGS_EXTRA:-}" mail-test || exit 1
+printf '#!/bin/sh\nexec "%s" accounts "$1"\n' "$W/src/mail/mail-test" > "$W/mail"; chmod +x "$W/mail"
+m() { echo "$1 $2@g4test.nz \"Kia ora, $2\""; }
+check mail "$XDG_CONFIG_HOME/g4linux/mail/accounts.conf" "$(m a1 one), $(m a2 two), $(m a3 three), " "[Account a2]" "Description=two" \
+	"$(m a1 one), $(m a2 two), $(m a3 three), $(m a4 four), " "$(m a1 one), $(m a3 three), $(m a5 four), "
 mkdir -p "$W/dict"; printf '2\nthe\nfriend\n' > "$W/dict/en_GB.dic"; echo 'SET UTF-8' > "$W/dict/en_GB.aff"; : > "$W/dict/nz.txt"
 gcc -std=gnu11 -O1 -w -o "$W/mkwords" "$S/apps/words/mkwords.c" $(pkg-config --cflags --libs glib-2.0) && "$W/mkwords" "$W/dict/words" "$W/dict/nz.txt" "$W/dict/en_GB" > /dev/null
 export G4_WORDS=$W/dict/words G4_SPELL_LANG=en_GB.UTF-8; f=$XDG_CONFIG_HOME/g4linux/words
