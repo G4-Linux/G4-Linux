@@ -50,7 +50,8 @@ $S contacts --sync > /dev/null
 ok "a change here is sent" 'curl -s -u $AUTH $SRV/bob/people/mere-1.vcf | grep -q "Ngata-Smith"'
 ok "lines Contacts doesn't show are kept" 'grep -q "X-SOCIALPROFILE" $D/tama-1.vcf'
 
-# Deleted here, and there.
+# Deleted here, and there. (With another left: if none is, they go after a while. contacts-test --trouble looks at that.)
+card rest-1 Rewi Tahi rewi@example.org | put people/rest-1.vcf > /dev/null
 rm -f $D/mere-1.vcf
 $S contacts --sync > /dev/null
 ok "deleted here, deleted there" '[ "$(curl -s -u $AUTH -o /dev/null -w %{http_code} $SRV/bob/people/mere-1.vcf)" = 404 ]'

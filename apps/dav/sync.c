@@ -28,6 +28,7 @@
 #include <glib/gstdio.h>
 
 #define STATE ".g4sync.ini"
+#define BASE ".g4base"
 #define MAX_ITEM (8 * 1024 * 1024)
 
 /* ---- Folders ---- */
@@ -204,6 +205,21 @@ gboolean vdir_set_name(const char *dir, const char *name, const char *color, GEr
 	return TRUE;
 }
 
+static gboolean unsent(const char *dir);
+
+/* What the server no longer has goes only at the second look, a while after the first: a server in trouble can leave
+ * out some of what it has, or all of it. key: when it was first missing. */
+#define A_WHILE 300
+static gboolean twice(GKeyFile *k, const char *key)
+{
+	gint64 now = g_get_real_time() / G_USEC_PER_SEC, first = g_key_file_get_int64(k, "Collection", key, NULL);
+	if (first > 0 && first <= now - A_WHILE)
+		return TRUE;
+	if (first <= 0 || first > now)
+		g_key_file_set_int64(k, "Collection", key, now);
+	return FALSE;
+}
+
 /* Remove a folder and what's in it (it holds only files; links aren't followed). */
 static void remove_tree(const char *dir)
 {
@@ -219,6 +235,36 @@ static void remove_tree(const char *dir)
 	if (d)
 		g_dir_close(d);
 	g_rmdir(dir);
+}
+
+/* A folder that somebody might miss: into the Trash, under its own name. (Or, if there's no Trash, kept beside the others,
+ * out of sight.) FALSE: it's still where it was. */
+static gboolean put_away(const char *dir)
+{
+	g_autofree char *name = read_line_file(dir, "displayname"), *root = g_path_get_dirname(dir);
+	g_autofree char *tmp = g_build_filename(root, ".removed-XXXXXX", NULL);
+	if (!g_mkdtemp(tmp))
+		return FALSE;
+	g_autofree char *safe = g_strdelimit(g_strdup(name && *name && *name != '.' ? name : "Removed"), "/", '-');
+	if (strlen(safe) > 200)                 /* (a file's name has 255 bytes at most) */
+		*g_utf8_find_prev_char(safe, safe + 200) = 0;
+	g_autofree char *to = g_build_filename(tmp, safe, NULL);
+	if (g_rename(dir, to) != 0) {
+		g_rmdir(tmp);
+		return FALSE;
+	}
+	g_autoptr(GFile) f = g_file_new_for_path(to);
+	if (g_file_trash(f, NULL, NULL))
+		g_rmdir(tmp);
+	return TRUE;
+}
+
+/* From now on it's this computer's own: it has what no server does. */
+static void make_local(const char *dir)
+{
+	g_autofree char *state = g_build_filename(dir, STATE, NULL), *base = g_build_filename(dir, BASE, NULL);
+	g_unlink(state);
+	remove_tree(base);
 }
 
 gboolean vdir_delete(const char *dir, GError **err)
@@ -243,7 +289,8 @@ void vdir_forget_account(const char *root, const char *account_id)
 			continue;
 		g_autoptr(GKeyFile) k = state_load(path);
 		g_autofree char *acc = g_key_file_get_string(k, "Collection", "account", NULL);
-		if (acc && !strcmp(acc, account_id))
+		/* (what the server hasn't got isn't destroyed with the rest) */
+		if (acc && !strcmp(acc, account_id) && !(unsent(path) && put_away(path)))
 			remove_tree(path);
 	}
 	if (d)
@@ -393,7 +440,7 @@ static gboolean put_file(const char *path, const char *data, gsize len)
 
 static char *base_path(Coll *c, const char *file)
 {
-	return g_build_filename(c->dir, ".g4base", file, NULL);
+	return g_build_filename(c->dir, BASE, file, NULL);
 }
 
 static void base_forget(Coll *c, const char *file)
@@ -615,6 +662,37 @@ static gboolean has_local_changes(Coll *c, GHashTable *files)
 	return FALSE;
 }
 
+/* Has a folder anything its server hasn't? */
+static gboolean unsent(const char *dir)
+{
+	SyncTarget t = {.kind = DAV_CALDAV};
+	g_autoptr(GKeyFile) k = state_load(dir);
+	g_autofree char *href = g_key_file_get_string(k, "Collection", "href", NULL);
+	if (state_bool(k, "readonly"))
+		return FALSE;
+	gboolean any = FALSE;
+	for (int i = 0; i < 2 && !any; i++) {           /* (events, or cards: it's one of the two) */
+		t.kind = i ? DAV_CARDDAV : DAV_CALDAV;
+		Coll c = {
+			.t = &t, .dir = dir, .coll = href ? href : "",
+			.items = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)item_free),
+			.file_of = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free),
+		};
+		load_items(&c, k);
+		g_autoptr(GHashTable) files = local_files(&c);
+		GHashTableIter it;
+		gpointer key, val;
+		g_hash_table_iter_init(&it, files);
+		while (!any && g_hash_table_iter_next(&it, &key, &val)) {
+			ItemState *s = g_hash_table_lookup(c.items, key);
+			any = !s || g_strcmp0(s->sha, val);
+		}
+		g_hash_table_unref(c.items);
+		g_hash_table_unref(c.file_of);
+	}
+	return any;
+}
+
 static void drop_file(Coll *c, const char *file)
 {
 	g_autofree char *path = g_build_filename(c->dir, file, NULL);
@@ -700,6 +778,18 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 	g_hash_table_iter_init(&it, c->items);
 	while (g_hash_table_iter_next(&it, &key, &val))
 		g_ptr_array_add(known, g_strdup(key));
+	/* Not one of them there any more: perhaps, but it's looked at again before they go from here. (The rest of the sync
+	 * goes on: what's new there comes.) */
+	gboolean some = !known->len;
+	for (guint i = 0; i < known->len && !some; i++) {
+		g_autofree char *hk = href_key(col->href, ((ItemState *)g_hash_table_lookup(c->items, known->pdata[i]))->href);
+		some = g_hash_table_contains(rkey, hk);
+	}
+	gboolean wait = !some && !twice(k, "emptied");
+	if (wait)
+		c->later = TRUE;
+	else
+		g_key_file_remove_key(k, "Collection", "emptied", NULL);
 	for (guint i = 0; i < known->len; i++) {
 		const char *file = known->pdata[i];
 		ItemState *s = g_hash_table_lookup(c->items, file);
@@ -708,6 +798,8 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 		const char *retag = rhref ? g_hash_table_lookup(remote, rhref) : NULL;
 		const char *now = g_hash_table_lookup(files, file);
 		g_hash_table_add(done_keys, g_strdup(hk));
+		if (wait && now)
+			continue;
 		GError *e = NULL;
 		if (!now) {
 			/* Deleted here. */
@@ -913,7 +1005,7 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 			g_ptr_array_add(pending, g_strdup(dir));
 		} else if (state_bool(k, "deleted")) {
 			GError *e = NULL;
-			if (href && *href && !dav_delete(client, href, NULL, &e) && e->code != DAV_ERR_NOT_FOUND) {
+			if (href && *href && !dav_delete(client, href, NULL, &e) && !(e->domain == DAV_ERROR && e->code == DAV_ERR_NOT_FOUND)) {
 				g_clear_error(&e);
 				continue;               /* try again next time */
 			}
@@ -956,12 +1048,14 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		g_ptr_array_add(cols, col);
 	}
 
+	g_autoptr(GHashTable) known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (guint i = 0; i < cols->len; i++) {
 		DavCollection *col = cols->pdata[i];
+		g_autofree char *hk = href_key(NULL, col->href);
+		g_hash_table_add(known, g_strdup(hk));
 		if (!wants(t, col))
 			continue;
-		g_autofree char *hk = href_key(NULL, col->href);
 		g_hash_table_add(seen, g_strdup(hk));
 		const char *dir = g_hash_table_lookup(here, hk);
 		g_autofree char *made = NULL;
@@ -998,6 +1092,7 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 				renamed = TRUE;
 			}
 		}
+		g_key_file_remove_key(k, "Collection", "missing", NULL);
 		g_key_file_set_boolean(k, "Collection", "readonly", col->readonly);
 		state_save(dir, k, NULL);
 		if (renamed)
@@ -1005,15 +1100,35 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		if (!sync_collection(t, client, dir, col, force, res, err))
 			return FALSE;
 	}
-	/* Gone from the server: gone from here too. */
+	/* Gone from the server: gone from here too, if the server says so itself, twice, and into the Trash. With changes in
+	 * it that weren't sent, it stays, as this computer's own. */
 	GHashTableIter it;
 	gpointer key, val;
 	g_hash_table_iter_init(&it, here);
 	while (g_hash_table_iter_next(&it, &key, &val)) {
 		if (g_hash_table_contains(seen, key))
 			continue;
-		remove_tree(val);
-		g_ptr_array_add(res->removed, g_strdup(val));
+		g_autoptr(GKeyFile) k = state_load(val);
+		g_autofree char *href = g_key_file_get_string(k, "Collection", "href", NULL);
+		GError *e = NULL;
+		g_autoptr(GHashTable) still = g_hash_table_contains(known, key) || !href ? NULL : dav_list(client, href, &e);
+		gboolean gone = g_hash_table_contains(known, key) || (e && e->domain == DAV_ERROR && e->code == DAV_ERR_NOT_FOUND);
+		g_clear_error(&e);
+		if (!gone || !twice(k, "missing")) {
+			if (!gone)
+				g_key_file_remove_key(k, "Collection", "missing", NULL);
+			state_save(val, k, NULL);
+			continue;
+		}
+		if (unsent(val)) {
+			g_autofree char *name = read_line_file(val, "displayname");
+			g_ptr_array_add(res->notes, g_strdup_printf("“%s” is no longer on the server. It has changes that weren’t sent, "
+								    "so it’s kept on this computer.", name ? name : a->name));
+			make_local(val);
+			g_ptr_array_add(res->changed, g_strdup(val));
+		} else if (put_away(val)) {
+			g_ptr_array_add(res->removed, g_strdup(val));
+		}
 	}
 	return TRUE;
 }

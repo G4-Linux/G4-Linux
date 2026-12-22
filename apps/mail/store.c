@@ -39,6 +39,7 @@ static const char *SCHEMA =
 	" role INTEGER DEFAULT 0, local INTEGER DEFAULT 0, key TEXT, rcpts TEXT, raw BLOB, orig INTEGER DEFAULT 0,"
 	" orig_flag INTEGER DEFAULT 0, busy INTEGER DEFAULT 0, error TEXT, state INTEGER DEFAULT 0, tries INTEGER DEFAULT 0,"
 	" next_at INTEGER DEFAULT 0, since INTEGER DEFAULT 0, note TEXT, told INTEGER DEFAULT 0);"
+	"CREATE TABLE IF NOT EXISTS missing(folder INTEGER PRIMARY KEY, since INTEGER);"
 	"PRAGMA user_version = 1;";
 
 void folder_free(Folder *f)
@@ -241,6 +242,33 @@ static void forget_folder(sqlite3 *db, gint64 id, gint64 up_to)
 	sqlite3_finalize(s);
 }
 
+static gint64 ask1(sqlite3 *db, const char *sql, gint64 id)
+{
+	sqlite3_stmt *s = prep(db, sql);
+	sqlite3_bind_int64(s, 1, id);
+	gint64 n = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int64(s, 0) : 0;
+	sqlite3_finalize(s);
+	return n;
+}
+
+/* A mailbox that wasn't in the server's list: gone? Only at the second look, a while after the first (a server in trouble
+ * can leave some out), and not while there's something in it, or on its way there, that the server hasn't got. */
+#define A_WHILE 300
+static gboolean is_gone(sqlite3 *db, gint64 id)
+{
+	gint64 now = g_get_real_time() / G_USEC_PER_SEC, since = ask1(db, "SELECT since FROM missing WHERE folder=?", id);
+	if (since <= 0 || since > now) {
+		sqlite3_stmt *s = prep(db, "INSERT OR REPLACE INTO missing(folder, since) VALUES(?,?)");
+		sqlite3_bind_int64(s, 1, id);
+		sqlite3_bind_int64(s, 2, now);
+		run(s);
+		sqlite3_finalize(s);
+		return FALSE;
+	}
+	return since <= now - A_WHILE && !ask1(db, "SELECT COUNT(*) FROM msgs WHERE folder=? AND uid>=4026531840", id) &&
+	       !ask1(db, "SELECT COUNT(*) FROM ops WHERE ?1 IN (folder, dest)", id);
+}
+
 void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *list)
 {
 	store_begin(db);
@@ -277,7 +305,14 @@ void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *list)
 		gboolean still = f->role == ROLE_OUTBOX;   /* (Mail's own, never the server's) */
 		for (guint j = 0; j < list->len && !still; j++)
 			still = !strcmp(((ImapFolder *)list->pdata[j])->path, f->path);
-		if (!still) {
+		gboolean gone = !still && is_gone(db, f->id);
+		if (still || gone) {
+			sqlite3_stmt *d = prep(db, "DELETE FROM missing WHERE folder=?");
+			sqlite3_bind_int64(d, 1, f->id);
+			run(d);
+			sqlite3_finalize(d);
+		}
+		if (gone) {
 			forget_folder(db, f->id, G_MAXINT64);
 			sqlite3_stmt *d = prep(db, "DELETE FROM folders WHERE id=?");
 			sqlite3_bind_int64(d, 1, f->id);

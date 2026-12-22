@@ -2,6 +2,7 @@
 /* Mail's tests, with no window: this file stands in for window.c.
  *
  *   mail-test mime                      reading and writing messages (no server)
+ *   mail-test mailboxes                 a list of mailboxes that leaves some out (no server; a data folder of its own)
  *   mail-test imap HOST PORT tls|starttls USER    log in, list, select, fetch
  *   mail-test smtp HOST PORT tls|starttls USER FROM TO   send a message
  *   mail-test sync HOST PORT USER       the worker brings the whole Inbox in (timed)
@@ -1863,6 +1864,65 @@ static int t_autoconfig(const char *email)
 	return ok ? 0 : 1;
 }
 
+/* ---- Mailboxes that aren't in the server's list ---- */
+
+static void listed(sqlite3 *db, const char *const *paths)
+{
+	GPtrArray *l = g_ptr_array_new_with_free_func(g_free);
+	for (int i = 0; paths[i]; i++) {
+		ImapFolder *f = g_new0(ImapFolder, 1);
+		f->path = (char *)paths[i], f->name = (char *)paths[i], f->delim = '/', f->unseen = f->total = -1;
+		g_ptr_array_add(l, f);
+	}
+	store_sync_folders(db, "t", l);
+	g_ptr_array_free(l, TRUE);
+}
+
+static int number(sqlite3 *db, const char *sql)
+{
+	sqlite3_stmt *s = NULL;
+	sqlite3_prepare_v2(db, sql, -1, &s, NULL);
+	int n = sqlite3_step(s) == SQLITE_ROW ? sqlite3_column_int(s, 0) : -1;
+	sqlite3_finalize(s);
+	return n;
+}
+
+static int t_mailboxes(void)
+{
+	static const char *const all[] = {"INBOX", "Bills", "Drafts", "Moved", NULL}, *const one[] = {"INBOX", NULL};
+	const char *const later = "UPDATE missing SET since=since-400";
+	sqlite3 *db = store_open();
+	if (number(db, "SELECT COUNT(*) FROM folders") != 0) {
+		printf("this needs an empty data folder of its own (HOME)\n");
+		return 2;
+	}
+	listed(db, all);
+	sqlite3_exec(db, "INSERT INTO msgs(folder, uid, subject) SELECT id, 7, 'there too' FROM folders;"
+			 "INSERT INTO msgs(folder, uid, subject) SELECT id, 4026531841, 'only here' FROM folders WHERE path='Drafts';"
+			 "INSERT INTO ops(account, kind, dest) SELECT 't', 1, id FROM folders WHERE path='Moved'", NULL, NULL, NULL);
+	listed(db, one);
+	listed(db, one);
+	CHECK(number(db, "SELECT COUNT(*) FROM folders") == 4 && number(db, "SELECT COUNT(*) FROM msgs") == 5, "missing from a list or two: still here");
+	sqlite3_exec(db, later, NULL, NULL, NULL);
+	listed(db, all);
+	CHECK(number(db, "SELECT COUNT(*) FROM missing") == 0, "back in the list: forgotten that it was missing");
+	listed(db, one);
+	CHECK(number(db, "SELECT COUNT(*) FROM folders") == 4, "missing again: counted from now");
+	sqlite3_exec(db, later, NULL, NULL, NULL);
+	listed(db, one);
+	CHECK(number(db, "SELECT COUNT(*) FROM folders WHERE path='Bills'") == 0 &&
+	      number(db, "SELECT COUNT(*) FROM msgs") == 4, "still missing after a while: gone, with its messages");
+	CHECK(number(db, "SELECT COUNT(*) FROM msgs WHERE subject='only here'") == 1, "a draft that's only here stays, and its mailbox");
+	CHECK(number(db, "SELECT COUNT(*) FROM folders WHERE path='Moved'") == 1, "so does one that a message is on its way to");
+	sqlite3_exec(db, "DELETE FROM ops; DELETE FROM msgs WHERE uid>=4026531840", NULL, NULL, NULL);
+	listed(db, one);
+	CHECK(number(db, "SELECT COUNT(*) FROM folders") == 1 && number(db, "SELECT COUNT(*) FROM msgs") == 1 &&
+	      number(db, "SELECT COUNT(*) FROM missing") == 0, "then they go too");
+	sqlite3_close(db);
+	printf("mailboxes: %d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
@@ -1882,6 +1942,8 @@ int main(int argc, char **argv)
 		t_oauth_units();
 		printf("%d passed, %d failed\n", passes, fails);
 		r = fails ? 1 : 0;
+	} else if (!strcmp(what, "mailboxes")) {
+		r = t_mailboxes();
 	} else if (!strcmp(what, "imap")) {
 		r = t_imap(argc, argv);
 	} else if (!strcmp(what, "smtp")) {

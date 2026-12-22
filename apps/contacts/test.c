@@ -280,6 +280,176 @@ static void full_disk(Book *b)
 		}
 }
 
+/* ---- A server in trouble ---- */
+
+static int errors;
+
+/* A sync while the server answers as these lines say (scripts/tests/dav-refuse.py; NULL: as usual). */
+static void sync_said(const char *say, gboolean force)
+{
+	const char *control = g_getenv("REFUSE");
+	g_file_set_contents(control, say ? say : "", -1, NULL);
+	SyncTarget t = {.kind = DAV_CARDDAV, .root = vdir_root(DAV_CARDDAV)};
+	SyncResult *r = sync_now(&t, NULL, force);
+	errors = (int)g_hash_table_size(r->errors);
+	notes = (int)r->notes->len;
+	sync_result_free(r);
+	g_free(t.root);
+	g_file_set_contents(control, "", -1, NULL);
+	store_rescan();
+	turn();
+}
+
+/* As if what was missing had been so for a while. */
+static void a_while(const char *dir)
+{
+	g_autofree char *f = g_build_filename(dir, ".g4sync.ini", NULL);
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL))
+		return;
+	for (int i = 0; i < 2; i++) {
+		const char *key = i ? "missing" : "emptied";
+		gint64 at = g_key_file_get_int64(k, "Collection", key, NULL);
+		if (at)
+			g_key_file_set_int64(k, "Collection", key, at - 400);
+	}
+	g_key_file_save_to_file(k, f, NULL);
+}
+
+static int cards_in(const char *dir)
+{
+	int n = 0;
+	GDir *d = g_dir_open(dir, 0, NULL);
+	const char *f;
+	while (d && (f = g_dir_read_name(d)))
+		n += g_str_has_suffix(f, ".vcf");
+	if (d)
+		g_dir_close(d);
+	return n;
+}
+
+static Book *book_named(const char *name)
+{
+	for (guint i = 0; i < books->len; i++)
+		if (!strcmp(((Book *)books->pdata[i])->name, name))
+			return books->pdata[i];
+	return NULL;
+}
+
+/* A second address book on the server, with two cards, and here. Its folder. */
+static char *second(const char *name)
+{
+	g_autofree char *at = g_strdup_printf("%s../%s/", url, name);
+	g_autofree char *say = g_strdup_printf("<?xml version=\"1.0\"?><d:mkcol xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:carddav\"><d:set><d:prop>"
+		"<d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:displayname>%s</d:displayname></d:prop></d:set></d:mkcol>", name);
+	const char *argv[] = {"curl", "-s", "-u", auth, "-X", "MKCOL", at, "-H", "Content-Type: application/xml", "--data", say, NULL};
+	g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, NULL, NULL);
+	sync_said(NULL, FALSE);
+	Book *b = book_named(name);
+	CHECK(b, "%s is here", name);
+	if (!b)
+		return NULL;
+	make(b, "One", name);
+	make(b, "Two", name);
+	sync_said(NULL, FALSE);
+	return g_strdup(b->dir);
+}
+
+static void delete_there(const char *name)
+{
+	g_autofree char *at = g_strdup_printf("../%s/", name);
+	g_free(curl("DELETE", at, NULL));
+}
+
+static void trouble(Book *b)
+{
+	g_print("a server in trouble while we look\n");
+	/* each step of looking: who somebody is, where their address books are, which there are, and what's in each */
+	static const char *const steps[] = {"current-user-principal", "addressbook-home-set", "getctag", "getetag", "-"};
+	static const char *const how[] = {"500", "502", "403", "404", "empty", "self", "short", "cut"};
+	for (int i = 0; i < 3; i++) {
+		g_autofree char *last = g_strdup_printf("Sound%c", 'a' + i);
+		make(b, "Aroha", last);
+	}
+	sync_said(NULL, FALSE);
+	g_autofree char *dir = g_strdup(b->dir);
+	int had = cards_in(dir);
+	rename_to(one("Sounda"), "Hemi");
+	for (guint s = 0; s < G_N_ELEMENTS(steps); s++)
+		for (guint i = 0; i < G_N_ELEMENTS(how); i++) {
+			g_autofree char *say = g_strdup_printf("PROPFIND %s %s", how[i], steps[s]);
+			gboolean one_look = !strcmp(how[i], "self");       /* (a real answer, if it stays so: it's believed after a while) */
+			for (int k = 0; k < 3; k++) {
+				sync_said(say, TRUE);
+				CHECK(cards_in(dir) == had && store_book_for_dir(dir), "%s, time %d: nothing's lost (%d of %d)", say, k, cards_in(dir), had);
+				if (cards_in(dir) != had || !store_book_for_dir(dir))
+					return;
+				if (!one_look)
+					a_while(dir);
+			}
+			sync_said(NULL, TRUE);
+			CHECK(!errors && cards_in(dir) == had, "%s, and well again", say);
+		}
+	only("Hemi", "Sounda", "what was changed is sent");
+
+	g_print("an address book really deleted there\n");
+	g_autofree char *gone = second("Second");
+	delete_there("Second");
+	for (int k = 0; k < 2; k++) {
+		sync_said(NULL, FALSE);
+		CHECK(gone && cards_in(gone) == 2 && !errors && !notes, "still here at look %d", k + 1);
+	}
+	a_while(gone);
+	sync_said(NULL, FALSE);
+	g_autofree char *trash = g_build_filename(g_get_user_data_dir(), "Trash", "files", "Second", NULL);
+	CHECK(!g_file_test(gone, G_FILE_TEST_EXISTS) && !book_named("Second"), "gone after a while");
+	CHECK(cards_in(trash) == 2, "into the Trash, under its own name (%d)", cards_in(trash));
+	CHECK(cards_in(dir) == had, "and only that one");
+
+	g_print("deleted there, with a change here that wasn't sent\n");
+	g_autofree char *kept = second("Third");
+	delete_there("Third");
+	Contact *c = one("One Third");
+	CHECK(c, "a card");
+	if (c)
+		rename_to(c, "Mine");
+	sync_said(NULL, FALSE);
+	a_while(kept);
+	sync_said(NULL, FALSE);
+	CHECK(cards_in(kept) == 2 && here("Mine Third") == 1 && notes == 1, "kept, and that's said (%d, %d)", cards_in(kept), notes);
+	Book *t = book_named("Third");
+	CHECK(t && !t->account && !t->readonly, "as this computer's own");
+	sync_said(NULL, FALSE);
+	CHECK(cards_in(kept) == 2 && !notes, "and it stays");
+
+	g_print("every card deleted there\n");
+	g_autofree char *bare = second("Fourth");
+	{
+		GDir *d = g_dir_open(bare, 0, NULL);
+		const char *f;
+		while (d && (f = g_dir_read_name(d)))
+			if (g_str_has_suffix(f, ".vcf")) {
+				g_autofree char *at = g_strdup_printf("../Fourth/%s", f);
+				g_free(curl("DELETE", at, NULL));
+			}
+		if (d)
+			g_dir_close(d);
+	}
+	sync_said(NULL, FALSE);
+	g_free(curl("PUT", "../Fourth/new-1.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:new-1\r\nN:Later;Nia;;;\r\nFN:Nia Later\r\nEND:VCARD\r\n"));
+	sync_said(NULL, FALSE);
+	CHECK(cards_in(bare) == 3 && here("Nia Later") == 1, "still here at first, and what's new there comes (%d)", cards_in(bare));
+	a_while(bare);
+	sync_said(NULL, FALSE);
+	CHECK(cards_in(bare) == 1 && book_named("Fourth"), "gone after a while, and the book stays");
+
+	g_print("an account removed, with a change that wasn't sent\n");
+	make(b, "Unsent", "Soundz");
+	g_autofree char *root = vdir_root(DAV_CARDDAV), *tp = g_build_filename(g_get_user_data_dir(), "Trash", "files", "People", NULL);
+	vdir_forget_account(root, "bob-1");
+	CHECK(!g_file_test(dir, G_FILE_TEST_EXISTS) && cards_in(tp) == had + 1, "in the Trash, not destroyed (%d)", cards_in(tp));
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 3)
@@ -310,6 +480,8 @@ int main(int argc, char **argv)
 	if (argc > 3) {
 		if (!strcmp(argv[3], "--full"))
 			full_disk(b);
+		else if (!strcmp(argv[3], "--trouble"))
+			trouble(b);
 		else
 			cut_short(b);
 		g_print("%s: %d passed, %d failed\n", argv[3], passes, fails);

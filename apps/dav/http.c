@@ -584,6 +584,24 @@ static DavCollection *as_collection(Resp *r, DavKind kind, const char *base)
 	return c;
 }
 
+/* Is it all there? What isn't in a listing is taken as deleted, so an answer that's empty, or that the server says it cut
+ * short (507 for the folder itself), mustn't pass for one. */
+static gboolean whole(GPtrArray *rs, const char *final, GError **err)
+{
+	if (!rs->len) {
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's list was empty.");
+		return FALSE;
+	}
+	for (guint i = 0; i < rs->len; i++) {
+		Resp *r = rs->pdata[i];
+		if (r->status >= 300 && same_place(final, r->href, final)) {
+			g_set_error(err, DAV_ERROR, DAV_ERR_SERVER, "The server's list was cut short (%u).", r->status);
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 static GPtrArray *list_collections(DavClient *c, DavKind kind, const char *home, gboolean self_too, GError **err)
 {
 	xmlDoc *doc = NULL;
@@ -591,6 +609,10 @@ static GPtrArray *list_collections(DavClient *c, DavKind kind, const char *home,
 	g_autoptr(GPtrArray) rs = propfind(c, home, self_too ? "0" : "1", COLLECTIONS_XML, &final, &doc, err);
 	if (!rs)
 		return NULL;
+	if (!whole(rs, final, err)) {
+		xmlFreeDoc(doc);
+		return NULL;
+	}
 	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)dav_collection_free);
 	for (guint i = 0; i < rs->len; i++) {
 		Resp *r = rs->pdata[i];
@@ -604,6 +626,13 @@ static GPtrArray *list_collections(DavClient *c, DavKind kind, const char *home,
 	return out;
 }
 
+static void in_trouble(GError **trouble, GError **e)
+{
+	if (*e && !*trouble && ((*e)->domain != DAV_ERROR || (*e)->code == DAV_ERR_SERVER))
+		*trouble = g_steal_pointer(e);
+	g_clear_error(e);
+}
+
 GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 {
 	const char *start = c->start[kind];
@@ -613,6 +642,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 		return NULL;
 	}
 	GError *e = NULL;
+	g_autoptr(GError) trouble = NULL;       /* the server failed at a step: "nothing found" can't be believed */
 	g_autofree char *principal = find_principal(c, start, &e);
 	if (!principal && e && (e->code == DAV_ERR_AUTH || e->code == DAV_ERR_INSECURE || e->domain != DAV_ERROR)) {
 		g_propagate_error(err, e);
@@ -620,7 +650,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 	}
 	if (!principal) {
 		/* RFC 6764: the server's /.well-known/ address leads to the right place. */
-		g_clear_error(&e);
+		in_trouble(&trouble, &e);
 		g_autoptr(GUri) u = g_uri_parse(start, G_URI_FLAGS_ENCODED, NULL);
 		if (u) {
 			g_autofree char *wk = g_uri_join(G_URI_FLAGS_ENCODED, g_uri_get_scheme(u), NULL, g_uri_get_host(u),
@@ -631,7 +661,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 				g_propagate_error(err, e);
 				return NULL;
 			}
-			g_clear_error(&e);
+			in_trouble(&trouble, &e);
 		}
 	}
 	g_autofree char *home = principal ? find_home(c, kind, principal, &e) : NULL;
@@ -639,7 +669,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 		g_propagate_error(err, e);
 		return NULL;
 	}
-	g_clear_error(&e);
+	in_trouble(&trouble, &e);
 	if (!home)
 		home = g_strdup(start);
 	GPtrArray *found = list_collections(c, kind, home, FALSE, err);
@@ -650,6 +680,11 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 		g_autoptr(GPtrArray) self = list_collections(c, kind, start, TRUE, NULL);
 		for (guint i = 0; self && i < self->len; i++)
 			g_ptr_array_add(found, g_steal_pointer(&self->pdata[i]));
+	}
+	if (!found->len && trouble) {
+		g_propagate_error(err, g_steal_pointer(&trouble));
+		g_ptr_array_unref(found);
+		return NULL;
 	}
 	g_free(c->home[kind]);
 	c->home[kind] = g_strdup(home);
@@ -686,10 +721,15 @@ GHashTable *dav_list(DavClient *c, const char *coll, GError **err)
 	g_autoptr(GPtrArray) rs = propfind(c, coll, "1", LIST_XML, &final, &doc, err);
 	if (!rs)
 		return NULL;
+	if (!whole(rs, final, err)) {
+		xmlFreeDoc(doc);
+		return NULL;
+	}
 	GHashTable *out = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	for (guint i = 0; i < rs->len; i++) {
 		Resp *r = rs->pdata[i];
-		if (r->status >= 300 || same_place(final, r->href, final))
+		/* (one it has trouble with, a 500, is there all the same) */
+		if (r->status == 404 || r->status == 410 || same_place(final, r->href, final))
 			continue;
 		xmlNode *rt = prop(r, NS_DAV, "resourcetype");
 		if (rt && child(rt, NS_DAV, "collection"))
