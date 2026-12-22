@@ -27,8 +27,8 @@
 #   noeffects  as above, but no effects (g4-session doesn't start g4-compositor)
 #   nogl       the chip's driver for 2D only: no OpenGL at all (GLX off), no effects
 #   safe       Open Firmware's screen: GRUB's entry keeps the kernel's driver off
-#              (nouveau.modeset=0 radeon.modeset=0), and X draws on the framebuffer
-#              Open Firmware left (fbdev, /dev/fb0), no OpenGL, no effects
+#              (nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off), and X draws on
+#              the framebuffer Open Firmware left (fbdev, /dev/fb0), no OpenGL, no effects
 #
 # To choose for yourself: this file (10-g4-graphics.conf) is written afresh at every
 # start, so edits to it don't last. Put a Device section of your own in another file

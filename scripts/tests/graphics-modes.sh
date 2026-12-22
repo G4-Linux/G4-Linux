@@ -40,7 +40,7 @@ echo "$c" | grep -q 'Driver "nouveau"' && ! echo "$c" | grep -q GLX && ok "a val
 # Safe graphics: the kernel's driver kept off (no driver bound), X on Open Firmware's framebuffer.
 rm -rf "$T/safe"; machine safe none
 s0=$(date +%s%N)
-c=$(graphics safe "nouveau.modeset=0 radeon.modeset=0 g4linux.graphics=safe")
+c=$(graphics safe "nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe")
 ms=$(( ($(date +%s%N) - s0) / 1000000 ))
 echo "$c" | grep -q 'Driver "fbdev"' && echo "$c" | grep -q 'Option "fbdev" "/dev/fb0"' && echo "$c" | grep -q 'Option "GLX" "Disable"' &&
 	ok "safe: fbdev on /dev/fb0, GLX off" || no "safe: $c"
@@ -49,14 +49,15 @@ c=$(graphics safe "quiet")
 [ -z "$c" ] && ok "no driver and auto: left to X, as before" || no "no driver, auto: $c"
 
 echo "2. g4-session's choice of the compositor"
-choice() {   # the kernel's command line: started or not
+choice() {   # the kernel's command line, 1 for a Mac with little memory: started or not
 	# (The part of g4-session that decides, run with this command line.)
 	sed -n '/^graphics=\$(tr/,/^fi$/p' branding/desktop/g4-session |
 		sed -e "s|/proc/cmdline|$T/cl|" -e 's|g4-compositor &|echo started|' -e 's|command -v g4-compositor >/dev/null|true|' > "$T/choice.sh"
 	echo "$1" > "$T/cl"
-	( gpu_proven() { return 0; }; HOME="$T/home"; . "$T/choice.sh" )
+	( gpu_proven() { return 0; }; small_mac=${2:-}; HOME="$T/home"; . "$T/choice.sh" )
 }
 [ "$(choice 'quiet')" = started ] && ok "auto: the compositor started" || no "auto: not started"
+[ -z "$(choice 'quiet' 1)" ] && ok "auto on a Mac with little memory: no compositor" || no "little memory: the compositor started"
 for m in safe nogl noeffects; do
 	[ -z "$(choice "g4linux.graphics=$m")" ] && ok "$m: no compositor" || no "$m: the compositor started"
 done
@@ -77,7 +78,7 @@ if [ -z "$LIB" ] || [ -z "$CHECK" ]; then echo "     (no GRUB tools here: skippe
 		GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0" sh branding/system/41_g4linux)
 	echo "$out" > "$T/41.cfg"
 	"$CHECK" "$T/41.cfg" && ok "41_g4linux's output is GRUB script GRUB reads" || { no "41_g4linux's output doesn't check"; cat "$T/41.cfg"; }
-	echo "$out" | grep -q "linux /boot/vmlinux-7.3.9-g4linux root=/dev/sda3 ro .* nouveau.modeset=0 radeon.modeset=0 g4linux.graphics=safe" &&
+	echo "$out" | grep -q "linux /boot/vmlinux-7.3.9-g4linux root=/dev/sda3 ro .* nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe" &&
 		ok "Safe graphics: the newest kernel, root, the usual arguments, the drivers off" || no "Safe graphics' entry: $(echo "$out" | grep -m1 'linux /boot')"
 	[ "$(echo "$out" | grep -c 'menuentry ')" = 3 ] && echo "$out" | grep -q "g4linux.graphics=nogl" && echo "$out" | grep -q "g4linux.graphics=noeffects" &&
 		ok "three entries: safe, nogl, noeffects" || no "entries: $(echo "$out" | grep -c 'menuentry ')"
@@ -96,6 +97,8 @@ if [ -z "$LIB" ] || [ -z "$CHECK" ]; then echo "     (no GRUB tools here: skippe
 	[ "$pb" = "$out" ] && ok "the 12-inch PowerBook: the same three entries as before" || no "the 12-inch's submenu changed"
 	"$CHECK" live/cd/grub.cfg && ok "the CD's menu is GRUB script GRUB reads" || no "the CD's grub.cfg doesn't check"
 	[ "$(grep -c 'g4linux.graphics=' live/cd/grub.cfg)" -ge 4 ] && ok "the CD's Graphics submenu: safe (twice), nogl, noeffects" || no "the CD's entries"
+	[ "$(grep -c 'g4linux.graphics=safe' live/cd/grub.cfg)" = "$(grep -c 'nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe' live/cd/grub.cfg)" ] &&
+		ok "the CD's Safe graphics keeps every chip's driver off, the Rage 128's too" || no "a driver left on in the CD's Safe graphics"
 	grep -q 'video=DVI-I-1:D radeon.tv=0' live/cd/grub.cfg && ok "the CD's Graphics submenu: the Mac mini's DVI entry" || no "the CD has no Mac mini DVI entry"
 fi
 echo "$pass passed, $fail failed"

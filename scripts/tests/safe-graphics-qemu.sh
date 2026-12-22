@@ -14,7 +14,10 @@
 #     before    the same with the CD's own X driver and G4_KERNEL_BEFORE (out/kernel/current's if
 #               not given); with "normal" too, their two pictures are compared
 #     rage      the usual start on a Rage 128 Pro (aty128fb)
+#     ragesafe  Safe graphics on it: aty128fb stays off, and Open Firmware's screen is there
 #   G4_KERNEL=vmlinux      another kernel than out/kernel/current's
+#   G4_MODULES=modules.tar its modules, added to the CD's system (without: none of a kernel the CD hasn't got)
+#   G4_MEM=1024            megabytes of memory for each start (1280)
 #   G4_FBDEV=fbdev_drv.so  another X fbdev driver than the CD's; G4_FBDEV_FW=... for "firmware"
 # Pictures and logs: out/screens/safe-graphics/. It says ok or FAIL for each thing looked at.
 set -u
@@ -22,12 +25,12 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; WORK="${G4_WORK:-$HOME/work}"
 OUT="${G4_SHOTS:-$ROOT/out/screens/safe-graphics}"
 . "$ROOT/scripts/tests/own-procs.sh"
 steps=() ISO=$ROOT/out/g4linux-public.iso jobs=1
-usage() { sed -n '3,25p' "$0"; exit 2; }
+usage() { sed -n '3,23p' "$0"; exit 2; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-j) jobs=${2:-}; [[ $jobs =~ ^[1-9]$ ]] || usage; shift ;;
-		all) steps=(safe firmware normal before rage) ;;
-		safe|firmware|normal|before|rage) steps+=("$1") ;;
+		all) steps=(safe firmware normal before rage ragesafe) ;;
+		safe|firmware|normal|before|rage|ragesafe) steps+=("$1") ;;
 		*.iso) ISO=$1 ;;
 		*) usage ;;
 	esac; shift
@@ -38,6 +41,9 @@ for f in "$ISO" "$KERNEL" "$WORK/live/initramfs.xz" ${G4_FBDEV:+"$G4_FBDEV"}; do
 mkdir -p "$OUT" "$WORK/tmp"; TOP=$(mktemp -d "$WORK/tmp/safe-graphics.XXXXXX"); T=$TOP; pids=()
 trap 'for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; wait; rm -r "${TOP:?}"' EXIT
 trap 'exit 1' INT TERM
+# (Safe graphics' own arguments, from the CD's menu.)
+SAFE=$(sed -n '/g4linux.graphics=safe/{s/.*g4linux.live //p;q;}' "$ROOT/live/cd/grub.cfg")
+[ -n "$SAFE" ] || { echo "no Safe graphics in live/cd/grub.cfg" >&2; exit 2; }
 fail=0
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
 
@@ -64,6 +70,7 @@ s = open(sys.argv[1]).read(); line = 'exec switch_root /mnt/root "$init"'
 assert s.count(line) == 1
 s = s.replace(line, '''cp /probe /mnt/root/probe; sed "s#INIT#$init#" /start > /mnt/root/start; chmod 755 /mnt/root/probe /mnt/root/start
 [ ! -s /fbdev_drv.so ] || cp /fbdev_drv.so /mnt/root/usr/lib/xorg/modules/drivers/fbdev_drv.so
+[ ! -d /lib/modules ] || cp -a /lib/modules/. /mnt/root/usr/lib/modules/
 exec switch_root /mnt/root /start''')
 open(sys.argv[2], "w").write(s)
 PY
@@ -96,18 +103,20 @@ PY
 one() {
 	local step=$1 KERNEL=$KERNEL drv=${G4_FBDEV:-} video="-g 1024x768x32" args="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0" home
 	case "$step" in
-		safe|firmware) video="-g 1024x768x8"; args="nouveau.modeset=0 radeon.modeset=0 g4linux.graphics=safe" ;;
+		safe|firmware) video="-g 1024x768x8"; args=$SAFE ;;
 		before) KERNEL=${G4_KERNEL_BEFORE:-$ROOT/out/kernel/current/vmlinux}; drv= ;;
 		rage) video="-vga none -device ati-vga,model=rage128p" ;;
+		ragesafe) video="-vga none -device ati-vga,model=rage128p"; args=$SAFE ;;
 	esac
 	[ "$step" != firmware ] || { drv=${G4_FBDEV_FW:-}; [ -s "$drv" ] || { echo "FAIL  firmware: give G4_FBDEV_FW"; fail=1; return; }; }
 	echo "===== $step: $(basename "$ISO"), $KERNEL"
 	LOG=$OUT/$step-serial.log; MON=$T/monitor; : > "$LOG"; rm -f "$MON" "$T/fbdev_drv.so"
 	[ -z "$drv" ] || cp "$drv" "$T/fbdev_drv.so"
-	(cd "$T" && ls init probe start fbdev_drv.so 2>/dev/null | cpio -o -H newc 2>/dev/null | xz --check=crc32 > extra.xz)
+	[ "$step" = before ] || [ -z "${G4_MODULES:-}" ] || tar -xf "$G4_MODULES" -C "$T"
+	(cd "$T" && { ls init probe start fbdev_drv.so 2>/dev/null; [ ! -d lib ] || find lib; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > extra.xz)
 	cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 	# shellcheck disable=SC2086
-	setsid nice -n 10 qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m 1280 $video \
+	setsid nice -n 10 qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m "${G4_MEM:-1280}" $video \
 		-drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" -kernel "$KERNEL" -initrd "$T/initrd.xz" \
 		-append "g4linux.live $args console=tty0 console=ttyS0" -display none -serial "file:$LOG" \
 		-monitor "unix:$MON,server,nowait" > "$T/qemu.log" 2>&1 < /dev/null &
@@ -126,6 +135,7 @@ one() {
 			check "$step: X draws at 32 bits for it" 'said "drawing at 32bpp"'
 			check "$step: only the palette's colours" 'picture "$OUT/$step-desktop.png" cube' ;;
 		normal|before) check "$step: a 32-bit screen, drawn the old way" 'said "^fb: .* bpp 32$" && ! said "drawing at 32bpp"' ;;
+		ragesafe) check "ragesafe: the screen is Open Firmware's, not aty128fb's" 'said "^fb: OFfb" && ! said "^fb: ATY"' ;;
 		rage) check "rage: aty128fb has the chip, at 32 bits" 'said "^fb: ATY Rage128.* bpp 32$" && ! said "drawing at 32bpp"' ;;
 	esac
 	home=$(tr -d '\r' < "$LOG" | sed -n 's/^== vt tty//p' | tail -n 1)

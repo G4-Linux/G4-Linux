@@ -418,7 +418,9 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   fbdev on /dev/fb0 either way (g4-graphics now sends an unbound Rage 128 there too);
   gpu_proven trusts only the GeForce FX, and g4-compositor exits on a software renderer
   ("no OpenGL hardware"). Before 0014, the 3,2 has no aty128fb backlight (its brightness
-  keys) and no aty128fb sleep path. xf86-video-r128 stays an opt-in trial.
+  keys) and no aty128fb sleep path. Safe graphics keeps aty128fb off too
+  (`video=aty128fb:off`), so if a real Rage 128's screen goes wrong with it, Open Firmware's
+  picture is still there to start with. xf86-video-r128 stays an opt-in trial.
 - **Patch 40 (every Radeon before the 9500): the family from the PCI id.** g4-graphics
   learns a Radeon's family from the kernel's "initializing kernel modesetting" line. If
   that line has left the kernel's log, an RV280 got today's Mesa (no driver for it:
