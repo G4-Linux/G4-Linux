@@ -6,6 +6,19 @@
 // or resizing it, or reading or writing it whole (Disk Utility, through udisks), asks for
 // the password, as on the Mac, for a USB stick as much as for the Mac's own disk. Once
 // given it is kept for a few minutes, so one task asks once.
+//
+// Is a disk mounted anywhere but where people's disks go? (If that can't be told, it is.)
+function ofTheSystem(device) {
+	if (!device)
+		return true;
+	try {
+		return polkit.spawn(["/usr/bin/findmnt", "-n", "-r", "-o", "TARGET", "-S", device]).split("\n").some(function(at) {
+			return at != "" && !/^\/(run\/)?media\//.test(at);
+		});
+	} catch (e) {
+		return true;
+	}
+}
 polkit.addRule(function(action, subject) {
 	var id = action.id;
 	if (id.indexOf("org.freedesktop.udisks2.modify-device") == 0 ||
@@ -17,6 +30,10 @@ polkit.addRule(function(action, subject) {
 	    id == "org.freedesktop.udisks2.nvme-format-namespace") {
 		return subject.local && subject.active ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
 	}
+	// Unmounting what someone else mounted: a disk of another account's, not one the system runs from. (Forced,
+	// it takes "/" from under everything, open files and all.) That's refused, whoever asks.
+	if (id == "org.freedesktop.udisks2.filesystem-unmount-others" && ofTheSystem(action.lookup("device")))
+		return polkit.Result.NO;
 	// Only what's listed. (All of udisks once was, and that let any program the owner ran take over the
 	// system's own disk, and so the Mac, with TakeOwnership.) Anything else keeps its own answer: mostly the password.
 	if (subject.isInGroup("wheel") && subject.local && subject.active &&
