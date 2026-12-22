@@ -332,6 +332,11 @@ open_tests() {
 	[ $st = 0 ] && until_log "selected ${D}p1\$" && [ ! -s $T/again.log ] && alive && pass "--select with a volume: chosen in the one that's open, and the second start ends" || { fail "--select while open: $st, $(cat $T/again.log)"; times; }
 	one --select $D --sheet erase; until_log "sheet shown"; again ${D}p1
 	[ $st = 0 ] && until_log "busy: nothing selected" && ! grep -q "selected ${D}p1\$" $T/app.log && alive && pass "... but not under an open sheet" || { fail "--select under a sheet: $st"; times; }
+	# udisks held up for longer than the 25 seconds a program waits for its answer
+	local u; u=$(cat /run/udisks2.pid); quit_app; kill -STOP $u; one
+	for _ in $(seq 900); do grep -q "can't reach udisks" $T/app.log && break; sleep .1; done; kill -CONT $u
+	for _ in $(seq 30); do again ${D}p1; grep -q "selected ${D}p1\$" $T/app.log && break; sleep 1; done
+	grep -q "can't reach udisks" $T/app.log && grep -q "selected ${D}p1\$" $T/app.log && alive && pass "udisks slow to answer: the disks are listed once it does" || { fail "a slow udisks: the disks were never listed"; times; }
 	away; exec 4<&-; kill $bus 2>/dev/null
 }
 

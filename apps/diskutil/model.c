@@ -908,21 +908,52 @@ static void on_client_changed(UDisksClient *c, gpointer u)
 	model_refresh();
 }
 
+static void client_is(UDisksClient *c)
+{
+	client = c;
+#ifdef TEST_HOOKS
+	g_dbus_connection_add_filter(g_dbus_proxy_get_connection(G_DBUS_PROXY(udisks_client_get_manager(client))), trace_call, NULL, NULL);
+#endif
+	g_signal_connect(client, "changed", G_CALLBACK(on_client_changed), NULL);
+}
+
+static gboolean ask_again(gpointer u);
+
+static void on_client(GObject *o, GAsyncResult *r, gpointer u)
+{
+	(void)o;
+	(void)u;
+	UDisksClient *c = udisks_client_new_finish(r, NULL);
+	if (!c) {
+		g_timeout_add_seconds(2, ask_again, NULL);
+		return;
+	}
+	client_is(c);
+	model_refresh();
+}
+
+/* udisks didn't answer in the 25 seconds a program waits (seen on a very busy machine): until it does, the
+ * list is empty, and the window can be used. */
+static gboolean ask_again(gpointer u)
+{
+	(void)u;
+	udisks_client_new(NULL, on_client, NULL);
+	return G_SOURCE_REMOVE;
+}
+
 void model_init(ModelChanged changed, gpointer data)
 {
 	on_changed = changed;
 	on_changed_data = data;
 	g_autoptr(GError) e = NULL;
-	client = udisks_client_new_sync(NULL, &e);
-	if (!client) {
+	UDisksClient *c = udisks_client_new_sync(NULL, &e);
+	if (!c) {
 		g_printerr("g4-diskutil: can't reach udisks: %s\n", e ? e->message : "?");
 		disks = g_ptr_array_new_with_free_func(item_free);
+		ask_again(NULL);
 		return;
 	}
-#ifdef TEST_HOOKS
-	g_dbus_connection_add_filter(g_dbus_proxy_get_connection(G_DBUS_PROXY(udisks_client_get_manager(client))), trace_call, NULL, NULL);
-#endif
-	g_signal_connect(client, "changed", G_CALLBACK(on_client_changed), NULL);
+	client_is(c);
 	rebuild();
 }
 
