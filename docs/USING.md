@@ -148,6 +148,8 @@ Printers & Scanners** adds one by its address.
 Closing a laptop's lid turns the screen off, and **System Settings ▸ Lock Screen** can have it lock
 too. **Sleep** in the G4 menu is grey on a Mac that G4 Linux can't be sure of waking again.
 
+With the lid closed the Mac is still on, and still warm. Shut it down before it goes in a bag.
+
 ## Software Update
 
 Open **System Settings ▸ Software Update**. The G4 menu says "1 update" beside System Settings when

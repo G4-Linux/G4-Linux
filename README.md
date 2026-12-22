@@ -36,7 +36,7 @@ goes](https://github.com/G4-Linux/G4-Linux/discussions).
 | iBook G4 (2003-2005) | ATI Radeon 9200/9550 (radeon) | |
 | PowerBook G4 Titanium (2001-2002) | ATI Rage 128 on the first, then Radeon Mobility, 7500 and 9000 (radeon) | Rage 128: no desktop yet. No Wi-Fi with the original AirPort card |
 | iMac G4 (2002-2004) | NVIDIA GeForce2 MX / GeForce4 MX / GeForce FX 5200 (nouveau) | The screen's brightness can't be changed |
-| eMac (2002-2005) | NVIDIA GeForce2 MX, or ATI Radeon 7500/9200/9600 (radeon) | The 2004 and 2005 models' own screen may stay dark |
+| eMac (2002-2005) | NVIDIA GeForce2 MX, or ATI Radeon 7500/9200/9600 (radeon) | The 2004 and 2005 models' own screen: mended, but not tried on one yet |
 | Mac mini G4 (2005) | ATI Radeon 9200 (radeon) | If a DVI screen stays dark, the start-up menu has a choice for it; VGA works |
 | Power Mac G4 (1999-2004) | Whatever card it has: ATI Rage 128 to Radeon 9800, NVIDIA GeForce2 MX to GeForce4 Ti | Two processors have their own kernel. Rage 128: no desktop yet |
 | Power Mac G4 Cube (2000) | ATI Rage 128 Pro or the optional Radeon / GeForce2 MX | Rage 128: no desktop yet. No fan: keep it cool |
