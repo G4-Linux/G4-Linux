@@ -33,6 +33,11 @@ case "${1:-}" in
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+# Asked for with the password window (Help, the Setup Assistant), which says it goes to G4
+# Linux's website: so only there, and with answers that are the person's own file.
+if [ -n "${PKEXEC_UID:-}" ] && { [ -n "$send" ] || [ -z "$web" ]; }; then
+	echo "g4-report: from here it only sends a report to G4 Linux (--web)" >&2; exit 2
+fi
 
 # Whoever asked for it: the report is theirs to read, and no one else's.
 who="${PKEXEC_UID:-${SUDO_UID:-0}}"
@@ -352,12 +357,17 @@ if [ -n "$web" ]; then
 	home=$(. /etc/os-release; echo "${HOME_URL:-https://g4linux.com}")
 	base="${G4_HELP_BASE:-${home%/}/api/help}"
 	model=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null)
-	python3 - "$out" "$model" "$answers" > "$work/report.json" <<'PY'
-import json, sys
+	python3 - "$out" "$model" "$answers" > "$work/report.json" <<'PY' || exit 1
+import json, os, stat, sys
 report, model, answers = sys.argv[1:]
 a = {}
 if answers:
-    for line in open(answers):
+    fd = os.open(answers, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    st = os.fstat(fd)
+    who = os.environ.get("PKEXEC_UID")
+    if not stat.S_ISREG(st.st_mode) or (who and st.st_uid != int(who)):
+        sys.exit("g4-report: the answers aren't in a file of your own")
+    for line in open(fd):
         k, _, v = line.rstrip("\n").partition("=")
         if k:
             a[k] = v

@@ -93,4 +93,14 @@ the installation's choices|layout erase user \(left out\) host \(left out\) keyb
 the groups|^audio: 1$
 X
 check "the report is for who asked for it alone, under a name no one can guess" '[ "$(stat -c %a $T/tmp/g4-report-*.txt)" = 600 ] && ls $T/tmp | grep -qE "^g4-report-[0-9]+-[0-9]+-[A-Za-z0-9]{6}\.txt$" && [ "$(ls $T/tmp | wc -l)" = 1 ]'
+# From the password window (pkexec), asked by account 12345.
+rm -f "$T/got"
+ENV=PKEXEC_UID=12345 report --web "$T/roots" > "$T/said" 2>&1; rc=$?
+check "answers in a file that isn't the person's own aren't read" '[ $rc != 0 ] && [ ! -e $T/got ] && grep -q "file of your own" $T/said'
+ln -s "$T/answers" "$T/link"; ENV=PKEXEC_UID=0 report --web "$T/link" > "$T/said" 2>&1; rc=$?
+check "...nor through a link" '[ $rc != 0 ] && [ ! -e $T/got ]'
+ENV=PKEXEC_UID=0 report --send http://127.0.0.1:$(cat "$T/port") > "$T/said" 2>&1; rc=$?
+check "a report asked for so goes to G4 Linux's website only" '[ $rc = 2 ] && [ ! -e $T/got ]'
+ENV=PKEXEC_UID=0 report --web "$T/answers" > "$T/said" 2>&1; rc=$?
+check "...and there it goes, with one's own answers" '[ $rc = 0 ] && grep -q "heard it" $T/got'
 echo "report-private: $fails failed"; [ $fails = 0 ]
