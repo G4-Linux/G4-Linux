@@ -26,7 +26,7 @@ A session ends when its owner presses Stop, when the team ends it, or after four
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
-import base64, hashlib, http.client, io, json, os, re, secrets, select, signal, socket, ssl, subprocess, sys, tempfile, time
+import base64, glob, hashlib, http.client, io, json, os, re, secrets, select, signal, socket, ssl, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 
 KEY = os.environ.get("G4_HELP_KEY", "/usr/share/g4linux/keys/g4linux-help.pub")
@@ -38,6 +38,10 @@ SESSION = os.path.join(DIR, "session")       # the id, secret and progress: root
 STATE, NOTES, LOG = (os.path.join(DIR, f) for f in ("state", "notes", "log"))
 HOURS = 4                                    # unless help.conf says hours=N (1 to 48)
 CONF = os.environ.get("G4_HELP_CONF", "/etc/g4linux/help.conf")
+# Portage's record of a package has this name until all of it is on the disk (and the old one
+# gone). Ended there, the Mac could be left with half of the C library, and not start again.
+HALFWAY = os.environ.get("G4_HELP_HALFWAY", "/var/db/pkg/*/-MERGING-*")
+PATIENCE = 600                               # how long one package is waited for, at most
 
 
 def hours():
@@ -302,7 +306,7 @@ class Agent:
         self.proc = subprocess.Popen(["/bin/bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd="/root", env=env, start_new_session=True)
         try:
-            out, err = self.proc.communicate(timeout=limit)
+            out, err = self.heard(limit)
             code = self.proc.returncode
         except subprocess.TimeoutExpired:
             os.killpg(self.proc.pid, signal.SIGKILL)
@@ -326,6 +330,18 @@ class Agent:
         self.proc = None
         dec = lambda b: b.decode("utf-8", "replace")[-256 * 1024:]
         return {"exit": code, "stdout": dec(out), "stderr": dec(err), "ms": int((time.time() - start) * 1000)}
+
+    def heard(self, limit):
+        """What the command wrote, once it has ended. Its time is up later if a package is
+        half on the disk just then."""
+        until = time.monotonic() + limit + PATIENCE
+        while True:
+            try:
+                return self.proc.communicate(timeout=limit)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > until or not halfway(self.s["id"]):
+                    raise
+            limit = 0.5                     # (what it wrote meanwhile isn't lost)
 
     def put(self, p):
         """A file from the team, in parts; written only if it matches the signed SHA-256."""
@@ -494,7 +510,7 @@ class Agent:
 
     def on_stop(self, *_):
         self.ending = True
-        if self.proc:
+        if self.proc and not halfway(self.s["id"]):     # (else stop() ends it, after that package)
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
             except OSError:
@@ -540,9 +556,32 @@ def started_by(sid):
     return found
 
 
+def halfway(sid):
+    """Whether something the session started is in the middle of putting a package on the disk.
+    (A mark older than PATIENCE was left by a power cut.)"""
+    def age(path):
+        try:
+            return time.time() - os.stat(path).st_mtime
+        except OSError:
+            return PATIENCE
+    return any(age(d) < PATIENCE for d in glob.glob(HALFWAY)) and any(
+        b"emerge" in map(os.path.basename, proc(pid, "cmdline").split(b"\0")) for pid in started_by(sid))
+
+
 def end_started(sid):
     if not sid:
         return
+    # A package that is half on the disk is let finish, and nothing after it.
+    until, told = time.monotonic() + PATIENCE, False
+    while halfway(sid) and time.monotonic() < until:
+        if not told:
+            told = True
+            say("Stop: waiting for a package that is half installed")
+            try:
+                state(running="(finishing a package that is half installed, then the session ends)")
+            except OSError:
+                pass
+        time.sleep(0.25)
     for sig, tries in ((signal.SIGTERM, 12), (signal.SIGKILL, 12)):
         for _ in range(tries):
             left = started_by(sid)

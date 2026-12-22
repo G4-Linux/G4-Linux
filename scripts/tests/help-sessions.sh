@@ -24,13 +24,13 @@ serve
 # mac NAME PORT COMMAND: a Mac of that name. AGENT: another g4-help-agent.
 mac() {
   local d=$T/$1 port=$2; shift 2
-  G4_HELP_CONF=/nonexistent G4_HELP_MODEL="TEST Mac" G4_HELP_BASE=http://127.0.0.1:$port/api/help G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$d \
+  G4_HELP_CONF=/nonexistent G4_HELP_MODEL="TEST Mac" G4_HELP_BASE=http://127.0.0.1:$port/api/help G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$d G4_HELP_HALFWAY="$T/pkg*/x/-MERGING-*" \
     unshare -rm sh -c "mount -t tmpfs none /root; exec python3 ${AGENT:-help/g4-help-agent} \"\$@\"" sh "$@"
 }
 # Stop, as the same root as that Mac's agent (each mac() is a root of its own, who may not
 # look into another's processes, as real root may).
 stop_beside() {
-  G4_HELP_BASE=$B G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$T/$1 nsenter -U -m --preserve-credentials -t "$(cat "$T/$1/agent.pid")" \
+  G4_HELP_BASE=$B G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$T/$1 G4_HELP_HALFWAY="$T/pkg*/x/-MERGING-*" nsenter -U -m --preserve-credentials -t "$(cat "$T/$1/agent.pid")" \
     sh -c "cd '$PWD' && exec python3 help/g4-help-agent stop"
 }
 remote() { G4_HELP_DIR=$T/keys G4_HELP_BASE=$B timeout 60 node scripts/g4-remote.mjs "$@"; }
@@ -106,4 +106,22 @@ check "what the session started ends at once even if the website never answers (
 within 20 '[ ! -e $T/e/agent.pid ]'; check "...and the agent soon after ($((SECONDS - s0)) s)" '[ ! -e $T/e/agent.pid ]'
 kill -CONT "$server"; wait $st
 check "...and the session ends" '[ "$(status e)" = ended ]'
+
+echo "== A package half on the disk"
+# A stand-in for Portage, which keeps a package's record under this name until all of it is there.
+cat > "$T/emerge" <<'EOF'
+#!/bin/bash
+for p in one two; do mkdir -p "$1/x/-MERGING-$p"; sleep "$2"; mv "$1/x/-MERGING-$p" "$1/x/$p"; sleep 4; done
+EOF
+whole() { [ -d "$T/$1/x/one" ] && [ ! -e "$T/$1/x/two" ] && [ ! -e "$T/$1/x/-MERGING-two" ]; }
+mkdir -p "$T/pkg0/x/-MERGING-old"; touch -d "2 days ago" "$T/pkg0/x/-MERGING-old"      # (a power cut's: it means nothing now)
+code=$(mac f "$PORT" start | tail -1); remote run "$code" "setsid -f nohup bash $T/emerge $T/pkg1 8 >/dev/null 2>&1" > /dev/null
+within 5 '[ -d $T/pkg1/x/-MERGING-one ]'; stop_beside f; sleep 5
+check "Stop lets an update in the background finish the package it's at, and nothing after it" 'whole pkg1 && [ "$(status f)" = ended ]'
+code=$(mac g "$PORT" start | tail -1); remote run "$code" "bash $T/emerge $T/pkg2 8" > /dev/null 2>&1 & r=$!
+within 15 '[ -d $T/pkg2/x/-MERGING-one ]'; stop_beside g; sleep 5; wait $r
+check "...and one that a command waits for" 'whole pkg2 && [ "$(status g)" = ended ]'
+code=$(mac h "$PORT" start | tail -1); out=$(remote run "$code" "$(printf '# timeout=10\necho begun; bash %s/emerge %s/pkg3 14' "$T" "$T")" 2>&1); sleep 5
+check "a command whose time is up is ended after that package, and what it said arrives" 'whole pkg3 && [[ "$out" == *begun* ]] && [[ "$out" == *"stopped after 10 seconds"* ]]'
+stop_beside h
 echo "help-sessions: $fails failed"; [ $fails = 0 ]
