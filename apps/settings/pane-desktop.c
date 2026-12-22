@@ -279,7 +279,7 @@ static cairo_surface_t *thumbnail(const char *file)
 static gboolean next_thumb(gpointer u)
 {
 	(void)u;
-	if (!thumb_queue || !thumb_queue->len) {
+	if (!settings_window || !thumb_queue || !thumb_queue->len) {    /* (no window: closed before they were all there) */
 		thumb_idle = 0;
 		return G_SOURCE_REMOVE;
 	}
