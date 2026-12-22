@@ -41,7 +41,8 @@
     { "type": "shell", "key": "Shell" },
     { "type": "de", "key": "Desktop" },
     { "type": "terminal", "key": "Terminal" },
-    { "type": "command", "key": "CPU", "text": "/usr/libexec/g4linux/fetch-info cpu" },
+    // (Without "PowerPC": 36 letters fit beside the logo in a new window.)
+    { "type": "command", "key": "CPU", "text": "/usr/libexec/g4linux/fetch-info cpu | sed 's/^PowerPC //'" },
     { "type": "gpu", "key": "Graphics", "format": "{name}" },
     { "type": "memory", "key": "Memory" },
     { "type": "command", "key": "Compiler", "text": "/usr/libexec/g4linux/fetch-info compiler" },
@@ -53,14 +54,14 @@
     { "type": "localip", "key": "Network" },
     "break",
     {
-      // The six stripes again, as a colour bar.
+      // The G4's six colours again, as a bar.
       "type": "custom",
-      "format": "{#38;2;97;187;70}████{#38;2;253;184;39}████{#38;2;245;130;31}████{#38;2;224;58;62}████{#38;2;150;61;151}████{#38;2;0;157;220}████"
+      "format": "{#38;2;31;193;160}████{#38;2;31;173;189}████{#38;2;30;153;218}████{#38;2;49;133;232}████{#38;2;86;112;232}████{#38;2;124;92;232}████"
     },
     {
-      // Who made it, quietly, under the stripes.
+      // Who made it, quietly, under the bar. (45 letters fit in a new window.)
       "type": "custom",
-      "format": "{#2}The G4 Linux project with Claude, in Aotearoa New Zealand"
+      "format": "{#2}The G4 Linux project with Claude, in Aotearoa"
     }
   ]
 }
