@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * stats.h: the menu bar's Activity, and Energy Saver (g4-shell).
  *
@@ -41,7 +42,7 @@ static Stats *stat_at(int k)                /* k = 0: the oldest kept */
 static Stats *stats_now(void) { return hist_count ? stat_at(hist_count - 1) : NULL; }
 
 static const char *energy_modes[] = {"highest", "automatic", "reduced"};
-static const char *energy_names[] = {"Highest", "Automatic", "Reduced"};
+static const char *energy_names[] = {N_("Highest"), N_("Automatic"), N_("Reduced")};
 
 /* ---- Looking ---- */
 
@@ -312,32 +313,32 @@ static void stats_fill(void)
 {
 	Stats *s = stats_now();
 	if (!s || !stats_pop) return;
-	g_autofree char *a = g_strdup_printf("%.0f MHz of %.0f · <b>%.0f%%</b> busy", s->cpu_mhz, s->cpu_max_mhz > 0 ? s->cpu_max_mhz : s->cpu_mhz, s->load);
+	g_autofree char *a = g_strdup_printf(_("%.0f MHz of %.0f · <b>%.0f%%</b> busy"), s->cpu_mhz, s->cpu_max_mhz > 0 ? s->cpu_max_mhz : s->cpu_mhz, s->load);
 	stats_label(0, a);
 	GString *t = g_string_new("");
-	if (s->cpu_temp > 0) g_string_append_printf(t, "<span foreground='#e63333'>●</span> Processor <b>%.0f °C</b>", s->cpu_temp);
-	if (s->gpu_temp > 0) g_string_append_printf(t, "%s<span foreground='#f58c1a'>●</span> Graphics <b>%.0f °C</b>", t->len ? "   " : "", s->gpu_temp);
-	if (s->fan_rpm >= 0) g_string_append_printf(t, "\nFan %s", s->fan_rpm > 0 ? "" : "off");
-	if (s->fan_rpm > 0) g_string_append_printf(t, "<b>%.0f rpm</b>", s->fan_rpm);
-	stats_label(1, t->len ? t->str : "No temperature sensors found");
+	if (s->cpu_temp > 0) g_string_append_printf(t, _("<span foreground='#e63333'>●</span> Processor <b>%.0f °C</b>"), s->cpu_temp);
+	if (s->gpu_temp > 0) g_string_append_printf(t, _("%s<span foreground='#f58c1a'>●</span> Graphics <b>%.0f °C</b>"), t->len ? "   " : "", s->gpu_temp);
+	if (s->fan_rpm > 0) g_string_append_printf(t, _("\nFan <b>%.0f rpm</b>"), s->fan_rpm);
+	else if (s->fan_rpm == 0) g_string_append(t, _("\nFan off"));
+	stats_label(1, t->len ? t->str : _("No temperature sensors found"));
 	g_string_free(t, TRUE);
-	g_autofree char *g = s->gpu_core > 0 ? g_strdup_printf("Core <b>%.0f MHz</b> · memory <b>%.0f MHz</b>", s->gpu_core, s->gpu_mem)
-					    : g_strdup("Its clocks are read by Energy Saver (g4-power)");
+	g_autofree char *g = s->gpu_core > 0 ? g_strdup_printf(_("Core <b>%.0f MHz</b> · memory <b>%.0f MHz</b>"), s->gpu_core, s->gpu_mem)
+					    : g_strdup(_("Its clocks are read by Energy Saver (g4-power)"));
 	stats_label(2, g);
-	GString *p = g_string_new(s->adapter ? "Power adapter" : "Battery");
-	if (s->battery_pc >= 0) g_string_append_printf(p, " · battery <b>%.0f%%</b>", s->battery_pc);
-	if (s->watts > 0) g_string_append_printf(p, " · <b>%.1f W</b> %s", s->watts, s->adapter ? "charging" : "used");
+	GString *p = g_string_new(s->adapter ? _("Power adapter") : _("Battery"));
+	if (s->battery_pc >= 0) g_string_append_printf(p, _(" · battery <b>%.0f%%</b>"), s->battery_pc);
+	if (s->watts > 0) g_string_append_printf(p, s->adapter ? _(" · <b>%.1f W</b> charging") : _(" · <b>%.1f W</b> used"), s->watts);
 	if (s->mode[0]) {
 		int m = 0;
 		while (m < 2 && strcmp(energy_modes[m], s->mode)) m++;
-		g_string_append_printf(p, "\nEnergy Saver: <b>%s</b>", energy_names[m]);
+		g_string_append_printf(p, _("\nEnergy Saver: <b>%s</b>"), _(energy_names[m]));
 	}
 	stats_label(3, p->str);
 	g_string_free(p, TRUE);
-	g_autofree char *m = g_strdup_printf("<b>%.0f MB</b> of %.2f GB in use%s", s->mem_used, s->mem_total / 1024,
-					     s->swap_used >= 1 ? "" : " · nothing compressed");
+	g_autofree char *m = g_strdup_printf(_("<b>%.0f MB</b> of %.2f GB in use%s"), s->mem_used, s->mem_total / 1024,
+					     s->swap_used >= 1 ? "" : _(" · nothing compressed"));
 	if (s->swap_used >= 1) {
-		g_autofree char *mm = g_strdup_printf("%s · %.0f MB compressed", m, s->swap_used);
+		g_autofree char *mm = g_strdup_printf(_("%s · %.0f MB compressed"), m, s->swap_used);
 		stats_label(4, mm);
 	} else {
 		stats_label(4, m);
@@ -385,15 +386,15 @@ static gboolean on_stats(GtkWidget *w, GdkEventButton *e, gpointer u)
 	if (!stats_pop) {
 		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 		gtk_container_set_border_width(GTK_CONTAINER(box), 14);
-		stats_section(box, "Processor", 0, G_LOAD);
-		stats_section(box, "Temperature", 1, G_TEMPS);
-		stats_section(box, "Graphics", 2, -1);
-		stats_section(box, "Power", 3, G_POWER);
-		stats_section(box, "Memory", 4, G_MEMORY);
+		stats_section(box, _("Processor"), 0, G_LOAD);
+		stats_section(box, _("Temperature"), 1, G_TEMPS);
+		stats_section(box, _("Graphics"), 2, -1);
+		stats_section(box, _("Power"), 3, G_POWER);
+		stats_section(box, _("Memory"), 4, G_MEMORY);
 		GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-		GtkWidget *open = gtk_button_new_with_label("Open Activity Monitor");
+		GtkWidget *open = gtk_button_new_with_label(_("Open Activity Monitor"));
 		g_signal_connect(open, "clicked", G_CALLBACK(on_stats_open), NULL);
-		GtkWidget *more = gtk_button_new_with_label("System Information…");
+		GtkWidget *more = gtk_button_new_with_label(_("System Information…"));
 		g_signal_connect(more, "clicked", G_CALLBACK(on_stats_more), NULL);
 		gtk_box_pack_end(GTK_BOX(buttons), more, FALSE, FALSE, 0);
 		gtk_box_pack_end(GTK_BOX(buttons), open, FALSE, FALSE, 0);
@@ -460,11 +461,12 @@ static void on_energy_menu(GtkWidget *menu, gpointer u)
 	(void)menu; (void)u;
 	take_sample();
 	Stats *s = stats_now();
-	g_autofree char *src = g_strdup_printf("Power Source: %s", s->adapter ? "Power Adapter" : "Battery");
+	g_autofree char *src = g_strdup_printf(_("Power Source: %s"), s->adapter ? _("Power Adapter") : _("Battery"));
 	gtk_menu_item_set_label(GTK_MENU_ITEM(power_source_item), src);
 	g_autofree char *bat = s->battery_pc >= 0
-		? g_strdup_printf("Battery: %.0f%%%s", s->battery_pc, charging ? ", charging" : s->adapter && s->battery_pc > 98 ? ", charged" : "")
-		: g_strdup("No battery");
+		? g_strdup_printf(charging ? _("Battery: %.0f%%, charging") : s->adapter && s->battery_pc > 98 ? _("Battery: %.0f%%, charged")
+										       : _("Battery: %.0f%%"), s->battery_pc)
+		: g_strdup(_("No battery"));
 	gtk_menu_item_set_label(GTK_MENU_ITEM(battery_state_item), bat);
 	const char *set[2] = {s->adapter_mode, s->battery_mode};
 	energy_quiet = TRUE;
@@ -475,8 +477,8 @@ static void on_energy_menu(GtkWidget *menu, gpointer u)
 			if (on) m = i;
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(energy_items[k][i]), on);
 		}
-		g_autofree char *head = g_strdup_printf("%s: %s", k ? "On Battery" : "On Power Adapter",
-							m >= 0 ? energy_names[m] : "not running");
+		g_autofree char *head = g_strdup_printf("%s: %s", k ? _("On Battery") : _("On Power Adapter"),
+							m >= 0 ? _(energy_names[m]) : _("not running"));
 		gtk_menu_item_set_label(GTK_MENU_ITEM(energy_heads[k]), head);
 		gtk_widget_set_sensitive(energy_heads[k], s->have_power);
 	}
@@ -498,36 +500,36 @@ static GtkWidget *energy_menu(void)
 {
 	GtkWidget *menu = gtk_menu_new();
 	g_signal_connect(menu, "show", G_CALLBACK(on_energy_menu), NULL);
-	power_source_item = menu_add(menu, "Power Source:", NULL, NULL);
-	battery_state_item = menu_add(menu, "Battery:", NULL, NULL);
+	power_source_item = menu_add(menu, _("Power Source:"), NULL, NULL);
+	battery_state_item = menu_add(menu, _("Battery:"), NULL, NULL);
 	gtk_widget_set_sensitive(power_source_item, FALSE);
 	gtk_widget_set_sensitive(battery_state_item, FALSE);
 	menu_line(menu);
-	GtkWidget *title = menu_add(menu, "Energy Saver", NULL, NULL);
+	GtkWidget *title = menu_add(menu, _("Energy Saver"), NULL, NULL);
 	gtk_widget_set_sensitive(title, FALSE);
 	static const char *what[3] = {
-		"Highest: full speed, always",
-		"Automatic: fast when busy, cool when not",
-		"Reduced: slowest and coolest",
+		N_("Highest: full speed, always"),
+		N_("Automatic: fast when busy, cool when not"),
+		N_("Reduced: slowest and coolest"),
 	};
 	for (int k = 0; k < 2; k++) {
 		GtkWidget *sub = gtk_menu_new();
 		for (int i = 0; i < 3; i++) {
-			GtkWidget *it = gtk_check_menu_item_new_with_label(what[i]);
+			GtkWidget *it = gtk_check_menu_item_new_with_label(_(what[i]));
 			gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(it), TRUE);
 			g_signal_connect(it, "toggled", G_CALLBACK(on_energy), GINT_TO_POINTER(k * 3 + i));
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), it);
 			energy_items[k][i] = it;
 		}
 		style_menu(sub);
-		energy_heads[k] = menu_add(menu, k ? "On Battery" : "On Power Adapter", NULL, NULL);
+		energy_heads[k] = menu_add(menu, k ? _("On Battery") : _("On Power Adapter"), NULL, NULL);
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(energy_heads[k]), sub);
 	}
 	menu_line(menu);
-	percentage_item = gtk_check_menu_item_new_with_label("Show Percentage");
+	percentage_item = gtk_check_menu_item_new_with_label(_("Show Percentage"));
 	g_signal_connect(percentage_item, "toggled", G_CALLBACK(on_percentage), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), percentage_item);
-	menu_add(menu, "Open Energy Saver Preferences…", G_CALLBACK(on_run), "g4-settings energy");
+	menu_add(menu, _("Open Energy Saver Preferences…"), G_CALLBACK(on_run), "g4-settings energy");
 	style_menu(menu);
 	return menu;
 }

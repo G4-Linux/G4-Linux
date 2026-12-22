@@ -91,7 +91,7 @@ static char *bt_device_name(GDBusConnection *bus, const char *device)
 		g_variant_unref(v);
 	if (!name) {
 		const char *dev = strrchr(device, '/');
-		name = g_strdup(dev && g_str_has_prefix(dev, "/dev_") ? dev + 5 : "a device");
+		name = g_strdup(dev && g_str_has_prefix(dev, "/dev_") ? dev + 5 : _("a device"));
 		for (char *c = name; *c; c++)
 			if (*c == '_')
 				*c = ':';
@@ -301,7 +301,7 @@ static void bt_agent_method(GDBusConnection *bus, const char *sender, const char
 		guint32 key;
 		g_variant_get(params, "(&ou)", NULL, &key);
 		g_autofree char *t = g_strdup_printf(_("Pair with “%s”?"), name);
-		d = bt_dialog(a, t, _("Make sure the code below is the one the device shows, then click Pair."), "Cancel", "Pair");
+		d = bt_dialog(a, t, _("Make sure the code below is the one the device shows, then click Pair."), _("Cancel"), _("Pair"));
 		a->code_label = gtk_label_new(NULL);
 		g_autofree char *code = g_strdup_printf("%06u", key);
 		bt_code_markup(a->code_label, code, -1);
@@ -309,7 +309,7 @@ static void bt_agent_method(GDBusConnection *bus, const char *sender, const char
 		a->inv = inv;
 	} else if (!strcmp(method, "RequestAuthorization")) {
 		g_autofree char *t = g_strdup_printf(_("“%s” wants to pair with this Mac."), name);
-		d = bt_dialog(a, t, _("Pair only with a device you know."), "Cancel", "Pair");
+		d = bt_dialog(a, t, _("Pair only with a device you know."), _("Cancel"), _("Pair"));
 		a->inv = inv;
 	} else if (!strcmp(method, "RequestPinCode") || !strcmp(method, "RequestPasskey")) {
 		gboolean pin = !strcmp(method, "RequestPinCode");
@@ -318,7 +318,7 @@ static void bt_agent_method(GDBusConnection *bus, const char *sender, const char
 			      pin ? _("Type the code the device shows, or the one in its instructions (often 0000 or 1234). "
 				    "A device with keys of its own may ask you to type the same code on it.")
 				  : _("Type the six digits the device shows."),
-			      "Cancel", "Pair");
+			      _("Cancel"), _("Pair"));
 		a->digits = !pin;
 		a->entry = gtk_entry_new();
 		gtk_entry_set_max_length(GTK_ENTRY(a->entry), pin ? 16 : 6);
@@ -344,7 +344,7 @@ static void bt_agent_method(GDBusConnection *bus, const char *sender, const char
 			typed = entered;
 		}
 		g_autofree char *t = g_strdup_printf(_("Type this code on “%s”, then press Return."), name);
-		d = bt_dialog(a, t, _("The keyboard pairs once the code and Return have been typed on it."), "Cancel", NULL);
+		d = bt_dialog(a, t, _("The keyboard pairs once the code and Return have been typed on it."), _("Cancel"), NULL);
 		a->code_label = gtk_label_new(NULL);
 		bt_code_markup(a->code_label, code, typed);
 		gtk_box_pack_start(GTK_BOX(bt_dialog_area(d)), a->code_label, FALSE, FALSE, 6);

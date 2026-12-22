@@ -22,6 +22,7 @@
  * adds the item and starts the rest.
  */
 #include "btagent.h"
+#include "g4tr.h"
 
 #define BT_ADAPTER "org.bluez.Adapter1"
 #define BT_DEVICE "org.bluez.Device1"
@@ -167,9 +168,9 @@ static void on_bt_menu(GtkWidget *menu, gpointer u)
 	g_list_free(kids);
 	g_autoptr(GDBusProxy) a = bt_adapter();
 	gboolean on = bt_bool(a, "Powered");
-	GtkWidget *head = menu_add(menu, on ? "Bluetooth: On" : "Bluetooth: Off", NULL, NULL);
+	GtkWidget *head = menu_add(menu, on ? _("Bluetooth: On") : _("Bluetooth: Off"), NULL, NULL);
 	gtk_widget_set_sensitive(head, FALSE);
-	menu_add(menu, on ? "Turn Bluetooth Off" : "Turn Bluetooth On", G_CALLBACK(on_bt_power), NULL);
+	menu_add(menu, on ? _("Turn Bluetooth Off") : _("Turn Bluetooth On"), G_CALLBACK(on_bt_power), NULL);
 
 	/* The devices this Mac has paired, by name. */
 	g_autoptr(GPtrArray) devs = g_ptr_array_new_with_free_func(bt_menu_dev_free);
@@ -181,7 +182,7 @@ static void on_bt_menu(GtkWidget *menu, gpointer u)
 		BtMenuDev *m = g_new0(BtMenuDev, 1);
 		m->path = g_strdup(g_dbus_proxy_get_object_path(d));
 		g_autoptr(GVariant) alias = g_dbus_proxy_get_cached_property(d, "Alias");
-		m->name = alias ? g_variant_dup_string(alias, NULL) : g_strdup("Device");
+		m->name = alias ? g_variant_dup_string(alias, NULL) : g_strdup(_("Device"));
 		m->connected = bt_bool(d, "Connected");
 		m->battery = -1;
 		g_autoptr(GDBusProxy) bat = bt_iface(l->data, "org.bluez.Battery1");
@@ -196,7 +197,7 @@ static void on_bt_menu(GtkWidget *menu, gpointer u)
 	g_ptr_array_sort(devs, bt_by_name);
 	if (devs->len) {
 		menu_line(menu);
-		GtkWidget *dh = menu_add(menu, "Devices", NULL, NULL);
+		GtkWidget *dh = menu_add(menu, _("Devices"), NULL, NULL);
 		gtk_widget_set_sensitive(dh, FALSE);
 	}
 	for (guint i = 0; i < devs->len; i++) {
@@ -204,19 +205,19 @@ static void on_bt_menu(GtkWidget *menu, gpointer u)
 		/* Its name, and at its right whether it's connected (or its battery); in its own
 		 * menu, connecting or disconnecting. */
 		g_autofree char *note = d->connected && d->battery >= 0 ? g_strdup_printf("%d%%", d->battery)
-									: g_strdup(d->connected ? "Connected" : "");
+									: g_strdup(d->connected ? _("Connected") : "");
 		GtkWidget *item = menu_add_keys(menu, d->name, note, NULL, NULL);
 		gtk_widget_set_sensitive(item, on);
 		GtkWidget *sub = gtk_menu_new();
 		if (d->battery >= 0 && d->connected) {
-			g_autofree char *b = g_strdup_printf("Battery Level: %d%%", d->battery);
+			g_autofree char *b = g_strdup_printf(_("Battery Level: %d%%"), d->battery);
 			gtk_widget_set_sensitive(menu_add(sub, b, NULL, NULL), FALSE);
 		}
-		GtkWidget *act = menu_add(sub, d->connected ? "Disconnect" : "Connect", G_CALLBACK(on_bt_device),
+		GtkWidget *act = menu_add(sub, d->connected ? _("Disconnect") : _("Connect"), G_CALLBACK(on_bt_device),
 					  d->connected ? "Disconnect" : "Connect");
 		g_object_set_data_full(G_OBJECT(act), "path", g_strdup(d->path), g_free);
 		if (d->network >= 0) {
-			GtkWidget *net = menu_add(sub, d->network ? "Disconnect from Network" : "Connect to Network",
+			GtkWidget *net = menu_add(sub, d->network ? _("Disconnect from Network") : _("Connect to Network"),
 						  G_CALLBACK(on_bt_network), GINT_TO_POINTER(!d->network));
 			g_object_set_data_full(G_OBJECT(net), "path", g_strdup(d->path), g_free);
 		}
@@ -225,7 +226,7 @@ static void on_bt_menu(GtkWidget *menu, gpointer u)
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), sub);
 	}
 	menu_line(menu);
-	menu_add(menu, "Open Bluetooth Preferences…", G_CALLBACK(on_run), "g4-settings bluetooth");
+	menu_add(menu, _("Open Bluetooth Preferences…"), G_CALLBACK(on_run), "g4-settings bluetooth");
 	gtk_widget_show_all(menu);
 }
 

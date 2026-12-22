@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * globalmenu.h: the program in front's own menus in the menu bar, as the Mac's (g4-shell).
  * Included by g4-shell.c after the menus' helpers.
@@ -93,7 +94,7 @@ static void gm_act(GSimpleAction *a, GVariant *p, gpointer u)
 static void gm_help_now(void)
 {
 	Item *front = gm_front_item();
-	g_autofree char *program = guide_front(), *help = program && front ? g_strdup_printf(_("%s Help"), front->name) : NULL;
+	g_autofree char *program = guide_front(), *help = program && front ? g_strdup_printf(_("%s Help"), item_says(front)) : NULL;
 	g_menu_remove_all(gm_help_items);
 	for (int i = help ? 0 : 1; i < 3; i++) {
 		GMenuItem *it = g_menu_item_new(!i ? help : i == 1 ? _("G4 Linux Guide") : _("Keyboard Shortcuts"),
@@ -112,17 +113,17 @@ static void gm_items_now(void)
 	Item *front = gm_front_item();
 	g_menu_remove_all(gm_window_items);
 	GMenu *acts = g_menu_new(), *wins = g_menu_new(), *desks = g_menu_new();
-	GMenuItem *mi = g_menu_item_new("Minimise", "shell.minimise");
+	GMenuItem *mi = g_menu_item_new(_("Minimise"), "shell.minimise");
 	g_menu_item_set_attribute(mi, "accel", "s", "<Primary>m");
 	g_menu_append_item(acts, mi);
 	g_object_unref(mi);
-	g_menu_append(acts, "Zoom", "shell.zoom");
-	g_menu_append(acts, "Close", "shell.close");
+	g_menu_append(acts, _("Zoom"), "shell.zoom");
+	g_menu_append(acts, _("Close"), "shell.close");
 	g_menu_append_section(gm_window_items, NULL, G_MENU_MODEL(acts));
 	for (guint i = 0; front && i < front->wins->len; i++) {
 		Window w = g_array_index(front->wins, Window, i);
 		g_autofree char *t = window_title(w), *id = g_strdup_printf("%lx", w);
-		GMenuItem *it = g_menu_item_new(t && *t ? t : front->name, NULL);
+		GMenuItem *it = g_menu_item_new(t && *t ? t : item_says(front), NULL);
 		g_menu_item_set_action_and_target(it, "shell.window", "s", id);
 		g_menu_append_item(wins, it);
 		g_object_unref(it);
@@ -133,7 +134,7 @@ static void gm_items_now(void)
 	if ((count = prop(root, "_NET_NUMBER_OF_DESKTOPS", &n)) && n)
 		desks_n = CLAMP((int)count[0], 1, 16);
 	for (int i = 0; i < desks_n; i++) {
-		g_autofree char *t = g_strdup_printf("Desktop %d", i + 1);
+		g_autofree char *t = g_strdup_printf(_("Desktop %d"), i + 1);
 		GMenuItem *it = g_menu_item_new(t, NULL);
 		g_menu_item_set_action_and_target(it, "shell.desktop", "i", i);
 		g_menu_append_item(desks, it);
@@ -154,18 +155,18 @@ static void gm_items_now(void)
 	g_action_change_state(g_action_map_lookup_action(G_ACTION_MAP(gm_shell), "desktop"), g_variant_new_int32(now));
 	g_menu_remove_all(gm_app_items);
 	g_menu_remove_all(gm_app_others);
-	g_autofree char *hide = g_strdup_printf("Hide %s", front ? front->name : "");
+	g_autofree char *hide = g_strdup_printf(_("Hide %s"), front ? item_says(front) : "");
 	mi = g_menu_item_new(hide, "shell.hide");
 	g_menu_item_set_attribute(mi, "accel", "s", "<Primary>h");
 	g_menu_append_item(gm_app_items, mi);
 	g_object_unref(mi);
 	for (int k = 0; k < 2; k++) {
 		GMenu *into = k ? gm_app_others : gm_app_items;
-		mi = g_menu_item_new("Hide Others", "shell.hide-others");
+		mi = g_menu_item_new(_("Hide Others"), "shell.hide-others");
 		g_menu_item_set_attribute(mi, "accel", "s", "<Primary><Alt>h");
 		g_menu_append_item(into, mi);
 		g_object_unref(mi);
-		g_menu_append(into, "Show All", "shell.show-all");
+		g_menu_append(into, _("Show All"), "shell.show-all");
 	}
 }
 
@@ -209,7 +210,7 @@ static gboolean gm_is_window(GMenuModel *model, int i)
 		if (*c != '_')
 			*o++ = *c;
 	*o = 0;
-	return !g_ascii_strcasecmp(plain, "Window");
+	return !g_ascii_strcasecmp(plain, "Window") || !strcmp(plain, _("Window"));
 }
 
 /* Before a menu of the bar opens: the shell's items in it made current. */
@@ -252,7 +253,7 @@ static void gm_mirror(GMenus *m)
 	}
 	if (n && !window) {
 		/* Its menus before Help, then Window; Help last, as on the Mac. */
-		GMenuItem *w = g_menu_item_new_submenu("Window", G_MENU_MODEL(gm_window_items));
+		GMenuItem *w = g_menu_item_new_submenu(_("Window"), G_MENU_MODEL(gm_window_items));
 		g_menu_insert_item(m->mirror, help >= 0 ? help : n, w);
 		g_object_unref(w);
 	}

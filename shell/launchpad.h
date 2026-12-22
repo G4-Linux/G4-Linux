@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * launchpad.h: Launchpad (G4 Linux 27), in g4-shell, as the Mac's.
  *
@@ -221,7 +222,7 @@ static void lp_build(void)
 				g_autofree char *group = g_strdup_printf("Folder %s", *o + 7);
 				g_autofree char *name = g_key_file_get_string(k, group, "Name", NULL);
 				g_auto(GStrv) ids = g_key_file_get_string_list(k, group, "Items", NULL, NULL);
-				LpEntry *fo = lp_folder_new(name ? name : "Folder");
+				LpEntry *fo = lp_folder_new(name ? name : _("Folder"));
 				for (char **i = ids; i && *i; i++) {
 					Hit *h = g_hash_table_lookup(by_id, *i);
 					if (h && !g_hash_table_contains(used, *i)) {
@@ -250,7 +251,7 @@ static void lp_build(void)
 	/* The rest: by name, the Utilities in their folder if it's the first time. */
 	gboolean first = lp.top->len == 0;
 	g_autoptr(GPtrArray) rest = g_ptr_array_new();
-	LpEntry *util = first ? lp_folder_new("Utilities") : NULL;
+	LpEntry *util = first ? lp_folder_new(_("Utilities")) : NULL;
 	GHashTableIter it;
 	gpointer key, val;
 	g_hash_table_iter_init(&it, by_id);
@@ -324,7 +325,7 @@ static char *lp_folder_name(LpEntry *a, LpEntry *b)
 	const char *gb = b->app && b->app->detail ? strrchr(b->app->detail, ' ') : NULL;
 	if (ga && gb && !strcmp(ga, gb) && ga[1] && strcmp(ga + 1, "Programs"))
 		return g_strdup(ga + 1);
-	return g_strdup("Untitled");
+	return g_strdup(_("Untitled"));
 }
 
 /* ---------------------------------------------------------------- Drawing -- */
@@ -412,7 +413,7 @@ static void lp_cell(LpEntry *e)
 	cairo_destroy(cr);
 	cairo_surface_destroy(img);
 
-	PangoLayout *l = gtk_widget_create_pango_layout(lp.win ? lp.win : dock, e->name);
+	PangoLayout *l = gtk_widget_create_pango_layout(lp.win ? lp.win : dock, e->kids ? e->name : _(e->name));
 	PangoFontDescription *fd = pango_font_description_from_string("Inter Medium 9");
 	pango_layout_set_font_description(l, fd);
 	pango_font_description_free(fd);
@@ -690,7 +691,7 @@ static gboolean lp_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	if (lp.entry && !*gtk_entry_get_text(GTK_ENTRY(lp.entry))) {
 		/* (GTK hides an entry's placeholder while it has the keyboard: drawn here, under it.) */
-		PangoLayout *l = gtk_widget_create_pango_layout(lp.win, "Search");
+		PangoLayout *l = gtk_widget_create_pango_layout(lp.win, _("Search"));
 		PangoFontDescription *fd = pango_font_description_from_string("Inter 9");
 		pango_layout_set_font_description(l, fd);
 		pango_font_description_free(fd);

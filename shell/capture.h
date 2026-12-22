@@ -35,6 +35,7 @@
 #include <X11/XKBlib.h>
 #include <X11/extensions/Xcomposite.h>
 #include <X11/extensions/shape.h>
+#include "g4tr.h"
 
 /* ------------------------------------------------------------- Settings -- */
 
@@ -156,7 +157,7 @@ static char *cap_name(const char *what, const char *ext)
 {
 	g_autofree char *dir = cap_folder();
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
-	g_autofree char *stamp = g_date_time_format(now, "%Y-%m-%d at %H.%M.%S");
+	g_autofree char *stamp = g_date_time_format(now, _("%Y-%m-%d at %H.%M.%S"));
 	for (int n = 1;; n++) {
 		g_autofree char *base = n == 1 ? g_strdup_printf("%s %s.%s", what, stamp, ext)
 					       : g_strdup_printf("%s %s (%d).%s", what, stamp, n, ext);
@@ -416,7 +417,7 @@ static gboolean thumb_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_rectangle(cr, THUMB_PAD, th.h - THUMB_PAD - bh, th.w - 2 * THUMB_PAD, bh);
 		cairo_set_source_rgba(cr, 0, 0, 0, .55);
 		cairo_fill(cr);
-		g_autofree char *t = th.progress > 0 ? g_strdup_printf("Saving %d%%", th.progress) : g_strdup("Saving…");
+		g_autofree char *t = th.progress > 0 ? g_strdup_printf(_("Saving %d%%"), th.progress) : g_strdup(_("Saving…"));
 		PangoLayout *l = gtk_widget_create_pango_layout(w, t);
 		PangoFontDescription *fd = pango_font_description_from_string("Inter SemiBold 9");
 		pango_layout_set_font_description(l, fd);
@@ -613,8 +614,8 @@ static void save_done(GObject *src, GAsyncResult *res, gpointer data)
 		thumb_saved(j->file);
 	else {
 		g_autofree char *dir = g_path_get_dirname(j->file);
-		g_autofree char *say = g_strdup_printf("G4 Linux couldn't write it in %s. Is the disk full?", dir);
-		notice("The screenshot wasn't saved", say);
+		g_autofree char *say = g_strdup_printf(_("G4 Linux couldn't write it in %s. Is the disk full?"), dir);
+		notice(_("The screenshot wasn't saved"), say);
 		thumb_destroy();
 	}
 	save_job_free(j);
@@ -641,7 +642,7 @@ static void shot_deliver(cairo_surface_t *img, gboolean clip)
 	}
 	SaveJob *j = g_new0(SaveJob, 1);
 	j->pb = pb;
-	j->file = cap_name("Screenshot", "png");
+	j->file = cap_name(_("Screenshot"), "png");
 	thumb_show(img, j->file, FALSE);
 	cairo_surface_destroy(img);
 	GTask *t = g_task_new(NULL, NULL, save_done, j);
@@ -1708,7 +1709,7 @@ static void stopper_show(const char *text)
 		GdkScreen *s = gtk_widget_get_screen(stopper.win);
 		if (gdk_screen_is_composited(s) && gdk_screen_get_rgba_visual(s))
 			gtk_widget_set_visual(stopper.win, gdk_screen_get_rgba_visual(s));
-		gtk_widget_set_tooltip_text(stopper.win, "Stop Recording (Command-Control-Escape)");
+		gtk_widget_set_tooltip_text(stopper.win, _("Stop Recording (Command-Control-Escape)"));
 		gtk_widget_add_events(stopper.win, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_ENTER_NOTIFY_MASK |
 							GDK_LEAVE_NOTIFY_MASK);
 		g_signal_connect(stopper.win, "draw", G_CALLBACK(stopper_draw), NULL);
@@ -1838,15 +1839,15 @@ static void rec_job_done(RecJob *j, gboolean ok, const char *why)
 	g_autofree char *base = g_path_get_basename(j->file);
 	if (ok) {
 		rec_log("saved %s", j->file);
-		static const char *const actions[] = {"default", "Open", "show", "Show in Files", "open", "Open", NULL};
-		j->note = note_send(j->note, "Screenshot", "Screen Recording Saved", base, pic, actions, -1, 8000, rec_note_act,
+		const char *const actions[] = {"default", _("Open"), "show", _("Show in Files"), "open", _("Open"), NULL};
+		j->note = note_send(j->note, _("Screenshot"), _("Screen Recording Saved"), base, pic, actions, -1, 8000, rec_note_act,
 				    g_strdup(j->file), g_free);
 		thumb_saved(j->file);
 	} else {
 		rec_log("not saved: %s", why && *why ? why : "(ffmpeg said nothing)");
-		g_autofree char *say = g_strdup_printf("ffmpeg stopped before it could finish it%s%s", why && *why ? ": " : ".",
-						       why && *why ? why : "");
-		j->note = note_send(j->note, "Screenshot", "Screen Recording Couldn't Be Saved", say, pic, NULL, -1, 0, NULL, NULL, NULL);
+		g_autofree char *say = why && *why ? g_strdup_printf(_("ffmpeg stopped before it could finish it: %s"), why)
+						   : g_strdup(_("ffmpeg stopped before it could finish it."));
+		j->note = note_send(j->note, _("Screenshot"), _("Screen Recording Couldn't Be Saved"), say, pic, NULL, -1, 0, NULL, NULL, NULL);
 		if (th.file && !g_strcmp0(th.file, j->file))
 			thumb_destroy();
 	}
@@ -1950,7 +1951,7 @@ static void rec_encode_later(RecJob *j)
 	GSubprocess *p = g_subprocess_newv((const char *const *)a->pdata,
 					   G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL);
 	if (!p) {
-		rec_job_done(j, FALSE, "ffmpeg is missing");
+		rec_job_done(j, FALSE, _("ffmpeg is missing"));
 		return;
 	}
 	rec_follow(p, j);
@@ -1973,7 +1974,7 @@ static void rec_job_begin(void)
 	thumb_show(j->first, j->file, TRUE);
 	g_autoptr(GdkPixbuf) pic = rec_picture(j);
 	g_autofree char *base = g_path_get_basename(j->file);
-	j->note = note_send(0, "Screenshot", "Saving Screen Recording", base, pic, NULL, 0, 0, NULL, NULL, NULL);
+	j->note = note_send(0, _("Screenshot"), _("Saving Screen Recording"), base, pic, NULL, 0, 0, NULL, NULL, NULL);
 }
 
 static void rec_exited(GObject *src, GAsyncResult *res, gpointer u)
@@ -2086,7 +2087,7 @@ static void rec_start_now(gpointer data)
 	rec_plan(w, h, &j->fps, &j->later);
 	const char *mic = cap_mic();
 	j->boost = mic && mic_boost(mic);
-	j->file = cap_name("Screen Recording", "mp4");
+	j->file = cap_name(_("Screen Recording"), "mp4");
 	g_autofree char *dir = g_path_get_dirname(j->file), *base = g_path_get_basename(j->file);
 	j->part = g_strdup_printf("%s/.%s.part", dir, base);
 	if (j->later) {
@@ -2138,7 +2139,7 @@ static void rec_start_now(gpointer data)
 	GSubprocess *p = g_subprocess_newv((const char *const *)a->pdata, G_SUBPROCESS_FLAGS_STDERR_PIPE, &err);
 	if (!p) {
 		rec_log("ffmpeg didn't start: %s", err ? err->message : "?");
-		notice("Screen recording needs ffmpeg", "G4 Linux records the screen with ffmpeg, which isn't installed.");
+		notice(_("Screen recording needs ffmpeg"), _("G4 Linux records the screen with ffmpeg, which isn't installed."));
 		rec_job_free(j);
 		return;
 	}
@@ -2181,7 +2182,7 @@ static void rec_start(GdkRectangle r, int timer)
 {
 	if (rec.on) {
 		/* (Only for the moment the last one's ffmpeg is finishing; saving doesn't stop it.) */
-		note_send(0, "Screenshot", "Still Finishing the Last Recording", "Try again in a moment.", NULL, NULL, -1, 3000,
+		note_send(0, _("Screenshot"), _("Still Finishing the Last Recording"), _("Try again in a moment."), NULL, NULL, -1, 3000,
 			  NULL, NULL, NULL);
 		return;
 	}
@@ -2262,7 +2263,7 @@ static GPtrArray *mics_now(void)
 				continue;
 			Mic *m = g_new0(Mic, 1);
 			m->dev = g_strdup_printf("plughw:CARD=%s,DEV=%d", id, dev);
-			m->name = builtin ? g_strdup("Built-in Microphone") : dev ? g_strdup_printf("%s (%d)", name, dev) : g_strdup(name);
+			m->name = builtin ? g_strdup(_("Built-in Microphone")) : dev ? g_strdup_printf("%s (%d)", name, dev) : g_strdup(name);
 			m->builtin = builtin;
 			g_ptr_array_add(out, m);
 		}
@@ -2387,7 +2388,7 @@ static void tb_layout(void)
 		x += 44;
 	}
 	x += 12;
-	PangoLayout *l = tb_text(tb.win, "Options", FALSE);
+	PangoLayout *l = tb_text(tb.win, _("Options"), FALSE);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	g_object_unref(l);
@@ -2397,7 +2398,7 @@ static void tb_layout(void)
 	gboolean meter = tb_recording_mode() && cap_mic();
 	tb.meter = (Span){x, meter ? 22 : 0};
 	x += meter ? 28 : 0;
-	l = tb_text(tb.win, tb_recording_mode() ? "Record" : "Capture", TRUE);
+	l = tb_text(tb.win, tb_recording_mode() ? _("Record") : _("Capture"), TRUE);
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	g_object_unref(l);
 	tb.action = (Span){x, lw + 28};
@@ -2445,8 +2446,8 @@ static void tb_glyph(cairo_t *cr, int mode, double cx, double cy)
 	}
 }
 
-static const char *tb_names[] = {"Capture Entire Screen", "Capture Selected Window", "Capture Selected Portion",
-				 "Record Entire Screen", "Record Selected Portion"};
+static const char *tb_names[] = {N_("Capture Entire Screen"), N_("Capture Selected Window"), N_("Capture Selected Portion"),
+				 N_("Record Entire Screen"), N_("Record Selected Portion")};
 
 static gboolean tb_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
@@ -2523,7 +2524,7 @@ static gboolean tb_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		}
 	}
 	/* Options, with its arrow. */
-	PangoLayout *l = tb_text(w, "Options", FALSE);
+	PangoLayout *l = tb_text(w, _("Options"), FALSE);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	if (tb.hot == HOT_OPTIONS || (tb.menu && gtk_widget_get_visible(tb.menu))) {
@@ -2545,7 +2546,7 @@ static gboolean tb_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	rounded(cr, tb.action.x, 11, tb.action.w, TB_H - 22, 6);
 	cairo_set_source_rgba(cr, 1, 1, 1, tb.down == HOT_ACTION ? .34 : tb.hot == HOT_ACTION ? .26 : .18);
 	cairo_fill(cr);
-	l = tb_text(w, tb_recording_mode() ? "Record" : "Capture", TRUE);
+	l = tb_text(w, tb_recording_mode() ? _("Record") : _("Capture"), TRUE);
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_move_to(cr, tb.action.x + (tb.action.w - lw) / 2.0, mid - lh / 2.0);
@@ -2709,7 +2710,7 @@ static gboolean tb_tooltip(GtkWidget *w, int x, int y, gboolean kb, GtkTooltip *
 {
 	(void)w; (void)y; (void)kb; (void)u;
 	int hot = tb_hit(x);
-	const char *say = hot >= 0 && hot < TB_MODES ? tb_names[hot] : hot == HOT_CLOSE ? "Close (Escape)" : NULL;
+	const char *say = hot >= 0 && hot < TB_MODES ? _(tb_names[hot]) : hot == HOT_CLOSE ? _("Close (Escape)") : NULL;
 	if (!say)
 		return FALSE;
 	gtk_tooltip_set_text(t, say);
@@ -2768,8 +2769,8 @@ static void on_save_to(GtkCheckMenuItem *m, gpointer where)
 static void on_other_location(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	GtkWidget *d = gtk_file_chooser_dialog_new("Save Screenshots To", NULL, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Choose", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(_("Save Screenshots To"), NULL, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Choose"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_window_set_keep_above(GTK_WINDOW(d), TRUE);
 	g_autofree char *now = cap_folder();
 	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(d), now);
@@ -2834,10 +2835,10 @@ static void tb_options(void)
 	g_signal_connect(menu, "deactivate", G_CALLBACK(tb_options_closed), NULL);
 	g_signal_connect(menu, "destroy", G_CALLBACK(gtk_widget_destroyed), &tb.menu);
 	GSList *g = NULL;
-	menu_head(menu, "Save to");
-	static const char *places[] = {"Desktop", "Documents", "Pictures", "Clipboard"};
+	menu_head(menu, _("Save to"));
+	static const char *places[] = {N_("Desktop"), N_("Documents"), N_("Pictures"), N_("Clipboard")};
 	for (int i = 0; i < 4; i++) {
-		GtkWidget *m = menu_radio(menu, &g, places[i], cap.save == i, G_CALLBACK(on_save_to), GINT_TO_POINTER(i));
+		GtkWidget *m = menu_radio(menu, &g, _(places[i]), cap.save == i, G_CALLBACK(on_save_to), GINT_TO_POINTER(i));
 		if (i == SAVE_CLIPBOARD && tb_recording_mode())
 			gtk_widget_set_sensitive(m, FALSE);       /* a recording can't go there */
 	}
@@ -2845,22 +2846,22 @@ static void tb_options(void)
 		g_autofree char *base = g_path_get_basename(cap.other);
 		menu_radio(menu, &g, base, cap.save == SAVE_OTHER, G_CALLBACK(on_save_to), GINT_TO_POINTER(SAVE_OTHER));
 	}
-	menu_add(menu, "Other Location…", G_CALLBACK(on_other_location), NULL);
+	menu_add(menu, _("Other Location…"), G_CALLBACK(on_other_location), NULL);
 	menu_line(menu);
-	menu_head(menu, "Timer");
+	menu_head(menu, _("Timer"));
 	g = NULL;
-	menu_radio(menu, &g, "None", cap.timer == 0, G_CALLBACK(on_timer), GINT_TO_POINTER(0));
-	menu_radio(menu, &g, "5 Seconds", cap.timer == 5, G_CALLBACK(on_timer), GINT_TO_POINTER(5));
-	menu_radio(menu, &g, "10 Seconds", cap.timer == 10, G_CALLBACK(on_timer), GINT_TO_POINTER(10));
+	menu_radio(menu, &g, _("None"), cap.timer == 0, G_CALLBACK(on_timer), GINT_TO_POINTER(0));
+	menu_radio(menu, &g, _("5 Seconds"), cap.timer == 5, G_CALLBACK(on_timer), GINT_TO_POINTER(5));
+	menu_radio(menu, &g, _("10 Seconds"), cap.timer == 10, G_CALLBACK(on_timer), GINT_TO_POINTER(10));
 	menu_line(menu);
-	menu_head(menu, "Microphone");
+	menu_head(menu, _("Microphone"));
 	g = NULL;
 	g_autoptr(GPtrArray) mics = mics_now();
 	const char *mic = cap_mic();
 	gboolean known = FALSE;
 	for (guint i = 0; i < mics->len; i++)
 		known |= !g_strcmp0(((Mic *)mics->pdata[i])->dev, mic);
-	menu_radio(menu, &g, "None", !mic || !known, G_CALLBACK(on_mic), NULL);
+	menu_radio(menu, &g, _("None"), !mic || !known, G_CALLBACK(on_mic), NULL);
 	for (guint i = 0; i < mics->len; i++) {
 		Mic *m = mics->pdata[i];
 		GtkWidget *it = menu_radio(menu, &g, m->name, !g_strcmp0(m->dev, mic), G_CALLBACK(on_mic), NULL);
@@ -2880,11 +2881,11 @@ static void tb_options(void)
 		g_signal_connect(meter, "destroy", G_CALLBACK(gtk_widget_destroyed), &tb.menu_meter);
 	}
 	menu_line(menu);
-	menu_head(menu, "Options");
-	menu_check(menu, "Show Floating Thumbnail", cap.thumbnail, G_CALLBACK(on_cap_flag), &cap.thumbnail);
-	menu_check(menu, "Remember Last Selection", cap.remember, G_CALLBACK(on_cap_flag), &cap.remember);
-	menu_check(menu, "Show Mouse Pointer", cap.pointer, G_CALLBACK(on_cap_flag), &cap.pointer);
-	GtkWidget *clicks = menu_check(menu, "Show Mouse Clicks", cap.clicks, G_CALLBACK(on_cap_flag), &cap.clicks);
+	menu_head(menu, _("Options"));
+	menu_check(menu, _("Show Floating Thumbnail"), cap.thumbnail, G_CALLBACK(on_cap_flag), &cap.thumbnail);
+	menu_check(menu, _("Remember Last Selection"), cap.remember, G_CALLBACK(on_cap_flag), &cap.remember);
+	menu_check(menu, _("Show Mouse Pointer"), cap.pointer, G_CALLBACK(on_cap_flag), &cap.pointer);
+	GtkWidget *clicks = menu_check(menu, _("Show Mouse Clicks"), cap.clicks, G_CALLBACK(on_cap_flag), &cap.clicks);
 	gtk_widget_set_sensitive(clicks, tb_recording_mode());
 	style_menu(menu);
 	/* Radio items keep their marks (style_menu leaves no room for them otherwise). */

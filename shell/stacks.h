@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * stacks.h: folders in the Dock (G4 Linux 27), as the Mac's Stacks.
  *
@@ -446,7 +447,7 @@ static PangoLayout *sp_text(const char *text, const char *font, int width, Pango
 static char *sp_more_label(void)
 {
 	int more = sp.s->ents ? (int)sp.s->ents->len - sp.n : 0;
-	return more > 0 ? g_strdup_printf("%d More in Files", more) : g_strdup("Open in Files");
+	return more > 0 ? g_strdup_printf(_("%d More in Files"), more) : g_strdup(_("Open in Files"));
 }
 
 /* The fan's rows: the first nearest the Dock, rising and leaning away from the Dock's
@@ -663,7 +664,7 @@ static void grid_draw(cairo_t *cr)
 	cairo_rectangle(cr, 14, fy, sp.w - 28, 1);
 	set_look(cr, 0x000000, 0xffffff, .08);
 	cairo_fill(cr);
-	l = sp_text("Open in Files  ›", "Inter Medium 10", 0, PANGO_ELLIPSIZE_NONE);
+	l = sp_text(_("Open in Files  ›"), "Inter Medium 10", 0, PANGO_ELLIPSIZE_NONE);
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	cairo_move_to(cr, 18, fy + (GRID_FOOT - lh) / 2.0);
 	set_accent(cr, sp.hover == -2 ? 1 : .85);
@@ -1125,18 +1126,18 @@ static void stack_menu(Item *it, GtkWidget *menu)
 {
 	Stack *s = it->stack;
 	GSList *g = NULL;
-	GtkWidget *sort = stack_submenu(menu, "Sort by");
-	stack_radio(sort, &g, "Date Added", s->sort == SORT_ADDED, G_CALLBACK(on_stack_sort), SORT_ADDED, it);
-	stack_radio(sort, &g, "Name", s->sort == SORT_NAME, G_CALLBACK(on_stack_sort), SORT_NAME, it);
+	GtkWidget *sort = stack_submenu(menu, _("Sort by"));
+	stack_radio(sort, &g, _("Date Added"), s->sort == SORT_ADDED, G_CALLBACK(on_stack_sort), SORT_ADDED, it);
+	stack_radio(sort, &g, _("Name"), s->sort == SORT_NAME, G_CALLBACK(on_stack_sort), SORT_NAME, it);
 	g = NULL;
-	GtkWidget *disp = stack_submenu(menu, "Display as");
-	stack_radio(disp, &g, "Fan", s->display == DISP_FAN, G_CALLBACK(on_stack_display), DISP_FAN, it);
-	stack_radio(disp, &g, "Grid", s->display == DISP_GRID, G_CALLBACK(on_stack_display), DISP_GRID, it);
-	stack_radio(disp, &g, "Automatic", s->display == DISP_AUTO, G_CALLBACK(on_stack_display), DISP_AUTO, it);
+	GtkWidget *disp = stack_submenu(menu, _("Display as"));
+	stack_radio(disp, &g, _("Fan"), s->display == DISP_FAN, G_CALLBACK(on_stack_display), DISP_FAN, it);
+	stack_radio(disp, &g, _("Grid"), s->display == DISP_GRID, G_CALLBACK(on_stack_display), DISP_GRID, it);
+	stack_radio(disp, &g, _("Automatic"), s->display == DISP_AUTO, G_CALLBACK(on_stack_display), DISP_AUTO, it);
 	g = NULL;
-	GtkWidget *view = stack_submenu(menu, "View content as");
-	stack_radio(view, &g, "Folder", s->as_folder, G_CALLBACK(on_stack_view), TRUE, it);
-	stack_radio(view, &g, "Stack", !s->as_folder, G_CALLBACK(on_stack_view), FALSE, it);
+	GtkWidget *view = stack_submenu(menu, _("View content as"));
+	stack_radio(view, &g, _("Folder"), s->as_folder, G_CALLBACK(on_stack_view), TRUE, it);
+	stack_radio(view, &g, _("Stack"), !s->as_folder, G_CALLBACK(on_stack_view), FALSE, it);
 	GtkWidget *subs[] = {sort, disp, view};
 	for (int i = 0; i < 3; i++) {
 		style_menu(subs[i]);
@@ -1144,10 +1145,10 @@ static void stack_menu(Item *it, GtkWidget *menu)
 	}
 	menu_line(menu);
 	g_autofree char *base = g_filename_display_basename(s->path);
-	g_autofree char *open = g_strdup_printf("Open “%s”", base);
+	g_autofree char *open = g_strdup_printf(_("Open “%s”"), base);
 	GtkWidget *m = menu_add(menu, open, G_CALLBACK(on_stack_open), NULL);
 	g_object_set_data_full(G_OBJECT(m), "stack", g_strdup(it->name), g_free);
-	m = menu_add(menu, "Remove from Dock", G_CALLBACK(on_stack_remove), NULL);
+	m = menu_add(menu, _("Remove from Dock"), G_CALLBACK(on_stack_remove), NULL);
 	g_object_set_data_full(G_OBJECT(m), "stack", g_strdup(it->name), g_free);
 }
 

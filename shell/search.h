@@ -28,6 +28,7 @@
  * Included by g4-shell.c after capture.h.
  */
 #include <sys/inotify.h>
+#include "g4tr.h"
 
 #define SR_W 680                 /* the window's width (less on a narrow screen) */
 #define SR_FIELD 54              /* the field's height */
@@ -39,8 +40,8 @@
 #define SR_MAX_ENTRIES 150000    /* names kept, at most (about 8 MB) */
 
 enum { R_TOP, R_PROGRAM, R_PANE, R_CALC, R_CONVERT, R_FOLDER, R_FILE, R_WEB, R_DEFINE, R_GUIDE, R_KINDS };
-static const char *sr_heads[] = {"Top Hit", "Programs", "System Settings", "Calculator", "Conversion",
-				 "Folders", "Documents", "Web", "Definition", "Guide"};
+static const char *sr_heads[] = {N_("Top Hit"), N_("Programs"), N_("System Settings"), N_("Calculator"), N_("Conversion"),
+				 N_("Folders"), N_("Documents"), N_("Web"), N_("Definition"), N_("Guide")};
 static const int sr_most[] = {1, 6, 4, 1, 1, 5, 10, 1, 1, 3};
 
 typedef struct {
@@ -640,7 +641,7 @@ static void sr_load_programs(void)
 		h->name = g_strdup("Launchpad");
 		h->cmd = g_strdup("g4-shell --open launchpad");
 		h->icon = g_strdup("launchpad");
-		h->detail = g_strdup("Every program, in a grid\x1f" "applications programs apps all grid");
+		h->detail = g_strdup(_("Every program, in a grid\x1f" "applications programs apps all grid"));
 		g_ptr_array_add(sr_programs, h);
 	}
 	g_clear_pointer(&sr_store_conf, g_key_file_unref);
@@ -648,19 +649,19 @@ static void sr_load_programs(void)
 
 /* System Settings' panes (apps/settings/main.c's table: keep the two in step). */
 static const struct { const char *id, *name, *icon; double r, g, b; const char *words; } sr_panes[] = {
-	{"desktop", "Desktop & Dock", "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
-	 "wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor"},
-	{"lock", "Lock Screen", "system-lock-screen-symbolic", .26, .27, .32, "screen saver password lock lid"},
-	{"users", "Users & Login", "avatar-default-symbolic", .36, .52, .96, "account picture name password automatic login"},
-	{"update", "Software Update", "software-update-available-symbolic", .50, .51, .56, "version release update upgrade about"},
-	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, "network internet wireless airport join"},
-	{"sound", "Sound", "audio-volume-high-symbolic", .96, .26, .36, "volume mute speakers headphones output alert beep"},
-	{"keyboard", "Keyboard & Trackpad", "input-keyboard-symbolic", .52, .53, .58,
-	 "layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse"},
-	{"displays", "Displays", "video-display-symbolic", .16, .56, .96,
-	 "screen resolution monitor external projector mirror arrange brightness night tint refresh"},
-	{"energy", "Energy Saver", "battery-level-80-symbolic", .20, .74, .30, "battery power adapter processor speed display sleep performance"},
-	{"datetime", "Date & Time", "preferences-system-time-symbolic", .62, .42, .92, "clock time zone 24-hour network time chrony date"},
+	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
+	 N_("wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor")},
+	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid")},
+	{"users", N_("Users & Login"), "avatar-default-symbolic", .36, .52, .96, N_("account picture name password automatic login")},
+	{"update", N_("Software Update"), "software-update-available-symbolic", .50, .51, .56, N_("version release update upgrade about")},
+	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, N_("network internet wireless airport join")},
+	{"sound", N_("Sound"), "audio-volume-high-symbolic", .96, .26, .36, N_("volume mute speakers headphones output alert beep")},
+	{"keyboard", N_("Keyboard & Trackpad"), "input-keyboard-symbolic", .52, .53, .58,
+	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse")},
+	{"displays", N_("Displays"), "video-display-symbolic", .16, .56, .96,
+	 N_("screen resolution monitor external projector mirror arrange brightness night tint refresh")},
+	{"energy", N_("Energy Saver"), "battery-level-80-symbolic", .20, .74, .30, N_("battery power adapter processor speed display sleep performance")},
+	{"datetime", N_("Date & Time"), "preferences-system-time-symbolic", .62, .42, .92, N_("clock time zone 24-hour network time chrony date")},
 };
 
 /* Letters and digits only, in lower case: "Wi-Fi" is "wifi", "Date & Time" "datetime". */
@@ -875,23 +876,23 @@ static const struct { const char *names; int cat; double k; const char *show; } 
 	{"in|inch|inches|\"", U_LEN, .0254, "in"},
 	{"ft|foot|feet|'", U_LEN, .3048, "ft"},
 	{"yd|yard|yards", U_LEN, .9144, "yd"},
-	{"mi|mile|miles", U_LEN, 1609.344, "miles"},
-	{"nmi|nautical mile|nautical miles", U_LEN, 1852, "nautical miles"},
+	{"mi|mile|miles", U_LEN, 1609.344, N_("miles")},
+	{"nmi|nautical mile|nautical miles", U_LEN, 1852, N_("nautical miles")},
 	{"mg|milligram|milligrams", U_MASS, .001, "mg"},
 	{"g|gram|grams|gramme|grammes", U_MASS, 1, "g"},
 	{"kg|kilo|kilos|kilogram|kilograms", U_MASS, 1000, "kg"},
-	{"t|tonne|tonnes", U_MASS, 1e6, "tonnes"},
+	{"t|tonne|tonnes", U_MASS, 1e6, N_("tonnes")},
 	{"oz|ounce|ounces", U_MASS, 28.349523125, "oz"},
 	{"lb|lbs|pound|pounds", U_MASS, 453.59237, "lb"},
-	{"st|stone|stones", U_MASS, 6350.29318, "stone"},
+	{"st|stone|stones", U_MASS, 6350.29318, N_("stone")},
 	{"ml|millilitre|millilitres|milliliter|milliliters", U_VOL, .001, "ml"},
-	{"l|litre|litres|liter|liters", U_VOL, 1, "litres"},
+	{"l|litre|litres|liter|liters", U_VOL, 1, N_("litres")},
 	{"tsp|teaspoon|teaspoons", U_VOL, .005, "tsp"},
 	{"tbsp|tablespoon|tablespoons", U_VOL, .015, "tbsp"},
-	{"cup|cups", U_VOL, .25, "cups"},
-	{"pt|pint|pints", U_VOL, .56826125, "pints"},
-	{"gal|gallon|gallons", U_VOL, 4.54609, "gallons"},
-	{"us gal|us gallon|us gallons", U_VOL, 3.785411784, "US gallons"},
+	{"cup|cups", U_VOL, .25, N_("cups")},
+	{"pt|pint|pints", U_VOL, .56826125, N_("pints")},
+	{"gal|gallon|gallons", U_VOL, 4.54609, N_("gallons")},
+	{"us gal|us gallon|us gallons", U_VOL, 3.785411784, N_("US gallons")},
 	{"floz|fl oz|fluid ounce|fluid ounces", U_VOL, .0284130625, "fl oz"},
 	{"c|°c|celsius|centigrade|degc", U_TEMP, 0, "°C"},
 	{"f|°f|fahrenheit|degf", U_TEMP, 1, "°F"},
@@ -899,8 +900,8 @@ static const struct { const char *names; int cat; double k; const char *show; } 
 	{"kph|km/h|kmh|kmph", U_SPEED, 1 / 3.6, "km/h"},
 	{"mph", U_SPEED, .44704, "mph"},
 	{"m/s|mps", U_SPEED, 1, "m/s"},
-	{"kn|knot|knots", U_SPEED, 1852 / 3600.0, "knots"},
-	{"b|byte|bytes", U_DATA, 1, "bytes"},
+	{"kn|knot|knots", U_SPEED, 1852 / 3600.0, N_("knots")},
+	{"b|byte|bytes", U_DATA, 1, N_("bytes")},
 	{"kb|kilobyte|kilobytes", U_DATA, 1e3, "KB"},
 	{"mb|megabyte|megabytes", U_DATA, 1e6, "MB"},
 	{"gb|gigabyte|gigabytes", U_DATA, 1e9, "GB"},
@@ -908,15 +909,15 @@ static const struct { const char *names; int cat; double k; const char *show; } 
 	{"kib", U_DATA, 1024, "KiB"},
 	{"mib", U_DATA, 1048576, "MiB"},
 	{"gib", U_DATA, 1073741824, "GiB"},
-	{"s|sec|secs|second|seconds", U_TIME, 1, "seconds"},
-	{"min|mins|minute|minutes", U_TIME, 60, "minutes"},
-	{"h|hr|hrs|hour|hours", U_TIME, 3600, "hours"},
-	{"day|days", U_TIME, 86400, "days"},
-	{"week|weeks|wk", U_TIME, 604800, "weeks"},
+	{"s|sec|secs|second|seconds", U_TIME, 1, N_("seconds")},
+	{"min|mins|minute|minutes", U_TIME, 60, N_("minutes")},
+	{"h|hr|hrs|hour|hours", U_TIME, 3600, N_("hours")},
+	{"day|days", U_TIME, 86400, N_("days")},
+	{"week|weeks|wk", U_TIME, 604800, N_("weeks")},
 	{"m2|m²|sq m|square metre|square metres|square meters", U_AREA, 1, "m²"},
 	{"km2|km²|sq km|square kilometres", U_AREA, 1e6, "km²"},
-	{"ha|hectare|hectares", U_AREA, 1e4, "hectares"},
-	{"acre|acres", U_AREA, 4046.8564224, "acres"},
+	{"ha|hectare|hectares", U_AREA, 1e4, N_("hectares")},
+	{"acre|acres", U_AREA, 4046.8564224, N_("acres")},
 	{"sq ft|ft2|ft²|square feet|square foot", U_AREA, .09290304, "sq ft"},
 };
 
@@ -961,7 +962,7 @@ static char *convert(const char *q, char **answer)
 		out = v * units[a].k / units[b].k;
 	g_autofree char *x = fmt_number(v, 10), *y = fmt_number(out, 6);
 	*answer = g_strdup(y);
-	return g_strdup_printf("%s %s = %s %s", x, units[a].show, y, units[b].show);
+	return g_strdup_printf("%s %s = %s %s", x, _(units[a].show), y, _(units[b].show));
 }
 
 /* ------------------------------------------------------------ The window -- */
@@ -1194,13 +1195,17 @@ static char *sr_when(gint64 t)
 	g_autoptr(GDateTime) now = g_date_time_new_now_local();
 	if (!d)
 		return g_strdup("");
+	/* (in English as New Zealand's lists have it, 15.04; elsewhere as the region writes a time) */
+	const char *in = setlocale(LC_TIME, NULL);
+	g_autofree char *at = g_date_time_format(d, !in || *in == 'C' || g_str_has_prefix(in, "en") ? "%H.%M" : g4_date_pattern(G4_TIME));
 	int days = g_date_time_get_day_of_year(now) - g_date_time_get_day_of_year(d);
 	gboolean same_year = g_date_time_get_year(now) == g_date_time_get_year(d);
 	if (same_year && days == 0)
-		return g_date_time_format(d, "Today, %H.%M");
+		return g_strdup_printf(_("Today, %s"), at);
 	if (same_year && days == 1)
-		return g_date_time_format(d, "Yesterday, %H.%M");
-	return g_date_time_format(d, "%-d %B %Y, %H.%M");
+		return g_strdup_printf(_("Yesterday, %s"), at);
+	g_autofree char *day = g4_date(d, G4_DAY_YEAR);
+	return g_strdup_printf(C_("a day, then a time", "%s, %s"), day, at);
 }
 
 /* The chosen file's own picture (from Files' thumbnails, or made now for a small
@@ -1243,7 +1248,7 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 {
 	double cx = x0 + width / 2;
 	if (!h) {
-		PangoLayout *l = sr_text(w, "No Results", "Inter 15", 0);
+		PangoLayout *l = sr_text(w, _("No Results"), "Inter 15", 0);
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
 		sr_show(cr, l, cx - lw / 2.0, SR_LIST_H / 2.0 - lh, 0, 0, 0, .35);
@@ -1259,7 +1264,7 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 		l = sr_text(w, big, "Inter Light 30", (int)width - 40);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 		sr_show(cr, l, x0 + 20, y + 58, .11, .11, .12, 1);
-		l = sr_text(w, "Press Return to copy the answer.", "Inter 11", (int)width - 40);
+		l = sr_text(w, _("Press Return to copy the answer."), "Inter 11", (int)width - 40);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 		sr_show(cr, l, x0 + 20, y + 120, 0, 0, 0, .4);
 		return;
@@ -1291,7 +1296,7 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 			sr_show(cr, l, x0 + 22, y, .11, .11, .12, 1);
 			y += lh + 10;
 		}
-		l = sr_text(w, "Press Return to look it up in Dictionary.", "Inter 11", (int)width - 40);
+		l = sr_text(w, _("Press Return to look it up in Dictionary."), "Inter 11", (int)width - 40);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 		sr_show(cr, l, x0 + 20, SR_LIST_H - 26, 0, 0, 0, .4);
 		return;
@@ -1310,7 +1315,7 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 	} else
 		sr_draw_icon(cr, h, cx - 64, y + 11, 128);
 	y += 168;
-	PangoLayout *l = sr_text(w, h->name, "Inter SemiBold 15", (int)width - 40);
+	PangoLayout *l = sr_text(w, h->kind == R_PROGRAM ? _(h->name) : h->name, "Inter SemiBold 15", (int)width - 40);
 	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 	sr_show(cr, l, x0 + 20, y, .11, .11, .12, 1);
 	y += 24;
@@ -1319,8 +1324,8 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 		 * launcher's, else the App Store's), and where it lives. Never its command. */
 		const char *sep = h->detail ? strchr(h->detail, '\x1f') : NULL;
 		g_autofree char *about = sep && sep != h->detail ? g_strndup(h->detail, sep - h->detail)
-				       : sr_in_terminal(h) ? g_strdup("A program that runs in Terminal.") : NULL;
-		l = sr_text(w, "Application", "Inter 12", (int)width - 40);
+				       : sr_in_terminal(h) ? g_strdup(_("A program that runs in Terminal.")) : NULL;
+		l = sr_text(w, _("Application"), "Inter 12", (int)width - 40);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 		sr_show(cr, l, x0 + 20, y, 0, 0, 0, .55);
 		y += 26;
@@ -1337,33 +1342,33 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 		cairo_rectangle(cr, x0 + 36, y, width - 72, 1);
 		cairo_fill(cr);
 		y += 10;
-		l = sr_text(w, "Where", "Inter 11", 0);
+		l = sr_text(w, _("Where"), "Inter 11", 0);
 		pango_layout_get_pixel_size(l, &lw, &lh);
 		sr_show(cr, l, cx - 6 - lw, y, 0, 0, 0, .45);
-		l = sr_text(w, !h->path ? "Programs menu" : strstr(h->path, "/Utilities/") ? "Utilities" : "Applications",
+		l = sr_text(w, !h->path ? _("Programs menu") : strstr(h->path, "/Utilities/") ? _("Utilities") : _("Applications"),
 			    "Inter 11", (int)width / 2 - 30);
 		sr_show(cr, l, cx + 6, y, .11, .11, .12, .9);
 		return;
 	}
 	g_autofree char *kind = NULL, *more = NULL;
 	if (h->kind == R_PANE) {
-		kind = g_strdup("System Settings");
+		kind = g_strdup(_("System Settings"));
 		more = g_strdup(h->detail);
 	} else if (h->kind == R_GUIDE) {
 		kind = g_strdup(h->detail);
 	} else if (h->kind == R_WEB) {
-		kind = g_strdup("DuckDuckGo, in the browser");
+		kind = g_strdup(_("DuckDuckGo, in the browser"));
 	} else {
 		g_autofree char *type = h->kind == R_FOLDER ? g_strdup("inode/directory") : g_content_type_guess(h->name, NULL, 0, NULL);
 		g_autofree char *desc = g_content_type_get_description(type);
 		GStatBuf st;
-		g_autofree char *size = h->kind == R_FILE && g_stat(h->path, &st) == 0 ? g_format_size(st.st_size) : NULL;
+		g_autofree char *size = h->kind == R_FILE && g_stat(h->path, &st) == 0 ? g4_size(st.st_size) : NULL;
 		kind = size ? g_strdup_printf("%s, %s", desc, size) : g_strdup(desc);
 		g_autofree char *when = sr_when(h->mtime);
 		g_autofree char *dir = g_path_get_dirname(h->path);
 		const char *home = g_get_home_dir();
-		g_autofree char *shown = g_str_has_prefix(dir, home) ? g_strconcat("Home", dir + strlen(home), NULL) : g_strdup(dir);
-		more = g_strdup_printf("Modified %s\n%s", when, shown);
+		g_autofree char *shown = g_str_has_prefix(dir, home) ? g_strconcat(_("Home"), dir + strlen(home), NULL) : g_strdup(dir);
+		more = g_strdup_printf(_("Modified %s\n%s"), when, shown);
 	}
 	l = sr_text(w, kind, "Inter 12", (int)width - 40);
 	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
@@ -1393,7 +1398,7 @@ static gboolean sr_list_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	for (int i = sr.top; i < (int)sr.rows->len && y < SR_LIST_H; i++) {
 		int r = g_array_index(sr.rows, int, i);
 		if (r < 0) {
-			g_autofree char *up = g_utf8_strup(sr_heads[-1 - r], -1);
+			g_autofree char *up = g_utf8_strup(_(sr_heads[-1 - r]), -1);
 			PangoLayout *l = sr_text(w, up, "Inter SemiBold 8", SR_LIST_W - 20);
 			pango_layout_set_spacing(l, 0);
 			sr_show(cr, l, 14, y + 5, 0, 0, 0, .45);
@@ -1408,7 +1413,8 @@ static gboolean sr_list_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_fill(cr);
 		}
 		sr_draw_icon(cr, h, 14, y + 3, 16);
-		g_autofree char *shown = h->kind == R_WEB ? g_strdup_printf("Search the Web for “%s”", h->cmd) : g_strdup(h->name);
+		g_autofree char *shown = h->kind == R_WEB ? g_strdup_printf(_("Search the Web for “%s”"), h->cmd)
+				      : g_strdup(h->kind == R_PROGRAM ? _(h->name) : h->name);
 		PangoLayout *l = sr_text(w, shown, "Inter 10", SR_LIST_W - 50);
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
@@ -1470,7 +1476,7 @@ static void sr_build(void)
 		sr_load_programs();
 		for (guint i = 0; i < sr_programs->len; i++) {
 			Hit *p = sr_programs->pdata[i];
-			int s = name_score(p->name, low) * 2;
+			int s = MAX(name_score(_(p->name), low), name_score(p->name, low)) * 2;
 			const char *also = p->detail ? strchr(p->detail, '\x1f') : NULL;
 			if (!s && also && name_score(also + 1, low))
 				s = 1;
@@ -1481,17 +1487,18 @@ static void sr_build(void)
 			g_ptr_array_add(groups[R_PROGRAM], h);
 		}
 		for (guint i = 0; i < G_N_ELEMENTS(sr_panes); i++) {
-			int s = name_score(sr_panes[i].name, low) * 2;
-			if (!s && strlen(low) >= 3 && name_score(sr_panes[i].words, low))
+			/* By its name and its other words, in this Mac's language and in English. */
+			int s = MAX(name_score(_(sr_panes[i].name), low), name_score(sr_panes[i].name, low)) * 2;
+			if (!s && strlen(low) >= 3 && (name_score(_(sr_panes[i].words), low) || name_score(sr_panes[i].words, low)))
 				s = 1;
 			if (!s)
 				continue;
 			Hit *h = g_new0(Hit, 1);
 			h->kind = R_PANE;
-			h->name = g_strdup(sr_panes[i].name);
+			h->name = g_strdup(_(sr_panes[i].name));
 			h->cmd = g_strdup(sr_panes[i].id);
 			h->icon = g_strdup(sr_panes[i].icon);
-			h->detail = g_strdup(sr_panes[i].words);
+			h->detail = g_strdup(_(sr_panes[i].words));
 			h->r = sr_panes[i].r; h->g = sr_panes[i].g; h->b = sr_panes[i].b;
 			h->score = s;
 			g_ptr_array_add(groups[R_PANE], h);
@@ -2092,7 +2099,7 @@ static void search_toggle(void)
 	g_signal_connect(sr.glass_area, "draw", G_CALLBACK(sr_glass_draw), NULL);
 	gtk_box_pack_start(GTK_BOX(row), sr.glass_area, FALSE, FALSE, 0);
 	sr.entry = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(sr.entry), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(sr.entry), _("Search"));
 	gtk_entry_set_has_frame(GTK_ENTRY(sr.entry), FALSE);
 	gtk_widget_set_valign(sr.entry, GTK_ALIGN_CENTER);
 	g_signal_connect(sr.entry, "changed", G_CALLBACK(sr_changed), NULL);
@@ -2141,6 +2148,6 @@ static gboolean on_search_item(GtkWidget *w, GdkEventButton *e, gpointer u)
 static void search_bar_item(GtkWidget *menubar)
 {
 	GtkWidget *item = bar_item(menubar, drawing(14, G_CALLBACK(draw_search_item)), NULL);   /* (as wide as the glass) */
-	gtk_widget_set_tooltip_text(item, "Search (Command-Space)");
+	gtk_widget_set_tooltip_text(item, _("Search (Command-Space)"));
 	g_signal_connect(item, "button-press-event", G_CALLBACK(on_search_item), NULL);
 }

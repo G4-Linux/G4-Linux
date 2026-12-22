@@ -35,6 +35,7 @@
 #include <alsa/asoundlib.h>
 #include "volume.h"
 #include "brightness.h"
+#include "g4tr.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
 #include <unistd.h>
@@ -221,7 +222,7 @@ static char *window_title(Window w)
 		}
 	}
 	gdk_x11_display_error_trap_pop_ignored(gdk_display_get_default());
-	return t ? t : g_strdup("Window");
+	return t ? t : g_strdup(_("Window"));
 }
 
 static void window_class(Window w, char **name, char **class)
@@ -363,7 +364,6 @@ static GKeyFile *settings(const char *name)
 
 #include "glass.h"
 #include "g4glass.h"
-#include "g4tr.h"
 
 static char *wall_file;
 
@@ -912,6 +912,9 @@ static Item *item_new(const char *name, const char *cmd, char **match, cairo_sur
 	return it;
 }
 
+/* Its name as shown: a program's in this Mac's language, a folder's as it is. */
+static const char *item_says(const Item *it) { return it->stack ? it->name : _(it->name); }
+
 static void item_forget_bus(Item *it);
 static void item_free(Item *it)
 {
@@ -1249,7 +1252,7 @@ static void redraw_dock(void)
 	static int tag_l = 1 << 30, tag_r = -(1 << 30);
 	int now_l = 1 << 30, now_r = -(1 << 30);
 	if (tag_item >= 0 && tag_item < (int)n) {
-		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
+		Tag *t = tag_get(item_says(items->pdata[tag_item]));
 		int tx, ty;
 		tag_place(t, tag_item, x, size, &tx, &ty);
 		now_l = tx; now_r = tx + t->w;
@@ -1297,7 +1300,7 @@ static void shape_dock(void)
 	gboolean through = dock_see_through();
 	cairo_region_t *vis = cairo_region_copy(reg);
 	if (tag_item >= 0 && tag_item < (int)n && !through) {
-		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
+		Tag *t = tag_get(item_says(items->pdata[tag_item]));
 		int tx, ty;
 		tag_place(t, tag_item, x, size, &tx, &ty);
 		cairo_rectangle_int_t q = {dock_bx + tx, dock_head + ty, t->w, t->h};
@@ -1431,7 +1434,7 @@ static gboolean prewarm_step(gpointer u)
 	cairo_surface_t *like = gdk_window_create_similar_surface(gw, CAIRO_CONTENT_COLOR_ALPHA, 1, 1);
 	/* The names first (one a step), then the icons' sizes. */
 	for (guint i = 0; i < items->len; i++) {
-		Tag *t = tag_get(((Item *)items->pdata[i])->name);
+		Tag *t = tag_get(item_says(items->pdata[i]));
 		if (!t->kept) {
 			tag_keep(t, like);
 			cairo_surface_destroy(like);
@@ -1641,7 +1644,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_stroke(cr);
 	}
 	if (tag_item >= 0 && tag_item < (int)n) {
-		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
+		Tag *t = tag_get(item_says(items->pdata[tag_item]));
 		if (!t->kept)
 			tag_keep(t, cairo_get_target(cr));
 		int tx, ty;
@@ -1925,13 +1928,13 @@ static void item_menu(Item *it, GdkEventButton *e)
 	if (it->wins->len)
 		menu_line(menu);
 	if (it->trash)
-		menu_add(menu, "Empty Trash", G_CALLBACK(on_empty_trash), NULL);
+		menu_add(menu, _("Empty Trash"), G_CALLBACK(on_empty_trash), NULL);
 	if (it->stack)
 		stack_menu(it, menu);
 	if (it->cmd)
-		menu_add(menu, it->wins->len ? "New Window" : "Open", G_CALLBACK(on_new_window), it);
+		menu_add(menu, it->wins->len ? _("New Window") : _("Open"), G_CALLBACK(on_new_window), it);
 	if (item_running(it))
-		menu_add(menu, "Quit", G_CALLBACK(on_quit_item), it);
+		menu_add(menu, _("Quit"), G_CALLBACK(on_quit_item), it);
 	style_menu(menu);
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, it, e->button, e->time);
@@ -2081,7 +2084,7 @@ static gboolean confirm(const char *question, const char *detail, const char *ye
 {
 	GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", question);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
-	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_OK);
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "suggested-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
@@ -2097,21 +2100,21 @@ static char *about_label(void);
 static void on_restart(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	g_autofree char *q = g_strdup_printf("Restart the %s now?", machine_kind());
-	if (confirm(q, "Save your work first: programs that are open will close.", "Restart"))
+	g_autofree char *q = g_strdup_printf(_("Restart the %s now?"), machine_kind());
+	if (confirm(q, _("Save your work first: programs that are open will close."), _("Restart")))
 		run("loginctl reboot");
 }
 static void on_shutdown(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	g_autofree char *q = g_strdup_printf("Shut down the %s now?", machine_kind());
-	if (confirm(q, "Save your work first: programs that are open will close.", "Shut Down"))
+	g_autofree char *q = g_strdup_printf(_("Shut down the %s now?"), machine_kind());
+	if (confirm(q, _("Save your work first: programs that are open will close."), _("Shut Down")))
 		run("loginctl poweroff");
 }
 static void on_logout(GtkMenuItem *m, gpointer u)
 {
 	(void)m; (void)u;
-	if (confirm("Log out now?", "Save your work first: programs that are open will close.", "Log Out"))
+	if (confirm(_("Log out now?"), _("Save your work first: programs that are open will close."), _("Log Out")))
 		run("pkill -TERM -u \"$(id -u)\" -x g4-wm");
 }
 
@@ -2220,7 +2223,7 @@ static const char *machine_kind(void)
 /* "About This PowerBook", "About This iMac", "About This Mac" */
 static char *about_label(void)
 {
-	return g_strdup_printf("About This %s", machine_kind());
+	return g_strdup_printf(_("About This %s"), machine_kind());
 }
 
 static GtkWidget *machine_picture(void)
@@ -2283,23 +2286,23 @@ static void about(GtkMenuItem *m, gpointer u)
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
 	gtk_widget_set_halign(grid, GTK_ALIGN_CENTER);
 	/* In the preview (emulation on the iMac) the hardware's are sample values. */
-	g_autofree char *cpu = hardware_test ? g_strdup("PowerPC G4, 1 GHz + AltiVec")
+	g_autofree char *cpu = hardware_test ? g_strdup(_("PowerPC G4, 1 GHz + AltiVec"))
 		: command_output("/usr/libexec/g4linux/fetch-info cpu");
 	g_autofree char *mem = hardware_test ? g_strdup("1.25 GB")
 		: command_output("awk '/^MemTotal/ { g = $2 / 1048576; printf \"%.2f GB\", int(g * 4 + .9) / 4 }' /proc/meminfo");
-	g_autofree char *gpu = hardware_test ? g_strdup("NVIDIA GeForce FX Go5200, 64 MB")
+	g_autofree char *gpu = hardware_test ? g_strdup(_("NVIDIA GeForce FX Go5200, 64 MB"))
 		: command_output("lspci 2>/dev/null | sed -n 's/.*VGA compatible controller: //p' | head -1 | cut -c1-46");
 	g_autofree char *os = os_version();
 	g_autofree char *kern = command_output(hardware_test ? "echo \"Linux $(cat " DATA "/preview-kernel 2>/dev/null || ls /lib/modules | head -1)\"" : "uname -sr");
-	about_row(grid, 0, "Processor", cpu);
-	about_row(grid, 1, "Memory", mem);
+	about_row(grid, 0, _("Processor"), cpu);
+	about_row(grid, 1, _("Memory"), mem);
 	if (*gpu)
-		about_row(grid, 2, "Graphics", gpu);
-	about_row(grid, 3, "System", os);
-	about_row(grid, 4, "Kernel", kern);
-	about_row(grid, 5, "Orchestrated by", "The G4 Linux project with Claude, in Aotearoa New Zealand");
+		about_row(grid, 2, _("Graphics"), gpu);
+	about_row(grid, 3, _("System"), os);
+	about_row(grid, 4, _("Kernel"), kern);
+	about_row(grid, 5, _("Orchestrated by"), _("The G4 Linux project with Claude, in Aotearoa New Zealand"));
 	gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 18);
-	GtkWidget *more = gtk_button_new_with_label("More Info…");
+	GtkWidget *more = gtk_button_new_with_label(_("More Info…"));
 	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
 	g_signal_connect(more, "clicked", G_CALLBACK(on_more_info), NULL);
 	gtk_box_pack_start(GTK_BOX(box), more, FALSE, FALSE, 0);
@@ -2429,7 +2432,7 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 		return;
 	}
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(win), "Wallpaper");
+	gtk_window_set_title(GTK_WINDOW(win), _("Wallpaper"));
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
 	gtk_window_set_default_size(GTK_WINDOW(win), 4 * (THUMB_W + 26) + 34, 486);
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
@@ -2542,7 +2545,7 @@ static GPtrArray *wifi_networks(char **station_out)
 			n->path = g_strdup(np);
 			n->signal = signal;
 			if (!g_variant_lookup(props, "Name", "s", &n->name))
-				n->name = g_strdup("(no name)");
+				n->name = g_strdup(_("(no name)"));
 			if (!g_variant_lookup(props, "Type", "s", &n->type))
 				n->type = g_strdup("psk");
 			g_variant_lookup(props, "Connected", "b", &n->connected);
@@ -2563,9 +2566,9 @@ static void on_joined(GObject *src, GAsyncResult *res, gpointer name)
 		/* Cancelled at the password, or replaced by another join: nothing to say. */
 		if (g_strcmp0(remote, "net.connman.iwd.Aborted") && g_strcmp0(remote, "net.connman.iwd.Agent.Error.Canceled")
 		    && g_strcmp0(remote, "net.connman.iwd.InProgress")) {
-			g_autofree char *title = g_strdup_printf("Couldn't join “%s”", (char *)name);
+			g_autofree char *title = g_strdup_printf(_("Couldn't join “%s”"), (char *)name);
 			notice(title, !g_strcmp0(remote, "net.connman.iwd.Failed") || !g_strcmp0(remote, "net.connman.iwd.InvalidFormat")
-				? "Check the password and try again." : "The network didn't answer. Move closer to it, or try again.");
+				? _("Check the password and try again.") : _("The network didn't answer. Move closer to it, or try again."));
 		}
 	}
 	g_free(name);
@@ -2630,7 +2633,7 @@ static void ask_password(GDBusMethodInvocation *inv, const char *network)
 	gtk_widget_set_valign(img, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
-	g_autofree char *title = g_strdup_printf("The Wi-Fi network “%s” needs a password.",
+	g_autofree char *title = g_strdup_printf(_("The Wi-Fi network “%s” needs a password."),
 						 name && g_variant_is_of_type(name, G_VARIANT_TYPE_STRING) ? g_variant_get_string(name, NULL) : "");
 	GtkWidget *t = gtk_label_new(title);
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
@@ -2641,17 +2644,17 @@ static void ask_password(GDBusMethodInvocation *inv, const char *network)
 	ask_entry = gtk_entry_new();
 	gtk_entry_set_visibility(GTK_ENTRY(ask_entry), FALSE);
 	gtk_entry_set_input_purpose(GTK_ENTRY(ask_entry), GTK_INPUT_PURPOSE_PASSWORD);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(ask_entry), "Password");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ask_entry), _("Password"));
 	gtk_entry_set_width_chars(GTK_ENTRY(ask_entry), 32);
 	g_signal_connect(ask_entry, "activate", G_CALLBACK(on_ask_join), NULL);
 	gtk_box_pack_start(GTK_BOX(col), ask_entry, FALSE, FALSE, 0);
-	GtkWidget *show = gtk_check_button_new_with_label("Show password");
+	GtkWidget *show = gtk_check_button_new_with_label(_("Show password"));
 	g_signal_connect(show, "toggled", G_CALLBACK(on_ask_show), NULL);
 	gtk_box_pack_start(GTK_BOX(col), show, FALSE, FALSE, 0);
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_halign(buttons, GTK_ALIGN_END);
 	gtk_widget_set_margin_top(buttons, 8);
-	GtkWidget *cancel = gtk_button_new_with_label("Cancel"), *join = gtk_button_new_with_label("Join");
+	GtkWidget *cancel = gtk_button_new_with_label(_("Cancel")), *join = gtk_button_new_with_label(_("Join"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(join), "suggested-action");
 	g_signal_connect(cancel, "clicked", G_CALLBACK(on_ask_cancel), NULL);
 	g_signal_connect(join, "clicked", G_CALLBACK(on_ask_join), NULL);
@@ -2806,8 +2809,8 @@ static void on_ws_forget(GtkButton *b, gpointer u)
 	(void)u;
 	const char *path = g_object_get_data(G_OBJECT(b), "path");
 	const char *name = g_object_get_data(G_OBJECT(b), "name");
-	g_autofree char *q = g_strdup_printf("Forget the Wi-Fi network “%s”?", name ? name : "");
-	if (!path || !confirm(q, "This Mac won't join it by itself any more, and you'll need its password to join it again.", "Forget"))
+	g_autofree char *q = g_strdup_printf(_("Forget the Wi-Fi network “%s”?"), name ? name : "");
+	if (!path || !confirm(q, _("This Mac won't join it by itself any more, and you'll need its password to join it again."), _("Forget")))
 		return;
 	g_dbus_connection_call(iwd_connection(), IWD, path, "net.connman.iwd.KnownNetwork", "Forget", NULL, NULL,
 			       G_DBUS_CALL_FLAGS_NONE, 10000, NULL, on_ws_forgotten, NULL);
@@ -2844,7 +2847,7 @@ static void ws_fill(void)
 			WifiKnown *k = g_new0(WifiKnown, 1);
 			k->path = g_strdup(path);
 			if (!g_variant_lookup(p, "Name", "s", &k->name))
-				k->name = g_strdup("(no name)");
+				k->name = g_strdup(_("(no name)"));
 			if (!g_variant_lookup(p, "Type", "s", &k->type))
 				k->type = g_strdup("psk");
 			g_variant_lookup(p, "LastConnectedTime", "s", &k->last);
@@ -2861,8 +2864,8 @@ static void ws_fill(void)
 	gtk_widget_set_sensitive(ws_power, ws_device != NULL);
 
 	if (!known->len) {
-		GtkWidget *l = gtk_label_new(ws_device ? "No networks yet: choose one from the Wi-Fi menu in the menu bar, and this Mac remembers it."
-						       : "This Mac has no Wi-Fi card that iwd can use.");
+		GtkWidget *l = gtk_label_new(ws_device ? _("No networks yet: choose one from the Wi-Fi menu in the menu bar, and this Mac remembers it.")
+						       : _("This Mac has no Wi-Fi card that iwd can use."));
 		gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
 		gtk_label_set_max_width_chars(GTK_LABEL(l), 44);
 		gtk_label_set_xalign(GTK_LABEL(l), 0);
@@ -2872,17 +2875,18 @@ static void ws_fill(void)
 	for (guint i = 0; i < known->len; i++) {
 		WifiKnown *k = known->pdata[i];
 		GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-		g_autofree char *label = g_strdup_printf("%s%s", k->name, !strcmp(k->type, "open") ? "  (open)" : "");
+		g_autofree char *open = g_strconcat("  ", C_("network", "(open)"), NULL);
+		g_autofree char *label = g_strdup_printf("%s%s", k->name, !strcmp(k->type, "open") ? open : "");
 		GtkWidget *name = gtk_label_new(label);
 		gtk_label_set_xalign(GTK_LABEL(name), 0);
 		gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
 		gtk_box_pack_start(GTK_BOX(row), name, TRUE, TRUE, 0);
-		GtkWidget *autoj = gtk_check_button_new_with_label("Join automatically");
+		GtkWidget *autoj = gtk_check_button_new_with_label(_("Join automatically"));
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(autoj), k->autoconnect);
 		g_object_set_data_full(G_OBJECT(autoj), "path", g_strdup(k->path), g_free);
 		g_signal_connect(autoj, "toggled", G_CALLBACK(on_ws_auto), NULL);
 		gtk_box_pack_start(GTK_BOX(row), autoj, FALSE, FALSE, 0);
-		GtkWidget *forget = gtk_button_new_with_label("Forget");
+		GtkWidget *forget = gtk_button_new_with_label(_("Forget"));
 		g_object_set_data_full(G_OBJECT(forget), "path", g_strdup(k->path), g_free);
 		g_object_set_data_full(G_OBJECT(forget), "name", g_strdup(k->name), g_free);
 		g_signal_connect(forget, "clicked", G_CALLBACK(on_ws_forget), NULL);
@@ -2900,7 +2904,7 @@ static void on_ws_hidden_join(GtkWidget *w, gpointer entry)
 	g_autoptr(GVariant) dict = iwd_managed();
 	g_autofree char *station = dict ? iwd_first(dict, "net.connman.iwd.Station", NULL) : NULL;
 	if (!station) {
-		notice("Wi-Fi is off", "Turn Wi-Fi on in Wi-Fi Settings, then try again.");
+		notice(_("Wi-Fi is off"), _("Turn Wi-Fi on in Wi-Fi Settings, then try again."));
 		return;
 	}
 	g_dbus_connection_call(iwd_connection(), IWD, station, "net.connman.iwd.Station", "ConnectHiddenNetwork",
@@ -2914,7 +2918,7 @@ static void on_ws_other(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
 	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(w), "Join Other Network");
+	gtk_window_set_title(GTK_WINDOW(w), _("Join Other Network"));
 	gtk_window_set_resizable(GTK_WINDOW(w), FALSE);
 	gtk_window_set_position(GTK_WINDOW(w), GTK_WIN_POS_CENTER);
 	gtk_window_set_keep_above(GTK_WINDOW(w), TRUE);
@@ -2922,23 +2926,23 @@ static void on_ws_other(GtkButton *b, gpointer u)
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	gtk_container_set_border_width(GTK_CONTAINER(col), 20);
 	gtk_container_add(GTK_CONTAINER(w), col);
-	GtkWidget *t = gtk_label_new("Join a Wi-Fi network that doesn't show its name.");
+	GtkWidget *t = gtk_label_new(_("Join a Wi-Fi network that doesn't show its name."));
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(t), "g4-update-title");
 	gtk_box_pack_start(GTK_BOX(col), t, FALSE, FALSE, 0);
 	GtkWidget *entry = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Network name");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(entry), _("Network name"));
 	gtk_entry_set_width_chars(GTK_ENTRY(entry), 32);
 	g_signal_connect(entry, "activate", G_CALLBACK(on_ws_hidden_join), entry);
 	gtk_box_pack_start(GTK_BOX(col), entry, FALSE, FALSE, 0);
-	GtkWidget *note = gtk_label_new("If it has a password, you'll be asked for it next.");
+	GtkWidget *note = gtk_label_new(_("If it has a password, you'll be asked for it next."));
 	gtk_label_set_xalign(GTK_LABEL(note), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(note), "dim-label");
 	gtk_box_pack_start(GTK_BOX(col), note, FALSE, FALSE, 0);
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_widget_set_halign(buttons, GTK_ALIGN_END);
 	gtk_widget_set_margin_top(buttons, 8);
-	GtkWidget *cancel = gtk_button_new_with_label("Cancel"), *join = gtk_button_new_with_label("Join");
+	GtkWidget *cancel = gtk_button_new_with_label(_("Cancel")), *join = gtk_button_new_with_label(_("Join"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(join), "suggested-action");
 	g_signal_connect(cancel, "clicked", G_CALLBACK(on_ws_cancel_window), NULL);
 	g_signal_connect(join, "clicked", G_CALLBACK(on_ws_hidden_join), entry);
@@ -2982,7 +2986,7 @@ static void on_wifi_settings(GtkMenuItem *m, gpointer u)
 	gtk_box_pack_start(GTK_BOX(top), ws_power, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(col), top, FALSE, FALSE, 0);
 
-	GtkWidget *head = gtk_label_new("Networks this Mac has joined");
+	GtkWidget *head = gtk_label_new(_("Networks this Mac has joined"));
 	gtk_label_set_xalign(GTK_LABEL(head), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(head), "dim-label");
 	gtk_box_pack_start(GTK_BOX(col), head, FALSE, FALSE, 0);
@@ -2996,8 +3000,8 @@ static void on_wifi_settings(GtkMenuItem *m, gpointer u)
 	gtk_box_pack_start(GTK_BOX(col), scroll, TRUE, TRUE, 0);
 
 	GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget *other = gtk_button_new_with_label("Join Other Network…"), *adv = gtk_button_new_with_label("Advanced…"),
-		  *done = gtk_button_new_with_label("Done");
+	GtkWidget *other = gtk_button_new_with_label(_("Join Other Network…")), *adv = gtk_button_new_with_label(_("Advanced…")),
+		  *done = gtk_button_new_with_label(_("Done"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(done), "suggested-action");
 	g_signal_connect(other, "clicked", G_CALLBACK(on_ws_other), NULL);
 	g_signal_connect(adv, "clicked", G_CALLBACK(on_ws_advanced), NULL);
@@ -3025,7 +3029,7 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 	if (g_spawn_sync(NULL, check, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 			 NULL, NULL, NULL, NULL, &needed, NULL) && g_spawn_check_wait_status(needed, NULL)) {
 		gboolean carried = g_file_test(DATA "/wifi-firmware/b43", G_FILE_TEST_IS_DIR);
-		menu_add(menu, carried ? "Turn On Wi-Fi…" : "Get Wi-Fi Firmware…", G_CALLBACK(on_run),
+		menu_add(menu, carried ? _("Turn On Wi-Fi…") : _("Get Wi-Fi Firmware…"), G_CALLBACK(on_run),
 			 "g4-terminal --title='Wi-Fi' --hold -x g4-wifi-firmware");
 		menu_line(menu);
 	}
@@ -3035,16 +3039,17 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 		/* A fresh look around, for the next time the menu opens. */
 		g_dbus_connection_call(iwd_connection(), IWD, station, "net.connman.iwd.Station", "Scan", NULL, NULL,
 				       G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
-		GtkWidget *head = menu_add(menu, nets->len ? "Wi-Fi Networks" : "Looking for networks…", NULL, NULL);
+		GtkWidget *head = menu_add(menu, nets->len ? _("Wi-Fi Networks") : _("Looking for networks…"), NULL, NULL);
 		gtk_widget_set_sensitive(head, FALSE);
 		for (guint i = 0; i < nets->len && i < 14; i++) {
 			Net *n = nets->pdata[i];
 			g_autofree char *esc = g_markup_escape_text(n->name, -1);
 			/* -60 dBm and up is a strong signal; iwd counts in hundredths. */
 			const char *bars = n->signal >= -6000 ? "▂▄▆█" : n->signal >= -7000 ? "▂▄▆" : n->signal >= -8000 ? "▂▄" : "▂";
+			g_autofree char *open = g_strdup_printf(" <span alpha='55%%'>%s</span>", C_("network", "(open)"));
 			g_autofree char *markup = g_strdup_printf("%s%s%s   <span alpha='45%%' font_family='JetBrains Mono' size='small'>%s</span>",
 								  n->connected ? "✓ " : "", esc,
-								  !strcmp(n->type, "open") ? " <span alpha='55%'>(open)</span>" : "", bars);
+								  !strcmp(n->type, "open") ? open : "", bars);
 			GtkWidget *item = menu_add(menu, "", n->connected ? NULL : G_CALLBACK(on_join), NULL);
 			gtk_label_set_markup(GTK_LABEL(gtk_bin_get_child(GTK_BIN(item))), markup);
 			g_object_set_data_full(G_OBJECT(item), "path", g_strdup(n->path), g_free);
@@ -3052,7 +3057,7 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 		}
 		menu_line(menu);
 	}
-	menu_add(menu, "Wi-Fi Settings…", G_CALLBACK(on_wifi_settings), NULL);
+	menu_add(menu, _("Wi-Fi Settings…"), G_CALLBACK(on_wifi_settings), NULL);
 	gtk_widget_show_all(menu);
 }
 
@@ -3176,43 +3181,45 @@ static void upd_checked(GObject *src, GAsyncResult *res, gpointer u)
 		/* A year's release, downloaded and checked: it installs at a restart. */
 		gtk_widget_hide(upd.notes);
 		upd.restart = TRUE;
-		upd_show(UPD_DONE, first, "Restart to install it: your Mac restarts twice on the way. Your files stay as they are.",
-			 "Restart…");
+		g_autofree char *what = g_strndup(first, strstr(first, " is ready to install") - first);
+		g_autofree char *title = g_strdup_printf(_("%s is ready to install"), what);
+		upd_show(UPD_DONE, title, _("Restart to install it: your Mac restarts twice on the way. Your files stay as they are."),
+			 _("Restart…"));
 	} else if (code == 0) {
 		g_auto(GStrv) w = g_strsplit(first, " ", 4);
 		g_free(update_ready);
 		update_ready = g_strdup(g_strv_length(w) >= 3 ? w[2] : "");
-		g_autofree char *title = g_strdup_printf("G4 Linux %s is available", update_ready);
+		g_autofree char *title = g_strdup_printf(_("G4 Linux %s is available"), update_ready);
 		g_autofree char *notes = g_strstrip(g_strdup(rest));
 		gtk_label_set_text(GTK_LABEL(upd.notes), notes);
 		gtk_widget_set_visible(upd.notes, *notes != 0);
-		upd_show(UPD_AVAILABLE, title, "It downloads only what has changed. Your files and settings stay as they are.", "Update Now");
+		upd_show(UPD_AVAILABLE, title, _("It downloads only what has changed. Your files and settings stay as they are."), _("Update Now"));
 	} else if (code == 1) {
 		g_clear_pointer(&update_ready, g_free);
 		g_autofree char *os = os_version();
-		g_autofree char *detail = g_strdup_printf("%s is the newest release.", os);
+		g_autofree char *detail = g_strdup_printf(_("%s is the newest release."), os);
 		gtk_widget_hide(upd.notes);
-		upd_show(UPD_CURRENT, "G4 Linux is up to date", detail, "Done");
+		upd_show(UPD_CURRENT, _("G4 Linux is up to date"), detail, _("Done"));
 	} else if (code == 3) {
 		gtk_widget_hide(upd.notes);
-		upd_show(UPD_FAILED, "The newest release isn't signed by G4 Linux",
-			 "Software Update only installs releases signed with G4 Linux's key, so it left this one alone.", "Check Again");
+		upd_show(UPD_FAILED, _("The newest release isn't signed by G4 Linux"),
+			 _("Software Update only installs releases signed with G4 Linux's key, so it left this one alone."), _("Check Again"));
 	} else {
 		gtk_widget_hide(upd.notes);
-		upd_show(UPD_FAILED, "Software Update couldn't reach G4 Linux's releases",
-			 "Connect to the internet (Wi-Fi, Ethernet, or a phone's USB tethering), then check again.", "Check Again");
+		upd_show(UPD_FAILED, _("Software Update couldn't reach G4 Linux's releases"),
+			 _("Connect to the internet (Wi-Fi, Ethernet, or a phone's USB tethering), then check again."), _("Check Again"));
 	}
 }
 
 static void upd_check(void)
 {
 	gtk_widget_hide(upd.notes);
-	upd_show(UPD_CHECKING, "Checking for updates…", NULL, NULL);
+	upd_show(UPD_CHECKING, _("Checking for updates…"), NULL, NULL);
 	upd_busy();
 	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL,
 					  "g4-update", "--check", NULL);
 	if (!p) {
-		upd_show(UPD_FAILED, "Software Update is missing", "g4-update was not found.", NULL);
+		upd_show(UPD_FAILED, _("Software Update is missing"), _("g4-update was not found."), NULL);
 		return;
 	}
 	g_subprocess_communicate_utf8_async(p, NULL, NULL, upd_checked, NULL);
@@ -3243,7 +3250,7 @@ static void upd_line(GObject *src, GAsyncResult *res, gpointer u)
 			char *colons = strstr(pkg, "::");
 			if (colons)
 				*colons = 0;
-			g_autofree char *detail = g_strdup_printf("Installing %d of %d: %s", a, b, pkg);
+			g_autofree char *detail = g_strdup_printf(_("Installing %d of %d: %s"), a, b, pkg);
 			gtk_label_set_text(GTK_LABEL(upd.detail), detail);
 		} else if (g_str_has_prefix(line, "Fetching") || g_str_has_prefix(line, "Updating") || g_str_has_prefix(line, "G4 Linux is now")) {
 			gtk_label_set_text(GTK_LABEL(upd.detail), line);
@@ -3286,24 +3293,24 @@ static void upd_done(GObject *src, GAsyncResult *res, gpointer u)
 	if (!upd.win)
 		return;
 	if (code == 0 && upd.ready) {
-		g_autofree char *title = g_strdup_printf("%s is ready to install", upd.ready);
+		g_autofree char *title = g_strdup_printf(_("%s is ready to install"), upd.ready);
 		upd.restart = TRUE;
-		upd_show(UPD_DONE, title, "Restart to install it: your Mac restarts twice on the way. Your files stay as they are.",
-			 "Restart…");
+		upd_show(UPD_DONE, title, _("Restart to install it: your Mac restarts twice on the way. Your files stay as they are."),
+			 _("Restart…"));
 	} else if (code == 0) {
 		g_clear_pointer(&update_ready, g_free);
 		g_autofree char *os = os_version();
-		g_autofree char *detail = g_strdup_printf("This Mac now has %s.%s", os,
-							  upd.restart ? " Restart to start its new kernel." : "");
-		upd_show(UPD_DONE, "G4 Linux is up to date", detail, upd.restart ? "Restart…" : "Done");
+		g_autofree char *detail = g_strdup_printf(upd.restart ? _("This Mac now has %s. Restart to start its new kernel.")
+								      : _("This Mac now has %s."), os);
+		upd_show(UPD_DONE, _("G4 Linux is up to date"), detail, upd.restart ? _("Restart…") : _("Done"));
 	} else if (code == 126) {      /* the password was not given */
-		upd_show(UPD_AVAILABLE, "The update needs an administrator's password",
-			 "Software Update asks for it before it changes the system.", "Update Now");
+		upd_show(UPD_AVAILABLE, _("The update needs an administrator's password"),
+			 _("Software Update asks for it before it changes the system."), _("Update Now"));
 	} else if (code == 127) {      /* no password dialog: do it in a terminal */
-		upd_show(UPD_AVAILABLE, "Software Update opened in a Terminal window", NULL, "Update Now");
+		upd_show(UPD_AVAILABLE, _("Software Update opened in a Terminal window"), NULL, _("Update Now"));
 		upd_in_terminal();
 	} else {
-		upd_show(UPD_FAILED, "The update didn't finish", upd.last ? upd.last : NULL, "Try Again");
+		upd_show(UPD_FAILED, _("The update didn't finish"), upd.last ? upd.last : NULL, _("Try Again"));
 	}
 }
 
@@ -3312,14 +3319,14 @@ static void upd_start(void)
 	upd.restart = FALSE;
 	g_clear_pointer(&upd.last, g_free);
 	g_clear_pointer(&upd.ready, g_free);
-	g_autofree char *title = g_strdup_printf("Updating to G4 Linux %s…", update_ready ? update_ready : "");
-	upd_show(UPD_UPDATING, title, "Asking for an administrator's password…", NULL);
+	g_autofree char *title = g_strdup_printf(_("Updating to G4 Linux %s…"), update_ready ? update_ready : "");
+	upd_show(UPD_UPDATING, title, _("Asking for an administrator's password…"), NULL);
 	upd_busy();
 	g_autoptr(GError) err = NULL;
 	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &err,
 					  "pkexec", "/usr/bin/g4-update", "--yes", NULL);
 	if (!p) {
-		upd_show(UPD_AVAILABLE, "Software Update opened in a Terminal window", NULL, "Update Now");
+		upd_show(UPD_AVAILABLE, _("Software Update opened in a Terminal window"), NULL, _("Update Now"));
 		upd_in_terminal();
 		return;
 	}
@@ -3360,7 +3367,7 @@ static void software_update(GtkMenuItem *m, gpointer u)
 		return;
 	}
 	upd.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(upd.win), "Software Update");
+	gtk_window_set_title(GTK_WINDOW(upd.win), _("Software Update"));
 	gtk_window_set_resizable(GTK_WINDOW(upd.win), FALSE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(upd.win), TRUE);
 	gtk_window_set_position(GTK_WINDOW(upd.win), GTK_WIN_POS_CENTER);
@@ -3395,7 +3402,7 @@ static void software_update(GtkMenuItem *m, gpointer u)
 	upd.bar = gtk_progress_bar_new();
 	gtk_widget_set_margin_top(upd.bar, 6);
 	gtk_box_pack_start(GTK_BOX(col), upd.bar, FALSE, FALSE, 0);
-	upd.button = gtk_button_new_with_label("Update Now");
+	upd.button = gtk_button_new_with_label(_("Update Now"));
 	gtk_widget_set_halign(upd.button, GTK_ALIGN_END);
 	gtk_widget_set_margin_top(upd.button, 10);
 	g_signal_connect(upd.button, "clicked", G_CALLBACK(on_upd_button), NULL);
@@ -3564,7 +3571,7 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 		return;
 	}
 	dock_prefs = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(dock_prefs), "Dock");
+	gtk_window_set_title(GTK_WINDOW(dock_prefs), _("Dock"));
 	gtk_window_set_resizable(GTK_WINDOW(dock_prefs), FALSE);
 	gtk_window_set_position(GTK_WINDOW(dock_prefs), GTK_WIN_POS_CENTER);
 	g_signal_connect(dock_prefs, "destroy", G_CALLBACK(gtk_widget_destroyed), &dock_prefs);
@@ -3572,12 +3579,12 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
 	g_object_set(grid, "margin", 20, NULL);
-	GtkWidget *size = scale_row(grid, 0, "Size:", "Small", "Large", 28, 96, icon_px);
+	GtkWidget *size = scale_row(grid, 0, _("Size:"), _("Small"), _("Large"), 28, 96, icon_px);
 	g_signal_connect(size, "value-changed", G_CALLBACK(on_dock_size), NULL);
-	mag_check = gtk_check_button_new_with_label("Magnification:");
+	mag_check = gtk_check_button_new_with_label(_("Magnification:"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mag_check), mag_px > 0);
 	if (mag_px) mag_wanted = mag_px;
-	mag_scale = scale_row(grid, 2, "", "Min", "Ludicrous", 40, ICON_SRC, mag_wanted);
+	mag_scale = scale_row(grid, 2, "", _("Min"), _("Ludicrous"), 40, ICON_SRC, mag_wanted);
 	GtkWidget *empty = gtk_grid_get_child_at(GTK_GRID(grid), 0, 2);
 	gtk_container_remove(GTK_CONTAINER(grid), empty);
 	gtk_grid_attach(GTK_GRID(grid), mag_check, 0, 2, 1, 1);
@@ -3607,13 +3614,13 @@ static void dock_menu(GdkEventButton *e)
 	g_autofree char *compositor = g_find_program_in_path("g4-compositor");
 	if (compositor) {
 		gboolean running = gdk_screen_is_composited(gdk_screen_get_default());
-		menu_check(menu, "Smooth Effects", running, G_CALLBACK(on_effects), NULL);
+		menu_check(menu, _("Smooth Effects"), running, G_CALLBACK(on_effects), NULL);
 		GtkWidget *e5[5];
-		e5[0] = menu_check(menu, "Window Shadows", effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
-		e5[1] = menu_check(menu, "Fade Windows In and Out", effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
-		e5[2] = menu_check(menu, "Genie into the Dock", effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
-		e5[3] = menu_check(menu, "Cube Between Workspaces", effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
-		e5[4] = menu_check(menu, "Wobbly Windows", effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
+		e5[0] = menu_check(menu, _("Window Shadows"), effect_on("shadows", 1), G_CALLBACK(on_effect), "shadows");
+		e5[1] = menu_check(menu, _("Fade Windows In and Out"), effect_on("fade", 1), G_CALLBACK(on_effect), "fade");
+		e5[2] = menu_check(menu, _("Genie into the Dock"), effect_on("genie", 1), G_CALLBACK(on_effect), "genie");
+		e5[3] = menu_check(menu, _("Cube Between Workspaces"), effect_on("cube", 1), G_CALLBACK(on_effect), "cube");
+		e5[4] = menu_check(menu, _("Wobbly Windows"), effect_on("wobbly", 0), G_CALLBACK(on_effect), "wobbly");
 		for (int i = 0; i < 5; i++)
 			gtk_widget_set_sensitive(e5[i], running);
 		menu_line(menu);
@@ -3621,11 +3628,11 @@ static void dock_menu(GdkEventButton *e)
 		g_autofree char *picom = g_find_program_in_path("picom");
 		if (picom) {
 			gboolean on = gdk_screen_is_composited(gdk_screen_get_default());
-			menu_add(menu, on ? "Turn Window Shadows Off" : "Turn Window Shadows On", G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
+			menu_add(menu, on ? _("Turn Window Shadows Off") : _("Turn Window Shadows On"), G_CALLBACK(on_shadows), GINT_TO_POINTER(!on));
 			menu_line(menu);
 		}
 	}
-	menu_add(menu, "Dock Preferences…", G_CALLBACK(on_dock_prefs), NULL);
+	menu_add(menu, _("Dock Preferences…"), G_CALLBACK(on_dock_prefs), NULL);
 	style_menu(menu);
 	dock_menu_x = (int)e->x_root;
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -3666,7 +3673,7 @@ static void live_welcome(void)
 	}
 	const char *kind = machine_kind();
 	live_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(live_win), "Welcome to G4 Linux");
+	gtk_window_set_title(GTK_WINDOW(live_win), _("Welcome to G4 Linux"));
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(live_win), TRUE);
 	gtk_window_set_resizable(GTK_WINDOW(live_win), FALSE);
 	gtk_window_set_position(GTK_WINDOW(live_win), GTK_WIN_POS_CENTER);
@@ -3680,13 +3687,13 @@ static void live_welcome(void)
 	gtk_box_pack_start(GTK_BOX(box), machine_picture(), FALSE, FALSE, 0);
 
 	GtkWidget *title = gtk_label_new(NULL);
-	gtk_label_set_markup(GTK_LABEL(title), "<span size='21000' weight='600'>Welcome to G4 Linux</span>");
+	gtk_label_set_markup(GTK_LABEL(title), _("<span size='21000' weight='600'>Welcome to G4 Linux</span>"));
 	gtk_box_pack_start(GTK_BOX(box), title, FALSE, FALSE, 10);
 
-	g_autofree char *says = g_strdup_printf("G4 Linux is running from the disc, so nothing on this %s has changed. "
+	g_autofree char *says = g_strdup_printf(_("G4 Linux is running from the disc, so nothing on this %s has changed. "
 						"Try it for as long as you like, and when you're ready, install it "
-						"on the %s's own disk.", kind, kind);
-	GtkWidget *body = gtk_label_new(says), *hint = gtk_label_new("The installer is also first in the Dock, and in the G4 menu.");
+						"on the %s's own disk."), kind, kind);
+	GtkWidget *body = gtk_label_new(says), *hint = gtk_label_new(_("The installer is also first in the Dock, and in the G4 menu."));
 	GtkWidget *labels[] = {body, hint};
 	for (int i = 0; i < 2; i++) {
 		gtk_label_set_line_wrap(GTK_LABEL(labels[i]), TRUE);
@@ -3699,7 +3706,7 @@ static void live_welcome(void)
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
 	gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_top(row, 16);
-	GtkWidget *try = gtk_button_new_with_label("Try G4 Linux"), *install = gtk_button_new_with_label("Install G4 Linux…");
+	GtkWidget *try = gtk_button_new_with_label(_("Try G4 Linux")), *install = gtk_button_new_with_label(_("Install G4 Linux…"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(install), "suggested-action");
 	g_signal_connect(try, "clicked", G_CALLBACK(on_live_try), NULL);
 	g_signal_connect(install, "clicked", G_CALLBACK(on_live_install), NULL);
@@ -3739,7 +3746,7 @@ static GtkWidget *recent_menu(void)
 {
 	GtkWidget *menu = gtk_menu_new();
 	GList *all = g_list_sort(gtk_recent_manager_get_items(gtk_recent_manager_get_default()), recent_newest);
-	gtk_widget_set_sensitive(menu_add(menu, "Documents", NULL, NULL), FALSE);
+	gtk_widget_set_sensitive(menu_add(menu, _("Documents"), NULL, NULL), FALSE);
 	int n = 0;
 	for (GList *l = all; l && n < 10; l = l->next) {
 		GtkRecentInfo *r = l->data;
@@ -3751,9 +3758,9 @@ static GtkWidget *recent_menu(void)
 	}
 	g_list_free_full(all, (GDestroyNotify)gtk_recent_info_unref);
 	if (!n)
-		gtk_widget_set_sensitive(menu_add(menu, "None", NULL, NULL), FALSE);
+		gtk_widget_set_sensitive(menu_add(menu, _("None"), NULL, NULL), FALSE);
 	menu_line(menu);
-	gtk_widget_set_sensitive(menu_add(menu, "Clear Menu", G_CALLBACK(on_recent_clear), NULL), n > 0);
+	gtk_widget_set_sensitive(menu_add(menu, _("Clear Menu"), G_CALLBACK(on_recent_clear), NULL), n > 0);
 	style_menu(menu);
 	return menu;
 }
@@ -3804,7 +3811,7 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	g_list_free(kids);
 	g_autofree char *about_this = about_label();
 	if (live) {
-		menu_add(menu, "Install G4 Linux…", G_CALLBACK(on_install), NULL);
+		menu_add(menu, _("Install G4 Linux…"), G_CALLBACK(on_install), NULL);
 		menu_line(menu);
 	}
 	/* As the Mac's Apple menu: the wallpaper, the Dock, the effects and Software Update
@@ -3812,27 +3819,27 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
 	/* The welcome film again, whenever someone wants it (first login plays it by itself). */
 	if (g_find_program_in_path("g4-welcome"))
-		menu_add(menu, "Welcome to G4 Linux", G_CALLBACK(on_run), "g4-welcome --replay");
+		menu_add(menu, _("Welcome to G4 Linux"), G_CALLBACK(on_run), "g4-welcome --replay");
 	menu_line(menu);
 	if (update_ready && !live)
-		menu_add_keys(menu, "System Settings…", "1 update", G_CALLBACK(on_run), "g4-settings update");
+		menu_add_keys(menu, _("System Settings…"), _("1 update"), G_CALLBACK(on_run), "g4-settings update");
 	else
-		menu_add(menu, "System Settings…", G_CALLBACK(on_run), "g4-settings");
+		menu_add(menu, _("System Settings…"), G_CALLBACK(on_run), "g4-settings");
 	if (!live)                 /* (installing on a system that runs from the disc would be lost) */
-		menu_add(menu, "App Store…", G_CALLBACK(on_run), "g4-store");
+		menu_add(menu, _("App Store…"), G_CALLBACK(on_run), "g4-store");
 	menu_line(menu);
-	GtkWidget *recent = menu_add(menu, "Recent Items", NULL, NULL);
+	GtkWidget *recent = menu_add(menu, _("Recent Items"), NULL, NULL);
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(recent), recent_menu());
 	menu_line(menu);
-	menu_add_keys(menu, "Force Quit…", "⌥⌘⎋", G_CALLBACK(on_force_quit), NULL);
+	menu_add_keys(menu, _("Force Quit…"), "⌥⌘⎋", G_CALLBACK(on_force_quit), NULL);
 	menu_line(menu);
-	gtk_widget_set_sensitive(menu_add(menu, "Sleep", G_CALLBACK(on_run), "loginctl suspend"), mac_can_sleep());
-	menu_add(menu, "Restart…", G_CALLBACK(on_restart), NULL);
-	menu_add(menu, "Shut Down…", G_CALLBACK(on_shutdown), NULL);
+	gtk_widget_set_sensitive(menu_add(menu, _("Sleep"), G_CALLBACK(on_run), "loginctl suspend"), mac_can_sleep());
+	menu_add(menu, _("Restart…"), G_CALLBACK(on_restart), NULL);
+	menu_add(menu, _("Shut Down…"), G_CALLBACK(on_shutdown), NULL);
 	menu_line(menu);
-	menu_add_keys(menu, "Lock Screen", "⌃⌘Q", G_CALLBACK(on_run), "g4-lock --now");
+	menu_add_keys(menu, _("Lock Screen"), "⌃⌘Q", G_CALLBACK(on_run), "g4-lock --now");
 	const char *real = g_get_real_name();
-	g_autofree char *out = g_strdup_printf("Log Out %s…", real && *real && strcmp(real, "Unknown") ? real : g_get_user_name());
+	g_autofree char *out = g_strdup_printf(_("Log Out %s…"), real && *real && strcmp(real, "Unknown") ? real : g_get_user_name());
 	menu_add_keys(menu, out, "⇧⌘Q", G_CALLBACK(on_logout), NULL);
 	gtk_widget_show_all(menu);
 }
@@ -3938,7 +3945,7 @@ static void app_launcher_free(gpointer p)
 static gint app_launcher_order(gconstpointer pa, gconstpointer pb)
 {
 	const AppLauncher *a = *(AppLauncher *const *)pa, *b = *(AppLauncher *const *)pb;
-	g_autofree char *x = g_utf8_casefold(a->name, -1), *y = g_utf8_casefold(b->name, -1);
+	g_autofree char *x = g_utf8_casefold(_(a->name), -1), *y = g_utf8_casefold(_(b->name), -1);
 	return g_utf8_collate(x, y);
 }
 
@@ -3991,7 +3998,7 @@ static void add_launchers(GtkWidget *menu, GPtrArray *list, GHashTable *seen)
 {
 	for (guint i = 0; i < list->len; i++) {
 		AppLauncher *a = list->pdata[i];
-		GtkWidget *m = menu_add(menu, a->name, G_CALLBACK(on_launcher), NULL);
+		GtkWidget *m = menu_add(menu, _(a->name), G_CALLBACK(on_launcher), NULL);
 		g_object_set_data_full(G_OBJECT(m), "path", g_strdup(a->path), g_free);
 		g_hash_table_add(seen, g_strdup(a->name));
 		if (a->prog)
@@ -4023,7 +4030,7 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 		GtkWidget *sub = gtk_menu_new();
 		add_launchers(sub, utils, seen);
 		style_menu(sub);
-		gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, "Utilities", NULL, NULL)), sub);
+		gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, _("Utilities"), NULL, NULL)), sub);
 	}
 	if (apps->len || utils->len)
 		menu_line(menu);
@@ -4050,7 +4057,7 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 				g_free(cmd);
 				continue;               /* (in the Applications folder) */
 			}
-			menu_add(into, *n, G_CALLBACK(on_run), cmd);
+			menu_add(into, _(*n), G_CALLBACK(on_run), cmd);
 			added++;
 		}
 		if (into == menu) {
@@ -4058,7 +4065,7 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 				menu_line(menu);
 		} else if (added) {
 			style_menu(into);
-			gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, *g, NULL, NULL)), into);
+			gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, _(*g), NULL, NULL)), into);
 		} else
 			g_object_ref_sink(into), g_object_unref(into);
 	}
@@ -4085,19 +4092,19 @@ static GtkWidget *go_menu(void)
 {
 	GtkWidget *menu = gtk_menu_new();
 	const char *home = g_get_home_dir();
-	menu_add(menu, "Applications", G_CALLBACK(on_go), (gpointer)applications_dir());
-	menu_add(menu, "Home", G_CALLBACK(on_go), (gpointer)home);
+	menu_add(menu, _("Applications"), G_CALLBACK(on_go), (gpointer)applications_dir());
+	menu_add(menu, _("Home"), G_CALLBACK(on_go), (gpointer)home);
 	menu_line(menu);
 	struct { const char *name; GUserDirectory d; } at[] = {
-		{"Documents", G_USER_DIRECTORY_DOCUMENTS}, {"Downloads", G_USER_DIRECTORY_DOWNLOAD},
-		{"Music", G_USER_DIRECTORY_MUSIC}, {"Pictures", G_USER_DIRECTORY_PICTURES}, {"Videos", G_USER_DIRECTORY_VIDEOS}};
+		{N_("Documents"), G_USER_DIRECTORY_DOCUMENTS}, {N_("Downloads"), G_USER_DIRECTORY_DOWNLOAD},
+		{N_("Music"), G_USER_DIRECTORY_MUSIC}, {N_("Pictures"), G_USER_DIRECTORY_PICTURES}, {N_("Videos"), G_USER_DIRECTORY_VIDEOS}};
 	for (guint i = 0; i < G_N_ELEMENTS(at); i++) {
 		const char *d = g_get_user_special_dir(at[i].d);
-		menu_add(menu, at[i].name, G_CALLBACK(on_go), d ? (gpointer)d : g_build_filename(home, at[i].name, NULL));
+		menu_add(menu, _(at[i].name), G_CALLBACK(on_go), d ? (gpointer)d : g_build_filename(home, at[i].name, NULL));
 	}
 	menu_line(menu);
-	menu_add(menu, "Discs and Drives", G_CALLBACK(on_go), "computer:///");
-	menu_add(menu, "Trash", G_CALLBACK(on_go), "trash:///");
+	menu_add(menu, _("Discs and Drives"), G_CALLBACK(on_go), "computer:///");
+	menu_add(menu, _("Trash"), G_CALLBACK(on_go), "trash:///");
 	style_menu(menu);
 	return menu;
 }
@@ -4178,9 +4185,9 @@ static void on_app_menu(GtkWidget *menu, gpointer u)
 	g_list_free(kids);
 	Item *it = last_active ? item_for(last_active) : NULL;
 	if (it) {
-		g_autofree char *hide = g_strdup_printf("Hide %s", it->name), *quit = g_strdup_printf("Quit %s", it->name);
+		g_autofree char *hide = g_strdup_printf(_("Hide %s"), item_says(it)), *quit = g_strdup_printf(_("Quit %s"), item_says(it));
 		if (it->cmd) {
-			app_add(menu, "New Window", G_CALLBACK(on_app_new), it->name);
+			app_add(menu, _("New Window"), G_CALLBACK(on_app_new), it->name);
 			menu_line(menu);
 		}
 		/* Preferences…, when the program's .desktop file offers them ([Desktop Action
@@ -4191,14 +4198,14 @@ static void on_app_menu(GtkWidget *menu, gpointer u)
 		for (int i = 0; acts && acts[i]; i++)
 			prefs |= !strcmp(acts[i], "preferences");
 		if (prefs) {
-			GtkWidget *pm = menu_add(menu, "Preferences…", G_CALLBACK(on_app_prefs), NULL);
+			GtkWidget *pm = menu_add(menu, _("Preferences…"), G_CALLBACK(on_app_prefs), NULL);
 			g_object_set_data_full(G_OBJECT(pm), "info", g_object_ref(info), g_object_unref);
 			menu_line(menu);
 		}
 		g_clear_object(&info);
 		app_add(menu, hide, G_CALLBACK(on_app_hide), it->name);
-		app_add(menu, "Hide Others", G_CALLBACK(on_app_hide_others), it->name);
-		menu_add(menu, "Show All", G_CALLBACK(on_app_show_all), NULL);
+		app_add(menu, _("Hide Others"), G_CALLBACK(on_app_hide_others), it->name);
+		menu_add(menu, _("Show All"), G_CALLBACK(on_app_show_all), NULL);
 		menu_line(menu);
 		app_add(menu, quit, G_CALLBACK(on_app_quit), it->name);
 	}
@@ -4223,9 +4230,9 @@ static void on_window_menu(GtkWidget *menu, gpointer u)
 	g_list_free(kids);
 	Window a = last_active;
 	gboolean any = a && still_open(a);
-	gtk_widget_set_sensitive(menu_add(menu, "Minimise", G_CALLBACK(on_minimise_active), NULL), any);
-	gtk_widget_set_sensitive(menu_add(menu, "Zoom", G_CALLBACK(on_zoom_active), NULL), any);
-	gtk_widget_set_sensitive(menu_add(menu, "Close", G_CALLBACK(on_close_active), NULL), any);
+	gtk_widget_set_sensitive(menu_add(menu, _("Minimise"), G_CALLBACK(on_minimise_active), NULL), any);
+	gtk_widget_set_sensitive(menu_add(menu, _("Zoom"), G_CALLBACK(on_zoom_active), NULL), any);
+	gtk_widget_set_sensitive(menu_add(menu, _("Close"), G_CALLBACK(on_close_active), NULL), any);
 	menu_line(menu);
 	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
 	for (unsigned long i = 0; v && i < n; i++) {
@@ -4248,7 +4255,7 @@ static void on_window_menu(GtkWidget *menu, gpointer u)
 	if (c)
 		XFree(c);
 	for (int i = 0; i < 4; i++) {
-		g_autofree char *t = g_strdup_printf("Desktop %d", i + 1);
+		g_autofree char *t = g_strdup_printf(_("Desktop %d"), i + 1);
 		GtkWidget *m = gtk_check_menu_item_new_with_label(t);
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), (unsigned long)i == now);
 		g_signal_connect(m, "activate", G_CALLBACK(on_desktop), GINT_TO_POINTER(i));
@@ -4740,14 +4747,14 @@ static void on_help_menu(GtkWidget *menu, gpointer u)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	const char *s = help_status ? help_status : "";
-	const char *say = !strcmp(s, "working") ? "Help Session: the G4 Linux team is working"
-		: !strcmp(s, "reconnecting") ? "Help Session: reconnecting…"
-		: !strcmp(s, "paused") ? "Help Session: carrying on shortly…"
-		: "Help Session: waiting for the G4 Linux team";
+	const char *say = !strcmp(s, "working") ? _("Help Session: the G4 Linux team is working")
+		: !strcmp(s, "reconnecting") ? _("Help Session: reconnecting…")
+		: !strcmp(s, "paused") ? _("Help Session: carrying on shortly…")
+		: _("Help Session: waiting for the G4 Linux team");
 	gtk_widget_set_sensitive(menu_add(menu, say, NULL, NULL), FALSE);
 	menu_line(menu);
-	menu_add(menu, "Show Help Improve G4 Linux…", G_CALLBACK(on_run), "g4-help");
-	menu_add(menu, "Stop Session", G_CALLBACK(on_run), "pkexec /usr/libexec/g4linux/g4-help-stop");
+	menu_add(menu, _("Show Help Improve G4 Linux…"), G_CALLBACK(on_run), "g4-help");
+	menu_add(menu, _("Stop Session"), G_CALLBACK(on_run), "pkexec /usr/libexec/g4linux/g4-help-stop");
 	gtk_widget_show_all(menu);
 }
 
@@ -4846,7 +4853,10 @@ static void clock_update(void)
 	if (!clock_label || !clock_shown)
 		return;
 	g_autoptr(GDateTime) t = clock_zone ? g_date_time_new_now(clock_zone) : g_date_time_new_now_local();
-	g_autofree char *fmt = g_strconcat(clock_weekday ? "%a " : "", clock_date ? "%-d %b " : "",
+	/* The day as the region writes it, with the month's short name: "22 Dec", "Dec 22", "22. Dez". */
+	g_auto(GStrv) day = g_strsplit(g4_date_pattern(G4_DAY), "%B", 2);
+	g_autofree char *date = g_strjoinv("%b", day);
+	g_autofree char *fmt = g_strconcat(clock_weekday ? "%a " : "", clock_date ? date : "", clock_date ? " " : "",
 					   clock_24 ? "%H:%M" : "%-I:%M %p", NULL);
 	g_autofree char *text = g_date_time_format(t, fmt);
 	if (clock_flash && g_date_time_get_second(t) % 2) {
@@ -5017,7 +5027,7 @@ static gboolean on_sound(GtkWidget *w, GdkEventButton *e, gpointer u)
 	if (!pop) {
 		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 		gtk_container_set_border_width(GTK_CONTAINER(box), 10);
-		GtkWidget *l = gtk_label_new("Sound");
+		GtkWidget *l = gtk_label_new(_("Sound"));
 		gtk_label_set_xalign(GTK_LABEL(l), 0);
 		gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4-app");
 		slide = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, .02);
@@ -5209,7 +5219,7 @@ static void make_bar(void)
 
 	GtkWidget *g4 = gtk_menu_new();
 	g_signal_connect(g4, "show", G_CALLBACK(on_g4_menu), NULL);
-	menu_add(g4, "About", G_CALLBACK(about), NULL);
+	menu_add(g4, _("About"), G_CALLBACK(about), NULL);
 	style_menu(g4);
 	GtkWidget *logo = bar_item(left, drawing(MENU_MARK_W, G_CALLBACK(draw_mark)), g4);
 	gtk_style_context_add_class(gtk_widget_get_style_context(logo), "g4-logo");   /* (where the Mac's apple is) */
@@ -5219,7 +5229,7 @@ static void make_bar(void)
 	window_menu = gtk_menu_new();
 	GtkWidget *app_menu = gtk_menu_new();
 	g_signal_connect(app_menu, "show", G_CALLBACK(on_app_menu), NULL);
-	menu_add(app_menu, "Quit", NULL, NULL);
+	menu_add(app_menu, _("Quit"), NULL, NULL);
 	style_menu(app_menu);
 	app_item = bar_item(left, app_label, app_menu);
 	/* Then the program in front's own menus, as the Mac's (globalmenu.h); and G4 Linux's
@@ -5228,12 +5238,12 @@ static void make_bar(void)
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *rest = gtk_menu_bar_new();
 	gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), rest, FALSE, FALSE, 0);
-	GtkWidget *programs = bar_item(rest, gtk_label_new("Programs"), programs_menu());
-	GtkWidget *go = bar_item(rest, gtk_label_new("Go"), go_menu());
+	GtkWidget *programs = bar_item(rest, gtk_label_new(_("Programs")), programs_menu());
+	GtkWidget *go = bar_item(rest, gtk_label_new(_("Go")), go_menu());
 	g_signal_connect(window_menu, "show", G_CALLBACK(on_window_menu), NULL);
-	menu_add(window_menu, "Minimise", NULL, NULL);
+	menu_add(window_menu, _("Minimise"), NULL, NULL);
 	style_menu(window_menu);
-	GtkWidget *win = bar_item(rest, gtk_label_new("Window"), window_menu);
+	GtkWidget *win = bar_item(rest, gtk_label_new(_("Window")), window_menu);
 	GtkWidget *help = bar_item(rest, gtk_label_new(_("Help")), gtk_menu_new());
 	GtkWidget *mine[4] = {programs, go, win, help};
 	for (int i = 0; i < 4; i++) {
@@ -5251,7 +5261,7 @@ static void make_bar(void)
 
 	GtkWidget *hm = gtk_menu_new();
 	g_signal_connect(hm, "show", G_CALLBACK(on_help_menu), NULL);
-	menu_add(hm, "Help Session", NULL, NULL);
+	menu_add(hm, _("Help Session"), NULL, NULL);
 	style_menu(hm);
 	help_area = drawing(18, G_CALLBACK(draw_help));
 	help_item = bar_item(right, help_area, hm);
@@ -5265,7 +5275,7 @@ static void make_bar(void)
 
 	GtkWidget *net = gtk_menu_new();
 	g_signal_connect(net, "show", G_CALLBACK(on_wifi_menu), NULL);
-	menu_add(net, "Wi-Fi Networks…", NULL, NULL);
+	menu_add(net, _("Wi-Fi Networks…"), NULL, NULL);
 	style_menu(net);
 	wifi_area = drawing(20, G_CALLBACK(draw_wifi));
 	wifi_item = bar_item(right, wifi_area, net);
@@ -5399,9 +5409,9 @@ static void update_active(void)
 			else if (class && class[0])
 				class[0] = g_ascii_toupper(class[0]);
 			if (!name)
-				name = class ? class : "Program";
+				name = class ? class : _("Program");
 		}
-		gtk_label_set_text(GTK_LABEL(app_label), name);
+		gtk_label_set_text(GTK_LABEL(app_label), _(name));
 		gtk_widget_show(app_item);
 		gm_front(a);
 	} else {
@@ -5974,6 +5984,7 @@ static gboolean reload_idle(gpointer u)
 int main(int argc, char **argv)
 {
 	self_argv = argv;
+	g4_tr_init();
 	/* After a reload, what the shell before it started and that has since ended. */
 	while (waitpid(-1, NULL, WNOHANG) > 0)
 		;

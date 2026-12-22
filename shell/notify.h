@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * notify.h: notifications, in the menu bar's own process (g4-shell), in place of dunst.
  *
@@ -824,11 +825,11 @@ static void note_fill_list(void)
 	g_list_free(kids);
 	note_forget_old();
 	GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	GtkWidget *title = gtk_label_new("Notifications");
+	GtkWidget *title = gtk_label_new(_("Notifications"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(title), "g4-note-head");
 	gtk_box_pack_start(GTK_BOX(head), title, FALSE, FALSE, 0);
 	if (note_past.length) {
-		GtkWidget *clear = gtk_button_new_with_label("Clear");
+		GtkWidget *clear = gtk_button_new_with_label(_("Clear"));
 		gtk_widget_set_valign(clear, GTK_ALIGN_CENTER);
 		gtk_widget_set_margin_end(clear, 10);
 		g_signal_connect(clear, "clicked", G_CALLBACK(note_clear), NULL);
@@ -836,7 +837,7 @@ static void note_fill_list(void)
 	}
 	gtk_box_pack_start(GTK_BOX(note_list), head, FALSE, FALSE, 0);
 	if (!note_past.length) {
-		GtkWidget *none = gtk_label_new("No notifications today");
+		GtkWidget *none = gtk_label_new(_("No notifications today"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(none), "g4-note-none");
 		gtk_box_pack_start(GTK_BOX(note_list), none, FALSE, FALSE, 0);
 		return;
@@ -852,7 +853,7 @@ static void note_fill_list(void)
 		gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
 		GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
 		g_autoptr(GDateTime) t = g_date_time_new_from_unix_local(p->when / G_USEC_PER_SEC);
-		g_autofree char *at = g_date_time_format(t, "%-I:%M %p");
+		g_autofree char *at = g4_date(t, G4_TIME);
 		g_autofree char *line = g_strdup_printf("%s%s%s", p->app, *p->app ? "  ·  " : "", at);
 		gtk_box_pack_start(GTK_BOX(col), note_label(line, "g4-note-app", FALSE, 1), FALSE, FALSE, 0);
 		if (*p->summary)

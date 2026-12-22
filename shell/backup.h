@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * backup.h: Backups in the menu bar: a disk with an arrow onto it while a backup is under
  * way, or with an exclamation mark when something needs looking at; otherwise not there.
@@ -115,17 +116,17 @@ static void on_backup_menu(GtkWidget *menu, gpointer u)
 	g_list_free(kids);
 	/* (What needs looking at is an item like the others, to be read: disabled ones are
 	 * faint, more so in Dark. It opens Backups.) */
-	GtkWidget *say = menu_add(menu, backup_pid ? "Backing Up…" : backup_text ? backup_text : "", G_CALLBACK(on_run), "g4-backups");
+	GtkWidget *say = menu_add(menu, backup_pid ? _("Backing Up…") : backup_text ? backup_text : "", G_CALLBACK(on_run), "g4-backups");
 	GtkWidget *words = gtk_bin_get_child(GTK_BIN(say));
 	gtk_label_set_line_wrap(GTK_LABEL(words), TRUE);      /* (a sentence: not one line across the screen) */
 	gtk_label_set_max_width_chars(GTK_LABEL(words), 42);
 	gtk_widget_set_sensitive(say, !backup_pid);
 	menu_line(menu);
 	if (backup_pid)
-		menu_add(menu, "Stop This Backup", G_CALLBACK(on_run), "pkexec /usr/bin/g4-backup stop");
+		menu_add(menu, _("Stop This Backup"), G_CALLBACK(on_run), "pkexec /usr/bin/g4-backup stop");
 	else
-		menu_add(menu, "Back Up Now", G_CALLBACK(on_run), "pkexec /usr/bin/g4-backup run");
-	menu_add(menu, "Open Backups…", G_CALLBACK(on_run), "g4-backups");
+		menu_add(menu, _("Back Up Now"), G_CALLBACK(on_run), "pkexec /usr/bin/g4-backup run");
+	menu_add(menu, _("Open Backups…"), G_CALLBACK(on_run), "g4-backups");
 	gtk_widget_show_all(menu);
 }
 
@@ -133,7 +134,7 @@ static void backup_bar_item(GtkWidget *right)
 {
 	GtkWidget *menu = gtk_menu_new();
 	g_signal_connect(menu, "show", G_CALLBACK(on_backup_menu), NULL);
-	menu_add(menu, "Backups", NULL, NULL);
+	menu_add(menu, _("Backups"), NULL, NULL);
 	style_menu(menu);
 	backup_area = drawing(18, G_CALLBACK(draw_backup));
 	backup_item = bar_item(right, backup_area, menu);
