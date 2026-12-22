@@ -1230,11 +1230,13 @@ typedef struct {
 	char *path;
 } FileWin;
 
+/* (the button is held until then: its window may be closed first, and it's in none any more) */
 static void file_installed(gpointer data)
 {
-	FileWin *f = data;
-	gtk_button_set_label(GTK_BUTTON(f->button), _("Installed"));
-	gtk_widget_set_sensitive(f->button, FALSE);
+	GtkWidget *b = data;
+	if (gtk_widget_get_parent(b))
+		gtk_button_set_label(GTK_BUTTON(b), _("Installed"));
+	g_object_unref(b);
 }
 
 static void on_install(GtkButton *b, FileWin *f)
@@ -1242,7 +1244,7 @@ static void on_install(GtkButton *b, FileWin *f)
 	(void)b;
 	char *paths[] = {f->path, NULL}, *bad = NULL;
 	gtk_widget_set_sensitive(f->button, FALSE);
-	fonts_install(paths, file_installed, f, &bad);
+	fonts_install(paths, file_installed, g_object_ref(f->button), &bad);
 	if (bad)
 		tell(f->win, _("This font couldn\xe2\x80\x99t be installed"), _("It may not be a font Font Book can use, or your disk may be full."));
 	g_free(bad);

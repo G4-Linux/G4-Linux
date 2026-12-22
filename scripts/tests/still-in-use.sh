@@ -3,7 +3,7 @@
 # A row, a panel or a window that goes while something still uses it. Each program is built with the address
 # sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
 # with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
-#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music] [printers]
+#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music] [fontbook] [printers]
 # (printers: with CUPS's headers in /usr/include, or CUPS_INC=/folder/that/has/cups)
 set -u
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
@@ -13,7 +13,7 @@ trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
-groups=${*:-photos reminders books music printers}
+groups=${*:-photos reminders books music fontbook printers}
 
 mkdir -p "$W/apps" "$W/bin"
 gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
@@ -83,6 +83,16 @@ for n in "one", "two", "three":
     w = wave.open(sys.argv[1] + "/" + n + ".wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 160000); w.close()
 P
 	hands "Music: Find while Up Next is open" $'wait 3\nrow Songs\nwait 1\nact play\nwait 1\ntip Up Next\nwait 1\nkey Tab\nkey Control+f\nwait 2' "$W/apps/music/g4-music"
+fi
+
+# Its window closed while the system's list of fonts is made again (seconds, on an old Mac)
+if want fontbook && build fontbook; then
+	home fontbook
+	printf '#!/bin/sh\nsleep 3\n' > "$W/bin/fc-cache"; chmod +x "$W/bin/fc-cache"
+	set -- $(fc-list -f '%{file}\n' | grep -E '\.ttf$' | sort -u | sed -n '1p;9p')
+	cp "$1" "$HOME/one.ttf"; cp "$2" "$HOME/two.ttf"; echo >> "$HOME/one.ttf"; echo >> "$HOME/two.ttf"    # (not quite the installed ones, then)
+	hands "Font Book: a font's window closed while it's being installed" $'wait 1\nbutton Install Font\nclose\nwait 6' "$W/apps/fontbook/g4-fontbook" "$HOME/one.ttf" "$HOME/two.ttf"
+	[ -n "$(find "$HOME/.local/share/fonts" -name '*.ttf' 2>/dev/null)" ] && ok "...and the font is installed" || no "...and the font is installed"
 fi
 
 # Settings: a printer's window closed before the helper has answered (or while the password is asked for)
