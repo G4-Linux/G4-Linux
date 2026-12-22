@@ -72,6 +72,9 @@ window at a glance. They're on from the start on Macs with a GeForce FX and enou
 Macs you can turn them on in **System Settings ▸ Desktop & Dock**. If the graphics chip can't draw
 them properly they turn themselves off.
 
+**Shutting down** and restarting show the G4 losing its colour. If it takes more than ten seconds, a
+line says the Mac is still at work. Press **Esc** to see its messages.
+
 ## The trackpad and keyboard
 
 - **Click** by tapping the trackpad or pressing its button.
