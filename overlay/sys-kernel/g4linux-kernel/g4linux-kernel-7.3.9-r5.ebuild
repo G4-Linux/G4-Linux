@@ -3,6 +3,8 @@
 # 7.3.9-r1 (G4 Linux 27): the desktops' drivers as modules (35-desktops.config), file
 #     capabilities kept (EXT4_FS_SECURITY, SQUASHFS_XATTR), and a second flavour,
 #     g4linux-kernel-smp, for the dual Power Macs.
+# 7.3.9-r5: FireWire is there at every start: a port that doesn't answer at first is switched
+#     off and on, and asked again (0024).
 # 7.3.9-r4: the system's disk found by its UUID, with the disk controllers' drivers built in;
 #     the palette for 8-bit screens, the Rage 128's own driver, the eMac's screen; the
 #     15-inch iMac G4 no longer offers a Sleep it can't wake from (0012); cameras as modules.

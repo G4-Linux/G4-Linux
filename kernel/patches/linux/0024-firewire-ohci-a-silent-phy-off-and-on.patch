@@ -1,0 +1,74 @@
+firewire: ohci: on a Power Mac, a PHY that doesn't answer is switched off and on
+
+A Mac's FireWire is off until the driver switches it on. Once in a while its PHY doesn't come
+up with that: "failed to read phy reg 4", error -16, and no FireWire until the next start
+(seen at one start of a PowerBook6,2; at a second try by hand it came up, and at 82 more).
+Now the driver does that itself: off, a tenth of a second, on, and the controller is set up
+again from its reset; three times in all. Other computers' controllers fail as before.
+
+--- a/drivers/firewire/ohci.c
++++ b/drivers/firewire/ohci.c
+@@ -2258,14 +2258,17 @@
+ 	}
+ 	return 1;
+ }
++
++static bool pmac_ohci_again(struct pci_dev *dev);
+ 
+ static int ohci_enable(struct fw_card *card,
+ 		       const __be32 *config_rom, size_t length)
+ {
+ 	struct fw_ohci *ohci = fw_ohci(card);
+ 	u32 lps, version, irqs;
+-	int i, ret;
++	int i, ret, tries = 3;
+ 
++again:
+ 	ret = software_reset(ohci);
+ 	if (ret < 0) {
+ 		ohci_err(ohci, "failed to reset ohci card\n");
+@@ -2348,13 +2351,14 @@
+ 	reg_write(ohci, OHCI1394_PhyUpperBound, FW_MAX_PHYSICAL_RANGE >> 16);
+ 	reg_write(ohci, OHCI1394_IntEventClear, ~0);
+ 	reg_write(ohci, OHCI1394_IntMaskClear, ~0);
+-
+-	ret = configure_1394a_enhancements(ohci);
+-	if (ret < 0)
+-		return ret;
+ 
++	ret = configure_1394a_enhancements(ohci);
+ 	/* Activate link_on bit and contender bit in our self ID packets.*/
+-	ret = ohci_update_phy_reg(card, 4, 0, PHY_LINK_ACTIVE | PHY_CONTENDER);
++	if (ret >= 0)
++		ret = ohci_update_phy_reg(card, 4, 0, PHY_LINK_ACTIVE | PHY_CONTENDER);
++	/* The PHY gave no answer: on a Power Mac it's switched off and on, and asked again. */
++	if (ret == -EBUSY && --tries && pmac_ohci_again(to_pci_dev(card->device)))
++		goto again;
+ 	if (ret < 0)
+ 		return ret;
+ 
+@@ -3553,10 +3557,24 @@
+ 			pmac_call_feature(PMAC_FTR_1394_CABLE_POWER, ofn, 0, 0);
+ 		}
+ 	}
++}
++
++/* Once in a while a Mac's PHY doesn't come up as it's switched on for the driver, and answers nothing. */
++static bool pmac_ohci_again(struct pci_dev *dev)
++{
++	if (!machine_is(powermac))
++		return false;
++	dev_notice(&dev->dev, "the PHY doesn't answer: off and on again\n");
++	pmac_ohci_off(dev);
++	msleep(100);
++	pmac_ohci_on(dev);
++	msleep(20);
++	return true;
+ }
+ #else
+ static inline void pmac_ohci_on(struct pci_dev *dev) {}
+ static inline void pmac_ohci_off(struct pci_dev *dev) {}
++static inline bool pmac_ohci_again(struct pci_dev *dev) { return false; }
+ #endif /* CONFIG_PPC_PMAC */
+ 
+ static void release_ohci(struct device *dev, void *data)

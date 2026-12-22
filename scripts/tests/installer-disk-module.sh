@@ -49,7 +49,7 @@ grub-probe() { echo 1234-ABCD; }
 settings() { ( GRUB_CMDLINE_LINUX=; . "$1"; echo "$GRUB_CMDLINE_LINUX" ); }
 sed -n '/default\/grub" <<-.EOF./,/^	EOF$/p' installer/g4-install | sed '1d;$d;s/^	//' > "$T/grub"
 is "the installer's GRUB settings" "$(settings "$T/grub")" "g4linux.root=1234-ABCD"
-for p in overlay/sys-kernel/g4linux-kernel*/g4linux-kernel*-7.3.9-r4.ebuild; do
+for p in overlay/sys-kernel/g4linux-kernel*/g4linux-kernel*-7.3.9-r5.ebuild; do
 	printf 'GRUB_CMDLINE_LINUX="nosmp"' > "$T/old"; chmod 640 "$T/old"   # (no newline at its end)
 	ewarn() { echo "warned"; }
 	add=$(sed -n '/if \[\[ -f \/etc\/default\/grub \]\]/,/^		fi$/p' "$p" | sed "s#/etc/default/grub#$T/old#g")
