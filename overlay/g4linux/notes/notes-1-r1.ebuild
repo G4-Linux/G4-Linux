@@ -16,7 +16,9 @@ DEPEND="
 	x11-libs/gtk+:3[X]
 	dev-db/sqlite:3
 "
-RDEPEND="${DEPEND}"
+RDEPEND="${DEPEND}
+	g4linux/words
+"
 BDEPEND="virtual/pkgconfig"
 
 pkg_nofetch() {

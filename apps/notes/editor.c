@@ -16,6 +16,7 @@
  * Undo keeps whole copies of the note (small, and quick to make) at the start of
  * each burst of typing and before each change of style. */
 #include "notes.h"
+#include "spell.h"
 
 #include <glib/gstdio.h>
 #include <stdlib.h>
@@ -728,6 +729,7 @@ static void clear_snaps(GQueue *q)
 static void fill(NotesView *v, const char *body)
 {
 	v->loading = TRUE;
+	spell_quiet(GTK_TEXT_VIEW(v), TRUE);
 	gtk_text_buffer_set_text(v->buf, "", 0);
 	g_autoptr(GPtrArray) lines = read_body(body);
 	if (!lines->len) {
@@ -767,6 +769,7 @@ static void fill(NotesView *v, const char *body)
 	set_tail(v, (Style){P_BODY, 0, FALSE});
 	for (guint i = 0; i < lines->len; i++)
 		apply_style(v, (int)i, ((Line *)lines->pdata[i])->s);
+	spell_quiet(GTK_TEXT_VIEW(v), FALSE);
 	v->loading = FALSE;
 	v->pending = FALSE;
 	v->typing = 0;
@@ -1678,7 +1681,9 @@ static void notes_view_init(NotesView *v)
 
 GtkWidget *editor_new(void)
 {
-	return g_object_new(notes_view_get_type(), NULL);
+	GtkWidget *v = g_object_new(notes_view_get_type(), NULL);
+	spell_attach(GTK_TEXT_VIEW(v));
+	return v;
 }
 
 /* ---- Out of Notes: plain text, and a web page ---- */

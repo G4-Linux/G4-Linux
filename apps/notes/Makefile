@@ -23,6 +23,7 @@ g4-notes: $(OBJ)
 
 $(OBJ): notes.h Makefile
 window.o: g4menu.h g4glass.h
+editor.o: spell.h
 main.o: linger.h
 
 install: g4-notes

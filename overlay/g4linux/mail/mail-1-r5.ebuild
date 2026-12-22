@@ -26,6 +26,7 @@ DEPEND="
 "
 # (bubblewrap puts WebKit's web process in a sandbox, as the browser's is)
 RDEPEND="${DEPEND}
+	g4linux/words
 	media-fonts/inter
 	webkit? ( sys-apps/bubblewrap )
 "

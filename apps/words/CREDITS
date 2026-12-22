@@ -1,0 +1,20 @@
+The words for spell checking (/usr/share/g4linux/words)
+
+They come from the English dictionaries for Hunspell (British, Australian, American, Canadian and South African), which
+Marco A.G. Pinto maintains:
+
+    https://proofingtoolgui.org
+    https://github.com/marcoagpinto/aoo-mozilla-en-dict
+
+They began as part of Kevin Atkinson's Pspell and Aspell word lists, and were made larger and better by David Bartlett,
+Brian Kelk, Andrew Brown and Marco A.G. Pinto, with the help of many others. The rules for endings are by David Bartlett
+and Andrew Brown. Licence: GNU Lesser General Public License, version 3 or later. Their own notes, with the licence, follow
+below.
+
+What G4 Linux did to them: every word is written out with its endings, the five lists are one, marked by country, and it's
+packed for searching. The words from Aotearoa New Zealand (nz.txt) are G4 Linux's own, under the GNU General Public License,
+version 2 or later. The program that makes the list (mkwords.c) and those words are in apps/words of G4 Linux's source, and
+the dictionaries are in Gentoo's app-dicts/myspell-en.
+
+------------------------------------------------------------------------------------------------------------------------------
+

@@ -89,6 +89,7 @@ pack g4linux/today "g4-today-@PV@.tar.gz" "$ROOT/apps" today
 pack g4linux/photos "g4-photos-@PV@.tar.gz" "$ROOT/apps" photos
 pack g4linux/videos "g4-videos-@PV@.tar.gz" "$ROOT/apps" videos
 pack g4linux/stickies "g4-stickies-@PV@.tar.gz" "$ROOT/apps" stickies
+pack g4linux/words "g4-words-@PV@.tar.gz" "$ROOT/apps" words
 pack g4linux/podcasts "g4-podcasts-@PV@.tar.gz" "$ROOT/apps" podcasts
 pack g4linux/voicememos "g4-voicememos-@PV@.tar.gz" "$ROOT/apps" voicememos
 pack g4linux/pictures "g4-pictures-@PV@.tar.gz" "$ROOT/apps" pictures

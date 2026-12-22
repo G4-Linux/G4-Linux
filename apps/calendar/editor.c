@@ -4,6 +4,7 @@
  * Changes are kept when it closes; for a repeating event, Calendar asks whether they're
  * for this occurrence only or for this and those after. */
 #include "cal.h"
+#include "spell.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -742,6 +743,7 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	e->notes = gtk_text_view_new();
 	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(e->notes), GTK_WRAP_WORD_CHAR);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(e->notes)), e->notes0, -1);
+	spell_attach(GTK_TEXT_VIEW(e->notes));
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 48);

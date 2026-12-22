@@ -22,6 +22,7 @@ DEPEND="
 	keyring? ( app-crypt/libsecret )
 "
 RDEPEND="${DEPEND}
+	g4linux/words
 	net-libs/glib-networking
 "
 BDEPEND="virtual/pkgconfig"

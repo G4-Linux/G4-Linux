@@ -17,6 +17,7 @@
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
 #include "textundo.h"
+#include "spell.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
 #include <stdlib.h>
@@ -757,6 +758,7 @@ static Note *note_new(const char *id, int colour, int x, int y, int w, int h, co
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(n->view)), text, -1);
 	g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(n->view)), "changed", G_CALLBACK(on_text_changed), n);
 	text_undo_attach(GTK_TEXT_VIEW(n->view));       /* (after what was there: that can't be undone) */
+	spell_attach(GTK_TEXT_VIEW(n->view));
 	g_signal_connect(n->view, "populate-popup", G_CALLBACK(on_populate), n);
 	n->font = gtk_css_provider_new();
 	gtk_style_context_add_provider(gtk_widget_get_style_context(n->view), GTK_STYLE_PROVIDER(n->font),

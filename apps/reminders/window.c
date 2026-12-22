@@ -12,6 +12,7 @@
 #include "g4menu.h"
 #include "g4glass.h"
 #include "g4frame.h"
+#include "spell.h"
 
 #define FRAME_ROW 40            /* the top row: the lights over the sidebar, + over the list (g4frame.h) */
 
@@ -772,6 +773,7 @@ static void show_info(Item *it)
 	in->notes = gtk_text_view_new();
 	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(in->notes), GTK_WRAP_WORD_CHAR);
 	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(in->notes)), r->notes ? r->notes : "", -1);
+	spell_attach(GTK_TEXT_VIEW(in->notes));
 	GtkWidget *nsw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(nsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(nsw), GTK_SHADOW_IN);

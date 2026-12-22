@@ -16,6 +16,7 @@
  * a link can't make Mail send your files. */
 #include "mail.h"
 #include "textundo.h"
+#include "spell.h"
 #include <glib/gstdio.h>
 
 typedef struct {
@@ -884,6 +885,7 @@ void compose_new(Account *a, const char *mailto, char **attach)
 	refresh_attachments(c);
 	c->dirty = FALSE;
 	text_undo_clear(GTK_TEXT_VIEW(c->body));
+	spell_attach(GTK_TEXT_VIEW(c->body));        /* (what's quoted isn't for us to correct) */
 	set_title(c);
 	gtk_widget_grab_focus(c->to);
 	gtk_window_present(GTK_WINDOW(c->win));
@@ -1111,6 +1113,7 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 	set_title(c);
 	c->dirty = FALSE;
 	text_undo_clear(GTK_TEXT_VIEW(c->body));
+	spell_attach(GTK_TEXT_VIEW(c->body));        /* (what's quoted isn't for us to correct) */
 	gtk_widget_grab_focus(kind == C_FORWARD || !*gtk_entry_get_text(GTK_ENTRY(c->to)) ? c->to : c->body);
 	gtk_window_present(GTK_WINDOW(c->win));
 }

@@ -15,7 +15,9 @@ RESTRICT="fetch mirror"
 DEPEND="
 	x11-libs/gtk+:3[X]
 "
-RDEPEND="${DEPEND}"
+RDEPEND="${DEPEND}
+	g4linux/words
+"
 BDEPEND="virtual/pkgconfig"
 
 pkg_nofetch() {

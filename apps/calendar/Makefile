@@ -69,7 +69,7 @@ g4-calendar: $(OBJ) $(REM_OBJ) $(KC_OBJ)
 kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(SRC:.c=.o): cal.h ../dav/dav.h Makefile
+$(SRC:.c=.o): cal.h spell.h ../dav/dav.h Makefile
 
 dav-%.o: ../dav/%.c ../dav/dav.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<

@@ -31,7 +31,7 @@ libg4reminders.a: $(LIB_OBJ)
 	rm -f $@
 	$(AR) rcs $@ $(LIB_OBJ)
 
-$(OBJ) $(LIB_OBJ): reminders.h reminder-alerts.h fileundo.h repeat.h Makefile
+$(OBJ) $(LIB_OBJ): reminders.h reminder-alerts.h fileundo.h repeat.h spell.h Makefile
 
 g4-reminders.pc: Makefile
 	printf '%s\n' 'prefix=$(PREFIX)' 'libdir=$(LIBDIR)' 'includedir=$${prefix}/include/g4linux' '' \

@@ -20,7 +20,9 @@ DEPEND="
 	dev-libs/libical:=
 	dev-libs/glib:2
 "
-RDEPEND="${DEPEND}"
+RDEPEND="${DEPEND}
+	g4linux/words
+"
 BDEPEND="virtual/pkgconfig"
 
 pkg_nofetch() {

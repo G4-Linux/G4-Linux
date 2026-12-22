@@ -5,6 +5,7 @@
  * takes a line away, "add phone" (and so on) adds one, and the labels can be any word. */
 #include "contacts.h"
 #include "textundo.h"
+#include "spell.h"
 #include "g4print.h"
 
 #include <stdlib.h>
@@ -585,6 +586,7 @@ static void build(void)
 		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(e_note), GTK_WRAP_WORD_CHAR);
 		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(e_note)), cur->note ? cur->note : "", -1);
 		text_undo_attach(GTK_TEXT_VIEW(e_note));
+		spell_attach(GTK_TEXT_VIEW(e_note));
 		GtkWidget *f = gtk_frame_new(NULL);
 		gtk_widget_set_size_request(f, -1, 70);
 		gtk_container_add(GTK_CONTAINER(f), e_note);
