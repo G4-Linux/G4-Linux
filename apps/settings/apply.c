@@ -39,18 +39,22 @@ static int trap_off(Display *d) { XSync(d, False); XSetErrorHandler(old_handler)
 
 /* ------------------------------------------------------------ Keyboard -- */
 
-/* g4-setup's keyboards (branding/system/g4-setup, set_keyboard): the same names, so the
- * login screen's layout and this account's can be the same one. */
+/* g4-setup's keyboards (branding/system/g4-setup, set_keyboard): the same names and layouts, so
+ * the login screen's and this account's can be the same one (scripts/tests/keyboards.py). */
 const KeyLayout key_layouts[] = {
-	{"nz-mac", N_("New Zealand"), "nz", NULL},
+	{"nz-mac", N_("New Zealand"), "nz", "mao"},
 	{"gb-mac", N_("British (Mac keyboard)"), "gb", "mac"},
 	{"gb", N_("British"), "gb", NULL},
 	{"us-mac", N_("U.S. (Mac keyboard)"), "us", "mac"},
 	{"us", "U.S.", "us", NULL},
 	{"de-mac", N_("German (Mac keyboard)"), "de", "mac"},
 	{"fr-mac", N_("French (Mac keyboard)"), "fr", "mac"},
-	{"es-mac", N_("Spanish (Mac keyboard)"), "es", "mac"},
-	{"it-mac", N_("Italian (Mac keyboard)"), "it", "mac"},
+	{"es-mac", N_("Spanish (Mac keyboard)"), "es", NULL},
+	{"it-mac", N_("Italian (Mac keyboard)"), "it", NULL},
+	{"pt-mac", N_("Portuguese"), "pt", "mac"},
+	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac"},
+	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac"},
+	{"jp-mac", N_("Japanese"), "jp", NULL},
 };
 const int n_key_layouts = G_N_ELEMENTS(key_layouts);
 

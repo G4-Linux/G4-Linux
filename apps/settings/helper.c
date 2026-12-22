@@ -674,7 +674,8 @@ static void brightness(const char *dev, const char *level)
 static void keyboard(const char *layout)
 {
 	/* g4-setup's own list, and nothing else. */
-	static const char *known[] = {"nz-mac", "gb-mac", "gb", "us-mac", "us", "de-mac", "fr-mac", "es-mac", "it-mac"};
+	static const char *known[] = {"nz-mac", "gb-mac", "gb", "us-mac", "us", "de-mac", "fr-mac", "es-mac", "it-mac",
+				      "pt-mac", "ch-de-mac", "ch-fr-mac", "jp-mac"};
 	bool ok = false;
 	for (size_t i = 0; i < sizeof known / sizeof *known; i++)
 		ok |= !strcmp(layout, known[i]);

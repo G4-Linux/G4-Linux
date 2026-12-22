@@ -147,7 +147,8 @@ void input_shown(void)
 		if (!strcmp(k, x))
 			active = key_layouts[i].name;
 	}
-	if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(layout_combo), active ? active : "nz-mac"))
+	/* (none of them: none is chosen, rather than one that it isn't) */
+	if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(layout_combo), active))
 		gtk_combo_box_set_active(GTK_COMBO_BOX(layout_combo), -1);
 
 	PointerReport r;
@@ -268,7 +269,7 @@ GtkWidget *input_build(void)
 	GtkWidget *lr = group_row(g, NULL, login_button);
 	gtk_box_pack_start(GTK_BOX(lr), note_new(_("The login screen and the console use the Mac's own layout until you choose.")),
 			   TRUE, TRUE, 0);
-	row_note(page, _("New Zealand is the U.S. layout with macrons (ā ē ī ō ū) on the right Option key."));
+	row_note(page, _("New Zealand is the U.S. layout with macrons (ā ē ī ō ū) on the right Option key, where a keyboard has one."));
 
 	g = group_new(page, _("Shortcuts"));
 	gboolean lit = keyboard_light();

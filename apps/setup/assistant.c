@@ -376,20 +376,21 @@ typedef struct {
 	char kind;                  /* 'A' ANSI, 'I' ISO, 'J' JIS: the keyboards it's made for */
 } Layout;
 
+/* (g4-setup's names, with the layout and variant it gives each: scripts/tests/keyboards.py) */
 static const Layout LAYOUTS[] = {
-	{"nz-mac", N_("New Zealand"), "nz", NULL, 'A'},
+	{"nz-mac", N_("New Zealand"), "nz", "mao", 'A'},
 	{"us-mac", "U.S.", "us", "mac", 'A'},
 	{"gb-mac", N_("British"), "gb", "mac", 'I'},
 	{"de-mac", N_("German"), "de", "mac", 'I'},
 	{"fr-mac", N_("French"), "fr", "mac", 'I'},
-	{"es-mac", N_("Spanish"), "es", "mac", 'I'},
-	{"it-mac", N_("Italian"), "it", "mac", 'I'},
+	{"es-mac", N_("Spanish"), "es", NULL, 'I'},
+	{"it-mac", N_("Italian"), "it", NULL, 'I'},
 	{"gb", N_("British (PC keyboard)"), "gb", NULL, 'I'},
 	{"us", N_("U.S. (PC keyboard)"), "us", NULL, 'A'},
 	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac", 'I'},
 	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac", 'I'},
 	{"pt-mac", N_("Portuguese"), "pt", "mac", 'I'},
-	{"jp-mac", N_("Japanese"), "jp", "mac", 'J'},
+	{"jp-mac", N_("Japanese"), "jp", NULL, 'J'},
 };
 #define N_LAYOUTS ((int)G_N_ELEMENTS(LAYOUTS))
 
