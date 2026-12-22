@@ -3933,6 +3933,32 @@ def t_onlythose():
         os.unlink(swap)
 
 
+def t_welcome():
+    """The mark that says the desktop has greeted somebody stays behind, or it wouldn't greet them in the new account. All that's beside it comes along"""
+    a, b = fresh_homes(4)
+    mine = {".config/g4linux/dock.conf": b"[Dock]\nsize=48\n", ".config/g4linux/appearance": b"dark\n", ".config/g4linux/wallpaper": b"/usr/share/x.jpg\n",
+            ".config/g4linux/words": b"kia\nora\n", ".config/g4linux/mail/welcomed": b"a file of that name in another folder\n",
+            ".config/g4linux/welcomed too": b"one whose name begins so\n", "welcomed": b"one of their own\n"}
+    for n, data in mine.items():
+        put(a + "/" + n, data)
+    put(a + "/.config/g4linux/welcomed", b"")
+    sh("chown", "-R", "%d:%d" % (A, A), a + "/.config")
+    u = new_disk(400)
+    g4("setup", u)
+    g4("run")
+    with mounted(ro=False) as m:
+        folder = os.path.basename(mac())
+        os.makedirs(m + "/Old Mac")
+        sh("cp", "-a", a, m + "/Old Mac/aroha")
+    for what, how in (("a backup", ("backup", u, folder, "latest", "aroha")), ("a plain copy", ("copy", u, "Old Mac/aroha"))):
+        home = account("hemi", 1007)
+        r = g4("import", *how, "hemi")
+        ok(r.st == 0 and "lost 0" in r.out, "a home folder brought out of %s" % what, (r.st, r.out[-300:], r.err))
+        ok(not os.path.lexists(home + "/.config/g4linux/welcomed"), "the mark that they've been welcomed isn't")
+        bad = [n for n, data in mine.items() if not os.path.isfile(home + "/" + n) or open(home + "/" + n, "rb").read() != data or os.stat(home + "/" + n).st_uid != 1007]
+        ok(not bad, "and everything beside it is", bad)
+
+
 TESTS = [n[2:] for n in list(globals()) if n.startswith("t_")]
 if __name__ == "__main__" and sys.argv[1:2] == ["--race"]:
     race(*sys.argv[2:])

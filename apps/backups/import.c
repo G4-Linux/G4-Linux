@@ -26,9 +26,10 @@
 #define PENDING P("/etc/g4linux/setup-pending")
 #define NOT_BROUGHT "Not Brought From the Backup.txt"
 
-/* What never comes: caches, the Trash, and what belongs to the session that was running */
+/* What never comes: caches, the Trash, what belongs to the session that was running, and the marks of what's been done for the old
+ * account already ("welcomed": the desktop has greeted them, and asked how it should look) */
 static const char *const never[] = {".cache", ".thumbnails", ".local/share/Trash", ".Xauthority", ".ICEauthority", ".dbus", ".gvfs",
-				    ".config/g4linux/setup-user", ".config/g4linux/migrated", NULL};
+				    ".config/g4linux/setup-user", ".config/g4linux/migrated", ".config/g4linux/welcomed", NULL};
 /* Nor, out of a plain copy (which may be of an older G4 Linux, or another system): how its desktop was started
  * and drawn, which this one has its own of. It stays where it is, on the disk. */
 static const char *const not_from_copy[] = {".bash_profile", ".bash_login", ".profile", ".xinitrc", ".xsession", ".xsessionrc", ".xprofile",
