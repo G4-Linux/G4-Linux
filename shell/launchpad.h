@@ -1618,7 +1618,7 @@ static void launchpad_toggle(void)
 		launchpad_open();
 }
 
-/* The Dock's own Launchpad picture, if no icon set has one: a white tile of coloured squares. */
+/* The Dock's own Launchpad picture, if no icon set has one: as ours, nine squares on ink, green to violet. */
 static cairo_surface_t *launchpad_icon(void)
 {
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON_SRC, ICON_SRC);
@@ -1628,14 +1628,14 @@ static cairo_surface_t *launchpad_icon(void)
 	cairo_set_source_rgba(cr, 0, 0, 0, .25);
 	cairo_fill(cr);
 	rounded(cr, m, m, w, w, w * .22);
-	cairo_set_source_rgb(cr, .96, .96, .97);
+	cairo_set_source_rgb(cr, .17, .19, .29);
 	cairo_fill(cr);
-	static const double colours[9][3] = {{.30, .78, .40}, {1, .76, .18}, {1, .58, .16}, {.94, .30, .28}, {.62, .64, .68},
-					     {.93, .33, .55}, {.62, .42, .86}, {.26, .55, .96}, {.24, .78, .86}};
+	static const double sweep[5][3] = {{.21, .84, .68}, {.21, .75, .82}, {.22, .65, .96}, {.44, .60, .98}, {.65, .55, 1.00}};
 	double cell = w * .2, gap = (w - 3 * cell) / 4;
 	for (int i = 0; i < 9; i++) {
 		rounded(cr, m + gap + (i % 3) * (cell + gap), m + gap + (i / 3) * (cell + gap), cell, cell, cell * .25);
-		cairo_set_source_rgb(cr, colours[i][0], colours[i][1], colours[i][2]);
+		const double *c = sweep[i % 3 + i / 3];
+		cairo_set_source_rgb(cr, c[0], c[1], c[2]);
 		cairo_fill(cr);
 	}
 	cairo_destroy(cr);

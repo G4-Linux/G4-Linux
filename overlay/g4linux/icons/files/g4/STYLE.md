@@ -114,5 +114,8 @@ If an icon needs an effect to be interesting, it has the wrong object.
 - Also avoided: a white globe with a ring round it on blue or violet (a well-known phone browser's).
 - Ours: the folder's tab is on the right; the browser is a desk globe on its stand; the prompt has a block cursor.
 - Check each new icon beside the other big sets' icon for the same job, at 32 pixels, without labels.
+- No four squares two by two, in any colours, and never green, yellow, red and blue together. Applications is nine small
+  squares, as Launchpad is. No play button in a box (Videos' folder and film files are a strip of film), and a gamepad's
+  buttons are all one colour.
 - Also: no pin on a folded map (Maps), no rings on purple (Podcasts), no plain black dial (Clock).
 - Claude's icon is left as it is.
