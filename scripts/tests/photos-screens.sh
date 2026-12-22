@@ -7,8 +7,10 @@
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/photos-app.sh
-T=/tmp/g4photos
-H=$HOME/g4photos-test
+export G4PHOTOS_DIR=$(mktemp -d "${G4_TEST_ROOT:-$HOME/work}/photos-screens.XXXXXX") G4PHOTOS_SHOTS=$REPO/out/app-shots
+T=$G4PHOTOS_DIR
+H=$T/home
+trap '$S stop > /dev/null; $S wipe > /dev/null' EXIT
 COUNT=${1:-2000}
 export G4_PHOTOS_CARDS=$H/card/EOS_DIGITAL G4_PHOTOS_TEST=1
 WIN="31 33 962 668"   # (the window, as g4-wm places it)
@@ -25,8 +27,8 @@ sql "INSERT INTO albums(name, created) VALUES('Summer at the Bay', 0);
      INSERT INTO album_photos(album, photo, pos) SELECT 1, id, id FROM photos WHERE model = 'iPhone 12' AND gps = 1 ORDER BY taken DESC LIMIT 17;
      UPDATE photos SET fav = 1 WHERE id IN (SELECT id FROM photos WHERE model LIKE 'Canon%' ORDER BY taken DESC LIMIT 14);"
 
-shots() {       # THEME SUFFIX
-	export G4PHOTOS_THEME=$1
+shots() {       # DARK (yes or no) SUFFIX
+	export G4PHOTOS_DARK=$1
 	$S stop > /dev/null; $S start > /dev/null
 	setsid $S photos > $T/run.log 2>&1 < /dev/null &
 	sleep 5
@@ -63,14 +65,13 @@ shots() {       # THEME SUFFIX
 	$S shot photos-deleted$2 $WIN > /dev/null
 	$S stop > /dev/null
 }
-shots G4 ""
-shots Adwaita-dark -dark
+shots no ""
+shots yes -dark
 # The first index, under way (slowed down to be seen), the window usable meanwhile.
-export G4PHOTOS_THEME=G4
+export G4PHOTOS_DARK=no
 $S fresh > /dev/null
 $S start > /dev/null
 G4_PHOTOS_INDEX_DELAY_MS=4 setsid $S photos > $T/run.log 2>&1 < /dev/null &
 sleep 5
 $S shot photos-indexing $WIN > /dev/null
-$S stop > /dev/null
 ls $REPO/out/app-shots/photos-*.png | wc -l

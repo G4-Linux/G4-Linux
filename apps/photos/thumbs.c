@@ -440,8 +440,11 @@ static gpointer background(gpointer u)
 		setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19);
 	for (;;) {
 		g_mutex_lock(&lock);
-		while (!bg || bg_next >= bg->len)
+		while (!bg || bg_next >= bg->len) {
+			if (bg && g_getenv("G4_PHOTOS_TEST"))
+				g_printerr("g4-photos: thumbnails done\n");
 			g_cond_wait(&bg_cond, &lock);
+		}
 		BgItem *it = bg->pdata[bg_next++];
 		char *path = g_strdup(it->path);
 		gint64 mtime = it->mtime;

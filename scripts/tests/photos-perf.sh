@@ -11,8 +11,12 @@
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/photos-app.sh
-T=/tmp/g4photos
-H=$HOME/g4photos-test
+export G4PHOTOS_DIR=${G4PHOTOS_DIR:-$HOME/work/photos-perf}     # (kept: its 5,000 photos take a while to make)
+T=$G4PHOTOS_DIR
+H=$T/home
+. "$REPO/scripts/tests/own-procs.sh"
+PP=
+trap 'group_stop $PP; $S stop > /dev/null' EXIT
 BR=$HOME/work/buildroot-ppc
 PPC=${1:-$REPO/overlay/.shchk/ppc/photos/g4-photos}
 export G4_PHOTOS_TIMING=1 G4_PHOTOS_CARDS=$H/card/EOS_DIGITAL
@@ -56,28 +60,30 @@ $S stop > /dev/null
 if [ -x "$PPC" ]; then
 	echo "== PowerPC (qemu-ppc, user mode)"
 	export QEMU_CPU=7450 QEMU_LD_PREFIX=$BR
-	run_ppc() { $S x env GDK_PIXBUF_MODULE_FILE=$BR/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache GIO_MODULE_DIR=$BR/usr/lib/gio/modules qemu-ppc $PPC "$@"; }
+	PPC_ENV="env GDK_PIXBUF_MODULE_FILE=$BR/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache GIO_MODULE_DIR=$BR/usr/lib/gio/modules"
+	run_ppc() { $S x $PPC_ENV qemu-ppc $PPC "$@"; }
+	ppc_window() { setsid $S x $PPC_ENV "$@" qemu-ppc $PPC > $LOG 2>&1 < /dev/null & PP=$!; }
 	$S fresh > /dev/null
 	run_ppc --index 2>&1 | grep -a "indexed\|in the library"
 	run_ppc --index 2>&1 | grep -a "indexed"
 	run_ppc --thumbs-bench 60
 	$S start > /dev/null
 	for i in 1 2 3; do
-		run_ppc > $T/open.log 2>&1 < /dev/null &
+		LOG=$T/open.log ppc_window
 		sleep 15
 		grep -a "drawn .* after" $T/open.log
 		$S x xdotool key ctrl+q; sleep 3
-		pkill -f "qemu-ppc $PPC"; sleep 1
+		group_stop $PP; PP=
 	done
 	echo "scrolling (as above), the PowerPC build:"
 	rm -rf $H/.cache/thumbnails
-	G4_PHOTOS_NO_BACKGROUND=1 run_ppc > $T/scroll-ppc.log 2>&1 < /dev/null &
+	LOG=$T/scroll-ppc.log ppc_window G4_PHOTOS_NO_BACKGROUND=1
 	sleep 15
 	$S x xdotool mousemove 600 400
 	$S x xdotool click --repeat 150 --delay 30 4
 	sleep 5
 	$S x xdotool key ctrl+q; sleep 5
-	pkill -f "qemu-ppc $PPC"
+	group_stop $PP; PP=
 	grep -a "frames drawn" $T/scroll-ppc.log
 	echo "   thumbnails made meanwhile: $(ls $H/.cache/thumbnails/normal 2> /dev/null | wc -l)"
 	$S stop > /dev/null

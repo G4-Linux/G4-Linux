@@ -1,61 +1,49 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Videos (apps/videos) on a headless screen in the forge VM (x86-64): Xvfb :87, g4-wm, the
-# build root's theme, icons and Inter, a session bus of its own, a scratch home in
-# /tmp/g4videos with sample videos made by ffmpeg, no sound (mpv's null output), and a
+# Videos (apps/videos) on a headless screen in the forge VM (x86-64): a screen of its own, g4-wm, this
+# tree's theme (G4VIDEOS_DARK=yes: dark), the build root's icons and Inter, a session bus of its own, a scratch home in
+# G4VIDEOS_DIR (~/work/videos-app) with sample videos made by ffmpeg, no sound (mpv's null output), and a
 # stand-in g4-shell that notes what it was asked.
 #   scripts/tests/videos-app.sh build            compile g4-videos, vmshot, g4-wm
 #   scripts/tests/videos-app.sh data             a fresh home with the sample videos
 #   scripts/tests/videos-app.sh start            Xvfb, the bus, g4-wm (once)
 #   scripts/tests/videos-app.sh videos ARGS...   run g4-videos ARGS with the test's environment
-#   scripts/tests/videos-app.sh shot NAME [X Y W H]   screenshot -> out/app-shots/NAME.png
+#   scripts/tests/videos-app.sh shot NAME [X Y W H]   screenshot -> G4VIDEOS_SHOTS/NAME.png (G4VIDEOS_DIR/shots)
 #   scripts/tests/videos-app.sh x CMD...         run a command with the test's environment
-#   scripts/tests/videos-app.sh stop | wipe
+#   scripts/tests/videos-app.sh settled | stop | wipe
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-T=/tmp/g4videos
+export G4VIDEOS_DIR=${G4VIDEOS_DIR:-$HOME/work/videos-app}
+T=$G4VIDEOS_DIR
 B=$T/build
 H=$T/home
-BR=$HOME/work/buildroot-ppc
-OUT=$REPO/out/app-shots
-DPY=${G4VIDEOS_DISPLAY:-:87}
-mkdir -p $T/runtime $H $OUT && chmod 700 $T/runtime
-export DISPLAY=$DPY HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share XDG_CACHE_HOME=$H/.cache
-export XDG_STATE_HOME=$H/.local/state XDG_RUNTIME_DIR=$T/runtime
-export XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share
-export FONTCONFIG_FILE=$T/fonts.conf LANG=en_NZ.UTF-8 LC_ALL=en_NZ.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0
-export TZ=Pacific/Auckland PATH=$B/bin:$PATH G4_VIDEOS_AO=${G4_VIDEOS_AO:-null}
-[ -f $T/fonts.conf ] || cat > $T/fonts.conf <<CONF
-<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>$BR/usr/share/fonts/inter</dir><cachedir>$T/fccache</cachedir></fontconfig>
-CONF
+SHOTS=${G4VIDEOS_SHOTS:-$T/shots}
+. "$REPO/scripts/tests/app-screen.sh"
+export G4_VIDEOS_AO=${G4_VIDEOS_AO:-null}
 gtk_settings() {
-	mkdir -p $H/.config/gtk-3.0
-	printf '[Settings]\ngtk-theme-name = %s\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\ngtk-enable-animations = false\n' \
-		"${G4VIDEOS_THEME:-G4}" > $H/.config/gtk-3.0/settings.ini
+	gtk_look "${G4VIDEOS_DARK:-no}"
 	printf 'XDG_VIDEOS_DIR="$HOME/Videos"\nXDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_MUSIC_DIR="$HOME/Music"\n' > $H/.config/user-dirs.dirs
 }
-bus() {
-	if [ -f $T/bus ] && kill -0 "$(cat $T/bus.pid 2>/dev/null)" 2>/dev/null; then
-		export DBUS_SESSION_BUS_ADDRESS="$(cat $T/bus)"; return
-	fi
-	dbus-daemon --session --fork --print-address=3 --print-pid=4 3>$T/bus 4>$T/bus.pid
-	export DBUS_SESSION_BUS_ADDRESS="$(cat $T/bus)"
+# ffmpeg ARGS... -> one sample, its last argument, quietly. (On a busy machine they take minutes to make: with
+# G4VIDEOS_SAMPLES=FOLDER each is kept there, and the next run has it from there.)
+make_one() {
+	local out=${!#}
+	local kept=${G4VIDEOS_SAMPLES:+$G4VIDEOS_SAMPLES/$(basename "$out")}
+	if [ -n "$kept" ] && [ -s "$kept" ]; then cp "$kept" "$out"; return; fi
+	ffmpeg -nostdin -hide_banner -loglevel error -y "$@" || return 1
+	[ -z "$kept" ] || { mkdir -p "$G4VIDEOS_SAMPLES" && cp "$out" "$kept.new" && mv "$kept.new" "$kept"; }
 }
-# ffmpeg ARGS... -> one sample (quietly)
-make_one() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
 case "${1:-}" in
 build)
-	rm -rf $B && mkdir -p $B/bin && cp -a $REPO/apps/videos $B/
-	(cd $B/videos && make -j8 > build.log 2>&1; echo "videos: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head)
+	rm -rf "${B:?}" && mkdir -p $B/bin && cp -a $REPO/apps/videos $B/
+	(cd $B/videos && make -j3 > build.log 2>&1; echo "videos: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head)
 	ln -sf $B/videos/g4-videos $B/bin/g4-videos
 	printf '#!/bin/sh\necho "g4-shell $*" >> %s/opened\n' "$T" > $B/bin/g4-shell; chmod 755 $B/bin/g4-shell
-	gcc -O1 -o $B/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
-	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -3)
+	build_screen
 	ls -la $B/videos/g4-videos | awk '{print $5, $9}' ;;
 data)
 	"$0" stop > /dev/null 2>&1
-	rm -rf $H $T/DVD && mkdir -p "$H/Videos/Family" "$H/Desktop" "$H/Music/Voice Memos" && gtk_settings
+	rm -rf "${H:?}" "${T:?}/DVD" && mkdir -p "$H/Videos/Family" "$H/Desktop" "$H/Music/Voice Memos" && gtk_settings
 	V=$H/Videos
 	# A DVD's worth of picture: MPEG-2, NTSC 720x480, interlaced, at a DVD's rate (grain
 	# keeps the bitrate honest).
@@ -91,30 +79,22 @@ data)
 	touch -d "-3 days" "$V/Old Camcorder.avi"; touch -d "-9 days" "$V/Family/Wedding Highlights.mkv"; touch -d "-90 days" "$V/Holiday in Nelson.mp4"
 	find $H/Videos $H/Desktop $H/Music $T/DVD -type f -printf '%s\t%P\n' 2> /dev/null | sort -k2 ;;
 start)
-	gtk_settings
-	if ! xdpyinfo > /dev/null 2>&1; then
-		setsid Xvfb $DPY -screen 0 1024x768x24 -nolisten tcp +extension RANDR +extension XVideo > $T/xvfb.log 2>&1 < /dev/null &
-		sleep 2
-	fi
-	bus
-	if ! xprop -root _NET_SUPPORTING_WM_CHECK 2> /dev/null | grep -q 'window id'; then
-		setsid $T/wm/g4-wm > $T/wm.log 2>&1 < /dev/null &
-		sleep 1
-	fi
-	echo started ;;
+	gtk_settings; start_screen ;;
 videos)
-	shift; bus; gtk_settings; exec $B/videos/g4-videos "$@" ;;
+	shift; gtk_settings; save_proc app $$; exec $B/videos/g4-videos "$@" ;;
 shot)
-	$B/vmshot $OUT/$2.png ${3:-} ${4:-} ${5:-} ${6:-} && echo "out/app-shots/$2.png" ;;
+	mkdir -p "$SHOTS"; $B/vmshot "$SHOTS/$2.png" ${3:-} ${4:-} ${5:-} ${6:-} && echo "$SHOTS/$2.png" ;;
 x)
-	shift; bus; "$@" ;;
+	shift; "$@" ;;
+settled)
+	settled ;;
+pid)
+	saved_procs app | tail -1 ;;
 stop)
-	pkill -f "$B/videos/g4-videos"; pkill -f "$T/wm/g4-wm"; pkill -f "Xvfb $DPY"
-	[ -f $T/bus.pid ] && kill "$(cat $T/bus.pid)" 2> /dev/null; rm -f $T/bus $T/bus.pid
-	echo stopped ;;
+	stop_screen ;;
 wipe)
-	"$0" stop > /dev/null 2>&1
-	rm -rf $T
+	stop_screen > /dev/null
+	rm -rf "${T:?}"
 	echo wiped ;;
 *)
 	sed -n '3,16p' "$0" ;;
