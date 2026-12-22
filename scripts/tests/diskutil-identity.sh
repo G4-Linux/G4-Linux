@@ -87,12 +87,17 @@ helper_tests() {
 	[ $st = 1 ] && [ "$(sum Chosen)" = "$before" ] && pass "a partition that has moved: refused" || fail "moved partition: $st $msg"
 	stick Chosen; swap Chosen
 	# hold: the name stays the disk's own while it lasts, and it ends by itself
-	local n p2; hold_it() { exec 8> >(exec env -i PKEXEC_UID=${2:-$WHO} $T/bin/g4-diskutil-helper hold $D "id=$1" > $T/held 2> $T/held.err); HP=$!; for n in $(seq 150); do [ -s $T/held ] || [ -s $T/held.err ] && break; sleep .1; done; }
+	local n p2; hold_it() { : > $T/held; : > $T/held.err; exec 8> >(env -i PKEXEC_UID=${2:-$WHO} $T/bin/g4-diskutil-helper hold $D "id=$1" 2> $T/held.err | cat > $T/held); HP=$!; for n in $(seq 150); do [ -s $T/held ] || [ -s $T/held.err ] && break; sleep .1; done; }
+	# a hold that's refused, or soon ends: what it said (both its ends are pipes, as Disk Utility's are)
+	hold_said() { msg=$(sleep 1 | env -i PKEXEC_UID=$WHO $T/bin/g4-diskutil-helper hold "$@" 2>&1 | tail -1); }
+	holds() { pgrep -fc "^$T/bin/g4-diskutil-helper hold"; }
 	id=$(ident $D); hold_it "$id"
 	grep -q '^I held' $T/held && pass "hold: held" || fail "hold: $(cat $T/held.err)"
 	mkdir -p $T/mnt; mount ${D}p1 $T/mnt && umount $T/mnt && pass "... it can still be mounted and unmounted" || fail "mount while held"
+	# (udisks may only now be hearing of the stick)
+	for n in $(seq 100); do udisksctl info -b ${D}p1 2>/dev/null | grep -q "MountPoints:" && break; sleep .1; done
 	udisksctl mount --no-user-interaction -b ${D}p1 > /dev/null && udisksctl unmount --no-user-interaction -b ${D}p1 > /dev/null && pass "... and through udisks" || fail "udisks mount while held"
-	H hold $D "id=$id"; [ $st = 1 ] && [[ $msg == *"another task"* ]] && pass "... a second hold on the same disk: refused" || fail "second hold: $st $msg"
+	hold_said $D "id=$id"; [[ $msg == *"another task"* ]] && pass "... a second hold on the same disk: refused" || fail "second hold: $st $msg"
 	losetup -d $D; gone 10 && fail "the name was given up while held" || pass "... pulled out: the name stays taken"
 	exec 8>&-; for n in $(seq 600); do kill -0 $HP 2>/dev/null || break; sleep .1; done; say "the helper ended"
 	kill -0 $HP 2>/dev/null && fail "hold: still there a minute after its pipe closed"
@@ -101,8 +106,17 @@ helper_tests() {
 	touch $S/short-holds; id=$(ident $D); hold_it "$id"; sleep 8; rm $S/short-holds; losetup -d $D; gone 100 && pass "hold: nothing heard for a while (5 s here, 180 s really): it ends" || fail "a silent hold lasts"; exec 8>&-; plug Chosen
 	for n in 0 1 2 3; do exec {p2}>> $S/holds/person-$WHO-$n; flock -n $p2; done; hold_it "$(ident $D)"; grep -q "too many" $T/held.err && pass "hold: a fifth for one person: refused" || fail "fifth hold: $(cat $T/held $T/held.err)"; exec 8>&-
 	hold_it "$(ident $D)" 65534; grep -q '^I held' $T/held && pass "... another person's isn't counted with them" || fail "other person: $(cat $T/held.err)"; exec 8>&-; for n in $(seq 10 25); do eval "exec $n>&-"; done
+	id=$(ident $D); msg=$(env -i PKEXEC_UID=$WHO timeout 20 $T/bin/g4-diskutil-helper hold $D "id=$id" < /dev/zero 2>&1 | tail -1); [[ $msg == *"only Disk Utility"* ]] && pass "hold: words from /dev/zero, not a pipe: refused" || fail "hold from /dev/zero: $msg"
+	sleep 20 | env -i PKEXEC_UID=$WHO timeout 10 $T/bin/g4-diskutil-helper hold $D "id=$id" 2>&1 > $T/out | grep -q "only Disk Utility" && pass "hold: into a file, whose closing isn't seen: refused" || fail "hold into a file"
+	hold_it "$id"; n=$(pgrep -f "^$T/bin/g4-diskutil-helper hold"); (( (0x$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/$n/status) & 0x380000) == 0x380000 )) && pass "hold: Ctrl-Z can't stop it" || fail "hold: SIGTSTP isn't ignored"
+	env -i PKEXEC_UID=65534 $T/bin/g4-diskutil-helper hold $D "id=$id" < <(sleep 3) 2>&1 | grep -q '^I held' && pass "hold: another person can hold the same disk" || fail "one person keeps a disk from another"
+	exec 8>&-; for n in $(seq 100); do [ "$(holds)" = 0 ] && break; sleep .1; done
+	for n in $(seq 20); do sleep 25 | env -i PKEXEC_UID=$WHO $T/bin/g4-diskutil-helper hold $D "id=$id" 2>&1 | cat > $T/many$n & done; for n in $(seq 80); do [ "$(cat $T/many* | grep -c 'too many')" = 16 ] && break; sleep .1; done
+	[ "$(holds)" -le 4 ] && [ "$(cat $T/many* | grep -c 'I held')" = 1 ] && [ "$(cat $T/many* | grep -c 'too many')" = 16 ] && pass "hold: twenty at once from one person: one holds, three wait, the rest refused at once" || fail "twenty holds: $(holds) running, $(sort $T/many* | uniq -c)"
+	for n in $(seq 600); do [ "$(holds)" = 0 ] && break; sleep .1; done; rm -f $T/many*
+	touch $S/short-longest; hold_it "$id"; for n in $(seq 15); do echo >&8; sleep 1; [ "$(holds)" = 0 ] && break; done 2>/dev/null; rm $S/short-longest; [ "$(holds)" = 0 ] && grep -q '^I held' $T/held && pass "hold: a word every second for ever (5 s here, a day really): it ends" || fail "a hold without an end"; exec 8>&-
 	local fixed=$(lsblk -dno NAME,TYPE,RM | awk '$2 == "disk" && $3 == 0 && $1 !~ /^loop/ { print $1; exit }')
-	[ -z "$fixed" ] || { H hold /dev/$fixed "id=$(ident /dev/$fixed)"; [ $st = 1 ] && [[ $msg == *"isn't a "* ]] && pass "hold: a disk inside the Mac: refused" || fail "hold $fixed: $st $msg"; }
+	[ -z "$fixed" ] || { hold_said /dev/$fixed "id=$(ident /dev/$fixed)"; [[ $msg == *"isn't a "* ]] && pass "hold: a disk inside the Mac: refused" || fail "hold $fixed: $st $msg"; }
 	H erase ${D}p1 - fat32 VOLUME "id=$(ident ${D}p1)"; [ $st = 0 ] && [ "$(blkid -p -o value -s LABEL ${D}p1)" = VOLUME ] && pass "the right volume: erased" || fail "erase volume: $st $msg"
 	H first-aid ${D}p1 repair "id=$(ident ${D}p1)";     [ $st = 0 ] && pass "the right volume: First Aid" || fail "first aid: $st $msg"
 	H erase $D gpt ext4 Whole "id=$(ident $D)";         [ $st = 0 ] && [ "$(blkid -p -o value -s LABEL ${D}p1)" = Whole ] && pass "the right disk: erased, with a volume" || fail "erase: $st $msg"

@@ -1864,6 +1864,7 @@ static void first_aid(const char *dev, const char *mode)
 #define HOLD_DIR "/run/g4-diskutil"
 #endif
 #define HOLD_SILENCE 180        /* seconds without a word from Disk Utility (it says one every 30) */
+#define HOLD_LONGEST (24 * 3600) /* and then it ends, whatever Disk Utility says */
 #define HOLDS_EACH 4            /* at once, for one person */
 
 /* A lock file of root's in HOLD_DIR, locked until this process ends; false if another has it. */
@@ -1883,42 +1884,52 @@ static bool take_lock(const char *name)
 /* Keep the disk open during a task. A disk that's open keeps its name even if it's
  * unplugged, so what Disk Utility then asks udisks to do by that name can't reach another.
  * Nothing is read or written. This asks for no password at the Mac itself, so: removable
- * disks only (check_target says which, not Disk Utility), one hold for a disk and
- * HOLDS_EACH for a person, and it ends when Disk Utility closes a pipe, ends or falls silent. */
+ * disks only (check_target says which, not Disk Utility), HOLDS_EACH for a person and one of
+ * them for a disk (another person's doesn't count: someone who has switched users mustn't
+ * keep a disk from the next), and it ends when Disk Utility closes a pipe, ends or falls silent. */
 static void hold(const char *dev)
 {
 	Target t;
+	struct stat st, in, out;
+	/* Disk Utility's two pipes, whose closing is seen; not a file, or /dev/zero, which never falls silent */
+	if (fstat(STDIN_FILENO, &in) || fstat(STDOUT_FILENO, &out) || !S_ISFIFO(in.st_mode) || !S_ISFIFO(out.st_mode))
+		fail("only Disk Utility holds a disk");
 	holding = true;
 	check_target(dev, WANT_DISK | WANT_PART, &t);
 	if (pin < 0)
 		fail("can't open %s", dev);
-	struct stat st;
 	if ((mkdir(HOLD_DIR, 0700) && errno != EEXIST) || lstat(HOLD_DIR, &st) || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022))
 		fail("can't use " HOLD_DIR);
-	/* (The last task's hold may only now be ending: some seconds' patience.) */
+	/* The person's place first: those who wait for a disk have one too. */
 	char name[96];
 	bool got = false;
-	for (int i = 0; !got && i < 100; i++) {
-		if (i)
-			usleep(100000);
-		got = take_lock(t.disk);
-	}
-	if (!got)
-		fail("another task is still using this disk");
-	got = false;
 	for (int i = 0; !got && i < HOLDS_EACH; i++) {
 		sfmt(name, sizeof name, "person-%u-%d", (unsigned)caller_uid, i);
 		got = take_lock(name);
 	}
 	if (!got)
 		fail("too many disks are being changed at once");
+	/* (The last task's hold may only now be ending: some seconds' patience.) */
+	sfmt(name, sizeof name, "%s-%u", t.disk, (unsigned)caller_uid);
+	got = false;
+	for (int i = 0; !got && i < 100; i++) {
+		if (i)
+			usleep(100000);
+		got = take_lock(name);
+	}
+	if (!got)
+		fail("another task is still using this disk");
 	still_chosen(&t);
-	int silence = HOLD_SILENCE;
+	int silence = HOLD_SILENCE, longest = HOLD_LONGEST;
 #ifdef TEST_DIR
 	if (!access(TEST_DIR "/short-holds", F_OK))
 		silence = 5;
+	if (!access(TEST_DIR "/short-longest", F_OK))
+		longest = 5;
 #endif
 	say("I held");
+	struct timespec began, now;
+	clock_gettime(CLOCK_BOOTTIME, &began);
 	struct pollfd p[2] = {{.fd = STDIN_FILENO, .events = POLLIN}, {.fd = STDOUT_FILENO}};
 	for (;;) {
 		int n = poll(p, 2, silence * 1000);
@@ -1926,6 +1937,10 @@ static void hold(const char *dev)
 			continue;
 		char word[64];
 		if (n <= 0 || p[1].revents || !p[0].revents || read(STDIN_FILENO, word, sizeof word) <= 0)
+			return;
+		clock_gettime(CLOCK_BOOTTIME, &now);
+		/* One word a second is plenty (unless its output is closed meanwhile). */
+		if (now.tv_sec - began.tv_sec >= longest || poll(&p[1], 1, 1000) > 0)
 			return;
 	}
 }
@@ -1957,6 +1972,10 @@ int main(int argc, char **argv)
 	signal(SIGHUP, on_signal);
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
+	/* From a terminal, Ctrl-Z would stop it, root's and with the disk open, for as long as one likes. */
+	signal(SIGTSTP, SIG_IGN);
+	signal(SIGTTIN, SIG_IGN);
+	signal(SIGTTOU, SIG_IGN);
 	if (argc < 2)
 		usage();
 	const char *op = argv[1];
