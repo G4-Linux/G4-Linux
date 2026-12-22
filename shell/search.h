@@ -647,17 +647,25 @@ static void sr_load_programs(void)
 	g_clear_pointer(&sr_store_conf, g_key_file_unref);
 }
 
-/* System Settings' panes (apps/settings/main.c's table: keep the two in step). */
+/* System Settings' panes, as in apps/settings/main.c's table (scripts/tests/settings-panes.py: the two are the same). */
 static const struct { const char *id, *name, *icon; double r, g, b; const char *words; } sr_panes[] = {
+	{"general", N_("General"), "preferences-desktop-appearance-symbolic", .50, .51, .56,
+	 N_("appearance light dark auto night accent colour color highlight theme")},
+	{"access", N_("Accessibility"), "preferences-desktop-accessibility-symbolic", .10, .45, .93,
+	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see")},
 	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
 	 N_("wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor")},
 	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid")},
 	{"users", N_("Users & Login"), "avatar-default-symbolic", .36, .52, .96, N_("account picture name password automatic login")},
 	{"update", N_("Software Update"), "software-update-available-symbolic", .50, .51, .56, N_("version release update upgrade about")},
 	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, N_("network internet wireless airport join")},
+	{"bluetooth", "Bluetooth", "bluetooth-active-symbolic", .10, .45, .93,
+	 N_("wireless headphones headset speaker mouse keyboard trackpad pair devices")},
 	{"sound", N_("Sound"), "audio-volume-high-symbolic", .96, .26, .36, N_("volume mute speakers headphones output alert beep")},
 	{"keyboard", N_("Keyboard & Trackpad"), "input-keyboard-symbolic", .52, .53, .58,
 	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse")},
+	{"printers", N_("Printers & Scanners"), "printer-symbolic", .40, .42, .48,
+	 N_("printer print printing scanner airprint ipp queue paper a4 letter default cups")},
 	{"displays", N_("Displays"), "video-display-symbolic", .16, .56, .96,
 	 N_("screen resolution monitor external projector mirror arrange brightness night tint refresh")},
 	{"energy", N_("Energy Saver"), "battery-level-80-symbolic", .20, .74, .30, N_("battery power adapter processor speed display sleep performance")},
