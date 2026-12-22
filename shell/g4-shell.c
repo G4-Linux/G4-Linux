@@ -2266,7 +2266,6 @@ static void about(GtkMenuItem *m, gpointer u)
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
 	gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
 	gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
-	gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_DIALOG);
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4-about");
 	g_signal_connect(win, "destroy", G_CALLBACK(gtk_widget_destroyed), &win);
 
@@ -3678,12 +3677,12 @@ static void live_welcome(void)
 		return;
 	}
 	const char *kind = machine_kind();
+	/* (Not a dialog: one of those stays in front of its program's windows, and Software Update opened behind it.) */
 	live_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_title(GTK_WINDOW(live_win), _("Welcome to G4 Linux"));
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(live_win), TRUE);
 	gtk_window_set_resizable(GTK_WINDOW(live_win), FALSE);
 	gtk_window_set_position(GTK_WINDOW(live_win), GTK_WIN_POS_CENTER);
-	gtk_window_set_type_hint(GTK_WINDOW(live_win), GDK_WINDOW_TYPE_HINT_DIALOG);
 	gtk_style_context_add_class(gtk_widget_get_style_context(live_win), "g4-about");
 	g_signal_connect(live_win, "destroy", G_CALLBACK(gtk_widget_destroyed), &live_win);
 
