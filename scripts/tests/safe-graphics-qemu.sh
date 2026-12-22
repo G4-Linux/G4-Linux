@@ -44,6 +44,8 @@ trap 'exit 1' INT TERM
 # (Safe graphics' own arguments, from the CD's menu.)
 SAFE=$(sed -n '/g4linux.graphics=safe/{s/.*g4linux.live //p;q;}' "$ROOT/live/cd/grub.cfg")
 [ -n "$SAFE" ] || { echo "no Safe graphics in live/cd/grub.cfg" >&2; exit 2; }
+# (Without the emulated card's own driver: a real Mac has none like it, and it would take the screen over from Open Firmware's, at 32 bits.)
+SAFE="$SAFE modprobe.blacklist=bochs"
 fail=0
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
 
@@ -51,17 +53,22 @@ check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; 
 cat > "$T/probe" <<'EOF'
 #!/bin/sh
 until [ -c /dev/ttyS0 ] && [ -r /proc/uptime ]; do sleep 1; done
-exec > /dev/ttyS0 2>&1
-until pidof Xorg X >/dev/null; do sleep 2; done; echo "== X started at $(cut -d' ' -f1 /proc/uptime)"
+# (The port is opened again for each thing said: as a part of the start-up ends, the kernel hangs up what's open on the console.)
+say() { "$@" > /dev/ttyS0 2>&1; }
+until pidof Xorg X >/dev/null; do sleep 2; done; say echo "== X started at $(cut -d' ' -f1 /proc/uptime)"
 until pidof g4-shell >/dev/null; do sleep 3; done
 sleep 90
+facts() {
 echo "== facts"
 for f in /sys/class/graphics/fb[0-9]; do echo "fb: $(cat $f/name) $(cat $f/virtual_size) bpp $(cat $f/bits_per_pixel)"; done
 dmesg | grep -iE 'aty128|offb|fb0|sleep' | head -20
 grep -hE "Console is|can't change|drawing at|palette|Depth|initialization failed|\(EE\)" /var/log/Xorg.0.log | head -20
 echo "mem_sleep: $(cat /sys/power/mem_sleep 2>/dev/null || echo none)"
 echo "== DESKTOP at $(cut -d' ' -f1 /proc/uptime)"
-was=; while :; do a=$(cat /sys/class/tty/tty0/active); [ "$a" = "$was" ] || echo "== vt $a"; was=$a; sleep 1; done
+}
+# (Twice, half a minute apart, and the console in front once a minute: one of them could still be cut off by the last part's end.)
+say facts; sleep 30; say facts
+was=; n=0; while :; do a=$(cat /sys/class/tty/tty0/active); [ "$a" = "$was" ] && [ $((n % 60)) != 0 ] || say echo "== vt $a"; was=$a; n=$((n + 1)); sleep 1; done
 EOF
 printf '#!/bin/sh\n/probe &\nexec INIT "$@"\n' > "$T/start"
 python3 - "$ROOT/live/initramfs/init" "$T/init" <<'PY'
@@ -81,6 +88,7 @@ shot() {   # shot NAME
 	python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$T/s.ppm" "$OUT/$1.png" && echo "      picture: $OUT/$1.png"
 }
 key() { echo "sendkey $1" | socat - "UNIX-CONNECT:$MON" > /dev/null 2>&1; }
+nudge() { printf 'mouse_move 3 2\nmouse_move -3 -2\n' | socat - "UNIX-CONNECT:$MON" > /dev/null 2>&1; sleep 4; }      # (an idle desktop turns its screen off until the pointer moves)
 said() { tr -d '\r' < "$LOG" | grep -qE "$1"; }
 wait_for() { local n=0; until said "$1"; do [ $n -lt $2 ] && kill -0 "$QEMU_PG" 2>/dev/null || return 1; n=$((n + 5)); sleep 5; done; }
 picture() {   # picture PNG WHAT...: many colours; "cube": only the 8-bit palette's; "like PNG": nearly the same
@@ -126,6 +134,8 @@ one() {
 		group_stop "$QEMU_PG"; QEMU_PG=; return
 	fi
 	tr -d '\r' < "$LOG" | sed -n '/^== X started/p; /^== facts/,/^== DESKTOP/p' | sed 's/^/      /'
+	# (The shell runs, but in this slow emulator the screen can stay black with the pointer for minutes yet: up to 30 looks, and the picture to keep a minute after.)
+	for i in $(seq 30); do nudge; shot "$step-desktop" > /dev/null; picture "$OUT/$step-desktop.png" many && break; sleep 20; done; sleep 60; nudge
 	shot "$step-desktop"
 	check "$step: a desktop on the screen" 'picture "$OUT/$step-desktop.png" many'
 	check "$step: Sleep isn't offered (no \"deep\")" '! said "^mem_sleep:.*deep"'
@@ -143,7 +153,7 @@ one() {
 	key ctrl-alt-f2
 	check "$step: a text console" 'wait_for "^== vt tty2" 60'; sleep 10; shot "$step-console"
 	check "$step: the console isn't the desktop's picture" '! picture "$OUT/$step-console.png" like "$OUT/$step-desktop.png"'
-	key "alt-f${home:-7}"; sleep 30; shot "$step-back"
+	key "alt-f${home:-7}"; sleep 30; nudge; shot "$step-back"
 	check "$step: the desktop is back as it was" 'picture "$OUT/$step-back.png" like "$OUT/$step-desktop.png"'
 	group_stop "$QEMU_PG"; QEMU_PG=
 }
