@@ -114,7 +114,10 @@ rm -f "$LIVE/core.elf"
 sudo rm -rf "$BR$stage" "$BR$core"
 mkdir -p "$ROOT/out"
 sudo mv "$BR/tmp/g4linux.iso" "$ISO.part"
-sudo chown "$(id -u):$(id -g)" "$ISO.part"; mv "$ISO.part" "$ISO"
+sudo chown "$(id -u):$(id -g)" "$ISO.part"
+# (On a USB stick a Mac may look for the partition map in blocks of 512 bytes, not a CD's 2048.)
+python3 -I "$ROOT/forge/usb-map.py" "$ISO.part"
+mv "$ISO.part" "$ISO"
 size=$(stat -c %s "$ISO")
 log "${ISO#$ROOT/}: $((size / 1048576)) MB"
 # And the image on the CD is that same system image, byte for byte.
