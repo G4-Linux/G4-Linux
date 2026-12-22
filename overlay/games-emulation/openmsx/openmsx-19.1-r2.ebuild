@@ -3,10 +3,11 @@
 
 # G4 Linux's openMSX: 19.1, the last release with the SDL (software) renderer beside the
 # OpenGL 2 one, from Gentoo's openmsx-20.0-r2 ebuild. openMSX 20 draws only with OpenGL 2.1,
-# which the Radeon 9000 and 9200 (R200: OpenGL 1.3) don't have; 19.1 runs on every G4, and
-# where OpenGL 2 can't start it switches to the SDL renderer by itself. (19.1 also handles
-# big-endian pixel formats; 20.0 uploads its frames as little-endian bytes.) Newer versions
-# are masked in G4 Linux's profile.
+# which the Radeon 9000 and 9200 (R200: OpenGL 1.3) don't have; 19.1 runs on every G4. It
+# starts with the SDL renderer (a patch below: by itself it tried OpenGL 2.1 first, and said
+# so when that failed); where there is OpenGL 2.1, Video Settings has the other one. (19.1
+# also handles big-endian pixel formats; 20.0 uploads its frames as little-endian bytes.)
+# Newer versions are masked in G4 Linux's profile.
 
 EAPI=8
 
@@ -53,6 +54,12 @@ PATCHES=(
 	"${FILESDIR}"/${P}-big-endian-colours.patch
 	# No writing past the picture's memory when a screenshot is taken in full screen
 	"${FILESDIR}"/${P}-full-screen-screenshot.patch
+	# The SDL renderer from the start, and the choice of renderer in Video Settings
+	"${FILESDIR}"/${P}-sdl-renderer.patch
+	# No word about an SRAM file that isn't there yet (every machine's first start)
+	"${FILESDIR}"/${P}-first-start.patch
+	# Quitting: the window goes first, then the sound, which SDL takes its time over
+	"${FILESDIR}"/${P}-window-first.patch
 )
 
 src_prepare() {

@@ -1,0 +1,51 @@
+SDL's renderer from the start, and the other one in Video Settings. openMSX began with
+SDLGL-PP, and on a G4 without OpenGL 2.1 it switched to SDL's by itself, with an error across
+the screen at the first start. (The setting's own default, not a line in the settings.xml that
+comes with openMSX: a player's own settings.xml takes its place.) Where there is OpenGL 2.1,
+SDLGL-PP is one menu away now: it could only be typed before. (G4 Linux)
+
+--- a/share/scripts/_osd_menu.tcl
++++ b/share/scripts/_osd_menu.tcl
+@@ -1285,6 +1285,13 @@
+ 	catch {reverse goback 0}
+ }
+ 
++# (not with "cycle", which would come past "none": no window at all)
++proc other_renderer {} {
++	set ::renderer [expr {$::renderer eq "SDL" ? "SDLGL-PP" : "SDL"}]
++	# without OpenGL 2.1, openMSX goes back to SDL a moment later
++	after realtime 0.5 {catch {osd_menu::menu_refresh_top}}
++}
++
+ proc create_video_setting_menu {} {
+ 	variable scaling_available
+ 
+@@ -1352,7 +1359,13 @@
+ 			  post-spacing 3}
+ 	lappend items { textexpr "Monitor type: [string map {_ { }} $monitor_type]"
+ 		actions { LEFT  { osd_menu::menu_setting [cycle_back monitor_type]; osd_menu::rerender }
+-			  RIGHT { osd_menu::menu_setting [cycle      monitor_type]; osd_menu::rerender }}}
++			  RIGHT { osd_menu::menu_setting [cycle      monitor_type]; osd_menu::rerender }}
++			  post-spacing 3}
++	if {"SDLGL-PP" in [lindex [openmsx_info setting renderer] 2]} {
++		lappend items { textexpr "Renderer: $renderer"
++			actions { LEFT  { osd_menu::menu_setting [osd_menu::other_renderer] }
++			          RIGHT { osd_menu::menu_setting [osd_menu::other_renderer] }}}
++	}
+ 	dict set menu_def items $items
+ 	return $menu_def
+ }
+--- a/src/video/RenderSettings.cc
++++ b/src/video/RenderSettings.cc
+@@ -98,11 +98,7 @@
+ 
+ 	, rendererSetting(commandController,
+ 		"renderer", "rendering back-end used to display the MSX screen",
+-#if COMPONENT_GL
+-		SDLGL_PP,
+-#else
+ 		SDL,
+-#endif
+ 		getRendererMap())
+ 
+ 	, horizontalBlurSetting(commandController,

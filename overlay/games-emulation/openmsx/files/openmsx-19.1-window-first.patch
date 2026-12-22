@@ -1,0 +1,22 @@
+Quitting closes the window first, then the sound: SDL ends that with one more look through all
+sound devices, and the last picture stood still on the full screen meanwhile. (G4 Linux)
+
+--- a/src/main.cc
++++ b/src/main.cc
+@@ -141,6 +141,16 @@
+ 				                    reactor.getEventDistributor(),
+ 				                    reactor.getGlobalCliComm());
+ 				reactor.run(parser);
++
++				// The window goes first: SDL ends its part for sound with one
++				// more look through all sound devices, and the last picture
++				// stood still in front of everything meanwhile.
++				auto& render = reactor.getDisplay().getRenderSettings().getRendererSetting();
++				if (render.getEnum() != RenderSettings::DUMMY) {
++					render.setRestoreValue(render.getValue()); // saved in place of 'none'
++					render.setEnum(RenderSettings::DUMMY);
++					reactor.getEventDistributor().deliverEvents();
++				}
+ 			}
+ 		}
+ 	} catch (FatalError& e) {

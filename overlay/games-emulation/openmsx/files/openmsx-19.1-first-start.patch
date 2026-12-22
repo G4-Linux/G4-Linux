@@ -1,0 +1,18 @@
+Nothing is said about an SRAM file that isn't there yet, as on the first start of every machine:
+there is nothing a player can or has to do about it. (One that is there and can't be read still
+gets its warning.) (G4 Linux)
+
+--- a/src/memory/SRAM.cc
++++ b/src/memory/SRAM.cc
+@@ -102,9 +102,8 @@
+ 				"Warning no correct SRAM file: ", filename);
+ 		}
+ 	} catch (FileNotFoundException& /*e*/) {
+-		config.getCliComm().printInfo(
+-			"SRAM file ", filename, " not found, "
+-			"assuming blank SRAM content.");
++		// The file isn't there yet: the first time with this machine or
++		// cartridge. It starts blank, and the file is made at the end.
+ 	} catch (FileException& e) {
+ 		config.getCliComm().printWarning(
+ 			"Couldn't load SRAM ", filename,
