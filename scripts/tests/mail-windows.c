@@ -594,6 +594,54 @@ static int s_outbox(int n)
 	return DONE;
 }
 
+static gboolean quit_now(gpointer u)
+{
+	(void)u;
+	mail_quit();
+	return G_SOURCE_REMOVE;
+}
+
+/* An account turned off with a message still to send. */
+static int s_off(int n)
+{
+	static int waited;
+	GtkWidget *d = sheet();
+	switch (n) {
+	case 0:
+		send_something();
+		prefs_show(1);
+		return 1;
+	case 1: {
+		GPtrArray *all = all_in(prefs());
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_CHECK_BUTTON(all->pdata[i]) && !g_strcmp0(gtk_button_get_label(all->pdata[i]), "Enable this account"))
+				gtk_toggle_button_set_active(all->pdata[i], FALSE);
+		g_ptr_array_free(all, TRUE);
+		press(prefs(), "Save");
+		return 2;
+	}
+	case 2:
+		if (!d && ++waited < 20)
+			return 2;
+		check(d && says(d, "One message in its Outbox"), "turning an account off says what it still had to send");
+		if (d)
+			answer(d, GTK_RESPONSE_OK);
+		return 3;
+	case 3:
+		if (sheet())
+			return 3;
+		check(count(TO_SEND) == 1, "which is kept");
+		gtk_widget_destroy(prefs());
+		g_idle_add(quit_now, NULL);
+	}
+	return ENDS;
+}
+
+static void s_off_after(void)
+{
+	check(count(TO_SEND) == 1, "and quitting doesn't ask about it each time");
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -607,6 +655,7 @@ static const struct {
 	{"twice", s_twice, NULL},
 	{"setup", s_setup, NULL},
 	{"outbox", s_outbox, NULL},
+	{"off", s_off, s_off_after},
 };
 static guint now;
 

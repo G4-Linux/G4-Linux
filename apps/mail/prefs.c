@@ -267,6 +267,13 @@ static void on_account_save(GtkButton *b, gpointer u)
 	else if (was)
 		sync_stop(a);
 	window_accounts_changed();
+	int n = was && !a->enabled ? store_ops_waiting(ui_db, a->id, TRUE) : 0;
+	if (n) {
+		char *t = n == 1 ? g_strdup(_("One message in its Outbox hasn’t been sent. Mail will send it when you turn the account on again."))
+				 : g_strdup_printf(_("%d messages in its Outbox haven’t been sent. Mail will send them when you turn the account on again."), n);
+		message_dialog(GTK_WINDOW(prefs_win), GTK_MESSAGE_INFO, _("This account is off now."), t);
+		g_free(t);
+	}
 }
 
 static void on_change_password(GtkButton *b, gpointer u)

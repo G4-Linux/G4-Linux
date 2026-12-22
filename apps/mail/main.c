@@ -319,8 +319,8 @@ static Account *default_account(void)
 	char *id = setting_str("default-account", "");
 	Account *a = account_by_id(id);
 	g_free(id);
-	if (!a && accounts->len)
-		a = accounts->pdata[0];
+	for (guint i = 0; i < accounts->len && (!a || !a->enabled); i++)
+		a = accounts->pdata[i];
 	return a;
 }
 
@@ -405,7 +405,11 @@ void mail_quit(void)
 	if (quitting)
 		return;
 	compose_save_all();
-	int n = sync_sending() || no_question ? 0 : store_ops_waiting(ui_db, NULL, TRUE);
+	int n = 0;
+	for (guint i = 0; i < accounts->len && !sync_sending() && !no_question; i++) {
+		Account *a = accounts->pdata[i];
+		n += a->enabled ? store_ops_waiting(ui_db, a->id, TRUE) : 0;    /* (one that's off sends nothing the next time either) */
+	}
 	if (n && main_window) {
 		char *t = n == 1 ? g_strdup(_("One message hasn’t been sent yet.")) : g_strdup_printf(_("%d messages haven’t been sent yet."), n);
 		GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);

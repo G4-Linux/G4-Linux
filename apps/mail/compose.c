@@ -744,6 +744,8 @@ static Compose *compose_window(Account *a)
 	c->from = gtk_combo_box_text_new();
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *ac = accounts->pdata[i];
+		if (!ac->enabled && ac != a)
+			continue;               /* (it would wait in the Outbox until the account's on again) */
 		char *t = ac->name && *ac->name ? g_strdup_printf("%s – %s", ac->name, ac->email) : g_strdup(ac->email);
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c->from), ac->id, t);
 		g_free(t);
