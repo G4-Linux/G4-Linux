@@ -550,6 +550,33 @@ static int check_failed(double t)
 	return checking && gone && t - gone >= 1;
 }
 
+/* What the check said went to the console in front, this one, where nobody would look for it; the first
+ * console has only a login to show. So it's said there, above that login. It can't hold anything up:
+ * if the console won't take it at once, it isn't said. */
+#ifndef FIRST_CONSOLE
+#define FIRST_CONSOLE "/dev/tty1"
+#endif
+static void say_check_failed(void)
+{
+	static const char text[] = "\n"
+		"This Mac's disk has a fault that G4 Linux couldn't mend by itself, so\n"
+		"it hasn't started. Your files are most likely still there.\n"
+		"\n"
+		"Wait for \"login:\", then log in with your own short name and password.\n"
+		"(Nothing shows while you type a password.) Then type these two lines:\n"
+		"    sudo fsck -A -f -y\n"
+		"    sudo reboot\n"
+		"\n"
+		"If that doesn't help, start from the G4 Linux CD, copy your files to\n"
+		"another disk, and then use First Aid in Disk Utility.\n\n";
+	int c = open(FIRST_CONSOLE, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	if (c < 0)
+		return;
+	ssize_t n = write(c, text, sizeof text - 1);
+	(void)n;
+	close(c);
+}
+
 static volatile sig_atomic_t stop;
 static void on_signal(int sig) { (void)sig; stop = 1; }
 
@@ -694,6 +721,8 @@ int main(int argc, char **argv)
 		/* The disk needs a person: the messages, at once. (Nor is there a picture to keep if the graphics
 		 * driver took the screen and gave none back.) */
 		if (check_failed(now()) || now() - screen_at > 30) {
+			if (check_failed(now()))
+				say_check_failed();
 			show_text = 1;
 			break;
 		}

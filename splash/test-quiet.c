@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* When the boot screen gives up and shows the text console: five minutes after the last service
  * started, not after the boot began; and half an hour for a disk check. At once if that check
- * gives up (what OpenRC 0.64 leaves then: nothing).   make test-quiet */
+ * gives up (what OpenRC 0.64 leaves then: nothing). And what it says about that on the first console.
+ * make test-quiet */
 #define SPLASH_TEST
 #define NO_WORDS
 #define RC_DIR "test-rc"        /* (in the folder made below) */
+#define FIRST_CONSOLE "first-console"
 #include "g4-splash.c"
 
 static int failed;
@@ -29,6 +31,51 @@ static void expect_failed(const char *what, double t, int want)
 	int got = check_failed(t);
 	printf("%s: %s\n", got == want ? "ok" : "FAIL", what);
 	failed += got != want;
+}
+
+static void expect_true(const char *what, int is)
+{
+	printf("%s: %s\n", is ? "ok" : "FAIL", what);
+	failed += !is;
+}
+
+/* The lines about a failed check: they fit the smallest screen, in letters every console font has, and
+ * no console can keep the boot screen waiting (the alarm would end this test). */
+static void failed_lines(void)
+{
+	char b[4096];
+	struct stat st;
+	alarm(20);
+	say_check_failed();
+	expect_true("no first console: nothing said, nothing made", lstat(FIRST_CONSOLE, &st) != 0);
+	if (mkfifo(FIRST_CONSOLE, 0600))
+		exit(2);
+	say_check_failed();
+	expect_true("a console nobody has open: no waiting", 1);
+	int in = open(FIRST_CONSOLE, O_RDONLY | O_NONBLOCK), out = open(FIRST_CONSOLE, O_WRONLY | O_NONBLOCK);
+	memset(b, 'x', sizeof b);
+	while (write(out, b, sizeof b) > 0 || write(out, b, 1) > 0)
+		;
+	say_check_failed();
+	expect_true("a console that takes nothing: no waiting", in >= 0 && out >= 0);
+	close(in);
+	close(out);
+	unlink(FIRST_CONSOLE);
+	mark(FIRST_CONSOLE);
+	say_check_failed();
+	alarm(0);
+	in = open(FIRST_CONSOLE, O_RDONLY);
+	ssize_t n = read(in, b, sizeof b);
+	close(in);
+	unlink(FIRST_CONSOLE);
+	int lines = 0, wide = 0, widest = 0, odd = 0;
+	for (ssize_t i = 0; i < n; i++) {
+		if (b[i] == '\n') { lines++; wide = 0; continue; }
+		if (++wide > widest) widest = wide;
+		odd += b[i] < 32 || b[i] > 126;
+	}
+	printf("%.*s(%d lines, %d wide)\n", (int)n, b, lines, widest);
+	expect_true("what it says: 12 lines at most, 70 letters wide at most, plain letters", lines > 5 && lines <= 12 && widest <= 70 && !odd);
 }
 
 int main(void)
@@ -111,6 +158,7 @@ int main(void)
 		snprintf(f, sizeof f, "test-rc/started/s%d", i);
 		unlink(f);
 	}
+	failed_lines();
 	unlink("test-rc/started/root");
 	unlink("test-rc/started/fsck");
 	rmdir("test-rc/started");
