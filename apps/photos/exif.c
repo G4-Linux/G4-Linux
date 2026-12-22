@@ -128,7 +128,8 @@ static gint64 exif_time(const char *s, const char *offset)
 	GTimeZone *tz = NULL;
 	int oh, om;
 	char sign;
-	if (offset && sscanf(offset, "%c%d:%d", &sign, &oh, &om) == 3 && (sign == '+' || sign == '-'))
+	if (offset && sscanf(offset, "%c%d:%d", &sign, &oh, &om) == 3 && (sign == '+' || sign == '-') &&
+	    oh >= 0 && oh <= 15 && om >= 0 && om <= 59)
 		tz = g_time_zone_new_offset((sign == '-' ? -1 : 1) * (oh * 3600 + om * 60));
 	else
 		tz = g_time_zone_new_local();   /* (no zone said: the camera's clock, taken as here) */
@@ -145,7 +146,7 @@ typedef void (*EntryFn)(const Tiff *T, const guint8 *e, guint16 tag, Exif *x, vo
 
 static void walk(const Tiff *T, guint32 off, EntryFn fn, Exif *x, void *u)
 {
-	if (off < 8 || off + 2 > T->n)
+	if (off < 8 || T->n < 10 || off > T->n - 2)   /* (off + 2 could pass 4 GB, and come round to 0) */
 		return;
 	int count = g16(T->t + off, T->be);
 	for (int i = 0; i < count && off + 2 + (gsize)(i + 1) * 12 <= T->n; i++) {
@@ -340,7 +341,7 @@ gboolean exif_read(const char *path, Exif *x)
 
 char *exif_exposure_words(double s)
 {
-	if (s <= 0)
+	if (!(s > 1e-9))       /* (1/s must fit an int) */
 		return NULL;
 	if (s < 0.5)
 		return g_strdup_printf("1/%d s", (int)floor(1 / s + .5));
