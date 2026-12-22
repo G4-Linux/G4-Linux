@@ -12,12 +12,54 @@
  *
  * It costs a program nothing until a switch: no timers, nothing watched but GTK's own settings. */
 #include <gtk/gtk.h>
+#include <gtk/gtk-a11y.h>
 #include <string.h>
 
 #define MARK "/* g4-appearance"
 
 static GtkCssProvider *colours;
 static char *at_start;   /* Gtk/ColorScheme as it was when this program started: its theme has those colours */
+
+/* ---- Names ----
+ * A button that shows only a picture has no name for a screen reader; its tooltip says what it is
+ * ("Reply All", or "Back (Cmd-[)": without the keys). GTK asks a control's class for its name, so this
+ * answers there, only when asked: nothing is looked up, or kept, in a program nobody asks. */
+static const char *(*widget_name)(AtkObject *), *(*button_name)(AtkObject *);
+
+static const char *tooltip_name(AtkObject *o, const char *own)
+{
+	GtkWidget *w = GTK_IS_ACCESSIBLE(o) ? gtk_accessible_get_widget(GTK_ACCESSIBLE(o)) : NULL;
+	if ((own && *own) || !w || !gtk_widget_get_has_tooltip(w))
+		return own;
+	char *tip = gtk_widget_get_tooltip_text(w);
+	if (!tip || !*tip) {
+		g_free(tip);
+		return own;
+	}
+	char *keys = g_strrstr(tip, " (");
+	if (keys && keys != tip && g_str_has_suffix(tip, ")"))
+		*keys = 0;
+	const char *had = g_object_get_data(G_OBJECT(o), "g4-tooltip-name");
+	if (!g_strcmp0(had, tip)) {
+		g_free(tip);
+		return had;
+	}
+	g_object_set_data_full(G_OBJECT(o), "g4-tooltip-name", tip, g_free);
+	return tip;
+}
+static const char *name_of_widget(AtkObject *o) { return tooltip_name(o, widget_name(o)); }
+static const char *name_of_button(AtkObject *o) { return tooltip_name(o, button_name(o)); }
+
+/* Before any control is made: each kind's class copies these from the one it is based on. (Kept: never unref'd.) */
+static void names_from_tooltips(void)
+{
+	AtkObjectClass *k = g_type_class_ref(GTK_TYPE_WIDGET_ACCESSIBLE);
+	widget_name = k->get_name;
+	k->get_name = name_of_widget;
+	k = g_type_class_ref(GTK_TYPE_BUTTON_ACCESSIBLE);
+	button_name = k->get_name;
+	k->get_name = name_of_button;
+}
 
 static gboolean g4_theme(GtkSettings *s)
 {
@@ -66,6 +108,7 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 {
 	(void)argc;
 	(void)argv;
+	names_from_tooltips();
 	GtkSettings *s = gtk_settings_get_default();
 	if (!s)
 		return;
