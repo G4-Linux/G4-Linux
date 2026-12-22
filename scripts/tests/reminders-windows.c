@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Reminders itself with nobody at it: its own window, in a home made here; its commands are given and its sheets answered while
  * other things happen, as a sync or a person in a hurry would have it. Run by scripts/tests/reminders-windows.sh, a scenario at a time. */
+#include <gtk/gtk.h>
+static GtkWidget *info;         /* (a window's pop-ups aren't among its children: the last one is kept as it opens) */
+#define gtk_popover_popup(p) (g_set_weak_pointer(&info, GTK_WIDGET(p)), gtk_popover_popup(p))
 #include "window.c"
 #include <glib/gstdio.h>
 #include <libical/ical.h>
@@ -91,6 +94,12 @@ static void list_gone(List *l)
 
 /* ---- The window ---- */
 
+static void collect(GtkWidget *wd, gpointer all)
+{
+	g_ptr_array_add(all, wd);
+	if (GTK_IS_CONTAINER(wd))
+		gtk_container_forall(GTK_CONTAINER(wd), collect, all);
+}
 
 static GtkWidget *sheet(void)
 {
@@ -137,6 +146,21 @@ static void pick(const char *uid)
 	}
 }
 
+/* The info's notes, typed. */
+static gboolean type_notes(const char *t)
+{
+	GPtrArray *all = g_ptr_array_new();
+	GtkWidget *v = NULL;
+	if (info)
+		collect(info, all);
+	for (guint i = 0; i < all->len; i++)
+		if (GTK_IS_TEXT_VIEW(all->pdata[i]) && gtk_widget_get_mapped(all->pdata[i]))
+			v = all->pdata[i];
+	g_ptr_array_free(all, TRUE);
+	if (v)
+		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v)), t, -1);
+	return v != NULL;
+}
 
 /* ---- The scenarios ---- */
 
@@ -272,6 +296,157 @@ static int s_list_chosen(int n) { return own_list(n, CHOSEN); }
 static int s_list_title(int n) { return own_list(n, IN_TITLE); }
 static int s_list_typing(int n) { return own_list(n, TYPING); }
 
+/* The info open, its notes just typed, and a command from the menu bar. */
+static int info_then(int n, const char *command)
+{
+	static int waited;
+	switch (n) {
+	case 0:
+		pick(milk);
+		from_menu("show-info");
+		return 1;
+	case 1:
+		if (!info || !type_notes("two litres"))
+			return 1;
+		from_menu(command);
+		return 2;
+	case 2:
+		return ++waited < 20 ? 2 : DONE;
+	}
+	return DONE;
+}
+
+static int notes_after(int n, const char *command, const char *what)
+{
+	int next = info_then(n, command);
+	if (next == DONE) {
+		check(kept("DESCRIPTION:two litres") == 1, what);
+		check(!busy() || focused_item(), "and changes from elsewhere are shown again");
+	}
+	return next;
+}
+
+static int s_view(int n) { return notes_after(n, "all", "another view while the info is open: its notes are kept"); }
+static int s_new(int n) { return notes_after(n, "new-reminder", "New Reminder while the info is open: its notes are kept"); }
+static int s_completed(int n) { return notes_after(n, "show-completed", "Show Completed while the info is open: its notes are kept"); }
+static int s_twice(int n) { return notes_after(n, "show-info", "Show Info again: its notes are kept"); }
+
+static int s_info_delete(int n)
+{
+	int next = info_then(n, "delete");
+	if (next == DONE)
+		check(!kept("SUMMARY:Milk") && kept("SUMMARY:Eggs") == 1, "Delete while the info is open: it goes, and only it");
+	return next;
+}
+
+static int s_info_close(int n)
+{
+	int next = info_then(n, "close");
+	return next == 2 ? ENDS : next;
+}
+
+/* A time typed in the info, with no Return after it, and Close. */
+static int s_info_time(int n)
+{
+	switch (n) {
+	case 0:
+		pick(milk);
+		from_menu("show-info");
+		return 1;
+	case 1: {
+		if (!info)
+			return 1;
+		g_autoptr(GPtrArray) all = g_ptr_array_new();
+		collect(info, all);
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_CHECK_BUTTON(all->pdata[i]) && !g_strcmp0(gtk_button_get_label(all->pdata[i]), "At a Time"))
+				gtk_toggle_button_set_active(all->pdata[i], TRUE);
+		/* (afresh: some of it was made again) */
+		g_ptr_array_set_size(all, 0);
+		collect(info, all);
+		for (guint i = 0; i < all->len; i++) {
+			double most = 0;
+			if (GTK_IS_SPIN_BUTTON(all->pdata[i]))
+				gtk_spin_button_get_range(all->pdata[i], NULL, &most);
+			if (most == 23) {
+				gtk_widget_grab_focus(all->pdata[i]);
+				gtk_entry_set_text(all->pdata[i], "4");
+			}
+		}
+		from_menu("close");
+		return 2;
+	}
+	}
+	return ENDS;
+}
+
+static void s_info_time_after(void) { check(kept("T040000") == 1, "Close after a time was typed in the info: it's kept"); }
+
+static void s_info_close_after(void) { check(kept("DESCRIPTION:two litres") == 1, "Close while the info is open: its notes are kept"); }
+
+/* A title just changed, with no Return after it, and a command from the menu bar. */
+static int title_then(int n, const char *command)
+{
+	static int waited;
+	switch (n) {
+	case 0:
+		pick(milk);
+		gtk_widget_grab_focus(selected_item()->entry);
+		gtk_entry_set_text(GTK_ENTRY(selected_item()->entry), "Milk and honey");
+		from_menu(command);
+		return 1;
+	case 1:
+		return ++waited < 10 ? 1 : DONE;
+	}
+	return DONE;
+}
+
+static int s_title_new(int n)
+{
+	int next = title_then(n, "new-reminder");
+	if (next == DONE)
+		check(kept("SUMMARY:Milk and honey") == 1, "New Reminder after a title was changed: the change is kept");
+	return next;
+}
+
+static int s_title_indent(int n)
+{
+	int next = title_then(n, "indent");
+	if (next == DONE)
+		check(kept("SUMMARY:Milk and honey") == 1, "Indent after a title was changed: the change is kept");
+	return next;
+}
+
+static int s_title_close(int n)
+{
+	int next = title_then(n, "close");
+	return next == 1 ? ENDS : next;
+}
+
+static void s_title_close_after(void) { check(kept("SUMMARY:Milk and honey") == 1, "Close after a title was changed: the change is kept"); }
+
+/* An alert's banner clicked while a title is being typed (g4-reminders --show UID). */
+static int s_show(int n)
+{
+	static int waited;
+	switch (n) {
+	case 0:
+		from_menu("new-reminder");
+		return 1;
+	case 1:
+		if (!focused_item())
+			return 1;
+		gtk_entry_set_text(GTK_ENTRY(focused_item()->entry), "Ring the plumber");
+		show_uid(report);
+		return 2;
+	case 2:
+		if (++waited < 10)
+			return 2;
+		check(kept("SUMMARY:Ring the plumber") == 1, "another one shown: the title being typed is kept");
+	}
+	return DONE;
+}
+
 /* Close while it asks. */
 static int s_close(int n)
 {
@@ -310,7 +485,11 @@ static const struct {
 } SCENARIOS[] = {
 	{"delete", s_delete, NULL}, {"ticked", s_ticked, NULL}, {"list", s_list, NULL}, {"rename", s_rename, NULL},
 	{"list-chosen", s_list_chosen, NULL}, {"list-title", s_list_title, NULL}, {"list-typing", s_list_typing, NULL},
-	{"close", s_close, NULL},
+	{"close", s_close, NULL}, {"view", s_view, NULL}, {"new", s_new, NULL}, {"completed", s_completed, NULL},
+	{"twice", s_twice, NULL}, {"info-delete", s_info_delete, NULL},
+	{"info-close", s_info_close, s_info_close_after}, {"info-time", s_info_time, s_info_time_after},
+	{"title-new", s_title_new, NULL}, {"title-indent", s_title_indent, NULL},
+	{"title-close", s_title_close, s_title_close_after}, {"show", s_show, NULL},
 };
 static guint now_at;
 

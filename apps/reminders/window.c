@@ -31,6 +31,7 @@ typedef struct {
 	gboolean show_list;
 	gboolean ticked;                /* a repeating one, just now: it's due its next time already */
 } Item;
+typedef struct Info Info;
 
 typedef struct {
 	GtkApplication *app;
@@ -39,7 +40,8 @@ typedef struct {
 	GtkWidget *title, *count, *items, *stack, *empty;
 	View view;
 	List *list;
-	gboolean show_completed, filling, reload_wanted, popover_open;
+	gboolean show_completed, filling, reload_wanted;
+	Info *info;                     /* the info, when it's open */
 	guint going;                    /* ticked reminders leaving the list in a moment */
 } Win;
 
@@ -97,7 +99,7 @@ static Item *focused_item(void)
  * wait for it. */
 static gboolean busy(void)
 {
-	if (w.popover_open)
+	if (w.info)
 		return TRUE;
 	Item *it = focused_item();
 	return it && (it->r->unsaved || g_strcmp0(gtk_entry_get_text(GTK_ENTRY(it->entry)), it->r->title));
@@ -398,11 +400,14 @@ static gboolean commit(Item *it)
 	return TRUE;
 }
 
-/* The title being typed is kept now, or an empty new one goes; the caller fills the list again. (Not left to the
- * keyboard moving elsewhere: there may be nowhere for it to go.) */
+static void settle_info(void);
+
+/* The title being typed is kept now, or an empty new one goes, and what's typed in the info is kept; the caller fills
+ * the list again. (Not left to the keyboard moving elsewhere: there may be nowhere for it to go.) */
 static void settle_typing(void)
 {
-	Item *it = w.popover_open ? NULL : focused_item();
+	settle_info();
+	Item *it = focused_item();
 	if (it)
 		commit(it);
 }
@@ -524,11 +529,11 @@ static gboolean on_ring_press(GtkWidget *wd, GdkEventButton *e, Item *it)
 
 /* ---- The info: everything else about a reminder ---- */
 
-typedef struct {
+struct Info {
 	Item *it;
-	GtkWidget *day, *time, *repeat, *date_button, *calendar, *hour, *minute, *notes, *flag;
+	GtkWidget *pop, *day, *time, *repeat, *date_button, *calendar, *hour, *minute, *notes, *flag;
 	gboolean setting;
-} Info;
+};
 
 static void info_save(Info *in)
 {
@@ -705,8 +710,16 @@ static void on_flag_toggled(GtkToggleButton *b, Info *in)
 	info_save(in);
 }
 
-static void on_info_closed(GtkPopover *p, Info *in)
+/* The info goes, and what's typed in it is kept; the caller fills the list again. (Not left to its "closed": that
+ * doesn't come when the window goes, or the row it's on.) */
+static void settle_info(void)
 {
+	Info *in = w.info;
+	if (!in)
+		return;
+	/* (a time typed, with no Return after it) */
+	gtk_spin_button_update(GTK_SPIN_BUTTON(in->hour));
+	gtk_spin_button_update(GTK_SPIN_BUTTON(in->minute));
 	Reminder *r = in->it->r;
 	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(in->notes));
 	GtkTextIter s, e;
@@ -717,10 +730,16 @@ static void on_info_closed(GtkPopover *p, Info *in)
 		r->notes = g_strdup(notes);
 		info_save(in);
 	}
-	w.popover_open = FALSE;
-	g_autofree char *uid = g_strdup(r->uid);
+	w.info = NULL;
+	g_signal_handlers_disconnect_by_data(in->pop, in);
+	gtk_widget_destroy(in->pop);
 	g_free(in);
-	gtk_widget_destroy(GTK_WIDGET(p));
+}
+
+static void on_info_closed(GtkPopover *p, Info *in)
+{
+	(void)p;
+	g_autofree char *uid = g_strdup(in->it->r->uid);
 	refresh(uid);
 }
 
@@ -743,7 +762,7 @@ static void show_info(Item *it)
 	Reminder *r = it->r;
 	Info *in = g_new0(Info, 1);
 	in->it = it;
-	GtkWidget *pop = gtk_popover_new(it->info);
+	GtkWidget *pop = in->pop = gtk_popover_new(it->info);
 	gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_RIGHT);
 	add_class(pop, "rem-info-pop");
 	GtkWidget *g = gtk_grid_new();
@@ -849,7 +868,7 @@ static void show_info(Item *it)
 	g_signal_connect(pop, "closed", G_CALLBACK(on_info_closed), in);
 	gtk_container_add(GTK_CONTAINER(pop), g);
 	gtk_widget_show_all(g);
-	w.popover_open = TRUE;
+	w.info = in;
 	gtk_popover_popup(GTK_POPOVER(pop));
 }
 
@@ -889,7 +908,13 @@ static Item *selected_item(void)
 	return it && it->r ? it : NULL;
 }
 
-static void cmd_info(void) { show_info(selected_item()); }
+static void cmd_info(void)
+{
+	if (w.info)     /* (it's open: done with it) */
+		refresh(NULL);
+	else
+		show_info(selected_item());
+}
 
 static void cmd_flag(void)
 {
@@ -913,6 +938,7 @@ static void cmd_complete(void)
 
 static void cmd_delete(void)
 {
+	settle_info();
 	Item *it = selected_item();
 	if (!it)
 		return;
@@ -1000,6 +1026,7 @@ static void cmd_new_reminder(void)
 	Item *it = selected_item();
 	if (it && it->r->unsaved)
 		return;
+	settle_typing();
 	new_reminder_after(NULL);
 }
 
@@ -1386,6 +1413,7 @@ static void fill_items(const char *select, gboolean focus_it)
 
 static void refresh(const char *select)
 {
+	settle_typing();
 	Item *it = select ? NULL : selected_item();
 	g_autofree char *keep = select ? g_strdup(select) : it ? g_strdup(it->r->uid) : NULL;
 	/* A title that had the keyboard has it again after. */
@@ -1559,7 +1587,7 @@ static void view_flagged(void) { show_view(V_FLAGGED, NULL); }
 static void undo(gboolean redo)
 {
 	Item *it = focused_item();
-	if (w.popover_open) {
+	if (w.info) {
 		gtk_widget_error_bell(GTK_WIDGET(w.win));
 		return;
 	}
@@ -1779,10 +1807,7 @@ static void settings_save(void)
 static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 {
 	(void)wd; (void)e; (void)u;
-	/* A title being typed is kept. */
-	Item *it = selected_item();
-	if (it && it->r && gtk_widget_has_focus(it->entry))
-		commit(it);
+	settle_typing();
 	settings_save();
 	return FALSE;
 }
