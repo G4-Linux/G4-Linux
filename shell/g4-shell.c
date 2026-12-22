@@ -1866,7 +1866,7 @@ static double redrawn_at;
 static void dock_frame(void)
 {
 	redrawn_at = g_get_monotonic_time() / 1e6;
-	tag_item = hover;
+	tag_item = kn_dock_item >= 0 ? kn_dock_item : hover;
 	shape_dock();
 	redraw_dock();
 }
@@ -1920,7 +1920,8 @@ static void dock_follow(double ex)
 static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
-	dock_follow(e->x);
+	if (kn_dock_item < 0)                   /* (the keyboard has the Dock, and the grab sends the pointer here from anywhere) */
+		dock_follow(e->x);
 	return FALSE;
 }
 
@@ -1939,7 +1940,7 @@ static void dock_unfollow(void)
 static gboolean on_dock_leave(GtkWidget *w, GdkEventCrossing *e, gpointer u)
 {
 	(void)w; (void)u;
-	if (e->detail == GDK_NOTIFY_INFERIOR) return FALSE;
+	if (e->detail == GDK_NOTIFY_INFERIOR || kn_dock_item >= 0) return FALSE;
 	dock_unfollow();
 	return FALSE;
 }
