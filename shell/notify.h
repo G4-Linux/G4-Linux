@@ -235,7 +235,7 @@ static GdkPixbuf *note_image_data(GVariant *v)
 	g_variant_get(v, "(iiibii@ay)", &w, &h, &rs, &alpha, &bits, &ch, &data);
 	gsize len = g_variant_get_size(data);
 	if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || bits != 8 || ch != (alpha ? 4 : 3) ||
-	    rs < w * ch || (gsize)rs * (h - 1) + (gsize)w * ch > len)
+	    rs < w * ch || (guint64)rs * (h - 1) + (guint64)w * ch > len)      /* (64 bits: a rowstride of 256 MB comes round to 0 in 32) */
 		return NULL;
 	GBytes *b = g_bytes_new(g_variant_get_data(data), len);
 	GdkPixbuf *p = gdk_pixbuf_new_from_bytes(b, GDK_COLORSPACE_RGB, alpha, 8, w, h, rs);

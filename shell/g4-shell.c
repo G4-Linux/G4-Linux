@@ -608,9 +608,9 @@ static cairo_surface_t *icon_of_window(Window w)
 	unsigned long n, *v = prop(w, "_NET_WM_ICON", &n);
 	unsigned long *best = NULL;
 	for (unsigned long i = 0; v && i + 2 < n && v[i] && v[i + 1];) {
-		unsigned long size = v[i] * v[i + 1];
-		if (i + 2 + size > n)
+		if (v[i + 1] > (n - i - 2) / v[i])      /* more than is there (the sizes multiplied can pass 32 bits) */
 			break;
+		unsigned long size = v[i] * v[i + 1];
 		if (!best || (v[i] > best[0] && best[0] < 64) || (v[i] < best[0] && v[i] >= 48))
 			best = v + i;
 		i += 2 + size;
