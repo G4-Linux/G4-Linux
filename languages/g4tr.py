@@ -42,7 +42,7 @@ NEVER = re.compile(r'''^(g_print|g_printerr|printf|fprintf|perror|g_warning|g_me
  gtk_style_context_\w+|gtk_css_\w+|gtk_widget_set_name|gtk_widget_class_\w+|gtk_image_\w+|gtk_icon_\w+|gtk_window_set_icon_name|
  gtk_window_set_role|gtk_window_set_wmclass|gtk_stack_set_visible_child_name|gtk_builder_\w+|gdk_\w+|cairo_\w+|pango_font_\w+|pango_attr_\w+|
  sqlite3_\w+|sql\w*|XInternAtom|XSetClassHint|glGetUniformLocation|gl\w+|assert|CHECK|TEST|check|ok|expect\w*|dlsym|dlopen|setlocale|
- say|note|debug|dbg|trace|vlog|XStoreName|dprintf|sfmt|kc_set|put_secret|secret_\w+|soup_\w+|strlen|memcpy|sizeof|is_\w+_name|file_says|taglib_\w+|
+ kv|kv_num|text_value|text_number|item_named|say|note|debug|dbg|trace|vlog|XStoreName|dprintf|sfmt|kc_set|put_secret|secret_\w+|soup_\w+|strlen|memcpy|sizeof|is_\w+_name|file_says|taglib_\w+|
  TAGLIB_\w+|icalproperty_\w+|strftime|g_date_time_format|gtk_source_print_\w+|NO|
  sui_class|sui_icon|sui_data|sui_sys|say_run|css_class|add_class|snd_\w+|mpv_\w+|curl_\w+|xml\w+|strftime_raw|__attribute__|_Pragma|G_DEFINE\w*
 )$''', re.X)
@@ -78,7 +78,7 @@ def tokens(src):
     return out
 
 class Lit:
-    __slots__ = ('text', 'start', 'end', 'line', 'call', 'arg', 'mark', 'init', 'func', 'glue', 'calls', 'markargs', 'nxt', 'menu', 'help', 'static', 'markname', 'markarg')
+    __slots__ = ('text', 'start', 'end', 'line', 'call', 'arg', 'mark', 'init', 'func', 'glue', 'calls', 'markargs', 'nxt', 'menu', 'help', 'static', 'key', 'markname', 'markarg')
 
 def unescape(s):
     def r(m):
@@ -157,6 +157,9 @@ def literals(src):
         b0 = i - 1
         while b0 >= 0 and sig[b0][1] not in (';', '{', '}'): b0 -= 1
         L.static = any(t[1] == 'static' for t in sig[b0 + 1:i]) and '=' in [t[1] for t in sig[b0 + 1:i]]
+        # what it's kept as: a settings file's group or key stays the same in every language
+        eq = next((k for k in range(i - 1, b0, -1) if sig[k][1] == '='), b0)
+        L.key = eq > b0 + 1 and sig[eq - 1][1] in ('group', 'key', 'section') and bool(L.calls)
         # the marks' other strings (a context, the plural)
         L.markname = stack[-1][1] if stack and stack[-1][1] in MARKS else None
         L.markarg = stack[-1][2] if stack else 0
@@ -197,7 +200,7 @@ def verdict(L):
     if L.help: return None
     if L.menu: return None      # (a menu's table: g4menu.h translates it, extract finds it)
     if any(NEVER.match(c) for c in L.calls[-1:]): return None
-    if any(c in MARKS for c in L.calls): return None
+    if L.key or any(c in MARKS for c in L.calls): return None
     t = L.text
     if machine(t): return None
     a = SHOWS.get(L.call)

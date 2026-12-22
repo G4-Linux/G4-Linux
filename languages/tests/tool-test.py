@@ -34,6 +34,8 @@ for what, src, want in (
     ('--help\'s words', 'static const GOptionEntry E[] = {{"new", 0, 0, G_OPTION_ARG_NONE, 0, "Start a new note", 0}};', None),
     ('Windows\' name for a time zone', 'static const char *z[] = {"New Zealand Standard Time"};', None),
     ('a font\'s name', 'static const char *t[] = {"Lucida Grande", "SF Pro Text", "DejaVu Sans"};', None),
+    ('a settings file\'s group', 'void f(void){ char *key = k(), *group = g_strdup_printf("Folder %d", n); }', None),
+    ('a sensor file\'s key', 'void f(void){ x = text_number(info, "AC Power", 1); }', None),
     ('left alone when asked', 'void f(void){ gtk_label_new("Inter"); /* no-tr */ }', None),
     ('a menu table', 'static const G4Menu M[] = {{"Save Tape As", "win.save", "<Primary>s"}};', None)):
     ok(what, marked(src), want or src)
