@@ -160,6 +160,9 @@ def literals(src):
         # what it's kept as: a settings file's group or key stays the same in every language
         eq = next((k for k in range(i - 1, b0, -1) if sig[k][1] == '='), b0)
         L.key = eq > b0 + 1 and sig[eq - 1][1] in ('group', 'key', 'section') and bool(L.calls)
+        # (or by way of a variable: g = "Desktop Entry"; g_key_file_get_string(k, g, ...))
+        if eq > b0 + 1 and re.match(r'\w+$', sig[eq - 1][1]):
+            L.key = L.key or bool(re.search(r'\b(?:g_key_file_\w+|kv|kv_num|text_value|text_number|item_named)\((?:[^;"]|"[^"]*")*?\b%s\b' % sig[eq - 1][1], src[L.end:L.end + 3000]))
         # the marks' other strings (a context, the plural)
         L.markname = stack[-1][1] if stack and stack[-1][1] in MARKS else None
         L.markarg = stack[-1][2] if stack else 0
