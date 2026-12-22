@@ -40,6 +40,8 @@ char *file_load(const char *path, Enc force, gsize *len, Format *fmt, GError **e
 /* Write the text (UTF-8, \n line ends) to the file in the format. A character the
  * encoding has no room for is G_CONVERT_ERROR_ILLEGAL_SEQUENCE. */
 gboolean file_save(const char *path, const char *text, gsize len, const Format *fmt, GError **error);
+/* Write the file, as it is: through a link, with the permissions and tags it had. */
+gboolean file_write(const char *path, const char *data, gsize n, GError **error);
 const char *enc_name(Enc e);    /* "Western (Mac Roman)" */
 const char *enc_short(Enc e);   /* "Mac Roman" */
 const char *eol_name(Eol e);    /* "Windows (CRLF)" */
@@ -80,6 +82,8 @@ void rich_free(Rich *r, gboolean plain);
 /* Is it RTF? By its first bytes, or with none read, its name. */
 gboolean rich_is_rtf(const char *path, const char *head, gsize len);
 gboolean rich_load(Rich *r, const char *data, gsize len, GError **error);
+/* Did the file read have parts that aren't kept (tables, pictures, notes, links)? */
+gboolean rich_lost(Rich *r);
 char *rich_save(Rich *r, gsize *len);
 /* "bold", "italic", "underline", "strikethrough", "bigger", "smaller" (on the selection, or
  * what's typed next), "left", "centre", "right", "justify", "bullets", "numbers", "no-list"

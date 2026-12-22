@@ -60,6 +60,7 @@ struct Rich {
 	gboolean listed;                /* ...all of them (listed once the window is up, or the pointer reaches it) */
 	guint list_id;
 	int updating, applying, loading;
+	gboolean lost;                  /* the file has parts that aren't kept (rich_lost) */
 	gboolean joined;                /* a deletion ran two paragraphs together */
 	gboolean typing_set;            /* what's typed next: chosen with nothing selected */
 	CharFmt typing;
@@ -1549,6 +1550,7 @@ typedef struct {
 	int font_n;             /* the font table entry being read */
 	GString *font_name;
 	int red, green, blue;
+	gboolean lost;          /* a table, a picture, a note...: only their words are read, or nothing */
 } Rtf;
 
 static const char *mono_family(const char *name)
@@ -1712,8 +1714,20 @@ static gboolean skipped_destination(const char *w)
 	return FALSE;
 }
 
+/* What somebody would miss, if the file were written again without it. */
+static gboolean missed(const char *w)
+{
+	static const char *const d[] = {"trowd", "pict", "object", "shp", "header", "headerl", "headerr", "footer", "footerl", "footerr",
+					"footnote", "annotation", "fldinst"};
+	for (guint i = 0; i < G_N_ELEMENTS(d); i++)
+		if (!strcmp(w, d[i]))
+			return TRUE;
+	return FALSE;
+}
+
 static void control(Rtf *t, RState *s, const char *w, gboolean has_n, int n)
 {
+	t->lost = t->lost || missed(w);
 	if (s->dest == 3) {
 		if (!strcmp(w, "red")) t->red = n;
 		else if (!strcmp(w, "green")) t->green = n;
@@ -1748,7 +1762,8 @@ static void control(Rtf *t, RState *s, const char *w, gboolean has_n, int n)
 		t->have_upper = FALSE;
 	} else if (!strcmp(w, "deff")) t->deff = n;
 	else if (!strcmp(w, "par") || !strcmp(w, "line") || !strcmp(w, "sect") || !strcmp(w, "page")) put(t, s, '\n');
-	else if (!strcmp(w, "tab")) put(t, s, '\t');
+	else if (!strcmp(w, "tab") || !strcmp(w, "cell")) put(t, s, '\t');
+	else if (!strcmp(w, "row")) put(t, s, '\n');
 	else if (!strcmp(w, "bullet")) put(t, s, 0x2022);
 	else if (!strcmp(w, "emdash")) put(t, s, 0x2014);
 	else if (!strcmp(w, "endash")) put(t, s, 0x2013);
@@ -1945,6 +1960,8 @@ static void tidy_lists(Rich *r)
 	}
 }
 
+gboolean rich_lost(Rich *r) { return r->lost; }
+
 gboolean rich_load(Rich *r, const char *data, gsize len, GError **error)
 {
 	Rtf t;
@@ -1968,6 +1985,7 @@ gboolean rich_load(Rich *r, const char *data, gsize len, GError **error)
 	}
 	/* (the colour table's first entry, before its first ';', is the document's own: "") */
 	rtf_parse(&t, data, data + len);
+	r->lost = t.lost;
 
 	r->loading++;
 	gtk_text_buffer_set_text(r->buf, t.text->str, (int)t.text->len);

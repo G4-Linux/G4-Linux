@@ -40,9 +40,11 @@ typedef struct {
 	Format fmt;
 	gboolean exists;                        /* the file is on disk */
 	gboolean readonly, big, asking;
+	gboolean lossy;                         /* the file has parts that saving leaves out (rich_lost) */
 	gboolean loading, dying;
 	gboolean replaced;                      /* the find bar says how many were replaced */
 	gint64 mtime;                           /* the file's, when read or last saved */
+	gint64 unread;                          /* the file's, when it couldn't be read again: tried once, and said once */
 	guint lang_id, feed_id;
 	char *feed;                             /* a big file's text, going into the window */
 	gsize feed_len, feed_at;
@@ -512,6 +514,7 @@ static gboolean doc_read_rich(Doc *d, const char *path, GtkWindow *parent)
 	rich_on(d);
 	gtk_source_buffer_begin_not_undoable_action(d->buf);
 	gboolean ok = len == 0 || rich_load(d->rich, data, len, &err);
+	d->lossy = ok && len && rich_lost(d->rich);
 	if (len == 0)
 		gtk_text_buffer_set_text(tb(d), "", 0);
 	gtk_source_buffer_end_not_undoable_action(d->buf);
@@ -574,7 +577,7 @@ struct Load {
 	gsize len;
 	Format fmt;
 	gboolean big, fresh, was_untitled;
-	gint64 started;
+	gint64 started, was;    /* (was: the time of the file that's in the window now) */
 };
 
 static void load_free(gpointer data)
@@ -689,6 +692,8 @@ static void load_done(GObject *src, GAsyncResult *res, gpointer data)
 			g_free(d->name);
 			d->name = untitled_name();
 			d->exists = FALSE;
+		} else {
+			d->mtime = l->was;
 		}
 		doc_title(d);
 		doc_status(d);
@@ -738,6 +743,7 @@ static gboolean doc_open(Doc *d, const char *path, Enc force, int line, gboolean
 	l->fresh = fresh;
 	l->was_untitled = d->path == NULL;
 	l->started = g_get_monotonic_time();
+	l->was = d->mtime;
 	d->pending = l;
 	set_path(d, path);
 	d->exists = TRUE;
@@ -764,7 +770,7 @@ static gboolean doc_write(Doc *d, const char *path)
 		gsize len = 0;
 		g_autofree char *rtf = rich_save(d->rich, &len);
 		g_autoptr(GError) err = NULL;
-		if (!g_file_set_contents(path, rtf, (gssize)len, &err)) {
+		if (!file_write(path, rtf, len, &err)) {
 			g_autofree char *name = g_filename_display_basename(path);
 			g_autofree char *what = g_strdup_printf(_("The document “%s” couldn't be saved."), name);
 			tell(d->win, what, err->message);
@@ -794,6 +800,7 @@ static gboolean doc_write(Doc *d, const char *path)
 	}
 	gtk_text_buffer_set_modified(tb(d), FALSE);
 	d->exists = TRUE;
+	d->lossy = FALSE;
 	d->mtime = file_mtime(path);
 	d->readonly = access(path, W_OK) != 0;
 	add_recent(path);
@@ -871,10 +878,30 @@ static gboolean doc_save_as(Doc *d)
 
 static gboolean doc_save(Doc *d)
 {
-	if (d->loading)
+	if (d->loading || d->asking)
 		return FALSE;
 	if (!d->path)
 		return doc_save_as(d);
+	gint64 now = file_mtime(d->path);
+	if (d->exists && now && now != d->mtime) {
+		g_autofree char *what = g_strdup_printf(_("“%s” was changed by another program."), d->name);
+		d->asking = TRUE;
+		int r = ask(d->win, what, _("Saving puts your version in place of the one on the disk."),
+			    _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Save Anyway"), GTK_RESPONSE_ACCEPT, NULL);
+		d->asking = FALSE;
+		if (r != GTK_RESPONSE_ACCEPT)
+			return FALSE;
+		gtk_widget_hide(d->info);
+	}
+	if (d->rich && d->lossy) {
+		g_autofree char *what = g_strdup_printf(_("“%s” has parts that Text can't keep: a table, a picture, a note or a link."), d->name);
+		d->asking = TRUE;
+		int r = ask(d->win, what, _("Saving leaves only their words, or nothing. To keep this file as it is, use Save As and another name."),
+			    _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Save Anyway"), GTK_RESPONSE_ACCEPT, NULL);
+		d->asking = FALSE;
+		if (r != GTK_RESPONSE_ACCEPT)
+			return FALSE;
+	}
 	return doc_write(d, d->path);
 }
 
@@ -928,6 +955,7 @@ static void reload(Doc *d)
 	GtkTextIter it;
 	gtk_text_buffer_get_iter_at_mark(tb(d), &it, gtk_text_buffer_get_insert(tb(d)));
 	g_autofree char *path = g_strdup(d->path);
+	d->unread = file_mtime(path);   /* (first: a message that it can't be read brings on_active() again when it goes) */
 	doc_open(d, path, ENC_AUTO, gtk_text_iter_get_line(&it), FALSE, d->win);
 	gtk_widget_hide(d->info);
 }
@@ -950,7 +978,7 @@ static void on_active(GObject *o, GParamSpec *p, Doc *d)
 	if (!gtk_window_is_active(d->win) || !d->path || !d->exists || d->asking || d->loading)
 		return;
 	gint64 now = file_mtime(d->path);
-	if (!now || now == d->mtime)
+	if (!now || now == d->mtime || now == d->unread)
 		return;
 	if (!edited(d)) {
 		reload(d);
