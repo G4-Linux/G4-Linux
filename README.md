@@ -240,6 +240,9 @@ G4 Linux stands on other people's work, and some of it is G4 work in its own rig
   scaling) and the dav1d AV1 kernels are theirs, taken as published with each author kept.
   Their FFmpeg set also carries ports of PowerVLC's patches (github.com/Olsro/powervlc).
 - **Gentoo**, whose PowerPC packages and tools build every G4 Linux image.
+- **The English dictionaries** that spelling is checked with are kept by Marco A.G. Pinto,
+  on the work of Kevin Atkinson, David Bartlett, Brian Kelk, Andrew Brown and many others:
+  https://proofingtoolgui.org.
 - **Linux, Mesa, WebKitGTK, GTK** and the thousands of upstream projects G4 Linux installs.
 
 ## Licence

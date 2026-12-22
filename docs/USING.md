@@ -170,6 +170,18 @@ Everything is on the disc and in the Applications folder:
   search plugins (Search plugins… ▸ Check for updates).
 - **Chat**: WeeChat for IRC. **MuPDF** for PDFs.
 
+## Spelling
+
+Mail, Notes, Stickies, Reminders, Calendar and Contacts check your spelling as you
+write: a word that isn't known gets a red line when it's finished. Right-click it for
+other spellings, or to keep it: **Ignore Spelling** for now, **Learn Spelling** for good.
+Command-; goes to the next one. Nothing is ever changed by itself.
+
+English is checked as it's written where you live: Australia, Britain, Canada, New
+Zealand (with te reo Māori's words, whānau or whanau), South Africa or the United States. With
+G4 Linux in another language there's no list of words yet, so nothing is checked. To turn
+it off, right-click where you write and choose **Check Spelling While Typing**.
+
 ## Wallpapers
 
 **Wallpaper…** in the G4 menu shows them all. **Get More Wallpapers**
@@ -187,6 +199,15 @@ USB drives and discs appear in Files by themselves: NTFS (Windows), HFS+
 Ask on the [Discussions](https://github.com/G4-Linux/G4-Linux/discussions),
 or report a problem in [Issues](https://github.com/G4-Linux/G4-Linux/issues).
 A hardware report for your model helps everyone.
+
+## Thanks
+
+- **Marco A.G. Pinto** keeps the English dictionaries that spelling is checked with, built
+  on the work of Kevin Atkinson, David Bartlett, Brian Kelk, Andrew Brown and many others:
+  [proofingtoolgui.org](https://proofingtoolgui.org). Their licence is in
+  `/usr/share/g4linux/words-credits.txt`.
+- Everybody else whose work G4 Linux stands on is in the
+  [README](https://github.com/G4-Linux/G4-Linux#thanks).
 
 ## Helping
 

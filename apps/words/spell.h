@@ -50,8 +50,13 @@ static char *spell_own_path(void)
 static guint8 spell_langs(void)
 {
 	const char *l = g_getenv("G4_SPELL_LANG");
-	if (!l)
-		l = setlocale(LC_MESSAGES, NULL);
+	if (!l) {
+		/* (what was chosen, not setlocale's word for it: for a language with no locale installed that's "C") */
+		l = g_get_language_names()[0];
+		const char *here = setlocale(LC_MESSAGES, NULL);
+		if (!strcmp(l, "en") && here && g_str_has_prefix(here, "en_"))
+			l = here;
+	}
 	if (!l || !strcmp(l, "C") || !strcmp(l, "POSIX") || g_str_has_prefix(l, "C."))
 		return SPELL_US;
 	if (strncmp(l, "en", 2))

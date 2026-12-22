@@ -277,6 +277,34 @@ static void typing(void)
 	turn();
 }
 
+/* The menu of somebody with that language: how many lines are ours. (A program of its own: the language is asked once.) */
+static int menu_lines(void)
+{
+	GtkWidget *v = g_object_ref_sink(gtk_text_view_new()), *menu = g_object_ref_sink(gtk_menu_new());
+	spell_attach(GTK_TEXT_VIEW(v));
+	g_signal_emit_by_name(v, "populate-popup", menu);
+	g_autoptr(GPtrArray) items = menu_items(menu);
+	return (int)items->len;
+}
+
+static void languages(const char *self)
+{
+	static const struct { const char *language, *lang; gboolean checked; } who[] = {
+		{"fr_FR.UTF-8:fr", "fr_FR.UTF-8", FALSE}, {"de", "en_NZ.UTF-8", FALSE}, {"", "mi_NZ.UTF-8", FALSE},
+		{"", "xx_XX.UTF-8", FALSE}, {"", "en_NZ.UTF-8", TRUE}, {"en_US.UTF-8:en", "en_NZ.UTF-8", TRUE}, {"", "C.UTF-8", TRUE},
+	};
+	for (guint i = 0; i < G_N_ELEMENTS(who); i++) {
+		g_auto(GStrv) env = g_get_environ();
+		env = g_environ_unsetenv(g_environ_unsetenv(env, "G4_SPELL_LANG"), "LC_ALL");
+		env = g_environ_setenv(g_environ_setenv(env, "LANG", who[i].lang, TRUE), "LANGUAGE", who[i].language, TRUE);
+		env = g_environ_unsetenv(env, "LC_MESSAGES");
+		char *argv[] = {(char *)self, "--menu", NULL};
+		g_autofree char *out = NULL;
+		g_spawn_sync(NULL, argv, env, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL, NULL);
+		CHECK(out && (atoi(out) > 0) == who[i].checked, "%s, %s: %s lines in the menu", who[i].language, who[i].lang, out ? out : "no");
+	}
+}
+
 int main(int argc, char **argv)
 {
 	setlocale(LC_ALL, "");
@@ -306,6 +334,11 @@ int main(int argc, char **argv)
 		printf("a menu's guesses: %.1f ms\n", (double)(cpu_us() - t) / 20000);
 		return 0;
 	}
+	if (argc > 1 && !strcmp(argv[1], "--menu")) {
+		if (gtk_init_check(&argc, &argv))
+			printf("%d\n", menu_lines());
+		return 0;
+	}
 	g_autofree char *home = g_dir_make_tmp("spell-XXXXXX", NULL);
 	g_setenv("XDG_CONFIG_HOME", home, TRUE);
 	if (!spell_available()) {
@@ -313,9 +346,10 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	words();
-	if (gtk_init_check(&argc, &argv))
+	if (gtk_init_check(&argc, &argv)) {
+		languages(argv[0]);
 		typing();
-	else
+	} else
 		g_print("NOT TESTED: typing (no display)\n");
 	g_print("spell: %d passed, %d failed\n", passes, fails);
 	return fails ? 1 : 0;
