@@ -240,8 +240,11 @@ void rule_set(icalcomponent *master, const RepeatRule *r, gboolean allday);
 
 typedef enum { SCOPE_ALL, SCOPE_ONE, SCOPE_FUTURE } Scope;
 /* The VEVENT to change for this occurrence and scope: the master, an override (made
- * if need be) or a new series split from the old (made, and returned in *split). */
-icalcomponent *occ_target(Occ *o, Scope s, Event **split);
+ * if need be) or a new series split from the old (made, and returned in *split).
+ * NULL: it can't be done, and the event is as it was. */
+icalcomponent *occ_target(Occ *o, Scope s, Event **split, GError **err);
+/* Saves what occ_target() gave: O's event, and the new series if there is one. */
+gboolean occ_save(Event *e, Event *split, GError **err);
 /* Delete one occurrence, those from it on, or all. */
 gboolean occ_delete(Occ *o, Scope s, GError **err);
 

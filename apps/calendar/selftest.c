@@ -7,8 +7,10 @@
 #include "cal.h"
 #include <glib/gstdio.h>
 
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 
 static int passed, failed;
 
@@ -62,6 +64,80 @@ static gboolean holds(const char *path, const char *text)
 {
 	g_autofree char *now = NULL;
 	return g_file_get_contents(path, &now, NULL, NULL) && strstr(now, text);
+}
+
+/* From here on no file can be written, as when the disk is full; or again they can. */
+static void full_disk(gboolean full)
+{
+	struct rlimit l;
+	getrlimit(RLIMIT_FSIZE, &l);
+	l.rlim_cur = full ? 0 : l.rlim_max;
+	signal(SIGXFSZ, SIG_IGN);
+	setrlimit(RLIMIT_FSIZE, &l);
+}
+
+static int times_of(const char *uid)
+{
+	g_autoptr(GArray) all = store_range(day_start(2027, 8, 1), day_start(2027, 9, 1), TRUE);
+	int n = 0;
+	for (guint i = 0; i < all->len; i++)
+		n += !g_strcmp0(g_array_index(all, Occ, i).ev->uid, uid) || !g_strcmp0(g_array_index(all, Occ, i).summary, "Daily");
+	return n;
+}
+
+static Occ on_the_sixth(const char *uid)
+{
+	Occ o = {.ev = event_find_uid(uid)};
+	o.start = o.rid = day_at(day_start(2027, 8, 6), 9 * 60);
+	o.end = o.start + 3600;
+	return o;
+}
+
+/* A change that can't be saved: nothing of it is left, for a later save to write. */
+static void full_tests(Calendar *c)
+{
+	gint64 s = day_at(day_start(2027, 8, 2), 9 * 60);
+	Event *e = event_new(c, s, s + 3600, FALSE, "Daily");
+	RepeatRule r = {.repeat = REPEAT_DAILY, .ends = ENDS_COUNT, .count = 8};
+	rule_set(event_master(e), &r, FALSE);
+	event_save(e, NULL);
+	step();
+	g_autofree char *uid = g_strdup(e->uid), *path = g_build_filename(c->dir, e->file, NULL);
+	gboolean eight = times_of(uid) == 8;
+
+	Occ o = on_the_sixth(uid);
+	Event *split = NULL;
+	GError *err = NULL;
+	full_disk(TRUE);
+	gboolean saved = occ_target(&o, SCOPE_FUTURE, &split, &err) && occ_save(o.ev, split, &err);
+	full_disk(FALSE);
+	step();
+	check("this and those after, with a full disk: it isn't done, and that's said", eight && !saved && err);
+	g_clear_error(&err);
+	check("and the series goes on", times_of(uid) == 8);
+	event_save(event_find_uid(uid), NULL);
+	check("in its file too", holds(path, "COUNT=8"));
+
+	/* the disk is full once the new series is there */
+	o = on_the_sixth(uid);
+	saved = occ_target(&o, SCOPE_FUTURE, &split, &err) != NULL;
+	full_disk(TRUE);
+	saved = saved && occ_save(o.ev, split, &err);
+	full_disk(FALSE);
+	step();
+	check("nor are they there twice", !saved && err && times_of(uid) == 8);
+	g_clear_error(&err);
+
+	o = on_the_sixth(uid);
+	full_disk(TRUE);
+	saved = occ_delete(&o, SCOPE_ONE, &err);
+	full_disk(FALSE);
+	step();
+	event_save(event_find_uid(uid), NULL);
+	check("one that couldn't be deleted is still there", !saved && err && times_of(uid) == 8 && !holds(path, "EXDATE"));
+	g_clear_error(&err);
+	event_delete(event_find_uid(uid), NULL);
+	step();
 }
 
 /* Undo, when Mail or a sync has written since. */
@@ -150,7 +226,7 @@ int self_test(void)
 
 	/* Only 15 March: at 11, and renamed. */
 	Occ o = *find_on(a, 2027, 3, 15);
-	icalcomponent *t = occ_target(&o, SCOPE_ONE, NULL);
+	icalcomponent *t = occ_target(&o, SCOPE_ONE, NULL, NULL);
 	icalcomponent_set_summary(t, "Moved");
 	gint64 ns = day_at(day_start(2027, 3, 15), 11 * 60);
 	icalproperty *p = icalcomponent_get_first_property(t, ICAL_DTSTART_PROPERTY);
@@ -176,7 +252,7 @@ int self_test(void)
 	/* From 5 April on: at 2 pm. */
 	o = *find_on(a, 2027, 4, 5);
 	Event *split = NULL;
-	t = occ_target(&o, SCOPE_FUTURE, &split);
+	t = occ_target(&o, SCOPE_FUTURE, &split, NULL);
 	ns = day_at(day_start(2027, 4, 5), 14 * 60);
 	p = icalcomponent_get_first_property(t, ICAL_DTSTART_PROPERTY);
 	set_prop_time(p, ns, FALSE);
@@ -221,7 +297,7 @@ int self_test(void)
 	/* An all-day event moved a day by dragging. */
 	Event *ad = event_new(c, day_start(2027, 5, 10), day_start(2027, 5, 11), TRUE, "Day off");
 	Occ ao = {.ev = ad, .start = ad->start, .end = ad->end, .allday = TRUE};
-	icalcomponent *at = occ_target(&ao, SCOPE_ALL, NULL);
+	icalcomponent *at = occ_target(&ao, SCOPE_ALL, NULL, NULL);
 	set_prop_time(icalcomponent_get_first_property(at, ICAL_DTSTART_PROPERTY), day_start(2027, 5, 11), TRUE);
 	set_prop_time(icalcomponent_get_first_property(at, ICAL_DTEND_PROPERTY), day_start(2027, 5, 12), TRUE);
 	event_save(ad, NULL);
@@ -306,6 +382,7 @@ int self_test(void)
 		e = event_find_uid(uid);
 		check("and back", e && e->cal == other && event_move_to(e, c, NULL) && g_file_test(path, G_FILE_TEST_EXISTS));
 		undo_tests(c, other);
+		full_tests(c);
 		vdir_delete(dir2, NULL);
 		store_rescan();
 		e = event_find_uid(uid);

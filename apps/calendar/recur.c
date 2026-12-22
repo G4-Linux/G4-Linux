@@ -493,15 +493,17 @@ static void end_before(icalcomponent *root, icalcomponent *m, gint64 rid)
 	g_ptr_array_free(gone, TRUE);
 }
 
-icalcomponent *occ_target(Occ *o, Scope s, Event **split)
+icalcomponent *occ_target(Occ *o, Scope s, Event **split, GError **err)
 {
 	if (split)
 		*split = NULL;
 	Event *e = o->ev;
 	icalcomponent *root = event_root(e);
 	icalcomponent *m = root ? master_of(root) : NULL;
-	if (!m)
+	if (!m) {
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The event couldn't be read."));
 		return NULL;
+	}
 	if (!e->recurs || s == SCOPE_ALL || (s == SCOPE_FUTURE && o->rid <= e->start))
 		return m;
 	icalproperty *ps = icalcomponent_get_first_property(m, ICAL_DTSTART_PROPERTY);
@@ -553,17 +555,23 @@ icalcomponent *occ_target(Occ *o, Scope s, Event **split)
 		}
 	}
 	icalcomponent_add_component(nroot, nm);
+	/* (the old series ends only once the new one is on the disk) */
+	Event *n = event_from_root(e->cal, nroot, err);
+	if (!n)
+		return NULL;
 	end_before(root, m, o->rid);
-	GError *err = NULL;
-	Event *n = event_from_root(e->cal, nroot, &err);
-	if (!n) {
-		g_printerr("g4-calendar: %s\n", err ? err->message : "couldn't split the event");
-		g_clear_error(&err);
-		return m;
-	}
 	if (split)
 		*split = n;
 	return master_of(n->root);
+}
+
+gboolean occ_save(Event *e, Event *split, GError **err)
+{
+	if (event_save(e, err))
+		return !split || event_save(split, err);
+	if (split)
+		event_delete(split, NULL);      /* (the old series still has them) */
+	return FALSE;
 }
 
 gboolean occ_delete(Occ *o, Scope s, GError **err)

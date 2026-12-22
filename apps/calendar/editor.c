@@ -142,8 +142,11 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 		return;
 	}
 	Event *split = NULL;
-	icalcomponent *c = occ_target(o, scope, &split);
+	icalcomponent *c = occ_target(o, scope, &split, &err);
 	if (!c) {
+		window_status(err->message, TRUE);
+		g_error_free(err);
+		window_refresh();
 		return;
 	}
 	gboolean master = !split && scope != SCOPE_ONE;
@@ -153,7 +156,7 @@ void move_occ(GtkWindow *parent, Occ *o, gint64 ns, gint64 ne, gboolean allday)
 		place(c, o, e, ns, ne, allday, master);
 	if (!allday)
 		ensure_vtimezone(event_root(e));
-	if (!event_save(e, &err) || (split && !event_save(split, &err))) {
+	if (!occ_save(e, split, &err)) {
 		window_status(err->message, TRUE);
 		g_error_free(err);
 	}
@@ -295,8 +298,10 @@ static void commit(Ed *e)
 		return;
 	}
 	Event *split = NULL;
-	icalcomponent *c = rule_changed ? event_master(ev) : occ_target(&o, scope, &split);
+	icalcomponent *c = rule_changed ? event_master(ev) : occ_target(&o, scope, &split, &err);
 	if (!c) {
+		window_status(err ? err->message : _("The event couldn't be read."), TRUE);
+		g_clear_error(&err);
 		return;
 	}
 	if (text) {
@@ -317,7 +322,7 @@ static void commit(Ed *e)
 		event_set_alert(c, alert, allday);
 	if (!allday)
 		ensure_vtimezone(event_root(ev));
-	if (!event_save(ev, &err) || (split && !event_save(split, &err))) {
+	if (!occ_save(ev, split, &err)) {
 		window_status(err->message, TRUE);
 		g_clear_error(&err);
 	} else if (moved_cal && !event_move_to(split ? split : ev, e->cal, &err)) {

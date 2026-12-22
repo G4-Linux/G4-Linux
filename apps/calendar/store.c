@@ -925,6 +925,13 @@ static gboolean read_again(gpointer dir)
 	return G_SOURCE_REMOVE;
 }
 
+/* E isn't what its file has: it's read again soon, and E is gone then. */
+static void read_it_again(Event *e)
+{
+	e->mtime = -1;                          /* (even if the file looks the same) */
+	g_idle_add_full(G_PRIORITY_DEFAULT, read_again, g_strdup(e->cal->dir), g_free);
+}
+
 /* E can be changed, and its file is the one that was read: Mail (an answer to an invitation) and syncing write here too,
  * and a window hears of it a moment later. FALSE: it isn't; it's read again soon, and E is gone then. */
 gboolean event_current(Event *e, GError **err)
@@ -941,8 +948,7 @@ gboolean event_current(Event *e, GError **err)
 		return TRUE;
 	g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_FAILED, there ? _("This event has just been changed by Mail or by syncing. Look at it, then make your change again.")
 		    : _("This event has just been deleted by Mail or by syncing."));
-	e->mtime = -1;                          /* (read again even if it looks the same) */
-	g_idle_add_full(G_PRIORITY_DEFAULT, read_again, g_strdup(e->cal->dir), g_free);
+	read_it_again(e);
 	return FALSE;
 }
 
@@ -961,8 +967,10 @@ gboolean event_save(Event *e, GError **err)
 	gboolean ok = vdir_write(path, data, strlen(data), err);
 	file_undo_end(fc);
 	free(data);
-	if (!ok)
+	if (!ok) {
+		read_it_again(e);               /* (or the next save would write what this one couldn't) */
 		return FALSE;
+	}
 	stat_file(e->cal->dir, e->file, &e->mtime, &e->size);
 	fill(e);
 	index_changed(e->cal);
