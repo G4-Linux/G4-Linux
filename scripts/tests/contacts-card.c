@@ -52,6 +52,8 @@ int main(void)
 		typed("1990-05-17", "1990-05-17");
 		typed("29/2", month ? NULL : "--02-29");
 		typed(month ? "2/30/1990" : "30/2/1990", NULL);
+		typed(month ? "5/257/1990" : "257/5/1990", NULL);
+		typed("257 May 1990", NULL);
 		const char *country = screen ? gtk_entry_get_text(GTK_ENTRY(add_frow(F_ADDRESS, NULL)->country)) : NULL;
 		if (screen)
 			check(!strcmp(country, regions[i].country), "a new address's country");
