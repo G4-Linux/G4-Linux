@@ -99,8 +99,9 @@ const Profile *profile_default(void)
 
 static char *hex(const GdkRGBA *c, double alpha)
 {
-	return g_strdup_printf("rgba(%d,%d,%d,%.2f)", (int)(c->red * 255 + .5), (int)(c->green * 255 + .5),
-			       (int)(c->blue * 255 + .5), alpha);
+	char a[G_ASCII_DTOSTR_BUF_SIZE];        /* (in CSS it's 0.10, though the person may write 0,10) */
+	return g_strdup_printf("rgba(%d,%d,%d,%s)", (int)(c->red * 255 + .5), (int)(c->green * 255 + .5),
+			       (int)(c->blue * 255 + .5), g_ascii_formatd(a, sizeof a, "%.2f", alpha));
 }
 
 /* Each profile's scroll bar, in its own colours. */
