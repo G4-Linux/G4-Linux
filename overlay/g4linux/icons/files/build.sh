@@ -256,7 +256,7 @@ icons_build() {
 	# No icon caches in the archive: they follow the order files happen to have on this disk, so
 	# they'd differ each time. The package makes them as it's installed.
 	find "${ED}" -name icon-theme.cache -delete || die
-	[[ ${n} -gt 3000 ]] || die "too few symbolic icons pre-rendered (${n})"
+	[[ ${n} -gt 2500 ]] || die "too few symbolic icons pre-rendered (${n})"
 	einfo "${n} symbolic icons pre-rendered at ${SYMBOLIC_SIZES} px"
 }
 icons_build

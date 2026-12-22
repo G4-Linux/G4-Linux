@@ -9,6 +9,7 @@
  g4linux/icons/{dock,accent/ID,tint/ID}  the 128-pixel ones as g4-shell asks for them (links)
 And WhiteSur's own pictures of all these become ours, so that no look-alike is left on the disc: stops if one is."""
 import hashlib, os, re, shutil, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from names import general, mark
 svgs, share, jobs = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 4
 icons, ws = share + "/icons", share + "/icons/WhiteSur"
 ACC = sorted(os.listdir(svgs + "/accent")); SIZES = {16: (16, 16), 24: (17, 24), 32: (25, 32), 48: (33, 48), 64: (49, 64), 128: (65, 512)}
@@ -110,7 +111,10 @@ want["places"].update({"network": ("things", "dev-network"), "network-server": (
 named = {n for ours, names in APPS.items() for n in ["g4-" + ours] + names.split() + ALSO.get(ours, [])}
 for ours, names in APPS.items():           # (some of them WhiteSur has only among its categories and settings)
     for n in names.split(): want["apps"][n] = ("accent/blue" if ours in ACCENT_APPS else "set", ours)
-few = {n: o for n, o in want["apps"].items() if n in named}
+# (Programs of other people's show the icon they bring; these, from the App Store, bring none: our tile for their kind.)
+TILES = {"gvim": "genre-tool", "tecnoballz": "genre-arcade", "xgalaga": "genre-arcade"}
+want["apps"].update({n: ("set", o) for n, o in TILES.items()})
+few = {n: o for n, o in want["apps"].items() if n in TILES or n in named and (general(n) or n == "msx-games")}
 # (File types that WhiteSur draws only small, by names of their own: ours at every size, as some are other companies' marks.)
 for size in ("16", "22", "24"):
     for f in files(f"{ws}/mimes/{size}"): want["mimes"].setdefault(f[:-4], ("things", kind(f[:-4])))
@@ -150,20 +154,36 @@ for n in named:
     for ctx, z in (("preferences", "32"), ("categories", "32"), ("categories", "22"), ("apps", "22")):
         f = f"{ws}/{ctx}/{z}/{n}.svg"
         if os.path.exists(f) and sha(f) not in mine: stop(f"{ctx}/{z}/{n} isn't ours")
-# Other people's programs show their own project's icon (hicolor, from their package), not WhiteSur's drawing of it.
-THEIRS = set("""geany org.geany.Geany grsync homebank htop io.mgba.mGBA mgba org.gnome.Hitori hitori org.gnome.Tali tali org.gnome.Tetravex gnome-tetravex org.remmina.Remmina remmina
- org.gnome.Totem icloud org.gnome.World.Secrets org.gnome.PasswordSafe indicator-weather polari empathy
- stock_xfburn xfburn org.xfce.xfburn supertux supertux2 transmission transmission-gtk com.transmissionbt.Transmission tuxpaint weechat xboard gimp org.gimp.GIMP audacity org.audacityteam.Audacity vlc org.videolan.VLC mpv inkscape org.inkscape.Inkscape
- abiword gnumeric org.gnumeric.gnumeric filezilla liferea net.sourceforge.liferea scummvm org.scummvm.scummvm dosbox openttd wesnoth wesnoth-icon openmsx stella hatari vice fuse snes9x snes9x-gtk gnome-sudoku org.gnome.Sudoku gnome-aisleriot""".split())
-gone = 0
-for top in (ws, ws + "-dark"):
-    for d, _, fs in os.walk(top):
-        if os.path.basename(os.path.dirname(d)) == "apps" and not os.path.islink(d) and not d.endswith("symbolic"):
-            for f in fs:
-                if f.rsplit(".", 1)[0] in THEIRS and os.path.lexists(f"{d}/{f}"): os.remove(f"{d}/{f}"); gone += 1
-    for d, _, fs in os.walk(top):          # and the names that led to them
+# Other people's programs show the icon they bring (hicolor, from their package), not WhiteSur's drawing of it: of the apps', settings' and
+# categories' names only the general ones stay (names.py), and elsewhere the glyphs that are a company's mark go too. A general name
+# that leads to a program's picture has it as its own first; OURS says where ours fits better.
+OURS = {"accessories-notes": "notes", "utilities-notes": "notes", "accessories-painting": "pictures", "multimedia-photo-viewer": "pictures", "multimedia-photo-manager": "photos", "multimedia-video-player": "videos", "audio-player": "music", "multimedia-audio-player": "music",
+ "documentation": "help", "preferences-certificates": "passwords", "software-store": "store", "software-center": "store", "software": "store", "software-update-available": "update", "software-update-urgent": "update", "update": "update", "media-cdrom": "diskutil", "media-removable": "diskutil",
+ "preferences-smart-status": "diskutil", "system-error": "console", "preferences-desktop-virtual": "launchpad"}
+bell = f"{ws}/preferences/32/preferences-desktop-notification.svg"      # (at the large size a messenger's bubble)
+if os.path.isfile(bell): shutil.copyfile(real(bell), f"{ws}/apps/scalable/preferences-desktop-notification.svg")
+for f in ("apps/scalable", "apps/22", "preferences/32"):               # (a chip with a maker's name on it)
+    if os.path.lexists(p := f"{ws}/{f}/preferences-devices-cpu.svg"): put(("things", "dev-chip"), 24 if f.endswith("22") else 64, p)
+gone = kept = 0
+for ctx in ("apps", "preferences", "categories"):
+    for d, _, fs in os.walk(f"{ws}/{ctx}"):
+        line = d.endswith("symbolic")
+        for f in fs:                       # (first the pictures the general names lead to, while they are there)
+            n, p = f.rsplit(".", 1)[0], f"{d}/{f}"
+            if not general(n): continue
+            if not line and n in OURS: put(("set", OURS[n]), 24 if os.path.basename(d) in ("16", "22") else 64, p); kept += 1
+            elif os.path.islink(p) and os.path.isfile(p) and not (os.path.dirname(t := real(p)) == real(d) and general(os.path.basename(t)[:-4])): os.remove(p); shutil.copyfile(t, p); kept += 1
+for d, _, fs in os.walk(ws):
+    ctx = os.path.relpath(d, ws).split("/")[0].split("@")[0]
+    if os.path.islink(d): continue
+    for f in fs:
+        if f.endswith((".svg", ".png")) and (not general(f[:-4]) if ctx in ("apps", "preferences", "categories") else mark(f[:-4]) if ctx != "mimes" else False): os.remove(f"{d}/{f}"); gone += 1
+again = True
+while again:                               # and the names that led to them
+    again = False
+    for d, _, fs in os.walk(ws):
         for f in fs:
-            if os.path.islink(f"{d}/{f}") and not os.path.exists(f"{d}/{f}"): os.remove(f"{d}/{f}"); gone += 1
+            if os.path.islink(f"{d}/{f}") and not os.path.exists(f"{d}/{f}"): os.remove(f"{d}/{f}"); gone += 1; again = True
 broken = [os.path.join(d, f) for d, _, fs in os.walk(ws) for f in fs if os.path.islink(os.path.join(d, f)) and not os.path.exists(os.path.join(d, f))]
 
 # 3. Our themes: pictures made once each, the other names links to them.
@@ -211,4 +231,4 @@ objects = {n: ("places", t) for n, t in {"trash": "user-trash", "trash-full": "u
 objects["files"] = ("apps", "g4-files")
 shell("dock", "G4-Set", {n: ("apps", "g4-" + n) for n in APPS if n not in ACCENT_APPS and not n.startswith("genre-")}); shell("dock", "G4-Accent-blue", objects)
 for a in ACC: shell("accent/" + a, "G4-Accent-" + a, objects); shell("tint/" + a, "G4-Tint-" + a, {n: ("apps", "g4-" + n) for n in sorted(tints)})
-print(f"G4 Linux's icons: {len(todo)} pictures made, {count} of WhiteSur's replaced, {gone} names left to their own programs, {len(broken)} broken links in WhiteSur")
+print(f"G4 Linux's icons: {len(todo)} pictures made, {count} of WhiteSur's replaced, {gone} names left to the programs they belong to, {kept} general names given a picture of their own, {len(broken)} broken links in WhiteSur")

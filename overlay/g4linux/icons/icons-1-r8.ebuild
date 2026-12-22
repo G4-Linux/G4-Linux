@@ -2,6 +2,8 @@
 #             devices and alerts, and of the pictures r4 and r5 drew: flat, one real object each. Files, the
 #             folders and the Trash in Settings' eight accents; our apps in their shades for Tint app icons.
 #             (And Apple's logo in preferences-desktop-icons, which r3 and r7 missed.)
+#             WhiteSur's drawings of other companies' programs are left out (files/g4/names.py): a
+#             program shows the icon it brings.
 #             All of it is made on the building computer (files/build.sh, by forge/icons.sh)
 #             and only installed here: icons are data, and emulated it took far longer.
 # icons-1-r7: two pictures that still had Apple's logo (the mouse, and the iMac standing for a

@@ -6,6 +6,7 @@ install.py replaces them by its rules; this looks at the result instead, every f
 such a mark is looked for by its shapes (whatever its name or colours are now), in every theme. Also: no links to nothing, no
 empty pictures. Ends with an error if anything is found."""
 import hashlib, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from names import general, mark
 ws, root = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 # WhiteSur's pictures that were drawn after another company's own, by name; a / at the end is a whole folder. (The feed
 # sign, rss, is everybody's. Its pictures of other people's programs aren't here: they show for that program only.)
@@ -41,6 +42,9 @@ bad = []; svgs = pngs = links = 0
 for d, _, fs in os.walk(root + "/usr/share"):
     for f in fs:
         p = os.path.join(d, f); r = os.path.relpath(p, root + "/usr/share")
+        if r.startswith("icons/WhiteSur"):   # a name that is a program's or a company's
+            ctx = r.split("/")[2].split("@")[0]; n = f.rsplit(".", 1)[0].removesuffix(".symbolic")
+            if f.endswith((".svg", ".png")) and (not general(n) if ctx in ("apps", "preferences", "categories") else ctx != "mimes" and mark(n)): bad.append(f"{r}: a name of someone else's")
         if os.path.islink(p):
             links += 1
             if not os.path.exists(p): bad.append(f"{r}: a link to nothing")
