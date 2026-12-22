@@ -359,6 +359,7 @@ static char *copy_hashing(const char *from, const char *to, gint64 mtime, GCance
 		return NULL;
 	}
 	g_autofree char *part = g_strconcat(to, ".part", NULL);
+	g_remove(part);    /* (left when the power went during an import: this photo could never be imported again) */
 	int out = open(part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
 	if (out < 0) {
 		int e = errno;

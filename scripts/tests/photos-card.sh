@@ -41,5 +41,8 @@ says "a card with a video only" "$(do_ look four)" "No photos here | “four” 
 
 picture five/a.jpg 1; file five/words.txt
 says "a folder that isn't a card" "$(do_ look five)" "1 Item, 0 New | “five” has 1 other file that can’t be imported*"
+picture six/DCIM/100PHOTO/IMG_7.JPG 7; touch -d "2019-07-07 12:00:00" "$T/six/DCIM/100PHOTO/IMG_7.JPG"
+mkdir -p "$HOME/Pictures/Photos/2019/07"; echo half > "$HOME/Pictures/Photos/2019/07/IMG_7.JPG.part"
+says "a photo that the power went out on, when it was imported before" "$(do_ import six)" "1 Item, 0 New | Everything here is in your library already.*"
 [ $bad = 0 ] && echo "photos-card: all passed" || echo "photos-card: FAILED"
 exit $bad
