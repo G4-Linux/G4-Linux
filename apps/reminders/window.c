@@ -860,6 +860,26 @@ static void on_info_clicked(GtkButton *b, Item *it)
 	show_info(it);
 }
 
+/* The rows go, and what they hold: before a reminder that one of them has may go. */
+static void clear_items(void)
+{
+	w.filling = TRUE;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(w.items));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	w.filling = FALSE;
+}
+
+/* The reminder kept in that file. */
+static Reminder *by_path(const char *path)
+{
+	for (guint i = 0; path && i < rem_reminders()->len; i++)
+		if (!strcmp(((Reminder *)rem_reminders()->pdata[i])->path, path))
+			return rem_reminders()->pdata[i];
+	return NULL;
+}
+
 /* ---- Commands on the chosen reminder ---- */
 
 static Item *selected_item(void)
@@ -896,24 +916,32 @@ static void cmd_delete(void)
 	Item *it = selected_item();
 	if (!it)
 		return;
-	g_autoptr(GPtrArray) subs = rem_subtasks(it->r);
+	Reminder *r = it->r;
+	g_autoptr(GPtrArray) subs = rem_subtasks(r);
 	if (subs->len) {
-		g_autofree char *what = g_strdup_printf("Delete “%s” and its %u subtask%s?", it->r->title, subs->len,
+		g_autofree char *what = g_strdup_printf("Delete “%s” and its %u subtask%s?", r->title, subs->len,
 							subs->len == 1 ? "" : "s");
+		g_autofree char *path = g_strdup(r->path);
 		if (!ask_yes(what, NULL, "_Delete"))
+			return;
+		/* While it asked, the rows may have been made again, another been chosen, or this one gone. */
+		r = by_path(path);
+		it = selected_item();
+		if (!r)
 			return;
 	}
 	/* The one after it is chosen next. */
-	int i = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(it->row));
-	GtkListBoxRow *next = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.items), i + 1);
-	if (!next && i > 0)
-		next = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.items), i - 1);
-	Item *ni = next ? g_object_get_data(G_OBJECT(next), "item") : NULL;
-	g_autofree char *select = ni && ni->r ? g_strdup(ni->r->uid) : NULL;
-	w.filling = TRUE;
-	rem_reminder_delete(it->r);
-	it->r = NULL;
-	w.filling = FALSE;
+	g_autofree char *select = NULL;
+	if (it && it->r == r) {
+		int i = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(it->row));
+		GtkListBoxRow *next = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.items), i + 1);
+		if (!next && i > 0)
+			next = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.items), i - 1);
+		Item *ni = next ? g_object_get_data(G_OBJECT(next), "item") : NULL;
+		select = ni && ni->r ? g_strdup(ni->r->uid) : NULL;
+	}
+	clear_items();
+	rem_reminder_delete(r);
 	refresh(select);
 }
 
@@ -1061,7 +1089,9 @@ static void cmd_new_list(void)
 static void edit_list(List *l)
 {
 	char *name = g_strdup(l->name), *colour = g_strdup(l->colour);
-	if (ask_list("Rename List", "_Save", &name, &colour)) {
+	g_autofree char *id = g_strdup(l->id);
+	/* (it may have gone while this asked) */
+	if (ask_list("Rename List", "_Save", &name, &colour) && (l = rem_list_by_id(id))) {
 		rem_list_rename(l, name);
 		rem_list_set_colour(l, colour);
 		refresh(NULL);
@@ -1078,8 +1108,12 @@ static void delete_list(List *l)
 		n += ((Reminder *)all->pdata[i])->list == l;
 	g_autofree char *what = g_strdup_printf("Delete the list “%s”?", l->name);
 	g_autofree char *why = n ? g_strdup_printf("Its %d reminder%s will be deleted too.", n, n == 1 ? "" : "s") : NULL;
-	if (!ask_yes(what, why, "_Delete"))
+	g_autofree char *id = g_strdup(l->id);
+	/* (it may have gone while this asked) */
+	if (!ask_yes(what, why, "_Delete") || !(l = rem_list_by_id(id)))
 		return;
+	settle_typing();
+	clear_items();
 	rem_list_delete(l);
 	if (!rem_lists()->len)
 		rem_default_list();
@@ -1270,11 +1304,8 @@ static void add_list_rows(List *l, gboolean completed, const char *group, const 
 
 static void fill_items(const char *select, gboolean focus_it)
 {
+	clear_items();
 	w.filling = TRUE;
-	GList *kids = gtk_container_get_children(GTK_CONTAINER(w.items));
-	for (GList *k = kids; k; k = k->next)
-		gtk_widget_destroy(k->data);
-	g_list_free(kids);
 
 	/* The heading: the list's name in its colour, and how many are left. */
 	const char *colour = view_colour();
@@ -1363,12 +1394,7 @@ static void refresh(const char *select)
 	if (w.reload_wanted) {
 		w.reload_wanted = FALSE;
 		/* Rows are rebuilt below, so nothing holds a reminder that may go. */
-		w.filling = TRUE;
-		GList *kids = gtk_container_get_children(GTK_CONTAINER(w.items));
-		for (GList *k = kids; k; k = k->next)
-			gtk_widget_destroy(k->data);
-		g_list_free(kids);
-		w.filling = FALSE;
+		clear_items();
 		rem_reload();
 		if (w.list && !g_ptr_array_find(rem_lists(), w.list, NULL)) {
 			w.view = V_TODAY;
@@ -1570,10 +1596,7 @@ static void undo(gboolean redo)
 	}
 	w.reload_wanted = TRUE;
 	refresh(NULL);
-	Reminder *r = NULL;
-	for (guint i = 0; path && !r && i < rem_reminders()->len; i++)
-		if (!strcmp(((Reminder *)rem_reminders()->pdata[i])->path, path))
-			r = rem_reminders()->pdata[i];
+	Reminder *r = by_path(path);
 	if (!r)
 		return;
 	g_autofree char *uid = g_strdup(r->uid);
