@@ -692,7 +692,7 @@ static void show_check(void)
 	markup(rep.title, "<span size='15000' weight='600'>Anything else?</span>");
 	gtk_label_set_text(GTK_LABEL(rep.text), "Anything else that doesn't work as it should, in your own words "
 			   "(you can leave this empty). Then Send: the report holds this Mac's hardware, drivers and "
-			   "error messages, without your name, files, passwords or network names.");
+			   "error messages, without your name, files, passwords, network names, addresses or serial numbers.");
 	gtk_widget_hide(rep.action);
 	gtk_widget_show(rep.other_scroll);
 	gtk_widget_show(rep.send);
@@ -977,7 +977,7 @@ static void activate(GtkApplication *app, gpointer u)
 
 	GtkWidget *r = section(box, "Send a Report");
 	gtk_box_pack_start(GTK_BOX(r), wrapped("A few quick checks, then a report of this Mac's hardware, drivers and "
-		"error messages. It leaves out your name, files, passwords and network names."), FALSE, FALSE, 0);
+		"error messages. It leaves out your name, files, passwords, network names, addresses and serial numbers."), FALSE, FALSE, 0);
 	GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	report_result = gtk_label_new(NULL);
 	gtk_label_set_line_wrap(GTK_LABEL(report_result), TRUE);
