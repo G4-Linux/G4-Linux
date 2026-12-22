@@ -7,6 +7,7 @@
  *   gone=NOTE            the note deleted for good
  *   later=DAYS           whatever was taken out of a note was taken out so many days earlier
  *   read=NOTE            whether the note can be read
+ *   list                 how many notes there are, and whether they could all be read
  * Ends with 3 if the notes can't be opened (and says why). */
 #include "store.c"
 #include <stdio.h>
@@ -53,6 +54,10 @@ int main(int argc, char **argv)
 		} else if (g_str_has_prefix(argv[i], "read=")) {
 			g_autofree char *b = store_note_body(n);
 			printf("%s\n", b && *b ? "read" : b ? "shown as empty" : "can't be read");
+		} else if (!strcmp(argv[i], "list")) {
+			gboolean all;
+			g_autoptr(GPtrArray) l = store_notes(FOLDER_NOTES, NULL, SORT_EDITED, &all);
+			printf("%u%s\n", l->len, all ? "" : ", not all of them");
 		}
 	}
 	store_close();

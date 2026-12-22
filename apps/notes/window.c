@@ -367,7 +367,8 @@ static void fill_notes(gint64 select)
 		gtk_widget_destroy(l->data);
 	g_list_free(kids);
 	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
-	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort);
+	gboolean all;
+	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort, &all);
 	GtkListBoxRow *pick = NULL;
 	for (guint i = 0; i < notes->len; i++) {
 		NoteInfo *n = notes->pdata[i];
@@ -380,7 +381,7 @@ static void fill_notes(gint64 select)
 		if (!pick || n->id == select)
 			pick = GTK_LIST_BOX_ROW(row);
 	}
-	gtk_label_set_text(GTK_LABEL(w.list_empty), searching() ? _("No Results") : _("No Notes"));
+	gtk_label_set_text(GTK_LABEL(w.list_empty), !all ? _("These notes can’t be read.") : searching() ? _("No Results") : _("No Notes"));
 	gtk_stack_set_visible_child_name(GTK_STACK(w.list_stack), notes->len ? "list" : "empty");
 	if (pick)
 		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), pick);
@@ -430,7 +431,7 @@ static void show_note(gint64 id)
 	g_autofree char *body = n ? store_note_body(id) : NULL;
 	if (!body) {
 		/* (one that can't be read isn't shown as an empty one: what's typed there would be saved over it) */
-		gtk_label_set_text(GTK_LABEL(w.unread), n ? _("This note can’t be read.") : "");
+		gtk_label_set_text(GTK_LABEL(w.unread), id ? _("This note can’t be read.") : "");
 		note_info_free(n);
 		w.note = 0;
 		gtk_stack_set_visible_child_name(GTK_STACK(w.editor_stack), "none");
@@ -667,15 +668,24 @@ static void cmd_move(gint64 note, gint64 folder)
 	fill_notes(-1);
 }
 
+/* The note on show, as it's kept; or NULL, and it has said that it can't be read: an empty page would look like the note */
+static char *body_to_give(void)
+{
+	char *body = store_note_body(w.note);
+	if (!body)
+		tell(_("This note can’t be read."), NULL);
+	return body;
+}
+
 static void export_note(gboolean html)
 {
 	if (!w.note)
 		return;
 	save_now();
-	NoteInfo *n = store_note_info(w.note);
+	g_autofree char *body = body_to_give();
+	NoteInfo *n = body ? store_note_info(w.note) : NULL;
 	if (!n)
 		return;
-	g_autofree char *body = store_note_body(w.note);
 	g_autofree char *safe = g_strdup(*n->title ? n->title : _("Note"));
 	g_strdelimit(safe, "/\\:", '-');
 	g_autofree char *name = g_strconcat(safe, html ? ".html" : ".txt", NULL);
@@ -705,11 +715,11 @@ static void cmd_print(void)
 	if (!w.note)
 		return;
 	save_now();
-	NoteInfo *n = store_note_info(w.note);
+	g_autofree char *body = body_to_give();
+	NoteInfo *n = body ? store_note_info(w.note) : NULL;
 	if (!n)
 		return;
-	g_autofree char *body = store_note_body(w.note);
-	g_autofree char *markup = export_markup(body ? body : "");
+	g_autofree char *markup = export_markup(body);
 	g4_print_markup(w.win, *n->title ? n->title : _("Note"), markup);
 	note_info_free(n);
 }
@@ -902,8 +912,10 @@ static void cmd_mail(void)
 	if (!w.note)
 		return;
 	save_now();
+	g_autofree char *body = body_to_give();
+	if (!body)
+		return;
 	NoteInfo *n = store_note_info(w.note);
-	g_autofree char *body = store_note_body(w.note);
 	g_autofree char *text = export_text(body);
 	g_autofree char *subj = g_uri_escape_string(n && *n->title ? n->title : _("Note"), NULL, FALSE);
 	g_autofree char *words = g_uri_escape_string(text, NULL, FALSE);
@@ -1025,7 +1037,8 @@ static void fill_gallery(void)
 		gtk_widget_destroy(l->data);
 	g_list_free(kids);
 	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
-	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort);
+	gboolean all;
+	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort, &all);
 	for (guint i = 0; i < notes->len; i++) {
 		GtkWidget *card = card_new(notes->pdata[i]);
 		gtk_flow_box_insert(GTK_FLOW_BOX(w.gallery), card, -1);

@@ -326,8 +326,9 @@ static char *like_pattern(const char *s)
 	return g_string_free(g, FALSE);
 }
 
-GPtrArray *store_notes(gint64 folder, const char *search, Sort sort)
+GPtrArray *store_notes(gint64 folder, const char *search, Sort sort, gboolean *all)
 {
+	*all = FALSE;
 	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)note_info_free);
 	const char *order = sort == SORT_TITLE ? "title COLLATE NOCASE, modified DESC"
 			  : sort == SORT_CREATED ? "created DESC" : "modified DESC";
@@ -358,8 +359,12 @@ GPtrArray *store_notes(gint64 folder, const char *search, Sort sort)
 			sqlite3_bind_text(st, (int)i + 1, words->pdata[i], -1, SQLITE_TRANSIENT);
 	else if (folder != FOLDER_DELETED)
 		sqlite3_bind_int64(st, 1, folder);
-	while (sqlite3_step(st) == SQLITE_ROW)
+	int r;
+	while ((r = sqlite3_step(st)) == SQLITE_ROW)
 		g_ptr_array_add(out, read_info(st));
+	*all = r == SQLITE_DONE;
+	if (!*all)
+		warn("reading");
 	sqlite3_finalize(st);
 	return out;
 }

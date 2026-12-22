@@ -49,6 +49,17 @@ else echo "      (not tried: a full disk; this system gives a test no disk of it
 home "$W/2"; printf 'this is not a database, not any longer' | dd of="$N/notes.db" conv=notrunc 2>/dev/null
 start > /dev/null; is "notes.db damaged: Notes doesn't open it" "$?" 3; is "...and every picture is still there" "$(there)" "$both"
 
+home "$W/2b"; is "the notes can be listed" "$(start list)" 1
+python3 - "$N/notes.db" <<'PY'
+import sqlite3, sys
+d = sqlite3.connect(sys.argv[1]); size = d.execute("pragma page_size").fetchone()[0]
+page = d.execute("select rootpage from sqlite_master where type = 'table' and name = 'notes'").fetchone()[0]; d.close()
+f = open(sys.argv[1], "r+b"); f.seek((page - 1) * size); f.write(b"\0" * size); f.close()
+PY
+is "part of notes.db damaged: Notes knows that it couldn't list them all" "$(start list)" "0, not all of them"
+is "...nor read the note" "$(start "read=1")" "can't be read"; start "later=2"; start
+is "...and every picture is still there" "$(there)" "$both"
+
 home "$W/3"; rm "$N/notes.db"; start; start; is "notes.db gone (its backup comes back later): every picture is still there" "$(there)" "$both"
 
 home "$W/4"; cp "$N/notes.db" "$W/older.db"; start "new=c.png" > /dev/null; put c.png; cp "$W/older.db" "$N/notes.db"; start; start

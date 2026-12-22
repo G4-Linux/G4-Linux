@@ -46,8 +46,8 @@ void store_folder_delete(gint64 id);            /* its notes go to Recently Dele
 char *store_folder_name(gint64 id);
 
 /* The notes of a folder (or FOLDER_DELETED), pinned first, in the order asked; with
- * search, the notes of every folder that have the words. */
-GPtrArray *store_notes(gint64 folder, const char *search, Sort sort);
+ * search, the notes of every folder that have the words. all: whether they could all be read. */
+GPtrArray *store_notes(gint64 folder, const char *search, Sort sort, gboolean *all);
 NoteInfo *store_note_info(gint64 id);
 gint64 store_note_new(gint64 folder);
 char *store_note_body(gint64 id);               /* NULL: it can't be read */
