@@ -5,7 +5,8 @@
  *   KEEP_FAIL=N   the disk fails after N of its names (readdir gives an error, not an end)
  *   KEEP_RUN=CMD  CMD is run, and waited for, just before the KEEP_AT'th of its item files is opened to be read
  *
- * Without it, "forget ID": the account goes, as when somebody presses the minus in the Accounts pane (accounts-ui.c). */
+ * Without it, what somebody does in the window: "forget ID" takes the account away, as the minus in the Accounts pane does
+ * (accounts-ui.c), "forget --rename FOLDER NAME" and "forget --delete FOLDER" do that to a calendar or an address book. */
 #ifdef SHIM
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -111,6 +112,10 @@ int open64(const char *path, int flags, ...)
 
 int main(int argc, char **argv)
 {
+	if (argc == 4 && !strcmp(argv[1], "--rename"))
+		return !vdir_set_name(argv[2], argv[3], NULL, NULL);
+	if (argc == 3 && !strcmp(argv[1], "--delete"))
+		return !vdir_delete(argv[2], NULL);
 	g_autoptr(GPtrArray) list = accounts_load();
 	Account *a = argc > 1 ? account_find(list, argv[1]) : NULL;
 	if (!a)

@@ -520,7 +520,7 @@ static gboolean looks_right(const SyncTarget *t, const char *data, gsize len)
 				    t->kind == DAV_CALDAV ? 15 : 11);
 }
 
-static void save_items(Coll *c, GKeyFile *k);
+static void record(Coll *c);
 
 /* Where the tests cut a sync short: G4_SYNC_DIE=N, at the Nth step; G4_SYNC_FULL=N, no room from the Nth write on. */
 #ifdef SYNC_TEST
@@ -713,10 +713,8 @@ static void got_item(const char *href, const char *etag, const char *data, gsize
 	g_hash_table_replace(c->file_of, g_strdup(key), g_strdup(file));
 	c->changed = TRUE;
 	c->fetched++;
-	if (c->state && (changed || c->fetched % 50 == 0)) {
-		save_items(c, c->state);
-		state_save(c->dir, c->state, NULL);
-	}
+	if (c->state && (changed || c->fetched % 50 == 0))
+		record(c);
 	return;
 later:
 	c->later = TRUE;
@@ -809,6 +807,19 @@ static void save_items(Coll *c, GKeyFile *k)
 		const char *v[3] = {s->etag ? s->etag : "", s->sha ? s->sha : "", s->href ? s->href : ""};
 		g_key_file_set_string_list(k, "Items", key, v, 3);
 	}
+}
+
+/* What's been done so far, onto the disk. A new name or a deletion that was asked for in the window meanwhile is only written
+ * there: it's kept, for the next sync. */
+static void record(Coll *c)
+{
+	static const char *const asked[] = {"rename", "deleted"};
+	g_autoptr(GKeyFile) now = state_load(c->dir);
+	for (guint i = 0; i < G_N_ELEMENTS(asked); i++)
+		if (state_bool(now, asked[i]))
+			g_key_file_set_boolean(c->state, "Collection", asked[i], TRUE);
+	save_items(c, c->state);
+	state_save(c->dir, c->state, NULL);
 }
 
 /* It surely isn't there: not that it can't be read, or looked at. */
@@ -977,13 +988,11 @@ static gboolean ask_back(Coll *c, GError **err)
 
 /* Record what's been done so far, every so often in a long sync: if it's cut short
  * (the Mac sleeps, the program quits), the next one carries on rather than starts over. */
-static void checkpoint(Coll *c, GKeyFile *k)
+static void checkpoint(Coll *c)
 {
 	static int n;
-	if (++n % 50)
-		return;
-	save_items(c, k);
-	state_save(c->dir, k, NULL);
+	if (++n % 50 == 0)
+		record(c);
 }
 
 /* What's gone went with its folder: that's no reason to delete anything there. */
@@ -1076,7 +1085,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			if (rhref && !c->readonly && *s->etag && dav_delete(client, url, s->etag, &e)) {
 				c->deleted++;
 				went_well(c, file);
-				checkpoint(c, k);
+				checkpoint(c);
 			} else if (rhref) {
 				if (e && !(e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_REFUSED))) {
 					if (!waits(c, file, e, err))
@@ -1155,7 +1164,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			}
 		} else {
 			g_hash_table_add(done_keys, g_strdup(hk));
-			checkpoint(c, k);
+			checkpoint(c);
 		}
 	}
 	/* New there. */
@@ -1255,10 +1264,8 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 		ok = FALSE;
 	}
 	STEP();
-	if (files && still_ours(&c)) {
-		save_items(&c, k);
-		state_save(dir, k, NULL);
-	}
+	if (files && still_ours(&c))
+		record(&c);
 	STEP();
 	if (c.changed)
 		g_ptr_array_add(res->changed, g_strdup(dir));
@@ -1417,8 +1424,13 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 			g_autofree char *nm = read_line_file(dir, "displayname");
 			g_autofree char *colr = read_line_file(dir, "color");
 			GError *e = NULL;
-			if (dav_set_props(client, col->href, nm, colr, &e))
-				g_key_file_remove_key(k, "Collection", "rename", NULL);
+			if (dav_set_props(client, col->href, nm, colr, &e)) {
+				g_autofree char *nm2 = read_line_file(dir, "displayname"), *colr2 = read_line_file(dir, "color");
+				g_key_file_unref(k);
+				k = state_load(dir);            /* (it may have been deleted meanwhile, or named once more) */
+				if (!g_strcmp0(nm, nm2) && !g_strcmp0(colr, colr2))
+					g_key_file_remove_key(k, "Collection", "rename", NULL);
+			}
 			g_clear_error(&e);
 		} else {
 			g_autofree char *nm = read_line_file(dir, "displayname");

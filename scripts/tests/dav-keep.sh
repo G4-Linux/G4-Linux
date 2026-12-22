@@ -19,6 +19,8 @@ open(sys.argv[1], "w").write(re.sub(r"^gone-here=(\d+)", lambda m: "gone-here=%d
 X
 }
 
+named() { curl -s -u $A -X PROPFIND -H "Depth: 0" --data '<d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>' $U-$1/ | grep -q "displayname>$2<"; }     # COLLECTION NAME
+
 keep() {
 	for c in one two three; do collection $c; done
 	for n in 1 2 3 4 5 6 7 8; do put one item-$n; done
@@ -74,6 +76,16 @@ keep() {
 	ok "really deleted: there too, after a while" '[ $(there two) = 1 ] && [ $(deletes) = 4 ]'
 	rm "${T:?}/mine.$ext"; sync
 	ok "the only one is deleted at once" '[ $(there two) = 0 ] && [ $(deletes) = 1 ]'
+
+	# Renamed and deleted in the window while a sync is at work on it: the next one tells the server.
+	KEEP_DIR=/${D##*/} KEEP_AT=3 KEEP_RUN="$W/forget --rename $D Choir" LD_PRELOAD=$W/shim.so sync; sync
+	ok "renamed during a sync: there too" '[ "$(cat $D/displayname)" = Choir ] && named one Choir'
+	echo "HOME=$HOME $W/forget --rename $D Band" > $W/refuse.meanwhile; echo "PROPPATCH meanwhile" > $W/refuse
+	$W/forget --rename $D Singers; sync; : > $W/refuse; sync
+	ok "renamed again while the server is told: there too" '[ "$(cat $D/displayname)" = Band ] && named one Band'
+	T=$(folder three); for n in 1 2 3; do put three item-$n; done; sync
+	KEEP_DIR=/${T##*/} KEEP_AT=2 KEEP_RUN="$W/forget --delete $T" LD_PRELOAD=$W/shim.so sync; sync
+	ok "deleted during a sync: there too" '[ ! -e $T ] && [ "$(curl -s -o /dev/null -w "%{http_code}" -u $A -X PROPFIND -H "Depth: 0" $U-three/)" = 404 ]'
 
 	# The account removed while a sync looks through its files: at each of them.
 	for n in 1 2 5 8; do

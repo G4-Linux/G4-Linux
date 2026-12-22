@@ -4,13 +4,16 @@
 "METHOD STATUS [WORD [WAIT]]" (as "PUT 403"), it answers that to that method itself: only where WORD is in the address or
 in what's sent ("-": always), and with WAIT ("_" for a space) as Retry-After. Instead of a status, how a listing (207) goes
 wrong: "empty" has nothing in it, "self" only the folder itself, "short" is that and a 507 (cut short), "cut" is the real
-answer with its second half missing. Or "no-etag": the real answer, without its ETag. What it was asked is counted in
-CONTROL.count, a line each: the method, and which condition it had (If-Match, If-None-Match, or -).
+answer with its second half missing. Or "no-etag": the real answer, without its ETag. Or "meanwhile": the real answer, but
+before it's given something else happens: the commands in the file CONTROL.meanwhile are run, once. What it was asked is counted
+in CONTROL.count, a line each: the method, and which condition it had (If-Match, If-None-Match, or -).
 
     dav-refuse.py PORT SERVER-PORT CONTROL
 """
 import http.client
 import http.server
+import os
+import subprocess
 import sys
 
 port, server, control = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
@@ -41,7 +44,7 @@ class Front(http.server.BaseHTTPRequestHandler):
             rules = [line.split() for line in open(control)]
         except OSError:
             rules = []
-        cut = bare = False
+        cut = bare = meanwhile = False
         for method, status, word, wait in [(r + ["-", ""][len(r) - 2:])[:4] for r in rules if len(r) >= 2]:
             if method != self.command or not (word == "-" or word in self.path or word.encode() in body):
                 continue
@@ -49,6 +52,8 @@ class Front(http.server.BaseHTTPRequestHandler):
                 cut = True
             elif status == "no-etag":
                 bare = True
+            elif status == "meanwhile":
+                meanwhile = os.path.exists(control + ".meanwhile")
             elif status.isdigit():
                 return self.answer(int(status), wait=wait)
             else:
@@ -58,6 +63,9 @@ class Front(http.server.BaseHTTPRequestHandler):
         c.request(self.command, self.path, body, {k: v for k, v in self.headers.items() if k.lower() != "accept-encoding"})
         r = c.getresponse()
         data = r.read()
+        if meanwhile:
+            os.rename(control + ".meanwhile", control + ".done")
+            subprocess.run(["bash", control + ".done"])
         self.send_response(r.status)
         for k, v in r.getheaders():
             if k.lower() not in ("content-length", "transfer-encoding", "connection", "date", "server") + (("etag",) if bare else ()):
