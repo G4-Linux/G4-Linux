@@ -388,7 +388,18 @@ image() {
 	set_hostname powerbook
 	# shellcheck disable=SC2086
 	{ printf '%s.UTF-8 UTF-8\n' $LOCALES; echo "C.UTF-8 UTF-8"; } > "$R/etc/locale.gen"
-	in_root locale-gen --quiet >/dev/null 2>&1 || in_root locale-gen >/dev/null || say "(locale-gen failed)"
+	# Their formats (dates, numbers, money), made here with localedef: locale-gen isn't on the disc. The archive that
+	# came with the image is the build root's, with every country's: 233 MB, 16 MB of the disc. Without its formats a
+	# program speaks no language but plain C's, so one that can't be made stops the image. C.UTF-8 is every session's
+	# sorting order.
+	# (One for each processor at a time, each into a folder, then all into one archive, which keeps
+	# once what they have in common: in the build machine's emulator one takes minutes.)
+	rm -rf "$R/var/tmp/g4-locales"; mkdir -p "$R/var/tmp/g4-locales"
+	printf '%s\n' C $LOCALES | in_root xargs -P "$(nproc)" -I{} \
+		localedef --no-archive -i {} -f UTF-8 /var/tmp/g4-locales/{}.utf8 || die "the countries' formats could not be made (localedef)"
+	rm -f "$R/usr/lib/locale/locale-archive"
+	in_root sh -c 'localedef --add-to-archive /var/tmp/g4-locales/*.utf8' || die "the countries' formats could not be put together (localedef)"
+	rm -rf "$R/var/tmp/g4-locales"
 	set_language en_NZ.UTF-8
 	set_timezone Pacific/Auckland
 	set_keyboard nz-mac

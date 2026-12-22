@@ -1313,7 +1313,8 @@ static gboolean make_keychain(const struct passwd *pw, const char *password, cha
 	return ok;
 }
 
-/* Is this locale compiled (locale -a: "en_AU.utf8")? If not, compile it (locale-gen). */
+/* Is this locale compiled (locale -a: "en_AU.utf8")? If not, compile it (localedef: locale-gen isn't on the disc),
+ * and name it in /etc/locale.gen, from which they're all made again when the C library is updated. */
 static gboolean have_locale(const char *name)
 {
 	g_autofree char *out = NULL;
@@ -1340,7 +1341,8 @@ static gboolean ensure_locale(const char *name)
 		g_autofree char *more = g_strdup_printf("%s%s%s\n", gen ? gen : "", gen && *gen && gen[strlen(gen) - 1] != '\n' ? "\n" : "", line);
 		g_file_set_contents("/etc/locale.gen", more, -1, NULL);
 	}
-	const char *argv[] = {"locale-gen", "--quiet", NULL};
+	g_autofree char *base = g_strndup(name, strcspn(name, "."));
+	const char *argv[] = {"localedef", "-i", base, "-f", "UTF-8", name, NULL};
 	return run(argv, NULL, NULL) && have_locale(name);
 }
 
