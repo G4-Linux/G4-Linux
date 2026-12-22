@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include "g4tr.h"
 
@@ -404,5 +405,17 @@ gboolean file_save(const char *path, const char *text, gsize len, const Format *
 	 * the file's permissions (a script stays executable) and its owner. */
 	g_autofree char *real = realpath(path, NULL);
 	g_autoptr(GFile) f = g_file_new_for_path(real ? real : path);
-	return g_file_replace_contents(f, data, n, NULL, FALSE, G_FILE_CREATE_NONE, NULL, NULL, error);
+	int old = real ? open(real, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : -1;
+	gboolean ok = g_file_replace_contents(f, data, n, NULL, FALSE, G_FILE_CREATE_NONE, NULL, NULL, error);
+	/* ...but not what's kept beside the contents: the colour tags that Files gives */
+	char names[4096], value[4096];
+	ssize_t have = ok && old >= 0 ? flistxattr(old, names, sizeof names) : 0;
+	for (char *a = names; have > 0 && a < names + have; a += strlen(a) + 1) {
+		ssize_t v = fgetxattr(old, a, value, sizeof value);
+		if (v >= 0 && setxattr(real, a, value, (size_t)v, 0) != 0)
+			continue;       /* (one of the system's own) */
+	}
+	if (old >= 0)
+		close(old);
+	return ok;
 }

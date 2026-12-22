@@ -108,6 +108,10 @@ if want files; then
 	app "goto=2:1|type=x|do=win.save|state=$S" "$F"
 	is "Windows' line ends and Latin-1 are kept" "$(od -An -tx1 < "$F" | tr -d ' \n')" 636166e90d0a78620d0a
 	is "saved" "$(cut -d' ' -f4 "$S")" 0
+	if python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.xdg.tags", b"Red")' "$F" 2>/dev/null; then
+		app "type=x|do=win.save|wait" "$F"
+		is "the colour tags that Files gave it stay" "$(python3 -c 'import os, sys; print(os.listxattr(sys.argv[1]))' "$F")" "['user.xdg.tags']"
+	fi
 	printf 'a\n' > "$F"
 	app "type=mine |disk=changed|wait|do=win.save|wait|wait|answer=-6|wait|text=$A|state=$S" "$F"
 	is "a file changed underneath isn't written over" "$(cat "$F")" changed
