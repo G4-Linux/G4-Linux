@@ -58,6 +58,7 @@ typedef struct Client Client;
 struct Client {
 	Window win;                 /* the program's window */
 	Window frame, title, grip;  /* ours (title: None when undecorated) */
+	Window arc;                 /* integrated: the edge round the top right corner */
 	Client *next;               /* in the order they were managed */
 
 	/* Where it is: the frame's top left on the root, and the program window's size. */
@@ -315,6 +316,7 @@ int frame_height(Client *c);
 void frame_layout(Client *c);           /* after a size or decoration change */
 void frame_redraw(Client *c);           /* the title bar, if what it shows changed */
 void frame_shape(Client *c);
+void frame_raise_ours(Client *c);      /* the lights and the corner, over the program's window */
 void frame_set_focus_look(Client *c);
 int button_at(Client *c, int x, int y);  /* B_* under a point in the title bar, or -1 */
 bool in_button_group(Client *c, int x, int y);

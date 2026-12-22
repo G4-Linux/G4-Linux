@@ -1203,6 +1203,62 @@ def t_argb(s):
     s.shot('frame-argb', (fx - 10, fy - 10, fw + 20, fh + 20))
 
 
+def t_corners(s):
+    """A window with its own title bar (integrated): the frame's edge goes round both top corners."""
+    R = 10
+    style = {'_G4_FRAME_STYLE': (s.atom('UTF8_STRING'), 8, b'integrated:40')}
+
+    def corner(c):
+        """The top right R x R pixels of the frame, as rows of colours; and the edge's colour."""
+        fx, fy, fw, fh = s.geom(s.frame(c))
+        d = s.root.get_image(fx + fw - R, fy, R, R, X.ZPixmap, 0xffffffff).data
+        px = [[int.from_bytes(d[(y * R + x) * 4:][:3], 'little') for x in range(R)] for y in range(R)]
+        e = s.root.get_image(fx + fw // 2, fy, 1, 1, X.ZPixmap, 0xffffffff).data
+        return px, int.from_bytes(e[:3], 'little')
+
+    def ring(c):
+        """The edge's colour in every row and column of the corner, in one unbroken line."""
+        px, edge = corner(c)
+        at = [(x, y) for y in range(R) for x in range(R) if px[y][x] == edge]
+        rows, cols = {y for x, y in at}, {x for x, y in at}
+        joined = all(any((x + dx, y + dy) in at for dx, dy in ((1, 0), (1, 1), (0, 1))) for x, y in at if (x, y) != (R - 1, R - 1))
+        return len(rows) == R and len(cols) == R and joined and len(at) <= 2 * R
+
+    for depth in (None, 32):
+        c = s.make('Corner %s' % depth, 400, 250, depth=depth, props=style, events=X.ButtonPressMask)
+        o = s.make('Other %s' % depth, 200, 100, x=10, y=600, hints=dict(flags=Xutil.USPosition, x=10, y=600))
+        for front in (c, o):
+            s.message(front, '_NET_ACTIVE_WINDOW', 2, 0)
+            check(wait_for(lambda: s.active() == front), 'in front')
+            s.message(c, '_NET_MOVERESIZE_WINDOW', (0xf << 8) | (2 << 12), 420, 300, 400, 250)
+            for look in ('light accent=#007aff mode=light', 'dark accent=#007aff mode=dark'):
+                appearance(s, look)
+                check(wait_for(lambda: ring(c)), 'depth %s, %s, %s: the edge round the corner: %r' % (
+                    depth, 'in front' if front == c else 'behind', look[:5], corner(c)))
+        s.shot('corner-%s' % depth, (s.geom(s.frame(c))[0] - 4, s.geom(s.frame(c))[1] - 4, 420, 60))
+        s.message(c, '_NET_ACTIVE_WINDOW', 2, 0)
+        check(wait_for(lambda: s.active() == c), 'in front again')
+        s.message(c, '_NET_MOVERESIZE_WINDOW', (0xf << 8) | (2 << 12), 300, 250, 500, 300)
+        check(wait_for(lambda: s.geom(c)[2:4] == (500, 300) and ring(c)), 'after a resize: %r' % (corner(c),))
+        # The pointer goes through to the program, on the arc itself.
+        fx, fy, fw, fh = s.geom(s.frame(c))
+        s.events()
+        xdo('mousemove', fx + fw - 4, fy + 4, 'click', 1)
+        check(wait_for(lambda: any(e.type == X.ButtonPress and e.window.id == c for e in s.events())), 'a click there is the program\'s')
+        xdo('key', 'super+alt+Left')        # (snapped: square corners)
+        check(wait_for(lambda: s.geom(s.frame(c))[0] == 0 and not s.prop(s.win(s.frame(c)), '_G4_FRAME')[0]), 'snapped')
+        check(wait_for(lambda: corner(c)[0][3][5] != corner(c)[1] and corner(c)[0][0][R - 1] == corner(c)[1]),
+              'snapped: square, no arc: %r' % (corner(c),))
+        xdo('key', 'super+alt+Down')
+        check(wait_for(lambda: s.geom(c)[2:4] == (500, 300) and ring(c)), 'as it was: %r' % (corner(c),))
+        subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'add,fullscreen'])
+        check(wait_for(lambda: s.geom(c)[2:4] == (SW, SH)), 'full screen')
+        check(wait_for(lambda: len({p for r in corner(c)[0] for p in r}) == 1), 'full screen: no arc: %r' % (corner(c)[0],))
+        subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'remove,fullscreen'])
+        check(wait_for(lambda: s.geom(c)[2:4] == (500, 300) and ring(c)), 'and back')
+    s.root.delete_property(s.atom('_G4_APPEARANCE'))
+
+
 def t_zenity(s):
     """zenity (GTK 4, libadwaita: always draws its own frame): unframed, managed, focused."""
     s.spawn(['zenity', '--info', '--text=Hello from zenity', '--title=Zenity Info'], 'zenity')
@@ -3393,7 +3449,7 @@ def t_desktops_dynamic(s):
 
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
          t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing,
-         t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_zenity, t_adopt,
+         t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_corners, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,

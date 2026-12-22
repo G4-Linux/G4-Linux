@@ -1153,7 +1153,7 @@ void manage(Window w, bool adopting)
 	XSetWindowBorderWidth(dpy, w, 0);
 	XReparentWindow(dpy, w, c->frame, c->ext.l, c->ext.t);
 	if (c->title && c->frame_style == FS_INTEGRATED)
-		XRaiseWindow(dpy, c->title);        /* (the lights over the program's window, which reaches the top) */
+		frame_raise_ours(c);                /* (the lights over the program's window, which reaches the top) */
 
 	XSaveContext(dpy, w, ctx_client, (XPointer)c);
 	c->next = clients;

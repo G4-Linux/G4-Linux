@@ -388,6 +388,50 @@ void frame_shape(Client *c)
 		XShapeCombineShape(dpy, c->frame, ShapeBounding, c->ext.l, c->ext.t, c->win, ShapeBounding, ShapeUnion);
 }
 
+/* Integrated, the title's window is only the lights' corner, and the program's own window reaches the
+ * other one: the frame's edge round it is this small window over it, the arc's pixels and nothing else,
+ * a hard edge (g4-wm doesn't know the colour the program has there). The pointer goes through it. */
+static void frame_arc(Client *c)
+{
+	int fw = frame_width(c), R = frame_radius(c);
+	bool want = has_shape && c->title && c->frame_style == FS_INTEGRATED && !c->shaped &&
+		    R && fw >= 4 * R && frame_height(c) >= 2 * R;       /* (as frame_shape cuts) */
+	if (!want) {
+		if (c->arc)
+			XUnmapWindow(dpy, c->arc);
+		return;
+	}
+	unsigned long edge = pixel(c, c->focused ? C_EDGE_ON : C_EDGE_OFF);
+	if (!c->arc) {
+		XSetWindowAttributes a;
+		memset(&a, 0, sizeof a);
+		a.background_pixel = edge;
+		c->arc = XCreateWindow(dpy, c->frame, fw - RADIUS, 0, RADIUS, RADIUS, 0, CopyFromParent, InputOutput,
+				       CopyFromParent, CWBackPixel, &a);
+		/* Row by row, from where the shape cuts to under the row above's end: no gap, none twice as thick */
+		XRectangle rects[RADIUS];
+		for (int i = 0; i < RADIUS; i++) {
+			int in = inset(RADIUS, i), to = i ? MAX(in + 1, inset(RADIUS, i - 1)) : RADIUS;
+			rects[i] = (XRectangle){(short)(RADIUS - to), (short)i, (unsigned short)(to - in), 1};
+		}
+		XShapeCombineRectangles(dpy, c->arc, ShapeBounding, 0, 0, rects, RADIUS, ShapeSet, YXBanded);
+		XShapeCombineRectangles(dpy, c->arc, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);
+	} else {
+		XMoveWindow(dpy, c->arc, fw - RADIUS, 0);
+		XSetWindowBackground(dpy, c->arc, edge);
+		XClearWindow(dpy, c->arc);
+	}
+	XMapRaised(dpy, c->arc);
+}
+
+/* What is ours over the program's window, which reaches the top edge. */
+void frame_raise_ours(Client *c)
+{
+	XRaiseWindow(dpy, c->title);
+	if (c->arc)
+		XRaiseWindow(dpy, c->arc);
+}
+
 /* ---- Making and unmaking ---- */
 
 void frame_create(Client *c)
@@ -451,6 +495,9 @@ void frame_decorate(Client *c)
 		XDeleteContext(dpy, c->title, ctx_client);
 		XDestroyWindow(dpy, c->title);
 		c->title = None;
+		if (c->arc)
+			XDestroyWindow(dpy, c->arc);
+		c->arc = None;
 		if (c->title_pm)
 			XFreePixmap(dpy, c->title_pm);
 		c->title_pm = None;
@@ -465,6 +512,7 @@ void frame_destroy(Client *c)
 		XDeleteContext(dpy, c->title, ctx_client);
 		c->title = None;
 	}
+	c->arc = None;                  /* (it goes with the frame) */
 	if (c->title_pm)
 		XFreePixmap(dpy, c->title_pm);
 	c->title_pm = None;
@@ -496,6 +544,7 @@ void frame_layout(Client *c)
 		if (c->frame_style == FS_INTEGRATED)
 			XRaiseWindow(dpy, c->title);        /* (over the program's window, which reaches the top) */
 	}
+	frame_arc(c);
 	XMoveResizeWindow(dpy, c->grip, c->x - GRIP, c->y - GRIP, fw + 2 * GRIP, fh + 2 * GRIP);
 	if (!ours)
 		frame_shape(c);
@@ -508,6 +557,7 @@ void frame_update_corners(Client *c)
 		return;
 	frame_redraw(c);
 	frame_shape(c);
+	frame_arc(c);
 	set_g4_frame(c);
 }
 
@@ -534,6 +584,7 @@ void frame_restyle(Client *c)
 	XClearWindow(dpy, c->frame);
 	c->title_gen++;
 	frame_redraw(c);
+	frame_arc(c);
 }
 
 void frame_set_focus_look(Client *c)
@@ -542,6 +593,7 @@ void frame_set_focus_look(Client *c)
 		XSetWindowBackground(dpy, c->frame, pixel(c, c->focused ? C_EDGE_ON : C_EDGE_OFF));
 		XClearWindow(dpy, c->frame);
 		frame_redraw(c);
+		frame_arc(c);
 	}
 }
 
