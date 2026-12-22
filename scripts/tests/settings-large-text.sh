@@ -29,7 +29,8 @@ Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp 5> $W/display > /dev/null 
 for _ in $(seq 100); do [ -s $W/display ] && break; sleep .1; done
 export DISPLAY=:$(cat $W/display)
 text() { echo "text-size=$1" > $W/new && mv $W/new $HOME/.config/g4linux/access; }
-size() { local id; id=$(xdotool search --onlyvisible --classname '^g4-settings$' 2>/dev/null | tail -1); [ -z "$id" ] || xwininfo -id "$id" 2>/dev/null |
+window() { xdotool search --onlyvisible --classname '^g4-settings$' 2>/dev/null | tail -1; }
+size() { local id; id=$(window); [ -z "$id" ] || xwininfo -id "$id" 2>/dev/null |
 	awk '/Absolute upper-left X/ {x=$4} /Absolute upper-left Y/ {y=$4} /^ *Width/ {w=$2} /^ *Height/ {h=$2} END {print w, h, x, y}'; }
 settled() { local a= b= _; for _ in $(seq 30); do b=$(size); [ -n "${b// /}" ] && [ "$a" = "$b" ] && break; a=$b; sleep .3; done; echo "$b"; }   # the window's place, once it stays the same
 go() { # go PANE, or go all: the first page
@@ -40,9 +41,12 @@ PANES=$($W/apps/settings/g4-settings --help | sed -n 's/^panes://p')
 [ -n "$PANES" ] || { echo "no panes?"; exit 1; }
 text 100; $W/apps/settings/g4-settingsd > $W/d.log 2>&1 & D=$!; sleep 2
 for l in ${LANGS:-en}; do
-	before=$bad; text 100; sleep .5; LANGUAGE=$l $W/apps/settings/g4-settings > $W/$l.log 2>&1 & P=$!
+	before=$bad n=; text 100; sleep .5; LANGUAGE=$l $W/apps/settings/g4-settings > $W/$l.log 2>&1 & P=$!
 	for _ in $(seq 60); do [ -n "$(size | tr -d ' ')" ] && break; sleep .3; done
 	first=$(settled)
+	# (No empty strip under the first page: its last row's words are in the window's lowest 40 pixels.)
+	for _ in $(seq 40); do id=$(window); [ -z "$id" ] || n=$(import -window "$id" png:- | convert - -gravity south -crop 0x40+0+0 +repage -format %k info:); [ "${n:-1}" -gt 1 ] && break; sleep .3; done
+	[ "${n:-1}" -gt 1 ] || wrong "$l: the first page is ${first% * *}, with an empty strip at the bottom"
 	for z in 150 200; do
 		text $z; sleep 1.5
 		for p in all $PANES; do

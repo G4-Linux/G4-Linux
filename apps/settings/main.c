@@ -502,7 +502,7 @@ static void fit_window(void)
 	int cmin, cnat;
 	if (col) {
 		gtk_widget_get_preferred_height_for_width(col, w, &cmin, &cnat);
-		nat = MAX(nat, cnat);
+		nat = child == home ? cnat : MAX(nat, cnat);      /* (the first page: the other would leave room for each name on two lines) */
 	}
 	GtkWidget *bar = g_object_get_data(G_OBJECT(settings_window), "toolbar");
 	gtk_widget_get_preferred_height_for_width(bar, w, &tmin, &tnat);
