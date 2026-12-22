@@ -732,7 +732,7 @@ static gboolean find_by_msgid(Worker *w, const char *key, GArray *uids, GError *
 {
 	if (!key || key[0] != '<' || strlen(key) < 6)
 		return TRUE;                    /* (nothing to look for: never "every message") */
-	char *q = imap_quote(key), *crit = g_strdup_printf(_("HEADER Message-ID %s"), q);
+	char *q = imap_quote(key), *crit = g_strdup_printf("HEADER Message-ID %s", q);
 	gboolean ok = imap_uid_search(w->im, crit, uids, err);
 	g_free(crit);
 	g_free(q);

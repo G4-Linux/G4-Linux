@@ -626,7 +626,7 @@ static GArray *build_order(void)
 		g_string_append(q, " AND (subject LIKE ?1 ESCAPE '\\' OR from_name LIKE ?1 ESCAPE '\\' OR from_addr LIKE ?1 ESCAPE '\\'"
 			       " OR to_list LIKE ?1 ESCAPE '\\' OR preview LIKE ?1 ESCAPE '\\'");
 		if (search_hits && g_hash_table_size(search_hits)) {
-			g_string_append(q, _(" OR id IN ("));
+			g_string_append(q, " OR id IN (");
 			GHashTableIter it;
 			gpointer k;
 			g_hash_table_iter_init(&it, search_hits);
@@ -2677,11 +2677,7 @@ void ui_event(Event *e)
 		return;
 	switch (e->kind) {
 	case EV_STATUS:
-		if (a && e->text && !g_str_has_prefix(e->text, "Connecting")) {
-			g_free(a->status);
-			a->status = g_strdup(e->text);
-		}
-		set_status();
+		set_status();           /* (only that it's connecting: what goes wrong is EV_ERROR's) */
 		break;
 	case EV_ONLINE:
 		if (a) {
