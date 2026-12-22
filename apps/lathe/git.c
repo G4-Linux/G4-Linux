@@ -26,6 +26,7 @@ struct Git {
 	gint64 config_time;
 	char *risky;                    /* what its settings would run */
 	gboolean trusted, busy, again, net, unborn, known, upstream;
+	gboolean committing;            /* git is at it: not a second one, nor another branch, meanwhile */
 	int ahead, behind, staged;
 	guint timer;
 	GtkWidget *note, *trust, *list_sw, *list, *form, *message, *commit, *menu;
@@ -204,7 +205,7 @@ static void commit_state(Git *g)
 	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(g->message));
 	g_autofree char *s = g->staged ? g_strdup_printf(P_("Commit %d File", "Commit %d Files", g->staged), g->staged) : g_strdup(_("Commit"));
 	gtk_button_set_label(GTK_BUTTON(g->commit), s);
-	gtk_widget_set_sensitive(g->commit, g->staged && gtk_text_buffer_get_char_count(b) > 0);
+	gtk_widget_set_sensitive(g->commit, g->staged && !g->committing && gtk_text_buffer_get_char_count(b) > 0);
 }
 
 static void look_done(Win *w)
@@ -721,6 +722,8 @@ static void on_named(Win *w, gboolean ok, const char *s, gsize len, const char *
 
 static void on_commit(Win *w, gboolean ok, const char *s, gsize len, const char *err, gpointer data)
 {
+	w->git->committing = FALSE;
+	commit_state(w->git);
 	if (!ok && (strstr(err, "tell me who you are") || strstr(err, "user.name") || strstr(err, "empty ident"))) {
 		g_autofree char *name = ask_text(w, _("Commits carry your name. What should it say?"), _("Next"), g_get_real_name());
 		g_autofree char *mail = name ? ask_text(w, _("And your email address, which goes with it?"), _("Commit"), NULL) : NULL;
@@ -746,8 +749,10 @@ static void commit(Win *w)
 	GtkTextIter a, z;
 	gtk_text_buffer_get_bounds(b, &a, &z);
 	g_autofree char *m = gtk_text_buffer_get_text(b, &a, &z, FALSE);
-	if (!*g_strstrip(m) || !may_run(w))
+	if (!*g_strstrip(m) || !may_run(w) || w->git->committing)
 		return;
+	w->git->committing = TRUE;
+	commit_state(w->git);
 	RUN(w, TRUE, m, on_commit, _("The commit wasn’t made."), NULL, "commit", "-q", "-F", "-");
 }
 
@@ -765,6 +770,10 @@ static void switch_to(Win *w, const char *name, gboolean fresh)
 {
 	if (!may_run(w))
 		return;
+	if (w->git->committing) {
+		tell(w, _("Git is still making the commit."), _("Try again when it’s done."));
+		return;
+	}
 	if (fresh)
 		RUN(w, TRUE, NULL, after, _("The branch can’t be made."), NULL, "checkout", "-q", "-b", name);
 	else
@@ -1045,9 +1054,10 @@ void git_free(Win *w)
 void git_step(Win *w, const char *what, const char *arg)
 {
 	Git *g = w->git;
-	if (!strcmp(what, "commit")) {
+	if (!strcmp(what, "commit") || !strcmp(what, "commit-twice")) {
 		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(g->message)), arg, -1);
-		commit(w);
+		for (int i = strcmp(what, "commit") ? 2 : 1; i > 0; i--)        /* (a double-click) */
+			gtk_button_clicked(GTK_BUTTON(g->commit));
 		return;
 	}
 	if (!strcmp(what, "branch") || !strcmp(what, "new-branch")) {
@@ -1085,6 +1095,7 @@ void git_dump(Win *w, GString *s)
 	GtkTreeIter it;
 	g_string_append_printf(s, "branch %s\nahead %d behind %d%s\ngit-note %s\n", g->branch ? g->branch : "-", g->ahead, g->behind,
 			       g->net ? " busy" : "", gtk_label_get_text(GTK_LABEL(g->note)));
+	g_string_append_printf(s, "commit %s\n", g->committing ? "busy" : "idle");
 	for (gboolean more = gtk_tree_model_get_iter_first(m, &it); more; more = gtk_tree_model_iter_next(m, &it)) {
 		g_autofree char *p = NULL, *k = NULL;
 		gboolean on;

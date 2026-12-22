@@ -29,7 +29,7 @@ APP=$W/src/g4-lathe
 
 for n in $(seq 211 239); do
 	[ -e /tmp/.X11-unix/X$n ] && continue
-	setsid Xvfb :$n -screen 0 1024x768x24 -nolisten tcp > "$W/xvfb.log" 2>&1 < /dev/null & XV=$!
+	setsid Xvfb :$n -screen 0 1024x768x24 -nolisten tcp -noreset > "$W/xvfb.log" 2>&1 < /dev/null & XV=$!
 	sleep 1; kill -0 $XV 2>/dev/null && export DISPLAY=:$n && break
 	XV=
 done
@@ -218,7 +218,7 @@ if want git; then
 	has "the branch" "$D" "branch main"; has "a changed file" "$D" "change M off d/a.txt"; has "a new one" "$D" "change + off new.txt"
 	has "a changed line marked" "$D" "line ~ 2"; has "an added one" "$D" "line + 4"
 	has "the comparison: taken away" "$D.2" "diff - 2 0"; has "put in" "$D.2" "diff + 0 2"
-	app "until=change M off|git:tick=d/a.txt|until=change M on|dump=$D|git:commit=Second one|until=git-note |wait|until=title|wait|wait|wait|wait|wait|dump=$D.2" "$G"
+	app "until=change M off|git:tick=d/a.txt|until=change M on|dump=$D|git:commit=Second one|until=commit idle|wait|wait|wait|wait|dump=$D.2" "$G"
 	has "ticked" "$D" "change M on d/a.txt"
 	is "committed, with its message" "$(git -C "$G" log -1 --format=%s) $(git -C "$G" show --stat --format= | grep -c '|')" "Second one 1"
 	has "what wasn't ticked is still to do" "$D.2" "change + off new.txt"
@@ -230,9 +230,16 @@ if want git; then
 	app "until=change M off n[1].txt|git:tick=n[1].txt|until=change M on n[1].txt|dump=$D|git:tick=n[1].txt|until=change M off n[1].txt|git:discard=n[1].txt|until=asking 1|answer=-5|wait|wait|wait|wait|wait|wait" "$N"
 	has "a name with brackets in it: only that file is ticked" "$D" "change M off n1.txt"
 	is "...and only that one is discarded" "$(cat "$N/n[1].txt"), $(cat "$N/n1.txt")" "first, a day's work"
-	app "open=$G/d/a.txt|until=branch main|git:new-branch=side|until=branch side|goto=1:1|type=S|do=win.save|wait|git:tick=d/a.txt|until=change M on|git:commit=On side|until=git-note |wait|wait|wait|wait|wait|wait|git:branch=main|until=branch main|wait|wait|wait|text=$A" "$G"
+	app "open=$G/d/a.txt|until=branch main|git:new-branch=side|until=branch side|goto=1:1|type=S|do=win.save|wait|git:tick=d/a.txt|until=change M on|git:commit=On side|until=commit idle|wait|git:branch=main|until=branch main|wait|wait|wait|text=$A" "$G"
 	is "a new branch, a commit on it" "$(git -C "$G" log -1 --format=%s side)" "On side"
 	is "switched back, and the open file with it" "$(git -C "$G" branch --show-current) $(head -1 "$A")" "main 1"
+	echo twice >> "$G/b.txt"
+	app "until=change M off b.txt|git:tick=b.txt|until=change M on b.txt|git:commit-twice=Twice|until=commit idle|wait|wait|wait|wait|wait|wait|dump=$D" "$G"
+	is "Commit clicked twice: one commit, and nothing said about one that wasn't made" "$(git -C "$G" log --format=%s | grep -c Twice) $(grep asking "$D")" "1 asking 0"
+	printf '#!/bin/sh\nsleep 4\n' > "$G/.git/hooks/pre-commit"; chmod +x "$G/.git/hooks/pre-commit"; echo slow >> "$G/b.txt"; git -C "$G" add b.txt
+	app "until=settings that could|git:commit=Slowly|until=asking 1|answer=-5|until=commit busy|git:branch=side|until=asking 1|dump=$D|answer=-5|until=commit idle|wait|wait" "$G"
+	is "another branch while git is still making the commit: it says so, and the commit is made" "$(grep 'commit b' "$D") $(git -C "$G" branch --show-current) $(git -C "$G" log -1 --format=%s)" "commit busy main Slowly"
+	rm -f "$G/.git/hooks/pre-commit"; git -C "$G" reset -q --hard HEAD~2
 	# push and pull, with a second copy of the project as someone else's
 	R=$W/home/remote.git O=$W/home/other; git init -q --bare "$R"; git -C "$G" checkout -q main; git -C "$G" checkout -q -- .
 	app "until=branch main|do=win.git::push|wait|wait|dump=$D|answer=-5|wait" "$G"
