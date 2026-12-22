@@ -1925,6 +1925,49 @@ static int t_mailboxes(void)
 	return fails ? 1 : 0;
 }
 
+/* A server without MOVE and UIDPLUS: what another program marked deleted stays, and stays marked. */
+static void t_marked(Account *a, Imap *im)
+{
+	ImapSelected sel;
+	GError *e = NULL;
+	guint32 uid[4];
+	char *box = g_strdup_printf("Marked %x", g_random_int());
+	g_setenv("G4_MAIL_TEST_PLAIN_IMAP", "1", TRUE);
+	CHECK(imap_create(im, box, &e), "a mailbox: %s", SAID(e ? e->message : NULL));
+	for (int i = 0; i < 4; i++) {
+		GBytes *b = test_message(a, "a marked bill", "mere@example.org", NULL, "Kia ora.\n", FALSE, NULL, NULL);
+		CHECK(imap_append(im, box, 0, b, &uid[i], NULL), "a message put there");
+		g_bytes_unref(b);
+	}
+	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
+	CHECK(imap_select(im, box, FALSE, &sel, NULL) && imap_uid_search(im, "ALL", u, NULL) && u->len == 4, "four of them");
+	for (guint i = 0; i < u->len && i < 4; i++)
+		uid[i] = g_array_index(u, guint32, i);
+	char *second = g_strdup_printf("%u", uid[1]), *rest = g_strdup_printf("%u,%u", uid[0], uid[2]);
+	CHECK(imap_store(im, second, TRUE, F_DELETED, NULL), "another program marks the second");
+	CHECK(imap_move(im, rest, "Trash", &e), "the first and third moved: %s", SAID(e ? e->message : NULL));
+	g_array_set_size(u, 0);
+	CHECK(imap_uid_search(im, "ALL", u, NULL) && u->len == 2 && g_array_index(u, guint32, 0) == uid[1], "the marked one is still there (%u left)", u->len);
+	g_array_set_size(u, 0);
+	CHECK(imap_uid_search(im, "DELETED", u, NULL) && u->len == 1 && g_array_index(u, guint32, 0) == uid[1], "and still marked");
+	CHECK(imap_expunge_uids(im, second, NULL), "asked for by number, it goes");
+	g_array_set_size(u, 0);
+	CHECK(imap_uid_search(im, "ALL", u, NULL) && u->len == 1, "it alone");
+	g_unsetenv("G4_MAIL_TEST_PLAIN_IMAP");
+	CHECK(imap_select(im, "INBOX", TRUE, &sel, NULL) && imap_delete_folder(im, box, NULL), "the mailbox goes");
+	g_array_set_size(u, 0);
+	if (imap_select(im, "Trash", FALSE, &sel, NULL) && imap_uid_search(im, "SUBJECT \"a marked bill\"", u, NULL) && u->len) {
+		char *set = uidset_from_array((guint32 *)u->data, u->len);
+		imap_expunge_uids(im, set, NULL);
+		g_free(set);
+	}
+	g_array_unref(u);
+	g_free(second);
+	g_free(rest);
+	g_free(box);
+	g_clear_error(&e);
+}
+
 /* ---- Mailboxes made, renamed and deleted ---- */
 
 /* Done, and what was said: NULL, it went well. */
@@ -1957,6 +2000,7 @@ static int t_boxes(int argc, char **argv)
 	Imap *im = look(a, atoi(argv[3]));
 	if (!im)
 		return 1;
+	t_marked(a, im);
 	guint trash0 = on_server(im, "Trash");
 	if (trash0 == G_MAXUINT)
 		trash0 = 0;

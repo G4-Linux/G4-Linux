@@ -104,6 +104,9 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
 - Deleting moves the messages to the Trash by UID and deletes only once the server says the mailbox is empty. Refused with
   a mailbox inside it, or with a change to it still to be sent. On Gmail (X-GM-EXT-1) only the label goes.
 - Dragging: the list keeps several chosen messages chosen until the button is let go; one account's own mailboxes only.
+- Without UIDPLUS a plain EXPUNGE takes every message marked deleted. `imap_expunge_uids` takes the mark off the others
+  first and puts it back after; cut off in between, they lose the mark, not the message. `G4_MAIL_TEST_PLAIN_IMAP=1` makes
+  Mail treat a server as one without MOVE and UIDPLUS, for the tests.
 - `mail-test boxes HOST PORT USER` (password in G4_MAIL_TEST_PASSWORD) runs it against a test server. Not tested: Gmail.
 
 ## Bugs found and fixed while testing

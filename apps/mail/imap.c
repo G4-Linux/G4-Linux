@@ -256,6 +256,9 @@ static void set_caps(Imap *im, const char *list)
 
 gboolean imap_has(Imap *im, const char *cap)
 {
+	/* (the tests': as a server without these) */
+	if ((!strcmp(cap, "MOVE") || !strcmp(cap, "UIDPLUS")) && g_getenv("G4_MAIL_TEST_PLAIN_IMAP"))
+		return FALSE;
 	for (guint i = 0; i < im->caps->len; i++)
 		if (!g_ascii_strcasecmp(im->caps->pdata[i], cap))
 			return TRUE;
@@ -1383,13 +1386,45 @@ gboolean imap_store(Imap *im, const char *uidset, gboolean add, int flags, GErro
 	return ok;
 }
 
+/* Is UID in SET ("3,7:9")? */
+static gboolean in_uidset(const char *set, guint32 uid)
+{
+	for (const char *p = set; *p;) {
+		char *end;
+		guint64 a = g_ascii_strtoull(p, &end, 10), b = a;
+		if (*end == ':')
+			b = g_ascii_strtoull(end + 1, &end, 10);
+		if (uid >= MIN(a, b) && uid <= MAX(a, b))
+			return TRUE;
+		if (*end != ',')
+			break;
+		p = end + 1;
+	}
+	return FALSE;
+}
+
 gboolean imap_expunge_uids(Imap *im, const char *uidset, GError **err)
 {
-	if (!imap_store(im, uidset, TRUE, F_DELETED, err))
-		return FALSE;
 	if (imap_has(im, "UIDPLUS"))
-		return cmd(im, NULL, NULL, err, "UID EXPUNGE %s", uidset);
-	return cmd(im, NULL, NULL, err, "EXPUNGE");
+		return imap_store(im, uidset, TRUE, F_DELETED, err) && cmd(im, NULL, NULL, err, "UID EXPUNGE %s", uidset);
+	/* EXPUNGE takes every message marked deleted, those another program marked too: they're without their marks
+	 * meanwhile. (Cut off in between, they've lost the mark, never the message.) */
+	GArray *others = g_array_new(FALSE, FALSE, sizeof(guint32));
+	gboolean ok = imap_uid_search(im, "DELETED", others, err);
+	for (guint i = others->len; i--;)
+		if (in_uidset(uidset, g_array_index(others, guint32, i)))
+			g_array_remove_index(others, i);
+	char *set = others->len ? uidset_from_array((guint32 *)others->data, others->len) : NULL;
+	ok = ok && (!set || imap_store(im, set, FALSE, F_DELETED, err));
+	if (ok) {
+		ok = imap_store(im, uidset, TRUE, F_DELETED, err) && cmd(im, NULL, NULL, err, "EXPUNGE");
+		/* (put back even if that was refused; the first error is the one that's told) */
+		if (set)
+			ok = imap_store(im, set, TRUE, F_DELETED, ok ? err : NULL) && ok;
+	}
+	g_free(set);
+	g_array_unref(others);
+	return ok;
 }
 
 gboolean imap_move(Imap *im, const char *uidset, const char *dest, GError **err)
