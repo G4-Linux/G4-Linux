@@ -174,5 +174,33 @@ check "... with a tagged file beside it: each reason once" '[ "$(grep -c "still"
 fresh; mkdir -p hfsplus/in; echo x > hfsplus/f; mac move hfsplus/in hfsplus/f
 check "... within the disk: simply moved" '[ ! -e hfsplus/f ] && [ -e hfsplus/in/f ] && ! said "still"'
 
+# --- One item or folder, reached two ways
+for o in copy move; do
+	fresh; mkdir -p a/D/in; head -c 100000 /dev/urandom > a/D/file; ln -s a/D/in lnk; cp -a a/D ref
+	op $o "$W/lnk" a/D
+	check "$o a folder into itself, by a link to a folder in it: refused, nothing changed" 'said "into itself" && diff -r a/D ref > /dev/null'
+	fresh; mkdir a/D; echo x > a/D/f; ln -s a/D lnk; cp -a a/D ref
+	op $o "$W/lnk" a/D
+	check "$o ... by a link to itself: the same" 'said "into itself" && diff -r a/D ref > /dev/null'
+	for a in replace merge,replace keep; do
+		fresh; mkdir a/D; echo precious > a/D/f; echo precious$round > a/g; ln -s a lnk
+		G4_FILES_TEST_ANSWER=$a op $o "$W/lnk" a/D a/g
+		check "$o items onto themselves, by a link to their folder ($a): both still there, none in the Trash" '[ "$(cat a/D/f)" = precious ] && [ "$(cat a/g)" = precious$round ] && ! in_trash precious$round'
+	done
+done
+check "... and a copy to one's own folder makes a copy, by a link too" 'fresh; echo x > a/g; ln -s a lnk; op copy "$W/lnk" a/g; [ "$(ls a | wc -l)" = 2 ]'
+fresh; mkdir -p a/D/in; echo x > a/D/f; ln -s D a/L
+op copy a/D/in a/L
+check "a link is copied as a link, even into what it leads to" '[ -L a/D/in/L ]'
+fresh; echo same > a/f; ln a/f b/f
+G4_FILES_TEST_ANSWER=replace op move b a/f
+check "two hard links to a file are two items: one can replace the other" '[ ! -e a/f ] && [ "$(cat b/f)" = same ]'
+if fresh; mkdir -p a/D/in m; echo x > a/D/f && sudo -n mount --bind a/D/in m; then
+	op copy "$W/m" a/D
+	n=$(find a/D | wc -l)
+	check "a folder copied into itself by a mount of a folder in it: once, not without end ($n)" '[ $n -le 8 ] && [ "$(cat a/D/f)" = x ]'
+	sudo -n umount m
+fi
+
 echo "== $pass passed, $fail failed"
 [ "$fail" = 0 ]

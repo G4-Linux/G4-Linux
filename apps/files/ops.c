@@ -89,6 +89,7 @@ typedef struct Job {
 	char **mounts;                  /* where disks are mounted, as the job began */
 	GPtrArray *settle;              /* Pending: moved to another disk, their originals still to go */
 	GArray *disks;                  /* DiskFd: the disks written to by a move */
+	guint64 stage_dev, stage_ino;   /* the hidden folder a copy is being made in */
 	struct {
 		int n;
 		char *name, *disk;      /* the first of them, and where it was going */
@@ -1200,6 +1201,61 @@ static gboolean holds(GFile *a, GFile *f)
 	return yes;
 }
 
+/* DIR is the folder SRC, or somewhere in it, whatever way each is reached: a link to a
+ * folder inside SRC is inside SRC. (SRC itself a link: a link is all that is copied.) */
+static gboolean into_itself(GFile *src, GFile *dir)
+{
+	if (g_file_equal(src, dir) || g_file_has_prefix(dir, src))
+		return TRUE;
+	struct stat want, st;
+	const char *sp = g_file_peek_path(src), *dp = g_file_peek_path(dir);
+	if (!sp || !dp || lstat(sp, &want) || !S_ISDIR(want.st_mode))
+		return FALSE;
+	char *real = realpath(dp, NULL), *p = real ? g_strdup(real) : NULL;
+	free(real);
+	gboolean yes = FALSE;
+	while (p && !yes) {
+		yes = !stat(p, &st) && st.st_ino == want.st_ino && st.st_dev == want.st_dev;
+		if (!strcmp(p, "/"))
+			break;
+		char *up = g_path_get_dirname(p);
+		g_free(p);
+		p = up;
+	}
+	g_free(p);
+	return yes;
+}
+
+/* A and B are one folder, whatever way each is reached. */
+static gboolean same_dir(GFile *a, GFile *b)
+{
+	struct stat x, y;
+	const char *p = g_file_peek_path(a), *q = g_file_peek_path(b);
+	return g_file_equal(a, b) || (p && q && !stat(p, &x) && !stat(q, &y) && x.st_ino == y.st_ino && x.st_dev == y.st_dev);
+}
+
+/* A and B are one item, reached two ways: not two copies, nor two hard links to a file
+ * (one of those can go and the other still has it). */
+static gboolean same_item(GFile *a, GFile *b)
+{
+	struct stat x, y;
+	const char *p = g_file_peek_path(a), *q = g_file_peek_path(b);
+	if (g_file_equal(a, b))
+		return TRUE;
+	if (!p || !q || lstat(p, &x) || lstat(q, &y) || x.st_ino != y.st_ino || x.st_dev != y.st_dev)
+		return FALSE;
+	if (S_ISDIR(x.st_mode) || x.st_nlink < 2)
+		return TRUE;
+	GFile *da = g_file_get_parent(a), *db = g_file_get_parent(b);
+	char *na = g_file_get_basename(a), *nb = g_file_get_basename(b);
+	gboolean same = da && db && same_dir(da, db) && !strcmp(na, nb);
+	g_clear_object(&da);
+	g_clear_object(&db);
+	g_free(na);
+	g_free(nb);
+	return same;
+}
+
 /* What was copied of B to A, on a server, when the job is stopped: only what is the same in
  * both, and only folders left empty by that. */
 static void remove_copy(GFile *a, GFile *b)
@@ -1260,6 +1316,12 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 	g_object_unref(info);
 	if (!dir)
 		return copy_file(j, src, dst, size, 0, err);
+	/* The folder this very copy is being made in, met by a way that couldn't be seen
+	 * beforehand (a folder of it mounted elsewhere): not part of what is copied. */
+	struct stat st;
+	const char *sp = g_file_peek_path(src);
+	if (j->stage_ino && sp && !lstat(sp, &st) && st.st_ino == j->stage_ino && st.st_dev == j->stage_dev)
+		return TRUE;
 	if (!g_file_make_directory(dst, j->cancel, err))
 		return FALSE;
 	GPtrArray *kids = children_of(src, j->cancel, err);
@@ -1523,6 +1585,11 @@ static gboolean copy_whole(Job *j, GFile *src, GFile *dst, gboolean overwrite, G
 	int lock = open(tmp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (lock >= 0)
 		flock(lock, LOCK_EX | LOCK_NB);
+	struct stat sst;
+	if (!lstat(tmp, &sst)) {
+		j->stage_dev = sst.st_dev;
+		j->stage_ino = sst.st_ino;
+	}
 	GFile *stage = g_file_new_for_path(tmp), *part = twin_of(dst, stage);
 	gboolean ok = copy_tree(j, src, part, err), folder = ok && is_dir(part);
 	if (ok) {
@@ -1544,6 +1611,7 @@ static gboolean copy_whole(Job *j, GFile *src, GFile *dst, gboolean overwrite, G
 			g_file_copy_attributes(src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, NULL, NULL);
 	}
 	discard(stage);
+	j->stage_ino = 0;
 	if (lock >= 0)
 		close(lock);
 	g_object_unref(part);
@@ -1795,14 +1863,19 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 	/* A move to another disk copies, then removes: never from a disk mounted in the folder. */
 	GFile *dst_dir = g_file_get_parent(dst);
 	const char *mounted = move ? mount_in(j, src, TRUE) : NULL;
-	if (mounted)
+	/* Onto itself, by a link or another mount: Replace would send the only one to the
+	 * Trash, and a move would take away what it had just "copied". */
+	gboolean itself = same_item(src, dst);
+	if (itself)
+		add_error(j, "“%s” is already there: both are the same item.", name);
+	else if (mounted)
 		add_error(j, "“%s” is a disk, so it can’t be moved. Copy it instead.", name);
 	else if (move && dst_dir && !ops_same_fs(src, dst_dir) && (mounted = mount_in(j, src, FALSE))) {
 		char *b = g_filename_display_basename(mounted);
 		add_error(j, "“%s” can’t be moved to another disk, because the disk “%s” is connected inside it. Eject “%s” first.", name, b, b);
 		g_free(b);
 	}
-	for (; !mounted;) {
+	for (; !mounted && !itself;) {
 		GError *err = NULL;
 		gboolean ok, across = FALSE;
 		int errors = j->n_errors;
@@ -2110,11 +2183,11 @@ static gpointer job_thread(gpointer p)
 			GFile *parent = g_file_get_parent(src);
 			GFile *dir = j->kind == OP_DUPLICATE ? parent : j->dest;
 			gboolean go = TRUE;
-			if (dir && (g_file_equal(src, dir) || g_file_has_prefix(dir, src))) {
+			if (dir && into_itself(src, dir)) {
 				add_error(j, "“%s” can’t be copied into itself.", name);
 			} else if (dir) {
 				/* Into its own folder: "name copy", as the Mac does, never a question. */
-				gboolean same = parent && g_file_equal(parent, dir);
+				gboolean same = parent && same_dir(parent, dir);
 				GFile *dst = same ? unique_child(dir, name, is_dir(src), TRUE) : child_for(dir, src, name);
 				char *dn = file_display_name(dir);
 				if (n > 1)
@@ -2170,9 +2243,9 @@ static gpointer job_thread(gpointer p)
 				g_clear_object(&pp);
 			} else {
 				GFile *parent = g_file_get_parent(src);
-				if (g_file_equal(src, j->dest) || g_file_has_prefix(j->dest, src))
+				if (into_itself(src, j->dest))
 					add_error(j, "“%s” can’t be moved into itself.", name);
-				else if (!(parent && g_file_equal(parent, j->dest)))
+				else if (!(parent && same_dir(parent, j->dest)))
 					dst = child_for(j->dest, src, name);
 				g_clear_object(&parent);
 			}
