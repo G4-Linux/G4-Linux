@@ -70,6 +70,10 @@ void window_refresh(void)
 	if (!main_window)
 		return;
 	filling = TRUE;
+	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(main_window));
+	gboolean keys = focus && gtk_widget_is_ancestor(focus, people);
+	GtkAdjustment *scroll = gtk_list_box_get_adjustment(GTK_LIST_BOX(people));
+	double at = scroll ? gtk_adjustment_get_value(scroll) : 0;
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(people));
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
@@ -124,6 +128,13 @@ void window_refresh(void)
 		cur_person = list->pdata[0];
 	} else if (!list->len) {
 		cur_person = NULL;
+	}
+	/* The keyboard was in the list: the arrows go on from who's chosen. (They began at the top of the window again: the search.) */
+	GtkListBoxRow *chosen = gtk_list_box_get_selected_row(GTK_LIST_BOX(people));
+	if (keys && chosen) {
+		gtk_widget_grab_focus(GTK_WIDGET(chosen));
+		if (sel && scroll)
+			gtk_adjustment_set_value(scroll, at);           /* (the new rows have no place yet: it went to the top) */
 	}
 	filling = FALSE;
 	if (!card_editing() || card_contact() != cur_person)
