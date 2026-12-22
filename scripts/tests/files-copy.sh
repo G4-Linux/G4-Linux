@@ -75,6 +75,14 @@ check "a folder with an unreadable file: everything else is copied" [ "$(find to
 check "... and what wasn't is named" eval 'said "a3" && said "pipe"'
 check "... with nothing left in its place" [ ! -e to/F/a3 ]
 
+# --- A stick pulled out in the middle: its folder goes with it. It isn't what was being copied that's gone, and that isn't said
+fresh
+mkdir from/Many stick; for i in $(seq 4000); do echo "$i" > "from/Many/$i"; done
+{ while [ -z "$(ls -A stick)" ]; do sleep .01; done; mv stick pulled; } &
+op copy stick from/Many; wait $!
+check "a stick pulled out in the middle of a copy: it's the stick that isn't there any more" eval 'said "the place it was going to isn’t" && ! said "it isn’t there"'
+check "... and all that was being copied still is" [ "$(ls from/Many | wc -l)" = 4000 ]
+
 # --- Put into itself
 op copy from/F from/F
 check "a folder isn't copied into itself" eval 'said "into itself" && [ ! -e from/F/F ]'

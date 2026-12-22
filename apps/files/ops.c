@@ -651,7 +651,9 @@ static char *explain(Job *j, const GError *e, const char *name)
 		case G_IO_ERROR_READ_ONLY:
 			return g_strdup(_("the disk can only be read, not changed."));
 		case G_IO_ERROR_NOT_FOUND:
-			return g_strdup(_("it isn’t there any more."));
+			/* (a stick that's pulled out takes its folder with it: what was being copied is there still) */
+			return g_strdup(j->dest && !g_file_query_exists(j->dest, NULL) ? _("the place it was going to isn’t there any more.")
+										       : _("it isn’t there any more."));
 		case G_IO_ERROR_FILENAME_TOO_LONG:
 			return g_strdup(_("its name is too long for that disk."));
 		case G_IO_ERROR_NOT_MOUNTED:
