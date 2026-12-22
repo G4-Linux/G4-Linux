@@ -10,7 +10,8 @@ that has a sign people need, into an ordinary text field. The console's part goe
 makes the kernel's tables of it. Then the same on a laptop, whose keyboard has no right Option key: every letter, digit and
 sign people need is typed with the keys it has. Where that takes the small Enter key in the place of that one, it is no longer
 the right click, System Settings asks X for the same as g4-setup, and it and the Setup Assistant name the very signs that
-take it. Return is always Return."""
+take it. Return is always Return. And on a desktop Mac the keypad's Enter and the right Command key are keys, not the mouse's
+buttons."""
 import os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
@@ -136,7 +137,7 @@ def set_keyboard(root, what, laptop=False):
     """g4-setup's own lines, on the system in the folder root."""
     text = open(HERE + "/branding/system/g4-setup", encoding="utf-8").read()
     lines = text[text.index("\nunservice() {"):text.index("\n# The locales ready made")]
-    run = subprocess.run(["bash", "-c", f'laptop() {{ {"true" if laptop else "false"}; }}\n' + 'R=$1; say() { :; }; service() { :; }; die() { echo "$*" >&2; exit 1; }\n' + lines + "\n" + what, "g4-setup", root],
+    run = subprocess.run(["bash", "-c", f'laptop() {{ {"true" if laptop else "false"}; }}; desktop() {{ ! laptop; }}\n' + 'R=$1; say() { :; }; service() { :; }; die() { echo "$*" >&2; exit 1; }\n' + lines + "\n" + what, "g4-setup", root],
                          capture_output=True, text=True)
     return run.stderr
 
@@ -256,7 +257,10 @@ int main(int argc, char **argv)
                 if asks != want or says and not laptop:
                     wrong.append(f"System Settings asks X for {asked.stdout or asked.stderr[:200]}, g4-setup for {want}{'' if laptop else ' (not on a laptop)'}")
                 enter = x.get("Options") == "lv3:enter_switch"
-                if enter and not laptop or enter != os.path.exists(button) or enter and "mouse_button3_keycode = 0\n" not in open(button).read():
+                clicks = open(button).read() if os.path.exists(button) else ""
+                if ("mouse_button_emulation = 0\n" in clicks) == laptop:
+                    wrong.append("a laptop has lost its right click" if laptop else "on a desktop Mac the keypad's Enter and the right Command key click the mouse")
+                if enter and not laptop or enter != ("mouse_button3_keycode = 0\n" in clicks):
                     wrong.append("the small Enter key is the right click as well, or neither")
             # (X has what Settings asked for now. Where that key is the right click, X never sees it.)
             signs = [("e" if how == "o" else "E", k, c) for how, k, c in wanted(name) if how in ("o", "O") and enter]

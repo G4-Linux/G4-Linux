@@ -24,6 +24,7 @@ die() { printf 'g4-setup: %s\n' "$*" >&2; exit 1; }
 
 # A PowerBook or an iBook (which calls itself a PowerBook too)?
 laptop() { grep -qs '^PowerBook' /proc/device-tree/model; }
+desktop() { grep -qsE '^(PowerMac|RackMac)' /proc/device-tree/model; }
 
 # in_root CMD...: run CMD in the target system.
 in_root() { if [ -n "$R" ]; then chroot "$R" "$@"; else "$@"; fi; }
@@ -112,6 +113,13 @@ set_keyboard() {
 		own="$own;96 AltGr"
 		mkdir -p "$R/etc/sysctl.d"
 		printf '# Written by g4-setup --keyboard %s: the small Enter key types, and is not the right click.\ndev.mac_hid.mouse_button3_keycode = 0\n' "$1" > "$R$button"
+	fi
+	# On a desktop Mac that key is the keypad's Enter, and the right Command key is by the space bar for typing with:
+	# neither is a button of the mouse there.
+	if desktop; then
+		mkdir -p "$R/etc/sysctl.d"
+		printf '# Written by g4-setup --keyboard %s: Enter and the right Command key are keys.\ndev.mac_hid.mouse_button_emulation = 0\n' "$1" > "$R$button"
+		[ -n "$R" ] || { echo 0 > /proc/sys/dev/mac_hid/mouse_button_emulation; } 2>/dev/null
 	fi
 	# (at once, too: 96 is that key)
 	[ -n "$R" ] || { echo "$([ -n "$third" ] && echo 0 || echo 96)" > /proc/sys/dev/mac_hid/mouse_button3_keycode; } 2>/dev/null
