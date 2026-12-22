@@ -1,0 +1,90 @@
+G4 Linux: the instruction cache is flushed only for pages mapped executable.
+
+A G4's instruction cache isn't kept in step with its data cache by the hardware, and its
+hash MMU can't forbid a page to be executed. So set_pte_at() wrote back the data cache and
+threw out the instruction cache, 128 lines each, for every page a program touched for the
+first time: stacks, heaps, pictures. On a PowerBook G4 (7447A, 1 GHz) a fresh anonymous
+page costs 15.4 us, and writing back and flushing a page just cleared 6.2 us of that.
+
+Pages mapped without PROT_EXEC skip it now. PG_dcache_clean stays clear for them, so the
+page is flushed when it is made executable, however that happens: a PTE only ever gets
+_PAGE_EXEC through set_ptes() or set_pte_at(), which is where the check is.
+ - mprotect: change_pte_range() ends in set_pte_at() for each page.
+ - A second mapping, another process, fork, mremap: a PTE of its own, the same check. The
+   bit belongs to the page, not to the mapping.
+ - Copy on write, migration, swap-in: a new page, whose bit is clear (free_pages_prepare()
+   clears it with the other flags, clear_user_page() and copy_user_page() too).
+ - write() into the page cache clears the bit (flush_dcache_folio()), as before.
+ - ptep_set_access_flags(), which doesn't check, is only given the PTE that was there with
+   its accessed and dirty bits added, never _PAGE_EXEC.
+ - ptrace and /proc/PID/mem flush what they write themselves (copy_to_user_page()).
+ - Programs from before PT_GNU_STACK run with READ_IMPLIES_EXEC: all their pages have
+   _PAGE_EXEC and are flushed as before. Those are the ones the old comments in
+   cacheflush.c worry about (PLT and GOT in pages not marked executable).
+ - Special mappings, the zero page and reserved pages were never flushed here, nor are they now.
+A JIT that maps RW and then RX gets one flush more than before, at its first mprotect.
+
+What does change: this MMU lets a program run code in a page it never mapped executable
+(access_error()), and if that code came from the kernel (a file mapped PROT_READ only), it
+was flushed and now isn't. Such a program doesn't run at all where pages have an execute
+bit. icache_flush=all on the kernel's command line brings the old flush back.
+
+--- a/Documentation/admin-guide/kernel-parameters.txt
++++ b/Documentation/admin-guide/kernel-parameters.txt
+@@ -2232,6 +2232,13 @@
+ 			boot time. When false, unconditionally disables IA32 emulation.
+ 
+ 
++	icache_flush=	[PPC,EARLY]
++			Format: { "all" }
++			On 32-bit hash MMUs (G3, G4), flush the instruction
++			cache for every page a program maps, not just for
++			those it maps executable. For programs that run code
++			from memory they never marked executable.
++
+ 	idle=		[X86,EARLY]
+ 			Format: idle=poll, idle=halt, idle=nomwait
+ 
+--- a/arch/powerpc/mm/pgtable.c
++++ b/arch/powerpc/mm/pgtable.c
+@@ -75,14 +75,37 @@
+ #ifdef CONFIG_PPC_BOOK3S
+ 
+ /* Server-style MMU handles coherency when hashing if HW exec permission
+- * is supposed per page (currently 64-bit only). If not, then, we always
+- * flush the cache for valid PTEs in set_pte. Embedded CPU without HW exec
+- * support falls into the same category.
++ * is supposed per page (currently 64-bit only). If not, then, we flush the
++ * cache for valid PTEs in set_pte. Embedded CPU without HW exec support falls
++ * into the same category.
++ *
++ * Only PTEs with _PAGE_EXEC need it: a page mapped without it holds data, and
++ * most pages do. Its PG_dcache_clean stays clear, so if it is made executable
++ * later (mprotect, another mapping of the same page, a copy of it), which
++ * always comes through here again, it is flushed then. A program from before
++ * PT_GNU_STACK runs with READ_IMPLIES_EXEC: all its pages have _PAGE_EXEC.
++ *
++ * The hardware can't stop a program from running code in a page that it never
++ * mapped executable, though (see access_error()), and that code may now find
++ * stale instructions: icache_flush=all on the command line flushes every page
++ * again. (G4 Linux)
+  */
++static bool icache_flush_all __ro_after_init;
++
++static int __init setup_icache_flush(char *str)
++{
++	if (!str || strcmp(str, "all"))
++		return -EINVAL;
++	icache_flush_all = true;
++	return 0;
++}
++early_param("icache_flush", setup_icache_flush);
+ 
+ static pte_t set_pte_filter_hash(pte_t pte, unsigned long addr)
+ {
+ 	pte = __pte(pte_val(pte) & ~_PAGE_HPTEFLAGS);
++	if (!pte_exec(pte) && !icache_flush_all)
++		return pte;
+ 	if (pte_looks_normal(pte, addr) && !(cpu_has_feature(CPU_FTR_COHERENT_ICACHE) ||
+ 					     cpu_has_feature(CPU_FTR_NOEXECUTE))) {
+ 		struct folio *folio = maybe_pte_to_folio(pte);
