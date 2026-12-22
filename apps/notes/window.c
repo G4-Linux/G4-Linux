@@ -1133,6 +1133,9 @@ static void set_view(gboolean gallery, gboolean opened)
 {
 	save_now();
 	w.as_gallery = gallery;
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(notes_app), "view");
+	if (a)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(gallery));
 	w.opened = gallery && opened;
 	w.filling = TRUE;
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w.b_list), !gallery);
@@ -1223,8 +1226,6 @@ ACTION(indent, cmd_indent)
 ACTION(outdent, cmd_outdent)
 ACTION(sidebar, cmd_sidebar)
 ACTION(table, cmd_table)
-ACTION(as_list, cmd_as_list)
-ACTION(as_gallery, cmd_as_gallery)
 ACTION(mail, cmd_mail)
 
 static void act_sort(GSimpleAction *a, GVariant *v, gpointer u)
@@ -1235,6 +1236,8 @@ static void act_sort(GSimpleAction *a, GVariant *v, gpointer u)
 	if (s >= 0 && s < 3)
 		set_sort((Sort)s);
 }
+
+static void act_view(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; set_view(g_variant_get_int32(v) == 1, FALSE); }
 
 static const GActionEntry actions[] = {
 	{"new-note", act_new_note, NULL, NULL, NULL, {0}}, {"new-folder", act_new_folder, NULL, NULL, NULL, {0}},
@@ -1257,8 +1260,8 @@ static const GActionEntry actions[] = {
 	{"underline", act_underline, NULL, NULL, NULL, {0}}, {"strikethrough", act_strike, NULL, NULL, NULL, {0}},
 	{"indent", act_indent, NULL, NULL, NULL, {0}}, {"outdent", act_outdent, NULL, NULL, NULL, {0}},
 	{"sort", NULL, "i", "0", act_sort, {0}}, {"folders", act_sidebar, NULL, NULL, NULL, {0}},
-	{"table", act_table, NULL, NULL, NULL, {0}}, {"as-list", act_as_list, NULL, NULL, NULL, {0}},
-	{"as-gallery", act_as_gallery, NULL, NULL, NULL, {0}}, {"mail-note", act_mail, NULL, NULL, NULL, {0}},
+	{"table", act_table, NULL, NULL, NULL, {0}}, {"view", NULL, "i", "0", act_view, {0}},
+	{"mail-note", act_mail, NULL, NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
@@ -1293,7 +1296,7 @@ static const G4Menu menu[] = {
 	{"Increase", "app.indent", "<Primary>bracketright"}, {"Decrease", "app.outdent", "<Primary>bracketleft"},
 	{"}", NULL, NULL},
 	{"View", NULL, NULL},
-	{"as List", "app.as-list", "<Primary>1"}, {"as Gallery", "app.as-gallery", "<Primary>2"}, {"-", NULL, NULL},
+	{"as List", "app.view(0)", "<Primary>1"}, {"as Gallery", "app.view(1)", "<Primary>2"}, {"-", NULL, NULL},
 	{"{Sort Notes By", NULL, NULL},
 	{"Date Edited", "app.sort(0)", NULL}, {"Date Created", "app.sort(1)", NULL}, {"Title", "app.sort(2)", NULL},
 	{"}", NULL, NULL},
@@ -1341,6 +1344,8 @@ static void menus_install(void)
 	g4_menus_set(notes_app, menu, G_N_ELEMENTS(menu));
 	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(notes_app), "sort")),
 				  g_variant_new_int32(w.sort));
+	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(notes_app), "view")),
+				  g_variant_new_int32(w.as_gallery));
 	menus_note();
 }
 
@@ -1524,6 +1529,8 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	case GDK_KEY_j: if (!shift) return FALSE; cmd_subheading(); break;
 	case GDK_KEY_m: if (!shift) return FALSE; cmd_mono(); break;
 	case GDK_KEY_l: if (!shift) return FALSE; cmd_checklist(); break;
+	case GDK_KEY_1: if (shift) return FALSE; cmd_as_list(); break;
+	case GDK_KEY_2: if (shift) return FALSE; cmd_as_gallery(); break;
 	case GDK_KEY_7: if (!shift) return FALSE; cmd_bullets(); break;
 	case GDK_KEY_8: if (!shift) return FALSE; cmd_dashes(); break;
 	case GDK_KEY_9: if (!shift) return FALSE; cmd_numbers(); break;
@@ -1849,7 +1856,9 @@ static void build(void)
 	g4_frame_integrate(w.win, tb, FRAME_ROW);
 	gtk_widget_show_all(box);
 	gtk_widget_set_visible(w.side, w.sidebar);
+	w.filling = TRUE;   /* (not a click: the view it was left in is still to come) */
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w.b_list), TRUE);
+	w.filling = FALSE;
 }
 
 /* ---- Tests: G4_NOTES_TEST="step,step,..." a step every 0.7 s ---- */
