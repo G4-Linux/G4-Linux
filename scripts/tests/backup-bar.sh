@@ -46,7 +46,8 @@ bar() { import -window root -crop 360x22+664+0 +repage $T/bar.png; convert $T/ba
 there() { sleep ${1:-.6}; [ "$(bar)" = "$(cat $T/without)" ] && echo no || echo yes; }
 shot() { [ -n "$SHOT" ] && import -window root -crop 420x200+604+0 +repage $SHOT-$1.png; }
 ok() { if [ "$2" = "$3" ]; then echo "   ok: $1"; else echo "   FAILED: $1: wanted '$3', got '$2'"; fail=1; fi; }
-minute() { while [ $((10#$(date +%S))) -gt 25 ]; do sleep 1; done; }  # (the clock doesn't change meanwhile)
+# So that the clock doesn't change meanwhile. If it has to wait for the next minute, the bar without the item looks different from then on
+minute() { [ $((10#$(date +%S))) -gt 25 ] || return; while [ $((10#$(date +%S))) -gt 25 ]; do sleep 1; done; sleep 6; settled; }
 # The item's menu: found by its place, left of the Wi-Fi; opened, and its Nth row chosen with the keys.
 choose() { xdotool mousemove $AT 11 click 1; sleep .7; shot "$1"; for i in $(seq $2); do xdotool key Down; done; xdotool key Return; sleep .5; xdotool key Escape; xdotool mousemove 500 400; sleep .3; }
 echo "== No Backups folder"
