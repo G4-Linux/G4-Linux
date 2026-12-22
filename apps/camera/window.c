@@ -1334,7 +1334,8 @@ static const char css[] =
 	".cam-window .cam-bar button.g4-glyph-button:checked, .cam-window .cam-bar button.g4-glyph-button:checked:backdrop,\n"
 	".cam-window .cam-bar button.g4-glyph-button:checked:disabled { color: @g4_accent; background-image: none; "
 	"background-color: alpha(@g4_text, .1); border-color: transparent; box-shadow: none; }\n"
-	".cam-window .cam-bar button.g4-glyph-button:checked:disabled { color: alpha(@g4_accent, .4); }\n"
+	".cam-window .cam-bar button.g4-glyph-button:disabled, .cam-window .cam-bar button.g4-glyph-button:checked:disabled,\n"
+	".cam-window .cam-bar button.g4-glyph-button:disabled label { color: @g4_toolbar_off; }\n"
 	".cam-window button.cam-shutter, .cam-window button.cam-last { padding: 0; border: none; background: none; box-shadow: none; }\n"
 	".cam-window .cam-none { background-color: @g4_window; }\n";
 
