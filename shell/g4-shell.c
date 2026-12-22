@@ -77,6 +77,7 @@ static int icon_px = 37, mag_px = 75;
 static int dock_bx, dock_head;         /* the room either side and above the bar, for magnifying */
 static double dock_px = -1, dock_last = -1, mag_amount; /* the pointer along the bar (and where it last was); how far magnified (0..1) */
 static gboolean dock_still;
+static int kn_dock_item = -1;             /* the icon the keyboard has chosen: ringed (keynav.h) */
 static int drop_hi = -1;                  /* the icon a drag would drop on: darkened (stacks.h) */   /* no magnifying (Launchpad's up, with a hole for the bar only) */
 static Display *dpy;
 static Window root;
@@ -1613,6 +1614,18 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	if (n)
 		stacks_draw_drop(cr, x, size);
+	if (kn_dock_item >= 0 && kn_dock_item < (int)n) {
+		/* The keyboard's: a ring in the accent, white outside it so that it shows on any glass. */
+		int k = kn_dock_item;
+		double ry = PAD - 1 + ICON - size[k];
+		rounded(cr, x[k] - 1, ry - 1, size[k] + 2, size[k] + 2, 7);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_set_line_width(cr, 4);
+		cairo_stroke_preserve(cr);
+		cairo_set_source_rgb(cr, accent_rgb[0], accent_rgb[1], accent_rgb[2]);
+		cairo_set_line_width(cr, 2);
+		cairo_stroke(cr);
+	}
 	if (tag_item >= 0 && tag_item < (int)n) {
 		Tag *t = tag_get(((Item *)items->pdata[tag_item])->name);
 		if (!t->kept)
@@ -1906,6 +1919,8 @@ static void item_menu(Item *it, GdkEventButton *e)
 	style_menu(menu);
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, it, e->button, e->time);
+	if (!e->button)          /* (by keyboard: its first choice chosen) */
+		gtk_menu_shell_select_first(GTK_MENU_SHELL(menu), TRUE);
 	G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
@@ -4893,6 +4908,12 @@ static gboolean tick(gpointer u)
 
 /* ---- Little windows under the menu bar: the calendar, the volume ---- */
 
+static void pop_hide(GtkWidget *w)
+{
+	gtk_grab_remove(w);
+	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
+	gtk_widget_hide(w);
+}
 static gboolean on_pop_click(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u;
@@ -4901,12 +4922,19 @@ static gboolean on_pop_click(GtkWidget *w, GdkEventButton *e, gpointer u)
 	int x, y;
 	gdk_window_get_origin(gtk_widget_get_window(w), &x, &y);
 	if (e->x_root < x || e->y_root < y || e->x_root >= x + a.width || e->y_root >= y + a.height) {
-		gtk_grab_remove(w);
-		gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
-		gtk_widget_hide(w);
+		pop_hide(w);
 		return TRUE;
 	}
 	return FALSE;
+}
+/* Escape puts it away; other keys work what's in it (the volume, the calendar's days). */
+static gboolean on_pop_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)u;
+	if (e->keyval != GDK_KEY_Escape)
+		return FALSE;
+	pop_hide(w);
+	return TRUE;
 }
 static GtkWidget *pop_new(GtkWidget *child)
 {
@@ -4915,6 +4943,7 @@ static GtkWidget *pop_new(GtkWidget *child)
 	gtk_container_add(GTK_CONTAINER(w), child);
 	gtk_widget_add_events(w, GDK_BUTTON_PRESS_MASK);
 	g_signal_connect(w, "button-press-event", G_CALLBACK(on_pop_click), NULL);
+	g_signal_connect(w, "key-press-event", G_CALLBACK(on_pop_key), NULL);
 	gtk_widget_show_all(child);
 	return w;
 }
@@ -4926,8 +4955,9 @@ static void pop_show(GtkWidget *w, int middle)
 	gtk_widget_show(w);
 	cut(gtk_widget_get_window(w), r.width, r.height, 9);
 	gdk_seat_grab(gdk_display_get_default_seat(gdk_display_get_default()), gtk_widget_get_window(w),
-		      GDK_SEAT_CAPABILITY_ALL_POINTING, TRUE, NULL, NULL, NULL, NULL);
+		      GDK_SEAT_CAPABILITY_ALL, TRUE, NULL, NULL, NULL, NULL);
 	gtk_grab_add(w);
+	gtk_widget_child_focus(w, GTK_DIR_TAB_FORWARD);
 }
 static int middle_of(GtkWidget *w)
 {
@@ -5142,6 +5172,7 @@ static GtkWidget *panel(const char *role)
 #include "hotcorners.h"
 #include "globalmenu.h"
 #include "bluetooth.h"
+#include "keynav.h"
 #include "backup.h"
 
 static void make_bar(void)
@@ -5705,6 +5736,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 		waiting = TRUE;
 		g_timeout_add(60, later, &waiting);
 	}
+	if (ev->type == PropertyNotify)
+		kn_root_says(ev->xproperty.atom);
 	/* The program in front: its name and menus at once (they're made already). */
 	if (ev->type == PropertyNotify && ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))
 		update_active();
@@ -5804,6 +5837,7 @@ static void make_dock(void)
 	g_signal_connect(dock, "draw", G_CALLBACK(on_dock_draw), NULL);
 	g_signal_connect(dock, "motion-notify-event", G_CALLBACK(on_dock_motion), NULL);
 	g_signal_connect(dock, "leave-notify-event", G_CALLBACK(on_dock_leave), NULL);
+	keynav_start();
 	g_signal_connect(dock, "button-press-event", G_CALLBACK(on_dock_press), NULL);
 	g_signal_connect(dock, "button-release-event", G_CALLBACK(on_dock_release), NULL);
 	stacks_accept_drops();

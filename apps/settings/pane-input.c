@@ -189,6 +189,9 @@ static const ScChoice sc_app[] = {{"F10 and Control-Down Arrow", "F10 Control+Do
 static const ScChoice sc_app_lit[] = {{"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
 static const ScChoice sc_desktop[] = {{"F11", "F11"}, {"None", "none"}, {NULL, NULL}};
 static const ScChoice sc_look_up[] = {{"Control-Command-D", "Control+Command+d"}, {"None", "none"}, {NULL, NULL}};
+/* (F2 and F3: with fn on a laptop, whose own F2 and F3 are brightness and mute.) */
+static const ScChoice sc_menu_bar[] = {{"Control-Option-M and Control-F2", "Control+Option+m Control+F2"}, {"Control-Option-M", "Control+Option+m"}, {"Control-F2", "Control+F2"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_dock[] = {{"Control-Option-D and Control-F3", "Control+Option+d Control+F3"}, {"Control-Option-D", "Control+Option+d"}, {"Control-F3", "Control+F3"}, {"None", "none"}, {NULL, NULL}};
 /* (A drag, not a key: g4-compositor's, with the left button held over any window.) */
 static const ScChoice sc_cube[] = {{"Control-Option-Drag", "Control+Option+drag"}, {"None", "none"}, {NULL, NULL}};
 
@@ -273,10 +276,14 @@ GtkWidget *input_build(void)
 	shortcut_row(g, "Application windows", "application-windows", lit ? sc_app_lit : sc_app);
 	shortcut_row(g, "Show Desktop", "show-desktop", sc_desktop);
 	shortcut_row(g, "Look Up in Dictionary", "look-up", sc_look_up);
+	shortcut_row(g, "Menu bar by keyboard", "menu-bar", sc_menu_bar);
+	shortcut_row(g, "Dock by keyboard", "dock", sc_dock);
 	shortcut_row(g, "Turn the cube by hand", "cube-by-hand", sc_cube);
 	row_note(page, lit ? "F1 to F7 and F12 are the keyboard's own (brightness, sound, Num Lock, mirroring, eject), "
 			     "and F8 to F10 light the keyboard."
 			   : "F1 to F7 and F12 are the keyboard's own: brightness, sound, Num Lock, mirroring and eject.");
+	row_note(page, "By keyboard, the arrow keys move along, Return opens and Escape leaves. On a laptop, hold fn as well for "
+			"Control-F2 and Control-F3.");
 
 	g = group_new(page, "Trackpad");
 	tap_switch = switch_new(TRUE, G_CALLBACK(on_switch), NULL);

@@ -9,6 +9,8 @@
  *   look-up=Control+Command+d     (Look Up: g4-dictionary --look-up, the word chosen anywhere)
  *   lock-screen=Control+Command+q (as the Apple menu shows them)
  *   log-out=Shift+Command+q
+ *   menu-bar=Control+Option+m Control+F2   (the menu bar from the keyboard: keynav.h)
+ *   dock=Control+Option+d Control+F3       (and the Dock)
  *   mission-control=F9 Control+Up
  *   application-windows=F10 Control+Down
  *   show-desktop=F11
@@ -31,6 +33,9 @@
  *     Mac mini) F9, F10 and F11 are the overview (as on Panther and Tiger), Control-Up
  *     and Control-Down work too, and F8 is Launchpad.
  *   - Look Up is Control-Command-D everywhere (the Mac's).
+ *   - The menu bar and the Dock have a letter that every G4 can type, and the Mac's Control-F2 and
+ *     Control-F3 too: on an external keyboard as they are, on a laptop with fn (without it they're
+ *     brightness and mute, as above, and never reach us as F2 and F3).
  *
  * Asked to read them again (g4-shell --open shortcuts), g4-shell takes its keys again and
  * sets _G4_SHORTCUTS on the root window (the file's time), for g4-compositor to do the same.
@@ -44,6 +49,8 @@ typedef struct { KeySym sym; unsigned int mods; } Combo;
 static void look_up(void) { run("exec g4-dictionary --look-up"); }
 static void lock_screen(void) { run("exec g4-lock --now"); }
 static void log_out(void) { on_logout(NULL, NULL); }
+static void menu_bar_keys(void);         /* (keynav.h) */
+static void dock_keys(void);
 
 typedef struct {
 	const char *action;
@@ -57,6 +64,8 @@ static Shortcut shortcuts[] = {
 	{"look-up", look_up, {{0, 0}}, 0},
 	{"lock-screen", lock_screen, {{0, 0}}, 0},
 	{"log-out", log_out, {{0, 0}}, 0},
+	{"menu-bar", menu_bar_keys, {{0, 0}}, 0},
+	{"dock", dock_keys, {{0, 0}}, 0},
 };
 
 /* A lit keyboard, with F8-F10 for its light: the aluminium 15- and 17-inch PowerBooks. */
@@ -86,6 +95,10 @@ static const char *shortcut_default(const char *action)
 		return "Control+Command+q";
 	if (!strcmp(action, "log-out"))
 		return "Shift+Command+q";
+	if (!strcmp(action, "menu-bar"))
+		return "Control+Option+m Control+F2";
+	if (!strcmp(action, "dock"))
+		return "Control+Option+d Control+F3";
 	return "none";
 }
 
