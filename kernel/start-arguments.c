@@ -2,7 +2,10 @@
 // start-arguments.c: a part of the CD's file "start" (forge/start-file.sh). Linux's wrapper for Macs passes on the
 // arguments put into it, or else the ones typed at Open Firmware's prompt. With this it's both, the typed ones last:
 //
-//   boot cd:,\start g4linux.graphics=safe
+//   boot cd:,\start loglevel=7        (Linux's messages on the screen)
+//
+// Safe graphics is all four of its menu entry's: nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off
+// g4linux.graphics=safe.
 #include "types.h"
 #include "string.h"
 #include "ops.h"
