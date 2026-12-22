@@ -8,8 +8,8 @@
 [getting-started]
 Title=Getting started
 Section=Welcome
-Words=start begin new basics desktop dock menu bar trackpad right-click launchpad windows spaces settings
-Apps=g4-shell
+Words=start begin new basics desktop dock menu bar trackpad right-click launchpad windows spaces settings light dark wallpaper
+Apps=g4-shell;g4-settings#yours
 
 [keyboard-shortcuts]
 Title=Keyboard shortcuts
@@ -20,4 +20,82 @@ Words=keys keyboard shortcut hotkey command option control fn screenshot
 Title=Files and folders
 Section=Your things
 Words=file folder copy move rename delete trash usb disk drive tags zip compress server network search
-Apps=g4-files;g4-archive#zip
+Apps=g4-files
+
+[mail]
+Title=Mail and accounts
+Section=Your things
+Words=email e-mail message inbox account password imap smtp spelling attachment
+Apps=g4-mail
+
+[calendar]
+Title=Calendar and Contacts
+Section=Your things
+Words=event appointment birthday address book people sync caldav carddav vcard
+Apps=g4-calendar;g4-contacts#contacts
+
+[music]
+Title=Music and Podcasts
+Section=Your things
+Words=song album playlist cd rip radio audio episode listen
+Apps=g4-music;g4-podcasts#podcasts
+
+[photos]
+Title=Photos
+Section=Your things
+Words=picture camera card import album slideshow favourite
+Apps=g4-photos
+
+[lathe]
+Title=Lathe
+Section=Your things
+Words=code editor program compile build git terminal
+Apps=g4-lathe
+
+[programs]
+Title=The other programs
+Section=Your things
+Words=text notes reminders stickies pictures videos dvd voice memos books dictionary calculator browser web passwords font terminal disk utility activity monitor console
+Apps=g4-text#text;g4-notes#notes;g4-reminders#reminders;g4-stickies#stickies;g4-pictures#pictures;g4-videos#videos;g4-voicememos#voicememos;g4-books#books;g4-dictionary#dictionary;g4-calculator#calculator;g4-browser#browser;g4-passwords#passwords;g4-fontbook#fontbook;g4-terminal#terminal;g4-archive#archive;g4-diskutil#diskutil;g4-activity#activity;g4-console#console
+
+[network]
+Title=Wi-Fi and Bluetooth
+Section=This Mac
+Words=internet wireless wifi airport ethernet online network headphones pair
+
+[printing]
+Title=Printing
+Section=This Mac
+Words=print printer paper ink toner scanner driver
+
+[displays]
+Title=Displays
+Section=This Mac
+Words=screen monitor projector second mirror brightness resolution night
+
+[app-store]
+Title=The App Store
+Section=This Mac
+Words=install software app game get remove uninstall g4 command
+Apps=g4-store
+
+[updates]
+Title=Updates
+Section=This Mac
+Words=software update upgrade version release restart previous back
+
+[trouble]
+Title=If something goes wrong
+Section=Help
+Words=problem broken crash freeze frozen slow stuck dark black screen sound fix force quit
+
+[getting-help]
+Title=Getting help from us
+Section=Help
+Words=help support report bug issue contact ask team session
+Apps=g4-help
+
+[credits]
+Title=Credits
+Section=Help
+Words=thanks licence license photographers gentoo authors about

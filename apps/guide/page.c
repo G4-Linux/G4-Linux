@@ -413,20 +413,34 @@ static gboolean unwanted(gunichar c)
 	       (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c == 0xFEFF || c == 0xFFFC || c == 0x2028 || c == 0x2029;
 }
 
+/* TEXT (UTF-8) without them; LINES keeps the ends of lines, else they're spaces. */
+static GString *cleaned(const char *text, gsize n, gboolean lines)
+{
+	GString *clean = g_string_sized_new(n + 1);
+	for (const char *p = text; p < text + n; p = g_utf8_next_char(p)) {
+		gunichar c = g_utf8_get_char(p);
+		if (c == '\t' || (c == '\n' && !lines))
+			g_string_append_c(clean, ' ');
+		else if (!unwanted(c))
+			g_string_append_unichar(clean, c);
+	}
+	return clean;
+}
+
+/* A topic's KEY in the reader's language, cleaned as a page is; NULL without one */
+static char *topic_text(GKeyFile *k, const char *id, const char *key)
+{
+	g_autofree char *v = g_key_file_get_locale_string(k, id, key, NULL, NULL);
+	return v ? g_string_free(cleaned(v, strlen(v), FALSE), FALSE) : NULL;
+}
+
 Page *page_parse(const char *text, gsize n, GError **error)
 {
 	if (n > MOST_BYTES || !g_utf8_validate(text, (gssize)n, NULL)) {
 		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "not a page: too long, or not UTF-8");   /* no-tr */
 		return NULL;
 	}
-	GString *clean = g_string_sized_new(n + 1);
-	for (const char *p = text; p < text + n; p = g_utf8_next_char(p)) {
-		gunichar c = g_utf8_get_char(p);
-		if (c == '\t')
-			g_string_append_c(clean, ' ');
-		else if (!unwanted(c))
-			g_string_append_unichar(clean, c);
-	}
+	GString *clean = cleaned(text, n, TRUE);
 	Reader r = {g_new0(Page, 1), NULL, g_string_new(NULL), 0, 0};
 	r.page->blocks = g_ptr_array_new_with_free_func(block_free);
 	for (char *s = clean->str; s && r.page->blocks->len < MOST_BLOCKS;) {
@@ -496,14 +510,14 @@ Book *book_open(const char *dir, GError **error)
 	b->topics = g_ptr_array_new_with_free_func(topic_free);
 	g_auto(GStrv) ids = g_key_file_get_groups(k, NULL);
 	for (char **id = ids; *id && b->topics->len < MOST_TOPICS; id++) {
-		g_autofree char *title = g_key_file_get_locale_string(k, *id, "Title", NULL, NULL);
+		g_autofree char *title = topic_text(k, *id, "Title");
 		if (!id_ok(*id) || !title || !*title)
 			continue;
 		Topic *t = g_new0(Topic, 1);
 		t->id = g_strdup(*id);
 		t->title = g_steal_pointer(&title);
-		t->section = g_key_file_get_locale_string(k, *id, "Section", NULL, NULL);
-		t->words = g_key_file_get_locale_string(k, *id, "Words", NULL, NULL);
+		t->section = topic_text(k, *id, "Section");
+		t->words = topic_text(k, *id, "Words");
 		t->apps = g_key_file_get_string_list(k, *id, "Apps", NULL, NULL);
 		g_ptr_array_add(b->topics, t);
 	}

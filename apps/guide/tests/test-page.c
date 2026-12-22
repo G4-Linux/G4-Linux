@@ -137,7 +137,7 @@ static void searching(const char *dir)
 		g_ptr_array_unref(f);
 	}
 	g_autofree char *to = book_for_app(b, "g4-files"), *no = book_for_app(b, "g4-file"), *zip = book_for_app(b, "g4-archive");
-	OK(!g_strcmp0(to, "files") && !no && !g_strcmp0(zip, "files#zip"), "the programs' pages: %s %s %s", to, no, zip);
+	OK(!g_strcmp0(to, "files") && !no && !g_strcmp0(zip, "programs#archive"), "the programs' pages: %s %s %s", to, no, zip);
 	book_free(b);
 }
 

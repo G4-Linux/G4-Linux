@@ -160,56 +160,56 @@ static GtkWidget *tile_image(Pane *p, int size, int glyph)
 /* ---- The footer: the lock, where a pane has settings for the whole Mac, and help ---- */
 
 /* Each pane's help: what it does, plainly; and the guide's section, where it has one
- * (docs/USING.md, online). A pane missing here has no "?". */
+ * (g4-guide's page and heading, or docs/USING.md online if this Mac hasn't the guide). A pane missing here has no "?". */
 #define GUIDE "https://github.com/G4-Linux/G4-Linux/blob/main/docs/USING.md#"
 static const struct {
-	const char *id, *text, *guide;
+	const char *id, *text, *guide, *page;
 } help[] = {
 	{"general", N_("Appearance makes every window Light or Dark; Auto is Light by day and Dark from sunset to sunrise.\n\n"
 		    "The accent colour is for buttons, selections, switches and sliders. The highlight colour is behind words you "
-		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop)."), NULL},
+		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop)."), NULL, "getting-started#yours"},
 	{"access", N_("Seeing: larger text and a larger pointer, stronger colours, and less movement. Programs change as soon as "
 		   "you choose; what a program draws itself may keep its size.\n\nKeyboard: Tab reaches every button, with a "
 		   "clear ring around the one in use. Sticky keys let you press Command, then C, one after the other.\n\n"
-		   "Pointer: the keypad moves the pointer."), NULL},
+		   "Pointer: the keypad moves the pointer."), NULL, NULL},
 	{"desktop", N_("Wallpaper: G4 Linux's own pictures, and yours in Pictures \xe2\x80\xba Wallpapers. Choose a Picture\xe2\x80\xa6 takes "
 		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, and magnification under the "
 		    "pointer.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "
 		    "when the pointer reaches a corner of the screen. Desktop Effects: windows that fade, shrink into the Dock and "
-		    "turn on a cube, where the graphics chip can draw them."), "the-desktop"},
+		    "turn on a cube, where the graphics chip can draw them."), "the-desktop", "getting-started#yours"},
 	{"lock", N_("Screen Saver: which one, and how soon it starts. On battery the screen just goes black, unless you choose "
 		 "to show the screen saver there too.\n\nLock: how soon the password is asked for once the screen saver has "
 		 "started or the display has turned off, and whether closing the lid locks the screen. Lock Screen Now locks "
-		 "it at once."), NULL},
+		 "it at once."), NULL, "displays#off"},
 	{"users", N_("Your picture, as the login window and the menu bar show it, and your full name.\n\nChange Password\xe2\x80\xa6 "
 		  "changes your login password. Passwords goes on opening your saved passwords with the new one.\n\nLog in "
 		  "automatically: this Mac starts straight to your desktop, without the login window. Changing it needs an "
-		  "administrator's password."), NULL},
+		  "administrator's password."), NULL, "getting-started#yours"},
 	{"update", N_("Whether this Mac has the newest release of G4 Linux, and what's in it. Update Now installs only what "
 		   "changed, signed with G4 Linux's release key, and offers to restart when a new kernel arrives.\n\n"
 		   "Automatically keep my Mac up to date: updates install by themselves. Changing it needs an administrator's "
-		   "password."), "software-update"},
+		   "password."), "software-update", "updates"},
 	{"wifi", N_("Wi-Fi Settings\xe2\x80\xa6 opens the menu bar's Wi-Fi window: Wi-Fi on or off, the networks this Mac has joined, "
-		 "and joining a hidden network.\n\nThe passwords of the networks it has joined show in Passwords."), "wi-fi"},
+		 "and joining a hidden network.\n\nThe passwords of the networks it has joined show in Passwords."), "wi-fi", "network#wifi"},
 	{"sound", N_("Output: where sound plays, the Mac's own speakers and headphones, or sound plugged in through USB. If the "
 		  "one chosen is unplugged, sound comes from the Mac's own.\n\nVolume: the output volume and mute, as the "
-		  "volume keys set them. Alerts: how loud the alert sound is."), NULL},
+		  "volume keys set them. Alerts: how loud the alert sound is."), NULL, "trouble#sound"},
 	{"keyboard", N_("Keyboard: how fast a held key repeats, and how soon it starts.\n\nLayout: your keyboard's layout. Use at "
 		     "the Login Screen Too\xe2\x80\xa6 sets it for the login screen and the console as well, with an "
 		     "administrator's password.\n\nShortcuts: the keys for the desktop's overviews. Trackpad: tap to click, "
-		     "tracking speed, and natural scrolling (the page moves the way your fingers do)."), "the-trackpad-and-keyboard"},
+		     "tracking speed, and natural scrolling (the page moves the way your fingers do)."), "the-trackpad-and-keyboard", "keyboard-shortcuts"},
 	{"displays", N_("Resolution and refresh rate, for each screen. Detect Displays finds one just plugged in.\n\nWith two "
 		     "displays, Arrangement shows where they sit: drag one to match, or mirror them. The white bar marks the main "
 		     "display, with the menu bar and the Dock.\n\nBrightness, for the built-in display. Night Tint: warmer "
-		     "colours after dark, always or between set hours."), NULL},
+		     "colours after dark, always or between set hours."), NULL, "displays"},
 	{"energy", N_("How fast the processor and graphics run, on the power adapter and on battery: Highest, Automatic (fast "
 		   "when busy, cool and quiet when not) or Reduced (the battery lasts longest).\n\nDisplay: when the display "
 		   "turns off, and how soon the password is asked for after it does. Menu Bar: the battery's status, and its "
-		   "percentage."), "sleep"},
+		   "percentage."), "sleep", "displays#off"},
 	{"datetime", N_("Set the date and time automatically, from time servers on the internet (chrony), or by hand with "
 		     "Set\xe2\x80\xa6.\n\nClock: how the menu bar shows the date and time. Time Zone: your region and the closest "
 		     "city.\n\nChanging the date, time or time zone needs an administrator's password: click the lock to give it "
-		     "once for the pane."), NULL},
+		     "once for the pane."), NULL, NULL},
 };
 
 /* The panes with settings for the whole Mac, and the one polkit action that covers them (the policy keeps a
@@ -334,9 +334,12 @@ static void free_url(gpointer url, GClosure *c)
 	g_free(url);
 }
 
-static void on_guide(GtkButton *b, gpointer url)
+/* TO is the guide's page, or an address where the guide isn't installed */
+static void on_guide(GtkButton *b, gpointer to)
 {
-	gtk_show_uri_on_window(GTK_WINDOW(settings_window), url, GDK_CURRENT_TIME, NULL);
+	const char *guide[] = {"g4-guide", to, NULL};
+	if (g_str_has_prefix(to, "https:") || !g_spawn_async(NULL, (char **)guide, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL))
+		gtk_show_uri_on_window(GTK_WINDOW(settings_window), g_str_has_prefix(to, "https:") ? to : GUIDE, GDK_CURRENT_TIME, NULL);
 	gtk_widget_hide(gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER));
 }
 
@@ -361,12 +364,13 @@ static void on_help(GtkButton *b, gpointer u)
 	gtk_label_set_max_width_chars(GTK_LABEL(l), 46);
 	gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4s-help");
 	gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
-	if (help[i].guide) {
+	g_autofree char *guide = help[i].page ? g_find_program_in_path("g4-guide") : NULL;
+	if (guide || help[i].guide) {
 		GtkWidget *g = gtk_button_new_with_label(_("More in the G4 Linux guide"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(g), "link");
 		gtk_style_context_add_class(gtk_widget_get_style_context(g), "g4s-help-link");
 		gtk_widget_set_halign(g, GTK_ALIGN_START);
-		g_signal_connect_data(g, "clicked", G_CALLBACK(on_guide), g_strconcat(GUIDE, help[i].guide, NULL), free_url, 0);
+		g_signal_connect_data(g, "clicked", G_CALLBACK(on_guide), guide ? g_strdup(help[i].page) : g_strconcat(GUIDE, help[i].guide, NULL), free_url, 0);
 		gtk_box_pack_start(GTK_BOX(box), g, FALSE, FALSE, 0);
 	}
 	gtk_container_add(GTK_CONTAINER(pop), box);

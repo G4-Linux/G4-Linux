@@ -40,7 +40,7 @@ Drag a window by its top edge to move it. Drag it to the left or right side of t
 
 Press {Command-Space}, or click the magnifying glass in the menu bar. Then type the name of a program, a file or a setting, or a sum such as 12*7. Press {Return} to open what's chosen.
 
-## Making it yours
+## Making it yours {#yours}
 
 - [General](settings:general) has Light and Dark, and the accent colour.
 - [Desktop & Dock](settings:desktop) has the wallpaper and the Dock's size.
@@ -50,3 +50,4 @@ Press {Command-Space}, or click the magnifying glass in the menu bar. Then type 
 
 - [Keyboard shortcuts](keyboard-shortcuts)
 - [Files and folders](files)
+- [If something goes wrong](trouble)
