@@ -15,7 +15,7 @@ enum { V_SAMPLE, V_REPERTOIRE, V_CUSTOM, V_INFO };
 enum { C_NAME, C_FAMILY, C_FACE, C_ON, C_N };
 
 typedef struct {
-	GtkWidget *win, *side, *tree, *search, *stack, *sample, *rep, *custom, *info, *size_label, *size_combo, *size_scale, *toggle, *views[4];
+	GtkWidget *win, *side, *tree, *none, *search, *stack, *sample, *rep, *custom, *info, *size_label, *size_combo, *size_scale, *toggle, *views[4];
 	GtkTreeStore *store;
 	int collection, view, size;
 	Family *family;
@@ -88,6 +88,8 @@ static void fill(Win *w)
 	}
 	w->quiet = FALSE;
 	set_title(w);
+	gtk_label_set_text(GTK_LABEL(w->none), *q ? "No fonts match\nyour search" : "No Fonts");
+	gtk_widget_set_visible(w->none, gtk_tree_model_iter_n_children(GTK_TREE_MODEL(w->store), NULL) == 0);
 	GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(w->tree));
 	if (!picked && gtk_tree_model_get_iter_first(GTK_TREE_MODEL(w->store), &pick))
 		picked = TRUE;
@@ -571,6 +573,24 @@ static void on_search(GtkSearchEntry *e, Win *w)
 {
 	(void)e;
 	fill(w);
+}
+
+/* Escape: the search is over, and every font is back. */
+static void on_search_stop(GtkSearchEntry *e, Win *w)
+{
+	gtk_entry_set_text(GTK_ENTRY(e), "");
+	gtk_widget_grab_focus(w->tree);
+}
+
+/* Down, or Return: to what was found. */
+static gboolean on_search_key(GtkWidget *e, GdkEventKey *k, Win *w)
+{
+	(void)e;
+	if (k->keyval != GDK_KEY_Down && k->keyval != GDK_KEY_Return && k->keyval != GDK_KEY_KP_Enter)
+		return FALSE;
+	fill(w);        /* (what's typed, though it was typed just now) */
+	gtk_widget_grab_focus(w->tree);
+	return TRUE;
 }
 
 static void on_side(GtkListBox *lb, GtkListBoxRow *row, Win *w)
@@ -1060,6 +1080,8 @@ GtkWidget *fontbook_window(void)
 	gtk_widget_set_size_request(w->search, 260, -1);
 	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
+	g_signal_connect(w->search, "stop-search", G_CALLBACK(on_search_stop), w);
+	g_signal_connect(w->search, "key-press-event", G_CALLBACK(on_search_key), w);
 	gtk_box_pack_end(GTK_BOX(bar), w->search, FALSE, FALSE, 0);
 
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -1102,7 +1124,17 @@ GtkWidget *fontbook_window(void)
 	gtk_widget_set_size_request(tsw, 220, -1);
 	add_class(tsw, "families");
 	gtk_container_add(GTK_CONTAINER(tsw), w->tree);
-	gtk_box_pack_start(GTK_BOX(h), tsw, FALSE, FALSE, 0);
+	GtkWidget *over = gtk_overlay_new();
+	gtk_container_add(GTK_CONTAINER(over), tsw);
+	w->none = gtk_label_new(NULL);
+	gtk_label_set_justify(GTK_LABEL(w->none), GTK_JUSTIFY_CENTER);
+	gtk_widget_set_halign(w->none, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(w->none, GTK_ALIGN_CENTER);
+	gtk_widget_set_no_show_all(w->none, TRUE);
+	add_class(w->none, "dim-label");
+	gtk_overlay_add_overlay(GTK_OVERLAY(over), w->none);
+	gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(over), w->none, TRUE);
+	gtk_box_pack_start(GTK_BOX(h), over, FALSE, FALSE, 0);
 
 	GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	add_class(right, "preview");
