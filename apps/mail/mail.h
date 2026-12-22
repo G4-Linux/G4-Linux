@@ -583,6 +583,7 @@ void set_setting_bool(const char *key, gboolean v);
 void set_setting_str(const char *key, const char *v);
 void apply_appearance(void);
 void open_uri(GtkWindow *parent, const char *uri);
+gboolean has_sheet(GtkWindow *w);           /* a sheet of its own asks something: the menu bar's commands wait (it beeps) */
 GtkWidget *message_dialog(GtkWindow *parent, GtkMessageType type, const char *primary, const char *secondary);
 
 /* ---- window.c ---- */

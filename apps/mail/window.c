@@ -3014,7 +3014,7 @@ ACTION(rename_mailbox, act_rename_mailbox)
 ACTION(delete_mailbox, act_delete_mailbox)
 
 static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; mail_quit(); }
-static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (main_window) gtk_widget_destroy(GTK_WIDGET(main_window)); }
+static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (main_window && !has_sheet(main_window)) gtk_widget_destroy(GTK_WIDGET(main_window)); }
 static void a_search(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
 static void a_go(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; select_key(g_variant_get_string(v, NULL)); }
 static void a_sort(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; sort_set(g_variant_get_int32(v)); }

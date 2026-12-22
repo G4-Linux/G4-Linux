@@ -643,9 +643,12 @@ static void on_from_changed(GtkComboBox *cb, Compose *c)
 	changed(c);
 }
 
-static void act_send(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; on_send(c); }
-static void act_attach(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; on_attach(c); }
-static void act_save_draft(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; save_draft(c); }
+/* The menu bar's, which reach the window even while a sheet of its own asks something: they wait for the answer. */
+static gboolean asking(Compose *c) { return has_sheet(GTK_WINDOW(c->win)); }
+
+static void act_send(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; if (!asking(c)) on_send(c); }
+static void act_attach(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; if (!asking(c)) on_attach(c); }
+static void act_save_draft(GSimpleAction *a, GVariant *v, gpointer c) { (void)a; (void)v; if (!asking(c)) save_draft(c); }
 
 static void act_undo(GSimpleAction *a, GVariant *v, gpointer c)
 {
@@ -669,7 +672,7 @@ static void act_close(GSimpleAction *a, GVariant *v, gpointer data)
 	(void)a;
 	(void)v;
 	Compose *c = data;
-	if (!on_delete(c->win, NULL, c))
+	if (!asking(c) && !on_delete(c->win, NULL, c))
 		compose_destroy(c);
 }
 

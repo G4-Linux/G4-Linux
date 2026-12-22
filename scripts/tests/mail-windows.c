@@ -379,6 +379,89 @@ static int s_signature(int n)
 	return DONE;
 }
 
+/* The menu bar's Send and Close again, while the letter's own sheet asks. */
+static int s_twice(int n)
+{
+	static int waited;
+	int sheets;
+	GtkWidget *d = sheet_n(&sheets);
+	switch (n) {
+	case 0:
+		compose_new(accounts->pdata[0], "mailto:someone@example.org?body=Hello", NULL);
+		return 1;
+	case 1:
+		if (!letter())
+			return 1;
+		menu(letter(), "send");
+		return 2;
+	case 2:
+		if (!d)
+			return 2;
+		menu(letter(), "send");
+		return 3;
+	case 3:
+		if (++waited < 10)
+			return 3;
+		check(sheets == 1, "Send again while it asks about the subject: one sheet");
+		answer(d, GTK_RESPONSE_OK);
+		return 4;
+	case 4:
+		if (d && ++waited < 30)
+			return 4;
+		if (d) {
+			answer(d, GTK_RESPONSE_OK);
+			return 5;
+		}
+		return 5;
+	case 5:
+		if (d || letter())
+			return 5;
+		check(count(TO_SEND) == 1, "it's sent once");
+		compose_new(accounts->pdata[0], "mailto:someone@example.org?body=Hello", NULL);
+		return 6;
+	case 6: {
+		if (!letter())
+			return 6;
+		GPtrArray *all = all_in(letter());
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_ENTRY(all->pdata[i]) && !*gtk_entry_get_text(all->pdata[i]))
+				gtk_entry_set_text(all->pdata[i], "Hello");
+		g_ptr_array_free(all, TRUE);
+		menu(letter(), "close");
+		waited = 0;
+		return 7;
+	}
+	case 7:
+		if (!d)
+			return 7;
+		menu(letter(), "close");
+		return 8;
+	case 8:
+		if (++waited < 10)
+			return 8;
+		check(sheets == 1, "Close again while it asks about the draft: one sheet");
+		answer(d, GTK_RESPONSE_REJECT);
+		return 9;
+	case 9:
+		if (d && ++waited > 30) {
+			answer(d, GTK_RESPONSE_REJECT);
+			waited = 10;
+		}
+		if (d || letter())
+			return 9;
+		check(count("SELECT COUNT(*) FROM ops WHERE kind=3") == 0, "and it's closed, with nothing kept");
+		message_dialog(main_window, GTK_MESSAGE_INFO, "Something", NULL);
+		menu(main_window, "close");
+		waited = 0;
+		return 10;
+	case 10:
+		if (++waited < 10)
+			return 10;
+		check(main_window != NULL, "nor does Mail's own window go while a sheet is on it");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -389,6 +472,7 @@ static const struct {
 	{"look", s_look, NULL},
 	{"restyle", s_restyle, NULL},
 	{"signature", s_signature, NULL},
+	{"twice", s_twice, NULL},
 };
 static guint now;
 

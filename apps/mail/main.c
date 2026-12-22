@@ -288,6 +288,18 @@ void open_uri(GtkWindow *parent, const char *uri)
 	}
 }
 
+gboolean has_sheet(GtkWindow *w)
+{
+	gboolean yes = FALSE;
+	GList *all = gtk_window_list_toplevels();
+	for (GList *l = all; l && w; l = l->next)
+		yes |= gtk_window_get_transient_for(l->data) == w && gtk_window_get_modal(l->data) && gtk_widget_get_visible(l->data);
+	g_list_free(all);
+	if (yes)
+		gtk_widget_error_bell(GTK_WIDGET(w));
+	return yes;
+}
+
 GtkWidget *message_dialog(GtkWindow *parent, GtkMessageType type, const char *primary, const char *secondary)
 {
 	GtkWidget *d = gtk_message_dialog_new(parent, parent ? GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT : 0, type,
