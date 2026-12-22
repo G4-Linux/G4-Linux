@@ -1,0 +1,9 @@
+# G4 Linux: as soon as any connection comes up, chrony asks for its time servers. By itself it
+# asks again only after a wait that doubles from half a minute to an hour. A Mac whose clock
+# battery is flat starts in 1970, and until the date is right no secure page opens ("the
+# certificate isn't valid yet"), nor does the Store or Mail.
+case "$reason" in
+BOUND|BOUND6|REBOOT|ROUTERADVERT)
+	( /usr/bin/chronyc online > /dev/null 2>&1 & )
+	;;
+esac

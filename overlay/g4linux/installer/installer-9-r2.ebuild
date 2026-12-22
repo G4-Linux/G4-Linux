@@ -68,6 +68,8 @@ src_install() {
 	# The AirPort's firmware arrives by itself once any connection is up.
 	insinto /lib/dhcpcd/dhcpcd-hooks
 	newins wifi-firmware.dhcpcd-hook 70-g4-wifi-firmware
+	# And the right time, for a Mac whose clock battery is flat.
+	newins clock.dhcpcd-hook 60-g4-clock
 	newinitd g4-live.initd g4-live
 	insinto /usr/share/g4linux/live
 	doins live/{dock.conf,root_profile}
