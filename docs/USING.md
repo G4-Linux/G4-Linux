@@ -287,6 +287,25 @@ USB drives and discs appear in Files by themselves: NTFS (Windows), HFS+ (Mac OS
 and APFS (newer Macs, read-only). Before you unplug one, click the eject button beside its name and
 wait for it to go.
 
+## Backups
+
+Connect a USB or FireWire disk and G4 Linux asks whether to use it for backups. Say yes, and this
+Mac's home folders are copied to it each day it's connected. **Backups**, in Launchpad, has every date
+there is: choose one, look through your files as they were, and choose **Restore**. In Files, **Restore
+an Earlier Version…** on a file shows only the dates it was different. Nothing of yours is replaced
+without asking.
+
+- **Most USB drives have to be erased first, which deletes everything on them.** They're sold as FAT32
+  or exFAT, and Backups needs Linux's own format, ext4. Copy what you want to keep somewhere else, then
+  let Disk Utility erase the drive.
+- When the disk is full the oldest backups make way for new ones, never the only one.
+- Backups wait while a laptop runs on its battery. Caches and the Trash are left out, and **Leave Out**
+  adds folders of yours.
+- After a new install, the Setup Assistant can bring your files in from a backup, or from a home folder
+  you copied to a disk by hand.
+- The backups aren't encrypted: anyone who has the disk can read them.
+- Backups is new. Keep another copy of anything that matters.
+
 ## Help
 
 The **Help** menu in every program opens the Guide at the right page, and ⌘ ? does the same.

@@ -78,6 +78,7 @@ on GTK for the G4.
 | Desktop | The menu bar, Dock, Launchpad and Search (`g4-shell`), the window manager (`g4-wm`) with an OpenGL compositor, the login screen and lock screen, four screen savers, the Today panel, nine photographs for the wallpaper, light and dark, and a boot screen on which the G4 fills with colour |
 | Settling in | The graphical installer, the Setup Assistant, a welcome film at the first login, the Guide, and Help Improve G4 Linux |
 | Files and disks | Files, Disk Utility, Archive Utility (zip, and old Mac archives such as StuffIt). USB drives mount by themselves: NTFS (ntfs-3g), HFS+, exFAT, FAT and APFS (read-only). Printing through CUPS, without drivers |
+| Backups | Backups (`g4-backup`): dated copies of the home folders on a USB or FireWire disk formatted as ext4, each file read back after it's copied, and any of them put back |
 | Web and mail | Browser (WebKitGTK 2.52: tabs, an ad and tracker blocker, a Reader, sound and video, post-quantum TLS), Mail, Calendar, Contacts |
 | Writing | Text, Notes, Reminders, Stickies, Dictionary, Books |
 | Pictures | Photos, Pictures (photographs and PDFs, with Markup), AVIF, HEIC and WebP |
