@@ -1335,6 +1335,58 @@ gboolean task_known(const Item *it)
 	return FALSE;
 }
 
+/* Backups' "Erase This Disk…": the Erase sheet, with Linux (ext4) chosen, for the very disk that was chosen there
+ * and never for another: not its whole disk, nor the first in the list, nor one that has its name by now. */
+static char *wish_device, *wish_ident;
+static guint wish_id, wish_tries;
+
+static void wish_say(const char *what)      /* (for the tests) */
+{
+	if (g_getenv("G4_DISKUTIL_SAY"))
+		g_printerr("backups: %s %s\n", what, wish_device);
+}
+
+static gboolean wish_try(gpointer u)
+{
+	(void)u;
+	const char *why = NULL;
+	if (window_is_busy()) {
+		wish_say("busy");
+		show_error("Disk Utility is in use.", "Finish what's open here first. Then, in Backups, choose the disk to erase again.");
+	} else if (!same_device(wish_device, wish_ident, FALSE)) {
+		wish_say("gone");
+		show_error("That disk is no longer connected.", "Nothing was erased. Connect it, then choose it again in Backups.");
+	} else {
+		const Item *it = model_find(wish_device);
+		if (!it || g_strcmp0(it->ident, wish_ident)) {
+			if (wish_tries++ < 20)          /* (it's there, but isn't listed yet: ten seconds) */
+				return G_SOURCE_CONTINUE;
+			wish_say("not listed");
+			show_error("Disk Utility can't find that disk.", "Nothing was erased. Connect it again, then choose it again in Backups.");
+		} else if (!erase_possible(it, &why)) {
+			wish_say("can't");
+			show_error("That disk can't be erased.", why);
+		} else {
+			wish_say("sheet");
+			window_select(wish_device);
+			erase_for_backups(it);
+		}
+	}
+	wish_id = 0;
+	return G_SOURCE_REMOVE;
+}
+
+void window_erase_for_backups(const char *device, const char *ident)
+{
+	g_free(wish_device);
+	g_free(wish_ident);
+	wish_device = g_strdup(device);
+	wish_ident = g_strdup(ident);
+	wish_tries = 0;
+	if (!wish_id)
+		wish_id = g_timeout_add(500, wish_try, NULL);
+}
+
 /* For tests and screenshots: open a task's sheet as if its tool were clicked. */
 void window_open_sheet(const char *name)
 {

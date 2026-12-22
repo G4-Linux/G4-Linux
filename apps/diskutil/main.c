@@ -2,6 +2,9 @@
 /* Disk Utility: G4 Linux's disk tool.
  *
  *   g4-diskutil                  the window (one runs at a time; a second start shows it)
+ *   g4-diskutil --erase-for-backups DEVICE IDENT
+ *                                Backups asks: the Erase sheet with Linux (ext4) chosen, if DEVICE is still
+ *                                the disk that IDENT says; in the one that's running, if one is
  *
  * For tests and screenshots:
  *   --select DEVICE              choose /dev/sdb1 (or DEVICE#fs: a disk's own file system)
@@ -196,6 +199,17 @@ static void activate(GtkApplication *a, gpointer u)
 		g_timeout_add(500, do_open_sheet, NULL);
 }
 
+/* The one that's running gets the words of a second start as well. */
+static int on_command_line(GApplication *a, GApplicationCommandLine *c, gpointer u)
+{
+	int n;
+	g_auto(GStrv) v = g_application_command_line_get_arguments(c, &n);
+	activate(GTK_APPLICATION(a), u);
+	if (n == 4 && !strcmp(v[1], "--erase-for-backups"))
+		window_erase_for_backups(v[2], v[3]);
+	return 0;
+}
+
 static int write_icon(const char *file, int size)
 {
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
@@ -254,8 +268,10 @@ int main(int argc, char **argv)
 	g_set_prgname("g4-diskutil");
 	gdk_set_program_class("Disk Utility");
 	GApplicationFlags flags = g_getenv("G4_DISKUTIL_NO_UNIQUE") ? G_APPLICATION_NON_UNIQUE : (GApplicationFlags)0;
+	flags |= G_APPLICATION_HANDLES_COMMAND_LINE;
 	GtkApplication *app = gtk_application_new("org.g4linux.DiskUtility", flags);
 	g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+	g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
 	return r;

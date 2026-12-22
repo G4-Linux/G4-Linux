@@ -606,7 +606,7 @@ static char *volume_names(const Item *d)
 	return g_string_free(o, FALSE);
 }
 
-void erase_start(const Item *it)
+static void erase_sheet(const Item *it, gboolean backups)
 {
 	const char *why;
 	if (!erase_possible(it, &why) || window_is_busy())
@@ -655,7 +655,7 @@ void erase_start(const Item *it)
 	e->sheet = s;
 	e->name = gtk_entry_new();
 	/* A volume keeps its name and format, unless the person changes them. */
-	gtk_entry_set_text(GTK_ENTRY(e->name), !it->is_disk && it->label ? it->label : "Untitled");
+	gtk_entry_set_text(GTK_ENTRY(e->name), backups ? "Backups" : !it->is_disk && it->label ? it->label : "Untitled");
 	gtk_entry_set_activates_default(GTK_ENTRY(e->name), FALSE);
 	sheet_form_row(s, "Name:", e->name);
 	e->format = gtk_combo_box_text_new();
@@ -668,7 +668,7 @@ void erase_start(const Item *it)
 			continue;
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(e->format), formats[i].id, formats[i].name);
 	}
-	const char *now = it->is_disk ? NULL : !g_strcmp0(it->fstype, "vfat") ? "fat32" : it->fstype;
+	const char *now = backups ? "ext4" : it->is_disk ? NULL : !g_strcmp0(it->fstype, "vfat") ? "fat32" : it->fstype;
 	if (!now || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(e->format), now))
 		gtk_combo_box_set_active_id(GTK_COMBO_BOX(e->format), "fat32");
 	sheet_form_row(s, "Format:", e->format);
@@ -694,4 +694,14 @@ void erase_start(const Item *it)
 	sheet_button(s, "Erase", BTN_DESTROYS, on_erase, e);
 	sheet_show(s);
 	gtk_widget_grab_focus(e->name);
+}
+
+void erase_start(const Item *it)
+{
+	erase_sheet(it, FALSE);
+}
+
+void erase_for_backups(const Item *it)
+{
+	erase_sheet(it, TRUE);
 }

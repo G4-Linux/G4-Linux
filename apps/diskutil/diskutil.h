@@ -129,6 +129,7 @@ void window_busy(gboolean busy);         /* a task is running: no other may star
 gboolean window_is_busy(void);
 void show_error(const char *primary, const char *secondary);
 void window_open_sheet(const char *name); /* for tests and screenshots */
+void window_erase_for_backups(const char *device, const char *ident);   /* Backups asks: the Erase sheet for that very disk, or none */
 
 /* ---- Sheets (sheet.c): Mac-style sheets that drop from under the toolbar ---- */
 
@@ -186,6 +187,7 @@ char *volume_name_for(const char *format, const char *name);  /* as fat32, exfat
 gboolean helper_can_write(const Item *disk);                    /* removable: the helper will write it (erase.c) */
 
 void erase_start(const Item *it);
+void erase_for_backups(const Item *it);    /* the same sheet, with Linux (ext4) chosen: Backups asks for it */
 void partition_start(const Item *it);
 void first_aid_start(const Item *it);
 void burn_start(const Item *drive);
