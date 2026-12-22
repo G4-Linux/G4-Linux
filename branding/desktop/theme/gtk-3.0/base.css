@@ -101,6 +101,9 @@ button.suggested-action label, button.default label { color: @g4_on_accent; }
 button.suggested-action:hover, button.default:hover { background-color: @g4_accent_hover; }
 button.suggested-action:active, button.default:active { background-color: @g4_accent_active; }
 button.destructive-action { background-color: @g4_control; background-image: none; border-color: @g4_border; color: @g4_destructive; }
+/* (reached with Tab it's the default button too, whose words are white: here, on this one's own white, they couldn't be seen) */
+button.destructive-action.default:not(:hover):not(:active):not(:disabled):not(:backdrop) label { color: @g4_destructive; }
+dialog button.destructive-action.default:not(:hover):not(:active):not(:disabled):not(:backdrop) label { color: @g4_on_accent; }   /* (blue in these) */
 /* (a default button that can't be pressed yet looks like any disabled one, not like the default) */
 button.suggested-action:disabled, button.default:disabled, button.suggested-action:disabled:backdrop, button.default:disabled:backdrop {
 	background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
