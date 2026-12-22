@@ -403,6 +403,21 @@ priority = 10
 sync-uri = https://github.com/G4-Linux/G4-Linux/releases/download/packages-$ver
 verify-signature = true
 EOF
+# Each package keeps the environment it was built in, for the day it's removed, and with it the project's
+# address as it was then: today's, in all of them.
+sudo python3 -I - "$IMG/var/db/pkg" "$(sed -n 's/^BRANDING_OS_BUG_REPORT_URL="\(.*\)"$/\1/p' "$ROOT/overlay/profiles/g4linux/powerbook-g4/make.defaults")" <<'PY'
+import bz2, glob, os, re, sys
+pkgs, now, n = sys.argv[1], sys.argv[2].encode(), 0
+if not now: sys.exit("the profile has no BRANDING_OS_BUG_REPORT_URL")
+for f in glob.glob(pkgs + "/*/*/environment.bz2"):
+    text = bz2.decompress(open(f, "rb").read())
+    then = re.search(rb'^declare -x BRANDING_OS_BUG_REPORT_URL="([^"\n]+)"$', text, re.M)
+    if not then or then[1] == now: continue
+    st = os.stat(f)
+    with open(f + ".new", "wb") as new: new.write(bz2.compress(text.replace(then[1], now)))
+    os.chown(f + ".new", st.st_uid, st.st_gid); os.chmod(f + ".new", st.st_mode & 0o7777); os.replace(f + ".new", f); n += 1
+if n: print(f"   the project's address of today in {n} packages' saved environments")
+PY
 # Never ship the forge's address book or machine identity.
 sudo rm -f "$IMG/etc/resolv.conf" "$IMG/etc/machine-id" "$IMG/var/lib/dbus/machine-id"
 # Source tarballs: our own packages' (built for the image after the copy) land here.

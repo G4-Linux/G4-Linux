@@ -264,23 +264,15 @@ while IFS= read -r l; do bad "$l"; done < <(sudo find "$IMG" -xdev -printf '%U %
   $5 ~ /^\/var\/db\/repos\// && $4 != "l" && (($2 != 0 && substr($3, length($3) - 1, 1) ~ /[2367]/ && $2 != 250) || substr($3, length($3), 1) ~ /[2367]/) { n[top " can be written by others than root"]++ }
   END { for (k in n) print n[k] " file(s) of " k }' | sort)
 
-# Nothing in it says who made it or where: no link to a session, no user or name of the build
-# machine, and in G4 Linux's own files its owner's name only in full, as in the credits (alone it's
-# a note or a quote), and no private key. (Every file but Gentoo's own tree is read once.
-# The names are asked of this machine, so that none is written here.)
-me="$(id -un)"; box="$(hostname -s | sed 's/^lima-//')"; full="$(getent passwd "$me" | cut -d: -f5 | cut -d, -f1)"; first="${full%% *}"
-[ -n "$first" ] && [ "$first" != "$full" ] || { first="$me"; full="$me"; }
-OWN='^\./(etc/|root/|home/|Applications/|usr/(s?bin|libexec|share)/(g4|g4linux)|var/db/(repos|pkg)/g4linux/|var/lib/)'
-while IFS= read -r l; do
-  f="${l%%:*}"; w="${l#*:}"
-  case "$w" in
-    "$me"|"$box") ;;
-    "$full") continue ;;                                                    # (the credits)
-    "$first"|*'PRIVATE KEY') [[ $f =~ $OWN ]] && [ "$f" != ./etc/udev/hwdb.bin ] || continue ;;
-  esac
-  bad "${f#.} says \"$w\""
-done < <(cd "$IMG" && sudo find . -xdev -path ./var/db/repos/gentoo -prune -o -type f -size +0 -print0 |
-         sudo xargs -0 -r grep -aHoE "claude[.]ai/[a-z]+/[A-Za-z0-9_]{6}|Claude-[S]ession|$me|$box|$first( ${full#* })?|BEGIN [A-Z ]*PRIVATE KEY" | sort -u)
+# Nothing in it says who made it or where: no user, home folder or name of the build machine, no name of
+# its person, no link to a session, no private key (image-names.py: every file but Gentoo's own tree, and what
+# is packed in it). The names are asked of this machine, so that none is written here; only the project's
+# address may be there, today's.
+me="$(id -un)"; project="$(sed -nE 's|^BUG_REPORT_URL="https://github.com/([^/"]+/[^/"]+).*|\1|p' "$ROOT/branding/system/os-release")"
+[ -n "$project" ] || bad "branding/system/os-release has no address at GitHub (BUG_REPORT_URL)"
+while IFS= read -r l; do bad "$l"; done < <(
+  sudo python3 -I "$ROOT/scripts/tests/image-names.py" "$IMG" "$me" "$(hostname -s | sed 's/^lima-//')" \
+    "$(getent passwd "$me" | cut -d: -f5 | cut -d, -f1)" "$project" 2>&1 || echo "the search for names came to no end")
 
 size=$(sudo du -sm "$IMG" | cut -f1)
 echo "image: ${size} MB uncompressed, kernel $release, $problems problem(s)"
