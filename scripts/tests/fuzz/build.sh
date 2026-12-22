@@ -38,7 +38,7 @@ spec() {
     music_lists) echo "music|gtk+-3.0 json-glib-1.0 libsoup-3.0 taglib_c gstreamer-1.0 gstreamer-pbutils-1.0||" ;;
     shell_notes) echo "shell|gtk+-3.0||" ;;
     podcast_feed|podcast_text) echo "podcasts|glib-2.0 json-glib-1.0 libxml-2.0|notes.c|" ;;
-    podcast_art) echo "podcasts|gtk+-3.0||" ;;
+    podcast_art) echo "podcasts|gtk+-3.0 libpng||" ;;
     podcast_search) echo "podcasts|gtk+-3.0 json-glib-1.0 libsoup-3.0 libxml-2.0|feed.c notes.c|-no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-z,lazy" ;;
     lathe_syntax|lathe_edit|lathe_text) echo "lathe|glib-2.0|buf.c syntax.c place.c json.c|" ;;
     lathe_git) echo "lathe|glib-2.0|gitkeys.c|" ;;

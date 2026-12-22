@@ -10,6 +10,7 @@
  * Memory: 3000 pixels square is 27 MB or more decoded, a lot for a Mac with 256. A JPEG is made smaller as it's
  * decoded, and so is a PNG, a row at a time, here (the loader would hold all of it). The kinds that have to be
  * decoded whole (an interlaced PNG, GIF, WebP) may only be as large as fits in a thirty-second of the memory.
+ * And a PNG's packed words are never unpacked: 8 MB of them can be 8 GB.
  */
 #include <png.h>
 #include <setjmp.h>
@@ -184,9 +185,37 @@ end:
 
 static GdkPixbuf *cut_square(GdkPixbuf *p, int w, int h);
 
+/* A PNG without its words and its colour profile, which are no use here (NULL: it has none); *LEN is how long it is then */
+static guchar *without_words(const guchar *d, gsize n, gsize *len)
+{
+	guchar *o = NULL;
+	gsize to = 8, k;
+	for (gsize at = 8; n - at >= 12; at += k) {
+		guint32 size;
+		memcpy(&size, d + at, 4);
+		k = (gsize)MIN((guint64)GUINT32_FROM_BE(size) + 12, (guint64)(n - at));
+		const guchar *name = d + at + 4;
+		if (!memcmp(name, "zTXt", 4) || !memcmp(name, "iTXt", 4) || !memcmp(name, "tEXt", 4) || !memcmp(name, "iCCP", 4)) {
+			if (!o) {
+				o = g_malloc(n);
+				memcpy(o, d, at);
+			}
+			continue;
+		}
+		if (o)
+			memcpy(o + to, d + at, k);
+		to += k;
+	}
+	*len = to;
+	return o;
+}
+
 static GdkPixbuf *decode(const guchar *d, gsize n, int w, int h, gboolean square)
 {
 	const char *kind = kind_of(d, n);
+	g_autofree guchar *plain = !g_strcmp0(kind, "png") ? without_words(d, n, &n) : NULL;
+	if (plain)
+		d = plain;
 	double memory = (double)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE);
 	Fit f = {w, h, square, TRUE, !g_strcmp0(kind, "jpeg") ? 16e6 : CLAMP(memory / 32 / 4, 1.5e6, 16e6)};
 	if (!g_strcmp0(kind, "png")) {
