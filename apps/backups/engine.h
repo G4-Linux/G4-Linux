@@ -164,6 +164,8 @@ int snap_hold(int mac, const char *name, int alone);    /* its fd; -1: in use; N
 double now_s(void);                                /* seconds, whatever the clock's set to */
 int has_room(int mac, unsigned long long need, unsigned long long files);
 int make_room(int mac, unsigned long long need, unsigned long long files, int *deleted, unsigned long long lack[2]);
+/* How a line of a backup's "problems" begins when somebody's home folder wasn't there: make_room looks for it, in old backups too */
+#define HOME_MISSING "The home folder of "
 
 /* manifests */
 typedef struct { FILE *f; char *line; size_t cap; char type; unsigned char md5[16]; long long size; char *path; int ended; MD5 sum; } Manifest;

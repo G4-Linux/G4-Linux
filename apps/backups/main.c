@@ -36,7 +36,8 @@ static const char usage[] =
 	"                              a home folder from any Mac's backup into an account here\n"
 	"\n"
 	"When the disk is full, the oldest backups are deleted until there's room: never the newest, never the\n"
-	"newest of those with the fewest problems, and none at all if that still wouldn't be enough.\n";
+	"newest of those with the fewest problems (a home folder that wasn't there is the worst of them), and\n"
+	"none at all if that still wouldn't be enough.\n";
 
 /* A board from the spares shelf can have a blank serial number, or one that's all noughts: every such Mac's, and no mark of this one */
 static int says_which(const char *b, ssize_t n)

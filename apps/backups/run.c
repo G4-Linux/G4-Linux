@@ -505,7 +505,7 @@ static void homes_check(User *u, int n, int mac, Strs *problems, char *missing, 
 			free(s);
 		}
 		if (why) {
-			problem(problems, "The home folder of %s (%s) %s", who, u[i].home, why);
+			problem(problems, HOME_MISSING "%s (%s) %s", who, u[i].home, why);
 			say("%s: home folder missing, not mounted or empty", u[i].home);
 			snprintf(missing + strlen(missing), size - strlen(missing), "%s%s", *missing ? ", " : "", who);
 		}

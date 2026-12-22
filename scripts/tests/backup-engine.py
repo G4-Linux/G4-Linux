@@ -3652,6 +3652,46 @@ def t_listed():
     check_copy(HOMES + "/hemi", want, 1007, "and it's all there")
 
 
+def t_lastwith():
+    """Every backup has one small problem, a disk mounted in ben's home folder. Then the disk with all of ben's home folder on it dies, and there's still one."""
+    for way in ("gone", "empty", "not mounted", "gone, and a file of it damaged in every backup"):
+        a, b = fresh_homes(20)
+        g4("setup", new_disk(300, opts=("-m", "0")))
+        os.makedirs(b + "/Stick")
+        sh("mount", "-t", "tmpfs", "-o", "size=1m", "tmpfs", b + "/Stick")
+
+        def day():
+            for k in range(5):
+                put("%s/Pictures/%d.raw" % (a, k), rnd.randbytes(11 << 20))
+            r = g4("run")
+            if r.st:
+                ok(False, "a day's backup", r.err)
+
+        def bens():
+            with mounted():
+                at = ["%s/%s/home/ben/Documents" % (mac(), x) for x in snaps()]
+                return [x for x in at if os.path.isdir(x) and sum(len(f) for _, _, f in os.walk(x)) >= 20]
+        for i in range(3):
+            day()
+        was = state()["problems"], len(bens())
+        sh("umount", b + "/Stick")
+        shutil.rmtree(b)
+        if way in ("empty", "not mounted"):
+            os.makedirs(b)
+            os.chown(b, B, B)
+        if way == "not mounted":
+            with open(ROOT + "/etc/fstab", "w") as f:
+                f.write("UUID=0000 %s ext4 noatime 0 2\n" % b)
+        if "damaged" in way:
+            with mounted(False):
+                flip("%s/%s/home/ben/Documents/folder 1/file 1.txt" % (mac(), snaps()[-1]), 5)
+            ok(g4("verify", "--all").st == 7 and state()["damaged-backups"] == "3", "(damaged in all three)", state())
+        for i in range(8):
+            day()
+        ok(was == ("1", 3) and state()["problems"] == "1", "(one problem in each, before and after)", (was, state()["problems"]))
+        ok(bens() and len(snaps()) < 11, "ben's home folder is %s: eight more on a full disk, and one with ben's files is still kept" % way, (bens(), snaps()))
+
+
 def under_way(p, folder, name, but=""):
     """Waits until an import's rsync is at this file, by its half copy's name (.NAME.a1B2c3; not BUT), and stops it there. (its processes)"""
     end = time.time() + 60

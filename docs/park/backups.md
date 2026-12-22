@@ -21,8 +21,10 @@ been renamed must be the very folder that was filled, or the run fails.
   become another disk's since it was found (`right_one`).
 - Full disk: the need is worked out first (what `rsync -n` lists, by the blocks each file really has, and places for files),
   then the oldest go, never the newest nor the newest of those with the fewest problems, and none at all if the new one still
-  wouldn't fit. Before any of them goes what a run that was cut short had only half copied. One that files are being
-  restored from is waited for (`snap_hold`, a lock on its `info`), ten minutes at most, then the next oldest goes; `remove` refuses it.
+  wouldn't fit. Home folders that weren't there count before any other problem (`homes_missing`): after somebody's own disk has
+  died, that one is the last with their files. Before any of them goes what a run that was cut short had only half copied.
+  One that files are being restored from is waited for (`snap_hold`, a lock on its `info`), ten minutes at most, then the next
+  oldest goes; `remove` refuses it.
   If rsync ends badly without a word, the room is worked out again: too little counts as a full disk, anything else as a fault.
 - A file written to while it's copied can be half one writing and half the next. So once all is copied, each new copy's size and
   date are compared with the Mac's file, and those that changed are copied again: twice at most, for one that never stops.

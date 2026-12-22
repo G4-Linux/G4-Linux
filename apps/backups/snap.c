@@ -215,19 +215,43 @@ int has_room(int mac, unsigned long long need, unsigned long long files)
 	return room(mac, need, files, NULL, NULL);
 }
 
+/* How many people's home folders weren't there when it was made */
+static int homes_missing(int mac, const char *name)
+{
+	char *p = xasprintf("%s/problems", name), *l = NULL;
+	int fd = openat(mac, p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK), n = 0;
+	FILE *f = fd < 0 ? NULL : fdopen(fd, "r");
+	size_t cap = 0;
+	while (f && getline(&l, &cap, f) > 0)
+		n += !strncmp(l, HOME_MISSING, sizeof HOME_MISSING - 1);
+	free(l);
+	free(p);
+	if (f)
+		fclose(f);
+	return n;
+}
+
 /* The rule when the disk is full: the oldest backup goes first, then the next oldest, until there's room.
- * Never the newest, and never the newest of those with the fewest problems. One that files are being got out of just now
- * is waited for, but not for good: whoever's doing that can have left it standing. If even all the others wouldn't make enough
- * room, none is deleted. 0: there's room (*deleted: how many went); -1: there can't be (lack: by how many bytes and files);
+ * Never the newest, and never the newest of those with the fewest problems. A home folder that wasn't there is the worst of
+ * those: after somebody's own disk has died, it's the last backup with their files that stays. One that files are being got out of
+ * just now is waited for, but not for good: whoever's doing that can have left it standing. If even all the others wouldn't make
+ * enough room, none is deleted. 0: there's room (*deleted: how many went); -1: there can't be (lack: by how many bytes and files);
  * -2: not before those files are out. */
 int make_room(int mac, unsigned long long need, unsigned long long files, int *deleted, unsigned long long lack[2])
 {
 	Snap *s;
-	int n = snaps_list(mac, &s), clean = -1, over = 0, r;
+	int n = snaps_list(mac, &s), clean = -1, over = 0, r, now = n ? homes_missing(mac, s[n - 1].name) : 0;
+	long long least = 0;
 	*deleted = 0;
-	for (int i = 0; i < n; i++)
-		if (!s[i].damaged && (clean < 0 || s[i].problems <= s[clean].problems))
+	for (int i = 0; i < n; i++) {
+		int gone = homes_missing(mac, s[i].name);
+		/* (a damaged one is only kept for somebody's files that the newest hasn't got) */
+		long long bad = ((long long)gone << 33) + ((long long)!!s[i].damaged << 32) + s[i].problems;
+		if ((!s[i].damaged || gone < now) && (clean < 0 || bad <= least)) {
 			clean = i;
+			least = bad;
+		}
+	}
 	r = room(mac, need, files, NULL, lack);
 	if (!r) {
 		SharedMap m = {0};
