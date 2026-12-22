@@ -570,9 +570,9 @@ static void gm_front(Window w)
 	}
 }
 
-/* Shortcuts' keys in order: Option, Shift, Command (⌥⌘H, ⌥⇧⌘V). GTK writes them as Shift,
+/* Shortcuts' keys in order: Control, Option, Shift, Command (⌥⌘H, ⌥⇧⌘V). GTK writes them as Shift,
  * Control, Alt (⇧⌘⌥ here, as Control is Command). Where Option goes
- * with another key, the label is fetched again with the names, for just that moment, given
+ * with another key, or Control is itself, the label is fetched again with the names, for just that moment, given
  * to GTK's places in our order. The shortcut itself is left as it is, so if GTK ever
  * fetches the label again by itself, only the order goes back. */
 static GtkAccelLabel *gm_accel_label(GtkWidget *item)
@@ -610,6 +610,7 @@ static gunichar gm_key_sign(guint key)
 	case GDK_KEY_Page_Down: return 0x21DF;                       /* ⇟ */
 	case GDK_KEY_Home: return 0x2196;                            /* ↖ */
 	case GDK_KEY_End: return 0x2198;                             /* ↘ */
+	case GDK_KEY_backslash: return 0x2216;                       /* ∖ (GTK writes the word for \ itself) */
 	}
 	return 0;
 }
@@ -623,8 +624,12 @@ static void gm_keys_mac(GtkWidget *item)
 		gtk_accel_label_get_accel(al, &key, &mods);
 	const GdkModifierType ours = GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK;
 	gunichar sign = key ? gm_key_sign(key) : 0;
-	gboolean reorder = key && (mods & GDK_MOD1_MASK) && (mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) &&
-			   !(mods & GDK_MODIFIER_MASK & ~ours);
+	/* (Command with Space is Search's and with Tab the switcher's, and never comes to a program: with those two its
+	 * Control is the Control key itself: ⌃Space, ⌃⇧⇥) */
+	gboolean ours_only = !(mods & GDK_MODIFIER_MASK & ~ours);
+	gboolean control = ours_only && (mods & GDK_CONTROL_MASK) &&
+			   (key == GDK_KEY_space || key == GDK_KEY_Tab || key == GDK_KEY_ISO_Left_Tab);
+	gboolean reorder = control || (key && ours_only && (mods & GDK_MOD1_MASK) && (mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)));
 	if (!sign && !reorder)
 		return;
 	if (sign && !reorder) {
@@ -632,17 +637,18 @@ static void gm_keys_mac(GtkWidget *item)
 		return;
 	}
 	const GdkModifierType gtk_order[3] = {GDK_SHIFT_MASK, GDK_CONTROL_MASK, GDK_MOD1_MASK};
-	const GdkModifierType mac_order[3] = {GDK_MOD1_MASK, GDK_SHIFT_MASK, GDK_CONTROL_MASK};
-	const char *mac_names[3] = {"⌥", "⇧", "⌘"};
+	const GdkModifierType mac_order[2][3] = {{GDK_MOD1_MASK, GDK_SHIFT_MASK, GDK_CONTROL_MASK},
+						 {GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK}};
+	const char *mac_names[2][3] = {{"⌥", "⇧", "⌘"}, {"⌃", "⌥", "⇧"}};
 	GtkAccelLabelClass *k = GTK_ACCEL_LABEL_GET_CLASS(al);
 	char **place[3] = {&k->mod_name_shift, &k->mod_name_control, &k->mod_name_alt};
 	char *keep[3] = {*place[0], *place[1], *place[2]};
 	for (int i = 0, j = 0; i < 3; i++) {
 		if (!(mods & gtk_order[i]))
 			continue;
-		while (!(mods & mac_order[j]))
+		while (!(mods & mac_order[control][j]))
 			j++;
-		*place[i] = (char *)mac_names[j++];
+		*place[i] = (char *)mac_names[control][j++];
 	}
 	if (sign)   /* (setting the key only clears the label, to be made later: made now, below) */
 		gtk_accel_label_set_accel(al, gdk_unicode_to_keyval(sign), mods);
