@@ -51,6 +51,8 @@ static const char *CSS =
 	".g4-diskutil label.du-key, .du-val { padding: 8px 14px; }"
 	".du-cell { border-bottom: 1px solid @g4_separator; }"
 	".du-vsep { background-color: @g4_separator; min-width: 1px; margin: 8px 0; }"
+	/* (words on the accent: the rule for every label would make them dark) */
+	".g4-diskutil button.suggested-action:not(:disabled) label, .g4-diskutil button.default:not(:disabled) label { color: #ffffff; }"
 	".g4-diskutil label.du-error, .du-val.du-error { color: @g4_destructive; }"
 	/* Sheets: drop from under the toolbar, with a shadow; the window behind waits */
 	".du-scrim { background-color: rgba(0,0,0,0.05); }"

@@ -1374,6 +1374,8 @@ static const char CSS[] =
 	".g4-activity .panel .dim { color: @g4_text_secondary; }"
 	".g4-activity-dialog { background: @g4_window; }"
 	".g4-activity-dialog label { font-family: Inter; font-size: 13px; color: @g4_text; }"
+	/* (words on the accent: the rule for every label would make them dark) */
+	".g4-activity-dialog button.suggested-action:not(:disabled) label, .g4-activity-dialog button.default:not(:disabled) label { color: #ffffff; }"
 	".g4-activity-dialog .title { font-weight: 700; }"
 	".g4-activity-dialog button { min-width: 74px; }"
 	".g4-inspect { background: @g4_window; }"

@@ -153,6 +153,10 @@ void set_setting_str(const char *key, const char *v)
 static const char *CSS_COLOURS =
 	"window.g4mail, window.g4mail-aux, .g4mail-aux dialog { background-color: @g4_window; color: @g4_text; }"
 	".g4mail label, .g4mail-aux label { color: @g4_text; }"
+	/* (words on the accent: the rule above would make them dark) */
+	".g4mail-aux row:selected:not(:backdrop) label, .g4mail-aux button.suggested-action:not(:disabled) label,"
+	" .g4mail-aux button.default:not(:disabled) label { color: #ffffff; }"
+	".g4mail-aux button.suggested-action:disabled label, .g4mail-aux button.default:disabled label { color: @g4_text_disabled; }"
 	".g4mail-aux label.problem { color: @g4_destructive; }"
 	".g4mail .favbar { background-color: mix(@g4_toolbar_bottom, @g4_sidebar, 0.5); border-bottom: 1px solid @g4_toolbar_line; }"
 	".g4mail .favbar button label { color: @g4_text; }"
