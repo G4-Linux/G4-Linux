@@ -666,6 +666,10 @@ GtkWidget *import_page(void)
 	gtk_widget_set_no_show_all(btn_chosen, TRUE);
 	gtk_box_pack_end(GTK_BOX(head), btn_all, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(head), btn_chosen, FALSE, FALSE, 0);
+	/* (the words beside them can be three lines) */
+	gtk_widget_set_valign(other, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(btn_all, GTK_ALIGN_CENTER);
+	gtk_widget_set_valign(btn_chosen, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(page), head, FALSE, FALSE, 0);
 	bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "import-bar");
