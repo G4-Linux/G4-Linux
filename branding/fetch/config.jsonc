@@ -17,6 +17,11 @@
     },
     "padding": { "top": 1, "left": 2, "right": 3 }
   },
+  "general": {
+    // How long it waits for a line's command: by itself 5 seconds, too little for the first one (System) from a disc,
+    // and a line that came too late is left out without a word.
+    "processingTimeout": 30000
+  },
   "display": {
     "separator": "  ",
     // A long value is cut off at the window's edge, never wrapped into the logo.
