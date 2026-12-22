@@ -3,7 +3,7 @@
 # A row, a panel or a window that goes while something still uses it. Each program is built with the address
 # sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
 # with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
-#   scripts/tests/still-in-use.sh [photos]
+#   scripts/tests/still-in-use.sh [photos] [reminders]
 set -u
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/still-in-use.XXXXXX")
@@ -12,7 +12,7 @@ trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
-groups=${*:-photos}
+groups=${*:-photos reminders}
 
 mkdir -p "$W/apps" "$W/bin"
 gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
@@ -44,6 +44,12 @@ if want photos && build photos; then
 	hands "Photos: New Album… from the side bar, then the arrow keys" $'row New Album\nwait 1\ntype trip\nkey Return\nwait 1\nkey Down\nkey Up\nkey Up\nwait 1' "$W/apps/photos/g4-photos"
 	n=$(python3 -c "import sqlite3; print(sqlite3.connect('$HOME/.local/share/g4linux/photos/library.db').execute('SELECT count(*) FROM albums').fetchone()[0])")
 	[ "$n" = 1 ] && ok "...and there's one album" || no "...and there's one album (there are $n)"
+fi
+
+# Choosing a list makes the lists' rows again
+if want reminders && build reminders; then
+	home reminders
+	hands "Reminders: a list chosen with the mouse, then the arrow keys" $'act new-list\nwait 1\ntype work\nkey Return\nwait 1\nact new-list\nwait 1\ntype shop\nkey Return\nwait 1\nrow work\nwait 1\nkey Down\nkey Up\nwait 1\nrow shop\nkey Up\nwait 1' "$W/apps/reminders/g4-reminders"
 fi
 
 echo "still-in-use: $pass passed, $fail failed"

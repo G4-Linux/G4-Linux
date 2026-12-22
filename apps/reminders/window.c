@@ -1501,14 +1501,26 @@ static void on_tile(GtkButton *b, gpointer u)
 	show_view(GPOINTER_TO_INT(u), NULL);
 }
 
+/* A list was chosen. (Not while the list box is still at it: showing a list makes the rows again, and it would go on
+ * with one that's gone.) */
+static guint chosen_soon;
+
+static gboolean show_chosen(gpointer u)
+{
+	(void)u;
+	chosen_soon = 0;
+	GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(w.lists));
+	List *l = row ? g_object_get_data(G_OBJECT(row), "list") : NULL;
+	if (l && !(w.view == V_LIST && w.list == l))
+		show_view(V_LIST, l);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_list_row(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 {
 	(void)lb; (void)u;
-	if (w.filling || !row)
-		return;
-	List *l = g_object_get_data(G_OBJECT(row), "list");
-	if (l && !(w.view == V_LIST && w.list == l))
-		show_view(V_LIST, l);
+	if (!w.filling && row && !chosen_soon)
+		chosen_soon = g_idle_add_full(G_PRIORITY_HIGH_IDLE, show_chosen, NULL, NULL);
 }
 
 static void on_search(GtkSearchEntry *e, gpointer u)
@@ -1866,6 +1878,9 @@ static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 		return TRUE;
 	}
 	settings_save();
+	if (chosen_soon)
+		g_source_remove(chosen_soon);
+	chosen_soon = 0;
 	return FALSE;
 }
 
