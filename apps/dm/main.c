@@ -38,6 +38,7 @@
 #define _GNU_SOURCE
 #include "dm.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -159,9 +160,8 @@ static int wait_event(int fd, int ms)
 	return r > 0 && fd >= 0 && (p[1].revents & (POLLIN | POLLHUP | POLLERR));
 }
 
-/* How much work a process has done: its CPU time in clock ticks and its major page faults
- * (pages read from disk), from /proc; -1 if it's gone. */
-static long long cpu_ticks(pid_t pid)
+/* One process's work so far: its CPU time, and the pages it read from disk. PARENT: whose child it is. -1: it's gone. */
+static long long one_ticks(pid_t pid, pid_t *parent)
 {
 	char path[64], buf[1024];
 	snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
@@ -177,10 +177,36 @@ static long long cpu_ticks(pid_t pid)
 	if (!p)
 		return -1;
 	unsigned long long maj = 0, ut = 0, st = 0;
+	int up = 0;
 	/* after ")": state(3) ppid pgrp session tty tpgid flags minflt cminflt majflt(12) cmajflt utime(14) stime(15) */
-	if (sscanf(p + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %llu %*u %llu %llu", &maj, &ut, &st) != 3)
+	if (sscanf(p + 1, " %*c %d %*d %*d %*d %*d %*u %*u %*u %llu %*u %llu %llu", &up, &maj, &ut, &st) != 4)
 		return -1;
-	return (long long)(ut + st + maj);   /* CPU time, and pages read from disk: work either way */
+	*parent = up;
+	return (long long)(ut + st + maj);
+}
+
+/* PID's work so far, with that of the processes below it: the X server only waits while xkbcomp makes its keymap, most
+ * of a start on a slow machine. -1: it's gone. */
+static long long cpu_ticks(pid_t pid)
+{
+	pid_t up, of[8] = {pid};
+	int n = 1;
+	long long t = one_ticks(pid, &up);
+	DIR *d = t < 0 ? NULL : opendir("/proc");
+	for (struct dirent *e; d && (e = readdir(d));) {      /* (in the order they were started: a parent before its child) */
+		pid_t p = atoi(e->d_name);
+		long long c = p > 0 && p != pid ? one_ticks(p, &up) : -1;
+		for (int i = 0; c >= 0 && i < n; i++)
+			if (up == of[i]) {
+				t += c;
+				if (n < 8)
+					of[n++] = p;
+				break;
+			}
+	}
+	if (d)
+		closedir(d);
+	return t;
 }
 
 static int ms_until(double t)
