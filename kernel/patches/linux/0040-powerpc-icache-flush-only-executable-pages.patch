@@ -27,27 +27,47 @@ A JIT that maps RW and then RX gets one flush more than before, at its first mpr
 What does change: this MMU lets a program run code in a page it never mapped executable
 (access_error()), and if that code came from the kernel (a file mapped PROT_READ only), it
 was flushed and now isn't. Such a program doesn't run at all where pages have an execute
-bit. icache_flush=all on the kernel's command line brings the old flush back.
+bit. icache_flush=all on the kernel's command line brings the old flush back, and
+/sys/module/kernel/parameters/icache_flush says which is in use.
+
+No program in the image of 27 or in the packages on the build machine needs it (12,000 ELF
+files looked through for code in segments not executable, and for icbi, which whatever makes
+code on a G4 must use: libffi, PCRE2, JavaScriptCore, ld.so and libgcc). Not covered: what
+people build themselves, packages not on that machine, and ld.so and libgcc in detail.
 
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
-@@ -2232,6 +2232,13 @@
+@@ -2232,6 +2232,14 @@
  			boot time. When false, unconditionally disables IA32 emulation.
  
  
-+	icache_flush=	[PPC,EARLY]
++	icache_flush=	[PPC]
 +			Format: { "all" }
 +			On 32-bit hash MMUs (G3, G4), flush the instruction
 +			cache for every page a program maps, not just for
 +			those it maps executable. For programs that run code
-+			from memory they never marked executable.
++			from memory they never marked executable. In use:
++			/sys/module/kernel/parameters/icache_flush.
 +
  	idle=		[X86,EARLY]
  			Format: idle=poll, idle=halt, idle=nomwait
  
 --- a/arch/powerpc/mm/pgtable.c
 +++ b/arch/powerpc/mm/pgtable.c
-@@ -75,14 +75,37 @@
+@@ -20,10 +20,12 @@
+ #include <linux/kernel.h>
+ #include <linux/gfp.h>
+ #include <linux/mm.h>
++#include <linux/moduleparam.h>
+ #include <linux/percpu.h>
+ #include <linux/hardirq.h>
+ #include <linux/page_table_check.h>
+ #include <linux/hugetlb.h>
++#include <linux/sysfs.h>
+ #include <asm/tlbflush.h>
+ #include <asm/tlb.h>
+ #include <asm/hugetlb.h>
+@@ -75,14 +77,48 @@
  #ifdef CONFIG_PPC_BOOK3S
  
  /* Server-style MMU handles coherency when hashing if HW exec permission
@@ -71,14 +91,25 @@ bit. icache_flush=all on the kernel's command line brings the old flush back.
   */
 +static bool icache_flush_all __ro_after_init;
 +
-+static int __init setup_icache_flush(char *str)
++static int set_icache_flush(const char *val, const struct kernel_param *kp)
 +{
-+	if (!str || strcmp(str, "all"))
++	if (!val || strcmp(val, "all"))
 +		return -EINVAL;
 +	icache_flush_all = true;
 +	return 0;
 +}
-+early_param("icache_flush", setup_icache_flush);
++
++/* /sys/module/kernel/parameters/icache_flush: what is in use */
++static int get_icache_flush(char *buf, const struct kernel_param *kp)
++{
++	return sysfs_emit(buf, icache_flush_all ? "all\n" : "exec\n");
++}
++
++static const struct kernel_param_ops icache_flush_ops = {
++	.set = set_icache_flush,
++	.get = get_icache_flush,
++};
++__core_param_cb(icache_flush, &icache_flush_ops, NULL, 0444);
  
  static pte_t set_pte_filter_hash(pte_t pte, unsigned long addr)
  {
