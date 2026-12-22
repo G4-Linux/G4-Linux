@@ -79,6 +79,21 @@ static gint64 file_mtime(const char *path)
 	return g_stat(path, &st) == 0 ? (gint64)st.st_mtime : -1;
 }
 
+/* A kind of picture that's opened here, by its name's ending. */
+static gboolean known_picture(const char *type)
+{
+	gboolean yes = FALSE;
+	GSList *all = gdk_pixbuf_get_formats();
+	for (GSList *l = all; l && !yes; l = l->next) {
+		char **m = gdk_pixbuf_format_get_mime_types(l->data);
+		for (int i = 0; m && m[i] && !yes; i++)
+			yes = g_content_type_equals(type, m[i]);
+		g_strfreev(m);
+	}
+	g_slist_free(all);
+	return yes;
+}
+
 /* Decode PATH to fit a BOX x BOX square (0: in full). Animations stay whole: they are
  * small, and drawn scaled frame by frame. */
 static Pic *decode(const char *path, int box, GCancellable *c, GError **error)
@@ -86,7 +101,19 @@ static Pic *decode(const char *path, int box, GCancellable *c, GError **error)
 	int w = 0, h = 0;
 	GdkPixbufFormat *fmt = gdk_pixbuf_get_file_info(path, &w, &h);
 	if (!fmt) {
-		g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Pictures can't open this kind of file.");
+		/* Which it is matters to whoever's looking for their photo. */
+		g_autofree char *type = g_content_type_guess(path, NULL, 0, NULL);
+		GStatBuf st;
+		if (g_stat(path, &st) != 0)
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "It isn't there any more.");
+		else if (g_access(path, R_OK) != 0)
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "You don't have permission to read it.");
+		else if (!st.st_size)
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "The file is empty.");
+		else if (known_picture(type))
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "It may be damaged, or not a picture at all.");
+		else
+			g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Pictures can't open this kind of file.");
 		return NULL;
 	}
 	g_autofree char *name = gdk_pixbuf_format_get_name(fmt);

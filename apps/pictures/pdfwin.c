@@ -11,6 +11,7 @@
 #include "pdfdoc.h"
 
 #include <math.h>
+#include <glib/gstdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -90,6 +91,7 @@ static GList *windows;          /* PWin* */
 
 static void relayout(PWin *w, gboolean keep);
 static void queue_wants(PWin *w);
+static void thumbs_follow(PWin *w);
 static void go_page(PWin *w, int page);
 
 /* ---- Small things ---- */
@@ -281,6 +283,7 @@ static gboolean send_wants(gpointer data)
 	if (mid != w->last_page) {
 		w->last_page = mid;
 		sync_title(w);
+		thumbs_follow(w);
 	}
 	/* Those on show, from the middle outwards; then one either side. */
 	GArray *want = g_array_new(FALSE, FALSE, sizeof(int));
@@ -540,6 +543,18 @@ static gboolean thumbs_scroll(GtkWidget *wd, GdkEventScroll *e, PWin *w)
 	return TRUE;
 }
 
+/* The thumbnail of the page in view, in view. (After last_page is set: before, it's a jump behind.) */
+static void thumbs_follow(PWin *w)
+{
+	if (!w->npages || !w->tadj || !gtk_widget_get_visible(w->side))
+		return;
+	double each = thumb_each(w), ty = gtk_adjustment_get_value(w->tadj);
+	double th = gtk_widget_get_allocated_height(w->thumbs), y = 8 + w->last_page * each;
+	if (y < ty || y + each > ty + th)
+		gtk_adjustment_set_value(w->tadj, y - th / 3);
+	gtk_widget_queue_draw(w->thumbs);
+}
+
 /* ---- Going places ---- */
 
 static void go_page(PWin *w, int page)
@@ -550,7 +565,7 @@ static void go_page(PWin *w, int page)
 	gtk_adjustment_set_value(w->vadj, w->top[page] - MARGIN / 2.0);
 	w->last_page = page;
 	sync_title(w);
-	gtk_widget_queue_draw(w->thumbs);
+	thumbs_follow(w);
 	queue_wants(w);
 }
 
@@ -572,15 +587,7 @@ static void on_vscroll(GtkAdjustment *a, PWin *w)
 {
 	(void)a;
 	gtk_widget_queue_draw(w->view);
-	queue_wants(w);
-	/* The thumbnail of the page in view, in view. */
-	if (gtk_widget_get_visible(w->side) && w->npages) {
-		double each = thumb_each(w), ty = gtk_adjustment_get_value(w->tadj);
-		double th = gtk_widget_get_allocated_height(w->thumbs), y = 8 + w->last_page * each;
-		if (y < ty || y + each > ty + th)
-			gtk_adjustment_set_value(w->tadj, y - th / 3);
-		gtk_widget_queue_draw(w->thumbs);
-	}
+	queue_wants(w);     /* (which finds the page in view, and its thumbnail) */
 }
 
 static void on_tscroll(GtkAdjustment *a, PWin *w)
@@ -748,7 +755,12 @@ static void on_opened(gpointer data, int pages, double pw, double ph, const char
 	}
 	if (error || !pages) {
 		w->failed = TRUE;
-		w->message = g_strdup_printf("“%s” can’t be opened: %s", w->name, error ? error : "it has no pages");
+		/* (MuPDF's own words, "no objects found", are for the log) */
+		if (error)
+			g_printerr("g4-pictures: %s: %s\n", w->name, error);
+		w->message = g_strdup_printf(!error ? "“%s” has no pages." : g_access(w->path, F_OK) ? "“%s” isn’t there any more." :
+					     g_access(w->path, R_OK) ? "You don’t have permission to read “%s”." :
+					     "“%s” can’t be opened. It may be damaged, or not a PDF at all.", w->name);
 		gtk_widget_queue_draw(w->view);
 		return;
 	}

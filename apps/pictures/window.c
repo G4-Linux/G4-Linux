@@ -138,6 +138,8 @@ static void error_dialog(Win *w, const char *primary, const char *secondary)
 	if (secondary)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", secondary);
 	gtk_window_set_title(GTK_WINDOW(d), _("Pictures"));
+	if (!w)     /* (no window yet: this one keeps the program there until it's read) */
+		gtk_window_set_application(GTK_WINDOW(d), pics_app);
 	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_widget_show(d);
 }
