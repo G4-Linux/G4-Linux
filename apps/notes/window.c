@@ -1611,7 +1611,7 @@ static void build(void)
 	gtk_container_add(GTK_CONTAINER(w.b_list), gtk_image_new_from_icon_name("view-list-symbolic", GTK_ICON_SIZE_MENU));
 	gtk_widget_set_tooltip_text(w.b_list, _("Show the notes in a list"));
 	w.b_gallery = gtk_toggle_button_new();
-	gtk_container_add(GTK_CONTAINER(w.b_gallery), gtk_image_new_from_icon_name("view-grid-symbolic", GTK_ICON_SIZE_MENU));
+	gtk_container_add(GTK_CONTAINER(w.b_gallery), gtk_image_new_from_icon_name("view-app-grid-symbolic", GTK_ICON_SIZE_MENU));
 	gtk_widget_set_tooltip_text(w.b_gallery, _("Show the notes as a gallery"));
 	for (int i = 0; i < 2; i++) {
 		GtkWidget *b = i ? w.b_gallery : w.b_list;

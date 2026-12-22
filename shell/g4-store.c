@@ -2942,7 +2942,7 @@ static void activate(GtkApplication *app, gpointer u)
 	side("Work", "work", "mail-send-symbolic");
 	side("Play", "play", "applications-games-symbolic");
 	side("Develop", "develop", "applications-engineering-symbolic");
-	side("Categories", "categories", "view-grid-symbolic");
+	side("Categories", "categories", "view-app-grid-symbolic");
 	GtkWidget *up = side("Updates", "updates", "software-update-available-symbolic");
 	updates_badge = gtk_label_new("1");
 	gtk_style_context_add_class(gtk_widget_get_style_context(updates_badge), "store-badge");
