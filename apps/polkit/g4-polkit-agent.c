@@ -614,6 +614,58 @@ static void g4_listener_class_init(G4ListenerClass *c)
 	lc->initiate_authentication_finish = initiate_finish;
 }
 
+/* ---- Being the session's prompt ---- */
+
+/* On a slow disc or a busy disk polkit can take longer to start than D-Bus waits (25 seconds). It's
+ * asked for again, less and less often; then nothing runs, and its name appearing on the bus (the
+ * first program that needs it starts it) is what brings us in. */
+static struct {
+	PolkitSubject *subject;
+	PolkitAgentListener *listener;
+	gpointer handle;
+	guint again, watch;
+	guint tries;
+} reg;
+
+static gboolean be_prompt(gpointer u);
+
+static void polkit_there(GDBusConnection *c, const char *name, const char *owner, gpointer u)
+{
+	(void)c; (void)name; (void)owner; (void)u;
+	if (reg.handle)
+		return;
+	if (reg.again)
+		g_source_remove(reg.again);
+	reg.again = g_idle_add(be_prompt, NULL);
+}
+
+static gboolean be_prompt(gpointer u)
+{
+	static const guint wait[] = {5, 15, 30, 60, 60, 60, 60, 60};
+	(void)u;
+	g_autoptr(GError) err = NULL;
+	reg.again = 0;
+	reg.handle = polkit_agent_listener_register(reg.listener, POLKIT_AGENT_REGISTER_FLAGS_NONE, reg.subject,
+						    "/org/g4linux/PolicyKit1/AuthenticationAgent", NULL, &err);
+	if (reg.handle) {
+		if (reg.tries)
+			g_printerr("g4-polkit-agent: the session's password prompt now\n");
+		if (reg.watch)
+			g_bus_unwatch_name(reg.watch);
+		reg.watch = 0;
+		return G_SOURCE_REMOVE;
+	}
+	if (!reg.tries)
+		g_printerr("g4-polkit-agent: not the session's password prompt yet, trying again: %s\n", err ? err->message : "?");
+	if (!reg.watch)
+		reg.watch = g_bus_watch_name(G_BUS_TYPE_SYSTEM, "org.freedesktop.PolicyKit1", G_BUS_NAME_WATCHER_FLAGS_NONE,
+					     polkit_there, NULL, NULL, NULL);
+	if (reg.tries < G_N_ELEMENTS(wait))
+		reg.again = g_timeout_add_seconds(wait[reg.tries], be_prompt, NULL);
+	reg.tries++;
+	return G_SOURCE_REMOVE;
+}
+
 int main(int argc, char **argv)
 {
 	gboolean idle = FALSE;
@@ -635,22 +687,17 @@ int main(int argc, char **argv)
 	}
 
 	g_autoptr(GError) err = NULL;
-	PolkitSubject *subject = polkit_unix_session_new_for_process_sync(getpid(), NULL, &err);
-	if (!subject) {
+	reg.subject = polkit_unix_session_new_for_process_sync(getpid(), NULL, &err);
+	if (!reg.subject) {
 		g_printerr("g4-polkit-agent: this isn't in a login session (%s)\n", err ? err->message : "no session");
 		return 1;
 	}
-	PolkitAgentListener *listener = g_object_new(g4_listener_get_type(), NULL);
-	gpointer handle = polkit_agent_listener_register(listener, POLKIT_AGENT_REGISTER_FLAGS_NONE, subject,
-							 "/org/g4linux/PolicyKit1/AuthenticationAgent", NULL, &err);
-	g_object_unref(subject);
-	if (!handle) {
-		g_printerr("g4-polkit-agent: can't be the session's password prompt: %s\n", err->message);
-		return 1;
-	}
+	reg.listener = g_object_new(g4_listener_get_type(), NULL);
+	be_prompt(NULL);
 	GMainLoop *loop = g_main_loop_new(NULL, FALSE);
 	g_main_loop_run(loop);
-	polkit_agent_listener_unregister(handle);
-	g_object_unref(listener);
+	polkit_agent_listener_unregister(reg.handle);
+	g_object_unref(reg.listener);
+	g_object_unref(reg.subject);
 	return 0;
 }
