@@ -46,6 +46,12 @@ Section=Your things
 Words=picture camera card import album slideshow favourite
 Apps=g4-photos
 
+[camera]
+Title=Camera
+Section=Your things
+Words=webcam photo video selfie film record effect mirror privacy
+Apps=g4-camera
+
 [lathe]
 Title=Lathe
 Section=Your things

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+GenericName=Webcam
+Comment=Take photos and short videos with a webcam
+Exec=g4-camera
+Icon=g4-camera
+Terminal=false
+StartupNotify=true
+StartupWMClass=Camera
+Categories=GTK;Graphics;Photography;
+Keywords=camera;webcam;photo;video;picture;selfie;
