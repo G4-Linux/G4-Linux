@@ -7,16 +7,26 @@
 # system tools, unless G4 Linux's own launchers there already open it. Launchers this
 # tool made are listed in /var/lib/g4linux/applications.list, and only those are taken
 # away again when their program is removed: G4 Linux's own are never touched.
-# Run by Portage after each install and removal (/etc/portage/bashrc), and at boot.
+# Run by Portage after each install and removal (/etc/portage/bashrc).
 #   g4-applications-sync [-n]     -n: only say what it would do
+#   G4_ROOT=/folder               look after the folders in there (for its test)
 set -u
-APPS=/Applications
-SRC=/usr/share/applications
-LIST=/var/lib/g4linux/applications.list
+APPS=${G4_ROOT:-}/Applications
+SRC=${G4_ROOT:-}/usr/share/applications
+LIST=${G4_ROOT:-}/var/lib/g4linux/applications.list
+SAME=${G4_ROOT:-}/var/lib/g4linux/applications.same
 dry=0; [ "${1:-}" = -n ] && dry=1
 [ -d "$APPS" ] && [ -d "$SRC" ] || exit 0
 mkdir -p "$(dirname "$LIST")" "$APPS/Utilities"
-touch "$LIST"
+[ -e "$LIST" ] || : > "$LIST"
+
+# Most packages have no launcher, and a pass over all of them starts some six hundred programs, twice for each
+# package of an update. So a pass that changed nothing notes the folders' (and this
+# tool's) last changes, and while those are the same there's nothing to do. (The same, not older: a Mac's
+# clock can be wrong.)
+state() { stat -c '%n %z' "$0" "$SRC" "$APPS" "$APPS/Utilities" "$LIST" 2>/dev/null; }
+now=$(state)
+[ $dry = 0 ] && [ -n "$now" ] && [ "$now" = "$(cat "$SAME" 2>/dev/null)" ] && exit 0
 
 key() { sed -n "s/^$1=//p" "$2" | head -n 1; }
 prog() { set -- $1; for w in "$@"; do case $w in env|g4-run|apps|web|media|*=*) ;; *) basename "$w"; return;; esac; done; }
@@ -65,4 +75,6 @@ sort -u "$LIST" | while read -r f; do
 	echo "remove $f"
 	[ $dry = 1 ] || { rm -f "$f"; grep -vxF "$f" "$LIST" > "$LIST.new"; mv "$LIST.new" "$LIST"; }
 done
+# (Changed by this pass, or by a package beside it: the next one looks again.)
+[ $dry = 1 ] || [ "$(state)" != "$now" ] || printf '%s\n' "$now" > "$SAME"
 exit 0
