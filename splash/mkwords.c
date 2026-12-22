@@ -9,7 +9,8 @@
  * ("G4 Linux 27 Tasman"), of any length, in any letters the font has.
  *
  * LAYOUT: name (Tasman), number (Tasman 27, the number softer; the default), or
- * full (G4 Linux 27, and Tasman smaller under it).
+ * full (G4 Linux 27, and Tasman smaller under it). Or say, and one or more lines of words, softly:
+ * they're drawn one at a time (the program's "line" says which), in the middle of the longest's width.
  */
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -93,7 +94,8 @@ int main(int argc, char **argv)
 	const char *layout = argc > 3 ? argv[3] : "number";
 	FT_Library lib;
 	if (argc < 3)
-		die("usage: mkwords OS-RELEASE FONT [name|number|full] > words.h");
+		die("usage: mkwords OS-RELEASE FONT [name|number|full|say WORDS...] > words.h");
+	int say = !strcmp(layout, "say") ? argc - 4 : 0;
 	value(argv[1], "VERSION", number, sizeof number);
 	value(argv[1], "PRETTY_NAME", pretty, sizeof pretty);
 	char *at = *number ? strstr(pretty, number) : NULL;
@@ -104,8 +106,18 @@ int main(int argc, char **argv)
 	if (FT_Init_FreeType(&lib) || FT_New_Face(lib, argv[2], 0, &face))
 		die("can't open the font");
 
-	int w, h;
-	if (!strcmp(layout, "full")) {
+	int w = 0, h;
+	if (say > 0) {
+		h = 104;
+		if (say * h > MAXH)
+			die("too many lines");
+		for (int i = 0; i < say; i++) {
+			double a = set(argv[4 + i], 58, 0, 0, 0, 0);
+			w = a + 8 > w ? (int)a + 8 : w;
+		}
+		for (int i = 0; i < say && w <= MAXW; i++)
+			set(argv[4 + i], 58, (w - set(argv[4 + i], 58, 0, 0, 0, 0)) / 2, i * h + 74, 1, 1);
+	} else if (!strcmp(layout, "full")) {
 		double a = set(full, 74, 0, 0, 0, 0), b = set(name, 54, 0, 0, 0, 0);
 		w = (int)(a > b ? a : b) + 8;
 		h = 190;
@@ -126,14 +138,23 @@ int main(int argc, char **argv)
 	}
 	if (w > MAXW)
 		die("the name is too long");
-	printf("/* Made by mkwords from os-release. */\n#define WORDS words\n#define WORDS_FOR %d\n#define WORDS_W %d\n#define WORDS_H %d\n"
-	       "static const unsigned char words[WORDS_H][WORDS_W] = {\n", FOR, w, h);
-	for (int y = 0; y < h; y++) {
-		printf("{");
-		for (int x = 0; x < w; x++)
-			printf("%d,", pic[y][x]);
-		printf("},\n");
+	printf("/* Made by mkwords%s. */\n#define WORDS words%s\n#define WORDS_FOR %d\n#define WORDS_W %d\n#define WORDS_H %d\n",
+	       say > 0 ? "" : " from os-release", say > 0 ? "[line]" : "", FOR, w, h);
+	if (say > 0)
+		printf("static const unsigned char words[%d][WORDS_H][WORDS_W] = {\n", say);
+	else
+		printf("static const unsigned char words[WORDS_H][WORDS_W] = ");
+	for (int i = 0; i < (say > 0 ? say : 1); i++) {
+		printf("{\n");
+		for (int y = 0; y < h; y++) {
+			printf("{");
+			for (int x = 0; x < w; x++)
+				printf("%d,", pic[i * h + y][x]);
+			printf("},\n");
+		}
+		printf(say > 0 ? "},\n" : "};\n");
 	}
-	printf("};\n");
+	if (say > 0)
+		printf("};\n");
 	return 0;
 }

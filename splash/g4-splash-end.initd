@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The last step of a shutdown: the disks are closed, and the shutdown screen (g4-splash-down) is
+# told so. It says what to do if the power doesn't go off, and ends. Nothing is waited for.
+
+description="G4 Linux shutdown screen: its last words"
+
+depend() {
+	after killprocs savecache mount-ro
+	keyword -prefix -timeout
+}
+
+start() {
+	local pid= name=
+	[ -r /run/g4-splash-down.pid ] && read -r pid < /run/g4-splash-down.pid
+	case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+	[ -r "/proc/$pid/comm" ] && read -r name < "/proc/$pid/comm"
+	[ "$name" = g4-splash-down ] && kill -QUIT "$pid"
+	return 0
+}

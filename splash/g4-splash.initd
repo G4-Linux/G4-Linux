@@ -23,8 +23,13 @@ start() {
 }
 
 stop() {
+	local pid= name=
 	[ -f "$pidfile" ] || return 0
-	start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /usr/bin/g4-splash
+	# It ended long ago, as a rule, and start-stop-daemon would call that an error, in red,
+	# at every shutdown (which the shutdown screen makes way for).
+	read -r pid < "$pidfile"
+	[ -n "$pid" ] && [ -r "/proc/$pid/comm" ] && read -r name < "/proc/$pid/comm"
+	[ "$name" = g4-splash ] && start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /usr/bin/g4-splash
 	rm -f "$pidfile"
 	return 0
 }

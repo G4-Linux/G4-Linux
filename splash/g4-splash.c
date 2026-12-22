@@ -41,7 +41,10 @@
 
 #include "mark.h"         /* the G4 (branding/art/make-mark.py) */
 #ifndef NO_WORDS
-#include "words.h"        /* the release's name (mkwords.c) */
+#ifndef WORDS_FILE
+#define WORDS_FILE "words.h"      /* the release's name (mkwords.c) */
+#endif
+#include WORDS_FILE
 #endif
 
 /* ---- The colours ---- */

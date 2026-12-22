@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# G4 Linux's shutdown screen: the boot screen backwards. Nothing to do at start-up; as the
+# Mac shuts down or restarts, this stops just after the desktop has gone, and draws then.
+# In the background, with nothing of ours to hold on to: nothing waits for it.
+
+description="G4 Linux shutdown screen"
+
+depend() {
+	before display-manager
+	keyword -prefix -timeout
+}
+
+start() {
+	return 0
+}
+
+stop() {
+	yesno "${RC_GOINGDOWN}" || return 0
+	grep -qw splash /proc/cmdline || return 0
+	[ -x /usr/bin/g4-splash-down ] || return 0
+	yesno "${RC_REBOOT}" && set -- --restart || set --
+	# (Its number is for killprocs, which spares it: /etc/conf.d/killprocs.)
+	(
+		/usr/bin/g4-splash-down "$@" &
+		echo $! > /run/g4-splash-down.pid
+	) </dev/null >/dev/null 2>&1
+	return 0
+}

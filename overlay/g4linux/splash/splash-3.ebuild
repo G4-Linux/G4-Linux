@@ -25,10 +25,12 @@ pkg_nofetch() {
 
 src_compile() {
 	emake CC="$(tc-getCC)" CFLAGS="${CFLAGS}" LDFLAGS="${LDFLAGS}" PKG_CONFIG="$(tc-getPKG_CONFIG)" \
-		FONT="${BROOT}/usr/share/fonts/inter/Inter-Regular.ttf" g4-splash
+		FONT="${BROOT}/usr/share/fonts/inter/Inter-Regular.ttf" all
 }
 
 src_install() {
 	emake DESTDIR="${D}" PREFIX="${EPREFIX}/usr" install
 	newinitd g4-splash.initd g4-splash
+	newinitd g4-splash-down.initd g4-splash-down
+	newinitd g4-splash-end.initd g4-splash-end
 }

@@ -22,9 +22,12 @@ __pycache__/
 /splash/test-render
 /splash/mkwords
 /splash/words.h
+/splash/down.h
+/splash/g4-splash-down
 /splash/test-colour
 /splash/test-quiet
 /splash/test-screen
+/splash/test-down
 /browser/g4-browser
 /browser/compile-blocklists
 /browser/filters/
