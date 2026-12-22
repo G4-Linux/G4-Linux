@@ -3,7 +3,7 @@
 # A row, a panel or a window that goes while something still uses it. Each program is built with the address
 # sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
 # with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
-#   scripts/tests/still-in-use.sh [photos] [reminders]
+#   scripts/tests/still-in-use.sh [photos] [reminders] [books]
 set -u
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/still-in-use.XXXXXX")
@@ -12,7 +12,7 @@ trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
-groups=${*:-photos reminders}
+groups=${*:-photos reminders books}
 
 mkdir -p "$W/apps" "$W/bin"
 gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
@@ -50,6 +50,27 @@ fi
 if want reminders && build reminders; then
 	home reminders
 	hands "Reminders: a list chosen with the mouse, then the arrow keys" $'act new-list\nwait 1\ntype work\nkey Return\nwait 1\nact new-list\nwait 1\ntype shop\nkey Return\nwait 1\nrow work\nwait 1\nkey Down\nkey Up\nwait 1\nrow shop\nkey Up\nwait 1' "$W/apps/reminders/g4-reminders"
+fi
+
+# A book closed (Control-W) while a panel is open in its window, which gives the keyboard back as it goes
+if want books && build books; then
+	home books; mkdir "$HOME/Books"
+	python3 - "$HOME/Books/" <<'P'
+import sys, zipfile
+for n in "Kea", "Tui":
+    z = zipfile.ZipFile(sys.argv[1] + n + ".epub", "w")
+    z.writestr("mimetype", "application/epub+zip")
+    z.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+               '<rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+    z.writestr("c.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+               '<dc:title>%s</dc:title><dc:creator>Someone</dc:creator><dc:identifier id="i">%s</dc:identifier></metadata><manifest><item id="a" href="a.xhtml" '
+               'media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>' % (n, n))
+    z.writestr("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>One</h1><p>Words.</p></body></html>')
+    z.close()
+P
+	for p in "Table of Contents" Bookmarks Appearance; do
+		hands "Books: one of two books closed with its $p open" $'wait 2\ntip '"$p"$'\nwait 1\nkey Control+w\nwait 2' "$W/apps/books/g4-books" "$HOME/Books/Kea.epub" "$HOME/Books/Tui.epub"
+	done
 fi
 
 echo "still-in-use: $pass passed, $fail failed"

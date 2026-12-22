@@ -19,7 +19,7 @@
 #define GUTTER 56       /* between two pages */
 
 typedef struct {
-	GtkWidget *win, *title, *area, *mark_btn, *mark_glyph, *look_pop, *theme_dots[N_THEMES], *size_label;
+	GtkWidget *win, *title, *area, *mark_btn, *mark_glyph, *theme_dots[N_THEMES], *size_label;
 	EBook *b;
 	Layouter *l;
 	char *key;
@@ -319,6 +319,28 @@ static gboolean on_scroll(GtkWidget *a, GdkEventScroll *e, Reader *r)
 static void set_size(Reader *r, int d);
 static void toggle_mark(Reader *r);
 
+/* A panel that's still open goes before its window does. (It gives the keyboard back to what had it: with the window
+ * half taken apart, GTK would go on with something that's gone.) */
+static void panel_away(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	if (GTK_IS_POPOVER(w))
+		gtk_widget_hide(w);
+}
+
+static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
+{
+	(void)e;
+	gtk_container_forall(GTK_CONTAINER(w), panel_away, u);
+	return FALSE;
+}
+
+static void close_book(Reader *r)
+{
+	on_delete(r->win, NULL, NULL);
+	gtk_widget_destroy(r->win);
+}
+
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, Reader *r)
 {
 	(void)w;
@@ -336,7 +358,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, Reader *r)
 			toggle_mark(r);
 			return TRUE;
 		case GDK_KEY_w:
-			gtk_widget_destroy(r->win);
+			close_book(r);
 			return TRUE;
 		case GDK_KEY_l:
 			library_show();
@@ -450,6 +472,20 @@ static GtkWidget *row_label(const char *text, const char *note, int level)
 	if (level)
 		add_class(b, level == 1 ? "level1" : "level2");
 	return b;
+}
+
+static gboolean destroy_later(gpointer w)
+{
+	gtk_widget_destroy(w);
+	g_object_unref(w);
+	return G_SOURCE_REMOVE;
+}
+
+/* (Not at once: when a panel says it's closed, GTK isn't done with it, nor with what in it had the keyboard.) */
+static void on_panel_closed(GtkWidget *pop, gpointer u)
+{
+	(void)u;
+	g_idle_add(destroy_later, g_object_ref(pop));
 }
 
 static void on_marks(GtkButton *btn, Reader *r)
@@ -671,11 +707,9 @@ static void on_look(GtkButton *btn, Reader *r)
 	g_signal_connect(sv, "toggled", G_CALLBACK(on_scrolling), r);
 	gtk_box_pack_start(GTK_BOX(b), sv, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(pop), b);
-	g_signal_connect_swapped(pop, "closed", G_CALLBACK(gtk_widget_destroy), pop);
+	g_signal_connect(pop, "closed", G_CALLBACK(on_panel_closed), NULL);
 	gtk_widget_show_all(pop);
 	gtk_popover_popup(GTK_POPOVER(pop));
-	g_signal_connect(pop, "destroy", G_CALLBACK(gtk_widget_destroyed), &r->look_pop);
-	r->look_pop = pop;
 }
 
 /* ---- The window ---- */
@@ -695,7 +729,7 @@ static void on_destroy(GtkWidget *w, Reader *r)
 }
 
 /* The menu bar's menus' actions for this book's window (win.*: library.c has the menus) */
-static void r_close(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; gtk_widget_destroy(((Reader *)r)->win); }
+static void r_close(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; close_book(r); }
 static void r_bigger(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; set_size(r, 2); }
 static void r_smaller(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; set_size(r, -2); }
 static void r_mark(GSimpleAction *a, GVariant *v, gpointer r) { (void)a; (void)v; toggle_mark(r); }
@@ -774,6 +808,7 @@ void reader_open(const char *path)
 	gtk_window_set_title(GTK_WINDOW(r->win), b->title);
 	gtk_window_set_default_size(GTK_WINDOW(r->win), 980, 660);
 	g_signal_connect(r->win, "destroy", G_CALLBACK(on_destroy), r);
+	g_signal_connect(r->win, "delete-event", G_CALLBACK(on_delete), NULL);
 	g_signal_connect(r->win, "key-press-event", G_CALLBACK(on_key), r);
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(r->win), v);
