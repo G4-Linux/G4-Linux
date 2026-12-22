@@ -29,9 +29,12 @@
 #include <glib-unix.h>
 #include <errno.h>
 #include <grp.h>
+#include <limits.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -59,6 +62,49 @@ static const struct { const char *exe, *name; } CALLERS[] = {
 /* Go past these to whatever started them. */
 static const char *PASS_THROUGH[] = {"sh", "bash", "dash", "zsh", "env", "pkexec", "sudo", "python3", "perl", "busybox", "timeout", NULL};
 
+/* Could only an administrator have put a program there? (It, and every folder down to it, are
+ * root's, and no one else's to write.) A program's name is believed only then: anyone can call
+ * their own "g4-update". */
+static gboolean trusted(const char *path)
+{
+	char real[PATH_MAX];
+	struct stat st;
+	if (!path || path[0] != '/')
+		return FALSE;
+	/* (Not there any more, replaced by an update as it ran, say: its folder's word, then.) */
+	if (!realpath(path, real)) {
+		g_autofree char *dir = g_path_get_dirname(path);
+		if (!realpath(dir, real))
+			return FALSE;
+	}
+	for (;;) {
+		if (stat(real, &st) < 0 || st.st_uid != 0 || (st.st_mode & 022))
+			return FALSE;
+		if (!strcmp(real, "/"))
+			return TRUE;
+		char *slash = strrchr(real, '/');
+		slash[slash == real] = 0;
+	}
+}
+
+/* The script an interpreter runs ("python3 /home/x/thing.py"), or NULL ("sh -c ..."). */
+static char *script_of(pid_t pid)
+{
+	g_autofree char *path = g_strdup_printf("/proc/%d/cmdline", (int)pid), *cmd = NULL;
+	gsize len = 0;
+	if (!g_file_get_contents(path, &cmd, &len, NULL) || !len)
+		return NULL;
+	const char *a = cmd + strlen(cmd) + 1;
+	if (a >= cmd + len || !*a || *a == '-')
+		return NULL;
+	if (*a == '/')
+		return g_strdup(a);
+	g_autofree char *link = g_strdup_printf("/proc/%d/cwd", (int)pid), *cwd = g_file_read_link(link, NULL);
+	g_autofree char *full = cwd ? g_build_filename(cwd, a, NULL) : NULL;
+	return full && g_file_test(full, G_FILE_TEST_EXISTS) ? g_steal_pointer(&full) : NULL;
+}
+
+/* The program a process runs: its whole path. */
 static char *exe_of(pid_t pid)
 {
 	g_autofree char *link = g_strdup_printf("/proc/%d/exe", (int)pid);
@@ -68,7 +114,7 @@ static char *exe_of(pid_t pid)
 	char *del = strstr(exe, " (deleted)");
 	if (del)
 		*del = 0;
-	return g_path_get_basename(exe);
+	return g_steal_pointer(&exe);
 }
 
 static pid_t parent_of(pid_t pid)
@@ -81,16 +127,18 @@ static pid_t parent_of(pid_t pid)
 	return p && sscanf(p + 2, "%*c %d", &ppid) == 1 ? ppid : 0;
 }
 
-/* A program's name from its menu entry: the .desktop file whose command it is. */
+/* A program's name from its menu entry: the .desktop file whose command it is. (Not the
+ * person's own entries: any program of theirs can write those.) */
 static char *desktop_name(const char *exe)
 {
 	const char *const *dirs = g_get_system_data_dirs();
 	g_autoptr(GPtrArray) places = g_ptr_array_new_with_free_func(g_free);
-	g_ptr_array_add(places, g_build_filename(g_get_user_data_dir(), "applications", NULL));
 	for (int i = 0; dirs[i]; i++)
 		g_ptr_array_add(places, g_build_filename(dirs[i], "applications", NULL));
 	g_ptr_array_add(places, g_strdup("/Applications"));
 	for (guint i = 0; i < places->len; i++) {
+		if (!trusted(places->pdata[i]))
+			continue;
 		g_autoptr(GDir) d = g_dir_open(places->pdata[i], 0, NULL);
 		for (const char *n; d && (n = g_dir_read_name(d));) {
 			if (!g_str_has_suffix(n, ".desktop"))
@@ -123,35 +171,25 @@ static const char *known(const char *exe, gboolean program)
 	return NULL;
 }
 
-/* What pkexec is to run: from pkexec's own command line (polkit passes its process
- * as the caller), else from polkit's message ("...to run `/usr/bin/g4-update --yes'
- * as the super user"). */
+/* What pkexec is to run, its whole path: pkexec's own word ("program", which polkit takes only
+ * from root), else polkit's message ("...to run `/usr/bin/g4-update --yes' as the super user"). */
 static char *pkexec_program(PolkitDetails *details, const char *message)
 {
-	const char *caller = details ? polkit_details_lookup(details, "polkit.caller-pid") : NULL;
-	if (caller) {
-		g_autofree char *path = g_strdup_printf("/proc/%d/cmdline", atoi(caller)), *cmd = NULL;
-		gsize len = 0;
-		if (g_file_get_contents(path, &cmd, &len, NULL) && len) {
-			const char *end = cmd + len, *a = cmd;
-			g_autofree char *zero = g_path_get_basename(a);
-			if (!strcmp(zero, "pkexec"))
-				for (a += strlen(a) + 1; a < end; a += strlen(a) + 1) {
-					if (!strcmp(a, "--user") || !strcmp(a, "-u")) {
-						a += strlen(a) + 1;     /* (and its value) */
-						continue;
-					}
-					if (a[0] != '-')
-						return g_path_get_basename(a);
-				}
-		}
-	}
+	const char *program = details ? polkit_details_lookup(details, "program") : NULL;
+	if (program && *program)
+		return g_strdup(program);
 	const char *q = message ? strchr(message, '`') : NULL;
-	if (q && q[1]) {
-		g_autofree char *path = g_strndup(q + 1, strcspn(q + 1, " '"));
-		return *path ? g_path_get_basename(path) : NULL;
-	}
-	return NULL;
+	return q && q[1] ? g_strndup(q + 1, strcspn(q + 1, " '")) : NULL;
+}
+
+/* The name for a program at PATH: its whole path where its name can't be believed. */
+static char *name_for(const char *path, gboolean program)
+{
+	g_autofree char *base = g_path_get_basename(path);
+	if (!trusted(path))
+		return g_strdup_printf("“%s”", path);
+	const char *name = known(base, program);
+	return name ? g_strdup(name) : program ? NULL : desktop_name(base);
 }
 
 /* The name the heading uses: a program G4 Linux knows; else the program that asked
@@ -159,25 +197,29 @@ static char *pkexec_program(PolkitDetails *details, const char *message)
 static char *who_asks(const char *action, PolkitDetails *details, const char *message)
 {
 	g_autofree char *run = !g_strcmp0(action, "org.freedesktop.policykit.exec") ? pkexec_program(details, message) : NULL;
-	if (run && known(run, TRUE))
-		return g_strdup(known(run, TRUE));
+	char *name = run ? name_for(run, TRUE) : NULL;
+	if (name)
+		return name;
 	const char *pid_s = details ? polkit_details_lookup(details, "polkit.subject-pid") : NULL;
 	pid_t pid = pid_s ? (pid_t)atoi(pid_s) : 0;
 	for (int depth = 0; pid > 1 && depth < 6; depth++, pid = parent_of(pid)) {
-		g_autofree char *exe = exe_of(pid);
+		g_autofree char *exe = exe_of(pid), *base = exe ? g_path_get_basename(exe) : NULL;
 		if (!exe)
 			break;
-		if (g_strv_contains(PASS_THROUGH, exe) || g_str_has_prefix(exe, "python"))
+		if (trusted(exe) && (g_strv_contains(PASS_THROUGH, base) || g_str_has_prefix(base, "python"))) {
+			g_autofree char *script = script_of(pid);
+			if (script && strcmp(base, "pkexec") && strcmp(base, "sudo") && (name = name_for(script, FALSE)))
+				return name;
 			continue;
-		if (known(exe, FALSE))
-			return g_strdup(known(exe, FALSE));
-		char *name = desktop_name(exe);
-		if (name)
+		}
+		if ((name = name_for(exe, FALSE)))
 			return name;
 		break;
 	}
-	if (run)
-		return g_strdup_printf("“%s”", run);   /* a program with no name of its own: its command */
+	if (run) {              /* a program with no name of its own: its command */
+		g_autofree char *base = g_path_get_basename(run);
+		return g_strdup_printf("“%s”", base);
+	}
 	return g_strdup("A program");
 }
 
@@ -248,6 +290,7 @@ typedef struct {
 	GPtrArray *people;
 	GCancellable *cancellable;
 	gulong cancel_id;
+	guint cancel_idle;      /* the program has stopped asking: finish() is on its way */
 	PolkitAgentSession *session;
 	char *typed;            /* the password, until the helper asks for it */
 	gboolean finished;
@@ -313,6 +356,9 @@ static void finish(Request *r, gboolean ok, const char *why)
 	if (r->cancel_id)
 		g_cancellable_disconnect(r->cancellable, r->cancel_id);
 	r->cancel_id = 0;
+	if (r->cancel_idle)
+		g_source_remove(r->cancel_idle);
+	r->cancel_idle = 0;
 	dialog_close(r);
 	if (ok)
 		g_task_return_boolean(r->task, TRUE);
@@ -339,6 +385,7 @@ static void finish(Request *r, gboolean ok, const char *why)
 static gboolean cancelled_idle(gpointer u)
 {
 	Request *r = u;
+	r->cancel_idle = 0;
 	finish(r, FALSE, "The program that asked has stopped asking");
 	return G_SOURCE_REMOVE;
 }
@@ -346,7 +393,9 @@ static gboolean cancelled_idle(gpointer u)
 static void on_cancelled(GCancellable *c, gpointer u)
 {
 	(void)c;
-	g_idle_add(cancelled_idle, u);
+	Request *r = u;
+	if (!r->cancel_idle)
+		r->cancel_idle = g_idle_add(cancelled_idle, r);
 }
 
 /* ---- Talking to polkit's helper ---- */
