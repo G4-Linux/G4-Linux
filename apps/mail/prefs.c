@@ -393,6 +393,10 @@ static void on_add_account(GtkButton *b, gpointer u)
 	setup_account_sheet(GTK_WINDOW(prefs_win));
 }
 
+static GtkWidget *sig_list, *sig_text;
+static Account *sig_account;            /* the one whose signature is shown */
+static void fill_sig_list(void);
+
 static void on_remove_account(GtkButton *b, gpointer u)
 {
 	(void)b;
@@ -415,11 +419,14 @@ static void on_remove_account(GtkButton *b, gpointer u)
 	if (r != GTK_RESPONSE_OK)
 		return;
 	char *id = g_strdup(a->id);
+	if (sig_account == a)
+		sig_account = NULL;
 	account_remove(a);
 	ap.a = NULL;
 	store_forget_account(ui_db, id);
 	g_free(id);
 	fill_account_list();
+	fill_sig_list();
 	window_accounts_changed();
 }
 
@@ -453,9 +460,6 @@ static GtkWidget *page_accounts(void)
 }
 
 /* ---- Signatures ---- */
-
-static GtkWidget *sig_list, *sig_text;
-static Account *sig_account;
 
 static void save_signature(void)
 {
@@ -495,17 +499,33 @@ static gboolean on_sig_focus_out(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
-static GtkWidget *page_signatures(void)
+static void fill_sig_list(void)
 {
-	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-	gtk_container_set_border_width(GTK_CONTAINER(h), 12);
-	sig_list = gtk_list_box_new();
+	save_signature();
+	sig_account = NULL;
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(sig_list));
+	for (GList *l = kids; l; l = l->next)
+		gtk_widget_destroy(l->data);
+	g_list_free(kids);
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *a = accounts->pdata[i];
 		GtkWidget *l = gtk_label_new(a->desc);
 		gtk_label_set_xalign(GTK_LABEL(l), 0);
 		gtk_list_box_insert(GTK_LIST_BOX(sig_list), l, -1);
 	}
+	gtk_widget_show_all(sig_list);
+	GtkListBoxRow *first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(sig_list), 0);
+	if (first)
+		gtk_list_box_select_row(GTK_LIST_BOX(sig_list), first);
+	else
+		on_sig_row(NULL, NULL, NULL);
+}
+
+static GtkWidget *page_signatures(void)
+{
+	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	gtk_container_set_border_width(GTK_CONTAINER(h), 12);
+	sig_list = gtk_list_box_new();
 	GtkWidget *ls = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(ls), GTK_SHADOW_IN);
 	gtk_widget_set_size_request(ls, 170, -1);
@@ -526,11 +546,7 @@ static GtkWidget *page_signatures(void)
 			   FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(h), right, TRUE, TRUE, 0);
 	g_signal_connect(sig_list, "row-selected", G_CALLBACK(on_sig_row), NULL);
-	GtkListBoxRow *first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(sig_list), 0);
-	if (first)
-		gtk_list_box_select_row(GTK_LIST_BOX(sig_list), first);
-	else
-		gtk_widget_set_sensitive(sig_text, FALSE);
+	fill_sig_list();
 	return h;
 }
 
@@ -1448,6 +1464,7 @@ static gboolean setup_done_cb(gpointer u)
 		window_accounts_changed();
 		if (prefs_win) {
 			fill_account_list();
+			fill_sig_list();
 		}
 		gtk_widget_destroy(s->dlg);
 		setup_free(s);

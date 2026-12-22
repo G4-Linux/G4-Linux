@@ -341,6 +341,44 @@ static int s_restyle(int n)
 	return DONE;
 }
 
+/* An account removed, then Preferences closed: its signature was the one shown. */
+static int s_signature(int n)
+{
+	GtkWidget *d = sheet();
+	switch (n) {
+	case 0:
+		prefs_show(1);
+		return 1;
+	case 1:
+		return press(prefs(), "−") ? 2 : 1;
+	case 2:
+		if (!d)
+			return 2;
+		answer(d, GTK_RESPONSE_OK);
+		return 3;
+	case 3: {
+		if (accounts->len != 1)
+			return 3;
+		GPtrArray *all = all_in(prefs());
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_TEXT_VIEW(all->pdata[i])) {
+				GtkTextIter s, e;
+				GtkTextBuffer *b = gtk_text_view_get_buffer(all->pdata[i]);
+				gtk_text_buffer_get_bounds(b, &s, &e);
+				char *t = gtk_text_buffer_get_text(b, &s, &e, FALSE);
+				check(!strcmp(t, "from Bo"), "an account removed: the signature shown is the other's");
+				g_free(t);
+			}
+		g_ptr_array_free(all, TRUE);
+		gtk_widget_destroy(prefs());
+		return 4;
+	}
+	case 4:
+		check(!g_strcmp0(((Account *)accounts->pdata[0])->signature, "from Bo"), "Preferences closed: it's as it was");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -350,6 +388,7 @@ static const struct {
 	{"answer", s_answer, s_answer_after},
 	{"look", s_look, NULL},
 	{"restyle", s_restyle, NULL},
+	{"signature", s_signature, NULL},
 };
 static guint now;
 
