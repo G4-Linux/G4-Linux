@@ -5,7 +5,7 @@
 # cross-compiler; finished packages land in $WORK/binpkgs. Runs inside the
 # forge VM:
 #
-#   bin/forge build                  every stage: desktop apps media web finish
+#   bin/forge build                  every stage: desktop apps web finish
 #   bin/forge build apps web         just those stages
 #
 # The finish stage rebuilds whatever still links to a library an upgrade
@@ -21,7 +21,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 
 stages=("$@")
-[ ${#stages[@]} -gt 0 ] || stages=(desktop apps media web finish)
+[ ${#stages[@]} -gt 0 ] || stages=(desktop apps web finish)
 
 "$ROOT/forge/overlay.sh"     # fresh tarballs and Manifests for our own packages
 "$ROOT/forge/buildroot.sh"   # the build root's settings, mounts and distcc, refreshed
@@ -30,7 +30,6 @@ for stage in "${stages[@]}"; do
   case "$stage" in
     desktop) targets="@world g4linux/system g4linux/desktop" ;;
     apps)    targets="g4linux/apps" ;;
-    media)   targets="g4linux/media" ;;
     web)     targets="g4linux/web" ;;
     finish)  targets="finish" ;;
     *) echo "unknown stage: $stage" >&2; exit 2 ;;

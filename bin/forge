@@ -10,7 +10,7 @@
 #   bin/forge distcc        build and start the cross-compiling helper
 #   bin/forge overlay       pack G4 Linux's own sources for its packages
 #   bin/forge plan ARGS...  preview what Portage would build (emerge --pretend)
-#   bin/forge build [STAGE] build the packages: desktop apps media web finish
+#   bin/forge build [STAGE] build the packages: desktop apps web finish
 #   bin/forge image         assemble the system from the build root -> root.sfs
 #   bin/forge iso           make the bootable CD                    -> out/g4linux.iso
 #   bin/forge qemu-cd [opt] boot the CD in the emulated G4 (see scripts/qemu-cd.sh)

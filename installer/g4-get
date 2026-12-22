@@ -1,12 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# g4-get: install G4 Linux's larger programs (the apps, media and web
-# sets) from the iMac, which serves the packages it built (bin/forge serve).
+# g4-get: install G4 Linux's larger programs (the apps and web sets)
+# from the iMac, which serves the packages it built (bin/forge serve).
 # Nothing is compiled here: the packages arrive ready-built for the G4.
 #
 #   g4-get                  find the iMac on this network, then install what's missing
 #   g4-get --from ADDRESS   use this address (a name or an IP, with :PORT if not 8080)
-#   g4-get apps|media|web   only these sets
+#   g4-get apps|web         only this set
 #   g4-get --update         bring everything installed up to date from the iMac
 #   g4-get --pretend ...    only show what would be installed
 set -uo pipefail
@@ -17,7 +17,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--from) from="${2:-}"; shift 2 ;;
 		--from=*) from="${1#--from=}"; shift ;;
-		apps|media|web) sets+=("$1"); shift ;;
+		apps|web) sets+=("$1"); shift ;;
 		-u|--update) update=1; shift ;;
 		-p|--pretend) pretend=(--pretend --verbose); shift ;;
 		-h|--help) sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -30,16 +30,15 @@ done
 if [ "$(cat /etc/g4linux-edition 2>/dev/null)" != personal ]; then
 	[ ${#pretend[@]} -eq 0 ] && [ -z "$from" ] || { echo "g4-get: --from and --pretend are for G4 Linux's builders (try: g4 help)" >&2; exit 2; }
 	[ "$update" = 1 ] && exec g4-update
-	[ ${#sets[@]} -gt 0 ] || sets=(apps media web)
+	[ ${#sets[@]} -gt 0 ] || sets=(apps web)
 	exec g4 install "${sets[@]/#/g4linux/}"
 fi
 if [ "$(id -u)" != 0 ]; then
 	exec sudo "$0" "${args[@]}"
 fi
-[ ${#sets[@]} -gt 0 ] || sets=(apps media web)
+[ ${#sets[@]} -gt 0 ] || sets=(apps web)
 
-declare -A what=([apps]="music player, PDFs, IRC, NetSurf, JavaScript"
-                 [media]="VLC with DVD playback"
+declare -A what=([apps]="Music, DVDs, more kinds of pictures, spelling"
                  [web]="G4 Linux's web browser (WebKit)")
 want=()
 if [ "$update" = 1 ]; then
