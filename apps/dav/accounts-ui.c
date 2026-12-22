@@ -461,6 +461,21 @@ static void pane_free(gpointer data)
 	g_free(p);
 }
 
+/* Turned off, or removed, with changes the server never had: said, and where they are. */
+static void forget(Pane *p, DavKind kind, const char *id)
+{
+	g_autofree char *root = vdir_root(kind), *left = vdir_unsent(root, id);
+	vdir_forget_account(root, id);
+	if (!left)
+		return;
+	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(gtk_widget_get_toplevel(p->list)), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "Some changes weren’t sent to the server.");
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "You’ll find %s in the Trash, with those changes in it. "
+		"What you put back stays on this computer only.", left);
+	g_signal_connect(m, "response", G_CALLBACK(gtk_widget_destroy), NULL);
+	gtk_widget_show(m);
+}
+
 /* Save what the pane shows for the current account. */
 static gboolean pane_save(gpointer data)
 {
@@ -497,14 +512,10 @@ static gboolean pane_save(gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 	/* Turned off: its folders leave this computer (the server keeps them). */
-	if (was_cal && !a->calendars) {
-		g_autofree char *root = vdir_root(DAV_CALDAV);
-		vdir_forget_account(root, a->id);
-	}
-	if (was_card && !a->contacts) {
-		g_autofree char *root = vdir_root(DAV_CARDDAV);
-		vdir_forget_account(root, a->id);
-	}
+	if (was_cal && !a->calendars)
+		forget(p, DAV_CALDAV, a->id);
+	if (was_card && !a->contacts)
+		forget(p, DAV_CARDDAV, a->id);
 	/* The list's own row. */
 	GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(p->list));
 	if (row) {
@@ -586,11 +597,14 @@ static void on_minus(GtkButton *b, Pane *p)
 	Account *a = account_find(list, p->current);
 	if (!a)
 		return;
+	g_autofree char *cr = vdir_root(DAV_CALDAV), *ar = vdir_root(DAV_CARDDAV);
+	g_autofree char *cu = vdir_unsent(cr, a->id), *au = vdir_unsent(ar, a->id);
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))), GTK_DIALOG_MODAL,
 					      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Remove “%s” from this computer?", a->name);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
 		"Its calendars and contacts leave Calendar and Contacts here. They stay on the server, "
-		"and on your other devices.");
+		"and on your other devices.%s%s%s%s", cu || au ? "\n\nNot everything was sent there yet: " : "",
+		cu ? cu : au ? au : "", cu && au ? ", " : "", cu && au ? au : "");
 	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
 	gtk_dialog_add_button(GTK_DIALOG(m), "Remove", GTK_RESPONSE_ACCEPT);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
@@ -601,9 +615,8 @@ static void on_minus(GtkButton *b, Pane *p)
 	g_ptr_array_remove(list, a);
 	accounts_save(list, NULL);
 	password_forget(id);
-	g_autofree char *cr = vdir_root(DAV_CALDAV), *ar = vdir_root(DAV_CARDDAV);
-	vdir_forget_account(cr, id);
-	vdir_forget_account(ar, id);
+	forget(p, DAV_CALDAV, id);
+	forget(p, DAV_CARDDAV, id);
 	g_clear_pointer(&p->current, g_free);
 	pane_fill(p);
 	if (p->changed)

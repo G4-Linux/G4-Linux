@@ -601,8 +601,23 @@ static void trouble(Book *b)
 	g_print("an account removed, with a change that wasn't sent\n");
 	make(b, "Unsent", "Soundz");
 	g_autofree char *root = vdir_root(DAV_CARDDAV), *tp = g_build_filename(g_get_user_data_dir(), "Trash", "files", "People", NULL);
+	g_autofree char *names = vdir_unsent(root, "bob-1"), *none = vdir_unsent(root, "nobody");
+	CHECK(names && strstr(names, "“People”") && !none, "which have something unsent (%s)", names);
+	/* nowhere to put it: it stays, as this computer's own */
+	g_autofree char *st = g_build_filename(dir, ".g4sync.ini", NULL), *old = NULL;
+	g_file_get_contents(st, &old, NULL, NULL);
+	g_chmod(root, 0500);
+	vdir_forget_account(root, "bob-1");
+	g_chmod(root, 0700);
+	CHECK(cards_in(dir) == had + 1 && !g_file_test(st, G_FILE_TEST_EXISTS), "no room to move it: it stays here (%d)", cards_in(dir));
+	g_file_set_contents(st, old, -1, NULL);
 	vdir_forget_account(root, "bob-1");
 	CHECK(!g_file_test(dir, G_FILE_TEST_EXISTS) && cards_in(tp) == had + 1, "in the Trash, not destroyed (%d)", cards_in(tp));
+	g_autofree char *info = g_build_filename(g_get_user_data_dir(), "Trash", "info", "People.trashinfo", NULL), *said = NULL;
+	g_autofree char *back = g_build_filename(root, "People", NULL), *want = g_strdup_printf("Path=%s\n", back);
+	g_file_get_contents(info, &said, NULL, NULL);
+	CHECK(said && strstr(said, want), "Put Back has somewhere to go");
+	CHECK(g_rename(tp, back) == 0 && !vdir_unsent(root, "bob-1") && cards_in(back) == had + 1, "and it's this computer's own then");
 }
 
 int main(int argc, char **argv)

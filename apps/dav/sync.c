@@ -237,34 +237,40 @@ static void remove_tree(const char *dir)
 	g_rmdir(dir);
 }
 
-/* A folder that somebody might miss: into the Trash, under its own name. (Or, if there's no Trash, kept beside the others,
- * out of sight.) FALSE: it's still where it was. */
-static gboolean put_away(const char *dir)
-{
-	g_autofree char *name = read_line_file(dir, "displayname"), *root = g_path_get_dirname(dir);
-	g_autofree char *tmp = g_build_filename(root, ".removed-XXXXXX", NULL);
-	if (!g_mkdtemp(tmp))
-		return FALSE;
-	g_autofree char *safe = g_strdelimit(g_strdup(name && *name && *name != '.' ? name : "Removed"), "/", '-');
-	if (strlen(safe) > 200)                 /* (a file's name has 255 bytes at most) */
-		*g_utf8_find_prev_char(safe, safe + 200) = 0;
-	g_autofree char *to = g_build_filename(tmp, safe, NULL);
-	if (g_rename(dir, to) != 0) {
-		g_rmdir(tmp);
-		return FALSE;
-	}
-	g_autoptr(GFile) f = g_file_new_for_path(to);
-	if (g_file_trash(f, NULL, NULL))
-		g_rmdir(tmp);
-	return TRUE;
-}
-
 /* From now on it's this computer's own: it has what no server does. */
 static void make_local(const char *dir)
 {
 	g_autofree char *state = g_build_filename(dir, STATE, NULL), *base = g_build_filename(dir, BASE, NULL);
 	g_unlink(state);
 	remove_tree(base);
+}
+
+/* A folder that somebody might miss: into the Trash under its own name, as this computer's own (it can be put back from
+ * there). Or, if there's no Trash, kept beside the others, out of sight. FALSE: it's still where it was, as it was. */
+static gboolean put_away(const char *dir)
+{
+	g_autofree char *name = read_line_file(dir, "displayname"), *root = g_path_get_dirname(dir);
+	g_autofree char *safe = g_strdelimit(g_strdup(name && *name && *name != '.' ? name : "Removed"), "/", '-');
+	if (strlen(safe) > 200)                 /* (a file's name has 255 bytes at most) */
+		*g_utf8_find_prev_char(safe, safe + 200) = 0;
+	g_autofree char *to = g_build_filename(root, safe, NULL);
+	for (int n = 2; g_file_test(to, G_FILE_TEST_EXISTS); n++) {
+		g_free(to);
+		to = g_strdup_printf("%s/%s %d", root, safe, n);
+	}
+	if (g_rename(dir, to) != 0)
+		return FALSE;
+	make_local(to);
+	g_autoptr(GFile) f = g_file_new_for_path(to);
+	if (g_file_trash(f, NULL, NULL))
+		return TRUE;
+	g_autofree char *tmp = g_build_filename(root, ".removed-XXXXXX", NULL);
+	if (g_mkdtemp(tmp)) {
+		g_autofree char *hidden = g_build_filename(tmp, safe, NULL);
+		if (g_rename(to, hidden) != 0)
+			g_rmdir(tmp);           /* (then it stays in sight) */
+	}
+	return TRUE;
 }
 
 gboolean vdir_delete(const char *dir, GError **err)
@@ -279,8 +285,10 @@ gboolean vdir_delete(const char *dir, GError **err)
 	return state_save(dir, k, err);
 }
 
-void vdir_forget_account(const char *root, const char *account_id)
+/* The account's folders with changes that weren't sent, as words for people: “Home”, “Work”. NULL: there are none. */
+char *vdir_unsent(const char *root, const char *account_id)
 {
+	GString *out = g_string_new(NULL);
 	GDir *d = g_dir_open(root, 0, NULL);
 	const char *name;
 	while (d && (name = g_dir_read_name(d))) {
@@ -289,9 +297,38 @@ void vdir_forget_account(const char *root, const char *account_id)
 			continue;
 		g_autoptr(GKeyFile) k = state_load(path);
 		g_autofree char *acc = g_key_file_get_string(k, "Collection", "account", NULL);
-		/* (what the server hasn't got isn't destroyed with the rest) */
-		if (acc && !strcmp(acc, account_id) && !(unsent(path) && put_away(path)))
+		if (!acc || strcmp(acc, account_id) || !unsent(path))
+			continue;
+		g_autofree char *called = read_line_file(path, "displayname");
+		g_string_append_printf(out, "%s“%s”", out->len ? ", " : "", called && *called ? called : name);
+	}
+	if (d)
+		g_dir_close(d);
+	return g_string_free(out, out->len == 0);
+}
+
+void vdir_forget_account(const char *root, const char *account_id)
+{
+	/* (the names first: what's put away comes back into this folder for a moment) */
+	g_autoptr(GPtrArray) all = g_ptr_array_new_with_free_func(g_free);
+	GDir *d = g_dir_open(root, 0, NULL);
+	const char *name;
+	while (d && (name = g_dir_read_name(d)))
+		if (name[0] != '.')
+			g_ptr_array_add(all, g_build_filename(root, name, NULL));
+	for (guint i = 0; i < all->len; i++) {
+		const char *path = all->pdata[i];
+		if (!g_file_test(path, G_FILE_TEST_IS_DIR))
+			continue;
+		g_autoptr(GKeyFile) k = state_load(path);
+		g_autofree char *acc = g_key_file_get_string(k, "Collection", "account", NULL);
+		if (!acc || strcmp(acc, account_id))
+			continue;
+		/* (what the server hasn't got isn't destroyed with the rest: if it can't go into the Trash, it stays) */
+		if (!unsent(path))
 			remove_tree(path);
+		else if (!put_away(path))
+			make_local(path);
 	}
 	if (d)
 		g_dir_close(d);

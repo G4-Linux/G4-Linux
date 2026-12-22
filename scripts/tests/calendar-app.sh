@@ -88,7 +88,8 @@ contacts)
 	shift; bus; gtk_settings; exec $B/apps/contacts/g4-contacts "$@" ;;
 start|start-contacts)
 	which=$1; shift; gtk_settings
-	if ! xdpyinfo >/dev/null 2>&1; then
+	if ! own_alive xvfb; then       # (one that answers but isn't ours is somebody else's: hands off)
+		[ -e /tmp/.X11-unix/X${DPY#:} ] && { echo "display $DPY is somebody else's: G4CAL_DISPLAY=:N for another"; exit 1; }
 		own_start xvfb $T/xvfb.log Xvfb $DPY -screen 0 1024x768x24 -nolisten tcp +extension RANDR
 		sleep 2
 	fi

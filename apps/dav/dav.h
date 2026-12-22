@@ -191,6 +191,7 @@ gboolean vdir_set_name(const char *dir, const char *name, const char *color, GEr
 gboolean vdir_delete(const char *dir, GError **err);
 /* Remove the folders of an account from this computer (the server keeps them). */
 void vdir_forget_account(const char *root, const char *account_id);
+char *vdir_unsent(const char *root, const char *account_id);
 /* A safe file name for an item with this UID. */
 char *vdir_item_name(const char *uid, const char *ext);
 /* Write an item's file safely (a new file, then renamed over the old one). */
