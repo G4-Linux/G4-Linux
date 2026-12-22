@@ -294,7 +294,8 @@ static GtkWidget *card(const Item *i, int w, gboolean progress)
 	g_object_set_data(G_OBJECT(pic), "path", c->path);
 	gtk_container_add(GTK_CONTAINER(ev), pic);
 	g_signal_connect(ev, "button-press-event", G_CALLBACK(on_card), c);
-	gtk_widget_set_tooltip_text(ev, i->path);
+	if (g_utf8_strlen(i->name, -1) > 28)      /* (cut short below its picture: here in full) */
+		gtk_widget_set_tooltip_text(ev, i->name);
 	gtk_box_pack_start(GTK_BOX(box), ev, FALSE, FALSE, 0);
 	GtkWidget *t = gtk_label_new(i->name);
 	gtk_label_set_xalign(GTK_LABEL(t), 0);

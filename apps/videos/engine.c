@@ -257,7 +257,11 @@ static gboolean on_wake(gpointer p)
 		case MPV_EVENT_END_FILE: {
 			mpv_event_end_file *f = ev->data;
 			if (f->reason == MPV_END_FILE_REASON_ERROR && e->calls.failed)
-				e->calls.failed(e->u, mpv_error_string(f->error));
+				e->calls.failed(e->u,
+						f->error == MPV_ERROR_UNKNOWN_FORMAT ? "It may be damaged, or not a video." :
+						f->error == MPV_ERROR_LOADING_FAILED ? "It couldn’t be opened. It may have been moved or deleted, or its disk taken out." :
+						f->error == MPV_ERROR_NOTHING_TO_PLAY ? "It has no picture or sound that Videos can play." :
+						mpv_error_string(f->error));
 			break;
 		}
 		default:
