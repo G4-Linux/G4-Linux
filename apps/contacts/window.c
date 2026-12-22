@@ -798,6 +798,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_z:
 			undo(shift);
 			return TRUE;
+		case GDK_KEY_p: g_action_group_activate_action(G_ACTION_GROUP(g_application_get_default()), "print", NULL); return TRUE;
 		case GDK_KEY_f: gtk_widget_grab_focus(search); return TRUE;
 		case GDK_KEY_l: if (cur_person) card_edit(!card_editing()); return TRUE;
 		case GDK_KEY_o: window_import(NULL); return TRUE;

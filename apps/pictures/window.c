@@ -1488,6 +1488,9 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Win *w)
 				return FALSE;
 			set_markup(w, TRUE);
 			return TRUE;
+		case GDK_KEY_p:
+			g_action_group_activate_action(G_ACTION_GROUP(w->win), "print", NULL);
+			return TRUE;
 		case GDK_KEY_o:
 			pics_open_dialog(w->win);
 			return TRUE;

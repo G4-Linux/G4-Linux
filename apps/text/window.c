@@ -1936,6 +1936,7 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 			return FALSE;
 		cmd_redo(d);
 		break;
+	case GDK_KEY_p: if (shift) return FALSE; cmd_print(d); break;
 	case GDK_KEY_f: cmd_find(d); break;
 	case GDK_KEY_g: find_next(d, shift); break;
 	case GDK_KEY_e: use_selection(d); break;

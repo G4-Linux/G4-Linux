@@ -1502,6 +1502,7 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	}
 	switch (plain_key(e)) {
 	case GDK_KEY_n: shift ? cmd_new_folder() : cmd_new_note(); break;
+	case GDK_KEY_p: if (shift) return FALSE; cmd_print(); break;
 	case GDK_KEY_f: cmd_find(); break;
 	case GDK_KEY_w: cmd_close(); break;
 	case GDK_KEY_q: cmd_quit(); break;

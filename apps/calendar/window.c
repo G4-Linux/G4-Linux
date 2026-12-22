@@ -964,6 +964,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 				on_today(NULL, NULL);
 			return TRUE;
 		case GDK_KEY_r: window_sync(TRUE); return TRUE;
+		case GDK_KEY_p: g_action_group_activate_action(G_ACTION_GROUP(g_application_get_default()), "print", NULL); return TRUE;
 		case GDK_KEY_f: gtk_widget_grab_focus(search); return TRUE;
 		case GDK_KEY_o: import_dialog(GTK_WINDOW(main_window), NULL); return TRUE;
 		case GDK_KEY_comma: prefs_open(GTK_WINDOW(main_window), 0); return TRUE;
