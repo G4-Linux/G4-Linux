@@ -25,6 +25,7 @@ typedef struct {
 	int width;              /* the words' width it was set for */
 	gboolean fitted;        /* a table had to be narrowed to it */
 	guint again;
+	gboolean waiting;       /* GOAL is for when the view has a size */
 	guint settling;         /* on the way to GOAL: GTK is still measuring the page */
 	int goal;
 	gboolean caret;
@@ -326,10 +327,14 @@ static void mark(GuideView *v)
 	}
 }
 
+/* The view's width in a new window, so that a page set before it's on the screen needn't be set again (fit() puts it
+ * right if it turns out another) */
+#define FIRST_WIDTH 624
+
 static int room(GuideView *v)
 {
 	int w = gtk_widget_get_allocated_width(GTK_WIDGET(v));
-	return CLAMP((w > 100 ? w : 640) - 2 * EDGE, 200, WIDEST);
+	return CLAMP((w > 100 ? w : FIRST_WIDTH) - 2 * EDGE, 200, WIDEST);
 }
 
 static void clear(GuideView *v)
@@ -485,8 +490,10 @@ void view_go_place(GtkWidget *w, int place)
 	v->goal = place;
 	gtk_text_buffer_get_iter_at_offset(buf(v), &it, place);
 	gtk_text_buffer_place_cursor(buf(v), &it);
+	if ((v->waiting = gtk_widget_get_allocated_width(w) <= 1))
+		return;         /* (not on the screen yet: GTK would measure every line at no width. fit() comes back.) */
 	to_goal(v);
-	if (!v->settling)
+	if (place && !v->settling)
 		v->settling = g_idle_add_full(GTK_TEXT_VIEW_PRIORITY_VALIDATE + 5, settled, v, NULL);
 }
 
@@ -501,7 +508,7 @@ int view_place(GtkWidget *w)
 {
 	GdkRectangle r;
 	GtkTextIter it;
-	if (((GuideView *)w)->settling)
+	if (((GuideView *)w)->settling || ((GuideView *)w)->waiting)
 		return ((GuideView *)w)->goal;
 	gtk_text_view_get_visible_rect(GTK_TEXT_VIEW(w), &r);
 	gtk_text_view_get_line_at_y(GTK_TEXT_VIEW(w), &it, r.y + 18, NULL);     /* (view_go_place leaves 14 above) */
@@ -514,12 +521,22 @@ static gboolean fit(gpointer u)
 	GuideView *v = u;
 	v->again = 0;
 	int now = room(v), w = gtk_widget_get_allocated_width(GTK_WIDGET(v));
-	if (now != v->width && v->page) {
+	gboolean waiting = v->waiting, set = FALSE;
+	/* (words wrap by themselves: only a table's columns and a picture are made to the width) */
+	for (guint i = 0; now != v->width && v->page && i < v->page->blocks->len && !set; i++) {
+		int kind = ((Block *)v->page->blocks->pdata[i])->kind;
+		set = kind == B_ROW || kind == B_PICTURE;
+	}
+	if (set) {
 		int place = view_place(GTK_WIDGET(v));
 		set_page(v);
 		view_go_place(GTK_WIDGET(v), place);
-	} else
+	} else {
+		v->width = now;
 		gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v), MAX(EDGE, w - EDGE - now));
+		if (waiting)
+			view_go_place(GTK_WIDGET(v), v->goal);
+	}
 	return G_SOURCE_REMOVE;
 }
 
