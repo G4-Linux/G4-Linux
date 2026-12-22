@@ -15,7 +15,9 @@ python3 $HERE/mail-faults.py $W/srv $IMAP > $W/server.out 2>&1 & S=$!
 trap 'kill $S 2>/dev/null; rm -rf $W' EXIT
 export SSL_CERT_FILE=$SRV/ca.pem HOME=$W/home G4_MAIL_TEST_FLAGS=$W/srv ASAN_OPTIONS=detect_leaks=0
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
-sleep 1; kill -0 $S || { cat $W/server.out; exit 1; }
+# (till it listens: on a busy machine that takes over a second, and the first message then finds nobody there)
+for _ in $(seq 300); do [ "$(ss -Hltn 'sport = :20466 or sport = :20994' | wc -l)" = 2 ] && break; kill -0 $S 2>/dev/null || break; sleep .1; done
+kill -0 $S || { cat $W/server.out; exit 1; }
 LOG=$W/srv/faults.log bad=0
 unshare -Urm bash -c "mount -t tmpfs -o size=64m tmpfs $W/home && G4_MAIL_TEST_SMALL_DISK=1 exec $T faults localhost 20466 20994 $USER_ $LOG" || { echo "faults: exit $?"; bad=1; }
 
