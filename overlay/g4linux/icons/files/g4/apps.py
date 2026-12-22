@@ -99,6 +99,9 @@ app("wifi", ["#5b8def", "#3155c4"], s("M15.6 26.4A23 23 0 0 1 48.4 26.4", "#c2d4
 # Help: a lifebelt
 app("help", ["#4fa3e8", "#2467b4"], c(32, 32, 14, "none", 'stroke="#fff" stroke-width="10.4"') + "".join(rot(45 + 90 * i, 32, 32, f("M27.6 12.8H36.4V23.2H27.6Z", "#ff6a4d")) for i in range(4)),
     "..wwwwww.. .awwwwwwa. waa....aaw ww......ww ww......ww ww......ww ww......ww waa....aaw .awwwwwwa. ..wwwwww..", dict(a="#ff6a4d"))
+# Guide: a handbook in brown leather, a ribbon at its page
+app("guide", ["#9c4d1f", "#5a2407"], q(15, 12, 34, 38, 4.6, W) + f("M19.6 12H22.6V50H19.6Q15 50 15 45.4V16.6Q15 12 19.6 12Z", "#f2ccaa") + c(35.6, 21.6, 3.1, "#8a3f14") + q(32.9, 27.2, 5.4, 14, 2.7, "#8a3f14") + f("M40.6 44H46.2V55L43.4 52.6L40.6 55Z", "#ffc94a"),
+    ".pwwwwwww. .pwwaawww. .pwwaawww. .pwwwwwww. .pwwaawww. .pwwaawww. .pwwaawww. .pwwwwyyw. .pwwwwyyw. ......yy..", dict(p="#f2ccaa", a="#8a3f14", y="#ffc94a"))
 # Radio: a portable, its aerial up
 app("radio", ["#c96a4a", "#8a3a22"], s("M20 24L43.4 11.6", W, 2.8) + q(11.6, 23, 40.8, 27.4, 5, W) + c(23.4, 36.7, 7.6, "#e3b19f") + c(23.4, 36.7, 2.8, "#9c4a30") + q(35.4, 28.6, 12.6, 5, 1.4, "#ffc66b") + c(38.4, 41.6, 2.7, "#9c4a30") + c(45.4, 41.6, 2.7, "#9c4a30"),
     ".......ww. ....www... .www...... wwwwwwwwww wpppwwaaaw wpdpwwwwww wpppwwdwdw wwwwwwwwww .......... ..........", dict(p="#dda18c", a="#ffb13d", d="#9c4a30"))

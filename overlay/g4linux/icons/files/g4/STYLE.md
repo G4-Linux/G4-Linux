@@ -37,6 +37,7 @@ If an icon needs an effect to be interesting, it has the wrong object.
 | editor | #62a4f5 | #2b68cf |
 | files | #2f93ff | #0a5cd6 |
 | fontbook | #8c5aa6 | #583070 |
+| guide | #9c4d1f | #5a2407 |
 | help | #4fa3e8 | #2467b4 |
 | install | #3fbf86 | #1b8558 |
 | lathe | #2f62cc | #17337f |
