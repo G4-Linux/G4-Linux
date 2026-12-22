@@ -891,7 +891,9 @@ static const G4Menu menu[] = {
 	{"Open Last Scan", "app.open-last", "<Primary>o"}, {"Show in Files", "app.show", "<Primary>r"},
 	{"-", NULL, NULL}, {"Add Scanner by Address…", "app.address", "<Primary>k"}, {"Remove Added Scanner", "app.remove", NULL},
 	{"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
-	{"Edit", NULL, NULL}, {"*edit", NULL, NULL},
+	{"Edit", NULL, NULL},
+	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
+	{"Select All", "app.select-all", "<Primary>a"},
 };
 
 static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
