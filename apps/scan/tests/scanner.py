@@ -196,7 +196,7 @@ class Scanner(BaseHTTPRequestHandler):
 
 
 def avahi():
-    import dbus, dbus.service
+    import dbus, dbus.lowlevel, dbus.service
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
     DBusGMainLoop(set_as_default=True)
@@ -218,7 +218,9 @@ def avahi():
             path = f"/Client1/ServiceBrowser{self.n}"
             b = Browser(name, path)
             if t == "_uscan._tcp":
-                GLib.idle_add(lambda: b.ItemNew(2, 0, "Example Office 100 [0A1B2C]", t, "local", 0))
+                odd = dbus.lowlevel.SignalMessage(path, SB, "ItemNew")          # (one with a name too few first: it isn't looked at)
+                odd.append(2, 0, "Odd", t, 0, signature="iissu")
+                GLib.idle_add(lambda: (bus.send_message(odd), b.ItemNew(2, 0, "Example Office 100 [0A1B2C]", t, "local", 0)) and False)
             return dbus.ObjectPath(path)
         @dbus.service.method("org.freedesktop.Avahi.Server", "iisssiu", "iissssisqaayu")
         def ResolveService(self, i, p, n, t, d, ap, f):
@@ -226,6 +228,7 @@ def avahi():
             return (i, p, n, t, d, "example.local", 0, "127.0.0.1", dbus.UInt16(PORT), dbus.Array([dbus.Array([dbus.Byte(c) for c in x], "y") for x in txt], "ay"), dbus.UInt32(0))
 
     Server(name, "/")
+    LOG.write("AVAHI here\n")
     GLib.MainLoop().run()
 
 

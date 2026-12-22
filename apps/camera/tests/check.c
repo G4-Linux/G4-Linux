@@ -11,6 +11,18 @@
 static int bad, all;
 #define OK(c, ...) do { all++; if (!(c)) { bad++; g_print("FAIL %s:%d ", __FILE__, __LINE__); g_print(__VA_ARGS__); g_print("\n"); } } while (0)
 
+/* malloc() that says no to more than this at once, for one test (0: the real one) */
+static gsize most;
+#ifdef __SANITIZE_ADDRESS__
+#define REAL(f) __interceptor_##f
+#else
+#define REAL(f) __libc_##f
+#endif
+void *REAL(malloc)(size_t n), *REAL(calloc)(size_t k, size_t n), *REAL(realloc)(void *p, size_t n);
+void *malloc(size_t n) { return most && n > most ? NULL : REAL(malloc)(n); }
+void *calloc(size_t k, size_t n) { return most && k * n > most ? NULL : REAL(calloc)(k, n); }
+void *realloc(void *p, size_t n) { return most && n > most ? NULL : REAL(realloc)(p, n); }
+
 static int off(guint32 a, guint32 b)
 {
 	int m = 0;
@@ -128,6 +140,29 @@ static void jpegs(void)
 	free(j);
 	pic_free(&p);
 	pic_free(&q);
+}
+
+/* No memory left, at whatever moment of a photo being made: there's none then, and nothing is freed twice */
+static void no_memory(void)
+{
+	Pic p = {0};
+	gsize n;
+	int none = 0;
+	OK(pic_size(&p, 1280, 960), "a large one");
+	GRand *rr = g_rand_new_with_seed(3);
+	for (int i = 0; i < 1280 * 960; i++)
+		p.px[i] = g_rand_int(rr) & 0xffffff;
+	g_rand_free(rr);
+	for (gsize m = 4096; m < 64 << 20; m *= 2) {
+		most = m;
+		guint8 *j = pic_to_jpeg(&p, 92, &n);
+		most = 0;
+		OK(j ? n > 100000 && j[0] == 0xff && j[n - 1] == 0xd9 : n == 0, "%d bytes", (int)n);
+		none += !j;
+		free(j);
+	}
+	OK(none > 5 && none < 14, "made %d times of 14", 14 - none);
+	pic_free(&p);
 }
 
 static void effects(void)
@@ -294,6 +329,7 @@ int main(int argc, char **argv)
 	}
 	formats();
 	jpegs();
+	no_memory();
 	effects();
 	saving();
 	shapes();

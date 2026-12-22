@@ -174,11 +174,18 @@ gsize pix_bytes(Pix f, int stride, int w, int h)
 
 typedef struct {
 	struct jpeg_error_mgr m;
+	struct jpeg_progress_mgr p;
 	jmp_buf out;
 } Err;
 
 static void on_error(j_common_ptr c) { longjmp(((Err *)c->err)->out, 1); }
 static void on_message(j_common_ptr c, int level) { (void)c; (void)level; }
+/* (a picture in passes has about ten: one with thousands would keep us busy for an hour) */
+static void on_pass(j_common_ptr c)
+{
+	if (((j_decompress_ptr)c)->input_scan_number > 100)
+		on_error(c);
+}
 
 static gboolean from_jpeg(const guint8 *data, gsize len, Pic *o)
 {
@@ -193,6 +200,8 @@ static gboolean from_jpeg(const guint8 *data, gsize len, Pic *o)
 	}
 	jpeg_create_decompress(&c);
 	c.mem->max_memory_to_use = 48 << 20;    /* (more than any camera's picture needs) */
+	e.p.progress_monitor = on_pass;
+	c.progress = &e.p;
 	jpeg_mem_src(&c, data, len);
 	jpeg_read_header(&c, TRUE);
 	c.out_color_space = JCS_NATIVE;
@@ -210,23 +219,29 @@ static gboolean from_jpeg(const guint8 *data, gsize len, Pic *o)
 	return TRUE;
 }
 
+/* (Into a stream of our own: when jpeg_mem_dest() has had to make its room larger, an error leaves its
+ * caller with a pointer to the old one, which it has freed itself.) */
 guint8 *pic_to_jpeg(const Pic *p, int quality, gsize *len)
 {
 	struct jpeg_compress_struct c;
 	Err e;
-	unsigned char *volatile out = NULL;
-	unsigned long n = 0;
+	char *out = NULL;
+	size_t n = 0;
+	FILE *volatile to = open_memstream(&out, &n);
 	*len = 0;
+	if (!to)
+		return NULL;
 	c.err = jpeg_std_error(&e.m);
 	e.m.error_exit = on_error;
 	e.m.emit_message = on_message;
 	if (setjmp(e.out)) {
 		jpeg_destroy_compress(&c);
+		fclose(to);
 		free(out);
 		return NULL;
 	}
 	jpeg_create_compress(&c);
-	jpeg_mem_dest(&c, (unsigned char **)&out, &n);
+	jpeg_stdio_dest(&c, to);
 	c.image_width = p->w;
 	c.image_height = p->h;
 	c.input_components = 4;
@@ -242,8 +257,9 @@ guint8 *pic_to_jpeg(const Pic *p, int quality, gsize *len)
 	}
 	jpeg_finish_compress(&c);
 	jpeg_destroy_compress(&c);
-	*len = n;
-	return out;
+	fclose(to);
+	*len = out ? n : 0;
+	return (guint8 *)out;
 }
 
 /* Walks a JPEG's parts up to the picture itself. Returns where the picture's part (SOS)

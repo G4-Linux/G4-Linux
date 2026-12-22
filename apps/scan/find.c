@@ -96,7 +96,7 @@ static void on_signal(GDBusConnection *c, const char *sender, const char *path, 
 		      GVariant *v, gpointer u)
 {
 	(void)sender; (void)path; (void)iface; (void)u;
-	if (!g_variant_is_of_type(v, G_VARIANT_TYPE("(iissu)")) && !g_variant_is_of_type(v, G_VARIANT_TYPE("(iisssu)")))
+	if (!g_variant_is_of_type(v, G_VARIANT_TYPE("(iisssu)")))
 		return;
 	int ifc, proto;
 	const char *name, *type, *domain;

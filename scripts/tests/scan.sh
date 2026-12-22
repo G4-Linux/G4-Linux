@@ -20,7 +20,8 @@ fault() { grep -m1 'runtime error\|ERROR: AddressSanitizer' "$1"; }
 scanner() {
 	: > "$T/scanner.log"; rm -f "$T/port"
 	python3 -I "$T/scan/tests/scanner.py" 0 "$T/scanner.log" ${2:-} --quirk "$1" > "$T/port" 2> "$T/scanner.err" & SP=$!
-	for i in $(seq 100); do [ -s "$T/port" ] && break; sleep .1; done; port=$(head -1 "$T/port")
+	for i in $(seq 200); do [ -s "$T/port" ] && break; sleep .1; done; port=$(head -1 "$T/port")
+	[ -z "${2:-}" ] || for i in $(seq 200); do grep -q '^AVAHI here' "$T/scanner.log" && break; sleep .1; done
 }
 # (what went wrong in the stand-in itself; that Scan hung up isn't)
 scanner_end() { kill $SP 2>/dev/null; wait $SP 2>/dev/null; grep -E '^[A-Za-z.]+(Error|Exception)' "$T/scanner.err" | grep -v 'BrokenPipe\|ConnectionReset' | head -3; }
@@ -94,7 +95,7 @@ if [ "$what" != parts ]; then
 		unshare -Urm bash -c 'mount -t tmpfs -o size=4m,mode=777 none "$HOME/Documents"; exec unshare -U --map-user='$(id -u)' --map-group='$(id -g)' bash -c "$1"' - 'FAILED=0 LOOKED=0
 			dd if=/dev/zero of="$HOME/Documents/fill" bs=64k 2> /dev/null; : > "$T/full.log"
 			(for i in $(seq 160); do [ "$(grep -c "^scanner=" "$T/full.log")" -ge 2 ] && break; sleep .5; done; rm "$HOME/Documents/fill") &
-			room=$!; run full "" "$W3,scan,wait,wait,say,ok,wait,close,wait,ok,wait,say,ok,$W3,$W3,save,wait,say,close"; wait $room
+			room=$!; run full "" "$W3,$W3,scan,wait,wait,say,ok,wait,close,wait,ok,wait,say,ok,$W3,$W3,save,wait,say,close"; wait $room
 			ok "a full disk: it says so" "$(sed -n "s/.*status=//p" "$T/full.log" | head -1)" "Not saved yet. Choose another folder, then Save. says=The scan couldn’t be saved. The disk is full."
 			ok "the page is kept, also when the window is closed; then saved" "$(grep -o "kept=[0-9]*" "$T/full.log" | tr "\n" " ")$(ls "$HOME/Documents")" "kept=1 kept=1 kept=0 Scan.pdf"
 			echo "$FAILED $LOOKED" > "$T/counts"'

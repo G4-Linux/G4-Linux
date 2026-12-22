@@ -14,6 +14,18 @@
 static int bad, all;
 #define OK(c, ...) do { all++; if (!(c)) { bad++; g_print("FAIL %s:%d ", __FILE__, __LINE__); g_print(__VA_ARGS__); g_print("\n"); } } while (0)
 
+/* malloc() that says no to more than this at once, for one test (0: the real one) */
+static gsize most;
+#ifdef __SANITIZE_ADDRESS__
+#define REAL(f) __interceptor_##f
+#else
+#define REAL(f) __libc_##f
+#endif
+void *REAL(malloc)(size_t n), *REAL(calloc)(size_t k, size_t n), *REAL(realloc)(void *p, size_t n);
+void *malloc(size_t n) { return most && n > most ? NULL : REAL(malloc)(n); }
+void *calloc(size_t k, size_t n) { return most && k * n > most ? NULL : REAL(calloc)(k, n); }
+void *realloc(void *p, size_t n) { return most && n > most ? NULL : REAL(realloc)(p, n); }
+
 static const char caps_xml[] =
 	"<?xml version='1.0'?><scan:ScannerCapabilities xmlns:scan='http://schemas.hp.com/imaging/escl/2011/05/03' xmlns:pwg='x'>"
 	"<pwg:Version>2.63</pwg:Version><pwg:MakeAndModel> Example 100 </pwg:MakeAndModel>"
@@ -139,7 +151,8 @@ static void uris(void)
 	}
 }
 
-static GBytes *drawn(int w, int h, int parts)
+/* (rr: noise instead, which stays large; passes: as one that comes in passes) */
+static GBytes *drawn(int w, int h, int parts, GRand *rr, gboolean passes)
 {
 	struct jpeg_compress_struct c;
 	struct jpeg_error_mgr e;
@@ -153,11 +166,13 @@ static GBytes *drawn(int w, int h, int parts)
 	c.input_components = parts;
 	c.in_color_space = parts == 1 ? JCS_GRAYSCALE : JCS_RGB;
 	jpeg_set_defaults(&c);
+	if (passes)
+		jpeg_simple_progression(&c);
 	jpeg_start_compress(&c, TRUE);
 	g_autofree guint8 *row = g_malloc((gsize)w * (gsize)parts);
 	for (int y = 0; y < h; y++) {   /* left half red (or dark), right half white */
 		for (int x = 0; x < w * parts; x++)
-			row[x] = x / parts >= w / 2 ? 255 : parts == 1 ? 40 : x % 3 ? 0 : 255;
+			row[x] = rr ? (guint8)g_rand_int(rr) : x / parts >= w / 2 ? 255 : parts == 1 ? 40 : x % 3 ? 0 : 255;
 		JSAMPROW r = row;
 		jpeg_write_scanlines(&c, &r, 1);
 	}
@@ -178,11 +193,12 @@ static guint32 pixel(const Page *p, int x, int y)
 
 static void docs(const char *pdf)
 {
-	g_autoptr(GBytes) a = drawn(800, 600, 3), b = drawn(301, 199, 1);
+	g_autoptr(GBytes) a = drawn(800, 600, 3, NULL, FALSE), b = drawn(301, 199, 1, NULL, FALSE);
 	g_autoptr(GPtrArray) pages = g_ptr_array_new_with_free_func((GDestroyNotify)page_free);
 	Page *p = page_new(a, 100), *q = page_new(b, 100);
 	OK(p && p->w == 800 && p->h == 600 && p->parts == 3 && q && q->parts == 1, "pages");
-	OK(!page_new(g_bytes_new_static("%PDF-1.4 no", 11), 100), "a PDF isn't a JPEG");
+	g_autoptr(GBytes) no = g_bytes_new_static("%PDF-1.4 no", 11);
+	OK(!page_new(no, 100), "a PDF isn't a JPEG");
 	OK(page_cut(p, 300, 50, 200, 100) && p->w == 200 && p->h == 100, "cut");
 	int w, h, parts;
 	gsize n;
@@ -218,7 +234,7 @@ static void docs(const char *pdf)
 	if (v)
 		page_free(v);
 	/* a page put on the disk is the same page, and leaves no file behind */
-	g_autoptr(GBytes) large = drawn(2400, 3300, 3);
+	g_autoptr(GBytes) large = drawn(2400, 3300, 3, NULL, FALSE);
 	Page *on_disk = page_new(large, 300);
 	const void *was = g_bytes_get_data(on_disk->jpeg, NULL);
 	page_shelve(on_disk);
@@ -259,6 +275,59 @@ static void docs(const char *pdf)
 		}
 	}
 	g_rand_free(rr);
+}
+
+/* No memory left, at whatever moment of a page being cut or drawn: it stays whole, and nothing is freed twice */
+static void no_memory(void)
+{
+	GRand *rr = g_rand_new_with_seed(3);
+	g_autoptr(GBytes) b = drawn(1000, 1200, 3, rr, FALSE);
+	g_rand_free(rr);
+	Page *p = page_new(b, 100);
+	int not = 0, blank = 0;
+	for (gsize m = 4096; m < 64 << 20 && p->w == 1000; m *= 2) {
+		most = m;
+		gboolean cut = page_cut(p, 10, 10, 900, 1100);
+		most = 0;
+		OK(cut ? p->w == 900 : p->w == 1000 && p->jpeg == b, "cut or whole");
+		not += !cut;
+	}
+	OK(not > 5 && p->w == 900, "a page cut at the %dth try", not + 1);
+	for (gsize m = 4096; m < 64 << 20; m *= 2) {
+		most = m;
+		cairo_surface_t *s = page_surface(p, 10000, 10000);
+		most = 0;
+		if (s)
+			cairo_surface_destroy(s);
+		blank += !s;
+	}
+	OK(blank > 5 && blank < 14, "drawn %d times of 14", 14 - blank);
+	page_free(p);
+}
+
+/* A page that comes in passes is one like any other, unless its last pass comes ten thousand times */
+static void passes(void)
+{
+	g_autoptr(GBytes) b = drawn(800, 600, 3, NULL, TRUE);
+	gsize n, at;
+	const guint8 *d = g_bytes_get_data(b, &n);
+	for (at = n - 2; at > 2 && !(d[at] == 0xff && d[at + 1] == 0xda);)
+		at--;
+	GByteArray *many = g_byte_array_new();
+	g_byte_array_append(many, d, (guint)at);
+	for (int i = 0; i < 10000; i++)
+		g_byte_array_append(many, d + at, (guint)(n - 2 - at));
+	g_byte_array_append(many, d + n - 2, 2);
+	g_autoptr(GBytes) mb = g_byte_array_free_to_bytes(many);
+	Page *p = page_new(b, 100), *q = page_new(mb, 100);
+	OK(p && (pixel(p, 700, 300) & 255) > 240, "a page in passes");
+	OK(p && page_cut(p, 300, 50, 200, 100), "a part of it");
+	cairo_surface_t *s = page_surface(q, 10000, 10000);
+	OK(!s && !page_cut(q, 300, 50, 200, 100), "ten thousand passes");
+	if (s)
+		cairo_surface_destroy(s);
+	page_free(p);
+	page_free(q);
 }
 
 /* ---- net ---- */
@@ -325,6 +394,8 @@ int main(int argc, char **argv)
 	odd();
 	uris();
 	docs(argc > 1 ? argv[1] : NULL);
+	no_memory();
+	passes();
 	g_print("%d checks, %d failed (%s-endian)\n", all, bad, G_BYTE_ORDER == G_BIG_ENDIAN ? "big" : "little");
 	return bad != 0;
 }

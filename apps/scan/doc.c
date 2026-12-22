@@ -8,7 +8,8 @@
 #include <setjmp.h>
 #include <jpeglib.h>
 
-#define JPEG_MEMORY (64 << 20)          /* the most the JPEG library may take for a page */
+#define JPEG_MEMORY (64 << 20)          /* the most the JPEG library may take for a page, */
+#define JPEG_PASSES 100                 /* and the most passes a page may come in: they have about ten, and thousands would take hours */
 
 gboolean jpeg_look(const guint8 *d, gsize n, int *w, int *h, int *parts)
 {
@@ -42,49 +43,63 @@ gboolean jpeg_look(const guint8 *d, gsize n, int *w, int *h, int *parts)
 
 typedef struct {
 	struct jpeg_error_mgr m;
+	struct jpeg_progress_mgr p;
 	jmp_buf out;
 } Err;
 
 static void on_error(j_common_ptr c) { longjmp(((Err *)c->err)->out, 1); }
 static void on_message(j_common_ptr c, int level) { (void)c; (void)level; }
+static void on_pass(j_common_ptr c)
+{
+	if (((j_decompress_ptr)c)->input_scan_number > JPEG_PASSES)
+		on_error(c);
+}
 
 static void quiet(Err *e)
 {
 	jpeg_std_error(&e->m);
 	e->m.error_exit = on_error;
 	e->m.emit_message = on_message;
+	e->p.progress_monitor = on_pass;
 }
 
-/* A part of a page, for a scanner that sends the whole glass whatever it's asked: row by row,
- * so it takes little memory. */
+/* A part of a page, for a scanner that sends the whole glass whatever it's asked: row by row, so it
+ * takes little memory. (Into a stream of our own: when jpeg_mem_dest() has had to make its room larger,
+ * an error leaves its caller with a pointer to the old one, which it has freed itself.) */
 static GBytes *remake(GBytes *b, int x, int y, int w, int h)
 {
 	gsize n;
 	const guint8 *data = g_bytes_get_data(b, &n);
-	struct jpeg_decompress_struct d;
-	struct jpeg_compress_struct c;
+	struct jpeg_decompress_struct d = {0};
+	struct jpeg_compress_struct c = {0};
 	Err e;
-	unsigned char *volatile out = NULL, *volatile row = NULL;
-	unsigned long size = 0;
+	guint8 *volatile row = NULL;
+	char *out = NULL;
+	size_t size = 0;
+	FILE *volatile to = open_memstream(&out, &size);
+	if (!to)
+		return NULL;
 	quiet(&e);
 	d.err = c.err = &e.m;
-	jpeg_create_decompress(&d);
-	jpeg_create_compress(&c);
 	if (setjmp(e.out)) {
 		jpeg_destroy_decompress(&d);
 		jpeg_destroy_compress(&c);
+		fclose(to);
 		free(out);
 		g_free(row);
 		return NULL;
 	}
+	jpeg_create_decompress(&d);
+	jpeg_create_compress(&c);
 	d.mem->max_memory_to_use = JPEG_MEMORY;
+	d.progress = &e.p;
 	jpeg_mem_src(&d, data, n);
 	jpeg_read_header(&d, TRUE);
 	d.out_color_space = d.num_components == 1 ? JCS_GRAYSCALE : JCS_RGB;
 	jpeg_start_decompress(&d);
 	if (x < 0 || y < 0 || w < 1 || h < 1 || (guint)x + (guint)w > d.output_width || (guint)y + (guint)h > d.output_height)
 		longjmp(e.out, 1);
-	jpeg_mem_dest(&c, (unsigned char **)&out, &size);
+	jpeg_stdio_dest(&c, to);
 	c.image_width = (guint)w;
 	c.image_height = (guint)h;
 	c.input_components = d.output_components;
@@ -110,7 +125,8 @@ static GBytes *remake(GBytes *b, int x, int y, int w, int h)
 	jpeg_destroy_decompress(&d);
 	jpeg_destroy_compress(&c);
 	g_free(row);
-	return g_bytes_new_with_free_func(out, size, free, out);
+	fclose(to);
+	return out ? g_bytes_new_with_free_func(out, size, free, out) : NULL;
 }
 
 Page *page_new(GBytes *jpeg, int dpi)
@@ -213,19 +229,20 @@ cairo_surface_t *page_surface(const Page *p, int max_w, int max_h)
 {
 	gsize n;
 	const guint8 *data = g_bytes_get_data(p->jpeg, &n);
-	struct jpeg_decompress_struct d;
+	struct jpeg_decompress_struct d = {0};
 	Err e;
 	cairo_surface_t *volatile s = NULL;
 	quiet(&e);
 	d.err = &e.m;
-	jpeg_create_decompress(&d);
 	if (setjmp(e.out)) {
 		jpeg_destroy_decompress(&d);
 		if (s)
 			cairo_surface_destroy(s);
 		return NULL;
 	}
+	jpeg_create_decompress(&d);
 	d.mem->max_memory_to_use = JPEG_MEMORY;
+	d.progress = &e.p;
 	jpeg_mem_src(&d, data, n);
 	jpeg_read_header(&d, TRUE);
 	d.out_color_space = G_BYTE_ORDER == G_BIG_ENDIAN ? JCS_EXT_XRGB : JCS_EXT_BGRX;
