@@ -6,6 +6,8 @@
 # (make test) show those as USB sticks and write to them, and to nothing else that isn't
 # removable. A "disc drive" is a file there too, named *.disc, which the test helper
 # burns into through cdrskin's stdio: drives.
+#   scripts/tests/diskutil-app.sh all            all of what follows, and diskutil-helper.sh: a system of its own for it
+#                                                (bin/forge run scripts/tests/isolate.sh --disks scripts/tests/diskutil-app.sh all)
 #   scripts/tests/diskutil-app.sh build          compile the app, the helpers (test and real), vmshot, g4-wm
 #   scripts/tests/diskutil-app.sh sticks         make and attach the test sticks, an ISO, a disc file
 #   scripts/tests/diskutil-app.sh unsticks       detach and delete them
@@ -17,18 +19,19 @@
 #   scripts/tests/diskutil-app.sh stop | log
 # Run in the VM: bin/forge run scripts/tests/diskutil-app.sh build
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SRC=$REPO/apps/diskutil
-T=/tmp/g4du
+T=${G4DU_DIR:-/tmp/g4du}
 B=$T/build
 S=$T/sticks
 BR=$HOME/work/buildroot-ppc
 OUT=$REPO/out/diskutil
 DPY=${G4DU_DISPLAY:-:79}
-mkdir -p $T/home/Desktop $T/config/gtk-3.0 $T/runtime $T/images $S $OUT
+mkdir -p $T/home/Desktop $T/config/gtk-3.0 $T/runtime $T/images $T/share/themes $S $OUT
+[ -d $T/share/themes/G4 ] || cp -R $REPO/branding/desktop/theme $T/share/themes/G4      # (the theme it was written for: the build root's may be older)
 chmod 700 $T/runtime
 export DISPLAY=$DPY HOME=$T/home XDG_CONFIG_HOME=$T/config XDG_RUNTIME_DIR=$T/runtime XDG_CACHE_HOME=$T/home/.cache
-export XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share
+export XDG_DATA_DIRS=$T/share:$BR/usr/share:/usr/local/share:/usr/share
 export FONTCONFIG_FILE=$T/fonts.conf LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0 TZ=Pacific/Auckland
 export G4_DISKUTIL_NO_UNIQUE=1 G4_DISKUTIL_TEST_STICKS=$S G4_DISKUTIL_TEST_SYSTEM=$S/system
 export G4_DISKUTIL_TEST_DISC=$S/Combo.cdr.disc
@@ -41,7 +44,18 @@ printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name
 # attach FILE: a loop device through udisks, as this account; prints /dev/loopN
 attach() { udisksctl loop-setup --no-user-interaction -f "$1" 2>&1 | sed -n 's/.* as \(\/dev\/loop[0-9]*\)\.*$/\1/p'; }
 
+# The app that "start" started, and no other
+app_pid() { local p; p=$(cat $T/app.pid 2>/dev/null) && [ "$(readlink "/proc/$p/exe")" = "$B/g4-diskutil-test" ] && echo "$p"; }
+
 case "${1:-}" in
+all)
+	[ -n "${G4_ISOLATED:-}" ] || { echo "only in a system of its own: scripts/tests/isolate.sh --disks $0 all"; exit 1; }
+	r=0
+	for s in build polkit-on sticks; do "$0" $s || r=1; done
+	"$REPO/scripts/tests/diskutil-helper.sh" || r=$?
+	"$0" start --select "$(losetup -j "$S/Kingston DataTraveler.img" | cut -d: -f1)" | tee $T/started; grep -q '^started' $T/started || r=1
+	"$0" shot all; "$0" stop; "$0" unsticks; "$0" polkit-off; [ -z "$(cat $T/app.log)" ] || cat $T/app.log
+	exit $r ;;
 build)
 	rm -rf $B && mkdir -p $B && cp -a $SRC/. $B/ && cd $B || exit 1
 	make -j8 CFLAGS="-O2" all test TEST_DIR=$S > build.log 2>&1
@@ -100,16 +114,17 @@ start)
 		setsid $T/wm/g4-wm > $T/wm.log 2>&1 < /dev/null &
 		sleep 1
 	fi
-	pkill -f "$B/g4-diskutil-test" 2>/dev/null; sleep .3
+	p=$(app_pid) && kill "$p"; sleep .3
 	setsid $B/g4-diskutil-test "$@" > $T/app.log 2>&1 < /dev/null &
+	echo $! > $T/app.pid
 	for _ in $(seq 1 30); do xdotool search --name '^Disk Utility$' >/dev/null 2>&1 && break; sleep .3; done
-	sleep 1.5; pgrep -f "$B/g4-diskutil-test" > /dev/null && echo started || { echo died; cat $T/app.log; } ;;
+	sleep 1.5; app_pid > /dev/null && echo started || { echo died; cat $T/app.log; } ;;
 shot)
 	$T/vmshot $OUT/$2.png ${3:-} ${4:-} ${5:-} ${6:-} && echo "out/diskutil/$2.png" ;;
 x)
 	shift; "$@" ;;
 stop)
-	pkill -f "$B/g4-diskutil-test"; echo stopped ;;
+	p=$(app_pid) && kill "$p"; rm -f $T/app.pid; echo stopped ;;
 log)
 	cat $T/app.log ;;
 *)

@@ -1,12 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Disk Utility's root helper through real pkexec and polkit, in the forge VM, on image
-# files only: what it must refuse (the VM's own disk, anyone else's loop devices, bad
-# names and arguments, mounted volumes, a "system" mount, too big an image), and what it
+# files only: what it must refuse (a disk that isn't removable, bad names and
+# arguments, mounted volumes, a "system" mount, too big an image), and what it
 # does to the test sticks (erase with each map and format, restore and verify, First Aid,
 # burn and verify into a disc file, blank, disc-info, stopping when Disk Utility goes).
-# First: scripts/tests/diskutil-app.sh build && ... polkit-on && ... sticks
-#   bin/forge run scripts/tests/diskutil-helper.sh
+#   bin/forge run scripts/tests/isolate.sh --disks scripts/tests/diskutil-app.sh all
+# (which first does: diskutil-app.sh build, polkit-on and sticks)
 set -u
 T=${G4DU_DIR:-/tmp/g4du}
 S=$T/sticks
@@ -39,24 +39,24 @@ label() { sudo blkid -p -o value -s LABEL "$1"; }
 fstype() { sudo blkid -p -o value -s TYPE "$1"; }
 ptable() { sudo blkid -p -o value -s PTTYPE "$1"; }
 
-echo "== refusals: the VM's own disk"
-run erase /dev/vda mbr fat32 X;  [ $st = 1 ] && pass "erase /dev/vda refused: $msg" || fail "erase vda: $st $msg"
-run erase /dev/vda1 - fat32 X;  [ $st = 1 ] && pass "erase /dev/vda1 refused: $msg" || fail "erase vda1: $st $msg"
-IN=$ISO run restore /dev/vda verify; [ $st = 1 ] && pass "restore /dev/vda refused" || fail "restore vda: $st $msg"
-run first-aid /dev/vda1 check;  [ $st = 1 ] && pass "first-aid /dev/vda1 refused" || fail "first-aid vda1: $st $msg"
-run disc-info /dev/vda;         [ $st = 1 ] && pass "disc-info /dev/vda refused" || fail "disc-info vda: $st $msg"
-IN=$ISO run burn /dev/vda 0;    [ $st = 1 ] && pass "burn /dev/vda refused" || fail "burn vda: $st $msg"
-
-echo "== refusals: loop devices that aren't the test's"
-other=$(losetup -a | grep -v "$S" | cut -d: -f1 | head -1)
-if [ -n "$other" ]; then
-	run erase $other mbr fat32 X; [ $st = 1 ] && pass "erase $other (someone else's) refused: $msg" || fail "erase $other: $st $msg"
-else
-	echo "SKIP  (no other loop device in the VM now)"; skipped=1
-fi
+# Never tried on a disk of the VM's, or anybody else's: this test made it.
+echo "== refusals: a disk that isn't removable (a loop device on a file that isn't one of the sticks)"
+rm -f $T/inside.img; truncate -s 64M $T/inside.img; printf 'label: dos\n2048,,83\n' | /usr/sbin/sfdisk -q $T/inside.img
+/usr/sbin/mkfs.ext4 -q -F -E offset=1048576 $T/inside.img 60000k 2> /dev/null; sync; was=$(sha1sum < $T/inside.img)
+I=$(sudo losetup -P --show -f $T/inside.img) || exit 1; settle
+fixed() { [ $st = 1 ] && [[ $msg == *"isn't a $2"* ]] && pass "$1 refused: $msg" || fail "$1: $st $msg"; }
+run erase $I mbr fat32 X;        fixed "erase $I" "removable disk"
+run erase ${I}p1 - fat32 X;      fixed "erase ${I}p1" "removable disk"
+IN=$ISO run restore $I verify;   fixed "restore $I" "removable disk"
+run first-aid ${I}p1 repair;     fixed "first-aid ${I}p1" "removable disk"
+run disc-info $I;                fixed "disc-info $I" "disc drive"
+IN=$ISO run burn $I 0;           fixed "burn $I" ""
+prod erase $I gpt ext4 X;        fixed "installed helper: erase $I" "disk Disk Utility can change"
+sync; [ "$(sha1sum < $T/inside.img)" = "$was" ] && pass "nothing on it was changed" || fail "THE DISK CHANGED"
+sudo losetup -d $I; rm $T/inside.img
 
 echo "== refusals: names and arguments"
-for d in /dev/../dev/$(basename $L4) "$L4;id" "../../etc/passwd" "$L4 " /dev/mapper/x /dev/sda/../vda /dev/nvme0n1 /dev/null; do
+for d in /dev/../dev/$(basename $L4) "$L4;id" "../../etc/passwd" "$L4 " /dev/mapper/x /dev/sda/../nothing /dev/nvme0n1 /dev/null; do
 	run erase "$d" mbr fat32 X; [ $st != 0 ] && pass "erase '$d' refused ($msg)" || fail "erase took '$d'"
 done
 run erase $L4 zfs fat32 X;   [ $st = 2 ] && pass "unknown scheme refused (usage)" || fail "scheme: $st"
@@ -87,7 +87,6 @@ echo "== the installed helper (not the test build): loop devices are never remov
 prod erase $L4 mbr fat32 X;      [ $st = 1 ] && [[ $msg == *"isn't a disk Disk Utility can change"* ]] && pass "installed helper refuses $L4: $msg" || fail "prod loop: $st $msg"
 IN=$ISO prod restore $L4 verify; [ $st = 1 ] && pass "installed helper refuses restore to $L4" || fail "prod restore: $st $msg"
 IN=$ISO prod burn $S/Combo.cdr.disc 0; [ $st = 1 ] && pass "installed helper refuses a file as a disc drive: $msg" || fail "prod disc: $st $msg"
-prod erase /dev/vda gpt ext4 X;  [ $st = 1 ] && pass "installed helper refuses /dev/vda" || fail "prod vda: $st $msg"
 msg=$($PROD erase $L4 mbr fat32 X "id=$(ident $L4)" 2>&1); st=$?
 [ $st = 1 ] && [[ $msg == *"pkexec"* ]] && pass "refuses to run except as root through pkexec" || fail "no pkexec: $st $msg"
 
@@ -172,6 +171,5 @@ rm -f $T/images/sixty.img
 echo "== the log"
 sudo grep -c "asked by $(id -un)" $S/helper.log | xargs -I{} echo "log lines naming who asked: {}"
 sudo grep -q "erase .*started" $S/helper.log && sudo grep -q "restore .*done" $S/helper.log && pass "the log has each task's start and end" || fail "log"
-echo "== $ok passed, $bad failed${skipped:+, ANOTHER LOOP DEVICE SKIPPED}"
-[ $bad = 0 ] || exit 1
-[ -z "${skipped:-}" ] || exit 77     # (nothing failed, but not all of it was tested)
+echo "== $ok passed, $bad failed"
+[ $bad = 0 ]
