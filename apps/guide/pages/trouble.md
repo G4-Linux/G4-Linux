@@ -26,7 +26,7 @@ See [Wi-Fi and Bluetooth](network).
 
 - Hold down the power button until this Mac turns off, then turn it on again.
 - G4 Linux's list of choices shows for three seconds. Press an arrow key to keep it there, and choose **Graphics (if the screen goes wrong)**.
-- Choose **Without effects**. If that doesn't help, start again and choose **Without 3D**.
+- Choose **Without effects**. If that doesn't help, start again and choose **Without 3D**, then **Safe graphics**.
 
 ## An update went wrong {#update}
 

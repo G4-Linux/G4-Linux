@@ -43,6 +43,7 @@ disc's menu waits eight seconds and an installed Mac's three: press an arrow key
 
 - **Without effects** first: the desktop as usual, drawn more simply.
 - **Without 3D** next, if that doesn't help.
+- **Safe graphics** last: a plain desktop in fewer colours, on the screen just as the Mac's firmware set it.
 - **Mac mini: a DVI screen that stays dark** is for a Mac mini on DVI. A VGA screen works too.
 
 If the desktop still doesn't come, **Install G4 Linux (text installer, no desktop)** in the disc's

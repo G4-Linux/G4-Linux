@@ -34,18 +34,16 @@ goes](https://github.com/G4-Linux/G4-Linux/discussions).
 | PowerBook G4 12-inch (2003-2005) | NVIDIA GeForce4 420 Go / FX Go5200 (nouveau) | The machine it is made for |
 | PowerBook G4 15- and 17-inch aluminium (2003-2005) | ATI Mobility Radeon 9600/9700 (radeon); the first 17-inch has a GeForce4 440 Go (nouveau) | Up to 2 GB of memory |
 | iBook G4 (2003-2005) | ATI Radeon 9200/9550 (radeon) | |
-| PowerBook G4 Titanium (2001-2002) | ATI Rage 128 on the first, then Radeon Mobility, 7500 and 9000 (radeon) | Rage 128: no desktop yet. No Wi-Fi with the original AirPort card |
+| PowerBook G4 Titanium (2001-2002) | ATI Rage 128 on the first (aty128fb), then Radeon Mobility, 7500 and 9000 (radeon) | Rage 128: tried in the emulator only. No Wi-Fi with the original AirPort card |
 | iMac G4 (2002-2004) | NVIDIA GeForce2 MX / GeForce4 MX / GeForce FX 5200 (nouveau) | The screen's brightness can't be changed |
 | eMac (2002-2005) | NVIDIA GeForce2 MX, or ATI Radeon 7500/9200/9600 (radeon) | The 2004 and 2005 models' own screen: mended, but not tried on one yet |
 | Mac mini G4 (2005) | ATI Radeon 9200 (radeon) | If a DVI screen stays dark, the start-up menu has a choice for it; VGA works |
-| Power Mac G4 (1999-2004) | Whatever card it has: ATI Rage 128 to Radeon 9800, NVIDIA GeForce2 MX to GeForce4 Ti | Two processors have their own kernel. Rage 128: no desktop yet |
-| Power Mac G4 Cube (2000) | ATI Rage 128 Pro or the optional Radeon / GeForce2 MX | Rage 128: no desktop yet. No fan: keep it cool |
+| Power Mac G4 (1999-2004) | Whatever card it has: ATI Rage 128 to Radeon 9800, NVIDIA GeForce2 MX to GeForce4 Ti | Two processors have their own kernel. Rage 128: tried in the emulator only |
+| Power Mac G4 Cube (2000) | ATI Rage 128 Pro or the optional Radeon / GeForce2 MX | Rage 128: tried in the emulator only. No fan: keep it cool |
 
 The original AirPort card, in most G4s from before 2003, has no driver in Linux any more: use Ethernet
 or a USB Wi-Fi adapter. A Mac with 128 MB of memory or less needs more first.
 
-The first Power Mac G4 (PCI Graphics) can't start from its own disk after installing yet, and in Macs
-from before 2003 a disk over 128 GB may not start G4 Linux.
 
 [docs/models.md](docs/models.md) has every model, part by part.
 
