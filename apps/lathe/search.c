@@ -296,7 +296,7 @@ GtkWidget *search_new(Win *w)
 	static const char *const l[] = {"Aa", N_("Word"), ".*"}, *const tip[] = {N_("Match capitals and small letters"), N_("Whole words only"), N_("A pattern (regular expression)")};
 	GtkWidget **b[] = {&s->match, &s->word, &s->regex};
 	for (int i = 0; i < 3; i++) {
-		*b[i] = gtk_toggle_button_new_with_label(l[i]);
+		*b[i] = gtk_toggle_button_new_with_label(_(l[i]));
 		gtk_widget_set_tooltip_text(*b[i], _(tip[i]));
 		gtk_widget_set_focus_on_click(*b[i], FALSE);
 		g_signal_connect(*b[i], "toggled", G_CALLBACK(soon), s);
