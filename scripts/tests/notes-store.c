@@ -23,7 +23,7 @@ static void save(gint64 id, const char *pictures)
 			g_string_append_printf(body, "<p><img src=\"%s\"/></p>\n", *n);
 		}
 	g_string_append(body, "</note>\n");
-	store_note_save(id, body->str, "A note", "A note", "", names);
+	store_note_save(id, body->str, "A note", "A note", "", names, NULL);
 	g_string_free(body, TRUE);
 }
 

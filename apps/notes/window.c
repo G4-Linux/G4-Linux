@@ -73,7 +73,7 @@ static void tell(const char *what, const char *why)
 	gtk_widget_destroy(m);
 }
 
-static gboolean confirm(const char *what, const char *why, const char *yes)
+static gboolean confirm(const char *what, const char *why, const char *yes, int normally)
 {
 	GtkWidget *m = gtk_message_dialog_new(w.win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
@@ -83,7 +83,7 @@ static gboolean confirm(const char *what, const char *why, const char *yes)
 	gtk_dialog_add_button(GTK_DIALOG(m), _("_Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(m), yes, GTK_RESPONSE_ACCEPT);
 	add_class(b, "destructive-action");
-	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
+	gtk_dialog_set_default_response(GTK_DIALOG(m), normally);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 	return r == GTK_RESPONSE_ACCEPT;
@@ -223,20 +223,23 @@ static GtkListBoxRow *row_of_note(gint64 id)
 }
 
 static void row_fill(GtkListBoxRow *row, NoteInfo *n);
+static gboolean save_later(gpointer u);
 
-static void save_now(void)
+/* FALSE, and why: what was typed is only on the screen. */
+static gboolean try_save(GError **error)
 {
 	if (w.save_id) {
 		g_source_remove(w.save_id);
 		w.save_id = 0;
 	}
 	if (!w.dirty || !w.note)
-		return;
-	w.dirty = FALSE;
+		return TRUE;
 	g_autofree char *plain = NULL, *title = NULL, *snippet = NULL;
 	g_autoptr(GPtrArray) pics = g_ptr_array_new_with_free_func(g_free);
 	g_autofree char *body = editor_save(w.editor, &plain, &title, &snippet, pics);
-	store_note_save(w.note, body, plain, title, snippet, pics);
+	if (!store_note_save(w.note, body, plain, title, snippet, pics, error))
+		return FALSE;
+	w.dirty = FALSE;
 	/* Its row says the new title, and (sorted by when edited) moves to the top. */
 	NoteInfo *n = store_note_info(w.note);
 	GtkListBoxRow *row = row_of_note(w.note);
@@ -261,14 +264,59 @@ static void save_now(void)
 		gtk_label_set_text(GTK_LABEL(w.date), when);
 	}
 	note_info_free(n);
+	return TRUE;
 }
 
+/* Tried again each minute, and said once. */
 static gboolean save_later(gpointer u)
 {
+	static gboolean told;
 	(void)u;
 	w.save_id = 0;
-	save_now();
+	g_autoptr(GError) e = NULL;
+	if (try_save(&e)) {
+		told = FALSE;
+		return G_SOURCE_REMOVE;
+	}
+	w.save_id = g_timeout_add_seconds(60, save_later, NULL);
+	if (!told) {
+		told = TRUE;
+		tell(_("This note can’t be saved. Notes tries again every minute."), e->message);
+	}
 	return G_SOURCE_REMOVE;
+}
+
+static void save_now(void)
+{
+	if (!try_save(NULL))
+		w.save_id = g_timeout_add(200, save_later, NULL);
+}
+
+/* A note that can't be saved stays on the screen: nothing else is shown in its place. */
+static void stay(void)
+{
+	w.filling = TRUE;
+	gtk_list_box_select_row(GTK_LIST_BOX(w.notes), row_of_note(w.note));
+	w.filling = FALSE;
+	if (!w.save_id)
+		w.save_id = g_timeout_add(200, save_later, NULL);
+}
+
+/* Before Notes closes. FALSE: the note can't be saved, and somebody wants to keep it on the screen. */
+static gboolean may_close(void)
+{
+	static gboolean asking;
+	g_autoptr(GError) e = NULL;
+	if (asking || try_save(&e))
+		return !asking;
+	asking = TRUE;
+	gboolean yes = confirm(_("This note can’t be saved. Close Notes anyway?"), e->message, _("_Close Anyway"), GTK_RESPONSE_CANCEL);
+	asking = FALSE;
+	if (yes)
+		w.dirty = FALSE;
+	else if (w.win)
+		stay();
+	return yes;
 }
 
 static void on_changed(GtkTextBuffer *b, gpointer u)
@@ -398,7 +446,12 @@ static void on_note_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 		return;
 	if (row && get_id(row) == w.note)
 		return;
-	save_now();
+	g_autoptr(GError) e = NULL;
+	if (!try_save(&e)) {
+		stay();
+		tell(_("This note can’t be saved. Notes tries again every minute."), e->message);
+		return;
+	}
 	show_note(row ? get_id(row) : 0);
 }
 
@@ -424,8 +477,11 @@ static void update_buttons(void)
 
 static void show_note(gint64 id)
 {
-	if (w.save_id)
-		save_now();
+	if (!try_save(NULL)) {
+		stay();
+		update_buttons();
+		return;
+	}
 	w.note = id;
 	NoteInfo *n = id ? store_note_info(id) : NULL;
 	g_autofree char *body = n ? store_note_body(id) : NULL;
@@ -582,7 +638,7 @@ static void cmd_delete_note(void)
 	gint64 next = neighbour(w.note);
 	if (n->deleted) {
 		g_autofree char *what = g_strdup_printf(_("Delete “%s” for good?"), *n->title ? n->title : _("New Note"));
-		if (!confirm(what, _("It can’t be put back."), _("_Delete"))) {
+		if (!confirm(what, _("It can’t be put back."), _("_Delete"), GTK_RESPONSE_ACCEPT)) {
 			note_info_free(n);
 			return;
 		}
@@ -643,7 +699,7 @@ static void cmd_delete_folder(gint64 id)
 		return;
 	g_autofree char *name = store_folder_name(id);
 	g_autofree char *what = g_strdup_printf(_("Delete the folder “%s”?"), name);
-	if (!confirm(what, _("Its notes go to Recently Deleted, where they wait 30 days."), _("_Delete")))
+	if (!confirm(what, _("Its notes go to Recently Deleted, where they wait 30 days."), _("_Delete"), GTK_RESPONSE_ACCEPT))
 		return;
 	save_now();
 	store_folder_delete(id);
@@ -894,7 +950,8 @@ static void cmd_quit(void)
 void notes_quit(void)
 {
 	if (w.win) {
-		save_now();
+		if (!may_close())
+			return;
 		settings_save();
 	}
 	g_application_quit(G_APPLICATION(notes_app));
@@ -1567,7 +1624,8 @@ static void on_win_destroy(GtkWidget *wd, gpointer u)
 static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 {
 	(void)wd; (void)e; (void)u;
-	save_now();
+	if (!may_close())
+		return TRUE;
 	settings_save();
 	return FALSE;
 }

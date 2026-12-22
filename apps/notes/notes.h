@@ -52,9 +52,10 @@ NoteInfo *store_note_info(gint64 id);
 gint64 store_note_new(gint64 folder);
 char *store_note_body(gint64 id);               /* NULL: it can't be read */
 /* Save a note: its body (editor.c's format), its words for searching, the title and
- * the line under it for the list, and the names of its pictures. */
-void store_note_save(gint64 id, const char *body, const char *plain, const char *title, const char *snippet,
-		     GPtrArray *pictures);
+ * the line under it for the list, and the names of its pictures. FALSE, and why: it couldn't be, and the one kept is
+ * as it was. */
+gboolean store_note_save(gint64 id, const char *body, const char *plain, const char *title, const char *snippet,
+			 GPtrArray *pictures, GError **error);
 void store_note_pin(gint64 id, gboolean pinned);
 void store_note_move(gint64 id, gint64 folder);
 void store_note_trash(gint64 id);

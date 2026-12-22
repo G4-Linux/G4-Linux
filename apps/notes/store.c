@@ -63,13 +63,14 @@ static gboolean done(sqlite3_stmt *st)
 	return TRUE;
 }
 
-static void exec(const char *sql)
+static gboolean exec(const char *sql)
 {
 	char *err = NULL;
-	if (sqlite3_exec(db, sql, NULL, NULL, &err) != SQLITE_OK) {
-		g_printerr("g4-notes: %s\n", err ? err : "database error");
-		sqlite3_free(err);
-	}
+	if (sqlite3_exec(db, sql, NULL, NULL, &err) == SQLITE_OK)
+		return TRUE;
+	g_printerr("g4-notes: %s\n", err ? err : "database error");
+	sqlite3_free(err);
+	return FALSE;
 }
 
 static char *col_text(sqlite3_stmt *st, int i)
@@ -129,13 +130,18 @@ char *store_picture_view_path(const char *name)
 	return g_build_filename(store_dir(), "pictures", view, NULL);
 }
 
+static gboolean no_room(void)
+{
+	g_autoptr(GFile) f = g_file_new_for_path(store_dir());
+	g_autoptr(GFileInfo) i = g_file_query_filesystem_info(f, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, NULL);
+	return i && g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_FILESYSTEM_FREE) < 100 * 1024;
+}
+
 /* The notes can't be read, and why. A full disk is the likeliest: SQLite needs a little room beside the file even to
  * read it, and calls the want of it "disk I/O error". */
 static void cant_read(const char *path, GError **error)
 {
-	g_autoptr(GFile) f = g_file_new_for_path(store_dir());
-	g_autoptr(GFileInfo) i = g_file_query_filesystem_info(f, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, NULL);
-	if (i && g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_FILESYSTEM_FREE) < 100 * 1024)
+	if (no_room())
 		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_NOSPC, "%s",
 			    _("The disk is full. Make some room on it, then open Notes again. Your notes are still there."));
 	else
@@ -410,10 +416,11 @@ char *store_note_body(gint64 id)
 static void by_id(const char *sql, gint64 id);
 static void set_int(const char *sql, gint64 value, gint64 id);
 
-void store_note_save(gint64 id, const char *body, const char *plain, const char *title, const char *snippet,
-		     GPtrArray *pictures)
+gboolean store_note_save(gint64 id, const char *body, const char *plain, const char *title, const char *snippet,
+			 GPtrArray *pictures, GError **error)
 {
 	exec("BEGIN");
+	gboolean saved = FALSE;
 	sqlite3_stmt *st = prep("UPDATE notes SET body = ?, plain = ?, title = ?, snippet = ?, picture = ?, modified = ? "
 				"WHERE id = ?");
 	if (st) {
@@ -427,21 +434,32 @@ void store_note_save(gint64 id, const char *body, const char *plain, const char 
 			sqlite3_bind_null(st, 5);
 		sqlite3_bind_int64(st, 6, now());
 		sqlite3_bind_int64(st, 7, id);
-		done(st);
+		saved = done(st);
 	}
-	/* A picture that isn't in it any longer is remembered, for store_tidy(). */
-	set_int("INSERT OR REPLACE INTO taken_out (at, name) SELECT ?1, name FROM pictures WHERE note = ?2", now(), id);
-	by_id("DELETE FROM pictures WHERE note = ?", id);
-	for (guint i = 0; pictures && i < pictures->len; i++) {
-		st = prep("INSERT INTO pictures (note, name) VALUES (?, ?)");
-		if (!st)
-			break;
-		sqlite3_bind_int64(st, 1, id);
-		sqlite3_bind_text(st, 2, pictures->pdata[i], -1, SQLITE_TRANSIENT);
-		done(st);
+	if (saved) {
+		/* A picture that isn't in it any longer is remembered, for store_tidy(). */
+		set_int("INSERT OR REPLACE INTO taken_out (at, name) SELECT ?1, name FROM pictures WHERE note = ?2", now(), id);
+		by_id("DELETE FROM pictures WHERE note = ?", id);
+		for (guint i = 0; saved && pictures && i < pictures->len; i++) {
+			st = prep("INSERT INTO pictures (note, name) VALUES (?, ?)");
+			if (st) {
+				sqlite3_bind_int64(st, 1, id);
+				sqlite3_bind_text(st, 2, pictures->pdata[i], -1, SQLITE_TRANSIENT);
+			}
+			saved = st && done(st);
+		}
+		by_id("DELETE FROM taken_out WHERE name IN (SELECT name FROM pictures WHERE note = ?)", id);
+		saved = saved && exec("COMMIT");
 	}
-	by_id("DELETE FROM taken_out WHERE name IN (SELECT name FROM pictures WHERE note = ?)", id);
-	exec("COMMIT");
+	if (saved)
+		return TRUE;
+	if (no_room())
+		g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_NOSPC, _("The disk is full. Make some room on it."));
+	else
+		g_set_error_literal(error, G_FILE_ERROR, G_FILE_ERROR_FAILED, sqlite3_errmsg(db));
+	if (!sqlite3_get_autocommit(db))
+		exec("ROLLBACK");
+	return FALSE;
 }
 
 static void by_id(const char *sql, gint64 id)
