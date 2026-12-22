@@ -1,0 +1,27 @@
+grub_realloc copies what the old block held, and not 16 bytes more.
+
+A block's size counts the cell its header is in, but the copy starts after the
+header. So whenever a block had to move to grow, the 16 bytes behind it were read
+too. That does no harm in the middle of the heap. Behind the last block of a region
+there may be nothing: a PowerBook6,2 (BootROM 4.7.5f1) stopped there on its way to the
+CD's menu, with "Invalid memory access at %SRR0: 0020a2d8" (the load in
+grub_memmove). The block was one of 64 KB, at the end of the heap's largest region.
+
+GRUB has long been like this. It showed when macrisc-no-low-claim.patch made the
+heap's first region smaller: until then such a block had room in that one, and
+behind that one is GRUB's own image. QEMU's firmware (OpenBIOS) lets a program read
+memory it never claimed, so no emulated Mac stopped.
+
+--- a/grub-core/kern/mm.c
++++ b/grub-core/kern/mm.c
+@@ -716,8 +716,8 @@
+   if (! q)
+     return q;
+ 
+-  /* We've already checked that p->size < n.  */
+-  grub_memcpy (q, ptr, p->size << GRUB_MM_ALIGN_LOG2);
++  /* We've already checked that p->size < n.  (One cell of it is the header, which PTR is behind.)  */
++  grub_memcpy (q, ptr, (p->size - 1) << GRUB_MM_ALIGN_LOG2);
+   grub_free (ptr);
+   return q;
+ }
