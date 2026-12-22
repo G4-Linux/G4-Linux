@@ -497,6 +497,55 @@ static GdkPixbuf *icon_tinted(const char *name)
 	return NULL;
 }
 
+static void each_launcher(void (*fn)(const char *path, GKeyFile *k));
+
+/* The kind of program a launcher's Categories make it: our tile of that kind (g4-genre-...),
+ * or NULL. The first that fits, the particular before the general. */
+static const char *kind_of(char **categories)
+{
+	static const char *const kinds[][2] = {
+		{"Emulator", "emulator"}, {"BoardGame", "board"}, {"CardGame", "cards"}, {"Shooter", "shooter"},
+		{"StrategyGame", "strategy"}, {"AdventureGame", "adventure"}, {"RolePlaying", "adventure"},
+		{"BlocksGame", "puzzle"}, {"LogicGame", "puzzle"}, {"Game", "arcade"},
+		{"Utility", "tool"}, {"System", "tool"}, {"Settings", "tool"}, {"Development", "tool"},
+	};
+	for (guint i = 0; categories && i < G_N_ELEMENTS(kinds); i++)
+		if (g_strv_contains((const char *const *)categories, kinds[i][0]))
+			return kinds[i][1];
+	return NULL;
+}
+
+static const char *instead_file, *instead_kind;
+
+static void instead_note(const char *path, GKeyFile *k)
+{
+	(void)path;
+	g_autofree char *icon = instead_kind ? NULL : g_key_file_get_string(k, "Desktop Entry", "Icon", NULL);
+	if (g_strcmp0(icon, instead_file))
+		return;
+	g_auto(GStrv) c = g_key_file_get_string_list(k, "Desktop Entry", "Categories", NULL, NULL);
+	instead_kind = kind_of(c);
+}
+
+/* A launcher gave its picture's path (xmahjongg.gif, dosbox.ico) and that file is missing or
+ * can't be read: the icon theme's by the same name, else our tile for its kind of program. */
+static GdkPixbuf *icon_instead(const char *file)
+{
+	GtkIconTheme *t = gtk_icon_theme_get_default();
+	g_autofree char *name = g_path_get_basename(file);
+	char *dot = strrchr(name, '.');
+	if (dot && dot != name)
+		*dot = 0;
+	GdkPixbuf *p = gtk_icon_theme_load_icon(t, name, 128, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+	if (p)
+		return p;
+	instead_file = file, instead_kind = NULL;
+	each_launcher(instead_note);
+	instead_file = NULL;
+	g_autofree char *tile = instead_kind ? g_strconcat("g4-genre-", instead_kind, NULL) : NULL;
+	return tile ? gtk_icon_theme_load_icon(t, tile, 128, GTK_ICON_LOOKUP_FORCE_SIZE, NULL) : NULL;
+}
+
 static cairo_surface_t *icon_named(const char *name)
 {
 	/* The Mac's own picture if this system has it (a personal build), then the
@@ -546,6 +595,8 @@ static cairo_surface_t *icon_named(const char *name)
 		p = gdk_pixbuf_new_from_file(ours, NULL);
 	else if (name[0] != '/')
 		p = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, 128, GTK_ICON_LOOKUP_FORCE_SIZE, NULL);
+	if (!p && file)
+		p = icon_instead(file);
 	if (!p && !strcmp(name, "launchpad"))
 		return launchpad_icon();          /* (drawn, when the icon set hasn't one: launchpad.h) */
 	return p ? icon_from_pixbuf(p) : NULL;
