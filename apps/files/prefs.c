@@ -21,6 +21,7 @@
 #include "files.h"
 #include <glib/gstdio.h>
 #include <string.h>
+#include "g4tr.h"
 
 Prefs prefs;
 
@@ -244,22 +245,22 @@ char *prefs_rename_name(GtkWindow *parent, GFile *file, const char *typed)
 	char *keep, *use;
 	if (oe && ne) {
 		d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					   "Are you sure you want to change the extension from “%s” to “%s”?", oe, ne);
-		keep = g_strdup_printf("Keep %s", oe);
-		use = g_strdup_printf("Use %s", ne);
+					   _("Are you sure you want to change the extension from “%s” to “%s”?"), oe, ne);
+		keep = g_strdup_printf(_("Keep %s"), oe);
+		use = g_strdup_printf(_("Use %s"), ne);
 	} else if (oe) {
 		d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					   "Are you sure you want to remove the extension “%s”?", oe);
-		keep = g_strdup("Keep");
-		use = g_strdup("Remove");
+					   _("Are you sure you want to remove the extension “%s”?"), oe);
+		keep = g_strdup(_("Keep"));
+		use = g_strdup(_("Remove"));
 	} else {
 		d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					   "Are you sure you want to add the extension “%s” to the end of the name?", ne);
-		keep = g_strdup("Don’t Add");
-		use = g_strdup("Add");
+					   _("Are you sure you want to add the extension “%s” to the end of the name?"), ne);
+		keep = g_strdup(_("Don’t Add"));
+		use = g_strdup(_("Add"));
 	}
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-						 "If you make this change, your document may open in a different program.");
+						 _("If you make this change, your document may open in a different program."));
 	gtk_dialog_add_button(GTK_DIALOG(d), keep, GTK_RESPONSE_REJECT);
 	gtk_dialog_add_button(GTK_DIALOG(d), use, GTK_RESPONSE_ACCEPT);
 	message_ready(d, GTK_RESPONSE_REJECT);
@@ -366,7 +367,7 @@ void prefs_purge_trash(void)
 /* ---- The window ---- */
 
 static GtkWidget *pwin, *pstack, *ptab[4];
-static const char *const TABS[] = {"General", "Tags", "Sidebar", "Advanced"};
+static const char *const TABS[] = {N_("General"), N_("Tags"), N_("Sidebar"), N_("Advanced")};
 
 /* What a change touches, taken up at once by every window and the desktop. */
 enum { CH_SIDEBAR = 1, CH_VIEWS = 2, CH_SORT = 4, CH_DESKTOP = 8 };
@@ -464,8 +465,8 @@ static void on_new_window(GtkComboBox *c, gpointer u)
 	if (!id)
 		return;
 	if (!strcmp(id, "other")) {
-		GtkWidget *fc = gtk_file_chooser_dialog_new("Choose a Folder", GTK_WINDOW(pwin), GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Cancel",
-							    GTK_RESPONSE_CANCEL, "Choose", GTK_RESPONSE_ACCEPT, NULL);
+		GtkWidget *fc = gtk_file_chooser_dialog_new(_("Choose a Folder"), GTK_WINDOW(pwin), GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, _("Cancel"),
+							    GTK_RESPONSE_CANCEL, _("Choose"), GTK_RESPONSE_ACCEPT, NULL);
 		if (gtk_dialog_run(GTK_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
 			g_free(prefs.new_window);
 			prefs.new_window = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
@@ -486,15 +487,15 @@ static void on_new_window(GtkComboBox *c, gpointer u)
 static GtkWidget *page_general(void)
 {
 	GtkWidget *b = page_box();
-	gtk_box_pack_start(GTK_BOX(b), heading("Show these items on the desktop:"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), indent(desk_check("Hard disks", "HardDisks", FALSE)), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), indent(desk_check("External disks", "ExternalDisks", TRUE)), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), indent(desk_check("CDs, DVDs and iPods", "Discs", TRUE)), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), indent(desk_check("Connected servers", "Servers", TRUE)), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), heading("New Files windows show:"), FALSE, FALSE, 8);
+	gtk_box_pack_start(GTK_BOX(b), heading(_("Show these items on the desktop:")), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), indent(desk_check(_("Hard disks"), "HardDisks", FALSE)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), indent(desk_check(_("External disks"), "ExternalDisks", TRUE)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), indent(desk_check(_("CDs, DVDs and iPods"), "Discs", TRUE)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), indent(desk_check(_("Connected servers"), "Servers", TRUE)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), heading(_("New Files windows show:")), FALSE, FALSE, 8);
 	GtkWidget *c = gtk_combo_box_text_new();
 	char *hd = disk_root_name();
-	const char *names[] = {"Recents", hd, g_get_user_name(), "Desktop", "Documents", "Downloads"};
+	const char *names[] = {_("Recents"), hd, g_get_user_name(), _("Desktop"), _("Documents"), _("Downloads")};
 	for (int i = 0; i < 6; i++)
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), nw_keys[i], names[i]);
 	if (prefs.new_window && prefs.new_window[0] == '/') {
@@ -502,15 +503,15 @@ static GtkWidget *page_general(void)
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), prefs.new_window, base);
 		g_free(base);
 	}
-	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), "other", "Other…");
+	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), "other", _("Other…"));
 	gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), prefs.new_window);
 	g_free(hd);
 	g_signal_connect(c, "changed", G_CALLBACK(on_new_window), NULL);
 	gtk_widget_set_halign(c, GTK_ALIGN_START);
 	gtk_widget_set_size_request(c, 220, -1);
 	gtk_box_pack_start(GTK_BOX(b), indent(c), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), check("Open folders in tabs instead of new windows", &prefs.tabs, NULL, NULL, 0, 0), FALSE, FALSE, 10);
-	GtkWidget *n = gtk_label_new("(Command-double-click a folder, or click it with the middle button.)");
+	gtk_box_pack_start(GTK_BOX(b), check(_("Open folders in tabs instead of new windows"), &prefs.tabs, NULL, NULL, 0, 0), FALSE, FALSE, 10);
+	GtkWidget *n = gtk_label_new(_("(Command-double-click a folder, or click it with the middle button.)"));
 	gtk_label_set_xalign(GTK_LABEL(n), 0);
 	add_class(n, "pref-note");
 	gtk_box_pack_start(GTK_BOX(b), indent(n), FALSE, FALSE, 0);
@@ -532,7 +533,7 @@ static GtkWidget *page_tags(void)
 	GtkWidget *g = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(g), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(g), 18);
-	GtkWidget *h1 = heading("Tag"), *h2 = heading("In the sidebar"), *h3 = heading("In menus");
+	GtkWidget *h1 = heading(_("Tag")), *h2 = heading(_("In the sidebar")), *h3 = heading(_("In menus"));
 	gtk_grid_attach(GTK_GRID(g), h1, 0, 0, 2, 1);
 	gtk_grid_attach(GTK_GRID(g), h2, 2, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), h3, 3, 0, 1, 1);
@@ -540,7 +541,7 @@ static GtkWidget *page_tags(void)
 		GtkWidget *dot = gtk_drawing_area_new();
 		gtk_widget_set_size_request(dot, 18, 18);
 		g_signal_connect(dot, "draw", G_CALLBACK(draw_dot), GINT_TO_POINTER(t));
-		GtkWidget *name = gtk_label_new(tag_names[t]);
+		GtkWidget *name = gtk_label_new(_(tag_names[t]));
 		gtk_label_set_xalign(GTK_LABEL(name), 0);
 		GtkWidget *s = check("", NULL, NULL, &prefs.tags_side, 1u << t, CH_SIDEBAR), *m = check("", NULL, NULL, &prefs.tags_menu, 1u << t, 0);
 		gtk_widget_set_halign(s, GTK_ALIGN_CENTER);
@@ -551,7 +552,7 @@ static GtkWidget *page_tags(void)
 		gtk_grid_attach(GTK_GRID(g), m, 3, t + 1, 1, 1);
 	}
 	gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 0);
-	GtkWidget *n = gtk_label_new("The colours ticked “In menus” are the ones in an item’s context menu.");
+	GtkWidget *n = gtk_label_new(_("The colours ticked “In menus” are the ones in an item’s context menu."));
 	gtk_label_set_xalign(GTK_LABEL(n), 0);
 	gtk_label_set_line_wrap(GTK_LABEL(n), TRUE);
 	add_class(n, "pref-note");
@@ -563,40 +564,40 @@ static GtkWidget *page_sidebar(void)
 {
 	/* Two columns, so it fits a 12-inch screen: Favourites; Locations and Tags. */
 	GtkWidget *b = page_box();
-	gtk_box_pack_start(GTK_BOX(b), heading("Show these items in the sidebar:"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), heading(_("Show these items in the sidebar:")), FALSE, FALSE, 0);
 	GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 28), *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6),
 		  *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 	gtk_box_pack_start(GTK_BOX(cols), left, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(cols), right, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(b), cols, FALSE, FALSE, 4);
-	gtk_box_pack_start(GTK_BOX(left), heading("Favourites"), FALSE, FALSE, 0);
-	static const char *fav[] = {"Recents", "Applications", "Desktop", "Documents", "Downloads", NULL, "Music", "Pictures", "Videos"};
+	gtk_box_pack_start(GTK_BOX(left), heading(_("Favourites")), FALSE, FALSE, 0);
+	static const char *fav[] = {N_("Recents"), N_("Applications"), N_("Desktop"), N_("Documents"), N_("Downloads"), NULL, N_("Music"), N_("Pictures"), N_("Videos")};
 	static const guint32 favb[] = {SIDE_RECENTS, SIDE_APPS, SIDE_DESKTOP, SIDE_DOCUMENTS, SIDE_DOWNLOADS, SIDE_HOME, SIDE_MUSIC, SIDE_PICTURES, SIDE_VIDEOS};
 	for (guint i = 0; i < G_N_ELEMENTS(favb); i++)
-		gtk_box_pack_start(GTK_BOX(left), indent(check(fav[i] ? fav[i] : g_get_user_name(), NULL, &prefs.side, NULL, favb[i], CH_SIDEBAR)),
+		gtk_box_pack_start(GTK_BOX(left), indent(check(fav[i] ? _(fav[i]) : g_get_user_name(), NULL, &prefs.side, NULL, favb[i], CH_SIDEBAR)),
 				   FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(right), heading("Locations"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(right), heading(_("Locations")), FALSE, FALSE, 0);
 	char *hd = disk_root_name();
-	const char *loc[] = {hd, "External disks", "CDs, DVDs and iPods", "Connected servers", "Trash"};
+	const char *loc[] = {hd, _("External disks"), _("CDs, DVDs and iPods"), _("Connected servers"), _("Trash")};
 	const guint32 locb[] = {SIDE_HD, SIDE_EXTERNAL, SIDE_DISCS, SIDE_SERVERS, SIDE_TRASH};
 	for (guint i = 0; i < G_N_ELEMENTS(locb); i++)
 		gtk_box_pack_start(GTK_BOX(right), indent(check(loc[i], NULL, &prefs.side, NULL, locb[i], CH_SIDEBAR)), FALSE, FALSE, 0);
 	g_free(hd);
-	gtk_box_pack_start(GTK_BOX(right), heading("Tags"), FALSE, FALSE, 6);
-	gtk_box_pack_start(GTK_BOX(right), indent(check("Tags (the colours: see Tags)", NULL, &prefs.side, NULL, SIDE_TAGS, CH_SIDEBAR)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(right), heading(_("Tags")), FALSE, FALSE, 6);
+	gtk_box_pack_start(GTK_BOX(right), indent(check(_("Tags (the colours: see Tags)"), NULL, &prefs.side, NULL, SIDE_TAGS, CH_SIDEBAR)), FALSE, FALSE, 0);
 	return b;
 }
 
 static GtkWidget *page_advanced(void)
 {
 	GtkWidget *b = page_box();
-	gtk_box_pack_start(GTK_BOX(b), check("Show all filename extensions", &prefs.show_ext, NULL, NULL, 0, CH_VIEWS), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), check("Show warning before changing an extension", &prefs.warn_ext, NULL, NULL, 0, 0), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), check("Show warning before emptying the Trash", &prefs.warn_trash, NULL, NULL, 0, 0), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), check("Remove items from the Trash after 30 days", &prefs.purge_trash, NULL, NULL, 0, 0), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), heading("Keep folders on top:"), FALSE, FALSE, 8);
-	gtk_box_pack_start(GTK_BOX(b), indent(check("In windows when sorting by name", &prefs.folders_top, NULL, NULL, 0, CH_SORT)), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(b), indent(check("On Desktop", &prefs.folders_top_desk, NULL, NULL, 0, CH_DESKTOP)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), check(_("Show all filename extensions"), &prefs.show_ext, NULL, NULL, 0, CH_VIEWS), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), check(_("Show warning before changing an extension"), &prefs.warn_ext, NULL, NULL, 0, 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), check(_("Show warning before emptying the Trash"), &prefs.warn_trash, NULL, NULL, 0, 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), check(_("Remove items from the Trash after 30 days"), &prefs.purge_trash, NULL, NULL, 0, 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), heading(_("Keep folders on top:")), FALSE, FALSE, 8);
+	gtk_box_pack_start(GTK_BOX(b), indent(check(_("In windows when sorting by name"), &prefs.folders_top, NULL, NULL, 0, CH_SORT)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(b), indent(check(_("On Desktop"), &prefs.folders_top_desk, NULL, NULL, 0, CH_DESKTOP)), FALSE, FALSE, 0);
 	return b;
 }
 
@@ -615,7 +616,7 @@ static void on_tab(GtkToggleButton *b, gpointer u)
 		if (k != i)
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ptab[k]), FALSE);
 	gtk_stack_set_visible_child_name(GTK_STACK(pstack), TABS[i]);
-	gtk_window_set_title(GTK_WINDOW(pwin), TABS[i]);
+	gtk_window_set_title(GTK_WINDOW(pwin), _(TABS[i]));
 }
 
 static gboolean on_prefs_key(GtkWidget *w, GdkEventKey *e, gpointer u)
@@ -673,7 +674,7 @@ void prefs_show(GtkWindow *parent, int page)
 		ptab[i] = gtk_toggle_button_new();
 		GtkWidget *bx = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 		gtk_box_pack_start(GTK_BOX(bx), tab_icon(i), FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(bx), gtk_label_new(TABS[i]), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(bx), gtk_label_new(_(TABS[i])), FALSE, FALSE, 0);
 		gtk_container_add(GTK_CONTAINER(ptab[i]), bx);
 		gtk_widget_set_can_focus(ptab[i], FALSE);
 		g_signal_connect(ptab[i], "toggled", G_CALLBACK(on_tab), GINT_TO_POINTER(i));
@@ -681,7 +682,7 @@ void prefs_show(GtkWindow *parent, int page)
 	}
 	gtk_widget_show_all(pwin);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ptab[page]), TRUE);
-	gtk_window_set_title(GTK_WINDOW(pwin), TABS[page]);
+	gtk_window_set_title(GTK_WINDOW(pwin), _(TABS[page]));
 	gtk_window_present(GTK_WINDOW(pwin));
 }
 
@@ -766,7 +767,7 @@ static void vo_fill(VO *v)
 	int sort;
 	vo_read(v, &l, &sort);
 	gboolean desk = v->w->desk != NULL, icons = desk || v->w->mode == VIEW_ICONS;
-	char *title = desk ? g_strdup("Desktop") : g_strdup(v->w->title ? v->w->title : "Files");
+	char *title = desk ? g_strdup(_("Desktop")) : g_strdup(v->w->title ? v->w->title : _("Files"));
 	gtk_window_set_title(GTK_WINDOW(v->win), title);
 	g_free(title);
 	gtk_range_set_value(GTK_RANGE(v->size), l.icon);
@@ -781,16 +782,16 @@ static void vo_fill(VO *v)
 	gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(v->sort));
 	if (desk) {
 		const char *ids[] = {"none", "grid", "name", "kind", "date", "size", "tags"};
-		const char *names[] = {"None", "Snap to Grid", "Name", "Kind", "Date Modified", "Size", "Tags"};
+		const char *names[] = {N_("None"), N_("Snap to Grid"), N_("Name"), N_("Kind"), N_("Date Modified"), N_("Size"), N_("Tags")};
 		for (int i = 0; i < 7; i++)
-			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(v->sort), ids[i], names[i]);
+			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(v->sort), ids[i], _(names[i]));
 		gtk_combo_box_set_active_id(GTK_COMBO_BOX(v->sort), desk_sort_by(v->w->desk));
 	} else {
-		const char *names[] = {"Name", "Date Modified", "Size", "Kind"};
+		const char *names[] = {N_("Name"), N_("Date Modified"), N_("Size"), N_("Kind")};
 		for (int i = 0; i < 4; i++) {
 			char id[4];
 			snprintf(id, sizeof id, "%d", i);
-			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(v->sort), id, names[i]);
+			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(v->sort), id, _(names[i]));
 		}
 		gtk_combo_box_set_active(GTK_COMBO_BOX(v->sort), CLAMP(sort, 0, 3));
 	}
@@ -854,7 +855,7 @@ void view_options_show(Win *w)
 	gtk_widget_set_margin_bottom(b, 14);
 	gtk_container_add(GTK_CONTAINER(v->win), b);
 	GtkWidget *sr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	GtkWidget *sl = gtk_label_new("Sort By:");
+	GtkWidget *sl = gtk_label_new(_("Sort By:"));
 	add_class(sl, "vo-caption");
 	gtk_box_pack_start(GTK_BOX(sr), sl, FALSE, FALSE, 0);
 	v->sort = gtk_combo_box_text_new();
@@ -867,7 +868,7 @@ void view_options_show(Win *w)
 	GtkWidget *ib = v->icons_box;
 	gtk_box_pack_start(GTK_BOX(ib), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 	GtkWidget *sz = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	vo_row(sz, "Icon size:");
+	vo_row(sz, _("Icon size:"));
 	v->size_label = gtk_label_new("");
 	add_class(v->size_label, "vo-value");
 	gtk_box_pack_end(GTK_BOX(sz), v->size_label, FALSE, FALSE, 0);
@@ -880,7 +881,7 @@ void view_options_show(Win *w)
 	gtk_box_pack_start(GTK_BOX(s1), v->size, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(s1), glyph_new("icons", 18), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ib), s1, FALSE, FALSE, 0);
-	vo_row(ib, "Grid spacing:");
+	vo_row(ib, _("Grid spacing:"));
 	GtkWidget *s2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_box_pack_start(GTK_BOX(s2), glyph_new("grid-tight", 14), FALSE, FALSE, 0);
 	v->spacing = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 60, 4);
@@ -890,7 +891,7 @@ void view_options_show(Win *w)
 	gtk_box_pack_start(GTK_BOX(ib), s2, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ib), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
 	GtkWidget *tr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	vo_row(tr, "Text size:");
+	vo_row(tr, _("Text size:"));
 	v->text = gtk_combo_box_text_new();
 	for (int px = 10; px <= 16; px++) {
 		char t[8];
@@ -900,19 +901,19 @@ void view_options_show(Win *w)
 	gtk_box_pack_end(GTK_BOX(tr), v->text, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ib), tr, FALSE, FALSE, 0);
 	GtkWidget *lr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-	vo_row(lr, "Label position:");
-	v->bottom = gtk_radio_button_new_with_label(NULL, "Bottom");
-	v->right = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(v->bottom), "Right");
+	vo_row(lr, _("Label position:"));
+	v->bottom = gtk_radio_button_new_with_label(NULL, _("Bottom"));
+	v->right = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(v->bottom), _("Right"));
 	gtk_box_pack_start(GTK_BOX(lr), v->bottom, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(lr), v->right, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(ib), lr, FALSE, FALSE, 0);
-	v->preview = gtk_check_button_new_with_label("Show icon preview");
+	v->preview = gtk_check_button_new_with_label(_("Show icon preview"));
 	gtk_box_pack_start(GTK_BOX(ib), v->preview, FALSE, FALSE, 0);
-	v->defaults = gtk_button_new_with_label("Use as Defaults");
+	v->defaults = gtk_button_new_with_label(_("Use as Defaults"));
 	gtk_widget_set_halign(v->defaults, GTK_ALIGN_CENTER);
 	g_signal_connect(v->defaults, "clicked", G_CALLBACK(on_vo_defaults), v);
 	gtk_box_pack_start(GTK_BOX(ib), v->defaults, FALSE, FALSE, 8);
-	v->note = gtk_label_new("Icon size, spacing and labels are the Icons view’s (Command-1).");
+	v->note = gtk_label_new(_("Icon size, spacing and labels are the Icons view’s (Command-1)."));
 	add_class(v->note, "pref-note");
 	gtk_label_set_line_wrap(GTK_LABEL(v->note), TRUE);
 	gtk_label_set_max_width_chars(GTK_LABEL(v->note), 30);

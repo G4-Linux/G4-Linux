@@ -7,6 +7,7 @@
  * App Store while Files is open shows up. */
 #include "files.h"
 #include <string.h>
+#include "g4tr.h"
 
 gboolean have_pictures, have_mail, have_archive;
 static gint64 looked;
@@ -66,7 +67,7 @@ void markup_open(GtkWindow *parent, GFile *file)
 	g_ptr_array_add(argv, (char *)"--markup");
 	g_ptr_array_add(argv, (char *)"--");
 	g_ptr_array_add(argv, (char *)path);
-	run(parent, argv, "Markup couldn’t be opened.");
+	run(parent, argv, _("Markup couldn’t be opened."));
 	g_ptr_array_unref(argv);
 }
 
@@ -83,7 +84,7 @@ void pictures_open(GtkWindow *parent, GFile *file)
 	g_ptr_array_add(argv, (char *)"g4-pictures");
 	g_ptr_array_add(argv, (char *)"--");
 	g_ptr_array_add(argv, (char *)g_file_peek_path(file));
-	run(parent, argv, "Pictures couldn’t be opened.");
+	run(parent, argv, _("Pictures couldn’t be opened."));
 	g_ptr_array_unref(argv);
 }
 
@@ -111,7 +112,7 @@ void share_mail(GtkWindow *parent, GList *entries)
 	g_ptr_array_add(argv, (char *)"--attach");
 	for (GList *l = entries; l; l = l->next)
 		g_ptr_array_add(argv, (char *)g_file_peek_path(((Entry *)l->data)->file));
-	run(parent, argv, "Mail couldn’t be opened.");
+	run(parent, argv, _("Mail couldn’t be opened."));
 	g_ptr_array_unref(argv);
 }
 
@@ -127,8 +128,8 @@ static void on_mail_item(GtkMenuItem *mi, Win *w)
 GtkWidget *share_menu(Win *w, GList *entries)
 {
 	GtkWidget *menu = gtk_menu_new();
-	GtkWidget *mi = gtk_menu_item_new_with_label("Mail");
-	gtk_widget_set_tooltip_text(mi, entries && !share_can(entries) ? "Mail sends files: compress a folder first" : NULL);
+	GtkWidget *mi = gtk_menu_item_new_with_label(_("Mail"));
+	gtk_widget_set_tooltip_text(mi, entries && !share_can(entries) ? _("Mail sends files: compress a folder first") : NULL);
 	gtk_widget_set_sensitive(mi, share_can(entries));
 	g_signal_connect(mi, "activate", G_CALLBACK(on_mail_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
@@ -152,8 +153,8 @@ gboolean compress_can(Win *w, GList *entries)
 char *compress_label(GList *entries)
 {
 	guint n = g_list_length(entries);
-	return n == 1 ? g_strdup_printf("Compress “%s”", ((Entry *)entries->data)->name)
-		      : g_strdup_printf("Compress %u Items", n);
+	return n == 1 ? g_strdup_printf(_("Compress “%s”"), ((Entry *)entries->data)->name)
+		      : g_strdup_printf(_("Compress %u Items"), n);
 }
 
 /* The name Archive Utility will give the zip: "NAME.zip" for one item, "Archive.zip" for
@@ -196,6 +197,6 @@ void compress_items(Win *w, GList *entries)
 	g_ptr_array_add(argv, (char *)"--");
 	for (GList *l = entries; l; l = l->next)
 		g_ptr_array_add(argv, (char *)g_file_peek_path(((Entry *)l->data)->file));
-	run(GTK_WINDOW(w->window), argv, "Archive Utility couldn’t be opened.");
+	run(GTK_WINDOW(w->window), argv, _("Archive Utility couldn’t be opened."));
 	g_ptr_array_unref(argv);
 }

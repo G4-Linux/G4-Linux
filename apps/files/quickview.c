@@ -10,6 +10,7 @@
 #include "files.h"
 #include <glib/gstdio.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define QV_BAR_H 36             /* the bar along the top: Rotate, Markup, Share, Open */
 
@@ -32,14 +33,14 @@ static void qv_info(QuickView *q, Entry *e, const char *extra)
 	if (gdk_pixbuf_get_width(pb) > 160 || gdk_pixbuf_get_height(pb) > 160)
 		pb = icon_pixbuf(e ? e->icon : NULL, 128);
 	gtk_image_set_from_pixbuf(GTK_IMAGE(q->icon), pb);
-	gtk_label_set_text(GTK_LABEL(q->name), e ? e->name : "No items chosen");
+	gtk_label_set_text(GTK_LABEL(q->name), e ? e->name : _("No items chosen"));
 	gtk_label_set_text(GTK_LABEL(q->kind), e ? e->kind : "");
 	char *size = NULL, *date = NULL;
 	if (e && !e->is_dir)
 		size = format_size_long(e->size);
 	if (e) {
 		char *d = format_date(e->mtime);
-		date = g_strdup_printf("Modified %s", d);
+		date = g_strdup_printf(_("Modified %s"), d);
 		g_free(d);
 	}
 	gtk_label_set_text(GTK_LABEL(q->size), extra ? extra : size ? size : "");
@@ -101,7 +102,7 @@ static void load_picture(GTask *t, gpointer src, gpointer data, GCancellable *ca
 	else if (err)
 		g_task_return_error(t, err);
 	else
-		g_task_return_new_error(t, G_IO_ERROR, G_IO_ERROR_FAILED, "too big");
+		g_task_return_new_error(t, G_IO_ERROR, G_IO_ERROR_FAILED, _("too big"));
 }
 
 typedef struct {
@@ -139,7 +140,7 @@ static void picture_done(GObject *src, GAsyncResult *res, gpointer p)
 		if (pb)
 			show_pixbuf(r->q, pb);
 		else
-			gtk_label_set_text(GTK_LABEL(r->q->caption), "This picture couldn’t be shown.");
+			gtk_label_set_text(GTK_LABEL(r->q->caption), _("This picture couldn’t be shown."));
 	}
 	g_clear_error(&err);
 	g_clear_object(&pb);
@@ -165,7 +166,7 @@ static void pdf_done(GObject *src, GAsyncResult *res, gpointer p)
 		r->tmp = NULL;
 		start_picture(r->q, r2->tmp, r2);
 	} else if (req_current(r))
-		gtk_label_set_text(GTK_LABEL(r->q->caption), "This PDF couldn’t be shown.");
+		gtk_label_set_text(GTK_LABEL(r->q->caption), _("This PDF couldn’t be shown."));
 	g_clear_error(&err);
 	req_free(r);
 }
@@ -285,13 +286,13 @@ static void qv_bar(QuickView *q, Entry *e, int count)
 	g_list_free(sel);
 	char *label = NULL;
 	if (one && pictures_opens(e)) {
-		label = g_strdup("Open with Pictures");
+		label = g_strdup(_("Open with Pictures"));
 	} else if (one && !e->is_dir && e->type) {
 		GAppInfo *def = g_app_info_get_default_for_type(e->type, FALSE);
-		label = def ? g_strdup_printf("Open with %s", g_app_info_get_name(def)) : NULL;
+		label = def ? g_strdup_printf(_("Open with %s"), g_app_info_get_name(def)) : NULL;
 		g_clear_object(&def);
 	} else if (one) {
-		label = g_strdup("Open");
+		label = g_strdup(_("Open"));
 	}
 	gtk_widget_set_visible(q->b_open, label != NULL);
 	if (label)
@@ -325,7 +326,7 @@ static void qv_show(QuickView *q, Entry *e, int count)
 	g_clear_object(&q->file);
 	gtk_label_set_text(GTK_LABEL(q->caption), "");
 	if (!e) {
-		gtk_window_set_title(GTK_WINDOW(q->win), "Quick View");
+		gtk_window_set_title(GTK_WINDOW(q->win), _("Quick View"));
 		qv_bar(q, NULL, 0);
 		qv_info(q, NULL, NULL);
 		return;
@@ -334,7 +335,7 @@ static void qv_show(QuickView *q, Entry *e, int count)
 	q->mtime = e->mtime;
 	q->pdf_w = q->pdf_h = 0;
 	qv_bar(q, e, count);
-	char *title = count > 1 ? g_strdup_printf("%s (1 of %d)", e->name, count) : g_strdup(e->name);
+	char *title = count > 1 ? g_strdup_printf(_("%s (1 of %d)"), e->name, count) : g_strdup(e->name);
 	gtk_window_set_title(GTK_WINDOW(q->win), title);
 	g_free(title);
 	Req *r = g_new0(Req, 1);
@@ -493,13 +494,13 @@ gboolean quickview_open(Win *w)
 	gtk_container_add(GTK_CONTAINER(q->win), v);
 	q->bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	add_class(q->bar, "qv-bar");
-	q->b_open = gtk_button_new_with_label("Open");
+	q->b_open = gtk_button_new_with_label(_("Open"));
 	gtk_widget_set_focus_on_click(q->b_open, FALSE);
 	g_signal_connect(q->b_open, "clicked", G_CALLBACK(on_qv_open), q);
 	gtk_widget_set_no_show_all(q->b_open, TRUE);
-	q->b_share = qv_button("share", "Share", G_CALLBACK(on_qv_share), q);
-	q->b_markup = qv_button("markup", "Markup, in Pictures", G_CALLBACK(on_qv_markup), q);
-	q->b_rotate = qv_button("rotate-left", "Rotate Left", G_CALLBACK(on_qv_rotate), q);
+	q->b_share = qv_button("share", _("Share"), G_CALLBACK(on_qv_share), q);
+	q->b_markup = qv_button("markup", _("Markup, in Pictures"), G_CALLBACK(on_qv_markup), q);
+	q->b_rotate = qv_button("rotate-left", _("Rotate Left"), G_CALLBACK(on_qv_rotate), q);
 	gtk_box_pack_end(GTK_BOX(q->bar), q->b_open, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(q->bar), q->b_share, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(q->bar), q->b_markup, FALSE, FALSE, 0);

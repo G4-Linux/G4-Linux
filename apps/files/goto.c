@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define SHOWN 200         /* names listed at most */
 
@@ -296,14 +297,14 @@ static void go_now(Ask *a)
 		gboolean ours = n > 1 && !strncmp(near, home, n) && (!near[n] || near[n] == '/');
 		g_autofree char *shown = ours ? g_strconcat("~", near + n, NULL) : g_strdup(near);
 		g_autofree char *missing = g_strndup(rest, strcspn(rest, "/"));
-		g_autofree char *msg = g_strdup_printf("“%s” isn’t in “%s”.", missing, shown);
+		g_autofree char *msg = g_strdup_printf(_("“%s” isn’t in “%s”."), missing, shown);
 		say(a, msg);
 		gtk_entry_grab_focus_without_selecting(GTK_ENTRY(a->entry));
 		return;
 	}
 	gboolean dir = g_file_test(p, G_FILE_TEST_IS_DIR);
 	if (dir && g_access(p, R_OK | X_OK)) {
-		say(a, "You don’t have permission to open that folder.");
+		say(a, _("You don’t have permission to open that folder."));
 		return;
 	}
 	/* A file: its folder, with it chosen. */
@@ -350,8 +351,8 @@ void goto_folder(Win *w)
 	a->base = w->location && g_file_is_native(w->location) && !file_is_virtual(w->location) ? g_file_get_path(w->location) : NULL;
 	if (!a->base)
 		a->base = g_strdup(g_get_home_dir());
-	a->d = gtk_dialog_new_with_buttons("Go to Folder", GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-					   "Cancel", GTK_RESPONSE_CANCEL, "Go", GTK_RESPONSE_OK, NULL);
+	a->d = gtk_dialog_new_with_buttons(_("Go to Folder"), GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					   _("Cancel"), GTK_RESPONSE_CANCEL, _("Go"), GTK_RESPONSE_OK, NULL);
 	gtk_window_set_resizable(GTK_WINDOW(a->d), FALSE);
 	gtk_dialog_set_default_response(GTK_DIALOG(a->d), GTK_RESPONSE_OK);
 	a->go = gtk_dialog_get_widget_for_response(GTK_DIALOG(a->d), GTK_RESPONSE_OK);
@@ -359,11 +360,11 @@ void goto_folder(Win *w)
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(a->d));
 	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
 	gtk_box_set_spacing(GTK_BOX(box), 8);
-	GtkWidget *l = gtk_label_new_with_mnemonic("Go to the _folder:");
+	GtkWidget *l = gtk_label_new_with_mnemonic(_("Go to the _folder:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	a->entry = gtk_entry_new();
 	gtk_label_set_mnemonic_widget(GTK_LABEL(l), a->entry);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(a->entry), "~/Documents");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(a->entry), _("~/Documents"));
 	gtk_entry_set_activates_default(GTK_ENTRY(a->entry), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(a->entry), 44);
 	a->said = gtk_label_new(NULL);
@@ -373,7 +374,7 @@ void goto_folder(Win *w)
 	gtk_label_set_max_width_chars(GTK_LABEL(a->said), 44);
 	a->list = gtk_list_box_new();
 	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(a->list), TRUE);   /* (a click fills it in) */
-	atk_object_set_name(gtk_widget_get_accessible(a->list), "Names That Fit");
+	atk_object_set_name(gtk_widget_get_accessible(a->list), _("Names That Fit"));
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_IN);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

@@ -9,8 +9,9 @@
 #include "files.h"
 #include <string.h>
 #include <time.h>
+#include "g4tr.h"
 
-Entry dummy_entry = {.dummy = 1, .name = "Loading…", .base = "", .key = "", .fold = "", .kind = "", .type = ""};
+Entry dummy_entry = {.dummy = 1, .name = N_("Loading…"), .base = "", .key = "", .fold = "", .kind = "", .type = ""};
 
 /* For local folders the content type is guessed from the name only: reading every
  * file's first bytes to sniff it is too slow for a folder of thousands on a G4. The
@@ -164,13 +165,13 @@ Entry *entry_new(GFile *dir, GFileInfo *info)
 		e->icon = type_icon(e->type);
 
 	if (e->is_app)
-		e->kind = "Application";
+		e->kind = _("Application");
 	else if (e->is_link)
-		e->kind = e->is_dir ? "Alias (folder)" : "Alias";
+		e->kind = e->is_dir ? _("Alias (folder)") : _("Alias");
 	else if (e->is_dir)
-		e->kind = "Folder";
+		e->kind = _("Folder");
 	else if (e->exec)
-		e->kind = "Unix executable";
+		e->kind = _("Unix executable");
 	else
 		e->kind = kind_for_type(type);
 	e->kind = g_intern_string(e->kind);
@@ -337,11 +338,11 @@ int group_rank(const Entry *e, int group)
 
 const char *group_title(const Entry *e, int group)
 {
-	static const char *kinds[N_CATS] = {"Folders", "Applications", "Documents", "PDF Documents", "Text", "Pictures", "Music",
-					    "Videos", "Spreadsheets", "Presentations", "Archives", "Other"};
-	static const char *sizes[8] = {"More than 1 GB", "100 MB to 1 GB", "1 MB to 100 MB", "100 KB to 1 MB",
-				       "Less than 100 KB", "Zero bytes", "", "Folders"};
-	static const char *days[4] = {"Today", "Yesterday", "Previous 7 Days", "Previous 30 Days"};
+	static const char *kinds[N_CATS] = {N_("Folders"), N_("Applications"), N_("Documents"), N_("PDF Documents"), N_("Text"), N_("Pictures"), N_("Music"),
+					    N_("Videos"), N_("Spreadsheets"), N_("Presentations"), N_("Archives"), N_("Other")};
+	static const char *sizes[8] = {N_("More than 1 GB"), N_("100 MB to 1 GB"), N_("1 MB to 100 MB"), N_("100 KB to 1 MB"),
+				       N_("Less than 100 KB"), N_("Zero bytes"), "", N_("Folders")};
+	static const char *days[4] = {N_("Today"), N_("Yesterday"), N_("Previous 7 Days"), N_("Previous 30 Days")};
 	int r = group_rank(e, group);
 	switch (group) {
 	case GROUP_NAME: {
@@ -352,21 +353,21 @@ const char *group_title(const Entry *e, int group)
 		return letters[r];
 	}
 	case GROUP_KIND:
-		return kinds[MIN(r, N_CATS - 1)];
+		return _(kinds[MIN(r, N_CATS - 1)]);
 	case GROUP_SIZE:
-		return sizes[CLAMP(r, 0, 7)];
+		return r == 6 ? "" : _(sizes[CLAMP(r, 0, 7)]);   /* (_("") is the catalogue's own head) */
 	case GROUP_TAGS:
-		return r < N_TAGS ? tag_names[r] : r == N_TAGS ? "Other Tags" : "No Tags";
+		return r < N_TAGS ? _(tag_names[r]) : r == N_TAGS ? _("Other Tags") : _("No Tags");
 	case GROUP_DATE:
 		if (r < 4)
-			return days[r];
+			return _(days[r]);
 		if (r == 9999)
-			return "Long Ago";
+			return _("Long Ago");
 		if (r < 1000) {
 			/* The month's name, as the system's language has it. */
 			int m = 11 - (r - 100);
 			GDateTime *d = g_date_time_new_local(this_year, m + 1, 1, 0, 0, 0);
-			char *n = d ? g_date_time_format(d, "%B") : g_strdup("Earlier");
+			char *n = d ? g_date_time_format(d, "%OB") : g_strdup(_("Earlier"));
 			const char *t = g_intern_string(n);
 			g_free(n);
 			if (d)
@@ -686,6 +687,7 @@ static void apply(Loader *l)
 			g_hash_table_insert(l->entries, e->base, e);
 			if (e->is_dir) {
 				GtkTreeIter d;
+				dummy_entry.name = (char *)_("Loading…");
 				gtk_tree_store_insert_with_values(l->store, &d, &e->iter, -1, COL_ENTRY, &dummy_entry, -1);
 			}
 		}

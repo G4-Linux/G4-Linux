@@ -144,7 +144,7 @@ static void size_data(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m,
 	}
 	if (!e->size_text || e->size_for != e->size) {
 		g_free(e->size_text);
-		e->size_text = g_format_size(e->size);
+		e->size_text = g4_size(e->size);
 		e->size_for = e->size;
 	}
 	cached_text_set(r, e->size_text);
@@ -643,7 +643,7 @@ void list_columns_add(Win *w, GtkTreeView *tv, gboolean expanders)
 {
 	g_signal_connect(tv, "motion-notify-event", G_CALLBACK(list_hover), NULL);
 	GtkTreeViewColumn *c = gtk_tree_view_column_new();
-	gtk_tree_view_column_set_title(c, "Name");
+	gtk_tree_view_column_set_title(c, _("Name"));
 	/* Fixed widths: the first row may be a group's title, with no icon or tags to
 	 * measure them by. */
 	GtkCellRenderer *ri = gtk_cell_renderer_pixbuf_new();
@@ -673,9 +673,9 @@ void list_columns_add(Win *w, GtkTreeView *tv, gboolean expanders)
 	g_object_set_data(G_OBJECT(c), "cell", rt);
 	g_signal_connect(c, "clicked", G_CALLBACK(on_header), w);
 	gtk_tree_view_append_column(tv, c);
-	text_column(tv, "Date Modified", SORT_DATE, 170, 0, date_data, w);
-	text_column(tv, "Size", SORT_SIZE, 76, 1, size_data, w);
-	text_column(tv, "Kind", SORT_KIND, 150, 0, kind_data, w);
+	text_column(tv, _("Date Modified"), SORT_DATE, 170, 0, date_data, w);
+	text_column(tv, _("Size"), SORT_SIZE, 76, 1, size_data, w);
+	text_column(tv, _("Kind"), SORT_KIND, 150, 0, kind_data, w);
 	gtk_tree_view_set_fixed_height_mode(tv, TRUE);
 	gtk_tree_view_set_enable_search(tv, FALSE);
 	gtk_tree_view_set_rubber_banding(tv, TRUE);
@@ -863,13 +863,13 @@ static void on_rename_response(GtkDialog *d, int resp, gpointer p)
 
 void win_rename_dialog(Win *w, Entry *e)
 {
-	GtkWidget *d = gtk_dialog_new_with_buttons("Rename", GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Rename", GTK_RESPONSE_OK, NULL);
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Rename"), GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Rename"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(box), 12);
 	gtk_box_set_spacing(GTK_BOX(box), 8);
-	char *q = g_strdup_printf("A new name for “%s”:", e->name);
+	char *q = g_strdup_printf(_("A new name for “%s”:"), e->name);
 	gtk_box_pack_start(GTK_BOX(box), label_new(q, NULL, 0), FALSE, FALSE, 0);
 	g_free(q);
 	GtkWidget *en = gtk_entry_new();
@@ -927,17 +927,17 @@ void win_update_status(Win *w)
 	g_list_free(sel);
 	GString *t = g_string_new(NULL);
 	if (w->loader && !w->loader->loaded)
-		g_string_append(t, "Loading…");
+		g_string_append(t, _("Loading…"));
 	else if (n < 0) {
 		if (s)
-			g_string_append_printf(t, "%d selected", s);
+			g_string_append_printf(t, _("%d selected"), s);
 	} else if (s)
-		g_string_append_printf(t, "%d of %d selected", s, n);
+		g_string_append_printf(t, _("%d of %d selected"), s, n);
 	else
-		g_string_append_printf(t, n == 1 ? "%d item" : "%d items", n);
+		g_string_append_printf(t, P_("%d item", "%d items", n), n);
 	if (w->have_free && !file_is_trash(w->location)) {
-		char *f = g_format_size(w->free_space);
-		g_string_append_printf(t, "%s%s available", t->len ? ", " : "", f);
+		char *f = g4_size(w->free_space);
+		g_string_append_printf(t, _("%s%s available"), t->len ? ", " : "", f);
 		g_free(f);
 	}
 	gtk_label_set_text(GTK_LABEL(w->status_label), t->str);
@@ -1024,7 +1024,7 @@ static void start_load(Win *w)
 	/* Until it is read, the old folder stays in view; the status line says Loading. */
 	g_object_set_data_full(G_OBJECT(w->page), "pending-loader", l, (GDestroyNotify)loader_free);
 	win_update_status(w);
-	gtk_label_set_text(GTK_LABEL(w->status_label), "Loading…");
+	gtk_label_set_text(GTK_LABEL(w->status_label), _("Loading…"));
 }
 
 static void on_loaded(Loader *l, gpointer p)
@@ -1035,7 +1035,7 @@ static void on_loaded(Loader *l, gpointer p)
 	g_object_steal_data(G_OBJECT(w->page), "pending-loader");
 	if (l->error) {
 		char *name = file_display_name(l->dir);
-		char *msg = g_strdup_printf("The folder “%s” can’t be opened.", name);
+		char *msg = g_strdup_printf(_("The folder “%s” can’t be opened."), name);
 		show_error(GTK_WINDOW(w->window), msg, l->error->message);
 		g_free(msg);
 		g_free(name);
@@ -1285,7 +1285,7 @@ static void on_chooser_response(GtkDialog *d, int resp, gpointer p)
 			GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(GTK_WIDGET(d)));
 			GError *err = NULL;
 			if (!g_app_info_launch(a, l, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
-				show_error(gtk_window_get_transient_for(GTK_WINDOW(d)), "The program couldn’t be opened.", err->message);
+				show_error(gtk_window_get_transient_for(GTK_WINDOW(d)), _("The program couldn’t be opened."), err->message);
 				g_error_free(err);
 			}
 			g_object_unref(ctx);
@@ -1301,7 +1301,7 @@ void choose_app(GtkWindow *parent, GFile *f);
 void choose_app(GtkWindow *parent, GFile *f)
 {
 	GtkWidget *d = gtk_app_chooser_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, f);
-	gtk_window_set_title(GTK_WINDOW(d), "Open With");
+	gtk_window_set_title(GTK_WINDOW(d), _("Open With"));
 	g_signal_connect(d, "response", G_CALLBACK(on_chooser_response), g_object_ref(f));
 	gtk_widget_show(d);
 }
@@ -1321,7 +1321,7 @@ static void open_done(GObject *src, GAsyncResult *res, gpointer p)
 		    g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED))
 			choose_app(c->parent, c->file);
 		else
-			show_error(c->parent, "The document couldn’t be opened.", err->message);
+			show_error(c->parent, _("The document couldn’t be opened."), err->message);
 		g_error_free(err);
 	}
 	if (c->parent)
@@ -1336,7 +1336,7 @@ static void open_file(Win *w, Entry *e)
 	if (e->is_app) {
 		GError *err = NULL;
 		if (!g_app_info_launch(e->app, NULL, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
-			char *msg = g_strdup_printf("“%s” couldn’t be opened.", e->name);
+			char *msg = g_strdup_printf(_("“%s” couldn’t be opened."), e->name);
 			show_error(GTK_WINDOW(w->window), msg, err->message);
 			g_free(msg);
 			g_error_free(err);
@@ -1360,7 +1360,7 @@ void win_open(Win *w, GList *entries, gboolean new_window)
 		dirs += ((Entry *)l->data)->is_dir;
 	if (n > 12) {
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
-						      "Are you sure you want to open %d items?", n);
+						      _("Are you sure you want to open %d items?"), n);
 		int r = gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 		if (r != GTK_RESPONSE_OK)
@@ -1379,8 +1379,8 @@ void win_open(Win *w, GList *entries, gboolean new_window)
 				break; /* the entries are gone with the old folder */
 			}
 		} else if (file_is_trash(e->file)) {
-			show_error(GTK_WINDOW(w->window), "Items in the Trash can’t be opened.",
-				   "To use it, first drag it out of the Trash, or choose Put Back.");
+			show_error(GTK_WINDOW(w->window), _("Items in the Trash can’t be opened."),
+				   _("To use it, first drag it out of the Trash, or choose Put Back."));
 			break;
 		} else
 			open_file(w, e);
@@ -1444,18 +1444,18 @@ static void on_group_item(GtkMenuItem *mi, Win *w)
 		win_set_group(w, v);
 }
 
-static const char *group_names[N_GROUPS] = {"None", "Name", "Kind", "Date Modified", "Size", "Tags"};
+static const char *group_names[N_GROUPS] = {N_("None"), N_("Name"), N_("Kind"), N_("Date Modified"), N_("Size"), N_("Tags")};
 
 /* The Group By button's menu: how items are grouped, and how sorted within. */
 static GtkWidget *group_menu(Win *w)
 {
 	GtkWidget *menu = gtk_menu_new();
-	GtkWidget *t = gtk_menu_item_new_with_label("Group By");
+	GtkWidget *t = gtk_menu_item_new_with_label(_("Group By"));
 	gtk_widget_set_sensitive(t, FALSE);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), t);
 	GSList *grp = NULL;
 	for (int i = 0; i < N_GROUPS; i++) {
-		GtkWidget *mi = gtk_radio_menu_item_new_with_label(grp, group_names[i]);
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(grp, _(group_names[i]));
 		grp = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), w->group == i);
 		g_object_set_data(G_OBJECT(mi), "value", GINT_TO_POINTER(i));
@@ -1463,14 +1463,14 @@ static GtkWidget *group_menu(Win *w)
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	}
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-	t = gtk_menu_item_new_with_label("Sort By");
+	t = gtk_menu_item_new_with_label(_("Sort By"));
 	gtk_widget_set_sensitive(t, FALSE);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), t);
 	static const int sorts[] = {SORT_NAME, SORT_KIND, SORT_DATE, SORT_SIZE};
-	static const char *sort_names[] = {"Name", "Kind", "Date Modified", "Size"};
+	static const char *sort_names[] = {N_("Name"), N_("Kind"), N_("Date Modified"), N_("Size")};
 	GSList *sg = NULL;
 	for (int i = 0; i < 4; i++) {
-		GtkWidget *mi = gtk_radio_menu_item_new_with_label(sg, sort_names[i]);
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(sg, _(sort_names[i]));
 		sg = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), w->sort == sorts[i]);
 		g_object_set_data(G_OBJECT(mi), "value", GINT_TO_POINTER(sorts[i]));
@@ -1516,7 +1516,7 @@ static void open_with(GtkMenuItem *mi, Win *w)
 	GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(w->window));
 	GError *err = NULL;
 	if (a && files && !g_app_info_launch(a, files, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
-		show_error(GTK_WINDOW(w->window), "The program couldn’t be opened.", err->message);
+		show_error(GTK_WINDOW(w->window), _("The program couldn’t be opened."), err->message);
 		g_error_free(err);
 	}
 	g_object_unref(ctx);
@@ -1729,23 +1729,23 @@ static void menu_sep(GtkWidget *menu)
 static void desk_menu(GtkWidget *menu, Win *w)
 {
 	Desktop *d = w->desk;
-	menu_add(menu, w, "New Folder", "new-folder", TRUE);
+	menu_add(menu, w, _("New Folder"), "new-folder", TRUE);
 	menu_sep(menu);
-	menu_add(menu, w, "Get Info", "info", TRUE);
+	menu_add(menu, w, _("Get Info"), "info", TRUE);
 	if (ops_can_paste()) {
 		menu_sep(menu);
-		menu_add(menu, w, "Paste Items", "paste", TRUE);
+		menu_add(menu, w, _("Paste Items"), "paste", TRUE);
 	}
 	menu_sep(menu);
-	menu_add(menu, w, "Change Desktop Background…", "desk-wallpaper", TRUE);
+	menu_add(menu, w, _("Change Desktop Background…"), "desk-wallpaper", TRUE);
 	menu_sep(menu);
 	gboolean stacks = desk_uses_stacks(d);
-	GtkWidget *st = gtk_check_menu_item_new_with_label("Use Stacks");
+	GtkWidget *st = gtk_check_menu_item_new_with_label(_("Use Stacks"));
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(st), stacks);
 	g_object_set_data(G_OBJECT(st), "action", (gpointer) "desk-stacks");
 	g_signal_connect(st, "activate", G_CALLBACK(on_menu_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), st);
-	const char *names[] = {"None", "Snap to Grid", NULL, "Name", "Kind", "Date Modified", "Size", "Tags"};
+	const char *names[] = {N_("None"), N_("Snap to Grid"), NULL, N_("Name"), N_("Kind"), N_("Date Modified"), N_("Size"), N_("Tags")};
 	const char *keys[] = {"none", "grid", NULL, "name", "kind", "date", "size", "tags"};
 	const char *acts[] = {"desk-sort-none", "desk-sort-grid", NULL, "desk-sort-name", "desk-sort-kind", "desk-sort-date",
 			      "desk-sort-size", "desk-sort-tags"};
@@ -1758,26 +1758,26 @@ static void desk_menu(GtkWidget *menu, Win *w)
 			menu_sep(sort);
 			continue;
 		}
-		GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
+		GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, _(names[i]));
 		group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), !strcmp(desk_sort_by(d), keys[i]));
 		g_object_set_data(G_OBJECT(mi), "action", (gpointer)acts[i]);
 		g_signal_connect(mi, "activate", G_CALLBACK(on_menu_item), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(sort), mi);
 		if (cacts[i])
-			menu_add(by, w, names[i], cacts[i], TRUE);
+			menu_add(by, w, _(names[i]), cacts[i], TRUE);
 	}
-	GtkWidget *sm = gtk_menu_item_new_with_label("Sort By");
+	GtkWidget *sm = gtk_menu_item_new_with_label(_("Sort By"));
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(sm), sort);
 	gtk_widget_set_sensitive(sm, !stacks);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), sm);
 	gboolean free_places = !stacks && (!strcmp(desk_sort_by(d), "none") || !strcmp(desk_sort_by(d), "grid"));
-	menu_add(menu, w, "Clean Up", "desk-cleanup", free_places);
-	GtkWidget *cb = gtk_menu_item_new_with_label("Clean Up By");
+	menu_add(menu, w, _("Clean Up"), "desk-cleanup", free_places);
+	GtkWidget *cb = gtk_menu_item_new_with_label(_("Clean Up By"));
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(cb), by);
 	gtk_widget_set_sensitive(cb, free_places);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), cb);
-	menu_add(menu, w, "Show View Options", "view-options", TRUE);
+	menu_add(menu, w, _("Show View Options"), "view-options", TRUE);
 }
 
 static GtkWidget *build_menu(Win *w, gboolean on_items)
@@ -1791,18 +1791,18 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 	if (n && w->desk && desk_is_volume(sel->data)) {
 		/* A disk on the desktop: Open, Eject, Get Info (as Finder's). */
 		Entry *e = sel->data;
-		menu_add(menu, w, "Open", "open", TRUE);
+		menu_add(menu, w, _("Open"), "open", TRUE);
 		menu_sep(menu);
-		char *ej = g_strdup_printf("Eject “%s”", e->name);
+		char *ej = g_strdup_printf(_("Eject “%s”"), e->name);
 		GMount *m = mount_at(e->file);
 		menu_add(menu, w, ej, "eject", m != NULL);
 		g_clear_object(&m);
 		g_free(ej);
 		menu_sep(menu);
-		menu_add(menu, w, "Get Info", "info", TRUE);
+		menu_add(menu, w, _("Get Info"), "info", TRUE);
 	} else if (n) {
 		Entry *e = sel->data;
-		menu_add(menu, w, "Open", "open", TRUE);
+		menu_add(menu, w, _("Open"), "open", TRUE);
 		if (!e->is_dir && !e->is_app && !in_trash) {
 			GtkWidget *sub = gtk_menu_new();
 			GList *apps = g_app_info_get_all_for_type(e->type);
@@ -1810,7 +1810,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			int k = 0;
 			for (GList *l = apps; l && k < 14; l = l->next, k++) {
 				GAppInfo *ai = l->data;
-				char *label = def && g_app_info_equal(def, ai) ? g_strdup_printf("%s (default)", g_app_info_get_name(ai))
+				char *label = def && g_app_info_equal(def, ai) ? g_strdup_printf(_("%s (default)"), g_app_info_get_name(ai))
 									  : g_strdup(g_app_info_get_name(ai));
 				GtkWidget *mi = gtk_menu_item_new_with_label(label);
 				g_free(label);
@@ -1820,53 +1820,53 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			}
 			if (k)
 				gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-			GtkWidget *other = gtk_menu_item_new_with_label("Other…");
+			GtkWidget *other = gtk_menu_item_new_with_label(_("Other…"));
 			g_signal_connect(other, "activate", G_CALLBACK(on_open_other), w);
 			g_object_set_data_full(G_OBJECT(other), "file", g_object_ref(e->file), g_object_unref);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), other);
 			g_list_free_full(apps, g_object_unref);
 			g_clear_object(&def);
-			GtkWidget *ow = gtk_menu_item_new_with_label("Open With");
+			GtkWidget *ow = gtk_menu_item_new_with_label(_("Open With"));
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(ow), sub);
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), ow);
 		}
 		if (n == 1 && e->is_dir && !w->desk) {
-			menu_add(menu, w, "Open in New Tab", "open-tab", TRUE);
-			menu_add(menu, w, "Open in New Window", "open-window", TRUE);
+			menu_add(menu, w, _("Open in New Tab"), "open-tab", TRUE);
+			menu_add(menu, w, _("Open in New Window"), "open-window", TRUE);
 		}
 		menu_sep(menu);
 		if (in_trash) {
-			menu_add(menu, w, "Put Back", "put-back", TRUE);
-			menu_add(menu, w, "Delete Immediately…", "delete-now", TRUE);
+			menu_add(menu, w, _("Put Back"), "put-back", TRUE);
+			menu_add(menu, w, _("Delete Immediately…"), "delete-now", TRUE);
 		} else
-			menu_add(menu, w, "Move to Trash", "trash", TRUE);
+			menu_add(menu, w, _("Move to Trash"), "trash", TRUE);
 		menu_sep(menu);
-		menu_add(menu, w, "Get Info", "info", TRUE);
-		menu_add(menu, w, "Rename", "rename", n == 1 && !in_trash && !e->is_app);
+		menu_add(menu, w, _("Get Info"), "info", TRUE);
+		menu_add(menu, w, _("Rename"), "rename", n == 1 && !in_trash && !e->is_app);
 		if (compress_can(w, sel)) {
 			/* As the Mac: Compress "name", or Compress N Items (Archive Utility). */
 			char *cl = compress_label(sel);
 			menu_add(menu, w, cl, "compress", TRUE);
 			g_free(cl);
 		}
-		menu_add(menu, w, "Duplicate", "duplicate", !in_trash);
-		char *qv = n == 1 ? g_strdup_printf("Quick View “%s”", e->name) : g_strdup_printf("Quick View %d Items", n);
+		menu_add(menu, w, _("Duplicate"), "duplicate", !in_trash);
+		char *qv = n == 1 ? g_strdup_printf(_("Quick View “%s”"), e->name) : g_strdup_printf(_("Quick View %d Items"), n);
 		menu_add(menu, w, qv, "quickview", TRUE);
 		g_free(qv);
 		if (n == 1 && !in_trash && markup_can(e))
-			menu_add(menu, w, "Markup", "markup", TRUE);
+			menu_add(menu, w, _("Markup"), "markup", TRUE);
 		gboolean turn = !in_trash && n <= 100;
 		for (GList *l = sel; l && turn; l = l->next)
 			turn = ops_can_rotate(l->data);
 		if (turn)
-			menu_add(menu, w, "Rotate Left", "rotate", TRUE);
+			menu_add(menu, w, _("Rotate Left"), "rotate", TRUE);
 		if (!in_trash && share_can(sel)) {
-			GtkWidget *sh = gtk_menu_item_new_with_label("Share");
+			GtkWidget *sh = gtk_menu_item_new_with_label(_("Share"));
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(sh), share_menu(w, sel));
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), sh);
 		}
 		menu_sep(menu);
-		char *cp = n == 1 ? g_strdup_printf("Copy “%s”", e->name) : g_strdup_printf("Copy %d Items", n);
+		char *cp = n == 1 ? g_strdup_printf(_("Copy “%s”"), e->name) : g_strdup_printf(_("Copy %d Items"), n);
 		menu_add(menu, w, cp, "copy", TRUE);
 		g_free(cp);
 		gboolean taggable = !in_trash;
@@ -1877,32 +1877,32 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			menu_sep(menu);
 			if (prefs.tags_menu)     /* (the colours Preferences > Tags puts in menus) */
 				gtk_menu_shell_append(GTK_MENU_SHELL(menu), tags_menu_item(w));
-			menu_add(menu, w, "Tags…", "tags", TRUE);
+			menu_add(menu, w, _("Tags…"), "tags", TRUE);
 		}
 		GMount *m = n == 1 ? mount_at(e->file) : NULL;
 		if (m) {
 			menu_sep(menu);
-			menu_add(menu, w, "Eject", "eject", TRUE);
+			menu_add(menu, w, _("Eject"), "eject", TRUE);
 			g_object_unref(m);
 		}
 	} else if (w->desk) {
 		desk_menu(menu, w);
 	} else {
 		gboolean virt = file_is_virtual(dir);
-		menu_add(menu, w, "New Folder", "new-folder", !in_trash && !virt);
-		menu_add(menu, w, "New Tab", "new-tab", TRUE);
-		menu_add(menu, w, "Get Info", "info", !virt);
+		menu_add(menu, w, _("New Folder"), "new-folder", !in_trash && !virt);
+		menu_add(menu, w, _("New Tab"), "new-tab", TRUE);
+		menu_add(menu, w, _("Get Info"), "info", !virt);
 		menu_sep(menu);
-		menu_add(menu, w, "Paste Items", "paste", !in_trash && !virt && ops_can_paste());
+		menu_add(menu, w, _("Paste Items"), "paste", !in_trash && !virt && ops_can_paste());
 		menu_sep(menu);
 		/* View, as the Mac's View menu: the four views, Covers, the preview, the
 		 * sidebar, Group By. */
 		GtkWidget *sub = gtk_menu_new();
-		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Covers"};
+		const char *names[] = {N_("as Icons"), N_("as List"), N_("as Columns"), N_("as Gallery"), N_("as Covers")};
 		const char *acts[] = {"view0", "view1", "view2", "view3", "view4"};
 		GSList *group = NULL;
 		for (int i = 0; i < N_VIEWS; i++) {
-			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
+			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, _(names[i]));
 			group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), (int)w->mode == i);
 			g_object_set_data(G_OBJECT(mi), "action", (gpointer)acts[i]);
@@ -1910,45 +1910,45 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), mi);
 		}
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-		GtkWidget *gb = gtk_menu_item_new_with_label("Group By");
+		GtkWidget *gb = gtk_menu_item_new_with_label(_("Group By"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(gb), group_menu(w));
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gb);
-		GtkWidget *pv = gtk_menu_item_new_with_label(w->show_preview[w->mode] ? "Hide Preview" : "Show Preview");
+		GtkWidget *pv = gtk_menu_item_new_with_label(w->show_preview[w->mode] ? _("Hide Preview") : _("Show Preview"));
 		g_object_set_data(G_OBJECT(pv), "action", (gpointer) "preview");
 		g_signal_connect(pv, "activate", G_CALLBACK(on_menu_item), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), pv);
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-		GtkWidget *sbi = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? "Hide Sidebar" : "Show Sidebar");
+		GtkWidget *sbi = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? _("Hide Sidebar") : _("Show Sidebar"));
 		g_object_set_data(G_OBJECT(sbi), "action", (gpointer) "sidebar");
 		g_signal_connect(sbi, "activate", G_CALLBACK(on_menu_item), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(sub), sbi);
-		GtkWidget *view = gtk_menu_item_new_with_label("View");
+		GtkWidget *view = gtk_menu_item_new_with_label(_("View"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(view), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), view);
 		if (g_list_length(frames) > 1 || g_list_length(w->frame->tabs) > 1) {
 			GtkWidget *wsub = gtk_menu_new();
 			if (g_list_length(frames) > 1)
-				menu_add(wsub, w, "Merge All Windows", "merge", TRUE);
+				menu_add(wsub, w, _("Merge All Windows"), "merge", TRUE);
 			if (g_list_length(w->frame->tabs) > 1)
-				menu_add(wsub, w, "Move Tab to New Window", "tab-window", TRUE);
-			GtkWidget *wi = gtk_menu_item_new_with_label("Window");
+				menu_add(wsub, w, _("Move Tab to New Window"), "tab-window", TRUE);
+			GtkWidget *wi = gtk_menu_item_new_with_label(_("Window"));
 			gtk_menu_item_set_submenu(GTK_MENU_ITEM(wi), wsub);
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), wi);
 		}
-		GtkWidget *hid = gtk_check_menu_item_new_with_label("Show Hidden Files");
+		GtkWidget *hid = gtk_check_menu_item_new_with_label(_("Show Hidden Files"));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(hid), w->show_hidden);
 		g_object_set_data(G_OBJECT(hid), "action", (gpointer) "hidden");
 		g_signal_connect(hid, "activate", G_CALLBACK(on_menu_item), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), hid);
-		menu_add(menu, w, "Show View Options", "view-options", TRUE);
+		menu_add(menu, w, _("Show View Options"), "view-options", TRUE);
 		if (in_trash) {
 			menu_sep(menu);
-			menu_add(menu, w, "Empty Trash…", "empty-trash", TRUE);
+			menu_add(menu, w, _("Empty Trash…"), "empty-trash", TRUE);
 		}
 		GMount *m = mount_at(dir);
 		if (m) {
 			menu_sep(menu);
-			menu_add(menu, w, "Eject", "eject", TRUE);
+			menu_add(menu, w, _("Eject"), "eject", TRUE);
 			g_object_unref(m);
 		}
 	}
@@ -2444,7 +2444,7 @@ char *disk_root_name(void)
 		g_free(dev);
 	}
 	if (!name)
-		name = g_strdup("G4 Linux HD");
+		name = g_strdup(_("G4 Linux HD"));
 	return g_strdup(name);
 }
 
@@ -2488,7 +2488,7 @@ static void add_place(Win *w, const char *section, const char *name, GIcon *icon
 	if (mount && (g_mount_can_eject(mount) || g_mount_can_unmount(mount))) {
 		GtkWidget *b = gtk_button_new();
 		gtk_container_add(GTK_CONTAINER(b), glyph_new("eject", 11));
-		gtk_widget_set_tooltip_text(b, "Eject");
+		gtk_widget_set_tooltip_text(b, _("Eject"));
 		gtk_widget_set_focus_on_click(b, FALSE);
 		g_object_set_data_full(G_OBJECT(b), "mount", g_object_ref(mount), g_object_unref);
 		g_signal_connect(b, "clicked", G_CALLBACK(on_eject_clicked), w);
@@ -2540,18 +2540,18 @@ static void sidebar_build(Win *w)
 	g_list_free(kids);
 
 	/* Favourites first, as the Mac's Finder: Recents, Programs, then the home folders */
-	const char *fav = "Favourites", *loc = "Locations", *tagsec = "Tags";
+	const char *fav = _("Favourites"), *loc = _("Locations"), *tagsec = _("Tags");
 	/* (each one Finder Preferences > Sidebar shows) */
 	if (prefs.side & SIDE_RECENTS) {
 		GFile *rec = virtual_place(-1);
 		GIcon *ri = file_place_icon(rec, TRUE);
-		add_place(w, fav, "Recents", ri, "recents", rec, NULL, NULL);
+		add_place(w, fav, _("Recents"), ri, "recents", rec, NULL, NULL);
 		g_object_unref(ri);
 		g_object_unref(rec);
 	}
 	if ((prefs.side & SIDE_APPS) && g_file_test("/Applications", G_FILE_TEST_IS_DIR)) {
 		GIcon *ai = icon_for_names("folder-applications", "applications-other", "folder", NULL);
-		add_place_path(w, fav, "Applications", "/Applications", ai, "applications");
+		add_place_path(w, fav, _("Applications"), "/Applications", ai, "applications");
 		g_object_unref(ai);
 	}
 	static const GUserDirectory dirs[] = {G_USER_DIRECTORY_DESKTOP, G_USER_DIRECTORY_DOCUMENTS, G_USER_DIRECTORY_DOWNLOAD,
@@ -2614,7 +2614,7 @@ static void sidebar_build(Win *w)
 	if (prefs.side & SIDE_TRASH) {
 		GFile *trash = g_file_new_for_uri("trash:///");
 		GIcon *ti = icon_for_names(trash_full ? "user-trash-full" : "user-trash", "user-trash", NULL);
-		add_place(w, loc, "Trash", ti, "trash", trash, NULL, NULL);
+		add_place(w, loc, _("Trash"), ti, "trash", trash, NULL, NULL);
 		g_object_unref(ti);
 		g_object_unref(trash);
 	}
@@ -2627,7 +2627,7 @@ static void sidebar_build(Win *w)
 		GIcon *gi = file_place_icon(t, TRUE);
 		char glyph[8];
 		snprintf(glyph, sizeof glyph, "tag:%d", i);
-		add_place(w, tagsec, tag_names[i], gi, g_intern_string(glyph), t, NULL, NULL);
+		add_place(w, tagsec, _(tag_names[i]), gi, g_intern_string(glyph), t, NULL, NULL);
 		g_object_unref(gi);
 		g_object_unref(t);
 	}
@@ -2662,7 +2662,7 @@ static void on_volume_mounted(GObject *src, GAsyncResult *res, gpointer p)
 	GVolume *v = G_VOLUME(src);
 	if (!g_volume_mount_finish(v, res, &err)) {
 		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && g_list_find(windows, w))
-			show_error(GTK_WINDOW(w->window), "The disk couldn’t be opened.", err->message);
+			show_error(GTK_WINDOW(w->window), _("The disk couldn’t be opened."), err->message);
 		g_clear_error(&err);
 		return;
 	}
@@ -2727,21 +2727,21 @@ static gboolean on_side_press(GtkWidget *lb, GdkEventButton *ev, Win *w)
 		return TRUE;
 	}
 	GtkWidget *menu = gtk_menu_new();
-	GtkWidget *nt = gtk_menu_item_new_with_label("Open in New Tab");
+	GtkWidget *nt = gtk_menu_item_new_with_label(_("Open in New Tab"));
 	g_signal_connect(nt, "activate", G_CALLBACK(on_place_new_tab), w);
 	g_object_set_data_full(G_OBJECT(nt), "file", g_object_ref(p->file), g_object_unref);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), nt);
-	GtkWidget *mi = gtk_menu_item_new_with_label("Open in New Window");
+	GtkWidget *mi = gtk_menu_item_new_with_label(_("Open in New Window"));
 	g_signal_connect(mi, "activate", G_CALLBACK(on_place_new_window), w);
 	g_object_set_data_full(G_OBJECT(mi), "file", g_object_ref(p->file), g_object_unref);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	if (file_is_trash(p->file)) {
-		GtkWidget *e = gtk_menu_item_new_with_label("Empty Trash…");
+		GtkWidget *e = gtk_menu_item_new_with_label(_("Empty Trash…"));
 		g_signal_connect(e, "activate", G_CALLBACK(on_place_empty), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), e);
 	}
 	if (p->mount && (g_mount_can_eject(p->mount) || g_mount_can_unmount(p->mount))) {
-		GtkWidget *e = gtk_menu_item_new_with_label("Eject");
+		GtkWidget *e = gtk_menu_item_new_with_label(_("Eject"));
 		g_object_set_data_full(G_OBJECT(e), "mount", g_object_ref(p->mount), g_object_unref);
 		g_signal_connect(e, "activate", G_CALLBACK(on_eject_clicked), w);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), e);
@@ -3233,10 +3233,10 @@ static void on_more(GtkButton *b, Win *w)
 {
 	GtkWidget *menu = gtk_menu_new();
 	if (!gtk_widget_get_visible(w->tool_views)) {
-		const char *names[] = {"as Icons", "as List", "as Columns", "as Gallery", "as Covers"};
+		const char *names[] = {N_("as Icons"), N_("as List"), N_("as Columns"), N_("as Gallery"), N_("as Covers")};
 		GSList *group = NULL;
 		for (int i = 0; i < N_VIEWS; i++) {
-			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, names[i]);
+			GtkWidget *mi = gtk_radio_menu_item_new_with_label(group, _(names[i]));
 			group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(mi));
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), (int)w->mode == i);
 			g_object_set_data(G_OBJECT(mi), "mode", GINT_TO_POINTER(i));
@@ -3246,7 +3246,7 @@ static void on_more(GtkButton *b, Win *w)
 		menu_sep(menu);
 	}
 	if (!gtk_widget_get_visible(w->tool_group)) {
-		GtkWidget *mi = gtk_menu_item_new_with_label("Group By");
+		GtkWidget *mi = gtk_menu_item_new_with_label(_("Group By"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), group_menu(w));
 		gtk_widget_set_sensitive(mi, gtk_widget_get_sensitive(w->group_btn));
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
@@ -3255,24 +3255,24 @@ static void on_more(GtkButton *b, Win *w)
 		GList *sel = win_selected(w);
 		GtkWidget *sub = build_menu(w, sel != NULL);
 		g_list_free(sel);
-		GtkWidget *mi = gtk_menu_item_new_with_label("Action");
+		GtkWidget *mi = gtk_menu_item_new_with_label(_("Action"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 	}
 	if (have_mail && !gtk_widget_get_visible(w->tool_share)) {
 		GList *sel = win_selected(w);
-		GtkWidget *mi = gtk_menu_item_new_with_label("Share");
+		GtkWidget *mi = gtk_menu_item_new_with_label(_("Share"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(mi), share_menu(w, sel));
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 		g_list_free(sel);
 	}
 	if (!gtk_widget_get_visible(w->tool_tags)) {
 		GList *sel = win_selected(w);
-		menu_add(menu, w, "Tags…", "tags", sel != NULL);
+		menu_add(menu, w, _("Tags…"), "tags", sel != NULL);
 		g_list_free(sel);
 	}
 	menu_sep(menu);
-	GtkWidget *sb = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? "Hide Sidebar" : "Show Sidebar");
+	GtkWidget *sb = gtk_menu_item_new_with_label(gtk_widget_get_visible(w->side) ? _("Hide Sidebar") : _("Show Sidebar"));
 	g_signal_connect(sb, "activate", G_CALLBACK(on_more_sidebar), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), sb);
 	gtk_widget_show_all(menu);
@@ -3524,7 +3524,7 @@ static void frame_switch(Frame *f, Win *w)
 	f->active = w;
 	gtk_stack_set_visible_child(GTK_STACK(f->stack), w->page);
 	g_object_set_data(G_OBJECT(f->window), "win", w);
-	gtk_window_set_title(GTK_WINDOW(f->window), w->title ? w->title : "Files");
+	gtk_window_set_title(GTK_WINDOW(f->window), w->title ? w->title : _("Files"));
 	frame_tabs_changed(w);
 	view_focus(w);
 	frame_menus(f);
@@ -3586,12 +3586,12 @@ static gboolean on_tab_press(GtkWidget *b, GdkEventButton *ev, Win *t)
 	if (ev->button != 3)
 		return FALSE;
 	GtkWidget *menu = gtk_menu_new();
-	const char *labels[] = {"Close Tab", "Close Other Tabs", "Move Tab to New Window", "Merge All Windows"};
+	const char *labels[] = {N_("Close Tab"), N_("Close Other Tabs"), N_("Move Tab to New Window"), N_("Merge All Windows")};
 	const char *acts[] = {"close-tab", "close-others", "tab-window", "merge"};
 	for (int i = 0; i < 4; i++) {
 		if (i == 3 && g_list_length(frames) < 2)
 			continue;
-		GtkWidget *mi = gtk_menu_item_new_with_label(labels[i]);
+		GtkWidget *mi = gtk_menu_item_new_with_label(_(labels[i]));
 		g_object_set_data(G_OBJECT(mi), "action", (gpointer)acts[i]);
 		g_signal_connect(mi, "activate", G_CALLBACK(on_tab_menu_item), t);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
@@ -3689,7 +3689,7 @@ static void frame_tabs_changed(Win *w)
 		GtkWidget *x = gtk_button_new();
 		add_class(x, "close");
 		gtk_container_add(GTK_CONTAINER(x), label_new("×", NULL, .5));
-		gtk_widget_set_tooltip_text(x, "Close Tab (Cmd-W)");
+		gtk_widget_set_tooltip_text(x, _("Close Tab (Cmd-W)"));
 		gtk_widget_set_focus_on_click(x, FALSE);
 		g_signal_connect(x, "clicked", G_CALLBACK(on_tab_close), t);
 		gtk_box_pack_start(GTK_BOX(h), x, FALSE, FALSE, 0);
@@ -3710,7 +3710,7 @@ static void frame_tabs_changed(Win *w)
 	GtkWidget *plus = gtk_button_new();
 	add_class(plus, "new-tab");
 	gtk_container_add(GTK_CONTAINER(plus), label_new("+", NULL, .5));
-	gtk_widget_set_tooltip_text(plus, "New Tab (Cmd-T)");
+	gtk_widget_set_tooltip_text(plus, _("New Tab (Cmd-T)"));
 	gtk_widget_set_focus_on_click(plus, FALSE);
 	g_signal_connect(plus, "clicked", G_CALLBACK(on_tab_new), a);
 	gtk_box_pack_end(GTK_BOX(a->tabbar), plus, FALSE, FALSE, 4);
@@ -3977,7 +3977,7 @@ void files_menus_undo(void)
 	g_menu_remove_all(m);
 	for (int redo = 0; redo < 2; redo++) {
 		const char *what = undo_label(redo);
-		char *label = g_strdup_printf("%s%s%s", redo ? "Redo" : "Undo", what ? " " : "", what ? what : "");
+		char *label = what ? g_strdup_printf(redo ? _("Redo %s") : _("Undo %s"), what) : g_strdup(redo ? _("Redo") : _("Undo"));
 		GMenuItem *it = g_menu_item_new(label, what ? (redo ? "win.redo" : "win.undo") : "win.nothing");
 		g_menu_item_set_attribute(it, "accel", "s", redo ? "<Primary><Shift>z" : "<Primary>z");
 		g_menu_append_item(m, it);
@@ -4238,8 +4238,8 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	gtk_box_pack_start(GTK_BOX(v), tbh, FALSE, FALSE, 0);
 	GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	add_class(nav, "linked");
-	w->back_btn = tool_button("back", "Back (Cmd-[)", FALSE);
-	w->fwd_btn = tool_button("forward", "Forward (Cmd-])", FALSE);
+	w->back_btn = tool_button("back", _("Back (Cmd-[)"), FALSE);
+	w->fwd_btn = tool_button("forward", _("Forward (Cmd-])"), FALSE);
 	g_signal_connect(w->back_btn, "clicked", G_CALLBACK(on_back), w);
 	g_signal_connect(w->fwd_btn, "clicked", G_CALLBACK(on_fwd), w);
 	gtk_box_pack_start(GTK_BOX(nav), w->back_btn, FALSE, FALSE, 0);
@@ -4250,41 +4250,41 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	add_class(views, "linked");
 	add_class(views, "g4-segmented");
 	const char *glyphs[] = {"icons", "list", "columns", "gallery"};
-	const char *tips[] = {"as Icons (Cmd-1)", "as List (Cmd-2)", "as Columns (Cmd-3)", "as Gallery (Cmd-4)"};
+	const char *tips[] = {N_("as Icons (Cmd-1)"), N_("as List (Cmd-2)"), N_("as Columns (Cmd-3)"), N_("as Gallery (Cmd-4)")};
 	for (int i = 0; i < 4; i++) {
-		w->view_btn[i] = tool_button(glyphs[i], tips[i], TRUE);
+		w->view_btn[i] = tool_button(glyphs[i], _(tips[i]), TRUE);
 		g_object_set_data(G_OBJECT(w->view_btn[i]), "mode", GINT_TO_POINTER(i));
 		g_signal_connect(w->view_btn[i], "toggled", G_CALLBACK(on_view_btn), w);
 		gtk_box_pack_start(GTK_BOX(views), w->view_btn[i], FALSE, FALSE, 0);
 	}
 	gtk_box_pack_start(GTK_BOX(tb), views, FALSE, FALSE, 0);
 	w->tool_views = views;
-	w->group_btn = menu_button("group", "Group By");
+	w->group_btn = menu_button("group", _("Group By"));
 	g_signal_connect(w->group_btn, "clicked", G_CALLBACK(on_group_btn), w);
 	gtk_box_pack_start(GTK_BOX(tb), w->group_btn, FALSE, FALSE, 0);
 	w->tool_group = w->group_btn;
-	GtkWidget *act = menu_button("gear", "Action");
+	GtkWidget *act = menu_button("gear", _("Action"));
 	g_signal_connect(act, "clicked", G_CALLBACK(on_action_button), w);
 	gtk_box_pack_start(GTK_BOX(tb), act, FALSE, FALSE, 0);
 	w->tool_act = act;
 	/* Share (Mail), where Mail is installed. */
-	w->tool_share = tool_button("share", "Share", FALSE);
+	w->tool_share = tool_button("share", _("Share"), FALSE);
 	g_signal_connect(w->tool_share, "clicked", G_CALLBACK(on_share_btn), w);
 	gtk_widget_show_all(w->tool_share);
 	gtk_widget_set_no_show_all(w->tool_share, TRUE);
 	gtk_widget_set_visible(w->tool_share, have_mail);
 	gtk_box_pack_start(GTK_BOX(tb), w->tool_share, FALSE, FALSE, 0);
-	w->tags_btn = tool_button("tag", "Tags", FALSE);
+	w->tags_btn = tool_button("tag", _("Tags"), FALSE);
 	g_signal_connect(w->tags_btn, "clicked", G_CALLBACK(on_tags_btn), w);
 	gtk_box_pack_start(GTK_BOX(tb), w->tags_btn, FALSE, FALSE, 0);
 	w->tool_tags = w->tags_btn;
-	w->more_btn = tool_button("more", "More", FALSE);
+	w->more_btn = tool_button("more", _("More"), FALSE);
 	gtk_widget_show(gtk_bin_get_child(GTK_BIN(w->more_btn)));
 	g_signal_connect(w->more_btn, "clicked", G_CALLBACK(on_more), w);
 	gtk_widget_set_no_show_all(w->more_btn, TRUE);
 	gtk_box_pack_end(GTK_BOX(tb), w->more_btn, FALSE, FALSE, 0);
 	w->search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(w->search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(w->search), 4);
 	gtk_widget_set_size_request(w->search, SEARCH_FULL, -1);
 	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
@@ -4292,7 +4292,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	g_signal_connect(w->search, "stop-search", G_CALLBACK(on_search_stop), w);
 	g_signal_connect(w->search, "focus-out-event", G_CALLBACK(on_search_focus_out), w);
 	gtk_box_pack_end(GTK_BOX(tb), w->search, FALSE, FALSE, 0);
-	w->search_btn = tool_button("search", "Search (Cmd-F)", FALSE);
+	w->search_btn = tool_button("search", _("Search (Cmd-F)"), FALSE);
 	gtk_widget_show(gtk_bin_get_child(GTK_BIN(w->search_btn)));
 	g_signal_connect(w->search_btn, "clicked", G_CALLBACK(on_search_btn), w);
 	gtk_widget_set_no_show_all(w->search_btn, TRUE);
@@ -4362,7 +4362,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	gtk_widget_set_size_request(w->size_scale, 90, -1);
 	gtk_widget_set_no_show_all(w->size_scale, TRUE);
 	gtk_widget_show(w->size_scale);
-	gtk_widget_set_tooltip_text(w->size_scale, "Icon size");
+	gtk_widget_set_tooltip_text(w->size_scale, _("Icon size"));
 	gtk_widget_set_can_focus(w->size_scale, FALSE);
 	g_signal_connect(w->size_scale, "value-changed", G_CALLBACK(on_size_changed), w);
 	gtk_box_pack_end(GTK_BOX(w->status), w->size_scale, FALSE, FALSE, 0);

@@ -40,6 +40,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 GtkApplication *app;
 GList *windows;
@@ -653,7 +654,7 @@ const char *kind_for_type(const char *type)
 	char *d = g_content_type_is_unknown(type) ? NULL : g_content_type_get_description(type);
 	if (!d || !*d) {
 		g_free(d);
-		d = g_strdup("Document");
+		d = g_strdup(_("Document"));
 	}
 	/* "plain text document" -> "Plain text document" */
 	gunichar c = g_utf8_get_char(d);
@@ -718,13 +719,13 @@ char *format_date(gint64 t)
 	}
 	int dy = g_date_time_get_day_of_year(d), ny = g_date_time_get_day_of_year(now);
 	int y = g_date_time_get_year(d), yn = g_date_time_get_year(now);
-	char *time = g_date_time_format(d, "%-l:%M %p"), *r;
+	char *time = g4_date(d, G4_TIME), *r;
 	if (y == yn && dy == ny)
-		r = g_strdup_printf("Today, %s", time);
+		r = g_strdup_printf(_("Today, %s"), time);
 	else if ((y == yn && dy == ny - 1) || (y == yn - 1 && ny == 1 && g_date_time_get_month(d) == 12 && g_date_time_get_day_of_month(d) == 31))
-		r = g_strdup_printf("Yesterday, %s", time);
+		r = g_strdup_printf(_("Yesterday, %s"), time);
 	else {
-		char *day = g_date_time_format(d, "%-d %b %Y");
+		char *day = g4_date(d, G4_DAY_SHORT);
 		r = g_strdup_printf("%s, %s", day, time);
 		g_free(day);
 	}
@@ -737,20 +738,12 @@ char *format_date(gint64 t)
 /* "12 KB (12,345 bytes)" */
 char *format_size_long(guint64 n)
 {
-	char digits[32], grouped[48];
-	snprintf(digits, sizeof digits, "%" G_GUINT64_FORMAT, n);
-	int len = strlen(digits), j = 0;
-	for (int i = 0; i < len; i++) {
-		if (i && (len - i) % 3 == 0)
-			grouped[j++] = ',';
-		grouped[j++] = digits[i];
-	}
-	grouped[j] = 0;
-	char *s = g_format_size(n);
-	char *r = n < 1000 ? g_strdup_printf("%s", n == 1 ? "1 byte" : s) : g_strdup_printf("%s (%s bytes)", s, grouped);
+	g_autofree char *grouped = g4_count((long long)n);
+	char *s = g4_size(n);
+	char *r = n < 1000 ? g_strdup_printf("%s", n == 1 ? _("1 byte") : s) : g_strdup_printf(_("%s (%s bytes)"), s, grouped);
 	if (n < 1000 && n != 1) {
 		g_free(r);
-		r = g_strdup_printf("%s bytes", grouped);
+		r = g_strdup_printf(_("%s bytes"), grouped);
 	}
 	g_free(s);
 	return r;
@@ -766,7 +759,7 @@ char *file_display_name(GFile *f)
 {
 	if (file_is_virtual(f)) {
 		int t = virtual_tag(f);
-		return g_strdup(t >= 0 ? tag_names[t] : "Recents");
+		return g_strdup(t >= 0 ? _(tag_names[t]) : _("Recents"));
 	}
 	if (file_is_trash(f)) {
 		char *p = g_file_get_path(f);
@@ -774,7 +767,7 @@ char *file_display_name(GFile *f)
 		g_free(p);
 		g_autofree char *uri = g_file_get_uri(f);
 		if (root || !strcmp(uri, "trash:///"))
-			return g_strdup("Trash");
+			return g_strdup(_("Trash"));
 	}
 	GFileInfo *i = g_file_query_info(f, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME, 0, NULL, NULL);
 	char *n = NULL;
@@ -790,7 +783,7 @@ char *file_display_name(GFile *f)
 char *file_display_path(GFile *f)
 {
 	if (file_is_trash(f))
-		return g_strdup("Trash");
+		return g_strdup(_("Trash"));
 	if (file_is_virtual(f))
 		return file_display_name(f);
 	return g_file_get_parse_name(f);
@@ -848,7 +841,7 @@ void show_error(GtkWindow *parent, const char *primary, const char *secondary)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", primary);
 	if (secondary)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", secondary);
-	gtk_window_set_title(GTK_WINDOW(d), "Files");
+	gtk_window_set_title(GTK_WINDOW(d), _("Files"));
 	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
 	message_ready(d, GTK_RESPONSE_OK);
 	gtk_widget_show(d);
@@ -1159,7 +1152,7 @@ static int on_command_line(GApplication *a, GApplicationCommandLine *cl, gpointe
 		} else if (!only_files && (!strcmp(s, "--quit") || !strcmp(s, "-q"))) {
 			quit = TRUE;
 		} else if (!only_files && (!strcmp(s, "--version") || !strcmp(s, "-V"))) {
-			g_application_command_line_print(cl, "Files (G4 Linux) 1.0\n");
+			g_application_command_line_print(cl, _("Files (G4 Linux) 1.0\n"));
 			g_ptr_array_unref(files);
 			g_strfreev(argv);
 			return 0;
@@ -1298,7 +1291,7 @@ static void on_startup(GApplication *a, gpointer u)
 {
 	(void)a;
 	(void)u;
-	g_set_application_name("Files");
+	g_set_application_name(_("Files"));
 	/* Again now GTK is set up, in case it chose a class of its own from the name. */
 	gdk_set_program_class("Files");
 	g4_colour_fallback();
@@ -1324,6 +1317,7 @@ static void on_startup(GApplication *a, gpointer u)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	g4_t_start = g_get_monotonic_time();
 	gdk_set_allowed_backends("x11");
 	/* WM_CLASS ("g4-files", "Files"): the menu bar names the app from it. */

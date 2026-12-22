@@ -38,6 +38,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 /* The look (View Options, [Desktop] in files.conf): the icons' size, the grid's spacing,
  * the names' size and whether they're under the icons or at their right. */
@@ -360,16 +361,16 @@ static int stack_group(Entry *e)
 static const char *stack_name(int g)
 {
 	switch (g) {
-	case CAT_DOCUMENT: return "Documents";
-	case CAT_PDF: return "PDF Documents";
-	case CAT_PICTURE: return "Images";
-	case CAT_MUSIC: return "Music";
-	case CAT_MOVIE: return "Movies";
-	case CAT_SPREADSHEET: return "Spreadsheets";
-	case CAT_PRESENTATION: return "Presentations";
-	case CAT_ARCHIVE: return "Archives";
-	case N_CATS: return "Screenshots";
-	default: return "Other";
+	case CAT_DOCUMENT: return _("Documents");
+	case CAT_PDF: return _("PDF Documents");
+	case CAT_PICTURE: return _("Images");
+	case CAT_MUSIC: return _("Music");
+	case CAT_MOVIE: return _("Movies");
+	case CAT_SPREADSHEET: return _("Spreadsheets");
+	case CAT_PRESENTATION: return _("Presentations");
+	case CAT_ARCHIVE: return _("Archives");
+	case N_CATS: return _("Screenshots");
+	default: return _("Other");
 	}
 }
 
@@ -2318,7 +2319,7 @@ void desktop_start(void)
 
 	read_screen(d);
 	d->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(d->win), "Desktop");
+	gtk_window_set_title(GTK_WINDOW(d->win), _("Desktop"));
 	gtk_window_set_type_hint(GTK_WINDOW(d->win), GDK_WINDOW_TYPE_HINT_DESKTOP);
 	gtk_window_set_decorated(GTK_WINDOW(d->win), FALSE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(d->win), TRUE);

@@ -12,6 +12,7 @@
  */
 #include "files.h"
 #include <string.h>
+#include "g4tr.h"
 
 static GVolumeMonitor *mon;
 static gint64 since;
@@ -84,7 +85,7 @@ static void on_mounted(GObject *src, GAsyncResult *res, gpointer u)
 	if (!g_volume_mount_finish(v, res, &err)) {
 		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED)) {
 			char *name = g_volume_get_name(v);
-			char *msg = g_strdup_printf("The disk “%s” couldn’t be opened.", name);
+			char *msg = g_strdup_printf(_("The disk “%s” couldn’t be opened."), name);
 			show_error(NULL, msg, err->message);
 			g_free(msg);
 			g_free(name);

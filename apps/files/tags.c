@@ -14,8 +14,9 @@
 #include "files.h"
 #include <math.h>
 #include <string.h>
+#include "g4tr.h"
 
-const char *const tag_names[N_TAGS] = {"Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Grey"};
+const char *const tag_names[N_TAGS] = {N_("Red"), N_("Orange"), N_("Yellow"), N_("Green"), N_("Blue"), N_("Purple"), N_("Grey")};
 const guint32 tag_colours[N_TAGS] = {0xfc605c, 0xf7a43b, 0xf5cf3e, 0x5bc44c, 0x3d8ef5, 0xb36fd6, 0x9b9ba0};
 
 int tag_index(const char *name)
@@ -334,7 +335,7 @@ GtkWidget *tags_menu_item(Win *w)
 	g_object_set_data_full(G_OBJECT(mi), "dots", d, g_free);
 	GString *tip = g_string_new(NULL);
 	for (int k = 0; k < d->n; k++)
-		g_string_append_printf(tip, "%s%s", k ? ", " : "", tag_names[d->slot[k]]);
+		g_string_append_printf(tip, "%s%s", k ? ", " : "", _(tag_names[d->slot[k]]));
 	gtk_widget_set_tooltip_text(mi, tip->str);
 	g_string_free(tip, TRUE);
 	return mi;
@@ -409,7 +410,7 @@ void tags_popover(GtkWidget *relative_to, Win *w, GList *files)
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	gtk_container_set_border_width(GTK_CONTAINER(v), 8);
 	int n = g_list_length(files);
-	char *head = n == 1 ? g_strdup("Tags") : g_strdup_printf("Tags for %d items", n);
+	char *head = n == 1 ? g_strdup(_("Tags")) : g_strdup_printf(P_("Tags for %d item", "Tags for %d items", n), n);
 	GtkWidget *hl = label_new(head, "pop-title", 0);
 	g_free(head);
 	gtk_box_pack_start(GTK_BOX(v), hl, FALSE, FALSE, 2);
@@ -417,7 +418,7 @@ void tags_popover(GtkWidget *relative_to, Win *w, GList *files)
 		GtkWidget *c = gtk_check_button_new();
 		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 		gtk_box_pack_start(GTK_BOX(h), dot_widget(i), FALSE, FALSE, 0);
-		gtk_box_pack_start(GTK_BOX(h), label_new(tag_names[i], NULL, 0), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(h), label_new(_(tag_names[i]), NULL, 0), FALSE, FALSE, 0);
 		gtk_container_add(GTK_CONTAINER(c), h);
 		g_object_set_data(G_OBJECT(c), "tag", GINT_TO_POINTER(i));
 		g_signal_connect(c, "toggled", G_CALLBACK(pop_toggled), t);
@@ -473,7 +474,7 @@ static void row_sync(Row *r)
 {
 	tag_state(r->files, r->state);
 	for (int i = 0; i < N_TAGS; i++) {
-		char *tip = g_strdup_printf(r->state[i] == 2 ? "%s: click to take it off" : "%s: click to add it", tag_names[i]);
+		char *tip = g_strdup_printf(r->state[i] == 2 ? _("%s: click to take it off") : _("%s: click to add it"), _(tag_names[i]));
 		gtk_widget_set_tooltip_text(r->btn[i], tip);
 		g_free(tip);
 		gtk_widget_queue_draw(r->btn[i]);

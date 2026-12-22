@@ -20,6 +20,7 @@
 #include <math.h>
 #include <string.h>
 #include <time.h>
+#include "g4tr.h"
 
 struct Tex {
 	int T;
@@ -437,7 +438,7 @@ static void render(Covers *c, int W, int H, gboolean full)
 		PangoLayout *l = pango_cairo_create_layout(cr);
 		PangoFontDescription *fd = pango_font_description_from_string("Inter 13px");
 		pango_layout_set_font_description(l, fd);
-		pango_layout_set_text(l, c->w->loader && !c->w->loader->loaded ? "Loading…" : "No items", -1);
+		pango_layout_set_text(l, c->w->loader && !c->w->loader->loaded ? _("Loading…") : _("No items"), -1);
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
 		cairo_set_source_rgb(cr, .6, .6, .63);

@@ -16,6 +16,7 @@
  */
 #include "files.h"
 #include <string.h>
+#include "g4tr.h"
 
 #define REST_MS 150
 #define PIC_W 220
@@ -23,7 +24,7 @@
 #define TAGS_MAX 200      /* more chosen than this: their tags aren't read for the pane */
 
 enum { ROW_CREATED, ROW_MODIFIED, ROW_OPENED, ROW_DIMS, ROW_LENGTH, ROW_WHERE, ROW_SIZE, N_ROWS };
-static const char *row_names[N_ROWS] = {"Created", "Modified", "Last opened", "Dimensions", "Duration", "Where", "Size"};
+static const char *row_names[N_ROWS] = {N_("Created"), N_("Modified"), N_("Last opened"), N_("Dimensions"), N_("Duration"), N_("Where"), N_("Size")};
 
 struct Preview {
 	Win *w;
@@ -64,7 +65,7 @@ static void rows_reshow(Preview *p)
 		gtk_widget_set_visible(p->keys[r], on);
 		gtk_widget_set_visible(p->vals[r], on);
 	}
-	gtk_button_set_label(GTK_BUTTON(p->more_link), p->show_more ? "Show Less" : "Show More");
+	gtk_button_set_label(GTK_BUTTON(p->more_link), p->show_more ? _("Show Less") : _("Show More"));
 }
 
 static void on_more_link(GtkButton *b, Preview *p)
@@ -222,7 +223,7 @@ static void tags_fill(Preview *p)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	if (!p->files || p->count > TAGS_MAX) {
-		gtk_label_set_text(GTK_LABEL(p->tags_names), p->files ? "Choose fewer items to see their tags." : "");
+		gtk_label_set_text(GTK_LABEL(p->tags_names), p->files ? _("Choose fewer items to see their tags.") : "");
 		return;
 	}
 	gboolean local = TRUE;
@@ -230,7 +231,7 @@ static void tags_fill(Preview *p)
 		if (!g_file_peek_path(l->data))
 			local = FALSE;
 	if (!local) {
-		gtk_label_set_text(GTK_LABEL(p->tags_names), "Items here can’t have tags.");
+		gtk_label_set_text(GTK_LABEL(p->tags_names), _("Items here can’t have tags."));
 		return;
 	}
 	GtkWidget *ed = tags_editor(p->w, p->files);
@@ -241,7 +242,7 @@ static void tags_fill(Preview *p)
 		GFileInfo *i = g_file_query_info(p->file, TAGS_ATTR, 0, NULL, NULL);
 		char **names = tags_split(i ? g_file_info_get_attribute_string(i, TAGS_ATTR) : NULL);
 		char *joined = g_strjoinv(", ", names);
-		gtk_label_set_text(GTK_LABEL(p->tags_names), *joined ? joined : "No tags");
+		gtk_label_set_text(GTK_LABEL(p->tags_names), *joined ? joined : _("No tags"));
 		g_free(joined);
 		g_strfreev(names);
 		g_clear_object(&i);
@@ -313,7 +314,7 @@ void preview_show(Preview *p, GList *entries)
 	if (p->count == 1) {
 		show_picture(p, e);
 		gtk_label_set_text(GTK_LABEL(p->name), e->name);
-		char *size = e->is_dir ? NULL : g_format_size(e->size);
+		char *size = e->is_dir ? NULL : g4_size(e->size);
 		char *k = size ? g_strdup_printf("%s – %s", e->kind, size) : g_strdup(e->kind);
 		gtk_label_set_text(GTK_LABEL(p->kind), k);
 		g_free(k);
@@ -343,11 +344,11 @@ void preview_show(Preview *p, GList *entries)
 		}
 		GdkPixbuf *pb = icon_pixbuf(dirs ? e->icon : e->icon, p->big ? 128 : 48);
 		gtk_image_set_from_pixbuf(GTK_IMAGE(p->pic), pb);
-		char *n = g_strdup_printf("%d items", p->count);
+		char *n = g_strdup_printf(_("%d items"), p->count);
 		gtk_label_set_text(GTK_LABEL(p->name), n);
 		g_free(n);
-		char *sz = g_format_size(total);
-		char *k = dirs ? g_strdup_printf("%s, and folders", sz) : g_strdup(sz);
+		char *sz = g4_size(total);
+		char *k = dirs ? g_strdup_printf(_("%s, and folders"), sz) : g_strdup(sz);
 		gtk_label_set_text(GTK_LABEL(p->kind), k);
 		g_free(k);
 		g_free(sz);
@@ -402,7 +403,7 @@ static void on_open_with(GtkMenuItem *mi, Preview *p)
 	GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(p->box));
 	GError *err = NULL;
 	if (!g_app_info_launch(a, p->files, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
-		show_error(GTK_WINDOW(p->w->window), "The program couldn’t be opened.", err->message);
+		show_error(GTK_WINDOW(p->w->window), _("The program couldn’t be opened."), err->message);
 		g_error_free(err);
 	}
 	g_object_unref(ctx);
@@ -435,22 +436,22 @@ static void on_more(GtkButton *b, Preview *p)
 		int k = 0;
 		for (GList *l = apps; l && k < 12; l = l->next, k++) {
 			GAppInfo *ai = l->data;
-			char *label = def && g_app_info_equal(def, ai) ? g_strdup_printf("Open with %s (default)", g_app_info_get_name(ai))
-								  : g_strdup_printf("Open with %s", g_app_info_get_name(ai));
+			char *label = def && g_app_info_equal(def, ai) ? g_strdup_printf(_("Open with %s (default)"), g_app_info_get_name(ai))
+								  : g_strdup_printf(_("Open with %s"), g_app_info_get_name(ai));
 			GtkWidget *mi = gtk_menu_item_new_with_label(label);
 			g_free(label);
 			g_object_set_data_full(G_OBJECT(mi), "app", g_object_ref(ai), g_object_unref);
 			g_signal_connect(mi, "activate", G_CALLBACK(on_open_with), p);
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 		}
-		GtkWidget *o = gtk_menu_item_new_with_label("Open With Other…");
+		GtkWidget *o = gtk_menu_item_new_with_label(_("Open With Other…"));
 		g_signal_connect(o, "activate", G_CALLBACK(on_other), p);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), o);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 		g_list_free_full(apps, g_object_unref);
 		g_clear_object(&def);
 	}
-	GtkWidget *t = gtk_menu_item_new_with_label("Tags…");
+	GtkWidget *t = gtk_menu_item_new_with_label(_("Tags…"));
 	g_signal_connect(t, "activate", G_CALLBACK(on_tags_item), p);
 	gtk_widget_set_sensitive(t, g_file_peek_path(p->file) != NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), t);
@@ -505,7 +506,7 @@ Preview *preview_new(Win *w, gboolean big)
 	gtk_container_set_border_width(GTK_CONTAINER(v), 14);
 	gtk_container_add(GTK_CONTAINER(sw), v);
 
-	p->empty = label_new("No item chosen", "pane-kind", .5);
+	p->empty = label_new(_("No item chosen"), "pane-kind", .5);
 	gtk_widget_set_no_show_all(p->empty, TRUE);
 	gtk_widget_set_margin_top(p->empty, 40);
 	gtk_box_pack_start(GTK_BOX(v), p->empty, FALSE, FALSE, 0);
@@ -545,8 +546,8 @@ Preview *preview_new(Win *w, gboolean big)
 
 	/* Information */
 	GtkWidget *ih = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(ih), label_new("Information", "pane-head", 0), TRUE, TRUE, 0);
-	p->more_link = gtk_button_new_with_label("Show More");
+	gtk_box_pack_start(GTK_BOX(ih), label_new(_("Information"), "pane-head", 0), TRUE, TRUE, 0);
+	p->more_link = gtk_button_new_with_label(_("Show More"));
 	add_class(p->more_link, "link");
 	gtk_widget_set_focus_on_click(p->more_link, FALSE);
 	g_signal_connect(p->more_link, "clicked", G_CALLBACK(on_more_link), p);
@@ -557,7 +558,7 @@ Preview *preview_new(Win *w, gboolean big)
 	gtk_grid_set_column_spacing(GTK_GRID(p->grid), 10);
 	gtk_widget_set_margin_top(p->grid, 6);
 	for (int r = 0; r < N_ROWS; r++) {
-		p->keys[r] = label_new(row_names[r], "key", 0);
+		p->keys[r] = label_new(_(row_names[r]), "key", 0);
 		gtk_widget_set_valign(p->keys[r], GTK_ALIGN_START);
 		p->vals[r] = label_new("", "pane-value", 1);
 		gtk_widget_set_hexpand(p->vals[r], TRUE);
@@ -575,8 +576,8 @@ Preview *preview_new(Win *w, gboolean big)
 
 	/* Tags */
 	GtkWidget *th = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_box_pack_start(GTK_BOX(th), label_new("Tags", "pane-head", 0), TRUE, TRUE, 0);
-	GtkWidget *add = gtk_button_new_with_label("Add Tags…");
+	gtk_box_pack_start(GTK_BOX(th), label_new(_("Tags"), "pane-head", 0), TRUE, TRUE, 0);
+	GtkWidget *add = gtk_button_new_with_label(_("Add Tags…"));
 	add_class(add, "link");
 	gtk_widget_set_focus_on_click(add, FALSE);
 	g_signal_connect(add, "clicked", G_CALLBACK(on_add_tags), p);
@@ -594,19 +595,19 @@ Preview *preview_new(Win *w, gboolean big)
 	gtk_widget_set_halign(p->actions, GTK_ALIGN_CENTER);
 	gtk_widget_set_margin_bottom(p->actions, 8);
 	gtk_widget_set_margin_top(p->actions, 6);
-	p->rotate_btn = action_button("rotate-left", "Rotate Left");
-	gtk_widget_set_tooltip_text(p->rotate_btn, "Turn it a quarter to the left, without losing anything of it");
+	p->rotate_btn = action_button("rotate-left", _("Rotate Left"));
+	gtk_widget_set_tooltip_text(p->rotate_btn, _("Turn it a quarter to the left, without losing anything of it"));
 	g_signal_connect(p->rotate_btn, "clicked", G_CALLBACK(on_rotate), p);
 	gtk_widget_set_no_show_all(p->rotate_btn, TRUE);
 	gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(p->rotate_btn)));
 	gtk_box_pack_start(GTK_BOX(p->actions), p->rotate_btn, FALSE, FALSE, 0);
-	p->markup_btn = action_button("markup", "Markup");
-	gtk_widget_set_tooltip_text(p->markup_btn, "Draw, write and sign on it, crop and turn it, in Pictures");
+	p->markup_btn = action_button("markup", _("Markup"));
+	gtk_widget_set_tooltip_text(p->markup_btn, _("Draw, write and sign on it, crop and turn it, in Pictures"));
 	g_signal_connect(p->markup_btn, "clicked", G_CALLBACK(on_markup), p);
 	gtk_widget_set_no_show_all(p->markup_btn, TRUE);
 	gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(p->markup_btn)));
 	gtk_box_pack_start(GTK_BOX(p->actions), p->markup_btn, FALSE, FALSE, 0);
-	GtkWidget *more = action_button("more-actions", "More…");
+	GtkWidget *more = action_button("more-actions", _("More…"));
 	g_signal_connect(more, "clicked", G_CALLBACK(on_more), p);
 	gtk_box_pack_start(GTK_BOX(p->actions), more, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(p->box), p->actions, FALSE, FALSE, 0);

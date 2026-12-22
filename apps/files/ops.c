@@ -57,6 +57,7 @@
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 const GtkTargetEntry uri_targets[] = {{"text/uri-list", 0, 0}};
 const int n_uri_targets = 1;
@@ -155,7 +156,7 @@ static GFile *unique_child(GFile *dir, const char *name, gboolean is_dir, gboole
 	split_ext(name, is_dir, &stem, &ext);
 	GFile *f = NULL;
 	for (int n = 1; n < 100000; n++) {
-		char *cand = copy ? (n == 1 ? g_strdup_printf("%s copy%s", stem, ext) : g_strdup_printf("%s copy %d%s", stem, n, ext))
+		char *cand = copy ? (n == 1 ? g_strdup_printf(_("%s copy%s"), stem, ext) : g_strdup_printf(_("%s copy %d%s"), stem, n, ext))
 				  : g_strdup_printf("%s %d%s", stem, n + 1, ext);
 		f = g_file_get_child_for_display_name(dir, cand, NULL);
 		if (!f)
@@ -493,7 +494,7 @@ static gboolean carry_appledouble(Job *j, GFile *from, const char *info, GFile *
 		g_unlink(info);
 	if (!ok) {
 		char *name = item_name(dst);
-		add_error(j, "“%s” lost its classic Mac details (its resource fork, type and creator): %s", name, err->message);
+		add_error(j, _("“%s” lost its classic Mac details (its resource fork, type and creator): %s"), name, err->message);
 		g_free(name);
 		g_error_free(err);
 	}
@@ -640,38 +641,43 @@ static char *explain(Job *j, const GError *e, const char *name)
 	if (e->domain == G_IO_ERROR)
 		switch (e->code) {
 		case G_IO_ERROR_NO_SPACE:
-			return g_strdup("the disk is full.");
+			return g_strdup(_("the disk is full."));
 		case G_IO_ERROR_PERMISSION_DENIED:
-			return g_strdup("you don’t have permission.");
+			return g_strdup(_("you don’t have permission."));
 		case G_IO_ERROR_READ_ONLY:
-			return g_strdup("the disk can only be read, not changed.");
+			return g_strdup(_("the disk can only be read, not changed."));
 		case G_IO_ERROR_NOT_FOUND:
-			return g_strdup("it isn’t there any more.");
+			return g_strdup(_("it isn’t there any more."));
 		case G_IO_ERROR_FILENAME_TOO_LONG:
-			return g_strdup("its name is too long for that disk.");
+			return g_strdup(_("its name is too long for that disk."));
 		case G_IO_ERROR_NOT_MOUNTED:
-			return g_strdup("the disk was disconnected.");
+			return g_strdup(_("the disk was disconnected."));
 		case G_IO_ERROR_TIMED_OUT:
 		case G_IO_ERROR_CONNECTION_CLOSED:
 		case G_IO_ERROR_HOST_UNREACHABLE:
 		case G_IO_ERROR_NETWORK_UNREACHABLE:
-			return g_strdup("the connection to the server was lost.");
+			return g_strdup(_("the connection to the server was lost."));
 		case G_IO_ERROR_INVALID_ARGUMENT:
 		case G_IO_ERROR_INVALID_FILENAME:
 			if (j->dest_dos && (strpbrk(name, "\\:*?\"<>|") || g_str_has_suffix(name, ".") || g_str_has_suffix(name, " ")))
-				return g_strdup("that disk’s format (FAT or exFAT) can’t have \\ : * ? \" < > or | in a name. Rename it, then try again.");
+				return g_strdup(_("that disk’s format (FAT or exFAT) can’t have \\ : * ? \" < > or | in a name. Rename it, then try again."));
 			break;
 		}
 	return g_strdup(e->message);
 }
 
-/* Said of one item, and the job goes on. Many alike would make a wall of words: ten. */
+/* Said of one item (WHAT is one of the sentences below), and the job goes on. Many alike would make a wall of words: ten. */
+#define NOT_COPIED N_("“%s” couldn’t be copied: %s")
+#define NOT_MOVED N_("“%s” couldn’t be moved: %s")
+#define NOT_TRASHED N_("“%s” couldn’t be moved to the Trash: %s")
+#define NOT_PUT_BACK N_("“%s” couldn’t be put back: %s")
+#define NOT_DELETED N_("“%s” couldn’t be deleted: %s")
 static void item_error(Job *j, const char *name, const char *what, const GError *e)
 {
 	if (++j->n_errors > 10)
 		return;
 	char *why = explain(j, e, name);
-	add_error(j, "“%s” couldn’t be %s: %s", name, what, why);
+	add_error(j, _(what), name, why);
 	g_free(why);
 }
 
@@ -1168,7 +1174,7 @@ static gboolean mac_disk_listed(const char *what, const char *id)
  * Mac has had since (a Mac leaves one of these folders on each disk it can write to). */
 static gboolean mac_disk_ours(const char *root, const char *id)
 {
-	static const char *const mac[] = {".fseventsd", ".Spotlight-V100", ".Trashes", ".DS_Store", "Desktop DB", "TheVolumeSettingsFolder"};
+	static const char *const mac[] = {".fseventsd", ".Spotlight-V100", ".Trashes", ".DS_Store", "Desktop DB", "TheVolumeSettingsFolder"};   /* no-tr */
 	char *p = g_build_filename(root, "g4linux", "root.sfs", NULL);
 	gboolean ours = !access(p, F_OK);
 	g_free(p);
@@ -1206,8 +1212,8 @@ static void mac_note(Job *j)
 {
 	if (!j->mac_name)
 		return;
-	char *n = g_strdup_printf("“%s” was copied to “%s”, but G4 Linux can’t see whether it has a hidden part (a resource fork), which old Mac "
-				  "programs and fonts need. Keep the original disk until you’ve checked them.", j->mac_name, j->mac_disk);
+	char *n = g_strdup_printf(_("“%s” was copied to “%s”, but G4 Linux can’t see whether it has a hidden part (a resource fork), which old Mac "
+				  "programs and fonts need. Keep the original disk until you’ve checked them."), j->mac_name, j->mac_disk);
 	add_note(j, n);
 	g_free(n);
 	char *file = mac_disks_file(), *dir = g_path_get_dirname(file);
@@ -1400,8 +1406,8 @@ static gboolean copy_file(Job *j, GFile *src, GFile *dst, goffset size, GFileCop
 {
 	if (j->dest_fat && size > 0xffffffffLL) {
 		g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_FAILED,
-				    "it is bigger than 4 GB, the most a file can be on that disk (its format is FAT). "
-				    "Erased as exFAT in Disk Utility, the disk can hold it.");
+				    _("it is bigger than 4 GB, the most a file can be on that disk (its format is FAT). "
+				    "Erased as exFAT in Disk Utility, the disk can hold it."));
 		return FALSE;
 	}
 	GFileType there = g_file_query_file_type(dst, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL);
@@ -1464,7 +1470,7 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 				ok = FALSE;
 			} else {
 				char *name = item_name(kids->pdata[i]);
-				item_error(j, name, "copied", e);
+				item_error(j, name, NOT_COPIED, e);
 				g_free(name);
 				g_error_free(e);
 			}
@@ -1808,7 +1814,7 @@ static gboolean trash_noted(Job *j, GFile *f, GError **err)
 		m = mount_in(j, f, FALSE);
 	if (m) {
 		char *b = g_filename_display_basename(m);
-		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "another disk, “%s”, is connected there. Eject it first.", b);
+		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, _("another disk, “%s”, is connected there. Eject it first."), b);
 		g_free(b);
 		return FALSE;
 	}
@@ -1820,7 +1826,7 @@ static gboolean trash_noted(Job *j, GFile *f, GError **err)
 		/* Its companion with it, to come back with it on Put Back. */
 		if (ad && !g_file_trash(ad, NULL, NULL)) {
 			char *name = item_name(f);
-			add_error(j, "“%s” went to the Trash, but its classic Mac details (its “._” file) couldn’t, and were left where it was.", name);
+			add_error(j, _("“%s” went to the Trash, but its classic Mac details (its “._” file) couldn’t, and were left where it was."), name);
 			g_free(name);
 		}
 	}
@@ -1885,10 +1891,10 @@ static void settle_one(Job *j, Pending *p, int *kept)
 		g_clear_object(&to);
 	}
 	if (!gone && !bare && ++*kept <= 5) {
-		char *n = g_strdup_printf(!p->whole ? "“%s” is still where it was, whole, because not everything in it could be copied."
-					  : !flushed ? "“%s” is still where it was, because the disk didn’t confirm it has the copy."
-					  : !same ? "“%s” was copied, but the original is still where it was: it was changed meanwhile, or can’t be removed."
-					  : "“%s” was copied, but not all of the original could be taken away.", p->name);
+		char *n = g_strdup_printf(!p->whole ? _("“%s” is still where it was, whole, because not everything in it could be copied.")
+					  : !flushed ? _("“%s” is still where it was, because the disk didn’t confirm it has the copy.")
+					  : !same ? _("“%s” was copied, but the original is still where it was: it was changed meanwhile, or can’t be removed.")
+					  : _("“%s” was copied, but not all of the original could be taken away."), p->name);
 		add_note(j, n);
 		g_free(n);
 	}
@@ -1915,7 +1921,7 @@ static void settle(Job *j)
 	for (guint i = 0; i < j->settle->len; i++)
 		settle_one(j, j->settle->pdata[i], &kept);
 	if (kept > 5) {
-		char *n = g_strdup_printf("%d more originals are still where they were.", kept - 5);
+		char *n = g_strdup_printf(_("%d more originals are still where they were."), kept - 5);
 		add_note(j, n);
 		g_free(n);
 	}
@@ -1926,18 +1932,18 @@ static void settle(Job *j)
 static void say_bare(Job *j)
 {
 	static const char *const one[] = {
-		"“%s” was copied to “%s”, but the original is still where it was, because its tags or Mac details can’t be kept there.",
-		"“%s” was copied to “%s”, but the original is still on the Mac disk: G4 Linux can’t see whether it has a hidden part "
-		"(a resource fork), which old Mac programs and fonts need.",
+		N_("“%s” was copied to “%s”, but the original is still where it was, because its tags or Mac details can’t be kept there."),
+		N_("“%s” was copied to “%s”, but the original is still on the Mac disk: G4 Linux can’t see whether it has a hidden part "
+		"(a resource fork), which old Mac programs and fonts need."),
 	}, *const many[] = {
-		"%d items were copied to “%s”, but the originals are still where they were, because their tags or Mac details can’t be kept there.",
-		"%d items were copied to “%s”, but the originals are still on the Mac disk: G4 Linux can’t see whether they have a hidden part "
-		"(a resource fork), which old Mac programs and fonts need.",
+		N_("%d items were copied to “%s”, but the originals are still where they were, because their tags or Mac details can’t be kept there."),
+		N_("%d items were copied to “%s”, but the originals are still on the Mac disk: G4 Linux can’t see whether they have a hidden part "
+		"(a resource fork), which old Mac programs and fonts need."),
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(j->bare); i++) {
 		if (!j->bare[i].n)
 			continue;
-		char *n = j->bare[i].n == 1 ? g_strdup_printf(one[i], j->bare[i].name, j->bare[i].disk)
+		char *n = j->bare[i].n == 1 ? g_strdup_printf(_(one[i]), j->bare[i].name, j->bare[i].disk)
 					    : g_strdup_printf(many[i], j->bare[i].n, j->bare[i].disk);
 		add_note(j, n);
 		g_free(n);
@@ -1963,7 +1969,7 @@ static void merge_tree(Job *j, GFile *src, GFile *dst, gboolean move)
 	GPtrArray *kids = children_of(src, j->cancel, &err);
 	if (!kids) {
 		char *name = item_name(src);
-		item_error(j, name, move ? "moved" : "copied", err);
+		item_error(j, name, move ? NOT_MOVED : NOT_COPIED, err);
 		g_free(name);
 		g_error_free(err);
 		return;
@@ -2031,12 +2037,12 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 	 * Trash, and a move would take away what it had just "copied". */
 	gboolean itself = same_item(src, dst);
 	if (itself)
-		add_error(j, "“%s” is already there: both are the same item.", name);
+		add_error(j, _("“%s” is already there: both are the same item."), name);
 	else if (mounted)
-		add_error(j, "“%s” is a disk, so it can’t be moved. Copy it instead.", name);
+		add_error(j, _("“%s” is a disk, so it can’t be moved. Copy it instead."), name);
 	else if (move && dst_dir && !ops_same_fs(src, dst_dir) && (mounted = mount_in(j, src, FALSE))) {
 		char *b = g_filename_display_basename(mounted);
-		add_error(j, "“%s” can’t be moved to another disk, because the disk “%s” is connected inside it. Eject “%s” first.", name, b, b);
+		add_error(j, _("“%s” can’t be moved to another disk, because the disk “%s” is connected inside it. Eject “%s” first."), name, b, b);
 		g_free(b);
 	}
 	for (; !mounted && !itself;) {
@@ -2069,7 +2075,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 				}
 				/* (the same folder mounted twice is one disk to ops_same_fs, two to rename) */
 				if (move && mount_in(j, src, FALSE))
-					err = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_FAILED, "another disk is connected inside it. Eject it first.");
+					err = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_FAILED, _("another disk is connected inside it. Eject it first."));
 				else
 					ok = copy_whole(j, src, dst, overwrite, &err);
 			}
@@ -2109,7 +2115,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 		}
 		if (is_fatal(err)) {            /* stopped, or the disk is full or gone */
 			if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-				item_error(j, name, move ? "moved" : "copied", err);
+				item_error(j, name, move ? NOT_MOVED : NOT_COPIED, err);
 				g_cancellable_cancel(j->cancel);        /* (the rest would fail alike) */
 			}
 			g_error_free(err);
@@ -2141,7 +2147,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 			}
 			if (inside) {
 				/* The one there would go to the Trash with this one in it. */
-				add_error(j, "“%s” can’t replace “%s” or be merged with it, because it is inside it. Choose Keep Both, or move it somewhere else first.", name, name);
+				add_error(j, _("“%s” can’t replace “%s” or be merged with it, because it is inside it. Choose Keep Both, or move it somewhere else first."), name, name);
 				break;
 			}
 			if (a == ASK_MERGE) {
@@ -2169,12 +2175,12 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 				overwrite = TRUE;
 				continue;
 			}
-			add_error(j, "“%s” couldn’t be replaced: %s", name,
-				  no_trash ? "the disk has no Trash to keep the old one in, so both were left as they were." : te->message);
+			add_error(j, _("“%s” couldn’t be replaced: %s"), name,
+				  no_trash ? _("the disk has no Trash to keep the old one in, so both were left as they were.") : te->message);
 			g_clear_error(&te);
 			break;
 		}
-		item_error(j, name, move ? "moved" : "copied", err);
+		item_error(j, name, move ? NOT_MOVED : NOT_COPIED, err);
 		g_error_free(err);
 		break;
 	}
@@ -2205,11 +2211,11 @@ static void run_step(Job *j, Step *s)
 	}
 	if (s->kind == STEP_TRASH) {
 		if (!g_file_query_exists(s->a, NULL))
-			add_error(j, "“%s” isn’t there any more.", name);
+			add_error(j, _("“%s” isn’t there any more."), name);
 		else if (!still_item(s->a, &s->which))
-			add_error(j, "“%s” was left where it is, because it isn’t the same item any more.", name);
+			add_error(j, _("“%s” was left where it is, because it isn’t the same item any more."), name);
 		else if (!trash_noted(j, s->a, &err)) {
-			item_error(j, name, "moved to the Trash", err);
+			item_error(j, name, NOT_TRASHED, err);
 			g_error_free(err);
 		}
 		g_free(name);
@@ -2223,14 +2229,14 @@ static void run_step(Job *j, Step *s)
 	}
 	GFile *dir = g_file_get_parent(to);
 	if (!from || !g_file_query_exists(from, NULL))
-		add_error(j, s->kind == STEP_RESTORE ? "“%s” isn’t in the Trash any more." : "“%s” isn’t there any more.", name);
+		add_error(j, s->kind == STEP_RESTORE ? _("“%s” isn’t in the Trash any more.") : _("“%s” isn’t there any more."), name);
 	else if (s->kind == STEP_MOVE && !still_item(from, &s->which))
-		add_error(j, "“%s” was left where it is, because it isn’t the same item any more.", name);
+		add_error(j, _("“%s” was left where it is, because it isn’t the same item any more."), name);
 	else if (!dir || !g_file_query_exists(dir, NULL))
-		add_error(j, "“%s” couldn’t go back, because the folder it was in is gone.", name);
+		add_error(j, _("“%s” couldn’t go back, because the folder it was in is gone."), name);
 	else if (g_file_query_file_type(to, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) != G_FILE_TYPE_UNKNOWN) {
 		char *tn = item_name(to);
-		add_error(j, "“%s” couldn’t go back, because there is now another item named “%s” there.", name, tn);
+		add_error(j, _("“%s” couldn’t go back, because there is now another item named “%s” there."), name, tn);
 		g_free(tn);
 	} else if (s->kind == STEP_MOVE)
 		transfer(j, from, to, TRUE);
@@ -2248,7 +2254,7 @@ static void run_step(Job *j, Step *s)
 		g_clear_object(&ad);
 		g_free(ad_info);
 	} else {
-		item_error(j, name, "put back", err);
+		item_error(j, name, NOT_PUT_BACK, err);
 		g_error_free(err);
 	}
 	if (s->kind == STEP_RESTORE)
@@ -2272,7 +2278,7 @@ static void delete_tree(Job *j, GFile *f)
 		g_clear_object(&i);
 		if (mount) {
 			char *name = item_name(f);
-			add_error(j, "“%s” wasn’t deleted: it is another disk. Eject it first.", name);
+			add_error(j, _("“%s” wasn’t deleted: it is another disk. Eject it first."), name);
 			g_free(name);
 			return;
 		}
@@ -2288,7 +2294,7 @@ static void delete_tree(Job *j, GFile *f)
 		/* (a folder with something left in it: what is left has been named) */
 		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) && !(before && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY))) {
 			char *name = item_name(f);
-			item_error(j, name, "deleted", err);
+			item_error(j, name, NOT_DELETED, err);
 			g_free(name);
 		}
 	}
@@ -2319,8 +2325,8 @@ static gboolean check_dest(Job *j)
 	    (ops_test_mode && g_getenv("G4_FILES_TEST_NO_ROOM_CHECK")))
 		return TRUE;
 	/* A file too big for the format is refused by itself; it needn't stop the others. */
-	char *need = g_format_size(j->total_bytes), *have = g_format_size(room), *dn = file_display_name(j->dest);
-	add_error(j, "There isn’t enough room in “%s”: %s is needed and %s is free. Nothing was copied.", dn, need, have);
+	char *need = g4_size(j->total_bytes), *have = g4_size(room), *dn = file_display_name(j->dest);
+	add_error(j, _("There isn’t enough room in “%s”: %s is needed and %s is free. Nothing was copied."), dn, need, have);
 	g_free(need);
 	g_free(have);
 	g_free(dn);
@@ -2352,16 +2358,16 @@ static gpointer job_thread(gpointer p)
 			GFile *dir = j->kind == OP_DUPLICATE ? parent : j->dest;
 			gboolean go = TRUE;
 			if (dir && into_itself(src, dir)) {
-				add_error(j, "“%s” can’t be copied into itself.", name);
+				add_error(j, _("“%s” can’t be copied into itself."), name);
 			} else if (dir) {
 				/* Into its own folder: "name copy", as the Mac does, never a question. */
 				gboolean same = parent && same_dir(parent, dir);
 				GFile *dst = same ? unique_child(dir, name, is_dir(src), TRUE) : child_for(dir, src, name);
 				char *dn = file_display_name(dir);
 				if (n > 1)
-					set_what(j, "Copying %d items to “%s”", n, dn);
+					set_what(j, _("Copying %d items to “%s”"), n, dn);
 				else
-					set_what(j, "Copying “%s” to “%s”", name, dn);
+					set_what(j, _("Copying “%s” to “%s”"), name, dn);
 				g_free(dn);
 				go = dst && transfer(j, src, dst, FALSE);
 				g_clear_object(&dst);
@@ -2374,7 +2380,7 @@ static gpointer job_thread(gpointer p)
 		if (j->created && j->dest && !ops_same_fs(j->sources->data, j->dest))
 			if (!flush_disk(j, j->dest, sync_fd)) {
 				char *dn = file_display_name(j->dest);
-				add_error(j, "“%s” reported an error in writing, so what was just copied there may be damaged. The originals are as they were.", dn);
+				add_error(j, _("“%s” reported an error in writing, so what was just copied there may be damaged. The originals are as they were."), dn);
 				g_free(dn);
 			}
 		break;
@@ -2405,14 +2411,14 @@ static gpointer job_thread(gpointer p)
 				g_clear_object(&i);
 				GFile *pp = dst ? g_file_get_parent(dst) : NULL;
 				if (!dst || !pp || !g_file_query_exists(pp, NULL)) {
-					add_error(j, "“%s” can’t be put back, because the folder it came from is gone. Drag it out of the Trash instead.", name);
+					add_error(j, _("“%s” can’t be put back, because the folder it came from is gone. Drag it out of the Trash instead."), name);
 					g_clear_object(&dst);
 				}
 				g_clear_object(&pp);
 			} else {
 				GFile *parent = g_file_get_parent(src);
 				if (into_itself(src, j->dest))
-					add_error(j, "“%s” can’t be moved into itself.", name);
+					add_error(j, _("“%s” can’t be moved into itself."), name);
 				else if (!(parent && same_dir(parent, j->dest)))
 					dst = child_for(j->dest, src, name);
 				g_clear_object(&parent);
@@ -2421,9 +2427,9 @@ static gpointer job_thread(gpointer p)
 			if (dst) {
 				char *dn = j->dest ? file_display_name(j->dest) : NULL;
 				if (j->kind == OP_PUT_BACK)
-					set_what(j, "Putting back “%s”", name);
+					set_what(j, _("Putting back “%s”"), name);
 				else
-					set_what(j, "Moving “%s” to “%s”", name, dn);
+					set_what(j, _("Moving “%s” to “%s”"), name, dn);
 				g_free(dn);
 				go = transfer(j, src, dst, TRUE);
 				g_object_unref(dst);
@@ -2440,15 +2446,15 @@ static gpointer job_thread(gpointer p)
 			GFile *src = l->data;
 			char *name = item_name(src);
 			if (n > 1)
-				set_what(j, "Moving %d items to the Trash", n);
+				set_what(j, _("Moving %d items to the Trash"), n);
 			else
-				set_what(j, "Moving “%s” to the Trash", name);
+				set_what(j, _("Moving “%s” to the Trash"), name);
 			GError *err = NULL;
 			if (!trash_noted(j, src, &err)) {
 				if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
 					j->no_trash = g_list_append(j->no_trash, g_object_ref(src));    /* (asked about, once this is done) */
 				else if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-					item_error(j, name, "moved to the Trash", err);
+					item_error(j, name, NOT_TRASHED, err);
 				g_error_free(err);
 			}
 			g_mutex_lock(&j->lock);
@@ -2464,7 +2470,7 @@ static gpointer job_thread(gpointer p)
 			count_tree(j, l->data);
 		j->total_bytes = 0;
 		j->counting = FALSE;
-		set_what(j, n == 1 ? "Deleting" : "Deleting %d items", n);
+		set_what(j, n == 1 ? _("Deleting") : P_("Deleting %d item", "Deleting %d items", n), n);
 		for (GList *l = j->sources; l; l = l->next) {
 			GFile *ad = appledouble_of(l->data);
 			delete_tree(j, l->data);
@@ -2475,7 +2481,7 @@ static gpointer job_thread(gpointer p)
 		break;
 	case OP_STEPS:
 		j->total_items = g_list_length(j->todo);
-		set_what(j, "%s %s", j->redo ? "Redoing" : "Undoing", j->undo_name);
+		set_what(j, j->redo ? _("Redoing %s") : _("Undoing %s"), j->undo_name);
 		for (GList *l = j->todo; l && !g_cancellable_is_cancelled(j->cancel); l = l->next)
 			run_step(j, l->data);
 		break;
@@ -2492,10 +2498,10 @@ static gpointer job_thread(gpointer p)
 				g_ptr_array_add(items, g_object_ref(child));
 		g_clear_object(&en);
 		if (err && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-			add_error(j, "The Trash couldn’t be read: %s", err->message);
+			add_error(j, _("The Trash couldn’t be read: %s"), err->message);
 		g_clear_error(&err);
 		j->total_items = items->len;
-		set_what(j, "Emptying the Trash");
+		set_what(j, _("Emptying the Trash"));
 		for (guint i = 0; i < items->len && !g_cancellable_is_cancelled(j->cancel); i++) {
 			GFile *it = items->pdata[i];
 			if (!file_is_trash(it))
@@ -2503,7 +2509,7 @@ static gpointer job_thread(gpointer p)
 			if (!g_file_delete(it, j->cancel, &err)) {
 				if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
 					char *nm = item_name(it);
-					add_error(j, "“%s” couldn’t be erased: %s", nm, err->message);
+					add_error(j, _("“%s” couldn’t be erased: %s"), nm, err->message);
 					g_free(nm);
 				}
 				g_clear_error(&err);
@@ -2549,10 +2555,10 @@ static char *describe(GFile *f)
 	char *d = format_date((gint64)g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED));
 	char *r;
 	if (g_file_info_get_file_type(i) == G_FILE_TYPE_DIRECTORY)
-		r = g_strdup_printf("folder, modified %s", d);
+		r = g_strdup_printf(_("folder, modified %s"), d);
 	else {
-		char *s = g_format_size(g_file_info_get_size(i));
-		r = g_strdup_printf("%s, modified %s", s, d);
+		char *s = g4_size(g_file_info_get_size(i));
+		r = g_strdup_printf(_("%s, modified %s"), s, d);
 		g_free(s);
 	}
 	g_free(d);
@@ -2580,32 +2586,34 @@ static gboolean ask_main(gpointer p)
 		g_object_unref(parent);
 	}
 	gboolean move = j->kind == OP_MOVE || j->kind == OP_PUT_BACK, many = j->merging || g_list_length(j->sources) > 1;
-	char *ask = j->ask_inside ? g_strdup("Do you want to keep both?")
-				  : g_strdup_printf("Do you want to replace it with the one you’re %s?", move ? "moving" : "copying");
+	char *ask = j->ask_inside ? g_strdup(_("Do you want to keep both?"))
+				  : g_strdup(move ? _("Do you want to replace it with the one you’re moving?")
+						  : _("Do you want to replace it with the one you’re copying?"));
 	GtkWidget *d = gtk_message_dialog_new(j->parent, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-					      "An item named “%s” already exists in “%s”. %s", name, dir ? dir : "this location", ask);
+					      _("An item named “%s” already exists in “%s”. %s"), name, dir ? dir : _("this location"), ask);
 	g_free(ask);
 	char *old = describe(j->ask_dst), *new = describe(j->ask_src);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-						 "The one there: %s.\nThe one you’re %s: %s.\n\n%s%s",
-						 old, move ? "moving" : "copying", new,
-						 j->ask_inside ? "The one there can’t be replaced, because this one is inside it."
-						 : j->ask_dirs ? "Merging puts what is in both into one folder, asking about files with the same name. " : "",
-						 j->ask_inside ? "" : "Replacing moves the one there to the Trash.");
+						 move ? _("The one there: %s.\nThe one you’re moving: %s.\n\n%s%s")
+						 : _("The one there: %s.\nThe one you’re copying: %s.\n\n%s%s"),
+						 old, new,
+						 j->ask_inside ? _("The one there can’t be replaced, because this one is inside it.")
+						 : j->ask_dirs ? _("Merging puts what is in both into one folder, asking about files with the same name. ") : "",
+						 j->ask_inside ? "" : _("Replacing moves the one there to the Trash."));
 	g_free(old);
 	g_free(new);
-	gtk_window_set_title(GTK_WINDOW(d), "Files");
-	gtk_dialog_add_button(GTK_DIALOG(d), "Stop", 0);
+	gtk_window_set_title(GTK_WINDOW(d), _("Files"));
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Stop"), 0);
 	if (many)
-		gtk_dialog_add_button(GTK_DIALOG(d), "Skip", 4);
+		gtk_dialog_add_button(GTK_DIALOG(d), _("Skip"), 4);
 	if (!j->ask_inside)
-		gtk_dialog_add_button(GTK_DIALOG(d), "Replace", 2);
+		gtk_dialog_add_button(GTK_DIALOG(d), _("Replace"), 2);
 	if (j->ask_dirs && !j->ask_inside)
-		gtk_dialog_add_button(GTK_DIALOG(d), "Merge", 3);
-	gtk_dialog_add_button(GTK_DIALOG(d), "Keep Both", 1);
+		gtk_dialog_add_button(GTK_DIALOG(d), _("Merge"), 3);
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Keep Both"), 1);
 	message_ready(d, 1);
 	if (many) {
-		GtkWidget *all = gtk_check_button_new_with_label("Apply to all");
+		GtkWidget *all = gtk_check_button_new_with_label(_("Apply to all"));
 		gtk_box_pack_start(GTK_BOX(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d))), all, FALSE, FALSE, 0);
 		gtk_widget_show(all);
 		g_object_set_data(G_OBJECT(d), "all", all);
@@ -2662,7 +2670,7 @@ static void make_row(Job *j)
 	gtk_box_pack_start(GTK_BOX(v), j->bar, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(v), j->sub, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(j->row), v, TRUE, TRUE, 0);
-	GtkWidget *stop = gtk_button_new_with_label("Stop");
+	GtkWidget *stop = gtk_button_new_with_label(_("Stop"));
 	gtk_widget_set_valign(stop, GTK_ALIGN_CENTER);
 	g_signal_connect(stop, "clicked", G_CALLBACK(on_stop), j);
 	gtk_box_pack_start(GTK_BOX(j->row), stop, FALSE, FALSE, 0);
@@ -2681,25 +2689,25 @@ static gboolean progress_tick(gpointer u)
 		if (!j->row && !j->finished && now - j->started > 700000 && !j->waiting)
 			make_row(j);
 		if (j->row) {
-			gtk_label_set_text(GTK_LABEL(j->label), j->what ? j->what : "Preparing…");
+			gtk_label_set_text(GTK_LABEL(j->label), j->what ? j->what : _("Preparing…"));
 			char *sub;
 			if (j->flushing) {
 				gtk_progress_bar_pulse(GTK_PROGRESS_BAR(j->bar));
-				sub = g_strdup("Finishing writing to the disk. Don’t unplug it yet…");
+				sub = g_strdup(_("Finishing writing to the disk. Don’t unplug it yet…"));
 			} else if (j->counting)
-				sub = g_strdup_printf("Preparing (%d items so far)…", j->total_items);
+				sub = g_strdup_printf(_("Preparing (%d items so far)…"), j->total_items);
 			else if (j->total_bytes) {
 				double f = (double)j->done_bytes / j->total_bytes;
 				gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(j->bar), CLAMP(f, 0, 1));
-				char *a = g_format_size(j->done_bytes), *b = g_format_size(j->total_bytes);
+				char *a = g4_size(j->done_bytes), *b = g4_size(j->total_bytes);
 				double secs = (now - j->started - j->waited) / 1e6;
 				int left = f > .02 ? (int)(secs / f - secs) : -1;
 				if (left >= 60)
-					sub = g_strdup_printf("%s of %s — about %d minutes", a, b, left / 60 + 1);
+					sub = g_strdup_printf(_("%s of %s — about %d minutes"), a, b, left / 60 + 1);
 				else if (left >= 0)
-					sub = g_strdup_printf("%s of %s — about %d seconds", a, b, MAX(1, left));
+					sub = g_strdup_printf(_("%s of %s — about %d seconds"), a, b, MAX(1, left));
 				else
-					sub = g_strdup_printf("%s of %s", a, b);
+					sub = g_strdup_printf(_("%s of %s"), a, b);
 				g_free(a);
 				g_free(b);
 			} else {
@@ -2707,7 +2715,7 @@ static gboolean progress_tick(gpointer u)
 					gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(j->bar), (double)j->done_items / j->total_items);
 				else
 					gtk_progress_bar_pulse(GTK_PROGRESS_BAR(j->bar));
-				sub = g_strdup_printf("%d of %d items", j->done_items, j->total_items);
+				sub = g_strdup_printf(_("%d of %d items"), j->done_items, j->total_items);
 			}
 			gtk_label_set_text(GTK_LABEL(j->sub), sub);
 			g_free(sub);
@@ -2724,13 +2732,18 @@ static gboolean progress_tick(gpointer u)
 /* "Move of “X”", "Copy of 3 Items": what Edit > Undo says it undoes. */
 static char *undo_name(Job *j)
 {
-	const char *what = j->kind == OP_COPY ? "Copy" : j->kind == OP_DUPLICATE ? "Duplicate" : j->kind == OP_TRASH ? "Move to Trash"
-			   : j->kind == OP_PUT_BACK ? "Put Back" : "Move";
+	/* (whole phrases, so that each language can word its own) */
+	static const struct { const char *one, *many, *bare; } said[] = {
+		{N_("Copy of “%s”"), N_("Copy of %d Items"), N_("Copy")}, {N_("Duplicate of “%s”"), N_("Duplicate of %d Items"), N_("Duplicate")},
+		{N_("Move to Trash of “%s”"), N_("Move to Trash of %d Items"), N_("Move to Trash")},
+		{N_("Put Back of “%s”"), N_("Put Back of %d Items"), N_("Put Back")}, {N_("Move of “%s”"), N_("Move of %d Items"), N_("Move")},
+	};
+	int k = j->kind == OP_COPY ? 0 : j->kind == OP_DUPLICATE ? 1 : j->kind == OP_TRASH ? 2 : j->kind == OP_PUT_BACK ? 3 : 4;
 	int n = g_list_length(j->sources);
 	if (n > 1)
-		return g_strdup_printf("%s of %d Items", what, n);
+		return g_strdup_printf(_(said[k].many), n);
 	char *b = file_is_trash(j->sources->data) ? NULL : g_file_get_basename(j->sources->data), *u = b ? g_filename_display_name(b) : NULL;
-	char *r = u ? g_strdup_printf("%s of “%s”", what, u) : g_strdup(what);
+	char *r = u ? g_strdup_printf(_(said[k].one), u) : g_strdup(_(said[k].bare));
 	g_free(b);
 	g_free(u);
 	return r;
@@ -2760,14 +2773,14 @@ static gboolean job_finished(gpointer p)
 			g_string_append_printf(j->errors, "\n…and %d more.", j->n_errors - 10);
 		if (j->notes->len)
 			g_string_append_printf(j->errors, "\n%s", j->notes->str);
-		const char *title = j->kind == OP_TRASH ? "Some items couldn’t be moved to the Trash."
-				    : j->kind == OP_EMPTY_TRASH ? "The Trash couldn’t be emptied completely."
-				    : j->kind == OP_DELETE ? "Some items couldn’t be deleted."
-				    : j->kind == OP_STEPS ? (j->redo ? "Not everything could be done again." : "Not everything could be undone.")
-				    : j->created ? "Some items couldn’t be copied or moved." : "Nothing was copied or moved.";
+		const char *title = j->kind == OP_TRASH ? _("Some items couldn’t be moved to the Trash.")
+				    : j->kind == OP_EMPTY_TRASH ? _("The Trash couldn’t be emptied completely.")
+				    : j->kind == OP_DELETE ? _("Some items couldn’t be deleted.")
+				    : j->kind == OP_STEPS ? (j->redo ? _("Not everything could be done again.") : _("Not everything could be undone."))
+				    : j->created ? _("Some items couldn’t be copied or moved.") : _("Nothing was copied or moved.");
 		show_error(j->parent, title, j->errors->str);
 	} else if (j->notes->len)
-		show_error(j->parent, "Some originals are still where they were.", j->notes->str);
+		show_error(j->parent, _("Some originals are still where they were."), j->notes->str);
 	if (j->kind == OP_STEPS)
 		undo_done(j->redo, g_steal_pointer(&j->steps), j->undo_name);
 	else if (j->steps)
@@ -2941,7 +2954,7 @@ static void rename_done(GObject *src, GAsyncResult *res, gpointer p)
 			GError *ae = NULL;
 			if (!g_file_move(ad, to, fl, NULL, NULL, NULL, &ae)) {
 				char *name = item_name(n);
-				char *msg = g_strdup_printf("“%s” was renamed, but its classic Mac details couldn’t follow.", name);
+				char *msg = g_strdup_printf(_("“%s” was renamed, but its classic Mac details couldn’t follow."), name);
 				if (ops_test_mode)
 					g_printerr("g4-files --op: %s %s\n", msg, ae->message);
 				else
@@ -2958,7 +2971,7 @@ static void rename_done(GObject *src, GAsyncResult *res, gpointer p)
 			g_print("made %s\n", pn);
 			g_free(pn);
 		}
-		char *was = item_name(G_FILE(src)), *what = g_strdup_printf("Rename of “%s”", was);
+		char *was = item_name(G_FILE(src)), *what = g_strdup_printf(_("Rename of “%s”"), was);
 		undo_push(g_list_prepend(NULL, step_new(STEP_MOVE, n, G_FILE(src), 0)), what);
 		g_free(was);
 		if (ops_test_mode)
@@ -2968,12 +2981,12 @@ static void rename_done(GObject *src, GAsyncResult *res, gpointer p)
 		g_list_free_full(l, g_object_unref);
 	} else {
 		char *name = item_name(G_FILE(src));
-		char *msg = g_strdup_printf("“%s” couldn’t be renamed.", name);
+		char *msg = g_strdup_printf(_("“%s” couldn’t be renamed."), name);
 		if (ops_test_mode)
 			g_printerr("g4-files --op: %s %s\n", msg, err->message);
 		else
 			show_error(c->parent, msg, g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS)
-						     ? "That name is already taken. Please choose a different name."
+						     ? _("That name is already taken. Please choose a different name.")
 						     : err->message);
 		g_free(msg);
 		g_free(name);
@@ -2991,7 +3004,7 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 	if (!new_name || !*new_name || !strcmp(new_name, ".") || !strcmp(new_name, ".."))
 		return;
 	if (strchr(new_name, '/')) {
-		show_error(parent, "Names can’t contain “/”.", "Please choose a different name.");
+		show_error(parent, _("Names can’t contain “/”."), _("Please choose a different name."));
 		return;
 	}
 	/* An extension kept when hidden, or a change of extension asked about (Preferences). */
@@ -3013,8 +3026,8 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 	}
 	GFile *target = g_file_get_child_for_display_name(dir, new_name, NULL);
 	if (target && !g_file_equal(target, file) && g_file_query_exists(target, NULL)) {
-		char *msg = g_strdup_printf("The name “%s” is already taken.", new_name);
-		show_error(parent, msg, "Please choose a different name.");
+		char *msg = g_strdup_printf(_("The name “%s” is already taken."), new_name);
+		show_error(parent, msg, _("Please choose a different name."));
 		g_free(msg);
 		g_object_unref(target);
 		g_object_unref(dir);
@@ -3039,12 +3052,12 @@ void ops_new_folder(Win *w)
 	if (!dir || file_is_trash(dir) || file_is_virtual(dir))
 		return;
 	for (int n = 1; n < 10000; n++) {
-		char *name = n == 1 ? g_strdup("untitled folder") : g_strdup_printf("untitled folder %d", n);
+		char *name = n == 1 ? g_strdup(_("untitled folder")) : g_strdup_printf(_("untitled folder %d"), n);
 		GFile *f = child_named(dir, name);
 		g_free(name);
 		GError *err = NULL;
 		if (g_file_make_directory(f, NULL, &err)) {
-			undo_push(g_list_prepend(NULL, step_new(STEP_TRASH, f, NULL, file_ino(f))), g_strdup("New Folder"));
+			undo_push(g_list_prepend(NULL, step_new(STEP_TRASH, f, NULL, file_ino(f))), g_strdup(_("New Folder")));
 			GList *l = g_list_prepend(NULL, f);
 			win_after_op(dir, l, TRUE);
 			g_list_free_full(l, g_object_unref);
@@ -3052,7 +3065,7 @@ void ops_new_folder(Win *w)
 		}
 		g_object_unref(f);
 		if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
-			show_error(GTK_WINDOW(w->window), "A new folder couldn’t be made here.", err->message);
+			show_error(GTK_WINDOW(w->window), _("A new folder couldn’t be made here."), err->message);
 			g_error_free(err);
 			return;
 		}
@@ -3094,11 +3107,12 @@ void ops_empty_trash(GtkWindow *parent)
 		return;
 	}
 	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					      "Are you sure you want to permanently erase the %s in the Trash?", n == 1 ? "item" : "items");
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%u %s will be erased. You can’t undo this.", n, n == 1 ? "item" : "items");
-	gtk_window_set_title(GTK_WINDOW(d), "Empty Trash");
-	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
-	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), "Empty Trash", GTK_RESPONSE_ACCEPT);
+					      "%s", P_("Are you sure you want to permanently erase the item in the Trash?",
+							   "Are you sure you want to permanently erase the items in the Trash?", n));
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), P_("%u item will be erased. You can’t undo this.", "%u items will be erased. You can’t undo this.", n), n);
+	gtk_window_set_title(GTK_WINDOW(d), _("Empty Trash"));
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
+	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), _("Empty Trash"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "destructive-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
 	g_signal_connect(d, "response", G_CALLBACK(on_empty_response), NULL);
@@ -3127,20 +3141,23 @@ void ops_delete_ask(GtkWindow *parent, GList *files, gboolean no_trash)
 		g_free(name);
 		return;
 	}
-	char *what = n == 1 ? g_strdup_printf("“%s”", name) : g_strdup_printf("the %d items", n);
+	char *ask = n == 1 ? g_strdup_printf(_("Are you sure you want to delete “%s”?"), name)
+			   : g_strdup_printf(P_("Are you sure you want to delete the %d item?", "Are you sure you want to delete the %d items?", n), n);
 	GtkWidget *d = gtk_message_dialog_new(parent, (parent ? GTK_DIALOG_MODAL : 0) | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
-					      GTK_BUTTONS_NONE, "Are you sure you want to delete %s?", what);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s%s will be deleted immediately. You can’t undo this.",
-						 no_trash ? "There is no Trash where this is. " : "", n == 1 ? "This item" : "These items");
-	gtk_window_set_title(GTK_WINDOW(d), "Files");
-	gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
-	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), "Delete", GTK_RESPONSE_ACCEPT);
+					      GTK_BUTTONS_NONE, "%s", ask);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s%s",
+						 no_trash ? _("There is no Trash where this is. ") : "",
+						 n == 1 ? _("This item will be deleted immediately. You can’t undo this.")
+							: _("These items will be deleted immediately. You can’t undo this."));
+	gtk_window_set_title(GTK_WINDOW(d), _("Files"));
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
+	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), _("Delete"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "destructive-action");
 	message_ready(d, GTK_RESPONSE_CANCEL);
 	GList *own = g_list_copy_deep(files, (GCopyFunc)(void *)g_object_ref, NULL);
 	g_signal_connect(d, "response", G_CALLBACK(on_delete_response), own);
 	gtk_widget_show(d);
-	g_free(what);
+	g_free(ask);
 	g_free(name);
 }
 
@@ -3152,7 +3169,7 @@ static void eject_done(GObject *src, GAsyncResult *res, gpointer p)
 	gboolean ok = g_mount_can_eject(m) ? g_mount_eject_with_operation_finish(m, res, &err) : g_mount_unmount_with_operation_finish(m, res, &err);
 	if (!ok && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED)) {
 		char *name = g_mount_get_name(m);
-		char *msg = g_strdup_printf("The disk “%s” wasn’t ejected.", name);
+		char *msg = g_strdup_printf(_("The disk “%s” wasn’t ejected."), name);
 		show_error(parent, msg, err ? err->message : NULL);
 		g_free(msg);
 		g_free(name);
@@ -3590,12 +3607,12 @@ void ops_set_tag(GtkWindow *parent, GList *files, int tag, gboolean on)
 	}
 	search_tags_changed(files, masks);
 	if (first) {
-		char *msg = g_strdup_printf(g_error_matches(first, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) ? "Tags can’t be kept on “%s”."
-													  : "The tags of “%s” couldn’t be changed.",
+		char *msg = g_strdup_printf(g_error_matches(first, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) ? _("Tags can’t be kept on “%s”.")
+													  : _("The tags of “%s” couldn’t be changed."),
 					    first_name);
 		show_error(parent, msg,
 			   g_error_matches(first, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)
-				   ? "The disk it is on has no room for them: its kind of file system doesn’t keep extended attributes."
+				   ? _("The disk it is on has no room for them: its kind of file system doesn’t keep extended attributes.")
 				   : first->message);
 		g_free(msg);
 		g_error_free(first);
@@ -3652,7 +3669,7 @@ static gboolean run_jpegtran(const char *src, const char *dst, int orient, const
 		return FALSE;
 	gboolean ok = g_spawn_check_wait_status(status, NULL);
 	if (!ok)
-		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", errout && *errout ? g_strstrip(errout) : "jpegtran couldn’t turn it.");
+		g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", errout && *errout ? g_strstrip(errout) : _("jpegtran couldn’t turn it."));
 	g_free(errout);
 	return ok;
 }
@@ -3700,7 +3717,7 @@ static gboolean rotate_one(const char *path, const char *type, GError **err)
 	gboolean ok = fd >= 0;
 	if (!ok) {
 		int e = errno;
-		g_set_error(err, G_IO_ERROR, g_io_error_from_errno(e), "A copy couldn’t be made beside it: %s", g_strerror(e));
+		g_set_error(err, G_IO_ERROR, g_io_error_from_errno(e), _("A copy couldn’t be made beside it: %s"), g_strerror(e));
 	} else
 		close(fd);
 	if (ok && !strcmp(type, "image/jpeg")) {
@@ -3721,7 +3738,7 @@ static gboolean rotate_one(const char *path, const char *type, GError **err)
 	} else if (ok) {
 		if (png_deep(path)) {
 			g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-					    "It has 16 bits a colour, and turning it here would lose half of them.");
+					    _("It has 16 bits a colour, and turning it here would lose half of them."));
 			ok = FALSE;
 		}
 		GdkPixbuf *pb = ok ? gdk_pixbuf_new_from_file(path, err) : NULL;
@@ -3780,7 +3797,7 @@ static void turn_done(GObject *src, GAsyncResult *res, gpointer p)
 	(void)res;
 	Turn *j = p;
 	if (j->errors->len)
-		show_error(j->parent, "Some pictures couldn’t be turned.", j->errors->str);
+		show_error(j->parent, _("Some pictures couldn’t be turned."), j->errors->str);
 	if (j->parent)
 		g_object_remove_weak_pointer(G_OBJECT(j->parent), (gpointer *)&j->parent);
 	g_ptr_array_unref(j->paths);

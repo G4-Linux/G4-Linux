@@ -7,6 +7,7 @@
 #include "files.h"
 
 #include <string.h>
+#include "g4tr.h"
 
 #define KEEP 10
 #define SMB_PACKAGE "g4linux/files-smb"
@@ -82,18 +83,18 @@ char *server_address(const char *typed, const char **why)
 		rest = sep + 3;
 	}
 	if (!scheme) {
-		*why = "Files can’t connect to that kind of server. Use an address that begins with sftp://, ftp://, davs:// or smb://.";
+		*why = _("Files can’t connect to that kind of server. Use an address that begins with sftp://, ftp://, davs:// or smb://.");
 		return NULL;
 	}
 	size_t hl = strcspn(rest, "/");
 	g_autofree char *host = g_strndup(rest, hl);
 	const char *at = strrchr(host, '@'), *name = at ? at + 1 : host;
 	if (!*name || *name == ':' || strpbrk(host, " \t?#%<>\"") || !g_utf8_validate(t, -1, NULL)) {
-		*why = "Type the server’s name or number, such as sftp://server.local.";
+		*why = _("Type the server’s name or number, such as sftp://server.local.");
 		return NULL;
 	}
 	if (at && memchr(host, ':', (size_t)(at - host))) {
-		*why = "Leave the password out of the address. Files asks for it when it connects.";
+		*why = _("Leave the password out of the address. Files asks for it when it connects.");
 		return NULL;
 	}
 	g_autofree char *path = g_uri_escape_string(rest + hl, "/%:@!$&'()*+,;=~", TRUE);
@@ -145,21 +146,21 @@ static void ask_free(Ask *a)
 static char *failure(const char *uri, const GError *err)
 {
 	static const struct { int code; const char *text; } known[] = {
-		{G_IO_ERROR_HOST_NOT_FOUND, "There’s no server with that name on the network. Check the address."},
-		{G_IO_ERROR_CONNECTION_REFUSED, "The server is there, but it isn’t offering this kind of connection."},
-		{G_IO_ERROR_HOST_UNREACHABLE, "The server can’t be reached. Check that it’s on, and that this computer is on the network."},
-		{G_IO_ERROR_NETWORK_UNREACHABLE, "This computer isn’t on a network that reaches the server."},
-		{G_IO_ERROR_TIMED_OUT, "The server didn’t answer. Check the address, and that it’s on."},
-		{G_IO_ERROR_PERMISSION_DENIED, "The server didn’t accept the name or the password."},
+		{G_IO_ERROR_HOST_NOT_FOUND, N_("There’s no server with that name on the network. Check the address.")},
+		{G_IO_ERROR_CONNECTION_REFUSED, N_("The server is there, but it isn’t offering this kind of connection.")},
+		{G_IO_ERROR_HOST_UNREACHABLE, N_("The server can’t be reached. Check that it’s on, and that this computer is on the network.")},
+		{G_IO_ERROR_NETWORK_UNREACHABLE, N_("This computer isn’t on a network that reaches the server.")},
+		{G_IO_ERROR_TIMED_OUT, N_("The server didn’t answer. Check the address, and that it’s on.")},
+		{G_IO_ERROR_PERMISSION_DENIED, N_("The server didn’t accept the name or the password.")},
 	};
 	g_autofree char *scheme = g_uri_parse_scheme(uri);
 	const char *const *have = g_vfs_get_supported_uri_schemes(g_vfs_get_default());
 	if (scheme && have && !g_strv_contains(have, scheme))
-		return g_strdup_printf("Files can’t connect to %s:// servers on this computer.", scheme);
+		return g_strdup_printf(_("Files can’t connect to %s:// servers on this computer."), scheme);
 	for (guint i = 0; err->domain == G_IO_ERROR && i < G_N_ELEMENTS(known); i++)
 		if (err->code == known[i].code)
-			return g_strdup(known[i].text);
-	return g_strdup_printf("Files couldn’t connect. %s", err->message);
+			return g_strdup(_(known[i].text));
+	return g_strdup_printf(_("Files couldn’t connect. %s"), err->message);
 }
 
 static void on_connected(GObject *src, GAsyncResult *res, gpointer p)
@@ -207,7 +208,7 @@ static void on_connected(GObject *src, GAsyncResult *res, gpointer p)
 static void on_store(GtkButton *b, Ask *a)
 {
 	(void)b;
-	const char *argv[] = {"g4-store", "--search", "Windows Sharing", NULL};
+	const char *argv[] = {"g4-store", "--search", "Windows Sharing", NULL};   /* no-tr */
 	g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
 	gtk_widget_destroy(a->d);
 }
@@ -216,13 +217,13 @@ static void offer_smb(Ask *a)
 {
 	gboolean there = smb_in_store();
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(a->d), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO,
-					      GTK_BUTTONS_NONE, "Windows shares need an add-on.");
+					      GTK_BUTTONS_NONE, _("Windows shares need an add-on."));
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", there
-		? "Install Windows Sharing from the App Store, then connect again."
-		: "It isn’t in the App Store on this computer yet. If the server also offers SFTP, connect with sftp:// instead.");
-	gtk_dialog_add_button(GTK_DIALOG(d), there ? "Cancel" : "OK", GTK_RESPONSE_CANCEL);
+		? _("Install Windows Sharing from the App Store, then connect again.")
+		: _("It isn’t in the App Store on this computer yet. If the server also offers SFTP, connect with sftp:// instead."));
+	gtk_dialog_add_button(GTK_DIALOG(d), there ? _("Cancel") : _("OK"), GTK_RESPONSE_CANCEL);
 	if (there)
-		gtk_dialog_add_button(GTK_DIALOG(d), "Open App Store", GTK_RESPONSE_OK);
+		gtk_dialog_add_button(GTK_DIALOG(d), _("Open App Store"), GTK_RESPONSE_OK);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), there ? GTK_RESPONSE_OK : GTK_RESPONSE_CANCEL);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
@@ -337,26 +338,26 @@ void server_connect(Win *w)
 {
 	Ask *a = g_new0(Ask, 1);
 	a->w = w;
-	a->d = gtk_dialog_new_with_buttons("Connect to Server", GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-					   "Cancel", GTK_RESPONSE_CANCEL, "Connect", GTK_RESPONSE_OK, NULL);
+	a->d = gtk_dialog_new_with_buttons(_("Connect to Server"), GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					   _("Cancel"), GTK_RESPONSE_CANCEL, _("Connect"), GTK_RESPONSE_OK, NULL);
 	gtk_window_set_resizable(GTK_WINDOW(a->d), FALSE);
 	gtk_dialog_set_default_response(GTK_DIALOG(a->d), GTK_RESPONSE_OK);
 	a->go = gtk_dialog_get_widget_for_response(GTK_DIALOG(a->d), GTK_RESPONSE_OK);
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(a->d));
 	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
 	gtk_box_set_spacing(GTK_BOX(box), 8);
-	GtkWidget *l = gtk_label_new_with_mnemonic("Server _Address:");
+	GtkWidget *l = gtk_label_new_with_mnemonic(_("Server _Address:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	a->entry = gtk_entry_new();
 	gtk_label_set_mnemonic_widget(GTK_LABEL(l), a->entry);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(a->entry), "sftp://name@server.local");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(a->entry), _("sftp://name@server.local"));
 	gtk_entry_set_activates_default(GTK_ENTRY(a->entry), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(a->entry), 44);
-	GtkWidget *l2 = gtk_label_new("Recent Servers:");
+	GtkWidget *l2 = gtk_label_new(_("Recent Servers:"));
 	gtk_label_set_xalign(GTK_LABEL(l2), 0);
 	a->list = gtk_list_box_new();
 	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(a->list), FALSE);
-	GtkWidget *none = gtk_label_new("Servers you connect to are listed here.");
+	GtkWidget *none = gtk_label_new(_("Servers you connect to are listed here."));
 	gtk_style_context_add_class(gtk_widget_get_style_context(none), "dim-label");
 	gtk_widget_set_valign(none, GTK_ALIGN_CENTER);
 	gtk_widget_show(none);
@@ -366,8 +367,8 @@ void server_connect(Win *w)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_widget_set_size_request(sw, -1, 130);
 	gtk_container_add(GTK_CONTAINER(sw), a->list);
-	atk_object_set_name(gtk_widget_get_accessible(a->list), "Recent Servers");
-	a->forget = gtk_button_new_with_label("Remove from List");
+	atk_object_set_name(gtk_widget_get_accessible(a->list), _("Recent Servers"));
+	a->forget = gtk_button_new_with_label(_("Remove from List"));
 	a->busy = gtk_spinner_new();
 	a->said = gtk_label_new(NULL);
 	gtk_label_set_xalign(GTK_LABEL(a->said), 0);
