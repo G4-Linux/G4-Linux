@@ -2288,10 +2288,12 @@ static void read_keys(void)
 			KeyCode code = XKeysymToKeycode(dpy, c.sym);
 			if (!code) continue;
 			keys_for[i][nkeys_for[i]++] = c;
-			/* With Caps and Num Lock, and (for playing it slowly) with Shift too. */
+			/* With Caps and Num Lock, and (for playing it slowly) with Shift too: but not Shift-F10, with
+			 * which every program opens the menu of what's chosen (a misspelt word's corrections, say). */
+			int slowly = !(c.mods & ShiftMask) && !(c.sym == XK_F10 && !c.mods);
 			grab_failed = 0;
 			XErrorHandler old = XSetErrorHandler(note_grab_error);
-			for (int s = 0; s < ((c.mods & ShiftMask) ? 1 : 2); s++)
+			for (int s = 0; s <= slowly; s++)
 				for (unsigned int m = 0; m < sizeof locks / sizeof *locks; m++)
 					XGrabKey(dpy, code, c.mods | locks[m] | (s ? ShiftMask : 0), root, False, GrabModeAsync, GrabModeAsync);
 			XSync(dpy, False);

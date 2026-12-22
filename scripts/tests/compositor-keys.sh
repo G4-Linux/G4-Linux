@@ -45,6 +45,7 @@ try() {   # key(s) for xdotool, want
 }
 echo "1. a 12-inch PowerBook (PowerBook6,8): F9-F11 and Control-Up/Down"
 start G4_SHELL_MODEL=PowerBook6,8
+try shift+F10 -     # (the program's: it opens the menu of what's chosen)
 try F9 1; try ctrl+Up 1; try F10 2; try ctrl+Down 2; try F11 3; try shift+F9 1
 echo "2. a 15-inch aluminium PowerBook (PowerBook5,8): Control-Up/Down and F11, not F9/F10"
 start G4_SHELL_MODEL=PowerBook5,8
