@@ -1503,7 +1503,20 @@ static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
 	select_current();
 }
 
+/* "Import from Scanner": Scan, set to save pictures where they come into the library by themselves */
+static void a_scan(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	const char *argv[] = {"g4-scan", "--photos", NULL};
+	g_autofree char *there = g_find_program_in_path(argv[0]);
+	if (there)
+		spawn(argv);
+	else
+		window_toast(_("Scan isn’t on this Mac. You can get it in the App Store."));
+}
+
 static const GActionEntry actions[] = {
+	{"scan", a_scan, NULL, NULL, NULL, {0}},
 	{"undo", a_undo, NULL, NULL, NULL, {0}},
 	{"quit", a_quit, NULL, NULL, NULL, {0}}, {"close", a_quit, NULL, NULL, NULL, {0}},
 	{"new-album", a_new_album, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
@@ -1515,7 +1528,7 @@ static const G4Menu menu[] = {
 	{"Photos", NULL, NULL},
 	{"Hide Photos", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Photos", "app.quit", "<Primary>q"},
 	{"File", NULL, NULL},
-	{"New Album…", "app.new-album", "<Primary>n"}, {"-", NULL, NULL},
+	{"New Album…", "app.new-album", "<Primary>n"}, {"Import from Scanner…", "app.scan", NULL}, {"-", NULL, NULL},
 	{"Play Slideshow", "app.do::slides", NULL}, {"Share in Mail", "app.do::mail", NULL}, {"-", NULL, NULL},
 	{"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL}, {"Print…", "app.do::print", "<Primary>p"},
 	{"Edit", NULL, NULL},

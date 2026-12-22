@@ -2312,8 +2312,8 @@ static const G4Menu menu[] = {
 	{"Pictures", NULL, NULL},
 	{"Hide Pictures", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Pictures", "app.quit", "<Primary>q"},
 	{"File", NULL, NULL},
-	{"Open…", "app.open", "<Primary>o"}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
-	{"Save", "win.save", "<Primary>s"}, {"-", NULL, NULL}, {"Print…", "win.print", "<Primary>p"},
+	{"Open…", "app.open", "<Primary>o"}, {"Import from Scanner…", "app.scan", NULL}, {"-", NULL, NULL},
+	{"Close", "win.close", "<Primary>w"}, {"Save", "win.save", "<Primary>s"}, {"-", NULL, NULL}, {"Print…", "win.print", "<Primary>p"},
 	{"Edit", NULL, NULL},
 	{"Undo", "win.undo", "<Primary>z"}, {"-", NULL, NULL}, {"Copy", "win.copy", "<Primary>c"},
 	{"-", NULL, NULL}, {"Move to Trash", "win.trash", "<Primary>BackSpace"}, {"-", NULL, NULL},
@@ -2368,9 +2368,20 @@ static void win_menus(Win *w)
 	}
 }
 
+static void a_app_scan(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)v; (void)u;
+	const char *argv[] = {"g4-scan", NULL};
+	g_autofree char *there = g_find_program_in_path(argv[0]);
+	if (there)
+		spawn(NULL, argv);
+	else
+		error_dialog(NULL, _("Scan isn’t on this Mac."), _("You can get it in the App Store."));
+}
+
 void pics_startup(void)
 {
-	static const GActionEntry app_actions[] = {{"open", a_app_open, NULL, NULL, NULL, {0}}};
+	static const GActionEntry app_actions[] = {{"open", a_app_open, NULL, NULL, NULL, {0}}, {"scan", a_app_scan, NULL, NULL, NULL, {0}}};
 	g_action_map_add_action_entries(G_ACTION_MAP(pics_app), app_actions, G_N_ELEMENTS(app_actions), NULL);
 	g4_menus_set(pics_app, menu, G_N_ELEMENTS(menu));
 	thumbs_init(on_thumb);
