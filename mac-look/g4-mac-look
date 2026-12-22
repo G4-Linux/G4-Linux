@@ -18,30 +18,36 @@ APPLE=https://devimages-cdn.apple.com/design/resources/download
 ICONS=/usr/share/icons/G4-MacLook        # G4 Linux's icon theme (G4) prefers it
 DOCK=/usr/share/g4linux/icons/mac        # the Dock's pictures, when they are there
 WHITESUR=https://github.com/vinceliuice/WhiteSur-icon-theme/archive/refs/tags/2026-09-10.tar.gz
+# ...exactly that archive (the same as g4linux/icons is made from): a tag can be moved.
+WHITESUR_SHA512=d80c152055759d6df932748f81c4a6e93853c78417f3e507c21c8045a39325f03bf2999be16c364febb6c5c63e7e1c57f26f593d591ee186cde83603ebd1fea9
 STARTER="26-Tahoe 27-Golden-Gate 15-Sequoia 14-Sonoma 13-Ventura 11-Big-Sur 10.4-Tiger 10.2-Jaguar"
 
 say() { echo " * $*"; }      # the App Store shows these lines as it works
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+# The fonts and pictures have no checksum to hold them to (they change where they come from):
+# they're downloaded and unpacked as nobody, never as root. Root only copies what came out.
+as_nobody() { setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- "$@"; }
+workdir() { local d; d=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) && chown 65534:65534 "$d" && echo "$d"; }
 
 fonts() {
 	local t kit pkg payload cpio n
-	t=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) || return 1
+	t=$(workdir) || return 1
 	mkdir -p "$FONTS"
 	for kit in SF-Pro SF-Mono; do
 		say "Downloading $kit from Apple…"
-		curl -fsSL --retry 3 --max-time 1800 -o "$t/$kit.dmg" "$APPLE/$kit.dmg" || { say "Could not download $kit."; rm -rf "$t"; return 1; }
+		as_nobody curl -fsSL --retry 3 --max-time 1800 -o "$t/$kit.dmg" "$APPLE/$kit.dmg" || { say "Could not download $kit."; rm -rf "$t"; return 1; }
 		say "Unpacking $kit…"
 		# Apple's disk image > its installer package > a compressed payload > cpio > the fonts.
-		(
-			cd "$t" || exit 1
+		as_nobody bash -c '
+			cd "$1" || exit 1; kit=$2
 			7zz x -y "$kit.dmg" -odmg >/dev/null || exit 1
-			pkg=$(find dmg -name '*.pkg' -type f | head -n 1); [ -n "$pkg" ] || exit 1
+			pkg=$(find dmg -name "*.pkg" -type f | head -n 1); [ -n "$pkg" ] || exit 1
 			7zz x -y "$pkg" -opkg >/dev/null || exit 1
 			payload=$(find pkg -name Payload -type f | head -n 1); [ -n "$payload" ] || exit 1
 			7zz x -y "$payload" -opayload >/dev/null || exit 1
 			cpio=$(find payload -type f | head -n 1); [ -n "$cpio" ] || exit 1
 			7zz x -y "$cpio" -ofonts >/dev/null || exit 1
-		) || { say "Could not unpack $kit."; rm -rf "$t"; return 1; }
+		' unpack "$t" "$kit" || { say "Could not unpack $kit."; rm -rf "$t"; return 1; }
 		find "$t/fonts" -type f \( -name 'SF-Pro-Text-*' -o -name 'SF-Pro-Display-*' -o -name 'SF-Pro.ttf' \
 			-o -name 'SF-Pro-Italic.ttf' -o -name 'SF-Mono-*' \) -exec cp {} "$FONTS/" \;
 		rm -rf "$t/dmg" "$t/pkg" "$t/payload" "$t/fonts" "$t/$kit.dmg"
@@ -56,20 +62,27 @@ fonts() {
 	say "San Francisco is in place ($n fonts)."
 }
 
+# fitted FOLDER NAME TO WIDTH HEIGHT: the picture read and cut as nobody, then put in place.
+fitted() {
+	rm -f "$1/fitted.jpg"
+	as_nobody g4-fit-wallpaper "$1/$2" "$1/fitted.jpg" "$4" "$5" && [ -f "$1/fitted.jpg" ] && [ ! -L "$1/fitted.jpg" ] &&
+		install -m 644 "$1/fitted.jpg" "$3"
+}
+
 wallpapers() {
 	local name url t got=0
-	t=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) || return 1
+	t=$(workdir) || return 1
 	mkdir -p "$WALLS/large" "$WALLS/thumbs" "${LIST%/*}"
 	for name in $STARTER; do
 		[ -e "$WALLS/$name.jpg" ] && continue
 		url=$(awk -F'|' -v n="$name" '$1 == n { print $2 }' "$WALLS/mac-wallpapers.list")
 		[ -n "$url" ] || continue
 		say "Downloading the $name wallpaper…"
-		curl -fsSL --retry 2 --max-time 900 -o "$t/$name" "$url" || continue
+		as_nobody curl -fsSL --retry 2 --max-time 900 -o "$t/$name" "$url" || continue
 		# The 12-inch's 1024x768, a large copy for bigger screens, and the chooser's thumbnail.
-		g4-fit-wallpaper "$t/$name" "$WALLS/$name.jpg" 1024 768 &&
-			g4-fit-wallpaper "$t/$name" "$WALLS/large/$name.jpg" 1680 1260 &&
-			g4-fit-wallpaper "$t/$name" "$WALLS/thumbs/$name.jpg" 148 111 || continue
+		fitted "$t" "$name" "$WALLS/$name.jpg" 1024 768 &&
+			fitted "$t" "$name" "$WALLS/large/$name.jpg" 1680 1260 &&
+			fitted "$t" "$name" "$WALLS/thumbs/$name.jpg" 148 111 || continue
 		printf '%s\n' "$WALLS/$name.jpg" "$WALLS/large/$name.jpg" "$WALLS/thumbs/$name.jpg" >> "$LIST"
 		rm -f "$t/$name"
 		got=$((got + 1))
@@ -88,6 +101,9 @@ icons() {
 	t=$(mktemp -d /var/tmp/g4-mac-look.XXXXXX) || return 1
 	say "Downloading the Mac-style icons (WhiteSur)…"
 	curl -fsSL --retry 3 --max-time 900 -o "$t/ws.tar.gz" "$WHITESUR" || { say "Could not download the icons."; rm -rf "$t"; return 1; }
+	if ! echo "$WHITESUR_SHA512  $t/ws.tar.gz" | sha512sum --check --status; then
+		say "The icons that arrived aren't the ones G4 Linux knows: not used."; rm -rf "$t"; return 1
+	fi
 	say "Putting the icons in place…"
 	tar -xzf "$t/ws.tar.gz" -C "$t" || { rm -rf "$t"; return 1; }
 	src=$(ls -d "$t"/WhiteSur-icon-theme-*/ | head -n 1)
