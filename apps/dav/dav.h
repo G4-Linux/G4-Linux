@@ -122,8 +122,8 @@ gboolean dav_fetch(DavClient *c, DavKind kind, const char *coll, GPtrArray *href
 		   DavItemFunc fn, gpointer user, GError **err);
 /* How many the server had but couldn't give, in the last dav_fetch. */
 guint dav_left_out(DavClient *c);
-/* Write one item. if_match: its etag (NULL with create: only if it isn't there yet).
- * The new etag, if the server says (it needn't), goes in *etag. */
+/* Write one item. if_match: its etag (NULL with create: only if it isn't there yet; an empty one or NULL without: a
+ * DAV_ERR_CONFLICT, and nothing is sent). The new etag, if the server says (it needn't), goes in *etag. */
 gboolean dav_put(DavClient *c, const char *href, const char *ctype, const char *data, gsize len,
 		 const char *if_match, gboolean create, char **etag, GError **err);
 gboolean dav_delete(DavClient *c, const char *href, const char *if_match, GError **err);

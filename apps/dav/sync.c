@@ -445,6 +445,7 @@ typedef struct {
 	ino_t ino;
 	gboolean fresh;                 /* it had no state then: never synced */
 	GHashTable *unread;             /* files that are there, but can't be read */
+	GPtrArray *ask;                 /* sent, and the server didn't say which version that made: its hrefs (ask_back) */
 } Coll;
 
 static const char *ext_of(const SyncTarget *t) { return t->kind == DAV_CALDAV ? ".ics" : ".vcf"; }
@@ -866,7 +867,7 @@ static gboolean has_local_changes(Coll *c, GHashTable *files)
 	}
 	g_hash_table_iter_init(&it, c->items);
 	while (g_hash_table_iter_next(&it, &key, &val))
-		if (!g_hash_table_contains(files, key))
+		if (!g_hash_table_contains(files, key) || !*((ItemState *)val)->etag)   /* (deleted, or sent and not asked back) */
 			return TRUE;
 	return FALSE;
 }
@@ -945,8 +946,11 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	STEP();                         /* (the server has it, and nothing here says so) */
 	g_autofree char *hk = href_key(c->coll, href);  /* (href may be the old state's, which goes) */
 	ItemState *s = g_new0(ItemState, 1);
-	/* Without an etag from the server, the next sync fetches it back (servers may
-	 * change what they're sent); that costs one fetch, and loses nothing. */
+	/* Without an etag it's fetched back (ask_back): the next change here is only sent over the version we know. */
+	if (!etag || !*etag) {
+		g_autoptr(GUri) u = g_uri_parse(url, G_URI_FLAGS_ENCODED, NULL);
+		g_ptr_array_add(c->ask, g_strdup(u ? g_uri_get_path(u) : url));
+	}
 	s->etag = etag ? etag : g_strdup("");
 	s->sha = g_compute_checksum_for_data(G_CHECKSUM_SHA1, (const guchar *)data, len);
 	s->href = g_strdup(href);
@@ -956,6 +960,19 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	went_well(c, file);
 	c->sent++;
 	return TRUE;
+}
+
+/* What was sent and got no etag is fetched, with its etag. It's what we sent, perhaps in the server's own words; or somebody
+ * has changed it already, and then it's that. */
+static gboolean ask_back(Coll *c, GError **err)
+{
+	if (!c->ask->len)
+		return TRUE;
+	g_autoptr(GPtrArray) hrefs = c->ask;
+	c->ask = g_ptr_array_new_with_free_func(g_free);
+	gboolean ok = dav_fetch(c->client, c->t->kind, c->coll, hrefs, got_item, c, err);
+	c->later |= !ok || dav_left_out(c->client);
+	return ok;
 }
 
 /* Record what's been done so far, every so often in a long sync: if it's cut short
@@ -1055,7 +1072,8 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			if (rhref && !c->readonly && !still_ours(c))
 				return went_away(col, err);
 			g_autofree char *url = dav_resolve(col->href, s->href);
-			if (rhref && !c->readonly && dav_delete(client, url, s->etag, &e)) {
+			/* (which version it has isn't known: it's as if it had changed there, and comes back) */
+			if (rhref && !c->readonly && *s->etag && dav_delete(client, url, s->etag, &e)) {
 				c->deleted++;
 				went_well(c, file);
 				checkpoint(c, k);
@@ -1145,7 +1163,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 	while (g_hash_table_iter_next(&it, &key, &val))
 		if (!g_hash_table_contains(done_keys, key))
 			g_ptr_array_add(fetch, g_strdup(val));
-	if (fetch->len && !dav_fetch(client, t->kind, col->href, fetch, got_item, c, err))
+	if (!ask_back(c, err) || (fetch->len && !dav_fetch(client, t->kind, col->href, fetch, got_item, c, err)))
 		return FALSE;
 	/* Some it had and couldn't give: asked for again at each sync, and said once. */
 	int left = fetch->len ? (int)dav_left_out(client) : 0;
@@ -1176,11 +1194,13 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 	for (guint i = 0; i < c->resend->len && !c->hold; i++) {
 		const char *file = c->resend->pdata[i];
 		ItemState *s = g_hash_table_lookup(c->items, file);
-		if (s && !*s->etag)
-			continue;
 		g_autofree char *sha = file_sha(c->dir, file);
 		if (!sha || (s && !strcmp(sha, s->sha)))
 			continue;               /* sent already: a second copy that an earlier sync made */
+		if (s && !*s->etag) {           /* (a server that never says which version it has) */
+			refused(c, file);
+			continue;
+		}
 		g_autofree char *esc = g_uri_escape_string(file, "@+", FALSE);
 		GError *e = NULL;
 		if (!send_file(c, file, s ? s->href : esc, s ? s->etag : NULL, !s, &e)) {
@@ -1190,6 +1210,8 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 				return FALSE;
 		}
 	}
+	if (!ask_back(c, err))
+		return FALSE;
 	/* The collection's tag now (it changed if we sent anything). */
 	if (c->sent || c->deleted) {
 		DavCollection *now = dav_collection_info(client, col->href, NULL);
@@ -1218,6 +1240,7 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 		.file_of = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free),
 		.resend = g_ptr_array_new_with_free_func(g_free), .notes = res->notes,
 		.unread = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL),
+		.ask = g_ptr_array_new_with_free_func(g_free),
 		.state = k, .fresh = !g_key_file_has_group(k, "Collection"),
 	};
 	load_items(&c, k);
@@ -1246,6 +1269,7 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 	g_hash_table_unref(c.file_of);
 	g_hash_table_unref(c.unread);
 	g_ptr_array_unref(c.resend);
+	g_ptr_array_unref(c.ask);
 	return ok;
 }
 

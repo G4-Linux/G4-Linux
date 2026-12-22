@@ -4,7 +4,8 @@
 "METHOD STATUS [WORD [WAIT]]" (as "PUT 403"), it answers that to that method itself: only where WORD is in the address or
 in what's sent ("-": always), and with WAIT ("_" for a space) as Retry-After. Instead of a status, how a listing (207) goes
 wrong: "empty" has nothing in it, "self" only the folder itself, "short" is that and a 507 (cut short), "cut" is the real
-answer with its second half missing. What it was asked is counted in CONTROL.count.
+answer with its second half missing. Or "no-etag": the real answer, without its ETag. What it was asked is counted in
+CONTROL.count, a line each: the method, and which condition it had (If-Match, If-None-Match, or -).
 
     dav-refuse.py PORT SERVER-PORT CONTROL
 """
@@ -35,17 +36,19 @@ class Front(http.server.BaseHTTPRequestHandler):
     def handle_any(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         with open(control + ".count", "a") as f:
-            f.write(self.command + "\n")
+            f.write("%s %s\n" % (self.command, next((h for h in ("If-Match", "If-None-Match") if self.headers.get(h)), "-")))
         try:
             rules = [line.split() for line in open(control)]
         except OSError:
             rules = []
-        cut = False
+        cut = bare = False
         for method, status, word, wait in [(r + ["-", ""][len(r) - 2:])[:4] for r in rules if len(r) >= 2]:
             if method != self.command or not (word == "-" or word in self.path or word.encode() in body):
                 continue
             if status == "cut":
                 cut = True
+            elif status == "no-etag":
+                bare = True
             elif status.isdigit():
                 return self.answer(int(status), wait=wait)
             else:
@@ -57,7 +60,7 @@ class Front(http.server.BaseHTTPRequestHandler):
         data = r.read()
         self.send_response(r.status)
         for k, v in r.getheaders():
-            if k.lower() not in ("content-length", "transfer-encoding", "connection", "date", "server"):
+            if k.lower() not in ("content-length", "transfer-encoding", "connection", "date", "server") + (("etag",) if bare else ()):
                 self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

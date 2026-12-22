@@ -912,8 +912,12 @@ gboolean dav_put(DavClient *c, const char *href, const char *ctype, const char *
 		 const char *if_match, gboolean create, char **etag, GError **err)
 {
 	Reply r = {0};
-	if (!request(c, "PUT", href, NULL, ctype, data, len, if_match && *if_match ? if_match : NULL,
-		     create, FALSE, &r, err))
+	/* (over something, and nobody can say what: it isn't asked. It's as if the server had said that it has changed.) */
+	if (!create && !(if_match && *if_match)) {
+		g_set_error(err, DAV_ERROR, DAV_ERR_CONFLICT, _("The server didn’t say which version it has."));
+		return FALSE;
+	}
+	if (!request(c, "PUT", href, NULL, ctype, data, len, create ? NULL : if_match, create, FALSE, &r, err))
 		return FALSE;
 	gboolean ok = item_ok(&r, err);
 	if (ok && etag)
