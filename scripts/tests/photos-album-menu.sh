@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Photos: an album's menu, in English and in a made-up language that has every word in [brackets]. Rename
 # renames, and Delete Album deletes, whatever the words. (It went by the English ones: in any other
-# language Rename deleted the album.)
+# language Rename deleted the album.) And Rename still does when the list beside the photos is made again
+# while its window is up, as it is when an import ends or a card is put in (here Undo, asked for over the bus, does that).
 #   scripts/tests/photos-album-menu.sh     (in the VM; a folder of its own in ~/work, and a screen of its own)
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd); . "$S/scripts/tests/own-procs.sh"; mkdir -p "$HOME/work"
 T=$(mktemp -d "$HOME/work/photos-album.XXXXXX") || exit 1
 f=0; ok() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; f=$((f + 1)); fi; }
-X= A=; trap 'group_stop $A $X' EXIT
+X= A= B=; trap 'group_stop $A $B $X' EXIT
 before() { local i; for i in $(seq 300); do eval "$1" && return 0; sleep .2; done; return 1; }     # a minute at most
 cp -a "$S/apps/photos" "$T/photos"; make -s -C "$T/photos" clean; make -s -j3 -C "$T/photos" > "$T/build.log" 2>&1 || { tail "$T/build.log"; exit 1; }
 mkdir -p "$T"/{home/Pictures,run,share/themes,loc}; chmod 700 "$T/run"; cp -a "$S/branding/desktop/theme" "$T/share/themes/G4"
@@ -53,5 +54,21 @@ for l in en xx; do
 	ok "$l: Delete Album deletes it" '[ -n "$d" ] && [ -z "$(sql "SELECT name FROM albums")" ]'
 	group_stop $A; A=
 done
+echo '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path='"$T"'/run/bus</listen><auth>EXTERNAL</auth><policy context="default"><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy></busconfig>' > "$T/bus.conf"
+setsid dbus-daemon --config-file="$T/bus.conf" --nofork > "$T/bus.log" 2>&1 < /dev/null & B=$!
+before '[ -S "$T/run/bus" ]'; export DBUS_SESSION_BUS_ADDRESS="unix:path=$T/run/bus"
+all() { sql "SELECT name FROM albums ORDER BY name"; }
+sql "DELETE FROM albums"; sql "INSERT INTO albums(name, created) VALUES('Beach', 1)"; sql "INSERT INTO albums(name, created) VALUES('Snow', 2)"
+l=undo; LANGUAGE=en setsid "$T/photos/g4-photos" > "$T/$l.log" 2>&1 < /dev/null & A=$!
+w=; before 'w=$(xdotool search --onlyvisible --name "^Photos$" 2> /dev/null | head -1); [ -n "$w" ]'; sleep 5; xdotool windowfocus $w
+menu; xdotool key Down Down Return; before '[ "$(all)" = Snow ]'; before '[ $(wins) = 1 ]'; sleep 1; xdotool windowfocus $w
+menu; xdotool key Down Return; d=; before 'd=$(xdotool search --onlyvisible --name "^Rename Album$" 2> /dev/null | head -1); [ -n "$d" ]'
+gdbus call --session --dest org.g4linux.Photos --object-path /org/g4linux/Photos --method org.gtk.Actions.Activate undo '[]' '{}' > "$T/undo" 2>&1
+before '[ "$(all)" = "Beach|Snow" ]'
+ok "the list is made again while the rename window is up" '[ -n "$d" ] && [ "$(all)" = "Beach|Snow" ]'
+[ -n "$d" ] && { xdotool windowfocus $d; sleep .5; xdotool key ctrl+a; xdotool type --delay 40 Winter; xdotool key Return; before '[ "$(all)" = "Beach|Winter" ] || [ $(wins) = 1 ]'; sleep 1; }
+ok "the album has its new name" '[ "$(all)" = "Beach|Winter" ]'
+group_stop $A; A=
 echo "$([ $f = 0 ] && echo all passed || echo "$f failed")   ($T)"
 exit $((f > 0))

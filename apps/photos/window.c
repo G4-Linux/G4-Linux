@@ -1367,7 +1367,10 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	for (int i = 0; i < 2; i++) {
 		GtkWidget *m = gtk_menu_item_new_with_label(_(labels[i]));
 		g_object_set_data(G_OBJECT(m), "rename", GINT_TO_POINTER(i == 0));
-		g_signal_connect(m, "activate", G_CALLBACK(on_album_action), r);
+		Row *own = new_row(S_ALBUM, NULL);        /* (a card put in meanwhile makes the list again) */
+		own->album = r->album;
+		own->name = g_strdup(r->name);
+		g_signal_connect_data(m, "activate", G_CALLBACK(on_album_action), own, (GClosureNotify)(void (*)(void))row_free, 0);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), m);
 	}
 	gtk_widget_show_all(menu);
