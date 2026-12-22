@@ -1397,14 +1397,12 @@ static int copy_again(const Job *j, const char *dir, int fd, const Strs *which, 
 			if (!strncmp(which->v[k], j->src[i].to, pre)) {
 				if (wrong)
 					unlinkat(fd, which->v[k], 0);
-				/* ("./": rsync takes a line that begins with # or ; for a remark, --from0 or not) */
+				/* ("./": rsync takes a line that begins with # or ; for a remark, --from0 or not. And so the folder itself gets its
+				 * time back, which taking things out of it has changed; "." alone would bring every file there is in it) */
 				if (write_all(list, "./", 2) || write_all(list, which->v[k] + pre, strlen(which->v[k] + pre) + 1))
 					r = X_FAIL;
 				n++;
 			}
-		/* (and the folder itself: its time, which taking things out of it has changed) */
-		if (n && write_all(list, ".", 2))
-			r = X_FAIL;
 		lseek(list, 0, SEEK_SET);
 		if (n && !r) {
 			Strs a = {0};

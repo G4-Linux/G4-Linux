@@ -3908,6 +3908,31 @@ def t_linkedaway():
     shutil.rmtree(away)
 
 
+def t_onlythose():
+    """A file that's written to as it's copied is copied again, and nothing else comes with it: not what's left out, nor the system's swap file"""
+    a, b = fresh_homes(4)
+    out, swap = a + "/Left out.iso", ROOT + "/swapfile"
+    put(out, rnd.randbytes(3 << 20))
+    put(a + "/.config/g4linux/backup-leave-out", b"Left out.iso\n")
+    put(swap, rnd.randbytes(3 << 20), 0, 0o600)
+    g4("setup", new_disk(400), "--system", "yes")
+    try:
+        for whose, path, uid, to in (("aroha's", a + "/Documents/database", A, "home/aroha/Documents/database"), ("the system's", ROOT + "/etc/database", 0, "system/etc/database")):
+            put(path, b"00000001" * 8192 * 640, uid)
+            p = racer("rewrite", path, "640", "once", uid=uid)
+            r = g4("run")
+            wrote = p.communicate()[0]
+            with mounted():
+                d = "%s/%s/" % (mac(), snaps()[-1])
+                whole, home, system = one_piece(d + to)[0], os.listdir(d + "home/aroha"), os.listdir(d + "system")
+            ok("wrote 2" in wrote and r.st == 0 and whole, "one of %s, written to as it was copied, is copied again" % whose, (wrote, r.st, r.err))
+            ok("Left out.iso" not in home and set(system) <= {"etc", "usr", "var"}, "and nothing comes with it: not what's left out, nor the swap file", (home, system))
+            os.unlink(path)
+        same_as_backup(b, "ben", snaps()[-1], "(the rest is exact)")
+    finally:
+        os.unlink(swap)
+
+
 TESTS = [n[2:] for n in list(globals()) if n.startswith("t_")]
 if __name__ == "__main__" and sys.argv[1:2] == ["--race"]:
     race(*sys.argv[2:])
