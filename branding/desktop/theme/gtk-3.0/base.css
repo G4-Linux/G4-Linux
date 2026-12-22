@@ -124,7 +124,7 @@ combobox button.combo arrow { color: @g4_text_secondary; }
 /* ---- Text boxes ---- */
 entry, spinbutton:not(.vertical) { min-height: 22px; padding: 1px 8px; border: 1px solid @g4_border; border-radius: 6px; background-color: @g4_content; background-image: none; color: @g4_text; box-shadow: none; caret-color: @g4_text; }
 entry:focus, spinbutton:focus:not(.vertical) { border-color: @g4_accent; box-shadow: 0 0 0 2px @g4_focus_ring inset; }
-entry:disabled { background-color: @g4_control_disabled; color: @g4_text_disabled; }
+entry:disabled { background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
 entry progress { background: none; border-color: @g4_accent; }
 entry image { color: @g4_text_secondary; }
 spinbutton button { border: none; border-radius: 0; background-color: transparent; box-shadow: none; }
@@ -193,7 +193,15 @@ headerbar button:checked, headerbar button:checked:backdrop, .titlebar button:ch
 	background-color: @g4_control_active; color: @g4_text; }
 button.toggle:checked:disabled, button:disabled:checked:backdrop, button.toggle:disabled:checked:backdrop {
 	background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
-spinbutton:not(.vertical):disabled, spinbutton:not(.vertical):disabled:backdrop { background-color: @g4_control_disabled; color: @g4_text_disabled; }
+spinbutton:not(.vertical):disabled, spinbutton:not(.vertical):disabled:backdrop { background-color: @g4_control_disabled; color: @g4_text_disabled; border-color: @g4_separator; }
+button.destructive-action:disabled, button.destructive-action:disabled:backdrop { background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; }
+button.destructive-action:disabled label { color: @g4_text_disabled; }
+switch:disabled slider, switch slider:disabled, switch slider:disabled:backdrop, scale slider:disabled, scale slider:disabled:backdrop {
+	background-image: none; background-color: mix(@g4_control_disabled, @g4_text_disabled, 0.35); }
+progressbar:disabled trough, progressbar trough:disabled, progressbar trough:disabled:backdrop { background-image: none; background-color: @g4_control_disabled; border-color: @g4_separator; }
+progressbar progress:disabled, progressbar progress:disabled:backdrop { background-image: none; background-color: @g4_text_disabled; border-color: @g4_text_disabled; }
+calendar:disabled, calendar:disabled:backdrop { color: @g4_text_disabled; }
+.view:disabled, .view:disabled:backdrop, iconview:disabled, iconview:disabled:backdrop { background-color: @g4_content; color: @g4_text_disabled; }
 levelbar trough, levelbar trough:backdrop { background-color: transparent; border: none; }
 levelbar block, levelbar block.empty, levelbar block.empty:backdrop { background-color: @g4_trough; border-color: @g4_trough; }
 levelbar block.filled:backdrop { background-color: @g4_accent; border-color: @g4_accent; }
