@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* A PDF's window, as Preview shows one: the toolbar (sidebar, zoom, rotate, Markup,
+/* A PDF's window: the toolbar (sidebar, zoom, rotate, Markup,
  * search), the sidebar (thumbnails, or the table of contents, or what a search found),
  * the pages one after another, scrolled through continuously, and Markup's bar when
  * it's on. The pages are drawn by the document's own thread (pdfdoc.c) at the size
@@ -1788,7 +1788,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), v);
-	/* The toolbar, as Preview's. */
+	/* The toolbar. */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(tb, "g4-toolbar");
 	w->b_side = tool("sidebar-show-symbolic", "Sidebar (F9)", TRUE);

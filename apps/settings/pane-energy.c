@@ -3,7 +3,7 @@
  * the battery (the menu bar's Energy Saver: /etc/g4linux/energy, changed through
  * `pkexec /usr/bin/g4-power --set`, which needs no password for the person at the
  * Mac), and when the display turns off and the password is asked for (g4-lock's
- * display-sleep and require-password, in ~/.config/g4linux/lock). And, as the Mac's,
+ * display-sleep and require-password, in ~/.config/g4linux/lock). And
  * the battery in the menu bar: ~/.config/g4linux/menubar's battery= and
  * battery-percentage= (the battery's own menu has Show Percentage too), told to g4-shell
  * with g4-shell --open menubar. */
@@ -24,7 +24,7 @@ static GtkWidget *battery_switch, *percent_switch;
 static gboolean filling;
 static guint status_timer;
 
-/* Display sleep's stops, in minutes (0: never), as the Mac's slider has them. */
+/* Display sleep's stops, in minutes (0: never). */
 static const int sleeps[] = {1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 0};
 
 /* ---- The processor ---- */

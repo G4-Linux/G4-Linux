@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Voice Memos' window, laid out as the Mac's: the recordings down the left (name, date,
+/* Voice Memos' window: the recordings down the left (name, date,
  * length) with the round red record button under them; on the right the recording
  * chosen: its name (click to rename), its waveform scrolling past a red playhead with
  * the seconds under it (drag it to scrub), the whole recording small below that (click
@@ -7,7 +7,7 @@
  * big, and the buttons: back 15 seconds, play, ahead 15 seconds.
  *
  * Recording turns the right side into the recorder: the waveform as it comes, the time,
- * Pause and Done. The waveform canvases are dark in any look, as the Mac's are. */
+ * Pause and Done. The waveform canvases are dark in any look. */
 #include "voicememos.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"

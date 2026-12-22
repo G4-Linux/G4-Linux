@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-settings: System Settings, G4 Linux's settings app (settings.h says what's where).
  *
- * One window, as Mac OS X's settings have it: a toolbar with back and forward, a
- * button to show all the panes and a search field (the pane's name is the window's
- * title, in the title bar the toolbar continues); under it either
- * every pane, as a grid of pictures in bands (your account at the top, then the
- * personal settings, then the computer's), or the pane chosen, opened in place. The
- * window takes each pane's height. Panes are made the first time they're opened, so
- * starting System Settings on a G4 costs only the grid. A second g4-settings brings
- * the first one's window forward (at the pane it names) and exits. */
+ * One window: a toolbar with back and forward, a button to show all the panes and a
+ * search field (the pane's name is the window's title, in the title bar the toolbar
+ * continues); under it either every pane, as a grid of pictures in bands (your
+ * account at the top, then the personal settings, then the computer's), or the pane
+ * chosen, opened in place. The window takes each pane's height. Panes are made the
+ * first time they're opened, so starting System Settings on a G4 costs only the grid.
+ * A second g4-settings brings the first one's window forward (at the pane it names)
+ * and exits. */
 #define _GNU_SOURCE
 #include "settings.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
@@ -441,7 +441,7 @@ static Pane *pane_named(const char *id)
 	for (guint i = 0; id && i < N_PANES; i++)
 		if (!strcmp(panes[i].id, id))
 			return &panes[i];
-	/* The Mac's names for them, and a few more people may type. */
+	/* Other names for them that people may type. */
 	static const char *also[][2] = {{"dock", "desktop"}, {"wallpaper", "desktop"},
 					{"display", "displays"}, {"keyboard-trackpad", "keyboard"}, {"trackpad", "keyboard"},
 					{"mouse", "keyboard"}, {"power", "energy"}, {"battery", "energy"},
@@ -493,9 +493,9 @@ static GdkRectangle screen_area(void)
 	return area;
 }
 
-/* The window the height of what it shows, as the Mac's settings window does: within
- * the screen's room, and moved up if its bottom would go past it. With larger text it is as wide as
- * what it shows needs, and what is wider than the screen scrolls sideways. */
+/* The window the height of what it shows: within the screen's room, and moved up if its bottom
+ * would go past it. With larger text it is as wide as what it shows needs, and what is wider than
+ * the screen scrolls sideways. */
 static void fit_window(void)
 {
 	GtkWidget *child = gtk_stack_get_visible_child(GTK_STACK(stack));
@@ -854,7 +854,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)u;
 	if (!(e->state & (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_MOD1_MASK))) {
-		/* Typing with nothing else taking it searches, as on the Mac (the field isn't given
+		/* Typing with nothing else taking it searches (the field isn't given
 		 * the focus at the start, so that it shows "Search"). */
 		gunichar c = gdk_keyval_to_unicode(e->keyval);
 		if (!gtk_window_get_focus(GTK_WINDOW(w)) && c && g_unichar_isprint(c))

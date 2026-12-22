@@ -1,10 +1,10 @@
-# Console: G4 Linux's logs, in the spirit of the Mac's Console (g4-console). The
-# session's log (what the desktop's programs say), the kernel's messages (/dev/kmsg),
-# sysklogd's /var/log/messages and /var/log/syslog, the login window's and the X server's
-# logs and the rest of /var/log: Type, Time, Process and Message, the one chosen in full;
-# followed as they're written (inotify: nothing runs while nothing is), searched, and
-# filtered to Errors and Faults. A log only root may read is read through pkexec
-# (g4-console-read, org.g4linux.console). GTK 3 and GLib only.
+# Console: G4 Linux's logs (g4-console). The session's log (what the desktop's programs
+# say), the kernel's messages (/dev/kmsg), sysklogd's /var/log/messages and
+# /var/log/syslog, the login window's and the X server's logs and the rest of /var/log:
+# Type, Time, Process and Message, the one chosen in full; followed as they're written
+# (inotify: nothing runs while nothing is), searched, and filtered to Errors and Faults.
+# A log only root may read is read through pkexec (g4-console-read,
+# org.g4linux.console). GTK 3 and GLib only.
 EAPI=8
 inherit toolchain-funcs xdg
 

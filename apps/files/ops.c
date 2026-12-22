@@ -30,7 +30,7 @@
  *  - A file's AppleDouble companion, "._NAME" beside it (the classic Mac's resource
  *    fork and Finder details, as macOS and Archive Utility write them), goes where
  *    the file goes: moved, copied, duplicated, renamed, sent to the Trash and put
- *    back with it, as the Finder does. A stray one where the file is going belongs
+ *    back with it. A stray one where the file is going belongs
  *    to nothing (or to what was replaced), so it goes to the Trash first.
  * Long operations run in a thread with a progress window and a Stop button.
  *
@@ -2542,7 +2542,7 @@ static gpointer job_thread(gpointer p)
 			if (dir && into_itself(src, dir)) {
 				add_error(j, _("“%s” can’t be copied into itself."), name);
 			} else if (dir) {
-				/* Into its own folder: "name copy", as the Mac does, never a question. */
+				/* Into its own folder: "name copy", never a question. */
 				gboolean same = parent && same_dir(parent, dir);
 				GFile *dst = same ? unique_child(dir, name, is_dir(src), TRUE) : child_for(dir, src, name);
 				char *dn = file_display_name(dir);
@@ -3549,7 +3549,7 @@ void dnd_set_uris(GtkSelectionData *data, GList *files)
 	g_ptr_array_unref(a);
 }
 
-/* The Mac's rules: on the same disk a drag moves, to another disk it copies, Option
+/* What a drag does: on the same disk a drag moves, to another disk it copies, Option
  * (Alt) copies; into the Trash it trashes, out of the Trash it moves back. */
 GdkDragAction dnd_action(GtkWidget *w, GdkDragContext *ctx, GFile *dest, GList *srcs)
 {

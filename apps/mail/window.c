@@ -1427,7 +1427,7 @@ static void on_list_selection(GtkTreeSelection *s, gpointer u)
 	viewer_show(viewer, e->id, thread);
 	if (thread)
 		g_array_unref(thread);
-	/* read now (the whole conversation, as the Mac does): here, and on the server */
+	/* read now (the whole conversation): here, and on the server */
 	RowInfo *r = row_info(i);
 	if (r && (!(r->flags & F_SEEN) || e->unread > 0)) {
 		GArray *all = e->count > 1 ? store_thread(ui_db, e->thread, (gint64 *)view.folders->data, view.folders->len)
@@ -2864,7 +2864,7 @@ void window_dress_compose(GtkWindow *w, GtkWidget *toolbar)
 	g4_frame_integrate(w, toolbar, 38);
 }
 
-/* The title and the toolbar as one band, as the Mac's Mail (g4-wm's frame style "unified"). */
+/* The title and the toolbar as one band (g4-wm's frame style "unified"). */
 static void frame_unified(GtkWidget *w, gpointer u)
 {
 	(void)u;
@@ -3285,7 +3285,7 @@ GtkWindow *window_new(void)
 	GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), vbox);
 
-	/* the toolbar, under the title as one band (g4-wm's "unified"), as the Mac's */
+	/* the toolbar, under the title as one band (g4-wm's "unified") */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(bar, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);

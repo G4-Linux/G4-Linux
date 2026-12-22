@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Markup's toolbar and shapes (see markup.h). The toolbar is the Mac's, left to right:
+/* Markup's toolbar and shapes (see markup.h). The toolbar, left to right:
  * select, pen, highlighter, shapes (rectangle, oval, line, arrow), text, signature;
  * line width and colour; rotate, crop and size; then undo, Duplicate and Done. The
  * glyphs are drawn here, so they look the same in any icon theme. Signatures are drawn

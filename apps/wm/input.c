@@ -9,7 +9,7 @@
  *   Control-Left, Control-Right  the workspace before or after (round from 4 to 1)
  *   Control-Option-Shift-Left, -Right  the window to that workspace, and along
  *
- * Snapping, as Rectangle does it on the Mac (snap.c):
+ * Snapping (snap.c):
  *   Command-Option-Left, -Right  the left or right half; again: a third, two thirds, a half
  *   Command-Option-Up  all the work area (zoom)    Command-Option-Down  the size before
  *   Command-Option-U, I, J, K  the top left, top right, bottom left, bottom right quarter
@@ -526,7 +526,7 @@ void drag_forget(Client *c)
 	}
 }
 
-/* Moving keeps the arrow, as on the Mac (by the keyboard: the four-way arrows). */
+/* Moving keeps the arrow (by the keyboard: the four-way arrows). */
 static Cursor drag_cursor(bool keyboard)
 {
 	if (drag.move)
@@ -823,7 +823,7 @@ static void title_press(Client *c, XButtonEvent *e)
 		frame_redraw(c);
 		return;
 	}
-	/* A double click: into the Dock, as on the Mac. */
+	/* A double click: into the Dock. */
 	if (last_click.w == c->win && e->time - last_click.t < DOUBLE_CLICK_MS &&
 	    abs(e->x_root - last_click.x) < 5 && abs(e->y_root - last_click.y) < 5) {
 		last_click.w = None;

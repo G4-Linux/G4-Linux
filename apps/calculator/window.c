@@ -2,7 +2,7 @@
 /* Calculator's window: the display, the keys (Basic, Scientific or Programmer), the
  * Programmer's bits and choices, the menus, and the keyboard.
  *
- * As on the Mac it is dark whatever the theme: a dark display with big thin digits,
+ * It is dark whatever the theme: a dark display with big thin digits,
  * grey keys and an orange column of operations, the one waiting lit white. The keys
  * never take the keyboard's focus, so Return is always =. */
 #include "calculator.h"
@@ -783,7 +783,7 @@ static void act_seps(GSimpleAction *a, GVariant *v, gpointer u)
 	refresh();
 }
 
-/* As the Mac's: answers rounded to so many places (what's kept isn't rounded); "auto", or "0" to "15". */
+/* Decimal Places: answers rounded to so many places (what's kept isn't rounded); "auto", or "0" to "15". */
 static void act_places(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a;

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Finder Preferences, as the Mac's (Files > Preferences…, Command-comma, or
+/* Files' Preferences (Files > Preferences…, Command-comma, or
  * g4-files --preferences): General, Tags, Sidebar and Advanced along the top. And View
  * Options (Command-J): the Icons view's icon size, grid spacing, text size, label
  * position and previews, and the sort, for a window or the desktop.
@@ -204,7 +204,7 @@ char *entry_label(Entry *e)
 }
 
 /* A rename's new name, when extensions are hidden and none was typed: the old one
- * kept, as the Mac does. NULL: as typed. */
+ * kept. NULL: as typed. */
 static char *keep_hidden_ext(GFile *file, const char *new_name)
 {
 	if (prefs.show_ext || strchr(new_name + 1, '.'))
@@ -457,7 +457,7 @@ static GtkWidget *indent(GtkWidget *w)
 	return w;
 }
 
-/* New Finder windows show: the places, then Other… for any folder. */
+/* New windows show: the places, then Other… for any folder. */
 static const char *const nw_keys[] = {"recents", "computer", "home", "desktop", "documents", "downloads"};
 
 static void on_new_window(GtkComboBox *c, gpointer u)
@@ -713,7 +713,7 @@ static void vo_apply(VO *v)
 	if (v->filling)
 		return;
 	ViewLook l;
-	l.icon = ((int)gtk_range_get_value(GTK_RANGE(v->size)) + 2) / 4 * 4;   /* (in fours, as the Mac's) */
+	l.icon = ((int)gtk_range_get_value(GTK_RANGE(v->size)) + 2) / 4 * 4;   /* (in fours) */
 	l.spacing = (int)gtk_range_get_value(GTK_RANGE(v->spacing));
 	l.text_px = 10 + gtk_combo_box_get_active(GTK_COMBO_BOX(v->text));
 	l.label_right = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(v->right));
@@ -831,7 +831,7 @@ void view_options_show(Win *w)
 {
 	if (vo) {
 		if (vo->w == w) {
-			gtk_widget_destroy(vo->win);     /* Command-J again: hidden, as the Mac's */
+			gtk_widget_destroy(vo->win);     /* Command-J again: hidden */
 			return;
 		}
 		vo->w = w;
@@ -927,7 +927,7 @@ void view_options_show(Win *w)
 	g_signal_connect(v->preview, "toggled", G_CALLBACK(on_vo_changed), v);
 	gtk_widget_show_all(v->win);
 	vo_fill(v);
-	/* At the top right of the window it's for, as the Mac's. */
+	/* At the top right of the window it's for. */
 	int wx = 0, wy = 0, ww = 0, vw = 0, vh = 0;
 	gtk_window_get_position(GTK_WINDOW(w->window), &wx, &wy);
 	gtk_window_get_size(GTK_WINDOW(w->window), &ww, NULL);

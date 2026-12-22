@@ -634,7 +634,7 @@ static void sr_load_programs(void)
 			g_ptr_array_add(sr_programs, h);
 		}
 	}
-	/* Launchpad: g4-shell's own, found as the Mac's is (it isn't in its own grid). */
+	/* Launchpad: g4-shell's own, found too (it isn't in its own grid). */
 	if (!sr_have_program("Launchpad", "g4-shell --open launchpad")) {
 		Hit *h = g_new0(Hit, 1);
 		h->kind = R_PROGRAM;
@@ -1328,7 +1328,7 @@ static void sr_draw_preview(GtkWidget *w, cairo_t *cr, Hit *h, double x0, double
 	sr_show(cr, l, x0 + 20, y, .11, .11, .12, 1);
 	y += 24;
 	if (h->kind == R_PROGRAM) {
-		/* A program as Spotlight shows an application: what it is, a line about it (its
+		/* A program: what it is, a line about it (its
 		 * launcher's, else the App Store's), and where it lives. Never its command. */
 		const char *sep = h->detail ? strchr(h->detail, '\x1f') : NULL;
 		g_autofree char *about = sep && sep != h->detail ? g_strndup(h->detail, sep - h->detail)
@@ -2019,7 +2019,7 @@ static gboolean sr_glass_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
-/* The window's ground: the wallpaper behind it, frosted, lightened as the Mac's. */
+/* The window's ground: the wallpaper behind it, frosted and lightened. */
 static gboolean sr_win_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;

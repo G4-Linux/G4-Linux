@@ -2,7 +2,7 @@
 /* The photo grid: one widget that draws what's in view, with a scroll bar of its own
  * (a library of thousands is far taller than the 32,767 pixels an X window can be).
  *
- * Its styles, as the Mac's:
+ * Its styles:
  *   Years      a card a year: its number and a band of small photos from through it
  *   Months     a card a month: one photo large and a band of small ones beside it
  *   Days       a heading a day, then its photos in rows of one height, each its own shape
@@ -479,7 +479,7 @@ static void draw_header(Grid *g, cairo_t *cr, int top, int W, const double fg[3]
 {
 	if (!g->title || g->head_h - top <= 0)
 		return;
-	/* (links lighter on Dark, as the Mac's) */
+	/* (links lighter on Dark) */
 	double acc[3];
 	for (int i = 0; i < 3; i++)
 		acc[i] = window_dark() ? accent[i] + (1 - accent[i]) * 0.35 : accent[i];

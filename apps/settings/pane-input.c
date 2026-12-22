@@ -21,9 +21,9 @@ static GtkWidget *pad_note, *enter_note;
 static gboolean filling;
 static guint save_timer;
 
-/* The repeat rate slider: 0 is off, then keys a second, slow to fast (as the Mac's). */
+/* The repeat rate slider: 0 is off, then keys a second, slow to fast. */
 static const int rates[] = {0, 2, 4, 7, 10, 15, 20, 25, 30, 40, 50};
-/* The delay slider runs long to short, as the Mac's. */
+/* The delay slider runs long to short. */
 static const int delays[] = {1500, 1000, 800, 660, 500, 400, 300, 250, 200};
 
 static int nearest(const int *v, int n, int want)
@@ -203,7 +203,7 @@ void input_shown(void)
  * (brightness, mute, volume, Num Lock, mirroring, eject); the aluminium 15- and 17-inch
  * PowerBooks light the keyboard with F8-F10, so there the overview is Control-Up and
  * Control-Down and Launchpad has no key unless one is chosen. The first choice of each
- * is the Mac's default. */
+ * is what it is until another's chosen. */
 
 typedef struct { const char *label, *keys; } ScChoice;
 static const ScChoice sc_launchpad[] = {{"F8", "F8"}, {N_("Option-Command-L"), "Option+Command+l"}, {N_("None"), "none"}, {NULL, NULL}};

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Quitting a process, as the Mac's Activity Monitor does: it asks first, with Quit
- * (SIGTERM: the process may tidy up), Force Quit (SIGKILL: at once) and Cancel. A
- * process that hasn't quit four seconds after being asked is offered Force Quit.
+/* Quitting a process: it asks first, with Quit (SIGTERM: the process may tidy up),
+ * Force Quit (SIGKILL: at once) and Cancel. A process that hasn't quit four seconds
+ * after being asked is offered Force Quit.
  *
  * This person's own processes are signalled here, once their start time shows they are
  * still the ones that were chosen (pidsig.h). Anyone else's go through pkexec and
@@ -49,7 +49,7 @@ static void job_free(Job *j)
 	g_free(j);
 }
 
-/* ---- A Mac-like alert: the app's icon, a bold question, a line more, buttons ---- */
+/* ---- An alert: the app's icon, a bold question, a line more, buttons ---- */
 
 typedef struct {
 	Answer cb;
@@ -80,7 +80,7 @@ static gboolean on_ask_key(GtkWidget *w, GdkEventKey *e, Ask *a)
 		ask_answer(a, ANS_CANCEL);
 		return TRUE;
 	}
-	/* Return is the default button's, as on the Mac, unless a button has the focus
+	/* Return is the default button's, unless a button has the focus
 	 * (the signal menu, whose own button has it, would otherwise only open again). */
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(a->win));
 	gboolean on_button = GTK_IS_BUTTON(focus) && !gtk_widget_get_ancestor(focus, GTK_TYPE_COMBO_BOX);
@@ -107,7 +107,7 @@ static GtkWidget *ask_button(Ask *a, const char *label, int r)
 	return b;
 }
 
-/* OTHER, if given, sits at the left, apart, as Force Quit does on the Mac. EXTRA, if
+/* OTHER, if given, sits at the left, apart (Force Quit does). EXTRA, if
  * given, goes under the text (the Send Signal menu). */
 static GtkWidget *ask(GtkWindow *parent, const char *title, const char *text, GtkWidget *extra,
 		      const char *other, const char *cancel, const char *ok, Answer cb, gpointer data)

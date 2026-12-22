@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* g4-passwords: Passwords, G4 Linux's Keychain Access. The passwords kept in the login
+/* g4-passwords: Passwords. The passwords kept in the login
  * keychain (g4-keychaind: websites, Mail, Calendar and Contacts) and the Wi-Fi networks iwd
  * knows: a list to search, each one's password shown or copied once the login password is
  * given again (checked by PAM through g4-lock-auth, as the lock screen checks it), or
  * deleted. A Wi-Fi password comes through g4-settings-helper, which asks for an
- * administrator's password itself (polkit), as the Mac's System keychain does.
+ * administrator's password itself (polkit).
  *
  *   g4-passwords                    the window
  * New ones are written here too: a website's or anything else's password (one is suggested if
@@ -529,7 +529,7 @@ static void delete_selected(void)
 		!g_strcmp0(kind, "mail") || !g_strcmp0(kind, "account") ? "The program that kept it will ask for it again."
 									: "It can't be brought back.");
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
-	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);   /* (as Keychain Access's) */
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);   /* (Return deletes) */
 	gtk_style_context_add_class(gtk_widget_get_style_context(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_OK)),
 				    "destructive-action");
 	gboolean yes = ask_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
@@ -1154,7 +1154,7 @@ static void build_window(void)
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(p.win), outer);
 
-	/* The toolbar: Copy Password and Delete, the search field at the right (as Keychain Access's) */
+	/* The toolbar: Copy Password and Delete, the search field at the right */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-toolbar");
 	p.padlock = gtk_button_new_from_icon_name("changes-prevent-symbolic", GTK_ICON_SIZE_BUTTON);
@@ -1373,7 +1373,7 @@ static void activate(GApplication *app, gpointer u)
 }
 
 /* At login: the keychain's password isn't the login password (changed elsewhere, as
- * root's passwd). As the Mac asks: update it (with the old password), make a new one, or
+ * root's passwd). It asks: update it (with the old password), make a new one, or
  * carry on with it locked. */
 static int check_keychain(void)
 {

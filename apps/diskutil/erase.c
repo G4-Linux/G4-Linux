@@ -176,7 +176,7 @@ static void finished(Erase *e, gboolean ok, const char *why)
 	erase_free(e);
 }
 
-/* After erasing, mount the new volume, as the Mac does, so it's ready in Files. */
+/* After erasing, mount the new volume, so it's ready in Files. */
 static void on_mounted(gboolean ok, const char *why, gpointer u)
 {
 	Erase *e = u;

@@ -1,4 +1,4 @@
-# Voice Memos: G4 Linux's voice recorder, in the spirit of the Mac's: record from the
+# Voice Memos: G4 Linux's voice recorder: record from the
 # microphone (ALSA, through GStreamer) with the waveform drawn as it comes, then play,
 # scrub, trim, rename and delete; Opus files in ~/Music/Voice Memos (g4-voicememos).
 EAPI=8

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* A player window, as QuickTime Player's: just the video, no frame. Move the pointer over
+/* A player window: just the video, no frame. Move the pointer over
  * it and the title shows in a strip at the top (with the close, minimise and full screen
  * buttons; drag the strip to move the window), and the controls float at the bottom:
  * volume, back 15 seconds, play or pause, ahead 15, full screen, and the time with a
@@ -479,7 +479,7 @@ static gboolean section(GtkWidget *menu, const char *heading, GPtrArray *choices
 	return TRUE;
 }
 
-/* Everything there is to choose, now: QuickTime's speech-bubble menu. */
+/* Everything there is to choose, now: the speech bubble's menu. */
 static void fill_choices(GtkWidget *menu, Player *p)
 {
 	if (!p->e)
@@ -596,7 +596,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, Player *p)
 		return TRUE;
 	}
 	if (ctrl && (k == GDK_KEY_l || k == GDK_KEY_L)) {
-		/* (QuickTime's: Open Location; with Shift, the library) */
+		/* (Open Location; with Shift, the library) */
 		if (shift)
 			library_show();
 		else
@@ -1132,7 +1132,7 @@ void player_open(const char *path)
 	p->full = tool("view-fullscreen-symbolic", 15, _("Full Screen (F)"));
 	g_signal_connect(p->full, "clicked", G_CALLBACK(on_full), p);
 	gtk_box_pack_end(GTK_BOX(row), p->full, FALSE, FALSE, 0);
-	/* Sound, subtitles, chapters, the playlist: QuickTime's speech bubble. */
+	/* Sound, subtitles, chapters, the playlist: the speech bubble. */
 	p->choose = tool("media-view-subtitles-symbolic", 15, _("Sound, Subtitles and Chapters"));
 	g_signal_connect(p->choose, "clicked", G_CALLBACK(on_choose), p);
 	gtk_box_pack_end(GTK_BOX(row), p->choose, FALSE, FALSE, 0);

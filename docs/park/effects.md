@@ -16,7 +16,7 @@
   - **Separate damage boxes:** off unless `G4_BOXES=1`. They draw correctly in the VM
     (scripts/tests/compositor-truth.sh). The black/grey Activity Monitor of -4 was
     never reproduced.
-  - **Spaces bar in All Windows (F9):**
+  - **The bar of workspaces in All Windows (F9):**
     - a thumbnail and name per desktop;
     - drag a window onto a desktop to move it there, or onto + for a new one;
     - + adds a desktop; the x on the last one removes it;
@@ -66,8 +66,8 @@
 
 1. Run scripts/tests/compositor-keys.sh in the VM, then compositor-gate.sh. Only
    after both pass, build -6 for the PowerBook.
-2. A cold first Dock sweep needs a g4-shell restart (ask first). Measure the Spaces
-   bar's cost on the GeForce (All Windows was 29.6 frames a second before the bar).
+2. A cold first Dock sweep needs a g4-shell restart (ask first). Measure what the bar of
+   workspaces costs on the GeForce (All Windows was 29.6 frames a second before the bar).
 3. If the stall still matters: X's own work while a program starts (not the
    compositor's).
 

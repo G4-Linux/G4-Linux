@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Contacts' window, laid out as the Mac's: the groups down the side (All Contacts, then
+/* Contacts' window: the groups down the side (All Contacts, then
  * each account's and On My Mac's), the people in the middle with search above them, and
  * the card on the right. Drag a person onto a group to add them to it. */
 #include "contacts.h"
@@ -82,7 +82,7 @@ void window_refresh(void)
 		GtkWidget *row = gtk_list_box_row_new();
 		GtkWidget *ev = gtk_event_box_new();
 		GtkWidget *l = gtk_label_new(NULL);
-		/* The name, its sorting part in bold, as the Mac shows it. */
+		/* The name, its sorting part in bold. */
 		g_autofree char *mk = NULL;
 		if (!c->company && c->first && c->last && *c->first && *c->last) {
 			const char *a = first_name_last ? c->last : c->first, *b = first_name_last ? c->first : c->last;
@@ -979,7 +979,7 @@ static const char CSS[] =
 	"  color: white; border: none; font-weight: 700; }"
 	".g4contacts .card .bottom { border-top: 1px solid @g4_separator; padding: 8px 12px; }"
 	".g4contacts .card .empty { color: @g4_text_tertiary; font-size: 12pt; }"
-	/* editing, as the Mac's card: the labels blue words with a chevron, the fields bare until chosen, Done in the accent */
+	/* editing: the labels blue words with a chevron, the fields bare until chosen, Done in the accent */
 	".g4contacts .card combobox button.combo, .g4contacts .card combobox entry { border-color: transparent; background: transparent; box-shadow: none; }"
 	".g4contacts .card combobox entry { color: @g4_accent; }"
 	".g4contacts .card combobox button.combo arrow { background: none; color: @g4_accent; margin: 0; }"

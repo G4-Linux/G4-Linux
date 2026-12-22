@@ -18,7 +18,7 @@
 +if {$is_mac} { ;# Mac
  	bind_default "keyb META+O" main_menu_toggle
 +	bind_default "keyb MENU"   main_menu_toggle ;# (a PC keyboard plugged in)
-+	bind_default "keyb META+Q" exit             ;# (as the Mac's app menu has it)
++	bind_default "keyb META+Q" exit             ;# (Command-Q quits, as everywhere)
  } elseif {$is_dingux} { ;# OpenDingux
  	bind_default "keyb RETURN" main_menu_toggle ;# START button
  	bind_default "keyb HOME" main_menu_toggle ;# power slider flick

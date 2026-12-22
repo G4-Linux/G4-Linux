@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Text's windows: one per document, each with its menus, the find bar and a small
  * status line (where the cursor is, and how the file is written). A rich text document
- * (rich.c) has the format bar and the ruler along its top instead of the status line, as
- * TextEdit's has; Format > Make Plain Text (Shift-Command-T) and back. */
+ * (rich.c) has the format bar and the ruler along its top instead of the status line;
+ * Format > Make Plain Text (Shift-Command-T) and back. */
 #include "text.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
@@ -282,7 +282,7 @@ static char *css_quoted(const char *s)
 }
 
 /* Plain documents in the font chosen (Format > Font…, View > Bigger); rich ones in the
- * desktop's at 12 points, under their own formatting, as TextEdit's are. */
+ * desktop's at 12 points, under their own formatting. */
 static void font_css_update(void)
 {
 	g_autofree char *fam = current_family();
@@ -398,7 +398,7 @@ static void settings_changed(void)
 static void doc_title(Doc *d)
 {
 	gboolean e = edited(d) && !d->loading;
-	/* The dot: changes not yet saved, as the Mac's Window menu shows them. */
+	/* The dot: changes not yet saved. */
 	g_autofree char *t = g_strdup_printf("%s%s", e ? "• " : "", d->name);
 	gtk_window_set_title(d->win, t);
 	set_state(d, "revert", NULL, d->exists && e);
@@ -1634,7 +1634,7 @@ static void zoom(int step)
 	}
 }
 
-/* (a rich document's Bigger and Smaller are its words', as TextEdit's) */
+/* (a rich document's Bigger and Smaller are its words') */
 static void cmd_bigger(Doc *d) { if (d->rich) rich_command(d->rich, "bigger"); else zoom(1); }
 static void cmd_smaller(Doc *d) { if (d->rich) rich_command(d->rich, "smaller"); else zoom(-1); }
 static void cmd_actual(Doc *d) { if (!d->rich) zoom(0); }
@@ -1806,7 +1806,7 @@ static const GActionEntry app_actions[] = {
 	{"open-recent", act_open_recent, "s", NULL, NULL, {0}}, {"clear-recent", act_clear_recent, NULL, NULL, NULL, {0}},
 };
 
-/* (Command-H hides Text, as on the Mac; Find and Replace is Option-Command-F, TextEdit's) */
+/* (Command-H hides Text; Find and Replace is Option-Command-F) */
 static const G4Menu menu[] = {
 	{"Text", NULL, NULL},
 	{"Hide Text", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Text", "app.quit", "<Primary>q"},
@@ -1877,7 +1877,7 @@ static void menus_install(void)
 	kind_menu(NULL);
 }
 
-/* ---- Keys: Control, or Command (the Mac's key, Super here), as on the Mac ---- */
+/* ---- Keys: Control, or Command (the Mac's key, Super here) ---- */
 
 /* The key's own symbol: what it types without Shift (Ctrl-Shift-= is "=" here). */
 static guint plain_key(GdkEventKey *e)
@@ -1898,7 +1898,7 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0;
 	gboolean ctrl = (m & GDK_CONTROL_MASK) != 0, shift = (m & GDK_SHIFT_MASK) != 0;
 	if ((cmd || ctrl) && (m & GDK_MOD1_MASK) && plain_key(e) == GDK_KEY_f) {
-		cmd_replace(d);   /* Option-Command-F: Find and Replace, TextEdit's key */
+		cmd_replace(d);   /* Option-Command-F: Find and Replace */
 		return TRUE;
 	}
 	if (!(cmd || ctrl) || (m & GDK_MOD1_MASK))
@@ -1912,7 +1912,7 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Doc *d)
 		k = GDK_KEY_minus;
 
 	if (d->rich && !in_field) {
-		/* TextEdit's: Command-B, I, U; {, | and } align; R the ruler; + and - the size */
+		/* A rich document's keys: Command-B, I, U; {, | and } align; R the ruler; + and - the size */
 		switch (k) {
 		case GDK_KEY_b: rich_command(d->rich, "bold"); return TRUE;
 		case GDK_KEY_i: rich_command(d->rich, "italic"); return TRUE;
@@ -2098,7 +2098,7 @@ static Doc *doc_new(void)
 	return d;
 }
 
-/* A new window steps down and right from the front one, as on the Mac, back to the
+/* A new window steps down and right from the front one, back to the
  * top left when it would run off the screen. */
 static void cascade(Doc *d)
 {

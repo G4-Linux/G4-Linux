@@ -7,7 +7,7 @@
  * round keep their pictures and their programs needn't draw them again mid-turn;
  * without one (or for a full-screen window), unmapped, as Window Maker did it.
  *
- * There may be more or fewer (1 to MAX_DESKTOPS): a pager, Mission Control's Spaces bar,
+ * There may be more or fewer (1 to MAX_DESKTOPS): a pager, All Windows' bar of workspaces,
  * asks with _NET_NUMBER_OF_DESKTOPS (as the EWMH has it). One more: a new one at the
  * end. One fewer: the last goes, and its windows go to the one before it (each keeping
  * its tile if the tiles there leave room for it: snap_fits). How many, and their names

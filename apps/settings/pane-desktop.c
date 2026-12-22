@@ -78,7 +78,7 @@ static char *current_wallpaper(void)
 	return default_wallpaper();
 }
 
-/* "10.5-Leopard.jpg" -> "10.5 Leopard", as the menu bar's window names them. */
+/* "aoraki-dusk.jpg" -> "Aoraki Dusk", as the menu bar's window names them. */
 static char *picture_name(const char *file)
 {
 	g_autofree char *base = g_path_get_basename(file);
@@ -449,7 +449,7 @@ static void on_dock_scale(GtkRange *r, gpointer u) { (void)r; (void)u; on_dock_c
 static void on_mag_switch(GObject *o, GParamSpec *ps, gpointer u) { (void)o; (void)ps; (void)u; on_dock_changed(); }
 
 /* The Dock's style and glass, ~/.config/g4linux/dock-style: Style=modern (the default:
- * the Mac's rounded, lighter Dock, a dot under each open program) or classic (nearly
+ * a rounded, lighter Dock, a dot under each open program) or classic (nearly
  * square corners, darker glass, a triangle under each); Shade=0 (light white frost) to 100 (dark smoke),
  * and without it, the style's own (80 classic, 20 modern). Each is kept when the
  * other changes. g4-shell reads the file only as it starts (load_dock_style). */
@@ -680,13 +680,13 @@ static void on_processor(GObject *o, GParamSpec *ps, gpointer key)
 	shell_open("menubar");
 }
 
-/* ---- Hot Corners, as the Mac's: a choice at each corner of a little screen ---- */
+/* ---- Hot Corners: a choice at each corner of a little screen ---- */
 
 static const char *const hc_corners[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
 static const char *const hc_ids[] = {"none", "mission-control", "application-windows", "desktop", "launchpad",
 				     "notification-center", "lock-screen"};
 static const char *const hc_labels[] = {"–", N_("All Windows"), N_("Application Windows"), N_("Desktop"), "Launchpad",
-					N_("Notification Center"), N_("Lock Screen")};
+					N_("Today"), N_("Lock Screen")};
 
 static void on_corner(GtkComboBox *c, gpointer corner)
 {
@@ -851,7 +851,7 @@ GtkWidget *desktop_build(void)
 
 	/* Dock */
 	g = group_new(page, _("Dock"));
-	/* Two buttons side by side, as the Mac's segmented controls: Classic first. */
+	/* Two buttons side by side: Classic first. */
 	GtkWidget *seg = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(seg), "g4s-seg");

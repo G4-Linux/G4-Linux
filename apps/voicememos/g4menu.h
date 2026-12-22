@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* g4menu.h: a program's menus for the menu bar, from a table. g4-shell shows them, as the Mac's menu bar:
+/* g4menu.h: a program's menus for the menu bar, from a table. g4-shell shows them at the top of the screen:
  * GTK exports a GtkApplication's menus over D-Bus (org.gtk.Menus), and g4-settingsd tells GTK the shell
  * shows them (the XSETTINGS Gtk/ShellShowsAppMenu and Gtk/ShellShowsMenubar). Under another desktop,
  * GtkApplicationWindow draws them in the window instead. The same file in each program that has it.
@@ -19,7 +19,7 @@
  *
  * A key is written with Control (<Primary>), as GTK shows it in a window's own menu bar elsewhere ("Ctrl+N"),
  * and set for its action with Command (Super) as well, as the programs' own keys have always been; g4-shell
- * shows it as the Mac does, "⌘N". Cut, Copy, Paste and Select All are only shown, not set, so a text field
+ * shows it as "⌘N". Cut, Copy, Paste and Select All are only shown, not set, so a text field
  * keeps those keys; so is a key without Control (Delete, F5, a full stop), which typing would set off. A program that reads every key of its menus itself defines G4MENU_OWN_KEYS before this
  * file: its keys are then only shown (a key it leaves to a field, such as Command-Z in Find, stays the
  * field's), all but Hide's and Minimise's, which are this file's.
@@ -107,7 +107,7 @@ static gboolean g4_menu_package(G4MenuPackage *pkg)
 		const char *v = pf;   /* (the version: after the name, from the first "-" and a digit: "1-r2") */
 		while ((v = strchr(v, '-')) && !g_ascii_isdigit(v[1]))
 			v++;
-		const char *r = v ? strstr(v + 1, "-r") : NULL;   /* ("Version 1 (r2)", as the Mac writes a build) */
+		const char *r = v ? strstr(v + 1, "-r") : NULL;   /* ("Version 1 (r2)") */
 		pkg->version = !v ? NULL : r ? g_strdup_printf(_("Version %.*s (%s)"), (int)(r - v - 1), v + 1, r + 1)
 				   : g_strdup_printf(_("Version %s"), v + 1);
 		pkg->licence = g4_menu_pkg_file(dir, "LICENSE");

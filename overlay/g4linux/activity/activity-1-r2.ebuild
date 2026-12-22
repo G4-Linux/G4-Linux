@@ -1,4 +1,4 @@
-# Activity Monitor: G4 Linux's view of what the Mac is doing, in the spirit of the Mac's:
+# Activity Monitor: G4 Linux's view of what the Mac is doing:
 # every process with its processor, memory, energy and disk use, sortable and searchable;
 # the processor, memory, energy (battery, Energy Saver, clocks), disks and network below;
 # Inspect, Quit and Force Quit (g4-activity). Another user's process is quit through

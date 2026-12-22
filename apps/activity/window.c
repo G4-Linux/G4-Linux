@@ -43,7 +43,7 @@ static const struct {
  * no per-process numbers: Linux can't say cheaply which process sent what, so it keeps
  * the processor's, and the panel under it has each interface's. */
 static const int TAB_COLS[N_TABS][8] = {
-	{V_NAME, V_CPU, V_TIME, V_THREADS, V_ALTIVEC, V_PID, V_USER, -1},     /* (% AltiVec where the Mac has % GPU) */
+	{V_NAME, V_CPU, V_TIME, V_THREADS, V_ALTIVEC, V_PID, V_USER, -1},     /* (% AltiVec: the vector unit's share) */
 	{V_NAME, V_MEM, V_PRIV, V_SHARED, V_THREADS, V_PID, V_USER, -1},
 	{V_NAME, V_ENERGY, V_AVG, V_CPU, V_PID, V_USER, -1},
 	{V_NAME, V_WRITTEN, V_READ, V_PID, V_USER, -1},
@@ -173,8 +173,8 @@ static char *settings_file(void)
 static void settings_load(void)
 {
 	W.tab = TAB_CPU;
-	W.show = SHOW_ALL;          /* as the Mac's: whatever is using the processor, whoever runs it */
-	W.interval = 5;             /* as the Mac's "Normally": a G4 has no processor to spare */
+	W.show = SHOW_ALL;          /* whatever is using the processor, whoever runs it */
+	W.interval = 5;             /* "Normally": a G4 has no processor to spare */
 	for (int t = 0; t < N_TABS; t++) {
 		W.sort_col[t] = TAB_SORT[t];
 		W.sort_order[t] = GTK_SORT_DESCENDING;
@@ -607,7 +607,7 @@ static void cell_text(GtkTreeViewColumn *c, GtkCellRenderer *cell, GtkTreeModel 
 	act_cell_set(cell, s, icon, odd_row(m, it));
 }
 
-/* A column's heading clicked: sort by it (a number's biggest first, as on the Mac), or
+/* A column's heading clicked: sort by it (a number's biggest first), or
  * the other way if it is already sorted by. */
 static void sync_sort_arrows(void)
 {
@@ -1367,7 +1367,7 @@ static const char CSS[] =
 	".g4-activity treeview.processes { font-size: 9.375pt; -GtkTreeView-vertical-separator: 0; }"
 	".g4-activity treeview.processes header button { font-size: 9.375pt; font-weight: normal; color: @g4_text; background: @g4_content;"
 	"  border-bottom: 1px solid @g4_separator; border-right: 1px solid @g4_separator; padding: 3px 4px; }"
-	/* GTK draws the arrow up for biggest first: the Mac draws it down. */
+	/* GTK draws the arrow up for biggest first: here it points down. */
 	".g4-activity treeview.processes header button image { -gtk-icon-transform: rotate(180deg); }"
 	".g4-activity treeview.processes:selected { background-color: @g4_accent; color: @g4_on_accent; }"
 	".g4-activity .under-table { background: @g4_window; border-top: 1px solid @g4_separator; padding: 12px 12px 13px; }"

@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* g4-polkit-dialog: the window of G4 Linux's password prompt (g4-polkit-agent), as the
- * Mac's:
+/* g4-polkit-dialog: the window of G4 Linux's password prompt (g4-polkit-agent):
  *
  *   [padlock]  Software Update wants to make changes.
  *              Enter your password to allow this.
@@ -76,7 +75,7 @@ static gboolean shake_step(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
-/* Wrong: the window shakes its head, as the Mac's does. */
+/* Wrong: the window shakes its head. */
 static void shake(GtkWidget *w)
 {
 	if (g_object_get_data(G_OBJECT(w), "g4-shake"))
@@ -157,7 +156,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 
 /* ---- The window ---- */
 
-/* The Mac's padlock, drawn: the shackle, and the body with a keyhole; the asking
+/* The padlock, drawn: the shackle, and the body with a keyhole; the asking
  * program's icon (or the action's) in the corner. */
 static gboolean draw_lock(GtkWidget *w, cairo_t *cr, gpointer u)
 {

@@ -507,7 +507,7 @@ static void activate(GtkApplication *app, gpointer u)
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), outer);
 
-	/* What's playing, as the iTunes of the G4's day showed it. */
+	/* What's playing: play or stop, the station and its song in a panel, the star. */
 	GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 	gtk_container_set_border_width(GTK_CONTAINER(top), 12);
 	play_button = gtk_button_new();

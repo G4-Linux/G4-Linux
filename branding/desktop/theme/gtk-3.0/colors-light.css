@@ -12,7 +12,7 @@
 /* Surfaces */
 @define-color g4_window #ececec;              /* windows' own grey */
 @define-color g4_content #ffffff;             /* lists, text, the content of a window */
-@define-color g4_sidebar #e6e6e8;             /* the Mac's frosted sidebar, without the frost */
+@define-color g4_sidebar #e6e6e8;             /* a sidebar where there's no glass */
 @define-color g4_toolbar_top #ebebed;         /* a window's toolbar, top to bottom */
 @define-color g4_toolbar_bottom #dcdcdf;
 @define-color g4_toolbar_line #c4c4c8;        /* the line under it */

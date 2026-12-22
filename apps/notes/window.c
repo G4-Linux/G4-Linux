@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Notes' window: the folders on the left, the folder's notes in the middle (pinned
- * first), and the note on the right, with a toolbar over them as the Mac has it; or,
+ * first), and the note on the right, with a toolbar over them; or,
  * in the gallery, the folder's notes as cards, a note opening across the window. A
  * note is saved a moment after each change, and when another is chosen or Notes
  * closes. */
@@ -341,7 +341,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 		gtk_widget_destroy(old);
 	g_object_set_data(G_OBJECT(row), "pinned", GINT_TO_POINTER(n->pinned && !n->deleted));
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	add_class(h, "g4-inset-line");      /* (the line under it starts at the words, as the Mac's) */
+	add_class(h, "g4-inset-line");      /* (the line under it starts at the words) */
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 	GtkWidget *t = gtk_label_new(*n->title ? n->title : _("New Note"));
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
@@ -515,7 +515,7 @@ static GtkWidget *folder_row(gint64 id, const char *name, int count, const char 
 {
 	GtkWidget *row = gtk_list_box_row_new();
 	set_id(row, id);
-	(void)icon;     /* (the Mac's source list names its folders without pictures) */
+	(void)icon;     /* (the folders are listed without pictures) */
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
 	GtkWidget *l = gtk_label_new(name);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
@@ -1573,7 +1573,7 @@ static GtkWidget *tool(const char *icon, const char *tip, Cmd cmd)
 	return b;
 }
 
-/* The table button's glyph, as the Mac's: a grid of cells, in the button's ink (no icon
+/* The table button's glyph: a grid of cells, in the button's ink (no icon
  * theme has one that says "table"). */
 static gboolean draw_table_glyph(GtkWidget *wd, cairo_t *cr, gpointer u)
 {
@@ -1685,7 +1685,7 @@ static void build(void)
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
-	/* The toolbar, as the Mac's: list or gallery, the folders, delete and new; the
+	/* The toolbar: list or gallery, the folders, delete and new; the
 	 * note's table, checklist and styles; a picture and sharing; the search. */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(tb, "g4-toolbar");

@@ -151,7 +151,7 @@ static const char *privilege(guint32 mode, int shift)
 	return r && w ? _("Read & Write") : r ? _("Read only") : w ? _("Write only (Drop Box)") : _("No Access");
 }
 
-/* A four-character code as the Mac shows it, ‘TEXT’, with what it means when known. */
+/* A four-character code in quotes, ‘TEXT’, with what it means when known. */
 static char *mac_code(const char *code, const char *meaning)
 {
 	char *u = g_convert(code, 4, "UTF-8", "MACINTOSH", NULL, NULL, NULL);
@@ -344,7 +344,7 @@ void info_show(GtkWindow *parent, GFile *file)
 	gtk_box_pack_start(GTK_BOX(hdr), hv, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), hdr, FALSE, FALSE, 6);
 	if (path && !trash) {
-		/* Tags, under the name, as the Mac's Get Info has them: a dot a colour. */
+		/* Tags, under the name: a dot a colour. */
 		GtkWidget *th = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 		gtk_box_pack_start(GTK_BOX(th), label_new(_("Tags:"), "key", 0), FALSE, FALSE, 0);
 		GList *one = g_list_prepend(NULL, file);

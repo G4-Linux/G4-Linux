@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-sleep: the Mac to sleep (suspend to RAM), every person's lock screen up first.
 # Run as root: by pbbuttonsd's event script when the lid closes, and by elogind (its
-# system-sleep hook) before the Apple menu's Sleep.
+# system-sleep hook) before the G4 menu's Sleep.
 #
 #   g4-sleep can      exit 0 if this Mac can sleep
 #   g4-sleep lock     every person's lock screen up (unless they never need a

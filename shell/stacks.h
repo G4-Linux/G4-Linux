@@ -1,7 +1,7 @@
 
 #include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * stacks.h: folders in the Dock (G4 Linux 27), as the Mac's Stacks.
+ * stacks.h: folders in the Dock (G4 Linux 27).
  *
  * On the Dock's right, before the Trash: Downloads and Documents at first, and any
  * folder dragged onto that end of the Dock. Each shows its folder with its newest
@@ -451,7 +451,7 @@ static char *sp_more_label(void)
 }
 
 /* The fan's rows: the first nearest the Dock, rising and leaning away from the Dock's
- * middle a little more at each step, as the Mac's. */
+ * middle a little more at each step. */
 static void fan_layout(int ax, int top)
 {
 	sp.right = ax < SW / 2;
@@ -498,7 +498,7 @@ static void fan_layout(int ax, int top)
 	}
 }
 
-/* A rounded label, as the Mac's: light grey, or blue under the pointer. */
+/* A rounded label: light grey, or blue under the pointer. */
 static void pill(cairo_t *cr, double x, double y, double w, double h, gboolean hot)
 {
 	rounded(cr, x, y + 1, w, h, h / 2);
@@ -1121,7 +1121,7 @@ static GtkWidget *stack_submenu(GtkWidget *menu, const char *label)
 	return sub;
 }
 
-/* Its choices, as the Mac's: Sort by, Display as, View content as; Open; Remove. */
+/* Its choices: Sort by, Display as, View content as; Open; Remove. */
 static void stack_menu(Item *it, GtkWidget *menu)
 {
 	Stack *s = it->stack;
@@ -1154,12 +1154,12 @@ static void stack_menu(Item *it, GtkWidget *menu)
 
 /* ---- Dragged onto the Dock ----
  *
- * As the Mac's: while something is dragged over the Dock it magnifies along the pointer
+ * While something is dragged over the Dock it magnifies along the pointer
  * (dock_follow, the same kept icon sizes as for the pointer), and the icon under it
  * darkens (drop_hi) if it will take what's dragged:
  *   the Trash     files go into it, a disk dropped there is ejected;
- *   a folder      the files go into it: moved on the same disk, copied from another, as
- *                 Finder does (gio move or copy, so the Dock never waits for it);
+ *   a folder      the files go into it: moved on the same disk, copied from another
+ *                 (gio move or copy, so the Dock never waits for it);
  *   a program     one that opens every one of them (its launcher's MimeType): dropped,
  *                 it opens them.
  * Others don't, and take nothing. A folder dragged between the folders on the right

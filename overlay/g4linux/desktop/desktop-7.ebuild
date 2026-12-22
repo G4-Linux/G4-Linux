@@ -13,13 +13,13 @@
 # desktop-5: no picom: g4-compositor is G4 Linux's one compositor.
 EAPI=8
 
-DESCRIPTION="G4 Linux's Mac-style desktop: X.Org, its window manager, menu bar and Dock, and login screen"
+DESCRIPTION="G4 Linux's desktop: X.Org, its window manager, menu bar and Dock, and login screen"
 LICENSE="metapackage"
 SLOT="0"
 KEYWORDS="ppc"
 
 # desktop-4 (G4 Linux 27): System Settings (g4linux/settings), G4 Linux's own settings app;
-# Mac-style icons built in (g4linux/icons, WhiteSur), and the Mac
+# the icons built in (g4linux/icons, WhiteSur), and the Mac
 # Look add-on taken away (its blocker); G4 Linux's own window manager (g4linux/wm) in place of Window Maker,
 # login screen (g4linux/dm) in place of WDM (with it goes Window Maker's WINGs library, its
 # last user), lock screen (g4linux/lock) in place of xscreensaver, and password prompts

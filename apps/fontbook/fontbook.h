@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Font Book (g4-fontbook): G4 Linux's fonts, after the Mac's Font Book. */
+/* Font Book (g4-fontbook): G4 Linux's fonts. */
 #pragma once
 #include <gtk/gtk.h>
 #include <fontconfig/fontconfig.h>

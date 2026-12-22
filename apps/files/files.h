@@ -5,7 +5,7 @@
  * an Entry pointer per row; a Loader fills it from GIO and keeps it in step with the
  * disk. Recents and the tags are places too: their Loader fills the store from a
  * search (search.c) instead of one folder. The views (Icons, List, Columns, Gallery,
- * Cover Flow) only read those rows. Everything that changes files goes through ops.c,
+ * Covers) only read those rows. Everything that changes files goes through ops.c,
  * which uses GIO (and jpegtran, for turning a JPEG without losing any of it).
  *
  * A window holds tabs; each tab is a Win with its own toolbar, sidebar and views, and
@@ -137,7 +137,7 @@ void search_start(Loader *l);
 void search_forget(Loader *l);
 void search_tags_changed(GList *files, guint8 *tags);  /* a tag index kept up to date */
 
-/* ---- Tags: the Mac's seven colours, in the user.xdg.tags extended attribute ---- */
+/* ---- Tags: seven colours, in the user.xdg.tags extended attribute ---- */
 
 #define N_TAGS 7
 #define TAG_OTHER 0x80
@@ -219,7 +219,7 @@ void message_ready(GtkWidget *d, int response);   /* a message dialog, its defau
 
 /* ---- Windows ---- */
 
-/* The four view buttons' views first (Cmd-1 to Cmd-4); Cover Flow is in the View menu. */
+/* The four view buttons' views first (Cmd-1 to Cmd-4); Covers is in the View menu. */
 typedef enum { VIEW_ICONS, VIEW_LIST, VIEW_COLUMNS, VIEW_GALLERY, VIEW_COVERS, N_VIEWS } ViewMode;
 
 typedef struct Grid Grid;
@@ -418,7 +418,7 @@ gboolean desk_is_volume(Entry *e);
 gboolean desk_uses_stacks(Desktop *d);
 const char *desk_sort_by(Desktop *d);           /* "none", "grid", "name"… */
 
-/* ---- Finder Preferences and View Options (prefs.c) ---- */
+/* ---- Preferences and View Options (prefs.c) ---- */
 
 enum {
 	SIDE_RECENTS = 1 << 0, SIDE_APPS = 1 << 1, SIDE_DESKTOP = 1 << 2, SIDE_DOCUMENTS = 1 << 3, SIDE_DOWNLOADS = 1 << 4,
@@ -434,7 +434,7 @@ typedef struct {
 	gboolean show_ext, warn_ext, warn_trash, purge_trash, folders_top, folders_top_desk;
 	int icon_size, spacing, text_px;     /* the Icons view's defaults */
 	gboolean label_right, previews;
-	gboolean path_bar, status_bar;       /* View > Show Path Bar, Show Status Bar (hidden at first, as Finder's) */
+	gboolean path_bar, status_bar;       /* View > Show Path Bar, Show Status Bar (hidden at first) */
 } Prefs;
 extern Prefs prefs;
 
@@ -476,7 +476,7 @@ typedef enum { OP_COPY, OP_MOVE, OP_DUPLICATE, OP_TRASH, OP_EMPTY_TRASH, OP_PUT_
 /* The classic Mac's AppleDouble companion: "._NAME" beside NAME holds NAME's resource
  * fork and Finder details (type, creator), as macOS and Archive Utility write them on
  * disks without forks. Never shown (loader.c); carried with its file by every
- * operation here, as the Finder does. */
+ * operation here. */
 static inline gboolean name_is_appledouble(const char *n)
 {
 	return n && n[0] == '.' && n[1] == '_' && n[2];
@@ -539,7 +539,7 @@ const char *undo_label(gboolean redo);
 void ops_run_steps(GtkWindow *parent, GList *steps, const char *name, gboolean redo);   /* takes STEPS */
 void files_menus_undo(void);                            /* window.c: Edit > Undo and Redo, as they are now */
 
-/* Drag and drop: text/uri-list, Finder's rules for move and copy. */
+/* Drag and drop: text/uri-list, and the rules for move and copy. */
 extern const GtkTargetEntry uri_targets[];
 extern const int n_uri_targets;
 void drop_setup(GtkWidget *w, GFile *(*dest)(GtkWidget *, int, int, gpointer),

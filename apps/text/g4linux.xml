@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- G4 Linux: Text's colours for code and settings. Light and calm: keywords in
-     plum, strings in brick red, comments in green, numbers in blue, after the
-     colours programmers on the Mac have long known. -->
+     plum, strings in brick red, comments in green, numbers in blue. -->
 <style-scheme id="g4linux" name="G4 Linux" version="1.0" parent-scheme="classic">
   <author>G4 Linux</author>
   <description>Text's colours: light and easy to read</description>

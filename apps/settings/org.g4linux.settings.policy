@@ -5,7 +5,7 @@
      helper's first argument (pkexec's exec.argv1): what's only yours (your picture and
      wallpaper at the login window, the screen's brightness) needs no password from the
      person at the Mac; your name needs your own; what changes the whole Mac needs an
-     administrator's, as on the Mac. The helper (/usr/libexec/g4-settings-helper) checks
+     administrator's. The helper (/usr/libexec/g4-settings-helper) checks
      every argument again, and changes only the picture, login window wallpaper, name and
      automatic login of the account that asked. -->
 <policyconfig>
@@ -53,7 +53,7 @@
 
   <!-- The Date & Time pane's lock: its three changes (the time zone, network time and the clock)
        under one action, so one administrator's password covers the pane for a few minutes
-       (auth_admin_keep), as the Mac's lock does. Only an administrator can give it: polkit's
+       (auth_admin_keep). Only an administrator can give it: polkit's
        admin identities, the wheel group. The helper checks each argument as it does for the
        three actions above (a zone among the zone files, on or off, a time from 2020 to 2100),
        and starts nothing through a shell. Those three stay, for anything that still asks for
@@ -199,8 +199,8 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/g4-settings-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">wifi-password</annotate>
   </action>
-  <!-- Printers (Printers & Scanners): an administrator at the Mac needs no password for these, as on the
-       Mac (branding/system/polkit.rules); anyone else is asked for an administrator's. -->
+  <!-- Printers (Printers & Scanners): an administrator at the Mac needs no password for these
+       (branding/system/polkit.rules); anyone else is asked for an administrator's. -->
   <action id="org.g4linux.settings.printer-add">
     <description>Add a printer</description>
     <message>System Settings needs an administrator's password to add a printer.</message>

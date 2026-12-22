@@ -19,7 +19,7 @@
 #define CONF_FILE "/etc/g4linux/login.conf"
 /* The Setup Assistant's one hand-over: a pipe (FIFO) of root's, mode 0600, that it writes
  * the new account's name and password into once, as the login window sends them (greeter.c),
- * so the first session starts at once, as on a Mac after setting up. Read only when g4-dm
+ * so the first session starts at once, with nothing typed twice. Read only when g4-dm
  * first starts, removed as it's read; the password is checked with PAM like any other. */
 #define HANDOFF "/run/g4-setup-handoff"
 

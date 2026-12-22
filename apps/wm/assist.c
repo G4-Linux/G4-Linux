@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Snap Assist, as Windows and Split View have it: a window snapped to one half, the other
- * half (if nothing's in it) shows the workspace's other windows as cards, each its
- * program's icon and its title. A click on one (or the arrows and Return) snaps that
- * window into the space left, in front; Escape, a click anywhere else, or anything else
- * at all puts the cards away (a key that isn't for the cards goes on to do what it does),
- * as does the screen locking.
+/* Snap Assist: a window snapped to one half, the other half (if nothing's in it) shows
+ * the workspace's other windows as cards, each its program's icon and its title. A click
+ * on one (or the arrows and Return) snaps that window into the space left, in front;
+ * Escape, a click anywhere else, or anything else at all puts the cards away (a key that
+ * isn't for the cards goes on to do what it does), as does the screen locking.
  *
  * The cards are a window of their own over the empty half (see-through with the
  * compositor, plain without), holding the pointer and keyboard while they show. Their

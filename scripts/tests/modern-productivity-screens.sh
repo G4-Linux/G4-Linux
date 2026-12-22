@@ -63,7 +63,7 @@ for size in 1024x768 1280x854; do
 				X xdotool mousemove 200 250 click 1; sleep .6
 				$S shot stickies front-$sfx; pair stickies front-$sfx Stickies $mode ;;
 			text)
-				G4_TEXT_TEST='type=Kia ora from Aotearoa\nText writes rich text as TextEdit does: fonts and sizes; bold and italic; colours; alignment; line spacing and lists.\nThings to try\nChoose a font from the bar\nDrag the ruler to indent\nShift-Command-T makes it plain\n,line=1,bold,fontbigger,fontbigger,fontbigger,centre,line=2,italic,line=3,bold,line=4,bullets,line=5,bullets,line=6,bullets,line=2' \
+				G4_TEXT_TEST='type=Kia ora from Aotearoa\nText writes rich text: fonts and sizes; bold and italic; colours; alignment; line spacing and lists.\nThings to try\nChoose a font from the bar\nDrag the ruler to indent\nShift-Command-T makes it plain\n,line=1,bold,fontbigger,fontbigger,fontbigger,centre,line=2,italic,line=3,bold,line=4,bullets,line=5,bullets,line=6,bullets,line=2' \
 					$S start text >/dev/null; sleep 30
 				$S shot text rich-$sfx; pair text rich-$sfx TextEdit $mode
 				$S start text "/tmp/g4pro/home/Documents/From a Mac.rtf" >/dev/null; sleep 1.5; $S shot text mac-rtf-$sfx

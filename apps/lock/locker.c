@@ -1010,7 +1010,7 @@ static void submit(void)
 		left -= n;
 	}
 	close(in[1]);
-	wipe();                         /* (the dots stay while it's checked, as on the Mac) */
+	wipe();                         /* (the dots stay while it's checked) */
 	auth_pid = pid;
 	auth_out = out[0];
 	fcntl(auth_out, F_SETFL, O_NONBLOCK);

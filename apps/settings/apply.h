@@ -99,7 +99,7 @@ gboolean sound_card_present(const char *id);
 gboolean sound_output_write(const char *id);  /* NULL: take ours away */
 void sound_output_follow(void);             /* make ~/.asoundrc what's wanted and present */
 
-/* Bluetooth headphones and speakers (bluez-alsa, over D-Bus): as on the Mac, the sound
+/* Bluetooth headphones and speakers (bluez-alsa, over D-Bus): the sound
  * goes to one as it connects, and comes back when it disconnects. ~/.asoundrc then
  * sends ALSA's default to it (bluealsa's PCM and mixer, behind plug for any format);
  * choosing another output in Sound while it's connected leaves it be until it

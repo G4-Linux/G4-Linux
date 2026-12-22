@@ -4,8 +4,8 @@
  * notify.h: notifications, in the menu bar's own process (g4-shell), in place of dunst.
  *
  * The freedesktop notification service (org.freedesktop.Notifications, version 1.2):
- * programs' notifications come in as banners at the top right, under the menu bar,
- * as the Mac shows them: the program's icon, the summary and the body, the actions as
+ * programs' notifications come in as banners at the top right, under the menu bar:
+ * the program's icon, the summary and the body, the actions as
  * buttons. A banner slides in, stays five seconds (or as long as it asked; critical
  * ones until they're dismissed, and none while the pointer rests on it), and a click
  * dismisses it, doing its default action if it has one. Up to four stack, newest on
@@ -885,7 +885,7 @@ static void note_today_done(GObject *src, GAsyncResult *res, gpointer u)
 static gboolean note_on_bar(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)e; (void)u;
-	/* G4 Linux 27: Notification Center's Today panel, when it's installed (apps/today).
+	/* G4 Linux 27: the Today panel, when it's installed (apps/today).
 	 * Asked over the bus (g4-session keeps it running): starting it costs a G4 a
 	 * quarter of a second. */
 	g_autofree char *today = g_find_program_in_path("g4-today");
@@ -918,18 +918,18 @@ static gboolean note_on_bar(GtkWidget *w, GdkEventButton *e, gpointer u)
 	return TRUE;
 }
 
-/* The menu bar's icon: the list, as Mac OS X drew Notification Center's; a blue dot
- * when there's something new since it was last opened. */
+/* The menu bar's icon: a list; a blue dot when there's something new since it was last
+ * opened. */
 static gboolean note_draw_icon(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* The Mac's: three lines with a dot before each, 18 across (from the item's left:
+	/* Three lines with a dot before each, 18 across (from the item's left:
 	 * the menu bar's items are evenly spaced by their drawings' own widths). */
 	double h = gtk_widget_get_allocated_height(w), x = 0, y = floor(h / 2) - 5;
 	gboolean dark = gtk_style_context_has_class(gtk_widget_get_style_context(bar), "dark");
 	double c = dark ? 1 : 0;
 	cairo_set_source_rgba(cr, c, c, c, .85);
-	for (int i = 0; i < 3; i++) {   /* (the lines on whole pixels, 4 apart, as the Mac's) */
+	for (int i = 0; i < 3; i++) {   /* (the lines on whole pixels, 4 apart) */
 		cairo_arc(cr, x + 1.5, y + i * 4 + 1, 1.5, 0, 2 * G_PI);
 		cairo_fill(cr);
 		cairo_rectangle(cr, x + 5, y + i * 4, 13, 2);

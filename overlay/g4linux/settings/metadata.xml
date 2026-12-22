@@ -4,5 +4,5 @@
 	<maintainer type="project">
 		<name>G4 Linux</name>
 	</maintainer>
-	<longdescription>System Settings: G4 Linux's settings app, after Mac OS X's, with the part that applies its settings at each login and a small root helper reached through pkexec</longdescription>
+	<longdescription>System Settings: G4 Linux's settings app, with the part that applies its settings at each login and a small root helper reached through pkexec</longdescription>
 </pkgmetadata>

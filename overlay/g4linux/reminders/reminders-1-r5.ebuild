@@ -1,4 +1,4 @@
-# Reminders: G4 Linux's reminders, in the spirit of the Mac's: lists with colours, the
+# Reminders: G4 Linux's reminders: lists with colours, the
 # smart lists (Today, Scheduled, All, Flagged), due dates and times, notes, priority,
 # flags and subtasks, kept as iCalendar to-dos (vdir) for Calendar and CalDAV to share,
 # with alerts through the desktop's notifications (g4-reminders, g4-reminders --daemon).

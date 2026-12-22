@@ -30,7 +30,7 @@
  * the window's grey everywhere but its glass, so nothing else in it can show through by
  * mistake. Glass comes and goes with the compositor (a menu, or the window, is drawn solid
  * again at once); a window made while there was none stays solid until it's made again.
- * Only the window in front shows its glass, as on the Mac: a window behind (GTK's backdrop
+ * Only the window in front shows its glass: a window behind (GTK's backdrop
  * state) has its sidebar drawn solid by the theme, and says it has no glass (an empty
  * _G4_GLASS_REGION) a moment after it's redrawn: the compositor then draws it as an opaque
  * window, nothing blended. Menus get it the same way: GTK already gives a menu a window with transparency under a

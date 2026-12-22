@@ -97,7 +97,7 @@ char *fold(const char *s)
 	return f;
 }
 
-/* For sorting, as iTunes did: without case or accents, and without a leading "The ". */
+/* For sorting: without case or accents, and without a leading "The ". */
 char *sort_key(const char *s)
 {
 	g_autofree char *f = fold(s);

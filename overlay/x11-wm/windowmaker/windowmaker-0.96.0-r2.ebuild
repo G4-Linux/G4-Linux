@@ -2,7 +2,7 @@
 # Distributed under the terms of the GNU General Public License v2
 
 # G4 Linux revision of Gentoo's windowmaker-0.96.0-r1, unchanged but for this note:
-# built with G4 Linux's Mac-style patch (forge/portage/patches/x11-wm/windowmaker), whose
+# built with G4 Linux's patch (forge/portage/patches/x11-wm/windowmaker), whose
 # Genie now leaves the animation to g4-compositor when it runs. The revision is so
 # Software Update installs the patched build.
 

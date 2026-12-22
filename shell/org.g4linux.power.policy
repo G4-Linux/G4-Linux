@@ -3,7 +3,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- Energy Saver (the battery menu) changes how fast the processor and graphics run,
      for the power adapter and the battery: the person at the Mac may, without a
-     password, as on the Mac. -->
+     password. -->
 <policyconfig>
   <vendor>G4 Linux</vendor>
   <vendor_url>https://g4linux.com</vendor_url>

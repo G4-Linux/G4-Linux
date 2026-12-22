@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The card, as the Mac's: the picture in a circle (or the initials), the name large and
+/* The card: the picture in a circle (or the initials), the name large and
  * the company under it, then each phone, email, address and web page with its label,
  * the birthday and the notes. Edit turns it into fields where it stands: a red minus
  * takes a line away, "add phone" (and so on) adds one, and the labels can be any word. */
@@ -499,7 +499,7 @@ static void on_add(GtkButton *b, gpointer u)
 {
 	(void)b;
 	FieldKind k = GPOINTER_TO_INT(u);
-	/* A label not yet used, as the Mac picks one. */
+	/* A label not yet used, if there is one. */
 	const char *const *labels = field_labels(k);
 	const char *pick = labels[0];
 	for (int i = 0; labels[i]; i++) {

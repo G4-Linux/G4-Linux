@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* g4-wm: G4 Linux's window manager.
  *
- * Mac OS X's frames (a title bar with its traffic lights, round top corners) around
+ * Its own frames (a title bar with its traffic lights, round top corners) around
  * every program's window, drawn with cairo and shaped by X itself so they look right
  * with or without the compositor; workspaces, the Dock's minimising, full screen and
  * zoom; snapping and tiling (snap.c, assist.c); the Command-Tab switcher (switcher.c)

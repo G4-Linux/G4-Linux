@@ -20,8 +20,8 @@ what the model should have but no G4 Linux tester has shown yet:
 against HEAD in `out/models/patches/`, one set per model family (section 8); none is
 applied. Patches 00 to 50 don't change how the 12-inch PowerBook6,2 runs, each says why
 (the one thing it would notice is GRUB keeping its heap higher when it starts a new CD,
-section 6). Patches 60 and 61 change its ADB trackpad on purpose, as a Mac behaves (decided
-18 December); section 8 says what its owner confirms.
+section 6). Patches 60 and 61 change its ADB trackpad on purpose (decided 18 December);
+section 8 says what its owner confirms.
 
 ## 1. The matrix
 
@@ -170,8 +170,8 @@ Notes on the desktops:
   backlight device: the desktop-graphics builder's), its power button the Mac's own (the
   PMU's power event, section 10).
 - **The iMac G4 and eMac** drive their own panel or tube and mirror it to their mini-VGA or
-  VGA port; an extended second screen is a firmware hack under Mac OS X, so mirroring is
-  the default here too (the desktop-graphics builder's).
+  VGA port, as they were sold (an extended second screen took a change to the firmware), so
+  mirroring is the default (the desktop-graphics builder's).
 - **The Cube** has no fan: section 10.
 
 ## 2. Trackpads
@@ -184,10 +184,7 @@ Notes on the desktops:
 | Fountain, Geyser 1 (Feb 2005) | appletouch | a touchpad (single position, finger count) | libinput `Tapping` (on, 20-g4-input.conf) | two fingers | libinput disable-while-typing, **if it knows the keyboard is built in** |
 | Geyser 2 (Oct 2005) | appletouch | the same | the same | the same | the same |
 
-Mac OS X's trackpad settings, for comparison: Clicking (tap) off by default, Dragging and
-Drag Lock off, "Ignore accidental trackpad input" on, two-finger scrolling on (2005 pads),
-no natural scrolling. G4 Linux turns tapping on (a choice made for the 12-inch) and
-natural scrolling off.
+G4 Linux turns tapping on (a choice made for the 12-inch) and natural scrolling off.
 
 **Proposal (patch 20, the 2005 models): pause the trackpad while typing.** libinput's
 disable-while-typing pairs a trackpad only with a keyboard it knows is built in. Its own
@@ -196,11 +193,10 @@ pads are USB, which libinput takes for internal, but the 2005 PowerBooks' USB ke
 (the same USB device, 05ac:020e/020f/0214-0216) matches nothing, so it counts as
 external, and palms on the pad move the pointer and tap. `60-g4linux-trackpads.quirks`
 marks those keyboards internal by their USB ids, and the ADB keyboard internal on the two
-models that may pair it with a USB pad (PowerBook6,7 and 6,8, by `MatchDeviceTree`). It
-is Mac OS X's "Ignore accidental trackpad input". Checked with libinput's own validator
-(`libinput quirks validate`, in the build root): valid, and a broken file fails. Nothing
-in it can match the 12-inch 6,2: it has no USB keyboard or pad, and the ADB sections are
-limited to 6,7 and 6,8.
+models that may pair it with a USB pad (PowerBook6,7 and 6,8, by `MatchDeviceTree`).
+Checked with libinput's own validator (`libinput quirks validate`, in the build root):
+valid, and a broken file fails. Nothing in it can match the 12-inch 6,2: it has no USB
+keyboard or pad, and the ADB sections are limited to 6,7 and 6,8.
 
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
@@ -218,7 +214,7 @@ pbbuttonsd's `TPMode=drag` said (tap, and drag after a tap).
   pbbcmd: scripts/tests/settings-adb-trackpad.sh 8/8 (HEAD's build fails the two changes).
 - **Patch 61:** `NoTapTyping=true` in /etc/pbbuttonsd.cnf (g4-setup, at install and each
   update): pbbuttonsd turns tapping off at a key and back on when the pointer next moves,
-  Mac OS X's "Ignore accidental trackpad input" for these pads.
+  so palms don't tap on these pads either.
 - **To confirm on the 12-inch:** the switch turns tapping off and on at once; with it on,
   a tap still clicks and tap-and-drag still drags; after typing, a stray tap is ignored and
   the next pointer movement brings tapping back; nothing lags as keys are typed (each
@@ -613,7 +609,7 @@ everything else GPL-2.0-or-later.
 | a Cube owner | PowerMac5,1 | USB sound, the TAU's temperature, a long load with the top clear |
 | a Titanium owner | PowerBook3,x | a USB Wi-Fi adapter from USING's list (73); Tumbler sound on 3,2/3,3; the CD on a 7400/7410 (section 11) |
 
-Decided on 18 December, as a Mac does it, and now patches 60 to 62: System Settings' Tap
+Decided on 18 December, and now patches 60 to 62: System Settings' Tap
 to click on ADB trackpads through pbbuttonsd; taps ignored while typing on them; and i2c-dev
 loaded where Open Firmware has an LMU, so pbbuttonsd's keyboard light and ambient light
 work on the 15- and 17-inch (a tester's 15- or 17-inch confirms the light keys; on the
@@ -719,10 +715,10 @@ be heard in emulation; scripts/tests/sound-models.sh runs g4-sound on pretend Ma
 - **The ADC display's power button** (and every PMU Mac's own): the PMU's power event,
   KEY_POWER on the "PMU" input device. elogind tags every keyboard and switch as a power
   switch, and G4 Linux sets no HandlePowerKey, so its default, poweroff, applies: pressing
-  it shuts the Mac down at once, cleanly, without asking. Mac OS X asks (Restart, Sleep,
-  Cancel, Shut Down). Plan, for whoever owns the shell and the login window:
-  `HandlePowerKey=ignore` in apps/lock/logind-g4linux.conf, and g4-shell (and g4-login)
-  take XF86PowerOff to the Shut Down question. It changes the 12-inch's button too, so it
+  it shuts the Mac down at once, cleanly, without asking. Plan, for whoever owns the shell
+  and the login window: `HandlePowerKey=ignore` in apps/lock/logind-g4linux.conf, and
+  g4-shell (and g4-login) take XF86PowerOff to the Shut Down question (Restart, Sleep,
+  Cancel, Shut Down). It changes the 12-inch's button too, so it
   waits for a decision. The ADC display's brightness buttons are the appledisplay driver's.
 - **pbbuttonsd on the Yikes:** a CUDA Mac has no PMU for it, so it would fail at every
   start. Plan: g4-setup enables it only where /dev/pmu exists, or its conf.d returns early.

@@ -943,7 +943,7 @@ static void read_image(void *buf, size_t n, unsigned long long off)
 /* ---- erase ---- */
 
 /* A volume name as each format allows it. FAT: up to 11 capitals, digits and some
- * punctuation (as the Mac and Windows show it); exFAT: 15 characters; ext4: 16 bytes;
+ * punctuation (other systems show it so too); exFAT: 15 characters; ext4: 16 bytes;
  * Mac OS Extended: 255 characters, no colons. */
 static void volume_name(const char *fmt, const char *in, char *out, size_t n)
 {
@@ -1106,7 +1106,7 @@ static void erase(const char *dev, const char *scheme, const char *fmt, const ch
 	int r;
 	if (!strcmp(fmt, "fat32")) {
 		say("L Formatting %s as MS-DOS (FAT32), named %s", part, name);
-		/* FAT32 needs room: small cards get FAT16, as a Mac would make them. */
+		/* FAT32 needs room: small cards get FAT16. */
 		unsigned long long psize = 0;
 		int fd = open(part, O_RDONLY | O_CLOEXEC);
 		if (fd >= 0) {

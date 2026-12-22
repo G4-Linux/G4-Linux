@@ -3,7 +3,7 @@
  * or beside the built-in one and where, the built-in screen's brightness, and the
  * night tint.
  *
- * A change of size asks, as the Mac does, whether to keep it, and goes back by itself
+ * A change of size asks whether to keep it, and goes back by itself
  * after 15 seconds if no one can see to answer. What's kept is saved for this set of
  * screens in ~/.config/g4linux/displays, and g4-settingsd puts it back at each login
  * and whenever those screens are connected again (apply.c).
@@ -603,8 +603,8 @@ static gboolean on_arrange_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	int i = hit(e->x, e->y);
 	if (i < 0)
 		return FALSE;
-	/* The white bar, taken hold of: to move the menu bar and the Dock to another display,
-	 * as on the Mac. (A few pixels more than it shows, so it's easy to catch.) */
+	/* The white bar, taken hold of: to move the menu bar and the Dock to another display.
+	 * (A few pixels more than it shows, so it's easy to catch.) */
 	if (i == main_of(&cur) && cur.n > 1 && !mirrored() &&
 	    e->y - (view_y0 + cur.s[i].y * view_k) < bar_h(cur.s[i].h * view_k) + 4) {
 		bar_drag = i;

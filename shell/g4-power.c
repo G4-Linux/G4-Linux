@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-power: Energy Saver for G4 Linux. As Mac OS X's "Processor Performance", set
+ * g4-power: Energy Saver for G4 Linux. How fast the processor and graphics run, set
  * apart for the power adapter and the battery (/etc/g4linux/energy):
  *
  *   highest    the processor at its full speed (cpufreq: performance), the graphics

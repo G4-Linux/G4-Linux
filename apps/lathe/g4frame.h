@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* g4frame.h: a window with no title bar, as the modern Mac's sidebar windows are: the sidebar runs the full
+/* g4frame.h: a window with a sidebar and no title bar: the sidebar runs the full
  * height, the toolbar shares its top row, and g4-wm draws only the three lights, over the sidebar's top-left
  * corner (its frame style "integrated"). The same file in each program that has it.
  *

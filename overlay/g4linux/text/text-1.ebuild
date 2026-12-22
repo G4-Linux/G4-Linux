@@ -1,4 +1,4 @@
-# Text: G4 Linux's text editor, in the spirit of the Mac's: one window per document,
+# Text: G4 Linux's text editor: one window per document,
 # plain text in a pleasant font, with syntax colours for code and settings (g4-text).
 # It takes the place of XFCE's Mousepad.
 EAPI=8

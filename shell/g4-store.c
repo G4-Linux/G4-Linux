@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-store: the App Store, as the Mac's. Finds, installs and removes software from G4
+ * g4-store: the App Store. Finds, installs and removes software from G4
  * Linux's repository, with the `g4` command underneath (as root through pkexec, which
  * asks for the owner's password): nothing here installs anything itself.
  *
  *   Search, Discover (a featured app's big card, two more beside each other, then rows of
- *   apps), Create, Work, Play, Develop, Categories, Updates: down the side, as on the Mac.
+ *   apps), Create, Work, Play, Develop, Categories, Updates: down the side.
  *   Each app: its icon, name and one line, and GET, OPEN or UPDATE; while it installs,
  *   a ring that fills. A click on an app: its page, with its screenshots, size,
  *   version, who built it and its licence.
@@ -169,7 +169,7 @@ static App *app_dup(const App *a)
 	return c;
 }
 
-/* An app's group, as the Mac's sidebar has them: store.conf's group=, else from its package. */
+/* An app's group in the sidebar: store.conf's group=, else from its package. */
 static const char *group_of(App *a)
 {
 	if (a->group && *a->group)
@@ -1347,7 +1347,7 @@ static GtkWidget *row(App *a)
 	return clickable(r, a);
 }
 
-/* Apps in two columns, as the Mac's shelves. */
+/* A shelf: apps in two columns. */
 static GtkWidget *grid(GPtrArray *list, guint most)
 {
 	GtkWidget *f = gtk_flow_box_new();
@@ -2438,7 +2438,7 @@ static void app_page(const char *package)
 	gtk_box_pack_start(GTK_BOX(top), words, TRUE, TRUE, 0);
 	add(top);
 	add_shots(a);
-	/* Information, as the Mac's. */
+	/* Information: who made it, its size, its version and so on. */
 	add(heading("Information", NULL));
 	GtkWidget *g = gtk_grid_new();
 	gtk_grid_set_column_spacing(GTK_GRID(g), 24);
@@ -2805,7 +2805,7 @@ static GtkWidget *side(const char *title, const char *where, const char *icon_na
 	return box;
 }
 
-/* The Mac's look, in the theme's colours (Light and Dark both). */
+/* The window's look, in the theme's colours (Light and Dark both). */
 static const char *CSS =
 	".store-side { background: alpha(@theme_fg_color, 0.05); border-right: 1px solid alpha(@theme_fg_color, 0.12); }"
 	".store-side list { background: transparent; }"

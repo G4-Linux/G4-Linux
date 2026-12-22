@@ -6,7 +6,7 @@
  * apps/settings/ (System Settings' Bluetooth pane, whose own agent answers the pairing it
  * starts, as sheets on its window): keep the two the same.
  *
- * What it asks, in the Mac's words:
+ * What it asks:
  *   RequestConfirmation   "Does “Phone” show the code 123456?"           Cancel / Pair
  *   RequestAuthorization  "“Phone” wants to pair with this Mac."           Cancel / Pair
  *   RequestPinCode        a field for the code (older devices: 0000 is usual)
@@ -15,7 +15,7 @@
  *   DisplayPasskey        the same, each digit lit as it's typed
  *   AuthorizeService      a paired device's are allowed; another's asked
  * Cancel (the device gave up, or timed out) takes the question away. A device paired
- * through this agent is trusted, as on the Mac: it reconnects by itself, before anyone
+ * through this agent is trusted: it reconnects by itself, before anyone
  * has logged in too.
  *
  *   BtAgent *a = bt_agent_new("/org/g4linux/bluetooth/shell", TRUE, parent_fn);
@@ -208,7 +208,7 @@ static GtkWidget *bt_dialog(BtAgent *a, const char *title, const char *detail, c
 					      GTK_MESSAGE_OTHER, GTK_BUTTONS_NONE, "%s", title);
 	if (detail)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", detail);
-	/* The Bluetooth picture on the left, as the Mac's alert has it. */
+	/* The Bluetooth picture on the left. */
 	GtkWidget *row = gtk_widget_get_parent(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d)));
 	if (GTK_IS_BOX(row)) {
 		GtkWidget *img = gtk_image_new_from_icon_name("bluetooth", GTK_ICON_SIZE_DIALOG);
@@ -265,7 +265,7 @@ static void bt_agent_method(GDBusConnection *bus, const char *sender, const char
 	const char *device = NULL;
 	g_variant_get_child(params, 0, "&o", &device);
 	if (!strcmp(method, "AuthorizeService")) {
-		/* A paired (or trusted) device's own services: yes, as the Mac does. Another's
+		/* A paired (or trusted) device's own services: yes. Another's
 		 * would have to pair first; BlueZ asks only for those not trusted. */
 		GVariant *p = bt_device_prop(bus, device, "org.bluez.Device1", "Paired");
 		gboolean paired = p && g_variant_get_boolean(p);

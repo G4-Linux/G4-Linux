@@ -1,8 +1,8 @@
 # The login keychain (Passwords)
 
 G4 Linux's own login keychain: one encrypted store per person, unlocked at login with the
-login password, as the Mac's login keychain is. No new libraries: OpenSSL for the
-cryptography, SQLite for the store, PAM (already there) for "show".
+login password. No new libraries: OpenSSL for the cryptography, SQLite for the store, PAM
+(already there) for "show".
 
 ## Pieces (apps/keychain, package g4linux/keychain)
 
@@ -12,7 +12,7 @@ cryptography, SQLite for the store, PAM (already there) for "show".
   delete, passwd. Secrets come and go on standard input and output only.
 - `kc-client.c` and `kc-client.h`: the client, plain C. Mail, Calendar, Contacts, Settings,
   and the Passwords app link it in.
-- `apps/passwords`: the Passwords app, like Keychain Access (stage 3).
+- `apps/passwords`: the Passwords app (stage 3).
 
 ## Cryptography (OpenSSL only)
 
@@ -39,7 +39,7 @@ cryptography, SQLite for the store, PAM (already there) for "show".
   - The kinds are `web` (service = the site's origin), `mail` (Mail's account id) and
     `account` (Calendar and Contacts' account id), and those written in Passwords itself:
     `web` too, `password` (service = any name) and `note` (a secure note; service = its title).
-  - Names are kept in the clear, so the list shows while locked, as on the Mac.
+  - Names are kept in the clear, so the list shows while locked.
     Nothing secret belongs in one: Passwords drops a user and password from a typed address.
   - An answer is one packet of at most 32 KB, a few hundred names, so `list KIND AFTER-ID` gives
     them in parts, and kc_list asks until there are no more.
@@ -60,8 +60,8 @@ cryptography, SQLite for the store, PAM (already there) for "show".
   program to need it, or Passwords, asks for the password.
 - **Clients:** a SOCK_SEQPACKET socket, `$XDG_RUNTIME_DIR/g4-keychain`, mode 0600. Every
   connection is checked with SO_PEERCRED and refused unless its uid is the service's own.
-- **Lock with the screen:** optional and off by default, as the Mac's login keychain stays
-  unlocked.
+- **Lock with the screen:** optional and off by default: the login keychain stays
+  unlocked while the screen is locked.
 - **Wrong passwords at unlock:** each costs the scrypt time, plus a 1 s pause after a
   failure.
 
@@ -86,7 +86,7 @@ cryptography, SQLite for the store, PAM (already there) for "show".
 ## Known limits, for review
 
 1. Any program running as the person can ask for any secret. That's gnome-keyring's
-   model; the Mac adds per-app access lists, and this doesn't.
+   model; there are no access lists for each program.
 2. "Show" in Passwords asks for the login password (PAM, through g4-lock-auth) as a check
    in the app's own window. It doesn't stop another program of the person's from asking the
    service directly.

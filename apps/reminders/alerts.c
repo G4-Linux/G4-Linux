@@ -121,7 +121,7 @@ static void say(Reminder *r, gint64 at)
 	g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(1));
 	Said *s = g_new(Said, 1);
 	*s = (Said){g_strdup(r->uid), reminder_alarm(r)};
-	/* It stays until it's seen to (a timeout of 0), as the Mac's reminders do. */
+	/* It stays until it's seen to (a timeout of 0). */
 	g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
 			       "org.freedesktop.Notifications", "Notify",
 			       g_variant_new("(susss^asa{sv}i)", "Reminders", 0u, "g4-reminders",

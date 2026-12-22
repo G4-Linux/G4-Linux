@@ -1,13 +1,13 @@
 
 #include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * launchpad.h: Launchpad (G4 Linux 27), in g4-shell, as the Mac's.
+ * launchpad.h: Launchpad (G4 Linux 27), in g4-shell.
  *
  * Every program at once, in pages of seven by five over the wallpaper, blurred and
  * dimmed, with a search field at the top and a dot for each page. It comes from the
  * Dock's Launchpad (second, after Files) or F4, zooming in as it fades in. Click a
  * program to open it; Escape, or a click on the empty space, puts it away (Escape first
- * clears the search, as on the Mac). Scroll, swipe (drag across the empty space), the
+ * clears the search). Scroll, swipe (drag across the empty space), the
  * arrow keys or Page Up and Down go from page to page; typing searches.
  *
  * Drag a program to move it; let it rest on another for a moment and they make a
@@ -15,7 +15,7 @@
  * out. The order is kept in ~/.config/g4linux/launchpad.
  *
  * The programs are Search's (search.h): the menu's, and the launchers in /Applications;
- * those in /Applications/Utilities start in a Utilities folder, as the Mac's in Other.
+ * those in /Applications/Utilities start in a Utilities folder.
  *
  * Speed. It lives in g4-shell, rather than as a program of its own, because a GTK
  * program takes the 1 GHz G4 most of a second just to start (GTK, fonts, the icon
@@ -28,7 +28,7 @@
  * With the compositor, it doesn't draw its opening and closing at all: it's drawn once,
  * as it will look, and g4-compositor fades and zooms the whole of it in and out
  * (_NET_WM_WINDOW_OPACITY and _G4_WINDOW_ZOOM, set each frame), the blurred wallpaper
- * over the desktop as the Mac's. Drawn here frame by frame, the 12-inch PowerBook
+ * over the desktop. Drawn here frame by frame, the 12-inch PowerBook
  * opened it at under 4 frames a second: each frame the whole screen again, its page
  * dots and the search field's curves drawn in software by X (134 ms a frame, and
  * g4-shell 63). Without a compositor it appears at once.
@@ -671,7 +671,7 @@ static gboolean lp_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	double alpha = lp.anim_kind == LP_OPENING ? ease : 1, zoom = lp.anim_kind == LP_OPENING ? 1.10 - .10 * ease : 1;
 	lp.drawn = TRUE;
 	double dx = lp.slide * SW;
-	/* (An open folder: the grid goes from behind it, as on the Mac.) */
+	/* (An open folder: the grid goes from behind it.) */
 	if (!lp.folder) {
 		lp_draw_page(cr, lp.page, dx, alpha, zoom);
 		if (lp.slide > 0.001)
@@ -1077,7 +1077,7 @@ static void lp_drag_move(void)
 	}
 	/* The place under the pointer. On an icon's middle: a folder in the making. On its
 	 * left or right: the gap opens before or after it (so the icon being aimed at stays
-	 * where it is, as on the Mac, rather than moving out from under the pointer). */
+	 * where it is, rather than moving out from under the pointer). */
 	int slot = lp_slot_at(lp.mx, lp.my, FALSE);
 	LpEntry *under = NULL;
 	LpEntry *there = slot >= 0 ? lp_at_slot(lp.page, slot) : NULL;
@@ -1426,7 +1426,7 @@ static void lp_shape(void)
 	cairo_region_destroy(reg);
 }
 
-/* The search field, as the Mac's: a small rounded one of frosted glass, white text. */
+/* The search field: a small rounded one of frosted glass, white text. */
 static const char *LP_CSS =
 	".g4-lp entry { background: rgba(255,255,255,.20); border: 1px solid rgba(255,255,255,.28); border-radius: 6px;"
 	"  color: #fff; caret-color: #fff; font-family: Inter; font-size: 9pt; min-height: 22px; padding: 0 6px;"

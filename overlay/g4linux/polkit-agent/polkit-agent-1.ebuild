@@ -1,6 +1,6 @@
 # Password prompts: G4 Linux's polkit agent (g4-polkit-agent), in place of
 # polkit-gnome's; new in G4 Linux 27. "Software Update wants to make changes. Enter
-# your password to allow this.", as the Mac asks.
+# your password to allow this."
 EAPI=8
 inherit toolchain-funcs
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* PDFs in Pictures, as Preview shows them: the PDF code is a module of its own
+/* PDFs in Pictures: the PDF code is a module of its own
  * (pdf.so, with MuPDF), loaded the first time a PDF is opened, so Pictures is no
  * heavier for someone who only looks at photos. */
 #pragma once

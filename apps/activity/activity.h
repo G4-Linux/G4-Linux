@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Activity Monitor: G4 Linux's view of what the Mac is doing, after the Mac's own.
+/* Activity Monitor: G4 Linux's view of what the Mac is doing.
  *
  * Every process, with how much of the processor, memory, energy and disk it uses, in a
  * table that can be sorted and searched; below it, the whole Mac's processor load,
@@ -18,9 +18,9 @@
  *   altivec.c  how hard AltiVec is working, from the processor's counters (through
  *              g4-activity-altivec, only while the window is on screen)
  *
- * A G4 has little processor to spare, so it looks every 5 seconds (as the Mac's
- * "Normally"; 1 or 2 if chosen),
- * reads only a few small files a process, and redraws only what is on show. */
+ * A G4 has little processor to spare, so it looks every 5 seconds ("Normally";
+ * 1 or 2 if chosen), reads only a few small files a process, and redraws only
+ * what is on show. */
 #pragma once
 
 #include <gtk/gtk.h>
@@ -48,7 +48,7 @@ struct Proc {
 	char *comm;                 /* the kernel's name for it ("g4-terminal") */
 	char *key;                  /* the name folded to lower case, to sort by */
 	char *user;                 /* not owned: the users cache's */
-	char *icon;                 /* an icon name or file, or NULL (daemons have none, as on the Mac) */
+	char *icon;                 /* an icon name or file, or NULL (daemons have none) */
 	char state;
 	long nice, priority;
 	int threads;

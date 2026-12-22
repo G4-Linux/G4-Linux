@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The preview pane, as the Mac's Finder has it at the right of its windows: the
- * chosen item's picture (large, for Icons, List, Cover Flow and Columns' last column;
+/* The preview pane, at the right of the windows: the
+ * chosen item's picture (large, for Icons, List, Covers and Columns' last column;
  * small beside its name, for Gallery, whose own picture is large), its name, kind and
  * size; "Information" (Created, Modified, Last opened, a picture's dimensions, a song's
  * or film's length, and with Show More where it is and its exact size); its tags; and

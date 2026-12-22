@@ -397,7 +397,7 @@ GtkWidget *icon_button(IconId id, const char *tip)
 	return b;
 }
 
-/* Preferences' tabs: bigger pictures in colour, like the Mac's. */
+/* Preferences' tabs: bigger pictures in colour. */
 static gboolean on_color_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	IconId id = GPOINTER_TO_INT(u);

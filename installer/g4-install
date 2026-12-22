@@ -472,7 +472,7 @@ confirm() {
 	[ "$LAYOUT" != manual ] || ! has_home "$DISK" || what="$what\n  - not use the g4home partition that is on this disk: the files on it stay, but the new system won't show them"
 	[ -z "$split" ] || what="$what\n  - make two partitions: the system's (up to $((SYSTEM_MIB / 1024)) GB), and one for everyone's files with the rest, because this ${MAC:-Mac}'s firmware can only start from a disk's first 128 GB"
 	# Mac OS X (or 9) staying on this disk: said plainly that G4 Linux becomes the startup
-	# disk, and how to start the Mac OS (testers lost their way back to Leopard).
+	# disk, and how to start the Mac OS (testers lost their way back to it).
 	local stays="" macos
 	if [ "$LAYOUT" != erase ]; then
 		macos=$(/usr/libexec/g4linux/g4-macos-boot --detect "$DISK" 2>/dev/null | cut -d' ' -f4- | head -n 1)

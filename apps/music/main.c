@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-music: Music, G4 Linux's music player. The window as the modern Mac's music app has
- * it: a toolbar with previous, play and next at its left, the now-playing panel in its
- * middle (the artwork, the song, its artist and album, the time and a thin bar), the
- * volume and Up Next at its right; a sidebar with Search, the Library (Recently Added,
- * Artists, Albums, Songs), the radio, an audio CD and the playlists; and the page chosen:
- * the albums as a grid of large artwork (a click opens an album's page), the artists, the
- * songs as a table, a playlist. Covers, the albums in a row in perspective, is under View.
- * Shuffle and repeat are in the Controls menu and the panel; New Playlist in File.
+ * g4-music: Music, G4 Linux's music player. The window: a toolbar with previous, play
+ * and next at its left, the now-playing panel in its middle (the artwork, the song, its
+ * artist and album, the time and a thin bar), the volume and Up Next at its right; a
+ * sidebar with Search, the Library (Recently Added, Artists, Albums, Songs), the radio,
+ * an audio CD and the playlists; and the page chosen: the albums as a grid of large
+ * artwork (a click opens an album's page), the artists, the songs as a table, a
+ * playlist. Covers, the albums in a row in perspective, is under View. Shuffle and
+ * repeat are in the Controls menu and the panel; New Playlist in File.
  *
  *   g4-music [FILE...] [--library DIR] [--view recent|artists|albums|songs|covers|radio]
  *            [--play] [--play-station NAME]

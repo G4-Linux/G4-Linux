@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Audio CDs, as iTunes had them: put one in and it shows in the sidebar under
+ * Audio CDs: put one in and it shows in the sidebar under
  * DEVICES with its songs; their names, the album and its cover come from
  * MusicBrainz (by the disc's ID, worked out from its table of contents) and are kept
  * for next time. Double-click a song to play it (GStreamer's cdparanoiasrc, cdda://N),

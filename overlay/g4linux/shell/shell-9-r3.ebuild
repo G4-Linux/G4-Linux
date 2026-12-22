@@ -3,12 +3,12 @@
 # picture on the laptops.
 # shell-9-r2 (G4 Linux 27): Bluetooth in the menu bar on a Mac with an adapter (on and off,
 # the devices paired, Connect to Network for a phone's Internet, Open Bluetooth Preferences…),
-# BlueZ's default pairing agent (the Mac's alert for a device asking to pair), and the volume
+# BlueZ's default pairing agent (an alert for a device asking to pair), and the volume
 # keys follow the sound output when it changes (Bluetooth headphones, a USB card). GLib's
 # D-Bus only: nothing new.
-# shell-9 (G4 Linux 27): the App Store as the Mac's (Discover, Create, Work, Play,
+# shell-9 (G4 Linux 27): the App Store (Discover, Create, Work, Play,
 # Develop, Categories and Updates; an app's page with its screenshots, size and licence);
-# the Mac's screenshots (Command-Shift-3 and 4, with the shutter's
+# screenshots (Command-Shift-3 and 4, with the shutter's
 # sound and the floating picture) and screen recording (Command-Shift-5's toolbar: ffmpeg,
 # with the microphone through ALSA); Search (Command-Space); folders in the Dock (Documents
 # and Downloads at first, and any folder dragged there).

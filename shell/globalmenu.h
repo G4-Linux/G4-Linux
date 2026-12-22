@@ -1,7 +1,7 @@
 
 #include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * globalmenu.h: the program in front's own menus in the menu bar, as the Mac's (g4-shell).
+ * globalmenu.h: the program in front's own menus in the menu bar (g4-shell).
  * Included by g4-shell.c after the menus' helpers.
  *
  * A GTK program (GtkApplication) says on each of its windows where its menus are on the
@@ -9,11 +9,11 @@
  * _GTK_APP_MENU_OBJECT_PATH (its own menu, under its name, if it has one), and the actions
  * behind them, _GTK_APPLICATION_OBJECT_PATH ("app.") and _GTK_WINDOW_OBJECT_PATH ("win.").
  * The menus here are GTK's own, made from those models (GDBusMenuModel) with those actions
- * (GDBusActionGroup): their words, shortcuts (as the Mac writes them: ⌘N), ticks and dots,
+ * (GDBusActionGroup): their words, shortcuts (as signs: ⌘N), ticks and dots,
  * what's dimmed and what opens further come from the program, and follow it as it
  * changes them.
  *
- * The shell's own items join the program's, as on the Mac: in its menu (under its name)
+ * The shell's own items join the program's: in its menu (under its name)
  * Hide, Hide Others and Show All, before its last part (Quit); in its Window menu
  * Minimise, Zoom and Close, its windows (the one in front marked) and the desktops, after
  * its own; a program without a Window menu gets the shell's. They're a section of the
@@ -148,8 +148,8 @@ static void gm_items_now(void)
 	g_object_unref(acts);
 	g_object_unref(wins);
 	g_object_unref(desks);
-	/* The one in front and the desktop shown: the actions' states (a tick beside them, as the
-	 * Mac's: the menus' CSS in g4-shell.c). */
+	/* The one in front and the desktop shown: the actions' states (a tick beside them:
+	 * the menus' CSS in g4-shell.c). */
 	g_autofree char *front_id = g_strdup_printf("%lx", last_active);
 	g_action_change_state(g_action_map_lookup_action(G_ACTION_MAP(gm_shell), "window"), g_variant_new_string(front_id));
 	g_action_change_state(g_action_map_lookup_action(G_ACTION_MAP(gm_shell), "desktop"), g_variant_new_int32(now));
@@ -252,7 +252,7 @@ static void gm_mirror(GMenus *m)
 		g_object_unref(it);
 	}
 	if (n && !window) {
-		/* Its menus before Help, then Window; Help last, as on the Mac. */
+		/* Its menus before Help, then Window; Help last. */
 		GMenuItem *w = g_menu_item_new_submenu(_("Window"), G_MENU_MODEL(gm_window_items));
 		g_menu_insert_item(m->mirror, help >= 0 ? help : n, w);
 		g_object_unref(w);
@@ -287,7 +287,7 @@ static gboolean gm_has_hide(GMenuModel *model, int depth)
 }
 
 /* A part of the program's menu that holds its own Hide: copied, with the shell's Hide Others
- * and Show All right after that Hide, together as on the Mac, and what followed it there
+ * and Show All right after that Hide, the three together, and what followed it there
  * (Quit, say) after a line of its own. */
 static void gm_append_split(GMenu *into, GMenuModel *part)
 {
@@ -513,10 +513,10 @@ static void gm_front(Window w)
 	}
 }
 
-/* Shortcuts in the Mac's order. GTK writes the keys as Shift, Control, Alt (⇧⌘⌥ here, as
- * Control is Command); the Mac as Option, Shift, Command: ⌥⌘H, ⌥⇧⌘V. Where Option goes
+/* Shortcuts' keys in order: Option, Shift, Command (⌥⌘H, ⌥⇧⌘V). GTK writes them as Shift,
+ * Control, Alt (⇧⌘⌥ here, as Control is Command). Where Option goes
  * with another key, the label is fetched again with the names, for just that moment, given
- * to GTK's places in the Mac's order. The shortcut itself is left as it is, so if GTK ever
+ * to GTK's places in our order. The shortcut itself is left as it is, so if GTK ever
  * fetches the label again by itself, only the order goes back. */
 static GtkAccelLabel *gm_accel_label(GtkWidget *item)
 {
@@ -534,7 +534,7 @@ static GtkAccelLabel *gm_accel_label(GtkWidget *item)
 	return al;
 }
 
-/* The keys the Mac writes as signs rather than names: ⌘⌫ where GTK writes ⌘Backspace.
+/* The keys written as signs rather than names: ⌘⌫ where GTK writes ⌘Backspace.
  * GTK writes a key that is a character as that character, so the label is given the
  * sign's own (Unicode) key to show; the shortcut itself stays the program's. */
 static gunichar gm_key_sign(guint key)
@@ -621,7 +621,7 @@ static void gm_item_added(GtkMenuShell *m, GtkWidget *item, gint pos, gpointer u
 /* Every GTK menu the shell shows, the programs' included: a window with transparency for
  * its round corners where there's a compositor, and the corners cut where there isn't (as
  * style_menu does for the shell's own). Done as it's first shown, before it's made. Its
- * shortcuts in the Mac's order, the items there now and those that come. */
+ * shortcuts in our order (gm_keys_mac), the items there now and those that come. */
 static gboolean gm_menu_shown(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
 {
 	(void)h; (void)n; (void)u;
@@ -649,7 +649,7 @@ static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go,
 	gm_default_appmenu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
 	g_object_ref(gm_default_appmenu);
 	g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, gm_menu_shown, NULL, NULL);
-	/* Shortcuts as the Mac writes them: ⌘N, ⇧⌘S, ⌥⌘H (the programs' Primary is Command;
+	/* Shortcuts as signs: ⌘N, ⇧⌘S, ⌥⌘H (the programs' Primary is Command;
 	 * the order where Option goes with another, gm_keys_mac). */
 	GtkAccelLabelClass *k = g_type_class_ref(GTK_TYPE_ACCEL_LABEL);
 	g_free(k->mod_name_shift), k->mod_name_shift = g_strdup("⇧");

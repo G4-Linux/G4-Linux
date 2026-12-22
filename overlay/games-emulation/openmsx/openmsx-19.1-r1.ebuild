@@ -46,8 +46,8 @@ PATCHES=(
 	"${FILESDIR}"/${P}-template.patch
 	# GCC 16: <cstdint> no longer comes with the other standard headers (as 20.0 has it)
 	"${FILESDIR}"/${P}-cstdint.patch
-	# A PowerPC Mac's keyboard: the Mac's bindings (Command-O for the menu, Command-S and
-	# Command-R to save and load a state), as openMSX has them on macOS, and Command-Q to quit
+	# A PowerPC Mac's keyboard: openMSX's own bindings for Command (Command-O for the menu,
+	# Command-S and Command-R to save and load a state), and Command-Q to quit
 	"${FILESDIR}"/${P}-mac-keys.patch
 	# Right colours from the SDL renderer (and in raw screenshots) on a big-endian Mac
 	"${FILESDIR}"/${P}-big-endian-colours.patch

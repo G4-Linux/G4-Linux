@@ -210,7 +210,7 @@ static int newest_first(gconstpointer a, gconstpointer b, gpointer u)
 
 /* ---- Back in the window's thread ---- */
 
-/* A picture in the grid: framed in white with a soft shadow, the way the Mac shows them. */
+/* A picture in the grid: framed in white with a soft shadow. */
 static cairo_surface_t *decorate(GdkPixbuf *pb, int px)
 {
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);

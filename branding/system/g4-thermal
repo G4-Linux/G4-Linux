@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# g4-thermal: the fan controller's limits for this model, nearer Mac OS X's, set once
-# at start-up (g4-power's service runs it first). On most G4s it does nothing.
+# g4-thermal: the fan controller's limits for this model, nearer Open Firmware's, set
+# once at start-up (g4-power's service runs it first). On most G4s it does nothing.
 #
 # therm_adt746x drives the fans of the aluminium PowerBooks, the 12-inch and the iBook
 # G4 itself: they start (at a quarter speed) at its limit for the first sensor, 50°C,
@@ -14,8 +14,8 @@
 # limit_adjust moves all of its limits, the chip's with them, by N degrees.
 #
 # The aluminium 15- and 17-inch Radeon models: 5 degrees later (fans from 55°C, full
-# speed by 63°C; the chip's own limit for the CPU then 70°C, still under Apple's 80).
-# Nearer Mac OS X still (10) would also lift the chip's limit for its own sensor to
+# speed by 63°C; the chip's own limit for the CPU then 70°C, still under Open Firmware's
+# 80). Nearer still (10) would also lift the chip's limit for its own sensor to
 # 90°C, where Open Firmware had set 73°C on the Mac that was read, so not until a
 # tester's Mac shows Apple's own settings (g4-report --facts). The 12-inch PowerBooks and the iBook G4 keep the driver's own: a 12-inch
 # 1.5 GHz has been seen to stop outright after a while at 70-72°C, so it gets no less

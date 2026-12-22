@@ -87,7 +87,7 @@ bool snappable(Client *c)
 }
 
 /* Where a window goes in a region (its frame's top left, and its own size): exactly the
- * region, as Split View's windows fill theirs, its resize steps ignored (a terminal pads
+ * region, its resize steps ignored (a terminal pads
  * what's over a whole character), within its maximum, and its minimum unless the layout
  * had to squeeze it (c->squeeze_w, _h: two minimums that don't fit side by side). A fixed
  * size stays. One smaller is put against the edges of the screen the region is against

@@ -13,7 +13,7 @@ as Adwaita has them (so metrics and looks stay the same), and leaves out:
     popups, GtkAssistant, needs-attention dots, development-build title bars;
   - every :backdrop rule but those of a client-side frame's shadow, a tree view's lines and plain
     buttons: Adwaita's dims a window behind others, and base.css said the focused look again for each one
-    (a window behind changes little on the Mac). base.css keeps the few that differ;
+    (a window behind changes little). base.css keeps the few that differ;
   - (given base.css) each declaration base.css sets again for the very same selectors, later: it can
     never take effect.
 

@@ -63,7 +63,7 @@ char *fmt_size(guint64 b)
 		v /= 1000;
 		u++;
 	}
-	/* Two decimals, as the Mac shows them, without trailing zeros: 16.01 GB, 10.9 GB, 8 GB. */
+	/* Two decimals, without trailing zeros: 16.01 GB, 10.9 GB, 8 GB. */
 	char *s = g_strdup_printf("%.2f", v);
 	char *dot = strchr(s, '.');
 	if (dot) {

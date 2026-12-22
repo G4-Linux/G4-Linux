@@ -2,7 +2,7 @@
 /* g4-polkit-agent: G4 Linux's password prompt for administrators' tasks, in place of
  * polkit-gnome's. When a program asks polkit for something only an administrator
  * may do (Software Update, the App Store, `pkexec`), polkit asks the session's agent,
- * and this asks the person, as the Mac does:
+ * and this asks the person:
  *
  *   [padlock]  Software Update wants to make changes.
  *              Enter your password to allow this.

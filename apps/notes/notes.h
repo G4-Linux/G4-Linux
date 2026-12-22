@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Notes: G4 Linux's notes, in the spirit of the Mac's: folders, a list of notes, and the
+/* Notes: G4 Linux's notes: folders, a list of notes, and the
  * note itself, with titles, headings, lists, checklists and pictures.
  *
  * Everything is kept on the Mac itself, in one SQLite file in

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G4 Linux's introduction video, in the manner of Apple's own from the G4's day:
+"""G4 Linux's introduction video:
 bold words on white between scenes, screens floating in soft shadow on a light
 background, slow eased push-ins, crossfades, the narration (seg1..8.mp3) over all.
 Runs in the forge VM (ffmpeg, ImageMagick, the build root's Inter):
@@ -44,7 +44,7 @@ def card(src, name, scale=0.78):
     return out
 
 def title(text, name, sub=""):
-    """Bold words on white, as Apple's films put them between scenes."""
+    """Bold words on white, between scenes."""
     out = os.path.join(WORK, name + ".png")
     args = ["convert", "-size", f"{bw}x{bh}", "xc:white", "-gravity", "center", "-font", BOLD, "-fill", "#1d1d1f",
             "-pointsize", "190", "-annotate", "+0-40" if sub else "+0+0", text]

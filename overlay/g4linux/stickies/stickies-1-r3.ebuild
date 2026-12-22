@@ -1,4 +1,4 @@
-# Stickies: G4 Linux's sticky notes, in the spirit of the Mac's: small coloured notes on
+# Stickies: G4 Linux's sticky notes: small coloured notes on
 # the desktop, with a bar to drag and fold them, Float on Top and see-through, kept as
 # they're typed and back at the next login (g4-stickies, g4-stickies --login).
 EAPI=8

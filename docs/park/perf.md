@@ -92,8 +92,8 @@ window drew and none reported damage. The compositor was restarted as it was
   - Dock Quit and menu-bar Quit end it.
   - Item and dot go when the linger ends.
 - Side effect to decide on: any GtkApplication that stays on the bus with no window keeps its
-  dot. For example, if Files' desktop runs in the same process as its windows, Finder would
-  always show a dot, as on a Mac.
+  dot. For example, if Files' desktop runs in the same process as its windows, Files would
+  always show a dot.
 
 ### GDK_GL=disable (coordinator's request: measuring; nothing applied yet)
 - The VM can't measure it: Xvfb has no GLX, so GDK loads no GL either way (glvm.sh: no change).

@@ -40,7 +40,7 @@ static int text(cairo_t *cr, PangoLayout *l, double x, double y, const char *s, 
 	return w;
 }
 
-/* A profile's thumbnail, as in the Mac's list: its colours and "Text". */
+/* A profile's thumbnail in the list: its colours and "Text". */
 static gboolean draw_thumb(GtkWidget *wd, cairo_t *cr, gpointer data)
 {
 	const Profile *p = data;

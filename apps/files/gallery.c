@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Gallery view, the modern Finder's replacement for Cover Flow: the chosen item large, a strip
- * of small pictures of the rest along the bottom (the chosen one lit and kept in
- * view), and the preview pane at the right (preview.c).
+/* Gallery view: the chosen item large, a strip of small pictures of the rest along the
+ * bottom (the chosen one lit and kept in view), and the preview pane at the right
+ * (preview.c).
  *
  * Made for holding an arrow key down on a 1 GHz G4:
  *  - The strip is drawn here from small plain previews (thumbs.c, STRIP_PX square),
@@ -817,7 +817,7 @@ void gallery_select(Gallery *g, GList *files, gboolean scroll)
 				break;
 			}
 	}
-	/* Nothing chosen: the first item, as the Mac's gallery always shows one. */
+	/* Nothing chosen: the first item (the gallery always shows one). */
 	if (first < 0 && g->rows->len) {
 		first = 0;
 		((Entry *)g->rows->pdata[0])->sel = 1;

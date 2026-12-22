@@ -17,7 +17,7 @@ depend() {
 }
 
 start_pre() {
-	# The fan controller's limits for this model, nearer Mac OS X's (g4-thermal:
+	# The fan controller's limits for this model, nearer Open Firmware's (g4-thermal:
 	# nothing on most G4s).
 	/usr/libexec/g4linux/g4-thermal || true
 }

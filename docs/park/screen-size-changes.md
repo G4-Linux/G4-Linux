@@ -81,9 +81,9 @@ viewport and projection, root_tex dropped, scene_ok = 0 and a full redraw.
 4. **The backdrops.** `bd_desk` is made again when bd_w or bd_h differ from sw and sh
    (2085-2090), which is right. `bd_bar` is keyed on its height only (2108) but is sw
    wide: key it on sw too.
-5. **Spaces and Mission Control.** `sp.half` and `sp.quarter` are made again when sp.fw
+5. **Workspaces and All Windows.** `sp.half` and `sp.quarter` are made again when sp.fw
    differs from sw, and the thumbnails dropped (1850-1856), which is right. The overview's
-   layout is worked out from sw and sh as it draws. If Mission Control or the Spaces bar
+   layout is worked out from sw and sh as it draws. If All Windows or its bar of workspaces
    is open, close it: its targets were for the old size.
 6. **Setting itself aside** for a full-screen window (fills_screen) uses sw and sh. After
    a change, check it again when the game's window is configured to the new size (its

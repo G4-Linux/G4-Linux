@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Terminal: G4 Linux's terminal, after the Mac's (Leopard and Snow Leopard).
+/* Terminal: G4 Linux's terminal.
  *
  * One process draws every window: the first g4-terminal becomes it, and each later
  * g4-terminal hands its command line, working directory and environment over D-Bus

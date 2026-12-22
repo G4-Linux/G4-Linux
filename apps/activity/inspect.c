@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The Inspect window: one process in detail, as the Mac's has it. At the top, its
+/* The Inspect window: one process in detail. At the top, its
  * name, parent, user and share of the processor; then its memory (with the map of what
  * it has loaded), statistics, open files and network connections, and environment.
  * /proc shows another person's process only in part: what it won't show is said to be

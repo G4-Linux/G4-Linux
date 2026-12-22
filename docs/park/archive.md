@@ -88,7 +88,7 @@ C, with nothing new to depend on:
 - **Still unar's:** StuffIt X (.sitx), StuffIt's rare old methods 5, 8 and 14, password-
   protected items, MFS floppies, and Disk Copy 6 (NDIF) images. Each is named in the
   message or warning.
-- **Names** are converted from Mac OS Roman, and "/" becomes ":", as macOS shows it.
+- **Names** are converted from Mac OS Roman, and "/" becomes ":", since a name here can't hold a "/".
   Times are the Mac's (local time).
 - **Double-click:** g4-archive-mac.xml (shared-mime-info) names .cpt, .sea, AppleSingle
   and .dsk/.image/.toast/.hfv/.dc42. g4-archive.desktop claims those and .img
@@ -116,8 +116,7 @@ mimeapps.list defaults for the new types and archive-1-r1 came with the commit (
 
 ## Files and the "._" companions
 
-Files (apps/files) treats a "._NAME" file as part of NAME, as the Finder does on disks
-without forks:
+Files (apps/files) treats a "._NAME" file as part of NAME:
 - Moving, copying, duplicating, renaming, Keep Both, a move to another disk (a copy),
   sending to the Trash, Put Back and dragging out of the Trash all take it along.
 - Replace sends the old item's companion to the Trash with the old item. A stray "._NAME"

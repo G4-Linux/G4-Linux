@@ -8,7 +8,7 @@
  *
  *   launchpad=F8
  *   look-up=Control+Command+d     (Look Up: g4-dictionary --look-up, the word chosen anywhere)
- *   lock-screen=Control+Command+q (as the Apple menu shows them)
+ *   lock-screen=Control+Command+q (as the G4 menu shows them)
  *   log-out=Shift+Command+q
  *   menu-bar=Control+Option+m Control+F2   (the menu bar from the keyboard: keynav.h)
  *   dock=Control+Option+d Control+F3       (and the Dock)
@@ -27,14 +27,13 @@
  *     whatever else X does with them: F4 for Launchpad also turned the sound down.
  *   - The 15- and 17-inch aluminium PowerBooks (PowerBook5,1-5,9, the ones with a lit
  *     keyboard) turn its light on and off with F8 and dim and brighten it with F9 and
- *     F10. There, Mission Control and an application's windows are Control-Up and
- *     Control-Down (the modern Mac's), Show Desktop is F11, and Launchpad has no key (as on
- *     the modern Mac, where Show Launchpad is unassigned).
+ *     F10. There, All Windows and an application's windows are Control-Up and
+ *     Control-Down, Show Desktop is F11, and Launchpad has no key.
  *   - On every other G4 (the 12-inch PowerBook, the iBooks, the Titanium PowerBooks, the
- *     Mac mini) F9, F10 and F11 are the overview (as on Panther and Tiger), Control-Up
+ *     Mac mini) F9, F10 and F11 are the overview, Control-Up
  *     and Control-Down work too, and F8 is Launchpad.
- *   - Look Up is Control-Command-D everywhere (the Mac's).
- *   - The menu bar and the Dock have a letter that every G4 can type, and the Mac's Control-F2 and
+ *   - Look Up is Control-Command-D everywhere.
+ *   - The menu bar and the Dock have a letter that every G4 can type, and Control-F2 and
  *     Control-F3 too: on an external keyboard as they are, on a laptop with fn (without it they're
  *     brightness and mute, as above, and never reach us as F2 and F3).
  *

@@ -38,7 +38,7 @@ static gboolean draw_bar(GtkWidget *w, cairo_t *cr, gpointer u)
 	(void)u;
 	cairo_set_source_rgba(cr, .93, .93, .95, 1);
 	cairo_paint(cr);
-	PangoLayout *l = gtk_widget_create_pango_layout(w, "G4    Finder    File    Edit    View    Go    Window");
+	PangoLayout *l = gtk_widget_create_pango_layout(w, "G4    Files    File    Edit    View    Go    Window");
 	cairo_set_source_rgb(cr, .1, .1, .12);
 	cairo_move_to(cr, 12, 4);
 	pango_cairo_show_layout(cr, l);

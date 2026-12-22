@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The panel under the table, one for each view, as the Mac has it: a white box with
+/* The panel under the table, one for each view: a white box with
  * numbers either side of a graph of the last few minutes. Only the panel on show is
  * filled in and redrawn. */
 #include "activity.h"
@@ -452,7 +452,7 @@ static gboolean draw_graph(GtkWidget *w, cairo_t *cr, gpointer data)
 		area(cr, W, H, H_ALTIVEC, N_H, 100, 0, .30, .76, .33);
 		break;
 	case TAB_CPU:
-		/* System (red) at the bottom, the user's (blue) on top of it, as on the Mac. */
+		/* System (red) at the bottom, the user's (blue) on top of it. */
 		area(cr, W, H, H_SYSTEM, N_H, 100, 0, .878, .267, .227);
 		area(cr, W, H, H_USER, H_SYSTEM, 100, 0, .231, .616, .91);
 		break;

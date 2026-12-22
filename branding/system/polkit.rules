@@ -4,7 +4,7 @@
 //
 // Changing what is on a disk is different: erasing, formatting, partitioning, repairing
 // or resizing it, or reading or writing it whole (Disk Utility, through udisks), asks for
-// the password, as on the Mac, for a USB stick as much as for the Mac's own disk. Once
+// the password, for a USB stick as much as for the Mac's own disk. Once
 // given it is kept for a few minutes, so one task asks once.
 //
 // Is a disk mounted anywhere but where people's disks go? (If that can't be told, it is.)
@@ -45,14 +45,14 @@ polkit.addRule(function(action, subject) {
 	if (id.indexOf("org.freedesktop.udisks2.filesystem-take-ownership") == 0)
 		return subject.local && subject.active ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
 	// Printers: an administrator at the Mac adds, deletes, pauses and resumes them, and sets the paper
-	// size, with no password, as on the Mac (System Settings' Printers & Scanners).
+	// size, with no password (System Settings' Printers & Scanners).
 	if (subject.isInGroup("wheel") && subject.local && subject.active &&
 	    (id.indexOf("org.g4linux.settings.printer-") == 0 || id == "org.g4linux.settings.paper-size")) {
 		return polkit.Result.YES;
 	}
 });
 
-// Anything else that needs an administrator asks, as on the Mac, for the password
+// Anything else that needs an administrator asks for the password
 // of the administrator who is asking. (Offered all of wheel, the password dialog
 // picked root, whose password a Mac installed before installer-4 never had.)
 // Someone who is not an administrator is asked for one's password.

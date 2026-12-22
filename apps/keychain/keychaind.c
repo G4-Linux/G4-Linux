@@ -497,7 +497,7 @@ static void handle(char **a, int n)
 		if (state != ST_MISMATCH) {
 			reply_err("bad");
 		} else {
-			/* the old file kept aside, as the Mac keeps login_renamed_1.keychain */
+			/* the old file kept aside, with the time in its name */
 			char stamp[32];
 			time_t t = time(NULL);
 			strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", localtime(&t));

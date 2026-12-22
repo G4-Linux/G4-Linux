@@ -51,7 +51,7 @@ char *sui_default_wallpaper(void);
 /* A rounded rectangle's path. */
 void sui_rounded(cairo_t *cr, double x, double y, double w, double h, double r);
 
-/* "60 GB", "750 MB": sizes as the Finder writes them (1000s). */
+/* "60 GB", "750 MB": sizes in 1000s, as Files writes them. */
 char *sui_size(guint64 bytes);
 /* "About 8 minutes remaining", "Less than a minute remaining" */
 char *sui_remaining(double seconds);

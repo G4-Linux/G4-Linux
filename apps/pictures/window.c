@@ -146,7 +146,7 @@ static void error_dialog(Win *w, const char *primary, const char *secondary)
 
 /* ---- The status line ---- */
 
-/* (No status bar, as Preview: the place in the folder, size and zoom are kept for a message's
+/* (No status bar: the place in the folder, size and zoom are kept for a message's
  * overlay on the picture, shown only while there's something to say.) */
 static void sync_status(Win *w)
 {
@@ -199,7 +199,7 @@ static void status_busy(Win *w, const char *text)
 
 static void sync_buttons(Win *w)
 {
-	/* (Previous, Next, Actual Size and Zoom to Fit are the menus' and keys', as Preview's) */
+	/* (Previous, Next, Actual Size and Zoom to Fit are the menus' and keys') */
 	gboolean any = view_path(w->view) != NULL;
 	gtk_widget_set_sensitive(w->b_zin, any);
 	gtk_widget_set_sensitive(w->b_zout, any);
@@ -1863,7 +1863,7 @@ static Win *win_new(GPtrArray *paths, int index)
 	GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(win), v);
 
-	/* Toolbar, as Preview's: the sidebar, zoom out and in, share; at the right Info, rotate and
+	/* Toolbar: the sidebar, zoom out and in, share; at the right Info, rotate and
 	 * Markup. Previous and Next, Actual Size, Zoom to Fit, the slideshow and full screen are in the
 	 * menus, with their keys. */
 	GtkWidget *tb = w->toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -2116,7 +2116,7 @@ void pics_open(GPtrArray *files, gboolean fullscreen, gboolean slides, gboolean 
 		pics_open_dialog(NULL);
 		return;
 	}
-	/* PDFs open in windows of their own, as Preview's. */
+	/* PDFs open in windows of their own. */
 	GPtrArray *rest = g_ptr_array_new_with_free_func(g_object_unref);
 	for (guint i = 0; i < files->len; i++) {
 		const char *p = g_file_peek_path(files->pdata[i]);
@@ -2239,7 +2239,7 @@ static const char CSS[] =
 	".g4-pictures .note label { font-size: 9pt; color: @g4_text; }"
 	".g4-pictures .note button { min-height: 20px; padding: 0 8px; border-radius: 5px; border: 1px solid @g4_border;"
 	"  background-image: linear-gradient(@g4_control, shade(@g4_control, 0.95)); box-shadow: none; font-size: 9pt; }"
-	/* the chosen thumbnail in a grey rounded frame, as Preview's (the accent only while the list has the keys) */
+	/* the chosen thumbnail in a grey rounded frame (the accent only while the list has the keys) */
 	".g4-pictures .g4-sidebar treeview.view { padding: 2px 0; }"
 	".g4-pictures .g4-sidebar treeview.view:selected, .g4-pictures .g4-sidebar treeview.view:selected:backdrop {"
 	"  background-color: @g4_sidebar_selection; color: @g4_text; border-radius: 6px; }"

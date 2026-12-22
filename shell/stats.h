@@ -11,8 +11,8 @@
  * of the last four minutes.
  *
  * Energy Saver is in the battery's menu: Highest, Automatic or Reduced, for the power
- * adapter and for the battery, as Mac OS X had it (pkexec g4-power --set); then, as
- * the Mac's, Show Percentage and Open Energy Saver Preferences.
+ * adapter and for the battery (pkexec g4-power --set); then
+ * Show Percentage and Open Energy Saver Preferences.
  *
  * The processor's item is in the menu bar only when it's asked for (System Settings >
  * Desktop & Dock: ~/.config/g4linux/menubar, processor=yes), and it's looked at every 2

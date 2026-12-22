@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Reminders' window, laid out as the Mac's: on the left the search, the four smart
+/* Reminders' window: on the left the search, the four smart
  * lists as tiles (Today, Scheduled, All, Flagged) and My Lists; on the right the list's
  * name, big and in its colour, and its reminders, each with a round checkbox, its
  * title (typed straight in), and a line under it for when it's due and its notes. The
@@ -488,7 +488,7 @@ static void on_entry_activate(GtkEntry *e, Item *it)
 		return;
 	gboolean kept = commit(it);
 	Reminder *r = it->r;
-	/* Return makes the next one, as on the Mac; on an empty one, it stops. */
+	/* Return makes the next one; on an empty one, it stops. */
 	if (kept)
 		new_reminder_after(r);
 	else
@@ -1006,7 +1006,7 @@ static void cmd_delete(void)
 	refresh(select);
 }
 
-/* Make the chosen reminder a subtask of the one above it (one level, as the Mac). */
+/* Make the chosen reminder a subtask of the one above it (one level). */
 static void cmd_indent(void)
 {
 	Item *it = selected_item();
@@ -1616,7 +1616,7 @@ static gboolean on_items_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 	return TRUE;
 }
 
-/* A click on the empty space below the reminders starts a new one, as on the Mac. */
+/* A click on the empty space below the reminders starts a new one. */
 static gboolean on_blank_press(GtkWidget *wd, GdkEventButton *e, gpointer u)
 {
 	(void)wd; (void)u;
@@ -1925,7 +1925,7 @@ static const char css[] =
 	".rem-info-pop .info-label { color: @g4_text_secondary; }\n"
 	".swatch { padding: 3px; border-radius: 50%; }\n";
 
-/* Add List's glyph, as the Mac's: a plus in a grey disc. */
+/* Add List's glyph: a plus in a grey disc. */
 static gboolean draw_add_glyph(GtkWidget *wd, cairo_t *cr, gpointer u)
 {
 	(void)u;

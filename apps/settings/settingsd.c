@@ -706,7 +706,7 @@ static void apply_look(void)
 		changed |= xs_put("Net/IconThemeName", ours ? ours : icons, 0, FALSE);
 		apps_tinted = ours && g_str_has_suffix(ours, "-apps");
 	}
-	/* The menu bar (g4-shell) shows the program in front's own menus, as the Mac's: GTK
+	/* The menu bar (g4-shell) shows the program in front's own menus: GTK
 	 * programs (GtkApplicationWindow) don't draw their own menu bar, nor their own menu
 	 * (under their name), as well. */
 	changed |= xs_put("Gtk/ShellShowsMenubar", NULL, 1, TRUE);

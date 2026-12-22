@@ -27,8 +27,8 @@
 #             iMac of "computer", folder-apple, the iPod mini) made neutral (g4_no_apple_logo).
 # icons-1-r2: symbolic icons pre-rendered (see g4_symbolic_pngs).
 # icons-1-r1: Launchpad's Dock picture (WhiteSur's view-app-grid, a tile of coloured squares).
-# Mac-style icons for G4 Linux 27: WhiteSur, Vince Liu's GPL-3 icon theme drawn after
-# macOS's, as part of the system (it was the Mac Look add-on's, downloaded on the Mac),
+# Icons for G4 Linux 27: WhiteSur, Vince Liu's GPL-3 icon theme,
+# as part of the system (it was the Mac Look add-on's, downloaded on the Mac),
 # and the Dock's 128-pixel pictures made from it at build time. It lives as "WhiteSur",
 # apart from the Mac Look's G4-MacLook, so taking the Mac Look away can't take it too.
 EAPI=8

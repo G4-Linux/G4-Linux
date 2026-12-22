@@ -2,7 +2,7 @@
 # Turn the icons' SVGs into PNGs. Runs in the VM (needs rsvg-convert).
 # The SVGs (but VLC's) are copies of the icons package's: overlay/g4linux/icons/files/g4
 # (draw.py makes them; the rules are in STYLE.md there).
-#   dock/   52 pixels, the Dock's size, with the margins the Mac's icons have
+#   dock/   52 pixels, the Dock's size, with a margin round each
 #   128/    for the menus and window lists
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"

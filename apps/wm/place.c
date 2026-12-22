@@ -2,8 +2,8 @@
 /* Screens, the work area, and where new windows go.
  *
  * The work area is a screen less what the menu bar and Dock reserve (their
- * _NET_WM_STRUT_PARTIAL). New windows go in the middle of it, a little above centre as
- * the Mac puts them, each one that would land on another stepping down and right;
+ * _NET_WM_STRUT_PARTIAL). New windows go in the middle of it, a little above centre,
+ * each one that would land on another stepping down and right;
  * dialogs go in the middle of their window; and nothing new goes under the menu bar or
  * the Dock. */
 #include "wm.h"

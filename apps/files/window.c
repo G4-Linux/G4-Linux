@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The window, as the Mac's Finder: the toolbar (back and forward, the four views,
+/* The window: the toolbar (back and forward, the four views,
  * Group By, the action menu, Tags, search), the tab bar, the sidebar (Favourites with
  * Recents, Locations, Tags), the views with the preview pane at their right, the path
  * bar and the status line; and going places, choosing, opening, tabs and the keyboard.
@@ -167,7 +167,7 @@ static void win_sort(Win *w, int sort)
 		w->order = w->order == GTK_SORT_ASCENDING ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING;
 	else {
 		w->sort = sort;
-		/* Newest and biggest first, as the Mac does. */
+		/* Newest and biggest first. */
 		w->order = sort == SORT_DATE || sort == SORT_SIZE ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING;
 	}
 	if (w->store)
@@ -209,7 +209,7 @@ void win_set_look(Win *w, ViewLook *l)
 }
 
 /* Command-double-click (or a middle click) on a folder: a new tab, or a new window when
- * Finder Preferences says folders open in windows. */
+ * Files' Preferences says folders open in windows. */
 void win_open_cmd(Win *w, GList *entries)
 {
 	if (prefs.tabs)
@@ -220,7 +220,7 @@ void win_open_cmd(Win *w, GList *entries)
 
 static void rebuild_sidebars(void);
 
-/* Finder Preferences changed: the sidebars, and every view's names and order. */
+/* Files' Preferences changed: the sidebars, and every view's names and order. */
 void win_prefs_changed(gboolean sidebar, gboolean views)
 {
 	if (sidebar)
@@ -251,13 +251,13 @@ static void sync_sort_headers(Win *w)
 				continue;
 			int s = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "sort"));
 			gtk_tree_view_column_set_sort_indicator(c, s == w->sort);
-			/* GTK draws ascending as an upward arrow; the Mac's points down for A to Z. */
+			/* GTK draws ascending as an upward arrow; here it points down for A to Z. */
 			gtk_tree_view_column_set_sort_order(c, w->order == GTK_SORT_ASCENDING ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING);
 		}
 	}
 }
 
-/* Leopard's stripes, drawn under the rows and on down to the bottom. */
+/* The list's stripes, drawn under the rows and on down to the bottom. */
 static gboolean list_stripes(GtkWidget *tvw, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -1699,7 +1699,7 @@ static void win_do(Win *w, const char *a)
 		w->show_preview[w->mode] = !w->show_preview[w->mode];
 		preview_place(w);
 	} else if (!strcmp(a, "pathbar") || !strcmp(a, "statusbar")) {
-		/* (every window's, as Finder's: a choice of the program's, kept) */
+		/* (every window's: a choice of the program's, kept) */
 		gboolean *on = !strcmp(a, "pathbar") ? &prefs.path_bar : &prefs.status_bar;
 		*on = !*on;
 		prefs_save();
@@ -1800,7 +1800,7 @@ static void menu_sep(GtkWidget *menu)
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 }
 
-/* The empty desktop's menu, as Finder's: New Folder, Get Info, Change Desktop
+/* The empty desktop's menu: New Folder, Get Info, Change Desktop
  * Background…, and the View menu's Use Stacks, Sort By and Clean Up. */
 static void desk_menu(GtkWidget *menu, Win *w)
 {
@@ -1865,7 +1865,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 	GFile *dir = win_target_dir(w);
 	gboolean in_trash = file_is_trash(dir);
 	if (n && w->desk && desk_is_volume(sel->data)) {
-		/* A disk on the desktop: Open, Eject, Get Info (as Finder's). */
+		/* A disk on the desktop: Open, Eject, Get Info. */
 		Entry *e = sel->data;
 		menu_add(menu, w, _("Open"), "open", TRUE);
 		menu_sep(menu);
@@ -1920,7 +1920,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_add(menu, w, _("Get Info"), "info", TRUE);
 		menu_add(menu, w, _("Rename"), "rename", n == 1 && !in_trash && !e->is_app);
 		if (compress_can(w, sel)) {
-			/* As the Mac: Compress "name", or Compress N Items (Archive Utility). */
+			/* Compress "name", or Compress N Items (Archive Utility). */
 			char *cl = compress_label(sel);
 			menu_add(menu, w, cl, "compress", TRUE);
 			g_free(cl);
@@ -1951,7 +1951,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		for (GList *l = sel; l && taggable; l = l->next)
 			taggable = g_file_peek_path(((Entry *)l->data)->file) != NULL;
 		if (taggable) {
-			/* The Mac's row of colours, then Tags… for the popover. */
+			/* A row of colours, then Tags… for the popover. */
 			menu_sep(menu);
 			if (prefs.tags_menu)     /* (the colours Preferences > Tags puts in menus) */
 				gtk_menu_shell_append(GTK_MENU_SHELL(menu), tags_menu_item(w));
@@ -1975,7 +1975,7 @@ static GtkWidget *build_menu(Win *w, gboolean on_items)
 		menu_sep(menu);
 		menu_add(menu, w, _("Paste Items"), "paste", !in_trash && !virt && ops_can_paste());
 		menu_sep(menu);
-		/* View, as the Mac's View menu: the four views, Covers, the preview, the
+		/* View, as in the menu bar: the four views, Covers, the preview, the
 		 * sidebar, Group By. */
 		GtkWidget *sub = gtk_menu_new();
 		const char *names[] = {N_("as Icons"), N_("as List"), N_("as Columns"), N_("as Gallery"), N_("as Covers")};
@@ -2123,7 +2123,7 @@ void win_set_mode(Win *w, ViewMode mode)
 		ensure_gallery(w);
 	static const char *names[] = {"icons", "list", "columns", "gallery", "covers"};
 	gtk_stack_set_visible_child_name(GTK_STACK(w->stack), names[mode]);
-	for (int i = 0; i < 4; i++) {   /* Cover Flow has no button: none is down */
+	for (int i = 0; i < 4; i++) {   /* Covers has no button: none is down */
 		g_signal_handlers_block_matched(w->view_btn[i], G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->view_btn[i]), i == (int)mode);
 		g_signal_handlers_unblock_matched(w->view_btn[i], G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
@@ -2133,7 +2133,7 @@ void win_set_mode(Win *w, ViewMode mode)
 	else if (mode != VIEW_COLUMNS)
 		columns_set_root(w->columns, NULL, NULL);
 	gtk_widget_set_visible(w->size_scale, mode == VIEW_ICONS && scale_fits(w));
-	/* The Mac has no groups in Gallery or Cover Flow. */
+	/* Gallery and Covers have no groups. */
 	gtk_widget_set_sensitive(w->group_btn, mode != VIEW_GALLERY && mode != VIEW_COVERS);
 	preview_place(w);
 	if (sel)
@@ -2283,7 +2283,7 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			win_set_mode(w, (ViewMode)(k - GDK_KEY_1));
 			return TRUE;
 		case GDK_KEY_f:
-			if (shift) {   /* Shift-Cmd-F: Recents, as the Mac's Go menu */
+			if (shift) {   /* Shift-Cmd-F: Recents, as in the Go menu */
 				GFile *r = virtual_place(-1);
 				win_go(w, r, TRUE, NULL);
 				g_object_unref(r);
@@ -2548,7 +2548,7 @@ static const char *device_glyph(GIcon *icon)
 	return "drive";
 }
 
-/* A place in the sidebar. The Mac draws them as simple grey line pictures (white when
+/* A place in the sidebar, drawn as a simple grey line picture (white when
    chosen): glyph names one of Files' own (main.c); without one, the theme's icon is used. */
 static void add_place(Win *w, const char *section, const char *name, GIcon *icon, const char *glyph, GFile *file, GMount *mount,
 		      GVolume *vol)
@@ -2619,9 +2619,9 @@ static void sidebar_build(Win *w)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 
-	/* Favourites first, as the Mac's Finder: Recents, Programs, then the home folders */
+	/* Favourites first: Recents, Programs, then the home folders */
 	const char *fav = _("Favourites"), *loc = _("Locations"), *tagsec = _("Tags");
-	/* (each one Finder Preferences > Sidebar shows) */
+	/* (each one Preferences > Sidebar shows) */
 	if (prefs.side & SIDE_RECENTS) {
 		GFile *rec = virtual_place(-1);
 		GIcon *ri = file_place_icon(rec, TRUE);
@@ -2642,7 +2642,7 @@ static void sidebar_build(Win *w)
 		const char *d = g_get_user_special_dir(dirs[i]);
 		if (d && strcmp(d, g_get_home_dir()) && (prefs.side & bits[i]))
 			add_place_path(w, fav, NULL, d, NULL, glyphs[i]);
-		if (dirs[i] == G_USER_DIRECTORY_DOWNLOAD && (prefs.side & SIDE_HOME))   /* home after Downloads, as Finder */
+		if (dirs[i] == G_USER_DIRECTORY_DOWNLOAD && (prefs.side & SIDE_HOME))   /* home after Downloads */
 			add_place_path(w, fav, g_get_user_name(), g_get_home_dir(), NULL, "home");
 	}
 
@@ -3067,8 +3067,8 @@ static void pathbar_update(Win *w)
 }
 
 /* ---- Narrow windows ----
- * A window can be snapped into a third of a 1024-pixel screen (about 340 pixels), as
- * the Mac's Finder can. The toolbar sits in a scrolled window that never scrolls,
+ * A window can be snapped into a third of a 1024-pixel screen (about 340 pixels).
+ * The toolbar sits in a scrolled window that never scrolls,
  * so it asks for no width of its own; when it is given less than it needs, it folds:
  * first the search field becomes a button (which opens the field again when clicked),
  * then Tags, the action menu, Group By and the view buttons go, right to left, into a
@@ -3395,7 +3395,7 @@ static void on_pathbar_size(GtkWidget *sw, GdkRectangle *r, Win *w)
 	g_idle_add(pathbar_to_end, w);
 }
 
-/* ---- The preview pane: at the views' right in Icons, List and Cover Flow; Columns
+/* ---- The preview pane: at the views' right in Icons, List and Covers; Columns
  * and Gallery have it in their own places ---- */
 
 static void preview_place(Win *w)
@@ -3967,7 +3967,7 @@ static void act_edit(GSimpleAction *a, GVariant *v, gpointer f)
 		else if (!strcmp(n, "select-all"))
 			gtk_editable_select_region(e, 0, -1);
 	} else if (w && strcmp(n, "cut"))
-		win_do(w, n);   /* (copy, paste, select-all: Files has no Cut of files, as Finder hasn't) */
+		win_do(w, n);   /* (copy, paste, select-all: Files has no Cut of files) */
 }
 
 static const GActionEntry frame_actions[] = {
@@ -4324,7 +4324,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	if (like)
 		memcpy(w->show_preview, like->show_preview, sizeof w->show_preview);
 	else {
-		/* As the Mac: the preview shows in Columns and Gallery to begin with. */
+		/* The preview shows in Columns and Gallery to begin with. */
 		w->show_preview[VIEW_COLUMNS] = w->show_preview[VIEW_GALLERY] = TRUE;
 	}
 

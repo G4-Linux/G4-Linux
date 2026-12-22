@@ -7,7 +7,7 @@
 EAPI=8
 inherit toolchain-funcs
 
-DESCRIPTION="Today: Notification Center's Today view, for G4 Linux"
+DESCRIPTION="Today: the day's calendar, weather, reminders and notifications in a panel"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/today"
 LICENSE="GPL-2+"

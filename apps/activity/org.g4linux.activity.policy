@@ -3,8 +3,8 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- Activity Monitor quits another user's process (or the system's) through its helper,
      g4-activity-signal, which sends one of a few signals to one process, after checking
-     that it is still the process that was chosen and not part of the kernel. As on the
-     Mac, that takes an administrator's password; a few minutes' grace after one. -->
+     that it is still the process that was chosen and not part of the kernel. That
+     takes an administrator's password; a few minutes' grace after one. -->
 <policyconfig>
   <vendor>G4 Linux</vendor>
   <vendor_url>https://g4linux.com</vendor_url>

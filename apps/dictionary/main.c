@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Dictionary (g4-dictionary): G4 Linux's dictionary and thesaurus, after the Mac's.
+/* Dictionary (g4-dictionary): G4 Linux's dictionary and thesaurus.
  * English from WordNet (Princeton's, 3.1) and pronunciations from CMU's dictionary,
  * both on the Mac itself: searched as you type, with no network and nothing loaded
  * until it's needed.
@@ -7,8 +7,8 @@
  *   g4-dictionary [WORD...]      a window, on the word
  *   g4-dictionary --look-up [WORD...]   Look Up: a small panel by the pointer with the
  *                                word's meaning (none given: the selected text, in any
- *                                program). For a shortcut (Control-Command-D, as on the
- *                                Mac) and the programs' "Look Up" menu items.
+ *                                program). For a shortcut (Control-Command-D) and
+ *                                the programs' "Look Up" menu items.
  *
  * One program for all the windows (org.g4linux.Dictionary): a second g4-dictionary
  * hands its words to the first. */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The library window, as the Mac's TV app (light or dark, by the theme): Watch Now
+/* The library window (light or dark, by the theme): Watch Now
  * (Continue Watching, with how far you got; Recently Added) and Library (every video in
  * ~/Videos and its folders, and the screen recordings on the Desktop), each a card with
  * its thumbnail, name and length. A card plays its video in a player window.
@@ -502,7 +502,7 @@ void open_file_dialog(GtkWindow *parent)
 	g_object_unref(fc);
 }
 
-/* Open Location (QuickTime's): an address to stream (a radio station, a video on a
+/* Open Location: an address to stream (a radio station, a video on a
  * server), the last few kept to choose again. */
 void open_location_dialog(GtkWindow *parent)
 {
@@ -568,7 +568,7 @@ void open_folder_dialog(GtkWindow *parent)
 	g_object_unref(fc);
 }
 
-/* QuickTime's File > New Screen Recording: the shell's Command-Shift-5 toolbar, set to
+/* File > New Screen Recording: the shell's Command-Shift-5 toolbar, set to
  * record. */
 void new_screen_recording(void)
 {
@@ -780,7 +780,7 @@ void library_show(void)
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");
 	/* (Open File, Location and Folder, New Screen Recording and Show Video With are in the menu bar's File and
-	 * View, as the modern TV app has them: the toolbar keeps only the pages and Search) */
+	 * View: the toolbar keeps only the pages and Search) */
 	GtkWidget *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(tb), "g4-segmented");

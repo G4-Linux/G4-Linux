@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Voice Memos: G4 Linux's voice recorder, in the spirit of the Mac's: record from the
+/* Voice Memos: G4 Linux's voice recorder: record from the
  * microphone (the PowerBooks and iBooks have one built in) with the sound drawn as it
  * comes, then play recordings back, scrub through them, trim them, rename and delete
  * them. They're ordinary files in ~/Music/Voice Memos: Opus in Ogg (.opus), small

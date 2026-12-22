@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Terminal's profiles (the Mac's "settings") and the preferences file. */
+/* Terminal's profiles and the preferences file. */
 #include "terminal.h"
 
 #include <string.h>
 
 Settings settings;
 
-/* The Mac's ANSI colours (Terminal.app, Snow Leopard). */
+/* The ANSI colours of every profile but G4's. */
 static const char *const mac_palette[16] = {
 	"#000000", "#c23621", "#25bc24", "#adad27", "#492ee1", "#d338d3", "#33bbc8", "#cbcccd",
 	"#818383", "#fc391f", "#31e722", "#eaec23", "#5833ff", "#f935f8", "#14f0f0", "#e9ebeb",
@@ -23,7 +23,7 @@ typedef struct {
 	const char *name, *fg, *bg, *cursor, *cursor_text, *sel, *bold;
 	double opacity;
 	gboolean dark;
-	const char *const *palette;   /* NULL: the Mac's */
+	const char *const *palette;   /* NULL: mac_palette */
 } Def;
 
 static const Def defs[] = {
@@ -68,7 +68,7 @@ void profiles_init(void)
 		p->dark = d->dark;
 		for (int k = 0; k < 16; k++)
 			p->palette[k] = rgba(d->palette ? d->palette[k] : mac_palette[k]);
-		/* The Mac's blue is lost on a dark background: lift it a little there. */
+		/* That blue is lost on a dark background: lift it a little there. */
 		if (d->dark && !d->palette) {
 			p->palette[4] = rgba("#5c6cff");
 			p->palette[12] = rgba("#8090ff");

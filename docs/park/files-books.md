@@ -1,4 +1,4 @@
-# Parked 2026-12-17: Finder Preferences + Books
+# Parked 2026-12-17: Files' Preferences + Books
 
 Nothing is committed. Both apps build in the VM with no warnings.
 

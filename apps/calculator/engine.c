@@ -2,7 +2,7 @@
 /* The calculator itself: what each key does, with no window. The window (window.c) and
  * the self-test (--self-test, at the end) both work it through these functions.
  *
- * Sums follow the usual order (2 + 3 × 4 is 14), as the Mac's Calculator does: each
+ * Sums follow the usual order (2 + 3 × 4 is 14): each
  * operation waits on a stack with the number to its left until one of lower rank, a
  * closing bracket or = comes, and the display shows the sum so far. = again repeats
  * the last operation (2 + 3 = = is 8). */

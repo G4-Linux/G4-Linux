@@ -106,8 +106,8 @@ static gboolean dnd_on(void)
 	return g_file_get_contents(f, &t, NULL, NULL) && g_ascii_strtoll(t, NULL, 10) > g_get_real_time() / G_USEC_PER_SEC;
 }
 
-/* On until 6 in the morning (the next one at least four hours off), as the Mac's
- * "until tomorrow"; off at once. */
+/* On until 6 in the morning (the next one at least four hours off): "until
+ * tomorrow"; off at once. */
 static void dnd_set(gboolean on)
 {
 	g_autofree char *f = dnd_file();

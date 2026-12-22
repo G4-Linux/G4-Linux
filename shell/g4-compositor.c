@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-compositor: the desktop drawn the way Mac OS X's Quartz Extreme drew it on the
- * same graphics chips. Every window keeps its own picture (X's Composite), each
+ * g4-compositor: the desktop, put together by the graphics chip.
+ * Every window keeps its own picture (X's Composite), each
  * picture is copied, only where it changed, into a texture the compositor owns
  * (OpenGL 1.x, rectangle textures, so the GeForce FX and Radeons of the G4 laptops
  * can do it), and the screen is put together from those in step with its refresh.
@@ -228,7 +228,7 @@ static struct {
 static int box[4], ring[3][4], ring_n;   /* this frame's damage, and the frames' before it: x0 y0 x1 y1 */
 static struct Win *direct_win;           /* drawing straight to the screen (see direct_begin) */
 /* The overview's still backdrop, kept (see draw_expo): the desktop (the wallpaper, Files'
- * icons) and the Spaces bar, each drawn once into a texture and good until they change. */
+ * icons) and the bar of workspaces, each drawn once into a texture, good until they change. */
 static GLuint bd_desk, bd_bar;
 static int bd_desk_ok, bd_bar_ok, bd_w, bd_h, bd_bh, bd_bw;
 /* This frame's damage as up to four boxes too, for region copies: a window opening and
@@ -366,9 +366,9 @@ static void die(const char *why)
  * 7000 to 9200 and the GeForce2 to 4, the dual-display Power Macs' cards: two displays
  * side by side are wider), and its buffers its video memory. The screen's size in bytes,
  * S: the screen itself, the back buffer and the wallpaper, 3S; the windows on show, 2S
- * more; the overview's kept pictures and the Spaces bar's, S more. Under 85% of the
+ * more; the overview's kept pictures and its bar of workspaces', S more. Under 85% of the
  * memory: all of it. Without the kept pictures: light (the overview drawn as it goes, the
- * Spaces bar's desktops as plain tiles). Not even that: nothing is composited. (The Mac
+ * bar's workspaces as plain tiles). Not even that: nothing is composited. (The Mac
  * mini's Radeon 9200 has 32 MB: at 1920x1080, 3S alone is 24 MB; the 12-inch
  * PowerBook's 32 MB at 1024x768 needs 18.) G4_EFFECTS_MEMORY=full, light or none says
  * which, for tests. */
@@ -1073,7 +1073,7 @@ static void quad(float x, float y, float w, float h, float u0, float v0, float u
  * Programs know there's glass from _G4_GLASS on the root window, set while it's on. */
 #define FROST_K 4          /* the frost's pixels, each FROST_K screen pixels square */
 #define FROST_R 6          /* its blur: three box blurs this wide each side (about 26 screen pixels) */
-#define FROST_SAT 1.4f     /* and its colours' strength, as the Mac's glass has them */
+#define FROST_SAT 1.4f     /* and its colours' strength */
 /* Its brightness, kept within the look's own range: Light's glass stays light over a dark
  * wallpaper (only its colour comes through), Dark's stays dark over a light one. So a menu
  * never goes a dirty grey. (Brightness 0-255 becomes LO + K x it.) */
@@ -1513,7 +1513,7 @@ static void draw_plain(Win *w, float alpha, float scale)
 	draw_at(w, cx - w->tw * scale / 2, cy - w->th * scale / 2, scale, alpha);
 }
 
-/* The Genie, as Mac OS X drew it: p = 0 is the window, p = 1 is inside its Dock
+/* The Genie: p = 0 is the window, p = 1 is inside its Dock
  * icon. First the sides draw in towards a funnel ending at the icon; then the
  * window pours down through it, its lowest rows first. */
 static void draw_genie(Win *w, double p)
@@ -1642,7 +1642,7 @@ static void draw_win(Win *w, double t)
 
 /* On the workspace shown, or on all of them. g4-wm keeps other workspaces' windows
  * mapped (parked: below everything, out of the pointer's reach), so their pictures live
- * on for the cube and the Spaces bar: this is what keeps them off the screen. (Without a
+ * on for the cube and the bar of workspaces: this keeps them off the screen. (Without a
  * compositor, and for full-screen windows, it unmaps them, as Window Maker did.) */
 static int here(Win *w)
 {
@@ -1988,12 +1988,11 @@ static void draw_spin(double t)
 }
 
 /* ---- All Windows, the front program's windows, the desktop (F9, F10, F11) ----
- * As Mac OS X 10.3 drew it on the same graphics chips: every window of the workspace
- * flies out of the way into a grid, smaller, so all can be seen at once, over a dimmed
- * desktop; the one under the pointer is lit, and a click brings them all back with that
- * one in front (F9 or Escape: as they were). F10: only the front program's windows, the
- * others fading away. F11: the windows slide off to the screen's edges, showing the
- * desktop, and back. Shift with the key plays it slowly, as Mac OS X did. */
+ * Every window of the workspace flies out of the way into a grid, smaller, so all can be
+ * seen at once, over a dimmed desktop; the one under the pointer is lit, and a click
+ * brings them all back with that one in front (F9 or Escape: as they were). F10: only the
+ * front program's windows, the others fading away. F11: the windows slide off to the
+ * screen's edges, showing the desktop, and back. Shift with the key plays it slowly. */
 #define EXPO_MAX 48
 enum { EX_ALL = 1, EX_APP, EX_DESKTOP };
 static struct {
@@ -2006,7 +2005,7 @@ static struct {
 } expo = {.hover = -1};
 static Atom atom_active;
 
-/* Mission Control's Spaces bar, in All Windows (F9): see draw_spaces. */
+/* The bar of workspaces in All Windows (F9): see draw_spaces. */
 #define SP_MAX 16
 enum { SP_NONE = -1, SP_PLUS = -2, SP_CLOSE = -3, SP_WIN = 100 };
 static struct {
@@ -2109,12 +2108,11 @@ static void expo_layout(void)
 }
 
 /* ---- The overview's keys ----
- * Mission Control (All Windows), the front program's windows and the desktop: F9, F10
- * and F11 (as on Panther and Tiger), and Control-Up and Control-Down (the modern Mac's). On
- * the 15- and 17-inch aluminium PowerBooks (PowerBook5,1 to 5,9) F9 and F10 dim and
- * brighten the keyboard's light, so there it's Control-Up, Control-Down and F11.
- * ~/.config/g4linux/shortcuts, which System Settings > Keyboard > Shortcuts writes (and
- * g4-shell reads too: shortcuts.h has the format), changes them:
+ * All Windows, the front program's windows and the desktop: F9, F10 and F11, and
+ * Control-Up and Control-Down. On the 15- and 17-inch aluminium PowerBooks (PowerBook5,1
+ * to 5,9) F9 and F10 dim and brighten the keyboard's light, so there it's Control-Up,
+ * Control-Down and F11. ~/.config/g4linux/shortcuts, which System Settings > Keyboard >
+ * Shortcuts writes (and g4-shell reads too: shortcuts.h has the format), changes them:
  *     mission-control=F9 Control+Up
  *     application-windows=F10 Control+Down
  *     show-desktop=F11
@@ -2123,7 +2121,7 @@ static void expo_layout(void)
  * X key name joined by "+", or none; one not there has this Mac's default. (cube-by-hand
  * is modifiers and "drag": grab_cube.) Read at start
  * and again when g4-shell sets _G4_SHORTCUTS on the root window (it has read them again),
- * or on SIGUSR1. Shift with one of them plays it slowly, as Mac OS X did. */
+ * or on SIGUSR1. Shift with one of them plays it slowly. */
 #define KEYS_MOST 4
 typedef struct { KeySym sym; unsigned int mods; } Combo;
 static Combo keys_for[3][KEYS_MOST];      /* EX_ALL, EX_APP, EX_DESKTOP (less one) */
@@ -2402,7 +2400,7 @@ static void expo_end(void)
 		XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
 	}
 	expo.pick = NULL;
-	if (sp.go >= 0) {          /* a desktop chosen in the Spaces bar: there now (the cube turns to it) */
+	if (sp.go >= 0) {          /* a desktop chosen in the bar: there now (the cube turns to it) */
 		sp_send(root, atom_cur_desktop, sp.go, CurrentTime);
 		sp.go = -1;
 	}
@@ -2455,8 +2453,8 @@ static void expo_click(int x, int y)
 	expo_close();
 }
 
-/* ---- Mission Control's Spaces bar (All Windows, F9) ----
- * As the Mac's: along the top, a picture of each desktop (workspace) with its name
+/* ---- The bar of workspaces (All Windows, F9) ----
+ * Along the top, a picture of each desktop (workspace) with its name
  * under it, the one shown outlined in the accent colour, and + at the right for one
  * more. A click on a desktop closes the overview and goes there; a window dragged from
  * the grid onto one is sent there (_NET_WM_DESKTOP, which g4-wm honours), and dropped
@@ -2576,7 +2574,7 @@ static int sp_fbo(void)
 	if (fbo_ok < 0) {
 		const char *ext = (const char *)glGetString(GL_EXTENSIONS);
 		fbo_ok = ext && strstr(ext, "GL_EXT_framebuffer_object") ? 1 : 0;
-		if (!fbo_ok) { say("Spaces: no framebuffer objects: plain tiles"); return 0; }
+		if (!fbo_ok) { say("Workspaces: no framebuffer objects: plain tiles"); return 0; }
 		glGenFramebuffersEXT(1, &sp.fbo);
 	}
 	if (sp.fw != sw || sp.fh != sh) {
@@ -2591,7 +2589,7 @@ static int sp_fbo(void)
 		glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_RECTANGLE_ARB, sp.half, 0);
 		fbo_ok = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT) == GL_FRAMEBUFFER_COMPLETE_EXT;
 		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, (GLuint)prev);
-		say("Spaces: desktops drawn through a framebuffer object: %s", fbo_ok ? "yes" : "no (plain tiles)");
+		say("Workspaces: desktops drawn through a framebuffer object: %s", fbo_ok ? "yes" : "no (plain tiles)");
 	}
 	return fbo_ok;
 }
@@ -2951,7 +2949,7 @@ static void draw_expo(double t)
 	tint = expo.mode == EX_DESKTOP ? 1 : (float)(1 - 0.45 * p);   /* the desktop dimmed behind */
 	if (bd_ready() && bd_desk_ok) {
 		/* The wallpaper and Files' icons, kept as one picture: one quad, no blending,
-		 * darkened through its colour (the overview with the Spaces bar was 16 frames
+		 * darkened through its colour (the overview with its bar of workspaces was 16 frames
 		 * a second on the GeForce FX drawing them each frame; the icons a full-screen
 		 * blend of their own). */
 		textured(bd_desk);
@@ -3844,8 +3842,8 @@ static void settle_hidden(double t)
 			if (fx.genie) start_anim(w, A_MIN, 0.48);
 			else w->minimised = 1;
 		}
-		/* (Minimised without the Genie, a zero-copy picture is kept too, for coming back;
-		 * and sent to another desktop, for the cube and the Spaces bar to show it there.) */
+		/* (Minimised without the Genie, a zero-copy picture is kept too, for coming back; and
+		 * sent to another desktop, for the cube and the bar of workspaces to show it there.) */
 		int elsewhere = cur_desktop >= 0 && w->desktop >= 0 && w->desktop != 0xFFFFFFFFL && w->desktop != cur_desktop;
 		if ((!tfp || !w->anim) && !(tfp && (w->minimised || elsewhere))) free_pixmap(w);
 		damage_anim(w);
@@ -3882,8 +3880,8 @@ static void moved(Win *w)
 
 /* ---- A window that fills the screen ---- */
 
-/* A game or film that fills the screen draws straight to it, as Mac OS X let a
- * full-screen game do: nothing is composited behind it, so the GPU's time and its
+/* A game or film that fills the screen draws straight to it:
+ * nothing is composited behind it, so the GPU's time and its
  * 32 MB are the game's alone. That needs the top window to fill the screen and be
  * opaque, nothing above it with see-through pixels (X can't blend those by itself),
  * and no effect playing. The effects come back as soon as that ends. */
@@ -4926,7 +4924,7 @@ int main(int argc, char **argv)
 					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
 					else if (e.xproperty.atom == atom_overview && e.xproperty.state == PropertyNewValue) overview_asked();   /* (a Hot Corner) */
 					else if (sp.on && e.xproperty.atom == atom_num_desktops) {
-						/* One more or one fewer (the Spaces bar's +, or its x): laid out again. */
+						/* One more or one fewer (the bar's +, or its x): laid out again. */
 						int was = sp.n;
 						sp_layout();
 						for (int k = was; k < sp.n; k++) sp.made[k] = 0;
@@ -4957,7 +4955,7 @@ int main(int argc, char **argv)
 				} else if (e.xproperty.atom == atom_desktop && (w = find_by_client(e.xproperty.window))) {
 					long was = w->desktop;
 					w->desktop = prop_card(w->client, atom_desktop, -1);
-					/* (Sent to another desktop: both pictures in the Spaces bar again.) */
+					/* (Sent to another desktop: both pictures in the bar again.) */
 					if (sp.on && was != w->desktop) {
 						if (was >= 0 && was < SP_MAX) sp.made[was] = 0;
 						if (w->desktop >= 0 && w->desktop < SP_MAX) sp.made[w->desktop] = 0;

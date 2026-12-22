@@ -46,7 +46,7 @@ fi
 # (400,000 kB: what the kernel leaves of 384 MB is under it, and of 512 MB well over.)
 small_mac=
 [ "$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' "${G4_MEMINFO:-/proc/meminfo}")" -lt 400000 ] 2>/dev/null && small_mac=1
-# Notification Center's Today panel, kept built but hidden so the menu bar's ☰ opens it at once.
+# The Today panel (g4-today), kept built but hidden so the menu bar's ☰ opens it at once.
 # (Without this one, ☰ starts it when it's wanted.)
 [ -z "$small_mac" ] && command -v g4-today >/dev/null && g4-today --daemon > /dev/null 2>&1 &
 command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
@@ -63,7 +63,7 @@ command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
 ) &
 lock=$!
 
-# Text a touch fuller, as the Mac draws it (FreeType's stem darkening).
+# Text a touch fuller (FreeType's stem darkening).
 export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
 
 # GTK draws everything on the CPU here: no animations, no smooth scrolling.
@@ -110,7 +110,7 @@ fi
 shell=$!
 
 # The login keychain (g4linux/keychain): if its password isn't this login's (changed with
-# root's passwd, say), Passwords offers to update it or make a new one, as the Mac does.
+# root's passwd, say), Passwords offers to update it or make a new one.
 # It says nothing otherwise.
 command -v g4-passwords >/dev/null && ( sleep 4; exec g4-passwords --check-keychain ) > /dev/null 2>&1 &
 

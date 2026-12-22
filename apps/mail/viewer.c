@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The message: who it's from (with their initials in a circle, as the Mac shows
- * people it doesn't have a picture of), when, the subject and who else it went to
+/* The message: who it's from (with their initials in a circle, where there's
+ * no picture of them), when, the subject and who else it went to
  * (Details for the full addresses), the attachments, and the text.
  *
  * Plain text is shown in a text view: quoted lines indented and coloured by depth,

@@ -1,12 +1,12 @@
 # g4-wm: G4 Linux's own window manager, new in G4 Linux 27, in place of Window Maker:
-# Mac OS X's frames (traffic lights, round top corners, shaped so they look right with
+# its own frames (three round buttons, round top corners, shaped so they look right with
 # or without the compositor), workspaces, the Dock's minimising, full screen and zoom,
 # snapping and tiling (edges, corners, Command-Option keys, shared edges resized together),
 # and the ICCCM and EWMH. Xlib, cairo and pango; no GTK.
 EAPI=8
 inherit toolchain-funcs
 
-DESCRIPTION="g4-wm: G4 Linux's window manager, with Mac OS X-style frames"
+DESCRIPTION="g4-wm: G4 Linux's own window manager"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/wm"
 LICENSE="GPL-2+"

@@ -1,8 +1,8 @@
-# The Mac's pointer for X, with its spinning wait wheel: an open-source
-# recreation (macOS and macOS-White).
+# The desktop's pointer, with a spinning wait wheel: black (macOS) and white
+# (macOS-White), somebody else's open-source theme.
 EAPI=8
 
-DESCRIPTION="macOS-style X cursors, an open-source recreation"
+DESCRIPTION="The desktop's black pointer (ful1e5's open-source apple_cursor)"
 HOMEPAGE="https://github.com/ful1e5/apple_cursor"
 SRC_URI="https://github.com/ful1e5/apple_cursor/releases/download/v${PV}/macOS.tar.xz -> ${P}-macOS.tar.xz"
 S="${WORKDIR}"

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Calculator: G4 Linux's calculator, after the Mac's.
+/* Calculator: G4 Linux's calculator.
  *
  * Three kinds of calculator in one window: Basic, Scientific and Programmer, with a
  * paper tape that keeps each sum, and can be printed or saved.

@@ -125,7 +125,7 @@ GtkWidget *password_combo_new(void);
 void password_combo_fill(GtkWidget *combo);
 
 /* ---- Laying out a pane: ui.c ----
- * A pane is a column of groups, as the Mac's: a heading, then a white rounded box of
+ * A pane is a column of groups: a heading, then a white rounded box of
  * rows, each a label on the left and its control on the right. */
 
 GtkWidget *page_new(void);                                  /* the pane's column */

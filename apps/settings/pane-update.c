@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Software Update, as the Mac's: G4 Linux's gear on the left, with the release this is;
+/* Software Update: G4 Linux's gear on the left, with the release this is;
  * on the right, whether the Mac is up to date ("Your Mac is up to date — G4 Linux
  * 2026.12.5", and when it last looked), or the update there is, its notes and Update Now;
  * while it updates, how far it has got. Along the bottom, "Automatically keep my Mac up
@@ -10,7 +10,7 @@
  * 2, offline; 3, not signed), and `pkexec g4-update --yes` to update, reading what it says
  * as it goes.
  *
- * A year's release (27 to 28: status restart=1) goes in two steps, as the Mac does it:
+ * A year's release (27 to 28: status restart=1) goes in two steps:
  * Upgrade Now downloads and checks everything as the Mac runs (g4-major prepare), then
  * Restart and Install restarts into the installation, with the previous system kept
  * aside. After it, for a while, Advanced… can put the previous system back. A newer

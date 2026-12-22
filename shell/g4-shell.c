@@ -16,7 +16,7 @@
  *                             bar's battery and processor items), shortcuts (the keys) or
  *                             hotcorners
  *
- * G4 Linux 27 adds the Mac's screenshots and screen recording (capture.h: Command-Shift-3,
+ * G4 Linux 27 adds screenshots by the keys and screen recording (capture.h: Command-Shift-3,
  * 4 and 5), Search (search.h: Command-Space) and folders in the Dock (stacks.h).
  *
  * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf,screenshot}; the defaults
@@ -47,21 +47,20 @@
 #include <string.h>
 
 #define DATA "/usr/share/g4linux"
-#define BAR bar_h             /* height of the menu bar: 22 (the Mac's), more with larger text (bar_measure) */
+#define BAR bar_h             /* height of the menu bar: 22, more with larger text (bar_measure) */
 static int bar_h = 22;
 static gboolean bar_measure(void);
 static void on_text_size(GObject *o, GParamSpec *p, gpointer u);
-#define ICON icon_px          /* a Dock icon, with the margins the Mac's own have (37 at first) */
+#define ICON icon_px          /* a Dock icon, with its margins (37 at first) */
 #define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
 #define TAG_ROOM 34            /* above the magnified icons, for the name of the one under the pointer */
 #define DOCK_UP (dock_classic ? 5 : 0)   /* Classic floats this far above the screen's edge; Modern sits on it */
-/* The Dock's look (~/.config/g4linux/dock-style, Style=classic or modern): classic, the
- * default, is the flatter bar of Mac OS X's early years, with nearly square corners,
- * darker glass and a small triangle under each open program; modern is today's
- * rounded, lighter one. */
+/* The Dock's look (~/.config/g4linux/dock-style, Style=classic or modern): classic is
+ * a flatter bar with nearly square corners, darker glass and a small triangle under
+ * each open program; modern is a rounded, lighter one. */
 static gboolean dock_classic = FALSE;   /* the modern Dock (Modern) by default; Classic in System Settings */
 static int dock_shade = 20;   /* the glass, 0 (light, frosted white) to 100 (dark, smoky): Shade= in dock-style */
 static gboolean dock_shade_chosen;   /* (Shade= set: else Dark starts the glass smoky) */
@@ -404,7 +403,7 @@ static void put_on_root(void)
 	Pixmap pm = XCreatePixmap(own, r, RW, RH, DefaultDepth(own, scr));
 	cairo_surface_t *xs = cairo_xlib_surface_create(own, pm, DefaultVisual(own, scr), RW, RH);
 	cairo_t *cr = cairo_create(xs);
-	/* Each display its own picture of the wallpaper, as the Mac has it; black between
+	/* Each display its own picture of the wallpaper; black between
 	 * displays of different sizes, where nothing shows. */
 	if (RW != SW || RH != SH) {
 		cairo_set_source_rgb(cr, 0, 0, 0);
@@ -567,7 +566,7 @@ static GdkPixbuf *icon_instead(const char *file)
 static cairo_surface_t *icon_named(const char *name)
 {
 	/* The Mac's own picture if this system has it (a personal build), then the
-	 * Mac-style one (g4linux/icons, from WhiteSur), then G4 Linux's, then the icon
+	 * icon package's (g4linux/icons), then G4 Linux's, then the icon
 	 * theme's. Launchpad (and the Dock, for a program running that it doesn't keep) asks
 	 * by the program's own icon name, g4-files or g4-store: the Dock's picture of it,
 	 * files or store, comes first then, so each program has one picture everywhere. */
@@ -677,7 +676,7 @@ static void known_free(Known *k)
 	g_free(k);
 }
 
-/* The Applications folder, as the Mac's: G4 Linux's own launchers, and one for each
+/* The Applications folder: G4 Linux's own launchers, and one for each
  * program installed (g4-applications-sync keeps it), system tools in Utilities.
  * (G4_APPLICATIONS: another, for the tests.) */
 static const char *applications_dir(void)
@@ -853,8 +852,7 @@ static gboolean live;
 static void live_welcome(void);
 
 /* The first time someone logs in: g4-welcome. From the disc, the window that
- * offers to install instead: the greeting is for after installing, as the
- * Mac's own was. */
+ * offers to install instead: the greeting is for after installing. */
 static gboolean welcome_once(gpointer u)
 {
 	(void)u;
@@ -967,8 +965,8 @@ static char *window_role(Window w)
 typedef struct {
 	gboolean ordinary;        /* one a person opened, in the Dock (ordinary()'s test) */
 	gboolean dock;            /* a panel: the menu bar names a program for any window but these,
-				   * helper windows included, as the Mac's; the desktop too (Files
-				   * draws it, so with it in front the bar says Files, as Finder) */
+				   * helper windows included; the desktop too (Files
+				   * draws it, so with it in front the bar says Files) */
 	char *role, *name, *class, *bus, *path;
 	long geom[4];             /* (all 0: not written yet) */
 } WinFacts;
@@ -1054,7 +1052,7 @@ static double dock_light;
 static void paint_dock_glass(void)
 {
 	int x = 0, y = SH - DOCK_H - DOCK_UP, w = SW;
-	/* The Mac blurs much harder: no detail left, just the colour behind (made once). */
+	/* Modern is blurred much harder: no detail left, just the colour behind (made once). */
 	cairo_surface_t *f = frost(x, y, w, DOCK_H, dock_classic ? 13 : 28, &dock_light);
 	if (dock_glass)
 		cairo_surface_destroy(dock_glass);
@@ -1063,7 +1061,7 @@ static void paint_dock_glass(void)
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
 	/* The glass's shade, as chosen: dark smoke at one end, white frost at the other. (In Dark, where no shade
-	 * was chosen, smoky, as the Mac's Dock is.) */
+	 * was chosen, smoky.) */
 	double dark = (look_dark && !dock_shade_chosen ? 85 : dock_shade) / 100.0;
 	if (dark > .5) {
 		cairo_set_source_rgba(cr, 0.05, 0.06, 0.09, (dark - .5) * 2 * (dock_light < .35 ? .62 : .78));
@@ -1073,7 +1071,7 @@ static void paint_dock_glass(void)
 		cairo_paint(cr);
 	}
 	if (!dock_classic) {
-		/* The Mac's vibrancy: the wallpaper's colour comes up through the frost, so
+		/* The wallpaper's colour comes up through the frost, so
 		 * the glass is tinted by what's behind it, not a white panel. Made once. */
 		cairo_surface_flush(dock_glass);
 		unsigned char *px = cairo_image_surface_get_data(dock_glass);
@@ -1119,7 +1117,7 @@ static void dock_geometry(double *x, double *size, double *left, double *right)
 {
 	guint n = items->len;
 	double grow = mag_px > ICON ? (mag_px - ICON) * mag_amount : 0;
-	/* The wave reaches about three icons either side, as the Mac's does: wider the
+	/* The wave reaches about three icons either side: wider the
 	 * bigger the magnification, so neighbours step down smoothly. */
 	double reach = MAX(ICON * 3.5, mag_px * 1.6), px = dock_px >= 0 ? dock_px : dock_last;
 	for (guint i = 0; i < n; i++) {
@@ -1582,7 +1580,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 				set_look(cr, 0xffffff, 0x000000, look_dark ? .30 : .25);
 				cairo_rectangle(cr, rx, 12, 1, DOCK_H - 24);
 				cairo_fill(cr);
-			} else {   /* The Mac's: one thin line, most of the Dock's height (dark; light in Dark) */
+			} else {   /* One thin line, most of the Dock's height (dark; light in Dark) */
 				set_look(cr, 0x000000, 0xffffff, look_dark ? .30 : .42);
 				cairo_rectangle(cr, floor(rx), 6, 1, DOCK_H - 12);   /* (whole pixels: a plain fill) */
 				cairo_fill(cr);
@@ -1837,7 +1835,7 @@ static void style_menu(GtkWidget *menu);
 /* A GTK program says where it is on the session bus (_GTK_UNIQUE_BUS_NAME and
  * _GTK_APPLICATION_OBJECT_PATH on its windows). Remembered while it runs, the Dock can
  * quit it properly, by its own Quit (app.quit), and keep its dot while it runs with no
- * window, as a Mac's programs do: G4 Linux's Calculator, Notes, Stickies and Text stay
+ * window: G4 Linux's Calculator, Notes, Stickies and Text stay
  * five minutes after their last window closes. The dot goes when it leaves the bus. */
 static void update_windows(void);
 static void item_forget_bus(Item *it)
@@ -2046,7 +2044,7 @@ static GtkWidget *menu_line(GtkWidget *menu)
 	return m;
 }
 
-/* An item with something dim at its right: its keys (as the Mac writes them, ⌥⌘⎋), or
+/* An item with something dim at its right: its keys (as signs, ⌥⌘⎋), or
  * a note ("1 update"). */
 static GtkWidget *menu_add_keys(GtkWidget *menu, const char *label, const char *keys, GCallback cb, gpointer data)
 {
@@ -2321,7 +2319,7 @@ static void about(GtkMenuItem *m, gpointer u)
 /* ---- Choosing the wallpaper ---- */
 
 static void set_wallpaper(const char *file, gboolean remember);
-/* "10.5-Leopard.jpg" -> "10.5 Leopard" */
+/* "aoraki-dusk.jpg" -> "Aoraki Dusk" */
 static char *picture_name(const char *file)
 {
 	g_autofree char *base = g_path_get_basename(file);
@@ -3117,7 +3115,7 @@ static gboolean check_updates(gpointer u)
 	return TRUE;
 }
 
-/* ---- Software Update: a window, as the Mac has ---- */
+/* ---- Software Update: a window ---- */
 
 /* What the window is showing. */
 enum { UPD_CHECKING, UPD_CURRENT, UPD_AVAILABLE, UPD_UPDATING, UPD_DONE, UPD_FAILED };
@@ -3603,9 +3601,9 @@ static void on_dock_prefs(GtkMenuItem *m, gpointer u)
 	gtk_widget_show_all(dock_prefs);
 }
 
-/* The Dock's own menu (a right click between its icons, as on the divider of the Mac's):
- * the desktop's effects one by one, and Dock Preferences. (These were in the G4 menu,
- * which is the Mac's Apple menu now; System Settings has them too.) */
+/* The Dock's own menu (a right click between its icons): the desktop's effects one by
+ * one, and Dock Preferences. (They aren't in the G4 menu; System Settings has them
+ * too.) */
 static int dock_menu_x;
 static void menu_at_pointer_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer data)
 {
@@ -3822,7 +3820,7 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		menu_add(menu, _("Install G4 Linux…"), G_CALLBACK(on_install), NULL);
 		menu_line(menu);
 	}
-	/* As the Mac's Apple menu: the wallpaper, the Dock, the effects and Software Update
+	/* Not here: the wallpaper, the Dock, the effects and Software Update
 	 * are in System Settings, which says when an update is ready. */
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
 	/* The welcome film again, whenever someone wants it (first login plays it by itself). */
@@ -4014,7 +4012,7 @@ static void add_launchers(GtkWidget *menu, GPtrArray *list, GHashTable *seen)
 	}
 }
 
-/* The Programs menu, as the Mac's Applications folder: Launchpad, then every program
+/* The Programs menu, from the Applications folder: Launchpad, then every program
  * there by name and Utilities' in a submenu, so what's installed shows up at once.
  * Then menu.conf's shelves (and what packages and the App Store added to it) for G4
  * Linux's own programs that aren't in the folder. Without the folder, menu.conf's. */
@@ -4199,7 +4197,7 @@ static void on_app_menu(GtkWidget *menu, gpointer u)
 			menu_line(menu);
 		}
 		/* Preferences…, when the program's .desktop file offers them ([Desktop Action
-		 * preferences]: Files, Mail…), as the Mac's application menu has. */
+		 * preferences]: Files, Mail…). */
 		GDesktopAppInfo *info = last_active ? app_info_for(last_active) : NULL;
 		gboolean prefs = FALSE;
 		const char *const *acts = info ? g_desktop_app_info_list_actions(info) : NULL;
@@ -4401,7 +4399,7 @@ static void set_sound(double v, int mute)
 
 /* ---- The volume and brightness keys, and the picture they bring up ---- */
 
-/* As on the Mac: a dark rounded square low in the middle of the screen, a
+/* A dark rounded square low in the middle of the screen, a
  * speaker (or a sun, for the screen's brightness) and sixteen blocks for the
  * level, gone a moment after the last press. With the compositor's glass, the frosted desktop under it, darkened;
  * without, what is under it is copied as it appears, and darkened. */
@@ -4620,11 +4618,11 @@ static void ink(GtkWidget *w, cairo_t *cr, double alpha)
 static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* As the Mac's: 24 by 12 with the nub at the right, the charge inside (red when
+	/* 24 by 12 with the nub at the right, the charge inside (red when
 	 * it's low), and a bolt over it while charging. */
 	double y = floor((gtk_widget_get_allocated_height(w) - 12) / 2.);
 	cairo_set_line_width(cr, 1);
-	ink(w, cr, .8);                         /* (a firm outline, as the Mac's: on whole pixels) */
+	ink(w, cr, .8);                         /* (a firm outline, on whole pixels) */
 	rounded(cr, .5, y + .5, 21, 11, 3.2);
 	cairo_stroke(cr);
 	rounded(cr, 22.5, y + 4, 1.8, 4, .9);
@@ -4652,7 +4650,7 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* The Mac's size: 20 across, 14 high (a quarter circle, its point at the bottom). */
+	/* 20 across, 14 high (a quarter circle, its point at the bottom). */
 	double x = gtk_widget_get_allocated_width(w) / 2., y = gtk_widget_get_allocated_height(w) / 2. + 7;
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 	for (int i = 3; i >= 1; i--) {
@@ -4673,7 +4671,7 @@ static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean draw_sound(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
-	/* The Mac's: a speaker 6 high on whole pixels, and three waves, 18 across. */
+	/* A speaker 6 high on whole pixels, and three waves, 18 across. */
 	double y = floor(gtk_widget_get_allocated_height(w) / 2.);
 	ink(w, cr, 1);
 	cairo_move_to(cr, 0, y - 3);
@@ -4817,8 +4815,8 @@ static void conf_set(const char *name, const char *key, const char *value)
 	g_string_free(out, TRUE);
 }
 
-/* The clock, as the Mac's Date & Time > Clock (~/.config/g4linux/clock, from System
- * Settings): "Thu 9:46 AM" unless told otherwise.
+/* The clock (~/.config/g4linux/clock, from System Settings > Date & Time):
+ * "Thu 9:46 AM" unless told otherwise.
  *   24-hour=no  show-weekday=yes  show-date=no  flash-separators=no  show-clock=yes
  * In this Mac's time zone (/etc/timezone, read again when System Settings changes it:
  * GLib keeps the zone it first read for the life of the program). Its figures are all
@@ -5231,7 +5229,7 @@ static void make_bar(void)
 	menu_add(g4, _("About"), G_CALLBACK(about), NULL);
 	style_menu(g4);
 	GtkWidget *logo = bar_item(left, drawing(MENU_MARK_W, G_CALLBACK(draw_mark)), g4);
-	gtk_style_context_add_class(gtk_widget_get_style_context(logo), "g4-logo");   /* (where the Mac's apple is) */
+	gtk_style_context_add_class(gtk_widget_get_style_context(logo), "g4-logo");   /* (the G4 menu's mark) */
 
 	app_label = gtk_label_new("");
 	gtk_style_context_add_class(gtk_widget_get_style_context(app_label), "g4-app");
@@ -5241,7 +5239,7 @@ static void make_bar(void)
 	menu_add(app_menu, _("Quit"), NULL, NULL);
 	style_menu(app_menu);
 	app_item = bar_item(left, app_label, app_menu);
-	/* Then the program in front's own menus, as the Mac's (globalmenu.h); and G4 Linux's
+	/* Then the program in front's own menus (globalmenu.h); and G4 Linux's
 	 * own beside or instead of them: Programs (only if it's asked for: Launchpad, the Dock
 	 * and Applications have them), Go and Window. */
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *rest = gtk_menu_bar_new();
@@ -5261,7 +5259,7 @@ static void make_bar(void)
 	}
 	globalmenu_start(row, programs, go, win, help);
 
-	/* The right-hand side, as the Mac's: the extras first (the recording's stop button,
+	/* The right-hand side: the extras first (the recording's stop button,
 	 * Help, the processor when it's asked for, Backups), then Bluetooth, Wi-Fi, Sound, the battery, the clock,
 	 * Search and the notifications. Each drawing is as wide as what it draws and each
 	 * item has the same padding (.g4-right), so they're all the same distance apart. */
@@ -5426,7 +5424,7 @@ static void update_active(void)
 		gm_front(a);
 		cc_front(a);
 	} else {
-		/* Nothing in front: only the G4 menu, as the Mac shows only its own. */
+		/* Nothing in front: only the G4 menu. */
 		last_active = None;
 		gtk_widget_hide(app_item);
 		gm_front(None);
@@ -5912,10 +5910,9 @@ static void g4_colour_fallback(void)
 static const char *CSS =
 	"* { -gtk-icon-shadow: none; }"
 	".g4-bar menubar { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; }"
-	/* The Mac's menu bar words: SF at 14 px, regular (the program's name bold), black or
-	 * white at 85%. Inter at 13.5 px is the same size: its capitals are taller for its size,
-	 * and "Window" and a bold "Finder" come out as wide (measured: 51 and 42 px, the Mac's
-	 * 51 and 43). The open title in the accent colour, square. */
+	/* The menu bar's words: Inter at 13.5 px, regular (the program's name bold), black or
+	 * white at 85%. (Its capitals are tall for its size: "Window" is 51 px wide, measured.)
+	 * The open title in the accent colour, square. */
 	".g4-bar menubar > menuitem { padding: 0 9px; margin: 0; min-height: 22px; border: none; border-radius: 0;"
 	"  color: rgba(0,0,0,.85); font-family: Inter; font-size: 10.125pt; font-weight: 400;"
 	"  text-shadow: none; background: none; box-shadow: none; }"
@@ -5937,7 +5934,7 @@ static const char *CSS =
 	"menu menuitem:hover .g4-keys, menu menuitem:hover accelerator { color: alpha(@g4_on_accent,.75); }"
 	"menu separator { background: @g4_separator; min-height: 1px; margin: 5px 11px; }"
 	"menu menuitem check, menu menuitem radio { color: inherit; background: none; border: none; box-shadow: none; min-width: 13px; min-height: 13px; margin-right: 5px; }"
-	/* the one chosen of several (the front window, View's choices) with a tick, as the Mac marks it: not a dot */
+	/* the one chosen of several (the front window, View's choices) with a tick, not a dot */
 	"menu menuitem radio:checked { -gtk-icon-source: -gtk-recolor(url('resource:///org/gtk/libgtk/theme/Adwaita/assets/check-symbolic.svg')); }"
 	".g4-pop { background: @g4_menu; border: 1px solid @g4_menu_border; border-radius: 9px; }"
 	".g4-pop calendar { background: @g4_menu; color: @g4_text; border: none; font-family: Inter; font-size: 9.75pt; padding: 8px; }"

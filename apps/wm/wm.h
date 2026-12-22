@@ -4,8 +4,8 @@
  * One frame window per program's window, a child of the root, holding the program's
  * window (reparented into it), the title bar (a child window of its own, painted from
  * a pixmap the X server keeps) and, beside the frame, an invisible "grip" window a few
- * pixels larger than the frame, just below it, for resizing from outside the edges as
- * on the Mac. Every managed window gets a frame, even those drawn without a title bar
+ * pixels larger than the frame, just below it, for resizing from outside the edges.
+ * Every managed window gets a frame, even those drawn without a title bar
  * (the menu bar and Dock, programs that draw their own): one way of doing everything. */
 #ifndef G4_WM_H
 #define G4_WM_H
@@ -32,7 +32,7 @@
 #define SNAP 12             /* edges this close snap together while moving */
 #define DRAG_START 3        /* pixels the pointer moves before a click on a title bar drags */
 #define DOUBLE_CLICK_MS 400
-#define NDESKTOPS 4         /* workspaces at first; Mission Control may add or take away */
+#define NDESKTOPS 4         /* workspaces at first; All Windows' bar may add or take away */
 #define MAX_DESKTOPS 16     /* (the compositor's cube by hand has room for 16 sides) */
 #define ALL_DESKTOPS 0xFFFFFFFFUL
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* g4-sysinfo: System Information, G4 Linux's System Profiler.
+/* g4-sysinfo: System Information.
  *
  * What this Mac is made of, read from Open Firmware's device tree, /proc and /sys:
  * a section for each part (processor, memory, storage, graphics, power, temperatures,
@@ -290,7 +290,7 @@ static char *trim0(char *s)
 	return s;
 }
 
-/* Memory, in binary units as Apple counts it: "1.25 GB", "512 KB". */
+/* Memory, in binary units: "1.25 GB", "512 KB". */
 static char *fmt_mem(guint64 b)
 {
 	if (b >= G_GUINT64_CONSTANT(1) << 30) {

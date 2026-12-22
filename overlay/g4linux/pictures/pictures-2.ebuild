@@ -1,11 +1,11 @@
-# Pictures: G4 Linux's picture viewer, in the spirit of the Mac's Preview: the pictures in
-# a folder one after another, zoom, rotate, full screen and slideshows, Info with the
-# camera's details (g4-pictures). In place of Ristretto, and of MuPDF's viewer: PDFs open
-# in it as Preview shows them (thumbnails, contents, search, copying text, printing).
-# Markup on pictures and PDFs: draw, highlight, shapes, text, signatures, crop, turn and
-# size; PDFs get real annotations, a JPEG only turned is turned losslessly (jpegtran).
-# pictures-2: the PDF part, a module of its own (MuPDF) loaded only when a PDF is opened,
-# so looking at photos costs no more than before; and Markup.
+# Pictures: G4 Linux's picture viewer: the pictures in a folder one after another, zoom,
+# rotate, full screen and slideshows, Info with the camera's details (g4-pictures). In
+# place of Ristretto, and of MuPDF's viewer: PDFs open in it (thumbnails, contents,
+# search, copying text, printing). Markup on pictures and PDFs: draw, highlight, shapes,
+# text, signatures, crop, turn and size; PDFs get real annotations, a JPEG only turned
+# is turned losslessly (jpegtran). pictures-2: the PDF part, a module of its own (MuPDF)
+# loaded only when a PDF is opened, so looking at photos costs no more than before; and
+# Markup.
 EAPI=8
 inherit multilib toolchain-funcs xdg
 

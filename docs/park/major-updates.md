@@ -14,7 +14,7 @@ This is the design, what's built, how it was tested, and what's still to decide.
 ## In one paragraph
 
 A year's release is **downloaded and checked as the Mac runs, then installed at a restart**,
-before the desktop starts and with nothing else running, as the Mac's own big updates are.
+before the desktop starts and with nothing else running.
 Before anything changes, the previous system is **put aside as hard links** (a full copy of
 `/usr` that costs almost no space, because Portage puts each new file in place of the old one
 rather than writing into it) plus real copies of `/etc` and the package database. The new

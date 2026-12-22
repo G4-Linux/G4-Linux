@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Text: G4 Linux's text editor, in the spirit of the Mac's: one window per document,
+/* Text: G4 Linux's text editor: one window per document,
  * plain text in a pleasant font, and nothing in the way.
  *
  * One process draws every window: the first g4-text becomes it, and each later
@@ -57,7 +57,7 @@ typedef struct {
 	int font_size;          /* points */
 	gboolean mono;          /* use the fixed-width font */
 	gboolean wrap, line_numbers, colours;
-	gboolean rich;          /* new documents are rich text, as TextEdit's are */
+	gboolean rich;          /* new documents are rich text */
 	int tab_width;
 	int width, height;      /* new windows' size */
 } Settings;

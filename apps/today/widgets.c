@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The widgets, each a card as the Mac's: a small heading in capitals, and under it
+/* The widgets, each a card: a small heading in capitals, and under it
  *   Calendar     today's events on a timeline around now (the hour before to three
  *                after), all-day events above it, and what's later below
  *   Reminders    those due today, and late ones, each with a ring to tick
@@ -457,7 +457,7 @@ static gboolean draw_clocks(GtkWidget *w, cairo_t *cr, gpointer u)
 		int h = g_date_time_get_hour(t), m = g_date_time_get_minute(t);
 		gboolean day = h >= 6 && h < 18;
 		double cx = cw * i + cw / 2, cy = R + 4;
-		/* The face: white by day, dark by night, as the Mac's. (A new path: the last
+		/* The face: white by day, dark by night. (A new path: the last
 		 * clock's words left the pen where they were.) */
 		cairo_new_path(cr);
 		cairo_arc(cr, cx, cy, R, 0, 2 * G_PI);

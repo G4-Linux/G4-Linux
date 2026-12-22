@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Today (g4-today): Notification Center's Today view, as the Mac's. A panel of frosted
- * glass slides in from the right under the menu bar, the height of the screen above the
- * Dock: Today and Notifications along the top, Night Tint and Do Not Disturb, the date
- * in large type with a line about the day, then the widgets: Calendar (today's events
- * on a timeline), Reminders (due today, or late, with a tick to complete them), Weather
- * (MET Norway's forecast) and World Clock. Edit chooses and orders them.
+ * Today (g4-today): the Today view. A panel of frosted glass slides in from the right
+ * under the menu bar, the height of the screen above the Dock: Today and Notifications
+ * along the top, Night Tint and Do Not Disturb, the date in large type with a line
+ * about the day, then the widgets: Calendar (today's events on a timeline), Reminders
+ * (due today, or late, with a tick to complete them), Weather (MET Norway's forecast)
+ * and World Clock. Edit chooses and orders them.
  *
  *   main.c      starting: --toggle, --show, --hide (the menu bar's button), --daemon
  *   panel.c     the panel: its glass, the tabs, the switches, the date, edit, sliding

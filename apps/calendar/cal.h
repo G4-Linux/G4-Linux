@@ -224,7 +224,7 @@ void store_undo_forget(void);           /* something comes that can't be undone 
 /* For the daemon: a fresh look at everything. */
 void store_free_all(void);
 
-/* Calendar colours, as the Mac's. */
+/* Calendar colours. */
 extern const guint32 palette[7];
 extern const char *const palette_names[7];
 char *color_hex(guint32 c);

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Pictures: G4 Linux's picture viewer, after the Mac's.
+/* Pictures: G4 Linux's picture viewer.
  *
  * One process shows every window: the first g4-pictures stays running, and each later
  * one passes its command line to it over D-Bus and exits, so a picture opened from

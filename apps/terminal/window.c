@@ -148,8 +148,8 @@ static gboolean is_harmless(const char *name)
 	return name && g_strv_contains(viewers, name);
 }
 
-/* What would be stopped by closing the tab: the program's name, or NULL. As on the
- * Mac: anything in front but a shell (an installer's sudo, an editor, a chat). */
+/* What would be stopped by closing the tab: the program's name, or NULL.
+ * That's anything in front but a shell (an installer's sudo, an editor, a chat). */
 static char *tab_busy(Tab *t)
 {
 	pid_t pg = fg_pgrp(t);
@@ -227,7 +227,7 @@ static void tab_apply_font(Tab *t)
 	pango_font_description_free(d);
 }
 
-/* ---- Size: whole characters, as the Mac's Terminal ---- */
+/* ---- Size: whole characters ---- */
 
 /* Keep the window at this tab's size in characters through the change about to be
  * made (a bigger font, the tab bar coming or going). */
@@ -506,7 +506,7 @@ static gboolean on_click(GtkWidget *wd, GdkEventButton *e, Tab *t)
 	return TRUE;
 }
 
-/* ---- Dropping files: their paths, quoted as the Mac does ---- */
+/* ---- Dropping files: their paths, quoted for the shell ---- */
 
 static char *quote_path(const char *p)
 {
@@ -555,7 +555,7 @@ static void tab_copy(Tab *t)
 }
 
 /* Clear Scrollback (Command-K): the scrollback and the screen go, and the line being
- * typed on moves to the top, as on the Mac. In a program of its own (an editor) only
+ * typed on moves to the top. In a program of its own (an editor) only
  * the scrollback goes. */
 static void tab_clear(Tab *t)
 {
@@ -713,7 +713,7 @@ static gboolean close_later(gpointer data)
 }
 
 /* The command has ended. Without --hold the tab closes, unless the command failed at
- * once (its message would vanish with it). Otherwise, as on the Mac, it says so in
+ * once (its message would vanish with it). Otherwise it says so in
  * the terminal and waits to be closed. */
 static void on_exited(VteTerminal *vt, int status, Tab *t)
 {
@@ -761,7 +761,7 @@ static void tab_spawn(Tab *t, char **argv, const char *dir, char **env)
 	GSpawnFlags flags = G_SPAWN_SEARCH_PATH | G_SPAWN_SEARCH_PATH_FROM_ENVP | VTE_SPAWN_NO_PARENT_ENVV |
 			    VTE_SPAWN_NO_SYSTEMD_SCOPE;
 	if (!argv || !argv[0]) {
-		/* A login shell, as the Mac's Terminal starts: "-bash". */
+		/* A login shell: "-bash". */
 		shell = user_shell(env);
 		g_autofree char *base = g_path_get_basename(shell);
 		login = g_strconcat("-", base, NULL);
@@ -849,7 +849,7 @@ static GtkWidget *tab_label(Tab *t)
 	gtk_label_set_ellipsize(GTK_LABEL(t->label), PANGO_ELLIPSIZE_END);
 	gtk_label_set_width_chars(GTK_LABEL(t->label), 4);
 	gtk_widget_set_hexpand(t->label, TRUE);
-	/* The label centred, as the Mac's: as much room on the right as the button takes. */
+	/* The label centred: as much room on the right as the button takes. */
 	GtkWidget *spacer = gtk_label_new(NULL);
 	GtkSizeGroup *sg = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
 	gtk_size_group_add_widget(sg, close);
@@ -1107,7 +1107,7 @@ static gboolean on_delete(GtkWidget *wd, GdkEvent *e, Win *w)
 	if (w->confirmed)
 		return FALSE;
 	/* Window Maker takes Command-W itself (its CloseKey) and asks the window to close:
-	 * with tabs, that's the tab, as on the Mac. The close button closes them all. */
+	 * with tabs, that's the tab. The close button closes them all. */
 	if (gtk_notebook_get_n_pages(w->nb) > 1 && command_held(w)) {
 		Tab *t = cur_tab(w);
 		if (t)

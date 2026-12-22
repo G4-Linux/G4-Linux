@@ -1,4 +1,4 @@
-# Dictionary: G4 Linux's dictionary and thesaurus, in the spirit of the Mac's
+# Dictionary: G4 Linux's dictionary and thesaurus
 # (g4-dictionary). Search as you type down a list of words; each entry with its
 # pronunciation, its meanings by part of speech with examples, and a thesaurus of
 # other words and opposites, every one a link; All, Dictionary or Thesaurus; back and

@@ -1,4 +1,4 @@
-# Notes: G4 Linux's notes, in the spirit of the Mac's: folders, a list of notes, and the
+# Notes: G4 Linux's notes: folders, a list of notes, and the
 # note itself, with titles, headings, lists, checklists and pictures, kept in SQLite on
 # the Mac and saved as you type (g4-notes).
 EAPI=8

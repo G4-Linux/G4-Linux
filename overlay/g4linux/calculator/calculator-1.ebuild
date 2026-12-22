@@ -1,4 +1,4 @@
-# Calculator: G4 Linux's calculator, in the spirit of the Mac's: Basic, Scientific and
+# Calculator: G4 Linux's calculator: Basic, Scientific and
 # Programmer, a paper tape that prints and saves, and sums done in decimal, so 0.1 + 0.2
 # is 0.3 (g4-calculator). In place of galculator.
 EAPI=8

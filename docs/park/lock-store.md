@@ -110,7 +110,7 @@ locker waits for the test build to finish, then takes over.
   session.
 
 ## 3. Software Update pane (apps/settings): done
-- `pane-update.c`: the Mac's layout and states (checking, available with notes, Update
+- `pane-update.c`: its layout and states (checking, available with notes, Update
   Now with progress, done with Restart… when g4-update installs a kernel, up to date,
   offline/Check Again), "Automatically keep my Mac up to date", and Advanced… (check now,
   the log, the standalone window).

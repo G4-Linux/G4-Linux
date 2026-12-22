@@ -494,7 +494,7 @@ void handle_client_message(XClientMessageEvent *e)
 		return;
 	}
 	if (t == A(NET_NUMBER_OF_DESKTOPS)) {
-		/* A pager (Mission Control's Spaces bar) adding or taking away a workspace. */
+		/* A pager (All Windows' bar of workspaces) adding or taking away a workspace. */
 		set_desktop_count(CARD32(e->data.l[0]), last_time);
 		return;
 	}

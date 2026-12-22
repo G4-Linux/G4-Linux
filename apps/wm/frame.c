@@ -181,7 +181,7 @@ static void draw_button(cairo_t *cr, Client *c, int b)
 /* ---- The title bar ---- */
 
 /* The top corners' radius: round, but square while snapped beside others (tiles meet
- * edge to edge, as Split View's do). Zoomed windows keep theirs. */
+ * edge to edge). Zoomed windows keep theirs. */
 int frame_radius(Client *c)
 {
 	return c->snap ? 0 : RADIUS;
@@ -272,7 +272,7 @@ static void paint_title(Client *c, cairo_t *cr, int w)
 		set_source(cr, C_BAR_OFF);
 		cairo_fill(cr);
 	}
-	/* A highlight along the top, as light catches it (faint in Dark, as the Mac's). */
+	/* A highlight along the top, as light catches it (faint in Dark). */
 	cairo_set_source_rgba(cr, 1, 1, 1, on ? look.bar_shine_on : look.bar_shine_off);
 	cairo_rectangle(cr, MAX(r, 1), 1, w - 2 * MAX(r, 1), 1);
 	cairo_fill(cr);

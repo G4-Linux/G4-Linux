@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Stickies: G4 Linux's sticky notes, in the spirit of the Mac's. Each note is a small
+/* Stickies: G4 Linux's sticky notes. Each note is a small
  * window of its own with no frame: a thin bar along the top to drag it by (a close box
  * at its left, a fold box at its right; double-click it to fold the note to just the
  * bar), the paper in one of six colours, and a corner to pull it bigger. A note can
@@ -36,7 +36,7 @@ typedef struct {
 	const char *name, *paper, *bar;
 } Colour;
 
-/* The papers: the Mac's six, in G4 Linux's own shades. */
+/* The papers: six, in G4 Linux's own shades. */
 static const Colour colours[] = {
 	{"Yellow", "#fff4a3", "#f0df6c"},
 	{"Blue", "#cbeafd", "#a5d6f3"},
@@ -297,8 +297,8 @@ static gboolean on_draw(GtkWidget *wd, cairo_t *cr, Note *n)
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	int bh = n->folded ? h : BAR;
-	/* The bar's shade and its boxes on the note in front (or under the pointer), as the
-	 * Mac's: behind, a note is paper to its top. */
+	/* The bar's shade and its boxes on the note in front (or under the pointer);
+	 * behind, a note is paper to its top. */
 	gboolean front = gtk_window_is_active(GTK_WINDOW(wd)) || n->over_bar;
 	if (front || n->folded) {
 		cairo_set_source_rgba(cr, bar.red, bar.green, bar.blue, a);
@@ -653,7 +653,7 @@ static void menus_install(void)
 
 /* ---- The bar, the corner, the keys ---- */
 
-/* Zoom, as the Mac's: the note as tall as its words (to most of the screen), and back. */
+/* Zoom: the note as tall as its words (to most of the screen), and back. */
 static void zoom(Note *n)
 {
 	int w, h;

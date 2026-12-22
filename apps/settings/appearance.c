@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "g4tr.h"
 
-/* The Mac's accent colours, each as Light and Dark show it. */
+/* The accent colours, each as Light and Dark show it. */
 const AccentColor accents[N_ACCENTS] = {
 	{"blue", N_("Blue"), 0x0071eb, 0x0a74e0},
 	{"purple", N_("Purple"), 0x953d96, 0xa550a7},

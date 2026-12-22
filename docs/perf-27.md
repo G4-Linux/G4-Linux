@@ -103,7 +103,7 @@ The measuring itself (the script, awk and perfwin) used 3–10 s of processor pe
 
 | What | Before | After | Where measured |
 |---|---|---|---|
-| Activity Monitor, idle (its main thread) | 4.33%, 3.2 wake-ups/s (2 s updates, sorted GTK list) | **1.52%, 0.5 wake-ups/s** (5 s updates as the Mac's "Normally", rows as places, theme colours looked up once) | the PowerBook, 40 s each |
+| Activity Monitor, idle (its main thread) | 4.33%, 3.2 wake-ups/s (2 s updates, sorted GTK list) | **1.52%, 0.5 wake-ups/s** (5 s updates at "Normally", rows as places, theme colours looked up once) | the PowerBook, 40 s each |
 | Activity Monitor, drawing a sample | ~80 ms, every sample (the whole table redrawn as rows re-sort) | 17–27 ms; 60–89 ms when processes come and go | the PowerBook (G4_ACTIVITY_DEBUG) |
 | The compositor with --debug, a window redrawing 4 times a second | main 86, watchdog 65 wake-ups/s (10 ms polling to close each run of frames) | **main 33, watchdog 6** (asleep until the next thing is due) | the VM (llvmpipe); not yet on the PowerBook |
 | The compositor without --debug | main 28, watchdog 6 | the same | the VM |
@@ -134,7 +134,7 @@ Dock as committed on 18 December); after: compositor -15, and Launchpad as in `o
 | Window closing | 30.4 fps | – | 1 of 8 | drawing 8 ms | pass | |
 | Genie into the Dock | 31.1 fps | – | 0 of 17 | drawing 7 ms | pass | |
 | Genie out of the Dock | 30.6 fps | – | 1 of 15 | drawing 8 ms | pass | |
-| All Windows, in and out, with the Spaces bar | 29.9 fps | – | 1 of 75 | drawing 17 ms | pass | The first frame in waits 178 ms for the backdrop and the Spaces bar's pictures (made once). |
+| All Windows, in and out, with the bar of workspaces | 29.9 fps | – | 1 of 75 | drawing 17 ms | pass | The first frame in waits 178 ms for the backdrop and the bar's pictures (made once). |
 | The cube by keys (Control-Right) | 23.3–23.7 fps | 27.4 fps | 1 of 11 | drawing 26 ms, X 33 ms | close | Each side drew Files' whole desktop window, a blended pass of the screen, for its icons: now just the icons (compositor -15). |
 | The cube by keys, back to a desktop of large windows | 19.7–19.8 fps | 19.3 fps | 2 of 7 | drawing 40 ms, X 55 ms | under | X: g4-wm unmaps the windows of other desktops and maps them again on the way back, so X and every program draw them anew mid-turn (X 55 ms a frame). Owner: g4-wm (hide them without unmapping). |
 | The cube by hand (Control-Option-drag) | 17.8–18.7 fps | 29.2 fps | 1 of 39 | drawing 26 ms, X 11 ms | pass | See-through while held drew every side and both lids, blended (52 ms a frame): now solid, the sides facing the eye only (compositor -15; G4_SPIN_SEE=1 for see-through, 23.6 fps). |

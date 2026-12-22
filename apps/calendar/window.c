@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Calendar's window, laid out as the Mac's: a toolbar (Calendars, +, Day Week Month Year,
+/* Calendar's window: a toolbar (Calendars, +, Day Week Month Year,
  * search), the calendars down the side with a little month under them, and the view
  * with its title ("December 2026") and the arrows and Today beside it. */
 #include "cal.h"
@@ -255,7 +255,7 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	}
 }
 
-/* The coloured tick box, as the Mac's. */
+/* The tick box, in the calendar's colour. */
 static gboolean draw_tick(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -950,7 +950,7 @@ static void act_about(GtkMenuItem *i, gpointer u)
 			      "website", "https://g4linux.com", NULL);
 }
 
-/* ---- Keys: Control, or Command (Super), as on the Mac ---- */
+/* ---- Keys: Control, or Command (Super) ---- */
 
 /* Undo and redo: an event made, changed, moved or deleted, or a file imported. */
 static void undo(gboolean redo)
@@ -1211,7 +1211,7 @@ static void on_style(GtkWidget *w, gpointer u)
 	gtk_widget_queue_draw(mini);
 }
 
-/* (a plain button, as the Mac's: it doesn't stay in) */
+/* (a plain button: it doesn't stay in) */
 static void on_toggle_side(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
@@ -1351,7 +1351,7 @@ void window_new(void)
 	GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(main_window), outer);
 
-	/* The toolbar, as the Mac's: Calendars and +, the views in the middle, the search. (Every
+	/* The toolbar: Calendars and +, the views in the middle, the search. (Every
 	 * command is in the menu bar.) */
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "g4-toolbar");

@@ -203,7 +203,7 @@ GtkWidget *group_row(GtkWidget *group, const char *label, GtkWidget *control)
 	g_object_set_data(G_OBJECT(row), "label", cap);
 	gtk_widget_set_valign(control, GTK_ALIGN_CENTER);
 	/* A slider (or anything that should stretch) takes the room; the rest sit at the
-	 * start of the column, as the Mac's do. */
+	 * start of the column. */
 	gboolean wide = GTK_IS_BOX(control) || GTK_IS_SCALE(control) || GTK_IS_ENTRY(control);
 	if (!wide)
 		gtk_widget_set_halign(control, GTK_ALIGN_START);
@@ -221,12 +221,12 @@ GtkWidget *note_new(const char *text)
 	return l;
 }
 
-/* Words under a group, outside it, as the Mac puts its explanations. */
+/* Words under a group, outside it: an explanation. */
 GtkWidget *row_note(GtkWidget *page, const char *text)
 {
 	GtkWidget *l = note_new(text);
 	gtk_widget_set_margin_top(l, 6);
-	gtk_widget_set_margin_start(l, 14 + CAPTION_W + 10);   /* under the controls, as the Mac puts them */
+	gtk_widget_set_margin_start(l, 14 + CAPTION_W + 10);   /* under the controls */
 	gtk_widget_set_margin_end(l, 4);
 	gtk_box_pack_start(GTK_BOX(page), l, FALSE, FALSE, 0);
 	return l;
@@ -278,7 +278,7 @@ GtkWidget *page_finish(GtkWidget *page)
 	for (GList *l = kids; l; l = l->next)
 		headed += is_heading(l->data) || holder_heading(l->data);
 	if (headed < 2) {
-		/* No tabs: no box either, as the Mac's General pane; hairlines between groups. */
+		/* No tabs: no box either; hairlines between groups. */
 		if (!headed) {
 			gtk_style_context_add_class(gtk_widget_get_style_context(page), "g4s-plain");
 			int at = 0;
@@ -296,7 +296,7 @@ GtkWidget *page_finish(GtkWidget *page)
 	 * and what follows it (its group, the words under it) becomes a tab. */
 	GtkWidget *stack = gtk_stack_new();
 	gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
-	gtk_stack_set_homogeneous(GTK_STACK(stack), TRUE);   /* (one height for every tab, as on the Mac) */
+	gtk_stack_set_homogeneous(GTK_STACK(stack), TRUE);   /* (one height for every tab) */
 	GtkWidget *tab = NULL;
 	for (GList *l = kids; l; l = l->next) {
 		GtkWidget *w = l->data, *h;

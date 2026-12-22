@@ -316,8 +316,8 @@ static cairo_surface_t *png(const char *path)
 	return s;
 }
 
-/* The Dock's picture by name: the Mac's own (a personal build), the Mac-style one, G4
- * Linux's own; or a full path. */
+/* The Dock's picture by name: a personal build's, else g4linux/icons' (the "dock"
+ * folder), else G4 Linux's own; or a full path. */
 static cairo_surface_t *picture_named(const char *name)
 {
 	if (!name || !*name)

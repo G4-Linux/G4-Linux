@@ -28,7 +28,7 @@ found, in the order it was found.
   file the menu read only once it's connected. It now looks for the card itself.
 - **The volume keys did nothing:** the PowerBook's buttons service had its F-keys set to F1
   to F12 first, and its own volume handling. Now F1 to F5 brighten, dim and change the
-  volume as Mac OS X had them, and the volume appears in the Mac's own picture: a dark
+  volume, as the pictures on them say, and the volume appears on the screen in a dark
   rounded square with a speaker and sixteen blocks.
 - **The live disc's installer was hard to find.** The live desktop now opens with a welcome
   window offering *Try G4 Linux* or *Install G4 Linux*.
@@ -74,4 +74,4 @@ found, in the order it was found.
 - **The brightness keys did nothing:** nouveau, the GeForce driver, supports the backlight
   only on GeForce 6 and later. The 12-inch PowerBooks' GeForce4 Go and GeForce FX Go dim
   through one register, as the old `nvidiafb` driver knew; G4 Linux's kernel now has that,
-  in sixteen steps, as the Mac had.
+  in sixteen steps.

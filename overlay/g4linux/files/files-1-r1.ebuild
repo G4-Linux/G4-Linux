@@ -1,12 +1,12 @@
 # files-1-r1: Undo and Redo, merged folders, real moves to another disk, copies that appear only when whole.
-# Files: G4 Linux's file browser, as the Mac's Finder: icons, list, columns, gallery and
-# Cover Flow, tabs, tags, Recents, the preview pane, Quick View and Get Info, every
+# Files: G4 Linux's file browser: icons, list, columns, gallery and
+# covers, tabs, tags, Recents, the preview pane, Quick View and Get Info, every
 # change to files made through GIO (g4-files). Its session copy (g4-files --daemon)
 # draws the desktop: ~/Desktop's files and the disks plugged in, over g4-shell's wallpaper.
 EAPI=8
 inherit toolchain-funcs xdg
 
-DESCRIPTION="Files: G4 Linux's file browser, with icon, list, column, gallery and Cover Flow views"
+DESCRIPTION="Files: G4 Linux's file browser, with icon, list, column, gallery and covers views"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/files"
 LICENSE="GPL-2+"

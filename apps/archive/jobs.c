@@ -584,7 +584,7 @@ out:
 
 /* ---- Tidying what other programs expanded ---- */
 
-/* Names an HFS or HFS+ volume keeps for itself, which the Finder never shows. */
+/* Names an HFS or HFS+ volume keeps for itself, not for people to see. */
 static gboolean volume_junk(const char *name)
 {
 	static const char *const JUNK[] = {

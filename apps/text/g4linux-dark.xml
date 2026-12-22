@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- G4 Linux: Text's colours for code and settings in Dark, after the colours
-     programmers on the Mac know from its dark appearance: keywords in pink, strings
+<!-- G4 Linux: Text's colours for code and settings in Dark: keywords in pink, strings
      in coral, comments in slate, numbers in gold, types in sky blue. Text uses it
      whenever the desktop is dark (System Settings, General). -->
 <style-scheme id="g4linux-dark" name="G4 Linux Dark" version="1.0" parent-scheme="classic">

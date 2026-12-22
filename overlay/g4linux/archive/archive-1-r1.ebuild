@@ -1,4 +1,4 @@
-# Archive Utility: G4 Linux's archive expander, in the spirit of the Mac's: open an
+# Archive Utility: G4 Linux's archive expander: open an
 # archive and it is expanded beside itself; compress files and folders into a .zip
 # (g4-archive). zip, tar and its compressed forms, 7z, RAR, cpio, ISO and more through
 # libarchive; disk images (.dmg) through 7-Zip. The classic Mac's StuffIt (1.5 to 5),

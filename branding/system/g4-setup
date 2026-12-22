@@ -195,7 +195,7 @@ put() {
 	install -m "${3:-0644}" "$S/$1" "$R$2"
 }
 
-# Printing, as on the Mac: printers on the network turn up by themselves (DNS-SD), with
+# Printing: printers on the network turn up by themselves (DNS-SD), with
 # no drivers (IPP Everywhere, AirPrint), and an administrator adds or removes them without
 # a password (System Settings' Printers & Scanners). Safe to run again.
 printing() {
@@ -213,8 +213,8 @@ printing() {
 		sed -i 's/^hosts:.*/hosts:      files mdns4_minimal [NOTFOUND=return] dns/' "$R/etc/nsswitch.conf"
 	fi
 	[ -d "$R/etc/cups" ] || return 0
-	# Administrators (wheel) manage printers through CUPS itself, with no password, as
-	# a Mac's administrators do; anyone else is asked for one (g4-settings-helper's
+	# Administrators (wheel) manage printers through CUPS itself, with no password;
+	# anyone else is asked for one (g4-settings-helper's
 	# printer actions, through polkit).
 	local f="$R/etc/cups/cups-files.conf"
 	if [ -f "$f" ]; then
@@ -339,7 +339,7 @@ settings() {
 	# (the first free terminal: the boot splash draws on the eighth) with no network
 	# listening, the login window (g4-login) as its own account, the session on seat0
 	# and vt7 for elogind (so polkit lets the person at the Mac mount a disc or sleep
-	# without a password), and Restart and Shut Down with no password, as on the Mac.
+	# without a password), and Restart and Shut Down with no password.
 	# Its settings are /etc/g4linux/login.conf. What G4 Linux set up for WDM before
 	# G4 Linux 27 goes once WDM has.
 	[ -x "$R/usr/sbin/g4-dm" ] || say "(g4-dm is not installed: no login screen of G4 Linux's own)"
@@ -350,16 +350,15 @@ settings() {
 	# The volume keys are the desktop's (g4-shell shows the volume as it changes):
 	# pbbuttonsd, which looks after the PowerBook's other buttons, leaves them be.
 	# F1 to F12 brighten, dim, mute and change the volume, and fn with them
-	# gives F1 to F12, as Mac OS X set the PowerBook's keyboard.
+	# gives F1 to F12.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^KBDMode=.*/KBDMode=fkeyslast/' "$R/etc/pbbuttonsd.cnf"
 	# Energy Saver (g4-power) sets the processor's speed for the power source: pbbuttonsd
 	# leaves its policy as it is, so only one of them does.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^\(onAC_Policy\|onBattery_Policy\)=.*/\1=nochange/' "$R/etc/pbbuttonsd.cnf"
-	# The ADB trackpads (every G4 laptop before 2005) ignore taps while keys are typed, as
-	# Mac OS X's "Ignore accidental trackpad input" did: pbbuttonsd turns tapping off at a
-	# key and back on when the pointer next moves. (System Settings' Tap to click sets the
-	# tapping itself, through pbbuttonsd; the 2005 models' USB trackpads pause the same
-	# way in libinput.)
+	# The ADB trackpads (every G4 laptop before 2005) ignore taps while keys are typed:
+	# pbbuttonsd turns tapping off at a key and back on when the pointer next moves.
+	# (System Settings' Tap to click sets the tapping itself, through pbbuttonsd; the 2005
+	# models' USB trackpads pause the same way in libinput.)
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^NoTapTyping=.*/NoTapTyping=true/' "$R/etc/pbbuttonsd.cnf"
 	# No daily rebuild of the manual pages' index (man-db's cron job, which anacron
 	# also runs soon after a G4 starts): a quarter of an hour of a G4's processor,

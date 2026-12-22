@@ -1,13 +1,13 @@
 # The login keychain (new in G4 Linux 27): g4-keychaind, the session's keychain service, which
 # g4-dm starts at login with the login password (on a pipe), keeping the passwords of websites,
 # Mail, Calendar and Contacts encrypted in ~/.local/share/g4linux/keychain.db (OpenSSL's scrypt
-# and AES-256-GCM, in SQLite); g4-keychain, its command; and Passwords (g4-passwords), the Mac's
-# Keychain Access: search, show and copy with the login password, delete, and Wi-Fi passwords
+# and AES-256-GCM, in SQLite); g4-keychain, its command; and Passwords (g4-passwords), the
+# program for it: search, show and copy with the login password, delete, and Wi-Fi passwords
 # through g4-settings-helper. No new libraries. docs/park/keychain.md in the source tree.
 EAPI=8
 inherit toolchain-funcs xdg
 
-DESCRIPTION="G4 Linux's login keychain, and Passwords, its Keychain Access"
+DESCRIPTION="G4 Linux's login keychain, and Passwords, to see and copy what it keeps"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}"
 LICENSE="GPL-2+"

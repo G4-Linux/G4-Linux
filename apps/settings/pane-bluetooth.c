@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Bluetooth: on and off, this Mac's name as other devices see it, and its devices: those
  * paired, each with Connect or Disconnect, its battery where it says, and × to remove it;
- * and while the pane is open, the devices nearby, each with Pair. As the Mac's pane, this
+ * and while the pane is open, the devices nearby, each with Pair. This
  * Mac can be found by other devices while it's open, and looks for theirs.
  *
  * All through BlueZ (bluetoothd) over D-Bus, with GLib's own D-Bus: its object manager
@@ -207,7 +207,7 @@ static GPtrArray *devices(const char *adapter_path)
 		d->connected = prop_bool(p, "Connected");
 		d->trusted = prop_bool(p, "Trusted");
 		d->address = prop_str(p, "Address");
-		/* Nearby devices only with a name of their own: as the Mac, not a list of addresses. */
+		/* Nearby devices only with a name of their own, not a list of addresses. */
 		g_autofree char *own = prop_str(p, "Name");
 		d->name = prop_str(p, "Alias");
 		g_autoptr(GVariant) rssi = g_dbus_proxy_get_cached_property(p, "RSSI");

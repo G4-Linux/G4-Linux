@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-installer: Install G4 Linux, from the live CD's Dock. A window in the Mac
- * installer's shape: the steps down the left (Introduction, Licence, Destination,
+ * g4-installer: Install G4 Linux, from the live CD's Dock. A window with
+ * the steps down the left (Introduction, Licence, Destination,
  * Installation, Summary), each page on the right, Go Back and Continue at the bottom.
  *
  * It is a face on g4-install, which does the work as it always has (and still asks its
@@ -504,7 +504,7 @@ static void ask_to_install(void)
 	GtkWidget *no = gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_ACCEPT);
 	sui_class(b, use_free ? "suggested-action" : "destructive-action");
-	/* The buttons at the right, each its own width, as the Mac's sheets have them. */
+	/* The buttons at the right, each its own width. */
 	GtkWidget *bb = gtk_widget_get_parent(b);
 	if (GTK_IS_BUTTON_BOX(bb)) {
 		gtk_button_box_set_layout(GTK_BUTTON_BOX(bb), GTK_BUTTONBOX_END);
@@ -567,7 +567,7 @@ static void steps_update(void)
 	}
 }
 
-/* The faint G4 under the steps, as the Mac's installers have their mark. */
+/* The faint G4 under the steps. */
 static gboolean on_sidebar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -931,7 +931,7 @@ static GtkWidget *build_dest(void)
 	return box;
 }
 
-/* The key: a keyboard's X, as on the Mac's own. */
+/* The key: a keyboard's X. */
 static gboolean on_key_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	const char *cap = u;

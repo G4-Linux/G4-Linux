@@ -914,7 +914,7 @@ void hide_client(Client *c)
  * lives on (unmapped, X throws it away, and coming back its program drew all of it again
  * while the cube turned: 19 frames a second on the 12-inch PowerBook, X taking 55 ms a
  * frame). The compositor draws only the workspace shown (_NET_WM_DESKTOP), and its faces
- * of the cube and the Spaces bar from these windows. It's kept out of the way: below
+ * of the cube and the bar of workspaces from these windows. It's kept out of the way: below
  * everything, the desktop too (restack); the pointer passes it by (an empty input shape:
  * frame_shape); the keyboard never goes to it (it isn't visible, and taking it itself, it
  * is given back: FocusIn). WM_STATE stays Normal, _NET_WM_STATE without HIDDEN, as before.
@@ -1026,7 +1026,7 @@ void close_client(Client *c, Time t)
 		return;
 	}
 	/* Asked before, and not answering pings since: it has stopped. A second close
-	 * ends it, as the Mac's Force Quit would. */
+	 * ends it, as Force Quit would. */
 	if (c->close_asked && c->can_ping && c->ping_sent && c->ping_answer != c->ping_sent &&
 	    t - c->close_asked > 3000) {
 		say("0x%lx (%s) isn't responding: its connection is ended", c->win, c->res_class ? c->res_class : "?");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Files carries each file's AppleDouble companion ("._NAME": its classic Mac resource
-# fork, type and creator) wherever the file goes, as the Finder does: copy, Keep Both,
+# fork, type and creator) wherever the file goes: copy, Keep Both,
 # duplicate, rename, move, Replace, a move to another disk, the Trash, Put Back and
 # dragging out of the Trash, and folders with theirs inside; a stray one where a file
 # arrives goes to the Trash. The companions are real ones, written by Archive Utility's

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Files: G4 Linux's file browser, as the Mac's Finder (on a G4: see window.c,
+/* Files: G4 Linux's file browser (on a G4: see window.c,
  * gallery.c and the rest for how each part keeps quick on one).
  *
  *   g4-files [--view icons|list|columns|gallery|covers] [PATH|URI...]
@@ -12,7 +12,7 @@
  *                       desktop's icons (desktop.c), keep windows quick to open, and mount
  *                       and open removable disks when they are put in (volumes.c)
  *   g4-files --quit     stop that background copy (open windows stay)
- *   g4-files --preferences   Finder Preferences (prefs.c)
+ *   g4-files --preferences   its Preferences (prefs.c)
  *
  * For testing and screenshots:
  *
@@ -249,7 +249,7 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_line_to(cr, .5, .7);
 		cairo_close_path(cr);
 		cairo_fill(cr);
-	} else if (!strcmp(name, "home")) {            /* the sidebar's own: line drawings, as the Mac's */
+	} else if (!strcmp(name, "home")) {            /* the sidebar's own: line drawings */
 		cairo_set_line_width(cr, 1.5 / s);
 		cairo_move_to(cr, .1, .5);
 		cairo_line_to(cr, .5, .14);
@@ -407,7 +407,7 @@ static gboolean draw_glyph(GtkWidget *w, cairo_t *cr, gpointer data)
 		cairo_move_to(cr, .58, .42);
 		cairo_line_to(cr, .57, .78);
 		cairo_stroke(cr);
-	} else if (!strcmp(name, "prefs-general")) {    /* Preferences' General: a switch, as the Mac's */
+	} else if (!strcmp(name, "prefs-general")) {    /* Preferences' General: a switch */
 		cairo_set_line_width(cr, 1.3 / s);
 		rounded(cr, .3, .1, .4, .8, .06);
 		cairo_stroke(cr);
@@ -486,8 +486,8 @@ static SizeCache *size_cache(int size)
 
 static GdkPixbuf *load_icon_at(GIcon *icon, int size);
 
-/* Small icons are the full-colour ones drawn larger and scaled down, as the Leopard-era
- * Mac's were; themes often draw plain outlines at 16 pixels. */
+/* Small icons are the full-colour ones drawn larger and scaled down;
+ * themes often draw plain outlines at 16 pixels. */
 static GdkPixbuf *load_icon(GIcon *icon, int size)
 {
 	if (size > 24)
@@ -849,7 +849,7 @@ void show_error(GtkWindow *parent, const char *primary, const char *secondary)
 
 /* ---- Look ---- */
 
-/* (in the theme's colours, g4_*: Light and Dark both; Quick Look stays dark) */
+/* (in the theme's colours, g4_*: Light and Dark both; Quick View stays dark) */
 static const char *CSS =
 	/* (not while the sidebar is glass: then g4glass.h paints the grey, everywhere but under it) */
 	"window.g4-files:not(.g4-glass), window.g4-files-aux { background: @g4_window; }"

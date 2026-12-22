@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Font Book's window, as the Mac's: the collections down the left (All Fonts, the
+/* Font Book's window: the collections down the left (All Fonts, the
  * computer's and yours, English, Fixed Width, then your own collections, made with + at the
  * sidebar's foot and filled from a family's menu), the families in the middle (each opens to
  * its styles; those turned off in grey), and the one chosen on the right in one of four
@@ -873,7 +873,7 @@ static gboolean draw_tick(GtkWidget *a, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
-/* A collection's glyph, as the Mac's: a letter in a rounded square ("F" for the fonts you have, "A" for a
+/* A collection's glyph: a letter in a rounded square ("F" for the fonts you have, "A" for a
  * collection of your own), a gear for a smart collection; in the sidebar's glyph colour. */
 static gboolean draw_coll_glyph(GtkWidget *a, cairo_t *cr, gpointer kind)
 {

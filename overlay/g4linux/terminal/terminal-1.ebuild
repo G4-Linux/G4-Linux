@@ -1,9 +1,9 @@
-# Terminal: G4 Linux's terminal, in the spirit of the Mac's: profiles, tabs, and the
+# Terminal: G4 Linux's terminal: profiles, tabs, and the
 # options of xfce4-terminal that G4 Linux uses, so it can stand in for it (g4-terminal).
 EAPI=8
 inherit toolchain-funcs xdg
 
-DESCRIPTION="Terminal: G4 Linux's terminal, with profiles, tabs and a Mac's shortcuts"
+DESCRIPTION="Terminal: G4 Linux's terminal, with profiles, tabs and Command-key shortcuts"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/terminal"
 LICENSE="GPL-2+"

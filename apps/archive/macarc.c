@@ -107,8 +107,9 @@ static void disk_failure(Ctx *c, int err)
 
 /* ---- Names and times ---- */
 
-/* A Mac name (Mac OS Roman) as a Linux one: UTF-8, composed, "/" as ":" (as macOS
- * shows them), no control characters but the Return of "Icon\r", never "." or "..". */
+/* A Mac name (Mac OS Roman) as a Linux one: UTF-8, composed, "/" as ":" (no name here
+ * can hold a "/"), no control characters but the Return of "Icon\r", never "." or
+ * "..". */
 static char *mac_name(const uint8_t *raw, size_t n)
 {
 	char *s = n ? g_convert((const char *)raw, n, "UTF-8", "MACINTOSH", NULL, NULL, NULL) : NULL;

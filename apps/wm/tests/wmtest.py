@@ -2015,7 +2015,7 @@ def t_snap_drag(s):
         check(wait_for(lambda: preview(s) is None), '%s: the preview gone' % name)
         zoomed = '_NET_WM_STATE_MAXIMIZED_VERT' in s.states(c)
         check(zoomed == (name == 'top'), '%s: zoomed only at the top' % name)
-        # Tiles have square corners (as Split View's do); zoomed, round as ever.
+        # Tiles have square corners; zoomed, round as ever.
         want_frame = FRAME if name == 'top' else [0, 1, 26, 1]
         check(s.prop(s.win(s.frame(c)), '_G4_FRAME') == want_frame, '%s: _G4_FRAME %r' %
               (name, s.prop(s.win(s.frame(c)), '_G4_FRAME')))
@@ -2235,8 +2235,8 @@ def t_snap_split(s):
 
 
 def t_snap_hints(s):
-    """Snapping and size hints: a terminal fills its tile exactly, its steps ignored (as in
-    Split View, it pads what's over a whole character); a fixed-size dialog keeps its size,
+    """Snapping and size hints: a terminal fills its tile exactly, its steps ignored (it
+    pads what's over a whole character); a fixed-size dialog keeps its size,
     against the edge, in the middle of the height; a window whose minimum is more than a
     quarter gets its minimum."""
     bars(s)
@@ -2356,7 +2356,7 @@ def t_fullscreen_game(s):
 
 
 def t_fullscreen_reveal(s):
-    """Full screen, as the Mac has it: the pointer at the top edge brings the menu bar over
+    """Full screen: the pointer at the top edge brings the menu bar over
     the full-screen window (a click on its very top row reaches it), at the bottom edge the
     Dock; they go again once the pointer has left, not while a menu of theirs is open."""
     bar = dock(s, 'Menu Bar', 0, 24, top=24, events=X.ButtonPressMask)
@@ -3358,7 +3358,7 @@ def names_raw(s):
 
 
 def t_desktops_dynamic(s):
-    """Workspaces that come and go (Mission Control's Spaces bar asks with
+    """Workspaces that come and go (All Windows' bar of workspaces asks with
     _NET_NUMBER_OF_DESKTOPS): one more at the end, named; the names a pager gave kept;
     one fewer: the last goes (its name kept for when there are more again, as the EWMH
     has it), its windows to the one before (shown, if it was), each

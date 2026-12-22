@@ -4,5 +4,5 @@
 	<maintainer type="project">
 		<name>G4 Linux</name>
 	</maintainer>
-	<longdescription>The login keychain (g4-keychaind, unlocked at login with the login password) and Passwords, G4 Linux's Keychain Access</longdescription>
+	<longdescription>The login keychain (g4-keychaind, unlocked at login with the login password) and Passwords, which finds, shows and copies what's in it</longdescription>
 </pkgmetadata>

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Rich text: a document can carry fonts, sizes, bold, italic, underline and strikethrough,
- * colours, alignment, line spacing, indents and lists, as TextEdit's do, kept as RTF, so a
+ * colours, alignment, line spacing, indents and lists, kept as RTF, so a
  * Mac's .rtf opens here and ours open there. A rich document shows the format bar and the
  * ruler along its top; a plain one has neither, and none of this costs it anything.
  *
@@ -13,7 +13,7 @@
  *   line's from the left one, as RTF's).
  * Text without a tag of a kind has the document's own: the desktop's font at 12 points in
  * the words' colour (so it follows Light and Dark), left, single, not indented. A list is
- * text, as TextEdit's are: "•\t", "–\t" or "1.\t" at the start of a paragraph hung out of
+ * text: "•\t", "–\t" or "1.\t" at the start of a paragraph hung out of
  * its indent. Typed text takes the formatting of the text it follows (or, at the start of
  * a paragraph, of the text after it), or what was chosen with nothing selected. */
 #include "text.h"
@@ -28,7 +28,7 @@
 
 #define BASE_SIZE 12.0          /* the document's own size, points */
 #define MARGIN_PX 10            /* the view's own margin either side (window.c's) */
-#define TAB_PT 36               /* the tab stops: every half inch, as TextEdit's */
+#define TAB_PT 36               /* the tab stops: every half inch */
 #define LIST_PT 36              /* a list's indent; its marker hangs half of it out */
 #define RULER_H 28
 #define MOST_PT 1584            /* the largest size and indents a file may ask for: 22 inches, as Word's page */
@@ -764,7 +764,7 @@ static void swatch_colour(GtkWidget *w, const char *hex, gboolean background, ca
 	GtkStyleContext *sc = gtk_widget_get_style_context(w);
 	if (!*hex) {
 		if (background) {
-			/* none: white, struck through in red, as the Mac shows it */
+			/* none: white, struck through in red */
 			cairo_set_source_rgb(cr, 1, 1, 1);
 			cairo_rectangle(cr, 0.5, 0.5, W - 1, H - 1);
 			cairo_fill_preserve(cr);
@@ -839,7 +839,7 @@ static void chose_spacing(Rich *r, int i) { edit_paras(r, pe_spacing, &spacings[
 
 static void chose_list(Rich *r, int i) { set_list(r, i); }
 
-/* TextEdit's crayons, and "none" for the background */
+/* The colours there are to choose, and "none" for the background */
 static const char *const crayons[] = {
 	"#000000", "#434343", "#808080", "#c0c0c0", "#ffffff", "#ff2600", "#ff9300", "#fffb00",
 	"#00f900", "#00a9a7", "#0433ff", "#942192", "#ff40ff", "#941100", "#945200", "#005493",

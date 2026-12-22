@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Dictionary (g4-dictionary): G4 Linux's dictionary and thesaurus, after the Mac's. */
+/* Dictionary (g4-dictionary): G4 Linux's dictionary and thesaurus. */
 #pragma once
 #include <gtk/gtk.h>
 #include "wn.h"

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Writing: a new message, a reply (to the sender, or to everyone), a forward, or a
  * draft opened again. Plain text in UTF-8. The account's signature goes in (above the
- * quoted message, as the Mac does). Attachments come from the paperclip, from files
+ * quoted message). Attachments come from the paperclip, from files
  * dropped on the window, from `g4-mail --attach` (Files' Share), and a forward
  * carries the original's. Addresses complete from Contacts' cards and from people
  * you've written to or heard from.
@@ -166,7 +166,7 @@ static void on_attach(Compose *c)
 	g_object_unref(fc);
 }
 
-/* Pictures to attach, as the Mac's photo button offers them (the Pictures folder first). */
+/* Pictures to attach (the Pictures folder first). */
 static void on_attach_pictures(Compose *c)
 {
 	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Attach Pictures"), GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN,

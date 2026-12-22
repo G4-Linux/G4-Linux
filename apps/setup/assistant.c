@@ -323,7 +323,7 @@ static void reveal_sized(GtkWidget *l, GdkRectangle *a, gpointer u)
 	g_idle_add(reveal_now, g_object_ref(l));
 }
 
-/* The list has the keyboard, as the Mac's does: arrows choose, Return goes on. */
+/* The list has the keyboard: arrows choose, Return goes on. */
 static void focus_selected(GtkWidget *list)
 {
 	GtkListBoxRow *r = gtk_list_box_get_selected_row(GTK_LIST_BOX(list));
@@ -2208,7 +2208,7 @@ static gboolean on_fade_tick(GtkWidget *w, GdkFrameClock *c, gpointer u)
 	return G_SOURCE_CONTINUE;
 }
 
-/* Straight to the desktop, as a Mac goes after setting up: the new account's name and
+/* Straight to the desktop after setting up: the new account's name and
  * password for g4-dm's first login, once, through a pipe only root can open (dm.h's HANDOFF),
  * in the login window's own words (a length byte and the name, a length byte and the
  * password, then 0). A child of ours waits to write it until g4-dm opens the pipe as it

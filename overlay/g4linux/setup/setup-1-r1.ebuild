@@ -1,6 +1,6 @@
 # Install G4 Linux and the Setup Assistant, new in G4 Linux 27. g4-installer is the live
-# CD's installer, launched from its Dock: the steps down the left as the Mac's installers
-# have them (Introduction, Licence, Destination, Installation, Summary), a face on
+# CD's installer, launched from its Dock: the steps down the left
+# (Introduction, Licence, Destination, Installation, Summary), a face on
 # g4-install (--probe, --answers), which still asks its own questions in text for Macs
 # started with safe graphics. g4-setup-assistant asks, before the first login, for the
 # region, keyboard (read from the Mac's own), Wi-Fi and the account, making the login

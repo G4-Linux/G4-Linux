@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* An entry, set in a text view as the Mac's Dictionary sets it: the headword large with
- * its pronunciation, each part of speech, the meanings numbered with their examples in
- * italics; the thesaurus's words for each meaning, the opposites under them. Every word
- * of the thesaurus (and a form's root) is a link: clicked, it's looked up. */
+/* An entry, set in a text view: the headword large with its pronunciation, each part of
+ * speech, the meanings numbered with their examples in italics; the thesaurus's words
+ * for each meaning, the opposites under them. Every word of the thesaurus (and a form's
+ * root) is a link: clicked, it's looked up. */
 #include "dictionary.h"
 #include <string.h>
 

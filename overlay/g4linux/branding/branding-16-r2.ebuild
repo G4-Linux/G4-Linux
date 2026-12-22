@@ -70,7 +70,7 @@ src_install() {
 	newins desktop/drirc 90-g4linux.conf
 
 	# The look: G4 Linux's GTK theme, its icon theme (the Mac's icons when a
-	# personal build has them), and the Mac pointer by default.
+	# personal build has them), and a black pointer by default.
 	insinto /usr/share/themes/G4
 	doins -r desktop/theme/.
 	insinto /usr/share/icons/G4
@@ -85,7 +85,7 @@ src_install() {
 		newins "${icon}" "g4-${icon##*/}"
 	done
 
-	# /Applications, as on the Mac: a launcher for each program, and Utilities.
+	# /Applications: a launcher for each program, and Utilities.
 	insinto /Applications
 	insopts -m0755
 	doins desktop/applications/*.desktop
@@ -135,8 +135,8 @@ src_install() {
 	# such, so typing pauses the trackpad (docs/models.md).
 	insinto /usr/share/libinput
 	doins desktop/60-g4linux-trackpads.quirks
-	# Text drawn as Mac OS X drew it on an LCD, and the desktop's fonts for any
-	# program that asks for sans-serif or monospace.
+	# How text is drawn on an LCD, and the desktop's fonts for any program that
+	# asks for sans-serif or monospace.
 	insinto /etc/fonts/conf.d
 	doins desktop/fonts/11-g4-rendering.conf
 	insinto /etc/bash/bashrc.d

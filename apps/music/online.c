@@ -1,10 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Album details and artwork from the internet, as iTunes got them from Gracenote,
- * but from open services: MusicBrainz (what an album or CD is) and the Cover Art
- * Archive (its front cover). At most one question a second goes to MusicBrainz, as
- * it asks; what was learnt is kept in ~/.cache/g4linux/music/online.json, so an
- * album is looked up once a month at most.
+ * Album details and artwork from the internet, from open services: MusicBrainz (what
+ * an album or CD is) and the Cover Art Archive (its front cover). At most one
+ * question a second goes to MusicBrainz, as it asks; what was learnt is kept in
+ * ~/.cache/g4linux/music/online.json, so an album is looked up once a month at most.
  *
  * On its own Music only fills in what it shows: a cover for an album that has none.
  * Songs' files are changed only when the person chooses Get Album Info (tags) or Get

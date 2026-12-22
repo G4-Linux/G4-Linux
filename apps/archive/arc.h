@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Archive Utility: G4 Linux's archive expander and compressor, after the Mac's.
+/* Archive Utility: G4 Linux's archive expander and compressor.
  *
  * Open an archive and it is expanded beside itself, into a folder named after it
  * (numbered if that name is taken); compress a file, a folder or several, and a .zip

@@ -1,10 +1,10 @@
-# Books: G4 Linux's e-book reader, in the spirit of the Mac's Books (g4-books). A library
-# of the EPUBs and PDFs in ~/Books by their covers, with Reading Now (the book you're
-# reading, and how far through) and the Library (all, books, PDFs, by author; search;
-# sorted by recent, title or author). The reader lays EPUBs out itself with Pango, a page
-# at a time (no web engine: a book opens in a fraction of a second and takes some
-# megabytes): one page or two, or scrolling; text size, four fonts, White, Sepia, Gray
-# and Night; contents, bookmarks, and the place kept. PDFs open in Pictures.
+# Books: G4 Linux's e-book reader (g4-books). A library of the EPUBs and PDFs in ~/Books
+# by their covers, with Reading Now (the book you're reading, and how far through) and
+# the Library (all, books, PDFs, by author; search; sorted by recent, title or author).
+# The reader lays EPUBs out itself with Pango, a page at a time (no web engine: a book
+# opens in a fraction of a second and takes some megabytes): one page or two, or
+# scrolling; text size, four fonts, White, Sepia, Gray and Night; contents, bookmarks,
+# and the place kept. PDFs open in Pictures.
 EAPI=8
 inherit toolchain-funcs xdg
 

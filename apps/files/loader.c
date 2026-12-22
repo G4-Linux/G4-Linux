@@ -88,7 +88,7 @@ static gboolean is_ascii(const char *s)
 	return TRUE;
 }
 
-/* A key that sorts names the way the Mac does, with plain strcmp: letters without
+/* A key that sorts names as people read them, with plain strcmp: letters without
  * case or accents ("Ünïcödé" with the u's), and runs of digits by their value
  * ("file 2" before "file 10"; a run is written as its length, then its digits). It
  * is cheap to make for thousands of names, unlike g_utf8_collate_key_for_filename. */

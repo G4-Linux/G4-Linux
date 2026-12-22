@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* g4-today: Notification Center's Today view.
+/* g4-today: the Today panel.
  *
  *   g4-today --toggle          open it, or close it if it's open (the menu bar's button)
  *   g4-today --show | --hide
@@ -108,7 +108,7 @@ int main(int argc, char **argv)
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
 	};
 	GOptionContext *ctx = g_option_context_new(NULL);
-	g_option_context_set_summary(ctx, "Today: Notification Center's Today view, for G4 Linux.");
+	g_option_context_set_summary(ctx, "Today: the day's calendar, weather, reminders and notifications in a panel.");
 	g_option_context_add_main_entries(ctx, entries, NULL);
 	GError *err = NULL;
 	if (!g_option_context_parse(ctx, &argc, &argv, &err)) {

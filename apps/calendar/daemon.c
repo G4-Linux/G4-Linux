@@ -299,7 +299,7 @@ static void on_signal(GDBusConnection *c, const char *sender, const char *path, 
 			       NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
 }
 
-/* ---- What's on: for Notification Center's Today (g4-today) ----
+/* ---- What's on: for the Today panel (g4-today) ----
  *
  * org.g4linux.Calendar.Events(x from, x to) on /org/g4linux/Calendar: the shown
  * calendars' occurrences overlapping [from, to) (seconds since 1970), sorted, as

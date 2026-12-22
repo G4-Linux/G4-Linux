@@ -1690,7 +1690,7 @@ void setup_account_sheet(GtkWindow *parent)
 	gtk_box_pack_start(GTK_BOX(ob), other, TRUE, TRUE, 0);
 	gtk_list_box_insert(GTK_LIST_BOX(s->provider_list), ob, -1);
 	gtk_list_box_select_row(GTK_LIST_BOX(s->provider_list), gtk_list_box_get_row_at_index(GTK_LIST_BOX(s->provider_list), 0));
-	/* chosen, then Continue (or a double-click), as on the Mac */
+	/* chosen, then Continue (or a double-click) */
 	gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(s->provider_list), FALSE);
 	g_signal_connect(s->provider_list, "row-activated", G_CALLBACK(on_provider_activated), s);
 	GtkWidget *psc = gtk_scrolled_window_new(NULL, NULL);

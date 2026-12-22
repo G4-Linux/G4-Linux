@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# g4-applications-sync: keep /Applications in step with the programs installed, as a
-# Mac's Applications folder is. Every program with a launcher in /usr/share/applications
+# g4-applications-sync: keep /Applications in step with the programs installed.
+# Every program with a launcher in /usr/share/applications
 # that a person would open (it has a usual category, isn't hidden, isn't only for
 # another desktop) gets a launcher in /Applications, or /Applications/Utilities for
 # system tools, unless G4 Linux's own launchers there already open it. Launchers this
@@ -55,7 +55,7 @@ for d in "$SRC"/*.desktop; do
 	p=$(prog "$(key Exec "$d")"); [ -n "$p" ] || continue
 	case $p in                                                       # engines or duplicates of G4 Linux's own apps
 	mpv|mupdf|mupdf-gl|vlc|audacious|geany|galculator|netsurf-gtk3|xarchiver|htop) continue ;;
-	g4-settings) sub="" ;;                                           # System Settings sits in Applications, as on the Mac
+	g4-settings) sub="" ;;                                           # System Settings sits in Applications
 	esac
 	echo "$have" | grep -qxF "$p" && continue                        # G4 Linux's own opens it
 	name=$(key Name "$d" | tr '/' '-'); [ -n "$name" ] || continue

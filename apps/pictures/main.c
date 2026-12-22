@@ -3,7 +3,7 @@
  *
  *   g4-pictures [--fullscreen | --slideshow | --markup] [FILE | FOLDER]...
  *
- * A PDF opens in a window of its own, as Preview's (the PDF part, pdf.so, is loaded
+ * A PDF opens in a window of its own (the PDF part, pdf.so, is loaded
  * then, and only then).
  *
  * The first g4-pictures stays running and shows every Pictures window; each later one

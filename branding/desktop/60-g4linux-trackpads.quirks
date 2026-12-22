@@ -6,7 +6,7 @@
 # mouse: nothing here can match it, and the 12-inch PowerBook of 2003 (PowerBook6,2)
 # has neither of the devices below.
 #
-# Mac OS X's "Ignore accidental trackpad input" is libinput's disable-while-typing,
+# Ignoring the trackpad while keys are typed is libinput's disable-while-typing,
 # which pairs a trackpad only with a keyboard it knows to be built in. libinput's own
 # entry for Apple's internal keyboards goes by a later Mac's name for it, so the 2005
 # PowerBooks' USB keyboard counted as an external one and typing never paused the

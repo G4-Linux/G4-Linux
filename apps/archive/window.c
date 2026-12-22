@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Archive Utility's windows: the progress window (one row for each job, as the Mac
- * shows a copy: the file's icon, what is happening, a thin bar, how much is done and
- * how long is left, and a round Stop button), alerts in the Mac's words, the password
+/* Archive Utility's windows: the progress window (one row for each job:
+ * the file's icon, what is happening, a thin bar, how much is done and
+ * how long is left, and a round Stop button), alerts, the password
  * question, and the Open dialog for when it is started on its own. */
 #include "arc.h"
 #include "g4menu.h"
@@ -18,7 +18,7 @@ static void add_row(Job *j);
 
 /* ---- Alerts ---- */
 
-/* A dialog laid out as the Mac's alerts are: the program's icon on the left, the
+/* An alert's dialog: the program's icon on the left, the
  * message in bold, the explanation under it, the buttons at the bottom right. */
 static GtkWidget *alert_new(const char *primary, const char *secondary, GtkWidget **box_out)
 {
@@ -127,7 +127,7 @@ static gboolean pw_show(gpointer data)
 	gtk_style_context_add_class(gtk_widget_get_style_context(ok), "default");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	g_signal_connect(d, "response", G_CALLBACK(on_pw_response), j);
-	/* Asked over the job's row, as a sheet over the progress window on the Mac. */
+	/* Asked over the job's row, in the progress window. */
 	if (!j->row) {
 		if (j->show_id)
 			g_source_remove(j->show_id);
@@ -217,7 +217,7 @@ static gboolean on_tick(gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
-/* The Stop button's ✕ in a grey circle, as the Mac draws it. */
+/* The Stop button's ✕ in a grey circle. */
 static gboolean draw_stop(GtkWidget *w, cairo_t *cr, gpointer data)
 {
 	(void)data;
@@ -253,7 +253,7 @@ static void on_stop(GtkButton *b, Job *j)
 static gboolean on_win_delete(GtkWidget *w, GdkEvent *e, gpointer data)
 {
 	(void)w; (void)e; (void)data;
-	/* Closing the window stops everything in it, as on the Mac. */
+	/* Closing the window stops everything in it. */
 	for (GList *l = jobs; l; l = l->next) {
 		Job *j = l->data;
 		if (j->row)

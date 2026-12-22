@@ -9,7 +9,7 @@
  * without their being added: CUPS makes them a queue for the time they're used.
  *
  *   + and −            g4-settings-helper printer-add NAME URI MODEL / printer-remove NAME (lpadmin, as root,
- *                      through pkexec: no password for an administrator at the Mac, as on the Mac; anyone else
+ *                      through pkexec: no password for an administrator at the Mac; anyone else
  *                      is asked for one's)
  *   Default printer    this account's, in ~/.cups/lpoptions (CUPS's own place for it: no password)
  *   Default paper size /etc/papersize and each printer's own default (g4-settings-helper paper-size)

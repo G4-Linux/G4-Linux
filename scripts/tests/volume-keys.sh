@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The volume keys on the desktop, in the preview: the Mac's picture of the volume
+# The volume keys on the desktop, in the preview: the picture of the volume
 # comes up low in the middle of the screen, its blocks lit to the level, and dark
 # when muted. Run in the VM, with the preview mounted; look at out/screens/volume/.
 set -u

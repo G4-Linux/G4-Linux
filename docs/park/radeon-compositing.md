@@ -16,7 +16,7 @@ g4-compositor uses in hardware. None of the compositor's paths falls back to sof
 | The corner mask: GL_TEXTURE1, MODULATE, ALPHA8/INTENSITY8 | yes: 6 units, ARB_texture_env_combine |
 | Blending, scissor, quads, polygons | yes |
 | The Genie mesh (glMap2/glEvalMesh2) | evaluated by Mesa on the CPU, then ordinary vertices (15x15: cheap) |
-| EXT_framebuffer_object (scene, glass, Spaces) | yes. On Amber (DRI2) GLX_MESA_copy_sub_buffer is there, so the kept scene isn't used |
+| EXT_framebuffer_object (scene, glass, the workspaces' pictures) | yes. On Amber (DRI2) GLX_MESA_copy_sub_buffer is there, so the kept scene isn't used |
 | GLX_MESA_query_renderer: video memory | yes (radeonQueryRendererInteger, VRAM in MB) |
 
 So nothing in the compositor sends r200 to software. Neither the smooth corners nor
@@ -80,7 +80,7 @@ c. **A budget, from the card's own size.** Ask the card how much video memory it
    S x (scanout + back + wallpaper) + 2S for the windows on show, + S with the glass.
    - need under 85% of the memory: full effects.
    - over that without the glass: a light mode with no glass backdrops (bd_desk and
-     bd_bar), no blur, Mission Control without the Spaces thumbnails (sp.half,
+     bd_bar), no blur, All Windows without the workspaces' thumbnails (sp.half,
      sp.quarter, thumbs), corners and shadows kept (they cost nothing in memory).
    - over even then: don't composite. Exit, and say why in the log. g4-session keeps
      effects off; g4-wm's own fallback is in 3f.
@@ -101,7 +101,7 @@ e. **AGP rather than PCI.** Try `radeon.agpmode=4` (then 2, then 1) on a mini or
 
 f. **If a composited r200 still can't hold 30 fps at 1024x768 after (a) to (e)**: stay
    uncomposited, and have g4-wm draw the minimise as outlined rectangles zooming to the
-   Dock (Mac OS 9's zoom rectangles, XOR on the root, a dozen frames). It costs nothing
+   Dock (zoom rectangles, XOR on the root, a dozen frames). It costs nothing
    on any chip.
    - A Genie through XRender is possible: horizontal strips of a snapshot, each
      composited with its own scale. But it needs a picture of the desktop under it,

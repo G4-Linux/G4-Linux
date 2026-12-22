@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-login: G4 Linux's login window, as the Mac's: the wallpaper blurred and dimmed
+ * g4-login: G4 Linux's login window: the wallpaper blurred and dimmed
  * behind; the person's round picture in the middle, their name under it, and a
  * rounded password field ("Enter Password"; an arrow inside it once typing starts,
  * ⇪ when Caps Lock is on; a wrong password shakes it). With more than one account,
@@ -125,7 +125,7 @@ static void log_in(void)
 		g_timeout_add(700, *password ? leave : wrong, NULL);
 		return;
 	}
-	/* Shift held as you log in, as on the Mac: a basic session, without the
+	/* Shift held as you log in: a basic session, without the
 	 * desktop's effects (g4-session looks for this note). */
 	GdkModifierType mods = gdk_keymap_get_modifier_state(gdk_keymap_get_for_display(gdk_display_get_default()));
 	if (!g4dm) {               /* (g4-dm: it writes the note itself, once the password is right) */
@@ -503,7 +503,7 @@ static void draw_status(cairo_t *cr)
 }
 
 /* "Enter Password" (and "Name"): drawn under the field, as GTK hides an entry's own
- * placeholder once it has the keyboard, and the Mac's shows until typing starts. The
+ * placeholder once it has the keyboard, and this one shows until typing starts. The
  * field is see-through: it shows, a little softened. */
 static void placeholder(cairo_t *cr, GtkWidget *entry, const char *words)
 {
@@ -1139,7 +1139,7 @@ int main(int argc, char **argv)
 	if (arrow)
 		gdk_window_set_cursor(root, arrow);
 
-	/* The field: the Mac's, a rounded rectangle, frosted, white words. */
+	/* The field: a rounded rectangle, frosted, white words. */
 	g4_colour_fallback();
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css,

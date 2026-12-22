@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Mail: G4 Linux's email program, in the spirit of the Mac's Mail (in the modern
- * layout: mailboxes, the message list and the message, side by side).
+ * Mail: G4 Linux's email program: mailboxes, the message list and
+ * the message, side by side.
  * Shared declarations for its parts:
  *
  *   main.c      starting, the look (CSS, light and dark), keys, the command line

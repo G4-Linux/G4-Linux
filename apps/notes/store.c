@@ -2,7 +2,7 @@
 /* Notes' storage: one SQLite file, ~/.local/share/g4linux/notes/notes.db, with the
  * folders and the notes, and the pictures beside it in pictures/ (each as it was
  * given, and a smaller copy to show). A deleted note waits in Recently Deleted for
- * 30 days, as on the Mac. */
+ * 30 days. */
 #include "notes.h"
 
 #include <errno.h>
@@ -225,7 +225,7 @@ static char *shown_name(gint64 id, char *name)
 GPtrArray *store_folders(void)
 {
 	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)folder_free);
-	/* "Notes" first, then the others by name, as the Mac lists them. */
+	/* "Notes" first, then the others by name. */
 	sqlite3_stmt *st = prep("SELECT f.id, f.name, (SELECT count(*) FROM notes n WHERE n.folder = f.id AND n.deleted = 0) "
 				"FROM folders f ORDER BY f.id != 1, f.name COLLATE NOCASE");
 	while (st && sqlite3_step(st) == SQLITE_ROW) {

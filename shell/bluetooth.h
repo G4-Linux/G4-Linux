@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * bluetooth.h: Bluetooth in the menu bar (g4-shell), as on the Mac: the rune, dim while
+ * bluetooth.h: Bluetooth in the menu bar (g4-shell): the rune, dim while
  * Bluetooth is off and with three dots beside it while a device is connected; its menu
  * says whether Bluetooth is on and turns it on or off, lists the devices this Mac has
  * paired (each with Connect or Disconnect, and its battery where it says; a phone that
@@ -9,7 +9,7 @@
  * (BlueZ's), and while ~/.config/g4linux/menubar's bluetooth= isn't no.
  *
  * Also BlueZ's default pairing agent (btagent.h): a device that asks to pair, or a
- * keyboard showing its code, gets the Mac's alert in the middle of the screen; System
+ * keyboard showing its code, gets an alert in the middle of the screen; System
  * Settings answers the pairing it starts itself, as sheets.
  *
  * And the volume: ~/.asoundrc names the sound output (System Settings, and g4-settingsd

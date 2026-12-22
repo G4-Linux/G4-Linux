@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The desktop, drawn by the session's Files (g4-files --daemon), as Finder draws the
- * Mac's: ~/Desktop's files and folders and the disks that are plugged in, as big icons
+/* The desktop, drawn by the session's Files (g4-files --daemon):
+ * ~/Desktop's files and folders and the disks that are plugged in, as big icons
  * from the top right, down and then to the left, their names in white under them.
  *
  * One window of the desktop kind (_NET_WM_WINDOW_TYPE_DESKTOP), as big as the screen and
@@ -15,9 +15,9 @@
  *
  * Where each icon is, is remembered (~/.config/g4linux/desktop-places: how far from the
  * top right of the space between the menu bar and the Dock); Clean Up, Sort By and Use
- * Stacks are in the empty desktop's menu, as in the Mac's View menu.
+ * Stacks are in the empty desktop's menu.
  *
- * ~/.config/g4linux/files.conf, as Finder > Preferences > General:
+ * ~/.config/g4linux/files.conf, set in Files > Preferences > General:
  *   [Desktop]
  *   Show=true            draw the desktop at all
  *   HardDisks=false      the startup disk and other internal disks
@@ -346,7 +346,7 @@ static int stack_group(Entry *e)
 	if (e->is_dir || e->is_app)
 		return -1;
 	if (g_str_has_prefix(e->name, "Screen Shot ") || g_str_has_prefix(e->name, "Screenshot"))
-		return N_CATS;              /* Screenshots, as the Mac keeps them */
+		return N_CATS;              /* Screenshots: a stack of their own */
 	switch (e->cat) {
 	case CAT_FOLDER:
 	case CAT_APP:
@@ -409,7 +409,7 @@ static Item *find_key(Desktop *d, const char *key)
 
 /* ---- The disks ---- */
 
-/* What sort of disk a mount is (Finder > Preferences: which show on the desktop and in
+/* What sort of disk a mount is (Files > Preferences: which show on the desktop and in
  * the sidebar). */
 int mount_class(GMount *m)
 {
@@ -792,7 +792,7 @@ static double label_x(Item *it)
 
 static PangoLayout *label_layout(Desktop *d, Item *it, gboolean full)
 {
-	/* (A file's name without its extension, when Finder Preferences hides them.) */
+	/* (A file's name without its extension, when Files' Preferences hides them.) */
 	pango_layout_set_text(d->layout, item_name(it), it->kind == I_FILE ? entry_label_len(it->e) : -1);
 	pango_layout_set_height(d->layout, full ? -6 : -2);   /* chosen: all of a long name */
 	return d->layout;
@@ -929,7 +929,7 @@ static void draw_stack(Desktop *d, cairo_t *cr, Item *s, double x, double y)
 {
 	gboolean dark = dark_theme();
 	if (g_hash_table_contains(d->open_stacks, s->key)) {
-		/* Open: a box with an arrow pointing down at its files (the Mac's). */
+		/* Open: a box with an arrow pointing down at its files. */
 		double bw = 54, bh = 42, bx = x + (ICON - bw) / 2, by = y + (ICON - bh) / 2 + 6, cx = x + ICON / 2.0, cy = by + bh / 2;
 		rounded(cr, bx, by, bw, bh, 7);
 		if (dark)
@@ -1261,7 +1261,7 @@ void desk_rename(Desktop *d)
 	gtk_widget_show(d->rename);
 	gtk_widget_grab_focus(d->rename);
 	redraw_item(d, it);
-	/* The name chosen without its extension, as the Mac does. */
+	/* The name chosen without its extension. */
 	const char *n = shown, *dot = strrchr(n, '.');
 	int end = !it->e->is_dir && dot && dot != n ? (int)g_utf8_pointer_to_offset(n, dot) : -1;
 	gtk_editable_select_region(GTK_EDITABLE(d->rename), 0, end);
@@ -2023,7 +2023,7 @@ void desk_set_look(Desktop *d, ViewLook *l)
 	arrange(d);       /* (previews asked for again at the new size) */
 }
 
-/* Finder Preferences changed: which disks show, folders on top, extensions. */
+/* Files' Preferences changed: which disks show, folders on top, extensions. */
 void desk_prefs_changed(void)
 {
 	Desktop *d = desk;
@@ -2129,7 +2129,7 @@ static void on_screen_changed(GdkScreen *s, Desktop *d)
 	arrange(d);
 }
 
-/* ---- Files' menus in the menu bar while the desktop is in front, as Finder's ---- */
+/* ---- Files' menus in the menu bar while the desktop is in front ---- */
 
 /* Its actions, by the names a window's have (window.c's menus): what a window has that the desktop hasn't
  * (Back, View's modes, tabs) is dimmed while it's in front */
@@ -2152,7 +2152,7 @@ static void da_stacks(GSimpleAction *a, GVariant *v, gpointer d)
 	desk_action(d, "stacks");
 }
 
-/* Go: a new window there, as Finder's does from the desktop */
+/* Go: a new window there, since the desktop itself doesn't change place */
 static void da_go(GSimpleAction *a, GVariant *v, gpointer d)
 {
 	(void)a;

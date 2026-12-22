@@ -9,7 +9,7 @@
  * whose program is NAME: its Match= or its command. It goes when count-visible is false
  * or the program leaves the bus.
  *
- * A red rounded badge at the icon's top right, with the count in white, as the Mac's.
+ * A red rounded badge at the icon's top right, with the count in white.
  * Nothing runs for it but the bus's own listening.
  *
  * Included by g4-shell.c after stacks.h; badges_start() at the Dock's making.
