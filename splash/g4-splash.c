@@ -1,8 +1,10 @@
 /*
  * g4-splash: G4 Linux's boot screen.
  *
- * The rainbow G4 appears in grey on the wallpaper's dark gradient and fills
- * with its colours, left to right, as OpenRC starts the machine's services.
+ * The G4 appears in grey on a dark gradient and fills with colour, left to
+ * right, as OpenRC starts the machine's services; a third of the way, the
+ * release's name fades in under it. The colours are paua's (teal, blue, violet),
+ * or the accent colour of whoever logged in last (/etc/g4linux/boot-colour).
  * When the login screen (or the live CD's desktop) takes the display, it
  * steps aside. Esc shows the boot messages instead.
  *
@@ -33,58 +35,64 @@
 #include <time.h>
 #include <unistd.h>
 
-/* ---- The G4's shapes (branding/art/g4shape.py, the same geometry) ---- */
+#include "mark.h"         /* the G4 (branding/art/make-mark.py) */
+#ifndef NO_WORDS
+#include "words.h"        /* the release's name (mkwords.c) */
+#endif
 
-#define GH 24.0     /* the letters' height, in units */
-#define GT 4.0      /* stroke thickness */
-#define GW 43.0     /* width of "G4" with the gap */
+/* ---- The colours ---- */
 
-static const unsigned char STRIPES[6][3] = {
-	{97, 187, 70}, {253, 184, 39}, {245, 130, 31},
-	{224, 58, 62}, {150, 61, 151}, {0, 157, 220},
-};
 static const unsigned char UNLIT[3] = {54, 58, 68};
+static const unsigned char PAUA[3][3] = {{31, 193, 160}, {30, 143, 232}, {124, 92, 232}};
+
+/* The accent colours as Dark shows them (apps/settings/appearance.c, the same names). */
+static const struct { const char *name; unsigned char rgb[3]; } ACCENTS[] = {
+	{"blue", {10, 132, 255}}, {"purple", {165, 80, 167}}, {"pink", {247, 79, 158}}, {"red", {255, 82, 87}},
+	{"orange", {247, 130, 27}}, {"yellow", {255, 198, 0}}, {"green", {98, 186, 70}}, {"graphite", {140, 140, 140}},
+};
+#ifndef BOOT_COLOUR
+#define BOOT_COLOUR "/etc/g4linux/boot-colour"
+#endif
+static unsigned char ramp[3][3];        /* the gradient, left to right */
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-static int in_round_rect(double x, double y, double x0, double y0, double x1, double y1, double r)
+/* The gradient: the accent named in PATH (one word), lighter to deeper; paua if there is no such
+ * file, or anything at all is wrong with it. (An ordinary file is read, and nothing else, so
+ * this never waits.) */
+static void choose_colours(const char *path)
 {
-	if (x < x0 || x > x1 || y < y0 || y > y1)
-		return 0;
-	double cx = clampd(x, x0 + r, x1 - r), cy = clampd(y, y0 + r, y1 - r);
-	return hypot(x - cx, y - cy) <= r;
+	char word[16];
+	ssize_t n = -1;
+	struct stat st;
+	memcpy(ramp, PAUA, sizeof ramp);
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+		n = read(fd, word, sizeof word - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	word[n] = 0;
+	word[strcspn(word, "\n")] = 0;
+	for (size_t i = 0; i < sizeof ACCENTS / sizeof ACCENTS[0]; i++)
+		if (!strcmp(word, ACCENTS[i].name))
+			for (int k = 0; k < 3; k++) {
+				double c = ACCENTS[i].rgb[k];
+				ramp[0][k] = (unsigned char)(c + (255 - c) * 0.30);
+				ramp[1][k] = (unsigned char)c;
+				ramp[2][k] = (unsigned char)(c * 0.76);
+			}
 }
 
-static int letter_g(double x, double y)
+/* The gradient's colour at T, 0 to 1 */
+static void colour_at(double t, unsigned char c[3])
 {
-	double w = 19;
-	int outer = in_round_rect(x, y, 0, 0, w, GH, 8.5);
-	int inner = in_round_rect(x, y, GT, GT, w - GT, GH - GT, 4.5);
-	int mouth = x > w / 2 && y >= GT + 2 && y < GH / 2 + 0.5;
-	int bar = x >= w / 2 + 0.5 && x <= w && y >= GH / 2 + 0.5 && y <= GH / 2 + GT;
-	return (outer && !inner && !mouth) || bar;
-}
-
-static int letter_4(double x, double y)
-{
-	double w = 18;
-	int stem = x >= w - GT - 2 && x <= w - 2;
-	int bar = y >= GH - 9.5 && y < GH - 9.5 + GT && x <= w - 0.5;
-	double ax = w - GT - 0.5, ay = 0.5, bx = 1.0, by = GH - 9.5 + GT / 2;
-	double t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) /
-		   ((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
-	t = clampd(t, 0, 1);
-	int diag = hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay))) <= GT * 0.47;
-	return stem || bar || (diag && y < GH - 9.5 + GT && x <= w - 2);
-}
-
-static int inside(double x, double y)
-{
-	if (x < 20)
-		return letter_g(x, y);
-	if (x >= 24)
-		return letter_4(x - 24, y);
-	return 0;
+	t = clampd(t, 0, 1) * 2;
+	int i = t >= 1;
+	for (int k = 0; k < 3; k++)
+		c[k] = (unsigned char)(ramp[i][k] + (ramp[i + 1][k] - ramp[i][k]) * (t - i) + 0.5);
 }
 
 /* ---- The framebuffer ---- */
@@ -112,7 +120,7 @@ static void put(int x, int y, int r, int g, int b)
 		*(uint16_t *)p = (uint16_t)v;
 }
 
-/* The wallpaper's gradient, top to bottom, and its rainbow rule at the foot. */
+/* The dark gradient, top to bottom. */
 static void background(int y, int *r, int *g, int *b)
 {
 	double t = (double)y / (H - 1);
@@ -125,23 +133,111 @@ static void background(int y, int *r, int *g, int *b)
 
 static int LX, LY, LW, LH;      /* where it sits, and its size, in pixels */
 static unsigned char *cover;    /* 0-255: how much of each pixel the letters cover */
+static unsigned char (*lit)[3]; /* each column's colour */
 
+/* Eight thin rows to each row of pixels; each crosses the outline (mark.h) an even number of
+ * times, and what lies between one crossing and the next is inside. */
 static void rasterise(void)
 {
-	LH = H * 232 / 768;                 /* as on the wallpaper */
-	LW = (int)ceil(GW * LH / GH);
+	enum { SUB = 8, N = sizeof MARK_EDGES / sizeof MARK_EDGES[0], MAX = 16 };
+	LH = H * 232 / 768;
+	LW = (int)ceil(MARK_W * LH / MARK_H);
 	LX = (W - LW) / 2;
 	LY = (H - LH) / 2 - H * 40 / 768;
 	cover = calloc((size_t)LW * LH, 1);
-	double s = GH / LH;
-	for (int y = 0; y < LH; y++)
-		for (int x = 0; x < LW; x++) {
-			int hits = 0;
-			for (int i = 0; i < 4; i++)
-				for (int j = 0; j < 4; j++)
-					hits += inside((x + (i + 0.5) / 4) * s, (y + (j + 0.5) / 4) * s);
-			cover[y * LW + x] = (unsigned char)(hits * 255 / 16);
+	lit = calloc(LW, sizeof *lit);
+	float s = LH / MARK_H, *sum = calloc(LW + 1, sizeof *sum);
+	if (!cover || !lit || !sum)
+		exit(1);
+	for (int x = 0; x < LW; x++)
+		colour_at((double)x / LW, lit[x]);
+	for (int y = 0; y < LH; y++) {
+		memset(sum, 0, (LW + 1) * sizeof *sum);
+		for (int j = 0; j < SUB; j++) {
+			float at = (y + (j + 0.5f) / SUB) / s, xs[MAX];
+			int n = 0;
+			for (int i = 0; i < N && n < MAX; i++) {
+				const float *e = MARK_EDGES[i];
+				if ((e[1] <= at) == (e[3] <= at))
+					continue;
+				float x = (e[0] + (at - e[1]) / (e[3] - e[1]) * (e[2] - e[0])) * s;
+				int k = n++;
+				for (; k > 0 && xs[k - 1] > x; k--)
+					xs[k] = xs[k - 1];
+				xs[k] = x;
+			}
+			for (int i = 0; i + 1 < n; i += 2)
+				for (int x = (int)xs[i]; x < LW && x < xs[i + 1]; x++)
+					sum[x] += fminf(xs[i + 1], x + 1) - fmaxf(xs[i], x);
 		}
+		for (int x = 0; x < LW; x++)
+			cover[y * LW + x] = (unsigned char)clampd(sum[x] * 255 / SUB + 0.5, 0, 255);
+	}
+	free(sum);
+}
+
+/* ---- The release's name, under the G4 ----
+ *
+ * words.h is a picture of it, made as the package is built (mkwords.c, from os-release), large;
+ * here it is made the size this screen wants. Each byte is seven bits of cover, and a last bit
+ * for the softer of the two greys. */
+#ifdef WORDS
+static int TX, TY, TW, TH;
+static unsigned char *text;
+static const unsigned char NAME[3] = {186, 191, 202}, SOFT[3] = {118, 124, 138};
+
+static void make_words(void)
+{
+	double s = (double)H / WORDS_FOR;       /* (made for a screen WORDS_FOR rows high) */
+	if (WORDS_W * s > W * 0.8)
+		s = W * 0.8 / WORDS_W;          /* (a long name) */
+	TW = (int)(WORDS_W * s);
+	TH = (int)(WORDS_H * s);
+	TX = (W - TW) / 2;
+	TY = LY + LH + H * 46 / 768;
+	text = calloc((size_t)TW * TH, 1);
+	for (int y = 0; text && y < TH; y++) {
+		int y0 = (int)(y / s), y1 = (int)((y + 1) / s);
+		for (int x = 0; x < TW; x++) {
+			int x0 = (int)(x / s), x1 = (int)((x + 1) / s), n = 0, c = 0, soft = 0;
+			for (int j = y0; j < y1 && j < WORDS_H; j++)
+				for (int i = x0; i < x1 && i < WORDS_W; i++, n++) {
+					c += WORDS[j][i] >> 1;
+					soft |= WORDS[j][i] & 1;
+				}
+			text[y * TW + x] = n ? (unsigned char)(c / n << 1 | soft) : 0;
+		}
+	}
+}
+
+/* The words, A of 256 there. */
+static void draw_words(int a)
+{
+	for (int y = 0; text && y < TH; y++) {
+		int r, g, b;
+		background(TY + y, &r, &g, &b);
+		for (int x = 0; x < TW; x++) {
+			int v = text[y * TW + x], k = (v >> 1) * a / 127;
+			if (v < 2)
+				continue;
+			const unsigned char *c = v & 1 ? SOFT : NAME;
+			put(TX + x, TY + y, r + (c[0] - r) * k / 256, g + (c[1] - g) * k / 256, b + (c[2] - b) * k / 256);
+		}
+	}
+}
+#else
+static void make_words(void) { }
+static void draw_words(int a) { (void)a; }
+#endif
+
+/* Called at every step: the words fade in, over 0.8 seconds, once the G4 is a third full. */
+static void fade_words(double shown)
+{
+	static int a;
+	if (a >= 256 || (!a && shown < 1 / 3.0))
+		return;
+	a += 13;
+	draw_words(a > 256 ? 256 : a);
 }
 
 /* Draw logo columns [x0, x1) with the colour reaching `edge` (in pixels). */
@@ -150,16 +246,17 @@ static void draw_columns(int x0, int x1, double edge)
 	if (x0 < 0) x0 = 0;
 	if (x1 > LW) x1 = LW;
 	for (int y = 0; y < LH; y++) {
-		const unsigned char *lit = STRIPES[(int)clampd((double)y / LH * 6, 0, 5)];
 		int br, bg, bb;
 		background(LY + y, &br, &bg, &bb);
 		for (int x = x0; x < x1; x++) {
 			int c = cover[y * LW + x];
+			if (!c)
+				continue;
 			/* A soft edge, eight pixels wide, between colour and grey. */
 			double k = clampd((edge - x) / 8.0 + 0.5, 0, 1);
-			double fr = UNLIT[0] + (lit[0] - UNLIT[0]) * k;
-			double fg = UNLIT[1] + (lit[1] - UNLIT[1]) * k;
-			double fb_ = UNLIT[2] + (lit[2] - UNLIT[2]) * k;
+			double fr = UNLIT[0] + (lit[x][0] - UNLIT[0]) * k;
+			double fg = UNLIT[1] + (lit[x][1] - UNLIT[1]) * k;
+			double fb_ = UNLIT[2] + (lit[x][2] - UNLIT[2]) * k;
 			put(LX + x, LY + y, (int)(br + (fr - br) * c / 255),
 			    (int)(bg + (fg - bg) * c / 255), (int)(bb + (fb_ - bb) * c / 255));
 		}
@@ -176,7 +273,8 @@ static void draw_all(void)
 	}
 	for (int y = H - 4; y < H; y++)
 		for (int x = 0; x < W; x++) {
-			const unsigned char *c = STRIPES[x * 6 / W];
+			unsigned char c[3];
+			colour_at((double)x / W, c);
 			put(x, y, c[0], c[1], c[2]);
 		}
 	draw_columns(0, LW, -8);
@@ -389,7 +487,9 @@ int main(int argc, char **argv)
 	if (planned < 1)
 		planned = 1;
 
+	choose_colours(BOOT_COLOUR);
 	rasterise();
+	make_words();
 	draw_all();
 
 	double start = now(), shown = 0, finished_at = 0;
@@ -408,6 +508,7 @@ int main(int argc, char **argv)
 			draw_columns(a - 8, b + 9, next * LW);
 			shown = next;
 		}
+		fade_words(shown);
 		if (done && shown >= 0.999 && !finished_at)
 			finished_at = now();
 

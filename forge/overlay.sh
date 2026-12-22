@@ -26,6 +26,7 @@ pack() {
   tar -C "$parent" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
       --exclude='*.o' --exclude='*.ppm' --exclude='__pycache__' \
       --exclude="$dir/claude-g4" --exclude="$dir/g4-splash" --exclude="$dir/test-render" \
+      --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" \
       --exclude="$dir/g4-browser" --exclude="$dir/tools" \
       --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
       -cf - "$dir" "$@" | gzip -9n > "$out.part"
@@ -68,7 +69,7 @@ PY2
 pack g4linux/claude-g4 "claude-g4-@PV@.tar.gz" "$ROOT/apps" claude-g4
 pack g4linux/branding "g4-branding-@PV@.tar.gz" "$ROOT" branding
 pack g4linux/installer "g4-installer-@PV@.tar.gz" "$ROOT" installer
-pack g4linux/splash "g4-splash-@PV@.tar.gz" "$ROOT" splash
+pack g4linux/splash "g4-splash-@PV@.tar.gz" "$ROOT" splash branding/system/os-release
 pack g4linux/browser "g4-browser-@PV@.tar.gz" "$ROOT" browser
 pack g4linux/shell "g4-shell-@PV@.tar.gz" "$ROOT" shell
 pack g4linux/help "g4-help-@PV@.tar.gz" "$ROOT" help

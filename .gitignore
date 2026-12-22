@@ -20,6 +20,9 @@ __pycache__/
 /shell/g4-login
 /splash/g4-splash
 /splash/test-render
+/splash/mkwords
+/splash/words.h
+/splash/test-colour
 /browser/g4-browser
 /browser/compile-blocklists
 /browser/filters/
