@@ -14,7 +14,10 @@ typedef struct {
 	char *name;             /* "VCARD", "VEVENT"... */
 	GPtrArray *props;       /* char*: lines, unfolded */
 	GPtrArray *kids;        /* Node* */
+	GHashTable *by_id;      /* the kids by kid_id, once one's looked for */
 } Node;
+
+#define DEEPEST 16              /* parts within parts: a calendar's events' alarms are 3 */
 
 /* One thing somebody can change: a line, or the lines of a group (item1.TEL, item1.X-ABLabel). */
 typedef struct {
@@ -32,6 +35,8 @@ static void node_free(Node *n)
 	g_free(n->name);
 	g_ptr_array_unref(n->props);
 	g_ptr_array_unref(n->kids);
+	if (n->by_id)
+		g_hash_table_unref(n->by_id);
 	g_free(n);
 }
 
@@ -72,7 +77,7 @@ static const char *value_of(const char *line)
 /* "item1.TEL;TYPE=CELL:..." -> group "item1" (or NULL), name "TEL" */
 static char *name_of(const char *line, char **group)
 {
-	gsize n = strcspn(line, ";:");
+	gsize n = strcspn(line, ";:\"");
 	g_autofree char *head = g_strndup(line, n);
 	char *dot = strchr(head, '.');
 	if (group)
@@ -93,10 +98,16 @@ static char *norm_line(const char *line)
 	g_autoptr(GPtrArray) ps = g_ptr_array_new_with_free_func(g_free);
 	if (v && *p == ';') {
 		g_autofree char *params = g_ascii_strup(p + 1, v - p - 2);
-		g_auto(GStrv) each = g_strsplit(params, ";", -1);
+		gboolean q = FALSE;
+		for (char *c = params; *c; c++) {       /* (a ';' in quotes isn't between two) */
+			q ^= *c == '"';
+			if (*c == ';' && !q)
+				*c = '\n';
+		}
+		g_auto(GStrv) each = g_strsplit(params, "\n", -1);
 		for (int i = 0; each[i]; i++) {
 			const char *types = g_str_has_prefix(each[i], "TYPE=") ? each[i] + 5 : strchr(each[i], '=') ? NULL : each[i];
-			if (!types) {
+			if (!types || strpbrk(types, ":;")) {
 				g_ptr_array_add(ps, g_strdup(each[i]));
 				continue;
 			}
@@ -152,6 +163,10 @@ static Node *parse(const char *text)
 		if (!*l)
 			continue;
 		if (!g_ascii_strncasecmp(l, "BEGIN:", 6)) {
+			if (open->len >= DEEPEST) {
+				ok = FALSE;
+				continue;
+			}
 			Node *n = node_new(l + 6);
 			if (open->len)
 				g_ptr_array_add(((Node *)open->pdata[open->len - 1])->kids, n);
@@ -165,7 +180,8 @@ static Node *parse(const char *text)
 			if (ok)
 				g_ptr_array_set_size(open, (int)open->len - 1);
 		} else {
-			ok = open->len && value_of(l);
+			/* (a name has no quotes in it: what's in them may hold a '.' or a ':') */
+			ok = open->len && value_of(l) && l[strcspn(l, ";:\"")] != '"';
 			if (ok)
 				g_ptr_array_add(((Node *)open->pdata[open->len - 1])->props, g_strdup(l));
 		}
@@ -505,12 +521,19 @@ static char *kid_id(Node *n)
 
 static Node *find_kid(Node *n, const char *id)
 {
-	for (guint i = 0; n && i < n->kids->len; i++) {
-		g_autofree char *k = kid_id(n->kids->pdata[i]);
-		if (!strcmp(k, id))
-			return n->kids->pdata[i];
+	if (!n)
+		return NULL;
+	if (!n->by_id) {                        /* (an event can have hundreds of changed days) */
+		n->by_id = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+		for (guint i = 0; i < n->kids->len; i++) {
+			char *k = kid_id(n->kids->pdata[i]);
+			if (g_hash_table_contains(n->by_id, k))
+				g_free(k);      /* (the first is the one) */
+			else
+				g_hash_table_insert(n->by_id, k, n->kids->pdata[i]);
+		}
 	}
-	return NULL;
+	return g_hash_table_lookup(n->by_id, id);
 }
 
 static gboolean same_node(Node *a, Node *b)

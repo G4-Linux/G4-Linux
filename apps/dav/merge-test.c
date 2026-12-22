@@ -125,6 +125,17 @@ int main(void)
 		g_free(dav_merge(dam, ee, dam));
 		g_free(dav_second_copy(dam, "x"));
 	}
+	/* what no program should write, but a server can send */
+	C("a mark in quotes", "TEL:0", "TEL:0|TEL;TYPE=\"A;X=B\":1", "TEL:0|TEL;TYPE=\"A;X=B\":2", "\"A;X=B\":1|\"A;X=B\":2", NULL);
+	g_autofree char *odd = card("\"a.b\":1"), *plain = card("FN:x");
+	CHECK(!dav_merge(plain, odd, odd), "a name in quotes isn't merged");
+	GString *deep = g_string_new("");
+	for (int i = 0; i < 20000; i++)
+		g_string_append(deep, "BEGIN:A\n");
+	for (int i = 0; i < 20000; i++)
+		g_string_append(deep, "END:A\n");
+	CHECK(!dav_merge(deep->str, deep->str, deep->str), "parts within parts without end aren't merged");
+	g_string_free(deep, TRUE);
 	g_print("merge: %d passed, %d failed\n", passes, fails);
 	return fails ? 1 : 0;
 }

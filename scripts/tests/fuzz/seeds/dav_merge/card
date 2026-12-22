@@ -1,0 +1,29 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:1
+N:Tui;Hana;;;
+FN:Hana Tui
+TEL;TYPE=CELL,VOICE:1
+END:VCARD
+
+%%
+BEGIN:VCARD
+VERSION:3.0
+UID:1
+N:Tui;Hana;;;
+FN:Hana Tui
+TEL;TYPE=CELL:1
+item1.TEL:2
+item1.X-ABLabel:Bach
+END:VCARD
+
+%%
+BEGIN:VCARD
+VERSION:3.0
+UID:1
+N:Tui;Hana;Moana;Dr;
+FN:Dr Hana Moana Tui
+TEL;TYPE="cell":1
+ORG:A;B
+X-ABShowAs:COMPANY
+END:VCARD
