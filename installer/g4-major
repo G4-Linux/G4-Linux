@@ -940,9 +940,17 @@ forget_now() {
 	[ -d "$SNAP" ] || return 0
 	# Out of the way in one step first: cut short, half of it must never look like a whole
 	# system that can be put back (boot deletes what is left).
-	rm -rf "$SNAP.partial"
-	mv "$SNAP" "$SNAP.partial" && sync -f "$(dirname "$SNAP")" 2>/dev/null
-	rm -rf "$SNAP.partial" /var/db/repos/gentoo.old /var/db/repos/g4linux.old
+	if ! { rm -rf "$SNAP.partial" && mv "$SNAP" "$SNAP.partial"; }; then
+		note "the previous system's copy could not be deleted"
+		[ "${1:-}" = quiet ] || say "The previous system's copy couldn't be deleted. It is still here, whole."
+		return 1
+	fi
+	sync -f "$(dirname "$SNAP")" 2>/dev/null
+	if ! rm -rf "$SNAP.partial" /var/db/repos/gentoo.old /var/db/repos/g4linux.old; then
+		note "not all of the previous system's copy could be deleted: the rest goes at the next start"
+		[ "${1:-}" = quiet ] || say "Not all of the previous system's copy could be deleted. The rest goes the next time this Mac starts."
+		return 1
+	fi
 	note "the previous system's copy is deleted"
 	[ "${1:-}" = quiet ] || say "The previous system's copy is deleted."
 }

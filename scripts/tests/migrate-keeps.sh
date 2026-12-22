@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # What a migration writes keeps the rest of the file as it was (migrate-lib.sh), and half of a
-# previous system, its deletion cut short, is never brought back (g4-major forget and restore).
+# previous system, its deletion cut short, is never brought back, nor called deleted when it isn't (g4-major forget and restore).
 # In a throwaway folder, on copies; as root, a file's owner is checked too.
 #   bin/forge run scripts/tests/migrate-keeps.sh [INSTALLER-FOLDER]
 set -u; bad=0; SRC=${1:-$(cd "$(dirname "$0")/../../installer" && pwd)}; SRC=$(readlink -f "$SRC")
@@ -20,9 +20,16 @@ sed -i 's/^need_root() .*/need_root() { :; }/' major
 mkdir -p state snap/usr repos run bin; printf 'name=G4 Linux 27\n' > snap/info; for i in $(seq 300); do mkdir snap/usr/$i; : > snap/usr/$i/f; done
 printf 'state=confirmed\nconfirmed=1\nname=x\n' > state/state
 # rm that is stopped after the first folders, as by a power cut
-printf '#!/bin/bash\nfor a; do case $a in *snap*) d=$a;; esac; done\n[ -n "${d:-}" ] && { find "$d/usr" -mindepth 1 -maxdepth 1 | head -150 | xargs /bin/rm -r; exit 1; }\nexec /bin/rm "$@"\n' > bin/rm; chmod +x bin/rm
+printf '#!/bin/bash\nfor a; do case $a in *snap*) d=$a;; esac; done\n[ -e "${d:-}" ] && { find "$d/usr" -mindepth 1 -maxdepth 1 | head -150 | xargs /bin/rm -r; exit 1; }\nexec /bin/rm "$@"\n' > bin/rm; chmod +x bin/rm
 sed -i "s#^export LC_ALL=C.UTF-8 PATH=#export LC_ALL=C.UTF-8 PATH=$T/bin:#" major
 ./major forget > /dev/null 2>&1; ./major restore > out 2>&1; r=$?
 if [ $r = 0 ]; then bad=1; echo "FAIL half a system ($(ls snap/usr | wc -l) of 300 folders) would come back at the next restart: $(head -c 90 out)"; else echo "PASS refused: $(cat out)"; fi
+echo "-- a copy that can't be deleted, or not all of it"
+fresh() { [ ! -e snap ] || /bin/rm -r snap; [ ! -e snap.partial ] || /bin/rm -r snap.partial; mkdir -p snap/usr/a; printf 'name=G4 Linux 27\n' > snap/info; printf 'state=confirmed\nconfirmed=1\nname=x\n' > state/state; }
+fresh; /bin/rm bin/rm; printf '#!/bin/sh\nexit 1\n' > bin/mv; chmod +x bin/mv
+./major forget > out 2>&1; r=$?; [ $r != 0 ] && [ -f snap/info ] && ! grep -q 'is deleted' out && echo "PASS said, and an error: $(cat out)" || { bad=1; echo "FAIL exit $r: $(cat out)"; }
+fresh; /bin/rm bin/mv; printf '#!/bin/sh\n[ -e "$2" ] || exit 0\nexit 1\n' > bin/rm; chmod +x bin/rm
+./major forget > out 2>&1; r=$?; [ $r != 0 ] && [ ! -e snap ] && ! grep -q 'is deleted' out && echo "PASS half deleted: $(cat out)" || { bad=1; echo "FAIL exit $r: $(cat out)"; }
+/bin/rm bin/rm; fresh; ./major forget > out 2>&1; r=$?; [ $r = 0 ] && [ ! -e snap ] && [ ! -e snap.partial ] && grep -q 'is deleted' out && echo "PASS deleted, and said" || { bad=1; echo "FAIL exit $r: $(cat out)"; }
 cd /; rm -r "${T:?}"
 exit $bad
