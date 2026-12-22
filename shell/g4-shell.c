@@ -269,6 +269,19 @@ static char *utf8_prop(Window w, const char *name)
 	return t;
 }
 
+/* Settings > Accessibility > Reduce motion ("motion=reduced" in _G4_ACCESS): the Dock's icons don't hop,
+ * Launchpad opens, turns its pages and closes at once, and notifications and the screenshot's picture
+ * don't slide. Kept; asked again when the property changes (on_root). */
+static int motion_said = -1;
+static gboolean motion_reduced(void)
+{
+	if (motion_said < 0) {
+		g_autofree char *s = utf8_prop(DefaultRootWindow(dpy), "_G4_ACCESS");
+		motion_said = s && strstr(s, "motion=reduced");
+	}
+	return motion_said;
+}
+
 /* The session bus (the one GLib shares: the badges' too). */
 static GDBusConnection *session_bus(void)
 {
@@ -1686,6 +1699,8 @@ static void launch(Item *it)
 		return;
 	}
 	run(it->cmd);
+	if (motion_reduced())
+		return;
 	it->hop = 54;                           /* (1.8 s, a hop every 0.45 s, at 30 a second) */
 	g_timeout_add(33, hop, NULL);
 }
@@ -5739,6 +5754,8 @@ static GdkFilterReturn on_root_event(GdkXEvent *x, GdkEvent *e, gpointer u)
 	}
 	if (ev->type == PropertyNotify)
 		kn_root_says(ev->xproperty.atom);
+	if (ev->type == PropertyNotify && ev->xproperty.atom == atom("_G4_ACCESS"))
+		motion_said = -1;
 	/* The program in front: its name and menus at once (they're made already). */
 	if (ev->type == PropertyNotify && ev->xproperty.atom == atom("_NET_ACTIVE_WINDOW"))
 		update_active();

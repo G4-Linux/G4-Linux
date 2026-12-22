@@ -359,7 +359,7 @@ static gboolean thumb_step(gpointer u)
 {
 	(void)u;
 	int d = th.tx - th.x;
-	th.x += abs(d) <= 2 ? d : d * 2 / 7;
+	th.x += abs(d) <= 2 || motion_reduced() ? d : d * 2 / 7;
 	gtk_window_move(GTK_WINDOW(th.win), MX + th.x, MY + th.y);
 	if (th.x != th.tx)
 		return G_SOURCE_CONTINUE;

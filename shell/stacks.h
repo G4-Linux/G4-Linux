@@ -1406,7 +1406,7 @@ static gboolean drop_do(GdkDragContext *c, int x, guint t)
 			l = g_list_append(l, *uri);
 		done = g_app_info_launch_uris(G_APP_INFO(drop_app_for(it)), l, NULL, NULL);
 		g_list_free(l);
-		if (done && !it->wins->len) {
+		if (done && !it->wins->len && !motion_reduced()) {
 			it->hop = 54;                   /* (its launch hop, as launch()'s) */
 			g_timeout_add(33, hop, NULL);
 		}

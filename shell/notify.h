@@ -339,7 +339,7 @@ static gboolean note_step(gpointer u)
 		int dx = n->tx - n->x, dy = n->ty - n->y;
 		if (dx || dy) {
 			/* Two fifths of the way each frame, and at least a pixel. */
-			int sx = dx * 2 / 5, sy = dy * 2 / 5;
+			int sx = motion_reduced() ? dx : dx * 2 / 5, sy = motion_reduced() ? dy : dy * 2 / 5;
 			n->x += sx ? sx : dx;
 			n->y += sy ? sy : dy;
 			gtk_window_move(GTK_WINDOW(n->banner), MX + n->x, MY + n->y);   /* (on the main display) */

@@ -412,6 +412,19 @@ static double ease_out(double t) { t = clamp01(t); return 1 - (1 - t) * (1 - t) 
 
 static void glass_announce(void);
 
+/* Settings > Accessibility > Reduce motion ("motion=reduced" in _G4_ACCESS, g4-settingsd): no Genie, cube or
+ * wobbly windows whatever the effects say, and the overview's windows are in their places at once. */
+static Atom atom_access;
+static int still;
+static int motion_reduced(void)
+{
+	Atom type; int fmt, yes = 0; unsigned long n, after; unsigned char *data = NULL;
+	if (XGetWindowProperty(dpy, root, atom_access, 0, 64, False, AnyPropertyType, &type, &fmt, &n, &after, &data) == Success && data)
+		yes = fmt == 8 && strstr((char *)data, "motion=reduced") != NULL;     /* (Xlib ends it with a 0) */
+	if (data) XFree(data);
+	return yes;
+}
+
 static void read_effects(void)
 {
 	fx.fade = fx.genie = fx.cube = fx.glass = 1; fx.shadows = fx.wobbly = 0;   /* shadows off by default: cleaner, and less drawing */
@@ -436,6 +449,7 @@ static void read_effects(void)
 	/* The G4 menu's older switch for the Genie alone. */
 	snprintf(path, sizeof path, "%s/.config/g4linux/no-genie", home ? home : "");
 	if (access(path, F_OK) == 0) fx.genie = 0;
+	if ((still = motion_reduced())) fx.genie = fx.cube = fx.wobbly = 0;
 	full_damage = dirty = 1;
 	say("effects: shadows %d fade %d genie %d cube %d wobbly %d glass %d", fx.shadows, fx.fade, fx.genie, fx.cube, fx.wobbly, fx.glass);
 	glass_announce();
@@ -2036,7 +2050,7 @@ static int desktop_note(Window c)
 	return yes;
 }
 
-static double expo_dur(void) { return 0.35 * expo.slow * slow; }
+static double expo_dur(void) { return still ? 0.001 : 0.35 * expo.slow * slow; }
 
 /* 0: where they are; 1: laid out. */
 static double expo_p(double t)
@@ -4760,6 +4774,7 @@ int main(int argc, char **argv)
 	atom_bypass = XInternAtom(dpy, "_NET_WM_BYPASS_COMPOSITOR", False);
 	/* The overview's keys (F9-F11, Control-Up and Down, or the person's: read_keys). */
 	atom_shortcuts = XInternAtom(dpy, "_G4_SHORTCUTS", False);
+	atom_access = XInternAtom(dpy, "_G4_ACCESS", False);
 	atom_overview = XInternAtom(dpy, "_G4_OVERVIEW", False);
 	atom_desktop_icons = XInternAtom(dpy, "_G4_DESKTOP_ICONS", False);
 	atom_desk_icons = atom_desktop_icons;
@@ -4905,6 +4920,7 @@ int main(int argc, char **argv)
 					else if (e.xproperty.atom == atom_appearance) { frost_stale = 1; full_damage = dirty = 1; }   /* (the frost is Light's or Dark's) */
 					else if (e.xproperty.atom == atom_cur_desktop) { desktop_changed(); direct_check = 1; under_ok = 0; }
 					else if (e.xproperty.atom == atom_active) direct_check = 1;
+					else if (e.xproperty.atom == atom_access) { if (motion_reduced() != still) read_effects(); }
 					else if (e.xproperty.atom == atom_shortcuts) read_keys();   /* (g4-shell has read them again) */
 					else if (e.xproperty.atom == atom_overview && e.xproperty.state == PropertyNewValue) overview_asked();   /* (a Hot Corner) */
 					else if (sp.on && e.xproperty.atom == atom_num_desktops) {

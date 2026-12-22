@@ -785,6 +785,16 @@ static gboolean lp_tick(gpointer u)
 
 static void lp_animate(int kind)
 {
+	if (motion_reduced()) {              /* there at once */
+		if (lp.anim)
+			g_source_remove(lp.anim);
+		lp.anim = 0;
+		lp.anim_kind = 0;
+		lp.t = 1;
+		lp.slide = 0;
+		gtk_widget_queue_draw(lp.win);
+		return;
+	}
 	lp.anim_kind = kind;
 	lp.anim_start = g_get_monotonic_time();
 	if (!lp.anim)
@@ -1467,13 +1477,15 @@ static void launchpad_open(void)
 	gtk_widget_realize(lp.win);
 	/* With the compositor: drawn once, faded and zoomed in by it (lp_look), and never set
 	 * aside as a full-screen game would be (that made closing redraw the whole desktop). */
-	lp.faded = gdk_screen_is_composited(gdk_screen_get_default()) && !g_getenv("G4_LAUNCHPAD_DRAWN");
+	gboolean composited = gdk_screen_is_composited(gdk_screen_get_default()) && !g_getenv("G4_LAUNCHPAD_DRAWN");
+	lp.faded = composited && !motion_reduced();
 	lp.drawn = lp.closing = FALSE;
-	if (lp.faded) {
+	if (composited) {
 		long never = 2;
 		XChangeProperty(dpy, GDK_WINDOW_XID(gtk_widget_get_window(lp.win)), atom("_NET_WM_BYPASS_COMPOSITOR"), XA_CARDINAL, 32,
 				PropModeReplace, (unsigned char *)&never, 1);
-		lp_look(0, 1.10);
+		if (lp.faded)
+			lp_look(0, 1.10);
 	}
 	gint64 t0 = g_get_monotonic_time();
 	lp_geometry();
