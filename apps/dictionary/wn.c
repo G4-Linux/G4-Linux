@@ -501,14 +501,14 @@ static WnPart *part_of(int pi, const char *l, const char *key, char **written)
 	tok(&t, &s, &n);
 	tok(&t, &s, &n);
 	long sc = tok_num(&t, 10), pc = tok_num(&t, 10);
-	for (long i = 0; i < pc; i++)
-		tok(&t, &s, &n);
+	for (long i = 0; i < pc && tok(&t, &s, &n); i++)
+		;
 	tok(&t, &s, &n);
 	tok(&t, &s, &n);
 	WnPart *p = g_new0(WnPart, 1);
 	p->pos = POS[pi];
 	p->senses = g_ptr_array_new_with_free_func((GDestroyNotify)sense_free);
-	for (long i = 0; i < sc; i++) {
+	for (long i = 0; i < sc && t.p < t.end; i++) {      /* (no more than there are, whatever the count says) */
 		Synset *y = synset_read(pi, tok_num(&t, 10), TRUE);
 		if (y)
 			g_ptr_array_add(p->senses, sense_of(y, pi, key, written));
