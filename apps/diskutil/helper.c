@@ -1353,6 +1353,10 @@ static void read_disc(const Target *t, Disc *d, bool speeds)
 			d->speed_x[i] = d->dvd ? dvdx[i] : cdx[i];
 			d->speed_k[i] = (int)(d->speed_x[i] * (d->dvd ? 1385 : 176.4));
 		}
+		/* The disc is changed when this one has been read: NAME.disc.next is put in. */
+		char next[PATH_MAX];
+		sfmt(next, sizeof next, "%s.next", t->path);
+		(void)rename(next, t->path);
 	}
 #endif
 	/* Slowest first. */
@@ -1458,6 +1462,8 @@ static void blank(const char *dev)
 	read_disc(&t, &d, false);
 	if (!d.present)
 		fail("there's no disc in the drive");
+	/* (Reading takes a while, and may be what makes the kernel notice that it's another disc.) */
+	still_chosen(&t);
 	sfmt(what_now, sizeof what_now, "erase the %s in %s", d.media, t.what);
 	note("%s: started", what_now);
 	blank_disc(&t, d.rw, 0, 980);
@@ -1654,6 +1660,8 @@ static void burn(int argc, char **argv)
 	read_disc(&t, &d, false);
 	if (!d.present)
 		fail("there's no disc in the drive");
+	/* (Reading takes a while, and may be what makes the kernel notice that it's another disc.) */
+	still_chosen(&t);
 	sfmt(what_now, sizeof what_now, "burn a %llu-byte image to the %s in %s at speed %s%s%s", size, d.media, t.what,
 		 speed, verify ? ", verified" : "", simulate ? " (simulated)" : "");
 	note("%s: started", what_now);

@@ -139,6 +139,10 @@ helper_tests() {
 		head -c 3000000 /dev/urandom > $S/another; chown $WHO $S/another; mv $S/another $d; before=$(sha1sum < $d)
 		IN=$T/image H burn $d 0 blank "id=$id"; [ $st = 1 ] && [ "$(sha1sum < $d)" = "$before" ] && pass "another disc in the drive: not erased, not burned" || fail "burn: $st $msg"
 		H blank $d "id=$id"; [ $st = 1 ] && [ "$(sha1sum < $d)" = "$before" ] && pass "nor blanked" || fail "blank: $st $msg"
+		for op in "burn $d 0 blank" "blank $d"; do     # (put in when the right one has been read, just before it's written to)
+			id=$(ident $d); head -c 3000000 /dev/urandom > $d.next; chown $WHO $d.next; before=$(sha1sum < $d.next)
+			IN=$T/image H $op "id=$id"; [ $st = 1 ] && [ ! -e $d.next ] && [ "$(sha1sum < $d)" = "$before" ] && pass "${op%% *}: another disc put in while it was looked at: left as it was" || fail "$op, disc changed: $st $msg"
+		done
 		IN=$T/image H burn $d 0 blank "id=$(ident $d)"; [ $st = 0 ] && pass "the disc looked at: erased and burned" || fail "burn right: $st $msg"
 		rm -f $d
 	else echo "SKIP  discs (no cdrskin and xorriso)"; skipped=1; fi
