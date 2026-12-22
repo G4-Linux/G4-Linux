@@ -258,7 +258,8 @@ char *file_load(const char *path, Enc force, gsize *len, Format *fmt, GByteArray
 	Enc e = force;
 	gsize skip = 0;
 
-	if (n >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF && (e == ENC_AUTO || e == ENC_UTF8)) {
+	if (n >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF && (e == ENC_AUTO || e == ENC_UTF8) &&
+	    g_utf8_validate_len(raw + 3, n - 3, NULL)) {        /* (else the mark is kept with the rest, as it is) */
 		e = ENC_UTF8;
 		fmt->bom = TRUE;
 		skip = 3;

@@ -216,6 +216,7 @@ static void test_files(void)
 	SAME("\r\n\n\r\r\n\n\n", ENC_UTF8, TRUE);
 	SAME("\xef\xbb\xbf" "a\r\nb\n", ENC_UTF8, TRUE);
 	SAME("caf\xe9\r\nb\nc", ENC_WIN_LATIN1, TRUE);
+	SAME("\xef\xbb\xbf" "Kia ora\x93\n", ENC_WIN_LATIN1, FALSE);      /* (begins like UTF-8, and isn't: nothing of it is lost) */
 	SAME("\xff\xfe" "a\0\r\0\n\0b\0\n\0\x3d\xd8\x00\xde", ENC_UTF16LE, TRUE);
 	SAME("\xfe\xff" "\0a\0\r\0\n\0b\0\n", ENC_UTF16BE, TRUE);
 	SAME("", ENC_UTF8, FALSE);
