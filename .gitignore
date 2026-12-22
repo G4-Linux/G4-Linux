@@ -24,6 +24,7 @@ __pycache__/
 /splash/words.h
 /splash/test-colour
 /splash/test-quiet
+/splash/test-screen
 /browser/g4-browser
 /browser/compile-blocklists
 /browser/filters/

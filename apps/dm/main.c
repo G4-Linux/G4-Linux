@@ -368,6 +368,20 @@ static void x_wait(int before, int limit, const char *what)
 	}
 }
 
+/* Does this Mac's X driver show the console's picture as it was? The Radeons' does (NVIDIA's black it out
+ * until the patch in forge/portage/to-test is in). An emulated Mac's has the bytes of each pixel the other
+ * way round: the boot screen would stay there in the wrong colours, so X starts black. */
+static bool x_keeps_the_picture(void)
+{
+	char b[256];
+	int fd = open("/proc/fb", O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd < 0 ? 0 : read(fd, b, sizeof b - 1);
+	if (fd >= 0)
+		close(fd);
+	b[n > 0 ? n : 0] = '\0';
+	return strstr(b, "radeon") || strstr(b, "nouveau");
+}
+
 static bool x_start(void)
 {
 	log_rotate_if_big();
@@ -385,8 +399,10 @@ static bool x_start(void)
 	argv[n++] = SERVER_AUTH;
 	argv[n++] = "-nolisten";
 	argv[n++] = "tcp";
-	argv[n++] = "-background";
-	argv[n++] = "none";
+	if (x_keeps_the_picture()) {
+		argv[n++] = "-background";
+		argv[n++] = "none";
+	}
 	argv[n++] = "-noreset";            /* only g4-dm resets it (SIGHUP), at login */
 	snprintf(opts, sizeof opts, "%s", conf.x_options);
 	char *save = NULL;

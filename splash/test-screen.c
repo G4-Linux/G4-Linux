@@ -1,0 +1,293 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The boot screen when its screen changes under it (the graphics chip's driver takes over from Open
+ * Firmware's framebuffer), or has too few colours until then; and as it hands the screen over, to X
+ * or to someone at the keyboard.
+ * The kernel's part is played by the functions below.   make test-screen */
+#include <errno.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <linux/fb.h>
+#include <linux/kd.h>
+#include <linux/vt.h>
+
+/* ---- The screens: each new one replaces the last, whose descriptor and picture are dead then ---- */
+
+enum { SCREEN_FD = 1000, X_FD = 7000, TTY0_FD = 7001, OUR_FD = 7002 };
+static struct { int w, h, bpp, pitch, there; unsigned char *mem; } s[16];
+static int n = -1, opened, open_now;    /* the newest; how often one was opened, and how many are open */
+
+static void new_screen(int w, int h, int bits)
+{
+	n++;
+	s[n].w = w; s[n].h = h; s[n].bpp = bits; s[n].there = 1;
+	s[n].pitch = w * bits / 8 + 64;         /* (rows are longer than what's seen of them) */
+	s[n].mem = malloc((size_t)s[n].pitch * h);
+	memset(s[n].mem, 0x5a, (size_t)s[n].pitch * h);
+}
+
+/* ---- The consoles ---- */
+
+static int front = 8, wanted, x_graphics, x_process, x_takes_after, when_released = -1;
+
+static int fake_open(const char *path, int flags, ...)
+{
+	(void)flags;
+	if (!strcmp(path, "/dev/tty7"))
+		return X_FD;
+	if (strcmp(path, "/dev/fb0") || n < 0 || !s[n].there) {
+		errno = ENODEV;
+		return -1;
+	}
+	opened++;
+	open_now++;
+	return SCREEN_FD + n;
+}
+
+static int fake_close(int fd)
+{
+	if (fd >= SCREEN_FD && fd < SCREEN_FD + 16)
+		open_now--;
+	return 0;
+}
+
+static int fake_ioctl(int fd, unsigned long what, ...)
+{
+	va_list ap;
+	va_start(ap, what);
+	void *arg = va_arg(ap, void *);
+	va_end(ap);
+	if (fd >= SCREEN_FD && fd < SCREEN_FD + 16) {
+		int i = fd - SCREEN_FD;
+		if (i != n || !s[i].there) {
+			errno = ENODEV;
+			return -1;
+		}
+		if (what == FBIOGET_VSCREENINFO) {
+			struct fb_var_screeninfo *v = arg;
+			memset(v, 0, sizeof *v);
+			v->xres = s[i].w; v->yres = s[i].h; v->bits_per_pixel = s[i].bpp;
+			v->red = s[i].bpp == 32 ? (struct fb_bitfield){16, 8, 0} : (struct fb_bitfield){11, 5, 0};
+			v->green = s[i].bpp == 32 ? (struct fb_bitfield){8, 8, 0} : (struct fb_bitfield){5, 6, 0};
+			v->blue = s[i].bpp == 32 ? (struct fb_bitfield){0, 8, 0} : (struct fb_bitfield){0, 5, 0};
+		} else {
+			struct fb_fix_screeninfo *f = arg;
+			memset(f, 0, sizeof *f);
+			f->visual = FB_VISUAL_TRUECOLOR;
+			f->line_length = s[i].pitch;
+			f->smem_len = s[i].pitch * s[i].h;
+		}
+		return 0;
+	}
+	if (fd == TTY0_FD && what == VT_GETSTATE) {
+		((struct vt_stat *)arg)->v_active = front;
+		return 0;
+	}
+	if (fd == X_FD && what == KDSETMODE)
+		x_graphics = (long)arg == KD_GRAPHICS;
+	if (fd == X_FD && what == VT_GETMODE)
+		((struct vt_mode *)arg)->mode = x_process ? VT_PROCESS : VT_AUTO;
+	if (fd == OUR_FD && what == VT_RELDISP) {
+		front = wanted;
+		when_released = x_graphics;
+	}
+	return 0;
+}
+
+static void *fake_mmap(void *a, size_t len, int prot, int flags, int fd, off_t off)
+{
+	(void)a; (void)len; (void)prot; (void)flags; (void)off;
+	return s[fd - SCREEN_FD].mem;
+}
+
+/* (A screen that's gone: freed as it's let go, so that drawing on it afterwards is caught.) */
+static int fake_munmap(void *a, size_t len)
+{
+	(void)len;
+	free(a);
+	return 0;
+}
+
+/* Time passes only here. */
+static double clock_now = 100, driver_at, front_at;     /* when the driver comes, and when another console does */
+static int fake_usleep(unsigned us)
+{
+	clock_now += us / 1e6;
+	if (driver_at && clock_now >= driver_at) {
+		driver_at = 0;
+		new_screen(1280, 854, 32);
+	}
+	if (front_at && clock_now >= front_at) {
+		front_at = 0;
+		front = 7;
+	}
+	if (x_takes_after && !--x_takes_after)
+		x_process = x_graphics = 1;
+	return 0;
+}
+static int fake_gettime(int which, struct timespec *t)
+{
+	(void)which;
+	t->tv_sec = (time_t)clock_now;
+	t->tv_nsec = (long)((clock_now - t->tv_sec) * 1e9);
+	return 0;
+}
+
+#define open fake_open
+#define close fake_close
+#define ioctl fake_ioctl
+#define mmap fake_mmap
+#define munmap fake_munmap
+#define usleep fake_usleep
+#define clock_gettime fake_gettime
+#define SPLASH_TEST
+#define RC_DIR "test-rc"        /* (in a folder of the test's own) */
+#include "g4-splash.c"
+#undef open
+#undef close
+
+static int failed;
+static void check(const char *what, int ok)
+{
+	printf("%s: %s\n", ok ? "ok" : "FAIL", what);
+	failed += !ok;
+}
+
+/* The picture on the newest screen, and on nothing but it: the ends of the rows are as they were. */
+static uint32_t picture(int *spilt)
+{
+	uint32_t h = 2166136261u;
+	*spilt = 0;
+	for (int y = 0; y < s[n].h; y++) {
+		unsigned char *row = s[n].mem + (size_t)y * s[n].pitch;
+		for (int x = 0; x < s[n].w * s[n].bpp / 8; x++)
+			h = (h ^ row[x]) * 16777619u;
+		for (int x = s[n].w * s[n].bpp / 8; x < s[n].pitch; x++)
+			*spilt += row[x] != 0x5a;
+	}
+	return h;
+}
+
+/* What a boot that had that screen from the start would show. */
+static uint32_t from_the_start(int w, int h, int bits, double shown, int words)
+{
+	int spilt;
+	close_screen();
+	new_screen(w, h, bits);
+	open_screen();
+	words_at = words;
+	draw_afresh(shown);
+	return picture(&spilt);
+}
+
+int main(void)
+{
+	int spilt;
+	choose_colours("/nowhere");
+	check("no screen", open_screen() != NULL && !fb && keep_screen() == 0);
+
+	new_screen(1024, 768, 32);
+	check("a screen", !open_screen() && fb && W == 1024 && H == 768);
+	draw_afresh(0);
+	check("it stays", keep_screen() == 1 && keep_screen() == 1 && opened == 1);
+	draw_columns(0, LW, 0.25 * LW);
+
+	new_screen(1280, 800, 32);
+	check("the driver's screen, larger", keep_screen() == 2 && W == 1280 && H == 800);
+	draw_afresh(0.25);
+	uint32_t p = picture(&spilt);
+	check("nothing drawn past its edge", !spilt);
+	check("only it is open", open_now == 1);
+	check("the picture of a quarter of the way", p == from_the_start(1280, 800, 32, 0.25, 0));
+
+	words_at = 130;                 /* the words half there */
+	new_screen(1440, 900, 16);
+	check("one of 16 bits", keep_screen() == 2 && bpp == 16);
+	draw_afresh(0.6);
+	p = picture(&spilt);
+	check("nothing drawn past its edge, 16 bits", !spilt);
+	check("the picture, words and all", p == from_the_start(1440, 900, 16, 0.6, 130));
+
+	s[n].there = 0;
+	check("the screen goes", keep_screen() == 0 && !fb && open_now == 0);
+	check("still none", keep_screen() == 0 && open_now == 0);
+	new_screen(1024, 768, 32);
+	check("then there's one", keep_screen() == 2 && fb && open_now == 1);
+	draw_afresh(0.6);
+	close_screen();
+	new_screen(1024, 768, 8);
+	check("one we can't draw on (8 bits)", keep_screen() == 0 && !fb && open_now == 0);
+
+	/* Open Firmware's 8 bits, and the driver's screen later, or never. */
+	char dir[] = "/var/tmp/g4-splash-XXXXXX";
+	if (!mkdtemp(dir) || chdir(dir) || mkdir("test-rc", 0755) || mkdir("test-rc/started", 0755) || mkdir("test-rc/starting", 0755))
+		return 2;
+	planned = 10;
+	tty0 = TTY0_FD;
+	front = 1;
+	double began = clock_now;
+	driver_at = began + 7;
+	check("8 bits, and the driver seven seconds later", !wait_for_screen() && fb && W == 1280 && H == 854);
+	check("...no later than that", clock_now - began < 7.5);
+	close_screen();
+	new_screen(1024, 768, 8);
+	began = clock_now;
+	front_at = began + 20;
+	check("8 bits, and X comes: nothing is drawn", wait_for_screen() && !fb && clock_now - began < 20.5);
+	front = 1;
+	began = clock_now;
+	check("8 bits for good: not waited for past five quiet minutes", wait_for_screen() && !fb && clock_now - began < 302);
+	int f = creat("test-rc/up", 0644);      /* (the mark is a link to the service's script) */
+	if (f < 0 || symlink("../up", "test-rc/started/display-manager"))
+		return 2;
+	began = clock_now;
+	check("8 bits, and everything has started", wait_for_screen() && clock_now - began < 1);
+	stop = 1;
+	check("told to stop", wait_for_screen() != NULL);
+	stop = 0;
+
+	/* The hand-over. */
+	tty = OUR_FD;
+	tty0 = TTY0_FD;
+	new_screen(1024, 768, 32);
+	keep_screen();
+	draw_afresh(0.8);
+	wanted = 7;
+	x_takes_after = 3;
+	double t = clock_now;
+	hand_over();
+	check("X's console is in graphics mode before X is let to it", when_released == 1);
+	check("X takes it: we're gone at once", x_process && clock_now - t < 0.1);
+	check("...and it's left as X has it", x_graphics);
+	p = picture(&spilt);
+	check("the picture is whole", p == from_the_start(1024, 768, 32, 1 + 8.0 / LW, 256));
+
+	front = 8; x_graphics = x_process = 0;
+	hand_over();
+	check("X never takes it: text after 30 s", !x_graphics && clock_now - t > 29 && clock_now - t < 32);
+
+	front = 8; wanted = 1; t = clock_now;
+	hand_over();
+	check("someone at the keyboard, to another console: X's is text again, at once", front == 1 && !x_graphics && clock_now - t < 0.1);
+
+	front = 8; wanted = 7; stop = 1; t = clock_now;
+	hand_over();
+	check("told to stop while waiting for X: text", !x_graphics && clock_now - t < 0.1);
+	close_screen();
+	unlink("test-rc/started/display-manager");
+	unlink("test-rc/up");
+	rmdir("test-rc/started");
+	rmdir("test-rc/starting");
+	rmdir("test-rc");
+	if (chdir("/") || rmdir(dir))
+		return 2;
+	printf("%s\n", failed ? "FAILED" : "all as it should be");
+	return failed != 0;
+}

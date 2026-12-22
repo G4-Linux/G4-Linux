@@ -6,10 +6,14 @@
  * release's name fades in under it. The colours are paua's (teal, blue, violet),
  * or the accent colour of whoever logged in last (/etc/g4linux/boot-colour).
  * When the login screen (or the live CD's desktop) takes the display, it
- * steps aside. Esc shows the boot messages instead.
+ * steps aside, and its last picture stays until they have drawn something.
+ * Esc shows the boot messages instead.
  *
  * It draws on its own virtual console, in graphics mode, so the text of the
  * boot doesn't scribble over it; that text is still on the first console.
+ * On a Mac whose graphics driver is a module (the Radeons), Open Firmware's
+ * framebuffer is there first: it begins on that, if it has the colours, and
+ * carries on on the driver's own.
  *
  *   g4-splash            run if the kernel command line says "splash"
  *   g4-splash --force    run regardless (for trying it out)
@@ -57,6 +61,13 @@ static unsigned char ramp[3][3];        /* the gradient, left to right */
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+static double now(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
 /* The gradient: the accent named in PATH (one word), lighter to deeper; paua if there is no such
  * file, or anything at all is wrong with it. (An ordinary file is read, and nothing else, so
  * this never waits.) */
@@ -97,10 +108,63 @@ static void colour_at(double t, unsigned char c[3])
 
 /* ---- The framebuffer ---- */
 
+#ifndef FB_DEV
+#define FB_DEV "/dev/fb0"
+#endif
 static struct fb_var_screeninfo var;
 static struct fb_fix_screeninfo fix;
-static unsigned char *fb;
+static unsigned char *fb;               /* the first pixel; NULL: there's no screen just now */
 static int W, H, bpp;
+static int screen = -1;                 /* FB_DEV */
+static void *mapped;
+
+static void close_screen(void)
+{
+	if (fb)
+		munmap(mapped, fix.smem_len);
+	if (screen >= 0)
+		close(screen);
+	fb = NULL;
+	screen = -1;
+}
+
+/* Open the screen: NULL, or what's wrong with it. */
+static const char *open_screen(void)
+{
+	W = H = bpp = 0;
+	screen = open(FB_DEV, O_RDWR | O_CLOEXEC);
+	if (screen < 0 || ioctl(screen, FBIOGET_VSCREENINFO, &var) < 0 || ioctl(screen, FBIOGET_FSCREENINFO, &fix) < 0) {
+		close_screen();
+		return "no framebuffer";
+	}
+	W = var.xres; H = var.yres; bpp = var.bits_per_pixel;
+	if ((bpp != 32 && bpp != 16) || fix.visual != FB_VISUAL_TRUECOLOR || W < 320 || H < 240) {
+		close_screen();
+		return "unsupported screen";
+	}
+	mapped = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, screen, 0);
+	if (mapped == MAP_FAILED) {
+		close_screen();
+		return "the framebuffer can't be mapped";
+	}
+	fb = (unsigned char *)mapped + (size_t)var.yoffset * fix.line_length + (size_t)var.xoffset * (bpp / 8);
+	return NULL;
+}
+
+/* Is the screen still there to draw on? Where the graphics chip's own driver is a module (radeon), it
+ * loads after we've begun and takes the screen over from Open Firmware's framebuffer. The one we had open
+ * is then gone for good, its memory the driver's, and the new one, as large as the panel, starts black: the
+ * boot screen used to end there, with the start-up hardly begun. So this comes before any drawing: 1, it's as it
+ * was; 2, it's a new one, and everything is to be drawn again; 0, there's none just now. */
+static int keep_screen(void)
+{
+	struct fb_var_screeninfo v;
+	if (screen >= 0 && ioctl(screen, FBIOGET_VSCREENINFO, &v) == 0 &&
+	    v.xres == var.xres && v.yres == var.yres && v.bits_per_pixel == var.bits_per_pixel)
+		return 1;
+	close_screen();
+	return open_screen() ? 0 : 2;
+}
 
 static uint32_t pack(int r, int g, int b)
 {
@@ -144,6 +208,8 @@ static void rasterise(void)
 	LW = (int)ceil(MARK_W * LH / MARK_H);
 	LX = (W - LW) / 2;
 	LY = (H - LH) / 2 - H * 40 / 768;
+	free(cover);
+	free(lit);
 	cover = calloc((size_t)LW * LH, 1);
 	lit = calloc(LW, sizeof *lit);
 	float s = LH / MARK_H, *sum = calloc(LW + 1, sizeof *sum);
@@ -195,6 +261,7 @@ static void make_words(void)
 	TH = (int)(WORDS_H * s);
 	TX = (W - TW) / 2;
 	TY = LY + LH + H * 46 / 768;
+	free(text);
 	text = calloc((size_t)TW * TH, 1);
 	for (int y = 0; text && y < TH; y++) {
 		int y0 = (int)(y / s), y1 = (int)((y + 1) / s);
@@ -231,13 +298,13 @@ static void draw_words(int a) { (void)a; }
 #endif
 
 /* Called at every step: the words fade in, over 0.8 seconds, once the G4 is a third full. */
+static int words_at;            /* of 256 */
 static void fade_words(double shown)
 {
-	static int a;
-	if (a >= 256 || (!a && shown < 1 / 3.0))
+	if (words_at >= 256 || (!words_at && shown < 1 / 3.0))
 		return;
-	a += 13;
-	draw_words(a > 256 ? 256 : a);
+	words_at = words_at + 13 > 256 ? 256 : words_at + 13;
+	draw_words(words_at);
 }
 
 /* Draw logo columns [x0, x1) with the colour reaching `edge` (in pixels). */
@@ -280,6 +347,18 @@ static void draw_all(void)
 	draw_columns(0, LW, -8);
 }
 
+/* All of it, as it is with SHOWN of the G4 full: on a screen that's new to us. */
+static void draw_afresh(double shown)
+{
+	rasterise();
+	make_words();
+	draw_all();
+	if (shown > 0)
+		draw_columns(0, LW, shown * LW);
+	if (words_at)
+		draw_words(words_at);
+}
+
 /* ---- Our own console ---- */
 
 static int tty0 = -1, tty = -1, vt = 0;
@@ -319,8 +398,7 @@ static void keep_console(void)
 
 static int take_console(void)
 {
-	tty0 = open("/dev/tty0", O_RDWR | O_CLOEXEC);
-	if (tty0 < 0)
+	if (tty0 < 0 && (tty0 = open("/dev/tty0", O_RDWR | O_CLOEXEC)) < 0)
 		return -1;
 	/* A console of its own, never the first: the live CD's desktop and the
 	 * logins start there, and X starting on the splash's own console would
@@ -472,11 +550,55 @@ static int check_failed(double t)
 static volatile sig_atomic_t stop;
 static void on_signal(int sig) { (void)sig; stop = 1; }
 
-static double now(void)
+/* ---- The hand-over ----
+ *
+ * The console X runs on, for g4-dm and the Setup Assistant alike. X goes to it before anything
+ * else, and a console in text mode has its text drawn as it comes to the front. This one has none:
+ * the screen went black there, and stayed so until X and then the login window had started. In
+ * graphics mode nothing is drawn, and our last picture stays (X, started with -background none,
+ * keeps what it finds). X sets that mode itself in a moment, and sets text again when it ends. */
+#ifndef X_CONSOLE
+#define X_CONSOLE "/dev/tty7"
+#endif
+enum { X_VT = 7 };
+
+/* Let whoever asked for the screen have it. If that's X, stay until it has its console in hand (at
+ * once, as a rule). If it isn't, or X never does, that console goes back to text: a console in
+ * graphics mode that nobody looks after can't be left from the keyboard. */
+static void hand_over(void)
 {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec + ts.tv_nsec / 1e9;
+	int c = open(X_CONSOLE, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOCTTY), taken = 0;
+	struct vt_mode vm;
+	if (c >= 0)
+		ioctl(c, KDSETMODE, KD_GRAPHICS);
+	ioctl(tty, VT_RELDISP, 1);
+	if (c < 0)
+		return;
+	if (active_vt() == X_VT && fb) {        /* whole, as it's to be looked at for a while */
+		draw_columns(0, LW, LW + 8);
+		draw_words(256);
+	}
+	for (double until = now() + 30; !taken && !stop && active_vt() == X_VT && now() < until; usleep(20000))
+		taken = ioctl(c, VT_GETMODE, &vm) == 0 && vm.mode == VT_PROCESS;
+	if (!taken)
+		ioctl(c, KDSETMODE, KD_TEXT);
+	close(c);
+}
+
+/* A screen to draw on: NULL once there is one, or what's wrong with the one there is. Open Firmware
+ * leaves most Macs at 8 bits, too few for this picture, and a Radeon's own driver takes the screen
+ * over some seconds into the start-up. The console stays as it is until then. It isn't waited for
+ * once everything has started, someone has another console in front (X, say), or the disk check has
+ * given up: there's nothing to show any more. */
+static const char *wait_for_screen(void)
+{
+	int front = active_vt(), done = 0;
+	const char *wrong;
+	while ((wrong = open_screen()) && !stop && !done && active_vt() == front && !check_failed(now()) && !gone_quiet(now())) {
+		usleep(250000);
+		boot_progress(&done);
+	}
+	return wrong;
 }
 
 #ifndef SPLASH_TEST
@@ -500,25 +622,6 @@ int main(int argc, char **argv)
 			return 0;
 	}
 
-	int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-	if (fd < 0 || ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0 || ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0) {
-		fprintf(stderr, "g4-splash: no framebuffer: %s\n", strerror(errno));
-		return 1;
-	}
-	W = var.xres; H = var.yres; bpp = var.bits_per_pixel;
-	if ((bpp != 32 && bpp != 16) || fix.visual != FB_VISUAL_TRUECOLOR || W < 320 || H < 240) {
-		fprintf(stderr, "g4-splash: unsupported screen (%dx%d, %d bits)\n", W, H, bpp);
-		return 1;
-	}
-	fb = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (fb == MAP_FAILED)
-		return 1;
-	fb += (size_t)var.yoffset * fix.line_length + (size_t)var.xoffset * (bpp / 8);
-
-	if (take_console() < 0) {
-		fprintf(stderr, "g4-splash: no free console\n");
-		return 1;
-	}
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
 	signal(SIGHUP, on_signal);
@@ -528,12 +631,21 @@ int main(int argc, char **argv)
 	if (planned < 1)
 		planned = 1;
 
-	choose_colours(BOOT_COLOUR);
-	rasterise();
-	make_words();
-	draw_all();
+	tty0 = open("/dev/tty0", O_RDWR | O_CLOEXEC);
+	const char *wrong = demo ? open_screen() : wait_for_screen();
+	if (wrong) {
+		fprintf(stderr, "g4-splash: %s (%dx%d, %d bits)\n", wrong, W, H, bpp);
+		return 1;
+	}
+	if (take_console() < 0) {
+		fprintf(stderr, "g4-splash: no free console\n");
+		return 1;
+	}
 
-	double start = now(), shown = 0, finished_at = 0, installed = -1e9;
+	choose_colours(BOOT_COLOUR);
+	draw_afresh(0);
+
+	double start = now(), shown = 0, finished_at = 0, installed = -1e9, screen_at = start;
 	int show_text = 0;
 	while (!stop) {
 		int done = 0;
@@ -544,12 +656,18 @@ int main(int argc, char **argv)
 		double next = shown + (target - shown) * 0.12;
 		if (target - shown > 0.002 && next - shown < 0.002) next = shown + 0.002;
 		if (next > target) next = target;
-		if (next > shown) {
-			int a = (int)(shown * LW), b = (int)(next * LW);
-			draw_columns(a - 8, b + 9, next * LW);
-			shown = next;
+		int there = keep_screen();
+		if (there == 2)
+			draw_afresh(shown);
+		if (there) {
+			screen_at = now();
+			if (next > shown) {
+				int a = (int)(shown * LW), b = (int)(next * LW);
+				draw_columns(a - 8, b + 9, next * LW);
+				shown = next;
+			}
+			fade_words(shown);
 		}
-		fade_words(shown);
 		if (done && shown >= 0.999 && !finished_at)
 			finished_at = now();
 
@@ -557,7 +675,7 @@ int main(int argc, char **argv)
 		 * our work is done. */
 		keep_console();
 		if (release_asked) {
-			ioctl(tty, VT_RELDISP, 1);
+			hand_over();
 			break;
 		}
 		/* Someone else took the screen: our work is done. */
@@ -570,8 +688,9 @@ int main(int argc, char **argv)
 			if (c == 27) { show_text = 1; stop = 1; }
 		if (demo && finished_at && now() - finished_at > 1.5)
 			break;
-		/* The disk needs a person: the messages, at once. */
-		if (check_failed(now())) {
+		/* The disk needs a person: the messages, at once. (Nor is there a picture to keep if the graphics
+		 * driver took the screen and gave none back.) */
+		if (check_failed(now()) || now() - screen_at > 30) {
 			show_text = 1;
 			break;
 		}
