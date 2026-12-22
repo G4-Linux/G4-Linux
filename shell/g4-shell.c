@@ -941,7 +941,7 @@ static gboolean item_matches(Item *it, const char *s)
 	return FALSE;
 }
 
-/* WM_WINDOW_ROLE: how one terminal (--role=claude) differs from another. */
+/* WM_WINDOW_ROLE: how one terminal (--role=weechat) differs from another. */
 static char *window_role(Window w)
 {
 	Atom type;

@@ -192,7 +192,7 @@ static void cycle(int dir, bool by_class, Time t)
 			continue;
 		if (c->type != T_NORMAL && c->type != T_DIALOG && c->type != T_UTILITY && c->type != T_TOOLBAR)
 			continue;
-		/* (The program as the Dock sees it: Claude's windows apart from Terminal's.) */
+		/* (The program as the Dock sees it: WeeChat's windows apart from Terminal's.) */
 		if (by_class && strcmp(app_key(c), app_key(active)))
 			continue;
 		list[n++] = c;
@@ -233,7 +233,7 @@ static void zoom(Client *c)
 }
 
 /* Hide the program: all its windows into the Dock (as the menu bar's Hide does); its
- * program as the Dock sees it (apps.c), so hiding Claude leaves Terminal. A window that
+ * program as the Dock sees it (apps.c), so hiding WeeChat leaves Terminal. A window that
  * isn't one of a program's (a panel): just it. */
 static void hide_program(Client *c)
 {

@@ -2777,10 +2777,25 @@ def switcher(s):
     return None
 
 
+def own_dock(name=None, role=None):
+    """A Dock list of somebody's own (their g4linux/dock.conf): G4 Linux's, and after it NAME, a program in a
+    terminal whose windows have the role ROLE, as the App Store's WeeChat has. Without NAME: no such list."""
+    cache = os.environ.get('G4WM_CACHE')         # (the G4 build's HOME is in its chroot)
+    conf = os.path.join(os.path.dirname(cache), '.config') if cache else os.environ.get('XDG_CONFIG_HOME', os.path.join(T, 'config'))
+    f = os.path.join(conf, 'g4linux', 'dock.conf')
+    if name:
+        ours = open(os.path.join(os.environ.get('G4_ROOT') or '/', 'usr/share/g4linux/shell/dock.conf'), encoding='utf-8').read()
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, 'w', encoding='utf-8') as out:
+            out.write('%s\n[%s]\nIcon=terminal\nExec=g4-terminal --role=%s\nMatch=%s;\n' % (ours, name, role, role))
+    elif os.path.exists(f):
+        os.remove(f)
+
+
 def t_switcher(s):
     """Command-Tab: the switcher, in the middle of the screen, an icon for each program as
-    the Dock has them (G4 Linux's Files, Terminal and Text; Claude, a terminal with the
-    role "claude", apart from Terminal), the one in front first, the one before chosen;
+    the Dock has them (G4 Linux's Files, Terminal and Text; WeeChat, a terminal with the
+    role "weechat", apart from Terminal), the one in front first, the one before chosen;
     shown in under 100 ms. Tab, Shift-Tab, the arrows and the pointer choose; letting go
     of Command brings the chosen program forward; Escape changes nothing; a quick
     Command-Tab goes to the one before; Command-H hides the chosen one (chosen again,
@@ -2789,14 +2804,14 @@ def t_switcher(s):
     f = open_app(s, 'Files')
     t = open_app(s, 'Terminal')
     x = open_app(s, 'Text')
-    cl = s.make('g4-terminal', 500, 300, cls='Terminal', props={'WM_WINDOW_ROLE': (Xatom.STRING, 8, b'claude')})
-    check(wait_for(lambda: s.active() == cl), 'Claude in front')
+    cl = s.make('g4-terminal', 500, 300, cls='Terminal', props={'WM_WINDOW_ROLE': (Xatom.STRING, 8, b'weechat')})
+    check(wait_for(lambda: s.active() == cl), 'WeeChat in front')
     time.sleep(0.5)
     xdo('keydown', 'super')
     xdo('key', 'Tab')
     check(wait_for(lambda: switcher(s) is not None and switcher(s)['us'] > 0), 'the switcher shows')
     sw = switcher(s)
-    check([a[0] for a in sw['apps']] == [cl, x, t, f], 'Claude, Text, Terminal, Files: %r' %
+    check([a[0] for a in sw['apps']] == [cl, x, t, f], 'WeeChat, Text, Terminal, Files: %r' %
           [hex(a[0]) for a in sw['apps']])
     check(sw['sel'] == 1, 'the one before chosen: %d' % sw['sel'])
     px, py, pw, ph = sw['rect']
@@ -2814,9 +2829,9 @@ def t_switcher(s):
     xdo('keyup', 'super')
     check(wait_for(lambda: switcher(s) is None), 'Command let go: gone')
     check(wait_for(lambda: s.active() == t), 'Terminal in front')
-    # A quick Command-Tab: the one before (Claude), no panel.
+    # A quick Command-Tab: the one before (WeeChat), no panel.
     xdo('key', 'super+Tab')
-    check(wait_for(lambda: s.active() == cl), 'a quick Command-Tab: back to Claude')
+    check(wait_for(lambda: s.active() == cl), 'a quick Command-Tab: back to WeeChat')
     check(switcher(s) is None, 'and no panel left')
     # Escape: nothing changes.
     xdo('keydown', 'super')
@@ -2826,7 +2841,7 @@ def t_switcher(s):
     check(wait_for(lambda: switcher(s) is None), 'Escape: gone')
     xdo('keyup', 'super')
     time.sleep(0.3)
-    check(s.active() == cl, 'and Claude still in front')
+    check(s.active() == cl, 'and WeeChat still in front')
     # Command-H on the chosen (Terminal): hidden; chosen later, back.
     xdo('keydown', 'super')
     xdo('key', 'Tab')
@@ -2872,7 +2887,7 @@ def t_switcher(s):
 
 def t_switcher_windows(s):
     """The chosen program's windows all come forward, the one last used in front; the
-    others' stay behind. Command-` goes round the program's own windows (Claude's, not
+    others' stay behind. Command-` goes round the program's own windows (WeeChat's, not
     Terminal's, though they share a WM_CLASS)."""
     a1 = s.make('Alpha One', 300, 200, cls='Alpha')
     b = s.make('Beta', 300, 200, cls='Beta')
@@ -2893,14 +2908,17 @@ def t_switcher_windows(s):
           'both Alpha windows above Beta and Gamma, Two on top: %r' % [hex(w) for w in st])
     xdo('key', 'super+grave')
     check(wait_for(lambda: s.active() == a1), "Command-`: Alpha's other window")
-    # Claude (a terminal with the role "claude") and Terminal share a WM_CLASS, but they're
-    # two programs, as in the Dock: Command-` in Claude stays in Claude.
+    # WeeChat (a terminal with the role "weechat") and Terminal share a WM_CLASS, but they're
+    # two programs, as in the Dock: Command-` in WeeChat stays in WeeChat.
     tm = s.make('g4-terminal', 300, 200, cls='Terminal')
-    cl = s.make('g4-terminal', 300, 200, cls='Terminal', props={'WM_WINDOW_ROLE': (Xatom.STRING, 8, b'claude')})
-    check(wait_for(lambda: s.active() == cl), 'Claude in front')
+    cl = s.make('g4-terminal', 300, 200, cls='Terminal', props={'WM_WINDOW_ROLE': (Xatom.STRING, 8, b'weechat')})
+    check(wait_for(lambda: s.active() == cl), 'WeeChat in front')
     xdo('key', 'super+grave')
     time.sleep(0.5)
-    check(s.active() == cl, "Command-` in Claude: not into Terminal's window (%x)" % s.active())
+    check(s.active() == cl, "Command-` in WeeChat: not into Terminal's window (%x)" % s.active())
+
+
+t_switcher.dock = t_switcher_windows.dock = ('WeeChat', 'weechat')     # (a Dock list of its own: own_dock)
 
 
 def fq_window(s):
@@ -3486,6 +3504,7 @@ def main():
             s.start_x()
             with open(os.path.join(T, 'wm.log'), 'a') as f:
                 f.write('\n===== %s =====\n' % name)
+            own_dock(*getattr(t, 'dock', ()))       # (g4-wm reads it as it starts)
             s.start_wm()
             t(s)
             if s.wm and s.wm.poll() is not None and t not in (t_exit,):
@@ -3501,6 +3520,7 @@ def main():
                 s.stop()
             except Exception:
                 pass
+            own_dock()
         reps = sanitizer_reports()
         if reps:
             ok = False

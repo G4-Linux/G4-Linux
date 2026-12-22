@@ -3,7 +3,7 @@
  *
  * A window's program is what the Dock shows it as. Its dock.conf entry if one matches
  * (Match: the window's role, then its WM_CLASS name, then its class, as g4-shell looks;
- * so Claude, a g4-terminal with the role "claude", is Claude, not Terminal); else its
+ * so WeeChat, a g4-terminal with the role "weechat", can be itself, not Terminal); else its
  * Applications entry's name and icon (by its WM_CLASS name or class, the reverse-DNS
  * way too: org.xfce.mousepad is mousepad); else its class. Its icon: the Dock's picture
  * (/usr/share/g4linux/icons/{mac,dock,apps}/NAME.png), else the one the window gives

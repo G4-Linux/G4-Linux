@@ -150,7 +150,7 @@ static void learn_dir(const char *dir)
 		/* A launcher names a program only if it is that program's own: it runs the
 		 * program alone, or says the program's windows are its (StartupWMClass). One
 		 * that runs it to do something else ("g4-shell --open update" is Software
-		 * Update; "g4-terminal -x claude-g4" is Claude) never lends its name. */
+		 * Update; "g4-terminal -x weechat" is WeeChat) never lends its name. */
 		int args = 0;
 		g_autofree char *prog = program_of(exec, &args);
 		g_autofree char *low = wmclass ? g_ascii_strdown(wmclass, -1) : NULL;
