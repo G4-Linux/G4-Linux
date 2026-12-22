@@ -129,6 +129,14 @@ static void on_changed(Source *s, guint from, gpointer data)
 	}
 }
 
+/* Before a log is opened, or opened again: the rows on the screen are of the messages that go. */
+static void no_rows(Win *w)
+{
+	if (w->rows)
+		g_array_set_size(w->rows, 0);
+	logview_set(w->view, NULL, NULL);
+}
+
 static void choose(Win *w, Source *s)
 {
 	if (w->cur == s)
@@ -141,9 +149,7 @@ static void choose(Win *w, Source *s)
 	s->changed = on_changed;
 	s->data = w;
 	s->cleared = 0;
-	if (w->rows)
-		g_array_set_size(w->rows, 0);
-	logview_set(w->view, NULL, NULL);
+	no_rows(w);
 	source_open(s);
 	refresh(w);
 }
@@ -195,6 +201,7 @@ static void on_reload(GtkButton *b, Win *w)
 	(void)b;
 	if (!w->cur)
 		return;
+	no_rows(w);
 	if (w->cur->elevated)
 		source_unlock(w->cur);
 	else

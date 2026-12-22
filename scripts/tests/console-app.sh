@@ -59,6 +59,17 @@ kill $APP; wait $APP 2> /dev/null
 
 printf 'one\ntwo error: no\nthree\n' > "$T/Sent by Mere.log"; run checked "$T/Sent by Mere.log"; to 'Console (3 messages)'
 ok "a log given to it is opened" 'seen "Console (3 messages)"'; import -window root "$T/given.png"
+kill $APP; wait $APP 2> /dev/null
+
+write 0 60000 "$T/big.log"; run checked "$T/big.log"; to 'Console ('; sleep 1
+xdotool mousemove --window "$(win 'Console (')" 500 250 click 1; sleep .5
+for i in $(seq 20); do kill -0 $APP 2> /dev/null || break; xdotool key ctrl+r Up Down; sleep .2; done; sleep 3
+ok "Reload, and another message chosen before it's read again: still running" 'kill -0 $APP && seen "Console ([1-9][0-9],?[0-9]* messages)"'
+kill $APP 2> /dev/null; wait $APP 2> /dev/null
+
+# a line that isn't UTF-8, in the log that Console's own complaints would go to
+printf "player: can't open Caf\351.ogg\nlater\n" > "$L"; (exec "$T/checked/g4-console" >> "$L" 2>&1) & APP=$!; pids+=($APP); to 'Console ('; sleep 5
+ok "a line that isn't UTF-8 is shown, and nothing is said of it" '[ $(grep -ac "" "$L") -le 4 ] && ! grep -aq "UTF-8" "$L"'; tail -n +3 "$L" | head -3
 kill $APP; wait $APP 2> /dev/null; run checked "$T/isn't.log"; sleep 1
 for i in $(seq 80); do [ -n "$(xdotool search --onlyvisible --name . 2> /dev/null | sed -n 2p)" ] && break; sleep .25; done; sleep 1; import -window root "$T/gone.png"
 ok "one that isn't there: still running, and nothing for the sanitizers to say" 'kill -0 $APP && ! grep -qE "ERROR|runtime error|CRITICAL" "$T/app.log"'

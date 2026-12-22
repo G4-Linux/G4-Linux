@@ -138,6 +138,13 @@ static void add_line(GByteArray *text, GArray *entries, const char *line, gsize 
 	for (gsize i = 0; i < len; i++)
 		if (text->data[e.start + i] < 0x20)
 			text->data[e.start + i] = ' ';
+	/* (what isn't UTF-8 is shown as not known: GTK would say so each time it's drawn, in the session's log, which may be this one) */
+	if (!g_utf8_validate((const char *)text->data + e.start, (gssize)len, NULL)) {
+		g_autofree char *known = g_utf8_make_valid((const char *)text->data + e.start, (gssize)len);
+		g_byte_array_set_size(text, e.start);
+		e.len = (guint32)strlen(known);
+		g_byte_array_append(text, (const guint8 *)known, e.len);
+	}
 	parse_line((const char *)text->data + e.start, e.len, &e);
 	if (level)
 		e.level = level;
