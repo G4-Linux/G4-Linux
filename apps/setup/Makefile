@@ -23,6 +23,8 @@ all: g4-installer g4-setup-assistant
 %.o: %.c setup-ui.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(GTK_CFLAGS) -c -o $@ $<
 
+assistant.o: bring.h
+
 g4-installer: installer.o setup-ui.o
 	$(CC) $(WARN) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(GTK_LIBS)
 

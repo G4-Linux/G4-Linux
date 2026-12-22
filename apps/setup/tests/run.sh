@@ -9,6 +9,7 @@
 #   apps/setup/tests/run.sh build            compile both into /tmp/g4setup/build
 #   apps/setup/tests/run.sh shots [SIZES]    every screen at each size (default 1024x768
 #                                            1280x854 1440x900) -> out/setup/SIZE/*.png
+#   apps/setup/tests/run.sh bring [SIZE]     only the page for files from a backup -> out/setup/bring/*.png
 #   apps/setup/tests/run.sh flow             each walked through with the keyboard, as a
 #                                            person would, checking what it asked for
 # Run in the VM: bin/forge run apps/setup/tests/run.sh build
@@ -212,6 +213,30 @@ assistant_shots() {   # assistant_shots SIZE DIR
 	group_stop "$WM"; WM=
 }
 
+bring_shots() {   # bring_shots SIZE DIR: files from a backup (tests/fake-backup in g4-backup's place)
+	local size=$1 d=$2 log=$T/assistant.log w=${1%x*} h=${1#*x} ch m
+	ch=$(( h * 76 / 100 )); [ $ch -lt 560 ] && ch=560; [ $ch -gt 640 ] && ch=640
+	export G4_SETUP_BACKUP=$SRC/tests/fake-backup FAKE_BACKUP=$T/backup; mkdir -p $T/backup
+	xstart "$size"
+	for m in "" small pulled lost; do
+		echo "$m" > $T/backup/mode; : > $T/backup/asked
+		G4_SETUP_DRY=1 setsid $B/g4-setup-assistant --system --page bring > $log 2>&1 < /dev/null & APP=$!
+		page_is $log bring 20; sleep 3; [ -n "$m" ] || shot $d/a17-bring.png
+		xdotool mousemove $(( w / 2 )) $(( (h - ch) / 2 + 280 )) click 1; sleep .8     # (the list's second row)
+		continue_btn $w $h
+		if [ "$m" = small ]; then sleep 2; shot $d/a18-bring-no-room.png; stop; continue; fi
+		page_is $log account 20; sleep 1; [ -n "$m" ] || shot $d/a19-account-from-the-backup.png
+		xdotool key Tab Tab; xdotool type --delay 15 'tasman27'; xdotool key Tab; xdotool type --delay 15 'tasman27'; xdotool key Return
+		case "$m" in
+		pulled) page_is $log making 10; sleep 12; shot $d/a20-bring-pulled-out.png ;;
+		lost) page_is $log ready 30; sleep 1; shot $d/a21-bring-not-all.png ;;
+		*) page_is $log making 10; sleep .6; shot $d/a22-bringing.png ;;
+		esac
+		stop
+	done
+	unset G4_SETUP_BACKUP
+}
+
 case "${1:-}" in
 build)
 	rm -rf $B && mkdir -p $B && cp -a $SRC/. $B/ && cd $B || exit 1
@@ -230,9 +255,12 @@ shots)
 		pretend
 		installer_shots "$size" "$d"
 		assistant_shots "$size" "$d"
+		bring_shots "$size" "$d"
 	done
 	group_stop "$XV" ;;
+bring)
+	mkdir -p "$OUT/bring"; pretend; bring_shots "${2:-1024x768}" "$OUT/bring"; group_stop "$XV" ;;
 flow)
 	"$SRC/tests/flow.sh" ;;
-*) sed -n '3,16p' "$0" ;;
+*) sed -n '3,17p' "$0" ;;
 esac

@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# In g4-backup's place for the Setup Assistant's "Bring Your Files" (tests/flow.sh). How it goes is in the file
+# $FAKE_BACKUP/mode (none, small, gone, pulled, taken, other, lost, or nothing: all well); what it was asked goes in $FAKE_BACKUP/asked.
+D=${FAKE_BACKUP:?}; m=$(cat "$D/mode" 2>/dev/null); echo "$*" >> "$D/asked"
+u=ab0c1d2e-3f40-4152-8637-48596a7b8c9d
+case "$1" in
+scan)
+	echo "g4-backup scan 1"
+	[ "$m" = none ] && exit 0
+	printf '\nkind=backup\ndisk=%s\nlabel=Spare Disk\nmac=powerbook-1a2b3c4d\nmac-name=PowerBook\nlogin=aroha\nname=Aroha Ng\\304\\201ta\ntime=1797800000\n\n' $u
+	printf 'kind=copy\ndisk=1234-ABCD\nlabel=HOLIDAY\npath=Old Mac/home/aroha\nlogin=aroha\nname=\ntime=0\n\n' ;;
+import)
+	[ "$2" = --none ] && exit 0
+	if [ "$2" = --measure ]; then
+		[ "$m" = gone ] && exit 5
+		printf 'need 41200000000\nfiles 91000\nfree %s\n' "$([ "$m" = small ] && echo 18000000000 || echo 60000000000)"
+		[ "$m" = small ] && exit 8
+		exit 0
+	fi
+	[ "$m" = taken ] && { : > "$D/mode"; exit 6; }
+	[ "$m" = other ] && [ "$2" = copy ] && echo "aside Brought Before"
+	for i in 0.1 0.62; do echo "progress $i"; sleep .5; done
+	[ "$m" = pulled ] && { : > "$D/mode"; exit 5; }
+	[ "$m" = other ] && [ "$2" = backup ] && exit 5
+	echo checking; sleep .3
+	[ "$m" = lost ] && { echo unseen; echo "lost 3"; exit 7; }
+	echo "lost 0" ;;
+esac

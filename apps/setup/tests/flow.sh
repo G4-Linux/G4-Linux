@@ -227,6 +227,60 @@ check "Continue on the last page hands the first session to g4-dm (once, through
 check "Continue on the last page ends it (the login window next)" bash -c "! pgrep -f '^$B/g4-setup-assistant' >/dev/null"
 stop
 
+echo "== Bring Your Files From a Backup (tests/fake-backup in g4-backup's place)"
+export G4_SETUP_BACKUP=$SRC/tests/fake-backup FAKE_BACKUP=$T/backup
+mkdir -p $T/backup
+at() { test "$(grep '^page: ' $LOG | tail -n 1)" = "page: $1"; }
+asked() { for _ in $(seq 100); do grep -q -- "$1" $T/backup/asked && return 0; sleep .1; done; return 1; }
+bring() {   # bring MODE: the page, with what's found on the disks in its list
+	stop; echo "$1" > $T/backup/mode; : > $T/backup/asked
+	G4_SETUP_DRY=1 setsid $B/g4-setup-assistant --system --page bring > $LOG 2>&1 < /dev/null & APP=$!
+	page_is $LOG bring 20; asked scan; sleep 3
+}
+aroha() { xdotool mousemove 500 372 click 1; sleep .5; continue_btn 1024 768; }     # (the list's second row)
+account() {
+	page_is $LOG account 20; sleep .6
+	xdotool key Tab Tab; xdotool type --delay 15 'kauri27'; xdotool key Tab; xdotool type --delay 15 'kauri27'; xdotool key Return
+}
+FROM="backup ab0c1d2e-3f40-4152-8637-48596a7b8c9d powerbook-1a2b3c4d latest aroha"
+bring none; continue_btn 1024 768
+check "No disk with files on it: Continue goes straight on" page_is $LOG account 20
+bring ""; continue_btn 1024 768
+check "Don't bring anything is what's chosen until something else is" page_is $LOG account 20
+check "...and nothing is asked for" bash -c "! grep -q import $T/backup/asked"
+bring small; aroha; asked measure; sleep 2
+check "Too little space: it stays there" at bring
+bring gone; aroha; asked measure; sleep 2
+check "The disk has gone: it stays there" at bring
+bring ""; aroha
+check "Aroha's files: how much there is, first" asked "^import --measure $FROM -$"
+account; page_is $LOG ready 30
+check "...then they're brought into the account made (its name is the backup's, until another is typed)" asked "^import $FROM aroha$"
+bring lost; aroha; account
+check "Some couldn't be brought: Ready all the same" page_is $LOG ready 30
+bring pulled; aroha; account; asked "^import $FROM aroha$"; sleep 4
+check "The disk pulled out: it stays, to try again" at making
+xdotool mousemove 512 437 click 1
+check "...and Try Again finishes it" page_is $LOG ready 30
+check "...having asked for them twice" test "$(grep -c "^import $FROM aroha$" $T/backup/asked)" = 2
+bring pulled; aroha; account; asked "^import $FROM aroha$"; sleep 4
+xdotool mousemove 512 505 click 1
+check "Go On Without Them: Ready" page_is $LOG ready 30
+check "...without asking again" test "$(grep -c "^import $FROM aroha$" $T/backup/asked)" = 1
+check "...and g4-backup is told that it's over" asked "^import --none aroha$"
+bring other; aroha; account; asked "^import $FROM aroha$"; sleep 4
+xdotool mousemove 512 471 click 1
+check "Choose Other Files: back to the page with the disks" page_is $LOG bring 20
+sleep 3; xdotool mousemove 500 432 click 1; sleep .5; continue_btn 1024 768      # (the third row: the copy)
+check "...another's are brought, into the same account" asked "^import copy 1234-ABCD Old Mac/home/aroha aroha$"
+check "...which isn't asked about again" page_is $LOG ready 30
+check "...nor made again" test "$(grep -c 'would run: useradd' $LOG)" = 1
+bring other; aroha; account; asked "^import $FROM aroha$"; sleep 4
+xdotool mousemove 512 471 click 1; page_is $LOG bring 20; sleep 3; xdotool mousemove 500 312 click 1; sleep .5; continue_btn 1024 768
+check "...or none after all" asked "^import --none aroha$"
+check "...and it goes on" page_is $LOG ready 30
+stop; unset G4_SETUP_BACKUP
+
 echo "== The Setup Assistant, after the welcome film"
 rm -rf $T/config/g4linux; mkdir -p $T/config/g4linux
 start=$(date +%s%N)

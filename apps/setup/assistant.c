@@ -9,7 +9,8 @@
  *                 account (/etc/g4linux/setup-pending; the g4-setup-assistant service
  *                 runs it in an X server of its own). Language; Welcome; Country or Region (the
  *                 language's formats and the time zone); Keyboard (the kind this Mac has,
- *                 read from it); Wi-Fi (iwd); the account (name, picture, password). Then
+ *                 read from it); Wi-Fi (iwd); files from a backup or a copy of a
+ *                 home folder, on a disk (bring.h); the account (name, picture, password). Then
  *                 it makes the account, and the login keychain from its password, sets the
  *                 keyboard, time zone, formats and computer name, and hands the new
  *                 account's first session straight to g4-dm (no second login: see
@@ -981,6 +982,12 @@ static void wifi_shown(void)
 static gboolean wifi_wanted(void) { return system_mode || !online(); }
 
 /* ===================================================================== */
+/* Bring your files from a backup (--system)                              */
+
+static gboolean say_idle(gpointer u);
+#include "bring.h"
+
+/* ===================================================================== */
 /* The account (--system)                                                 */
 
 static const double COLOURS[6][6] = {     /* the login window's circles: top and bottom colours */
@@ -1187,7 +1194,22 @@ static GtkWidget *build_account(void)
 
 static void account_shown(void)
 {
+	/* Whose files are coming: most likely whose Mac this is. (Another name is as good.) */
+	if (bring && !*gtk_entry_get_text(GTK_ENTRY(full_entry)) && g_utf8_validate(bring->name, -1, NULL) && *bring->name) {
+		gtk_entry_set_text(GTK_ENTRY(full_entry), bring->name);
+		if (g_regex_match_simple("^[a-z_][a-z0-9_-]{0,31}$", bring->login, 0, 0))
+			gtk_entry_set_text(GTK_ENTRY(login_entry), bring->login);
+	}
 	gtk_widget_grab_focus(full_entry);
+}
+
+/* The account the assistant itself made, before it was cut short (bringing files can take an hour, and a power cut
+ * in that isn't a reason to be told the name is taken) */
+#define MADE "/var/lib/g4linux/setup-account"
+static gboolean made_before(const char *login)
+{
+	g_autofree char *f = sui_sys(MADE), *t = NULL;
+	return g_file_get_contents(f, &t, NULL, NULL) && !strcmp(g_strstrip(t), login);
 }
 
 static gboolean account_leave(void)
@@ -1203,7 +1225,7 @@ static gboolean account_leave(void)
 		why = _("Your name can't have a colon or a comma in it.");
 	else if (!ok_login)
 		why = _("Use lower-case letters and digits for the account name, starting with a letter."), gtk_widget_grab_focus(login_entry);
-	else if (!strcmp(login, "root") || !strcmp(login, "live") || (!dry && getpwnam(login)))
+	else if (!strcmp(login, "root") || !strcmp(login, "live") || (!dry && getpwnam(login) && !made_before(login)))
 		why = _("That account name is taken: choose another."), gtk_widget_grab_focus(login_entry);
 	else if (strlen(pw) < 4)
 		why = _("Choose a password of at least 4 characters."), gtk_widget_grab_focus(pw_entry);
@@ -1232,6 +1254,9 @@ static gboolean account_leave(void)
 
 static GtkWidget *making_spinner, *making_label, *making_error, *making_retry;
 static gboolean making_busy, made;
+static GtkWidget *making_without, *making_other;
+static gboolean bring_other;                    /* other files are being chosen, for the account that's made */
+static gboolean bring_failed, bring_skipped;    /* the files couldn't be brought; go on without them */
 
 /* A square from the middle of the picture, 256 pixels, as PNG. */
 static gboolean face_png(const char *file, char **out, gsize *len)
@@ -1426,8 +1451,11 @@ static gboolean make_steps(char **errp)
 	g_autofree char *gl = g_string_free(groups, FALSE);
 	const char *add[] = {"useradd", "-m", "-c", acct_full, "-G", gl, "-s", "/bin/bash", acct_login, NULL};
 	/* (made already, by a try that stopped later on: the rest is done again) */
-	if ((dry || !getpwnam(acct_login)) && !run(add, NULL, &err))
+	gboolean there = !dry && getpwnam(acct_login);
+	if (!there && !(dry && bring_tried) && !run(add, NULL, &err))
 		return FALSE;
+	g_autofree char *made_file = sui_sys(MADE), *made_line = g_strdup_printf("%s\n", acct_login);
+	write_as(made_file, made_line, strlen(made_line), 0644, 0, 0);
 	g_autofree char *pwline = g_strdup_printf("%s:%s\n", acct_login, acct_pw), *rootline = g_strdup_printf("root:%s\n", acct_pw);
 	const char *chpw[] = {"chpasswd", NULL};
 	gboolean pw_ok = run(chpw, pwline, &err);
@@ -1470,6 +1498,18 @@ static gboolean make_steps(char **errp)
 	}
 	write_as(marker, mk, strlen(mk), 0644, uid, gid);
 
+	/* Their files, last of what's done as root: from here on the home folder is as the backup's disk has it
+	 * (.config may be a link to anywhere), and nothing but the person themselves writes in it. */
+	if (bring && !bring_skipped) {
+		SAY(_("Bringing your files…"));
+		if (!bring_now(acct_login, &err)) {
+			bring_failed = TRUE;
+			return FALSE;
+		}
+	} else if (bring_tried || there) {
+		bring_none(acct_login);
+	}
+
 	SAY(_("Setting up your login passwords…"));
 	g_autofree char *kc_err = NULL;
 	if (!make_keychain(pw, acct_pw, &kc_err))
@@ -1482,6 +1522,7 @@ static gboolean make_steps(char **errp)
 	else {
 		g_unlink(pending);
 		g_unlink(link);
+		g_unlink(made_file);
 	}
 	return TRUE;
 #undef err
@@ -1506,7 +1547,9 @@ static void on_made(GObject *src, GAsyncResult *res, gpointer u)
 	making_busy = FALSE;
 	gtk_spinner_stop(GTK_SPINNER(making_spinner));
 	if (!g_task_propagate_boolean(G_TASK(res), &e)) {
-		gtk_label_set_text(GTK_LABEL(making_label), _("Your account couldn't be made."));
+		gtk_label_set_text(GTK_LABEL(making_label), bring_failed ? _("Your account is made, but your files aren’t all in it.") : _("Your account couldn't be made."));
+		gtk_widget_set_visible(making_without, bring_failed);
+		gtk_widget_set_visible(making_other, bring_failed);
 		show_error(making_error, e->message);
 		gtk_widget_show(making_retry);
 		return;
@@ -1522,10 +1565,34 @@ static void make_start(void)
 	making_busy = TRUE;
 	show_error(making_error, NULL);
 	gtk_widget_hide(making_retry);
+	gtk_widget_hide(making_without);
+	gtk_widget_hide(making_other);
+	bring_failed = FALSE;
 	gtk_spinner_start(GTK_SPINNER(making_spinner));
 	GTask *t = g_task_new(NULL, NULL, on_made, NULL);
 	g_task_run_in_thread(t, make_all);
 	g_object_unref(t);
+}
+
+static void make_without(void)
+{
+	bring_skipped = TRUE;
+	make_start();
+}
+
+/* Back to the page with the disks, and from there straight here again: the account's made. */
+static void make_other(void)
+{
+	bring_skipped = FALSE;
+	bring_other = TRUE;
+	for (int i = 0; i < n_pages; i++)
+		if (!strcmp(pages[i].id, "bring"))
+			go_to(i, -1);
+}
+
+static gboolean account_wanted(void)
+{
+	return !bring_other;
 }
 
 static GtkWidget *build_making(void)
@@ -1546,6 +1613,14 @@ static GtkWidget *build_making(void)
 	gtk_widget_set_halign(making_retry, GTK_ALIGN_CENTER);
 	gtk_widget_set_no_show_all(making_retry, TRUE);
 	gtk_box_pack_start(GTK_BOX(p), making_retry, FALSE, FALSE, 0);
+	making_other = sui_button(_("Choose Other Files…"), NULL, G_CALLBACK(make_other), NULL);
+	gtk_widget_set_halign(making_other, GTK_ALIGN_CENTER);
+	gtk_widget_set_no_show_all(making_other, TRUE);
+	gtk_box_pack_start(GTK_BOX(p), making_other, FALSE, FALSE, 0);
+	making_without = sui_button(_("Go On Without Them"), NULL, G_CALLBACK(make_without), NULL);
+	gtk_widget_set_halign(making_without, GTK_ALIGN_CENTER);
+	gtk_widget_set_no_show_all(making_without, TRUE);
+	gtk_box_pack_start(GTK_BOX(p), making_without, FALSE, FALSE, 0);
 	return p;
 }
 
@@ -1557,6 +1632,7 @@ static void making_shown(void)
 /* ===================================================================== */
 /* Ready (--system): over to the login window                            */
 
+static GtkWidget *ready_lost;
 static GtkWidget *build_ready(void)
 {
 	const char *kind = sui_machine()->kind;
@@ -1566,7 +1642,18 @@ static GtkWidget *build_ready(void)
 				_("G4 Linux welcomes you next, then helps you choose how it looks."));
 	gtk_widget_set_valign(p, GTK_ALIGN_CENTER);
 	gtk_widget_set_vexpand(p, TRUE);
+	ready_lost = sui_label("", "gs-subtitle", .5, 60);
+	gtk_widget_set_no_show_all(ready_lost, TRUE);
+	gtk_box_pack_start(GTK_BOX(p), ready_lost, FALSE, FALSE, 0);
 	return p;
+}
+
+static void ready_shown(void)
+{
+	if (bring_lost) {
+		gtk_label_set_text(GTK_LABEL(ready_lost), bring_lost);
+		gtk_widget_show(ready_lost);
+	}
 }
 
 /* ===================================================================== */
@@ -2249,6 +2336,8 @@ static void next_page(void)
 
 static void prev_page(void)
 {
+	if (cur >= 0 && !strcmp(pages[cur].id, "bring"))
+		bring_cancel();
 	for (int i = cur - 1; i >= 0; i--)
 		if ((!pages[i].wanted || pages[i].wanted()) && strcmp(pages[i].id, "making")) {
 			go_to(i, -1);
@@ -2305,9 +2394,10 @@ static Page SYSTEM_PAGES[] = {
 	{"region", build_region, region_shown, NULL, NULL, NULL, NULL},
 	{"keyboard", build_keyboard, keyboard_shown, NULL, NULL, NULL, NULL},
 	{"wifi", build_wifi, wifi_shown, NULL, NULL, NULL, NULL},
-	{"account", build_account, account_shown, account_leave, NULL, NULL, NULL},
+	{"bring", build_bring, bring_shown, bring_leave, bring_possible, NULL, NULL},
+	{"account", build_account, account_shown, account_leave, account_wanted, NULL, NULL},
 	{"making", build_making, making_shown, NULL, NULL, NULL, NULL},
-	{"ready", build_ready, NULL, NULL, NULL, N_("Continue"), NULL},
+	{"ready", build_ready, ready_shown, NULL, NULL, N_("Continue"), NULL},
 };
 
 static Page USER_PAGES[] = {
