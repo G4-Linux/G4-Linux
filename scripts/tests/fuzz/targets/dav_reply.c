@@ -21,15 +21,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	DavKind k = data[0] & 1 ? DAV_CARDDAV : DAV_CALDAV;
 	int n = 0;
 	switch (data[0] / 2 % 4) {
-	case 0: {
+	case 0:
+	case 1: {               /* (1 was a question that isn't asked any more: the seeds keep their numbers) */
 		GPtrArray *f = dav_discover(c, k, &e);
 		if (f)
 			g_ptr_array_unref(f);
-		break;
-	}
-	case 1: {
-		DavCollection *d = dav_collection_info(c, "https://dav.example/c/x/", &e);
-		dav_collection_free(d);
 		break;
 	}
 	case 2: {

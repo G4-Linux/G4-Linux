@@ -21,7 +21,9 @@ case "$*" in
 *--depclean*loose) trap 'echo interrupted; exit 130' INT; sleep .8 & wait $!; rmdir /var/db/pkg/x-a/loose-1.0; echo '>>> Unmerging (1 of 1) x-a/loose-1.0...' ;;
 esac
 E
-chmod +x /var/bin/emerge
+# (the checked list of packages, which Software Update keeps)
+printf '#!/bin/sh\necho /var/cache/g4linux/Packages\n' > /var/bin/g4-update
+chmod +x /var/bin/emerge /var/bin/g4-update
 f=0; ok() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; sed 's/^/      /' /var/out; f=1; fi; }
 for w in "" --watched; do
 	mkdir -p /var/db/pkg/x-a/loose-1.0; printf 'x-a/kept\nx-a/loose\n' > /var/lib/portage/world

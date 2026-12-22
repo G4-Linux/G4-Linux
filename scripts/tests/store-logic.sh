@@ -47,6 +47,7 @@ W=$(sed -n "/^WATCH='/,/^'/p" "$S/installer/g4" | sed "1s/^WATCH='//; \$d")
 t() { : > began; : > ended; }; n() { wc -l < "$1"; }
 t; sleep 6 | python3 -c "$W" ./emerge > o; ok "Left alone: all three, exit 0" '[ ${PIPESTATUS[1]:-0} = 0 ] && [ $(n ended) = 3 ]'
 t; (sleep .2; echo stop; sleep 1) | python3 -c "$W" ./emerge > o; c=${PIPESTATUS[1]}; ok "Stopped while downloading: none, exit 130" '[ $c = 130 ] && [ $(n began) = 0 ]'
-t; (sleep .9; echo stop; sleep 2) | python3 -c "$W" ./emerge > o; c=${PIPESTATUS[1]}; ok "Stopped while the first goes in: that one whole, no more" '[ $c = 130 ] && [ $(n began) = 1 ] && [ $(n ended) = 1 ]'
+# (when it has begun, however long that took: on a busy machine a second wasn't enough)
+t; (until [ -s began ]; do sleep .05; done; echo stop; sleep 2) | python3 -c "$W" ./emerge > o; c=${PIPESTATUS[1]}; ok "Stopped while the first goes in: that one whole, no more" '[ $c = 130 ] && [ $(n began) = 1 ] && [ $(n ended) = 1 ]'
 t; python3 -c "$W" ./emerge < /dev/null | head -n 1 > /dev/null; c=${PIPESTATUS[0]}; ok "The App Store gone: it goes on to its end" '[ $c = 0 ] && [ $(n ended) = 3 ]'
 echo "$([ $f = 0 ] && echo all passed || echo "$f failed")   ($T)"; [ $f = 0 ]
