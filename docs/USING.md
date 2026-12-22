@@ -156,6 +156,9 @@ Everything is on the disc and in the Applications folder:
 - **Browser**: G4 Linux's WebKit browser, with tabs and an ad and tracker blocker. Middle-click a
   link to open it in a new tab; downloads go to your Downloads folder.
 - **Files**, **Terminal**, **Text**, **Pictures**, **Calculator**.
+- **Lathe**, for writing programs. Open a folder and its files are at the side: Command-P goes to one by a few letters
+  of its name, Shift-Command-P finds any command. Command-R builds and runs, and F8 goes to the next mistake the
+  compiler found. With Git from the App Store it shows what you've changed, and commits, pulls and pushes.
 - **Claude**: G4 Linux's own Claude client. The first time, it asks for a
   Claude Console API key (console.anthropic.com, Settings ▸ API keys).
 - **Music**: Audacious, in its classic skinned look. **VLC** plays videos and

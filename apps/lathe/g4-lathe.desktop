@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Lathe
+GenericName=Code Editor
+Comment=Write, build and run code
+Exec=g4-lathe %F
+Icon=g4-lathe
+Terminal=false
+StartupNotify=true
+StartupWMClass=Lathe
+Categories=GTK;Development;IDE;TextEditor;
+MimeType=inode/directory;text/plain;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-python;text/x-python3;text/x-shellscript;application/x-shellscript;text/x-makefile;text/x-go;text/rust;text/css;text/html;text/javascript;application/javascript;application/json;text/markdown;text/x-patch;
+Keywords=code;editor;program;develop;build;git;c;python;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=g4-lathe

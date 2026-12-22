@@ -77,6 +77,7 @@ pack g4linux/radio "g4-radio-@PV@.tar.gz" "$ROOT" radio
 pack g4linux/play "g4-play-@PV@.tar.gz" "$ROOT/apps" play
 pack g4linux/files "g4-files-@PV@.tar.gz" "$ROOT/apps" files
 pack g4linux/terminal "g4-terminal-@PV@.tar.gz" "$ROOT/apps" terminal
+pack g4linux/lathe "g4-lathe-@PV@.tar.gz" "$ROOT/apps" lathe
 pack g4linux/diskutil "g4-diskutil-@PV@.tar.gz" "$ROOT/apps" diskutil
 pack g4linux/music "g4-music-@PV@.tar.gz" "$ROOT/apps" music
 pack g4linux/text "g4-text-@PV@.tar.gz" "$ROOT/apps" text
