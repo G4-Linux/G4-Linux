@@ -1652,6 +1652,43 @@ msgid "Too big"
 msgstr "Demasiado grande"
 
 # unreviewed
+#: setup/installer.c:328
+#, c-format
+msgid "Some new, empty partitions may have been left on %s. Nothing that was there was changed."
+msgstr "Puede que hayan quedado particiones nuevas y vacías en %s. No se ha cambiado nada de lo que había."
+
+# unreviewed
+#. under a disk's picture, as "Too small" is: G4 Linux can't start from it
+#: setup/installer.c:701
+msgid "Can't start"
+msgstr "No puede arrancar"
+
+# unreviewed
+#: setup/installer.c:734
+#, c-format
+msgid "G4 Linux can't start from “%s”: it is on a SCSI card or FireWire. Choose an internal ATA or Serial ATA disk."
+msgstr "G4 Linux no puede arrancar desde “%s”: está en una tarjeta SCSI o en FireWire. Elige un disco interno ATA o Serial ATA."
+
+# unreviewed
+#. the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name
+#: setup/installer.c:763
+#, c-format
+msgid "The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. To keep %s, make the room nearer the start of the disk."
+msgstr "El espacio libre está después de los primeros 128 GB del disco, los únicos desde los que puede arrancar el firmware de este %s. Para conservar %s, haz sitio más cerca del principio del disco."
+
+# unreviewed
+#: setup/installer.c:1007
+#, c-format
+msgid "There will be two partitions: up to %d GB for the system, and the rest for everyone's files. This %s's firmware can only start from a disk's first 128 GB."
+msgstr "Habrá dos particiones: hasta %d GB para el sistema y el resto para los archivos de todos. El firmware de este %s solo puede arrancar desde los primeros 128 GB de un disco."
+
+# unreviewed
+#: setup/installer.c:1012
+#, c-format
+msgid "The end of the free space stays unused: this %s's firmware can only start from a disk's first 128 GB."
+msgstr "El final del espacio libre queda sin usar: el firmware de este %s solo puede arrancar desde los primeros 128 GB de un disco."
+
+# unreviewed
 #: setup/installer.c:697
 msgid "Choose a disk."
 msgstr "Elige un disco."

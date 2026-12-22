@@ -1652,6 +1652,43 @@ msgid "Too big"
 msgstr "Te groot"
 
 # unreviewed
+#: setup/installer.c:328
+#, c-format
+msgid "Some new, empty partitions may have been left on %s. Nothing that was there was changed."
+msgstr "Er kunnen nieuwe, lege partities op %s zijn achtergebleven. Aan wat er al stond is niets veranderd."
+
+# unreviewed
+#. under a disk's picture, as "Too small" is: G4 Linux can't start from it
+#: setup/installer.c:701
+msgid "Can't start"
+msgstr "Kan niet opstarten"
+
+# unreviewed
+#: setup/installer.c:734
+#, c-format
+msgid "G4 Linux can't start from “%s”: it is on a SCSI card or FireWire. Choose an internal ATA or Serial ATA disk."
+msgstr "G4 Linux kan niet opstarten vanaf ‘%s’: die zit op een SCSI-kaart of op FireWire. Kies een interne ATA- of Serial ATA-schijf."
+
+# unreviewed
+#. the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name
+#: setup/installer.c:763
+#, c-format
+msgid "The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. To keep %s, make the room nearer the start of the disk."
+msgstr "De vrije ruimte ligt voorbij de eerste 128 GB van de schijf, en alleen daarvan kan de firmware van deze %s opstarten. Om %s te behouden, maak je ruimte dichter bij het begin van de schijf."
+
+# unreviewed
+#: setup/installer.c:1007
+#, c-format
+msgid "There will be two partitions: up to %d GB for the system, and the rest for everyone's files. This %s's firmware can only start from a disk's first 128 GB."
+msgstr "Er komen twee partities: maximaal %d GB voor het systeem en de rest voor ieders bestanden. De firmware van deze %s kan alleen opstarten vanaf de eerste 128 GB van een schijf."
+
+# unreviewed
+#: setup/installer.c:1012
+#, c-format
+msgid "The end of the free space stays unused: this %s's firmware can only start from a disk's first 128 GB."
+msgstr "Het einde van de vrije ruimte blijft ongebruikt: de firmware van deze %s kan alleen opstarten vanaf de eerste 128 GB van een schijf."
+
+# unreviewed
 #: setup/installer.c:697
 msgid "Choose a disk."
 msgstr "Kies een schijf."

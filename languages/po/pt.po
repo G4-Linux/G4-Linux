@@ -1652,6 +1652,43 @@ msgid "Too big"
 msgstr "Demasiado grande"
 
 # unreviewed
+#: setup/installer.c:328
+#, c-format
+msgid "Some new, empty partitions may have been left on %s. Nothing that was there was changed."
+msgstr "Podem ter ficado partições novas e vazias em %s. Nada do que lá estava foi alterado."
+
+# unreviewed
+#. under a disk's picture, as "Too small" is: G4 Linux can't start from it
+#: setup/installer.c:701
+msgid "Can't start"
+msgstr "Não arranca"
+
+# unreviewed
+#: setup/installer.c:734
+#, c-format
+msgid "G4 Linux can't start from “%s”: it is on a SCSI card or FireWire. Choose an internal ATA or Serial ATA disk."
+msgstr "O G4 Linux não pode arrancar de “%s”: está numa placa SCSI ou em FireWire. Escolha um disco interno ATA ou Serial ATA."
+
+# unreviewed
+#. the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name
+#: setup/installer.c:763
+#, c-format
+msgid "The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. To keep %s, make the room nearer the start of the disk."
+msgstr "O espaço livre está depois dos primeiros 128 GB do disco, os únicos de onde o firmware deste %s pode arrancar. Para manter %s, crie espaço mais perto do início do disco."
+
+# unreviewed
+#: setup/installer.c:1007
+#, c-format
+msgid "There will be two partitions: up to %d GB for the system, and the rest for everyone's files. This %s's firmware can only start from a disk's first 128 GB."
+msgstr "Haverá duas partições: até %d GB para o sistema e o resto para os ficheiros de todos. O firmware deste %s só pode arrancar dos primeiros 128 GB de um disco."
+
+# unreviewed
+#: setup/installer.c:1012
+#, c-format
+msgid "The end of the free space stays unused: this %s's firmware can only start from a disk's first 128 GB."
+msgstr "O fim do espaço livre fica por usar: o firmware deste %s só pode arrancar dos primeiros 128 GB de um disco."
+
+# unreviewed
 #: setup/installer.c:697
 msgid "Choose a disk."
 msgstr "Escolha um disco."
