@@ -113,7 +113,7 @@ Entry *entry_new(GFile *dir, GFileInfo *info)
 	GFileType ft = g_file_info_get_file_type(info);
 	e->is_dir = ft == G_FILE_TYPE_DIRECTORY;
 	e->is_link = g_file_info_get_is_symlink(info);
-	e->hidden = g_file_info_get_is_hidden(info) || g_file_info_get_is_backup(info);
+	e->hidden = g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN) || g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP);
 	const char *dn = g_file_info_get_display_name(info);
 	e->name = g_strdup(dn && *dn ? dn : base);
 	const char *type = NULL;
@@ -616,7 +616,7 @@ static void apply(Loader *l)
 		const char *base = info_key(l, info);
 		if (!base || g_hash_table_contains(seen, base))
 			continue;
-		if (!l->virt && !l->hidden && (g_file_info_get_is_hidden(info) || g_file_info_get_is_backup(info)))
+		if (!l->virt && !l->hidden && (g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN) || g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP)))
 			continue;
 		/* A "._" companion is part of its file (files.h): never shown, even with
 		 * hidden files showing, and not in the Trash either. */

@@ -2193,6 +2193,9 @@ gboolean win_key(Win *w, GdkEventKey *e)
 		case GDK_KEY_comma:          /* Files > Preferences… */
 			win_do(w, "preferences");
 			return TRUE;
+		case GDK_KEY_k:              /* Go > Connect to Server */
+			server_connect(w);
+			return TRUE;
 		case GDK_KEY_j:              /* View > Show View Options */
 			win_do(w, "view-options");
 			return TRUE;
@@ -3785,6 +3788,7 @@ static void act_do(GSimpleAction *a, GVariant *v, gpointer f)
 }
 
 static void act_find(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) open_search(((Frame *)f)->active); }
+static void act_connect(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) server_connect(((Frame *)f)->active); }
 static void act_back(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_back(((Frame *)f)->active); }
 static void act_forward(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_forward(((Frame *)f)->active); }
 static void act_up(GSimpleAction *a, GVariant *v, gpointer f) { (void)a; (void)v; if (((Frame *)f)->active) go_up(((Frame *)f)->active); }
@@ -3872,7 +3876,7 @@ static const GActionEntry frame_actions[] = {
 	{"tags", act_do, NULL, NULL, NULL, {0}}, {"preferences", act_do, NULL, NULL, NULL, {0}},
 	{"empty-trash", act_do, NULL, NULL, NULL, {0}}, {"view-options", act_do, NULL, NULL, NULL, {0}},
 	{"merge", act_do, NULL, NULL, NULL, {0}}, {"tab-window", act_do, NULL, NULL, NULL, {0}},
-	{"find", act_find, NULL, NULL, NULL, {0}},
+	{"find", act_find, NULL, NULL, NULL, {0}}, {"connect", act_connect, NULL, NULL, NULL, {0}},
 	{"undo", act_edit, NULL, NULL, NULL, {0}}, {"redo", act_edit, NULL, NULL, NULL, {0}},
 	{"move-here", act_edit, NULL, NULL, NULL, {0}}, {"delete-now", act_do, NULL, NULL, NULL, {0}},
 	{"cut", act_edit, NULL, NULL, NULL, {0}}, {"copy", act_edit, NULL, NULL, NULL, {0}},
@@ -3922,7 +3926,8 @@ static const G4Menu menu[] = {
 	{"Desktop", "win.go::desktop", "<Primary><Shift>d"}, {"Downloads", "win.go::downloads", "<Primary><Shift>l"},
 	{"Home", "win.go::home", "<Primary><Shift>h"}, {"Computer", "win.go::computer", "<Primary><Shift>c"},
 	{"Applications", "win.go::applications", "<Primary><Shift>a"}, {"-", NULL, NULL},
-	{"Trash", "win.go::trash", "<Primary><Shift>t"},
+	{"Trash", "win.go::trash", "<Primary><Shift>t"}, {"-", NULL, NULL},
+	{"Connect to Server…", "win.connect", "<Primary>k"},
 	{"Window", NULL, NULL},
 	{"Minimise", "app.minimise", "<Primary>m"}, {"Zoom", "app.zoom", NULL}, {"-", NULL, NULL},
 	{"Show Previous Tab", "win.previous-tab", "<Primary><Shift>Tab"}, {"Show Next Tab", "win.next-tab", "<Primary>Tab"},

@@ -298,6 +298,8 @@ gboolean win_is_shown(Win *w);    /* the chosen tab of its window */
 void win_open_in_tab(Win *w, GList *entries);
 void win_rename_dialog(Win *w, Entry *e);
 void win_go(Win *w, GFile *location, gboolean history, GFile *select);
+void server_connect(Win *w);      /* server.c: Go > Connect to Server */
+char *server_address(const char *typed, const char **why);
 void win_reload(Win *w);
 void win_set_mode(Win *w, ViewMode mode);
 void files_menus_install(void);          /* the menu bar's menus (window.c) */

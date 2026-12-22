@@ -16,8 +16,10 @@ if [ -z "${INNER:-}" ]; then
 	rm -rf "$T"; mkdir -p "$T/build" "$T/home/.local/share/Trash/files" "$T/home/.local/share/Trash/info" "$T/srv" "$T/ssh"
 	if [ -n "${G4_GVFS_ROOT:-}" ]; then
 		sudo -n cp -rn "$G4_GVFS_ROOT"/usr/. /usr/ 2>/dev/null
+		# (G4 Linux comes without the backend for Windows shares; this /usr is isolate.sh's own)
+		sudo -n rm -f /usr/share/gvfs/mounts/smb.mount /usr/share/gvfs/mounts/smb-browse.mount
 	fi
-	[ -x /usr/libexec/gvfsd-sftp ] || { echo "SKIP: no gvfsd-sftp (see G4_GVFS_ROOT)"; exit 0; }
+	[ -x /usr/libexec/gvfsd-sftp ] || { echo "SKIPPED, nothing tested: no gvfsd-sftp (see G4_GVFS_ROOT)"; exit 77; }
 	cp -r "${FILES_SRC:-$ROOT/apps/files}" "$T/build/files"
 	make -s -B -j3 -C "$T/build/files" CFLAGS="-O1 -g -Wall -Wextra ${CFLAGS_EXTRA:--Werror}" LDFLAGS="${CFLAGS_EXTRA:-}" >/dev/null || { echo "FAIL: Files doesn't build"; exit 1; }
 	sudo -n ip link set lo up 2>/dev/null
@@ -81,5 +83,34 @@ mkdir "$T/srv/ro"; chmod 555 "$T/srv/ro"
 op move "$U/ro" from/f
 check "a folder there that can't be written to: said, the original kept" eval 'said "permission" && [ -f from/f ]'
 chmod 755 "$T/srv/ro"
+
+# Connect to Server, by hand: Go's Command-K, an address with nothing after the name, and the list.
+shot() { [ -z "${G4_SHOTS:-}" ] || import -window root "$G4_SHOTS/connect-$1.png"; }
+ui() { env -u NO_AT_BRIDGE python3 "$ROOT/scripts/tests/ui.py" g4-files "$@" 2>> "$T/op.log"; }
+gio mount -u "sftp://$(id -un)@127.0.0.1:2222/" 2>/dev/null
+: > "$T/op.log"
+env -u NO_AT_BRIDGE GTK_MODULES=gail:atk-bridge "$F" "$T/w" > "$T/files.log" 2>&1 & fpid=$!
+sleep 4
+win=$(xdotool search --onlyvisible --pid $fpid 2>/dev/null | tail -1)
+xdotool windowfocus "$win"; sleep .3; xdotool key "${CMD_KEY:-super}+k"; sleep 1.5
+shot open
+ui click text "Server Address"; xdotool type "sftp://me:secret@127.0.0.1:2222"; xdotool key Return; sleep .6
+check "a password in the address: said, nothing kept" eval 'ui tree | grep -q "Leave the password out" && [ ! -e "$T/home/.config/g4linux/servers" ]'
+shot password
+ui click text "Server Address"; xdotool key ctrl+a; xdotool type "smb://nas/share"; xdotool key Return; sleep .8
+check "smb:// without the add-on: says what it needs" eval 'ui tree | grep -q "Windows shares need an add-on"'
+shot smb
+ui click "push button" OK; sleep .4
+ui click text "Server Address"; xdotool key ctrl+a; xdotool type "sftp://127.0.0.1:2223"; xdotool key Return
+for _ in $(seq 1 20); do ui tree | grep -q "The server is there" && break; sleep .5; done
+shot refused
+check "nothing answers at that port: said so, and not kept" eval 'ui tree | grep -q "The server is there, but" && [ ! -e "$T/home/.config/g4linux/servers" ]'
+ui click text "Server Address"; xdotool key ctrl+a; xdotool type "sftp://$(id -un)@127.0.0.1:2222"; xdotool key Return
+for _ in $(seq 1 30); do [ -s "$T/home/.config/g4linux/servers" ] && break; sleep .5; done
+check "connected, and in the list" grep -qx "sftp://$(id -un)@127.0.0.1:2222/" "$T/home/.config/g4linux/servers"
+sleep 1.5; shot connected
+check "... and gvfs has it" eval 'gio mount -l | grep -q "sftp://$(id -un)@127.0.0.1"'
+kill $fpid 2>/dev/null
+check "... with nothing for GLib or the sanitizers to say" eval '! grep -E "CRITICAL|AddressSanitizer|runtime error" "$T/files.log"'
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

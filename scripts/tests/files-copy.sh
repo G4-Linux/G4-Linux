@@ -259,7 +259,7 @@ if [ "$DISKS" = 1 ]; then
 	und undo trash "$T/fat/fine.txt"
 	check "FAT: undo Move to Trash" [ -f "$T/fat/fine.txt" ]
 else
-	echo "SKIP other disks (no sudo to mount them)"
+	echo "SKIP other disks (no sudo to mount them)"; skipped=1
 fi
 
 # --- Delete Immediately
@@ -268,5 +268,7 @@ mkdir -p from/D/s; echo x > from/D/s/x; echo keep > to/keep; ln -s "$T/w/to" fro
 op delete from/D
 check "delete immediately: gone, not in the Trash, links not followed" eval '[ ! -e from/D ] && [ "$(trash_n)" = 0 ] && [ -f to/keep ]'
 
-echo "$pass passed, $fail failed"
-[ "$fail" = 0 ]
+echo "$pass passed, $fail failed${skipped:+, OTHER DISKS SKIPPED}"
+[ "$fail" = 0 ] || exit 1
+# (77: nothing failed, but not all of it was tested)
+[ -z "${skipped:-}" ] || exit 77
