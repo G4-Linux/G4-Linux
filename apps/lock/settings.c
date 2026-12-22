@@ -148,6 +148,8 @@ bool settings_changed(void)
 	if (is == existed && (!is || (st.st_mtim.tv_sec == seen.tv_sec && st.st_mtim.tv_nsec == seen.tv_nsec)))
 		return false;
 	settings_load();
+	if (settings.require_password >= 0)
+		state_open(false);      /* (a sleep while none was asked for has left it) */
 	say("settings: display sleep %ds, screen saver %ds (%s), password %ds after, lock on lid %s",
 	    settings.display_sleep, settings.screen_saver, settings.saver, settings.require_password,
 	    settings.lock_on_lid ? "yes" : "no");
