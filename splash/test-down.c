@@ -118,6 +118,19 @@ int main(void)
 		expect("...one in place of another", picture() == alone && other != alone, 1);
 		if (i == 2)
 			save_picture("down-1024.ppm");
+		/* The line at the foot, a step at a time: as if all of it were drawn at each. */
+		int same = 1;
+		double was = 1;
+		draw_all();
+		for (double left = 1; same && was > 0; left -= 0.0131) {
+			if (left < 0) left = 0;
+			draw_foot(was, left);
+			uint32_t stepped = picture();
+			draw_foot(1, left);
+			same = picture() == stepped;
+			was = left;
+		}
+		expect("...and the line at the foot goes as one", same, 1);
 		for (int j = 0; j < LINES; j++)
 			free(lines[j]);
 		text = NULL;

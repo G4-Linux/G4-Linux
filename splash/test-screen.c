@@ -2,7 +2,9 @@
 /* The boot screen when its screen changes under it (the graphics chip's driver takes over from Open
  * Firmware's framebuffer), or has too few colours until then; and as it hands the screen over, to X
  * or to someone at the keyboard. And the still picture the live CD's first program has it draw.
- * The kernel's part is played by the functions below.   make test-screen */
+ * The kernel's part is played by the functions below. All of it twice: with drivers that map the display's own
+ * memory, and (test-screen kept) with one that keeps a copy of the screen and is told what's new on it.
+ * make test-screen */
 #include <errno.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -11,6 +13,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -22,20 +25,25 @@
 /* ---- The screens: each new one replaces the last, whose descriptor and picture are dead then ---- */
 
 enum { SCREEN_FD = 1000, X_FD = 7000, TTY0_FD = 7001, OUR_FD = 7002 };
-static struct { int w, h, bpp, pitch, there; unsigned char *mem; } s[16];
+static struct { int w, h, bpp, pitch, there, ox, oy, kept, mapped; unsigned char *mem; } s[256];
+static int kept;                        /* new screens are such as the driver keeps a copy of */
 static int n = -1, opened, open_now;    /* the newest; how often one was opened, and how many are open */
 static int on_display = -1;             /* the one the display shows: a driver's new one isn't there until it's asked for */
 static uint32_t shown_first;            /* and the picture that was on it as it came there */
 static int asked, refused;              /* how often it was asked for; the driver won't */
 static uint32_t picture(int *spilt);
 
+static int ox, oy;                      /* where in a new screen's memory its first pixel is */
 static void new_screen(int w, int h, int bits)
 {
 	n++;
+	s[n].kept = kept;
 	s[n].w = w; s[n].h = h; s[n].bpp = bits; s[n].there = 1;
+	s[n].ox = ox;
+	s[n].oy = oy;
 	s[n].pitch = w * bits / 8 + 64;         /* (rows are longer than what's seen of them) */
-	s[n].mem = malloc((size_t)s[n].pitch * h);
-	memset(s[n].mem, 0x5a, (size_t)s[n].pitch * h);
+	s[n].mem = malloc((size_t)s[n].pitch * (oy + h));
+	memset(s[n].mem, 0x5a, (size_t)s[n].pitch * (oy + h));
 }
 
 /* ---- The consoles ---- */
@@ -60,10 +68,24 @@ static int fake_open(const char *path, int flags, ...)
 	return SCREEN_FD + n;
 }
 
+/* (A screen that's gone: freed as it's let go, so that drawing on it afterwards is caught.) */
+static uint32_t still_picture;          /* what was on the last one */
+static void let_go(int i)
+{
+	int spilt;
+	if (i == n)
+		still_picture = picture(&spilt);
+	free(s[i].mem);
+	s[i].mem = NULL;
+}
+
 static int fake_close(int fd)
 {
-	if (fd >= SCREEN_FD && fd < SCREEN_FD + 16)
+	if (fd >= SCREEN_FD && fd < SCREEN_FD + 256) {
 		open_now--;
+		if (!s[fd - SCREEN_FD].mapped && s[fd - SCREEN_FD].mem)
+			let_go(fd - SCREEN_FD);
+	}
 	return 0;
 }
 
@@ -73,7 +95,7 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 	va_start(ap, what);
 	void *arg = va_arg(ap, void *);
 	va_end(ap);
-	if (fd >= SCREEN_FD && fd < SCREEN_FD + 16) {
+	if (fd >= SCREEN_FD && fd < SCREEN_FD + 256) {
 		int i = fd - SCREEN_FD;
 		if (i != n || !s[i].there) {
 			errno = ENODEV;
@@ -83,6 +105,7 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 			struct fb_var_screeninfo *v = arg;
 			memset(v, 0, sizeof *v);
 			v->xres = s[i].w; v->yres = s[i].h; v->bits_per_pixel = s[i].bpp;
+			v->xoffset = s[i].ox; v->yoffset = s[i].oy;
 			v->red = s[i].bpp == 32 ? (struct fb_bitfield){16, 8, 0} : (struct fb_bitfield){11, 5, 0};
 			v->green = s[i].bpp == 32 ? (struct fb_bitfield){8, 8, 0} : (struct fb_bitfield){5, 6, 0};
 			v->blue = s[i].bpp == 32 ? (struct fb_bitfield){0, 8, 0} : (struct fb_bitfield){0, 5, 0};
@@ -103,7 +126,8 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 			memset(f, 0, sizeof *f);
 			f->visual = FB_VISUAL_TRUECOLOR;
 			f->line_length = s[i].pitch;
-			f->smem_len = s[i].pitch * s[i].h;
+			f->smem_len = s[i].pitch * (s[i].oy + s[i].h);
+			snprintf(f->id, sizeof f->id, "%s", s[i].kept ? "nouveaudrmfb" : i % 2 ? "radeondrmfb" : "OFfb ATY,Rage12");
 		}
 		return 0;
 	}
@@ -133,18 +157,77 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 static void *fake_mmap(void *a, size_t len, int prot, int flags, int fd, off_t off)
 {
 	(void)a; (void)len; (void)prot; (void)flags; (void)off;
-	return s[fd - SCREEN_FD].mem;
+	int i = fd - SCREEN_FD;
+	if (i != n || !s[i].there) {
+		errno = ENODEV;
+		return MAP_FAILED;
+	}
+	s[i].mapped = 1;
+	return s[i].mem;
 }
 
-/* (A screen that's gone: freed as it's let go, so that drawing on it afterwards is caught.) */
-static uint32_t still_picture;          /* what was on the last one */
 static int fake_munmap(void *a, size_t len)
 {
-	int spilt;
 	(void)len;
-	if (n >= 0 && a == s[n].mem)
-		still_picture = picture(&spilt);
-	free(a);
+	for (int i = 0; i <= n; i++)
+		if (s[i].mapped && a == s[i].mem) {
+			s[i].mapped = 0;
+			let_go(i);
+			return 0;
+		}
+	abort();
+}
+
+/* The kernel's side of a write to a screen that it keeps a copy of (drm_fb_helper.c): the rectangle around all
+ * that's new, brought to the display with the next frame. */
+static int ahead, not_ahead;            /* the program lets nothing come between; writes when it didn't */
+static int dirty[4] = {1 << 30, 1 << 30, 0, 0}, writes;
+static double brought;                  /* bytes to the display */
+static int fail_at, fail_short;         /* that write, and all after it, fail; or are cut short */
+static void frame(void)
+{
+	if (dirty[0] < dirty[2] && dirty[1] < dirty[3])
+		brought += (double)(dirty[2] - dirty[0]) * (dirty[3] - dirty[1]);
+	dirty[0] = dirty[1] = 1 << 30;
+	dirty[2] = dirty[3] = 0;
+}
+static ssize_t fake_pwrite(int fd, const void *what, size_t len, off_t at)
+{
+	int i = fd - SCREEN_FD;
+	writes++;
+	not_ahead += !ahead;
+	if (i != n || !s[i].there) {
+		errno = ENODEV;
+		return -1;
+	}
+	if (!s[i].kept)                 /* (such a screen is drawn on, not written to) */
+		abort();
+	if (fail_at && writes >= fail_at) {
+		if (!fail_short) {
+			errno = EPERM;
+			return -1;
+		}
+		len /= 2;
+	}
+	if (at < 0 || (size_t)at + len > (size_t)s[i].pitch * (s[i].oy + s[i].h))
+		abort();
+	memcpy(s[i].mem + at, what, len);
+	int y0 = (int)(at / s[i].pitch), y1 = (int)((at + len + s[i].pitch - 1) / s[i].pitch);
+	int x0 = 0, x1 = s[i].pitch;
+	if (y1 - y0 == 1) {
+		x0 = (int)(at % s[i].pitch);
+		x1 = x0 + (int)len;
+	}
+	if (x0 < dirty[0]) dirty[0] = x0;
+	if (y0 < dirty[1]) dirty[1] = y0;
+	if (x1 > dirty[2]) dirty[2] = x1;
+	if (y1 > dirty[3]) dirty[3] = y1;
+	return (ssize_t)len;
+}
+static int fake_setscheduler(int pid, int policy, const struct sched_param *how)
+{
+	(void)pid; (void)how;
+	ahead = policy == SCHED_FIFO;
 	return 0;
 }
 
@@ -158,6 +241,7 @@ static int fake_fsync(int fd)
 static double clock_now = 100, driver_at, front_at;     /* when the driver comes, and when another console does */
 static int fake_usleep(unsigned us)
 {
+	frame();
 	clock_now += us / 1e6;
 	if (driver_at && clock_now >= driver_at) {
 		driver_at = 0;
@@ -185,6 +269,8 @@ static int fake_gettime(int which, struct timespec *t)
 #define mmap fake_mmap
 #define munmap fake_munmap
 #define fsync fake_fsync
+#define pwrite fake_pwrite
+#define sched_setscheduler fake_setscheduler
 #define usleep fake_usleep
 #define clock_gettime fake_gettime
 #define SPLASH_TEST
@@ -206,12 +292,16 @@ static uint32_t picture(int *spilt)
 	uint32_t h = 2166136261u;
 	*spilt = 0;
 	for (int y = 0; y < s[n].h; y++) {
-		unsigned char *row = s[n].mem + (size_t)y * s[n].pitch;
+		unsigned char *row = s[n].mem + (size_t)(s[n].oy + y) * s[n].pitch + (size_t)s[n].ox * (s[n].bpp / 8);
 		for (int x = 0; x < s[n].w * s[n].bpp / 8; x++)
 			h = (h ^ row[x]) * 16777619u;
-		for (int x = s[n].w * s[n].bpp / 8; x < s[n].pitch; x++)
+		for (int x = s[n].w * s[n].bpp / 8; x < s[n].pitch - s[n].ox * (s[n].bpp / 8); x++)
+			*spilt += row[x] != 0x5a;
+		for (int x = -s[n].ox * (s[n].bpp / 8); x < 0; x++)
 			*spilt += row[x] != 0x5a;
 	}
+	for (int i = 0; i < s[n].pitch * s[n].oy; i++)
+		*spilt += s[n].mem[i] != 0x5a;
 	return h;
 }
 
@@ -238,10 +328,97 @@ static uint32_t from_the_start(int w, int h, int bits, double shown, int words)
 	return picture(&spilt);
 }
 
-int main(void)
+/* The filling, a step for each frame that shows one, and the words fading in: what the start-up does. */
+static void fill(int steps)
+{
+	draw_afresh(0);
+	frame();
+	brought = 0;
+	for (int i = 0; i < steps; i++) {
+		int a = LW * i / steps, b = LW * (i + 1) / steps;
+		draw_columns(a - 8, b + 9, b);
+		fade_words((i + 1.0) / steps);
+		frame();
+	}
+}
+
+/* A driver that keeps a copy of the screen: what it's told is new, and when it won't be told. */
+static void told(void)
 {
 	int spilt;
+	static const int size[][3] = {{640, 480, 16}, {800, 600, 32}, {1024, 768, 32}, {1024, 768, 16}, {1280, 854, 32}, {1440, 900, 32}, {1920, 1200, 32}};
+	for (unsigned i = 0; i < sizeof size / sizeof size[0]; i++) {
+		char what[80];
+		uint32_t p[2];
+		double all = 0;
+		for (kept = 0; kept < 2; kept++) {
+			ox = i % 2 * 8;         /* (within what's left of a row) */
+			oy = i % 3 * 5;
+			close_screen();
+			new_screen(size[i][0], size[i][1], size[i][2]);
+			open_screen();
+			words_at = 0;
+			fill(100);
+			p[kept] = picture(&spilt);
+			failed += spilt != 0;
+			all = 100.0 * s[n].pitch * LH;
+		}
+		ox = oy = 0;
+		snprintf(what, sizeof what, "%d by %d, %d bits: the same picture", size[i][0], size[i][1], size[i][2]);
+		check(what, p[0] == p[1] && !spilt);
+		printf("    to the display for a filling: %.1f MB, not %.1f\n", brought / 1e6, all / 1e6);
+		check("...and little of it to the display at each step", brought > 0 && brought < all / 12);
+	}
+	kept = 1;
+	check("nothing came between the rows", writes > 0 && !not_ahead && !ahead);
+
+	uint32_t whole = from_the_start(1024, 768, 32, 0.7, 256);
+	for (int short_ones = 0; short_ones < 2; short_ones++)
+		for (int at = 1; at < 2200; at += 433) {        /* in the first drawing, the strip or the words */
+			close_screen();
+			new_screen(1024, 768, 32);
+			open_screen();
+			words_at = 256;
+			writes = 0;
+			fail_at = at;
+			fail_short = short_ones;
+			draw_afresh(0.7);
+			int stopped = writes, there = s[n].mapped;
+			fail_at = 0;
+			uint32_t p = picture(&spilt);
+			if (at <= 768 + LH + TH)
+				check(short_ones ? "a write cut short: mapped, and the picture is whole" : "a write refused: mapped, and the picture is whole",
+				      there && stopped == at && p == whole && !spilt && !ahead);
+			else
+				check("(none of them refused)", !there && p == whole && !spilt);
+		}
+	close_screen();
+	new_screen(1024, 768, 32);
+	open_screen();
+	draw_afresh(0.2);
+	s[n].there = 0;                 /* gone in the middle of it all */
+	draw_columns(0, LW, 0.3 * LW);
+	draw_words(200);
+	check("a screen that goes while it's drawn on: neither written nor mapped, and no harm", !s[n].mapped && fb && !ahead);
+	check("...and then there's none", keep_screen() == 0 && !fb && open_now == 0);
+	new_screen(1024, 768, 32);
+	check("...until there's another", keep_screen() == 2);
+	words_at = 200;
+	draw_afresh(0.7);
+	check("...that has the whole picture", picture(&spilt) == from_the_start(1024, 768, 32, 0.7, 200));
+	close_screen();
+	n = -1;
+	opened = open_now = 0;
+	words_at = 0;
+}
+
+int main(int argc, char **argv)
+{
+	int spilt;
+	(void)argv;
 	choose_colours("/nowhere");
+	if (argc > 1)
+		told();
 	check("no screen", open_screen() != NULL && !fb && keep_screen() == 0);
 
 	new_screen(1024, 768, 32);

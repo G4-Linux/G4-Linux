@@ -44,7 +44,7 @@ test-quiet: test-quiet.c g4-splash.c mark.h
 	$(CC) $(CFLAGS) -Wno-unused-function -fsanitize=address,undefined -o $@ test-quiet.c $(LDLIBS) && ./$@
 
 test-screen: test-screen.c g4-splash.c mark.h words.h
-	$(CC) $(CFLAGS) -Wno-unused-function -fsanitize=address,undefined -pthread -o $@ test-screen.c $(LDLIBS) && ./$@
+	$(CC) $(CFLAGS) -Wno-unused-function -fsanitize=address,undefined -pthread -o $@ test-screen.c $(LDLIBS) && ./$@ && ./$@ kept
 
 test-down: test-down.c g4-splash-down.c g4-splash.c mark.h down.h
 	$(CC) $(CFLAGS) -Wno-unused-function -fsanitize=address,undefined -o $@ test-down.c $(LDLIBS) && ./$@

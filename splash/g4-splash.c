@@ -29,6 +29,7 @@
 #include <linux/kd.h>
 #include <linux/vt.h>
 #include <math.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -122,15 +123,49 @@ static unsigned char *fb;               /* the first pixel; NULL: there's no scr
 static int W, H, bpp;
 static int screen = -1;                 /* FB_DEV */
 static void *mapped;
+static unsigned char *own;              /* a picture of our own that fb is, and show() writes; NULL: fb is the screen */
 
 static void close_screen(void)
 {
-	if (fb)
+	if (mapped)
 		munmap(mapped, fix.smem_len);
+	free(own);
 	if (screen >= 0)
 		close(screen);
-	fb = NULL;
+	fb = own = NULL;
+	mapped = NULL;
 	screen = -1;
+}
+
+/* Where the screen's first pixel is in FB_DEV. */
+static size_t first_pixel(void)
+{
+	return (size_t)var.yoffset * fix.line_length + (size_t)var.xoffset * (bpp / 8);
+}
+
+/* Draw on the screen itself: 0 if it can't be mapped. */
+static int map_screen(void)
+{
+	mapped = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, screen, 0);
+	if (mapped == MAP_FAILED) {
+		mapped = NULL;
+		return 0;
+	}
+	fb = (unsigned char *)mapped + first_pixel();
+	return 1;
+}
+
+/* Does the driver keep a copy of the screen in memory, and bring that to the display itself? All of the
+ * kernel's graphics drivers do (nouveau, on the GeForces), except radeon. What's drawn on such a copy where
+ * it's mapped is known to the kernel by the page only, and it brings all the rows from the first such page to
+ * the last to the display, from end to end: for each step of the filling, a strip some 25 pixels wide, that was
+ * a megabyte at 1024 by 768, up to 20 times a second while the Mac was starting. A write() says what it
+ * changes. The others (radeon, Open Firmware's screen, the older drivers) map the display's own memory:
+ * drawing there costs what's drawn, and nothing else. */
+static int kept_in_memory(void)
+{
+	size_t n = strnlen(fix.id, sizeof fix.id);
+	return n > 5 && !memcmp(fix.id + n - 5, "drmfb", 5) && strncmp(fix.id, "radeon", 6);
 }
 
 /* Open the screen: NULL, or what's wrong with it. */
@@ -147,13 +182,56 @@ static const char *open_screen(void)
 		close_screen();
 		return "unsupported screen";
 	}
-	mapped = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, screen, 0);
-	if (mapped == MAP_FAILED) {
+	if (kept_in_memory())
+		fb = own = calloc(H, fix.line_length);
+	if (!own && !map_screen()) {
 		close_screen();
 		return "the framebuffer can't be mapped";
 	}
-	fb = (unsigned char *)mapped + (size_t)var.yoffset * fix.line_length + (size_t)var.xoffset * (bpp / 8);
 	return NULL;
+}
+
+/* Columns [X0, X1) of rows [Y0, Y1) of our own picture, to the screen: 0 if it won't take them. */
+static int write_rows(int x0, int y0, int x1, int y1)
+{
+	size_t size = bpp / 8, n = (x1 - x0) * size;
+	for (int y = y0; y < y1; y++) {
+		size_t at = (size_t)y * fix.line_length + x0 * size;
+		if (pwrite(screen, own + at, n, (off_t)(first_pixel() + at)) != (ssize_t)n)
+			return 0;
+	}
+	return 1;
+}
+
+/* What was drawn in columns [X0, X1) of rows [Y0, Y1) is to be seen: each drawing ends with this. (The first
+ * drawing on a screen is of all of it, draw_all: from then on our own picture has every pixel right.)
+ *
+ * The kernel's worker brings to the display, in one go, the rectangle around all that was written since it last
+ * did. As a rule it waits for the display's next frame first; but not if X has the display, and then it would
+ * go to work after each row, and it maps the whole screen anew each time. So nothing comes between our rows.
+ *
+ * If the screen won't be written to, it's mapped after all, and the picture so far put there; if it can't be
+ * mapped either, it's most likely gone, and keep_screen finds that out before anything else is drawn. */
+static void show(int x0, int y0, int x1, int y1)
+{
+	if (!own)
+		return;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > W) x1 = W;
+	if (y1 > H) y1 = H;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	struct sched_param first = {.sched_priority = 1}, usual = {.sched_priority = 0};
+	sched_setscheduler(0, SCHED_FIFO, &first);
+	int good = write_rows(x0, y0, x1, y1);
+	sched_setscheduler(0, SCHED_OTHER, &usual);
+	if (good || !map_screen())
+		return;
+	for (int y = 0; y < H; y++)
+		memcpy(fb + (size_t)y * fix.line_length, own + (size_t)y * fix.line_length, (size_t)W * (bpp / 8));
+	free(own);
+	own = NULL;
 }
 
 /* Is the screen still there to draw on? Where the graphics chip's own driver is a module (radeon), it
@@ -296,6 +374,7 @@ static void draw_words(int a)
 			put(TX + x, TY + y, r + (c[0] - r) * k / 256, g + (c[1] - g) * k / 256, b + (c[2] - b) * k / 256);
 		}
 	}
+	show(TX, TY, TX + TW, TY + TH);
 }
 #else
 static void make_words(void) { }
@@ -333,6 +412,7 @@ static void draw_columns(int x0, int x1, double edge)
 			    (int)(bg + (fg - bg) * c / 255), (int)(bb + (fb_ - bb) * c / 255));
 		}
 	}
+	show(LX + x0, LY, LX + x1, LY + LH);
 }
 
 /* The dark gradient, the G4 in grey and the line of colour at the bottom edge: each pixel once, as it's
@@ -354,6 +434,7 @@ static void draw_all(void)
 			}
 		}
 	}
+	show(0, 0, W, H);
 }
 
 /* All of it, as it is with SHOWN of the G4 full: on a screen that's new to us. */

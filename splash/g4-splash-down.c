@@ -133,21 +133,28 @@ static void say(int which)
 			put(x, y, r, g, b);
 	}
 	text = lines[which];
-	draw_words(256);
+	draw_words(256);        /* (and shows it: as large as what was cleared) */
 }
 
-static void draw_foot(double left)      /* the thin line at the foot, which goes with the colour */
+/* The thin line at the foot, which goes with the colour: with LEFT of it left, where WAS of it was. Its end
+ * is 24 pixels long, and only what lies between the old end and the new one is drawn: with whole rows, the
+ * rectangle the kernel brings to the display (see show()) was as wide as the screen at every step. */
+static void draw_foot(double was, double left)
 {
+	int x0 = left >= 1 ? W : (int)(left * W) - 13, x1 = was >= 1 ? W : (int)(was * W) + 14;
+	if (x0 < 0) x0 = 0;
+	if (x1 > W) x1 = W;
 	for (int y = H - 4; y < H; y++) {
 		int r, g, b;
 		background(y, &r, &g, &b);
-		for (int x = 0; x < W; x++) {
+		for (int x = x0; x < x1; x++) {
 			unsigned char c[3];
 			double k = left >= 1 ? 1 : left <= 0 ? 0 : clampd((left * W - x) / 24 + 0.5, 0, 1);
 			colour_at((double)x / W, c);
 			put(x, y, (int)(r + (c[0] - r) * k), (int)(g + (c[1] - g) * k), (int)(b + (c[2] - b) * k));
 		}
 	}
+	show(x0, H - 4, x1, H);
 }
 
 #ifndef DOWN_TEST
@@ -178,14 +185,20 @@ int main(int argc, char **argv)
 		draw_columns(0, LW, LW + 8);
 	}
 
-	double start = now(), shown = LW + 8;
+	double start = now(), shown = LW + 8, foot = 1;
 	for (int step = 0; ours && !text_at && !stop && !closed; step++) {
 		double t = now() - start, k = clampd((t - 0.4) / EBB, 0, 1);
 		double edge = (LW + 16) * (1 - k * k * (3 - 2 * k)) - 8;
+		int moved = 0;
 		if (edge < shown) {
 			draw_columns((int)edge - 8, (int)shown + 9, edge);
-			draw_foot(k >= 1 ? 0 : clampd(edge / LW, 0, 1));
 			shown = edge;
+			/* (The foot in the display's next frame, or the rectangle would reach from the G4 down to it.) */
+			usleep(20000);
+			double left = k >= 1 ? 0 : clampd(edge / LW, 0, 1);
+			draw_foot(foot, left);
+			foot = left;
+			moved = 1;
 		}
 		if (t > SLOW && words_at < 256) {
 			words_at = words_at + 13 > 256 ? 256 : words_at + 13;
@@ -205,12 +218,12 @@ int main(int argc, char **argv)
 			ours = 0;
 		}
 		if (!closed)
-			usleep(40000);
+			usleep(moved ? 20000 : 40000);
 	}
 	if (ours && closed && !(text_at = look(0))) {
 		/* The last of it: the kernel leaves it on the screen as we go, in graphics mode as the console is. */
 		draw_columns(0, LW, -8);
-		draw_foot(0);
+		draw_foot(1, 0);
 		say(restart ? NO_RESTART_LINE : STAYS_ON_LINE);
 		return 0;
 	}
