@@ -198,6 +198,10 @@ while IFS= read -r l; do bad "$l"; done < <(bash "$ROOT/scripts/tests/check-sour
 while IFS= read -r l; do note "the sources name a program that isn't on the image: ${l#NOT THERE }"; done < <(
   bash "$ROOT/scripts/tests/program-paths.sh" "$IMG" "$ROOT" | grep '^NOT THERE')
 
+# GRUB by its own code, whatever its package's record says: without our corrections a real Mac can stop before
+# the menu, and no emulated one does.
+while IFS= read -r l; do bad "$l"; done < <(python3 -I "$ROOT/scripts/tests/grub-code.py" "$IMG/usr/lib/grub/powerpc-ieee1275" 2>&1)
+
 # The programs that make G4 Linux what it is.
 # G4 Linux's own Files, Terminal, Text and Pictures: nothing of XFCE on the image.
 xf=$(ls "$IMG/var/db/pkg/xfce-base" "$IMG/var/db/pkg/x11-terms" 2>/dev/null | grep -E "^(thunar|exo|xfconf|libxfce|tumbler|xfce4-terminal)" | tr "\n" " ")

@@ -84,6 +84,9 @@ EOF
 sudo chmod 755 "$BR$core/xorriso"
 in_chroot "$BR" "grub-mkimage -O powerpc-ieee1275 -p '()/boot/grub' -c $core/early.cfg -o $core/core.elf \
   iso9660 hfsplus part_apple search_fs_file xzio gcry_crc"
+# (It's the build root's GRUB, not the image's: so its code is looked at here too.)
+python3 -I "$ROOT/scripts/tests/grub-code.py" "$BR/usr/lib/grub/powerpc-ieee1275" "$BR$core/core.elf" >&2 ||
+  { echo "build sys-boot/grub again, with forge/portage/patches/sys-boot/grub" >&2; exit 1; }
 in_chroot "$BR" "grub-mkrescue --compress=xz --xorriso=$core/xorriso -o /tmp/g4linux.iso $stage -- -volid G4LINUX" 2>&1 |
   grep -vE '^xorriso : (UPDATE|NOTE)' || true
 [ -s "$BR/tmp/g4linux.iso" ] || { echo "grub-mkrescue made no CD image" >&2; exit 1; }
