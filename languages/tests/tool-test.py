@@ -26,6 +26,11 @@ for what, src, want in (
     ('a signal', 'void f(void){ g_signal_connect(w, "row-selected", 0, 0); }', None),
     ('CSS', 'void f(void){ x = "Label { color: red; }"; }', None),
     ('a comparison', 'void f(void){ if (!strcmp(a, "Some words")) g(); }', None),
+    ('a kept picture\'s name', 'void f(void){ key = "1 Enter Password|Inter Medium 13px|.72\\n"; }', None),
+    ('a key with its values', 'void f(void){ x = g_strdup_printf("%s accent=#%06x mode=%s", a, b, c); }', None),
+    ('an address to type over', 'void f(void){ gtk_entry_set_placeholder_text(e, "https://"); }', None),
+    ('a file\'s signature', 'static const char p[] = "StuffIt (c)1997-\\xFF\\xFF Aladdin, Inc.";', None),
+    ('markup with no words', 'void f(void){ x = g_strdup_printf("%s <span size=\'small\'>%s</span>", a, b); }', None),
     ('left alone when asked', 'void f(void){ gtk_label_new("Inter"); /* no-tr */ }', None),
     ('a menu table', 'static const G4Menu M[] = {{"Save Tape As", "win.save", "<Primary>s"}};', None)):
     ok(what, marked(src), want or src)

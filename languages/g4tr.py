@@ -66,8 +66,8 @@ SHOWS = {
  'sui_label': [0], 'sui_markup': [0], 'sui_button': [0], 'page_new': [2, 3], 'header': [2, 3], 'SAY': [0], 'show_error': [1],
 }
 
-# Files whose words go to another program (a helper's lines to its window, a log) or to Claude, not to a person here.
-SKIP = re.compile(r'(^|/)(claude-g4/.*|helper\.c|keychaind\.c|g4-compositor\.c|test\.c|log\.c|g4tr\.h)$')
+# Files whose words go to another program (a helper's lines to its window, a log; helpers with special rights stay clear of locales) or to Claude, not to a person here.
+SKIP = re.compile(r'(^|/)(claude-g4/.*|helper\.c|keychaind\.c|g4-activity-altivec\.c|g4-activity-signal\.c|dm/.*|g4-compositor\.c|test\.c|log\.c|g4tr\.h)$')
 COMPARE = re.compile(r'^(strcmp|strncmp|strcasecmp|strncasecmp|strstr|g_strcmp0|g_str_equal|g_str_has_prefix|g_str_has_suffix|strlen|starts|has_prefix)$')
 
 def tokens(src):
@@ -169,6 +169,11 @@ def sentence(t):
     return False
 FONT = re.compile(r'^JetBrains Mono$|^(Inter|JetBrains Mono|Monospace|Sans|Serif)\b.*(\d|%d|px)')
 NAMES = re.compile(r'^(G4 Linux( %s| 27( Tasman)?)?|Mac OS X|Power Mac( G4)?( Cube)?|Mac mini|Mac|Xserve|Cube|PowerBook|iBook|iMac|eMac|Wi-Fi|Bluetooth|AirPort|Software Rasterizer|Mesa X11|GDI Generic|Rage 128)$')
+def machine(t):
+    """For a program, though it has words in it: a key with its values, a kept picture's name, a file's signature, an address."""
+    s = re.sub(r'<[^<>]*>', '', t)
+    return bool(re.search(r'\|[^|]*\|', s) or re.search(r'\b[a-z]+=(#|%|[a-z0-9])', s) or re.match(r'^\d+ none ', s) or re.match(r'^https?://\S*$', s)
+                or re.search(r'(\\xff){2}', s, re.I) or not WORDY.search(re.sub(r'%[-+ 0#]*[\d*.]*(?:hh|h|ll|l|z|j|t)?[a-zA-Z%]|\bms\b', '', s)))
 def phrase(t):
     """Lower-case words that may be a piece of a sentence: "the rest of the disk"."""
     return bool(re.match(r"^\s*[a-z][a-z’']*( [a-z][a-z’']*)+[ ,.]*$", t))
@@ -182,6 +187,7 @@ def verdict(L):
     if any(NEVER.match(c) for c in L.calls[-1:]): return None
     if any(c in MARKS for c in L.calls): return None
     t = L.text
+    if machine(t): return None
     a = SHOWS.get(L.call)
     if a is not None and (L.arg in a):
         if NAMES.match(t): return None
