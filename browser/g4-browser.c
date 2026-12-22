@@ -45,6 +45,7 @@ typedef struct {
 	GtkEntry *find;
 	GtkCheckMenuItem *js_item;
 	GtkWidget *watch;          /* Watch in mpv, on video pages */
+	guint chrome_soon;         /* update_chrome(), once there's time */
 } Browser;
 
 static WebKitWebContext *context;
@@ -800,10 +801,26 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		update_chrome(b);
 }
 
+static gboolean on_chrome_soon(gpointer b)
+{
+	((Browser *)b)->chrome_soon = 0;
+	update_chrome(b);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b)
 {
 	(void)nb; (void)page; (void)n;
-	g_idle_add_once((GSourceOnceFunc)update_chrome, b);
+	if (!b->chrome_soon)
+		b->chrome_soon = g_idle_add(on_chrome_soon, b);
+}
+
+/* Closed before there was time for it: there's nothing left to bring up to date. */
+static void on_window_gone(GtkWidget *w, Browser *b)
+{
+	(void)w;
+	g_signal_handlers_disconnect_by_func(b->tabs, on_switch_page, b);
+	g_clear_handle_id(&b->chrome_soon, g_source_remove);
 }
 
 /* ---- Pages that open pages, downloads, and certificate trouble ---- */
@@ -1533,6 +1550,7 @@ static Browser *new_window(GtkApplication *app)
 	g_signal_connect(b->find, "previous-match", G_CALLBACK(on_find_previous), b);
 	g_signal_connect(b->findbar, "notify::search-mode-enabled", G_CALLBACK(on_find_mode), b);
 	g_signal_connect(b->window, "key-press-event", G_CALLBACK(on_key), b);
+	g_signal_connect(b->window, "destroy", G_CALLBACK(on_window_gone), b);
 
 	gtk_widget_show_all(GTK_WIDGET(b->window));
 	return b;
