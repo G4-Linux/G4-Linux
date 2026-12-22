@@ -11,64 +11,82 @@ graphics-driver patches, the installer, the desktop, the App Store, updates)
 is AI-built.
 
 What you get: the latest kernel, accelerated graphics, Wi-Fi, modern TLS and
-networking, and Minerale, G4 Linux's own Mac-style desktop (menu bar, Dock, windows,
-login screen and apps), compiled for the G4 and its AltiVec unit.
+networking, and Minerale, G4 Linux's own desktop: a menu bar, a Dock, windows, a
+login screen and about thirty programs, compiled for the G4 and its AltiVec unit.
 G4 Linux is an independent project, not affiliated with Apple or Anthropic.
-It is built from Gentoo. (Its early codename was Velocity, Apple's name for
-AltiVec; the build VM is still called velocity-forge.)
+It is built from Gentoo. (Its early codename was Velocity, and the build VM is
+still called velocity-forge.)
 
-**The first release is out:
-[G4 Linux 2026.12.0](https://github.com/G4-Linux/G4-Linux/releases/latest).**
-It is made for the 12-inch PowerBook G4 first, and tested from disc to desktop
-in QEMU's emulated G4. Every other G4 Mac has its drivers built in:
-[tell us how yours runs](https://github.com/G4-Linux/G4-Linux/discussions).
+**This is the source of G4 Linux 27 Tasman: [what's new](release-notes/2027.md).** The newest release
+to download is always at [Releases](https://github.com/G4-Linux/G4-Linux/releases/latest), and
+[Using G4 Linux](docs/USING.md) says how to install it. (Still on 2026.12?
+[Its guide](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md) is kept for you.)
 
 ## Which Macs
+
+Four models have sent reports, all from 2026.12: the 12-inch PowerBook at 1 GHz (the one G4 Linux is
+made on) and at 1.5 GHz, the iBook G4 of 2004, and the Mac mini of 2005. The others have their drivers built
+in, but nobody has shown them working yet. [Tell us how yours
+goes](https://github.com/G4-Linux/G4-Linux/discussions).
 
 | Machine | Graphics | Notes |
 | --- | --- | --- |
 | PowerBook G4 12-inch (2003-2005) | NVIDIA GeForce4 420 Go / FX Go5200 (nouveau) | The machine it is made for |
-| PowerBook G4 15- and 17-inch aluminium (2003-2005) | ATI Mobility Radeon 9600/9700 (radeon) | Up to 2 GB of memory |
+| PowerBook G4 15- and 17-inch aluminium (2003-2005) | ATI Mobility Radeon 9600/9700 (radeon); the first 17-inch has a GeForce4 440 Go (nouveau) | Up to 2 GB of memory |
 | iBook G4 (2003-2005) | ATI Radeon 9200/9550 (radeon) | |
-| PowerBook G4 Titanium (2001-2002) | ATI Rage 128 (framebuffer) or Radeon 7500/9000 (radeon) | The first models' original AirPort card has no Linux driver any more: use Ethernet or a USB Wi-Fi stick |
-| iMac G4 (2002-2004) | NVIDIA GeForce2 MX / GeForce4 MX (nouveau) or GeForce FX 5200 (nouveau, as the 12-inch PowerBook) | |
-| eMac (2002-2005) | NVIDIA GeForce2 MX, or ATI Radeon 7500/9200/9600 (radeon) | |
-| Power Mac G4 (1999-2004) | Whatever card it has: ATI Rage 128 to Radeon 9800, NVIDIA GeForce2 MX to GeForce4 Ti | Dual processors too |
-| Power Mac G4 Cube (2000) | ATI Rage 128 Pro or the optional Radeon / GeForce2 MX | No fan: keep it cool; its speakers are USB |
-| Mac mini G4 (2005) | ATI Radeon 9200 (radeon) | |
+| PowerBook G4 Titanium (2001-2002) | ATI Rage 128 on the first, then Radeon Mobility, 7500 and 9000 (radeon) | Rage 128: no desktop yet. No Wi-Fi with the original AirPort card |
+| iMac G4 (2002-2004) | NVIDIA GeForce2 MX / GeForce4 MX / GeForce FX 5200 (nouveau) | The screen's brightness can't be changed |
+| eMac (2002-2005) | NVIDIA GeForce2 MX, or ATI Radeon 7500/9200/9600 (radeon) | The 2004 and 2005 models' own screen may stay dark |
+| Mac mini G4 (2005) | ATI Radeon 9200 (radeon) | If a DVI screen stays dark, the start-up menu has a choice for it; VGA works |
+| Power Mac G4 (1999-2004) | Whatever card it has: ATI Rage 128 to Radeon 9800, NVIDIA GeForce2 MX to GeForce4 Ti | Two processors have their own kernel. Rage 128: no desktop yet |
+| Power Mac G4 Cube (2000) | ATI Rage 128 Pro or the optional Radeon / GeForce2 MX | Rage 128: no desktop yet. No fan: keep it cool |
+
+The original AirPort card, in most G4s from before 2003, has no driver in Linux any more: use Ethernet
+or a USB Wi-Fi adapter. A Mac with 128 MB of memory or less needs more first.
+
+The first Power Mac G4 (PCI Graphics) can't start from its own disk after installing yet, and in Macs
+from before 2003 a disk over 128 GB may not start G4 Linux.
+
+[docs/models.md](docs/models.md) has every model, part by part.
 
 The installer and the desktop work out which machine they are on from its
 firmware. The screen's size comes from the panel itself, 1024x768 to 1680x1050.
 
 ## How it works
 
-The PowerBook never compiles anything. A Linux VM on the iMac (the *forge*)
-builds the kernel and every package for the G4, assembles them into a live CD
+The G4 never compiles anything. A Linux VM on an iMac (the *forge*)
+builds the kernel and every package for it, assembles them into a live CD
 with an installer, and boot-tests it in an emulated G4 (QEMU `mac99`).
 
 ```
-iMac (macOS) ── Lima VM "velocity-forge" (Debian 13)
-                 ├── kernel build   kernel.org GCC 15.3 cross-compiler
-                 ├── build root     Gentoo ppc stage3 (64-bit time, OpenRC) under qemu-user,
-                 │                  emulating the G4's 7447A so AltiVec code runs
-                 ├── distcc helper  native GCC 16 cross-compiler: compile jobs run at full speed
-                 ├── image + CD     squashfs system + busybox initramfs + GRUB -> g4linux.iso
-                 └── QEMU mac99     emulated G4 with a PMU, 1.25 GB RAM, boots the CD
+iMac ── Lima VM "velocity-forge" (Debian 13)
+         ├── kernel build   kernel.org GCC 15.3 cross-compiler
+         ├── build root     Gentoo ppc stage3 (64-bit time, OpenRC) under qemu-user,
+         │                  emulating the G4's 7447A so AltiVec code runs
+         ├── distcc helper  native GCC 16 cross-compiler: compile jobs run at full speed
+         ├── image + CD     squashfs system + busybox initramfs + GRUB -> g4linux.iso
+         └── QEMU mac99     emulated G4 with a PMU, 1.25 GB RAM, boots the CD
 ```
 
 ## What's on it
 
+Everything here is on the CD. The programs without a maker's name are G4 Linux's own, written in C
+on GTK for the G4.
+
 | Area | Programs |
 | --- | --- |
-| Desktop | A Mac-style menu bar and Dock (`g4-shell`) with an Applications folder, Window Maker 0.96 patched for Mac-style windows and a Genie minimise, a Mac-style login screen (`g4-login`), a welcome at the first login (`g4-welcome`), a light GTK theme, the Mac pointer, and a boot screen on which the G4 fills with colour |
-| Files and USB | Files, G4 Linux's own; USB drives mount by themselves, including NTFS (ntfs-3g), HFS+, exFAT and APFS (modern Macs, read-only) |
-| Web | G4 Linux's browser (WebKitGTK 2.52, Safari's engine: tabs, an ad and tracker blocker, sound and video, post-quantum TLS), NetSurf for light pages |
-| JavaScript | QuickJS-ng (`qjs`), modern JavaScript |
-| Music and video | Audacious (MP3, AAC, FLAC, Ogg, Opus, tracker and game music), VLC with DVD playback, mpv, cmus; FFmpeg 8 with AV1 (dav1d); AVIF and HEIC pictures |
-| Downloads | qBittorrent with its search engine; curl with HTTP/3 and Encrypted Client Hello; yt-dlp |
-| Chat | WeeChat (IRC) |
-| Documents | MuPDF, Text (G4 Linux's own), Geany, a calculator |
-| System | Linux 7.3, GCC 16, OpenSSL 4.1 with post-quantum TLS 1.3, iwd Wi-Fi, an nftables firewall, zram swap, Software Update with signed packages, fastfetch |
+| Desktop | The menu bar, Dock, Launchpad and Search (`g4-shell`), the window manager (`g4-wm`) with an OpenGL compositor, the login screen and lock screen, four screen savers, the Today panel, nine photographs for the wallpaper, light and dark, and a boot screen on which the G4 fills with colour |
+| Settling in | The graphical installer, the Setup Assistant, a welcome film at the first login, the Guide, and Help Improve G4 Linux |
+| Files and disks | Files, Disk Utility, Archive Utility (zip, and old Mac archives such as StuffIt). USB drives mount by themselves: NTFS (ntfs-3g), HFS+, exFAT, FAT and APFS (read-only). Printing through CUPS, without drivers |
+| Web and mail | Browser (WebKitGTK 2.52: tabs, an ad and tracker blocker, a Reader, sound and video, post-quantum TLS), Mail, Calendar, Contacts |
+| Writing | Text, Notes, Reminders, Stickies, Dictionary, Books |
+| Pictures | Photos, Pictures (photographs and PDFs, with Markup), AVIF, HEIC and WebP |
+| Music and video | Music (your songs, CDs, internet radio), Podcasts, Videos (films and DVDs), Voice Memos; FFmpeg 8 with AltiVec, AV1 (dav1d), mpv and yt-dlp underneath |
+| Making things | Lathe, an editor for programs; Terminal; Python 3.14, GCC 16 and QuickJS-ng (`qjs`) |
+| Looking after it | System Settings, App Store, Software Update, Passwords, Activity Monitor, System Information, Console, Font Book, Calculator |
+| System | Linux 7.3, OpenSSL 4.1 with post-quantum TLS 1.3, curl with HTTP/3 and Encrypted Client Hello, iwd for Wi-Fi, BlueZ for Bluetooth, an nftables firewall, zram swap, signed packages |
+
+More is in the App Store, ready-built: AbiWord, Transmission, WeeChat, Git, Vim, WireGuard, games and others.
 
 ## Getting started
 
@@ -87,37 +105,38 @@ mkdir -p .tools/lima && tar -xzf lima-$V-Darwin-x86_64.tar.gz -C .tools/lima
 Then:
 
 ```sh
-bin/forge up              # create/start the build VM (first run: ~3 min)
-bin/forge kernel          # build the PowerBook kernel  -> out/kernel/<version>/
-bin/forge buildroot       # the Gentoo PowerPC build root, once
-bin/forge distcc          # the cross-compiling helper, once
-bin/forge build           # every package, in stages (hours under emulation)
-bin/forge image           # assemble the system      -> root.sfs
-bin/forge iso             # make the boot CD         -> out/g4linux.iso
-bin/forge qemu-cd --check # boot the CD unattended, with screenshots in out/screens/
-bin/forge qemu-cd         # boot it interactively: watch at vnc://localhost:5901
+bin/forge up                   # create/start the build VM (first run: ~3 min)
+bin/forge kernel               # the kernel for G4s with one processor -> out/kernel/<version>/
+bin/forge kernel --flavour smp # and for Power Macs with two (an image needs both)
+bin/forge buildroot            # the Gentoo PowerPC build root, once
+bin/forge distcc               # the cross-compiling helper, once
+bin/forge overlay              # pack G4 Linux's own sources for its packages
+bin/forge build                # every package, in stages (hours under emulation)
+bin/forge image                # assemble the system      -> root.sfs
+bin/forge iso                  # make the boot CD         -> out/g4linux.iso
+bin/forge qemu-cd --check      # boot the CD unattended, with screenshots in out/screens/
+bin/forge qemu-cd              # boot it interactively: watch at vnc://localhost:5901
 ```
 
-## Installing on the PowerBook
+## Installing what you built
 
-1. Burn `out/g4linux.iso` with the writer plugged into the iMac: a CD-R if it
-   is under 700 MB, otherwise a DVD-R. In Terminal, `hdiutil burn out/g4linux.iso`
-   (it asks for a blank disc and checks it after writing).
-2. Put the disc in the PowerBook and hold **C** as it chimes.
-3. Pick from the menu. **Try it** starts the desktop from the CD, with an
-   Install icon in the dock. **Install G4 Linux** goes straight to the
-   installer, with no desktop.
-4. The installer asks for a disk (erase it, or use free space beside Mac OS X),
-   your name, login and password, the keyboard, the time zone, and whether to
-   keep DVD playback. Nothing changes until you confirm.
-5. Restart, holding the trackpad (or mouse) button so the CD comes out. G4 Linux starts at
-   a graphical login.
+Burn `out/g4linux.iso` to a CD-R or DVD-R (in Terminal, `hdiutil burn out/g4linux.iso` asks for a blank
+disc and checks it after writing), put it in the G4 and hold **C** as it chimes. G4 Linux starts from
+the disc, and **Install G4 Linux** in its Dock asks which disk to use: all of it, or the free space
+beside Mac OS X. Nothing changes until you confirm. At the first start the Setup Assistant asks for your
+country, keyboard, Wi-Fi and account.
+
+The start-up menu also has a text installer, with no desktop, and choices for a screen that goes
+wrong. [Using G4 Linux](docs/USING.md#starting) says more.
+
+The image has to fit a 700 MB CD-R: `forge/iso.sh` refuses one that doesn't (`G4_ALLOW_DVD=1` lets a
+bigger build of your own through).
 
 ### From a USB stick instead of a CD
 
 The same ISO starts from a USB stick of 1 GB or more (it erases the stick).
-On the Mac, with the stick plugged in (`diskN` is the stick in `diskutil list`;
-if macOS asks to let Terminal use removable volumes, allow it):
+On the iMac, with the stick plugged in (`diskN` is the stick in `diskutil list`;
+if it asks to let Terminal use removable volumes, allow it):
 
 ```sh
 diskutil list
@@ -125,108 +144,110 @@ diskutil unmountDisk /dev/diskN
 sudo dd if=out/g4linux.iso of=/dev/rdiskN bs=4m
 ```
 
-Plug the stick into the PowerBook, hold **⌘⌥OF** as it chimes, and at Open
+Plug the stick into the G4, hold **⌘⌥OF** as it chimes, and at Open
 Firmware's prompt type `boot ud:,\\:tbxi`. If it can't open `ud`, `devalias`
 lists the USB ports: boot the one the stick is in, such as
 `boot usb1/disk@1:,\\:tbxi`. The same menu appears, and the installer leaves
 the stick alone (the kernel has USB storage built in for this).
 
-If the PowerBook doesn't start G4 Linux by itself, hold **Option** as it chimes
+If the Mac doesn't start G4 Linux by itself, hold **Option** as it chimes
 and pick the disk. The installer says so when it couldn't set this up for you.
 
-### If the disc is too big for a CD
-
-An image over 700 MB needs a DVD-R. For a CD-R, make the smaller edition (the system
-and desktop) and fetch the rest from the iMac after installing:
-
-```sh
-bin/forge run env G4_SETS="g4linux/system g4linux/desktop" forge/image.sh
-bin/forge run env G4_ISO=out/g4linux-cd.iso forge/iso.sh
-```
-
-Then, with the PowerBook installed and on the same network as the iMac:
+### Trying a new build on an installed G4
 
 ```sh
 bin/forge serve           # on the iMac: shares the built packages on port 8080
-g4-get              # on the PowerBook: finds the iMac, installs apps, media and web
+g4-get --update           # on the G4, on the same network: brings it up to date from there
 ```
 
-It installs ready-built packages; nothing compiles on the G4. It is also in
-the root menu (System, Get more programs from the iMac), and the dock and menu
-entries for programs the CD left out offer it (through `g4-run`) instead
-of doing nothing. Later, after the iMac has rebuilt with newer versions,
-`g4-get --update` brings the PowerBook up to date the same way
-(`--pretend` shows what it would do).
+It installs ready-built packages; nothing compiles on the G4 (`--pretend` shows what it would do).
 
 ## Software Update
 
 Each release on GitHub carries the CD and every package in it, ready-built for
 the G4 and signed with G4 Linux's release key (fingerprint
 `791F FE9B CB8C 8890 542A A352 8A4F BFA9 62F6 DEBC`), plus the package
-settings they were built with. On an installed machine, **Software Update**
-in the G4 menu (`g4-update`) installs a newer release's packages: it
-checks the signatures, never compiles anything, and keeps the running kernel
-beside a new one. A CD from a newer release can also upgrade an installed
-machine in place, keeping files, accounts and settings.
+settings they were built with. On an installed Mac, **System Settings ▸ Software Update**
+(`g4-update`) installs a newer release's packages: it checks the signatures, never compiles
+anything, and keeps the running kernel beside a new one.
+
+A new year's release (28 after 27) is downloaded as the Mac runs and installed at a restart, with the
+system before it kept for 14 days. 27 itself is a new install: 2026.12 isn't updated to it, by Software
+Update or by the CD. `forge/update-policy.conf` says which versions may take which release.
 
 ## Editions and releases
 
-`bin/forge image` makes the **personal** edition when the untracked
-`personal/` folder exists: it adds Apple's wallpapers, icons and San
-Francisco, and Broadcom's Wi-Fi firmware, none of which may be passed on.
-`bin/forge image --public` makes the edition releases carry, and refuses an
-image that still holds any of them. A release:
+`bin/forge image` makes a **personal** edition when the untracked `personal/` folder exists: it adds
+fonts and pictures of your own that may not be passed on. `bin/forge image --public` makes the edition
+releases carry, and refuses an image that still holds any of them. A release:
 
 ```sh
 bin/forge image --public && bin/forge iso    # out/g4linux-public.iso
-bin/forge run forge/release.sh 2026.12.0     # out/release/2026.12.0: signed packages, CD, update.json
-scripts/publish-release.sh 2026.12.0         # on the Mac: puts it on GitHub
+bin/forge run forge/release.sh 2027          # out/release/2027: signed packages, CD, update.json
+scripts/publish-release.sh 2027 --hold       # on the Mac: puts it on GitHub, not offered to anyone yet
+scripts/publish-release.sh 2027 --go         # once it has been tried on a real Mac
 ```
 
-Public CDs get the AirPort Extreme's firmware by downloading it (as other
-distributions do) as soon as the Mac is online by Ethernet or a phone's USB
-tethering; common USB Wi-Fi sticks work at once.
+G4 Linux 27 is version 2027 underneath, and 27.1 is 2027.1: 2026.12's Software Update compares
+versions, and 27 would look older than 2026.
+
+Both editions carry the firmware the AirPort Extreme needs, switched on, so Wi-Fi works from the CD.
+It is Broadcom's and isn't free software (`overlay/g4linux/wifi-firmware`).
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `bin/forge` | Drives the build VM from macOS |
+| `apps/` | G4 Linux's own programs, a folder each; also the window manager (`wm`), the login (`dm`) and lock screens, the installer's window and Setup Assistant (`setup`), and the Guide (`guide`) |
+| `shell/` | The menu bar, Dock, Launchpad and Search (`g4-shell`), the desktop's effects (`g4-compositor`), the App Store (`g4-store`) and the login window (`g4-login`) |
+| `browser/`, `radio/` | g4-browser, with its ad and tracker lists; the internet radio program |
+| `installer/` | The installer's engine, the live session, Software Update (`g4-update`), the `g4` command, reports, the Wi-Fi firmware |
+| `help/` | Help Improve G4 Linux, and the help sessions' agent |
+| `languages/` | Every text of G4 Linux's own, and its translations ([docs/languages.md](docs/languages.md)) |
+| `branding/` | Artwork and wallpapers, icons, sounds, the GTK theme, system settings |
+| `splash/` | The boot screen |
+| `mac-look/` | An add-on for 2026.12 only |
+| `bin/forge` | Drives the build VM, from the iMac |
 | `forge/lima.yaml` | The build VM: Debian 13, 12 CPUs, 24 GB, Apple Virtualization |
-| `forge/buildroot.sh`, `forge/portage/` | The Gentoo PowerPC build root and its Portage settings |
-| `forge/build.sh` | Builds the package sets in stages, logging to `out/logs/build-*.log` |
+| `forge/buildroot.sh`, `forge/portage/` | The Gentoo PowerPC build root, its Portage settings, and our patches to other projects |
+| `forge/build.sh`, `forge/build-addons.sh` | Build the package sets in stages, and the App Store's add-ons, logging to `out/logs/` |
 | `forge/overlay.sh`, `forge/icons.sh` | Packs our programs' sources for the packages, and makes the icons' archive (`g4-icons-*.tar.xz`, drawn in the VM: under emulation it takes far longer) |
 | `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image (personal or public edition), CD start-up program, boot CD |
 | `forge/release.sh`, `forge/release-key.sh`, `scripts/publish-release.sh` | Releases: signed packages, the CD, update.json, and putting them on GitHub |
-| `site/` | The homepage, https://g4linux.com (`site/update.sh`) |
-| `overlay/` | G4 Linux's Gentoo profile and packages (`g4linux/*` sets, our programs, QuickJS-ng) |
+| `forge/update-meta.py`, `forge/update-policy.conf` | What update.json says, and which versions may take a release in place |
+| `overlay/` | G4 Linux's Gentoo profile and packages (`g4linux/*`: the sets and our programs) |
 | `kernel/kernel.env` | Pinned kernel and compiler versions |
 | `kernel/config/*.config` | Kernel config layers on top of upstream `pmac32_defconfig` |
+| `kernel/patches/` | Our kernel patches, and APFS for big-endian CPUs |
 | `kernel/build.sh` | Fetch, verify, configure, check, build, collect |
 | `kernel/check-config.sh` | Fails the build if Kconfig silently dropped any setting we asked for |
 | `live/` | The CD's start-up program and GRUB menu |
-| `installer/` | The installer (install or upgrade), the live session, Software Update, the Wi-Fi firmware fetcher |
-| `branding/` | Artwork and wallpapers, the GTK theme, system settings, Window Maker defaults |
-| `shell/` | The menu bar and Dock (`g4-shell`) and the login screen (`g4-login`) |
-| `splash/` | The boot splash |
-| `browser/` | g4-browser |
+| `docs/`, `release-notes/` | The user guide, notes on models and measurements, and what each release brought |
+| `site/` | The homepage, https://g4linux.com (`site/update.sh`) |
+| `video/` | The launch film |
 | `rootfs/make-test-image.sh` | Gentoo stage3 (signature-checked) -> ext4 test disk |
 | `scripts/qemu-g4.sh`, `scripts/qemu-cd.sh` | Boot the emulated G4 from the test disk or the CD |
-| `scripts/tests/` | Tests: booting and installing, updates, the browser (its features, by hand, and real sites) |
+| `scripts/perf/` | Measures the desktop and programs on a real G4 ([docs/perf-27.md](docs/perf-27.md)) |
+| `scripts/tests/` | Tests: booting and installing, updates, the programs, the browser |
 | `out/` | Build outputs (not in git) |
-| `personal/` | Apple's wallpapers and icons for a personal build (not in git, never published) |
+| `personal/` | Fonts and pictures for a personal build that can't be passed on (not in git, never published) |
 
 ## Kernel config layers
 
 | File | Purpose |
 | --- | --- |
-| `00-powerbook6_2.config` | The machines: G4 CPU, nouveau, radeon and aty128fb instead of the old fbdev drivers, b43, PMU, snd-aoa, CardBus, and removal of drivers for hardware no G4 laptop has |
+| `00-powerbook6_2.config` | Every G4 Mac: the CPU, nouveau, radeon and aty128fb, b43, the PMU, snd-aoa, CardBus, and removal of drivers for hardware no G4 has |
 | `10-lowmem.config` | 1.25 GB mapped directly (kernel at 0x90000000, 2 GB user space), HIGHMEM only for machines with more. GRUB needs our patch to start a kernel there (`forge/portage/patches/sys-boot/grub/`) |
 | `20-performance.config` | zram, MGLRU, PSI, lazy preemption, init-system needs |
 | `30-net-modern.config` | IPv6, BBR, fq_codel/CAKE, kTLS, WireGuard, nftables, iwd's crypto needs |
+| `35-bluetooth.config` | Built-in and USB Bluetooth, as modules: a Mac without it loads none |
+| `35-desktops.config` | What only the desktop G4s have, and the cards their owners fitted, as modules |
 | `40-media.config` | The live CD (squashfs, overlayfs, loop, ISO 9660) and the file systems of USB drives and DVDs: HFS+, FAT, exFAT, UDF, FUSE for NTFS |
-| (module) | APFS: linux-apfs-rw, built with the kernel and patched for big-endian CPUs (`kernel/patches/apfs/`) |
+| `45-cameras.config` | Webcams and other cameras, loaded only when one is plugged in |
+| `50-diagnostics.config` | The kernel's log sent over the network, to catch a freeze |
 | `90-qemu.config` | Drivers only the emulator needs (as modules) |
+| `smp/smp.config` | The second kernel, for Power Macs and Xserves with two processors |
+| (module) | APFS: linux-apfs-rw, built with the kernel and patched for big-endian CPUs (`kernel/patches/apfs/`) |
 
 ## Thanks
 
@@ -257,8 +278,7 @@ from EasyList and EasyPrivacy by the EasyList authors, under the GNU GPL version
 Creative Commons Attribution-ShareAlike 3.0 (`browser/blocklist/LICENSE`). The programs
 it installs keep their own licences.
 
-Some things cannot be passed on, so they are not in this repository or in
-public images: Apple's wallpapers, icons and system software, and the
-firmware for Broadcom's Wi-Fi chips, which the installer fetches. G4 Linux is
-not affiliated with Apple; Mac, PowerBook, iBook and AltiVec are Apple's
+The firmware for Broadcom's Wi-Fi chips, which the CD carries, is Broadcom's and not free software.
+Fonts, pictures and system software that can't be passed on are not in this repository or in public
+images. G4 Linux is not affiliated with Apple; Mac, PowerBook, iBook and AltiVec are Apple's
 trademarks.
