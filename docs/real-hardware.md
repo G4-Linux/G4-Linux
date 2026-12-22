@@ -64,7 +64,8 @@ found, in the order it was found.
   of H.264, VP9, AV1, MPEG-2, AAC, Opus and Dolby Digital samples is bit-identical to the
   plain C build's.
 - **YouTube was slow in the browser.** YouTube sends browsers AV1 or VP9 when they say they
-  can play them, and neither has AltiVec code: AV1 decodes at barely real time on a G4. The
+  can play them, and neither had AltiVec code (both have some now, and H.264 is still the
+  lightest): AV1 decoded at barely real time on a G4. The
   browser now asks for H.264, and a *Watch in mpv* button plays the video through XVideo at
   480p, with no frames dropped.
 
