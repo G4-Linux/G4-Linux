@@ -1,0 +1,104 @@
+G4 Linux: the eMac's built-in screen when it doesn't say what it is.
+
+The eMac's tube shows only a few scan rates (1024x768 at 89 Hz and 1280x960 at 72 Hz, by
+Apple's specification), none of them those of the modes the kernel gives a screen with no
+EDID, so if the tube doesn't answer over DDC it stays dark. nouveau (the first eMac) takes
+the EDID Open Firmware keeps in the device tree; radeon didn't look there. On an eMac, for
+the built-in screen's connector and only when DDC gives nothing, it now does.
+
+Also: the USB 2.0 eMac (PowerMac6,4) uses the eMac's connector table, as PowerMac4,4 does,
+not the PC card's guess with a DVI port it hasn't got. The built-in screen's line is the
+same in both.
+(Read from the source, compiled against 7.3.9 with G4 Linux's configuration. No eMac has
+run it: that its tree has an "EDID" property on the "..._A" node is taken from radeonfb and
+nouveau, which looked for it there. g4-report --facts shows it.)
+--- a/drivers/gpu/drm/radeon/radeon_combios.c
++++ b/drivers/gpu/drm/radeon/radeon_combios.c
+@@ -1475,7 +1475,8 @@
+ 		} else if (of_machine_is_compatible("PowerMac3,5")) {
+ 			/* PowerMac G4 Silver radeon 7500 */
+ 			rdev->mode_info.connector_table = CT_MAC_G4_SILVER;
+-		} else if (of_machine_is_compatible("PowerMac4,4")) {
++		} else if (of_machine_is_compatible("PowerMac4,4") ||
++			   of_machine_is_compatible("PowerMac6,4")) {
+ 			/* emac */
+ 			rdev->mode_info.connector_table = CT_EMAC;
+ 		} else if (of_machine_is_compatible("PowerMac10,1")) {
+--- a/drivers/gpu/drm/radeon/radeon_connectors.c
++++ b/drivers/gpu/drm/radeon/radeon_connectors.c
+@@ -254,7 +254,63 @@
+ 
+ 	return NULL;
+ }
++
++#ifdef CONFIG_PPC_PMAC
++/*
++ * The eMac's built-in tube, when it doesn't answer over DDC: the EDID Open
++ * Firmware has for it. The tube shows only a few scan rates, none of them those
++ * of the modes a screen with no EDID is given, so it would stay dark.
++ */
++static const struct drm_edid *radeon_emac_edid(struct radeon_device *rdev,
++					       struct radeon_connector *rc)
++{
++	struct device_node *dn = pci_device_to_OF_node(rdev->pdev), *cn;
++	const struct drm_edid *edid;
++	const u8 *prop = NULL;
++	u8 raw[EDID_LENGTH], sum = 0;
++	int i, len = 0;
++
++	if (!dn || !(rc->devices & ATOM_DEVICE_CRT1_SUPPORT) ||
++	    !(of_machine_is_compatible("PowerMac4,4") ||
++	      of_machine_is_compatible("PowerMac6,4")))
++		return NULL;
+ 
++	/* the node of the first output, "...A", or the chip's own */
++	for_each_child_of_node(dn, cn) {
++		size_t n = strlen(cn->full_name);
++		const char *at = strchr(cn->full_name, '@');
++
++		if (at)
++			n = at - cn->full_name;
++		if (n && cn->full_name[n - 1] == 'A') {
++			prop = of_get_property(cn, "EDID", &len);
++			of_node_put(cn);
++			break;
++		}
++	}
++	if (!prop)
++		prop = of_get_property(dn, "EDID", &len);
++	if (!prop)
++		prop = of_get_property(dn, "EDID1", &len);
++	if (!prop || len < EDID_LENGTH)
++		return NULL;
++
++	/* the first block alone: say that no others follow */
++	memcpy(raw, prop, EDID_LENGTH);
++	raw[126] = 0;
++	for (i = 0; i < EDID_LENGTH - 1; i++)
++		sum += raw[i];
++	raw[127] = -sum;
++	edid = drm_edid_alloc(raw, EDID_LENGTH);
++	if (!drm_edid_valid(edid)) {
++		drm_edid_free(edid);
++		return NULL;
++	}
++	DRM_INFO("eMac: the built-in screen's EDID is Open Firmware's\n");
++	return edid;
++}
++#endif
++
+ static void radeon_connector_get_edid(struct drm_connector *connector)
+ {
+ 	struct drm_device *dev = connector->dev;
+@@ -310,6 +366,11 @@
+ 		} else {
+ 			/* some servers provide a hardcoded edid in rom for KVMs */
+ 			radeon_connector->edid = radeon_bios_get_hardcoded_edid(rdev);
++#ifdef CONFIG_PPC_PMAC
++			if (!radeon_connector->edid)
++				radeon_connector->edid =
++					radeon_emac_edid(rdev, radeon_connector);
++#endif
+ 		}
+ 	}
+ }
