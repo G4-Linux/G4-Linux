@@ -1482,6 +1482,47 @@ static int t_damaged(void)
 		store_close(ui_db);
 		g_free(said);
 	}
+	/* stopped in the middle of it: 0, only the log had been moved; 1, the new store was being filled */
+	for (int how = 0; how < 2; how++) {
+		char *name = g_strdup_printf("cache-damaged-stopped-%d.db", how), *aside = g_build_filename(dir_data(), name, NULL);
+		char *wal = g_strconcat(path, "-wal", NULL), *shm = g_strconcat(path, "-shm", NULL), *wal2 = g_strconcat(aside, "-wal", NULL);
+		remove(path);
+		ui_db = store_open();
+		sql("PRAGMA wal_checkpoint(TRUNCATE)");
+		sql("PRAGMA wal_autocheckpoint=0");
+		queue_one(a, "first", "One", 2000);
+		queue_one(a, "second", "Two", 2000);
+		/* (as a kill leaves them: copied while the store's open, with both messages in the log alone) */
+		char *d1, *d2;
+		gsize n1, n2;
+		CHECK(g_file_get_contents(path, &d1, &n1, NULL) && g_file_get_contents(wal, &d2, &n2, NULL) && n2 > 4000, "stopped %d: a log with them", how);
+		store_close(ui_db);
+		remove(path);
+		remove(wal);
+		remove(shm);
+		g_file_set_contents(how ? aside : path, d1, (gssize)n1, NULL);
+		g_file_set_contents(wal2, d2, (gssize)n2, NULL);
+		g_free(d1);
+		g_free(d2);
+		g_file_set_contents(mark, name, -1, NULL);
+		if (how) {
+			ui_db = store_open();
+			queue_one(a, "first", "One", 2000);
+			store_close(ui_db);
+		}
+		char *said = store_check();
+		ui_db = store_open();
+		int n = count_of(ui_db, "SELECT COUNT(*) FROM ops WHERE kind=5"), un = count_of(ui_db, "SELECT COUNT(*) FROM ops WHERE kind=5 AND state=2");
+		CHECK(n == 2 && un == 2 && strstr(SAID(said), "2 messages"), "stopped %d: both kept, once each (%d, %d)", how, n, un);
+		CHECK(!g_file_test(mark, G_FILE_TEST_EXISTS) && !store_check(), "stopped %d: finished", how);
+		store_close(ui_db);
+		g_free(said);
+		g_free(name);
+		g_free(aside);
+		g_free(wal);
+		g_free(wal2);
+		g_free(shm);
+	}
 	printf("damaged: %d passed, %d failed\n", passes, fails);
 	return fails ? 1 : 0;
 }

@@ -234,25 +234,57 @@ static int salvage(sqlite3 *old, sqlite3 *db)
 	return sends;
 }
 
+static const char *const PARTS[] = {"-wal", "-shm", ""};      /* (the store itself last) */
+
+static gboolean there(const char *path, const char *part)
+{
+	char *p = g_strconcat(path, part, NULL);
+	gboolean yes = g_file_test(p, G_FILE_TEST_EXISTS);
+	g_free(p);
+	return yes;
+}
+
+/* The store and its log out of the way, to ASIDE. The newest messages may be only in the log, and Mail can be stopped
+ * between the two: where they go is written in the mark first, and the next start comes here again with it. */
+static gboolean put_aside(const char *path, const char *aside)
+{
+	gboolean done = there(aside, "");
+	for (gsize i = 0; i < G_N_ELEMENTS(PARTS); i++) {
+		char *a = g_strconcat(path, PARTS[i], NULL), *b = g_strconcat(aside, PARTS[i], NULL);
+		/* (all moved the last time: what's here is the new one, not finished, and nobody has used it) */
+		if (done)
+			g_unlink(a);
+		else if (g_rename(a, b) != 0 && g_file_test(a, G_FILE_TEST_EXISTS)) {
+			g_free(a);
+			g_free(b);
+			return FALSE;
+		}
+		g_free(a);
+		g_free(b);
+	}
+	return there(aside, "");
+}
+
 char *store_check(void)
 {
 	store_init();
-	char *path = g_build_filename(dir_data(), "cache.db", NULL), *mark = check_mark(), *say = NULL;
-	gboolean marked = g_file_test(mark, G_FILE_TEST_EXISTS), stuck = FALSE;
+	char *path = g_build_filename(dir_data(), "cache.db", NULL), *mark = check_mark(), *say = NULL, *name = NULL;
+	gboolean marked = g_file_get_contents(mark, &name, NULL, NULL), stuck = FALSE;
+	gboolean begun = marked && g_str_has_prefix(name, "cache-damaged-") && !strchr(name, '/');
 	g_atomic_int_set(&salvaging, 1);
-	if (g_file_test(path, G_FILE_TEST_EXISTS) && is_damaged(path, marked)) {
-		GDateTime *t = g_date_time_new_now_local();
-		char *when = g_date_time_format(t, "%Y-%m-%d-%H%M%S"), *name = g_strdup_printf("cache-damaged-%s.db", when);
-		char *aside = g_build_filename(dir_data(), name, NULL);
-		static const char *const PARTS[] = {"-wal", "-shm", ""};
-		gboolean moved = TRUE;
-		for (gsize i = 0; i < G_N_ELEMENTS(PARTS); i++) {
-			char *a = g_strconcat(path, PARTS[i], NULL), *b = g_strconcat(aside, PARTS[i], NULL);
-			moved = g_rename(a, b) == 0 || (*PARTS[i] && !g_file_test(a, G_FILE_TEST_EXISTS));
-			g_free(a);
-			g_free(b);
+	if (begun || (there(path, "") && is_damaged(path, marked))) {
+		if (!begun) {
+			GDateTime *t = g_date_time_new_now_local();
+			char *when = g_date_time_format(t, "%Y-%m-%d-%H%M%S");
+			g_free(name);
+			name = g_strdup_printf("cache-damaged-%s.db", when);
+			g_free(when);
+			g_date_time_unref(t);
+			/* (on the disk before anything's moved) */
+			marked = g_file_set_contents_full(mark, name, -1, G_FILE_SET_CONTENTS_CONSISTENT | G_FILE_SET_CONTENTS_DURABLE, 0600, NULL);
 		}
-		if (moved) {
+		char *aside = g_build_filename(dir_data(), name, NULL);
+		if (put_aside(path, aside)) {
 			sqlite3 *old = NULL, *db = store_open();
 			gboolean listed = FALSE;
 			int n = 0;
@@ -276,13 +308,11 @@ char *store_check(void)
 			say = g_strdup_printf("Mail couldn’t move the damaged file out of the way: %s", path);
 		}
 		g_free(aside);
-		g_free(name);
-		g_free(when);
-		g_date_time_unref(t);
 	}
 	if (marked && !stuck)
 		g_unlink(mark);
 	g_atomic_int_set(&salvaging, 0);
+	g_free(name);
 	g_free(mark);
 	g_free(path);
 	return say;

@@ -118,6 +118,8 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
   `prep()` now says so (g_critical) if the window's store is used by a second thread.
 - SQLite's log tells of damage on any thread: it's noted in `cache.db.check`, and the person is told once. The next start
   reads the whole store if it's noted (else only its first page), and puts a damaged one aside as `cache-damaged-DATE.db`.
+  The new name is written in the mark before the store and its log are moved, so that a start that's stopped in between is
+  finished by the next (the newest messages can be in the log alone).
   What can be read of the Outbox, and drafts and copies on their way, goes in the new one. Messages from the Outbox are
   never sent by themselves then: Mail asks about each. Flags and moves still to be sent are lost.
 - `mail-test breaks` (a connection cut in a big message, over and over) and `mail-test damaged`; mail-faults.sh runs both.
