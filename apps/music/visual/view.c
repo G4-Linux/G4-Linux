@@ -9,7 +9,8 @@
  *
  * A timer of its own asks for thirty frames a second, and runs only while there is something to
  * draw: not when the page is hidden or the window put away, nor once the music has paused and
- * the picture has settled. Each frame's processor time is measured: over about a third of one frame's time, it steps the
+ * the picture has settled, nor where nobody sees it (on another desktop, under the lock, the screen saver or a window that
+ * hides all of it). Each frame's processor time is measured: over about a third of one frame's time, it steps the
  * detail down; well under for a while, up again. If it's the graphics card that can't keep up, twenty a second.
  *
  * And it keeps the Mac cool (heat.h): as the warmest sensor rises, first less detail, then twelve frames a
@@ -39,6 +40,7 @@
 #include "../g4tr.h"
 #include <GL/gl.h>
 #include <GL/glx.h>
+#include <X11/Xatom.h>
 #include <gdk/gdkx.h>
 #include <math.h>
 #include <stdlib.h>
@@ -82,8 +84,8 @@ static struct {
 	GdkVisual *gv;
 	gboolean gl, gl_tried;
 	GSource *clock;
-	gint64 due, last;
-	gboolean playing, shown, hidden;
+	gint64 due, last, looked;       /* looked: when somebody was last looked for */
+	gboolean playing, shown, hidden, unseen;
 	/* not going: what to say, and until when */
 	enum {GOING, PAUSED, ENDED, RESTING} state;
 	double state_from, shown_at;
@@ -714,6 +716,60 @@ static void look_at_bar(double now)
 		gtk_widget_hide(V.bar);
 }
 
+/* A property of the root window, at most LONGS of its words (NULL: it has none); XFree() it */
+static guchar *root_says(Display *x, const char *name, Atom type, long longs, gulong *n)
+{
+	Atom t = None;
+	int format = 0;
+	gulong left = 0;
+	guchar *d = NULL;
+	*n = 0;
+	if (XGetWindowProperty(x, GDK_ROOT_WINDOW(), gdk_x11_get_xatom_by_name(name), 0, longs, False, type, &t, &format, n, &left, &d) == Success &&
+	    d && *n)
+		return d;
+	if (d)
+		XFree(d);
+	return NULL;
+}
+
+/* Is it on another desktop, under the lock or the screen saver, or under a window that hides all of it? (The window manager
+ * leaves windows of other desktops mapped, and GTK is told of none of these.) */
+static gboolean nobody_sees(Stage *s)
+{
+	GdkDisplay *d = gtk_widget_get_display(s->area);
+	GdkWindow *area = gtk_widget_get_window(s->area), *top = gdk_window_get_toplevel(area);
+	Display *x = GDK_DISPLAY_XDISPLAY(d);
+	gulong n = 0;
+	gboolean no = FALSE, above = FALSE;
+	gdk_x11_display_error_trap_push(d);     /* (any of those windows may go meanwhile) */
+	guint32 on = gdk_x11_window_get_desktop(top);
+	if (on != G_MAXUINT32 && on != gdk_x11_screen_get_current_desktop(gdk_window_get_screen(top)))
+		no = TRUE;
+	guchar *lock = no ? NULL : root_says(x, "_G4_LOCK_STATE", XA_STRING, 4, &n);
+	if (lock && strcmp((const char *)lock, "unlocked"))
+		no = TRUE;
+	Window *w = no ? NULL : (Window *)(void *)root_says(x, "_NET_CLIENT_LIST_STACKING", XA_WINDOW, 1024, &n);
+	int k = gdk_window_get_scale_factor(area), ax = 0, ay = 0;
+	gdk_window_get_origin(area, &ax, &ay);
+	for (gulong i = 0; w && i < n && !no; i++) {     /* (the lowest first) */
+		XWindowAttributes a;
+		Window child;
+		int wx, wy;
+		if (w[i] == GDK_WINDOW_XID(top))
+			above = TRUE;
+		else if (above && XGetWindowAttributes(x, w[i], &a) && a.map_state == IsViewable &&
+			 XTranslateCoordinates(x, w[i], a.root, 0, 0, &wx, &wy, &child))
+			no = wx <= ax * k && wy <= ay * k && wx + a.width >= (ax + gdk_window_get_width(area)) * k &&
+			     wy + a.height >= (ay + gdk_window_get_height(area)) * k;
+	}
+	if (lock)
+		XFree(lock);
+	if (w)
+		XFree(w);
+	gdk_x11_display_error_trap_pop_ignored(d);
+	return no;
+}
+
 static gboolean on_clock(gpointer u)
 {
 	(void)u;
@@ -721,6 +777,20 @@ static gboolean on_clock(gpointer u)
 	gint64 t = g_get_monotonic_time();
 	if (!V.shown || V.hidden || !s->live || !gtk_widget_get_mapped(s->area)) {
 		sleep_clock();
+		return G_SOURCE_CONTINUE;
+	}
+	/* Nobody there to see it: once a second, whether there is. (Once the music has stopped it settles, and rests anyway.) */
+	if (t - V.looked > (V.unseen ? G_USEC_PER_SEC * 9 / 10 : 2 * G_USEC_PER_SEC)) {
+		gboolean was = V.unseen;
+		V.looked = t;
+		V.unseen = !V.measure && nobody_sees(s);
+		if (V.debug && V.unseen != was)
+			g_printerr("music: the visualiser: %s\n", V.unseen ? "nobody sees it" : "somebody sees it");
+	}
+	if (V.unseen && V.playing) {
+		V.last = 0;
+		V.waiting = TRUE;
+		g_source_set_ready_time(V.clock, t + G_USEC_PER_SEC);
 		return G_SOURCE_CONTINUE;
 	}
 	/* The decoder first */
@@ -796,8 +866,8 @@ static gboolean on_clock(gpointer u)
 	double wall = now_s();
 	if (V.win) {
 		look_at_bar(wall);
-		/* The screen stays awake while music plays over all of it, and only then */
-		if (V.playing && !V.resting && !V.measure && wall - V.kept_awake > 25) {
+		/* The screen stays awake while music plays over all of it, and only then (not if the lock has just come) */
+		if (V.playing && !V.resting && !V.measure && wall - V.kept_awake > 25 && !nobody_sees(s)) {
 			V.kept_awake = wall;
 			XResetScreenSaver(V.dpy);
 			XFlush(V.dpy);

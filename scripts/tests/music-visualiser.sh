@@ -3,19 +3,20 @@
 # Music's visualiser: its sums, its tap on the sound, its care for heat, its flashes, and the real Music walked
 # through on a screen of its own. Every sound in it is made from arithmetic. Needs gcc, python3 with numpy,
 # ffmpeg, Xvfb, xdotool and Mesa's software OpenGL, as the forge VM has.
-#   scripts/tests/music-visualiser.sh [kern] [tap] [heat] [flash] [ui] [end]     (none named: all)
+#   scripts/tests/music-visualiser.sh [kern] [tap] [heat] [flash] [ui] [end] [unseen]     (none named: all)
 # kern: analysis, beats and every effect, plain C or AltiVec as built (address, undefined and thread sanitizers).
 # tap: nothing taken, given back or waited for in the sound's path. heat: the steps, and sensors that lie.
 # flash: the worst sound for it and two songs through every effect, under three flashes a second.
 # ui: Music with the sanitizers in: opens, moves, fills the screen, pauses, and leaves things as they were.
 # end: a full screen is never left dark: paused, at the end of the list, resting from heat, or opened when still.
-# The ui and end parts run in scripts/tests/isolate.sh, which they start by themselves. KEEP=FOLDER (an existing one,
+# unseen: nothing is drawn on another desktop, under a window that hides it or under the lock, where the screen may go off.
+# The ui, end and unseen parts run in scripts/tests/isolate.sh, which they start by themselves. KEEP=FOLDER (an existing one,
 # under the home folder): the walk's pictures and Music's own words are copied there.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../../apps/music"; V="$SRC/visual"
-what=${*:-kern tap heat flash ui end}
-for w in $what; do case $w in kern|tap|heat|flash|ui|end) ;; *) echo "music-visualiser: no part called $w"; exit 2 ;; esac; done
+what=${*:-kern tap heat flash ui end unseen}
+for w in $what; do case $w in kern|tap|heat|flash|ui|end|unseen) ;; *) echo "music-visualiser: no part called $w"; exit 2 ;; esac; done
 T="$(mktemp -d "${TMPDIR:-/var/tmp}/music-visualiser.XXXXXX")" || exit 1
 PIDS=()
 finish() {
@@ -189,6 +190,57 @@ part_end() {
 	key f; sleep 13; shot after; seen "end: full screen again: it stays, and says so" after
 	full && ok "end: and isn't thrown out" || no "end: and isn't thrown out"
 	clean end
+}
+# draws NAME yes|no: does it draw, in the next seven seconds? (Its costs are told every five, while it does.)
+draws() {
+	local at n; at=$(stat -c %s "$T/music.log"); sleep 7; n=$(tail -c +$((at + 1)) "$T/music.log" | grep -c "frames a second")
+	[ "$([ "$n" -gt 0 ] && echo yes || echo no)" = "$2" ] && ok "unseen: $1" || no "unseen: $1 (told $n times what it cost)"
+}
+part_unseen() {
+	apart unseen && return
+	mkdir -p "$T/home/.config/g4linux"     # (asked already; and the music goes round)
+	printf '[Visualiser]\ncalm=false\n[Music]\nrepeat=1\n' > "$T/home/.config/g4linux/music-test.conf"
+	# comp: holds the compositor's place (the window manager then leaves other desktops' windows mapped). cover: a window over
+	# everything. idle: for how many seconds the X server thinks nobody has been there
+	gcc -O1 -o "$T/x" -xc - -lXss -lX11 <<'C' || { no "unseen: builds"; return; }
+#include <X11/Xlib.h>
+#include <X11/extensions/scrnsaver.h>
+#include <stdio.h>
+int main(int c, char **v)
+{
+	Display *d = XOpenDisplay(NULL);
+	if (c < 2 || !d)
+		return 1;
+	Window r = DefaultRootWindow(d);
+	if (v[1][0] == 'i') {
+		XScreenSaverInfo *i = XScreenSaverAllocInfo();
+		XScreenSaverQueryInfo(d, r, i);
+		return printf("%lu\n", i->idle / 1000) < 0;
+	}
+	Window w = XCreateSimpleWindow(d, r, 0, 0, DisplayWidth(d, 0), DisplayHeight(d, 0), 0, 0, WhitePixel(d, 0));
+	if (v[1][0] == 'c' && v[1][2] == 'm')
+		XSetSelectionOwner(d, XInternAtom(d, "_NET_WM_CM_S0", False), w, CurrentTime);
+	else
+		XMapRaised(d, w);
+	XFlush(d);
+	for (XEvent e;;)
+		XNextEvent(d, &e);
+}
+C
+	music_up unseen 60 --play || return
+	"$T/x" comp & PIDS+=($!)
+	local c idle; sleep 1; key super+t; sleep 6
+	draws "it draws in the window in front" yes
+	xdotool set_desktop 1; sleep 3; draws "not on another desktop" no
+	xdotool set_desktop 0; sleep 3; draws "again when that desktop is shown" yes
+	"$T/x" cover & c=$!; PIDS+=($c); sleep 4; draws "not under a window that hides all of it" no
+	kill $c; sleep 3; draws "again when that has gone" yes
+	key f; sleep 5; draws "over the whole screen" yes
+	xprop -root -f _G4_LOCK_STATE 8s -set _G4_LOCK_STATE locked; sleep 3; draws "not under the lock" no
+	sleep 24; idle=$("$T/x" idle)
+	[ "${idle:-0}" -ge 30 ] && ok "unseen: and the screen may go off then (nobody there for $idle s)" || no "unseen: the screen is kept on under the lock (nobody there for ${idle:-?} s only)"
+	xprop -root -f _G4_LOCK_STATE 8s -set _G4_LOCK_STATE unlocked; sleep 3; draws "again when it's unlocked" yes
+	clean unseen
 }
 for w in $what; do part_$w; done
 [ $bad = 0 ] && echo "music-visualiser: all passed ($(echo $what))"
