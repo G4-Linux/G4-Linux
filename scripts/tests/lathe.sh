@@ -289,7 +289,7 @@ if want tasks; then
 	K=$W/home/build; rm -rf "${K:?}"; mkdir -p "$K/sub"
 	printf 'all:\n\t$(MAKE) -C sub\n' > "$K/Makefile"; printf 'all:\n\tgcc -c x.c\n' > "$K/sub/Makefile"
 	printf 'int main(void)\n{\n\treturn undeclared;\n}\n' > "$K/sub/x.c"
-	MOST=400 app "open=$K/sub/x.c|do=win.task::build|until=undeclared|dump=$D|do=win.next-problem|wait|state=$S" "$K"
+	MOST=400 app "open=$K/sub/x.c|do=win.task::build|until=undeclared|dump=$D|key=<Super>e|wait|state=$S" "$K"
 	has "a compiler's error is marked, in the folder make was in" "$D" "problem 3:9-3:19 1 0"
 	is "and gone to" "$(cut -d' ' -f1-2,6 "$S")" "3 9 x.c"
 	printf 'print("hi", file=open("out.txt", "w"))\n' > "$W/home/one.py"

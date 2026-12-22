@@ -1387,8 +1387,8 @@ static const G4Menu menu[] = {
 	{"Find Previous", "win.find-previous", "<Primary><Shift>g"}, {"-", NULL, NULL}, {"Find in Project…", "win.search", "<Primary><Shift>f"},
 	{"Go", NULL, NULL},
 	{"Go to File…", "win.go", "<Primary>p"}, {"Go to Line…", "win.goto", "<Primary>l"}, {"Commands…", "win.commands", "<Primary><Shift>p"}, {"-", NULL, NULL},
-	{"Go to Definition", "win.definition", "F12"}, {"Matching Bracket", "win.edit::bracket", "<Primary><Shift>backslash"},
-	{"Next Problem", "win.next-problem", "F8"}, {"-", NULL, NULL},
+	{"Go to Definition", "win.definition", "<Primary>i"}, {"Matching Bracket", "win.edit::bracket", "<Primary><Shift>backslash"},
+	{"Next Problem", "win.next-problem", "<Primary>e"}, {"-", NULL, NULL},
 	{"Next Tab", "win.next-tab", "<Primary><Shift>bracketright"}, {"Previous Tab", "win.previous-tab", "<Primary><Shift>bracketleft"},
 	{"View", NULL, NULL},
 	{"Files", "win.files", "<Primary><Shift>e"}, {"Changes", "win.changes", "<Primary><Shift>c"}, {"Show Sidebar", "win.sidebar", "<Primary>b"},
@@ -1525,10 +1525,6 @@ static gboolean on_key(GtkWidget *x, GdkEventKey *k, Win *w)
 		return gtk_window_propagate_key_event(w->win, k);
 	if (ctrl && (k->keyval == GDK_KEY_Tab || k->keyval == GDK_KEY_ISO_Left_Tab)) {
 		tab_step(w, k->state & GDK_SHIFT_MASK ? -1 : 1);
-		return TRUE;
-	}
-	if (k->keyval == GDK_KEY_F12 || k->keyval == GDK_KEY_F8) {      /* (keys without Control: g4menu.h only shows them) */
-		win_run(w, k->keyval == GDK_KEY_F12 ? "win.definition" : "win.next-problem");
 		return TRUE;
 	}
 	if (k->keyval == GDK_KEY_Escape && gtk_widget_get_visible(w->find)) {

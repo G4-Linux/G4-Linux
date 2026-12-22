@@ -27,7 +27,7 @@ When several places are selected, what you type goes into all of them.
 
 ## Building and running
 
-Press {Shift-Command-B} to build, or {Command-R} to run. Mistakes the compiler finds are marked in the file, and {F8} goes to the next one.
+Press {Shift-Command-B} to build, or {Command-R} to run. Mistakes the compiler finds are marked in the file, and {Command-E} goes to the next one.
 
 {Command-J} shows a terminal under your file.
 

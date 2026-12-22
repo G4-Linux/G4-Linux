@@ -203,7 +203,7 @@ These are on the disc, and in Launchpad:
 - **Dictionary**. Its words are a free download, which it offers the first time.
 - **Text**, for letters and plain text, and **Terminal**.
 - **Lathe**, for writing programs. Open a folder and its files are at the side: Command-P goes to one by a few letters
-  of its name, Shift-Command-P finds any command. Command-R builds and runs, and F8 goes to the next mistake the
+  of its name, Shift-Command-P finds any command. Command-R builds and runs, and Command-E goes to the next mistake the
   compiler found. With Git from the App Store it shows what you've changed, and commits, pulls and pushes.
 - **Passwords**, for your own passwords and secure notes, and the ones programs save. It makes
   strong ones too.
