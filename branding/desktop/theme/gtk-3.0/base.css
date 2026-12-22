@@ -385,8 +385,8 @@ terminal-window notebook > header { background-color: @g4_window; }
 .g4-toolbar button:hover { background-color: mix(@g4_toolbar_button, @g4_text, 0.05); }
 .g4-toolbar button:active, .g4-toolbar button:checked, .g4-toolbar button:checked:backdrop, .g4-toolbar button:active:backdrop {
 	background-color: mix(@g4_toolbar_button, @g4_text, 0.15); background-image: none; color: @g4_text; box-shadow: none; }
-.g4-toolbar button:disabled, .g4-toolbar button:disabled:backdrop { background-color: @g4_toolbar_button; border-color: alpha(@g4_toolbar_button_border, 0.6); color: @g4_text_disabled; box-shadow: none; }
-.g4-toolbar button:disabled image { color: @g4_text_disabled; }
+.g4-toolbar button:disabled, .g4-toolbar button:disabled:backdrop { background-color: @g4_toolbar_button; border-color: alpha(@g4_toolbar_button_border, 0.6); color: @g4_toolbar_off; box-shadow: none; }
+.g4-toolbar button:disabled image, .g4-toolbar button:disabled label { color: @g4_toolbar_off; }
 /* borderless glyph buttons (transport controls and the like) */
 .g4-toolbar button.flat, .g4-toolbar button.flat:backdrop, button.g4-glyph-button, button.g4-glyph-button:backdrop {
 	border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; color: @g4_glyph; }
@@ -409,7 +409,7 @@ terminal-window notebook > header { background-color: @g4_window; }
 	background-color: @g4_segment_on; border-color: @g4_segment_on; color: #ffffff; box-shadow: none; }
 .g4-segmented > button:checked label, .g4-segmented > button:checked image { color: #ffffff; }
 .g4-segmented > button:checked + button { border-left-color: @g4_segment_on; }
-.g4-segmented > button:disabled label { color: @g4_text_disabled; }
+.g4-segmented > button:disabled label { color: @g4_toolbar_off; }
 
 /* Search fields: rounded rects with the magnifier, in the toolbar white (Light); in a sidebar a grey well */
 .g4-toolbar entry.search, entry.g4-search, .g4-sidebar entry.search {

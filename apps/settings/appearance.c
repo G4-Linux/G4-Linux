@@ -324,6 +324,7 @@ static void access_lines(GString *o, const Appearance *a, gboolean dark)
 	if (a->contrast) {
 		g_string_append(o, dark ? "@define-color g4_text #ffffff;\n@define-color g4_text_secondary #dcdce0;\n"
 					  "@define-color g4_text_tertiary #cfcfd4;\n@define-color g4_text_disabled #a8a8ad;\n"
+					  "@define-color g4_toolbar_off #a8a8ad;\n"
 					  "@define-color g4_sidebar_heading #dcdce0;\n@define-color g4_glyph #f0f0f2;\n@define-color g4_link #a6cfff;\n"
 					  "@define-color g4_destructive #ffb0ab;\n@define-color g4_border #a0a0a5;\n@define-color g4_separator #909095;\n"
 					  "@define-color g4_toolbar_line #909095;\n@define-color g4_toolbar_button_border #a0a0a5;\n"
@@ -332,6 +333,7 @@ static void access_lines(GString *o, const Appearance *a, gboolean dark)
 					  "@define-color g4_search #2c2c2e;\n@define-color g4_panel #2c2c2e;\n"
 					: "@define-color g4_text #000000;\n@define-color g4_text_secondary #3c3c40;\n"
 					  "@define-color g4_text_tertiary #45454a;\n@define-color g4_text_disabled #6a6a6f;\n"
+					  "@define-color g4_toolbar_off #6a6a6f;\n"
 					  "@define-color g4_sidebar_heading #3c3c40;\n@define-color g4_glyph #2c2c2e;\n@define-color g4_link #003f8a;\n"
 					  "@define-color g4_destructive #8f0f08;\n@define-color g4_border #6e6e73;\n@define-color g4_separator #7c7c81;\n"
 					  "@define-color g4_toolbar_line #6e6e73;\n@define-color g4_toolbar_button_border #6e6e73;\n"

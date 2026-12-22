@@ -27,6 +27,7 @@
 @define-color g4_glyph #6b6b70;               /* a toolbar's or sidebar's glyphs */
 @define-color g4_toolbar_button #fbfbfb;
 @define-color g4_toolbar_button_border #c3c3c7;
+@define-color g4_toolbar_off #b0b0b5;          /* the glyph and words of a toolbar's button that's off */
 @define-color g4_segment_on #727276;          /* a segmented control's chosen segment (white words) */
 @define-color g4_search #ffffff;
 @define-color g4_sidebar_selection #cfcfd2;   /* a source list's chosen row: grey, full width */
