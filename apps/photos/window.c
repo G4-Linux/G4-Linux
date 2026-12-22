@@ -1685,6 +1685,15 @@ static void on_style(GtkWidget *w, gpointer u)
 		grid_redraw(grid);
 }
 
+/* A panel that's still open goes before its window does. (It gives the keyboard back to what had it: with the window
+ * half taken apart, GTK would go on with something that's gone.) */
+static void panel_away(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	if (GTK_IS_POPOVER(w))
+		gtk_widget_hide(w);
+}
+
 static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 {
 	(void)e; (void)u;
@@ -1701,6 +1710,7 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 	if (!(gdk_window_get_state(gtk_widget_get_window(w)) & (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN)))
 		gtk_window_get_size(GTK_WINDOW(w), &pset.width, &pset.height);
 	pset_save();
+	gtk_container_forall(GTK_CONTAINER(w), panel_away, NULL);
 	return FALSE;
 }
 

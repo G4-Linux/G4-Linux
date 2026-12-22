@@ -3,7 +3,7 @@
 # A row, a panel or a window that goes while something still uses it. Each program is built with the address
 # sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
 # with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
-#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music] [fontbook] [text] [files] [printers]
+#   scripts/tests/still-in-use.sh [photos] [reminders] [books] [music] [notes] [fontbook] [text] [files] [printers]
 # (printers: with CUPS's headers in /usr/include, or CUPS_INC=/folder/that/has/cups)
 set -u
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
@@ -13,7 +13,7 @@ trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo
 ok() { pass=$((pass + 1)); echo "ok   $1"; }
 no() { fail=$((fail + 1)); echo "FAIL $1"; }
 want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
-groups=${*:-photos reminders books music fontbook text files printers}
+groups=${*:-photos reminders books music notes fontbook text files printers}
 
 mkdir -p "$W/apps" "$W/bin"
 gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
@@ -45,6 +45,17 @@ if want photos && build photos; then
 	hands "Photos: New Album… from the side bar, then the arrow keys" $'row New Album\nwait 1\ntype trip\nkey Return\nwait 1\nkey Down\nkey Up\nkey Up\nwait 1' "$W/apps/photos/g4-photos"
 	n=$(python3 -c "import sqlite3; print(sqlite3.connect('$HOME/.local/share/g4linux/photos/library.db').execute('SELECT count(*) FROM albums').fetchone()[0])")
 	[ "$n" = 1 ] && ok "...and there's one album" || no "...and there's one album (there are $n)"
+	home photos-info
+	python3 - "$HOME/Pictures" <<'P'
+import struct, sys, zlib
+c = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+for n in range(3):
+    open("%s/%d.png" % (sys.argv[1], n), "wb").write(b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", 64, 48, 8, 2, 0, 0, 0)) +
+                                                    c(b"IDAT", zlib.compress((b"\0" + bytes([n * 80, 90, 60]) * 64) * 48)) + c(b"IEND", b""))
+P
+	for k in "key Control+w" "close"; do      # (close: as its red button does)
+		ENDS=1 hands "Photos: closed while the Info panel is open ($k)" $'wait 6\nkey Control+a\nwait 1\nkey Right\nwait 1\nact info\nwait 2\n'"$k"$'\nwait 3' "$W/apps/photos/g4-photos"
+	done
 fi
 
 # Choosing a list makes the lists' rows again
@@ -93,6 +104,15 @@ for n in "one", "two", "three":
     w = wave.open(sys.argv[1] + "/" + n + ".wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 160000); w.close()
 P
 	hands "Music: Find while Up Next is open" $'wait 3\nrow Songs\nwait 1\nact play\nwait 1\ntip Up Next\nwait 1\nkey Tab\nkey Control+f\nwait 2' "$W/apps/music/g4-music"
+fi
+
+# Notes closed while Share's panel is open. (It stays running for a while after that.)
+if want notes && build notes; then
+	for k in "key Control+w" "close"; do
+		home "notes-${k%% *}"
+		ENDS=1 hands "Notes: closed while Share's panel is open ($k)" $'wait 3\nkey Control+n\nwait 2\ntype kea\nwait 1\ntip Share the note\nwait 1\nkey Tab\n'"$k"$'\nwait 3' "$W/apps/notes/g4-notes"
+		grep -rqi kea "$HOME/.local/share" && ok "...and the note is kept" || no "...and the note is kept"
+	done
 fi
 
 # Its window closed while the system's list of fonts is made again (seconds, on an old Mac)

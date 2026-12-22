@@ -1626,12 +1626,22 @@ static void on_win_destroy(GtkWidget *wd, gpointer u)
 	memset(&w, 0, sizeof w);
 }
 
+/* A panel that's still open goes before its window does. (It gives the keyboard back to what had it: with the window
+ * half taken apart, GTK would go on with something that's gone.) */
+static void panel_away(GtkWidget *wd, gpointer u)
+{
+	(void)u;
+	if (GTK_IS_POPOVER(wd))
+		gtk_widget_hide(wd);
+}
+
 static gboolean on_delete_event(GtkWidget *wd, GdkEvent *e, gpointer u)
 {
-	(void)wd; (void)e; (void)u;
+	(void)e; (void)u;
 	if (!may_close())
 		return TRUE;
 	settings_save();
+	gtk_container_forall(GTK_CONTAINER(wd), panel_away, NULL);
 	return FALSE;
 }
 
