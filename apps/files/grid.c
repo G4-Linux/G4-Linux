@@ -38,7 +38,7 @@ struct Grid {
 	GArray *sects;      /* Sect, in order */
 	gboolean dirty;
 	int icon, cw, ch, cols, width, height;
-	double cwf;
+	double cwf, total;
 	int cursor, anchor;
 	gboolean pressed, dragging, banding, defer, band_add;
 	double px, py;
@@ -46,7 +46,7 @@ struct Grid {
 	double bx0, by0, bx1, by1;
 	GHashTable *band_base;
 	int drop_item;
-	guint rename_timer, changed_id;
+	guint rename_timer, changed_id, bar_id;
 	Entry *renaming;
 	PangoLayout *layout, *head_layout;
 	gulong sig[5];
@@ -111,7 +111,7 @@ static void ensure_rows(Grid *g)
 		g->anchor = n - 1;
 }
 
-static void relayout(Grid *g)
+static void place(Grid *g)
 {
 	ensure_rows(g);
 	int W = gtk_widget_get_allocated_width(g->area), H = gtk_widget_get_allocated_height(g->area);
@@ -136,9 +136,20 @@ static void relayout(Grid *g)
 		if (sc->title)
 			y += SECT_GAP;
 	}
-	double total = y + MARGIN;
-	double v = CLAMP(gtk_adjustment_get_value(g->adj), 0, MAX(0, total - H));
-	gtk_adjustment_configure(g->adj, v, 0, MAX(total, H), g->ch / 2.0, H * .9, H);
+	g->total = y + MARGIN;
+}
+
+/* The scroll bar, told how much there is. It asks for a layout of its own then. */
+static void tell_bar(Grid *g)
+{
+	double v = CLAMP(gtk_adjustment_get_value(g->adj), 0, MAX(0, g->total - g->height));
+	gtk_adjustment_configure(g->adj, v, 0, MAX(g->total, g->height), g->ch / 2.0, g->height * .9, g->height);
+}
+
+static void relayout(Grid *g)
+{
+	place(g);
+	tell_bar(g);
 }
 
 static Sect *sect_of(Grid *g, int i)
@@ -1058,11 +1069,23 @@ static void on_adj(GtkAdjustment *adj, Grid *g)
 	gtk_widget_queue_draw(g->area);
 }
 
+static gboolean bar_idle(gpointer p)
+{
+	Grid *g = p;
+	g->bar_id = 0;
+	tell_bar(g);
+	return G_SOURCE_REMOVE;
+}
+
+/* (The window is being laid out just now. What asks for that again meanwhile, as the scroll bar would, GTK leaves waiting, and all
+ * that asks after it in this window too: once a sheet had opened or closed, the next disk left the sidebar empty.) */
 static void on_size(GtkWidget *a, GdkRectangle *r, Grid *g)
 {
 	(void)a;
 	(void)r;
-	relayout(g);
+	place(g);
+	if (!g->bar_id)
+		g->bar_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, bar_idle, g, NULL);
 }
 
 Grid *grid_new(Win *w)
@@ -1118,6 +1141,8 @@ void grid_free(Grid *g)
 	gtk_drag_dest_unset(g->area);
 	if (g->changed_id)
 		g_source_remove(g->changed_id);
+	if (g->bar_id)
+		g_source_remove(g->bar_id);
 	if (g->rename_timer)
 		g_source_remove(g->rename_timer);
 	grid_set_model(g, NULL);
