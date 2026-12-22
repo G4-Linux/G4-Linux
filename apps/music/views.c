@@ -32,7 +32,7 @@ static void on_songs_style(GtkWidget *v, gpointer u)
 	}
 	gtk_widget_queue_draw(v);
 }
-static GdkPixbuf *speaker;
+static GdkPixbuf *speaker, *speaker_white;   /* (white: on the chosen row's blue) */
 static PangoAttrList *grey;        /* numbers and times: the words' colour, fainter (white when chosen) */
 
 static Track *row_track(GtkTreeModel *m, GtkTreeIter *it)
@@ -58,7 +58,10 @@ static void cell(GtkTreeViewColumn *col, GtkCellRenderer *r, GtkTreeModel *m, Gt
 	gtk_tree_path_free(p);
 	g_object_set(r, "cell-background-rgba", row & 1 ? &stripe_b : &stripe_a, NULL);
 	if (which == C_NOW) {
-		g_object_set(r, "pixbuf", is_playing(t) ? speaker : NULL, NULL);
+		GtkWidget *v = gtk_tree_view_column_get_tree_view(col);
+		gboolean blue = gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(v)), it) &&
+				!(gtk_widget_get_state_flags(v) & GTK_STATE_FLAG_BACKDROP);
+		g_object_set(r, "pixbuf", !is_playing(t) ? NULL : blue ? speaker_white : speaker, NULL);
 		return;
 	}
 	char buf[32];
@@ -176,9 +179,9 @@ static GtkTreeViewColumn *column(GtkWidget *view, const char *title, int which, 
 	return c;
 }
 
-static GdkPixbuf *make_speaker(void)
+static GdkPixbuf *make_speaker(double red, double green, double blue)
 {
-	cairo_surface_t *s = ui_icon("speaker", 14, 0.04, 0.47, 0.94);
+	cairo_surface_t *s = ui_icon("speaker", 14, red, green, blue);
 	GdkPixbuf *p = gdk_pixbuf_get_from_surface(s, 0, 0, cairo_image_surface_get_width(s), cairo_image_surface_get_height(s));
 	cairo_surface_destroy(s);
 	return p;
@@ -405,8 +408,10 @@ GtkWidget *songs_view_new_playlist(void)
 
 GtkWidget *songs_view_new(gboolean full)
 {
-	if (!speaker)
-		speaker = make_speaker();
+	if (!speaker) {
+		speaker = make_speaker(0.04, 0.47, 0.94);
+		speaker_white = make_speaker(1, 1, 1);
+	}
 	if (!grey) {
 		grey = pango_attr_list_new();
 		pango_attr_list_insert(grey, pango_attr_foreground_alpha_new(0.55 * 65535));

@@ -2046,7 +2046,7 @@ static const char *CSS =
 	".g4-music button.pill:active { background-color: alpha(@g4_text, 0.16); }"
 	".g4-music button.pill label { color: @g4_accent; font-weight: 600; }"
 	".g4-music .album-foot { color: @g4_text_secondary; font-size: 11px; margin-top: 12px; }"
-	".g4-music treeview.album-songs { background-color: @g4_content; }"
+	".g4-music treeview.album-songs:not(:selected) { background-color: @g4_content; }"   /* (chosen: the theme's blue) */
 	".g4-music .artist-page { padding: 20px 30px 30px 30px; }"
 	".g4-music .artist-album { margin-top: 26px; }"
 	".g4-music .artist-album-title { font-size: 17px; font-weight: 700; }"
