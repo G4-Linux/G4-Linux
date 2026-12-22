@@ -127,16 +127,31 @@ ans() { printf '%s' "${A[$1]:-}"; }
 default_host() { tr 'A-Z ' 'a-z-' <<<"${MAC:-Mac}" | tr -cd 'a-z0-9-'; }
 
 # ---- The disks ----
-disks() {   # NAME SIZE MODEL lines for disks one could install to
+disks() {   # NAME SIZE MODEL ID lines for disks one could install to (ID: disk_id's)
 	# Not the USB stick G4 Linux is running from, when it started from one.
 	# (The image fills the stick, so it is mounted whole; were it a partition, its disk.)
-	local medium parent
+	local medium parent name size id
 	medium=$(findmnt -no SOURCE /mnt/live/cdrom 2>/dev/null) || medium=
 	parent=$(lsblk -no PKNAME "$medium" 2>/dev/null | head -n 1) || parent=
 	[ -n "$parent" ] && medium=/dev/$parent
-	lsblk -dnpo NAME,SIZE,TYPE,RO,MODEL | awk -v medium="$medium" '$3 == "disk" && $4 == 0 && $1 != medium {
-		m = ""; for (i = 5; i <= NF; i++) m = m (i > 5 ? " " : "") $i
-		print $1 "\t" $2 "\t" (m == "" ? "disk" : m) }' | grep -vE '^/dev/(zram|loop|sr)'
+	udevadm settle -t 20 2>/dev/null || true
+	# The words and the ID are the same disk's: one that is changed in between is left out.
+	lsblk -dnpo NAME,TYPE,RO | awk -v medium="$medium" '$2 == "disk" && $3 == 0 && $1 != medium { print $1 }' |
+	grep -vE '^/dev/(zram|loop|sr)' | while read -r name; do
+		id=$(disk_id "$name") || id=
+		size=$(lsblk -dno SIZE "$name" 2>/dev/null | tr -d ' ')
+		model=$(disk_model "$name")
+		[ "$(disk_id "$name")" = "$id" ] || continue
+		printf '%s\t%s\t%s\t%s\n' "$name" "$size" "${model:-disk}" "$id"
+	done
+}
+# The disk's model. udev's record of it has the whole name, but can be of a disk that had the
+# name /dev/sdb before: the kernel's own is used unless the record is of the disk there now.
+disk_model() {
+	local s=/sys/class/block/${1##*/}
+	if udevadm info -q symlink "$1" 2>/dev/null | tr ' ' '\n' | grep -xF "disk/by-diskseq/$(cat "$s/diskseq" 2>/dev/null)" >/dev/null; then
+		lsblk -dno MODEL "$1" 2>/dev/null
+	else cat "$s/device/model" 2>/dev/null; fi | tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//'
 }
 part_of() {   # part_of DISK NUMBER: the device of partition NUMBER
 	case "$1" in *[0-9]) echo "${1}p$2" ;; *) echo "$1$2" ;; esac
@@ -182,11 +197,11 @@ disk_fit() {
 }
 
 choose_disk() {
-	local list=() line
-	local -A ids=()     # (as they are now: the menu can be up for a long time)
-	while IFS=$'\t' read -r name size model; do
+	local list=() name size model id
+	local -A ids=()     # (of the disks the menu's words are about: it can be up for a long time)
+	while IFS=$'\t' read -r name size model id; do
 		list+=("$name" "$size  $model")
-		ids[$name]=$(disk_id "$name")
+		ids[$name]=$id
 	done < <(disks)
 	[ ${#list[@]} -gt 0 ] || fail "No disk was found to install to."
 	if [ "$auto" = 1 ]; then DISK="${list[0]}"; DISK_ID=${ids[$DISK]}; return; fi
@@ -824,7 +839,7 @@ install_all() {
 #   g4linux DISK PARTITION VERSION  a G4 Linux already there (erased with its disk)
 #   end
 probe() {
-	local f ac=unknown name size model label free bytes tran kind dev n rest vol
+	local f ac=unknown n rest
 	printf 'machine\t%s\t%s\n' "${MODEL:-}" "${MACHINE:-Mac}"
 	printf 'kind\t%s\n' "$MAC"
 	for f in /sys/class/power_supply/*; do
@@ -834,7 +849,20 @@ probe() {
 	printf 'power\t%s\n' "$ac"
 	printf 'need\t%s\n' "$NEED_MIB"
 	printf 'system\t%s\n' "$(. "$LIVE/etc/os-release" 2>/dev/null; echo "${PRETTY_NAME:-G4 Linux}")"
-	while IFS=$'\t' read -r name size model; do
+	# What is said of a disk (its name, the Mac OS on it) is about the one its ID names: if a
+	# disk was plugged in or out meanwhile, they're all looked at again.
+	for n in 1 2 3 4 5; do
+		rest=$(probe_disks) && { [ -z "$rest" ] || printf '%s\n' "$rest"; echo end; return; }
+		sleep 1
+	done
+	echo "The disks changed while they were being looked at." >&2
+	return 1
+}
+probe_disks() {
+	local name size model id label free bytes tran kind dev n rest vol f list
+	list=$(disks)
+	while IFS=$'\t' read -r name size model id; do
+		[ -n "$name" ] || continue
 		label=$(LC_ALL=C parted -sm "$name" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
 		free=0
 		if [ "$label" = mac ]; then
@@ -843,20 +871,23 @@ probe() {
 		fi
 		bytes=$(blockdev --getsize64 "$name" 2>/dev/null || echo 0)
 		tran=$(lsblk -dno TRAN "$name" 2>/dev/null | tr -d ' ')
-		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}" "$(disk_id "$name")" "$(disk_fit "$name")"
+		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}" "$id" "$(disk_fit "$name")"
 		/usr/libexec/g4linux/g4-macos-boot --detect "$name" 2>/dev/null | while read -r kind dev n rest; do
 			vol=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
 			printf 'macos\t%s\t%s\t%s\t%s\t%s\n' "$name" "$dev" "$kind" "$rest" "$vol"
 		done
-	done < <(disks)
+	done <<< "$list"
 	installs | while IFS=$'\t' read -r dev rest; do
 		printf 'g4linux\t/dev/%s\t%s\t%s\n' "$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n 1)" "$dev" "$rest"
 	done
-	echo end
+	while IFS=$'\t' read -r name size model id; do
+		[ -z "$name" ] || [ "$(disk_id "$name")" = "$id" ] || return 1
+	done <<< "$list"
+	[ "$(disks)" = "$list" ]
 }
 
 # ---- The questions, then the work ----
-if [ "$probe_only" = 1 ]; then probe; exit 0; fi
+if [ "$probe_only" = 1 ]; then probe; exit; fi
 note "---- g4-install $(date)${ui:+ ($ui)}"
 NVRAM_NOTE=""
 [ "$ui" = answers ] && read_answers

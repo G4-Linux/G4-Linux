@@ -12,7 +12,7 @@ for f in msg fail part_of disk_id same_disk part_disk disk_fit choose_disk free_
 	eval "$(sed -n "/^$f() {/,/^}/p" "$INST")"
 done
 type same_disk disk_fit > /dev/null || exit 2
-disks() { printf '%s\t1G\ttest\n' "$DEV"; }              # (the real one leaves loop devices out)
+disks() { printf '%s\t1G\ttest\t%s\n' "$DEV" "$(disk_id "$DEV")"; }              # (the real one leaves loop devices out)
 hformat() { dd if=/dev/zero of="${!#}" bs=1M count=1 status=none; }
 wipefs() { [ -z "${SWAP_AT_WIPE:-}" ] || swap; command wipefs "$@"; }
 partprobe() {   # this VM's kernel can't read Apple maps: its partitions, added by hand
@@ -66,8 +66,26 @@ while read -r t size; do
 done <<< $'small 4G\nbig 3T'
 # The text installer: too small, said so, and another disk is asked for
 disk small 4G; disk a 20G; S=$(losetup -P --show -f "$W/small.img"); DEV=$(losetup -P --show -f "$W/a.img"); G=$DEV
-( ui=dialog; picks=("$S" "$G"); n=0; disks() { printf '%s\t1G\tx\n' "$S" "$G"; }
+( ui=dialog; picks=("$S" "$G"); n=0; disks() { local d; for d in "$S" "$G"; do printf '%s\t1G\tx\t%s\n' "$d" "$(disk_id "$d")"; done; }
   D() { case "$*" in *"Choose the disk"*) cat "$W/pick" ;; *"can't be used"*) echo "$G" > "$W/pick"; echo TOLD >> "$W/told" ;; *) echo erase ;; esac; }
   echo "$S" > "$W/pick"; choose_disk; choose_layout; echo "chose $DISK $LAYOUT, id ok: $([ "$DISK_ID" = "$(disk_id "$G")" ] && echo yes)" ) > "$W/out" 2>&1
 check "the text installer: a small disk is refused, then the next choice is taken" 'grep -q TOLD "$W/told" && grep -q "chose $G erase, id ok: yes" "$W/out" && [ "$(label small)" = small ]'
+# What the installer says of a disk (its name, the Mac OS on it) and its ID are the same disk's. The real
+# disks(), but it finds only the test's own loop device.
+off "$W/a.img"; off "$W/small.img"
+eval "$(sed -n '/^disks() {/,/^}/p' "$INST" | sed 's/zram|loop|sr/zram|sr/')"
+for f in disk_model probe_disks; do eval "$(sed -n "/^$f() {/,/^}/p" "$INST")"; done
+probe_only=1; MODEL=x MACHINE=x LIVE=/nonexistent; eval "$(sed -n '/^probe() {/,/^}/p' "$INST")"; installs() { :; }
+lsblk() { case "$*" in "-dnpo NAME"*) echo "$DEV disk 0" ;; "-dno MODEL"*|"-dnpo "*) echo "$(command lsblk -dno SIZE "$DEV") by udev" ;; *) command lsblk "$@" ;; esac; }
+name_of() { command blkid -p -s LABEL -o value "$DEV"; }
+fresh; disks > "$W/out"
+check "a disk's words and ID, nothing changed" 'grep -q "$(disk_id "$DEV")\$" "$W/out"'
+( disk_model() { name_of; [ -e "$W/swapped" ] || swap; }; disks ) > "$W/out" 2>&1
+check "swapped between its name being read and its ID: not listed with the other's ID" '[ -e "$W/swapped" ] && ! grep -q "$DEV" "$W/out"'
+fresh; ( udevadm() { [ "$1" = info ] && echo disk/by-diskseq/1; }; disks ) > "$W/out" 2>&1
+check "udev's record is of a disk that was there before: its model isn't used" 'grep -q "$DEV" "$W/out" && ! grep -q "by udev" "$W/out"'
+fresh; ( disk_model() { name_of; }; parted() { [ -e "$W/swapped" ] || swap; command parted "$@"; }; probe ) > "$W/out" 2>&1
+check "swapped while the list is made: made again, with the new disk's name and ID" '[ -e "$W/swapped" ] && [ "$(grep -c "^disk" "$W/out")" = 1 ] && grep "^disk" "$W/out" | grep -F "$(disk_id "$DEV")" | cut -f 4 | grep -qx b && tail -n 1 "$W/out" | grep -qx end'
+fresh; ( disk_model() { name_of; }; sleep() { :; }; parted() { if [ "$(name_of)" = a ]; then swap; else losetup -d "$DEV"; command sleep .5; losetup -P "$DEV" "$W/a.img"; fi 2>/dev/null; }; probe; echo "exit $?" ) > "$W/out" 2>&1
+check "changed over and over: no list, and it says so" 'grep -q "disks changed" "$W/out" && grep -q "exit 1" "$W/out" && ! grep -q "^disk\|^end" "$W/out"'
 echo "$pass passed, $failed failed"; [ "$failed" = 0 ]
