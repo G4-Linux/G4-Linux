@@ -296,8 +296,8 @@ G4 Linux is tuned for each G4 Mac, model by model. **Help Improve G4 Linux**, in
 yours help:
 
 - **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad), then a report of the
-  Mac's hardware, drivers and error messages. Your files, passwords and network names aren't in it.
-  Your log-in name, the Mac's address on your network and the serial numbers of USB devices can be.
+  Mac's hardware, drivers and error messages. Your files, passwords and network names aren't in it, and
+  neither are your name, your addresses on the network or your devices' serial numbers.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

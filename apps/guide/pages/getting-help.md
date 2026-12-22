@@ -11,7 +11,7 @@ Say which Mac you have, what you did, and what happened. About This Mac, in the 
 
 **Help Improve G4 Linux** is in Launchpad. Choose Check and Send a Report from its File menu.
 
-It asks you to try a few things, such as the sound and the keys. Then it sends us this Mac's hardware, its drivers and its error messages. It leaves out your files, passwords and network names. Your log-in name and this Mac's address on your network can be in it.
+It asks you to try a few things, such as the sound and the keys. Then it sends us this Mac's hardware, its drivers and its error messages. It leaves out your name, files, passwords and network names.
 
 ## Let us look at it with you {#session}
 
