@@ -2746,11 +2746,19 @@ static char *describe(GFile *f)
 	return r;
 }
 
+/* Its window closed under it (Close Window, from the menu bar): that's Stop, or the job would wait for ever. */
+static void on_ask_gone(GtkWidget *d, Job *j)
+{
+	(void)d;
+	ask_answer(j, ASK_STOP, FALSE);
+}
+
 static void on_ask_response(GtkDialog *d, int resp, Job *j)
 {
 	GtkWidget *all = g_object_get_data(G_OBJECT(d), "all");
 	gboolean every = all && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(all));
 	Answer a = resp == 1 ? ASK_KEEP : resp == 2 ? ASK_REPLACE : resp == 3 ? ASK_MERGE : resp == 4 ? ASK_SKIP : ASK_STOP;
+	g_signal_handlers_disconnect_by_func(d, on_ask_gone, j);
 	gtk_widget_destroy(GTK_WIDGET(d));
 	ask_answer(j, a, every);
 }
@@ -2758,6 +2766,8 @@ static void on_ask_response(GtkDialog *d, int resp, Job *j)
 static gboolean ask_main(gpointer p)
 {
 	Job *j = p;
+	if (g_cancellable_is_cancelled(j->cancel))      /* (Stop, just before: it isn't waiting any more) */
+		return G_SOURCE_REMOVE;
 	char *name = item_name(j->ask_dst);
 	char *dir = NULL;
 	GFile *parent = g_file_get_parent(j->ask_dst);
@@ -2799,6 +2809,7 @@ static gboolean ask_main(gpointer p)
 		g_object_set_data(G_OBJECT(d), "all", all);
 	}
 	g_signal_connect(d, "response", G_CALLBACK(on_ask_response), j);
+	g_signal_connect(d, "destroy", G_CALLBACK(on_ask_gone), j);
 	gtk_window_set_modal(GTK_WINDOW(d), TRUE);
 	gtk_widget_show(d);
 	g_free(name);
