@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Text saves a document as the file it was: private stays private, a link stays a link, one that's locked isn't written
-# over, and the colour tags stay; what another program wrote meanwhile isn't gone over without a question; and a file
-# that can't be read any more is said once.
+# over, and the colour tags stay; what another program wrote meanwhile isn't gone over without a question; a file that
+# can't be read any more is said once; and Quit doesn't take a document from under Save As.
 #   scripts/tests/text-saving.sh        in the forge VM (gcc, GTK 3, GtkSourceView, Xvfb, xdotool, python3); needs no root
 set -u
 here=$(cd "$(dirname "$0")" && pwd); S=$(cd "$here/../.." && pwd)
@@ -52,6 +52,9 @@ F=$D/table.rtf; printf '{\\rtf1\\ansi\\trowd\\cellx1000\\cellx2000\\pard\\intbl 
 text table "type=NEW ,save,answer=cancel,quit,answer=discard" "$F"; text table2 "type=NEW ,save,answer=save,type=MORE ,save,quit" "$D/table2.rtf"; finish
 if cmp -s "$F" "$D/kept.rtf"; then ok "a table that Text can't keep: Save asks, and Cancel leaves the file"; else no "a table: the file was written over"; fi
 is "...Save Anyway saves the words, a cell from its neighbour, and asks no more" "$(grep -c 'NEW MORE Name\\tab Age' "$D/table2.rtf")" 1
+
+text bar "saveasdlg,wrap,quit,wrap,wrap,wrap,wrap,answer=save,wrap,answer=save,wrap,quit" "$D/plain.txt"; until_said bar "test: quit"; sleep 2
+is "Quit in the menu bar while Save As is open: the document's still there" "$(count)" 2; finish
 
 F=$D/run.log; echo line > "$F"; text again "wrap,wrap" "$F"; for i in $(seq 100); do [ "$(count)" = 1 ] && break; sleep .2; done
 w=$(xdotool search --onlyvisible --name . | tail -1); root=$(xdotool search --maxdepth 0 --name '.*' 2>/dev/null | head -1)

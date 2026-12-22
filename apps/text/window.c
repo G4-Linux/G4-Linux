@@ -905,9 +905,26 @@ static gboolean doc_save(Doc *d)
 	return doc_write(d, d->path);
 }
 
+/* A question, or Save As, is up already, and comes to the front. (The menu bar is another program: its Quit and Close arrive
+ * even so, and would take the document from under it.) */
+static gboolean asked(void)
+{
+	GList *l = gtk_window_list_toplevels();
+	gboolean up = FALSE;
+	for (GList *p = l; p; p = p->next)
+		if (GTK_IS_DIALOG(p->data) && gtk_window_get_modal(p->data) && gtk_widget_get_visible(p->data)) {
+			gtk_window_present(p->data);
+			up = TRUE;
+		}
+	g_list_free(l);
+	return up;
+}
+
 /* May the window close? Asks about unsaved changes: Save, Don't Save or Cancel. */
 static gboolean doc_may_close(Doc *d)
 {
+	if (asked())
+		return FALSE;
 	if (d->loading || !edited(d) || (!d->path && gtk_text_buffer_get_char_count(tb(d)) == 0))
 		return TRUE;
 	if (d->asking)
