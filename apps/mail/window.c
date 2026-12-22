@@ -209,7 +209,7 @@ static RowInfo *read_row(gint64 id)
 			r->who = g_strdup(fn && *fn ? fn : fa ? fa : "");
 		}
 		const char *sub = (const char *)sqlite3_column_text(row_stmt, 3);
-		r->subject = g_strdup(sub && *sub ? sub : "(No Subject)");
+		r->subject = g_strdup(sub && *sub ? sub : _("(No Subject)"));
 		r->preview = g_strdup((const char *)sqlite3_column_text(row_stmt, 4));
 		r->date = fmt_list_date(sqlite3_column_int64(row_stmt, 5));
 		r->flags = sqlite3_column_int(row_stmt, 6);
@@ -626,7 +626,7 @@ static GArray *build_order(void)
 		g_string_append(q, " AND (subject LIKE ?1 ESCAPE '\\' OR from_name LIKE ?1 ESCAPE '\\' OR from_addr LIKE ?1 ESCAPE '\\'"
 			       " OR to_list LIKE ?1 ESCAPE '\\' OR preview LIKE ?1 ESCAPE '\\'");
 		if (search_hits && g_hash_table_size(search_hits)) {
-			g_string_append(q, " OR id IN (");
+			g_string_append(q, _(" OR id IN ("));
 			GHashTableIter it;
 			gpointer k;
 			g_hash_table_iter_init(&it, search_hits);
@@ -1059,7 +1059,7 @@ static void set_flags(GArray *ids, gboolean add, int flag)
 			g_array_append_val(some, m->id);
 		msg_free(m);
 	}
-	Step *s = step_new(flag == F_FLAGGED ? "Flag" : add ? "Mark as Read" : "Mark as Unread");
+	Step *s = step_new(flag == F_FLAGGED ? _("Flag") : add ? _("Mark as Read") : _("Mark as Unread"));
 	GPtrArray *gs = by_folder(some);
 	for (guint i = 0; i < gs->len; i++) {
 		Group *g = gs->pdata[i];
@@ -1102,11 +1102,11 @@ static gboolean delete_local(GArray *ids)
 	gboolean yes = TRUE;
 	if (local->len) {
 		GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s",
-						      local->len > 1 ? "Delete these messages?" : outbox ? maybe ? "Delete this message? It may already have been sent."
-												     : "Delete this message without sending it?"
-												     : "Delete this draft?");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", "You can’t undo this.");
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
+						      local->len > 1 ? _("Delete these messages?") : outbox ? maybe ? _("Delete this message? It may already have been sent.")
+												     : _("Delete this message without sending it?")
+												     : _("Delete this draft?"));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", _("You can’t undo this."));
+		gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Delete"), GTK_RESPONSE_OK, NULL);
 		yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
 		gtk_widget_destroy(d);
 	}
@@ -1116,14 +1116,14 @@ static gboolean delete_local(GArray *ids)
 		Op *o = store_op_for_local(ui_db, id);
 		if (o && !store_op_busy(ui_db, o->id, TRUE)) {
 			if (o->kind == OP_SEND)
-				message_dialog(main_window, GTK_MESSAGE_INFO, "This message is being sent.", "It’s too late to delete it.");
+				message_dialog(main_window, GTK_MESSAGE_INFO, _("This message is being sent."), _("It’s too late to delete it."));
 		} else if (o) {
 			Account *a = account_by_id(o->account);
 			if (o->kind == OP_APPEND && a && o->key)
 				sync_discard_draft(a, o->key, 0, 0);    /* (an older one on the server goes too) */
 			if (!store_op_done(ui_db, o->id)) {
 				store_op_busy(ui_db, o->id, FALSE);
-				message_dialog(main_window, GTK_MESSAGE_WARNING, "The message couldn’t be deleted.", "The disk may be full.");
+				message_dialog(main_window, GTK_MESSAGE_WARNING, _("The message couldn’t be deleted."), _("The disk may be full."));
 			}
 		}
 		if (m)
@@ -1139,12 +1139,13 @@ static gboolean delete_local(GArray *ids)
 static gboolean sure_forever(guint n)
 {
 	char *many = g4_count(n);
-	char *t = n == 1 ? g_strdup("Delete this message permanently?") : g_strdup_printf("Delete %s messages permanently?", many);
+	char *t = n == 1 ? g_strdup(_("Delete this message permanently?")) : g_strdup_printf(_("Delete %s messages permanently?"), many);
 	g_free(many);
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
 	g_free(t);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s taken off the mail server too. You can’t undo this.", n == 1 ? "It’s" : "They’re");
-	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", n == 1 ? _("It’s taken off the mail server too. You can’t undo this.")
+								 : _("They’re taken off the mail server too. You can’t undo this."));
+	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Delete"), GTK_RESPONSE_OK, NULL);
 	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
 	gtk_widget_destroy(d);
 	return yes;
@@ -1236,10 +1237,10 @@ static void take_away(GArray *ids, gint64 dest, int role, const char *label)
 	}
 	counts_changed();
 	if (unsaved)
-		message_dialog(main_window, GTK_MESSAGE_WARNING, "The messages couldn’t be moved.", "The change couldn’t be saved. The disk may be full.");
+		message_dialog(main_window, GTK_MESSAGE_WARNING, _("The messages couldn’t be moved."), _("The change couldn’t be saved. The disk may be full."));
 	if (elsewhere)
-		message_dialog(main_window, GTK_MESSAGE_INFO, "Those messages are in another account.",
-			       "Mail can move messages between mailboxes of the same account.");
+		message_dialog(main_window, GTK_MESSAGE_INFO, _("Those messages are in another account."),
+			       _("Mail can move messages between mailboxes of the same account."));
 out:
 	if (step)
 		step_free(step);
@@ -1263,14 +1264,14 @@ static void act_compose(void)
 static void act_delete(void)
 {
 	GArray *ids = selected_messages(TRUE);
-	take_away(ids, 0, ROLE_TRASH, "Delete");
+	take_away(ids, 0, ROLE_TRASH, _("Delete"));
 	g_array_unref(ids);
 }
 
 static void act_archive(void)
 {
 	GArray *ids = selected_messages(TRUE);
-	take_away(ids, 0, ROLE_ARCHIVE, "Archive");
+	take_away(ids, 0, ROLE_ARCHIVE, _("Archive"));
 	g_array_unref(ids);
 }
 
@@ -1279,9 +1280,9 @@ static void act_junk(void)
 	GArray *ids = selected_messages(TRUE);
 	/* in Junk, the button says Not Junk: back to the Inbox */
 	if (view.role == ROLE_JUNK)
-		take_away(ids, 0, ROLE_INBOX, "Not Junk");
+		take_away(ids, 0, ROLE_INBOX, _("Not Junk"));
 	else
-		take_away(ids, 0, ROLE_JUNK, "Move to Junk");
+		take_away(ids, 0, ROLE_JUNK, _("Move to Junk"));
 	g_array_unref(ids);
 }
 
@@ -1331,7 +1332,7 @@ static void on_move_to(GtkMenuItem *mi, gpointer u)
 {
 	(void)u;
 	GArray *ids = selected_messages(TRUE);
-	take_away(ids, GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(mi), "folder")), ROLE_NONE, "Move");
+	take_away(ids, GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(mi), "folder")), ROLE_NONE, _("Move"));
 	g_array_unref(ids);
 }
 
@@ -1354,7 +1355,7 @@ static GtkWidget *move_menu(void)
 			char *label = mutf7_decode(f->path);
 			if (f->role == ROLE_INBOX) {
 				g_free(label);
-				label = g_strdup("Inbox");
+				label = g_strdup(_("Inbox"));
 			}
 			GtkWidget *it = gtk_menu_item_new_with_label(label);
 			g_free(label);
@@ -1389,7 +1390,7 @@ static void update_toolbar(void)
 	gtk_widget_set_sensitive(b_reply, one);
 	gtk_widget_set_sensitive(b_reply_all, one);
 	gtk_widget_set_sensitive(b_forward, one);
-	gtk_widget_set_tooltip_text(b_junk, view.role == ROLE_JUNK ? "Not Junk" : "Move to Junk");
+	gtk_widget_set_tooltip_text(b_junk, view.role == ROLE_JUNK ? _("Not Junk") : _("Move to Junk"));
 	menus_update(n);
 }
 
@@ -1555,7 +1556,7 @@ static void on_drag_begin(GtkWidget *w, GdkDragContext *c, gpointer u)
 	GtkWidget *win = gtk_window_new(GTK_WINDOW_POPUP), *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	add_class(win, "g4mail");
 	add_class(win, "dragged");
-	char *n = dragged && dragged->len != 1 ? g_strdup_printf("%u messages", dragged->len) : g_strdup("1 message");
+	char *n = dragged && dragged->len != 1 ? g_strdup_printf(_("%u messages"), dragged->len) : g_strdup(_("1 message"));
 	gtk_box_pack_start(GTK_BOX(box), icon_widget(IC_GET_MAIL, 18), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), gtk_label_new(n), FALSE, FALSE, 0);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 6);
@@ -1670,19 +1671,19 @@ static gboolean on_list_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 	GArray *ids = selected_messages(TRUE);
 	gboolean read = all_have(ids, F_SEEN), flagged = all_have(ids, F_FLAGGED);
 	g_array_unref(ids);
-	mi(m, "Reply", act_reply);
-	mi(m, "Reply All", act_reply_all);
-	mi(m, "Forward", act_forward);
+	mi(m, _("Reply"), act_reply);
+	mi(m, _("Reply All"), act_reply_all);
+	mi(m, _("Forward"), act_forward);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	mi(m, read ? "Mark as Unread" : "Mark as Read", act_toggle_read);
-	mi(m, flagged ? "Remove Flag" : "Flag", act_flag);
+	mi(m, read ? _("Mark as Unread") : _("Mark as Read"), act_toggle_read);
+	mi(m, flagged ? _("Remove Flag") : _("Flag"), act_flag);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	GtkWidget *mv = gtk_menu_item_new_with_label("Move to");
+	GtkWidget *mv = gtk_menu_item_new_with_label(_("Move to"));
 	gtk_menu_item_set_submenu(GTK_MENU_ITEM(mv), move_menu());
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), mv);
-	mi(m, "Archive", act_archive);
-	mi(m, view.role == ROLE_JUNK ? "Not Junk" : "Move to Junk", act_junk);
-	mi(m, "Delete", act_delete);
+	mi(m, _("Archive"), act_archive);
+	mi(m, view.role == ROLE_JUNK ? _("Not Junk") : _("Move to Junk"), act_junk);
+	mi(m, _("Delete"), act_delete);
 	gtk_widget_show_all(m);
 	gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e);
 	return TRUE;
@@ -1717,15 +1718,15 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 static const char *role_name(int role)
 {
 	switch (role) {
-	case ROLE_INBOX: return "Inbox";
-	case ROLE_DRAFTS: return "Drafts";
-	case ROLE_SENT: return "Sent";
-	case ROLE_JUNK: return "Junk";
-	case ROLE_TRASH: return "Trash";
-	case ROLE_ARCHIVE: return "Archive";
-	case ROLE_ALL: return "All Mail";
-	case ROLE_FLAGGED: return "Starred";
-	case ROLE_OUTBOX: return "Outbox";
+	case ROLE_INBOX: return _("Inbox");
+	case ROLE_DRAFTS: return _("Drafts");
+	case ROLE_SENT: return _("Sent");
+	case ROLE_JUNK: return _("Junk");
+	case ROLE_TRASH: return _("Trash");
+	case ROLE_ARCHIVE: return _("Archive");
+	case ROLE_ALL: return _("All Mail");
+	case ROLE_FLAGGED: return _("Starred");
+	case ROLE_OUTBOX: return _("Outbox");
 	default: return "";
 	}
 }
@@ -1843,7 +1844,7 @@ static void side_rebuild(void)
 	gtk_tree_store_clear(side_store);
 	GPtrArray *all = store_folders(ui_db, NULL);
 	GtkTreeIter head, it, child;
-	add_row(&head, NULL, K_HEAD, 0, "Mailboxes", 0, NULL, NULL, 0, NULL);
+	add_row(&head, NULL, K_HEAD, 0, _("Mailboxes"), 0, NULL, NULL, 0, NULL);
 	int enabled = 0;
 	for (guint i = 0; i < accounts->len; i++)
 		enabled += ((Account *)accounts->pdata[i])->enabled;
@@ -1883,7 +1884,7 @@ static void side_rebuild(void)
 	}
 	int fl = flagged_count();
 	if (fl)
-		add_row(&it, NULL, K_ITEM, IC_FLAG, "Flagged", fl, "*", NULL, ROLE_FLAGGED, "flagged");
+		add_row(&it, NULL, K_ITEM, IC_FLAG, _("Flagged"), fl, "*", NULL, ROLE_FLAGGED, "flagged");
 	/* each account's other mailboxes, as their folders nest */
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *a = accounts->pdata[i];
@@ -2084,13 +2085,13 @@ static void box_check(GtkWidget *w, gpointer data)
 	char with[64] = "";
 	gboolean ok = *n != 0;
 	if (delim && strchr(n, delim)) {
-		g_snprintf(with, sizeof with, "The server doesn’t allow “%c” in a name.", delim);
+		g_snprintf(with, sizeof with, _("The server doesn’t allow “%c” in a name."), delim);
 		why = with;
 	}
 	for (guint i = 0; i < all->len && !*why; i++) {
 		Folder *f = all->pdata[i];
 		if ((!b->f || f->id != b->f->id) && !g_ascii_strcasecmp(f->path, path))
-			why = "There’s already a mailbox with that name there.";
+			why = _("There’s already a mailbox with that name there.");
 	}
 	gtk_label_set_text(GTK_LABEL(b->why), why);
 	gtk_widget_set_sensitive(b->ok, ok && !*why);
@@ -2106,7 +2107,7 @@ static void box_check(GtkWidget *w, gpointer data)
 static void box_sheet(Folder *f, const char *acct, gint64 in)
 {
 	BoxAsk b = {.f = f, .accts = g_ptr_array_new(), .in = g_array_new(FALSE, FALSE, sizeof(gint64))};
-	GtkWidget *d = gtk_dialog_new_with_buttons(f ? "Rename Mailbox" : "New Mailbox", main_window, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+	GtkWidget *d = gtk_dialog_new_with_buttons(f ? _("Rename Mailbox") : _("New Mailbox"), main_window, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 						   "Cancel", GTK_RESPONSE_CANCEL, f ? "Rename" : "Create", GTK_RESPONSE_OK, NULL);
 	add_class(d, "g4mail-aux");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
@@ -2152,12 +2153,12 @@ static void box_sheet(Folder *f, const char *acct, gint64 in)
 			}
 			g_ptr_array_free(all, TRUE);
 		}
-		GtkWidget *l = gtk_label_new("Location:");
+		GtkWidget *l = gtk_label_new(_("Location:"));
 		gtk_widget_set_halign(l, GTK_ALIGN_END);
 		gtk_grid_attach(GTK_GRID(g), l, 0, y, 1, 1);
 		gtk_grid_attach(GTK_GRID(g), b.where, 1, y++, 1, 1);
 	}
-	GtkWidget *l = gtk_label_new("Name:");
+	GtkWidget *l = gtk_label_new(_("Name:"));
 	gtk_widget_set_halign(l, GTK_ALIGN_END);
 	b.name = gtk_entry_new();
 	gtk_entry_set_width_chars(GTK_ENTRY(b.name), 34);
@@ -2199,11 +2200,11 @@ static void box_delete(Folder *f)
 	if (!a)
 		return;
 	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-					      "Delete the mailbox “%s”?", f->name);
+					      _("Delete the mailbox “%s”?"), f->name);
 	/* (in Gmail a mailbox is a label) */
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), store_folder_role(ui_db, a->id, ROLE_ALL)
-		? "It’s deleted from your mail server and your other devices too. Its messages are still in All Mail."
-		: "It’s deleted from your mail server and your other devices too. Its messages are moved to the Trash.");
+		? _("It’s deleted from your mail server and your other devices too. Its messages are still in All Mail.")
+		: _("It’s deleted from your mail server and your other devices too. Its messages are moved to the Trash."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
 	add_class(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_OK), "destructive-action");
 	add_class(d, "g4mail-aux");
@@ -2277,10 +2278,10 @@ static void update_title(void);
 
 static void box_done(const Event *e)
 {
-	static const char *const what[] = {"The mailbox couldn’t be made.", "The mailbox couldn’t be renamed.", "The mailbox couldn’t be deleted."};
+	static const char *const what[] = {N_("The mailbox couldn’t be made."), N_("The mailbox couldn’t be renamed."), N_("The mailbox couldn’t be deleted.")};
 	if (e->text) {
 		if (main_window)
-			message_dialog(main_window, GTK_MESSAGE_WARNING, what[CLAMP(e->code, 0, 2)], e->text);
+			message_dialog(main_window, GTK_MESSAGE_WARNING, _(what[CLAMP(e->code, 0, 2)]), e->text);
 		return;
 	}
 	char *key = g_strdup_printf("folder:%" G_GINT64_FORMAT, e->folder);
@@ -2333,10 +2334,10 @@ static gboolean on_side_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 		side_acct = acct;
 		GtkWidget *m = gtk_menu_new();
 		add_class(m, "g4mail");
-		mi(m, "New Mailbox…", side_new);
+		mi(m, _("New Mailbox…"), side_new);
 		if (f) {
-			mi(m, "Rename Mailbox…", side_rename);
-			mi(m, "Delete Mailbox…", side_delete);
+			mi(m, _("Rename Mailbox…"), side_rename);
+			mi(m, _("Delete Mailbox…"), side_delete);
 		}
 		gtk_widget_show_all(m);
 		gtk_menu_attach_to_widget(GTK_MENU(m), w, NULL);
@@ -2407,11 +2408,11 @@ static void update_title(void)
 	char *t;
 	char *nt = g4_count(total);
 	if (!view.name)
-		t = g_strdup(APP_NAME);
+		t = g_strdup(_(APP_NAME));
 	else if (unseen && view.role != ROLE_SENT && view.role != ROLE_DRAFTS)
-		t = g_strdup_printf("%s (%s message%s, %d unread)", view.name, nt, total == 1 ? "" : "s", unseen);
+		t = g_strdup_printf(P_("%s (%s message, %d unread)", "%s (%s messages, %d unread)", total), view.name, nt, unseen);
 	else
-		t = g_strdup_printf("%s (%s message%s)", view.name, nt, total == 1 ? "" : "s");
+		t = g_strdup_printf(P_("%s (%s message)", "%s (%s messages)", total), view.name, nt);
 	gtk_window_set_title(main_window, t);
 	g_free(t);
 	g_free(nt);
@@ -2427,7 +2428,7 @@ static void update_favourites(void)
 			drafts += f->total;
 		folder_free(f);
 	}
-	char *t = drafts ? g_strdup_printf("Drafts (%d)", drafts) : g_strdup("Drafts");
+	char *t = drafts ? g_strdup_printf(_("Drafts (%d)"), drafts) : g_strdup(_("Drafts"));
 	gtk_button_set_label(GTK_BUTTON(fav_drafts), t);
 	g_free(t);
 }
@@ -2524,7 +2525,7 @@ static void on_unknown(GtkDialog *d, int r, gpointer u)
 			if (store_op_sent(ui_db, o, !a->server_saves_sent))
 				sync_do_waiting(a);
 			else
-				message_dialog(main_window, GTK_MESSAGE_WARNING, "That couldn’t be saved.", "The disk may be full.");
+				message_dialog(main_window, GTK_MESSAGE_WARNING, _("That couldn’t be saved."), _("The disk may be full."));
 		}
 		window_draft_changed(a);
 		if (main_window)
@@ -2541,15 +2542,17 @@ void window_ask_unknown(gint64 id)
 	Msg *m = store_msg(ui_db, id);
 	if (o && m && o->state == OP_UNKNOWN) {
 		store_op_told(ui_db, o->id);
-		char *t = m->subject && *m->subject ? g_strdup_printf("The message “%s” may already have been sent.", m->subject)
-						    : g_strdup("A message may already have been sent.");
+		char *t = m->subject && *m->subject ? g_strdup_printf(_("The message “%s” may already have been sent."), m->subject)
+						    : g_strdup(_("A message may already have been sent."));
 		GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", t);
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-			"%sIf you send it again, people may get it twice.\n\n%s",
-			g_strcmp0(o->note, SALVAGED) ? "The mail server was given the message, but didn’t confirm it. " : "", o->note ? o->note : "");
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Leave in Outbox", GTK_RESPONSE_CANCEL, "Mark as Sent", R_SENT, "Send Again", R_AGAIN, NULL);
+			g_strcmp0(o->note, SALVAGED)
+				? _("The mail server was given the message, but didn’t confirm it. If you send it again, people may get it twice.\n\n%s")
+				: _("If you send it again, people may get it twice.\n\n%s"),
+			o->note ? _(o->note) : "");
+		gtk_dialog_add_buttons(GTK_DIALOG(d), _("Leave in Outbox"), GTK_RESPONSE_CANCEL, _("Mark as Sent"), R_SENT, _("Send Again"), R_AGAIN, NULL);
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
-		gtk_window_set_title(GTK_WINDOW(d), APP_NAME);
+		gtk_window_set_title(GTK_WINDOW(d), _(APP_NAME));
 		gtk_window_set_application(GTK_WINDOW(d), app);
 		gint64 *p = g_new(gint64, 1);
 		*p = id;
@@ -2632,15 +2635,15 @@ static void on_sent_event(Account *a, Event *e)
 	} else if (e->code == MAIL_ERR_PROTO || long_waiting(e->msg)) {
 		gboolean refused = e->code == MAIL_ERR_PROTO;
 		Msg *m = store_msg(ui_db, e->msg);
-		char *t = m && m->subject && *m->subject ? g_strdup_printf(refused ? "The message “%s” couldn’t be sent."
-									   : "The message “%s” still hasn’t been sent.", m->subject)
-							 : g_strdup(refused ? "The message couldn’t be sent." : "A message still hasn’t been sent.");
+		char *t = m && m->subject && *m->subject ? g_strdup_printf(refused ? _("The message “%s” couldn’t be sent.")
+									   : _("The message “%s” still hasn’t been sent."), m->subject)
+							 : g_strdup(refused ? _("The message couldn’t be sent.") : _("A message still hasn’t been sent."));
 		GtkWidget *d = gtk_message_dialog_new(w, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", t);
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), refused ? "The server said: %s\n\nThe message is in the Outbox."
-							 : "%s\n\nIt has been in the Outbox for more than a day. Mail will keep trying.", e->text);
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Leave in Outbox", GTK_RESPONSE_CANCEL, "Edit Message", GTK_RESPONSE_OK, NULL);
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), refused ? _("The server said: %s\n\nThe message is in the Outbox.")
+							 : _("%s\n\nIt has been in the Outbox for more than a day. Mail will keep trying."), e->text);
+		gtk_dialog_add_buttons(GTK_DIALOG(d), _("Leave in Outbox"), GTK_RESPONSE_CANCEL, _("Edit Message"), GTK_RESPONSE_OK, NULL);
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
-		gtk_window_set_title(GTK_WINDOW(d), APP_NAME);
+		gtk_window_set_title(GTK_WINDOW(d), _(APP_NAME));
 		gtk_window_set_application(GTK_WINDOW(d), app);
 		gint64 *id = g_new(gint64, 1);
 		*id = e->msg;
@@ -2652,8 +2655,8 @@ static void on_sent_event(Account *a, Event *e)
 		/* no network, or the server is busy: it waits, and goes by itself */
 		int n = store_ops_waiting(ui_db, a->id, TRUE);
 		g_free(a->status);
-		a->status = n == 1 ? g_strdup_printf("1 message is waiting to be sent. %s", e->text)
-				   : g_strdup_printf("%d messages are waiting to be sent. %s", n, e->text);
+		a->status = n == 1 ? g_strdup_printf(_("1 message is waiting to be sent. %s"), e->text)
+				   : g_strdup_printf(_("%d messages are waiting to be sent. %s"), n, e->text);
 		a->waiting = TRUE;
 		if (main_window)
 			set_status();
@@ -2898,8 +2901,8 @@ static void sort_set(int v)
 		sort_up = v == 11;
 	else
 		sort_by = v;
-	static const char *names[] = {"Sort by Date", "Sort by From", "Sort by Subject", "Sort by Size"};
-	gtk_label_set_text(GTK_LABEL(sort_label), names[sort_by]);
+	static const char *names[] = {N_("Sort by Date"), N_("Sort by From"), N_("Sort by Subject"), N_("Sort by Size")};
+	gtk_label_set_text(GTK_LABEL(sort_label), _(names[sort_by]));
 	set_setting_int("sort-by", sort_by);
 	set_setting_bool("sort-up", sort_up);
 	list_rebuild(TRUE);
@@ -2911,16 +2914,16 @@ static void on_sort_button(GtkButton *b, gpointer u)
 	(void)u;
 	GtkWidget *m = gtk_menu_new();
 	GSList *g1 = NULL, *g2 = NULL;
-	static const char *names[] = {"Date", "From", "Subject", "Size"};
+	static const char *names[] = {N_("Date"), N_("From"), N_("Subject"), N_("Size")};
 	for (int i = 0; i < 4; i++) {
-		GtkWidget *it = gtk_radio_menu_item_new_with_label(g1, names[i]);
+		GtkWidget *it = gtk_radio_menu_item_new_with_label(g1, _(names[i]));
 		g1 = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(it));
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), sort_by == i);
 		g_signal_connect(it, "toggled", G_CALLBACK(on_sort), GINT_TO_POINTER(i));
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	}
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	const char *up = sort_by == 0 ? "Oldest First" : "Ascending", *down = sort_by == 0 ? "Newest First" : "Descending";
+	const char *up = sort_by == 0 ? _("Oldest First") : _("Ascending"), *down = sort_by == 0 ? _("Newest First") : _("Descending");
 	GtkWidget *a = gtk_radio_menu_item_new_with_label(NULL, down);
 	g2 = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(a));
 	GtkWidget *c = gtk_radio_menu_item_new_with_label(g2, up);
@@ -2937,9 +2940,9 @@ static void on_filter(GtkToggleButton *b, gpointer u)
 {
 	(void)u;
 	only_unread = gtk_toggle_button_get_active(b);
-	gtk_widget_set_tooltip_text(GTK_WIDGET(b), only_unread ? "Showing unread messages only" : "Show unread messages only");
-	gtk_label_set_text(GTK_LABEL(sort_label), only_unread ? "Filtered by: Unread" :
-			   sort_by == 0 ? "Sort by Date" : sort_by == 1 ? "Sort by From" : sort_by == 2 ? "Sort by Subject" : "Sort by Size");
+	gtk_widget_set_tooltip_text(GTK_WIDGET(b), only_unread ? _("Showing unread messages only") : _("Show unread messages only"));
+	gtk_label_set_text(GTK_LABEL(sort_label), only_unread ? _("Filtered by: Unread") :
+			   sort_by == 0 ? _("Sort by Date") : sort_by == 1 ? _("Sort by From") : sort_by == 2 ? _("Sort by Subject") : _("Sort by Size"));
 	list_rebuild(TRUE);
 }
 
@@ -3087,14 +3090,14 @@ static void menu_part_items(const char *part, int n, const char *const items[][3
 		return;
 	GString *now = g_string_new(NULL);
 	for (int i = 0; i < n; i++)
-		g_string_append_printf(now, "%s\n", items[i][0]);
+		g_string_append_printf(now, "%s\n", _(items[i][0]));
 	if (!g_strcmp0(g_object_get_data(G_OBJECT(m), "labels"), now->str)) {
 		g_string_free(now, TRUE);
 		return;
 	}
 	g_menu_remove_all(m);
 	for (int i = 0; i < n; i++) {
-		GMenuItem *it = g_menu_item_new(items[i][0], items[i][1]);
+		GMenuItem *it = g_menu_item_new(_(items[i][0]), items[i][1]);
 		g_menu_item_set_attribute(it, "accel", "s", items[i][2]);
 		g_menu_append_item(m, it);
 		g_object_unref(it);
@@ -3147,8 +3150,8 @@ static void menus_update(int selected)
 	set_enabled("delete-mailbox", own != NULL);
 	folder_free(own);
 	const char *const move[][3] = {
-		{"Archive", "win.archive", "<Primary><Alt>a"},
-		{view.role == ROLE_JUNK ? "Not Junk" : "Move to Junk", "win.junk", "<Primary><Shift>j"},
+		{N_("Archive"), "win.archive", "<Primary><Alt>a"},
+		{view.role == ROLE_JUNK ? N_("Not Junk") : N_("Move to Junk"), "win.junk", "<Primary><Shift>j"},
 	};
 	menu_part_items("move", 2, move);
 	if (selected < 0 || n > 50)
@@ -3158,8 +3161,8 @@ static void menus_update(int selected)
 	if (ids)
 		g_array_unref(ids);
 	const char *const mark[][3] = {
-		{read ? "Mark as Unread" : "Mark as Read", "win.read", "<Primary><Shift>u"},
-		{flagged ? "Remove Flag" : "Flag", "win.flag", "<Primary><Shift>l"},
+		{read ? N_("Mark as Unread") : N_("Mark as Read"), "win.read", "<Primary><Shift>u"},
+		{flagged ? N_("Remove Flag") : N_("Flag"), "win.flag", "<Primary><Shift>l"},
 	};
 	menu_part_items("mark", 2, mark);
 }
@@ -3262,7 +3265,7 @@ GtkWindow *window_new(void)
 	main_window = GTK_WINDOW(win);
 	g_action_map_add_action_entries(G_ACTION_MAP(win), win_actions, G_N_ELEMENTS(win_actions), NULL);
 	add_class(win, "g4mail");
-	gtk_window_set_title(main_window, APP_NAME);
+	gtk_window_set_title(main_window, _(APP_NAME));
 	gtk_window_set_default_size(main_window, setting_int("width", 990), setting_int("height", 610));
 	g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), NULL);
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
@@ -3274,24 +3277,24 @@ GtkWindow *window_new(void)
 	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(bar, "g4-toolbar");
 	gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);
-	tb(bar, IC_GET_MAIL, "Get Mail", act_get_mail);
-	tb(bar, IC_COMPOSE, "New Message", act_compose);
+	tb(bar, IC_GET_MAIL, _("Get Mail"), act_get_mail);
+	tb(bar, IC_COMPOSE, _("New Message"), act_compose);
 	GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_set_size_request(gap, 18, -1);
 	gtk_box_pack_start(GTK_BOX(bar), gap, FALSE, FALSE, 0);
-	b_archive = tb(bar, IC_ARCHIVE, "Archive", act_archive);
+	b_archive = tb(bar, IC_ARCHIVE, _("Archive"), act_archive);
 	GtkWidget *l = linked(bar);
-	b_delete = tb(l, IC_TRASH, "Delete", act_delete);
-	b_junk = tb(l, IC_JUNK, "Move to Junk", act_junk);
+	b_delete = tb(l, IC_TRASH, _("Delete"), act_delete);
+	b_junk = tb(l, IC_JUNK, _("Move to Junk"), act_junk);
 	l = linked(bar);
-	b_reply = tb(l, IC_REPLY, "Reply", act_reply);
-	b_reply_all = tb(l, IC_REPLY_ALL, "Reply All", act_reply_all);
-	b_forward = tb(l, IC_FORWARD, "Forward", act_forward);
-	b_flag = tb(bar, IC_FLAG, "Flag", act_flag);
+	b_reply = tb(l, IC_REPLY, _("Reply"), act_reply);
+	b_reply_all = tb(l, IC_REPLY_ALL, _("Reply All"), act_reply_all);
+	b_forward = tb(l, IC_FORWARD, _("Forward"), act_forward);
+	b_flag = tb(bar, IC_FLAG, _("Flag"), act_flag);
 	b_move = gtk_button_new();
 	GtkWidget *mvbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_box_pack_start(GTK_BOX(mvbox), icon_widget(IC_MOVE, 18), FALSE, FALSE, 0);
-	GtkWidget *mvl = gtk_label_new("Move to…");
+	GtkWidget *mvl = gtk_label_new(_("Move to…"));
 	gtk_box_pack_start(GTK_BOX(mvbox), mvl, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(b_move), mvbox);
 	gtk_widget_set_can_focus(b_move, FALSE);
@@ -3299,7 +3302,7 @@ GtkWindow *window_new(void)
 	g_signal_connect(b_move, "clicked", G_CALLBACK(on_move_button), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), b_move, FALSE, FALSE, 0);
 	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_widget_set_size_request(search, 180, -1);
 	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
@@ -3313,14 +3316,14 @@ GtkWindow *window_new(void)
 	fav_side = gtk_button_new();
 	GtkWidget *fb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_box_pack_start(GTK_BOX(fb), icon_widget(IC_SIDEBAR, 18), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(fb), gtk_label_new("Mailboxes"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(fb), gtk_label_new(_("Mailboxes")), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(fav_side), fb);
 	gtk_widget_set_can_focus(fav_side, FALSE);
 	g_signal_connect_swapped(fav_side, "clicked", G_CALLBACK(on_toggle_sidebar), NULL);
 	gtk_box_pack_start(GTK_BOX(fav), fav_side, FALSE, FALSE, 0);
-	fav_inbox = gtk_toggle_button_new_with_label("Inbox");
-	fav_sent = gtk_toggle_button_new_with_label("Sent");
-	fav_drafts = gtk_toggle_button_new_with_label("Drafts");
+	fav_inbox = gtk_toggle_button_new_with_label(_("Inbox"));
+	fav_sent = gtk_toggle_button_new_with_label(_("Sent"));
+	fav_drafts = gtk_toggle_button_new_with_label(_("Drafts"));
 	GtkWidget *favs[] = {fav_inbox, fav_sent, fav_drafts};
 	const char *keys[] = {"role:1", "role:3", "role:2"};
 	for (int i = 0; i < 3; i++) {
@@ -3386,7 +3389,7 @@ GtkWindow *window_new(void)
 	add_class(sortbar, "sortbar");
 	GtkWidget *sortb = gtk_button_new();
 	GtkWidget *sbx = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-	sort_label = gtk_label_new(sort_by == 0 ? "Sort by Date" : sort_by == 1 ? "Sort by From" : sort_by == 2 ? "Sort by Subject" : "Sort by Size");
+	sort_label = gtk_label_new(sort_by == 0 ? _("Sort by Date") : sort_by == 1 ? _("Sort by From") : sort_by == 2 ? _("Sort by Subject") : _("Sort by Size"));
 	gtk_box_pack_start(GTK_BOX(sbx), sort_label, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(sbx), icon_widget(IC_CHEVRON, 10), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(sortb), sbx);
@@ -3395,7 +3398,7 @@ GtkWindow *window_new(void)
 	gtk_box_pack_start(GTK_BOX(sortbar), sortb, FALSE, FALSE, 0);
 	filter_btn = gtk_toggle_button_new();
 	gtk_container_add(GTK_CONTAINER(filter_btn), icon_widget(IC_FILTER, 16));
-	gtk_widget_set_tooltip_text(filter_btn, "Show unread messages only");
+	gtk_widget_set_tooltip_text(filter_btn, _("Show unread messages only"));
 	gtk_widget_set_can_focus(filter_btn, FALSE);
 	g_signal_connect(filter_btn, "toggled", G_CALLBACK(on_filter), NULL);
 	gtk_box_pack_end(GTK_BOX(sortbar), filter_btn, FALSE, FALSE, 0);

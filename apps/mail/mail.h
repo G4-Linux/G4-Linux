@@ -30,11 +30,12 @@
 #pragma once
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
+#include "g4tr.h"
 #include <sqlite3.h>
 #include <string.h>
 #include <stdint.h>
 
-#define APP_NAME "Mail"
+#define APP_NAME N_("Mail")   /* (g4tr.h; the person sees _(APP_NAME)) */
 #define APP_ID "org.g4linux.Mail"
 #define MAIL_VERSION "1.0"
 
@@ -473,7 +474,7 @@ typedef struct {
 } Op;
 enum { OP_WAITING, OP_HANDING /* being handed over */, OP_UNKNOWN /* it may have been sent */ };
 void op_free(Op *o);
-#define SALVAGED "Mail’s own copy of your mail was damaged, so Mail can’t tell whether this message was sent."
+#define SALVAGED N_("Mail’s own copy of your mail was damaged, so Mail can’t tell whether this message was sent.")
 char *store_check(void);                      /* when Mail starts: a damaged store put aside, and what to say (or NULL) */
 extern void (*store_damaged_hook)(void);      /* it was found to be damaged (in the main loop, once) */
 gint64 store_outbox(sqlite3 *db, const char *acct, gboolean make);

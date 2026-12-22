@@ -7,6 +7,7 @@
  * computer: Mail says EHLO [127.0.0.1], as privacy-minded mail programs do. */
 #include "mail.h"
 #include <stdarg.h>
+#include "g4tr.h"
 
 typedef struct {
 	Conn *c;
@@ -28,7 +29,7 @@ static gboolean reply_in(Smtp *s, int wait_ms, GError **err)
 			return FALSE;
 		const char *l = s->line->str;
 		if (s->line->len < 3 || !g_ascii_isdigit(l[0]) || !g_ascii_isdigit(l[1]) || !g_ascii_isdigit(l[2])) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s answered in a way Mail can’t read.", s->host);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s answered in a way Mail can’t read."), s->host);
 			return FALSE;
 		}
 		s->code = atoi(l);
@@ -39,7 +40,7 @@ static gboolean reply_in(Smtp *s, int wait_ms, GError **err)
 		if (s->line->len == 3 || l[3] == ' ')
 			return TRUE;
 	}
-	g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s’s answer went on too long.", s->host);
+	g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s’s answer went on too long."), s->host);
 	return FALSE;
 }
 
@@ -108,7 +109,7 @@ static gboolean ehlo_ext(Smtp *s, GError **err)
 			return FALSE;
 		const char *l = s->line->str;
 		if (s->line->len < 3 || !g_ascii_isdigit(l[0])) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s answered in a way Mail can’t read.", s->host);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s answered in a way Mail can’t read."), s->host);
 			return FALSE;
 		}
 		s->code = atoi(l);
@@ -144,7 +145,7 @@ static gboolean auth_bearer(Smtp *s, const char *mechs, const char *user, const 
 {
 	gboolean xo = strstr(mechs, " XOAUTH2 ") != NULL, ob = strstr(mechs, " OAUTHBEARER ") != NULL;
 	if (!xo && !ob) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s doesn’t take a sign-in token (no XOAUTH2 or OAUTHBEARER).", s->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, _("%s doesn’t take a sign-in token (no XOAUTH2 or OAUTHBEARER)."), s->host);
 		return FALSE;
 	}
 	char *raw = xo ? g_strdup_printf("user=%s\001auth=Bearer %s\001\001", user, token)
@@ -176,7 +177,7 @@ static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, con
 	if (!s->c || !reply(s, err))
 		return FALSE;
 	if (s->code != 220) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s isn’t taking mail: %s", host, s->text->str);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s isn’t taking mail: %s"), host, s->text->str);
 		return FALSE;
 	}
 	if (!ehlo_ext(s, err))
@@ -184,7 +185,7 @@ static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, con
 	if (!tls) {
 		if (!has(s, "STARTTLS")) {
 			g_set_error(err, MAIL_ERROR, MAIL_ERR_TLS,
-				    "%s doesn’t offer a secure connection on port %d (no STARTTLS). Mail only sends securely.", host, port);
+				    _("%s doesn’t offer a secure connection on port %d (no STARTTLS). Mail only sends securely."), host, port);
 			return FALSE;
 		}
 		if (!say(s, 2, FALSE, err, "STARTTLS") || !conn_starttls(s->c, err))
@@ -196,7 +197,7 @@ static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, con
 	if (!user || !*user)
 		return TRUE;    /* a server that takes mail without logging in (on its own network) */
 	if (!pass) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NO_PASSWORD, "No password.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NO_PASSWORD, _("No password."));
 		return FALSE;
 	}
 	const char *auth = ext_arg(s, "AUTH");
@@ -223,8 +224,8 @@ static gboolean smtp_open(Smtp *s, const char *host, int port, gboolean tls, con
 		g_free(bu);
 		wipe_free(bp);
 	} else {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s doesn’t accept a password Mail can send%s%s.", host,
-			    auth ? " (it offers: " : "", auth ? auth : "");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, _("%s doesn’t accept a password Mail can send%s%s."), host,
+			    auth ? _(" (it offers: ") : "", auth ? auth : "");
 		ok = FALSE;
 	}
 	g_free(mechs);
@@ -257,7 +258,7 @@ gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, c
 			utf8 |= str_has_8bit(rcpts->pdata[i], -1);
 		if (utf8 && !has(&s, "SMTPUTF8")) {
 			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO,
-				    "%s can’t send to addresses with letters outside English (no SMTPUTF8).", host);
+				    _("%s can’t send to addresses with letters outside English (no SMTPUTF8)."), host);
 			ok = FALSE;
 		}
 		if (ok) {
@@ -272,7 +273,7 @@ gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, c
 			guint64 limit = max ? g_ascii_strtoull(max, NULL, 10) : 0;
 			if (limit > 0 && n > limit) {
 				char *ls = fmt_size((gint64)limit);
-				g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "The message is too big for %s (it takes up to %s).", host, ls);
+				g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("The message is too big for %s (it takes up to %s)."), host, ls);
 				g_free(ls);
 				ok = FALSE;
 			}
@@ -311,7 +312,7 @@ gboolean smtp_send(const char *host, int port, gboolean tls, const char *user, c
 			ok = !o->len || conn_write(s.c, o->str, o->len, err);
 		}
 		if (ok && handing && !handing(u)) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full, so the message wasn’t sent.");
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, _("The disk may be full, so the message wasn’t sent."));
 			ok = FALSE;
 			conn_wake(s.c);         /* (no QUIT: it would be a line of the message) */
 		}

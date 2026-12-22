@@ -25,6 +25,7 @@
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
+#include "g4tr.h"
 
 #define MAX_LINE (16 << 20)
 
@@ -237,33 +238,33 @@ static CertInfo *describe(X509 *x, const char *host, int port, long err)
 	}
 	switch (err) {
 	case X509_V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT:
-		c->problem = g_strdup("The certificate is signed by the server itself, not by an authority Mail trusts.");
+		c->problem = g_strdup(_("The certificate is signed by the server itself, not by an authority Mail trusts."));
 		break;
 	case X509_V_ERR_SELF_SIGNED_CERT_IN_CHAIN:
 	case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
 	case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT:
 	case X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE:
-		c->problem = g_strdup("The certificate was issued by an authority Mail doesn’t know.");
+		c->problem = g_strdup(_("The certificate was issued by an authority Mail doesn’t know."));
 		break;
 	case X509_V_ERR_CERT_HAS_EXPIRED:
-		c->problem = g_strdup_printf("The certificate expired (%s).", c->not_after ? c->not_after : "");
+		c->problem = g_strdup_printf(_("The certificate expired (%s)."), c->not_after ? c->not_after : "");
 		break;
 	case X509_V_ERR_CERT_NOT_YET_VALID:
-		c->problem = g_strdup_printf("The certificate isn’t valid yet (from %s). Is the clock right?",
+		c->problem = g_strdup_printf(_("The certificate isn’t valid yet (from %s). Is the clock right?"),
 					     c->not_before ? c->not_before : "");
 		break;
 	case X509_V_ERR_HOSTNAME_MISMATCH:
-		c->problem = g_strdup_printf("The certificate is for “%s”, not “%s”.",
-					     c->names && *c->names ? c->names : c->subject ? c->subject : "another server", host);
+		c->problem = g_strdup_printf(_("The certificate is for “%s”, not “%s”."),
+					     c->names && *c->names ? c->names : c->subject ? c->subject : _("another server"), host);
 		break;
 	case X509_V_ERR_CERT_REVOKED:
-		c->problem = g_strdup("The certificate has been revoked.");
+		c->problem = g_strdup(_("The certificate has been revoked."));
 		break;
 	case -1:
-		c->problem = g_strdup("The server didn’t present a certificate.");
+		c->problem = g_strdup(_("The server didn’t present a certificate."));
 		break;
 	default:
-		c->problem = g_strdup_printf("The certificate couldn’t be checked: %s.", X509_verify_cert_error_string(err));
+		c->problem = g_strdup_printf(_("The certificate couldn’t be checked: %s."), X509_verify_cert_error_string(err));
 	}
 	return c;
 }
@@ -282,7 +283,7 @@ static gboolean wait_fd(Conn *c, short events, int timeout_ms, GError **err)
 		}
 		gint64 left = (until - g_get_monotonic_time()) / 1000;
 		if (left <= 0) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_TIMEOUT, "%s didn’t answer in time.", c->host);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_TIMEOUT, _("%s didn’t answer in time."), c->host);
 			return FALSE;
 		}
 		int r = poll(p, 2, (int)MIN(left, 1000000));
@@ -331,7 +332,7 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 	g_snprintf(port, sizeof port, "%d", c->port);
 	int r = getaddrinfo(c->host, port, &hints, &res);
 	if (r) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "Can’t find the server “%s” (%s).", c->host, gai_strerror(r));
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("Can’t find the server “%s” (%s)."), c->host, gai_strerror(r));
 		return -1;
 	}
 	int last = ECONNREFUSED;
@@ -374,7 +375,7 @@ static int tcp_connect(Conn *c, int timeout_ms, GError **err)
 		c->fd = -1;
 	}
 	freeaddrinfo(res);
-	g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "Can’t connect to %s (port %d): %s.", c->host, c->port, g_strerror(last));
+	g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("Can’t connect to %s (port %d): %s."), c->host, c->port, g_strerror(last));
 	return -1;
 }
 
@@ -388,21 +389,21 @@ static void ssl_error(GError **err, int code, const char *what, Conn *c)
 			  (ERR_SYSTEM_ERROR(e) && (ERR_GET_REASON(e) == EPIPE || ERR_GET_REASON(e) == ECONNRESET));
 	if (code == MAIL_ERR_NET && closed) {
 		ERR_clear_error();
-		g_set_error(err, MAIL_ERROR, code, "The connection to %s was lost%s%s.", c->host,
+		g_set_error(err, MAIL_ERROR, code, _("The connection to %s was lost%s%s."), c->host,
 			    !e && gone ? ": " : "", !e && gone ? g_strerror(gone) : "");
 		return;
 	}
 	if (e)
 		ERR_error_string_n(e, buf, sizeof buf);
 	ERR_clear_error();
-	g_set_error(err, MAIL_ERROR, code, "%s with %s failed%s%s.", what, c->host, *buf ? ": " : "", buf);
+	g_set_error(err, MAIL_ERROR, code, _("%s with %s failed%s%s."), what, c->host, *buf ? ": " : "", buf);
 }
 
 static gboolean handshake(Conn *c, GError **err)
 {
 	SSL *s = SSL_new(tls_ctx());
 	if (!s) {
-		ssl_error(err, MAIL_ERR_TLS, "Starting TLS", c);
+		ssl_error(err, MAIL_ERR_TLS, _("Starting TLS"), c);
 		return FALSE;
 	}
 	if (g_hostname_is_ip_address(c->host)) {
@@ -424,7 +425,7 @@ static gboolean handshake(Conn *c, GError **err)
 				return FALSE;
 			continue;
 		}
-		ssl_error(err, MAIL_ERR_TLS, "The secure connection", c);
+		ssl_error(err, MAIL_ERR_TLS, _("The secure connection"), c);
 		return FALSE;
 	}
 	/* The certificate: present, and trusted or chosen. */
@@ -437,7 +438,7 @@ static gboolean handshake(Conn *c, GError **err)
 		CertInfo *ci = describe(peer, c->host, c->port, v);
 		gboolean ok = peer && ci->sha256 && tls_is_trusted(c->host, c->port, ci->sha256);
 		if (!ok) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_CERT, "Mail can’t verify the identity of “%s”. %s", c->host, ci->problem);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_CERT, _("Mail can’t verify the identity of “%s”. %s"), c->host, ci->problem);
 			g_private_replace(&last_cert, ci);
 			X509_free(peer);
 			return FALSE;
@@ -491,7 +492,7 @@ gboolean conn_starttls(Conn *c, GError **err)
 	/* Anything the server sent after agreeing to start TLS was never protected;
 	 * an attacker could have put it there. Refuse. */
 	if (c->pos < c->len) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_TLS, "%s sent unexpected data before starting TLS.", c->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_TLS, _("%s sent unexpected data before starting TLS."), c->host);
 		return FALSE;
 	}
 	return handshake(c, err);
@@ -542,7 +543,7 @@ gboolean conn_write(Conn *c, const void *buf, gsize n, GError **err)
 					return FALSE;
 				continue;
 			}
-			ssl_error(err, MAIL_ERR_NET, "Sending", c);
+			ssl_error(err, MAIL_ERR_NET, _("Sending"), c);
 			return FALSE;
 		}
 		ssize_t r = send(c->fd, p, n, MSG_NOSIGNAL);
@@ -556,7 +557,7 @@ gboolean conn_write(Conn *c, const void *buf, gsize n, GError **err)
 				return FALSE;
 			continue;
 		}
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "The connection to %s was lost (%s).", c->host, g_strerror(errno));
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("The connection to %s was lost (%s)."), c->host, g_strerror(errno));
 		return FALSE;
 	}
 	return TRUE;
@@ -594,9 +595,9 @@ static gboolean fill(Conn *c, int timeout_ms, GError **err)
 				continue;
 			}
 			if (e == SSL_ERROR_ZERO_RETURN)
-				g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s closed the connection.", c->host);
+				g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s closed the connection."), c->host);
 			else
-				ssl_error(err, MAIL_ERR_NET, "Reading", c);
+				ssl_error(err, MAIL_ERR_NET, _("Reading"), c);
 			return FALSE;
 		}
 		ssize_t r = recv(c->fd, c->buf + c->len, sizeof c->buf - c->len, 0);
@@ -609,7 +610,7 @@ static gboolean fill(Conn *c, int timeout_ms, GError **err)
 				return FALSE;
 			continue;
 		}
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s closed the connection.", c->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s closed the connection."), c->host);
 		return FALSE;
 	}
 }
@@ -632,7 +633,7 @@ gboolean conn_read_line(Conn *c, GString *out, int timeout_ms, GError **err)
 		g_string_append_len(out, c->buf + c->pos, c->len - c->pos);
 		c->pos = c->len;
 		if (out->len > MAX_LINE) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent a line too long to read.", c->host);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s sent a line too long to read."), c->host);
 			return FALSE;
 		}
 		if (!fill(c, timeout_ms, err))

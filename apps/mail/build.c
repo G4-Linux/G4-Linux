@@ -5,6 +5,7 @@
  * in CRLF. Nothing about the computer it was written on goes in: no host name, no
  * program name, no time zone beyond the Date's offset. */
 #include "mail.h"
+#include "g4tr.h"
 
 void attach_free(Attach *a)
 {
@@ -268,7 +269,7 @@ static gboolean add_list(GString *o, const char *name, const char *typed, gboole
 			return TRUE;
 		}
 		if (!addr_valid(a->addr)) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "“%s” isn’t an email address.", a->addr);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("“%s” isn’t an email address."), a->addr);
 			addr_list_free(list);
 			return FALSE;
 		}
@@ -311,7 +312,7 @@ static gboolean add_attachment(GString *o, const char *boundary, Attach *a, GErr
 	}
 	gsize n;
 	const guchar *d = g_bytes_get_data(data, &n);
-	char *name = a->name ? g_strdup(a->name) : a->path ? g_path_get_basename(a->path) : g_strdup("Attachment");
+	char *name = a->name ? g_strdup(a->name) : a->path ? g_path_get_basename(a->path) : g_strdup(_("Attachment"));
 	char *type = a->type ? g_strdup(a->type) : NULL;
 	if (!type) {
 		char *ct = g_content_type_guess(name, d, MIN(n, 4096), NULL);

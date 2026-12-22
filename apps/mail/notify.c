@@ -7,6 +7,7 @@
  * A notification shows who it's from and the subject, never the message's text.
  * Clicking it opens the message. */
 #include "mail.h"
+#include "g4tr.h"
 
 static GDBusConnection *bus;
 static GHashTable *shown;     /* notification id -> message id */
@@ -71,7 +72,7 @@ static void send_note(const char *summary, const char *body, gint64 msg)
 	GVariantBuilder actions, hints;
 	g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
 	g_variant_builder_add(&actions, "s", "default");
-	g_variant_builder_add(&actions, "s", "Show");
+	g_variant_builder_add(&actions, "s", _("Show"));
 	g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("g4-mail"));
 	g_variant_builder_add(&hints, "{sv}", "category", g_variant_new_string("email.arrived"));
@@ -84,7 +85,7 @@ static void send_note(const char *summary, const char *body, gint64 msg)
 	 * envelope (mail-unread) drawn dark is all but lost on the Dark banner. */
 	g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
 			       "org.freedesktop.Notifications", "Notify",
-			       g_variant_new("(susssasa{sv}i)", APP_NAME, (guint32)0, "mail-client", s, b, &actions, &hints, -1),
+			       g_variant_new("(susssasa{sv}i)", _(APP_NAME), (guint32)0, "mail-client", s, b, &actions, &hints, -1),
 			       G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, on_notified, p);
 	g_free(b);
 	g_free(s);
@@ -107,8 +108,8 @@ void notify_new_mail(Account *a, GArray *ids)
 				g_string_append_printf(who, "%s%s", who->len ? ", " : "", m->from_name && *m->from_name ? m->from_name : m->from_addr);
 			msg_free(m);
 		}
-		char *sum = g_strdup_printf("%u new messages", ids->len);
-		char *body = g_strdup_printf("From %s and others", who->str);
+		char *sum = g_strdup_printf(_("%u new messages"), ids->len);
+		char *body = g_strdup_printf(_("From %s and others"), who->str);
 		send_note(sum, body, g_array_index(ids, gint64, 0));
 		g_free(sum);
 		g_free(body);
@@ -119,7 +120,7 @@ void notify_new_mail(Account *a, GArray *ids)
 		Msg *m = store_msg(ui_db, g_array_index(ids, gint64, i));
 		if (!m)
 			continue;
-		send_note(m->from_name && *m->from_name ? m->from_name : m->from_addr, m->subject && *m->subject ? m->subject : "(No Subject)",
+		send_note(m->from_name && *m->from_name ? m->from_name : m->from_addr, m->subject && *m->subject ? m->subject : _("(No Subject)"),
 			  m->id);
 		msg_free(m);
 	}

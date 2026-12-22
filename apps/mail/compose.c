@@ -18,6 +18,7 @@
 #include "textundo.h"
 #include "spell.h"
 #include <glib/gstdio.h>
+#include "g4tr.h"
 
 typedef struct {
 	GtkWidget *win, *to, *cc, *bcc, *subject, *from, *body, *attach_flow, *send_btn, *bcc_row, *from_row, *attach_wrap;
@@ -82,7 +83,7 @@ static char *body_text(Compose *c)
 static void set_title(Compose *c)
 {
 	char *s = entry_text(c->subject);
-	gtk_window_set_title(GTK_WINDOW(c->win), *s ? s : "New Message");
+	gtk_window_set_title(GTK_WINDOW(c->win), *s ? s : _("New Message"));
 	g_free(s);
 }
 
@@ -125,7 +126,7 @@ static void refresh_attachments(Compose *c)
 		gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
 		GtkWidget *x = gtk_button_new_with_label("×");
 		gtk_button_set_relief(GTK_BUTTON(x), GTK_RELIEF_NONE);
-		gtk_widget_set_tooltip_text(x, "Remove this attachment");
+		gtk_widget_set_tooltip_text(x, _("Remove this attachment"));
 		g_object_set_data(G_OBJECT(x), "attach", a);
 		g_signal_connect(x, "clicked", G_CALLBACK(on_remove_attach), c);
 		gtk_box_pack_start(GTK_BOX(box), x, FALSE, FALSE, 0);
@@ -152,8 +153,8 @@ static void add_file(Compose *c, const char *path)
 
 static void on_attach(Compose *c)
 {
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Attach Files", GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN,
-							       "Attach", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Attach Files"), GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN,
+							       _("Attach"), _("Cancel"));
 	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(fc), TRUE);
 	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT) {
 		GSList *files = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(fc));
@@ -168,11 +169,11 @@ static void on_attach(Compose *c)
 /* Pictures to attach, as the Mac's photo button offers them (the Pictures folder first). */
 static void on_attach_pictures(Compose *c)
 {
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Attach Pictures", GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN,
-							       "Attach", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Attach Pictures"), GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN,
+							       _("Attach"), _("Cancel"));
 	gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(fc), TRUE);
 	GtkFileFilter *f = gtk_file_filter_new();
-	gtk_file_filter_set_name(f, "Pictures");
+	gtk_file_filter_set_name(f, _("Pictures"));
 	gtk_file_filter_add_mime_type(f, "image/*");
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), f);
 	const char *pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
@@ -360,8 +361,8 @@ static gboolean save_draft(Compose *c)
 		g_bytes_unref(b);
 	if (!ok) {
 		if (!c->unsaved_said)
-			message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The draft couldn’t be saved.",
-				       "The disk may be full. Keep this window open, or copy your text somewhere else.");
+			message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, _("The draft couldn’t be saved."),
+				       _("The disk may be full. Keep this window open, or copy your text somewhere else."));
 		c->unsaved_said = TRUE;
 		return FALSE;
 	}
@@ -437,7 +438,7 @@ static void on_send(Compose *c)
 {
 	Account *a = chosen_account(c);
 	if (!a) {
-		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_INFO, "Add an account to send mail.", NULL);
+		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_INFO, _("Add an account to send mail."), NULL);
 		return;
 	}
 	char *to = entry_text(c->to), *cc = entry_text(c->cc), *bcc = entry_text(c->bcc), *subj = entry_text(c->subject);
@@ -447,14 +448,14 @@ static void on_send(Compose *c)
 	g_free(bcc);
 	g_free(subj);
 	if (nobody) {
-		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_INFO, "This message has no recipients.", "Type an address in To, Cc or Bcc.");
+		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_INFO, _("This message has no recipients."), _("Type an address in To, Cc or Bcc."));
 		return;
 	}
 	if (nosubj) {
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(c->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-						      "This message has no subject.");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Do you want to send it anyway?");
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Don’t Send", GTK_RESPONSE_CANCEL, "Send", GTK_RESPONSE_OK, NULL);
+						      _("This message has no subject."));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Do you want to send it anyway?"));
+		gtk_dialog_add_buttons(GTK_DIALOG(d), _("Don’t Send"), GTK_RESPONSE_CANCEL, _("Send"), GTK_RESPONSE_OK, NULL);
 		int r = gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 		if (r != GTK_RESPONSE_OK)
@@ -462,9 +463,9 @@ static void on_send(Compose *c)
 	}
 	if (attachments_size(c) > 20 * 1000 * 1000) {
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(c->win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-						      "The attachments are bigger than 20 MB.");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Many mail servers won’t take a message this big.");
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Send Anyway", GTK_RESPONSE_OK, NULL);
+						      _("The attachments are bigger than 20 MB."));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Many mail servers won’t take a message this big."));
+		gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Send Anyway"), GTK_RESPONSE_OK, NULL);
 		int r = gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 		if (r != GTK_RESPONSE_OK)
@@ -495,8 +496,8 @@ static void on_send(Compose *c)
 		g_bytes_unref(msg);
 	outgoing_free(o);
 	if (!ok) {
-		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, "The message can’t be sent.",
-			       e ? e->message : "It couldn’t be put in the Outbox: the disk may be full.");
+		message_dialog(GTK_WINDOW(c->win), GTK_MESSAGE_WARNING, _("The message can’t be sent."),
+			       e ? e->message : _("It couldn’t be put in the Outbox: the disk may be full."));
 		g_clear_error(&e);
 		return;
 	}
@@ -533,10 +534,10 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *ev, Compose *c)
 		return FALSE;
 	}
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(c->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-					      "Do you want to save this message as a draft?");
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "It’s kept in the Drafts mailbox, on your mail server too.");
-	gtk_dialog_add_buttons(GTK_DIALOG(d), c->draft_acct ? "Delete Draft" : "Don’t Save", GTK_RESPONSE_REJECT, "Cancel",
-			       GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_ACCEPT, NULL);
+					      _("Do you want to save this message as a draft?"));
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("It’s kept in the Drafts mailbox, on your mail server too."));
+	gtk_dialog_add_buttons(GTK_DIALOG(d), c->draft_acct ? _("Delete Draft") : _("Don’t Save"), GTK_RESPONSE_REJECT, _("Cancel"),
+			       GTK_RESPONSE_CANCEL, _("Save"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
@@ -607,7 +608,7 @@ static void on_show_bcc(GtkCheckMenuItem *m, Compose *c)
 static void on_fields(GtkButton *b, Compose *c)
 {
 	GtkWidget *m = gtk_menu_new();
-	GtkWidget *it = gtk_check_menu_item_new_with_label("Bcc Address Field");
+	GtkWidget *it = gtk_check_menu_item_new_with_label(_("Bcc Address Field"));
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), gtk_widget_get_visible(c->bcc_row));
 	g_signal_connect(it, "toggled", G_CALLBACK(on_show_bcc), c);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
@@ -683,7 +684,7 @@ static Compose *compose_window(Account *a)
 	add_class(c->win, "g4mail-aux");
 	add_class(c->win, "g4mail");
 	gtk_window_set_default_size(GTK_WINDOW(c->win), 660, 540);
-	gtk_window_set_title(GTK_WINDOW(c->win), "New Message");
+	gtk_window_set_title(GTK_WINDOW(c->win), _("New Message"));
 	GtkWidget *vb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(c->win), vb);
 
@@ -695,7 +696,7 @@ static Compose *compose_window(Account *a)
 	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_set_size_request(lights, 74 - 8, -1);     /* (the lights' room: g4frame.h) */
 	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
-	c->send_btn = icon_button(IC_SEND, "Send (Ctrl-Shift-D)");
+	c->send_btn = icon_button(IC_SEND, _("Send (Ctrl-Shift-D)"));
 	gtk_widget_set_valign(c->send_btn, GTK_ALIGN_CENTER);
 	g_signal_connect_swapped(c->send_btn, "clicked", G_CALLBACK(on_send), c);
 	gtk_box_pack_start(GTK_BOX(bar), c->send_btn, FALSE, FALSE, 0);
@@ -704,16 +705,16 @@ static Compose *compose_window(Account *a)
 	gtk_box_pack_start(GTK_BOX(fb), icon_widget(IC_HEADER, 18), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(fb), icon_widget(IC_CHEVRON, 9), FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(fields_btn), fb);
-	gtk_widget_set_tooltip_text(fields_btn, "Header fields");
+	gtk_widget_set_tooltip_text(fields_btn, _("Header fields"));
 	gtk_widget_set_can_focus(fields_btn, FALSE);
 	gtk_widget_set_valign(fields_btn, GTK_ALIGN_CENTER);
 	g_signal_connect(fields_btn, "clicked", G_CALLBACK(on_fields), c);
 	gtk_box_pack_start(GTK_BOX(bar), fields_btn, FALSE, FALSE, 0);
-	GtkWidget *photo = icon_button(IC_PHOTO, "Attach pictures");
+	GtkWidget *photo = icon_button(IC_PHOTO, _("Attach pictures"));
 	g_signal_connect_swapped(photo, "clicked", G_CALLBACK(on_attach_pictures), c);
-	GtkWidget *emoji = icon_button(IC_EMOJI, "Emoji");
+	GtkWidget *emoji = icon_button(IC_EMOJI, _("Emoji"));
 	g_signal_connect_swapped(emoji, "clicked", G_CALLBACK(on_emoji), c);
-	GtkWidget *att = icon_button(IC_ATTACH, "Attach files (Ctrl-Shift-A)");
+	GtkWidget *att = icon_button(IC_ATTACH, _("Attach files (Ctrl-Shift-A)"));
 	g_signal_connect_swapped(att, "clicked", G_CALLBACK(on_attach), c);
 	GtkWidget *right[] = {photo, emoji, att};
 	for (guint i = 0; i < G_N_ELEMENTS(right); i++) {
@@ -729,10 +730,10 @@ static Compose *compose_window(Account *a)
 	c->cc = gtk_entry_new();
 	c->bcc = gtk_entry_new();
 	c->subject = gtk_entry_new();
-	field(c, fields, "To:", c->to);
-	field(c, fields, "Cc:", c->cc);
-	c->bcc_row = field(c, fields, "Bcc:", c->bcc);
-	field(c, fields, "Subject:", c->subject);
+	field(c, fields, _("To:"), c->to);
+	field(c, fields, _("Cc:"), c->cc);
+	c->bcc_row = field(c, fields, _("Bcc:"), c->bcc);
+	field(c, fields, _("Subject:"), c->subject);
 	c->from = gtk_combo_box_text_new();
 	for (guint i = 0; i < accounts->len; i++) {
 		Account *ac = accounts->pdata[i];
@@ -745,7 +746,7 @@ static Compose *compose_window(Account *a)
 	else
 		gtk_combo_box_set_active(GTK_COMBO_BOX(c->from), 0);
 	g_signal_connect(c->from, "changed", G_CALLBACK(on_from_changed), c);
-	c->from_row = field(c, fields, "From:", c->from);
+	c->from_row = field(c, fields, _("From:"), c->from);
 	gtk_widget_set_margin_end(c->from, 8);
 	GtkWidget *entries[] = {c->to, c->cc, c->bcc};
 	for (int i = 0; i < 3; i++)
@@ -965,7 +966,7 @@ static void attach_from(Compose *c, Message *m)
 		const Part *p = att->pdata[i];
 		Attach *x = g_new0(Attach, 1);
 		x->data = !strcmp(p->type, "message") ? g_bytes_new(p->body, p->body_len) : mime_decode_body(p);
-		x->name = g_strdup(p->filename ? p->filename : !strcmp(p->type, "message") ? "Message.eml" : "Attachment");
+		x->name = g_strdup(p->filename ? p->filename : !strcmp(p->type, "message") ? "Message.eml" : _("Attachment"));
 		x->type = g_strdup_printf("%s/%s", p->type, p->subtype);
 		g_ptr_array_add(c->attach, x);
 	}
@@ -1041,8 +1042,8 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 			g_free(sig);
 			folder_free(f);
 			msg_free(row);
-			message_dialog(NULL, GTK_MESSAGE_WARNING, "This message can’t be changed now.",
-				       "It’s being sent, or it couldn’t be taken out of the Outbox because the disk is full.");
+			message_dialog(NULL, GTK_MESSAGE_WARNING, _("This message can’t be changed now."),
+				       _("It’s being sent, or it couldn’t be taken out of the Outbox because the disk is full."));
 			return;
 		}
 	} else {
@@ -1053,12 +1054,12 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 		g_string_append(body, sig);
 		int cursor = 0;
 		if (kind == C_FORWARD) {
-			g_string_append_printf(body, "\n\nBegin forwarded message:\n\nFrom: %s\nSubject: %s\nDate: %s\n", who,
+			g_string_append_printf(body, _("\n\nBegin forwarded message:\n\nFrom: %s\nSubject: %s\nDate: %s\n"), who,
 					       m->subject ? m->subject : "", when);
 			if (m->to && *m->to)
-				g_string_append_printf(body, "To: %s\n", m->to);
+				g_string_append_printf(body, _("To: %s\n"), m->to);
 			if (m->cc && *m->cc)
-				g_string_append_printf(body, "Cc: %s\n", m->cc);
+				g_string_append_printf(body, _("Cc: %s\n"), m->cc);
 			g_string_append_printf(body, "\n%s\n", text);
 			char *s = prefixed("Fwd:", m->subject);
 			gtk_entry_set_text(GTK_ENTRY(c->subject), s);
@@ -1068,7 +1069,7 @@ void compose_from(ComposeKind kind, gint64 id, Message *m)
 		} else {
 			if (setting_bool("quote", TRUE)) {
 				char *q = quote(text);
-				g_string_append_printf(body, "\n\nOn %s, %s wrote:\n\n%s", when, who, q);
+				g_string_append_printf(body, _("\n\nOn %s, %s wrote:\n\n%s"), when, who, q);
 				g_free(q);
 			}
 			const char *reply_to = m->reply_to && *m->reply_to ? m->reply_to : m->from;

@@ -17,6 +17,7 @@
 #include "mail.h"
 #include "g4print.h"
 #include <glib/gstdio.h>
+#include "g4tr.h"
 #ifdef HAVE_WEBKIT
 #include "web.h"
 #include <gmodule.h>
@@ -58,14 +59,14 @@ void viewer_print(Viewer *v, GtkWindow *parent)
 	if (!v->msg || !m)
 		return;
 	GString *g = g_string_new("");
-	const char *names[] = {"From", "To", "Cc", "Date"};
+	const char *names[] = {N_("From"), N_("To"), N_("Cc"), N_("Date")};
 	const char *values[] = {m->from, m->to, m->cc, m->date_s};
 	for (guint i = 0; i < G_N_ELEMENTS(names); i++)
 		if (values[i] && *values[i]) {
 			g_autofree char *e = g_markup_escape_text(values[i], -1);
-			g_string_append_printf(g, "<span foreground=\"#666666\">%s:</span> %s\n", names[i], e);
+			g_string_append_printf(g, "<span foreground=\"#666666\">%s:</span> %s\n", _(names[i]), e);
 		}
-	g_autofree char *subject = g_markup_escape_text(m->subject && *m->subject ? m->subject : "(no subject)", -1);
+	g_autofree char *subject = g_markup_escape_text(m->subject && *m->subject ? m->subject : _("(no subject)"), -1);
 	g_string_append_printf(g, "<span size=\"large\" weight=\"bold\">%s</span>\n\n", subject);
 	g_autofree char *text = NULL;
 	if (v->html && gtk_stack_get_visible_child_name(GTK_STACK(v->body_stack)) &&
@@ -79,7 +80,7 @@ void viewer_print(Viewer *v, GtkWindow *parent)
 	g_autofree char *body = g_markup_escape_text(text ? text : "", -1);
 	g_string_append(g, body);
 	g_autofree char *markup = g_string_free(g, FALSE);
-	g4_print_markup(parent, m->subject && *m->subject ? m->subject : "Message", markup);
+	g4_print_markup(parent, m->subject && *m->subject ? m->subject : _("Message"), markup);
 }
 gint64 viewer_msg(Viewer *v) { return v->msg; }
 Message *viewer_message(Viewer *v) { return v->parsed; }
@@ -379,7 +380,7 @@ static char *part_name(const Part *p)
 	if (!strcmp(p->type, "message") && p->kids && p->kids->len) {
 		const Part *k = p->kids->pdata[0];
 		char *s = mime_header_decoded(k->head, k->head_len, "Subject");
-		char *n = g_strdup_printf("%s.eml", s && *s ? s : "Message");
+		char *n = g_strdup_printf("%s.eml", s && *s ? s : _("Message"));
 		g_strdelimit(n, "/\\", '-');
 		g_free(s);
 		return n;
@@ -387,8 +388,8 @@ static char *part_name(const Part *p)
 	if (!strcmp(p->type, "message"))
 		return g_strdup("Message.eml");
 	if (!strcmp(p->type, "text"))
-		return g_strdup(!strcmp(p->subtype, "html") ? "Attachment.html" : "Attachment.txt");
-	return g_strdup("Attachment");
+		return g_strdup(!strcmp(p->subtype, "html") ? _("Attachment.html") : _("Attachment.txt"));
+	return g_strdup(_("Attachment"));
 }
 
 static char *unique_path(const char *dir, const char *name)
@@ -426,7 +427,7 @@ void open_attachment(GtkWindow *parent, const Part *p, gboolean save)
 		g_mkdir_with_parents(dl, 0755);
 		char *path = unique_path(dl, name);
 		if (!path || !g_file_set_contents(path, d ? d : "", n, &e)) {
-			message_dialog(parent, GTK_MESSAGE_WARNING, "Mail couldn’t save the attachment.", e ? e->message : NULL);
+			message_dialog(parent, GTK_MESSAGE_WARNING, _("Mail couldn’t save the attachment."), e ? e->message : NULL);
 			g_clear_error(&e);
 		} else {
 			/* in Downloads, readable as ordinary files are */
@@ -435,8 +436,8 @@ void open_attachment(GtkWindow *parent, const Part *p, gboolean save)
 		g_free(path);
 		g_free(dl);
 	} else if (dangerous(mime, name)) {
-		message_dialog(parent, GTK_MESSAGE_WARNING, "Mail doesn’t open programs or scripts sent by email.",
-			       "If you trust where it came from, save it to Downloads and open it from there.");
+		message_dialog(parent, GTK_MESSAGE_WARNING, _("Mail doesn’t open programs or scripts sent by email."),
+			       _("If you trust where it came from, save it to Downloads and open it from there."));
 	} else {
 		char hex[17];
 		random_hex(hex, 8);
@@ -446,12 +447,12 @@ void open_attachment(GtkWindow *parent, const Part *p, gboolean save)
 		if (g_file_set_contents_full(path, d ? d : "", n, G_FILE_SET_CONTENTS_CONSISTENT, 0600, &e)) {
 			char *uri = g_filename_to_uri(path, NULL, NULL);
 			if (!g_app_info_launch_default_for_uri(uri, NULL, &e)) {
-				message_dialog(parent, GTK_MESSAGE_WARNING, "There’s no program to open this attachment.", e->message);
+				message_dialog(parent, GTK_MESSAGE_WARNING, _("There’s no program to open this attachment."), e->message);
 				g_clear_error(&e);
 			}
 			g_free(uri);
 		} else {
-			message_dialog(parent, GTK_MESSAGE_WARNING, "Mail couldn’t open the attachment.", e->message);
+			message_dialog(parent, GTK_MESSAGE_WARNING, _("Mail couldn’t open the attachment."), e->message);
 			g_clear_error(&e);
 		}
 		g_free(path);
@@ -489,8 +490,8 @@ static gboolean on_chip_press(GtkWidget *w, GdkEventButton *e, Viewer *v)
 		return FALSE;
 	const Part *p = g_object_get_data(G_OBJECT(w), "part");
 	GtkWidget *m = gtk_menu_new();
-	GtkWidget *o = gtk_menu_item_new_with_label("Open Attachment");
-	GtkWidget *s = gtk_menu_item_new_with_label("Save to Downloads");
+	GtkWidget *o = gtk_menu_item_new_with_label(_("Open Attachment"));
+	GtkWidget *s = gtk_menu_item_new_with_label(_("Save to Downloads"));
 	g_object_set_data(G_OBJECT(o), "part", (gpointer)p);
 	g_object_set_data(G_OBJECT(s), "part", (gpointer)p);
 	g_signal_connect(o, "activate", G_CALLBACK(on_open_one), v);
@@ -572,7 +573,7 @@ static void show_attachments(Viewer *v, const char *html)
 		gtk_box_pack_start(GTK_BOX(box), tb, FALSE, FALSE, 0);
 		gtk_container_add(GTK_CONTAINER(btn), box);
 		g_object_set_data(G_OBJECT(btn), "part", (gpointer)p);
-		gtk_widget_set_tooltip_text(btn, "Click to open; right-click to save");
+		gtk_widget_set_tooltip_text(btn, _("Click to open; right-click to save"));
 		g_signal_connect(btn, "clicked", G_CALLBACK(on_chip), v);
 		g_signal_connect(btn, "button-press-event", G_CALLBACK(on_chip_press), v);
 		gtk_flow_box_insert(GTK_FLOW_BOX(v->attach_flow), btn, -1);
@@ -584,7 +585,7 @@ static void show_attachments(Viewer *v, const char *html)
 		shown++;
 	}
 	if (shown > 1) {
-		GtkWidget *all = gtk_button_new_with_label("Save All");
+		GtkWidget *all = gtk_button_new_with_label(_("Save All"));
 		add_class(all, "chip");
 		g_signal_connect(all, "clicked", G_CALLBACK(on_save_all), v);
 		gtk_flow_box_insert(GTK_FLOW_BOX(v->attach_flow), all, -1);
@@ -634,7 +635,7 @@ static void fill_header(Viewer *v)
 	char *d = fmt_long_date(v->parsed && v->parsed->date ? v->parsed->date : m->date);
 	gtk_label_set_text(GTK_LABEL(v->date), d);
 	g_free(d);
-	gtk_label_set_text(GTK_LABEL(v->subject), m->subject && *m->subject ? m->subject : "(No Subject)");
+	gtk_label_set_text(GTK_LABEL(v->subject), m->subject && *m->subject ? m->subject : _("(No Subject)"));
 	char *to = names_of(m->to_list), *cc = names_of(m->cc_list);
 	char *line = *cc ? g_strdup_printf("To: %s   Cc: %s", to, cc) : *to ? g_strdup_printf("To: %s", to) : g_strdup("");
 	gtk_label_set_text(GTK_LABEL(v->to_line), line);
@@ -651,13 +652,13 @@ static void fill_header(Viewer *v)
 	g_list_free(kids);
 	char *from = m->from_name && *m->from_name ? g_strdup_printf("%s <%s>", m->from_name, m->from_addr ? m->from_addr : "")
 						   : g_strdup(m->from_addr);
-	grid_row(v->details_grid, 0, "From:", v->parsed && v->parsed->from ? v->parsed->from : from);
-	grid_row(v->details_grid, 1, "To:", v->parsed ? v->parsed->to : m->to_list);
-	grid_row(v->details_grid, 2, "Cc:", v->parsed ? v->parsed->cc : m->cc_list);
-	grid_row(v->details_grid, 3, "Reply-To:", v->parsed ? v->parsed->reply_to : m->reply_to);
+	grid_row(v->details_grid, 0, _("From:"), v->parsed && v->parsed->from ? v->parsed->from : from);
+	grid_row(v->details_grid, 1, _("To:"), v->parsed ? v->parsed->to : m->to_list);
+	grid_row(v->details_grid, 2, _("Cc:"), v->parsed ? v->parsed->cc : m->cc_list);
+	grid_row(v->details_grid, 3, _("Reply-To:"), v->parsed ? v->parsed->reply_to : m->reply_to);
 	Account *a = account_of_msg(m);
 	if (a && a->tls_summary)
-		grid_row(v->details_grid, 4, "Connection:", a->tls_summary);
+		grid_row(v->details_grid, 4, _("Connection:"), a->tls_summary);
 	g_free(from);
 	/* (the rows shown; the grid itself only when Details is clicked) */
 	gboolean open = gtk_widget_get_visible(v->details_grid);
@@ -670,7 +671,7 @@ static void on_details(GtkButton *b, Viewer *v)
 	gboolean show = !gtk_widget_get_visible(v->details_grid);
 	gtk_widget_set_visible(v->details_grid, show);
 	GtkWidget *l = gtk_bin_get_child(GTK_BIN(b));
-	gtk_label_set_text(GTK_LABEL(l), show ? "Hide" : "Details");
+	gtk_label_set_text(GTK_LABEL(l), show ? _("Hide") : _("Details"));
 }
 
 /* ---- The conversation's other messages ---- */
@@ -693,7 +694,7 @@ static void fill_thread(Viewer *v)
 		gtk_widget_hide(v->thread_box);
 		return;
 	}
-	char *t = g_strdup_printf("%u messages in this conversation", v->thread->len);
+	char *t = g_strdup_printf(_("%u messages in this conversation"), v->thread->len);
 	GtkWidget *h = gtk_label_new(t);
 	g_free(t);
 	gtk_label_set_xalign(GTK_LABEL(h), 0);
@@ -745,29 +746,29 @@ static void render(Viewer *v, GBytes *raw)
 		char *when = NULL;
 		if (o && o->next_at > g_get_real_time() / G_USEC_PER_SEC) {
 			GDateTime *d = g_date_time_new_from_unix_local(o->next_at);
-			when = g_date_time_format(d, "%-l:%M %P");
+			when = g4_region_24h() ? g4_date(d, G4_TIME) : g_date_time_format(d, "%-l:%M %P");
 			g_date_time_unref(d);
 		}
 		gboolean unknown = o && o->state == OP_UNKNOWN;
-		char *t = !v->is_outbox ? g_strdup("This message is a draft.")
-			  : unknown ? g_strdup("This may already have been sent.")
-			  : when ? g_strdup_printf("%s. Mail will try again at %s.\n%s",
-						  o->since && g_get_real_time() / G_USEC_PER_SEC - o->since > 86400 ? "Still not sent after more than a day" : "Not sent yet", when, o->note ? o->note : "")
-			  : o && o->error ? g_strdup_printf("This message couldn’t be sent: %s", o->error)
-			  : g_strdup("This message is waiting to be sent.");
+		char *t = !v->is_outbox ? g_strdup(_("This message is a draft."))
+			  : unknown ? g_strdup(_("This may already have been sent."))
+			  : when ? g_strdup_printf(_("%s. Mail will try again at %s.\n%s"),
+						  o->since && g_get_real_time() / G_USEC_PER_SEC - o->since > 86400 ? _("Still not sent after more than a day") : _("Not sent yet"), when, o->note ? o->note : "")
+			  : o && o->error ? g_strdup_printf(_("This message couldn’t be sent: %s"), o->error)
+			  : g_strdup(_("This message is waiting to be sent."));
 		gtk_label_set_text(GTK_LABEL(v->banner_label), t);
 		g_free(t);
 		g_free(when);
 		op_free(o);
 		v->may_be_sent = unknown;
-		gtk_button_set_label(GTK_BUTTON(v->banner_btn), unknown ? "Choose…" : "Edit");
+		gtk_button_set_label(GTK_BUTTON(v->banner_btn), unknown ? _("Choose…") : _("Edit"));
 		gtk_widget_show_all(v->banner);
 	}
 	if (is_html) {
 		v->remote_ok = setting_bool("load-remote", FALSE);
 		if (!v->remote_ok && html_has_remote(text) && !v->is_draft) {
-			gtk_label_set_text(GTK_LABEL(v->banner_label), "This message contains remote content.");
-			gtk_button_set_label(GTK_BUTTON(v->banner_btn), "Load Remote Content");
+			gtk_label_set_text(GTK_LABEL(v->banner_label), _("This message contains remote content."));
+			gtk_button_set_label(GTK_BUTTON(v->banner_btn), _("Load Remote Content"));
 			gtk_widget_show_all(v->banner);
 		}
 		show_attachments(v, text);
@@ -798,7 +799,7 @@ static void show_one(Viewer *v, gint64 msg)
 	folder_free(f);
 	gtk_stack_set_visible_child_name(GTK_STACK(v->stack), "message");
 	gtk_widget_hide(v->details_grid);
-	gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(v->details_btn))), "Details");
+	gtk_label_set_text(GTK_LABEL(gtk_bin_get_child(GTK_BIN(v->details_btn))), _("Details"));
 	fill_header(v);
 	fill_thread(v);
 	gtk_widget_hide(v->banner);
@@ -809,7 +810,7 @@ static void show_one(Viewer *v, gint64 msg)
 		g_bytes_unref(raw);
 	} else {
 		gtk_widget_hide(gtk_widget_get_parent(v->attach_flow));
-		gtk_label_set_text(GTK_LABEL(v->loading), "Loading…");
+		gtk_label_set_text(GTK_LABEL(v->loading), _("Loading…"));
 		gtk_stack_set_visible_child_name(GTK_STACK(v->body_stack), "loading");
 		sync_fetch_body(account_of_msg(v->m), msg);
 	}
@@ -826,7 +827,7 @@ void viewer_show(Viewer *v, gint64 msg, GArray *thread)
 		v->m = NULL;
 		mime_free(v->parsed);
 		v->parsed = NULL;
-		gtk_label_set_text(GTK_LABEL(v->empty_label), "No Message Selected");
+		gtk_label_set_text(GTK_LABEL(v->empty_label), _("No Message Selected"));
 		gtk_stack_set_visible_child_name(GTK_STACK(v->stack), "empty");
 		return;
 	}
@@ -838,7 +839,7 @@ void viewer_body_arrived(Viewer *v, gint64 msg, GBytes *raw, const char *error)
 	if (msg != v->msg)
 		return;
 	if (!raw) {
-		gtk_label_set_text(GTK_LABEL(v->loading), error ? error : "The message couldn’t be loaded.");
+		gtk_label_set_text(GTK_LABEL(v->loading), error ? error : _("The message couldn’t be loaded."));
 		return;
 	}
 	render(v, raw);
@@ -857,7 +858,7 @@ Viewer *viewer_new(void)
 	add_class(v->root, "viewer");
 	v->stack = gtk_stack_new();
 	gtk_box_pack_start(GTK_BOX(v->root), v->stack, TRUE, TRUE, 0);
-	v->empty_label = gtk_label_new("No Message Selected");
+	v->empty_label = gtk_label_new(_("No Message Selected"));
 	add_class(v->empty_label, "empty");
 	GtkWidget *ebox = gtk_event_box_new();
 	gtk_container_add(GTK_CONTAINER(ebox), v->empty_label);
@@ -894,7 +895,7 @@ Viewer *viewer_new(void)
 	gtk_label_set_selectable(GTK_LABEL(v->subject), TRUE);
 	add_class(v->subject, "subject");
 	gtk_box_pack_start(GTK_BOX(row2), v->subject, TRUE, TRUE, 0);
-	v->details_btn = gtk_button_new_with_label("Details");
+	v->details_btn = gtk_button_new_with_label(_("Details"));
 	add_class(v->details_btn, "details");
 	gtk_widget_set_can_focus(v->details_btn, FALSE);
 	g_signal_connect(v->details_btn, "clicked", G_CALLBACK(on_details), v);
@@ -925,7 +926,7 @@ Viewer *viewer_new(void)
 	gtk_label_set_max_width_chars(GTK_LABEL(v->banner_label), 24);  /* (it gets all there is) */
 	gtk_label_set_xalign(GTK_LABEL(v->banner_label), 0);
 	gtk_box_pack_start(GTK_BOX(v->banner), v->banner_label, TRUE, TRUE, 0);
-	v->banner_btn = gtk_button_new_with_label("Load Remote Content");
+	v->banner_btn = gtk_button_new_with_label(_("Load Remote Content"));
 	g_signal_connect(v->banner_btn, "clicked", G_CALLBACK(on_load_remote), v);
 	gtk_widget_set_valign(v->banner_btn, GTK_ALIGN_CENTER);
 	gtk_box_pack_end(GTK_BOX(v->banner), v->banner_btn, FALSE, FALSE, 0);
@@ -965,7 +966,7 @@ Viewer *viewer_new(void)
 	GtkWidget *ts = gtk_scrolled_window_new(NULL, NULL);
 	gtk_container_add(GTK_CONTAINER(ts), v->text_view);
 	gtk_stack_add_named(GTK_STACK(v->body_stack), ts, "text");
-	v->loading = gtk_label_new("Loading…");
+	v->loading = gtk_label_new(_("Loading…"));
 	add_class(v->loading, "meta");
 	gtk_label_set_line_wrap(GTK_LABEL(v->loading), TRUE);
 	gtk_stack_add_named(GTK_STACK(v->body_stack), v->loading, "loading");

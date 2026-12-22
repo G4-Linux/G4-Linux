@@ -16,6 +16,7 @@
 #include <glib-unix.h>
 #include <locale.h>
 #include <sys/stat.h>
+#include "g4tr.h"
 
 GtkApplication *app;
 GKeyFile *settings;
@@ -282,7 +283,7 @@ void open_uri(GtkWindow *parent, const char *uri)
 		return;
 	}
 	if (!g_app_info_launch_default_for_uri(uri, NULL, &e)) {
-		message_dialog(parent, GTK_MESSAGE_WARNING, "Mail couldn’t open the link.", e->message);
+		message_dialog(parent, GTK_MESSAGE_WARNING, _("Mail couldn’t open the link."), e->message);
 		g_error_free(e);
 	}
 }
@@ -293,7 +294,7 @@ GtkWidget *message_dialog(GtkWindow *parent, GtkMessageType type, const char *pr
 					      GTK_BUTTONS_OK, "%s", primary);
 	if (secondary)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", secondary);
-	gtk_window_set_title(GTK_WINDOW(d), APP_NAME);
+	gtk_window_set_title(GTK_WINDOW(d), _(APP_NAME));
 	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_widget_show(d);
 	return d;
@@ -337,12 +338,12 @@ static int on_command_line(GApplication *ga, GApplicationCommandLine *cl, gpoint
 		} else if (!strcmp(s, "--preferences")) {
 			prefs = TRUE;
 		} else if (!strcmp(s, "--version")) {
-			g_application_command_line_print(cl, "Mail (G4 Linux) %s\n", MAIL_VERSION);
+			g_application_command_line_print(cl, _("Mail (G4 Linux) %s\n"), MAIL_VERSION);
 			g_strfreev(argv);
 			g_ptr_array_free(attach, TRUE);
 			return 0;
 		} else if (!strcmp(s, "--help") || !strcmp(s, "-h")) {
-			g_application_command_line_print(cl, "Usage: g4-mail [mailto:URI] [--attach FILE...] [--compose] [--preferences]\n");
+			g_application_command_line_print(cl, _("Usage: g4-mail [mailto:URI] [--attach FILE...] [--compose] [--preferences]\n"));
 			g_strfreev(argv);
 			g_ptr_array_free(attach, TRUE);
 			return 0;
@@ -394,11 +395,11 @@ void mail_quit(void)
 	compose_save_all();
 	int n = sync_sending() || no_question ? 0 : store_ops_waiting(ui_db, NULL, TRUE);
 	if (n && main_window) {
-		char *t = n == 1 ? g_strdup("One message hasn’t been sent yet.") : g_strdup_printf("%d messages haven’t been sent yet.", n);
+		char *t = n == 1 ? g_strdup(_("One message hasn’t been sent yet.")) : g_strdup_printf(_("%d messages haven’t been sent yet."), n);
 		GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", t);
 		g_free(t);
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", "Mail will send what’s in the Outbox the next time it’s open.");
-		gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Quit", GTK_RESPONSE_OK, NULL);
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", _("Mail will send what’s in the Outbox the next time it’s open."));
+		gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Quit"), GTK_RESPONSE_OK, NULL);
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 		int r = gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
@@ -460,10 +461,10 @@ static void on_quit_answer(GtkDialog *d, int r, gpointer u)
 /* Found while Mail's running: a new one can only be made by the next start. */
 static void on_damaged(void)
 {
-	GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "Mail’s own copy of your mail may be damaged.");
+	GtkWidget *d = gtk_message_dialog_new(main_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, _("Mail’s own copy of your mail may be damaged."));
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-		"Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server.");
-	gtk_dialog_add_buttons(GTK_DIALOG(d), "Not Now", GTK_RESPONSE_CANCEL, "Quit Mail", GTK_RESPONSE_OK, NULL);
+		_("Quit Mail, then open it again: it will check the copy, and make a new one if it needs to. Your messages are still on the mail server."));
+	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Not Now"), GTK_RESPONSE_CANCEL, _("Quit Mail"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	gtk_window_set_title(GTK_WINDOW(d), APP_NAME);
 	g_signal_connect(d, "response", G_CALLBACK(on_quit_answer), NULL);
@@ -484,7 +485,7 @@ static gboolean ask_later(gpointer u)
 	(void)u;
 	gint64 id;
 	if (damage_said && main_window) {
-		GtkWidget *d = message_dialog(main_window, GTK_MESSAGE_WARNING, "Mail’s own copy of your mail was damaged, so Mail has made a new one.", damage_said);
+		GtkWidget *d = message_dialog(main_window, GTK_MESSAGE_WARNING, _("Mail’s own copy of your mail was damaged, so Mail has made a new one."), damage_said);
 		g_clear_pointer(&damage_said, g_free);
 		g_signal_connect(d, "destroy", G_CALLBACK(ask_next), NULL);     /* (what's asked about needs this said first) */
 		return G_SOURCE_REMOVE;
@@ -501,7 +502,7 @@ static void on_startup(GApplication *ga, gpointer u)
 {
 	(void)ga;
 	(void)u;
-	g_set_application_name(APP_NAME);
+	g_set_application_name(_(APP_NAME));
 	gdk_set_program_class(APP_NAME);
 	settings_load();
 	apply_appearance();
@@ -557,6 +558,7 @@ int main(int argc, char **argv)
 {
 	umask(077);
 	setlocale(LC_ALL, "");
+	g4_tr_init();
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
 	gdk_set_allowed_backends("x11");
 	/* WM_CLASS ("g4-mail", "Mail"): the menu bar and the Dock know it by that */

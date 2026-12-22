@@ -12,6 +12,7 @@
 #include "mail.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include "g4tr.h"
 
 #define MAX_LITERAL (64 << 20)      /* the bytes sent as literals in one answer, together */
 #define MAX_NODES 2000000           /* values in one answer (a search of a huge mailbox has one per message) */
@@ -107,7 +108,7 @@ static Node *read_literal(Imap *im, GError **err)
 	if (peek(im) == '+')
 		im->pos++;
 	if (peek(im) != '}' || im->pos + 1 != im->line->len || n >= MAX_LITERAL - im->taken) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent something Mail can’t read.", im->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s sent something Mail can’t read."), im->host);
 		return NULL;
 	}
 	im->taken += n;
@@ -131,15 +132,15 @@ static Node *read_node(Imap *im, int depth, GError **err)
 	skip_sp(im);
 	int c = peek(im);
 	if (c < 0) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent an incomplete answer.", im->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s sent an incomplete answer."), im->host);
 		return NULL;
 	}
 	if (++im->nodes > MAX_NODES) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent an answer that’s too long.", im->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s sent an answer that’s too long."), im->host);
 		return NULL;
 	}
 	if (depth > 60) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent an answer nested too deeply.", im->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s sent an answer nested too deeply."), im->host);
 		return NULL;
 	}
 	if (c == '(') {
@@ -389,7 +390,7 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 				    !g_ascii_strcasecmp(w, "PREAUTH")) {
 					response_code(im, FALSE);
 				} else if (!g_ascii_strcasecmp(w, "BYE")) {
-					g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s ended the connection: %s", im->host, after);
+					g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s ended the connection: %s"), im->host, after);
 					node_free(first);
 					return FALSE;
 				} else if (!g_ascii_strcasecmp(w, "CAPABILITY")) {
@@ -443,7 +444,7 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 			else if (strstr(text, "[AUTHENTICATIONFAILED]") || strstr(text, "[AUTHORIZATIONFAILED]") ||
 			    strstr(text, "[EXPIRED]") || strstr(text, "[PRIVACYREQUIRED]") || alert_about_login(text))
 				code = MAIL_ERR_AUTH;
-			g_set_error(err, MAIL_ERROR, code, "%s", *say ? say : "The server refused.");
+			g_set_error(err, MAIL_ERROR, code, "%s", *say ? say : _("The server refused."));
 			return FALSE;
 		}
 		/* a line we don't understand: carry on */
@@ -505,7 +506,7 @@ static gboolean cmd_literal(Imap *im, const char *prefix, const char *data, gsiz
 			if (im->line->str[0] == '+')
 				break;
 			if (!strncmp(im->line->str, im->tagbuf, strlen(im->tagbuf))) {
-				g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s refused: %s", im->host, im->line->str);
+				g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s refused: %s"), im->host, im->line->str);
 				return FALSE;
 			}
 		}
@@ -531,7 +532,7 @@ static gboolean authenticate_bearer(Imap *im, const char *user, const char *toke
 		ob = imap_has(im, "AUTH=OAUTHBEARER");
 	}
 	if (!xo && !ob) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s doesn’t take a sign-in token (no XOAUTH2 or OAUTHBEARER).", im->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, _("%s doesn’t take a sign-in token (no XOAUTH2 or OAUTHBEARER)."), im->host);
 		return FALSE;
 	}
 	char *raw = xo ? g_strdup_printf("user=%s\001auth=Bearer %s\001\001", user, token)
@@ -574,7 +575,7 @@ static gboolean authenticate_bearer(Imap *im, const char *user, const char *toke
 		if (ok && !finish(im, NULL, NULL, &e))
 			ok = FALSE;
 		else if (ok) {
-			g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, "%s refused the sign-in token.", im->host);
+			g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, _("%s refused the sign-in token."), im->host);
 			ok = FALSE;
 		}
 	} else if (ok) {
@@ -592,7 +593,7 @@ static gboolean authenticate_bearer(Imap *im, const char *user, const char *toke
 static gboolean authenticate(Imap *im, const char *user, const char *pass, GError **err)
 {
 	if (imap_has(im, "LOGINDISABLED") && !imap_has(im, "AUTH=PLAIN")) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, "%s won’t accept a password here.", im->host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_AUTH, _("%s won’t accept a password here."), im->host);
 		return FALSE;
 	}
 	gboolean ok;
@@ -618,7 +619,7 @@ static gboolean authenticate(Imap *im, const char *user, const char *pass, GErro
 				if (ok && im->line->str[0] == '+')
 					ok = conn_printf(im->c, &e, "%s\r\n", b) && finish(im, NULL, NULL, &e);
 				else if (ok) {
-					g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, "%s refused to log in.", im->host);
+					g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, _("%s refused to log in."), im->host);
 					ok = FALSE;
 				}
 			}
@@ -645,7 +646,7 @@ static gboolean authenticate(Imap *im, const char *user, const char *pass, GErro
 			if (ok && !plus) {
 				ok = next_line(im, &e) && im->line->str[0] == '+';
 				if (!ok && !e)
-					g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, "%s refused to log in.", im->host);
+					g_set_error(&e, MAIL_ERROR, MAIL_ERR_AUTH, _("%s refused to log in."), im->host);
 			}
 			if (ok)
 				ok = conn_write(im->c, pass, strlen(pass), &e) && conn_write(im->c, "\r\n", 2, &e) &&
@@ -675,7 +676,7 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 		goto fail;
 	log_line("S:", im->line->str);
 	if (!g_ascii_strncasecmp(im->line->str, "* BYE", 5) || g_ascii_strncasecmp(im->line->str, "* ", 2)) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s isn’t taking connections: %s", host, im->line->str);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s isn’t taking connections: %s"), host, im->line->str);
 		goto fail;
 	}
 	gboolean preauth = !g_ascii_strncasecmp(im->line->str, "* PREAUTH", 9);
@@ -684,14 +685,14 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 	if (!tls) {
 		/* STARTTLS, or nothing. Anything said before TLS is forgotten after it. */
 		if (preauth) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_TLS, "%s logged in before TLS could start; Mail won’t use it.", host);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_TLS, _("%s logged in before TLS could start; Mail won’t use it."), host);
 			goto fail;
 		}
 		if (!im->caps->len && !cmd(im, NULL, NULL, err, "CAPABILITY"))
 			goto fail;
 		if (!imap_has(im, "STARTTLS")) {
 			g_set_error(err, MAIL_ERROR, MAIL_ERR_TLS,
-				    "%s doesn’t offer a secure connection on port %d (no STARTTLS). Mail only connects securely.", host, port);
+				    _("%s doesn’t offer a secure connection on port %d (no STARTTLS). Mail only connects securely."), host, port);
 			goto fail;
 		}
 		if (!cmd(im, NULL, NULL, err, "STARTTLS") || !conn_starttls(im->c, err))
@@ -704,7 +705,7 @@ Imap *imap_connect(const char *host, int port, gboolean tls, const char *user, c
 	}
 	if (!preauth) {
 		if (!pass) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_NO_PASSWORD, "No password.");
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_NO_PASSWORD, _("No password."));
 			goto fail;
 		}
 		/* (the capabilities before logging in choose how; after it, they may be more) */
@@ -772,10 +773,10 @@ static int role_from_flags(Node *flags)
 static int role_from_name(const char *leaf)
 {
 	static const struct { const char *name; int role; } R[] = {
-		{"Sent", ROLE_SENT}, {"Sent Items", ROLE_SENT}, {"Sent Messages", ROLE_SENT}, {"Sent Mail", ROLE_SENT},
+		{"Sent", ROLE_SENT}, {"Sent Items", ROLE_SENT}, {"Sent Messages", ROLE_SENT}, {"Sent Mail", ROLE_SENT},   /* no-tr */
 		{"Drafts", ROLE_DRAFTS}, {"Draft", ROLE_DRAFTS},
-		{"Trash", ROLE_TRASH}, {"Deleted Items", ROLE_TRASH}, {"Deleted Messages", ROLE_TRASH}, {"Bin", ROLE_TRASH},
-		{"Junk", ROLE_JUNK}, {"Spam", ROLE_JUNK}, {"Junk E-mail", ROLE_JUNK}, {"Junk Email", ROLE_JUNK}, {"Bulk Mail", ROLE_JUNK},
+		{"Trash", ROLE_TRASH}, {"Deleted Items", ROLE_TRASH}, {"Deleted Messages", ROLE_TRASH}, {"Bin", ROLE_TRASH},   /* no-tr */
+		{"Junk", ROLE_JUNK}, {"Spam", ROLE_JUNK}, {"Junk E-mail", ROLE_JUNK}, {"Junk Email", ROLE_JUNK}, {"Bulk Mail", ROLE_JUNK},   /* no-tr */
 		{"Archive", ROLE_ARCHIVE}, {"Archives", ROLE_ARCHIVE},
 	};
 	for (gsize i = 0; i < G_N_ELEMENTS(R); i++)
@@ -1372,7 +1373,7 @@ GBytes *imap_fetch_message(Imap *im, guint32 uid, GError **err)
 		return NULL;
 	}
 	if (!wc.data)
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "The message is no longer on the server.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("The message is no longer on the server."));
 	return wc.data;
 }
 
@@ -1509,7 +1510,7 @@ gboolean imap_idle(Imap *im, int max_s, gboolean *changed, GError **err)
 	if (!next_line(im, err))
 		return FALSE;
 	if (im->line->str[0] != '+') {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s won’t IDLE: %s", im->host, im->line->str);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s won’t IDLE: %s"), im->host, im->line->str);
 		return FALSE;
 	}
 	im->idle_changed = FALSE;
@@ -1545,7 +1546,7 @@ gboolean imap_idle(Imap *im, int max_s, gboolean *changed, GError **err)
 			break;
 		}
 		if (!g_ascii_strncasecmp(l, "* BYE", 5)) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s ended the connection.", im->host);
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("%s ended the connection."), im->host);
 			return FALSE;
 		}
 	}

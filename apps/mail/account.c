@@ -22,6 +22,7 @@
 #include "mail.h"
 #include <curl/curl.h>
 #include <glib/gstdio.h>
+#include "g4tr.h"
 #ifdef HAVE_LIBSECRET
 #include <libsecret/secret.h>
 #endif
@@ -34,55 +35,55 @@ GPtrArray *accounts;
 /* Where each provider that takes only app passwords has you make one, in its own
  * words for the buttons (their help pages, December 2026). */
 static const AppPassword AP_GOOGLE = {
-	"Google needs an app password for Mail.", "Google",
-	{"Turn on 2-Step Verification for your Google Account, if it isn’t on already.",
-	 "Click Open Google’s App Passwords Page, sign in, and make an app password named “G4 Linux Mail”.",
-	 "Copy the 16-character password Google shows you and paste it below."},
-	"Open Google’s App Passwords Page", "https://myaccount.google.com/apppasswords", 16,
+	N_("Google needs an app password for Mail."), "Google",
+	{N_("Turn on 2-Step Verification for your Google Account, if it isn’t on already."),
+	 N_("Click Open Google’s App Passwords Page, sign in, and make an app password named “G4 Linux Mail”."),
+	 N_("Copy the 16-character password Google shows you and paste it below.")},
+	N_("Open Google’s App Passwords Page"), "https://myaccount.google.com/apppasswords", 16,
 };
 static const AppPassword AP_YAHOO = {
-	"Yahoo needs an app password for Mail.", "Yahoo",
-	{"Click Open Yahoo’s Account Security Page and sign in.",
-	 "Under External connections, click Create app password, name it “G4 Linux Mail” and click Generate password.",
-	 "Copy the password Yahoo shows you and paste it below."},
-	"Open Yahoo’s Account Security Page", "https://login.yahoo.com/account/security", 0,
+	N_("Yahoo needs an app password for Mail."), "Yahoo",
+	{N_("Click Open Yahoo’s Account Security Page and sign in."),
+	 N_("Under External connections, click Create app password, name it “G4 Linux Mail” and click Generate password."),
+	 N_("Copy the password Yahoo shows you and paste it below.")},
+	N_("Open Yahoo’s Account Security Page"), "https://login.yahoo.com/account/security", 0,
 };
 static const AppPassword AP_ICLOUD = {
-	"iCloud needs an app-specific password for Mail.", "iCloud",
-	{"Click Open the iCloud Account Page and sign in (two-factor authentication must be on).",
-	 "Under Sign-In and Security, choose App-Specific Passwords and make one named “G4 Linux Mail”.",
-	 "Copy the password it shows you and paste it below."},
-	"Open the iCloud Account Page", "https://account.apple.com", 0,
+	N_("iCloud needs an app-specific password for Mail."), "iCloud",
+	{N_("Click Open the iCloud Account Page and sign in (two-factor authentication must be on)."),
+	 N_("Under Sign-In and Security, choose App-Specific Passwords and make one named “G4 Linux Mail”."),
+	 N_("Copy the password it shows you and paste it below.")},
+	N_("Open the iCloud Account Page"), "https://account.apple.com", 0,
 };
 static const AppPassword AP_FASTMAIL = {
-	"Fastmail needs an app password for Mail.", "Fastmail",
-	{"Click Open Fastmail’s Security Settings and sign in.",
-	 "Under Connected apps & API tokens, click Manage app passwords and access, then New app password, and Generate password.",
-	 "Copy the 16-character password Fastmail shows you and paste it below."},
-	"Open Fastmail’s Security Settings", "https://app.fastmail.com/settings/security", 16,
+	N_("Fastmail needs an app password for Mail."), "Fastmail",
+	{N_("Click Open Fastmail’s Security Settings and sign in."),
+	 N_("Under Connected apps & API tokens, click Manage app passwords and access, then New app password, and Generate password."),
+	 N_("Copy the 16-character password Fastmail shows you and paste it below.")},
+	N_("Open Fastmail’s Security Settings"), "https://app.fastmail.com/settings/security", 16,
 };
 
 const Provider providers[] = {
 	{"icloud", "iCloud", "icloud.com me.com mac.com", "imap.mail.me.com", "smtp.mail.me.com", 993, 587, SEC_TLS, SEC_STARTTLS, FALSE,
-	 "iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security.", FALSE, &AP_ICLOUD},
+	 N_("iCloud needs an app-specific password: make one at appleid.apple.com, under Sign-In and Security."), FALSE, &AP_ICLOUD},
 	{"gmail", "Google", "gmail.com googlemail.com", "imap.gmail.com", "smtp.gmail.com", 993, 465, SEC_TLS, SEC_TLS, TRUE,
-	 "Google needs an app password: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords.", FALSE,
+	 N_("Google needs an app password: turn on 2-Step Verification, then make one at myaccount.google.com/apppasswords."), FALSE,
 	 &AP_GOOGLE},
 	{"yahoo", "Yahoo!", "yahoo.com yahoo.co.nz yahoo.com.au yahoo.co.uk ymail.com rocketmail.com", "imap.mail.yahoo.com",
 	 "smtp.mail.yahoo.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 "Yahoo needs an app password: Account Security, Create app password.", FALSE, &AP_YAHOO},
+	 N_("Yahoo needs an app password: Account Security, Create app password."), FALSE, &AP_YAHOO},
 	{"outlook", "Outlook.com", "outlook.com hotmail.com live.com msn.com passport.com hotmail.co.nz outlook.co.nz live.co.nz",
 	 "outlook.office365.com", "smtp-mail.outlook.com", 993, 587, SEC_TLS, SEC_STARTTLS, TRUE,
-	 "Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own sign-in page. "
-	 "A password will be refused.", TRUE, NULL},
+	 N_("Since September 2024 Microsoft only lets mail programs sign in to Outlook.com through its own sign-in page. "
+	 "A password will be refused."), TRUE, NULL},
 	{"fastmail", "Fastmail", "fastmail.com fastmail.fm fastmail.net fastmail.org fastmail.co.uk fastmail.us messagingengine.com",
 	 "imap.fastmail.com", "smtp.fastmail.com", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 "Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords.", FALSE, &AP_FASTMAIL},
-	{"xtra", "Spark (Xtra Mail)", "xtra.co.nz", "imap.xtra.co.nz", "send.xtra.co.nz", 993, 465, SEC_TLS, SEC_TLS, FALSE,
-	 "Use your Xtra Mail address and password.", FALSE, NULL},
-	{"onenz", "One NZ", "vodafone.co.nz vodafone.net.nz clear.net.nz paradise.net.nz ihug.co.nz es.co.nz quik.co.nz wave.co.nz",
+	 N_("Fastmail needs an app password: Settings, Privacy & Security, Manage app passwords."), FALSE, &AP_FASTMAIL},
+	{"xtra", N_("Spark (Xtra Mail)"), "xtra.co.nz", "imap.xtra.co.nz", "send.xtra.co.nz", 993, 465, SEC_TLS, SEC_TLS, FALSE,
+	 N_("Use your Xtra Mail address and password."), FALSE, NULL},
+	{"onenz", N_("One NZ"), "vodafone.co.nz vodafone.net.nz clear.net.nz paradise.net.nz ihug.co.nz es.co.nz quik.co.nz wave.co.nz",
 	 NULL, NULL, 0, 0, SEC_TLS, SEC_TLS, FALSE,
-	 "One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now.", FALSE, NULL},
+	 N_("One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now."), FALSE, NULL},
 	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE, NULL},
 };
 
@@ -296,7 +297,7 @@ void accounts_save(void)
 				g_free(id);
 			}
 		}
-		char *g = g_strdup_printf("Account %s", a->id);
+		char *g = g_strdup_printf("Account %s", a->id);   /* no-tr */
 #define S(key, v) g_key_file_set_string(k, g, key, (v) ? (v) : "")
 		S("Description", a->desc);
 		S("Name", a->name);
@@ -654,7 +655,7 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 {
 	char *domain = domain_of(a->email);
 	if (!domain) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "“%s” isn’t an email address.", a->email ? a->email : "");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("“%s” isn’t an email address."), a->email ? a->email : "");
 		return FALSE;
 	}
 	const Provider *p = provider_for_email(a->email);
@@ -727,8 +728,8 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 	}
 	if (!ok)
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO,
-			    oauth ? "Your provider only lets mail programs sign in through its own web page (OAuth2), which Mail can’t do yet."
-				  : "Mail couldn’t find the settings for %s. Enter them below.", domain);
+			    oauth ? _("Your provider only lets mail programs sign in through its own web page (OAuth2), which Mail can’t do yet.")
+				  : _("Mail couldn’t find the settings for %s. Enter them below."), domain);
 	g_free(domain);
 	return ok;
 }
@@ -750,7 +751,7 @@ static void signin_ended(Account *a, GError *e)
 {
 	if (a->oauth && e && e->domain == MAIL_ERROR && e->code == MAIL_ERR_AUTH) {
 		e->code = MAIL_ERR_SIGNIN;
-		char *m = g_strdup_printf("%s refused Mail’s sign-in for %s: %s", oauth_name(oauth_service_for(a)), a->email,
+		char *m = g_strdup_printf(_("%s refused Mail’s sign-in for %s: %s"), oauth_name(oauth_service_for(a)), a->email,
 					  e->message);
 		g_free(e->message);
 		e->message = m;
@@ -911,13 +912,13 @@ gboolean secret_store_labelled(const char *id, const char *password, const char 
 	if (keychain_ok()) {
 		int r = kc_set("mail", id, "", label_kc, password);
 		if (r != KC_OK)
-			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The password couldn’t be kept: %s.", kc_strerror(r));
+			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, _("The password couldn’t be kept: %s."), kc_strerror(r));
 		return r == KC_OK;
 	}
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok()) {
-		char *label = g_strdup_printf("Mail account %s", id);
+		char *label = g_strdup_printf(_("Mail account %s"), id);
 		gboolean ok = secret_password_store_sync(schema(), SECRET_COLLECTION_DEFAULT, label, password, NULL, err,
 							 "account", id, NULL);
 		g_free(label);
@@ -989,23 +990,24 @@ const char *secret_where(void)
 
 const char *secret_where_kind(gboolean signin)
 {
-	const char *what = signin ? "sign-in" : "password";
 #ifdef HAVE_KEYCHAIN
 	if (keychain_ok())
-		return signin ? "Your sign-in is kept with your login passwords (Passwords)."
-			      : "Your password is kept with your login passwords (Passwords).";
+		return signin ? _("Your sign-in is kept with your login passwords (Passwords).")
+			      : _("Your password is kept with your login passwords (Passwords).");
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_ok())
-		return signin ? "Your sign-in is kept in your keyring." : "Your password is kept in your keyring.";
+		return signin ? _("Your sign-in is kept in your keyring.") : _("Your password is kept in your keyring.");
 #endif
 	static char *s[2];
 	if (!s[signin]) {
 		char *p = pw_path();
 		char *home = g_strdup(g_get_home_dir());
 		const char *shown = g_str_has_prefix(p, home) ? p + strlen(home) : p;
-		s[signin] = g_strdup_printf("There’s no keyring on this computer, so your %s is kept in ~%s, a file only you "
-					    "can read. It isn’t encrypted: programs you run can read it.", what, shown);
+		s[signin] = g_strdup_printf(signin ? _("There’s no keyring on this computer, so your sign-in is kept in ~%s, a file only you "
+						     "can read. It isn’t encrypted: programs you run can read it.")
+						 : _("There’s no keyring on this computer, so your password is kept in ~%s, a file only you "
+						     "can read. It isn’t encrypted: programs you run can read it."), shown);
 		g_free(p);
 		g_free(home);
 	}

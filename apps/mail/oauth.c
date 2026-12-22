@@ -31,6 +31,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <openssl/rand.h>
+#include "g4tr.h"
 
 #ifndef MAIL_OAUTH_CONF
 #define MAIL_OAUTH_CONF "/usr/share/g4linux/mail/oauth.conf"
@@ -314,7 +315,7 @@ static char *https_post(const char *url, const char *form, int *status, GError *
 	char *host = NULL, *path = NULL;
 	int port;
 	if (!parse_https(url, &host, &port, &path)) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "The sign-in address “%s” isn’t an https:// one.", url);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("The sign-in address “%s” isn’t an https:// one."), url);
 		g_free(host);
 		g_free(path);
 		return NULL;
@@ -335,7 +336,7 @@ static char *https_post(const char *url, const char *form, int *status, GError *
 	if (ok)
 		ok = conn_read_line(c, line, 30000, err);
 	if (ok && (!g_str_has_prefix(line->str, "HTTP/1.") || line->len < 12)) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s answered in a way Mail can’t read.", host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s answered in a way Mail can’t read."), host);
 		ok = FALSE;
 	}
 	*status = ok ? atoi(line->str + 9) : 0;
@@ -382,7 +383,7 @@ static char *https_post(const char *url, const char *form, int *status, GError *
 	else
 		g_string_free(b, TRUE);
 	if (!ok && err && !*err)
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s’s answer was too long.", host);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("%s’s answer was too long."), host);
 	dbg("POST: HTTP %d", *status);
 	g_string_free(line, TRUE);
 	conn_close(c);
@@ -439,7 +440,7 @@ static gboolean token_request(const Service *s, GString *form, Tokens *t, GError
 		if (d && strstr(d, " Trace ID:"))
 			*strstr(d, " Trace ID:") = 0;
 		GString *m = g_string_new(NULL);
-		g_string_append_printf(m, "%s said: %s", s->name, e ? e : status ? "an error" : "nothing Mail could read");
+		g_string_append_printf(m, _("%s said: %s"), s->name, e ? e : status ? _("an error") : _("nothing Mail could read"));
 		if (d && *d)
 			g_string_append_printf(m, " (%s)", g_strstrip(d));
 		g_set_error_literal(err, MAIL_ERROR, code, m->str);
@@ -502,7 +503,7 @@ static void reply_page(int fd, int status, const char *title, const char *text)
 		"</style></head><body><div><h1>%s</h1><p>%s</p></div></body></html>", esc_t, esc_x);
 	char *head = g_strdup_printf("HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %" G_GSIZE_FORMAT
 				     "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
-				     status, status == 200 ? "OK" : status == 404 ? "Not Found" : "Bad Request", strlen(html));
+				     status, status == 200 ? "OK" : status == 404 ? _("Not Found") : _("Bad Request"), strlen(html));
 	if (write(fd, head, strlen(head)) < 0 || write(fd, html, strlen(html)) < 0)
 		dbg("sign-in: the browser went away before the page");
 	g_free(head);
@@ -573,7 +574,7 @@ static gboolean handle(OAuthFlow *f, int c)
 	g_string_free(rq, TRUE);
 	if (!q) {
 		/* (a browser's /favicon.ico, or anything else) */
-		reply_page(c, 404, "Not here", "This is Mail’s sign-in, waiting for your provider.");
+		reply_page(c, 404, _("Not here"), _("This is Mail’s sign-in, waiting for your provider."));
 		return FALSE;
 	}
 	const char *state = g_hash_table_lookup(q, "state");
@@ -582,7 +583,7 @@ static gboolean handle(OAuthFlow *f, int c)
 	if (!state || strcmp(state, f->state)) {
 		/* not the sign-in Mail started: ignored, and Mail keeps waiting for its own */
 		dbg("sign-in: a request without our state, ignored");
-		reply_page(c, 400, "This isn’t Mail’s sign-in", "Mail didn’t start this sign-in, so it ignored it.");
+		reply_page(c, 400, _("This isn’t Mail’s sign-in"), _("Mail didn’t start this sign-in, so it ignored it."));
 		g_hash_table_unref(q);
 		return FALSE;
 	}
@@ -590,10 +591,10 @@ static gboolean handle(OAuthFlow *f, int c)
 	if (error) {
 		const char *d = g_hash_table_lookup(q, "error_description");
 		gboolean denied = !strcmp(error, "access_denied");
-		g_set_error(&f->err, MAIL_ERROR, MAIL_ERR_SIGNIN, denied ? "You didn’t allow Mail to use your %s account."
-									  : "%s couldn’t sign you in: %s", f->s->name, d ? d : error);
-		reply_page(c, 200, "Mail isn’t signed in", denied ? "You didn’t allow Mail access. You can close this tab."
-								  : "The sign-in didn’t finish. You can close this tab and try again in Mail.");
+		g_set_error(&f->err, MAIL_ERROR, MAIL_ERR_SIGNIN, denied ? _("You didn’t allow Mail to use your %s account.")
+									  : _("%s couldn’t sign you in: %s"), f->s->name, d ? d : error);
+		reply_page(c, 200, _("Mail isn’t signed in"), denied ? _("You didn’t allow Mail access. You can close this tab.")
+								  : _("The sign-in didn’t finish. You can close this tab and try again in Mail."));
 	} else if (code && *code) {
 		GString *form = g_string_new(NULL);
 		form_add(form, "grant_type", "authorization_code");
@@ -607,16 +608,16 @@ static gboolean handle(OAuthFlow *f, int c)
 		if (ok && (!f->t.refresh || !*f->t.refresh)) {
 			/* (without one Mail would have to ask again within the hour) */
 			tokens_clear(&f->t);
-			g_set_error(&f->err, MAIL_ERROR, MAIL_ERR_SIGNIN, "%s signed you in, but didn’t let Mail stay signed in.",
+			g_set_error(&f->err, MAIL_ERROR, MAIL_ERR_SIGNIN, _("%s signed you in, but didn’t let Mail stay signed in."),
 				    f->s->name);
 			ok = FALSE;
 		}
 		if (ok)
-			reply_page(c, 200, "Mail is signed in", "You can close this tab and go back to Mail.");
+			reply_page(c, 200, _("Mail is signed in"), _("You can close this tab and go back to Mail."));
 		else
-			reply_page(c, 200, "Mail isn’t signed in", f->err ? f->err->message : "Something went wrong.");
+			reply_page(c, 200, _("Mail isn’t signed in"), f->err ? f->err->message : _("Something went wrong."));
 	} else {
-		reply_page(c, 400, "Mail isn’t signed in", "The provider sent the browser back without a code.");
+		reply_page(c, 400, _("Mail isn’t signed in"), _("The provider sent the browser back without a code."));
 		over = FALSE;
 	}
 	g_hash_table_unref(q);
@@ -642,7 +643,7 @@ static gpointer flow_thread(gpointer p)
 	while (!over) {
 		int left = (int)((end - g_get_monotonic_time()) / 1000);
 		if (left <= 0) {
-			g_set_error(&f->err, MAIL_ERROR, MAIL_ERR_TIMEOUT, "The sign-in wasn’t finished within 15 minutes.");
+			g_set_error(&f->err, MAIL_ERROR, MAIL_ERR_TIMEOUT, _("The sign-in wasn’t finished within 15 minutes."));
 			break;
 		}
 		struct pollfd pf[3] = {{f->cancel[0], POLLIN, 0}, {f->fd[0], POLLIN, 0}, {f->fd[1], POLLIN, 0}};
@@ -714,7 +715,7 @@ OAuthFlow *oauth_signin(const char *svc, const char *login_hint, OAuthDone done,
 	const Service *s = service(svc);
 	char *cid = s ? conf_str(s->id, "ClientID") : NULL;
 	if (!cid) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "Mail can’t sign in to %s yet.", s ? s->name : svc);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("Mail can’t sign in to %s yet."), s ? s->name : svc);
 		return NULL;
 	}
 	OAuthFlow *f = g_new0(OAuthFlow, 1);
@@ -729,7 +730,7 @@ OAuthFlow *oauth_signin(const char *svc, const char *login_hint, OAuthDone done,
 	if (f->fd[0] >= 0 && !strcmp(s->redirect_host, "localhost"))
 		f->fd[1] = listen_on(AF_INET6, port, NULL);
 	if (f->fd[0] < 0 || pipe2(f->cancel, O_CLOEXEC | O_NONBLOCK) < 0) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "Mail couldn’t wait for the sign-in: %s", g_strerror(errno));
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("Mail couldn’t wait for the sign-in: %s"), g_strerror(errno));
 		g_free(cid);
 		flow_free(f);
 		return NULL;
@@ -737,7 +738,7 @@ OAuthFlow *oauth_signin(const char *svc, const char *login_hint, OAuthDone done,
 	f->verifier = random_b64url(32);   /* 43 characters, as RFC 7636 asks */
 	f->state = random_b64url(16);
 	if (!f->verifier || !f->state) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "Mail couldn’t make the sign-in’s random numbers.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("Mail couldn’t make the sign-in’s random numbers."));
 		g_free(cid);
 		flow_free(f);
 		return NULL;
@@ -786,7 +787,7 @@ gboolean oauth_flow_reopen(OAuthFlow *f, GError **err)
 	GError *e = NULL;
 	if (g_app_info_launch_default_for_uri(f->url, NULL, &e))
 		return TRUE;
-	g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "Mail couldn’t open %s’s sign-in page in your browser: %s", f->s->name,
+	g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("Mail couldn’t open %s’s sign-in page in your browser: %s"), f->s->name,
 		    e->message);
 	g_error_free(e);
 	return FALSE;
@@ -855,7 +856,7 @@ char *oauth_access_token(Account *a, gboolean force, gboolean *fresh, GError **e
 	const char *svc = oauth_service_for(a);
 	const Service *s = service(svc);
 	if (!s) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "Mail doesn’t know how to sign in to this account’s provider.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("Mail doesn’t know how to sign in to this account’s provider."));
 		return NULL;
 	}
 	char *tok = force ? NULL : cached_token(a->id);
@@ -869,13 +870,13 @@ char *oauth_access_token(Account *a, gboolean force, gboolean *fresh, GError **e
 		return tok;
 	}
 	if (!oauth_configured(s->id)) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_SIGNIN, "Mail can’t sign in to %s in this version of G4 Linux.", s->name);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_SIGNIN, _("Mail can’t sign in to %s in this version of G4 Linux."), s->name);
 		g_mutex_unlock(&refresh_lock);
 		return NULL;
 	}
 	char *refresh = secret_lookup(a->id);
 	if (!refresh || !*refresh) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_SIGNIN, "Mail isn’t signed in to %s for %s.", s->name, a->email);
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_SIGNIN, _("Mail isn’t signed in to %s for %s."), s->name, a->email);
 		wipe_free(refresh);
 		g_mutex_unlock(&refresh_lock);
 		return NULL;
@@ -892,7 +893,7 @@ char *oauth_access_token(Account *a, gboolean force, gboolean *fresh, GError **e
 		oauth_remember(a->id, t.access, t.expires_in);
 		if (t.refresh && *t.refresh && strcmp(t.refresh, refresh)) {
 			/* Microsoft hands out a new refresh token with each: keep the newest */
-			char *label = g_strdup_printf("Mail sign-in (%s)", s->name);
+			char *label = g_strdup_printf(_("Mail sign-in (%s)"), s->name);
 			GError *e = NULL;
 			if (!secret_store_labelled(a->id, t.refresh, label, &e)) {
 				dbg("sign-in: the new refresh token couldn’t be kept: %s", e ? e->message : "?");
@@ -907,7 +908,7 @@ char *oauth_access_token(Account *a, gboolean force, gboolean *fresh, GError **e
 	} else {
 		oauth_forget(a->id);
 		if (err && *err && (*err)->code == MAIL_ERR_SIGNIN)
-			g_prefix_error(err, "%s ended Mail’s sign-in for %s. ", s->name, a->email);
+			g_prefix_error(err, _("%s ended Mail’s sign-in for %s. "), s->name, a->email);
 	}
 	tokens_clear(&t);
 	wipe_free(refresh);

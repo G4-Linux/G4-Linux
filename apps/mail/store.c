@@ -16,6 +16,7 @@
  * writes. */
 #include "mail.h"
 #include <glib/gstdio.h>
+#include "g4tr.h"
 
 #define KEEP_BODIES "300"
 #define MAX_BODY (24 << 20)
@@ -296,16 +297,16 @@ char *store_check(void)
 			}
 			sqlite3_close(old);
 			store_close(db);
-			char *box = n == 1 ? g_strdup("One message was kept from the Outbox. Mail can’t tell whether it was sent, so it will ask you.")
-				  : n ? g_strdup_printf("%d messages were kept from the Outbox. Mail can’t tell whether they were sent, so it will ask you about each.", n)
-				  : listed ? g_strdup("The Outbox was empty. If you’ve just sent something, check that it’s in Sent.")
-				  : g_strdup("The Outbox couldn’t be read. If you’ve just sent something, check that it’s in Sent.");
-			say = g_strdup_printf("Your messages are still on the mail server, and Mail will fetch them again. %s\n\n"
-					      "The damaged file was kept: %s", box, aside);
+			char *box = n == 1 ? g_strdup(_("One message was kept from the Outbox. Mail can’t tell whether it was sent, so it will ask you."))
+				  : n ? g_strdup_printf(_("%d messages were kept from the Outbox. Mail can’t tell whether they were sent, so it will ask you about each."), n)
+				  : listed ? g_strdup(_("The Outbox was empty. If you’ve just sent something, check that it’s in Sent."))
+				  : g_strdup(_("The Outbox couldn’t be read. If you’ve just sent something, check that it’s in Sent."));
+			say = g_strdup_printf(_("Your messages are still on the mail server, and Mail will fetch them again. %s\n\n"
+					      "The damaged file was kept: %s"), box, aside);
 			g_free(box);
 		} else {
 			stuck = TRUE;
-			say = g_strdup_printf("Mail couldn’t move the damaged file out of the way: %s", path);
+			say = g_strdup_printf(_("Mail couldn’t move the damaged file out of the way: %s"), path);
 		}
 		g_free(aside);
 	}

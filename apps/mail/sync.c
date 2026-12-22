@@ -22,6 +22,7 @@
  * fetched (with CONDSTORE, only the flags that changed). */
 #include "mail.h"
 #include <stdarg.h>
+#include "g4tr.h"
 
 #define BATCH 400
 #define PREVIEW_UPTO 2000       /* previews for the newest messages of a big folder */
@@ -210,7 +211,7 @@ static gboolean ensure(Worker *w)
 		return FALSE;
 	w->nudged = nudge;
 	GError *e = NULL;
-	status(w, 0, "Connecting to %s…", w->a->imap_host);
+	status(w, 0, _("Connecting to %s…"), w->a->imap_host);
 	Imap *im = open_imap(w, &e);
 	if (!im) {
 		if (e->code == MAIL_ERR_CERT) {
@@ -365,7 +366,7 @@ static void do_folders(Worker *w, sqlite3 *db)
 	if (!imap_list(w->im, list, &e)) {
 		if (is_net(e))
 			drop(w);
-		status(w, MAIL_ERR_PROTO, "Couldn’t list the mailboxes: %s", e->message);
+		status(w, MAIL_ERR_PROTO, _("Couldn’t list the mailboxes: %s"), e->message);
 		g_error_free(e);
 		g_ptr_array_free(list, TRUE);
 		return;
@@ -434,7 +435,7 @@ static gboolean fetch_some(Worker *w, sqlite3 *db, gint64 folder, const guint32 
 		if (is_net(e))
 			drop(w);
 		else
-			status(w, MAIL_ERR_PROTO, "Couldn’t read the messages: %s", e->message);
+			status(w, MAIL_ERR_PROTO, _("Couldn’t read the messages: %s"), e->message);
 		g_error_free(e);
 		g_ptr_array_free(hs, TRUE);
 		return FALSE;
@@ -516,7 +517,7 @@ static void do_sync(Worker *w, sqlite3 *db, gint64 folder, gboolean full)
 		if (is_net(e))
 			drop(w);
 		else
-			status(w, MAIL_ERR_PROTO, "Couldn’t open %s: %s", f->name, e->message);
+			status(w, MAIL_ERR_PROTO, _("Couldn’t open %s: %s"), f->name, e->message);
 		g_error_free(e);
 		folder_free(f);
 		return;
@@ -651,7 +652,7 @@ static void do_body(Worker *w, sqlite3 *db, gint64 msg)
 	x->msg = msg;
 	GError *e = NULL;
 	if (!m || !f) {
-		x->text = g_strdup("The message is no longer here.");
+		x->text = g_strdup(_("The message is no longer here."));
 	} else if (select_folder(w, f, NULL, &e)) {
 		GBytes *raw = imap_fetch_message(w->im, m->uid, &e);
 		if (raw) {
@@ -699,7 +700,7 @@ static Folder *role_folder(Worker *w, sqlite3 *db, int role, GError **err)
 	if (!id) {      /* (perhaps the list just hasn't been read yet, or it was made elsewhere) */
 		do_folders(w, db);
 		if (!w->im) {
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "The connection broke.");
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, _("The connection broke."));
 			return NULL;
 		}
 		id = store_folder_role(db, w->a->id, role);
@@ -709,7 +710,7 @@ static Folder *role_folder(Worker *w, sqlite3 *db, int role, GError **err)
 	static const char *const names[] = {[ROLE_DRAFTS] = "Drafts", [ROLE_SENT] = "Sent", [ROLE_JUNK] = "Junk",
 					    [ROLE_TRASH] = "Trash", [ROLE_ARCHIVE] = "Archive"};
 	if (role < 0 || role >= (int)G_N_ELEMENTS(names) || !names[role]) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "This account has no such mailbox.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("This account has no such mailbox."));
 		return NULL;
 	}
 	char *prefix = mailbox_prefix(db, w->a->id);
@@ -722,7 +723,7 @@ static Folder *role_folder(Worker *w, sqlite3 *db, int role, GError **err)
 	do_folders(w, db);
 	id = w->im ? store_folder_role(db, w->a->id, role) : 0;
 	if (!id && err && !*err)
-		g_set_error(err, MAIL_ERROR, w->im ? MAIL_ERR_PROTO : MAIL_ERR_NET, "The server has no %s mailbox.", names[role]);
+		g_set_error(err, MAIL_ERROR, w->im ? MAIL_ERR_PROTO : MAIL_ERR_NET, _("The server has no %s mailbox."), names[role]);
 	return id ? store_folder(db, id) : NULL;
 }
 
@@ -731,7 +732,7 @@ static gboolean find_by_msgid(Worker *w, const char *key, GArray *uids, GError *
 {
 	if (!key || key[0] != '<' || strlen(key) < 6)
 		return TRUE;                    /* (nothing to look for: never "every message") */
-	char *q = imap_quote(key), *crit = g_strdup_printf("HEADER Message-ID %s", q);
+	char *q = imap_quote(key), *crit = g_strdup_printf(_("HEADER Message-ID %s"), q);
 	gboolean ok = imap_uid_search(w->im, crit, uids, err);
 	g_free(crit);
 	g_free(q);
@@ -771,7 +772,7 @@ static gboolean op_append(Worker *w, sqlite3 *db, Op *o, GError **err)
 		g_array_unref(had);
 		mime_free(m);
 	} else if (!store_op_handing(db, o->id)) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, _("The disk may be full."));
 		ok = FALSE;
 	}
 	if (ok && !there)
@@ -788,7 +789,7 @@ static gboolean op_append(Worker *w, sqlite3 *db, Op *o, GError **err)
 		if (ok)
 			o->id = 0;              /* (seen to) */
 		else
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full.");
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, _("The disk may be full."));
 		store_folder_recount(db, d->id);
 		changed(w, d->id, NULL);
 		push_sync(w, d->id, FALSE);
@@ -892,7 +893,7 @@ static gboolean op_change(Worker *w, sqlite3 *db, Op *o, GError **err)
 				/* (nowhere to put them: never deleted for good instead) */
 				ok = FALSE;
 				if (err && !*err)
-					g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "The mailbox to move them to is gone.");
+					g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("The mailbox to move them to is gone."));
 			}
 			if (ok) {
 				store_remove_uids(db, f->id, (guint32 *)o->uids->data, o->uids->len);
@@ -936,7 +937,7 @@ static gboolean do_op(Worker *w, sqlite3 *db)
 	case OP_SEND: break;
 	}
 	if (ok && o->id && !store_op_done(db, o->id)) {
-		g_set_error(&e, MAIL_ERROR, MAIL_ERR_DISK, "The disk may be full.");
+		g_set_error(&e, MAIL_ERROR, MAIL_ERR_DISK, _("The disk may be full."));
 		ok = FALSE;
 	}
 	if (ok) {
@@ -945,7 +946,7 @@ static gboolean do_op(Worker *w, sqlite3 *db)
 		/* (perhaps done, but it can't be written down: once more when it can be. What's done twice does no
 		 * harm, and a copy is looked for first: op_append) */
 		more = FALSE;
-		status(w, MAIL_ERR_DISK, "Mail can’t save what it has done. %s", e->message);
+		status(w, MAIL_ERR_DISK, _("Mail can’t save what it has done. %s"), e->message);
 	} else if (!e || is_net(e) || e->code == MAIL_ERR_CANCELLED) {
 		store_op_busy(db, o->id, FALSE);
 		drop(w);                        /* it waits, and goes first when we're connected again */
@@ -956,7 +957,7 @@ static gboolean do_op(Worker *w, sqlite3 *db)
 		w->bad_times = w->bad_op == o->id ? w->bad_times + 1 : 1;
 		w->bad_op = o->id;
 		if (w->bad_times >= 5) {
-			store_op_error(db, o->id, e ? e->message : "The connection broke.");
+			store_op_error(db, o->id, e ? e->message : _("The connection broke."));
 			w->bad_times = 0;
 		}
 	} else {
@@ -964,13 +965,13 @@ static gboolean do_op(Worker *w, sqlite3 *db)
 		if (o->kind == OP_APPEND) {
 			/* (still here, in its mailbox, and tried again the next time Mail starts or gets mail) */
 			store_op_error(db, o->id, say);
-			status(w, MAIL_ERR_PROTO, "%s wouldn’t keep the %s: %s", w->a->imap_host,
-			       o->role == ROLE_DRAFTS ? "draft" : "sent message", say);
+			status(w, MAIL_ERR_PROTO, o->role == ROLE_DRAFTS ? _("%s wouldn’t keep the draft: %s") : _("%s wouldn’t keep the sent message: %s"),
+			       w->a->imap_host, say);
 		} else {
 			store_op_done(db, o->id);
 			if (o->kind == OP_MOVE || o->kind == OP_DELETE)
 				store_set_gone(db, o->folder, (guint32 *)o->uids->data, o->uids->len, FALSE);
-			status(w, MAIL_ERR_PROTO, "%s couldn’t change the messages: %s", w->a->imap_host, say);
+			status(w, MAIL_ERR_PROTO, _("%s couldn’t change the messages: %s"), w->a->imap_host, say);
 			push_sync(w, o->folder, TRUE);
 			changed(w, o->folder, NULL);
 		}
@@ -1186,8 +1187,8 @@ static void do_mailbox(Worker *w, sqlite3 *db, Job *j)
 	x->code = (int)j->serial;
 	x->folder = made;
 	if (!ok)
-		x->text = g_strdup(e ? e->message : w->blocked ? "Mail can’t connect to this account until its problem is fixed."
-							       : "Mail can’t reach the server just now. Nothing was changed.");
+		x->text = g_strdup(e ? e->message : w->blocked ? _("Mail can’t connect to this account until its problem is fixed.")
+							       : _("Mail can’t reach the server just now. Nothing was changed."));
 	if (is_net(e))
 		drop(w);
 	g_clear_error(&e);
@@ -1242,8 +1243,8 @@ static gpointer worker_main(gpointer p)
 			if (j->kind == J_BODY) {
 				Event *x = ev(w, EV_BODY);
 				x->msg = j->msg;
-				x->text = g_strdup(w->blocked ? "Mail can’t connect to this account until its problem is fixed."
-							      : "Mail can’t reach the server just now.");
+				x->text = g_strdup(w->blocked ? _("Mail can’t connect to this account until its problem is fixed.")
+							      : _("Mail can’t reach the server just now."));
 				post(x);
 				job_free(j);
 			} else {
@@ -1453,7 +1454,7 @@ void sync_fetch_body(Account *a, gint64 msg)
 		e->kind = EV_BODY;
 		e->acct = g_strdup(a ? a->id : "");
 		e->msg = msg;
-		e->text = g_strdup("This account is turned off.");
+		e->text = g_strdup(_("This account is turned off."));
 		post(e);
 		return;
 	}
@@ -1698,7 +1699,7 @@ static gboolean send_one(Sender *s, sqlite3 *db, Op *o, gint64 outbox)
 		return TRUE;
 	}
 	if (ok)         /* sent, and it can't be written down: never a reason to send it again */
-		g_set_error(&e, MAIL_ERROR, MAIL_ERR_UNKNOWN, "The message was sent, but Mail couldn’t save that. The disk may be full.");
+		g_set_error(&e, MAIL_ERROR, MAIL_ERR_UNKNOWN, _("The message was sent, but Mail couldn’t save that. The disk may be full."));
 	int code = e->domain == MAIL_ERROR ? e->code : MAIL_ERR_NET;
 	gboolean go_on = FALSE;
 	switch (code) {

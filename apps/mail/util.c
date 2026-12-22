@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <time.h>
+#include "g4tr.h"
 
 gboolean mail_debug;
 
@@ -65,6 +66,8 @@ static char *lower_ampm(char *s)
 
 static char *time_of(GDateTime *d)
 {
+	if (g4_region_24h())
+		return g4_date(d, G4_TIME);
 	char *s = g_date_time_format(d, "%-l:%M %p");   /* (no figure space before one-digit hours) */
 	g_strstrip(s);
 	return lower_ampm(s);
@@ -91,7 +94,7 @@ char *fmt_list_date(gint64 t)
 	if (dy == ny && dd == nd)
 		s = time_of(d);
 	else if (since > 0 && since <= G_TIME_SPAN_DAY)
-		s = g_strdup("Yesterday");
+		s = g_strdup(_("Yesterday"));
 	else if (since > 0 && since < 6 * G_TIME_SPAN_DAY)
 		s = g_date_time_format(d, "%A");
 	else
@@ -109,9 +112,9 @@ char *fmt_long_date(gint64 t)
 	GDateTime *d = g_date_time_new_from_unix_local(t);
 	if (!d)
 		return g_strdup("");
-	char *day = g_date_time_format(d, "%e %B %Y");
+	char *day = g4_date(d, G4_DAY_YEAR);
 	char *tm = time_of(d);
-	char *s = g_strdup_printf("%s at %s", g_strstrip(day), tm);
+	char *s = g_strdup_printf(_("%s at %s"), g_strstrip(day), tm);
 	g_free(day);
 	g_free(tm);
 	g_date_time_unref(d);
@@ -121,7 +124,7 @@ char *fmt_long_date(gint64 t)
 char *fmt_size(gint64 n)
 {
 	if (n < 1000)
-		return g_strdup_printf("%d bytes", (int)n);
+		return g_strdup_printf(_("%d bytes"), (int)n);
 	if (n < 1000 * 1000)
 		return g_strdup_printf("%d KB", (int)((n + 999) / 1000));
 	return g_strdup_printf("%.1f MB", n / 1e6);

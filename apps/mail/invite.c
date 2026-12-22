@@ -7,6 +7,7 @@
  * there's no bar, and the invitation is an attachment as before. */
 #include "mail.h"
 #include <string.h>
+#include "g4tr.h"
 
 #define MAX_INVITE (1 << 20)
 
@@ -115,7 +116,7 @@ static void fill(Invite *v)
 	char *made = NULL;
 	gboolean here = is(t, "state", "here");
 	set_line(v->title, said(t, "title"));
-	char *when = g_strjoin(" · ", *said(t, "when") ? said(t, "when") : "No time given", is(t, "repeats", "yes") ? "repeats" : said(t, "place"),
+	char *when = g_strjoin(" · ", *said(t, "when") ? said(t, "when") : _("No time given"), is(t, "repeats", "yes") ? _("repeats") : said(t, "place"),
 			       is(t, "repeats", "yes") && *said(t, "place") ? said(t, "place") : NULL, NULL);
 	if (g_str_has_suffix(when, " · "))
 		when[strlen(when) - strlen(" · ")] = 0;
@@ -127,58 +128,58 @@ static void fill(Invite *v)
 	if (is(t, "method", "reply"))
 		who = NULL;
 	else if (is(t, "mine", "yes"))
-		who = g_strdup("You’re the organizer.");
+		who = g_strdup(_("You’re the organizer."));
 	else if (*on)
-		who = strcmp(on, said(t, "organizer")) ? g_strdup_printf("From %s (%s)", on, said(t, "organizer")) : g_strdup_printf("From %s", on);
+		who = strcmp(on, said(t, "organizer")) ? g_strdup_printf(_("From %s (%s)"), on, said(t, "organizer")) : g_strdup_printf(_("From %s"), on);
 	set_line(v->who, who);
 	g_free(who);
 
 	if (is(t, "method", "reply")) {
 		char *n = *said(t, "who-name") && *said(t, "who") ? g_strdup_printf("%s (%s)", said(t, "who-name"), said(t, "who"))
-							       : g_strdup(*said(t, "who") ? said(t, "who") : "Someone");
-		made = g_strdup_printf("%s %s", n, !strcmp(answer, "accepted") ? "is coming." : !strcmp(answer, "declined") ? "isn’t coming."
-				       : !strcmp(answer, "tentative") ? "may come." : "hasn’t decided.");
+							       : g_strdup(*said(t, "who") ? said(t, "who") : _("Someone"));
+		made = g_strdup_printf(!strcmp(answer, "accepted") ? _("%s is coming.") : !strcmp(answer, "declined") ? _("%s isn’t coming.")
+				       : !strcmp(answer, "tentative") ? _("%s may come.") : _("%s hasn’t decided."), n);
 		g_free(n);
 		if (is(t, "forged", "yes"))
-			note = "This wasn’t sent from the address that was invited, so your calendar can’t be changed by it.";
+			note = _("This wasn’t sent from the address that was invited, so your calendar can’t be changed by it.");
 		else if (!here)
-			note = "The event isn’t in your calendars.";
+			note = _("The event isn’t in your calendars.");
 		else if (is(t, "uninvited", "yes"))
-			note = "They aren’t on the list of who’s invited.";
+			note = _("They aren’t on the list of who’s invited.");
 		else if (is(t, "done", "yes"))
-			note = "Your calendar shows this.";
+			note = _("Your calendar shows this.");
 		else
-			button(v, "Update Calendar", "update", FALSE);
+			button(v, _("Update Calendar"), "update", FALSE);
 		char *all = note ? g_strdup_printf("%s %s", made, note) : g_strdup(made);
 		g_free(made);
 		made = all;
 	} else if (is(t, "state", "other")) {
-		note = "There’s an event like this in your calendar from somebody else, so this message can’t change it.";
+		note = _("There’s an event like this in your calendar from somebody else, so this message can’t change it.");
 	} else if (is(t, "state", "older")) {
-		note = "The event has changed since this was sent.";
+		note = _("The event has changed since this was sent.");
 	} else if (is(t, "method", "cancel")) {
-		note = here ? "This has been cancelled." : "This has been cancelled. It isn’t in your calendars.";
+		note = here ? _("This has been cancelled.") : _("This has been cancelled. It isn’t in your calendars.");
 		if (here)
-			button(v, "Remove from Calendar", "remove", FALSE);
+			button(v, _("Remove from Calendar"), "remove", FALSE);
 	} else if (is(t, "method", "request") && !is(t, "mine", "yes")) {
 		if (!strcmp(answer, "accepted"))
-			note = "You’ve accepted.";
+			note = _("You’ve accepted.");
 		else if (!strcmp(answer, "tentative"))
-			note = "You’ve said maybe.";
+			note = _("You’ve said maybe.");
 		else if (!strcmp(answer, "declined") || (!here && v->answered))
-			note = !strcmp(answer, "declined") ? "You’ve declined." : "You’ve answered this. It isn’t in your calendars.";
+			note = !strcmp(answer, "declined") ? _("You’ve declined.") : _("You’ve answered this. It isn’t in your calendars.");
 		else if (*said(t, "clash"))
-			made = g_strdup_printf("You have “%s” at that time.", said(t, "clash"));
-		button(v, "Accept", "accepted", !strcmp(answer, "accepted"));
-		button(v, "Maybe", "tentative", !strcmp(answer, "tentative"));
-		button(v, "Decline", "declined", !strcmp(answer, "declined"));
+			made = g_strdup_printf(_("You have “%s” at that time."), said(t, "clash"));
+		button(v, _("Accept"), "accepted", !strcmp(answer, "accepted"));
+		button(v, _("Maybe"), "tentative", !strcmp(answer, "tentative"));
+		button(v, _("Decline"), "declined", !strcmp(answer, "declined"));
 	} else if (!here) {
 		if (*said(t, "clash"))
-			made = g_strdup_printf("You have “%s” at that time.", said(t, "clash"));
-		button(v, "Add to Calendar", "add", FALSE);
+			made = g_strdup_printf(_("You have “%s” at that time."), said(t, "clash"));
+		button(v, _("Add to Calendar"), "add", FALSE);
 	}
 	if (here && !is(t, "method", "cancel"))
-		button(v, "Show", NULL, FALSE);
+		button(v, _("Show"), NULL, FALSE);
 	set_line(v->note, made ? made : note);
 	g_free(made);
 	gtk_widget_show_all(v->buttons);
@@ -202,15 +203,18 @@ static gboolean send_reply(Ask *q, const char *ics, GError **err)
 	const char *to = said(q->said, "organizer"), *title = said(q->said, "title");
 	Account *a = account_for(said(q->said, "me"), q->acct);
 	if (!a || !addr_valid(to)) {
-		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "The invitation doesn’t say where to send the answer.");
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, _("The invitation doesn’t say where to send the answer."));
 		return FALSE;
 	}
 	gboolean yes = !strcmp(q->how, "accepted"), maybe = !strcmp(q->how, "tentative");
 	const char *me = a->name && *a->name ? a->name : a->email;
 	Outgoing o = {.from_name = a->name, .from_addr = a->email, .to = (char *)to, .method = "REPLY"};
-	o.subject = g_strdup_printf("%s: %s", yes ? "Accepted" : maybe ? "Maybe" : "Declined", title);
-	o.body = g_strdup_printf("%s %s the invitation to “%s”%s%s.\n", me, yes ? "has accepted" : maybe ? "may come, and has kept" : "has declined",
-				 title, *said(q->said, "when") ? ", " : "", said(q->said, "when"));
+	o.subject = g_strdup_printf(yes ? _("Accepted: %s") : maybe ? _("Maybe: %s") : _("Declined: %s"), title);
+	/* (the event's title, with when it is if that's known) */
+	char *what = *said(q->said, "when") ? g_strdup_printf("“%s”, %s", title, said(q->said, "when")) : g_strdup_printf("“%s”", title);
+	o.body = g_strdup_printf(yes ? _("%s has accepted the invitation to %s.\n") : maybe ? _("%s may come, and has kept the invitation to %s.\n")
+				     : _("%s has declined the invitation to %s.\n"), me, what);
+	g_free(what);
 	o.calendar = g_bytes_new(ics, strlen(ics));
 	GBytes *msg = build_message(&o, err);
 	gboolean ok = FALSE;
@@ -219,7 +223,7 @@ static gboolean send_reply(Ask *q, const char *ics, GError **err)
 		g_ptr_array_add(r, (gpointer)to);
 		ok = sync_send(a, r, msg, q->msg, F_ANSWERED);
 		if (!ok)
-			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, "It couldn’t be put in the Outbox: the disk may be full.");
+			g_set_error(err, MAIL_ERROR, MAIL_ERR_DISK, _("It couldn’t be put in the Outbox: the disk may be full."));
 		g_ptr_array_free(r, TRUE);
 		g_bytes_unref(msg);
 	}
@@ -259,12 +263,12 @@ static void on_said(GObject *o, GAsyncResult *r, gpointer data)
 	if (q->how && !ok) {
 		char *why = words(errs);
 		g_strstrip(why);
-		message_dialog(main_window, GTK_MESSAGE_WARNING, "Your calendar couldn’t be changed.", *why ? why : "Calendar didn’t say why.");
+		message_dialog(main_window, GTK_MESSAGE_WARNING, _("Your calendar couldn’t be changed."), *why ? why : _("Calendar didn’t say why."));
 		g_free(why);
 	} else if (q->how && *text) {
 		GError *e = NULL;
 		if (!send_reply(q, text, &e))
-			message_dialog(main_window, GTK_MESSAGE_WARNING, "Your answer is in your calendar, but it couldn’t be sent.", e ? e->message : "");
+			message_dialog(main_window, GTK_MESSAGE_WARNING, _("Your answer is in your calendar, but it couldn’t be sent."), e ? e->message : "");
 		else if (mine)
 			v->answered = TRUE;
 		g_clear_error(&e);
