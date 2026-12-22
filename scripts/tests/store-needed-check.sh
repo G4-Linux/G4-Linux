@@ -7,6 +7,9 @@
 # declaring it (an "automagic" dependency), is in the build root, so it builds and runs there,
 # but not on a Mac: this finds it. (wxGTK linked libxkbcommon that way, so FileZilla, from
 # the App Store, could not start.)
+# And each package its packages declare, followed the same way, must be on the disc or have a
+# binary package: Portage on a Mac refuses to install the add-on otherwise. (Frozen-Bubble's
+# Perl modules were in the build root, but had no binary packages.)
 #   bin/forge run scripts/tests/store-needed-check.sh [CATEGORY/NAME...]
 #     (default: every package= in shell/store.conf with a binary package, but before= ones)
 #   STORE_PKGDIR=DIR[:DIR...]  binary packages elsewhere than the build root's ($WORK/binpkgs);
@@ -49,6 +52,39 @@ def dep_cps(dep):
             a = VER.sub("", a.rstrip("*"))
         slot = slot.split("/")[0].rstrip("=*") or None
         out.add((a, slot))
+    return out
+
+def dep_tree(dep):
+    """a dependency string as a list of tokens, ("||", [...]) and ("&&", [...])"""
+    root = []; stack = [root]; kind = "&&"
+    for tok in (dep or "").split():
+        if tok == "||":
+            kind = "||"
+        elif tok == "(":
+            group = []; stack[-1].append((kind, group)); stack.append(group); kind = "&&"
+        elif tok == ")":
+            stack.pop()
+        elif not tok.startswith("!") and not tok.endswith("?"):
+            stack[-1].append(tok)
+    return root
+
+def available(cp, slot):
+    if slot is None:
+        return cp in on_disc or cp in pkgs
+    return (cp, slot) in disc_slots or (cp, slot) in slotted
+
+def absent(tree):
+    """what a dependency tree asks for that is neither on the disc nor a binary package"""
+    out = set()
+    for t in tree:
+        if isinstance(t, str):
+            out |= {cp + (":" + slot if slot else "") for cp, slot in dep_cps(t) if not available(cp, slot)}
+        elif t[0] == "&&":
+            out |= absent(t[1])
+        else:   # any one of them will do
+            each = [absent([x]) for x in t[1]]
+            if each and all(each):
+                out |= min(each, key=len)
     return out
 
 # The binary packages: their newest build of each package, and of each of its slots.
@@ -132,12 +168,18 @@ for atom in atoms:
     for cpv, e in sorted(brought.items()):
         for so in sorted(sonames(e.get("REQUIRES")) - have):
             missing.setdefault(so, []).append(cp_of_cpv(cpv))
-    if missing:
+    nopkg = {}
+    for cpv, e in sorted(brought.items()):
+        for a in sorted(absent(dep_tree(e.get("RDEPEND", "")))):
+            nopkg.setdefault(a, []).append(cp_of_cpv(cpv))
+    for a, who in sorted(nopkg.items()):
+        print(f"FAIL  {atom}: {a}, which {', '.join(who)} depends on, has no binary package and isn't on the disc")
+    if missing or nopkg:
         bad += 1
         for so, who in sorted(missing.items()):
             print(f"FAIL  {atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
     else:
-        print(f"ok    {atom}: {len(brought)} packages, every library they need on the disc or with them")
-print(f"{len(atoms)} add-ons checked, {bad} with libraries missing")
+        print(f"ok    {atom}: {len(brought)} packages, all they depend on, and every library they need, on the disc or with them")
+print(f"{len(atoms)} add-ons checked, {bad} with something missing")
 sys.exit(1 if bad else 0)
 PY
