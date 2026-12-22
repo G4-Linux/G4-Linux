@@ -91,6 +91,7 @@ RDEPEND="
 	g4linux/reminders
 	g4linux/stickies
 	g4linux/voicememos
+	g4linux/podcasts
 	g4linux/mail
 	g4linux/calendar
 	g4linux/contacts
