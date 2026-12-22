@@ -1673,15 +1673,21 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
-static gint64 last_focus_scan;
+static time_t last_look;
 
 static gboolean on_focus(GtkWidget *w, GdkEventFocus *e, gpointer u)
 {
 	(void)w; (void)e; (void)u;
-	/* Back to the window a while later: anything new in Pictures meanwhile. */
-	gint64 now = g_get_monotonic_time();
-	if (now - last_focus_scan > 60 * G_USEC_PER_SEC) {
-		last_focus_scan = now;
+	/* Back to the window a while later: anything new in Pictures meanwhile. At once if something has come where
+	 * Camera puts what it takes (this month's folder) or Scan (Pictures itself). */
+	time_t now = time(NULL);
+	struct tm tm;
+	GStatBuf st;
+	localtime_r(&now, &tm);
+	g_autofree char *month = g_strdup_printf("%s/Photos/%04d/%02d", library_root(), tm.tm_year + 1900, tm.tm_mon + 1);
+	if (ABS(now - last_look) > 60 || (g_stat(month, &st) == 0 && st.st_mtime >= last_look) ||
+	    (g_stat(library_root(), &st) == 0 && st.st_mtime >= last_look)) {
+		last_look = now;
 		scan_start();
 	}
 	return FALSE;
@@ -1908,7 +1914,7 @@ void window_new(void)
 	import_watch(cards_changed);
 	gtk_window_present(GTK_WINDOW(main_window));
 	grid_focus(grid);
-	last_focus_scan = g_get_monotonic_time();
+	last_look = time(NULL);
 	scan_start();
 	if (library->len)
 		thumbs_background(library);
