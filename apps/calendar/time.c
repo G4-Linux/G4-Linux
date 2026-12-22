@@ -149,9 +149,26 @@ void time_init(void)
 
 /* ---- The display zone ---- */
 
+/* GLib's dates go from year 1 to 9999, and are NULL outside them. A file can say anything
+ * ("99991231", or a length of ninety thousand years): held a couple of days inside. */
+static gint64 held(gint64 t)
+{
+	return CLAMP(t, G_GINT64_CONSTANT(-62135424000), G_GINT64_CONSTANT(253402128000));
+}
+
+/* What dt is, freeing it; or t, held, if it's past the end of time. */
+static gint64 taken(GDateTime *dt, gint64 t)
+{
+	if (!dt)
+		return held(t);
+	gint64 out = held(g_date_time_to_unix(dt));
+	g_date_time_unref(dt);
+	return out;
+}
+
 GDateTime *local_dt(gint64 t)
 {
-	GDateTime *u = g_date_time_new_from_unix_utc(t);
+	GDateTime *u = g_date_time_new_from_unix_utc(held(t));
 	GDateTime *l = g_date_time_to_timezone(u, disp_tz);
 	g_date_time_unref(u);
 	return l;
@@ -180,12 +197,12 @@ gint64 day_start(int y, int m, int d)
 	GDateTime *dt = g_date_time_new(disp_tz, y, m, d, 0, 0, 0);
 	if (extra) {
 		GDateTime *n = g_date_time_add_days(dt, extra);
-		g_date_time_unref(dt);
-		dt = n;
+		if (n) {
+			g_date_time_unref(dt);
+			dt = n;
+		}
 	}
-	gint64 t = g_date_time_to_unix(dt);
-	g_date_time_unref(dt);
-	return t;
+	return taken(dt, 0);
 }
 
 void ymd(gint64 t, int *y, int *m, int *d)
@@ -205,20 +222,16 @@ gint64 day_floor(gint64 t)
 gint64 add_days(gint64 t, int n)
 {
 	GDateTime *dt = local_dt(t);
-	GDateTime *r = g_date_time_add_days(dt, n);
-	gint64 out = g_date_time_to_unix(r);
+	gint64 out = taken(g_date_time_add_days(dt, n), t + n * (gint64)DAY);
 	g_date_time_unref(dt);
-	g_date_time_unref(r);
 	return out;
 }
 
 gint64 add_months(gint64 t, int n)
 {
 	GDateTime *dt = local_dt(t);
-	GDateTime *r = g_date_time_add_months(dt, n);
-	gint64 out = g_date_time_to_unix(r);
+	gint64 out = taken(g_date_time_add_months(dt, n), t + n * (gint64)(30 * DAY));
 	g_date_time_unref(dt);
-	g_date_time_unref(r);
 	return out;
 }
 
@@ -367,7 +380,7 @@ struct icaltimetype unix_to_wall(gint64 t, const Zone *z, gboolean date)
 		out.zone = NULL;
 		return out;
 	}
-	GDateTime *u = g_date_time_new_from_unix_utc(t);
+	GDateTime *u = g_date_time_new_from_unix_utc(held(t));
 	GDateTime *l = g_date_time_to_timezone(u, z && z->gtz ? z->gtz : disp_tz);
 	out.year = g_date_time_get_year(l);
 	out.month = g_date_time_get_month(l);

@@ -16,6 +16,7 @@
 #include <string.h>
 
 #define MAX_STEPS 200000                /* a rule that never matches can't hang us */
+#define MAX_SHOWN 10000                 /* of one event at a time: one every second can't fill memory */
 
 static icalcomponent *master_of(icalcomponent *root)
 {
@@ -113,6 +114,12 @@ static void until_to_wall(struct icalrecurrencetype *r, const Zone *z, gboolean 
  * forever). fn returns FALSE to stop. */
 typedef gboolean (*OccFn)(gint64 start, gpointer user);
 
+static gint by_time(gconstpointer a, gconstpointer b)
+{
+	gint64 x = *(const gint64 *)a, y = *(const gint64 *)b;
+	return x < y ? -1 : x > y;
+}
+
 static void each_start(icalcomponent *root, icalcomponent *m, gint64 skip_to, gint64 to, OccFn fn, gpointer user)
 {
 	icalproperty *ps = icalcomponent_get_first_property(m, ICAL_DTSTART_PROPERTY);
@@ -136,13 +143,8 @@ static void each_start(icalcomponent *root, icalcomponent *m, gint64 skip_to, gi
 	if (!rr)
 		g_array_append_val(extra, first);
 	/* RDATEs in order. */
+	g_array_sort(extra, by_time);
 	gint64 *xs = (gint64 *)(void *)extra->data;
-	for (guint i = 1; i < extra->len; i++)
-		for (guint k = i; k > 0 && xs[k - 1] > xs[k]; k--) {
-			gint64 t = xs[k];
-			xs[k] = xs[k - 1];
-			xs[k - 1] = t;
-		}
 	if (rr) {
 		struct icalrecurrencetype r = icalproperty_get_rrule(rr);
 		until_to_wall(&r, &z, allday);
@@ -192,6 +194,7 @@ typedef struct {
 	GArray *out;
 	gint64 last;
 	int count;
+	guint had;                      /* how many out held before */
 } Walk;
 
 static gboolean visit(gint64 t, gpointer user)
@@ -202,7 +205,7 @@ static gboolean visit(gint64 t, gpointer user)
 	gint64 end = w->allday ? add_days(t, w->ndays) : t + w->dur;
 	if (overlaps(t, end, w->from, w->to))
 		add_occ(w->out, w->e, w->m, t, end, t, w->allday);
-	return TRUE;
+	return w->out->len - w->had < MAX_SHOWN;
 }
 
 void event_occurrences(Event *e, gint64 from, gint64 to, GArray *out)
@@ -253,6 +256,7 @@ void event_occurrences(Event *e, gint64 from, gint64 to, GArray *out)
 			add_occ(out, e, c, s, en, *t, ad);
 	}
 	gint64 back = w.allday ? (gint64)w.ndays * DAY + DAY : w.dur;
+	w.had = out->len;
 	each_start(root, m, from - back, to, visit, &w);
 	g_hash_table_unref(w.ex);
 	g_hash_table_unref(w.over);
