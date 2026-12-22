@@ -1060,18 +1060,33 @@ gboolean event_delete(Event *e, GError **err)
 
 gboolean event_move_to(Event *e, Calendar *to, GError **err)
 {
-	if (!calendar_writable(to) || to == e->cal)
-		return to == e->cal;
+	if (to == e->cal)
+		return TRUE;
+	if (!calendar_writable(to)) {
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The calendar “%s” can’t be changed."), to ? to->name : "");
+		return FALSE;
+	}
+	/* (its file here goes: what goes there must be what's in it now) */
+	if (!event_current(e, err))
+		return FALSE;
 	icalcomponent *root = event_root(e);
 	if (!root) {
 		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The event couldn't be read."));
+		return FALSE;
+	}
+	g_autofree char *name = vdir_item_name(e->uid, ".ics");
+	gboolean there = name_taken(to, name);
+	for (guint i = 0; i < to->events->len; i++)
+		there |= !g_strcmp0(((Event *)to->events->pdata[i])->uid, e->uid);
+	if (there) {
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_EXIST, _("“%s” has this event already."), to->name);
 		return FALSE;
 	}
 	icalcomponent *copy = icalcomponent_new_clone(root);
 	Calendar *from = e->cal;
 	Event *n = g_new0(Event, 1);
 	n->cal = to;
-	n->file = vdir_item_name(e->uid, ".ics");
+	n->file = g_steal_pointer(&name);
 	n->root = copy;
 	g_autofree char *path = g_build_filename(to->dir, n->file, NULL);
 	if (!event_save(n, err)) {

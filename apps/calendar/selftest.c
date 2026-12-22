@@ -268,7 +268,44 @@ int self_test(void)
 	{
 		g_autofree char *dir2 = vdir_create(root, NULL, "Self Test 2", "#ff9500", NULL);
 		store_rescan();
-		undo_tests(c, store_find_dir(dir2));
+		Calendar *other = store_find_dir(dir2);
+		/* To another calendar: with what another program has just written in it, or not at all. And not over the same event there. */
+		g_autofree char *there = g_build_filename(dir2, e->file, NULL);
+		g_usleep(20000);
+		g_file_set_contents(path, theirs, -1, NULL);
+		gboolean moved = event_move_to(e, other, &err);
+		g_clear_pointer(&now, g_free);
+		g_file_get_contents(path, &now, NULL, NULL);
+		check("not moved without another program's change", !moved && err && !g_strcmp0(now, theirs) && !g_file_test(there, G_FILE_TEST_EXISTS));
+		g_clear_error(&err);
+		g_file_set_contents(path, theirs, -1, NULL);
+		store_reload_dir(c->dir);
+		while (g_main_context_iteration(NULL, FALSE))
+			;
+		g_file_set_contents(there, text, -1, NULL);
+		store_reload_dir(dir2);
+		Event *here = NULL;
+		for (guint i = 0; i < c->events->len; i++)
+			if (!g_strcmp0(((Event *)c->events->pdata[i])->uid, uid))
+				here = c->events->pdata[i];
+		moved = here && event_move_to(here, other, &err);
+		g_clear_pointer(&now, g_free);
+		g_file_get_contents(there, &now, NULL, NULL);
+		check("nor over the same event there", !moved && err && !g_strcmp0(now, text) && g_file_test(path, G_FILE_TEST_EXISTS));
+		g_clear_error(&err);
+		g_file_set_contents(path, theirs, -1, NULL);
+		store_reload_dir(c->dir);
+		g_unlink(there);
+		store_reload_dir(dir2);
+		e = event_find_uid(uid);
+		moved = e && event_move_to(e, other, &err);
+		g_clear_pointer(&now, g_free);
+		g_file_get_contents(there, &now, NULL, NULL);
+		check("then it's moved, with their change", moved && now && strstr(now, "SUMMARY:Theirs") && !g_file_test(path, G_FILE_TEST_EXISTS));
+		g_clear_error(&err);
+		e = event_find_uid(uid);
+		check("and back", e && e->cal == other && event_move_to(e, c, NULL) && g_file_test(path, G_FILE_TEST_EXISTS));
+		undo_tests(c, other);
 		vdir_delete(dir2, NULL);
 		store_rescan();
 		e = event_find_uid(uid);
