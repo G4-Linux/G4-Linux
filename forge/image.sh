@@ -432,8 +432,9 @@ sudo du -sh --apparent-size "$IMG" | awk '{print "   system: " $1}'
 # (-no-duplicates: files that are equal aren't one file on the disc. There are 29,000 small ones,
 # most in the records of the packages, and each would lie where the first like it does. An install
 # copies the folders in order, and had to unpack another megabyte of the disc for nearly every one.)
+# (-mem: its queues would take a quarter of the memory, 6 GB, which emulated Macs beside it may need.)
 sudo mksquashfs "$IMG" "$OUT/root.sfs.part" -noappend -no-progress -quiet -no-duplicates \
-  -comp xz -Xbcj powerpc -b 1M -processors "$(nproc)"
+  -comp xz -Xbcj powerpc -b 1M -processors "$(nproc)" -mem 1500M
 sudo chown "$(id -u):$(id -g)" "$OUT/root.sfs.part"
 mv "$OUT/root.sfs.part" "$OUT/root.sfs"
 printf '%s\n' "$release" > "$OUT/release"
