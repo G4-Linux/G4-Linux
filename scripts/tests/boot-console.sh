@@ -32,8 +32,12 @@ while [ $# -gt 0 ]; do
 done
 OUT="$ROOT/out/boot/$name"; rm -rf "$OUT"; mkdir -p "$OUT"
 T="$WORK/boot-console-$name"; mnt="$T/mnt"; loop=""; qpid=""
-disk_down() {   # the installed disk's partition let go of
-  if mountpoint -q "$mnt"; then sudo umount "$mnt" || return 1; fi
+disk_down() {   # the installed disk's partition let go of (whatever looks at each new mount can keep it busy for a moment)
+  local i
+  if mountpoint -q "$mnt"; then
+    for i in $(seq 15); do sudo umount "$mnt" 2>/dev/null && break; sleep 1; done
+    ! mountpoint -q "$mnt" || return 1
+  fi
   if [ -n "$loop" ]; then sudo losetup -d "$loop"; loop=""; fi
 }
 trap '[ -z "$qpid" ] || kill "$qpid" 2>/dev/null || true; disk_down || true' EXIT
@@ -94,8 +98,11 @@ qpid=$!
 shot() {
   local ppm="$T/screen.ppm"; rm -f "$ppm"
   echo "screendump $ppm" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || return 0
-  sleep 1
-  [ -s "$ppm" ] && python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$ppm" "$OUT/$1.png"
+  # (On a busy machine it takes more than a second to be there. A picture that's missing is no reason to end: this
+  # runs under "set -e".)
+  local i; for i in $(seq 8); do sleep 1; [ ! -s "$ppm" ] || break; done
+  [ -s "$ppm" ] || return 0
+  python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$ppm" "$OUT/$1.png" 2>/dev/null || true
 }
 start=$(date +%s); n=0
 while kill -0 "$qpid" 2>/dev/null; do
