@@ -177,6 +177,17 @@ static void update_bar(void)
 	}
 }
 
+/* What the list was made from, so that coming back to the window can tell whether that has changed. */
+static guint64 sum_of(const KcItem *items, size_t n)
+{
+	guint64 h = n + 1;
+	for (size_t i = 0; i < n; i++)
+		h = (h * 1099511628211u) ^ (guint64)items[i].id ^ (guint64)items[i].modified << 24;
+	return h;
+}
+
+static guint64 listed;
+
 static void reload(void)
 {
 	forget_shown();
@@ -188,6 +199,7 @@ static void reload(void)
 	if (r == KC_OK)
 		for (size_t i = 0; i < n; i++)
 			add_row(items[i].id, items[i].kind, items[i].service, items[i].account, items[i].modified, "", items[i].label);
+	listed = r == KC_OK ? sum_of(items, n) : 0;
 	kc_items_free(items, n);
 	add_wifi();
 	update_bar();
@@ -239,6 +251,18 @@ static void wipe_entry(GtkWidget *e)
 	gtk_entry_set_text(GTK_ENTRY(e), "");
 }
 
+/* A question's answer. While one is asked the menu bar's commands wait (act): Close would take the
+ * sheet with the window, and what was typed in it. */
+static int asking;
+
+static int ask_run(GtkDialog *d)
+{
+	asking++;
+	int r = gtk_dialog_run(d);
+	asking--;
+	return r;
+}
+
 /* A password asked for in a sheet over the window: a new string, or NULL. */
 static char *ask_password(const char *title, const char *text, const char *ok_word)
 {
@@ -257,7 +281,7 @@ static char *ask_password(const char *title, const char *text, const char *ok_wo
 	gtk_box_pack_end(GTK_BOX(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d))), e, FALSE, FALSE, 6);
 	gtk_widget_show_all(d);
 	gtk_widget_grab_focus(e);
-	char *pw = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK ? g_strdup(gtk_entry_get_text(GTK_ENTRY(e))) : NULL;
+	char *pw = ask_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK ? g_strdup(gtk_entry_get_text(GTK_ENTRY(e))) : NULL;
 	wipe_entry(e);
 	gtk_widget_destroy(d);
 	return pw;
@@ -305,7 +329,7 @@ static void say_error(const char *title, const char *text)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", title);
 	if (text)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", text);
-	gtk_dialog_run(GTK_DIALOG(d));
+	ask_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
 }
 
@@ -508,7 +532,7 @@ static void delete_selected(void)
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);   /* (as Keychain Access's) */
 	gtk_style_context_add_class(gtk_widget_get_style_context(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_OK)),
 				    "destructive-action");
-	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
+	gboolean yes = ask_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
 	gtk_widget_destroy(d);
 	if (!yes)
 		return;
@@ -540,6 +564,16 @@ typedef struct {
 
 /* "example.com/login" -> "https://example.com" (what a website's are kept by), or NULL when it's a
  * name for something else ("Alarm code"). */
+static char *site_of(const char *typed);
+
+/* A password typed as part of an address ("https://kiri:secret@example.com", "kiri:secret@example.com"). */
+static gboolean holds_password(const char *typed)
+{
+	const char *h = strstr(typed, "://"), *rest = h ? h + 3 : typed;
+	const char *colon = strchr(rest, ':'), *at = strrchr(rest, '@');
+	return colon && at && colon < at;
+}
+
 static char *site_of(const char *typed)
 {
 	const char *h = strstr(typed, "://");
@@ -547,7 +581,7 @@ static char *site_of(const char *typed)
 		return NULL;
 	const char *host = h ? h + 3 : typed;
 	g_autofree char *whole = g_strndup(host, strcspn(host, "/?#"));
-	const char *at = h ? strrchr(whole, '@') : NULL;        /* (an address with a password in it: never kept, names aren't locked) */
+	const char *at = h ? strrchr(whole, '@') : NULL;        /* (a user name in it: left out) */
 	g_autofree char *only = g_strdup(at ? at + 1 : whole);
 	const char *dot = strchr(only, '.');
 	if (strpbrk(only, " \t@") || (!h && (!dot || dot == only || !dot[1] || !g_ascii_isalpha(only[strlen(only) - 1]))))
@@ -638,14 +672,9 @@ static int kept(const char *kind, const char *service, const char *account)
 	return r == KC_OK ? 1 : r == KC_NOTFOUND ? 0 : -1;
 }
 
-/* The list on the one just kept, out from under a search or another section if need be. */
-static void show_row(const char *kind, const char *service, const char *account)
+static gboolean pick_row(const char *kind, const char *service, const char *account)
 {
 	GtkTreeIter it;
-	if (p.section && strcmp(p.section, kind))
-		gtk_list_box_select_row(GTK_LIST_BOX(p.side), gtk_list_box_get_row_at_index(GTK_LIST_BOX(p.side), 0));
-	gtk_entry_set_text(GTK_ENTRY(p.search), "");
-	refilter();
 	for (gboolean ok = gtk_tree_model_get_iter_first(p.sorted, &it); ok; ok = gtk_tree_model_iter_next(p.sorted, &it)) {
 		g_autofree char *k = NULL, *sv = NULL, *ac = NULL;
 		gtk_tree_model_get(p.sorted, &it, C_KIND, &k, C_SERVICE, &sv, C_RAW, &ac, -1);
@@ -653,9 +682,42 @@ static void show_row(const char *kind, const char *service, const char *account)
 			continue;
 		g_autoptr(GtkTreePath) path = gtk_tree_model_get_path(p.sorted, &it);
 		gtk_tree_view_set_cursor(GTK_TREE_VIEW(p.view), path, NULL, FALSE);
-		gtk_widget_grab_focus(p.view);
-		return;
+		return TRUE;
 	}
+	return FALSE;
+}
+
+/* Back at the window: one that the browser or Mail kept meanwhile is in the list too. */
+static void on_active(GObject *w, GParamSpec *ps, gpointer u)
+{
+	(void)ps; (void)u;
+	if (asking || !gtk_window_is_active(GTK_WINDOW(w)))
+		return;
+	KcItem *items = NULL;
+	size_t n = 0;
+	guint64 now = kc_list(NULL, &items, &n) == KC_OK ? sum_of(items, n) : 0;
+	kc_items_free(items, n);
+	if (now == listed)
+		return;
+	GtkTreeIter it;
+	g_autofree char *k = NULL, *sv = NULL, *ac = NULL;
+	if (selected(&it))
+		gtk_tree_model_get(p.sorted, &it, C_KIND, &k, C_SERVICE, &sv, C_RAW, &ac, -1);
+	reload();
+	refilter();
+	if (k)
+		pick_row(k, sv, ac);
+}
+
+/* The list on the one just kept, out from under a search or another section if need be. */
+static void show_row(const char *kind, const char *service, const char *account)
+{
+	if (p.section && strcmp(p.section, kind))
+		gtk_list_box_select_row(GTK_LIST_BOX(p.side), gtk_list_box_get_row_at_index(GTK_LIST_BOX(p.side), 0));
+	gtk_entry_set_text(GTK_ENTRY(p.search), "");
+	refilter();
+	if (pick_row(kind, service, account))
+		gtk_widget_grab_focus(p.view);
 }
 
 static gboolean unlocked_now(void)
@@ -676,6 +738,13 @@ static void sheet(gboolean note, gint64 old, const char *kind, const char *servi
 {
 	Sheet s = {0};
 	gboolean fixed = kind && (!strcmp(kind, "mail") || !strcmp(kind, "account"));
+	/* A website whose address isn't what its bare name would give (http, or a port on this Mac) is
+	 * shown whole: it's what is found by, and nobody should have to guess it. */
+	if (kind && !strcmp(kind, "web")) {
+		g_autofree char *usual = site_of(shown_name ? shown_name : "");
+		if (g_strcmp0(usual, service))
+			shown_name = service;
+	}
 	s.d = gtk_dialog_new_with_buttons(note ? (old < 0 ? "New Secure Note" : "Secure Note") : old < 0 ? "New Password" : "Change Password",
 					  GTK_WINDOW(p.win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 					  "Cancel", GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_OK, NULL);
@@ -751,15 +820,23 @@ static void sheet(gboolean note, gint64 old, const char *kind, const char *servi
 	gtk_widget_grab_focus(note && old >= 0 ? s.note : fixed ? s.pw : s.name);
 	gtk_widget_show(s.d);
 	/* Kept only when it has been: until then the sheet stays, with what was typed. */
-	while (gtk_dialog_run(GTK_DIALOG(s.d)) == GTK_RESPONSE_OK) {
+	while (ask_run(GTK_DIALOG(s.d)) == GTK_RESPONSE_OK) {
 		g_autofree char *name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s.name))));
 		g_autofree char *acct = fixed ? g_strdup(account) : note ? g_strdup("") : g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(s.account))));
-		g_autofree char *site = note || fixed ? NULL : site_of(name);
+		/* (its name left alone: kept where it was, whatever a new one of that name would be) */
+		gboolean stays = fixed || (old >= 0 && !g_strcmp0(name, shown_name));
+		if (!note && !stays && holds_password(name)) {
+			say_error("There's a password in that address.",
+				  "Type only the site, such as example.com. Names aren't locked, so nothing secret should be in one.");
+			gtk_widget_grab_focus(s.name);
+			continue;
+		}
+		g_autofree char *site = note || stays ? NULL : site_of(name);
 		if (site) {              /* (its name is its address, and no more of what was typed) */
 			g_free(name);
 			name = g_strdup(strstr(site, "://") + 3);
 		}
-		const char *k = fixed ? kind : note ? "note" : site ? "web" : "password", *sv = fixed ? service : site ? site : name;
+		const char *k = stays ? kind : note ? "note" : site ? "web" : "password", *sv = stays ? service : site ? site : name;
 		char *text = note ? note_text(&s) : g_strdup(gtk_entry_get_text(GTK_ENTRY(s.pw)));
 		if (strlen(text) > 8000) {
 			free_pw(text);
@@ -768,6 +845,13 @@ static void sheet(gboolean note, gint64 old, const char *kind, const char *servi
 		}
 		gboolean same = old >= 0 && !strcmp(k, kind) && !strcmp(sv, service) && !g_strcmp0(acct, account);
 		int there = same ? 0 : kept(k, sv, acct);
+		if (there < 0 && kc_state() != KC_STATE_UNLOCKED) {     /* (locked meanwhile, by a sleep or its time running out) */
+			if (!unlocked_now()) {
+				free_pw(text);
+				continue;
+			}
+			there = same ? 0 : kept(k, sv, acct);
+		}
 		if (there < 0) {
 			free_pw(text);
 			say_error(note ? "The note wasn't saved." : "The password wasn't saved.",
@@ -780,14 +864,14 @@ static void sheet(gboolean note, gint64 old, const char *kind, const char *servi
 			gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(q), "%s", "If you replace it, the old one can't be brought back.");
 			gtk_dialog_add_buttons(GTK_DIALOG(q), "Replace", GTK_RESPONSE_OK, "Cancel", GTK_RESPONSE_CANCEL, NULL);
 			gtk_dialog_set_default_response(GTK_DIALOG(q), GTK_RESPONSE_CANCEL);
-			gboolean yes = gtk_dialog_run(GTK_DIALOG(q)) == GTK_RESPONSE_OK;
+			gboolean yes = ask_run(GTK_DIALOG(q)) == GTK_RESPONSE_OK;
 			gtk_widget_destroy(q);
 			if (!yes) {
 				free_pw(text);
 				continue;
 			}
 		}
-		int r = kc_set(k, sv, acct, fixed && label ? label : name, text);
+		int r = kc_set(k, sv, acct, stays && label && *label ? label : name, text);
 		free_pw(text);
 		if (r != KC_OK) {
 			say_error(note ? "The note wasn't saved." : "The password wasn't saved.",
@@ -930,6 +1014,8 @@ static void act(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)v; (void)u;
 	const char *n = g_action_get_name(G_ACTION(a));
+	if (asking)
+		return;              /* (a sheet is up: it's answered first) */
 	if (!strcmp(n, "copy-password"))
 		copy_password();
 	else if (!strcmp(n, "delete"))
@@ -1220,6 +1306,7 @@ static void build_window(void)
 	gtk_widget_set_sensitive(p.detail, FALSE);
 	reload();
 	refilter();
+	g_signal_connect(p.win, "notify::is-active", G_CALLBACK(on_active), NULL);
 }
 
 /* The menus (shown in the menu bar), each shortcut given in the menu too. */
@@ -1314,7 +1401,7 @@ static int check_keychain(void)
 		gtk_box_pack_start(GTK_BOX(area), e, FALSE, FALSE, 0);
 		gtk_widget_show_all(d);
 		gtk_widget_grab_focus(e);
-		int r = gtk_dialog_run(GTK_DIALOG(d));
+		int r = ask_run(GTK_DIALOG(d));
 		char *old = g_strdup(gtk_entry_get_text(GTK_ENTRY(e)));
 		wipe_entry(e);
 		gtk_widget_destroy(d);

@@ -24,7 +24,7 @@ ok "it looks for two helpers, and both are installed where it looks" '[ $(wc -l 
 make -s -C "$T/apps/passwords" clean > /dev/null 2>&1
 make -s -C "$T/apps/passwords" CFLAGS="-O1 -g -fsanitize=address,undefined -DCLIPBOARD_SECONDS=8 -DLOCK_AUTH='\"$T/auth\"'" LDFLAGS="-fsanitize=address,undefined" >> "$T/build.log" 2>&1 || { cat "$T/build.log"; exit 1; }
 export HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/home/.local/share" XDG_CONFIG_HOME="$T/home/.config" DISPLAY=$D NO_AT_BRIDGE=1 LC_ALL=C.UTF-8 GTK_THEME=Adwaita ASAN_OPTIONS=detect_leaks=0
-unset DBUS_SESSION_BUS_ADDRESS
+dbus-daemon --session --nofork --print-address=5 5> "$T/bus" > /dev/null 2>&1 & pids+=($!); until [ -s "$T/bus" ]; do sleep .2; done; export DBUS_SESSION_BUS_ADDRESS=$(cat "$T/bus")
 Xvfb "$D" -screen 0 1024x768x24 -nolisten tcp > /dev/null 2>&1 & pids+=($!); sleep 2; xset r off 2> /dev/null    # (a busy machine would repeat keys)
 printf right > "$T/pw"; (trap '' XFSZ; exec "$T/apps/keychain/g4-keychaind" --login < "$T/pw" > "$T/keychaind.log" 2>&1) & KD=$!; pids+=($KD); sleep 2
 K="$T/apps/keychain/g4-keychain"
@@ -35,10 +35,14 @@ to() { local i w; for i in $(seq 80); do w=$(xdotool search --onlyvisible --name
 gone() { local i; for i in $(seq 40); do [ -z "$(xdotool search --onlyvisible --name "^$1\$" 2> /dev/null)" ] && return 0; sleep .25; done; return 1; }
 key() { local k; for k in "$@"; do xdotool key --clearmodifiers "$k"; sleep .3; done; }
 typ() { xdotool type --delay 20 "$1"; sleep .3; }
-to Passwords; key ctrl+n; to "New Password"; typ "https://kiri:hunter2@Example.com/login"; key Tab; typ "kiri@example.org"; key Tab; typ "one two"; key Return; gone "New Password"
+top() { xdotool windowfocus "$(xdotool search --onlyvisible --class g4-passwords | tail -1)"; sleep .4; }
+to Passwords; key ctrl+n; to "New Password"; key Tab Tab; typ "one two"; key shift+Tab shift+Tab
+for a in "https://kiri:hunter2@Example.com/login" "kiri:hunter2@example.com/login" "ftp://kiri:hunter2@example.net" "https://kiri:hun/hunter2@example.org"; do
+	key ctrl+a; typ "$a"; key Return; sleep 1; top; key Escape; to "New Password"; done
+ok "an address with a password in it isn't taken: kept nowhere in the clear" '[ -z "$($K list | grep -v mail)" ] && ! grep -rqa -e hunter2 -e kiri:hun $T/home/.local'
+key ctrl+a; typ "https://Example.com/login"; key Tab; typ "kiri@example.org"; key Return; gone "New Password"
 ok "a website's password, kept by its address" '[ "$($K get web https://example.com kiri@example.org)" = "one two" ]'
 to Passwords; key ctrl+n; to "New Password"; typ "example.com"; key Tab; typ "kiri@example.org"; key Tab; typ "second"; key Return; sleep 1
-ok "...and a password in the address typed is kept nowhere in the clear" '! grep -rqa hunter2 $T/home/.local'
 ok "the same one again: not written over unasked" '[ "$($K get web https://example.com kiri@example.org)" = "one two" ]'
 xdotool windowfocus "$(xdotool search --onlyvisible --class g4-passwords | tail -1)"; key Escape; to "New Password"; key Escape; gone "New Password"
 to Passwords; key ctrl+n; to "New Password"; typ "Garage door"; key Tab Tab Tab space; key alt+w; xdotool key Return; sleep .5
@@ -65,11 +69,24 @@ ok "Show Password, then copied out of its field" 'is sekret2'; ok "...taken off 
 to Passwords; key ctrl+shift+n; to "New Secure Note"; typ "Clip note"; key Tab; typ "Under the pot"; key ctrl+a ctrl+c
 ok "a secure note's text" 'is "Under the pot"'; ok "...the same" 'goes'
 key Escape; gone "New Secure Note"
+# Only the password changed: it stays at its address (each a site whose bare name says less than its address)
+for site in http://192.168.1.1 https://localhost:8443 http://plain.example https://foo.example; do
+	h=${site#*://}; printf old | $K set web $site kiri $h; to Passwords; key ctrl+f ctrl+a; typ "$h"; sleep 1
+	xdotool mousemove 400 195 click --repeat 2 --delay 80 1; sleep 1; top; typ right; key Return
+	[ -n "${SHOT:-}" ] && import -window root "$SHOT-${h%:*}.png"; to "Change Password" && { key Tab Tab ctrl+a; typ new; key Return; gone "Change Password"; }
+	ok "$site: changed, and still at that address" '[ "$($K get web $site kiri)" = new ] && [ "$($K list | grep -c "$h")" = 1 ]'
+done
+to Passwords; key ctrl+f ctrl+a BackSpace ctrl+n; to "New Password"; typ later.example; key Tab Tab; typ s
+$K lock > /dev/null; key Return; sleep 1.5; top; typ right; key Return; sleep 1
+[ -n "$(xdotool search --onlyvisible --name '^New Password$')" ] && { to "New Password"; key Return; }; gone "New Password"
+ok "locked while the sheet was open: asked for the login password, then kept" '[ "$($K get web https://later.example "")" = s ]'
 for i in $(seq 700); do printf x | "$K" set web "https://a-rather-long-name-number-$i.example.org" "someone.or.other@example.org" "a-rather-long-name-number-$i.example.org"; done
 ok "seven hundred more: every one is in the list, once" '[ "$($K list | grep -c a-rather-long)" = 700 ] && [ "$($K list | cut -f1 | sort -u | wc -l)" = "$($K list | wc -l)" ] && [ "$($K list | wc -l)" -ge 704 ]'
 prlimit --pid "$KD" --fsize=0
 to Passwords; key ctrl+n; to "New Password"; typ "full.example"; key Tab Tab; typ "x"; key Return; sleep 1.5
 ok "nothing can be written: its sheet stays, with what was typed" 'kill -0 $KD && [ "$($K status)" = unlocked ] && [ -n "$(xdotool search --onlyvisible --name "^New Password$")" ] && ! $K get web https://full.example "" > /dev/null 2>&1'
+for a in close quit new lock; do gdbus call --session --dest org.g4linux.Passwords --object-path /org/g4linux/Passwords --method org.gtk.Actions.Activate $a '[]' '{}' > /dev/null; done; sleep 2
+ok "Close, Quit, New and Lock from the menu bar wait while a sheet is up" 'kill -0 $APP && [ "$(xdotool search --onlyvisible --name "^New Password$" | wc -l)" = 1 ] && [ "$($K status)" = unlocked ]'
 ok "still running, and nothing for the sanitizers to say" 'kill -0 $APP && ! grep -qE "ERROR|runtime error|CRITICAL" $T/app.log'
 echo "$([ $f = 0 ] && echo all passed || echo "$f failed")   ($T)"
 exit $((f > 0))
