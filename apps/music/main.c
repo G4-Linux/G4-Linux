@@ -2218,6 +2218,8 @@ static GtkWidget *make_empty(void)
 	gtk_box_pack_start(GTK_BOX(in), empty_title, FALSE, FALSE, 0);
 	empty_sub = gtk_label_new("");
 	gtk_label_set_justify(GTK_LABEL(empty_sub), GTK_JUSTIFY_CENTER);
+	gtk_label_set_line_wrap(GTK_LABEL(empty_sub), TRUE);      /* (a long folder's name, or larger text, would make the window wider than the screen) */
+	gtk_label_set_line_wrap_mode(GTK_LABEL(empty_sub), PANGO_WRAP_WORD_CHAR);
 	gtk_style_context_add_class(gtk_widget_get_style_context(empty_sub), "sub");
 	gtk_box_pack_start(GTK_BOX(in), empty_sub, FALSE, FALSE, 0);
 	GtkWidget *bb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
