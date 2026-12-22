@@ -15,7 +15,7 @@
 #   --from-disk      boot the hard disk instead of the CD (after installing)
 #   --minutes N      how long --check waits (default 12)
 #   --iso FILE       another CD image (default out/g4linux.iso)
-#   --mac-burned     the CD image is a disc as macOS burns it (scripts/tests/macos-burn.py):
+#   --mac-burned     the CD image is a disc as macOS can burn it (scripts/tests/macos-burn.py):
 #                    only the HFS+ side, which this firmware can read and starts as a Mac does
 #   --until REGEX    with --check: done as soon as the serial console says REGEX
 #   --until-desktop  with --check: done once the whole desktop is there: its menu bar

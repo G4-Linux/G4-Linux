@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Everything after the package build, in order, stopping at the first failure:
 # the system image, its check, the CD image, then runs of the emulated
-# G4: the live desktop (also from the disc as macOS burns it), an unattended
+# G4: the live desktop (also from the disc as macOS can burn it), an unattended
 # install onto a blank disk, and the installed disk starting by itself (Open
 # Firmware, GRUB, the login window) and logging in.
 # Runs inside the forge VM:
@@ -89,7 +89,7 @@ if step live; then
 fi
 
 if step burned; then
-  # The disc macOS makes of the ISO: only its HFS+ side, in a new partition map, nothing of
+  # The disc macOS can make of the ISO: only its HFS+ side, in a new partition map, nothing of
   # ISO 9660. (Two CDs burned so stopped at GRUB's "unknown filesystem" on a PowerBook.)
   # The whole way to the desktop, then an install from it until the system is being copied.
   burned="$WORK/test-burned-$edition.iso"

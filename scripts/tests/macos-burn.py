@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The disc macOS burns from a G4 Linux ISO, as an image file.
+"""A disc with only a G4 Linux ISO's HFS+ side on it, as macOS can burn it, as an image file.
 
     macos-burn.py ISO OUT
 
-macOS (seen with 26.7, on a CD-R read back) doesn't write the ISO as it is: it writes only
-its HFS+ partition, with a new Apple partition map around it, "DiskImages". Nothing of
-ISO 9660 is left, so a disc that starts only through ISO 9660 doesn't start at all:
+Two discs burned with macOS 26.7 and read back were different:
 
-    2048-byte blocks: the map (1+3), the HFS+ partition from block 4, Apple_Free (4)
-    512-byte blocks:  the map (1+15), the same partition from 16, Apple_Free (16)
+    22 December 2026: only the ISO's HFS+ partition, with a new Apple partition map around
+    it, "DiskImages". Nothing of ISO 9660 is left, so a disc that starts only through
+    ISO 9660 doesn't start at all. That is the disc this makes:
+
+        2048-byte blocks: the map (1+3), the HFS+ partition from block 4, Apple_Free (4)
+        512-byte blocks:  the map (1+15), the same partition from 16, Apple_Free (16)
+
+    23 December 2026 (a DVD-R, "hdiutil burn -speed 4"): the whole ISO, byte for byte.
+
+What decides it isn't known. So a disc is tested in both shapes: the ISO, and this.
 """
 import shutil, struct, sys
 
@@ -62,4 +68,4 @@ with open(out, "wb") as f:
         f.write(data)
         left -= len(data)
     f.write(bytes(4 * 2048))
-print("%s: the HFS+ partition (%d blocks) of %s, as macOS burns it" % (out, blocks, iso))
+print("%s: only the HFS+ partition (%d blocks) of %s, as macOS can burn it" % (out, blocks, iso))

@@ -11,7 +11,7 @@
 # Open Firmware (hold C at the chime) boots GRUB from the CD's HFS+ side;
 # GRUB loads the kernel and the initramfs; the initramfs mounts
 # g4linux/root.sfs. The disc starts in both shapes it is burned in: the ISO as it is, and
-# the one macOS makes of it, which writes only the HFS+ side with a new partition map
+# the one macOS sometimes makes of it, only the HFS+ side with a new partition map
 # around it (scripts/tests/macos-burn.py), no ISO 9660 left. GRUB's own grub-mkrescue runs inside the build root, so
 # the boot loader and its modules always come from the same GRUB.
 # Read whole before it runs, so that editing it during a long build is safe.
