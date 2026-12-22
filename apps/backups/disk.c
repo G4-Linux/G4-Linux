@@ -552,8 +552,11 @@ void disk_detach(void)
 
 int disk_gone(void)
 {
+	struct stat st;
 	if (!attached)
 		return 0;
+	if (TESTING && !stat(P("/disk-gone"), &st))        /* (a disk that's pulled out for a test keeps its size) */
+		return 1;
 	char *size = slurp("/sys/dev/block/%u:%u/size", major(attached), minor(attached));
 	int gone = !size || !strcmp(size, "0");
 	free(size);

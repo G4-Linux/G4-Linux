@@ -1928,6 +1928,44 @@ def t_newface():
     ok(r.st == 0 and open(h + "/.face", "rb").read() == b"old picture", "none chosen: the backup's", (r.st, r.err))
 
 
+def t_checkpulled():
+    """The disk pulled out while what came from it is being read back from the Mac's own: all that had come stays"""
+    fresh_homes(2)
+    u = new_disk(200)
+    os.makedirs(MNT, exist_ok=True)
+    sh("mount", DEV, MNT)
+    want = old_home(MNT + "/hana")
+    for i in range(3000):
+        want["Pictures/%d.raw" % i] = d = rnd.randbytes(9000)
+        put(MNT + "/hana/Pictures/%d.raw" % i, d, 0)
+    sh("umount", MNT)
+    put(ROOT + "/etc/g4linux/setup-pending", b"", 0)
+    home = account("hemi", 1007)
+    gone = ROOT + "/disk-gone"
+    p = subprocess.Popen([ENGINE, "import", "copy", u, "hana", "hemi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"ASAN_OPTIONS": "detect_leaks=0"})
+    try:
+        for l in p.stdout:
+            if l == b"checking\n":
+                break
+        worker = [int(x) for x in sh("pgrep", "-P", str(p.pid), check=False).split()]
+        for w in worker:                           # (it looks for its disk every three seconds: held up for that long, in the middle)
+            os.kill(w, signal.SIGSTOP)
+        put(gone, b"", 0)
+        time.sleep(3.5)
+        for w in worker:
+            os.kill(w, signal.SIGCONT)
+        out, err = p.communicate(timeout=600)
+    finally:
+        if os.path.exists(gone):
+            os.unlink(gone)
+    ok(p.returncode == 5 and b"disconnected" in err, "the disk pulled out as the copies are read back: that's what is said", (p.returncode, out[-300:], err))
+    lost = [n for n, d in want.items() if n.startswith("Pictures/") and (not os.path.isfile(home + "/" + n) or open(home + "/" + n, "rb").read() != d)]
+    ok(not lost, "and none of what had come is taken away", (len(lost), lost[:5]))
+    r = g4("import", "copy", u, "hana", "hemi")
+    ok(r.st == 0, "connected again, it's finished", (r.st, r.out[-300:], r.err))
+    check_copy(home, want, 1007, "and all of it is there")
+
+
 def t_othersource():
     """An import cut short, and then another disk's files, or none"""
     fresh_homes(2)

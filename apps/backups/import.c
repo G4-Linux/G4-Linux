@@ -432,14 +432,16 @@ static int resuming(const char *id, const char *to)
 	return same;
 }
 
-/* Every file rsync says it copied (SUMS), read back from the Mac's disk: the ones that aren't right */
+/* Every file rsync says it copied (SUMS), read back from the Mac's disk: the ones that aren't right. Not 0: it had to stop
+ * (tick) before it had read them all. The file it was at then isn't a bad one, nor are those after it. */
 static int copies_check(int home, FILE *sums, Strs *bad)
 {
 	char *line = NULL;
 	size_t cap = 0;
 	ssize_t n;
+	int x = 0;
 	rewind(sums);
-	while ((n = getline(&line, &cap, sums)) > 0) {
+	while (!x && (n = getline(&line, &cap, sums)) > 0) {
 		unsigned char want[16], got[16];
 		line[n - 1] = 0;
 		if (n < 35 || md5_unhex(line, want) || line[32] != ' ')
@@ -448,13 +450,12 @@ static int copies_check(int home, FILE *sums, Strs *bad)
 		struct stat st;
 		if (fstatat(home, line + 33, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
 			continue;              /* (a link, or not brought: said already) */
-		if (hash_file(home, line + 33, got, NULL, 1) || memcmp(want, got, 16))
+		int wrong = hash_file(home, line + 33, got, NULL, 1) || memcmp(want, got, 16);
+		if (!(x = tick()) && wrong)
 			strs_add(bad, "%s", line + 33);
-		if (stop_asked)
-			break;
 	}
 	free(line);
-	return stop_asked ? -1 : 0;
+	return x;
 }
 
 /* A backup's own list: what's not as it was when it was backed up. (Links to one file are each looked at.) */
@@ -606,8 +607,12 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 	for (int round = 0; round < 2; round++) {
 		strs_free(&bad);
 		bad = (Strs){0};
-		if (copies_check(home, sums, &bad))
-			return X_STOPPED;
+		if (!(r = copies_check(home, sums, &bad)) && bad.n && !round && !disk_reads(&o->disk))
+			r = X_NODISK;          /* (nothing's taken away that can't be copied again) */
+		if (r == X_NODISK)
+			complain("The disk was disconnected before everything was brought.");
+		if (r)
+			return r;
 		if (!bad.n || round)
 			break;
 		int in = memfd_create("again", MFD_CLOEXEC);
