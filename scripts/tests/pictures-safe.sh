@@ -1,13 +1,22 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Pictures' saves: a PDF marked up and a photo cropped, saved over, with the disk "full" (a limit on a file's
-# size), and what the camera wrote kept. Needs a screen (DISPLAY), ffmpeg, exiv2 or python3-pil, mutool or qpdf.
-#   scripts/tests/pictures-safe.sh PATH-TO-g4-pictures
+# size), and what the camera wrote kept. On a screen of its own, with no bus. Needs Xvfb, python3-pil and mutool.
+#   scripts/tests/pictures-safe.sh PATH-TO-g4-pictures       (its pdf.so beside it, or G4_PICTURES_PDF_MODULE)
 set -u
-APP="$1"
+APP="$(realpath "$1")"
+. "$(dirname "$0")/own-procs.sh"
 T="$(mktemp -d "${TMPDIR:-/var/tmp}/pictures-safe.XXXXXX")"
-trap 'rm -rf "$T"' EXIT
-export HOME="$T" XDG_CACHE_HOME="$T/.cache" XDG_CONFIG_HOME="$T/.config" G4_PICTURES_NO_UNIQUE=1 ASAN_OPTIONS=detect_leaks=0
+SCREEN=; trap 'group_stop $SCREEN; rm -rf "${T:?}"' EXIT
+# (The PDF part it was built with: not the installed one's, nor none at all, which only shows as a message.)
+export G4_PICTURES_PDF_MODULE="${G4_PICTURES_PDF_MODULE:-$(dirname "$APP")/pdf.so}" G4_PICTURES_TIMING=1
+[ -f "$G4_PICTURES_PDF_MODULE" ] || { echo "FAIL  no $G4_PICTURES_PDF_MODULE: build Pictures with MuPDF"; exit 1; }
+mkdir -m 700 "$T/run"
+export HOME="$T" XDG_CACHE_HOME="$T/.cache" XDG_CONFIG_HOME="$T/.config" XDG_RUNTIME_DIR="$T/run" DBUS_SESSION_BUS_ADDRESS=disabled:
+export G4_PICTURES_NO_UNIQUE=1 NO_AT_BRIDGE=1 ASAN_OPTIONS=detect_leaks=0
+setsid Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp 5> "$T/display" > /dev/null 2>&1 < /dev/null & SCREEN=$!
+for i in $(seq 300); do [ -s "$T/display" ] && break; sleep .2; done
+export DISPLAY=":$(cat "$T/display")"
 printf '#!/bin/bash\ntrap "" XFSZ; ulimit -f $LIMIT; exec "$@"\n' > "$T/limit.sh"; chmod +x "$T/limit.sh"
 good=0 bad=0
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; good=$((good + 1)); else echo "FAIL  $1: $2, not $3"; bad=$((bad + 1)); fi; }
@@ -39,7 +48,19 @@ im = Image.open(sys.argv[1]); im.load(); e = im.getexif(); r = open(sys.argv[1],
 print("%dx%d" % im.size, e.get(0x10f), e.get(0x132), "way", e.get(0x112), "pictures", r.count(b"\xff\xd8\xff"))
 P
 }
-run() { timeout ${WAIT:-14} "$@" > "$T/log" 2>&1; }
+# Pictures run until it says it has saved, or couldn't, however busy the machine (5 minutes at most)
+run() {
+	local p i
+	: > "$T/log"
+	setsid "$@" > "$T/log" 2>&1 < /dev/null & p=$!
+	for i in $(seq 1500); do
+		[ -n "$(said)" ] && break
+		kill -0 $p 2> /dev/null || break
+		sleep .2
+	done
+	group_stop $p; wait $p 2> /dev/null
+}
+said() { grep -aoE '^g4-pictures: (not )?saved' "$T/log" | tail -1 | cut -d' ' -f2-; }
 sum() { md5sum < "$1" | cut -c1-12; }
 for f in little big; do
 	G4_PICTURES_TEST="markup mk-crop=0.5:0:0.5:1 mk-rect=20:20:200:200 mk-done" run "$APP" "$T/$f.jpg"
@@ -47,13 +68,14 @@ for f in little big; do
 done
 chmod 640 "$T/big.jpg"; was=$(sum "$T/big.jpg"); jwas=$was
 LIMIT=8 G4_PICTURES_TEST="markup mk-rect=20:20:200:200 mk-done" run "$T/limit.sh" "$APP" "$T/big.jpg"
-check "a photo that can't be written: as it was" "$(sum "$T/big.jpg")" "$was"
+check "a photo that can't be written: it says so, and it's as it was" "$(said) $(sum "$T/big.jpg")" "not saved $was"
 G4_PDF_TEST="markup,tool=rect,drag=1:100:100:300:300,save" run "$APP" "$T/book.pdf"
+check "Pictures' PDF part is there" "$(grep -c 'PDF part loaded' "$T/log")" 1
 check "a PDF saved: whole, marked, 4 pages" "$(mutool info "$T/book.pdf" 2>&1 | grep -c '^Pages: 4') $(grep -ac '/Annot' "$T/book.pdf" | sed 's/^[1-9].*/marked/')" "1 marked"
 was=$(sum "$T/book.pdf"); size=$(stat -c %s "$T/book.pdf")
 for l in 4 $((size / 1024)) $((size / 1024 + 1)); do
 	LIMIT=$l G4_PDF_TEST="markup,tool=rect,drag=2:100:100:300:300,drag=3:100:100:200:300,save" run "$T/limit.sh" "$APP" "$T/book.pdf"
-	check "a PDF that can't be written (at $l KB): as it was" "$(sum "$T/book.pdf")" "$was"
+	check "a PDF that can't be written (at $l KB): it says so, and it's as it was" "$(said) $(sum "$T/book.pdf")" "not saved $was"
 done
 G4_PDF_TEST="markup,tool=rect,drag=2:100:100:300:300,drag=3:100:100:200:300,save" run "$APP" "$T/book.pdf"
 check "...and the same marks without the limit are saved" "$([ "$(sum "$T/book.pdf")" != "$was" ] && mutool info "$T/book.pdf" | grep -c '^Pages: 4')" 1
