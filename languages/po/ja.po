@@ -1761,8 +1761,13 @@ msgstr "“%s”の内容はすべて消去されます。"
 
 # unreviewed
 #: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
-msgstr "インストールできるディスクが見つかりませんでした。Macの内蔵ディスクが接続されていることを確認して、もう一度インストーラを開いてください。"
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr "インストールできるディスクが見つかりませんでした。Macの内蔵ディスクが接続されていることを確認して、“やり直す”をクリックしてください。"
+
+# unreviewed
+#: setup/installer.c:785
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
+msgstr "インストーラが調べている間に、接続されているディスクが変わりました。ディスクは今のまま接続しておき、“やり直す”をクリックしてください。"
 
 # unreviewed
 #: setup/installer.c:817

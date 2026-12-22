@@ -11,6 +11,8 @@
 #   olderbig      a 250 GB disk in a Mac whose firmware starts from the first 128 GB only
 #   scsi          a disk on a SCSI card only (the installed system couldn't start from it)
 #   fail          --answers stops with an error half way
+#   changing      the disks change while --probe looks, the first two times; then as blank
+#   none          no disk at all the first time; then as blank
 #   swapped       --answers finds another disk under the chosen one's name
 # --answers checks what g4-install checks (CONFIRM must name the layout, the disk and its ID) and
 # writes what it was told to FAKE_LOG (default /tmp/fake-install.log), without the password.
@@ -29,6 +31,12 @@ probe() {
 	echo "power${T}${FAKE_POWER:-yes}"
 	echo "need${T}8192"
 	echo "system${T}G4 Linux 27 Tasman"
+	case "$scenario" in changing|none)
+		echo x >> "$log.looks"; local looks; looks=$(wc -l < "$log.looks")
+		[ "$scenario" = changing ] && [ "$looks" -le 2 ] && { echo "The disks changed while they were being looked at." >&2; exit 3; }
+		[ "$scenario" = none ] && [ "$looks" = 1 ] && { echo end; return; }
+		scenario=blank ;;
+	esac
 	case "$scenario" in
 		macos-free|fail|swapped)
 			echo "disk${T}/dev/sda${T}80026361856${T}Hitachi HTS541080G9AT00${T}mac${T}20480${T}ata${T}SER-sda:80026361856:1${T}ok"

@@ -1761,8 +1761,13 @@ msgstr "Alles auf „%s“ wird gelöscht."
 
 # unreviewed
 #: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
-msgstr "Es wurde keine Festplatte für die Installation gefunden. Prüfen Sie, ob das interne Laufwerk des Mac angeschlossen ist, und starten Sie das Installationsprogramm erneut."
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr "Es wurde keine Festplatte für die Installation gefunden. Prüfen Sie, ob das interne Laufwerk des Mac angeschlossen ist, und klicken Sie dann auf „Erneut versuchen“."
+
+# unreviewed
+#: setup/installer.c:785
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
+msgstr "Die Festplatten haben sich geändert, während das Installationsprogramm sie untersucht hat. Lassen Sie sie so angeschlossen, wie sie sind, und klicken Sie dann auf „Erneut versuchen“."
 
 # unreviewed
 #: setup/installer.c:817

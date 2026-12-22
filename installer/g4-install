@@ -952,7 +952,7 @@ probe() {
 		sleep 1
 	done
 	echo "The disks changed while they were being looked at." >&2
-	return 1
+	return 3
 }
 probe_disks() {
 	local name size model id label free bytes tran kind dev n rest vol f list halves part

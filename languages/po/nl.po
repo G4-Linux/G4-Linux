@@ -1761,8 +1761,13 @@ msgstr "Alles op ‘%s’ wordt gewist."
 
 # unreviewed
 #: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
-msgstr "Er is geen schijf gevonden om op te installeren. Controleer of de interne schijf van de Mac is aangesloten en start het installatieprogramma opnieuw."
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr "Er is geen schijf gevonden om op te installeren. Controleer of de interne schijf van de Mac is aangesloten en klik op Probeer opnieuw."
+
+# unreviewed
+#: setup/installer.c:785
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
+msgstr "De schijven zijn veranderd terwijl het installatieprogramma ze bekeek. Laat ze aangesloten zoals ze zijn en klik op Probeer opnieuw."
 
 # unreviewed
 #: setup/installer.c:817

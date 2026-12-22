@@ -1110,7 +1110,11 @@ msgid "Everything on “%s” will be erased."
 msgstr ""
 
 #: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr ""
+
+#: setup/installer.c:785
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
 msgstr ""
 
 #: setup/installer.c:817

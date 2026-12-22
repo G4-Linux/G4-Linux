@@ -1761,8 +1761,13 @@ msgstr "Tudo o que está em “%s” será apagado."
 
 # unreviewed
 #: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
-msgstr "Não foi encontrado nenhum disco onde instalar. Verifique se o disco interno do Mac está ligado e volte a abrir o instalador."
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr "Não foi encontrado nenhum disco onde instalar. Verifique se o disco interno do Mac está ligado e clique em Tentar de novo."
+
+# unreviewed
+#: setup/installer.c:785
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
+msgstr "Os discos mudaram enquanto o instalador os examinava. Deixe-os ligados tal como estão e clique em Tentar de novo."
 
 # unreviewed
 #: setup/installer.c:817

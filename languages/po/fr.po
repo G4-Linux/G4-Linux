@@ -1761,8 +1761,13 @@ msgstr "Tout le contenu de « %s » sera effacé."
 
 # unreviewed
 #: setup/installer.c:785
-msgid "No disk was found to install to. Check that the Mac's own drive is connected, then start the installer again."
-msgstr "Aucun disque trouvé pour l’installation. Vérifiez que le disque interne du Mac est connecté, puis relancez le programme d’installation."
+msgid "No disk was found to install to. Check that the Mac's own drive is connected, then click Try Again."
+msgstr "Aucun disque trouvé pour l’installation. Vérifiez que le disque interne du Mac est connecté, puis cliquez sur Réessayer."
+
+# unreviewed
+#: setup/installer.c:785
+msgid "The disks changed while the installer was looking at them. Leave them plugged in as they are, then click Try Again."
+msgstr "Les disques ont changé pendant que le programme d’installation les examinait. Laissez-les branchés tels quels, puis cliquez sur Réessayer."
 
 # unreviewed
 #: setup/installer.c:817

@@ -149,7 +149,7 @@ check "udev's record is of a disk that was there before: its model isn't used" '
 fresh; ( disk_model() { name_of; }; parted() { [ -e "$W/swapped" ] || swap; command parted "$@"; }; probe ) > "$W/out" 2>&1
 check "swapped while the list is made: made again, with the new disk's name and ID" '[ -e "$W/swapped" ] && [ "$(grep -c "^disk" "$W/out")" = 1 ] && grep "^disk" "$W/out" | grep -F "$(disk_id "$DEV")" | cut -f 4 | grep -qx b && tail -n 1 "$W/out" | grep -qx end'
 fresh; ( disk_model() { name_of; }; sleep() { :; }; parted() { if [ "$(name_of)" = a ]; then swap; else losetup -d "$DEV"; command sleep .5; losetup -P "$DEV" "$W/a.img"; fi 2>/dev/null; }; probe; echo "exit $?" ) > "$W/out" 2>&1
-check "changed over and over: no list, and it says so" 'grep -q "disks changed" "$W/out" && grep -q "exit 1" "$W/out" && ! grep -q "^disk\|^end" "$W/out"'
+check "changed over and over: no list, and it says so" 'grep -q "disks changed" "$W/out" && grep -q "exit 3" "$W/out" && ! grep -q "^disk\|^end" "$W/out"'
 # An older Mac's big disk, in that list: which ways of using it would give /home its own partition, and
 # free space the Mac couldn't start from isn't offered.
 fw_line() { [ "$(mib "$1")" -gt "$FW_LINE" ]; }

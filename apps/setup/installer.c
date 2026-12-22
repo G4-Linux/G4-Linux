@@ -76,7 +76,7 @@ static gboolean use_free;       /* the free space beside Mac OS X, else the whol
 
 /* Pages' moving parts */
 static GtkWidget *intro_power, *dest_flow, *dest_info, *dest_free_radio, *dest_erase_radio, *dest_options, *dest_warn,
-	*dest_warn_label, *dest_free_note, *dest_wait, *macos_text, *ready_text, *ready_warn, *inst_bar, *inst_status,
+	*dest_warn_label, *dest_free_note, *dest_wait, *dest_again, *macos_text, *ready_text, *ready_warn, *inst_bar, *inst_status,
 	*inst_remaining, *done_text, *fail_text;
 
 /* The install's progress */
@@ -166,6 +166,8 @@ static void macos_free(MacOs *m)
 
 static void parse_probe(const char *out)
 {
+	if (disks)
+		g_ptr_array_unref(disks);
 	disks = g_ptr_array_new_with_free_func((GDestroyNotify)disk_free);
 	g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
 	gboolean ended = FALSE;
@@ -223,7 +225,7 @@ static void parse_probe(const char *out)
 		} else if (n >= 1 && !strcmp(f[0], "end"))
 			ended = TRUE;
 	}
-	if (!ended) {
+	if (!ended && !probe_failed) {     /* (else it has been said why) */
 		probe_failed = TRUE;
 		g_free(probe_error);
 		probe_error = g_strdup(_("The installer couldn't look at this Mac's disks."));
@@ -231,6 +233,7 @@ static void parse_probe(const char *out)
 }
 
 static void fill_disks(void);
+static void dest_update(void);
 
 static void on_probed(GObject *src, GAsyncResult *res, gpointer u)
 {
@@ -241,7 +244,12 @@ static void on_probed(GObject *src, GAsyncResult *res, gpointer u)
 	    !g_subprocess_get_successful(G_SUBPROCESS(src))) {
 		probe_failed = TRUE;
 		g_free(probe_error);
-		probe_error = err && *err ? g_strdup_printf(_("The installer couldn't look at this Mac's disks: %s"), g_strstrip(err))
+		/* 3: a disk was plugged in or out each time it looked */
+		if (g_subprocess_get_if_exited(G_SUBPROCESS(src)) && g_subprocess_get_exit_status(G_SUBPROCESS(src)) == 3)
+			probe_error = g_strdup(_("The disks changed while the installer was looking at them. Leave them plugged in "
+						 "as they are, then click Try Again."));
+		else
+			probe_error = err && *err ? g_strdup_printf(_("The installer couldn't look at this Mac's disks: %s"), g_strstrip(err))
 					  : g_strdup(_("The installer couldn't look at this Mac's disks."));
 		g_printerr("g4-installer: --probe failed: %s\n", e ? e->message : err ? err : "");
 	}
@@ -263,11 +271,25 @@ static void probe(void)
 					   G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &e);
 	if (!p) {
 		probe_failed = probed = TRUE;
+		g_free(probe_error);
 		probe_error = g_strdup_printf(_("The installer couldn't start: %s"), e->message);
+		fill_disks();
 		return;
 	}
 	g_subprocess_communicate_utf8_async(p, NULL, NULL, on_probed, NULL);
 	g_object_unref(p);
+}
+
+/* The disks once more: none was found, or they couldn't be looked at. */
+static void look_again(GtkButton *b, gpointer u)
+{
+	(void)b;
+	(void)u;
+	probed = probe_failed = FALSE;
+	fill_disks();           /* (the tiles go before the disks they show) */
+	g_clear_pointer(&disks, g_ptr_array_unref);
+	dest_update();
+	probe();
 }
 
 /* ---- The install ---- */
@@ -811,11 +833,14 @@ static void fill_disks(void)
 	gtk_container_foreach(GTK_CONTAINER(dest_flow), destroy_child, NULL);
 	chosen = NULL;
 	gtk_widget_set_visible(dest_wait, !probed || probe_failed || !disks || !disks->len);
-	if (!probed)
+	gtk_widget_set_visible(dest_again, probed && (probe_failed || !disks || !disks->len));
+	if (!probed) {
+		gtk_label_set_text(GTK_LABEL(dest_wait), _("Looking at this Mac's disks…"));
 		return;
+	}
 	if (probe_failed || !disks || !disks->len) {
 		gtk_label_set_text(GTK_LABEL(dest_wait), probe_failed ? probe_error : _("No disk was found to install to. "
-				   "Check that the Mac's own drive is connected, then start the installer again."));
+				   "Check that the Mac's own drive is connected, then click Try Again."));
 		dest_update();
 		return;
 	}
@@ -866,6 +891,11 @@ static GtkWidget *build_dest(void)
 	dest_wait = sui_label(_("Looking at this Mac's disks…"), "gs-note", .5, 56);
 	gtk_widget_set_vexpand(dest_wait, TRUE);
 	gtk_box_pack_start(GTK_BOX(frame), dest_wait, TRUE, TRUE, 0);
+	dest_again = sui_button(_("Try Again"), NULL, G_CALLBACK(look_again), NULL);
+	gtk_widget_set_halign(dest_again, GTK_ALIGN_CENTER);
+	gtk_widget_set_margin_bottom(dest_again, 14);
+	sui_hideable(dest_again);
+	gtk_box_pack_start(GTK_BOX(frame), dest_again, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(frame), dest_flow, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), frame, FALSE, FALSE, 0);
 
@@ -1148,7 +1178,7 @@ static void show_page(int p)
 	if (p == P_LANGUAGE)
 		gtk_widget_grab_focus(GTK_WIDGET(gtk_list_box_get_selected_row(GTK_LIST_BOX(language_list))));
 	else if (p != P_INSTALL)
-		gtk_widget_grab_focus(go_btn);
+		gtk_widget_grab_focus(p == P_DEST && gtk_widget_get_visible(dest_again) ? dest_again : go_btn);
 	/* For the tests' pictures: the page shown, on standard error. */
 	if (g_getenv("G4_SETUP_SAY_PAGE"))
 		g_printerr("page: %s\n", PAGE_ID[p]);

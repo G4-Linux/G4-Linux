@@ -57,6 +57,20 @@ page_is $LOG done 20
 check "Erase and Install (Tab, then Return): CONFIRM=erase /dev/sda" grep -qx 'CONFIRM=erase /dev/sda SER-sda:[0-9]*:1' "$FAKE_LOG"
 stop
 
+for s in changing none; do
+	rm -f "$FAKE_LOG.looks"
+	FAKE_SCENARIO=$s setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+	page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+	import -window root "$T/look-$s.png"
+	[ $s = none ] || { xdotool key Return; sleep 2; }                        # Try Again: it changes once more
+	check "The disks ($s): the installer stays on Select a Destination" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
+	xdotool key Return; sleep 2; import -window root "$T/look-$s-again.png"
+	check "...Return is Try Again, and it looks again" test "$(wc -l < "$FAKE_LOG.looks")" = $([ $s = none ] && echo 2 || echo 3)
+	xdotool key Return
+	check "...then the disks are there, and Return goes on" page_is $LOG ready
+	stop
+done
+
 to_ready fail
 xdotool key Return; sleep 1; xdotool key Return
 page_is $LOG failed 20
