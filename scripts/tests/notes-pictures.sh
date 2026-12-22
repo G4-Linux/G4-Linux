@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Notes keeps every picture that a note has, or may have: with the disk full, with notes.db damaged, gone, or an
-# older one put back; and it doesn't open an empty window over notes that it can't read.
+# older one put back, and when another note that has it is deleted; and it doesn't open an empty window over notes
+# that it can't read.
 #   scripts/tests/notes-pictures.sh        in the forge VM (gcc, GTK 3, SQLite, Xvfb, xdotool, python3); needs no root
 # Everything is in a folder of its own; the full disk is a small one in memory that only this test sees.
 set -u
@@ -61,6 +62,10 @@ home "$W/6"; start "new=a.png" > /dev/null; start "set=1:b.png" "later=2"; start
 is "in two notes, and taken out of one: still there" "$(there)" "$both"
 start "set=2:" "later=2"; start; is "...and taken out of the other: gone" "$(there)" "b.png"
 
+home "$W/8"; start "new=a.png" "gone=1" > /dev/null
+is "in two notes, and one of them deleted for good: still there" "$(there)" "a.png"
+start "gone=2"; is "...and the other too: gone" "$(there)" ""
+
 # ---- Notes itself ----
 mkdir -p "$W/app"; cp -R "$S/apps/notes/." "$W/app/"
 make -s -C "$W/app" CFLAGS="-O1 ${CFLAGS_EXTRA:-}" 2>&1 | grep -E 'warning|error' && no "Notes builds without a warning"
@@ -79,6 +84,21 @@ xdotool windowfocus "$(xdotool search --onlyvisible --pid $P 2>/dev/null | tail 
 for k in $(seq 40); do kill -0 $P 2>/dev/null || break; sleep .25; done
 if kill -0 $P 2>/dev/null; then no "...and ends"; else ok "...and ends"; fi; P=
 is "...and every picture is still there" "$(there)" "$both"
+
+# A note's words and picture copied into a new one with the keys, the first deleted, and its 30 days over.
+export HOME=$W/9 XDG_DATA_HOME=$W/9/share XDG_CONFIG_HOME=$W/9/config XDG_CACHE_HOME=$W/9/cache; N=$XDG_DATA_HOME/g4linux/notes; mkdir -p "$HOME"
+python3 -c 'import sys, gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf as P
+p = P.Pixbuf.new(P.Colorspace.RGB, False, 8, 60, 40); p.fill(0xff8800ff); p.savev(sys.argv[1], "png", [], [])' "$HOME/lake.png"
+touch -d '60 days ago' "$HOME/lake.png"
+G4_NOTES_TEST="new,type=The lake\n,picture=$HOME/lake.png,save" "$W/app/g4-notes" > "$W/log3" 2>&1 < /dev/null & P=$!
+for k in $(seq 60); do grep -q 'test: save' "$W/log3" && break; sleep .25; done; sleep 1
+xdotool windowfocus "$(xdotool search --onlyvisible --pid $P 2>/dev/null | tail -1)"; sleep .5
+for k in ctrl+a ctrl+c ctrl+n ctrl+v; do xdotool key $k; sleep 1; done; sleep 1
+kill $P; wait $P 2>/dev/null; P=
+is "copied into a new note with Notes' own keys: both can be read" "$(start read=1 read=2 | tr '\n' ' ')" "read read "
+is "...with one picture" "$(there | wc -w)" 1; was=$(there)
+start "trash=1:31"; start
+is "...and when the first note's 30 days are over, the second still has it" "$(there)" "$was"
 
 echo "notes-pictures: $pass passed, $fail failed"
 [ $fail = 0 ]

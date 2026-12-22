@@ -478,9 +478,10 @@ static void picture_delete(const char *name)
 	g_unlink(b);
 }
 
+/* (words copied from one note into another take their pictures along: a picture goes with the last note that has it) */
 static void remove_pictures_of(gint64 id)
 {
-	sqlite3_stmt *st = prep("SELECT name FROM pictures WHERE note = ?");
+	sqlite3_stmt *st = prep("SELECT x.name FROM pictures x WHERE x.note = ?1 AND " NO_OTHER_HAS);
 	if (!st)
 		return;
 	sqlite3_bind_int64(st, 1, id);
