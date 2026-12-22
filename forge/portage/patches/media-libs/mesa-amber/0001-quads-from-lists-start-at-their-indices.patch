@@ -1,0 +1,31 @@
+r200 and r100 (Mesa Amber 21.3.9): quads from display lists start at their own indices
+
+render_quads_elts, and render_quad_strip_elts with flat shading, read the index array from
+its beginning and ignored "start", which every other shape adds. Since display lists keep
+their indices after the vertices in the same buffer, start is not 0 there: vertices were
+read as indices, and the triangles were lost. glxgears showed only the insides of its wheels.
+Not a matter of byte order: it should be the same on any computer.
+
+Checked on a Radeon 9200 (RV280, PowerPC, 32 MB): 23 known pictures, read back. Before, the 6
+with quads or flat quad strips in a list were wrong (gears, 25% of the picture); after, those
+6 are right and no other changed. (Read-back itself exchanges green and blue there, another
+fault; allowed for in the comparison.) r100 shares the code and has not been run.
+
+--- a/src/mesa/tnl_dd/t_dd_dmatmp2.h
++++ b/src/mesa/tnl_dd/t_dd_dmatmp2.h
+@@ -822,6 +822,7 @@
+       count -= (count-start) & 1;
+ 
+       if (ctx->Light.ShadeModel == GL_FLAT) {
++	 elts += start;
+ 	 ELT_INIT( GL_TRIANGLES, HW_TRIANGLES );
+ 
+ 	 dmasz = dmasz/6*2;
+@@ -886,6 +887,7 @@
+       /* Adjust for rendering as triangles:
+        */
+       dmasz = dmasz/6*4;
++      elts += start;
+ 
+       for (j = start; j + 3 < count; j += nr ) {
+ 	 nr = MIN2( dmasz, count - j );
