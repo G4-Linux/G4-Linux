@@ -390,11 +390,15 @@ static gboolean on_autosave(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+static gsize attachments_size(Compose *c);
+
+/* Kept after 15 seconds; after two minutes with a megabyte or more attached, which is written again each time (seconds, on
+ * an old disk). Closing, quitting and logging out keep it at once. */
 static void changed(Compose *c)
 {
 	c->dirty = TRUE;
 	if (!c->autosave)
-		c->autosave = g_timeout_add_seconds(15, on_autosave, c);
+		c->autosave = g_timeout_add_seconds(attachments_size(c) < 1000 * 1000 ? 15 : 120, on_autosave, c);
 }
 
 static void delete_draft(Compose *c)

@@ -32,6 +32,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -1466,6 +1467,22 @@ static void spoil_text(const char *path)
 	CHECK(bad > 2, "pages of a long message to spoil (%d)", (int)bad);
 }
 
+/* A big message is written twice (to do, and to show), not more: a draft is kept again and again while it's written. */
+static void t_written_once(Account *a)
+{
+	char *path = g_build_filename(dir_data(), "cache.db-wal", NULL);
+	struct stat was = {0}, now = {0};
+	sql("PRAGMA wal_checkpoint(TRUNCATE)");
+	sql("PRAGMA wal_autocheckpoint=0");
+	stat(path, &was);
+	gint64 id = queue_one(a, "big", "Big", 1000 * 1000);
+	stat(path, &now);
+	int n = count_of(ui_db, "SELECT length(raw) FROM ops ORDER BY id DESC LIMIT 1");
+	CHECK(id && n > 1000 * 1000, "a big message is kept (%d)", n);
+	CHECK(now.st_size - was.st_size < (gint64)n * 5 / 2, "%d bytes to keep, %d written", n, (int)(now.st_size - was.st_size));
+	g_free(path);
+}
+
 static int t_damaged(void)
 {
 	char *av[] = {"localhost", "1", "aroha@g4test.nz"};
@@ -1588,6 +1605,9 @@ static int t_damaged(void)
 		g_free(wal2);
 		g_free(shm);
 	}
+	ui_db = store_open();
+	t_written_once(a);
+	store_close(ui_db);
 	printf("damaged: %d passed, %d failed\n", passes, fails);
 	return fails ? 1 : 0;
 }

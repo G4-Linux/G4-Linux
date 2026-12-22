@@ -1194,12 +1194,20 @@ gint64 store_op_add(sqlite3 *db, Op *o, gint64 show_in, int show_flags)
 	durable(db, TRUE);
 	gint64 id = 0;
 	if (store_begin(db)) {
+		/* (the message goes in with LOCAL, below: the whole of a row that changes is written, and this one can be 20 MB) */
+		GBytes *raw = o->raw;
+		if (show_in)
+			o->raw = NULL;
 		id = insert_op(db, o);
-		if (id && show_in && o->raw) {
-			o->local = add_local(db, show_in, LOCAL_UID + (guint32)(id & 0x0fffffff), show_flags, o->raw);
-			sqlite3_stmt *s = prep(db, "UPDATE ops SET local=? WHERE id=?");
+		o->raw = raw;
+		if (id && show_in && raw) {
+			gsize n;
+			const void *d = g_bytes_get_data(raw, &n);
+			o->local = add_local(db, show_in, LOCAL_UID + (guint32)(id & 0x0fffffff), show_flags, raw);
+			sqlite3_stmt *s = prep(db, "UPDATE ops SET local=?, raw=? WHERE id=?");
 			sqlite3_bind_int64(s, 1, o->local);
-			sqlite3_bind_int64(s, 2, id);
+			sqlite3_bind_blob(s, 2, d ? d : "", (int)n, SQLITE_STATIC);
+			sqlite3_bind_int64(s, 3, id);
 			run(s);
 			sqlite3_finalize(s);
 			if (!o->local)
