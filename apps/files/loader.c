@@ -7,7 +7,9 @@
  * that stay keep their selection, and a burst of changes costs one read.
  */
 #include "files.h"
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include "g4tr.h"
 
@@ -40,16 +42,42 @@ const char *loader_attrs(gboolean remote)
 
 /* ---- Entries ---- */
 
-static gboolean app_trusted(const char *path, guint32 mode)
+static const char *const app_dirs[] = {"/Applications/", "/Applications/Utilities/", "/usr/share/applications/", "/usr/local/share/applications/"};
+
+static gboolean app_installed(const char *path)
 {
-	static const char *dirs[] = {"/Applications/", "/usr/share/applications/", "/usr/local/share/applications/", NULL};
-	for (int i = 0; dirs[i]; i++)
-		if (g_str_has_prefix(path, dirs[i]))
+	for (guint i = 0; i < G_N_ELEMENTS(app_dirs); i++)
+		if (g_str_has_prefix(path, app_dirs[i]))
 			return TRUE;
-	g_autofree char *mine = g_build_filename(g_get_user_data_dir(), "applications", NULL);
-	if (g_str_has_prefix(path, mine))
-		return TRUE;
-	return (mode & 0111) != 0;
+	g_autofree char *mine = g_build_filename(g_get_user_data_dir(), "applications/", NULL);
+	return g_str_has_prefix(path, mine);
+}
+
+/* The launcher at PATH, if it is one of this Mac's programs, else NULL. A launcher says itself
+ * what it is called, what it looks like and what it runs, so one that came in an archive, on a
+ * stick or from a server could call itself a letter. It is taken at its word where programs are
+ * installed, or if it is a link to one there, or a copy: the one of that name there runs just
+ * the same. Any other is shown as the file it is, and asked about when opened (window.c). */
+GDesktopAppInfo *app_of(const char *path)
+{
+	struct stat st;
+	const char *base = strrchr(path, '/');
+	if (!base || !g_str_has_suffix(path, ".desktop") || stat(path, &st) || !S_ISREG(st.st_mode))
+		return NULL;
+	char *real = realpath(path, NULL);
+	gboolean ours = app_installed(path) || (real && app_installed(real));
+	free(real);
+	GDesktopAppInfo *a = g_desktop_app_info_new_from_filename(path);
+	const char *runs = a ? g_app_info_get_commandline(G_APP_INFO(a)) : NULL;
+	for (guint i = 0; !ours && runs && i < G_N_ELEMENTS(app_dirs) && !g_desktop_app_info_has_key(a, "Path"); i++) {
+		g_autofree char *p = g_build_filename(app_dirs[i], base, NULL);
+		GDesktopAppInfo *b = g_desktop_app_info_new_from_filename(p);
+		ours = b && !g_strcmp0(runs, g_app_info_get_commandline(G_APP_INFO(b)));
+		g_clear_object(&b);
+	}
+	if (!ours)
+		g_clear_object(&a);
+	return a;
 }
 
 static gboolean is_ascii(const char *s)
@@ -137,8 +165,8 @@ Entry *entry_new(GFile *dir, GFileInfo *info)
 	     g_content_type_is_a(type, "application/x-sharedlib")))
 		e->exec = 1;
 
-	if (!e->is_dir && path && g_str_has_suffix(base, ".desktop") && app_trusted(path, mode)) {
-		GDesktopAppInfo *a = g_desktop_app_info_new_from_filename(path);
+	if (!e->is_dir && path && g_str_has_suffix(base, ".desktop") && g_file_is_native(e->file)) {
+		GDesktopAppInfo *a = app_of(path);
 		if (a) {
 			e->app = G_APP_INFO(a);
 			e->is_app = 1;

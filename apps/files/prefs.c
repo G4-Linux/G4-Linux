@@ -191,6 +191,8 @@ int entry_label_len(Entry *e)
 	const char *dot = strrchr(e->name, '.');
 	if (!dot || dot == e->name || !dot[1] || strlen(dot) > 8 || strchr(dot, ' '))
 		return n;
+	if (!strcmp(dot, ".desktop"))   /* (a launcher that isn't one of our programs: it may be called "Letter.pdf.desktop") */
+		return n;
 	if (!e->type || !strcmp(e->type, "application/octet-stream"))
 		return n;
 	return (int)(dot - e->name);

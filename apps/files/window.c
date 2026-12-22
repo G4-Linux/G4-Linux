@@ -1330,8 +1330,56 @@ static void open_done(GObject *src, GAsyncResult *res, gpointer p)
 	g_free(c);
 }
 
+static void on_launcher_response(GtkDialog *d, int r, gpointer app)
+{
+	if (r == GTK_RESPONSE_ACCEPT) {
+		GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(GTK_WIDGET(d)));
+		GError *err = NULL;
+		if (!g_app_info_launch(app, NULL, G_APP_LAUNCH_CONTEXT(ctx), &err)) {
+			show_error(gtk_window_get_transient_for(GTK_WINDOW(d)), _("The program couldn’t be opened."), err->message);
+			g_error_free(err);
+		}
+		g_object_unref(ctx);
+	}
+	gtk_widget_destroy(GTK_WIDGET(d));
+}
+
+/* A launcher that isn't one of this Mac's programs (app_of): it is said that it runs something,
+ * and what, and it does only if the person says so. FALSE if E is no such thing. */
+static gboolean ask_launcher(Win *w, Entry *e)
+{
+	const char *path = g_file_peek_path(e->file);
+	if (e->is_dir || !path || !g_str_has_suffix(e->base, ".desktop") ||
+	    !(g_file_info_get_attribute_uint32(e->info, G_FILE_ATTRIBUTE_UNIX_MODE) & 0111) || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
+		return FALSE;
+	GDesktopAppInfo *a = g_desktop_app_info_new_from_filename(path);
+	const char *cmd = a ? g_app_info_get_commandline(G_APP_INFO(a)) : NULL;
+	if (!cmd) {
+		g_clear_object(&a);
+		return FALSE;
+	}
+	char *start = g_utf8_strlen(cmd, -1) > 160 ? g_utf8_substring(cmd, 0, 160) : NULL;
+	char *runs = g_strconcat(start ? start : cmd, start ? "…" : NULL, NULL);
+	g_strdelimit(runs, "\n\r\t", ' ');
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
+					      GTK_BUTTONS_NONE, _("“%s” is a program, not a document. Are you sure you want to open it?"), e->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("It isn’t one of the programs installed on this Mac. Open it only if you "
+						 "know where it came from.\n\nWhat it runs: %s"), runs);
+	gtk_window_set_title(GTK_WINDOW(d), _("Files"));
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(d), _("Open"), GTK_RESPONSE_ACCEPT);
+	message_ready(d, GTK_RESPONSE_CANCEL);
+	g_signal_connect_data(d, "response", G_CALLBACK(on_launcher_response), a, (GClosureNotify)(void *)g_object_unref, 0);
+	gtk_widget_show(d);
+	g_free(start);
+	g_free(runs);
+	return TRUE;
+}
+
 static void open_file(Win *w, Entry *e)
 {
+	if (!e->is_app && ask_launcher(w, e))
+		return;
 	GdkAppLaunchContext *ctx = gdk_display_get_app_launch_context(gtk_widget_get_display(w->window));
 	if (e->is_app) {
 		GError *err = NULL;

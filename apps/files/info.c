@@ -281,8 +281,8 @@ void info_show(GtkWindow *parent, GFile *file)
 	}
 	GDesktopAppInfo *dapp = NULL;
 	const char *path = g_file_peek_path(file);
-	if (path && g_str_has_suffix(path, ".desktop"))
-		dapp = g_desktop_app_info_new_from_filename(path);
+	if (path && g_file_is_native(file))
+		dapp = app_of(path);
 	GIcon *icon = dapp && g_app_info_get_icon(G_APP_INFO(dapp)) ? g_object_ref(g_app_info_get_icon(G_APP_INFO(dapp)))
 		     : dir ? file_place_icon(file, TRUE) : NULL;
 	if (!icon && g_file_info_get_icon(i))

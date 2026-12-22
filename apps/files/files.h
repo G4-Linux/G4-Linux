@@ -123,6 +123,7 @@ void loader_search_done(guint id, GPtrArray *infos, GError *err);  /* search.c's
 const char *loader_attrs(gboolean remote);
 void entry_free(Entry *e);
 Entry *entry_new(GFile *dir, GFileInfo *info);
+GDesktopAppInfo *app_of(const char *path);
 void entries_set_tags(GFile *file, guint8 tags);    /* every row showing it, at once */
 
 /* ---- Searches: Recents and the tags, places made of files from all over home ---- */
