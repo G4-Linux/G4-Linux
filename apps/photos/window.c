@@ -1295,6 +1295,19 @@ static void rebuild_sidebar(void)
 	select_current();
 }
 
+/* "New Album…" was chosen. (Not while the list box is still at it: the rows are made again when there's a new
+ * album, and it would go on with one that's gone.) */
+static guint album_soon;
+
+static gboolean new_album_now(gpointer u)
+{
+	(void)u;
+	album_soon = 0;
+	new_album(FALSE);
+	select_current();
+	return G_SOURCE_REMOVE;
+}
+
 static void on_side(GtkListBox *l, GtkListBoxRow *row, gpointer u)
 {
 	(void)l; (void)u;
@@ -1304,7 +1317,8 @@ static void on_side(GtkListBox *l, GtkListBoxRow *row, gpointer u)
 	if (!r)
 		return;
 	if (r->src == S_ALBUM && r->album == -1) {
-		new_album(FALSE);
+		if (!album_soon)
+			album_soon = g_idle_add_full(G_PRIORITY_HIGH_IDLE, new_album_now, NULL, NULL);
 		return;
 	}
 	source = r->src;

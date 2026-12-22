@@ -1,0 +1,50 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A row, a panel or a window that goes while something still uses it. Each program is built with the address
+# sanitizer, which here also fills what's given back (GTK, which isn't built with it, finds that too), and is worked
+# with real clicks and keys by hands.c. Each has a home, a bus and a screen of its own. In the build VM:
+#   scripts/tests/still-in-use.sh [photos]
+set -u
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
+W=$(mktemp -d "${TMPDIR:-/var/tmp}/still-in-use.XXXXXX")
+X= B= pass=0 fail=0
+trap 'for p in $B $X; do kill "$p" 2>/dev/null; done; [ -n "${KEEP:-}" ] && echo "kept: $W" || rm -rf "${W:?}"' EXIT
+ok() { pass=$((pass + 1)); echo "ok   $1"; }
+no() { fail=$((fail + 1)); echo "FAIL $1"; }
+want() { case " $groups " in *" $1 "*) ;; *) return 1 ;; esac; }
+groups=${*:-photos}
+
+mkdir -p "$W/apps" "$W/bin"
+gcc -Wall -Wextra -O1 -fPIC -shared $(pkg-config --cflags gtk+-3.0) -o "$W/hands.so" "$SRC/scripts/tests/hands.c" $(pkg-config --libs gtk+-3.0) -lX11 -lXtst || exit 1
+exec 5> "$W/display"; Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp -noreset > "$W/xvfb.log" 2>&1 < /dev/null 5>&5 & X=$!
+exec 5>&-; for _ in $(seq 100); do [ -s "$W/display" ] && break; sleep .1; done
+export DISPLAY=:$(cat "$W/display") PATH=$W/bin:$PATH GDK_BACKEND=x11 GTK_THEME=Adwaita NO_AT_BRIDGE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 GSETTINGS_BACKEND=memory \
+	ASAN_OPTIONS=detect_leaks=0:exitcode=77:max_free_fill_size=65536:free_fill_byte=165
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME WAYLAND_DISPLAY LANGUAGE
+# (a bus that starts nothing of the VM's: no portals, which take seconds and leave a mount behind)
+cat > "$W/bus.conf" <<C
+<busconfig><type>session</type><listen>unix:path=$W/bus</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+C
+dbus-daemon --config-file="$W/bus.conf" --nofork > "$W/bus.log" 2>&1 < /dev/null & B=$!
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$W/bus
+
+build() { cp -R "$SRC/shell" "$W/" 2>/dev/null; cp -R "$SRC/apps/$1" "$W/apps/" && make -s -j${JOBS:-3} -C "$W/apps/$1" CFLAGS="-O1 -g -fsanitize=address -fno-omit-frame-pointer" LDFLAGS=-fsanitize=address > "$W/$1.build" 2>&1 || { tail -5 "$W/$1.build"; no "$1 builds"; return 1; }; }
+home() { export HOME=$W/home-$1 XDG_RUNTIME_DIR=$W/run-$1; mkdir -p "$HOME/Pictures" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"; mkdir -p "$HOME/.config/gtk-3.0"; printf '[Settings]\ngtk-enable-animations = false\n' > "$HOME/.config/gtk-3.0/settings.ini"; }
+hands() {       # NAME STEPS PROGRAM ARGS...: the program is still there after the steps
+	local n=$1 s=$2 r; shift 2
+	HANDS=$s GTK_MODULES=$W/hands.so timeout -k 5 120 "$@" > "$W/log" 2>&1 < /dev/null; r=$?
+	if [ $r = 0 ] && grep -q '^hands: done' "$W/log" && ! grep -q AddressSanitizer "$W/log"; then ok "$n"; else
+		no "$n (ended with $r after: $(grep '^hands:' "$W/log" | tail -1))"; grep -m1 -A9 'ERROR: AddressSanitizer' "$W/log" | cut -c1-140; fi
+}
+
+# A new album makes the side bar's rows again: not while the list is still at the row that was clicked
+if want photos && build photos; then
+	home photos
+	hands "Photos: New Album… from the side bar, then the arrow keys" $'row New Album\nwait 1\ntype trip\nkey Return\nwait 1\nkey Down\nkey Up\nkey Up\nwait 1' "$W/apps/photos/g4-photos"
+	n=$(python3 -c "import sqlite3; print(sqlite3.connect('$HOME/.local/share/g4linux/photos/library.db').execute('SELECT count(*) FROM albums').fetchone()[0])")
+	[ "$n" = 1 ] && ok "...and there's one album" || no "...and there's one album (there are $n)"
+fi
+
+echo "still-in-use: $pass passed, $fail failed"
+[ "$fail" = 0 ]
