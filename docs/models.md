@@ -60,7 +60,7 @@ and the first mini "internal tmds", aluminium PowerBooks and the late mini "exte
 
 | Model id | Trackpad | Fan controller | Keyboard light | Sound | Wi-Fi | FireWire | Sleep in the kernel's table |
 |---|---|---|---|---|---|---|---|
-| PowerBook3,2 | ADB | none (PMU) † | no | snd-powermac, Tumbler (TAS3001) | original AirPort (Lucent): no driver | 400 | may sleep; aty128fb would say it can wake, once it binds (to-test 0015) |
+| PowerBook3,2 | ADB | none (PMU) † | no | snd-powermac, Tumbler (TAS3001) | original AirPort (Lucent): no driver | 400 | may sleep, but isn't offered it: aty128fb (linux/0014) says it can wake only with aty128fb.pmac_sleep=1, untried |
 | PowerBook3,3 | ADB | none (PMU) † | no | snd-powermac, Tumbler (TAS3001) | original AirPort: no driver | 400 | may sleep |
 | PowerBook3,4 | ADB | none (PMU) † | no | snd-powermac (TAS) † | original AirPort: no driver | 400 | may sleep |
 | PowerBook3,5 | ADB | none (PMU) † | no | snd-powermac (TAS) † | original AirPort: no driver | 400 | may sleep |
@@ -219,10 +219,10 @@ pbbuttonsd's `TPMode=drag` said (tap, and drag after a tap).
 
 ### A tester's jittery pointer (12-inch 1.5 GHz, PowerBook6,8)
 
-What they saw: the pointer "a bit jittery", a "dither" that came back after every start of G4
-Linux, but not under Sorbet Leopard (Mac OS X 10.5) on the same Mac; worse since the
-top case was off (new fan, re-pasted CPU and GPU, an mSATA caddy). It ran hot ("it has really
-exercised my replacement fan").
+What they saw: the pointer shook slightly, again after every start of G4
+Linux, but not under the Mac's other system; worse since the
+top case was off (new fan, re-pasted CPU and GPU, an mSATA caddy). It ran hot, with
+the new fan working hard.
 
 What the driver does (appletouch.c, 7.3.9): each report is two rows of capacitive sensors;
 the driver keeps each sensor's change since the finger came down, counts fingers by the
@@ -292,15 +292,15 @@ No Apple document gives the numbers, and a search found no Darwin source for the
 PowerBooks' fan control. What there is:
 - The driver's author (Colin Leroy, 2004): Mac OS X starts the fans "same as us (+/- 4
   degrees)".
-- A 12-inch 1.5 GHz (PowerBook6,8) owner, 2007: "without the therm_adt746x module, fan
-  management seems to be exactly like under OS X": that is, Mac OS X leaves the chip as
+- A 12-inch 1.5 GHz (PowerBook6,8) owner, 2007, found the fans
+  behaved the same under Mac OS X and under Linux without therm_adt746x: that is, Mac OS X leaves the chip as
   Open Firmware set it up. Under Mac OS X that CPU topped out at about 69°C; under Linux
-  without the module, 76°C; and "when the CPU temp stays above 70-72 Celsius for some time
-  the Powerbook just stops hard".
-- A 15-inch 1.67 GHz owner with iStat Menus, under Mac OS X: fans at 0 rpm "until my
-  computer gets to 60 C", then both fast, off again at about 40°C ("all or nothing").
-- A tester, with G4FanControl on a 15-inch 1.5 GHz: "The Apple default temps
-  for the fans to fully kick in": 75°C CPU underside, 76°C CPU top, 82°C power supply.
+  without the module, 76°C; and the Mac cut
+  out if the CPU stayed a little above 70°C for long.
+- A 15-inch 1.67 GHz owner with iStat Menus, under Mac OS X: fans still
+  up to 60°C, then both fast, and off again at about 40°C, with nothing in between.
+- A tester, with G4FanControl on a 15-inch 1.5 GHz, read Apple's
+  settings for full fan speed: 75°C CPU underside, 76°C CPU top, 82°C power supply.
 - On the 15- and 17-inch the two "fans" are the left and right exhaust, and the sensor the
   driver calls the GPU's is the power supply's or the north bridge's (debian-powerpc,
   2004); the iBooks have one fan.
@@ -358,8 +358,13 @@ then set so that the driver starts where Tmin says.
 
 ### What to do
 
-1. **Today:** GRUB's Graphics menu, "Safe graphics": Open Firmware's own
-   picture on the DVI screen (no 3D, no effects).
+1. **Meanwhile:** GRUB's Graphics menu, "Safe graphics": Open Firmware's own
+   picture on the DVI screen (no 3D, no effects). This file used to say it worked today.
+   That was assumed: no real Mac has been seen running it, and up to 2026.12.5 it can't
+   where Open Firmware leaves the screen at 8 bits per pixel, as in every report so far
+   (X asks offb for 32 bits, offb can't change, X stops). Fixed by kernel 0013 (a known
+   palette) and xf86-video-fbdev 0001 (32 bits drawn, dithered to 8); to be confirmed on
+   a real Mac.
 2. **Patch 10 (boot menu):** a "Mac mini: a DVI screen that stays dark" entry in the CD's
    Graphics submenu, and on installed Macs only when the model is PowerMac10,x
    (41_g4linux): `video=DVI-I-1:D radeon.tv=0`. It cures the case where the digital
@@ -391,7 +396,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 
 | Chip (models) | Kernel driver | X driver | 3D | Effects at the built-in screen | Effects default: today, proposed |
 |---|---|---|---|---|---|
-| Rage 128 M3 (3,2) | offb today (aty128fb doesn't bind on 7.3.9; to-test 0015 fixes it, binds in QEMU) | fbdev on /dev/fb0 | software only | none: 8 MB, and the compositor stops on a software renderer | off; stays off |
+| Rage 128 M3 (3,2) | offb today (aty128fb doesn't bind on 7.3.9; linux/0014 fixes it, binds in QEMU) | fbdev on /dev/fb0 | software only | none: 8 MB, and the compositor stops on a software renderer | off; stays off |
 | Radeon M6 RV100 (3,3) | radeon | radeon, DRI2 | Mesa Amber r100 | none: 16 MB at 1152x768 | off; stays off |
 | Radeon 7500 RV200 (3,4) | radeon | radeon, DRI2 | Amber r100 | all (32 MB; needs 20) | off; off until a tester |
 | Radeon 9000 RV250 (3,5) | radeon | radeon, DRI2 | Amber r200 | all (32 MB; needs 25 at 1280x854) | off; off until a tester |
@@ -406,13 +411,13 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   the way this file first said. aty128fb is built in, but on 7.3.9 it never binds to any
   Rage 128: it treats `pcim_request_region()`'s 0 (success) as a failure ("cannot reserve
   frame buffer memory"), so the Mac stays on Open Firmware's offb (the desktop-graphics
-  builder found it in QEMU's mac99 with a Rage 128 Pro; the fix is to-test 0015, which
+  builder found it in QEMU's mac99 with a Rage 128 Pro; the fix is linux/0014, whose first part
   binds there: built as a module on the release kernel, it took over from offb, claimed
   both BARs ("aty128fb FB" and "aty128fb MMIO" in /proc/iomem) and fb0 became "ATY Rage128"
   at 1024x768; a real Rage 128 Mac still has to confirm it). X is on
   fbdev on /dev/fb0 either way (g4-graphics now sends an unbound Rage 128 there too);
   gpu_proven trusts only the GeForce FX, and g4-compositor exits on a software renderer
-  ("no OpenGL hardware"). Until 0015, the 3,2 has no aty128fb backlight (its brightness
+  ("no OpenGL hardware"). Before 0014, the 3,2 has no aty128fb backlight (its brightness
   keys) and no aty128fb sleep path. xf86-video-r128 stays an opt-in trial.
 - **Patch 40 (every Radeon before the 9500): the family from the PCI id.** g4-graphics
   learns a Radeon's family from the kernel's "initializing kernel modesetting" line. If
@@ -424,7 +429,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 
 | Chips (Macs) | Kernel driver | X driver | 3D | Effects by default |
 |---|---|---|---|---|
-| Rage 128, Rage 128 Pro, Mobility M3 (Titanium 3,2, Cube, Power Mac G4 PCI and 3,1-3,3, Xserve) | aty128fb with to-test 0015 (offb today) | fbdev on /dev/fb0 | software only | never: 8-16 MB, no hardware GL |
+| Rage 128, Rage 128 Pro, Mobility M3 (Titanium 3,2, Cube, Power Mac G4 PCI and 3,1-3,3, Xserve) | aty128fb with linux/0014 (offb before) | fbdev on /dev/fb0 | software only | never: 8-16 MB, no hardware GL |
 | GeForce2 MX, GeForce4 MX/Go, GeForce3, GeForce4 Ti: NV11, NV17, NV18, NV20, NV25, NV28 (iMac G4 4,2/4,5/6,1, the 2002 eMac, GeForce Power Macs, PowerBook 6,1 and 5,1) | nouveau (our 0005-0009 cover them; NV17+ use nv17_fence, NV11 nv10_fence's CPU polling) | nouveau (EXA, DRI2) | Mesa Amber nouveau_vieux, with forge/portage/to-test/media-libs/mesa-amber/0001 (big-endian colours: ABGR before it) | off until a tester confirms; textures and viewport capped at 2048, so a wide dual-head desktop can't composite |
 | GeForce FX 5200 Ultra, NV34 (iMac G4 6,3, Power Mac upgrades) | nouveau | nouveau, DRI3 | today's Mesa nv30 | on (gpu_proven's 10de:03xx), full at 64-128 MB |
 | Radeon 7000/7500/8500/9000/9200: r100, r200 (eMac 2003/2004, QuickSilver, the Mirrored Drive Doors' 9000 Pro, Titanium 3,3-3,5, mini, iBook) | radeon | radeon, DRI2 | Amber r100/r200 | off; on once a tester measures 30 fps at the built-in size; also capped at 2048 |
@@ -442,7 +447,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   backlight.
 - **Laptop backlights:** the NV17 6,1 and 5,1 use "mnca", the GPU's PMC 0x10f0 through our
   linux/0001, so only with nouveau bound (Safe graphics has no brightness keys); the
-  Titanium 3,2 aty128fb's "ati" (needs 0015); the 3,3-3,5 radeon's legacy encoder; only
+  Titanium 3,2 aty128fb's "ati" (needs 0014); the 3,3-3,5 radeon's legacy encoder; only
   "pmu"-type Macs use pmubl, which works with any graphics driver.
 
 - **AGP.** Every Radeon runs `radeon.agpmode=-1` (PCI GART). radeon-compositing.md's plan
@@ -504,7 +509,7 @@ the Mac, except where it says so and the owner agrees.
 
 Per family, also:
 - **Mac mini:** section 4's DVI steps, if the owner has a digital screen and time.
-- **Titanium:** on the 3,2, `cat /sys/class/graphics/fb0/name` ("ATY Rage128" with 0015,
+- **Titanium:** on the 3,2, `cat /sys/class/graphics/fb0/name` ("ATY Rage128" with 0014,
   "OFfb" without) and no "cannot reserve" in dmesg, then the brightness keys; on the
   3,3-3,5, radeon with Amber; Wi-Fi by USB adapter or Ethernet only; `/sys/power/mem_sleep`
   read, never tried.
@@ -513,7 +518,7 @@ Per family, also:
 - **iBook G4 2004 (4.8.7f1):** the Boot ROM version (`BootROM-version` in the facts), and
   whether the CD started without the Open Firmware workaround.
 - **By graphics chip** (the desktop-graphics builder's list, minutes 2 to 4):
-  - Rage 128: `/sys/class/graphics/fb0/name` "ATY Rage128" (with 0015), not "OFfb";
+  - Rage 128: `/sys/class/graphics/fb0/name` "ATY Rage128" (with 0014), not "OFfb";
     no "cannot reserve" in dmesg; `fbset -i` for the depth (the console at 8 bpp is
     aty128fb's default, not a fault: X sets its own depth).
   - NV1x/NV2x: dmesg's "NVIDIA NV1x/NV2x" and DCB lines; `glxinfo -B` renderer
@@ -830,10 +835,8 @@ Where G4 Linux said it was for the G4 laptops only (`git grep -i laptop`, 18 Dec
   (module_pmac.c: TPMode, LMU through i2c-dev).
 - GRUB 2.16: grub-core/kern/ieee1275/cmain.c, init.c, lib/ieee1275/relocator.c.
 - debian-powerpc: 2004/10 msg00417 (Colin Leroy, Michael Schmitz: fans), 2004/09 msg00401
-  (exhaust fans, sensor placement), 2005/04 msg00581, 2007/05 msg00174 (12" 1.5 GHz, fans
+  (exhaust fans, sensor placement), 2005/04 msg00581, 2007/05 (a 12-inch's fans
   without the module), 2007/09 msg00119 (Mac mini DVI and X's radeon driver), 2015/05
   msg00073 (a mini's "Connector Table: 7 (mini internal tmds)").
-- MacRumors: G4 Linux's thread, "PowerBook G4 15"
-  getting hot" (iStat, fans from 60°C), "PowerBook G4 slow fans" (G4FanControl
-  readings).
+- MacRumors: G4 Linux's thread, and owners' threads on fans and heat.
 - GitHub discussion #2 (the iBook G4's Open Firmware error).
