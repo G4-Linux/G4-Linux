@@ -11,6 +11,7 @@
 #   bin/forge run scripts/tests/full-run.sh --cd     the CD edition (out/g4linux-cd.iso)
 #   bin/forge run scripts/tests/full-run.sh --public the public edition a release carries (out/g4linux-public.iso)
 #   ... --from iso|live|burned|install|disk   start at that step
+#   ... --to STEP                                 stop after that step
 #
 # Screenshots go to out/screens/EDITION-STEP/, logs to out/logs/full-run-*.
 # Read whole before it runs, so that editing it during a long build is safe.
@@ -20,12 +21,13 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 
-edition=full; from=image
+edition=full; from=image; to=disk
 while [ $# -gt 0 ]; do
   case "$1" in
     --cd) edition=cd ;;
     --public) edition=public ;;
     --from) from="$2"; shift ;;
+    --to) to="$2"; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -44,11 +46,14 @@ export G4_ISO="$ROOT/$iso"
 disk="$WORK/test-disk-$edition.img"
 logs="$ROOT/out/logs"; mkdir -p "$logs"
 case "$from" in image|iso|live|burned|install|disk) ;; *) echo "--from: one of image iso live burned install disk" >&2; exit 2 ;; esac
-started=0
+case "$to" in image|iso|live|burned|install|disk) ;; *) echo "--to: one of image iso live burned install disk" >&2; exit 2 ;; esac
+started=0; ended=0
 
 step() {   # step NAME: true when NAME is to run (from --from on)
   [ "$1" = "$from" ] && started=1
-  [ "$started" = 1 ] || { echo "== $1: skipped"; return 1; }
+  local run=$started; [ "$ended" = 0 ] || run=0
+  [ "$1" = "$to" ] && ended=1
+  [ "$run" = 1 ] || { echo "== $1: skipped"; return 1; }
   echo "== $1 ($(date +%H:%M))"
 }
 keep_screens() {   # keep_screens STEP: move the emulator's screenshots aside
@@ -59,9 +64,7 @@ keep_screens() {   # keep_screens STEP: move the emulator's screenshots aside
   echo "   screenshots: out/screens/$edition-$1/ ($(ls "$d" | wc -l))"
 }
 fail() { echo "FAILED at $1: see $2"; exit 1; }
-desktop_up() {   # true when the last picture is X's: it takes the emulator's 1280x800, the start-up screen the firmware's size
-  [ "$(identify -format %wx%h "$(ls "$ROOT"/out/screens/cd-*.png | tail -n 1)" 2>/dev/null)" = 1280x800 ]
-}
+desktop_up() { grep -qE "^== (DESKTOP UP|PASS)" "$1"; }   # qemu-cd.sh's word: the menu bar and the Dock were there
 
 if step image; then
   "$ROOT/forge/image.sh" > "$logs/full-run-$edition-image.log" 2>&1 || fail image "out/logs/full-run-$edition-image.log"
@@ -77,9 +80,9 @@ fi
 
 if step live; then
   # The whole way, as on the PowerBook: Open Firmware, GRUB, the live desktop.
-  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --minutes 15 > "$logs/full-run-$edition-live.log" 2>&1
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$iso" --until-desktop --minutes 45 > "$logs/full-run-$edition-live.log" 2>&1
   grep -E "^== " "$logs/full-run-$edition-live.log" | sed 's/^/   /'
-  up=no; desktop_up && up=yes
+  up=no; desktop_up "$logs/full-run-$edition-live.log" && up=yes
   keep_screens live
   [ "$up" = yes ] || fail live "out/screens/$edition-live: the desktop did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-live.log" && fail live "out/logs/full-run-$edition-live.log"
@@ -92,9 +95,9 @@ if step burned; then
   burned="$WORK/test-burned-$edition.iso"
   python3 "$ROOT/scripts/tests/macos-burn.py" "$G4_ISO" "$burned" | sed 's/^/   /'
   [ "${PIPESTATUS[0]}" = 0 ] || fail burned "the lines above"
-  "$ROOT/scripts/qemu-cd.sh" --check --iso "$burned" --mac-burned --minutes 15 > "$logs/full-run-$edition-burned.log" 2>&1
+  "$ROOT/scripts/qemu-cd.sh" --check --iso "$burned" --mac-burned --until-desktop --minutes 45 > "$logs/full-run-$edition-burned.log" 2>&1
   grep -E "^== " "$logs/full-run-$edition-burned.log" | sed 's/^/   /'
-  up=no; desktop_up && up=yes
+  up=no; desktop_up "$logs/full-run-$edition-burned.log" && up=yes
   keep_screens burned
   [ "$up" = yes ] || fail burned "out/screens/$edition-burned: the desktop did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-burned.log" && fail burned "out/logs/full-run-$edition-burned.log"
@@ -124,11 +127,11 @@ fi
 
 if step disk; then
   # The installed disk on its own, then logging in as the test account.
-  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 15 --login g4linux --after 10 > "$logs/full-run-$edition-disk.log" 2>&1
+  "$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$disk" --minutes 45 --login g4linux --after 30 > "$logs/full-run-$edition-disk.log" 2>&1
   grep -E "^== |login:" "$logs/full-run-$edition-disk.log" | tail -n 4 | sed 's/^/   /'
-  up=no; desktop_up && up=yes
+  up=no; desktop_up "$logs/full-run-$edition-disk.log" && up=yes
   keep_screens disk
-  [ "$up" = yes ] || fail disk "out/screens/$edition-disk: the login window did not come up"
+  [ "$up" = yes ] || fail disk "out/screens/$edition-disk: the desktop after the login did not come up"
   grep -qE "^== (FAILED|EXITED)" "$logs/full-run-$edition-disk.log" && fail disk "out/logs/full-run-$edition-disk.log"
   # Logging in reached a session, not only the login window: g4-dm's own log, on the disk.
   # (In 2026-12 every login there went back to the login window, and the screen alone passed.)

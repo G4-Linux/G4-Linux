@@ -18,9 +18,13 @@
 #   --mac-burned     the CD image is a disc as macOS burns it (scripts/tests/macos-burn.py):
 #                    only the HFS+ side, which this firmware can read and starts as a Mac does
 #   --until REGEX    with --check: done as soon as the serial console says REGEX
+#   --until-desktop  with --check: done once the whole desktop is there: its menu bar
+#                    and its Dock, in four pictures running
 #   --login PASSWORD with --check, after start-up: type PASSWORD into the login
-#                    window, then photograph the desktop that follows
-#   --after N        ...for N minutes (default 4)
+#                    window (up for three minutes, or the time is up), go through a new
+#                    account's Setup Assistant, and photograph what follows until its
+#                    menu bar and Dock are there too
+#   --after N        ...for N minutes at most (default 30): without them by then it FAILED
 #
 # The emulated machine has the PowerBook's 1.25 GB of memory (G4_QEMU_MEM=MB: another
 # amount) and its 1024x768 screen.
@@ -32,7 +36,7 @@ ISO="$ROOT/out/g4linux.iso"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 INITRD="$WORK/live/initramfs.xz"
 
-check=0; direct=0; burned=0; until_re=""; append=""; disk=""; from_disk=0; minutes=12; login_pw=""; after=4
+check=0; direct=0; burned=0; until_re=""; until_x=0; up=0; append=""; disk=""; from_disk=0; minutes=12; login_pw=""; after=30
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
@@ -40,7 +44,8 @@ while [ $# -gt 0 ]; do
     --append) append="$2"; shift ;;
     --mac-burned) burned=1 ;;
     --until) until_re="$2"; shift ;;
-    --login) login_pw="$2"; shift ;;
+    --until-desktop) until_x=1 ;;
+    --login) login_pw="$2"; until_x=1; shift ;;
     --after) after="$2"; shift ;;
     --disk) disk="$2"; shift ;;
     --from-disk) from_disk=1 ;;
@@ -127,8 +132,41 @@ type_text() {
   done
 }
 
+# desktop_drawn PICTURE: the menu bar (a light strip across the top) and the Dock (lighter than the
+# wallpaper well to its left, with icons' colours: an installed Mac's Dock begins at x=324, the live
+# disc's at 457). Wallpaper and a window alone aren't a desktop.
+desktop_drawn() {
+  python3 - "$1" <<'PY'
+import sys
+from PIL import Image, ImageStat
+im = Image.open(sys.argv[1]).convert("RGB"); w, h = im.size
+if (w, h) != (1280, 800): sys.exit(1)
+bar = im.crop((0, 2, w, 19)).convert("L"); light = sum(bar.histogram()[200:]) / (w * 17)
+def mean(box): return ImageStat.Stat(im.crop(box).convert("L")).mean[0]
+dock = im.crop((470, 755, 810, 795)); sat = dock.convert("HSV").split()[1].histogram()
+vivid = sum(sat[150:]) / (340 * 40); beside = mean((200, 755, 315, 795))
+print(f"bar {light:.2f} dock {mean((470, 755, 810, 795)):.0f} beside {beside:.0f} vivid {vivid:.2f}")
+sys.exit(not (light > 0.85 and mean((470, 755, 810, 795)) > beside + 25 and vivid > 0.10))
+PY
+}
+# assistant_up PICTURE: the Setup Assistant's blue button, at the bottom right of its window (a first
+# login's pages: appearance, wallpaper, Help Improve G4 Linux, Get Started; Return goes on from each).
+assistant_up() {
+  python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+if im.size != (1280, 800): sys.exit(1)
+px = list(im.crop((914, 658, 1024, 682)).getdata())
+blue = sum(1 for r, g, b in px if r < 70 and 90 < g < 160 and b > 200) / len(px)
+print(f"blue {blue:.2f}"); sys.exit(not blue > 0.5)
+PY
+}
+key_shift() { echo "sendkey shift" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || true; }   # (wakes a display that sleeps)
+
 start=$(date +%s); n=0; verdict=TIMEOUT
 while :; do
+  [ "$until_x" = 0 ] || key_shift
   sleep 30; n=$((n + 1))
   elapsed=$(( $(date +%s) - start ))
   kill -0 "$qpid" 2>/dev/null || { verdict=EXITED; break; }
@@ -136,11 +174,19 @@ while :; do
   if grep -qE "Kernel panic|rescue shell" "$LOG"; then verdict=FAILED; break; fi
   if grep -q "login:" "$LOG"; then verdict=PASS; shot "cd-$(printf %02d $n)-login"; break; fi
   if [ -n "$until_re" ] && grep -aqE "$until_re" "$LOG"; then verdict="PASS ($until_re)"; break; fi
+  if [ "$until_x" != 0 ]; then
+    pic="$SHOTS/cd-$(printf %02d $n).png"; ok=0
+    # (The login window: thousands of colours, the start-up screens a few hundred.)
+    if [ -n "$login_pw" ]; then colours=$(identify -format %k "$pic" 2>/dev/null || true); [ "${colours:-0}" -le 5000 ] || ok=1
+    else ! desktop_drawn "$pic" >/dev/null 2>&1 || ok=1; fi
+    if [ "$ok" = 1 ]; then up=$((up + 1)); else up=0; fi
+    [ "$up" -lt $([ -n "$login_pw" ] && echo 6 || echo 4) ] || { verdict="DESKTOP UP"; [ -z "$login_pw" ] || verdict="LOGIN WINDOW UP"; break; }
+  fi
   [ "$elapsed" -ge $((minutes * 60)) ] && break
 done
 # A quiet start-up shows no login prompt on the serial console: try the login
 # window anyway once the time is up, unless the machine stopped.
-if { [ "$verdict" = PASS ] || [ "$verdict" = TIMEOUT ]; } && [ -n "$login_pw" ]; then
+if { [ "$verdict" = PASS ] || [ "$verdict" = TIMEOUT ] || [ "$verdict" = "LOGIN WINDOW UP" ]; } && [ -n "$login_pw" ]; then
   # The login window comes up a little after the console's login prompt.
   [ "$verdict" = PASS ] && sleep 150
   shot "cd-login-window"
@@ -152,8 +198,20 @@ if { [ "$verdict" = PASS ] || [ "$verdict" = TIMEOUT ]; } && [ -n "$login_pw" ];
   sleep 1; shot "cd-login-clicked"
   type_text "$login_pw"; sleep 1; shot "cd-login-typed"
   echo "sendkey ret" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1
-  for t in $(seq 1 "$after"); do sleep 60; shot "cd-desktop-$t"; done
-  echo "== logged in: look at out/screens/cd-desktop-*.png =="
+  up=0
+  for t in $(seq 1 $((after * 2))); do
+    key_shift; sleep 28; shot "cd-desktop-$(printf %02d "$t")"
+    kill -0 "$qpid" 2>/dev/null || { verdict=EXITED; break; }
+    pic="$SHOTS/cd-desktop-$(printf %02d "$t").png"
+    if desktop_drawn "$pic"; then up=$((up + 1)); else up=0; fi
+    if assistant_up "$pic" >/dev/null 2>&1; then
+      echo "   the Setup Assistant is up: Return"; echo "sendkey ret" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || true
+    fi
+    [ "$up" -lt 4 ] || break
+  done
+  if [ "$up" -ge 4 ]; then verdict="PASS (logged in, the desktop complete)"
+  elif [ "$verdict" != EXITED ]; then verdict="FAILED: no complete desktop $after minutes after the login"; fi
+  echo "== after the login: look at out/screens/cd-desktop-*.png =="
 fi
 echo "== $verdict after $(( $(date +%s) - start ))s (emulated) =="
 grep -E "^g4linux|g4-live|g4-install|Welcome to|login:" "$LOG" | tail -20 || true
