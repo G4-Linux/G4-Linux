@@ -410,6 +410,7 @@ terminal-window notebook > header { background-color: @g4_window; }
 .g4-segmented > button:checked label, .g4-segmented > button:checked image { color: #ffffff; }
 .g4-segmented > button:checked + button { border-left-color: @g4_segment_on; }
 .g4-segmented > button:disabled label { color: @g4_toolbar_off; }
+.g4-segmented > button:checked:disabled label, .g4-segmented > button:checked:disabled image { color: mix(@g4_segment_on, #ffffff, 0.55); }
 
 /* Search fields: rounded rects with the magnifier, in the toolbar white (Light); in a sidebar a grey well */
 .g4-toolbar entry.search, entry.g4-search, .g4-sidebar entry.search {
