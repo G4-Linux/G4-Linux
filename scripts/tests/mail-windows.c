@@ -26,6 +26,13 @@ static const char PLAIN[] =
 	"From: Mere Ngata <mere@example.org>\r\nTo: ana@g4test.nz\r\nSubject: Kia ora\r\nDate: Mon, 21 Dec 2026 09:00:00 +1300\r\n"
 	"Message-ID: <plain1@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe words of the message.\r\n";
 
+static const char INVITE[] =
+	"From: Mere Ngata <mere@example.org>\r\nTo: ana@g4test.nz\r\nSubject: Dinner\r\nDate: Mon, 21 Dec 2026 10:00:00 +1300\r\n"
+	"Message-ID: <invite1@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/calendar; method=REQUEST; charset=utf-8\r\n\r\n"
+	"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//y//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:dinner-1\r\nDTSTAMP:20261221T000000Z\r\n"
+	"DTSTART:20270110T060000Z\r\nDTEND:20270110T080000Z\r\nSUMMARY:Dinner\r\nORGANIZER;CN=Mere Ngata:mailto:mere@example.org\r\n"
+	"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:ana@g4test.nz\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
 static void sql(sqlite3 *db, const char *q)
 {
 	char *e = NULL;
@@ -74,6 +81,7 @@ static void seed(void)
 		"(1,'a1','INBOX','Inbox','/',1,7,10,2),(2,'a1','Drafts','Drafts','/',2,7,10,0),(3,'a1','Sent','Sent','/',3,7,10,0),"
 		"(4,'a1','Trash','Trash','/',5,7,10,0),(5,'a2','INBOX','Inbox','/',1,7,10,0),(6,'a2','Drafts','Drafts','/',2,7,10,0)");
 	a_message(db, 1, "Kia ora", PLAIN);
+	a_message(db, 2, "Dinner", INVITE);
 	store_close(db);
 }
 
@@ -174,6 +182,21 @@ static GtkWidget *window_with(const char *action, const char *label)
 }
 
 static GtkWidget *prefs(void) { return window_with(NULL, "Signatures"); }
+static GtkWidget *letter(void) { return window_with("send", NULL); }
+
+static gboolean act_now(gpointer w)
+{
+	g_action_group_activate_action(w, g_object_steal_data(w, "act"), NULL);
+	g_object_unref(w);
+	return G_SOURCE_REMOVE;
+}
+
+/* A window's action, as the menu bar asks for it: whatever is in front. */
+static void menu(void *w, const char *action)
+{
+	g_object_set_data(w, "act", (gpointer)action);
+	g_idle_add(act_now, g_object_ref(w));
+}
 
 static void send_something(void)
 {
@@ -227,12 +250,70 @@ static int s_remove(int n)
 	return DONE;
 }
 
+/* What g4-calendar's stand-in has done. */
+static gboolean said_to(const char *what)
+{
+	char *p = g_build_filename(g_get_home_dir(), "calendar.log", NULL), *t = NULL;
+	g_file_get_contents(p, &t, NULL, NULL);
+	gboolean yes = t && strstr(t, what);
+	g_free(t);
+	g_free(p);
+	return yes;
+}
+
+/* Accept, and the window closed at once: the calendar is still being changed (g4-calendar's stand-in takes its time). */
+static int s_answer(int n)
+{
+	switch (n) {
+	case 0:
+		window_select_message(2);
+		return 1;
+	case 1:
+		if (!press(main_window, "Accept"))
+			return 1;
+		return 2;
+	case 2:
+		menu(main_window, "close");
+	}
+	return ENDS;
+}
+
+static void s_answer_after(void)
+{
+	for (int i = 0; i < 100 && !said_to("accepted"); i++)
+		g_usleep(100000);
+	check(said_to("accepted"), "the calendar has it accepted");
+	check(count(TO_SEND) == 1, "and the answer to the organizer is in the Outbox");
+}
+
+/* The mail window closed while Calendar is asked what an invitation is; a letter is still open. */
+static int s_look(int n)
+{
+	static int waited;
+	switch (n) {
+	case 0:
+		compose_new(accounts->pdata[0], "mailto:someone@example.org", NULL);
+		window_select_message(2);
+		return 1;
+	case 1:
+		menu(main_window, "close");
+		return 2;
+	case 2:
+		if (main_window || !said_to("looked") || ++waited < 20)
+			return 2;
+		check(letter() != NULL, "the window closed while an invitation is looked at: Mail goes on");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
 	void (*after)(void);
 } SCENARIOS[] = {
 	{"remove", s_remove, NULL},
+	{"answer", s_answer, s_answer_after},
+	{"look", s_look, NULL},
 };
 static guint now;
 

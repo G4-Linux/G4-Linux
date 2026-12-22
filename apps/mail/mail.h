@@ -621,6 +621,7 @@ typedef struct Invite Invite;
 Invite *invite_new(void);
 GtkWidget *invite_widget(Invite *v);
 void invite_show(Invite *v, Message *parsed, const Msg *m, const char *acct);   /* (parsed NULL: none) */
+gboolean invite_answering(void);        /* an answer isn't in the calendar and the Outbox yet */
 
 /* ---- compose.c ---- */
 typedef enum { C_NEW, C_REPLY, C_REPLY_ALL, C_FORWARD, C_DRAFT } ComposeKind;

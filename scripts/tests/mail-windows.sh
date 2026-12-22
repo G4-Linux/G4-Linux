@@ -15,6 +15,16 @@ F="-std=gnu11 -Wall -Wextra -I. -I../keychain -DHAVE_KEYCHAIN $(pkg-config --cfl
 cc $C $F '-DMAIL_OAUTH_CONF="/nowhere"' -Dmain=mail_main -c -o main-test.o main.c &&
 	cc $C $F -o mail-windows $S/scripts/tests/mail-windows.c $(ls *.o | grep -vE '^(main|test|bar-test)\.o$') $(pkg-config --libs $P) -lm || exit 1
 
+cat > $W/bin/g4-calendar <<'E'
+#!/bin/bash
+# as slow as it can be on an old Mac
+cat > /dev/null
+case "$1" in
+--invitation) sleep .5; printf 'method\trequest\nuid\tdinner-1\ntitle\tDinner\nwhen\tSunday\nstart\t1799560800\norganizer\tmere@example.org\norganizer-name\tMere Ngata\nme\tana@g4test.nz\nstate\tnew\n'; echo looked >> ~/calendar.log ;;
+--answer=*) sleep 1.5; echo "$1" >> ~/calendar.log; printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n' ;;
+esac
+E
+chmod 755 $W/bin/g4-calendar
 Xvfb -displayfd 5 -screen 0 1024x768x24 -nolisten tcp 5> $W/display > /dev/null 2>&1 & X=$!
 for _ in $(seq 100); do [ -s $W/display ] && break; sleep .1; done
 export DISPLAY=:$(cat $W/display) PATH=$W/bin:$PATH GDK_BACKEND=x11 G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 LC_ALL=C.UTF-8 TZ=Pacific/Auckland ASAN_OPTIONS=detect_leaks=0

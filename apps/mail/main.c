@@ -379,10 +379,10 @@ static gboolean quit_when_done(gpointer u)
 {
 	static int waited;
 	(void)u;
-	/* a message on its way has a minute; drafts, copies and marks, a few seconds (they're kept, and done the
-	 * next time, if the server is slow) */
+	/* a message on its way has a minute, and so has the answer to an invitation; drafts, copies and marks, a few
+	 * seconds (they're kept, and done the next time, if the server is slow) */
 	waited++;
-	if ((sync_sending() && waited < 60 * 4) || (sync_busy() && waited < 5 * 4))
+	if (((sync_sending() || invite_answering()) && waited < 60 * 4) || (sync_busy() && waited < 5 * 4))
 		return G_SOURCE_CONTINUE;
 	g_application_quit(G_APPLICATION(app));
 	return G_SOURCE_REMOVE;
@@ -421,12 +421,24 @@ static void on_window_removed(GtkApplication *ga, GtkWindow *w, gpointer u)
 		mail_quit();
 }
 
-/* (logging out, or shutting down: what's being written is kept, and no questions) */
+static gboolean quit_when_answered(gpointer u)
+{
+	static int waited;
+	(void)u;
+	if (invite_answering() && ++waited < 30)
+		return G_SOURCE_CONTINUE;
+	g_application_quit(G_APPLICATION(app));
+	return G_SOURCE_REMOVE;
+}
+
+/* (logging out, or shutting down: what's being written is kept, and no questions; an invitation's answer that Calendar
+ * has in hand has three seconds to get to the Outbox) */
 static gboolean on_term(gpointer u)
 {
 	(void)u;
 	compose_save_all();
-	g_application_quit(G_APPLICATION(app));
+	if (quit_when_answered(NULL))
+		g_timeout_add(100, quit_when_answered, NULL);
 	return G_SOURCE_REMOVE;
 }
 

@@ -234,8 +234,14 @@ static gboolean send_reply(Ask *q, const char *ics, GError **err)
 	return ok;
 }
 
+static int answering;
+
+gboolean invite_answering(void) { return answering > 0; }
+
 static void ask_free(Ask *q)
 {
+	if (q->how)
+		answering--;
 	if (q->said)
 		g_hash_table_unref(q->said);
 	g_bytes_unref(q->part);
@@ -312,6 +318,8 @@ static void ask(Invite *v, const char *how)
 		q->v = v;
 		q->serial = v->serial;
 		q->how = g_strdup(how);
+		if (how)
+			answering++;
 		q->said = v->said ? g_hash_table_ref(v->said) : NULL;
 		q->acct = g_strdup(v->acct);
 		q->msg = v->msg;
@@ -361,6 +369,13 @@ static GtkWidget *a_label(GtkWidget *box, const char *cls)
 	return l;
 }
 
+/* (the window's gone: Calendar may still be busy, and what it says has nowhere to be shown) */
+static void on_bar_destroy(GtkWidget *w, gpointer v)
+{
+	(void)w;
+	((Invite *)v)->serial++;
+}
+
 Invite *invite_new(void)
 {
 	Invite *v = g_new0(Invite, 1);
@@ -378,6 +393,7 @@ Invite *invite_new(void)
 	gtk_widget_show_all(v->bar);
 	gtk_widget_set_no_show_all(v->bar, TRUE);
 	gtk_widget_hide(v->bar);
+	g_signal_connect(v->bar, "destroy", G_CALLBACK(on_bar_destroy), v);
 	return v;
 }
 
