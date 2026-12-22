@@ -360,7 +360,8 @@ static gboolean make_signature(Markup *m)
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	SigPad p = {g_array_new(FALSE, FALSE, sizeof(MkPt)), FALSE};
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);   /* (round the buttons too) */
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
 	GtkWidget *l = gtk_label_new("Sign your name on the trackpad, with the button held, above the line.");
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	GtkWidget *pad = gtk_drawing_area_new();
@@ -858,7 +859,8 @@ static void ask_text(Markup *m, int page, double x, double y)
 	gtk_entry_set_width_chars(GTK_ENTRY(e), 32);
 	gtk_entry_set_placeholder_text(GTK_ENTRY(e), "Type the words to put here");
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-	gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
 	gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0);
 	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), box);
 	gtk_widget_show_all(box);

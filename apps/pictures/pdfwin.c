@@ -733,7 +733,8 @@ static void on_opened(gpointer data, int pages, double pw, double ph, const char
 							   "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, NULL);
 		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-		gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+		gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);   /* (round the buttons too) */
+		gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
 		g_autofree char *what = g_strdup_printf(error ? "%s Try again:" : "“%s” is protected by a password:",
 							error ? error : w->name);
 		GtkWidget *l = gtk_label_new(what);

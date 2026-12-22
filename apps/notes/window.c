@@ -96,7 +96,8 @@ static char *ask_name(const char *title, const char *label, const char *initial,
 						   _("_Cancel"), GTK_RESPONSE_CANCEL, ok, GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 14);   /* (round the buttons too) */
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
 	GtkWidget *l = gtk_label_new(label);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	GtkWidget *e = gtk_entry_new();

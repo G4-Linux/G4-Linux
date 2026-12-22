@@ -731,7 +731,8 @@ static void on_hot_corners(GtkButton *b, gpointer u)
 	GtkWidget *grid = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
-	gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 16);   /* (round the button too) */
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
 	GtkWidget *screen = gtk_drawing_area_new();
 	gtk_widget_set_size_request(screen, 180, 112);
 	g_signal_connect(screen, "draw", G_CALLBACK(draw_little_screen), NULL);

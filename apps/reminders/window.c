@@ -1091,7 +1091,8 @@ static gboolean ask_list(const char *title, const char *ok, char **name, char **
 	gtk_entry_set_activates_default(GTK_ENTRY(d.entry), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(d.entry), 26);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-	gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), 14);   /* (round the buttons too) */
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), 12);
 	GtkWidget *l = gtk_label_new("Name:");
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);

@@ -1663,12 +1663,13 @@ void setup_account_sheet(GtkWindow *parent)
 	gtk_window_set_default_size(GTK_WINDOW(s->dlg), 480, 470);
 	add_class(s->dlg, "g4mail-aux");
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(s->dlg));
+	gtk_container_set_border_width(GTK_CONTAINER(area), 18);   /* (round the buttons too) */
+	gtk_box_set_spacing(GTK_BOX(area), 12);
 	s->stack = gtk_stack_new();
 	gtk_box_pack_start(GTK_BOX(area), s->stack, TRUE, TRUE, 0);
 
 	/* the providers */
 	GtkWidget *pv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	gtk_container_set_border_width(GTK_CONTAINER(pv), 16);
 	GtkWidget *ph = gtk_label_new(_("Choose a Mail account provider…"));
 	add_class(ph, "big");
 	gtk_label_set_xalign(GTK_LABEL(ph), 0);
@@ -1700,7 +1701,6 @@ void setup_account_sheet(GtkWindow *parent)
 
 	/* the form */
 	GtkWidget *fv = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	gtk_container_set_border_width(GTK_CONTAINER(fv), 16);
 	GtkWidget *fh = gtk_label_new(_("Add a Mail Account"));
 	add_class(fh, "big");
 	gtk_label_set_xalign(GTK_LABEL(fh), 0);

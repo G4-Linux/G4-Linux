@@ -2116,7 +2116,7 @@ static void box_sheet(Folder *f, const char *acct, gint64 in)
 	GtkWidget *g = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(g), 10);
 	gtk_grid_set_column_spacing(GTK_GRID(g), 8);
-	gtk_container_set_border_width(GTK_CONTAINER(g), 18);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 18);   /* (round the buttons too) */
 	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), g);
 	int y = 0, chosen = -1;
 	if (!f) {

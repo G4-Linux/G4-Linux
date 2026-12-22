@@ -234,7 +234,8 @@ static void mk_size(gpointer data)
 	GtkWidget *g = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(g), 8);
 	gtk_grid_set_column_spacing(GTK_GRID(g), 8);
-	gtk_container_set_border_width(GTK_CONTAINER(g), 14);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), 14);   /* (round the buttons too) */
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(d))), 12);
 	GtkWidget *sw = gtk_spin_button_new_with_range(1, 20000, 1), *sh = gtk_spin_button_new_with_range(1, 20000, 1);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(sw), im->cur_w);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(sh), im->cur_h);

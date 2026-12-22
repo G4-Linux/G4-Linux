@@ -1392,7 +1392,8 @@ static void cmd_goto(Doc *d)
 						     _("_Cancel"), GTK_RESPONSE_CANCEL, _("_Go"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_ACCEPT);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	g_object_set(box, "margin", 12, NULL);
+	gtk_container_set_border_width(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), 14);   /* (round the buttons too) */
+	gtk_box_set_spacing(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), 12);
 	int lines = gtk_text_buffer_get_line_count(tb(d));
 	g_autofree char *label = g_strdup_printf(_("Line (1 to %d):"), lines);
 	GtkWidget *entry = gtk_entry_new();
