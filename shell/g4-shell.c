@@ -652,11 +652,100 @@ static void learn(const char *path, GKeyFile *k)
 	g_hash_table_insert(known, prog, it);
 }
 
+/* Every .desktop file installed, by the four things a window's class may match, best
+ * first: "w:" the class it gives itself (StartupWMClass), "i:" its file's name
+ * ("org.remmina.Remmina"), "l:" the last part of that, "p:" the program it runs. All are
+ * read once, the first time /Applications has no answer (on a G4 that's slow), and again
+ * only after a program is installed or removed. */
+static GHashTable *app_infos;
+
+/* A program installed or removed: read them again, once a window asks. */
+static void on_apps_changed(GAppInfoMonitor *m, gpointer u)
+{
+	(void)m; (void)u;
+	g_clear_pointer(&known, g_hash_table_unref);
+	g_clear_pointer(&app_infos, g_hash_table_unref);
+}
+
+/* (Called before either table is first read.) */
+static void apps_watch(void)
+{
+	static GAppInfoMonitor *mon;
+	if (mon)
+		return;
+	mon = g_app_info_monitor_get();
+	g_signal_connect(mon, "changed", G_CALLBACK(on_apps_changed), NULL);
+}
+
+static void app_info_note(const char *by, const char *what, GDesktopAppInfo *d)
+{
+	if (!what || !*what)
+		return;
+	g_autofree char *low = g_ascii_strdown(what, -1);
+	char *key = g_strconcat(by, low, NULL);
+	if (g_hash_table_contains(app_infos, key))
+		g_free(key);
+	else
+		g_hash_table_insert(app_infos, key, g_object_ref(d));
+}
+
+static const char *last_part(const char *s)
+{
+	const char *dot = strrchr(s, '.');
+	return dot && dot[1] ? dot + 1 : s;
+}
+
+static void app_infos_read(void)
+{
+	apps_watch();
+	app_infos = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+	GList *all = g_app_info_get_all();
+	for (GList *l = all; l; l = l->next) {
+		if (!G_IS_DESKTOP_APP_INFO(l->data))
+			continue;
+		GDesktopAppInfo *d = l->data;
+		app_info_note("w:", g_desktop_app_info_get_startup_wm_class(d), d);
+		if (!g_app_info_should_show(l->data))   /* (helpers: "Remmina Connect") */
+			continue;
+		g_autofree char *id = g_strdup(g_app_info_get_id(l->data));
+		if (id && g_str_has_suffix(id, ".desktop"))
+			id[strlen(id) - strlen(".desktop")] = 0;
+		app_info_note("i:", id, d);
+		app_info_note("l:", id ? last_part(id) : NULL, d);
+		/* (A program run in Terminal has Terminal's window.) */
+		g_autofree char *prog = program_of(g_app_info_get_commandline(l->data));
+		if (prog && strcmp(prog, "g4-terminal") && strcmp(prog, "xfce4-terminal"))
+			app_info_note("p:", prog, d);
+	}
+	g_list_free_full(all, g_object_unref);
+}
+
+/* The .desktop file for a window's class or name, or NULL. (The table's own.) */
+static GDesktopAppInfo *app_info_find(const char *rname, const char *class)
+{
+	if (!app_infos)
+		app_infos_read();
+	static const char *const how[] = {"w:", "i:", "l:", "p:"};
+	const char *by[] = {class, rname};
+	for (guint h = 0; h < G_N_ELEMENTS(how); h++)
+		for (guint i = 0; i < G_N_ELEMENTS(by); i++) {
+			if (!by[i] || !*by[i])
+				continue;
+			g_autofree char *low = g_ascii_strdown(how[h][0] == 'l' ? last_part(by[i]) : by[i], -1);
+			g_autofree char *key = g_strconcat(how[h], low, NULL);
+			GDesktopAppInfo *d = g_hash_table_lookup(app_infos, key);
+			if (d)
+				return d;
+		}
+	return NULL;
+}
+
 static Known *known_for(const char *name, const char *class)
 {
 	if (!known) {
 		known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)known_free);
 		each_launcher(learn);
+		apps_watch();
 	}
 	const char *by[] = {name, class};
 	for (guint i = 0; i < G_N_ELEMENTS(by); i++) {
@@ -671,7 +760,19 @@ static Known *known_for(const char *name, const char *class)
 		if (k)
 			return k;
 	}
-	return NULL;
+	/* Not by its program: a wrapper runs it, or it isn't in Applications yet. */
+	GDesktopAppInfo *d = app_info_find(name, class);
+	if (!d)
+		return NULL;
+	g_autofree char *key = g_strdup_printf("file:%s", g_app_info_get_id(G_APP_INFO(d)));
+	Known *k = g_hash_table_lookup(known, key);
+	if (!k) {
+		k = g_new0(Known, 1);
+		k->name = g_strdup(g_app_info_get_name(G_APP_INFO(d)));
+		k->icon = g_desktop_app_info_get_string(d, "Icon");
+		g_hash_table_insert(known, g_steal_pointer(&key), k);
+	}
+	return k;
 }
 
 /* The file browser shows a launcher's name, and runs it without asking, once
@@ -3961,44 +4062,13 @@ static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, cons
 	return m;
 }
 
-/* The program's .desktop file, by its windows' class (StartupWMClass, else its name).
- * Found once for each class (every launcher is read to find it: too slow on a G4 to do
- * each time the menu opens), then kept, found or not. */
-static GHashTable *app_infos;
-static void app_info_unref(gpointer p) { if (p) g_object_unref(p); }
-
-static GDesktopAppInfo *app_info_find(const char *rname, const char *class);
+/* The .desktop file of a window's program (see app_info_find), or NULL. */
 static GDesktopAppInfo *app_info_for(Window w)
 {
 	g_autofree char *rname = NULL, *class = NULL;
 	window_class(w, &rname, &class);
-	if (!class && !rname)
-		return NULL;
-	if (!app_infos)
-		app_infos = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, app_info_unref);
-	g_autofree char *key = g_strconcat(class ? class : "", "\n", rname ? rname : "", NULL);
-	gpointer found;
-	if (!g_hash_table_lookup_extended(app_infos, key, NULL, &found)) {
-		found = app_info_find(rname, class);
-		g_hash_table_insert(app_infos, g_strdup(key), found);
-	}
-	return found ? g_object_ref(found) : NULL;
-}
-
-static GDesktopAppInfo *app_info_find(const char *rname, const char *class)
-{
-	GList *all = g_app_info_get_all();
-	GDesktopAppInfo *found = NULL;
-	for (GList *l = all; l && !found; l = l->next) {
-		if (!G_IS_DESKTOP_APP_INFO(l->data))
-			continue;
-		GDesktopAppInfo *d = l->data;
-		const char *wm = g_desktop_app_info_get_startup_wm_class(d);
-		if (wm && ((class && !g_ascii_strcasecmp(wm, class)) || (rname && !g_ascii_strcasecmp(wm, rname))))
-			found = g_object_ref(d);
-	}
-	g_list_free_full(all, g_object_unref);
-	return found;
+	GDesktopAppInfo *d = app_info_find(rname, class);
+	return d ? g_object_ref(d) : NULL;
 }
 
 static void on_app_prefs(GtkMenuItem *m, gpointer u)
@@ -5149,9 +5219,13 @@ static void update_active(void)
 		const char *name = it ? it->name : NULL;
 		if (!name) {
 			class = g_strdup(facts_for(a)->class);
-			if (class && class[0])
+			Known *k = known_for(facts_for(a)->name, class);
+			if (k && k->name)
+				name = k->name;
+			else if (class && class[0])
 				class[0] = g_ascii_toupper(class[0]);
-			name = class ? class : "Program";
+			if (!name)
+				name = class ? class : "Program";
 		}
 		gtk_label_set_text(GTK_LABEL(app_label), name);
 		gtk_widget_show(app_item);
