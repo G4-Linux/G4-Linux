@@ -1,0 +1,129 @@
+G4 Linux: hfsplus says which files have a resource fork, and lists whole names.
+
+Old Mac programs and fonts keep their contents in a file's resource fork, which this
+driver doesn't show at all: a copy lacks it, and nothing can tell. The fork is now
+listed as osx.com.apple.ResourceFork, the name a Mac gives it, and getxattr() without a
+buffer says how long it is. Its contents can't be read this way (EOPNOTSUPP), nor can it
+be set or removed.
+
+Two faults in the same list: every name lost its last letter
+("osx.com.apple.FinderInf"), so that none could be read by the name listed; and a file
+with no entry in the attributes file lost its Finder info from the list.
+
+scripts/tests/hfsplus-forks.sh tests it on an image made by a Mac.
+--- a/fs/hfsplus/xattr.c
++++ b/fs/hfsplus/xattr.c
+@@ -21,6 +21,9 @@
+ 	NULL
+ };
+ 
++/* A file's resource fork, by the name a Mac gives it as an attribute. */
++#define HFSPLUS_XATTR_RSRC_NAME	"com.apple.ResourceFork"
++
+ static int strcmp_xattr_finder_info(const char *name)
+ {
+ 	if (name) {
+@@ -515,7 +518,7 @@
+ 	memset(buffer, 0, name_len);
+ 
+ 	if (!is_known_namespace(xattr_name)) {
+-		len = scnprintf(buffer, name_len + XATTR_MAC_OSX_PREFIX_LEN,
++		len = scnprintf(buffer, name_len + XATTR_MAC_OSX_PREFIX_LEN + 1,
+ 				 "%s%s", XATTR_MAC_OSX_PREFIX, xattr_name);
+ 	} else {
+ 		len = strscpy(buffer, xattr_name, name_len + 1);
+@@ -609,6 +612,35 @@
+ 	return res;
+ }
+ 
++/*
++ * How long a file's resource fork is; 0 if it has none. Nothing else shows that
++ * it is there: its contents can't be read here.
++ */
++static ssize_t hfsplus_rsrc_size(struct inode *inode)
++{
++	struct hfs_find_data fd;
++	__be64 size = 0;
++	int err;
++
++	if (!S_ISREG(inode->i_mode))
++		return 0;
++
++	err = hfs_find_init(HFSPLUS_SB(inode->i_sb)->cat_tree, &fd);
++	if (err)
++		return err;
++	err = hfsplus_find_cat(inode->i_sb, inode->i_ino, &fd);
++	if (!err && (fd.entrylength < sizeof(struct hfsplus_cat_file) ||
++		     hfs_bnode_read_u16(fd.bnode, fd.entryoffset) != HFSPLUS_FILE))
++		err = -EIO;
++	if (!err)
++		hfs_bnode_read(fd.bnode, &size, fd.entryoffset +
++			       offsetof(struct hfsplus_cat_file,
++					rsrc_fork.total_size), sizeof(size));
++	hfs_find_exit(&fd);
++
++	return err ? err : min_t(u64, be64_to_cpu(size), INT_MAX);
++}
++
+ ssize_t __hfsplus_getxattr(struct inode *inode, const char *name,
+ 			 void *value, size_t size)
+ {
+@@ -625,6 +657,13 @@
+ 	if (!strcmp_xattr_finder_info(name))
+ 		return hfsplus_getxattr_finder_info(inode, value, size);
+ 
++	if (!strcmp(name, HFSPLUS_XATTR_RSRC_NAME)) {
++		res = hfsplus_rsrc_size(inode);
++		if (!res)
++			return -ENODATA;
++		return res > 0 && size ? -EOPNOTSUPP : res;
++	}
++
+ 	if (!HFSPLUS_SB(inode->i_sb)->attr_tree)
+ 		return -EOPNOTSUPP;
+ 
+@@ -818,7 +857,23 @@
+ 	res = hfsplus_listxattr_finder_info(dentry, buffer, size);
+ 	if (res < 0)
+ 		return res;
+-	else if (!HFSPLUS_SB(inode->i_sb)->attr_tree)
++
++	err = hfsplus_rsrc_size(inode);
++	if (err < 0)
++		return err;
++	if (err) {
++		xattr_name_len = sizeof(HFSPLUS_XATTR_RSRC_NAME) - 1;
++		if (buffer && size) {
++			if (size < res + name_len(HFSPLUS_XATTR_RSRC_NAME,
++						  xattr_name_len))
++				return -ERANGE;
++			copy_name(buffer + res, HFSPLUS_XATTR_RSRC_NAME,
++				  xattr_name_len);
++		}
++		res += name_len(HFSPLUS_XATTR_RSRC_NAME, xattr_name_len);
++	}
++
++	if (!HFSPLUS_SB(inode->i_sb)->attr_tree)
+ 		return (res == 0) ? -EOPNOTSUPP : res;
+ 
+ 	err = hfs_find_init(HFSPLUS_SB(inode->i_sb)->attr_tree, &fd);
+@@ -838,7 +893,7 @@
+ 	err = hfsplus_find_attr(inode->i_sb, inode->i_ino, NULL, &fd);
+ 	if (err) {
+ 		if (err == -ENOENT || err == -ENODATA) {
+-			res = 0;
++			/* (what is listed already stays) */
+ 			goto end_listxattr;
+ 		} else {
+ 			res = err;
+@@ -1020,6 +1075,10 @@
+ 	if (is_known_namespace(name))
+ 		return -EOPNOTSUPP;
+ 
++	/* The resource fork can only be looked for, not written or taken away. */
++	if (!strcmp(name, HFSPLUS_XATTR_RSRC_NAME))
++		return -EOPNOTSUPP;
++
+ 	/*
+ 	 * osx is the namespace we use to indicate an unprefixed
+ 	 * attribute on the filesystem (like the ones that OS X
