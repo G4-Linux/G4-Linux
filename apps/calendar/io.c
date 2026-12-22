@@ -277,6 +277,13 @@ void import_dialog(GtkWindow *parent, const char *given)
 	gtk_widget_destroy(d);
 	if (r != GTK_RESPONSE_OK || !id)
 		return;
+	GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(parent));
+	GdkCursor *busy = gw ? gdk_cursor_new_from_name(gdk_window_get_display(gw), "wait") : NULL;
+	if (gw)
+		gdk_window_set_cursor(gw, busy);
+	while (gtk_events_pending())
+		gtk_main_iteration();
+	/* (looked for only now: a sync may just have taken it away) */
 	Calendar *into = *id ? store_find_id(id) : NULL;
 	if (!into) {
 		g_autofree char *root = vdir_root(DAV_CALDAV);
@@ -290,20 +297,14 @@ void import_dialog(GtkWindow *parent, const char *given)
 		into = store_find_dir(dir);
 		window_reload_calendars();
 	}
-	if (!into)
-		return;
-	GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(parent));
-	GdkCursor *busy = gw ? gdk_cursor_new_from_name(gdk_window_get_display(gw), "wait") : NULL;
-	if (gw)
-		gdk_window_set_cursor(gw, busy);
-	while (gtk_events_pending())
-		gtk_main_iteration();
 	GError *err = NULL;
-	int replaced, count = import_ics(path, into, &replaced, &err);
+	int replaced, count = into ? import_ics(path, into, &replaced, &err) : 0;
 	if (gw)
 		gdk_window_set_cursor(gw, NULL);
 	if (busy)
 		g_object_unref(busy);
+	if (!into)
+		return;
 	if (count < 0) {
 		tell(parent, GTK_MESSAGE_WARNING, _("The file couldn't be imported."), err->message);
 		g_error_free(err);
