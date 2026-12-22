@@ -5,8 +5,9 @@
 code, whatever its package's record says: an emulated Mac starts with or without them. And is each CORE (what
 the firmware starts, made by grub-mkimage) made of this folder's kernel and modules, byte for byte?
 
-A line for each thing that is wrong; ends with 1 if there was any. The corrections are three patches in
-forge/portage/patches/sys-boot/grub: realloc-own-bytes, heap-last-page and hfsplus-folder-records."""
+A line for each thing that is wrong; ends with 1 if there was any. The corrections are four patches in
+forge/portage/patches/sys-boot/grub: macrisc-no-low-claim, realloc-own-bytes, heap-last-page and
+hfsplus-folder-records."""
 import os
 import struct
 import sys
@@ -106,6 +107,16 @@ def look(folder, cores):
     for i in heap:                                                      # addi r4,rN,-4096 on the way to the call
         if not any(w & 0xffe0ffff == 0x3880f000 for _, w in code[max(0, i - 12):i]):
             yield "the heap has the last page of what was claimed in it too"
+    # (What GRUB does differently on a Mac is a row of calls, each with the number of a flag: 10 and 12 are only a Mac's.)
+    code, rows, end = names.code("grub_ieee1275_find_options"), [], 0
+    for (_, li), (at, w) in zip(code, code[1:]):
+        if li >> 16 == 0x3860 and w >> 26 == 18 and w & 1 and at + signed(w & 0x3fffffc, 26) == names.names["grub_ieee1275_set_flag"][0]:
+            if at != end + 8:
+                rows.append([])
+            rows[-1].append(li & 0xffff)
+            end = at
+    if not any({5, 10, 12} <= set(r) for r in rows):
+        yield "it claims memory below 1.5 MB on a Mac"
     if "grub_zalloc" not in Elf(f"{folder}/hfsplus.mod"):
         yield "hfsplus.mod takes a file's forks from a folder's record too"
     ours = {}
