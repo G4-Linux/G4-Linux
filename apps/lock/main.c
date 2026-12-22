@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -180,6 +181,10 @@ int main(int argc, char **argv)
 		usage(stderr);
 		return 2;
 	}
+
+	/* No core files, its helpers' neither: what's typed passes through here. */
+	const struct rlimit none = {0, 0};
+	setrlimit(RLIMIT_CORE, &none);
 
 	/* Signals are read in the main loop (signalfd): blocked from the start, so one
 	 * that comes early can't end us before we're ready for it. */

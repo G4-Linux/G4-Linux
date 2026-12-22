@@ -28,6 +28,6 @@ while [ -e "$PENDING" ] && [ "$tries" -lt 3 ]; do
 done
 rm -rf "$dir"
 if [ -e "$PENDING" ]; then
-	echo "The Setup Assistant didn't finish (see $LOG). Log in as root on the console, make an account (useradd), then remove $PENDING." > /dev/console
+	echo "The Setup Assistant didn't finish (see $LOG). Restart this Mac to try again. If it stops again, start from the G4 Linux disc and install once more." > /dev/console
 fi
 exit 0

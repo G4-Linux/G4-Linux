@@ -280,7 +280,11 @@ settings() {
 
 	# ---- Accounts ----
 	put system/sudoers /etc/sudoers.d/10-g4-wheel 0440
-	in_root passwd -l root >/dev/null 2>&1 || true
+	# (root: no password, so no way in with one, until the installer or the Setup Assistant gives it
+	# the owner's. One it has been given is left alone: this runs after every update too.)
+	case "$(sed -n 's/^root:\([^:]*\):.*/\1/p' "$R/etc/shadow" 2>/dev/null)" in
+	""|"*"*|"!"*) in_root passwd -l root >/dev/null 2>&1 || true ;;
+	esac
 
 	# ---- Desktop ----
 	# The login screen is g4-dm's (g4linux/dm), set up by its own package: X on vt7

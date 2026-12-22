@@ -2133,6 +2133,7 @@ static void handoff_start(void)
 	pid_t pid = fork();
 	if (pid == 0) {
 		/* (between fork and exit: system calls only) */
+		explicit_bzero(acct_pw, pl);            /* (this copy of it isn't needed: msg is) */
 		setsid();
 		for (int fd = 0; fd < 1024; fd++)
 			close(fd);
