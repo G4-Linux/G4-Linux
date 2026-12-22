@@ -104,7 +104,7 @@ for link in "$IMG"/etc/runlevels/*/*; do
   t="$(readlink "$link")"
   [ -x "$IMG$t" ] || bad "runlevel $(basename "$(dirname "$link")") has $(basename "$link"), but $t is missing"
 done
-for svc in g4-splash g4-live display-manager iwd dhcpcd nftables zram-init dbus elogind; do
+for svc in g4-splash g4-live display-manager iwd dhcpcd nftables zram-init dbus elogind cronie; do
   ls "$IMG"/etc/runlevels/*/"$svc" >/dev/null 2>&1 || bad "service $svc is in no runlevel"
 done
 
@@ -205,7 +205,7 @@ xf=$(ls "$IMG/var/db/pkg/xfce-base" "$IMG/var/db/pkg/x11-terms" 2>/dev/null | gr
 programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
           g4-shell g4-login g4-welcome fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
-          b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts"
+          b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts g4-backup g4-backups"
 files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words"
 # Not part of G4 Linux: a build root that had it before mustn't bring it along.
 [ ! -e "$IMG/usr/bin/claude-g4" ] || bad "claude-g4 is on the image"
@@ -213,6 +213,8 @@ files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words"
 files="$files /usr/libexec/g4linux/g4-major /usr/libexec/g4linux/g4-update-pick /usr/libexec/g4linux/g4-index /usr/libexec/g4linux/g4-migrate
        /usr/libexec/g4linux/migrate-lib.sh /etc/init.d/g4-update-boot /etc/runlevels/boot/g4-update-boot
        /etc/grub.d/45_g4linux_update"
+# Backups: what starts it when a disk is plugged in, and the folders it keeps its word in.
+files="$files /usr/lib/udev/rules.d/72-g4-backup.rules /usr/lib/tmpfiles.d/g4-backup.conf"
 if has_set apps; then
   programs="$programs g4-music mpv mupdf qjs"
 fi
@@ -234,6 +236,22 @@ for f in $files; do
     [ -e "$IMG$f" ] || bad "missing $f"
   fi
 done
+
+# Backups: its hourly look (cron) is there, only root can change it, and cron can run it. From the disc it does
+# nothing: tried here with a disk chosen and a stand-in for the engine, once with the disc's command line for the
+# kernel and once with an installed Mac's, where it has to start one.
+hourly=/etc/cron.hourly/g4-backup
+if ! sudo test -f "$IMG$hourly" || [ "$(sudo stat -c '%U %a' "$IMG$hourly")" != "root 755" ]; then
+  bad "Backups' hourly look ($hourly) isn't there, or not root's alone to change and for cron to run"
+else
+  t="$(mktemp -d)"; printf '#!/bin/sh\n: > "%s/ran"\n' "$t" > "$t/engine"; chmod 755 "$t/engine"; : > "$t/conf"
+  sudo cat "$IMG$hourly" | sed "s|/etc/g4linux/backup\.conf|$t/conf|g; s|/proc/cmdline|$t/cmdline|g; s|/usr/bin/g4-backup|$t/engine|g" > "$t/hourly"
+  echo "g4linux.live console=tty0 quiet splash" > "$t/cmdline"; sh "$t/hourly"
+  [ ! -e "$t/ran" ] || bad "Backups' hourly look ($hourly) would back up from the live disc too"
+  rm -f "$t/ran"; echo "root=UUID=1 ro quiet splash" > "$t/cmdline"; sh "$t/hourly"
+  [ -e "$t/ran" ] || bad "Backups' hourly look ($hourly) starts nothing on an installed Mac"
+  rm -rf "$t"
+fi
 
 # Every language and country the Setup Assistant offers has its formats (dates, numbers, money), and
 # C.UTF-8, every session's sorting order, is there; and not the whole world's, which came with the
