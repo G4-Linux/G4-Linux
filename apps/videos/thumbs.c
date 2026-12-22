@@ -255,6 +255,7 @@ int thumbnail_main(const char *in, const char *out, int size)
 		{"keep-open", "yes"}, {"hr-seek", "no"}, {"vd-lavc-threads", "1"}, {"sw-fast", "yes"},
 		{"sws-scaler", "fast-bilinear"}, {"sws-allow-zimg", "no"}, {"audio-display", "no"}, {"start", "10%"},
 		{"video-timing-offset", "0"},
+		{"access-references", "no"},   /* (a list of addresses that's called a video: nobody has asked to go there) */
 	};
 	for (guint i = 0; i < G_N_ELEMENTS(opts); i++)
 		mpv_set_option_string(m, opts[i][0], opts[i][1]);
