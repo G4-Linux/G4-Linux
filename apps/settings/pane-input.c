@@ -17,7 +17,7 @@
 static Display *dpy;
 static InputPrefs prefs;
 static GtkWidget *rate_scale, *delay_scale, *layout_combo, *login_button, *tap_switch, *speed_scale, *natural_switch;
-static GtkWidget *pad_note;
+static GtkWidget *pad_note, *enter_note;
 static gboolean filling;
 static guint save_timer;
 
@@ -68,6 +68,21 @@ static void on_repeat(GtkRange *r, gpointer u)
 	save_soon();
 }
 
+/* A layout with signs on a laptop's small Enter key: how to type them. That key is the right click until g4-setup has
+ * been told of the keyboard (the button's, which asks for a password). */
+static void say_enter(void)
+{
+	const char *name = gtk_combo_box_get_active_id(GTK_COMBO_BOX(layout_combo)), *signs = name ? key_layout_enter(name) : NULL;
+	g_autofree char *f = sys_path("/proc/sys/dev/mac_hid/mouse_button3_keycode"), *key = NULL, *say = NULL;
+	if (signs)
+		say = g_strdup_printf(g_file_get_contents(f, &key, NULL, NULL) && atoi(key) == 96
+				      ? _("To type %s you need the small Enter key, which is the right click now. Choose Use at the Login Screen Too, "
+					  "and it types them.")
+				      : _("To type %s, hold the small Enter key beside the arrow keys. To right-click, hold Control as you click."), signs);
+	gtk_label_set_text(GTK_LABEL(enter_note), say ? say : "");
+	gtk_widget_set_visible(enter_note, say != NULL);
+}
+
 static void on_layout(GtkComboBox *c, gpointer u)
 {
 	(void)u;
@@ -82,6 +97,7 @@ static void on_layout(GtkComboBox *c, gpointer u)
 	}
 	g_strlcpy(prefs.layout, name, sizeof prefs.layout);
 	prefs.set |= PREF_LAYOUT;
+	say_enter();
 	save_soon();
 }
 
@@ -89,6 +105,7 @@ static void on_login_done(gboolean ok, const char *error, gpointer u)
 {
 	(void)u;
 	gtk_widget_set_sensitive(login_button, TRUE);
+	say_enter();
 	if (ok)
 		gtk_button_set_label(GTK_BUTTON(login_button), _("Used at the Login Screen"));
 	else if (error)
@@ -150,6 +167,7 @@ void input_shown(void)
 	/* (none of them: none is chosen, rather than one that it isn't) */
 	if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(layout_combo), active))
 		gtk_combo_box_set_active(GTK_COMBO_BOX(layout_combo), -1);
+	say_enter();
 
 	PointerReport r;
 	InputPrefs none = prefs;
@@ -269,6 +287,8 @@ GtkWidget *input_build(void)
 	GtkWidget *lr = group_row(g, NULL, login_button);
 	gtk_box_pack_start(GTK_BOX(lr), note_new(_("The login screen and the console use the Mac's own layout until you choose.")),
 			   TRUE, TRUE, 0);
+	enter_note = row_note(page, "");
+	gtk_widget_set_no_show_all(enter_note, TRUE);
 	row_note(page, _("New Zealand is the U.S. layout with macrons (ā ē ī ō ū) on the right Option key, where a keyboard has one."));
 
 	g = group_new(page, _("Shortcuts"));

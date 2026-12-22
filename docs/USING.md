@@ -77,6 +77,13 @@ them properly they turn themselves off.
 - **Click** by tapping the trackpad or pressing its button.
 - **Right-click:** point, then press the small **Enter** key beside the space
   bar. The **right ⌘** key is the middle button.
+- **@, €, # and [ ]** on a laptop with a British, French, German, Italian, Portuguese,
+  Spanish or Swiss keyboard, where some are the third sign on a key: hold the small
+  **Enter** key. It isn't the right click on those: hold **Control** as you click.
+- **€ and macrons** (ā ē ī ō ū) aren't on the keys of a laptop with a New Zealand or U.S.
+  keyboard, nor € on a Japanese one's. Most programs take a sign by its number: hold
+  **Control** and **Shift** and press **U**, type the number, then press the space bar.
+  € is 20ac, ā 0101, ē 0113, ī 012b, ō 014d and ū 016b.
 - **Scroll** with the arrow keys, or with two fingers on the 2005 models'
   trackpads.
 

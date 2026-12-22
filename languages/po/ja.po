@@ -829,6 +829,12 @@ msgid "Choose the layout printed on your keyboard."
 msgstr "キーボードに印刷されている配列を選択してください。"
 
 # unreviewed
+#: setup/assistant.c:479
+#, c-format
+msgid "To type %s, hold the small Enter key beside the arrow keys."
+msgstr "%sを入力するには、矢印キーの隣にある小さなEnterキーを押したままにします。"
+
+# unreviewed
 #: setup/assistant.c:490
 msgid "Type here to try your keyboard"
 msgstr "ここに入力してキーボードを試せます"

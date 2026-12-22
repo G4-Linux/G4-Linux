@@ -42,19 +42,19 @@ static int trap_off(Display *d) { XSync(d, False); XSetErrorHandler(old_handler)
 /* g4-setup's keyboards (branding/system/g4-setup, set_keyboard): the same names and layouts, so
  * the login screen's and this account's can be the same one (scripts/tests/keyboards.py). */
 const KeyLayout key_layouts[] = {
-	{"nz-mac", N_("New Zealand"), "nz", "mao"},
-	{"gb-mac", N_("British (Mac keyboard)"), "gb", "mac"},
-	{"gb", N_("British"), "gb", NULL},
-	{"us-mac", N_("U.S. (Mac keyboard)"), "us", "mac"},
-	{"us", "U.S.", "us", NULL},
-	{"de-mac", N_("German (Mac keyboard)"), "de", "mac"},
-	{"fr-mac", N_("French (Mac keyboard)"), "fr", "mac"},
-	{"es-mac", N_("Spanish (Mac keyboard)"), "es", NULL},
-	{"it-mac", N_("Italian (Mac keyboard)"), "it", NULL},
-	{"pt-mac", N_("Portuguese"), "pt", "mac"},
-	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac"},
-	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac"},
-	{"jp-mac", N_("Japanese"), "jp", NULL},
+	{"nz-mac", N_("New Zealand"), "nz", "mao", NULL},
+	{"gb-mac", N_("British (Mac keyboard)"), "gb", "mac", "# €"},
+	{"gb", N_("British"), "gb", NULL, NULL},
+	{"us-mac", N_("U.S. (Mac keyboard)"), "us", "mac", NULL},
+	{"us", "U.S.", "us", NULL, NULL},
+	{"de-mac", N_("German (Mac keyboard)"), "de", "mac", "@ [ ] { } \\ | ~ €"},
+	{"fr-mac", N_("French (Mac keyboard)"), "fr", "mac", "[ ] { } \\ | ~ €"},
+	{"es-mac", N_("Spanish (Mac keyboard)"), "es", NULL, "@ # [ ] { } \\ | ~ €"},
+	{"it-mac", N_("Italian (Mac keyboard)"), "it", NULL, "@ # [ ] { } ~ €"},
+	{"pt-mac", N_("Portuguese"), "pt", "mac", "@ [ ] { } €"},
+	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac", "@ # [ ] { } \\ | ~ €"},
+	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac", "@ # [ ] { } \\ | ~ €"},
+	{"jp-mac", N_("Japanese"), "jp", NULL, NULL},
 };
 const int n_key_layouts = G_N_ELEMENTS(key_layouts);
 
@@ -64,6 +64,14 @@ const KeyLayout *key_layout_named(const char *name)
 		if (!strcmp(key_layouts[i].name, name))
 			return &key_layouts[i];
 	return NULL;
+}
+
+const char *key_layout_enter(const char *name)
+{
+	const KeyLayout *k = key_layout_named(name);
+	g_autofree char *f = g4_system_path("/proc/device-tree/model"), *model = NULL;
+	return k && k->enter && g_file_get_contents(f, &model, NULL, NULL) && g_str_has_prefix(model, "PowerBook")     /* (iBooks too) */
+	       ? k->enter : NULL;
 }
 
 #define INPUT_HEADER \
@@ -131,7 +139,7 @@ void apply_keyboard_repeat(Display *dpy, const InputPrefs *p)
 /* The keyboard's layout, as setxkbmap sets it: the rules X uses (evdev) turn the
  * model, layout, variant and options into the keymap's parts, which X then loads
  * (for every keyboard), and the root window's _XKB_RULES_NAMES says what was chosen.
- * The model and options stay as they were. */
+ * The model and options stay as they were, but for the small Enter key's (above). */
 gboolean apply_keyboard_layout(Display *dpy, const char *name)
 {
 	const KeyLayout *k = key_layout_named(name);
@@ -147,6 +155,16 @@ gboolean apply_keyboard_layout(Display *dpy, const char *name)
 	defs.variant = (char *)k->xkb_variant;
 	if (!defs.model)
 		defs.model = strdup("pc105");
+	GString *options = g_string_new(NULL);
+	g_auto(GStrv) had = g_strsplit(defs.options ? defs.options : "", ",", -1);
+	for (char **o = had; *o; o++)
+		if (**o && strcmp(*o, "lv3:enter_switch"))
+			g_string_append_printf(options, "%s%s", options->len ? "," : "", *o);
+	if (key_layout_enter(name))
+		g_string_append_printf(options, "%slv3:enter_switch", options->len ? "," : "");
+	free(defs.options);
+	defs.options = options->len ? strdup(options->str) : NULL;
+	g_string_free(options, TRUE);
 	char path[PATH_MAX];
 	snprintf(path, sizeof path, "/usr/share/X11/xkb/rules/%s", strchr(rules_name, '/') ? "evdev" : rules_name);
 	XkbRF_RulesPtr rules = XkbRF_Load(path, "C", True, True);

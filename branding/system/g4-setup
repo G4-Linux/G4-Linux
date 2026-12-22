@@ -22,6 +22,9 @@ R=""          # the system to change; empty for this one
 say() { printf '   %s\n' "$*"; }
 die() { printf 'g4-setup: %s\n' "$*" >&2; exit 1; }
 
+# A PowerBook or an iBook (which calls itself a PowerBook too)?
+laptop() { grep -qs '^PowerBook' /proc/device-tree/model; }
+
 # in_root CMD...: run CMD in the target system.
 in_root() { if [ -n "$R" ]; then chroot "$R" "$@"; else "$@"; fi; }
 
@@ -71,36 +74,47 @@ keymap_service() {
 # typed the US layout; its Italian one is an old typewriter's, with Z and W changed about; its Japanese one is all
 # kana, with no letters; and New Zealand's macrons are in "mao". The console knows PC keyboards alone: own says which
 # keys are different on the Mac's (plain, shift, altgr: KEYCODE SIGN), so the start-up and text screens type the same.
+# third: some of the signs people need (@ or [ or #) are a key's third, had with the right Option key, as the left one is
+# Alt. A laptop has no right one: its small Enter key, by the arrow keys, is that there, and not the right click that
+# sysctl.conf makes it for the others (Control and a click is that on them all).
 set_keyboard() {
-	local kmap layout variant="" own="" map=/etc/g4linux/console.map swiss
+	local kmap layout variant="" own="" map=/etc/g4linux/console.map swiss third="" button=/etc/sysctl.d/91-g4-keyboard.conf
 	swiss="altgr 34 at;altgr 6 bracketleft;altgr 7 bracketright;altgr 9 braceleft;altgr 10 braceright;shift altgr 8 backslash"
 	swiss="$swiss;altgr 49 asciitilde;altgr 18 U+20ac"
 	case "$1" in
 		# New Zealand: the US layout, with macrons on the right Option key.
 		nz-mac) kmap=us; layout=nz; variant=mao ;;
-		gb-mac) kmap=us; layout=gb; variant=mac
+		gb-mac) kmap=us; layout=gb; variant=mac; third=yes
 			own="plain 41 section;shift 41 plusminus;plain 86 grave;shift 86 asciitilde;shift 4 sterling;altgr 4 numbersign;altgr 3 U+20ac" ;;
 		gb)     kmap=uk; layout=gb ;;
 		us-mac) kmap=us; layout=us; variant=mac ;;
 		us)     kmap=us; layout=us ;;
-		de-mac) kmap=de-latin1; layout=de; variant=mac
+		de-mac) kmap=de-latin1; layout=de; variant=mac; third=yes
 			own="altgr 38 at;altgr 6 bracketleft;altgr 7 bracketright;altgr 9 braceleft;altgr 10 braceright;altgr 8 bar"
 			own="$own;shift altgr 8 backslash;altgr 49 asciitilde;altgr 18 U+20ac" ;;
-		fr-mac) kmap=fr-latin1; layout=fr; variant=mac
+		fr-mac) kmap=fr-latin1; layout=fr; variant=mac; third=yes
 			own="plain 41 at;shift 41 numbersign;plain 7 section;plain 9 exclam;plain 13 minus;shift 13 underscore;shift 27 asterisk;plain 43 grave"
 			own="$own;shift 43 sterling;plain 53 equal;shift 53 plus;altgr 6 braceleft;shift altgr 6 bracketleft;altgr 12 braceright"
 			own="$own;shift altgr 12 bracketright;shift altgr 38 bar;shift altgr 52 backslash;altgr 49 asciitilde;altgr 27 U+20ac" ;;
-		es-mac) kmap=es; layout=es; own="altgr 39 asciitilde;altgr 18 U+20ac" ;;
-		it-mac) kmap=it; layout=it; own="altgr 13 asciitilde;altgr 18 U+20ac" ;;
-		pt-mac) kmap=pt-latin9; layout=pt; variant=mac
+		es-mac) kmap=es; layout=es; third=yes; own="altgr 39 asciitilde;altgr 18 U+20ac" ;;
+		it-mac) kmap=it; layout=it; third=yes; own="altgr 13 asciitilde;altgr 18 U+20ac" ;;
+		pt-mac) kmap=pt-latin9; layout=pt; variant=mac; third=yes
 			own="plain 41 grave;shift 41 asciitilde;plain 13 plus;shift 13 asterisk;plain 26 masculine;shift 26 ordfeminine;plain 40 dead_tilde"
 			own="$own;shift 40 dead_circumflex;plain 43 backslash;shift 43 bar;shift altgr 9 braceleft;shift altgr 10 braceright;altgr 18 U+20ac" ;;
 		jp-mac) kmap=jp106; layout=jp ;;
-		ch-de-mac) kmap=sg-latin1; layout=ch; variant=de_mac; own=$swiss ;;
-		ch-fr-mac) kmap=fr_CH-latin1; layout=ch; variant=fr_mac; own=$swiss ;;
+		ch-de-mac) kmap=sg-latin1; layout=ch; variant=de_mac; third=yes; own=$swiss ;;
+		ch-fr-mac) kmap=fr_CH-latin1; layout=ch; variant=fr_mac; third=yes; own=$swiss ;;
 		*) die "unknown keyboard: $1 (nz-mac gb-mac gb us-mac us de-mac fr-mac es-mac it-mac pt-mac jp-mac ch-de-mac ch-fr-mac)" ;;
 	esac
-	rm -f "$R$map"
+	laptop || third=""
+	rm -f "$R$map" "$R$button"
+	if [ -n "$third" ]; then
+		own="$own;96 AltGr"
+		mkdir -p "$R/etc/sysctl.d"
+		printf '# Written by g4-setup --keyboard %s: the small Enter key types, and is not the right click.\ndev.mac_hid.mouse_button3_keycode = 0\n' "$1" > "$R$button"
+	fi
+	# (at once, too: 96 is that key)
+	[ -n "$R" ] || { echo "$([ -n "$third" ] && echo 0 || echo 96)" > /proc/sys/dev/mac_hid/mouse_button3_keycode; } 2>/dev/null
 	if [ -n "$own" ]; then
 		mkdir -p "$R/etc/g4linux"
 		{
@@ -124,6 +138,7 @@ set_keyboard() {
 	EOF
 	# No variant line for the layouts without one: X warns of an empty value.
 	[ -n "$variant" ] && printf '    Option "XkbVariant" "%s"\n' "$variant" >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
+	[ -n "$third" ] && printf '    Option "XkbOptions" "lv3:enter_switch"\n' >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
 	echo "EndSection" >> "$R/etc/X11/xorg.conf.d/00-keyboard.conf"
 	say "keyboard: $1"
 }

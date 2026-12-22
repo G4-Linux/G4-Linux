@@ -29,6 +29,8 @@ To see what else you can do with something in the Dock, right-click it.
 
 - **Click** by pressing the trackpad's button, or by tapping the trackpad.
 - **Right-click** by holding {Control} as you click, or by clicking with two fingers where the trackpad can. The small {Enter} key beside the space bar does it too. With a mouse, press its right button.
+- **On a laptop with a British, French, German, Italian, Portuguese, Spanish or Swiss keyboard,** the small {Enter} key types instead. Some signs there, such as @, € and #, can be the third on a key: hold {Enter} for those, and right-click with {Control}.
+- **On a laptop with a New Zealand or U.S. keyboard,** the euro sign and macrons (ā ē ī ō ū) aren't on the keys. Most programs take a sign by its number: hold {Control-Shift} and press {U}, type the number, then press the space bar. € is 20ac, ā 0101, ē 0113, ī 012b, ō 014d and ū 016b.
 
 Tapping, the pointer's speed and the direction of scrolling are in [Keyboard & Trackpad settings](settings:keyboard).
 

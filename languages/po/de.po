@@ -829,6 +829,12 @@ msgid "Choose the layout printed on your keyboard."
 msgstr "Wählen Sie die Belegung, die auf Ihrer Tastatur aufgedruckt ist."
 
 # unreviewed
+#: setup/assistant.c:479
+#, c-format
+msgid "To type %s, hold the small Enter key beside the arrow keys."
+msgstr "Für %s halten Sie die kleine Enter-Taste neben den Pfeiltasten gedrückt."
+
+# unreviewed
 #: setup/assistant.c:490
 msgid "Type here to try your keyboard"
 msgstr "Hier tippen, um die Tastatur zu testen"

@@ -371,6 +371,11 @@ msgstr ""
 msgid "Choose the layout printed on your keyboard."
 msgstr ""
 
+#: setup/assistant.c:479
+#, c-format
+msgid "To type %s, hold the small Enter key beside the arrow keys."
+msgstr ""
+
 #: setup/assistant.c:515
 msgid "Type here to try your keyboard"
 msgstr ""

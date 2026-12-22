@@ -53,11 +53,14 @@ typedef struct {
 	const char *name;       /* g4-setup's (and the input file's) name */
 	const char *label;      /* what people read */
 	const char *xkb_layout, *xkb_variant;
+	const char *enter;      /* the signs people need that take the right Option key: on a laptop, the small Enter key */
 } KeyLayout;
 
 extern const KeyLayout key_layouts[];
 extern const int n_key_layouts;
 const KeyLayout *key_layout_named(const char *name);
+/* On a laptop, which has no right Option key: the signs this layout has with the small Enter key instead (or NULL). */
+const char *key_layout_enter(const char *name);
 
 void input_prefs_load(InputPrefs *p);
 gboolean input_prefs_save(const InputPrefs *p);    /* the settings in p->set */

@@ -7,7 +7,10 @@
 g4-setup's own set_keyboard writes each keyboard into a folder. X's part of it is loaded on a screen of the test's own
 (Xvfb), with the system's own keyboard data, and every key is pressed there, alone, with Shift, and with Option where
 that has a sign people need, into an ordinary text field. The console's part goes through the system's own loadkeys, which
-makes the kernel's tables of it."""
+makes the kernel's tables of it. Then the same on a laptop, whose keyboard has no right Option key: every letter, digit and
+sign people need is typed with the keys it has. Where that takes the small Enter key in the place of that one, it is no longer
+the right click, System Settings asks X for the same as g4-setup, and it and the Setup Assistant name the very signs that
+take it. Return is always Return."""
 import os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
@@ -48,6 +51,7 @@ PRINTED = {
     "ch-fr-mac": ("§1234567890'^qwertzuiopè\"asdfghjkléà$<yxcvbnm,.-", '°+"*ç%&/()=?`QWERTZUIOPü!ASDFGHJKLöä£>YXCVBNM;:_', SWISS),
     "jp-mac": ("…1234567890-^qwertyuiop@[asdfghjkl;:]…zxcvbnm,./", "…!\"#$%&'()…=~QWERTYUIOP`{ASDFGHJKL+*}…ZXCVBNM<>?", "_sAB11 |sAE13"),
 }
+NEEDED = "abcdefghijklmnopqrstuvwxyz0123456789@[]{}\\|~#"
 bad = 0
 
 
@@ -57,13 +61,15 @@ def ok(what, wrong):
     bad |= bool(wrong)
 
 
-# Presses each key it's given (X's number, after s Shift, o Option, O both) and says what came into a text field.
+# Presses each key it's given (X's number, after s Shift, o the right Option key, O both, e the small Enter key, E that with
+# Shift; or a sign by its number, after u) and says what came into a text field (⏎: what Return does in one).
 PRESS = r"""
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <X11/extensions/XTest.h>
 static guint released;
 static gboolean up(GtkWidget *w, GdkEventKey *e, gpointer u) { (void)w; (void)u; released = e->hardware_keycode; return FALSE; }
+static void done(GtkEntry *e, gpointer u) { (void)u; gtk_entry_set_text(e, "⏎"); }
 static void key(Display *d, guint code, int down, int gone)
 {
 	released = 0;
@@ -82,6 +88,7 @@ int main(int argc, char **argv)
 	GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL), *field = gtk_entry_new();
 	gtk_container_add(GTK_CONTAINER(win), field);
 	g_signal_connect(win, "key-release-event", G_CALLBACK(up), NULL);
+	g_signal_connect(field, "activate", G_CALLBACK(done), NULL);
 	gtk_widget_show_all(win);
 	for (int i = 0; !gtk_widget_has_focus(field) && i < 5000; i++) {
 		while (gtk_events_pending()) gtk_main_iteration();
@@ -91,8 +98,15 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i];
 		char how = g_ascii_isalpha(*a) ? *a++ : 0;
-		guint option = how == 'o' || how == 'O' ? 108 : 0, shift = how == 's' || how == 'O' ? 50 : 0;
+		guint option = how == 'o' || how == 'O' ? 108 : how == 'e' || how == 'E' ? 104 : 0, shift = how && strchr("sOE", how) ? 50 : 0;
 		gtk_entry_set_text(GTK_ENTRY(field), "");
+		if (how == 'u') {           /* Control-Shift-U, the number (its keys on these layouts), the space bar */
+			static const int digits[] = {19, 10, 11, 12, 13, 14, 15, 16, 17, 18, 38, 56, 54, 40, 26, 41};
+			key(d, 37, 1, 0), key(d, 50, 1, 0), key(d, 30, 1, 1), key(d, 50, 0, 1), key(d, 37, 0, 1);
+			for (; *a; a++)
+				key(d, digits[g_ascii_xdigit_value(*a)], 1, 1);
+			a = "65";
+		}
 		if (option) key(d, option, 1, 0);
 		if (shift) key(d, shift, 1, 0);
 		key(d, atoi(a), 1, 1);
@@ -115,14 +129,14 @@ def wanted(name):
             [(s[1], s[2:], s[0]) for s in signs.split()])
 
 
-HOW = {"": "", "s": "Shift-", "o": "Option-", "O": "Shift-Option-"}
+HOW = {"": "", "s": "Shift-", "o": "Option-", "O": "Shift-Option-", "e": "Enter-", "E": "Shift-Enter-"}
 
 
-def set_keyboard(root, what):
+def set_keyboard(root, what, laptop=False):
     """g4-setup's own lines, on the system in the folder root."""
     text = open(HERE + "/branding/system/g4-setup", encoding="utf-8").read()
     lines = text[text.index("\nunservice() {"):text.index("\n# The locales ready made")]
-    run = subprocess.run(["bash", "-c", 'R=$1; say() { :; }; service() { :; }; die() { echo "$*" >&2; exit 1; }\n' + lines + "\n" + what, "g4-setup", root],
+    run = subprocess.run(["bash", "-c", f'laptop() {{ {"true" if laptop else "false"}; }}\n' + 'R=$1; say() { :; }; service() { :; }; die() { echo "$*" >&2; exit 1; }\n' + lines + "\n" + what, "g4-setup", root],
                          capture_output=True, text=True)
     return run.stderr
 
@@ -157,8 +171,26 @@ with tempfile.TemporaryDirectory(prefix="keyboards-typed.", dir="/var/tmp") as t
     open(t + "/press.c", "w").write(PRESS)
     flags = subprocess.run(["pkg-config", "--cflags", "--libs", "gtk+-3.0", "x11", "xtst"], capture_output=True, text=True).stdout.split()
     built = subprocess.run(["gcc", "-O1", "-o", t + "/press", t + "/press.c", *flags], capture_output=True, text=True)
-    if built.returncode:
-        sys.exit("press.c doesn't build here: " + built.stderr[:400])
+    # System Settings' own way of asking X, and what X then says it was asked for.
+    open(t + "/ask.c", "w").write("""
+#include "apply.c"
+int main(int argc, char **argv)
+{
+	Display *d = XOpenDisplay(NULL);
+	char *rules = NULL;
+	XkbRF_VarDefsRec v = {0};
+	if (argc < 2 || !apply_keyboard_layout(d, argv[1]) || !XkbRF_GetNamesProp(d, &rules, &v))
+		return 1;
+	const char *signs = key_layout_enter(argv[1]);
+	printf("%s|%s|%s|%s", v.layout, v.variant ? v.variant : "", v.options ? v.options : "", signs ? signs : "");
+	return 0;
+}
+""")
+    flags = subprocess.run(["pkg-config", "--cflags", "--libs", "gtk+-3.0", "x11", "xi", "xrandr", "xkbfile"], capture_output=True, text=True).stdout.split()
+    also = subprocess.run(["gcc", "-O1", "-g", "-fsanitize=address,undefined", "-I" + HERE + "/apps/settings", "-I" + HERE + "/languages", "-o", t + "/ask", t + "/ask.c", HERE + "/apps/settings/kv.c", *flags, "-lm"],
+                          capture_output=True, text=True)
+    if built.returncode or also.returncode:
+        sys.exit("the test's programs don't build here: " + (built.stderr + also.stderr)[:600])
     root = t + "/root"
     os.makedirs(root + "/etc/conf.d")
     fresh = 'keymap="us"\nwindowkeys="NO"\nextended_keymaps=""\ndumpkeys_charset=""\nfix_euro="NO"\n'
@@ -204,6 +236,50 @@ with tempfile.TemporaryDirectory(prefix="keyboards-typed.", dir="/var/tmp") as t
                 if n in tables and {tables[n][42], tables[n][54]} != {0xf700}:
                     wrong.append(f"Shift stays down ({n})")
             ok(f"{name} on the console", wrong)
+
+        print("== On a laptop")
+        os.makedirs(t + "/mac/proc/device-tree")
+        button = root + "/etc/sysctl.d/91-g4-keyboard.conf"
+        rows = open(HERE + "/apps/setup/assistant.c", encoding="utf-8").read().split("Layout LAYOUTS[] = {", 1)[1].split("\n};", 1)[0]
+        assistant = {n: s.replace("\\\\", "\\") for n, s in re.findall(r"""^\t\{"([a-z-]+)", .*, '[AIJ]', "(.*)"\},$""", rows, re.M)}
+        for name in PRINTED:
+            open(root + "/etc/conf.d/keymaps", "w").write(fresh)
+            wrong = []
+            for laptop in (False, True):
+                set_keyboard(root, "set_keyboard " + name, laptop)
+                x = x_says(root)
+                open(t + "/mac/proc/device-tree/model", "w").write("PowerBook6,8\0" if laptop else "PowerMac10,1\0")
+                asked = subprocess.run([t + "/ask", name], env=env | {"G4_SETTINGS_ROOT": t + "/mac", "ASAN_OPTIONS": "detect_leaks=0"}, capture_output=True, text=True)
+                want = "|".join(x.get(w, "") for w in ("Layout", "Variant", "Options"))
+                said = asked.stdout.split("|", 3) + [""] * 4      # (the signs may have a | among them)
+                asks, says = "|".join(said[:3]), said[3]
+                if asks != want or says and not laptop:
+                    wrong.append(f"System Settings asks X for {asked.stdout or asked.stderr[:200]}, g4-setup for {want}{'' if laptop else ' (not on a laptop)'}")
+                enter = x.get("Options") == "lv3:enter_switch"
+                if enter and not laptop or enter != os.path.exists(button) or enter and "mouse_button3_keycode = 0\n" not in open(button).read():
+                    wrong.append("the small Enter key is the right click as well, or neither")
+            # (X has what Settings asked for now. Where that key is the right click, X never sees it.)
+            signs = [("e" if how == "o" else "E", k, c) for how, k, c in wanted(name) if how in ("o", "O") and enter]
+            every = [(how, k) for how in (("", "s", "e", "E") if enter else ("", "s")) for k in ROWS + ["AE13", "AB11"] * (name == "jp-mac")]
+            typed = subprocess.run([t + "/press", *(how + str(CODE[k] + 8) for how, k, *_ in signs + every), "u20ac", "u0101", "36"], env=env,
+                                   capture_output=True, text=True, timeout=300).stdout.split("\t")[:-1]
+            wrong += [f"{HOW[how]}{k} is printed {c}, types {g.strip() or 'nothing'}" for (how, k, c), g in zip(signs, typed) if g != c]
+            alone = {c for (how, *_), c in zip(signs + every, typed) if how in ("", "s")}
+            takes = {c for c in NEEDED + "€" if c in typed[:-3] and c not in alone}
+            for who, names in ("System Settings", says), ("the Setup Assistant", assistant.get(name, "")):
+                if set(names.split()) != takes:
+                    wrong.append(f"{who} says {names or 'none'} take the small Enter key, {' '.join(sorted(takes)) or 'none'} do")
+            missing = [c for c in NEEDED + "€" * enter if c not in typed[:-3]]
+            if missing:
+                wrong.append("no key types " + " ".join(missing))
+            if typed[-1:] != ["⏎"]:
+                wrong.append("Return doesn't end a line")
+            if not enter and typed[-3:-1] != ["€", "ā"]:
+                wrong.append(f"by their numbers, € and ā come out as {typed[-3:-1]}")
+            tables, said = console_tables(root)
+            if enter and {v[96] for n, v in tables.items() if n in ("plain", "shift", "altgr", "shift_altgr", "altgr_shift")} != {0xf701}:
+                wrong.append("on the console the small Enter key isn't Option's")
+            ok(f"{name}: {len(typed)} keys pressed, the small Enter key {'for the third signs' if enter else 'left as the right click'}", wrong)
     finally:
         screen.terminate()
         screen.wait()

@@ -374,29 +374,30 @@ static GtkWidget *build_region(void)
 typedef struct {
 	const char *id, *name, *xkb, *variant;
 	char kind;                  /* 'A' ANSI, 'I' ISO, 'J' JIS: the keyboards it's made for */
+	const char *enter;          /* the signs people need that take the right Option key: on a laptop, the small Enter key */
 } Layout;
 
 /* (g4-setup's names, with the layout and variant it gives each: scripts/tests/keyboards.py) */
 static const Layout LAYOUTS[] = {
-	{"nz-mac", N_("New Zealand"), "nz", "mao", 'A'},
-	{"us-mac", "U.S.", "us", "mac", 'A'},
-	{"gb-mac", N_("British"), "gb", "mac", 'I'},
-	{"de-mac", N_("German"), "de", "mac", 'I'},
-	{"fr-mac", N_("French"), "fr", "mac", 'I'},
-	{"es-mac", N_("Spanish"), "es", NULL, 'I'},
-	{"it-mac", N_("Italian"), "it", NULL, 'I'},
-	{"gb", N_("British (PC keyboard)"), "gb", NULL, 'I'},
-	{"us", N_("U.S. (PC keyboard)"), "us", NULL, 'A'},
-	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac", 'I'},
-	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac", 'I'},
-	{"pt-mac", N_("Portuguese"), "pt", "mac", 'I'},
-	{"jp-mac", N_("Japanese"), "jp", NULL, 'J'},
+	{"nz-mac", N_("New Zealand"), "nz", "mao", 'A', NULL},
+	{"us-mac", "U.S.", "us", "mac", 'A', NULL},
+	{"gb-mac", N_("British"), "gb", "mac", 'I', "# €"},
+	{"de-mac", N_("German"), "de", "mac", 'I', "@ [ ] { } \\ | ~ €"},
+	{"fr-mac", N_("French"), "fr", "mac", 'I', "[ ] { } \\ | ~ €"},
+	{"es-mac", N_("Spanish"), "es", NULL, 'I', "@ # [ ] { } \\ | ~ €"},
+	{"it-mac", N_("Italian"), "it", NULL, 'I', "@ # [ ] { } ~ €"},
+	{"gb", N_("British (PC keyboard)"), "gb", NULL, 'I', NULL},
+	{"us", N_("U.S. (PC keyboard)"), "us", NULL, 'A', NULL},
+	{"ch-de-mac", N_("Swiss German"), "ch", "de_mac", 'I', "@ # [ ] { } \\ | ~ €"},
+	{"ch-fr-mac", N_("Swiss French"), "ch", "fr_mac", 'I', "@ # [ ] { } \\ | ~ €"},
+	{"pt-mac", N_("Portuguese"), "pt", "mac", 'I', "@ [ ] { } €"},
+	{"jp-mac", N_("Japanese"), "jp", NULL, 'J', NULL},
 };
 #define N_LAYOUTS ((int)G_N_ELEMENTS(LAYOUTS))
 
 static int layout = 0;
 static char keyboard_kind;          /* what the Mac's keyboard says it is: 'A', 'I', 'J' or 0 */
-static GtkWidget *layout_list, *kind_label, *try_entry;
+static GtkWidget *layout_list, *kind_label, *try_entry, *enter_note;
 static gboolean layout_by_hand, layout_filling, layout_ready;
 
 static gboolean in_list(int v, const int *list, int n)
@@ -472,10 +473,23 @@ static int suggested_layout(void)
 static void apply_layout(void)
 {
 	const Layout *l = &LAYOUTS[layout];
+	/* A laptop has no right Option key: its small Enter key is that with a layout that needs one, and with the others
+	 * the right click, which X never sees (as g4-setup sets it for good). */
+	const char *signs = sui_machine_is_laptop() ? l->enter : NULL;
+	g_autofree char *say = signs ? g_strdup_printf(_("To type %s, hold the small Enter key beside the arrow keys."), signs) : NULL;
+	gtk_label_set_text(GTK_LABEL(enter_note), say ? say : "");
+	g_autofree char *key = sui_sys("/proc/sys/dev/mac_hid/mouse_button3_keycode");
+	int fd = sui_machine_is_laptop() && !dry ? open(key, O_WRONLY | O_CLOEXEC) : -1;
+	if (fd >= 0) {
+		if (write(fd, signs ? "0" : "96", signs ? 1 : 2) < 0)
+			g_printerr("the small Enter key: %s\n", g_strerror(errno));
+		close(fd);
+	}
 	g_autofree char *prog = g_find_program_in_path("setxkbmap");
 	if (!prog)
 		return;
-	const char *argv[] = {prog, "-layout", l->xkb, "-variant", l->variant ? l->variant : "", NULL};
+	const char *argv[] = {prog, "-layout", l->xkb, "-variant", l->variant ? l->variant : "", "-option", "",
+			      signs ? "-option" : NULL, "lv3:enter_switch", NULL};
 	g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
 }
 
@@ -518,6 +532,8 @@ static GtkWidget *build_keyboard(void)
 	gtk_widget_set_halign(try_entry, GTK_ALIGN_CENTER);
 	sui_class(try_entry, "gs-entry");
 	gtk_box_pack_start(GTK_BOX(p), try_entry, FALSE, FALSE, 6);
+	enter_note = sui_label("", "gs-subtitle", .5, 90);
+	gtk_box_pack_start(GTK_BOX(p), enter_note, FALSE, FALSE, 0);
 	return p;
 }
 
