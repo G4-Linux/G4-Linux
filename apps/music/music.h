@@ -107,6 +107,7 @@ void track_unref(Track *t);
 Track *track_new_from_file(const char *path);
 void lib_init(void);
 void lib_scan(void);               /* look again at the folders (in the background) */
+void lib_scan_quietly(void);       /* ... with nothing in the panel about it */
 GStrv lib_folders(void);           /* the folders searched, the Music folder first */
 void lib_read_again(GPtrArray *paths);   /* these songs changed: read them, without looking at every folder */
 Track *lib_find(const char *path);

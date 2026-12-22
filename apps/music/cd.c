@@ -388,7 +388,7 @@ static void import_end(const char *msg)
 	ui_status(msg);
 	cd_view_refresh();
 	if (imp.done)
-		lib_scan();
+		lib_scan_quietly();
 }
 
 static gboolean import_progress(gpointer u)

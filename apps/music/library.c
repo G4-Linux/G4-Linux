@@ -33,7 +33,7 @@ static GHashTable *by_path;        /* path -> Track* (the library's) */
 static GHashTable *stats;          /* path -> gint64[2]: plays, last played */
 static GHashTable *art;            /* album key -> "src\tsig" */
 static gboolean had_index;
-static gboolean scan_again;
+static gboolean scan_again, scan_quiet;
 static guint stats_save_id;
 
 static const char *const AUDIO[] = {"mp3", "m4a", "m4b", "m4p", "aac", "alac", "mp4", "flac", "ogg", "oga", "opus",
@@ -461,6 +461,8 @@ typedef struct {
 	gint64 last_post;
 } Scan;
 
+static void look(void);
+
 static gboolean on_scan_msg(gpointer data);
 
 static void post(ScanMsg *m)
@@ -861,7 +863,8 @@ static gboolean on_scan_msg(gpointer data)
 	ScanMsg *m = data;
 	if (m->kind == MSG_PROGRESS) {
 		g_autofree char *s = g_strdup_printf("Looking for music… %d songs", m->count);
-		ui_status(s);
+		if (!scan_quiet)
+			ui_status(s);
 	} else if (m->kind == MSG_CACHED) {
 		had_index = TRUE;
 		g_hash_table_remove_all(by_path);
@@ -935,11 +938,11 @@ static gboolean on_scan_msg(gpointer data)
 			save_index();
 		}
 		had_index = TRUE;
-		if (whole)
+		if (whole && !scan_quiet)
 			ui_status(NULL);
 		if (whole && scan_again) {
 			scan_again = FALSE;
-			lib_scan();
+			look();
 		}
 	}
 	if (m->tracks)
@@ -961,7 +964,7 @@ static void start_scan(GHashTable *known)
 	g_thread_unref(g_thread_new("music-scan", scan_thread, s));
 }
 
-void lib_scan(void)
+static void look(void)
 {
 	if (lib_scanning) {
 		scan_again = TRUE;
@@ -980,6 +983,19 @@ void lib_scan(void)
 		g_hash_table_replace(known, g_strdup(t->path), k);
 	}
 	start_scan(known);
+}
+
+void lib_scan(void)
+{
+	scan_quiet = FALSE;
+	look();
+}
+
+/* Without a word: what has just been said (how an import ended) stays to be read. */
+void lib_scan_quietly(void)
+{
+	scan_quiet = TRUE;
+	look();
 }
 
 static gpointer again_thread(gpointer data)

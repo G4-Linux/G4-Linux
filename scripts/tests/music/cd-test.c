@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Importing CDs (apps/music/cd.c) without a drive or a window: a tone stands for each disc, everything else is Music's own
  * (names, folders, tags, the library). A CD imported never takes the place of songs that are there. Run by music-cd.sh. */
+#include <errno.h>
 #include <gst/gst.h>
 #include <gtk/gtk.h>
 #include <string.h>
@@ -12,7 +13,19 @@ static GstElement *made_up_drive(const char *desc, GError **e)
 	g_autofree char *d = g_strdup_printf("audiotestsrc name=cd num-buffers=30 freq=%d%s", tone, rest ? rest + strlen(from) : desc);
 	return gst_parse_launch(d, e);
 }
+/* A disk with room for so many songs more; -1: for all */
+static int room = -1;
+static int made_up_disk(const char *from, const char *to)
+{
+	if (!room) {
+		errno = ENOSPC;
+		return -1;
+	}
+	room -= room > 0;
+	return rename(from, to);
+}
 #define gst_parse_launch made_up_drive
+#define rename made_up_disk
 #define gtk_progress_bar_set_fraction(w, f) ((void)(w), (void)(f))
 #define gtk_label_set_text(w, s) ((void)(w), (void)(s))
 #include "cd.c"
@@ -27,10 +40,10 @@ static int failed, passed;
 void ui_library_changed(void) {}
 void ui_status(const char *t)
 {
-	if (t && !g_str_has_prefix(t, "Importing “") && !strstr(t, "songs so far")) {
-		g_free(said);
-		said = g_strdup(t);
-	}
+	if (t && g_str_has_prefix(t, "Importing “"))
+		return;                 /* (how far it is) */
+	g_free(said);
+	said = g_strdup(t);
 }
 void ui_show_error(const char *a, const char *b) { g_print("error shown: %s: %s\n", a, b); }
 void ui_refresh_rows(void) {}
@@ -66,7 +79,8 @@ static void turn(int hundredths)
 	}
 }
 
-/* The disc ID, TITLE and ARTIST (NULL: nobody knows them) with 3 songs, as read_disc() and apply() make one; then Import CD. */
+/* The disc ID, TITLE and ARTIST (NULL: nobody knows them) with 3 songs, as read_disc() and apply() make one; then Import CD.
+ * SAID is what the panel still says when the library has been looked through again. */
 static void import(const char *id, int hz, const char *title, const char *artist)
 {
 	static char *names[] = {"One", "Two", "Three", NULL};
@@ -95,11 +109,8 @@ static void import(const char *id, int hz, const char *title, const char *artist
 	cd_import();
 	for (int n = 0; cd_importing() && n < 6000; n++)
 		turn(1);
-	g_autofree char *mine = g_strdup(said);
 	for (int n = 0; lib_scanning && n < 3000; n++)
 		turn(1);
-	g_free(said);
-	said = g_steal_pointer(&mine);
 }
 
 static char *sum(const char *file)
@@ -212,6 +223,11 @@ int main(int argc, char **argv)
 		g_string_append(name, "\xe9\x9f\xb3");
 	import("DiscE", 550, name->str, "Someone");
 	check("a CD whose name is a hundred Japanese letters", all(dir, "", now) == 15);
+	room = 1;
+	import("DiscF", 770, "Short", "Someone");
+	g_string_truncate(now, 0);
+	check("the disk is full after one song: that's said, and stays to be read", all(dir, "", now) == 16 && !strstr(now->str, ".part") &&
+	      said && !strcmp(said, "Importing stopped: No space left on device"));
 	g_print("%s: %d passed, %d failed\n", argv[2], passed, failed);
 	return failed != 0;
 }
