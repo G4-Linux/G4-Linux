@@ -3,6 +3,7 @@
  * panel and the status line; going through a folder, full screen and slideshows; and
  * what can be done with a picture (copy it, open it in another program, make it the
  * wallpaper, show it in Files, move it to the Trash, save a rotated copy). */
+#include "g4save.h"
 #include "pictures.h"
 #include "imgmarkup.h"
 #include "pdf.h"
@@ -41,6 +42,9 @@ typedef struct {
 	/* Markup: its bar, and its canvas in place of the picture while it's on. */
 	ImgMarkup *im;
 	GtkWidget *b_markup, *mk_revealer, *center;
+	gboolean close_after_save;  /* what's to follow once it's saved: the window closed, */
+	char *show_after_save;      /* or another picture shown */
+	int visit;                  /* the row chosen in the sidebar, till it's shown */
 } Win;
 
 static GHashTable *wins;        /* id -> Win */
@@ -50,6 +54,9 @@ static GtkCssProvider *css;
 Settings settings = {TRUE, FALSE, 4};
 
 static void show_index(Win *w, int i);
+static void visit(Win *w, int i);
+static gboolean leave_markup(Win *w, gboolean closing, const char *next);
+static void end_markup(Win *w);
 static void set_fullscreen(Win *w, gboolean on);
 static void win_menus(Win *w);
 static void win_actions_add(Win *w);
@@ -302,6 +309,14 @@ static void on_tree_map(GtkWidget *wd, Win *w)
 	g_idle_add(select_later, GUINT_TO_POINTER(w->id));
 }
 
+static gboolean visit_later(gpointer id)
+{
+	Win *w = win_by_id(GPOINTER_TO_UINT(id));
+	if (w)
+		visit(w, w->visit);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_cursor(GtkTreeView *tv, Win *w)
 {
 	if (w->syncing)
@@ -311,8 +326,13 @@ static void on_cursor(GtkTreeView *tv, Win *w)
 	if (tp) {
 		int i = gtk_tree_path_get_indices(tp)[0];
 		gtk_tree_path_free(tp);
-		if (i != w->index)
+		if (i != w->index && w->im) {
+			/* (a question may come first: not while the list is still dealing with the click) */
+			w->visit = i;
+			g_idle_add(visit_later, GUINT_TO_POINTER(w->id));
+		} else if (i != w->index) {
 			show_index(w, i);
+		}
 	}
 }
 
@@ -587,7 +607,7 @@ static void go(Win *w, int delta)
 		i = (i % n + n) % n;
 	if (i < 0 || i >= n)
 		return;
-	show_index(w, i);
+	visit(w, i);
 }
 
 /* ---- Slideshows and full screen ---- */
@@ -608,6 +628,8 @@ static void slide_restart(Win *w)
 
 static void set_slideshow(Win *w, gboolean on)
 {
+	if (on && !leave_markup(w, FALSE, NULL))
+		return;
 	w->slideshow = on;
 	win_menus(w);
 	if (on)
@@ -681,6 +703,10 @@ static gboolean on_state(GtkWidget *wd, GdkEventWindowState *e, Win *w)
 static void turn(Win *w, int quarters)
 {
 	const char *path = view_path(w->view);
+	if (w->im) {
+		imgmarkup_rotate(w->im, quarters);
+		return;
+	}
 	if (!path)
 		return;
 	int t = (turns_of(w, path) + quarters) & 3;
@@ -715,10 +741,17 @@ static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *
 	GdkPixbuf *pb = pic_decode_now(j->path, j->quarters, &err);
 	gboolean ok = pb != NULL;
 	if (ok) {
-		if (!strcmp(j->format, "jpeg"))
-			ok = gdk_pixbuf_save(pb, j->dest, "jpeg", &err, "quality", "92", NULL);
-		else
-			ok = gdk_pixbuf_save(pb, j->dest, j->format, &err, NULL);
+		char *bytes = NULL;
+		gsize len = 0;
+		if (!strcmp(j->format, "jpeg")) {
+			ok = gdk_pixbuf_save_to_buffer(pb, &bytes, &len, "jpeg", &err, "quality", "92", NULL);
+			if (ok)
+				jpeg_keep_meta(j->path, &bytes, &len);
+		} else {
+			ok = gdk_pixbuf_save_to_buffer(pb, &bytes, &len, j->format, &err, NULL);
+		}
+		ok = ok && g4_save_data(j->dest, bytes, (gssize)len, &err);
+		g_free(bytes);
 		g_object_unref(pb);
 	}
 	if (ok)
@@ -735,6 +768,7 @@ static void saved(GObject *src, GAsyncResult *r, gpointer data)
 	Win *w = win_by_id(j->win);
 	GError *err = NULL;
 	gboolean ok = g_task_propagate_boolean(G_TASK(r), &err);
+	g_application_release(G_APPLICATION(pics_app));
 	if (!w) {
 		g_clear_error(&err);
 		return;
@@ -745,6 +779,13 @@ static void saved(GObject *src, GAsyncResult *r, gpointer data)
 		g_clear_error(&err);
 		return;
 	}
+	/* Over a picture that's here, the one it was made from above all: that's shown as its file is now, not turned once more. */
+	pic_forget(j->dest);
+	g_hash_table_remove(w->turns, j->dest);
+	if (g_hash_table_contains(w->rows, j->dest))
+		thumb_request(w->id, j->dest);
+	if (!w->im && !g_strcmp0(j->dest, cur_path(w)))
+		show_index(w, w->index);
 	g_autofree char *name = display_name(j->dest);
 	g_autofree char *msg = g_strdup_printf("Saved “%s”.", name);
 	status_message(w, msg);
@@ -773,6 +814,10 @@ static char *format_for(const char *name)
 
 static void save_rotated(Win *w)
 {
+	if (w->im) {            /* Save, with Markup on: into the picture */
+		imgmarkup_save(w->im);
+		return;
+	}
 	const char *path = view_path(w->view);
 	int q = turns_of(w, path);
 	if (!path || !q)
@@ -814,6 +859,7 @@ static void save_rotated(Win *w)
 		gdk_window_set_cursor(gtk_widget_get_window(GTK_WIDGET(w->win)), c);
 		g_clear_object(&c);
 		status_busy(w, "Saving…");
+		g_application_hold(G_APPLICATION(pics_app));    /* (written, even if the window's closed meanwhile) */
 		GTask *t = g_task_new(NULL, NULL, saved, NULL);
 		g_task_set_task_data(t, j, (GDestroyNotify)save_job_free);
 		g_task_run_in_thread(t, save_thread);
@@ -975,7 +1021,7 @@ static void on_open_other(GtkMenuItem *mi, Win *w)
 static void move_to_trash(Win *w)
 {
 	const char *path = cur_path(w);
-	if (!path)
+	if (!path || (w->im && imgmarkup_busy(w->im)))
 		return;
 	g_autoptr(GFile) f = g_file_new_for_path(path);
 	GError *err = NULL;
@@ -986,6 +1032,8 @@ static void move_to_trash(Win *w)
 		g_error_free(err);
 		return;
 	}
+	if (w->im)
+		end_markup(w);          /* (of what's in the Trash now) */
 	pic_forget(path);
 	g_hash_table_remove(w->turns, path);
 	int i = w->index;
@@ -1223,18 +1271,89 @@ static void on_view(int what, GdkEvent *e, gpointer data)
 
 /* ---- Markup ---- */
 
-static void set_markup(Win *w, gboolean on);
 static GPtrArray *pictures_for(GPtrArray *files, int *index);
 static void set_list(Win *w, GPtrArray *paths, int index);
 
-static void markup_done(gpointer data, const char *saved)
+static void sync_markup(Win *w)
+{
+	w->syncing = TRUE;
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_markup), w->im != NULL);
+	w->syncing = FALSE;
+}
+
+/* Markup's bar and canvas go; and what was drawn, unless it's saved. */
+static void end_markup(Win *w)
+{
+	gtk_revealer_set_reveal_child(GTK_REVEALER(w->mk_revealer), FALSE);
+	gtk_stack_set_visible_child_name(GTK_STACK(w->center), "picture");
+	gtk_container_remove(GTK_CONTAINER(w->mk_revealer), imgmarkup_bar(w->im));
+	gtk_container_remove(GTK_CONTAINER(w->center), imgmarkup_canvas(w->im));
+	g_clear_pointer(&w->im, imgmarkup_free);
+	gtk_widget_grab_focus(view_widget(w->view));
+	sync_markup(w);
+}
+
+/* Markup is to end, for whatever reason: what's drawn is saved or not, or it goes on after all, as the person says.
+ * TRUE: it has ended. Saving takes a while: what was wanted next (the window closed, or the picture NEXT shown) comes
+ * after it, in markup_done. */
+static gboolean leave_markup(Win *w, gboolean closing, const char *next)
+{
+	if (!w->im)
+		return TRUE;
+	if (!imgmarkup_busy(w->im)) {
+		int answer = GTK_RESPONSE_REJECT;
+		if (imgmarkup_changed(w->im)) {
+			g_autofree char *name = display_name(cur_path(w));
+			answer = mk_ask_save(w->win, name);
+		}
+		/* (the menu bar's Save works while it asks) */
+		if (!w->im)
+			return TRUE;
+		if (!imgmarkup_busy(w->im)) {
+			if (answer == GTK_RESPONSE_REJECT) {
+				end_markup(w);
+				return TRUE;
+			}
+			if (answer != GTK_RESPONSE_ACCEPT)
+				return FALSE;
+			imgmarkup_save(w->im);
+			if (!imgmarkup_busy(w->im))
+				return FALSE;   /* (no name to be had for a copy) */
+		}
+	}
+	w->close_after_save = closing;
+	g_free(w->show_after_save);
+	w->show_after_save = g_strdup(next);
+	return FALSE;
+}
+
+/* Another picture, asked for: Markup ends first, if it's on. */
+static void visit(Win *w, int i)
+{
+	if (w->im && i != w->index && i >= 0 && i < (int)w->paths->len && !leave_markup(w, FALSE, w->paths->pdata[i]))
+		select_row(w);          /* (the sidebar stays on the one being marked up) */
+	else
+		show_index(w, i);
+}
+
+static void markup_done(gpointer data, const char *saved, const char *error)
 {
 	Win *w = data;
+	gboolean closing = w->close_after_save;
+	g_autofree char *next = g_steal_pointer(&w->show_after_save);
 	g_autofree char *dest = g_strdup(saved);
-	set_markup(w, FALSE);
-	if (!dest)
+	w->close_after_save = FALSE;
+	if (error) {
+		error_dialog(w, "The picture couldn’t be saved.", error);
 		return;
-	pic_forget(dest);
+	}
+	end_markup(w);
+	if (dest)
+		pic_forget(dest);
+	if (closing)
+		gtk_window_close(w->win);
+	if (closing || !dest)
+		return;
 	gboolean itself = !g_strcmp0(dest, cur_path(w));
 	/* Shown afresh among the folder's pictures, with new thumbnails (a copy is new). */
 	GPtrArray *files = g_ptr_array_new_with_free_func(g_object_unref);
@@ -1242,6 +1361,9 @@ static void markup_done(gpointer data, const char *saved)
 	int index = 0;
 	GPtrArray *paths = pictures_for(files, &index);
 	g_ptr_array_unref(files);
+	for (guint i = 0; next && paths && i < paths->len; i++)
+		if (!strcmp(paths->pdata[i], next))
+			index = (int)i;
 	if (paths)
 		set_list(w, paths, index);
 	g_autofree char *base = g_path_get_basename(dest);
@@ -1251,13 +1373,9 @@ static void markup_done(gpointer data, const char *saved)
 
 static void set_markup(Win *w, gboolean on)
 {
-	if (on == (w->im != NULL)) {
-		w->syncing = TRUE;
-		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_markup), on);
-		w->syncing = FALSE;
-		return;
-	}
-	if (on) {
+	if (!on) {
+		leave_markup(w, FALSE, NULL);
+	} else if (!w->im) {
 		const char *path = cur_path(w);
 		GError *e = NULL;
 		if (w->slideshow)
@@ -1266,7 +1384,6 @@ static void set_markup(Win *w, gboolean on)
 		if (!w->im) {
 			error_dialog(w, "This picture can’t be marked up.", e ? e->message : NULL);
 			g_clear_error(&e);
-			on = FALSE;
 		} else {
 			gtk_container_add(GTK_CONTAINER(w->mk_revealer), imgmarkup_bar(w->im));
 			gtk_stack_add_named(GTK_STACK(w->center), imgmarkup_canvas(w->im), "markup");
@@ -1275,20 +1392,8 @@ static void set_markup(Win *w, gboolean on)
 			gtk_revealer_set_reveal_child(GTK_REVEALER(w->mk_revealer), TRUE);
 			gtk_widget_grab_focus(imgmarkup_canvas(w->im));
 		}
-	} else {
-		if (imgmarkup_busy(w->im))
-			return;
-		gtk_revealer_set_reveal_child(GTK_REVEALER(w->mk_revealer), FALSE);
-		gtk_stack_set_visible_child_name(GTK_STACK(w->center), "picture");
-		gtk_container_remove(GTK_CONTAINER(w->mk_revealer), imgmarkup_bar(w->im));
-		gtk_container_remove(GTK_CONTAINER(w->center), imgmarkup_canvas(w->im));
-		imgmarkup_free(w->im);
-		w->im = NULL;
-		gtk_widget_grab_focus(view_widget(w->view));
 	}
-	w->syncing = TRUE;
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_markup), on);
-	w->syncing = FALSE;
+	sync_markup(w);
 }
 
 static void on_markup_btn(GtkToggleButton *b, Win *w)
@@ -1318,6 +1423,9 @@ static gboolean draw_markup_glyph(GtkWidget *wd, cairo_t *cr, gpointer data)
 	return TRUE;
 }
 
+/* As the menu's: each window closed as its button would, so that what isn't saved is asked about. */
+static void quit(void) { g_action_group_activate_action(G_ACTION_GROUP(pics_app), "quit", NULL); }
+
 static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Win *w)
 {
 	(void)wd;
@@ -1328,11 +1436,17 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Win *w)
 			set_markup(w, FALSE);
 			return TRUE;
 		}
-		if ((e->state & CMD_MASK) && kk == GDK_KEY_w) {
-			gtk_widget_destroy(GTK_WIDGET(w->win));
-			return TRUE;
-		}
-		return FALSE;
+		if (!(e->state & CMD_MASK) || (e->state & (GDK_SHIFT_MASK | GDK_MOD1_MASK)))
+			return FALSE;
+		if (kk == GDK_KEY_s)
+			save_rotated(w);
+		else if (kk == GDK_KEY_w)
+			gtk_window_close(w->win);
+		else if (kk == GDK_KEY_q)
+			quit();
+		else
+			return FALSE;
+		return TRUE;
 	}
 	guint k = gdk_keyval_to_lower(e->keyval);
 	GdkModifierType m = e->state & gtk_accelerator_get_default_mod_mask();
@@ -1385,10 +1499,10 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, Win *w)
 			}
 			return FALSE;
 		case GDK_KEY_w:
-			gtk_widget_destroy(GTK_WIDGET(w->win));
+			gtk_window_close(w->win);
 			return TRUE;
 		case GDK_KEY_q:
-			g_application_quit(G_APPLICATION(pics_app));
+			quit();
 			return TRUE;
 		case GDK_KEY_BackSpace: case GDK_KEY_Delete:
 			move_to_trash(w);
@@ -1459,7 +1573,10 @@ static gboolean test_step(gpointer data)
 		w->test_id = 0;
 		return G_SOURCE_REMOVE;
 	}
-	const char *c = w->test[w->test_i++];
+	const char *c = w->test[w->test_i];
+	if (w->im && g_str_has_prefix(c, "mk-") && !imgmarkup_drawn(w->im))
+		return G_SOURCE_CONTINUE;       /* (the picture isn't on the screen yet; a line's width goes by its scale) */
+	w->test_i++;
 	g_printerr("g4-pictures: test: %s\n", c);
 	if (!strcmp(c, "next"))
 		go(w, 1);
@@ -1651,12 +1768,19 @@ static void on_drop(GtkWidget *wd, GdkDragContext *ctx, int x, int y, GtkSelecti
 	g_strfreev(uris);
 	int index = 0;
 	GPtrArray *paths = files->len ? pictures_for(files, &index) : NULL;
-	if (paths && paths->len)
+	if (paths && paths->len && leave_markup(w, FALSE, NULL))
 		set_list(w, paths, index);
 	else if (paths)
 		g_ptr_array_unref(paths);
 	g_ptr_array_unref(files);
 	gtk_drag_finish(ctx, paths != NULL, FALSE, time);
+}
+
+static gboolean on_delete(GtkWidget *wd, GdkEvent *e, Win *w)
+{
+	(void)wd;
+	(void)e;
+	return !leave_markup(w, TRUE, NULL);
 }
 
 static void on_destroy(GtkWidget *wd, Win *w)
@@ -1681,6 +1805,7 @@ static void on_destroy(GtkWidget *wd, Win *w)
 	g_hash_table_unref(w->turns);
 	g_object_unref(w->store);
 	g_strfreev(w->test);
+	g_free(w->show_after_save);
 	g_free(w);
 }
 
@@ -1723,6 +1848,7 @@ static Win *win_new(GPtrArray *paths, int index)
 	/* Clear of the Dock along the bottom of a 1024 x 768 screen. */
 	gtk_window_set_default_size(w->win, MIN(940, wa.width * 88 / 100), MIN(720, wa.height * 80 / 100));
 	g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), w);
+	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), w);
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), w);
 	g_signal_connect(win, "window-state-event", G_CALLBACK(on_state), w);
 	static const GtkTargetEntry uri_target[] = {{"text/uri-list", 0, 0}};
@@ -2145,7 +2271,7 @@ static void print_picture(Win *w)
 
 #define WIN_ACTION(name, ...) \
 	static void a_##name(GSimpleAction *a, GVariant *v, gpointer data) { (void)a; (void)v; Win *w = data; __VA_ARGS__; }
-WIN_ACTION(close, gtk_widget_destroy(GTK_WIDGET(w->win)))
+WIN_ACTION(close, gtk_window_close(w->win))
 WIN_ACTION(save, save_rotated(w))
 WIN_ACTION(print, print_picture(w))
 WIN_ACTION(copy, copy_picture(w))
@@ -2156,8 +2282,8 @@ WIN_ACTION(zoom_in, view_zoom_in(w->view))
 WIN_ACTION(zoom_out, view_zoom_out(w->view))
 WIN_ACTION(previous, go(w, -1); slide_restart(w))
 WIN_ACTION(next, go(w, 1); slide_restart(w))
-WIN_ACTION(first, show_index(w, 0))
-WIN_ACTION(last, show_index(w, (int)w->paths->len - 1))
+WIN_ACTION(first, visit(w, 0))
+WIN_ACTION(last, visit(w, (int)w->paths->len - 1))
 WIN_ACTION(rotate_left, turn(w, 3))
 WIN_ACTION(rotate_right, turn(w, 1))
 WIN_ACTION(slideshow, set_slideshow(w, !w->slideshow))

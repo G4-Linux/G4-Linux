@@ -178,6 +178,38 @@ void mk_shape_bounds(const MkShape *s, double *x0, double *y0, double *x1, doubl
 	*x0 = a - m; *y0 = b - m; *x1 = c + m; *y1 = d + m;
 }
 
+void mk_saving_draw(GtkWidget *wd, cairo_t *cr)
+{
+	int vw = gtk_widget_get_allocated_width(wd), vh = gtk_widget_get_allocated_height(wd), tw, th;
+	PangoLayout *l = gtk_widget_create_pango_layout(wd, "Saving…");
+	pango_layout_get_pixel_size(l, &tw, &th);
+	cairo_set_source_rgba(cr, 0, 0, 0, .6);
+	cairo_rectangle(cr, (vw - tw) / 2.0 - 12, vh - th - 30, tw + 24, th + 12);
+	cairo_fill(cr);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_move_to(cr, (vw - tw) / 2.0, vh - th - 24);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+}
+
+int mk_ask_save(GtkWindow *win, const char *name)
+{
+	/* (asked once: the menu bar still works while it's up) */
+	if (g_object_get_data(G_OBJECT(win), "g4-asking"))
+		return GTK_RESPONSE_CANCEL;
+	GtkWidget *d = gtk_message_dialog_new(win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "Save the changes to “%s”?", name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "The markup, turns and crops made to it are lost if not.");
+	gtk_dialog_add_buttons(GTK_DIALOG(d), "_Don’t Save", GTK_RESPONSE_REJECT, "_Cancel", GTK_RESPONSE_CANCEL,
+			       "_Save", GTK_RESPONSE_ACCEPT, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	g_object_set_data(G_OBJECT(win), "g4-asking", d);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	g_object_set_data(G_OBJECT(win), "g4-asking", NULL);
+	gtk_widget_destroy(d);
+	return r;
+}
+
 void mk_shape_move(MkShape *s, double dx, double dy)
 {
 	for (guint i = 0; i < s->pts->len; i++) {
@@ -520,7 +552,8 @@ static void on_sign_item(GtkMenuItem *i, Markup *m)
 static void popup_below(GtkWidget *menu, GtkWidget *b)
 {
 	gtk_widget_show_all(menu);
-	g_signal_connect(menu, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
+	g_signal_connect(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_menu_popup_at_widget(GTK_MENU(menu), b, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
 
@@ -947,7 +980,7 @@ void markup_release(Markup *m, double x, double y)
 	if (tiny) {
 		mk_shape_free(s);
 	} else if (s->kind == T_HIGHLIGHT && m->h.highlight &&
-		   m->h.highlight(m->data, s->page, m->ax, m->ay, x, y, &s->colour)) {
+		   m->h.highlight(m->data, s, m->ax, m->ay, x, y)) {
 		/* Over text: highlighted as text (a PDF's own highlight), not drawn. */
 		mk_shape_free(s);
 	} else if (m->h.finished && m->h.finished(m->data, s)) {

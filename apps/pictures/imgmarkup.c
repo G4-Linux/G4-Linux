@@ -156,6 +156,8 @@ static void checkpoint(ImgMarkup *im)
 static void mk_undo(gpointer data)
 {
 	ImgMarkup *im = data;
+	if (im->saving)
+		return;
 	Step *s = g_queue_pop_head(&im->undo);
 	if (s) {
 		/* Back to before the last turn, crop or size, shapes and all. */
@@ -183,6 +185,8 @@ static void move_point(double *x, double *y, gpointer d)
 
 static void add_op(ImgMarkup *im, Op op)
 {
+	if (im->saving)         /* (it wouldn't be in what's saved) */
+		return;
 	checkpoint(im);
 	OpCtx c = {op, im->cur_w, im->cur_h};
 	double ws = op.kind == OP_SIZE ? (double)op.w / MAX(im->cur_w, 1) : 1;
@@ -191,11 +195,13 @@ static void add_op(ImgMarkup *im, Op op)
 	refresh_work(im);
 }
 
-static void mk_rotate(gpointer data)
+void imgmarkup_rotate(ImgMarkup *im, int quarters)
 {
-	Op o = {OP_TURN, -1, 0, 0, 0, 0, 0, 0};
-	add_op(data, o);
+	Op o = {OP_TURN, quarters, 0, 0, 0, 0, 0, 0};
+	add_op(im, o);
 }
+
+static void mk_rotate(gpointer data) { imgmarkup_rotate(data, -1); }
 
 static void mk_crop(gpointer data, int page, double x0, double y0, double x1, double y1)
 {
@@ -296,18 +302,8 @@ static gboolean draw_canvas(GtkWidget *wd, cairo_t *cr, ImgMarkup *im)
 	cairo_scale(cr, im->k, im->k);
 	markup_draw(im->mk, cr, 0, im->k);
 	cairo_restore(cr);
-	if (im->saving) {
-		PangoLayout *l = gtk_widget_create_pango_layout(wd, "Saving…");
-		int tw, th;
-		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgba(cr, 0, 0, 0, .6);
-		cairo_rectangle(cr, (vw - tw) / 2.0 - 12, vh - th - 30, tw + 24, th + 12);
-		cairo_fill(cr);
-		cairo_set_source_rgb(cr, 1, 1, 1);
-		cairo_move_to(cr, (vw - tw) / 2.0, vh - th - 24);
-		pango_cairo_show_layout(cr, l);
-		g_object_unref(l);
-	}
+	if (im->saving)
+		mk_saving_draw(wd, cr);
 	return TRUE;
 }
 
@@ -489,6 +485,21 @@ static gboolean turn_losslessly(SaveJob *j, GError **error)
 	return g4_save_commit(tmp, j->dest, error);
 }
 
+/* What the camera wrote in the file FROM stays, in a JPEG made of it: when it was taken, above all. */
+void jpeg_keep_meta(const char *from, char **bytes, gsize *len)
+{
+	char *was = NULL;
+	gsize n = 0;
+	GByteArray *with = g_file_get_contents(from, &was, &n, NULL)
+				   ? jpeg_with_meta((guint8 *)was, n, (guint8 *)*bytes, *len) : NULL;
+	g_free(was);
+	if (!with)
+		return;
+	g_free(*bytes);
+	*len = with->len;
+	*bytes = (char *)g_byte_array_free(with, FALSE);
+}
+
 static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *c)
 {
 	(void)src; (void)c;
@@ -522,8 +533,13 @@ static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *
 			mk_shape_draw(cr, j->shapes->pdata[i]);
 		cairo_destroy(cr);
 		g_object_unref(done);
-		done = gdk_pixbuf_get_from_surface(s, 0, 0, w, h);
+		done = cairo_surface_status(s) ? NULL : gdk_pixbuf_get_from_surface(s, 0, 0, w, h);
 		cairo_surface_destroy(s);
+		if (!done) {            /* (more than 32,767 pixels wide or high, or no memory for it) */
+			g4_save_fail(&e, w > 32767 || h > 32767 ? EFBIG : ENOMEM);
+			g_task_return_error(task, e);
+			return;
+		}
 	}
 	const char *fmt = format_of(j->dest);
 	gboolean jpeg = !g_strcmp0(fmt, "jpeg");
@@ -532,22 +548,13 @@ static void save_thread(GTask *task, gpointer src, gpointer data, GCancellable *
 	gboolean ok = jpeg ? gdk_pixbuf_save_to_buffer(done, &bytes, &len, "jpeg", &e, "quality", "92", NULL)
 			   : gdk_pixbuf_save_to_buffer(done, &bytes, &len, fmt ? fmt : "png", &e, NULL);
 	g_object_unref(done);
-	if (ok && jpeg) {
-		/* What the camera wrote stays: when it was taken, above all. */
-		char *was = NULL;
-		gsize wl = 0;
-		GByteArray *with = g_file_get_contents(j->src, &was, &wl, NULL)
-					   ? jpeg_with_meta((guint8 *)was, wl, (guint8 *)bytes, len) : NULL;
-		g_free(was);
-		if (with) {
-			g_free(bytes);
-			len = with->len;
-			bytes = (char *)g_byte_array_free(with, FALSE);
-		}
-	}
+	if (ok && jpeg)
+		jpeg_keep_meta(j->src, &bytes, &len);
 	ok = ok && g4_save_data(j->dest, bytes, (gssize)len, &e);
 	g_free(bytes);
 	if (!ok) {
+		if (!e)
+			g4_save_fail(&e, ENOMEM);
 		g_task_return_error(task, e);
 		return;
 	}
@@ -564,19 +571,13 @@ static void saved(GObject *srcobj, GAsyncResult *r, gpointer data)
 	gboolean ok = g_task_propagate_boolean(G_TASK(r), &e);
 	im->saving = FALSE;
 	gtk_widget_queue_draw(im->canvas);
-	if (!ok) {
-		GtkWidget *d = gtk_message_dialog_new(im->win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "The picture couldn’t be saved.");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e ? e->message : "");
-		gtk_dialog_run(GTK_DIALOG(d));
-		gtk_widget_destroy(d);
-		g_clear_error(&e);
-		return;
-	}
-	im->done(im->data, dest);
+	if (g_getenv("G4_PICTURES_TEST"))
+		g_printerr("g4-pictures: %s\n", ok ? "saved" : "not saved");
+	im->done(im->data, ok ? dest : NULL, ok ? NULL : e->message);
+	g_clear_error(&e);
 }
 
-static gboolean changed(ImgMarkup *im) { return im->ops->len || markup_shapes(im->mk)->len; }
+gboolean imgmarkup_changed(ImgMarkup *im) { return im->ops->len || markup_shapes(im->mk)->len; }
 
 static void save_to(ImgMarkup *im, const char *dest)
 {
@@ -616,8 +617,8 @@ static char *copy_path(const char *path, const char *ext)
 static void mk_done(gpointer data)
 {
 	ImgMarkup *im = data;
-	if (!changed(im)) {
-		im->done(im->data, NULL);
+	if (!imgmarkup_changed(im)) {
+		im->done(im->data, NULL, NULL);
 		return;
 	}
 	/* Into the file, if it's a kind Pictures can write; else a PNG beside it. */
@@ -638,11 +639,15 @@ static void mk_duplicate(gpointer data)
 		save_to(im, p);
 }
 
+void imgmarkup_save(ImgMarkup *im) { mk_done(im); }
+
 /* ---- Making one ---- */
 
 static gboolean canvas_key(GtkWidget *wd, GdkEventKey *e, ImgMarkup *im)
 {
 	(void)wd;
+	if (im->saving)
+		return FALSE;
 	if ((e->state & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK)) && gdk_keyval_to_lower(e->keyval) == GDK_KEY_z) {
 		mk_undo(im);
 		return TRUE;
@@ -723,12 +728,14 @@ void imgmarkup_free(ImgMarkup *im)
 	g_free(im);
 }
 
+gboolean imgmarkup_drawn(ImgMarkup *im) { return im->k > 0; }
+
 /* For tests: a shape drawn as the pointer would (in the picture's pixels). */
 void imgmarkup_test_drag(ImgMarkup *im, MkTool t, double x0, double y0, double x1, double y1)
 {
 	markup_set_tool(im->mk, t);
 	GPtrArray *snap = markup_save_shapes(im->mk);
-	if (markup_press(im->mk, 0, x0, y0, im->k > 0 ? im->k : 1)) {
+	if (markup_press(im->mk, 0, x0, y0, im->k)) {
 		Step *s = g_new0(Step, 1);
 		s->ops = im->ops->len;
 		s->shapes = snap;

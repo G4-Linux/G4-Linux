@@ -31,6 +31,7 @@ struct View {
 	double scaled_k;
 	int scaled_rot;
 	guint rescale_id;
+	guint size_id;          /* a new size, to be told of */
 	gboolean dragging;
 	double drag_x, drag_y, drag_cx, drag_cy;
 	GdkPixbufAnimationIter *iter;
@@ -589,12 +590,22 @@ static gboolean on_scroll(GtkWidget *da, GdkEventScroll *e, View *v)
 	return TRUE;
 }
 
+static gboolean size_changed(gpointer data)
+{
+	View *v = data;
+	v->size_id = 0;
+	if (v->fit)
+		emit(v, VIEW_CHANGED, NULL);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_size(GtkWidget *da, GdkRectangle *r, View *v)
 {
 	(void)da;
 	(void)r;
-	if (v->fit)
-		emit(v, VIEW_CHANGED, NULL);
+	/* (Not while GTK is laying the window out: a note hidden just then can leave it never laying anything out again.) */
+	if (v->fit && !v->size_id)
+		v->size_id = g_idle_add_full(GTK_PRIORITY_RESIZE, size_changed, v, NULL);
 }
 
 static void on_destroy(GtkWidget *da, View *v)
@@ -603,6 +614,8 @@ static void on_destroy(GtkWidget *da, View *v)
 	stop_anim(v);
 	if (v->rescale_id)
 		g_source_remove(v->rescale_id);
+	if (v->size_id)
+		g_source_remove(v->size_id);
 	set_src(v, NULL, 0, 0, FALSE);
 	pic_unref(v->pic);
 	g_free(v->path);

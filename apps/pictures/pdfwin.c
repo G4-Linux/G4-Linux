@@ -29,6 +29,12 @@ typedef struct {
 	gint64 used;
 } Drawn;
 
+/* Markup sent to be an annotation, shown here until the page is drawn with it */
+typedef struct {
+	MkShape *shape;
+	guint change;           /* its number (pdfdoc.h) */
+} Pending;
+
 typedef struct {
 	GtkApplication *app;
 	GtkWindow *win;
@@ -50,7 +56,7 @@ typedef struct {
 	GHashTable *thumb;      /* page -> cairo_surface_t */
 	gsize drawn_bytes;
 	gint64 clock;
-	guint wants_id;
+	guint wants_id, hbar_id;
 	int last_page;          /* the page in the middle of the window */
 	/* Search */
 	int sid, found_pages;
@@ -65,18 +71,22 @@ typedef struct {
 	gboolean selecting, sel_busy, sel_again, copy_wanted;
 	/* Markup */
 	Markup *mk;
-	gboolean markup_on, dirty, close_after_save, pressed_mk;
-	GPtrArray *pending;     /* MkShape*: sent to be annotations, shown till the page is redrawn */
-	GHashTable *stale;      /* pages changed, whose new picture hasn't come yet */
+	gboolean markup_on, pressed_mk;
+	GPtrArray *pending;     /* Pending* */
 	int mk_page;
-	int undo_left;
-	char *dup_path;
+	GArray *steps;          /* guint: the changes made, for Undo (their numbers, the newest last) */
+	/* Saving, by the changes' numbers */
+	guint saved;            /* the last change the file has */
+	guint saving_to;        /* the last one it will have, once the save under way is done */
+	int saves;              /* how many are under way, copies too */
+	gboolean close_after_save, telling;
 	/* Tests */
 	char **test;
 	int test_i;
+	guint test_id;
 } PWin;
 
-static int windows;
+static GList *windows;          /* PWin* */
 
 static void relayout(PWin *w, gboolean keep);
 static void queue_wants(PWin *w);
@@ -95,6 +105,12 @@ static void message(PWin *w, const char *primary, const char *secondary)
 	gtk_window_set_title(GTK_WINDOW(d), "Pictures");
 	gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
+}
+
+static void pending_free(Pending *p)
+{
+	mk_shape_free(p->shape);
+	g_free(p);
 }
 
 static void drawn_free(Drawn *d)
@@ -170,9 +186,13 @@ static void remember_page(PWin *w)
 	g_key_file_save_to_file(k, f, NULL);
 }
 
+/* Anything asked for that the file hasn't got, whether or not the document's thread has come to it yet: on a slow Mac
+ * that's seconds after it's drawn, and Save, Close and Quit mustn't miss it. */
+static gboolean unsaved(PWin *w) { return doc_changes(w->doc) != w->saved; }
+
 static void sync_title(PWin *w)
 {
-	g_autofree char *t = w->npages ? g_strdup_printf("%s%s (page %d of %d)", w->dirty ? "• " : "", w->name,
+	g_autofree char *t = w->npages ? g_strdup_printf("%s%s (page %d of %d)", unsaved(w) ? "• " : "", w->name,
 							  w->last_page + 1, w->npages)
 				       : g_strdup(w->name);
 	gtk_window_set_title(w->win, t);
@@ -191,6 +211,17 @@ static double fit_scale(PWin *w, int mode)
 	if (mode == Z_PAGE)
 		s = MIN(s, vh / MAX(w->ph[p], 1));
 	return CLAMP(s, .1, 8);
+}
+
+/* The scroll bar along the bottom, when a page is wider than the window. Not from relayout itself, which also runs while
+ * GTK is laying the window out: what changes size then can leave it never laying anything out again (Markup's bar and
+ * the search's wouldn't come). */
+static gboolean sync_hbar(gpointer data)
+{
+	PWin *w = data;
+	w->hbar_id = 0;
+	gtk_widget_set_visible(w->hbar, w->total_w > gtk_widget_get_allocated_width(w->view) + 1);
+	return G_SOURCE_REMOVE;
 }
 
 /* Lay the pages out at the scale; keep: the page in view stays in view. */
@@ -216,7 +247,8 @@ static void relayout(PWin *w, gboolean keep)
 	double vh = gtk_widget_get_allocated_height(w->view), vw = gtk_widget_get_allocated_width(w->view);
 	gtk_adjustment_configure(w->vadj, gtk_adjustment_get_value(w->vadj), 0, w->total_h, 40, MAX(vh - 40, 40), vh);
 	gtk_adjustment_configure(w->hadj, gtk_adjustment_get_value(w->hadj), 0, MAX(w->total_w, vw), 40, vw, vw);
-	gtk_widget_set_visible(w->hbar, w->total_w > vw + 1);
+	if (!w->hbar_id && gtk_widget_get_visible(w->hbar) != (w->total_w > vw + 1))
+		w->hbar_id = g_idle_add_full(GTK_PRIORITY_RESIZE, sync_hbar, w, NULL);
 	if (keep) {
 		double step = anchor + 1 < w->npages ? w->top[anchor + 1] - w->top[anchor] : page_h(w, anchor) + GAP;
 		gtk_adjustment_set_value(w->vadj, w->top[anchor] + frac * step);
@@ -404,7 +436,7 @@ static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 			cairo_fill(cr);
 		}
 		for (guint k = 0; k < w->pending->len; k++) {
-			MkShape *ps = w->pending->pdata[k];
+			MkShape *ps = ((Pending *)w->pending->pdata[k])->shape;
 			if (ps->page == i)
 				mk_shape_draw(cr, ps);
 		}
@@ -412,6 +444,8 @@ static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 			markup_draw(w->mk, cr, i, w->scale);
 		cairo_restore(cr);
 	}
+	if (w->saves)
+		mk_saving_draw(wd, cr);
 	if (!w->first_shown && g_hash_table_size(w->drawn)) {
 		w->first_shown = TRUE;
 		if (g_getenv("G4_PICTURES_TIMING"))
@@ -704,11 +738,12 @@ static void on_opened(gpointer data, int pages, double pw, double ph, const char
 		gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0);
 		gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), box);
 		gtk_widget_show_all(box);
-		if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT)
+		gboolean given = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT;
+		if (given)
 			doc_password(w->doc, gtk_entry_get_text(GTK_ENTRY(e)));
-		else
-			gtk_widget_destroy(GTK_WIDGET(w->win));
 		gtk_widget_destroy(d);
+		if (!given)
+			gtk_widget_destroy(GTK_WIDGET(w->win));
 		return;
 	}
 	if (error || !pages) {
@@ -751,7 +786,17 @@ static void on_sizes(gpointer data, int first, int n, const float *wh)
 		relayout(w, TRUE);
 }
 
-static void on_rendered(gpointer data, int page, int kind, double scale, cairo_surface_t *s)
+/* Markup that's on its page now (every change up to that number is), or that came to nothing: no longer drawn over it. */
+static void pending_done(PWin *w, int page, guint from, guint to)
+{
+	for (guint k = w->pending->len; k-- > 0;) {
+		Pending *p = w->pending->pdata[k];
+		if ((page < 0 || p->shape->page == page) && p->change >= from && p->change <= to)
+			g_ptr_array_remove_index(w->pending, k);
+	}
+}
+
+static void on_rendered(gpointer data, int page, int kind, double scale, cairo_surface_t *s, guint change)
 {
 	PWin *w = data;
 	if (page < 0 || page >= w->npages)
@@ -775,11 +820,7 @@ static void on_rendered(gpointer data, int page, int kind, double scale, cairo_s
 	g_hash_table_insert(w->drawn, GINT_TO_POINTER(page), d);
 	w->drawn_bytes += surface_bytes(s);
 	trim_cache(w);
-	/* Markup made into annotations on this page now shows in the page itself. */
-	if (g_hash_table_remove(w->stale, GINT_TO_POINTER(page)))
-		for (guint k = w->pending->len; k-- > 0;)
-			if (((MkShape *)w->pending->pdata[k])->page == page)
-				g_ptr_array_remove_index(w->pending, k);
+	pending_done(w, page, 0, change);
 	gtk_widget_queue_draw(w->view);
 }
 
@@ -877,15 +918,11 @@ static void on_changed(gpointer data, int page, double pw, double ph)
 	PWin *w = data;
 	if (page < 0 || page >= w->npages)
 		return;
-	/* Its pictures are old: drawn again (the old one shows till then). */
+	/* Its pictures are old: drawn again (the old one shows till then, with the markup on its way drawn over it). */
 	Drawn *d = g_hash_table_lookup(w->drawn, GINT_TO_POINTER(page));
 	if (d)
 		d->scale = -1;
 	g_hash_table_remove(w->thumb, GINT_TO_POINTER(page));
-	/* Markup on its way stays drawn over it until its new picture comes. */
-	g_hash_table_add(w->stale, GINT_TO_POINTER(page));
-	w->dirty = TRUE;
-	sync_title(w);
 	if (fabs(w->pw[page] - pw) > .01 || fabs(w->ph[page] - ph) > .01) {
 		w->pw[page] = pw;
 		w->ph[page] = ph;
@@ -896,36 +933,70 @@ static void on_changed(gpointer data, int page, double pw, double ph)
 	queue_wants(w);
 }
 
-static void on_saved(gpointer data, gboolean ok, const char *error)
+/* A change that came to nothing: not shown as if it had been made. */
+static void on_refused(gpointer data, guint change, const char *error)
 {
 	PWin *w = data;
-	if (!ok) {
-		message(w, "The PDF couldn’t be saved.", error);
-		w->close_after_save = FALSE;
-		g_clear_pointer(&w->dup_path, g_free);   /* (or the next save would open the copy that failed) */
-		return;
-	}
-	if (w->dup_path) {
-		/* The copy: opened in a window of its own. */
-		g_autofree char *dup = w->dup_path;
-		w->dup_path = NULL;
-		const PdfModule *mod = pdf_module(NULL);
-		if (mod)
-			mod->open(w->app, dup, FALSE, NULL);
-		return;
-	}
-	w->dirty = FALSE;
+	pending_done(w, -1, change, change);
+	for (guint k = 0; k < w->steps->len; k++)
+		if (g_array_index(w->steps, guint, k) == change)
+			g_array_remove_index(w->steps, k);
+	markup_set_can_undo(w->mk, w->steps->len > 0);
+	if (w->saved == change - 1)     /* (so there's nothing to save) */
+		w->saved = change;
 	sync_title(w);
-	if (w->close_after_save)
-		gtk_widget_destroy(GTK_WIDGET(w->win));
+	gtk_widget_queue_draw(w->view);
+	if (!error || w->telling)
+		return;
+	w->telling = TRUE;
+	message(w, "The PDF couldn’t be changed.", error);
+	w->telling = FALSE;
 }
 
-static void on_undone(gpointer data, int left)
+static void save_as(PWin *w, const char *copy)
+{
+	w->saves++;
+	doc_save(w->doc, copy);
+	gtk_widget_queue_draw(w->view);
+}
+
+/* Everything so far, into the file: unless it's there, or on its way there. */
+static void save_pdf(PWin *w)
+{
+	guint all = doc_changes(w->doc);
+	if (w->saved == all || w->saving_to == all)
+		return;
+	w->saving_to = all;
+	save_as(w, NULL);
+}
+
+static void on_saved(gpointer data, gboolean ok, guint change, const char *copy, const char *error)
 {
 	PWin *w = data;
-	w->undo_left = left;
-	if (w->mk)
-		markup_set_can_undo(w->mk, left > 0);
+	if (g_getenv("G4_PDF_TEST"))
+		g_printerr("g4-pictures: %s\n", ok ? "saved" : "not saved");
+	w->saves--;
+	gtk_widget_queue_draw(w->view);
+	if (!ok) {
+		if (!copy)
+			w->saving_to = w->saved;
+		w->close_after_save = FALSE;
+		message(w, "The PDF couldn’t be saved.", error);
+		return;
+	}
+	if (copy) {
+		/* Opened in a window of its own. */
+		const PdfModule *mod = pdf_module(NULL);
+		if (mod)
+			mod->open(w->app, copy, FALSE, NULL);
+	} else {
+		w->saved = change;
+		sync_title(w);
+	}
+	if (w->close_after_save && !w->saves) {
+		w->close_after_save = FALSE;
+		gtk_window_close(w->win);       /* (asks, if something was added meanwhile) */
+	}
 }
 
 /* ---- Search ---- */
@@ -1054,27 +1125,61 @@ static void mk_redraw(gpointer data)
 		gtk_widget_queue_draw(w->view);
 }
 
+/* A change asked for: what it draws (if anything) shows at once, though the document's thread may be a while coming to
+ * it. */
+static void sent(PWin *w, guint change, const MkShape *s)
+{
+	if (s) {
+		Pending *p = g_new(Pending, 1);
+		p->shape = mk_shape_copy(s);
+		p->change = change;
+		g_ptr_array_add(w->pending, p);
+	}
+	g_array_append_val(w->steps, change);
+	markup_set_can_undo(w->mk, TRUE);
+	sync_title(w);
+}
+
 static gboolean mk_finished(gpointer data, MkShape *s)
 {
 	PWin *w = data;
-	g_ptr_array_add(w->pending, mk_shape_copy(s));
-	doc_annot(w->doc, s);
+	sent(w, doc_annot(w->doc, s), s);
 	return TRUE;
 }
 
-static gboolean mk_highlight(gpointer data, int page, double ax, double ay, double bx, double by, const GdkRGBA *c)
+static gboolean mk_highlight(gpointer data, MkShape *s, double ax, double ay, double bx, double by)
 {
 	PWin *w = data;
-	doc_highlight(w->doc, page, ax, ay, bx, by, c);
+	sent(w, doc_highlight(w->doc, s, ax, ay, bx, by), s);
 	return TRUE;
 }
 
-static void mk_undo(gpointer data) { doc_undo(((PWin *)data)->doc); }
-static void mk_rotate(gpointer data) { PWin *w = data; doc_rotate(w->doc, w->last_page, -1); }
+static void undo(PWin *w)
+{
+	if (!w->steps->len)
+		return;
+	guint last = g_array_index(w->steps, guint, w->steps->len - 1);
+	g_array_set_size(w->steps, w->steps->len - 1);
+	pending_done(w, -1, last, last);
+	doc_undo(w->doc, last);
+	markup_set_can_undo(w->mk, w->steps->len > 0);
+	sync_title(w);
+	gtk_widget_queue_draw(w->view);
+}
+
+static void turn(PWin *w, int quarters)
+{
+	if (w->npages)
+		sent(w, doc_rotate(w->doc, w->last_page, quarters), NULL);
+}
+
+static void mk_undo(gpointer data) { undo(data); }
+static void mk_rotate(gpointer data) { turn(data, -1); }
 
 static void mk_crop(gpointer data, int page, double x0, double y0, double x1, double y1)
 {
-	doc_crop(((PWin *)data)->doc, page, x0, y0, x1, y1);
+	PWin *w = data;
+	sent(w, doc_crop(w->doc, page, x0, y0, x1, y1), NULL);
 }
 
 static void set_markup(PWin *w, gboolean on)
@@ -1092,8 +1197,7 @@ static void set_markup(PWin *w, gboolean on)
 static void mk_done(gpointer data)
 {
 	PWin *w = data;
-	if (w->dirty)
-		doc_save(w->doc, NULL);
+	save_pdf(w);
 	set_markup(w, FALSE);
 }
 
@@ -1116,10 +1220,9 @@ static char *copy_name(const char *path)
 static void mk_duplicate(gpointer data)
 {
 	PWin *w = data;
-	g_free(w->dup_path);
-	w->dup_path = copy_name(w->path);
-	if (w->dup_path)
-		doc_save(w->doc, w->dup_path);
+	g_autofree char *copy = w->npages ? copy_name(w->path) : NULL;
+	if (copy)
+		save_as(w, copy);
 }
 
 /* ---- Printing ---- */
@@ -1176,7 +1279,7 @@ static void print_doc(PWin *w, const char *export_to)
 
 static void on_print_item(GtkMenuItem *i, PWin *w) { (void)i; print_doc(w, NULL); }
 static void on_dup_item(GtkMenuItem *i, PWin *w) { (void)i; mk_duplicate(w); }
-static void on_save_item(GtkMenuItem *i, PWin *w) { (void)i; if (w->dirty) doc_save(w->doc, NULL); }
+static void on_save_item(GtkMenuItem *i, PWin *w) { (void)i; save_pdf(w); }
 
 static void on_files_item(GtkMenuItem *i, PWin *w)
 {
@@ -1201,7 +1304,7 @@ static void on_menu_button(GtkButton *b, PWin *w)
 	g_signal_connect(i, "activate", G_CALLBACK(on_dup_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	i = gtk_menu_item_new_with_label("Save");
-	gtk_widget_set_sensitive(i, w->dirty);
+	gtk_widget_set_sensitive(i, unsaved(w));
 	g_signal_connect(i, "activate", G_CALLBACK(on_save_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
@@ -1209,7 +1312,8 @@ static void on_menu_button(GtkButton *b, PWin *w)
 	g_signal_connect(i, "activate", G_CALLBACK(on_files_item), w);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	gtk_widget_show_all(m);
-	g_signal_connect(m, "deactivate", G_CALLBACK(gtk_widget_destroy), NULL);
+	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
+	g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
 }
 
@@ -1221,9 +1325,9 @@ static void scroll_by(PWin *w, double dy) { gtk_adjustment_set_value(w->vadj, gt
 #define PDF_ACTION(name, ...) \
 	static void p_##name(GSimpleAction *a, GVariant *v, gpointer data) { (void)a; (void)v; PWin *w = data; __VA_ARGS__; }
 PDF_ACTION(close, gtk_window_close(w->win))
-PDF_ACTION(save, if (w->dirty) doc_save(w->doc, NULL))
+PDF_ACTION(save, save_pdf(w))
 PDF_ACTION(print, print_doc(w, NULL))
-PDF_ACTION(undo, if (w->undo_left) doc_undo(w->doc))
+PDF_ACTION(undo, undo(w))
 PDF_ACTION(find, gtk_widget_grab_focus(w->search))
 PDF_ACTION(find_next, next_hit(w, 1))
 PDF_ACTION(find_previous, next_hit(w, -1))
@@ -1236,8 +1340,8 @@ PDF_ACTION(previous, go_page(w, w->last_page - 1))
 PDF_ACTION(next, go_page(w, w->last_page + 1))
 PDF_ACTION(first, go_page(w, 0))
 PDF_ACTION(last, go_page(w, w->npages - 1))
-PDF_ACTION(rotate_left, doc_rotate(w->doc, w->last_page, -1))
-PDF_ACTION(rotate_right, doc_rotate(w->doc, w->last_page, 1))
+PDF_ACTION(rotate_left, turn(w, -1))
+PDF_ACTION(rotate_right, turn(w, 1))
 PDF_ACTION(markup, set_markup(w, !w->markup_on))
 PDF_ACTION(sidebar, gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->b_side), !gtk_widget_get_visible(w->side)))
 
@@ -1307,13 +1411,14 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, PWin *w)
 		case GDK_KEY_g: next_hit(w, shift ? -1 : 1); return TRUE;
 		case GDK_KEY_c: if (in_entry) return FALSE; copy_text(w); return TRUE;
 		case GDK_KEY_p: print_doc(w, NULL); return TRUE;
-		case GDK_KEY_s: if (w->dirty) doc_save(w->doc, NULL); return TRUE;
-		case GDK_KEY_z: if (in_entry) return FALSE; if (w->undo_left) doc_undo(w->doc); return TRUE;
+		case GDK_KEY_s: save_pdf(w); return TRUE;
+		case GDK_KEY_z: if (in_entry) return FALSE; undo(w); return TRUE;
 		case GDK_KEY_a: if (!shift) return FALSE; set_markup(w, !w->markup_on); return TRUE;
-		case GDK_KEY_l: doc_rotate(w->doc, w->last_page, -1); return TRUE;
-		case GDK_KEY_r: doc_rotate(w->doc, w->last_page, 1); return TRUE;
+		case GDK_KEY_l: turn(w, -1); return TRUE;
+		case GDK_KEY_r: turn(w, 1); return TRUE;
 		case GDK_KEY_w: gtk_window_close(w->win); return TRUE;
-		case GDK_KEY_q: g_application_quit(G_APPLICATION(w->app)); return TRUE;
+		/* (as the menu's: each window closed as its button would, so that unsaved changes are asked about) */
+		case GDK_KEY_q: g_action_group_activate_action(G_ACTION_GROUP(w->app), "quit", NULL); return TRUE;
 		}
 		return FALSE;
 	}
@@ -1346,22 +1451,19 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, PWin *w)
 static gboolean on_delete(GtkWidget *wd, GdkEvent *e, PWin *w)
 {
 	(void)wd; (void)e;
-	if (!w->dirty)
+	if (!unsaved(w) && !w->saves)
 		return FALSE;
-	GtkWidget *m = gtk_message_dialog_new(w->win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "Save the changes to “%s”?", w->name);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "The markup, turns and crops made to it are lost if not.");
-	gtk_dialog_add_buttons(GTK_DIALOG(m), "_Don’t Save", 1, "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_ACCEPT, NULL);
-	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
-	int r = gtk_dialog_run(GTK_DIALOG(m));
-	gtk_widget_destroy(m);
-	if (r == 1)
-		return FALSE;
-	if (r == GTK_RESPONSE_ACCEPT) {
-		w->close_after_save = TRUE;
-		doc_save(w->doc, NULL);
+	if (!unsaved(w) || w->saving_to == doc_changes(w->doc)) {
+		w->close_after_save = TRUE;     /* (all of it is on its way to the disk: closed once it's there) */
+		return TRUE;
 	}
-	return TRUE;
+	int r = mk_ask_save(w->win, w->name);
+	if (r == GTK_RESPONSE_ACCEPT) {
+		save_pdf(w);
+		w->close_after_save = w->saves > 0;     /* (closed once it's written) */
+		return w->close_after_save;
+	}
+	return r != GTK_RESPONSE_REJECT;
 }
 
 static void on_destroy(GtkWidget *wd, PWin *w)
@@ -1370,6 +1472,10 @@ static void on_destroy(GtkWidget *wd, PWin *w)
 	remember_page(w);
 	if (w->wants_id)
 		g_source_remove(w->wants_id);
+	if (w->hbar_id)
+		g_source_remove(w->hbar_id);
+	if (w->test_id)
+		g_source_remove(w->test_id);
 	doc_close(w->doc);
 	markup_free(w->mk);
 	g_hash_table_destroy(w->drawn);
@@ -1378,7 +1484,7 @@ static void on_destroy(GtkWidget *wd, PWin *w)
 	g_array_free(w->order, TRUE);
 	g_array_free(w->sel, TRUE);
 	g_ptr_array_unref(w->pending);
-	g_hash_table_destroy(w->stale);
+	g_array_unref(w->steps);
 	g_strfreev(w->test);
 	g_free(w->pw);
 	g_free(w->ph);
@@ -1386,19 +1492,22 @@ static void on_destroy(GtkWidget *wd, PWin *w)
 	g_free(w->path);
 	g_free(w->name);
 	g_free(w->message);
-	g_free(w->dup_path);
+	windows = g_list_remove(windows, w);
 	g_free(w);
-	windows--;
 }
 
-/* ---- Tests: G4_PDF_TEST="step,step" a step every 1.2 s ---- */
+/* ---- Tests: G4_PDF_TEST="step,step" a step every 1.2 s, once the document is open ---- */
 
 static gboolean test_step(gpointer data)
 {
 	PWin *w = data;
+	if (!w->npages && !w->failed)
+		return G_SOURCE_CONTINUE;
 	const char *s = w->test[w->test_i];
-	if (!s)
+	if (!s) {
+		w->test_id = 0;
 		return G_SOURCE_REMOVE;
+	}
 	w->test_i++;
 	g_printerr("g4-pictures: pdf test: %s\n", s);
 	double a[8] = {0};
@@ -1456,17 +1565,17 @@ static gboolean test_step(gpointer data)
 		}
 	} else if (g_str_has_prefix(s, "crop=")) {
 		sscanf(s + 5, "%d:%lf:%lf:%lf:%lf", &page, &a[0], &a[1], &a[2], &a[3]);
-		doc_crop(w->doc, page - 1, a[0], a[1], a[2], a[3]);
+		mk_crop(w, page - 1, a[0], a[1], a[2], a[3]);
 	} else if (!strcmp(s, "copy"))
 		copy_text(w);
 	else if (!strcmp(s, "sign"))
 		markup_sign(w->mk);
 	else if (!strcmp(s, "undo"))
-		doc_undo(w->doc);
+		undo(w);
 	else if (!strcmp(s, "rotate"))
-		doc_rotate(w->doc, w->last_page, -1);
+		turn(w, -1);
 	else if (!strcmp(s, "save"))
-		doc_save(w->doc, NULL);
+		save_pdf(w);
 	else if (!strcmp(s, "done"))
 		mk_done(w);
 	else if (!strcmp(s, "duplicate"))
@@ -1555,7 +1664,7 @@ static void on_toc_row(GtkTreeView *tv, GtkTreePath *p, GtkTreeViewColumn *c, PW
 static void on_markup_btn(GtkToggleButton *b, PWin *w) { set_markup(w, gtk_toggle_button_get_active(b)); }
 static void on_zin(GtkButton *b, PWin *w) { (void)b; zoom_by(w, 1.25); }
 static void on_zout(GtkButton *b, PWin *w) { (void)b; zoom_by(w, 1 / 1.25); }
-static void on_rotate_btn(GtkButton *b, PWin *w) { (void)b; doc_rotate(w->doc, w->last_page, -1); }
+static void on_rotate_btn(GtkButton *b, PWin *w) { (void)b; turn(w, -1); }
 
 static void on_fit(GtkButton *b, PWin *w)
 {
@@ -1595,6 +1704,16 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 		g_set_error(error, G_FILE_ERROR, G_FILE_ERROR_NOENT, "“%s” isn’t there.", path);
 		return FALSE;
 	}
+	/* Open already: its window comes to the front. (In two windows, one would save without the other's marks.) */
+	for (GList *l = windows; l; l = l->next) {
+		PWin *o = l->data;
+		if (!o->failed && !strcmp(o->path, path) && doc_same_file(o->doc)) {
+			if (markup)
+				set_markup(o, TRUE);
+			gtk_window_present(o->win);
+			return TRUE;
+		}
+	}
 	if (!opened_once) {
 		opened_once = TRUE;
 		GtkCssProvider *p = gtk_css_provider_new();
@@ -1604,7 +1723,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 		g_object_unref(p);
 	}
 	PWin *w = g_new0(PWin, 1);
-	windows++;
+	windows = g_list_prepend(windows, w);
 	w->app = app;
 	w->opened_at = g_get_monotonic_time();
 	w->path = g_strdup(path);
@@ -1617,8 +1736,8 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	w->hits = g_hash_table_new_full(NULL, NULL, NULL, (GDestroyNotify)g_array_unref);
 	w->order = g_array_new(FALSE, FALSE, sizeof(int));
 	w->sel = g_array_new(FALSE, FALSE, sizeof(float));
-	w->pending = g_ptr_array_new_with_free_func((GDestroyNotify)mk_shape_free);
-	w->stale = g_hash_table_new(NULL, NULL);
+	w->pending = g_ptr_array_new_with_free_func((GDestroyNotify)pending_free);
+	w->steps = g_array_new(FALSE, FALSE, sizeof(guint));
 	w->cur_hit = -1;
 	w->sel_page = -1;
 
@@ -1786,7 +1905,7 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	gtk_widget_hide(w->search_bar);
 	gtk_widget_hide(w->hbar);
 	static const DocHooks dh = {on_opened, on_sizes, on_rendered, on_outline, on_found, on_selected,
-				    on_changed, on_saved, on_undone};
+				    on_changed, on_refused, on_saved};
 	g_autofree char *title = g_strdup(w->name);
 	gtk_window_set_title(w->win, title);
 	w->doc = doc_open(path, &dh, w);
@@ -1798,12 +1917,12 @@ static gboolean pdf_open(GtkApplication *app, const char *path, gboolean markup,
 	const char *t = g_getenv("G4_PDF_TEST");
 	if (t && *t) {
 		w->test = g_strsplit(t, ",", -1);
-		g_timeout_add(1200, test_step, w);
+		w->test_id = g_timeout_add(1200, test_step, w);
 	}
 	return TRUE;
 }
 
-static gboolean pdf_has_windows(void) { return windows > 0; }
+static gboolean pdf_has_windows(void) { return windows != NULL; }
 
 static const PdfModule module = {PDF_MODULE_API, pdf_open, pdf_has_windows};
 

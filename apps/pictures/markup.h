@@ -35,6 +35,11 @@ void mk_shape_free(MkShape *s);
 void mk_shape_draw(cairo_t *cr, const MkShape *s);       /* in its own coordinates */
 void mk_shape_bounds(const MkShape *s, double *x0, double *y0, double *x1, double *y1);
 void mk_shape_move(MkShape *s, double dx, double dy);
+/* "Saving…" at the bottom of what's marked up, till it's in the file */
+void mk_saving_draw(GtkWidget *wd, cairo_t *cr);
+/* Its window is about to close with changes not saved: GTK_RESPONSE_ACCEPT (save them), GTK_RESPONSE_REJECT (don't),
+ * or anything else (it stays open). */
+int mk_ask_save(GtkWindow *win, const char *name);
 
 typedef struct Markup Markup;
 
@@ -49,8 +54,8 @@ typedef struct {
 	/* A shape finished. Return TRUE to take it (a PDF makes an annotation of it);
 	 * FALSE leaves it with Markup, drawn over the picture until saved. */
 	gboolean (*finished)(gpointer data, MkShape *s);
-	/* The highlighter on a PDF: text from a to b on a page (FALSE: no text there). */
-	gboolean (*highlight)(gpointer data, int page, double ax, double ay, double bx, double by, const GdkRGBA *c);
+	/* The highlighter on a PDF, from a to b: the text there is highlighted (TRUE: taken; s is the stroke drawn). */
+	gboolean (*highlight)(gpointer data, MkShape *s, double ax, double ay, double bx, double by);
 } MarkupHooks;
 
 Markup *markup_new(GtkWindow *parent, const MarkupHooks *hooks, gpointer data);

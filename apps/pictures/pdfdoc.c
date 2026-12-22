@@ -9,6 +9,7 @@
 #include "g4save.h"
 #include "pdfdoc.h"
 
+#include <errno.h>
 #include <glib/gstdio.h>
 #include <math.h>
 #include <mupdf/fitz.h>
@@ -23,11 +24,12 @@ typedef enum { K_SELECT, K_ANNOT, K_HIGHLIGHT, K_UNDO, K_ROTATE, K_CROP, K_SAVE,
 
 typedef struct {
 	TaskKind kind;
+	guint change;           /* its number, if it changes the document; for a save, the last before it */
+	guint undoes;           /* the change an undo takes back */
 	int page, quarters;
 	double ax, ay, bx, by;
 	gboolean copy;
 	MkShape *shape;
-	GdkRGBA colour;
 	char *text;
 	double scale;
 } Task;
@@ -41,6 +43,7 @@ typedef enum { U_ANNOT, U_ROTATE, U_CROP } UndoKind;
 
 typedef struct {
 	UndoKind kind;
+	guint change;           /* the number of what it undoes */
 	int page;
 	pdf_annot *annot;
 	int rotate;
@@ -58,9 +61,13 @@ struct Doc {
 	DocHooks hooks;
 	gpointer data;
 	GArray *want[N_WANTS];
+	guint lists[N_WANTS];   /* how many of each there have been */
 	GQueue tasks;
 	char *needle;           /* the search wanted (under lock) */
 	int search_id, search_from;
+	guint asked;            /* the last change asked for (the main loop's) */
+	goffset size;           /* the file, as it was when it was opened or last saved here (under lock) */
+	gint64 mtime;
 	/* Printing: the main loop waits on these. */
 	GMutex plock;
 	GCond pcond;
@@ -71,6 +78,7 @@ struct Doc {
 	fz_context *ctx;
 	fz_document *doc;
 	pdf_document *pdf;
+	int64_t startxref;      /* where the table of the file's objects is, in the file as it was opened */
 	int npages, sized;
 	fz_page **pages;
 	gint64 *used;           /* when each page was last used, for dropping the oldest */
@@ -82,6 +90,8 @@ struct Doc {
 	int sid, spage, sdone;
 	gint64 clock;
 	gboolean outlined, rendered_one;
+	guint made;             /* the last change made */
+	fz_cookie cookie;       /* stops the page being drawn (add_task) */
 };
 
 static Doc *doc_ref(Doc *d)
@@ -107,15 +117,16 @@ static void doc_unref(Doc *d)
 
 /* ---- Back to the main loop ---- */
 
-typedef enum { P_OPENED, P_SIZES, P_RENDERED, P_OUTLINE, P_FOUND, P_SELECTED, P_CHANGED, P_SAVED, P_UNDONE } PostKind;
+typedef enum { P_OPENED, P_SIZES, P_RENDERED, P_OUTLINE, P_FOUND, P_SELECTED, P_CHANGED, P_REFUSED, P_SAVED } PostKind;
 
 typedef struct {
 	Doc *d;
 	PostKind kind;
 	int a, b, c, n;
+	guint change;
 	double x, y;
 	float *f;
-	char *text;
+	char *text, *copy;
 	cairo_surface_t *s;
 	GPtrArray *items;
 	gboolean flag;
@@ -130,17 +141,20 @@ static gboolean deliver(gpointer data)
 		switch (p->kind) {
 		case P_OPENED: h->opened(d->data, p->a, p->x, p->y, p->text, p->flag); break;
 		case P_SIZES: h->sizes(d->data, p->a, p->n, p->f); break;
-		case P_RENDERED: h->rendered(d->data, p->a, p->b, p->x, p->s); break;
+		case P_RENDERED: h->rendered(d->data, p->a, p->b, p->x, p->s, p->change); break;
 		case P_OUTLINE: h->outline(d->data, p->items); break;
 		case P_FOUND: h->found(d->data, p->a, p->b, p->n, p->f, p->c, p->flag); break;
 		case P_SELECTED: h->selected(d->data, p->a, p->n, p->f, p->text); p->text = NULL; break;
 		case P_CHANGED: h->changed(d->data, p->a, p->x, p->y); break;
-		case P_SAVED: h->saved(d->data, p->flag, p->text); break;
-		case P_UNDONE: h->undone(d->data, p->a); break;
+		case P_REFUSED: h->refused(d->data, p->change, p->text); break;
+		case P_SAVED: h->saved(d->data, p->flag, p->change, p->copy, p->text); break;
 		}
 	}
+	if (p->kind == P_SAVED)
+		g_application_release(g_application_get_default());     /* (held by doc_save) */
 	g_free(p->f);
 	g_free(p->text);
+	g_free(p->copy);
 	if (p->s)
 		cairo_surface_destroy(p->s);
 	if (p->items)
@@ -218,7 +232,8 @@ static fz_rect bounds_of(Doc *d, int i)
 }
 
 /* The page drawn at scale, as a cairo picture (white behind it). */
-static cairo_surface_t *render(Doc *d, int i, double scale)
+/* (NULL if it can't be drawn, or was stopped by the cookie.) */
+static cairo_surface_t *render(Doc *d, int i, double scale, fz_cookie *cookie)
 {
 	fz_context *ctx = d->ctx;
 	fz_page *p = page_of(d, i);
@@ -239,12 +254,16 @@ static cairo_surface_t *render(Doc *d, int i, double scale)
 		pix = fz_new_pixmap_with_bbox(ctx, fz_device_bgr(ctx), bb, NULL, 1);
 		fz_clear_pixmap_with_value(ctx, pix, 0xff);
 		dev = fz_new_draw_device(ctx, fz_identity, pix);
-		fz_run_page(ctx, p, dev, m, NULL);
+		fz_run_page(ctx, p, dev, m, cookie);
 		fz_close_device(ctx, dev);
 	}
 	fz_always(ctx)
 		fz_drop_device(ctx, dev);
 	fz_catch(ctx) {
+		fz_drop_pixmap(ctx, pix);
+		return NULL;
+	}
+	if (cookie && g_atomic_int_get(&cookie->abort)) {
 		fz_drop_pixmap(ctx, pix);
 		return NULL;
 	}
@@ -334,6 +353,29 @@ static void load_outline(Doc *d)
 	post(p);
 }
 
+/* The file as it is now is the one read (or written) here. */
+static void file_is_ours(Doc *d)
+{
+	GStatBuf st;
+	gboolean there = g_stat(d->path, &st) == 0;
+	g_mutex_lock(&d->lock);
+	d->size = there ? (goffset)st.st_size : -1;
+	d->mtime = there ? (gint64)st.st_mtime : 0;
+	g_mutex_unlock(&d->lock);
+}
+
+gboolean doc_same_file(Doc *d)
+{
+	GStatBuf st;
+	if (g_stat(d->path, &st) != 0)
+		return FALSE;
+	g_mutex_lock(&d->lock);
+	/* (two seconds: as finely as some disks note the time) */
+	gboolean same = (goffset)st.st_size == d->size && ABS((gint64)st.st_mtime - d->mtime) <= 2;
+	g_mutex_unlock(&d->lock);
+	return same;
+}
+
 static gboolean open_doc(Doc *d)
 {
 	fz_context *ctx = d->ctx;
@@ -342,6 +384,8 @@ static gboolean open_doc(Doc *d)
 	fz_try(ctx) {
 		d->doc = fz_open_document(ctx, d->path);
 		d->pdf = pdf_document_from_fz_document(ctx, d->doc);
+		if (d->pdf)
+			d->startxref = d->pdf->startxref;
 	}
 	fz_catch(ctx)
 		error = fz_caught_message(ctx);
@@ -477,19 +521,37 @@ static void changed(Doc *d, int page)
 	post(p);
 }
 
-static void undo_count(Doc *d)
+/* A change that came to nothing: whoever asked is told why, and doesn't go on showing it. */
+static void refuse(Doc *d, Task *t, const char *why)
 {
-	Post *p = post_new(d, P_UNDONE);
-	p->a = (int)d->undo->len;
+	Post *p = post_new(d, P_REFUSED);
+	p->change = t->change;
+	p->text = g_strdup(why);
 	post(p);
 }
 
-static void push_annot(Doc *d, int page, pdf_annot *a)
+static const char *why_not(Doc *d)
 {
-	Undo u = {U_ANNOT, page, pdf_keep_annot(d->ctx, a), 0, fz_empty_rect, FALSE};
+	return d->pdf ? "The page may be damaged." : "The file has a PDF’s name, but it’s something else inside.";
+}
+
+static void push_annot(Doc *d, Task *t, int page, pdf_annot *a)
+{
+	Undo u = {U_ANNOT, t->change, page, pdf_keep_annot(d->ctx, a), 0, fz_empty_rect, FALSE};
 	g_array_append_val(d->undo, u);
 	d->pinned[page] = TRUE;
-	undo_count(d);
+}
+
+/* An annotation only half made isn't left in the page. */
+static void drop_half(Doc *d, pdf_page *pp, pdf_annot *a)
+{
+	if (!a)
+		return;
+	fz_try(d->ctx)
+		pdf_delete_annot(d->ctx, pp, a);
+	fz_catch(d->ctx) {
+	}
+	pdf_drop_annot(d->ctx, a);
 }
 
 static void do_annot(Doc *d, Task *t)
@@ -497,14 +559,18 @@ static void do_annot(Doc *d, Task *t)
 	fz_context *ctx = d->ctx;
 	MkShape *s = t->shape;
 	fz_page *fp = page_of(d, s->page);
-	if (!d->pdf || !fp)
+	if (!d->pdf || !fp) {
+		refuse(d, t, why_not(d));
 		return;
+	}
 	pdf_page *pp = pdf_page_from_fz_page(ctx, fp);
 	fz_rect r = bounds_of(d, s->page);
 	float col[3] = {(float)s->colour.red, (float)s->colour.green, (float)s->colour.blue};
 	float ox = r.x0, oy = r.y0;
 	pdf_annot *a = NULL;
+	gboolean ok = FALSE;
 	fz_var(a);
+	fz_var(ok);
 	fz_try(ctx) {
 		switch (s->kind) {
 		case T_PEN: case T_SIGN: case T_HIGHLIGHT:
@@ -570,53 +636,69 @@ static void do_annot(Doc *d, Task *t)
 			if (s->kind != T_TEXT)
 				pdf_set_annot_color(ctx, a, 3, col);
 			pdf_update_annot(ctx, a);
+			ok = TRUE;
 		}
 	}
 	fz_catch(ctx) {
 		g_printerr("g4-pictures: the annotation couldn't be made: %s\n", fz_caught_message(ctx));
+		ok = FALSE;
 	}
-	if (a) {
-		push_annot(d, s->page, a);
-		pdf_drop_annot(ctx, a);
+	if (!ok) {
+		drop_half(d, pp, a);
+		refuse(d, t, why_not(d));
+		return;
 	}
+	push_annot(d, t, s->page, a);
+	pdf_drop_annot(ctx, a);
 	changed(d, s->page);
 }
 
-/* The highlighter over text: a highlight annotation on the lines it covers. */
+/* The highlighter over text: a highlight annotation on the lines it covers. (A scanned page has none: the stroke then.) */
 static void do_highlight(Doc *d, Task *t)
 {
 	fz_context *ctx = d->ctx;
-	fz_stext_page *st = stext_of(d, t->page);
-	fz_page *fp = page_of(d, t->page);
-	if (!st || !fp || !d->pdf)
+	int page = t->shape->page;
+	fz_page *fp = d->pdf ? page_of(d, page) : NULL;
+	fz_stext_page *st = fp ? stext_of(d, page) : NULL;
+	if (!st) {
+		do_annot(d, t);
 		return;
-	fz_rect r = bounds_of(d, t->page);
+	}
+	pdf_page *pp = pdf_page_from_fz_page(ctx, fp);
+	fz_rect r = bounds_of(d, page);
 	fz_point a = fz_make_point((float)(t->ax + r.x0), (float)(t->ay + r.y0));
 	fz_point b = fz_make_point((float)(t->bx + r.x0), (float)(t->by + r.y0));
 	enum { MAXQ = 1024 };
 	fz_quad *q = g_new(fz_quad, MAXQ);
-	int n = 0;
 	pdf_annot *an = NULL;
+	gboolean ok = FALSE;
 	fz_var(an);
-	fz_var(n);
+	fz_var(ok);
 	fz_try(ctx) {
-		n = fz_highlight_selection(ctx, st, a, b, q, MAXQ);
+		int n = fz_highlight_selection(ctx, st, a, b, q, MAXQ);
 		if (n > 0) {
-			an = pdf_create_annot(ctx, pdf_page_from_fz_page(ctx, fp), PDF_ANNOT_HIGHLIGHT);
-			float col[3] = {(float)t->colour.red, (float)t->colour.green, (float)t->colour.blue};
+			const GdkRGBA *c = &t->shape->colour;
+			an = pdf_create_annot(ctx, pp, PDF_ANNOT_HIGHLIGHT);
+			float col[3] = {(float)c->red, (float)c->green, (float)c->blue};
 			pdf_set_annot_color(ctx, an, 3, col);
 			pdf_set_annot_quad_points(ctx, an, n, q);
 			pdf_update_annot(ctx, an);
+			ok = TRUE;
 		}
 	}
-	fz_catch(ctx)
+	fz_catch(ctx) {
 		g_printerr("g4-pictures: the highlight couldn't be made: %s\n", fz_caught_message(ctx));
-	if (an) {
-		push_annot(d, t->page, an);
-		pdf_drop_annot(ctx, an);
+		ok = FALSE;
 	}
 	g_free(q);
-	changed(d, t->page);
+	if (!ok) {
+		drop_half(d, pp, an);
+		do_annot(d, t);
+		return;
+	}
+	push_annot(d, t, page, an);
+	pdf_drop_annot(ctx, an);
+	changed(d, page);
 }
 
 static pdf_obj *page_obj(Doc *d, int page)
@@ -625,25 +707,38 @@ static pdf_obj *page_obj(Doc *d, int page)
 	return fp && d->pdf ? pdf_page_from_fz_page(d->ctx, fp)->obj : NULL;
 }
 
+/* The text found on a page is out of date once it's turned or cropped. */
+static void forget_text(Doc *d, int page)
+{
+	if (d->stext && d->stext_page == page) {
+		fz_drop_stext_page(d->ctx, d->stext);
+		d->stext = NULL;
+	}
+}
+
 static void do_rotate(Doc *d, Task *t)
 {
 	fz_context *ctx = d->ctx;
 	pdf_obj *o = page_obj(d, t->page);
-	if (!o)
-		return;
-	fz_try(ctx) {
-		int old = pdf_dict_get_inheritable_int(ctx, o, PDF_NAME(Rotate));
-		pdf_dict_put_int(ctx, o, PDF_NAME(Rotate), ((old + t->quarters * 90) % 360 + 360) % 360);
-		Undo u = {U_ROTATE, t->page, NULL, old, fz_empty_rect, FALSE};
-		g_array_append_val(d->undo, u);
+	Undo u = {U_ROTATE, t->change, t->page, NULL, 0, fz_empty_rect, FALSE};
+	gboolean ok = FALSE;
+	fz_var(u);
+	fz_var(ok);
+	if (o) {
+		fz_try(ctx) {
+			u.rotate = pdf_dict_get_inheritable_int(ctx, o, PDF_NAME(Rotate));
+			pdf_dict_put_int(ctx, o, PDF_NAME(Rotate), ((u.rotate + t->quarters * 90) % 360 + 360) % 360);
+			ok = TRUE;
+		}
+		fz_catch(ctx)
+			ok = FALSE;
 	}
-	fz_catch(ctx)
+	if (!ok) {
+		refuse(d, t, why_not(d));
 		return;
-	if (d->stext && d->stext_page == t->page) {
-		fz_drop_stext_page(ctx, d->stext);
-		d->stext = NULL;
 	}
-	undo_count(d);
+	g_array_append_val(d->undo, u);
+	forget_text(d, t->page);
 	changed(d, t->page);
 }
 
@@ -651,34 +746,48 @@ static void do_crop(Doc *d, Task *t)
 {
 	fz_context *ctx = d->ctx;
 	fz_page *fp = page_of(d, t->page);
-	if (!fp || !d->pdf)
+	if (!fp || !d->pdf) {
+		refuse(d, t, why_not(d));
 		return;
+	}
 	pdf_page *pp = pdf_page_from_fz_page(ctx, fp);
 	fz_rect r = bounds_of(d, t->page);
+	Undo u = {U_CROP, t->change, t->page, NULL, 0, fz_empty_rect, FALSE};
+	gboolean ok = FALSE;
+	fz_var(u);
+	fz_var(ok);
 	fz_try(ctx) {
 		pdf_obj *old = pdf_dict_get(ctx, pp->obj, PDF_NAME(CropBox));
-		Undo u = {U_CROP, t->page, NULL, 0, old ? pdf_to_rect(ctx, old) : fz_empty_rect, old != NULL};
-		g_array_append_val(d->undo, u);
+		if (old) {
+			u.box = pdf_to_rect(ctx, old);
+			u.had_box = TRUE;
+		}
 		/* The box chosen, in the page's own space (pdf_set_page_box turns it back). */
 		pdf_set_page_box(ctx, pp, FZ_CROP_BOX, fz_make_rect((float)t->ax + r.x0, (float)t->ay + r.y0,
 								      (float)t->bx + r.x0, (float)t->by + r.y0));
+		ok = TRUE;
 	}
-	fz_catch(ctx)
+	fz_catch(ctx) {
 		g_printerr("g4-pictures: the page couldn't be cropped: %s\n", fz_caught_message(ctx));
-	if (d->stext && d->stext_page == t->page) {
-		fz_drop_stext_page(ctx, d->stext);
-		d->stext = NULL;
+		ok = FALSE;
 	}
-	undo_count(d);
+	if (!ok) {
+		refuse(d, t, why_not(d));
+		return;
+	}
+	g_array_append_val(d->undo, u);
+	forget_text(d, t->page);
 	changed(d, t->page);
 }
 
-static void do_undo(Doc *d)
+static void do_undo(Doc *d, Task *t)
 {
 	fz_context *ctx = d->ctx;
-	if (!d->undo->len)
+	Undo u = d->undo->len ? g_array_index(d->undo, Undo, d->undo->len - 1) : (Undo){0};
+	if (u.change != t->undoes) {
+		refuse(d, t, NULL);
 		return;
-	Undo u = g_array_index(d->undo, Undo, d->undo->len - 1);
+	}
 	g_array_set_size(d->undo, d->undo->len - 1);
 	fz_try(ctx) {
 		if (u.kind == U_ANNOT) {
@@ -700,12 +809,24 @@ static void do_undo(Doc *d)
 	}
 	fz_catch(ctx)
 		g_printerr("g4-pictures: undo: %s\n", fz_caught_message(ctx));
-	if (d->stext && d->stext_page == u.page) {
-		fz_drop_stext_page(ctx, d->stext);
-		d->stext = NULL;
-	}
-	undo_count(d);
+	forget_text(d, u.page);
 	changed(d, u.page);
+}
+
+/* Just the changes are added to the end of the file: which would ruin any but the one they were made to. */
+static gboolean still_ours(Doc *d, GError **e)
+{
+	if (doc_same_file(d))
+		return TRUE;
+	if (g_access(d->path, F_OK) == 0)
+		g_set_error_literal(e, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
+				    "It has been changed since it was opened. Duplicate keeps your changes in a copy.");
+	else if (errno == ENOENT)
+		g_set_error_literal(e, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+				    "It has been moved or deleted since it was opened. Duplicate keeps your changes in a copy.");
+	else
+		g4_save_fail(e, errno);
+	return FALSE;
 }
 
 static void do_save(Doc *d, Task *t)
@@ -721,7 +842,7 @@ static void do_save(Doc *d, Task *t)
 	} else {
 		pdf_write_options o = pdf_default_write_options;
 		const char *dest = t->text ? t->text : d->path;
-		char *tmp = g4_save_begin(dest, &e);
+		char *tmp = t->text || still_ours(d, &e) ? g4_save_begin(dest, &e) : NULL;
 		gboolean added = !t->text && pdf_can_be_saved_incrementally(ctx, d->pdf);
 		if (tmp && added) {
 			/* Just the changes, added to the end of a copy of the file (never to the file: cut short, it'd be
@@ -736,6 +857,10 @@ static void do_save(Doc *d, Task *t)
 		fz_var(dest);
 		fz_var(added);
 		if (tmp) {
+			if (added)
+				/* (Each save starts from the file as it was opened, but MuPDF goes by where the last one
+				 * put the table: the second save from a window would be a damaged PDF.) */
+				d->pdf->startxref = d->startxref;
 			fz_try(ctx) {
 				if (added)
 					o.do_incremental = 1;
@@ -753,13 +878,19 @@ static void do_save(Doc *d, Task *t)
 				ok = g4_save_commit(tmp, dest, &e);
 			else
 				g4_save_abandon(tmp);
+			if (ok && !t->text)
+				file_is_ours(d);
 		}
 		if (e)
 			error = e->message;
 	}
+	if (!ok)
+		g_printerr("g4-pictures: %s couldn't be saved: %s\n", t->text ? t->text : d->path, error ? error : "?");
 	Post *p = post_new(d, P_SAVED);
 	p->flag = ok;
-	p->text = g_strdup(error);
+	p->change = t->change;
+	p->copy = g_strdup(t->text);
+	p->text = ok ? NULL : g_strdup(error);
 	post(p);
 }
 
@@ -769,12 +900,12 @@ static void run_task(Doc *d, Task *t)
 	case K_SELECT: do_select(d, t); break;
 	case K_ANNOT: do_annot(d, t); break;
 	case K_HIGHLIGHT: do_highlight(d, t); break;
-	case K_UNDO: do_undo(d); break;
+	case K_UNDO: do_undo(d, t); break;
 	case K_ROTATE: do_rotate(d, t); break;
 	case K_CROP: do_crop(d, t); break;
 	case K_SAVE: do_save(d, t); break;
 	case K_PRINT: {
-		cairo_surface_t *s = render(d, t->page, t->scale);
+		cairo_surface_t *s = render(d, t->page, t->scale, NULL);
 		g_mutex_lock(&d->plock);
 		d->printed = s;
 		d->print_done = TRUE;
@@ -793,6 +924,8 @@ static void run_task(Doc *d, Task *t)
 		}
 		break;
 	}
+	if (t->change)
+		d->made = t->change;
 }
 
 static void task_free(Task *t)
@@ -823,7 +956,7 @@ static gpointer worker(gpointer data)
 		post(p);
 	}
 	g_mutex_lock(&d->lock);
-	while (ok && !d->stop) {
+	while (ok) {
 		Task *t = g_queue_pop_head(&d->tasks);
 		if (t) {
 			g_mutex_unlock(&d->lock);
@@ -832,6 +965,8 @@ static gpointer worker(gpointer data)
 			g_mutex_lock(&d->lock);
 			continue;
 		}
+		if (d->stop)
+			break;
 		if (!d->npages) {
 			g_cond_wait(&d->cond, &d->lock);
 			continue;
@@ -846,8 +981,10 @@ static gpointer worker(gpointer data)
 				kind = k;
 			}
 		if (kind >= 0) {
+			guint list = d->lists[kind];
+			memset(&d->cookie, 0, sizeof d->cookie);
 			g_mutex_unlock(&d->lock);
-			cairo_surface_t *s = render(d, want.page, want.scale);
+			cairo_surface_t *s = render(d, want.page, want.scale, &d->cookie);
 			d->rendered_one = TRUE;
 			if (s) {
 				Post *p = post_new(d, P_RENDERED);
@@ -855,9 +992,13 @@ static gpointer worker(gpointer data)
 				p->b = kind;
 				p->x = want.scale;
 				p->s = s;
+				p->change = d->made;
 				post(p);
 			}
 			g_mutex_lock(&d->lock);
+			/* (stopped: first again, unless there's a new list, which has it if it's still wanted) */
+			if (!s && g_atomic_int_get(&d->cookie.abort) && list == d->lists[kind])
+				g_array_prepend_val(d->want[kind], want);
 			continue;
 		}
 		if (!d->outlined && (d->rendered_one || d->sized >= d->npages)) {
@@ -952,6 +1093,7 @@ Doc *doc_open(const char *path, const DocHooks *hooks, gpointer data)
 	g_queue_init(&d->tasks);
 	for (int k = 0; k < N_WANTS; k++)
 		d->want[k] = g_array_new(FALSE, FALSE, sizeof(Want));
+	file_is_ours(d);
 	d->thread = g_thread_new("pdf", worker, d);
 	g_thread_unref(d->thread);
 	return d;
@@ -962,6 +1104,10 @@ void doc_close(Doc *d)
 	g_mutex_lock(&d->lock);
 	d->closed = TRUE;
 	d->stop = TRUE;
+	g_atomic_int_set(&d->cookie.abort, 1);
+	/* What was asked for up to the last save is still done; nothing after it is wanted. */
+	while (d->tasks.tail && ((Task *)d->tasks.tail->data)->kind != K_SAVE)
+		task_free(g_queue_pop_tail(&d->tasks));
 	g_cond_signal(&d->cond);
 	g_mutex_unlock(&d->lock);
 	doc_unref(d);
@@ -971,6 +1117,9 @@ static void add_task(Doc *d, Task *t)
 {
 	g_mutex_lock(&d->lock);
 	g_queue_push_tail(&d->tasks, t);
+	/* A change, a save or the printer doesn't wait for a page being drawn: that's stopped, and drawn again after. */
+	if (t->kind != K_SELECT)
+		g_atomic_int_set(&d->cookie.abort, 1);
 	g_cond_signal(&d->cond);
 	g_mutex_unlock(&d->lock);
 }
@@ -986,6 +1135,7 @@ void doc_password(Doc *d, const char *password)
 void doc_want(Doc *d, int kind, const int *pages, int n, double scale)
 {
 	g_mutex_lock(&d->lock);
+	d->lists[kind]++;
 	g_array_set_size(d->want[kind], 0);
 	for (int i = 0; i < n; i++) {
 		Want w = {pages[i], scale};
@@ -1016,54 +1166,66 @@ void doc_select(Doc *d, int page, double ax, double ay, double bx, double by, gb
 	add_task(d, t);
 }
 
-void doc_annot(Doc *d, const MkShape *s)
+static guint add_change(Doc *d, Task *t)
+{
+	t->change = ++d->asked;
+	add_task(d, t);
+	return d->asked;
+}
+
+guint doc_changes(Doc *d) { return d->asked; }
+
+guint doc_annot(Doc *d, const MkShape *s)
 {
 	Task *t = g_new0(Task, 1);
 	t->kind = K_ANNOT;
 	t->shape = mk_shape_copy(s);
-	add_task(d, t);
+	return add_change(d, t);
 }
 
-void doc_highlight(Doc *d, int page, double ax, double ay, double bx, double by, const GdkRGBA *colour)
+guint doc_highlight(Doc *d, const MkShape *s, double ax, double ay, double bx, double by)
 {
 	Task *t = g_new0(Task, 1);
 	t->kind = K_HIGHLIGHT;
-	t->page = page;
+	t->shape = mk_shape_copy(s);
 	t->ax = ax; t->ay = ay; t->bx = bx; t->by = by;
-	t->colour = *colour;
-	add_task(d, t);
+	return add_change(d, t);
 }
 
-void doc_undo(Doc *d)
+guint doc_undo(Doc *d, guint change)
 {
 	Task *t = g_new0(Task, 1);
 	t->kind = K_UNDO;
-	add_task(d, t);
+	t->undoes = change;
+	return add_change(d, t);
 }
 
-void doc_rotate(Doc *d, int page, int quarters)
+guint doc_rotate(Doc *d, int page, int quarters)
 {
 	Task *t = g_new0(Task, 1);
 	t->kind = K_ROTATE;
 	t->page = page;
 	t->quarters = quarters;
-	add_task(d, t);
+	return add_change(d, t);
 }
 
-void doc_crop(Doc *d, int page, double x0, double y0, double x1, double y1)
+guint doc_crop(Doc *d, int page, double x0, double y0, double x1, double y1)
 {
 	Task *t = g_new0(Task, 1);
 	t->kind = K_CROP;
 	t->page = page;
 	t->ax = MIN(x0, x1); t->ay = MIN(y0, y1); t->bx = MAX(x0, x1); t->by = MAX(y0, y1);
-	add_task(d, t);
+	return add_change(d, t);
 }
 
-void doc_save(Doc *d, const char *path)
+void doc_save(Doc *d, const char *copy)
 {
 	Task *t = g_new0(Task, 1);
 	t->kind = K_SAVE;
-	t->text = g_strdup(path);
+	t->text = g_strdup(copy);
+	t->change = d->asked;
+	/* (the last window closed ends the program: not before it's written) */
+	g_application_hold(g_application_get_default());
 	add_task(d, t);
 }
 
@@ -1077,11 +1239,8 @@ cairo_surface_t *doc_render_now(Doc *d, int page, double scale)
 	t->kind = K_PRINT;
 	t->page = page;
 	t->scale = scale;
-	/* Ahead of anything else waiting. */
-	g_mutex_lock(&d->lock);
-	g_queue_push_head(&d->tasks, t);
-	g_cond_signal(&d->cond);
-	g_mutex_unlock(&d->lock);
+	/* Ahead of the pages on show, but not of the marks just made: they're to be on the paper. */
+	add_task(d, t);
 	g_mutex_lock(&d->plock);
 	while (!d->print_done)
 		g_cond_wait(&d->pcond, &d->plock);
