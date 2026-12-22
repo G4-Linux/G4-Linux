@@ -4,6 +4,7 @@
  *   noscreen   small windows do, the whole screen doesn't
  *   crash      the driver crashes as a picture is shown
  *   hang       it waits for ever
+ *   held       it waits while the file G4_HELD is there (as X does while another console is in front)
  *   notfp      X's own pictures don't arrive as textures
  *   killx      X itself goes as the whole screen is first shown (G4_XPID) */
 #define _GNU_SOURCE
@@ -21,6 +22,7 @@ static int broken(Display *d, GLXDrawable w)
 	int whole = W > 200;
 	if (!strcmp(how(), "crash")) abort();
 	if (!strcmp(how(), "hang")) for (;;) sleep(60);
+	if (!strcmp(how(), "held")) while (!access(getenv("G4_HELD"), F_OK)) usleep(50000);
 	if (!strcmp(how(), "killx") && whole) { kill(atoi(getenv("G4_XPID")), SIGKILL); usleep(300000); }
 	return !strcmp(how(), "noshow") || (!strcmp(how(), "noscreen") && whole);
 }

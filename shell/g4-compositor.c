@@ -4328,8 +4328,21 @@ static int prove(char *why, size_t n)
 #undef NO
 }
 
+/* Another console than this session's is on the screen (the login says which is ours). */
+static int console_elsewhere(void)
+{
+	const char *ours = getenv("XDG_VTNR");
+	FILE *f = ours && *ours ? fopen("/sys/class/tty/tty0/active", "r") : NULL;
+	if (!f) return 0;
+	char front[16] = "";
+	int got = fscanf(f, "tty%15s", front);
+	fclose(f);
+	return got == 1 && strcmp(front, ours);
+}
+
 /* The picture tried in a child of its own, which is given ten seconds: a driver that
- * crashes or waits for ever does it there. */
+ * crashes or waits for ever does it there. (Ten with this session's console in front: X
+ * answers no program that draws with OpenGL while another is.) */
 static int prove_apart(char *why, size_t n)
 {
 	int p[2];
@@ -4346,10 +4359,17 @@ static int prove_apart(char *why, size_t n)
 	}
 	proof_child = c;
 	close(p[1]);
-	fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
-	struct timeval t = {10, 0};
-	int k;
-	while ((k = select(p[0] + 1, &r, NULL, NULL, &t)) < 0 && errno == EINTR) { FD_ZERO(&r); FD_SET(p[0], &r); }
+	int k, away = 0;
+	for (;;) {
+		fd_set r; FD_ZERO(&r); FD_SET(p[0], &r);
+		struct timeval t = {10, 0};
+		k = select(p[0] + 1, &r, NULL, NULL, &t);
+		if (k < 0 && errno == EINTR) continue;
+		if (k) break;
+		if (console_elsewhere()) away = 1;
+		else if (away) away = 0;
+		else break;
+	}
 	if (k <= 0) kill(c, SIGKILL);
 	ssize_t got = k > 0 ? read(p[0], why, n - 1) : 0;
 	why[got > 0 ? got : 0] = 0;
@@ -4502,7 +4522,8 @@ static void claim_screen(void)
  * begins and ends (beat). A frame not ended in five seconds (the GPU stopped), it is
  * killed, and X draws the desktop again by itself. Between frames the watchdog waits
  * without a limit: a desktop at rest wakes neither of them. (But once, when the first
- * frame has been on the screen for TRIAL seconds: the graphics can be trusted.) */
+ * frame has been on the screen for TRIAL seconds: the graphics can be trusted.)
+ * (While another console is in front a frame can't end: it has five seconds after.) */
 static void watchdog(void)
 {
 	int p[2];
@@ -4519,7 +4540,7 @@ static void watchdog(void)
 	 * signalled too by pkill and must outlive them.) */
 	signal(SIGUSR1, SIG_IGN);
 	signal(SIGUSR2, SIG_IGN);
-	int busy = 0, hung = 0;
+	int busy = 0, hung = 0, away = 0;
 	double trusted_at = 0;
 	for (;;) {
 		if (trusted_at && now() >= trusted_at) {
@@ -4538,10 +4559,13 @@ static void watchdog(void)
 			ssize_t k = read(p[0], buf, sizeof buf);
 			if (k <= 0) break;
 			busy = buf[k - 1] == 'B' || buf[k - 1] == 'S';       /* (S: said within a frame) */
+			away = 0;
 			if (trying_path[0] && memchr(buf, 'S', k)) trusted_at = now() + TRIAL;
 			continue;
 		}
 		if (n < 0 || !busy) continue;
+		if (console_elsewhere()) { away = 1; continue; }
+		if (away) { away = 0; continue; }
 		fprintf(stderr, "g4-compositor: the screen stopped being drawn: ending, X draws it again\n");
 		kill(child, SIGKILL);
 		hung = 1;

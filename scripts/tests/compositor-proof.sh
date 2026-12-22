@@ -12,8 +12,8 @@ X=; COMP=; fail=0
 cleanup() { [ -n "$COMP" ] && group_stop "$COMP"; [ -n "$X" ] && kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
 L="$(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm"
-# (The VM has only software OpenGL: allowed here. Trusted after 3 seconds, not 15.)
-sed -e 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' -e 's/^#define TRIAL 15/#define TRIAL 3/' "$SRC" > $T/c.c
+# (The VM has only software OpenGL: allowed here. Trusted after 3 seconds, not 15. The console in front: as $T/active says.)
+unset XDG_VTNR; sed -e "s#/sys/class/tty/tty0/active#$T/active#" -e 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' -e 's/^#define TRIAL 15/#define TRIAL 3/' "$SRC" > $T/c.c
 gcc -O2 -std=gnu11 -w -o $T/g4-compositor $T/c.c $L || exit 2
 gcc -O2 -std=gnu11 -w -o $T/strict "$SRC" $L || exit 2
 gcc -O2 -shared -fPIC -o $T/broken.so scripts/tests/glbroken.c -ldl -lX11 || exit 2
@@ -57,6 +57,14 @@ ok "and why" "$(why)" "what the graphics chip draws doesn't reach the screen"
 echo "== The driver crashes, or never answers"
 start crash; ok "a crash: left to X" "$(up)" "left to X"; ok "and why" "$(why)" "the graphics driver stopped by itself"
 SECS=12 start hang; ok "a hang: left to X in ten seconds" "$(up)" "left to X"; ok "and why" "$(why)" "the graphics chip stopped answering"
+echo "== Another console is in front: X answers no OpenGL until this one is back"
+export XDG_VTNR=7 G4_HELD=$T/held; away() { echo tty8 > $T/active; touch $T/held; }; back() { rm -f $T/held; echo tty7 > $T/active; }
+rm -f $C/effects-*; away; SECS=13 start held; ok "as it starts: it waits, past its ten seconds" "$(up)" drawing
+back; sleep 6; ok "back: it draws, and is trusted" "$(up) $(grep -c 'first frame reached' $T/log) $(have effects-trying) $(have effects-problem)" "drawing 1 no no"
+away; $T/firstframes --wallpaper 00ff00; sleep 8; ok "while it draws: it waits, past the watchdog's five" "$(up)" drawing
+back; sleep 1; ok "back: what changed meanwhile is on the screen" "$(up) $(centre | cut -c1-6)" "drawing 00FF00"
+touch $T/held; $T/firstframes --wallpaper ff00ff; sleep 8; ok "but with this console in front, a chip that stops is left to X" "$(up)" "left to X"
+back; unset XDG_VTNR; stop; rm -f $C/effects-*
 echo "== Settings changes an effect while the test picture is drawn"
 SECS=1 start hang; comp_signal USR1; sleep 1; ok "it isn't ended by that" "$(up)" drawing; stop
 echo "== Windows' own pictures don't arrive"
