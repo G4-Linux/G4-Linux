@@ -382,10 +382,12 @@ static double list_x(int i) { return SW / 2. + (i - (count() - 1) / 2.) * LIST_S
 enum { B_SLEEP, B_RESTART, B_SHUT_DOWN, B_CANCEL, B_OTHER, B_BACK };
 static int buttons[4], nbuttons;
 static int over = -1;
+static int key_button = -1;     /* the button the keyboard is on (Tab, Down), or -1 */
 
 static void set_buttons(void)
 {
 	nbuttons = 0;
+	key_button = -1;
 	if (!listing && users->len > 1) {
 		buttons[nbuttons++] = B_CANCEL;
 		return;
@@ -585,6 +587,12 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_arc(cr, x, b, 20, 0, 2 * G_PI);
 		cairo_set_source_rgba(cr, 1, 1, 1, over == i ? .36 : .20);
 		cairo_fill(cr);
+		if (key_button == i) {
+			cairo_arc(cr, x, b, 23, 0, 2 * G_PI);
+			cairo_set_source_rgb(cr, 1, 1, 1);
+			cairo_set_line_width(cr, 2.5);
+			cairo_stroke(cr);
+		}
 		glyph(cr, buttons[i], x, b);
 		text(cr, button_label(buttons[i]), "Inter Medium 13px", x, b + 26, .92);
 	}
@@ -749,12 +757,58 @@ static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 	}
 	return FALSE;
 }
+/* The buttons at the foot, from the keyboard: Tab (from the row of people, the last field or the button
+ * before) or Down goes to them, Left and Right along them, Return or Space presses, Up or Escape goes
+ * back. TRUE if the key was theirs. */
+static void leave_buttons(void)
+{
+	key_button = -1;
+	if (!listing)
+		gtk_widget_grab_focus(chosen < 0 ? name_box : pass_box);
+}
+static gboolean button_key(GdkEventKey *e)
+{
+	gboolean back = e->keyval == GDK_KEY_ISO_Left_Tab || (e->keyval == GDK_KEY_Tab && (e->state & GDK_SHIFT_MASK));
+	gboolean tab = e->keyval == GDK_KEY_Tab && !back;
+	if (waiting || !nbuttons)
+		return FALSE;
+	if (key_button < 0) {
+		gboolean first_field = !listing && chosen < 0 && gtk_widget_has_focus(name_box);
+		if (e->keyval == GDK_KEY_Down || (tab && (listing ? sel == count() - 1 : !first_field)))
+			key_button = 0;
+		else if (back && (listing ? sel == 0 : first_field || chosen >= 0))
+			key_button = nbuttons - 1;
+		else
+			return FALSE;
+		gtk_widget_grab_focus(win);     /* (typing goes nowhere while a button is chosen) */
+	} else if (e->keyval == GDK_KEY_Right || tab) {
+		if (++key_button >= nbuttons) {
+			leave_buttons();
+			if (listing)
+				sel = 0;
+		}
+	} else if (e->keyval == GDK_KEY_Left || back) {
+		if (--key_button < 0)
+			leave_buttons();
+	} else if (e->keyval == GDK_KEY_Up || e->keyval == GDK_KEY_Escape) {
+		leave_buttons();
+	} else if (e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter || e->keyval == GDK_KEY_space) {
+		int b = buttons[key_button];
+		leave_buttons();
+		press(b);
+	}
+	gtk_widget_queue_draw(win);
+	return TRUE;
+}
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (button_key(e))
+		return TRUE;
 	if (listing) {
-		if (e->keyval == GDK_KEY_Left || e->keyval == GDK_KEY_Right || e->keyval == GDK_KEY_Tab) {
-			sel = (sel + (e->keyval == GDK_KEY_Left ? count() - 1 : 1)) % count();
+		gboolean left = e->keyval == GDK_KEY_Left || e->keyval == GDK_KEY_ISO_Left_Tab;
+		if (left || e->keyval == GDK_KEY_Right || e->keyval == GDK_KEY_Tab) {
+			sel = (sel + (left ? count() - 1 : 1)) % count();
 			gtk_widget_queue_draw(win);
 		} else if (e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter || e->keyval == GDK_KEY_space) {
 			choose(sel < (int)users->len ? sel : -1);
