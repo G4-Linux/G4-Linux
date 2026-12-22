@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Files' copies and moves, where files could be lost: a folder with something in it that
-# can't be read, a disk that fills up, a file too big or a name not allowed on a FAT stick,
+# can't be read, or whose list of names can't be read to its end (an old disk), a disk that
+# fills up, a file too big or a name not allowed on a FAT stick,
 # moving to another disk, merging folders, and Undo and Redo of each. Nothing may be lost,
 # no part of a file may be left looking like the whole, and what went wrong is said.
 #
@@ -16,7 +17,17 @@ FILES_SRC="${FILES_SRC:-$ROOT/apps/files}"
 T="${G4T:-$HOME/g4-files-copy}"         # not /tmp: GIO keeps no Trash there
 . "$ROOT/scripts/tests/own-procs.sh"
 if [ -z "${INNER:-}" ]; then
-	umounts() { sudo -n umount "$T/w/from/Big/in" 2>/dev/null; for v in small fat; do sudo -n umount "$T/$v" 2>/dev/null; done; }
+	umounts() { sudo -n umount "$T/w/from/Big/in" 2>/dev/null; for v in small old fat; do sudo -n umount "$T/$v" 2>/dev/null; done; }
+	# A disk with a bad place in the middle of a folder's list of 300 names: reading it there gives an error.
+	old_disk() {
+		mkdir -p "$T/old" "$T/build/old/Letters"
+		for i in $(seq 300); do echo "$i" > "$T/build/old/Letters/letter $i"; done
+		truncate -s 8M "$T/old.img" && mkfs.ext4 -q -F -b 1024 -m 0 -O dir_index,metadata_csum -E root_owner -d "$T/build/old" "$T/old.img" 2>/dev/null || return
+		e2fsck -fyD "$T/old.img" > /dev/null 2>&1      # (which gives the folder an index)
+		local at; at=$(debugfs -R "blocks /Letters" "$T/old.img" 2>/dev/null | awk '{ print $(NF - 1) }')
+		[ "${at:-0}" -gt 0 ] && dd if=/dev/urandom of="$T/old.img" bs=1024 seek="$at" count=1 conv=notrunc 2>/dev/null &&
+			sudo -n mount -o loop "$T/old.img" "$T/old" 2>/dev/null
+	}
 	umounts
 	chmod -R u+rwX "$T" 2>/dev/null
 	rm -rf "$T"
@@ -29,7 +40,7 @@ if [ -z "${INNER:-}" ]; then
 		sudo -n mount -o loop "$T/small.img" "$T/small" 2>/dev/null &&
 		sudo -n chown "$(id -u):$(id -g)" "$T/small" && rm -rf "$T/small/lost+found" &&
 		truncate -s 6G "$T/fat.img" && mkfs.vfat -F 32 "$T/fat.img" >/dev/null 2>&1 &&
-		sudo -n mount -o "loop,uid=$(id -u),gid=$(id -g),utf8" "$T/fat.img" "$T/fat" 2>/dev/null && DISKS=1
+		sudo -n mount -o "loop,uid=$(id -u),gid=$(id -g),utf8" "$T/fat.img" "$T/fat" 2>/dev/null && old_disk && DISKS=1
 	exec 3< <(exec setsid Xvfb -displayfd 1 -screen 0 1024x768x24 -nolisten tcp 2>/dev/null)
 	XPID=$!
 	read -r N <&3
@@ -163,6 +174,17 @@ if [ "$DISKS" = 1 ]; then
 	# --- Stop part way
 	G4_FILES_TEST_STOP_AT=6000000 op copy to from/Big
 	check "Stop: the folder being copied is taken away again" [ ! -e to/Big ]
+	# --- A folder whose list of names can't be read to its end: no part of it passes for the whole
+	op copy to "$T/old/Letters"
+	check "a folder whose list can't be read to its end: what can be is copied, and that it isn't all is said" \
+		eval 'said "Not everything in “Letters” could be read" && n=$(ls to/Letters | wc -l) && [ "$n" -gt 0 ] && [ "$n" -lt 300 ]'
+	n=$(find "$T/old/Letters" -type f 2>/dev/null | wc -l); mkdir -p to/two/Letters; echo mine > to/two/Letters/mine
+	op move to/two/Letters "$T/old/Letters"
+	check "... moved: the original stays, all of it" eval 'said "is still where it was" && [ "$(find "$T/old/Letters" -type f 2>/dev/null | wc -l)" = "$n" ]'
+	rm -rf to/two/Letters/Letters
+	G4_FILES_TEST_ANSWER=merge op copy to/two "$T/old/Letters"
+	check "... merged: said" eval 'said "Not everything in “Letters” could be read" && [ -f to/two/Letters/mine ]'
+	rm -rf to/Letters to/two
 	# --- To another disk
 	rm from/Big/[2345]; mkdir from/Big/sub; echo s > from/Big/sub/s; ln -s s from/Big/sub/link; cp -a from/Big "$T/ref"
 	op move "$T/small" from/Big

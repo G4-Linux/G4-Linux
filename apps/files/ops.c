@@ -46,6 +46,7 @@
  *    the original and moved over it only once it is complete.
  */
 #include "files.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -675,6 +676,7 @@ static char *explain(Job *j, const GError *e, const char *name)
 #define NOT_TRASHED N_("“%s” couldn’t be moved to the Trash: %s")
 #define NOT_PUT_BACK N_("“%s” couldn’t be put back: %s")
 #define NOT_DELETED N_("“%s” couldn’t be deleted: %s")
+#define NOT_ALL_READ N_("Not everything in “%s” could be read: %s")
 static void item_error(Job *j, const char *name, const char *what, const GError *e)
 {
 	if (++j->n_errors > 10)
@@ -708,24 +710,6 @@ static gboolean is_dir(GFile *f)
 	return g_file_query_file_type(f, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) == G_FILE_TYPE_DIRECTORY;
 }
 
-/* The names in DIR, read whole before anything in it is changed. */
-static GPtrArray *children_of(GFile *dir, GCancellable *cancel, GError **err)
-{
-	GFileEnumerator *en = g_file_enumerate_children(dir, "standard::name", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancel, err);
-	if (!en)
-		return NULL;
-	GPtrArray *a = g_ptr_array_new_with_free_func(g_object_unref);
-	GFileInfo *ci;
-	GFile *child;
-	gboolean ok;
-	while ((ok = g_file_enumerator_iterate(en, &ci, &child, cancel, err)) && ci)
-		g_ptr_array_add(a, g_object_ref(child));
-	g_object_unref(en);
-	if (!ok)
-		g_clear_pointer(&a, g_ptr_array_unref);
-	return a;
-}
-
 /* F's path, where F is on a disk of this computer; else NULL. g_file_peek_path isn't enough:
  * gvfs shows each server it is connected to as a folder as well (its FUSE, under
  * /run/user/UID/gvfs), and there a lock is seen by this computer alone, a file's number can
@@ -733,6 +717,69 @@ static GPtrArray *children_of(GFile *dir, GCancellable *cancel, GError **err)
 static const char *disk_path(GFile *f)
 {
 	return g_file_is_native(f) ? g_file_peek_path(f) : NULL;
+}
+
+typedef struct {
+	guint64 ino;
+	GFile *file;
+} Name;
+
+static int by_ino(gconstpointer a, gconstpointer b)
+{
+	const Name *x = a, *y = b;
+	return (x->ino > y->ino) - (x->ino < y->ino);
+}
+
+/* The names in DIR, into KIDS. FALSE with ERR if they can't be read, or not all: KIDS has
+ * those that could be. Straight from the disk where DIR is on one: GIO takes an error in the
+ * middle of the list (a bad place on an old disk, a stick pulled out) for the end of it, and
+ * a copy without the rest would pass for the whole. */
+static gboolean read_names(GFile *dir, GPtrArray *kids, GCancellable *cancel, GError **err)
+{
+	const char *path = disk_path(dir);
+	if (!path) {
+		GFileEnumerator *en = g_file_enumerate_children(dir, "standard::name", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancel, err);
+		GFileInfo *ci;
+		GFile *child;
+		gboolean ok = en != NULL;
+		while (ok && (ok = g_file_enumerator_iterate(en, &ci, &child, cancel, err)) && ci)
+			g_ptr_array_add(kids, g_object_ref(child));
+		g_clear_object(&en);
+		return ok;
+	}
+	GArray *found = g_array_new(FALSE, FALSE, sizeof(Name));
+	DIR *d = opendir(path);
+	int why = d ? 0 : errno;
+	while (d) {
+		errno = 0;
+		struct dirent *e = readdir(d);
+		if (!e) {
+			why = errno;
+			break;
+		}
+		if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
+			Name n = {e->d_ino, g_file_get_child(dir, e->d_name)};
+			g_array_append_val(found, n);
+		}
+	}
+	if (d)
+		closedir(d);
+	g_array_sort(found, by_ino);            /* (about as they lie on the disk: less seeking) */
+	for (guint i = 0; i < found->len; i++)
+		g_ptr_array_add(kids, g_array_index(found, Name, i).file);
+	g_array_free(found, TRUE);
+	if (why)
+		g_set_error_literal(err, G_IO_ERROR, g_io_error_from_errno(why), g_strerror(why));
+	return !why;
+}
+
+/* The names in DIR, read whole before anything in it is changed; NULL if they can't all be. */
+static GPtrArray *children_of(GFile *dir, GCancellable *cancel, GError **err)
+{
+	GPtrArray *a = g_ptr_array_new_with_free_func(g_object_unref);
+	if (!read_names(dir, a, cancel, err))
+		g_clear_pointer(&a, g_ptr_array_unref);
+	return a;
 }
 
 /* g_file_delete, but straight to the disk where F is on one: through GIO each file would
@@ -1496,10 +1543,19 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 		return TRUE;
 	if (!g_file_make_directory(dst, j->cancel, err))
 		return FALSE;
-	GPtrArray *kids = children_of(src, j->cancel, err);
-	if (!kids) {
-		remove_file(dst, NULL, NULL);
-		return FALSE;
+	GPtrArray *kids = g_ptr_array_new_with_free_func(g_object_unref);
+	GError *cut = NULL;
+	if (!read_names(src, kids, j->cancel, &cut)) {
+		if (!kids->len || is_fatal(cut)) {
+			g_propagate_error(err, cut);
+			g_ptr_array_unref(kids);
+			remove_file(dst, NULL, NULL);
+			return FALSE;
+		}
+		char *name = item_name(src);    /* (what can be read of it is copied) */
+		item_error(j, name, NOT_ALL_READ, cut);
+		g_free(name);
+		g_error_free(cut);
 	}
 	gboolean ok = TRUE;
 	for (guint i = 0; ok && i < kids->len; i++) {
@@ -2019,13 +2075,16 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move);
 static void merge_tree(Job *j, GFile *src, GFile *dst, gboolean move)
 {
 	GError *err = NULL;
-	GPtrArray *kids = children_of(src, j->cancel, &err);
-	if (!kids) {
+	GPtrArray *kids = g_ptr_array_new_with_free_func(g_object_unref);
+	if (!read_names(src, kids, j->cancel, &err)) {
 		char *name = item_name(src);
-		item_error(j, name, move ? NOT_MOVED : NOT_COPIED, err);
+		item_error(j, name, kids->len ? NOT_ALL_READ : move ? NOT_MOVED : NOT_COPIED, err);
 		g_free(name);
 		g_error_free(err);
-		return;
+		if (!kids->len) {
+			g_ptr_array_unref(kids);
+			return;
+		}
 	}
 	for (guint i = 0; i < kids->len; i++) {
 		GFile *child = kids->pdata[i];

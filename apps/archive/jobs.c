@@ -1209,11 +1209,16 @@ static gboolean gather(Job *j, GPtrArray *items, const char *path, const char *n
 		return FALSE;
 	}
 	GPtrArray *kids = g_ptr_array_new_with_free_func(g_free);
-	for (const char *n; (n = g_dir_read_name(d));)
+	for (const char *n; errno = 0, (n = g_dir_read_name(d));)
 		g_ptr_array_add(kids, g_strdup(n));
+	int why = errno;                /* (a list that ends at a bad place on the disk isn't all there is) */
 	g_dir_close(d);
+	if (why) {
+		g_autofree char *shown = g_filename_display_basename(path);
+		*reason = g_strdup_printf("“%s” couldn't be read: %s.", shown, g_strerror(why));
+	}
 	g_ptr_array_sort(kids, by_name);
-	gboolean ok = TRUE;
+	gboolean ok = !why;
 	for (guint i = 0; ok && i < kids->len; i++) {
 		g_autofree char *p = g_build_filename(path, kids->pdata[i], NULL);
 		g_autofree char *nm = g_strconcat(name, "/", kids->pdata[i], NULL);

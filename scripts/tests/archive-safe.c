@@ -1,7 +1,27 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* One of Archive Utility's jobs with no window (scripts/tests/archive-safe.sh):
- *   archive-safe expand FILE | compress FILE...   prints result, warning and error */
+ *   archive-safe expand FILE | compress FILE...   prints result, warning and error
+ * A folder's list ends with an error where something is named "bad place", as at one on an old disk. */
+#define _GNU_SOURCE
 #include "arc.h"
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+
+#define UP_TO_THE_BAD_PLACE(type, name) \
+	struct type *name(DIR *d) \
+	{ \
+		static struct type *(*real)(DIR *); \
+		if (!real) \
+			real = (struct type *(*)(DIR *))dlsym(RTLD_NEXT, #name); \
+		struct type *e = real(d); \
+		if (!e || strcmp(e->d_name, "bad place")) \
+			return e; \
+		errno = EIO; \
+		return NULL; \
+	}
+UP_TO_THE_BAD_PLACE(dirent, readdir)
+UP_TO_THE_BAD_PLACE(dirent64, readdir64)
 
 GtkApplication *arc_app;
 char *arc_ask_password(Job *j) { (void)j; return NULL; }
