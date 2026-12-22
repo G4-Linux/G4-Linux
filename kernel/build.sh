@@ -12,7 +12,8 @@
 #   3. check that every setting we asked for actually landed
 #   4. build vmlinux and modules (ccache makes rebuilds fast), and the APFS
 #      module from linux-apfs-rw, patched (kernel/patches/apfs)
-#   5. copy the results to out/kernel/<version>[-smp]/
+#   5. copy the results to out/kernel/<version>[-smp]/, with the parts of Linux's own
+#      wrapper for Macs in wrapper/, for the CD's file "start" (forge/start-file.sh)
 #
 # Set G4_ALLOW_DRIFT=1 to build even if step 3 finds dropped settings,
 # G4_WORK to build in another work folder (a test build beside the release's),
@@ -154,6 +155,17 @@ MSTAGE="$BUILD/modules-out"; rm -rf "$MSTAGE"
 "${KMAKE[@]}" -s M="$APFS_SRC" modules_install INSTALL_MOD_PATH="$MSTAGE" INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1
 tar -C "$MSTAGE" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go-w -cf "$OUT/modules.tar" lib
 printf '%s\n' "$release" > "$OUT/release"
+# The wrapper's parts (arch/powerpc/boot), by the kernel's own rules but without the
+# kernel they would be wrapped around, so that vmlinux isn't touched; and one of ours.
+printf '%s\n' "include $SRC/Makefile" 'g4-boot-parts:' \
+  $'\t$(Q)$(MAKE) $(build)=arch/powerpc/boot $(addprefix arch/powerpc/boot/,wrapper.a of.o epapr.o empty.o zImage.lds)' > "$BUILD/g4-boot.mk"
+make --no-print-directory -C "$BUILD" -f "$BUILD/g4-boot.mk" KBUILD_OUTPUT="$BUILD" -j"${G4_JOBS:-$(nproc)}" \
+  CC="ccache ${CROSS_COMPILE}gcc" LOCALVERSION="$KREV" g4-boot-parts
+mkdir "$OUT/wrapper"
+cp "$BUILD"/arch/powerpc/boot/{wrapper.a,of.o,epapr.o,empty.o,zImage.lds} "$OUT/wrapper/"
+"${CROSS_COMPILE}gcc" -m32 -mcpu=G4 -msoft-float -mno-altivec -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding \
+  -fno-stack-protector -fno-strict-aliasing -nostdinc -isystem "$("${CROSS_COMPILE}gcc" -print-file-name=include)" \
+  -I"$SRC/arch/powerpc/boot" -c -o "$OUT/wrapper/start-arguments.o" "$ROOT/kernel/start-arguments.c"
 # out/kernel/current is the single-processor kernel, current-smp the dual one.
 ln -sfn "$KERNEL_VERSION$FSUF" "$ROOT/out/kernel/current$FSUF"
 echo "   kernel $release: vmlinux $(du -h "$OUT/vmlinux" | cut -f1), modules $(du -h "$OUT/modules.tar" | cut -f1)"

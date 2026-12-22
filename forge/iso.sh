@@ -6,6 +6,8 @@
 #                           (needs bin/forge image first)
 #   bin/forge run env G4_ISO=out/g4linux-cd.iso forge/iso.sh    another name
 #
+# (A Mac whose firmware can't start GRUB: "boot cd:,\start" at its prompt, Command-Option-O-F
+# at the chime, starts Linux without it: forge/start-file.sh.)
 # Open Firmware (hold C at the chime) boots GRUB from the CD's HFS+ side;
 # GRUB loads the kernel and the initramfs; the initramfs mounts
 # g4linux/root.sfs. The disc starts in both shapes it is burned in: the ISO as it is, and
@@ -57,6 +59,18 @@ sudo install -m 0644 "$ROOT/live/cd/grub.cfg" "$BR$stage/boot/grub/grub.cfg"
 sudo ln "$LIVE/root.sfs" "$BR$stage/g4linux/root.sfs" 2>/dev/null ||
   sudo cp "$LIVE/root.sfs" "$BR$stage/g4linux/root.sfs"
 date -u +%Y-%m-%d | sudo tee "$BR$stage/g4linux/built" >/dev/null
+# "start", which starts what the menu's first entry does, if the kernel's wrapper is there. It goes to the
+# front of the disc: some firmware can't read as far as the end of root.sfs. (The disc is whole without it.)
+front=""
+if [ -d "$KOUT/wrapper" ]; then
+  first="$(sed -n '\|^[[:space:]]*linux /boot/vmlinux |{s///p;q}' "$BR$stage/boot/grub/grub.cfg")"
+  if "$ROOT/forge/start-file.sh" "$KOUT/wrapper" "$KOUT/vmlinux" "$LIVE/initramfs.xz" "$LIVE/start" "$first"; then
+    sudo install -m 0644 "$LIVE/start" "$BR$stage/start"; rm -f "$LIVE/start"
+    front="-find /start -exec sort_weight 5 --"
+  else
+    echo "   WARNING: this disc has no file \"start\"" >&2
+  fi
+fi
 
 log "Writing the CD image (grub-mkrescue, emulated)"
 chroot_mount "$BR"
@@ -87,7 +101,7 @@ in_chroot "$BR" "grub-mkimage -O powerpc-ieee1275 -p '()/boot/grub' -c $core/ear
 # (It's the build root's GRUB, not the image's: so its code is looked at here too.)
 python3 -I "$ROOT/scripts/tests/grub-code.py" "$BR/usr/lib/grub/powerpc-ieee1275" "$BR$core/core.elf" >&2 ||
   { echo "build sys-boot/grub again, with forge/portage/patches/sys-boot/grub" >&2; exit 1; }
-in_chroot "$BR" "grub-mkrescue --compress=xz --xorriso=$core/xorriso -o /tmp/g4linux.iso $stage -- -volid G4LINUX" 2>&1 |
+in_chroot "$BR" "grub-mkrescue --compress=xz --xorriso=$core/xorriso -o /tmp/g4linux.iso $stage -- -volid G4LINUX $front" 2>&1 |
   grep -vE '^xorriso : (UPDATE|NOTE)' || true
 [ -s "$BR/tmp/g4linux.iso" ] || { echo "grub-mkrescue made no CD image" >&2; exit 1; }
 # (Our core, under each name the firmware may start it by.)
