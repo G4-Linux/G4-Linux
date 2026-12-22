@@ -27,6 +27,12 @@ mac() {
   G4_HELP_CONF=/nonexistent G4_HELP_MODEL="TEST Mac" G4_HELP_BASE=http://127.0.0.1:$port/api/help G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$d \
     unshare -rm sh -c "mount -t tmpfs none /root; exec python3 ${AGENT:-help/g4-help-agent} \"\$@\"" sh "$@"
 }
+# Stop, as the same root as that Mac's agent (each mac() is a root of its own, who may not
+# look into another's processes, as real root may).
+stop_beside() {
+  G4_HELP_BASE=$B G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$T/$1 nsenter -U -m --preserve-credentials -t "$(cat "$T/$1/agent.pid")" \
+    sh -c "cd '$PWD' && exec python3 help/g4-help-agent stop"
+}
 remote() { G4_HELP_DIR=$T/keys G4_HELP_BASE=$B timeout 60 node scripts/g4-remote.mjs "$@"; }
 status() { sed -n 's/^status=//p' "$T/$1/state"; }
 
@@ -74,6 +80,11 @@ if [ -n "${OLD_AGENT:-}" ]; then
   check "...and Stop ends it" '[ "$(status o)" = ended ]'
 else echo "(not tested: OLD_AGENT=FILE, a g4-help-agent from before)"; fi
 
+echo "== What the owner sees"
+remote run "$(printf '# a check\ntrue %s\ntouch %s/late; true \033[2J\342\200\256' "$(printf 'x%.0s' $(seq 3000))" "$T")" > /dev/null
+check "a long command is in the owner's list to its end, line by line" '[ -e $T/late ] && grep "^ran" $T/a/log | grep -q "^ran	# a check ↵ true xxx*xx ↵ touch $T/late; true"'
+check "...with nothing in it that could hide some of it" '! LC_ALL=C grep -q "$(printf "\033")" $T/a/log && ! grep -q "$(printf "\342\200\256")" $T/a/log && [ "$(grep -c "touch $T/late" $T/a/log)" = 1 ]'
+
 echo "== Stop ends everything"
 remote run "setsid -f nohup sh -c 'while sleep 0.3; do date +%s%N > $T/bg; done' >/dev/null 2>&1; echo started" > /dev/null
 remote run "trap '' TERM; setsid -f nohup sh -c 'trap \"\" TERM; while sleep 0.3; do date +%s%N > $T/bg2; done' >/dev/null 2>&1" > /dev/null
@@ -89,7 +100,7 @@ kill $by
 
 # The website takes the connection and never answers.
 code=$(mac e "$PORT" start | tail -1); remote run "$code" "setsid -f nohup sh -c 'while sleep 0.3; do date +%s%N > $T/bg3; done' >/dev/null 2>&1" > /dev/null
-kill -STOP "$server"; sleep 9; s0=$SECONDS; mac e "$PORT" stop & st=$!; PIDS+=($st)
+kill -STOP "$server"; sleep 9; s0=$SECONDS; stop_beside e & st=$!; PIDS+=($st)
 within 12 'x=$(cat "$T/bg3"); sleep 1; [ "$x" = "$(cat "$T/bg3")" ]'; took=$((SECONDS - s0)); x=$(cat "$T/bg3"); sleep 1.5
 check "what the session started ends at once even if the website never answers ($took s)" '[ "$x" = "$(cat $T/bg3)" ]'
 within 20 '[ ! -e $T/e/agent.pid ]'; check "...and the agent soon after ($((SECONDS - s0)) s)" '[ ! -e $T/e/agent.pid ]'

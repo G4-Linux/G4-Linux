@@ -82,8 +82,15 @@ def say(text):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), text, flush=True)
 
 
+def plain(text):
+    """Text as one line, for its owner to read: all of it, with each line's end shown, and
+    whatever would hide or turn round some of it (control and direction characters) as a mark."""
+    text = str(text).replace("\t", " ").replace("\n", " \u21b5 ")
+    return "".join(c if c.isprintable() else "\ufffd" for c in text)
+
+
 def append(path, *fields):
-    line = "\t".join(str(f).replace("\t", " ").replace("\n", " ") for f in fields)
+    line = "\t".join(plain(f) for f in fields)
     with open(path, "a") as f:
         f.write(line + "\n")
     os.chmod(path, 0o644)
@@ -367,8 +374,8 @@ class Agent:
             return
         try:
             if kind == "run":
-                append(LOG, "ran", m["payload"][:400])
-                state(running=m["payload"][:200])
+                append(LOG, "ran", m["payload"])
+                state(running=plain(m["payload"][:200]))
                 result = self.run(m["payload"])
                 state(running="")
                 append(LOG, "done", result["exit"], result["ms"])
