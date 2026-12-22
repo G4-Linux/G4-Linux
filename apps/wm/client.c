@@ -887,6 +887,7 @@ void show_client(Client *c)
 	} else {
 		XMapWindow(dpy, c->win);
 		XMapWindow(dpy, c->frame);
+		XMapWindow(dpy, c->under);
 	}
 	frame_update_grip(c);
 	dirty_stack = true;
@@ -947,6 +948,7 @@ void park_client(Client *c)
 		restack();
 		XMapWindow(dpy, c->win);
 		XMapWindow(dpy, c->frame);
+		XMapWindow(dpy, c->under);
 	}
 }
 
@@ -1181,6 +1183,7 @@ void manage(Window w, bool adopting)
 		/* (Taken in from before: already mapped.) */
 		c->visible = true;
 		XMapWindow(dpy, c->frame);
+		XMapWindow(dpy, c->under);
 		frame_update_grip(c);
 		if (!is_visible_here(c))
 			park_client(c);

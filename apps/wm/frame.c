@@ -463,6 +463,17 @@ void frame_create(Client *c)
 	c->frame = XCreateWindow(dpy, root, c->x, c->y, fw, fh, 0, c->depth, InputOutput, c->visual, mask, &a);
 	XSaveContext(dpy, c->frame, ctx_client, (XPointer)c);
 
+	/* As a program's window goes, X paints the place it leaves with the background of what's
+	 * below it. That was the frame, whose background is its edge's colour: every window that
+	 * closed went grey for a moment, and it was the grey that the compositor faded out. This
+	 * one has no background: the window's last picture stays until the frame goes. (Mapped
+	 * once the program's window covers it: show_client.) */
+	XSetWindowAttributes u;
+	memset(&u, 0, sizeof u);
+	u.background_pixmap = None;
+	c->under = XCreateWindow(dpy, c->frame, c->ext.l, c->ext.t, c->w, c->h, 0, CopyFromParent, InputOutput,
+				 CopyFromParent, CWBackPixmap, &u);
+
 	/* The grip: invisible, a little larger than the frame, just below it. */
 	XSetWindowAttributes g;
 	memset(&g, 0, sizeof g);
@@ -522,7 +533,7 @@ void frame_destroy(Client *c)
 	XDestroyWindow(dpy, c->frame);
 	if (c->cmap && c->cmap != DefaultColormap(dpy, scr))
 		XFreeColormap(dpy, c->cmap);
-	c->frame = c->grip = None;
+	c->frame = c->grip = c->under = None;       /* (under goes with the frame) */
 }
 
 /* Everything in its place after the size or the frame changed. */
@@ -538,7 +549,17 @@ void frame_layout(Client *c)
 	if (ours)
 		frame_shape(c);
 	XMoveResizeWindow(dpy, c->frame, c->x, c->y, fw, fh);
+	/* (Growing: what a window with frosted glass in it, a 32-bit one, gains is the window's
+	 * colour till its program has drawn there. It has no background of its own
+	 * (frame_client_background): the frame's edge colour showed, for half a second on a
+	 * G4. The window below it paints it, and has none again at once.) */
+	bool fill = ours && c->gtk_counters;
+	if (fill)
+		XSetWindowBackground(dpy, c->under, pixel(c, look.window));
+	XMoveResizeWindow(dpy, c->under, c->ext.l, c->ext.t, c->w, c->h);
 	XMoveResizeWindow(dpy, c->win, c->ext.l, c->ext.t, c->w, c->h);
+	if (fill)
+		XSetWindowBackgroundPixmap(dpy, c->under, None);
 	if (c->title) {
 		XMoveResizeWindow(dpy, c->title, 0, 0, title_w(c), title_h(c));
 		if (c->frame_style == FS_INTEGRATED)

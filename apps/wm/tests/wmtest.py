@@ -3141,6 +3141,68 @@ def t_undrawn_background(s):
     appearance(s, 'light accent=#007aff mode=light')
 
 
+def t_last_picture(s):
+    """A window's last picture stays in its frame as it goes, until the frame goes too: the place it leaves isn't
+    painted in the frame's grey. (g4-wm is paused meanwhile, as a busy G4 has it wait; one made larger first.)"""
+    green = (0x2a, 0x7f, 0x4b)
+    for depth in (None, 32):
+        for how in ('destroyed', 'withdrawn'):
+            c = s.make('Last %s %s' % (how, depth), 300, 200, depth=depth)
+            w = s.win(c)
+            s.message(c, '_NET_MOVERESIZE_WINDOW', (0xf << 8) | (2 << 12), 300, 220, 420, 260)
+            check(wait_for(lambda: s.geom(c)[2:] == (420, 260)), 'larger')
+            w.change_attributes(background_pixel=0xff2a7f4b)
+            w.clear_area(0, 0, 0, 0)
+            s.d.sync()
+            x, y, ww, h = s.geom(c)
+            at = ((x + ww // 2, y + h // 2), (x + 5, y + h - 6), (x + ww - 6, y + h - 6))
+            check(all(look_px(s, *p) == green for p in at), 'drawn')
+            time.sleep(0.4)
+            os.kill(s.wm.pid, signal.SIGSTOP)
+            try:
+                if how == 'destroyed':
+                    w.destroy()
+                else:
+                    w.unmap()
+                s.d.sync()
+                px = [look_px(s, *p) for p in at]
+            finally:
+                os.kill(s.wm.pid, signal.SIGCONT)
+            check(px == [green] * 3, '%s: its last picture is still there: %r' % (how, px))
+            check(wait_for(lambda: c not in s.clients()), 'let go')
+            check(wait_for(lambda: look_px(s, *at[0]) != green), 'and its frame gone')
+            if how == 'withdrawn':
+                w.destroy()
+
+
+def t_grown_background(s):
+    """A GTK window that has grown and isn't drawn there yet (its program busy: stopped here): the window's colour,
+    not the frame's grey edge; the same for one with glass in it (32-bit)."""
+    s.root.delete_property(s.atom('_G4_APPEARANCE'))
+    bars(s)
+    for kind, depth in (('normal', 24), ('glass', 32)):
+        name = 'Grower %s' % kind
+        p = s.spawn([GTK, kind, name], 'grower-' + kind)
+        check(wait_for(lambda: s.find(name), 20), 'a GTK window')
+        c = s.find(name)
+        check(s.win(c).get_geometry().depth == depth, 'of %d bits' % depth)
+        s.message(c, '_NET_MOVERESIZE_WINDOW', (0xf << 8) | (2 << 12), 100, 120, 420, 260)
+        check(wait_for(lambda: s.geom(c)[2:] == (420, 260)), 'its first size')
+        time.sleep(0.8)
+        os.kill(p.pid, signal.SIGSTOP)
+        try:
+            s.message(c, '_NET_MOVERESIZE_WINDOW', (0xf << 8) | (2 << 12), 100, 120, 620, 440)
+            check(wait_for(lambda: s.geom(c)[2:] == (620, 440)), 'larger')
+            time.sleep(0.3)
+            x, y, w, h = s.geom(c)
+            at = ((x + 520, y + 60), (x + 60, y + 360), (x + w - 4, y + h - 4))
+            px = [look_px(s, *q) for q in at]
+            check(px == [(0xec, 0xec, 0xec)] * 3, "%s: what it gained is the window's colour till it's drawn: %r" % (kind, px))
+        finally:
+            os.kill(p.pid, signal.SIGCONT)
+        p.kill()
+
+
 def t_look(s):
     """Light and Dark, and the accent (_G4_APPEARANCE on the root, as g4-settingsd sets it
     when the look changes): every frame drawn again at once, in front and behind;
@@ -3481,7 +3543,8 @@ TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
+         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
+         t_last_picture, t_grown_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
 
 
 def sanitizer_reports():

@@ -58,6 +58,7 @@ typedef struct Client Client;
 struct Client {
 	Window win;                 /* the program's window */
 	Window frame, title, grip;  /* ours (title: None when undecorated) */
+	Window under;               /* below the program's window, the same size: what that leaves as it goes */
 	Window arc;                 /* integrated: the edge round the top right corner */
 	Client *next;               /* in the order they were managed */
 

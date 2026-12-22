@@ -108,6 +108,9 @@ int main(int argc, char **argv)
 		gtk_window_set_titlebar(GTK_WINDOW(w), hb);
 	} else {
 		w = window(title, 420, 260);
+		/* (A window with frosted glass in it, as Files and Notes are: 32-bit.) */
+		if (!strcmp(mode, "glass"))
+			gtk_widget_set_visual(w, gdk_screen_get_rgba_visual(gtk_widget_get_screen(w)));
 	}
 	gtk_widget_show_all(w);
 	if (!strcmp(mode, "chooser"))
