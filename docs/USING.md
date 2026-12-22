@@ -16,8 +16,8 @@ here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).
   the stick is in, such as `boot usb1/disk@1:,\\:tbxi`.
 - **Installing:** click **Install G4 Linux**, the first icon in the Dock. It asks which disk to
   use: all of it, or the free space beside Mac OS X (at least 8 GB). Nothing changes until you
-  confirm. A laptop needs its power adapter plugged in. At the end, hold the trackpad or mouse
-  button as the Mac restarts, and the disc comes out.
+  confirm. A laptop needs its power adapter plugged in. It took 18 minutes from a DVD-R on a 1 GHz
+  PowerBook. At the end, hold the trackpad or mouse button as the Mac restarts, and the disc comes out.
 - **Setting up:** the first time it starts, G4 Linux asks for your country, your keyboard, a Wi-Fi
   network, and your name and password. Then it shows you the desktop.
 - **Coming from G4 Linux 2026.12?** The disc doesn't update it. The installer erases the older G4
