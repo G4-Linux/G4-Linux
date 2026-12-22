@@ -389,13 +389,23 @@ ask_keyboard() {
 	KEYBOARD=nz-mac; [ "$auto" = 1 ] && return
 	if [ "$ui" = answers ]; then
 		KEYBOARD=$(ans KEYBOARD)
-		case "${KEYBOARD:=nz-mac}" in nz-mac|us-mac|gb-mac|de-mac|fr-mac|es-mac|it-mac|gb|us) ;; *) fail "There is no keyboard called $KEYBOARD." ;; esac
+		case "${KEYBOARD:=nz-mac}" in nz-mac|us-mac|gb-mac|de-mac|fr-mac|es-mac|it-mac|gb|us|ch-de-mac|ch-fr-mac|pt-mac|jp-mac) ;; *) fail "There is no keyboard called $KEYBOARD." ;; esac
 		return
 	fi
 	KEYBOARD=$(D --title "Keyboard" --default-item nz-mac --menu "Which keyboard does this $MAC have?" 0 0 0 \
 		nz-mac "New Zealand (Apple)" us-mac "American (Apple)" gb-mac "British (Apple)" \
 		de-mac "German (Apple)" fr-mac "French (Apple)" es-mac "Spanish (Apple)" it-mac "Italian (Apple)" \
-		gb "British (PC)" us "American (PC)") || KEYBOARD=nz-mac
+		gb "British (PC)" us "American (PC)" ch-de-mac "Swiss German (Apple)" ch-fr-mac "Swiss French (Apple)" \
+		pt-mac "Portuguese (Apple)" jp-mac "Japanese (Apple)") || KEYBOARD=nz-mac
+	# In use from here on (before the password!): the log-in window will have this keyboard, and a French one's
+	# keys give other letters than the disc's. g4-setup, on the disc's own system, says which keymaps it has.
+	local x=/etc/X11/xorg.conf.d/00-keyboard.conf keymap="" extended_keymaps=""
+	/usr/libexec/g4linux/g4-setup --keyboard "$KEYBOARD" >&3 2>&1
+	if [ -n "${DISPLAY:-}" ]; then     # (in Terminal)
+		setxkbmap -layout "$(sed -n 's/.*"XkbLayout" "\(.*\)"/\1/p' $x)" -variant "$(sed -n 's/.*"XkbVariant" "\(.*\)"/\1/p' $x)"
+	else
+		. /etc/conf.d/keymaps && loadkeys -q ${keymap:-us} $extended_keymaps
+	fi >&3 2>&1 || note "the keyboard stayed as it was"
 }
 
 ask_timezone() {
@@ -996,10 +1006,10 @@ note "---- g4-install $(date)${ui:+ ($ui)}"
 NVRAM_NOTE=""
 [ "$ui" = answers ] && read_answers
 if [ "$ui" = dialog ]; then
-	D --title "Welcome" --msgbox "This puts G4 Linux on this ${MACHINE:-Mac}.\n\nYou'll choose a disk, make your account and pick a keyboard. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
+	D --title "Welcome" --msgbox "This puts G4 Linux on this ${MACHINE:-Mac}.\n\nYou'll choose a disk, pick a keyboard and make your account. Nothing is changed until you confirm at the end." 0 0 >/dev/null || exit 0
 fi
 [ "$ui" = dialog ] && found_installs
-choose_disk; choose_layout; ask_account; ask_keyboard; ask_timezone; ask_wifi; ask_dvd; confirm
+choose_disk; choose_layout; ask_keyboard; ask_account; ask_timezone; ask_wifi; ask_dvd; confirm
 note "disk $DISK layout $LAYOUT user ${USERNAME:-(Setup Assistant)} host $HOST keyboard $KEYBOARD tz $TZONE wifi $WIFI dvdcss $DVDCSS"
 
 if [ "$ui" = answers ]; then
