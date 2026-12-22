@@ -201,10 +201,15 @@ G4TR_MAY char *g4_count(long long n)
 /* A file's size, "11.4 MB", as GLib words it but with the region's decimal point, for the eye; free it */
 G4TR_MAY char *g4_size(guint64 bytes)
 {
-	char *s = g_format_size(bytes), *dot = strpbrk(s, ".,");
+	char *s = g_format_size(bytes);
 	const char *sign = g4_decimal();
-	if (dot && !sign[1])
-		*dot = *sign;
+	/* (GLib writes "999 bytes", then "1.0 kB", and never groups thousands here: a sign between two figures is the
+	 * decimal one. Any other belongs to the unit.) */
+	for (char *c = s; *c && !sign[1]; c++)
+		if ((*c == '.' || *c == ',') && c > s && g_ascii_isdigit(c[-1]) && g_ascii_isdigit(c[1])) {
+			*c = *sign;
+			break;
+		}
 	return s;
 }
 #endif

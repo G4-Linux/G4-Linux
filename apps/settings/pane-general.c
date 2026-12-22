@@ -280,8 +280,8 @@ GtkWidget *general_build(void)
 		GtkWidget *b = gtk_button_new();
 		gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 		gtk_style_context_add_class(gtk_widget_get_style_context(b), "g4s-swatch");
-		gtk_widget_set_tooltip_text(b, accents[i].name);
-		ui_name(b, accents[i].name);
+		gtk_widget_set_tooltip_text(b, _(accents[i].name));
+		ui_name(b, _(accents[i].name));
 		GtkWidget *d = gtk_drawing_area_new();
 		gtk_widget_set_size_request(d, 22, 22);
 		g_signal_connect(d, "draw", G_CALLBACK(on_accent_draw), GINT_TO_POINTER(i));
@@ -311,7 +311,7 @@ GtkWidget *general_build(void)
 		unsigned r = ((c >> 16) & 255) * 3 / 10 + 255 * 7 / 10, gg = ((c >> 8) & 255) * 3 / 10 + 255 * 7 / 10,
 			 b = (c & 255) * 3 / 10 + 255 * 7 / 10;
 		p = swatch((r << 16) | (gg << 8) | b);
-		gtk_list_store_insert_with_values(s, &it, -1, 0, p, 1, accents[i].name, -1);
+		gtk_list_store_insert_with_values(s, &it, -1, 0, p, 1, _(accents[i].name), -1);
 		g_object_unref(p);
 	}
 	hl_combo = gtk_combo_box_new_with_model(GTK_TREE_MODEL(s));

@@ -24,42 +24,42 @@ GtkWidget *settings_window;
 
 /* Bands: 0, the personal settings; 1, the computer's. */
 static Pane panes[] = {
-	{"general", "General", "preferences-desktop-appearance-symbolic", .50, .51, .56,
-	 "appearance light dark auto night accent colour color highlight theme", FALSE, general_build, general_shown, NULL,
+	{"general", N_("General"), "preferences-desktop-appearance-symbolic", .50, .51, .56,
+	 N_("appearance light dark auto night accent colour color highlight theme"), FALSE, general_build, general_shown, NULL,
 	 NULL, NULL},
-	{"access", "Accessibility", "preferences-desktop-accessibility-symbolic", .10, .45, .93,
-	 "accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see",
+	{"access", N_("Accessibility"), "preferences-desktop-accessibility-symbolic", .10, .45, .93,
+	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see"),
 	 FALSE, access_build, access_shown, access_hidden, NULL, NULL},
-	{"desktop", "Desktop & Dock", "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
-	 "wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor",
+	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,
+	 N_("wallpaper background picture dock icons magnification style glass shade effects shadows genie cube wobbly compositor"),
 	 FALSE, desktop_build, desktop_shown, NULL, NULL, NULL},
-	{"lock", "Lock Screen", "system-lock-screen-symbolic", .26, .27, .32, "screen saver password lock lid", FALSE,
+	{"lock", N_("Lock Screen"), "system-lock-screen-symbolic", .26, .27, .32, N_("screen saver password lock lid"), FALSE,
 	 lock_build, lock_shown, lock_hidden, NULL, NULL},
-	{"users", "Users & Login", "avatar-default-symbolic", .36, .52, .96, "account picture name password automatic login",
+	{"users", N_("Users & Login"), "avatar-default-symbolic", .36, .52, .96, N_("account picture name password automatic login"),
 	 FALSE, users_build, users_shown, NULL, NULL, NULL},
-	{"update", "Software Update", "software-update-available-symbolic", .50, .51, .56,
-	 "version release update upgrade about", TRUE, update_build, update_shown, NULL, NULL, NULL},
-	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, "network internet wireless airport join", TRUE,
+	{"update", N_("Software Update"), "software-update-available-symbolic", .50, .51, .56,
+	 N_("version release update upgrade about"), TRUE, update_build, update_shown, NULL, NULL, NULL},
+	{"wifi", "Wi-Fi", "network-wireless-symbolic", .08, .48, .96, N_("network internet wireless airport join"), TRUE,
 	 wifi_build, wifi_shown, NULL, wifi_activated, NULL},
 	{"bluetooth", "Bluetooth", "bluetooth-active-symbolic", .10, .45, .93,
-	 "wireless headphones headset speaker mouse keyboard trackpad pair devices", TRUE, bluetooth_build, bluetooth_shown,
+	 N_("wireless headphones headset speaker mouse keyboard trackpad pair devices"), TRUE, bluetooth_build, bluetooth_shown,
 	 bluetooth_hidden, NULL, NULL},
-	{"sound", "Sound", "audio-volume-high-symbolic", .96, .26, .36, "volume mute speakers headphones output alert beep",
+	{"sound", N_("Sound"), "audio-volume-high-symbolic", .96, .26, .36, N_("volume mute speakers headphones output alert beep"),
 	 TRUE, sound_build, sound_shown, sound_hidden, NULL, NULL},
-	{"keyboard", "Keyboard & Trackpad", "input-keyboard-symbolic", .52, .53, .58,
-	 "layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse", TRUE, input_build,
+	{"keyboard", N_("Keyboard & Trackpad"), "input-keyboard-symbolic", .52, .53, .58,
+	 N_("layout key repeat delay trackpad touchpad tap click tracking speed scrolling natural mouse"), TRUE, input_build,
 	 input_shown, NULL, NULL, NULL},
-	{"printers", "Printers & Scanners", "printer-symbolic", .40, .42, .48,
-	 "printer print printing scanner airprint ipp queue paper a4 letter default cups", TRUE, printers_build,
+	{"printers", N_("Printers & Scanners"), "printer-symbolic", .40, .42, .48,
+	 N_("printer print printing scanner airprint ipp queue paper a4 letter default cups"), TRUE, printers_build,
 	 printers_shown, printers_hidden, NULL, NULL},
-	{"displays", "Displays", "video-display-symbolic", .16, .56, .96,
-	 "screen resolution monitor external projector mirror arrange brightness night tint refresh", TRUE, displays_build,
+	{"displays", N_("Displays"), "video-display-symbolic", .16, .56, .96,
+	 N_("screen resolution monitor external projector mirror arrange brightness night tint refresh"), TRUE, displays_build,
 	 displays_shown, displays_hidden, NULL, NULL},
-	{"energy", "Energy Saver", "battery-level-80-symbolic", .20, .74, .30,
-	 "battery power adapter processor speed display sleep performance", TRUE, energy_build, energy_shown, energy_hidden,
+	{"energy", N_("Energy Saver"), "battery-level-80-symbolic", .20, .74, .30,
+	 N_("battery power adapter processor speed display sleep performance"), TRUE, energy_build, energy_shown, energy_hidden,
 	 NULL, NULL},
-	{"datetime", "Date & Time", "preferences-system-time-symbolic", .62, .42, .92,
-	 "clock time zone 24-hour network time chrony date", TRUE, datetime_build, datetime_shown, datetime_hidden, NULL, NULL},
+	{"datetime", N_("Date & Time"), "preferences-system-time-symbolic", .62, .42, .92,
+	 N_("clock time zone 24-hour network time chrony date"), TRUE, datetime_build, datetime_shown, datetime_hidden, NULL, NULL},
 };
 #define N_PANES G_N_ELEMENTS(panes)
 
@@ -165,51 +165,51 @@ static GtkWidget *tile_image(Pane *p, int size, int glyph)
 static const struct {
 	const char *id, *text, *guide;
 } help[] = {
-	{"general", "Appearance makes every window Light or Dark; Auto is Light by day and Dark from sunset to sunrise.\n\n"
+	{"general", N_("Appearance makes every window Light or Dark; Auto is Light by day and Dark from sunset to sunrise.\n\n"
 		    "The accent colour is for buttons, selections, switches and sliders. The highlight colour is behind words you "
-		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop).", NULL},
-	{"access", "Seeing: larger text and a larger pointer, stronger colours, and less movement. Programs change as soon as "
+		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop)."), NULL},
+	{"access", N_("Seeing: larger text and a larger pointer, stronger colours, and less movement. Programs change as soon as "
 		   "you choose; what a program draws itself may keep its size.\n\nKeyboard: Tab reaches every button, with a "
 		   "clear ring around the one in use. Sticky keys let you press Command, then C, one after the other.\n\n"
-		   "Pointer: the keypad moves the pointer.", NULL},
-	{"desktop", "Wallpaper: G4 Linux's own pictures, and yours in Pictures \xe2\x80\xba Wallpapers. Choose a Picture\xe2\x80\xa6 takes "
+		   "Pointer: the keypad moves the pointer."), NULL},
+	{"desktop", N_("Wallpaper: G4 Linux's own pictures, and yours in Pictures \xe2\x80\xba Wallpapers. Choose a Picture\xe2\x80\xa6 takes "
 		    "one from anywhere.\n\nDock: Classic or Modern, how dark its glass is, its size, and magnification under the "
 		    "pointer.\n\nMenu Bar: the processor and its temperature, and the Programs menu. Hot Corners: what happens "
 		    "when the pointer reaches a corner of the screen. Desktop Effects: windows that fade, shrink into the Dock and "
-		    "turn on a cube, where the graphics chip can draw them.", "the-desktop"},
-	{"lock", "Screen Saver: which one, and how soon it starts. On battery the screen just goes black, unless you choose "
+		    "turn on a cube, where the graphics chip can draw them."), "the-desktop"},
+	{"lock", N_("Screen Saver: which one, and how soon it starts. On battery the screen just goes black, unless you choose "
 		 "to show the screen saver there too.\n\nLock: how soon the password is asked for once the screen saver has "
 		 "started or the display has turned off, and whether closing the lid locks the screen. Lock Screen Now locks "
-		 "it at once.", NULL},
-	{"users", "Your picture, as the login window and the menu bar show it, and your full name.\n\nChange Password\xe2\x80\xa6 "
+		 "it at once."), NULL},
+	{"users", N_("Your picture, as the login window and the menu bar show it, and your full name.\n\nChange Password\xe2\x80\xa6 "
 		  "changes your login password. Passwords goes on opening your saved passwords with the new one.\n\nLog in "
 		  "automatically: this Mac starts straight to your desktop, without the login window. Changing it needs an "
-		  "administrator's password.", NULL},
-	{"update", "Whether this Mac has the newest release of G4 Linux, and what's in it. Update Now installs only what "
+		  "administrator's password."), NULL},
+	{"update", N_("Whether this Mac has the newest release of G4 Linux, and what's in it. Update Now installs only what "
 		   "changed, signed with G4 Linux's release key, and offers to restart when a new kernel arrives.\n\n"
 		   "Automatically keep my Mac up to date: updates install by themselves. Changing it needs an administrator's "
-		   "password.", "software-update"},
-	{"wifi", "Wi-Fi Settings\xe2\x80\xa6 opens the menu bar's Wi-Fi window: Wi-Fi on or off, the networks this Mac has joined, "
-		 "and joining a hidden network.\n\nThe passwords of the networks it has joined show in Passwords.", "wi-fi"},
-	{"sound", "Output: where sound plays, the Mac's own speakers and headphones, or sound plugged in through USB. If the "
+		   "password."), "software-update"},
+	{"wifi", N_("Wi-Fi Settings\xe2\x80\xa6 opens the menu bar's Wi-Fi window: Wi-Fi on or off, the networks this Mac has joined, "
+		 "and joining a hidden network.\n\nThe passwords of the networks it has joined show in Passwords."), "wi-fi"},
+	{"sound", N_("Output: where sound plays, the Mac's own speakers and headphones, or sound plugged in through USB. If the "
 		  "one chosen is unplugged, sound comes from the Mac's own.\n\nVolume: the output volume and mute, as the "
-		  "volume keys set them. Alerts: how loud the alert sound is.", NULL},
-	{"keyboard", "Keyboard: how fast a held key repeats, and how soon it starts.\n\nLayout: your keyboard's layout. Use at "
+		  "volume keys set them. Alerts: how loud the alert sound is."), NULL},
+	{"keyboard", N_("Keyboard: how fast a held key repeats, and how soon it starts.\n\nLayout: your keyboard's layout. Use at "
 		     "the Login Screen Too\xe2\x80\xa6 sets it for the login screen and the console as well, with an "
 		     "administrator's password.\n\nShortcuts: the keys for the desktop's overviews. Trackpad: tap to click, "
-		     "tracking speed, and natural scrolling (the page moves the way your fingers do).", "the-trackpad-and-keyboard"},
-	{"displays", "Resolution and refresh rate, for each screen. Detect Displays finds one just plugged in.\n\nWith two "
+		     "tracking speed, and natural scrolling (the page moves the way your fingers do)."), "the-trackpad-and-keyboard"},
+	{"displays", N_("Resolution and refresh rate, for each screen. Detect Displays finds one just plugged in.\n\nWith two "
 		     "displays, Arrangement shows where they sit: drag one to match, or mirror them. The white bar marks the main "
 		     "display, with the menu bar and the Dock.\n\nBrightness, for the built-in display. Night Tint: warmer "
-		     "colours after dark, always or between set hours.", NULL},
-	{"energy", "How fast the processor and graphics run, on the power adapter and on battery: Highest, Automatic (fast "
+		     "colours after dark, always or between set hours."), NULL},
+	{"energy", N_("How fast the processor and graphics run, on the power adapter and on battery: Highest, Automatic (fast "
 		   "when busy, cool and quiet when not) or Reduced (the battery lasts longest).\n\nDisplay: when the display "
 		   "turns off, and how soon the password is asked for after it does. Menu Bar: the battery's status, and its "
-		   "percentage.", "sleep"},
-	{"datetime", "Set the date and time automatically, from time servers on the internet (chrony), or by hand with "
+		   "percentage."), "sleep"},
+	{"datetime", N_("Set the date and time automatically, from time servers on the internet (chrony), or by hand with "
 		     "Set\xe2\x80\xa6.\n\nClock: how the menu bar shows the date and time. Time Zone: your region and the closest "
 		     "city.\n\nChanging the date, time or time zone needs an administrator's password: click the lock to give it "
-		     "once for the pane.", NULL},
+		     "once for the pane."), NULL},
 };
 
 /* The panes with settings for the whole Mac, and the one polkit action that covers them (the policy keeps a
@@ -246,9 +246,9 @@ static void lock_show(void)
 	GtkImage *img = GTK_IMAGE(gtk_button_get_image(GTK_BUTTON(lock_button)));
 	gtk_image_set_from_icon_name(img, unlocked ? "changes-allow-symbolic" : "changes-prevent-symbolic", GTK_ICON_SIZE_BUTTON);
 	gtk_image_set_pixel_size(img, 20);   /* (the 16-pixel glyphs, open and shut, drawn larger) */
-	gtk_label_set_text(GTK_LABEL(lock_label), unlocked ? "Click the lock to prevent further changes." : "Click the lock to make changes.");
-	gtk_widget_set_tooltip_text(lock_button, unlocked ? "Lock" : "Unlock: an administrator's password");
-	ui_name(lock_button, unlocked ? "Lock" : "Unlock");
+	gtk_label_set_text(GTK_LABEL(lock_label), unlocked ? _("Click the lock to prevent further changes.") : _("Click the lock to make changes."));
+	gtk_widget_set_tooltip_text(lock_button, unlocked ? _("Lock") : _("Unlock: an administrator's password"));
+	ui_name(lock_button, unlocked ? _("Lock") : _("Unlock"));
 }
 
 /* This process, as polkit names a subject: pid, start time, uid (so that a recycled pid can't pass) */
@@ -351,18 +351,18 @@ static void on_help(GtkButton *b, gpointer u)
 	gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_TOP);
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 	g_object_set(box, "margin", 6, NULL);
-	GtkWidget *t = gtk_label_new(current->title);
+	GtkWidget *t = gtk_label_new(_(current->title));
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(t), "g4s-heading");
 	gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
-	GtkWidget *l = gtk_label_new(help[i].text);
+	GtkWidget *l = gtk_label_new(_(help[i].text));
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
 	gtk_label_set_max_width_chars(GTK_LABEL(l), 46);
 	gtk_style_context_add_class(gtk_widget_get_style_context(l), "g4s-help");
 	gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
 	if (help[i].guide) {
-		GtkWidget *g = gtk_button_new_with_label("More in the G4 Linux guide");
+		GtkWidget *g = gtk_button_new_with_label(_("More in the G4 Linux guide"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(g), "link");
 		gtk_style_context_add_class(gtk_widget_get_style_context(g), "g4s-help-link");
 		gtk_widget_set_halign(g, GTK_ALIGN_START);
@@ -403,9 +403,9 @@ static GtkWidget *make_footer(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(lock_label), "g4s-lock-words");
 	gtk_box_pack_start(GTK_BOX(footer), lock_label, FALSE, FALSE, 0);
 	help_button = gtk_button_new_with_label("?");
-	ui_name(help_button, "Help");
+	ui_name(help_button, _("Help"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(help_button), "g4s-help-button");
-	gtk_widget_set_tooltip_text(help_button, "Help");
+	gtk_widget_set_tooltip_text(help_button, _("Help"));
 	gtk_widget_set_valign(help_button, GTK_ALIGN_CENTER);
 	g_signal_connect(help_button, "clicked", G_CALLBACK(on_help), NULL);
 	gtk_box_pack_end(GTK_BOX(footer), help_button, FALSE, FALSE, 0);
@@ -520,7 +520,7 @@ void settings_fit(void)
 
 static void update_toolbar(void)
 {
-	const char *title = current ? current->title : "System Settings";
+	const char *title = current ? _(current->title) : _("System Settings");
 	gtk_window_set_title(GTK_WINDOW(settings_window), title);
 	gtk_widget_set_sensitive(back_button, here > 0);
 	gtk_widget_set_sensitive(forward_button, here + 1 < history->len);
@@ -636,7 +636,12 @@ void settings_show_pane(const char *id)
 
 static gboolean matches(Pane *p, const char *text)
 {
-	g_autofree char *hay = g_utf8_strdown(p->title, -1), *more = g_utf8_strdown(p->keywords, -1);
+	/* (in this Mac's language, and in English too) */
+	g_autofree char *hay = g_strjoin(" ", _(p->title), _(p->keywords), NULL), *en = g_strjoin(" ", p->title, p->keywords, NULL);
+	g_autofree char *more = g_utf8_strdown(en, -1);
+	char *low = g_utf8_strdown(hay, -1);
+	g_free(hay);
+	hay = low;
 	g_autofree char *needle = g_utf8_strdown(text, -1);
 	g_auto(GStrv) words = g_strsplit_set(needle, " ", -1);
 	for (char **w = words; *w; w++)
@@ -701,7 +706,7 @@ static GtkWidget *make_home(void)
 	account_name_label = gtk_label_new(account_name());
 	gtk_label_set_xalign(GTK_LABEL(account_name_label), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(account_name_label), "g4s-account");
-	GtkWidget *sub = gtk_label_new("Your picture, name, password and login");
+	GtkWidget *sub = gtk_label_new(_("Your picture, name, password and login"));
 	gtk_label_set_xalign(GTK_LABEL(sub), 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(sub), "g4s-account-sub");
 	gtk_box_pack_start(GTK_BOX(names), account_name_label, FALSE, FALSE, 0);
@@ -730,14 +735,14 @@ static GtkWidget *make_home(void)
 			gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
 			gtk_style_context_add_class(gtk_widget_get_style_context(b), "g4s-tile");
 			gtk_box_pack_start(GTK_BOX(col), tile_image(p, TILE, TILE_GLYPH), FALSE, FALSE, 0);
-			GtkWidget *l = gtk_label_new(p->title);
+			GtkWidget *l = gtk_label_new(_(p->title));
 			gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
 			gtk_label_set_justify(GTK_LABEL(l), GTK_JUSTIFY_CENTER);
 			gtk_label_set_max_width_chars(GTK_LABEL(l), 10);
 			gtk_label_set_lines(GTK_LABEL(l), 2);
 			gtk_box_pack_start(GTK_BOX(col), l, FALSE, FALSE, 0);
 			gtk_container_add(GTK_CONTAINER(b), col);
-			gtk_widget_set_tooltip_text(b, p->title);
+			gtk_widget_set_tooltip_text(b, _(p->title));
 			g_signal_connect(b, "clicked", G_CALLBACK(on_tile), p);
 			gtk_widget_set_valign(b, GTK_ALIGN_START);
 			gtk_grid_attach(GTK_GRID(grid), b, n % COLUMNS, n / COLUMNS, 1, 1);
@@ -861,7 +866,7 @@ static void menus_install(GtkApplication *app)
 	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
 	GMenu *list = g4_menu_part(app, "panes");   /* (every pane, as the grid has them) */
 	for (guint i = 0; i < N_PANES; i++) {
-		GMenuItem *it = g_menu_item_new(panes[i].title, NULL);
+		GMenuItem *it = g_menu_item_new(_(panes[i].title), NULL);
 		g_menu_item_set_action_and_target_value(it, "app.pane", g_variant_new_string(panes[i].id));
 		g_menu_append_item(list, it);
 		g_object_unref(it);
@@ -873,7 +878,7 @@ static void make_window(GtkApplication *app)
 	menus_install(app);
 	history = g_ptr_array_new();
 	settings_window = gtk_application_window_new(app);
-	gtk_window_set_title(GTK_WINDOW(settings_window), "System Settings");
+	gtk_window_set_title(GTK_WINDOW(settings_window), _("System Settings"));
 	gtk_window_set_icon_name(GTK_WINDOW(settings_window), "g4-settings");
 	gtk_window_set_default_size(GTK_WINDOW(settings_window), WINDOW_W, 440);
 	gtk_window_set_position(GTK_WINDOW(settings_window), GTK_WIN_POS_CENTER);
@@ -893,14 +898,14 @@ static void make_window(GtkApplication *app)
 	GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(nav), "linked");
 	gtk_widget_set_valign(nav, GTK_ALIGN_CENTER);
-	back_button = tool_button("go-previous-symbolic", "Back", G_CALLBACK(on_back));
-	forward_button = tool_button("go-next-symbolic", "Forward", G_CALLBACK(on_forward));
+	back_button = tool_button("go-previous-symbolic", _("Back"), G_CALLBACK(on_back));
+	forward_button = tool_button("go-next-symbolic", _("Forward"), G_CALLBACK(on_forward));
 	gtk_box_pack_start(GTK_BOX(nav), back_button, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(nav), forward_button, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), nav, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(bar), tool_button("view-app-grid-symbolic", "Show All", G_CALLBACK(on_show_all)), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(bar), tool_button("view-app-grid-symbolic", _("Show All"), G_CALLBACK(on_show_all)), FALSE, FALSE, 0);
 	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 18);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	g_signal_connect(search, "activate", G_CALLBACK(on_search_activate), NULL);
@@ -961,6 +966,7 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	if (argc > 1 && !strcmp(argv[1], "--apply")) {
 		execl(SETTINGSD, "g4-settingsd", "--once", (char *)NULL);
 		perror("g4-settings: " SETTINGSD);
@@ -981,7 +987,7 @@ int main(int argc, char **argv)
 	}
 	/* WM_CLASS ("g4-settings", "System Settings"): the menu bar calls it System Settings. */
 	g_set_prgname("g4-settings");
-	g_set_application_name("System Settings");
+	g_set_application_name(_("System Settings"));
 	gdk_set_program_class("System Settings");
 	gdk_set_allowed_backends("x11");
 	GApplicationFlags flags = G_APPLICATION_HANDLES_COMMAND_LINE;

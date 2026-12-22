@@ -44,7 +44,7 @@ static int trap_off(Display *d) { XSync(d, False); XSetErrorHandler(old_handler)
 const KeyLayout key_layouts[] = {
 	{"nz-mac", N_("New Zealand"), "nz", NULL},
 	{"gb-mac", N_("British (Mac keyboard)"), "gb", "mac"},
-	{"gb", "British", "gb", NULL},
+	{"gb", N_("British"), "gb", NULL},
 	{"us-mac", N_("U.S. (Mac keyboard)"), "us", "mac"},
 	{"us", "U.S.", "us", NULL},
 	{"de-mac", N_("German (Mac keyboard)"), "de", "mac"},

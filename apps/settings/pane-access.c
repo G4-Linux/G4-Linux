@@ -4,6 +4,7 @@
  * in ~/.config/g4linux/access; g4-settingsd, which watches it, applies it at once. */
 #include "settings.h"
 #include "access.h"
+#include "g4tr.h"
 
 static AccessPrefs prefs;
 static GtkWidget *text_combo, *pointer_combo, *contrast_check, *motion_check, *reach_check, *zoom_check, *zoom_scroll_check;
@@ -25,7 +26,7 @@ static gboolean save_now(gpointer u)
 	(void)u;
 	save_timer = 0;
 	if (!access_save(&prefs))
-		message("Your Accessibility settings couldn't be saved.", "~/.config/g4linux/access couldn't be written.");
+		message(_("Your Accessibility settings couldn't be saved."), "~/.config/g4linux/access couldn't be written.");
 	return G_SOURCE_REMOVE;
 }
 
@@ -117,39 +118,39 @@ static void scale_row(GtkWidget *g, const char *label, double min, double max, d
 
 GtkWidget *access_build(void)
 {
-	static const char *const text_names[] = {"Standard", "Slightly larger (115%)", "Larger (130%)", "Large (150%)",
-						 "Very large (175%)", "Largest (200%)", NULL};
-	static const char *const pointer_names[] = {"Standard", "Larger", "Large", "Very large", "Largest", NULL};
+	static const char *const text_names[] = {N_("Standard"), N_("Slightly larger (115%)"), N_("Larger (130%)"), N_("Large (150%)"),
+						 N_("Very large (175%)"), N_("Largest (200%)"), NULL};
+	static const char *const pointer_names[] = {N_("Standard"), N_("Larger"), N_("Large"), N_("Very large"), N_("Largest"), NULL};
 	GtkWidget *page = page_new();
 	filling = TRUE;
 
-	GtkWidget *g = group_new(page, "Seeing");
+	GtkWidget *g = group_new(page, _("Seeing"));
 	text_combo = combo_new(text_names, 0, G_CALLBACK(on_combo), NULL);
-	group_row(g, "Text size", text_combo);
+	group_row(g, _("Text size"), text_combo);
 	pointer_combo = combo_new(pointer_names, 0, G_CALLBACK(on_combo), NULL);
-	group_row(g, "Pointer size", pointer_combo);
-	contrast_check = check_row(g, "Increase contrast");
-	motion_check = check_row(g, "Reduce motion");
-	zoom_check = check_row(g, "Zoom");
-	zoom_scroll_check = check_row(g, "Zoom with Control and scrolling");
-	row_note(page, "Zoom: Command-Option-= is larger, Command-Option-hyphen smaller, and Command-Option-8 turns it on and off.");
-	row_note(page, "Reduce motion leaves out the Genie, the cube, wobbly windows, and the Dock's and Launchpad's movement.");
+	group_row(g, _("Pointer size"), pointer_combo);
+	contrast_check = check_row(g, _("Increase contrast"));
+	motion_check = check_row(g, _("Reduce motion"));
+	zoom_check = check_row(g, _("Zoom"));
+	zoom_scroll_check = check_row(g, _("Zoom with Control and scrolling"));
+	row_note(page, _("Zoom: Command-Option-= is larger, Command-Option-hyphen smaller, and Command-Option-8 turns it on and off."));
+	row_note(page, _("Reduce motion leaves out the Genie, the cube, wobbly windows, and the Dock's and Launchpad's movement."));
 
-	g = group_new(page, "Keyboard");
-	reach_check = check_row(g, "Reach every control with Tab");
-	sticky_check = check_row(g, "Sticky keys: press Shift, Control, Option and Command one at a time");
-	sound_check = check_row(g, "Play a sound as each is pressed");
-	slow_check = check_row(g, "Slow keys: a key counts only when it's held");
-	scale_row(g, "Hold for", 50, 1000, 50, "Short", "Long", &slow_scale);
-	bounce_check = check_row(g, "Ignore the same key pressed again quickly");
-	scale_row(g, "Ignore for", 50, 1000, 50, "Short", "Long", &bounce_scale);
-	row_note(page, "Sticky keys: press one twice to keep it down, and once more to let it go.");
+	g = group_new(page, _("Keyboard"));
+	reach_check = check_row(g, _("Reach every control with Tab"));
+	sticky_check = check_row(g, _("Sticky keys: press Shift, Control, Option and Command one at a time"));
+	sound_check = check_row(g, _("Play a sound as each is pressed"));
+	slow_check = check_row(g, _("Slow keys: a key counts only when it's held"));
+	scale_row(g, _("Hold for"), 50, 1000, 50, _("Short"), _("Long"), &slow_scale);
+	bounce_check = check_row(g, _("Ignore the same key pressed again quickly"));
+	scale_row(g, _("Ignore for"), 50, 1000, 50, _("Short"), _("Long"), &bounce_scale);
+	row_note(page, _("Sticky keys: press one twice to keep it down, and once more to let it go."));
 
-	g = group_new(page, "Pointer");
-	mouse_check = check_row(g, "Mouse keys: move the pointer with the keypad");
-	scale_row(g, "Fastest speed", 5, 100, 5, "Slow", "Fast", &mouse_scale);
-	row_note(page, "2, 4, 6, 8 and the corners move it, and 5 clicks. On a laptop, press Num Lock first to use the "
-		       "keypad within the keyboard.");
+	g = group_new(page, _("Pointer"));
+	mouse_check = check_row(g, _("Mouse keys: move the pointer with the keypad"));
+	scale_row(g, _("Fastest speed"), 5, 100, 5, _("Slow"), _("Fast"), &mouse_scale);
+	row_note(page, _("2, 4, 6, 8 and the corners move it, and 5 clicks. On a laptop, press Num Lock first to use the "
+		       "keypad within the keyboard."));
 	filling = FALSE;
 	access_shown();
 	return page;

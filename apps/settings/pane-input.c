@@ -12,6 +12,7 @@
 
 #include <gdk/gdkx.h>
 #include <string.h>
+#include "g4tr.h"
 
 static Display *dpy;
 static InputPrefs prefs;
@@ -39,7 +40,7 @@ static gboolean save_now(gpointer u)
 	(void)u;
 	save_timer = 0;
 	if (!input_prefs_save(&prefs))
-		message("Your keyboard and trackpad settings couldn't be saved.", "~/.config/g4linux/input couldn't be written.");
+		message(_("Your keyboard and trackpad settings couldn't be saved."), "~/.config/g4linux/input couldn't be written.");
 	return G_SOURCE_REMOVE;
 }
 
@@ -76,7 +77,7 @@ static void on_layout(GtkComboBox *c, gpointer u)
 	if (!name)
 		return;
 	if (!apply_keyboard_layout(dpy, name)) {
-		message("The keyboard layout couldn't be changed.", "X couldn't load it (its rules are in /usr/share/X11/xkb).");
+		message(_("The keyboard layout couldn't be changed."), _("X couldn't load it (its rules are in /usr/share/X11/xkb)."));
 		return;
 	}
 	g_strlcpy(prefs.layout, name, sizeof prefs.layout);
@@ -89,9 +90,9 @@ static void on_login_done(gboolean ok, const char *error, gpointer u)
 	(void)u;
 	gtk_widget_set_sensitive(login_button, TRUE);
 	if (ok)
-		gtk_button_set_label(GTK_BUTTON(login_button), "Used at the Login Screen");
+		gtk_button_set_label(GTK_BUTTON(login_button), _("Used at the Login Screen"));
 	else if (error)
-		message("The login screen's keyboard couldn't be changed.", error);
+		message(_("The login screen's keyboard couldn't be changed."), error);
 }
 
 static void on_login_layout(GtkButton *b, gpointer u)
@@ -159,13 +160,13 @@ void input_shown(void)
 	gtk_widget_set_sensitive(tap_switch, r.touchpads > 0 || r.adb_trackpad);
 	gtk_widget_set_sensitive(speed_scale, r.pointers > 0);
 	gtk_widget_set_sensitive(natural_switch, r.pointers > 0);
-	g_autofree char *say = r.touchpads ? g_strdup_printf("Trackpad: %s.", r.touchpad_name)
-			       : r.adb_trackpad ? g_strdup_printf("Trackpad: built in.%s Tracking speed and scrolling apply to it "
-								  "and to any mouse.", r.adb_no_taps_typing ? " Taps are ignored while you type." : "")
-			       : r.pointers ? g_strdup("This Mac's trackpad taps by itself (it isn't one libinput can set); "
-						       "tracking speed and scrolling apply to it and to any mouse.")
-					    : g_strdup("No trackpad or mouse that G4 Linux can set was found. "
-						       "These settings apply to one plugged in later.");
+	g_autofree char *say = r.touchpads ? g_strdup_printf(_("Trackpad: %s."), r.touchpad_name)
+			       : r.adb_trackpad ? g_strdup_printf(_("Trackpad: built in.%s Tracking speed and scrolling apply to it "
+								  "and to any mouse."), r.adb_no_taps_typing ? _(" Taps are ignored while you type.") : "")
+			       : r.pointers ? g_strdup(_("This Mac's trackpad taps by itself (it isn't one libinput can set); "
+						       "tracking speed and scrolling apply to it and to any mouse."))
+					    : g_strdup(_("No trackpad or mouse that G4 Linux can set was found. "
+						       "These settings apply to one plugged in later."));
 	gtk_label_set_text(GTK_LABEL(pad_note), say);
 	filling = FALSE;
 }
@@ -181,19 +182,19 @@ void input_shown(void)
  * is the Mac's default. */
 
 typedef struct { const char *label, *keys; } ScChoice;
-static const ScChoice sc_launchpad[] = {{"F8", "F8"}, {"Option-Command-L", "Option+Command+l"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_launchpad_lit[] = {{"None", "none"}, {"Option-Command-L", "Option+Command+l"}, {NULL, NULL}};
-static const ScChoice sc_mission[] = {{"F9 and Control-Up Arrow", "F9 Control+Up"}, {"Control-Up Arrow", "Control+Up"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_mission_lit[] = {{"Control-Up Arrow", "Control+Up"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_app[] = {{"F10 and Control-Down Arrow", "F10 Control+Down"}, {"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_app_lit[] = {{"Control-Down Arrow", "Control+Down"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_desktop[] = {{"F11", "F11"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_look_up[] = {{"Control-Command-D", "Control+Command+d"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_launchpad[] = {{"F8", "F8"}, {N_("Option-Command-L"), "Option+Command+l"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_launchpad_lit[] = {{N_("None"), "none"}, {N_("Option-Command-L"), "Option+Command+l"}, {NULL, NULL}};
+static const ScChoice sc_mission[] = {{N_("F9 and Control-Up Arrow"), "F9 Control+Up"}, {N_("Control-Up Arrow"), "Control+Up"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_mission_lit[] = {{N_("Control-Up Arrow"), "Control+Up"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_app[] = {{N_("F10 and Control-Down Arrow"), "F10 Control+Down"}, {N_("Control-Down Arrow"), "Control+Down"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_app_lit[] = {{N_("Control-Down Arrow"), "Control+Down"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_desktop[] = {{"F11", "F11"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_look_up[] = {{N_("Control-Command-D"), "Control+Command+d"}, {N_("None"), "none"}, {NULL, NULL}};
 /* (F2 and F3: with fn on a laptop, whose own F2 and F3 are brightness and mute.) */
-static const ScChoice sc_menu_bar[] = {{"Control-Option-M and Control-F2", "Control+Option+m Control+F2"}, {"Control-Option-M", "Control+Option+m"}, {"Control-F2", "Control+F2"}, {"None", "none"}, {NULL, NULL}};
-static const ScChoice sc_dock[] = {{"Control-Option-D and Control-F3", "Control+Option+d Control+F3"}, {"Control-Option-D", "Control+Option+d"}, {"Control-F3", "Control+F3"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_menu_bar[] = {{N_("Control-Option-M and Control-F2"), "Control+Option+m Control+F2"}, {N_("Control-Option-M"), "Control+Option+m"}, {N_("Control-F2"), "Control+F2"}, {N_("None"), "none"}, {NULL, NULL}};
+static const ScChoice sc_dock[] = {{N_("Control-Option-D and Control-F3"), "Control+Option+d Control+F3"}, {N_("Control-Option-D"), "Control+Option+d"}, {N_("Control-F3"), "Control+F3"}, {N_("None"), "none"}, {NULL, NULL}};
 /* (A drag, not a key: g4-compositor's, with the left button held over any window.) */
-static const ScChoice sc_cube[] = {{"Control-Option-Drag", "Control+Option+drag"}, {"None", "none"}, {NULL, NULL}};
+static const ScChoice sc_cube[] = {{N_("Control-Option-Drag"), "Control+Option+drag"}, {N_("None"), "none"}, {NULL, NULL}};
 
 /* A lit keyboard (F8-F10 its light): PowerBook5,1-5,9. */
 static gboolean keyboard_light(void)
@@ -226,7 +227,7 @@ static void shortcut_row(GtkWidget *g, const char *label, const char *action, co
 	GtkWidget *c = gtk_combo_box_text_new();
 	gboolean found = FALSE;
 	for (const ScChoice *ch = choices; ch->label; ch++) {
-		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), ch->keys, ch->label);
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), ch->keys, _(ch->label));
 		found |= now && !g_ascii_strcasecmp(now, ch->keys);
 	}
 	if (now && !found)
@@ -242,9 +243,9 @@ GtkWidget *input_build(void)
 	dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
 	GtkWidget *page = page_new();
 
-	GtkWidget *g = group_new(page, "Keyboard");
-	group_row(g, "Key repeat rate", slider_new(0, G_N_ELEMENTS(rates) - 1, 1, "Off", "Fast", &rate_scale));
-	group_row(g, "Delay until repeat", slider_new(0, G_N_ELEMENTS(delays) - 1, 1, "Long", "Short", &delay_scale));
+	GtkWidget *g = group_new(page, _("Keyboard"));
+	group_row(g, _("Key repeat rate"), slider_new(0, G_N_ELEMENTS(rates) - 1, 1, _("Off"), _("Fast"), &rate_scale));
+	group_row(g, _("Delay until repeat"), slider_new(0, G_N_ELEMENTS(delays) - 1, 1, _("Long"), _("Short"), &delay_scale));
 	for (guint i = 0; i < G_N_ELEMENTS(rates); i++)
 		gtk_scale_add_mark(GTK_SCALE(rate_scale), i, GTK_POS_BOTTOM, NULL);
 	for (guint i = 0; i < G_N_ELEMENTS(delays); i++)
@@ -252,50 +253,50 @@ GtkWidget *input_build(void)
 	g_signal_connect(rate_scale, "value-changed", G_CALLBACK(on_repeat), NULL);
 	g_signal_connect(delay_scale, "value-changed", G_CALLBACK(on_repeat), NULL);
 	GtkWidget *test = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(test), "Type here to try them");
-	ui_name(test, "Type here to try the repeat rate and delay");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(test), _("Type here to try them"));
+	ui_name(test, _("Type here to try the repeat rate and delay"));
 	group_row(g, NULL, test);
 
-	g = group_new(page, "Layout");
+	g = group_new(page, _("Layout"));
 	layout_combo = gtk_combo_box_text_new();
 	for (int i = 0; i < n_key_layouts; i++)
-		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(layout_combo), key_layouts[i].name, key_layouts[i].label);
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(layout_combo), key_layouts[i].name, _(key_layouts[i].label));
 	g_signal_connect(layout_combo, "changed", G_CALLBACK(on_layout), NULL);
-	group_row(g, "Keyboard layout", layout_combo);
-	login_button = gtk_button_new_with_label("Use at the Login Screen Too…");
+	group_row(g, _("Keyboard layout"), layout_combo);
+	login_button = gtk_button_new_with_label(_("Use at the Login Screen Too…"));
 	g_signal_connect(login_button, "clicked", G_CALLBACK(on_login_layout), NULL);
 	GtkWidget *lr = group_row(g, NULL, login_button);
-	gtk_box_pack_start(GTK_BOX(lr), note_new("The login screen and the console use the Mac's own layout until you choose."),
+	gtk_box_pack_start(GTK_BOX(lr), note_new(_("The login screen and the console use the Mac's own layout until you choose.")),
 			   TRUE, TRUE, 0);
-	row_note(page, "New Zealand is the U.S. layout with macrons (ā ē ī ō ū) on the right Option key.");
+	row_note(page, _("New Zealand is the U.S. layout with macrons (ā ē ī ō ū) on the right Option key."));
 
-	g = group_new(page, "Shortcuts");
+	g = group_new(page, _("Shortcuts"));
 	gboolean lit = keyboard_light();
 	shortcut_row(g, "Launchpad", "launchpad", lit ? sc_launchpad_lit : sc_launchpad);
-	shortcut_row(g, "All Windows", "mission-control", lit ? sc_mission_lit : sc_mission);
-	shortcut_row(g, "Application windows", "application-windows", lit ? sc_app_lit : sc_app);
-	shortcut_row(g, "Show Desktop", "show-desktop", sc_desktop);
-	shortcut_row(g, "Look Up in Dictionary", "look-up", sc_look_up);
-	shortcut_row(g, "Menu bar by keyboard", "menu-bar", sc_menu_bar);
-	shortcut_row(g, "Dock by keyboard", "dock", sc_dock);
-	shortcut_row(g, "Turn the cube by hand", "cube-by-hand", sc_cube);
-	row_note(page, lit ? "F1 to F7 and F12 are the keyboard's own (brightness, sound, Num Lock, mirroring, eject), "
-			     "and F8 to F10 light the keyboard."
-			   : "F1 to F7 and F12 are the keyboard's own: brightness, sound, Num Lock, mirroring and eject.");
-	row_note(page, "By keyboard, the arrow keys move along, Return opens and Escape leaves. On a laptop, hold fn as well for "
-			"Control-F2 and Control-F3.");
+	shortcut_row(g, _("All Windows"), "mission-control", lit ? sc_mission_lit : sc_mission);
+	shortcut_row(g, _("Application windows"), "application-windows", lit ? sc_app_lit : sc_app);
+	shortcut_row(g, _("Show Desktop"), "show-desktop", sc_desktop);
+	shortcut_row(g, _("Look Up in Dictionary"), "look-up", sc_look_up);
+	shortcut_row(g, _("Menu bar by keyboard"), "menu-bar", sc_menu_bar);
+	shortcut_row(g, _("Dock by keyboard"), "dock", sc_dock);
+	shortcut_row(g, _("Turn the cube by hand"), "cube-by-hand", sc_cube);
+	row_note(page, lit ? _("F1 to F7 and F12 are the keyboard's own (brightness, sound, Num Lock, mirroring, eject), "
+			     "and F8 to F10 light the keyboard.")
+			   : _("F1 to F7 and F12 are the keyboard's own: brightness, sound, Num Lock, mirroring and eject."));
+	row_note(page, _("By keyboard, the arrow keys move along, Return opens and Escape leaves. On a laptop, hold fn as well for "
+			"Control-F2 and Control-F3."));
 
-	g = group_new(page, "Trackpad");
+	g = group_new(page, _("Trackpad"));
 	tap_switch = switch_new(TRUE, G_CALLBACK(on_switch), NULL);
-	group_row(g, "Tap to click", tap_switch);
-	group_row(g, "Tracking speed", slider_new(-100, 100, 5, "Slow", "Fast", &speed_scale));
+	group_row(g, _("Tap to click"), tap_switch);
+	group_row(g, _("Tracking speed"), slider_new(-100, 100, 5, _("Slow"), _("Fast"), &speed_scale));
 	gtk_scale_add_mark(GTK_SCALE(speed_scale), 0, GTK_POS_BOTTOM, NULL);
 	g_signal_connect(speed_scale, "value-changed", G_CALLBACK(on_speed), NULL);
 	natural_switch = switch_new(FALSE, G_CALLBACK(on_switch), NULL);
-	GtkWidget *nr = group_row(g, "Natural scrolling", natural_switch);
+	GtkWidget *nr = group_row(g, _("Natural scrolling"), natural_switch);
 	(void)nr;
 	pad_note = row_note(page, "");
-	row_note(page, "Natural scrolling: the page moves the way your fingers do, as on a touch screen.");
+	row_note(page, _("Natural scrolling: the page moves the way your fingers do, as on a touch screen."));
 	input_shown();
 	return page;
 }
