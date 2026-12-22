@@ -1548,7 +1548,7 @@ static void sync_account(const SyncTarget *t, const Account *a, gboolean force, 
 	g_autofree char *password = password_get(a->id);
 	if (!password) {
 		g_hash_table_replace(res->errors, g_strdup(a->id),
-				     g_strdup_printf(_("No password is saved for %s. Sign in again in Settings, Accounts."), a->name));
+				     g_strdup_printf(_("No password is saved for %s. To enter it, choose Accounts… from the menu and click Change Password…"), a->name));
 		close(lock);
 		return;
 	}
