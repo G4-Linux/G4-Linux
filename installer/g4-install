@@ -39,6 +39,7 @@ LIVE=/mnt/live/lower        # the system on the CD, as it was built
 DISC=/mnt/live/cdrom/g4linux/root.sfs   # the one file it's in, there
 T=/mnt/target               # where the new system is assembled
 LOG=/var/log/g4-install.log
+LOCK=/run/g4-install.lock    # held while it installs
 TITLE="G4 Linux installer"
 auto=0
 # How it talks: dialog (the text installer's questions), auto (the emulator's tests: no
@@ -98,6 +99,19 @@ fail() {
 ask() { [ "$ui" != dialog ] && return 0; dialog --backtitle "$TITLE" --title "$1" --yesno "$2" 0 0 >/dev/tty; }
 quit_check() {
 	D --title "Stop?" --yesno "Stop the installer? Nothing has been changed yet." 7 50 >/dev/null && exit 0
+}
+
+# One install at a time: two would write over each other, on one disk or in the one $T. The lock belongs to this
+# program and to what it started (a copy that outlives it still writes), and goes with the last of them, however
+# they end: the file stays, and says nothing by being there. If it can't be made, G4 Linux installs without it.
+alone() {
+	{ exec {LOCK_OPEN}>>"$LOCK"; } 2>/dev/null || { note "no lock: $LOCK can't be opened"; return 0; }
+	flock -n -E 75 "$LOCK_OPEN" 2>&3
+	[ $? = 75 ] || return 0
+	note "another g4-install ($ui) was started, and stopped at once: this one is at work"
+	if [ "$ui" = answers ]; then say_line ERROR "G4 Linux is already being installed."; exit 1; fi
+	msg "Install G4 Linux" "G4 Linux is already being installed."
+	exit 1
 }
 
 # ---- The graphical installer's answers (--answers): KEY=VALUE lines on standard input ----
@@ -1021,6 +1035,8 @@ probe_disks() {
 
 # ---- The questions, then the work ----
 if [ "$probe_only" = 1 ]; then probe; exit; fi
+# (The text installer's questions may stand open for hours: its lock is only tried here, and taken once they're answered.)
+if [ "$ui" = dialog ]; then ( alone ) || exit 1; else alone; fi
 note "---- g4-install $(date)${ui:+ ($ui)}"
 NVRAM_NOTE=""
 [ "$ui" = answers ] && read_answers
@@ -1029,6 +1045,7 @@ if [ "$ui" = dialog ]; then
 fi
 [ "$ui" = dialog ] && found_installs
 choose_disk; choose_layout; ask_keyboard; ask_account; ask_timezone; ask_wifi; ask_dvd; confirm
+[ "$ui" != dialog ] || alone
 note "disk $DISK layout $LAYOUT user ${USERNAME:-(Setup Assistant)} host $HOST keyboard $KEYBOARD tz $TZONE wifi $WIFI dvdcss $DVDCSS"
 
 if [ "$ui" = answers ]; then

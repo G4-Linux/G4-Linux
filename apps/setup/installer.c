@@ -338,6 +338,7 @@ static gboolean tick_remaining(gpointer u)
 static const char *const SAID[] = {
 	N_("Formatting"), N_("Copying the system from the CD"), N_("Creating your account and applying the settings"),
 	N_("Installing the boot loader (GRUB)"), N_("Finishing"), N_("Done"), N_("No disk was found to install to."),
+	N_("G4 Linux is already being installed."),
 	N_("Part of the disc can't be read, so nothing was changed. Burn it again at a low speed (4x), or start from a USB stick."),
 	N_("Copying the system failed."), N_("Could not apply the settings."), N_("Could not install GRUB."),
 	N_("Could not write GRUB's menu."),
@@ -1320,12 +1321,28 @@ static const char *INSTALLER_CSS =
 	"flowboxchild:selected { background-color: alpha(@g4_accent, .18); }"
 	"flowboxchild:selected label { color: @g4_text; }";
 
+/* It was started again: from a disc its window takes a while, and the Dock is soon clicked twice. (The time is now's:
+ * with that of the last click in this window, older than the one that started it again, it would stay behind.) */
+static void on_activate(GtkApplication *app, gpointer u)
+{
+	(void)app; (void)u;
+	GdkWindow *w = win ? gtk_widget_get_window(win) : NULL;
+	if (w)
+		gtk_window_present_with_time(GTK_WINDOW(win), gdk_x11_get_server_time(w));
+}
+
 int main(int argc, char **argv)
 {
 	g4_tr_init();
 	gtk_init(&argc, &argv);
 	g_set_prgname("g4-installer");
 	g_set_application_name(_("Install G4 Linux"));
+	/* One window: a second g4-installer brings the first one forward, and ends. */
+	GtkApplication *app = gtk_application_new("org.g4linux.Installer", G_APPLICATION_DEFAULT_FLAGS);
+	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
+	g_application_register(G_APPLICATION(app), NULL, NULL);
+	if (g_application_get_is_remote(G_APPLICATION(app)))
+		return g_application_run(G_APPLICATION(app), 0, NULL);
 	sui_init(FALSE);
 	GtkCssProvider *css = gtk_css_provider_new();
 	gtk_css_provider_load_from_data(css, INSTALLER_CSS, -1, NULL);
