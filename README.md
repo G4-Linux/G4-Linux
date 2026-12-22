@@ -196,6 +196,7 @@ tethering; common USB Wi-Fi sticks work at once.
 | `forge/lima.yaml` | The build VM: Debian 13, 12 CPUs, 24 GB, Apple Virtualization |
 | `forge/buildroot.sh`, `forge/portage/` | The Gentoo PowerPC build root and its Portage settings |
 | `forge/build.sh` | Builds the package sets in stages, logging to `out/logs/build-*.log` |
+| `forge/overlay.sh`, `forge/icons.sh` | Packs our programs' sources for the packages, and makes the icons' archive (`g4-icons-*.tar.xz`, drawn in the VM: under emulation it takes far longer) |
 | `forge/image.sh`, `forge/initramfs.sh`, `forge/iso.sh` | System image (personal or public edition), CD start-up program, boot CD |
 | `forge/release.sh`, `forge/release-key.sh`, `scripts/publish-release.sh` | Releases: signed packages, the CD, update.json, and putting them on GitHub |
 | `site/` | The homepage, https://g4linux.com (`site/update.sh`) |

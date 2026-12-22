@@ -108,6 +108,7 @@ pack g4linux/keychain "g4-keychain-@PV@.tar.gz" "$ROOT/apps" keychain passwords
 pack g4linux/setup "g4-setup-@PV@.tar.gz" "$ROOT/apps" setup
 pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
+"$ROOT/forge/icons.sh"      # (G4 Linux's icons: drawn here, not in the emulated build)
 # The AirPort Extreme's firmware: cut from Broadcom's driver, as Gentoo does.
 remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.tar.bz2
 # Dictionary's words: WordNet 3.1, and CMU's pronunciations (at a commit, so it stays the same).

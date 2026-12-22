@@ -1,47 +1,25 @@
-# icons-1-r7: two pictures that still had Apple's logo (the mouse, and the iMac standing for a
-#             television) and the film file's QuickTime mark (g4_no_apple_logo).
-# icons-1-r6: Dark's icons: WhiteSur-dark, only the action and place icons at 16-24 px that
-#             WhiteSur draws in dark grey (toolbars, buttons, lists), drawn light, and G4-Dark,
-#             the G4 theme with them first, which g4-settingsd chooses in Dark (g4_dark_icons).
-#             Other programs' toolbar icons stay visible on a dark window.
-# icons-1-r5: the App Store's "A" (and Software Update's) and Photos' petals go too: G4 Linux's
-#             own App Store, Software Update and Photos, matched by picture, not only by name
-#             (g4_replace); the build stops if a copy of a replaced picture is left. And
-#             Passwords (a key on its ring) and Sound Mixer (faders) in place of another
-#             program's keyhole-in-a-ring mark and a music note with a gear, the keyhole's
-#             one-colour glyphs too (g4_replace_files); Passwords' own name shows the key
-#             at every size, its small padlocks and keyhole tile too (g4_own_name).
-# icons-1-r4: G4 Linux's own Files, Browser and Mail (files/make-own-icons.py) in place of
-#             WhiteSur's Finder face, Safari compass and Mail, and their one-colour glyphs
-#             (g4_own_icons); the Dock's
-#             list without programs G4 Linux no longer has.
-# icons-1-r3: no Apple logo anywhere: WhiteSur's few icons that draw it (start-here, the
-#             iMac of "computer", folder-apple, the iPod mini) made neutral (g4_no_apple_logo).
-# icons-1-r2: symbolic icons pre-rendered (see g4_symbolic_pngs).
-# icons-1-r1: Launchpad's Dock picture (WhiteSur's view-app-grid, a tile of coloured squares).
-# Mac-style icons for G4 Linux 27: WhiteSur, Vince Liu's GPL-3 icon theme drawn after
-# macOS's, as part of the system (it was the Mac Look add-on's, downloaded on the Mac),
-# and the Dock's 128-pixel pictures made from it at build time. It lives as "WhiteSur",
-# apart from the Mac Look's G4-MacLook, so taking the Mac Look away can't take it too.
-EAPI=8
-inherit multiprocessing xdg
-
-MY_PV="2026-09-10"
-DESCRIPTION="Mac-style icons for G4 Linux: WhiteSur, and the Dock's pictures made from it"
-HOMEPAGE="https://github.com/vinceliuice/WhiteSur-icon-theme"
-SRC_URI="https://github.com/vinceliuice/WhiteSur-icon-theme/archive/refs/tags/${MY_PV}.tar.gz -> WhiteSur-icon-theme-${MY_PV}.tar.gz"
-S="${WORKDIR}/WhiteSur-icon-theme-${MY_PV}"
-LICENSE="GPL-3"
-SLOT="0"
-KEYWORDS="ppc"
-RESTRICT="binchecks strip"
-
-BDEPEND="
-	app-shells/bash
-	gnome-base/librsvg
-	x11-libs/gtk+:3
-	x11-themes/adwaita-icon-theme
-"
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# G4 Linux's icon themes, all of them made here: WhiteSur without its look-alikes, our own set
+# in every accent, the one-colour glyphs, Dark's. Icons are data, the same on every machine, so
+# this runs on the computer that builds G4 Linux (forge/icons.sh packs the result); under
+# emulation each of the 12,000 or so pictures takes 30 times as long. icons-1-rN installs them.
+#   build.sh WHITESUR-FOLDER OUT [JOBS]     OUT (new) becomes the package's root folder
+# Needs bash, python3, rsvg-convert, gtk-encode-symbolic-svg and gtk-update-icon-cache.
+export LC_ALL=C
+FILESDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ $# -ge 2 && -f $1/install.sh && ! -e $2 ]] || { echo "usage: build.sh WHITESUR-FOLDER OUT [JOBS]  (OUT must be new)" >&2; exit 2; }
+mkdir -p "$2/usr/share" || exit 1
+ED="$(cd "$2" && pwd)"; JOBS="${3:-$(nproc)}"
+T="$(mktemp -d "${TMPDIR:-/var/tmp}/g4-icons.XXXXXX")" || exit 1
+trap 'rm -rf "${T:?}"' EXIT; trap 'exit 1' TERM INT
+die() { echo "icons: $*" >&2; kill -s TERM $$; exit 1; }     # (from a subshell too)
+einfo() { echo " * $*"; }
+makeopts_jobs() { echo "${JOBS}"; }
+for t in python3 rsvg-convert gtk-encode-symbolic-svg gtk-update-icon-cache; do
+	command -v "${t}" >/dev/null || die "no ${t} here"
+done
+cd "$1" || exit 1
 
 # Symbolic icons pre-rendered, at the sizes G4 Linux's programs draw them (SYMBOLIC_SIZES),
 # with GTK's own gtk-encode-symbolic-svg: NAME.symbolic.png beside the theme's SVGs. GTK
@@ -128,88 +106,29 @@ g4_no_apple_logo() {
 	einfo "WhiteSur's icons with Apple's logo made neutral"
 }
 
-# G4 Linux's own pictures in place of WhiteSur's look-alikes of other companies' designs: the
-# Finder's face, Safari's compass and Mail (r4), the App Store's "A" and Photos' petals (r5),
-# and the password manager's keyhole mark and Sound Mixer's music note (r5, later). Files,
-# Browser, Mail, Photos, Passwords and Sound Mixer are drawn by files/make-own-icons.py in
-# WhiteSur's tile; App Store and Software Update are G4 Linux's own already (branding/art/apps).
-#
-# g4_replace WS OURS NAME...: the pictures these names show in WhiteSur (each name's file in
-# its app folders, or the file it links to) are to become files/OURS.svg, and so is every
-# other copy of the same picture anywhere in the theme, found by content (g4_replace_all
-# does it, in one pass for them all). Every name that links to them (system-software-install,
-# org.gnome.Photos, multimedia-photo-manager, shotwell and the rest) then shows ours, at
-# every size. The build stops if a copy of any of them is left, or if a name doesn't show ours.
-declare -gA G4_REPLACE=()        # a picture's sha256 -> the file of ours that replaces it
-declare -ga G4_REPLACE_NAMES=()  # NAME:OURS, to check afterwards
-declare -ga G4_REPLACE_FILES=()  # FILE:OURS, to check afterwards
-g4_app_svgs() {   # g4_app_svgs WS NAME: NAME.svg in WhiteSur's app (and preferences) folders, NUL-separated
-	find "$1" \( -path '*/apps/scalable/*' -o -path '*/apps@2x/scalable/*' -o -path '*/preferences/*' \) -name "$2.svg" -print0
-}
-g4_replace() {
-	local ws=$1 ours=$2 n f t sum found=0
-	shift 2
-	for n in "$@"; do
-		G4_REPLACE_NAMES+=("${n}:${ours}")
-		while IFS= read -r -d '' f; do
-			found=1
-			t=$(readlink -f "${f}") || continue
-			[[ -f ${t} ]] || continue
-			cmp -s "${t}" "${FILESDIR}/${ours}.svg" && continue    # (ours already)
-			sum=$(sha256sum < "${t}") || die
-			G4_REPLACE[${sum%% *}]=${ours}
-		done < <(g4_app_svgs "${ws}" "${n}")
+# G4 Linux's own icon set (files/g4: drawn as SVG by draw.py, rules in STYLE.md). install.py makes the themes
+# G4-Set (our apps, file types, devices, alerts), G4-Accent-ID (Files, the folders and the Trash in each of
+# Settings' accents) and G4-Tint-ID (our apps in its shades), the index-only themes g4-settingsd chooses
+# between, and g4-shell's pictures; and it puts ours in place of WhiteSur's own pictures of the same things,
+# by content, everywhere in the theme. It stops the build if one of those, or Apple's logo, is left.
+g4_own_icons() {
+	local ws=$1 share=${1%/icons/WhiteSur} t n
+	# One-colour glyphs (menus, sidebars), before the 16-pixel pictures are made from them: Files' and
+	# Browser's, each one file that nautilus-symbolic, internet-web-browser-symbolic and the rest link
+	# to, and Passwords' (its sidebar asks for dialog-password-symbolic).
+	for n in apps/symbolic/system-file-manager-symbolic:files apps/symbolic/web-browser-symbolic:browser \
+		status/symbolic/dialog-password-symbolic:passwords apps/symbolic/seahorse-symbolic:passwords; do
+		t=$(readlink -f "${ws}/${n%:*}.svg") && [[ -f ${t} ]] || die "WhiteSur has no ${n%:*}"
+		cp "${FILESDIR}/g4-${n#*:}-symbolic.svg" "${t}" || die
 	done
-	[[ ${found} = 1 ]] || die "WhiteSur has none of: $*"
-}
-g4_replace_files() {   # g4_replace_files WS OURS FILE...: as g4_replace, for these files of the theme (glyphs)
-	local ws=$1 ours=$2 f t sum
-	shift 2
-	for f in "$@"; do
-		G4_REPLACE_FILES+=("${f}:${ours}")
-		t=$(readlink -f "${ws}/${f}") && [[ -f ${t} ]] || die "WhiteSur has no ${f}"
-		cmp -s "${t}" "${FILESDIR}/${ours}.svg" && continue    # (ours already)
-		sum=$(sha256sum < "${t}") || die
-		G4_REPLACE[${sum%% *}]=${ours}
+	for n in nautilus:files org.gnome.Nautilus:files internet-web-browser:browser; do
+		cmp -s "$(readlink -f "${ws}/apps/symbolic/${n%:*}-symbolic.svg")" "${FILESDIR}/g4-${n#*:}-symbolic.svg" ||
+			die "${n%:*}-symbolic doesn't show G4 Linux's own ${n#*:}"
 	done
-}
-# g4_own_name WS OURS NAME: NAME shows files/OURS.svg at every size, in every folder (its
-# small fixed-size pictures too), where those pictures are other names' as well: each of
-# NAME's files becomes its own copy of ours, and the other names keep theirs. (The build
-# stops if another name links to one of NAME's files: that one would change too.)
-g4_own_name() {
-	local ws=$1 ours=$2 name=$3 f k=0
-	[[ -z $(find "${ws}" -type l \( -lname "${name}.svg" -o -lname "*/${name}.svg" \)) ]] ||
-		die "other names link to ${name}'s pictures now: look again"
-	while IFS= read -r -d '' f; do
-		rm -f "${f}" && cp "${FILESDIR}/${ours}.svg" "${f}" || die
-		k=$((k + 1))
-	done < <(find "${ws}" -name "${name}.svg" ! -path '*/scalable/*' ! -path '*/symbolic/*' -print0)
-	[[ ${k} -gt 0 ]] || die "WhiteSur has no small ${name}"
-	while IFS= read -r -d '' f; do
-		cmp -s "$(readlink -f "${f}")" "${FILESDIR}/${ours}.svg" || die "${f#${ws}/} doesn't show G4 Linux's own ${ours#g4-}"
-	done < <(find "${ws}" -name "${name}.svg" -print0)
-}
-g4_replace_all() {
-	local ws=$1 sum f n ours
-	# One pass over the whole theme: each file that is one of those pictures becomes ours.
-	while read -r sum f; do
-		ours=${G4_REPLACE[${sum}]:-}
-		[[ -n ${ours} ]] && { cp "${FILESDIR}/${ours}.svg" "${f}" || die; }
-	done < <(find "${ws}" -type f -name '*.svg' -print0 | xargs -0 sha256sum)
-	# None of them left anywhere, and every name shows ours.
-	while read -r sum f; do
-		[[ -n ${G4_REPLACE[${sum}]:-} ]] && die "${f#${ws}/} is still a picture G4 Linux replaces (${G4_REPLACE[${sum}]})"
-	done < <(find "${ws}" -type f -name '*.svg' -print0 | xargs -0 sha256sum)
-	for n in "${G4_REPLACE_NAMES[@]}"; do
-		ours=${n#*:}; n=${n%%:*}
-		while IFS= read -r -d '' f; do
-			cmp -s "$(readlink -f "${f}")" "${FILESDIR}/${ours}.svg" || die "${f#${ws}/} doesn't show G4 Linux's own ${ours#g4-}"
-		done < <(g4_app_svgs "${ws}" "${n}")
-	done
-	for f in "${G4_REPLACE_FILES[@]}"; do
-		ours=${f##*:}; f=${f%:*}
-		cmp -s "$(readlink -f "${ws}/${f}")" "${FILESDIR}/${ours}.svg" || die "${f} doesn't show G4 Linux's own ${ours#g4-}"
+	python3 -B "${FILESDIR}/g4/draw.py" "${T}/g4-svg" || die "drawing G4 Linux's icons failed"
+	python3 -B "${FILESDIR}/g4/install.py" "${T}/g4-svg" "${share}" "$(makeopts_jobs)" || die "G4 Linux's icons weren't installed"
+	for t in "${share}"/icons/G4-{Set,Accent-*,Tint-*}; do
+		gtk-update-icon-cache -q -f -t "${t}" || die
 	done
 }
 
@@ -298,44 +217,7 @@ g4_dark_icons() {
 	[[ ${k} -gt 1000 ]] || die "too few of WhiteSur-dark's icons kept (${k})"
 }
 
-g4_own_icons() {
-	local ws=$1
-	g4_replace "${ws}" g4-files system-file-manager
-	g4_replace "${ws}" g4-browser web-browser safari
-	g4_replace "${ws}" g4-mail mail-client
-	g4_replace "${ws}" g4-store system-software-install softwarecenter softwarecenter-debian softwarecenter-ubuntu software-properties
-	g4_replace "${ws}" g4-update system-software-update
-	g4_replace "${ws}" g4-photos multimedia-photo-manager shotwell
-	# Passwords' keyhole (1password, seahorse, keyring-manager and the rest link to it) and its
-	# one-colour glyphs (Passwords' sidebar asks for dialog-password-symbolic); Sound Mixer's
-	# note (pavucontrol, kmix, preferences-sound and the rest). Its 16-24 pixel speakers are
-# generic and stay.
-	g4_replace "${ws}" g4-passwords dialog-password
-	g4_replace_files "${ws}" g4-passwords-symbolic status/symbolic/dialog-password-symbolic.svg apps/symbolic/seahorse-symbolic.svg
-	g4_replace "${ws}" g4-mixer multimedia-volume-control
-	g4_replace_all "${ws}"
-	# Passwords' (and the password prompt's) name at 16-32 pixels: WhiteSur's padlocks, and at
-	# 32 a link to the grey keyhole tile gtk-dialog-authentication shares. Those stay theirs.
-	g4_own_name "${ws}" g4-passwords dialog-password
-	# Files' own name, for anything that asks the theme for it.
-	ln -sf file-manager.svg "${ws}/apps/scalable/g4-files.svg" || die
-	# Files' and Browser's one-colour glyphs (menus, sidebars): the Finder's face and Safari's
-	# compass, each one file that nautilus-symbolic, internet-web-browser-symbolic and the rest
-	# link to. (Before the 16-pixel pictures are made from the symbolic icons, below.) The App
-	# Store's and Photos' one-colour glyphs are generic (squares, a camera): left be.
-	cp "${FILESDIR}/g4-files-symbolic.svg" "${ws}/apps/symbolic/system-file-manager-symbolic.svg" || die
-	cp "${FILESDIR}/g4-browser-symbolic.svg" "${ws}/apps/symbolic/web-browser-symbolic.svg" || die
-	local n want
-	for n in nautilus-symbolic:g4-files-symbolic org.gnome.Nautilus-symbolic:g4-files-symbolic \
-		internet-web-browser-symbolic:g4-browser-symbolic; do
-		want=${n#*:}; n=${n%%:*}
-		cmp -s "$(readlink -f "${ws}/apps/symbolic/${n}.svg")" "${FILESDIR}/${want}.svg" ||
-			die "${n} doesn't show G4 Linux's own ${want#g4-}"
-	done
-	einfo "G4 Linux's own Files, Browser, Mail, App Store, Software Update, Photos, Passwords and Sound Mixer in place of WhiteSur's"
-}
-
-src_install() {
+icons_build() {
 	bash ./install.sh -d "${ED}/usr/share/icons" -n WhiteSur >/dev/null || die "WhiteSur's install.sh failed"
 	# (It makes -dark and -light siblings too: the first is the one G4 Linux uses, and of
 	# -dark Dark keeps a little, below.)
@@ -347,7 +229,7 @@ src_install() {
 	# Its symbolic icons, pre-rendered into its SIZE folders (listed before its symbolic
 	# ones, so GTK finds them first at that size): those of the folder itself first (GTK
 	# would have taken them there), then those of the symbolic folder.
-	local ws="${ED}/usr/share/icons/WhiteSur" aw="${EPREFIX}/usr/share/icons/Adwaita" ctx name size n svg d
+	local ws="${ED}/usr/share/icons/WhiteSur" ctx name size n svg d
 	for size in ${SYMBOLIC_SIZES}; do
 		for ctx in "${ws}"/*/symbolic; do
 			[[ -d ${ctx} ]] || continue
@@ -370,50 +252,11 @@ src_install() {
 	gtk-update-icon-cache -q -f -t "${ws}" || die
 	# Dark's: compared with WhiteSur as G4 Linux has it now (replacements and all).
 	g4_dark_icons "${ED}/usr/share/icons"
-	# Adwaita's symbolic icons too (Gentoo's adwaita-icon-theme), into Adwaita's own
-	# SIZExSIZE folders, which its index.theme lists before its symbolic ones: ours, beside
-	# Gentoo's files. All of them, though WhiteSur has most of the names: a personal build's
-	# Mac icons (G4-Mac) come before WhiteSur and inherit Adwaita, so there Adwaita's are
-	# the ones drawn. (587 pictures, 0.15 MB.)
-	local aw="${EPREFIX}/usr/share/icons/Adwaita"
-	for size in ${SYMBOLIC_SIZES}; do
-		for ctx in "${aw}"/symbolic/*; do
-			[[ -d ${ctx} ]] || continue
-			name=${ctx##*/}
-			grep -q "^\[${size}x${size}/${name}\]" "${aw}/index.theme" || continue
-			g4_symbolic_pngs "${ctx}" "${ED}/usr/share/icons/Adwaita/${size}x${size}/${name}" "${size}"
-		done
-	done
 	n=$(find "${ED}/usr/share/icons" -name '*.symbolic.png' | wc -l)
+	# No icon caches in the archive: they follow the order files happen to have on this disk, so
+	# they'd differ each time. The package makes them as it's installed.
+	find "${ED}" -name icon-theme.cache -delete || die
+	[[ ${n} -gt 3000 ]] || die "too few symbolic icons pre-rendered (${n})"
 	einfo "${n} symbolic icons pre-rendered at ${SYMBOLIC_SIZES} px"
-	[[ ${n} -gt 100 ]] || die "too few symbolic icons pre-rendered (${n})"
-
-	# The Dock's pictures: NAME, then the icons to try for it, first found wins.
-	local theme="${ED}/usr/share/icons/WhiteSur" dock="${ED}/usr/share/g4linux/icons/dock" name pick c f
-	mkdir -p "${dock}" || die
-	while read -r name pick; do
-		for c in ${pick}; do
-			f=$(find "${theme}/apps/scalable" "${theme}/places/scalable" "${theme}/apps" "${theme}/places" -name "${c}.svg" 2>/dev/null | head -n 1)
-			[[ -n ${f} ]] || continue
-			rsvg-convert -w 128 -h 128 -o "${dock}/${name}.png" "${f}" && break
-		done
-	done <<-EOF
-	files system-file-manager
-	launchpad view-app-grid
-	browser web-browser
-	mail mail-client
-	terminal utilities-terminal
-	music rhythmbox
-	store system-software-install
-	update system-software-update
-	settings preferences-system
-	activity utilities-system-monitor
-	archives file-roller
-	pictures eog
-	editor accessories-text-editor
-	calculator gnome-calculator accessories-calculator
-	trash user-trash
-	trash-full user-trash-full
-	EOF
-	dodoc README.md
 }
+icons_build

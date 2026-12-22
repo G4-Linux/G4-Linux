@@ -72,6 +72,13 @@ for p in g4linux/branding g4linux/shell g4linux/installer g4linux/splash g4linux
          g4linux/desktop g4linux/apps g4linux/system; do
   installed_pvr "$BR" "$p" >/dev/null && own="$own $p"
 done
+# The icons: only when what they're made from isn't what the build root's were (forge/icons.sh).
+"$ROOT/forge/icons.sh" --check || { echo "no disc without G4 Linux's icons" >&2; exit 1; }
+icons_now="$("$ROOT/forge/icons.sh" --stamp)"
+if installed_pvr "$BR" g4linux/icons >/dev/null &&
+   [ "$(cat "$BR/usr/share/g4linux/icons/made-from" 2>/dev/null)" != "$icons_now" ]; then
+  own="$own g4linux/icons"
+fi
 # Gentoo packages we patch (forge/portage/patches): rebuilt when a patch is
 # newer than the installed build, so a fix reaches the image without a hand rebuild.
 sudo rsync -r --delete "$ROOT/forge/portage/patches/" "$BR/etc/portage/patches/"
@@ -267,6 +274,9 @@ caches_on
 # must have taken them all: one left behind means a list above asks for it.
 extra="$(cd "$IMG/var/db/pkg" && ls -d games-*/* app-office/* 2>/dev/null | tr '\n' ' ')" || true
 [ -z "$extra" ] || { echo "games or office programs would be on the disc: $extra(App Store add-ons only)" >&2; exit 1; }
+# The icons on it are today's, not an older build's.
+[ "$(sudo cat "$IMG/usr/share/g4linux/icons/made-from" 2>/dev/null)" = "$icons_now" ] || [ "${G4_PARTIAL:-0}" = 1 ] ||
+  { echo "the image's icons aren't made from the current sources (g4linux/icons: see out/logs/own-packages.log)" >&2; exit 1; }
 # A public image must hold nothing that is not G4 Linux's to give away.
 if [ "$EDITION" = public ]; then
   left=""

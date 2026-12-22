@@ -39,6 +39,7 @@ provision:
         build-essential bc bison flex libssl-dev libelf-dev cpio kmod rsync ccache \
         python3 xz-utils zstd pigz git curl wget ca-certificates gnupg file expect \
         e2fsprogs dosfstools parted mtools \
+        librsvg2-bin libgtk-3-bin \
         qemu-system-ppc qemu-user-binfmt seabios ipxe-qemu qemu-utils \
         docker.io docker-buildx
       usermod -aG docker "{{.User}}"
