@@ -7,8 +7,8 @@
 # Run in the VM after calendar-app.sh build:  bin/forge run scripts/tests/calendar-alerts.sh
 set -u
 REPO=$HOME/G4-Linux
-G=${G4CAL_BIN:-/var/tmp/g4cal/build/apps/calendar/g4-calendar}
-T=/var/tmp/g4cal-alerts
+G=${G4CAL_BIN:-${G4CAL_DIR:-/var/tmp/g4cal}/build/apps/calendar/g4-calendar}
+T=${G4CAL_DIR:-/var/tmp/g4cal}-alerts
 rm -rf $T && mkdir -p $T/home $T/stub $T/runtime && chmod 700 $T/runtime
 export HOME=$T/home XDG_DATA_HOME=$T/home/.local/share XDG_CONFIG_HOME=$T/home/.config XDG_CACHE_HOME=$T/home/.cache
 export XDG_STATE_HOME=$T/home/.local/state XDG_RUNTIME_DIR=$T/runtime TZ=Pacific/Auckland LANG=en_NZ.UTF-8 LC_ALL=en_NZ.UTF-8

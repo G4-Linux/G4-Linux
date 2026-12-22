@@ -42,7 +42,7 @@ static void check_thread(GTask *task, gpointer src, gpointer data, GCancellable 
 		GPtrArray *found = dav_discover(client, k, &e);
 		if (!found) {
 			/* The service this program is for must work; the other is turned off. */
-			if (k == (int)c->kind || e->code == DAV_ERR_AUTH) {
+			if (k == (int)c->kind || e->code == DAV_ERR_AUTH || e->code == DAV_ERR_REFUSED) {
 				c->error = g_strdup(e->message);
 				g_error_free(e);
 				break;

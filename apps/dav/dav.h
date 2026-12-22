@@ -80,10 +80,13 @@ typedef enum { DAV_CALDAV, DAV_CARDDAV } DavKind;
 GQuark dav_error_quark(void);
 typedef enum {
 	DAV_ERR_AUTH,           /* the server turned down the user name or password */
+	DAV_ERR_REFUSED,        /* signed in, but it won't do this (403, or an item it can't take), for good or for now */
 	DAV_ERR_CONFLICT,       /* it changed on the server since we last looked (412) */
 	DAV_ERR_NOT_FOUND,
 	DAV_ERR_INSECURE,       /* it would have sent the password without encryption */
 	DAV_ERR_PROTOCOL,       /* an answer we couldn't understand */
+	DAV_ERR_BUSY,           /* too many requests, or busy (429, 503): not before dav_retry_at() */
+	DAV_ERR_FULL,           /* no room left on the server (507) */
 	DAV_ERR_SERVER,         /* another HTTP error */
 	DAV_ERR_NONE_FOUND      /* signed in, but no calendars or address books */
 } DavErrorCode;
@@ -102,6 +105,8 @@ typedef struct {
 /* A client for one account, for one thread at a time. */
 DavClient *dav_client_new(const Account *a, const char *password);
 void dav_client_free(DavClient *c);
+/* After DAV_ERR_BUSY: when the server may be asked again (seconds since 1970). */
+gint64 dav_retry_at(DavClient *c);
 void dav_collection_free(DavCollection *c);
 
 /* The person's calendars or address books (DavCollection*). */
@@ -114,6 +119,8 @@ GHashTable *dav_list(DavClient *c, const char *coll, GError **err);
 typedef void (*DavItemFunc)(const char *href, const char *etag, const char *data, gsize len, gpointer user);
 gboolean dav_fetch(DavClient *c, DavKind kind, const char *coll, GPtrArray *hrefs,
 		   DavItemFunc fn, gpointer user, GError **err);
+/* How many the server had but couldn't give, in the last dav_fetch. */
+guint dav_left_out(DavClient *c);
 /* Write one item. if_match: its etag (NULL with create: only if it isn't there yet).
  * The new etag, if the server says (it needn't), goes in *etag. */
 gboolean dav_put(DavClient *c, const char *href, const char *ctype, const char *data, gsize len,

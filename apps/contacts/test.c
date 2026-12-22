@@ -300,6 +300,160 @@ static void sync_said(const char *say, gboolean force)
 	turn();
 }
 
+/* The wait a busy server asked for is over. */
+static void waited(void)
+{
+	g_autofree char *root = vdir_root(DAV_CARDDAV), *lock = g_build_filename(root, ".sync-bob-1.lock", NULL);
+	g_file_set_contents(lock, "", -1, NULL);
+}
+
+static void sync_told(const char *method, int status)
+{
+	waited();
+	g_autofree char *say = method ? g_strdup_printf("%s %d", method, status) : NULL;
+	sync_said(say, FALSE);
+}
+
+/* How often the server's been asked anything. */
+static int asked(void)
+{
+	g_autofree char *f = g_strconcat(g_getenv("REFUSE"), ".count", NULL), *t = NULL;
+	int n = 0;
+	g_file_get_contents(f, &t, NULL, NULL);
+	for (char *p = t; p && (p = strchr(p, '\n')); p++)
+		n++;
+	return n;
+}
+
+static void say_no(Book *b)
+{
+	static const int codes[] = {403, 400, 413, 401, 429, 503, 507, 500};
+	for (guint i = 0; i < G_N_ELEMENTS(codes); i++) {
+		int st = codes[i];
+		gboolean no = st == 403 || st == 400 || st == 413;
+		g_autofree char *last = g_strdup_printf("Nope%c", 'a' + (int)i);
+		make(b, "Ana", last);
+		sync_told(NULL, 0);
+		rename_to(one(last), "Anika");
+		for (int k = 0; k < 3; k++) {
+			sync_told("PUT", st);
+			CHECK(here(last) == 1 && one(last) && !strcmp(one(last)->first, "Anika"), "%d: what was typed stays", st);
+			/* no: said once. A 500: the second time. No room, or signed out: an error. Busy: not a word. */
+			CHECK(errors == (st == 401 || st == 507) && notes == (no ? !k : st == 500 ? k == 1 : 0),
+			      "%d, time %d: said as it should be (%d, %d)", st, k, errors, notes);
+		}
+		g_autofree char *old = g_strdup_printf("FN:Ana %s", last);
+		CHECK(there(old) == 1, "%d: the server's is as it was", st);
+		sync_told(NULL, 0);
+		only("Anika", last, "sent, once it's allowed");
+
+		/* refused, and changed there too */
+		rename_to(one(last), "Anya");
+		add_there(one(last)->file, "TITLE:Baker");
+		sync_told("PUT", st);
+		CHECK(here(last) == 1 && !strcmp(one(last)->first, "Anya"), "%d: ours stays, with theirs", st);
+		sync_told(NULL, 0);
+		only("Anya", last, "both");
+		CHECK(there("TITLE:Baker") == 1, "%d: theirs too", st);
+
+		/* a new one refused */
+		g_autofree char *fresh = g_strdup_printf("Fresh%c", 'a' + (int)i);
+		make(b, "Ngaio", fresh);
+		sync_told("PUT", st);
+		sync_told("PUT", st);
+		CHECK(here(fresh) == 1, "%d: a new card stays", st);
+		sync_told(NULL, 0);
+		only("Ngaio", fresh, "a new card, sent later");
+
+		/* a delete refused */
+		contact_delete(one(last), NULL);
+		turn();
+		sync_told("DELETE", st);
+		if (no)
+			CHECK(here(last) == 1 && notes == 1, "a delete that isn't allowed: it's back, and that's said (%d, %d)", here(last), notes);
+		else
+			CHECK(there("TITLE:Baker") == 1 && !here(last), "%d: not deleted there yet, and still deleted here", st);
+		if (here(last))
+			contact_delete(one(last), NULL);
+		turn();
+		sync_told(NULL, 0);
+		none(last, "deleted, once it's allowed");
+	}
+
+	g_print("one card the server fails at, and the others\n");
+	make(b, "Bad", "Orange");
+	for (int k = 0; k < 4; k++) {
+		g_autofree char *last = g_strdup_printf("Good%c", 'a' + k);
+		make(b, "Kiri", last);
+		sync_said("PUT 500 Orange", FALSE);
+		only("Kiri", last, "sent, though another can't be");
+		CHECK(here("Orange") == 1 && !there("Orange") && !errors && notes == (k == 1), "one bad card, time %d (%d, %d)", k, errors, notes);
+	}
+	contact_delete(one("Orange"), NULL);
+	turn();
+	sync_told(NULL, 0);
+	none("Orange", "never sent");
+
+	g_print("a server that fails at all of them\n");
+	Contact *known = make(b, "Wiremu", "Known");
+	sync_told(NULL, 0);
+	for (int k = 0; k < 10; k++) {
+		g_autofree char *last = g_strdup_printf("Lot%c", 'a' + k);
+		make(b, "Moana", last);
+	}
+	known = one("Known");
+	add_there(known->file, "TITLE:Potter");
+	int before = asked();
+	sync_said("PUT 500", FALSE);
+	CHECK(errors == 1 && asked() - before < 14, "it stops trying (%d asked, %d errors)", asked() - before, errors);
+	CHECK(here("Lot") == 10 && !there("Moana"), "all still here");
+	g_autofree char *kp = g_build_filename(b->dir, one("Known")->file, NULL), *kt = NULL;
+	g_file_get_contents(kp, &kt, NULL, NULL);
+	CHECK(kt && strstr(kt, "TITLE:Potter"), "and what's new there still comes");
+	sync_told(NULL, 0);
+	CHECK(there("FN:Moana") == 10 && here("Lot") == 10, "sent, once it's well");
+
+	g_print("one card it can't give\n");
+	add_there(one("Lota")->file, "TITLE:Weaver");
+	add_there(one("Lotb")->file, "TITLE:Weaver");
+	{
+		g_autofree char *say = g_strdup_printf("REPORT 500\nGET 500 %s", one("Lota")->file);
+		for (int k = 0; k < 2; k++) {
+			sync_said(say, FALSE);
+			CHECK(!errors && notes == !k && here("Lot") == 10, "said once (%d, %d), and none lost", errors, notes);
+		}
+		g_autofree char *pa = g_build_filename(b->dir, one("Lota")->file, NULL), *pb = g_build_filename(b->dir, one("Lotb")->file, NULL);
+		g_autofree char *ta = NULL, *tb = NULL, *tc = NULL;
+		g_file_get_contents(pa, &ta, NULL, NULL);
+		g_file_get_contents(pb, &tb, NULL, NULL);
+		CHECK(!strstr(ta, "Weaver") && strstr(tb, "Weaver"), "the other came");
+		sync_told(NULL, 0);
+		g_file_get_contents(pa, &tc, NULL, NULL);
+		CHECK(strstr(tc, "Weaver"), "and this one, once it can");
+	}
+
+	g_print("a busy server\n");
+	make(b, "Tane", "Busy");
+	sync_said("PROPFIND 503 - 3600", FALSE);
+	CHECK(!errors && !notes, "not a word (%d, %d)", errors, notes);
+	before = asked();
+	sync_said(NULL, FALSE);
+	CHECK(asked() == before && !errors && !notes, "left alone for as long as it asked (%d)", asked() - before);
+	sync_said(NULL, TRUE);
+	CHECK(asked() == before && !errors && notes == 1, "somebody asks for a sync: they're told why not (%d)", notes);
+	waited();
+	g_autoptr(GDateTime) soon = g_date_time_new_from_unix_utc(g_get_real_time() / G_USEC_PER_SEC + 3);
+	g_autofree char *date = g_date_time_format(soon, "PUT 429 - %a,_%d_%b_%Y_%H:%M:%S_GMT");
+	sync_said(date, FALSE);
+	before = asked();
+	sync_said(NULL, FALSE);
+	CHECK(asked() == before && !there("Busy"), "a date, not yet come");
+	g_usleep(4 * G_USEC_PER_SEC);
+	sync_said(NULL, FALSE);
+	only("Tane", "Busy", "sent by itself after the wait");
+
+}
+
 /* As if what was missing had been so for a while. */
 static void a_while(const char *dir)
 {
@@ -366,7 +520,7 @@ static void trouble(Book *b)
 	g_print("a server in trouble while we look\n");
 	/* each step of looking: who somebody is, where their address books are, which there are, and what's in each */
 	static const char *const steps[] = {"current-user-principal", "addressbook-home-set", "getctag", "getetag", "-"};
-	static const char *const how[] = {"500", "502", "403", "404", "empty", "self", "short", "cut"};
+	static const char *const how[] = {"500", "502", "503", "403", "404", "507", "empty", "self", "short", "cut"};
 	for (int i = 0; i < 3; i++) {
 		g_autofree char *last = g_strdup_printf("Sound%c", 'a' + i);
 		make(b, "Aroha", last);
@@ -386,6 +540,7 @@ static void trouble(Book *b)
 					return;
 				if (!one_look)
 					a_while(dir);
+				waited();
 			}
 			sync_said(NULL, TRUE);
 			CHECK(!errors && cards_in(dir) == had, "%s, and well again", say);
@@ -480,6 +635,8 @@ int main(int argc, char **argv)
 	if (argc > 3) {
 		if (!strcmp(argv[3], "--full"))
 			full_disk(b);
+		else if (!strcmp(argv[3], "--refuse"))
+			say_no(b);
 		else if (!strcmp(argv[3], "--trouble"))
 			trouble(b);
 		else
@@ -609,6 +766,37 @@ int main(int argc, char **argv)
 		CHECK(strstr(now, "Wirihana") && strstr(now, "021 777"), "both in the server's one card");
 		sync_it();
 		only("Wirihana", "Both", "settled");
+	}
+
+	g_print("changed on both, and ours can't be read\n");
+	{
+		make(b, "Hoani", "Odd");
+		sync_it();
+		g_autofree char *f = g_strdup(one("Odd")->file), *p = g_build_filename(b->dir, f, NULL), *t = NULL;
+		g_file_get_contents(p, &t, NULL, NULL);
+		char *end = strstr(t, "END:VCARD");
+		CHECK(end, "a card");
+		g_autofree char *head = g_strndup(t, end - t), *odd = g_strconcat(head, "NOTE:Mine\r\nEND:SOMETHING\r\nEND:VCARD\r\n", NULL);
+		g_file_set_contents(p, odd, -1, NULL);
+		add_there(f, "NOTE:Theirs");
+		sync_child(NULL, 0);
+		g_autofree char *now = NULL, *uids = NULL;
+		g_file_get_contents(p, &now, NULL, NULL);
+		CHECK(strstr(now, "NOTE:Theirs"), "theirs in its place");
+		const char *argv[] = {"sh", "-c", "grep -l 'NOTE:Mine' \"$0\"/*.vcf | xargs grep -h '^UID'; grep -h '^UID' \"$0\"/*.vcf | sort | uniq -d", b->dir, NULL};
+		g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &uids, NULL, NULL, NULL);
+		g_strstrip(uids);
+		/* the server won't have it (400), and the rest is sent all the same */
+		make(b, "Pania", "Rest");
+		sync_child(NULL, 0);
+		only("Pania", "Rest", "one that can't be sent doesn't stop the others");
+		g_autofree char *mine = NULL;
+		const char *rm[] = {"sh", "-c", "grep -l 'NOTE:Mine' \"$0\"/*.vcf | tee /dev/stderr | xargs rm", b->dir, NULL};
+		g_spawn_sync(NULL, (char **)rm, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &mine, NULL, NULL);
+		CHECK(mine && strstr(mine, ".vcf"), "ours is still here");
+		CHECK(g_str_has_prefix(uids, "UID") && !strchr(uids, '\n'), "ours beside it, with a UID of its own: %s", uids);
+		store_rescan();
+		turn();
 	}
 
 	g_print("deleted on another device, changed here\n");

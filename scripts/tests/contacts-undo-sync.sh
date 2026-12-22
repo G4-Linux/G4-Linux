@@ -23,6 +23,8 @@ printf '[Account bob-1]\nname=Test Server\nprovider=other\nuser=bob\ncaldav=\nca
 printf '[Passwords]\nbob-1=builder-test\n' > $HOME/.config/g4linux/account-passwords; chmod 600 $HOME/.config/g4linux/account-passwords
 for _ in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:$F/ && break; sleep .2; done
 "$T" $U bob:builder-test || bad=1
+# a server that won't take a change, for now or for good
+REFUSE=$W/refuse "$T" $U bob:builder-test --refuse || bad=1
 # a server that fails, or leaves something out, while we look for the address books: nothing is lost
 REFUSE=$W/refuse "$T" $U bob:builder-test --trouble || bad=1
 # cut short at every step, and with no room to write

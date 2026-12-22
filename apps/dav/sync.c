@@ -323,9 +323,11 @@ typedef struct {
 	int fetched, sent, deleted;
 	gboolean readonly;
 	GKeyFile *state;                /* its .g4sync.ini, for checkpoints */
-	GHashTable *theirs;             /* files whose change here the server doesn't allow */
 	GPtrArray *resend;              /* files to send once the fetching's done: merged, or a second copy */
 	GPtrArray *notes;               /* the result's */
+	gboolean hold;                  /* nothing more is sent this time: why says it */
+	GError *why;
+	int trouble;                    /* items in a row it failed at */
 	gboolean later;                 /* something couldn't be put in place: the next sync looks again */
 } Coll;
 
@@ -499,6 +501,12 @@ static gboolean keep_beside(Coll *c, const char *file, const char *ours)
 		g_autofree char *uid = g_ascii_strup(low, -1), *copy = dav_second_copy(ours, uid);
 		g_autofree char *name = vdir_item_name(uid, ext_of(c->t)), *path = g_build_filename(c->dir, name, NULL);
 		g_autofree char *there = NULL;
+		if (!copy) {
+			/* (not a card or event we can read: as it is, but for whose it is) */
+			g_autoptr(GRegex) re = g_regex_new("^UID[;:][^\\r\\n]*(\\r?\\n[ \\t][^\\r\\n]*)*", G_REGEX_MULTILINE | G_REGEX_CASELESS, 0, NULL);
+			g_autofree char *line = g_strconcat("UID:", uid, NULL);
+			copy = g_regex_replace_literal(re, ours, -1, 0, line, 0, NULL);
+		}
 		const char *text = copy ? copy : ours;
 		if (g_file_get_contents(path, &there, NULL, NULL)) {
 			if (!dav_same(there, text))     /* (a server may have put it in its own words) */
@@ -539,7 +547,7 @@ static void got_item(const char *href, const char *etag, const char *data, gsize
 	gboolean had = g_stat(path, &was) == 0;
 	g_autofree char *ours = NULL, *sum = NULL, *both = NULL, *note = NULL;
 	gsize olen = 0;
-	if (had && !c->readonly && !g_hash_table_contains(c->theirs, file)) {
+	if (had && !c->readonly) {
 		if (!g_file_get_contents(path, &ours, &olen, NULL))
 			goto later;
 		sum = g_compute_checksum_for_data(G_CHECKSUM_SHA1, (const guchar *)ours, olen);
@@ -595,6 +603,58 @@ later:
 	c->later = TRUE;
 	g_unlink(out);
 	g_unlink(next);
+}
+
+/* The server won't take this change: for good, or for now (a quota, too many requests: they look the same). What
+ * somebody typed stays here, and each sync tries again; it's said once, not every time. */
+static void refused(Coll *c, const char *file)
+{
+	g_autofree char *path = g_build_filename(c->dir, file, NULL), *text = NULL;
+	g_autofree char *said = g_key_file_get_string(c->state, "Refused", file, NULL), *sha = file_sha(c->dir, file);
+	if (!sha || !g_strcmp0(said, sha) || !g_file_get_contents(path, &text, NULL, NULL))
+		return;
+	g_key_file_set_string(c->state, "Refused", file, sha);
+	g_autofree char *title = dav_item_title(text);
+	g_ptr_array_add(c->notes, g_strdup_printf("The server didn’t accept the change to “%s”. It’s kept on this computer, and will be sent again.", title));
+}
+
+/* One item couldn't be sent or deleted (file; e is taken). TRUE: it waits here, and the sync goes on without it. A
+ * server that fails at one item (a 500) may be in trouble, or may never take that one: so it isn't said until the second
+ * time, it doesn't stop the others, and after three new ones in a row it's the server, and nothing more is sent. */
+static gboolean waits(Coll *c, const char *file, GError *e, GError **err)
+{
+	if (e->domain == DAV_ERROR && e->code == DAV_ERR_REFUSED) {
+		refused(c, file);
+		g_error_free(e);
+		return TRUE;
+	}
+	if (e->domain == DAV_ERROR && e->code == DAV_ERR_SERVER) {
+		g_autofree char *now = file_sha(c->dir, file), *last = g_key_file_get_string(c->state, "Failed", file, NULL);
+		const char *is = now ? now : "deleted";
+		if (!g_strcmp0(last, is)) {
+			refused(c, file);
+			g_error_free(e);
+			return TRUE;
+		}
+		g_key_file_set_string(c->state, "Failed", file, is);
+		if (++c->trouble < 3) {
+			g_error_free(e);
+			return TRUE;
+		}
+	} else if (e->domain != DAV_ERROR || e->code != DAV_ERR_FULL) {
+		g_propagate_error(err, e);
+		return FALSE;
+	}
+	c->hold = TRUE;
+	c->why = e;
+	return TRUE;
+}
+
+static void went_well(Coll *c, const char *file)
+{
+	c->trouble = 0;
+	g_key_file_remove_key(c->state, "Refused", file, NULL);
+	g_key_file_remove_key(c->state, "Failed", file, NULL);
 }
 
 static void load_items(Coll *c, GKeyFile *k)
@@ -701,7 +761,7 @@ static void drop_file(Coll *c, const char *file)
 	g_autofree char *now = file_sha(c->dir, file);
 	base_forget(c, file);
 	STEP();
-	if (s && now && !c->readonly && strcmp(now, s->sha) && !g_hash_table_contains(c->theirs, file)) {
+	if (s && now && !c->readonly && strcmp(now, s->sha)) {
 		g_hash_table_remove(c->items, file);
 		return;
 	}
@@ -734,6 +794,7 @@ static gboolean send_file(Coll *c, const char *file, const char *href, const cha
 	g_hash_table_replace(c->items, g_strdup(file), s);
 	g_hash_table_replace(c->file_of, g_steal_pointer(&hk), g_strdup(file));
 	base_keep(c, file);
+	went_well(c, file);
 	c->sent++;
 	return TRUE;
 }
@@ -806,11 +867,20 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			g_autofree char *url = dav_resolve(col->href, s->href);
 			if (rhref && !c->readonly && dav_delete(client, url, s->etag, &e)) {
 				c->deleted++;
+				went_well(c, file);
 				checkpoint(c, k);
 			} else if (rhref) {
-				if (e && !(e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_AUTH))) {
-					g_propagate_error(err, e);
-					return FALSE;
+				if (e && !(e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_REFUSED))) {
+					if (!waits(c, file, e, err))
+						return FALSE;
+					continue;               /* (still to be deleted there) */
+				}
+				if (c->readonly || (e && e->code == DAV_ERR_REFUSED)) {
+					g_autofree char *b = base_path(c, file), *text = NULL, *title = NULL;
+					if (g_file_get_contents(b, &text, NULL, NULL))
+						title = dav_item_title(text);
+					g_ptr_array_add(c->notes, title ? g_strdup_printf("The server doesn’t allow “%s” to be deleted, so it’s back.", title)
+								      : g_strdup("The server doesn’t allow something to be deleted, so it’s back."));
 				}
 				g_clear_error(&e);
 				g_ptr_array_add(fetch, g_strdup(rhref));       /* changed there: keep theirs */
@@ -828,23 +898,19 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 				base_forget(c, file);
 				g_hash_table_remove(c->items, file);
 			} else if (c->readonly) {
+				g_autofree char *path = g_build_filename(c->dir, file, NULL), *text = NULL;
+				g_file_get_contents(path, &text, NULL, NULL);
+				g_autofree char *title = dav_item_title(text ? text : "");
+				g_ptr_array_add(c->notes, g_strdup_printf("“%s” can only be read, not changed, so it’s as it was.", title));
 				g_ptr_array_add(fetch, g_strdup(rhref));
-			} else if (!send_file(c, file, s->href, s->etag, FALSE, &e)) {
-				if (e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_NOT_FOUND ||
-							       e->code == DAV_ERR_AUTH)) {
-					if (e->code == DAV_ERR_AUTH) {
-						g_autofree char *path = g_build_filename(c->dir, file, NULL), *text = NULL;
-						g_file_get_contents(path, &text, NULL, NULL);
-						g_autofree char *title = dav_item_title(text ? text : "");
-						g_ptr_array_add(c->notes, g_strdup_printf("The server doesn’t allow “%s” to be changed, so it’s as it was.", title));
-						g_hash_table_add(c->theirs, g_strdup(file));
-					}
+			} else if (c->hold || !send_file(c, file, s->href, s->etag, FALSE, &e)) {
+				gboolean there = e && e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_NOT_FOUND);
+				if (there)
 					g_clear_error(&e);
-					g_ptr_array_add(fetch, g_strdup(rhref));        /* (put together with ours: got_item) */
-				} else {
-					g_propagate_error(err, e);
+				else if (e && !waits(c, file, e, err))
 					return FALSE;
-				}
+				if (there || g_strcmp0(retag, s->etag))
+					g_ptr_array_add(fetch, g_strdup(rhref));        /* (put together with ours: got_item) */
 			}
 		} else if (!rhref) {
 			drop_file(c, file);                                     /* deleted there */
@@ -863,8 +929,8 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 		GError *e = NULL;
 		g_autofree char *esc = g_uri_escape_string(key, "@+", FALSE);
 		g_autofree char *hk = href_key(col->href, esc);
-		if (!send_file(c, key, esc, NULL, TRUE, &e)) {
-			if (e->domain == DAV_ERROR && e->code == DAV_ERR_CONFLICT) {
+		if (c->hold || !send_file(c, key, esc, NULL, TRUE, &e)) {
+			if (e && e->domain == DAV_ERROR && e->code == DAV_ERR_CONFLICT) {
 				/* It's there already (an earlier sync was cut short after sending it):
 				 * this file is that item. Fetched, and put together with this if they differ. */
 				g_clear_error(&e);
@@ -874,12 +940,10 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 				s->href = g_strdup(esc);
 				g_hash_table_replace(c->items, g_strdup(key), s);
 				g_hash_table_replace(c->file_of, g_strdup(hk), g_strdup(key));
-			} else if (e->domain == DAV_ERROR && e->code == DAV_ERR_AUTH) {
-				g_clear_error(&e);              /* not allowed: left for the next sync */
-				g_hash_table_add(done_keys, g_strdup(hk));
 			} else {
-				g_propagate_error(err, e);
-				return FALSE;
+				if (e && !waits(c, key, e, err))
+					return FALSE;
+				g_hash_table_add(done_keys, g_strdup(hk));      /* left for the next sync */
 			}
 		} else {
 			g_hash_table_add(done_keys, g_strdup(hk));
@@ -893,8 +957,19 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 			g_ptr_array_add(fetch, g_strdup(val));
 	if (fetch->len && !dav_fetch(client, t->kind, col->href, fetch, got_item, c, err))
 		return FALSE;
+	/* Some it had and couldn't give: asked for again at each sync, and said once. */
+	int left = fetch->len ? (int)dav_left_out(client) : 0;
+	if (left) {
+		c->later = TRUE;
+		if (g_key_file_get_integer(k, "Collection", "left-out", NULL) != left)
+			g_ptr_array_add(c->notes, left == 1 ? g_strdup_printf("The server couldn’t give us one item of “%s”. We’ll ask again.", col->name ? col->name : "")
+							    : g_strdup_printf("The server couldn’t give us %d items of “%s”. We’ll ask again.", left, col->name ? col->name : ""));
+		g_key_file_set_integer(k, "Collection", "left-out", left);
+	} else {
+		g_key_file_remove_key(k, "Collection", "left-out", NULL);
+	}
 	/* Both changes in one, and second copies: to the server. (Changed there yet again: the next sync's.) */
-	for (guint i = 0; i < c->resend->len; i++) {
+	for (guint i = 0; i < c->resend->len && !c->hold; i++) {
 		const char *file = c->resend->pdata[i];
 		ItemState *s = g_hash_table_lookup(c->items, file);
 		if (s && !*s->etag)
@@ -905,11 +980,10 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 		g_autofree char *esc = g_uri_escape_string(file, "@+", FALSE);
 		GError *e = NULL;
 		if (!send_file(c, file, s ? s->href : esc, s ? s->etag : NULL, !s, &e)) {
-			if (e->domain != DAV_ERROR || (e->code != DAV_ERR_CONFLICT && e->code != DAV_ERR_AUTH && e->code != DAV_ERR_NOT_FOUND)) {
-				g_propagate_error(err, e);
+			if (e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_NOT_FOUND))
+				g_clear_error(&e);
+			else if (!waits(c, file, e, err))
 				return FALSE;
-			}
-			g_clear_error(&e);
 		}
 	}
 	/* The collection's tag now (it changed if we sent anything). */
@@ -935,7 +1009,6 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 		.t = t, .client = client, .dir = dir, .coll = col->href, .readonly = col->readonly,
 		.items = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)item_free),
 		.file_of = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free),
-		.theirs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL),
 		.resend = g_ptr_array_new_with_free_func(g_free), .notes = res->notes,
 	};
 	g_autoptr(GKeyFile) k = state_load(dir);
@@ -944,6 +1017,13 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 	g_autoptr(GHashTable) files = local_files(&c);
 	g_autofree char *old_ctag = g_key_file_get_string(k, "Collection", "ctag", NULL);
 	gboolean ok = sync_items(&c, col, files, force, old_ctag, k, err);
+	if (c.why) {
+		if (ok)
+			g_propagate_error(err, c.why);
+		else
+			g_error_free(c.why);
+		ok = FALSE;
+	}
 	STEP();
 	save_items(&c, k);
 	state_save(dir, k, NULL);
@@ -955,7 +1035,6 @@ static gboolean sync_collection(const SyncTarget *t, DavClient *client, const ch
 	res->deleted += c.deleted;
 	g_hash_table_unref(c.items);
 	g_hash_table_unref(c.file_of);
-	g_hash_table_unref(c.theirs);
 	g_ptr_array_unref(c.resend);
 	return ok;
 }
@@ -1048,6 +1127,7 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		g_ptr_array_add(cols, col);
 	}
 
+	GError *first = NULL;           /* what went wrong with one: the others are synced all the same */
 	g_autoptr(GHashTable) known = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	for (guint i = 0; i < cols->len; i++) {
@@ -1097,8 +1177,18 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		state_save(dir, k, NULL);
 		if (renamed)
 			g_ptr_array_add(res->changed, g_strdup(dir));
-		if (!sync_collection(t, client, dir, col, force, res, err))
-			return FALSE;
+		GError *e = NULL;
+		if (!sync_collection(t, client, dir, col, force, res, &e)) {
+			if (e->domain != DAV_ERROR || e->code == DAV_ERR_AUTH || e->code == DAV_ERR_BUSY || e->code == DAV_ERR_INSECURE) {
+				g_clear_error(&first);
+				g_propagate_error(err, e);
+				return FALSE;
+			}
+			if (first)
+				g_error_free(e);
+			else
+				first = e;
+		}
 	}
 	/* Gone from the server: gone from here too, if the server says so itself, twice, and into the Trash. With changes in
 	 * it that weren't sent, it stays, as this computer's own. */
@@ -1130,7 +1220,37 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 			g_ptr_array_add(res->removed, g_strdup(val));
 		}
 	}
+	if (first) {
+		g_propagate_error(err, first);
+		return FALSE;
+	}
 	return TRUE;
+}
+
+/* A server that was busy isn't asked again before it said (both programs, and the one in the background: it's written in
+ * the lock's file). */
+static gint64 busy_until(int fd)
+{
+	char s[32] = "";
+	if (pread(fd, s, sizeof s - 1, 0) <= 0)
+		return 0;
+	gint64 at = g_ascii_strtoll(s, NULL, 10), now = g_get_real_time() / G_USEC_PER_SEC;
+	return at > now && at <= now + 24 * 3600 ? at : 0;      /* (or the clock was wrong) */
+}
+
+static void set_busy(int fd, gint64 at)
+{
+	char s[32];
+	int n = g_snprintf(s, sizeof s, "%" G_GINT64_FORMAT "\n", at);
+	if (ftruncate(fd, 0) != 0 || pwrite(fd, s, n, 0) != n)
+		return;                 /* (then it's asked at the next sync) */
+}
+
+static void say_busy(const Account *a, SyncResult *res, gint64 at)
+{
+	g_autoptr(GDateTime) d = g_date_time_new_from_unix_local(at + 59);
+	g_autofree char *t = g_date_time_format(d, "%H:%M");
+	g_ptr_array_add(res->notes, g_strdup_printf("%s is busy, and asked us to wait until %s. Your changes are kept on this computer.", a->name, t));
 }
 
 static void sync_account(const SyncTarget *t, const Account *a, gboolean force, SyncResult *res)
@@ -1144,6 +1264,13 @@ static void sync_account(const SyncTarget *t, const Account *a, gboolean force, 
 		close(lock);                    /* another program is syncing it now */
 		return;
 	}
+	gint64 wait = busy_until(lock);
+	if (wait) {
+		if (force)
+			say_busy(a, res, wait);
+		close(lock);
+		return;
+	}
 	g_autofree char *password = password_get(a->id);
 	if (!password) {
 		g_hash_table_replace(res->errors, g_strdup(a->id),
@@ -1154,7 +1281,12 @@ static void sync_account(const SyncTarget *t, const Account *a, gboolean force, 
 	DavClient *client = dav_client_new(a, password);
 	memset(password, 0, strlen(password));
 	GError *err = NULL;
-	if (!account_body(t, a, client, force, res, &err)) {
+	if (!account_body(t, a, client, force, res, &err) && err->domain == DAV_ERROR && err->code == DAV_ERR_BUSY) {
+		set_busy(lock, dav_retry_at(client));
+		if (force)              /* (somebody asked: otherwise it's nobody's worry) */
+			say_busy(a, res, dav_retry_at(client));
+		g_error_free(err);
+	} else if (err) {
 		g_hash_table_replace(res->errors, g_strdup(a->id), g_strdup_printf("%s: %s", a->name, err->message));
 		g_error_free(err);
 	}

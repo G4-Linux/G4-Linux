@@ -3,7 +3,8 @@
 # Calendar (apps/calendar) and Contacts (apps/contacts) on a headless screen in the forge
 # VM (x86-64): Xvfb :81, the build root's G4 theme, icons and Inter, g4-wm for the
 # frames, a scratch home in /var/tmp/g4cal, a session bus of its own, and a local CalDAV
-# and CardDAV server (Radicale, on 127.0.0.1:5232, with made-up test users only).
+# and CardDAV server (Radicale, with made-up test users only, on a free port of 127.0.0.1: radicale says which, and
+# keeps it in port in the scratch folder). G4CAL_DIR and G4CAL_DISPLAY: another folder and screen, for two at once.
 #   scripts/tests/calendar-app.sh build              compile g4-calendar, g4-contacts, vmshot, g4-wm
 #   scripts/tests/calendar-app.sh home               a fresh scratch home
 #   scripts/tests/calendar-app.sh cal ARGS...        run g4-calendar ARGS with the test's environment
@@ -18,7 +19,7 @@
 set -u
 REPO=$HOME/G4-Linux
 . "$(dirname "$0")/own-procs.sh"
-T=/var/tmp/g4cal
+T=${G4CAL_DIR:-/var/tmp/g4cal}
 B=$T/build
 BR=$HOME/work/buildroot-ppc
 OUT=$REPO/out/calendar-apps
@@ -75,7 +76,7 @@ build)
 		ln -sf $B/apps/contacts/g4-contacts $B/g4-contacts
 	fi
 	ln -sf $B/apps/calendar/g4-calendar $B/g4-calendar
-	gcc -O1 -o $B/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
+	gcc -O1 -o $B/vmshot $REPO/overlay/.shchk/files/vm/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	ls -la $B/apps/calendar/g4-calendar $B/apps/contacts/g4-contacts $T/wm/g4-wm 2>/dev/null | awk '{print $5, $9}' ;;
 home)
@@ -110,9 +111,11 @@ radicale)
 	# Test users only: alice and bob, passwords made up here.
 	mkdir -p $T/radicale/collections
 	printf 'alice:%s\nbob:%s\n' "$(htpasswd -nbB alice wonderland-test | cut -d: -f2)" "$(htpasswd -nbB bob builder-test | cut -d: -f2)" > $T/radicale/users
+	own_stop radicale
+	port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 	cat > $T/radicale/config <<CONF
 [server]
-hosts = 127.0.0.1:5232
+hosts = 127.0.0.1:$port
 [auth]
 type = htpasswd
 htpasswd_filename = $T/radicale/users
@@ -122,10 +125,10 @@ filesystem_folder = $T/radicale/collections
 [logging]
 level = warning
 CONF
-	own_stop radicale
 	own_start radicale $T/radicale/log python3 -m radicale --config $T/radicale/config
-	for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:5232/ && break; sleep .3; done
-	curl -s -o /dev/null -w 'radicale: %{http_code}\n' http://127.0.0.1:5232/ ;;
+	for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:$port/ && break; sleep .3; done
+	own_alive radicale && curl -s -o /dev/null http://127.0.0.1:$port/ || { echo "radicale didn't start:"; tail -3 $T/radicale/log; rm -f $T/port; exit 1; }
+	echo $port > $T/port; echo "radicale: http://127.0.0.1:$port" ;;
 radicale-stop)
 	own_stop radicale; echo "radicale stopped" ;;
 stop)

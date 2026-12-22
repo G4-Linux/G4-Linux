@@ -7,9 +7,8 @@
 set -u
 REPO=$HOME/G4-Linux
 S=$REPO/scripts/tests/calendar-app.sh
-T=/var/tmp/g4cal
+T=${G4CAL_DIR:-/var/tmp/g4cal}
 BOOKS=$T/home/.local/share/g4linux/contacts
-SRV=http://127.0.0.1:5232
 AUTH=bob:builder-test
 pass=0 fail=0
 ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass + 1)); else echo "FAIL $1"; fail=$((fail + 1)); fi; }
@@ -17,7 +16,8 @@ put() { curl -s -u $AUTH -X PUT --data-binary @- "$SRV/bob/$1" -H "Content-Type:
 book_dir() { grep -l "href=.*/bob/people/" $BOOKS/*/.g4sync.ini 2>/dev/null | head -1 | xargs -r dirname; }
 
 $S home > /dev/null
-curl -s -o /dev/null http://127.0.0.1:5232/ || $S radicale > /dev/null
+$S radicale > /dev/null || { echo "FAIL the test server didn't start"; exit 1; }
+SRV=http://127.0.0.1:$(cat $T/port)
 curl -s -u $AUTH -X DELETE "$SRV/bob/people/" -o /dev/null
 curl -s -u $AUTH -X MKCOL "$SRV/bob/people/" -H "Content-Type: application/xml" --data \
 	'<?xml version="1.0"?><d:mkcol xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:set><d:prop><d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:displayname>People</d:displayname></d:prop></d:set></d:mkcol>' -o /dev/null

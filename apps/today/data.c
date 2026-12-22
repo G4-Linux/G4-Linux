@@ -35,7 +35,9 @@ void treminder_free(TReminder *r)
 	g_free(r->title);
 	g_free(r->list);
 	g_free(r->was);
+	g_free(r->wrote);
 	g_free(r->copy);
+	g_free(r->copy_wrote);
 	g_free(r);
 }
 
@@ -278,28 +280,79 @@ GPtrArray *reminders_due(void)
 	return out;
 }
 
-static gboolean write_ical(const char *path, icalcomponent *c)
+/* wrote (or NULL): what it wrote. */
+static gboolean write_ical(const char *path, icalcomponent *c, char **wrote)
 {
 	char *out = icalcomponent_as_ical_string_r(c);
 	gboolean ok = g_file_set_contents_full(path, out, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+	if (ok && wrote)
+		*wrote = g_strdup(out);
 	free(out);
 	return ok;
+}
+
+static char *prop_text(icalcomponent *t, icalproperty_kind kind)
+{
+	icalproperty *p = t ? icalcomponent_get_first_property(t, kind) : NULL;
+	char *s = p ? icalproperty_as_ical_string_r(p) : NULL, *out = g_strdup(s ? s : "");
+	free(s);
+	return out;
+}
+
+/* A repeating one's tick taken back. Changed since by Reminders or a sync: only the tick goes, and what it moved, where
+ * it's still as the tick left it. */
+static gboolean untick(TReminder *r)
+{
+	g_autofree char *now = NULL;
+	if (!g_file_get_contents(r->path, &now, NULL, NULL))
+		return FALSE;
+	if (!strcmp(now, r->wrote)) {
+		if (!g_file_set_contents_full(r->path, r->was, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
+			return FALSE;
+	} else {
+		icalcomponent *c = icalparser_parse_string(now), *was = icalparser_parse_string(r->was), *wrote = icalparser_parse_string(r->wrote);
+		icalcomponent *t = c ? first_todo(c) : NULL, *tw = was ? first_todo(was) : NULL, *tt = wrote ? first_todo(wrote) : NULL;
+		static const icalproperty_kind moved[] = {ICAL_DUE_PROPERTY, ICAL_DTSTART_PROPERTY, ICAL_RRULE_PROPERTY};
+		gboolean same = t && tw && tt;
+		for (guint i = 0; same && i < G_N_ELEMENTS(moved); i++) {
+			g_autofree char *a = prop_text(t, moved[i]), *b = prop_text(tt, moved[i]);
+			same = !strcmp(a, b);
+		}
+		/* (given another day or another rule since: that's what somebody wants now) */
+		for (guint i = 0; same && i < G_N_ELEMENTS(moved); i++) {
+			icalproperty *p;
+			while ((p = icalcomponent_get_first_property(t, moved[i]))) {
+				icalcomponent_remove_property(t, p);
+				icalproperty_free(p);
+			}
+			if ((p = icalcomponent_get_first_property(tw, moved[i])))
+				icalcomponent_add_property(t, icalproperty_new_clone(p));
+		}
+		gboolean ok = t && (!same || write_ical(r->path, c, NULL));
+		for (icalcomponent **x = (icalcomponent *[]){c, was, wrote, NULL}, **e = x + 3; x < e; x++)
+			if (*x)
+				icalcomponent_free(*x);
+		if (!ok)
+			return FALSE;
+	}
+	/* the completed one, unless somebody has written in it since */
+	g_autofree char *copy = NULL;
+	if (g_file_get_contents(r->copy, &copy, NULL, NULL) && !strcmp(copy, r->copy_wrote))
+		g_unlink(r->copy);
+	g_clear_pointer(&r->was, g_free);
+	g_clear_pointer(&r->wrote, g_free);
+	g_clear_pointer(&r->copy, g_free);
+	g_clear_pointer(&r->copy_wrote, g_free);
+	r->done = FALSE;
+	return TRUE;
 }
 
 /* Done (or not done again), as Reminders writes it. A repeating one is then due its next time, with this one kept,
  * completed, beside it. */
 gboolean reminder_set_done(TReminder *r, gboolean done)
 {
-	if (!done && r->was) {
-		/* ticked by mistake: as it was */
-		if (!g_file_set_contents_full(r->path, r->was, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL))
-			return FALSE;
-		g_unlink(r->copy);
-		g_clear_pointer(&r->was, g_free);
-		g_clear_pointer(&r->copy, g_free);
-		r->done = FALSE;
-		return TRUE;
-	}
+	if (!done && r->was)
+		return untick(r);
 	g_autofree char *text = NULL;
 	if (!g_file_get_contents(r->path, &text, NULL, NULL))
 		return FALSE;
@@ -315,10 +368,13 @@ gboolean reminder_set_done(TReminder *r, gboolean done)
 		if (copy) {
 			g_autofree char *dir = g_path_get_dirname(r->path), *file = g_strconcat(icalcomponent_get_uid(first_todo(copy)), ".ics", NULL);
 			g_autofree char *path = g_build_filename(dir, file, NULL);
-			gboolean ok = write_ical(path, copy) && write_ical(r->path, c);
+			g_autofree char *wrote = NULL, *copy_wrote = NULL;
+			gboolean ok = write_ical(path, copy, &copy_wrote) && write_ical(r->path, c, &wrote);
 			if (ok) {
 				r->was = g_steal_pointer(&text);
 				r->copy = g_steal_pointer(&path);
+				r->wrote = g_steal_pointer(&wrote);
+				r->copy_wrote = g_steal_pointer(&copy_wrote);
 				r->done = TRUE;
 			} else {
 				g_unlink(path);
@@ -352,7 +408,7 @@ gboolean reminder_set_done(TReminder *r, gboolean done)
 	p = icalcomponent_get_first_property(t, ICAL_DTSTAMP_PROPERTY);
 	if (p)
 		icalproperty_set_dtstamp(p, now);
-	gboolean ok = write_ical(r->path, c);
+	gboolean ok = write_ical(r->path, c, NULL);
 	icalcomponent_free(c);
 	if (ok)
 		r->done = done;

@@ -23,11 +23,16 @@ g4-today: $(OBJ)
 
 $(OBJ): today.h repeat.h Makefile
 
+# ticking reminders, without the panel
+today-test: test.o data.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+test.o: today.h Makefile
+
 install: g4-today
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 755 g4-today $(DESTDIR)$(PREFIX)/bin/g4-today
 
 clean:
-	rm -f g4-today $(OBJ)
+	rm -f today-test test.o g4-today $(OBJ)
 
 .PHONY: all install clean

@@ -8,9 +8,8 @@
 set -u
 REPO=$HOME/G4-Linux
 S=$REPO/scripts/tests/calendar-app.sh
-T=/var/tmp/g4cal
+T=${G4CAL_DIR:-/var/tmp/g4cal}
 CALS=$T/home/.local/share/g4linux/calendars
-SRV=http://127.0.0.1:5232
 AUTH=alice:wonderland-test
 pass=0 fail=0
 ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass + 1)); else echo "FAIL $1"; fail=$((fail + 1)); fi; }
@@ -23,7 +22,8 @@ server_count() { curl -s -u $AUTH -X PROPFIND -H "Depth: 1" "$SRV/alice/$1/" | g
 acct_dir() { grep -l "href=.*$1" $CALS/*/.g4sync.ini 2>/dev/null | head -1 | xargs -r dirname; }
 
 $S home > /dev/null
-$S radicale-stop > /dev/null 2>&1; rm -rf $T/radicale; $S radicale > /dev/null
+$S radicale-stop > /dev/null 2>&1; rm -rf $T/radicale; $S radicale > /dev/null || { echo "FAIL the test server didn't start"; exit 1; }
+SRV=http://127.0.0.1:$(cat $T/port)
 curl -s -u $AUTH -X MKCALENDAR "$SRV/alice/work/" -H "Content-Type: application/xml" --data \
 	'<?xml version="1.0"?><c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:ic="http://apple.com/ns/ical/"><d:set><d:prop><d:displayname>Work (server)</d:displayname><ic:calendar-color>#ff9500</ic:calendar-color></d:prop></d:set></c:mkcalendar>' -o /dev/null
 ok "put an event as another device would" '[ "$(ev phone-1 "Made on the phone" 20261218T010000Z 20261218T020000Z | put work/phone-1.ics)" = 201 ]'

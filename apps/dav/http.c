@@ -37,6 +37,8 @@ struct DavClient {
 	char *home[2];                  /* the calendar and address book homes, once found */
 	GPtrArray *hosts;               /* hosts the password may go to (".icloud.com": any under it) */
 	char *auth;                     /* "Basic ..." */
+	guint left_out;                 /* items it couldn't give, in this dav_fetch */
+	gint64 retry_at;                /* busy until then (seconds since 1970) */
 };
 
 typedef struct {
@@ -121,6 +123,34 @@ void dav_client_free(DavClient *c)
 	}
 	g_ptr_array_unref(c->hosts);
 	g_free(c);
+}
+
+gint64 dav_retry_at(DavClient *c)
+{
+	return c->retry_at;
+}
+
+guint dav_left_out(DavClient *c)
+{
+	return c->left_out;
+}
+
+#define WAIT 60                 /* a busy server that doesn't say how long */
+#define WAIT_MOST (24 * 3600)
+
+/* A server that's busy says for how long: "120", or a date. */
+static void note_wait(DavClient *c, SoupMessageHeaders *h)
+{
+	const char *s = soup_message_headers_get_one(h, "Retry-After");
+	gint64 now = g_get_real_time() / G_USEC_PER_SEC, wait = WAIT;
+	if (s && g_ascii_isdigit(*s)) {
+		wait = g_ascii_strtoll(s, NULL, 10);
+	} else if (s) {
+		g_autoptr(GDateTime) d = soup_date_time_new_from_http_string(s);
+		if (d)
+			wait = g_date_time_to_unix(d) - now;
+	}
+	c->retry_at = now + CLAMP(wait, 1, WAIT_MOST);
 }
 
 char *dav_resolve(const char *base, const char *href)
@@ -276,6 +306,8 @@ static gboolean request(DavClient *c, const char *method, const char *url, const
 		}
 		r->status = soup_message_get_status(msg);
 		SoupMessageHeaders *rh = soup_message_get_response_headers(msg);
+		if (r->status == 429 || r->status == 503)
+			note_wait(c, rh);
 		const char *etag = soup_message_headers_get_one(rh, "ETag");
 		/* A weak ETag (W/"...") can't be used to guard a write. */
 		r->etag = etag && !g_str_has_prefix(etag, "W/") ? g_strdup(etag) : NULL;
@@ -320,11 +352,28 @@ static gboolean status_ok(const Reply *r, const char *what, GError **err)
 	else if (r->status == 404 || r->status == 410)
 		g_set_error(err, DAV_ERROR, DAV_ERR_NOT_FOUND, "%s isn't on the server.", what);
 	else if (r->status == 403)
-		g_set_error(err, DAV_ERROR, DAV_ERR_AUTH, "%s isn't allowed by %s (403 Forbidden).", what, host);
+		g_set_error(err, DAV_ERROR, DAV_ERR_REFUSED, "%s isn't allowed by %s (403 Forbidden).", what, host);
+	else if (r->status == 429 || r->status == 503)
+		g_set_error(err, DAV_ERROR, DAV_ERR_BUSY, "%s is busy. Try again in a few minutes.", host);
+	else if (r->status == 507)
+		g_set_error(err, DAV_ERROR, DAV_ERR_FULL, "There’s no room left on %s. What you’ve changed is kept on this computer, and "
+			    "will be sent when there is.", host);
 	else
 		g_set_error(err, DAV_ERROR, DAV_ERR_SERVER, "%s: %s answered %u %s.", what, host, r->status,
 			    status_words(r->status));
 	return FALSE;
+}
+
+/* The same for one item sent or deleted: any other 4xx means it won't have this one (400: it can't read it, 413: it's
+ * too big...), and that's no reason to stop the rest. (408, 423, 425: not now, as a 5xx.) */
+static gboolean item_ok(const Reply *r, GError **err)
+{
+	guint s = r->status;
+	if (s >= 400 && s < 500 && s != 401 && s != 404 && s != 408 && s != 410 && s != 412 && s != 423 && s != 425 && s != 429) {
+		g_set_error(err, DAV_ERROR, DAV_ERR_REFUSED, "The server answered %u to an item.", s);
+		return FALSE;
+	}
+	return status_ok(r, "An item", err);
 }
 
 /* ---- The XML ---- */
@@ -626,9 +675,16 @@ static GPtrArray *list_collections(DavClient *c, DavKind kind, const char *home,
 	return out;
 }
 
+/* No use looking elsewhere on the server. */
+static gboolean gives_up(const GError *e)
+{
+	return e && (e->domain != DAV_ERROR || e->code == DAV_ERR_AUTH || e->code == DAV_ERR_REFUSED ||
+		     e->code == DAV_ERR_INSECURE || e->code == DAV_ERR_BUSY);
+}
+
 static void in_trouble(GError **trouble, GError **e)
 {
-	if (*e && !*trouble && ((*e)->domain != DAV_ERROR || (*e)->code == DAV_ERR_SERVER))
+	if (*e && !*trouble && ((*e)->domain != DAV_ERROR || (*e)->code == DAV_ERR_SERVER || (*e)->code == DAV_ERR_FULL))
 		*trouble = g_steal_pointer(e);
 	g_clear_error(e);
 }
@@ -644,7 +700,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 	GError *e = NULL;
 	g_autoptr(GError) trouble = NULL;       /* the server failed at a step: "nothing found" can't be believed */
 	g_autofree char *principal = find_principal(c, start, &e);
-	if (!principal && e && (e->code == DAV_ERR_AUTH || e->code == DAV_ERR_INSECURE || e->domain != DAV_ERROR)) {
+	if (!principal && gives_up(e)) {
 		g_propagate_error(err, e);
 		return NULL;
 	}
@@ -657,7 +713,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 							 g_uri_get_port(u), kind == DAV_CALDAV ? "/.well-known/caldav" : "/.well-known/carddav",
 							 NULL, NULL);
 			principal = find_principal(c, wk, &e);
-			if (!principal && e && (e->code == DAV_ERR_AUTH || e->code == DAV_ERR_INSECURE)) {
+			if (!principal && gives_up(e)) {
 				g_propagate_error(err, e);
 				return NULL;
 			}
@@ -665,7 +721,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 		}
 	}
 	g_autofree char *home = principal ? find_home(c, kind, principal, &e) : NULL;
-	if (e && (e->code == DAV_ERR_AUTH || e->code == DAV_ERR_INSECURE)) {
+	if (gives_up(e)) {
 		g_propagate_error(err, e);
 		return NULL;
 	}
@@ -741,10 +797,12 @@ GHashTable *dav_list(DavClient *c, const char *coll, GError **err)
 	return out;
 }
 
-/* Items one at a time, for servers without multiget. */
+/* Items one at a time, for servers without multiget. One that the server can't give (a 500, each time it's asked for)
+ * is passed over; it's an error if it gives none of five. */
 static gboolean fetch_each(DavClient *c, const char *coll, GPtrArray *hrefs, guint from, DavItemFunc fn,
 			   gpointer user, GError **err)
 {
+	guint got = 0, bad = 0;
 	for (guint i = from; i < hrefs->len; i++) {
 		g_autofree char *url = dav_resolve(coll, hrefs->pdata[i]);
 		Reply r = {0};
@@ -754,10 +812,22 @@ static gboolean fetch_each(DavClient *c, const char *coll, GPtrArray *hrefs, gui
 			reply_clear(&r);
 			continue;
 		}
-		if (!status_ok(&r, "An item", err)) {
+		GError *e = NULL;
+		if (!status_ok(&r, "An item", &e)) {
 			reply_clear(&r);
-			return FALSE;
+			if (gives_up(e) && e->code != DAV_ERR_REFUSED) {
+				g_propagate_error(err, e);
+				return FALSE;
+			}
+			c->left_out++;
+			if (!got && ++bad >= 5) {
+				g_propagate_error(err, e);
+				return FALSE;
+			}
+			g_error_free(e);
+			continue;
 		}
+		got++;
 		gsize len;
 		const char *data = g_bytes_get_data(r.body, &len);
 		g_autofree char *copy = g_strndup(data ? data : "", len);
@@ -770,6 +840,7 @@ static gboolean fetch_each(DavClient *c, const char *coll, GPtrArray *hrefs, gui
 gboolean dav_fetch(DavClient *c, DavKind kind, const char *coll, GPtrArray *hrefs, DavItemFunc fn,
 		   gpointer user, GError **err)
 {
+	c->left_out = 0;
 	for (guint from = 0; from < hrefs->len; from += BATCH) {
 		GString *body = g_string_new("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
 		if (kind == DAV_CALDAV)
@@ -789,7 +860,7 @@ gboolean dav_fetch(DavClient *c, DavKind kind, const char *coll, GPtrArray *href
 		g_string_free(body, TRUE);
 		if (!ok)
 			return FALSE;
-		if (r.status == 400 || r.status == 403 || r.status == 405 || r.status == 501) {
+		if (r.status == 400 || r.status == 403 || r.status == 405 || r.status == 500 || r.status == 501) {
 			reply_clear(&r);
 			return fetch_each(c, coll, hrefs, from, fn, user, err);
 		}
@@ -812,6 +883,8 @@ gboolean dav_fetch(DavClient *c, DavKind kind, const char *coll, GPtrArray *href
 		for (guint i = 0; i < rs->len; i++) {
 			Resp *x = rs->pdata[i];
 			xmlNode *d = kind == DAV_CALDAV ? prop(x, NS_CALDAV, "calendar-data") : prop(x, NS_CARDDAV, "address-data");
+			if (x->status >= 500)
+				c->left_out++;
 			if (x->status >= 300 || !d)
 				continue;
 			xmlChar *data = xmlNodeGetContent(d);
@@ -832,7 +905,7 @@ gboolean dav_put(DavClient *c, const char *href, const char *ctype, const char *
 	if (!request(c, "PUT", href, NULL, ctype, data, len, if_match && *if_match ? if_match : NULL,
 		     create, FALSE, &r, err))
 		return FALSE;
-	gboolean ok = status_ok(&r, "An item", err);
+	gboolean ok = item_ok(&r, err);
 	if (ok && etag)
 		*etag = g_strdup(r.etag);
 	reply_clear(&r);
@@ -845,7 +918,7 @@ gboolean dav_delete(DavClient *c, const char *href, const char *if_match, GError
 	if (!request(c, "DELETE", href, NULL, NULL, NULL, 0, if_match && *if_match ? if_match : NULL, FALSE,
 		     FALSE, &r, err))
 		return FALSE;
-	gboolean ok = r.status == 404 || r.status == 410 || status_ok(&r, "An item", err);
+	gboolean ok = r.status == 404 || r.status == 410 || item_ok(&r, err);
 	reply_clear(&r);
 	return ok;
 }

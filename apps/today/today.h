@@ -79,7 +79,8 @@ typedef struct {
 	gint64 due;
 	gboolean due_time, done, late;
 	guint32 color;
-	char *was, *copy;       /* a repeating one ticked: its file before, and the completed one's path */
+	/* a repeating one ticked: its file before and after, and the completed one's path and text */
+	char *was, *wrote, *copy, *copy_wrote;
 } TReminder;
 
 /* Today's events, from Calendar's helper (or g4-calendar --list): done is called in
