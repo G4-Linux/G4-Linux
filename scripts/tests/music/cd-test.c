@@ -207,6 +207,11 @@ int main(int argc, char **argv)
 	g_string_truncate(now, 0);
 	k = all(dir, "", now);
 	check("nothing half done is left behind", k == 12 && !strstr(now->str, ".part"));
+	g_autoptr(GString) name = g_string_new(NULL);
+	for (int i = 0; i < 100; i++)
+		g_string_append(name, "\xe9\x9f\xb3");
+	import("DiscE", 550, name->str, "Someone");
+	check("a CD whose name is a hundred Japanese letters", all(dir, "", now) == 15);
 	g_print("%s: %d passed, %d failed\n", argv[2], passed, failed);
 	return failed != 0;
 }

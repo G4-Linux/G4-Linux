@@ -259,6 +259,8 @@ static char *safe(const char *s)
 	while (*t == '.')
 		t++;
 	char *out = g_utf8_substring(t, 0, MIN(g_utf8_strlen(t, -1), 100));
+	while (strlen(out) > 200)         /* (a name may have 255 bytes, and a Japanese letter takes three) */
+		*g_utf8_find_prev_char(out, out + strlen(out)) = 0;
 	return *out ? out : (g_free(out), g_strdup("Unknown"));
 }
 
