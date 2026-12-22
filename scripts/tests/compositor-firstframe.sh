@@ -26,7 +26,7 @@ if [ -z "$NOCOMP" ]; then
 fi
 gcc -O2 -o $T/firstframes scripts/tests/firstframes.c -lX11 || exit 2
 gcc -O2 -o $T/xnodraw scripts/tests/xnodraw.c -lX11 || exit 2
-gcc -O2 -o $T/gtkslow scripts/tests/gtkslow.c $(pkg-config --cflags --libs gtk+-3.0) || exit 2
+gcc -O2 -o $T/gtkslow scripts/tests/gtkslow.c $(pkg-config --cflags --libs gtk+-3.0 x11) || exit 2
 cp -r ${WMDIR:-apps/wm}/. $T/wm/; (cd $T/wm && make g4-wm >/dev/null 2>&1) || { echo "g4-wm didn't build"; exit 2; }
 # Our apps, built here (those that build in this VM).
 built=""
@@ -49,7 +49,7 @@ echo "${NOCOMP:+(no compositor) }apps built here:$built"
 fail=0
 try() {    # name, command... (NODRAW=1: it must show, the wallpaper in it only said)
 	local name=$1; shift
-	$T/firstframes 12 ${BEHIND:+behind} > $T/ff.txt & local F=$!
+	$T/firstframes 12 ${BEHIND:+behind} ${WANT:-} > $T/ff.txt & local F=$!
 	sleep 0.2
 	setsid dbus-run-session -- "$@" > $T/app.log 2>&1 & local A=$!; APP=$A     # (its own group: it and all it starts)
 	wait $F; local e=$?
@@ -69,6 +69,11 @@ try "a GTK program whose first frame takes 1.5 s" $T/gtkslow 1500
 # 32-bit (an app with a glass sidebar: g4-wm gives it no colour of its own), as slow.
 try "a 32-bit GTK program whose first frame takes 0.6 s" $T/gtkslow 600 rgba
 try "a 32-bit GTK program whose first frame takes 1.5 s" $T/gtkslow 1500 rgba
+# With a glass sidebar, shown before it's drawn: the window's colour there too, not the frost by itself.
+# (Over white: its frost is white too, so it's counted. Magenta's frost is another colour, and would pass.)
+$T/firstframes --wallpaper ffffff; sleep 1.5
+BEHIND= WANT=ffffff try "one with a glass sidebar whose first frame takes 1.5 s" $T/gtkslow 1500 glass
+$T/firstframes --wallpaper ff00ff; sleep 1.5
 command -v xterm >/dev/null && try "xterm (no GTK)" xterm -geometry 70x20+150+120
 NODRAW=1 try "a program that never draws (it must show)" $T/xnodraw 6
 [ -z "$NOCOMP" ] && grep -E "trace [0-9.]+ shown " $T/comp.log | sed 's/^g4-compositor: trace [0-9.]* /   compositor: /' | tail -20

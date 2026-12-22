@@ -1476,8 +1476,10 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 	}
 	glEnd();
 	if (w->unpainted) {
-		/* Its program hasn't drawn its first frame: the window's own colour there (and the
-		 * frost under its glass), not what X left in it, which was what was behind it. */
+		/* Its program hasn't drawn its first frame: the window's own colour there, not what X
+		 * left in it, which was what was behind it. Under its glass too: the frost alone,
+		 * without what the program draws over it, was a strip of the wallpaper's bright
+		 * colours until a slow program had drawn. */
 		glDisable(GL_TEXTURE_RECTANGLE_ARB);
 		if (alpha < 0.999f) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
 		float c = w->urgb * alpha * tint;
@@ -1488,7 +1490,6 @@ static void draw_at(Win *w, float x, float y, float scale, float alpha)
 		glVertex2f(x + (w->ux + w->uw) * scale, y + (w->uy + w->uh) * scale);
 		glVertex2f(x + w->ux * scale, y + (w->uy + w->uh) * scale);
 		glEnd();
-		if (glass) draw_frost(w, x, y, scale, alpha, R);
 		textured(w->tex);
 		glColor4f(alpha * tint, alpha * tint, alpha * tint, alpha);
 	}

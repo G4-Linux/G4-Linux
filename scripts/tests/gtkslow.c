@@ -3,9 +3,11 @@
  * gtkslow: a GTK program whose first frame takes as long as a G4's might (for
  * scripts/tests/compositor-firstframe.sh): its window, then MS milliseconds drawing it.
  * Until that frame is done its window must show the window's colour, never the wallpaper.
- *   gtkslow MS [rgba]     rgba: a 32-bit window, as an app with a glass sidebar has
+ *   gtkslow MS [rgba|glass]     rgba: a 32-bit window, as an app with a glass sidebar has;
+ *                               glass: such a sidebar too, said before its first frame
  */
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,7 +30,8 @@ int main(int argc, char **argv)
 	gtk_init(&argc, &argv);
 	first_ms = argc > 1 ? atoi(argv[1]) : 600;
 	GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	if (argc > 2 && !strcmp(argv[2], "rgba")) {
+	gboolean glass = argc > 2 && !strcmp(argv[2], "glass");
+	if (glass || (argc > 2 && !strcmp(argv[2], "rgba"))) {
 		GdkVisual *v = gdk_screen_get_rgba_visual(gdk_screen_get_default());
 		if (v) gtk_widget_set_visual(win, v);
 		gtk_widget_set_app_paintable(win, TRUE);
@@ -39,6 +42,14 @@ int main(int argc, char **argv)
 	g_signal_connect(da, "draw", G_CALLBACK(draw), NULL);
 	gtk_container_add(GTK_CONTAINER(win), da);
 	g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+	if (glass) {
+		/* (x, y, width, height and the corners' radius, as shell/g4glass.h says it) */
+		long region[5] = {0, 40, 150, 340, 0};
+		gtk_widget_realize(win);
+		XChangeProperty(GDK_DISPLAY_XDISPLAY(gdk_display_get_default()), GDK_WINDOW_XID(gtk_widget_get_window(win)),
+				gdk_x11_get_xatom_by_name("_G4_GLASS_REGION"), gdk_x11_get_xatom_by_name("CARDINAL"), 32, PropModeReplace,
+				(unsigned char *)region, 5);
+	}
 	gtk_widget_show_all(win);
 	gtk_main();
 	return 0;
