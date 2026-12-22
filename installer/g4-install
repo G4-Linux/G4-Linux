@@ -448,6 +448,9 @@ new_part() {
 }
 partition() {
 	local start end n m before=""
+	# Kept open until the installer ends: a disk that's open keeps its name even if it's
+	# unplugged, so no other can take it between a check and what is written after it.
+	exec {DISK_OPEN}<"$DISK" || fail "Could not open $DISK."
 	same_disk
 	case "$LAYOUT" in
 		erase)
