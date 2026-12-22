@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Camera's parts without a window: every format to pixels and back, damaged pictures, the
  * effects, EXIF's bytes, the choice of a picture's size. On a G4's byte order too. */
+#define _GNU_SOURCE             /* (memmem) */
 #include "../camera.h"
 
+#include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 static int bad, all;
@@ -313,8 +319,170 @@ static void stuck(void)
 	close(now[1]);
 }
 
+/* ---- Films (check film [WORDS]: only those with WORDS in their name): whatever one is waiting for when it's stopped, the
+ * window isn't held, and it ends ---- */
+
+static volatile enum { WELL, STUCK, FULL } disk;         /* what writing to a file does; STUCK: nothing, for eight seconds, once */
+
+static gboolean no_room(int fd)
+{
+	struct stat s;
+	if (!disk || fstat(fd, &s) || !S_ISREG(s.st_mode))
+		return FALSE;
+	if (disk == STUCK) {
+		disk = WELL;
+		g_usleep(8 * G_USEC_PER_SEC);
+		return FALSE;
+	}
+	errno = ENOSPC;
+	return TRUE;
+}
+
+ssize_t write(int fd, const void *b, size_t n) { return no_room(fd) ? -1 : syscall(SYS_write, fd, b, n); }
+ssize_t writev(int fd, const struct iovec *v, int n) { return no_room(fd) ? -1 : syscall(SYS_writev, fd, v, n); }
+
+static const char *filming;                     /* which film it is */
+static int ended;
+static char *why;
+
+static void on_end(const char *error, gpointer u)
+{
+	(void)u;
+	ended++;
+	g_free(why);
+	why = g_strdup(error);
+}
+
+static void hangs(int s)
+{
+	(void)s;
+	static const char t[] = "FAIL: the window is held for good: ";
+	if (syscall(SYS_write, 1, t, sizeof t - 1) < 0 || syscall(SYS_write, 1, filming, strlen(filming)) < 0 || syscall(SYS_write, 1, "\n", 1) < 0)
+		_exit(2);
+	_exit(1);
+}
+
+/* The main loop, as the window has it, for so long or until the film has ended; r: with thirty pictures a second */
+static void go_on(Recorder *r, GBytes *jpeg, int ms)
+{
+	gint64 from = g_get_monotonic_time(), next = from;
+	while (!ended && g_get_monotonic_time() - from < ms * (gint64)1000) {
+		if (r && g_get_monotonic_time() >= next) {
+			recorder_frame(r, jpeg);
+			next += G_USEC_PER_SEC / 30;
+		}
+		if (!g_main_context_iteration(NULL, FALSE))
+			g_usleep(2000);
+	}
+}
+
+typedef struct {
+	const char *name, *sound;       /* sound NULL: without */
+	int first, silent;              /* ms: with pictures; then without any */
+	int disk, more;                 /* what the disk does then, and ms with pictures again */
+	gboolean stop;                  /* stopped, or only let go, as when the window goes */
+	const char *says;
+} Film;
+
+static void film(const Film *f, const char *dir, GBytes *jpeg)
+{
+	g_autofree char *path = g_build_filename(dir, "film.mov", NULL);
+	GError *e = NULL;
+	filming = f->name;
+	ended = 0;
+	g_clear_pointer(&why, g_free);
+	Recorder *r = recorder_new(path, 320, 240, 30, f->sound, on_end, NULL, &e);
+	gboolean on = r && recorder_play(r, &e);
+	OK(on, "%s: begins (%s)", f->name, e ? e->message : "?");
+	g_clear_error(&e);
+	if (!on) {
+		recorder_free(r);
+		return;
+	}
+	go_on(f->first ? r : NULL, jpeg, f->first);
+	go_on(NULL, NULL, f->silent);
+	disk = f->disk;
+	go_on(f->more ? r : NULL, jpeg, f->more);
+	alarm(60);
+	gint64 t = g_get_monotonic_time();
+	if (f->stop && !ended)
+		recorder_stop(r);
+	gint64 held = g_get_monotonic_time() - t;
+	OK(held < 2 * G_USEC_PER_SEC, "%s: the window was held for %d ms", f->name, (int)(held / 1000));
+	if (f->stop) {
+		go_on(NULL, NULL, 30000);
+		OK(ended == 1 && !g_strcmp0(why, f->says), "%s: ended %d times: %s", f->name, ended, why ? why : "(well)");
+	}
+	disk = WELL;
+	recorder_free(r);
+	alarm(0);
+	char *d = NULL;
+	gsize n = 0;
+	if (f->stop && !f->says) {
+		OK(g_file_get_contents(path, &d, &n, NULL) && memmem(d, n, "moov", 4) && memmem(d, n, "mhlrvide", 8) &&
+		   !memmem(d, n, "mhlrsoun", 8) == !f->sound, "%s: a film of %d bytes, not all of it", f->name, (int)n);
+		g_free(d);
+	}
+	unlink(path);
+}
+
+static void films(const char *only)
+{
+	static const char tone[] = "audiotestsrc is-live=true",
+		mute[] = "appsrc is-live=true format=time caps=audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved";
+	static const Film all_of[] = {
+		{"to the end", tone, 1000, 0, WELL, 0, TRUE, NULL},
+		{"without sound", NULL, 1000, 0, WELL, 0, TRUE, NULL},
+		{"a camera that falls silent", tone, 500, 4500, WELL, 0, TRUE, NULL},
+		{"silent for longer than there's room for sound", tone, 500, 12000, WELL, 0, TRUE, NULL},
+		{"silent, then it goes on", tone, 500, 4500, WELL, 500, TRUE, NULL},
+		{"silent, without sound", NULL, 500, 4500, WELL, 0, TRUE, NULL},
+		{"no picture at all", tone, 0, 4500, WELL, 0, TRUE, "The camera sent no pictures."},
+		{"a microphone that hears nothing", mute, 5000, 0, WELL, 0, TRUE, NULL},
+		{"a disk that takes its time", tone, 500, 0, STUCK, 4000, TRUE, NULL},
+		{"a disk that takes its time, without sound", NULL, 500, 0, STUCK, 4000, TRUE, NULL},
+		{"a full disk", tone, 500, 0, FULL, 3000, TRUE, "The disk is full."},
+		{"silent, and the window goes", tone, 500, 12000, WELL, 0, FALSE, NULL},
+	};
+	g_autofree char *dir = g_dir_make_tmp("g4-camera-XXXXXX", NULL);
+	Pic p = {0};
+	OK(dir && pic_size(&p, 320, 240), "a folder and a picture");
+	for (int i = 0; i < 320 * 240; i++)
+		p.px[i] = (guint32)i * 2654435761u;     /* (noise: some 60 KB) */
+	gsize n = 0;
+	guint8 *j = pic_to_jpeg(&p, 80, &n);
+	g_autoptr(GBytes) jpeg = g_bytes_new_with_free_func(j, n, free, j);
+	pic_free(&p);
+	signal(SIGALRM, hangs);
+	for (gsize i = 0; i < G_N_ELEMENTS(all_of); i++)
+		if (!only || strstr(all_of[i].name, only))
+			film(&all_of[i], dir, jpeg);
+	/* Stopped, and let go before it could end */
+	filming = "stopped, and the window goes at once";
+	ended = 0;
+	g_autofree char *path = g_build_filename(dir, "film.mov", NULL);
+	Recorder *r = !only || strstr(filming, only) ? recorder_new(path, 320, 240, 30, tone, on_end, NULL, NULL) : NULL;
+	if (r && recorder_play(r, NULL)) {
+		go_on(r, jpeg, 500);
+		go_on(NULL, NULL, 12000);
+		alarm(60);
+		recorder_stop(r);
+	}
+	recorder_free(r);
+	alarm(0);
+	OK(!ended, "%s: nothing more is said of it", filming);
+	unlink(path);
+	rmdir(dir);
+	g_clear_pointer(&why, g_free);
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "film")) {
+		films(argc > 2 ? argv[2] : NULL);
+		g_print("%d checks, %d failed (films)\n", all, bad);
+		return bad != 0;
+	}
 	if (argc > 1 && !strcmp(argv[1], "stuck")) {
 		stuck();
 		g_print("%d checks, %d failed (a stuck camera)\n", all, bad);

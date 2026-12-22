@@ -30,6 +30,7 @@ check: tests/check tests/fakecam.so
 	FAKECAM_LATE=1 LD_PRELOAD=tests/fakecam.so tests/check fake
 	FAKECAM_GONE=12 LD_PRELOAD=tests/fakecam.so tests/check fake
 	FAKECAM_STUCK=4500 LD_PRELOAD=tests/fakecam.so tests/check stuck
+	tests/check film
 tests/check: tests/check.o $(CORE)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/check.o $(CORE) $(LDLIBS)
 tests/bench: tests/bench.o $(CORE)

@@ -16,7 +16,7 @@
 #endif
 
 struct Recorder {
-	GstElement *pipe, *src;
+	GstElement *pipe, *src, *mic;   /* (mic NULL: without sound) */
 	guint watch, late;
 	gint64 frames;
 	gboolean sound, stopping, told;
@@ -124,9 +124,11 @@ Recorder *recorder_new(const char *path, int w, int h, double fps, const char *s
 			/* (its index is kept up as it goes, in room left for eleven minutes: a crash loses two seconds) */
 			"reserved-max-duration=660000000000 reserved-bytes-per-sec=1500 reserved-moov-update-period=2000000000 ! filesink name=out ", w, h, CLAMP((int)(fps + .5), 1, 60));
 	if (hear)
-		g_string_append_printf(d, "%s ! audioconvert ! audioresample ! audio/x-raw,format=" F32 ",rate=48000,channels=1"
-				       " ! identity name=level ! audioconvert ! audio/x-raw,format=S16LE ! queue "
-				       "max-size-bytes=0 max-size-buffers=0 max-size-time=3000000000 ! mux.audio_0", sound);
+		/* (sound can wait ten seconds for pictures: a camera without any is given up after six. What comes beyond that is
+		 * let go, so that the microphone's thread never waits: recorder_stop() has to wait for that thread) */
+		g_string_append_printf(d, "%s name=mic ! audioconvert ! audioresample ! audio/x-raw,format=" F32 ",rate=48000,channels=1"
+				       " ! identity name=level ! audioconvert ! audio/x-raw,format=S16LE ! queue leaky=upstream "
+				       "max-size-bytes=0 max-size-buffers=0 max-size-time=10000000000 ! mux.audio_0", sound);
 	GstElement *pipe = gst_parse_launch(d->str, error);
 	if (!pipe)
 		return NULL;
@@ -137,6 +139,7 @@ Recorder *recorder_new(const char *path, int w, int h, double fps, const char *s
 	r->done = done;
 	r->data = data;
 	r->src = gst_bin_get_by_name(GST_BIN(pipe), "src");
+	r->mic = gst_bin_get_by_name(GST_BIN(pipe), "mic");
 	GstElement *out = gst_bin_get_by_name(GST_BIN(pipe), "out");
 	g_object_set(out, "location", path, NULL);
 	gst_object_unref(out);
@@ -189,13 +192,20 @@ static gboolean too_late(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+/* This is the window's thread, so nothing here waits for the film, which may be waiting itself: for a slow disk, or for the next
+ * picture of a camera that has fallen silent. The microphone's thread is never held up by it. It ends first: with the pictures at
+ * their end the film goes on, and more sound, after a part that was let go, would be a gap, which the film can't have. The
+ * pictures' thread may be held up: appsrc is only left word that no more come. */
 void recorder_stop(Recorder *r)
 {
 	if (r->stopping)
 		return;
 	r->stopping = TRUE;
 	r->late = g_timeout_add_seconds(20, too_late, r);
-	gst_element_send_event(r->pipe, gst_event_new_eos());
+	if (r->mic)
+		gst_element_send_event(r->mic, gst_event_new_eos());
+	GstFlowReturn f;
+	g_signal_emit_by_name(r->src, "end-of-stream", &f);
 }
 
 void recorder_free(Recorder *r)
@@ -208,6 +218,7 @@ void recorder_free(Recorder *r)
 		g_source_remove(r->late);
 	gst_element_set_state(r->pipe, GST_STATE_NULL);
 	gst_object_unref(r->src);
+	gst_clear_object(&r->mic);
 	gst_object_unref(r->pipe);
 	g_free(r);
 }

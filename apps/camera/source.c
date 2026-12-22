@@ -401,7 +401,8 @@ GPtrArray *cams_list(const Cam *in_use)
 }
 
 /* ---- The test picture: pattern:KIND:WxH@FPS, sent as a camera of that kind would.
- * G4_CAMERA_TEST_GONE=N: unplugged after N pictures. G4_CAMERA_TEST=none: no camera. ---- */
+ * G4_CAMERA_TEST_GONE=N: unplugged after N pictures; G4_CAMERA_TEST_SILENT=N: still there, but no more come.
+ * G4_CAMERA_TEST=none: no camera. ---- */
 
 typedef struct {
 	Source s;
@@ -409,7 +410,7 @@ typedef struct {
 	gsize len;
 	Pic pic;
 	guint n;
-	int left;
+	int left, talks;                /* pictures until it's unplugged, or falls silent; -1: never */
 } Pattern;
 
 static void paint(Pic *p, guint n)
@@ -477,6 +478,10 @@ static int pattern_frame(Source *s, const guint8 **data, gsize *len)
 		errno = ENODEV;
 		return -1;
 	}
+	if (t->talks >= 0 && t->talks-- == 0) {
+		t->talks = 0;
+		return 0;
+	}
 	t->n += (guint)ticks;
 	paint(&t->pic, t->n);
 	pack(t);
@@ -519,8 +524,9 @@ static Source *pattern_open(const char *spec, GError **error)
 	t->s.shape = (Shape){pix, w, h, pix_stride(pix, w), fps};
 	t->len = pix_bytes(pix, t->s.shape.stride, w, h);
 	t->buf = t->len ? calloc(1, t->len) : NULL;
-	const char *gone = g_getenv("G4_CAMERA_TEST_GONE");
+	const char *gone = g_getenv("G4_CAMERA_TEST_GONE"), *silent = g_getenv("G4_CAMERA_TEST_SILENT");
 	t->left = gone ? atoi(gone) : -1;
+	t->talks = silent ? atoi(silent) : -1;
 	t->s.frame = pattern_frame;
 	t->s.done = pattern_done;
 	t->s.close = pattern_close;
