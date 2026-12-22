@@ -63,6 +63,17 @@ hfs_modules() {
 	insmod /lib/nls_utf8.ko && insmod /lib/hfsplus.ko
 }
 
+# A CD drive or a disk on FireWire: the firmware starts from one, but the kernel's drivers
+# for it are modules. Loaded only when a few seconds have shown no disc anywhere else.
+firewire_modules() {
+	[ -z "$firewire_loaded" ] || return 0
+	firewire_loaded=1
+	for m in crc-itu-t firewire-core firewire-ohci firewire-sbp2; do
+		insmod "/lib/$m.ko" || return
+	done
+	say "looking on FireWire too"
+}
+
 try_disc() {   # try_disc DEVICE TYPE: mounted, if it is the G4 Linux disc
 	mount -t "$2" -o ro "$1" /mnt/cdrom 2>/dev/null || return 1
 	[ -f /mnt/cdrom/g4linux/root.sfs ] && return 0
@@ -73,7 +84,9 @@ try_disc() {   # try_disc DEVICE TYPE: mounted, if it is the G4 Linux disc
 say "looking for the G4 Linux CD"
 found=
 hfs_loaded=
-for try in $(seq 1 30); do
+firewire_loaded=
+for try in $(seq 1 60); do
+	[ "$try" -lt 5 ] || firewire_modules
 	for dev in /dev/sr* /dev/sd* /dev/hd* /dev/vd*; do
 		[ -b "$dev" ] || continue
 		iso "$dev" && try_disc "$dev" iso9660 && found="$dev" && break 2

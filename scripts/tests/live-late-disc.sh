@@ -4,7 +4,8 @@
 # Mac's CD drive takes 10 to 30 seconds to get going, and says "no disc" until then; and a Mac
 # that starts from a USB stick has an empty one. The emulator's has its disc at once.
 #   normal: the disc is in the Mac's drive: it's found at once, and no module is loaded for it
-#   late:   the drive is empty, and some seconds later the disc goes in
+#   late:   the drive is empty; FireWire's drivers are loaded (all there, and they fit the
+#           kernel: the emulator has no FireWire of its own), and then the disc goes in
 #   stick:  the Mac's drive is empty, and the disc's image is on a USB stick
 # The disc's system is a few lines that say they ran. (The late disc goes into a USB drive:
 # the emulator's own, once opened while it's empty, has the kernel turn its interrupt off,
@@ -73,6 +74,8 @@ if [ "${1:-late}" = late ]; then
   mac -drive "$cd" -device usb-storage,drive=cd
   says 300 "looking for the G4 Linux CD"; check $? "a USB drive with no disc yet: the first program runs"
   sleep 10; ! grep -q "Kernel panic" "$LOG" && ! grep -q "found it" "$LOG"; check $? "and goes on looking"
+  says 60 "looking on FireWire too"; check $? "on FireWire too, after a few seconds"
+  ! grep -q "insmod:" "$LOG"; check $? "with nothing said against its drivers"
   python3 - "$T/monitor" "$T/disc.iso" <<'PY'
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
