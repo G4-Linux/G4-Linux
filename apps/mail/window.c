@@ -700,6 +700,10 @@ typedef struct {
 static gboolean restore_scroll(gpointer u)
 {
 	Restore *r = u;
+	if (!main_window) {             /* (closed meanwhile, with a letter's window still open) */
+		g_free(r);
+		return G_SOURCE_REMOVE;
+	}
 	GtkAdjustment *adj = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(list_view));
 	gtk_adjustment_set_value(adj, r->pos);
 	for (guint i = 0; r->sel && order && i < order->len; i++)
@@ -1803,7 +1807,7 @@ static gboolean side_settled(gpointer u)
 {
 	(void)u;
 	/* (shorter than it was: its end) */
-	if (side_want >= 0 && side_view)
+	if (side_want >= 0 && main_window)
 		gtk_adjustment_set_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(side_view)), side_want);
 	side_want = -1;
 	return G_SOURCE_REMOVE;
