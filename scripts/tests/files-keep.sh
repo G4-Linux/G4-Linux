@@ -174,6 +174,29 @@ check "... with a tagged file beside it: each reason once" '[ "$(grep -c "still"
 fresh; mkdir -p hfsplus/in; echo x > hfsplus/f; mac move hfsplus/in hfsplus/f
 check "... within the disk: simply moved" '[ ! -e hfsplus/f ] && [ -e hfsplus/in/f ] && ! said "still"'
 
+# (Copies: said once for each Mac disk. Here every folder is on one disk, so its id is one.)
+KEEP="Keep the original disk until you’ve checked them." LIST="$T/home/.config/g4linux/mac-disks"
+fresh; rm -f "$LIST"; mkdir -p hfsplus/D hfsplus/empty; echo x > hfsplus/f; echo y > hfsplus/D/g; ln -s f hfsplus/l; echo z > a/plain
+mac copy "$EXT" hfsplus/empty hfsplus/l a/plain
+check "copied off an HFS+ disk, folders and links alone: nothing said" '[ -L "$EXT/l" ] && ! said "$KEEP" && [ ! -e "$LIST" ]'
+mac copy "$EXT" hfsplus/D hfsplus/f
+check "... a file: said, once" '[ -e "$EXT/D/g" ] && [ "$(grep -c "$KEEP" "$T/op.log")" = 1 ] && said "“g” was copied to “$round”, but G4 Linux can’t see whether it has a hidden part (a resource fork)" && [ "$(grep -c "^told ." "$LIST")" = 1 ]'
+mkdir "$EXT/2"; mac copy "$EXT/2" hfsplus/f
+check "... the next time: not again" '[ -e "$EXT/2/f" ] && ! said "$KEEP" && [ "$(wc -l < "$LIST")" = 1 ]'
+id=$(sed -n 's/^told //p' "$LIST"); echo "made $id" > "$LIST"; root=$(stat -c %m .); mkdir "$EXT/3"; mac copy "$EXT/3" hfsplus/f
+if [ -e "$root/.Trashes" ] || [ -e "$root/.DS_Store" ]; then echo "note  $root looks like a Mac's"
+else check "... a disk formatted here, that no Mac has had: nothing said" '[ -e "$EXT/3/f" ] && ! said "$KEEP"'; fi
+rm "$LIST"; mkdir hfsplus/in; mac copy hfsplus/in hfsplus/f
+check "... within the disk: nothing said" '[ -e hfsplus/in/f ] && ! said "$KEEP"'
+fresh; rm -f "$LIST"; mkdir -p "$T/fat/hfsplus" "$T/fat/g4linux"; echo x > "$T/fat/hfsplus/f"; mac copy "$W/b" "$T/fat/hfsplus/f"
+check "... another disk, by its own id" 'said "$KEEP" && [ -n "$(sed -n "s/^told //p" "$LIST")" ] && [ "$(sed -n "s/^told //p" "$LIST")" != "$id" ]'
+id=$(sed -n 's/^told //p' "$LIST"); echo "made $id" > "$LIST"; mkdir "$W/c" "$W/d" "$W/e"; mac copy "$W/c" "$T/fat/hfsplus/f"
+check "... formatted here: nothing said" '[ -e "$W/c/f" ] && ! said "$KEEP"'
+mkdir "$T/fat/.fseventsd"; mac copy "$W/d" "$T/fat/hfsplus/f"
+check "... but a Mac has had it since: said" 'said "$KEEP"'
+rm "$LIST"; : > "$T/fat/g4linux/root.sfs"; mac copy "$W/e" "$T/fat/hfsplus/f"
+check "... G4 Linux's own disc: nothing said" '[ -e "$W/e/f" ] && ! said "$KEEP"'
+
 # --- One item or folder, reached two ways
 for o in copy move; do
 	fresh; mkdir -p a/D/in; head -c 100000 /dev/urandom > a/D/file; ln -s a/D/in lnk; cp -a a/D ref

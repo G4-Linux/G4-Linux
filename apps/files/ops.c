@@ -94,6 +94,7 @@ typedef struct Job {
 		int n;
 		char *name, *disk;      /* the first of them, and where it was going */
 	} bare[2];                      /* originals kept: their copies lack details, or may lack (1) a part we can't see */
+	char *mac_name, *mac_disk, *mac_id;     /* the first file copied off a Mac disk not spoken of yet (see mac_note) */
 	int renames;                    /* the server there can rename: 1 yes, -1 no, 0 not asked */
 	GFile *swept;                   /* the folder last cleared of what a crash left */
 	gboolean ask_inside;
@@ -1099,6 +1100,127 @@ static gboolean part_unseen(const char *path)
 	return !lstat(path, &st) && S_ISREG(st.st_mode) && !statfs(path, &fs) && (fs.f_type == 0x4244 || fs.f_type == 0x482b);
 }
 
+/* ---- Copies off a Mac's disk ----
+ *
+ * A copy lacks what can't be seen just as a move does, and whoever erases the old disk
+ * next loses it. So it is said, once for each disk: mac-disks in the settings folder has
+ * a line "told ID" for each, and "made ID" for those Disk Utility formatted here. */
+
+static char *mac_disks_file(void)
+{
+	return g_build_filename(g_get_user_config_dir(), "g4linux", "mac-disks", NULL);
+}
+
+/* What the disk of the file at PATH is known by: its UUID, else its size (a CD's has none).
+ * *ROOT: the folder it is mounted on. */
+static char *mac_disk_id(const char *path, char **root)
+{
+	struct stat st, up;
+	*root = realpath(path, NULL);
+	if (!*root || stat(*root, &st)) {
+		g_clear_pointer(root, free);
+		return NULL;
+	}
+	for (;;) {
+		char *dir = g_path_get_dirname(*root);
+		gboolean top = !strcmp(dir, *root) || stat(dir, &up) || up.st_dev != st.st_dev;
+		if (!top) {
+			free(*root);
+			*root = strdup(dir);
+		}
+		g_free(dir);
+		if (top)
+			break;
+	}
+	char *id = NULL;
+	const char *by = "/dev/disk/by-uuid", *n;
+	GDir *d = g_dir_open(by, 0, NULL);
+	while (d && !id && (n = g_dir_read_name(d))) {
+		char *link = g_build_filename(by, n, NULL);
+		if (!stat(link, &up) && S_ISBLK(up.st_mode) && up.st_rdev == st.st_dev)
+			id = g_strdup(n);
+		g_free(link);
+	}
+	if (d)
+		g_dir_close(d);
+	struct statfs fs;
+	if (!id && !statfs(*root, &fs))
+		id = g_strdup_printf("size-%" G_GUINT64_FORMAT, (guint64)fs.f_blocks * (guint64)fs.f_bsize);
+	return id;
+}
+
+static gboolean mac_disk_listed(const char *what, const char *id)
+{
+	char *file = mac_disks_file(), *all = NULL, *line = g_strconcat(what, " ", id, NULL);
+	gboolean yes = FALSE;
+	if (g_file_get_contents(file, &all, NULL, NULL)) {
+		char **lines = g_strsplit(all, "\n", -1);
+		yes = g_strv_contains((const char *const *)lines, line);
+		g_strfreev(lines);
+	}
+	g_free(all);
+	g_free(line);
+	g_free(file);
+	return yes;
+}
+
+/* No old program or font is on it: G4 Linux's own disc, or a disk formatted here that no
+ * Mac has had since (a Mac leaves one of these folders on each disk it can write to). */
+static gboolean mac_disk_ours(const char *root, const char *id)
+{
+	static const char *const mac[] = {".fseventsd", ".Spotlight-V100", ".Trashes", ".DS_Store", "Desktop DB", "TheVolumeSettingsFolder"};
+	char *p = g_build_filename(root, "g4linux", "root.sfs", NULL);
+	gboolean ours = !access(p, F_OK);
+	g_free(p);
+	if (ours || !mac_disk_listed("made", id))
+		return ours;
+	ours = TRUE;
+	for (guint i = 0; ours && i < G_N_ELEMENTS(mac); i++) {
+		p = g_build_filename(root, mac[i], NULL);
+		ours = access(p, F_OK) != 0;
+		g_free(p);
+	}
+	return ours;
+}
+
+/* SRC has been copied to DST: if that was off a Mac disk, for mac_note at the end. */
+static void mac_copied(Job *j, GFile *src, GFile *dst)
+{
+	const char *p = g_file_peek_path(src);
+	if (j->mac_id || j->kind != OP_COPY || !p || !part_unseen(p))
+		return;
+	GFile *to = g_file_get_parent(dst);
+	if (to && dev_of(to) != dev_of(src)) {
+		char *root = NULL;
+		j->mac_id = mac_disk_id(p, &root);
+		if (j->mac_id && !mac_disk_ours(root, j->mac_id) && !mac_disk_listed("told", j->mac_id)) {
+			j->mac_name = item_name(src);
+			j->mac_disk = file_display_name(j->dest ? j->dest : to);
+		}
+		free(root);
+	}
+	g_clear_object(&to);
+}
+
+static void mac_note(Job *j)
+{
+	if (!j->mac_name)
+		return;
+	char *n = g_strdup_printf("“%s” was copied to “%s”, but G4 Linux can’t see whether it has a hidden part (a resource fork), which old Mac "
+				  "programs and fonts need. Keep the original disk until you’ve checked them.", j->mac_name, j->mac_disk);
+	add_note(j, n);
+	g_free(n);
+	char *file = mac_disks_file(), *dir = g_path_get_dirname(file);
+	g_mkdir_with_parents(dir, 0700);
+	FILE *f = fopen(file, "ae");
+	if (f) {
+		fprintf(f, "told %s\n", j->mac_id);
+		fclose(f);
+	}
+	g_free(dir);
+	g_free(file);
+}
+
 /* B, the copy of A, has everything A has besides what is in it: for a folder, all through.
  * *UNSEEN: it may lack a part of A that can't be seen. */
 static gboolean details_kept(GFile *a, GFile *b, gboolean *unseen)
@@ -1288,8 +1410,10 @@ static gboolean copy_file(Job *j, GFile *src, GFile *dst, goffset size, GFileCop
 	gboolean ok = g_file_copy(src, dst, fl | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, j->cancel, progress_cb, j, &e);
 	if (!ok && there == G_FILE_TYPE_UNKNOWN && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_EXISTS))
 		remove_file(dst, NULL, NULL);         /* (the part of it written here) */
-	if (ok)
+	if (ok) {
 		carry_mac_tags(src, dst);
+		mac_copied(j, src, dst);
+	}
 	g_mutex_lock(&j->lock);
 	j->file_base += size;
 	j->done_bytes = j->file_base;
@@ -2395,6 +2519,7 @@ static gpointer job_thread(gpointer p)
 	}
 	settle(j);
 	say_bare(j);
+	mac_note(j);
 	if (sync_fd >= 0)
 		close(sync_fd);
 	g_mutex_lock(&j->lock);
@@ -2673,6 +2798,9 @@ static gboolean job_finished(gpointer p)
 	g_clear_pointer(&j->settle, g_ptr_array_unref);
 	g_clear_pointer(&j->seen, g_hash_table_unref);
 	g_clear_object(&j->swept);
+	g_free(j->mac_name);
+	g_free(j->mac_disk);
+	g_free(j->mac_id);
 	for (guint i = 0; i < G_N_ELEMENTS(j->bare); i++) {
 		g_free(j->bare[i].name);
 		g_free(j->bare[i].disk);
