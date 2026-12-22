@@ -2303,6 +2303,8 @@ int reminders_app_run(int argc, char **argv)
 	g_signal_connect(w.app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(w.app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(w.app, "command-line", G_CALLBACK(on_command_line), NULL);
+	/* (At the end, what still waits is dropped. A refresh, say, would otherwise be done for a window that's gone.) */
+	g_signal_connect(w.app, "shutdown", G_CALLBACK(g_application_quit), NULL);
 	int status = g_application_run(G_APPLICATION(w.app), argc, argv);
 	g_object_unref(w.app);
 	return status;

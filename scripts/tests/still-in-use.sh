@@ -51,6 +51,9 @@ fi
 if want reminders && build reminders; then
 	home reminders
 	hands "Reminders: a list chosen with the mouse, then the arrow keys" $'act new-list\nwait 1\ntype work\nkey Return\nwait 1\nact new-list\nwait 1\ntype shop\nkey Return\nwait 1\nrow work\nwait 1\nkey Down\nkey Up\nwait 1\nrow shop\nkey Up\nwait 1' "$W/apps/reminders/g4-reminders"
+	home reminders-info
+	ENDS=1 hands "Reminders: closed while a reminder's info is open" $'wait 2\nrow Reminders\nkey Tab\nwait 1\nact new-reminder\nwait 1\ntype milk\nwait 1\nact show-info\nwait 1\nkey Tab\nkey Control+w\nwait 5' "$W/apps/reminders/g4-reminders"
+	grep -rqi milk "$HOME/.local/share/g4linux/reminders" && ok "...and the reminder is kept" || no "...and the reminder is kept"
 fi
 
 # A book closed (Control-W) while a panel is open in its window, which gives the keyboard back as it goes
