@@ -759,8 +759,8 @@ static void cmd_paste(void) { paste_number(); }
 
 static void act_save(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (W) tape_save_as(W->win); }
 static void act_print(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (W) tape_print(W->win); }
-static void act_close(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (W) gtk_widget_destroy(GTK_WIDGET(W->win)); }
-static void act_copy(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; copy_number(); }
+static void act_close(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (tape_in_front()) tape_close(); else if (W) cmd_close(); }
+static void act_copy(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; if (tape_in_front()) tape_copy(); else copy_number(); }
 static void act_paste(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; paste_number(); }
 static void act_clear_tape(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; tape_clear(); }
 static void act_quit(GSimpleAction *a, GVariant *p, gpointer u) { (void)a; (void)p; (void)u; g_application_quit(G_APPLICATION(calc_app)); }

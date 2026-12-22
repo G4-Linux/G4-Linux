@@ -97,6 +97,22 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer data)
 	return TRUE;
 }
 
+/* The tape is the window in front: Close and Copy in the menu bar are for it then. */
+gboolean tape_in_front(void)
+{
+	return tape_visible() && gtk_application_get_active_window(calc_app) == GTK_WINDOW(win);
+}
+
+void tape_close(void)
+{
+	on_delete(win, NULL, NULL);
+}
+
+void tape_copy(void)
+{
+	g_signal_emit_by_name(view, "copy-clipboard");
+}
+
 static void on_clear(GtkButton *b, gpointer data)
 {
 	(void)b;
@@ -136,6 +152,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer data)
 static void make(void)
 {
 	win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	gtk_window_set_application(GTK_WINDOW(win), calc_app);          /* (Calculator's menus are in the menu bar for it too) */
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "g4tape");
 	gtk_window_set_title(GTK_WINDOW(win), _("Paper Tape"));
 	gtk_window_set_icon_name(GTK_WINDOW(win), "g4-calculator");
