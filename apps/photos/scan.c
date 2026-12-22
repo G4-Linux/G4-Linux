@@ -2,8 +2,9 @@
 /* Keeping the index in step with ~/Pictures, in a thread of its own at low priority:
  * every folder walked (not hidden ones), each picture's time and size compared with
  * the index's, and only new or changed ones read (their heads: exif.c), newest first,
- * so the latest photos show soonest. Gone ones leave the index. The window hears how
- * far it has got, and gets the library again as it grows, so it's usable meanwhile.
+ * so the latest photos show soonest. Gone ones leave the library (db_drop), and those
+ * that have only moved are followed. The window hears how far it has got, and gets the
+ * library again as it grows, so it's usable meanwhile.
  */
 #include "photos.h"
 #include "db.h"
@@ -131,6 +132,55 @@ static void say(int done, int total, gboolean changed, gboolean finished)
 	g_idle_add(tell, p);
 }
 
+/* A photo renamed or moved outside Photos (its folder renamed in Files, say) is one gone and one new, alike in size and
+ * time: it's the same one still, with its heart and its albums. Of several alike, those that kept their names are. */
+static char *likeness(const char *path, gint64 mtime, gint64 size, gboolean named)
+{
+	const char *name = named ? strrchr(path, '/') : NULL;
+	return g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s", size, mtime, name ? name : "");
+}
+
+static int follow_moved(Db *d, GPtrArray *found, GHashTable *known)
+{
+	int moved = 0;
+	for (int named = 1; named >= 0; named--) {
+		g_autoptr(GHashTable) gone = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+		g_autoptr(GHashTable) fresh = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+		GHashTableIter it;
+		gpointer key, val;
+		g_hash_table_iter_init(&it, known);
+		while (g_hash_table_iter_next(&it, &key, &val)) {
+			Known *k = val;
+			if (k->seen)
+				continue;
+			char *like = likeness(key, k->mtime, k->size, named);
+			g_hash_table_replace(gone, like, g_hash_table_contains(gone, like) ? NULL : key);
+		}
+		if (!g_hash_table_size(gone))
+			break;
+		for (guint i = 0; i < found->len; i++) {
+			Found *f = found->pdata[i];
+			if (g_hash_table_contains(known, f->path))
+				continue;
+			char *like = likeness(f->path, f->mtime, f->size, named);
+			g_hash_table_replace(fresh, like, g_hash_table_contains(fresh, like) ? NULL : f);
+		}
+		g_hash_table_iter_init(&it, fresh);
+		while (g_hash_table_iter_next(&it, &key, &val)) {
+			Found *f = val;
+			const char *was = g_hash_table_lookup(gone, key);
+			if (!f || !was || !db_move(d, was, f->path))
+				continue;
+			((Known *)g_hash_table_lookup(known, was))->seen = TRUE;
+			Known *k = g_new(Known, 1);
+			*k = (Known){f->mtime, f->size, TRUE};
+			g_hash_table_insert(known, g_strdup(f->path), k);
+			moved++;
+		}
+	}
+	return moved;
+}
+
 static gpointer scan(gpointer u)
 {
 	(void)u;
@@ -142,14 +192,20 @@ static gpointer scan(gpointer u)
 		return NULL;
 	}
 	GPtrArray *found = g_ptr_array_new_with_free_func((GDestroyNotify)found_free);
+	GHashTable *known = db_known(d);     /* (first: what's imported while the folders are walked isn't gone) */
 	walk(library_root(), found, 0);
-	GHashTable *known = db_known(d);
+	for (guint i = 0; i < found->len; i++) {
+		Known *k = g_hash_table_lookup(known, ((Found *)found->pdata[i])->path);
+		if (k)
+			k->seen = TRUE;
+	}
+	db_begin(d);
+	int moved = follow_moved(d, found, known);
+	db_commit(d);
 	GPtrArray *todo = g_ptr_array_new();
 	for (guint i = 0; i < found->len; i++) {
 		Found *f = found->pdata[i];
 		Known *k = g_hash_table_lookup(known, f->path);
-		if (k)
-			k->seen = TRUE;
 		if (!k || k->mtime != f->mtime || k->size != f->size)
 			g_ptr_array_add(todo, f);
 	}
@@ -188,13 +244,13 @@ static gpointer scan(gpointer u)
 		}
 	db_commit(d);
 	if (g_getenv("G4_PHOTOS_TIMING"))
-		g_printerr("g4-photos: indexed %u pictures (%u new or changed, %d gone) in %d ms\n", found->len, todo->len, gone,
-			   (int)((g_get_monotonic_time() - t0) / 1000));
+		g_printerr("g4-photos: indexed %u pictures (%u new or changed, %d moved, %d gone) in %d ms\n", found->len, todo->len,
+			   moved, gone, (int)((g_get_monotonic_time() - t0) / 1000));
 	g_ptr_array_free(todo, TRUE);
 	g_ptr_array_unref(found);
 	g_hash_table_destroy(known);
 	db_thread_close(d);
-	say(0, 0, changed || gone, TRUE);
+	say(0, 0, changed || moved || gone, TRUE);
 	return NULL;
 }
 

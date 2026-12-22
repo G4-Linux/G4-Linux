@@ -15,6 +15,7 @@ Db *db_main(void);
 Photo *db_photo(Db *d, gint64 id);
 gboolean db_details(gint64 id, Exif *x);
 gint64 db_put_full(Db *d, const char *path, gint64 mtime, gint64 size, const Exif *x, gint64 import_id, const char *hash);
+gboolean db_move(Db *d, const char *from, const char *to);
 GArray *db_same_size(Db *d, gint64 size);
 char *db_hash(Db *d, gint64 id);
 char *file_md5(const char *path);

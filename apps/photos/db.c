@@ -4,7 +4,9 @@
  * its time and size (to see it change), when it was taken, its size in pixels, camera,
  * exposure and place; and what's ours alone: favourite, the import it came in, its
  * contents' hash (made only when an import needs it), and, once deleted, its name in the
- * Trash. Albums are lists of rows; imports, a row each.
+ * Trash. One whose file isn't there any more is only out of sight (deleted is -1), with
+ * its heart and its albums: its disk may be away, or its folder not to be read just now.
+ * Albums are lists of rows; imports, a row each.
  *
  * Each thread has its own connection (a Db): the window's is main_db.
  */
@@ -241,7 +243,7 @@ GPtrArray *db_library(void)
 GPtrArray *db_deleted(void)
 {
 	GPtrArray *a = g_ptr_array_new_with_free_func((GDestroyNotify)photo_free);
-	sqlite3_stmt *st = prep(main_db, "SELECT " PHOTO_COLS " FROM photos WHERE deleted != 0 ORDER BY deleted DESC, id");
+	sqlite3_stmt *st = prep(main_db, "SELECT " PHOTO_COLS " FROM photos WHERE deleted > 0 ORDER BY deleted DESC, id");
 	while (st && sqlite3_step(st) == SQLITE_ROW)
 		g_ptr_array_add(a, row_photo(st));
 	sqlite3_finalize(st);
@@ -373,9 +375,29 @@ static void bind_text_or_null(sqlite3_stmt *st, int i, const char *s)
 		sqlite3_bind_null(st, i);
 }
 
-/* New or changed: its row (a changed one keeps its favourite and albums; its hash goes). */
+/* Another photo comes where one was that's gone or in the Trash (neither its size nor the time it was taken is the same):
+ * that one's heart and albums aren't for it. */
+static void make_way(Db *d, const char *path, gint64 size, gint64 taken)
+{
+	static const char *const sql[] = {
+		"DELETE FROM album_photos WHERE photo IN"
+		" (SELECT id FROM photos WHERE path = ?1 AND deleted != 0 AND size != ?2 AND taken != ?3)",
+		"DELETE FROM photos WHERE path = ?1 AND deleted != 0 AND size != ?2 AND taken != ?3"};
+	for (int i = 0; i < 2; i++) {
+		sqlite3_stmt *st = prep(d, sql[i]);
+		if (!st)
+			return;
+		sqlite3_bind_text(st, 1, path, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_int64(st, 2, size);
+		sqlite3_bind_int64(st, 3, taken);
+		change(d, st);
+	}
+}
+
+/* New or changed: its row (a changed one keeps its favourite and albums, as does one that's back; its hash goes). */
 gint64 db_put_full(Db *d, const char *path, gint64 mtime, gint64 size, const Exif *x, gint64 import_id, const char *hash)
 {
+	make_way(d, path, size, x->taken ? x->taken : mtime);
 	sqlite3_stmt *st = prep(d,
 		"INSERT INTO photos(path, mtime, size, taken, width, height, orient, make, model, lens, exposure, fnumber, focal, iso,"
 		"  lat, lon, alt, gps, import_id, hash) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)"
@@ -425,18 +447,26 @@ void db_put(Db *d, const char *path, gint64 mtime, gint64 size, const Exif *x)
 	db_put_full(d, path, mtime, size, x, 0, NULL);
 }
 
+/* Its file isn't there now. */
 void db_drop(Db *d, const char *path)
 {
-	sqlite3_stmt *st = prep(d, "DELETE FROM album_photos WHERE photo IN (SELECT id FROM photos WHERE path = ?1 AND deleted = 0)");
+	sqlite3_stmt *st = prep(d, "UPDATE photos SET deleted = -1 WHERE path = ?1 AND deleted = 0");
 	if (st) {
 		sqlite3_bind_text(st, 1, path, -1, SQLITE_TRANSIENT);
 		change(d, st);
 	}
-	st = prep(d, "DELETE FROM photos WHERE path = ?1 AND deleted = 0");
-	if (st) {
-		sqlite3_bind_text(st, 1, path, -1, SQLITE_TRANSIENT);
-		change(d, st);
-	}
+}
+
+/* Its file has another name or folder now, and its row goes with it. */
+gboolean db_move(Db *d, const char *from, const char *to)
+{
+	make_way(d, to, -1, -1);
+	sqlite3_stmt *st = prep(d, "UPDATE OR IGNORE photos SET path = ?2 WHERE path = ?1 AND deleted = 0");
+	if (!st)
+		return FALSE;
+	sqlite3_bind_text(st, 1, from, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(st, 2, to, -1, SQLITE_TRANSIENT);
+	return change(d, st) && sqlite3_changes(d->s) == 1;
 }
 
 /* ---- Duplicates (Import's thread) ---- */
