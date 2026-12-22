@@ -1,0 +1,60 @@
+GRUB keeps the last page of each piece of memory it claims out of its heap.
+
+Open Firmware maps the memory GRUB has claimed, and maybe nothing behind it. A copy
+that reads a few bytes too far does no harm in the middle of the heap. Behind the
+last block of a region it stops the Mac: a PowerBook6,2 (BootROM 4.7.5f1) ended there,
+with "Invalid memory access". realloc-own-bytes.patch mends the copy that did it; with
+a page of claimed memory behind the heap, another mistake like it does no harm either.
+
+It costs 4 KB for each region, of the 32 MB GRUB starts with. A region of one page or
+less is left to the firmware. grub_ieee1275_mm_add_region asks for a page more, so what
+it was asked for still fits. Regions that lie one behind the other are no longer joined
+into one; nothing depends on that, as each new region is claimed large enough for the
+request it is made for. The memory for Linux (init_region false) is claimed as before.
+
+--- a/grub-core/kern/ieee1275/init.c
++++ b/grub-core/kern/ieee1275/init.c
+@@ -67,6 +67,13 @@
+ #define HEAP_MAX_SIZE		(unsigned long) (32 * 1024 * 1024)
+ #endif
+ 
++/*
++ * The last page of each region we claim stays out of the heap.  The firmware
++ * may have nothing mapped behind what we claimed: a read that goes a little
++ * past the last block of the heap would stop the machine there.
++ */
++#define HEAP_GUARD_SIZE		4096
++
+ /* RMO max. address at 768 MB */
+ #define RMO_ADDR_MAX		(grub_uint64_t) (768 * 1024 * 1024)
+ 
+@@ -559,6 +566,10 @@
+   if (len > rcr->total)
+     len = rcr->total;
+ 
++  /* Nothing would be left of it for the heap.  */
++  if (rcr->init_region && len <= HEAP_GUARD_SIZE)
++    return 0;
++
+   if (len)
+     {
+       grub_err_t err;
+@@ -567,7 +578,7 @@
+       if (err)
+ 	return err;
+       if (rcr->init_region)
+-          grub_mm_init_region ((void *) (grub_addr_t) addr, len);
++          grub_mm_init_region ((void *) (grub_addr_t) addr, len - HEAP_GUARD_SIZE);
+       rcr->total -= len;
+ 
+       rcr->addr = addr;
+@@ -627,6 +638,9 @@
+   grub_dprintf ("ieee1275", "mm requested region of size %x, flags %x\n",
+                size, flags);
+ 
++  /* grub_regions_claim () keeps this much of it out of the heap.  */
++  size += HEAP_GUARD_SIZE;
++
+   /*
+    * Update free memory each time, which is a bit inefficient but guards us
+    * against a situation where some OF driver goes out to firmware for

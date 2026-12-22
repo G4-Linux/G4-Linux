@@ -1,0 +1,45 @@
+GRUB takes the forks of a file on HFS+ only from a file's record, not from a folder's.
+
+hfsplus.c copied the extents of the data and resource forks from each record in a
+folder, those of the folders in it too. A folder's record is 88 bytes long and has no
+forks, so the copy read up to 160 bytes past its end. Mostly that is the next record.
+When the folder is the last record of a full B-tree node, it is behind the buffer the
+node was read into, where on a Mac there may be no memory at all (heap-last-page.patch
+has more about that). Folders get empty forks now; nothing used the ones they had.
+
+--- a/grub-core/fs/hfsplus.c
++++ b/grub-core/fs/hfsplus.c
+@@ -820,7 +820,7 @@
+ 
+   /* A valid node is found; setup the node and call the
+      callback function.  */
+-  node = grub_malloc (sizeof (*node));
++  node = grub_zalloc (sizeof (*node));
+   if (!node)
+     {
+       grub_free (filename);
+@@ -831,13 +831,18 @@
+   node->cbuf = 0;
+   node->compress_index = 0;
+ 
+-  grub_memcpy (node->extents, fileinfo->data.extents,
+-	       sizeof (node->extents));
+-  grub_memcpy (node->resource_extents, fileinfo->resource.extents,
+-	       sizeof (node->resource_extents));
++  /* Only a file's record holds forks.  A folder's ends before them, and can
++     be the last one in the B-tree node's buffer.  */
++  if (fileinfo->type == grub_cpu_to_be16_compile_time (GRUB_HFSPLUS_FILETYPE_REG))
++    {
++      grub_memcpy (node->extents, fileinfo->data.extents,
++		   sizeof (node->extents));
++      grub_memcpy (node->resource_extents, fileinfo->resource.extents,
++		   sizeof (node->resource_extents));
++      node->size = grub_be_to_cpu64 (fileinfo->data.size);
++      node->resource_size = grub_be_to_cpu64 (fileinfo->resource.size);
++    }
+   node->mtime = grub_be_to_cpu32 (fileinfo->mtime) - 2082844800;
+-  node->size = grub_be_to_cpu64 (fileinfo->data.size);
+-  node->resource_size = grub_be_to_cpu64 (fileinfo->resource.size);
+   node->fileid = grub_be_to_cpu32 (fileinfo->fileid);
+ 
+   ctx->ret = ctx->hook (filename, type, node, ctx->hook_data);
