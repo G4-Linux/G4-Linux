@@ -282,5 +282,5 @@ it installs keep their own licences.
 
 The firmware for Broadcom's Wi-Fi chips, which the CD carries, is Broadcom's and not free software.
 Fonts, pictures and system software that can't be passed on are not in this repository or in public
-images. G4 Linux is not affiliated with Apple; Mac, PowerBook, iBook and AltiVec are Apple's
-trademarks.
+images. G4 Linux is not affiliated with Apple. Mac, PowerBook and iBook are Apple's trademarks; AltiVec
+and the other names here belong to their owners.
