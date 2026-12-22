@@ -25,7 +25,7 @@ typedef struct {
 
 static GtkWidget *win, *stack, *now_box, *lib_box, *search, *tabs[2];
 static GPtrArray *items;       /* Item */
-static gint64 last_scan;
+static time_t last_scan;
 
 gboolean library_shown(void)
 {
@@ -89,13 +89,19 @@ static int newest_first(gconstpointer a, gconstpointer b)
 	return (x->mtime < y->mtime) - (x->mtime > y->mtime);
 }
 
+static char *videos_dir(void)
+{
+	const char *vids = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
+	return vids ? g_strdup(vids) : g_build_filename(g_get_home_dir(), "Videos", NULL);
+}
+
 static void scan(void)
 {
+	last_scan = time(NULL);
 	if (items)
 		g_ptr_array_unref(items);
 	items = g_ptr_array_new_with_free_func((GDestroyNotify)item_free);
-	const char *vids = g_get_user_special_dir(G_USER_DIRECTORY_VIDEOS);
-	g_autofree char *v = vids ? g_strdup(vids) : g_build_filename(g_get_home_dir(), "Videos", NULL);
+	g_autofree char *v = videos_dir();
 	walk(items, v, 0);
 	/* The Desktop's screen recordings (and other videos left there). */
 	const char *desk = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
@@ -147,7 +153,6 @@ static void scan(void)
 			}
 		}
 	}
-	last_scan = g_get_monotonic_time();
 }
 
 /* ---- Cards ---- */
@@ -654,7 +659,10 @@ void videos_menus_install(void)
 static gboolean on_focus(GtkWidget *w, GdkEventFocus *e, gpointer u)
 {
 	(void)w; (void)e; (void)u;
-	if (g_get_monotonic_time() - last_scan > 20 * G_USEC_PER_SEC)
+	/* A while since the last look, or something has come to the Videos folder since: Camera puts what it films there. */
+	GStatBuf st;
+	g_autofree char *v = videos_dir();
+	if (ABS(time(NULL) - last_scan) > 20 || (g_stat(v, &st) == 0 && st.st_mtime >= last_scan))
 		library_refresh();
 	return FALSE;
 }
@@ -809,7 +817,6 @@ void library_show(void)
 	gtk_widget_show_all(win);
 	/* (nothing focused to begin with: no cursor blinking in the search field) */
 	gtk_window_set_focus(GTK_WINDOW(win), NULL);
-	last_scan = g_get_monotonic_time();
 	if (timing_from) {
 		g_printerr("g4-videos: the library of %u shown %d ms after starting\n", items->len,
 			   (int)((g_get_monotonic_time() - timing_from) / 1000));
