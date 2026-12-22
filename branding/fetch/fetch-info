@@ -12,10 +12,12 @@ system)
 machine)
 	# Open Firmware's model name, made readable by models.txt. (The errors go
 	# first: the shell complains about a missing file before it reads on.)
+	# 36 letters fit beside the G4 in a new window: a longer name goes without
+	# its last details, the year first ("PowerBook G4 (15-inch Titanium)").
 	m=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model)
 	if [ -n "$m" ]; then
-		awk -F'|' -v m="$m" '$1 == m { print $3 " (" $4 ")"; found = 1 } END { if (!found) print m }' \
-			/usr/share/g4linux/models.txt 2>/dev/null || echo "$m"
+		awk -F'|' -v m="$m" '$1 == m { d = $4; while (length($3 " (" d ")") > 36 && sub(/, [^,]*$/, "", d)); print $3 " (" d ")"; found = 1 }
+			END { if (!found) print m }' /usr/share/g4linux/models.txt 2>/dev/null || echo "$m"
 	else
 		cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null
 	fi
