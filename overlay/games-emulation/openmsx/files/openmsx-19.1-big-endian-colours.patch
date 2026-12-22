@@ -1,0 +1,34 @@
+The SDL renderer's surface was made with little-endian masks but shown through an RGBA32
+(byte order) texture: on a big-endian Mac every MSX pixel came out byte-swapped, blue as yellow.
+Raw screenshots likewise had red and blue exchanged. (G4 Linux)
+
+diff -ru a/src/video/PNG.cc b/src/video/PNG.cc
+--- a/src/video/PNG.cc
++++ b/src/video/PNG.cc
+@@ -363,8 +363,8 @@
+ 
+ static void save(SDL_Surface* image, const std::string& filename)
+ {
+-	SDLAllocFormatPtr frmt24(SDL_AllocFormat(
+-		Endian::BIG ? SDL_PIXELFORMAT_BGR24 : SDL_PIXELFORMAT_RGB24));
++	// (RGB24 is R, G, B in memory on every host, as PNG has them)
++	SDLAllocFormatPtr frmt24(SDL_AllocFormat(SDL_PIXELFORMAT_RGB24));
+ 	SDLSurfacePtr surf24(SDL_ConvertSurface(image, frmt24.get(), 0));
+ 
+ 	// Create the array of pointers to image data
+diff -ru a/src/video/SDLVisibleSurface.cc b/src/video/SDLVisibleSurface.cc
+--- a/src/video/SDLVisibleSurface.cc
++++ b/src/video/SDLVisibleSurface.cc
+@@ -35,9 +35,9 @@
+ 	SDL_RenderSetLogicalSize(renderer.get(), width, height);
+ 	setSDLRenderer(renderer.get());
+ 
+-	surface.reset(SDL_CreateRGBSurface(
+-		0, width, height, 32,
+-		0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000));
++	// (the texture's own format: R, G, B, A in memory on every host)
++	surface.reset(SDL_CreateRGBSurfaceWithFormat(
++		0, width, height, 32, SDL_PIXELFORMAT_RGBA32));
+ 	if (!surface) {
+ 		std::string_view err = SDL_GetError();
+ 		throw InitException("Could not create surface: ", err);

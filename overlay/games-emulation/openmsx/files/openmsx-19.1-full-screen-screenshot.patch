@@ -1,0 +1,37 @@
+screenshot -with-osd made room for the MSX's picture (320x240 at 1x) and then read the whole
+screen into it: full screen wrote past the end, and openMSX could crash. (G4 Linux)
+
+--- a/src/video/SDLVisibleSurface.cc
++++ b/src/video/SDLVisibleSurface.cc
+@@ -8,6 +8,7 @@
+ #include "unreachable.hh"
+ #include "vla.hh"
+ #include "build-info.hh"
++#include <algorithm>
+ #include <cstdint>
+ #include <memory>
+ 
+@@ -115,14 +116,21 @@
+ void SDLVisibleSurface::saveScreenshotSDL(
+ 	const SDLOutputSurface& output, const std::string& filename)
+ {
+-	auto [width, height] = output.getLogicalSize();
++	// SDL gives real pixels, not logical ones: full screen is far more than the MSX's own size.
++	int width = 0;
++	int height = 0;
++	if (SDL_GetRendererOutputSize(output.getSDLRenderer(), &width, &height)) {
++		throw MSXException("Couldn't get the screen's size: ", SDL_GetError());
++	}
++	const SDL_Rect all{0, 0, width, height};
+ 	VLA(const void*, rowPointers, height);
+ 	MemBuffer<uint8_t> buffer(3 * size_t(width) * size_t(height));
++	std::fill_n(buffer.data(), 3 * size_t(width) * size_t(height), uint8_t(0)); // the borders
+ 	for (auto i : xrange(size_t(height))) {
+ 		rowPointers[i] = &buffer[3 * size_t(width) * i];
+ 	}
+ 	if (SDL_RenderReadPixels(
+-			output.getSDLRenderer(), nullptr,
++			output.getSDLRenderer(), &all,
+ 			SDL_PIXELFORMAT_RGB24, buffer.data(), width * 3)) {
+ 		throw MSXException("Couldn't acquire screenshot pixels: ", SDL_GetError());
+ 	}
