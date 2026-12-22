@@ -223,8 +223,11 @@ static gboolean keep(gpointer u)
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	g_key_file_set_integer(k, "Unsaved", "pid", (int)getpid());
 	g_key_file_set_string(k, "Unsaved", "name", d->name);
-	if (d->path)
+	if (d->path) {
 		g_key_file_set_string(k, "Unsaved", "path", d->path);
+		if (d->exists)
+			g_key_file_set_int64(k, "Unsaved", "file-time", d->mtime);
+	}
 	if (d->w->root)
 		g_key_file_set_string(k, "Unsaved", "project", d->w->root);
 	g_key_file_set_integer(k, "Unsaved", "encoding", d->fmt.enc);
@@ -279,19 +282,25 @@ int recovery_restore(void)
 	GDir *g = g_dir_open(dir, 0, NULL);
 	const char *name;
 	int n = 0;
-	while (g && (name = g_dir_read_name(g))) {
-		if (!g_str_has_suffix(name, ".ini"))
-			continue;
-		g_autofree char *f = g_build_filename(dir, name, NULL), *base = g_strndup(f, strlen(f) - 4), *txt = g_strconcat(base, ".txt", NULL),
+	g_autoptr(GPtrArray) all = g_ptr_array_new_with_free_func(g_free);      /* (first: keep() writes there too) */
+	while (g && (name = g_dir_read_name(g)))
+		if (g_str_has_suffix(name, ".ini"))
+			g_ptr_array_add(all, g_strdup(name));
+	if (g)
+		g_dir_close(g);
+	for (guint j = 0; j < all->len; j++) {
+		g_autofree char *f = g_build_filename(dir, all->pdata[j], NULL), *base = g_strndup(f, strlen(f) - 4), *txt = g_strconcat(base, ".txt", NULL),
 				*how = g_strconcat(base, ".ends", NULL), *ends = NULL;
 		g_autoptr(GKeyFile) k = g_key_file_new();
 		char *text = NULL;
 		gsize len;
 		if (!g_key_file_load_from_file(k, f, G_KEY_FILE_NONE, NULL) || alive(g_key_file_get_integer(k, "Unsaved", "pid", NULL)))
 			continue;
-		if (!g_file_get_contents(txt, &text, &len, NULL) || !g_utf8_validate_len(text, len, NULL)) {
-			g_free(text);           /* (nothing had been written yet) */
-			g_unlink(f);
+		g_autoptr(GError) e = NULL;
+		if (!g_file_get_contents(txt, &text, &len, &e) || !g_utf8_validate_len(text, len, NULL)) {
+			g_free(text);
+			if (g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+				g_unlink(f);    /* (nothing had been written yet) */
 			continue;
 		}
 		g_autofree char *path = g_key_file_get_string(k, "Unsaved", "path", NULL), *root = g_key_file_get_string(k, "Unsaved", "project", NULL),
@@ -320,6 +329,10 @@ int recovery_restore(void)
 			buf_replace(d->b, (Pos){0, 0}, buf_end_pos(d->b), text, (int)len);
 		g_free(text);
 		buf_unsaved(d->b);
+		/* This text was written on the file as it was then: if that has changed since, saving asks first. */
+		gint64 then = g_key_file_get_int64(k, "Unsaved", "file-time", NULL);
+		if (then && d->path && !g_strcmp0(d->path, path))
+			d->mtime = then;
 		d->fmt.enc = (Enc)CLAMP(g_key_file_get_integer(k, "Unsaved", "encoding", NULL), 0, ENC_COUNT - 1);
 		d->fmt.eol = (Eol)CLAMP(g_key_file_get_integer(k, "Unsaved", "line-ends", NULL), 0, EOL_COUNT - 1);
 		d->fmt.bom = g_key_file_get_boolean(k, "Unsaved", "bom", NULL);
@@ -330,17 +343,14 @@ int recovery_restore(void)
 			buf_set_ends(d->b, (guint8 *)ends, (int)n_ends);      /* (else as worked out from the file) */
 		for (guint i = 0; i < d->views->len; i++)
 			edit_goto(((View *)d->views->pdata[i])->e, 0, 0, -1);
-		/* a fresh copy under this process first, then the old one goes */
+		/* the copy is this process's now, and is only written over by a whole new one */
 		if (d->recovery_timer)
 			g_source_remove(d->recovery_timer);
+		g_free(d->recovery);
+		d->recovery = g_steal_pointer(&base);
 		keep(d);
-		g_unlink(txt);
-		g_unlink(how);
-		g_unlink(f);
 		doc_changed_name(d);
 		n++;
 	}
-	if (g)
-		g_dir_close(g);
 	return n;
 }

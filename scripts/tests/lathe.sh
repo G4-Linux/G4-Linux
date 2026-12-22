@@ -180,6 +180,14 @@ if want session; then
 	cat "$A" "$A.2" > "$A.3" 2>/dev/null
 	has "...the changed file's" "$A.3" "lost? 1"; has "...and one never saved" "$A.3" "never saved"
 	is "still unsaved" "$(cut -d' ' -f4 "$S")" 1
+	fresh; echo old > "$J/c.txt"
+	MS=600 app "open=$J/c.txt|type=mine |wait|wait|wait|wait|wait|wait|wait|crash" "$J"; echo "theirs, and newer" > "$J/c.txt"
+	RECOVER=1 app "wait|wait|text=$A|do=win.save|until=asking 1|dump=$D|answer=-6|wait|wait" "$J"
+	is "its file has changed meanwhile: saving asks first" "$(cat "$A"), $(grep asking "$D"), $(cat "$J/c.txt")" "mine old, asking 1, theirs, and newer"
+	fresh
+	MS=600 app "do=win.new|type=only here|wait|wait|wait|wait|wait|wait|wait|crash" "$J"
+	(trap '' XFSZ; ulimit -f 0; G4_LATHE_TEST="wait|wait|wait|wait|crash" timeout 60 "$APP" "$J" 2>&1 < /dev/null | cat > /dev/null)
+	is "it comes back when nothing can be written: what was kept is still kept" "$(cat "$W"/data/g4linux/lathe/unsaved/*.txt 2>/dev/null)" "only here"
 fi
 
 if want git; then

@@ -180,7 +180,13 @@ static gboolean press_later(gpointer name)
 static char *dump(Win *w, View *v)
 {
 	GString *o = g_string_new(NULL);
-	g_string_append_printf(o, "title %s\ncompletions %d\nbusy %d\nsearch-note %s\n", v ? v->d->name : "-", lsp_shown(w), panel_busy(w), search_note(w));
+	int asking = 0;
+	GList *l = gtk_window_list_toplevels();
+	for (GList *p = l; p; p = p->next)
+		asking += GTK_IS_DIALOG(p->data) && gtk_widget_get_visible(p->data);
+	g_list_free(l);
+	g_string_append_printf(o, "title %s\nasking %d\ncompletions %d\nbusy %d\nsearch-note %s\n", v ? v->d->name : "-", asking, lsp_shown(w), panel_busy(w),
+			       search_note(w));
 	git_dump(w, o);
 	palette_dump(w, o);
 	for (guint i = 0; v && i < v->d->problems->len; i++) {
