@@ -170,13 +170,16 @@ static int justified(Grid *g, int from, int to, int y, int avail, double target)
 	return y;
 }
 
-/* A card's band: n evenly chosen photos of [from, to), small tiles of size u, rows high. */
-static void band(Grid *g, int from, int to, int x, int y, int cols, int rows, int u)
+/* A card's band: evenly chosen photos of [from, to), small tiles of size u, rows high. LARGE, if it's one
+ * of them (else -1), is the card's large one already, and isn't shown twice. */
+static void band(Grid *g, int from, int to, int large, int x, int y, int cols, int rows, int u)
 {
-	int slots = cols * rows, n = to - from;
+	int slots = cols * rows, n = to - from - (large >= 0);
 	int show = MIN(slots, n);
 	for (int k = 0; k < show; k++) {
 		int i = from + (int)((gint64)k * n / show);
+		if (large >= 0 && i >= large)
+			i++;
 		add(g, (Item){I_TILE, x + (k % cols) * (u + GAP), y + (k / cols) * (u + GAP), u, u, i, 0, 0, 0});
 	}
 }
@@ -240,7 +243,7 @@ static void layout(Grid *g, int width)
 			int key_i = i + (j - i) / 2;
 			add(g, (Item){I_TILE, PAD, y + 52, 2 * u + GAP, 2 * u + GAP, key_i, 0, 0, 0});
 			if (j - i > 1)
-				band(g, i, j, PAD + 2 * (u + GAP), y + 52, cols - 2, 2, u);
+				band(g, i, j, key_i, PAD + 2 * (u + GAP), y + 52, cols - 2, 2, u);
 			y += ch;
 			i = j;
 		}
@@ -255,7 +258,7 @@ static void layout(Grid *g, int width)
 				j++;
 			int ch = 58 + 2 * u + GAP + 30;
 			add(g, (Item){I_CARD, PAD, y, avail, ch, i, j - i, start_of(key * 10000 + 101, 2), -1});
-			band(g, i, j, PAD, y + 58, cols, 2, u);
+			band(g, i, j, -1, PAD, y + 58, cols, 2, u);
 			y += ch;
 			i = j;
 		}
