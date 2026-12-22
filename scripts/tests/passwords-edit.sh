@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Passwords, by keyboard: a password and a note written, one changed and renamed, one that's there already
-# not written over unasked, and a full disk said so. Its login password is checked by a stand-in; that
+# not written over unasked, a full disk said so, and what's copied out of a field that shows a secret
+# taken off the clipboard. Its login password is checked by a stand-in; that
 # the real checker and helper are where the app looks for them is checked against their own Makefiles.
 #   scripts/tests/passwords-edit.sh     (in the VM; its files go in a new folder in ~/work, its screen is :247)
 set -u
@@ -21,7 +22,7 @@ strings "$T/apps/passwords/g4-passwords" | grep '^/usr/libexec/' | sort -u > "$T
 ok "it looks for two helpers, and both are installed where it looks" '[ $(wc -l < $T/wants) = 2 ] && [ -z "$(comm -23 $T/wants $T/puts)" ]'
 
 make -s -C "$T/apps/passwords" clean > /dev/null 2>&1
-make -s -C "$T/apps/passwords" CFLAGS="-O1 -g -fsanitize=address,undefined -DLOCK_AUTH='\"$T/auth\"'" LDFLAGS="-fsanitize=address,undefined" >> "$T/build.log" 2>&1 || { cat "$T/build.log"; exit 1; }
+make -s -C "$T/apps/passwords" CFLAGS="-O1 -g -fsanitize=address,undefined -DCLIPBOARD_SECONDS=8 -DLOCK_AUTH='\"$T/auth\"'" LDFLAGS="-fsanitize=address,undefined" >> "$T/build.log" 2>&1 || { cat "$T/build.log"; exit 1; }
 export HOME="$T/home" XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/home/.local/share" XDG_CONFIG_HOME="$T/home/.config" DISPLAY=$D NO_AT_BRIDGE=1 LC_ALL=C.UTF-8 GTK_THEME=Adwaita ASAN_OPTIONS=detect_leaks=0
 unset DBUS_SESSION_BUS_ADDRESS
 Xvfb "$D" -screen 0 1024x768x24 -nolisten tcp > /dev/null 2>&1 & pids+=($!); sleep 2; xset r off 2> /dev/null    # (a busy machine would repeat keys)
@@ -50,6 +51,20 @@ Ring Aroha first" ]'
 to Passwords; key ctrl+e; sleep 1; to "Passwords" ; w=$(xdotool search --onlyvisible --class g4-passwords | tail -1); xdotool windowfocus "$w"; typ right; key Return
 to "Secure Note"; key shift+Tab ctrl+a; typ "House alarm"; key Tab ctrl+End; typ "!"; key Tab Tab Return; gone "Secure Note"
 ok "renamed and changed: the new one's kept, the old one's gone" '$K get note "House alarm" "" | grep -q "first!" && ! $K get note Alarm "" > /dev/null 2>&1'
+clip() { timeout 5 xclip -selection clipboard -o 2> /dev/null; }
+is() { local i; for i in $(seq 12); do [ "$(clip)" = "$1" ] && return 0; sleep .25; done; return 1; }
+goes() { local i; for i in $(seq 80); do [ -z "$(clip)" ] && return 0; sleep .5; done; return 1; }
+to Passwords; key ctrl+n; to "New Password"; typ "Clip test"; key Tab Tab; typ sekret; printf before | xclip -selection clipboard > /dev/null 2>&1; key ctrl+a ctrl+c
+ok "a password shown as dots isn't copied" 'is before'
+key Tab Tab space shift+Tab shift+Tab ctrl+a ctrl+c
+ok "one that's shown is, by Control-C in its field" 'is sekret'; ok "...and it's taken off the clipboard" 'goes'
+key ctrl+a ctrl+x; ok "...the same when it's cut" 'is sekret && goes'
+typ sekret2; key Return; gone "New Password"
+to Passwords; xdotool mousemove 575 135 click 1; sleep 1; w=$(xdotool search --onlyvisible --class g4-passwords | tail -1); xdotool windowfocus "$w"; typ right; key Return; sleep 1; to Passwords; xdotool mousemove 440 135 click 1; key ctrl+a ctrl+c
+ok "Show Password, then copied out of its field" 'is sekret2'; ok "...taken off the clipboard too" 'goes'
+to Passwords; key ctrl+shift+n; to "New Secure Note"; typ "Clip note"; key Tab; typ "Under the pot"; key ctrl+a ctrl+c
+ok "a secure note's text" 'is "Under the pot"'; ok "...the same" 'goes'
+key Escape; gone "New Secure Note"
 for i in $(seq 700); do printf x | "$K" set web "https://a-rather-long-name-number-$i.example.org" "someone.or.other@example.org" "a-rather-long-name-number-$i.example.org"; done
 ok "seven hundred more: every one is in the list, once" '[ "$($K list | grep -c a-rather-long)" = 700 ] && [ "$($K list | cut -f1 | sort -u | wc -l)" = "$($K list | wc -l)" ] && [ "$($K list | wc -l)" -ge 704 ]'
 prlimit --pid "$KD" --fsize=0

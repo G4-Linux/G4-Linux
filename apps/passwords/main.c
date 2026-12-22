@@ -34,7 +34,9 @@
 #ifndef HELPER
 #define HELPER "/usr/libexec/g4-settings-helper"
 #endif
+#ifndef CLIPBOARD_SECONDS       /* (the test waits less) */
 #define CLIPBOARD_SECONDS 60
+#endif
 
 enum { C_ID, C_KIND, C_NAME, C_ACCOUNT, C_WHERE, C_DATE, C_MODIFIED, C_SERVICE, C_PATH, C_RAW, C_LABEL, C_N };   /* (C_RAW: its account as it's kept) */
 
@@ -436,17 +438,55 @@ static gboolean clip_expire(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
-static void copy_password(void)
+/* On the clipboard, for a minute. S is kept, and wiped then. */
+static void clip_secret(char *s)
 {
-	char *s = fetch_secret(COPY);
-	if (!s)
-		return;
 	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), s, -1);
 	free_pw(p.clip);
 	p.clip = s;
 	if (p.clip_timer)
 		g_source_remove(p.clip_timer);
 	p.clip_timer = g_timeout_add_seconds(CLIPBOARD_SECONDS, clip_expire, NULL);
+}
+
+static void copy_password(void)
+{
+	char *s = fetch_secret(COPY);
+	if (!s)
+		return;
+	clip_secret(s);
+}
+
+/* Copied or cut out of a field that shows a secret (Command-C, or the field's own menu): it's taken off
+ * the clipboard like one the button copied. */
+static void on_secret_copied(GtkWidget *w, gpointer cut)
+{
+	char *s = NULL;
+	if (GTK_IS_ENTRY(w)) {
+		int a, z;
+		if (!gtk_entry_get_visibility(GTK_ENTRY(w)))
+			return;              /* (as dots: GTK copies nothing) */
+		if (gtk_editable_get_selection_bounds(GTK_EDITABLE(w), &a, &z))
+			s = gtk_editable_get_chars(GTK_EDITABLE(w), a, z);
+		if (s && cut && gtk_editable_get_editable(GTK_EDITABLE(w)))
+			gtk_editable_delete_selection(GTK_EDITABLE(w));
+	} else {
+		GtkTextIter a, z;
+		GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
+		if (gtk_text_buffer_get_selection_bounds(b, &a, &z))
+			s = gtk_text_buffer_get_text(b, &a, &z, FALSE);
+		if (s && cut)
+			gtk_text_buffer_delete_selection(b, TRUE, gtk_text_view_get_editable(GTK_TEXT_VIEW(w)));
+	}
+	if (s)
+		clip_secret(s);
+	g_signal_stop_emission_by_name(w, cut ? "cut-clipboard" : "copy-clipboard");
+}
+
+static void holds_secret(GtkWidget *w)
+{
+	g_signal_connect(w, "copy-clipboard", G_CALLBACK(on_secret_copied), NULL);
+	g_signal_connect(w, "cut-clipboard", G_CALLBACK(on_secret_copied), GINT_TO_POINTER(1));
 }
 
 static void delete_selected(void)
@@ -657,6 +697,7 @@ static void sheet(gboolean note, gint64 old, const char *kind, const char *servi
 	if (note) {
 		sheet_row(g, 0, "Title:", s.name);
 		s.note = gtk_text_view_new();
+		holds_secret(s.note);
 		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(s.note), GTK_WRAP_WORD_CHAR);
 		gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(s.note), FALSE);
 		gtk_text_view_set_left_margin(GTK_TEXT_VIEW(s.note), 6);
@@ -687,6 +728,7 @@ static void sheet(gboolean note, gint64 old, const char *kind, const char *servi
 		sheet_row(g, 1, "User name:", s.account);
 		GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *give = gtk_button_new_with_label("Suggest");
 		s.pw = gtk_entry_new();
+		holds_secret(s.pw);
 		gtk_entry_set_visibility(GTK_ENTRY(s.pw), FALSE);
 		gtk_entry_set_input_purpose(GTK_ENTRY(s.pw), GTK_INPUT_PURPOSE_PASSWORD);
 		gtk_entry_set_activates_default(GTK_ENTRY(s.pw), TRUE);
@@ -1112,6 +1154,7 @@ static void build_window(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(pt), "key");
 	gtk_grid_attach(GTK_GRID(grid), pt, 1, 3, 1, 1);
 	p.d_pw = gtk_entry_new();
+	holds_secret(p.d_pw);
 	gtk_editable_set_editable(GTK_EDITABLE(p.d_pw), FALSE);
 	gtk_entry_set_width_chars(GTK_ENTRY(p.d_pw), 22);
 	gtk_widget_set_hexpand(p.d_pw, FALSE);
