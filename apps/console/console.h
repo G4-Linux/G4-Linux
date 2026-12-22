@@ -26,6 +26,8 @@ struct Source {
 	GArray *entries;         /* Entry */
 	guint cleared;           /* (Clear: the messages before this one hidden) */
 	guint loaded;            /* (a read finished: the list is whole) */
+	gboolean tail;           /* only the log's last part is here: it has more before it */
+	guint dropped;           /* (while `changed` is told 0: this many of the oldest messages were let go) */
 	/* following it as it grows */
 	goffset offset;
 	GFileMonitor *monitor;
@@ -47,6 +49,7 @@ void source_open(Source *s);                   /* read it, then follow it */
 void source_close(Source *s);                  /* stop following, and let its text go */
 void source_unlock(Source *s);                 /* read it as an administrator (pkexec) */
 void source_free(Source *s);
+Source *source_file(const char *path);         /* a log somebody chose */
 const char *entry_text(Source *s, Entry *e, guint *len);
 
 /* parse.c */
@@ -56,9 +59,12 @@ void parse_line(const char *line, guint len, Entry *e);
 GtkWidget *logview_new(void);
 void logview_set(GtkWidget *v, Source *s, GArray *rows);   /* rows: indices of s->entries shown */
 void logview_grew(GtkWidget *v);                           /* rows added at the end */
+void logview_dropped(GtkWidget *v, GArray *rows, int n);   /* the first n rows went: ROWS is what's left */
+gboolean logview_copy(GtkWidget *v);                       /* the one chosen, if the list has the keyboard */
 int logview_selected(GtkWidget *v);                        /* an index of s->entries, or -1 */
 void logview_follow(GtkWidget *v);                         /* to the newest, and stay there */
 void logview_on_select(GtkWidget *v, void (*cb)(GtkWidget *v, gpointer data), gpointer data);
 
 /* window.c */
 GtkWidget *console_window(void);
+void console_open_file(GtkWidget *win, const char *path);   /* in its sidebar, and shown */

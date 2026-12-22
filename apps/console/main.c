@@ -56,15 +56,27 @@ static void on_activate(GApplication *a, gpointer u)
 	gtk_window_present(ws ? ws->data : GTK_WINDOW(console_window()));
 }
 
+static void on_open(GApplication *a, GFile **files, int n, const char *hint, gpointer u)
+{
+	(void)hint;
+	on_activate(a, u);
+	for (int i = 0; i < n; i++) {
+		g_autofree char *path = g_file_get_path(files[i]);
+		if (path)
+			console_open_file(GTK_WIDGET(gtk_application_get_windows(app)->data), path);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	g4_tr_init();
 	g_set_prgname("g4-console");
 	g_set_application_name(_("Console"));
 	gdk_set_program_class("Console");
-	app = gtk_application_new("org.g4linux.Console", (GApplicationFlags)0);
+	app = gtk_application_new("org.g4linux.Console", G_APPLICATION_HANDLES_OPEN);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
+	g_signal_connect(app, "open", G_CALLBACK(on_open), NULL);
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
 	return r;

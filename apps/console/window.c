@@ -8,13 +8,16 @@
 #include <string.h>
 
 typedef struct {
-	GtkWidget *win, *side, *side_sw, *stack, *view, *paned, *details, *d_proc, *d_time, *d_text, *search, *scope[2];
+	GtkWidget *win, *side, *side_sw, *stack, *view, *paned, *details, *d_proc, *d_time, *d_text, *d_line, *search, *scope[2];
 	GtkWidget *lock_label, *empty_label;
 	GPtrArray *sources;
 	Source *cur;
 	GArray *rows;
 	gboolean errors_only;
 } Win;
+
+enum { G_NOW, G_CLEAR, G_RELOAD, G_INFO, G_LOCK, G_SIDEBAR, G_LOG };
+static GtkWidget *glyph(int kind, int w, int h);
 
 static void set_title(Win *w)
 {
@@ -47,6 +50,20 @@ static void add_rows(Win *w, guint from)
 			g_array_append_val(w->rows, i);
 }
 
+static char *why_empty(Win *w)
+{
+	Source *s = w->cur;
+	const char *q = gtk_entry_get_text(GTK_ENTRY(w->search));
+	if (!s->entries->len)
+		return g_strdup(_("No messages yet"));
+	if (s->cleared >= s->entries->len)
+		return g_strdup(_("Cleared. New messages are shown as they come."));
+	if (*q)
+		return g_strdup_printf(s->tail ? _("No messages with \xe2\x80\x9c%s\xe2\x80\x9d in the last 3 MB of this log")
+					       : _("No messages with \xe2\x80\x9c%s\xe2\x80\x9d"), q);
+	return g_strdup(s->tail ? _("No errors or faults in the last 3 MB of this log") : _("No errors or faults"));
+}
+
 /* What's shown: the messages, or why there are none. */
 static void refresh(Win *w)
 {
@@ -60,6 +77,11 @@ static void refresh(Win *w)
 		gtk_stack_set_visible_child_name(GTK_STACK(w->stack), "locked");
 	} else if (s->error && (!s->entries || !s->entries->len)) {
 		char *t = g_strdup_printf(_("\xe2\x80\x9c%s\xe2\x80\x9d can\xe2\x80\x99t be read: %s"), s->name, s->error);
+		gtk_label_set_text(GTK_LABEL(w->empty_label), t);
+		g_free(t);
+		gtk_stack_set_visible_child_name(GTK_STACK(w->stack), "empty");
+	} else if (s->loaded && w->rows && !w->rows->len) {
+		char *t = why_empty(w);
 		gtk_label_set_text(GTK_LABEL(w->empty_label), t);
 		g_free(t);
 		gtk_stack_set_visible_child_name(GTK_STACK(w->stack), "empty");
@@ -84,12 +106,26 @@ static void on_changed(Source *s, guint from, gpointer data)
 	Win *w = data;
 	if (s != w->cur)
 		return;
-	if (!from)
+	if (s->dropped && w->rows) {     /* the oldest went: the reader stays where they were */
+		guint gone = 0;
+		while (gone < w->rows->len && g_array_index(w->rows, guint, gone) < s->dropped)
+			gone++;
+		GArray *old = w->rows;
+		w->rows = g_array_new(FALSE, FALSE, sizeof(guint));
+		add_rows(w, 0);
+		logview_dropped(w->view, w->rows, (int)gone);
+		g_array_unref(old);
+		refresh(w);
+	} else if (!from)
 		rebuild(w);
 	else {
+		gboolean none = !w->rows->len;
 		add_rows(w, from);
 		logview_grew(w->view);
-		set_title(w);
+		if (none && w->rows->len)
+			refresh(w);
+		else
+			set_title(w);
 	}
 }
 
@@ -119,6 +155,7 @@ static void on_select(GtkWidget *v, gpointer data)
 	Win *w = data;
 	int i = logview_selected(v);
 	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w->d_text));
+	gtk_widget_set_opacity(w->d_line, i < 0 ? 0 : 1);     /* (nothing chosen: no line over nothing) */
 	if (i < 0 || !w->cur || !w->cur->entries) {
 		gtk_label_set_text(GTK_LABEL(w->d_proc), "");
 		gtk_label_set_text(GTK_LABEL(w->d_time), "");
@@ -203,6 +240,116 @@ static void on_side(GtkListBox *lb, GtkListBoxRow *row, Win *w)
 		choose(w, w->sources->pdata[gtk_list_box_row_get_index(row)]);
 }
 
+/* ---- A log of somebody's choosing, and a copy to keep or send ---- */
+
+static void add_side_row(Win *w, Source *s)
+{
+	GtkWidget *row = gtk_list_box_row_new(), *rb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
+	gtk_box_pack_start(GTK_BOX(rb), glyph(s->locked ? G_LOCK : G_LOG, 16, 16), FALSE, FALSE, 0);
+	GtkWidget *l = gtk_label_new(s->name);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_box_pack_start(GTK_BOX(rb), l, TRUE, TRUE, 0);
+	gtk_container_add(GTK_CONTAINER(row), rb);
+	gtk_widget_set_tooltip_text(row, s->kind == SRC_KERNEL ? _("The kernel\xe2\x80\x99s messages (dmesg)") : s->path);
+	gtk_widget_show_all(row);
+	gtk_list_box_insert(GTK_LIST_BOX(w->side), row, -1);
+}
+
+void console_open_file(GtkWidget *win, const char *path)
+{
+	Win *w = g_object_get_data(G_OBJECT(win), "console");
+	guint i = 0;
+	while (i < w->sources->len && strcmp(((Source *)w->sources->pdata[i])->path, path))
+		i++;
+	if (i == w->sources->len) {
+		if (!g_file_test(path, G_FILE_TEST_IS_REGULAR)) {
+			g_autofree char *n = g_filename_display_basename(path);
+			GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
+				GTK_BUTTONS_OK, _("\xe2\x80\x9c%s\xe2\x80\x9d can\xe2\x80\x99t be opened."), n);
+			gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", g_file_test(path, G_FILE_TEST_EXISTS)
+				? _("It isn\xe2\x80\x99t a file.") : _("It isn\xe2\x80\x99t there any more."));
+			gtk_dialog_run(GTK_DIALOG(d));
+			gtk_widget_destroy(d);
+			return;
+		}
+		Source *s = source_file(path);
+		g_ptr_array_add(w->sources, s);
+		add_side_row(w, s);
+	}
+	gtk_list_box_select_row(GTK_LIST_BOX(w->side), gtk_list_box_get_row_at_index(GTK_LIST_BOX(w->side), (int)i));
+}
+
+static void open_dialog(Win *w)
+{
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Open a Log"), GTK_WINDOW(w->win), GTK_FILE_CHOOSER_ACTION_OPEN, _("Open"), _("Cancel"));
+	g_autofree char *path = NULL;
+	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT)
+		path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+	g_object_unref(fc);
+	if (path)
+		console_open_file(w->win, path);
+}
+
+static void on_dropped(GtkWidget *x, GdkDragContext *c, int px, int py, GtkSelectionData *sd, guint info, guint t, Win *w)
+{
+	(void)x; (void)c; (void)px; (void)py; (void)info; (void)t;
+	char **u = gtk_selection_data_get_uris(sd);
+	for (int i = 0; u && u[i]; i++) {
+		g_autofree char *path = g_filename_from_uri(u[i], NULL, NULL);
+		if (path)
+			console_open_file(w->win, path);
+	}
+	g_strfreev(u);
+}
+
+/* The messages shown (searched, or the errors only), as they are in the log. */
+static void save_dialog(Win *w)
+{
+	if (!w->cur || !w->rows || !w->rows->len) {
+		gtk_widget_error_bell(w->win);
+		return;
+	}
+	/* (taken now: more may come, or old ones go, while the name's being chosen) */
+	GString *out = g_string_new(NULL);
+	for (guint i = 0; i < w->rows->len; i++) {
+		guint len;
+		const char *t = entry_text(w->cur, &g_array_index(w->cur->entries, Entry, g_array_index(w->rows, guint, i)), &len);
+		g_string_append_len(out, t, len);
+		g_string_append_c(out, '\n');
+	}
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Save the Messages Shown"), GTK_WINDOW(w->win), GTK_FILE_CHOOSER_ACTION_SAVE, _("Save"), _("Cancel"));
+	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
+	gboolean ends = g_str_has_suffix(w->cur->name, ".log");
+	g_autofree char *name = g_strdup_printf("%s%s", w->cur->name, ends ? "" : ".log"), *path = NULL;
+	g_strdelimit(name, "/", '-');
+	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), name);
+	const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
+	gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(fc), docs ? docs : g_get_home_dir());
+	if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(fc)) == GTK_RESPONSE_ACCEPT)
+		path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
+	g_object_unref(fc);
+	GError *e = NULL;
+	if (path && !g_file_set_contents(path, out->str, (gssize)out->len, &e)) {
+		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
+						      GTK_BUTTONS_OK, _("The messages couldn\xe2\x80\x99t be saved."));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e->message);
+		gtk_dialog_run(GTK_DIALOG(d));
+		gtk_widget_destroy(d);
+		g_error_free(e);
+	}
+	g_string_free(out, TRUE);
+}
+
+/* Edit > Copy: the chosen message when the list has the keyboard, else as in every app */
+static void a_copy(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	GtkWindow *win = gtk_application_get_active_window(app);
+	Win *w = win ? g_object_get_data(G_OBJECT(win), "console") : NULL;
+	if (!w || !logview_copy(w->view))
+		g4_menu_edit(a, v, u);
+}
+
 static gboolean on_key(GtkWidget *win, GdkEventKey *e, Win *w)
 {
 	(void)win;
@@ -213,6 +360,8 @@ static gboolean on_key(GtkWidget *win, GdkEventKey *e, Win *w)
 	case GDK_KEY_k: on_clear(NULL, w); return TRUE;
 	case GDK_KEY_r: on_reload(NULL, w); return TRUE;
 	case GDK_KEY_w: gtk_widget_destroy(w->win); return TRUE;
+	case GDK_KEY_o: open_dialog(w); return TRUE;
+	case GDK_KEY_s: save_dialog(w); return TRUE;
 	}
 	return FALSE;
 }
@@ -227,8 +376,6 @@ static void on_destroy(GtkWidget *x, Win *w)
 }
 
 /* ---- Making it ---- */
-
-enum { G_NOW, G_CLEAR, G_RELOAD, G_INFO, G_LOCK, G_SIDEBAR, G_LOG };
 
 static gboolean draw_glyph(GtkWidget *a, cairo_t *cr, gpointer kind)
 {
@@ -349,6 +496,8 @@ static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer data
 static GtkToggleButton *button(Win *w, const char *name) { return g_object_get_data(G_OBJECT(w->win), name); }
 
 static void a_close(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; gtk_widget_destroy(((Win *)w)->win); }
+static void a_open(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; open_dialog(w); }
+static void a_save(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; save_dialog(w); }
 static void a_reload(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_reload(NULL, w); }
 static void a_clear(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_clear(NULL, w); }
 static void a_now(GSimpleAction *a, GVariant *v, gpointer w) { (void)a; (void)v; on_now(NULL, w); }
@@ -366,6 +515,7 @@ static void a_scope(GSimpleAction *a, GVariant *v, gpointer data)
 }
 
 static const GActionEntry win_actions[] = {
+	{"open", a_open, NULL, NULL, NULL, {0}}, {"save", a_save, NULL, NULL, NULL, {0}},
 	{"close", a_close, NULL, NULL, NULL, {0}}, {"reload", a_reload, NULL, NULL, NULL, {0}},
 	{"clear", a_clear, NULL, NULL, NULL, {0}}, {"now", a_now, NULL, NULL, NULL, {0}},
 	{"find", a_find, NULL, NULL, NULL, {0}}, {"sidebar", NULL, NULL, "true", a_sidebar, {0}},
@@ -376,7 +526,8 @@ static const G4Menu menu[] = {
 	{"Console", NULL, NULL},
 	{"Hide Console", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Console", "app.quit", "<Primary>q"},
 	{"File", NULL, NULL},
-	{"Close", "win.close", "<Primary>w"}, {"-", NULL, NULL}, {"Reload", "win.reload", "<Primary>r"},
+	{"Open\xe2\x80\xa6", "win.open", "<Primary>o"}, {"-", NULL, NULL}, {"Close", "win.close", "<Primary>w"},
+	{"Save Messages As\xe2\x80\xa6", "win.save", "<Primary>s"}, {"-", NULL, NULL}, {"Reload", "win.reload", "<Primary>r"},
 	{"Edit", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Select All", "app.select-all", "<Primary>a"}, {"-", NULL, NULL},
@@ -414,10 +565,17 @@ GtkWidget *console_window(void)
 	Win *w = g_new0(Win, 1);
 	w->sources = sources_find();
 	static gboolean menus;
-	if (!menus)   /* (once: the program's) */
+	if (!menus) {   /* (once: the program's) */
+		static const GActionEntry copy[] = {{"copy", a_copy, NULL, NULL, NULL, {0}}};
 		g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+		g_action_map_add_action_entries(G_ACTION_MAP(app), copy, 1, app);
+	}
 	menus = TRUE;
 	w->win = gtk_application_window_new(app);
+	g_object_set_data(G_OBJECT(w->win), "console", w);
+	gtk_drag_dest_set(w->win, GTK_DEST_DEFAULT_ALL, NULL, 0, GDK_ACTION_COPY);
+	gtk_drag_dest_add_uri_targets(w->win);
+	g_signal_connect(w->win, "drag-data-received", G_CALLBACK(on_dropped), w);
 	g_action_map_add_action_entries(G_ACTION_MAP(w->win), win_actions, G_N_ELEMENTS(win_actions), w);
 	add_class(w->win, "g4-console");
 	g_signal_connect(w->win, "realize", G_CALLBACK(on_realize_unified), NULL);
@@ -481,18 +639,8 @@ GtkWidget *console_window(void)
 	gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0);
 	w->side = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w->side), side_header, w, NULL);
-	for (guint i = 0; i < w->sources->len; i++) {
-		Source *s = w->sources->pdata[i];
-		GtkWidget *row = gtk_list_box_row_new(), *rb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
-		gtk_box_pack_start(GTK_BOX(rb), glyph(s->locked ? G_LOCK : G_LOG, 16, 16), FALSE, FALSE, 0);
-		GtkWidget *l = gtk_label_new(s->name);
-		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
-		gtk_label_set_xalign(GTK_LABEL(l), 0);
-		gtk_box_pack_start(GTK_BOX(rb), l, TRUE, TRUE, 0);
-		gtk_container_add(GTK_CONTAINER(row), rb);
-		gtk_widget_set_tooltip_text(row, s->kind == SRC_KERNEL ? _("The kernel\xe2\x80\x99s messages (dmesg)") : s->path);
-		gtk_list_box_insert(GTK_LIST_BOX(w->side), row, -1);
-	}
+	for (guint i = 0; i < w->sources->len; i++)
+		add_side_row(w, w->sources->pdata[i]);
 	g_signal_connect(w->side, "row-selected", G_CALLBACK(on_side), w);
 	w->side_sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(w->side_sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -519,7 +667,8 @@ GtkWidget *console_window(void)
 	gtk_box_pack_start(GTK_BOX(dh), w->d_proc, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(dh), w->d_time, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(w->details), dh, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(w->details), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+	w->d_line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_box_pack_start(GTK_BOX(w->details), w->d_line, FALSE, FALSE, 0);
 	w->d_text = gtk_text_view_new();
 	add_class(w->d_text, "d-text");
 	gtk_text_view_set_editable(GTK_TEXT_VIEW(w->d_text), FALSE);

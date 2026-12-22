@@ -8,7 +8,7 @@
 #include "g4tr.h"
 #include <string.h>
 
-#define HEADER 24
+#define HEADER v->head_h
 
 typedef struct {
 	GtkWidget *box, *area, *bar;
@@ -16,7 +16,7 @@ typedef struct {
 	Source *src;
 	GArray *rows;            /* guint: indices of src->entries */
 	int sel;                 /* a row, or -1 */
-	int row_h, cw, time_chars;
+	int row_h, head_h, cw, time_chars;
 	gboolean follow;
 	void (*on_select)(GtkWidget *v, gpointer data);
 	gpointer data;
@@ -27,16 +27,30 @@ static View *view_of(GtkWidget *w)
 	return g_object_get_data(G_OBJECT(w), "view");
 }
 
+/* A face at PX pixels at the standard text size, and in step with Settings' text size */
+static double text_scale(void)
+{
+	double dpi = gdk_screen_get_resolution(gdk_screen_get_default());
+	return dpi > 0 ? dpi / 96 : 1;
+}
+
+static void face(PangoLayout *l, const char *family, double px)
+{
+	PangoFontDescription *d = pango_font_description_from_string(family);
+	pango_font_description_set_absolute_size(d, px * text_scale() * PANGO_SCALE);
+	pango_layout_set_font_description(l, d);
+	pango_font_description_free(d);
+}
+
 static void metrics(View *v)
 {
 	PangoLayout *l = gtk_widget_create_pango_layout(v->area, "0000000000");
-	PangoFontDescription *d = pango_font_description_from_string("JetBrains Mono 11px");
-	pango_layout_set_font_description(l, d);
-	pango_font_description_free(d);
+	face(l, "JetBrains Mono", 11);
 	int w, h;
 	pango_layout_get_pixel_size(l, &w, &h);
 	v->cw = MAX(w / 10, 5);
 	v->row_h = h + 7;
+	v->head_h = (int)(24 * text_scale() + .5);
 	g_object_unref(l);
 }
 
@@ -67,7 +81,7 @@ static gboolean draw(GtkWidget *a, cairo_t *cr, View *v)
 {
 	int W = gtk_widget_get_allocated_width(a), H = gtk_widget_get_allocated_height(a);
 	GtkStyleContext *sc = gtk_widget_get_style_context(a);
-	GdkRGBA fg, quiet, accent;
+	GdkRGBA fg, quiet, accent, on;
 	gtk_style_context_get_color(sc, GTK_STATE_FLAG_NORMAL, &fg);
 	if (!gtk_style_context_lookup_color(sc, "g4_text_secondary", &quiet)) {
 		quiet = fg;
@@ -75,13 +89,13 @@ static gboolean draw(GtkWidget *a, cairo_t *cr, View *v)
 	}
 	if (!gtk_style_context_lookup_color(sc, "g4_accent", &accent))
 		gdk_rgba_parse(&accent, "#0a6ed1");
+	if (!gtk_style_context_lookup_color(sc, "g4_on_accent", &on))
+		gdk_rgba_parse(&on, "#ffffff");
 	gtk_render_background(sc, cr, 0, 0, W, H);
-	int tx = 46, tw = v->cw * MAX(v->time_chars, 8) + 14, px = tx + tw, pw = v->cw * 14 + 14, mx = px + pw;
+	int tx = MAX(46, (int)(40 * text_scale())), tw = v->cw * MAX(v->time_chars, 8) + 14, px = tx + tw, pw = v->cw * 14 + 14, mx = px + pw;
 	/* the column heads */
 	PangoLayout *head = gtk_widget_create_pango_layout(a, NULL);
-	PangoFontDescription *hd = pango_font_description_from_string("Inter 12px");
-	pango_layout_set_font_description(head, hd);
-	pango_font_description_free(hd);
+	face(head, "Inter", 12);
 	cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, .035);
 	cairo_rectangle(cr, 0, 0, W, HEADER);
 	cairo_fill(cr);
@@ -100,9 +114,7 @@ static gboolean draw(GtkWidget *a, cairo_t *cr, View *v)
 	if (!v->src || !v->rows || !v->src->entries)
 		return TRUE;
 	PangoLayout *l = gtk_widget_create_pango_layout(a, NULL);
-	PangoFontDescription *d = pango_font_description_from_string("JetBrains Mono 11px");
-	pango_layout_set_font_description(l, d);
-	pango_font_description_free(d);
+	face(l, "JetBrains Mono", 11);
 	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 	int top = (int)gtk_adjustment_get_value(v->adj), n = visible_rows(v) + 1;
 	cairo_save(cr);
@@ -125,7 +137,7 @@ static gboolean draw(GtkWidget *a, cairo_t *cr, View *v)
 		}
 		if (e->level) {
 			if (sel)
-				cairo_set_source_rgb(cr, 1, 1, 1);
+				gdk_cairo_set_source_rgba(cr, &on);
 			else if (e->level == 'E')
 				cairo_set_source_rgb(cr, .93, .27, .24);
 			else
@@ -135,7 +147,7 @@ static gboolean draw(GtkWidget *a, cairo_t *cr, View *v)
 		}
 		double ty = y + 3.5;
 		if (sel)
-			cairo_set_source_rgb(cr, 1, 1, 1);
+			gdk_cairo_set_source_rgba(cr, &on);
 		else
 			gdk_cairo_set_source_rgba(cr, &quiet);
 		cell(cr, l, s + e->time_at, e->time_len, tx, ty, tw - 10);
@@ -192,6 +204,14 @@ static gboolean on_scroll(GtkWidget *a, GdkEventScroll *e, View *v)
 	return TRUE;
 }
 
+static void copy_row(View *v)
+{
+	Entry *en = &g_array_index(v->src->entries, Entry, g_array_index(v->rows, guint, v->sel));
+	char *t = g_utf8_make_valid((const char *)v->src->text->data + en->start, en->len);
+	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
+	g_free(t);
+}
+
 static gboolean on_key(GtkWidget *a, GdkEventKey *e, View *v)
 {
 	(void)a;
@@ -199,10 +219,7 @@ static gboolean on_key(GtkWidget *a, GdkEventKey *e, View *v)
 	if (!n)
 		return FALSE;
 	if ((e->state & (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)) && e->keyval == GDK_KEY_c && v->sel >= 0) {
-		Entry *en = &g_array_index(v->src->entries, Entry, g_array_index(v->rows, guint, v->sel));
-		char *t = g_strndup((const char *)v->src->text->data + en->start, en->len);
-		gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
-		g_free(t);
+		copy_row(v);
 		return TRUE;
 	}
 	switch (e->keyval) {
@@ -239,6 +256,14 @@ static void on_style(GtkWidget *a, View *v)
 	update_adj(v);
 }
 
+static void on_dpi(GObject *o, GParamSpec *p, GtkWidget *area)
+{
+	(void)o;
+	(void)p;
+	on_style(area, view_of(gtk_widget_get_parent(area)));
+	gtk_widget_queue_draw(area);
+}
+
 GtkWidget *logview_new(void)
 {
 	View *v = g_new0(View, 1);
@@ -261,6 +286,7 @@ GtkWidget *logview_new(void)
 	g_signal_connect(v->adj, "value-changed", G_CALLBACK(on_value), v);
 	v->bar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL, v->adj);
 	gtk_box_pack_start(GTK_BOX(v->box), v->bar, FALSE, FALSE, 0);
+	g_signal_connect_object(gtk_settings_get_default(), "notify::gtk-xft-dpi", G_CALLBACK(on_dpi), v->area, 0);
 	metrics(v);
 	return v->box;
 }
@@ -292,6 +318,34 @@ void logview_grew(GtkWidget *w)
 	}
 	update_adj(v);
 	gtk_widget_queue_draw(v->area);
+}
+
+void logview_dropped(GtkWidget *w, GArray *rows, int n)
+{
+	View *v = view_of(w);
+	gboolean follow = v->follow;
+	int sel = v->sel;
+	double top = gtk_adjustment_get_value(v->adj);
+	logview_set(w, v->src, rows);
+	v->follow = follow;
+	if (!follow)
+		gtk_adjustment_set_value(v->adj, MAX(0, top - n));
+	v->follow = follow;     /* (on_value has its own idea) */
+	if (sel >= n) {
+		v->sel = sel - n;
+		if (v->on_select)
+			v->on_select(w, v->data);
+	}
+	gtk_widget_queue_draw(v->area);
+}
+
+gboolean logview_copy(GtkWidget *w)
+{
+	View *v = view_of(w);
+	if (!gtk_widget_has_focus(v->area) || logview_selected(w) < 0)
+		return FALSE;
+	copy_row(v);
+	return TRUE;
 }
 
 int logview_selected(GtkWidget *w)

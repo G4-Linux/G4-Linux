@@ -25,6 +25,7 @@
 #include "g4tr.h"
 
 #define MAX_READ (3 << 20)      /* a log's last 3 MB */
+#define MAX_KEPT (2 * MAX_READ) /* followed past this, the oldest go: a program run wild writes without end */
 #define MAX_LINE 4000           /* (a longer line is cut) */
 
 static Source *source_new(const char *name, const char *path, int kind, int section)
@@ -52,6 +53,12 @@ void source_free(Source *s)
 	g_free(s->path);
 	g_free(s->error);
 	g_free(s);
+}
+
+Source *source_file(const char *path)
+{
+	g_autofree char *name = g_path_get_basename(path), *shown = g_filename_display_name(name);
+	return source_new(shown, path, SRC_FILE, 1);
 }
 
 static gint by_name(gconstpointer a, gconstpointer b)
@@ -165,6 +172,7 @@ typedef struct {
 	GByteArray *text, *partial;
 	GArray *entries;
 	goffset offset;
+	gboolean tail;
 	char *error;
 } Read;
 
@@ -216,6 +224,7 @@ static void read_thread(GTask *t, gpointer src, gpointer data, GCancellable *c)
 	r->partial = g_byte_array_new();
 	add_lines(r->text, r->entries, r->partial, buf + start, got - start);
 	r->offset = from + (goffset)got;
+	r->tail = from > 0;
 	g_free(buf);
 	g_task_return_boolean(t, TRUE);
 }
@@ -224,6 +233,38 @@ static void notify(Source *s, guint from)
 {
 	if (s->changed)
 		s->changed(s, from, s->data);
+}
+
+/* Messages were added, from FROM on. Too many now: down to the last 3 MB of them. */
+static void grew(Source *s, guint from)
+{
+	if (s->text->len <= MAX_KEPT) {
+		if (s->entries->len > from)
+			notify(s, from);
+		return;
+	}
+	guint32 cut = s->text->len - MAX_READ;
+	guint k = 0;
+	while (k < s->entries->len && g_array_index(s->entries, Entry, k).start < cut)
+		k++;
+	cut = k < s->entries->len ? g_array_index(s->entries, Entry, k).start : s->text->len;
+	/* (new ones, so that what the old ones took is given back) */
+	GByteArray *text = g_byte_array_sized_new(s->text->len - cut + 65536);
+	g_byte_array_append(text, s->text->data + cut, s->text->len - cut);
+	GArray *left = g_array_sized_new(FALSE, FALSE, sizeof(Entry), s->entries->len - k + 1024);
+	if (k < s->entries->len)
+		g_array_append_vals(left, &g_array_index(s->entries, Entry, k), s->entries->len - k);
+	for (guint i = 0; i < left->len; i++)
+		g_array_index(left, Entry, i).start -= cut;
+	g_byte_array_unref(s->text);
+	g_array_unref(s->entries);
+	s->text = text;
+	s->entries = left;
+	s->cleared -= MIN(s->cleared, k);
+	s->tail = TRUE;
+	s->dropped = k;
+	notify(s, 0);
+	s->dropped = 0;
 }
 
 static void file_open(Source *s);
@@ -236,9 +277,10 @@ static void file_more(Source *s)
 		return;
 	struct stat st;
 	fstat(fd, &st);
-	if (st.st_size < s->offset) {
+	if (st.st_size < s->offset || st.st_size - s->offset > MAX_READ) {   /* (or far ahead: its end is enough) */
 		close(fd);
 		g_clear_object(&s->monitor);
+		s->cleared = 0;
 		file_open(s);
 		return;
 	}
@@ -251,8 +293,7 @@ static void file_more(Source *s)
 		s->offset += n;
 	}
 	close(fd);
-	if (s->entries->len > from)
-		notify(s, from);
+	grew(s, from);
 }
 
 static void on_file_changed(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent e, Source *s)
@@ -286,6 +327,7 @@ static void file_read(GObject *o, GAsyncResult *res, gpointer u)
 	s->entries = g_steal_pointer(&r->entries);
 	s->partial = g_steal_pointer(&r->partial);
 	s->offset = r->offset;
+	s->tail = r->tail;
 	s->cleared = MIN(s->cleared, s->entries->len);
 	s->loaded = TRUE;
 	GFile *f = g_file_new_for_path(s->path);
@@ -357,8 +399,7 @@ static gboolean on_kmsg(gint fd, GIOCondition c, gpointer u)
 	Source *s = u;
 	guint from = s->entries->len;
 	kmsg_read(s);
-	if (s->entries->len > from)
-		notify(s, from);
+	grew(s, from);
 	return G_SOURCE_CONTINUE;
 }
 
@@ -413,8 +454,10 @@ static void helper_more(GObject *o, GAsyncResult *res, gpointer u)
 	add_lines(s->text, s->entries, s->partial, d, n);
 	g_bytes_unref(b);
 	s->loaded = TRUE;
-	if (s->entries->len > from || !from)
-		notify(s, from);
+	if (from)
+		grew(s, from);
+	else
+		notify(s, 0);
 	helper_next(s);
 }
 
@@ -512,5 +555,6 @@ void source_close(Source *s)
 	g_clear_pointer(&s->entries, g_array_unref);
 	g_clear_pointer(&s->partial, g_byte_array_unref);
 	s->offset = 0;
+	s->tail = FALSE;
 	s->loaded = FALSE;
 }
