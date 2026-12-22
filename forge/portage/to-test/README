@@ -18,3 +18,8 @@ x11-drivers/xf86-video-ati/0002-real-vram-test-option.patch: Option "RealVRAM", 
 set: the Radeon driver counts a 32 MB card's own memory, not its 128 MB PCI window. A test,
 not a fix. scripts/tests/gl/vram-look.py measures it before and after on a 32 MB Radeon
 (Mac mini, iBook G4), with no new driver.
+
+x11-drivers/xf86-video-nouveau/0002-keep-the-boot-screen.patch: the boot screen's last
+picture stays while X starts, as on the Radeons, where the NVIDIA driver blacks it until
+the login window is drawn. For every NVIDIA Mac; on top of the patch in patches/. With it
+in, Xorg.0.log says "The console's picture (1024x768) stays until something is drawn".

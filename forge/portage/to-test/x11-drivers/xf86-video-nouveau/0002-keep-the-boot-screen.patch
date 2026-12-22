@@ -1,0 +1,81 @@
+The boot screen's last picture stays while X starts
+
+g4-dm and the Setup Assistant start X with -background none, so that what the console showed
+stays until something is drawn. The Radeon and modesetting drivers do their part: they copy
+the console's picture into X's screen. This one cleared it, so on the NVIDIA Macs the screen
+went black there, until the login window had drawn its wallpaper. Now it's copied here too, as
+the server first starts, if it's the size and depth X's screen has; if not, black as before.
+Not on a GeForce 8 or later, whose screen the processor sees in tiles (no G4 has one).
+
+Compiled for the G4, not run on an NVIDIA chip. To try it: out of the package, or as the
+driver alone; Xorg.0.log then says "The console's picture (1024x768) stays until something is
+drawn". It belongs on top of 0001-gpu-pixmaps-for-compositing.patch.
+
+--- a/src/drmmode_display.c
++++ b/src/drmmode_display.c
+@@ -331,6 +331,57 @@
+ 	drmmode_crtc->dpms_mode = mode;
+ }
+ 
++/* Started with -background none, the X server leaves what the console showed (the boot
++ * screen's last picture) until a client draws something: it's copied here, as the server
++ * first starts, if it's the size and depth the screen will have. The Radeon driver does the
++ * same. (Not on a GeForce 8 or later, whose screen the processor sees in tiles.) (G4 Linux) */
++static Bool
++drmmode_fbcon_keep(ScreenPtr pScreen)
++{
++	ScrnInfoPtr pScrn = xf86ScreenToScrn(pScreen);
++	NVPtr pNv = NVPTR(pScrn);
++	xf86CrtcConfigPtr config = XF86_CRTC_CONFIG_PTR(pScrn);
++	const int cpp = pScrn->bitsPerPixel / 8;
++	struct nouveau_bo *bo = NULL;
++	drmModeFBPtr fb = NULL;
++	Bool kept = FALSE;
++	int fd = -1, i;
++
++	if (serverGeneration != 1 || !bgNoneRoot || pNv->Architecture >= NV_TESLA || pNv->ShadowPtr)
++		return FALSE;
++
++	for (i = 0; i < config->num_crtc && !fb; i++) {
++		drmmode_crtc_private_ptr crtc = config->crtc[i]->driver_private;
++
++		fd = crtc->drmmode->fd;
++		if (crtc->mode_crtc && crtc->mode_crtc->buffer_id)
++			fb = drmModeGetFB(fd, crtc->mode_crtc->buffer_id);
++	}
++	if (!fb)
++		return FALSE;
++
++	if (fb->handle && nouveau_bo_wrap(pNv->dev, fb->handle, &bo)) {
++		struct drm_gem_close done = { .handle = fb->handle };
++
++		drmIoctl(fd, DRM_IOCTL_GEM_CLOSE, &done);
++		bo = NULL;
++	}
++	if (bo && fb->width == pScrn->virtualX && fb->height == pScrn->virtualY &&
++	    fb->depth == pScrn->depth && fb->bpp == pScrn->bitsPerPixel &&
++	    bo->size >= (uint64_t)fb->pitch * fb->height &&
++	    !nouveau_bo_map(bo, NOUVEAU_BO_RD, pNv->client)) {
++		for (i = 0; i < pScrn->virtualY; i++)
++			memcpy((char *)pNv->scanout->map + i * pScrn->displayWidth * cpp,
++			       (char *)bo->map + i * fb->pitch, pScrn->virtualX * cpp);
++		kept = pScreen->canDoBGNoneRoot = TRUE;
++	}
++	xf86DrvMsg(pScrn->scrnIndex, X_INFO, "The console's picture (%ux%u) %s\n",
++		   fb->width, fb->height, kept ? "stays until something is drawn" : "can't be kept");
++	nouveau_bo_ref(NULL, &bo);
++	drmModeFreeFB(fb);
++	return kept;
++}
++
+ void
+ drmmode_fbcon_copy(ScreenPtr pScreen)
+ {
+@@ -339,6 +390,7 @@
+ 	if (nouveau_bo_map(pNv->scanout, NOUVEAU_BO_WR, pNv->client))
+ 		return;
+ 	memset(pNv->scanout->map, 0x00, pNv->scanout->size);
++	drmmode_fbcon_keep(pScreen);
+ }
+ 
+ static Bool
