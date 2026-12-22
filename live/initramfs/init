@@ -38,8 +38,10 @@ say() { [ "$quiet" = 1 ] || echo "g4linux: $*"; }
 # boot after boot, quiet or not ("/dev/sr0: Can't open blockdev", "ISOFS: Unable to
 # identify CD-ROM format"), a line a second while the drive got going. Opening the
 # drive with no disc ready fails without a word; so does a read of a disk that's there.
+# (true, never ":": that's a special built-in, and one whose redirection fails ends this
+# shell. It's the first program: the kernel panics.)
 iso() {
-	{ : < "$1"; } 2>/dev/null || return 1
+	{ true < "$1"; } 2>/dev/null || return 1
 	dd if="$1" bs=2048 skip=16 count=1 2>/dev/null | dd bs=1 skip=1 count=5 2>/dev/null | grep -q CD001
 }
 
@@ -47,7 +49,7 @@ iso() {
 # ISO 9660 ("ER" at the start of the disc: the kernel's HFS+ finds the volume through the
 # map). On a disk's partition: the volume itself, "H+" 1024 bytes in.
 hfs() {
-	{ : < "$1"; } 2>/dev/null || return 1
+	{ true < "$1"; } 2>/dev/null || return 1
 	case "$1" in
 	/dev/sr*) [ "$(dd if="$1" bs=512 count=1 2>/dev/null | dd bs=1 count=2 2>/dev/null)" = ER ] ;;
 	*) dd if="$1" bs=512 skip=2 count=1 2>/dev/null | dd bs=1 count=2 2>/dev/null | grep -qE '^H[+X]' ;;
