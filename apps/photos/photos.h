@@ -96,6 +96,7 @@ GPtrArray *db_albums(void);
 gint64 db_album_new(const char *name);
 void db_album_rename(gint64 id, const char *name);
 void db_album_delete(gint64 id);
+gint64 db_album_restore(gint64 id, const char *name, GArray *photos);
 void db_album_add(gint64 album, gint64 photo);
 void db_album_remove(gint64 album, gint64 photo);
 GArray *db_album_photos(gint64 album);       /* photo ids, in the album's order */

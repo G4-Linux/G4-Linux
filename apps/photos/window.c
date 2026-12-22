@@ -722,6 +722,8 @@ static char *trash_name_of(const char *path)
 	return best;
 }
 
+static void undo_forget(void);
+
 static gboolean ask(const char *title, const char *text, const char *yes)
 {
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", title);
@@ -804,6 +806,7 @@ static void delete_for_good(GPtrArray *these)
 						 : g_strdup_printf("Delete these %u photos for good?", these->len);
 	if (!ask(title, "They’re taken out of the Trash. This can’t be undone.", "Delete"))
 		return;
+	undo_forget();                       /* (their numbers can go to new photos) */
 	g_autofree char *info_dir = g_build_filename(g_get_user_data_dir(), "Trash", "info", NULL);
 	for (guint i = 0; i < these->len; i++) {
 		Photo *p = these->pdata[i];
@@ -895,9 +898,81 @@ static void on_new_album(GtkMenuItem *m, gpointer u)
 	new_album(GPOINTER_TO_INT(u));
 }
 
+/* Undo: albums as they were before each change to them, the newest last. */
+typedef struct {
+	char *what, *name;           /* name: the album was deleted, and was called this */
+	gint64 album;
+	GArray *photos;
+} Undo;
+static GPtrArray *undos;
+
+static void undo_free(gpointer d)
+{
+	Undo *u = d;
+	g_free(u->what);
+	g_free(u->name);
+	g_array_unref(u->photos);
+	g_free(u);
+}
+
+static void undo_ticks(void)
+{
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), "undo");
+	if (a)
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), undos && undos->len);
+}
+
+static void undo_forget(void)
+{
+	if (undos)
+		g_ptr_array_set_size(undos, 0);
+	undo_ticks();
+}
+
+static void changing(gint64 album, const char *deleted, const char *what)
+{
+	if (!undos)
+		undos = g_ptr_array_new_with_free_func(undo_free);
+	if (undos->len >= 20)
+		g_ptr_array_remove_index(undos, 0);
+	Undo *u = g_new0(Undo, 1);
+	u->what = g_strdup(what);
+	u->name = g_strdup(deleted);
+	u->album = album;
+	u->photos = db_album_photos(album);
+	g_ptr_array_add(undos, u);
+	undo_ticks();
+}
+
+static void a_undo(GSimpleAction *a, GVariant *v, gpointer d)
+{
+	(void)a; (void)v; (void)d;
+	if (!undos || !undos->len)
+		return;
+	Undo *u = undos->pdata[undos->len - 1];
+	gint64 now = db_album_restore(u->album, u->name, u->photos);
+	if (!now)
+		return;                      /* (said already; it can be tried again) */
+	for (guint i = 0; now != u->album && i + 1 < undos->len; i++) {
+		Undo *o = undos->pdata[i];
+		if (o->album == u->album)
+			o->album = now;
+	}
+	g_autofree char *m = g_strdup_printf("Undone: %s", u->what);
+	g_ptr_array_remove_index(undos, undos->len - 1);
+	undo_ticks();
+	rebuild_sidebar();
+	if (source == S_ALBUM)               /* (else the page stays where it was) */
+		show_source();
+	window_toast(m);
+}
+
 static void remove_from_album(void)
 {
 	g_autoptr(GPtrArray) t = targets();
+	if (!t->len)
+		return;
+	changing(album_id, NULL, "Remove from Album");
 	for (guint i = 0; i < t->len; i++)
 		db_album_remove(album_id, ((Photo *)t->pdata[i])->id);
 	rebuild_sidebar();
@@ -1268,7 +1343,10 @@ static void on_album_action(GtkMenuItem *m, gpointer u)
 				show_source();
 			}
 		}
-	} else if (ask("Delete this album?", "Its photos stay in your library.", "Delete Album")) {
+	} else {
+		changing(r->album, r->name, "Delete Album");
+		g_autofree char *m = g_strdup_printf("The album “%s” was deleted. Its photos stay in your library. To bring it back, choose Edit > Undo.", r->name);
+		window_toast(m);
 		db_album_delete(r->album);
 		if (source == S_ALBUM && album_id == r->album) {
 			source = S_LIBRARY;
@@ -1288,7 +1366,7 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	if (!r || r->src != S_ALBUM || r->album <= 0)
 		return FALSE;
 	GtkWidget *menu = gtk_menu_new();
-	const char *labels[] = {"Rename…", "Delete Album…"};
+	const char *labels[] = {"Rename…", "Delete Album"};
 	for (int i = 0; i < 2; i++) {
 		GtkWidget *m = gtk_menu_item_new_with_label(labels[i]);
 		g_signal_connect(m, "activate", G_CALLBACK(on_album_action), r);
@@ -1428,6 +1506,7 @@ static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
 }
 
 static const GActionEntry actions[] = {
+	{"undo", a_undo, NULL, NULL, NULL, {0}},
 	{"quit", a_quit, NULL, NULL, NULL, {0}}, {"close", a_quit, NULL, NULL, NULL, {0}},
 	{"new-album", a_new_album, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
 	{"info", a_info, NULL, NULL, NULL, {0}}, {"zoom", a_zoom, "i", NULL, NULL, {0}},
@@ -1442,6 +1521,7 @@ static const G4Menu menu[] = {
 	{"Play Slideshow", "app.do::slides", NULL}, {"Share in Mail", "app.do::mail", NULL}, {"-", NULL, NULL},
 	{"Close", "app.close", "<Primary>w"}, {"-", NULL, NULL}, {"Print…", "app.do::print", "<Primary>p"},
 	{"Edit", NULL, NULL},
+	{"Undo", "app.undo", "<Primary>z"}, {"-", NULL, NULL},
 	{"Cut", "app.cut", "<Primary>x"}, {"Copy", "app.copy", "<Primary>c"}, {"Paste", "app.paste", "<Primary>v"},
 	{"Delete Photo…", "app.do::delete", "BackSpace"}, {"Select All", "app.select-all", "<Primary>a"},
 	{"-", NULL, NULL}, {"Find", "app.find", "<Primary>f"},
@@ -1464,6 +1544,7 @@ static void menus_install(void)
 	done = TRUE;
 	g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), NULL);
 	g4_menus_set(app, menu, G_N_ELEMENTS(menu));
+	undo_ticks();
 	g_simple_action_set_state(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(app), "view")),
 				  g_variant_new_int32(pset.view));
 }

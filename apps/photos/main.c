@@ -259,6 +259,26 @@ static int self_test(void)
 			GArray *ids = db_album_photos(al);
 			g_autoptr(GPtrArray) albums = db_albums();
 			check(ids->len == 1 && albums->len == 1 && ((Album *)albums->pdata[0])->count == 1, "Albums: added once, counted");
+			gint64 other = ((Photo *)lib->pdata[1])->id;
+			db_album_add(al, other);
+			GArray *was = db_album_photos(al);
+			db_album_remove(al, first->id);
+			db_album_restore(al, NULL, was);
+			GArray *now = db_album_photos(al);
+			check(now->len == 2 && g_array_index(now, gint64, 0) == first->id && g_array_index(now, gint64, 1) == other,
+			      "Undo Remove from Album: back in its place");
+			g_array_unref(now);
+			db_album_delete(al);
+			gint64 newer = db_album_new("Newer");       /* (SQLite gives it the deleted one's number) */
+			gint64 again = db_album_restore(al, "Wallpapers", was);
+			now = db_album_photos(again);
+			GArray *none = db_album_photos(newer);
+			check(newer == al && again && again != newer && now->len == 2 && g_array_index(now, gint64, 0) == first->id && none->len == 0,
+			      "Undo Delete Album: all its photos, and not in the album made since");
+			g_array_unref(none);
+			g_array_unref(now);
+			g_array_unref(was);
+			db_album_delete(newer);
 			g_array_unref(ids);
 			db_set_deleted(first->id, "two.jpg", 5);
 			GPtrArray *gone = db_deleted();

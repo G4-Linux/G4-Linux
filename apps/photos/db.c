@@ -547,6 +547,57 @@ void db_album_delete(gint64 id)
 	run(main_db, "DELETE FROM albums WHERE id = ?1", id, 0, NULL);
 }
 
+/* Undo: an album's photos as they were, in their order (any put in since stay, after them). NAME: the
+ * album itself was deleted, and is made again; its number may have gone to another meanwhile, so the
+ * one it has now is returned (0: it couldn't be written, and nothing has changed). */
+gint64 db_album_restore(gint64 id, const char *name, GArray *photos)
+{
+	g_autoptr(GArray) since = name ? NULL : db_album_photos(id);
+	sqlite3_stmt *st;
+	gboolean ok = TRUE;
+	db_begin(main_db);
+	if (name) {
+		gboolean taken = FALSE;
+		if ((st = prep(main_db, "SELECT 1 FROM albums WHERE id = ?1"))) {
+			sqlite3_bind_int64(st, 1, id);
+			taken = sqlite3_step(st) == SQLITE_ROW;
+			sqlite3_finalize(st);
+		}
+		if ((st = prep(main_db, "INSERT INTO albums(id, name, created) VALUES(?1, ?2, ?3)"))) {
+			if (!taken)              /* (left out: SQLite gives it the next number) */
+				sqlite3_bind_int64(st, 1, id);
+			sqlite3_bind_text(st, 2, name, -1, SQLITE_TRANSIENT);
+			sqlite3_bind_int64(st, 3, g_get_real_time() / G_USEC_PER_SEC);
+		}
+		ok = change(main_db, st);
+		if (ok && taken)
+			id = sqlite3_last_insert_rowid(main_db->s);
+	} else if ((st = prep(main_db, "DELETE FROM album_photos WHERE album = ?1"))) {
+		sqlite3_bind_int64(st, 1, id);
+		ok = change(main_db, st);
+	}
+	gint64 pos = 0;
+	for (int k = 0; k < 2; k++) {
+		GArray *a = k ? since : photos;
+		for (guint i = 0; ok && a && i < a->len; i++) {
+			if (!(st = prep(main_db, "INSERT OR IGNORE INTO album_photos(album, photo, pos) SELECT ?1, id, ?3 FROM photos WHERE id = ?2"))) {
+				ok = FALSE;
+				break;
+			}
+			sqlite3_bind_int64(st, 1, id);
+			sqlite3_bind_int64(st, 2, g_array_index(a, gint64, i));
+			sqlite3_bind_int64(st, 3, ++pos);
+			ok = change(main_db, st);
+		}
+	}
+	if (ok && sqlite3_exec(main_db->s, "COMMIT", NULL, NULL, NULL) == SQLITE_OK)
+		return id;
+	if (ok)
+		not_saved(main_db, "COMMIT");
+	sqlite3_exec(main_db->s, "ROLLBACK", NULL, NULL, NULL);
+	return 0;
+}
+
 void db_album_add(gint64 album, gint64 photo)
 {
 	run(main_db, "INSERT OR IGNORE INTO album_photos(album, photo, pos)"
