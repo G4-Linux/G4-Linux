@@ -60,8 +60,22 @@ char *calc_to_region(const char *s)
 char *calc_from_region(const char *s)
 {
 	look();
-	if (!s || strcmp(dec, ","))
-		return g_strdup(s);
+	if (!s)
+		return NULL;
+	if (strcmp(dec, ",")) {
+		/* Switzerland's 1’234.5, and 1'234.5 as it's typed there: without its marks. (English commas: the engine's.) */
+		if (!strcmp(group, ","))
+			return g_strdup(s);
+		GString *o = g_string_new("");
+		for (const char *p = s; *p;) {
+			gsize n = g_str_has_prefix(p, group) ? strlen(group) : *p == '\'' ? 1 : 0;
+			if (n && p > s && g_ascii_isdigit(p[-1]) && g_ascii_isdigit(p[n]))
+				p += n;
+			else
+				g_string_append_c(o, *p++);
+		}
+		return g_string_free(o, FALSE);
+	}
 	const char *comma = strchr(s, ','), *point = strchr(s, '.');
 	if (comma && (strchr(comma + 1, ',') || (point && strrchr(s, '.') > comma)))
 		return g_strdup(s);                     /* 1,234,567 or 1,234.5: English */
@@ -91,7 +105,11 @@ int calc_region_test(void)
 	for (guint i = 0; i < G_N_ELEMENTS(de); i++) {
 		g_autofree char *a = calc_to_region(de[i].in), *b = calc_from_region(a);
 		gboolean here = !strcmp(calc_point_sign(), ",") && !strcmp(group, ".");
-		gboolean ok = here ? !strcmp(a, de[i].shown) && !strcmp(b, de[i].back) : strcmp(dec, ".") || !strcmp(a, de[i].in);
+		/* (New Zealand: as it was, both ways. Elsewhere at least the way back, where the point is a point.) */
+		gboolean ok = here ? !strcmp(a, de[i].shown) && !strcmp(b, de[i].back) 
+			      : strcmp(dec, ".") ? TRUE
+			      : !strcmp(group, ",") ? !strcmp(a, de[i].in) && !strcmp(b, de[i].in)
+						    : !strcmp(b, de[i].back);
 		if (!ok)
 			bad++, g_printerr("FAIL  region: %s -> %s -> %s\n", de[i].in, a, b);
 	}

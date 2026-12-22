@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${1:-/var/tmp}/g4tr.XXXXXX") || exit 1
 fail=0
 python3 "$here/tests/tool-test.py" || fail=1
-for l in en_NZ de_DE; do localedef -i $l -f UTF-8 "$T/$l.UTF-8" 2>/dev/null; done
+. "$here/tests/regions.sh"; regions "$T" en_NZ de_DE || exit
 cat > "$T/de.po" <<'PO'
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\nPlural-Forms: nplurals=2; plural=(n != 1);\n"

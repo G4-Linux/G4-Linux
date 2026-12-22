@@ -72,7 +72,8 @@ check "An empty disk and a USB stick: the Mac's own disk is chosen, not the stic
 stop
 
 # German: chosen on the first page, sent on, and what is agreed to stays as it is for g4-install.
-if locale -a 2>/dev/null | grep -qi '^de_DE' || [ -d "${LOCPATH:-/none}/de_DE.UTF-8" ]; then
+. "$REPO/languages/tests/regions.sh"
+if regions "$T/regions" en_NZ de_DE; then
 	: > "$FAKE_LOG"
 	FAKE_SCENARIO=macos-free FAKE_SPEED=.05 setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
 	page_is $LOG language 10; sleep 2; xdotool key Down Return; page_is $LOG intro; sleep .4
@@ -82,7 +83,7 @@ if locale -a 2>/dev/null | grep -qi '^de_DE' || [ -d "${LOCPATH:-/none}/de_DE.UT
 	check "...and CONFIRM is word for word as in English, with the disk's ID" grep -qx 'CONFIRM=free /dev/sda SER-sda:80026361856:1' "$FAKE_LOG"
 	stop
 else
-	echo "      (no German locale here: that part is left out)"
+	bad "German: not tested, its region can't be made here"
 fi
 
 # No catalogue on the disc: no question, and no way back to it.
@@ -107,7 +108,7 @@ print(i.idle)'
 FAKE_SCENARIO=blank FAKE_SPEED=1.5 setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
 page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
 xdotool key Return; page_is $LOG ready; xdotool key Return; sleep 1; xdotool key Tab Return
-page_is $LOG install 10; sleep 16; idle=$(xidle)
+check "Installing starts" page_is $LOG install 30; sleep 16; idle=$(xidle)
 check "Installing, left alone for 16 s: the screen is kept awake (idle ${idle} ms)" test "${idle:-99999}" -lt 8000
 page_is $LOG done 40
 stop

@@ -86,8 +86,14 @@ int main(int argc, char **argv)
 			printf("Calculator %s (g4-calculator), for G4 Linux\n", CALC_VERSION);
 			return 0;
 		}
-		if (!strcmp(argv[i], "--self-test"))
+		if (!strcmp(argv[i], "--self-test")) {
+			/* (a region this machine hasn't got would be tested in English) */
+			if (!setlocale(LC_ALL, "")) {
+				fprintf(stderr, "SKIPPED: this machine hasn't got the region asked for\n");
+				return 77;
+			}
 			return calc_self_test() | (calc_region_test() != 0);
+		}
 	}
 	/* WM_CLASS ("g4-calculator", "Calculator"): the menu bar calls it Calculator. */
 	g_set_prgname("g4-calculator");
