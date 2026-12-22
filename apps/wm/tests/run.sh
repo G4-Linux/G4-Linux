@@ -39,6 +39,12 @@ export G4_ROOT=$BR          # (g4-wm's dock.conf, icons and Applications: the bu
 <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>$BR/usr/share/fonts/inter</dir><cachedir>$T/fccache</cachedir></fontconfig>
 CONF
+# The fonts read once before any test is timed: a new scratch folder has no cache of them yet.
+case "${1:-}" in
+test|all|comp|shell|start) fc-match Inter > /dev/null 2>&1 ;;
+esac
+# No udisks: where the tests have a system bus with none on it, a file chooser waited 25 s for it.
+export GIO_USE_VOLUME_MONITOR=unix
 printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\ngtk-decoration-layout = close,minimize,maximize:\ngtk-enable-animations = false\n' > $T/config/gtk-3.0/settings.ini
 
 # Xvfb and g4-wm started here by hand: each in a process group of its own, its pid (its group) kept in
