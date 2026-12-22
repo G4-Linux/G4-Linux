@@ -1,0 +1,1 @@
+<!DOCTYPE rss [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;"><!ENTITY x SYSTEM "file:///etc/passwd">]><rss><channel><title>&c;&x;&eacute;&nbsp;</title><item><title>&c;</title><enclosure url="https://e.org/&c;" type="audio/x"/></item></channel></rss>

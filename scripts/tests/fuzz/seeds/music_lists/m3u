@@ -1,0 +1,5 @@
+#EXTM3U
+#EXTINF:12,A - B
+../a.mp3
+file:///b%20c.mp3
+c:\d\e.mp3

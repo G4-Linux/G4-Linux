@@ -22,9 +22,9 @@ spec() {
     archive_paths) echo "archive|gtk+-3.0 libarchive|macarc.c macdecomp.c|" ;;
     dav_reply) echo "dav|libsoup-3.0 libxml-2.0 gtk+-3.0|accounts.c|" ;;
     dav_merge) echo "dav|gtk+-3.0||" ;;
-    dav_names) echo "dav|libsoup-3.0 libxml-2.0 gtk+-3.0|http.c accounts.c|" ;;
+    dav_names) echo "dav|libsoup-3.0 libxml-2.0 gtk+-3.0|merge.c http.c accounts.c|" ;;
     contacts_vcard) echo "contacts|gtk+-3.0||-I$tree/apps/dav" ;;
-    calendar_ics) echo "calendar|gtk+-3.0 libical libsoup-3.0 libxml-2.0|settings.c time.c recur.c birthdays.c io.c ../dav/sync.c ../dav/http.c ../dav/accounts.c|-I$tree/apps/dav" ;;
+    calendar_ics) echo "calendar|gtk+-3.0 libical libsoup-3.0 libxml-2.0|settings.c time.c recur.c birthdays.c io.c ../dav/sync.c ../dav/merge.c ../dav/http.c ../dav/accounts.c|-I$tree/apps/dav" ;;
     books_epub) echo "books|gtk+-3.0 libarchive libxml-2.0||" ;;
     photos_exif) echo "photos|gtk+-3.0 sqlite3||" ;;
     dictionary_wn) echo "dictionary|gtk+-3.0||" ;;
@@ -37,8 +37,14 @@ spec() {
     today_weather) echo "today|gtk+-3.0 json-glib-1.0 libsoup-3.0||" ;;
     music_lists) echo "music|gtk+-3.0 json-glib-1.0 libsoup-3.0 taglib_c gstreamer-1.0 gstreamer-pbutils-1.0||" ;;
     shell_notes) echo "shell|gtk+-3.0||" ;;
+    podcast_feed|podcast_text) echo "podcasts|glib-2.0 json-glib-1.0 libxml-2.0|notes.c|" ;;
+    podcast_art) echo "podcasts|gtk+-3.0||" ;;
+    podcast_search) echo "podcasts|gtk+-3.0 json-glib-1.0 libsoup-3.0 libxml-2.0|feed.c notes.c|-no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-z,lazy" ;;
+    lathe_syntax|lathe_edit|lathe_text) echo "lathe|glib-2.0|buf.c syntax.c place.c json.c|" ;;
+    lathe_git) echo "lathe|glib-2.0|gitkeys.c|" ;;
+    lathe_doc) echo "lathe|gtk+-3.0||" ;;
     maps_search) echo "maps|gtk+-3.0 json-glib-1.0 libsoup-3.0||" ;;
-    maps_tiles) echo "maps|gtk+-3.0 json-glib-1.0 libsoup-3.0||" ;;
+    maps_tiles) echo "maps|gtk+-3.0 json-glib-1.0 libsoup-3.0|services.c|" ;;
     *) [ -f "$here/targets/$1.spec" ] && cat "$here/targets/$1.spec" || { echo "no such target: $1" >&2; exit 2; } ;;
   esac
 }

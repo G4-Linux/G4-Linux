@@ -7,6 +7,7 @@ import struct
 import sys
 import tarfile
 import zipfile
+import zlib
 
 here = os.path.dirname(os.path.abspath(__file__))
 out = sys.argv[1]
@@ -179,6 +180,7 @@ for name, blob in (('utf8', words.encode()), ('utf8-bom.txt', b'\xef\xbb\xbf' + 
                    ('utf16-odd', b'\xff\xfe' + 'one\n'.encode('utf-16-le') + b'x'),
                    ('utf16-half-pair', b'\xff\xfe' + 'one'.encode('utf-16-le') + b'\x3d\xd8')):
     put('text_doc', name, blob)
+    put('lathe_doc', name, blob)
 
 # ---- The shell: a window's icons ----
 icon = lambda w, h: struct.pack('<%dI' % (2 + w * h), w, h, *[0xff336699] * (w * h))
@@ -193,3 +195,27 @@ days = lambda t: ('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nRRULE:FREQ=MINUTE
     'BEGIN:VEVENT\r\nRECURRENCE-ID:%dT%02d%02d00Z\r\nSUMMARY:%s%d\r\nEND:VEVENT\r\n' % (20270101 + i // 1440, i // 60 % 24, i % 60, t, i)
     for i in range(1500)) + 'END:VCALENDAR\r\n').encode()
 put('dav_merge', 'many-days', b'\n%%\n'.join((days('a'), days('b'), days('a'))))
+
+# ---- Podcasts: artwork, ordinary, and one pixel wide ----
+def png(w, h, row):
+    chunk = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress((b'\0' + row * w) * h)) + chunk(b'IEND', b''))
+
+
+put('podcast_art', 'square.png', png(200, 200, b'\x33\x66\x99'))
+put('podcast_art', 'wide.png', png(300, 100, b'\x33\x66\x99'))
+put('podcast_art', 'thin.png', png(1, 6000, b'\x33\x66\x99'))
+put('podcast_art', 'flat.png', png(6000, 1, b'\x33\x66\x99'))
+put('podcast_art', 'too-big.png', png(6000, 5000, b'\0\0\0')[:400])
+put('podcast_art', 'one.gif', b'GIF89a\2\0\2\0\x80\0\0\xff\xff\xff\0\0\0,\0\0\0\0\2\0\2\0\0\2\2\x84Q\0;')
+
+# ---- The same thing thousands of times over: once slow, or too deep ----
+put('podcast_text', 'links-side-by-side', b'n' + b'http://(' * 9000)
+put('podcast_text', 'nested', b'n' + b'<b>' * 30000)
+put('podcast_text', 'nested-p', b'n' + b'<p><i>' * 15000)
+put('podcast_text', 'times', b'n' + b'1:11 <a href="http://a.b">x</a>' * 2500)
+put('podcast_text', 'deep-json', b'c{"chapters":' + b'[' * 50000)
+put('podcast_text', 'lists', b'n' + b'<ul>' * 9 + b'<li>' * 20000)
+put('today_weather', 'deep', b'[' * 60000)
+put('books_epub', 'one-word', b'\0<html><body><p>' + b'abcdefghij' * 6000 + b'</p>')

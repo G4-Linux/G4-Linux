@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:psc="http://podlove.org/simple-chapters">
+<channel><title>Kōrero &amp; Co</title><link>https://example.org/</link><itunes:author>Aroha</itunes:author><ttl>60</ttl>
+<description><![CDATA[<p>About <b>it</b></p>]]></description><image><url>https://example.org/a.jpg</url><title>x</title></image><itunes:image href="https://example.org/b.jpg?a=1&amp;b=2"/>
+<item><title>One &amp;amp; two</title><guid isPermaLink="false">g1</guid><pubDate>Tue, 22 Dec 2026 10:00:00 +1300</pubDate><itunes:duration>1:02:03</itunes:duration>
+<enclosure url="https://example.org/1.mp3" length="1234567" type="audio/mpeg"/><link>https://example.org/1</link><description>Short</description>
+<content:encoded><![CDATA[<h1>Notes</h1><p>At 12:34 <a href="https://example.org/x">x</a>]]>&nbsp;<![CDATA[</p>]]></content:encoded><itunes:image href="https://example.org/1.jpg"/>
+<podcast:chapters url="https://example.org/1.json" type="application/json+chapters"/><psc:chapters><psc:chapter start="0" title="A"/><psc:chapter start="00:01:00.5" title="B"/></psc:chapters></item>
+<item><title>Nothing to play</title></item>
+<item><enclosure url="http://example.org/2.m4a" type="audio/x-m4a"/><description><p>Unescaped <b>words</b></p></description></item>
+</channel></rss>
