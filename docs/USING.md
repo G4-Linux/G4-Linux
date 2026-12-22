@@ -170,6 +170,16 @@ Everything is on the disc and in the Applications folder:
   search plugins (Search plugins… ▸ Check for updates).
 - **Chat**: WeeChat for IRC. **MuPDF** for PDFs.
 
+## Mailboxes in Mail
+
+To make a mailbox of your own, choose **Mailbox ▸ New Mailbox…**, or right-click in the
+list of mailboxes; a mailbox can go inside another. The same menus rename and delete one.
+They change on your mail server too, so your other devices show the same. When a mailbox is
+deleted its messages move to the Trash (with Gmail they stay in All Mail).
+
+Drag messages from the list to a mailbox to move them there, or to the Trash to delete
+them. Command-Z puts them back.
+
 ## Spelling
 
 Mail, Notes, Stickies, Reminders, Calendar and Contacts check your spelling as you

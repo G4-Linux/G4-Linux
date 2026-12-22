@@ -159,6 +159,8 @@ static const char *CSS_COLOURS =
 	" .g4mail-aux button.default:not(:disabled) label { color: @g4_on_accent; }"
 	".g4mail-aux button.suggested-action:disabled label, .g4mail-aux button.default:disabled label { color: @g4_text_disabled; }"
 	".g4mail-aux label.problem { color: @g4_destructive; }"
+	".g4mail treeview.view:drop(active) { border: 2px solid @g4_accent; border-radius: 5px; }"
+	".g4mail.dragged { background-color: @g4_content; border: 1px solid mix(@g4_content, @g4_text, 0.3); }"
 	".g4mail .favbar { background-color: mix(@g4_toolbar_bottom, @g4_sidebar, 0.5); border-bottom: 1px solid @g4_toolbar_line; }"
 	".g4mail .favbar button label { color: @g4_text; }"
 	".g4mail .g4-toolbar button { color: @g4_glyph; }"

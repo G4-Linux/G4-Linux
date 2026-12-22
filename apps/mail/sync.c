@@ -27,14 +27,14 @@
 #define PREVIEW_UPTO 2000       /* previews for the newest messages of a big folder */
 #define PREVIEW_BYTES 900
 
-typedef enum { J_FOLDERS, J_SYNC, J_MORE, J_BODY, J_OPS, J_SEARCH, J_RECONNECT, J_STOP } JobKind;
+typedef enum { J_FOLDERS, J_SYNC, J_MORE, J_BODY, J_OPS, J_SEARCH, J_MAILBOX, J_RECONNECT, J_STOP } JobKind;
 
 typedef struct {
 	JobKind kind;
 	gint64 folder, msg;
 	gboolean full;
 	char *text;
-	guint serial;
+	guint serial;            /* (J_MAILBOX: what) */
 } Job;
 
 typedef struct Worker {
@@ -664,6 +664,27 @@ static void do_body(Worker *w, sqlite3 *db, gint64 msg)
 	folder_free(f);
 }
 
+static char *mailbox_prefix(sqlite3 *db, const char *acct)
+{
+	/* (some servers keep every mailbox under the Inbox) */
+	GPtrArray *all = store_folders(db, acct);
+	char *prefix = NULL;
+	for (guint i = 0; i < all->len; i++) {
+		Folder *f = all->pdata[i];
+		if (f->role == ROLE_INBOX || f->role == ROLE_OUTBOX)
+			continue;
+		if (f->delim && !g_ascii_strncasecmp(f->path, "INBOX", 5) && f->path[5] == f->delim) {
+			if (!prefix)
+				prefix = g_strdup_printf("INBOX%c", f->delim);
+		} else {
+			g_clear_pointer(&prefix, g_free);
+			break;
+		}
+	}
+	g_ptr_array_free(all, TRUE);
+	return prefix;
+}
+
 /* The account's mailbox for ROLE, made on the server if it has none (Trash, Drafts, Sent, Junk, Archive). */
 static Folder *role_folder(Worker *w, sqlite3 *db, int role, GError **err)
 {
@@ -684,22 +705,7 @@ static Folder *role_folder(Worker *w, sqlite3 *db, int role, GError **err)
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "This account has no such mailbox.");
 		return NULL;
 	}
-	/* (some servers keep every mailbox under the Inbox) */
-	GPtrArray *all = store_folders(db, w->a->id);
-	char *prefix = NULL;
-	for (guint i = 0; i < all->len; i++) {
-		Folder *f = all->pdata[i];
-		if (f->role == ROLE_INBOX || f->role == ROLE_OUTBOX)
-			continue;
-		if (f->delim && !g_ascii_strncasecmp(f->path, "INBOX", 5) && f->path[5] == f->delim) {
-			if (!prefix)
-				prefix = g_strdup_printf("INBOX%c", f->delim);
-		} else {
-			g_clear_pointer(&prefix, g_free);
-			break;
-		}
-	}
-	g_ptr_array_free(all, TRUE);
+	char *prefix = mailbox_prefix(db, w->a->id);
 	char *path = g_strconcat(prefix ? prefix : "", names[role], NULL);
 	g_free(prefix);
 	gboolean ok = imap_create(w->im, path, err);
@@ -1052,6 +1058,135 @@ static gboolean body_waiting(Worker *w)
 	return yes;
 }
 
+/* ---- Mailboxes made, renamed and deleted ---- */
+
+static gboolean say(GError **err, const char *text)
+{
+	g_set_error_literal(err, MAIL_ERROR, MAIL_ERR_PROTO, text);
+	return FALSE;
+}
+
+static gboolean has_inside(sqlite3 *db, Folder *f)
+{
+	GPtrArray *all = store_folders(db, f->account);
+	gboolean yes = FALSE;
+	gsize n = strlen(f->path);
+	for (guint i = 0; i < all->len && !yes && f->delim; i++) {
+		const char *p = ((Folder *)all->pdata[i])->path;
+		yes = !strncmp(p, f->path, n) && p[n] == f->delim;
+	}
+	g_ptr_array_free(all, TRUE);
+	return yes;
+}
+
+/* Everything in the mailbox F into the Trash; TRUE once the server says that it's empty. (By number, never "all of them":
+ * one that arrives meanwhile would go without having been moved.) */
+static gboolean empty_into_trash(Worker *w, sqlite3 *db, Folder *f, GError **err)
+{
+	Folder *trash = NULL;
+	gboolean empty = FALSE, ok = TRUE;
+	for (int i = 0; i < 4 && ok && !empty; i++) {
+		ImapSelected sel;
+		ok = imap_select(w->im, f->path, FALSE, &sel, err);
+		if (!ok || !sel.exists) {
+			empty = ok;
+			break;
+		}
+		if (!trash) {
+			trash = role_folder(w, db, ROLE_TRASH, err);
+			/* (which may have looked at other mailboxes) */
+			ok = trash && imap_select(w->im, f->path, FALSE, &sel, err);
+		}
+		GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+		ok = ok && imap_uid_search(w->im, "ALL", uids, err);
+		if (ok && uids->len) {
+			char *set = uidset_from_array((guint32 *)uids->data, uids->len);
+			ok = imap_move(w->im, set, trash->path, err);
+			g_free(set);
+		}
+		g_array_unref(uids);
+	}
+	if (trash)
+		push_sync(w, trash->id, FALSE);
+	folder_free(trash);
+	if (ok && !empty)
+		return say(err, "Messages keep arriving in it. Those it had are in the Trash.");
+	return ok;
+}
+
+static gboolean mailbox_do(Worker *w, sqlite3 *db, Job *j, gint64 *made, GError **err)
+{
+	Folder *f = j->folder ? store_folder(db, j->folder) : NULL;
+	char *name = j->text ? mutf7_encode(j->text) : NULL, *path = NULL;
+	gboolean ok = FALSE;
+	if (j->folder && !f) {
+		say(err, "The mailbox is no longer there.");
+	} else if (j->serial == MB_NEW) {
+		char *prefix = f ? g_strdup_printf("%s%c", f->path, f->delim ? f->delim : '/') : mailbox_prefix(db, w->a->id);
+		path = g_strconcat(prefix ? prefix : "", name, NULL);
+		g_free(prefix);
+		ok = imap_create(w->im, path, err);
+	} else if (f->role || j->folder == store_folder_role(db, w->a->id, ROLE_INBOX)) {
+		say(err, "Mail needs that mailbox.");
+	} else if (j->serial == MB_DELETE && has_inside(db, f)) {
+		say(err, "There are mailboxes inside it. Delete or move those first.");
+	} else if (j->serial == MB_DELETE && store_folder_unsent(db, f->id)) {
+		say(err, "A change to it hasn’t reached the server yet. Try again in a moment.");
+	} else {
+		/* (not while it's the one that's open there: some servers mind) */
+		ImapSelected sel;
+		ok = j->serial == MB_RENAME || (f->flags & FOLDER_NOSELECT) || imap_has(w->im, "X-GM-EXT-1") || empty_into_trash(w, db, f, err);
+		ok = ok && imap_select(w->im, "INBOX", TRUE, &sel, err);
+		if (ok && j->serial == MB_RENAME) {
+			const char *last = f->delim ? strrchr(f->path, f->delim) : NULL;
+			char *in = last ? g_strndup(f->path, last - f->path + 1) : g_strdup("");
+			path = g_strconcat(in, name, NULL);
+			g_free(in);
+			ok = imap_rename(w->im, f->path, path, err);
+			if (ok) {
+				store_begin(db);
+				store_folder_renamed(db, f, path);
+				store_commit(db);
+			}
+		} else if (ok) {
+			ok = imap_delete_folder(w->im, f->path, err);
+			if (ok) {
+				store_begin(db);
+				store_folder_deleted(db, f->id);
+				store_commit(db);
+			}
+		}
+	}
+	if (ok && w->im) {
+		do_folders(w, db);
+		Folder *n = path ? store_folder_by_path(db, w->a->id, path) : NULL;
+		if (n)
+			*made = n->id;
+		folder_free(n);
+	}
+	g_free(path);
+	g_free(name);
+	folder_free(f);
+	return ok;
+}
+
+static void do_mailbox(Worker *w, sqlite3 *db, Job *j)
+{
+	GError *e = NULL;
+	gint64 made = j->folder;
+	gboolean ok = w->im && mailbox_do(w, db, j, &made, &e);
+	Event *x = ev(w, EV_MAILBOX);
+	x->code = (int)j->serial;
+	x->folder = made;
+	if (!ok)
+		x->text = g_strdup(e ? e->message : w->blocked ? "Mail can’t connect to this account until its problem is fixed."
+							       : "Mail can’t reach the server just now. Nothing was changed.");
+	if (is_net(e))
+		drop(w);
+	g_clear_error(&e);
+	post(x);
+}
+
 static gpointer worker_main(gpointer p)
 {
 	Worker *w = p;
@@ -1105,6 +1240,8 @@ static gpointer worker_main(gpointer p)
 				post(x);
 				job_free(j);
 			} else {
+				if (j->kind == J_MAILBOX)
+					do_mailbox(w, db, j);   /* (says so) */
 				if (j->kind == J_SYNC) {
 					g_mutex_lock(&w->lock);
 					g_hash_table_remove(w->queued, &j->folder);
@@ -1123,6 +1260,8 @@ static gpointer worker_main(gpointer p)
 				if (body_waiting(w))
 					break;
 		if (!w->im) {
+			if (j->kind == J_MAILBOX)
+				do_mailbox(w, db, j);
 			if (j->kind == J_SYNC) {
 				g_mutex_lock(&w->lock);
 				g_hash_table_remove(w->queued, &j->folder);
@@ -1139,6 +1278,7 @@ static gpointer worker_main(gpointer p)
 		case J_BODY: do_body(w, db, j->msg); break;
 		case J_OPS: break;
 		case J_SEARCH: do_search(w, db, j); break;
+		case J_MAILBOX: do_mailbox(w, db, j); break;
 		case J_RECONNECT: case J_STOP: break;
 		}
 		job_free(j);
@@ -1455,6 +1595,20 @@ void sync_search(Account *a, gint64 folder, const char *text, guint serial)
 	j->folder = folder;
 	j->text = g_strdup(text);
 	j->serial = serial;
+	push(w, j, TRUE);
+}
+
+void sync_mailbox(Account *a, MailboxDo what, gint64 folder, const char *name)
+{
+	Worker *w = W(a);
+	if (!w)
+		return;
+	Job *j = g_new0(Job, 1);
+	j->kind = J_MAILBOX;
+	j->folder = folder;
+	j->text = g_strdup(name);
+	j->serial = what;
+	g_atomic_int_inc(&w->nudge);    /* (somebody's waiting: connect now) */
 	push(w, j, TRUE);
 }
 

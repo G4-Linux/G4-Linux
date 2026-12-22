@@ -1471,6 +1471,179 @@ static gboolean on_list_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	return FALSE;
 }
 
+static void add_class(GtkWidget *w, const char *c);
+
+/* ---- Messages dragged to a mailbox ---- */
+
+static const GtkTargetEntry DRAG[] = {{(char *)"application/x-g4mail-messages", GTK_TARGET_SAME_APP, 0}};
+static GArray *dragged;                 /* the messages on their way */
+static char *dragged_acct;              /* theirs, if they're all of one account */
+static double press_x, press_y;
+static gboolean may_drag;
+static GtkTreePath *press_kept;         /* pressed on one of several chosen: they stay chosen, until the button's let go there */
+
+static gboolean keep_chosen(GtkTreeSelection *s, GtkTreeModel *m, GtkTreePath *p, gboolean cur, gpointer u)
+{
+	(void)s; (void)m; (void)p; (void)cur; (void)u;
+	return press_kept == NULL;
+}
+
+static void drag_press(GtkWidget *w, GdkEventButton *e)
+{
+	GtkTreePath *p = NULL;
+	may_drag = FALSE;
+	if (e->button != 1 || !gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(w), (int)e->x, (int)e->y, &p, NULL, NULL, NULL))
+		return;
+	GtkTreeSelection *s = gtk_tree_view_get_selection(GTK_TREE_VIEW(w));
+	may_drag = !(e->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK));
+	press_x = e->x;
+	press_y = e->y;
+	if (may_drag && gtk_tree_selection_count_selected_rows(s) > 1 && gtk_tree_selection_path_is_selected(s, p))
+		press_kept = p;
+	else
+		gtk_tree_path_free(p);
+}
+
+static gboolean on_list_release(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	if (e->button != 1)
+		return FALSE;
+	may_drag = FALSE;
+	if (press_kept) {
+		/* (not dragged after all: a click, which chooses that one) */
+		GtkTreePath *p = press_kept;
+		press_kept = NULL;
+		gtk_tree_view_set_cursor(GTK_TREE_VIEW(w), p, NULL, FALSE);
+		gtk_tree_path_free(p);
+	}
+	return FALSE;
+}
+
+static gboolean on_list_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
+{
+	(void)u;
+	if (!may_drag || !(e->state & GDK_BUTTON1_MASK) || !gtk_drag_check_threshold(w, (int)press_x, (int)press_y, (int)e->x, (int)e->y))
+		return FALSE;
+	may_drag = FALSE;
+	g_clear_pointer(&press_kept, gtk_tree_path_free);
+	if (dragged)
+		g_array_unref(dragged);
+	dragged = selected_messages(TRUE);
+	g_clear_pointer(&dragged_acct, g_free);
+	if (!dragged->len || view.role == ROLE_OUTBOX)
+		return FALSE;
+	GPtrArray *gs = by_folder(dragged);
+	for (guint i = 0; i < gs->len; i++) {
+		Account *a = account_of_folder(((Group *)gs->pdata[i])->folder, NULL);
+		if (!i)
+			dragged_acct = g_strdup(a ? a->id : NULL);
+		else if (!a || g_strcmp0(a->id, dragged_acct))
+			g_clear_pointer(&dragged_acct, g_free);
+	}
+	groups_free(gs);
+	GtkTargetList *t = gtk_target_list_new(DRAG, G_N_ELEMENTS(DRAG));
+	gtk_drag_begin_with_coordinates(w, t, GDK_ACTION_MOVE, 1, (GdkEvent *)e, (int)press_x, (int)press_y);
+	gtk_target_list_unref(t);
+	return TRUE;
+}
+
+static void on_drag_begin(GtkWidget *w, GdkDragContext *c, gpointer u)
+{
+	(void)w;
+	(void)u;
+	GtkWidget *win = gtk_window_new(GTK_WINDOW_POPUP), *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	add_class(win, "g4mail");
+	add_class(win, "dragged");
+	char *n = dragged && dragged->len != 1 ? g_strdup_printf("%u messages", dragged->len) : g_strdup("1 message");
+	gtk_box_pack_start(GTK_BOX(box), icon_widget(IC_GET_MAIL, 18), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), gtk_label_new(n), FALSE, FALSE, 0);
+	gtk_container_set_border_width(GTK_CONTAINER(box), 6);
+	g_free(n);
+	gtk_container_add(GTK_CONTAINER(win), box);
+	gtk_widget_show_all(box);
+	gtk_drag_set_icon_widget(c, win, -12, -8);
+}
+
+/* May they go to the row at X, Y? Its mailbox, or (0) each account's own for *ROLE. */
+static gboolean drop_place(int x, int y, GtkTreePath **path, gint64 *folder, int *role)
+{
+	GtkTreeIter it;
+	int kind = 0;
+	char *key = NULL, *acct = NULL;
+	gint64 id = 0;
+	gboolean ok = FALSE;
+	*path = NULL;
+	if (!dragged || !dragged->len || !gtk_tree_view_get_dest_row_at_pos(GTK_TREE_VIEW(side_view), x, y, path, NULL) ||
+	    !gtk_tree_model_get_iter(GTK_TREE_MODEL(side_store), &it, *path))
+		return FALSE;
+	gtk_tree_model_get(GTK_TREE_MODEL(side_store), &it, S_KIND, &kind, S_KEY, &key, S_ACCT, &acct, S_ROLE, role, -1);
+	if (kind == K_ITEM && key && *role != ROLE_OUTBOX && *role != ROLE_DRAFTS && *role != ROLE_FLAGGED) {
+		if (g_str_has_prefix(key, "folder:")) {
+			id = g_ascii_strtoll(key + 7, NULL, 10);
+			ok = id && !g_strcmp0(acct, dragged_acct) && !(view.folders->len == 1 && in_view(id));
+		} else {
+			ok = *role && *role != view.role;
+		}
+	}
+	*folder = id;
+	g_free(key);
+	g_free(acct);
+	return ok;
+}
+
+static gboolean on_side_motion(GtkWidget *w, GdkDragContext *c, int x, int y, guint when, gpointer u)
+{
+	(void)u;
+	GtkTreePath *p = NULL;
+	gint64 f;
+	int role;
+	gboolean ok = drop_place(x, y, &p, &f, &role);
+	gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(w), ok ? p : NULL, GTK_TREE_VIEW_DROP_INTO_OR_AFTER);
+	gtk_tree_path_free(p);
+	/* near the top or the bottom, the list comes along */
+	GtkAdjustment *adj = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(w));
+	int h = gtk_widget_get_allocated_height(w), by = y < 24 ? -12 : y > h - 24 ? 12 : 0;
+	if (by)
+		gtk_adjustment_set_value(adj, gtk_adjustment_get_value(adj) + by);
+	gdk_drag_status(c, ok ? GDK_ACTION_MOVE : 0, when);
+	return TRUE;
+}
+
+static void on_side_leave(GtkWidget *w, GdkDragContext *c, guint when, gpointer u)
+{
+	(void)c; (void)when; (void)u;
+	gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(w), NULL, GTK_TREE_VIEW_DROP_INTO_OR_AFTER);
+}
+
+static gboolean on_side_drop(GtkWidget *w, GdkDragContext *c, int x, int y, guint when, gpointer u)
+{
+	(void)w;
+	(void)u;
+	GtkTreePath *p = NULL;
+	gint64 f = 0;
+	int role = 0;
+	gboolean ok = drop_place(x, y, &p, &f, &role);
+	gtk_tree_path_free(p);
+	gtk_drag_finish(c, ok, FALSE, when);
+	if (ok) {
+		GArray *ids = g_steal_pointer(&dragged);
+		/* (a mailbox with a part to play does it: the Trash deletes, Junk marks) */
+		take_away(ids, role == ROLE_TRASH || role == ROLE_JUNK || role == ROLE_INBOX ? 0 : f, role, role == ROLE_TRASH ? "Delete" : "Move");
+		g_array_unref(ids);
+	}
+	return TRUE;
+}
+
+static void on_drag_end(GtkWidget *w, GdkDragContext *c, gpointer u)
+{
+	(void)w; (void)c; (void)u;
+	if (dragged)
+		g_array_unref(dragged);
+	dragged = NULL;
+	gtk_tree_view_set_drag_dest_row(GTK_TREE_VIEW(side_view), NULL, GTK_TREE_VIEW_DROP_INTO_OR_AFTER);
+}
+
 static GtkWidget *mi(GtkWidget *menu, const char *label, void (*fn)(void))
 {
 	GtkWidget *it = gtk_menu_item_new_with_label(label);
@@ -1482,6 +1655,8 @@ static GtkWidget *mi(GtkWidget *menu, const char *label, void (*fn)(void))
 static gboolean on_list_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u;
+	if (e->type == GDK_BUTTON_PRESS)
+		drag_press(w, e);
 	if (e->type != GDK_BUTTON_PRESS || e->button != 3)
 		return FALSE;
 	GtkTreePath *p = NULL;
@@ -1610,10 +1785,61 @@ static gboolean find_key(GtkTreeModel *m, GtkTreeIter *parent, const char *key, 
 	return FALSE;
 }
 
+/* Where the sidebar was scrolled to, put back once it has its rows' heights again (before it's drawn). */
+static double side_want = -1;
+
+static void on_side_height(GtkAdjustment *a, gpointer u)
+{
+	(void)u;
+	double want = side_want;
+	if (want >= 0 && gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a) >= want) {
+		side_want = -1;
+		gtk_adjustment_set_value(a, want);
+	}
+}
+
+static gboolean side_settled(gpointer u)
+{
+	(void)u;
+	/* (shorter than it was: its end) */
+	if (side_want >= 0 && side_view)
+		gtk_adjustment_set_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(side_view)), side_want);
+	side_want = -1;
+	return G_SOURCE_REMOVE;
+}
+
+/* The rows closed by hand stay closed. */
+static gboolean note_closed(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, gpointer closed)
+{
+	char *key = NULL;
+	if (gtk_tree_model_iter_has_child(m, it) && !gtk_tree_view_row_expanded(GTK_TREE_VIEW(side_view), p)) {
+		gtk_tree_model_get(m, it, S_KEY, &key, -1);
+		if (key)
+			g_hash_table_add(closed, key);
+	}
+	return FALSE;
+}
+
+static gboolean close_again(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, gpointer closed)
+{
+	char *key = NULL;
+	gtk_tree_model_get(m, it, S_KEY, &key, -1);
+	if (key && g_hash_table_contains(closed, key))
+		gtk_tree_view_collapse_row(GTK_TREE_VIEW(side_view), p);
+	g_free(key);
+	return FALSE;
+}
+
 static void side_rebuild(void)
 {
 	side_updating = TRUE;
 	char *keep = g_strdup(view.key);
+	GHashTable *closed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	gtk_tree_model_foreach(GTK_TREE_MODEL(side_store), note_closed, closed);
+	if (side_want < 0) {
+		side_want = gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(side_view)));
+		g_idle_add_full(G_PRIORITY_LOW, side_settled, NULL, NULL);
+	}
 	gtk_tree_store_clear(side_store);
 	GPtrArray *all = store_folders(ui_db, NULL);
 	GtkTreeIter head, it, child;
@@ -1687,6 +1913,8 @@ static void side_rebuild(void)
 	}
 	g_ptr_array_free(all, TRUE);
 	gtk_tree_view_expand_all(GTK_TREE_VIEW(side_view));
+	gtk_tree_model_foreach(GTK_TREE_MODEL(side_store), close_again, closed);
+	g_hash_table_unref(closed);
 	/* the same row as before, chosen again */
 	GtkTreeIter found;
 	GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(side_view));
@@ -1807,6 +2035,284 @@ static gboolean side_selectable(GtkTreeSelection *s, GtkTreeModel *m, GtkTreePat
 	return kind == K_ITEM;
 }
 
+/* ---- Mailboxes: made, renamed, deleted ---- */
+
+/* One of the person's own (not the Inbox, Sent...: Mail needs those). */
+static Folder *own_folder(gint64 id)
+{
+	Folder *f = id ? store_folder(ui_db, id) : NULL;
+	if (f && f->role) {
+		folder_free(f);
+		f = NULL;
+	}
+	return f;
+}
+
+/* The one shown, if it's one of those. */
+static Folder *shown_folder(void)
+{
+	return view.folders && view.folders->len == 1 && !view.flagged ? own_folder(g_array_index(view.folders, gint64, 0)) : NULL;
+}
+
+typedef struct {
+	GtkWidget *name, *where, *ok, *why;
+	Folder *f;              /* the one renamed (NULL: a new one) */
+	GPtrArray *accts;       /* by the row in WHERE: Account*, */
+	GArray *in;             /* and the mailbox it goes into (0: none) */
+} BoxAsk;
+
+static void box_check(GtkWidget *w, gpointer data)
+{
+	(void)w;
+	BoxAsk *b = data;
+	char *n = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(b->name))));
+	int row = b->where ? gtk_combo_box_get_active(GTK_COMBO_BOX(b->where)) : 0;
+	const char *why = "";
+	Account *a = b->f ? account_by_id(b->f->account) : row >= 0 ? b->accts->pdata[row] : NULL;
+	GPtrArray *all = store_folders(ui_db, a ? a->id : "");
+	char delim = 0, *dir = NULL;
+	Folder *in = !b->f && row >= 0 ? store_folder(ui_db, g_array_index(b->in, gint64, row)) : NULL;
+	for (guint i = 0; i < all->len; i++)
+		if (((Folder *)all->pdata[i])->delim)
+			delim = ((Folder *)all->pdata[i])->delim;
+	if (b->f && delim && strrchr(b->f->path, delim))
+		dir = g_strndup(b->f->path, strrchr(b->f->path, delim) - b->f->path);
+	else if (in)
+		dir = g_strdup(in->path);
+	char *enc = mutf7_encode(n);
+	char *path = dir ? g_strdup_printf("%s%c%s", dir, delim, enc) : g_strdup(enc);
+	char with[64] = "";
+	gboolean ok = *n != 0;
+	if (delim && strchr(n, delim)) {
+		g_snprintf(with, sizeof with, "The server doesn’t allow “%c” in a name.", delim);
+		why = with;
+	}
+	for (guint i = 0; i < all->len && !*why; i++) {
+		Folder *f = all->pdata[i];
+		if ((!b->f || f->id != b->f->id) && !g_ascii_strcasecmp(f->path, path))
+			why = "There’s already a mailbox with that name there.";
+	}
+	gtk_label_set_text(GTK_LABEL(b->why), why);
+	gtk_widget_set_sensitive(b->ok, ok && !*why);
+	g_free(path);
+	g_free(enc);
+	g_free(dir);
+	g_free(n);
+	folder_free(in);
+	g_ptr_array_free(all, TRUE);
+}
+
+/* The sheet for a new mailbox (in ACCT, in the mailbox IN), or, with F, for another name. */
+static void box_sheet(Folder *f, const char *acct, gint64 in)
+{
+	BoxAsk b = {.f = f, .accts = g_ptr_array_new(), .in = g_array_new(FALSE, FALSE, sizeof(gint64))};
+	GtkWidget *d = gtk_dialog_new_with_buttons(f ? "Rename Mailbox" : "New Mailbox", main_window, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   "Cancel", GTK_RESPONSE_CANCEL, f ? "Rename" : "Create", GTK_RESPONSE_OK, NULL);
+	add_class(d, "g4mail-aux");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	gtk_window_set_resizable(GTK_WINDOW(d), FALSE);
+	b.ok = gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+	GtkWidget *g = gtk_grid_new();
+	gtk_grid_set_row_spacing(GTK_GRID(g), 10);
+	gtk_grid_set_column_spacing(GTK_GRID(g), 8);
+	gtk_container_set_border_width(GTK_CONTAINER(g), 18);
+	gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(d))), g);
+	int y = 0, chosen = -1;
+	if (!f) {
+		b.where = gtk_combo_box_text_new();
+		for (guint i = 0; i < accounts->len; i++) {
+			Account *a = accounts->pdata[i];
+			gint64 none = 0;
+			if (!a->enabled)
+				continue;
+			if (!g_strcmp0(a->id, acct))
+				chosen = (int)b.accts->len;
+			gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(b.where), a->desc);
+			g_ptr_array_add(b.accts, a);
+			g_array_append_val(b.in, none);
+			GPtrArray *all = store_folders(ui_db, a->id);
+			for (guint k = 0; k < all->len; k++) {
+				Folder *o = all->pdata[k];
+				if (o->role || !o->delim)
+					continue;
+				char *path = mutf7_decode(o->path);
+				/* (its place: “Personal ▸ Bills ▸ Power”) */
+				char sep[2] = {o->delim, 0};
+				char **parts = g_strsplit(path, sep, -1), *way = g_strjoinv(" ▸ ", parts);
+				char *t = g_strdup_printf("%s ▸ %s", a->desc, way);
+				if (o->id == in)
+					chosen = (int)b.accts->len;
+				gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(b.where), t);
+				g_ptr_array_add(b.accts, a);
+				g_array_append_val(b.in, o->id);
+				g_free(t);
+				g_free(way);
+				g_strfreev(parts);
+				g_free(path);
+			}
+			g_ptr_array_free(all, TRUE);
+		}
+		GtkWidget *l = gtk_label_new("Location:");
+		gtk_widget_set_halign(l, GTK_ALIGN_END);
+		gtk_grid_attach(GTK_GRID(g), l, 0, y, 1, 1);
+		gtk_grid_attach(GTK_GRID(g), b.where, 1, y++, 1, 1);
+	}
+	GtkWidget *l = gtk_label_new("Name:");
+	gtk_widget_set_halign(l, GTK_ALIGN_END);
+	b.name = gtk_entry_new();
+	gtk_entry_set_width_chars(GTK_ENTRY(b.name), 34);
+	gtk_entry_set_activates_default(GTK_ENTRY(b.name), TRUE);
+	if (f)
+		gtk_entry_set_text(GTK_ENTRY(b.name), f->name);
+	gtk_grid_attach(GTK_GRID(g), l, 0, y, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), b.name, 1, y++, 1, 1);
+	b.why = gtk_label_new("");
+	gtk_label_set_xalign(GTK_LABEL(b.why), 0);
+	add_class(b.why, "problem");
+	gtk_grid_attach(GTK_GRID(g), b.why, 1, y, 1, 1);
+	if (b.where) {
+		gtk_combo_box_set_active(GTK_COMBO_BOX(b.where), MAX(chosen, 0));
+		g_signal_connect(b.where, "changed", G_CALLBACK(box_check), &b);
+	}
+	g_signal_connect(b.name, "changed", G_CALLBACK(box_check), &b);
+	box_check(NULL, &b);
+	gtk_widget_show_all(d);
+	gtk_widget_grab_focus(b.name);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	char *n = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(b.name))));
+	int row = b.where ? gtk_combo_box_get_active(GTK_COMBO_BOX(b.where)) : 0;
+	gtk_widget_destroy(d);
+	if (r == GTK_RESPONSE_OK && *n) {
+		if (!f && row >= 0)
+			sync_mailbox(b.accts->pdata[row], MB_NEW, g_array_index(b.in, gint64, row), n);
+		else if (f && strcmp(n, f->name) && account_by_id(f->account))
+			sync_mailbox(account_by_id(f->account), MB_RENAME, f->id, n);
+	}
+	g_free(n);
+	g_ptr_array_free(b.accts, TRUE);
+	g_array_unref(b.in);
+}
+
+static void box_delete(Folder *f)
+{
+	Account *a = account_by_id(f->account);
+	if (!a)
+		return;
+	GtkWidget *d = gtk_message_dialog_new(main_window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+					      "Delete the mailbox “%s”?", f->name);
+	/* (in Gmail a mailbox is a label) */
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), store_folder_role(ui_db, a->id, ROLE_ALL)
+		? "It’s deleted from your mail server and your other devices too. Its messages are still in All Mail."
+		: "It’s deleted from your mail server and your other devices too. Its messages are moved to the Trash.");
+	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_OK, NULL);
+	add_class(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_OK), "destructive-action");
+	add_class(d, "g4mail-aux");
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_destroy(d);
+	if (r == GTK_RESPONSE_OK)
+		sync_mailbox(a, MB_DELETE, f->id, NULL);
+}
+
+static gint64 side_folder;              /* what the sidebar's menu is about: a mailbox, */
+static char *side_acct;                 /* or an account */
+
+static void act_new_mailbox(void)
+{
+	Folder *f = shown_folder();
+	box_sheet(NULL, f ? f->account : NULL, 0);
+	folder_free(f);
+}
+static void act_rename_mailbox(void)
+{
+	Folder *f = shown_folder();
+	if (f)
+		box_sheet(f, NULL, 0);
+	folder_free(f);
+}
+static void act_delete_mailbox(void)
+{
+	Folder *f = shown_folder();
+	if (f)
+		box_delete(f);
+	folder_free(f);
+}
+static void side_new(void) { box_sheet(NULL, side_acct, side_folder); }
+static void side_rename(void)
+{
+	Folder *f = own_folder(side_folder);
+	if (f)
+		box_sheet(f, NULL, 0);
+	folder_free(f);
+}
+static void side_delete(void)
+{
+	Folder *f = own_folder(side_folder);
+	if (f)
+		box_delete(f);
+	folder_free(f);
+}
+
+/* The steps that a mailbox was part of can't be undone without it. */
+static void steps_forget(GQueue *q, gint64 folder)
+{
+	for (GList *l = q->head; l;) {
+		GList *next = l->next;
+		Step *s = l->data;
+		for (guint i = s->parts->len; i--;) {
+			UndoPart *t = s->parts->pdata[i];
+			if (t->folder == folder || t->dest == folder)
+				g_ptr_array_remove_index(s->parts, i);
+		}
+		if (!s->parts->len) {
+			step_free(s);
+			g_queue_delete_link(q, l);
+		}
+		l = next;
+	}
+}
+
+static void select_key(const char *key);
+static void update_title(void);
+
+static void box_done(const Event *e)
+{
+	static const char *const what[] = {"The mailbox couldn’t be made.", "The mailbox couldn’t be renamed.", "The mailbox couldn’t be deleted."};
+	if (e->text) {
+		if (main_window)
+			message_dialog(main_window, GTK_MESSAGE_WARNING, what[CLAMP(e->code, 0, 2)], e->text);
+		return;
+	}
+	char *key = g_strdup_printf("folder:%" G_GINT64_FORMAT, e->folder);
+	if (e->code == MB_DELETE) {
+		steps_forget(&undo_steps, e->folder);
+		steps_forget(&redo_steps, e->folder);
+	}
+	if (main_window) {
+		side_rebuild();
+		if (e->code == MB_DELETE && !g_strcmp0(view.key, key)) {
+			select_key("role:1");
+		} else if (e->code == MB_RENAME && !g_strcmp0(view.key, key)) {
+			Folder *f = store_folder(ui_db, e->folder);
+			g_free(view.name);
+			view.name = g_strdup(f ? f->name : "");
+			folder_free(f);
+			update_title();
+		} else if (e->code == MB_NEW) {
+			select_key(key);
+			GtkTreeIter it;
+			if (find_key(GTK_TREE_MODEL(side_store), NULL, key, &it)) {
+				GtkTreePath *p = gtk_tree_model_get_path(GTK_TREE_MODEL(side_store), &it);
+				side_want = -1;
+				gtk_tree_view_expand_to_path(GTK_TREE_VIEW(side_view), p);
+				gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(side_view), p, NULL, FALSE, 0, 0);
+				gtk_tree_path_free(p);
+			}
+		}
+	}
+	g_free(key);
+}
+
 static gboolean on_side_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u;
@@ -1815,10 +2321,31 @@ static gboolean on_side_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 		return FALSE;
 	GtkTreeIter it;
 	int kind = 0;
-	char *acct = NULL;
+	char *acct = NULL, *key = NULL;
 	gtk_tree_model_get_iter(GTK_TREE_MODEL(side_store), &it, p);
-	gtk_tree_model_get(GTK_TREE_MODEL(side_store), &it, S_KIND, &kind, S_ACCT, &acct, -1);
+	gtk_tree_model_get(GTK_TREE_MODEL(side_store), &it, S_KIND, &kind, S_ACCT, &acct, S_KEY, &key, -1);
 	gtk_tree_path_free(p);
+	if (e->button == 3 && accounts->len) {
+		/* (the row under the pointer, not the one that's shown) */
+		Folder *f = key && g_str_has_prefix(key, "folder:") ? own_folder(g_ascii_strtoll(key + 7, NULL, 10)) : NULL;
+		side_folder = f ? f->id : 0;
+		g_free(side_acct);
+		side_acct = acct;
+		GtkWidget *m = gtk_menu_new();
+		add_class(m, "g4mail");
+		mi(m, "New Mailbox…", side_new);
+		if (f) {
+			mi(m, "Rename Mailbox…", side_rename);
+			mi(m, "Delete Mailbox…", side_delete);
+		}
+		gtk_widget_show_all(m);
+		gtk_menu_attach_to_widget(GTK_MENU(m), w, NULL);
+		gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e);
+		folder_free(f);
+		g_free(key);
+		return TRUE;
+	}
+	g_free(key);
 	Account *a = acct ? account_by_id(acct) : NULL;
 	g_free(acct);
 	/* an account's heading: its connection, and any problem */
@@ -2211,6 +2738,9 @@ void ui_event(Event *e)
 	case EV_NEW_MAIL:
 		notify_new_mail(a, e->ids);
 		break;
+	case EV_MAILBOX:
+		box_done(e);
+		break;
 	case EV_SEARCH:
 		if ((guint)e->code == search_serial && e->ids && e->ids->len) {
 			if (!search_hits)
@@ -2476,6 +3006,9 @@ ACTION(delete, act_delete)
 ACTION(undo, act_undo)
 ACTION(redo, act_redo)
 ACTION(mark_all_read, act_mark_all_read)
+ACTION(new_mailbox, act_new_mailbox)
+ACTION(rename_mailbox, act_rename_mailbox)
+ACTION(delete_mailbox, act_delete_mailbox)
 
 static void a_quit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; mail_quit(); }
 static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (main_window) gtk_widget_destroy(GTK_WIDGET(main_window)); }
@@ -2503,7 +3036,8 @@ static const GActionEntry win_actions[] = {
 	{"forward", a_forward, NULL, NULL, NULL, {0}}, {"junk", a_junk, NULL, NULL, NULL, {0}},
 	{"print", a_print, NULL, NULL, NULL, {0}},
 	{"archive", a_archive, NULL, NULL, NULL, {0}}, {"read", a_toggle_read, NULL, NULL, NULL, {0}},
-	{"flag", a_flag, NULL, NULL, NULL, {0}},
+	{"flag", a_flag, NULL, NULL, NULL, {0}}, {"new-mailbox", a_new_mailbox, NULL, NULL, NULL, {0}},
+	{"rename-mailbox", a_rename_mailbox, NULL, NULL, NULL, {0}}, {"delete-mailbox", a_delete_mailbox, NULL, NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
@@ -2532,6 +3066,8 @@ static const G4Menu menu[] = {
 	{"Mailbox", NULL, NULL},
 	{"Get All New Mail", "app.get-mail", "<Primary><Shift>n"}, {"-", NULL, NULL},
 	{"Mark All as Read", "win.mark-all-read", NULL}, {"-", NULL, NULL},
+	{"New Mailbox…", "win.new-mailbox", NULL}, {"Rename Mailbox…", "win.rename-mailbox", NULL},
+	{"Delete Mailbox…", "win.delete-mailbox", NULL}, {"-", NULL, NULL},
 	{"{Go To", NULL, NULL},
 	{"Inbox", "win.go::role:1", "<Primary>1"}, {"Sent", "win.go::role:3", "<Primary>2"},
 	{"Drafts", "win.go::role:2", "<Primary>3"},
@@ -2605,6 +3141,11 @@ static void menus_update(int selected)
 	set_enabled("reply-all", one);
 	set_enabled("forward", one);
 	set_enabled("mark-all-read", order && order->len);
+	Folder *own = shown_folder();
+	set_enabled("new-mailbox", accounts->len > 0);
+	set_enabled("rename-mailbox", own != NULL);
+	set_enabled("delete-mailbox", own != NULL);
+	folder_free(own);
 	const char *const move[][3] = {
 		{"Archive", "win.archive", "<Primary><Alt>a"},
 		{view.role == ROLE_JUNK ? "Not Junk" : "Move to Junk", "win.junk", "<Primary><Shift>j"},
@@ -2811,11 +3352,16 @@ GtkWindow *window_new(void)
 	gtk_tree_selection_set_select_function(ss, side_selectable, NULL, NULL);
 	g_signal_connect(ss, "changed", G_CALLBACK(on_side_selection), NULL);
 	g_signal_connect(side_view, "button-press-event", G_CALLBACK(on_side_button), NULL);
+	gtk_drag_dest_set(side_view, 0, DRAG, G_N_ELEMENTS(DRAG), GDK_ACTION_MOVE);
+	g_signal_connect(side_view, "drag-motion", G_CALLBACK(on_side_motion), NULL);
+	g_signal_connect(side_view, "drag-leave", G_CALLBACK(on_side_leave), NULL);
+	g_signal_connect(side_view, "drag-drop", G_CALLBACK(on_side_drop), NULL);
 	g_signal_connect(side_view, "focus-in-event", G_CALLBACK(on_focus_change), NULL);
 	g_signal_connect(side_view, "focus-out-event", G_CALLBACK(on_focus_change), NULL);
 	GtkWidget *sscroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sscroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(sscroll), side_view);
+	g_signal_connect(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(side_view)), "changed", G_CALLBACK(on_side_height), NULL);
 	gtk_box_pack_start(GTK_BOX(side_box), sscroll, TRUE, TRUE, 0);
 	status_btn = gtk_button_new();
 	gtk_button_set_relief(GTK_BUTTON(status_btn), GTK_RELIEF_NONE);
@@ -2872,6 +3418,11 @@ GtkWindow *window_new(void)
 	g_signal_connect(ls, "changed", G_CALLBACK(on_list_selection), list_view);
 	g_signal_connect(list_view, "key-press-event", G_CALLBACK(on_list_key), NULL);
 	g_signal_connect(list_view, "button-press-event", G_CALLBACK(on_list_button), NULL);
+	g_signal_connect(list_view, "button-release-event", G_CALLBACK(on_list_release), NULL);
+	g_signal_connect(list_view, "motion-notify-event", G_CALLBACK(on_list_motion), NULL);
+	g_signal_connect(list_view, "drag-begin", G_CALLBACK(on_drag_begin), NULL);
+	g_signal_connect(list_view, "drag-end", G_CALLBACK(on_drag_end), NULL);
+	gtk_tree_selection_set_select_function(ls, keep_chosen, NULL, NULL);
 	g_signal_connect(list_view, "focus-in-event", G_CALLBACK(on_focus_change), NULL);
 	g_signal_connect(list_view, "focus-out-event", G_CALLBACK(on_focus_change), NULL);
 	GtkWidget *lscroll = gtk_scrolled_window_new(NULL, NULL);

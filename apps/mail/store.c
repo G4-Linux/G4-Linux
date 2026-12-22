@@ -251,6 +251,12 @@ static gint64 ask1(sqlite3 *db, const char *sql, gint64 id)
 	return n;
 }
 
+gboolean store_folder_unsent(sqlite3 *db, gint64 id)
+{
+	return ask1(db, "SELECT COUNT(*) FROM msgs WHERE folder=? AND uid>=4026531840", id) ||
+	       ask1(db, "SELECT COUNT(*) FROM ops WHERE ?1 IN (folder, dest)", id);
+}
+
 /* A mailbox that wasn't in the server's list: gone? Only at the second look, a while after the first (a server in trouble
  * can leave some out), and not while there's something in it, or on its way there, that the server hasn't got. */
 #define A_WHILE 300
@@ -265,8 +271,49 @@ static gboolean is_gone(sqlite3 *db, gint64 id)
 		sqlite3_finalize(s);
 		return FALSE;
 	}
-	return since <= now - A_WHILE && !ask1(db, "SELECT COUNT(*) FROM msgs WHERE folder=? AND uid>=4026531840", id) &&
-	       !ask1(db, "SELECT COUNT(*) FROM ops WHERE ?1 IN (folder, dest)", id);
+	return since <= now - A_WHILE && !store_folder_unsent(db, id);
+}
+
+/* Its row, and its messages'. */
+void store_folder_deleted(sqlite3 *db, gint64 id)
+{
+	static const char *const sql[] = {"DELETE FROM missing WHERE folder=?", "DELETE FROM folders WHERE id=?"};
+	forget_folder(db, id, G_MAXINT64);
+	for (guint i = 0; i < G_N_ELEMENTS(sql); i++) {
+		sqlite3_stmt *d = prep(db, sql[i]);
+		sqlite3_bind_int64(d, 1, id);
+		run(d);
+		sqlite3_finalize(d);
+	}
+}
+
+gboolean store_folder_renamed(sqlite3 *db, const Folder *f, const char *path)
+{
+	/* (one of that name that's no longer on the server, or it couldn't have been called that) */
+	Folder *old = store_folder_by_path(db, f->account, path);
+	if (old && old->id != f->id)
+		store_folder_deleted(db, old->id);
+	folder_free(old);
+	char *in = f->delim ? g_strdup_printf("%s%c", f->path, f->delim) : NULL;
+	char *name = mutf7_decode(f->delim && strrchr(path, f->delim) ? strrchr(path, f->delim) + 1 : path);
+	sqlite3_stmt *s = prep(db, "UPDATE folders SET path=?1 || substr(path, length(?2) + 1) WHERE account=?3 AND "
+				   "(id=?4 OR (?5 IS NOT NULL AND substr(path, 1, length(?5))=?5))");
+	sqlite3_bind_text(s, 1, path, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(s, 2, f->path, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(s, 3, f->account, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 4, f->id);
+	if (in)
+		sqlite3_bind_text(s, 5, in, -1, SQLITE_TRANSIENT);
+	gboolean ok = sqlite3_step(s) == SQLITE_DONE;
+	sqlite3_finalize(s);
+	s = prep(db, "UPDATE folders SET name=? WHERE id=?");
+	sqlite3_bind_text(s, 1, name, -1, SQLITE_TRANSIENT);
+	sqlite3_bind_int64(s, 2, f->id);
+	run(s);
+	sqlite3_finalize(s);
+	g_free(name);
+	g_free(in);
+	return ok;
 }
 
 void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *list)
@@ -306,15 +353,10 @@ void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *list)
 		for (guint j = 0; j < list->len && !still; j++)
 			still = !strcmp(((ImapFolder *)list->pdata[j])->path, f->path);
 		gboolean gone = !still && is_gone(db, f->id);
-		if (still || gone) {
-			sqlite3_stmt *d = prep(db, "DELETE FROM missing WHERE folder=?");
-			sqlite3_bind_int64(d, 1, f->id);
-			run(d);
-			sqlite3_finalize(d);
-		}
 		if (gone) {
-			forget_folder(db, f->id, G_MAXINT64);
-			sqlite3_stmt *d = prep(db, "DELETE FROM folders WHERE id=?");
+			store_folder_deleted(db, f->id);
+		} else if (still) {
+			sqlite3_stmt *d = prep(db, "DELETE FROM missing WHERE folder=?");
 			sqlite3_bind_int64(d, 1, f->id);
 			run(d);
 			sqlite3_finalize(d);

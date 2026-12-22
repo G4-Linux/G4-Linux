@@ -416,6 +416,9 @@ Folder *store_folder(sqlite3 *db, gint64 id);
 Folder *store_folder_by_path(sqlite3 *db, const char *acct, const char *path);
 GPtrArray *store_folders(sqlite3 *db, const char *acct);      /* Folder*, sorted for the sidebar */
 gint64 store_folder_role(sqlite3 *db, const char *acct, int role);
+gboolean store_folder_renamed(sqlite3 *db, const Folder *f, const char *path);   /* and those inside it: their messages stay */
+void store_folder_deleted(sqlite3 *db, gint64 id);
+gboolean store_folder_unsent(sqlite3 *db, gint64 id);         /* something in it, or on its way, that the server hasn't got */
 void store_sync_folders(sqlite3 *db, const char *acct, GPtrArray *imap_folders);
 void store_folder_set_state(sqlite3 *db, gint64 id, gint64 uidvalidity, gint64 uidnext, gint64 modseq);
 void store_folder_set_counts(sqlite3 *db, gint64 id, int unseen, int total);
@@ -497,7 +500,7 @@ void store_set_gone(sqlite3 *db, gint64 folder, const guint32 *uids, guint n, gb
 /* ---- sync.c ---- */
 typedef enum {
 	EV_STATUS, EV_FOLDERS, EV_FOLDER_CHANGED, EV_BODY, EV_ERROR, EV_CERT, EV_NEW_MAIL,
-	EV_SEARCH, EV_ONLINE, EV_SENT,
+	EV_SEARCH, EV_ONLINE, EV_SENT, EV_MAILBOX,
 } EventKind;
 
 typedef struct {
@@ -507,7 +510,7 @@ typedef struct {
 	GBytes *bytes;
 	GArray *ids;           /* gint64 */
 	char *text;
-	int code;              /* MAIL_ERR_...; EV_SENT: -1, sent */
+	int code;              /* MAIL_ERR_...; EV_SENT: -1, sent; EV_MAILBOX: a MailboxDo (text: why it couldn't be) */
 	CertInfo *cert;
 } Event;
 void event_free(Event *e);
@@ -528,6 +531,10 @@ gboolean sync_save_draft(Account *a, const char *key, GBytes *msg);
 void sync_discard_uid(Account *a, gint64 folder, guint32 uid);
 void sync_discard_draft(Account *a, const char *key, gint64 folder, guint32 uid);
 void sync_search(Account *a, gint64 folder, const char *text, guint serial);
+/* A mailbox made (NAME, in FOLDER or, 0, beside the others), renamed or deleted, on the server first: EV_MAILBOX says how
+ * it went. Nobody's messages are deleted with it: they go into the Trash (a Gmail label's are still in All Mail). */
+typedef enum { MB_NEW, MB_RENAME, MB_DELETE } MailboxDo;
+void sync_mailbox(Account *a, MailboxDo what, gint64 folder, const char *name);
 gboolean sync_send(Account *a, GPtrArray *rcpts, GBytes *msg, gint64 orig, int orig_flag);
 void sync_send_waiting(Account *a);
 gboolean sync_sending(void);

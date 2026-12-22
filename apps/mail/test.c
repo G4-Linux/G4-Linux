@@ -11,6 +11,7 @@
  *   mail-test queue PORT add TO SUBJECT | run SECONDS     (mail-faults.sh kills these)
  *   mail-test ops HOST PORT SMTPPORT USER   changes, drafts and sending with the network away, then back
  *                                       (USER's own mailbox: what it adds, it takes away)
+ *   mail-test boxes HOST PORT USER      mailboxes made, renamed and deleted
  *   mail-test idle HOST PORT USER SECONDS   the worker waits; a delivery must arrive
  *   mail-test autoconfig EMAIL          find the settings
  *   mail-test apppw HOST                against scripts/tests/mail-fake-provider.py: Gmail's
@@ -36,6 +37,7 @@ static int fails, passes;
 		if (cond) passes++; \
 		else { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } \
 	} while (0)
+#define SAID(t) ((t) ? (t) : "nothing said")
 #define SAME(got, want) CHECK(!g_strcmp0((got), (want)), "got [%s] want [%s]", (got) ? (got) : "(null)", (want))
 
 /* ---- Stand-ins for the window ---- */
@@ -1923,6 +1925,105 @@ static int t_mailboxes(void)
 	return fails ? 1 : 0;
 }
 
+/* ---- Mailboxes made, renamed and deleted ---- */
+
+/* Done, and what was said: NULL, it went well. */
+static char *box(Account *a, MailboxDo what, gint64 folder, const char *name, gint64 *id)
+{
+	sync_mailbox(a, what, folder, name);
+	Event *x = wait_event(40, EV_MAILBOX);
+	if (x) {
+		char *t = g_strdup(x->text);
+		if (id)
+			*id = x->folder;
+		event_free(x);
+		return t;
+	}
+	return g_strdup("(nothing was heard)");
+}
+
+static guint on_server(Imap *im, const char *path)
+{
+	ImapSelected sel;
+	return imap_select(im, path, TRUE, &sel, NULL) ? sel.exists : G_MAXUINT;
+}
+
+static int t_boxes(int argc, char **argv)
+{
+	if (argc < 5)
+		return 2;
+	Account *a = test_account(3, argv + 2, 0);
+	ui_db = store_open();
+	Imap *im = look(a, atoi(argv[3]));
+	if (!im)
+		return 1;
+	guint trash0 = on_server(im, "Trash");
+	if (trash0 == G_MAXUINT)
+		trash0 = 0;
+	sync_start(a);
+	char *top = g_strdup_printf("Whānau %x", g_random_int()), *renamed = g_strdup_printf("%s & co", top), *t;
+	gint64 id = 0, in = 0, same = 0;
+	t = box(a, MB_NEW, 0, top, &id);
+	Folder *f = store_folder(ui_db, id);
+	CHECK(!t && f && !strcmp(f->name, top), "made, with a macron: %s", SAID(t));
+	if (!f)
+		return 1;
+	char *path = mutf7_encode(top), *p2 = mutf7_encode(renamed), *was = g_strdup_printf("%s%cBills", path, f->delim), *now = g_strdup_printf("%s%cBills", p2, f->delim);
+	CHECK(on_server(im, path) == 0, "it's on the server");
+	t = box(a, MB_NEW, 0, top, NULL);
+	CHECK(t && *t, "a second one of that name: refused, and why: %s", SAID(t));
+	t = box(a, MB_NEW, id, "Bills", &in);
+	CHECK(!t && on_server(im, was) == 0, "one inside it: %s", SAID(t));
+	guint32 uid;
+	for (int i = 0; i < 3; i++) {
+		GBytes *b = test_message(a, "a bill", "mere@example.org", NULL, "Kia ora.\n", FALSE, NULL, NULL);
+		CHECK(imap_append(im, was, 0, b, &uid, NULL), "a message put there");
+		g_bytes_unref(b);
+	}
+	sync_open_folder(a, in);
+	Msg *m = NULL;
+	for (int i = 0; i < 500 && !(m = here(in, "a bill", FALSE)); i++) {
+		g_main_context_iteration(NULL, FALSE);
+		g_usleep(20000);
+	}
+	CHECK(m, "the messages came");
+	t = box(a, MB_RENAME, id, renamed, &same);
+	f = store_folder(ui_db, in);
+	CHECK(!t && same == id && f && !strcmp(f->path, now), "renamed, with the one inside: %s", SAID(t));
+	CHECK(m && store_msg(ui_db, m->id) && on_server(im, now) == 3 && on_server(im, was) == G_MAXUINT, "its messages needn't come again");
+	t = box(a, MB_RENAME, store_folder_role(ui_db, a->id, ROLE_INBOX), "Post", NULL);
+	CHECK(t && on_server(im, "INBOX") != G_MAXUINT, "never the Inbox: %s", SAID(t));
+	t = box(a, MB_DELETE, id, NULL, NULL);
+	CHECK(t && on_server(im, now) == 3, "not with one inside it: %s", SAID(t));
+	t = box(a, MB_DELETE, in, NULL, NULL);
+	CHECK(!t && on_server(im, now) == G_MAXUINT && !store_folder(ui_db, in), "deleted: %s", SAID(t));
+	CHECK(on_server(im, "Trash") == trash0 + 3, "its messages are in the Trash (%u, then %u)", trash0, on_server(im, "Trash"));
+	t = box(a, MB_DELETE, in, NULL, NULL);
+	CHECK(t && *t, "one that isn't there: %s", SAID(t));
+	t = box(a, MB_DELETE, id, NULL, NULL);
+	CHECK(!t && on_server(im, p2) == G_MAXUINT, "and an empty one: %s", SAID(t));
+	/* what this put in the Trash goes */
+	GArray *mine = g_array_new(FALSE, FALSE, sizeof(guint32));
+	ImapSelected sel;
+	if (imap_select(im, "Trash", FALSE, &sel, NULL) && imap_uid_search(im, "SUBJECT \"a bill\"", mine, NULL) && mine->len) {
+		char *set = uidset_from_array((guint32 *)mine->data, mine->len);
+		imap_expunge_uids(im, set, NULL);
+		g_free(set);
+	}
+	sync_stop(a);
+	/* no network */
+	Account *b = test_account(3, argv + 2, 0);
+	b->id = g_strdup("away");
+	b->imap_port = 1;
+	sync_start(b);
+	t = box(b, MB_NEW, 0, "Nowhere", NULL);
+	CHECK(t && strstr(t, "reach the server"), "no network: said (%s)", SAID(t));
+	sync_stop(b);
+	imap_close(im);
+	printf("boxes: %d passed, %d failed\n", passes, fails);
+	return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	mail_debug = g_getenv("G4_MAIL_DEBUG") != NULL;
@@ -1954,6 +2055,8 @@ int main(int argc, char **argv)
 		r = t_faults(argc, argv);
 	} else if (!strcmp(what, "queue") && argc >= 4) {
 		r = t_queue(argc, argv);
+	} else if (!strcmp(what, "boxes")) {
+		r = t_boxes(argc, argv);
 	} else if (!strcmp(what, "ops")) {
 		r = t_ops(argc, argv);
 	} else if (!strcmp(what, "idle") && argc >= 4) {

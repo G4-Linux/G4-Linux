@@ -97,6 +97,15 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
 - **Tests:** scripts/tests/mail-app-password.sh test runs `mail-test oauth` (43 checks) and
   `mail-test oauth-off` (4). The window's sheets are in out/mail/oauth-*.png.
 
+## Mailboxes made, renamed and deleted (2026-12-22)
+
+- `sync_mailbox()` queues J_MAILBOX; the server is asked first, and EV_MAILBOX says how it went (its text: why not).
+- Renaming changes the path here too, with those inside it (`store_folder_renamed`): ids, messages and waiting moves stay.
+- Deleting moves the messages to the Trash by UID and deletes only once the server says the mailbox is empty. Refused with
+  a mailbox inside it, or with a change to it still to be sent. On Gmail (X-GM-EXT-1) only the label goes.
+- Dragging: the list keeps several chosen messages chosen until the button is let go; one account's own mailboxes only.
+- `mail-test boxes HOST PORT USER` (password in G4_MAIL_TEST_PASSWORD) runs it against a test server. Not tested: Gmail.
+
 ## Bugs found and fixed while testing
 - Unpadded base64 lost its end.
 - UTF-16 with no BOM was read in the host's byte order.
