@@ -13,12 +13,12 @@ typedef struct { guint8 *d; gsize n; gboolean le; } JmTiff;
 
 static inline guint jm16(const JmTiff *t, gsize p)
 {
-	return p + 2 > t->n ? 0 : t->le ? t->d[p] | t->d[p + 1] << 8 : t->d[p] << 8 | t->d[p + 1];
+	return t->n < 2 || p > t->n - 2 ? 0 : t->le ? t->d[p] | t->d[p + 1] << 8 : t->d[p] << 8 | t->d[p + 1];
 }
 
 static inline guint32 jm32(const JmTiff *t, gsize p)
 {
-	if (p + 4 > t->n)
+	if (t->n < 4 || p > t->n - 4)   /* (p + 4 can come round to 0 in 32 bits) */
 		return 0;
 	guint32 a = t->d[p], b = t->d[p + 1], c = t->d[p + 2], d = t->d[p + 3];
 	return t->le ? a | b << 8 | c << 16 | d << 24 : a << 24 | b << 16 | c << 8 | d;
@@ -31,6 +31,8 @@ static inline void jm_tidy(guint8 *d, gsize n)
 		return;
 	gsize ifd = jm32(&t, 4);
 	guint count = jm16(&t, ifd);
+	if (ifd > n)
+		return;
 	for (guint k = 0; k < count && ifd + 2 + (gsize)k * 12 + 12 <= n; k++) {
 		gsize e = ifd + 2 + (gsize)k * 12;
 		if (jm16(&t, e) == 0x0112) {
@@ -39,7 +41,7 @@ static inline void jm_tidy(guint8 *d, gsize n)
 		}
 	}
 	gsize next = ifd + 2 + (gsize)count * 12, two = jm32(&t, next);
-	if (next + 4 > n || !two)
+	if (next > n - 4 || !two || two > n)
 		return;
 	memset(d + next, 0, 4);                 /* no second picture */
 	gsize at = 0, len = 0;
