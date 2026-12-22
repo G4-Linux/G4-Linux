@@ -307,9 +307,11 @@ static void say_error(const char *title, const char *text)
 	gtk_widget_destroy(d);
 }
 
+enum why { SHOW, COPY, CHANGE };
+
 /* The selected row's password, after the login password (or, for Wi-Fi, an
  * administrator's, which polkit asks for). A new string the caller frees with free_pw. */
-static char *fetch_secret(const char *why)
+static char *fetch_secret(enum why why)
 {
 	GtkTreeIter it;
 	if (!selected(&it))
@@ -334,8 +336,15 @@ static char *fetch_secret(const char *why)
 		out[strcspn(out, "\n")] = 0;
 		return out;
 	}
-	g_autofree char *text = g_strdup_printf("Passwords wants to %s %s “%s”. Enter your login password to allow it.", why,
-						    !g_strcmp0(kind, "note") ? "the note" : "the password for", name);
+	/* (Whole sentences: other languages put these words in another order.) */
+	gboolean note = !g_strcmp0(kind, "note");
+	g_autofree char *text =
+		why == COPY && note ? g_strdup_printf("Passwords wants to copy the note “%s”. Enter your login password to allow it.", name) :
+		why == COPY ? g_strdup_printf("Passwords wants to copy the password for “%s”. Enter your login password to allow it.", name) :
+		why == CHANGE && note ? g_strdup_printf("Passwords wants to open the note “%s”. Enter your login password to allow it.", name) :
+		why == CHANGE ? g_strdup_printf("Passwords wants to change the password for “%s”. Enter your login password to allow it.", name) :
+		note ? g_strdup_printf("Passwords wants to show the note “%s”. Enter your login password to allow it.", name) :
+		g_strdup_printf("Passwords wants to show the password for “%s”. Enter your login password to allow it.", name);
 	char *pw = ask_password("Enter your login password", text, "Allow");
 	if (!pw)
 		return NULL;
@@ -393,7 +402,7 @@ static void on_show(GtkToggleButton *b, gpointer u)
 		forget_shown();
 		return;
 	}
-	char *s = fetch_secret("show");
+	char *s = fetch_secret(SHOW);
 	if (!s) {
 		forget_shown();
 		return;
@@ -429,7 +438,7 @@ static gboolean clip_expire(gpointer u)
 
 static void copy_password(void)
 {
-	char *s = fetch_secret("copy");
+	char *s = fetch_secret(COPY);
 	if (!s)
 		return;
 	gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), s, -1);
@@ -767,7 +776,7 @@ static void change_selected(void)
 			   C_NAME, &name, C_ACCOUNT, &account, -1);
 	if (!strcmp(kind, "wifi"))
 		return;              /* (iwd's: joined again with the new one) */
-	char *secret = fetch_secret(!strcmp(kind, "note") ? "open" : "change");
+	char *secret = fetch_secret(CHANGE);
 	if (!secret)
 		return;
 	if (unlocked_now())
