@@ -9,8 +9,8 @@
 # (G4_SOURCES: the profile's profile.bashrc), and forge/overlay.sh --sums makes the archives again from this tree.
 #   - a package made from sources in this tree: its archive is the one the tree makes now;
 #   - any package of our overlay: it's the newest version there (not Gentoo's older one of the same name), and its
-#     ebuild is that file; and where it kept checksums, its downloads are the Manifest's and its ebuild's extra
-#     files are the overlay's;
+#     ebuild is that file, its comments apart: nothing is made from those; and where it kept checksums, its
+#     downloads are the Manifest's and its ebuild's extra files are the overlay's;
 #   - a package we patch (forge/portage/patches): it was built with every patch there is now, and no other. By the
 #     patches' names: Portage keeps a checksum of each whole file, which a word in its description changes too.
 # Prints a line for each that isn't, with its name and why, and exits 1 if there were any.
@@ -29,6 +29,7 @@ bad() {   # bad PACKAGE WHY
   wrong=$((wrong + 1))
   if [ -n "$NAMES" ]; then echo "$1"; else echo "$1: $2"; fi
 }
+code() { grep -vE '^[[:space:]]*(#([^!]|$)|$)' "$1"; }      # an ebuild without comments and empty lines (#! may begin a script it writes)
 for repo in "$SYS"/var/db/pkg/*/*/repository; do
   d="${repo%/repository}"; pf="${d##*/}"; cat="$(basename "$(dirname "$d")")"
   [ -d "$ROOT/overlay/$cat" ] || [ "$(cat "$repo")" = g4linux ] || continue
@@ -48,7 +49,7 @@ for repo in "$SYS"/var/db/pkg/*/*/repository; do
   esac
   if [ -z "$newest" ]; then bad "$pkg" "$pf isn't in overlay/ any more"; continue; fi
   if [ "$newest" != "$pf" ]; then bad "$pkg" "$pf is installed, $newest is the newest"; continue; fi
-  if ! cmp -s "$d/$pf.ebuild" "$o/$pf.ebuild"; then bad "$pkg" "$pf was made by another ebuild than overlay/$pkg/$pf.ebuild is now"; continue; fi
+  if ! cmp -s <(code "$d/$pf.ebuild") <(code "$o/$pf.ebuild"); then bad "$pkg" "$pf was made by another ebuild than overlay/$pkg/$pf.ebuild is now"; continue; fi
   ours="$(awk -v p="$pkg" '$1 == p { print $3 }' <<<"$sums")"
   has="$(cat "$d/G4_SOURCES" 2>/dev/null)"
   if [ -n "$ours" ]; then
