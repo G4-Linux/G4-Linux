@@ -34,8 +34,10 @@ typedef struct {
 	GtkWidget *appmenu;          /* its own menu with the shell's items (a GtkMenu), if it has one */
 	GMenuModel *model, *appmodel;  /* the program's (over the bus) */
 	GMenu *mirror, *appmerged;     /* ...with the shell's items joined in: what's shown */
+	GMenuModel *window;            /* its own Window menu, if it has one... */
+	GMenu *joined;                 /* ...with the shell's items (gm_join) */
 	GActionGroup *app, *wact;
-	gulong changed, appchanged;
+	gulong changed, appchanged, windowchanged;
 } GMenus;
 
 static GHashTable *gm_windows;      /* Window -> GMenus */
@@ -44,6 +46,7 @@ static GtkWidget *gm_go, *gm_window, *gm_help, *gm_programs, *gm_default_appmenu
 static GMenus *gm_shown;
 static GSimpleActionGroup *gm_shell;  /* "shell.": the shell's own items in programs' menus */
 static GMenu *gm_window_items;        /* Minimise, Zoom, Close; the windows; the desktops */
+static GMenu *gm_window_parts[3];     /* (those three, each made again as a menu opens) */
 static GMenu *gm_help_items;          /* NAME Help; the guide, its keyboard shortcuts */
 static GMenu *gm_app_items;           /* Hide NAME, Hide Others, Show All */
 static GMenu *gm_app_others;          /* Hide Others, Show All (for a program with its own Hide) */
@@ -111,15 +114,15 @@ static void gm_help_now(void)
 static void gm_items_now(void)
 {
 	Item *front = gm_front_item();
-	g_menu_remove_all(gm_window_items);
-	GMenu *acts = g_menu_new(), *wins = g_menu_new(), *desks = g_menu_new();
+	GMenu *acts = gm_window_parts[0], *wins = gm_window_parts[1], *desks = gm_window_parts[2];
+	for (int i = 0; i < 3; i++)
+		g_menu_remove_all(gm_window_parts[i]);
 	GMenuItem *mi = g_menu_item_new(_("Minimise"), "shell.minimise");
 	g_menu_item_set_attribute(mi, "accel", "s", "<Primary>m");
 	g_menu_append_item(acts, mi);
 	g_object_unref(mi);
 	g_menu_append(acts, _("Zoom"), "shell.zoom");
 	g_menu_append(acts, _("Close"), "shell.close");
-	g_menu_append_section(gm_window_items, NULL, G_MENU_MODEL(acts));
 	for (guint i = 0; front && i < front->wins->len; i++) {
 		Window w = g_array_index(front->wins, Window, i);
 		g_autofree char *t = window_title(w), *id = g_strdup_printf("%lx", w);
@@ -128,7 +131,6 @@ static void gm_items_now(void)
 		g_menu_append_item(wins, it);
 		g_object_unref(it);
 	}
-	g_menu_append_section(gm_window_items, NULL, G_MENU_MODEL(wins));
 	unsigned long n, *c = prop(root, "_NET_CURRENT_DESKTOP", &n), *count = NULL;
 	int now = c && n ? (int)c[0] : 0, desks_n = 4;
 	if ((count = prop(root, "_NET_NUMBER_OF_DESKTOPS", &n)) && n)
@@ -140,14 +142,10 @@ static void gm_items_now(void)
 		g_menu_append_item(desks, it);
 		g_object_unref(it);
 	}
-	g_menu_append_section(gm_window_items, NULL, G_MENU_MODEL(desks));
 	if (c)
 		XFree(c);
 	if (count)
 		XFree(count);
-	g_object_unref(acts);
-	g_object_unref(wins);
-	g_object_unref(desks);
 	/* The one in front and the desktop shown: the actions' states (a tick beside them:
 	 * the menus' CSS in g4-shell.c). */
 	g_autofree char *front_id = g_strdup_printf("%lx", last_active);
@@ -174,6 +172,29 @@ static void gm_state(GSimpleAction *a, GVariant *v, gpointer u) { (void)u; g_sim
 
 /* ---- A program's menus ---- */
 
+/* The program's own Window menu with the shell's items after its own, part by part: GTK draws a line between a
+ * menu's parts, but none between the parts of a part. Again whenever the program's changes (it comes over the
+ * bus after the menu bar itself). */
+static void gm_join(GMenus *m)
+{
+	GMenuModel *from[2] = {m->window, G_MENU_MODEL(gm_window_items)};
+	g_menu_remove_all(m->joined);
+	for (int k = 0; k < 2; k++)
+		for (int i = 0, n = from[k] ? g_menu_model_get_n_items(from[k]) : 0; i < n; i++) {
+			GMenuItem *it = g_menu_item_new_from_model(from[k], i);
+			g_menu_append_item(m->joined, it);
+			g_object_unref(it);
+		}
+}
+
+static void gm_unjoin(GMenus *m)
+{
+	if (m->window)
+		g_signal_handler_disconnect(m->window, m->windowchanged);
+	g_clear_object(&m->window);
+	g_clear_object(&m->joined);
+}
+
 static void gm_free(gpointer p)
 {
 	GMenus *m = p;
@@ -192,6 +213,7 @@ static void gm_free(gpointer p)
 	g_clear_object(&m->model);
 	g_clear_object(&m->appmodel);
 	g_clear_object(&m->mirror);
+	gm_unjoin(m);
 	g_clear_object(&m->appmerged);
 	g_clear_object(&m->app);
 	g_clear_object(&m->wact);
@@ -227,6 +249,7 @@ static void gm_menu_opening(GtkWidget *menu, gpointer u)
 static void gm_mirror(GMenus *m)
 {
 	g_menu_remove_all(m->mirror);
+	gm_unjoin(m);
 	int n = g_menu_model_get_n_items(m->model);
 	gboolean window = FALSE;
 	int help = -1;
@@ -240,13 +263,12 @@ static void gm_mirror(GMenus *m)
 		GMenuItem *it = g_menu_item_new_from_model(m->model, i);
 		if (!window && gm_is_window(m->model, i)) {
 			window = TRUE;
-			g_autoptr(GMenuModel) own = g_menu_model_get_item_link(m->model, i, G_MENU_LINK_SUBMENU);
-			GMenu *joined = g_menu_new();
-			if (own)
-				g_menu_append_section(joined, NULL, own);
-			g_menu_append_section(joined, NULL, G_MENU_MODEL(gm_window_items));
-			g_menu_item_set_submenu(it, G_MENU_MODEL(joined));
-			g_object_unref(joined);
+			m->window = g_menu_model_get_item_link(m->model, i, G_MENU_LINK_SUBMENU);
+			m->joined = g_menu_new();
+			gm_join(m);
+			if (m->window)
+				m->windowchanged = g_signal_connect_swapped(m->window, "items-changed", G_CALLBACK(gm_join), m);
+			g_menu_item_set_submenu(it, G_MENU_MODEL(m->joined));
 		}
 		g_menu_append_item(m->mirror, it);
 		g_object_unref(it);
@@ -704,6 +726,10 @@ static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go,
 	};
 	g_action_map_add_action_entries(G_ACTION_MAP(gm_shell), acts, G_N_ELEMENTS(acts), NULL);
 	gm_window_items = g_menu_new();
+	for (int i = 0; i < 3; i++) {
+		gm_window_parts[i] = g_menu_new();
+		g_menu_append_section(gm_window_items, NULL, G_MENU_MODEL(gm_window_parts[i]));
+	}
 	gm_app_items = g_menu_new();
 	gm_app_others = g_menu_new();
 	gm_help_items = g_menu_new();
