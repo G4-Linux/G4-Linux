@@ -664,7 +664,9 @@ set_capabilities() {
 rsync_attrs_only() {
 	local line n=0
 	while IFS= read -r line; do
-		case $line in
+		# (Only what comes before the first name: a file that couldn't be read can be
+		# called xattr.h.)
+		case ${line%%\"*} in
 			"rsync error: some files/attrs were not transferred"*) ;;
 			rsync:*xattr*|rsync:*xal_*|rsync:*_acl*|rsync:*acl_*) n=$((n + 1)) ;;
 			rsync*|"IO error"*|*"file has vanished"*) return 1 ;;

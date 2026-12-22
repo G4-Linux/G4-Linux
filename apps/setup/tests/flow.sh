@@ -182,6 +182,8 @@ check "...and sets the file capabilities again: cap_perfmon on Activity Monitor'
 	bash -c "grep -qx 'setcap cap_perfmon=ep /usr/libexec/g4linux/g4-activity-altivec' $T/copy/log && grep -qx 'setcap cap_net_raw=ep /usr/bin/ping' $T/copy/log"
 copy_case 23 "$XA" "$IO" "$SUM"
 check "An extended attribute and a read error (23): the copy fails" bash -c "grep -q '^failed: Copying the system failed' $T/copy/log && ! grep -qx copied $T/copy/log"
+copy_case 23 "${IO/lib\/libwebkit2gtk-4.1.so.0/include\/sys\/xattr.h}" "$SUM"
+check "...and so it does when only the unreadable file's name speaks of attributes (xattr.h)" bash -c "grep -q 'read errors mapping .*xattr.h' $T/copy/log && grep -q '^failed: Copying the system failed' $T/copy/log && ! grep -qx copied $T/copy/log"
 copy_case 23 "$SUM"
 check "rsync's 23 with no attribute errors named: fails" grep -q '^failed: Copying the system failed' $T/copy/log
 copy_case 11 'rsync error: error in file IO (code 11) at receiver.c(381) [receiver=3.2.7]'
