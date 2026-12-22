@@ -18,7 +18,8 @@ static void draw_days(GtkWidget *w, cairo_t *cr, double x, double y, double cw, 
 	gint64 today = day_floor(g_get_real_time() / G_USEC_PER_SEC);
 	/* The weekday letters. */
 	for (int c = 0; c < 7; c++) {
-		char letter[2] = {day_abbr(first_weekday() + c)[0], 0};
+		char letter[8] = "";
+		g_utf8_strncpy(letter, day_abbr(first_weekday() + c), 1);
 		PangoLayout *l = layout_text(w, letter, px * 0.9, PANGO_WEIGHT_SEMIBOLD);
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
@@ -260,7 +261,7 @@ static gboolean mini_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	Mini *mi = mini_of(w);
 	const Palette *p = palette_now();
 	double W = gtk_widget_get_allocated_width(w);
-	g_autofree char *head = g_strdup_printf("%s %d", month_name(mi->month), mi->year);
+	g_autofree char *head = fmt_month(mi->year, mi->month, FALSE);
 	PangoLayout *l = layout_text(w, head, 13, PANGO_WEIGHT_SEMIBOLD);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);

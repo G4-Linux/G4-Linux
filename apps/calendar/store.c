@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <glib/gstdio.h>
+#include "g4tr.h"
 
 #define INDEX_MAGIC "G4CAL-INDEX 2"
 #define LOAD_SLICE_US 15000             /* read for this long, then let the window draw */
@@ -28,7 +29,7 @@ gboolean store_loaded;
 static char *root_dir;
 
 const guint32 palette[7] = {0xff3b30, 0xff9500, 0xffcc00, 0x34c759, 0x1badf8, 0xcc73e1, 0xa2845e};
-const char *const palette_names[7] = {"Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown"};
+const char *const palette_names[7] = {N_("Red"), N_("Orange"), N_("Yellow"), N_("Green"), N_("Blue"), N_("Purple"), N_("Brown")};
 
 char *color_hex(guint32 c)
 {
@@ -577,8 +578,8 @@ static void make_first_calendars(void)
 	g_autoptr(GPtrArray) have = vdir_list(root_dir);
 	if (!have->len) {
 		g_autofree char *home = color_hex(palette[4]), *work = color_hex(palette[5]);
-		g_free(vdir_create(root_dir, NULL, "Home", home, NULL));
-		g_free(vdir_create(root_dir, NULL, "Work", work, NULL));
+		g_free(vdir_create(root_dir, NULL, C_("a calendar", "Home"), home, NULL));
+		g_free(vdir_create(root_dir, NULL, C_("a calendar", "Work"), work, NULL));
 	}
 	g_file_set_contents(marker, "", 0, NULL);
 }
@@ -928,7 +929,7 @@ static gboolean read_again(gpointer dir)
 gboolean event_current(Event *e, GError **err)
 {
 	if (!calendar_writable(e->cal)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "The calendar “%s” can’t be changed.", e->cal ? e->cal->name : "");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The calendar “%s” can’t be changed."), e->cal ? e->cal->name : "");
 		return FALSE;
 	}
 	gint64 mtime = 0, size = 0;
@@ -937,8 +938,8 @@ gboolean event_current(Event *e, GError **err)
 	gboolean there = stat_file(e->cal->dir, e->file, &mtime, &size);
 	if (there && mtime == e->mtime && size == e->size)
 		return TRUE;
-	g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_FAILED, there ? "This event has just been changed by Mail or by syncing. Look at it, then make your change again."
-		    : "This event has just been deleted by Mail or by syncing.");
+	g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_FAILED, there ? _("This event has just been changed by Mail or by syncing. Look at it, then make your change again.")
+		    : _("This event has just been deleted by Mail or by syncing."));
 	e->mtime = -1;                          /* (read again even if it looks the same) */
 	g_idle_add_full(G_PRIORITY_DEFAULT, read_again, g_strdup(e->cal->dir), g_free);
 	return FALSE;
@@ -949,7 +950,7 @@ gboolean event_save(Event *e, GError **err)
 	if (!event_current(e, err))
 		return FALSE;
 	if (!e->root || !e->cal->dir) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The event can't be saved.");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The event can't be saved."));
 		return FALSE;
 	}
 	stamp(e->root);
@@ -980,7 +981,7 @@ Event *event_new(Calendar *c, gint64 start, gint64 end, gboolean allday, const c
 	icalcomponent_add_property(ev, icalproperty_new_created(now));
 	icalcomponent_add_property(ev, new_time_prop(ICAL_DTSTART_PROPERTY, start, allday));
 	icalcomponent_add_property(ev, new_time_prop(ICAL_DTEND_PROPERTY, end, allday));
-	icalcomponent_add_property(ev, icalproperty_new_summary(summary ? summary : "New Event"));
+	icalcomponent_add_property(ev, icalproperty_new_summary(summary ? summary : _("New Event")));
 	int alert = allday ? settings.alert_allday : settings.alert_event;
 	if (alert != -1)
 		event_set_alert(ev, alert, allday);
@@ -1040,13 +1041,13 @@ gboolean event_delete(Event *e, GError **err)
 	Calendar *c = e->cal;
 	/* (syncing would only bring it back) */
 	if (!calendar_writable(c)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "The calendar “%s” can’t be changed.", c ? c->name : "");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The calendar “%s” can’t be changed."), c ? c->name : "");
 		return FALSE;
 	}
 	g_autofree char *path = g_build_filename(c->dir, e->file, NULL);
 	undo_mark(e);
 	if (g_unlink(path) != 0 && errno != ENOENT) {
-		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), "Couldn't delete the event: %s", g_strerror(errno));
+		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), _("Couldn't delete the event: %s"), g_strerror(errno));
 		return FALSE;
 	}
 	remove_event(c, e);
@@ -1060,7 +1061,7 @@ gboolean event_move_to(Event *e, Calendar *to, GError **err)
 		return to == e->cal;
 	icalcomponent *root = event_root(e);
 	if (!root) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The event couldn't be read.");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The event couldn't be read."));
 		return FALSE;
 	}
 	icalcomponent *copy = icalcomponent_new_clone(root);

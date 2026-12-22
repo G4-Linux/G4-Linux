@@ -6,6 +6,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define HEAD 24
 #define LINE 17
@@ -174,7 +175,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			round_rect(cr, bx, by, bw, LINE - 2, 3);
 			cairo_set_source_rgb(cr, ink.fill[0], ink.fill[1], ink.fill[2]);
 			cairo_fill(cr);
-			PangoLayout *t = layout_text(w, o->summary ? o->summary : "New Event", 11.5, PANGO_WEIGHT_SEMIBOLD);
+			PangoLayout *t = layout_text(w, o->summary ? o->summary : _("New Event"), 11.5, PANGO_WEIGHT_SEMIBOLD);
 			pango_layout_set_width(t, (int)((bw - 10) * PANGO_SCALE));
 			pango_layout_set_ellipsize(t, PANGO_ELLIPSIZE_END);
 			show_layout(cr, t, bx + 6, by, ink.text);
@@ -223,7 +224,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 				if (show_time)
 					show_layout(cr, lt, cx + cw - tw - 7, ly + 1, sel ? ink.text : p->dim);
 				g_object_unref(lt);
-				PangoLayout *l = layout_text(w, o->summary ? o->summary : "New Event", 11.5, PANGO_WEIGHT_NORMAL);
+				PangoLayout *l = layout_text(w, o->summary ? o->summary : _("New Event"), 11.5, PANGO_WEIGHT_NORMAL);
 				pango_layout_set_width(l, (int)((cw - 24 - (show_time ? tw + 6 : 0)) * PANGO_SCALE));
 				pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 				show_layout(cr, l, cx + 18, ly, sel ? ink.text : p->fg);
@@ -234,7 +235,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			g_ptr_array_free(list, TRUE);
 			if (extra) {
 				double ly = cyy + 22 + MIN(line, max_lines - 1) * LINE;
-				g_autofree char *more = g_strdup_printf("%d more…", extra);
+				g_autofree char *more = g_strdup_printf(_("%d more…"), extra);
 				PangoLayout *l = layout_text(w, more, 11, PANGO_WEIGHT_SEMIBOLD);
 				show_layout(cr, l, cx + 18, ly, p->dim);
 				g_object_unref(l);
@@ -313,7 +314,7 @@ static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 			editor_open(w, &r, &o, FALSE);
 			return TRUE;
 		}
-		Event *ev = event_new(store_default_calendar(), day, add_days(day, 1), TRUE, "New Event");
+		Event *ev = event_new(store_default_calendar(), day, add_days(day, 1), TRUE, _("New Event"));
 		if (ev) {
 			window_refresh();
 			Occ o = {.ev = ev, .start = ev->start, .end = ev->end, .summary = ev->summary, .allday = TRUE};

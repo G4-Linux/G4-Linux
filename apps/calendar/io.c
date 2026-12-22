@@ -9,6 +9,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 void tzids_of(icalcomponent *c, GHashTable *out)
 {
@@ -33,7 +34,7 @@ void add_vtimezones(icalcomponent *to, icalcomponent *from, GHashTable *tzids)
 int import_ics(const char *path, Calendar *into, GError **err)
 {
 	if (!calendar_writable(into)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "“%s” can't be changed.", into ? into->name : "");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("“%s” can't be changed."), into ? into->name : "");
 		return -1;
 	}
 	g_autofree char *data = NULL;
@@ -44,7 +45,7 @@ int import_ics(const char *path, Calendar *into, GError **err)
 		/* Old files in Latin-1 (Windows' Outlook): take them as that. */
 		char *conv = g_convert(data, (gssize)len, "UTF-8", "WINDOWS-1252", NULL, NULL, NULL);
 		if (!conv) {
-			g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The file isn't text Calendar can read.");
+			g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The file isn't text Calendar can read."));
 			return -1;
 		}
 		g_free(data);
@@ -52,7 +53,7 @@ int import_ics(const char *path, Calendar *into, GError **err)
 	}
 	icalcomponent *root = icalparser_parse_string(data);
 	if (!root) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The file isn't an iCalendar (.ics) file.");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The file isn't an iCalendar (.ics) file."));
 		return -1;
 	}
 	/* Several VCALENDARs in one file are wrapped in an XROOT. */
@@ -212,10 +213,10 @@ void import_dialog(GtkWindow *parent, const char *given)
 {
 	g_autofree char *path = g_strdup(given);
 	if (!path) {
-		GtkFileChooserNative *fc = gtk_file_chooser_native_new("Import", parent, GTK_FILE_CHOOSER_ACTION_OPEN,
-								       "Import", "Cancel");
+		GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Import"), parent, GTK_FILE_CHOOSER_ACTION_OPEN,
+								       _("Import"), _("Cancel"));
 		GtkFileFilter *f = gtk_file_filter_new();
-		gtk_file_filter_set_name(f, "Calendar files (.ics)");
+		gtk_file_filter_set_name(f, _("Calendar files (.ics)"));
 		gtk_file_filter_add_pattern(f, "*.ics");
 		gtk_file_filter_add_pattern(f, "*.ICS");
 		gtk_file_filter_add_mime_type(f, "text/calendar");
@@ -228,13 +229,13 @@ void import_dialog(GtkWindow *parent, const char *given)
 	}
 	/* Which calendar. */
 	g_autofree char *base = g_path_get_basename(path);
-	GtkWidget *d = gtk_dialog_new_with_buttons("Import", parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Import", GTK_RESPONSE_OK, NULL);
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Import"), parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Import"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(area), 16);
 	gtk_box_set_spacing(GTK_BOX(area), 10);
-	g_autofree char *q = g_strdup_printf("Add the events in “%s” to:", base);
+	g_autofree char *q = g_strdup_printf(_("Add the events in “%s” to:"), base);
 	GtkWidget *l = gtk_label_new(q);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
@@ -251,7 +252,7 @@ void import_dialog(GtkWindow *parent, const char *given)
 			active = n;
 		n++;
 	}
-	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "", "New Calendar");
+	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "", _("New Calendar"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), n ? active : 0);
 	gtk_box_pack_start(GTK_BOX(area), combo, FALSE, FALSE, 0);
 	gtk_widget_show_all(area);
@@ -288,13 +289,13 @@ void import_dialog(GtkWindow *parent, const char *given)
 	if (busy)
 		g_object_unref(busy);
 	if (count < 0) {
-		tell(parent, GTK_MESSAGE_WARNING, "The file couldn't be imported.", err->message);
+		tell(parent, GTK_MESSAGE_WARNING, _("The file couldn't be imported."), err->message);
 		g_error_free(err);
 		return;
 	}
 	window_refresh();
 	window_sync(FALSE);
-	g_autofree char *msg = g_strdup_printf("%d event%s added to “%s”.", count, count == 1 ? "" : "s", into->name);
+	g_autofree char *msg = g_strdup_printf(P_("%d event added to “%s”.", "%d events added to “%s”.", count), count, into->name);
 	window_status(msg, FALSE);
 }
 
@@ -302,8 +303,8 @@ void export_dialog(GtkWindow *parent, Calendar *c)
 {
 	if (!c)
 		return;
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Export", parent, GTK_FILE_CHOOSER_ACTION_SAVE,
-							       "Export", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Export"), parent, GTK_FILE_CHOOSER_ACTION_SAVE,
+							       _("Export"), _("Cancel"));
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
 	g_autofree char *name = g_strconcat(c->name, ".ics", NULL);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), name);
@@ -311,7 +312,7 @@ void export_dialog(GtkWindow *parent, Calendar *c)
 		g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(fc));
 		GError *err = NULL;
 		if (!export_ics(c, path, &err)) {
-			tell(parent, GTK_MESSAGE_WARNING, "The calendar couldn't be exported.", err->message);
+			tell(parent, GTK_MESSAGE_WARNING, _("The calendar couldn't be exported."), err->message);
 			g_error_free(err);
 		}
 	}

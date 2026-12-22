@@ -7,6 +7,7 @@
 #include "dav.h"
 
 #include <string.h>
+#include "g4tr.h"
 #ifdef HAVE_LIBSECRET
 #include <libsecret/secret.h>
 #endif
@@ -25,23 +26,23 @@ static const struct {
 	const char *name, *key, *caldav, *carddav, *help;
 } providers[PROV_COUNT] = {
 	[PROV_ICLOUD] = {"iCloud", "icloud", "https://caldav.icloud.com/", "https://contacts.icloud.com/",
-		"iCloud needs an app-specific password: make one at appleid.apple.com, under "
-		"Sign-In and Security, then App-Specific Passwords. Your Apple ID's own password won't work here."},
+		N_("iCloud needs an app-specific password: make one at appleid.apple.com, under "
+		"Sign-In and Security, then App-Specific Passwords. Your Apple ID's own password won't work here.")},
 	[PROV_FASTMAIL] = {"Fastmail", "fastmail", "https://caldav.fastmail.com/dav/", "https://carddav.fastmail.com/dav/",
-		"Fastmail needs an app password: make one in Fastmail's Settings, under Privacy & Security, "
-		"Manage app passwords, with access to Calendars and Contacts (CalDAV/CardDAV)."},
+		N_("Fastmail needs an app password: make one in Fastmail's Settings, under Privacy & Security, "
+		"Manage app passwords, with access to Calendars and Contacts (CalDAV/CardDAV).")},
 	[PROV_GOOGLE] = {"Google", "google", "https://apidata.googleusercontent.com/caldav/v2/",
 		"https://www.googleapis.com/carddav/v1/principals/",
-		"Google now accepts only its own sign-in page for calendars and contacts, which G4 Linux "
+		N_("Google now accepts only its own sign-in page for calendars and contacts, which G4 Linux "
 		"can't offer yet: an app password is usually turned down. Google Workspace accounts that "
-		"still allow app passwords may work."},
-	[PROV_OTHER] = {"Other CalDAV or CardDAV Account", "other", NULL, NULL, NULL},
+		"still allow app passwords may work.")},
+	[PROV_OTHER] = {N_("Other CalDAV or CardDAV Account"), "other", NULL, NULL, NULL},
 };
 
-const char *provider_name(Provider p) { return p < PROV_COUNT ? providers[p].name : "Account"; }
+const char *provider_name(Provider p) { return p < PROV_COUNT ? _(providers[p].name) : _("Account"); }
 const char *provider_caldav(Provider p) { return p < PROV_COUNT ? providers[p].caldav : NULL; }
 const char *provider_carddav(Provider p) { return p < PROV_COUNT ? providers[p].carddav : NULL; }
-const char *provider_help(Provider p) { return p < PROV_COUNT ? providers[p].help : NULL; }
+const char *provider_help(Provider p) { return p < PROV_COUNT && providers[p].help ? _(providers[p].help) : NULL; }
 
 static Provider provider_from_key(const char *key)
 {
@@ -69,7 +70,7 @@ Account *account_new(Provider p)
 	Account *a = g_new0(Account, 1);
 	guint32 r = g_random_int();
 	a->id = g_strdup_printf("%s-%06x", providers[p < PROV_COUNT ? p : PROV_OTHER].key, r & 0xffffff);
-	a->name = g_strdup(p == PROV_OTHER ? "Account" : provider_name(p));
+	a->name = g_strdup(p == PROV_OTHER ? _("Account") : provider_name(p));
 	a->provider = p;
 	a->user = g_strdup("");
 	a->caldav = g_strdup(provider_caldav(p) ? provider_caldav(p) : "");
@@ -257,14 +258,14 @@ const char *password_where(void)
 {
 #ifdef HAVE_KEYCHAIN
 	if (keychain_ok())
-		return "Passwords are kept with your login passwords (Passwords).";
+		return _("Passwords are kept with your login passwords (Passwords).");
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running())
-		return "Passwords are kept in your keyring.";
+		return _("Passwords are kept in your keyring.");
 #endif
-	return "Passwords are kept in a file only you can read (~/.config/g4linux/account-passwords). "
-	       "It isn't encrypted: anyone who can read your files, or your disk, can read them.";
+	return _("Passwords are kept in a file only you can read (~/.config/g4linux/account-passwords). "
+	       "It isn't encrypted: anyone who can read your files, or your disk, can read them.");
 }
 
 char *password_get(const char *id)
@@ -304,14 +305,14 @@ gboolean password_set(const char *id, const char *password, GError **err)
 	if (keychain_ok()) {
 		int r = kc_set("account", id, "", "Calendar and Contacts account", password);
 		if (r != KC_OK)
-			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, "The password couldn't be kept: %s.", kc_strerror(r));
+			g_set_error(err, G_IO_ERROR, G_IO_ERROR_FAILED, _("The password couldn't be kept: %s."), kc_strerror(r));
 		return r == KC_OK;
 	}
 #endif
 #ifdef HAVE_LIBSECRET
 	if (keyring_works != 0 && keyring_running()) {
 		GError *e = NULL;
-		g_autofree char *label = g_strdup_printf("G4 Linux account %s", id);
+		g_autofree char *label = g_strdup_printf(_("G4 Linux account %s"), id);
 		if (secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, label, password, NULL, &e,
 					       "account", id, NULL)) {
 			keyring_works = 1;

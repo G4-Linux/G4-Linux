@@ -14,6 +14,7 @@
 #include "cal.h"
 
 #include <string.h>
+#include "g4tr.h"
 
 #define MAX_STEPS 200000                /* a rule that never matches can't hang us */
 #define MAX_SHOWN 10000                 /* of one event at a time: one every second can't fill memory */
@@ -385,8 +386,8 @@ const char *event_rule_words(Event *e)
 		return NULL;
 	RepeatRule r;
 	rule_get(event_master(e), &r);
-	static const char *const w[] = {NULL, "Every Day", "Every Week", "Every Month", "Every Year", "Custom"};
-	return w[r.repeat];
+	static const char *const w[] = {NULL, N_("Every Day"), N_("Every Week"), N_("Every Month"), N_("Every Year"), N_("Custom")};
+	return w[r.repeat] ? _(w[r.repeat]) : NULL;
 }
 
 /* ---- Changing part of a series ---- */
@@ -644,35 +645,35 @@ void event_set_alert(icalcomponent *ev, int minutes, gboolean allday)
 
 const char *alert_words(int minutes, gboolean allday)
 {
-	static char buf[64];
+	static char buf[160];
 	if (minutes == -1)
-		return "None";
+		return _("None");
 	if (minutes == -2)
-		return "Custom";
+		return _("Custom");
 	if (allday) {
 		switch (minutes) {
-		case -540: return "On the day (9 am)";
-		case 900: return "1 day before (9 am)";
-		case 2340: return "2 days before (9 am)";
-		case 9540: return "1 week before (9 am)";
-		case 0: return "At midnight";
+		case -540: return _("On the day (9 am)");
+		case 900: return _("1 day before (9 am)");
+		case 2340: return _("2 days before (9 am)");
+		case 9540: return _("1 week before (9 am)");
+		case 0: return _("At midnight");
 		}
 	}
 	switch (minutes) {
-	case 0: return "At time of event";
-	case 60: return "1 hour before";
-	case 120: return "2 hours before";
-	case 1440: return "1 day before";
-	case 2880: return "2 days before";
-	case 10080: return "1 week before";
+	case 0: return _("At time of event");
+	case 60: return _("1 hour before");
+	case 120: return _("2 hours before");
+	case 1440: return _("1 day before");
+	case 2880: return _("2 days before");
+	case 10080: return _("1 week before");
 	}
 	if (minutes < 0)
-		g_snprintf(buf, sizeof buf, "%d minutes after", -minutes);
+		g_snprintf(buf, sizeof buf, P_("%d minute after", "%d minutes after", -minutes), -minutes);
 	else if (minutes % 1440 == 0)
-		g_snprintf(buf, sizeof buf, "%d days before", minutes / 1440);
+		g_snprintf(buf, sizeof buf, P_("%d day before", "%d days before", minutes / 1440), minutes / 1440);
 	else if (minutes % 60 == 0)
-		g_snprintf(buf, sizeof buf, "%d hours before", minutes / 60);
+		g_snprintf(buf, sizeof buf, P_("%d hour before", "%d hours before", minutes / 60), minutes / 60);
 	else
-		g_snprintf(buf, sizeof buf, "%d minutes before", minutes);
+		g_snprintf(buf, sizeof buf, P_("%d minute before", "%d minutes before", minutes), minutes);
 	return buf;
 }

@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define GUTTER 58
 #define HEAD 30
@@ -163,11 +164,11 @@ void event_menu(GtkWidget *w, GdkEvent *e, const Occ *o, const GdkRectangle *at)
 	GtkWidget *m = gtk_menu_new();
 	GtkWidget *i;
 	if (o->ev->cal->birthdays) {
-		i = gtk_menu_item_new_with_label("Show in Contacts");
+		i = gtk_menu_item_new_with_label(_("Show in Contacts"));
 		g_signal_connect(i, "activate", G_CALLBACK(menu_contact), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	} else {
-		i = gtk_menu_item_new_with_label("Open");
+		i = gtk_menu_item_new_with_label(_("Open"));
 		g_signal_connect(i, "activate", G_CALLBACK(menu_open), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	}
@@ -184,11 +185,11 @@ void event_menu(GtkWidget *w, GdkEvent *e, const Occ *o, const GdkRectangle *at)
 				g_signal_connect(ci, "activate", G_CALLBACK(menu_move), c);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), ci);
 		}
-		i = gtk_menu_item_new_with_label("Calendar");
+		i = gtk_menu_item_new_with_label(_("Calendar"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(i), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-		i = gtk_menu_item_new_with_label("Delete");
+		i = gtk_menu_item_new_with_label(_("Delete"));
 		g_signal_connect(i, "activate", G_CALLBACK(menu_delete), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
 	}
@@ -339,7 +340,7 @@ static void draw_event_box(Grid *g, cairo_t *cr, Occ *o, double x, double y, dou
 		cairo_rectangle(cr, x, y, 3, h);
 		cairo_fill(cr);
 	}
-	const char *title = o->summary ? o->summary : "New Event";
+	const char *title = o->summary ? o->summary : _("New Event");
 	if (allday) {
 		PangoLayout *l = layout_text(g->area, title, 12, PANGO_WEIGHT_SEMIBOLD);
 		pango_layout_set_width(l, (int)((w - 10) * PANGO_SCALE));
@@ -467,7 +468,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_set_source_rgb(cr, p->line[0], p->line[1], p->line[2]);
 	cairo_rectangle(cr, GUTTER, HEAD - 1, W - GUTTER, 1);
 	cairo_fill(cr);
-	PangoLayout *ad = layout_text(w, "all-day", 11, PANGO_WEIGHT_NORMAL);
+	PangoLayout *ad = layout_text(w, _("all-day"), 11, PANGO_WEIGHT_NORMAL);
 	int aw, ah;
 	pango_layout_get_pixel_size(ad, &aw, &ah);
 	show_layout(cr, ad, GUTTER - 8 - aw, HEAD + 3, p->gutter_text);
@@ -505,7 +506,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	if (g->drag == DRAG_DAYS && g->moved) {
 		int a = MIN(g->press_day, g->cur_day), b = MAX(g->press_day, g->cur_day);
-		draw_ghost(g, cr, col_x(g, a) + 2, HEAD + 3, (b - a + 1) * cw - 4, ROW - 2, "New Event");
+		draw_ghost(g, cr, col_x(g, a) + 2, HEAD + 3, (b - a + 1) * cw - 4, ROW - 2, _("New Event"));
 	}
 	if (g->drag == DRAG_DAYS_MOVE && g->moved) {
 		int len = MAX(1, day_diff(g->dragged.start, g->dragged.end - (g->dragged.allday ? 1 : 0)) + 1);
@@ -584,7 +585,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		int m2 = day_diff(g->ghost_s, g->ghost_e) > 0 ? 24 * 60 : minute_of_day(g->ghost_e);
 		if (d >= 0 && d < g->ndays && m2 > m1) {
 			g_autofree char *a = fmt_time(g->ghost_s), *b = fmt_time(g->ghost_e);
-			g_autofree char *label = g->drag == DRAG_CREATE ? g_strdup_printf("New Event  %s – %s", a, b)
+			g_autofree char *label = g->drag == DRAG_CREATE ? g_strdup_printf(_("New Event  %s – %s"), a, b)
 									: g_strdup_printf("%s – %s  %s", a, b, g->dragged.summary ? g->dragged.summary : "");
 			draw_ghost(g, cr, col_x(g, d) + 2, m1 / 60.0 * g->hour_h + 1, cw - 5, (m2 - m1) / 60.0 * g->hour_h - 2, label);
 		}
@@ -699,11 +700,11 @@ static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 		}
 		gint64 day = add_days(g->first, day_at_x(g, e->x));
 		if (allday_strip) {
-			open_new(g, event_new(calendar_for_new(), day, add_days(day, 1), TRUE, "New Event"));
+			open_new(g, event_new(calendar_for_new(), day, add_days(day, 1), TRUE, _("New Event")));
 		} else {
 			int m = min_at(g, e->y) / 30 * 30;
 			gint64 s = day_at(day, m);
-			open_new(g, event_new(calendar_for_new(), s, s + 3600, FALSE, "New Event"));
+			open_new(g, event_new(calendar_for_new(), s, s + 3600, FALSE, _("New Event")));
 		}
 		return TRUE;
 	}
@@ -806,11 +807,11 @@ static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 	g->moved = FALSE;
 	switch (mode) {
 	case DRAG_CREATE:
-		open_new(g, event_new(calendar_for_new(), g->ghost_s, g->ghost_e, FALSE, "New Event"));
+		open_new(g, event_new(calendar_for_new(), g->ghost_s, g->ghost_e, FALSE, _("New Event")));
 		break;
 	case DRAG_DAYS: {
 		int a = MIN(g->press_day, g->cur_day), b = MAX(g->press_day, g->cur_day);
-		open_new(g, event_new(calendar_for_new(), add_days(g->first, a), add_days(g->first, b + 1), TRUE, "New Event"));
+		open_new(g, event_new(calendar_for_new(), add_days(g->first, a), add_days(g->first, b + 1), TRUE, _("New Event")));
 		break;
 	}
 	case DRAG_MOVE:

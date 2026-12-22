@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 static GtkWidget *prefs, *pages;
 
@@ -68,7 +69,7 @@ static GtkWidget *hour_combo(int from, int to, int active)
 {
 	GtkWidget *c = gtk_combo_box_text_new();
 	for (int h = from; h <= to; h++) {
-		g_autofree char *t = h == 24 ? g_strdup(use_24h() ? "24:00" : "Midnight") : fmt_hour(h);
+		g_autofree char *t = h == 24 ? g_strdup(use_24h() ? "24:00" : _("Midnight")) : fmt_hour(h);
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(c), t);
 	}
 	gtk_combo_box_set_active(GTK_COMBO_BOX(c), active - from);
@@ -81,24 +82,24 @@ static GtkWidget *general_page(void)
 	int y = 0;
 	GtkWidget *days = gtk_combo_box_text_new();
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(days), "7");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(days), "5 (Monday to Friday)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(days), _("5 (Monday to Friday)"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(days), settings.days == 5);
 	g_signal_connect(days, "changed", G_CALLBACK(on_days), NULL);
-	gtk_grid_attach(GTK_GRID(g), row_label("Days per week:"), 0, y, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Days per week:")), 0, y, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), days, 1, y++, 1, 1);
 
 	GtkWidget *ws = gtk_combo_box_text_new();
 	/* (the region's day: first_weekday() with the setting set aside) */
 	int keep = settings.week_start;
 	settings.week_start = -1;
-	g_autofree char *loc = g_strdup_printf("As the region says (%s)", day_name(first_weekday()));
+	g_autofree char *loc = g_strdup_printf(_("As the region says (%s)"), day_name(first_weekday()));
 	settings.week_start = keep;
 	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ws), loc);
 	for (int i = 0; i < 7; i++)
 		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ws), day_name(i));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(ws), settings.week_start + 1);
 	g_signal_connect(ws, "changed", G_CALLBACK(on_week_start), NULL);
-	gtk_grid_attach(GTK_GRID(g), row_label("Start week on:"), 0, y, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Start week on:")), 0, y, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), ws, 1, y++, 1, 1);
 
 	GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
@@ -106,25 +107,25 @@ static GtkWidget *general_page(void)
 
 	GtkWidget *ds = hour_combo(0, 23, settings.day_start);
 	g_signal_connect(ds, "changed", G_CALLBACK(on_day_start), NULL);
-	gtk_grid_attach(GTK_GRID(g), row_label("Day starts at:"), 0, y, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Day starts at:")), 0, y, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), ds, 1, y++, 1, 1);
 	GtkWidget *de = hour_combo(1, 24, settings.day_end);
 	g_signal_connect(de, "changed", G_CALLBACK(on_day_end), NULL);
-	gtk_grid_attach(GTK_GRID(g), row_label("Day ends at:"), 0, y, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Day ends at:")), 0, y, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), de, 1, y++, 1, 1);
 	GtkWidget *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	GtkWidget *hours = gtk_spin_button_new_with_range(6, 24, 1);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(hours), settings.hours_shown);
 	g_signal_connect(hours, "value-changed", G_CALLBACK(on_hours), NULL);
 	gtk_box_pack_start(GTK_BOX(hb), hours, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(hb), gtk_label_new("hours at a time"), FALSE, FALSE, 0);
-	gtk_grid_attach(GTK_GRID(g), row_label("Show:"), 0, y, 1, 1);
+	gtk_box_pack_start(GTK_BOX(hb), gtk_label_new(_("hours at a time")), FALSE, FALSE, 0);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Show:")), 0, y, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), hb, 1, y++, 1, 1);
 
 	sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
 	gtk_grid_attach(GTK_GRID(g), sep, 0, y++, 2, 1);
 	GtkWidget *dc = gtk_combo_box_text_new();
-	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dc), "", "The calendar selected");
+	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(dc), "", _("The calendar selected"));
 	for (guint i = 0; i < calendars->len; i++) {
 		Calendar *c = calendars->pdata[i];
 		if (calendar_writable(c))
@@ -134,9 +135,9 @@ static GtkWidget *general_page(void)
 	if (gtk_combo_box_get_active(GTK_COMBO_BOX(dc)) < 0)
 		gtk_combo_box_set_active(GTK_COMBO_BOX(dc), 0);
 	g_signal_connect(dc, "changed", G_CALLBACK(on_default), NULL);
-	gtk_grid_attach(GTK_GRID(g), row_label("Default calendar:"), 0, y, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Default calendar:")), 0, y, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), dc, 1, y++, 1, 1);
-	GtkWidget *bd = gtk_check_button_new_with_label("Show the Birthdays calendar");
+	GtkWidget *bd = gtk_check_button_new_with_label(_("Show the Birthdays calendar"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(bd), settings.birthdays);
 	g_signal_connect(bd, "toggled", G_CALLBACK(on_birthdays), NULL);
 	gtk_grid_attach(GTK_GRID(g), bd, 1, y++, 1, 1);
@@ -186,15 +187,15 @@ static GtkWidget *alert_combo(const int *list, int n, int *target, gboolean alld
 static GtkWidget *alerts_page(void)
 {
 	GtkWidget *g = form();
-	gtk_grid_attach(GTK_GRID(g), row_label("Events:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Events:")), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), alert_combo(ev_alerts, G_N_ELEMENTS(ev_alerts), &settings.alert_event, FALSE), 1, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(g), row_label("All-day events:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("All-day events:")), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), alert_combo(day_alerts, G_N_ELEMENTS(day_alerts), &settings.alert_allday, TRUE), 1, 1, 1, 1);
-	gtk_grid_attach(GTK_GRID(g), row_label("Birthdays:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Birthdays:")), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), alert_combo(day_alerts, G_N_ELEMENTS(day_alerts), &settings.alert_birthday, TRUE), 1, 2, 1, 1);
-	GtkWidget *note = gtk_label_new("These are for new events. Alerts come as notifications at the top right of the "
+	GtkWidget *note = gtk_label_new(_("These are for new events. Alerts come as notifications at the top right of the "
 					"screen, from Calendar's helper that starts when you log in, so they come "
-					"whether or not Calendar is open.");
+					"whether or not Calendar is open."));
 	gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
 	gtk_label_set_max_width_chars(GTK_LABEL(note), 50);
 	gtk_label_set_xalign(GTK_LABEL(note), 0);
@@ -228,7 +229,7 @@ static GtkWidget *zone_combo(void)
 {
 	GtkWidget *c = gtk_combo_box_text_new();
 	g_autofree char *sys = system_tzid();
-	g_autofree char *first = g_strdup_printf("The system's (%s)", sys);
+	g_autofree char *first = g_strdup_printf(_("The system's (%s)"), sys);
 	gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), "", first);
 	/* Every zone in the system's list of them. */
 	g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
@@ -262,22 +263,22 @@ static GtkWidget *zone_combo(void)
 static GtkWidget *advanced_page(void)
 {
 	GtkWidget *g = form();
-	gtk_grid_attach(GTK_GRID(g), row_label("Show times in:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Show times in:")), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), zone_combo(), 1, 0, 1, 1);
 	GtkWidget *clock = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clock), "As System Settings says");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clock), "12-hour (9:30 pm)");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clock), "24-hour (21:30)");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clock), _("As System Settings says"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clock), _("12-hour (9:30 pm)"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(clock), _("24-hour (21:30)"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(clock), settings.time24 + 1);
 	g_signal_connect(clock, "changed", G_CALLBACK(on_clock), NULL);
-	gtk_grid_attach(GTK_GRID(g), row_label("Clock:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), row_label(_("Clock:")), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), clock, 1, 1, 1, 1);
-	GtkWidget *wn = gtk_check_button_new_with_label("Show week numbers");
+	GtkWidget *wn = gtk_check_button_new_with_label(_("Show week numbers"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(wn), settings.week_numbers);
 	g_signal_connect(wn, "toggled", G_CALLBACK(on_weeknums), NULL);
 	gtk_grid_attach(GTK_GRID(g), wn, 1, 2, 1, 1);
-	GtkWidget *note = gtk_label_new("Each event keeps its own time zone: one made in Sydney at 9 am shows at "
-					"11 am here (or noon, while New Zealand keeps daylight time).");
+	GtkWidget *note = gtk_label_new(_("Each event keeps its own time zone: one made in Sydney at 9 am shows at "
+					"11 am here (or noon, while New Zealand keeps daylight time)."));
 	gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
 	gtk_label_set_max_width_chars(GTK_LABEL(note), 50);
 	gtk_label_set_xalign(GTK_LABEL(note), 0);
@@ -301,7 +302,7 @@ void prefs_open(GtkWindow *parent, int page)
 		return;
 	}
 	prefs = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(prefs), "Calendar Settings");
+	gtk_window_set_title(GTK_WINDOW(prefs), _("Calendar Settings"));
 	gtk_window_set_transient_for(GTK_WINDOW(prefs), parent);
 	gtk_window_set_destroy_with_parent(GTK_WINDOW(prefs), TRUE);
 	gtk_window_set_resizable(GTK_WINDOW(prefs), FALSE);
@@ -312,10 +313,10 @@ void prefs_open(GtkWindow *parent, int page)
 	gtk_stack_set_transition_type(GTK_STACK(pages), GTK_STACK_TRANSITION_TYPE_NONE);
 	gtk_stack_set_vhomogeneous(GTK_STACK(pages), FALSE);
 	gtk_stack_set_hhomogeneous(GTK_STACK(pages), TRUE);
-	gtk_stack_add_titled(GTK_STACK(pages), general_page(), "general", "General");
-	gtk_stack_add_titled(GTK_STACK(pages), accounts_pane_new(DAV_CALDAV, accounts_changed, NULL), "accounts", "Accounts");
-	gtk_stack_add_titled(GTK_STACK(pages), alerts_page(), "alerts", "Alerts");
-	gtk_stack_add_titled(GTK_STACK(pages), advanced_page(), "advanced", "Advanced");
+	gtk_stack_add_titled(GTK_STACK(pages), general_page(), "general", _("General"));
+	gtk_stack_add_titled(GTK_STACK(pages), accounts_pane_new(DAV_CALDAV, accounts_changed, NULL), "accounts", _("Accounts"));
+	gtk_stack_add_titled(GTK_STACK(pages), alerts_page(), "alerts", _("Alerts"));
+	gtk_stack_add_titled(GTK_STACK(pages), advanced_page(), "advanced", _("Advanced"));
 	GtkWidget *sw = gtk_stack_switcher_new();
 	gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(sw), GTK_STACK(pages));
 	gtk_widget_set_halign(sw, GTK_ALIGN_CENTER);

@@ -9,6 +9,7 @@
  *   P_("%d disk", "%d disks", n)           as many as n; languages have one form, two or more
  *   g_autofree char *s = g4_num(1.5, 1);   "1.5", or "1,5" in Germany
  *   g_autofree char *c = g4_count(1234);   "1,234", or "1.234" in Germany (printf's %'d has no separators here)
+ *   g_autofree char *z = g4_size(11400000);   "11.4 MB", or "11,4 MB" in Germany (never g_format_size)
  *   g_autofree char *d = g4_date(t, G4_DAY_YEAR);   "22 December 2026", "22. Dezember 2026"
  *
  * Whole sentences only, never pieces put together: the order of the words is the translator's ("%2$s ... %1$s").
@@ -195,6 +196,23 @@ G4TR_MAY char *g4_count(long long n)
 		abort();
 	return out;
 }
+
+#ifdef G4TR_GLIB
+/* A file's size, "11.4 MB", as GLib words it but with the region's decimal point, for the eye; free it */
+G4TR_MAY char *g4_size(guint64 bytes)
+{
+	char *s = g_format_size(bytes);
+	const char *sign = g4_decimal();
+	/* (GLib writes "999 bytes", then "1.0 kB", and never groups thousands here: a sign between two figures is the
+	 * decimal one. Any other belongs to the unit.) */
+	for (char *c = s; *c && !sign[1]; c++)
+		if ((*c == '.' || *c == ',') && c > s && g_ascii_isdigit(c[-1]) && g_ascii_isdigit(c[1])) {
+			*c = *sign;
+			break;
+		}
+	return s;
+}
+#endif
 
 /* ---- Dates and times ---- */
 

@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "g4tr.h"
 
 GTimeZone *disp_tz;
 char *disp_tzid;
@@ -30,10 +31,59 @@ static const char *const days[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", 
 static const char *const days3[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 static const char *const months3[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
-const char *month_name(int m) { return m >= 1 && m <= 12 ? months[m - 1] : ""; }
-const char *month_abbr(int m) { return m >= 1 && m <= 12 ? months3[m - 1] : ""; }
-const char *day_name(int wd) { return days[((wd % 7) + 7) % 7]; }
-const char *day_abbr(int wd) { return days3[((wd % 7) + 7) % 7]; }
+/* English has the words above. Any other region has the C library's, in its own language (LC_TIME's, as g4_date). */
+gboolean day_in_english(void)
+{
+	const char *l = setlocale(LC_TIME, NULL);
+	return !l || g_str_has_prefix(l, "en") || !strcmp(l, "C") || g_str_has_prefix(l, "C.") || !strcmp(l, "POSIX");
+}
+
+/* The names of a week from Sunday, or of a year's months, once each. */
+static const char *region_name(const char *how, int i, char **kept)
+{
+	if (!kept[i]) {
+		/* (1 February 2026 was a Sunday) */
+		gboolean month = !strcmp(how, "%OB") || !strcmp(how, "%Ob");
+		g_autoptr(GDateTime) t = g_date_time_new_utc(2026, month ? i + 1 : 2, month ? 1 : i + 1, 12, 0, 0);
+		kept[i] = g_date_time_format(t, how);
+	}
+	return kept[i] ? kept[i] : "";
+}
+
+const char *month_name(int m)
+{
+	static char *k[12];
+	return m < 1 || m > 12 ? "" : day_in_english() ? months[m - 1] : region_name("%OB", m - 1, k);
+}
+
+const char *month_abbr(int m)
+{
+	static char *k[12];
+	return m < 1 || m > 12 ? "" : day_in_english() ? months3[m - 1] : region_name("%Ob", m - 1, k);
+}
+
+const char *day_name(int wd)
+{
+	static char *k[7];
+	wd = ((wd % 7) + 7) % 7;
+	return day_in_english() ? days[wd] : region_name("%A", wd, k);
+}
+
+const char *day_abbr(int wd)
+{
+	static char *k[7];
+	wd = ((wd % 7) + 7) % 7;
+	return day_in_english() ? days3[wd] : region_name("%a", wd, k);
+}
+
+/* "December 2026", as the region writes it; in bold, the month, when it's for a title */
+char *fmt_month(int y, int m, gboolean markup)
+{
+	const char *l = setlocale(LC_TIME, NULL);
+	const char *b = markup ? "<b>" : "", *end = markup ? "</b>" : "";
+	return l && g_str_has_prefix(l, "ja") ? g_strdup_printf("%d年%s%d月%s", y, b, m, end)
+					      : g_strdup_printf("%s%s%s %d", b, month_name(m), end, y);
+}
 
 /* Windows' names for zones (Outlook and Exchange write these), the common ones. */
 static const char *const windows_zones[][2] = {
@@ -478,7 +528,7 @@ static char *clock_words(int h, int m, gboolean compact)
 	if (use_24h())
 		return g_strdup_printf("%02d:%02d", h, m);
 	int h12 = h % 12 ? h % 12 : 12;
-	const char *ap = h < 12 ? "am" : "pm";
+	const char *ap = h < 12 ? C_("morning", "am") : C_("afternoon", "pm");
 	if (compact && m == 0)
 		return g_strdup_printf("%d %s", h12, ap);
 	return g_strdup_printf("%d:%02d %s", h12, m, ap);
@@ -505,13 +555,21 @@ char *fmt_hour(int h)
 	if (use_24h())
 		return g_strdup_printf("%02d:00", h % 24);
 	if (h % 24 == 12)
-		return g_strdup("Noon");
+		return g_strdup(_("Noon"));
 	return clock_words(h % 24, 0, TRUE);
+}
+
+static char *region_date(gint64 t, G4Date how)
+{
+	g_autoptr(GDateTime) dt = local_dt(t);
+	return g4_date(dt, how);
 }
 
 char *fmt_date(gint64 t)
 {
 	int y, m, d;
+	if (!day_in_english())
+		return region_date(t, G4_FULL);
 	ymd(t, &y, &m, &d);
 	if (month_first)
 		return g_strdup_printf("%s, %s %d, %d", day_abbr(weekday(t)), month_name(m), d, y);
@@ -522,31 +580,43 @@ char *fmt_date_short(gint64 t)
 {
 	int y, m, d;
 	ymd(t, &y, &m, &d);
+	const char *l = setlocale(LC_TIME, NULL);
+	if (l && g_str_has_prefix(l, "ja"))
+		return g_strdup_printf("%d/%d/%d", y, m, d);
+	if (l && g_str_has_prefix(l, "de"))
+		return g_strdup_printf("%d.%d.%d", d, m, y);
 	return month_first ? g_strdup_printf("%d/%d/%d", m, d, y) : g_strdup_printf("%d/%d/%d", d, m, y);
+}
+
+/* One end of a span: "Tue 22 Dec 2026" */
+static char *span_date(gint64 t)
+{
+	int y, m, d;
+	if (!day_in_english())
+		return region_date(t, G4_DAY_SHORT);
+	ymd(t, &y, &m, &d);
+	return month_first ? g_strdup_printf("%s %d, %d", month_abbr(m), d, y)
+			   : g_strdup_printf("%s %d %s %d", day_abbr(weekday(t)), d, month_abbr(m), y);
 }
 
 char *fmt_span(gint64 start, gint64 end, gboolean allday)
 {
 	int y1, m1, d1, y2, m2, d2;
 	ymd(start, &y1, &m1, &d1);
-	g_autofree char *date = month_first ? g_strdup_printf("%s %d, %d", month_abbr(m1), d1, y1)
-					    : g_strdup_printf("%s %d %s %d", day_abbr(weekday(start)), d1, month_abbr(m1), y1);
+	g_autofree char *date = span_date(start);
 	if (allday) {
 		gint64 last = add_days(end, -1);
 		if (last <= start)
-			return g_strdup_printf("%s, all day", date);
-		ymd(last, &y2, &m2, &d2);
-		g_autofree char *to = month_first ? g_strdup_printf("%s %d, %d", month_abbr(m2), d2, y2)
-						  : g_strdup_printf("%s %d %s %d", day_abbr(weekday(last)), d2, month_abbr(m2), y2);
-		return g_strdup_printf("%s to %s", date, to);
+			return g_strdup_printf(_("%s, all day"), date);
+		g_autofree char *to = span_date(last);
+		return g_strdup_printf(_("%s to %s"), date, to);
 	}
 	g_autofree char *a = fmt_time(start), *b = fmt_time(end);
 	ymd(end, &y2, &m2, &d2);
 	if (end <= start || (y1 == y2 && m1 == m2 && d1 == d2) || end == day_start(y2, m2, d2))
-		return end > start ? g_strdup_printf("%s, %s to %s", date, a, b) : g_strdup_printf("%s, %s", date, a);
-	g_autofree char *to = month_first ? g_strdup_printf("%s %d, %d", month_abbr(m2), d2, y2)
-					  : g_strdup_printf("%s %d %s %d", day_abbr(weekday(end)), d2, month_abbr(m2), y2);
-	return g_strdup_printf("%s, %s to %s, %s", date, a, to, b);
+		return end > start ? g_strdup_printf(_("%s, %s to %s"), date, a, b) : g_strdup_printf("%s, %s", date, a);
+	g_autofree char *to = span_date(end);
+	return g_strdup_printf(_("%s, %s to %s, %s"), date, a, to, b);
 }
 
 static int month_from_word(const char *w)
@@ -556,6 +626,15 @@ static int month_from_word(const char *w)
 	for (int i = 0; i < 12; i++)
 		if (!g_ascii_strncasecmp(w, months3[i], 3))
 			return i + 1;
+	if (day_in_english())
+		return 0;
+	/* The region's own names, typed whole or in part ("dez", "dezember"). */
+	g_autofree char *typed = g_utf8_casefold(w, -1);
+	for (int i = 1; i <= 12; i++) {
+		g_autofree char *full = g_utf8_casefold(month_name(i), -1), *brief = g_utf8_casefold(month_abbr(i), -1);
+		if (g_str_has_prefix(full, typed) || (*brief && g_str_has_prefix(typed, brief) && !g_ascii_isdigit(*brief)))
+			return i;
+	}
 	return 0;
 }
 
@@ -567,6 +646,11 @@ gboolean parse_date(const char *s, int *y, int *m, int *d)
 	GDateTime *now = local_dt(g_get_real_time() / G_USEC_PER_SEC);
 	int ny = g_date_time_get_year(now);
 	g_date_time_unref(now);
+	g_autofree char *said = g_utf8_casefold(t, -1), *now_w = g_utf8_casefold(_("Today"), -1), *next_w = g_utf8_casefold(_("Tomorrow"), -1);
+	if (!strcmp(said, now_w) || !strcmp(said, next_w)) {
+		ymd(add_days(day_floor(g_get_real_time() / G_USEC_PER_SEC), strcmp(said, now_w) ? 1 : 0), y, m, d);
+		return TRUE;
+	}
 	if (!strcmp(t, "today") || !strcmp(t, "tomorrow") || !strcmp(t, "yesterday")) {
 		gint64 day = day_floor(g_get_real_time() / G_USEC_PER_SEC);
 		day = add_days(day, !strcmp(t, "tomorrow") ? 1 : !strcmp(t, "yesterday") ? -1 : 0);

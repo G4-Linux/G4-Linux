@@ -20,6 +20,7 @@
 #include <gtk/gtk.h>
 #include <locale.h>
 #include <string.h>
+#include "g4tr.h"
 
 /* ---- The list ---- */
 
@@ -729,7 +730,7 @@ static void spell_menu(GtkTextView *view, GtkWidget *menu, gpointer data)
 	Spell *s = data;
 	if (!GTK_IS_MENU(menu) || !spell_available() || !gtk_text_view_get_editable(view))
 		return;
-	GtkWidget *line = gtk_separator_menu_item_new(), *on = gtk_check_menu_item_new_with_label("Check Spelling While Typing");
+	GtkWidget *line = gtk_separator_menu_item_new(), *on = gtk_check_menu_item_new_with_label(_("Check Spelling While Typing"));
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(on), spell_on());
 	g_signal_connect(on, "toggled", G_CALLBACK(spell_toggled), NULL);
 	gtk_widget_show(line);
@@ -756,12 +757,12 @@ static void spell_menu(GtkTextView *view, GtkWidget *menu, gpointer data)
 	for (guint i = 0; i < near->len; i++)
 		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), spell_item(view, near->pdata[i], near->pdata[i], G_CALLBACK(spell_replace), TRUE), at++);
 	if (!near->len)
-		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), spell_item(view, "No Guesses Found", NULL, NULL, FALSE), at++);
+		gtk_menu_shell_insert(GTK_MENU_SHELL(menu), spell_item(view, _("No Guesses Found"), NULL, NULL, FALSE), at++);
 	GtkWidget *sep = gtk_separator_menu_item_new();
 	gtk_widget_show(sep);
 	gtk_menu_shell_insert(GTK_MENU_SHELL(menu), sep, at++);
-	gtk_menu_shell_insert(GTK_MENU_SHELL(menu), spell_item(view, "Ignore Spelling", w, G_CALLBACK(spell_accept), FALSE), at++);
-	GtkWidget *learn = spell_item(view, "Learn Spelling", w, G_CALLBACK(spell_accept), FALSE);
+	gtk_menu_shell_insert(GTK_MENU_SHELL(menu), spell_item(view, _("Ignore Spelling"), w, G_CALLBACK(spell_accept), FALSE), at++);
+	GtkWidget *learn = spell_item(view, _("Learn Spelling"), w, G_CALLBACK(spell_accept), FALSE);
 	g_object_set_data(G_OBJECT(learn), "learn", learn);
 	gtk_menu_shell_insert(GTK_MENU_SHELL(menu), learn, at++);
 	sep = gtk_separator_menu_item_new();

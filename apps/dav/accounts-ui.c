@@ -6,6 +6,7 @@
 #include "dav.h"
 
 #include <string.h>
+#include "g4tr.h"
 
 typedef void (*ChangedFn)(const char *account_id, gpointer user);
 
@@ -114,8 +115,8 @@ static void checked(GObject *src, GAsyncResult *res, gpointer data)
 		return;
 	}
 	if (c->kind == DAV_CALDAV ? !c->found[DAV_CALDAV] && c->a->calendars : !c->found[DAV_CARDDAV] && c->a->contacts) {
-		set_busy(ad, FALSE, c->kind == DAV_CALDAV ? "Signed in, but there are no calendars on this account."
-							  : "Signed in, but there's no address book on this account.", TRUE);
+		set_busy(ad, FALSE, c->kind == DAV_CALDAV ? _("Signed in, but there are no calendars on this account.")
+							  : _("Signed in, but there's no address book on this account."), TRUE);
 		return;
 	}
 	GError *err = NULL;
@@ -160,7 +161,7 @@ static void on_sign_in(GtkButton *b, Add *ad)
 	const char *user = gtk_entry_get_text(GTK_ENTRY(ad->user));
 	const char *pass = gtk_entry_get_text(GTK_ENTRY(ad->pass));
 	if (!*user || !*pass) {
-		set_busy(ad, FALSE, "Type your user name and an app password.", TRUE);
+		set_busy(ad, FALSE, _("Type your user name and an app password."), TRUE);
 		return;
 	}
 	Account *a = account_new(ad->provider);
@@ -186,7 +187,7 @@ static void on_sign_in(GtkButton *b, Add *ad)
 			a->caldav = g_strdup(a->carddav);
 		}
 		if (!*a->caldav && !*a->carddav) {
-			set_busy(ad, FALSE, "Type the server's address.", TRUE);
+			set_busy(ad, FALSE, _("Type the server's address."), TRUE);
 			account_free(a);
 			return;
 		}
@@ -195,12 +196,12 @@ static void on_sign_in(GtkButton *b, Add *ad)
 			if (!g_str_has_prefix(urls[i], "http://") || is_loopback_url(urls[i]))
 				continue;
 			GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(ad->dlg), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
-							      GTK_BUTTONS_NONE, "Send your password without encryption?");
+							      GTK_BUTTONS_NONE, _("Send your password without encryption?"));
 			gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
-				"%s begins with http://, not https://, so your password, calendars and contacts would "
-				"cross the network where others could read them. Use https:// if the server offers it.", urls[i]);
-			gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-			gtk_dialog_add_button(GTK_DIALOG(m), "Use It Anyway", GTK_RESPONSE_ACCEPT);
+				_("%s begins with http://, not https://, so your password, calendars and contacts would "
+				"cross the network where others could read them. Use https:// if the server offers it."), urls[i]);
+			gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+			gtk_dialog_add_button(GTK_DIALOG(m), _("Use It Anyway"), GTK_RESPONSE_ACCEPT);
 			int r = gtk_dialog_run(GTK_DIALOG(m));
 			gtk_widget_destroy(m);
 			if (r != GTK_RESPONSE_ACCEPT) {
@@ -227,7 +228,7 @@ static void on_sign_in(GtkButton *b, Add *ad)
 	c->a = a;
 	c->password = g_strdup(pass);
 	c->kind = ad->kind;
-	set_busy(ad, TRUE, "Signing in…", FALSE);
+	set_busy(ad, TRUE, _("Signing in…"), FALSE);
 	GTask *task = g_task_new(NULL, NULL, checked, ad);
 	g_task_set_task_data(task, c, (GDestroyNotify)check_free);
 	g_task_run_in_thread(task, check_thread);
@@ -247,12 +248,12 @@ static void show_form(Add *ad, Provider p)
 {
 	ad->provider = p;
 	gtk_entry_set_text(GTK_ENTRY(ad->name), p == PROV_OTHER ? "" : provider_name(p));
-	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->name), p == PROV_OTHER ? "Work, Home…" : provider_name(p));
-	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->user), p == PROV_OTHER ? "User name" : "name@example.com");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->name), p == PROV_OTHER ? _("Work, Home…") : provider_name(p));
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->user), p == PROV_OTHER ? _("User name") : _("name@example.com"));
 	const char *help = provider_help(p);
 	gtk_label_set_text(GTK_LABEL(ad->help), help ? help :
-		"Type the address of your server (for example https://dav.example.com/). Most servers "
-		"keep calendars and contacts at one address; give a second only if yours doesn't.");
+		_("Type the address of your server (for example https://dav.example.com/). Most servers "
+		"keep calendars and contacts at one address; give a second only if yours doesn't."));
 	gtk_widget_set_visible(ad->server_rows, p == PROV_OTHER);
 	gtk_stack_set_visible_child_name(GTK_STACK(ad->stack), "form");
 	gtk_widget_show(ad->back);
@@ -274,7 +275,7 @@ static void on_back(GtkButton *b, Add *ad)
 	gtk_stack_set_visible_child_name(GTK_STACK(ad->stack), "providers");
 	gtk_widget_hide(ad->back);
 	gtk_widget_hide(ad->ok);
-	gtk_window_set_title(GTK_WINDOW(ad->dlg), "Add an Account");
+	gtk_window_set_title(GTK_WINDOW(ad->dlg), _("Add an Account"));
 }
 
 static void on_response(GtkDialog *d, int response, Add *ad)
@@ -309,7 +310,7 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 	ad->changed = changed;
 	ad->user_data = user;
 	ad->dlg = gtk_dialog_new();
-	gtk_window_set_title(GTK_WINDOW(ad->dlg), "Add an Account");
+	gtk_window_set_title(GTK_WINDOW(ad->dlg), _("Add an Account"));
 	gtk_window_set_transient_for(GTK_WINDOW(ad->dlg), parent);
 	gtk_window_set_modal(GTK_WINDOW(ad->dlg), TRUE);
 	gtk_window_set_resizable(GTK_WINDOW(ad->dlg), FALSE);
@@ -325,14 +326,14 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 
 	/* Which provider. */
 	GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-	GtkWidget *intro = label(kind == DAV_CALDAV ? "Choose where your calendars are kept:"
-						    : "Choose where your contacts are kept:", FALSE);
+	GtkWidget *intro = label(kind == DAV_CALDAV ? _("Choose where your calendars are kept:")
+						    : _("Choose where your contacts are kept:"), FALSE);
 	gtk_widget_set_margin_bottom(intro, 4);
 	gtk_box_pack_start(GTK_BOX(list), intro, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_ICLOUD, "Apple's: with an app-specific password"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_FASTMAIL, "With an app password"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_GOOGLE, "Google Calendar and Google Contacts"), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_OTHER, "Nextcloud, Radicale, Baïkal, mailbox.org and others"), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_ICLOUD, _("Apple's: with an app-specific password")), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_FASTMAIL, _("With an app password")), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_GOOGLE, _("Google Calendar and Google Contacts")), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(list), provider_button(ad, PROV_OTHER, _("Nextcloud, Radicale, Baïkal, mailbox.org and others")), FALSE, FALSE, 0);
 	gtk_stack_add_named(GTK_STACK(ad->stack), list, "providers");
 
 	/* The details. */
@@ -345,14 +346,14 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 	ad->pass = gtk_entry_new();
 	gtk_entry_set_visibility(GTK_ENTRY(ad->pass), FALSE);
 	gtk_entry_set_input_purpose(GTK_ENTRY(ad->pass), GTK_INPUT_PURPOSE_PASSWORD);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->pass), "App password");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->pass), _("App password"));
 	gtk_entry_set_activates_default(GTK_ENTRY(ad->pass), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(ad->user), 30);
-	gtk_grid_attach(GTK_GRID(grid), label("Description:", TRUE), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("Description:"), TRUE), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), ad->name, 1, 0, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), label("User name:", TRUE), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("User name:"), TRUE), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), ad->user, 1, 1, 1, 1);
-	gtk_grid_attach(GTK_GRID(grid), label("Password:", TRUE), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("Password:"), TRUE), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), ad->pass, 1, 2, 1, 1);
 	gtk_box_pack_start(GTK_BOX(form), grid, FALSE, FALSE, 0);
 
@@ -362,12 +363,12 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 	ad->caldav = gtk_entry_new();
 	ad->carddav = gtk_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->caldav), "https://dav.example.com/");
-	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->carddav), "The same, unless it's elsewhere");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(ad->carddav), _("The same, unless it's elsewhere"));
 	gtk_entry_set_width_chars(GTK_ENTRY(ad->caldav), 30);
 	gtk_entry_set_activates_default(GTK_ENTRY(ad->caldav), TRUE);
 	gtk_entry_set_activates_default(GTK_ENTRY(ad->carddav), TRUE);
 	gtk_entry_set_activates_default(GTK_ENTRY(ad->user), TRUE);
-	GtkWidget *l1 = label("Server:", TRUE), *l2 = label("Contacts server:", TRUE);
+	GtkWidget *l1 = label(_("Server:"), TRUE), *l2 = label(_("Contacts server:"), TRUE);
 	gtk_grid_attach(GTK_GRID(ad->server_rows), l1, 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(ad->server_rows), ad->caldav, 1, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(ad->server_rows), l2, 0, 1, 1, 1);
@@ -381,12 +382,12 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 	gtk_box_pack_start(GTK_BOX(form), ad->server_rows, FALSE, FALSE, 0);
 
 	GtkWidget *uses = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-	ad->use_cal = gtk_check_button_new_with_label("Calendars");
-	ad->use_card = gtk_check_button_new_with_label("Contacts");
+	ad->use_cal = gtk_check_button_new_with_label(_("Calendars"));
+	ad->use_card = gtk_check_button_new_with_label(_("Contacts"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ad->use_cal), TRUE);
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ad->use_card), TRUE);
 	gtk_widget_set_sensitive(kind == DAV_CALDAV ? ad->use_cal : ad->use_card, FALSE);
-	gtk_box_pack_start(GTK_BOX(uses), label("Use for:", TRUE), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(uses), label(_("Use for:"), TRUE), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uses), ad->use_cal, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uses), ad->use_card, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(form), uses, FALSE, FALSE, 0);
@@ -412,9 +413,9 @@ void accounts_add_dialog(GtkWindow *parent, DavKind kind, ChangedFn changed, gpo
 	gtk_box_pack_start(GTK_BOX(form), st, FALSE, FALSE, 0);
 	gtk_stack_add_named(GTK_STACK(ad->stack), form, "form");
 
-	ad->back = gtk_dialog_add_button(GTK_DIALOG(ad->dlg), "Back", 1);
-	GtkWidget *cancel = gtk_dialog_add_button(GTK_DIALOG(ad->dlg), "Cancel", GTK_RESPONSE_CANCEL);
-	ad->ok = gtk_dialog_add_button(GTK_DIALOG(ad->dlg), "Sign In", GTK_RESPONSE_OK);
+	ad->back = gtk_dialog_add_button(GTK_DIALOG(ad->dlg), _("Back"), 1);
+	GtkWidget *cancel = gtk_dialog_add_button(GTK_DIALOG(ad->dlg), _("Cancel"), GTK_RESPONSE_CANCEL);
+	ad->ok = gtk_dialog_add_button(GTK_DIALOG(ad->dlg), _("Sign In"), GTK_RESPONSE_OK);
 	gtk_style_context_add_class(gtk_widget_get_style_context(ad->ok), "suggested-action");
 	gtk_widget_set_can_default(ad->ok, TRUE);
 	gtk_window_set_default(GTK_WINDOW(ad->dlg), ad->ok);
@@ -447,8 +448,8 @@ typedef struct {
 } Pane;
 
 static const int refresh_minutes[] = {5, 15, 30, 60, 0};
-static const char *const refresh_words[] = {"Every 5 minutes", "Every 15 minutes", "Every 30 minutes",
-					    "Every hour", "Only when I ask"};
+static const char *const refresh_words[] = {N_("Every 5 minutes"), N_("Every 15 minutes"), N_("Every 30 minutes"),
+					    N_("Every hour"), N_("Only when I ask")};
 
 static void pane_fill(Pane *p);
 
@@ -469,9 +470,9 @@ static void forget(Pane *p, DavKind kind, const char *id)
 	if (!left)
 		return;
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(gtk_widget_get_toplevel(p->list)), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-					      GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "Some changes weren’t sent to the server.");
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "You’ll find %s in the Trash, with those changes in it. "
-		"What you put back stays on this computer only.", left);
+					      GTK_MESSAGE_INFO, GTK_BUTTONS_OK, _("Some changes weren’t sent to the server."));
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), _("You’ll find %s in the Trash, with those changes in it. "
+		"What you put back stays on this computer only."), left);
 	g_signal_connect(m, "response", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_widget_show(m);
 }
@@ -600,13 +601,13 @@ static void on_minus(GtkButton *b, Pane *p)
 	g_autofree char *cr = vdir_root(DAV_CALDAV), *ar = vdir_root(DAV_CARDDAV);
 	g_autofree char *cu = vdir_unsent(cr, a->id), *au = vdir_unsent(ar, a->id);
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))), GTK_DIALOG_MODAL,
-					      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Remove “%s” from this computer?", a->name);
+					      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, _("Remove “%s” from this computer?"), a->name);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
-		"Its calendars and contacts leave Calendar and Contacts here. They stay on the server, "
-		"and on your other devices.%s%s%s%s", cu || au ? "\n\nNot everything was sent there yet: " : "",
+		_("Its calendars and contacts leave Calendar and Contacts here. They stay on the server, "
+		"and on your other devices.%s%s%s%s"), cu || au ? _("\n\nNot everything was sent there yet: ") : "",
 		cu ? cu : au ? au : "", cu && au ? ", " : "", cu && au ? au : "");
-	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-	gtk_dialog_add_button(GTK_DIALOG(m), "Remove", GTK_RESPONSE_ACCEPT);
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Remove"), GTK_RESPONSE_ACCEPT);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 	if (r != GTK_RESPONSE_ACCEPT)
@@ -633,13 +634,13 @@ static void on_password(GtkButton *b, Pane *p)
 {
 	if (!p->current)
 		return;
-	GtkWidget *d = gtk_dialog_new_with_buttons("Change Password", GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))),
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Change Password"), GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(b))),
 						   GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Save", GTK_RESPONSE_OK, NULL);
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Save"), GTK_RESPONSE_OK, NULL);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(area), 14);
 	gtk_box_set_spacing(GTK_BOX(area), 8);
-	gtk_box_pack_start(GTK_BOX(area), label("The account's new app password:", FALSE), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(area), label(_("The account's new app password:"), FALSE), FALSE, FALSE, 0);
 	GtkWidget *e = gtk_entry_new();
 	gtk_entry_set_visibility(GTK_ENTRY(e), FALSE);
 	gtk_entry_set_input_purpose(GTK_ENTRY(e), GTK_INPUT_PURPOSE_PASSWORD);
@@ -723,7 +724,7 @@ GtkWidget *accounts_pane_new(DavKind kind, ChangedFn changed, gpointer user)
 	gtk_container_add(GTK_CONTAINER(sw), p->list);
 	GtkWidget *overlay = gtk_overlay_new();
 	gtk_container_add(GTK_CONTAINER(overlay), sw);
-	p->empty = label("No accounts yet.\nClick + to add one.", FALSE);
+	p->empty = label(_("No accounts yet.\nClick + to add one."), FALSE);
 	gtk_label_set_justify(GTK_LABEL(p->empty), GTK_JUSTIFY_CENTER);
 	gtk_style_context_add_class(gtk_widget_get_style_context(p->empty), "dim-label");
 	gtk_widget_set_halign(p->empty, GTK_ALIGN_CENTER);
@@ -736,8 +737,8 @@ GtkWidget *accounts_pane_new(DavKind kind, ChangedFn changed, gpointer user)
 	gtk_style_context_add_class(gtk_widget_get_style_context(bb), "linked");
 	GtkWidget *plus = gtk_button_new_with_label("+");
 	p->minus = gtk_button_new_with_label("−");
-	gtk_widget_set_tooltip_text(plus, "Add an account");
-	gtk_widget_set_tooltip_text(p->minus, "Remove this account");
+	gtk_widget_set_tooltip_text(plus, _("Add an account"));
+	gtk_widget_set_tooltip_text(p->minus, _("Remove this account"));
 	g_signal_connect(plus, "clicked", G_CALLBACK(on_plus), p);
 	g_signal_connect(p->minus, "clicked", G_CALLBACK(on_minus), p);
 	gtk_box_pack_start(GTK_BOX(bb), plus, FALSE, FALSE, 0);
@@ -752,32 +753,32 @@ GtkWidget *accounts_pane_new(DavKind kind, ChangedFn changed, gpointer user)
 	gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
 	gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
 	p->provider = label("", FALSE);
-	gtk_grid_attach(GTK_GRID(grid), label("Kind:", TRUE), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("Kind:"), TRUE), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), p->provider, 1, 0, 1, 1);
-	p->name = row_entry(grid, 1, "Description:", gtk_entry_new(), p);
-	p->user = row_entry(grid, 2, "User name:", gtk_entry_new(), p);
-	p->caldav = row_entry(grid, 3, "Calendar server:", gtk_entry_new(), p);
-	p->carddav = row_entry(grid, 4, "Contacts server:", gtk_entry_new(), p);
+	p->name = row_entry(grid, 1, _("Description:"), gtk_entry_new(), p);
+	p->user = row_entry(grid, 2, _("User name:"), gtk_entry_new(), p);
+	p->caldav = row_entry(grid, 3, _("Calendar server:"), gtk_entry_new(), p);
+	p->carddav = row_entry(grid, 4, _("Contacts server:"), gtk_entry_new(), p);
 	GtkWidget *uses = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-	p->use_cal = gtk_check_button_new_with_label("Calendars");
-	p->use_card = gtk_check_button_new_with_label("Contacts");
+	p->use_cal = gtk_check_button_new_with_label(_("Calendars"));
+	p->use_card = gtk_check_button_new_with_label(_("Contacts"));
 	g_signal_connect(p->use_cal, "toggled", G_CALLBACK(pane_edited), p);
 	g_signal_connect(p->use_card, "toggled", G_CALLBACK(pane_edited), p);
 	gtk_box_pack_start(GTK_BOX(uses), p->use_cal, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(uses), p->use_card, FALSE, FALSE, 0);
-	gtk_grid_attach(GTK_GRID(grid), label("Use for:", TRUE), 0, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("Use for:"), TRUE), 0, 5, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), uses, 1, 5, 1, 1);
 	p->refresh = gtk_combo_box_text_new();
 	for (guint i = 0; i < G_N_ELEMENTS(refresh_words); i++)
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(p->refresh), refresh_words[i]);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(p->refresh), _(refresh_words[i]));
 	g_signal_connect(p->refresh, "changed", G_CALLBACK(pane_edited), p);
 	gtk_widget_set_halign(p->refresh, GTK_ALIGN_START);
-	gtk_grid_attach(GTK_GRID(grid), label("Refresh:", TRUE), 0, 6, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("Refresh:"), TRUE), 0, 6, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), p->refresh, 1, 6, 1, 1);
-	GtkWidget *pw = gtk_button_new_with_label("Change Password…");
+	GtkWidget *pw = gtk_button_new_with_label(_("Change Password…"));
 	gtk_widget_set_halign(pw, GTK_ALIGN_START);
 	g_signal_connect(pw, "clicked", G_CALLBACK(on_password), p);
-	gtk_grid_attach(GTK_GRID(grid), label("Password:", TRUE), 0, 7, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), label(_("Password:"), TRUE), 0, 7, 1, 1);
 	gtk_grid_attach(GTK_GRID(grid), pw, 1, 7, 1, 1);
 	gtk_box_pack_start(GTK_BOX(p->detail), grid, FALSE, FALSE, 0);
 	GtkWidget *where = label(password_where(), FALSE);

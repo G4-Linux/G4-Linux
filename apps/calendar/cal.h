@@ -118,6 +118,8 @@ char *fmt_date_short(gint64 t);         /* "17/12/2026" */
 char *fmt_span(gint64 start, gint64 end, gboolean allday);   /* "Thu 17 Dec 2026, 2 pm to 4:45 pm" */
 gboolean parse_date(const char *s, int *y, int *m, int *d);
 gboolean parse_time(const char *s, int *minutes);
+gboolean day_in_english(void);         /* are days and months named in English? */
+char *fmt_month(int y, int m, gboolean markup);   /* "December 2026" */
 const char *month_name(int m);          /* 1..12: "December" */
 const char *month_abbr(int m);
 const char *day_name(int wd);           /* 0 Sunday */

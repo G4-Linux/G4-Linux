@@ -6,6 +6,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 char *contacts_root(void)
 {
@@ -16,7 +17,7 @@ Calendar *birthdays_calendar(void)
 {
 	Calendar *c = g_new0(Calendar, 1);
 	c->id = g_strdup("birthdays");
-	c->name = g_strdup("Birthdays");
+	c->name = g_strdup(_("Birthdays"));
 	c->color = 0x30b0c7;
 	c->birthdays = TRUE;
 	c->readonly = TRUE;
@@ -205,7 +206,7 @@ void birthdays_load(Calendar *c)
 		e->cal = c;
 		e->file = g_strdup_printf("birthday-%u", i);
 		e->uid = k->uid;
-		e->summary = g_strdup_printf("%s’s Birthday", k->name);
+		e->summary = g_strdup_printf(_("%s’s Birthday"), k->name);
 		e->allday = TRUE;
 		e->bday_y = k->y;
 		e->bday_m = k->m;

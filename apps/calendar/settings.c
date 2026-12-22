@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Calendar's settings, in ~/.config/g4linux/calendar.ini. */
 #include "cal.h"
+#include "g4tr.h"
 
 #include <langinfo.h>
 #include <string.h>
@@ -135,14 +136,14 @@ gboolean use_24h(void)
 	if (settings.time24 >= 0)
 		return settings.time24;
 	/* As the menu bar's clock: System Settings' choice (~/.config/g4linux/clock,
-	 * "24-hour=yes"), 12-hour unless it says otherwise. Read once a minute at most. */
+	 * "24-hour=yes"), or as the region writes the time. Read once a minute at most. */
 	static gint64 read_at;
 	static gboolean h24;
 	gint64 now = g_get_monotonic_time();
 	if (read_at && now - read_at < 60 * G_USEC_PER_SEC)
 		return h24;
 	read_at = now;
-	h24 = FALSE;
+	h24 = g4_region_24h() != 0;
 	g_autofree char *path = g_build_filename(g_get_user_config_dir(), "g4linux", "clock", NULL);
 	g_autofree char *text = NULL;
 	if (g_file_get_contents(path, &text, NULL, NULL)) {

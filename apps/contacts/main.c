@@ -13,6 +13,7 @@
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
+#include "g4tr.h"
 
 static char *opt_show;
 static gboolean opt_emails, opt_sync, opt_version;
@@ -144,9 +145,9 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
-	setlocale(LC_ALL, "");
+	g4_tr_init();
 	g_set_prgname("g4-contacts");
-	g_set_application_name("Contacts");
+	g_set_application_name(_("Contacts"));
 	static const GOptionEntry entries[] = {
 		{"show", 0, 0, G_OPTION_ARG_STRING, &opt_show, "Show a card", "UID"},
 		{"emails", 0, 0, G_OPTION_ARG_NONE, &opt_emails, "List \"Name <address>\" for everyone matching the words that follow", NULL},
@@ -156,7 +157,7 @@ int main(int argc, char **argv)
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
 	};
 	GOptionContext *ctx = g_option_context_new("[FILE.vcf…]");
-	g_option_context_set_summary(ctx, "Contacts: G4 Linux's address book.");
+	g_option_context_set_summary(ctx, _("Contacts: G4 Linux's address book."));
 	g_option_context_add_main_entries(ctx, entries, NULL);
 	g_option_context_set_ignore_unknown_options(ctx, TRUE);
 	GError *err = NULL;

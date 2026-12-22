@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "dav.h"
+#include "g4tr.h"
 
 typedef struct {
 	char *name;             /* "VCARD", "VEVENT"... */
@@ -746,5 +747,5 @@ char *dav_item_title(const char *text)
 		}
 	}
 	node_free(n);
-	return out && *out ? out : (g_free(out), g_strdup("Untitled"));
+	return out && *out ? out : (g_free(out), g_strdup(_("Untitled")));
 }

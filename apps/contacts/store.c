@@ -10,16 +10,39 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <glib/gstdio.h>
+#include "g4tr.h"
 
 GPtrArray *books;
 int sort_by_first;
 int first_name_last;
 static char *root_dir;
 
-static const char *const phone_labels[] = {"mobile", "iPhone", "home", "work", "main", "home fax", "work fax", "pager", "other", NULL};
-static const char *const email_labels[] = {"home", "work", "other", NULL};
-static const char *const address_labels[] = {"home", "work", "other", NULL};
-static const char *const url_labels[] = {"home page", "home", "work", "other", NULL};
+static const char *const phone_labels[] = {N_("mobile"), "iPhone", N_("home"), N_("work"), N_("main"), N_("home fax"), N_("work fax"), N_("pager"),
+					   N_("other"), NULL};
+static const char *const email_labels[] = {N_("home"), N_("work"), N_("other"), NULL};
+static const char *const address_labels[] = {N_("home"), N_("work"), N_("other"), NULL};
+static const char *const url_labels[] = {N_("home page"), N_("home"), N_("work"), N_("other"), NULL};
+
+/* A label as the person reads it, and back: the cards keep the usual ones in English, whatever the language, so that
+ * other programs know them. One the person made up is kept, and shown, as it was typed. */
+static const char *const known_labels[] = {"mobile", "iPhone", "home", "work", "main", "home fax", "work fax", N_("fax"), "pager",
+					   "other", "home page", NULL};
+
+const char *label_shown(const char *kept)
+{
+	for (int i = 0; kept && known_labels[i]; i++)
+		if (!strcmp(kept, known_labels[i]))
+			return _(known_labels[i]);
+	return kept;
+}
+
+const char *label_kept(const char *shown)
+{
+	for (int i = 0; shown && known_labels[i]; i++)
+		if (!strcmp(shown, _(known_labels[i])))
+			return known_labels[i];
+	return shown;
+}
 
 const char *const *field_labels(FieldKind k)
 {
@@ -191,7 +214,7 @@ static void make_keys(Contact *c)
 	g_free(c->sort_key);
 	g_free(c->hay);
 	if (c->group) {
-		c->display = g_strdup(c->group_name ? c->group_name : "Group");
+		c->display = g_strdup(c->group_name ? c->group_name : _("Group"));
 	} else if (c->company && c->org) {
 		c->display = g_strdup(c->org);
 	} else if (c->first || c->last) {
@@ -200,7 +223,7 @@ static void make_keys(Contact *c)
 	} else {
 		g_autofree char *fn = vcard_text(c->card, "FN");
 		Field *em = c->fields[F_EMAIL]->len ? c->fields[F_EMAIL]->pdata[0] : NULL;
-		c->display = g_strdup(fn ? fn : c->org ? c->org : em ? em->value : "No Name");
+		c->display = g_strdup(fn ? fn : c->org ? c->org : em ? em->value : _("No Name"));
 	}
 	g_autofree char *key = c->company || c->group || !(c->first || c->last) ? g_strdup(c->display) :
 		sort_by_first ? g_strdup_printf("%s %s", c->first ? c->first : "", c->last ? c->last : "")
@@ -442,7 +465,7 @@ void store_init(void)
 	if (!g_file_test(marker, G_FILE_TEST_EXISTS)) {
 		g_autoptr(GPtrArray) have = vdir_list(root_dir);
 		if (!have->len)
-			g_free(vdir_create(root_dir, NULL, "Contacts", NULL, NULL));
+			g_free(vdir_create(root_dir, NULL, _("Contacts"), NULL, NULL));
 		g_file_set_contents(marker, "", 0, NULL);
 	}
 	books = g_ptr_array_new_with_free_func((GDestroyNotify)book_free);
@@ -689,7 +712,7 @@ static gboolean same_but_rev(const char *a, const char *b)
 gboolean contact_save(Contact *c, GError **err)
 {
 	if (!book_writable(c->book)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "“%s” can't be changed.", c->book->name);
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("“%s” can't be changed."), c->book->name);
 		return FALSE;
 	}
 	VCard *v = c->card;
@@ -698,8 +721,8 @@ gboolean contact_save(Contact *c, GError **err)
 		vcard_add(v, p);
 	}
 	if (c->group) {
-		set_text(v, "FN", c->group_name ? c->group_name : "Group");
-		const char *n[5] = {c->group_name ? c->group_name : "Group", "", "", "", ""};
+		set_text(v, "FN", c->group_name ? c->group_name : _("Group"));
+		const char *n[5] = {c->group_name ? c->group_name : _("Group"), "", "", "", ""};
 		set_parts(v, "N", n, 5, TRUE);
 		vcard_remove(v, "MEMBER");
 		vcard_remove(v, "X-ADDRESSBOOKSERVER-MEMBER");
@@ -799,7 +822,7 @@ Contact *contact_new(Book *b, gboolean company)
 	Contact *c = new_card(b, "3.0");
 	c->company = company;
 	if (company)
-		c->org = g_strdup("Company");
+		c->org = g_strdup(_("Company"));
 	else {
 		c->first = g_strdup("");
 		c->last = g_strdup("");
@@ -846,7 +869,7 @@ gboolean contact_delete(Contact *c, GError **err)
 	file_undo_end(fc);
 	if (gone && gone != ENOENT) {
 		errno = gone;
-		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), "Couldn't delete the card: %s", g_strerror(errno));
+		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), _("Couldn't delete the card: %s"), g_strerror(errno));
 		return FALSE;
 	}
 	/* Out of every group in the book, too. */
@@ -1029,7 +1052,7 @@ char *contact_initials(Contact *c)
 int import_vcf(const char *path, Book *into, GError **err)
 {
 	if (!book_writable(into)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "“%s” can't be changed.", into ? into->name : "");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("“%s” can't be changed."), into ? into->name : "");
 		return -1;
 	}
 	g_autofree char *text = NULL;
@@ -1043,7 +1066,7 @@ int import_vcf(const char *path, Book *into, GError **err)
 	}
 	g_autoptr(GPtrArray) cards = vcard_parse(text);
 	if (!cards->len) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "There are no cards (vCards) in the file.");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("There are no cards (vCards) in the file."));
 		return -1;
 	}
 	int n = 0;

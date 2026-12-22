@@ -15,6 +15,7 @@
 #include <libsoup/soup.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
+#include "g4tr.h"
 
 #define NS_DAV "DAV:"
 #define NS_CALDAV "urn:ietf:params:xml:ns:caldav"
@@ -194,8 +195,8 @@ static gboolean auth_for(DavClient *c, GUri *u, gboolean *send, GError **err)
 		return TRUE;            /* asked without it: a 401 follows, and says so */
 	if (g_ascii_strcasecmp(scheme, "https") && !loopback(host) && !c->insecure_ok) {
 		g_set_error(err, DAV_ERROR, DAV_ERR_INSECURE,
-			    "%s doesn't use an encrypted connection (https), so your password would be sent "
-			    "where others could read it.", host);
+			    _("%s doesn't use an encrypted connection (https), so your password would be sent "
+			    "where others could read it."), host);
 		return FALSE;
 	}
 	*send = TRUE;
@@ -223,7 +224,7 @@ static GBytes *read_all(GInputStream *in, GError **err)
 			break;
 		if (buf->len + (gsize)n > MAX_REPLY) {
 			g_byte_array_unref(buf);
-			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's answer was too big.");
+			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server's answer was too big."));
 			return NULL;
 		}
 		g_byte_array_append(buf, chunk, (guint)n);
@@ -238,13 +239,13 @@ static void friendly_network_error(GError **err, const char *host)
 	GError *e = *err;
 	char *msg = NULL;
 	if (e->domain == G_TLS_ERROR)
-		msg = g_strdup_printf("The secure connection to %s couldn't be trusted (%s).", host, e->message);
+		msg = g_strdup_printf(_("The secure connection to %s couldn't be trusted (%s)."), host, e->message);
 	else if (e->domain == G_RESOLVER_ERROR)
-		msg = g_strdup_printf("Couldn't find %s. Is the computer online?", host);
+		msg = g_strdup_printf(_("Couldn't find %s. Is the computer online?"), host);
 	else if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
-		msg = g_strdup_printf("%s didn't answer in time.", host);
+		msg = g_strdup_printf(_("%s didn't answer in time."), host);
 	else if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED))
-		msg = g_strdup_printf("%s refused the connection.", host);
+		msg = g_strdup_printf(_("%s refused the connection."), host);
 	if (msg) {
 		g_free(e->message);
 		e->message = msg;
@@ -262,7 +263,7 @@ static gboolean request(DavClient *c, const char *method, const char *url, const
 		reply_clear(r);
 		g_autoptr(GUri) u = g_uri_parse(at, G_URI_FLAGS_ENCODED, NULL);
 		if (!u || !g_uri_get_host(u)) {
-			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "\"%s\" isn't a web address.", at);
+			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("\"%s\" isn't a web address."), at);
 			return FALSE;
 		}
 		gboolean send_auth;
@@ -270,7 +271,7 @@ static gboolean request(DavClient *c, const char *method, const char *url, const
 			return FALSE;
 		SoupMessage *msg = soup_message_new_from_uri(method, u);
 		if (!msg) {
-			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "\"%s\" isn't a web address.", at);
+			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("\"%s\" isn't a web address."), at);
 			return FALSE;
 		}
 		soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT);
@@ -323,18 +324,18 @@ static gboolean request(DavClient *c, const char *method, const char *url, const
 		g_object_unref(msg);
 		g_autoptr(GUri) nu = g_uri_parse(next, G_URI_FLAGS_ENCODED, NULL);
 		if (!nu) {
-			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server sent us to an address that isn't one.");
+			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server sent us to an address that isn't one."));
 			return FALSE;
 		}
 		if (!g_ascii_strcasecmp(g_uri_get_scheme(u), "https") && g_ascii_strcasecmp(g_uri_get_scheme(nu), "https")) {
 			g_set_error(err, DAV_ERROR, DAV_ERR_INSECURE,
-				    "The server sent us from a secure address to one that isn't (%s).", next);
+				    _("The server sent us from a secure address to one that isn't (%s)."), next);
 			return FALSE;
 		}
 		g_free(at);
 		at = g_steal_pointer(&next);
 	}
-	g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server sent us round in circles (too many redirects).");
+	g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server sent us round in circles (too many redirects)."));
 	return FALSE;
 }
 
@@ -344,22 +345,22 @@ static gboolean status_ok(const Reply *r, const char *what, GError **err)
 	if (r->status >= 200 && r->status < 300)
 		return TRUE;
 	g_autoptr(GUri) u = g_uri_parse(r->url, G_URI_FLAGS_ENCODED, NULL);
-	const char *host = u ? g_uri_get_host(u) : "The server";
+	const char *host = u ? g_uri_get_host(u) : _("The server");
 	if (r->status == 401)
-		g_set_error(err, DAV_ERROR, DAV_ERR_AUTH, "%s turned down the user name or password.", host);
+		g_set_error(err, DAV_ERROR, DAV_ERR_AUTH, _("%s turned down the user name or password."), host);
 	else if (r->status == 412)
-		g_set_error(err, DAV_ERROR, DAV_ERR_CONFLICT, "%s changed on the server meanwhile.", what);
+		g_set_error(err, DAV_ERROR, DAV_ERR_CONFLICT, _("%s changed on the server meanwhile."), what);
 	else if (r->status == 404 || r->status == 410)
-		g_set_error(err, DAV_ERROR, DAV_ERR_NOT_FOUND, "%s isn't on the server.", what);
+		g_set_error(err, DAV_ERROR, DAV_ERR_NOT_FOUND, _("%s isn't on the server."), what);
 	else if (r->status == 403)
-		g_set_error(err, DAV_ERROR, DAV_ERR_REFUSED, "%s isn't allowed by %s (403 Forbidden).", what, host);
+		g_set_error(err, DAV_ERROR, DAV_ERR_REFUSED, _("%s isn't allowed by %s (403 Forbidden)."), what, host);
 	else if (r->status == 429 || r->status == 503)
-		g_set_error(err, DAV_ERROR, DAV_ERR_BUSY, "%s is busy. Try again in a few minutes.", host);
+		g_set_error(err, DAV_ERROR, DAV_ERR_BUSY, _("%s is busy. Try again in a few minutes."), host);
 	else if (r->status == 507)
-		g_set_error(err, DAV_ERROR, DAV_ERR_FULL, "There’s no room left on %s. What you’ve changed is kept on this computer, and "
-			    "will be sent when there is.", host);
+		g_set_error(err, DAV_ERROR, DAV_ERR_FULL, _("There’s no room left on %s. What you’ve changed is kept on this computer, and "
+			    "will be sent when there is."), host);
 	else
-		g_set_error(err, DAV_ERROR, DAV_ERR_SERVER, "%s: %s answered %u %s.", what, host, r->status,
+		g_set_error(err, DAV_ERROR, DAV_ERR_SERVER, _("%s: %s answered %u %s."), what, host, r->status,
 			    status_words(r->status));
 	return FALSE;
 }
@@ -370,10 +371,10 @@ static gboolean item_ok(const Reply *r, GError **err)
 {
 	guint s = r->status;
 	if (s >= 400 && s < 500 && s != 401 && s != 404 && s != 408 && s != 410 && s != 412 && s != 423 && s != 425 && s != 429) {
-		g_set_error(err, DAV_ERROR, DAV_ERR_REFUSED, "The server answered %u to an item.", s);
+		g_set_error(err, DAV_ERROR, DAV_ERR_REFUSED, _("The server answered %u to an item."), s);
 		return FALSE;
 	}
-	return status_ok(r, "An item", err);
+	return status_ok(r, _("An item"), err);
 }
 
 /* ---- The XML ---- */
@@ -436,7 +437,7 @@ static xmlDoc *parse_xml(GBytes *b, GError **err)
 	gsize len;
 	const char *data = g_bytes_get_data(b, &len);
 	if (!data || !len || len > G_MAXINT) {
-		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server sent an empty answer.");
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server sent an empty answer."));
 		return NULL;
 	}
 	/* No network, no DTD loaded; and none in the answer either, for its entities (each made
@@ -444,11 +445,11 @@ static xmlDoc *parse_xml(GBytes *b, GError **err)
 	 * element's text is asked for. No server of calendars or contacts sends one. */
 	xmlDoc *doc = xmlReadMemory(data, (int)len, "reply.xml", NULL, XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
 	if (!doc)
-		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's answer wasn't readable XML.");
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server's answer wasn't readable XML."));
 	if (doc && doc->intSubset) {
 		xmlFreeDoc(doc);
 		doc = NULL;
-		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's answer wasn't a WebDAV one.");
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server's answer wasn't a WebDAV one."));
 	}
 	return doc;
 }
@@ -458,7 +459,7 @@ static GPtrArray *multistatus(xmlDoc *doc, GError **err)
 {
 	xmlNode *root = xmlDocGetRootElement(doc);
 	if (!is(root, NS_DAV, "multistatus")) {
-		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's answer wasn't a WebDAV one.");
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server's answer wasn't a WebDAV one."));
 		return NULL;
 	}
 	GPtrArray *out = g_ptr_array_new_with_free_func((GDestroyNotify)resp_free);
@@ -500,9 +501,9 @@ static GPtrArray *propfind(DavClient *c, const char *url, const char *depth, con
 		return NULL;
 	if (r.status != 207) {
 		if (r.status >= 200 && r.status < 300)
-			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "%s isn't a WebDAV server.", url);
+			g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("%s isn't a WebDAV server."), url);
 		else
-			status_ok(&r, "The folder", err);
+			status_ok(&r, _("The folder"), err);
 		reply_clear(&r);
 		return NULL;
 	}
@@ -645,13 +646,13 @@ static DavCollection *as_collection(Resp *r, DavKind kind, const char *base)
 static gboolean whole(GPtrArray *rs, const char *final, GError **err)
 {
 	if (!rs->len) {
-		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server's list was empty.");
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server's list was empty."));
 		return FALSE;
 	}
 	for (guint i = 0; i < rs->len; i++) {
 		Resp *r = rs->pdata[i];
 		if (r->status >= 300 && same_place(final, r->href, final)) {
-			g_set_error(err, DAV_ERROR, DAV_ERR_SERVER, "The server's list was cut short (%u).", r->status);
+			g_set_error(err, DAV_ERROR, DAV_ERR_SERVER, _("The server's list was cut short (%u)."), r->status);
 			return FALSE;
 		}
 	}
@@ -700,7 +701,7 @@ GPtrArray *dav_discover(DavClient *c, DavKind kind, GError **err)
 {
 	const char *start = c->start[kind];
 	if (!start || !*start) {
-		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "No server address was given for %s.",
+		g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("No server address was given for %s."),
 			    kind == DAV_CALDAV ? "calendars" : "contacts");
 		return NULL;
 	}
@@ -769,7 +770,7 @@ DavCollection *dav_collection_info(DavClient *c, const char *href, GError **err)
 	}
 	xmlFreeDoc(doc);
 	if (!out)
-		g_set_error(err, DAV_ERROR, DAV_ERR_NOT_FOUND, "The calendar or address book isn't on the server.");
+		g_set_error(err, DAV_ERROR, DAV_ERR_NOT_FOUND, _("The calendar or address book isn't on the server."));
 	return out;
 }
 
@@ -820,7 +821,7 @@ static gboolean fetch_each(DavClient *c, const char *coll, GPtrArray *hrefs, gui
 			continue;
 		}
 		GError *e = NULL;
-		if (!status_ok(&r, "An item", &e)) {
+		if (!status_ok(&r, _("An item"), &e)) {
 			reply_clear(&r);
 			if (gives_up(e) && e->code != DAV_ERR_REFUSED) {
 				g_propagate_error(err, e);
@@ -874,9 +875,9 @@ gboolean dav_fetch(DavClient *c, DavKind kind, const char *coll, GPtrArray *href
 			return fetch_each(c, coll, hrefs, from, fn, user, err);
 		}
 		if (r.status != 207) {
-			status_ok(&r, "Fetching items", err);
+			status_ok(&r, _("Fetching items"), err);
 			if (err && !*err)
-				g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, "The server answered %u to a fetch.", r.status);
+				g_set_error(err, DAV_ERROR, DAV_ERR_PROTOCOL, _("The server answered %u to a fetch."), r.status);
 			reply_clear(&r);
 			return FALSE;
 		}
@@ -969,7 +970,7 @@ gboolean dav_make_calendar(DavClient *c, const char *name, const char *color, ch
 	if (!request(c, "MKCALENDAR", url, NULL, "application/xml; charset=utf-8", body, strlen(body), NULL, FALSE,
 		     FALSE, &r, err))
 		return FALSE;
-	gboolean ok = status_ok(&r, "The new calendar", err);
+	gboolean ok = status_ok(&r, _("The new calendar"), err);
 	reply_clear(&r);
 	if (ok)
 		*href = g_steal_pointer(&url);
@@ -986,7 +987,7 @@ gboolean dav_set_props(DavClient *c, const char *href, const char *name, const c
 	if (!request(c, "PROPPATCH", href, NULL, "application/xml; charset=utf-8", body, strlen(body), NULL, FALSE,
 		     FALSE, &r, err))
 		return FALSE;
-	gboolean ok = status_ok(&r, "The calendar's name", err);
+	gboolean ok = status_ok(&r, _("The calendar's name"), err);
 	reply_clear(&r);
 	return ok;
 }

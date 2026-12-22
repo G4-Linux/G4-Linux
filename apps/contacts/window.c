@@ -114,7 +114,7 @@ void window_refresh(void)
 		if (c == cur_person)
 			sel = GTK_LIST_BOX_ROW(row);
 	}
-	g_autofree char *n = g_strdup_printf("%u card%s", list->len, list->len == 1 ? "" : "s");
+	g_autofree char *n = g_strdup_printf(P_("%u card", "%u cards", list->len), list->len);
 	gtk_label_set_text(GTK_LABEL(count_label), n);
 	if (sel) {
 		gtk_list_box_select_row(GTK_LIST_BOX(people), sel);
@@ -187,7 +187,7 @@ static void undo(gboolean redo)
 	if (card_undo_note(redo))
 		return;
 	if (card_editing()) {
-		window_status("Finish changing this card first.", FALSE);
+		window_status(_("Finish changing this card first."), FALSE);
 		gtk_widget_error_bell(main_window);
 		return;
 	}
@@ -197,11 +197,11 @@ static void undo(gboolean redo)
 		gtk_widget_error_bell(main_window);
 		return;
 	case FILE_UNDO_CHANGED:
-		window_status(redo ? "That can’t be redone: the card has been changed since."
-				   : "That can’t be undone: the card has been changed since.", TRUE);
+		window_status(redo ? _("That can’t be redone: the card has been changed since.")
+				   : _("That can’t be undone: the card has been changed since."), TRUE);
 		return;
 	case FILE_UNDO_FAILED:
-		window_status("The change couldn’t be saved. The disk may be full.", TRUE);
+		window_status(_("The change couldn’t be saved. The disk may be full."), TRUE);
 		return;
 	case FILE_UNDO_DONE:
 		break;
@@ -218,11 +218,11 @@ static void delete_contact(Contact *c)
 	if (!c || !book_writable(c->book))
 		return;
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					      "Delete the card “%s”?", c->display);
+					      _("Delete the card “%s”?"), c->display);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), c->book->account ?
-		"It's deleted from the server too, and from your other devices." : "To bring it back, choose Undo before you quit Contacts.");
-	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-	GtkWidget *d = gtk_dialog_add_button(GTK_DIALOG(m), "Delete", GTK_RESPONSE_ACCEPT);
+		_("It's deleted from the server too, and from your other devices.") : _("To bring it back, choose Undo before you quit Contacts."));
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+	GtkWidget *d = gtk_dialog_add_button(GTK_DIALOG(m), _("Delete"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(d), "destructive-action");
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
@@ -243,8 +243,8 @@ static void act_delete(GtkMenuItem *i, gpointer u) { (void)i; (void)u; delete_co
 
 static void export_cards(GPtrArray *cards, const char *name)
 {
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Export vCard", GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_SAVE,
-							       "Export", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Export vCard"), GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_SAVE,
+							       _("Export"), _("Cancel"));
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
 	g_autofree char *file = g_strconcat(name, ".vcf", NULL);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), file);
@@ -298,7 +298,7 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	menu_contact = c;
 	GtkWidget *m = gtk_menu_new();
 	gboolean rw = book_writable(c->book);
-	GtkWidget *it = gtk_menu_item_new_with_label("Edit Card");
+	GtkWidget *it = gtk_menu_item_new_with_label(_("Edit Card"));
 	gtk_widget_set_sensitive(it, rw);
 	g_signal_connect(it, "activate", G_CALLBACK(act_edit), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
@@ -313,22 +313,22 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 				g_signal_connect(gi, "activate", G_CALLBACK(act_add_to), g);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), gi);
 		}
-		it = gtk_menu_item_new_with_label("Add to Group");
+		it = gtk_menu_item_new_with_label(_("Add to Group"));
 		gtk_menu_item_set_submenu(GTK_MENU_ITEM(it), sub);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	}
 	if (rw && cur_group) {
-		g_autofree char *t = g_strdup_printf("Remove from “%s”", cur_group->display);
+		g_autofree char *t = g_strdup_printf(_("Remove from “%s”"), cur_group->display);
 		it = gtk_menu_item_new_with_label(t);
 		g_signal_connect(it, "activate", G_CALLBACK(act_remove_from), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	}
-	it = gtk_menu_item_new_with_label("Export vCard…");
+	it = gtk_menu_item_new_with_label(_("Export vCard…"));
 	g_signal_connect(it, "activate", G_CALLBACK(act_export), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	if (rw) {
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-		it = gtk_menu_item_new_with_label("Delete Card");
+		it = gtk_menu_item_new_with_label(_("Delete Card"));
 		g_signal_connect(it, "activate", G_CALLBACK(act_delete), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	}
@@ -344,7 +344,7 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 static char *book_heading(Book *b)
 {
 	if (!b->account)
-		return g_strdup("On My Mac");
+		return g_strdup(_("On My Mac"));
 	g_autoptr(GPtrArray) accs = accounts_load();
 	Account *a = account_find(accs, b->account);
 	return g_strdup(a ? a->name : b->name);
@@ -397,7 +397,7 @@ static void group_drop(GtkWidget *w, GdkDragContext *ctx, int x, int y, GtkSelec
 		if (c && c->book == g->book && book_writable(g->book)) {
 			group_add(g, c);
 			ok = TRUE;
-			g_autofree char *msg = g_strdup_printf("Added %s to “%s”.", c->display, g->display);
+			g_autofree char *msg = g_strdup_printf(_("Added %s to “%s”."), c->display, g->display);
 			window_status(msg, FALSE);
 			window_sync(FALSE);
 		}
@@ -407,8 +407,8 @@ static void group_drop(GtkWidget *w, GdkDragContext *ctx, int x, int y, GtkSelec
 
 static void group_rename(Contact *g)
 {
-	GtkWidget *d = gtk_dialog_new_with_buttons("Rename Group", GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Rename", GTK_RESPONSE_OK, NULL);
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Rename Group"), GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Rename"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(area), 14);
@@ -438,10 +438,10 @@ static void act_delete_group(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					      "Delete the group “%s”?", menu_group->display);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "The people in it stay in your contacts.");
-	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-	gtk_dialog_add_button(GTK_DIALOG(m), "Delete", GTK_RESPONSE_ACCEPT);
+					      _("Delete the group “%s”?"), menu_group->display);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), _("The people in it stay in your contacts."));
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Delete"), GTK_RESPONSE_ACCEPT);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 	if (r != GTK_RESPONSE_ACCEPT)
@@ -461,14 +461,14 @@ static gboolean on_side_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 		return FALSE;
 	menu_group = g;
 	GtkWidget *m = gtk_menu_new();
-	GtkWidget *it = gtk_menu_item_new_with_label("Rename Group");
+	GtkWidget *it = gtk_menu_item_new_with_label(_("Rename Group"));
 	g_signal_connect(it, "activate", G_CALLBACK(act_rename_group), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
-	it = gtk_menu_item_new_with_label("Export Group vCard…");
+	it = gtk_menu_item_new_with_label(_("Export Group vCard…"));
 	g_signal_connect(it, "activate", G_CALLBACK(act_export_group), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
-	it = gtk_menu_item_new_with_label("Delete Group");
+	it = gtk_menu_item_new_with_label(_("Delete Group"));
 	g_signal_connect(it, "activate", G_CALLBACK(act_delete_group), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
 	gtk_widget_show_all(m);
@@ -505,12 +505,12 @@ void window_reload_books(void)
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
-	GtkWidget *sel = side_row("All Contacts", NULL, NULL, TRUE);
+	GtkWidget *sel = side_row(_("All Contacts"), NULL, NULL, TRUE);
 	gboolean found = !cur_book && !cur_group;
 	for (guint i = 0; i < books->len; i++) {
 		Book *b = books->pdata[i];
-		g_autofree char *t = books->len > 1 || b->account ? g_strdup_printf("All %s", b->account ? b->name : "on My Mac")
-								  : g_strdup("All on My Mac");
+		g_autofree char *t = books->len > 1 || b->account ? g_strdup_printf(_("All %s"), b->account ? b->name : "on My Mac")
+								  : g_strdup(_("All on My Mac"));
 		GtkWidget *r = side_row(t, b, NULL, FALSE);
 		if (cur_book == b && !cur_group) {
 			sel = r;
@@ -549,7 +549,7 @@ void window_new_contact(gboolean company)
 {
 	Book *b = book_for_new();
 	if (!b) {
-		window_status("There's no address book to add to.", TRUE);
+		window_status(_("There's no address book to add to."), TRUE);
 		return;
 	}
 	Contact *c = contact_new(b, company);
@@ -570,7 +570,7 @@ void window_new_group(void)
 		return;
 	/* An untitled group, named straight away. */
 	int n = 1;
-	g_autofree char *name = g_strdup("untitled group");
+	g_autofree char *name = g_strdup(_("untitled group"));
 	for (;;) {
 		gboolean taken = FALSE;
 		g_autoptr(GPtrArray) gs = store_groups(b);
@@ -595,10 +595,10 @@ void window_import(const char *given)
 {
 	g_autofree char *path = g_strdup(given);
 	if (!path) {
-		GtkFileChooserNative *fc = gtk_file_chooser_native_new("Import", GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_OPEN,
-								       "Import", "Cancel");
+		GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Import"), GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_OPEN,
+								       _("Import"), _("Cancel"));
 		GtkFileFilter *f = gtk_file_filter_new();
-		gtk_file_filter_set_name(f, "Cards (.vcf)");
+		gtk_file_filter_set_name(f, _("Cards (.vcf)"));
 		gtk_file_filter_add_pattern(f, "*.vcf");
 		gtk_file_filter_add_pattern(f, "*.VCF");
 		gtk_file_filter_add_pattern(f, "*.vcard");
@@ -618,21 +618,20 @@ void window_import(const char *given)
 	g_file_get_contents(path, &text, NULL, NULL);
 	g_autoptr(GPtrArray) cards = vcard_parse(text);
 	g_autofree char *base = g_path_get_basename(path);
-	g_autofree char *q = cards->len == 1 ? g_strdup_printf("Add 1 card to “%s”?", b->name)
-					     : g_strdup_printf("Add %u cards to “%s”?", cards->len, b->name);
+	g_autofree char *q = g_strdup_printf(P_("Add %u card to “%s”?", "Add %u cards to “%s”?", cards->len), cards->len, b->name);
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
 					      "%s", q);
 	if (cards->len != 1)
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "From “%s”. A card already there is replaced by the one in the file.", base);
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), _("From “%s”. A card already there is replaced by the one in the file."), base);
 	else
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "From “%s”.", base);
-	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-	gtk_dialog_add_button(GTK_DIALOG(m), "Import", GTK_RESPONSE_ACCEPT);
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), _("From “%s”."), base);
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Import"), GTK_RESPONSE_ACCEPT);
 	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
 	int r = cards->len ? gtk_dialog_run(GTK_DIALOG(m)) : GTK_RESPONSE_CANCEL;
 	gtk_widget_destroy(m);
 	if (!cards->len) {
-		window_status("There are no cards in that file.", TRUE);
+		window_status(_("There are no cards in that file."), TRUE);
 		return;
 	}
 	if (r != GTK_RESPONSE_ACCEPT)
@@ -644,7 +643,7 @@ void window_import(const char *given)
 		g_error_free(err);
 		return;
 	}
-	g_autofree char *msg = g_strdup_printf("%d card%s added to “%s”.", n, n == 1 ? "" : "s", b->name);
+	g_autofree char *msg = g_strdup_printf(P_("%d card added to “%s”.", "%d cards added to “%s”.", n), n, b->name);
 	window_status(msg, FALSE);
 	window_reload_books();
 	window_sync(FALSE);
@@ -685,10 +684,12 @@ static void synced(SyncResult *r, gpointer u)
 		/* As the menu bar's clock: 24-hour if System Settings says so. */
 		g_autofree char *cf = g_build_filename(g_get_user_config_dir(), "g4linux", "clock", NULL);
 		g_autofree char *ct = NULL;
-		gboolean h24 = g_file_get_contents(cf, &ct, NULL, NULL) && (strstr(ct, "24-hour=yes") || strstr(ct, "24-hour=1") ||
-									  strstr(ct, "24-hour=true"));
+		gboolean h24 = g4_region_24h();
+		if (g_file_get_contents(cf, &ct, NULL, NULL) && strstr(ct, "24-hour="))
+			h24 = (strstr(ct, "24-hour=yes") || strstr(ct, "24-hour=1") ||
+									  strstr(ct, "24-hour=true")) != 0;
 		g_autofree char *t = g_date_time_format(now, h24 ? "%H:%M" : "%-I:%M %p");
-		g_autofree char *msg = g_strdup_printf("Updated at %s", t);
+		g_autofree char *msg = g_strdup_printf(_("Updated at %s"), t);
 		window_status(msg, FALSE);
 	}
 }
@@ -703,7 +704,7 @@ void window_sync(gboolean force)
 		return;
 	gtk_widget_show(status_spin);
 	gtk_spinner_start(GTK_SPINNER(status_spin));
-	gtk_label_set_text(GTK_LABEL(status_label), "Updating…");
+	gtk_label_set_text(GTK_LABEL(status_label), _("Updating…"));
 	sync_start(&target, NULL, force, synced, NULL);
 }
 
@@ -752,13 +753,13 @@ static void act_export_all(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
 	g_autoptr(GPtrArray) list = store_people(cur_book, cur_group, gtk_entry_get_text(GTK_ENTRY(search)));
-	export_cards(list, cur_group ? cur_group->display : "Contacts");
+	export_cards(list, cur_group ? cur_group->display : _("Contacts"));
 }
 static void act_about(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
-	gtk_show_about_dialog(GTK_WINDOW(main_window), "program-name", "Contacts", "version", CONTACTS_VERSION,
-			      "comments", "G4 Linux's address book: local, or kept in step with iCloud, Fastmail and other CardDAV servers.",
+	gtk_show_about_dialog(GTK_WINDOW(main_window), "program-name", _("Contacts"), "version", CONTACTS_VERSION,
+			      "comments", _("G4 Linux's address book: local, or kept in step with iCloud, Fastmail and other CardDAV servers."),
 			      "logo-icon-name", "g4-contacts", "license-type", GTK_LICENSE_GPL_2_0, "website", "https://g4linux.com", NULL);
 }
 
@@ -775,9 +776,9 @@ static GtkWidget *mitem(GtkWidget *m, const char *label, guint key, GdkModifierT
 GtkWidget *window_add_menu(void)
 {
 	GtkWidget *m = gtk_menu_new();
-	mitem(m, "New Contact", GDK_KEY_n, GDK_CONTROL_MASK, G_CALLBACK(act_new), GINT_TO_POINTER(0));
-	mitem(m, "New Company", 0, 0, G_CALLBACK(act_new), GINT_TO_POINTER(1));
-	mitem(m, "New Group", GDK_KEY_n, GDK_CONTROL_MASK | GDK_SHIFT_MASK, G_CALLBACK(act_new_group), NULL);
+	mitem(m, _("New Contact"), GDK_KEY_n, GDK_CONTROL_MASK, G_CALLBACK(act_new), GINT_TO_POINTER(0));
+	mitem(m, _("New Company"), 0, 0, G_CALLBACK(act_new), GINT_TO_POINTER(1));
+	mitem(m, _("New Group"), GDK_KEY_n, GDK_CONTROL_MASK | GDK_SHIFT_MASK, G_CALLBACK(act_new_group), NULL);
 	gtk_widget_show_all(m);
 	return m;
 }
@@ -1000,7 +1001,7 @@ void window_new(void)
 	g_object_unref(css);
 	menus_install();
 	main_window = gtk_application_window_new(app);
-	gtk_window_set_title(GTK_WINDOW(main_window), "Contacts");
+	gtk_window_set_title(GTK_WINDOW(main_window), _("Contacts"));
 	gtk_window_set_icon_name(GTK_WINDOW(main_window), "g4-contacts");
 	gtk_window_set_default_size(GTK_WINDOW(main_window), 900, 600);
 	gtk_style_context_add_class(gtk_widget_get_style_context(main_window), "g4contacts");
@@ -1047,7 +1048,7 @@ void window_new(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(pbox), "g4-content");
 	gtk_widget_set_size_request(pbox, 230, -1);
 	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_widget_set_margin_start(search, 10);
 	gtk_widget_set_margin_end(search, 10);
 	gtk_widget_set_margin_top(search, 10);

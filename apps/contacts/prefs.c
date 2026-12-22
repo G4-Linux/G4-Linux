@@ -2,6 +2,7 @@
 /* Contacts' settings (~/.config/g4linux/contacts.ini) and their window: General (how
  * names are shown and sorted) and Accounts. */
 #include "contacts.h"
+#include "g4tr.h"
 
 static GtkWidget *prefs, *pages;
 
@@ -64,26 +65,26 @@ static GtkWidget *general_page(void)
 	gtk_grid_set_column_spacing(GTK_GRID(g), 12);
 	gtk_container_set_border_width(GTK_CONTAINER(g), 22);
 	gtk_widget_set_halign(g, GTK_ALIGN_CENTER);
-	GtkWidget *l = gtk_label_new("Show first name:");
+	GtkWidget *l = gtk_label_new(_("Show first name:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 1);
 	GtkWidget *order = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(order), "Before last name");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(order), "Following last name");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(order), _("Before last name"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(order), _("Following last name"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(order), first_name_last);
 	g_signal_connect(order, "changed", G_CALLBACK(on_order), NULL);
 	gtk_grid_attach(GTK_GRID(g), l, 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), order, 1, 0, 1, 1);
-	l = gtk_label_new("Sort by:");
+	l = gtk_label_new(_("Sort by:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 1);
 	GtkWidget *sort = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), "Last name");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), "First name");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), _("Last name"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(sort), _("First name"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(sort), sort_by_first);
 	g_signal_connect(sort, "changed", G_CALLBACK(on_sort), NULL);
 	gtk_grid_attach(GTK_GRID(g), l, 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), sort, 1, 1, 1, 1);
-	GtkWidget *note = gtk_label_new("New cards are written as vCard 3.0, which iCloud, Google, Fastmail and "
-					"most programs read. Cards made elsewhere keep the version they came in.");
+	GtkWidget *note = gtk_label_new(_("New cards are written as vCard 3.0, which iCloud, Google, Fastmail and "
+					"most programs read. Cards made elsewhere keep the version they came in."));
 	gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
 	gtk_label_set_max_width_chars(GTK_LABEL(note), 48);
 	gtk_label_set_xalign(GTK_LABEL(note), 0);
@@ -107,7 +108,7 @@ void prefs_open(GtkWindow *parent, int page)
 		return;
 	}
 	prefs = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(prefs), "Contacts Settings");
+	gtk_window_set_title(GTK_WINDOW(prefs), _("Contacts Settings"));
 	gtk_window_set_transient_for(GTK_WINDOW(prefs), parent);
 	gtk_window_set_destroy_with_parent(GTK_WINDOW(prefs), TRUE);
 	gtk_window_set_resizable(GTK_WINDOW(prefs), FALSE);
@@ -117,8 +118,8 @@ void prefs_open(GtkWindow *parent, int page)
 	pages = gtk_stack_new();
 	gtk_stack_set_transition_type(GTK_STACK(pages), GTK_STACK_TRANSITION_TYPE_NONE);
 	gtk_stack_set_vhomogeneous(GTK_STACK(pages), FALSE);
-	gtk_stack_add_titled(GTK_STACK(pages), general_page(), "general", "General");
-	gtk_stack_add_titled(GTK_STACK(pages), accounts_pane_new(DAV_CARDDAV, accounts_changed, NULL), "accounts", "Accounts");
+	gtk_stack_add_titled(GTK_STACK(pages), general_page(), "general", _("General"));
+	gtk_stack_add_titled(GTK_STACK(pages), accounts_pane_new(DAV_CARDDAV, accounts_changed, NULL), "accounts", _("Accounts"));
 	GtkWidget *sw = gtk_stack_switcher_new();
 	gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(sw), GTK_STACK(pages));
 	gtk_widget_set_halign(sw, GTK_ALIGN_CENTER);

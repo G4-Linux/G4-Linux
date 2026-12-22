@@ -26,6 +26,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 #include <glib/gstdio.h>
+#include "g4tr.h"
 
 #define STATE ".g4sync.ini"
 #define BASE ".g4base"
@@ -171,7 +172,7 @@ char *vdir_create(const char *root, const char *account, const char *name, const
 	g_autofree char *base = account ? g_strdup_printf("%s-new-%s", account, id) : g_strdup_printf("local-%s", id);
 	char *dir = g_build_filename(root, base, NULL);
 	if (g_mkdir(dir, 0700) != 0) {
-		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), "Couldn't make %s: %s", dir, g_strerror(errno));
+		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), _("Couldn't make %s: %s"), dir, g_strerror(errno));
 		g_free(dir);
 		return NULL;
 	}
@@ -250,7 +251,7 @@ static void make_local(const char *dir)
 static gboolean put_away(const char *dir)
 {
 	g_autofree char *name = read_line_file(dir, "displayname"), *root = g_path_get_dirname(dir);
-	g_autofree char *safe = g_strdelimit(g_strdup(name && *name && *name != '.' ? name : "Removed"), "/", '-');
+	g_autofree char *safe = g_strdelimit(g_strdup(name && *name && *name != '.' ? name : _("Removed")), "/", '-');
 	if (strlen(safe) > 200)                 /* (a file's name has 255 bytes at most) */
 		*g_utf8_find_prev_char(safe, safe + 200) = 0;
 	g_autofree char *to = g_build_filename(root, safe, NULL);
@@ -597,7 +598,7 @@ static void got_item(const char *href, const char *etag, const char *data, gsize
 			if (!keep_beside(c, file, ours))
 				goto later;
 			g_autofree char *title = dav_item_title(ours);
-			note = g_strdup_printf("“%s” was changed here and on another device. Both versions are kept.", title);
+			note = g_strdup_printf(_("“%s” was changed here and on another device. Both versions are kept."), title);
 		}
 	}
 	gboolean mixed = both && strcmp(both, data);
@@ -652,7 +653,7 @@ static void refused(Coll *c, const char *file)
 		return;
 	g_key_file_set_string(c->state, "Refused", file, sha);
 	g_autofree char *title = dav_item_title(text);
-	g_ptr_array_add(c->notes, g_strdup_printf("The server didn’t accept the change to “%s”. It’s kept on this computer, and will be sent again.", title));
+	g_ptr_array_add(c->notes, g_strdup_printf(_("The server didn’t accept the change to “%s”. It’s kept on this computer, and will be sent again."), title));
 }
 
 /* One item couldn't be sent or deleted (file; e is taken). TRUE: it waits here, and the sync goes on without it. A
@@ -916,8 +917,8 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 					g_autofree char *b = base_path(c, file), *text = NULL, *title = NULL;
 					if (g_file_get_contents(b, &text, NULL, NULL))
 						title = dav_item_title(text);
-					g_ptr_array_add(c->notes, title ? g_strdup_printf("The server doesn’t allow “%s” to be deleted, so it’s back.", title)
-								      : g_strdup("The server doesn’t allow something to be deleted, so it’s back."));
+					g_ptr_array_add(c->notes, title ? g_strdup_printf(_("The server doesn’t allow “%s” to be deleted, so it’s back."), title)
+								      : g_strdup(_("The server doesn’t allow something to be deleted, so it’s back.")));
 				}
 				g_clear_error(&e);
 				g_ptr_array_add(fetch, g_strdup(rhref));       /* changed there: keep theirs */
@@ -938,7 +939,7 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 				g_autofree char *path = g_build_filename(c->dir, file, NULL), *text = NULL;
 				g_file_get_contents(path, &text, NULL, NULL);
 				g_autofree char *title = dav_item_title(text ? text : "");
-				g_ptr_array_add(c->notes, g_strdup_printf("“%s” can only be read, not changed, so it’s as it was.", title));
+				g_ptr_array_add(c->notes, g_strdup_printf(_("“%s” can only be read, not changed, so it’s as it was."), title));
 				g_ptr_array_add(fetch, g_strdup(rhref));
 			} else if (c->hold || !send_file(c, file, s->href, s->etag, FALSE, &e)) {
 				gboolean there = e && e->domain == DAV_ERROR && (e->code == DAV_ERR_CONFLICT || e->code == DAV_ERR_NOT_FOUND);
@@ -999,8 +1000,10 @@ static gboolean sync_items(Coll *c, DavCollection *col, GHashTable *files, gbool
 	if (left) {
 		c->later = TRUE;
 		if (g_key_file_get_integer(k, "Collection", "left-out", NULL) != left)
-			g_ptr_array_add(c->notes, left == 1 ? g_strdup_printf("The server couldn’t give us one item of “%s”. We’ll ask again.", col->name ? col->name : "")
-							    : g_strdup_printf("The server couldn’t give us %d items of “%s”. We’ll ask again.", left, col->name ? col->name : ""));
+			g_ptr_array_add(c->notes, left == 1 ? g_strdup_printf(_("The server couldn’t give us one item of “%s”. We’ll ask again."), col->name ? col->name : "")
+							    : g_strdup_printf(P_("The server couldn’t give us %d item of “%s”. We’ll ask again.",
+										 "The server couldn’t give us %d items of “%s”. We’ll ask again.", left),
+									      left, col->name ? col->name : ""));
 		g_key_file_set_integer(k, "Collection", "left-out", left);
 	} else {
 		g_key_file_remove_key(k, "Collection", "left-out", NULL);
@@ -1145,9 +1148,9 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		g_autofree char *colr = read_line_file(dir, "color");
 		g_autofree char *href = NULL;
 		GError *e = NULL;
-		if (!dav_make_calendar(client, nm ? nm : "Calendar", colr, &href, &e)) {
+		if (!dav_make_calendar(client, nm ? nm : _("Calendar"), colr, &href, &e)) {
 			g_hash_table_replace(res->errors, g_strdup(a->id),
-					     g_strdup_printf("Couldn't make the calendar \"%s\" on %s: %s", nm ? nm : "", a->name, e->message));
+					     g_strdup_printf(_("Couldn't make the calendar \"%s\" on %s: %s"), nm ? nm : "", a->name, e->message));
 			g_clear_error(&e);
 			continue;
 		}
@@ -1199,7 +1202,7 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		} else {
 			g_autofree char *nm = read_line_file(dir, "displayname");
 			g_autofree char *colr = read_line_file(dir, "color");
-			const char *want_name = col->name ? col->name : (t->kind == DAV_CALDAV ? "Calendar" : "Contacts");
+			const char *want_name = col->name ? col->name : (t->kind == DAV_CALDAV ? _("Calendar") : _("Contacts"));
 			if (g_strcmp0(nm, want_name)) {
 				write_line_file(dir, "displayname", want_name, NULL);
 				renamed = TRUE;
@@ -1249,8 +1252,8 @@ static gboolean account_body(const SyncTarget *t, const Account *a, DavClient *c
 		}
 		if (unsent(val)) {
 			g_autofree char *name = read_line_file(val, "displayname");
-			g_ptr_array_add(res->notes, g_strdup_printf("“%s” is no longer on the server. It has changes that weren’t sent, "
-								    "so it’s kept on this computer.", name ? name : a->name));
+			g_ptr_array_add(res->notes, g_strdup_printf(_("“%s” is no longer on the server. It has changes that weren’t sent, "
+								    "so it’s kept on this computer."), name ? name : a->name));
 			make_local(val);
 			g_ptr_array_add(res->changed, g_strdup(val));
 		} else if (put_away(val)) {
@@ -1287,7 +1290,7 @@ static void say_busy(const Account *a, SyncResult *res, gint64 at)
 {
 	g_autoptr(GDateTime) d = g_date_time_new_from_unix_local(at + 59);
 	g_autofree char *t = g_date_time_format(d, "%H:%M");
-	g_ptr_array_add(res->notes, g_strdup_printf("%s is busy, and asked us to wait until %s. Your changes are kept on this computer.", a->name, t));
+	g_ptr_array_add(res->notes, g_strdup_printf(_("%s is busy, and asked us to wait until %s. Your changes are kept on this computer."), a->name, t));
 }
 
 static void sync_account(const SyncTarget *t, const Account *a, gboolean force, SyncResult *res)
@@ -1311,7 +1314,7 @@ static void sync_account(const SyncTarget *t, const Account *a, gboolean force, 
 	g_autofree char *password = password_get(a->id);
 	if (!password) {
 		g_hash_table_replace(res->errors, g_strdup(a->id),
-				     g_strdup_printf("No password is saved for %s. Sign in again in Settings, Accounts.", a->name));
+				     g_strdup_printf(_("No password is saved for %s. Sign in again in Settings, Accounts."), a->name));
 		close(lock);
 		return;
 	}

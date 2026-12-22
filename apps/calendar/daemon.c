@@ -19,6 +19,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define LATE_LIMIT (24 * 3600)          /* a missed alert is given up to a day late */
 #define SNOOZE (5 * 60)
@@ -65,11 +66,11 @@ static char *when_words(gint64 s, gint64 e, gboolean allday)
 {
 	gint64 today = day_floor(now_s());
 	gint64 day = day_floor(s);
-	g_autofree char *dayw = day == today ? g_strdup("Today") : day == add_days(today, 1) ? g_strdup("Tomorrow") : fmt_date(s);
+	g_autofree char *dayw = day == today ? g_strdup(_("Today")) : day == add_days(today, 1) ? g_strdup(_("Tomorrow")) : fmt_date(s);
 	if (allday)
-		return g_strdup_printf("%s, all day", dayw);
+		return g_strdup_printf(_("%s, all day"), dayw);
 	g_autofree char *a = fmt_time(s), *b = fmt_time(e);
-	return e > s ? g_strdup_printf("%s, %s to %s", dayw, a, b) : g_strdup_printf("%s, %s", dayw, a);
+	return e > s ? g_strdup_printf(_("%s, %s to %s"), dayw, a, b) : g_strdup_printf("%s, %s", dayw, a);
 }
 
 static void on_notified(GObject *src, GAsyncResult *res, gpointer data)
@@ -99,14 +100,14 @@ static void say(const char *uid, gint64 start, const char *title, const char *lo
 	g_autofree char *w = g_markup_escape_text(when, -1);
 	g_autofree char *l = loc && *loc ? g_markup_escape_text(loc, -1) : NULL;
 	g_autofree char *body = l ? g_strdup_printf("%s\n%s", w, l) : g_strdup(w);
-	const char *actions[] = {"default", "Show", "snooze", "Snooze", NULL};
+	const char *actions[] = {"default", _("Show"), "snooze", _("Snooze"), NULL};
 	GVariantBuilder hints;
 	g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("g4-calendar"));
 	g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(1));
 	g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
 			       "org.freedesktop.Notifications", "Notify",
-			       g_variant_new("(susss^asa{sv}i)", "Calendar", 0u, "g4-calendar", title && *title ? title : "Event",
+			       g_variant_new("(susss^asa{sv}i)", _("Calendar"), 0u, "g4-calendar", title && *title ? title : _("Event"),
 					     body, actions, &hints, 0),
 			       G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_notified,
 			       g_strdup_printf("%s\t%" G_GINT64_FORMAT "\t%s\t%" G_GINT64_FORMAT "\t%d\t%s", uid, start,
@@ -346,7 +347,7 @@ static void tell(const char *app, const char *icon, SyncResult *r)
 		g_string_append_printf(s, "%s%s", s->len ? "\n" : "", e);
 	}
 	if (r->notes->len > 3)
-		g_string_append_printf(s, "\nAnd %u more.", r->notes->len - 3);
+		g_string_append_printf(s, _("\nAnd %u more."), r->notes->len - 3);
 	if (bus) {
 		const char *actions[] = {NULL};
 		GVariantBuilder hints;
@@ -370,7 +371,7 @@ static void synced(SyncResult *r, gpointer u)
 	g_hash_table_iter_init(&it, r->errors);
 	while (g_hash_table_iter_next(&it, &k, &v))
 		g_printerr("g4-calendar: sync: %s\n", (char *)v);
-	tell("Calendar", "g4-calendar", r);
+	tell(_("Calendar"), "g4-calendar", r);
 	schedule(0);
 }
 
@@ -388,7 +389,7 @@ static void contacts_synced(SyncResult *r, gpointer u)
 	g_hash_table_iter_init(&it, r->errors);
 	while (g_hash_table_iter_next(&it, &k, &v))
 		g_printerr("g4-calendar: contacts sync: %s\n", (char *)v);
-	tell("Contacts", "g4-contacts", r);
+	tell(_("Contacts"), "g4-contacts", r);
 	schedule(0);
 }
 

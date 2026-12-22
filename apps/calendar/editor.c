@@ -8,6 +8,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 typedef struct {
 	GtkWidget *pop, *title, *loc, *allday, *sdate, *stime, *edate, *etime;
@@ -34,7 +35,7 @@ void editor_event_gone(Event *e)
 	if (ed && ed->occ.ev == e) {
 		ed->gone = TRUE;
 		gtk_popover_popdown(GTK_POPOVER(ed->pop));
-		window_status("The event you had open was changed by Mail or by syncing. Open it again to see it.", TRUE);
+		window_status(_("The event you had open was changed by Mail or by syncing. Open it again to see it."), TRUE);
 	}
 }
 
@@ -49,14 +50,14 @@ void editor_close(void)
 int ask_scope(GtkWindow *parent, gboolean deleting)
 {
 	GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION,
-					      GTK_BUTTONS_NONE, deleting ? "You're deleting an event that repeats."
-									 : "You're changing an event that repeats.");
+					      GTK_BUTTONS_NONE, deleting ? _("You're deleting an event that repeats.")
+									 : _("You're changing an event that repeats."));
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), deleting ?
-		"Do you want to delete only this occurrence, or this and all that follow?" :
-		"Do you want to change only this occurrence, or this and all that follow?");
-	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-	gtk_dialog_add_button(GTK_DIALOG(m), deleting ? "Delete All Future Events" : "All Future Events", 2);
-	gtk_dialog_add_button(GTK_DIALOG(m), deleting ? "Delete Only This Event" : "Only This Event", 1);
+		_("Do you want to delete only this occurrence, or this and all that follow?") :
+		_("Do you want to change only this occurrence, or this and all that follow?"));
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+	gtk_dialog_add_button(GTK_DIALOG(m), deleting ? _("Delete All Future Events") : _("All Future Events"), 2);
+	gtk_dialog_add_button(GTK_DIALOG(m), deleting ? _("Delete Only This Event") : _("Only This Event"), 1);
 	gtk_dialog_set_default_response(GTK_DIALOG(m), 1);
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
@@ -75,7 +76,7 @@ gboolean delete_occ(GtkWindow *parent, Occ *o)
 			return FALSE;
 	}
 	if (!event_current(o->ev, &err) || !occ_delete(o, scope, &err)) {
-		window_status(err ? err->message : "The event couldn't be deleted.", TRUE);
+		window_status(err ? err->message : _("The event couldn't be deleted."), TRUE);
 		g_clear_error(&err);
 		return FALSE;
 	}
@@ -482,7 +483,7 @@ static GtkWidget *date_entry(void)
 	GtkWidget *e = gtk_entry_new();
 	gtk_entry_set_width_chars(GTK_ENTRY(e), 10);
 	gtk_entry_set_icon_from_icon_name(GTK_ENTRY(e), GTK_ENTRY_ICON_SECONDARY, "pan-down-symbolic");
-	gtk_entry_set_icon_tooltip_text(GTK_ENTRY(e), GTK_ENTRY_ICON_SECONDARY, "Choose a date");
+	gtk_entry_set_icon_tooltip_text(GTK_ENTRY(e), GTK_ENTRY_ICON_SECONDARY, _("Choose a date"));
 	g_signal_connect(e, "icon-press", G_CALLBACK(on_date_icon), NULL);
 	return e;
 }
@@ -546,7 +547,7 @@ static void loc_changed(GtkEditable *ed, gpointer u)
 	gboolean on = maps && *gtk_entry_get_text(e);
 	gtk_entry_set_icon_from_icon_name(e, GTK_ENTRY_ICON_SECONDARY, on ? "mark-location-symbolic" : NULL);
 	if (on)
-		gtk_entry_set_icon_tooltip_text(e, GTK_ENTRY_ICON_SECONDARY, "Open in Maps");
+		gtk_entry_set_icon_tooltip_text(e, GTK_ENTRY_ICON_SECONDARY, _("Open in Maps"));
 }
 
 static GtkWidget *calendar_button(Ed *e)
@@ -662,7 +663,7 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	e->title = gtk_entry_new();
 	gtk_entry_set_text(GTK_ENTRY(e->title), e->title0);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e->title), "New Event");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e->title), _("New Event"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(e->title), "title-entry");
 	gtk_style_context_add_class(gtk_widget_get_style_context(e->title), "plain");
 	g_signal_connect(e->title, "activate", G_CALLBACK(on_title_activate), NULL);
@@ -673,7 +674,7 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	gtk_box_pack_start(GTK_BOX(top), row, FALSE, FALSE, 0);
 	e->loc = gtk_entry_new();
 	gtk_entry_set_text(GTK_ENTRY(e->loc), e->loc0);
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e->loc), "Add Location");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e->loc), _("Add Location"));
 	g_signal_connect(e->loc, "changed", G_CALLBACK(loc_changed), NULL);
 	g_signal_connect(e->loc, "icon-press", G_CALLBACK(loc_in_maps), NULL);
 	loc_changed(GTK_EDITABLE(e->loc), NULL);
@@ -687,9 +688,9 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	GtkWidget *g = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(g), 6);
 	gtk_grid_set_column_spacing(GTK_GRID(g), 8);
-	e->allday = gtk_check_button_new_with_label("All-day");
+	e->allday = gtk_check_button_new_with_label(_("All-day"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(e->allday), o->allday);
-	gtk_grid_attach(GTK_GRID(g), key_label("all-day:"), 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), key_label(_("all-day:")), 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->allday, 1, 0, 2, 1);
 	e->sdate = date_entry();
 	e->stime = time_entry();
@@ -703,24 +704,24 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	e->filling = FALSE;
 	g_signal_connect(e->sdate, "changed", G_CALLBACK(on_start_changed), NULL);
 	g_signal_connect(e->stime, "changed", G_CALLBACK(on_start_changed), NULL);
-	gtk_grid_attach(GTK_GRID(g), key_label("starts:"), 0, 1, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), key_label(_("starts:")), 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->sdate, 1, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->stime, 2, 1, 1, 1);
-	gtk_grid_attach(GTK_GRID(g), key_label("ends:"), 0, 2, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), key_label(_("ends:")), 0, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->edate, 1, 2, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->etime, 2, 2, 1, 1);
 	e->repeat = gtk_combo_box_text_new();
-	static const char *const reps[] = {"None", "Every Day", "Every Week", "Every Month", "Every Year", "Custom"};
+	static const char *const reps[] = {N_("None"), N_("Every Day"), N_("Every Week"), N_("Every Month"), N_("Every Year"), N_("Custom")};
 	for (int i = 0; i < 6; i++)
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->repeat), reps[i]);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->repeat), _(reps[i]));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(e->repeat), e->rule0.repeat);
-	gtk_grid_attach(GTK_GRID(g), key_label("repeat:"), 0, 3, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), key_label(_("repeat:")), 0, 3, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->repeat, 1, 3, 2, 1);
 	GtkWidget *rbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	e->rend = gtk_combo_box_text_new();
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->rend), "Never");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->rend), "After");
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->rend), "On Date");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->rend), _("Never"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->rend), _("After"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(e->rend), _("On Date"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(e->rend), e->rule0.ends);
 	e->rcount = gtk_spin_button_new_with_range(1, 999, 1);
 	gtk_spin_button_set_value(GTK_SPIN_BUTTON(e->rcount), e->rule0.count ? e->rule0.count : 10);
@@ -729,12 +730,12 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	gtk_box_pack_start(GTK_BOX(rbox), e->rend, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(rbox), e->rcount, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(rbox), e->runtil, FALSE, FALSE, 0);
-	e->rend_label = key_label("end repeat:");
+	e->rend_label = key_label(_("end repeat:"));
 	gtk_grid_attach(GTK_GRID(g), e->rend_label, 0, 4, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), rbox, 1, 4, 2, 1);
 	e->alert = gtk_combo_box_text_new();
 	fill_alerts(e, o->allday, e->alert0);
-	gtk_grid_attach(GTK_GRID(g), key_label("alert:"), 0, 5, 1, 1);
+	gtk_grid_attach(GTK_GRID(g), key_label(_("alert:")), 0, 5, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e->alert, 1, 5, 2, 1);
 	gtk_box_pack_start(GTK_BOX(when), g, FALSE, FALSE, 0);
 	if (ev->cal->birthdays) {
@@ -777,7 +778,7 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
 	gtk_container_add(GTK_CONTAINER(sw), e->notes);
 	gtk_container_add(GTK_CONTAINER(ov), sw);
-	e->notes_hint = gtk_label_new("Add Notes");
+	e->notes_hint = gtk_label_new(_("Add Notes"));
 	gtk_style_context_add_class(gtk_widget_get_style_context(e->notes_hint), "dim-label");
 	gtk_widget_set_halign(e->notes_hint, GTK_ALIGN_START);
 	gtk_widget_set_valign(e->notes_hint, GTK_ALIGN_START);
@@ -793,22 +794,22 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	gtk_style_context_add_class(gtk_widget_get_style_context(foot), "section");
 	if (ev->cal->birthdays) {
-		GtkWidget *b = gtk_button_new_with_label("Show in Contacts");
+		GtkWidget *b = gtk_button_new_with_label(_("Show in Contacts"));
 		g_signal_connect(b, "clicked", G_CALLBACK(on_show_contact), NULL);
 		gtk_box_pack_end(GTK_BOX(foot), b, FALSE, FALSE, 0);
 	} else if (!e->readonly) {
-		e->del = gtk_button_new_with_label("Delete");
+		e->del = gtk_button_new_with_label(_("Delete"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(e->del), "destructive-action");
 		g_signal_connect(e->del, "clicked", G_CALLBACK(on_delete_clicked), NULL);
 		gtk_box_pack_start(GTK_BOX(foot), e->del, FALSE, FALSE, 0);
 	} else {
-		GtkWidget *l = gtk_label_new("This calendar can't be changed.");
+		GtkWidget *l = gtk_label_new(_("This calendar can't be changed."));
 		gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
 		gtk_box_pack_start(GTK_BOX(foot), l, FALSE, FALSE, 0);
 	}
 	if (o->rid && ev->recurs && !ev->cal->birthdays) {
 		const char *w = event_rule_words(ev);
-		GtkWidget *l = gtk_label_new(w ? w : "Repeats");
+		GtkWidget *l = gtk_label_new(w ? w : _("Repeats"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
 		gtk_box_pack_end(GTK_BOX(foot), l, FALSE, FALSE, 0);
 	}
@@ -835,7 +836,7 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 	on_repeat(GTK_COMBO_BOX(e->repeat), NULL);
 	gtk_popover_popup(GTK_POPOVER(e->pop));
 	gtk_widget_grab_focus(e->title);
-	if (is_new || !strcmp(e->title0, "New Event"))
+	if (is_new || !strcmp(e->title0, _("New Event")))
 		gtk_editable_select_region(GTK_EDITABLE(e->title), 0, -1);
 	else
 		gtk_editable_set_position(GTK_EDITABLE(e->title), -1);

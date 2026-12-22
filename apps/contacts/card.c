@@ -10,6 +10,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 typedef struct {
 	FieldKind kind;
@@ -26,8 +27,8 @@ static GPtrArray *frows;
 static Contact *cur;
 static gboolean editing;
 
-static const char *const add_words[F_KINDS] = {"add phone", "add email", "add address", "add URL"};
-static const char *const placeholders[F_KINDS] = {"Phone", "Email", "", "URL"};
+static const char *const add_words[F_KINDS] = {N_("add phone"), N_("add email"), N_("add address"), N_("add URL")};
+static const char *const placeholders[F_KINDS] = {N_("Phone"), N_("Email"), "", N_("URL")};
 
 Contact *card_contact(void)
 {
@@ -114,7 +115,7 @@ static gboolean draw_avatar(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
 		cairo_rectangle(cr, 0, s * 0.72, s, s * 0.28);
 		cairo_fill(cr);
-		PangoLayout *l = gtk_widget_create_pango_layout(w, "edit");
+		PangoLayout *l = gtk_widget_create_pango_layout(w, _("edit"));
 		int lw, lh;
 		pango_layout_get_pixel_size(l, &lw, &lh);
 		cairo_set_source_rgb(cr, 1, 1, 1);
@@ -128,10 +129,10 @@ static gboolean draw_avatar(GtkWidget *w, cairo_t *cr, gpointer u)
 static void choose_picture(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Choose a Picture", GTK_WINDOW(main_window),
-							       GTK_FILE_CHOOSER_ACTION_OPEN, "Choose", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Choose a Picture"), GTK_WINDOW(main_window),
+							       GTK_FILE_CHOOSER_ACTION_OPEN, _("Choose"), _("Cancel"));
 	GtkFileFilter *f = gtk_file_filter_new();
-	gtk_file_filter_set_name(f, "Pictures");
+	gtk_file_filter_set_name(f, _("Pictures"));
 	gtk_file_filter_add_pixbuf_formats(f);
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(fc), f);
 	g_autofree char *pics = g_build_filename(g_get_home_dir(), "Pictures", NULL);
@@ -163,11 +164,11 @@ static gboolean on_avatar(GtkWidget *w, GdkEventButton *e, gpointer u)
 	if (!editing || e->type != GDK_BUTTON_PRESS)
 		return FALSE;
 	GtkWidget *m = gtk_menu_new();
-	GtkWidget *a = gtk_menu_item_new_with_label("Choose a Picture…");
+	GtkWidget *a = gtk_menu_item_new_with_label(_("Choose a Picture…"));
 	g_signal_connect(a, "activate", G_CALLBACK(choose_picture), NULL);
 	gtk_menu_shell_append(GTK_MENU_SHELL(m), a);
 	if (vcard_get(cur->card, "PHOTO")) {
-		GtkWidget *r = gtk_menu_item_new_with_label("Remove the Picture");
+		GtkWidget *r = gtk_menu_item_new_with_label(_("Remove the Picture"));
 		g_signal_connect(r, "activate", G_CALLBACK(remove_picture), NULL);
 		gtk_menu_shell_append(GTK_MENU_SHELL(m), r);
 	}
@@ -200,17 +201,17 @@ static char *bday_words(const char *b)
 		sscanf(b + 2, "%2d-%2d", &m, &d);
 	else
 		sscanf(b, "%4d-%2d-%2d", &y, &m, &d);
-	static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July", "August",
-					     "September", "October", "November", "December"};
 	if (m < 1 || m > 12)
 		return g_strdup(b);
-	return y ? g_strdup_printf("%d %s %d", d, months[m - 1], y) : g_strdup_printf("%d %s", d, months[m - 1]);
+	/* (a leap year, for 29 February without a year) */
+	g_autoptr(GDateTime) day = g_date_time_new_utc(y ? y : 2000, m, d, 12, 0, 0);
+	return day ? g4_date(day, y ? G4_DAY_YEAR : G4_DAY) : g_strdup(b);
 }
 
 /* "17/5/1990", "17 May 1990", "1990-05-17", "17/5" (no year). NULL if it isn't a date. */
 static char *parse_bday(const char *s)
 {
-	g_autofree char *t = g_strstrip(g_ascii_strdown(s, -1));
+	g_autofree char *t = g_strstrip(g_utf8_strdown(s, -1));
 	if (!*t)
 		return g_strdup("");
 	static const char *const mon[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
@@ -226,6 +227,14 @@ static char *parse_bday(const char *s)
 			for (int k = 0; k < 12; k++)
 				if (!strncmp(parts[i], mon[k], 3))
 					m = k + 1;
+			/* The region's own name, whole or in part. */
+			for (int k = 1; !m && k <= 12 && g_utf8_strlen(parts[i], -1) >= 3; k++) {
+				g_autoptr(GDateTime) in = g_date_time_new_utc(2026, k, 1, 12, 0, 0);
+				g_autofree char *name = g_date_time_format(in, "%OB");
+				g_autofree char *a = g_utf8_casefold(name, -1), *typed = g_utf8_casefold(parts[i], -1);
+				if (g_str_has_prefix(a, typed))
+					m = k;
+			}
 		}
 	}
 	int y = 0, d = 0;
@@ -292,7 +301,7 @@ static GtkWidget *address_value(const char *text)
 	g_autofree char *maps = g_find_program_in_path("g4-maps");
 	if (!maps || !*text)
 		return value_label(text, NULL);
-	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *b = gtk_button_new_with_label("Open in Maps");
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *b = gtk_button_new_with_label(_("Open in Maps"));
 	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
 	g_object_set_data_full(G_OBJECT(b), "address", g_strjoinv(", ", lines), g_free);
 	gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
@@ -376,8 +385,8 @@ static GtkWidget *header(void)
 	GtkWidget *names = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	e_first = gtk_entry_new();
 	e_last = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e_first), "First");
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e_last), "Last");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e_first), _("First"));
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e_last), _("Last"));
 	gtk_entry_set_text(GTK_ENTRY(e_first), cur->first ? cur->first : "");
 	gtk_entry_set_text(GTK_ENTRY(e_last), cur->last ? cur->last : "");
 	gtk_entry_set_width_chars(GTK_ENTRY(e_first), 12);
@@ -386,15 +395,15 @@ static GtkWidget *header(void)
 	gtk_box_pack_start(GTK_BOX(names), first_name_last ? e_first : e_last, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(v), names, FALSE, FALSE, 0);
 	e_job = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e_job), "Job title");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e_job), _("Job title"));
 	gtk_entry_set_text(GTK_ENTRY(e_job), cur->job ? cur->job : "");
 	gtk_box_pack_start(GTK_BOX(v), e_job, FALSE, FALSE, 0);
 	e_org = gtk_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(e_org), "Company");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e_org), _("Company"));
 	gtk_entry_set_text(GTK_ENTRY(e_org), cur->org ? cur->org : "");
 	gtk_box_pack_start(GTK_BOX(v), e_org, FALSE, FALSE, 0);
-	e_company = gtk_check_button_new_with_label("Company");
-	gtk_widget_set_tooltip_text(e_company, "Show this card by its company's name");
+	e_company = gtk_check_button_new_with_label(_("Company"));
+	gtk_widget_set_tooltip_text(e_company, _("Show this card by its company's name"));
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(e_company), cur->company);
 	gtk_box_pack_start(GTK_BOX(v), e_company, FALSE, FALSE, 0);
 	return h;
@@ -428,27 +437,27 @@ static FRow *add_frow(FieldKind k, Field *f)
 	gtk_style_context_add_class(gtk_widget_get_style_context(minus), "minus");
 	gtk_widget_set_valign(minus, GTK_ALIGN_START);
 	gtk_widget_set_margin_top(minus, 5);
-	gtk_widget_set_tooltip_text(minus, "Take this away");
+	gtk_widget_set_tooltip_text(minus, _("Take this away"));
 	g_signal_connect(minus, "clicked", G_CALLBACK(on_minus), r);
 	gtk_box_pack_start(GTK_BOX(r->box), minus, FALSE, FALSE, 0);
 	r->label = gtk_combo_box_text_new_with_entry();
 	const char *const *labels = field_labels(k);
 	for (int i = 0; labels[i]; i++)
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(r->label), labels[i]);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(r->label), label_shown(labels[i]));
 	GtkWidget *le = gtk_bin_get_child(GTK_BIN(r->label));
 	gtk_entry_set_width_chars(GTK_ENTRY(le), 8);
-	gtk_entry_set_text(GTK_ENTRY(le), f ? f->label : labels[0]);
+	gtk_entry_set_text(GTK_ENTRY(le), label_shown(f ? f->label : labels[0]));
 	gtk_widget_set_valign(r->label, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(r->box), r->label, FALSE, FALSE, 0);
 	if (k == F_ADDRESS) {
 		GtkWidget *g = gtk_grid_new();
 		gtk_grid_set_row_spacing(GTK_GRID(g), 4);
 		gtk_grid_set_column_spacing(GTK_GRID(g), 4);
-		r->street = small_entry("Street", f ? f->parts[2] : NULL, 22);
-		r->city = small_entry("City", f ? f->parts[3] : NULL, 10);
-		r->region = small_entry("Region", f ? f->parts[4] : NULL, 8);
-		r->code = small_entry("Postcode", f ? f->parts[5] : NULL, 6);
-		r->country = small_entry("Country", f ? f->parts[6] : (f ? NULL : "New Zealand"), 14);
+		r->street = small_entry(_("Street"), f ? f->parts[2] : NULL, 22);
+		r->city = small_entry(_("City"), f ? f->parts[3] : NULL, 10);
+		r->region = small_entry(_("Region"), f ? f->parts[4] : NULL, 8);
+		r->code = small_entry(_("Postcode"), f ? f->parts[5] : NULL, 6);
+		r->country = small_entry(_("Country"), f ? f->parts[6] : (f ? NULL : _("New Zealand")), 14);
 		r->pobox = g_strdup(f ? f->parts[0] : NULL);
 		r->extended = g_strdup(f ? f->parts[1] : NULL);
 		gtk_grid_attach(GTK_GRID(g), r->street, 0, 0, 2, 1);
@@ -482,7 +491,7 @@ static void on_add(GtkButton *b, gpointer u)
 		gboolean used = FALSE;
 		for (guint j = 0; j < frows->len; j++) {
 			FRow *r = frows->pdata[j];
-			if (r->kind == k && !strcmp(gtk_entry_get_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(r->label)))), labels[i]))
+			if (r->kind == k && !strcmp(label_kept(gtk_entry_get_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(r->label))))), labels[i]))
 				used = TRUE;
 		}
 		if (!used) {
@@ -504,7 +513,7 @@ static void build(void)
 {
 	clear();
 	if (!cur) {
-		GtkWidget *e = gtk_label_new("No Card Selected");
+		GtkWidget *e = gtk_label_new(_("No Card Selected"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(e), "empty");
 		gtk_widget_set_vexpand(e, TRUE);
 		gtk_widget_set_valign(e, GTK_ALIGN_CENTER);
@@ -512,13 +521,13 @@ static void build(void)
 		gtk_widget_show_all(content);
 		gtk_widget_set_sensitive(edit_btn, FALSE);
 		gtk_widget_set_sensitive(share_btn, FALSE);
-		gtk_button_set_label(GTK_BUTTON(edit_btn), "Edit");
+		gtk_button_set_label(GTK_BUTTON(edit_btn), _("Edit"));
 		gtk_style_context_remove_class(gtk_widget_get_style_context(edit_btn), "done");
 		return;
 	}
 	gtk_widget_set_sensitive(edit_btn, book_writable(cur->book));
 	gtk_widget_set_sensitive(share_btn, TRUE);
-	gtk_button_set_label(GTK_BUTTON(edit_btn), editing ? "Done" : "Edit");
+	gtk_button_set_label(GTK_BUTTON(edit_btn), editing ? _("Done") : _("Edit"));
 	if (editing)
 		gtk_style_context_add_class(gtk_widget_get_style_context(edit_btn), "done");
 	else
@@ -533,7 +542,7 @@ static void build(void)
 				Field *f = fs->pdata[i];
 				if (k == F_ADDRESS) {
 					g_autofree char *t = address_text(f);
-					row(content, f->label, address_value(t));
+					row(content, label_shown(f->label), address_value(t));
 					continue;
 				}
 				g_autofree char *link = NULL;
@@ -541,7 +550,7 @@ static void build(void)
 					link = strstr(f->value, "://") ? g_strdup(f->value) : g_strconcat("https://", f->value, NULL);
 				else if (k == F_EMAIL)
 					link = g_strconcat(urls[k], f->value, NULL);
-				row(content, f->label, value_label(f->value, link));
+				row(content, label_shown(f->label), value_label(f->value, link));
 			}
 			if (fs->len)
 				rule(content);
@@ -551,7 +560,7 @@ static void build(void)
 		for (guint i = 0; i < fs->len; i++)
 			gtk_box_pack_start(GTK_BOX(sections[k]), add_frow(k, fs->pdata[i])->box, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(content), sections[k], FALSE, FALSE, 0);
-		GtkWidget *add = gtk_button_new_with_label(add_words[k]);
+		GtkWidget *add = gtk_button_new_with_label(_(add_words[k]));
 		gtk_button_set_relief(GTK_BUTTON(add), GTK_RELIEF_NONE);
 		gtk_style_context_add_class(gtk_widget_get_style_context(add), "add-link");
 		gtk_widget_set_halign(add, GTK_ALIGN_START);
@@ -563,25 +572,25 @@ static void build(void)
 	if (!editing) {
 		g_autofree char *b = bday_words(cur->bday);
 		if (b)
-			row(content, "birthday", value_label(b, NULL));
+			row(content, _("birthday"), value_label(b, NULL));
 		if (cur->nickname)
-			row(content, "nickname", value_label(cur->nickname, NULL));
+			row(content, _("nickname"), value_label(cur->nickname, NULL));
 		if (cur->note)
-			row(content, "note", value_label(cur->note, NULL));
+			row(content, _("note"), value_label(cur->note, NULL));
 	} else {
 		GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-		gtk_box_pack_start(GTK_BOX(h), key("birthday", TRUE), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(h), key(_("birthday"), TRUE), FALSE, FALSE, 0);
 		g_autofree char *b = bday_words(cur->bday);
-		e_bday = small_entry("17 May 1990, or 17/5", b, 18);
+		e_bday = small_entry(_("17 May 1990, or 17/5"), b, 18);
 		gtk_box_pack_start(GTK_BOX(h), e_bday, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(content), h, FALSE, FALSE, 2);
 		h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-		gtk_box_pack_start(GTK_BOX(h), key("nickname", TRUE), FALSE, FALSE, 0);
-		e_nick = small_entry("Nickname", cur->nickname, 18);
+		gtk_box_pack_start(GTK_BOX(h), key(_("nickname"), TRUE), FALSE, FALSE, 0);
+		e_nick = small_entry(_("Nickname"), cur->nickname, 18);
 		gtk_box_pack_start(GTK_BOX(h), e_nick, FALSE, FALSE, 0);
 		gtk_box_pack_start(GTK_BOX(content), h, FALSE, FALSE, 2);
 		h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-		gtk_box_pack_start(GTK_BOX(h), key("note", TRUE), FALSE, FALSE, 0);
+		gtk_box_pack_start(GTK_BOX(h), key(_("note"), TRUE), FALSE, FALSE, 0);
 		e_note = gtk_text_view_new();
 		gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(e_note), GTK_WRAP_WORD_CHAR);
 		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(e_note)), cur->note ? cur->note : "", -1);
@@ -736,7 +745,7 @@ static void commit(void)
 			g_free(cur->bday);
 			cur->bday = *b ? b : (g_free(b), NULL);
 		} else {
-			window_status("The birthday wasn't a date Contacts understands, so it wasn't changed.", TRUE);
+			window_status(_("The birthday wasn't a date Contacts understands, so it wasn't changed."), TRUE);
 		}
 	}
 	GtkTextBuffer *nb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(e_note));
@@ -750,7 +759,7 @@ static void commit(void)
 		g_ptr_array_set_size(cur->fields[k], 0);
 	for (guint i = 0; i < frows->len; i++) {
 		FRow *r = frows->pdata[i];
-		const char *label = gtk_entry_get_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(r->label))));
+		const char *label = label_kept(gtk_entry_get_text(GTK_ENTRY(gtk_bin_get_child(GTK_BIN(r->label)))));
 		Field *f = field_new(*label ? label : "other", NULL);
 		if (r->kind == F_ADDRESS) {
 			f->parts[0] = g_strdup(r->pobox);
@@ -810,8 +819,8 @@ static void on_share(GtkButton *b, gpointer u)
 	(void)b; (void)u;
 	if (!cur)
 		return;
-	GtkFileChooserNative *fc = gtk_file_chooser_native_new("Export vCard", GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_SAVE,
-							       "Export", "Cancel");
+	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Export vCard"), GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_SAVE,
+							       _("Export"), _("Cancel"));
 	gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(fc), TRUE);
 	g_autofree char *name = g_strconcat(cur->display, ".vcf", NULL);
 	gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(fc), name);
@@ -835,7 +844,7 @@ void card_print(GtkWindow *parent)
 	Contact *c = card_contact();
 	if (!c || card_editing() || !content)
 		return;
-	g4_print_widget(parent, c->display && *c->display ? c->display : "Contact", NULL, content);
+	g4_print_widget(parent, c->display && *c->display ? c->display : _("Contact"), NULL, content);
 }
 
 GtkWidget *card_new(void)
@@ -854,14 +863,14 @@ GtkWidget *card_new(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(bar), "bottom");
 	GtkWidget *add = gtk_menu_button_new();
 	gtk_button_set_label(GTK_BUTTON(add), "+");
-	gtk_widget_set_tooltip_text(add, "New contact or group");
+	gtk_widget_set_tooltip_text(add, _("New contact or group"));
 	gtk_menu_button_set_popup(GTK_MENU_BUTTON(add), window_add_menu());
 	gtk_box_pack_start(GTK_BOX(bar), add, FALSE, FALSE, 0);
 	share_btn = gtk_button_new_from_icon_name("document-send-symbolic", GTK_ICON_SIZE_MENU);
-	gtk_widget_set_tooltip_text(share_btn, "Export this card");
+	gtk_widget_set_tooltip_text(share_btn, _("Export this card"));
 	g_signal_connect(share_btn, "clicked", G_CALLBACK(on_share), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), share_btn, FALSE, FALSE, 0);
-	edit_btn = gtk_button_new_with_label("Edit");
+	edit_btn = gtk_button_new_with_label(_("Edit"));
 	gtk_widget_set_size_request(edit_btn, 72, -1);
 	g_signal_connect(edit_btn, "clicked", G_CALLBACK(on_edit), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), edit_btn, FALSE, FALSE, 0);

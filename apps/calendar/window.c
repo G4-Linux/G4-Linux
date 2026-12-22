@@ -76,14 +76,20 @@ static void update_title(void)
 	g_autofree char *sub = NULL;
 	switch (settings.view) {
 	case VIEW_DAY:
-		mk = g_markup_printf_escaped("<b>%d %s</b> %d", d, month_name(m), y);
+		if (day_in_english()) {
+			mk = g_markup_printf_escaped("<b>%d %s</b> %d", d, month_name(m), y);
+		} else {
+			g_autoptr(GDateTime) dt = local_dt(view_date);
+			g_autofree char *day = g4_date(dt, G4_DAY_YEAR);
+			mk = g_markup_printf_escaped("<b>%s</b>", day);
+		}
 		sub = g_strdup(day_name(weekday(view_date)));
 		break;
 	case VIEW_WEEK:
 	case VIEW_MONTH:
-		mk = g_markup_printf_escaped("<b>%s</b> %d", month_name(m), y);
+		mk = fmt_month(y, m, TRUE);
 		if (settings.view == VIEW_WEEK && settings.week_numbers)
-			sub = g_strdup_printf("Week %d", iso_week(view_date));
+			sub = g_strdup_printf(_("Week %d"), iso_week(view_date));
 		break;
 	default:
 		mk = g_markup_printf_escaped("<b>%d</b>", y);
@@ -92,7 +98,7 @@ static void update_title(void)
 	gtk_label_set_markup(GTK_LABEL(title), mk);
 	gtk_label_set_text(GTK_LABEL(subtitle), sub ? sub : "");
 	gtk_widget_set_visible(subtitle, sub != NULL);
-	g_autofree char *wt = g_strdup_printf("Calendar");
+	g_autofree char *wt = g_strdup(_("Calendar"));
 	gtk_window_set_title(GTK_WINDOW(main_window), wt);
 }
 
@@ -221,12 +227,12 @@ static void on_view(GtkToggleButton *b, gpointer u)
 static char *group_name(Calendar *c)
 {
 	if (c->birthdays)
-		return g_strdup("Other");
+		return g_strdup(_("Other"));
 	if (!c->account)
-		return g_strdup("On My Mac");
+		return g_strdup(_("On My Mac"));
 	g_autoptr(GPtrArray) accs = accounts_load();
 	Account *a = account_find(accs, c->account);
-	return g_strdup(a ? a->name : "Account");
+	return g_strdup(a ? a->name : _("Account"));
 }
 
 static void side_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
@@ -328,21 +334,21 @@ static gboolean on_row_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	GtkWidget *menu = gtk_menu_new();
 	GtkWidget *i;
 	if (!c->birthdays) {
-		i = gtk_menu_item_new_with_label("Get Info");
+		i = gtk_menu_item_new_with_label(_("Get Info"));
 		g_signal_connect(i, "activate", G_CALLBACK(on_info_item), c);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
 	}
-	i = gtk_menu_item_new_with_label("Export…");
+	i = gtk_menu_item_new_with_label(_("Export…"));
 	g_signal_connect(i, "activate", G_CALLBACK(on_export_item), c);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
 	if (c->account) {
-		i = gtk_menu_item_new_with_label("Refresh");
+		i = gtk_menu_item_new_with_label(_("Refresh"));
 		g_signal_connect(i, "activate", G_CALLBACK(on_refresh_item), c);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
 	}
 	if (!c->birthdays && !c->readonly) {
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-		i = gtk_menu_item_new_with_label("Delete");
+		i = gtk_menu_item_new_with_label(_("Delete"));
 		g_signal_connect(i, "activate", G_CALLBACK(on_delete_item), c);
 		gtk_menu_shell_append(GTK_MENU_SHELL(menu), i);
 	}
@@ -390,7 +396,7 @@ void window_reload_calendars(void)
 		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
 		gtk_box_pack_start(GTK_BOX(box), l, TRUE, TRUE, 0);
 		if (c->account && c->readonly) {
-			GtkWidget *ro = gtk_label_new("read only");
+			GtkWidget *ro = gtk_label_new(_("read only"));
 			gtk_style_context_add_class(gtk_widget_get_style_context(ro), "dim-label");
 			gtk_box_pack_end(GTK_BOX(box), ro, FALSE, FALSE, 0);
 		}
@@ -415,11 +421,11 @@ static GtkWidget *colour_combo(guint32 now)
 	GtkWidget *combo = gtk_combo_box_text_new();
 	int active = -1;
 	for (int i = 0; i < 7; i++) {
-		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), palette_names[i]);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _(palette_names[i]));
 		if (palette[i] == now)
 			active = i;
 	}
-	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "Other…");
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _("Other…"));
 	gtk_combo_box_set_active(GTK_COMBO_BOX(combo), active >= 0 ? active : 7);
 	return combo;
 }
@@ -429,7 +435,7 @@ static guint32 colour_chosen(GtkWidget *combo, guint32 fallback, GtkWindow *pare
 	int i = gtk_combo_box_get_active(GTK_COMBO_BOX(combo));
 	if (i >= 0 && i < 7)
 		return palette[i];
-	GtkWidget *cc = gtk_color_chooser_dialog_new("Colour", parent);
+	GtkWidget *cc = gtk_color_chooser_dialog_new(_("Colour"), parent);
 	GdkRGBA rgba = {((fallback >> 16) & 0xff) / 255.0, ((fallback >> 8) & 0xff) / 255.0, (fallback & 0xff) / 255.0, 1};
 	gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(cc), &rgba);
 	gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(cc), FALSE);
@@ -445,7 +451,7 @@ static guint32 colour_chosen(GtkWidget *combo, guint32 fallback, GtkWindow *pare
 static gboolean cal_dialog(const char *heading, const char *ok, char **name, guint32 *color, char **account)
 {
 	GtkWidget *d = gtk_dialog_new_with_buttons(heading, GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, ok, GTK_RESPONSE_OK, NULL);
+						   _("Cancel"), GTK_RESPONSE_CANCEL, ok, GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(area), 16);
@@ -456,12 +462,12 @@ static gboolean cal_dialog(const char *heading, const char *ok, char **name, gui
 	gtk_entry_set_text(GTK_ENTRY(e), *name ? *name : "");
 	gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
 	gtk_entry_set_width_chars(GTK_ENTRY(e), 26);
-	GtkWidget *l = gtk_label_new("Name:");
+	GtkWidget *l = gtk_label_new(_("Name:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 1);
 	gtk_grid_attach(GTK_GRID(g), l, 0, 0, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), e, 1, 0, 1, 1);
 	GtkWidget *col = colour_combo(*color);
-	l = gtk_label_new("Colour:");
+	l = gtk_label_new(_("Colour:"));
 	gtk_label_set_xalign(GTK_LABEL(l), 1);
 	gtk_grid_attach(GTK_GRID(g), l, 0, 1, 1, 1);
 	gtk_grid_attach(GTK_GRID(g), col, 1, 1, 1, 1);
@@ -470,14 +476,14 @@ static gboolean cal_dialog(const char *heading, const char *ok, char **name, gui
 	if (account) {
 		accs = accounts_load();
 		where = gtk_combo_box_text_new();
-		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(where), "", "On My Mac");
+		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(where), "", _("On My Mac"));
 		for (guint i = 0; i < accs->len; i++) {
 			Account *a = accs->pdata[i];
 			if (a->calendars && *a->caldav)
 				gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(where), a->id, a->name);
 		}
 		gtk_combo_box_set_active_id(GTK_COMBO_BOX(where), current_cal && current_cal->account ? current_cal->account : "");
-		l = gtk_label_new("Kept in:");
+		l = gtk_label_new(_("Kept in:"));
 		gtk_label_set_xalign(GTK_LABEL(l), 1);
 		gtk_grid_attach(GTK_GRID(g), l, 0, 2, 1, 1);
 		gtk_grid_attach(GTK_GRID(g), where, 1, 2, 1, 1);
@@ -504,10 +510,10 @@ static gboolean cal_dialog(const char *heading, const char *ok, char **name, gui
 
 static void new_calendar(void)
 {
-	g_autofree char *name = g_strdup("Untitled");
+	g_autofree char *name = g_strdup(_("Untitled"));
 	guint32 color = palette[g_random_int_range(0, 7)];
 	g_autofree char *account = NULL;
-	if (!cal_dialog("New Calendar", "Make", &name, &color, &account))
+	if (!cal_dialog(_("New Calendar"), _("Make"), &name, &color, &account))
 		return;
 	g_autofree char *root = vdir_root(DAV_CALDAV);
 	g_autofree char *hex = color_hex(color);
@@ -531,7 +537,7 @@ static void cal_info(Calendar *c)
 		return;
 	g_autofree char *name = g_strdup(c->name);
 	guint32 color = c->color;
-	if (!cal_dialog("Calendar", "OK", &name, &color, NULL))
+	if (!cal_dialog(_("Calendar"), _("OK"), &name, &color, NULL))
 		return;
 	g_autofree char *hex = color_hex(color);
 	GError *err = NULL;
@@ -554,12 +560,12 @@ static void cal_delete(Calendar *c)
 	if (!c || c->birthdays || c->readonly)
 		return;
 	GtkWidget *m = gtk_message_dialog_new(GTK_WINDOW(main_window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-					      "Delete the calendar “%s”?", c->name);
+					      _("Delete the calendar “%s”?"), c->name);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), c->account ?
-		"It and its %u events are deleted from the server too, and from your other devices." :
-		"It and its %u events are deleted. This can't be undone.", c->events->len);
-	gtk_dialog_add_button(GTK_DIALOG(m), "Cancel", GTK_RESPONSE_CANCEL);
-	GtkWidget *del = gtk_dialog_add_button(GTK_DIALOG(m), "Delete", GTK_RESPONSE_ACCEPT);
+		_("It and its %u events are deleted from the server too, and from your other devices.") :
+		_("It and its %u events are deleted. This can't be undone."), c->events->len);
+	gtk_dialog_add_button(GTK_DIALOG(m), _("Cancel"), GTK_RESPONSE_CANCEL);
+	GtkWidget *del = gtk_dialog_add_button(GTK_DIALOG(m), _("Delete"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(del), "destructive-action");
 	int r = gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
@@ -614,7 +620,7 @@ static void synced(SyncResult *r, gpointer u)
 		g_string_free(s, TRUE);
 	} else {
 		g_autofree char *t = fmt_time(now_s());
-		g_autofree char *msg = g_strdup_printf("Updated at %s", t);
+		g_autofree char *msg = g_strdup_printf(_("Updated at %s"), t);
 		g_autoptr(GPtrArray) accs = accounts_load();
 		gboolean have = FALSE;
 		for (guint i = 0; i < accs->len; i++)
@@ -633,7 +639,7 @@ void window_sync(gboolean force)
 		return;
 	gtk_widget_show(status_spin);
 	gtk_spinner_start(GTK_SPINNER(status_spin));
-	gtk_label_set_text(GTK_LABEL(status_label), "Updating…");
+	gtk_label_set_text(GTK_LABEL(status_label), _("Updating…"));
 	gtk_style_context_remove_class(gtk_widget_get_style_context(status_label), "error");
 	gtk_widget_set_tooltip_text(status_label, NULL);
 	sync_start(&target, NULL, force, synced, NULL);
@@ -769,7 +775,7 @@ static gboolean run_search(gpointer u)
 		gtk_box_pack_start(GTK_BOX(box), dot, FALSE, FALSE, 0);
 		GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
 		GtkWidget *t = gtk_label_new(NULL);
-		g_autofree char *mk = g_markup_printf_escaped("<b>%s</b>", o->summary ? o->summary : "Untitled");
+		g_autofree char *mk = g_markup_printf_escaped("<b>%s</b>", o->summary ? o->summary : _("Untitled"));
 		gtk_label_set_markup(GTK_LABEL(t), mk);
 		gtk_label_set_xalign(GTK_LABEL(t), 0);
 		gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
@@ -788,7 +794,7 @@ static gboolean run_search(gpointer u)
 	}
 	if (!hits->len) {
 		GtkWidget *row = gtk_list_box_row_new();
-		GtkWidget *l = gtk_label_new("No events found");
+		GtkWidget *l = gtk_label_new(_("No events found"));
 		gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
 		gtk_widget_set_margin_top(l, 30);
 		gtk_container_add(GTK_CONTAINER(row), l);
@@ -797,7 +803,7 @@ static gboolean run_search(gpointer u)
 		gtk_widget_show_all(row);
 		gtk_container_add(GTK_CONTAINER(results_list), row);
 	}
-	g_autofree char *mk = g_markup_printf_escaped("<b>%u</b> found", hits->len);
+	g_autofree char *mk = g_markup_printf_escaped(_("<b>%u</b> found"), hits->len);
 	gtk_label_set_markup(GTK_LABEL(title), mk);
 	gtk_widget_hide(subtitle);
 	gtk_stack_set_visible_child(GTK_STACK(stack), results);
@@ -818,7 +824,7 @@ void window_new_event(void)
 {
 	Calendar *c = calendar_writable(current_cal) ? current_cal : store_default_calendar();
 	if (!c) {
-		window_status("There's no calendar to add to.", TRUE);
+		window_status(_("There's no calendar to add to."), TRUE);
 		return;
 	}
 	gint64 now = now_s();
@@ -832,7 +838,7 @@ void window_new_event(void)
 	if (mins > 23 * 60)
 		mins = 23 * 60;
 	gint64 start = day_at(day, mins);
-	Event *e = event_new(c, start, start + 3600, FALSE, "New Event");
+	Event *e = event_new(c, start, start + 3600, FALSE, _("New Event"));
 	if (!e)
 		return;
 	if (settings.view == VIEW_YEAR || settings.view == VIEW_MONTH)
@@ -878,8 +884,8 @@ static void act_export(GtkMenuItem *i, gpointer u)
 
 static void go_to_date(void)
 {
-	GtkWidget *d = gtk_dialog_new_with_buttons("Go to Date", GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Show", GTK_RESPONSE_OK, NULL);
+	GtkWidget *d = gtk_dialog_new_with_buttons(_("Go to Date"), GTK_WINDOW(main_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Show"), GTK_RESPONSE_OK, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
 	GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
 	gtk_container_set_border_width(GTK_CONTAINER(area), 14);
@@ -901,8 +907,8 @@ static void go_to_date(void)
 static void act_about(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
-	gtk_show_about_dialog(GTK_WINDOW(main_window), "program-name", "Calendar", "version", CAL_VERSION,
-			      "comments", "G4 Linux's calendar: local, or kept in step with iCloud, Fastmail and other CalDAV servers.",
+	gtk_show_about_dialog(GTK_WINDOW(main_window), "program-name", _("Calendar"), "version", CAL_VERSION,
+			      "comments", _("G4 Linux's calendar: local, or kept in step with iCloud, Fastmail and other CalDAV servers."),
 			      "logo-icon-name", "g4-calendar", "license-type", GTK_LICENSE_GPL_2_0,
 			      "website", "https://g4linux.com", NULL);
 }
@@ -1275,7 +1281,7 @@ void window_new(void)
 
 	menus_install();
 	main_window = gtk_application_window_new(cal_app);
-	gtk_window_set_title(GTK_WINDOW(main_window), "Calendar");
+	gtk_window_set_title(GTK_WINDOW(main_window), _("Calendar"));
 	gtk_window_set_icon_name(GTK_WINDOW(main_window), "g4-calendar");
 	gtk_window_set_default_size(GTK_WINDOW(main_window), settings.width, settings.height);
 	gtk_style_context_add_class(gtk_widget_get_style_context(main_window), "g4cal");
@@ -1295,23 +1301,23 @@ void window_new(void)
 	GtkWidget *lights = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_widget_set_size_request(lights, FRAME_LIGHTS - 8, -1);
 	gtk_box_pack_start(GTK_BOX(bar), lights, FALSE, FALSE, 0);
-	cal_toggle = gtk_button_new_with_label("Calendars");
-	gtk_widget_set_tooltip_text(cal_toggle, "Show or hide the calendar list");
+	cal_toggle = gtk_button_new_with_label(_("Calendars"));
+	gtk_widget_set_tooltip_text(cal_toggle, _("Show or hide the calendar list"));
 	gtk_widget_set_can_focus(cal_toggle, FALSE);
 	gtk_widget_set_valign(cal_toggle, GTK_ALIGN_CENTER);
 	g_signal_connect(cal_toggle, "clicked", G_CALLBACK(on_toggle_side), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), cal_toggle, FALSE, FALSE, 0);
-	GtkWidget *plus = tool_button("+", "New event");
+	GtkWidget *plus = tool_button("+", _("New event"));
 	g_signal_connect(plus, "clicked", G_CALLBACK(on_plus), NULL);
 	gtk_box_pack_start(GTK_BOX(bar), plus, FALSE, FALSE, 0);
 	GtkWidget *views = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	gtk_style_context_add_class(gtk_widget_get_style_context(views), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(views), "g4-segmented");
 	gtk_widget_set_valign(views, GTK_ALIGN_CENTER);
-	static const char *const names[VIEW_COUNT] = {"Day", "Week", "Month", "Year"};
+	static const char *const names[VIEW_COUNT] = {N_("Day"), N_("Week"), N_("Month"), N_("Year")};
 	GSList *group = NULL;
 	for (int i = 0; i < VIEW_COUNT; i++) {
-		view_btn[i] = gtk_radio_button_new_with_label(group, names[i]);
+		view_btn[i] = gtk_radio_button_new_with_label(group, _(names[i]));
 		group = gtk_radio_button_get_group(GTK_RADIO_BUTTON(view_btn[i]));
 		gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(view_btn[i]), FALSE);
 		gtk_widget_set_can_focus(view_btn[i], FALSE);
@@ -1322,7 +1328,7 @@ void window_new(void)
 		g_signal_connect(view_btn[i], "toggled", G_CALLBACK(on_view), GINT_TO_POINTER(i));
 	gtk_box_set_center_widget(GTK_BOX(bar), views);
 	search = gtk_search_entry_new();
-	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
+	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 18);
 	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
@@ -1386,9 +1392,9 @@ void window_new(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(nav), "linked");
 	gtk_style_context_add_class(gtk_widget_get_style_context(nav), "nav");
 	gtk_widget_set_valign(nav, GTK_ALIGN_CENTER);
-	GtkWidget *prev = tool_button("‹", "Previous");
-	GtkWidget *today = tool_button("Today", "Go to today");
-	GtkWidget *next = tool_button("›", "Next");
+	GtkWidget *prev = tool_button("‹", _("Previous"));
+	GtkWidget *today = tool_button(_("Today"), _("Go to today"));
+	GtkWidget *next = tool_button("›", _("Next"));
 	g_signal_connect(prev, "clicked", G_CALLBACK(on_prev), NULL);
 	g_signal_connect(today, "clicked", G_CALLBACK(on_today), NULL);
 	g_signal_connect(next, "clicked", G_CALLBACK(on_next), NULL);

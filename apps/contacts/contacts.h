@@ -148,7 +148,9 @@ int import_vcf(const char *path, Book *into, GError **err);
 gboolean export_vcf(GPtrArray *cards, const char *path, GError **err);
 void store_watch(void (*changed)(void));
 /* The labels Contacts offers for each kind of field. */
-const char *const *field_labels(FieldKind k);
+const char *const *field_labels(FieldKind k);   /* as kept in a card */
+const char *label_shown(const char *kept);
+const char *label_kept(const char *shown);
 
 /* ---- The window: window.c ---- */
 

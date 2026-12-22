@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 #define MAX_PART (2 * 1024 * 1024)
 
@@ -82,15 +83,15 @@ char *guest_list(icalcomponent *v)
 	const char *org = organizer(v);
 	if (*org) {
 		const char *n = cn_of(icalcomponent_get_first_property(v, ICAL_ORGANIZER_PROPERTY));
-		g_string_append_printf(s, "%s: organizer", *n ? n : org);
+		g_string_append_printf(s, _("%s: organizer"), *n ? n : org);
 	}
 	for (icalproperty *p = icalcomponent_get_first_property(v, ICAL_ATTENDEE_PROPERTY); p;
 	     p = icalcomponent_get_next_property(v, ICAL_ATTENDEE_PROPERTY)) {
 		const char *a = address(icalproperty_get_attendee(p)), *n = cn_of(p), *w = partstat_word(p);
 		if (same_address(a, org))
 			continue;
-		g_string_append_printf(s, "%s%s: %s", s->len ? "\n" : "", *n ? n : a, !strcmp(w, "accepted") ? "coming"
-				       : !strcmp(w, "tentative") ? "maybe" : !strcmp(w, "declined") ? "not coming" : "no answer yet");
+		g_string_append_printf(s, "%s%s: %s", s->len ? "\n" : "", *n ? n : a, !strcmp(w, "accepted") ? C_("a guest", "coming")
+				       : !strcmp(w, "tentative") ? C_("a guest", "maybe") : !strcmp(w, "declined") ? C_("a guest", "not coming") : C_("a guest", "no answer yet"));
 	}
 	char *t = g_utf8_make_valid(s->str, -1);
 	g_string_free(s, TRUE);
@@ -243,7 +244,7 @@ static int describe(Inv *in, const char *from)
 	icalcomponent *say = in->method == ICAL_METHOD_REPLY && in->old ? in->old : in->first;
 	icalcomponent *root = say == in->first ? in->root : in->have->root;
 	const char *t = icalcomponent_get_summary(say);
-	line("title", t && *t ? t : "Untitled");
+	line("title", t && *t ? t : _("Untitled"));
 	line("place", icalcomponent_get_location(say));
 	gint64 s, e;
 	gboolean allday;
@@ -292,7 +293,7 @@ static int describe(Inv *in, const char *from)
 		for (guint i = 0; i < occ->len; i++) {
 			Occ *x = &g_array_index(occ, Occ, i);
 			if (!x->allday && x->start < e && x->end > s && g_strcmp0(x->ev->uid, in->uid)) {
-				line("clash", x->summary && *x->summary ? x->summary : "Untitled");
+				line("clash", x->summary && *x->summary ? x->summary : _("Untitled"));
 				break;
 			}
 		}
@@ -421,7 +422,7 @@ static gboolean take_out(Inv *in, GError **err)
 		return event_delete(in->have, err);
 	icalproperty *start = icalcomponent_get_first_property(m, ICAL_DTSTART_PROPERTY);
 	if (!start) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The event in your calendar is damaged: it doesn’t say when it starts.");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The event in your calendar is damaged: it doesn’t say when it starts."));
 		return FALSE;
 	}
 	gboolean allday = icalproperty_get_dtstart(start).is_date;
@@ -442,12 +443,12 @@ static gboolean put_in(Inv *in, gboolean answered, icalparameter_partstat st, GE
 {
 	Calendar *c = in->have ? in->have->cal : store_default_calendar();
 	if (!calendar_writable(c)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, "The calendar “%s” can’t be changed.", c ? c->name : "");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The calendar “%s” can’t be changed."), c ? c->name : "");
 		return FALSE;
 	}
 	for (guint i = 0; i < in->evs->len; i++)
 		if (!icalcomponent_get_first_property(in->evs->pdata[i], ICAL_DTSTART_PROPERTY)) {
-			g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The invitation doesn’t say when it is.");
+			g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The invitation doesn’t say when it is."));
 			return FALSE;
 		}
 	for (guint i = 0; answered && i < in->evs->len; i++) {
@@ -495,7 +496,7 @@ static gboolean note_answer(Inv *in, const char *from, GError **err)
 	const char *who = a ? icalproperty_get_attendee(a) : NULL;
 	icalproperty *known = in->old && who ? attendee(in->old, who) : NULL;
 	if (!known || !same_address(from, who) || is_override(in->old) != is_override(in->first)) {
-		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The answer isn’t for an event in your calendars, or isn’t from someone who’s invited.");
+		g_set_error(err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The answer isn’t for an event in your calendars, or isn’t from someone who’s invited."));
 		return FALSE;
 	}
 	set_partstat(known, partstat(a));
@@ -511,7 +512,7 @@ int invitation_main(const char *answer, const char *me, const char *from)
 	store_load_now();
 	Inv in = {0};
 	if (text->len >= MAX_PART || !g_utf8_validate(text->str, (gssize)text->len, NULL) || !inv_read(&in, text->str, me)) {
-		g_printerr("This isn’t an invitation Calendar can read.\n");
+		g_printerr("%s\n", _("This isn’t an invitation Calendar can read."));   /* (Mail shows it) */
 		return 1;
 	}
 	if (!answer)
@@ -525,9 +526,9 @@ int invitation_main(const char *answer, const char *me, const char *from)
 	g_autoptr(GError) err = NULL;
 	gboolean ok = FALSE;
 	if (strcmp(answer, "update") && not_theirs(&in))
-		g_set_error(&err, G_FILE_ERROR, G_FILE_ERROR_PERM, "The event in your calendar is from somebody else, so this message can’t change it.");
+		g_set_error(&err, G_FILE_ERROR, G_FILE_ERROR_PERM, _("The event in your calendar is from somebody else, so this message can’t change it."));
 	else if (strcmp(answer, "update") && is_older(&in))
-		g_set_error(&err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "The event has been changed since this message was sent. Answer the newer one.");
+		g_set_error(&err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("The event has been changed since this message was sent. Answer the newer one."));
 	else if (st != ICAL_PARTSTAT_NONE && in.method == ICAL_METHOD_REQUEST)
 		ok = st == ICAL_PARTSTAT_DECLINED ? take_out(&in, &err) : put_in(&in, TRUE, st, &err);
 	else if (!strcmp(answer, "add") && in.method != ICAL_METHOD_CANCEL && in.method != ICAL_METHOD_REPLY)
@@ -537,10 +538,10 @@ int invitation_main(const char *answer, const char *me, const char *from)
 	else if (!strcmp(answer, "update") && in.method == ICAL_METHOD_REPLY)
 		ok = note_answer(&in, from, &err);
 	else
-		g_set_error(&err, G_FILE_ERROR, G_FILE_ERROR_INVAL, "That can’t be answered so.");
+		g_set_error(&err, G_FILE_ERROR, G_FILE_ERROR_INVAL, _("That can’t be answered so."));
 	store_flush();
 	if (!ok) {
-		g_printerr("%s\n", err ? err->message : "The event couldn’t be saved.");
+		g_printerr("%s\n", err ? err->message : _("The event couldn’t be saved."));
 		return 1;
 	}
 	if (st != ICAL_PARTSTAT_NONE)

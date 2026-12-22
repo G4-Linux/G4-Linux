@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "g4tr.h"
 
 static char *opt_show, *opt_calendar, *opt_view, *opt_date;
 static gint64 opt_at;
@@ -115,7 +116,7 @@ static int add_account(void)
 	a->caldav = g_strdup(opt_account);
 	a->carddav = g_strdup(opt_account);
 	a->user = g_strdup(rest[1]);
-	a->name = g_strdup(rest[2] ? rest[2] : "Account");
+	a->name = g_strdup(rest[2] ? rest[2] : _("Account"));
 	g_autoptr(GPtrArray) list = accounts_load();
 	GError *err = NULL;
 	if (!password_set(a->id, pass, &err)) {
@@ -224,9 +225,9 @@ static gboolean have_session_bus(void)
 
 int main(int argc, char **argv)
 {
-	setlocale(LC_ALL, "");
+	g4_tr_init();
 	g_set_prgname("g4-calendar");
-	g_set_application_name("Calendar");
+	g_set_application_name(_("Calendar"));
 	static const GOptionEntry early[] = {
 		{"daemon", 0, 0, G_OPTION_ARG_NONE, &opt_daemon, "Run the helper: alerts and background sync", NULL},
 		{"sync", 0, 0, G_OPTION_ARG_NONE, &opt_sync, "Sync every account now", NULL},
@@ -249,7 +250,7 @@ int main(int argc, char **argv)
 		{NULL, 0, 0, 0, NULL, NULL, NULL},
 	};
 	GOptionContext *ctx = g_option_context_new("[FILE.ics…]");
-	g_option_context_set_summary(ctx, "Calendar: G4 Linux's calendar.");
+	g_option_context_set_summary(ctx, _("Calendar: G4 Linux's calendar."));
 	g_option_context_add_main_entries(ctx, early, NULL);
 	g_option_context_set_ignore_unknown_options(ctx, TRUE);
 	g_option_context_set_help_enabled(ctx, TRUE);
