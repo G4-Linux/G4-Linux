@@ -217,8 +217,9 @@ static int write_rows(int x0, int y0, int x1, int y1)
 
 /* What was drawn in columns [X0, X1) of rows [Y0, Y1) is to be seen: each drawing ends with this. (The first
  * drawing on a screen is of all of it, draw_all: from then on our own picture has every pixel right.) If the
- * screen won't be written to, it's mapped after all, and the picture so far put there; if it can't be mapped
- * either, it's most likely gone, and keep_screen finds that out before anything else is drawn. */
+ * screen won't be written to, it's mapped after all, and the picture so far put there. If it can't be mapped
+ * either, it's most likely gone: fb stays our own picture, so that what is drawn meanwhile has somewhere to go,
+ * and keep_screen finds out before the next step. */
 static void show(int x0, int y0, int x1, int y1)
 {
 	if (!own)
