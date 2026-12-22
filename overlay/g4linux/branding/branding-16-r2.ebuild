@@ -1,3 +1,5 @@
+# branding-16-r2: G4 Linux's new icons for the programs (copies of the icons package's), and the icon
+#                 theme looks in G4-Accent-blue and G4-Set (icons-1-r8) before WhiteSur.
 # branding-16-r1 (G4 Linux 27): g4-graphics leaves a graphics chip's settings alone where
 # someone has written their own; no page flipping on the Radeons today's Mesa draws.
 # branding-16 (G4 Linux 27): Bluetooth's settings (BlueZ's main.conf, bluealsa's conf.d, and the
