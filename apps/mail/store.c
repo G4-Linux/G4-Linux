@@ -1139,6 +1139,11 @@ static int count_ops(sqlite3 *db, const char *sql, const char *acct)
 	return n;
 }
 
+int store_only_here(sqlite3 *db, const char *acct)
+{
+	return count_ops(db, "SELECT COUNT(*) FROM ops WHERE account=? AND kind IN (3, 5)", acct);
+}
+
 int store_ops_waiting(sqlite3 *db, const char *acct, gboolean send)
 {
 	if (acct)

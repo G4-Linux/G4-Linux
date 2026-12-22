@@ -402,8 +402,13 @@ static void on_remove_account(GtkButton *b, gpointer u)
 		return;
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(prefs_win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
 					      _("Remove the account “%s”?"), a->desc);
-	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
-						 _("Its mail stays on the server; Mail forgets its copy here, its settings and its password."));
+	int only = store_only_here(ui_db, a->id);
+	char *here = only == 1 ? g_strdup(_("One message is only on this computer: it hasn’t been sent, or isn’t on the server yet. It will be deleted."))
+		   : g_strdup_printf(_("%d messages are only on this computer: they haven’t been sent, or aren’t on the server yet. They will be deleted."), only);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s%s%s",
+						 _("Its mail stays on the server; Mail forgets its copy here, its settings and its password."),
+						 only ? "\n\n" : "", only ? here : "");
+	g_free(here);
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Remove"), GTK_RESPONSE_OK, NULL);
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);

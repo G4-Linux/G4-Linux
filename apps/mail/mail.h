@@ -490,6 +490,7 @@ void store_op_later(sqlite3 *db, const Op *o, const char *why);
 void store_op_told(sqlite3 *db, gint64 id);
 gint64 store_ask_about(sqlite3 *db);
 Op *store_op_for_local(sqlite3 *db, gint64 msg);
+int store_only_here(sqlite3 *db, const char *acct);        /* messages to send, and drafts and copies not on the server yet */
 int store_ops_waiting(sqlite3 *db, const char *acct, gboolean send);     /* acct NULL: every account's */
 gboolean store_op_tidy(sqlite3 *db, gint64 id, gint64 folder, guint32 uid);
 gboolean store_op_done(sqlite3 *db, gint64 id);
