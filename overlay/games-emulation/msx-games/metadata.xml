@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="project">
+		<name>G4 Linux</name>
+	</maintainer>
+	<longdescription>Games for the MSX whose authors allow them to be passed on, each in its own folder with its licence and credits, a Launchpad entry of its own and a place in openMSX's first screen. Not for the installation disc, and not for sale: Mutants from the Deep is under CC BY-NC-ND 4.0.</longdescription>
+</pkgmetadata>

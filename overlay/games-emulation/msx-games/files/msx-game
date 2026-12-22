@@ -1,0 +1,15 @@
+#!/bin/sh
+# G4 Linux: the MSX Games in openMSX.  msx-game FOLDER: straight into that game.  msx-game: openMSX's
+# first screen, with the list of them (the App Store's Open button).
+# (On C-BIOS, whichever machine the player has chosen for openMSX itself.)
+dir=/usr/share/msx-games
+[ $# -gt 0 ] || exec openmsx -machine C-BIOS_MSX2+
+[ $# -eq 1 ] || { echo "usage: msx-game GAME, one of:"; sed -n 's/^\([^#|]*\)|\([^|]*\)|.*/  \1  (\2)/p' "$dir/games.list"; exit 2; }
+while IFS='|' read -r folder title rom mapper about; do
+	[ "$folder" = "$1" ] || continue
+	set -- -machine C-BIOS_MSX2+ -cart "$dir/$folder/$rom"
+	[ -z "$mapper" ] || set -- "$@" -romtype "$mapper"
+	exec openmsx "$@"
+done < "$dir/games.list"
+echo "msx-game: no game called $1 in $dir" >&2
+exit 1

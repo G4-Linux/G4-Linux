@@ -1,0 +1,11 @@
+Mutants from the Deep, for the MSX
+Main idea, graphics and Windows version: Locomalito
+Music and sound effects: Gryzor87
+MSX version: Manuel Pazos and Fernando García
+Physical edition and distribution: RetroWorks
+https://locomalito.com/games/mutants-from-the-deep
+https://www.retroworks.es
+Licence: Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (LICENSE).
+Free to share, not for sale. The ROM is exactly as RetroWorks publishes it.
+
+Keys: arrows to swim; Space to fire, choose and buy; F1 to pause.

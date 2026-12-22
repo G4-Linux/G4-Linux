@@ -1,0 +1,8 @@
+# G4 Linux's MSX Games: one game to a line, and a folder of the same name here for each, with
+# the ROM as its authors publish it, their licence and CREDITS.txt. To add a game: its files in
+# the ebuild (SRC_URI and src_install), files/FOLDER-CREDITS.txt, its licence in LICENSE,
+# and a line here. Only games whose authors allow them to be passed on, in writing.
+#   FOLDER|TITLE|ROM FILE|MAPPER (empty: openMSX knows it)|WHAT IT IS, for Launchpad
+triton|The Menace from Triton|triton.rom||Space shooter for the MSX, with a galaxy to win back
+mutants|Mutants from the Deep|Mutants from the deep.rom||Undersea shooter for the MSX
+ianna|The Sword of Ianna|ianna.rom||Swordplay and exploring for the MSX2

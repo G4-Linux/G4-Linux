@@ -136,6 +136,10 @@ sys.exit(130 if sent and code else code if code >= 0 else 128 - code)
 watched=
 run() { if [ -n "$watched" ]; then python3 -c "$WATCH" "$@"; else "$@"; fi; }
 
+# Packages that bring another along, which can go again by itself (so not a dependency:
+# Portage would then keep it for as long as the first is there). WHAT:COMPANION
+COMPANIONS="games-emulation/openmsx:games-emulation/msx-games"
+
 emerge_g4() {
 	run emerge --getbinpkgonly --binpkg-respect-user-patches=n --ask=n --quiet-build=y --color=n --nospinner \
 		--exclude g4linux/personal --exclude sys-firmware/b43-firmware "$@"
@@ -171,6 +175,15 @@ for line in sys.stdin:
 		as_root "$cmd" ${watched:+--watched} "$@"
 		list=$(resolve "$@") || exit 1
 		mapfile -t atoms <<<"$list"
+		# A companion comes with its package's own first installation, not with a later
+		# `g4 install` of a package that's there already (its owner may have removed it).
+		for c in $COMPANIONS; do
+			[[ " ${atoms[*]} " == *" ${c%%:*} "* && " ${atoms[*]} " != *" ${c#*:} "* ]] || continue
+			compgen -G "/var/db/pkg/${c%%:*}-[0-9]*" >/dev/null && continue
+			# (into a variable first: at the end of a pipe, grep -q leaves at its match, and pipefail calls that a failure)
+			names=$(catalogue | cut -f1)
+			grep -qxF "${c#*:}" <<<"$names" && atoms+=("${c#*:}")
+		done
 		say "Installing ${atoms[*]}..."
 		emerge_g4 --noreplace "${atoms[@]}" && say "Done."
 		;;
@@ -186,6 +199,11 @@ for line in sys.stdin:
 				g4linux/shell|g4linux/installer|g4linux/splash|g4linux/browser|g4linux/wifi-firmware|g4linux/personal)
 					die "$a is part of G4 Linux itself" ;;
 			esac
+		done
+		# A companion needs its package, so it goes with it.
+		for c in $COMPANIONS; do
+			[[ " ${atoms[*]} " == *" ${c%%:*} "* && " ${atoms[*]} " != *" ${c#*:} "* ]] || continue
+			compgen -G "/var/db/pkg/${c#*:}-[0-9]*" >/dev/null && atoms+=("${c#*:}")
 		done
 		chosen=$(grep -xF "$(printf '%s\n' "${atoms[@]}")" /var/lib/portage/world 2>/dev/null)
 		emerge --deselect --ask=n --quiet "${atoms[@]}" >/dev/null 2>&1

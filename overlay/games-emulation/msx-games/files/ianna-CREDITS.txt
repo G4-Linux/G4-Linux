@@ -1,0 +1,10 @@
+The Sword of Ianna, version 1.2, for the MSX2
+(c) RetroWorks 2017, https://www.retroworks.es
+Idea and code: Fco. Javier Peña (utopian)
+Graphics, level design and art: Fco. Javier Velasco (pagantipaco)
+Music and sound effects: Alberto J. González (McAlby)
+Loading screen: Marco Antonio del Campo (MAC)
+MSX2 technical support: Manuel Pazos (Guillian)
+English text proofreader: Felix Clowder
+Source: https://github.com/fjpena/sword-of-ianna-msx2
+Licence: Apache License 2.0 (LICENSE). The ROM is RetroWorks' own, unchanged.

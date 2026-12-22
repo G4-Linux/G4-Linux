@@ -1,0 +1,7 @@
+The Menace from Triton, version 1.2, for the MSX
+By Santiago Ontañón Villar (Brain Games)
+https://github.com/santiontanon/triton
+Licence: Apache License 2.0 (LICENSE). The ROM is the author's own, unchanged.
+
+Keys: arrows to move; Space to fire, held for the weapon's special; M for a power-up;
+F1 to pause (then Q leaves the mission).

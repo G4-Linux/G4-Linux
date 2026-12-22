@@ -17,3 +17,7 @@ games-rpg/queen queen
 games-rpg/lure lure
 games-rpg/drascula drascula
 games-fps/quake1-demodata quake1-demodata
+
+# MSX Games: Mutants from the Deep is under CC BY-NC-ND 4.0 (free to share, not for sale; the
+# ROM exactly as published).
+games-emulation/msx-games CC-BY-NC-ND-4.0
