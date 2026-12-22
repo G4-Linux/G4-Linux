@@ -174,6 +174,7 @@ words = 'Kia ora, G4.\nMāori: ā ē\n'
 for name, blob in (('utf8', words.encode()), ('utf8-bom.txt', b'\xef\xbb\xbf' + words.encode()),
                    ('utf16le', b'\xff\xfe' + words.encode('utf-16-le')), ('utf16be', b'\xfe\xff' + words.encode('utf-16-be')),
                    ('utf16-crlf', b'\xff\xfe' + words.replace('\n', '\r\n').encode('utf-16-le')),
+                   ('mark-not-utf8', b'\xef\xbb\xbfKia ora\x93\n'),
                    ('mac', b'caf\x8e\rx\x81\r'), ('windows', b'caf\xe9\r\n\x93x\x94\r\n'),
                    ('utf16-zero', b'\xff\xfe' + 'one\0two\n'.encode('utf-16-le')),
                    ('utf16be-zero', b'\xfe\xff' + 'one\0two\n'.encode('utf-16-be')),
