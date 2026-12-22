@@ -101,6 +101,56 @@ static void on_theme(GtkSettings *s, GParamSpec *ps, gpointer u)
 		on_scheme(s, ps, u);
 }
 
+/* ---- Command in every text field ----
+ * GTK's own fields know Control-X, C, V and A only, and take Command with a letter for typing: Command-C put a
+ * "c" in the text. Command does what Control does there, as GTK's own key bindings, and never types: a key held
+ * with it goes to the bindings alone. That is one comparison as a key reaches a field, and nothing otherwise. A
+ * program that uses the key itself (a menu's shortcut, a handler of its own) has had it by then. A password's
+ * field refuses to copy or cut what it hides, as it does with Control. */
+static gboolean (*entry_key)(GtkWidget *, GdkEventKey *), (*view_key)(GtkWidget *, GdkEventKey *);
+
+static gboolean with_command(const GdkEventKey *e)
+{
+	return (e->state & (GDK_SUPER_MASK | GDK_MOD4_MASK)) && !(e->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK));
+}
+static gboolean on_entry_key(GtkWidget *w, GdkEventKey *e)
+{
+	return with_command(e) ? gtk_bindings_activate_event(G_OBJECT(w), e) : entry_key(w, e);
+}
+static gboolean on_view_key(GtkWidget *w, GdkEventKey *e)
+{
+	return with_command(e) ? gtk_bindings_activate_event(G_OBJECT(w), e) : view_key(w, e);
+}
+
+static void command_keys(void)
+{
+	static const struct { guint key; const char *signal; } same[] = {
+		{GDK_KEY_x, "cut-clipboard"}, {GDK_KEY_c, "copy-clipboard"}, {GDK_KEY_v, "paste-clipboard"}};
+	GtkWidgetClass *entry = g_type_class_ref(GTK_TYPE_ENTRY), *view = g_type_class_ref(GTK_TYPE_TEXT_VIEW);
+	entry_key = entry->key_press_event;
+	entry->key_press_event = on_entry_key;
+	view_key = view->key_press_event;
+	view->key_press_event = on_view_key;
+	GType types[] = {GTK_TYPE_ENTRY, GTK_TYPE_TEXT_VIEW, GTK_TYPE_LABEL};
+	for (guint t = 0; t < G_N_ELEMENTS(types); t++) {
+		GtkBindingSet *b = gtk_binding_set_by_class(g_type_class_ref(types[t]));
+		gboolean label = types[t] == GTK_TYPE_LABEL;
+		for (guint i = 0; i < G_N_ELEMENTS(same); i++)
+			if (!label || same[i].key == GDK_KEY_c)
+				gtk_binding_entry_add_signal(b, same[i].key, GDK_SUPER_MASK, same[i].signal, 0);
+		if (types[t] == GTK_TYPE_TEXT_VIEW) {
+			gtk_binding_entry_add_signal(b, GDK_KEY_a, GDK_SUPER_MASK, "select-all", 1, G_TYPE_BOOLEAN, TRUE);
+			continue;
+		}
+		/* (as GTK does Control-A there: to the start, then to the end, selecting) */
+		GtkMovementStep all = label ? GTK_MOVEMENT_PARAGRAPH_ENDS : GTK_MOVEMENT_BUFFER_ENDS;
+		gtk_binding_entry_add_signal(b, GDK_KEY_a, GDK_SUPER_MASK, "move-cursor", 3, GTK_TYPE_MOVEMENT_STEP, all,
+					     G_TYPE_INT, -1, G_TYPE_BOOLEAN, FALSE);
+		gtk_binding_entry_add_signal(b, GDK_KEY_a, GDK_SUPER_MASK, "move-cursor", 3, GTK_TYPE_MOVEMENT_STEP, all,
+					     G_TYPE_INT, 1, G_TYPE_BOOLEAN, TRUE);
+	}
+}
+
 G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv);
 G_MODULE_EXPORT const gchar *g_module_check_init(GModule *module);
 
@@ -109,6 +159,7 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 	(void)argc;
 	(void)argv;
 	names_from_tooltips();
+	command_keys();
 	GtkSettings *s = gtk_settings_get_default();
 	if (!s)
 		return;
