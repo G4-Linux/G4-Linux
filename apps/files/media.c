@@ -53,9 +53,9 @@ int media_jpeg_orientation(const char *path, goffset *where, gboolean *big_endia
 				break;
 			gboolean be = b[t] == 'M';
 			guint32 ifd = be ? be32(b + t + 4) : le32(b + t + 4);
-			gsize q = t + ifd;
-			if (q + 2 > end)
+			if (ifd > end - t - 2)          /* (t + ifd could pass 4 GB, and come round) */
 				break;
+			gsize q = t + ifd;
 			int count = be ? (b[q] << 8 | b[q + 1]) : le16(b + q);
 			for (int i = 0; i < count && q + 2 + (i + 1) * 12 <= end; i++) {
 				const guint8 *e = b + q + 2 + i * 12;
@@ -125,12 +125,14 @@ static gint64 wav_ms(const guint8 *b, gsize n, goffset size)
 	guint32 byterate = 0;
 	for (gsize p = 12; p + 8 <= n;) {
 		guint32 len = le32(b + p + 4);
-		if (!memcmp(b + p, "fmt ", 4) && p + 16 <= n)
+		if (!memcmp(b + p, "fmt ", 4) && p + 20 <= n)
 			byterate = le32(b + p + 16);
 		else if (!memcmp(b + p, "data", 4) && byterate) {
 			guint64 data = MIN((guint64)len, (guint64)(size - (goffset)p - 8));
 			return (gint64)(data * 1000 / byterate);
 		}
+		if (len > n - p)                /* (and 8 + a length near 4 GB is 0: round for ever) */
+			break;
 		p += 8 + len + (len & 1);
 	}
 	return -1;
@@ -250,12 +252,14 @@ static gint64 mp4_ms(int fd, goffset size)
 			gint64 ms = -1;
 			for (gsize q = hdr; q + 8 <= got;) {
 				guint32 bl = be32(m + q);
-				if (bl < 8)
+				if (bl < 8 || bl > got - q)
 					break;
 				if (!memcmp(m + q + 4, "mvhd", 4) && q + 32 <= got) {
 					const guint8 *v = m + q + 8;
 					guint32 scale;
 					guint64 dur;
+					if (v[0] == 1 && q + 40 > got)
+						break;
 					if (v[0] == 1) {
 						scale = be32(v + 20);
 						dur = be64(v + 24);
@@ -272,6 +276,8 @@ static gint64 mp4_ms(int fd, goffset size)
 			g_free(m);
 			return ms;
 		}
+		if (len > (guint64)(size - p))
+			return -1;
 		p += (goffset)len;
 	}
 	return -1;
@@ -333,7 +339,7 @@ static gint64 mkv_ms(const guint8 *b, gsize n)
 			break;
 		p += (gsize)len;
 	}
-	return dur >= 0 && scale ? (gint64)(dur * (double)scale / 1e6) : -1;
+	return dur >= 0 && scale && dur * (double)scale / 1e6 < 1e15 ? (gint64)(dur * (double)scale / 1e6) : -1;
 }
 
 static gint64 ffprobe_ms(const char *path)
