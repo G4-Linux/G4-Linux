@@ -1851,8 +1851,16 @@ static void item_forget_bus(Item *it)
 
 static void item_bus_vanished(GDBusConnection *c, const char *name, gpointer u)
 {
-	(void)c; (void)name;
-	item_forget_bus(u);
+	Item *it = u;
+	(void)c;
+	/* A window still open has its program on another bus (another Mac's, over SSH, or one of its own): not
+	 * looked for here again, or it would be found missing, and everything read and drawn again, for ever. */
+	for (guint i = 0; i < it->wins->len; i++) {
+		WinFacts *f = facts_for(g_array_index(it->wins, Window, i));
+		if (!g_strcmp0(f->bus, name))
+			g_clear_pointer(&f->bus, g_free);
+	}
+	item_forget_bus(it);
 	update_windows();       /* (one not kept in the Dock goes from it now) */
 	if (dock)
 		gtk_widget_queue_draw(dock);
