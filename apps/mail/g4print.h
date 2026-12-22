@@ -43,19 +43,23 @@ G_GNUC_UNUSED static void g4_print_prepare(GtkPrintOperation *op, const char *na
 	g_autofree char *base = g4_print_basename(name);
 	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_BASENAME, base);
 	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
-	if (!gtk_print_settings_get(s, GTK_PRINT_SETTINGS_OUTPUT_DIR)) {
+	/* The folder of the PDF made last, or Documents. (A path, not an address: GTK makes the address itself. The last
+	 * PDF's own address goes, or this one would be given its name.) */
+	const char *last = gtk_print_settings_get(s, GTK_PRINT_SETTINGS_OUTPUT_URI);
+	g_autofree char *file = last ? g_filename_from_uri(last, NULL, NULL) : NULL, *dir = file ? g_path_get_dirname(file) : NULL;
+	if (!dir || !g_file_test(dir, G_FILE_TEST_IS_DIR)) {
 		const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
-		g_autofree char *uri = g_filename_to_uri(docs && g_file_test(docs, G_FILE_TEST_IS_DIR) ? docs : g_get_home_dir(),
-							 NULL, NULL);
-		if (uri)
-			gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_DIR, uri);
+		g_free(dir);
+		dir = g_strdup(docs && g_file_test(docs, G_FILE_TEST_IS_DIR) ? docs : g_get_home_dir());
 	}
+	gtk_print_settings_unset(s, GTK_PRINT_SETTINGS_OUTPUT_URI);
+	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_DIR, dir);
 	gtk_print_operation_set_print_settings(op, s);
 	g_object_unref(s);
 	if (g4_print_kept_setup)
 		gtk_print_operation_set_default_page_setup(op, g4_print_kept_setup);
 	gtk_print_operation_set_job_name(op, name && *name ? name : "Untitled");
-	/* Paper and orientation in the print dialog itself, as the Mac's has them (no Page Setup). */
+	/* Paper and orientation are in the print dialog itself: there's no Page Setup. */
 	gtk_print_operation_set_embed_page_setup(op, TRUE);
 }
 

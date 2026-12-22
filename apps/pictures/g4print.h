@@ -19,6 +19,7 @@
 #define G4PRINT_H
 #include <gtk/gtk.h>
 #include <string.h>
+#include "g4tr.h"
 
 static GtkPrintSettings *g4_print_kept;    /* what was chosen last, this run of the program */
 static GtkPageSetup *g4_print_kept_setup;
@@ -42,19 +43,23 @@ G_GNUC_UNUSED static void g4_print_prepare(GtkPrintOperation *op, const char *na
 	g_autofree char *base = g4_print_basename(name);
 	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_BASENAME, base);
 	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
-	if (!gtk_print_settings_get(s, GTK_PRINT_SETTINGS_OUTPUT_DIR)) {
+	/* The folder of the PDF made last, or Documents. (A path, not an address: GTK makes the address itself. The last
+	 * PDF's own address goes, or this one would be given its name.) */
+	const char *last = gtk_print_settings_get(s, GTK_PRINT_SETTINGS_OUTPUT_URI);
+	g_autofree char *file = last ? g_filename_from_uri(last, NULL, NULL) : NULL, *dir = file ? g_path_get_dirname(file) : NULL;
+	if (!dir || !g_file_test(dir, G_FILE_TEST_IS_DIR)) {
 		const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
-		g_autofree char *uri = g_filename_to_uri(docs && g_file_test(docs, G_FILE_TEST_IS_DIR) ? docs : g_get_home_dir(),
-							 NULL, NULL);
-		if (uri)
-			gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_DIR, uri);
+		g_free(dir);
+		dir = g_strdup(docs && g_file_test(docs, G_FILE_TEST_IS_DIR) ? docs : g_get_home_dir());
 	}
+	gtk_print_settings_unset(s, GTK_PRINT_SETTINGS_OUTPUT_URI);
+	gtk_print_settings_set(s, GTK_PRINT_SETTINGS_OUTPUT_DIR, dir);
 	gtk_print_operation_set_print_settings(op, s);
 	g_object_unref(s);
 	if (g4_print_kept_setup)
 		gtk_print_operation_set_default_page_setup(op, g4_print_kept_setup);
 	gtk_print_operation_set_job_name(op, name && *name ? name : "Untitled");
-	/* Paper and orientation in the print dialog itself, as the Mac's has them (no Page Setup). */
+	/* Paper and orientation are in the print dialog itself: there's no Page Setup. */
 	gtk_print_operation_set_embed_page_setup(op, TRUE);
 }
 
@@ -79,8 +84,8 @@ G_GNUC_UNUSED static GtkPrintOperationResult g4_print_run(GtkPrintOperation *op,
 		}
 	} else if (r == GTK_PRINT_OPERATION_RESULT_ERROR) {
 		GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "This couldn’t be printed.");
-		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e ? e->message : "The printer didn’t say why.");
+						      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, _("This couldn’t be printed."));
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", e ? e->message : _("The printer didn’t say why."));
 		gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
 	}
@@ -100,7 +105,7 @@ G_GNUC_UNUSED static void g4_print_folio(GtkPrintOperation *op, GtkPrintContext 
 	PangoFontDescription *fd = pango_font_description_from_string("Sans 8");
 	pango_layout_set_font_description(l, fd);
 	pango_font_description_free(fd);
-	g_autofree char *t = g_strdup_printf("%d of %d", page + 1, n);
+	g_autofree char *t = g_strdup_printf(_("%d of %d"), page + 1, n);
 	pango_layout_set_text(l, t, -1);
 	int w, h;
 	pango_layout_get_pixel_size(l, &w, &h);
