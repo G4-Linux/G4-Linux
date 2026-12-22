@@ -130,7 +130,7 @@ static void error_dialog(Win *w, const char *primary, const char *secondary)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", primary);
 	if (secondary)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", secondary);
-	gtk_window_set_title(GTK_WINDOW(d), "Pictures");
+	gtk_window_set_title(GTK_WINDOW(d), _("Pictures"));
 	g_signal_connect(d, "response", G_CALLBACK(gtk_widget_destroy), NULL);
 	gtk_widget_show(d);
 }
@@ -530,7 +530,7 @@ static void show_index(Win *w, int i)
 {
 	if (!w->paths->len) {
 		view_message(w->view, "There are no pictures here.");
-		gtk_window_set_title(w->win, "Pictures");
+		gtk_window_set_title(w->win, _("Pictures"));
 		sync_status(w);
 		sync_buttons(w);
 		return;
@@ -1714,7 +1714,7 @@ static Win *win_new(GPtrArray *paths, int index)
 	add_class(win, "g4-pictures");
 	g_signal_connect(win, "realize", G_CALLBACK(on_realize), NULL);
 	gtk_window_set_icon_name(w->win, "g4-pictures");
-	gtk_window_set_title(w->win, "Pictures");
+	gtk_window_set_title(w->win, _("Pictures"));
 	w->box = screen_box(win);
 	GdkRectangle wa = {0, 0, 1024, 740};
 	GdkMonitor *mon = gdk_display_get_primary_monitor(gtk_widget_get_display(win));

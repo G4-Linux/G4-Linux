@@ -119,7 +119,7 @@ static gboolean ask_yes(const char *what, const char *why, const char *yes)
 					      GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", what);
 	if (why)
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
-	gtk_window_set_title(GTK_WINDOW(m), "Reminders");
+	gtk_window_set_title(GTK_WINDOW(m), _("Reminders"));
 	gtk_dialog_add_button(GTK_DIALOG(m), "_Cancel", GTK_RESPONSE_CANCEL);
 	add_class(gtk_dialog_add_button(GTK_DIALOG(m), yes, GTK_RESPONSE_ACCEPT), "destructive-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_ACCEPT);
@@ -1856,7 +1856,7 @@ static void build(void)
 {
 	GtkWidget *win = gtk_application_window_new(w.app);
 	w.win = GTK_WINDOW(win);
-	gtk_window_set_title(w.win, "Reminders");
+	gtk_window_set_title(w.win, _("Reminders"));
 	gtk_window_set_default_size(w.win, set_w, set_h);
 	add_class(win, "rem-window");
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -2161,7 +2161,7 @@ static gboolean have_session_bus(void)
 int reminders_app_run(int argc, char **argv)
 {
 	g_set_prgname("g4-reminders");
-	g_set_application_name("Reminders");
+	g_set_application_name(_("Reminders"));
 	gdk_set_program_class("Reminders");
 	gboolean unique = have_session_bus() && !g_getenv("G4_REMINDERS_NO_UNIQUE");
 	w.app = gtk_application_new(REMINDERS_APP_ID, G_APPLICATION_HANDLES_COMMAND_LINE |

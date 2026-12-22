@@ -722,15 +722,15 @@ static void build_albums(void)
 		if (!a) {
 			a = g_new0(Album, 1);
 			a->key = g_strdup(t->akey);
-			a->title = g_strdup(t->album ? t->album : "Unknown Album");
-			a->artist = g_strdup(t->album_artist ? t->album_artist : t->artist ? t->artist : "Unknown Artist");
+			a->title = g_strdup(t->album ? t->album : "Unknown Album");   /* no-tr */
+			a->artist = g_strdup(t->album_artist ? t->album_artist : t->artist ? t->artist : "Unknown Artist");   /* no-tr */
 			a->tracks = g_ptr_array_new();
 			g_hash_table_insert(keyed, a->key, a);
 			g_ptr_array_add(lib_albums, a);
-		} else if (!t->album_artist && g_strcmp0(a->artist, t->artist ? t->artist : "Unknown Artist") &&
-			   strcmp(a->artist, "Various Artists")) {
+		} else if (!t->album_artist && g_strcmp0(a->artist, t->artist ? t->artist : "Unknown Artist") &&   /* no-tr */
+			   strcmp(a->artist, "Various Artists")) {   /* no-tr */
 			g_free(a->artist);
-			a->artist = g_strdup("Various Artists");
+			a->artist = g_strdup("Various Artists");   /* no-tr */
 		}
 		if (t->year > a->year)
 			a->year = t->year;
@@ -745,7 +745,7 @@ static void build_albums(void)
 	for (guint i = 0; i < lib_albums->len; i++) {
 		Album *a = lib_albums->pdata[i];
 		g_ptr_array_sort(a->tracks, by_disc_track);
-		g_autofree char *ka = sort_key(strcmp(a->artist, "Various Artists") ? a->artist : "\xef\xbf\xbf");
+		g_autofree char *ka = sort_key(strcmp(a->artist, "Various Artists") ? a->artist : "\xef\xbf\xbf");   /* no-tr */
 		g_autofree char *kt = sort_key(a->title);
 		a->k_sort = g_strconcat(ka, "\x01\x01", kt, NULL);
 		g_autofree char *file = lib_cover_file(a->key);

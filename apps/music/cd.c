@@ -12,6 +12,7 @@
  * disc; its table of contents is read once a disc.
  */
 #include "music.h"
+#include "g4tr.h"
 #include <fcntl.h>
 #include <linux/cdrom.h>
 #include <sys/ioctl.h>
@@ -88,9 +89,9 @@ static void apply(AudioCD *c, const char *title, const char *artist, int year, c
 			t->k_title = sort_key(t->title);
 		}
 		g_free(t->artist);
-		t->artist = g_strdup(c->artist ? c->artist : "Unknown Artist");
+		t->artist = g_strdup(c->artist ? c->artist : "Unknown Artist");   /* no-tr */
 		g_free(t->album);
-		t->album = g_strdup(c->title ? c->title : "Audio CD");
+		t->album = g_strdup(c->title ? c->title : "Audio CD");   /* no-tr */
 		t->year = c->year;
 	}
 }
@@ -160,8 +161,8 @@ static AudioCD *read_disc(int fd)
 		tr->number = t;
 		int end = t < last_audio ? starts[t + 1] : leadout;
 		tr->length = MAX(0, end - starts[t]) / 75;
-		tr->artist = g_strdup("Unknown Artist");
-		tr->album = g_strdup("Audio CD");
+		tr->artist = g_strdup("Unknown Artist");   /* no-tr */
+		tr->album = g_strdup("Audio CD");   /* no-tr */
 		tr->k_title = sort_key(tr->title);
 		tr->k_artist = sort_key(tr->artist);
 		tr->k_album = sort_key(tr->album);
@@ -291,8 +292,8 @@ static void tag_file(const char *path, Track *t, AudioCD *c)
 	}
 	TagLib_Tag *tag = taglib_file_tag(f);
 	taglib_tag_set_title(tag, t->title);
-	taglib_tag_set_artist(tag, t->artist ? t->artist : "Unknown Artist");
-	taglib_tag_set_album(tag, c->title ? c->title : "Audio CD");
+	taglib_tag_set_artist(tag, t->artist ? t->artist : "Unknown Artist");   /* no-tr */
+	taglib_tag_set_album(tag, c->title ? c->title : "Audio CD");   /* no-tr */
 	taglib_tag_set_track(tag, t->number - c->first + 1);
 	if (c->year)
 		taglib_tag_set_year(tag, c->year);
@@ -474,8 +475,8 @@ void cd_import(void)
 	for (guint i = 0; i < cd_now->tracks->len; i++)
 		g_ptr_array_add(imp.cd->tracks, track_ref(cd_now->tracks->pdata[i]));
 	g_auto(GStrv) folders = lib_folders();
-	g_autofree char *who = safe(cd_now->artist ? cd_now->artist : "Unknown Artist");
-	g_autofree char *what = safe(cd_now->title ? cd_now->title : "Audio CD");
+	g_autofree char *who = safe(cd_now->artist ? cd_now->artist : "Unknown Artist");   /* no-tr */
+	g_autofree char *what = safe(cd_now->title ? cd_now->title : "Audio CD");   /* no-tr */
 	imp.dir = g_build_filename(folders[0], who, what, NULL);
 	g_mkdir_with_parents(imp.dir, 0755);
 	const char *ext;
@@ -505,9 +506,9 @@ void cd_view_refresh(void)
 		gtk_widget_set_sensitive(import_btn, FALSE);
 		return;
 	}
-	gtk_label_set_text(GTK_LABEL(title_l), cd_now->title ? cd_now->title : "Audio CD");
-	g_autofree char *who = cd_now->year ? g_strdup_printf("%s · %d", cd_now->artist ? cd_now->artist : "Unknown Artist", cd_now->year)
-					    : g_strdup(cd_now->artist ? cd_now->artist : "Unknown Artist");
+	gtk_label_set_text(GTK_LABEL(title_l), cd_now->title ? cd_now->title : _("Audio CD"));
+	g_autofree char *who = cd_now->year ? g_strdup_printf("%s · %d", cd_now->artist ? cd_now->artist : _("Unknown Artist"), cd_now->year)
+					    : g_strdup(cd_now->artist ? cd_now->artist : _("Unknown Artist"));
 	gtk_label_set_text(GTK_LABEL(artist_l), who);
 	songs_view_set(list, cd_now->tracks);
 	g_autofree char *key = g_strconcat("cd:", cd_now->discid, NULL);

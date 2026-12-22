@@ -13,6 +13,7 @@
  * One program for all the windows (org.g4linux.Dictionary): a second g4-dictionary
  * hands its words to the first. */
 #include "dictionary.h"
+#include "g4tr.h"
 #include <string.h>
 
 GtkApplication *app;
@@ -155,9 +156,10 @@ static void on_startup(GApplication *a, gpointer u)
 
 int main(int argc, char **argv)
 {
+	g4_tr_init();
 	started = g_get_monotonic_time();
 	g_set_prgname("g4-dictionary");
-	g_set_application_name("Dictionary");
+	g_set_application_name(_("Dictionary"));
 	gdk_set_program_class("Dictionary");
 	app = gtk_application_new("org.g4linux.Dictionary", G_APPLICATION_HANDLES_COMMAND_LINE);
 	g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);

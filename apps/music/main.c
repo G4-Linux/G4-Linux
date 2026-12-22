@@ -590,7 +590,7 @@ static void fill_sidebar(void)
 	gtk_container_add(c, side_row("Songs", "note", 0x5a7ff0, P_SONGS, NULL, "Library"));
 	gtk_container_add(c, side_row("Radio", "radio", 0xe9467a, P_RADIO, NULL, "Internet"));
 	if (cd_now) {
-		const char *t = cd_now->title ? cd_now->title : "Audio CD";
+		const char *t = cd_now->title ? cd_now->title : _("Audio CD");
 		gtk_container_add(c, side_row(t, "disc", 0x8e8e93, P_CD, NULL, "Devices"));
 	}
 	gtk_container_add(c, side_row("Most Played", "star", 0x8e8e93, P_MOST, NULL, "Playlists"));
@@ -1832,8 +1832,8 @@ static void open_playlist(const char *f)
 
 static void import_playlist(void)
 {
-	GtkWidget *d = gtk_file_chooser_dialog_new("Import Playlist", GTK_WINDOW(app_window), GTK_FILE_CHOOSER_ACTION_OPEN,
-						   "Cancel", GTK_RESPONSE_CANCEL, "Import", GTK_RESPONSE_ACCEPT, NULL);
+	GtkWidget *d = gtk_file_chooser_dialog_new(_("Import Playlist"), GTK_WINDOW(app_window), GTK_FILE_CHOOSER_ACTION_OPEN,
+						   _("Cancel"), GTK_RESPONSE_CANCEL, _("Import"), GTK_RESPONSE_ACCEPT, NULL);
 	GtkFileFilter *ff = gtk_file_filter_new();
 	gtk_file_filter_set_name(ff, "Playlists");
 	static const char *const kinds[] = {"*.m3u", "*.m3u8", "*.pls", "*.M3U", "*.M3U8", "*.PLS"};
@@ -2504,7 +2504,7 @@ int main(int argc, char **argv)
 {
 	/* The locale before anything else: the library's sort keys (made in a thread that
 	 * starts before GTK would set it) must all be made the same way. */
-	setlocale(LC_ALL, "");
+	g4_tr_init();
 	/* Our own options out first; the rest (files) to GApplication. */
 	GPtrArray *rest = g_ptr_array_new();
 	g_ptr_array_add(rest, argv[0]);

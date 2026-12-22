@@ -286,7 +286,7 @@ static char *search_url(Album *a)
 {
 	g_autofree char *rel = lucene(a->title);
 	g_autofree char *q = NULL;
-	if (!strcmp(a->artist, "Various Artists") || !strcmp(a->artist, "Unknown Artist")) {
+	if (!strcmp(a->artist, "Various Artists") || !strcmp(a->artist, "Unknown Artist")) {   /* no-tr */
 		q = g_strdup_printf("release:%s", rel);
 	} else {
 		g_autofree char *art = lucene(a->artist);
@@ -425,7 +425,7 @@ static void look_for_cover(Album *a, gboolean asked)
 
 void online_want_cover(Album *a)
 {
-	if (!online_enabled() || !a || a->cover || !strcmp(a->title, "Unknown Album"))
+	if (!online_enabled() || !a || a->cover || !strcmp(a->title, "Unknown Album"))   /* no-tr */
 		return;
 	const char *was = g_hash_table_lookup(known, a->key);
 	if (was && g_get_real_time() / G_USEC_PER_SEC - g_ascii_strtoll(was, NULL, 10) < RECHECK)

@@ -42,6 +42,7 @@ if cc -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -o "$T/k"
 else
 	fail=1
 fi
+python3 "$here/tests/read-back-test.py" || fail=1
 for p in "$here"/po/*.po; do
 	[ -f "$p" ] || continue
 	python3 "$here/g4tr.py" check "$p" || fail=1
