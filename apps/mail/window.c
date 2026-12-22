@@ -2462,6 +2462,8 @@ static GHashTable *cert_shown;   /* account ids with a certificate sheet up */
 
 static void set_status(void)
 {
+	if (!main_window)
+		return;
 	/* the first account with something to say */
 	const char *text = NULL;
 	gboolean problem = FALSE;
@@ -2698,8 +2700,7 @@ void ui_event(Event *e)
 			if (e->code == MAIL_ERR_AUTH || e->code == MAIL_ERR_NO_PASSWORD || e->code == MAIL_ERR_SIGNIN)
 				password_sheet(main_window, a, e->text);
 		}
-		set_status();
-		gtk_widget_queue_draw(side_view);
+		window_show_status(a);
 		break;
 	case EV_CERT:
 		if (a) {
@@ -2769,6 +2770,8 @@ void window_select_message(gint64 msg)
 	Msg *m = store_msg(ui_db, msg);
 	if (!m)
 		return;
+	if (!main_window)               /* (new mail's banner, clicked while only a letter is open) */
+		window_new();
 	/* new mail is in an Inbox: show the Inboxes if it isn't in view */
 	if (!in_view(m->folder) || view.flagged)
 		select_key("role:1");
@@ -2794,8 +2797,11 @@ void window_folders_changed(const char *acct)
 	side_rebuild();
 }
 
+/* (these come from Preferences too, which can be open when this window has been closed: the next one reads it all again) */
 void window_accounts_changed(void)
 {
+	if (!main_window)
+		return;
 	side_rebuild();
 	update_favourites();
 	update_title();
@@ -2807,11 +2813,14 @@ void window_show_status(Account *a)
 {
 	(void)a;
 	set_status();
-	gtk_widget_queue_draw(side_view);
+	if (main_window)
+		gtk_widget_queue_draw(side_view);
 }
 
 void window_refresh_list(void)
 {
+	if (!main_window)
+		return;
 	/* (a new preview length changes the rows' height: measured again) */
 	GtkTreeViewColumn *c = gtk_tree_view_get_column(GTK_TREE_VIEW(list_view), 0);
 	if (c)

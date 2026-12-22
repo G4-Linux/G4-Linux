@@ -642,6 +642,49 @@ static void s_off_after(void)
 	check(count(TO_SEND) == 1, "and quitting doesn't ask about it each time");
 }
 
+/* Mail's own window closed, with Preferences and a letter still open. */
+static int s_closed(int n)
+{
+	static int waited;
+	switch (n) {
+	case 0:
+		compose_new(accounts->pdata[0], "mailto:someone@example.org", NULL);
+		prefs_show(1);
+		return 1;
+	case 1:
+		if (!letter() || !prefs())
+			return 1;
+		menu(main_window, "close");
+		return 2;
+	case 2:
+		if (main_window || !press(prefs(), "Save"))
+			return 2;
+		return 3;
+	case 3: {
+		if (++waited < 10)
+			return 3;
+		GPtrArray *all = all_in(prefs());
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_CHECK_BUTTON(all->pdata[i]) && !g_strcmp0(gtk_button_get_label(all->pdata[i]), "Organise by conversation"))
+				gtk_button_clicked(all->pdata[i]);
+		g_ptr_array_free(all, TRUE);
+		window_show_status(accounts->pdata[0]);
+		return 4;
+	}
+	case 4:
+		if (++waited < 20)
+			return 4;
+		check(letter() && prefs(), "an account and a setting changed with Mail's own window closed");
+		window_select_message(1);
+		return 5;
+	case 5:
+		if (!main_window || !body_shown())
+			return 5;
+		check(TRUE, "and new mail's banner opens the window again, at the message");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -656,6 +699,7 @@ static const struct {
 	{"setup", s_setup, NULL},
 	{"outbox", s_outbox, NULL},
 	{"off", s_off, s_off_after},
+	{"closed", s_closed, NULL},
 };
 static guint now;
 

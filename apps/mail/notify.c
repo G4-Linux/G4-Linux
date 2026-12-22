@@ -29,9 +29,9 @@ static void on_action(GDBusConnection *c, const char *sender, const char *path, 
 	gint64 *msg = g_hash_table_lookup(shown, GUINT_TO_POINTER(id));
 	if (!msg)
 		return;
+	window_select_message(*msg);
 	if (main_window)
 		gtk_window_present(main_window);
-	window_select_message(*msg);
 }
 
 void notify_init(void)
