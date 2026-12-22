@@ -24,9 +24,22 @@ static GDBusConnection *bus;
 static GKeyFile *state;
 static char *state_path;
 static guint timer, subscription;
-static GHashTable *shown;               /* notification id -> uid */
+static GHashTable *shown;               /* notification id -> Said */
 static gboolean running;
 static GMainLoop *own_loop;             /* g4-reminders --daemon's */
+
+/* What a notification is about: the reminder, and which of its times. */
+typedef struct {
+	char *uid;
+	gint64 at;
+} Said;
+
+static void said_free(gpointer data)
+{
+	Said *s = data;
+	g_free(s->uid);
+	g_free(s);
+}
 
 static gint64 now(void) { return g_get_real_time() / G_USEC_PER_SEC; }
 
@@ -60,16 +73,16 @@ static gboolean on_timer(gpointer u)
 
 static void on_notified(GObject *src, GAsyncResult *res, gpointer data)
 {
-	char *uid = data;
+	Said *s = data;
 	GError *e = NULL;
 	GVariant *v = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &e);
 	if (!v) {
 		/* No notifications yet (the menu bar still starting): try again soon. */
 		g_printerr("g4-reminders: can't give an alert yet: %s\n", e->message);
 		g_clear_error(&e);
-		g_key_file_remove_key(state, uid, "said", NULL);
+		g_key_file_remove_key(state, s->uid, "said", NULL);
 		state_save();
-		g_free(uid);
+		said_free(s);
 		if (running) {
 			if (timer)
 				g_source_remove(timer);
@@ -80,7 +93,7 @@ static void on_notified(GObject *src, GAsyncResult *res, gpointer data)
 	guint32 id;
 	g_variant_get(v, "(u)", &id);
 	g_variant_unref(v);
-	g_hash_table_insert(shown, GUINT_TO_POINTER(id), uid);
+	g_hash_table_insert(shown, GUINT_TO_POINTER(id), s);
 }
 
 static void say(Reminder *r, gint64 at)
@@ -106,12 +119,14 @@ static void say(Reminder *r, gint64 at)
 	g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("g4-reminders"));
 	g_variant_builder_add(&hints, "{sv}", "category", g_variant_new_string("reminder"));
 	g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(1));
+	Said *s = g_new(Said, 1);
+	*s = (Said){g_strdup(r->uid), reminder_alarm(r)};
 	/* It stays until it's seen to (a timeout of 0), as the Mac's reminders do. */
 	g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
 			       "org.freedesktop.Notifications", "Notify",
 			       g_variant_new("(susss^asa{sv}i)", "Reminders", 0u, "g4-reminders",
 					     *r->title ? r->title : "Reminder", body->str, actions, &hints, 0),
-			       G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_notified, g_strdup(r->uid));
+			       G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, on_notified, s);
 	g_string_free(body, TRUE);
 }
 
@@ -193,11 +208,15 @@ static void on_signal(GDBusConnection *c, const char *sender, const char *path, 
 		return;
 	const char *key;
 	g_variant_get(params, "(u&s)", &id, &key);
-	const char *uid = g_hash_table_lookup(shown, GUINT_TO_POINTER(id));
-	Reminder *r = uid ? rem_find(uid) : NULL;
+	const Said *s = g_hash_table_lookup(shown, GUINT_TO_POINTER(id));
+	Reminder *r = s ? rem_find(s->uid) : NULL;
 	if (!r)
 		return;
-	if (!strcmp(key, "done")) {
+	/* One that repeats and has been ticked since is due another time now: that one hasn't been said, or done. */
+	gboolean old = r->repeat && reminder_alarm(r) != s->at && strcmp(key, "default");
+	if (old) {
+		/* (its alert goes, and that's all) */
+	} else if (!strcmp(key, "done")) {
 		rem_reminder_complete(r);       /* (a repeating one: due its next time now) */
 		forget_gone();
 	} else if (!strcmp(key, "later")) {
@@ -250,7 +269,7 @@ void reminder_alerts_start(GDBusConnection *session_bus)
 	state = g_key_file_new();
 	state_path = g_build_filename(g_get_user_state_dir(), "g4linux", "reminders.ini", NULL);
 	g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL);
-	shown = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);
+	shown = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, said_free);
 	g_bus_own_name_on_connection(bus, ALERTS_NAME, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE, on_acquired, on_lost,
 				     NULL, NULL);
 }

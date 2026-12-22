@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """A stand-in for the menu bar's notification service (org.freedesktop.Notifications),
 for Calendar's alert tests: it writes each notification to a log, one JSON line each,
-and, when told to (a file "press" holding "ACTION"), presses that action on the next
-notification it gets, as a person clicking a button would.
+and, when told to (a file "press" holding "ACTION" or "ACTION SECONDS"), presses that action on
+the next notification it gets, at once or that much later, as a person clicking a button would.
 
     fake-notifications.py LOG [PRESS-FILE]
 """
@@ -47,9 +47,9 @@ def call(conn, sender, path, iface, method, params, inv):
                                 "timeout": timeout}) + "\n")
         inv.return_value(GLib.Variant("(u)", (nid,)))
         if press and os.path.exists(press):
-            action = open(press).read().strip()
+            action, _, wait = open(press).read().strip().partition(" ")
             os.unlink(press)
-            GLib.timeout_add(300, lambda: conn.emit_signal(None, "/org/freedesktop/Notifications",
+            GLib.timeout_add(int(wait) * 1000 if wait else 300, lambda: conn.emit_signal(None, "/org/freedesktop/Notifications",
                                                            "org.freedesktop.Notifications", "ActionInvoked",
                                                            GLib.Variant("(us)", (nid, action))) and False)
 

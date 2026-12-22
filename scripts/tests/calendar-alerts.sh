@@ -6,7 +6,7 @@
 # a reminder's (Reminders' alerts, linked into the same helper), Snooze and Show.
 # Run in the VM after calendar-app.sh build:  bin/forge run scripts/tests/calendar-alerts.sh
 set -u
-REPO=$HOME/G4-Linux
+HERE=$(dirname "$(realpath "$0")")
 G=${G4CAL_BIN:-${G4CAL_DIR:-/var/tmp/g4cal}/build/apps/calendar/g4-calendar}
 T=${G4CAL_DIR:-/var/tmp/g4cal}-alerts
 rm -rf $T && mkdir -p $T/home $T/stub $T/runtime && chmod 700 $T/runtime
@@ -40,7 +40,7 @@ mkdir -p $XDG_STATE_HOME/g4linux && printf '[Alerts]\nlast-look=%s\n' $((now - 3
 dbus-daemon --session --fork --print-address=3 --print-pid=4 3>$T/bus 4>$T/bus.pid
 export DBUS_SESSION_BUS_ADDRESS=$(cat $T/bus)
 echo snooze > $T/press
-python3 $REPO/scripts/tests/fake-notifications.py $T/notes.log $T/press > $T/fake.log 2>&1 & FAKE=$!
+python3 $HERE/fake-notifications.py $T/notes.log $T/press > $T/fake.log 2>&1 & FAKE=$!
 sleep 1
 $G --daemon > $T/daemon.log 2>&1 & HELPER=$!
 sleep 4
@@ -66,6 +66,16 @@ sleep $((w - $(date +%s) + 12))
 ok "a repeating reminder's alert" 'grep -q "Water the plants" $T/notes.log'
 ok "completed, it's due again in a week" 'grep -q "^DUE.*$(TZ=Pacific/Auckland date -d "@$((w + 7 * 86400))" +%Y%m%dT%H%M%S)\|^DUE:$(utc $((w + 7 * 86400)))" $R/todo-2.ics'
 ok "and this week's is kept as done" '[ "$(cat $R/*.ics | grep -c "^STATUS:COMPLETED")" -ge 1 ] && [ "$(cat $R/*.ics | grep -c "SUMMARY:Water the plants")" = 2 ]'
+# Ticked in Reminders while its alert is still there (its file changes), and "Completed" pressed on that alert afterwards: next
+# week's isn't done for that.
+echo "done 9" > $T/press
+w=$(($(date +%s) + 8))
+sed "s/todo-2/todo-3/; s/^DUE[^:]*:.*/DUE:$(utc $w)\r/; s/Water the plants/Feed the cat/" $R/todo-2.ics > $T/todo-3; cp $T/todo-3 $R/todo-3.ics
+sleep $((w - $(date +%s) + 3))
+ok "another one's alert" 'grep -q "Feed the cat" $T/notes.log'
+sed -i "s/^DUE:.*/DUE:$(utc $((w + 7 * 86400)))\r/" $R/todo-3.ics
+sleep 10
+ok "an old alert's Completed changes nothing" 'grep -q "^DUE:$(utc $((w + 7 * 86400)))" $R/todo-3.ics && [ "$(cat $R/*.ics | grep -c "SUMMARY:Feed the cat")" = 1 ]'
 rm -f $T/press
 # Started again: nothing said twice.
 kill $HELPER 2>/dev/null; sleep 1
