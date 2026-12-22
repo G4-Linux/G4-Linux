@@ -1,4 +1,4 @@
-"""The rainbow G4's shapes, shared by every piece of G4 Linux's artwork.
+"""The G4 on the AltiVec wallpaper's chip (wallpapers/studio-art.py). G4 Linux's own mark is mark.svg.
 
 The letters live in a box 24 units tall (about 43 wide): letter_g(x, y) and
 letter_4(x, y) say whether a point is inside them, so they can be drawn at
