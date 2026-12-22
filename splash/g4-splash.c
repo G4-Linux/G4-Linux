@@ -191,27 +191,34 @@ static const char *open_screen(void)
 	return NULL;
 }
 
-/* Columns [X0, X1) of rows [Y0, Y1) of our own picture, to the screen: 0 if it won't take them. */
-static int write_rows(int x0, int y0, int x1, int y1)
-{
-	size_t size = bpp / 8, n = (x1 - x0) * size;
-	for (int y = y0; y < y1; y++) {
-		size_t at = (size_t)y * fix.line_length + x0 * size;
-		if (pwrite(screen, own + at, n, (off_t)(first_pixel() + at)) != (ssize_t)n)
-			return 0;
-	}
-	return 1;
-}
-
-/* What was drawn in columns [X0, X1) of rows [Y0, Y1) is to be seen: each drawing ends with this. (The first
- * drawing on a screen is of all of it, draw_all: from then on our own picture has every pixel right.)
+/* Columns [X0, X1) of rows [Y0, Y1) of our own picture, to the screen: 0 if it won't take them.
  *
  * The kernel's worker brings to the display, in one go, the rectangle around all that was written since it last
  * did. As a rule it waits for the display's next frame first; but not if X has the display, and then it would
- * go to work after each row, and it maps the whole screen anew each time. So nothing comes between our rows.
- *
- * If the screen won't be written to, it's mapped after all, and the picture so far put there; if it can't be
- * mapped either, it's most likely gone, and keep_screen finds that out before anything else is drawn. */
+ * go to work after each row, and it maps the whole screen anew each time. So nothing but interrupts comes
+ * between our rows; for 128 KB at most, a millisecond or two on the slowest Macs, as others have work to do.
+ * (All of a step is less than that. Where it isn't allowed, it just goes on without.) */
+static int write_rows(int x0, int y0, int x1, int y1)
+{
+	struct sched_param first = {.sched_priority = 1}, usual = {.sched_priority = 0};
+	size_t size = bpp / 8, n = (x1 - x0) * size;
+	int good = 1, some = (int)((128 << 10) / n) + 1;
+	for (int y = y0; y < y1 && good;) {
+		int end = y1 - y > some ? y + some : y1;
+		sched_setscheduler(0, SCHED_FIFO, &first);
+		for (; y < end && good; y++) {
+			size_t at = (size_t)y * fix.line_length + x0 * size;
+			good = pwrite(screen, own + at, n, (off_t)(first_pixel() + at)) == (ssize_t)n;
+		}
+		sched_setscheduler(0, SCHED_OTHER, &usual);
+	}
+	return good;
+}
+
+/* What was drawn in columns [X0, X1) of rows [Y0, Y1) is to be seen: each drawing ends with this. (The first
+ * drawing on a screen is of all of it, draw_all: from then on our own picture has every pixel right.) If the
+ * screen won't be written to, it's mapped after all, and the picture so far put there; if it can't be mapped
+ * either, it's most likely gone, and keep_screen finds that out before anything else is drawn. */
 static void show(int x0, int y0, int x1, int y1)
 {
 	if (!own)
@@ -220,13 +227,7 @@ static void show(int x0, int y0, int x1, int y1)
 	if (y0 < 0) y0 = 0;
 	if (x1 > W) x1 = W;
 	if (y1 > H) y1 = H;
-	if (x0 >= x1 || y0 >= y1)
-		return;
-	struct sched_param first = {.sched_priority = 1}, usual = {.sched_priority = 0};
-	sched_setscheduler(0, SCHED_FIFO, &first);
-	int good = write_rows(x0, y0, x1, y1);
-	sched_setscheduler(0, SCHED_OTHER, &usual);
-	if (good || !map_screen())
+	if (x0 >= x1 || y0 >= y1 || write_rows(x0, y0, x1, y1) || !map_screen())
 		return;
 	for (int y = 0; y < H; y++)
 		memcpy(fb + (size_t)y * fix.line_length, own + (size_t)y * fix.line_length, (size_t)W * (bpp / 8));

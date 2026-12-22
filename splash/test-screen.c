@@ -25,7 +25,7 @@
 /* ---- The screens: each new one replaces the last, whose descriptor and picture are dead then ---- */
 
 enum { SCREEN_FD = 1000, X_FD = 7000, TTY0_FD = 7001, OUR_FD = 7002 };
-static struct { int w, h, bpp, pitch, there, ox, oy, kept, mapped; unsigned char *mem; } s[256];
+static struct { int w, h, bpp, pitch, there, ox, oy, kept, mapped, drawn; unsigned char *mem; } s[256];
 static int kept;                        /* new screens are such as the driver keeps a copy of */
 static int n = -1, opened, open_now;    /* the newest; how often one was opened, and how many are open */
 static int on_display = -1;             /* the one the display shows: a driver's new one isn't there until it's asked for */
@@ -181,6 +181,8 @@ static int fake_munmap(void *a, size_t len)
 /* The kernel's side of a write to a screen that it keeps a copy of (drm_fb_helper.c): the rectangle around all
  * that's new, brought to the display with the next frame. */
 static int ahead, not_ahead;            /* the program lets nothing come between; writes when it didn't */
+static size_t held, held_most;          /* bytes written so at a time */
+static int undrawn;                     /* writes to a screen that hadn't had all of its rows, whole, from the first to the last */
 static int dirty[4] = {1 << 30, 1 << 30, 0, 0}, writes;
 static double brought;                  /* bytes to the display */
 static int fail_at, fail_short;         /* that write, and all after it, fail; or are cut short */
@@ -212,6 +214,15 @@ static ssize_t fake_pwrite(int fd, const void *what, size_t len, off_t at)
 	if (at < 0 || (size_t)at + len > (size_t)s[i].pitch * (s[i].oy + s[i].h))
 		abort();
 	memcpy(s[i].mem + at, what, len);
+	held += len;
+	if (held > held_most)
+		held_most = held;
+	if (s[i].drawn < s[i].h) {
+		if (len == (size_t)s[i].w * s[i].bpp / 8 && (size_t)at == (size_t)s[i].pitch * (s[i].oy + s[i].drawn) + (size_t)s[i].ox * s[i].bpp / 8)
+			s[i].drawn++;
+		else
+			undrawn++;
+	}
 	int y0 = (int)(at / s[i].pitch), y1 = (int)((at + len + s[i].pitch - 1) / s[i].pitch);
 	int x0 = 0, x1 = s[i].pitch;
 	if (y1 - y0 == 1) {
@@ -228,6 +239,7 @@ static int fake_setscheduler(int pid, int policy, const struct sched_param *how)
 {
 	(void)pid; (void)how;
 	ahead = policy == SCHED_FIFO;
+	held = 0;
 	return 0;
 }
 
@@ -371,6 +383,8 @@ static void told(void)
 	}
 	kept = 1;
 	check("nothing came between the rows", writes > 0 && !not_ahead && !ahead);
+	check("...nor had to wait for more than 128 KB and a row", held_most > 0 && held_most <= (128 << 10) + 1920 * 4);
+	check("a screen's first writes are all of it, and nothing we haven't drawn", !undrawn);
 
 	uint32_t whole = from_the_start(1024, 768, 32, 0.7, 256);
 	for (int short_ones = 0; short_ones < 2; short_ones++)
