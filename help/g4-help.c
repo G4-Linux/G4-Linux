@@ -822,8 +822,9 @@ static void on_report(GtkButton *b, gpointer u)
 	gtk_box_pack_end(GTK_BOX(foot), rep.send, FALSE, FALSE, 0);
 	gtk_box_pack_end(GTK_BOX(foot), rep.answers, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), foot, FALSE, FALSE, 6);
-	gtk_widget_show_all(rep.win);
-	show_check();
+	gtk_widget_show_all(box);
+	show_check();                   /* (first: the window is placed for what's in it, all of it on the screen with larger text) */
+	gtk_widget_show(rep.win);
 	gtk_widget_set_sensitive(report_button, TRUE);
 }
 
@@ -848,6 +849,33 @@ static GtkWidget *wrapped(const char *text)
 	gtk_label_set_max_width_chars(GTK_LABEL(l), 64);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	return l;
+}
+
+/* With larger text the window can need more height than the screen has between the menu bar and the Dock, and its
+ * lowest button (Stop Session) was behind the Dock: what's in it scrolls then. */
+static void fit_screen(GtkWidget *box)
+{
+	GdkDisplay *d = gdk_display_get_default();
+	GdkMonitor *m = gdk_display_get_primary_monitor(d);
+	GdkRectangle room = {0, 0, 1024, 768};
+	GtkRequisition all;
+	if (m || (m = gdk_display_get_monitor(d, 0)))
+		gdk_monitor_get_workarea(m, &room);
+	int most = MAX(300, room.height - 32);          /* (its title bar) */
+	gtk_widget_show_all(box);                       /* (at its tallest, as in a session) */
+	gtk_widget_get_preferred_size(box, NULL, &all);
+	if (all.height <= most)
+		return;
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), most);
+	g_object_ref(box);
+	gtk_container_remove(GTK_CONTAINER(win), box);
+	gtk_container_add(GTK_CONTAINER(sw), box);
+	g_object_unref(box);
+	gtk_container_add(GTK_CONTAINER(win), sw);
 }
 
 static gboolean on_close(GtkWidget *w, GdkEvent *e, gpointer u)
@@ -1056,6 +1084,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_box_pack_start(GTK_BOX(s), brow, FALSE, FALSE, 0);
 
 	gtk_widget_set_size_request(box, 560, -1);
+	fit_screen(box);
 	gtk_widget_show_all(win);
 	gtk_widget_hide(report_result);
 	refresh(NULL);
@@ -1071,6 +1100,7 @@ int main(int argc, char **argv)
 	GtkApplication *app = gtk_application_new("org.g4linux.Help", g_getenv("G4_HELP_NO_UNIQUE") ? G_APPLICATION_NON_UNIQUE
 												     : G_APPLICATION_DEFAULT_FLAGS);
 	g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+	g_signal_connect(app, "shutdown", G_CALLBACK(g_application_quit), NULL);        /* (what still waits is for a window that's gone) */
 	int r = g_application_run(G_APPLICATION(app), argc, argv);
 	g_object_unref(app);
 	return r;
