@@ -1,5 +1,5 @@
-// fastfetch settings: the system's details beside a "G4" in the six retro
-// rainbow stripes. Installed as /etc/xdg/fastfetch/config.jsonc; a user's own
+// fastfetch settings: the system's details beside the G4, teal to
+// violet. Installed as /etc/xdg/fastfetch/config.jsonc; a user's own
 // ~/.config/fastfetch/config.jsonc takes precedence. The logo comes from
 // make-logo.py.
 {
@@ -8,12 +8,12 @@
     "type": "file",
     "source": "/usr/share/g4linux/g4-logo.txt",
     "color": {
-      "1": "38;2;97;187;70",
-      "2": "38;2;253;184;39",
-      "3": "38;2;245;130;31",
-      "4": "38;2;224;58;62",
-      "5": "38;2;150;61;151",
-      "6": "38;2;0;157;220"
+      "1": "38;2;31;193;160",
+      "2": "38;2;31;173;189",
+      "3": "38;2;30;153;218",
+      "4": "38;2;49;133;232",
+      "5": "38;2;86;112;232",
+      "6": "38;2;124;92;232"
     },
     "padding": { "top": 1, "left": 2, "right": 3 }
   },
@@ -21,7 +21,7 @@
     "separator": "  ",
     // A long value is cut off at the window's edge, never wrapped into the logo.
     "disableLinewrap": true,
-    "color": { "keys": "38;2;0;157;220", "title": "38;2;245;130;31" },
+    "color": { "keys": "38;2;30;153;218", "title": "38;2;31;193;160" },
     "key": { "width": 10 }
   },
   "modules": [

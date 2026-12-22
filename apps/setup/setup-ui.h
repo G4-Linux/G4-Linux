@@ -56,7 +56,7 @@ char *sui_size(guint64 bytes);
 /* "About 8 minutes remaining", "Less than a minute remaining" */
 char *sui_remaining(double seconds);
 
-/* The G4 Linux mark (the rainbow G4), drawn into a size x size square. */
+/* The G4 Linux mark, drawn into a size x size square. */
 GdkPixbuf *sui_logo(int size);
 /* An icon of the theme's, or a picture file of ours, at size. */
 GtkWidget *sui_icon(const char *name, int size);

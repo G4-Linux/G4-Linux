@@ -30,6 +30,8 @@ $(GL_SAVERS): %: %.c saver.o saver.h Makefile
 	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags $(PKGS)) $(LDFLAGS) -o $@ $< saver.o \
 		$(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
+glass-g4: mark.h
+
 photos: photos.c saver.o saver.h Makefile
 	$(CC) $(CFLAGS) -pthread $(shell $(PKG_CONFIG) --cflags $(PHOTO_PKGS)) $(LDFLAGS) -o $@ photos.c saver.o \
 		$(shell $(PKG_CONFIG) --libs $(PHOTO_PKGS)) -lm -pthread

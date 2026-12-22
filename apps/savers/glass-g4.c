@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Glass G4: the rainbow G4 as a thick slab of glass, turning slowly above a dark,
+/* Glass G4: the G4 as a thick slab of glass, turning slowly above a dark,
  * glossy floor. Studio lights slide across its faces as it turns; through it the
- * light behind is bent and tinted by the six stripes (green, yellow, orange, red,
- * purple, blue); its edges glow where light runs along the glass.
+ * light behind is bent and tinted by its colours (paua: teal, blue, violet, left to
+ * right); its edges glow where light runs along the glass.
  *
- * The letters are G4 Linux's own (branding/art/g4shape.py): measured here as a
+ * The letters are G4 Linux's own (mark.h): measured there as a
  * distance from their outline, cut into faces and sides once at the start (a few
  * thousand vertices), and kept on the graphics chip. Glass the 2003 way, without
  * shaders: two cube maps (the world round it, made here), looked up by the chip with
@@ -23,14 +23,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mark.h"         /* the G4 (branding/art/make-mark.py) */
+
 #define CELL .5f                /* the mesh's grain, in letter units (24 is its height) */
 #define DEPTH 5.0f              /* how thick the glass is */
 #define FLOOR -15.5f            /* where the floor is, below its middle */
-
-/* The six stripes, top to bottom (g4shape.py's). */
-static const unsigned char STRIPES[6][3] = {
-	{97, 187, 70}, {253, 184, 39}, {245, 130, 31}, {224, 58, 62}, {150, 61, 151}, {0, 157, 220},
-};
 
 typedef struct {
 	float x, y, z, nx, ny, nz, u, v;
@@ -38,60 +35,12 @@ typedef struct {
 
 static GVert *mesh;
 static int mesh_n, caps_n;              /* the faces first, then the sides */
-static unsigned vbo, fade_vbo, stripe_tex, world_cube, bent_cube, glow_tex;
+static unsigned vbo, fade_vbo, colour_tex, world_cube, bent_cube, glow_tex;
 static Batch backdrop;                  /* the world behind, as coloured vertices */
 #define BACK_X 24
 #define BACK_Y 18
 static float *fade;                     /* the floor reflection's colour at each vertex */
 static float aspect = 4.0f / 3, fovy = 30;
-
-/* ---- The letters, as distances (g4shape.py's shapes; x right, y down, units) ---- */
-
-static float box(float x, float y, float x0, float y0, float x1, float y1)
-{
-	float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = (x1 - x0) / 2, hy = (y1 - y0) / 2;
-	float dx = fabsf(x - cx) - hx, dy = fabsf(y - cy) - hy;
-	float ox = fmaxf(dx, 0), oy = fmaxf(dy, 0);
-	return sqrtf(ox * ox + oy * oy) + fminf(fmaxf(dx, dy), 0);
-}
-
-static float round_box(float x, float y, float x0, float y0, float x1, float y1, float r)
-{
-	return box(x, y, x0 + r, y0 + r, x1 - r, y1 - r) - r;
-}
-
-static float letter_g(float x, float y)
-{
-	const float W = 19, H = 24, T = 4;
-	float ring = fmaxf(round_box(x, y, 0, 0, W, H, 8.5f), -round_box(x, y, T, T, W - T, H - T, 4.5f));
-	float mouth = box(x, y, W / 2, T + 2, W + 5, H / 2 + .5f);     /* the gap on the right */
-	float bar = box(x, y, W / 2 + .5f, H / 2 + .5f, W, H / 2 + T);  /* the crossbar */
-	return fminf(fmaxf(ring, -mouth), bar);
-}
-
-static float letter_4(float x, float y)
-{
-	const float W = 18, H = 24, T = 4;
-	float stem = box(x, y, W - T - 2, 0, W - 2, H);
-	float bar = box(x, y, 0, H - 9.5f, W - .5f, H - 9.5f + T);
-	/* The diagonal from the top of the upright down to the bar's left end. */
-	float ax = W - T - .5f, ay = .5f, bx = 1, by = H - 9.5f + T / 2;
-	float vx = bx - ax, vy = by - ay;
-	float t = clampf(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy), 0, 1);
-	float dx = x - (ax + t * vx), dy = y - (ay + t * vy);
-	float diag = sqrtf(dx * dx + dy * dy) - T * .47f;
-	diag = fmaxf(diag, fmaxf(y - (H - 9.5f + T), x - (W - 2)));
-	/* (g4shape.py draws only inside the letter's box: its round ends are cut off.) */
-	diag = fmaxf(diag, fmaxf(-y, -x));
-	return fminf(fminf(stem, bar), diag);
-}
-
-/* The G4, centred, y up: negative inside. */
-static float g4(float X, float Y)
-{
-	float x = X + 20.75f, y = 12 - Y;
-	return fminf(letter_g(x, y), letter_4(x - 24, y));
-}
 
 /* ---- Cutting it into triangles ----
  *
@@ -136,7 +85,7 @@ static void loop_add(Loop *l, P2 p)
 	l->p[l->n++] = p;
 }
 
-static float stripe_v(float Y) { return (12 - Y) / 24; }
+static float colour_v(float X) { return (X + 22) / 44; }     /* where in the colours' texture */
 
 static float cross2(P2 o, P2 a, P2 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
 
@@ -228,8 +177,8 @@ static void cap_triangle(P2 a, P2 b, P2 c)
 		return;
 	P2 front[3] = {a, b, c}, back[3] = {a, c, b};
 	for (int i = 0; i < 3; i++) {
-		v[i] = (GVert){front[i].x, front[i].y, DEPTH / 2, 0, 0, 1, .5f, stripe_v(front[i].y)};
-		v[3 + i] = (GVert){back[i].x, back[i].y, -DEPTH / 2, 0, 0, -1, .5f, stripe_v(back[i].y)};
+		v[i] = (GVert){front[i].x, front[i].y, DEPTH / 2, 0, 0, 1, .5f, colour_v(front[i].x)};
+		v[3 + i] = (GVert){back[i].x, back[i].y, -DEPTH / 2, 0, 0, -1, .5f, colour_v(back[i].x)};
 	}
 }
 
@@ -315,7 +264,7 @@ static void sides(const Loop *l)
 			for (int k = 0; k < 2; k++) {
 				P2 pt = k ? q : p;
 				float ax = ends[k][0], ay = ends[k][1], az = lean[r], al = sqrtf(ax * ax + ay * ay + az * az);
-				row[r][k] = (GVert){pt.x, pt.y, zs[r], ax / al, ay / al, az / al, .5f, stripe_v(pt.y)};
+				row[r][k] = (GVert){pt.x, pt.y, zs[r], ax / al, ay / al, az / al, .5f, colour_v(pt.x)};
 			}
 		/* Two quads, front half and back half, wound to face outwards. */
 		v[0] = row[0][1], v[1] = row[0][0], v[2] = row[1][0], v[3] = row[1][1];
@@ -325,8 +274,8 @@ static void sides(const Loop *l)
 
 static void make_mesh(void)
 {
-	const float x0 = -22.5f, y0 = -13.5f;
-	const int nx = (int)(45 / CELL) + 1, ny = (int)(27 / CELL) + 1;
+	const float x0 = -23, y0 = -13.5f;
+	const int nx = (int)(46 / CELL) + 1, ny = (int)(27 / CELL) + 1;
 	float *d = malloc(sizeof *d * nx * ny);
 	int *from_edge = malloc(sizeof(int) * 2 * nx * ny);
 	int nseg = 0, segcap = 4096, *seg_to = malloc(sizeof(int) * segcap);
@@ -335,7 +284,7 @@ static void make_mesh(void)
 		goto out;
 	for (int j = 0; j < ny; j++)
 		for (int i = 0; i < nx; i++)
-			d[j * nx + i] = g4(x0 + i * CELL, y0 + j * CELL);
+			d[j * nx + i] = mark_distance(x0 + i * CELL, y0 + j * CELL);
 	for (int k = 0; k < 2 * nx * ny; k++)
 		from_edge[k] = -1;
 	/* Each square's piece of outline: from where it leaves the inside to where it comes
@@ -553,24 +502,23 @@ static bool start(void)
 		glBufferDataARB(GL_ARRAY_BUFFER_ARB, (GLsizeiptrARB)mesh_n * sizeof(GVert), mesh, GL_STATIC_DRAW_ARB);
 		glBindBufferARB(GL_ARRAY_BUFFER_ARB, 0);
 	}
-	/* The stripes, top to bottom, each a little lighter at its top, as glass is. */
+	/* Its colours, left to right. */
 	unsigned char st[256][4][3];
 	for (int y = 0; y < 256; y++) {
-		float f = (y + .5f) / 256 * 6;
-		int s = (int)f;
-		float within = f - s, gloss = 1.12f - .22f * within;
+		float c[3];
+		mark_colour_at((y + .5f) / 256 * 44 - 22, c);
 		for (int x = 0; x < 4; x++)
 			for (int k = 0; k < 3; k++)
-				st[y][x][k] = (unsigned char)lrintf(clampf(STRIPES[s][k] * gloss, 0, 255));
+				st[y][x][k] = (unsigned char)lrintf(c[k]);
 	}
-	glGenTextures(1, &stripe_tex);
-	glBindTexture(GL_TEXTURE_2D, stripe_tex);
+	glGenTextures(1, &colour_tex);
+	glBindTexture(GL_TEXTURE_2D, colour_tex);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	/* (rows run top to bottom here: v = 0 is the top stripe, green) */
+	/* (v runs across the letters: 0 is the left, teal) */
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 4, 256, 0, GL_RGB, GL_UNSIGNED_BYTE, st);
 	/* The floor's reflection, fading with height: a colour for each vertex (so it needs
 	 * only one texture). */
@@ -736,11 +684,11 @@ static void draw(double t, double dt)
 
 	bind_mesh();
 	glEnable(GL_TEXTURE_2D);
-	glBindTexture(GL_TEXTURE_2D, stripe_tex);
+	glBindTexture(GL_TEXTURE_2D, colour_tex);
 	glEnable(GL_BLEND);
 	glEnable(GL_CULL_FACE);
 
-	/* Its reflection in the floor: the stripes, faint, fading with height (at the
+	/* Its reflection in the floor: its colours, faint, fading with height (at the
 	 * top two levels). */
 	if (S.level >= 2) {
 		place(t, true);
@@ -759,8 +707,8 @@ static void draw(double t, double dt)
 		cost_part("floor reflection");
 	}
 
-	/* The glass: its far faces first (the stripes, darker), through which the near
-	 * ones are seen (the stripes' colour times the light bent through them). */
+	/* The glass: its far faces first (its colours, darker), through which the near
+	 * ones are seen (their colour times the light bent through them). */
 	place(t, false);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	if (S.level >= 1) {
@@ -793,7 +741,7 @@ static void draw(double t, double dt)
 	glDisable(GL_BLEND);
 }
 
-/* ---- Without OpenGL: the G4, flat, in its stripes, with its reflection ---- */
+/* ---- Without OpenGL: the G4, flat, in its colours, with its reflection ---- */
 
 static void soft_paint(cairo_t *cr, int w, int h)
 {
@@ -808,7 +756,7 @@ static void soft_paint(cairo_t *cr, int w, int h)
 	cairo_surface_flush(s);
 	uint32_t *px = (uint32_t *)cairo_image_surface_get_data(s);
 	int stride = cairo_image_surface_get_stride(s) / 4;
-	float scale = w * .55f / 43, cx = w / 2.0f, cy = h * .42f, floor_y = cy + 15.5f * scale;
+	float scale = w * .55f / 44, cx = w / 2.0f, cy = h * .42f, floor_y = cy + 15.5f * scale;
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++) {
 			float X = (x + .5f - cx) / scale, Y = (cy - (y + .5f)) / scale, a = 1;
@@ -817,18 +765,17 @@ static void soft_paint(cairo_t *cr, int w, int h)
 				Y = 2 * FLOOR - Y;
 				a = .3f * powf(clampf(1 - (Y + 12) / 24, 0, 1), 3);
 			}
-			if (Y < -12.5f || Y > 12.5f || X < -22 || X > 22)
+			if (Y < -12.5f || Y > 12.5f || X < -22.5f || X > 22.5f)
 				continue;
-			float d = g4(X, Y), cover = clampf(.5f - d * scale, 0, 1) * a;
+			float d = mark_distance(X, Y), cover = clampf(.5f - d * scale, 0, 1) * a;
 			if (cover <= 0)
 				continue;
-			float f = clampf((12 - Y) / 24, 0, .9999f) * 6;
-			int k = (int)f;
-			float gloss = 1.12f - .22f * (f - k);
+			float col[3];
+			mark_colour_at(X, col);
 			uint32_t o = px[y * stride + x];
 			uint32_t out = 0;
 			for (int c = 0; c < 3; c++) {
-				float src = clampf(STRIPES[k][c] * gloss, 0, 255);
+				float src = col[c];
 				float dst = (o >> (16 - 8 * c)) & 255;
 				out |= (uint32_t)lrintf(dst + (src - dst) * cover) << (16 - 8 * c);
 			}

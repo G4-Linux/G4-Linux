@@ -6,11 +6,7 @@
   html { background: linear-gradient(#1a1d24, #090a0d) fixed; color: #e4e6ea;
          font: 15px "DejaVu Sans", sans-serif; height: 100%; }
   body { max-width: 40em; margin: 0 auto; padding: 9vh 1em; text-align: center; }
-  .g4 { font: bold 76px/0.74 "DejaVu Sans", sans-serif; letter-spacing: 4px; margin: 0;
-        display: inline-block; padding-top: 6px;
-        background: linear-gradient(#61bb46 0 16.6%, #fdb827 0 33.3%, #f5821f 0 50%,
-                    #e03a3e 0 66.6%, #963d97 0 83.3%, #009ddc 0);
-        -webkit-background-clip: text; color: transparent; }
+  .g4 svg { display: block; width: 110px; margin: 0 auto; }
   form { margin: 2.2em 0; }
   input { width: 70%; font: inherit; padding: .55em .8em; border-radius: 6px;
           border: 1px solid #3a3f4b; background: #2b2f38; color: #fff; }
@@ -20,12 +16,14 @@
       color: #e4e6ea; text-decoration: none; }
   a:hover { background: #009ddc; color: #fff; }
   h1 { margin: 0; }
-  a.g4, a.g4:hover { background: linear-gradient(#61bb46 0 16.6%, #fdb827 0 33.3%, #f5821f 0 50%,
-                    #e03a3e 0 66.6%, #963d97 0 83.3%, #009ddc 0);
-                    -webkit-background-clip: text; color: transparent; border-radius: 0; padding: 6px 0 0; }
+  a.g4, a.g4:hover { display: inline-block; background: none; padding: 0; }
   p.note { color: #8d939e; font-size: 12px; margin-top: 3em; }
 </style>
-<h1><a class="g4" href="https://g4linux.com/" title="G4 Linux">G4</a></h1>
+<h1><a class="g4" href="https://g4linux.com/" title="G4 Linux" aria-label="G4 Linux"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24">
+
+<defs><linearGradient id="paua" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="44" y2="18"><stop offset="0" stop-color="#1fc1a0"/><stop offset="0.5" stop-color="#1e8fe8"/><stop offset="1" stop-color="#7c5ce8"/></linearGradient></defs>
+<path fill="url(#paua)" d="M19.96 7.2A8 8 0 0 0 12 0H8A8 8 0 0 0 0 8V16A8 8 0 0 0 8 24H12A8 8 0 0 0 20 16V11.2H10.4V15.6H15V16A3 3 0 0 1 12 19H8A3 3 0 0 1 5 16V8A3 3 0 0 1 8 5H12A3 3 0 0 1 14.891 7.2ZM35.2 0H41V14.2H44V19H41V24H36V19H24V14.9ZM36 6.425L30.156 14.2H36Z"/>
+</svg></a></h1>
 <form action="https://html.duckduckgo.com/html/" method="get">
   <input name="q" placeholder="Search the web" autofocus>
 </form>
