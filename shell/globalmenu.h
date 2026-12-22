@@ -388,10 +388,54 @@ static void gm_items_changed(GMenuModel *model, int at, int removed, int added, 
 		gm_rest();
 }
 
+/* The menu under the program's name: its own (with the shell's items) if it has one, else
+ * G4 Linux's (Hide, Quit). */
+static void gm_app_choose(void)
+{
+	GMenus *m = gm_shown;
+	GtkWidget *want = m && m->appmenu && g_menu_model_get_n_items(m->appmodel) ? m->appmenu : gm_default_appmenu;
+	GtkWidget *was = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
+	if (was == want)
+		return;
+	if (was)
+		g_object_ref(was);
+	gtk_menu_item_set_submenu(GTK_MENU_ITEM(app_item), want);
+	if (was)
+		g_object_unref(was);
+}
+
+/* The same, but never under the pointer: while the one in place is open, it stays (even if
+ * another window comes to the front), and the choice waits until it has closed. */
+static void gm_app_again(void)
+{
+	GtkWidget *was = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
+	if (!was || !gtk_widget_get_visible(was))
+		gm_app_choose();
+}
+
+/* The program's own menu comes over the bus, often after its window is in front already:
+ * put in place then. */
 static void gm_app_changed(GMenuModel *model, int at, int removed, int added, gpointer u)
 {
 	(void)model; (void)at; (void)removed; (void)added;
 	gm_appmerge(u);
+	if (gm_shown == u)
+		gm_app_again();
+}
+
+static gboolean gm_app_idle(gpointer u)
+{
+	(void)u;
+	gm_app_again();
+	return G_SOURCE_REMOVE;
+}
+
+/* A menu under the program's name has closed: another may be due since. Seen to in a moment,
+ * as GTK is still closing this one here, and an item of it may be about to run. */
+static void gm_app_closed(GtkWidget *menu, gpointer u)
+{
+	(void)menu; (void)u;
+	g_idle_add(gm_app_idle, NULL);
 }
 
 static void gm_add_groups(GtkWidget *w, GMenus *m)
@@ -440,6 +484,7 @@ static GMenus *gm_for(Window w)
 		g_object_ref_sink(m->appmenu);
 		gm_add_groups(m->appmenu, m);
 		g_signal_connect(m->appmenu, "show", G_CALLBACK(gm_app_opening), m);
+		g_signal_connect(m->appmenu, "hide", G_CALLBACK(gm_app_closed), NULL);
 		m->appchanged = g_signal_connect_after(m->appmodel, "items-changed", G_CALLBACK(gm_app_changed), m);
 		gm_appmerge(m);
 	}
@@ -491,17 +536,7 @@ static void gm_front(Window w)
 		gtk_widget_hide(gm_shown->bar);
 	gm_shown = m;
 	gm_rest();
-	/* Under the program's name: its own menu (with the shell's items) if it has one, else
-	 * G4 Linux's (About, Hide, Quit). */
-	GtkWidget *want = m && m->appmenu && g_menu_model_get_n_items(m->appmodel) ? m->appmenu : gm_default_appmenu;
-	if (gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item)) != want) {
-		GtkWidget *was = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
-		if (was)
-			g_object_ref(was);
-		gtk_menu_item_set_submenu(GTK_MENU_ITEM(app_item), want);
-		if (was)
-			g_object_unref(was);
-	}
+	gm_app_again();
 	if (gm_timing()) {
 		g_autoptr(GString) titles = g_string_new(NULL);
 		for (int i = 0, n = m ? g_menu_model_get_n_items(G_MENU_MODEL(m->mirror)) : 0; i < n; i++) {
@@ -648,6 +683,7 @@ static void globalmenu_start(GtkWidget *row, GtkWidget *programs, GtkWidget *go,
 	gm_help = help;
 	gm_default_appmenu = gtk_menu_item_get_submenu(GTK_MENU_ITEM(app_item));
 	g_object_ref(gm_default_appmenu);
+	g_signal_connect(gm_default_appmenu, "hide", G_CALLBACK(gm_app_closed), NULL);
 	g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, gm_menu_shown, NULL, NULL);
 	/* Shortcuts as signs: ⌘N, ⇧⌘S, ⌥⌘H (the programs' Primary is Command;
 	 * the order where Option goes with another, gm_keys_mac). */
