@@ -366,6 +366,40 @@ static void erase_with_udisks(Erase *e)
 
 /* ---- Through the helper ---- */
 
+/* A Mac OS Extended volume made here holds no old Mac's files, so Files needn't warn about
+ * what a copy off it may lack. It looks for a line "made UUID" in mac-disks, in the settings
+ * folder. The UUID is known only once udisks has looked at the new volume. */
+typedef struct {
+	char *device, *ident, *last;
+	guint tries;
+} Made;
+
+static gboolean note_made(gpointer u)
+{
+	Made *m = u;
+	udisks_client_settle(model_client());
+	const Item *v = model_find(m->device);
+	const char *id = v && !g_strcmp0(v->fstype, "hfsplus") ? v->uuid : NULL;
+	if (id && g_strcmp0(id, m->last) && same_disk(m->device, m->ident)) {     /* (at first it can still be the old volume's) */
+		g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "g4linux", NULL), *file = g_build_filename(dir, "mac-disks", NULL);
+		g_mkdir_with_parents(dir, 0700);
+		FILE *f = fopen(file, "ae");
+		if (f) {
+			fprintf(f, "made %s\n", id);
+			fclose(f);
+		}
+		g_free(m->last);
+		m->last = g_strdup(id);
+	}
+	if (++m->tries < 10)
+		return G_SOURCE_CONTINUE;
+	g_free(m->device);
+	g_free(m->ident);
+	g_free(m->last);
+	g_free(m);
+	return G_SOURCE_REMOVE;
+}
+
 static void on_helper_line(char kind, const char *text, double frac, gpointer u)
 {
 	Erase *e = u;
@@ -386,6 +420,12 @@ static void on_helper_done(gboolean ok, const char *why, gpointer u)
 	if (!ok) {
 		finished(e, FALSE, why);
 		return;
+	}
+	if (!strcmp(e->fmt, "hfsplus") && e->new_device) {
+		Made *m = g_new0(Made, 1);
+		m->device = g_strdup(e->new_device);
+		m->ident = g_strdup(e->ident);
+		g_timeout_add(1000, note_made, m);
 	}
 	if (!strcmp(e->fmt, "hfsplus") || !e->new_device) {
 		finished(e, TRUE, NULL);
@@ -640,6 +680,10 @@ void erase_start(const Item *it)
 		sheet_form_row(s, "Scheme:", e->scheme);
 		g_signal_connect(e->scheme, "changed", G_CALLBACK(update_hint), e);
 	}
+#ifdef TEST_HOOKS
+	if (g_getenv("G4_DISKUTIL_TEST_FORMAT"))
+		gtk_combo_box_set_active_id(GTK_COMBO_BOX(e->format), g_getenv("G4_DISKUTIL_TEST_FORMAT"));
+#endif
 	e->hint = sheet_note(s, "");
 	g_signal_connect(e->format, "changed", G_CALLBACK(update_hint), e);
 	update_hint(NULL, e);

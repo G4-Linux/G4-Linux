@@ -115,9 +115,9 @@ start_x() {
 }
 # app DEVICE SHEET [STEP]: started with the sheet open. Nothing goes by the clock: its button
 # is pressed at press, and at STEP (a "reached" line of its log) it waits for go.
-app() { rm -f $EV/*; : > $T/asked; local sheet=$2 part=""
-	case $2 in add|delete|shrink|grow) sheet=partition part=$2 ;; esac
-	G4_DISKUTIL_TEST_PART=$part G4_DISKUTIL_TEST_EVENTS=$EV G4_DISKUTIL_TEST_STOP=${3:-} G4_DISKUTIL_TEST_PRESS=1 G4_DISKUTIL_TEST_IMAGE=$T/image $T/src/g4-diskutil-test --select "$1" --sheet "$sheet" > $T/app.log 2>&1 & APP=$!
+app() { rm -f $EV/*; : > $T/asked; local sheet=$2 part="" format=fat32
+	case $2 in hfs) sheet=erase format=hfsplus ;; add|delete|shrink|grow) sheet=partition part=$2 ;; esac
+	G4_DISKUTIL_TEST_PART=$part G4_DISKUTIL_TEST_FORMAT=$format G4_DISKUTIL_TEST_EVENTS=$EV G4_DISKUTIL_TEST_STOP=${3:-} G4_DISKUTIL_TEST_PRESS=1 G4_DISKUTIL_TEST_IMAGE=$T/image $T/src/g4-diskutil-test --select "$1" --sheet "$sheet" > $T/app.log 2>&1 & APP=$!
 	until_log "\(sheet shown\|reached ${3:-nothing}\$\)"; }
 say() { echo "T $(date +%s.%3N) script: $*" >> $T/script.log; }
 until_log() { for _ in $(seq 1800); do grep -q "app: $1" $T/app.log && return; kill -0 $APP 2>/dev/null || break; sleep .1; done; echo "note  the app never said: $1"; return 1; }
@@ -168,7 +168,13 @@ app_tests() {
 			[ "$(sum Other)" = "$before" ] && [ $up = 1 ] && pass "$2 ${1#/dev/}, swapped at $step (the other got $([ "$how" = "same name" ] && echo the same || echo another) name): the other left as it was" || { fail "$2 $1 swapped at $step ($how): the other stick $([ "$(sum Other)" = "$before" ] && echo whole || echo CHANGED), app $up"; times; }
 		done
 	done
-	quit_app; losetup -d $D 2>/dev/null
+	# A Mac OS Extended disk made here is noted, for Files (which else warns of what a copy off it may lack)
+	if command -v mkfs.hfsplus > /dev/null; then
+		new_sticks hfs; app $D hfs; press; finished
+		for _ in $(seq 150); do grep -qs "^made ." $T/home/g4linux/mac-disks && break; sleep .1; done; shot hfs
+		steps=$(blkid -p -o value -s UUID ${D}p1); [ -n "$steps" ] && grep -qx "made $steps" $T/home/g4linux/mac-disks && pass "a Mac OS Extended disk made here is noted" || { fail "made: '$steps', $(cat $T/home/g4linux/mac-disks 2>&1)"; tail -20 $T/app.log; }
+	else echo "SKIP  Mac OS Extended (no mkfs.hfsplus)"; skipped=1; fi
+	quit_app; umount ${D}p* 2>/dev/null; losetup -d $D 2>/dev/null
 }
 
 # Escape cancels, and Return in a sheet that has just opened erases nothing.
@@ -196,6 +202,6 @@ helper) helper_tests ;;
 app) app_tests ;;
 *) helper_tests; app_tests; key_tests ;;
 esac
-echo "== $ok passed, $bad failed${skipped:+, DISCS SKIPPED}"
+echo "== $ok passed, $bad failed${skipped:+, SOME SKIPPED}"
 [ $bad = 0 ] || exit 1
 [ -z "${skipped:-}" ] || exit 77     # (nothing failed, but not all of it was tested)
