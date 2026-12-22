@@ -1997,7 +1997,7 @@ static void say_bare(Job *j)
 		if (!j->bare[i].n)
 			continue;
 		char *n = j->bare[i].n == 1 ? g_strdup_printf(_(one[i]), j->bare[i].name, j->bare[i].disk)
-					    : g_strdup_printf(many[i], j->bare[i].n, j->bare[i].disk);
+					    : g_strdup_printf(_(many[i]), j->bare[i].n, j->bare[i].disk);
 		add_note(j, n);
 		g_free(n);
 	}
@@ -2739,7 +2739,7 @@ static void make_row(Job *j)
 {
 	if (!progress_win) {
 		progress_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-		gtk_window_set_title(GTK_WINDOW(progress_win), "Copy");
+		gtk_window_set_title(GTK_WINDOW(progress_win), _("Copy"));
 		gtk_window_set_default_size(GTK_WINDOW(progress_win), 440, -1);
 		gtk_window_set_resizable(GTK_WINDOW(progress_win), FALSE);
 		add_class(progress_win, "g4-files-aux");
@@ -2862,7 +2862,7 @@ static gboolean job_finished(gpointer p)
 		}
 	} else if (j->errors->len) {
 		if (j->n_errors > 10)
-			g_string_append_printf(j->errors, "\n…and %d more.", j->n_errors - 10);
+			g_string_append_printf(j->errors, _("\n…and %d more."), j->n_errors - 10);
 		if (j->notes->len)
 			g_string_append_printf(j->errors, "\n%s", j->notes->str);
 		const char *title = j->kind == OP_TRASH ? _("Some items couldn’t be moved to the Trash.")
