@@ -1,0 +1,625 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://g4linux.com/schema/g4-bench-1.json",
+ "title": "A result of g4-bench, version 1",
+ "description": "One run. A reader refuses a version it doesn't know; a new field that changes nothing about the old ones may come without a new version. There's nothing in it that says whose Mac it is.",
+ "type": "object",
+ "properties": {
+  "format": {
+   "const": "g4-bench"
+  },
+  "version": {
+   "const": 1
+  },
+  "program": {
+   "type": "object",
+   "properties": {
+    "version": {
+     "type": "string"
+    },
+    "compiler": {
+     "type": "string"
+    },
+    "processor": {
+     "enum": [
+      "powerpc",
+      "other"
+     ]
+    }
+   },
+   "required": [
+    "version",
+    "compiler",
+    "processor"
+   ],
+   "additionalProperties": false
+  },
+  "date": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$",
+   "description": "when it began, UTC"
+  },
+  "run": {
+   "type": "object",
+   "properties": {
+    "mode": {
+     "enum": [
+      "quick",
+      "full"
+     ]
+    },
+    "rounds": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "rounds that were finished"
+    },
+    "seconds": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "seed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "only": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "finished": {
+     "type": "boolean",
+     "description": "false: stopped before its end"
+    }
+   },
+   "required": [
+    "mode",
+    "rounds",
+    "seconds",
+    "seed",
+    "only",
+    "finished"
+   ],
+   "additionalProperties": false
+  },
+  "mac": {
+   "type": "object",
+   "properties": {
+    "model": {
+     "type": "string"
+    },
+    "processor": {
+     "type": "string"
+    },
+    "pvr": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "processors": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "altivec": {
+     "type": "boolean"
+    },
+    "clock_mhz": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "what the kernel says"
+    },
+    "clock_measured_mhz": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "the fastest that was measured"
+    },
+    "bus_mhz": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "timebase_mhz": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "memory_mb": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "caches": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "level": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "type": {
+        "type": "string"
+       },
+       "kb": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "line": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "ways": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "level",
+       "type",
+       "kb",
+       "line",
+       "ways"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "graphics": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "model",
+    "processor",
+    "pvr",
+    "processors",
+    "altivec",
+    "clock_mhz",
+    "clock_measured_mhz",
+    "bus_mhz",
+    "timebase_mhz",
+    "memory_mb",
+    "caches",
+    "graphics"
+   ],
+   "additionalProperties": false
+  },
+  "system": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "kernel": {
+     "type": "string"
+    },
+    "kernel_build": {
+     "type": "string"
+    },
+    "command_line": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "with '...' for what names this one Mac"
+    },
+    "c_library": {
+     "type": "string"
+    },
+    "c_library_linked": {
+     "enum": [
+      "static",
+      "dynamic"
+     ]
+    },
+    "c_library_code": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "CRC-32 of the library's code: tells two builds of one version apart"
+    },
+    "c_library_tunables": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "page_bytes": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "name",
+    "kernel",
+    "kernel_build",
+    "command_line",
+    "c_library",
+    "c_library_linked",
+    "c_library_code",
+    "c_library_tunables",
+    "page_bytes"
+   ],
+   "additionalProperties": false
+  },
+  "conditions": {
+   "type": "object",
+   "properties": {
+    "quiet": {
+     "type": "boolean",
+     "description": "true: nothing in notes"
+    },
+    "busy_before": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "part of the processor in use before the run, 0 to 1"
+    },
+    "busy_during": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "part used by others during it"
+    },
+    "clock_fastest_mhz": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "clock_slowest_mhz": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "timed_by": {
+     "enum": [
+      "time base",
+      "kernel's clock"
+     ]
+    },
+    "power": {
+     "enum": [
+      "mains",
+      "battery",
+      null
+     ]
+    },
+    "temperatures": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "sensor": {
+        "type": "string"
+       },
+       "start": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "most": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "end": {
+        "type": [
+         "number",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "sensor",
+       "start",
+       "most",
+       "end"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "required": [
+    "quiet",
+    "busy_before",
+    "busy_during",
+    "clock_fastest_mhz",
+    "clock_slowest_mhz",
+    "timed_by",
+    "power",
+    "temperatures"
+   ],
+   "additionalProperties": false
+  },
+  "notes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "clock",
+       "load",
+       "heat",
+       "power",
+       "noise",
+       "failed",
+       "rounds",
+       "stopped"
+      ]
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "description": "what disturbed the run, or limits what it can say; for people, in English"
+  },
+  "ratios": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "test": {
+      "type": "string"
+     },
+     "against": {
+      "type": "string"
+     },
+     "times": {
+      "type": [
+       "number",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "title",
+     "test",
+     "against",
+     "times"
+    ],
+    "additionalProperties": false
+   },
+   "description": "how many times as fast `test` is as `against`"
+  },
+  "tests": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "stays the same from version to version: what to look a test up by, and to translate from"
+     },
+     "group": {
+      "enum": [
+       "processor",
+       "memory",
+       "kernel",
+       "disk",
+       "graphics"
+      ]
+     },
+     "title": {
+      "type": "string"
+     },
+     "unit": {
+      "enum": [
+       "ns",
+       "us",
+       "ms",
+       "MB/s",
+       "Mop/s",
+       "a second"
+      ],
+      "description": "MB are 1000000 bytes"
+     },
+     "better": {
+      "enum": [
+       "higher",
+       "lower"
+      ]
+     },
+     "state": {
+      "enum": [
+       "ok",
+       "skipped",
+       "failed"
+      ],
+      "description": "failed: also when the work came out wrong, and then there's no number"
+     },
+     "why": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "flags": {
+      "type": "array",
+      "items": {
+       "enum": [
+        "clock",
+        "load",
+        "noisy"
+       ]
+      },
+      "description": "clock: the processor's clock changed; load: others had the processor; noisy: more than 5% either way from round to round"
+     },
+     "median": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "of the rounds' medians"
+     },
+     "low": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "with high: the 95% interval, from the rounds"
+     },
+     "high": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "mad": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "median distance from the median, over all samples"
+     },
+     "rounds": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "loops": {
+         "type": "integer",
+         "minimum": 0,
+         "description": "how much work one sample was"
+        },
+        "mhz": {
+         "type": "array",
+         "items": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "the processor's clock, before and after"
+        },
+        "other": {
+         "type": [
+          "number",
+          "null"
+         ],
+         "description": "part of the time somebody else had the processor"
+        },
+        "temperature": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "samples": {
+         "type": "array",
+         "items": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "minItems": 1
+        }
+       },
+       "required": [
+        "loops",
+        "mhz",
+        "other",
+        "temperature",
+        "samples"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "name",
+     "group",
+     "title",
+     "unit",
+     "better",
+     "state",
+     "why",
+     "flags",
+     "median",
+     "low",
+     "high",
+     "mad",
+     "rounds"
+    ],
+    "additionalProperties": false,
+    "if": {
+     "properties": {
+      "state": {
+       "const": "ok"
+      }
+     }
+    },
+    "then": {
+     "properties": {
+      "median": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "rounds": {
+       "minItems": 1
+      }
+     }
+    },
+    "else": {
+     "properties": {
+      "why": {
+       "type": "string"
+      },
+      "median": {
+       "type": "null"
+      },
+      "rounds": {
+       "maxItems": 0
+      }
+     }
+    }
+   }
+  }
+ },
+ "required": [
+  "format",
+  "version",
+  "program",
+  "date",
+  "run",
+  "mac",
+  "system",
+  "conditions",
+  "notes",
+  "ratios",
+  "tests"
+ ],
+ "additionalProperties": false
+}

@@ -1,0 +1,99 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-bench's own tests: is what it says true, is every test's work right, does it stop, and does it leave nothing behind?
+#   tests/check.sh                     everything, with sanitizers too (on the machine that builds it)
+#   BENCH=/path/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short    another build, through an emulator: short, and no sanitizers
+# No number in here is about speed: an emulator or a busy build machine can't say anything about that.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+T=$(mktemp -d /var/tmp/g4-bench-check.XXXXXX); trap 'rm -r "${T:?}"' EXIT
+BENCH=${BENCH:-$PWD/g4-bench}; RUN=${RUN:-}; CC=${CC:-cc}; short=; [ "${1:-}" = --short ] && short=1
+fails=0
+ok() { echo "ok    $1"; }
+bad() { echo "FAIL  $1"; fails=$((fails + 1)); }
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: $2, not $3"; fi; }
+json() { python3 - "$@"; }
+
+if [ -z "$short" ]; then
+	"$CC" -std=gnu11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$T/truth" tests/truth.c stats.c json.c report.c private.c -lm && "$T/truth" > "$T/truth.log" 2>&1
+	if [ $? = 0 ]; then ok "statistics, compare, damaged files: $(tail -1 "$T/truth.log")"; else bad "tests/truth.c"; tail -20 "$T/truth.log"; fi
+fi
+python3 tests/golden.py cpu.c > "$T/golden.log" && ok "the known answers are Python's too" || { bad "tests/golden.py"; cat "$T/golden.log"; }
+
+# Every test once: each right, or skipped with a reason; and the file is as the schema says.
+$RUN "$BENCH" run --quiet --full --rounds 1 --seconds ${SECONDS_FOR_ALL:-8} --dir "$T" --output "$T/all.json"
+is "every test's work is right" $? 0
+json "$T/all.json" schema/g4-bench-1.schema.json <<'P' && ok "the result is as its schema says" || bad "the result isn't as its schema says"
+import json, sys
+j = json.load(open(sys.argv[1])); s = json.load(open(sys.argv[2]))
+print("      %d tests: %d right, skipped: %s" % (len(j["tests"]), sum(t["state"] == "ok" for t in j["tests"]), sorted({t["why"] for t in j["tests"] if t["state"] == "skipped"})))
+for t in j["tests"]:
+    if t["state"] == "failed": print("      failed:", t["name"], t["why"])
+assert len({t["name"] for t in j["tests"]}) == len(j["tests"]), "two tests have one name"
+try: import jsonschema
+except ImportError: print("      NOT CHECKED: no python3-jsonschema here"); sys.exit(0)
+jsonschema.Draft202012Validator.check_schema(s); jsonschema.validate(j, s)
+P
+json "$T/all.json" <<'P' && ok "nothing in it says whose computer this is" || bad "the result names this computer"
+import getpass, glob, os, re, socket, sys
+t = open(sys.argv[1]).read().lower()
+own = [socket.gethostname(), getpass.getuser(), os.path.expanduser("~")] + [os.path.basename(p) for p in glob.glob("/dev/disk/by-uuid/*") + glob.glob("/dev/disk/by-label/*")]
+for a in glob.glob("/sys/class/net/*/address"):
+    m = open(a).read().strip()
+    if m.strip("0:"): own.append(m)
+for f in ("/etc/machine-id", "/proc/device-tree/serial-number", "/sys/class/dmi/id/product_uuid"):
+    try: own.append(open(f, errors="replace").read().strip("\0\n "))
+    except OSError: pass
+found = [o for o in own if len(o) > 3 and o.lower() in t]
+if found: print("      found:", len(found), "of its names"); sys.exit(1)
+P
+
+# A wrong answer is a failed test, whatever its speed.
+G4_BENCH_SPOIL=cpu.int.mix $RUN "$BENCH" run --quiet --rounds 3 --seconds 1 --only cpu.int.mix,cpu.hash.crc32 --output "$T/spoilt.json"
+is "a wrong answer makes the run fail" $? 1
+is "  and has no speed" "$(json "$T/spoilt.json" <<'P'
+import json, sys
+print(*("%s:%s:%s" % (t["name"], t["state"], t["median"] is None) for t in json.load(open(sys.argv[1]))["tests"]))
+P
+)" "cpu.int.mix:failed:True cpu.hash.crc32:ok:False"
+
+# Stopped half way, and killed: what it has is kept, and nothing goes on running. Its processes are known by the folder they're in.
+mine() { local n=0 p; for p in /proc/[0-9]*; do [ "$(readlink "$p/cwd" 2>/dev/null)" = "$T/in" ] && n=$((n + 1)); done; echo $n; }
+mkdir "$T/in"
+B=$BENCH; case $B in /*) ;; *) B=$PWD/$B ;; esac
+(cd "$T/in" && exec $RUN "$B" run --quiet --only kernel,disk --dir "$T" --output ../stopped.json) & p=$!
+sleep 4; n=$(mine); kill -INT $p; wait $p; e=$?
+[ "$n" -ge 2 ] || bad "it had no processes to stop ($n)"
+[ $e = 3 ] || [ $e = 1 ] && ok "stopped: status $e" || bad "stopped: status $e"
+sleep 0.5; is "  nothing still runs" "$(mine)" 0
+is "  what it had is a result" "$(json "$T/stopped.json" <<'P'
+import json, sys
+j = json.load(open(sys.argv[1])); print(j["run"]["finished"], any(n["kind"] == "stopped" for n in j["notes"]))
+P
+)" "False True"
+(cd "$T/in" && exec $RUN "$B" run --quiet --only kernel.switch,kernel.pipe,kernel.tcp --output ../killed.json) & p=$!
+sleep 3; n=$(mine); kill -KILL $p; wait $p 2>/dev/null
+[ "$n" -ge 2 ] || bad "it had no processes to kill ($n)"
+sleep 1; is "killed: nothing still runs" "$(mine)" 0
+rm -f "$T"/killed.json.part
+is "no file left behind" "$(ls "$T" | grep -c '^g4-bench-')" 0
+
+for a in "run --only nosuchtest" "run --rounds 0" "run --seconds x" "show /etc/passwd" "compare $T/all.json" "show $T/nothing" "frobnicate"; do
+	$RUN "$BENCH" $a > /dev/null 2>&1; is "g4-bench ${a##*/}: refused" $? 2
+done
+$RUN "$BENCH" compare --all "$T/all.json" "$T/all.json" > "$T/one.txt"; is "one round isn't judged" "$(grep -c 'too few rounds' "$T/one.txt" | awk '{print ($1 > 50)}')" 1
+
+if [ -z "$short" ]; then
+	mkdir "$T/san"; cp ./*.c ./*.h Makefile "$T/san"
+	make -s -C "$T/san" CC="$CC" CFLAGS="-g -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined" g4-bench > "$T/san.log" 2>&1 || { bad "the build with sanitizers"; tail "$T/san.log"; }
+	ASAN_OPTIONS=detect_leaks=0 "$T/san/g4-bench" run --quiet --full --rounds 1 --seconds 8 --dir "$T" --output "$T/san.json" > "$T/san.out" 2>&1
+	is "every test, with the sanitizers watching" $? 0
+	grep -m5 "runtime error\|AddressSanitizer" "$T/san.out" && bad "the sanitizers found something"
+	json "$T/san.json" <<'P'
+import json, sys
+for t in json.load(open(sys.argv[1]))["tests"]:
+    if t["state"] == "failed": print("      failed:", t["name"], t["why"])
+P
+fi
+echo; [ $fails = 0 ] && echo "All right." || echo "$fails failed."
+exit $((fails > 0))

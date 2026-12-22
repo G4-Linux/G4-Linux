@@ -1,0 +1,145 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* g4-bench: how fast is this Mac, and did a change make it faster? */
+#define _GNU_SOURCE
+#include "bench.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define REFERENCE "/usr/share/g4linux/benchmark/reference.json"
+
+char self_path[PATH_MAX];
+
+static int usage(FILE *f)
+{
+	fputs("g4-bench: how fast is this Mac, and did a change make it faster?\n\n"
+		"  g4-bench list [--json]                every test there is\n"
+		"  g4-bench run                          a quick run, about a minute\n"
+		"     --full                             every test, under 15 minutes\n"
+		"     --only NAMES                       these only: a name, its beginning, a group, or a pattern (mem.*,kernel)\n"
+		"     --output FILE                      where the result goes (else g4-bench-DATE.json, here)\n"
+		"     --rounds N, --seconds N            how often each test runs, and how long it may all take\n"
+		"     --dir FOLDER                       the disk to test (else /var/tmp's)\n"
+		"     --events                           what's happening, a line of JSON for each step\n"
+		"  g4-bench show FILE [--details] [--reference FILE]\n"
+		"  g4-bench compare BEFORE AFTER         what's faster, what's slower, and what only looks it\n"
+		"     --all                              also what's no different\n"
+		"     --least PERCENT                    the smallest difference that counts (2)\n"
+		"     --json                             for a program\n"
+		"     Several results for each side are better: A1.json,A2.json B1.json,B2.json\n", f);
+	return f == stdout ? 0 : 2;
+}
+
+static int list(int json)
+{
+	const char *group = "";
+	if (json) printf("[");
+	for (int i = 0; test_at(i); i++) {
+		const struct test *t = test_at(i);
+		if (json) {
+			printf("%s\n{\"name\":", i ? "," : "");
+			json_puts(stdout, t->name);
+			printf(",\"group\":\"%s\",\"title\":", t->group);
+			json_puts(stdout, t->title);
+			printf(",\"unit\":\"%s\",\"better\":\"%s\",\"quick\":%s,\"altivec\":%s}", units[t->unit], unit_better(t->unit) == LOWER ? "lower" : "higher",
+				t->flags & QUICK ? "true" : "false", t->flags & ALTIVEC ? "true" : "false");
+			continue;
+		}
+		if (strcmp(group, t->group)) { printf("%s%s\n", *group ? "\n" : "", t->group); group = t->group; }
+		printf("  %-34s %-48s %-8s %s better%s\n", t->name, t->title, units[t->unit], unit_better(t->unit) == LOWER ? "lower" : "higher", t->flags & QUICK ? ", quick" : "");
+	}
+	if (json) printf("\n]\n");
+	return 0;
+}
+
+static int split(char *s, char **v, int most)
+{
+	int n = 0;
+	for (char *save, *w = strtok_r(s, ",", &save); w && n < most; w = strtok_r(NULL, ",", &save)) v[n++] = w;
+	return n;
+}
+
+int main(int argc, char **argv)
+{
+	/* What kernel.exec starts: nothing at all. */
+	if (argc == 2 && !strcmp(argv[1], "--nothing")) _exit(7);
+	/* Started through another loader (ld.so --library-path ... g4-bench), /proc/self/exe is the loader: the name is right. */
+	if (!strchr(argv[0], '/') || !realpath(argv[0], self_path)) {
+		ssize_t n = readlink("/proc/self/exe", self_path, sizeof self_path - 1);
+		self_path[n > 0 ? n : 0] = 0;
+	}
+	if (argc < 2 || !strcmp(argv[1], "help") || !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) return usage(argc < 2 ? stderr : stdout);
+	if (!strcmp(argv[1], "--version")) { puts("g4-bench " BENCH_VERSION); return 0; }
+
+	static struct run r;
+	const char *cmd = argv[1], *output = NULL, *reference = NULL, *file[2] = { NULL, NULL };
+	int json = 0, all = 0, details = 0, nf = 0;
+	double least = 2;
+	r.o.seed = (unsigned)time(NULL) * 2654435761u ^ (unsigned)getpid();
+	r.o.spoil = getenv("G4_BENCH_SPOIL");
+	for (int i = 2; i < argc; i++) {
+		const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+		char *end = NULL;
+		int takes = 1;
+		if (!strcmp(a, "--json")) json = 1, takes = 0;
+		else if (!strcmp(a, "--all")) all = 1, takes = 0;
+		else if (!strcmp(a, "--details")) details = 1, takes = 0;
+		else if (!strcmp(a, "--quick")) r.o.full = 0, takes = 0;
+		else if (!strcmp(a, "--full")) r.o.full = 1, takes = 0;
+		else if (!strcmp(a, "--events")) r.o.events = 1, takes = 0;
+		else if (!strcmp(a, "--quiet")) r.o.quiet = 1, takes = 0;
+		else if (a[0] != '-') { if (nf == 2) return usage(stderr); file[nf++] = a; takes = 0; }
+		else if (!v) { fprintf(stderr, "g4-bench: %s: what's missing after it, or it isn't known\n", a); return 2; }
+		else if (!strcmp(a, "--only")) r.o.only = v;
+		else if (!strcmp(a, "--output")) output = v;
+		else if (!strcmp(a, "--reference")) reference = v;
+		else if (!strcmp(a, "--dir")) r.o.dir = v;
+		else {
+			double d = strtod(v, &end);
+			if (*end || end == v || !(d >= 0)) { fprintf(stderr, "g4-bench: %s %s: not a number\n", a, v); return 2; }
+			if (!strcmp(a, "--rounds") && d >= 1 && d <= 100) r.o.rounds = (int)d;
+			else if (!strcmp(a, "--seconds") && d >= 1) r.o.seconds = d;
+			else if (!strcmp(a, "--seed")) r.o.seed = (unsigned)d;
+			else if (!strcmp(a, "--least")) least = d;
+			else { fprintf(stderr, "g4-bench: %s %s: that can't be\n", a, v); return 2; }
+		}
+		i += takes;
+	}
+
+	if (!strcmp(cmd, "list") && !nf) return list(json);
+	if (!strcmp(cmd, "show") && nf == 1) {
+		if (!reference && !access(REFERENCE, R_OK)) reference = REFERENCE;
+		return show(file[0], reference, details);
+	}
+	if (!strcmp(cmd, "compare") && nf == 2) {
+		char *a[64], *b[64], *x = strdup(file[0]), *y = strdup(file[1]);
+		int na = split(x, a, 64), nb = split(y, b, 64);
+		if (!na || !nb) return usage(stderr);
+		return compare(a, na, b, nb, least / 100, json, all);
+	}
+	if (strcmp(cmd, "run") || nf) return usage(stderr);
+
+	if (!r.o.rounds) r.o.rounds = r.o.full ? 8 : 6;		/* rounds tell more than samples do: tests/truth.c has how much */
+	char name[64], part[PATH_MAX];
+	if (!output) {
+		time_t t = time(NULL);
+		strftime(name, sizeof name, "g4-bench-%Y-%m-%d-%H%M%S.json", localtime(&t));
+		output = name;
+	}
+	/* Better now than after a quarter of an hour. */
+	if ((size_t)snprintf(part, sizeof part, "%s.part", output) >= sizeof part) return 2;
+	FILE *f = fopen(part, "w");
+	if (!f) { fprintf(stderr, "g4-bench: %s: %s\n", part, strerror(errno)); return 2; }
+	int e = bench_run(&r);
+	if (e) { fclose(f); unlink(part); return e; }
+	int ok = result_write(&r, f);
+	ok &= !fclose(f);
+	if (!ok || rename(part, output)) { fprintf(stderr, "g4-bench: %s: %s\n", output, strerror(errno)); unlink(part); return 2; }
+	if (!r.o.events && !r.o.quiet) { show(output, !access(REFERENCE, R_OK) ? REFERENCE : NULL, 0); printf("\nThe whole result: %s\n", output); }
+	for (int i = 0; i < r.nout; i++) if (r.out[i].state == FAILED) return 1;
+	return r.finished ? 0 : 3;
+}

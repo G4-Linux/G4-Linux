@@ -1,0 +1,3 @@
+/g4-bench
+*.o
+/g4-bench-*.json
