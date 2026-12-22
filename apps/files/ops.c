@@ -92,6 +92,8 @@ typedef struct Job {
 	GPtrArray *settle;              /* Pending: moved to another disk, their originals still to go */
 	GArray *disks;                  /* DiskFd: the disks written to by a move */
 	guint64 stage_dev, stage_ino;   /* the hidden folder a copy is being made in */
+	char *stage_name;               /* ... on a server */
+	GFile *apart[2];                /* two folders last seen to be two (one_there) */
 	struct {
 		int n;
 		char *name, *disk;      /* the first of them, and where it was going */
@@ -1483,6 +1485,11 @@ static gboolean copy_tree(Job *j, GFile *src, GFile *dst, GError **err)
 	const char *sp = disk_path(src);
 	if (j->stage_ino && sp && !lstat(sp, &st) && st.st_ino == j->stage_ino && st.st_dev == j->stage_dev)
 		return TRUE;
+	char *b = j->stage_name ? g_file_get_basename(src) : NULL;
+	gboolean own = b && !strcmp(b, j->stage_name);
+	g_free(b);
+	if (own)
+		return TRUE;
 	if (!g_file_make_directory(dst, j->cancel, err))
 		return FALSE;
 	GPtrArray *kids = children_of(src, j->cancel, err);
@@ -1703,7 +1710,9 @@ static gboolean server_copy(Job *j, GFile *src, GFile *dst, GFile *dir, gboolean
 	else if (stage) {
 		server_sweep(j, dir, stage);
 		GFile *part = twin_of(dst, stage);
+		j->stage_name = g_file_get_basename(stage);
 		ok = copy_tree(j, src, part, &e);
+		g_clear_pointer(&j->stage_name, g_free);
 		if (ok) {
 			test_kill("copied");
 			if (folder)
@@ -2054,6 +2063,39 @@ static gboolean move_file(Job *j, GFile *src, GFile *dst, GError **err)
 			   j->cancel, progress_cb, j, err);
 }
 
+/* A and B, of one name, are one item, though same_item can't tell on a server: their folders
+ * are one, reached by a link there or by the server's other address. Then what is made in the
+ * one is in the other. (To replace A by itself and take A away would leave neither.) */
+static gboolean one_there(Job *j, GFile *a, GFile *b)
+{
+	GFile *da = g_file_get_parent(a), *db = g_file_get_parent(b);
+	gboolean one = FALSE;
+	if (da && db && !(disk_path(a) && disk_path(b)) &&
+	    !(j->apart[0] && g_file_equal(j->apart[0], da) && g_file_equal(j->apart[1], db))) {
+		char *n = g_strdup_printf(STAGE "%06x", g_random_int() & 0xffffff);
+		GFile *f = g_file_get_child(db, n);
+		if (g_file_make_directory(f, NULL, NULL)) {     /* (else nothing can be put there, nor replaced) */
+			GPtrArray *kids = children_of(da, NULL, NULL);
+			for (guint i = 0; kids && i < kids->len; i++) {
+				char *k = g_file_get_basename(kids->pdata[i]);
+				one |= !strcmp(k, n);
+				g_free(k);
+			}
+			if (kids && !one) {
+				g_set_object(&j->apart[0], da);
+				g_set_object(&j->apart[1], db);
+			}
+			g_clear_pointer(&kids, g_ptr_array_unref);
+			remove_file(f, NULL, NULL);
+		}
+		g_object_unref(f);
+		g_free(n);
+	}
+	g_clear_object(&da);
+	g_clear_object(&db);
+	return one;
+}
+
 /* One item to dst, asking when the name is taken. Returns FALSE to stop the job. */
 static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 {
@@ -2166,6 +2208,10 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 		}
 		if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS) && !overwrite) {
 			g_error_free(err);
+			if (one_there(j, src, dst)) {
+				add_error(j, _("“%s” is already there: both are the same item."), name);
+				break;
+			}
 			gboolean both = is_dir(src) && is_dir(dst), inside = holds(dst, src);
 			Answer a = both && j->merging ? ASK_MERGE : ask(j, orig_src, dst, both, inside);
 			if (a == ASK_STOP) {
@@ -2854,6 +2900,8 @@ static gboolean job_finished(gpointer p)
 	g_clear_pointer(&j->seen, g_hash_table_unref);
 	g_clear_pointer(&j->seen_there, g_hash_table_unref);
 	g_clear_object(&j->swept);
+	g_clear_object(&j->apart[0]);
+	g_clear_object(&j->apart[1]);
 	g_free(j->mac_name);
 	g_free(j->mac_disk);
 	g_free(j->mac_id);

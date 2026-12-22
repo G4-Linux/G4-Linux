@@ -26,7 +26,7 @@ if [ -z "${INNER:-}" ]; then
 	make -s -B -j3 -C "$T/build/files" CFLAGS="-O1 -g -Wall -Wextra ${CFLAGS_EXTRA:--Werror}" LDFLAGS="${CFLAGS_EXTRA:-}" >/dev/null || { echo "FAIL: Files doesn't build"; exit 1; }
 	sudo -n ip link set lo up 2>/dev/null
 	ssh-keygen -q -t ed25519 -N '' -f "$T/ssh/host"; ssh-keygen -q -t ed25519 -N '' -f "$T/ssh/me"; cp "$T/ssh/me.pub" "$T/ssh/ok"
-	printf 'Port 2222\nListenAddress 127.0.0.1\nHostKey %s\nAuthorizedKeysFile %s\nPidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' \
+	printf 'Port 2222\nListenAddress 127.0.0.1\nListenAddress 127.0.0.2\nHostKey %s\nAuthorizedKeysFile %s\nPidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' \
 		"$T/ssh/host" "$T/ssh/ok" > "$T/ssh/conf"
 	/usr/sbin/sshd -f "$T/ssh/conf" -D -E "$T/ssh/log" &
 	# (another, that refuses to rename anything)
@@ -112,7 +112,23 @@ mkdir -p from/D/sub; head -c 1M /dev/urandom > from/D/big; echo s > from/D/sub/s
 timeout 20 gio mount "sftp://$(id -un)@127.0.0.1:2224/" < /dev/null > "$T/op.log" 2>&1
 op copy "${U/:2222/:2224}" from/D from/f
 check "a server that can't rename: all there, nothing hidden left" eval 'same ref/D "$T/srv/D" && same ref/f "$T/srv/f" && [ "$(ls -A "$T/srv" | wc -l)" = 2 ]'
-gio mount -u "sftp://$(id -un)@127.0.0.1:2224/" 2>/dev/null
+
+# --- One item reached two ways: by a link there (as public_html is to www at many a web host), or
+# by the server's other address. Nothing says so, and to replace it by itself would leave neither.
+V=${U/127.0.0.1/127.0.0.2} N=${U/:2222/:2224} ONE="both are the same item"
+timeout 20 gio mount "sftp://$(id -un)@127.0.0.2:2222/" < /dev/null > "$T/op.log" 2>&1
+web() { fresh; mkdir -p "$T/srv/www/D/sub"; ln -s www "$T/srv/public_html"; echo page > "$T/srv/www/f"; echo x > "$T/srv/www/D/x"; cp -a "$T/srv/www" ref; }
+web; G4_FILES_TEST_ANSWER=replace op move "$U/public_html" "$U/www/f"
+check "a file moved to a link to its own folder, Replace: still there, and said" eval 'same ref "$T/srv/www" && said "$ONE"'
+web; G4_FILES_TEST_ANSWER=merge,replace op move "$U/public_html" "$U/www/D" "$U/www/f"
+check "... a folder, Merge and Replace: the same" eval 'same ref "$T/srv/www" && said "$ONE"'
+web; G4_FILES_TEST_ANSWER=replace op move "$V/www" "$U/www/f"
+check "... by the server's other address: the same" eval 'same ref "$T/srv/www" && said "$ONE"'
+web; G4_FILES_TEST_ANSWER=replace op copy "$N/public_html" "$N/www/f"
+check "... copied, on a server that can't rename: the same" eval 'same ref "$T/srv/www" && said "$ONE"'
+web; op copy "$U/public_html/D/sub" "$U/www/D"
+check "a folder copied into itself by such a link: once" eval '[ "$(find "$T/srv/www" -name x | wc -l)" = 2 ] && same ref/D/x "$T/srv/www/D/sub/D/x" && [ -z "$(find "$T/srv" -name ".g4-*")" ]'
+gio mount -u "sftp://$(id -un)@127.0.0.1:2224/" 2>/dev/null; gio mount -u "sftp://$(id -un)@127.0.0.2:2222/" 2>/dev/null
 
 # Connect to Server, by hand: Go's Command-K, an address with nothing after the name, and the list.
 shot() { [ -z "${G4_SHOTS:-}" ] || import -window root "$G4_SHOTS/connect-$1.png"; }
