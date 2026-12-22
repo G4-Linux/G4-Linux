@@ -600,16 +600,18 @@ static void decode_finished(Decode *d, gboolean ok)
 static void on_trim_written(gpointer u, gboolean ok, const char *error)
 {
 	Decode *d = u;
-	/* The whole recording goes to the Trash, under a name that says so; then the trimmed one takes its place. */
+	/* The whole recording goes to the Trash, under a name that says so; then the trimmed one takes its place. (If it can't be
+	 * kept, nothing is trimmed.) */
 	if (ok) {
 		const char *dot = strrchr(d->out, '.');
 		g_autofree char *whole = g_strdup_printf("%.*s (before trimming)%s", (int)(dot - d->out), d->out, dot);
 		g_autoptr(GFile) from = g_file_new_for_path(d->out), to = g_file_new_for_path(whole);
-		if (link(d->out, whole) == 0 || (errno != EEXIST && g_file_copy(from, to, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL)))
+		ok = link(d->out, whole) == 0 || (errno != EEXIST && g_file_copy(from, to, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
+		if (ok)
 			g_file_trash(to, NULL, NULL);    /* (no Trash here: it stays beside the trimmed one) */
 		g_autoptr(GError) e = NULL;
-		ok = g4_save_commit(g_strdup(d->tmp), d->out, &e);
-		if (!ok)
+		ok = ok && g4_save_commit(g_strdup(d->tmp), d->out, &e);
+		if (e)
 			g_printerr("g4-voicememos: %s\n", e->message);
 	}
 	if (!ok) {
