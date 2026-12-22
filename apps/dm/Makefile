@@ -13,7 +13,7 @@ LDFLAGS ?=
 override CFLAGS += -std=gnu11 -Wall -Wextra
 LDLIBS += -lpam
 
-SRC = main.c util.c procs.c greeter.c session.c
+SRC = main.c util.c procs.c greeter.c session.c accent.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-dm

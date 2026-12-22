@@ -89,6 +89,10 @@ void kill_all_of(uid_t uid, gid_t gid);
 void empty_dir_as(const char *dir, uid_t uid, gid_t gid);
 bool wait_pid(pid_t pid, int ms, int *status);
 
+/* ---- The boot screen's colour (accent.c) ---- */
+#define BOOT_COLOUR "/etc/g4linux/boot-colour"
+void note_accent(const char *name, const char *home, uid_t uid, gid_t gid, const char *to);
+
 /* ---- The login window's messages (greeter.c) ---- */
 
 typedef struct {

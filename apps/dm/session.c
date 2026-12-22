@@ -616,6 +616,7 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 		say("%s logged in (session %s)", a.name, id ? id : "unregistered: no elogind");
 		WorkerMsg m = {.kind = MSG_STARTED};
 		send_msg(sock, &m);
+		note_accent(a.name, a.home, a.uid, a.gid, BOOT_COLOUR);
 		double started = now();
 		while (!leader_done && !got_term) {
 			wait_for(-1, 60000);
@@ -658,6 +659,7 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 	}
 	if (rm > 0)
 		wait_pid(rm, 5000, NULL);
+	note_accent(a.name, a.home, a.uid, a.gid, BOOT_COLOUR);     /* (as they leave it) */
 	basic_note(a.name, false);
 	_exit(0);
 }
