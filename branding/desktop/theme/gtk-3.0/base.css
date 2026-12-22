@@ -521,3 +521,17 @@ headerbar button.titlebutton.minimize:hover:active {
 	background-color: #b2811c; background-image: url("assets/titlebutton-minimize.png"), radial-gradient(circle 6px at center, #cb9624 4.75px, alpha(#cb9624, 0) 5.75px); }
 headerbar button.titlebutton.maximize:hover:active {
 	background-color: #148920; background-image: url("assets/titlebutton-maximize.png"), radial-gradient(circle 6px at center, #20a033 4.75px, alpha(#20a033, 0) 5.75px); }
+
+/* ---- The control the keyboard is on ----
+ * GTK draws this only once keys are used to move about: two solid pixels in the accent, within the control;
+ * white on what is itself in the accent. (Text fields have their own: entry:focus.) A table shows its row. */
+*:focus, button:focus, button:focus:hover, button:focus:checked, button:focus:active, button.flat:focus, button.flat:focus:hover,
+button.circular:focus:not(.osd), button.circular:focus:hover:not(.osd), .g4-segmented > button:focus, .g4-toolbar button:focus,
+.g4-sidebar row:focus, .g4-sidebar row:focus:hover, .g4-sidebar row:selected:focus, checkbutton:focus, radiobutton:focus, scale:focus, switch:focus {
+	outline-color: @g4_accent; outline-style: solid; outline-width: 2px; outline-offset: -2px; -gtk-outline-radius: 5px; }
+checkbutton:focus, radiobutton:focus, scale:focus { outline-offset: 1px; }
+row:selected:focus, list row:selected:focus, flowboxchild:selected:focus, button.suggested-action:focus, button.suggested-action:focus:hover,
+.g4-segmented > button:checked:focus {
+	outline-color: #ffffff; outline-offset: -4px; }
+.g4-sidebar row:selected:focus { outline-color: @g4_accent; outline-offset: -2px; }
+treeview.view:focus { outline-width: 0; }

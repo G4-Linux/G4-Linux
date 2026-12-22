@@ -1771,6 +1771,7 @@ static const char css[] =
 	".rem-window .rem-tile .tile-count { font-size: 155%; font-weight: bold; }\n"
 	".rem-window .rem-tile .tile-name { font-weight: 600; color: @g4_text_secondary; }\n"
 	".rem-window .rem-tile.selected label { color: #ffffff; }\n"
+	".rem-window .rem-tile.selected:focus { outline-color: #ffffff; outline-offset: -4px; }\n"
 	".rem-window .tile-0.selected { background-color: #009ddc; }\n"
 	".rem-window .tile-1.selected { background-color: #e03a3e; }\n"
 	".rem-window .tile-2.selected { background-color: #5b6470; }\n"
