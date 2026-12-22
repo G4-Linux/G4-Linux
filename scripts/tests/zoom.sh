@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Zoom (System Settings > Accessibility) in the forge VM, under the memory checker, on a screen of its own: Command-Option with =, -
 # and 8 make the screen larger, smaller, and normal and back, on every keyboard System Settings offers, pressed as that keyboard
-# has them (= and 8 are with Shift on many), the layout changing under it as it does from Settings.
+# has them (= and 8 are with Shift on many), the layout changing under it as it does from Settings. And its strip, where nothing
+# enlarges the whole screen, goes away while the screen is locked or has a screen saver, and is back after.
 #   scripts/tests/zoom.sh [SETTINGSDIR]      (default apps/settings; an older copy, to see it fail)
 [ "$(uname)" = Linux ] || { echo "run this in the forge VM (bin/forge run)"; exit 2; }
 cd "$(dirname "$0")/../.." || exit 2
@@ -29,6 +30,15 @@ while read -r name layout variant; do
 	said=; press equal; press equal; press minus; press 8; press 8; press 8
 	ok "$name: = = - 8 8 8" "${said# }" "1250 1562 1249 normal 1249 normal"
 done < <(sed -n 's/^\t{"\([a-z-]*\)", [^"]*"[^"]*")*, "\([a-z]*\)", \(NULL\|"\([a-z_]*\)"\).*/\1 \2 -\4/p' apps/settings/apply.c)
+echo "== The strip, and the lock"
+strip() { xwininfo -name Zoom 2>/dev/null | sed -n 's/.*Map State: //p'; }
+screen_is() { local i; xprop -root -f _G4_LOCK_STATE 8s -set _G4_LOCK_STATE $1; for i in $(seq 50); do [ "$(strip)" = $2 ] && break; sleep .1; done; }
+press equal; sleep .3; ok "larger: the strip is there" "$(strip)" IsViewable
+for state in locked saver; do
+	screen_is $state IsUnMapped; ok "$state: it's away" "$(strip)" IsUnMapped
+	press equal; press minus; sleep .3; ok "$state, the keys pressed: still away" "$(strip)" IsUnMapped
+	screen_is unlocked IsViewable; ok "unlocked: back" "$(strip)" IsViewable
+done
 kill -0 $Z 2>/dev/null && ok "still running, no complaint" "$(grep -m1 -E 'ERROR: AddressSanitizer|runtime error' $T/err)" "" || ok "still running" "stopped: $(grep -m1 ERROR $T/err)" ""
 [ $fail = 0 ] && echo "ZOOM: passed" || echo "ZOOM: FAILED"
 exit $fail

@@ -11,6 +11,8 @@
  * owns _NET_WM_CM_Sn, and does it. Where there's none (Smooth effects off, a Radeon 9200) this draws a strip
  * across the half of the screen the pointer isn't in, with what's round the pointer, larger. The strip
  * takes no clicks, is drawn only when something there changed, and never for more than a third of the time.
+ * It goes away while the screen is locked or has a screen saver: that covers it, and each would come back to
+ * the front over the other for as long as that lasts.
  *
  *   g4-zoom [--no-scroll]
  * Xlib, XRender, XFixes and XDamage: all on the disc for GTK. */
@@ -41,9 +43,9 @@
 
 static Display *dpy;
 static Window root, strip, manager;     /* manager: the compositor's own window */
-static Atom a_zoom, a_can, a_cm;
+static Atom a_zoom, a_can, a_cm, a_lock;
 static int zoom = NORMAL, last = 2000, SW, SH;
-static int strip_up, strip_low, can_zoom;
+static int strip_up, strip_low, can_zoom, covered;    /* covered: the lock or a screen saver has the screen */
 static int fixes_event, damage_event;
 static Damage damage;
 static Picture from, to, arrow;
@@ -75,6 +77,19 @@ static int read_can(void)
 		XFree(v);
 	}
 	return can;
+}
+
+static int read_covered(void)       /* what g4-lock says of the screen: "unlocked", or it has it */
+{
+	Atom type;
+	int format, has = 0;
+	unsigned long n, left;
+	unsigned char *v = NULL;
+	if (XGetWindowProperty(dpy, root, a_lock, 0, 4, False, XA_STRING, &type, &format, &n, &left, &v) == Success && v) {
+		has = n > 0 && strcmp((char *)v, "unlocked");
+		XFree(v);
+	}
+	return has;
 }
 
 static void find_manager(void)
@@ -208,7 +223,7 @@ static void set_zoom(int z)
 			XChangeProperty(dpy, root, a_zoom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&v, 1);
 		}
 	}
-	if (zoom == NORMAL || can_zoom)
+	if (zoom == NORMAL || can_zoom || covered)
 		strip_hide();
 	else
 		strip_show();
@@ -288,8 +303,10 @@ int main(int argc, char **argv)
 	a_cm = XInternAtom(dpy, name, False);
 	a_can = XInternAtom(dpy, "_G4_CAN_ZOOM", False);
 	a_zoom = XInternAtom(dpy, "_G4_ZOOM", False);
+	a_lock = XInternAtom(dpy, "_G4_LOCK_STATE", False);
 	XDeleteProperty(dpy, root, a_zoom);
-	XSelectInput(dpy, root, StructureNotifyMask);
+	XSelectInput(dpy, root, StructureNotifyMask | PropertyChangeMask);
+	covered = read_covered();
 	XFixesSelectSelectionInput(dpy, root, a_cm, XFixesSetSelectionOwnerNotifyMask | XFixesSelectionWindowDestroyNotifyMask |
 							    XFixesSelectionClientCloseNotifyMask);
 	XFixesSelectCursorInput(dpy, root, XFixesDisplayCursorNotifyMask);
@@ -316,6 +333,9 @@ int main(int argc, char **argv)
 				dirty = 1;
 			} else if (e.type == fixes_event + XFixesSelectionNotify || (e.type == DestroyNotify && e.xdestroywindow.window == manager)) {
 				find_manager();
+				set_zoom(zoom);
+			} else if (e.type == PropertyNotify && e.xproperty.window == root && e.xproperty.atom == a_lock) {
+				covered = read_covered();
 				set_zoom(zoom);
 			} else if (e.type == PropertyNotify && e.xproperty.window == manager && e.xproperty.atom == a_can) {
 				can_zoom = read_can();
