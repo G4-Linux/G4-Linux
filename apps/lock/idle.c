@@ -45,7 +45,7 @@ static XScreenSaverInfo *info;
 static bool have_dpms, have_gamma;
 static bool dimmed, asleep;
 static double dim_started, undim_at, idle_next, last_idle;
-static double saver_retry, lock_retry;
+static double saver_retry;
 static XSyncCounter idle_counter;       /* the X server's IDLETIME, or None */
 static int sync_event_base;
 static XSyncAlarm mark_alarm, back_alarm;
@@ -260,7 +260,7 @@ void idle_activity(void)
 {
 	undim();
 	asleep = false;
-	saver_retry = lock_retry = 0;
+	saver_retry = 0;
 	idle_next = 0;
 }
 
@@ -318,12 +318,8 @@ void idle_timers(double t, double *next)
 		if (!saver_show())
 			saver_retry = t + 10;
 	}
-	if (idle >= lock_at && !locked && t >= lock_retry) {
-		if (shown)
-			saver_to_locked();
-		else if (!lock_now(false))
-			lock_retry = t + 10;
-	}
+	if (idle >= lock_at && !locked)
+		lock_now(false);
 	if (idle >= dim_at && idle < sleep_at && !dimmed && !asleep && !(locked && shown))
 		dim_begin(t);
 	if (idle >= sleep_at && !asleep) {
@@ -350,8 +346,6 @@ void idle_timers(double t, double *next)
 			wait = .1;
 		if (saver_retry > t)
 			wait = fmin(wait, saver_retry - t);
-		if (lock_retry > t)
-			wait = fmin(wait, lock_retry - t);
 		idle_next = t + fmax(wait, .05);
 		at(next, idle_next);
 		return;

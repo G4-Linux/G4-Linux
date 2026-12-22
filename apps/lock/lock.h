@@ -75,9 +75,8 @@ extern double last_input;       /* when a key or the pointer last moved, while t
 double now(void);
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 bool lock_init(bool session);   /* false: another locker has this display */
-bool lock_now(bool relock);     /* lock (relock: after a crash: cover first, and never give up) */
+void lock_now(bool relock);     /* lock: the cover at once, then the keyboard (relock: after a crash) */
 void lock_restore_failures(int n);
-void lock_request(double for_seconds);  /* lock, trying again for a while if a menu holds the keyboard */
 bool saver_show(void);          /* the screen saver, without the password yet */
 void saver_to_locked(void);     /* the screen saver has run long enough: the password is now needed */
 void saver_hide(void);
@@ -113,6 +112,7 @@ void state_init(void);
 bool state_locked_note(int *failures);  /* a note that this display is locked, by this X server */
 void state_write(int failures);
 void state_clear(void);
+void state_open(bool yes);      /* the note that this person never needs a password (g4-sleep looks) */
 
 /* ---- Being left alone: idle.c ---- */
 

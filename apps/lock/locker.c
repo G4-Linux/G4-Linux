@@ -17,12 +17,18 @@
  * opaque black one inside the compositor's overlay window, which X draws straight to
  * the screen above whatever the compositor draws. The lock screen and the saver are
  * drawn in that one. Both go up the moment the screen locks, before the lock screen
- * has drawn itself: black first, never the desktop. */
+ * has drawn itself: black first, never the desktop.
+ *
+ * Covered first, then the keyboard and pointer: locking never waits for another program
+ * to let go of them (an open menu holds both), and never gives up. How they're had all
+ * the same, and why nothing typed meanwhile reaches that program: "The grabs", below. */
 #define _GNU_SOURCE
 #include "lock.h"
 
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/XKBlib.h>
+#include <X11/extensions/XInput2.h>
 #include <X11/extensions/Xcomposite.h>
 #include <X11/keysym.h>
 #include <errno.h>
@@ -63,12 +69,17 @@ static Cursor blank;
 static XIC xic;
 
 static bool have_kbd, have_ptr;         /* the grabs */
+static bool have_xi;                    /* XInput 2: a keyboard and pointer of our own can be made */
+static int own_ptr, own_kbd;            /* ...and their devices, while there are any */
+static int spare_ptr, spare_kbd;        /* those, not in use */
+static int their_ptr, their_kbd;        /* the pointer and keyboard everyone else has */
+static double grab_since, next_adopt;   /* asking for the grabs since then; new devices looked for */
 static bool mapped;                     /* the cover is on the screen */
 static double map_by;                   /* show it by then, whether the lock screen is ready or not */
 static int view = VIEW_PASSWORD;
 static Window old_focus;
 static bool need_raise, dark;
-static double next_raise_check, next_grab_try, request_until, next_request_try;
+static double next_raise_check, next_grab_try;
 static int saver_x = -1, saver_y = -1;  /* where the pointer was when the screen saver began */
 
 /* The password: never written anywhere, wiped after each try. */
@@ -493,8 +504,218 @@ static bool grab_try(void)
 	return have_kbd && have_ptr;
 }
 
-/* Try for a while: a menu that is open holds them until it closes (and g4-shell
- * closes its own when it sees "locking"). */
+static void ungrab(void)
+{
+	if (have_kbd)
+		XUngrabKeyboard(dpy, CurrentTime);
+	if (have_ptr)
+		XUngrabPointer(dpy, CurrentTime);
+	have_kbd = have_ptr = false;
+}
+
+/* Another program can hold the keyboard and pointer when the screen locks: an open menu
+ * does, and X gives them to no one else until it lets go. What's typed then, the password
+ * for one, would go to that program. So the locker doesn't wait for it: the X server is given
+ * a second keyboard and pointer, ours alone (XInput 2's master devices), every real one is
+ * moved to them, and those are held, all with the server held (XGrabServer), so that no key
+ * goes anywhere in between. The other program keeps what it had, a keyboard with no keys, and
+ * its menu is as it was when the screen is unlocked, which gives everything back.
+ *
+ * A window manager's shortcut holds the keyboard too, until its key is let go (Lock Screen's
+ * own, say): with a key or a button down, that's waited for, a second at most. After it the
+ * keys go to the cover, which has the focus and reads nothing. */
+#define OWN_NAME "g4-lock"              /* (X adds " pointer" and " keyboard") */
+
+/* Our own keyboard and pointer, if the X server has them: in use (devices of the person's are
+ * attached: this locker's doing, or one's that stopped), or only put by since an earlier time. */
+static bool own_find(void)
+{
+	int n = 0, put_ptr = 0, put_kbd = 0;
+	bool used = false;
+	own_ptr = own_kbd = spare_ptr = spare_kbd = 0;
+	XIDeviceInfo *d = have_xi ? XIQueryDevice(dpy, XIAllDevices, &n) : NULL;
+	for (int i = 0; d && i < n; i++) {
+		if (d[i].use == XIMasterPointer && !strcmp(d[i].name, OWN_NAME " pointer"))
+			put_ptr = d[i].deviceid;
+		else if (d[i].use == XIMasterKeyboard && !strcmp(d[i].name, OWN_NAME " keyboard"))
+			put_kbd = d[i].deviceid;
+		else if (d[i].use == XIMasterPointer && !their_ptr)
+			their_ptr = d[i].deviceid, their_kbd = d[i].attachment;
+	}
+	for (int i = 0; d && i < n; i++)
+		if ((d[i].use == XISlavePointer && d[i].attachment == put_ptr) || (d[i].use == XISlaveKeyboard && d[i].attachment == put_kbd))
+			used = used || !strstr(d[i].name, "XTEST");
+	if (d)
+		XIFreeDeviceInfo(d);
+	if (!put_ptr || !put_kbd)
+		return false;
+	if (!used) {
+		spare_ptr = put_ptr, spare_kbd = put_kbd;
+		return false;
+	}
+	own_ptr = put_ptr, own_kbd = put_kbd;
+	/* Core requests of ours (the grabs, where the pointer is) are about these from now on. */
+	XISetClientPointer(dpy, None, own_ptr);
+	return true;
+}
+
+/* One keyboard's ways to the other: its map, key repeat, Sticky Keys and the like (at first ours has the
+ * X server's defaults, until a key is pressed), which of its layouts is in use, and Caps and Num Lock
+ * (which X doesn't carry over at all). */
+static void keys_carry(int from, int to, bool map)
+{
+	XkbStateRec st;
+	if (map) {
+		XkbDescPtr d = XkbGetMap(dpy, XkbAllMapComponentsMask, from);
+		if (d) {
+			d->device_spec = to;
+			XkbSetMap(dpy, XkbAllMapComponentsMask, d);
+			d->device_spec = from;
+			if (XkbGetControls(dpy, XkbAllControlsMask, d) == Success) {
+				d->device_spec = to;
+				XkbSetControls(dpy, XkbAllControlsMask, d);
+			}
+			XkbFreeKeyboard(d, 0, True);
+		}
+	}
+	if (XkbGetState(dpy, from, &st) != Success)
+		return;
+	XkbLockGroup(dpy, to, st.locked_group);
+	XkbLockModifiers(dpy, to, 0xff, st.locked_mods);
+}
+
+/* Every real keyboard and pointer to ours: at first, and any plugged in since. */
+static void own_adopt(void)
+{
+	int n = 0;
+	XIDeviceInfo *d = XIQueryDevice(dpy, XIAllDevices, &n);
+	for (int i = 0; d && i < n; i++) {
+		bool ptr = d[i].use == XISlavePointer, kbd = d[i].use == XISlaveKeyboard;
+		int to = ptr ? own_ptr : own_kbd;
+		/* (Each master's XTEST devices are part of it, and can't be moved.) */
+		if (!(ptr || kbd) || d[i].attachment == to || strstr(d[i].name, "XTEST"))
+			continue;
+		XIAnyHierarchyChangeInfo c = {.attach = {.type = XIAttachSlave, .deviceid = d[i].deviceid, .new_master = to}};
+		XIChangeHierarchy(dpy, &c, 1);
+	}
+	if (d)
+		XIFreeDeviceInfo(d);
+	next_adopt = now() + 1;
+}
+
+/* Our two made. X then notes the new keyboard's layout, its default, as everyone's (the root window's
+ * _XKB_RULES_NAMES, which System Settings goes by): that's put back. */
+static void own_make(void)
+{
+	char name[] = OWN_NAME;
+	XIAnyHierarchyChangeInfo c = {.add = {.type = XIAddMaster, .name = name, .send_core = True, .enable = True}};
+	Atom rules = XInternAtom(dpy, "_XKB_RULES_NAMES", False), type = None;
+	int format = 0;
+	unsigned long n = 0, left;
+	unsigned char *was = NULL;
+	bool had = XGetWindowProperty(dpy, DefaultRootWindow(dpy), rules, 0, 1024, False, XA_STRING, &type, &format, &n, &left, &was) == Success &&
+		   type == XA_STRING && format == 8;
+	XIChangeHierarchy(dpy, &c, 1);
+	XSync(dpy, False);
+	if (had)
+		XChangeProperty(dpy, DefaultRootWindow(dpy), rules, XA_STRING, 8, PropModeReplace, was, (int)n);
+	if (was)
+		XFree(was);
+}
+
+static bool grab_with_own(void)
+{
+	if (!have_xi)
+		return false;
+	XGrabServer(dpy);
+	ungrab();
+	bool used = own_find();
+	if (!used && !spare_ptr) {
+		own_make();
+		own_find();
+	}
+	if (!own_ptr && spare_ptr) {
+		own_ptr = spare_ptr, own_kbd = spare_kbd;
+		XISetClientPointer(dpy, None, own_ptr);
+	}
+	if (own_ptr) {
+		say("another program won't let go of the keyboard or pointer: using our own");
+		if (!used)
+			keys_carry(their_kbd, own_kbd, true);
+		own_adopt();
+		/* (The pointer that's left behind: out of the way.) */
+		XIWarpPointer(dpy, their_ptr, None, scr[0].root, 0, 0, 0, 0, scr[0].w - 1, scr[0].h - 1);
+	}
+	grab_try();
+	XUngrabServer(dpy);
+	XFlush(dpy);
+	return have_kbd && have_ptr;
+}
+
+/* Everyone's keyboards and pointers back where they were (after ungrab). Our two stay, with nothing
+ * attached and out of sight, until the X server goes: a program that has just heard of them (GTK
+ * sets its cursors for every pointer there is) would be stopped by an X error if they went. */
+static void own_release(void)
+{
+	if (!own_ptr)
+		return;
+	int n = 0;
+	double x = 0, y = 0, wx, wy;
+	Window r, c;
+	XIButtonState b;
+	XIModifierState m;
+	XIGroupState g;
+	b.mask = NULL;
+	XGrabServer(dpy);
+	if (XIQueryPointer(dpy, own_ptr, scr[0].root, &r, &c, &x, &y, &wx, &wy, &b, &m, &g))
+		XIWarpPointer(dpy, their_ptr, None, scr[0].root, 0, 0, 0, 0, x, y);
+	free(b.mask);
+	keys_carry(own_kbd, their_kbd, false);
+	XIDeviceInfo *d = XIQueryDevice(dpy, XIAllDevices, &n);
+	for (int i = 0; d && i < n; i++) {
+		bool ptr = d[i].use == XISlavePointer, kbd = d[i].use == XISlaveKeyboard;
+		if (!(ptr || kbd) || d[i].attachment != (ptr ? own_ptr : own_kbd) || strstr(d[i].name, "XTEST"))
+			continue;
+		XIAnyHierarchyChangeInfo h = {.attach = {.type = XIAttachSlave, .deviceid = d[i].deviceid, .new_master = ptr ? their_ptr : their_kbd}};
+		XIChangeHierarchy(dpy, &h, 1);
+	}
+	if (d)
+		XIFreeDeviceInfo(d);
+	XISetFocus(dpy, own_kbd, None, CurrentTime);
+	XIWarpPointer(dpy, own_ptr, None, scr[0].root, 0, 0, 0, 0, scr[0].w - 1, scr[0].h - 1);
+	XISetClientPointer(dpy, None, their_ptr);
+	XUngrabServer(dpy);
+	XFlush(dpy);
+	spare_ptr = own_ptr, spare_kbd = own_kbd;
+	own_ptr = own_kbd = 0;
+}
+
+/* Is a key or a button down? */
+static bool pressed(void)
+{
+	char keys[32];
+	Window r, c;
+	int rx, ry, wx, wy;
+	unsigned int m = 0;
+	XQueryKeymap(dpy, keys);
+	for (int i = 0; i < 32; i++)
+		if (keys[i])
+			return true;
+	XQueryPointer(dpy, scr[0].root, &r, &c, &rx, &ry, &wx, &wy, &m);
+	return m & (Button1Mask | Button2Mask | Button3Mask | Button4Mask | Button5Mask);
+}
+
+/* The keyboard and pointer, whoever has them. Asked again (lock_timers) until they're ours. */
+static bool grab_take(bool first)
+{
+	if (first)
+		grab_since = now();
+	if (grab_try())
+		return true;
+	return (now() - grab_since > 1 || !pressed()) && grab_with_own();
+}
+
+/* Try for a while (the screen saver, before it needs the password: it can wait). */
 static bool grab_wait(double seconds)
 {
 	double end = now() + seconds;
@@ -504,15 +725,6 @@ static bool grab_wait(double seconds)
 		usleep(50000);
 	}
 	return true;
-}
-
-static void ungrab(void)
-{
-	if (have_kbd)
-		XUngrabKeyboard(dpy, CurrentTime);
-	if (have_ptr)
-		XUngrabPointer(dpy, CurrentTime);
-	have_kbd = have_ptr = false;
 }
 
 /* The lock screen's window, if it's ready and it's wanted: shown over the saver. */
@@ -565,6 +777,7 @@ static void dismiss(void)
 	auth_out = -1;
 	covers_destroy();
 	ungrab();
+	own_release();
 	/* The keys back where they were. (Errors, if that window has gone, are ignored.) */
 	if (old_focus != None && old_focus != PointerRoot)
 		XSetInputFocus(dpy, old_focus, RevertToPointerRoot, CurrentTime);
@@ -610,23 +823,18 @@ void lock_restore_failures(int n)
 	}
 }
 
-bool lock_now(bool relock)
+void lock_now(bool relock)
 {
 	if (locked)
-		return true;
+		return;
 	if (shown) {                    /* the screen saver: the password is now needed */
 		saver_to_locked();
-		return true;
+		return;
 	}
-	if (!relock) {
+	if (relock)
+		say("locking again: the last locker stopped while the screen was locked");
+	else
 		set_state("locking");
-		if (!grab_wait(3.0)) {
-			say("couldn't lock: another program holds the %s (an open menu?)", have_kbd ? "pointer" : "keyboard");
-			ungrab();
-			set_state("unlocked");
-			return false;
-		}
-	}
 	remember_focus();
 	locked = shown = true;
 	view = VIEW_PASSWORD;
@@ -635,30 +843,17 @@ bool lock_now(bool relock)
 	wipe();
 	pw_chars = 0;
 	message[0] = 0;
-	state_write(failures);
+	/* Black at once, whoever holds the keyboard; then the keyboard and pointer, for as long as
+	 * it takes; and the lock screen over the black as soon as it has drawn itself. */
 	covers_create();
-	if (relock) {
-		/* After a crash: the cover first, then the keyboard, for as long as it takes. */
-		say("locking again: the last locker stopped while the screen was locked");
-		covers_map();
-		grab_try();
-		next_grab_try = now() + .1;
-	} else {
-		/* Black at once; the lock screen over it as soon as it has drawn itself. */
-		covers_map();
-	}
+	covers_map();
+	XSync(dpy, False);
+	own_find();
+	grab_take(true);
+	next_grab_try = now() + .02;
+	/* (The note says the screen is covered: g4-sleep waits for it before the Mac sleeps.) */
+	state_write(failures);
 	ui_start();
-	return true;
-}
-
-void lock_request(double seconds)
-{
-	if (lock_now(false)) {
-		request_until = 0;
-		return;
-	}
-	request_until = now() + seconds;
-	next_request_try = now() + 2;
 }
 
 bool saver_show(void)
@@ -1036,7 +1231,7 @@ void lock_event(XEvent *e)
 	case ClientMessage:
 		if (e->xclient.window == owner && e->xclient.message_type == a_cmd && e->xclient.data.l[0] == 1) {
 			say("asked to lock (g4-lock --now)");
-			lock_request(10);
+			lock_now(false);
 		}
 		break;
 	case SelectionClear:
@@ -1160,18 +1355,6 @@ void lock_timers(double t, double *next)
 		if (shown && mapped)
 			raise_covers();
 	}
-	if (request_until && !locked) {
-		if (t > request_until)
-			request_until = 0;
-		else if (t >= next_request_try) {
-			if (lock_now(false))
-				request_until = 0;
-			else
-				next_request_try = t + 2;
-		}
-		if (request_until)
-			at(next, next_request_try);
-	}
 	if (!shown)
 		return;
 	if (!mapped) {
@@ -1182,11 +1365,16 @@ void lock_timers(double t, double *next)
 	}
 	if (locked && !(have_kbd && have_ptr)) {
 		if (t >= next_grab_try) {
-			if (grab_try())
-				say("the keyboard and pointer are held again");
-			next_grab_try = t + .1;
+			if (grab_take(false))
+				say("the keyboard and pointer are held");
+			next_grab_try = t + (t - grab_since < 2 ? .02 : .1);
 		}
 		at(next, next_grab_try);
+	}
+	if (locked && own_ptr) {        /* (a keyboard plugged in goes to everyone's at first) */
+		if (t >= next_adopt)
+			own_adopt();
+		at(next, next_adopt);
 	}
 	if (ui_restart_at && !ui_pid) {
 		if (t >= ui_restart_at) {
@@ -1294,6 +1482,10 @@ bool lock_init(bool session)
 	have_composite = XCompositeQueryExtension(dpy, &ev, &er) && XCompositeQueryVersion(dpy, &major, &minor) &&
 			 (major > 0 || minor >= 3);       /* (the overlay window: Composite 0.3) */
 
+	int xi_major = 2, xi_minor = 0;
+	have_xi = XQueryExtension(dpy, "XInputExtension", &major, &ev, &er) &&
+		  XIQueryVersion(dpy, &xi_major, &xi_minor) == Success;
+
 	nscr = ScreenCount(dpy) < MAX_SCREENS ? ScreenCount(dpy) : MAX_SCREENS;
 	font = XLoadQueryFont(dpy, "9x15bold");
 	if (!font)
@@ -1375,6 +1567,9 @@ bool lock_init(bool session)
  * one is running (and, if the screen was locked, has its own cover up). */
 void lock_cleanup_retained(void)
 {
+	/* (And its keyboard and pointer, if it had its own: everyone's devices back.) */
+	if (!locked && own_find())
+		own_release();
 	Atom type;
 	int format;
 	unsigned long n = 0, left;

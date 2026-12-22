@@ -20,8 +20,8 @@ can() {
 	grep -qw deep /sys/power/mem_sleep 2>/dev/null && ! grep -qsx 'SLEEP=no' $CONF
 }
 
-# Each running lock screen's note that it's locked ($XDG_RUNTIME_DIR/g4-lock/locked$DISPLAY,
-# or under ~/.cache/g4linux), one a line.
+# Each running lock screen's notes ($XDG_RUNTIME_DIR/g4-lock/locked$DISPLAY: its cover is up;
+# open$DISPLAY: this person never needs a password), or under ~/.cache/g4linux: the two on a line.
 notes() {
 	for p in $(pgrep -x g4-lock); do
 		[ "$(stat -c %u /proc/$p 2>/dev/null)" = 0 ] && continue
@@ -31,23 +31,38 @@ notes() {
 		disp=$(printf '%s\n' "$env" | sed -n 's/^DISPLAY=//p' | head -n 1 | tr / _)
 		[ -n "$disp" ] || continue
 		dir=${rt:+$rt/g4-lock}
-		printf '%s/locked%s\n' "${dir:-$home/.cache/g4linux/g4-lock}" "$disp"
+		printf '%s\t%s\n' "${dir:-$home/.cache/g4linux/g4-lock}/locked$disp" "${dir:-$home/.cache/g4linux/g4-lock}/open$disp"
 	done
 }
 
-# Every lock screen up, then on: at most five seconds (someone who never needs a
-# password has none to wait for).
+# True if every running lock screen has its cover up, or has no password to ask for.
+covered() {
+	notes | {
+		while IFS="$(printf '\t')" read -r locked open; do
+			[ -e "$locked" ] || [ -e "$open" ] || exit 1
+		done
+	}
+}
+
+# Every lock screen up, then on. The cover goes up at once, whatever menu is open, so this
+# takes a fraction of a second. A lock screen that isn't up is asked again each second (one
+# that stopped is being started again by g4-session, which counts as not up), for LIMIT
+# seconds: past that the lock screen itself is broken, and a Mac that never slept, shut in a
+# bag, would only cook.
+LIMIT=${G4_SLEEP_LIMIT:-30}
 lock() {
-	$G4LOCK --sleep || return 0        # (no one's lock screen running)
 	n=0
-	while [ $n -lt 50 ]; do
-		all=yes
-		for f in $(notes); do [ -e "$f" ] || all=no; done
-		[ $all = yes ] && return 0
+	while [ $n -lt $((LIMIT * 10)) ]; do
+		if [ $((n % 10)) = 0 ]; then
+			if $G4LOCK --sleep; then asked=yes
+			elif ! pgrep -x g4-session > /dev/null; then return 0   # (no one's session running)
+			else asked=no; fi
+		fi
 		sleep 0.1
+		[ $asked = yes ] && covered && return 0
 		n=$((n + 1))
 	done
-	logger -t g4-sleep "a lock screen wasn't up after 5 s: sleeping all the same"
+	logger -t g4-sleep "a lock screen wasn't up after $LIMIT s, so it's broken: sleeping all the same"
 }
 
 case "${1:-}" in

@@ -163,3 +163,20 @@ void state_clear(void)
 	if (note[0])
 		unlink(note);
 }
+
+/* "open$DISPLAY", beside the note: this person never needs a password, so g4-sleep has no
+ * lock screen to wait for. Written when the Mac is about to sleep. */
+void state_open(bool yes)
+{
+	char path[720];
+	if (!note[0])
+		return;
+	snprintf(path, sizeof path, "%s/open%s", dir, note + strlen(dir) + strlen("/locked"));
+	if (!yes) {
+		unlink(path);
+		return;
+	}
+	int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd >= 0)
+		close(fd);
+}

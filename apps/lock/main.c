@@ -144,7 +144,7 @@ static int ask_locker(Window locker)
 		struct pollfd p = {.fd = ConnectionNumber(dpy), .events = POLLIN};
 		poll(&p, 1, 200);
 	}
-	fprintf(stderr, "g4-lock: the screen couldn't be locked: another program is holding the keyboard or pointer\n");
+	fprintf(stderr, "g4-lock: the screen couldn't be locked: the session's locker doesn't answer\n");
 	return 1;
 }
 
@@ -239,6 +239,7 @@ int main(int argc, char **argv)
 		return o != None ? ask_locker(o) : 1;
 	}
 	state_init();
+	state_open(false);
 	settings_load();
 	int failures = 0;
 	bool relock = state_locked_note(&failures);
@@ -252,11 +253,8 @@ int main(int argc, char **argv)
 	lock_cleanup_retained();
 	if (!relock)
 		set_state("unlocked");
-	if (mode == M_NOW && !relock && !lock_now(false)) {
-		lock_finish();
-		fprintf(stderr, "g4-lock: the screen couldn't be locked: another program is holding the keyboard or pointer\n");
-		return 1;
-	}
+	if (mode == M_NOW && !relock)
+		lock_now(false);
 
 	int sfd = signalfd(-1, &sigs, SFD_CLOEXEC | SFD_NONBLOCK);
 	int xfd = ConnectionNumber(dpy);
@@ -321,18 +319,19 @@ int main(int argc, char **argv)
 				settings_load();
 			} else if (s == SIGUSR1) {
 				say("asked to lock (root)");
-				lock_request(30);
+				lock_now(false);
 			} else if (s == SIGUSR2) {
 				settings_changed();
 				if (settings.lock_on_lid) {
 					say("the lid closed: locking");
-					lock_request(30);
+					lock_now(false);
 				}
 			} else if (s == SIGRTMIN + 1) {
 				settings_changed();
+				state_open(settings.require_password < 0);
 				if (settings.require_password >= 0) {
 					say("going to sleep: locking");
-					lock_request(30);
+					lock_now(false);
 				}
 			}
 		}

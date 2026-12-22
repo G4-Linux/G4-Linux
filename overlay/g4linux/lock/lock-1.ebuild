@@ -17,6 +17,7 @@ DEPEND="
 	sys-libs/pam
 	x11-libs/libX11
 	x11-libs/libXext
+	x11-libs/libXi
 	x11-libs/libXScrnSaver
 	x11-libs/libXrandr
 	x11-libs/libXcomposite
