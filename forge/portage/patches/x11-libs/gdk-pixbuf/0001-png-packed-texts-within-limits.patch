@@ -1,0 +1,52 @@
+G4 Linux: a PNG's packed texts can't take a gigabyte of memory.
+
+A PNG can carry texts, packed, beside its picture. libpng keeps up to 1000 of
+them, of 8 MB each, and the loader took them all: a file of 470 KB took 923 MB
+to open, and one of 7 MB all of 3 GB. Small pictures are made of whatever is in
+a folder or on the desktop, so somebody else's file needn't even be opened for
+that. Now the first 60 or so are kept, of at most half a megabyte each, and so
+is a colour profile up to that size. The picture itself is read as before.
+
+2.44.8 is the newest version, and there's nothing of the kind upstream yet.
+Upstreamable as it stands. LGPL-2.1-or-later, as gdk-pixbuf.
+
+--- a/gdk-pixbuf/io-png.c
++++ b/gdk-pixbuf/io-png.c
+@@ -245,6 +245,20 @@
+ #endif /* NO_MODULE_ENTRIES */
+ 
+ #ifndef NO_MODULE_ENTRIES
++/* A small file's packed texts could take a gigabyte of memory: libpng keeps up to
++ * 1000 of them, of 8 MB each. Keep the first 60 or so, of half a megabyte each (a
++ * colour profile is held to that size too), and read the picture without the rest. */
++static void
++limit_texts (png_structp png_ptr)
++{
++#ifdef PNG_SET_USER_LIMITS_SUPPORTED
++        png_set_chunk_cache_max (png_ptr, 64);
++        png_set_chunk_malloc_max (png_ptr, 512 * 1024);
++#endif
++}
++#endif /* !NO_MODULE_ENTRIES */
++
++#ifndef NO_MODULE_ENTRIES
+ static png_voidp
+ png_malloc_callback (png_structp o, png_size_t size)
+ {
+@@ -305,6 +319,7 @@
+ 	if (!png_ptr)
+ 		return NULL;
+ 
++	limit_texts (png_ptr);
+ 	info_ptr = png_create_info_struct (png_ptr);
+ 	if (!info_ptr) {
+ 		png_destroy_read_struct (&png_ptr, NULL, NULL);
+@@ -522,6 +537,8 @@
+                 return NULL;
+         }
+ 
++        limit_texts (lc->png_read_ptr);
++
+         /* Create the auxiliary context struct */
+ 
+         lc->png_info_ptr = png_create_info_struct(lc->png_read_ptr);
