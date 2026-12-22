@@ -6,7 +6,7 @@
  * sunset). "Welcome" comes towards you in the languages G4 Linux's fonts can write, one
  * after another, in depth: far away and soft, sharp, then past you; "Croeso", in Welsh,
  * second. They end on "Kia ora", from where G4 Linux was made, and then "Croeso" again,
- * held, light running over it. The rainbow G4, in glass, light running across it; then
+ * held, light running over it. The G4, in glass, light running across it; then
  * the title, on the music's arrival: "G4 Linux 27", "Tasman", "Minerale". Last the frost
  * clears, and it's the desktop, the same wallpaper sharp. 33 seconds, cut to its music
  * (welcome-music.json), every beat in branding/sounds/welcome-film.json; the pictures
@@ -57,6 +57,7 @@
 #define DATA "/usr/share/g4linux"
 static int SW, SH;
 #include "glass.h"
+#include "mark.h"          /* the G4 (branding/art/make-mark.py) */
 #include "volume.h"
 
 /* ---- The plan: when everything happens, in seconds of the music ----
@@ -98,8 +99,8 @@ static double greet_at(int i)
 #define GREET_NEAR 0.45         /* out of the distance; held till the next comes; then past you */
 #define GREET_PAST 0.46
 
-/* The six stripes, top to bottom (branding/art/g4shape.py's). */
-static const unsigned char STRIPES[6][3] = {
+/* The specks of light's colours. */
+static const unsigned char MOTES[6][3] = {
 	{97, 187, 70}, {253, 184, 39}, {245, 130, 31}, {224, 58, 62}, {150, 61, 151}, {0, 157, 220},
 };
 
@@ -403,56 +404,11 @@ static void make_backgrounds(void)
 	cairo_destroy(cr);
 }
 
-/* The G4 as distances from its outline (g4shape.py's letters; the Glass G4 saver's):
- * negative inside, in units (the letters 24 tall), centred, y up. */
-static float box(float x, float y, float x0, float y0, float x1, float y1)
-{
-	float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = (x1 - x0) / 2, hy = (y1 - y0) / 2;
-	float dx = fabsf(x - cx) - hx, dy = fabsf(y - cy) - hy;
-	float ox = fmaxf(dx, 0), oy = fmaxf(dy, 0);
-	return sqrtf(ox * ox + oy * oy) + fminf(fmaxf(dx, dy), 0);
-}
-
-static float round_box(float x, float y, float x0, float y0, float x1, float y1, float r)
-{
-	return box(x, y, x0 + r, y0 + r, x1 - r, y1 - r) - r;
-}
-
-static float letter_g(float x, float y)
-{
-	const float W = 19, H = 24, T = 4;
-	float ring = fmaxf(round_box(x, y, 0, 0, W, H, 8.5f), -round_box(x, y, T, T, W - T, H - T, 4.5f));
-	float mouth = box(x, y, W / 2, T + 2, W + 5, H / 2 + .5f);
-	float bar = box(x, y, W / 2 + .5f, H / 2 + .5f, W, H / 2 + T);
-	return fminf(fmaxf(ring, -mouth), bar);
-}
-
-static float letter_4(float x, float y)
-{
-	const float W = 18, H = 24, T = 4;
-	float stem = box(x, y, W - T - 2, 0, W - 2, H);
-	float bar = box(x, y, 0, H - 9.5f, W - .5f, H - 9.5f + T);
-	float ax = W - T - .5f, ay = .5f, bx = 1, by = H - 9.5f + T / 2;
-	float vx = bx - ax, vy = by - ay;
-	float t = fminf(fmaxf(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy), 0), 1);
-	float dx = x - (ax + t * vx), dy = y - (ay + t * vy);
-	float diag = sqrtf(dx * dx + dy * dy) - T * .47f;
-	diag = fmaxf(diag, fmaxf(y - (H - 9.5f + T), x - (W - 2)));
-	diag = fmaxf(diag, fmaxf(-y, -x));
-	return fminf(fminf(stem, bar), diag);
-}
-
-static float g4(float X, float Y)
-{
-	float x = X + 21, y = 12 - Y;
-	return fminf(letter_g(x, y), letter_4(x - 24, y));
-}
-
-/* The rainbow G4, U pixels to a unit, with a clear border (46 by 28 units): in colour,
+/* The G4, U pixels to a unit, with a clear border (48 by 28 units): in colour,
  * as glass (premultiplied), or just its shape (A8). */
 static cairo_surface_t *g4_mark(double U, gboolean shape)
 {
-	int W = (int)ceil(46 * U), H = (int)ceil(28 * U);
+	int W = (int)ceil(48 * U), H = (int)ceil(28 * U);
 	cairo_surface_t *s = cairo_image_surface_create(shape ? CAIRO_FORMAT_A8 : CAIRO_FORMAT_ARGB32, W, H);
 	cairo_surface_flush(s);
 	unsigned char *data = cairo_image_surface_get_data(s);
@@ -460,19 +416,18 @@ static cairo_surface_t *g4_mark(double U, gboolean shape)
 	for (int py = 0; py < H; py++)
 		for (int px = 0; px < W; px++) {
 			float X = (px + .5f - W / 2.0f) / U, Y = (H / 2.0f - (py + .5f)) / U;
-			float cov = fminf(fmaxf(.5f - g4(X, Y) * U, 0), 1);
+			float cov = fminf(fmaxf(.5f - mark_distance(X, Y) * U, 0), 1);
 			if (shape) {
 				data[py * stride + px] = (unsigned char)(cov * 255 + .5f);
 				continue;
 			}
-			int band = (int)((12 - Y) / 4);
-			band = band < 0 ? 0 : band > 5 ? 5 : band;
 			/* Glass: its edges bevelled, bright where they face the light (top left),
 			 * darker away from it, and a gloss over the top of each letter. */
-			float c[3] = {STRIPES[band][0], STRIPES[band][1], STRIPES[band][2]};
-			float d = -g4(X, Y), B = 1.5f;
+			float c[3];
+			mark_colour_at(X, c);
+			float d = -mark_distance(X, Y), B = 1.5f;
 			if (cov > 0 && d < B) {
-				float e = .05f, gx = g4(X + e, Y) - g4(X - e, Y), gy = g4(X, Y + e) - g4(X, Y - e);
+				float e = .05f, gx = mark_distance(X + e, Y) - mark_distance(X - e, Y), gy = mark_distance(X, Y + e) - mark_distance(X, Y - e);
 				float n = sqrtf(gx * gx + gy * gy);
 				if (n > 0) {
 					float facing = (gx * -.6f + gy * .8f) / n, k = 1 - fmaxf(d, 0) / B;
@@ -837,7 +792,7 @@ static void glass_words(int i, double x, double y, double z, double a, double sx
 	sheen(s, x, y, z, w, h, sheen_pos, 0.55 * a * (1 - blur));
 }
 
-/* The motes: soft lights drifting up through the air, faintly the stripes' colours;
+/* The motes: soft lights drifting up through the air, faintly in six colours;
  * glinting with the music's glass, brightest on the arrival. */
 #define N_MOTES 48
 static struct { double x, y, z, vx, vy, size, phase; int band; } motes[N_MOTES];
@@ -871,7 +826,7 @@ static void draw_motes(double t, double light)
 		double x = motes[i].x + motes[i].vx * t + 14 * sin(t * .4 + motes[i].phase);
 		double z = motes[i].z, s = motes[i].size * (1 + .15 * sin(t * 1.3 + motes[i].phase));
 		double tw = .5 + .5 * sin(t * 2.1 + motes[i].phase * 3);
-		const unsigned char *c = STRIPES[motes[i].band];
+		const unsigned char *c = MOTES[motes[i].band];
 		double depth = CLAMP((z + 900) / 1250, 0, 1);         /* (the near ones brighter) */
 		glColor4d(.75 + .25 * c[0] / 255.0, .75 + .25 * c[1] / 255.0, .75 + .25 * c[2] / 255.0,
 			  light * tw * (.08 + .22 * depth));
