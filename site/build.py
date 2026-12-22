@@ -843,11 +843,13 @@ class Page:
         items = []
         for h in hist:
             t, shown = when(h["published"])
+            # (Its name on GitHub, from 27 on: "G4 Linux 27 Tasman", not its version, 2027.)
+            name = h.get("name") if not h["version"].startswith("2026.") else None
             if h["kind"] == "update":
-                title = "%s, update %d" % (h["version"], h["update"])
+                title = name or "%s, update %d" % (h["version"], h["update"])
                 badge = '<span class="rel-kind upd">%s</span>' % esc(r["update_label"])
             else:
-                title = "G4 Linux %s" % h["version"]
+                title = name or "G4 Linux %s" % h["version"]
                 badge = '<span class="rel-kind">%s</span>' % esc(r["release_label"])
             notes = md_html(h.get("notes", ""), skip_sections=tuple(r.get("skip_sections", [])),
                             skip_paras=tuple(r.get("skip_paras", [])))

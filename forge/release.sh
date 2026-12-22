@@ -14,7 +14,8 @@
 #   bin/forge image --public
 #   bin/forge run forge/release.sh VERSION --update N      (N = 1, 2, ...)
 #   scripts/publish-release.sh VERSION --update N
-# Each update is its own GitHub release, packages-VERSION.N, with the packages that
+# Each update is its own GitHub release, packages-VERSION-uN (packages-VERSION.N for
+# 2026.12.x), and its notes are release-notes/VERSION-uN.md. It has the packages that
 # changed and an index of them all: the index's header gives GitHub's download address
 # (Portage's URI) and each package's PATH names the release it is in, so unchanged
 # packages are fetched from where they already are.
@@ -28,15 +29,18 @@ UPDATE=""
 [ "${2:-}" = --update ] && UPDATE="${3:?--update needs a number: 1 for the first}"
 REPO="${G4_REPO:-G4-Linux/G4-Linux}"
 BASE="${G4_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
-TAG="packages-$VERSION${UPDATE:+.$UPDATE}"
+# An update's name: 2026.12.5.1, but 2027-u1 from 27 on, where 2027.1 is the next release.
+SEP="-u"; case "$VERSION" in 2026.*) SEP="." ;; esac
+FULL="$VERSION${UPDATE:+$SEP$UPDATE}"
+TAG="packages-$FULL"
 PREV=""
 # (An "if": under set -e, update 1's false test would end the script without a word.)
 if [ -n "$UPDATE" ]; then
   PREV="packages-$VERSION"
-  if [ "$UPDATE" -gt 1 ]; then PREV="$PREV.$((UPDATE - 1))"; fi
+  if [ "$UPDATE" -gt 1 ]; then PREV="$PREV$SEP$((UPDATE - 1))"; fi
 fi
 IMG="$WORK/image-root"
-OUT="$ROOT/out/release/$VERSION${UPDATE:+.$UPDATE}"
+OUT="$ROOT/out/release/$FULL"
 KEYHOME="$WORK/release-gnupg"
 ISO="$ROOT/out/g4linux-public.iso"
 
@@ -323,14 +327,13 @@ n=$(ls "$OUT/packages" | wc -l)
 
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
-REPOS="repos-$VERSION${UPDATE:+.$UPDATE}.tar.xz"
+REPOS="repos-$FULL.tar.xz"
 # (Not the forge's scratch folders in G4 Linux's repository: overlay/.shchk and the like.)
 sudo tar -C "$BR/var/db/repos" --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
 sign "$OUT/$REPOS"
 
 # ---- 4. What Software Update reads ----
-notes="$ROOT/release-notes/$VERSION.md"
-[ -n "$UPDATE" ] && notes="$ROOT/release-notes/$VERSION.$UPDATE.md"
+notes="$ROOT/release-notes/$FULL.md"
 text="$(python3 -c 'import os, sys; p = sys.argv[1]; print(open(p).read().strip().split("\n\n")[0] if os.path.exists(p) else "")' "$notes")"
 where="v$VERSION"; [ -n "$UPDATE" ] && where="$TAG"
 # Each line's newest release (forge/update-meta.py, forge/update-policy.conf): this one, and

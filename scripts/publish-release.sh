@@ -11,21 +11,30 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 V="${1:?a version}"; D="out/release/$V"; REPO="${G4_REPO:-G4-Linux/G4-Linux}"
+# What people see, as the image's os-release has it: "G4 Linux 27 Tasman" for 2027.
+name_of() {
+  python3 -c 'import json, sys
+v = sys.argv[2]
+print(next((e.get("name") for e in json.load(open(sys.argv[1])).get("releases", []) if e.get("version") == v and e.get("name")), "G4 Linux " + v))' "$1" "$V"
+}
 
 # A package update (forge/release.sh VERSION --update N): its packages as the pre-release
-# packages-VERSION.N, then vVERSION's update.json replaced by its own, which points
-# Software Update there. In that order, so no Mac reads of packages not yet uploaded.
+# packages-VERSION-uN (packages-VERSION.N for 2026.12.x), then vVERSION's update.json
+# replaced by its own, which points Software Update there. In that order, so no Mac reads
+# of packages not yet uploaded.
 if [ "${2:-}" = --update ]; then
-  N="${3:?--update needs a number}"; D="out/release/$V.$N"; T="packages-$V.$N"
+  N="${3:?--update needs a number}"; F="$V-u$N"; case "$V" in 2026.*) F="$V.$N" ;; esac
+  D="out/release/$F"; T="packages-$F"
   [ -f "$D/update.json.sig" ] || { echo "no update in $D: bin/forge run forge/release.sh $V --update $N" >&2; exit 1; }
-  # Its notes: release-notes/VERSION.N.md when written, else a line saying what it is.
-  un="release-notes/$V.$N.md"
+  name=$(name_of "$D/update.json")
+  # Its notes: release-notes/VERSION-uN.md when written, else a line saying what it is.
+  un="release-notes/$F.md"
   if [ -f "$un" ]; then set -- --notes-file "$un"
-  else set -- --notes "Updated packages for G4 Linux $V, signed with G4 Linux's release key: Software Update and g4 install them."; fi
+  else set -- --notes "Updated packages for $name, signed with G4 Linux's release key: Software Update and g4 install them."; fi
   gh release view "$T" -R "$REPO" >/dev/null 2>&1 ||
-    gh release create "$T" -R "$REPO" --prerelease --title "G4 Linux $V: update $N" "$@"
+    gh release create "$T" -R "$REPO" --prerelease --title "$name: update $N" "$@"
   (cd "$D/packages" && ls | xargs -n 40 gh release upload "$T" -R "$REPO" --clobber)
-  gh release upload "$T" -R "$REPO" --clobber "$D/repos-$V.$N.tar.xz" "$D/repos-$V.$N.tar.xz.sig"
+  gh release upload "$T" -R "$REPO" --clobber "$D/repos-$F.tar.xz" "$D/repos-$F.tar.xz.sig"
   gh release upload "v$V" -R "$REPO" --clobber "$D/update.json" "$D/update.json.sig"
   # Macs read update.json from whichever release is "latest": after Tasman, a 2026.12.5
   # hotfix's file (which lists every line) goes there too.
@@ -44,12 +53,13 @@ if [ "${2:-}" = --go ]; then
 fi
 hold=""; [ "${2:-}" = --hold ] && hold=1
 [ -f "$D/update.json.sig" ] || { echo "no release in $D: bin/forge run forge/release.sh $V" >&2; exit 1; }
+name=$(name_of "$D/update.json")
 gh release view "packages-$V" -R "$REPO" >/dev/null 2>&1 ||
-  gh release create "packages-$V" -R "$REPO" --prerelease --title "G4 Linux $V: packages" \
-    --notes "Ready-built packages for Software Update (g4-update), signed with G4 Linux's release key. Not for downloading by hand: get the CD from the G4 Linux $V release."
+  gh release create "packages-$V" -R "$REPO" --prerelease --title "$name: packages" \
+    --notes "Ready-built packages for Software Update (g4-update), signed with G4 Linux's release key. Not for downloading by hand: get the CD from the $name release."
 (cd "$D/packages" && ls | xargs -n 40 gh release upload "packages-$V" -R "$REPO" --clobber)
 notes="release-notes/$V.md"; [ -f "$notes" ] || notes=/dev/null
-gh release create "v$V" -R "$REPO" --title "G4 Linux $V" --notes-file "$notes" \
+gh release create "v$V" -R "$REPO" --title "$name" --notes-file "$notes" \
   $([ -n "$hold" ] && echo --prerelease || echo --latest) \
   "$D/g4linux-$V.iso" "$D/SHA256SUMS" "$D/SHA256SUMS.sig" "$D/update.json" "$D/update.json.sig" \
   "$D/repos-$V.tar.xz" "$D/repos-$V.tar.xz.sig"

@@ -19,7 +19,8 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "re
 
 
 def history():
-    """Every release (vVERSION) and package update (packages-VERSION.N) as it went out:
+    """Every release (vVERSION) and package update (packages-VERSION-uN; packages-VERSION.N
+    for 2026.12.x, whose versions all have three parts) as it went out:
     GitHub's own publish time and notes, newest first, for the Releases page. A held
     release (still a pre-release) isn't out yet, so it isn't listed."""
     try:
@@ -36,8 +37,9 @@ def history():
     out = []
     for r in rels:
         tag = r.get("tag_name", "")
-        m = re.match(r"^v(\d{4}\.\d+\.\d+)$", tag)
-        u = re.match(r"^packages-(\d{4}\.\d+\.\d+)\.(\d+)$", tag)
+        m = re.match(r"^v(\d{4}(?:\.\d+){0,2})$", tag)
+        u = re.match(r"^packages-(\d{4}(?:\.\d+){0,2})-u(\d+)$", tag) or \
+            re.match(r"^packages-(2026\.\d+\.\d+)\.(\d+)$", tag)
         if r.get("draft") or not r.get("published_at") or not (m or u):
             continue
         if m and r.get("prerelease"):
