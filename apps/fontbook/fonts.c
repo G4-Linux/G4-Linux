@@ -621,7 +621,7 @@ void fonts_install(char **paths, void (*done)(gpointer), gpointer data, char **b
 	recache(done, data);
 }
 
-gboolean fonts_remove(Family *f, char **err)
+gboolean fonts_remove(Family *f, gboolean (*for_good)(gpointer data), gpointer data, char **err)
 {
 	if (!f->user) {
 		if (err)
@@ -630,6 +630,7 @@ gboolean fonts_remove(Family *f, char **err)
 	}
 	GHashTable *done = g_hash_table_new(g_str_hash, g_str_equal);
 	gboolean ok = TRUE;
+	int good = -1;                        /* (not asked yet) */
 	for (guint i = 0; i < f->faces->len; i++) {
 		Face *x = f->faces->pdata[i];
 		for (guint k = 0; k <= (x->also ? x->also->len : 0); k++) {
@@ -639,13 +640,23 @@ gboolean fonts_remove(Family *f, char **err)
 			g_hash_table_add(done, (gpointer)path);
 			GFile *file = g_file_new_for_path(path);
 			GError *e = NULL;
-			if (!g_file_trash(file, NULL, &e) && !g_file_delete(file, NULL, NULL)) {
+			gboolean gone = g_file_trash(file, NULL, &e);
+			if (!gone) {
+				if (good < 0)
+					good = for_good && for_good(data);
+				if (good) {
+					g_clear_error(&e);
+					gone = g_file_delete(file, NULL, &e);
+				}
+			}
+			if (gone) {
+				g_hash_table_remove(off_files, path);
+			} else {
 				ok = FALSE;
-				if (err && !*err)
+				if (good && err && !*err)          /* (Cancel is no fault) */
 					*err = g_strdup(e ? e->message : "It couldn't be removed.");
 			}
 			g_clear_error(&e);
-			g_hash_table_remove(off_files, path);
 			g_object_unref(file);
 		}
 	}

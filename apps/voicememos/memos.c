@@ -273,15 +273,11 @@ gboolean memo_rename(Memo *m, const char *name, GError **error)
 	return TRUE;
 }
 
-gboolean memo_delete(Memo *m, GError **error)
+gboolean memo_delete(Memo *m, gboolean for_good, GError **error)
 {
 	g_autoptr(GFile) f = g_file_new_for_path(m->path);
-	if (!g_file_trash(f, NULL, error)) {
-		/* No Trash here (another disc): it goes for good. */
-		g_clear_error(error);
-		if (!g_file_delete(f, NULL, error))
-			return FALSE;
-	}
+	if (!(for_good ? g_file_delete(f, NULL, error) : g_file_trash(f, NULL, error)))
+		return FALSE;
 	g_autoptr(GKeyFile) k = index_load();
 	g_autofree char *file = g_path_get_basename(m->path);
 	g_key_file_remove_group(k, file, NULL);

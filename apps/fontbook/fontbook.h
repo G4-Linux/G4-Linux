@@ -50,7 +50,8 @@ int fonts_count(int collection);
 Family *fonts_find(const char *family);
 gboolean fonts_protected(Family *f, char **why); /* used by G4 Linux itself: never turned off */
 void fonts_set_enabled(Family *f, Face *only, gboolean on);
-gboolean fonts_remove(Family *f, char **err);  /* (your own fonts) to the Trash */
+/* (your own fonts) to the Trash; FOR_GOOD is asked, once, when the Trash can't take one */
+gboolean fonts_remove(Family *f, gboolean (*for_good)(gpointer data), gpointer data, char **err);
 /* Copy font files into your fonts; done(ok) when fontconfig knows them. *bad: those that weren't fonts. */
 void fonts_install(char **paths, void (*done)(gpointer data), gpointer data, char **bad);
 Family *fonts_preview_file(const char *path);  /* a file's fonts, not installed, to look at */

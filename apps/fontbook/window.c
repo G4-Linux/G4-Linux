@@ -334,6 +334,19 @@ static void on_toggle(GtkToggleButton *b, Win *w)
 		turn(w, gtk_toggle_button_get_active(b));
 }
 
+static gboolean ask_for_good(gpointer data)
+{
+	Win *w = data;
+	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
+					      GTK_BUTTONS_NONE, "“%s” can’t be put in the Trash. Delete it for good?", w->family->name);
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Its files can’t be brought back.");
+	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_ACCEPT, NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+	gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT;
+	gtk_widget_destroy(d);
+	return yes;
+}
+
 static void remove_family(Win *w)
 {
 	if (!w->family)
@@ -349,9 +362,11 @@ static void remove_family(Win *w)
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Its files go to the Trash. Documents that use it will show another font.");
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Remove", GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
-	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT) {
+	int r = gtk_dialog_run(GTK_DIALOG(d));
+	gtk_widget_hide(d);
+	if (r == GTK_RESPONSE_ACCEPT) {
 		char *err = NULL;
-		if (!fonts_remove(w->family, &err))
+		if (!fonts_remove(w->family, ask_for_good, w, &err) && err)
 			tell(w->win, "The font couldn\xe2\x80\x99t be removed", err);
 		g_free(err);
 	}

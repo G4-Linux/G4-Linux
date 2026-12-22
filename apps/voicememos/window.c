@@ -852,7 +852,20 @@ static void cmd_delete(void)
 	GError *e = NULL;
 	guint i = 0;
 	g_ptr_array_find(w.memos, w.cur, &i);
-	if (!memo_delete(w.cur, &e)) {
+	if (!memo_delete(w.cur, FALSE, &e)) {
+		/* (another disk, say) Never for good unasked. */
+		GtkWidget *d = gtk_message_dialog_new(w.win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING,
+						      GTK_BUTTONS_NONE, "“%s” can’t be put in the Trash. Delete it for good?", w.cur->name);
+		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "The recording can’t be brought back.");
+		gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Delete", GTK_RESPONSE_ACCEPT, NULL);
+		gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+		gboolean yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT;
+		gtk_widget_destroy(d);
+		g_clear_error(&e);
+		if (!yes)
+			return;
+	}
+	if (g_file_test(w.cur->path, G_FILE_TEST_EXISTS) && !memo_delete(w.cur, TRUE, &e)) {
 		tell("The recording couldn’t be deleted.", e ? e->message : NULL);
 		g_clear_error(&e);
 		return;
