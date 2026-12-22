@@ -58,7 +58,7 @@ g4_index_dir() {
 # in every size folder they have (and many names link to them): start-here and its KDE and
 # Whisker Menu names (the logo itself), computer and gnome-dev-computer (an iMac with it on
 # its chin), folder-apple, and the iPod mini. Each becomes a neutral one: G4 Linux's own mark
-# (files/, from branding/art/menu-g4.svg) for start-here, the laptop beside it for the
+# (files/, from branding/art/mark.svg) for start-here, the laptop beside it for the
 # computer, the plain folder, the iPod without the logo. Done before the symbolic icons are
 # pre-rendered, so their pictures come from these.
 g4_no_apple_logo() {

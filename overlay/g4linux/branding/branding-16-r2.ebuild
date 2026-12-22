@@ -40,7 +40,7 @@ src_install() {
 	insinto /usr/share/g4linux/sounds
 	doins sounds/welcome.wav
 	insinto /usr/share/g4linux/icons
-	doins art/icons/*.png art/menu-g4.png
+	doins art/icons/*.png
 	# The Dock's pictures, and G4 Linux's own wallpapers (a personal build
 	# adds the Mac's).
 	insinto /usr/share/g4linux/icons/apps
