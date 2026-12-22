@@ -6,7 +6,7 @@
 # helper (erase, restore, First Aid, burn, blank), then the app itself on a screen of its
 # own (erase, First Aid, restore, partition), with the swap before the click and again at every step the
 # app goes through after it, each beside the same thing without the swap, which must work.
-#   bin/forge run scripts/tests/isolate.sh --disks sudo scripts/tests/diskutil-identity.sh [helper|app|slow|image|eject|unclear|keys]
+#   bin/forge run scripts/tests/isolate.sh --disks sudo scripts/tests/diskutil-identity.sh [helper|app|slow|image|eject|unclear|keys|open]
 # ONLY=erase, firstaid, restore, add, delete, shrink or grow: that part of the app's. SHOTS=a folder for screenshots.
 # CFLAGS_EXTRA=-fsanitize=address: built with it.
 set -u
@@ -154,7 +154,7 @@ start_x() {
 	# (-noreset: a server starts afresh when its last program ends, and one started just then can lose its screen)
 	exec 3< <(exec Xvfb -displayfd 1 -screen 0 1024x768x24 -nolisten tcp -noreset 2>/dev/null); XPID=$!; local n; read -r n <&3
 	export DISPLAY=:$n HOME=$T/home XDG_RUNTIME_DIR=$T/run XDG_CONFIG_HOME=$T/home XDG_CACHE_HOME=$T/home NO_AT_BRIDGE=1
-	export G4_DISKUTIL_NO_UNIQUE=1 G4_DISKUTIL_TEST_STICKS=$S PATH=$T/bin:$PATH
+	export G4_DISKUTIL_NO_UNIQUE=1 G4_DISKUTIL_TEST_STICKS=$S PATH=$T/bin:$PATH DBUS_SESSION_BUS_ADDRESS=disabled:
 }
 # app DEVICE SHEET [STEP]: started with the sheet open. Nothing goes by the clock: its button
 # is pressed at press, and at STEP (a "reached" line of its log) it waits for go.
@@ -320,6 +320,21 @@ unclear_tests() {
 	away
 }
 
+# Started again with --select while it's open: the one that's open chooses that disk (not under a sheet).
+open_tests() {
+	echo "== --select, when it's open already"
+	systemctl start udisks2; [ -n "$XPID" ] || start_x
+	local bus b st; exec 4< <(exec dbus-daemon --session --nofork --print-address=1 2>/dev/null); bus=$!; read -r b <&4
+	again() { env -u G4_DISKUTIL_NO_UNIQUE DBUS_SESSION_BUS_ADDRESS=$b timeout 60 $T/src/g4-diskutil-test --select "$1" > $T/again.log 2>&1; st=$?; }
+	one() { quit_app; : > $T/app.log; env -u G4_DISKUTIL_NO_UNIQUE DBUS_SESSION_BUS_ADDRESS=$b G4_DISKUTIL_TEST_EVENTS=$EV $T/src/g4-diskutil-test "$@" >> $T/app.log 2>&1 & APP=$!; }
+	away; stick Chosen; plug Chosen; : > $T/script.log
+	one --select $D; until_log "selected $D\$"; again ${D}p1
+	[ $st = 0 ] && until_log "selected ${D}p1\$" && [ ! -s $T/again.log ] && alive && pass "--select with a volume: chosen in the one that's open, and the second start ends" || { fail "--select while open: $st, $(cat $T/again.log)"; times; }
+	one --select $D --sheet erase; until_log "sheet shown"; again ${D}p1
+	[ $st = 0 ] && until_log "busy: nothing selected" && ! grep -q "selected ${D}p1\$" $T/app.log && alive && pass "... but not under an open sheet" || { fail "--select under a sheet: $st"; times; }
+	away; exec 4<&-; kill $bus 2>/dev/null
+}
+
 # Escape cancels, and Return in a sheet that has just opened erases nothing.
 key_tests() {
 	echo "== the keyboard"
@@ -341,13 +356,14 @@ key_tests() {
 
 case "${1:-all}" in
 keys) key_tests ;;
+open) open_tests ;;
 slow) slow_tests ;;
 image) image_tests ;;
 eject) eject_tests ;;
 unclear) unclear_tests ;;
 helper) helper_tests ;;
 app) app_tests ;;
-*) helper_tests; app_tests; slow_tests; image_tests; eject_tests; unclear_tests; key_tests ;;
+*) helper_tests; app_tests; slow_tests; image_tests; eject_tests; unclear_tests; key_tests; open_tests ;;
 esac
 echo "== $ok passed, $bad failed${skipped:+, SOME SKIPPED}"
 [ $bad = 0 ] || exit 1

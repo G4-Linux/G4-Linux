@@ -5,6 +5,7 @@
  *
  * For tests and screenshots:
  *   --select DEVICE              choose /dev/sdb1 (or DEVICE#fs: a disk's own file system)
+ *                                (in the one that's open, if one is)
  *   --sheet NAME                 then open a task's sheet: erase, partition, firstaid, burn,
  *                                restore, info, newimage, newimage-folder, openimage
  *   --size WxH                   the window's size
@@ -158,6 +159,20 @@ static int write_icon(const char *file, int size)
 	return 0;
 }
 
+/* If Disk Utility is open, the one that's open chooses the disk: a second start only shows its window. */
+static void select_in_open_one(const char *device)
+{
+	g_autoptr(GDBusConnection) bus = g_getenv("G4_DISKUTIL_NO_UNIQUE") ? NULL : g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+	if (!bus)
+		return;
+	GVariantBuilder v;
+	g_variant_builder_init(&v, G_VARIANT_TYPE("av"));
+	g_variant_builder_add(&v, "v", g_variant_new_string(device));
+	g_autoptr(GVariant) r = g_dbus_connection_call_sync(bus, "org.g4linux.DiskUtility", "/org/g4linux/DiskUtility", "org.gtk.Actions",
+							    "Activate", g_variant_new("(sava{sv})", "select", &v, NULL), NULL,
+							    G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, NULL, NULL);
+}
+
 int main(int argc, char **argv)
 {
 	int n = 1;
@@ -181,6 +196,8 @@ int main(int argc, char **argv)
 			argv[n++] = argv[i];
 	}
 	argc = n;
+	if (select_dev)
+		select_in_open_one(select_dev);
 	g_set_application_name("Disk Utility");
 	g_set_prgname("g4-diskutil");
 	gdk_set_program_class("Disk Utility");

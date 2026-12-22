@@ -633,6 +633,7 @@ void window_select(const char *key)
 		select_key(key);
 	details_update();
 	update_tools();
+	test_trace("selected %s", window_selected() ? window_selected()->device : "nothing");
 }
 
 static void on_model_changed(gpointer u)
@@ -1148,6 +1149,16 @@ static void a_image_from_folder(GSimpleAction *a, GVariant *v, gpointer u)
 		new_image_start(NULL, TRUE);
 }
 
+/* From another start, with --select. (Not under a sheet: that is about the disk it names.) */
+static void a_select(GSimpleAction *a, GVariant *v, gpointer u)
+{
+	(void)a; (void)u;
+	if (win && !window_is_busy())
+		window_select(g_variant_get_string(v, NULL));
+	else
+		test_trace("busy: nothing selected");
+}
+
 static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_widget_destroy(win); }
 
 static const GActionEntry actions[] = {
@@ -1158,7 +1169,7 @@ static const GActionEntry actions[] = {
 	{"restore", a_tool, NULL, NULL, NULL, {0}}, {"burn", a_tool, NULL, NULL, NULL, {0}},
 	{"mount", a_tool, NULL, NULL, NULL, {0}}, {"eject", a_tool, NULL, NULL, NULL, {0}},
 	{"info", a_tool, NULL, NULL, NULL, {0}}, {"close", a_close, NULL, NULL, NULL, {0}},
-	{"quit", a_close, NULL, NULL, NULL, {0}},
+	{"quit", a_close, NULL, NULL, NULL, {0}}, {"select", a_select, "s", NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
