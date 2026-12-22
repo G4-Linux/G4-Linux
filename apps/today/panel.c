@@ -19,6 +19,7 @@
 #define FRAMES 6                /* the slide: 6 frames, 30 a second... */
 #define FRAME_MS 33
 #define SLIDE_MS (FRAMES * FRAME_MS)    /* ...and done in 0.2 s, however slow a frame */
+#define DRAW_WAIT_MS 1500               /* the slide in waits at most this long for the panel to be drawn */
 
 GtkApplication *app;
 gboolean keep_running;
@@ -33,6 +34,7 @@ static guint anim_id, tick_id;
 static int anim_step;
 static gboolean anim_out;
 static gint64 anim_from, anim_last, anim_gap;
+static gint64 anim_wait;                /* till then at most, the slide in waits for the panel's picture */
 static gboolean held;
 static GPtrArray *last_events, *last_rems;
 static int fetch_serial;
@@ -507,11 +509,12 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	cairo_rectangle(cr, 0, 0, 1, H);
 	cairo_fill(cr);
 	(void)W;
-	if (first_draw_pending && timing_from) {
+	if (first_draw_pending) {
 		first_draw_pending = FALSE;
 		/* (and the wall clock, for a test that asked from outside) */
-		g_printerr("g4-today: drawn %d ms after asking; at %" G_GINT64_FORMAT "\n",
-			   (int)((g_get_monotonic_time() - timing_from) / 1000), g_get_real_time());
+		if (timing_from)
+			g_printerr("g4-today: drawn %d ms after asking; at %" G_GINT64_FORMAT "\n",
+				   (int)((g_get_monotonic_time() - timing_from) / 1000), g_get_real_time());
 	}
 	return FALSE;
 }
@@ -577,11 +580,17 @@ static void gone(void)
 }
 
 /* Each frame puts it where it should be by now, so a slow frame (a busy G4) shortens
- * the slide rather than lengthening it. */
+ * the slide rather than lengthening it.
+ *
+ * In, it begins once the panel is drawn, not before: its window waits beside the screen,
+ * where X has nothing to fill it with, and on a G4, where drawing it takes up to half a
+ * second, it came in showing whatever the graphics memory held. */
 static gboolean slide(gpointer u)
 {
 	(void)u;
 	gint64 now = g_get_monotonic_time();
+	if (!anim_out && first_draw_pending && now < anim_wait)
+		return G_SOURCE_CONTINUE;
 	if (!anim_step)
 		anim_from = anim_last = now - FRAME_MS * 1000;
 	anim_step++;
@@ -654,6 +663,7 @@ void panel_show(void)
 	gtk_window_present(GTK_WINDOW(win));
 	anim_step = 0;
 	anim_out = FALSE;
+	anim_wait = g_get_monotonic_time() + DRAW_WAIT_MS * 1000;
 	if (animate)
 		anim_id = g_timeout_add(FRAME_MS, slide, NULL);
 	tick_id = g_timeout_add_seconds(30, minute_tick, NULL);
