@@ -1762,6 +1762,7 @@ void setup_account_sheet(GtkWindow *parent)
 	s->signin = gtk_dialog_add_button(GTK_DIALOG(s->dlg), _("Sign In"), 1);
 	gtk_dialog_set_default_response(GTK_DIALOG(s->dlg), 2);
 	g_signal_connect(s->dlg, "response", G_CALLBACK(on_setup_response), s);
+	g_signal_connect(s->dlg, "delete-event", G_CALLBACK(gtk_true), NULL);   /* (Esc: the response closes it, or not) */
 	gtk_widget_show_all(s->dlg);
 	gtk_widget_hide(s->manual);
 	gtk_widget_hide(s->signin);

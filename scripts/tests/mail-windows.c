@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <glib-unix.h>
 
 int mail_main(int argc, char **argv);       /* (main.c, built with -Dmain=mail_main) */
 
@@ -462,6 +465,97 @@ static int s_twice(int n)
 	return DONE;
 }
 
+/* A server that takes the call and says nothing. */
+static int silent_port(int *fd)
+{
+	struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr = {htonl(INADDR_LOOPBACK)}};
+	socklen_t n = sizeof a;
+	*fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (bind(*fd, (void *)&a, sizeof a) || listen(*fd, 4) || getsockname(*fd, (void *)&a, &n))
+		g_error("no server of its own");
+	return ntohs(a.sin_port);
+}
+
+/* (a grid's entries come last to first) */
+static void fill(GtkWidget *w, const char *const *t)
+{
+	GPtrArray *all = all_in(w);
+	for (guint i = 0; i < all->len && *t; i++)
+		if (GTK_IS_ENTRY(all->pdata[i]))
+			gtk_entry_set_text(all->pdata[i], *t++);
+	g_ptr_array_free(all, TRUE);
+}
+
+/* The Add Account sheet closed (Esc) while Mail is signing in. */
+static int s_setup(int n)
+{
+	static int fd, waited;
+	static char port[8];
+	static GtkWidget *d;
+	switch (n) {
+	case 0:
+		g_snprintf(port, sizeof port, "%d", silent_port(&fd));
+		setup_account_sheet(main_window);
+		return 1;
+	case 1: {
+		if (!(d = sheet()))
+			return 1;
+		GPtrArray *all = all_in(d);
+		GtkWidget *other = NULL;
+		for (guint i = 0; i < all->len; i++)
+			if (GTK_IS_LIST_BOX_ROW(all->pdata[i]))
+				other = all->pdata[i];
+		gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(other)), GTK_LIST_BOX_ROW(other));
+		g_ptr_array_free(all, TRUE);
+		gtk_dialog_response(GTK_DIALOG(d), 2);
+		fill(d, (const char *const[]){"not a real one", "ana@localhost", "Ana", NULL});
+		gtk_dialog_response(GTK_DIALOG(d), 1);
+		return 2;
+	}
+	case 2:
+		/* (nobody knows localhost's servers: it asks for them) */
+		if (!says(d, "Incoming (IMAP)") || !gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)))
+			return 2;
+		fill(d, (const char *const[]){"not a real one", "ana@localhost", "Ana", "ana", "1", "127.0.0.1", "ana", port, "127.0.0.1", NULL});
+		gtk_dialog_response(GTK_DIALOG(d), 1);
+		return 3;
+	case 3:
+		if (++waited < 10)
+			return 3;
+		if (g_getenv("SHOW")) {
+			GPtrArray *all = all_in(d);
+			for (guint i = 0; i < all->len; i++) {
+				if (GTK_IS_LABEL(all->pdata[i]) && gtk_widget_is_visible(all->pdata[i]))
+					printf("    [%s]\n", gtk_label_get_text(all->pdata[i]));
+				if (GTK_IS_ENTRY(all->pdata[i]))
+					printf("    <%s>%s\n", gtk_entry_get_text(all->pdata[i]), gtk_widget_is_visible(all->pdata[i]) ? "" : " hidden");
+			}
+		}
+		check(!gtk_widget_get_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), 1)), "signing in to a server that says nothing");
+		gtk_window_close(GTK_WINDOW(d));
+		return 4;
+	case 4:
+		if (++waited < 20)
+			return 4;
+		g_unix_set_fd_nonblocking(fd, TRUE, NULL);
+		check(close(accept(fd, NULL, NULL)) == 0, "the server hangs up");
+		return 5;
+	case 5:
+		if (++waited < 50)
+			return 5;
+		check(sheet() == d && says(d, "Incoming (IMAP)"), "closing the sheet waits for the answer: it's still there, to try again");
+		if (sheet() != d)
+			return DONE;
+		gtk_window_close(GTK_WINDOW(d));
+		return 6;
+	case 6:
+		if (sheet() && ++waited < 70)
+			return 6;
+		check(!sheet(), "then it closes");
+	}
+	return DONE;
+}
+
 static const struct {
 	const char *name;
 	int (*go)(int step);
@@ -473,6 +567,7 @@ static const struct {
 	{"restyle", s_restyle, NULL},
 	{"signature", s_signature, NULL},
 	{"twice", s_twice, NULL},
+	{"setup", s_setup, NULL},
 };
 static guint now;
 
