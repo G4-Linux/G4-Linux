@@ -299,8 +299,8 @@ without asking.
   or exFAT, and Backups needs Linux's own format, ext4. Copy what you want to keep somewhere else, then
   let Disk Utility erase the drive.
 - When the disk is full the oldest backups make way for new ones, never the only one.
-- Backups wait while a laptop runs on its battery. Caches and the Trash are left out, and **Leave Out**
-  adds folders of yours.
+- Backups wait while a laptop runs on its battery. Caches and the Trash are left out, and **Leave Out
+  Folders…**, in the File menu, adds folders of yours.
 - After a new install, the Setup Assistant can bring your files in from a backup, or from a home folder
   you copied to a disk by hand.
 - The backups aren't encrypted: anyone who has the disk can read them.
