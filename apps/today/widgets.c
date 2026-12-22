@@ -577,7 +577,7 @@ static char *rems_key(GPtrArray *a)
 	GString *k = g_string_new("");
 	for (guint i = 0; a && i < a->len; i++) {
 		TReminder *r = a->pdata[i];
-		g_string_append_printf(k, "%s,%" G_GINT64_FORMAT ",%d,%d;", r->title, r->due, r->late, r->done);
+		g_string_append_printf(k, "%s,%s,%" G_GINT64_FORMAT ",%d,%d;", r->path, r->title, r->due, r->late, r->done);
 	}
 	return g_string_free(k, FALSE);
 }
