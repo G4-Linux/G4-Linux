@@ -4,6 +4,7 @@ Name=Install G4 Linux
 Comment=Install G4 Linux on this Mac's disk
 Exec=g4-installer
 Icon=g4-install
+StartupWMClass=G4-installer
 Terminal=false
 NoDisplay=true
 Categories=System;
