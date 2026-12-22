@@ -1039,9 +1039,10 @@ void partition_start(const Item *it)
 	p->disk_name = g_strdup(d->name);
 	g_autofree char *title = g_strdup_printf("Partition “%s”", d->name);
 	g_autofree char *size = fmt_size(d->size);
-	g_autofree char *text = g_strdup_printf("Add, resize or delete the volumes on this %s disk (%s). Each change is made "
+	g_autofree char *text = g_strdup_printf("Add, resize or delete the volumes on this %s%sdisk (%s). Each change is made "
 						"when you click its button; Disk Utility asks first before anything is erased.%s",
-						table_name(d->table), size, d->media == MEDIA_CARD ? " Leave the card in until you're done." : "");
+						d->table ? table_name(d->table) : "", d->table ? " " : "", size,
+						d->media == MEDIA_CARD ? " Leave the card in until you're done." : "");
 	Sheet *s = sheet_new(it, title, text);
 	p->sheet = s;
 	GtkWidget *body = sheet_body(s);

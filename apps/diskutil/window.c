@@ -24,6 +24,8 @@ static GtkWidget *details, *empty, *hdr_icon, *hdr_title, *hdr_sub, *hdr_sub2, *
 	*notice_label, *grid_box, *cell_key[8], *cell_val[8];
 static GdkPixbuf *eject_px;
 static char *selected_key;
+static char *asked_key;         /* a disk asked for that isn't listed yet: just plugged in */
+static gint64 asked_at;
 static gboolean busy, filling;
 
 GtkWindow *main_window(void) { return GTK_WINDOW(win); }
@@ -588,8 +590,11 @@ static void sidebar_fill(void)
 		}
 	}
 	gtk_tree_view_expand_all(GTK_TREE_VIEW(tree));
-	/* The same one as before, if it's still there; else its disk; else the first. */
-	const char *want = selected_key;
+	/* The one asked for (--select), once it's come; else the same one as before, if it's still there; else its disk;
+	 * else the first. (After a minute it isn't waited for any more: another disk could get its name.) */
+	if (asked_key && g_get_monotonic_time() - asked_at > 60 * G_USEC_PER_SEC)
+		g_clear_pointer(&asked_key, g_free);
+	const char *want = asked_key && !window_is_busy() && model_find(asked_key) ? asked_key : selected_key;
 	g_autofree char *disk_key = NULL;
 	if (want && !model_find(want) && strchr(want, '/')) {
 		/* /dev/sdb1 gone (erased): its disk, /dev/sdb */
@@ -605,7 +610,11 @@ static void sidebar_fill(void)
 		want = first;
 	g_autofree char *keep = g_strdup(want);
 	filling = FALSE;
+	char *wait = g_strcmp0(keep, asked_key) ? g_steal_pointer(&asked_key) : NULL;   /* (not here yet) */
+	if (asked_key)
+		test_trace("come: %s", keep);
 	select_key(keep);
+	asked_key = wait;
 	g_free(first);
 }
 
@@ -618,6 +627,7 @@ static void on_selection(GtkTreeSelection *sel, gpointer u)
 	GtkTreeIter i;
 	g_free(selected_key);
 	selected_key = NULL;
+	g_clear_pointer(&asked_key, g_free);          /* (somebody's own choice: it stays) */
 	if (gtk_tree_selection_get_selected(sel, &m, &i))
 		gtk_tree_model_get(m, &i, COL_KEY, &selected_key, -1);
 	details_update();
@@ -627,11 +637,16 @@ static void on_selection(GtkTreeSelection *sel, gpointer u)
 void window_select(const char *key)
 {
 	g_free(selected_key);
+	g_free(asked_key);
 	selected_key = g_strdup(key);
+	asked_key = g_strdup(key);
+	asked_at = g_get_monotonic_time();
 	/* Not in the sidebar yet (udisks hasn't said)? It's chosen when it comes. */
 	GtkTreeIter i;
-	if (find_key(GTK_TREE_MODEL(store), NULL, key, &i))
+	if (find_key(GTK_TREE_MODEL(store), NULL, key, &i)) {
 		select_key(key);
+		g_clear_pointer(&asked_key, g_free);
+	}
 	details_update();
 	update_tools();
 	test_trace("selected %s", window_selected() ? window_selected()->device : "nothing");
