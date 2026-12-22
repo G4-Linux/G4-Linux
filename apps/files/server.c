@@ -111,7 +111,7 @@ static gboolean smb_ready(void)
 static gboolean smb_in_store(void)
 {
 	g_autofree char *mine = g_build_filename(g_get_user_cache_dir(), "g4linux", "store.conf", NULL);
-	const char *paths[] = {mine, "/usr/share/g4linux/store.conf"};
+	const char *paths[] = {mine, "/usr/share/g4linux/shell/store.conf"};
 	for (guint i = 0; i < G_N_ELEMENTS(paths); i++) {
 		g_autofree char *text = NULL;
 		if (g_file_get_contents(paths[i], &text, NULL, NULL) && strstr(text, SMB_PACKAGE))
