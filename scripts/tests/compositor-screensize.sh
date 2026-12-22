@@ -21,7 +21,7 @@ gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x1
 gcc -O2 -o $T/screentruth scripts/tests/screentruth.c -lX11 || exit 2
 gcc -O2 -o $T/setroot scripts/tests/setroot.c $(pkg-config --cflags --libs cairo-xlib x11) || exit 2
 cp -r apps/wm/. $T/wm/; (cd $T/wm && make g4-wm >/dev/null 2>&1) || exit 2
-W=$BR/usr/share/g4linux/wallpapers/AltiVec.jpg
+W=branding/art/wallpapers/g4/AltiVec.jpg
 convert "$W" -resize 1024x768! $T/w1024.png; convert "$W" -resize 800x600! $T/w800.png
 export HOME=$T/home
 V=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { V=$n; break; }; done

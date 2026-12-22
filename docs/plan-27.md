@@ -53,71 +53,71 @@ Versions from now on, as the Mac does them: one big release a year named for it 
 
 ## 2a. The direction: modern and useful (the user's call, 17 December)
 
-G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can manage today, with our own artwork and words throughout.
+G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can manage, with our own artwork and words throughout.
 
-**The look (Minerale, in the modern layout)**
+**The look (Minerale)**
 - Title bars unified with toolbars, flat and light grey.
 - Translucent sidebars (the frosted glass we already draw).
 - Large, soft window shadows.
-- Light and Dark appearance, plus Auto, with an accent colour (the Mac's eight).
-- Inter for San Francisco.
-- WhiteSur's flat icons.
-- The Dock: the modern Mac's is our Modern style. Classic stays as the owner's choice.
+- Light and Dark appearance, plus Auto, with a choice of eight accent colours.
+- Inter for all text.
+- Flat icons.
+- The Dock: Modern is the usual style. Classic stays as the owner's choice.
 
 **The shell**
 
 | What | In G4 Linux 27 |
 |---|---|
-| Notification Center with Today widgets | Our notifications get a Today view: date, calendar, weather, stocks, world clock, Night Shift and Do Not Disturb. Replaces the Dashboard idea. |
-| Mission Control with the Spaces bar | All Windows plus a bar of workspaces along the top, with thumbnails and + to add one. |
+| Notifications and Today | Our notifications get a Today view: date, calendar, weather, world clock, Night Shift and Do Not Disturb. |
+| All Windows | With a bar of workspaces along the top, with thumbnails and + to add one. |
 | Launchpad | A full-screen grid of programs, with folders and pages. |
-| Spotlight (the bar) | Search: done |
-| Command-Tab switcher, Force Quit window, Fast User Switching | Command-Tab and Force Quit done in g4-wm; Fast User Switching not in Tasman |
-| Split View, full-screen apps | Snapping in g4-wm: done |
-| Screenshot toolbar with screen recording | Done, with the microphone (the owner's ask) |
+| Search | Done |
+| Switching programs and people | Command-Tab and Force Quit done in g4-wm; changing users without logging out not in Tasman |
+| Windows side by side, full screen | Snapping in g4-wm: done |
+| Screenshots and screen recording | Done, with the microphone (the owner's ask) |
 
-**The menu bar, to redo as the modern Mac's** (the owner, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
+**The menu bar** (the owner, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
 
 **Games and full screen** (the owner, 17 December; low priority): a game going full screen (SDL's mode switch, Chromium B.S.U. to 800x600) left the desktop broken until the screen was set back to 1024x768. To do:
 - the desktop (g4-shell, g4-wm, the compositor) follows screen-size changes and restores itself;
 - games that ask to change mode get the desktop's size instead (SDL's fullscreen-desktop, via SDL_VIDEO_X11_XRANDR=0 or our own default);
 - the compositor stands aside for windows that set _NET_WM_BYPASS_COMPOSITOR, as SDL games do, not only full-screen ones. Windowed, the game ran at ~20 fps with the processor 71% idle: the extra full-screen pass per frame is what the GeForce FX can't spare.
 
-**Apps that make sense on a G4**
+**Programs that make sense on a G4**
 
 | What | In G4 Linux 27 |
 |---|---|
-| Finder (Gallery view, tags, tabs) | Files: add Gallery, tags and tabs |
-| Music, Podcasts | Music, with a Podcasts section (RSS) |
-| TV, QuickTime | A Videos library and a simple player over mpv |
-| Preview | Pictures, plus PDF (MuPDF) and Markup |
-| TextEdit | Text |
+| Files | Add a gallery view, tags and tabs |
+| Music and podcasts | Music, and Podcasts (RSS) |
+| Videos | A library and a simple player over mpv |
+| Pictures and PDFs | Pictures, plus PDF (MuPDF) and drawing on them |
+| Text | Done |
 | Notes, Reminders, Stickies, Voice Memos | New, local first |
 | Calendar, Contacts | New, local plus CalDAV/CardDAV |
 | Mail | Done |
 | Books | An EPUB reader (light) |
 | Photos | Light albums over Pictures |
 | Calculator, Activity Monitor, Disk Utility | Done |
-| Chess, Dictionary, Font Book, Console | Dictionary, Font Book and Console done; Chess not in Tasman |
-| Keychain Access | Passwords, on G4 Linux's own login keychain (OpenSSL and SQLite, no libsecret): done |
-| System Preferences | System Settings: done |
+| Dictionary, Font Book, Console | Done |
+| Passwords | On G4 Linux's own login keychain (OpenSSL and SQLite, no libsecret): done |
+| System Settings | Done |
 
-**Left out (no G4 can do them, or they need Apple's services):** Maps, News, Stocks as an app, FaceTime, Photo Booth, Siri, Find My, Screen Time, Sidecar, Touch ID, Automator, Time Machine and Front Row.
+**Left out (no G4 can do them, or they need somebody's service):** news, stocks, video calls, a talking assistant, finding lost devices, limits on screen time, a second screen over Wi-Fi, fingerprints, and automation.
 
-## 2b. Everything Leopard had (the user's call: all of it but Front Row and Time Machine)
+## 2b. The everyday programs (the user's call: the whole set)
 
 | Work | Status | Notes |
 |---|---|---|
 | Screenshots | done | In g4-shell (capture.h), with recording and the microphone. Cmd+Shift+3 (the screen), Cmd+Shift+4 (a region, or Space for a window), Cmd+Shift+5 (options); a camera sound, files on the Desktop named by date, a floating thumbnail. In g4-shell. |
-| Spotlight | done | Search (search.h), with Dictionary definitions. Cmd+Space: programs, files (names, searched as you type, no nightly indexer), settings panes, quick sums and conversions, the web. In g4-shell. |
-| Stacks in the Dock | done | stacks.h. Downloads and Documents (and any folder dropped on the Dock) fanning out or as a grid, as Leopard's. In g4-shell. |
+| Search | done | search.h, with Dictionary definitions. Cmd+Space: programs, files (names, searched as you type, no nightly indexer), settings panes, quick sums and conversions, the web. In g4-shell. |
+| Stacks in the Dock | done | stacks.h. Downloads and Documents (and any folder dropped on the Dock) fanning out or as a grid. In g4-shell. |
 | Disk Utility | done | apps/diskutil. Erase and format (FAT32, exFAT, HFS+, ext4), partition, check, eject; burn an ISO to CD or DVD at a chosen (slow) speed; make a USB start-up stick from an ISO. Through udisks and a narrow helper. |
 | Activity Monitor | done | apps/activity. Every process: CPU, memory, energy, disk and network; Force Quit; graphs. |
 | Calculator | done | apps/calculator. Basic, scientific and programmer, with a paper tape. |
 | Archive Utility | planned | Open and make .zip, .tar(.gz/.xz/.bz2), .7z, .sit and .sitx (old Mac files), .dmg where possible. |
 | Mail | done | apps/mail; WebKit only for HTML messages (dfbc4ed); passwords in the keychain. IMAP and SMTP (TLS), a light G4 Linux client: three panes, threads, search, attachments opened in our apps. |
 | Calendar and Contacts | done | apps/calendar, apps/contacts, apps/dav. Local, with CalDAV and CardDAV (iCloud, Fastmail, Google): month, week and day; people with pictures. |
-| Dashboard and Stickies | done | Today panel (apps/today) in place of Dashboard; apps/stickies. Widgets over a dimmed desktop on a key (clock, weather, calculator, dictionary, unit converter), and Stickies notes. |
+| Today and Stickies | done | The Today panel (apps/today): clock, calendar, weather; apps/stickies. |
 | Printing and Bluetooth | in progress | The owner (18 December): essential for a real OS, so both are in Tasman. Printing: CUPS with driverless printing (IPP Everywhere, AirPrint), rendering through MuPDF, a Printers & Scanners pane, File > Print in our apps. Bluetooth: BlueZ with bluez-alsa (ALSA, no sound server), a Bluetooth pane and menu-bar item, mice, keyboards and headphones. |
 
 ## 3. Polish what 2026.12.5 brought

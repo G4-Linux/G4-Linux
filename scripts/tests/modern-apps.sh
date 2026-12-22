@@ -3,12 +3,11 @@
 # The system apps in the modern layout, on headless screens in the forge VM (x86-64):
 # each app built from this tree, G4 Linux's window manager, the theme from this tree
 # (branding/desktop/theme, as G4), the build root's icons and Inter, Light or Dark, at
-# 1024x768 (:240) or 1280x854 (:241), screenshots beside the reference in out/modern/APP/.
+# 1024x768 (:240) or 1280x854 (:241), screenshots in out/modern/APP/.
 #   scripts/tests/modern-apps.sh build APP...      compile apps/APP (and g4-wm, vmshot)
 #   scripts/tests/modern-apps.sh screen            start the screen and g4-wm (once per size)
 #   scripts/tests/modern-apps.sh run APP [ARGS]    start apps/APP's program on the screen
 #   scripts/tests/modern-apps.sh shot APP NAME     screenshot -> out/modern/APP/NAME.png
-#   scripts/tests/modern-apps.sh side APP NAME REF the shot beside a reference -> NAME-vs.png
 #   scripts/tests/modern-apps.sh x CMD...          run a command with the test's environment
 #   scripts/tests/modern-apps.sh stop [APP]        stop APP (or every app this started)
 # Environment: SIZE=1024 (default) or 1280; LOOK=light (default) or dark.
@@ -89,12 +88,6 @@ shot)
 	mkdir -p $REPO/out/modern/$2
 	[ -z "${KEEP_POINTER:-}" ] && xdotool mousemove 1 ${GEOM#*x} && sleep .3
 	$T/vmshot $REPO/out/modern/$2/$3.png ${4:-} ${5:-} ${6:-} ${7:-} && echo "out/modern/$2/$3.png" ;;
-side)
-	# ours on the left, the reference on the right, both scaled to the same height
-	o=$REPO/out/modern/$2/$3.png; r=$REPO/out/reference/$4
-	convert "$o" -resize x768 /tmp/g4mod-o.png && convert "$r" -resize x768 /tmp/g4mod-r.png &&
-	montage /tmp/g4mod-o.png /tmp/g4mod-r.png -tile 2x1 -geometry +8+8 -background '#808080' $REPO/out/modern/$2/$3-vs.png &&
-	echo "out/modern/$2/$3-vs.png" ;;
 x)
 	shift; "$@" ;;
 stop)
@@ -102,5 +95,5 @@ stop)
 log)
 	cat $T/$2.log ;;
 *)
-	sed -n '3,15p' "$0" ;;
+	sed -n '3,14p' "$0" ;;
 esac
