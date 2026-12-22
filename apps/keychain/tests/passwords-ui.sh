@@ -23,7 +23,7 @@ export DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/u27/bus) DISPLAY=:83
 # the apps' own names for their accounts, and a keychain with one of each kind
 H=$T/home; mkdir -p $H/.config/g4linux/mail
 printf '[account acct1]\nDescription=Work\nEmail=aroha@example.co.nz\n' > $H/.config/g4linux/mail/accounts.conf
-printf '[icloud-1a2b3c]\nname=iCloud\nuser=aroha@example.nz\n' > $H/.config/g4linux/accounts.ini
+printf '[icloud-1a2b3c]\nname=iCloud\nuser=kiri@example.nz\n' > $H/.config/g4linux/accounts.ini
 # (the tree's own G4 theme first: its gtk-dark.css is what G4:dark names)
 mkdir -p $T/share/themes/G4 && cp -a $REPO/branding/desktop/theme/. $T/share/themes/G4/
 E="env HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share XDG_RUNTIME_DIR=$T/run LANG=en_NZ.UTF-8 XDG_DATA_DIRS=$T/share:$HOME/work/buildroot-ppc/usr/share:/usr/share GTK_THEME=G4 NO_AT_BRIDGE=1"
