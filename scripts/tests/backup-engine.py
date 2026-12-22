@@ -3577,6 +3577,102 @@ def t_joined():
     ok(r.st == 1 and not os.path.exists(new + "/Back"), "it can't look in aroha's backups, now or later", (r.st, r.out, r.err))
 
 
+# Names at the top of a home folder that a list of files could take for something else: a remark, an option, a rule, the end of a line
+LISTED = (b"#todo.txt", b";old", b"#Attic/in it.txt", b"; and so on/deeper/x", b" before", b"after ", b"-rf", b"--delete", b"- no", b"+ yes", b"!", b"*", b"[a]", b"?",
+          b"new\nline", b"#new\n#line", b"a\rb", b"\r", b"\\#043x", b"~", b"host:x", b"%n", b"'\"", b"\x01\xff")
+
+
+def t_listed():
+    """What has to be copied again is named in a list, and in that list a # or ; can be the start of a remark"""
+    a, b = fresh_homes(4)
+    top = os.fsencode(a) + b"/"
+    for i, n in enumerate(LISTED):
+        put(top + n, rnd.randbytes(5000 + i))
+    g4("setup", new_disk(300))
+    g4("run")
+    s = snaps()[-1]
+    with mounted(False):
+        for n in LISTED:
+            flip(os.fsencode("%s/%s/home/aroha/" % (mac(), s)) + n, 99)
+    r = g4("verify")
+    ok(r.st == 7 and len(re.findall("^damaged ", r.out, re.M)) == len(LISTED), "a bit has turned in %d files with odd names: each is found" % len(LISTED), r.out)
+    r = g4("run")
+    ok(r.st == 0 and state()["problems"] == "0", "the next backup copies them again", (r.st, r.err, g4("problems").out))
+    same_as_backup(a, "aroha", snaps()[-1], "and has every one of them")
+    log = a + "/#Attic/log"
+    put(log, b"00000001" * 8192 * 640)          # (40 MB)
+    p = racer("rewrite", log, "640", "once", uid=A)
+    r = g4("run")
+    wrote = p.communicate()[0]
+    with mounted():
+        whole, seen = one_piece("%s/%s/home/aroha/#Attic/log" % (mac(), snaps()[-1]))
+    ok("wrote 2" in wrote and r.st == 0 and whole and seen == {b"00000002"}, "one that's written to as it's copied is copied again too", (wrote, r.st, seen))
+    # brought into a new account: the copies are read back, and one that isn't right is taken away and copied again
+    u = new_disk(300)
+    os.makedirs(MNT, exist_ok=True)
+    sh("mount", DEV, MNT)
+    want = old_home(MNT + "/hana")
+    for i, n in enumerate(LISTED):
+        want[os.fsdecode(n)] = d = rnd.randbytes(5000 + i)
+        put(os.fsencode(MNT + "/hana/") + n, d, 0)
+    want["Pictures/film.mov"] = d = rnd.randbytes(60 << 20)
+    put(MNT + "/hana/Pictures/film.mov", d, 0)
+    os.chmod(MNT + "/hana", 0o777)
+    sh("umount", MNT)
+    put(ROOT + "/etc/g4linux/setup-pending", b"", 0)
+
+    def spoiled(names):
+        """An import, and each of these copies spoiled after it's written and before it's read back"""
+        home = os.fsencode(account("hemi", 1007)) + b"/"
+        p = subprocess.Popen(["strace", "-f", "-qq", "-o", "/dev/null", "-e", "inject=syncfs:delay_enter=3000000:when=1", ENGINE, "import", "copy", u, "hana", "hemi"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"PATH": os.environ["PATH"], "ASAN_OPTIONS": "detect_leaks=0"})
+        end = time.time() + 60
+        while time.time() < end and not all(os.path.exists(home + os.fsencode(n)) for n in want):
+            time.sleep(.01)
+        time.sleep(.3)
+        for n in names:
+            flip(home + n, 99)
+        return p
+    p = spoiled(LISTED)
+    out, err = p.communicate(timeout=120)
+    ok(p.returncode == 0 and b"lost 0\n" in out, "brought into a new account, and all of those spoiled on the way", (p.returncode, out[-300:], err))
+    check_copy(HOMES + "/hemi", want, 1007, "they're copied again, every one")
+    # and if that second copy breaks off
+    p = spoiled([b"Pictures/film.mov"])
+    for l in p.stdout:
+        if l == b"checking\n":
+            break
+    hit = under_way(p, HOMES + "/hemi/Pictures", "film.mov")
+    signal_all(hit, signal.SIGKILL)
+    out, err = p.communicate(timeout=120)
+    ok(hit and p.returncode not in (0, 3), "the second copy breaks off: it isn't said that everything's here", (hit, p.returncode, out[-300:], err))
+    ok(stat.S_IMODE(os.stat(HOMES + "/hemi").st_mode) == 0o750, "and the home folder isn't left with the other disk's permissions", oct(os.stat(HOMES + "/hemi").st_mode))
+    r = g4("import", "copy", u, "hana", "hemi")
+    ok(r.st == 0, "once more finishes it", (r.st, r.out[-300:], r.err))
+    check_copy(HOMES + "/hemi", want, 1007, "and it's all there")
+
+
+def under_way(p, folder, name, but=""):
+    """Waits until an import's rsync is at this file, by its half copy's name (.NAME.a1B2c3; not BUT), and stops it there. (its processes)"""
+    end = time.time() + 60
+    while time.time() < end and p.poll() is None:
+        kids = [x for x in children(p.pid) if comm(x) == "rsync"]
+        signal_all(kids, signal.SIGSTOP)
+        if kids and os.path.isdir(folder) and any(re.match(r"\.%s\.\w{6}$" % re.escape(name), x) and x != but for x in os.listdir(folder)):
+            return kids
+        signal_all(kids, signal.SIGCONT)
+        time.sleep(.001)
+    return []
+
+
+def comm(pid):
+    try:
+        with open("/proc/%d/comm" % pid) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 TESTS = [n[2:] for n in list(globals()) if n.startswith("t_")]
 if __name__ == "__main__" and sys.argv[1:2] == ["--race"]:
     race(*sys.argv[2:])

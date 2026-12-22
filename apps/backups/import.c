@@ -561,6 +561,31 @@ static void import_args(Strs *a, const Origin *o, int own_face)
 		strs_add(a, "--exclude=/.face"); /* (a picture was just chosen) */
 }
 
+/* rsync has ended, with R: 0 if all that can come has, or the exit status to stop with */
+static int copied(const Origin *o, int home, mode_t mode, FILE *sums, int r, int full)
+{
+	/* The folder itself keeps to what a new account's has, whatever the disk's said. */
+	if (fchmod(home, mode))
+		say("the home folder's own permissions: %s", strerror(errno));
+	if (r < 0)
+		return -r;
+	if (!disk_reads(&o->disk)) {
+		complain("The disk was disconnected before everything was brought.");
+		return X_NODISK;
+	}
+	if (!full && (syncfs(home) || fflush(sums) || ferror(sums)))
+		full = errno == ENOSPC;
+	if (full) {
+		complain("There isn't enough room on this Mac's disk.");
+		return X_FULL;
+	}
+	if (r && r != 23 && r != 24) {
+		complain("The files couldn't be brought (rsync %d).", r);
+		return X_FAIL;
+	}
+	return 0;
+}
+
 /* The copying itself, as P. An exit status. */
 static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode, int own_face)
 {
@@ -581,25 +606,8 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 	strs_add(&a, "./");
 	strs_add(&a, "%s/", p->pw_dir);
 	r = rsync_run(a.v, -1, "", sums, &problems, &full);
-	/* The folder itself keeps to what a new account's has, whatever the disk's said. */
-	if (fchmod(home, mode))
-		say("the home folder's own permissions: %s", strerror(errno));
-	if (r < 0)
-		return -r;
-	if (!disk_reads(&o->disk)) {
-		complain("The disk was disconnected before everything was brought.");
-		return X_NODISK;
-	}
-	if (!full && (syncfs(home) || fflush(sums) || ferror(sums)))
-		full = errno == ENOSPC;
-	if (full) {
-		complain("There isn't enough room on this Mac's disk.");
-		return X_FULL;
-	}
-	if (r && r != 23 && r != 24) {
-		complain("The files couldn't be brought (rsync %d).", r);
-		return X_FAIL;
-	}
+	if ((r = copied(o, home, mode, sums, r, full)))
+		return r;
 
 	/* Read back what's now on the Mac's disk. What isn't right is copied once more. */
 	puts("checking");
@@ -618,7 +626,8 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 		int in = memfd_create("again", MFD_CLOEXEC);
 		for (int i = 0; i < bad.n; i++) {
 			unlinkat(home, bad.v[i], 0);
-			if (write_all(in, bad.v[i], strlen(bad.v[i]) + 1))
+			/* ("./": rsync takes a line that begins with # or ; for a remark, --from0 or not) */
+			if (write_all(in, "./", 2) || write_all(in, bad.v[i], strlen(bad.v[i]) + 1))
 				return X_FAIL;
 		}
 		lseek(in, 0, SEEK_SET);
@@ -627,9 +636,9 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 		strs_add(&b, "--files-from=-");
 		strs_add(&b, "./");
 		strs_add(&b, "%s/", p->pw_dir);
-		if ((r = rsync_run(b.v, in, "", NULL, &problems, &full)) < 0)
-			return -r;
-		syncfs(home);
+		r = rsync_run(b.v, in, "", NULL, &problems, &full);
+		if ((r = copied(o, home, mode, sums, r, full)))
+			return r;
 	}
 	char *src = xasprintf("/proc/self/fd/%d/.", o->from);
 	Strs shut = {0};

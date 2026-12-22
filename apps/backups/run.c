@@ -1397,7 +1397,8 @@ static int copy_again(const Job *j, const char *dir, int fd, const Strs *which, 
 			if (!strncmp(which->v[k], j->src[i].to, pre)) {
 				if (wrong)
 					unlinkat(fd, which->v[k], 0);
-				if (write_all(list, which->v[k] + pre, strlen(which->v[k] + pre) + 1))
+				/* ("./": rsync takes a line that begins with # or ; for a remark, --from0 or not) */
+				if (write_all(list, "./", 2) || write_all(list, which->v[k] + pre, strlen(which->v[k] + pre) + 1))
 					r = X_FAIL;
 				n++;
 			}
