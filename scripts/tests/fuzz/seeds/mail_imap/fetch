@@ -1,0 +1,8 @@
+* 1 FETCH (UID 7 FLAGS (\Seen $Junk) INTERNALDATE "15-Dec-2026 13:45:00 +1300" RFC822.SIZE 1234 ENVELOPE ("Tue, 15 Dec 2026 13:45:00 +1300" "=?utf-8?Q?hi?=" (("Ana" NIL "ana" "example.org")) NIL NIL ((NIL NIL "bo" "example.org")("x" NIL {3}
+a b "e")) NIL NIL "<0@x>" "<1@x>") BODYSTRUCTURE ((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 10 1 NIL NIL NIL)("TEXT" "HTML" NIL NIL NIL "BASE64" 20 2) "ALTERNATIVE")("IMAGE" "PNG" ("NAME" "p.png") NIL NIL "BASE64" 99 NIL ("ATTACHMENT" ("FILENAME" "p.png"))) "MIXED") BODY[HEADER.FIELDS (REFERENCES)] {23}
+References: <a>
+ <b>
+
+ PREVIEW "hi there")
+* 2 EXISTS
+G0001 OK done

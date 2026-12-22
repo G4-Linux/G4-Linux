@@ -234,18 +234,20 @@ static const char *json_skip(const char *p, int depth)
 {
 	p = json_ws(p);
 	if (depth > 32 || !*p)
-		return p;
+		return p + strlen(p);        /* (nested that deep: no use to us, nor the rest) */
 	if (*p == '"')
 		return json_string(p + 1, NULL);
 	if (*p == '{' || *p == '[') {
 		char close = *p == '{' ? '}' : ']';
 		p = json_ws(p + 1);
 		while (*p && *p != close) {
-			p = json_skip(p, depth + 1);
-			p = json_ws(p);
+			const char *was = p;
+			p = json_ws(json_skip(p, depth + 1));
 			if (*p == ':' || *p == ',')
 				p++;
 			p = json_ws(p);
+			if (p == was)           /* ("[}": nothing taken) */
+				p++;
 		}
 		return *p ? p + 1 : p;
 	}

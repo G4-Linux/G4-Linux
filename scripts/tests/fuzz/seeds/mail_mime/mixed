@@ -1,0 +1,45 @@
+From: a@b.c
+Subject: x
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+pre
+--b1
+Content-Type: multipart/alternative; boundary=b2
+
+--b2
+Content-Type: text/plain
+
+hi
+--b2
+Content-Type: multipart/related; boundary=b3; start="<r>"
+
+--b3
+Content-Type: text/html; charset=iso-8859-1
+Content-ID: <r>
+
+<html><head><title>t</title></head><body><p>Hi &amp; <a href="http://x.org">x</a><img src="cid:p" alt=p></body></html>
+--b3
+Content-Type: image/png; name*0*=UTF-8''%E2%82%AC; name*1=.png
+Content-ID: <p>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--b3--
+--b2--
+--b1
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename="../../.bashrc"
+Content-Transfer-Encoding: x-uuencode
+
+begin 644 x
+#86)C
+`
+end
+--b1
+Content-Type: message/rfc822
+
+Subject: inner
+
+body
+--b1--

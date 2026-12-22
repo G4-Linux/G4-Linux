@@ -321,6 +321,29 @@ static void t_html(void)
 	CHECK(html_has_remote("<img src=\"https://t.example/pixel.gif\">"), "remote img");
 	CHECK(html_has_remote("<div style=\"background:url( //x.y/z)\">"), "remote css");
 	CHECK(!html_has_remote("<img src=\"cid:abc\"><a href=\"https://x\">link</a>"), "cid and links aren't remote");
+	/* what a sender can make long comes out not many times its size, and soon */
+	GString *big = g_string_new(NULL);
+	for (int i = 0; i < 20000; i++)
+		g_string_append(big, "<br><p>");
+	for (int i = 0; i < 4000; i++)
+		g_string_append(big, "<blockquote><ul>");
+	for (int i = 0; i < 4000; i++)
+		g_string_append(big, "<li>x<br>y");
+	t = html_to_text(big->str, big->len);
+	CHECK(strlen(t) < 4 * big->len, "deep quotes: %zu bytes from %zu", strlen(t), big->len);
+	g_free(t);
+	g_string_truncate(big, 0);
+	for (int i = 0; i < 20000; i++)
+		g_string_append(big, "=?a?B? ");
+	t = rfc2047_decode(big->str);
+	SAME(t, big->str);
+	g_free(t);
+	g_string_assign(big, "<img src=");
+	for (int i = 0; i < 100000; i++)
+		g_string_append_c(big, ' ');
+	g_string_append(big, "x><img src=//t.example/p>");
+	CHECK(html_has_remote(big->str), "remote after many spaces");
+	g_string_free(big, TRUE);
 	t = make_preview("Hi Ann,\n\nThe photos are attached.\n\nOn Tue, Bob wrote:\n> old stuff\n", 200);
 	SAME(t, "Hi Ann, The photos are attached.");
 	g_free(t);
@@ -431,6 +454,10 @@ static void t_imap_parse(void)
 	}
 	node_free(n);
 	guint32 u[] = {1, 2, 3, 5, 7, 8, 9, 20};
+	/* a bracket that closes nothing once took all the memory there is */
+	n = imap_parse_string("X ) (a) )", 9);
+	CHECK(n && n->kids->len == 2, "stray bracket");
+	node_free(n);
 	char *s = uidset_from_array(u, 8);
 	SAME(s, "1:3,5,7:9,20");
 	g_free(s);
@@ -512,6 +539,12 @@ static void t_oauth_units(void)
 	g_free(v);
 	v = oauth_json_get("{\"a\":\"unterminated", "a");   /* (whatever it is, no crash) */
 	g_free(v);
+	/* Brackets that don't match, or go far down, end the search; they once kept it going for ever. */
+	CHECK(!oauth_json_get("{\"x\":[}],\"y\":1}", "z"), "a wrong bracket");
+	char *deep = g_strnfill(4000, '['), *dj = g_strconcat("{\"x\":", deep, "}", NULL);
+	CHECK(!oauth_json_get(dj, "z"), "deep brackets");
+	g_free(deep);
+	g_free(dj);
 	const Provider *g = provider_by_id("gmail"), *o = provider_by_id("outlook"), *y = provider_by_id("yahoo");
 	SAME(oauth_service_for_provider(g), "google");
 	SAME(oauth_service_for_provider(o), "microsoft");

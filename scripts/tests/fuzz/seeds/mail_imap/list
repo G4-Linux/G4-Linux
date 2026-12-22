@@ -1,0 +1,6 @@
+* LIST (\HasChildren \Sent) "/" "Sent &AOk-"
+* LIST () NIL INBOX
+* STATUS INBOX (MESSAGES 3 UNSEEN 1)
+* LIST (\Noselect) "." {5}
+A.B&-
+G0001 OK done

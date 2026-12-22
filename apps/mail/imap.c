@@ -13,7 +13,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-#define MAX_LITERAL (64 << 20)
+#define MAX_LITERAL (64 << 20)      /* the bytes sent as literals in one answer, together */
+#define MAX_NODES 2000000           /* values in one answer (a search of a huge mailbox has one per message) */
 
 struct Imap {
 	Conn *c;
@@ -31,6 +32,8 @@ struct Imap {
 	int port;
 	gboolean have_line;       /* line holds the next one already (read, then handed back) */
 	gboolean in_login;        /* (a refusal then is about signing in) */
+	gsize taken;              /* literal bytes, and values, in the answer being read */
+	guint nodes;
 	guint caps_gen;           /* counts the times the server said its capabilities */
 };
 
@@ -103,10 +106,11 @@ static Node *read_literal(Imap *im, GError **err)
 		n = n * 10 + (peek(im) - '0'), im->pos++;
 	if (peek(im) == '+')
 		im->pos++;
-	if (peek(im) != '}' || im->pos + 1 != im->line->len || n >= MAX_LITERAL) {
+	if (peek(im) != '}' || im->pos + 1 != im->line->len || n >= MAX_LITERAL - im->taken) {
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent something Mail can’t read.", im->host);
 		return NULL;
 	}
+	im->taken += n;
 	GString *b = g_string_sized_new(n + 1);
 	if (!conn_read_bytes(im->c, b, n, err)) {
 		g_string_free(b, TRUE);
@@ -128,6 +132,10 @@ static Node *read_node(Imap *im, int depth, GError **err)
 	int c = peek(im);
 	if (c < 0) {
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent an incomplete answer.", im->host);
+		return NULL;
+	}
+	if (++im->nodes > MAX_NODES) {
+		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO, "%s sent an answer that’s too long.", im->host);
 		return NULL;
 	}
 	if (depth > 60) {
@@ -208,6 +216,11 @@ static Node *read_rest(Imap *im, GError **err)
 		skip_sp(im);
 		if (peek(im) < 0)
 			return l;
+		if (peek(im) == ')') {
+			/* closes nothing: skip it (read_node would stop at it for ever) */
+			im->pos++;
+			continue;
+		}
 		Node *k = read_node(im, 0, err);
 		if (!k) {
 			node_free(l);
@@ -329,6 +342,7 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 	for (;;) {
 		if (!next_line(im, err))
 			return FALSE;
+		im->taken = im->nodes = 0;
 		const char *l = im->line->str;
 		if (l[0] == '*' && l[1] == ' ') {
 			log_line("S:", l);
@@ -336,6 +350,9 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 			Node *first = read_node(im, 0, err);
 			if (!first)
 				return FALSE;
+			/* (what follows; `l` may be gone: a literal brings a new line) */
+			skip_sp(im);
+			const char *after = im->line->str + im->pos;
 			const char *w = str(first);
 			if (w && g_ascii_isdigit(w[0])) {
 				guint32 n = (guint32)g_ascii_strtoull(w, NULL, 10);
@@ -369,11 +386,11 @@ static gboolean finish(Imap *im, ImapUntagged on, gpointer user, GError **err)
 				    !g_ascii_strcasecmp(w, "PREAUTH")) {
 					response_code(im, FALSE);
 				} else if (!g_ascii_strcasecmp(w, "BYE")) {
-					g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s ended the connection: %s", im->host, l + 6);
+					g_set_error(err, MAIL_ERROR, MAIL_ERR_NET, "%s ended the connection: %s", im->host, after);
 					node_free(first);
 					return FALSE;
 				} else if (!g_ascii_strcasecmp(w, "CAPABILITY")) {
-					set_caps(im, l + 13);
+					set_caps(im, after);
 				} else {
 					if (!g_ascii_strcasecmp(w, "VANISHED"))
 						im->expunged = im->idle_changed = TRUE;

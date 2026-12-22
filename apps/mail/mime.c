@@ -284,11 +284,12 @@ GBytes *uu_decode(const char *s, gsize len)
 
 /* ---- RFC 2047 ---- */
 
-/* An encoded word at p: =?charset?B|Q?text?=. Sets where it ends. */
+/* An encoded word at p: =?charset?B|Q?text?=. Sets where it ends, or `no_end` when no "?="
+ * follows (nor will one for any later word: looking again for each takes for ever). */
 static gboolean encoded_word(const char *p, const char *end, char **charset, char *enc, const char **text,
-			     gsize *tlen, const char **after)
+			     gsize *tlen, const char **after, gboolean *no_end)
 {
-	if (end - p < 8 || p[0] != '=' || p[1] != '?')
+	if (*no_end || end - p < 8 || p[0] != '=' || p[1] != '?')
 		return FALSE;
 	const char *cs = p + 2, *q = cs;
 	while (q < end && *q != '?' && *q != ' ' && q - cs < 64)
@@ -302,8 +303,10 @@ static gboolean encoded_word(const char *p, const char *end, char **charset, cha
 	/* the text runs to "?="; spaces aren't allowed inside, but some mailers put them in */
 	while (te + 1 < end && !(te[0] == '?' && te[1] == '='))
 		te++;
-	if (te + 1 >= end)
+	if (te + 1 >= end) {
+		*no_end = TRUE;
 		return FALSE;
+	}
 	*charset = g_strndup(cs, q - cs);
 	*enc = e;
 	*text = t;
@@ -322,7 +325,7 @@ char *rfc2047_decode(const char *in)
 	GByteArray *pend = g_byte_array_new();
 	char *pend_cs = NULL;
 	GString *ws = g_string_new(NULL);
-	gboolean last_enc = FALSE;
+	gboolean last_enc = FALSE, no_end = FALSE;
 	const char *p = src, *end = src + strlen(src);
 
 #define FLUSH_PENDING() do { \
@@ -339,7 +342,7 @@ char *rfc2047_decode(const char *in)
 		char *cs = NULL, e = 0;
 		const char *t = NULL, *after = NULL;
 		gsize tl = 0;
-		if (*p == '=' && encoded_word(p, end, &cs, &e, &t, &tl, &after)) {
+		if (*p == '=' && encoded_word(p, end, &cs, &e, &t, &tl, &after, &no_end)) {
 			GBytes *b = e == 'B' ? b64_decode(t, tl) : qp_decode(t, tl, TRUE);
 			if (!last_enc) {
 				FLUSH_PENDING();
@@ -1188,11 +1191,13 @@ static void nl(GString *o, int want)
 	if (!o->len)
 		return;
 	int have = 0;
-	for (gssize i = o->len - 1; i >= 0 && o->str[i] == '\n'; i--)
+	for (gssize i = o->len - 1; i >= 0 && o->str[i] == '\n' && have < want; i--)
 		have++;
 	while (have++ < want)
 		g_string_append_c(o, '\n');
 }
+
+#define DEEPEST 20   /* levels of quotes and lists shown: each costs room on every line */
 
 char *html_to_text(const char *html, gsize len)
 {
@@ -1240,7 +1245,7 @@ char *html_to_text(const char *html, gsize len)
 			} else if (!strcmp(name, "li")) {
 				if (!close) {
 					nl(o, 1);
-					for (int i = 1; i < list; i++)
+					for (int i = 1; i < MIN(list, DEEPEST); i++)
 						g_string_append(o, "  ");
 					g_string_append(o, "• ");
 				}
@@ -1304,7 +1309,7 @@ char *html_to_text(const char *html, gsize len)
 			continue;
 		}
 		if (quote && (o->len == 0 || o->str[o->len - 1] == '\n')) {
-			for (int i = 0; i < quote; i++)
+			for (int i = 0; i < MIN(quote, DEEPEST); i++)
 				g_string_append_c(o, '>');
 			g_string_append_c(o, ' ');
 		}
@@ -1371,10 +1376,16 @@ gboolean html_has_remote(const char *html)
 {
 	static GRegex *re;
 	if (!re)
-		re = g_regex_new("(\\b(src|background|srcset|poster|data|lowsrc|dynsrc)\\s*=\\s*[\"']?\\s*(https?:|ftp:)?//)|"
-				 "(url\\s*\\(\\s*[\"']?\\s*(https?:)?//)|(@import)|(<link\\b[^>]*\\bhref\\s*=)|(<(iframe|frame|object|embed|video|audio)\\b)",
+		re = g_regex_new("(\\b(src|background|srcset|poster|data|lowsrc|dynsrc)\\s*+=\\s*+[\"']?\\s*+(https?:|ftp:)?//)|"
+				 "(url\\s*+\\(\\s*+[\"']?\\s*+(https?:)?//)|(@import)|(<link\\b)|(<(iframe|frame|object|embed|video|audio)\\b)",
 				 G_REGEX_CASELESS | G_REGEX_OPTIMIZE, 0, NULL);
-	return html && re && g_regex_match(re, html, 0, NULL);
+	if (!html || !re)
+		return FALSE;
+	/* made so the search gives up: say there may be some */
+	GError *e = NULL;
+	gboolean r = g_regex_match_full(re, html, -1, 0, 0, NULL, &e) || e;
+	g_clear_error(&e);
+	return r;
 }
 
 /* ---- Addresses ---- */

@@ -1,0 +1,13 @@
+Content-Type: multipart/digest; boundary=d
+
+--d
+
+Subject: one
+
+1
+--d
+
+Subject: two
+
+2
+--d--

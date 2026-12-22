@@ -1,0 +1,9 @@
+220 hi
+250 STARTTLS
+220 go
+250-x
+250 AUTH=LOGIN
+334 VX
+334 UG
+235 ok
+451 later
