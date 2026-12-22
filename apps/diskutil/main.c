@@ -24,16 +24,13 @@ static const char *CSS =
 	"  font-family: Inter; font-size: 13px; }"
 	".g4-diskutil label { color: @g4_text; }"
 	".g4-diskutil label:disabled { color: @g4_text_disabled; }"
-	/* The toolbar and sidebar are the theme's (.g4-toolbar, .g4-sidebar): each tool a button with its name below,
-	 * and the chosen disk in the accent while the list has the keys, as the reference's */
+	/* The toolbar and sidebar are the theme's (.g4-toolbar, .g4-sidebar): each tool a button with its name below */
 	".du-toolbar { padding: 6px 14px 5px; }"
 	".du-toolbar button { min-height: 22px; min-width: 32px; padding: 0 7px; }"
 	".g4-diskutil label.du-tool-label { font-size: 11px; color: @g4_text_secondary; margin: 0 4px; }"
 	".g4-diskutil label.du-tool-label:disabled { color: @g4_text_disabled; }"
 	".du-sidebar treeview.view { padding: 4px 0; -GtkTreeView-vertical-separator: 2; }"
-	".du-sidebar treeview.view:selected:focus { background-color: @g4_accent; color: #ffffff; }"
 	".du-sidebar treeview.view.expander { color: @g4_text_secondary; }"
-	".du-sidebar treeview.view.expander:selected:focus { color: #ffffff; }"
 	/* The details */
 	".du-pane, .du-pane viewport { background-color: @g4_window; }"
 	".du-details { padding: 26px 34px 30px; }"

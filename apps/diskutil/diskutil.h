@@ -93,7 +93,7 @@ GtkWidget *glyph_new(Glyph g, int size);
 void glyph_set(GtkWidget *w, Glyph g);
 void draw_disk_icon(cairo_t *cr, const Item *it, double x, double y, double s);  /* in colour */
 void draw_disk_outline(cairo_t *cr, const Item *it, double x, double y, double s, guint32 colour);
-GdkPixbuf *sidebar_icon(const Item *it, int size, gboolean selected);
+GdkPixbuf *sidebar_icon(const Item *it, int size);
 void draw_app_icon(cairo_t *cr, double s);
 guint32 fs_colour(const Item *v);
 double text_at(GtkWidget *w, cairo_t *cr, const char *s, double x, double y, int px, int weight, guint32 c, double align, double maxw);

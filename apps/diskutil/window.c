@@ -14,14 +14,14 @@
 #include <sys/statvfs.h>
 
 enum { T_IMAGE_NEW, T_IMAGE_OPEN, T_FIRST_AID, T_PARTITION, T_ERASE, T_RESTORE, T_BURN, T_MOUNT, T_EJECT, T_INFO, N_TOOLS };
-enum { COL_KEY, COL_MARKUP, COL_ICON, COL_ICON_SEL, COL_EJECT, COL_HEADER, N_COLS };
+enum { COL_KEY, COL_MARKUP, COL_ICON, COL_EJECT, COL_HEADER, N_COLS };
 
 static GtkWidget *win, *tree, *tool_btn[N_TOOLS], *tool_lbl[N_TOOLS], *mount_glyph;
 static GtkTreeStore *store;
 static GtkTreeViewColumn *eject_col;
 static GtkWidget *details, *empty, *hdr_icon, *hdr_title, *hdr_sub, *hdr_sub2, *cap_label, *cap_caption, *bar, *notice,
 	*notice_label, *grid_box, *cell_key[8], *cell_val[8];
-static GdkPixbuf *eject_px, *eject_px_sel;
+static GdkPixbuf *eject_px;
 static char *selected_key;
 static gboolean busy, filling;
 
@@ -461,28 +461,13 @@ static void update_tools(void)
 
 /* ---- The sidebar ---- */
 
-static void cell_icon(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *i, gpointer u)
-{
-	(void)c;
-	(void)u;
-	GdkPixbuf *p = NULL, *ps = NULL;
-	gtk_tree_model_get(m, i, COL_ICON, &p, COL_ICON_SEL, &ps, -1);
-	/* (white on the accent, while the list has the keys; else the grey band, and the glyphs as they are) */
-	gboolean sel = gtk_widget_has_focus(tree) && gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), i);
-	g_object_set(r, "pixbuf", sel ? ps : p, NULL);
-	g_clear_object(&p);
-	g_clear_object(&ps);
-}
-
 static void cell_eject(GtkTreeViewColumn *c, GtkCellRenderer *r, GtkTreeModel *m, GtkTreeIter *i, gpointer u)
 {
 	(void)c;
 	(void)u;
 	gboolean show;
 	gtk_tree_model_get(m, i, COL_EJECT, &show, -1);
-	/* (white on the accent, while the list has the keys; else the grey band, and the glyphs as they are) */
-	gboolean sel = gtk_widget_has_focus(tree) && gtk_tree_selection_iter_is_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), i);
-	g_object_set(r, "pixbuf", show ? (sel ? eject_px_sel : eject_px) : NULL, NULL);
+	g_object_set(r, "pixbuf", show ? eject_px : NULL, NULL);
 }
 
 static gboolean can_select(GtkTreeSelection *s, GtkTreeModel *m, GtkTreePath *p, gboolean cur, gpointer u)
@@ -578,28 +563,26 @@ static void sidebar_fill(void)
 			gtk_tree_store_append(store, &hi, NULL);
 			gtk_tree_store_set(store, &hi, COL_MARKUP, m, COL_HEADER, TRUE, -1);
 		}
-		GdkPixbuf *ic = sidebar_icon(d, 18, FALSE), *ics = sidebar_icon(d, 18, TRUE);
+		GdkPixbuf *ic = sidebar_icon(d, 18);
 		g_autofree char *esc = g_markup_escape_text(d->name, -1);
 		g_autofree char *key = item_key(d);
 		gtk_tree_store_append(store, &di, NULL);
-		gtk_tree_store_set(store, &di, COL_KEY, key, COL_MARKUP, esc, COL_ICON, ic, COL_ICON_SEL, ics, COL_EJECT,
+		gtk_tree_store_set(store, &di, COL_KEY, key, COL_MARKUP, esc, COL_ICON, ic, COL_EJECT,
 				   can_eject_row(d), COL_HEADER, FALSE, -1);
 		g_object_unref(ic);
-		g_object_unref(ics);
 		if (!first)
 			first = g_strdup(key);
 		for (guint k = 0; k < d->kids->len; k++) {
 			Item *v = d->kids->pdata[k];
 			if (v->hidden)
 				continue;
-			GdkPixbuf *vic = sidebar_icon(v, 18, FALSE), *vics = sidebar_icon(v, 18, TRUE);
+			GdkPixbuf *vic = sidebar_icon(v, 18);
 			g_autofree char *ve = g_markup_escape_text(v->name, -1);
 			g_autofree char *vk = item_key(v);
 			gtk_tree_store_append(store, &vi, &di);
-			gtk_tree_store_set(store, &vi, COL_KEY, vk, COL_MARKUP, ve, COL_ICON, vic, COL_ICON_SEL, vics, COL_EJECT, FALSE,
+			gtk_tree_store_set(store, &vi, COL_KEY, vk, COL_MARKUP, ve, COL_ICON, vic, COL_EJECT, FALSE,
 					   COL_HEADER, FALSE, -1);
 			g_object_unref(vic);
-			g_object_unref(vics);
 		}
 	}
 	gtk_tree_view_expand_all(GTK_TREE_VIEW(tree));
@@ -979,7 +962,7 @@ static GtkWidget *build_toolbar(void)
 
 static GtkWidget *build_sidebar(void)
 {
-	store = gtk_tree_store_new(N_COLS, G_TYPE_STRING, G_TYPE_STRING, GDK_TYPE_PIXBUF, GDK_TYPE_PIXBUF, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
+	store = gtk_tree_store_new(N_COLS, G_TYPE_STRING, G_TYPE_STRING, GDK_TYPE_PIXBUF, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
 	tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
 	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(tree), FALSE);
 	gtk_tree_view_set_enable_search(GTK_TREE_VIEW(tree), FALSE);
@@ -991,7 +974,7 @@ static GtkWidget *build_sidebar(void)
 	GtkCellRenderer *ri = gtk_cell_renderer_pixbuf_new();
 	g_object_set(ri, "xpad", 3, "ypad", 3, NULL);
 	gtk_tree_view_column_pack_start(c, ri, FALSE);
-	gtk_tree_view_column_set_cell_data_func(c, ri, cell_icon, NULL, NULL);
+	gtk_tree_view_column_add_attribute(c, ri, "pixbuf", COL_ICON);
 	GtkCellRenderer *rt = gtk_cell_renderer_text_new();
 	g_object_set(rt, "ellipsize", PANGO_ELLIPSIZE_END, "xpad", 3, NULL);
 	gtk_tree_view_column_pack_start(c, rt, TRUE);
@@ -1011,7 +994,6 @@ static GtkWidget *build_sidebar(void)
 	g_signal_connect(tree, "button-press-event", G_CALLBACK(on_tree_press), NULL);
 	g_signal_connect(tree, "row-activated", G_CALLBACK(on_row_activated), NULL);
 	eject_px = eject_pixbuf(theme_rgb("g4_text_secondary", 0x6e6e73));
-	eject_px_sel = eject_pixbuf(0xffffff);
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_style_context_add_class(gtk_widget_get_style_context(sw), "du-sidebar");

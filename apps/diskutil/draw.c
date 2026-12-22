@@ -520,13 +520,13 @@ void draw_disk_outline(cairo_t *cr, const Item *it, double x, double y, double s
 	cairo_restore(cr);
 }
 
-GdkPixbuf *sidebar_icon(const Item *it, int size, gboolean selected)
+GdkPixbuf *sidebar_icon(const Item *it, int size)
 {
 	int scale = 2;   /* drawn twice as big, then shrunk: smoother edges */
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size * scale, size * scale);
 	cairo_t *cr = cairo_create(s);
 	cairo_scale(cr, scale, scale);
-	draw_disk_outline(cr, it, 0, 0, size, selected ? 0xffffff : theme_rgb("g4_text_secondary", 0x6e6e73));
+	draw_disk_outline(cr, it, 0, 0, size, theme_rgb("g4_text_secondary", 0x6e6e73));
 	cairo_destroy(cr);
 	GdkPixbuf *big = gdk_pixbuf_get_from_surface(s, 0, 0, size * scale, size * scale);
 	cairo_surface_destroy(s);
