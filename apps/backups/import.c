@@ -432,9 +432,9 @@ static int resuming(const char *id, const char *to)
 	return same;
 }
 
-/* Every file rsync says it copied (SUMS), read back from the Mac's disk: the ones that aren't right. Not 0: it had to stop
- * (tick) before it had read them all. The file it was at then isn't a bad one, nor are those after it. */
-static int copies_check(int home, FILE *sums, Strs *bad)
+/* Every file rsync says it copied (SUMS), read back from the Mac's disk: the ones that aren't right. READ, if that's wanted: which
+ * they were. Not 0: it had to stop (tick) before it had read them all. The file it was at then isn't a bad one, nor are those after it. */
+static int copies_check(int home, FILE *sums, InoMap *read, Strs *bad)
 {
 	char *line = NULL;
 	size_t cap = 0;
@@ -453,9 +453,46 @@ static int copies_check(int home, FILE *sums, Strs *bad)
 		int wrong = hash_file(home, line + 33, got, NULL, 1) || memcmp(want, got, 16);
 		if (!(x = tick()) && wrong)
 			strs_add(bad, "%s", line + 33);
+		if (read)
+			ino_put(read, st.st_ino, want);
 	}
 	free(line);
 	return x;
+}
+
+/* Is REL, beneath DIR, a file? (never through a link) */
+static int file_at(int dir, const char *rel, struct stat *st)
+{
+	int fd = open_beneath(dir, rel, O_PATH), r = fd >= 0 && !fstat(fd, st) && S_ISREG(st->st_mode);
+	if (fd >= 0)
+		close(fd);
+	return r;
+}
+
+/* What an import that was cut short had brought isn't in this one's SUMS: rsync saw a file of the right size and date, and left it. A
+ * backup has a list of its own to go by (manifest_check). Of a copy made by hand, both sides are read. One that can't be read on its
+ * disk any more stays as it is: UNSURE. */
+typedef struct { const Origin *o; int home, own_face; InoMap *read; Strs *bad, *unsure; } Before;
+static int before_check(int dir, const char *name, const char *rel, const struct stat *st, void *u)
+{
+	Before *b = u;
+	struct stat now;
+	unsigned char is[16], was[16];
+	if (left_out(b->o, rel) || (b->own_face && !strcmp(rel, ".face")))
+		return 1;
+	if (!S_ISREG(st->st_mode) || !file_at(b->home, rel, &now) || ino_get(b->read, now.st_ino))
+		return 0;
+	int lost = hash_file(dir, name, was, NULL, 0), wrong = !lost && (hash_file(b->home, rel, is, NULL, 1) || memcmp(was, is, 16));
+	if (tick())
+		return -1;
+	if (lost) {
+		char *e = path_escape(rel);
+		strs_push(b->unsure, xasprintf("%s: it's here, but can't be read on the disk any more, so it couldn't be checked.", e));
+		free(e);
+	} else if (wrong) {
+		strs_add(b->bad, "%s", rel);
+	}
+	return 0;
 }
 
 /* A backup's own list: what's not as it was when it was backed up. (Links to one file are each looked at.) */
@@ -586,8 +623,8 @@ static int copied(const Origin *o, int home, mode_t mode, FILE *sums, int r, int
 	return 0;
 }
 
-/* The copying itself, as P. An exit status. */
-static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode, int own_face)
+/* The copying itself, as P. again: some of it's here, from one that was cut short. An exit status. */
+static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode, int own_face, int again)
 {
 	if (prctl(PR_SET_KEEPCAPS, 1) || setgroups(0, NULL) || setresgid(p->pw_gid, p->pw_gid, p->pw_gid) ||
 	    setresuid(p->pw_uid, p->pw_uid, p->pw_uid) || only_reading(1) || !setuid(0) || prctl(PR_SET_PDEATHSIG, SIGTERM)) {
@@ -596,6 +633,7 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 	}
 	umask(022);
 	Strs a = {0}, problems = {0}, bad = {0};
+	struct stat st;
 	int full = 0, r;
 	FILE *sums = tmpfile();
 	if (!sums || fchdir(o->from))
@@ -615,7 +653,13 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 	for (int round = 0; round < 2; round++) {
 		strs_free(&bad);
 		bad = (Strs){0};
-		if (!(r = copies_check(home, sums, &bad)) && bad.n && !round && !disk_reads(&o->disk))
+		InoMap read = {0};
+		Before before = {o, home, own_face, &read, &bad, &problems};
+		int too = again && o->copy && !round && !fstat(o->from, &st);
+		if (!(r = copies_check(home, sums, too ? &read : NULL, &bad)) && too && walk(o->from, "", st.st_dev, 100, before_check, &before) < 0)
+			r = tick();
+		ino_free(&read);
+		if (!r && bad.n && !round && !disk_reads(&o->disk))
 			r = X_NODISK;          /* (nothing's taken away that can't be copied again) */
 		if (r == X_NODISK)
 			complain("The disk was disconnected before everything was brought.");
@@ -636,7 +680,8 @@ static int bring(const Origin *o, const struct passwd *p, int home, mode_t mode,
 		strs_add(&b, "--files-from=-");
 		strs_add(&b, "./");
 		strs_add(&b, "%s/", p->pw_dir);
-		r = rsync_run(b.v, in, "", NULL, &problems, &full);
+		fseek(sums, 0, SEEK_END);
+		r = rsync_run(b.v, in, "", sums, &problems, &full);
 		if ((r = copied(o, home, mode, sums, r, full)))
 			return r;
 	}
@@ -834,7 +879,7 @@ int cmd_import(int argc, char **argv)
 	fflush(NULL);
 	pid_t pid = fork();
 	if (!pid) {
-		int x = bring(&o, p, home, mode, own_face);
+		int x = bring(&o, p, home, mode, own_face, again == 1);
 		fflush(NULL);
 		_exit(x);
 	}

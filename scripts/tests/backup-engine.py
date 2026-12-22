@@ -3713,6 +3713,81 @@ def comm(pid):
         return ""
 
 
+def bad_place(rel):
+    """From here on the disk can't read this file (until it's plugged in again)"""
+    with mounted() as m:
+        at, n = map(int, re.search(r"^ *0: +0\.\. *\d+: +(\d+)\.\. *\d+: +(\d+):", sh("filefrag", "-v", "-b512", m + "/" + rel), re.M).groups())
+    all_ = os.path.getsize(IMG) // 512
+    with open(T + "/table", "w") as f:
+        f.write("0 %d linear %s 0\n%d %d error\n%d %d linear %s %d\n" % (at, loop, at, n, at + n, all_ - at - n, loop, at + n))
+    sh("dmsetup", "suspend", DM)
+    sh("dmsetup", "load", DM, T + "/table")
+    sh("dmsetup", "resume", DM)
+
+
+def t_cutcopy():
+    """A home folder copied by hand, brought in two goes: what the first had brought is read back as well"""
+    fresh_homes(2)
+    u = new_disk(400)
+    os.makedirs(MNT, exist_ok=True)
+    sh("mount", DEV, MNT)
+    want = old_home(MNT + "/hana")
+    for i in range(60):
+        want["Pictures/%d.raw" % i] = d = rnd.randbytes(1 << 20)
+        put(MNT + "/hana/Pictures/%d.raw" % i, d, 0)
+    os.link(MNT + "/hana/Pictures/0.raw", MNT + "/hana/Pictures/0 again.raw")
+    want["Pictures/0 again.raw"] = want["Pictures/0.raw"]
+    sh("umount", MNT)
+    put(ROOT + "/etc/g4linux/setup-pending", b"", 0)
+
+    def cut():
+        for _ in range(12):
+            h = account("hemi", 1007)
+            p = subprocess.Popen([ENGINE, "import", "copy", u, "hana", "hemi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"ASAN_OPTIONS": "detect_leaks=0"})
+            end = time.time() + 60
+            while p.poll() is None and time.time() < end and not (os.path.isdir(h + "/Pictures") and len([x for x in os.listdir(h + "/Pictures") if x[0] != "."]) > 4):
+                time.sleep(.002)
+            p.send_signal(signal.SIGTERM)
+            p.communicate()
+            with open(ROOT + "/run/g4-backup/lock") as f:     # (its rsync takes a moment more)
+                fcntl.flock(f, fcntl.LOCK_EX)
+            came = sorted(x for x in os.listdir(h + "/Pictures") if x[0] != "." and "again" not in x and x != "a.jpg")
+            if p.returncode and 3 < len(came) < 60:
+                return h, came
+        raise Exception("never cut short with something there")
+    h, came = cut()
+    flip(h + "/Pictures/" + came[1], 4000)
+    r = g4("import", "copy", u, "hana", "hemi")
+    ok(r.st == 0 and "lost 0\n" in r.out, "cut short with %d of 60 there, and one of those isn't right: it goes on" % len(came), (r.st, r.out[-300:], r.err))
+    check_copy(h, want, 1007, "and that one is copied again")
+    ok(os.stat(h + "/Pictures/0.raw").st_ino == os.stat(h + "/Pictures/0 again.raw").st_ino, "a file with two names is still one")
+    # the disk pulled out as what had come is being read back
+    h, came = cut()
+    p = subprocess.Popen([ENGINE, "import", "copy", u, "hana", "hemi"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"ASAN_OPTIONS": "detect_leaks=0"})
+    for l in p.stdout:
+        if l == b"checking\n":
+            break
+    kids = children(p.pid)
+    signal_all(kids, signal.SIGSTOP)
+    unplug()
+    signal_all(kids, signal.SIGCONT)
+    out, err = p.communicate(timeout=60)
+    ok(p.returncode == 5 and b"disconnected" in err and b"couldn't be checked" not in err and not [x for x in came if not os.path.exists(h + "/Pictures/" + x)],
+       "the disk pulled out as those are read back: that's what is said, and they stay", (p.returncode, out[-300:], err[:300]))
+    plug()
+    ok(g4("import", "copy", u, "hana", "hemi").st == 0, "connected again, it's finished")
+    check_copy(h, want, 1007, "and all of it is there")
+    # one that has come, and that the disk can't read any more
+    h, came = cut()
+    bad_place("hana/Pictures/" + came[1])
+    r = g4("import", "copy", u, "hana", "hemi")
+    list_ = h + "/Not Brought From the Backup.txt"
+    ok(r.st == 7 and "lost 1\n" in r.out and os.path.exists(list_) and "Pictures/" + came[1] in open(list_).read(), "one that had come, and can't be read from the disk any more: it's said that it couldn't be checked",
+       (r.st, r.out[-300:], r.err, os.path.exists(list_) and open(list_).read()))
+    check_copy(h, want, 1007, "and it stays")
+    plug()
+
+
 def t_linkedaway():
     """A folder that has moved to another disk since, with a link in its place: put back, it's on the Mac's own again, and needs its room there"""
     a, b = fresh_homes(5)

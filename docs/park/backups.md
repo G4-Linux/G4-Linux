@@ -68,8 +68,9 @@ been renamed must be the very folder that was filled, or the run fails.
 `import` puts one in a new account's home folder: only a new one, never one with a file of its own in it (exit code 6). It
 copies as the new person, whose process keeps one power, reading any file (CAP_DAC_READ_SEARCH). No devices, set-user-ID
 or file capabilities. DVDs, NTFS disks and archives aren't searched.
-One cut short goes on from where it was, into the same account only, and only while the Mac is still being set up; the home
-folder's own permissions are kept in its mark (`mode`), because rsync gives it the disk's while it copies. With another source,
+One cut short goes on from where it was, into the same account only, and only while the Mac is still being set up. What it had
+brought out of a plain copy is read again then, on both disks (a backup has its manifest to go by).
+The home folder's own permissions are kept in its mark (`mode`), because rsync gives it the disk's while it copies. With another source,
 what the first one brought is put in a folder of its own first (`aside Brought Before`): never deleted, as its disk may be
 failing. `import --none LOGIN` ends it. A `._NAME` file is a part of NAME (a classic Mac file's resource fork) and comes too; on HFS+
 that part can't be seen, so `import` says `unseen`, and set-up says to keep the disk. A picture chosen in the assistant (`.face`) is kept, and the backup's isn't missed.
