@@ -2230,6 +2230,11 @@ static void about(GtkMenuItem *m, gpointer u)
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 24);
 	gtk_container_add(GTK_CONTAINER(win), box);
+	GdkPixbuf *mark = gdk_pixbuf_new_from_file_at_scale(DATA "/welcome-g4.png", -1, 44, TRUE, NULL);
+	if (mark) {
+		gtk_box_pack_start(GTK_BOX(box), gtk_image_new_from_pixbuf(mark), FALSE, FALSE, 4);
+		g_object_unref(mark);
+	}
 	gtk_box_pack_start(GTK_BOX(box), machine_picture(), FALSE, FALSE, 0);
 
 	GtkWidget *name = gtk_label_new(NULL), *sub = gtk_label_new(machine.detail);

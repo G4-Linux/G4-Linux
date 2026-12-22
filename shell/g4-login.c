@@ -522,6 +522,24 @@ static void placeholder(cairo_t *cr, GtkWidget *entry, const char *words)
 
 static void field_marks(cairo_t *cr);
 
+/* The G4, white, over whoever is logging in. */
+static void draw_mark(cairo_t *cr, double top)
+{
+	static cairo_surface_t *mark;
+	if (!mark)
+		mark = cairo_image_surface_create_from_png(DATA "/welcome-g4.png");
+	int w = cairo_image_surface_get_width(mark), h = cairo_image_surface_get_height(mark);
+	if (cairo_surface_status(mark) != CAIRO_STATUS_SUCCESS || h < 1)
+		return;                         /* (no picture: no G4, and the log-in window as ever) */
+	double k = 46. / h;
+	cairo_save(cr);
+	cairo_translate(cr, floor(SW / 2. - w * k / 2), floor(top));
+	cairo_scale(cr, k, k);
+	cairo_set_source_rgba(cr, 1, 1, 1, .95);
+	cairo_mask_surface(cr, mark, 0, 0);
+	cairo_restore(cr);
+}
+
 static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)w; (void)u;
@@ -530,6 +548,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	draw_status(cr);
 
 	double y = face_y();
+	draw_mark(cr, y - FACE / 2. - 134);
 	if (listing) {
 		/* The row: each account, then Other…; the one marked a little larger. */
 		for (int i = 0; i < count(); i++) {
