@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "g4menu.h"
 #include "kc-client.h"
 
 /* (fixed when built: a test build may name stand-ins, an installed one never reads them
@@ -1309,7 +1310,22 @@ static void build_window(void)
 	g_signal_connect(p.win, "notify::is-active", G_CALLBACK(on_active), NULL);
 }
 
-/* The menus (shown in the menu bar), each shortcut given in the menu too. */
+/* The menus (g4menu.h). */
+static const G4Menu menu[] = {
+	{"Passwords", NULL, NULL},
+	{"Hide Passwords", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Passwords", "app.quit", "<Primary>q"},
+	{"File", NULL, NULL},
+	{"New Password…", "app.new", "<Primary>n"}, {"New Secure Note…", "app.new-note", "<Primary><Shift>n"}, {"-", NULL, NULL},
+	{"Close Window", "app.close", "<Primary>w"}, {"-", NULL, NULL},
+	{"Lock Login Passwords", "app.lock", NULL},   /* (⌃⌘Q is the shell's Lock Screen) */
+	{"Unlock Login Passwords…", "app.unlock", NULL},
+	{"Edit", NULL, NULL},
+	{"Change…", "app.change", "<Primary>e"}, {"-", NULL, NULL},
+	{"Copy User Name", "app.copy-account", "<Primary><Alt>c"}, {"Copy Password", "app.copy-password", "<Primary><Shift>c"},
+	{"-", NULL, NULL}, {"Delete…", "app.delete", NULL}, {"-", NULL, NULL},
+	{"Find", "app.find", "<Primary>f"},
+};
+
 static void build_menus(void)
 {
 	const GActionEntry acts[] = {
@@ -1320,45 +1336,7 @@ static void build_menus(void)
 		{"find", act, NULL, NULL, NULL, {0}}, {"close", act, NULL, NULL, NULL, {0}}, {"quit", act, NULL, NULL, NULL, {0}},
 	};
 	g_action_map_add_action_entries(G_ACTION_MAP(p.app), acts, G_N_ELEMENTS(acts), NULL);
-	const struct { const char *menu, *label, *action, *accel; } items[] = {
-		{"File", "New Password…", "app.new", "<Primary>n"},
-		{"File", "New Secure Note…", "app.new-note", "<Primary><Shift>n"},
-		{"File", "Close Window", "app.close", "<Primary>w"},
-		{"Edit", "Change…", "app.change", "<Primary>e"},
-		{"Edit", "Copy User Name", "app.copy-account", "<Primary><Alt>c"},
-		{"Edit", "Copy Password", "app.copy-password", "<Primary><Shift>c"},
-		{"Edit", "Delete…", "app.delete", NULL},
-		{"Edit", "Find", "app.find", "<Primary>f"},
-		{"File", "Lock Login Passwords", "app.lock", NULL},   /* (⌃⌘Q is the shell's Lock Screen) */
-		{"File", "Unlock Login Passwords…", "app.unlock", NULL},
-	};
-	GMenu *bar = g_menu_new();
-	const char *menus[] = {"File", "Edit"};
-	for (size_t m = 0; m < G_N_ELEMENTS(menus); m++) {
-		GMenu *sub = g_menu_new();
-		for (size_t i = 0; i < G_N_ELEMENTS(items); i++) {
-			if (strcmp(items[i].menu, menus[m]))
-				continue;
-			GMenuItem *it = g_menu_item_new(items[i].label, items[i].action);
-			if (items[i].accel) {
-				g_menu_item_set_attribute(it, "accel", "s", items[i].accel);
-				const char *a[] = {items[i].accel, NULL};
-				gtk_application_set_accels_for_action(p.app, items[i].action, a);
-			}
-			g_menu_append_item(sub, it);
-			g_object_unref(it);
-		}
-		g_menu_append_submenu(bar, menus[m], G_MENU_MODEL(sub));
-		g_object_unref(sub);
-	}
-	gtk_application_set_menubar(p.app, G_MENU_MODEL(bar));
-	g_object_unref(bar);
-	GMenu *own = g_menu_new();
-	g_menu_append(own, "Quit Passwords", "app.quit");
-	const char *q[] = {"<Primary>q", NULL};
-	gtk_application_set_accels_for_action(p.app, "app.quit", q);
-	gtk_application_set_app_menu(p.app, G_MENU_MODEL(own));
-	g_object_unref(own);
+	g4_menus_set(p.app, menu, G_N_ELEMENTS(menu));
 }
 
 static void activate(GApplication *app, gpointer u)

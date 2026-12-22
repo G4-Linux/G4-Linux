@@ -19,7 +19,7 @@ all: g4-passwords
 g4-passwords: main.o kc-client.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ main.o kc-client.o $(LDLIBS)
 
-main.o: main.c $(KC_DIR)/kc-client.h Makefile
+main.o: main.c g4menu.h g4tr.h $(KC_DIR)/kc-client.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
