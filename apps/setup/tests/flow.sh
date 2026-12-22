@@ -296,6 +296,7 @@ xdotool mousemove 512 340 click 1; sleep .5
 # (a window manager may take the first click to bring the window forward)
 [ -e $T/config/g4linux/appearance ] || { xdotool click 1; sleep .5; }
 check "Dark, written where System Settings writes it" grep -qx 'mode=dark' $T/config/g4linux/appearance
+check "...and no accent, as none was chosen: the desktop's own is used" bash -c "! grep -q '^accent=' $T/config/g4linux/appearance"
 xdotool key Return; page_is $LOG wallpaper; sleep 1
 check "The wallpaper page starts on Aoraki at sunset, and saves nothing unless changed" test ! -e $T/config/g4linux/wallpaper
 xdotool key Return; page_is $LOG diagnostics; sleep .6

@@ -1684,12 +1684,14 @@ static char *config_file(const char *name)
 
 /* ~/.config/g4linux/appearance, as System Settings' General pane writes it: g4-settingsd
  * sees it change and every window follows at once, this one too. */
+static gboolean accent_chosen;        /* here or earlier: until then the desktop's own is used, whatever that comes to be */
 static void appearance_save(void)
 {
 	g_autofree char *f = config_file("appearance"), *dir = g_path_get_dirname(f);
 	g_autofree char *text = g_strdup_printf("# Light, Dark or Auto, and the accent: System Settings' General pane writes this.\n"
-						"mode=%s\naccent=%s\nhighlight=accent\n",
-						mode == 1 ? "dark" : mode == 2 ? "auto" : "light", ACCENTS[accent].id);
+						"mode=%s\n%s%s%shighlight=accent\n",
+						mode == 1 ? "dark" : mode == 2 ? "auto" : "light",
+						accent_chosen ? "accent=" : "", accent_chosen ? ACCENTS[accent].id : "", accent_chosen ? "\n" : "");
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(f, text, -1, NULL);
 }
@@ -1706,7 +1708,7 @@ static void appearance_load(void)
 		else if (g_str_has_prefix(*l, "accent="))
 			for (int i = 0; i < N_ACCENTS; i++)
 				if (!strcmp(*l + 7, ACCENTS[i].id))
-					accent = i;
+					accent = i, accent_chosen = TRUE;
 	}
 }
 
@@ -1826,6 +1828,7 @@ static void on_accent(GtkButton *b, gpointer u)
 {
 	(void)b;
 	accent = GPOINTER_TO_INT(u);
+	accent_chosen = TRUE;
 	appearance_save();
 	appearance_redraw();
 }
