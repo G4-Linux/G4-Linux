@@ -16,7 +16,7 @@
 #   scripts/tests/mail-app-password.sh admin WHAT        the fake's /admin/WHAT (mode?m=hang, revoke?user=...)
 # Run in the VM: bin/forge run scripts/tests/mail-app-password.sh test
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 D=/tmp/g4fake
 mkdir -p $D
 

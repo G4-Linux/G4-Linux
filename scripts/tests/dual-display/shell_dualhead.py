@@ -6,14 +6,14 @@ must sit on the main display, reserve their room there only, the wallpaper must 
 display, and g4-wm's zoom must fill the main display between them. Cases: one display (as
 before), the main display on the left, the main display on the right.
    python3 shell_dualhead.py SHELL WM            """
-import os, subprocess, sys, time
+import glob, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from own_procs import start, stop_all
 from Xlib import display, X, Xatom
 
 SHELL, WM = sys.argv[1], sys.argv[2]
 T = '/tmp/g4-dual-display'
-BR = [d for d in ('/home/builder.guest/work/buildroot-ppc', '/home/builder.linux/work/buildroot-ppc') if os.path.isdir(d)][0]
+BR = sorted(glob.glob('/home/*/work/buildroot-ppc'))[0]
 os.makedirs(T + '/home', exist_ok=True); os.makedirs(T + '/run', exist_ok=True); os.chmod(T + '/run', 0o700)
 fails = 0
 

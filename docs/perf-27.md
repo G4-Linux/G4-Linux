@@ -1,6 +1,6 @@
 # G4 Linux 27: the performance pass
 
-Measured by scripts/perf/measure.sh on 17 December 2026, 09:15–09:43, on the 12" PowerBook (PowerBook6,2,
+Measured by scripts/perf/measure.sh on 17 December 2026, 09:15–09:43, on a 12" PowerBook (PowerBook6,2,
 998 MHz, 1246 MB), running G4 Linux 2026.12.5 with 27's apps installed, Linux 7.3.9-g4linux, through a help session.
 Targets: docs/plan-27.md, section 4.
 
@@ -37,7 +37,7 @@ same warm start varies by about ±0.5 s on a G4 (Calculator: 1.78 s, 1.26 s, 2.2
 
 - **Targets:** small apps warm ≤ 1 s, cold ≤ 2 s, ≤ 20 MB, idle 0.0% and under 1 wake-up a second; big apps ≤ 2 s /
   4 s, ≤ 45 MB, idle 0.0%.
-- **Second copies:** Disk Utility was measured as a second copy, as it was already open. A second copy's PSS is lower
+- **Second copies:** Disk Utility was measured as a second copy, as it was open already. A second copy's PSS is lower
   than a lone copy's, as it shares its pages with the first.
 - **Stickies:** quit with SIGTERM (closing a note's window deletes the note), and the first-run notes it made were
   removed afterwards.
@@ -121,7 +121,7 @@ at 4.30% and 5.4 wake-ups a second. `scripts/perf/xactivity` names the client an
 
 Measured on the same 12" PowerBook (GeForce FX Go5200, 1024x768, refresh 60 Hz) with the compositor's per-frame trace
 (`--debug` and `/var/tmp/dock-test/trace`; drawing times include waiting for the graphics chip) by
-`out/savers/fxmeasure.sh`, with the display woken first and nobody else measuring or playing video. Target: 30 frames a
+`out/savers/fxmeasure.sh`, with its display woken first and nobody else measuring or playing video. Target: 30 frames a
 second, steady (docs/plan-27.md). **Rate** is the compositor's own count for the effect's run of frames; **late** is
 frames more than 41.7 ms after the one before (a refresh pair missed). Per frame: the compositor's drawing, and the
 processor X and the program used since the frame before. Before: compositor -12 or -14 with the g4-shell then installed (the
@@ -157,7 +157,7 @@ unmapped), a program's window fading in while it starts (the program's start-up;
 
 ## The PowerBook at idle, and today's new apps (18 December)
 
-On the PowerBook through a help session, with every app installed from HEAD on 17 December. At
+On the same PowerBook through a help session, with every app installed from HEAD on 17 December. At
 the start the Mac had been up 10 hours, with Help open and nothing else; its display was asleep (DPMS).
 Measured with scripts/perf's tools, and `idle.sh` and `threads2.sh` (in `overlay/.shchk/utils/perf`):
 processor time and wake-ups (voluntary and involuntary switches, every thread) from /proc, over 60 s, and X requests
@@ -281,7 +281,7 @@ first frame.
 | g4-lock | 0.05%, 0.8–4.6/s | asks the X server for the idle time: every 5 s, every 1 s with the display asleep, 10/s while dimming | lock | XScreenSaverSelectInput or XInput2 raw events while asleep; watch its settings file instead of rereading them every 5 s |
 | g4-compositor | 0.05%, 5/s | asks for DPMS 1.1 times a second, a property 0.5 times | effects | follow DPMS by event (it changes only when g4-lock or X switches it) |
 | g4-power | 0.12%, 1.2–2/s | its 1 s loop (by design, for "Automatic") | shell (g4-power) | write /run/g4linux/power only when it changes; in "Highest" and "Reduced", sleep longer |
-| g4-shell | 4/s on the Mac; 0.43/s in the VM | the Mac has a battery, Wi-Fi, a help session and the owner's menu bar settings, where the VM has none | shell | measure again on the Mac when quiet |
+| g4-shell | 4/s on the Mac; 0.43/s in the VM | the Mac has a battery, Wi-Fi, a help session and its own menu bar settings, where the VM has none | shell | measure again on the Mac when quiet |
 | g4-wm | 1.5–2.2/s | not found yet | wm | – |
 
 ### GTK's accessibility bridge (all our GTK apps; for the session's owner)

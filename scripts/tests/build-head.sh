@@ -9,7 +9,7 @@
 # lacks a library it needs (pkg-config's word, said so the VM can be given it). Exits 1 if
 # anything failed. Build logs: $T/build/DIR/build.log.
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 REV=${1:-HEAD}
 T=${BUILD_HEAD_DIR:-/tmp/g4buildhead}
 JOBS=${JOBS:-6}

@@ -13,7 +13,7 @@
 #   scripts/tests/photos-app.sh x CMD...               run a command with the test's environment
 #   scripts/tests/photos-app.sh stop | wipe            stop all; wipe: remove the scratch home too
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/g4photos
 B=$T/build
 H=$HOME/g4photos-test

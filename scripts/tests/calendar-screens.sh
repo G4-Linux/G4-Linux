@@ -5,8 +5,8 @@
 # dialog (the made-up test user on the local Radicale only), light and dark.
 # Clicks are at positions measured on calendar-app.sh's 1024x768 screen with g4-wm.
 # Run in the VM:  bin/forge run scripts/tests/calendar-screens.sh
-S=$HOME/G4-Linux/scripts/tests/calendar-app.sh
-D=$HOME/G4-Linux/scripts/tests/calendar-data.py
+S=$(cd "$(dirname "$0")" && pwd)/calendar-app.sh
+D=${S%/*}/calendar-data.py
 X() { $S x "$@"; }
 win() { for _ in 1 2 3 4 5 6 7 8 9 10; do w=$(X xdotool search --name "$1" | head -1); [ -n "$w" ] && { echo $w; return; }; sleep .5; done; }
 key() { X xdotool key --clearmodifiers "$@"; sleep .6; }

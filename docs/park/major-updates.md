@@ -1,15 +1,15 @@
 # A year's release in place: Software Update for majors
 
-*18 December 2026. Not committed: for the owner to read and decide on (the decisions are at the end).*
+*18 December 2026. A design to read and decide on (the decisions are at the end).*
 
-The owner's decision (18 December): **27 Tasman is the last clean install.** From Tasman on, every
+Decided on 18 December: **27 Tasman is the last clean install.** From Tasman on, every
 release, majors included (28 Central in 2028, and after), arrives through Software Update. So
 Tasman ships an updater that can carry a Mac from one year's release to the next in place:
 package sets that change, programs removed or replaced, settings moved, new defaults that
 don't override a person's choices, and a safe way back if anything fails halfway, on Macs with
 512 MB–1.25 GB of memory, 30–60 GB disks and Wi-Fi.
 
-This is the design, what's built, how it was tested, and what the owner must decide.
+This is the design, what's built, how it was tested, and what's still to decide.
 
 ## In one paragraph
 
@@ -95,7 +95,7 @@ insisted on "G4 Linux 2027", which Tasman's os-release no longer says).
 
 `scripts/publish-release.sh --update` also uploads `update.json` to whichever release is
 "latest": after Tasman, a 2026.12.5 hotfix's file (which lists every line) must replace
-Tasman's, as Macs read only the latest release's. **Only the owner publishes**; nothing here
+Tasman's, as Macs read only the latest release's. **Only the maintainer publishes**; nothing here
 touches GitHub or the site.
 
 ### 2026.12.x Macs: "available as a new install"
@@ -105,7 +105,7 @@ Today's 2026.12.x Software Update can't show anything new: it only ever says "up
 available as a new install: https://g4linux.com/#download"; System Settings: a pane with
 "Get It…"). For 2026.12.x Macs to see that notice, they need a 2026.12.5 package update
 carrying the new `g4-update` and `g4-update-pick` (and the shell window's small change).
-That is a decision for the owner (below); without it, they hear about Tasman from the site,
+That is still to decide (below); without it, they hear about Tasman from the site,
 the release notes and the community threads.
 
 ## 2. A year's release, step by step
@@ -229,7 +229,7 @@ kernel" and **"G4 Linux 27, as before the update"** (`g4linux.restore=1`), for t
 Linux can't catch: a new kernel that panics before anything runs. GRUB on Open Firmware could
 count starts itself (`save_env`), but writing to the disk through Apple's Open Firmware is
 untested on real Macs, and a write that silently fails would leave GRUB choosing the same entry
-forever, so it isn't used (a decision for the owner, below).
+forever, so it isn't used (still to decide, below).
 
 ### 2.4 Putting the previous system back
 
@@ -467,7 +467,7 @@ Portage passes them over here.
   two of those passes at the restart; it isn't yet, so that blockers are always resolved by
   Portage itself against the Mac as it is at that moment.
 
-## 8. Decisions for the owner
+## 8. Decisions to make
 
 1. **Ship a 2026.12.5 package update so 2026.12.x Macs see "Tasman: available as a new
    install"?** It would carry the new `g4-update`, `g4-update-pick` and the shell window's
@@ -480,7 +480,7 @@ Portage passes them over here.
 4. **Automatic updates and a year's release**: today it's announced, never downloaded by
    itself. Download in the background (ready to install, never installed by itself) instead?
 5. **The download page** for "new install": `https://g4linux.com/#download` today; a
-   dedicated page with "copy your files first" words would be better, and only the owner publishes
+   dedicated page with "copy your files first" words would be better, and only the maintainer publishes
    the site.
 6. **Where migration scripts live**: in the installer package (`installer/migrate.d/`), as
    built here, or a package of their own.

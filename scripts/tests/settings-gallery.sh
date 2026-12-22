@@ -4,7 +4,7 @@
 # in its g4-wm window, and a few moments (search, the keep question, a refused password).
 # First: settings-app.sh build, root, polkit-on; settings-displays.sh start (for two screens).
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/settings-app.sh
 T=/tmp/g4s
 OUT=$REPO/out/settings

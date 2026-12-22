@@ -1,5 +1,5 @@
 {
- "_about": "The welcome's music (welcome.wav): made for G4 Linux with ElevenLabs Music, model music_v2_5, from this composition plan (POST /v1/music, mp3_44100_192, then 16-bit 44.1 kHz WAV). 33 seconds for the G4 Linux 27 welcome film: a quiet glassy intro under the first greetings (8 s), the pulse building through the rest (11 s), a crystalline shimmer as the G4 appears (5 s), the arrival for the 'G4 Linux 27 / Tasman / Minerale' title (6 s), and the fade (3 s). Chosen by the owner 2026-12-18 from eight versions ('3d, glass modern'), for now.",
+ "_about": "The welcome's music (welcome.wav): made for G4 Linux with ElevenLabs Music, model music_v2_5, from this composition plan (POST /v1/music, mp3_44100_192, then 16-bit 44.1 kHz WAV). 33 seconds for the G4 Linux 27 welcome film: a quiet glassy intro under the first greetings (8 s), the pulse building through the rest (11 s), a crystalline shimmer as the G4 appears (5 s), the arrival for the 'G4 Linux 27 / Tasman / Minerale' title (6 s), and the fade (3 s). Chosen 2026-12-18 from eight versions ('3d, glass modern'), for now.",
  "model_id": "music_v2_5",
  "composition_plan": {
   "chunks": [

@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/../.."
 . scripts/tests/own-procs.sh   # (processes stopped only by what was saved: no pattern kills)
 SRC=${1:-shell/g4-compositor.c}
-BR=/home/builder.linux/work/buildroot-ppc
+BR=$HOME/work/buildroot-ppc
 T=$(mktemp -d /tmp/compositor-screensize.XXXXXX); mkdir -p $T/wm $T/home; chmod 700 $T/home
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null; group_stop "$G"; comp_stop; sleep 0.3; kill $XE $XV 2>/dev/null; wait 2>/dev/null; rm -rf $T; }

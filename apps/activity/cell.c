@@ -5,7 +5,7 @@
  * HarfBuzz, through GObject's property machinery, for every cell of every row on show.
  * The table is drawn again after each sample (rows move as they re-sort), so on a G4 that
  * was most of what Activity Monitor cost. This cell keeps each text it has laid out
- * ("0.0", "builder", a process's name), and draws a row's stripe and icon itself.
+ * ("0.0", "aroha", a process's name), and draws a row's stripe and icon itself.
  * What it draws is handed to it directly by the column's data function. */
 #include "activity.h"
 

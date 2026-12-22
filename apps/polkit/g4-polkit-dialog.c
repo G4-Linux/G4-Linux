@@ -5,7 +5,7 @@
  *   [padlock]  Software Update wants to make changes.
  *              Enter your password to allow this.
  *
- *              User Name:  Aroha Ngata         (a choice, if polkit offers several)
+ *              User Name:  Aroha Ngata          (a choice, if polkit offers several)
  *               Password:  ••••••••
  *                                               [Cancel]  [OK]
  *

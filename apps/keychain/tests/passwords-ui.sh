@@ -6,7 +6,7 @@
 # and --check-keychain after the login password changed. Pictures: out/keychain/*.png.
 #   bin/forge run bash apps/keychain/tests/passwords-ui.sh
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 S=scripts/tests/shell-u27.sh XD="$S x xdotool"
 T=/tmp/kcui OUT=$REPO/out/keychain
 pass=0 fail=0

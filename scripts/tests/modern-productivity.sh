@@ -14,7 +14,7 @@
 #   modern-productivity.sh stop [APP] | quit | log APP
 # Run in the VM: bin/forge run scripts/tests/modern-productivity.sh build notes
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/g4pro
 B=$T/build
 BR=$HOME/work/buildroot-ppc

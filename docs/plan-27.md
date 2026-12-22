@@ -62,7 +62,7 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 - Light and Dark appearance, plus Auto, with a choice of eight accent colours.
 - Inter for all text.
 - Flat icons.
-- The Dock: Modern is the usual style. Classic stays as the owner's choice.
+- The Dock: Modern is the usual style. Classic stays as a choice.
 
 **The shell**
 
@@ -74,11 +74,11 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 | Search | Done |
 | Switching programs and people | Command-Tab and Force Quit done in g4-wm; changing users without logging out not in Tasman |
 | Windows side by side, full screen | Snapping in g4-wm: done |
-| Screenshots and screen recording | Done, with the microphone (the owner's ask) |
+| Screenshots and screen recording | Done, with the microphone |
 
-**The menu bar** (the owner, 17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
+**The menu bar** (17 December): the battery shows its icon only, with "Show Percentage" an option, off by default, and the processor's load and temperature reading becomes an option, off by default, since both widen the bar and break its layout. Both are kept in System Settings (Battery, and Dock & Menu Bar).
 
-**Games and full screen** (the owner, 17 December; low priority): a game going full screen (SDL's mode switch, Chromium B.S.U. to 800x600) left the desktop broken until the screen was set back to 1024x768. To do:
+**Games and full screen** (17 December; low priority): a game going full screen (SDL's mode switch, Chromium B.S.U. to 800x600) left the desktop broken until the screen was set back to 1024x768. To do:
 - the desktop (g4-shell, g4-wm, the compositor) follows screen-size changes and restores itself;
 - games that ask to change mode get the desktop's size instead (SDL's fullscreen-desktop, via SDL_VIDEO_X11_XRANDR=0 or our own default);
 - the compositor stands aside for windows that set _NET_WM_BYPASS_COMPOSITOR, as SDL games do, not only full-screen ones. Windowed, the game ran at ~20 fps with the processor 71% idle: the extra full-screen pass per frame is what the GeForce FX can't spare.
@@ -118,7 +118,7 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 | Mail | done | apps/mail; WebKit only for HTML messages (dfbc4ed); passwords in the keychain. IMAP and SMTP (TLS), a light G4 Linux client: three panes, threads, search, attachments opened in our apps. |
 | Calendar and Contacts | done | apps/calendar, apps/contacts, apps/dav. Local, with CalDAV and CardDAV (iCloud, Fastmail, Google): month, week and day; people with pictures. |
 | Today and Stickies | done | The Today panel (apps/today): clock, calendar, weather; apps/stickies. |
-| Printing and Bluetooth | in progress | The owner (18 December): essential for a real OS, so both are in Tasman. Printing: CUPS with driverless printing (IPP Everywhere, AirPrint), rendering through MuPDF, a Printers & Scanners pane, File > Print in our apps. Bluetooth: BlueZ with bluez-alsa (ALSA, no sound server), a Bluetooth pane and menu-bar item, mice, keyboards and headphones. |
+| Printing and Bluetooth | in progress | Decided on 18 December: essential for a real OS, so both are in Tasman. Printing: CUPS with driverless printing (IPP Everywhere, AirPrint), rendering through MuPDF, a Printers & Scanners pane, File > Print in our apps. Bluetooth: BlueZ with bluez-alsa (ALSA, no sound server), a Bluetooth pane and menu-bar item, mice, keyboards and headphones. |
 
 ## 3. Polish what 2026.12.5 brought
 
@@ -131,7 +131,7 @@ G4 Linux 27 is to look and work as a modern desktop should, as far as a G4 can m
 | Pictures | planned | WebP; PDFs (taking MuPDF's place as the viewer). |
 | Browser | in progress | JavaScript 5-13% faster (80259cd); PGO under way; Cloudflare needs WebAssembly, which needs a JIT. Cloudflare's "checking your browser" page (reported by a tester); JavaScript speed without a JIT. |
 
-## 3a. One stack, minimal libraries (the owner's rule, 17 December)
+## 3a. One stack, minimal libraries (the rule since 17 December)
 
 A new library comes in only when several parts of the system need it, so that the desktop stays unified and fast. One toolkit (GTK 3 with GLib, cairo, Pango); shared engines used by several parts (SQLite, libarchive, MuPDF, libmpv, GStreamer, OpenSSL/libcurl; WebKitGTK only for the Browser and Mail's HTML). A program that brings its own stack is replaced: VLC and qBittorrent brought Qt 6, and both are gone. Every new dependency names the other parts that use it, or it doesn't come in. The disc should fit a CD-R again.
 
@@ -140,7 +140,7 @@ A new library comes in only when several parts of the system need it, so that th
 
 **Where Tasman stands (18 December):** the desktop and about thirty apps of G4 Linux's own are built and committed, every effect runs at or near 30 fps on the 12-inch, and the disc is about 470 MB. Left: tests at the PowerBook (keychain and login, lock screen, sleep, the vblank kernel), the full disc built and installed (emulated, then real), the update from 2026.12.5, other G4s through testers, the platform items above, and the launch (website, notes, film).
 
-**How people get Tasman (the owner, 18 December):** a fresh install from the CD only. There is no in-place update from 2026.12.x and no keep-my-files installer path; from Tasman on, every release, major ones included (28 Central and after), arrives through Software Update, so the update system must handle a major version's changes (sets, blockers, migrations) in place. Tasman's release notes say so: this is the last clean install. G4 Linux's own code is GPL-2.0-or-later (kernel patches GPL-2.0-only).
+**How people get Tasman (18 December):** a fresh install from the CD only. There is no in-place update from 2026.12.x and no keep-my-files installer path; from Tasman on, every release, major ones included (28 Central and after), arrives through Software Update, so the update system must handle a major version's changes (sets, blockers, migrations) in place. Tasman's release notes say so: this is the last clean install. G4 Linux's own code is GPL-2.0-or-later (kernel patches GPL-2.0-only).
 
 ## 4. The performance pass: a release gate (the user's call, 17 December)
 

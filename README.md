@@ -3,9 +3,9 @@
 [![Check](https://github.com/G4-Linux/G4-Linux/actions/workflows/check.yml/badge.svg)](https://github.com/G4-Linux/G4-Linux/actions/workflows/check.yml) · [Homepage](https://g4linux.com) · [Using G4 Linux](docs/USING.md) · [Discussions](https://github.com/G4-Linux/G4-Linux/discussions)
 
 **The AI-built Linux for every G4 Mac**: the PowerBook G4 and iBook G4, the iMac G4 and eMac, every Power Mac G4, the G4 Cube and the Mac mini G4.
-G4 Linux is developed with Claude, an AI from Anthropic, and made by
-the G4 Linux project: Claude reads decades-old driver code, finds the bugs, writes the
-fixes and proves them on a real PowerBook. It stands on Linux, Gentoo and
+G4 Linux is a community project, developed with Claude, an AI from Anthropic:
+Claude reads decades-old driver code, finds the bugs, writes the fixes and
+proves them on a real PowerBook. It stands on Linux, Gentoo and
 thousands of upstream projects; the G4-specific work on top (kernel and
 graphics-driver patches, the installer, the desktop, the App Store, updates)
 is AI-built.

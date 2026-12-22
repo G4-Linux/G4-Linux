@@ -4,7 +4,7 @@
 # the PowerPC build root, through qemu-user, on the tests' X server (over TCP: the chroot
 # has no /tmp/.X11-unix, so :88 becomes 127.0.0.1:88). The tests use it as G4WM_BIN:
 # run.sh ppc.
-BR=/home/builder.linux/work/buildroot-ppc
+BR=$(ls -d /home/*/work/buildroot-ppc | head -n 1)     # (HOME is the test's own)
 d=${DISPLAY:-:88}
 case "$d" in :*) d=127.0.0.1$d ;; esac
 # (As the person running the tests, as g4-wm runs on the G4: not as root. Its log is

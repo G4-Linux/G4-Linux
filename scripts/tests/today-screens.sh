@@ -5,7 +5,7 @@
 # and a made-up forecast (today-weather-server.py), so nothing goes to the internet.
 #   scripts/tests/today-screens.sh [--no-build]
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/today-app.sh
 T=/tmp/g4today
 H=$T/home

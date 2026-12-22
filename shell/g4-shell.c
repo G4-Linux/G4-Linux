@@ -2308,7 +2308,7 @@ static void about(GtkMenuItem *m, gpointer u)
 		about_row(grid, 2, _("Graphics"), gpu);
 	about_row(grid, 3, _("System"), os);
 	about_row(grid, 4, _("Kernel"), kern);
-	about_row(grid, 5, _("Orchestrated by"), _("The G4 Linux project with Claude, in Aotearoa New Zealand"));
+	about_row(grid, 5, _("Made by"), _("The G4 Linux project with Claude, in Aotearoa New Zealand"));
 	gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 18);
 	GtkWidget *more = gtk_button_new_with_label(_("More Info…"));
 	gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
@@ -5065,9 +5065,8 @@ static gboolean on_bar_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
-/* The menu bar: solid, as the Mac's with Reduce Transparency on (the owner: no see-through
- * glass, and no blurring the wallpaper for it each time it changes): light grey with a
- * hairline under it, or in Dark a dark grey. */
+/* The menu bar: solid (no see-through glass, and no blurring the wallpaper for it each
+ * time it changes): light grey with a hairline under it, or in Dark a dark grey. */
 static void paint_bar_glass(void)
 {
 	if (bar_glass)

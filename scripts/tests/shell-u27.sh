@@ -12,7 +12,7 @@
 #   scripts/tests/shell-u27.sh stop | log
 # Run in the VM: bin/forge run scripts/tests/shell-u27.sh build
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/u27
 B=${U27_B:-$T/shell}
 BR=$HOME/work/buildroot-ppc

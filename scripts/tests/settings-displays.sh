@@ -7,7 +7,7 @@
 # First: scripts/tests/settings-app.sh build && ... root && ... polkit-on
 #   bin/forge run scripts/tests/settings-displays.sh [start|checks|stop]
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/settings-app.sh
 T=/tmp/g4s
 R=$T/root

@@ -10,7 +10,7 @@ running in the VM or on the PowerBook.
 XDamage works with the -3 compositor and with no compositor. The missing reports came from the
 locked screen: since 10:20 the "Lock Screen" window covered everything and DPMS was off, so no
 window drew and none reported damage. The compositor was restarted as it was
-(`g4-compositor --debug >> /tmp/g4-compositor.log`, as the owner).
+(`g4-compositor --debug >> /tmp/g4-compositor.log`, as the person logged in).
 - scripts/perf/measure.sh: `screen_check` now refuses to measure while the screen is locked
   (`$XDG_RUNTIME_DIR/g4-lock/locked*`) or the display is asleep (`xset q`: "Monitor is Off").
 

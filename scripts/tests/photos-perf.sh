@@ -9,7 +9,7 @@
 #   - scrolling All Photos quickly with nothing in the thumbnail cache: frame times
 #   scripts/tests/photos-perf.sh [PPC-BINARY]   (from the build root: overlay/.shchk/ppc/photos/g4-photos)
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/photos-app.sh
 T=/tmp/g4photos
 H=$HOME/g4photos-test

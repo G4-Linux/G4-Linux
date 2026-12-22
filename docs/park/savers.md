@@ -6,7 +6,7 @@ the PowerPC build root (before Tasman was removed; rebuild there to confirm).
 
 ## Done and verified
 
-**Tasman removed** (the owner's choice).
+**Tasman removed** (by choice).
 - apps/savers/tasman.c and tasman.saver deleted (not staged).
 - Its mentions are gone from:
   - apps/savers/Makefile, apps/savers/saver.h (comment), .gitignore;
@@ -183,7 +183,7 @@ Measured 07:41, on the 12-inch PowerBook. ~/Pictures is empty there, so it showe
 
 These wallpapers are small, so they don't show the bursts seen with big pictures.
 For a fair "after", also try a folder of a few big photos: set G4_SAVER_FOLDER, or put
-them in ~/Pictures, only if the owner agrees.
+them in ~/Pictures, only if the Mac's owner agrees.
 
 ---
 

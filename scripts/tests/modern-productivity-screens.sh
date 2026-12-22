@@ -5,7 +5,7 @@
 # (MOD_REF: a folder of reference pictures named ...-Light-Mail.png, ...-Dark-Notes.png and so on; none: no pairs).
 # Mail's needs the test mail server running (scripts/tests/mail-server.sh setup, then start).
 # Run in the VM: bin/forge run scripts/tests/modern-productivity-screens.sh [APP...]
-S=$HOME/G4-Linux/scripts/tests/modern-productivity.sh
+S=$(cd "$(dirname "$0")" && pwd)/modern-productivity.sh
 REF=${MOD_REF:-}
 APPS=${*:-mail calendar contacts reminders notes stickies text}
 X() { $S x "$@"; }

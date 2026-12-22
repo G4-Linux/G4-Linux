@@ -44,7 +44,7 @@ cryptography, SQLite for the store, PAM (already there) for "show".
   - An answer is one packet of at most 32 KB, a few hundred names, so `list KIND AFTER-ID` gives
     them in parts, and kc_list asks until there are no more.
 - Wi-Fi passwords aren't copied in: iwd keeps them (/var/lib/iwd, root's), and Passwords
-  reads them through g4-settings-helper, which asks for the password (polkit).
+  reads them through g4-settings-helper, which asks for the person's password (polkit).
 
 ## Login, lock, logout
 

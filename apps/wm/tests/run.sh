@@ -25,7 +25,7 @@ if [ -z "${G4WM_OWN_BUS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; th
 fi
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 T=${G4WM_TMP:-$HOME/work/g4wm}
-BR=/home/builder.linux/work/buildroot-ppc
+BR=$HOME/work/buildroot-ppc
 mkdir -p $T/home $T/config/gtk-3.0 $T/runtime $REPO/out/g4-wm
 chmod 700 $T/runtime
 export DISPLAY=:88 HOME=$T/home XDG_CONFIG_HOME=$T/config XDG_RUNTIME_DIR=$T/runtime XDG_CACHE_HOME=$T/home/.cache

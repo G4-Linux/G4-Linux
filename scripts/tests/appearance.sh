@@ -15,7 +15,7 @@
 #   scripts/tests/appearance.sh quit           stop everything this test started
 # Run in the VM: bin/forge run scripts/tests/appearance.sh build
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/g4ap
 BR=$HOME/work/buildroot-ppc
 OUT=$REPO/out/appearance

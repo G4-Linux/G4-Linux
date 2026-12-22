@@ -6,7 +6,7 @@
 # the history shows in the Notifications tab.
 #   scripts/tests/today-shell.sh
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/today-app.sh
 T=/tmp/g4today
 H=$T/home

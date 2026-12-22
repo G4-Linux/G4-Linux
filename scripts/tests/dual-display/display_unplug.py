@@ -4,14 +4,14 @@ g4-settingsd turns the gone display off, and g4-wm brings its windows onto the o
 Workspace's and minimised ones too; back again, they return.
    python3 display_unplug.py SETTINGSD WM UNPLUG_SO [SHELL]
 With SHELL (g4-shell), the menu bar and the Dock move to the display that's left, and back."""
-import os, subprocess, sys, time
+import glob, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from own_procs import start, stop_all
 from Xlib import display, X, Xatom, Xutil
 
 DAEMON, WM, SO = sys.argv[1:4]
 SHELL = sys.argv[4] if len(sys.argv) > 4 and not sys.argv[4].startswith('-') else None
-BR = [d for d in ('/home/builder.guest/work/buildroot-ppc', '/home/builder.linux/work/buildroot-ppc', '/') if os.path.isdir(d)][0]
+BR = (sorted(glob.glob('/home/*/work/buildroot-ppc')) + ['/'])[0]
 T = os.environ.get('G4_UNPLUG_DIR', '/tmp/g4-unplug')
 os.makedirs(T + '/home', exist_ok=True); os.makedirs(T + '/run', exist_ok=True); os.chmod(T + '/run', 0o700)
 N = ':188'

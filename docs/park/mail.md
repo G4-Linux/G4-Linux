@@ -77,7 +77,7 @@ anything is tried, and again whenever one of them refuses:
   caught, the app password with spaces signing in, and the button opening Google's page.
 
 ## Signing in with Google and Microsoft (2026-12-18)
-Built and tested against stand-ins; waiting only for G4 Linux's own registrations, which the owner makes
+Built and tested against stand-ins; waiting only for G4 Linux's own registrations, which the maintainer makes
 (docs/park/mail-oauth.md has the steps and how it works).
 - **What it is:** OAuth 2.0 in the default browser, with PKCE and a 127.0.0.1 loopback (oauth.c).
   - Tokens come over Mail's own TLS. The refresh token goes in the login keychain; access tokens stay in
@@ -138,7 +138,7 @@ Built and tested against stand-ins; waiting only for G4 Linux's own registration
 
 ## Not done / not checked
 - **OAuth2:** built (above). What's left is G4 Linux's registrations with Google and Microsoft, which are
-  the owner's to make (docs/park/mail-oauth.md), and Google's verification, including a CASA assessment, before
+  the maintainer's to make (docs/park/mail-oauth.md), and Google's verification, including a CASA assessment, before
   it's open to everyone. Yahoo's OAuth isn't done: app passwords work there.
 - **The ebuild isn't test-built:** that needs `bin/forge overlay` (it rewrites every package's tarball and
   Manifest) and an emerge, neither of which I ran in the shared build root.

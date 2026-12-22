@@ -15,7 +15,7 @@
 # Run in the VM: bin/forge run scripts/tests/mail-server.sh setup
 # (needs apt: dovecot-imapd dovecot-lmtpd python3-aiosmtpd socat)
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=/tmp/g4mail/srv
 U=$(id -u) G=$(id -g)
 PW_AROHA='pōhutukawa-2026'

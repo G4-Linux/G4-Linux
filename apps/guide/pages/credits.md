@@ -47,6 +47,6 @@ The photographs were cropped where needed, scaled and lightly sharpened. Our ver
 
 ## Who made G4 Linux
 
-Made by the G4 Linux project with Claude. Its site is [g4linux.com](https://g4linux.com).
+Made by the G4 Linux project with Claude, in Aotearoa New Zealand. Its site is [g4linux.com](https://g4linux.com).
 
 G4 Linux is an independent project. It isn't affiliated with the projects and companies named in it, and trademarks belong to their owners.

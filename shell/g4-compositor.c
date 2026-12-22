@@ -3916,8 +3916,8 @@ static Win *fills_screen(void)
  * drawn by X in a window of g4-lock's inside the overlay window, over whatever this
  * draws. While it's up nothing is drawn here (the desktop underneath would be work for
  * the graphics chip that no one sees, taken from the saver), and the overlay stays
- * as it is (not set aside for a full-screen window). With g4-compositor-3, the owner's
- * lock screen didn't show on the 12-inch PowerBook: locked, his desktop showing, until
+ * as it is (not set aside for a full-screen window). With g4-compositor-3, the
+ * lock screen didn't show on a 12-inch PowerBook: locked, its desktop showing, until
  * the compositor was stopped. Tied to the cover itself, not to a property: if g4-lock
  * goes, so does its cover, and drawing starts again. */
 static int locked_over(void)

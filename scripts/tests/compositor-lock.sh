@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The gate before any g4-compositor build goes to a real Mac: the lock screen, unlocking
-# and the screen saver must show. On 17 December g4-compositor-3 left the owner's lock
-# screen invisible (locked, input held, his desktop showing, no password prompt).
+# and the screen saver must show. On 17 December g4-compositor-3 left the lock
+# screen invisible on a PowerBook (locked, input held, its desktop showing, no password prompt).
 #
 #   scripts/tests/compositor-lock.sh [COMPOSITOR.c] [VAR=value...]        (in the forge VM)
 #

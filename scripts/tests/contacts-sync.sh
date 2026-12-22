@@ -5,7 +5,7 @@
 # doesn't show. Run in the VM after calendar-app.sh build:
 #   bin/forge run scripts/tests/contacts-sync.sh
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/calendar-app.sh
 T=${G4CAL_DIR:-/var/tmp/g4cal}
 BOOKS=$T/home/.local/share/g4linux/contacts

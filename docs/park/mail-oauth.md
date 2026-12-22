@@ -3,7 +3,7 @@
 Mail can sign in to Gmail and Outlook.com the way the providers want: in the browser, with OAuth 2.0.
 It is built and tested against stand-in servers. What it still needs is G4 Linux's own registration with
 each provider: a client ID that says "this is G4 Linux Mail". Only the maintainer can make those, with the
-accounts. The steps are below. Until then `oauth.conf` ships empty:
+project's accounts. The steps are below. Until then `oauth.conf` ships empty:
 - Google accounts use app passwords (the sheet with the three steps).
 - Outlook.com accounts are told "Outlook sign-in arrives in an update."
 
@@ -44,7 +44,7 @@ they can switch it off for everyone.
   - prefs.c gains the sheets.
   - apps/mail/oauth.conf is installed as /usr/share/g4linux/mail/oauth.conf.
 
-## Google: what the owner does
+## Google: what the maintainer does
 
 **Which account owns it.** Use one Google account to own the project for good. It could be a new Gmail
 address used only for G4 Linux, or a Google Workspace account at g4linux.com. Turn on 2-Step Verification
@@ -133,7 +133,7 @@ asks for:
   people, who click through the unverified-app screen. Check Audience → user cap before relying on it.
   App passwords keep working for everyone else.
 
-## Microsoft: what the owner does
+## Microsoft: what the maintainer does
 
 1. **Sign in.** Go to https://entra.microsoft.com with the Microsoft account that will own the
    registration. If Entra asks for a directory (tenant), make a free one, for example through a free

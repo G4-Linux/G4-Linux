@@ -72,7 +72,7 @@ libxkbfile-dev, xinput, x11-utils.
 2. Re-pack if `apps/settings` changes: `bin/forge run overlay/.shchk/settings/pack.sh`.
 3. Not verifiable in the VM: real ALSA cards (the Sound pane's card list and mixer), libinput
    tapping on real hardware, elogind SetBrightness on a real backlight, real VGA hotplug.
-   Check those on the PowerBook when the owner says so.
+   Check those on the PowerBook when its owner says so.
 4. Possible later polish: tabs inside panes, as the Mac's (Displays: Display/Arrangement/
    Night Tint; Date & Time: Date & Time/Time Zone/Clock).
 
@@ -109,7 +109,7 @@ with `--` before the login), clean env. Policy: brightness and own picture "yes"
 active session; own name auth_self_keep; zone, network time, set time, autologin, login
 keyboard auth_admin_keep.
 
-## For the PowerBook (the owner's list; nothing here has run on G4 hardware yet)
+## For the PowerBook (to try there; nothing here has run on G4 hardware yet)
 
 Install g4linux/settings (and the applied session, dock, menu, login patches, and today's
 g4-shell). Then:

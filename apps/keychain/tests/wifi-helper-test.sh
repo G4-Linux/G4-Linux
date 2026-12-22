@@ -4,7 +4,7 @@
 # iwd's file names (as they are; "=" and hex), the Passphrase line only, the refusals.
 #   bin/forge run bash apps/keychain/tests/wifi-helper-test.sh
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 T=/tmp/kcwifi R=$T/root
 pass=0 fail=0
 check() { if eval "$2"; then echo "ok    $1"; pass=$((pass + 1)); else echo "FAIL  $1"; fail=$((fail + 1)); fi; }

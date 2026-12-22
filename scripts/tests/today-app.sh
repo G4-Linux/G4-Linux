@@ -13,7 +13,7 @@
 #   scripts/tests/today-app.sh x CMD...          run a command with the test's environment
 #   scripts/tests/today-app.sh stop
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/g4today
 B=$T/build
 BR=$HOME/work/buildroot-ppc

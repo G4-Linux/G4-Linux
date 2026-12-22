@@ -4,14 +4,14 @@ outputs): another output made primary (what Settings > Displays does when the wh
 dragged to another display), then the displays swapped round with the screen the same size.
 The menu bar and the Dock must follow each time. Then Settings' Displays pane, for a picture.
    python3 shell_dualhead_live.py SHELL WM SETTINGS"""
-import os, subprocess, sys, time
+import glob, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from own_procs import start, stop_all
 from Xlib import display, Xatom
 
 SHELL, WM, SETTINGS = sys.argv[1:4]
 T = '/tmp/g4-dual-display'
-BR = [d for d in ('/home/builder.guest/work/buildroot-ppc', '/home/builder.linux/work/buildroot-ppc') if os.path.isdir(d)][0]
+BR = sorted(glob.glob('/home/*/work/buildroot-ppc'))[0]
 os.makedirs(T + '/home', exist_ok=True); os.makedirs(T + '/run', exist_ok=True); os.chmod(T + '/run', 0o700)
 dpy_n = ':189'
 env = dict(os.environ, DISPLAY=dpy_n, HOME=T + '/home', XDG_CONFIG_HOME=T + '/home/.config', XDG_RUNTIME_DIR=T + '/run',

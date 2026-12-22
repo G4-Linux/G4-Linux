@@ -5,7 +5,7 @@
 # photograph's credit under them, as text (a row with markup in it is shown as written).
 # In the forge VM: bin/forge run bash scripts/tests/settings-wallpapers.sh
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/settings-app.sh
 T=/tmp/g4s R=$T/root W=$T/root/usr/share/g4linux/wallpapers OUT=$REPO/out/settings
 export DISPLAY=:78

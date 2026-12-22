@@ -4,7 +4,7 @@ Xorg's dummy driver): with the main display on the right (1024x768 at 1280,0, a 
 display on its left), Launchpad, Search, a stack from the Dock and the screenshot toolbar
 (with its picking window) must each open on the main display, not at the screen's top left.
    python3 shell_popups.py SHELL WM          (run by scripts/tests/dual-display.sh)"""
-import os, subprocess, sys, time
+import glob, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from own_procs import start, stop_all
 from Xlib import display, X, Xatom
@@ -12,7 +12,7 @@ from Xlib.ext import shape
 
 SHELL, WM = sys.argv[1:3]
 T = '/tmp/g4-dual-display'
-BR = [d for d in ('/home/builder.guest/work/buildroot-ppc', '/home/builder.linux/work/buildroot-ppc') if os.path.isdir(d)][0]
+BR = sorted(glob.glob('/home/*/work/buildroot-ppc'))[0]
 for d in ('/home', '/home/Documents', '/home/Downloads', '/run'):
     os.makedirs(T + d, exist_ok=True)
 os.chmod(T + '/run', 0o700)

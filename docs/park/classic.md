@@ -78,7 +78,7 @@ architectures" included "powerpc: kvm: drop 32-bit book3s". Anna Wilcox (Adélie
 Power Macs), and J. Neuschäfer seconded, planning Mac OS 9 on an e300 board. It wasn't
 merged for book3s_32. But nobody maintains it ("orphaned since 2023"), and nobody in that
 thread reported it working. Expect another removal attempt; if we use it, we should say so
-on linuxppc-dev (with the owner's go-ahead: it's outward-facing).
+on linuxppc-dev (with the maintainer's go-ahead: it's outward-facing).
 
 History that matters:
 - **2019:** Mark Cave-Ayland found hard lockups on a G4 Mac mini booting an OS X installer.
@@ -126,7 +126,7 @@ loading the guest's, and puts them back on exit. It replaces the fixed loop and 
 bits (it is about 40 lines: 16 guest `mtsr`s plus 8 host ones for our layout). With it the
 host survives the same test, with its segments unchanged. It is
 out/classic/0001-kvm-book3s32-restore-all-host-kernel-segments.patch, and it goes upstream
-once it's proven on hardware (the owner's call).
+once it's proven on hardware (the maintainer's call).
 
 **The second bug: a System Reset on every guest entry.** `kvmppc_core_prepare_to_enter()`
 picks the guest's next interrupt with `priority = __ffs(*pending)`, even when nothing is
@@ -226,11 +226,11 @@ Other things to watch, read but not seen failing:
 
 | Step | Effort | Confidence |
 |---|---|---|
-| The two fixes (done in draft), the real-mode MMIO issue, then a Linux guest booting under KVM: in the emulated G4 first, then on the PowerBook | 3–7 days, plus a session with the owner (netconsole or the serial console) | Good |
+| The two fixes (done in draft), the real-mode MMIO issue, then a Linux guest booting under KVM: in the emulated G4 first, then on the PowerBook | 3–7 days, plus a session at the PowerBook (netconsole or the serial console) | Good |
 | OS X 10.4 and 10.5 installing and running (10.2 reached its installer in 2023) | 1–2 weeks | Fair |
 | QEMU 10.1.x pinned in the overlay, Screamer, the 9P driver, qemu_vga.ndrv modes, USB tablet | 1 week | Good |
 | Mac OS 9.2.2 under KVM PR (nanokernel init / grey screen): trace with QEMU's `-d` and KVM's tracepoints, find the instruction or SPR that fails | 2–8 weeks | **Unknown**: nobody has done it on any host |
-| Upstreaming the fix, and arguing to keep book3s_32 KVM | small, ongoing | needs the owner's go-ahead |
+| Upstreaming the fix, and arguing to keep book3s_32 KVM | small, ongoing | needs the maintainer's go-ahead |
 
 ## 4. SheepShaver's native mode
 
@@ -481,7 +481,7 @@ were written for.
    - SheepShaver patches New World ROM files and the 4 MB Old World ROMs of the beige
      Power Macs.
    - Users report that ROM files from discs after 9.0.4 don't work: to confirm with
-     the owner's disc.
+     a real disc.
    - It copies the ROM into the Mac's bundle.
 4. It creates the disk image (sparse, HFS+ or HFS via hfsutils' `hformat`).
 5. It starts the Mac from the CD, and Apple's installer installs Mac OS onto it.

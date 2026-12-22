@@ -22,7 +22,7 @@
 #   g4emu.sh disk-busy             seconds since the disk image last changed
 #   g4emu.sh stop
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$REPO/forge/lib.sh"
 E=$WORK/setup-test
 ISO=${G4EMU_ISO:-$REPO/out/g4linux-setup-test.iso}

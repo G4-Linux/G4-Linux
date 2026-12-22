@@ -126,7 +126,7 @@ def week(out, day):
     open(out, "w", newline="").write(cal(events))
 
 
-FIRST = ["Aroha", "Mike", "Nikau", "Mere", "Tama", "Sophie", "Liam", "Olivia", "Noah", "Ava", "Wiremu", "Ana",
+FIRST = ["Aroha", "Mike", "Manaia", "Mere", "Tama", "Sophie", "Liam", "Olivia", "Noah", "Ava", "Wiremu", "Ana",
          "Jack", "Isla", "Hemi", "Grace", "Leo", "Ruby", "Nikau", "Charlotte"]
 LAST = ["Ngata", "Smith", "Wilson", "Brown", "Taylor", "Walker", "Te Rangi", "Anderson", "Thompson", "Parata",
         "Clarke", "Williams", "Harris", "King", "Robinson"]

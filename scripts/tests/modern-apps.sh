@@ -13,7 +13,7 @@
 # Environment: SIZE=1024 (default) or 1280; LOOK=light (default) or dark.
 # Run in the VM: bin/forge run scripts/tests/modern-apps.sh build settings
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/g4mod
 BR=$HOME/work/buildroot-ppc
 SIZE=${SIZE:-1024}

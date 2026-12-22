@@ -9,7 +9,7 @@
 #   scripts/tests/videos-checks.sh            (Automatic: XVideo, here mpv's X11 output: Xvfb has no XVideo ports)
 #   G4_VIDEOS_RENDER=sw scripts/tests/videos-checks.sh   (the software renderer; the screenshots are this way)
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/videos-app.sh
 T=/tmp/g4videos
 H=$T/home

@@ -6,7 +6,7 @@
 # ("big" sends N events (5000 if not given) up and down again. Radicale takes each one
 # more slowly as a calendar grows: 5000 take it about 40 minutes.)
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/calendar-app.sh
 T=${G4CAL_DIR:-/var/tmp/g4cal}
 CALS=$T/home/.local/share/g4linux/calendars

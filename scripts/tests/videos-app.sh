@@ -12,7 +12,7 @@
 #   scripts/tests/videos-app.sh x CMD...         run a command with the test's environment
 #   scripts/tests/videos-app.sh stop | wipe
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 T=/tmp/g4videos
 B=$T/build
 H=$T/home

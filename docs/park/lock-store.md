@@ -3,7 +3,7 @@
 Nothing committed. The tree builds (x86 and PowerPC, no warnings). No processes of
 mine are left running in the VM.
 
-## 1. Lock fail-safe: done, waiting on the PowerBook test (needs the owner's go-ahead)
+## 1. Lock fail-safe: done, waiting on the PowerBook test (needs its owner's go-ahead)
 
 **Why the desktop showed:** the cover was mapped, on top, override-redirect, 24-bit,
 with `_NET_WM_BYPASS_COMPOSITOR=1`. g4-compositor never reads that property. It relied
@@ -49,13 +49,13 @@ SHA-256 prefixes: g4-lock 972c7386, g4-lock-ui 75cff34a, g4-lock-auth 0eee9a6a.
 A help session. The Mac was unlocked, running /usr/bin/g4-lock --session
 (pid 1695) and g4-compositor --debug.
 
-### PowerBook steps (each lock needs the owner's password once)
+### PowerBook steps (each lock needs its owner's password once)
 The test build runs as `--now` in place of the session's locker. Do not use SIGTERM:
 it makes `--session` exit 0, which ends g4-session's restart loop. Use SIGKILL: the
 selection is freed, and g4-session starts the installed locker again 2 s later. That
 locker waits for the test build to finish, then takes over.
 1. **Lock** (go-ahead first):
-   `node scripts/g4-remote.mjs run "/var/tmp/gpu/asuser.sh 'pkill -KILL -u aroha -x g4-lock; setsid /var/tmp/g4-lock-test/g4-lock --now > /tmp/g4-lock-test.log 2>&1 < /dev/null & sleep 1; scrot -o /tmp/lock-1s.png; sleep 2; scrot -o /tmp/lock-3s.png; g4-lock --status'"`
+   `node scripts/g4-remote.mjs run "/var/tmp/gpu/asuser.sh 'pkill -KILL -u USER -x g4-lock; setsid /var/tmp/g4-lock-test/g4-lock --now > /tmp/g4-lock-test.log 2>&1 < /dev/null & sleep 1; scrot -o /tmp/lock-1s.png; sleep 2; scrot -o /tmp/lock-3s.png; g4-lock --status'"`
    Expect `locked`.
 2. **Look:** `get /tmp/lock-1s.png` and `/tmp/lock-3s.png`. Expect the modern lock
    screen (frosted wallpaper, the owner's picture, name, Enter Password) or plain black; never

@@ -8,7 +8,7 @@
 # slideshow; and that it's asleep when idle.
 #   scripts/tests/photos-checks.sh [COUNT]
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/photos-app.sh
 T=/tmp/g4photos
 H=$HOME/g4photos-test

@@ -36,7 +36,7 @@
     "headline": "Built by an AI, directed by a person.",
     "statement": "Most distributions gather upstream packages and add a theme. G4 Linux does the engineering these Macs stopped getting years ago, and an AI does it.",
     "paragraphs": [
-      "It stands on Linux, Gentoo and thousands of upstream projects. What’s AI-built is the G4-specific work on top: Claude writes the kernel patches, the graphics-driver fixes, the installer, the menu bar and Dock, the App Store, the update system, even this website. The G4 Linux project directs it: sets the direction, and tests every build on a real 12-inch PowerBook G4.",
+      "It stands on Linux, Gentoo and thousands of upstream projects. What’s AI-built is the G4-specific work on top: Claude writes the kernel patches, the graphics-driver fixes, the installer, the menu bar and Dock, the App Store, the update system, even this website. The project sets the direction, and tests every build on a real 12-inch PowerBook G4.",
       "The way of working is the point. Claude reads the driver code itself, forms a theory, writes a test that proves or disproves it on the PowerBook, and only then fixes it. Fixes are offered back upstream, so everyone still running PowerPC benefits."
     ],
     "examples_title": "Some of what it has fixed",

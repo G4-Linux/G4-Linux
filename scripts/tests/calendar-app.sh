@@ -17,7 +17,7 @@
 #   scripts/tests/calendar-app.sh stop | log
 # Run in the VM: bin/forge run scripts/tests/calendar-app.sh build
 set -u
-REPO=$HOME/G4-Linux
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 . "$(dirname "$0")/own-procs.sh"
 T=${G4CAL_DIR:-/var/tmp/g4cal}
 B=$T/build
