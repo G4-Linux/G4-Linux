@@ -518,6 +518,14 @@ t_autologin() {
 	check "after logout, the login window (no second automatic login)" sh -c "[ ! -e $O/started-$U ] && [ -n \"\$(pgrep -u g4-greeter)\" ]"
 	finish
 
+	# No login window has been on that X server, so there's nothing to reset it for (this
+	# one would take 45 s over it), and the boot screen's picture stays till the desktop.
+	write_conf "autologin=$U" "x-server=$B/slow-reset-x.py"
+	start_dm
+	if wait_until 30 test -e $O/started-$U; then ok "logged in on the X server as it started, with no reset"; else bad "no automatic login within 30 seconds"; fi
+	check "...which it can reach" session_has "x: ok"
+	finish
+
 	write_conf "autologin=root"
 	start_dm
 	if wait_until 40 greeter_up; then ok "autologin=root: refused, the login window instead"; else bad "autologin=root: no login window"; fi
@@ -969,6 +977,14 @@ t_handoff() {
 	check "the password is in no log" sh -c "! grep -qF -- '$PASS' $O/dm.log $O/dm.out"
 	finish
 
+	# No login window has been on that X server either: it isn't reset (this one would take 45 s over it).
+	write_conf "x-server=$B/slow-reset-x.py"
+	handoff_write "$PASS"
+	start_dm
+	if wait_until 30 test -e $O/started-$U; then ok "the hand-over: on the X server as it started, with no reset"; else bad "no session from the hand-over within 30 seconds"; fi
+	check "...which it can reach" session_has "x: ok"
+	finish
+
 	write_conf
 	handoff_write "not-the-password"
 	start_dm
@@ -1001,8 +1017,10 @@ t_handoff() {
 # for while it works, rather than given up on at 30 s with the login lost (2026-12-19: every
 # login on the emulated installed disk went back to the login window).
 t_slow_reset() {
-	write_conf "autologin=$U" "x-server=$B/slow-reset-x.py"
+	write_conf "x-server=$B/slow-reset-x.py"
 	start_dm
+	if ! wait_until 40 greeter_up; then bad "the login window didn't appear"; tidy; return; fi
+	type_login "$PASS"
 	if wait_until 120 test -e $O/started-$U; then ok "logged in, after a 45-second reset"; else bad "no login after a slow reset"; fi
 	check "...said it waited while the server worked" in_log "isn't back from its reset after 30 seconds but is still working: waiting"
 	check "...and never gave up on it" not in_log "didn't come back from its reset"

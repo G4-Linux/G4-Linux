@@ -22,6 +22,9 @@
  *      the login window stops (every process of its account), the X server is given
  *      a new cookie and reset (SIGHUP), which closes every connection and forgets the
  *      old cookie, so nothing the login window ever had can reach the session's screen.
+ *      (An automatic login at start-up, and the Setup Assistant's hand-over, come before any
+ *      login window: only g4-dm has had that server's cookie, so it's used as it is, with the
+ *      boot screen's picture still on it.)
  *   4. The worker runs the session, and ends everything of it at logout.
  *   5. The X server is stopped: the next login gets a new one, with nothing of the
  *      last session left in it. So does a login window that stopped by itself.
@@ -657,9 +660,10 @@ static int check(bool automatic, Login *who)
 	return 0;
 }
 
-static void run_session(Login *who)
+/* FRESH: no login window has run on this X server, nor anything else. */
+static void run_session(Login *who, bool fresh)
 {
-	if (!x_reset()) {
+	if (!fresh && !x_reset()) {
 		close(who->sock);              /* the worker sees it go, and ends without a session */
 		double until = now() + 10;
 		while (worker.pid && now() < until)
@@ -952,7 +956,7 @@ static void run(void)
 			continue;
 		}
 		Login who = {.sock = -1};
-		bool in = false;
+		bool in = false, fresh = true;
 		if (first && handoff()) {
 			in = check(false, &who) > 0;
 			if (!in && !stopping && xsrv.pid)
@@ -969,6 +973,7 @@ static void run(void)
 		first = false;
 		bool failed = false;
 		while (!in && !failed && !stopping && xsrv.pid) {
+			fresh = false;
 			int g = greet(&who);
 			if (g == GREET_LOGIN) {
 				in = true;
@@ -983,7 +988,7 @@ static void run(void)
 		}
 		if (in) {
 			greeter_fails = 0;
-			run_session(&who);
+			run_session(&who, fresh);
 		}
 		/* X stopping by itself soon after it started is a failure too. */
 		if (!xsrv.pid && !stopping && now() - xsrv.started < FAST_SECONDS) {
