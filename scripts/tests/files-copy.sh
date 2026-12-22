@@ -174,6 +174,16 @@ if [ "$DISKS" = 1 ]; then
 	# --- Stop part way
 	G4_FILES_TEST_STOP_AT=6000000 op copy to from/Big
 	check "Stop: the folder being copied is taken away again" [ ! -e to/Big ]
+	# --- Replace, and the new one can't be put there: the old one is where it was
+	echo old > "$T/small/1"; mkdir to/Big; echo old > to/Big/old; echo old > to/f; echo no > from/f; chmod 000 from/f
+	head -c 11M /dev/urandom > from/1
+	G4_FILES_TEST_NO_ROOM_CHECK=1 G4_FILES_TEST_ANSWER=replace op copy "$T/small" from/1 from/Big/2
+	check "Replace on a disk that fills up: the old file is still there" eval 'said "full" && [ "$(cat "$T/small/1")" = old ]'
+	G4_FILES_TEST_STOP_AT=6000000 G4_FILES_TEST_ANSWER=replace op copy to from/Big
+	check "... Stop: the old folder is" eval '[ "$(ls -A to/Big)" = old ] && [ "$(trash_n)" = 0 ]'
+	G4_FILES_TEST_ANSWER=replace op copy to from/f
+	check "... one that can't be read: the old file is" eval 'said "“f”" && [ "$(cat to/f)" = old ] && [ "$(trash_n)" = 0 ]'
+	rm -rf "$T/small/1" "$T/small/2" "$T"/small/.Trash-* from/f from/1 to/f to/Big
 	# --- A folder whose list of names can't be read to its end: no part of it passes for the whole
 	op copy to "$T/old/Letters"
 	check "a folder whose list can't be read to its end: what can be is copied, and that it isn't all is said" \

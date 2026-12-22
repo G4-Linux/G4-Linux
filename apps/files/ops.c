@@ -1942,6 +1942,39 @@ static gboolean trash_noted(Job *j, GFile *f, GError **err)
 	return ok;
 }
 
+/* FROM, in the Trash, goes back to TO, where INFO says it was, and its companion with it. */
+static gboolean bring_back(Job *j, GFile *from, const char *info, GFile *to, GError **err)
+{
+	if (!g_file_move(from, to, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_NO_FALLBACK_FOR_MOVE, NULL, NULL, NULL, err))
+		return FALSE;
+	g_unlink(info);
+	GFile *ad = appledouble_path(to);
+	char *ad_info = NULL;
+	GFile *from_ad = ad ? trashed_companion(g_file_peek_path(ad), &ad_info) : NULL;
+	if (from_ad)
+		carry_appledouble(j, from_ad, ad_info, to, TRUE);
+	g_clear_object(&from_ad);
+	g_clear_object(&ad);
+	g_free(ad_info);
+	return TRUE;
+}
+
+/* What was at DST went to the Trash for Replace (trash_noted's step is the last), and the new
+ * one couldn't be put there (a full disk, Stop): it comes back. */
+static void unreplace(Job *j, GFile *dst)
+{
+	Step *s = j->steps ? j->steps->data : NULL;
+	char *info = NULL;
+	GFile *from = s && s->kind == STEP_RESTORE && g_file_equal(s->a, dst) ? trashed_from(g_file_peek_path(dst), s->ino, &info) : NULL;
+	if (from && bring_back(j, from, info, dst, NULL)) {
+		GList *l = j->steps;
+		j->steps = g_list_remove_link(j->steps, l);
+		steps_free(l);
+	}
+	g_clear_object(&from);
+	g_free(info);
+}
+
 /* ---- The originals of a move to another disk ----
  *
  * Each is kept until its copy is known to be on that disk. The disk is flushed for many of
@@ -2162,7 +2195,7 @@ static gboolean one_there(Job *j, GFile *a, GFile *b)
 /* One item to dst, asking when the name is taken. Returns FALSE to stop the job. */
 static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 {
-	GFile *dst = g_object_ref(dst_in);
+	GFile *dst = g_object_ref(dst_in), *replaced = NULL;
 	gboolean overwrite = FALSE, go = TRUE;
 	char *name = item_name(src);
 	/* Found first: an item's companion in the Trash is known by where they both came
@@ -2228,6 +2261,7 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 			}
 		}
 		if (ok) {
+			g_clear_object(&replaced);
 			g_mutex_lock(&j->lock);
 			if (!j->merging)
 				j->created = g_list_append(j->created, g_object_ref(dst));
@@ -2317,8 +2351,10 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 			}
 			/* Replace: the old one goes to the Trash, where it can be got back. */
 			GError *te = NULL;
-			if (trash_noted(j, dst, &te))
+			if (trash_noted(j, dst, &te)) {
+				g_set_object(&replaced, dst);
 				continue;
+			}
 			gboolean no_trash = g_error_matches(te, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
 			if (no_trash && is_regular(src) && is_regular(dst)) {
 				/* This disk keeps no Trash: the person chose Replace, so overwrite the file. */
@@ -2335,6 +2371,9 @@ static gboolean transfer(Job *j, GFile *src, GFile *dst_in, gboolean move)
 		g_error_free(err);
 		break;
 	}
+	if (replaced)
+		unreplace(j, replaced);
+	g_clear_object(&replaced);
 	g_free(name);
 	g_clear_object(&ad);
 	g_free(ad_info);
@@ -2391,19 +2430,9 @@ static void run_step(Job *j, Step *s)
 		g_free(tn);
 	} else if (s->kind == STEP_MOVE)
 		transfer(j, from, to, TRUE);
-	else if (g_file_move(from, to, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_NO_FALLBACK_FOR_MOVE, j->cancel, NULL, NULL, &err)) {
-		g_unlink(info);
+	else if (bring_back(j, from, info, to, &err)) {
 		job_step(j, STEP_TRASH, to, NULL, s->ino);
 		j->created = g_list_append(j->created, g_object_ref(to));
-		/* and its companion, trashed with it */
-		GFile *ad = appledouble_path(to);
-		char *ad_info = NULL;
-		GFile *from_ad = ad ? trashed_companion(g_file_peek_path(ad), &ad_info) : NULL;
-		if (from_ad)
-			carry_appledouble(j, from_ad, ad_info, to, TRUE);
-		g_clear_object(&from_ad);
-		g_clear_object(&ad);
-		g_free(ad_info);
 	} else {
 		item_error(j, name, NOT_PUT_BACK, err);
 		g_error_free(err);
