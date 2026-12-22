@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Setup Assistant
+Exec=/usr/libexec/g4linux/g4-setup-assistant --after-film
+Icon=g4-install
+StartupWMClass=G4-setup-assistant
+Terminal=false
+NoDisplay=true
+Categories=System;

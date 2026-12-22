@@ -39,6 +39,7 @@ install: all
 	install -m 755 g4-setup-session $(DESTDIR)$(LIBEXECDIR)/g4-setup-session
 	install -m 644 COPYING $(DESTDIR)$(DATADIR)/setup/COPYING
 	install -m 644 "Install G4 Linux.desktop" "$(DESTDIR)$(PREFIX)/share/applications/g4-installer.desktop"
+	install -m 644 "Setup Assistant.desktop" "$(DESTDIR)$(PREFIX)/share/applications/g4-setup-assistant.desktop"
 	# (the service: the ebuild's newinitd g4-setup-assistant.initd g4-setup-assistant)
 
 clean:
