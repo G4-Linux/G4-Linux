@@ -182,8 +182,9 @@ static gboolean is_damaged(const char *path, gboolean thorough)
 	return bad || rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
 }
 
-/* The messages in the Outbox, and drafts and copies on their way to the server, from OLD to DB: those that can be read. */
-static int salvage(sqlite3 *old, sqlite3 *db)
+/* The messages in the Outbox, and drafts and copies on their way to the server, from OLD to DB: those that can be read
+ * (and written: the disk may be full). How many of them were to be sent; KEPT: how many in all. */
+static int salvage(sqlite3 *old, sqlite3 *db, int *kept)
 {
 	int sends = 0;
 	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
@@ -218,10 +219,12 @@ static int salvage(sqlite3 *old, sqlite3 *db)
 			if (o.raw && o.kind == OP_SEND && o.rcpts) {
 				gint64 id = store_op_add(db, &o, store_outbox(db, o.account, TRUE), F_SEEN);
 				/* (what the store says of it can be out of date: nothing goes twice without asking) */
-				if (id && store_op_unknown(db, id, SALVAGED))
+				if (id && store_op_unknown(db, id, SALVAGED)) {
 					sends++;
+					(*kept)++;
+				}
 			} else if (o.raw && o.kind == OP_APPEND && o.role) {
-				store_op_add(db, &o, 0, 0);
+				*kept += store_op_add(db, &o, 0, 0) != 0;
 			}
 			if (o.raw)
 				g_bytes_unref(o.raw);
@@ -287,20 +290,34 @@ char *store_check(void)
 		char *aside = g_build_filename(dir_data(), name, NULL);
 		if (put_aside(path, aside)) {
 			sqlite3 *old = NULL, *db = store_open();
-			gboolean listed = FALSE;
-			int n = 0;
+			int n = 0, kept = 0, all = -1;   /* (all: what was only here; -1: there's no telling) */
 			if (sqlite3_open_v2(aside, &old, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL) == SQLITE_OK) {
 				sqlite3_stmt *s = NULL;
-				listed = sqlite3_prepare_v2(old, "SELECT COUNT(*) FROM ops", -1, &s, NULL) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW;
+				if (sqlite3_prepare_v2(old, "SELECT COUNT(*) FROM ops WHERE kind IN (3, 5)", -1, &s, NULL) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW)
+					all = sqlite3_column_int(s, 0);
 				sqlite3_finalize(s);
-				n = salvage(old, db);
+				n = salvage(old, db, &kept);
 			}
 			sqlite3_close(old);
 			store_close(db);
+			int lost = all - kept;
 			char *box = n == 1 ? g_strdup(_("One message was kept from the Outbox. Mail can’t tell whether it was sent, so it will ask you."))
 				  : n ? g_strdup_printf(_("%d messages were kept from the Outbox. Mail can’t tell whether they were sent, so it will ask you about each."), n)
-				  : listed ? g_strdup(_("The Outbox was empty. If you’ve just sent something, check that it’s in Sent."))
-				  : g_strdup(_("The Outbox couldn’t be read. If you’ve just sent something, check that it’s in Sent."));
+				  : all < 0 ? g_strdup(_("The Outbox couldn’t be read. If you’ve just sent something, check that it’s in Sent."))
+				  : lost <= 0 ? g_strdup(_("The Outbox was empty. If you’ve just sent something, check that it’s in Sent."))
+				  : g_strdup("");
+			if (lost > 0) {
+				char *l = lost == 1 ? g_strdup(_("One message that was only on this computer, in the Outbox or a draft, couldn’t be kept. If you’ve just sent something, check that it’s in Sent."))
+						    : g_strdup_printf(_("%d messages that were only on this computer, in the Outbox or drafts, couldn’t be kept. If you’ve just sent something, check that it’s in Sent."), lost);
+				char *both = g_strconcat(box, *box ? " " : "", l, NULL);
+				g_free(l);
+				g_free(box);
+				box = both;
+			} else if (all < 0 && n) {
+				char *both = g_strconcat(box, " ", _("There may have been more that couldn’t be read."), NULL);
+				g_free(box);
+				box = both;
+			}
 			say = g_strdup_printf(_("Your messages are still on the mail server, and Mail will fetch them again. %s\n\n"
 					      "The damaged file was kept: %s"), box, aside);
 			g_free(box);

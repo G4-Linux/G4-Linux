@@ -31,6 +31,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <sys/resource.h>
+#include <signal.h>
 #include <unistd.h>
 
 static int fails, passes;
@@ -1443,21 +1445,44 @@ static void scribble(const char *path, long from, long n)
 	fclose(f);
 }
 
+/* The pages that a long message (queue_one's) goes on in, made unreadable. */
+static void spoil_text(const char *path)
+{
+	char *d = NULL;
+	gsize n = 0, bad = 0;
+	g_file_get_contents(path, &d, &n, NULL);
+	FILE *f = fopen(path, "r+b");
+	for (gsize at = 0; at + 4096 <= n; at += 4096) {
+		gsize k = 4;
+		while (k < 4096 && strchr("x\r\n", d[at + k]) && d[at + k])
+			k++;
+		if (k == 4096 && ++bad) {
+			fseek(f, (long)at, SEEK_SET);
+			fwrite("\xff\xff\xff\xf0", 1, 4, f);         /* (where the next one is) */
+		}
+	}
+	fclose(f);
+	g_free(d);
+	CHECK(bad > 2, "pages of a long message to spoil (%d)", (int)bad);
+}
+
 static int t_damaged(void)
 {
 	char *av[] = {"localhost", "1", "aroha@g4test.nz"};
 	Account *a = test_account(3, av, 0);
 	char *path = g_build_filename(dir_data(), "cache.db", NULL), *mark = g_strconcat(path, ".check", NULL);
 	store_damaged_hook = on_seen;
-	/* 0: only marked; 1: the first page; 2: pages here and there, found by the thorough look; 3: found while running */
-	for (int how = 0; how < 4; how++) {
+	/* 0: only marked; 1: the first page; 2: pages here and there, found by the thorough look; 3: found while running;
+	 * 4: the second message itself; 5: the only one; 6: the new store has no room for the only one */
+	for (int how = 0; how < 7; how++) {
 		remove(path);
 		CHECK(!store_check(), "%d: no store yet: nothing said", how);
 		ui_db = store_open();
 		sql("PRAGMA wal_autocheckpoint=0");
 		sql("BEGIN; CREATE TABLE pad(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000) INSERT INTO pad SELECT randomblob(900) FROM n; COMMIT");
-		queue_one(a, "first", "One", 2000);
-		queue_one(a, "second", "Two", 20000);
+		if (how < 5)
+			queue_one(a, "first", "One", 2000);
+		queue_one(a, "second", "Two", how == 6 ? 400000 : 20000);
 		GBytes *d = g_bytes_new_static("Subject: a draft\r\n\r\nKia ora", 28);
 		Op o = {.kind = OP_APPEND, .role = ROLE_DRAFTS, .flags = F_DRAFT, .key = "<draft@test>", .raw = d, .account = a->id};
 		CHECK(store_op_add(ui_db, &o, 0, 0), "%d: a draft waits too", how);
@@ -1467,7 +1492,9 @@ static int t_damaged(void)
 		store_close(ui_db);
 		if (how == 1)
 			scribble(path, 0, 3000);
-		if (how >= 2)
+		if (how == 4 || how == 5)
+			spoil_text(path);
+		else if (how >= 2)
 			scribble(path, (long)(page - 1) * 4096, 4096);
 		if (how == 3) {
 			int before = seen_damage;
@@ -1481,7 +1508,15 @@ static int t_damaged(void)
 		} else if (how != 1) {
 			g_file_set_contents(mark, "", 0, NULL);
 		}
+		struct rlimit room, little;
+		getrlimit(RLIMIT_FSIZE, &room);
+		little = room;
+		little.rlim_cur = 300 * 1024;
+		signal(SIGXFSZ, SIG_IGN);
+		if (how == 6)
+			setrlimit(RLIMIT_FSIZE, &little);
 		char *said = store_check();
+		setrlimit(RLIMIT_FSIZE, &room);
 		CHECK(!g_file_test(mark, G_FILE_TEST_EXISTS), "%d: the mark is gone", how);
 		CHECK((said != NULL) == (how > 0), "%d: said: %s", how, SAID(said));
 		ui_db = store_open();
@@ -1490,10 +1525,17 @@ static int t_damaged(void)
 			CHECK(n == 2 && un == 0 && count_of(ui_db, "SELECT COUNT(*) FROM pad") == 3000, "a store that's whole is left as it is (%d)", n);
 		if (how == 1)
 			CHECK(n == 0 && strstr(SAID(said), "couldn’t be read"), "the first page gone: it says the Outbox couldn't be read (%d)", n);
+		if (how == 2 || how == 3)
+			CHECK(n == 2 && un == 2 && strstr(SAID(said), "2 messages") && !strstr(SAID(said), "couldn’t"), "%d: both kept, to be asked about (%d, %d)", how, n, un);
+		if (how == 4)
+			CHECK(n == 1 && un == 1 && strstr(SAID(said), "One message was kept") && strstr(SAID(said), "couldn’t be kept"),
+			      "one kept, and it says that the other couldn't be (%d, %d): %s", n, un, SAID(said));
+		if (how > 4)
+			CHECK(n == 0 && strstr(SAID(said), "couldn’t be kept") && !strstr(SAID(said), "was empty"),
+			      "%d: it never says the Outbox was empty when it wasn't (%d): %s", how, n, SAID(said));
 		if (how >= 2) {
-			CHECK(n == 2 && un == 2 && strstr(SAID(said), "2 messages"), "%d: both kept, to be asked about (%d, %d)", how, n, un);
 			CHECK(count_of(ui_db, "SELECT COUNT(*) FROM ops WHERE kind=3 AND length(raw)=28") == 1, "%d: and the draft", how);
-			CHECK(count_of(ui_db, "SELECT COUNT(*) FROM msgs JOIN folders ON folders.id=folder WHERE role=11 OR path='*outbox*'") == 2, "%d: shown in the Outbox", how);
+			CHECK(count_of(ui_db, "SELECT COUNT(*) FROM msgs JOIN folders ON folders.id=folder WHERE role=11 OR path='*outbox*'") == n, "%d: shown in the Outbox", how);
 			CHECK(!store_send_due(ui_db, a->id), "%d: neither goes by itself", how);
 		}
 		if (said) {
