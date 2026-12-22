@@ -219,7 +219,7 @@ check "Keyboard: the ISO keyboard in Australia -> British" grep -q 'g4-setup --k
 check "Time zone: Australia's (Sydney)" grep -q -- '--timezone Australia/Sydney' $LOG
 check "Computer name from the first name: meres-powerbook" grep -q -- '--hostname meres-powerbook' $LOG
 check "Formats: en_AU" grep -q 'LANG="en_AU.UTF-8"' $LOG
-check "The account: useradd ... mere, in wheel" grep -qE 'useradd -m -c Mere Tasman -G wheel.* mere$' $LOG
+check "The account: useradd ... mere, in wheel, its home folder its own" grep -qE 'useradd -m -K HOME_MODE=0700 -c Mere Tasman -G wheel.* mere$' $LOG
 check "The password: chpasswd (never on a command line)" bash -c "grep -q 'would run: chpasswd$' $LOG && ! grep -q kauri27 $LOG"
 check "The keychain, from that password" grep -q 'would make the keychain of mere' $LOG
 check "The marker for after the film" grep -q 'setup-user' $LOG

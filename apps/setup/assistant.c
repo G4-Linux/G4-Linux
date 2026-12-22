@@ -1449,7 +1449,8 @@ static gboolean make_steps(char **errp)
 		if (dry || getgrnam(want[i]))
 			g_string_append_printf(groups, "%s%s", groups->len ? "," : "", want[i]);
 	g_autofree char *gl = g_string_free(groups, FALSE);
-	const char *add[] = {"useradd", "-m", "-c", acct_full, "-G", gl, "-s", "/bin/bash", acct_login, NULL};
+	/* (HOME_MODE: the home folder is its owner's alone. Without it every account on the Mac, the services' too, may read it.) */
+	const char *add[] = {"useradd", "-m", "-K", "HOME_MODE=0700", "-c", acct_full, "-G", gl, "-s", "/bin/bash", acct_login, NULL};
 	/* (made already, by a try that stopped later on: the rest is done again) */
 	gboolean there = !dry && getpwnam(acct_login);
 	if (!there && !(dry && bring_tried) && !run(add, NULL, &err))

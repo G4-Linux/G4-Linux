@@ -761,7 +761,8 @@ configure() {
 		for g in wheel users audio video cdrom usb input plugdev; do
 			chroot "$T" getent group "$g" >/dev/null && groups="${groups:+$groups,}$g"
 		done
-		chroot "$T" useradd -m -c "$FULLNAME" -G "$groups" -s /bin/bash "$USERNAME" >&3 2>&1 ||
+		# (HOME_MODE: the home folder is its owner's alone. Without it every account on the Mac, the services' too, may read it.)
+		chroot "$T" useradd -m -K HOME_MODE=0700 -c "$FULLNAME" -G "$groups" -s /bin/bash "$USERNAME" >&3 2>&1 ||
 			fail "Could not create the account $USERNAME."
 		printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chroot "$T" chpasswd >&3 2>&1 || fail "Could not set the password."
 		# The administrator (root) gets the same password: anything that asks for root's
