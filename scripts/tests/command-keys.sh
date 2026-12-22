@@ -12,8 +12,9 @@ cleanup() { exec 7>&-; [ -n "$C" ] && kill $C 2>/dev/null; [ -n "$X" ] && kill $
 trap cleanup EXIT
 gcc -O1 -g -Wall -Wextra $S -fPIC -shared -o $T/libg4-appearance.so apps/settings/appearance-module.c $P && gcc -O1 -g -Wall $S -o $T/fields scripts/tests/command-keys.c $P || exit 2
 # (a screen number Xvfb picks itself; a runtime folder of its own and no session bus: without them a program can find the
-# shared one, and with it somebody else's window)
-Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp -noreset 3> $T/display > /dev/null 2>&1 & X=$!
+# shared one, and with it somebody else's window. -r: keys don't repeat. xdotool lets go of Control before the letter, and on a busy
+# machine that can take so long that the bare letter would be typed again and again)
+Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp -noreset -r 3> $T/display > /dev/null 2>&1 & X=$!
 for i in $(seq 100); do [ -s $T/display ] && break; sleep .2; done; n=$(cat $T/display); [ -n "$n" ] || { echo "Xvfb didn't start"; exit 2; }
 mkdir -m 700 $T/runtime || exit 2
 export DISPLAY=:$n HOME=$T XDG_CONFIG_HOME=$T XDG_CACHE_HOME=$T XDG_RUNTIME_DIR=$T/runtime DBUS_SESSION_BUS_ADDRESS=disabled:
