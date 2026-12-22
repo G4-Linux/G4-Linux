@@ -5346,6 +5346,16 @@ static void place_icons(void)
 	}
 }
 
+static gboolean is_window(GtkWidget *w, Window x)
+{
+	GdkWindow *g = w ? gtk_widget_get_window(w) : NULL;
+	return g && GDK_WINDOW_XID(g) == x;
+}
+
+/* One of the shell's own windows: Welcome, About This Mac, Wi-Fi. All have its program, and so the one launcher that
+ * runs it, which is Software Update's: only that window is called so, the others are G4 Linux's. */
+static gboolean own_window(Window w) { return !g_strcmp0(facts_for(w)->class, "G4 Linux") && !is_window(upd.win, w); }
+
 static void update_windows(void)
 {
 	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
@@ -5366,8 +5376,9 @@ static void update_windows(void)
 			match[0] = g_strdup(class);
 			/* The Applications folder's name and icon for this program, then
 			 * the theme's picture, then the one the program gives itself. */
-			Known *k = known_for(name, class);
-			g_autofree char *lower = g_ascii_strdown(class, -1);
+			gboolean own = own_window(v[i]);
+			Known *k = own ? NULL : known_for(name, class);
+			g_autofree char *lower = own ? g_strdup(is_window(dock_prefs, v[i]) ? "g4-settings" : "g4-wifi") : g_ascii_strdown(class, -1);
 			const char *from = k && k->icon ? k->icon : lower;
 			cairo_surface_t *pic = icon_named(from);
 			if (!pic)
@@ -5411,7 +5422,7 @@ static void update_active(void)
 		const char *name = it ? it->name : NULL;
 		if (!name) {
 			class = g_strdup(facts_for(a)->class);
-			Known *k = known_for(facts_for(a)->name, class);
+			Known *k = own_window(a) ? NULL : known_for(facts_for(a)->name, class);
 			if (k && k->name)
 				name = k->name;
 			else if (class && class[0])
