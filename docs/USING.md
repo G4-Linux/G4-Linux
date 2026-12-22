@@ -1,52 +1,76 @@
 # Using G4 Linux
 
-A short guide to G4 Linux on a PowerBook G4 or iBook G4.
+A short guide to G4 Linux 27 Tasman, on any G4 Mac. Your Mac has a longer one: choose
+**G4 Linux Guide** from the **Help** menu, in any program. (On G4 Linux 2026.12? [Its guide is
+here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).)
 
 ## Starting
 
-- **From the disc:** put it in and hold **C** as the Mac chimes. Choose **Try
-  it** to run G4 Linux from the disc (the Dock's first icon installs it), or
-  **Install G4 Linux** for the installer straight away.
-- **From a USB stick:** write the CD's ISO to a stick of 1 GB or more
+- **From the disc:** put it in and hold **C** as the Mac chimes. G4 Linux starts from the disc, and
+  nothing on your Mac changes until you choose to install.
+- **From a USB stick:** write the disc's ISO to a stick of 1 GB or more
   (balenaEtcher, or `sudo dd if=g4linux-VERSION.iso of=/dev/rdiskN bs=4m` in
-  Terminal on a Mac, where `diskN` is the stick in `diskutil list`). Plug it
+  Terminal on a newer Mac, where `diskN` is the stick in `diskutil list`). Plug it
   into the G4, hold **⌘⌥OF** as it chimes, and type `boot ud:,\\:tbxi`. If
   Open Firmware can't open `ud`, `devalias` lists the USB ports: boot the one
-  the stick is in, such as `boot usb1/disk@1:,\\:tbxi`. The same menu appears.
-- **Installing** asks for a disk (erase one, or use free space beside Mac OS
-  X), your name, login and password, the keyboard and the time zone. Nothing
-  changes until you confirm. A disc from a newer release **upgrades** an
-  installed G4 Linux instead, keeping everyone's files and settings.
-- **After installing,** G4 Linux is the Mac's startup disk: it starts at G4 Linux's
-  login window. **Mac OS X stays one choice away** if it's on the same disk: a line at
-  the top of the screen says "Press X for Mac OS X" for three seconds as the Mac starts
-  (Open Firmware's own menu, which the installer writes; Mac OS 9 gets a 9 on the
-  Titanium PowerBooks, which can start it). Holding **Option** as it chimes still shows
-  every disk, as on any Mac. GRUB's menu lists Mac OS X too, but GRUB can't start it on
-  these Macs: its entry stops at Open Firmware's prompt with the command to type.
+  the stick is in, such as `boot usb1/disk@1:,\\:tbxi`.
+- **Installing:** click **Install G4 Linux**, the first icon in the Dock. It asks which disk to
+  use: all of it, or the free space beside Mac OS X (at least 8 GB). Nothing changes until you
+  confirm. A laptop needs its power adapter plugged in. At the end, hold the trackpad or mouse
+  button as the Mac restarts, and the disc comes out.
+- **Setting up:** the first time it starts, G4 Linux asks for your country, your keyboard, a Wi-Fi
+  network, and your name and password. Then it shows you the desktop.
+- **Coming from G4 Linux 2026.12?** The disc doesn't update it. The installer erases the older G4
+  Linux, so copy your files to another disk first. From 27 on, new versions come through
+  [Software Update](#software-update) and keep your files.
+- **Keeping Mac OS X:** make at least 8 GB of room first, in Mac OS X's Disk Utility. Afterwards,
+  a line at the top of the screen says "Press X for Mac OS X" for three seconds as the Mac starts.
+  Macs that can start Mac OS 9 get a 9 there too. Holding **Option** as it chimes shows every disk.
+  G4 Linux's own start-up menu lists Mac OS X as well, but can't start it: that entry stops at
+  Open Firmware's prompt, with the command to type.
 - **Mac OS X every time instead,** or if its choice ever goes: in Mac OS X, **System
   Preferences > Startup Disk**, or at Open Firmware's prompt (hold **⌘⌥OF** as it
   chimes) `setenv boot-device hd:3,\\:tbxi` then `reset-all`, with Mac OS X's partition
   number for 3 (Mac OS X's Disk Utility shows it as disk0s3). G4 Linux is then started
-  with Option. To have the firmware's own picker at every start, as some G4 owners do:
+  with Option. To choose from the firmware's own list at every start:
   `setenv boot-command multi-boot`, then `reset-all` (and `setenv boot-command mac-boot`
   to undo it).
-- **Safe graphics:** if the screen stays dark, start the disc again and choose
-  **safe graphics**, which uses Open Firmware's own screen.
+
+### If the screen goes wrong
+
+The disc's start-up menu, and an installed Mac's, has **Graphics (if the screen goes wrong)**. The
+disc's menu waits eight seconds and an installed Mac's three: press an arrow key to keep it there.
+
+- **Without effects** first: the desktop as usual, drawn more simply.
+- **Without 3D** next, if that doesn't help.
+- **Mac mini: a DVI screen that stays dark** is for a Mac mini on DVI. A VGA screen works too.
+
+If the desktop still doesn't come, **Install G4 Linux (text installer, no desktop)** in the disc's
+menu installs from the keyboard. It asks for your account and time zone as well, and can use
+partitions you've made yourself.
 
 ## The desktop
 
-- **The menu bar.** The **G4 menu** has About This PowerBook (or iBook, iMac, eMac,
-  Power Mac, Cube or Mac mini),
-  Software Update, Wallpaper, the minimise effect, Sleep, Restart, Shut Down,
-  Lock Screen and Log Out. Next to it are the program in front (Hide, Hide
-  Others, Quit), then **Programs**, **Go** and **Window**. On the right:
-  the volume, Wi-Fi, the battery, and the clock (click it for a calendar).
-- **The Dock** opens and switches programs. Right-click an icon for its
-  windows, New Window and Quit. The folder beside the Trash is
-  **Applications**, as on the Mac; Go ▸ Applications opens it too.
-- **Windows** close, minimise and fill the screen with the three buttons at
-  their top left. Minimised windows pour into their Dock icon.
+- **The menu bar** has the **G4 menu** at its left: About This PowerBook (or iBook, iMac, eMac,
+  Power Mac, Cube or Mac mini), System Settings, the App Store, the things you opened lately, Force
+  Quit, Sleep, Restart, Shut Down, Lock Screen and Log Out. Next to it are the menus of the program
+  you're using. On the right are Wi-Fi, the volume, the battery and the clock.
+- **Today** slides in from the right when you click its picture at the end of the menu bar: your
+  events, reminders, the weather, other cities' time, and the notices you've had.
+- **The Dock** opens and switches programs. Right-click an icon for its windows and more. Documents
+  and Downloads, near the Trash, open in place to show what's new in them.
+- **Launchpad**, in the Dock, shows every program you have. **Search** (⌘ Space) finds programs,
+  files and settings, does sums and converts units.
+- **Windows** close, minimise and fill the screen with the three buttons at their top left. Drag
+  one to the side or a corner of the screen to fill half or a quarter of it.
+- **System Settings** has everything you can change: light or dark, the accent colour, the
+  wallpaper, the Dock, screen savers, displays, printers, and **Accessibility**, with larger text and
+  pointer, more contrast, less movement, zoom, and help with the keys.
+
+**Smooth effects** are windows that pour into the Dock, a desktop that turns as a cube, and every
+window at a glance. They're on from the start on Macs with a GeForce FX and enough memory. On other
+Macs you can turn them on in **System Settings ▸ Desktop & Dock**. If the graphics chip can't draw
+them properly they turn themselves off.
 
 ## The trackpad and keyboard
 
@@ -58,37 +82,42 @@ A short guide to G4 Linux on a PowerBook G4 or iBook G4.
 
 | Keys | What they do |
 | --- | --- |
-| ⌘ W | Close the window |
-| ⌘ M | Minimise it into the Dock |
-| ⌘ H | Hide the program |
+| ⌘ Space | Search |
+| F8 | Launchpad |
+| ⌘ Tab | Go to another program |
+| ⌘ ` | The program's next window |
+| ⌘ W, ⌘ M, ⌘ H | Close the window, minimise it, hide the program |
 | ⌃ ⌘ F | Fill the screen with the window |
-| ⌘ Tab, ⌘ ⇧ Tab | Next and previous window |
-| ⌃ ←, ⌃ → | Previous and next workspace |
-| F12, F11 | Window Maker's menu, and its list of windows |
+| ⌥ ⌘ and an arrow | Fill the left or right half, or the whole screen, or put it back |
+| ⌃ ←, ⌃ → | The desktop on the left or right |
+| ⌃ ↑, ⌃ ↓, F11 | Every window, the program's windows, and the desktop (with Smooth effects) |
+| ⇧ ⌘ 3, ⇧ ⌘ 4 | A picture of the whole screen, or of part of it |
+| ⇧ ⌘ 5 | Choose what to take a picture of, or record the screen |
+| ⌃ ⌘ D | Look up the selected word |
+| ⌃ ⌥ M, ⌃ ⌥ D | Use the menu bar, or the Dock, from the keyboard |
+| ⌥ ⌘ Esc | Force a program to quit |
+| ⌃ ⌘ Q | Lock the screen |
 
-Inside programs, **ctrl** does what ⌘ does on a Mac: ctrl-C copies, ctrl-V
-pastes, ctrl-T opens a browser tab, ctrl-Q quits.
+G4 Linux's programs use **⌘** for their commands: ⌘ C copies, ⌘ V pastes. In a program from the
+App Store that doesn't answer to ⌘, try **⌃** instead. The Guide's **Keyboard Shortcuts** has them
+all, and **System Settings ▸ Keyboard & Trackpad** can change some.
 
-The keys along the top work as Mac OS X had them: **F1** and **F2** dim and
-brighten the screen, **F3** mutes, **F4** and **F5** turn the volume down and up,
-showing it as the Mac did. Hold **fn** with them for F1 to F12.
+On a laptop, **F1** and **F2** dim and brighten the screen, **F3** mutes, and **F4** and **F5** turn
+the volume down and up. Hold **fn** with them for F1 to F12. The 15- and 17-inch aluminium PowerBooks
+use F8, F9 and F10 for the light under the keyboard, so open Launchpad from the Dock there.
 
 ## Wi-Fi
 
-Click the Wi-Fi icon in the menu bar, choose a network, and type its password.
-**Wi-Fi Settings…** opens iwd's own tool for anything more.
+Click the Wi-Fi icon in the menu bar, choose a network, and type its password. **Wi-Fi Settings…**
+in the same menu has the networks you've joined, and networks that hide their name.
 
-The AirPort Extreme needs Broadcom's firmware, which isn't open source: G4
-Linux carries it switched off. The installer asks, and if you say yes, Wi-Fi
-works from the first start, with the networks you joined on the disc
-remembered. Said no, or trying the disc? Choose **Turn On Wi-Fi…** in the Wi-Fi
-menu.
+The AirPort Extreme works from the start, on the disc and once installed. It needs Broadcom's
+firmware, which isn't open source: G4 Linux carries it for you.
 
-**No AirPort Extreme?** The first PowerBook G4s, the Titaniums of 2001-2002, have
-the original AirPort card (802.11b). It can only use WEP, which anyone nearby can
-break, and Linux has dropped its driver, so G4 Linux doesn't use it. Many Power
-Macs, iMacs and eMacs have no AirPort card at all. On any of them, use Ethernet,
-or one of these:
+**No AirPort Extreme?** The Titanium PowerBooks and most G4s from before 2003 took the original
+AirPort card. It can't join today's protected networks and Linux has dropped its driver, so G4 Linux
+doesn't use it. Many Power Macs, iMacs and eMacs have no card at all. On any of them, use Ethernet,
+a phone's USB tethering, or one of these:
 
 - **A USB Wi-Fi adapter** with one of these chips, whose drivers and firmware are in
   G4 Linux and are at home on big-endian computers like the G4: Atheros AR9271
@@ -102,32 +131,39 @@ or one of these:
   in a Titanium's PC Card slot: it uses the same driver and firmware as the AirPort
   Extreme.
 
+Nobody has told us yet how one of these runs on their G4. If you try one, please
+[say so](https://github.com/G4-Linux/G4-Linux/discussions).
+
+## Bluetooth and printing
+
+**Bluetooth** is in System Settings: turn the device on, wait for it to appear, and click **Pair**.
+Headphones and speakers then show in Sound. A Mac without Bluetooth can use a USB adapter.
+
+**Printing** needs no driver with a printer that speaks IPP Everywhere, AirPrint or Mopria, as most
+recent ones do. On the same network it shows in every Print window by itself. **System Settings ▸
+Printers & Scanners** adds one by its address.
+
 ## Sleep
 
-Closing a PowerBook's or iBook's lid turns the screen off; the Mac sleeps where G4
-Linux has proven it can wake it again, model by model. The first 17-inch PowerBook
-(2003, with the GeForce4 graphics) can never sleep under Linux: its lid locks the
-screen instead, and turns it off.
+Closing a laptop's lid turns the screen off, and **System Settings ▸ Lock Screen** can have it lock
+too. **Sleep** in the G4 menu is grey on a Mac that G4 Linux can't be sure of waking again.
 
 ## Software Update
 
-Choose **Software Update…** in the G4 menu. It shows the newest release and
-what's in it; **Update Now** asks for your password and installs only what
-changed, ready-built for the G4 and signed with G4 Linux's release key. When a
-new kernel arrives, it offers to restart. Between discs, updated packages
-arrive the same way.
+Open **System Settings ▸ Software Update**. The G4 menu says "1 update" beside System Settings when
+there's something new. **Update Now** asks for your password and installs only what changed,
+ready-built for the G4 and signed with G4 Linux's release key. If there's a new kernel, it offers to
+restart. **Automatically keep my Mac up to date** does all that by itself.
+
+Next year's version will come here too. It downloads first and installs as the Mac restarts, and the
+version before is kept for 14 days in case you want to go back.
 
 ## The App Store
 
 Choose **App Store…** in the G4 menu, or click it in the Dock. **Get** installs
 an app (it asks for your password), **Open** starts it, and **Installed** shows
 what you have, with **Remove**. The search box looks through everything in G4
-Linux's repository. Featured:
-
-- **Mac Look**: Apple's San Francisco fonts and Mac wallpapers, fetched from
-  Apple to your Mac for your own use (about 300 MB). Log out and in again to
-  see it everywhere. Remove it and G4 Linux's own look comes back.
-- **Help Improve G4 Linux**: see [Helping](#helping).
+Linux's repository.
 
 Apps from other projects follow Light and Dark too. FileZilla, built
 on another toolkit, takes its colours when it starts: after switching between
@@ -135,14 +171,13 @@ Light and Dark, quit and reopen it for its lists to match.
 
 ## Installing software
 
-G4 Linux's repository has thousands of programs and libraries, ready-built for
-the G4. In Terminal:
+In Terminal, the `g4` command does what the App Store does:
 
 ```
-g4 search pdf          # what there is
-g4 info mupdf          # what it is, and whether you have it
-g4 install mupdf       # install it, with what it needs
-g4 remove mupdf        # and remove it again
+g4 search chess        # what there is
+g4 info htop           # what it is, and whether you have it
+g4 install htop        # install it, with what it needs
+g4 remove htop         # and remove it again
 g4 upgrade             # everything up to date (Software Update)
 ```
 
@@ -151,22 +186,48 @@ the Mac.
 
 ## Programs
 
-Everything is on the disc and in the Applications folder:
+These are on the disc, and in Launchpad:
 
-- **Browser**: G4 Linux's WebKit browser, with tabs and an ad and tracker blocker. Middle-click a
-  link to open it in a new tab; downloads go to your Downloads folder.
-- **Files**, **Terminal**, **Text**, **Pictures**, **Calculator**.
+- **Browser**, with tabs, an ad and tracker blocker, and a Reader that shows only the article.
+  Middle-click a link to open it in a new tab. Downloads go to your Downloads folder.
+- **Mail**, **Calendar** and **Contacts**, with your own accounts: see [Mail and calendar
+  accounts](#mail-and-calendar-accounts).
+- **Files**, for your folders and disks. Press the space bar to look at a file without opening it.
+- **Photos** and **Pictures**: your library and albums, and one picture or PDF at a time, with tools
+  to crop, draw and sign.
+- **Music**, **Podcasts** and **Videos**: your songs, CDs and radio stations, the shows you follow,
+  and films. On a DVD, choose the title and chapter from Videos' menus: it doesn't show the disc's own.
+- **Notes**, **Reminders**, **Stickies**, **Voice Memos**, **Books** and **Calculator**.
+- **Dictionary**. Its words are a free download, which it offers the first time.
+- **Text**, for letters and plain text, and **Terminal**.
 - **Lathe**, for writing programs. Open a folder and its files are at the side: Command-P goes to one by a few letters
   of its name, Shift-Command-P finds any command. Command-R builds and runs, and F8 goes to the next mistake the
   compiler found. With Git from the App Store it shows what you've changed, and commits, pulls and pushes.
-- **Music**: Audacious, in its classic skinned look. **VLC** plays videos and
-  DVDs, with their menus.
-- **Web video**: on a YouTube, Vimeo or Dailymotion page, **Watch in mpv** in
-  the browser's toolbar plays the video in mpv, at a size the G4 plays smoothly.
-  (The browser's menu has it for any page.) In Terminal: `g4-watch ADDRESS`.
-- **Torrents**: qBittorrent. Its **Search** tab finds torrents once you add
-  search plugins (Search plugins… ▸ Check for updates).
-- **Chat**: WeeChat for IRC. **MuPDF** for PDFs.
+- **Passwords**, for your own passwords and secure notes, and the ones programs save. It makes
+  strong ones too.
+- **Disk Utility**, **Activity Monitor**, **System Information**, **Console**, **Font Book** and
+  **Archive Utility**, which opens zip files and old Mac archives.
+
+**Web video:** on a YouTube, Vimeo or Dailymotion page, **Watch in mpv** in the browser's toolbar
+plays the video at a size a G4 can manage. (The browser's menu has it for any page.) In
+Terminal: `g4-watch ADDRESS`.
+
+**From the App Store:** AbiWord for word processing, Transmission for torrents, WeeChat for IRC, Git
+and other tools for programmers, and games.
+
+## Mail and calendar accounts
+
+In Mail, choose **Add Account** from the File menu. In Calendar and Contacts, choose **Accounts** from
+the program's own menu. Mail knows iCloud, Gmail, Yahoo, Fastmail, Xtra and One NZ, and takes any other
+provider that has IMAP and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
+CardDAV server. (We've tried those two with a server of our own, not yet with a real iCloud or Fastmail
+account.)
+
+- Many providers want an **app password**: a long one, made for one program. Mail says when, and shows
+  how to get it.
+- **Gmail** works in Mail with an app password.
+- **Outlook.com** and Hotmail can't sign in yet, and neither can **Google's** calendars and contacts.
+  Use Browser for those for now.
 
 ## Mailboxes in Mail
 
@@ -202,17 +263,19 @@ it off, right-click where you write and choose **Check Spelling While Typing**.
 
 ## Wallpapers
 
-**Wallpaper…** in the G4 menu shows them all. **Get More Wallpapers**
-downloads Apple's Mac wallpapers, from 10.1 Puma to today, for your own use,
-each fitted to your screen. Pictures you put in Pictures ▸ Wallpapers appear
-there too.
+**System Settings ▸ Desktop & Dock** shows them all: nine photographs of Tasman, the region, and of
+other places named after Abel Tasman, with G4 Linux's own pictures. **Choose a Picture…** takes one
+of yours, and pictures you put in Pictures ▸ Wallpapers appear there too.
 
 ## Disks and USB
 
-USB drives and discs appear in Files by themselves: NTFS (Windows), HFS+
-(older Macs), FAT and exFAT, and APFS (today's Macs, read-only).
+USB drives and discs appear in Files by themselves: NTFS (Windows), HFS+ (Mac OS X), FAT and exFAT,
+and APFS (newer Macs, read-only). Before you unplug one, click the eject button beside its name and
+wait for it to go.
 
 ## Help
+
+The **Help** menu in every program opens the Guide at the right page, and ⌘ ? does the same.
 
 Ask on the [Discussions](https://github.com/G4-Linux/G4-Linux/discussions),
 or report a problem in [Issues](https://github.com/G4-Linux/G4-Linux/issues).
@@ -229,16 +292,16 @@ A hardware report for your model helps everyone.
 
 ## Helping
 
-G4 Linux is tuned for each G4 Mac, model by model. **Help Improve G4 Linux**,
-from the App Store, lets yours help:
+G4 Linux is tuned for each G4 Mac, model by model. **Help Improve G4 Linux**, in Launchpad, lets
+yours help:
 
-- **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad,
-  sleep), then a report of the Mac's hardware, drivers and error messages,
-  without your name, files, passwords or network names.
+- **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad), then a report of the
+  Mac's hardware, drivers and error messages. Your files, passwords and network names aren't in it.
+  Your log-in name, the Mac's address on your network and the serial numbers of USB devices can be.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while
   it runs. Each command must carry the team's signature, which your Mac checks:
   not even G4 Linux's website can make it run anything. **Stop** ends it at
-  once, and it ends by itself after four hours. It carries on if the Mac
-  restarts, so the team can try a new kernel.
+  once, and it ends by itself after four hours, unless you've set it longer. It carries on if
+  the Mac restarts, so the team can try a new kernel.
