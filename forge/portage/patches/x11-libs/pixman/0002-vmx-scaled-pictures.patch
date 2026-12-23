@@ -1,0 +1,325 @@
+G4 Linux: pictures scaled with smoothing by AltiVec (pixman 0.46.4)
+
+Drawing a picture larger or smaller with the bilinear filter had no AltiVec
+path: each row went through the general code, a pixel at a time.  pixman has a
+frame for such paths, with every kind of repeat; this gives it the row
+functions for AltiVec, for what pixman-sse2.c has them for: a picture copied,
+drawn over, and drawn over through a mask of one value or an A8 mask.
+
+The sums are the same as those of bilinear_interpolation ().  Pictures that
+are turned or mirrored stay with the general code.  PIXMAN_DISABLE=vmx turns
+it off with the rest.
+
+--- a/pixman/pixman-vmx.c
++++ b/pixman/pixman-vmx.c
+@@ -3345,6 +3345,278 @@
+ ROW8_PATH (add_n_8_8, ROW_ADD_N_8)
+ ROW8_PATH (in_n_8_8, ROW_IN_N_8)
+ ROW8_PATH (in_8_8, ROW_IN_8)
++
++#endif /* WORDS_BIGENDIAN */
++
++/* G4 Linux: pictures drawn larger or smaller, with bilinear filtering.
++ *
++ * One row of the destination from the two rows of the source it lies
++ * between, 4 pixels at a time by the destination's 16-byte blocks, as above.
++ */
++#ifdef WORDS_BIGENDIAN
++
++/* The 4 channels of the pixel at VX: each in the second byte of its 32 bits.
++ * VWV: the weights of the two rows, in turn, in bytes; WH: 4 times the
++ * weights of the left and the right pixel, in turn, in 16 bits.  The sums are
++ * those of bilinear_interpolation (): at most 255 * 128 * 128 * 4. */
++static force_inline vector unsigned int
++bilinear_pixel (const uint32_t       *top,
++		const uint32_t       *bottom,
++		pixman_fixed_t        vx,
++		vector unsigned char  vwv,
++		vector unsigned short wh)
++{
++    const vector unsigned char left_right = (vector unsigned char){
++	0x00, 0x01, 0x08, 0x09, 0x02, 0x03, 0x0a, 0x0b,
++	0x04, 0x05, 0x0c, 0x0d, 0x06, 0x07, 0x0e, 0x0f,
++    };
++    const uint8_t *t = (const uint8_t *)(top + pixman_fixed_to_int (vx));
++    const uint8_t *b = (const uint8_t *)(bottom + pixman_fixed_to_int (vx));
++    vector unsigned char tb;
++    vector unsigned short v;
++
++    tb = vec_mergeh (vec_perm (vec_ld (0, t), vec_ld (7, t), vec_lvsl (0, t)),
++		     vec_perm (vec_ld (0, b), vec_ld (7, b), vec_lvsl (0, b)));
++    v = vec_add (vec_mule (tb, vwv), vec_mulo (tb, vwv));
++
++    return vec_msum (vec_perm (v, v, left_right), wh, vec_splat_u32 (0));
++}
++
++/* 4 times the weights of left and right for the 4 positions in X */
++static force_inline vector unsigned short
++bilinear_weights (vector unsigned int x)
++{
++    const vector unsigned int right = vec_and (
++	vec_sr (x, vec_splat_u32 (16 - BILINEAR_INTERPOLATION_BITS - 2)),
++	create_mask_32_128 ((BILINEAR_INTERPOLATION_RANGE - 1) << 2));
++
++    /* left in the upper half, right in the lower */
++    return (vector unsigned short)vec_add (
++	vec_sub (create_mask_32_128 (BILINEAR_INTERPOLATION_RANGE << 18),
++		 vec_sl (right, vec_splat_u32 (-16) /* 16 */)),
++	right);
++}
++
++static force_inline vector unsigned char
++bilinear_pack (vector unsigned int p0,
++	       vector unsigned int p1,
++	       vector unsigned int p2,
++	       vector unsigned int p3)
++{
++    const vector unsigned char second = (vector unsigned char){
++	0x01, 0x05, 0x09, 0x0d, 0x11, 0x15, 0x19, 0x1d,
++	0x01, 0x05, 0x09, 0x0d, 0x11, 0x15, 0x19, 0x1d,
++    };
++    vector unsigned char a = vec_perm ((vector unsigned char)p0,
++				       (vector unsigned char)p1, second);
++    vector unsigned char b = vec_perm ((vector unsigned char)p2,
++				       (vector unsigned char)p3, second);
++
++    return vec_sld (vec_sld (a, a, 8), b, 8);
++}
++
++/* The 4 pixels from VX on; only FROM to TO - 1 are wanted, and the others
++ * read nothing of their own */
++static force_inline vector unsigned char
++bilinear_block (const uint32_t      *top,
++		const uint32_t      *bottom,
++		pixman_fixed_t       vx,
++		pixman_fixed_t       unit_x,
++		vector unsigned char vwv,
++		int                  from,
++		int                  to)
++{
++    union { int32_t i[4]; vector unsigned int v; } x;
++    vector unsigned int p[4];
++    vector unsigned short wh;
++    int i;
++
++    for (i = 0; i < 4; i++)
++	x.i[i] = vx + unit_x * (i < from ? from : i >= to ? to - 1 : i);
++
++    wh = bilinear_weights (x.v);
++    p[0] = bilinear_pixel (top, bottom, x.i[0], vwv, (vector unsigned short)vec_splat ((vector unsigned int)wh, 0));
++    p[1] = bilinear_pixel (top, bottom, x.i[1], vwv, (vector unsigned short)vec_splat ((vector unsigned int)wh, 1));
++    p[2] = bilinear_pixel (top, bottom, x.i[2], vwv, (vector unsigned short)vec_splat ((vector unsigned int)wh, 2));
++    p[3] = bilinear_pixel (top, bottom, x.i[3], vwv, (vector unsigned short)vec_splat ((vector unsigned int)wh, 3));
++
++    return bilinear_pack (p[0], p[1], p[2], p[3]);
++}
++
++static force_inline void
++bilinear_row (row_op_t        op,
++	      row_src_t       src_kind,
++	      row_mask_t      mask_kind,
++	      uint32_t       *dst,
++	      const uint8_t  *mask,
++	      const uint32_t *top,
++	      const uint32_t *bottom,
++	      int             w,
++	      int             wt,
++	      int             wb,
++	      pixman_fixed_t  vx,
++	      pixman_fixed_t  unit_x,
++	      vector unsigned char vm)
++{
++    const vector unsigned char vwv =
++	(vector unsigned char)create_mask_16_128 (wt << 8 | wb);
++    const vector unsigned char alpha =
++	src_kind == ROW_X888 ? mask_ff000000 : vec_splat_u8 (0);
++    const row_const_t k = row_const ();
++    const uint8_t *first = mask, *last = mask + w - 1;
++    int x = ((uintptr_t)dst & 15) >> 2;
++    vector unsigned char s;
++
++    if (x)
++    {
++	int n = MIN (4 - x, w);
++
++	dst -= x;
++	mask -= x;
++	vx -= x * unit_x;
++	if (mask_kind == ROW_MASK_8)
++	    vm = row_expand (row_load (mask, first, last));
++	s = vec_or (bilinear_block (top, bottom, vx, unit_x, vwv, x, x + n), alpha);
++	row_store_part (row_block (op, mask_kind, s, vm, vec_ld (0, (uint8_t *)dst), k),
++			dst, x, x + n);
++	dst += 4;
++	mask += 4;
++	vx += 4 * unit_x;
++	w -= n;
++    }
++
++    if (w >= 4)
++    {
++	union { int32_t i[4]; vector unsigned int v; } start;
++	const vector unsigned int step = create_mask_32_128 (4 * unit_x);
++	vector unsigned int vvx;
++
++	start.i[0] = vx;
++	start.i[1] = vx + unit_x;
++	start.i[2] = vx + 2 * unit_x;
++	start.i[3] = vx + 3 * unit_x;
++	vvx = start.v;
++
++	do
++	{
++	    const vector unsigned int wh = (vector unsigned int)bilinear_weights (vvx);
++	    vector unsigned int p0, p1, p2, p3;
++
++	    if (mask_kind == ROW_MASK_8)
++	    {
++		vm = row_expand (row_load (mask, mask, last));
++		if (op != ROW_SRC && vec_all_eq (vm, VZERO))
++		{
++		    vx += 4 * unit_x;
++		    goto next;
++		}
++	    }
++
++	    p0 = bilinear_pixel (top, bottom, vx, vwv, (vector unsigned short)vec_splat (wh, 0));
++	    vx += unit_x;
++	    p1 = bilinear_pixel (top, bottom, vx, vwv, (vector unsigned short)vec_splat (wh, 1));
++	    vx += unit_x;
++	    p2 = bilinear_pixel (top, bottom, vx, vwv, (vector unsigned short)vec_splat (wh, 2));
++	    vx += unit_x;
++	    p3 = bilinear_pixel (top, bottom, vx, vwv, (vector unsigned short)vec_splat (wh, 3));
++	    vx += unit_x;
++	    s = vec_or (bilinear_pack (p0, p1, p2, p3), alpha);
++
++	    if (op == ROW_SRC && mask_kind == ROW_NO_MASK)
++		vec_st (s, 0, (uint8_t *)dst);
++	    else if (mask_kind == ROW_NO_MASK && is_opaque (s))
++		vec_st (s, 0, (uint8_t *)dst);
++	    else if (op == ROW_SRC || !is_zero (s))
++		vec_st (row_block (op, mask_kind, s, vm, vec_ld (0, (uint8_t *)dst), k),
++			0, (uint8_t *)dst);
++
++	next:
++	    vvx = vec_add (vvx, step);
++	    dst += 4;
++	    mask += 4;
++	    w -= 4;
++	} while (w >= 4);
++    }
++
++    if (w)
++    {
++	if (mask_kind == ROW_MASK_8)
++	    vm = row_expand (row_load (mask, mask, last));
++	s = vec_or (bilinear_block (top, bottom, vx, unit_x, vwv, 0, w), alpha);
++	row_store_part (row_block (op, mask_kind, s, vm, vec_ld (0, (uint8_t *)dst), k),
++			dst, 0, w);
++    }
++}
++
++#define BILINEAR_ROW(name, op, src_kind, mask_kind, mask_t)		\
++static force_inline void						\
++scaled_bilinear_scanline_vmx_##name (uint32_t       *dst,		\
++				     const mask_t   *mask,		\
++				     const uint32_t *src_top,		\
++				     const uint32_t *src_bottom,	\
++				     int32_t         w,			\
++				     int             wt,		\
++				     int             wb,		\
++				     pixman_fixed_t  vx,		\
++				     pixman_fixed_t  unit_x,		\
++				     pixman_fixed_t  max_vx,		\
++				     pixman_bool_t   zero_src)		\
++{									\
++    vector unsigned char vm = vzero;					\
++									\
++    if (w <= 0 || (op == ROW_OVER && zero_src))				\
++	return;								\
++									\
++    if (mask_kind == ROW_MASK_N)					\
++    {									\
++	uint32_t m = *(const uint32_t *)mask;				\
++									\
++	/* Right for OVER, and only that has such a mask here: SRC	\
++	 * would have to clear the destination. */			\
++	if (ALPHA_8 (m) == 0)						\
++	    return;							\
++	vm = splat_alpha ((vector unsigned char)create_mask_32_128 (m)); \
++    }									\
++    bilinear_row (op, src_kind, mask_kind, dst,				\
++		  mask_kind == ROW_MASK_8 ? (const uint8_t *)mask :	\
++					    (const uint8_t *)dst,	\
++		  src_top, src_bottom, w, wt, wb, vx, unit_x, vm);	\
++}
++
++BILINEAR_ROW (8888_8888_SRC, ROW_SRC, ROW_8888, ROW_NO_MASK, uint32_t)
++BILINEAR_ROW (x888_8888_SRC, ROW_SRC, ROW_X888, ROW_NO_MASK, uint32_t)
++BILINEAR_ROW (8888_8888_OVER, ROW_OVER, ROW_8888, ROW_NO_MASK, uint32_t)
++BILINEAR_ROW (8888_n_8888_OVER, ROW_OVER, ROW_8888, ROW_MASK_N, uint32_t)
++BILINEAR_ROW (8888_8_8888_OVER, ROW_OVER, ROW_8888, ROW_MASK_8, uint8_t)
++
++/* clang-format off */
++#define BILINEAR_LOOPS(name, op, mask_t, flag)				\
++FAST_BILINEAR_MAINLOOP_COMMON (vmx_##name##_cover_##op,			\
++			       scaled_bilinear_scanline_vmx_##name##_##op, \
++			       uint32_t, mask_t, uint32_t, COVER, flag)	\
++FAST_BILINEAR_MAINLOOP_COMMON (vmx_##name##_pad_##op,			\
++			       scaled_bilinear_scanline_vmx_##name##_##op, \
++			       uint32_t, mask_t, uint32_t, PAD, flag)	\
++FAST_BILINEAR_MAINLOOP_COMMON (vmx_##name##_normal_##op,		\
++			       scaled_bilinear_scanline_vmx_##name##_##op, \
++			       uint32_t, mask_t, uint32_t, NORMAL, flag)
++
++#define BILINEAR_LOOP_NONE(name, op, mask_t, flag)			\
++FAST_BILINEAR_MAINLOOP_COMMON (vmx_##name##_none_##op,			\
++			       scaled_bilinear_scanline_vmx_##name##_##op, \
++			       uint32_t, mask_t, uint32_t, NONE, flag)
++
++/* Outside a picture without repeat it is clear, so an x888 one has none */
++BILINEAR_LOOPS (x888_8888, SRC, uint32_t, FLAG_NONE)
++BILINEAR_LOOPS (8888_8888, SRC, uint32_t, FLAG_NONE)
++BILINEAR_LOOP_NONE (8888_8888, SRC, uint32_t, FLAG_NONE)
++BILINEAR_LOOPS (8888_8888, OVER, uint32_t, FLAG_NONE)
++BILINEAR_LOOP_NONE (8888_8888, OVER, uint32_t, FLAG_NONE)
++BILINEAR_LOOPS (8888_n_8888, OVER, uint32_t, FLAG_HAVE_SOLID_MASK)
++BILINEAR_LOOP_NONE (8888_n_8888, OVER, uint32_t, FLAG_HAVE_SOLID_MASK)
++BILINEAR_LOOPS (8888_8_8888, OVER, uint8_t, FLAG_HAVE_NON_SOLID_MASK)
++BILINEAR_LOOP_NONE (8888_8_8888, OVER, uint8_t, FLAG_HAVE_NON_SOLID_MASK)
++/* clang-format on */
+ 
+ #endif /* WORDS_BIGENDIAN */
+ 
+@@ -3409,6 +3681,31 @@
+     PIXMAN_STD_FAST_PATH (ADD, solid, a8, a8, vmx_composite_add_n_8_8),
+     PIXMAN_STD_FAST_PATH (IN, solid, a8, a8, vmx_composite_in_n_8_8),
+     PIXMAN_STD_FAST_PATH (IN, a8, null, a8, vmx_composite_in_8_8),
++
++    SIMPLE_BILINEAR_FAST_PATH (SRC, a8r8g8b8, a8r8g8b8, vmx_8888_8888),
++    SIMPLE_BILINEAR_FAST_PATH (SRC, a8r8g8b8, x8r8g8b8, vmx_8888_8888),
++    SIMPLE_BILINEAR_FAST_PATH (SRC, x8r8g8b8, x8r8g8b8, vmx_8888_8888),
++    SIMPLE_BILINEAR_FAST_PATH_COVER (SRC, x8r8g8b8, a8r8g8b8, vmx_x888_8888),
++    SIMPLE_BILINEAR_FAST_PATH_PAD (SRC, x8r8g8b8, a8r8g8b8, vmx_x888_8888),
++    SIMPLE_BILINEAR_FAST_PATH_NORMAL (SRC, x8r8g8b8, a8r8g8b8, vmx_x888_8888),
++    SIMPLE_BILINEAR_FAST_PATH (OVER, a8r8g8b8, a8r8g8b8, vmx_8888_8888),
++    SIMPLE_BILINEAR_SOLID_MASK_FAST_PATH (OVER, a8r8g8b8, a8r8g8b8, vmx_8888_n_8888),
++    SIMPLE_BILINEAR_A8_MASK_FAST_PATH (OVER, a8r8g8b8, a8r8g8b8, vmx_8888_8_8888),
++    SIMPLE_BILINEAR_FAST_PATH (OVER, a8r8g8b8, x8r8g8b8, vmx_8888_8888),
++    SIMPLE_BILINEAR_SOLID_MASK_FAST_PATH (OVER, a8r8g8b8, x8r8g8b8, vmx_8888_n_8888),
++    SIMPLE_BILINEAR_A8_MASK_FAST_PATH (OVER, a8r8g8b8, x8r8g8b8, vmx_8888_8_8888),
++    SIMPLE_BILINEAR_FAST_PATH (SRC, a8b8g8r8, a8b8g8r8, vmx_8888_8888),
++    SIMPLE_BILINEAR_FAST_PATH (SRC, a8b8g8r8, x8b8g8r8, vmx_8888_8888),
++    SIMPLE_BILINEAR_FAST_PATH (SRC, x8b8g8r8, x8b8g8r8, vmx_8888_8888),
++    SIMPLE_BILINEAR_FAST_PATH_COVER (SRC, x8b8g8r8, a8b8g8r8, vmx_x888_8888),
++    SIMPLE_BILINEAR_FAST_PATH_PAD (SRC, x8b8g8r8, a8b8g8r8, vmx_x888_8888),
++    SIMPLE_BILINEAR_FAST_PATH_NORMAL (SRC, x8b8g8r8, a8b8g8r8, vmx_x888_8888),
++    SIMPLE_BILINEAR_FAST_PATH (OVER, a8b8g8r8, a8b8g8r8, vmx_8888_8888),
++    SIMPLE_BILINEAR_SOLID_MASK_FAST_PATH (OVER, a8b8g8r8, a8b8g8r8, vmx_8888_n_8888),
++    SIMPLE_BILINEAR_A8_MASK_FAST_PATH (OVER, a8b8g8r8, a8b8g8r8, vmx_8888_8_8888),
++    SIMPLE_BILINEAR_FAST_PATH (OVER, a8b8g8r8, x8b8g8r8, vmx_8888_8888),
++    SIMPLE_BILINEAR_SOLID_MASK_FAST_PATH (OVER, a8b8g8r8, x8b8g8r8, vmx_8888_n_8888),
++    SIMPLE_BILINEAR_A8_MASK_FAST_PATH (OVER, a8b8g8r8, x8b8g8r8, vmx_8888_8_8888),
+ #endif
+ 
+     PIXMAN_STD_FAST_PATH (OVER, solid,    null, a8r8g8b8, vmx_composite_over_n_8888),
