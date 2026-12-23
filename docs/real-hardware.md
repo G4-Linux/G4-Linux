@@ -1,7 +1,7 @@
 # What the first real PowerBook taught G4 Linux
 
 G4 Linux was built and tested in an emulated G4 (QEMU's `mac99`) on an iMac. On 12 December
-2026 it met its first real Mac, a 12-inch PowerBook G4 (PowerBook6,2: a 1 GHz 7447A,
+2026 it met its first real Mac, a 12-inch PowerBook G4 (PowerBook6,2: a 1 GHz 7447,
 1.25 GB, a GeForce FX Go5200 and an AirPort Extreme). Its owner burned the disc, installed
 G4 Linux, and then opened the machine up to Claude over SSH, from the iMac beside it, so
 that every device could be driven, measured and fixed on the real thing. This is what that

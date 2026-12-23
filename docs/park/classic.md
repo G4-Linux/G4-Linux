@@ -60,7 +60,7 @@ draft patches (two for the kernel, one for macemu) in out/classic/. Both are git
 | Basilisk II (same tree), for PowerPC | Builds: SDL2 video and sound, .bin/.cue CD images, IEEE FPU core, direct addressing, no JIT. 1.3 MB |
 
 What can't be tested without real hardware and Apple software: booting any Mac OS (no
-ROM or CD may be downloaded), sound and video on the real chips, and KVM on a real 7447A
+ROM or CD may be downloaded), sound and video on the real chips, and KVM on a real G4
 (QEMU's TCG emulates the G4's MMU faithfully, but not its timing or every quirk).
 
 ## 3. KVM on a 32-bit Book3S host
@@ -623,7 +623,7 @@ First, which discs are there?
 7. Boot the test kernel; `modprobe kvm`; check dmesg. Nothing should change for the desktop
    (the per-exception cost is tiny; confirm with a quick `perf bench sched pipe` or a
    build).
-8. The raw test (kvmtest, from overlay/.shchk/classic/kvmraw/) on the real 7447A, with and
+8. The raw test (kvmtest, from overlay/.shchk/classic/kvmraw/) on the real G4, with and
    without each fix: on hardware the segment bug may show differently than in TCG. Then a
    Linux guest (`qemu-system-ppc -M mac99,via=pmu,accel=kvm -cpu g4`, our own kernel and an
    initramfs), many times over, for stability.

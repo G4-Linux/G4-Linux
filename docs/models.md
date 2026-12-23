@@ -34,7 +34,7 @@ section 8 says what its owner confirms.
 | PowerBook3,4 | Titanium DVI, Apr 2002 | 667/800 MHz 7455 | Mobility Radeon 7500 (RV200) | 32 MB | 15.2" 1152x768; DVI (Radeon's own TMDS) |
 | PowerBook3,5 | Titanium, Nov 2002 | 867 MHz/1 GHz 7455 | Mobility Radeon 9000 (RV250) | 32/64 MB | 15.2" 1280x854; DVI (own TMDS) |
 | PowerBook6,1 | 12", Jan 2003 | 867 MHz 7455 | GeForce4 420 Go (NV17) | 32 MB | 12.1" 1024x768 |
-| PowerBook6,2 | 12", Sep 2003 (the project's own) | 1 GHz 7447A | GeForce FX Go5200 (NV34) | 32 MB | 12.1" 1024x768 |
+| PowerBook6,2 | 12", Sep 2003 (the project's own) | 1 GHz 7447 | GeForce FX Go5200 (NV34) | 32 MB | 12.1" 1024x768 |
 | PowerBook6,4 | 12", Apr 2004 | 1.33 GHz 7447 | GeForce FX Go5200 (NV34) | 32 MB | 12.1" 1024x768 |
 | PowerBook6,8 | 12", Jan 2005 (a tester's) | 1.5 GHz 7447A | GeForce FX Go5200 (NV34) | 64 MB | 12.1" 1024x768 |
 | PowerBook5,1 | 17", Jan 2003 | 1 GHz 7455 | GeForce4 440 Go (NV17) | 64 MB | 17" 1440x900 |
