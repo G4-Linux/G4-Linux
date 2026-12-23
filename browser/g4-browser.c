@@ -46,6 +46,8 @@ typedef struct {
 	GtkCheckMenuItem *js_item;
 	GtkWidget *watch;          /* Watch in mpv, on video pages */
 	guint chrome_soon;         /* update_chrome(), once there's time */
+	int reload_shows;          /* the reload button's picture: 1 reload, 2 stop */
+	int reader_shows;          /* Reader's button: 0 none, 1 offered, 2 lit */
 } Browser;
 
 static WebKitWebContext *context;
@@ -724,6 +726,8 @@ static void watch_in_mpv(Browser *b)
 }
 static void on_watch(GtkWidget *w, Browser *b) { (void)w; watch_in_mpv(b); }
 
+/* Called for every step of a page's progress: only what's different is set. (GTK lays the whole window out
+ * again for a new picture on a button, even the same one.) */
 static void update_chrome(Browser *b)
 {
 	WebKitWebView *v = current_view(b);
@@ -735,25 +739,34 @@ static void update_chrome(Browser *b)
 	if (!gtk_widget_has_focus(GTK_WIDGET(b->address)))
 		gtk_entry_set_text(b->address, shown && strcmp(shown, START_PAGE) ? shown : "");
 	/* Reader's button, where the page looks like an article (lit while Reader shows it). */
-	gboolean offer = in_reader || g_object_get_data(G_OBJECT(v), "readable");
-	gtk_entry_set_icon_from_icon_name(b->address, GTK_ENTRY_ICON_PRIMARY, offer ? "format-justify-left-symbolic" : NULL);
-	if (offer)
-		gtk_entry_set_icon_tooltip_text(b->address, GTK_ENTRY_ICON_PRIMARY,
-			in_reader ? "Leave Reader (Ctrl+Shift+R)" : "Reader: just the article, without the page's scripts (Ctrl+Shift+R)");
-	GtkStyleContext *sc = gtk_widget_get_style_context(GTK_WIDGET(b->address));
-	if (in_reader)
-		gtk_style_context_add_class(sc, "reading");
-	else
-		gtk_style_context_remove_class(sc, "reading");
+	int reader = in_reader ? 2 : g_object_get_data(G_OBJECT(v), "readable") ? 1 : 0;
+	if (reader != b->reader_shows) {
+		b->reader_shows = reader;
+		gtk_entry_set_icon_from_icon_name(b->address, GTK_ENTRY_ICON_PRIMARY, reader ? "format-justify-left-symbolic" : NULL);
+		if (reader)
+			gtk_entry_set_icon_tooltip_text(b->address, GTK_ENTRY_ICON_PRIMARY,
+				in_reader ? "Leave Reader (Ctrl+Shift+R)" : "Reader: just the article, without the page's scripts (Ctrl+Shift+R)");
+		GtkStyleContext *sc = gtk_widget_get_style_context(GTK_WIDGET(b->address));
+		if (in_reader)
+			gtk_style_context_add_class(sc, "reading");
+		else
+			gtk_style_context_remove_class(sc, "reading");
+	}
 	gtk_widget_set_sensitive(GTK_WIDGET(b->back), webkit_web_view_can_go_back(v));
 	gtk_widget_set_sensitive(GTK_WIDGET(b->forward), webkit_web_view_can_go_forward(v));
 	gboolean loading = webkit_web_view_is_loading(v);
-	gtk_button_set_image(b->reload, gtk_image_new_from_icon_name(
-		loading ? "process-stop-symbolic" : "view-refresh-symbolic", GTK_ICON_SIZE_BUTTON));
+	if (b->reload_shows != 1 + loading) {
+		b->reload_shows = 1 + loading;
+		gtk_button_set_image(b->reload, gtk_image_new_from_icon_name(
+			loading ? "process-stop-symbolic" : "view-refresh-symbolic", GTK_ICON_SIZE_BUTTON));
+	}
 	double p = webkit_web_view_get_estimated_load_progress(v);
 	gtk_entry_set_progress_fraction(b->address, loading && p < 1.0 ? p : 0.0);
 	const char *title = webkit_web_view_get_title(v);
-	gtk_window_set_title(GTK_WINDOW(b->window), title && *title ? title : "G4 Linux browser");
+	if (!title || !*title)
+		title = "G4 Linux browser";
+	if (g_strcmp0(title, gtk_window_get_title(GTK_WINDOW(b->window))))
+		gtk_window_set_title(GTK_WINDOW(b->window), title);
 	gtk_widget_set_visible(b->watch, video_page(uri));
 }
 
@@ -762,8 +775,11 @@ static void tab_title(WebKitWebView *v)
 	GtkWidget *label = g_object_get_data(G_OBJECT(v), "label");
 	const char *t = webkit_web_view_get_title(v);
 	const char *u = webkit_web_view_get_uri(v);
-	gtk_label_set_text(GTK_LABEL(label), t && *t ? t : u && strcmp(u, START_PAGE) ? u : "New tab");
-	gtk_widget_set_tooltip_text(label, t);
+	const char *text = t && *t ? t : u && strcmp(u, START_PAGE) ? u : "New tab";
+	if (strcmp(text, gtk_label_get_text(GTK_LABEL(label)))) {   /* (setting it lays the window out again) */
+		gtk_label_set_text(GTK_LABEL(label), text);
+		gtk_widget_set_tooltip_text(label, t);
+	}
 }
 
 static void on_view_changed(WebKitWebView *v, GParamSpec *pspec, Browser *b)
@@ -1483,6 +1499,7 @@ static Browser *new_window(GtkApplication *app)
 	b->back = GTK_BUTTON(gtk_button_new_from_icon_name("go-previous-symbolic", GTK_ICON_SIZE_BUTTON));
 	b->forward = GTK_BUTTON(gtk_button_new_from_icon_name("go-next-symbolic", GTK_ICON_SIZE_BUTTON));
 	b->reload = GTK_BUTTON(gtk_button_new_from_icon_name("view-refresh-symbolic", GTK_ICON_SIZE_BUTTON));
+	b->reload_shows = 1;
 	b->address = GTK_ENTRY(gtk_entry_new());
 	gtk_entry_set_placeholder_text(b->address, "Search, or type a web address");
 	gtk_entry_set_input_purpose(b->address, GTK_INPUT_PURPOSE_URL);
