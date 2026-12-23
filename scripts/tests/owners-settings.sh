@@ -29,6 +29,12 @@ chmod 0440 "$D/etc/sudoers.d/10-g4-wheel"; chmod 0600 "$D/etc/iwd/main.conf"; su
 before=$(sums); update; ok "what the owner changed is as it was, all nine, their modes too" "$(sums)" "$before"
 ok "and it says so" "$(grep -c 'kept as it is on this Mac' "$D/said")" 9
 
+# Services: each is given to a Mac once. One its owner took out stays out, one the release brings new comes.
+new services; mkdir -p "$D/etc/init.d" "$D/etc/cups"; touch "$D"/etc/init.d/{cupsd,avahi-daemon,nftables}; update
+ok "a Mac gets its services" "$(cd "$D/etc/runlevels/default" && echo *)" "avahi-daemon cupsd nftables"
+rm "$D/etc/runlevels/default/cupsd"; touch "$D/etc/init.d/cronie"; update
+ok "one the owner took out stays out, a new one comes" "$(cd "$D/etc/runlevels/default" && echo *)" "avahi-daemon cronie nftables"
+
 new plain; echo 'iwd_args=""' > "$D/etc/conf.d/iwd"; echo "obj /etc/conf.d/iwd $(md5sum < "$D/etc/conf.d/iwd" | cut -d' ' -f1) 1" > "$D/var/db/pkg/net-wireless/iwd-3/CONTENTS"
 update; ok "a package's plain file is replaced by ours" "$(same)" 9
 new older; mkdir -p "$D/var/lib/nftables"

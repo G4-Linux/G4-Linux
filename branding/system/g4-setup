@@ -189,6 +189,17 @@ service() {
 	fi
 }
 
+# given NAME RUNLEVEL: a service every G4 Linux starts with. It's given once to each Mac: where its owner
+# has taken it out of the runlevel (rc-update del cupsd), an update doesn't bring it back. A service a
+# release brings new isn't in the list yet.
+given() {
+	local list="$R/var/lib/g4linux/services"
+	[ -z "$IMAGE" ] && grep -qsxF "$1 $2" "$list" && return 0
+	service "$1" "$2"
+	[ -e "$R/etc/init.d/$1" ] || return 0
+	mkdir -p "${list%/*}"; grep -qsxF "$1 $2" "$list" || echo "$1 $2" >> "$list"
+}
+
 # put SRC DEST [MODE]: install one of our defaults over another package's file. After an update, only
 # where nobody has changed it: what this Mac's owner has written there (a port opened in the firewall,
 # a sudo that asks for the password) stays as it is, and ours is to be read in /usr/share/g4linux/system.
@@ -268,7 +279,7 @@ printing() {
 	# costs a G4 about half a second).
 	local s
 	for s in avahi-daemon cupsd; do
-		service "$s" default
+		given "$s" default
 		[ -e "$R/etc/init.d/$s" ] || continue
 		sed -i '/# G4 Linux$/d' "$R/etc/conf.d/$s" 2>/dev/null
 		echo 'rc_after="display-manager"   # G4 Linux' >> "$R/etc/conf.d/$s"
@@ -290,9 +301,9 @@ settings() {
 	# ---- Services ----
 	# (g4-update-boot: Software Update's step at start-up, which installs a year's release
 	# that was prepared, and checks the new system's first starts.)
-	for s in elogind zram-init g4-sound g4-graphics alsasound g4-update-boot; do service "$s" boot; done
+	for s in elogind zram-init g4-sound g4-graphics alsasound g4-update-boot; do given "$s" boot; done
 	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables g4-power; do
-		service "$s" default
+		given "$s" default
 	done
 	# A quicker start: every service costs a G4 about half a second, so none runs
 	# that has nothing to do here. The kernel sets the clock from the Mac's own
