@@ -36,9 +36,11 @@ It can be switched off with xz_dec.regs=0 on the kernel's command line, or at
 any time in /sys/module/xz_dec/parameters/regs: both keep the same state in
 struct xz_dec_lzma2 between calls.
 
-An estimate for a 7447A, from a trace of the instructions of one real 96 KB
-block and the times in MPC7450UM: 10.0 million cycles before and 7.0 million
-after, CRC32 included. Not measured on a G4 yet.
+Measured on a PowerBook6,2 (7447 at 998 MHz), as a program built from this
+file: 40 blocks of a live disc, 38.4 MB unpacked, CRC32 included, the middle
+of 5 rounds that differ by less than 1%: 3099 ms before, 2026 ms after, 12.4
+and 18.9 MB/s. For all of that disc, 2 GB unpacked, that is 106 s of processor
+time where it was 162 s.
 ---
 
 --- a/lib/xz/xz_dec_lzma2.c
