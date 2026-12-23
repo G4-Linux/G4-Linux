@@ -570,15 +570,29 @@ static int check_failed(double t)
 	return checking && gone && t - gone >= 1;
 }
 
-/* What the check said went to the console in front, this one, where nobody would look for it; the first
- * console has only a login to show. So it's said there, above that login. It can't hold anything up:
- * if the console won't take it at once, it isn't said. */
+/* ---- Words on the first console ---- */
+
 #ifndef FIRST_CONSOLE
 #define FIRST_CONSOLE "/dev/tty1"
+#define FIRST_SCREEN "/dev/vcsa1"       /* begins with: rows, columns, the cursor's column, its row */
 #endif
+
+/* It can't hold anything up: if the console won't take it at once, it isn't said. */
+static void on_first_console(const char *text)
+{
+	int c = open(FIRST_CONSOLE, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	if (c < 0)
+		return;
+	ssize_t n = write(c, text, strlen(text));
+	(void)n;
+	close(c);
+}
+
+/* What the check said went to the console in front, this one, where nobody would look for it; the first
+ * console has only a login to show. So it's said there, above that login. */
 static void say_check_failed(void)
 {
-	static const char text[] = "\n"
+	on_first_console("\n"
 		"This Mac's disk has a fault that G4 Linux couldn't mend by itself, so\n"
 		"it hasn't started. Your files are most likely still there.\n"
 		"\n"
@@ -588,13 +602,70 @@ static void say_check_failed(void)
 		"    sudo reboot\n"
 		"\n"
 		"If that doesn't help, start from the G4 Linux CD, copy your files to\n"
-		"another disk, and then use First Aid in Disk Utility.\n\n";
-	int c = open(FIRST_CONSOLE, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
-	if (c < 0)
-		return;
-	ssize_t n = write(c, text, sizeof text - 1);
-	(void)n;
-	close(c);
+		"another disk, and then use First Aid in Disk Utility.\n\n");
+}
+
+/* What a service that's starting means to the person waiting for it. */
+static const char *waits_for(const char *service)
+{
+	static const struct { const char *begins, *words; } list[] = {
+		{"udev", "its own parts, such as graphics and sound"},
+		{"modules", "its own parts, such as graphics and sound"},
+		{"root", "its disk"}, {"localmount", "its disk"}, {"swap", "its disk"},
+		{"g4-live", "the disc it starts from"},
+		{"dhcpcd", "the network"}, {"iwd", "the network"}, {"net", "the network"},
+	};
+	for (size_t i = 0; i < sizeof list / sizeof *list; i++)
+		if (!strncmp(service, list[i].begins, strlen(list[i].begins)))
+			return list[i].words;
+	return "one of the many things it starts";
+}
+
+/* "Still starting", as it is now. One service may have started others: the newest is the one at work. */
+static void still_starting(char *text, size_t size)
+{
+	char name[40] = "", why[240], now_at[60] = "";
+	struct timespec newest = {0, 0};
+	struct stat st;
+	double frac;
+	DIR *d = opendir(RC_DIR "/starting");
+	struct dirent *e;
+	while (d && (e = readdir(d)))
+		if (e->d_name[0] != '.' && fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+		    (st.st_mtim.tv_sec > newest.tv_sec || (st.st_mtim.tv_sec == newest.tv_sec && st.st_mtim.tv_nsec >= newest.tv_nsec))) {
+			newest = st.st_mtim;
+			snprintf(name, sizeof name, "%.30s", e->d_name);
+		}
+	if (d)
+		closedir(d);
+	if (!strcmp(name, "fsck"))
+		snprintf(why, sizeof why, "It's checking its disk for faults. With a large disk that can take\n"
+			"an hour or more, and turning the Mac off now could damage files.\n");
+	else if (update_progress(&frac))
+		snprintf(why, sizeof why, "It's installing an update. That can take an hour or more, and a Mac\n"
+			"that's turned off in the middle of it may not start again.\n");
+	else
+		snprintf(why, sizeof why, "It's waiting for %s.\n%s", waits_for(name),
+			gone_quiet(now()) ? "That's taking longer than usual.\n" : "");
+	if (*name)
+		snprintf(now_at, sizeof now_at, "Now: %s. ", name);
+	snprintf(text, size, "\n\033[1mThis Mac is still starting. Please don't turn it off.\033[0m\n\n"
+		"%sIt goes on by itself.\n\n(%sStarted so far: %d of %d.)\n\n", why, now_at, count_dir(RC_DIR "/started"), planned);
+}
+
+/* Where the first console's cursor is: its column and row; 0 if that can't be known. */
+static int first_cursor(int *rows, int *x, int *y)
+{
+	unsigned char c[4];
+	int fd = open(FIRST_SCREEN, O_RDONLY | O_CLOEXEC), ok = fd >= 0 && read(fd, c, 4) == 4;
+	if (fd >= 0)
+		close(fd);
+	if (ok) {
+		*rows = c[0];
+		*x = c[2];
+		*y = c[3];
+	}
+	return ok;
 }
 
 static volatile sig_atomic_t stop;
@@ -633,6 +704,52 @@ static void hand_over(void)
 	if (!taken)
 		ioctl(c, KDSETMODE, KD_TEXT);
 	close(c);
+}
+
+/* This screen is gone and the Mac is still starting: it gave up, or a key put it away. The first console is in
+ * front then, and there's nothing on it: OpenRC says only what's wrong there (rc_quiet), the kernel too, and
+ * the login comes after the last service. A black screen, that was, with the Mac at work behind it, in the worst
+ * case on its disk. So it says that it's starting, and what it waits for, until X is in front or all has started.
+ * Then the words go, also from above a login that was quicker. What others have written there stays; and once
+ * someone writes below the words, or if there's no room for them, they're not brought up to date any more. */
+static void say_still_starting(void)
+{
+	char text[640], said[640] = "", b[700];
+	int rows = 0, x = 0, y = 0, left = 0, top = 0, lines = 0, done = 0;
+	struct stat st;
+	for (; !stop && active_vt() != X_VT && !check_failed(now()); usleep(250000)) {
+		boot_progress(&done);
+		if (done && lstat(RC_DIR "/rc.starting", &st) != 0)
+			break;
+		int known = first_cursor(&rows, &x, &y);
+		if (*said && (!known || x || y != top + lines))
+			continue;
+		still_starting(text, sizeof text);
+		if (!strcmp(text, said))
+			continue;
+		if (!*said) {
+			left = x;
+			top = y;
+		}
+		lines = 0;
+		for (char *c = text; *c; c++)
+			lines += *c == '\n';
+		if (!known || top + lines >= rows - 1) {
+			on_first_console(text);
+			return;
+		}
+		snprintf(b, sizeof b, "\033[%d;%dH\033[J%s", top + 1, left + 1, text);
+		on_first_console(b);
+		strcpy(said, text);
+	}
+	if (*said && first_cursor(&rows, &x, &y) && y >= top + lines && y < rows - 1) {
+		top += left > 0;        /* (that line was there before) */
+		lines -= left > 0;
+		snprintf(b, sizeof b, "\0337\033[%d;1H\033[%dM\0338\033[%dA", top + 1, lines, lines);
+		on_first_console(b);
+	}
+	if (check_failed(now()))
+		say_check_failed();
 }
 
 /* A screen to draw on: NULL once there is one, or what's wrong with the one there is. Open Firmware
@@ -702,6 +819,8 @@ int main(int argc, char **argv)
 	const char *wrong = demo ? open_screen() : wait_for_screen();
 	if (wrong) {
 		fprintf(stderr, "g4-splash: %s (%dx%d, %d bits)\n", wrong, W, H, bpp);
+		if (!demo && !stop && (gone_quiet(now()) || check_failed(now())))
+			say_still_starting();
 		return 1;
 	}
 	if (take_console() < 0) {
@@ -752,14 +871,14 @@ int main(int argc, char **argv)
 		/* Esc: the boot messages, please. */
 		char c;
 		while (read(tty, &c, 1) == 1)
-			if (c == 27) { show_text = 1; stop = 1; }
+			if (c == 27) show_text = 1;
+		if (show_text)
+			break;
 		if (demo && finished_at && now() - finished_at > 1.5)
 			break;
 		/* The disk needs a person: the messages, at once. (Nor is there a picture to keep if the graphics
 		 * driver took the screen and gave none back.) */
 		if (check_failed(now()) || now() - screen_at > 30) {
-			if (check_failed(now()))
-				say_check_failed();
 			show_text = 1;
 			break;
 		}
@@ -776,6 +895,9 @@ int main(int argc, char **argv)
 		usleep(40000);
 	}
 	release_console(show_text || demo);
+	close_screen();
+	if (!demo)
+		say_still_starting();
 	return 0;
 }
 #endif

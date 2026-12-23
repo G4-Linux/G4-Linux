@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* When the boot screen gives up and shows the text console: five minutes after the last service
  * started, not after the boot began; and half an hour for a disk check. At once if that check
- * gives up (what OpenRC 0.64 leaves then: nothing). And what it says about that on the first console.
+ * gives up (what OpenRC 0.64 leaves then: nothing). And what it says about that, and about a start that
+ * goes on without this screen, on the first console.
  * make test-quiet */
 #define SPLASH_TEST
 #define NO_WORDS
 #define RC_DIR "test-rc"        /* (in the folder made below) */
 #define FIRST_CONSOLE "first-console"
+#define FIRST_SCREEN "first-screen"
 #include "g4-splash.c"
 
 static int failed;
@@ -39,43 +41,70 @@ static void expect_true(const char *what, int is)
 	failed += !is;
 }
 
-/* The lines about a failed check: they fit the smallest screen, in letters every console font has, and
- * no console can keep the boot screen waiting (the alarm would end this test). */
-static void failed_lines(void)
+/* Lines for the first console: they fit the smallest screen, in letters every console font has, and
+ * no console can keep the boot screen waiting (the alarm would end this test). WANT: words that are in them. */
+static void lines_of(void (*speak)(void), const char *want)
 {
 	char b[4096];
 	struct stat st;
 	alarm(20);
-	say_check_failed();
+	speak();
 	expect_true("no first console: nothing said, nothing made", lstat(FIRST_CONSOLE, &st) != 0);
 	if (mkfifo(FIRST_CONSOLE, 0600))
 		exit(2);
-	say_check_failed();
+	speak();
 	expect_true("a console nobody has open: no waiting", 1);
 	int in = open(FIRST_CONSOLE, O_RDONLY | O_NONBLOCK), out = open(FIRST_CONSOLE, O_WRONLY | O_NONBLOCK);
 	memset(b, 'x', sizeof b);
 	while (write(out, b, sizeof b) > 0 || write(out, b, 1) > 0)
 		;
-	say_check_failed();
+	speak();
 	expect_true("a console that takes nothing: no waiting", in >= 0 && out >= 0);
 	close(in);
 	close(out);
 	unlink(FIRST_CONSOLE);
 	mark(FIRST_CONSOLE);
-	say_check_failed();
+	speak();
 	alarm(0);
 	in = open(FIRST_CONSOLE, O_RDONLY);
-	ssize_t n = read(in, b, sizeof b);
+	ssize_t n = read(in, b, sizeof b - 1);
 	close(in);
 	unlink(FIRST_CONSOLE);
+	b[n > 0 ? n : 0] = 0;
 	int lines = 0, wide = 0, widest = 0, odd = 0;
-	for (ssize_t i = 0; i < n; i++) {
-		if (b[i] == '\n') { lines++; wide = 0; continue; }
+	for (char *c = b; *c; c++) {
+		if (!strncmp(c, "\033[1m", 4) || !strncmp(c, "\033[0m", 4)) { c += 3; continue; }     /* bold, and not */
+		if (*c == '\n') { lines++; wide = 0; continue; }
 		if (++wide > widest) widest = wide;
-		odd += b[i] < 32 || b[i] > 126;
+		odd += *c < 32 || *c > 126;
 	}
-	printf("%.*s(%d lines, %d wide)\n", (int)n, b, lines, widest);
+	printf("%s(%d lines, %d wide)\n", b, lines, widest);
 	expect_true("what it says: 12 lines at most, 70 letters wide at most, plain letters", lines > 5 && lines <= 12 && widest <= 70 && !odd);
+	expect_true(want, strstr(b, want) != NULL);
+}
+
+/* (There's no FIRST_SCREEN here: where the cursor is can't be known, so the words are said once.) */
+static void starting_with(const char *service, const char *want)
+{
+	char f[96];
+	snprintf(f, sizeof f, "test-rc/starting/%s", service);
+	usleep(20000);          /* the newest */
+	if (symlink("/nowhere/service", f))
+		exit(2);
+	lines_of(say_still_starting, want);
+	unlink(f);
+}
+
+/* All has started, or the disk check has given up: nothing of the kind is said */
+static void nothing_said(const char *what)
+{
+	struct stat st;
+	mark(FIRST_CONSOLE);
+	alarm(20);
+	say_still_starting();
+	alarm(0);
+	expect_true(what, stat(FIRST_CONSOLE, &st) == 0 && st.st_size == 0);
+	unlink(FIRST_CONSOLE);
 }
 
 int main(void)
@@ -158,7 +187,35 @@ int main(void)
 		snprintf(f, sizeof f, "test-rc/started/s%d", i);
 		unlink(f);
 	}
-	failed_lines();
+	lines_of(say_check_failed, "sudo fsck -A -f -y");
+	/* A start that goes on (the check above gave up: that's forgotten once one has worked) */
+	mark("test-rc/started/fsck");
+	check_failed(3000);
+	planned = 47;
+	lines_of(say_still_starting, "That's taking longer than usual.\nIt goes on by itself.\n\n(Started so far: 2 of 47.)");
+	for (int i = 0; i < 20; i++) {          /* news: it isn't quiet any more */
+		snprintf(f, sizeof f, "test-rc/started/s%d", i);
+		mark(f);
+	}
+	gone_quiet(now());
+	for (int i = 0; i < 20; i++) {
+		snprintf(f, sizeof f, "test-rc/started/s%d", i);
+		unlink(f);
+	}
+	starting_with("udev-trigger", "It's waiting for its own parts, such as graphics and sound.\nIt goes on");
+	if (symlink("/nowhere/cupsd", "test-rc/starting/cupsd"))
+		return 2;
+	starting_with("a-service-with-a-name-that-is-much-too-long-for-one-line", "(Now: a-service-with-a-name-that-is-. Started so far: 2 of 47.)");
+	starting_with("localmount", "It's waiting for its disk.\n");
+	starting_with("fsck", "It's checking its disk for faults.");
+	unlink("test-rc/starting/cupsd");
+	mark("test-rc/started/display-manager");
+	if (mkdir("test-rc/rc.starting", 0755))
+		return 2;
+	lines_of(say_still_starting, "one of the many things it starts");
+	rmdir("test-rc/rc.starting");
+	nothing_said("all has started: nothing more is said");
+	unlink("test-rc/started/display-manager");
 	unlink("test-rc/started/root");
 	unlink("test-rc/started/fsck");
 	rmdir("test-rc/started");
