@@ -1,0 +1,460 @@
+G4 Linux: what a theme's rule sets is read when something first matches the rule (GTK 3.24.52)
+
+A program meets some of a theme's 1000 rules, but parsed and kept the declarations of
+all of them, each time it started. Now it reads the selectors, and goes over the declarations
+to their closing brace; they are parsed the first time the rule matches a widget (or the
+provider is asked for its text). They come from the same copy of the file, so a theme that is
+rewritten meanwhile (g4-settingsd does) changes nothing in a program that runs.
+
+Only for themes that are asked for by name (gtk-theme-name, gtk-key-theme-name). CSS that a
+program loads itself is read at once, as ever: it may be waiting for the errors. So is a
+block with anything unusual in it (an escape, another block, no end). A mistake in a theme is
+reported with the same words and line, but when the rule is first used.
+
+diff --git a/gtk/gtkcssparser.c b/gtk/gtkcssparser.c
+index a423ad6..d1d20e6 100644
+--- a/gtk/gtkcssparser.c
++++ b/gtk/gtkcssparser.c
+@@ -144,6 +144,18 @@ _gtk_css_parser_get_position (GtkCssParser *parser)
+   return parser->data - parser->line_start;
+ }
+ 
++/* For a parser that begins in the middle of a file. */
++void
++_gtk_css_parser_set_position (GtkCssParser *parser,
++                              guint         line,
++                              guint         position)
++{
++  g_return_if_fail (GTK_IS_CSS_PARSER (parser));
++
++  parser->line = line;
++  parser->line_start = parser->data - position;
++}
++
+ static GFile *
+ gtk_css_parser_get_base_file (GtkCssParser *parser)
+ {
+@@ -336,6 +348,93 @@ _gtk_css_parser_try (GtkCssParser *parser,
+   return TRUE;
+ }
+ 
++/* After a '{': goes to its '}' without reading what's between, which begins at *text. FALSE, and
++ * nothing is skipped, if that's nothing at all, or if it's anything out of the ordinary (no end,
++ * another block, an escape, a string over several lines): whoever parses it properly will say. */
++gboolean
++_gtk_css_parser_skip_block (GtkCssParser  *parser,
++                            const char   **text)
++{
++  GtkCssParser start = *parser;
++  gboolean blank = TRUE;
++  guint parens = 0;
++  const char *p;
++  char quote;
++
++  g_return_val_if_fail (GTK_IS_CSS_PARSER (parser), FALSE);
++
++  while (TRUE)
++    {
++      switch (*parser->data)
++        {
++        case ' ':
++        case '\t':
++        case '\f':
++          parser->data++;
++          continue;
++        case '\r':
++        case '\n':
++          gtk_css_parser_new_line (parser);
++          continue;
++        case '/':
++          if (parser->data[1] == '*')
++            {
++              for (p = parser->data + 2; *p && !(p[0] == '*' && p[1] == '/'); p++)
++                {
++                  if (p[0] == '/' && p[1] == '*')
++                    goto unusual;
++                }
++              if (*p == 0)
++                goto unusual;
++              while (parser->data < p)
++                {
++                  if (!gtk_css_parser_new_line (parser))
++                    parser->data++;
++                }
++              parser->data = p + 2;
++              continue;
++            }
++          break;
++        case '"':
++        case '\'':
++          quote = *parser->data;
++          for (p = parser->data + 1; *p != quote; p++)
++            {
++              if (*p == 0 || *p == '\\' || *p == '\n' || *p == '\r' || *p == '\f')
++                goto unusual;
++            }
++          parser->data = p;
++          break;
++        case '(':
++          parens++;
++          break;
++        case ')':
++          if (parens == 0)
++            goto unusual;
++          parens--;
++          break;
++        case '}':
++          if (parens > 0 || blank)
++            goto unusual;
++          *text = start.data;
++          return TRUE;
++        case '{':
++        case '\\':
++        case '\0':
++          goto unusual;
++        default:
++          break;
++        }
++
++      blank = FALSE;
++      parser->data++;
++    }
++
++unusual:
++  *parser = start;
++  return FALSE;
++}
++
+ static guint
+ get_xdigit (char c)
+ {
+diff --git a/gtk/gtkcssparserprivate.h b/gtk/gtkcssparserprivate.h
+index 5bc2ad6..83c45a0 100644
+--- a/gtk/gtkcssparserprivate.h
++++ b/gtk/gtkcssparserprivate.h
+@@ -47,6 +47,11 @@ void            _gtk_css_parser_error_full        (GtkCssParser          *parser
+ 
+ guint           _gtk_css_parser_get_line          (GtkCssParser          *parser);
+ guint           _gtk_css_parser_get_position      (GtkCssParser          *parser);
++void            _gtk_css_parser_set_position      (GtkCssParser          *parser,
++                                                   guint                  line,
++                                                   guint                  position);
++gboolean        _gtk_css_parser_skip_block        (GtkCssParser          *parser,
++                                                   const char           **text);
+ GFile *         _gtk_css_parser_get_file          (GtkCssParser          *parser);
+ GFile *         _gtk_css_parser_get_file_for_path (GtkCssParser          *parser,
+                                                    const char            *path);
+diff --git a/gtk/gtkcssprovider.c b/gtk/gtkcssprovider.c
+index 0e1d4f6..fbf502b 100644
+--- a/gtk/gtkcssprovider.c
++++ b/gtk/gtkcssprovider.c
+@@ -100,9 +100,12 @@ struct _WidgetPropertyValue {
+   GtkCssSection *section;
+ };
+ 
++typedef struct _GtkCssDeferred GtkCssDeferred;
++
+ struct GtkCssRuleset
+ {
+   GtkCssSelector *selector;
++  GtkCssDeferred *deferred;     /* its declarations, not read yet (or NULL) */
+   GtkCssSelectorTree *selector_match;
+   WidgetPropertyValue *widget_style;
+   PropertyValue *styles;
+@@ -112,6 +115,20 @@ struct GtkCssRuleset
+   guint owns_widget_style : 1;
+ };
+ 
++/* The declarations of a theme's rule, kept as they are in its file until something matches
++ * the rule. A program meets some of a theme's 1000 rules, but it used to read (and keep) what
++ * all of them set, in every program, each time one started. All rules of a list of selectors
++ * share one of these. */
++struct _GtkCssDeferred
++{
++  const char *text;             /* after the '{', in one of the provider's texts */
++  GFile *file;                  /* where it is from: for url() and for messages */
++  guint line;
++  guint position;
++  gboolean parsed;
++  GtkCssRuleset ruleset;        /* what it sets, once parsed */
++};
++
+ struct _GtkCssScanner
+ {
+   GtkCssProvider *provider;
+@@ -132,6 +149,9 @@ struct _GtkCssProviderPrivate
+   GtkCssSelectorTree *tree;
+   GResource *resource;
+   gchar *path;
++
++  GPtrArray *deferred;          /* GtkCssDeferred: a theme's (NULL for any other CSS) */
++  GPtrArray *texts;             /* GBytes: the files they point into */
+ };
+ 
+ enum {
+@@ -157,6 +177,17 @@ gtk_css_provider_load_internal (GtkCssProvider *css_provider,
+                                 GFile          *file,
+                                 const char     *data,
+                                 GError        **error);
++static void gtk_css_ruleset_parse_deferred (GtkCssProvider *css_provider,
++                                            GtkCssRuleset  *ruleset);
++
++/* Before anything looks at what a rule sets. */
++static inline void
++gtk_css_ruleset_ensure (GtkCssProvider *css_provider,
++                        GtkCssRuleset  *ruleset)
++{
++  if (G_UNLIKELY (ruleset->deferred != NULL))
++    gtk_css_ruleset_parse_deferred (css_provider, ruleset);
++}
+ 
+ GQuark
+ gtk_css_provider_error_quark (void)
+@@ -289,6 +320,27 @@ gtk_css_ruleset_clear (GtkCssRuleset *ruleset)
+   memset (ruleset, 0, sizeof (GtkCssRuleset));
+ }
+ 
++static void
++gtk_css_deferred_free (gpointer data)
++{
++  GtkCssDeferred *deferred = data;
++
++  gtk_css_ruleset_clear (&deferred->ruleset);
++  if (deferred->file)
++    g_object_unref (deferred->file);
++
++  g_slice_free (GtkCssDeferred, deferred);
++}
++
++static void
++gtk_css_provider_clear_deferred (GtkCssProvider *css_provider)
++{
++  GtkCssProviderPrivate *priv = css_provider->priv;
++
++  g_clear_pointer (&priv->deferred, g_ptr_array_unref);
++  g_clear_pointer (&priv->texts, g_ptr_array_unref);
++}
++
+ static WidgetPropertyValue *
+ widget_property_value_new (char *name, GtkCssSection *section)
+ {
+@@ -669,6 +721,8 @@ gtk_css_provider_get_style_property (GtkStyleProvider *provider,
+         {
+           GtkCssRuleset *ruleset = tree_rules->pdata[i];
+ 
++          gtk_css_ruleset_ensure (css_provider, ruleset);
++
+           if (ruleset->widget_style == NULL)
+             continue;
+ 
+@@ -755,6 +809,8 @@ gtk_css_style_provider_lookup (GtkStyleProviderPrivate *provider,
+         {
+           ruleset = tree_rules->pdata[i];
+ 
++          gtk_css_ruleset_ensure (css_provider, ruleset);
++
+           if (ruleset->styles == NULL)
+             continue;
+ 
+@@ -818,6 +874,7 @@ gtk_css_provider_finalize (GObject *object)
+ 
+   g_array_free (priv->rulesets, TRUE);
+   _gtk_css_selector_tree_free (priv->tree);
++  gtk_css_provider_clear_deferred (css_provider);
+ 
+   g_hash_table_destroy (priv->symbolic_colors);
+   g_hash_table_destroy (priv->keyframes);
+@@ -918,7 +975,7 @@ css_provider_commit (GtkCssProvider *css_provider,
+ 
+   priv = css_provider->priv;
+ 
+-  if (ruleset->styles == NULL && ruleset->widget_style == NULL)
++  if (ruleset->styles == NULL && ruleset->widget_style == NULL && ruleset->deferred == NULL)
+     {
+       g_slist_free_full (selectors, (GDestroyNotify) _gtk_css_selector_free);
+       return;
+@@ -965,7 +1022,7 @@ gtk_css_provider_reset (GtkCssProvider *css_provider)
+   g_array_set_size (priv->rulesets, 0);
+   _gtk_css_selector_tree_free (priv->tree);
+   priv->tree = NULL;
+-
++  gtk_css_provider_clear_deferred (css_provider);
+ }
+ 
+ static void
+@@ -1584,6 +1641,73 @@ parse_declarations (GtkCssScanner *scanner,
+     }
+ }
+ 
++/* Leaves a rule's declarations for when they're wanted, if they end properly (if not, they are
++ * parsed at once, and the messages are the same as ever). FALSE if there are none, or not left. */
++static gboolean
++parse_declarations_later (GtkCssScanner *scanner,
++                          GtkCssRuleset *ruleset)
++{
++  GtkCssProviderPrivate *priv = scanner->provider->priv;
++  GtkCssDeferred *deferred;
++  const char *text;
++  guint line, position;
++
++  if (priv->deferred == NULL)
++    return FALSE;
++
++  line = _gtk_css_parser_get_line (scanner->parser);
++  position = _gtk_css_parser_get_position (scanner->parser);
++
++  if (!_gtk_css_parser_skip_block (scanner->parser, &text))
++    return FALSE;
++
++  deferred = g_slice_new0 (GtkCssDeferred);
++  deferred->text = text;
++  deferred->line = line;
++  deferred->position = position;
++  deferred->file = _gtk_css_parser_get_file (scanner->parser);
++  if (deferred->file)
++    g_object_ref (deferred->file);
++  g_ptr_array_add (priv->deferred, deferred);
++
++  ruleset->deferred = deferred;
++
++  return TRUE;
++}
++
++static void
++gtk_css_ruleset_parse_deferred (GtkCssProvider *css_provider,
++                                GtkCssRuleset  *ruleset)
++{
++  GtkCssDeferred *deferred = ruleset->deferred;
++
++  if (!deferred->parsed)
++    {
++      GtkCssScanner *scanner;
++
++      deferred->parsed = TRUE;
++
++      scanner = gtk_css_scanner_new (css_provider, NULL, NULL, deferred->file, deferred->text);
++      _gtk_css_parser_set_position (scanner->parser, deferred->line, deferred->position);
++      gtk_css_scanner_push_section (scanner, GTK_CSS_SECTION_DOCUMENT);
++      gtk_css_scanner_push_section (scanner, GTK_CSS_SECTION_RULESET);
++
++      parse_declarations (scanner, &deferred->ruleset);
++
++      gtk_css_scanner_pop_section (scanner, GTK_CSS_SECTION_RULESET);
++      gtk_css_scanner_pop_section (scanner, GTK_CSS_SECTION_DOCUMENT);
++      gtk_css_scanner_destroy (scanner);
++    }
++
++  /* (theirs, not the rule's: owns_styles and owns_widget_style stay unset) */
++  ruleset->styles = deferred->ruleset.styles;
++  ruleset->n_styles = deferred->ruleset.n_styles;
++  ruleset->widget_style = deferred->ruleset.widget_style;
++  if (deferred->ruleset.set_styles)
++    ruleset->set_styles = _gtk_bitmask_copy (deferred->ruleset.set_styles);
++  ruleset->deferred = NULL;
++}
++
+ static void
+ parse_ruleset (GtkCssScanner *scanner)
+ {
+@@ -1612,7 +1736,8 @@ parse_ruleset (GtkCssScanner *scanner)
+       return;
+     }
+ 
+-  parse_declarations (scanner, &ruleset);
++  if (!parse_declarations_later (scanner, &ruleset))
++    parse_declarations (scanner, &ruleset);
+ 
+   if (!_gtk_css_parser_try (scanner->parser, "}", TRUE))
+     {
+@@ -1793,7 +1918,12 @@ gtk_css_provider_load_internal (GtkCssProvider *css_provider,
+     }
+ 
+   if (free_bytes)
+-    g_bytes_unref (free_bytes);
++    {
++      if (css_provider->priv->texts != NULL)
++        g_ptr_array_add (css_provider->priv->texts, free_bytes);
++      else
++        g_bytes_unref (free_bytes);
++    }
+ 
+   if (error)
+     {
+@@ -1894,6 +2024,23 @@ gtk_css_provider_load_from_file (GtkCssProvider  *css_provider,
+   return success;
+ }
+ 
++/* A theme, or a key theme: as gtk_css_provider_load_from_file (), but each rule's declarations
++ * are read when something first matches it. (What a program loads itself is read at once: it
++ * may be waiting for the errors.) */
++static void
++gtk_css_provider_load_theme_file (GtkCssProvider *css_provider,
++                                  GFile          *file)
++{
++  gtk_css_provider_reset (css_provider);
++
++  css_provider->priv->deferred = g_ptr_array_new_with_free_func (gtk_css_deferred_free);
++  css_provider->priv->texts = g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
++
++  gtk_css_provider_load_internal (css_provider, NULL, file, NULL, NULL);
++
++  _gtk_style_provider_private_changed (GTK_STYLE_PROVIDER_PRIVATE (css_provider));
++}
++
+ /**
+  * gtk_css_provider_load_from_path:
+  * @css_provider: a #GtkCssProvider
+@@ -2142,7 +2289,12 @@ _gtk_css_provider_load_named (GtkCssProvider *provider,
+ 
+   if (g_resources_get_info (resource_path, 0, NULL, NULL, NULL))
+     {
+-      gtk_css_provider_load_from_resource (provider, resource_path);
++      char *uri = g_strconcat ("resource://", resource_path, NULL);
++      GFile *file = g_file_new_for_uri (uri);
++
++      gtk_css_provider_load_theme_file (provider, file);
++      g_object_unref (file);
++      g_free (uri);
+       g_free (resource_path);
+       return;
+     }
+@@ -2154,6 +2306,7 @@ _gtk_css_provider_load_named (GtkCssProvider *provider,
+     {
+       char *dir, *resource_file;
+       GResource *resource;
++      GFile *file;
+ 
+       dir = g_path_get_dirname (path);
+       resource_file = g_build_filename (dir, "gtk.gresource", NULL);
+@@ -2163,9 +2316,11 @@ _gtk_css_provider_load_named (GtkCssProvider *provider,
+       if (resource != NULL)
+         g_resources_register (resource);
+ 
+-      gtk_css_provider_load_from_path (provider, path, NULL);
++      file = g_file_new_for_path (path);
++      gtk_css_provider_load_theme_file (provider, file);
++      g_object_unref (file);
+ 
+-      /* Only set this after load, as load_from_path will clear it */
++      /* Only set this after load, as that will clear it */
+       provider->priv->resource = resource;
+       provider->priv->path = dir;
+ 
+@@ -2395,9 +2550,16 @@ gtk_css_provider_to_string (GtkCssProvider *provider)
+ 
+   for (i = 0; i < priv->rulesets->len; i++)
+     {
++      GtkCssRuleset *ruleset = &g_array_index (priv->rulesets, GtkCssRuleset, i);
++
++      /* (one with nothing valid in it isn't kept at all when it's read at once) */
++      gtk_css_ruleset_ensure (provider, ruleset);
++      if (ruleset->styles == NULL && ruleset->widget_style == NULL)
++        continue;
++
+       if (str->len != 0)
+         g_string_append (str, "\n");
+-      gtk_css_ruleset_print (&g_array_index (priv->rulesets, GtkCssRuleset, i), str);
++      gtk_css_ruleset_print (ruleset, str);
+     }
+ 
+   return g_string_free (str, FALSE);
