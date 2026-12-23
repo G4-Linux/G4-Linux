@@ -49,6 +49,8 @@ typedef struct {
 	guint chrome_soon;         /* update_chrome(), once there's time */
 	int reload_shows;          /* the reload button's picture: 1 reload, 2 stop */
 	int reader_shows;          /* Reader's button: 0 none, 1 offered, 2 lit */
+	gboolean drawn;            /* the window has been drawn: its pages may start */
+	guint first_pages;         /* first_pages(), when it's time for them */
 } Browser;
 
 static WebKitWebContext *context;
@@ -409,6 +411,7 @@ static void apply_site(WebKitWebView *v, const char *uri, gboolean asked_already
 
 static void load_in(WebKitWebView *v, const char *uri)
 {
+	g_object_set_data(G_OBJECT(v), "first-page", NULL);   /* (this one instead) */
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
 }
@@ -860,10 +863,37 @@ static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b
 		b->chrome_soon = g_idle_add(on_chrome_soon, b);
 }
 
+/* A new window's first pages wait until it has been drawn: starting them starts three more processes, which on one processor
+ * kept the window itself, and its address box, from showing. */
+static gboolean first_pages(gpointer data)
+{
+	Browser *b = data;
+	b->first_pages = 0;
+	b->drawn = TRUE;
+	for (int i = 0; i < gtk_notebook_get_n_pages(b->tabs); i++) {
+		WebKitWebView *v = WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, i));
+		g_autofree char *uri = g_strdup(g_object_get_data(G_OBJECT(v), "first-page"));
+		if (uri)
+			load_in(v, uri);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean on_window_drawn(GtkWidget *w, cairo_t *cr, Browser *b)
+{
+	(void)cr;
+	g_signal_handlers_disconnect_by_func(w, on_window_drawn, b);
+	g_clear_handle_id(&b->first_pages, g_source_remove);
+	if (!b->drawn)
+		b->first_pages = g_idle_add(first_pages, b);   /* after this picture is on the screen */
+	return FALSE;
+}
+
 /* Closed before there was time for it: there's nothing left to bring up to date. */
 static void on_window_gone(GtkWidget *w, Browser *b)
 {
 	(void)w;
+	g_clear_handle_id(&b->first_pages, g_source_remove);
 	g_signal_handlers_disconnect_by_func(b->tabs, on_switch_page, b);
 	g_clear_handle_id(&b->chrome_soon, g_source_remove);
 }
@@ -1091,8 +1121,10 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
-	if (!related)
+	if (!related && b->drawn)
 		load_in(v, uri ? uri : START_PAGE);
+	else if (!related)
+		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(uri ? uri : START_PAGE), g_free);
 	if (!uri && !related)
 		gtk_widget_grab_focus(GTK_WIDGET(b->address));
 	return v;
@@ -1597,6 +1629,8 @@ static Browser *new_window(GtkApplication *app)
 	g_signal_connect(b->findbar, "notify::search-mode-enabled", G_CALLBACK(on_find_mode), b);
 	g_signal_connect(b->window, "key-press-event", G_CALLBACK(on_key), b);
 	g_signal_connect(b->window, "destroy", G_CALLBACK(on_window_gone), b);
+	g_signal_connect_after(b->window, "draw", G_CALLBACK(on_window_drawn), b);
+	b->first_pages = g_timeout_add(2000, first_pages, b);   /* (not drawn: on another desktop, or minimised) */
 
 	gtk_widget_show_all(GTK_WIDGET(b->window));
 	return b;
