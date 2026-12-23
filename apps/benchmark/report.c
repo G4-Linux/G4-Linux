@@ -262,9 +262,14 @@ static void differs(const struct json *a, const struct json *b, const char *part
 }
 
 /* A quick run and a full one come out differently with nothing changed (on the PowerBook: fork 9%, a pipe 6%, the second-level cache 5%): in the
- * quick one other tests ran before each, and for less time. So they aren't held against each other. */
+ * quick one other tests ran before each, and for less time. So they aren't held against each other. Nor are two versions of g4-bench. */
 static int mixed(struct json **a, int na, struct json **b, int nb)
 {
+	const char *v = json_str(json_get(a[0], "program"), "version", "?");
+	int another = 0;
+	for (int i = 1; i < na; i++) another |= strcmp(v, json_str(json_get(a[i], "program"), "version", "?")) != 0;
+	for (int i = 0; i < nb; i++) another |= strcmp(v, json_str(json_get(b[i], "program"), "version", "?")) != 0;
+	if (another && !compare_anyway) { fprintf(stderr, "g4-bench: results of two versions of g4-bench can't be compared: the newer one measures differently. Take two of one version (or --anyway).\n"); return 1; }
 	const char *m = json_str(json_get(a[0], "run"), "mode", "?");
 	int other = 0;
 	for (int i = 1; i < na; i++) other |= strcmp(m, json_str(json_get(a[i], "run"), "mode", "?")) != 0;
@@ -354,23 +359,41 @@ static double *medians_of(const struct json *t, double clock, int *n, int *left)
 	return m;
 }
 
+static double when(const struct json *j)
+{
+	struct tm t;
+	memset(&t, 0, sizeof t);
+	if (sscanf(json_str(j, "date", ""), "%d-%d-%dT%d:%d:%d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec) != 6) return NAN;
+	t.tm_year -= 1900; t.tm_mon--;
+	return (double)timegm(&t);
+}
+
 /* How many starts of the Mac are these results from? 0: some don't say. */
 static int starts(struct json **j, int n)
 {
 	int c = 0;
 	double at[64];
 	for (int i = 0; i < n; i++) {
-		struct tm t;
 		int k = 0;
-		double up = json_num(json_get(j[i], "conditions"), "up_s", -1);
-		memset(&t, 0, sizeof t);
-		if (up < 0 || c == 64 || sscanf(json_str(j[i], "date", ""), "%d-%d-%dT%d:%d:%d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec) != 6) return 0;
-		t.tm_year -= 1900; t.tm_mon--;
-		double s = (double)timegm(&t) - up;
+		double up = json_num(json_get(j[i], "conditions"), "up_s", -1), s = when(j[i]) - up;
+		if (up < 0 || c == 64 || !(s > 0)) return 0;
 		while (k < c && fabs(at[k] - s) > 60) k++;		/* the clock is set right now and then */
 		if (k == c) at[c++] = s;
 	}
 	return c;
+}
+
+/* Hours from the last result of one side to the first of the other, or 0 if they were taken in turns (or it's not known) */
+static double apart(struct json **a, int na, struct json **b, int nb)
+{
+	double t[2][2] = { { INFINITY, -INFINITY }, { INFINITY, -INFINITY } };
+	for (int i = 0; i < na + nb; i++) {
+		double s = when(i < na ? a[i] : b[i - na]), *q = t[i >= na];
+		if (!(s > 0)) return 0;
+		q[0] = fmin(q[0], s); q[1] = fmax(q[1], s);
+	}
+	double gap = fmax(t[1][0] - t[0][1], t[0][0] - t[1][1]);
+	return gap > 0 ? gap / 3600 : 0;
 }
 
 /* B against A. A difference counts when Holm's test over ALL the tests compared says it's not chance (under 5% for even one
@@ -466,6 +489,8 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	for (int side = 0; side < 2; side++)
 		if (other && (side ? nb : na) > 1 && starts(side ? b : a, side ? nb : na) == 1)
 			printf("! The %s side's results are all from one start of the Mac. Where the kernel's own data lies changes from start to start, and these can't show by how much: small differences in the kernel's tests may be that.\n", side ? "second" : "first");
+	double hours = na > 1 && nb > 1 ? apart(a, na, b, nb) : 0;
+	if (hours > 0) printf("! The two sides weren't taken in turns: %.1f hours lie between them. Whatever else changed in that time (warmth, what's on the disk) is in the difference too.\n", hours);
 	printf("\nKernel %s; C library %s.\n", strcmp(json_str(json_get(a[0], "system"), "kernel_build", ""), json_str(json_get(b[0], "system"), "kernel_build", "")) ? "not the same build" : "the same build",
 		!*la || !*lb ? "built in, or not known" : strcmp(la, lb) ? "not the same build" : "the same build");
 

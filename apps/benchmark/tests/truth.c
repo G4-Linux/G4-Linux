@@ -78,6 +78,9 @@ static void trial(int times, int tests, int moved, double shift, int files, int 
 }
 
 /* What's promised is 5% at the most. A trial of n comparisons sees that give or take: three standard errors are allowed. */
+/* "truth --short", for an emulator, which takes a hundred times as long over arithmetic: a twentieth of the made-up results. */
+static int part = 1;
+static int some(int n) { return n / part; }
 static double limit(int n) { return 0.05 + 3 * sqrt(0.05 * 0.95 / n); }
 
 /* ---- Whole files, through compare() itself ---- */
@@ -126,8 +129,9 @@ static const char *verdict(const struct json *j, const char *name)
 	return "not there";
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "--short")) part = 20;
 	/* Student's t, from the usual tables (two-sided) */
 	static const double table[][3] = { { 0.05, 1, 12.7062 }, { 0.05, 4, 2.77645 }, { 0.05, 8, 2.30600 }, { 0.05, 10, 2.22814 }, { 0.01, 8, 3.35539 }, { 0.001, 8, 5.04131 }, { 0.05, 30, 2.04227 }, { 0.05, 1e6, 1.95997 } };
 	for (size_t i = 0; i < sizeof table / sizeof *table; i++) {
@@ -144,53 +148,53 @@ int main(void)
 
 	/* An interval that's said to hold the truth 95 times in 100: does it? */
 	int in = 0;
-	for (int k = 0; k < 20000; k++) {
+	for (int k = 0; k < some(20000); k++) {
 		double m[5];
 		for (int i = 0; i < 5; i++) m[i] = 100 * exp(0.02 * normal());
 		struct interval q = interval_of(m, 5);
 		in += q.low <= 100 && q.high >= 100;
 	}
-	printf("the interval holds the truth in %.1f%% of 20000\n", in / 200.0);
-	CHECK(in > 18900 && in < 19300, "that isn't 95%%");
+	printf("the interval holds the truth in %.1f%% of %d\n", in * 100.0 / some(20000), some(20000));
+	CHECK(part > 1 || (in > 18900 && in < 19300), "that isn't 95%%");
 
 	double wrong, found;
-	trial(400, 60, 0, 0, 1, 6, 0, 0, 0.01, 0, &wrong, &found);
+	trial(some(400), 60, 0, 0, 1, 6, 0, 0, 0.01, 0, &wrong, &found);
 	printf("quick runs, no difference, 60 tests: %.1f%% of 400 comparisons claim one anywhere\n", wrong * 100);
-	CHECK(wrong <= limit(400), "too many");
-	trial(400, 60, 0, 0, 1, 6, 0, 0, 0.01, 0.02, &wrong, &found);
+	CHECK(wrong <= limit(some(400)), "too many");
+	trial(some(400), 60, 0, 0, 1, 6, 0, 0, 0.01, 0.02, &wrong, &found);
 	printf("  and with the 2%% that compare asks for: %.1f%%\n", wrong * 100);
-	CHECK(wrong <= limit(400), "too many");
-	trial(300, 60, 6, 0.05, 1, 6, 0, 0, 0.01, 0.02, &wrong, &found);
+	CHECK(wrong <= limit(some(400)), "too many");
+	trial(some(300), 60, 6, 0.05, 1, 6, 0, 0, 0.01, 0.02, &wrong, &found);
 	printf("quick runs, 6 of 60 tests 5%% better: %.1f%% of those found, %.1f%% of comparisons claim a wrong one\n", found * 100, wrong * 100);
 	CHECK(found > 0.9 && wrong <= 0.05, "not good enough");
-	trial(100, 200, 10, 0.05, 1, 8, 0, 0, 0.01, 0.02, &wrong, &found);
+	trial(some(100), 200, 10, 0.05, 1, 8, 0, 0, 0.01, 0.02, &wrong, &found);
 	printf("full runs, 10 of 200 tests 5%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
 	CHECK(found > 0.97 && wrong <= 0.05, "not good enough");
-	trial(2000, 60, 0, 0, 1, 6, 0, 0, 0.10, 0.02, &wrong, &found);
-	printf("very noisy (rounds 10%% apart), no difference: %.1f%% of 2000 comparisons claim one\n", wrong * 100);
-	CHECK(wrong <= limit(2000), "noise was called a difference");
-	trial(300, 60, 6, 0.05, 1, 6, 0, 0, 0.10, 0.02, &wrong, &found);
+	trial(some(2000), 60, 0, 0, 1, 6, 0, 0, 0.10, 0.02, &wrong, &found);
+	printf("very noisy (rounds 10%% apart), no difference: %.1f%% of %d comparisons claim one\n", wrong * 100, some(2000));
+	CHECK(wrong <= limit(some(2000)), "noise was called a difference");
+	trial(some(300), 60, 6, 0.05, 1, 6, 0, 0, 0.10, 0.02, &wrong, &found);
 	printf("  and 5%% better in that noise: %.1f%% found (it can't be, and isn't claimed)\n", found * 100);
 	CHECK(found < 0.05, "5%% can't be seen in that");
-	trial(300, 60, 0, 0, 3, 6, 0.02, 0, 0.005, 0.02, &wrong, &found);
+	trial(some(300), 60, 0, 0, 3, 6, 0.02, 0, 0.005, 0.02, &wrong, &found);
 	printf("three files a side, starts of the Mac 2%% apart, no difference: %.1f%% claim one\n", wrong * 100);
-	CHECK(wrong <= limit(300), "too many");
-	trial(100, 60, 6, 0.05, 3, 6, 0.002, 0, 0.01, 0.02, &wrong, &found);
+	CHECK(wrong <= limit(some(300)), "too many");
+	trial(some(100), 60, 6, 0.05, 3, 6, 0.002, 0, 0.01, 0.02, &wrong, &found);
 	printf("three files a side, 5%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
 	CHECK(found > 0.85 && wrong <= 0.05, "not good enough");
 	/* Runs that differ by 2% where their own rounds agree within 0.3%: nothing in one run a side shows that. It has to be known (noise.c). */
 	double blind;
-	trial(300, 60, 0, 0, 1, 8, 0.02, 0, 0.003, 0.02, &blind, &found);
-	trial(300, 60, 0, 0, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
+	trial(some(300), 60, 0, 0, 1, 8, 0.02, 0, 0.003, 0.02, &blind, &found);
+	trial(some(300), 60, 0, 0, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
 	printf("one file a side, runs 2%% apart, no difference: %.1f%% claim one, and %.1f%% if it isn't known that they are\n", wrong * 100, blind * 100);
-	CHECK(wrong <= limit(300) && blind > 0.9, "too many");
-	trial(300, 60, 6, 0.25, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
+	CHECK(wrong <= limit(some(300)) && blind > 0.9, "too many");
+	trial(some(300), 60, 6, 0.25, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
 	printf("one file a side, runs 2%% apart and that is known, 25%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
-	CHECK(found > 0.9 && wrong <= limit(300), "not good enough");
+	CHECK(found > 0.9 && wrong <= limit(some(300)), "not good enough");
 	/* As it really is: how much a test moves isn't the same for all of them, and the table comes from two runs, by the rule of tests/noise.py */
 	for (int files = 1; files <= 3; files += 2) for (int moved = 0; moved <= 6; moved += 6) {
 		int w = 0, f = 0;
-		for (int k = 0; k < 400; k++) {
+		for (int k = 0; k < some(400); k++) {
 			double real[60], own[60], p[60], t[60], all = 0;
 			char is[60];
 			for (int i = 0; i < 60; i++) { real[i] = 0.005 * exp(0.7 * normal()); own[i] = fabs(real[i] * normal() - real[i] * normal()) / sqrt(2); all += own[i] * own[i] / 60; }
@@ -206,10 +210,10 @@ int main(void)
 			for (int i = 0; i < 60; i++) if (is[i] && fabs(log(t[i])) >= log1p(0.02)) { if (i < moved) f++; else any = 1; }
 			w += any;
 		}
-		if (moved) printf("  and 6%% better: %.1f%% found\n", f / 24.0);
+		if (moved) printf("  and 6%% better: %.1f%% found\n", f * 100.0 / 6 / some(400));
 		else {
-			printf("a table from two runs, %d a side, no difference: %.1f%% of 400 comparisons claim one\n", files, w / 4.0);
-			CHECK((double)w / 400 <= 0.10, "too many");
+			printf("a table from two runs, %d a side, no difference: %.1f%% of %d comparisons claim one\n", files, w * 100.0 / some(400), some(400));
+			CHECK((double)w / some(400) <= (part > 1 ? 0.30 : 0.10), "too many");
 		}
 	}
 	struct side few = make(1, 2, 100, 0, 0.01, 0.01), many = make(1, 5, 100, 0, 0.01, 0.01);
@@ -302,7 +306,8 @@ int main(void)
 	{
 		double lots = 0, none = 0;
 		int found = 0, false_ones = 0;
-		for (int k = 0; k < 2000; k++) for (int sort = 0; sort < 2; sort++) {
+		const double n = some(2000);
+		for (int k = 0; k < some(2000); k++) for (int sort = 0; sort < 2; sort++) {
 			double v[4][8], *m[4];
 			int rounds[4] = { 8, 8, 8, 8 };
 			struct side s = { 4, rounds, m };
@@ -311,9 +316,9 @@ int main(void)
 			CHECK(spread_of(&s, &r), "it can't say");
 			if (sort) lots += r.starts * r.starts, found += r.sure; else none += r.starts, false_ones += r.sure;
 		}
-		printf("spread, 4 starts: 3%% between them comes out as %.1f%%, found in %.0f%%; none comes out as %.2f%%, claimed in %.1f%%\n", sqrt(lots / 2000) * 100, found / 20.0, none / 20, false_ones / 20.0);
-		CHECK(sqrt(lots / 2000) > 0.027 && sqrt(lots / 2000) < 0.033 && found > 1600, "3%% between starts isn't seen as that");
-		CHECK(none / 2000 < 0.004 && false_ones < 2000 * 0.05 + 3 * sqrt(2000 * 0.05 * 0.95), "a spread where there's none: %d", false_ones);
+		printf("spread, 4 starts: 3%% between them comes out as %.1f%%, found in %.0f%%; none comes out as %.2f%%, claimed in %.1f%%\n", sqrt(lots / n) * 100, found * 100 / n, none * 100 / n, false_ones * 100 / n);
+		CHECK(part > 1 || (sqrt(lots / n) > 0.027 && sqrt(lots / n) < 0.033 && found > 0.8 * n), "3%% between starts isn't seen as that");
+		CHECK(none / n < 0.004 && false_ones < n * limit(some(2000)), "a spread where there's none: %d", false_ones);
 	}
 
 	/* Nothing that names one Mac */

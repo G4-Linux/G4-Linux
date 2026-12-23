@@ -23,7 +23,7 @@ if [ -z "$short" ]; then
 fi
 export ASAN_OPTIONS=detect_leaks=0
 if [ -n "${TRUTH:-}" ]; then
-	$RUN "$TRUTH" > "$T/truth.log" 2>&1
+	$RUN "$TRUTH" $([ -z "$RUN" ] || echo --short) > "$T/truth.log" 2>&1
 	if [ $? = 0 ]; then ok "statistics, compare, damaged files: $(tail -1 "$T/truth.log")"; else bad "tests/truth.c"; tail -20 "$T/truth.log"; fi
 fi
 python3 tests/golden.py cpu.c > "$T/golden.log" && ok "the known answers are Python's too" || { bad "tests/golden.py"; cat "$T/golden.log"; }
@@ -125,6 +125,8 @@ put("s1", "2026-12-23T01:00:00Z", 3600, "one"); put("s2", "2026-12-23T03:00:05Z"
 P
 is "results from one start are told from two" "$(for s in s2 s3; do $RUN "$BENCH" compare "$T/s1.json,$T/$s.json" "$T/n1.json" | grep -c "first side's results are all from one start"; done | tr '\n' ' ')" "1 0 "
 
+is "in turns or not is told" "$(for s in "s1,s3 s2,n1" "s1,s2 s3,n1"; do set -- $s; $RUN "$BENCH" compare "$T/${1%,*}.json,$T/${1#*,}.json" "$T/${2%,*}.json,$T/${2#*,}.json" | grep -c "taken in turns: 21.5 hours"; done | tr '\n' ' ')" "0 1 "
+
 # A quick run and a full one aren't held against each other, unless somebody insists.
 json "$T/all.json" "$T" <<'P'
 import json, sys
@@ -133,6 +135,8 @@ json.dump(j, open(sys.argv[2] + "/other.json", "w"))
 P
 $RUN "$BENCH" compare "$T/all.json" "$T/other.json" > "$T/mixed.txt" 2>&1; is "a quick run against a full one: refused" "$? $(grep -c "can't be compared" "$T/mixed.txt")" "2 1"
 $RUN "$BENCH" compare --anyway "$T/all.json" "$T/other.json" > "$T/mixed.txt" 2>&1; is "  and with --anyway it's said" "$? $(grep -c '^! Quick runs and full ones' "$T/mixed.txt")" "0 1"
+sed 's/"version":"1.1"/"version":"1.0"/' "$T/all.json" > "$T/old.json"
+$RUN "$BENCH" compare "$T/all.json" "$T/old.json" > "$T/mixed.txt" 2>&1; is "two versions of g4-bench: refused" "$? $(grep -c "two versions" "$T/mixed.txt")" "2 1"
 
 if [ -n "${SAN:-}" ]; then
 	$RUN "$SAN" run --quiet --full --rounds 1 --seconds 8 --dir "$T" --output "$T/san.json" > "$T/san.out" 2>&1
