@@ -1372,11 +1372,12 @@ static void region_add_icons(cairo_region_t *reg, guint n, const double *x, cons
 }
 
 /* The Dock's window cut to a shape (NULL: none), told to the X server itself. GDK would cut each drawing of a frame
- * along it as well, a rectangle at a time; this way only the finished frame is, as it's copied to the window. */
+ * along it as well, a rectangle at a time; this way only the finished frame is, as it's copied to the window. (X takes
+ * the screen's own pixels, not GTK's points: at a scale of 2 there are two of them to a point.) */
 static void cut_dock(const cairo_region_t *shape)
 {
 	Window w = GDK_WINDOW_XID(gtk_widget_get_window(dock));
-	int n = shape ? cairo_region_num_rectangles(shape) : 0;
+	int n = shape ? cairo_region_num_rectangles(shape) : 0, k = gtk_widget_get_scale_factor(dock);
 	if (!shape) {
 		XShapeCombineMask(dpy, w, ShapeBounding, 0, 0, None, ShapeSet);
 		return;
@@ -1385,7 +1386,7 @@ static void cut_dock(const cairo_region_t *shape)
 	for (int i = 0; i < n; i++) {
 		cairo_rectangle_int_t q;
 		cairo_region_get_rectangle(shape, i, &q);
-		rs[i] = (XRectangle){q.x, q.y, q.width, q.height};
+		rs[i] = (XRectangle){q.x * k, q.y * k, q.width * k, q.height * k};
 	}
 	XShapeCombineRectangles(dpy, w, ShapeBounding, 0, 0, rs, n, ShapeSet, YXBanded);
 	g_free(rs);
