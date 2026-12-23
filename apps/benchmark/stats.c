@@ -157,8 +157,12 @@ static struct level level_of(const struct side *s)
  * several there are two levels. If the files of a side differ by more than their rounds explain (an F test at a
  * generous 25%, as is usual for deciding whether to pool), the files are the independent things, and there are few
  * of them. How much one start of the Mac differs from the next is taken to be the same on both sides, and so a side with one
- * file gets its share of that doubt too. */
-int change_between(const struct side *a, const struct side *b, int tests, struct change *c)
+ * file gets its share of that doubt too.
+ * `moves`: what the middle of a whole run is known to move by from one run to the next, with nothing changed (a standard deviation, as a part:
+ * 0.01). The rounds of a run can't show that, so with one file a side it's added. Several files do show it, but three a side are few to tell it
+ * from. What's known comes from a few runs itself: it counts for as much as KNOWN files (degrees of freedom), and no more. */
+#define KNOWN 7
+int change_between(const struct side *a, const struct side *b, int tests, double moves, struct change *c)
 {
 	struct level x = level_of(a), y = level_of(b);
 	if (!x.files || !y.files || x.wdf < 2 || y.wdf < 2) return 0;
@@ -168,8 +172,12 @@ int change_between(const struct side *a, const struct side *b, int tests, struct
 	if (bdf > 0) {
 		double each = (x.between + y.between) / bdf, per = (double)(x.rounds + y.rounds) / (x.files + y.files);
 		double d2 = x.wdf + y.wdf, f = each * per / (within > least ? within : least);
+		if (moves > 0) {
+			c->by_file = 1;
+			each = (bdf * each + KNOWN * (within / per + moves * moves)) / (bdf + KNOWN);
+			va = each / x.files; vb = each / y.files; df = bdf + KNOWN;
 		/* the F distribution's upper part is an incomplete beta too */
-		if (beta_part(d2 / 2, bdf / 2, d2 / (d2 + bdf * f)) < 0.25) {
+		} else if (beta_part(d2 / 2, bdf / 2, d2 / (d2 + bdf * f)) < 0.25) {
 			c->by_file = 1;
 			va = each / x.files; vb = each / y.files; df = bdf;
 		}
@@ -178,7 +186,9 @@ int change_between(const struct side *a, const struct side *b, int tests, struct
 		va = x.within / x.wdf / x.rounds; vb = y.within / y.wdf / y.rounds;
 		if (va < least) va = least;
 		if (vb < least) vb = least;
-		df = (va + vb) * (va + vb) / (va * va / x.wdf + vb * vb / y.wdf);
+		double both = 2 * moves * moves;	/* (one file each: with more, it was dealt with above) */
+		df = (va + vb + both) * (va + vb + both) / (va * va / x.wdf + vb * vb / y.wdf + both * both / KNOWN);
+		va += both / 2; vb += both / 2;
 	}
 	double se = sqrt(va + vb), d = y.mean - x.mean, w = student_t(0.05, df) * se;
 	c->times = exp(d);

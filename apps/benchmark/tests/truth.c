@@ -51,7 +51,7 @@ static void drop(struct side *s) { for (int f = 0; f < s->files; f++) free(s->me
 
 /* `times` comparisons of `tests` tests each, of which the first `moved` are really different: how many comparisons claim a
  * difference that isn't there, and how many of the real ones are found? By the rule compare() uses. */
-static void trial(int times, int tests, int moved, double shift, int files, int rounds, double boot, double between, double least, double *wrong, double *found)
+static void trial(int times, int tests, int moved, double shift, int files, int rounds, double boot, double moves, double between, double least, double *wrong, double *found)
 {
 	int w = 0, f = 0;
 	double *p = calloc((size_t)tests, sizeof *p), *t = calloc((size_t)tests, sizeof *t);
@@ -60,7 +60,7 @@ static void trial(int times, int tests, int moved, double shift, int files, int 
 		for (int i = 0; i < tests; i++) {
 			struct side a = make(files, rounds, 100, boot, between, 0.01), b = make(files, rounds, i < moved ? 100 * (1 + shift) : 100, boot, between, 0.01);
 			struct change c;
-			CHECK(change_between(&a, &b, tests, &c), "not judged");
+			CHECK(change_between(&a, &b, tests, moves, &c), "not judged");
 			p[i] = c.p; t[i] = c.times;
 			drop(&a); drop(&b);
 		}
@@ -154,33 +154,67 @@ int main(void)
 	CHECK(in > 18900 && in < 19300, "that isn't 95%%");
 
 	double wrong, found;
-	trial(400, 60, 0, 0, 1, 6, 0, 0.01, 0, &wrong, &found);
+	trial(400, 60, 0, 0, 1, 6, 0, 0, 0.01, 0, &wrong, &found);
 	printf("quick runs, no difference, 60 tests: %.1f%% of 400 comparisons claim one anywhere\n", wrong * 100);
 	CHECK(wrong <= limit(400), "too many");
-	trial(400, 60, 0, 0, 1, 6, 0, 0.01, 0.02, &wrong, &found);
+	trial(400, 60, 0, 0, 1, 6, 0, 0, 0.01, 0.02, &wrong, &found);
 	printf("  and with the 2%% that compare asks for: %.1f%%\n", wrong * 100);
 	CHECK(wrong <= limit(400), "too many");
-	trial(300, 60, 6, 0.05, 1, 6, 0, 0.01, 0.02, &wrong, &found);
+	trial(300, 60, 6, 0.05, 1, 6, 0, 0, 0.01, 0.02, &wrong, &found);
 	printf("quick runs, 6 of 60 tests 5%% better: %.1f%% of those found, %.1f%% of comparisons claim a wrong one\n", found * 100, wrong * 100);
 	CHECK(found > 0.9 && wrong <= 0.05, "not good enough");
-	trial(100, 200, 10, 0.05, 1, 8, 0, 0.01, 0.02, &wrong, &found);
+	trial(100, 200, 10, 0.05, 1, 8, 0, 0, 0.01, 0.02, &wrong, &found);
 	printf("full runs, 10 of 200 tests 5%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
 	CHECK(found > 0.97 && wrong <= 0.05, "not good enough");
-	trial(2000, 60, 0, 0, 1, 6, 0, 0.10, 0.02, &wrong, &found);
+	trial(2000, 60, 0, 0, 1, 6, 0, 0, 0.10, 0.02, &wrong, &found);
 	printf("very noisy (rounds 10%% apart), no difference: %.1f%% of 2000 comparisons claim one\n", wrong * 100);
 	CHECK(wrong <= limit(2000), "noise was called a difference");
-	trial(300, 60, 6, 0.05, 1, 6, 0, 0.10, 0.02, &wrong, &found);
+	trial(300, 60, 6, 0.05, 1, 6, 0, 0, 0.10, 0.02, &wrong, &found);
 	printf("  and 5%% better in that noise: %.1f%% found (it can't be, and isn't claimed)\n", found * 100);
 	CHECK(found < 0.05, "5%% can't be seen in that");
-	trial(300, 60, 0, 0, 3, 6, 0.02, 0.005, 0.02, &wrong, &found);
+	trial(300, 60, 0, 0, 3, 6, 0.02, 0, 0.005, 0.02, &wrong, &found);
 	printf("three files a side, starts of the Mac 2%% apart, no difference: %.1f%% claim one\n", wrong * 100);
 	CHECK(wrong <= limit(300), "too many");
-	trial(100, 60, 6, 0.05, 3, 6, 0.002, 0.01, 0.02, &wrong, &found);
+	trial(100, 60, 6, 0.05, 3, 6, 0.002, 0, 0.01, 0.02, &wrong, &found);
 	printf("three files a side, 5%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
 	CHECK(found > 0.85 && wrong <= 0.05, "not good enough");
+	/* Runs that differ by 2% where their own rounds agree within 0.3%: nothing in one run a side shows that. It has to be known (noise.c). */
+	double blind;
+	trial(300, 60, 0, 0, 1, 8, 0.02, 0, 0.003, 0.02, &blind, &found);
+	trial(300, 60, 0, 0, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
+	printf("one file a side, runs 2%% apart, no difference: %.1f%% claim one, and %.1f%% if it isn't known that they are\n", wrong * 100, blind * 100);
+	CHECK(wrong <= limit(300) && blind > 0.9, "too many");
+	trial(300, 60, 6, 0.25, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
+	printf("one file a side, runs 2%% apart and that is known, 25%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
+	CHECK(found > 0.9 && wrong <= limit(300), "not good enough");
+	/* As it really is: how much a test moves isn't the same for all of them, and the table comes from two runs, by the rule of tests/noise.py */
+	for (int files = 1; files <= 3; files += 2) for (int moved = 0; moved <= 6; moved += 6) {
+		int w = 0, f = 0;
+		for (int k = 0; k < 400; k++) {
+			double real[60], own[60], p[60], t[60], all = 0;
+			char is[60];
+			for (int i = 0; i < 60; i++) { real[i] = 0.005 * exp(0.7 * normal()); own[i] = fabs(real[i] * normal() - real[i] * normal()) / sqrt(2); all += own[i] * own[i] / 60; }
+			for (int i = 0; i < 60; i++) {
+				struct side a = make(files, 8, 100, real[i], 0.003, 0.01), b = make(files, 8, i < moved ? 106 : 100, real[i], 0.003, 0.01);
+				struct change c;
+				CHECK(change_between(&a, &b, 60, fmax(own[i], sqrt(all)), &c), "not judged");
+				p[i] = c.p; t[i] = c.times;
+				drop(&a); drop(&b);
+			}
+			holm(p, 60, 0.05, is);
+			int any = 0;
+			for (int i = 0; i < 60; i++) if (is[i] && fabs(log(t[i])) >= log1p(0.02)) { if (i < moved) f++; else any = 1; }
+			w += any;
+		}
+		if (moved) printf("  and 6%% better: %.1f%% found\n", f / 24.0);
+		else {
+			printf("a table from two runs, %d a side, no difference: %.1f%% of 400 comparisons claim one\n", files, w / 4.0);
+			CHECK((double)w / 400 <= 0.10, "too many");
+		}
+	}
 	struct side few = make(1, 2, 100, 0, 0.01, 0.01), many = make(1, 5, 100, 0, 0.01, 0.01);
 	struct change c;
-	CHECK(!change_between(&few, &many, 1, &c), "two rounds were judged");
+	CHECK(!change_between(&few, &many, 1, 0, &c), "two rounds were judged");
 	drop(&few); drop(&many);
 
 	/* The whole way: files, compare, verdicts */

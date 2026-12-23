@@ -19,10 +19,10 @@ WORK += -mno-altivec
 VECTOR = -maltivec -mabi=altivec
 endif
 
-SRC = main.c engine.c work.c clock.c stats.c json.c machine.c private.c report.c cpu.c vector.c vector-altivec.c memory.c copy.c libc.c kernel.c kernel-work.c altivec.c disk.c
+SRC = main.c engine.c work.c clock.c stats.c noise.c json.c machine.c private.c report.c cpu.c vector.c vector-altivec.c memory.c copy.c libc.c kernel.c kernel-work.c altivec.c disk.c
 OBJ = $(SRC:.c=.o)
 # g4-bench-x, the same with the tests that need a display. It's a program of its own, so that g4-bench needs none.
-XOBJ = main.o engine-x.o work.o clock.o stats.o json.o machine.o private.o report.o altivec.o disk.o x.o gl.o
+XOBJ = main.o engine-x.o work.o clock.o stats.o noise.o json.o machine.o private.o report.o altivec.o disk.o x.o gl.o
 
 all: g4-bench
 

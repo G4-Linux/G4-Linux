@@ -421,7 +421,7 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	for (int i = 0; i < n; i++) {
 		if (p[i].problem) continue;
 		p[i].ma = side_middle(&sa[i]); p[i].mb = side_middle(&sb[i]);
-		p[i].judged = change_between(&sa[i], &sb[i], m, &p[i].c);
+		p[i].judged = change_between(&sa[i], &sb[i], m, moves_of(p[i].name), &p[i].c);
 		if (!p[i].judged) { p[i].problem = "too few rounds to judge"; continue; }
 		ps[judged] = p[i].c.p; which[judged++] = i;
 	}
@@ -492,7 +492,8 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	if (left) printf("%d rounds were left out: others had over a fifth of the processor, or its clock was down (--anyway takes them too).\n", left);
 	if (!all && same + unsure) printf("(--all shows those too.)\n");
 	printf("A difference counts here if it's over %.0f%%, and if chance would make even one like it, among all %d tests, less than once in 20 comparisons.\n", least * 100, judged);
-	if (na == 1 && nb == 1) printf("One run a side can't see what changes from one start of the Mac to the next: for a small difference, give several of each (A1.json,A2.json B1.json,B2.json).\n");
+	if (na == 1 && nb == 1) printf("With one run a side, what each test is known to move by from run to run is counted in, and that hides small differences.\n"
+		"Give three of each, taken in turns (A1.json,A2.json,A3.json B1.json,B2.json,B3.json), to see more.\n");
 end:
 	for (int i = 0; i < n; i++) { side_free(&sa[i]); side_free(&sb[i]); }
 	free(p); free(sa); free(sb); free(ps); free(which); free(real); free(ca90); free(cb90);
@@ -533,7 +534,7 @@ int spread(char **f, int n)
 			const struct json *x = find(j[i], q->name);
 			s.medians[i] = medians_of(good(x) ? x : NULL, usual[i], &s.rounds[i], &left);
 		}
-		if (spread_of(&s, &q->s) && change_between(&s, &s, 1, &ch)) { q->middle = side_middle(&s); q->sees = ch.sees; sure += q->s.sure; c++; }
+		if (spread_of(&s, &q->s) && change_between(&s, &s, 1, 0, &ch)) { q->middle = side_middle(&s); q->sees = ch.sees; sure += q->s.sure; c++; }
 		side_free(&s);
 	}
 	qsort(r, (size_t)c, sizeof *r, by_sees);

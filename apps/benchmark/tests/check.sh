@@ -17,7 +17,7 @@ json() { python3 - "$@"; }
 
 if [ -z "$short" ]; then
 	TRUTH=$T/truth SAN=$T/san/g4-bench
-	"$CC" -std=gnu11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$TRUTH" tests/truth.c stats.c json.c report.c private.c -lm || bad "the build of tests/truth.c"
+	"$CC" -std=gnu11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$TRUTH" tests/truth.c stats.c noise.c json.c report.c private.c -lm || bad "the build of tests/truth.c"
 	mkdir "$T/san"; cp ./*.c ./*.h Makefile "$T/san"
 	make -s -C "$T/san" CC="$CC" CFLAGS="-g -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined" g4-bench > "$T/san.log" 2>&1 || { bad "the build with sanitizers"; tail "$T/san.log"; }
 fi
@@ -31,6 +31,7 @@ python3 tests/golden.py cpu.c > "$T/golden.log" && ok "the known answers are Pyt
 # Every test once: each right, or skipped with a reason; and the file is as the schema says.
 $RUN "$BENCH" run --quiet --full --rounds 1 --seconds ${SECONDS_FOR_ALL:-8} --dir "$T" --output "$T/all.json"
 is "every test's work is right" $? 0
+is "each round started g4-bench afresh" "$(grep -c "can't start itself again" "$T/all.json")" 0
 json "$T/all.json" schema/g4-bench-1.schema.json <<'P' && ok "the result is as its schema says" || bad "the result isn't as its schema says"
 import json, sys
 j = json.load(open(sys.argv[1])); s = json.load(open(sys.argv[2]))
@@ -110,7 +111,8 @@ is "no file left behind" "$(ls "$T" | grep -c '^g4-bench-')" 0
 for a in "run --only nosuchtest" "run --rounds 0" "run --seconds x" "show /etc/passwd" "compare $T/all.json" "show $T/nothing" "frobnicate"; do
 	$RUN "$BENCH" $a > /dev/null 2>&1; is "g4-bench ${a##*/}: refused" $? 2
 done
-$RUN "$BENCH" compare --all "$T/all.json" "$T/all.json" > "$T/one.txt"; is "one round isn't judged" "$(grep -c 'too few rounds' "$T/one.txt" | awk '{print ($1 > 50)}')" 1
+# (--anyway: on a busy computer it would say "disturbed" of most of them)
+$RUN "$BENCH" compare --all --anyway "$T/all.json" "$T/all.json" > "$T/one.txt"; is "one round isn't judged" "$(grep -c 'too few rounds' "$T/one.txt" | awk '{print ($1 > 50)}')" 1
 
 # Another kernel, and one side's results all from one start of the Mac: compare says so. From two starts: it doesn't.
 json "$T/all.json" "$T" <<'P'

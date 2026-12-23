@@ -17,7 +17,6 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/statfs.h>
-#include <sys/mman.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -123,19 +122,50 @@ static int got_all(int fd, void *p, size_t n, double until)
 	return 1;
 }
 
-/* Where the samples are kept. A new process gets a copy of the page table of all private memory, and so every round's fork cost more than the
- * one before (on the PowerBook 728 us in the first, 781 in the eighth). Shared memory's isn't copied, and this is never given back. */
-static double *keep(int n)
+/* Each round's process starts g4-bench afresh. A copy of this one (fork) has the same addresses as all the others, and those can decide: on the
+ * PowerBook cpu.vec.transform.altivec came to 33.5 in all eight rounds of one run, and to 34.7 in all eight of the next. The rounds agreed, and the two
+ * runs seemed to differ by 3.4%, surely. Now each round has its own, and the rounds say how much that does. */
+static int afresh;
+
+static int starts_again(void)
 {
-	static double *at;
-	static size_t left;
-	if (left < (size_t)n) {
-		void *p = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-		if (p == MAP_FAILED) return NULL;
-		at = p; left = (1 << 20) / sizeof *at;
-	}
-	left -= (size_t)n;
-	return (at += n) - n;
+	pid_t p = fork();
+	int st = 0;
+	if (!p) { execv(self_start[0], self_start); _exit(9); }
+	if (p > 0) while (waitpid(p, &st, 0) < 0 && errno == EINTR) ;
+	return p > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 7;
+}
+
+static void start_round(const struct test *t, int fd, double slot, uint64_t loops, unsigned seed, int disk, uint64_t disk_bytes)
+{
+	char *v[40], w[8][40];
+	int n = 0;
+	while (strcmp(self_start[n], "--nothing")) { v[n] = self_start[n]; n++; }	/* the way it was started itself, the loader too */
+	snprintf(w[0], sizeof *w, "%d", fd); snprintf(w[1], sizeof *w, "%a", slot); snprintf(w[2], sizeof *w, "%llu", (unsigned long long)loops); snprintf(w[3], sizeof *w, "%u", seed);
+	snprintf(w[4], sizeof *w, "%d", disk); snprintf(w[5], sizeof *w, "%llu", (unsigned long long)disk_bytes); snprintf(w[6], sizeof *w, "%d", clock_is_timebase); snprintf(w[7], sizeof *w, "%a", timebase_hz);
+	v[n++] = (char *)"--round";
+	v[n++] = (char *)t->name;
+	for (int i = 0; i < 8; i++) v[n++] = w[i];
+	v[n] = NULL;
+	fcntl(fd, F_SETFD, 0);
+	if (disk >= 0) fcntl(disk, F_SETFD, 0);
+	execv(v[0], v);
+	_exit(9);
+}
+
+/* The other side of that: "g4-bench --round NAME ..." is one test, once. */
+int bench_round(char **a)
+{
+	const struct test *t = NULL;
+	for (int i = 0; test_at(i) && !t; i++) if (!strcmp(test_at(i)->name, a[0])) t = test_at(i);
+	if (!t) return 9;
+	int fd = atoi(a[1]), disk = atoi(a[5]);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	if (disk >= 0) fcntl(disk, F_SETFD, FD_CLOEXEC);
+	clock_is_timebase = atoi(a[7]);
+	timebase_hz = strtod(a[8], NULL);
+	work(t, fd, strtod(a[2], NULL), strtoull(a[3], NULL, 10), (unsigned)strtoul(a[4], NULL, 10), disk, strtoull(a[6], NULL, 10), getenv("G4_BENCH_SPOIL"));
+	return 9;
 }
 
 /* One test, one round. */
@@ -160,6 +190,7 @@ static enum state one(struct run *r, const struct test *t, uint64_t loops, unsig
 			if (!sched_getaffinity(0, sizeof s, &s))
 				for (int i = CPU_SETSIZE - 1; i >= 0; i--) if (CPU_ISSET(i, &s)) { CPU_SET(i, &last); sched_setaffinity(0, sizeof last, &last); break; }
 		}
+		if (afresh) start_round(t, p[1], r->slot, loops, seed, disk, disk_bytes);
 		work(t, p[1], r->slot, loops, seed, disk, disk_bytes, r->o.spoil);
 	}
 	setpgid(kid, kid);
@@ -169,8 +200,8 @@ static enum state one(struct run *r, const struct test *t, uint64_t loops, unsig
 	double limit = r->slot * 20 > 30 ? r->slot * 20 : 30, until = seconds() + limit;
 	int ok = got_all(p[0], &h, sizeof h, until) && h.magic == HEAD_MAGIC && h.n >= 0 && h.n <= 1000;
 	if (ok && h.n) {
-		out->v = keep(h.n);
-		ok = out->v && got_all(p[0], out->v, (size_t)h.n * sizeof *out->v, until);
+		out->v = malloc((size_t)h.n * sizeof *out->v);
+		ok = got_all(p[0], out->v, (size_t)h.n * sizeof *out->v, until);
 	}
 	close(p[0]);
 	/* Its group goes while its first process still holds the number, so nobody else can have it by now. */
@@ -190,6 +221,7 @@ static enum state one(struct run *r, const struct test *t, uint64_t loops, unsig
 		else if (stop) snprintf(why, whyn, "stopped");
 		else if (WIFSIGNALED(st)) snprintf(why, whyn, "it crashed: %s", strsignal(WTERMSIG(st)));
 		else snprintf(why, whyn, "it ended with status %d", WEXITSTATUS(st));
+		free(out->v);
 		out->v = NULL;
 		return FAILED;
 	}
@@ -316,6 +348,7 @@ int bench_run(struct run *r)
 
 	clock_start();
 	machine_read(&r->m);
+	if (!(afresh = starts_again())) note(r, "noise", "g4-bench can't start itself again here, so all rounds had the same addresses. What those do can't be seen in this result.");
 #ifdef GRAPHICS
 	graphics_name(r->m.card, sizeof r->m.card);
 #endif
@@ -374,7 +407,9 @@ int bench_run(struct run *r)
 			if (!stop && st == OK && q->stolen > 0.2) {		/* somebody else was at work: once more, and the calmer of the two counts. The result isn't looked at. */
 				struct round x;
 				char w[200];
-				if (one(r, o->t, q->loops, rnd(&s), disk, disk_bytes, &x, w, sizeof w) == OK && x.stolen < q->stolen) *q = x;
+				enum state sx = one(r, o->t, q->loops, rnd(&s), disk, disk_bytes, &x, w, sizeof w);
+				if (sx == OK && x.stolen < q->stolen) { free(q->v); *q = x; } else free(x.v);
+				if (sx == FAILED && !stop) { st = q->state = FAILED; memcpy(o->why, w, sizeof o->why); }	/* a wrong answer is one, the second time too */
 				q->again = 1;
 			}
 			q->temperature = r->nsensors ? r->sensor[0].last : NAN;

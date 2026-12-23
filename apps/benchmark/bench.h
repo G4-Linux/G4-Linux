@@ -118,7 +118,7 @@ struct change {
 	double sees;			/* the smallest change this could have found, as a part: 0.03 */
 	int by_file;			/* the files of a side differ more than their rounds: they're what's counted */
 };
-int change_between(const struct side *a, const struct side *b, int tests, struct change *c);	/* 0: too few rounds */
+int change_between(const struct side *a, const struct side *b, int tests, double moves, struct change *c);	/* 0: too few rounds */
 void holm(const double *p, int n, double alpha, char *real);
 struct spread { double rounds, starts, range; int sure; };	/* parts: 0.03; sure: the files differ by more than their rounds explain */
 int spread_of(const struct side *s, struct spread *r);		/* 0: it takes two files, of two rounds at least */
@@ -197,6 +197,7 @@ int name_matches(const char *name, const char *patterns);
 int bench_run(struct run *);		/* 0, or an exit status */
 extern volatile sig_atomic_t stop;	/* somebody wants the run to end */
 int disk_fill(int fd, uint64_t bytes);
+int bench_round(char **a);			/* one test, once, in the process that "--round" started */
 void work(const struct test *, int fd, double slot, uint64_t loops, unsigned seed, int disk, uint64_t disk_bytes, const char *spoil) __attribute__((noreturn));
 
 /* ---- What it says (report.c) ---- */
@@ -204,6 +205,7 @@ void work(const struct test *, int fd, double slot, uint64_t loops, unsigned see
 int result_write(const struct run *, FILE *);
 int show(const char *file, int details);
 int compare(char **a, int na, char **b, int nb, double least, int json, int all);
+double moves_of(const char *test);	/* noise.c: how much a run's middle moves with nothing changed; 0 where that isn't known */
 extern int compare_anyway;	/* also what was disturbed in most of its rounds */
 int spread(char **f, int n);
 extern const struct ratio { const char *title, *a, *b; } ratios[];

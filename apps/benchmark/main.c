@@ -92,6 +92,7 @@ int main(int argc, char **argv)
 	/* What kernel.exec starts: nothing at all. */
 	if (argc == 2 && !strcmp(argv[1], "--nothing")) _exit(7);
 	find_self(argv[0]);
+	if (argc == 11 && !strcmp(argv[1], "--round")) return bench_round(argv + 2);
 	if (argc < 2 || !strcmp(argv[1], "help") || !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) return usage(argc < 2 ? stderr : stdout);
 	if (!strcmp(argv[1], "--version")) { puts("g4-bench " BENCH_VERSION); return 0; }
 
@@ -154,7 +155,7 @@ int main(int argc, char **argv)
 	}
 	/* Better now than after a quarter of an hour. */
 	if ((size_t)snprintf(part, sizeof part, "%s.part", output) >= sizeof part) return 2;
-	FILE *f = fopen(part, "w");
+	FILE *f = fopen(part, "we");
 	if (!f) { fprintf(stderr, "g4-bench: %s: %s\n", part, strerror(errno)); return 2; }
 	int e = bench_run(&r);
 	if (e) { fclose(f); unlink(part); return e; }
