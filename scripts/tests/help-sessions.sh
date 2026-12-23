@@ -21,10 +21,10 @@ openssl genpkey -algorithm ed25519 -out "$T/keys/help-key.pem" 2>/dev/null
 openssl pkey -in "$T/keys/help-key.pem" -pubout -out "$T/help.pub"; echo test-token > "$T/keys/maintainer-token"
 serve() { G4_HELP_MAINTAINER_TOKEN=test-token node scripts/tests/help-server.mjs "$PORT" "$T/files" > "$T/server.log" 2>&1 & server=$!; PIDS+=($server); within 40 'curl -s -o /dev/null $B'; }
 serve
-# mac NAME PORT COMMAND: a Mac of that name. AGENT: another g4-help-agent.
+# mac NAME PORT COMMAND: a Mac of that name, and of a model of its own unless MODEL says which. AGENT: another g4-help-agent.
 mac() {
-  local d=$T/$1 port=$2; shift 2
-  G4_HELP_CONF=/nonexistent G4_HELP_MODEL="TEST Mac" G4_HELP_BASE=http://127.0.0.1:$port/api/help G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$d G4_HELP_HALFWAY="$T/pkg*/x/-MERGING-*" \
+  local name=$1 d=$T/$1 port=$2; shift 2
+  G4_HELP_CONF=/nonexistent G4_HELP_MODEL="${MODEL:-TEST Mac $name}" G4_HELP_BASE=http://127.0.0.1:$port/api/help G4_HELP_KEY=$T/help.pub G4_HELP_DIR=$d G4_HELP_HALFWAY="$T/pkg*/x/-MERGING-*" \
     unshare -rm sh -c "mount -t tmpfs none /root; exec python3 ${AGENT:-help/g4-help-agent} \"\$@\"" sh "$@"
 }
 # Stop, as the same root as that Mac's agent (each mac() is a root of its own, who may not
@@ -124,4 +124,26 @@ check "...and one that a command waits for" 'whole pkg2 && [ "$(status g)" = end
 code=$(mac h "$PORT" start | tail -1); out=$(remote run "$code" "$(printf '# timeout=10\necho begun; bash %s/emerge %s/pkg3 14' "$T" "$T")" 2>&1); sleep 5
 check "a command whose time is up is ended after that package, and what it said arrives" 'whole pkg3 && [[ "$out" == *begun* ]] && [[ "$out" == *"stopped after 10 seconds"* ]]'
 stop_beside h
+echo "== One Mac of each model is enough"
+for m in a c d e f g h o; do [ ! -e "$T/$m/agent.pid" ] || mac $m "$PORT" stop > /dev/null 2>&1; done
+said() { sed -n 's/^error=//p' "$T/$1/state"; }
+short() { local n; n=$(said "$1" | tr -d '\n' | wc -m); [ "$n" -gt 40 ] && [ "$n" -lt 200 ] && said "$1" | grep -q '[a-z]\.$'; }
+MODEL=PowerBook5,6 mac m1 "$PORT" start > /dev/null; MODEL=PowerBook5,6 mac m2 "$PORT" start > /dev/null 2>&1
+check "a second one of a model is told that one is being worked on ($(said m2))" '[ "$(status m1)" != error ] && [ "$(status m2)" = error ] && said m2 | grep -q "^We.re already working on another PowerBook5,6" && short m2'
+MODEL=PowerBook6,7 mac m3 "$PORT" start > /dev/null; check "one of another model gets in" '[ "$(status m3)" != error ]'
+MODEL=PowerBook5,6 mac m1 "$PORT" stop; MODEL=PowerBook5,6 mac m2 "$PORT" start > /dev/null; check "when the first has gone, the second gets in" '[ "$(status m2)" != error ]'
+MODEL=PowerBook5,6 mac m2 "$PORT" stop; remote plan PowerBook5,6 working > /dev/null; MODEL=PowerBook5,6 mac m1 "$PORT" start > /dev/null 2>&1
+check "a model the team works on, with nobody connected" '[ "$(status m1)" = error ] && said m1 | grep -q "already working" && remote plan | grep -q "^PowerBook5,6 .*working"'
+remote plan PowerBook5,6 done > /dev/null; MODEL=PowerBook5,6 mac m1 "$PORT" start > /dev/null 2>&1
+check "a model the team has been through ($(said m1))" 'said m1 | grep -q "been through another" && short m1'
+remote plan PowerBook5,6 open > /dev/null; MODEL=PowerBook5,6 mac m1 "$PORT" start > /dev/null; check "opened again, it gets in" '[ "$(status m1)" != error ]'
+remote plan places 2 > /dev/null; MODEL=PowerBook5,8 mac m4 "$PORT" start > /dev/null 2>&1
+check "every place taken ($(said m4))" 'said m4 | grep -q "places are taken" && short m4'; remote plan places 9 > /dev/null
+for i in 5 6 7 8; do MODEL=PowerMac3,6 mac m$i "$PORT" start > /dev/null 2>&1; done
+check "three Power Macs of one model, not a fourth" '[ "$(status m5)$(status m6)$(status m7)" = waitingwaitingwaiting ] && [ "$(status m8)" = error ]'
+remote plan closed > /dev/null; MODEL=PowerBook5,8 mac m4 "$PORT" start > /dev/null 2>&1; check "nobody there ($(said m4))" 'said m4 | grep -q "^Nobody from" && short m4'
+remote plan open > /dev/null; MODEL=PowerBook5,8 mac m4 "$PORT" start > /dev/null; check "somebody there again" '[ "$(status m4)" != error ]'
+check "a plan needs the team's token" '[ "$(curl -s -o /dev/null -w "%{http_code}" -X POST -d "{\"places\":1}" "$B/admin?op=plan")" = 403 ]'
+for i in 1 2 3 4 5 6 7 8; do mac m$i "$PORT" stop > /dev/null 2>&1; done
+
 echo "help-sessions: $fails failed"; [ $fails = 0 ]

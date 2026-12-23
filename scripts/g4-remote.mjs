@@ -13,6 +13,10 @@
 //   g4-remote put [ID] FILE DEST [MODE]    copy FILE to DEST on the Mac
 //   g4-remote get [ID] PATH FILE           copy PATH on the Mac to FILE here
 //   g4-remote end [ID]                     end the session
+//   g4-remote plan                         what other Macs are told when they want to connect
+//   g4-remote plan MODEL working|done|open    ... those of one model (PowerBook5,6)
+//   g4-remote plan places N                ... when N Macs are connected already
+//   g4-remote plan closed [TEXT] | plan open  ... all of them, while nobody is here
 //   g4-remote reports                      the reports Macs have sent
 //   g4-remote report PATH                  one of them
 //   g4-remote tidy [--now]                 what the website's daily tidy would delete (or, do it)
@@ -208,6 +212,18 @@ switch (cmd) {
     await call("POST", "end", { body: { id } });
     break;
   }
+  case "plan": {
+    const [a, b] = rest, set = (x) => call("POST", "plan", { body: x });
+    if (a === "places" && b) await set({ places: parseInt(b, 10) });
+    else if (a === "closed") await set({ closed: b || "nobody from the G4 Linux team is here just now. Please send a report, and try again later" });
+    else if (a === "open") await set({ closed: "" });
+    else if (a && ["working", "done", "open"].includes(b)) await set({ model: a, state: b === "open" ? "" : b });
+    else if (a) throw new Error("plan [MODEL working|done|open] [places N] [closed [TEXT]] [open]");
+    const { data: p } = await call("GET", "plan"), models = Object.entries(p).filter(([k, v]) => k.startsWith("model:") && v);
+    console.log(p.closed ? `Closed: ${plain(p.closed)}.` : `Open: ${p.places} places, one for each model.`);
+    for (const [k, v] of models.sort()) console.log(`${plain(k.slice(6)).padEnd(16)} ${plain(v)}`);
+    break;
+  }
   case "reports": {
     const { data } = await call("GET", "reports");
     for (const r of data.reports) console.log(`${r.path}  ${r.size} bytes  ${r.at}`);
@@ -224,6 +240,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 27).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 31).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }

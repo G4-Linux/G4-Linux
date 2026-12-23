@@ -6,9 +6,11 @@
 //   POST ?op=end {id}                          end a session
 //   POST ?op=put&id=&name=&part=N  (bytes)     a part of a file for the Mac
 //   GET  ?op=fetch&id=&name=&part=N            a part of a file from the Mac
+//   GET  ?op=plan                              which models are worked on or done, the places, closed
+//   POST ?op=plan {model, state} or {places} or {closed}   change that ("" takes it away)
 //   GET  ?op=reports                           the reports received
 //   GET  ?op=report&path=                      one of them
-import { db, json, body, bytes, handle, maintainer, session, store, validName, part, sessionTtl, tidySessions, HttpError } from "../../lib/help.js";
+import { db, json, body, bytes, handle, maintainer, session, store, validName, part, sessionTtl, tidySessions, validModel, plain, PLACES, HttpError } from "../../lib/help.js";
 
 const TYPES = ["run", "note", "put", "get"];
 
@@ -41,6 +43,8 @@ export const GET = handle(async (request) => {
       if (!stream) throw new HttpError(404, "no such part");
       return new Response(stream, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
     }
+    case "plan":
+      return json({ places: PLACES, ...((await r.hgetall("help:plan")) || {}) });
     case "reports":
       return json({ reports: await store().list("reports/") });
     case "report": {
@@ -67,6 +71,18 @@ export const POST = handle(async (request) => {
     return json({ ok: true });
   }
   const b = await body(request, 128 * 1024);
+  if (op === "plan") {
+    if ("model" in b) {
+      if (!validModel(b.model) || !["working", "done", ""].includes(b.state)) throw new HttpError(400, "model, and state: working, done or nothing");
+      await r.hset("help:plan", { [`model:${b.model}`]: b.state });
+    } else if ("places" in b) {
+      if (!Number.isInteger(b.places) || b.places < 1 || b.places > 50) throw new HttpError(400, "places: 1 to 50");
+      await r.hset("help:plan", { places: b.places });
+    } else if (typeof b.closed === "string") {
+      await r.hset("help:plan", { closed: plain(b.closed).slice(0, 199) });
+    } else throw new HttpError(400, "model and state, places, or closed");
+    return json({ ok: true });
+  }
   const meta = await session(b.id);
   await seen(meta);
   const key = `help:s:${meta.id}`;

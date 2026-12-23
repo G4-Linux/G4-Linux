@@ -232,6 +232,29 @@ async function liveSessions() {
   return live;
 }
 
+// One Mac of each kind is enough: what's found on it goes to all of them with Software Update,
+// and an owner whose Mac isn't needed shouldn't wait for hours. So a Mac that wants to start a
+// session is told so when another of its model is connected, when the team works on that model
+// or has been through it, when every place is taken, or when nobody is there. Its Help app shows
+// the sentence as it is (200 characters at most). The team's side is help:plan, a hash:
+// "model:PowerBook5,6" ("working" or "done"), "places" and "closed" (g4-remote plan).
+export const PLACES = 5;
+const HERE = 10 * 60 * 1000;     // a Mac not heard from for longer than this holds nobody up
+export const validModel = (m) => typeof m === "string" && /^[\w ,.-]{1,40}$/.test(m);
+export async function noPlace(mac, live, now = Date.now()) {
+  const plan = (await db().hgetall("help:plan")) || {};
+  if (plan.closed) return String(plan.closed);
+  const here = live.filter((m) => m.status !== "ended" && now - Number(m.lastSeen) < HERE);
+  const state = mac.model && plan[`model:${mac.model}`], what = (mac.name || mac.model).slice(0, 60);
+  if (state === "done") return `we've been through another ${what} by now, and what we found comes with Software Update. You needn't connect, but a report still helps`;
+  // (Two Power Macs of one model can have different graphics cards: three of those.)
+  const same = here.filter((m) => mac.model && m.model === mac.model).length;
+  if (state === "working" || same >= (/^PowerMac3,/.test(mac.model) ? 3 : 1))
+    return `we're already working on another ${what}. What we find comes to all of them with Software Update, so you needn't connect. A report still helps`;
+  if (here.length >= (Number(plan.places) || PLACES)) return "all our places are taken just now. Please try again later, or send a report: that helps too";
+  return "";
+}
+
 // Text from a Mac, or from anyone, on one line and with nothing in it that a terminal obeys
 // or that turns its direction round.
 export const plain = (v) => String(v).replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ");
