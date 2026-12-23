@@ -1,0 +1,20 @@
+A page's first SVG picture no longer starts GStreamer (G4 Linux).
+Each SVG picture gets a document of its own, and before that's made an SVG document the engine asks
+whether image/svg+xml is a kind of film or sound. The first time, that question starts GStreamer in the
+page's process, reads its list of plugins (and makes the list, when there is none) and looks through
+all of them, while the page waits. So nearly every page paid for it, with or without anything to play.
+A picture, a text or a PDF is never one of the types in that list; now the answer is no without asking.
+
+--- a/Source/WebCore/platform/MIMETypeRegistry.cpp
++++ b/Source/WebCore/platform/MIMETypeRegistry.cpp
+@@ -586,6 +586,10 @@ bool MIMETypeRegistry::isSupportedMediaMIMEType(const String& mimeType)
+ {
+     if (mimeType.isEmpty())
+         return false;
++    // The players are asked for the types they know, once, and with GStreamer that means starting it and looking through all of its
++    // plugins. None of them is for pictures, text or PDF, so the first SVG picture of a page needn't wait for that.
++    if (startsWithLettersIgnoringASCIICase(mimeType, "image/"_s) || startsWithLettersIgnoringASCIICase(mimeType, "text/"_s) || isPDFMIMEType(mimeType))
++        return false;
+     return supportedMediaMIMETypes().contains(mimeType);
+ }
+ 
