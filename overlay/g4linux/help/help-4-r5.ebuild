@@ -58,6 +58,9 @@ pkg_postinst() {
 }
 
 pkg_prerm() {
+	# Only when Help is removed. An update takes the old one away as well: a help session goes on,
+	# and so does what it started, which may be this very update.
+	[[ -n ${REPLACED_BY_VERSION} ]] && return 0
 	[[ -z ${ROOT} ]] && /usr/bin/g4-help-agent stop >/dev/null 2>&1
 	[[ -z ${ROOT} ]] && rc-update del g4-help default >/dev/null 2>&1
 	return 0
