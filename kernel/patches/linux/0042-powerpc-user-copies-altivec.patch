@@ -1,0 +1,281 @@
+G4 Linux: long copies from and to programs go through AltiVec.
+
+read(), pipes and local sockets (the X server's) copy with __copy_tofrom_user(), 4 bytes at a
+time. From 1024 bytes on, a G4 now copies 16 at a time, with registers borrowed as for
+copy_page(), a page of the program's memory at a time: one line the ordinary way, which takes
+the page's fault if there is one, then the rest with page faults and preemption off. If a fault
+comes even so, the ordinary routine does that piece again, so the count of what wasn't copied is
+always the ordinary routine's.
+
+The ordinary way stays for shorter copies, in interrupts, and wherever page faults are off:
+write() to a file is one of those (copy_folio_from_iter_atomic()), so it gains nothing.
+
+A program's mapped frame buffer isn't cached: dcba, which claims a line, does nothing there,
+while the ordinary routine's dcbz takes an alignment interrupt for each line.
+
+--- a/Documentation/admin-guide/kernel-parameters.txt
++++ b/Documentation/admin-guide/kernel-parameters.txt
+@@ -438,7 +438,8 @@
+ 	altivec_copy=	[PPC]
+ 			Format: { "off" | <what>[,<what>...] }
+ 			What 32-bit kernels copy with AltiVec on a G4:
+-			page (copy_page()).
++			page (copy_page()), user (long copies from and to a
++			program's memory).
+ 			Without this parameter: all of it. In use:
+ 			/sys/module/kernel/parameters/altivec_copy.
+ 
+--- a/arch/powerpc/include/asm/altivec_copy.h
++++ b/arch/powerpc/include/asm/altivec_copy.h
+@@ -7,10 +7,26 @@
+  * lib/altivec_copy_32.c (when they are used).
+  */
+ 
++/*
++ * From how many bytes on. What borrowing the registers and going through C costs
++ * (about 200 cycles, once a page) has to be earned back: a line copied within
++ * the caches takes about 22 cycles with integer registers and 7 with AltiVec, a
++ * line from memory the same time with both.
++ */
++#define ALTIVEC_USER_MIN	1024
++/* What is left at the end of such a copy: less than this goes the ordinary way */
++#define ALTIVEC_USER_TAIL	256
++
+ #ifndef __ASSEMBLER__
+ 
+ void __copy_page(void *to, void *from);
+ void __copy_page_altivec(void *to, void *from);
+ 
++extern bool altivec_copy_user;
++unsigned long __copy_tofrom_user_altivec(void __user *to, const void __user *from,
++					 unsigned long size);
++unsigned long copy_tofrom_user_altivec(void __user *to, const void __user *from,
++				       unsigned long n);
++
+ #endif /* __ASSEMBLER__ */
+ #endif /* _ASM_POWERPC_ALTIVEC_COPY_H */
+--- a/arch/powerpc/lib/altivec_copy_32.c
++++ b/arch/powerpc/lib/altivec_copy_32.c
+@@ -9,11 +9,14 @@
+ #include <linux/preempt.h>
+ #include <linux/string.h>
+ #include <linux/sysfs.h>
++#include <linux/uaccess.h>
+ #include <asm/altivec_copy.h>
+ #include <asm/cputable.h>
+ #include <asm/page.h>
++#include <asm/time.h>
+ 
+ static bool altivec_copy_page __ro_after_init;
++bool altivec_copy_user __ro_after_init;
+ 
+ void copy_page(void *to, void *from)
+ {
+@@ -28,7 +31,76 @@
+ EXPORT_SYMBOL(copy_page);
+ 
+ /*
+- * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page:
++ * A user copy of ALTIVEC_USER_MIN bytes or more comes here from the start of
++ * __copy_tofrom_user() (copy_32.S). It goes a page of user memory at a time:
++ *
++ *  - one line the ordinary way. If the page isn't there yet, this takes the
++ *    fault, as ever, and may sleep;
++ *  - the rest of the page with AltiVec, preemption and page faults disabled. If
++ *    memory is missing after all (the page was taken away meanwhile), the piece
++ *    is copied again the ordinary way.
++ *
++ * So what isn't copied is always counted by the ordinary way, and the answer is
++ * the same as without AltiVec.
++ *
++ * User memory is unlocked here (KUAP), and nothing may call schedule() until
++ * it's locked again: not even preempt_enable(). As in vmx-helper.c, the
++ * decrementer is set off instead if somebody waits: its interrupt locks user
++ * memory, reschedules, and unlocks it again.
++ */
++static __always_inline void altivec_user_end(void)
++{
++	pagefault_enable();
++	preempt_enable_no_resched();
++	if (need_resched())
++		set_dec(1);
++}
++
++unsigned long copy_tofrom_user_altivec(void __user *to, const void __user *from,
++				       unsigned long n)
++{
++	unsigned long user, piece, left;
++
++	/* In an interrupt, or where a fault can't be handled: the ordinary way */
++	if (faulthandler_disabled())
++		return __copy_tofrom_user_base(to, from, n);
++
++	/* The first time, up to the start of a cache line and one line more */
++	piece = (-(unsigned long)to & (L1_CACHE_BYTES - 1)) + L1_CACHE_BYTES;
++	while (n >= ALTIVEC_USER_TAIL) {
++		left = __copy_tofrom_user_base(to, from, piece);
++		if (unlikely(left))
++			return n - piece + left;
++		to += piece;
++		from += piece;
++		n -= piece;
++
++		/* 0 at the start of a page: that one has to be touched first */
++		user = (unsigned long)to < TASK_SIZE ? (unsigned long)to :
++						       (unsigned long)from;
++		piece = min(n, -user & (PAGE_SIZE - 1));
++		piece = round_down(piece, L1_CACHE_BYTES);
++		if (piece) {
++			preempt_disable();
++			pagefault_disable();
++			left = __copy_tofrom_user_altivec(to, from, piece);
++			altivec_user_end();
++			if (unlikely(left)) {
++				left = __copy_tofrom_user_base(to, from, piece);
++				if (left)
++					return n - piece + left;
++			}
++			to += piece;
++			from += piece;
++			n -= piece;
++		}
++		piece = L1_CACHE_BYTES;
++	}
++	return n ? __copy_tofrom_user_base(to, from, n) : 0;
++}
++
++/*
++ * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page,user:
+  * only what's named, to find out which of them a machine doesn't like.
+  */
+ static struct {
+@@ -37,6 +109,7 @@
+ 	bool wanted;
+ } altivec_copies[] = {
+ 	{ "page", &altivec_copy_page, true },
++	{ "user", &altivec_copy_user, true },
+ };
+ 
+ static int set_altivec_copy(const char *val, const struct kernel_param *kp)
+--- a/arch/powerpc/lib/copy_32.S
++++ b/arch/powerpc/lib/copy_32.S
+@@ -10,6 +10,7 @@
+ #include <asm/errno.h>
+ #include <asm/ppc_asm.h>
+ #include <asm/code-patching-asm.h>
++#include <asm/altivec_copy.h>
+ 
+ #define COPY_16_BYTES		\
+ 	lwz	r7,4(r4);	\
+@@ -318,6 +319,11 @@
+ 	b	1b
+ 
+ _GLOBAL(__copy_tofrom_user)
++#ifdef CONFIG_ALTIVEC
++	cmplwi	r5,ALTIVEC_USER_MIN
++	bge-	200f
++_GLOBAL(__copy_tofrom_user_base)
++#endif
+ 	addi	r4,r4,-4
+ 	addi	r6,r3,-4
+ 	neg	r0,r3
+@@ -508,4 +514,13 @@
+ 	EX_TABLE(130b,132b)
+ 	EX_TABLE(131b,120b)
+ 
++#ifdef CONFIG_ALTIVEC
++/* a long one: with AltiVec if this processor has it (altivec_copy_32.c) */
++200:	lis	r9,altivec_copy_user@ha
++	lbz	r0,altivec_copy_user@l(r9)
++	cmpwi	r0,0
++	beq	__copy_tofrom_user_base
++	b	copy_tofrom_user_altivec
++#endif
++
+ EXPORT_SYMBOL(__copy_tofrom_user)
+--- a/arch/powerpc/lib/copy_altivec_32.S
++++ b/arch/powerpc/lib/copy_altivec_32.S
+@@ -162,4 +162,83 @@
+ 	RETURN_VEC 4
+ 	blr
+ 
++/*
++ * unsigned long __copy_tofrom_user_altivec(void __user *to,
++ *					    const void __user *from,
++ *					    unsigned long size)
++ *
++ * to is on a cache line, size a multiple of 32 and not 0, from anywhere. Returns
++ * 0, or 1 if user memory wasn't there: how far it got isn't told, the caller
++ * copies the whole piece again the ordinary way, which knows.
++ *
++ * lvx ignores the low four bits of its address, so each load stays inside an
++ * aligned 16 bytes of which at least one is asked for: no page is touched that
++ * the copy doesn't need.
++ *
++ * dcba, not dcbz: it claims a line just the same, but where a program has mapped
++ * memory that isn't cached (a frame buffer), it does nothing, and dcbz takes an
++ * alignment interrupt for every line. A claimed line is always stored whole.
++ */
++_GLOBAL(__copy_tofrom_user_altivec)
++	srwi	r5,r5,L1_CACHE_SHIFT
++	andi.	r9,r4,15
++	li	r7,16
++	bne	5f
++
++	/* The source is on 16 bytes as well */
++	BORROW_VEC 2
++	PREFETCH_START
++1:	dcbt	r10,r4
++10:	lvx	v0,0,r4
++11:	lvx	v1,r7,r4
++	addi	r4,r4,32
++	dcba	0,r3
++12:	stvx	v0,0,r3
++13:	stvx	v1,r7,r3
++	addi	r3,r3,32
++	bdnz	1b
++	PREFETCH_AGAIN 1b
++	RETURN_VEC 2
++	li	r3,0
++	blr
++
++5:	BORROW_VEC 4
++	PREFETCH_START
++	li	r8,32
++	lvsl	v3,0,r4
++20:	lvx	v0,0,r4
++6:	dcbt	r10,r4
++21:	lvx	v1,r7,r4
++22:	lvx	v2,r8,r4
++	addi	r4,r4,32
++	vperm	v0,v0,v1,v3
++	vperm	v1,v1,v2,v3
++	dcba	0,r3
++23:	stvx	v0,0,r3
++24:	stvx	v1,r7,r3
++	vor	v0,v2,v2
++	addi	r3,r3,32
++	bdnz	6b
++	PREFETCH_AGAIN 6b
++	RETURN_VEC 4
++	li	r3,0
++	blr
++
++18:	RETURN_VEC 2
++	li	r3,1
++	blr
++28:	RETURN_VEC 4
++	li	r3,1
++	blr
++
++	EX_TABLE(10b,18b)
++	EX_TABLE(11b,18b)
++	EX_TABLE(12b,18b)
++	EX_TABLE(13b,18b)
++	EX_TABLE(20b,28b)
++	EX_TABLE(21b,28b)
++	EX_TABLE(22b,28b)
++	EX_TABLE(23b,28b)
++	EX_TABLE(24b,28b)
++
+ 	.machine pop
