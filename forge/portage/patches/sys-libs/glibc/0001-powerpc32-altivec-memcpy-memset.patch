@@ -1,0 +1,1158 @@
+powerpc32: faster memcpy, memmove, mempcpy and memset where there's AltiVec, chosen at run time
+
+glibc has only plain copies for 32-bit PowerPC. While a page was scrolled on a PowerBook G4, the X server spent 28 % of its time
+in them and the browser's own process 53 %, nearly all of it in long copies.
+
+Programs get these through IFUNC, only when the kernel reports AltiVec. ld.so, libc's own internal calls and static programs keep
+the generic versions. On that PowerBook (7447A), today's library against these:
+- 2048 bytes and more, with vector registers: 4 KB in the cache 3142 to 798 ns; 4 MB in memory 20.95 to 12.83 ms.
+- Less than 64 bytes, with ordinary registers: 16 bytes 77 to 21 ns, 28 bytes 83 to 29. Over all pairs of alignments no length is
+  slower, but some pairs are, between 33 and 63 bytes (56 bytes from 1 to 3 off a quadword: 88 to 114 ns).
+- 64 to 2047 bytes, both sides on 4 bytes, with ordinary registers: 64 bytes 107 to 63 ns, 1 KB 831 to 788. With either side off 4
+  bytes glibc's own memmove does it, about 5 ns later than before.
+- memset to 0: 192 bytes 52 to 40 ns, with dcbz as in the generic one and no vector registers. To another byte, with vector registers
+  from 4096 bytes on: 4 KB 1494 to 413 ns. One of 1 to 3 bytes takes 14 to 15 ns, which was 6 to 10.
+
+Why not vectors from 64 bytes on, which copies two to four times as fast in a loop: a program that uses them has all 32 saved and
+loaded again when the processor switches between programs. That costs about 0.9 us a turn on this PowerBook, and up to 2.7 us more
+when their place in memory isn't in a cache. A shorter copy doesn't win that back by itself.
+
+Copies use no dcbz or dcba, so uncached memory (video memory) is safe; dcbt does nothing there. memset clears whole lines with dcbz
+(and like the generic one, on uncached memory it relies on the kernel's alignment handler); it's chosen only where a cache line has
+32 bytes, so a G5 keeps the generic memset. Vector registers used: v0, v1, v14-v18, none of which carries arguments.
+
+A 7450-class processor on a 60x bus (an upgrade card in a PowerMac1,2 or an older Mac) traps on lvx and stvx to uncached
+memory (MPC7450UM 4.6.6): right, but slow, and the switch below is the way out. A 7400 or 7410 there doesn't (MPC7410UM 3.9).
+
+Without AltiVec, or with it hidden, a program gets the functions glibc had before, compiled from the same files (memcpy
+and memset the same instruction for instruction, but for the places on the stack and in the GOT):
+- on a G3, whose kernel doesn't report AltiVec: no vector instruction is ever reached;
+- on a G4 with GLIBC_TUNABLES=glibc.cpu.hwcaps=-altivec in the program's environment (ld.so ignores it for setuid
+  programs). It's passed on to the programs that one starts.
+
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/Makefile b/sysdeps/powerpc/powerpc32/multiarch/Makefile
+new file mode 100644
+index 00000000..7cc652ae
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/Makefile
+@@ -0,0 +1,11 @@
++ifeq ($(subdir),string)
++sysdep_routines += \
++  memcpy-ppc32 \
++  memmove-altivec \
++  memmove-ppc32 \
++  mempcpy-altivec \
++  mempcpy-ppc32 \
++  memset-altivec \
++  memset-ppc32 \
++  # sysdep_routines
++endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/ifunc-impl-list.c b/sysdeps/powerpc/powerpc32/multiarch/ifunc-impl-list.c
+new file mode 100644
+index 00000000..25a54d1b
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/ifunc-impl-list.c
+@@ -0,0 +1,54 @@
++/* The versions of each function, for the tests.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#include <assert.h>
++#include <string.h>
++#include <wchar.h>
++#include <ldsodefs.h>
++#include <ifunc-impl-list.h>
++#include <cpu-features.h>
++
++size_t
++__libc_ifunc_impl_list (const char *name, struct libc_ifunc_impl *array,
++			size_t max)
++{
++  size_t i = max;
++
++#ifdef SHARED
++  unsigned long int hwcap = GLRO(dl_powerpc_cpu_features).hwcap;
++  bool altivec = (hwcap & PPC_FEATURE_HAS_ALTIVEC) != 0;
++
++  IFUNC_IMPL (i, name, memcpy,
++	      IFUNC_IMPL_ADD (array, i, memcpy, altivec, __memmove_altivec)
++	      IFUNC_IMPL_ADD (array, i, memcpy, 1, __memcpy_ppc))
++  IFUNC_IMPL (i, name, memmove,
++	      IFUNC_IMPL_ADD (array, i, memmove, altivec, __memmove_altivec)
++	      IFUNC_IMPL_ADD (array, i, memmove, 1, __memmove_ppc))
++  IFUNC_IMPL (i, name, mempcpy,
++	      IFUNC_IMPL_ADD (array, i, mempcpy, altivec, __mempcpy_altivec)
++	      IFUNC_IMPL_ADD (array, i, mempcpy, 1, __mempcpy_ppc))
++  IFUNC_IMPL (i, name, memset,
++	      IFUNC_IMPL_ADD (array, i, memset,
++			      altivec && GLRO(dl_cache_line_size) == 32,
++			      __memset_altivec)
++	      IFUNC_IMPL_ADD (array, i, memset, 1, __memset_ppc))
++#endif
++
++  return 0;
++}
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/init-arch.h b/sysdeps/powerpc/powerpc32/multiarch/init-arch.h
+new file mode 100644
+index 00000000..18f10b2d
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/init-arch.h
+@@ -0,0 +1,26 @@
++/* Selecting functions by the processor, for 32-bit PowerPC before POWER4.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#include <ldsodefs.h>
++#include <cpu-features.h>
++
++/* The hwcap after GLIBC_TUNABLES=glibc.cpu.hwcaps=-altivec, which turns the
++   AltiVec versions off.  */
++#define INIT_ARCH() \
++  unsigned long int hwcap = GLRO(dl_powerpc_cpu_features).hwcap
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memcpy-ppc32.c b/sysdeps/powerpc/powerpc32/multiarch/memcpy-ppc32.c
+new file mode 100644
+index 00000000..ac2face4
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memcpy-ppc32.c
+@@ -0,0 +1,31 @@
++/* The generic memcpy.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# include <string.h>
++
++/* libc's own calls use this one: they can come before relocation is done.  */
++# define MEMCPY __memcpy_ppc
++# undef libc_hidden_builtin_def
++# define libc_hidden_builtin_def(name) \
++  __hidden_ver1 (__memcpy_ppc, __GI_memcpy, __memcpy_ppc);
++
++extern __typeof (memcpy) __memcpy_ppc attribute_hidden;
++# include <string/memcpy.c>
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memcpy.c b/sysdeps/powerpc/powerpc32/multiarch/memcpy.c
+new file mode 100644
+index 00000000..6828aa8e
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memcpy.c
+@@ -0,0 +1,36 @@
++/* Multiple versions of memcpy.  One AltiVec routine is memcpy and memmove.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# undef memcpy
++# define memcpy __redirect_memcpy
++# include <string.h>
++# include "init-arch.h"
++
++extern __typeof (memcpy) __memcpy_ppc attribute_hidden;
++extern __typeof (memcpy) __memmove_altivec attribute_hidden;
++# undef memcpy
++
++libc_ifunc_redirected (__redirect_memcpy, memcpy,
++		       (hwcap & PPC_FEATURE_HAS_ALTIVEC)
++		       ? __memmove_altivec
++		       : __memcpy_ppc);
++#else
++# include <string/memcpy.c>
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memmove-altivec.S b/sysdeps/powerpc/powerpc32/multiarch/memmove-altivec.S
+new file mode 100644
+index 00000000..119b4b90
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memmove-altivec.S
+@@ -0,0 +1,424 @@
++/* memcpy and memmove for the PowerPC G4 (MPC74xx), with AltiVec.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdep.h>
++
++#if defined SHARED && IS_IN (libc)
++
++/* void *[r3] memmove (void *dst [r3], const void *src [r4], size_t n [r5])
++
++   One routine serves memcpy and memmove: the overlap test costs two
++   instructions, and memcpy (p, p, n), which GCC emits, stays defined.
++
++   - Up to 32 bytes: everything is loaded before anything is stored.
++   - Up to VEC_MIN, or when the blocks overlap by less than 16 bytes'
++     distance: 16 bytes a turn in GPRs.  (But from 64 bytes to VEC_MIN, when
++     either block isn't on 4 bytes, glibc's generic memmove.)
++   - Otherwise 32 bytes a turn in vector registers, destination aligned.
++     lvx ignores the low address bits, so each load stays inside an aligned
++     quadword that holds at least one source byte: no page is touched that
++     the caller didn't name.
++   - There the source is prefetched with dcbt, which does nothing on a
++     caching-inhibited page or an unmapped address.  The destination is not
++     claimed with dcbz or dcba: dcbz traps on a caching-inhibited page (a
++     mapped framebuffer), and on a 7447A neither was worth more than a few
++     percent, because the processor already merges two quadword stores to
++     a line and then doesn't read the line from memory.
++
++   Vector registers used: v0, v1, v14-v18.  They are volatile, and
++   not used to pass arguments (v2-v13), so a call made while the dynamic
++   linker resolves a function with vector arguments can't lose them.
++   Linux keeps all vector registers for a thread whatever VRSAVE says, so
++   VRSAVE is not touched.  */
++
++/* A program that uses vector registers has all 32 saved when it's switched
++   out, and loaded again, through an exception, at its first vector instruction
++   after that: about a microsecond each time on a 7447, several when they've
++   left the caches.  So they are only worth it for a block that wins that back by
++   itself.  (At least 64: the vector loops need 32 bytes left.)  */
++#ifndef VEC_MIN
++# define VEC_MIN 2048
++#endif
++#ifndef GENERIC
++# define GENERIC __memmove_ppc
++#endif
++#ifndef PREFETCH		/* Bytes ahead.  */
++# define PREFETCH 128
++#endif
++#ifndef MEMMOVE
++# define MEMMOVE __memmove_altivec
++#endif
++
++	.machine push
++	.machine "7450"
++	.text
++EALIGN (MEMMOVE, 5, 0)
++	cmplwi	cr0,r5,16
++	cmplwi	cr1,r5,32
++	cmplwi	cr6,r5,VEC_MIN
++	blt	cr0,L(lt16)
++	bgt	cr1,L(gt32)
++
++	/* 16 to 32 bytes.  */
++	add	r6,r4,r5
++	add	r5,r3,r5
++	lwz	r0,0(r4)
++	lwz	r7,4(r4)
++	lwz	r8,8(r4)
++	lwz	r9,12(r4)
++	beq	cr0,L(eq16)
++	lwz	r10,-16(r6)
++	lwz	r11,-12(r6)
++	lwz	r12,-8(r6)
++	lwz	r6,-4(r6)
++	stw	r0,0(r3)
++	stw	r7,4(r3)
++	stw	r8,8(r3)
++	stw	r9,12(r3)
++	stw	r10,-16(r5)
++	stw	r11,-12(r5)
++	stw	r12,-8(r5)
++	stw	r6,-4(r5)
++	blr
++L(eq16):
++	stw	r0,0(r3)
++	stw	r7,4(r3)
++	stw	r8,8(r3)
++	stw	r9,12(r3)
++	blr
++
++	.align	4
++L(lt16):
++	cmplwi	cr1,r5,8
++	cmplwi	cr6,r5,4
++	add	r6,r4,r5
++	blt	cr1,L(lt8)
++	add	r5,r3,r5
++	lwz	r0,0(r4)
++	lwz	r7,4(r4)
++	lwz	r8,-8(r6)
++	lwz	r9,-4(r6)
++	stw	r0,0(r3)
++	stw	r7,4(r3)
++	stw	r8,-8(r5)
++	stw	r9,-4(r5)
++	blr
++L(lt8):
++	cmplwi	cr0,r5,0
++	blt	cr6,L(lt4)
++	add	r5,r3,r5
++	lwz	r0,0(r4)
++	lwz	r7,-4(r6)
++	stw	r0,0(r3)
++	stw	r7,-4(r5)
++	blr
++L(lt4):
++	beqlr	cr0
++	/* 1 to 3 bytes: first, middle, last.  */
++	srwi	r7,r5,1
++	lbz	r0,0(r4)
++	lbzx	r8,r4,r7
++	lbz	r9,-1(r6)
++	add	r5,r3,r5
++	stb	r0,0(r3)
++	stbx	r8,r3,r7
++	stb	r9,-1(r5)
++	blr
++
++	/* More than 32 bytes.  */
++	.align	4
++L(gt32):
++	bge	cr6,L(long)
++	/* Not enough for vectors.  From 64 bytes on the GPR loop below is only
++	   for words on both sides; for anything else glibc's own memmove, which
++	   shifts aligned words together, is faster.  */
++	or	r0,r3,r4
++	cmplwi	cr5,r5,64
++	andi.	r0,r0,3
++	blt	cr5,L(long)
++	beq	cr0,L(long)
++	b	GENERIC@local
++
++	/* r0 = dst - src, unsigned: less than n means the destination starts
++	   inside the source, so copy from the end.  */
++	.align	4
++L(long):
++	subf	r0,r4,r3
++	subf	r7,r3,r4		/* src - dst  */
++	cmplw	cr1,r0,r5
++	cmplwi	cr5,r7,16
++	mr	r6,r3
++	blt	cr1,L(back)
++	blt	cr6,L(gpr_fwd)
++	blt	cr5,L(gpr_fwd)
++
++	/* Vectors, forwards.  The source is at least 16 bytes ahead of the
++	   destination, or apart from it, so storing the first 16 bytes loses no
++	   source byte that is still to be read, and the last 16 are still
++	   there at the end.  */
++	andi.	r8,r3,15
++	beq	L(dst16)
++	lwz	r0,0(r4)
++	lwz	r7,4(r4)
++	lwz	r9,8(r4)
++	lwz	r10,12(r4)
++	subfic	r8,r8,16
++	add	r4,r4,r8
++	subf	r5,r8,r5
++	stw	r0,0(r6)
++	stw	r7,4(r6)
++	stw	r9,8(r6)
++	stw	r10,12(r6)
++	add	r6,r6,r8
++L(dst16):
++	andi.	r8,r4,15
++	li	r7,16
++	li	r8,32
++	bne	L(unaligned)
++
++	/* Both on 16 bytes.  Bring the destination to a line (32).  */
++	andi.	r0,r6,16
++	beq	1f
++	lvx	v0,0,r4
++	addi	r4,r4,16
++	addi	r5,r5,-16
++	stvx	v0,0,r6
++	addi	r6,r6,16
++1:	srwi	r0,r5,5
++	li	r9,PREFETCH
++	mtctr	r0
++	.align	4
++2:	lvx	v0,0,r4
++	dcbt	r9,r4
++	lvx	v1,r7,r4
++	addi	r4,r4,32
++	stvx	v0,0,r6
++	stvx	v1,r7,r6
++	addi	r6,r6,32
++	bdnz	2b
++	andi.	r0,r5,16
++	beq	L(tail)
++	lvx	v0,0,r4
++	addi	r4,r4,16
++	stvx	v0,0,r6
++	addi	r6,r6,16
++	/* Up to 15 bytes are left: the last 16 of the block, some of them
++	   again.  */
++L(tail):
++	andi.	r5,r5,15
++	beqlr
++	add	r4,r4,r5
++	add	r6,r6,r5
++	lwz	r0,-16(r4)
++	lwz	r7,-12(r4)
++	lwz	r8,-8(r4)
++	lwz	r9,-4(r4)
++	stw	r0,-16(r6)
++	stw	r7,-12(r6)
++	stw	r8,-8(r6)
++	stw	r9,-4(r6)
++	blr
++
++	/* The source is off 16 bytes: v14 is always the quadword that holds the
++	   next source byte, and the one after it holds needed bytes too.  */
++	.align	4
++L(unaligned):
++	lvsl	v18,0,r4
++	lvx	v14,0,r4
++	andi.	r0,r6,16
++	beq	1f
++	lvx	v15,r7,r4
++	addi	r4,r4,16
++	addi	r5,r5,-16
++	vperm	v0,v14,v15,v18
++	vmr	v14,v15
++	stvx	v0,0,r6
++	addi	r6,r6,16
++1:	srwi	r0,r5,5
++	li	r9,PREFETCH
++	mtctr	r0
++	.align	4
++2:	lvx	v15,r7,r4
++	dcbt	r9,r4
++	lvx	v16,r8,r4
++	addi	r4,r4,32
++	vperm	v0,v14,v15,v18
++	vperm	v1,v15,v16,v18
++	vmr	v14,v16
++	stvx	v0,0,r6
++	stvx	v1,r7,r6
++	addi	r6,r6,32
++	bdnz	2b
++	andi.	r0,r5,16
++	beq	L(tail)
++	lvx	v15,r7,r4
++	addi	r4,r4,16
++	vperm	v0,v14,v15,v18
++	stvx	v0,0,r6
++	addi	r6,r6,16
++	b	L(tail)
++
++	/* GPRs, forwards.  The last 16 bytes are loaded first: with a source
++	   less than 16 bytes ahead, the loop's last stores reach them.  */
++	.align	4
++L(gpr_fwd):
++	add	r8,r4,r5
++	addi	r5,r5,-1
++	lwz	r9,-16(r8)
++	lwz	r10,-12(r8)
++	srwi	r5,r5,4			/* All but the last 1 to 16.  */
++	lwz	r11,-8(r8)
++	lwz	r12,-4(r8)
++	mtctr	r5
++	subf	r8,r4,r8
++	add	r8,r3,r8		/* The end of the destination.  */
++	/* Eight bytes at a time: r0 and r5 are the registers left.  */
++	.align	4
++4:	lwz	r0,0(r4)
++	lwz	r5,4(r4)
++	stw	r0,0(r6)
++	stw	r5,4(r6)
++	lwz	r0,8(r4)
++	lwz	r5,12(r4)
++	addi	r4,r4,16
++	stw	r0,8(r6)
++	stw	r5,12(r6)
++	addi	r6,r6,16
++	bdnz	4b
++	stw	r9,-16(r8)
++	stw	r10,-12(r8)
++	stw	r11,-8(r8)
++	stw	r12,-4(r8)
++	blr
++
++	/* From the end.  dst > src here, or they are the same.  */
++	.align	4
++L(back):
++	cmplwi	cr1,r0,16
++	cmplwi	cr0,r0,0
++	add	r4,r4,r5
++	add	r6,r3,r5
++	beqlr	cr0
++	blt	cr6,L(gpr_back)
++	blt	cr1,L(gpr_back)
++
++	/* Vectors, backwards: the last 16 bytes first, the first 16 last.  */
++	andi.	r8,r6,15
++	beq	5f
++	lwz	r0,-16(r4)
++	lwz	r7,-12(r4)
++	lwz	r9,-8(r4)
++	lwz	r10,-4(r4)
++	subf	r4,r8,r4
++	subf	r5,r8,r5
++	stw	r0,-16(r6)
++	stw	r7,-12(r6)
++	stw	r9,-8(r6)
++	stw	r10,-4(r6)
++	subf	r6,r8,r6
++5:	andi.	r8,r4,15
++	srwi	r0,r5,5
++	mtctr	r0
++	li	r7,-16
++	li	r8,-32
++	li	r9,-PREFETCH-32
++	bne	L(back_unaligned)
++	.align	4
++6:	lvx	v0,r7,r4
++	dcbt	r9,r4
++	lvx	v1,r8,r4
++	addi	r4,r4,-32
++	stvx	v0,r7,r6
++	stvx	v1,r8,r6
++	addi	r6,r6,-32
++	bdnz	6b
++	andi.	r0,r5,16
++	beq	L(head)
++	lvx	v0,r7,r4
++	stvx	v0,r7,r6
++L(head):
++	andi.	r5,r5,15
++	beqlr
++	/* The block's first 16 bytes; r3 is still its start.  The source's
++	   start is as far before r4 as r3 is before r6.  */
++	subf	r0,r3,r6
++	subf	r4,r0,r4
++	lwz	r0,0(r4)
++	lwz	r7,4(r4)
++	lwz	r8,8(r4)
++	lwz	r9,12(r4)
++	stw	r0,0(r3)
++	stw	r7,4(r3)
++	stw	r8,8(r3)
++	stw	r9,12(r3)
++	blr
++
++	.align	4
++L(back_unaligned):
++	lvsl	v18,0,r4
++	lvx	v14,0,r4
++	.align	4
++7:	lvx	v15,r7,r4
++	dcbt	r9,r4
++	lvx	v16,r8,r4
++	addi	r4,r4,-32
++	vperm	v0,v15,v14,v18
++	vperm	v1,v16,v15,v18
++	vmr	v14,v16
++	stvx	v0,r7,r6
++	stvx	v1,r8,r6
++	addi	r6,r6,-32
++	bdnz	7b
++	andi.	r0,r5,16
++	beq	L(head)
++	lvx	v15,r7,r4
++	vperm	v0,v15,v14,v18
++	stvx	v0,r7,r6
++	b	L(head)
++
++	/* GPRs, backwards, with the first 16 bytes loaded first.  */
++	.align	4
++L(gpr_back):
++	subf	r8,r5,r4
++	addi	r5,r5,-1
++	lwz	r9,0(r8)
++	lwz	r10,4(r8)
++	srwi	r5,r5,4
++	lwz	r11,8(r8)
++	lwz	r12,12(r8)
++	mtctr	r5
++	.align	4
++8:	lwz	r0,-4(r4)
++	lwz	r5,-8(r4)
++	lwz	r7,-12(r4)
++	lwz	r8,-16(r4)
++	addi	r4,r4,-16
++	stw	r0,-4(r6)
++	stw	r5,-8(r6)
++	stw	r7,-12(r6)
++	stw	r8,-16(r6)
++	addi	r6,r6,-16
++	bdnz	8b
++	stw	r9,0(r3)
++	stw	r10,4(r3)
++	stw	r11,8(r3)
++	stw	r12,12(r3)
++	blr
++END (MEMMOVE)
++	.machine pop
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memmove-ppc32.c b/sysdeps/powerpc/powerpc32/multiarch/memmove-ppc32.c
+new file mode 100644
+index 00000000..4223065c
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memmove-ppc32.c
+@@ -0,0 +1,31 @@
++/* The generic memmove.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# include <string.h>
++
++/* libc's own calls use this one: they can come before relocation is done.  */
++# define MEMMOVE __memmove_ppc
++# undef libc_hidden_builtin_def
++# define libc_hidden_builtin_def(name) \
++  __hidden_ver1 (__memmove_ppc, __GI_memmove, __memmove_ppc);
++
++extern __typeof (memmove) __memmove_ppc attribute_hidden;
++# include <string/memmove.c>
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memmove.c b/sysdeps/powerpc/powerpc32/multiarch/memmove.c
+new file mode 100644
+index 00000000..5a665711
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memmove.c
+@@ -0,0 +1,36 @@
++/* Multiple versions of memmove.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# undef memmove
++# define memmove __redirect_memmove
++# include <string.h>
++# include "init-arch.h"
++
++extern __typeof (memmove) __memmove_ppc attribute_hidden;
++extern __typeof (memmove) __memmove_altivec attribute_hidden;
++# undef memmove
++
++libc_ifunc_redirected (__redirect_memmove, memmove,
++		       (hwcap & PPC_FEATURE_HAS_ALTIVEC)
++		       ? __memmove_altivec
++		       : __memmove_ppc);
++#else
++# include <string/memmove.c>
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/mempcpy-altivec.c b/sysdeps/powerpc/powerpc32/multiarch/mempcpy-altivec.c
+new file mode 100644
+index 00000000..1268868e
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/mempcpy-altivec.c
+@@ -0,0 +1,31 @@
++/* mempcpy with AltiVec.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# include <stddef.h>
++
++extern void *__memmove_altivec (void *, const void *, size_t) attribute_hidden;
++void *__mempcpy_altivec (void *, const void *, size_t) attribute_hidden;
++
++void *
++__mempcpy_altivec (void *dest, const void *src, size_t len)
++{
++  return (char *) __memmove_altivec (dest, src, len) + len;
++}
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/mempcpy-ppc32.c b/sysdeps/powerpc/powerpc32/multiarch/mempcpy-ppc32.c
+new file mode 100644
+index 00000000..f2a3a376
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/mempcpy-ppc32.c
+@@ -0,0 +1,30 @@
++/* The generic mempcpy.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# define MEMPCPY __mempcpy_ppc
++# undef libc_hidden_def
++# define libc_hidden_def(name)
++# undef static_weak_alias
++# define static_weak_alias(a, b)
++# undef libc_hidden_builtin_def
++# define libc_hidden_builtin_def(name) \
++  __hidden_ver1 (__mempcpy_ppc, __GI_mempcpy, __mempcpy_ppc);
++# include <string/mempcpy.c>
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/mempcpy.c b/sysdeps/powerpc/powerpc32/multiarch/mempcpy.c
+new file mode 100644
+index 00000000..39fd2e7f
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/mempcpy.c
+@@ -0,0 +1,40 @@
++/* Multiple versions of mempcpy.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# define mempcpy __redirect_mempcpy
++# define __mempcpy __redirect___mempcpy
++# define NO_MEMPCPY_STPCPY_REDIRECT
++# define __NO_STRING_INLINES
++# include <string.h>
++# include "init-arch.h"
++
++extern __typeof (__mempcpy) __mempcpy_ppc attribute_hidden;
++extern __typeof (__mempcpy) __mempcpy_altivec attribute_hidden;
++# undef mempcpy
++# undef __mempcpy
++
++libc_ifunc_redirected (__redirect___mempcpy, __mempcpy,
++		       (hwcap & PPC_FEATURE_HAS_ALTIVEC)
++		       ? __mempcpy_altivec
++		       : __mempcpy_ppc);
++weak_alias (__mempcpy, mempcpy)
++#else
++# include <string/mempcpy.c>
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memset-altivec.S b/sysdeps/powerpc/powerpc32/multiarch/memset-altivec.S
+new file mode 100644
+index 00000000..cbbe2d32
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memset-altivec.S
+@@ -0,0 +1,187 @@
++/* memset for the PowerPC G4 (MPC74xx), with AltiVec.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdep.h>
++
++#if defined SHARED && IS_IN (libc)
++
++/* void *[r3] memset (void *dst [r3], int c [r4], size_t n [r5])
++
++   The first and the last 16 bytes are stored with GPRs, wherever they are.
++   What's between them starts on 16 bytes:
++   - another byte than 0: GPRs up to VEC_MIN, then 32 bytes a turn from v0.
++   - 0: from ZERO_MIN on whole lines with dcbz, and no vector registers.
++     The generic memset does that too, but asks for the line's size each
++     time.  This one is only chosen where a line has 32 bytes (see memset.c),
++     so a processor with longer ones, a G5, never gets here.
++   dcbz on a caching-inhibited page is an alignment exception, which Linux
++   puts right.  That's no different from the generic one.  */
++
++/* As in memmove-altivec.S: enough to win back what vector registers cost at a
++   switch between programs.  */
++#ifndef VEC_MIN
++# define VEC_MIN 4096
++#endif
++#ifndef ZERO_MIN
++# define ZERO_MIN 64
++#endif
++#ifndef MEMSET
++# define MEMSET __memset_altivec
++#endif
++
++	.machine push
++	.machine "7450"
++	.text
++EALIGN (MEMSET, 5, 0)
++	cmplwi	cr7,r5,16
++	cmplwi	cr1,r5,32
++	clrlwi.	r4,r4,24		/* cr0: is it 0?  */
++	cmplwi	cr6,r5,VEC_MIN
++	add	r7,r3,r5
++	rlwimi	r4,r4,8,16,23
++	cmplwi	cr5,r5,ZERO_MIN
++	rlwimi	r4,r4,16,0,15
++	blt	cr7,L(lt16)
++	stw	r4,0(r3)
++	stw	r4,4(r3)
++	stw	r4,8(r3)
++	stw	r4,12(r3)
++	stw	r4,-16(r7)
++	stw	r4,-12(r7)
++	stw	r4,-8(r7)
++	stw	r4,-4(r7)
++	blelr	cr1
++
++	/* The first and last 16 bytes are done.  Go on from the next 16-byte
++	   boundary, up to the one before the end.  */
++	addi	r6,r3,16
++	rlwinm	r6,r6,0,0,27
++	subf	r5,r6,r7
++	beq	cr0,L(zero)
++	bge	cr6,L(vec)
++L(words):
++	addi	r5,r5,-1		/* The last 16 bytes are done.  */
++	srwi	r0,r5,4
++	mtctr	r0
++	.align	4
++1:	stw	r4,0(r6)
++	stw	r4,4(r6)
++	stw	r4,8(r6)
++	stw	r4,12(r6)
++	addi	r6,r6,16
++	bdnz	1b
++	blr
++
++	.align	4
++L(vec):
++	/* v0 = the byte in all places, without going through memory: lvsl gives
++	   a register's low four bits as its first byte.  */
++	li	r7,16
++	lvsl	v0,0,r4
++	srwi	r8,r4,4
++	lvsl	v1,0,r8
++	vspltisb v14,4
++	vspltb	v0,v0,0
++	vspltb	v1,v1,0
++	vslb	v1,v1,v14
++	vor	v0,v0,v1
++	andi.	r0,r6,16
++	beq	3f
++	stvx	v0,0,r6
++	addi	r6,r6,16
++	addi	r5,r5,-16
++3:	srwi	r0,r5,5
++	mtctr	r0
++	.align	4
++4:	stvx	v0,0,r6
++	stvx	v0,r7,r6
++	addi	r6,r6,32
++	bdnz	4b
++	andi.	r0,r5,16
++	beqlr
++	stvx	v0,0,r6
++	blr
++
++	/* Zeros: bring the destination to a line, then whole lines, then the 16
++	   bytes that can be left.  */
++	.align	4
++L(zero):
++	blt	cr5,L(words)
++	andi.	r0,r6,16
++	li	r9,32
++	beq	5f
++	stw	r4,0(r6)
++	stw	r4,4(r6)
++	stw	r4,8(r6)
++	stw	r4,12(r6)
++	addi	r6,r6,16
++	addi	r5,r5,-16
++5:	srwi	r8,r5,5			/* Whole lines.  */
++	mtcrf	0x01,r8
++	srwi.	r0,r8,2
++	bf	31,6f
++	dcbz	0,r6
++	addi	r6,r6,32
++6:	bf	30,7f
++	dcbz	0,r6
++	dcbz	r9,r6
++	addi	r6,r6,64
++7:	beq	cr0,9f
++	mtctr	r0
++	li	r10,64
++	li	r11,96
++	.align	4
++8:	dcbz	0,r6
++	dcbz	r9,r6
++	dcbz	r10,r6
++	dcbz	r11,r6
++	addi	r6,r6,128
++	bdnz	8b
++9:	andi.	r0,r5,16
++	beqlr
++	stw	r4,0(r6)
++	stw	r4,4(r6)
++	stw	r4,8(r6)
++	stw	r4,12(r6)
++	blr
++
++	.align	4
++L(lt16):
++	cmplwi	cr0,r5,8
++	cmplwi	cr1,r5,4
++	blt	cr0,5f
++	stw	r4,0(r3)
++	stw	r4,4(r3)
++	stw	r4,-8(r7)
++	stw	r4,-4(r7)
++	blr
++5:	blt	cr1,6f
++	stw	r4,0(r3)
++	stw	r4,-4(r7)
++	blr
++6:	cmplwi	cr0,r5,0
++	cmplwi	cr1,r5,2
++	beqlr	cr0
++	stb	r4,0(r3)
++	stb	r4,-1(r7)
++	bltlr	cr1
++	stb	r4,1(r3)
++	blr
++END (MEMSET)
++	.machine pop
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memset-ppc32.S b/sysdeps/powerpc/powerpc32/multiarch/memset-ppc32.S
+new file mode 100644
+index 00000000..9aa3de9b
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memset-ppc32.S
+@@ -0,0 +1,43 @@
++/* The generic memset.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#include <sysdep.h>
++
++#if defined SHARED && IS_IN (libc)
++# undef EALIGN
++# define EALIGN(name, alignt, words)				\
++  .globl C_SYMBOL_NAME(__memset_ppc);				\
++  .hidden C_SYMBOL_NAME(__memset_ppc);				\
++  .type C_SYMBOL_NAME(__memset_ppc),@function;			\
++  .align ALIGNARG(alignt);					\
++  EALIGN_W_##words;						\
++  C_LABEL(__memset_ppc)						\
++  cfi_startproc;
++
++# undef END
++# define END(name)						\
++  cfi_endproc;							\
++  ASM_SIZE_DIRECTIVE(__memset_ppc)
++
++# undef libc_hidden_builtin_def
++# define libc_hidden_builtin_def(name)				\
++  .globl __GI_memset; .hidden __GI_memset; __GI_memset = __memset_ppc
++#endif
++
++#include <sysdeps/powerpc/powerpc32/memset.S>
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/memset.c b/sysdeps/powerpc/powerpc32/multiarch/memset.c
+new file mode 100644
+index 00000000..69a2467d
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/memset.c
+@@ -0,0 +1,36 @@
++/* Multiple versions of memset.  Elsewhere: memset-ppc32.S, rtld-memset.S.
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++
++#if defined SHARED && IS_IN (libc)
++# undef memset
++# define memset __redirect_memset
++# include <string.h>
++# include "init-arch.h"
++
++extern __typeof (memset) __memset_ppc attribute_hidden;
++extern __typeof (memset) __memset_altivec attribute_hidden;
++# undef memset
++
++/* The AltiVec one clears lines of 32 bytes with dcbz: every G4 has those.  */
++libc_ifunc_redirected (__redirect_memset, memset,
++		       (hwcap & PPC_FEATURE_HAS_ALTIVEC)
++		       && GLRO(dl_cache_line_size) == 32
++		       ? __memset_altivec
++		       : __memset_ppc);
++#endif
+diff --git a/sysdeps/powerpc/powerpc32/multiarch/rtld-memset.c b/sysdeps/powerpc/powerpc32/multiarch/rtld-memset.c
+new file mode 100644
+index 00000000..8cdba3b5
+--- /dev/null
++++ b/sysdeps/powerpc/powerpc32/multiarch/rtld-memset.c
+@@ -0,0 +1,20 @@
++/* The dynamic loader's memset: the plain one in C, as without multiarch.
++   (Otherwise the memset.c beside this file would be taken for it.)
++   Copyright The GNU Toolchain Authors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdeps/powerpc/powerpc32/rtld-memset.c>
