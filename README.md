@@ -147,10 +147,10 @@ sudo dd if=out/g4linux.iso of=/dev/rdiskN bs=4m
 ```
 
 Plug the stick into the G4, hold **⌘⌥OF** as it chimes, and at Open
-Firmware's prompt type `boot ud:,\\:tbxi`. If it can't open `ud`, `devalias`
-lists the USB ports: boot the one the stick is in, such as
-`boot usb1/disk@1:,\\:tbxi`. The same menu appears, and the installer leaves
-the stick alone (the kernel has USB storage built in for this).
+Firmware's prompt type `boot ud:,\\:tbxi`. The same menu appears, though it can
+take a few minutes, and the installer leaves the stick alone (the kernel has USB
+storage built in for this). Some G4s need
+[another way](docs/USING.md#if-the-usb-stick-doesnt-start), and some need a disc.
 
 If the Mac doesn't start G4 Linux by itself, hold **Option** as it chimes
 and pick the disk. The installer says so when it couldn't set this up for you.

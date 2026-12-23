@@ -11,9 +11,9 @@ here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).
 - **From a USB stick:** write the disc's ISO to a stick of 1 GB or more
   (balenaEtcher, or `sudo dd if=g4linux-VERSION.iso of=/dev/rdiskN bs=4m` in
   Terminal on a newer Mac, where `diskN` is the stick in `diskutil list`). Plug it
-  into the G4, hold **⌘⌥OF** as it chimes, and type `boot ud:,\\:tbxi`. If
-  Open Firmware can't open `ud`, `devalias` lists the USB ports: boot the one
-  the stick is in, such as `boot usb1/disk@1:,\\:tbxi`.
+  straight into the G4, hold **⌘⌥OF** as it chimes, and type `boot ud:,\\:tbxi`.
+  The menu can take a few minutes to appear. Some G4s need
+  [another way](#if-the-usb-stick-doesnt-start), and some need a disc.
 - **Installing:** click **Install G4 Linux**, the first icon in the Dock. It asks which disk to
   use: all of it, or the free space beside Mac OS X (at least 8 GB). Nothing changes until you
   confirm. A laptop needs its power adapter plugged in. It took 18 minutes from a DVD-R on a 1 GHz
@@ -35,6 +35,27 @@ here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).
   with Option. To choose from the firmware's own list at every start:
   `setenv boot-command multi-boot`, then `reset-all` (and `setenv boot-command mac-boot`
   to undo it).
+
+### If the USB stick doesn't start
+
+Open Firmware may say it can't open `ud`, or the G4 may start from its own disk. Look for the stick
+yourself: hold **⌘⌥OF** as the G4 chimes, and at the prompt type
+
+```
+dev usb1 ls
+```
+
+The stick is there if the list has `/disk@1`. If it hasn't, type `dev usb0 ls`, which is another
+port. Then start from the port that has it, `usb1` here:
+
+```
+boot usb1/disk@1:,\System\Library\CoreServices\grub.elf
+```
+
+Give the menu a few minutes. An iBook G4 started this way when the first way didn't work.
+
+If no port shows the stick, try an older one: a USB 2 stick was found where a new USB 3 one wasn't.
+Our 12-inch PowerBook from 2003 hasn't started from a stick yet. A disc is the sure way.
 
 ### If the screen goes wrong
 
