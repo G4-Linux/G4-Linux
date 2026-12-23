@@ -26,8 +26,8 @@ convert "$W" -resize 1024x768! $T/w1024.png; convert "$W" -resize 800x600! $T/w8
 export HOME=$T/home
 V=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { V=$n; break; }; done
 E=$((V + 1)); while [ -e /tmp/.X11-unix/X$E ] || [ -e /tmp/.X$E-lock ]; do E=$((E + 1)); done
-Xvfb :$V -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 & XV=$!; sleep 1.5
-DISPLAY=:$V Xephyr :$E -screen 1024x768 -resizeable -nolisten tcp >$T/xephyr.log 2>&1 & XE=$!; sleep 2
+Xvfb :$V -screen 0 1280x1024x24 -nolisten tcp -noreset >/dev/null 2>&1 & XV=$!; sleep 1.5
+DISPLAY=:$V Xephyr :$E -screen 1024x768 -resizeable -nolisten tcp -noreset >$T/xephyr.log 2>&1 & XE=$!; sleep 2
 export DISPLAY=:$E
 $T/setroot $T/w1024.png
 $T/wm/g4-wm >/dev/null 2>&1 & PIDS+=($!); sleep 1

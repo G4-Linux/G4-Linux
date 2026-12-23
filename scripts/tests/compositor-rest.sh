@@ -18,7 +18,7 @@ gcc -O2 -o $T/xclicks scripts/tests/xclicks.c -lX11 || exit 2
 export HOME=$T/home
 D=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
 [ -z "$D" ] && { echo "no free display"; exit 2; }
-Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&1 & X=$!
+Xvfb :$D -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite >/dev/null 2>&1 & X=$!
 for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3; done
 export DISPLAY=:$D
 $T/xclicks window RestTest 300 200 300 200 >/dev/null & CW=$!; sleep 1

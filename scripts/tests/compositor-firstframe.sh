@@ -38,7 +38,7 @@ done
 export HOME=$T/home LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_A11Y=none
 unset DBUS_SESSION_BUS_ADDRESS
 D=; for n in $(seq 140 189); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
-Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&1 & X=$!; sleep 1; export DISPLAY=:$D
+Xvfb :$D -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite >/dev/null 2>&1 & X=$!; sleep 1; export DISPLAY=:$D
 $T/firstframes --wallpaper ff00ff
 $T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; sleep 1.5
 if [ -z "$NOCOMP" ]; then

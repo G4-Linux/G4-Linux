@@ -17,8 +17,8 @@ sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 V=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { V=$n; break; }; done
 E=$((V + 1)); while [ -e /tmp/.X11-unix/X$E ] || [ -e /tmp/.X$E-lock ]; do E=$((E + 1)); done
-Xvfb :$V -screen 0 2600x1100x24 -nolisten tcp >/dev/null 2>&1 & XV=$!; sleep 1.5
-DISPLAY=:$V Xephyr :$E -screen 2560x1024 -resizeable -nolisten tcp >$T/xephyr.log 2>&1 & XE=$!; sleep 2
+Xvfb :$V -screen 0 2600x1100x24 -nolisten tcp -noreset >/dev/null 2>&1 & XV=$!; sleep 1.5
+DISPLAY=:$V Xephyr :$E -screen 2560x1024 -resizeable -nolisten tcp -noreset >$T/xephyr.log 2>&1 & XE=$!; sleep 2
 export DISPLAY=:$E HOME=$T
 pass=0; fail=0
 ok() { echo "ok   $*"; pass=$((pass + 1)); }

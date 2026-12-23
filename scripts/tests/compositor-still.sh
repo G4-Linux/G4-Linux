@@ -16,7 +16,7 @@ sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 gcc -O2 -o $T/xclicks scripts/tests/xclicks.c -lX11 || exit 2
 export HOME=$T/home
-Xvfb -displayfd 3 -screen 0 1024x768x24 -nolisten tcp +extension Composite 3> $T/display >/dev/null 2>&1 & X=$!   # (it picks a free number itself)
+Xvfb -displayfd 3 -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite 3> $T/display >/dev/null 2>&1 & X=$!   # (it picks a free number itself)
 for k in $(seq 100); do [ -s $T/display ] && break; sleep 0.3; done
 D=$(cat $T/display); [ -n "$D" ] || { echo "   Xvfb didn't start"; exit 2; }
 export DISPLAY=:$D
