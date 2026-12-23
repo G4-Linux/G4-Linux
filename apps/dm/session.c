@@ -590,6 +590,8 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 		free(pam_env[i]);
 	}
 	free(pam_env);
+	if (libc_switch())       /* (after PAM's, so that nothing of an account's changes it) */
+		env_set(&env, &n, "GLIBC_TUNABLES", strchr(libc_switch(), '=') + 1);
 
 	/* The cookie's file: in XDG_RUNTIME_DIR (theirs alone, gone with the session),
 	 * or ~/.Xauthority where there's none. */

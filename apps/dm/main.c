@@ -421,7 +421,7 @@ static bool x_start(void)
 		signal(SIGUSR1, SIG_IGN);      /* so the X server tells us when it's ready */
 		stdio_to_log();
 		closefrom(3);
-		char *env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/", NULL};
+		char *env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/", libc_switch(), NULL};
 		execve(argv[0], argv, env);
 		dprintf(2, "g4-dm: can't start %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
@@ -554,6 +554,8 @@ static bool greeter_start(void)
 	env_set(&env, &n, "GIO_USE_VFS", "local");
 	env_set(&env, &n, "NO_AT_BRIDGE", "1");
 	locale_from_files(&env, &n);
+	if (libc_switch())
+		env_set(&env, &n, "GLIBC_TUNABLES", strchr(libc_switch(), '=') + 1);
 
 	/* A socket rather than WDM's pipe, so that g4-dm can say why a login was refused. */
 	int p[2];

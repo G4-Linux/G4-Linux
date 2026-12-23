@@ -289,6 +289,10 @@ settings() {
 		# the disc: "sysklogd failed to stop", in red, put the text in front of the shutdown screen.)
 		grep -q '^retry=' "$R/etc/rc.conf" ||
 			echo 'retry="TERM/20/KILL/5"   # G4 Linux: a service has 20 seconds to end' >> "$R/etc/rc.conf"
+		# (GLIBC_TUNABLES=glibc.cpu.hwcaps=-altivec, typed at the end of GRUB's "linux" line, hides AltiVec from the C
+		# library, should a Mac not start with it: init has it from there, but OpenRC keeps it from the services.)
+		grep -q '^rc_env_allow=' "$R/etc/rc.conf" ||
+			echo 'rc_env_allow="GLIBC_TUNABLES"   # G4 Linux: a switch of the C library, from the start-up menu' >> "$R/etc/rc.conf"
 	fi
 	mkdir -p "$R/etc/modules-load.d"
 	echo "# G4 Linux: pkcs8_key_parser is built into the kernel, not a module to load." > "$R/etc/modules-load.d/pkcs8.conf"

@@ -385,6 +385,18 @@ const char *env_get(char **env, size_t n, const char *key)
 	return NULL;
 }
 
+/* A switch of the C library from the start-up menu: GLIBC_TUNABLES=glibc.cpu.hwcaps=-altivec at the end
+ * of GRUB's "linux" line hides AltiVec from it, should a Mac not work with it. init passes it on to
+ * g4-dm, and g4-dm to the X server, the login window and the session, whose environments are otherwise
+ * made afresh. (Nobody but who starts the Mac can set it.) */
+char *libc_switch(void)
+{
+	for (char **e = environ; e && *e; e++)
+		if (!strncmp(*e, "GLIBC_TUNABLES=", 15))
+			return *e;
+	return NULL;
+}
+
 /* The language: LANG, LANGUAGE and LC_* from Gentoo's /etc/env.d/02locale, then
  * /etc/locale.conf where there is one. (PAM's pam_env usually gives the session the
  * same from /etc/profile.env; this is for the login window, and in case it doesn't.) */
