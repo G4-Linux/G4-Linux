@@ -21,6 +21,8 @@ endif
 
 SRC = main.c engine.c work.c clock.c stats.c json.c machine.c private.c report.c cpu.c vector.c vector-altivec.c memory.c copy.c libc.c kernel.c kernel-work.c altivec.c disk.c
 OBJ = $(SRC:.c=.o)
+# g4-bench-x, the same with the tests that need a display. It's a program of its own, so that g4-bench needs none.
+XOBJ = main.o engine-x.o work.o clock.o stats.o json.o machine.o private.o report.o altivec.o disk.o x.o gl.o
 
 all: g4-bench
 
@@ -36,6 +38,16 @@ vector-altivec.o: vector-altivec.c vector.h
 
 vector.o: vector.h
 
+graphics: g4-bench-x
+g4-bench-x: $(XOBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(XOBJ) -lXrender -lXext -lX11 -lGL -lm
+
+engine-x.o: engine.c bench.h work.h Makefile
+	$(CC) $(CFLAGS) $(WORK) -DGRAPHICS -pthread -c -o $@ $<
+
+x.o gl.o: %.o: %.c bench.h Makefile
+	$(CC) $(CFLAGS) $(WORK) -pthread -c -o $@ $<
+
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/g4linux/benchmark
 	install -m 755 g4-bench $(DESTDIR)$(PREFIX)/bin/g4-bench
@@ -45,6 +57,6 @@ check: all
 	tests/check.sh
 
 clean:
-	rm -f g4-bench $(OBJ)
+	rm -f g4-bench g4-bench-x $(OBJ) $(XOBJ)
 
-.PHONY: all install clean check
+.PHONY: all graphics install clean check

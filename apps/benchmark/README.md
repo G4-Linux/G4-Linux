@@ -83,6 +83,13 @@ a second processor. "The manual" is Motorola's MPC7450 User's Manual (rev. 3.1, 
   zram is the first swap, so that nothing is written to a disk.
 - `disk.*` uses one file without a name in `/var/tmp` (`--dir`), 48 MB in a quick run and 256 in a full one, never a device. In a live system there's no disk to test, and it says so.
 
+## Graphics: g4-bench-x
+
+`make graphics` builds a second program with the same commands, the same result file and other tests: `x.*` (the X server: rectangles, scrolling, pictures with and without shared
+memory, XRender's see-through pictures, scaling and letters) and `gl.*` (OpenGL 1.3, no shaders). It's apart so that g4-bench needs no display and no library for one.
+Every sample ends with a pixel read back, or `glFinish()`: asking is quick, the drawing is what takes time. Afterwards each kind of drawing is done once more from something
+known, and every pixel is compared. While it runs, a window stands in the middle of the screen; with the desktop's effects on, their part is in the numbers.
+
 ## Tests
 
 `make check`, or for another processor `BENCH=ppc/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short`. An emulator shows that the work is right. It never says how fast.
