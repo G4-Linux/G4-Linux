@@ -11,12 +11,12 @@ cd "$(dirname "$0")/../.." || exit 2
 OUT=; [ "${1:-}" = -o ] && { OUT=$2; mkdir -p "$OUT"; shift 2; }
 APPS=${*:-files mail books music notes}
 T=$(mktemp -d "$HOME/work/sidebar-glass.XXXXXX") || exit 2
-X=; WALL=; GREEN=; WM=; BUS=; APP=
+XS=; WALL=; GREEN=; WM=; BUS=; APP=
 cleanup() {
 	group_stop $APP $WM; comp_stop; kill $WALL $GREEN $BUS 2>/dev/null; sleep .3
 	# (Xvfb can miss the first signal, while it starts again after its last client: this waited for ever then)
-	for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$X" ] && kill "$X" 2>/dev/null || break; sleep .3; done
-	[ -n "$X" ] && kill -9 "$X" 2>/dev/null
+	for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$XS" ] && kill "$XS" 2>/dev/null || break; sleep .3; done
+	[ -n "$XS" ] && kill -9 "$XS" 2>/dev/null
 	wait 2>/dev/null; rm -rf --one-file-system "$T"
 }
 trap cleanup EXIT
@@ -40,7 +40,7 @@ export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_DATA_HOME="$T/home/.
 export XDG_DATA_DIRS="$T/share:$BR/usr/share:/usr/local/share:/usr/share" NO_AT_BRIDGE=1 GTK_OVERLAY_SCROLLING=0 LANG=C.UTF-8 GDK_BACKEND=x11
 printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = G4\ngtk-font-name = Inter 10\ngtk-enable-animations = false\n' > "$HOME/.config/gtk-3.0/settings.ini"
 for a in $APPS; do export "G4_$(echo "$a" | tr a-z A-Z)_NO_UNIQUE=1"; done
-exec 9> "$T/display"; Xvfb -displayfd 9 -noreset -screen 0 1024x768x24 -nolisten tcp +extension Composite > /dev/null 2>&1 & X=$!
+exec 9> "$T/display"; Xvfb -displayfd 9 -noreset -screen 0 1024x768x24 -nolisten tcp +extension Composite > /dev/null 2>&1 & XS=$!
 for _ in $(seq 50); do [ -s "$T/display" ] && break; sleep .2; done
 export DISPLAY=":$(cat "$T/display")"; [ "$DISPLAY" != ":" ] || { echo "no display"; exit 2; }
 dbus-daemon --session --nofork --print-address=8 8> "$T/bus" > /dev/null 2>&1 & BUS=$!
