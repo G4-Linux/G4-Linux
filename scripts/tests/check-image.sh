@@ -209,7 +209,7 @@ xf=$(ls "$IMG/var/db/pkg/xfce-base" "$IMG/var/db/pkg/x11-terms" 2>/dev/null | gr
 programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmware
           g4-shell g4-login g4-welcome fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
-          b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts g4-backup g4-backups"
+          b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts g4-backup g4-backups g4-bench"
 files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words"
 # Not part of G4 Linux: a build root that had it before mustn't bring it along.
 [ ! -e "$IMG/usr/bin/claude-g4" ] || bad "claude-g4 is on the image"

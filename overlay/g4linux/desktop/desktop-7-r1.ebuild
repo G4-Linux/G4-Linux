@@ -6,6 +6,7 @@
 # dialog is GTK's own (gtk+[cups]); System Settings has Printers & Scanners. Older printers'
 # drivers (Gutenprint, foo2zjs, HPLIP) aren't here yet. 13.5 MB installed, 2.6 MB of the
 # disc (forge/image.sh leaves out CUPS's test documents, manual and tools for driver makers).
+# desktop-7 also: Benchmark (g4linux/benchmark): g4-bench, in Terminal.
 # desktop-6 (later): Help Improve G4 Linux (g4linux/help) is on the disc, installed with
 # every Mac rather than from the App Store.
 # desktop-6: WebP pictures in Pictures, Photos and Files' previews (gdk-pixbuf's WebP
@@ -63,6 +64,7 @@ RDEPEND="
 	g4linux/diskutil
 	g4linux/backups
 	g4linux/activity
+	g4linux/benchmark
 	g4linux/polkit-agent
 	x11-themes/apple-cursor
 	media-fonts/inter

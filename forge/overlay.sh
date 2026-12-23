@@ -123,6 +123,7 @@ pack g4linux/settings "g4-settings-@PV@.tar.gz" "$ROOT/apps" settings keychain
 pack g4linux/keychain "g4-keychain-@PV@.tar.gz" "$ROOT/apps" keychain passwords
 pack g4linux/setup "g4-setup-@PV@.tar.gz" "$ROOT/apps" setup
 pack g4linux/activity "g4-activity-@PV@.tar.gz" "$ROOT/apps" activity
+pack g4linux/benchmark "g4-benchmark-@PV@.tar.gz" "$ROOT/apps" benchmark
 pack g4linux/archive "g4-archive-@PV@.tar.gz" "$ROOT/apps" archive
 pack g4linux/backups "g4-backups-@PV@.tar.gz" "$ROOT/apps" backups
 [ -z "$SUMS" ] || exit 0
