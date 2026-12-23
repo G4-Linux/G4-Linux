@@ -381,8 +381,11 @@ edition = open("/etc/g4linux-edition").read().strip() if __import__("os").path.e
 print(json.dumps({"model": model, "name": name, "version": osr.get("VERSION_ID", "").strip('"'),
                   "edition": edition, "answers": a, "report": open(report, errors="replace").read()}))
 PY
+	# (Sent is what the website gave a number: an answer without one, such as "it's at another address", isn't.)
 	if reply=$(curl -fsS --max-time 120 -H "Content-Type: application/json" --data-binary "@$work/report.json" "$base/report"); then
-		echo "Sent to G4 Linux: $(printf '%s' "$reply" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+		id=$(printf '%s' "$reply" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+		[ -n "$id" ] || { echo "G4 Linux's website didn't take it. Its address may be wrong: $base" >&2; exit 1; }
+		echo "Sent to G4 Linux: $id"
 	else
 		echo "Could not send it to G4 Linux's website. Is this Mac online?" >&2
 		exit 1
