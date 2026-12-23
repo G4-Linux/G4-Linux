@@ -62,6 +62,10 @@ What that can't show: a real G4's caches (the book follows the rules, not the ch
 processor, what a disk writes to memory by itself (all files were in memory), and pages beyond
 the kernel's own mapping (more than 1.25 GB; the routine that flushes those isn't changed).
 
+Not shown on a real G4 yet: no kernel with this patch has run on one. kernel-icache can tell there:
+on a PowerBook G4 (7447A) with the kernel before this patch it passes, and its control case,
+where nobody flushes, runs stale code in 154 lines of 512.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -2232,6 +2232,16 @@

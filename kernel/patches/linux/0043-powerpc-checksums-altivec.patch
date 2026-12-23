@@ -12,6 +12,9 @@ On a kernel for two processors (CONFIG_SMP) the old way stays, unless altivec_co
 command line: this has never run on a Mac with two processors, and the emulated one (qemu's
 mac99) has only one.
 
+Not shown on a real G4 yet, neither that it's right nor that it's faster: tested against plain C and
+the ordinary routines in QEMU (scripts/tests/kernel-copy), and in a kernel in an emulated Mac.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -439,7 +439,7 @@
