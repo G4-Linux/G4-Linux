@@ -487,17 +487,22 @@ static int open_console(void)
 /* init makes the console in front its own for each stage of the start-up, and the
  * kernel hangs that console up as the stage ends: what we opened goes dead, though the
  * console stays as we set it. Unnoticed, X's request for the screen reached us but our
- * answer got nowhere, and X waited for it for ever. Open it again. */
+ * answer got nowhere, and X waited for it for ever. Open it again. It sets the console back to
+ * whole lines, too: Esc was kept there until someone pressed Return, so it did nothing. */
 static void keep_console(void)
 {
 	int mode;
-	if (tty < 0 || ioctl(tty, KDGETMODE, &mode) == 0)
+	struct termios t;
+	if (tty < 0)
 		return;
-	close(tty);
-	tty = open_console();
-	struct termios t = saved;
-	t.c_lflag &= ~(ICANON | ECHO);
-	tcsetattr(tty, TCSANOW, &t);
+	if (ioctl(tty, KDGETMODE, &mode) != 0) {
+		close(tty);
+		tty = open_console();
+	}
+	if (tcgetattr(tty, &t) == 0 && (t.c_lflag & (ICANON | ECHO))) {
+		t.c_lflag &= ~(ICANON | ECHO);
+		tcsetattr(tty, TCSANOW, &t);
+	}
 }
 
 static int take_console(void)
