@@ -72,6 +72,9 @@ instructions.)
 0044-0045    accelerated compositing on big-endian: the right colours in the texture mapper and in
              the read-back to the UI process, and off by default for apps that don't choose. (With
              WebGL off, as here, it's off in any case.) Checked in emulation only.
+0047         scrolling the whole view moves no pixels in the window's process: the backing store's
+             rows are a ring, and only which one is the first changes.
+             WEBKIT_DISABLE_BACKING_STORE_RING=1 turns it off. Not measured on a G4 yet.
 (0042, update rectangles packed into a smaller bitmap, made no difference on a PowerBook and is not
 here; there is no 0029 or 0026 either, a diagnostic and a patch that is part of 0024.)
 

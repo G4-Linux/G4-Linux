@@ -1,0 +1,185 @@
+Scrolling the whole view no longer moves its pixels in the window's process (G4 Linux, on top of 0024).
+0024 moves the picture on the X server and, a second time, in the backing store, the window's own copy
+of it: 2.2 MB at every step. Now the backing store's rows are a ring: a scroll of the full height
+changes which row in memory is the first and leaves the rows where they are; the few columns beside the
+page that don't scroll, the scrollbar's, are put back in their place. Painting and updates are cut in
+two where they cross the end of the memory. And nothing is moved at all when the page sent the whole
+scrolled area anew. Other scrolls (a frame in a page, sideways, a device scale other than 1) are as
+before. WEBKIT_DISABLE_BACKING_STORE_RING=1 turns the ring off.
+Tested (the two functions alone against a plain model of the view, 5 times 20,000 random scrolls,
+updates and paints, and as many with the ring off, address and undefined behaviour sanitizers): the
+same pixels always.
+
+--- a/Source/WebKit/UIProcess/BackingStore.h
++++ b/Source/WebKit/UIProcess/BackingStore.h
+@@ -71,12 +71,21 @@ public:
+ 
+ private:
+     void scroll(const WebCore::IntRect&, const WebCore::IntSize&);
++#if USE(CAIRO)
++    int rowInMemory(int y) const { return y + m_firstRow < m_size.height() ? y + m_firstRow : y + m_firstRow - m_size.height(); }
++    bool scrollRows(const WebCore::IntRect&, int);
++#endif
+ 
+     WebCore::IntSize m_size;
+     float m_deviceScaleFactor { 1 };
+ #if PLATFORM(GTK) || USE(CAIRO)
+     RefPtr<cairo_surface_t> m_surface;
+     RefPtr<cairo_surface_t> m_scrollSurface;
++#if USE(CAIRO)
++    // The row of m_surface that holds the view's first one (G4 Linux): scrolling the whole view moves
++    // this and not the pixels. Always 0 with a device scale other than 1.
++    int m_firstRow { 0 };
++#endif
+     PAL::HysteresisActivity m_scrolledHysteresis;
+ #elif USE(SKIA)
+     sk_sp<SkSurface> m_surface;
+--- a/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
++++ b/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
+@@ -33,8 +33,12 @@
+ #include "UpdateInfo.h"
+ #include <WebCore/IntRect.h>
+ #include <WebCore/ShareableBitmap.h>
++#include <algorithm>
+ #include <cairo.h>
++#include <cstdlib>
+ #include <cstring>
++#include <utility>
++#include <wtf/Vector.h>
+ 
+ #if USE(CAIRO)
+ #include <WebCore/CairoUtilities.h>
+@@ -82,6 +86,24 @@ BackingStore::~BackingStore()
+ 
+ void BackingStore::paint(PlatformPaintContextPtr cr, const IntRect& rect)
+ {
++#if USE(CAIRO)
++    if (m_firstRow) {
++        // The rows from m_firstRow to the end of memory are the view's first ones, the others come after them.
++        int seam = m_size.height() - m_firstRow;
++        cairo_save(cr);
++        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
++        for (auto [part, y] : { std::pair { IntRect(0, 0, m_size.width(), seam), -m_firstRow }, std::pair { IntRect(0, seam, m_size.width(), m_firstRow), seam } }) {
++            part.intersect(rect);
++            if (part.isEmpty())
++                continue;
++            cairo_set_source_surface(cr, m_surface.get(), 0, y);
++            cairo_rectangle(cr, part.x(), part.y(), part.width(), part.height());
++            cairo_fill(cr);
++        }
++        cairo_restore(cr);
++        return;
++    }
++#endif
+     cairo_save(cr);
+     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+     cairo_set_source_surface(cr, m_surface.get(), 0, 0);
+@@ -105,6 +127,13 @@ void BackingStore::incorporateUpdate(UpdateInfo&& updateInfo)
+     ASSERT(bitmap->size() == updateSize);
+ #endif
+ 
++#if USE(CAIRO)
++    // Nothing to move where the page sent all of it anew (G4 Linux).
++    bool scrolledAreaIsNew = std::ranges::any_of(updateInfo.updateRects, [&](const auto& updateRect) {
++        return updateRect.contains(updateInfo.scrollRect);
++    });
++    if (!scrolledAreaIsNew)
++#endif
+     scroll(updateInfo.scrollRect, updateInfo.scrollOffset);
+ 
+     // Paint all update rects.
+@@ -120,7 +149,16 @@ void BackingStore::incorporateUpdate(UpdateInfo&& updateInfo)
+     for (const auto& updateRect : updateInfo.updateRects) {
+         IntRect srcRect = updateRect;
+         srcRect.move(-updateRectLocation.x(), -updateRectLocation.y());
+-        bitmap->paint(graphicsContext, m_deviceScaleFactor, updateRect.location(), srcRect);
++        if (!m_firstRow) {
++            bitmap->paint(graphicsContext, m_deviceScaleFactor, updateRect.location(), srcRect);
++            continue;
++        }
++        // The part above the seam, then the one below it (see paint()).
++        int above = std::clamp(m_size.height() - m_firstRow - updateRect.y(), 0, updateRect.height());
++        if (above)
++            bitmap->paint(graphicsContext, m_deviceScaleFactor, IntPoint(updateRect.x(), updateRect.y() + m_firstRow), IntRect(srcRect.x(), srcRect.y(), srcRect.width(), above));
++        if (above < updateRect.height())
++            bitmap->paint(graphicsContext, m_deviceScaleFactor, IntPoint(updateRect.x(), updateRect.y() + above + m_firstRow - m_size.height()), IntRect(srcRect.x(), srcRect.y() + above, srcRect.width(), srcRect.height() - above));
+     }
+ #elif USE(SKIA)
+     cairo_surface_flush(m_surface.get());
+@@ -144,6 +182,46 @@ void BackingStore::incorporateUpdate(UpdateInfo&& updateInfo)
+ #endif
+ }
+ 
++#if USE(CAIRO)
++// The whole height of the view scrolls: its rows stay where they are in memory and only the first one
++// is another (G4 Linux). Moving them all was 2.2 MB a step, about 11 ms on a 1 GHz G4. What doesn't
++// scroll beside them, the scrollbar's column, is put back in its place. The new rows hold old pixels
++// until the update's rectangles are drawn, as they do after a move.
++// WEBKIT_DISABLE_BACKING_STORE_RING=1 turns it off.
++bool BackingStore::scrollRows(const IntRect& scrollRect, int dy)
++{
++    static const bool disabled = !!getenv("WEBKIT_DISABLE_BACKING_STORE_RING");
++    int width = m_size.width(), height = m_size.height();
++    int left = scrollRect.x(), right = width - scrollRect.maxX();
++    if (disabled || scrollRect.y() || scrollRect.height() != height || left < 0 || right < 0 || left + right > width / 4)
++        return false;
++
++    auto* data = cairo_image_surface_get_data(m_surface.get());
++    size_t stride = cairo_image_surface_get_stride(m_surface.get());
++    size_t leftBytes = static_cast<size_t>(left) * 4, rightBytes = static_cast<size_t>(right) * 4;
++    size_t rightStart = static_cast<size_t>(scrollRect.maxX()) * 4, sideBytes = leftBytes + rightBytes;
++    Vector<uint8_t> sides(sideBytes * height);
++    auto* side = sides.mutableSpan().data();
++    if (sideBytes) {
++        for (int y = 0; y < height; ++y) {
++            auto* row = data + rowInMemory(y) * stride;
++            memcpy(side + y * sideBytes, row, leftBytes);
++            memcpy(side + y * sideBytes + leftBytes, row + rightStart, rightBytes);
++        }
++    }
++    m_firstRow = ((m_firstRow - dy) % height + height) % height;
++    if (sideBytes) {
++        for (int y = 0; y < height; ++y) {
++            auto* row = data + rowInMemory(y) * stride;
++            memcpy(row, side + y * sideBytes, leftBytes);
++            memcpy(row + rightStart, side + y * sideBytes + leftBytes, rightBytes);
++        }
++    }
++    cairo_surface_mark_dirty(m_surface.get());
++    return true;
++}
++#endif
++
+ void BackingStore::scroll(const IntRect& scrollRect, const IntSize& scrollOffset)
+ {
+     if (scrollOffset.isZero())
+@@ -160,13 +238,17 @@ void BackingStore::scroll(const IntRect& scrollRect, const IntSize& scrollOffset
+     // memory once instead of out to a scratch surface and back. (G4 Linux)
+     if (m_deviceScaleFactor == 1 && cairo_image_surface_get_format(m_surface.get()) == CAIRO_FORMAT_ARGB32) {
+         cairo_surface_flush(m_surface.get());
++        int dx = scrollOffset.width(), dy = scrollOffset.height();
++        if (!dx && scrollRows(scrollRect, dy)) {
++            m_scrolledHysteresis.impulse();
++            return;
++        }
+         auto* data = cairo_image_surface_get_data(m_surface.get());
+         int stride = cairo_image_surface_get_stride(m_surface.get());
+-        int dx = scrollOffset.width(), dy = scrollOffset.height();
+         size_t rowBytes = static_cast<size_t>(targetRect.width()) * 4;
+         auto moveRow = [&](int y) {
+-            memmove(data + static_cast<size_t>(y) * stride + targetRect.x() * 4,
+-                data + static_cast<size_t>(y - dy) * stride + (targetRect.x() - dx) * 4, rowBytes);
++            memmove(data + static_cast<size_t>(rowInMemory(y)) * stride + targetRect.x() * 4,
++                data + static_cast<size_t>(rowInMemory(y - dy)) * stride + (targetRect.x() - dx) * 4, rowBytes);
+         };
+         if (dy > 0) {
+             for (int y = targetRect.maxY() - 1; y >= targetRect.y(); --y)
+@@ -175,7 +257,7 @@ void BackingStore::scroll(const IntRect& scrollRect, const IntSize& scrollOffset
+             for (int y = targetRect.y(); y < targetRect.maxY(); ++y)
+                 moveRow(y);
+         }
+-        cairo_surface_mark_dirty_rectangle(m_surface.get(), targetRect.x(), targetRect.y(), targetRect.width(), targetRect.height());
++        cairo_surface_mark_dirty(m_surface.get());
+         m_scrolledHysteresis.impulse();
+         return;
+     }
