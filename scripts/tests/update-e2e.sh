@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Software Update, end to end: a copy of the public image plays an installed
 # G4 Linux one release behind, and a local web server plays GitHub's releases.
+# (From 27 on, only a Mac on the same year's line is updated in place: the stand-in is on V
+# itself, and the server has V's packages as its update 1, as the first update will.)
 # It passes when:
 #   1. g4-update checks update.json's signature, installs the release's package
 #      settings, brings the machine up to the release and reapplies its settings;
@@ -22,7 +24,7 @@ TB="$BR/tmp/update-test-binhosts"
 PORT=8099
 BASE="http://127.0.0.1:$PORT/releases"
 KEYHOME="$WORK/release-gnupg"
-PKG=app-misc/tmux                # the program taken off and brought back
+PKG=app-editors/nano              # the program taken off and brought back: one that is on the disc
 LOG="$ROOT/out/logs/update-e2e.log"
 : > "$LOG"
 pass=0; fail=0
@@ -50,7 +52,7 @@ done
 python3 - "$SRV/releases/latest/download/update.json" "$V" "$BASE" "$SRV/releases/download/packages-$V/Packages" <<'PY'
 import hashlib, json, sys
 out, v, base, index = sys.argv[1:]
-json.dump({"version": v, "binhost": f"{base}/download/packages-{v}",
+json.dump({"version": v, "revision": 0 if v.startswith("2026.") else 1, "binhost": f"{base}/download/packages-{v}",
            "repos": f"{base}/download/v{v}/repos-{v}.tar.xz", "notes": "A test release.",
            "indexes": {f"{base}/download/packages-{v}": hashlib.sha512(open(index, "rb").read()).hexdigest()}}, open(out, "w"))
 PY
@@ -62,13 +64,21 @@ cleanup() { kill "$server" 2>/dev/null; chroot_umount "$T"; sudo rm -rf "$TB" "$
 trap cleanup EXIT
 sleep 2
 
+# behind: the stand-in is one step behind what the server has.
+behind() {
+  case "$V" in
+  2026.*) sudo sed -i 's/^VERSION_ID=.*/VERSION_ID="2026.11.0"/' "$T/etc/os-release" ;;
+  *) sudo rm -f "$T/etc/g4linux/revision" ;;
+  esac
+}
 # ---- The machine: the public image, one release behind, without $PKG ----
 log "Making the stand-in machine in $T"
 sudo rsync -aHAX --delete "$WORK/image-root/" "$T/"
-sudo sed -i 's/^VERSION_ID=.*/VERSION_ID="2026.11.0"/' "$T/etc/os-release"
+behind
 chroot_mount "$T"
 run "emerge --unmerge --quiet $PKG"
 installed && bad "could not take $PKG off the machine"
+grep -q "Couldn't find '$PKG'" "$LOG" && bad "$PKG isn't on the disc: this test needs one that is"
 
 # ---- 1 and 2: the update ----
 log "Updating (emulated, so this takes a while)"
@@ -86,7 +96,7 @@ GNUPGHOME="$other" gpg --batch --pinentry-mode loopback --passphrase '' --quick-
 cp "$SRV/releases/latest/download/update.json.sig" "$SRV/real.sig"
 GNUPGHOME="$other" gpg --batch --yes --detach-sign --output "$SRV/releases/latest/download/update.json.sig" \
   "$SRV/releases/latest/download/update.json"
-sudo sed -i 's/^VERSION_ID=.*/VERSION_ID="2026.11.0"/' "$T/etc/os-release"
+behind
 run "G4_UPDATE_BASE=$BASE g4-update --check"; rc=$?
 [ $rc = 3 ] && ok "an update.json signed with another key is refused" || bad "a wrongly signed update.json gave exit $rc, not 3"
 mv "$SRV/real.sig" "$SRV/releases/latest/download/update.json.sig"
