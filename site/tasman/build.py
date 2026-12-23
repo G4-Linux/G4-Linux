@@ -421,6 +421,19 @@ class Site:
         return self.picture(name, alt, "(min-width: 1000px) 340px, (min-width: 640px) 44vw, 88vw", cls=cls, dots=label,
                             opens=label or plain(alt))
 
+    def film(self):
+        """The film: a still of it with a play button, which is a link. The page has no scripts and loads nothing of
+        anybody else's, so the film plays at its own address."""
+        s = self.c["film"]
+        return """<section class="band light" id="film">
+<div class="wrap">
+%s
+<a class="film rv" href="%s">%s<span class="play" aria-hidden="true"></span></a>
+<p class="ctas rv"><a class="more" href="%s">%s</a></p>
+</div>
+</section>
+""" % (self.head_block(s, minor=True), esc(s["at"]), self.picture(s["shot"], s["alt"], "auto", cls="still"), esc(s["at"]), esc(s["play"]))
+
     def one(self):
         s = self.c["one"]
         layers = "".join('<li class="rv"><span>%s</span>%s</li>' % (inline(t), inline(d)) for t, d in s["layers"])
@@ -722,7 +735,7 @@ class Site:
 """ % (side, title, opening, esc(c["contents"]), index, body.replace("</h2>\n", "</h2>\n<p class=\"key\">%s</p>\n" % inline(c["bars"]), 1)) + self.footer()
 
     def page(self):
-        parts = [self.head(), self.nav(), self.hero(), self.one(), self.minerale(), self.access(), self.speed(),
+        parts = [self.head(), self.nav(), self.hero(), self.film(), self.one(), self.minerale(), self.access(), self.speed(),
                  self.quicker(), self.apps_intro()]
         # The apps with a story of their own get a band each; the rest, grouped, share one.
         parts += [self.app(a, i) for i, a in enumerate(a for a in self.c["apps"] if a.get("main"))]

@@ -48,6 +48,15 @@
   "cta": "Download",
   "more": "See what's inside"
  },
+ "film": {
+  "eyebrow": "The film",
+  "title": "Introducing Tasman.",
+  "intro": "Six minutes about a laptop that was never broken, only left behind.",
+  "shot": "film",
+  "alt": "The end of the film: a PowerBook G4 open on a wooden desk, Aoraki at sunset on its screen, and the words Tasman, G4 Linux 27",
+  "play": "Watch it on YouTube",
+  "at": "https://www.youtube.com/watch?v=H1VouMoXgWs"
+ },
  "one": {
   "eyebrow": "One device",
   "title": "When you design for every computer, you design for none of them.",

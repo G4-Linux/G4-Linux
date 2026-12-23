@@ -151,6 +151,14 @@
   },
   "w": 800
  },
+ "film": {
+  "h": 540,
+  "light": {
+   "1x": "film-1x.jpg",
+   "2x": "film-2x.jpg"
+  },
+  "w": 960
+ },
  "icon-activity": {
   "h": 96,
   "light": {

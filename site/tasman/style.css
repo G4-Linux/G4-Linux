@@ -168,6 +168,25 @@ h1.page { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; }
 .hero-line { color: var(--ink-2); font-size: 21px; margin-top: 56px; }
 .ctas { margin-top: 28px; }
 
+/* The film's still, and the play button over it: a disc with a triangle made of borders. */
+.film { display: block; position: relative; max-width: 960px; margin: 56px auto 0; }
+.film img { display: block; width: 100%; height: auto; border-radius: 18px; }
+.film .play {
+	position: absolute; left: 50%; top: 50%; width: 88px; height: 88px; margin: -44px 0 0 -44px; border-radius: 50%;
+	background: rgba(255, 255, 255, 0.92);
+}
+.film .play::after {
+	content: ""; position: absolute; left: 35px; top: 26px; border: solid transparent; border-width: 18px 0 18px 28px;
+	border-left-color: #1d1d1f;
+}
+.film:hover .play { background: #fff; }
+.film + .ctas .more { margin-left: 0; }
+@media (max-width: 734px) {
+	.film img { border-radius: 12px; }
+	.film .play { width: 64px; height: 64px; margin: -32px 0 0 -32px; }
+	.film .play::after { left: 25px; top: 19px; border-width: 13px 0 13px 21px; }
+}
+
 /* Our own drawing of the aluminium PowerBook G4, front on: the silver lid, the black
  * surround of its 4:3 screen, the dark hinge, and the flat silver base. Gradients and
  * one small shadow; no logo. */
