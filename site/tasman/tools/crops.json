@@ -1,0 +1,632 @@
+{
+ "_help": "Each feature's own picture: a tight 16:10 crop of a 2x capture. from: the capture (out/site27/shots/raw/NAME-light.png and -dark.png, or out/site27/shots/detail/ for captures taken only for crops); box: x, y and width in its pixels (the height is 10/16 of the width). box null: not set yet (the page shows a placeholder). auto: autobox.py's, from the window's own place. light_only: it looks the same in both.",
+ "x-access-contrast": {
+  "from": "access-contrast",
+  "box": [
+   140,
+   150,
+   1180
+  ]
+ },
+ "x-access-keys": {
+  "from": "access-keys",
+  "box": [
+   424,
+   1036,
+   800
+  ]
+ },
+ "x-access-motion": {
+  "from": "access-pane",
+  "box": [
+   490,
+   304,
+   690
+  ]
+ },
+ "x-access-text": {
+  "from": "access-text",
+  "box": [
+   436,
+   214,
+   964
+  ]
+ },
+ "x-access-typing": {
+  "from": "access-typing",
+  "box": [
+   510,
+   240,
+   1040
+  ]
+ },
+ "x-access-zoom": {
+  "from": "access-zoom",
+  "box": [
+   0,
+   256,
+   2048
+  ]
+ },
+ "x-archive-sit": {
+  "from": "archive-sit",
+  "box": [
+   532,
+   506,
+   992
+  ],
+  "auto": true
+ },
+ "x-books-library": {
+  "from": "app-books",
+  "box": [
+   380,
+   100,
+   1100
+  ]
+ },
+ "x-browser-blocker": {
+  "from": "browser-blocker",
+  "box": [
+   1248,
+   440,
+   800
+  ]
+ },
+ "x-browser-lighter": {
+  "from": "browser-menu",
+  "box": [
+   1248,
+   484,
+   800
+  ]
+ },
+ "x-browser-reader": {
+  "from": "browser-reader",
+  "box": [
+   1030,
+   44,
+   1018
+  ]
+ },
+ "x-cal-week": {
+  "from": "app-calendar",
+  "box": [
+   919,
+   165,
+   1020
+  ]
+ },
+ "x-calc-14": {
+  "from": "calc-14",
+  "box": [
+   425,
+   360,
+   1310
+  ]
+ },
+ "x-console-search": {
+  "from": "console-search",
+  "box": [
+   395,
+   130,
+   1380
+  ]
+ },
+ "x-contacts-card": {
+  "from": "app-contacts",
+  "box": [
+   840,
+   30,
+   900
+  ]
+ },
+ "x-dict-entry": {
+  "from": "app-dictionary",
+  "box": [
+   460,
+   190,
+   1130
+  ]
+ },
+ "x-disk-burn": {
+  "from": "disk-burn",
+  "box": [
+   560,
+   282,
+   1040
+  ]
+ },
+ "x-files-quicklook": {
+  "from": "files-quicklook",
+  "box": [
+   0,
+   70,
+   2048
+  ]
+ },
+ "x-files-server": {
+  "from": "files-server",
+  "box": [
+   400,
+   312,
+   1242
+  ]
+ },
+ "x-files-tags": {
+  "from": "app-files",
+  "box": [
+   0,
+   720,
+   700
+  ]
+ },
+ "x-fonts-preview": {
+  "from": "app-fontbook",
+  "box": [
+   880,
+   204,
+   920
+  ]
+ },
+ "x-guide": {
+  "from": "app-guide",
+  "box": [
+   496,
+   84,
+   1310
+  ]
+ },
+ "x-help-see": {
+  "from": "app-help",
+  "box": [
+   0,
+   540,
+   1000
+  ]
+ },
+ "x-lathe": {
+  "from": "app-lathe",
+  "box": [
+   420,
+   70,
+   1228
+  ]
+ },
+ "x-mail-banner": {
+  "from": "mail-banner",
+  "box": [
+   1094,
+   0,
+   953
+  ],
+  "auto": true
+ },
+ "x-mail-invite": {
+  "from": "mail-invite",
+  "box": [
+   1066,
+   290,
+   940
+  ]
+ },
+ "x-mail-list": {
+  "from": "app-mail",
+  "box": [
+   0,
+   187,
+   1040
+  ]
+ },
+ "x-memos-wave": {
+  "from": "app-voicememos",
+  "box": [
+   520,
+   200,
+   1180
+  ]
+ },
+ "x-music-cd": {
+  "from": "music-cd",
+  "box": [
+   456,
+   208,
+   1100
+  ]
+ },
+ "x-music-covers": {
+  "from": "app-music",
+  "box": [
+   458,
+   110,
+   1400
+  ]
+ },
+ "x-music-visualiser": {
+  "from": "music-visualiser",
+  "box": [
+   456,
+   215,
+   1526
+  ]
+ },
+ "x-notes-checklist": {
+  "from": "app-notes",
+  "box": [
+   860,
+   80,
+   784
+  ]
+ },
+ "x-passwords-list": {
+  "from": "app-passwords",
+  "box": [
+   0,
+   40,
+   1100
+  ]
+ },
+ "x-photos-grid": {
+  "from": "app-photos",
+  "box": [
+   600,
+   0,
+   1300
+  ]
+ },
+ "x-photos-import": {
+  "from": "photos-import",
+  "box": [
+   0,
+   103,
+   2048
+  ],
+  "auto": true
+ },
+ "x-pictures-markup": {
+  "from": "app-pictures",
+  "box": [
+   0,
+   128,
+   1000
+  ]
+ },
+ "x-podcasts": {
+  "from": "app-podcasts",
+  "box": [
+   364,
+   0,
+   1100
+  ]
+ },
+ "x-reminders-list": {
+  "from": "app-reminders",
+  "box": [
+   0,
+   0,
+   1180
+  ]
+ },
+ "x-row-accents": {
+  "from": "accents",
+  "box": [
+   246,
+   126,
+   1550
+  ]
+ },
+ "x-row-convert": {
+  "from": "search-convert",
+  "box": [
+   296,
+   231,
+   1456
+  ]
+ },
+ "x-row-cube": {
+  "from": "cube",
+  "box": [
+   0,
+   128,
+   2048
+  ],
+  "auto": true
+ },
+ "x-row-folder": {
+  "from": "launchpad-folder",
+  "box": [
+   0,
+   90,
+   2048
+  ]
+ },
+ "x-row-genie": {
+  "from": "genie",
+  "box": [
+   0,
+   256,
+   2048
+  ],
+  "auto": true
+ },
+ "x-row-volume": {
+  "from": "volume",
+  "box": [
+   627,
+   952,
+   793
+  ],
+  "auto": true
+ },
+ "x-settings-desktop": {
+  "from": "app-settings",
+  "box": [
+   60,
+   150,
+   1440
+  ]
+ },
+ "x-stickies-float": {
+  "from": "app-stickies",
+  "box": [
+   0,
+   0,
+   940
+  ]
+ },
+ "x-store-g4": {
+  "from": "app-store",
+  "box": [
+   430,
+   560,
+   1170
+  ]
+ },
+ "x-store-updates": {
+  "from": "store-updates",
+  "box": [
+   480,
+   190,
+   1500
+  ]
+ },
+ "x-terminal-open": {
+  "from": "app-terminal",
+  "box": [
+   0,
+   0,
+   1506
+  ]
+ },
+ "x-text-window": {
+  "from": "app-text",
+  "box": [
+   0,
+   0,
+   1000
+  ]
+ },
+ "x-update-all": {
+  "from": "update-all",
+  "box": [
+   193,
+   50,
+   1493
+  ]
+ },
+ "x-update-inplace": {
+  "from": "update-inplace",
+  "box": [
+   246,
+   126,
+   1550
+  ]
+ },
+ "x-videos-altivec": {
+  "from": "videos-play",
+  "box": [
+   560,
+   316,
+   1040
+  ],
+  "within": [
+   176,
+   58,
+   1040
+  ]
+ },
+ "x-videos-dvd": {
+  "from": "videos-dvd",
+  "box": [
+   156,
+   196,
+   1734
+  ],
+  "auto": true
+ },
+ "x-videos-mpv": {
+  "from": "videos-play",
+  "box": [
+   560,
+   636,
+   928
+  ],
+  "within": [
+   176,
+   378,
+   928
+  ]
+ },
+ "x-wall-boot": {
+  "from": "boot",
+  "box": [
+   448,
+   418,
+   1152
+  ],
+  "light_only": true
+ },
+ "x-wall-corners": {
+  "from": "corners",
+  "box": [
+   388,
+   436,
+   1272
+  ]
+ },
+ "x-wall-installer": {
+  "from": "installer",
+  "box": [
+   124,
+   218,
+   1802
+  ]
+ },
+ "x-wall-lock": {
+  "from": "lock",
+  "box": [
+   574,
+   400,
+   900
+  ]
+ },
+ "x-wall-today": {
+  "from": "today",
+  "box": [
+   864,
+   384,
+   1184
+  ]
+ },
+ "x-wall-notify": {
+  "from": "notify",
+  "box": [
+   1094,
+   0,
+   953
+  ],
+  "auto": true
+ },
+ "x-wall-savers": {
+  "from": "savers",
+  "box": [
+   293,
+   191,
+   1459
+  ]
+ },
+ "x-wall-screenshot": {
+  "from": "screenshot",
+  "box": [
+   476,
+   851,
+   1096
+  ],
+  "auto": true
+ },
+ "x-wall-sheet": {
+  "from": "installer-sheet",
+  "box": [
+   503,
+   440,
+   1050
+  ]
+ },
+ "x-wall-snap": {
+  "from": "snap",
+  "box": [
+   0,
+   112,
+   2048
+  ],
+  "auto": true
+ },
+ "x-wall-spelling": {
+  "from": "spelling",
+  "box": [
+   860,
+   190,
+   1120
+  ]
+ },
+ "x-wall-stacks": {
+  "from": "stacks",
+  "box": [
+   556,
+   604,
+   1491
+  ],
+  "auto": true
+ },
+ "x-wall-switch": {
+  "from": "switch",
+  "box": [
+   464,
+   418,
+   1120
+  ],
+  "auto": true
+ },
+ "x-wall-tint": {
+  "from": "tint",
+  "box": [
+   782,
+   911,
+   1000
+  ]
+ },
+ "x-wall-welcome": {
+  "from": "welcome",
+  "box": [
+   384,
+   300,
+   1280
+  ],
+  "light_only": true
+ },
+ "x-wall-wobbly": {
+  "from": "wobbly",
+  "box": [
+   222,
+   252,
+   1753
+  ]
+ },
+ "x-backups": {
+  "from": "app-backups",
+  "box": [
+   0,
+   0,
+   1456
+  ]
+ },
+ "x-camera": {
+  "from": "app-camera",
+  "box": [
+   0,
+   236,
+   1284
+  ]
+ },
+ "x-scan": {
+  "from": "app-scan",
+  "box": [
+   400,
+   76,
+   1320
+  ]
+ },
+ "x-wall-sleep": {
+  "from": "settings-energy",
+  "box": null
+ },
+ "x-wall-shutdown": {
+  "from": "shutdown",
+  "box": [
+   448,
+   418,
+   1152
+  ],
+  "light_only": true
+ }
+}

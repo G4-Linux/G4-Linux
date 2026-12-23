@@ -1,0 +1,14 @@
+{
+ "bytes": 536641536,
+ "sha256": "7215696016d4703b3d34d533a3caeb0b61c4d7fea9749f68a2de3e1415ac4ce7",
+ "has": [
+  "backups",
+  "camera",
+  "scan",
+  "rage128",
+  "emac",
+  "pci",
+  "shutdown"
+ ],
+ "taken": "2026-12-24"
+}

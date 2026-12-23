@@ -1,0 +1,4 @@
+# Vercel gets only the finished page set (build.py makes public/) and this config.
+/*
+!/public
+!/vercel.json

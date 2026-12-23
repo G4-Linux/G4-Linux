@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 630" width="1200" height="630">
+<!-- What a shared link to the page shows (images.py share): the hero's words, and its PowerBook with the desktop on it. -->
+<defs>
+<linearGradient id="lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eceef0"/><stop offset="1" stop-color="#c6c9ce"/></linearGradient>
+<linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6e8eb"/><stop offset="1" stop-color="#b9bdc3"/></linearGradient>
+</defs>
+<image xlink:href="back.jpg" x="0" y="0" width="1200" height="630"/>
+<g font-family="Inter" fill="#ffffff">
+<text x="64" y="218" font-size="26" font-weight="500" fill-opacity=".86">G4 Linux 27 Tasman</text>
+<text x="60" y="316" font-size="92" font-weight="600" letter-spacing="-2.6">Minerale.</text>
+<text x="64" y="370" font-size="28" font-weight="500" fill-opacity=".92">The unified desktop,</text>
+<text x="64" y="406" font-size="28" font-weight="500" fill-opacity=".92">made for the G4.</text>
+</g>
+<rect x="552" y="86" width="592" height="452" rx="13" fill="url(#lid)"/>
+<rect x="562.5" y="96.500" width="571" height="431" rx="6" fill="#0b0b0d"/>
+<image xlink:href="screen.png" x="582" y="114" width="532" height="399"/>
+<path d="M611 538 h474 v3 a7 7 0 0 1 -7 7 h-460 a7 7 0 0 1 -7 -7 z" fill="#2a2b2f"/>
+<path d="M544 545 h608 v2 a11 11 0 0 1 -11 11 h-586 a11 11 0 0 1 -11 -11 z" fill="url(#base)"/>
+</svg>

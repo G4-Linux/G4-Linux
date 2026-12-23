@@ -1,0 +1,578 @@
+/* G4 Linux 27 Tasman: the launch page. One stylesheet, no scripts.
+ *
+ * Made to be smooth on a G4 as well as on a new machine:
+ * - only the bar stays put as the page scrolls, and nothing is translucent over the page;
+ * - no filter or backdrop-filter, and no shadows with a big blur on big things;
+ * - motion only on small text and tiles (opacity and a small move), only where the
+ *   browser has scroll-driven animations, and never with reduced motion asked for;
+ * - every picture has its size set, so nothing jumps as it loads. */
+
+@font-face {
+	font-family: "Inter Display";
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+	src: local("Inter SemiBold"), local("Inter-SemiBold"), url("fonts/inter-semibold.woff2") format("woff2");
+}
+
+:root {
+	--ink: #1d1d1f;
+	--ink-2: #6e6e73;
+	--ink-3: #86868b;
+	--paper: #ffffff;
+	--paper-2: #f5f5f7;
+	--line: #d2d2d7;
+	--night: #000000;
+	--night-2: #111113;
+	--night-3: #1c1c1e;
+	--moon: #f5f5f7;
+	--moon-2: #a1a1a6;
+	--link: #0066cc;
+	--link-night: #3b94ff;
+	--accent: #0a84ff;
+	--sea-1: #8fe3f0;
+	--sea-2: #3aa8ff;
+	--sea-3: #7a7dff;
+	--wrap: 980px;
+	--wide: 1080px;
+	--display: "Inter Display", "Inter", system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
+	--text: "Inter", system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+	margin: 0;
+	background: var(--paper);
+	color: var(--ink);
+	font-family: var(--text);
+	font-size: 17px;
+	line-height: 1.47;
+	letter-spacing: -0.01em;
+	-webkit-font-smoothing: antialiased;
+}
+
+img { max-width: 100%; height: auto; border: 0; }
+picture { display: block; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1, h2, h3, h4 { font-family: var(--display); font-weight: 600; margin: 0; }
+p { margin: 0; }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+strong { font-weight: 600; }
+
+/* In-page links land below the floating bar (44 px, its hairline, and a little air). */
+[id] { scroll-margin-top: 56px; }
+
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 22px; text-align: center; }
+.wide { max-width: var(--wide); margin: 0 auto; padding: 0 22px; }
+
+/* ------------------------------------------------------------ the bar on top */
+/* It floats, always in view: opaque white with a hairline under it, the same stuck or not.
+ * No translucency, blur or shadow: a G4 repaints a flat bar cheaply as the page scrolls. */
+
+.nav {
+	position: -webkit-sticky; position: sticky; top: 0; z-index: 50;
+	background: #fff; border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+}
+.nav-in {
+	max-width: var(--wrap); margin: 0 auto; padding: 0 22px; height: 44px;
+	display: flex; align-items: center; justify-content: space-between;
+}
+.brand { color: var(--ink); font-family: var(--display); font-weight: 600; font-size: 17px; display: flex; align-items: center; }
+.brand:hover { text-decoration: none; }
+.brand .mark { width: 31px; height: 17px; margin-right: 7px; }   /* (the mark is the name's "G4") */
+.nav ul { display: flex; }
+.nav li { margin: 0 14px; }
+.nav li a { color: var(--ink-2); font-size: 13px; }
+.nav li a:hover, .nav li a[aria-current] { color: var(--ink); text-decoration: none; }
+/* A page of its own, not a part of this one: set a little apart, and the one link that a phone's bar keeps. */
+.nav .page { border-left: 1px solid var(--line); padding-left: 28px; }
+
+.pill {
+	display: inline-block; background: var(--accent); color: #fff; border-radius: 980px;
+	padding: 11px 22px; font-size: 17px; line-height: 1.2; font-weight: 500;
+}
+.pill:hover { text-decoration: none; background: #2a95ff; }
+a.pill, .band a.pill, .nav a.pill { color: #fff; }
+.pill.small { padding: 4px 12px; font-size: 12px; }
+.pill.big { padding: 16px 32px; font-size: 19px; }
+.more { font-size: 19px; margin-left: 28px; }
+.more::after { content: " \203A"; }
+
+/* -------------------------------------------------------------------- bands */
+/* A true-white page throughout. (The pale grey is for tiles only.) */
+
+.band { padding: 128px 0; overflow: hidden; }
+/* Bands below the first screen are laid out and drawn only as they come near the window:
+ * a G4 otherwise lays out the whole 35,000-pixel page before it paints anything. (Each
+ * keeps its size once seen; the estimate only places the scroll bar before that. Not on
+ * phones, whose bands differ too much in height for one estimate to land links well.) */
+@media (min-width: 735px) { .band:not(.hero) { content-visibility: auto; contain-intrinsic-size: auto 1400px; } }
+.band.light, .band.grey { background: #fff; }
+
+.eyebrow { font-family: var(--display); font-weight: 600; font-size: 21px; color: var(--ink-2); margin-bottom: 10px; }
+
+h2 { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; color: var(--ink); }
+h2.minor { font-size: 36px; line-height: 1.12; }
+.intro {
+	font-size: 21px; line-height: 1.38; color: var(--ink-2); max-width: 700px; margin: 24px auto 0;
+	letter-spacing: -0.012em;
+}
+.intro strong { color: var(--ink); }
+
+/* Headlines in near-black. Pāua, the shell's green, teal, blue, indigo and violet,
+ * only on the signature moments: "Minerale.", the closing line and the numbers. Solid
+ * pāua blue first, for any browser that can't clip: never invisible text. A few short
+ * runs of text, drawn once: nothing animates. */
+.minerale, #download h2, .stats .big, .tile .stat, .cd-size span { color: #1667b5; }
+.minerale, #download h2 { display: table; margin-left: auto; margin-right: auto; }
+#download h2 { padding-bottom: 0.14em; margin-bottom: -0.14em; }   /* (its g and j reach below the line, where the colours would end) */
+.stats .big, .tile .stat { display: inline-block; }
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+	.minerale, #download h2, .stats .big, .tile .stat, .cd-size span {
+		background-image: linear-gradient(100deg, #2a9466 0%, #0e8a8a 22%, #1667b5 55%, #4b44b0 80%, #7a3fae 100%);
+		-webkit-background-clip: text; background-clip: text;
+		color: transparent; -webkit-text-fill-color: transparent;
+	}
+}
+
+.voice {
+	font-family: var(--display); font-weight: 600; font-size: 32px; line-height: 1.15;
+	letter-spacing: -0.015em; max-width: 760px; margin: 96px auto 0; color: var(--ink);
+}
+.fine { font-size: 14px; color: var(--ink-3); margin-top: 48px; }
+.fine + .fine { margin-top: 10px; }
+
+/* /releases: every release, one line each */
+h1.page { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; }
+.rels { list-style: none; margin: 56px auto 0; padding: 0; max-width: 640px; text-align: left; border-top: 1px solid var(--line); }
+.rels li { padding: 18px 0; border-bottom: 1px solid var(--line); overflow: hidden; scroll-margin-top: 60px; }
+.rels h3 { font-size: 19px; line-height: 1.35; }
+.rels p { font-size: 15px; color: var(--ink-3); margin: 3px 0 0; }
+.rels li:target h3 a { color: var(--ink); }
+
+/* --------------------------------------------------------------------- hero */
+
+.band.hero { padding: 80px 0 104px; text-align: center; background: var(--paper); }
+.hero .eyebrow { font-size: 19px; }
+.hero h1 { margin-top: 6px; }
+.minerale { font-size: 64px; line-height: 1.02; letter-spacing: -0.03em; padding-bottom: 0.06em; }
+.hero .sub {
+	display: block; padding: 0 16px; font-size: 32px; line-height: 1.12; color: var(--ink); margin-top: 8px; letter-spacing: -0.02em;
+	text-wrap: balance;
+}
+@media (max-width: 359px) { .hero .sub { font-size: 28px; } }
+.hero-line { color: var(--ink-2); font-size: 21px; margin-top: 56px; }
+.ctas { margin-top: 28px; }
+
+/* Our own drawing of the aluminium PowerBook G4, front on: the silver lid, the black
+ * surround of its 4:3 screen, the dark hinge, and the flat silver base. Gradients and
+ * one small shadow; no logo. */
+.powerbook { max-width: 980px; margin: 64px auto 0; padding: 0 22px; }
+.lid {
+	background: #d8dade;
+	border-radius: 16px 16px 5px 5px;
+	padding: 1.7% 1.8% 1.9%;
+	box-shadow: inset 0 0 0 1px #b7bac0, inset 0 2px 0 rgba(255, 255, 255, 0.7);
+}
+.screen {
+	background: #0b0b0d;
+	padding: 3% 3.2% 3.9%;
+	border-radius: 7px;
+	box-shadow: inset 0 0 0 1px #000;
+}
+.screen-shot img, .screen-shot { width: 100%; display: block; }
+.hinge {
+	height: 0; padding-bottom: 1.5%; margin: 0 10%;
+	background: #2a2b2f;
+	border-radius: 0 0 8px 8px;
+}
+.base {
+	height: 0; padding-bottom: 2.1%; margin: -0.4% -1.4% 0;
+	background: #d3d6da;
+	border-radius: 4px 4px 12px 12px;
+	box-shadow: inset 0 1px 0 #fff, 0 1px 0 #a3a7ad, 0 3px 0 rgba(0, 0, 0, 0.06);
+}
+
+/* ------------------------------------------- Light and Dark, under a picture */
+/* Two swatch dots, white and near-black, under each screenshot that has a Dark shot.
+ * A radio pair per picture (no script): picking the dark dot shows that picture's Dark
+ * shot, kept hidden (and so never fetched: it's lazy) until then. Without the swap,
+ * Light is what shows. */
+
+.band { --band: #ffffff; }
+.duo { position: relative; }
+.dot-in { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; overflow: hidden; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.shot-d, .duo .shot-d { display: none; }
+.dot-in.d:checked ~ .shot-l, .dot-in.d:checked ~ .lid .shot-l, .dot-in.d:checked ~ .pic .shot-l { display: none; }
+.dot-in.d:checked ~ .shot-d, .dot-in.d:checked ~ .lid .shot-d, .dot-in.d:checked ~ .pic .shot-d { display: block; }
+.dots { text-align: center; margin-top: 22px; line-height: 0; }
+.dot {
+	display: inline-block; width: 13px; height: 13px; margin: 0 5px; border-radius: 50%;
+	cursor: pointer; vertical-align: middle;
+}
+.dot-l { background: #ffffff; box-shadow: inset 0 0 0 1px #c7c7cc; }
+.dot-d { background: #1d1d1f; }
+/* the chosen one: a thin ring in our blue, 2 px out */
+.dot-in.l:checked ~ .dots .dot-l { box-shadow: inset 0 0 0 1px #c7c7cc, 0 0 0 2px var(--band, #fff), 0 0 0 3.5px #0b5ccf; }
+.dot-in.d:checked ~ .dots .dot-d { box-shadow: 0 0 0 2px var(--band, #fff), 0 0 0 3.5px #0b5ccf; }
+/* keys: a clear focus ring on the dot whose radio has the focus */
+.dot-in.l:focus ~ .dots .dot-l, .dot-in.d:focus ~ .dots .dot-d { outline: 2px solid #0b5ccf; outline-offset: 5px; }
+.dot-in.l:focus:not(:focus-visible) ~ .dots .dot-l, .dot-in.d:focus:not(:focus-visible) ~ .dots .dot-d { outline: none; }
+.powerbook .dots { margin-top: 30px; }
+
+/* --------------------------------------------------- one device, the layers */
+
+.layers { max-width: 720px; margin: 72px auto 0; text-align: left; counter-reset: layer; }
+.layers li {
+	display: flex; align-items: baseline; padding: 18px 0; border-top: 1px solid var(--line);
+	color: var(--ink-2); font-size: 17px;
+}
+.layers li:last-child { border-bottom: 1px solid var(--line); }
+.layers li span {
+	flex: 0 0 240px; font-family: var(--display); font-weight: 600; font-size: 21px; color: var(--ink);
+}
+
+/* ------------------------------------------------------------ the pictures */
+
+.desk-shot, .app-shot { margin: 72px auto 0; }
+.desk-shot img, .app-shot img, .row-shot img, .tile-shot img { display: block; margin: 0 auto; }
+.app-shot img, .row-shot img {
+	border-radius: 10px 10px 3px 3px;
+	box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 6px 12px rgba(0, 0, 0, 0.10);
+}
+.desk-shot img { border-radius: 6px; }
+
+.placeholder {
+	margin: 72px auto 0; max-width: 1024px; height: 0; padding-bottom: 50%; position: relative;
+	background: repeating-linear-gradient(135deg, rgba(128, 128, 128, 0.08) 0 14px, rgba(128, 128, 128, 0.14) 14px 28px);
+	border-radius: 12px;
+}
+.placeholder span { position: absolute; left: 0; right: 0; top: 46%; font-size: 13px; color: var(--ink-3); text-align: center; }
+.screen .placeholder { margin: 0; padding-bottom: 75%; border-radius: 0; }
+
+/* ---------------------------------------------------------------- feature rows */
+
+.rows { padding-top: 32px; }
+.row { display: flex; align-items: center; text-align: left; padding: 64px 0; }
+.row.flip { flex-direction: row-reverse; }
+.row-text { flex: 0 0 34%; padding: 0 40px 0 0; }
+.row.flip .row-text { padding: 0 0 0 40px; }
+.row-text h3 { font-size: 32px; line-height: 1.12; letter-spacing: -0.015em; }
+.row-text p:last-child { color: var(--ink-2); margin-top: 14px; font-size: 17px; }
+.row-pic { flex: 1 1 auto; min-width: 0; }
+.row-shot img { width: 100%; height: auto; }
+.row .placeholder { margin: 0; padding-bottom: 62%; }
+
+/* ---------------------------------------------------------------- tiles */
+
+.tiles { display: flex; flex-wrap: wrap; justify-content: center; margin: 64px -10px 0; text-align: left; }
+.tile {
+	flex: 1 1 280px; margin: 10px; padding: 32px 30px; border-radius: 20px;
+	background: var(--paper-2); color: var(--ink-2); max-width: 470px;
+}
+.tile, .wall li { --band: #f5f5f7; }
+.tile h3 { font-size: 21px; line-height: 1.2; color: var(--ink); margin-bottom: 8px; letter-spacing: -0.01em; }
+.tile .stat {
+	font-family: var(--display); font-weight: 600; font-size: 40px; line-height: 1.05; letter-spacing: -0.02em;
+	color: var(--accent); margin-bottom: 6px;
+}
+/* A feature's own picture: a tight crop, softly rounded and lifted, at the top of its tile. */
+.tile-shot, .wall-shot, .row-detail { display: block; margin: 0 0 22px; }
+.tile-shot img, .wall-shot img, .row-detail img {
+	display: block; width: 100%; height: auto; border-radius: 10px;
+	box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.10);
+}
+.duo .tile-shot, .duo .wall-shot, .duo .row-detail { margin-bottom: 0; }
+.tile .dots, .wall .dots, .row-text .dots { margin: 14px 0 18px; }
+.tile .placeholder, .wall .placeholder, .row-text .placeholder { padding-bottom: 62.5%; margin: 0 0 22px; border-radius: 10px; }
+.row-detail { margin-top: 28px; max-width: 360px; }
+.row-text .duo, .row-text .pic { max-width: 360px; }
+.row-text .duo .row-detail { margin-top: 28px; }
+
+/* ------------------------------------------------ small pictures open larger */
+/* A clear button lies over each small picture and opens the large one in a popover (build.py, enlarge()): no script. Both
+ * stay out of sight in a browser that doesn't know popovers. The large one is as big as it stays sharp: its own size, or
+ * twice that on a screen of one dot per pixel, and never more than the window. On a phone it keeps its own size, in a
+ * strip that a finger moves, and opens at the part that was tapped. (Sizes: .z1024x768 and so on, from build.py.) */
+
+.pic { position: relative; }
+.enl, .large, .large .b-d { display: none; }
+@supports selector(:popover-open) {
+	.enl {
+		display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; padding: 0;
+		border: 0; border-radius: 10px; background: none; cursor: zoom-in; -webkit-tap-highlight-color: transparent;
+	}
+	.enl.narrow { display: none; }
+	.enl:focus-visible { outline: 3px solid #0b5ccf; outline-offset: 3px; }
+	.enl::after {
+		content: ""; position: absolute; right: 8px; bottom: 8px; width: 30px; height: 30px; opacity: 0;
+		background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='15' cy='15' r='14.5' fill='%23fff' stroke='%23000' stroke-opacity='.14'/%3E%3Cpath d='M16.7 9.5h3.8v3.8M13.3 20.5H9.5v-3.8M20.2 9.8l-4.4 4.4M9.8 20.2l4.4-4.4' stroke='%231d1d1f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E") center / 100% 100%;
+	}
+	.enl:hover::after, .enl:focus-visible::after { opacity: 1; }
+	@media (hover: none) { .enl::after { opacity: 0.9; } }
+
+	.large {
+		position: fixed; top: 0; right: 0; bottom: 0; left: 0; margin: auto; width: fit-content; height: fit-content;
+		max-width: none; max-height: none; padding: 0; border: 0; background: none; color: var(--ink); overflow: visible; text-align: right;
+		--shown: min(var(--w) * var(--k, 1) * 1px, 100vw - 44px, (100dvh - 100px) * var(--w) / var(--h));
+	}
+	.large:popover-open { display: block; }
+	.large::backdrop { background: rgba(255, 255, 255, 0.97); }
+	.large img {
+		display: block; width: var(--shown); max-width: none; height: auto; border-radius: 6px;
+		box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12), 0 6px 12px rgba(0, 0, 0, 0.10);
+	}
+	/* (a window's top corners are round, 10 px at its own size) */
+	.large.win img { border-radius: calc(1000% / var(--w)) calc(1000% / var(--w)) 3px 3px / calc(1000% / var(--h)) calc(1000% / var(--h)) 3px 3px; }
+	/* (while one is open, the page behind it stays still, and a click there only shuts it) */
+	:root:has(.large:popover-open) { overflow: hidden; scrollbar-gutter: stable; cursor: zoom-out; }
+	body:has(.large:popover-open) { pointer-events: none; }
+	.large:popover-open { pointer-events: auto; }
+	.dot-in.d:checked ~ .large .b-l { display: none; }
+	.dot-in.d:checked ~ .large .b-d { display: block; }
+	.shut {
+		margin: 0 0 12px; padding: 0 18px; height: 40px; border: 0; border-radius: 20px; background: #e8e8ed; color: var(--ink);
+		font: 500 15px/40px var(--text); cursor: pointer;
+	}
+	.shut:hover { background: #dcdce1; }
+	.shut:focus-visible { outline: 3px solid #0b5ccf; outline-offset: 2px; }
+	/* (a click on the picture shuts it again) */
+	.shut::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; cursor: zoom-out; }
+
+	/* A screen of one dot per pixel: the 2x file is sharp at twice the size. */
+	@media (max-resolution: 1.2dppx) { .large { --k: 2; } }
+
+	@media (max-width: 734px) {
+		.enl.narrow { display: block; }
+		.large { width: 100vw; --k: 1; --shown: min(var(--w) * 1px, (100dvh - 110px) * var(--w) / var(--h)); }
+		.shut { margin-right: 14px; }
+		.shut::after { content: none; }
+		.pan { position: relative; display: flex; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: 2px 14px 20px; }
+		.pan picture { flex: none; margin: 0 auto; }
+		/* It opens at the part that was tapped: that place is snapped to as the strip first shows, and then let go. */
+		.pan::before { content: ""; position: absolute; top: 0; left: calc(14px + var(--at, 0) * var(--shown) / 10); width: 1px; height: 1px; scroll-snap-align: center; }
+		.large:popover-open .pan { animation: there 0.1s; }
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.enl::after { transition: opacity 0.15s; }
+		.large { opacity: 0; transform: scale(0.97); transition: opacity 0.16s ease-out, transform 0.16s ease-out; }
+		.large:popover-open { opacity: 1; transform: none; }
+		@starting-style { .large:popover-open { opacity: 0; transform: scale(0.97); } }
+	}
+}
+.at1 { --at: 1; } .at2 { --at: 2; } .at3 { --at: 3; } .at4 { --at: 4; } .at5 { --at: 5; }
+.at6 { --at: 6; } .at7 { --at: 7; } .at8 { --at: 8; } .at9 { --at: 9; } .at10 { --at: 10; }
+@keyframes there { from, to { scroll-snap-type: x mandatory; } }
+
+/* ------------------------------------------- the other apps, grouped, compact */
+
+.more-group { margin-top: 72px; text-align: left; }
+.more-group h3 { font-size: 28px; letter-spacing: -0.015em; color: var(--ink); margin-bottom: 8px; text-align: center; }
+.more-grid { display: flex; flex-wrap: wrap; justify-content: center; margin: 16px -10px 0; }
+.more-grid li {
+	--band: #f5f5f7; flex: 1 1 280px; max-width: 320px; margin: 10px; padding: 18px 18px 22px;
+	background: #f5f5f7; border-radius: 18px;
+}
+.more-shot { display: block; margin: 0 0 16px; }
+.more-shot img { display: block; width: 100%; height: auto; border-radius: 10px;
+	box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.10); }
+.duo .more-shot { margin-bottom: 0; }
+/* (an app with no picture yet: its icon, on the pictures' own 16:10) */
+.more-big { position: relative; height: 0; padding-bottom: 62.5%; border-radius: 10px; background: #fff; }
+.more-big .big-icon { position: absolute; left: 50%; top: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px; }
+.more-grid .dots { margin: 12px 0 14px; }
+.more-grid .placeholder { padding-bottom: 62.5%; margin: 0 0 16px; border-radius: 10px; }
+.more-name { display: flex; align-items: center; margin-bottom: 6px; }
+.more-icon { width: 40px; height: 40px; margin-right: 10px; flex: none; }
+.more-name h4 { font-size: 19px; color: var(--ink); letter-spacing: -0.01em; }
+.more-grid p { font-size: 15px; line-height: 1.45; color: var(--ink-2); }
+
+/* ------------------------------------------------------------ everything else */
+
+.wall { display: flex; flex-wrap: wrap; justify-content: center; margin: 56px -12px 0; text-align: left; }
+.wall li { flex: 1 1 260px; margin: 12px; padding: 26px 26px 28px; background: var(--paper-2); border-radius: 18px; }
+.wall h4 { font-size: 19px; line-height: 1.2; margin-bottom: 6px; }
+.wall p { color: var(--ink-2); font-size: 15px; line-height: 1.45; }
+@media (min-width: 900px) {
+	/* Rows of three: one card left over takes a row of its own, its words beside its picture. */
+	.wall li:last-child:nth-child(3n+1) { flex-basis: 100%; max-width: none; padding-bottom: 26px;
+		display: grid; grid-template-columns: 340px 1fr; column-gap: 36px; }
+	.wall li:last-child:nth-child(3n+1) .pic, .wall li:last-child:nth-child(3n+1) .placeholder { grid-row: 1 / 3; margin: 0; }
+	.wall li:last-child:nth-child(3n+1) .wall-shot { margin: 0; }
+	.wall li:last-child:nth-child(3n+1) h4 { grid-column: 2; align-self: end; font-size: 24px; }
+	.wall li:last-child:nth-child(3n+1) p { grid-column: 2; max-width: 26em; font-size: 17px; }
+}
+
+/* -------------------------------------------------------------------- speed */
+
+.stats { display: flex; flex-wrap: wrap; justify-content: center; margin: 72px -16px 0; }
+.stats li { flex: 1 1 200px; max-width: 280px; margin: 16px; text-align: center; color: var(--ink-2); font-size: 15px; }
+.stats sup, .tile sup { font-size: 10px; line-height: 0; }
+.stats sup a { color: var(--ink-3); }
+.stats .big {
+	font-family: var(--display); font-weight: 600; font-size: 64px; line-height: 1; letter-spacing: -0.035em;
+	margin-bottom: 12px; white-space: nowrap;
+}
+.notes { max-width: 760px; margin: 72px auto 0; text-align: left; font-size: 12px; color: var(--ink-3); counter-reset: n; }
+.notes li { margin-top: 6px; padding-left: 18px; position: relative; }
+.notes li::before { counter-increment: n; content: counter(n); position: absolute; left: 0; }
+
+/* (six: three across, and two on a phone) */
+.stats.six { max-width: 760px; margin: 56px auto 0; }
+.stats.six li p:last-child { text-wrap: balance; }
+.stats.six + .fine { margin-top: 56px; }
+
+/* -------------------------------------------------------------------- apps */
+
+.band.app { padding: 112px 0; }
+.app-icon { width: 96px; height: 96px; display: block; margin: 0 auto 20px; }
+.placeholder-icon { display: block; width: 96px; height: 96px; margin: 0 auto 20px; border-radius: 22px; background: var(--paper-2); }
+.app h2 { font-size: 56px; }
+.app-grid { display: flex; flex-wrap: wrap; justify-content: center; margin: 64px auto 0; max-width: 900px; }
+.app-grid li { width: 112px; margin: 8px 4px 18px; }
+.app-grid a { color: var(--ink); font-size: 13px; display: block; }
+.app-grid a:hover { text-decoration: none; color: var(--link); }
+.app-grid img, .app-grid .placeholder-icon { width: 64px; height: 64px; display: block; margin: 0 auto 8px; border-radius: 0; }
+.app-grid .placeholder-icon { border-radius: 15px; }
+/* (four across on a phone, where 112 px each leaves room for two) */
+@media (max-width: 480px) {
+	.app-grid { margin-top: 44px; }
+	.app-grid li { width: 25%; margin: 6px 0 12px; }
+	.app-grid a { font-size: 12px; line-height: 1.25; }
+	.app-grid img, .app-grid .placeholder-icon { width: 56px; height: 56px; }
+}
+
+/* ------------------------------------------------------------------ Tasman */
+
+.walls { display: flex; flex-wrap: wrap; justify-content: center; margin: 64px -8px 0; text-align: left; }
+.walls li { flex: 1 1 210px; max-width: 320px; margin: 8px; }
+.walls li.lead { flex-basis: 100%; max-width: none; }
+.wall-pic img { border-radius: 10px; display: block; width: 100%; }
+.walls .placeholder { margin: 0; padding-bottom: 75%; }
+.walls p { font-size: 13px; color: var(--ink-3); margin-top: 10px; }
+.walls p strong { display: block; color: var(--ink); font-size: 15px; font-weight: 500; }
+
+/* ------------------------------------------------------------- every G4 */
+
+.machines { display: flex; flex-wrap: wrap; justify-content: center; margin: 64px -12px 0; }
+.machines li { flex: 0 1 206px; margin: 24px 12px; }
+.machine { display: block; margin: 0 auto 18px; width: 100%; height: auto; max-width: 260px; }
+.machines h3 { font-size: 21px; }
+.machines .years { color: var(--ink-3); font-size: 14px; margin: 2px 0 8px; }
+.machines p { color: var(--ink-2); font-size: 15px; }
+
+/* --------------------------------------------------------------- the CD */
+
+.split { display: flex; align-items: center; text-align: left; }
+.split > div:first-child { flex: 1 1 50%; padding-right: 48px; }
+.split .intro { margin-left: 0; }
+.cd { flex: 0 0 380px; position: relative; text-align: center; }
+.cd-art { width: 360px; height: 360px; }
+.classic-art { width: 400px; height: 250px; max-width: 100%; }
+.cd-size { margin-top: 8px; color: var(--ink-2); font-size: 15px; }
+.cd-size span { display: block; font-family: var(--display); font-weight: 600; font-size: 56px; letter-spacing: -0.03em; line-height: 1.05; }
+.split h2 { margin-left: 0; }
+
+/* ---------------------------------------------------------- closing, footer */
+
+.closing { padding: 160px 0; }
+.closing h2 { font-size: 56px; }
+
+/* Starting a G4 from a stick or a disc: cards, the steps numbered. */
+.ways { display: flex; flex-wrap: wrap; justify-content: center; margin: 78px -10px 0; text-align: left; }
+.way-col { flex: 1 1 340px; max-width: 480px; display: flex; flex-direction: column; }
+.way { flex: 1 0 auto; margin: 10px; padding: 32px 32px 36px; background: var(--paper-2); border-radius: 18px; }
+.way h3 { font-size: 24px; line-height: 1.2; letter-spacing: -0.012em; }
+.way-line { color: var(--ink-3); font-size: 15px; margin-top: 6px; }
+.way ol { counter-reset: step; margin-top: 22px; }
+.way li { position: relative; padding-left: 34px; margin-top: 16px; color: var(--ink-2); font-size: 16px; line-height: 1.45; }
+.way li::before {
+	counter-increment: step; content: counter(step); position: absolute; left: 0; top: 0;
+	font-family: var(--display); font-weight: 600; font-size: 19px; line-height: 1.22; color: #1667b5;
+}
+.way li strong, .way p strong { color: var(--ink); }
+.way code {
+	display: block; width: -webkit-fit-content; width: fit-content; max-width: 100%; margin: 8px 0 2px; padding: 6px 12px; border-radius: 8px; background: #fff;
+	color: var(--ink); font-family: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.then p { margin-top: 12px; color: var(--ink-2); font-size: 16px; line-height: 1.45; }
+
+.foot { background: var(--paper-2); color: var(--ink-2); font-size: 12px; line-height: 1.5; padding: 48px 0 64px; }
+.foot .wrap { text-align: left; }
+.credits { display: flex; flex-wrap: wrap; margin: 0 -12px; }
+.credits div { flex: 1 1 220px; margin: 0 12px 24px; }
+.credits h4 { font-family: var(--text); font-size: 12px; font-weight: 600; color: var(--ink); margin-bottom: 6px; }
+.legal { border-top: 1px solid var(--line); padding-top: 18px; }
+.legal p { margin-top: 6px; }
+.legal .mark { width: 31px; height: 17px; display: block; margin-bottom: 10px; }
+
+/* --------------------------------------------------- larger and smaller screens */
+
+@media (min-width: 735px) {
+	.wall li { max-width: 296px; }
+	.minerale { font-size: 96px; }
+	.hero .sub { font-size: 40px; font-size: min(40px, 5.2vw); }
+	h2 { font-size: 56px; }
+	.app h2 { font-size: 64px; }
+}
+@media (min-width: 1069px) {
+	.minerale { font-size: 120px; }
+	.hero .sub { font-size: 48px; }
+	h2 { font-size: 64px; }
+	.app h2 { font-size: 72px; }
+	.closing h2 { font-size: 72px; }
+}
+@media (max-width: 734px) {
+	body { font-size: 16px; }
+	.band { padding: 80px 0; }
+	.nav li:not(.page) { display: none; }
+	.nav .page { border: 0; padding: 0; margin: 0 4px 0 auto; }
+	.nav-in nav { margin-left: auto; margin-right: 14px; }
+	.intro { font-size: 19px; }
+	.voice { font-size: 26px; margin-top: 64px; }
+	.row, .row.flip, .split { display: block; text-align: center; }
+	.row-text, .row.flip .row-text { padding: 0 0 28px; }
+	.split > div:first-child { padding: 0; }
+	.split .intro, .split h2 { margin-left: auto; }
+	.cd { margin-top: 48px; }
+	.cd-art { width: 260px; height: 260px; }
+	.layers li { display: block; }
+	.layers li span { display: block; margin-bottom: 4px; }
+	.stats .big { font-size: 52px; }
+	.stats.six { margin: 40px -8px 0; }
+	.stats.six li { flex-basis: 120px; margin: 12px 8px; }
+	.stats.six .big { font-size: 44px; }
+	.more { display: block; margin: 20px 0 0; }
+	.machines li { flex-basis: 150px; }
+}
+
+/* ------------------------------------------------------------------ motion */
+/* The first screen is drawn at once, still (a G4 paints it sooner). Text and tiles further
+ * down rise into place as they come into view, where the browser can do that without a
+ * script. Small things only, and none of it with reduced motion asked for. */
+
+@media (prefers-reduced-motion: no-preference) {
+	@supports (animation-timeline: view()) {
+		.rv {
+			animation: rise linear both;
+			animation-timeline: view();
+			animation-range: entry 0% entry 60%;
+		}
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	/* The Dark shot fades in when its dot is picked: opacity, on the one picture only. */
+	.dot-in.d:checked ~ .shot-d img, .dot-in.d:checked ~ .lid .shot-d img, .dot-in.d:checked ~ .pic .shot-d img {
+		animation: fade 0.3s ease-out both;
+	}
+}
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rise {
+	from { opacity: 0; transform: translateY(28px); }
+	to { opacity: 1; transform: none; }
+}

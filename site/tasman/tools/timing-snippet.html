@@ -1,0 +1,33 @@
+<style>.nosticky .nav{position:static}
+.noshadow *{box-shadow:none!important}
+.nomotion .rv,.nomotion .rv *{animation:none!important;opacity:1!important;transform:none!important}
+.noradius *{border-radius:0!important}</style>
+<script>
+/* site-test only (never on the site): paint and load times, then a scroll of the whole page,
+   one step a frame; the result as the title (wkjs) and as a request the server logs. */
+(function () {
+var q = location.search, d = document.documentElement;
+["nosticky", "noshadow", "nomotion", "noradius"].forEach(function (c) { if (q.indexOf(c) >= 0) d.className += " " + c; });
+function send(s) { s += " " + q; document.title = "RESULT " + s; new Image().src = "/r?" + encodeURIComponent(s) + "&" + Date.now(); }
+addEventListener("load", function () { setTimeout(function () {
+	var n = performance.getEntriesByType("navigation")[0] || {}, p = {};
+	performance.getEntriesByType("paint").forEach(function (e) { p[e.name] = Math.round(e.startTime); });
+	var r = "load fp=" + (p["first-paint"] || "-") + " fcp=" + (p["first-contentful-paint"] || "-") +
+		" resp=" + Math.round(n.responseEnd || 0) + " dcl=" + Math.round(n.domContentLoadedEventEnd || 0) +
+		" load=" + Math.round(n.loadEventEnd || 0) + " h=" + d.scrollHeight +
+		" scrolltimeline=" + (window.CSS && CSS.supports && CSS.supports("animation-timeline: view()") ? 1 : 0);
+	if (q.indexOf("scroll") < 0) { send(r); return; }
+	var step = +((q.match(/step=(\d+)/) || [])[1] || 24), t = [], last = 0, k = 0, H = d.scrollHeight - innerHeight, y = 0;
+	function f(ts) { if (last && k > 3) t.push(ts - last); last = ts; k++; y += step; scrollTo(0, y); if (y < H) requestAnimationFrame(f); else done(); }
+	function done() {
+		t.sort(function (a, b) { return a - b; });
+		var c = t.length, s = 0; t.forEach(function (x) { s += x; });
+		var P = function (x) { return t[Math.min(c - 1, Math.floor(x * c))].toFixed(1); };
+		send(r + " | scroll step=" + step + " frames=" + c + " mean=" + (s / c).toFixed(1) + " p50=" + P(.5) + " p95=" + P(.95) +
+			" max=" + t[c - 1].toFixed(0) + " over33=" + t.filter(function (x) { return x > 33.4; }).length +
+			" over50=" + t.filter(function (x) { return x > 50; }).length + " secs=" + (s / 1000).toFixed(1));
+	}
+	setTimeout(function () { requestAnimationFrame(f); }, 1000);
+}, 300); });
+})();
+</script>

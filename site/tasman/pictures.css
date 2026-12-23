@@ -1,0 +1,24 @@
+/* The Pictures page: photographers, licences, originals. Light and dark, phone and desktop. */
+:root{--ink:#1d1d1f;--soft:#5f5f66;--paper:#fff;--line:#d9d9de;--link:#0a5cb8}
+body{margin:0;font:17px/1.55 Inter,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--paper)}
+main{max-width:860px;margin:0 auto;padding:40px 22px 80px}
+h1{font-size:40px;line-height:1.15;margin:0 0 14px}
+h2{font-size:24px;line-height:1.25;margin:44px 0 10px}
+p{margin:0 0 14px}
+a{color:var(--link)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:11px 16px 11px 0;border-bottom:1px solid var(--line)}
+th{color:var(--soft);font-weight:600}
+td:nth-child(3),td:nth-child(4){white-space:nowrap}
+@media (max-width:640px){
+h1{font-size:32px}
+thead{display:none}
+table,tbody,tr,td{display:block}
+tr{padding:14px 0;border-bottom:1px solid var(--line)}
+td{border:0;padding:1px 0}
+td:first-child{font-weight:600;font-size:17px;padding-bottom:4px}
+td:nth-child(n+2)::before{content:attr(data-h) ": ";color:var(--soft)}
+}
+@media (prefers-color-scheme:dark){
+:root{--ink:#f2f2f4;--soft:#a5a5ad;--paper:#161618;--line:#3a3a3f;--link:#7ab8ff}
+}

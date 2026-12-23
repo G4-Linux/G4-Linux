@@ -1,0 +1,8 @@
+{
+ "_": "What opens on a click, where it isn't the whole capture (images.py large()): [x, y, w, h] in the capture's own pixels.",
+ "installer": [128, 172, 1792, 1212],
+ "installer-sheet": [128, 172, 1792, 1212],
+ "savers": [256, 150, 1536, 1000],
+ "lock": [324, 160, 1400, 1050],
+ "screenshot": [296, 240, 1456, 1230]
+}

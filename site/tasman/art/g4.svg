@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24">
+<!-- G4 Linux's mark, made by branding/art/make-mark.py from mark.svg: change it there. -->
+<defs><linearGradient id="paua" gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="44" y2="18"><stop offset="0" stop-color="#1fc1a0"/><stop offset="0.5" stop-color="#1e8fe8"/><stop offset="1" stop-color="#7c5ce8"/></linearGradient></defs>
+<path fill="url(#paua)" d="M19.96 7.2A8 8 0 0 0 12 0H8A8 8 0 0 0 0 8V16A8 8 0 0 0 8 24H12A8 8 0 0 0 20 16V11.2H10.4V15.6H15V16A3 3 0 0 1 12 19H8A3 3 0 0 1 5 16V8A3 3 0 0 1 8 5H12A3 3 0 0 1 14.891 7.2ZM35.2 0H41V14.2H44V19H41V24H36V19H24V14.9ZM36 6.425L30.156 14.2H36Z"/>
+</svg>

@@ -1,0 +1,6 @@
+# Made by build.py
+/public/
+/live/
+# The link to the preview's own Vercel project (never the live site's)
+.vercel
+.env*

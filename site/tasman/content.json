@@ -1,0 +1,1320 @@
+{
+ "_help": "The words of the G4 Linux 27 Tasman launch page. NZ English; positive and plain; one idea per band. **bold**, *italic* and [text](href) work. Pictures are named here and made by tools/images.py (img/manifest.json). Never name the company whose machines these are.",
+ "project": "https://github.com/G4-Linux/G4-Linux",
+ "meta": {
+  "title": "G4 Linux 27 Tasman, with Minerale",
+  "description": "Minerale: the unified desktop, made for the G4. G4 Linux 27 Tasman is a free Linux for PowerBook G4, iBook G4 and the other PowerPC G4 computers.",
+  "share_alt": "The Minerale desktop on a drawing of a PowerBook G4, with Aoraki at sunset behind it"
+ },
+ "nav": {
+  "brand": "Linux",
+  "links": [
+   [
+    "minerale",
+    "Minerale"
+   ],
+   [
+    "speed",
+    "Speed"
+   ],
+   [
+    "apps",
+    "Apps"
+   ],
+   [
+    "tasman",
+    "Tasman"
+   ],
+   [
+    "every",
+    "The G4"
+   ]
+  ],
+  "pages": [
+   [
+    "/technical",
+    "Technical"
+   ]
+  ],
+  "cta": "Download"
+ },
+ "hero": {
+  "eyebrow": "G4 Linux 27 Tasman",
+  "title": "Minerale.",
+  "sub": "The unified desktop, made for the G4.",
+  "shot": "desktop-hero",
+  "alt": "The Minerale desktop on a PowerBook G4: the menu bar, the Dock, and Aoraki at sunset as the wallpaper",
+  "line": "Made for one thing only: the G4.",
+  "cta": "Download",
+  "more": "See what's inside"
+ },
+ "one": {
+  "eyebrow": "One device",
+  "title": "When you design for every computer, you design for none of them.",
+  "intro": "G4 Linux is made for one family of machines, and nothing else. So every layer, from the kernel to the Dock, is **made to work as one**: tuned for the G4 processor and its vector unit, and for the graphics, sound and start-up of the computers built around it.",
+  "layers_label": "The layers of G4 Linux, from the apps down to the kernel",
+  "layers": [
+   [
+    "Apps",
+    "{Apps}, all our own, on one toolkit."
+   ],
+   [
+    "Menu bar and Dock",
+    "Each app's menus at the top of the screen; the Dock below."
+   ],
+   [
+    "Compositor",
+    "Shadows, the Genie and the cube, in OpenGL 1.x for the G4's chips."
+   ],
+   [
+    "Window manager",
+    "Frames, sheets, snapping and workspaces, drawn with the same care."
+   ],
+   [
+    "Graphics, sound and power",
+    "Drivers fixed for the G4's byte order and its sound chips, and for the PowerBook's battery and keys."
+   ],
+   [
+    "The kernel",
+    "Linux, built for the G4 and its vector unit, AltiVec."
+   ]
+  ],
+  "voice": "It isn't new hardware. It's hardware, finally understood."
+ },
+ "minerale": {
+  "eyebrow": "Minerale",
+  "title": "One toolkit. One look. One purpose.",
+  "intro": "Minerale is G4 Linux's own desktop: the window manager, the compositor, the menu bar and the Dock, the login, the lock screen, notifications and every prompt. All of it drawn by us, in one style, for one kind of machine. Its name is Italian for *mineral*, as in *acqua minerale*.",
+  "shot": "desktop-windows",
+  "alt": "Minerale with Files, Music and Notes open",
+  "rows": [
+   {
+    "id": "menubar",
+    "title": "The menu bar",
+    "text": "The menus of the app in front sit at the top of the screen, where your hand already knows to find them. Wi-Fi, sound, the battery and the clock keep quietly to the right.",
+    "shot": "menubar",
+    "alt": "The menu bar with Files' File menu open",
+    "detail": "x-row-volume",
+    "detail_alt": "The volume overlay over the desktop"
+   },
+   {
+    "id": "dock",
+    "title": "The Dock",
+    "text": "Your apps, folders and the Trash, with the Genie when a window goes down into it. At 30 frames a second on a 2003 GeForce FX.",
+    "shot": "dock",
+    "alt": "The Dock, magnified under the pointer",
+    "detail": "x-row-genie",
+    "detail_alt": "A window going down into the Dock with the Genie"
+   },
+   {
+    "id": "launchpad",
+    "title": "Launchpad",
+    "text": "A full-screen grid of every app you have, with pages and folders. It fades in over your desktop, drawn once and moved by the graphics chip.",
+    "shot": "launchpad",
+    "alt": "Launchpad, showing every app",
+    "detail": "x-row-folder",
+    "detail_alt": "A folder open in Launchpad"
+   },
+   {
+    "id": "search",
+    "title": "Search",
+    "text": "Apps, files, settings, a word's meaning, a quick sum or a conversion, as you type. No indexer running at night: it simply looks.",
+    "shot": "search",
+    "alt": "Search, finding apps, files and a definition",
+    "detail": "x-row-convert",
+    "detail_alt": "Search converting a measurement as you type"
+   },
+   {
+    "id": "allwindows",
+    "title": "All Windows and the cube",
+    "text": "With Desktop Effects on, see all your windows side by side, with your desktops along the top. Move to the next desktop and the screen turns, like a cube.",
+    "shot": "allwindows",
+    "alt": "All Windows, with the desktops bar along the top",
+    "detail": "x-row-cube",
+    "detail_alt": "The desktops turning like a cube"
+   },
+   {
+    "id": "appearance",
+    "title": "Light and Dark",
+    "text": "Choose Light, Dark or Auto, which follows the sun, and one of eight accent colours. Every app changes at once, without starting again, and your folders take the colour too.",
+    "shot": "appearance",
+    "alt": "One Files window, its left half in Light and its right half in Dark",
+    "detail": "x-row-accents",
+    "detail_alt": "The accent colours in the Appearance settings"
+   }
+  ],
+  "wall_title": "And everything else, made to match.",
+  "wall": [
+   {
+    "title": "Stacks",
+    "text": "Downloads and Documents fan out from the Dock, or open as a grid.",
+    "shot": "x-wall-stacks",
+    "alt": "The Documents folder open above the Dock, as a fan"
+   },
+   {
+    "title": "Notifications and Today",
+    "text": "Banners at the top right, and the day's list a click away, with the calendar, weather and world clock.",
+    "shot": "x-wall-today",
+    "alt": "The panel at the right of the screen: the date, and a sunny day in Nelson"
+   },
+   {
+    "title": "Screenshots and recording",
+    "text": "The whole screen, a part of it or one window. Record the screen too, with your voice.",
+    "shot": "x-wall-screenshot",
+    "alt": "The screenshot toolbar"
+   },
+   {
+    "title": "The lock screen",
+    "text": "Your picture over your wallpaper, softly blurred, asking only for your password.",
+    "shot": "x-wall-lock",
+    "alt": "The lock screen"
+   },
+   {
+    "title": "Prompts as sheets",
+    "text": "When an app has a question, or needs your password, it slides out of its own window.",
+    "shot": "x-wall-sheet",
+    "alt": "A question sliding out of its own window as a sheet: the installer, asking before it erases a disk"
+   },
+   {
+    "title": "Snapping",
+    "text": "Drag a window to an edge to fill half the screen, or seventy and thirty.",
+    "shot": "x-wall-snap",
+    "alt": "A window snapping to half the screen"
+   },
+   {
+    "title": "Screensavers",
+    "text": "Aurora, Southern Cross and Glass G4: written for the G4's graphics, at 30 frames a second.",
+    "shot": "x-wall-savers",
+    "alt": "The Aurora screensaver, tried in a window"
+   },
+   {
+    "title": "The welcome",
+    "text": "A short film and a few kind questions the first time you start.",
+    "shot": "x-wall-welcome",
+    "alt": "The welcome film's title: the G4, Tasman and Minerale"
+   },
+   {
+    "title": "The installer",
+    "text": "Partitions the disk, copies G4 Linux and sets it up, with a true percentage as it goes.",
+    "shot": "x-wall-installer",
+    "alt": "The installer copying G4 Linux, with its percentage"
+   },
+   {
+    "title": "Switching and Force Quit",
+    "text": "Command-Tab between apps; Force Quit from the menu bar when one won't listen.",
+    "shot": "x-wall-switch",
+    "alt": "The app switcher"
+   },
+   {
+    "title": "Hot corners",
+    "text": "Point to a corner of the screen for the desktop, Launchpad or, with Desktop Effects on, All Windows.",
+    "shot": "x-wall-corners",
+    "alt": "The Hot Corners settings"
+   },
+   {
+    "title": "Wobbly windows",
+    "text": "If you like: a window sways gently as you drag it, and settles when you let go.",
+    "shot": "x-wall-wobbly",
+    "alt": "A window swaying as it's dragged"
+   },
+   {
+    "title": "Spelling, as you type",
+    "text": "In Mail, Notes, Calendar and more. New Zealand's words are in it, te reo Māori and all.",
+    "shot": "x-wall-spelling",
+    "alt": "A misspelt word underlined in red in Notes, with its suggestions"
+   },
+   {
+    "title": "Icons in your colour",
+    "text": "Every icon is drawn by us. If you like, tint them all with your accent colour.",
+    "shot": "x-wall-tint",
+    "alt": "The Dock with every icon tinted purple"
+   },
+   {
+    "title": "From the first moment",
+    "text": "The start-up screen fills the G4 with the colour you chose, then hands over to your desktop.",
+    "shot": "x-wall-boot",
+    "alt": "The start-up screen: the G4, filling with colour, over the words Tasman 27"
+   }
+  ]
+ },
+ "access": {
+  "eyebrow": "Accessibility",
+  "title": "Bigger, clearer, calmer.",
+  "intro": "Set the desktop to suit your eyes and your hands, in one pane of System Settings. Every change shows at once. There's no screen reader yet.",
+  "points": [
+   {
+    "title": "Larger text",
+    "text": "Up to twice the size, in the apps, the menus and the Dock's labels. The menu bar grows to fit.",
+    "shot": "x-access-text",
+    "alt": "The Accessibility settings, with larger text chosen"
+   },
+   {
+    "title": "Zoom",
+    "text": "Hold Control and scroll: what's round your pointer is shown larger, up to eight times, across half the screen.",
+    "shot": "x-access-zoom",
+    "alt": "A strip across the bottom of the screen showing what's round the pointer, larger"
+   },
+   {
+    "title": "Stronger lines",
+    "text": "Increase contrast draws clear edges round every button and field. Make the pointer bigger, too.",
+    "shot": "x-access-contrast",
+    "alt": "Reminders with increased contrast"
+   },
+   {
+    "title": "Less movement",
+    "text": "Reduce motion turns off the Genie, the cube and everything else that swoops.",
+    "shot": "x-access-motion",
+    "alt": "The Reduce motion setting"
+   },
+   {
+    "title": "No pointer needed",
+    "text": "Reach the menu bar, the Dock, every button and the log-in window from the keyboard. A clear ring shows where you are.",
+    "shot": "x-access-keys",
+    "alt": "A ring round the Dock's icon that the keyboard is on, with its name"
+   },
+   {
+    "title": "Keys at your pace",
+    "text": "Sticky, slow and bounce keys, and the pointer moved by the number keys. Hold Control as you click for a right click, with the trackpad or any mouse.",
+    "shot": "x-access-typing",
+    "alt": "The settings for sticky, slow and bounce keys"
+   }
+  ]
+ },
+ "speed": {
+  "eyebrow": "Speed",
+  "title": "Every pixel, every frame, considered.",
+  "intro": "We worked on the graphics driver so that something as simple as the Dock could feel effortless. Then we measured it, on the slowest G4 laptop we have: a 1 GHz 12-inch PowerBook from 2003.",
+  "stats": [
+   {
+    "stat": "30 fps",
+    "text": "The Dock, the Genie, All Windows and Launchpad, on a GeForce FX Go5200.^1"
+   },
+   {
+    "stat": "0",
+    "text": "Windows drawn while nothing is happening. At rest, Minerale rests.^2"
+   },
+   {
+    "stat": "54%",
+    "text": "Fewer requests with the Browser's blocker on, over six everyday pages.^3"
+   },
+   {
+    "stat": "28%",
+    "text": "Less time for the same JavaScript than with the engine before it, on the G4 itself.^4"
+   }
+  ],
+  "voice": "The fastest code is the code that was never needed.",
+  "notes": [
+   "Measured on a 12-inch PowerBook G4 (1 GHz, 1.25 GB, GeForce FX Go5200) at 1024 by 768, from the compositor's own frame timings, 18 December 2026. Desktop Effects are on from the start with a GeForce FX; with other graphics, turn them on in System Settings.",
+   "The same PowerBook at rest with the display asleep, watched for 20 seconds: no window drew.",
+   "Six everyday web pages, saved and played back with the blocker and without it. These requests were counted with the same engine on a PC, not on the PowerBook.",
+   "SunSpider, 7,446 ms to 5,359 ms; Octane, 151.4 to 209.5, where more is better. Both engines on the same PowerBook, 19 December 2026."
+  ]
+ },
+ "quicker": {
+  "eyebrow": "From the kernel up",
+  "title": "Quicker, on the same G4.",
+  "intro": "We went through what a G4 spends its time on, from the kernel to the web engine, and changed what we could.",
+  "stats": [
+   {
+    "stat": "0.8 s",
+    "text": "To open Calculator, where it took 1.1."
+   },
+   {
+    "stat": "1.2 s",
+    "text": "To open Notes, where it took 1.5."
+   },
+   {
+    "stat": "1.9 s",
+    "text": "To see the Browser's window, where it took 2.6."
+   },
+   {
+    "stat": "1.2×",
+    "text": "The speed at JavaScript over 33 tests, on top of the 28% above."
+   },
+   {
+    "stat": "2×",
+    "text": "The speed of reading a file that's in memory already."
+   },
+   {
+    "stat": "45 s",
+    "text": "To work out a big program's first install, where it took four minutes."
+   }
+  ],
+  "line": "Measured on our 12-inch PowerBook G4 at 1 GHz on 23 December 2026, with our changes and without them. Calculator and Notes had run before: the first start after switching on takes longer. JavaScript is the engine by itself, not whole pages. [How each was done](/technical)."
+ },
+ "apps_intro": {
+  "eyebrow": "Apps",
+  "title": "{Apps} apps. Every one of them ours.",
+  "intro": "Written with one toolkit, in one style, for one kind of machine. When you're not using them, they sleep."
+ },
+ "apps": [
+  {
+   "id": "browser",
+   "name": "Browser",
+   "icon": "browser",
+   "title": "The web, lighter.",
+   "intro": "A modern engine in a small window, with a blocker for ads and trackers built in, and Reader for when you just want the words.",
+   "shot": "app-browser",
+   "alt": "The Browser, with Reader showing an article",
+   "points": [
+    {
+     "stat": "54%",
+     "title": "The blocker",
+     "text": "Ads and trackers are never fetched: 54% fewer requests, over six everyday pages.",
+     "shot": "x-browser-blocker",
+     "alt": "The Browser's menu, at Turn off blocking for this site"
+    },
+    {
+     "title": "Reader",
+     "text": "Just the article, in G4 Linux's type, with none of the page's scripts. Recipes come without the life story.",
+     "shot": "x-browser-reader",
+     "alt": "An article in Reader, in a tab beside the page it came from"
+    },
+    {
+     "title": "Lighter versions",
+     "text": "Ask any site for its lighter version, and the Browser remembers.",
+     "shot": "x-browser-lighter",
+     "alt": "The Browser's menu, at Request lighter version"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "mail",
+   "name": "Mail",
+   "icon": "mail",
+   "title": "Mail, without the weight.",
+   "intro": "Three columns, your conversations together, and every attachment opened in our own apps. Type your address and it finds your settings. Its connection is TLS 1.3, post-quantum where your mail server offers it.",
+   "shot": "app-mail",
+   "alt": "Mail, with a conversation open",
+   "points": [
+    {
+     "title": "Invitations",
+     "text": "See what it's for, when it is, and whether you're free. Accept, Maybe or Decline, and Calendar has it.",
+     "shot": "x-mail-invite",
+     "alt": "An invitation in Mail, with Accept, Maybe and Decline above the message"
+    },
+    {
+     "title": "New mail",
+     "text": "Messages show as they reach your mailbox, with a notification and a count on the Dock.",
+     "shot": "x-mail-banner",
+     "alt": "A new-mail notification at the top right of the screen"
+    },
+    {
+     "stat": "20,000",
+     "title": "Big mailboxes",
+     "text": "Tested with a mailbox of twenty thousand messages, grouped into their conversations.",
+     "shot": "x-mail-list",
+     "alt": "Mail's mailboxes and message list"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "files",
+   "name": "Files",
+   "icon": "files",
+   "title": "Everything in its place.",
+   "intro": "Your folders as icons, a list, columns, a gallery or covers, with tabs, tags and a preview beside them.",
+   "shot": "app-files",
+   "alt": "Files, showing a folder of photographs in the Gallery view",
+   "points": [
+    {
+     "title": "Other computers",
+     "text": "Connect to a server over SFTP, FTP or WebDAV, and its folders open in a window like your own.",
+     "shot": "x-files-server",
+     "alt": "Files' Connect to Server sheet, with servers used before"
+    },
+    {
+     "title": "Tags and tabs",
+     "text": "Seven colours of tag, kept with the file itself, and tabs in every window.",
+     "shot": "x-files-tags",
+     "alt": "The tag colours in the Files sidebar"
+    },
+    {
+     "title": "Quick View",
+     "text": "Press Space on a file to see it at once. Turn a photo without losing a pixel.",
+     "shot": "x-files-quicklook",
+     "alt": "Quick View showing a photo over a Files window"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "photos",
+   "name": "Photos",
+   "icon": "photos",
+   "title": "Every photo, in one place.",
+   "intro": "Your library by day and by album, imported from a camera's card, and turned without losing a pixel.",
+   "shot": "app-photos",
+   "alt": "Photos showing a library of New Zealand photographs",
+   "points": [
+    {
+     "stat": "4,000",
+     "title": "Big libraries",
+     "text": "Tested with a library of four thousand photos, by year, by month and by day.",
+     "shot": "x-photos-grid",
+     "alt": "Photos' grid of photos, with Years, Months, Days and All Photos"
+    },
+    {
+     "title": "Import",
+     "text": "From a camera's card or any folder, with each photo's date and details read for you.",
+     "shot": "x-photos-import",
+     "alt": "Photos' Import sheet"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "music",
+   "name": "Music",
+   "icon": "music",
+   "title": "Your music, on show.",
+   "intro": "Songs, albums and artists, and Covers: your albums standing in a row on black glass, drawn by the graphics chip.",
+   "shot": "app-music",
+   "alt": "Music's Covers view",
+   "points": [
+    {
+     "title": "Covers",
+     "text": "Glide through your albums with the arrows or the trackpad. Drawn with OpenGL 1.x, as these graphics chips speak it.",
+     "shot": "x-music-covers",
+     "alt": "Music's Covers view, the albums in a row"
+    },
+    {
+     "title": "The visualiser",
+     "text": "Press Command-T and your music becomes light, in the window or over the whole screen. It draws only while you watch, and there's a calmer choice.",
+     "shot": "x-music-visualiser",
+     "alt": "Music's visualiser: coloured light over dark hills and water, moving with a song"
+    },
+    {
+     "title": "CD import",
+     "text": "Put in a CD and bring it into your library.",
+     "shot": "x-music-cd",
+     "alt": "A CD's songs in Music, with a button to import them"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "videos",
+   "name": "Videos",
+   "icon": "videos",
+   "title": "Sit back.",
+   "intro": "Your films and shows in one library, and a player that plays DVDs from the G4's own drive.",
+   "shot": "app-videos",
+   "alt": "Videos' library",
+   "mode": "dark",
+   "points": [
+    {
+     "title": "DVDs",
+     "text": "Put in a disc and it's there, with its chapters and sound tracks.",
+     "shot": "x-videos-dvd",
+     "alt": "A film on a DVD playing in Videos, with the player's controls"
+    },
+    {
+     "stat": "1.54×",
+     "title": "AltiVec video",
+     "text": "VP9 is decoded 1.54× faster, AV1 1.21× and H.264 up to 1.20×, on a 12-inch PowerBook, with the AltiVec video work of [PowerPC Ports](https://codeberg.org/macos-powerpc/powerpc-ports).",
+     "shot": "x-videos-altivec",
+     "alt": "A film playing in Videos"
+    },
+    {
+     "title": "mpv inside",
+     "text": "The player is mpv, tuned for the G4, inside a window that's all ours.",
+     "shot": "x-videos-mpv",
+     "alt": "Videos' playback controls over a film"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "activity",
+   "name": "Activity Monitor",
+   "icon": "activity",
+   "title": "See the G4 at work.",
+   "intro": "Every process: its share of the processor, memory, energy, disk and network. And something only a G4 can show you.",
+   "shot": "app-activity",
+   "alt": "Activity Monitor with its AltiVec meter",
+   "points": [
+    {
+     "stat": "AltiVec",
+     "title": "The AltiVec meter",
+     "text": "How hard AltiVec is working, read from the processor's own counters, and which processes are using it.",
+     "shot": "x-activity-altivec",
+     "alt": "Activity Monitor's AltiVec graph"
+    },
+    {
+     "title": "Counters",
+     "text": "The counters run only while the window is on screen.",
+     "shot": "x-activity-closed",
+     "alt": "Activity Monitor's processes"
+    },
+    {
+     "title": "Quit and Force Quit",
+     "text": "Stop, start or quit any process, an administrator's too with your password.",
+     "shot": "x-activity-quit",
+     "alt": "Activity Monitor asking to quit a process"
+    }
+   ],
+   "main": true,
+   "until": {
+    "_help": "Used until img/ has app-activity: its picture has to be taken on a PowerBook (out/site27/kit-powerbook).",
+    "group": "Under the hood",
+    "text": "Every process, with its share of the processor, memory, disk and network. And how hard AltiVec is working, from the G4's own counters."
+   }
+  },
+  {
+   "id": "store",
+   "name": "App Store",
+   "icon": "store",
+   "title": "More, a click away.",
+   "intro": "Games, tools and add-ons, chosen to run well on a G4, installed with a click and kept up to date.",
+   "shot": "app-store",
+   "alt": "The App Store",
+   "points": [
+    {
+     "title": "Tried on a G4",
+     "text": "Everything in it has been tried on a G4 first, a real one or an emulated one.",
+     "shot": "x-store-g4",
+     "alt": "The App Store's featured apps and its Made for the G4 list"
+    },
+    {
+     "title": "Updates",
+     "text": "Software Update keeps what you install as up to date as the system.",
+     "shot": "x-store-updates",
+     "alt": "The App Store's Updates"
+    }
+   ],
+   "main": true
+  },
+  {
+   "id": "calendar",
+   "name": "Calendar",
+   "icon": "calendar",
+   "main": false
+  },
+  {
+   "id": "contacts",
+   "name": "Contacts",
+   "icon": "contacts",
+   "main": false
+  },
+  {
+   "id": "reminders",
+   "name": "Reminders",
+   "icon": "reminders",
+   "main": false
+  },
+  {
+   "id": "notes",
+   "name": "Notes",
+   "icon": "notes",
+   "main": false
+  },
+  {
+   "id": "stickies",
+   "name": "Stickies",
+   "icon": "stickies",
+   "main": false
+  },
+  {
+   "id": "voicememos",
+   "name": "Voice Memos",
+   "icon": "voicememos",
+   "main": false
+  },
+  {
+   "id": "text",
+   "name": "Text",
+   "icon": "editor",
+   "main": false
+  },
+  {
+   "id": "calculator",
+   "name": "Calculator",
+   "icon": "calculator",
+   "main": false
+  },
+  {
+   "id": "pictures",
+   "name": "Pictures",
+   "icon": "pictures",
+   "main": false
+  },
+  {
+   "id": "books",
+   "name": "Books",
+   "icon": "books",
+   "main": false
+  },
+  {
+   "id": "dictionary",
+   "name": "Dictionary",
+   "icon": "dictionary",
+   "main": false
+  },
+  {
+   "id": "fontbook",
+   "name": "Font Book",
+   "icon": "fontbook",
+   "main": false
+  },
+  {
+   "id": "benchmark",
+   "name": "Benchmark",
+   "icon": "benchmark",
+   "main": false
+  },
+  {
+   "id": "console",
+   "name": "Console",
+   "icon": "console",
+   "main": false
+  },
+  {
+   "id": "diskutil",
+   "name": "Disk Utility",
+   "icon": "diskutil",
+   "main": false
+  },
+  {
+   "id": "archive",
+   "name": "Archive Utility",
+   "icon": "archives",
+   "main": false
+  },
+  {
+   "id": "passwords",
+   "name": "Passwords",
+   "icon": "passwords",
+   "main": false
+  },
+  {
+   "id": "settings",
+   "name": "System Settings",
+   "icon": "settings",
+   "main": false
+  },
+  {
+   "id": "terminal",
+   "name": "Terminal",
+   "icon": "terminal",
+   "main": false
+  },
+  {
+   "id": "help",
+   "name": "Help",
+   "icon": "help",
+   "main": false
+  },
+  {
+   "id": "podcasts",
+   "name": "Podcasts",
+   "icon": "podcasts",
+   "main": false
+  },
+  {
+   "id": "lathe",
+   "name": "Lathe",
+   "icon": "lathe",
+   "main": false
+  },
+  {
+   "id": "guide",
+   "name": "Guide",
+   "icon": "guide",
+   "main": false
+  }
+ ],
+ "more": {
+  "title": "Every other app.",
+  "intro": "{More} more, every one of them ours, made in the same style for the same machine.",
+  "groups": [
+   {
+    "name": "Get organised",
+    "apps": [
+     {
+      "id": "calendar",
+      "text": "Day, week, month and year, in step with any calendar service that speaks CalDAV.",
+      "shot": "x-cal-week",
+      "alt": "Calendar's week view, with a red line at the time now"
+     },
+     {
+      "id": "contacts",
+      "text": "A card for everyone you know, with their birthdays shown in Calendar.",
+      "shot": "x-contacts-card",
+      "alt": "A contact's card with a phone, an email, an address and a birthday"
+     },
+     {
+      "id": "reminders",
+      "text": "Lists with due times, reminders that repeat, and alerts you can answer from the notification.",
+      "shot": "x-reminders-list",
+      "alt": "Reminders' lists, with due dates under each item"
+     },
+     {
+      "id": "notes",
+      "text": "Notes with round checklists, and photos kept with them.",
+      "shot": "x-notes-checklist",
+      "alt": "A packing list in Notes with round boxes, two ticked"
+     },
+     {
+      "id": "stickies",
+      "text": "Notes for the desktop that can float above every window.",
+      "shot": "x-stickies-float",
+      "alt": "Three sticky notes in yellow, green and blue"
+     },
+     {
+      "id": "passwords",
+      "text": "Your passwords and secure notes, shown only after you type your login password.",
+      "shot": "x-passwords-list",
+      "alt": "Passwords' list of saved passwords"
+     }
+    ]
+   },
+   {
+    "name": "Make things",
+    "apps": [
+     {
+      "id": "pictures",
+      "text": "Pictures and PDFs, with Markup to draw, highlight, add words and sign.",
+      "shot": "x-pictures-markup",
+      "alt": "Pictures' Markup tools above a photo"
+     },
+     {
+      "id": "lathe",
+      "text": "A code editor: tabs, two files side by side, a terminal, Git, and builds with their errors marked.",
+      "shot": "x-lathe",
+      "alt": "Lathe with a small C program open, two files side by side"
+     },
+     {
+      "id": "text",
+      "text": "Plain text, with old Mac Roman and Windows files kept as they were written.",
+      "shot": "x-text-window",
+      "alt": "A plain-text itinerary open in Text"
+     },
+     {
+      "id": "voicememos",
+      "text": "Recordings saved as Opus: clear, and a fraction of the size.",
+      "shot": "x-memos-wave",
+      "alt": "A recording's waveform in Voice Memos"
+     }
+    ]
+   },
+   {
+    "name": "Read, listen, look up",
+    "apps": [
+     {
+      "id": "podcasts",
+      "text": "Follow the shows you like, download episodes, and listen faster or slower at the same pitch.",
+      "shot": "x-podcasts",
+      "alt": "Podcasts' shows, with an episode playing above them"
+     },
+     {
+      "id": "dictionary",
+      "text": "WordNet and a pronouncing dictionary, with Look Up in any app. Download the words once and they work offline.",
+      "shot": "x-dict-entry",
+      "alt": "The entry for mineral, with its pronunciation"
+     },
+     {
+      "id": "books",
+      "text": "EPUB books and PDFs, with reading themes, in about 14 MB of memory.",
+      "shot": "x-books-library",
+      "alt": "Books' library of novels"
+     },
+     {
+      "id": "fontbook",
+      "text": "Every font you have. Install one with a click, or turn it off.",
+      "shot": "x-fonts-preview",
+      "alt": "Font Book's preview of Inter"
+     },
+     {
+      "id": "guide",
+      "text": "How everything works, in plain words. Command-? opens it at the right page, in any app.",
+      "shot": "x-guide",
+      "alt": "The Guide open at its page of keyboard shortcuts"
+     }
+    ]
+   },
+   {
+    "name": "Under the hood",
+    "apps": [
+     {
+      "id": "diskutil",
+      "text": "Check, erase and divide disks, and burn CDs and DVDs at a speed the G4's own drive reads well. USB disks encrypted on another Linux (LUKS) open now too, though so far that's been tried only in an emulated G4.",
+      "shot": "x-disk-burn",
+      "alt": "Disk Utility's sheet for burning a disc, with the speed to burn it at"
+     },
+     {
+      "id": "benchmark",
+      "text": "How fast this G4 is, from its processor to its disk, beside our own 12-inch PowerBook. Compare two results, and it says when a difference isn't a real one. Nothing is sent anywhere."
+     },
+     {
+      "id": "console",
+      "text": "The system's logs as they scroll by, filtered to errors or a word you search for.",
+      "shot": "x-console-search",
+      "alt": "Console searching the system's log for usb"
+     },
+     {
+      "id": "archive",
+      "text": "Zip archives, and .sit files from years gone by, with a double-click.",
+      "shot": "x-archive-sit",
+      "alt": "Archive Utility expanding a StuffIt file"
+     },
+     {
+      "id": "terminal",
+      "text": "JetBrains Mono on a dark or light ground, with tabs, and colours of your own.",
+      "shot": "x-terminal-open",
+      "alt": "A Terminal window"
+     },
+     {
+      "id": "calculator",
+      "text": "Basic, Scientific and Programmer, in under 10 MB of memory.",
+      "shot": "x-calc-14",
+      "alt": "Calculator showing 14, the answer to 2 + 3 × 4"
+     },
+     {
+      "id": "settings",
+      "text": "Every setting in one window, from the Dock to Energy Saver and printers.",
+      "shot": "x-settings-desktop",
+      "alt": "System Settings' Desktop & Dock"
+     },
+     {
+      "id": "help",
+      "text": "Let the G4 Linux team help: you see every command, and Stop ends it at once.",
+      "shot": "x-help-see",
+      "alt": "Help showing the command running now, and what was found and fixed"
+     }
+    ]
+   }
+  ]
+ },
+ "tasman": {
+  "eyebrow": "Tasman",
+  "title": "A little of Aotearoa, on every screen.",
+  "intro": "Tasman is named for the region at the top of the South Island and the places named for Abel Tasman. Nine photographs come with it, every one free to share, every photographer credited.",
+  "walls": [
+   {
+    "img": "wall-aoraki-dusk",
+    "lead": true,
+    "place": "Aoraki / Mount Cook at sunset, from the Hooker Valley",
+    "by": "Pseudopanax",
+    "licence": "CC BY 3.0",
+    "licence_url": "https://creativecommons.org/licenses/by/3.0/"
+   },
+   {
+    "img": "wall-tokangawha",
+    "place": "Tokangawhā, Abel Tasman National Park",
+    "by": "Tristan Schmurr",
+    "licence": "CC BY 2.0",
+    "licence_url": "https://creativecommons.org/licenses/by/2.0/"
+   },
+   {
+    "img": "wall-anchorage",
+    "place": "Anchorage Bay from the air",
+    "by": "Hagai Agmon-Snir",
+    "licence": "CC BY-SA 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/"
+   },
+   {
+    "img": "wall-tonga-island",
+    "place": "Tonga Island across the Tonga Roadstead",
+    "by": "A S",
+    "licence": "CC BY 2.0",
+    "licence_url": "https://creativecommons.org/licenses/by/2.0/"
+   },
+   {
+    "img": "wall-totaranui",
+    "place": "Totaranui Beach",
+    "by": "Krzysztof Golik",
+    "licence": "CC BY-SA 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/"
+   },
+   {
+    "img": "wall-wharariki",
+    "place": "Wharariki Beach and the Archway Islands, Golden Bay / Mohua",
+    "by": "Pseudopanax",
+    "licence": "public domain",
+    "licence_url": "https://commons.wikimedia.org/wiki/File:Wharariki_Beach_and_Archway_Islands.jpg"
+   },
+   {
+    "img": "wall-tasman-lake",
+    "place": "Tasman Lake and the Tasman Glacier",
+    "by": "Krzysztof Golik",
+    "licence": "CC BY-SA 4.0",
+    "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/"
+   },
+   {
+    "img": "wall-kaiteriteri",
+    "place": "Dawn over Tasman Bay from Kaiteriteri",
+    "by": "Ischa1",
+    "licence": "public domain",
+    "licence_url": "https://commons.wikimedia.org/wiki/File:SunsetatKaiteriteri.JPG"
+   },
+   {
+    "img": "wall-tasman-sea",
+    "place": "Sunset over the Tasman Sea near Okuru, West Coast",
+    "by": "Tomas Sobek",
+    "licence": "CC BY 2.0",
+    "licence_url": "https://creativecommons.org/licenses/by/2.0/"
+   }
+  ],
+  "note": "Photographs from Wikimedia Commons, cropped to the screen's shape and scaled. None of the photographers endorses G4 Linux. Thank you to every one of them."
+ },
+ "every": {
+  "eyebrow": "The G4 family",
+  "title": "Made for one thing only: the G4.",
+  "intro": "One disc for the whole family. It recognises the model as it starts, and brings the graphics, the sound and a kernel for one processor or two. It's made on a 12-inch PowerBook G4, and owners have run the release before this one on an iBook G4, a Mac mini G4 and a later 12-inch PowerBook G4. **If yours is another model, you could be the first to [tell us how it goes]({project}/discussions).**",
+  "machines": [
+   {
+    "art": "powerbook.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of an aluminium PowerBook G4",
+    "name": "PowerBook G4",
+    "years": "2003–2005, aluminium",
+    "text": "12, 15 and 17 inches. GeForce or Mobility Radeon graphics."
+   },
+   {
+    "art": "titanium.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of a Titanium PowerBook G4",
+    "name": "PowerBook G4 Titanium",
+    "years": "2001–2002",
+    "text": "The first G4 laptop, and still one of the most beautiful. From the second model, October 2001, for now."
+   },
+   {
+    "art": "ibook.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of a white iBook G4",
+    "name": "iBook G4",
+    "years": "2003–2005",
+    "text": "12 and 14 inches, in white, with Radeon graphics."
+   },
+   {
+    "art": "imac.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of an iMac G4 with its screen on an arm",
+    "name": "iMac G4",
+    "years": "2002–2004",
+    "text": "The screen that floats on its arm, over a dome."
+   },
+   {
+    "art": "emac.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of an eMac",
+    "name": "eMac",
+    "years": "2002–2005",
+    "text": "All in one, in white, for classrooms and homes."
+   },
+   {
+    "art": "powermac.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of a Power Mac G4 tower",
+    "name": "Power Mac G4",
+    "years": "1999–2004",
+    "text": "From the first tower to Mirrored Drive Doors, with one processor or two. With a Radeon or GeForce card, for now."
+   },
+   {
+    "art": "cube.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of the Power Mac G4 Cube",
+    "name": "Power Mac G4 Cube",
+    "years": "2000–2001",
+    "text": "Eight inches of clear acrylic, and no fan at all. With a Radeon or GeForce card, for now."
+   },
+   {
+    "art": "mini.svg",
+    "w": 320,
+    "h": 200,
+    "alt": "A drawing of a Mac mini G4",
+    "name": "Mac mini G4",
+    "years": "2005",
+    "text": "The smallest G4, with a Radeon 9200 inside."
+   }
+  ],
+  "voice": "Twenty years on, the G4 is just getting started.",
+  "note": "The desktop doesn't start on Rage 128 graphics yet: the first Titanium has them, and so do the Cube and the first Power Mac G4s, as they came. On an eMac from 2004 or 2005, the built-in screen may stay dark. The very first Power Mac G4, with PCI graphics, can't start from its own disk once G4 Linux is on it. AirPort Extreme works. The original AirPort card, in most G4s from before 2003, can't join today's networks: use Ethernet or a USB adapter instead. The brightness of an iMac G4's screen can't be set. [Every model, and what to know about it]({project}#which-macs)."
+ },
+ "technical": {
+  "_help": "The technical page, /technical: its words are technical.md (technical.py makes the page of them). leads: the heading that each row of its first table links to.",
+  "title": "Technical bits: G4 Linux 27 Tasman",
+  "description": "What makes G4 Linux quick on a PowerPC G4, for people who work on 32-bit PowerPC: each change to the kernel, the graphics drivers, the browser engine and the rest, what it bought, and where the patch is.",
+  "contents": "Contents",
+  "bars": "Each bar compares a row's own two numbers. For times, shorter is better; for the others, longer is.",
+  "leads": {
+   "OpenGL on the GeForce FX": "3D from the chip at all",
+   "Regular expressions in the Browser (SunSpider's regexp-dna)": "A JIT, for regular expressions only",
+   "Fading Launchpad in": "Let the chip do the fading",
+   "One frame of the Dock": "Keep pictures on the X server, and sit still",
+   "Copying 4 KB in the cache": "`memcpy`, `memmove` and `memset` with vectors",
+   "Dragging a window": "Sharing 32 MB",
+   "Drawing from vertex buffers": "The GeForce FX fetches its own vertices",
+   "Scrolling a view of icons, one step": "GTK 3 scrolls by copying again",
+   "The All Windows overview": "Let the chip do the fading",
+   "Decoding a DVD's MPEG-2": "Switch on the AltiVec that's there",
+   "Copying 4 MB in memory": "`memcpy`, `memmove` and `memset` with vectors",
+   "Scrolling and copying a window in memory": "`memcpy`, `memmove` and `memset` with vectors",
+   "The Browser's own window, from its start": "The Browser's window first, its page's processes after",
+   "A key typed in the Browser's address box": "The Browser's window first, its page's processes after",
+   "Calculator, from its start to its window on the screen": "The same work at every start",
+   "JavaScript, 33 tests, once more": "Four more steps for the interpreter",
+   "64 KB written to a pipe and read back": "The kernel's own copies, with borrowed registers",
+   "A program's fresh page of memory": "The instruction cache, flushed only for code",
+   "Drawing a scaled picture from memory": "More of pixman with vectors",
+   "The first film or sound in a new account, from a cold disk": "Lists that the disc can bring along",
+   "Working out what Gnumeric's install needs, the first time": "Lists that the disc can bring along",
+   "Unpacking the live disc, 40 blocks of it": "Disks and files",
+   "Decoding VP9, a 10-second 360p clip": "The new codecs, by PowerPC Ports",
+   "Turning the cube back to a desktop of large windows": "Turning the cube to a busy desktop",
+   "SunSpider, the whole suite": "An interpreter in PowerPC assembly"
+  }
+ },
+ "releases": {
+  "title": "Releases: G4 Linux",
+  "description": "Every release and update of G4 Linux, newest first, with its notes.",
+  "headline": "Releases",
+  "intro": "Every release and update of G4 Linux, newest first. Each is built from source for the G4, and signed with G4 Linux's own key.",
+  "note": "The names lead to each one's notes and files on GitHub. Dates are New Zealand's, where G4 Linux is made."
+ },
+ "disc_bytes": 531738624,
+ "small": {
+  "eyebrow": "Small",
+  "title": "All of it fits on a CD.",
+  "intro": "The desktop, the apps, the drivers and the wallpapers: about {disc}, on one CD. Or start it from a USB stick.",
+  "alt": "A drawing of a CD",
+  "stat": "{disc}",
+  "stat_label": "about, on a 700 MB CD, with room to spare"
+ },
+ "update": {
+  "id": "update",
+  "eyebrow": "Software Update",
+  "title": "Install once. The rest comes to you.",
+  "intro": "From Tasman on, every release arrives through Software Update, the big ones too. Fixes, new apps and next year's release, Central, arrive in place. Tick one box and the everyday updates install by themselves.",
+  "shot": "app-update",
+  "alt": "Software Update in System Settings",
+  "points": [
+   {
+    "title": "In place",
+    "text": "Your files and settings stay just as they are.",
+    "shot": "x-update-inplace",
+    "alt": "Software Update, with next year's G4 Linux downloaded and ready to install"
+   },
+   {
+    "title": "Everything at once",
+    "text": "The system, its apps and those from the App Store, all from one window.",
+    "shot": "x-update-all",
+    "alt": "Software Update part of the way through an update, with its progress"
+   }
+  ]
+ },
+ "classic": {
+  "eyebrow": "Coming next: Classic",
+  "title": "The software the G4 was made for, at its own speed.",
+  "intro": "A G4 runs PowerPC code itself, so there's nothing to emulate. Classic brings Mac OS 9 and early Mac OS X to G4 Linux, in a window or full screen, in an update to Tasman. Bring your own install CD: G4 Linux never ships anyone else's system software.",
+  "art": "cube.svg",
+  "alt": "A drawing of a Power Mac G4 Cube",
+  "points": [
+   {
+    "title": "Mac OS 9, natively",
+    "text": "Mac OS 7.5 to 9 run straight on the G4's own processor, AltiVec and all, with 68k programs through the system's own emulator, as they always did on a Power Mac."
+   },
+   {
+    "title": "Mac OS X in a virtual machine",
+    "text": "Early Mac OS X, 10.4 and 10.5, in a virtual machine whose code runs on the G4 itself, not through an emulator."
+   },
+   {
+    "title": "Double-click and go",
+    "text": "Classic archives and disk images open with a double-click, resource forks and all: StuffIt, BinHex, MacBinary and HFS disks."
+   }
+  ]
+ },
+ "download": {
+  "eyebrow": "G4 Linux 27 Tasman",
+  "title": "Twenty years on, the G4 is just getting started.",
+  "intro": "Free, and open source. Burn it to a CD or DVD, and start your G4 from it.",
+  "cta": "Download",
+  "href": "{project}/releases/latest",
+  "more": "Read the source",
+  "more_href": "{project}",
+  "ways": [
+   {
+    "name": "From a CD or DVD",
+    "line": "A CD-R or DVD-R. The sure way.",
+    "steps": [
+     "Burn the file you downloaded as a disc image, not as a file on a disc. A low speed is best: 4x is good.",
+     "Put the disc in the G4, and restart it.",
+     "Hold **C** as it chimes, until the G4 lights up on the screen."
+    ]
+   },
+   {
+    "name": "From a USB stick",
+    "line": "On some G4s. A 15-inch PowerBook from 2005 and a Mac mini start from one; our 12-inch PowerBook from 2003 didn't. Any stick of 1 GB or more, and everything on it is erased.",
+    "steps": [
+     "On a newer computer, get [balenaEtcher](https://etcher.balena.io/): it's free. Choose the file you downloaded, then the stick, then **Flash**.",
+     "If the computer says it can't read the stick now, that's right: only a G4 can. Eject it, and don't let it be formatted.",
+     "Shut the G4 down, and plug the stick straight into it. Start it, and hold **\u2318\u2325 O F** as it chimes, until you see a prompt.",
+     "Type this, then press Return: `boot ud:,\\\\:tbxi`",
+     "If that can't be opened, it's one of these, depending on the port: `boot usb0/disk@1:,\\\\:tbxi` or `boot usb1/disk@1:,\\\\:tbxi`. If none of them can be opened, your G4 needs a disc."
+    ]
+   }
+  ],
+  "ways_then": {
+   "name": "Then have a look round",
+   "line": "G4 Linux starts without touching the disk inside your G4. Try it for as long as you like. To keep it, click **Install G4 Linux**, the first icon in the Dock."
+  },
+  "small": [
+   "[Starting from the disc or a USB stick, step by step]({project}/blob/main/docs/USING.md#starting). [What's new, what isn't finished, and what to know first]({project}/blob/main/release-notes/2027.md).",
+   "Coming from G4 Linux 2026.12? This disc installs afresh, for the last time: copy your files to another disk first.",
+   "In English, for now. G4 Linux's own code is GPL-2.0-or-later."
+  ]
+ },
+ "footer": {
+  "credits": [
+   [
+    "Built on",
+    "[Gentoo Linux](https://www.gentoo.org/) and the Linux kernel, with GTK, GLib, cairo, Pango, X.Org, Mesa, nouveau and radeon, WebKitGTK, mpv, GStreamer, SQLite, MuPDF, libarchive, OpenSSL and many more. Thank you to everyone who makes them."
+   ],
+   [
+    "Type and icons",
+    "Inter, by Rasmus Andersson and the Inter Project Authors (SIL Open Font License). JetBrains Mono (SIL Open Font License). The apps' icons and the folders are our own; the small ones in lists and toolbars are WhiteSur, by Vince Liu (GPL-3.0)."
+   ],
+   [
+    "Photographs",
+    "Tasman's wallpapers by Pseudopanax, Tristan Schmurr, Hagai Agmon-Snir, A S, Krzysztof Golik, Ischa1 and Tomas Sobek, from Wikimedia Commons, under the licences shown with each. Our pictures that show Anchorage Bay, Totaranui or Tasman Lake are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) too. [Every original, and what was changed](/pictures)."
+   ],
+   [
+    "Video speed",
+    "The AltiVec video work is [PowerPC Ports](https://codeberg.org/macos-powerpc/powerpc-ports)': Sergey Fedorov (barracuda156) and contributors. FFmpeg's AltiVec patches and dav1d's AV1 kernels are theirs, with their ports of PowerVLC's patches."
+   ],
+   [
+    "The Browser's blocker",
+    "EasyList and EasyPrivacy, by their authors."
+   ]
+  ],
+  "lines": [
+   "[Technical bits](/technical) · [Releases](/releases) · [Photographs](/pictures)",
+   "Made by the G4 Linux project with Claude, in Aotearoa New Zealand.",
+   "G4 Linux is an independent, free project. It isn't affiliated with or endorsed by the makers of the computers it runs on, or by Anthropic, the Gentoo Foundation or any other company or project named here.",
+   "Mac, Mac mini, iMac, eMac, Power Mac, PowerBook, iBook, AltiVec, PowerPC, GeForce, Radeon, Wi-Fi, Gentoo and Claude are trademarks of their respective owners. Linux® is the registered trademark of Linus Torvalds in the U.S. and other countries. Other names are their owners'."
+  ],
+  "preview": [
+   "A preview of G4 Linux 27 Tasman's page."
+  ]
+ },
+ "_confirm": [
+  "small: the disc's size is the finished disc's, from img/disc.json; until that is there, disc_bytes (22 December's disc: 531,738,624 bytes).",
+  "every: who has reported (out/models/MODELS.md), and whether anyone has tried 27 on another model.",
+  "classic: shown only once Classic is really next; nothing of it is in G4 Linux 27 today."
+ ],
+ "optional": {
+  "_help": "Features that may be in 27 or may wait for 27.1, each with its \"on\": false, true, or \"disc\", which is true once the finished disc has it (img/disc.json, which tools/final.py writes with the pictures) and false until then. build.py --with rage128,pci shows some in a preview. rage128, emac and pci are changes for those models: on, the words about them change (\"swap\"), and have to say what the release notes say. (The release notes say so since 23 December.) The others are whole: on, its app is in the grid, in its group and in the counts ({Apps}, {More}), or its card is on the wall; off, nothing of it is on the page. Each needs its picture, which tools/final.py takes if the disc has it (none for maps and sleep: those stay false).",
+  "rage128": {
+   "on": true,
+   "swap": {
+    " From the second model, October 2001, for now.": "",
+    " With a Radeon or GeForce card, for now.": "",
+    "The desktop doesn't start on Rage 128 graphics yet: the first Titanium has them, and so do the Cube and the first Power Mac G4s, as they came.": "Rage 128 graphics (the first Titanium's and, as they came, the Cube's and the first Power Mac G4s') have a newly mended driver, which nobody has tried on a Mac yet."
+   }
+  },
+  "emac": {
+   "on": "disc",
+   "swap": {
+    "On an eMac from 2004 or 2005, the built-in screen may stay dark.": "The built-in screen of an eMac from 2004 or 2005 should light now, but nobody has tried it yet."
+   }
+  },
+  "pci": {
+   "on": true,
+   "swap": {
+    "The very first Power Mac G4, with PCI graphics, can't start from its own disk once G4 Linux is on it.": "The very first Power Mac G4, with PCI graphics, should start from its own disk now, but nobody has tried that yet."
+   }
+  },
+  "backups": {
+   "on": true,
+   "app": {
+    "id": "backups",
+    "name": "Backups",
+    "icon": "backups",
+    "main": false
+   },
+   "group": "Under the hood",
+   "more": {
+    "id": "backups",
+    "text": "Dated copies of your files on a USB or FireWire disk, made each day it's connected. Go back to any day's, for one file or for everything. Most disks have to be erased for it first, and the copies aren't encrypted. It's new, and nobody has tried it with a real disk on a real G4 yet, so keep another copy of anything that matters.",
+    "shot": "x-backups",
+    "alt": "Backups, with the days it has kept"
+   }
+  },
+  "camera": {
+   "on": true,
+   "app": {
+    "id": "camera",
+    "name": "Camera",
+    "icon": "camera",
+    "main": false
+   },
+   "group": "Make things",
+   "more": {
+    "id": "camera",
+    "text": "Photos and short videos from a USB webcam or a FireWire camera, with a countdown, a mirror and eight effects. A green camera shows in the menu bar whenever any app has one open.",
+    "shot": "x-camera",
+    "alt": "Camera, with its countdown over the picture"
+   }
+  },
+  "scan": {
+   "on": true,
+   "app": {
+    "id": "scan",
+    "name": "Scan",
+    "icon": "scan",
+    "main": false
+   },
+   "group": "Make things",
+   "more": {
+    "id": "scan",
+    "text": "Pages and photos from scanners on your network that need no driver, into a JPEG or a PDF of one page or many.",
+    "shot": "x-scan",
+    "alt": "Scan, with one photograph chosen from a page on the scanner's glass"
+   }
+  },
+  "maps": {
+   "on": false,
+   "app": {
+    "id": "maps",
+    "name": "Maps",
+    "icon": "maps",
+    "main": false
+   },
+   "group": "Read, listen, look up",
+   "more": {
+    "id": "maps",
+    "text": "OpenStreetMap's map of the world. Look round, find a place, and keep the ones you like.",
+    "shot": "x-maps",
+    "alt": "Maps, showing the Abel Tasman coast"
+   }
+  },
+  "shutdown": {
+   "on": true,
+   "wall": {
+    "title": "And the last",
+    "text": "As it shuts down or restarts, the colour ebbs out of the G4 again. Press Esc for the text console instead.",
+    "shot": "x-wall-shutdown",
+    "alt": "The shutdown screen: the G4, with most of its colour gone"
+   }
+  },
+  "sleep": {
+   "on": false,
+   "wall": {
+    "title": "Sleep",
+    "text": "Close the lid and it sleeps. Open it, and everything is just where you left it.",
+    "shot": "x-wall-sleep",
+    "alt": "The Energy Saver settings for sleep"
+   }
+  }
+ }
+}
