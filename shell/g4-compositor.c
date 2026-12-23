@@ -1517,6 +1517,7 @@ static void draw_plain(Win *w, float alpha, float scale)
 /* The Genie: p = 0 is the window, p = 1 is inside its Dock
  * icon. First the sides draw in towards a funnel ending at the icon; then the
  * window pours down through it, its lowest rows first. */
+static int genie_straight;      /* set where the chip's name is read */
 static void draw_genie(Win *w, double p)
 {
 	const int rows = 40;
@@ -1537,8 +1538,12 @@ static void draw_genie(Win *w, double p)
 		double f = ease((y - y0) / (ty - y0 > 1 ? ty - y0 : 1));
 		double fl = x0 + f * (tx - x0), fr = x0 + W + f * (tx + tw - x0 - W);
 		double l = x0 + a * (fl - x0), r = x0 + W + a * (fr - x0 - W);
-		glTexCoord2f(0, v * H); glVertex2f(l, y);
-		glTexCoord2f(W, v * H); glVertex2f(r, y);
+		/* Each row narrows downwards and is drawn as two triangles. With plain coordinates each takes
+		 * the picture its own way, and what's upright in it is a zigzag. With the row's width as the
+		 * fourth coordinate the picture narrows as the row does, and stays straight. */
+		double k = genie_straight ? r - l : 1;
+		glTexCoord4f(0, v * H * k, 0, k); glVertex2f(l, y);
+		glTexCoord4f(W * k, v * H * k, 0, k); glVertex2f(r, y);
 	}
 	glEnd();
 	if (w->argb) glDisable(GL_BLEND);
@@ -4743,6 +4748,12 @@ int main(int argc, char **argv)
 	if (!strstr(gl, "GL_ARB_texture_rectangle") && !strstr(gl, "GL_NV_texture_rectangle")) { XUngrabServer(dpy); die("no rectangle textures"); }
 	const char *renderer = (const char *)glGetString(GL_RENDERER);
 	if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) { XUngrabServer(dpy); die("no OpenGL hardware (software only)"); }
+	{
+		/* (Off until a real chip has shown it: G4_GENIE_STRAIGHT=1 turns it on.) */
+		const char *want = getenv("G4_GENIE_STRAIGHT");
+		genie_straight = want && atoi(want);
+		say("Genie: %s (%s)", genie_straight ? "straight" : "as before", renderer);
+	}
 	glViewport(0, 0, sw, sh);
 	glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, sw, sh, 0, -1, 1);
 	glMatrixMode(GL_MODELVIEW); glLoadIdentity();
