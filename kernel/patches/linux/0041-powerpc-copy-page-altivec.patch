@@ -183,7 +183,7 @@ command line leaves it all out; altivec_copy=page,... names what to use. What is
 +early_initcall(start_altivec_copy);
 --- a/arch/powerpc/lib/copy_altivec_32.S
 +++ b/arch/powerpc/lib/copy_altivec_32.S
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,162 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * Page copies, user copies and checksums with a few borrowed AltiVec
@@ -251,11 +251,7 @@ command line leaves it all out; altivec_copy=page,... names what to use. What is
 +	.endr
 +.endm
 +
-+/*
-+ * Uses r11, r12. There is no isync after the mtmsr: until the next context
-+ * synchronizing instruction (at the latest the rfi to the program), the vector
-+ * unit may stay on, and nothing uses it.
-+ */
++/* Uses r11, r12 */
 +.macro RETURN_VEC count
 +	.set	n,0
 +	.rept	\count
@@ -266,6 +262,7 @@ command line leaves it all out; altivec_copy=page,... names what to use. What is
 +	lwz	r11,VEC_MSR(r1)
 +	addi	r1,r1,VEC_FRAME
 +	mtmsr	r11
++	isync
 +.endm
 +
 +/*

@@ -13,6 +13,9 @@ write() to a file is one of those (copy_folio_from_iter_atomic()), so it gains n
 A program's mapped frame buffer isn't cached: dcba, which claims a line, does nothing there,
 while the ordinary routine's dcbz takes an alignment interrupt for each line.
 
+The 7400 and 7410 do dcba as they do dcbz, and nothing where dcbz would trap (MPC7410 manual,
+3.5.3.6); none of the 21 entries in the 7410's errata concerns these loads and stores.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -438,7 +438,8 @@
@@ -195,7 +198,7 @@ while the ordinary routine's dcbz takes an alignment interrupt for each line.
  EXPORT_SYMBOL(__copy_tofrom_user)
 --- a/arch/powerpc/lib/copy_altivec_32.S
 +++ b/arch/powerpc/lib/copy_altivec_32.S
-@@ -162,4 +162,83 @@
+@@ -159,4 +159,83 @@
  	RETURN_VEC 4
  	blr
  
