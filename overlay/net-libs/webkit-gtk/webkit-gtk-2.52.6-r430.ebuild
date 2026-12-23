@@ -1,6 +1,10 @@
 # Copyright 1999-2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
+# G4 Linux: r430 is r420 with 15 more of WebKit's security fixes (0152 to 0166), less painted, moved and converted when a page scrolls
+# (0041 to 0049), no GStreamer for a page's first SVG picture (0072), and a JavaScript interpreter that does less for each instruction
+# (0167 to 0170). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
 PYTHON_COMPAT=( python3_{12..14} )
