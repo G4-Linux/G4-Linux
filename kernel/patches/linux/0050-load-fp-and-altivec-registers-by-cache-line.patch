@@ -1,0 +1,207 @@
+powerpc/32s: load the FP and AltiVec registers one of each cache line first
+
+At its first vector instruction after a switch a task gets its AltiVec registers back
+from its thread_struct: 512 bytes, 16 cache lines. The floating point registers likewise,
+256 bytes. They were loaded one after the other. While the lines are in the L1 cache that
+is as good as anything. But between two turns of a program others go through megabytes,
+and then the lines come from the L2 cache or from memory. A load from a line that is on
+its way already holds up every load behind it, so in register order the lines come
+strictly one after the other. Now one register of each line is loaded first, then the
+others: up to five lines are under way together.
+
+Measured on a PowerBook G4 (7447A, 998 MHz), the loads alone, in a program with the same
+macros and a state that begins with a line (scripts/tests/kernel-switch/swtime):
+
+                                    before    after
+  32 vector registers, in L1         33 ns    29 ns
+                       in L2        217 ns    95 ns
+                       in memory   1678 ns   745 ns
+  32 FP registers,     in L1         28 ns    28 ns
+                       in L2        116 ns    60 ns
+                       in memory    843 ns   439 ns
+
+A switch between two programs that pass a byte through a pipe takes 8 us there, and this
+saves 1 us at the most, where the vector registers come from memory. A desktop at rest
+switches 170 times a second: nothing to be seen there. It's for programs that switch
+often and go through much data, like a video.
+A kernel with it hasn't been measured on a G4 yet.
+
+Saving is as before. Claiming its lines with dcbz was tried as well: 1081 ns became 986
+with the lines in memory, and 41 became 56 with them in L1. That doesn't pay.
+
+When the registers are loaded, from where and into which, is as before too, only the
+order is another. regs_by_line=0 on the command line, or
+/sys/module/kernel/parameters/regs_by_line at any time, has the old one. A processor
+without AltiVec always has the old one.
+
+In thread_struct the FP registers begin in the middle of a line. The first loads (the
+FPSCR is one of them) still touch each of their nine lines once.
+
+A second processor has no part in it: the loads read the state of the task that runs
+here, which nobody else writes to meanwhile, and all of them come after the switch that
+handed the task over. It has never run on a Mac with two processors, though: the
+emulated one (qemu's mac99) has only one.
+
+load_up_fpu and load_up_altivec may use r3 to r6 and r10 only. (The comment there also
+allows r11, but fast_exception_return finds the frame by it.)
+
+diff -urN a/arch/powerpc/include/asm/ppc_asm.h b/arch/powerpc/include/asm/ppc_asm.h
+--- a/arch/powerpc/include/asm/ppc_asm.h
++++ b/arch/powerpc/include/asm/ppc_asm.h
+@@ -106,6 +106,52 @@
+ #define REST_16FPRS(n, base)	REST_8FPRS(n, base); REST_8FPRS(n+8, base)
+ #define REST_32FPRS(n, base)	REST_16FPRS(n, base); REST_16FPRS(n+16, base)
+ 
++#ifdef CONFIG_PPC_BOOK3S_32
++/*
++ * REST_32FPRS and REST_32VRS (below) in another order: first one register of
++ * each cache line of 32 bytes (4 FPRs or 2 VRs), then the others. A load from a
++ * line that is on its way already holds up all loads behind it, so in plain
++ * order the lines come one after the other; like this, up to five are under
++ * way together.
++ */
++/* fr31 is free for the FPSCR between the two halves */
++.macro REST_FPRS_LINES base
++	.Lreg = 0
++	.rept 8
++	lfd	.Lreg, 8 * .Lreg(\base)
++	.Lreg = .Lreg + 4
++	.endr
++.endm
++
++.macro REST_FPRS_REST base
++	.Lreg = 0
++	.rept 8
++	lfd	.Lreg + 1, 8 * .Lreg + 8(\base)
++	lfd	.Lreg + 2, 8 * .Lreg + 16(\base)
++	lfd	.Lreg + 3, 8 * .Lreg + 24(\base)
++	.Lreg = .Lreg + 4
++	.endr
++.endm
++
++/* The even (first = 0) or the odd registers (first = 1); base is changed */
++.macro REST_16VRS_BY_LINE first, base, t32, t64, t96
++	.if \first
++	addi	\base, \base, 16 * \first
++	.endif
++	.Lreg = \first
++	.rept 4
++	lvx	.Lreg, 0, \base
++	lvx	.Lreg + 2, \t32, \base
++	lvx	.Lreg + 4, \t64, \base
++	lvx	.Lreg + 6, \t96, \base
++	.Lreg = .Lreg + 8
++	.if .Lreg < 32
++	addi	\base, \base, 128
++	.endif
++	.endr
++.endm
++#endif /* CONFIG_PPC_BOOK3S_32 */
++
+ #define SAVE_VR(n,b,base)	li b,16*(n);  stvx n,base,b
+ #define SAVE_2VRS(n,b,base)	SAVE_VR(n,b,base); SAVE_VR(n+1,b,base)
+ #define SAVE_4VRS(n,b,base)	SAVE_2VRS(n,b,base); SAVE_2VRS(n+2,b,base)
+diff -urN a/arch/powerpc/kernel/fpu.S b/arch/powerpc/kernel/fpu.S
+--- a/arch/powerpc/kernel/fpu.S
++++ b/arch/powerpc/kernel/fpu.S
+@@ -127,6 +127,18 @@
+ 	li	r4,1
+ 	stb	r4,THREAD_LOAD_FP(r5)
+ 	addi	r10,r5,THREAD_FPSTATE
++#ifdef CONFIG_PPC_BOOK3S_32
++	lis	r4,ppc_regs_by_line@ha
++	lbz	r4,ppc_regs_by_line@l(r4)
++	cmpwi	r4,0
++	beq	1f
++	lfd	fr31,FPSTATE_FPSCR(r10)
++	REST_FPRS_LINES r10
++	MTFSF_L(fr31)
++	REST_FPRS_REST r10
++	blr
++1:
++#endif
+ 	lfd	fr0,FPSTATE_FPSCR(r10)
+ 	MTFSF_L(fr0)
+ 	REST_32FPVSRS(0, R4, R10)
+diff -urN a/arch/powerpc/kernel/process.c b/arch/powerpc/kernel/process.c
+--- a/arch/powerpc/kernel/process.c
++++ b/arch/powerpc/kernel/process.c
+@@ -38,6 +38,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/pkeys.h>
+ #include <linux/seq_buf.h>
++#include <linux/moduleparam.h>
+ 
+ #include <asm/interrupt.h>
+ #include <asm/io.h>
+@@ -70,6 +71,40 @@
+ #define TM_DEBUG(x...) printk(KERN_INFO x)
+ #else
+ #define TM_DEBUG(x...) do { } while(0)
++#endif
++
++#ifdef CONFIG_PPC_BOOK3S_32
++/*
++ * Load the floating point and vector registers one of each cache line first
++ * (load_up_fpu, load_up_altivec): on processors with AltiVec, unless
++ * regs_by_line=0 is on the command line. It can be changed at any time in
++ * /sys/module/kernel/parameters/regs_by_line: only the order is different.
++ */
++extern bool ppc_regs_by_line;		/* for fpu.S and vector.S */
++bool ppc_regs_by_line __read_mostly;
++static bool regs_by_line_wanted = true;
++
++static int regs_by_line_choose(void)
++{
++	WRITE_ONCE(ppc_regs_by_line,
++		   regs_by_line_wanted && cpu_has_feature(CPU_FTR_ALTIVEC));
++	return 0;
++}
++core_initcall(regs_by_line_choose);
++
++static int regs_by_line_set(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_bool(val, kp);
++
++	return ret ? ret : regs_by_line_choose();
++}
++
++static const struct kernel_param_ops regs_by_line_ops = {
++	.flags = KERNEL_PARAM_OPS_FL_NOARG,
++	.set = regs_by_line_set,
++	.get = param_get_bool,
++};
++__core_param_cb(regs_by_line, &regs_by_line_ops, &regs_by_line_wanted, 0644);
+ #endif
+ 
+ #ifdef CONFIG_PPC_TRANSACTIONAL_MEM
+diff -urN a/arch/powerpc/kernel/vector.S b/arch/powerpc/kernel/vector.S
+--- a/arch/powerpc/kernel/vector.S
++++ b/arch/powerpc/kernel/vector.S
+@@ -88,6 +88,26 @@
+ 	addi	r6,r5,THREAD_VRSTATE
+ 	li	r10,VRSTATE_VSCR
+ 	stw	r4,THREAD_USED_VR(r5)
++#ifdef CONFIG_PPC_BOOK3S_32
++	lis	r4,ppc_regs_by_line@ha
++	lbz	r4,ppc_regs_by_line@l(r4)
++	cmpwi	r4,0
++	beq	2f
++	/*
++	 * Only r3 - r6 and r10 may be used: fast_exception_return finds the
++	 * frame by r11, and doesn't restore r0, r7 and r8.
++	 */
++	lvx	v31,r10,r6
++	li	r3,32
++	li	r4,64
++	li	r5,96
++	mr	r10,r6
++	REST_16VRS_BY_LINE 0, r10, r3, r4, r5
++	mtvscr	v31
++	REST_16VRS_BY_LINE 1, r6, r3, r4, r5
++	blr
++2:
++#endif
+ 	lvx	v0,r10,r6
+ 	mtvscr	v0
+ 	REST_32VRS(0,r4,r6)
