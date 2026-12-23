@@ -886,8 +886,10 @@ static int frost_stale = 1;     /* the glass's frosted wallpaper is to be made a
 
 /* ---- The wallpaper (Esetroot's convention: _XROOTPMAP_ID) ---- */
 
+static void root_unbind(void);
 static void wallpaper(void)
 {
+	root_unbind();           /* (the old one let go of now: it may be long until one is drawn again) */
 	root_pixmap = 0;
 	Atom type; int fmt; unsigned long n, after; unsigned char *data = NULL;
 	if (XGetWindowProperty(dpy, root, atom_rootpmap, 0, 1, False, XA_PIXMAP, &type, &fmt, &n, &after, &data) == Success
@@ -3117,50 +3119,71 @@ static void under_changed(Win *w)
 	under_ok = 0;
 }
 
-/* A box that lies wholly inside the window on top there, with nothing above it in the box,
- * where that window covers what's beneath: opaque (or solid glass: its glass shows only the
- * frosted wallpaper, never what's under it), at full opacity and its own size, still (no
- * effect, no wobble), the box within its shape and clear of its rounded corners. Then that
- * window alone is drawn in the box: the wallpaper, the desktop's icons and every window under
- * it would only be covered. (A view scrolled damages most of its window at each step, and
- * on the GeForce FX each layer drawn there first cost several milliseconds. G4_NO_OCCLUSION=1:
- * every layer, as before.) */
-static int occlusion_off = -1, only_boxes;
-static Win *covers_box(void)
+/* The lowest thing that has to be drawn in a box c (x0 y0 x1 y1): the highest window that
+ * covers all of the box and hides what's beneath it there: opaque (or solid glass: its glass
+ * shows only the frosted wallpaper, never what's under it), at full opacity and its own size,
+ * still (no effect, no wobble), the box within its shape and clear of its rounded corners.
+ * The wallpaper and every window under it would only be covered. (A view scrolled damages
+ * most of its window at each step, and on the GeForce FX each layer drawn there first cost
+ * several milliseconds.) At first only when that window was the top one in the box; but the
+ * desktop's own window (Files') is opaque, the wallpaper painted in it, and as large as the
+ * screen, so the wallpaper was drawn all over again under it in every box with anything over
+ * it, and all of a program's window's layers under a menu. On a Radeon with 32 MB that was a
+ * texture of the screen's size more to keep in video memory. NULL: the wallpaper, then
+ * everything. below: only windows under that one. alone: set if nothing is over it in the
+ * box. (G4_NO_OCCLUSION=1: every layer, always; G4_OCCLUSION=top: only the top window, as
+ * before.) */
+static int occlusion = -1, only_boxes, based_boxes;     /* (occlusion: 0 none, 1 the top window's, 2 any) */
+
+static int reaches(Win *w, const int *c)
 {
-	if (occlusion_off < 0) occlusion_off = getenv("G4_NO_OCCLUSION") != NULL;
-	if (occlusion_off) return NULL;
-	Win *top = NULL;
-	for (Win *w = wins; w; w = w->next) {
-		if (w->direct || !showing(w) || !here(w)) continue;
-		int m = w->managed ? SHADOW : 0;
-		if (!w->anim && !w->wob && w->zoom <= 1.0f && (w->x - m >= clip[2] || w->y - m >= clip[3] ||
-				 w->x + w->tw + m <= clip[0] || w->y + w->th + m + SHADOW_DROP <= clip[1]))
-			continue;
-		top = w;     /* (the highest so far that reaches the box, its shadow included) */
-	}
-	Win *w = top;
-	if (!w || w->anim || w->wob || w->zoom != 1.0f || w->opacity < 0.999f) return NULL;
-	if (w->argb && !(w->managed && w->glass_said)) return NULL;
-	if (clip[0] < w->x || clip[1] < w->y || clip[2] > w->x + w->tw || clip[3] > w->y + w->th) return NULL;
+	if (w->direct || !showing(w) || !here(w)) return 0;
+	int m = w->managed ? SHADOW : 0;       /* (its shadow, SHADOW beyond it and SHADOW_DROP lower) */
+	return w->anim || w->wob || w->zoom > 1.0f ||
+	       !(w->x - m >= c[2] || w->y - m >= c[3] || w->x + w->tw + m <= c[0] || w->y + w->th + m + SHADOW_DROP <= c[1]);
+}
+
+static int hides(Win *w, const int *c)
+{
+	if (w->anim || w->wob || w->zoom != 1.0f || w->opacity < 0.999f) return 0;
+	if (w->argb && !(w->managed && w->glass_said)) return 0;
+	if (c[0] < w->x || c[1] < w->y || c[2] > w->x + w->tw || c[3] > w->y + w->th) return 0;
+	if (w->shape && !w->nshape) return 0;       /* (shaped to nothing: nothing of it is drawn) */
 	if (w->nshape) {
 		/* (Shaped, as g4-wm's frames are, to cut their corners: the box within one of its
 		 * rectangles, relative to the window.) */
 		int in = 0;
 		for (int i = 0; i < w->nshape && !in; i++) {
 			XRectangle *s = &w->shape[i];
-			in = clip[0] >= w->x + s->x && clip[1] >= w->y + s->y &&
-			     clip[2] <= w->x + s->x + s->width && clip[3] <= w->y + s->y + s->height;
+			in = c[0] >= w->x + s->x && c[1] >= w->y + s->y &&
+			     c[2] <= w->x + s->x + s->width && c[3] <= w->y + s->y + s->height;
 		}
-		if (!in) return NULL;
+		if (!in) return 0;
 	}
 	int r = corner_radius(w);
 	if (r) {
-		int top_band = clip[1] < w->y + r, bottom_band = !w->top_only && clip[3] > w->y + w->th - r;
-		int left = clip[0] < w->x + r, right = clip[2] > w->x + w->tw - r;
-		if ((top_band || bottom_band) && (left || right)) return NULL;
+		int top_band = c[1] < w->y + r, bottom_band = !w->top_only && c[3] > w->y + w->th - r;
+		int left = c[0] < w->x + r, right = c[2] > w->x + w->tw - r;
+		if ((top_band || bottom_band) && (left || right)) return 0;
 	}
-	return w;
+	return 1;
+}
+
+static Win *lowest_drawn(const int *c, Win *below, int *alone)
+{
+	if (occlusion < 0) {
+		const char *o = getenv("G4_OCCLUSION");
+		occlusion = getenv("G4_NO_OCCLUSION") ? 0 : o && !strcmp(o, "top") ? 1 : 2;
+	}
+	Win *from = NULL;
+	*alone = 0;
+	if (!occlusion) return NULL;
+	for (Win *w = wins; w && w != below; w = w->next) {
+		if (!reaches(w, c)) continue;
+		if (hides(w, c)) { from = w; *alone = 1; }
+		else *alone = 0;
+	}
+	return occlusion == 1 && !*alone ? NULL : from;
 }
 
 static void draw_scene(double t)
@@ -3175,18 +3198,21 @@ static void draw_scene(double t)
 		/* No glClear: on the GeForce FX a scissored clear of the kept screen clears
 		 * all of it. The wallpaper (or a plain quad) covers everything anyway. */
 		Win *fader = (!effects_light && sp_fbo()) ? fading_cover() : NULL;
+		Win *from = NULL;        /* (the lowest window drawn; NULL: the wallpaper is) */
 		if (!fader && under_tex) { glDeleteTextures(1, &under_tex); under_tex = 0; under_ok = 0; under_for = NULL; }
 		if (fader) {
 			if (!under_tex) { under_tex = new_texture(sw, sh, 0); under_ok = 0; }
 			if (!under_ok || under_for != fader) {
+				int whole[4] = {0, 0, sw, sh}, alone;
+				Win *low = lowest_drawn(whole, fader, &alone);
 				bd_into(under_tex, sw, sh);
-				if (!root_pixmap) {
+				if (!root_pixmap && !low) {
 					glColor4f(0.12f, 0.14f, 0.2f, 1);
 					glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
 					glColor4f(1, 1, 1, 1);
 				}
-				draw_wallpaper();
-				for (Win *w = wins; w && w != fader; w = w->next)
+				if (!low) draw_wallpaper();
+				for (Win *w = low ? low : wins; w && w != fader; w = w->next)
 					if (!w->direct && showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
 						draw_win(w, t);
 				bd_back();
@@ -3196,18 +3222,17 @@ static void draw_scene(double t)
 			glBegin(GL_QUADS); quad(0, 0, sw, sh, 0, sh, sw, 0); glEnd();
 			glDisable(GL_TEXTURE_RECTANGLE_ARB);
 		} else {
-		Win *only = covers_box();
-		if (only) {
-			draw_win(only, t);
-			only_boxes++;
-			return;
-		}
-		if (!root_pixmap) {
-			glColor4f(0.12f, 0.14f, 0.2f, 1);
-			glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
-			glColor4f(1, 1, 1, 1);
-		}
-		draw_wallpaper();
+			int alone;
+			from = lowest_drawn(clip, NULL, &alone);
+			if (from) { based_boxes++; only_boxes += alone; }
+			else {
+				if (!root_pixmap) {
+					glColor4f(0.12f, 0.14f, 0.2f, 1);
+					glBegin(GL_QUADS); glVertex2f(0, 0); glVertex2f(sw, 0); glVertex2f(sw, sh); glVertex2f(0, sh); glEnd();
+					glColor4f(1, 1, 1, 1);
+				}
+				draw_wallpaper();
+			}
 		}
 		if (debug && getenv("G4_PROBE")) {
 			static int probes;
@@ -3221,17 +3246,11 @@ static void draw_scene(double t)
 					if (showing(v)) say("   draws %lx %dx%d+%d+%d depth %d override %d managed %d mapped %d shape %d", v->id, v->tw, v->th, v->x, v->y, v->depth, v->override, v->managed, v->mapped, v->nshape);
 			}
 		}
-		for (Win *w = fader ? fader : wins; w; w = w->next) {
-			if (w->direct) continue;        /* (X draws it, through the overlay's hole) */
-			/* (Not where it can't show: outside the screen, or this box. A shadow reaches
-			 * SHADOW beyond it, and SHADOW_DROP lower.) */
-			int m = w->managed ? SHADOW : 0;
-			if (!w->anim && !w->wob && w->zoom <= 1.0f && (w->x - m >= clip[2] || w->y - m >= clip[3] || w->x + w->tw + m <= clip[0] ||
-					 w->y + w->th + m + SHADOW_DROP <= clip[1]))
-				continue;
-			if (showing(w) && here(w) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
+		/* (Not where it can't show: outside the screen, or this box; nor what X draws itself,
+		 * through the overlay's hole.) */
+		for (Win *w = fader ? fader : from ? from : wins; w; w = w->next)
+			if (reaches(w, clip) && (w->anim || !(w->x >= sw || w->y >= sh || w->x + w->tw <= 0 || w->y + w->th <= 0)))
 				draw_win(w, t);
-		}
 	}
 }
 
@@ -3315,7 +3334,7 @@ static void paint(void)
 {
 	double t = now();
 	int turning = effects_whole();
-	only_boxes = 0;
+	only_boxes = based_boxes = 0;
 	int age = 0;
 	if (buffer_age) {
 		unsigned int a = 0;
@@ -3532,7 +3551,7 @@ static void paint(void)
 		trace("frame: gap %.0f ms, pictures %.1f, binding %.1f, drawing %.1f, showing %.1f, %dx%d%s in %d%s%s; "
 		      "processor since: X %.1f, g4-wm %.1f, g4-shell %.1f, this %.1f, all %.0f; disk wait %.0f",
 		      last_frame ? (t - last_frame) * 1e3 : 0, (td - tu) * 1e3, bind_s * 1e3, (ts - td - bind_s) * 1e3,
-		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), only_boxes ? " (top window only)" : "", late_damage ? " (late damage)" : "", xm, wmm, shm, mem, allm, iom);
+		      (now() - ts) * 1e3, bw, bh, all ? " (all)" : "", all ? 1 : MAX(nbox, 1), only_boxes ? " (top window only)" : based_boxes ? " (without the wallpaper)" : "", late_damage ? " (late damage)" : "", xm, wmm, shm, mem, allm, iom);
 		last_frame = t;
 	}
 	if (debug) {

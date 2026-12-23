@@ -27,8 +27,10 @@ Two costs are real but small:
 - Each glXBindTexImageEXT asks X for the pixmap's buffer again (DRI2 GetBuffers, a round
   trip). That's a millisecond or so per bind, and binds happen only on damage.
 - The kernel's "radeon_cs_ioctl: Failed to parse relocation -4" is EINTR: a command
-  submission interrupted by a signal. The compositor sets no periodic signals (only
-  SIGUSR1 and SIGUSR2, by hand), so this is from killing it, as was suspected.
+  submission interrupted by a signal while it waited for a buffer another program's
+  submission held. The compositor sets no periodic signals, but X does: its scheduler's
+  timer, every 5 ms while it draws (os/utils.c, SmartScheduleStartTimer). libdrm starts
+  the call again. So the line says that submissions take long, not why (section 6).
 
 ## 2. The cause: video memory at 1920x1080 on a 32 MB card
 
@@ -155,3 +157,37 @@ f. **If a composited r200 still can't hold 30 fps at 1024x768 after (a) to (e)**
     and 0x5c61/0x5c63 are RV280; 0x4e50-0x4e56 and 0x4150-0x4157 are RV350.
 - **Effects by default.** g4-session's gpu_proven trusts only the NV34 today. Add
   RV350/r300 once one aluminium PowerBook has run the effects at 30 fps.
+
+## 6. Read again on 23 December: where the time goes, and what was done
+
+Items a, b and c of section 3 have been in the compositor since 17 December, so a 32 MB
+card at 1920x1080 isn't composited now. Still nothing here is measured on a Radeon. The
+bus is taken as 60 to 130 MB/s, an estimate that the kit below checks.
+
+1. **Buffers push each other out of video memory.** What's drawn into must be in video
+   memory, so X's pixmaps and the back buffer are pulled in and others evicted. For each
+   one the kernel waits, with the locks held, until the copy out is done
+   (radeon_ttm.c radeon_move_blit, ttm_bo_util.c ttm_bo_wait_free_node). At 1080p one
+   swap is 16 MB over the bus: 120 to 260 ms. Two things make it worse: X's driver takes
+   the 128 MB aperture for the card's memory (radeon_kms.c, vram_visible), and the
+   console's picture is pinned for good (4 MB at 1080p, 1.5 MB at 1024x768 on 32 MB).
+2. **Textures never come back.** A texture may be read from either memory, so once
+   evicted it stays out, also when there's room again. The wallpaper and Files' desktop
+   window, read over the bus: 45 to 100 ms a full picture at 1024x768, 120 to 260 at
+   1080p. Kernel patch 0071 lets them come back (radeon.vram_first=1; off by default).
+3. **X waits for the refresh too.** xf86-video-ati's DRI2 copies make the chip wait until
+   the screen's beam has left the rows copied (radeon_dri2.c, SwapbuffersWait), though the
+   compositor has waited for the refresh: up to 17 ms for a tall copy, and X's drawing
+   waits behind it. To try: `Option "SwapbuffersWait" "off"`.
+4. **The wallpaper drawn twice.** Files' desktop window is opaque, with the wallpaper
+   painted in it. The compositor now starts at the highest window that hides the rest of
+   a box, so the wallpaper needn't be drawn, nor be in video memory at all.
+5. Not the cause: software fallbacks (none found, section 1), a conversion of every pixel
+   (texture-from-pixmap uses the pixmap's own buffer, little-endian formats, linear), and
+   PCI rather than AGP by itself (it sets the price of 1 and 2). -1 is the kernel's own
+   default for radeon.agpmode; our command line only repeats it.
+
+To measure: out/u1/radeon-kit/radeon-try.py, under three minutes in a Help session. It
+gives, for whole pictures, the time and the megabytes moved for each, before and after the
+card's memory was filled once; the same with vram_first, with every layer, for a tiny
+change, and at 1024x768; the refresh wait; and any software fallback.

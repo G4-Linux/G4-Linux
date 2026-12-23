@@ -16,7 +16,8 @@
 # opening never shows the wallpaper inside its frame, a slow GTK program's included
 # (compositor-firstframe.sh); a list scrolled by copying is one frame a step, not two
 # (compositor-late.sh); a window pours into the Dock all the way, and what an effect leaves on
-# the screen is the screen as it is at rest (compositor-ends.sh); with OpenGL broken on purpose the desktop
+# the screen is the screen as it is at rest (compositor-ends.sh); what's covered isn't drawn,
+# and the screens are the same as with every layer drawn (compositor-layers.sh); with OpenGL broken on purpose the desktop
 # is left to X, and it comes back by itself once mended (compositor-proof.sh). Frames keep
 # coming with a refresh that never does
 # (G4_FAKE_DEAD_VBLANK=1). Exits 0 only if all pass.
@@ -49,6 +50,7 @@ run scripts/tests/compositor-glass.sh "$SRC"
 run scripts/tests/compositor-firstframe.sh "$SRC" APPS=calculator
 run scripts/tests/compositor-late.sh "$SRC"
 run scripts/tests/compositor-ends.sh "$SRC"
+run scripts/tests/compositor-layers.sh "$SRC"
 run scripts/tests/compositor-proof.sh "$SRC"
 [ $fail = 0 ] && echo "GATE: passed" || echo "GATE: FAILED"
 exit $fail
