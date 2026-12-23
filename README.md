@@ -245,6 +245,7 @@ It is Broadcom's and isn't free software (`overlay/g4linux/wifi-firmware`).
 | `35-bluetooth.config` | Built-in and USB Bluetooth, as modules: a Mac without it loads none |
 | `35-desktops.config` | What only the desktop G4s have, and the cards their owners fitted, as modules |
 | `40-media.config` | The live CD (squashfs, overlayfs, loop, ISO 9660) and the file systems of USB drives and DVDs: HFS+, FAT, exFAT, UDF, FUSE for NTFS |
+| `42-encrypted-disks.config` | Encrypted disks (LUKS): the cipher cryptsetup uses, as a module |
 | `45-cameras.config` | Webcams and other cameras, loaded only when one is plugged in |
 | `50-diagnostics.config` | The kernel's log sent over the network, to catch a freeze |
 | `90-qemu.config` | Drivers only the emulator needs (as modules) |
