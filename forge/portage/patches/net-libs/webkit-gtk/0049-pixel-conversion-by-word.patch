@@ -1,0 +1,97 @@
+Canvas and filter pixels are converted a word at a time on big-endian (G4 Linux).
+Between Cairo's pixels and the RGBA of getImageData(), putImageData(), filters and WebP or PNG export,
+each of a pixel's bytes was loaded, multiplied or divided and stored on its own. On a big-endian CPU the
+two formats are a rotation apart; the division by alpha is a multiplication with a table of 1 KB.
+WEBKIT_DISABLE_FAST_PIXELS=1 turns it off.
+Tested (as PowerPC code under qemu, against the functions it replaces): the same bytes for every
+channel value with every alpha in every pair of formats, 1.9 million pixels. (A pair that nothing asks
+for, BGRX to BGRA with the alpha format unchanged, isn't compared: the old code swaps red and blue there.)
+
+--- a/Source/WebCore/platform/graphics/PixelBufferConversion.cpp
++++ b/Source/WebCore/platform/graphics/PixelBufferConversion.cpp
+@@ -31,6 +31,10 @@
+ #include "IntSize.h"
+ #include "Logging.h"
+ #include "PixelFormat.h"
++#include <array>
++#include <bit>
++#include <cstdlib>
++#include <cstring>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/text/ParsingUtilities.h>
+ #include <wtf/text/TextStream.h>
+@@ -332,6 +336,59 @@ static void convertImagePixelsUnaccelerated(const ConstPixelBufferConversionView
+     }
+ }
+ 
++#if USE(CAIRO) && CPU(BIG_ENDIAN)
++// The conversions below, a pixel at a time and not a byte (G4 Linux). In a big-endian word RGBA8 is
++// 0xRRGGBBAA and Cairo's pixels, called BGRA8 here, are 0xAARRGGBB: a rotation apart. Same results
++// as the functions above, to the last bit. WEBKIT_DISABLE_FAST_PIXELS=1 brings those back.
++static void convertImagePixelsByWord(const ConstPixelBufferConversionView& source, const PixelBufferConversionView& destination, const IntSize& destinationSize)
++{
++    // Exact quotients of numbers under 65536 by 2 to 255, from the high word of a product.
++    static constexpr auto reciprocals = [] {
++        std::array<uint32_t, 256> table { };
++        for (uint32_t divisor = 2; divisor < 256; ++divisor)
++            table[divisor] = static_cast<uint32_t>((uint64_t { 1 } << 32) / divisor + 1);
++        return table;
++    }();
++
++    bool unpremultiply = source.format.alphaFormat == AlphaPremultiplication::Premultiplied && destination.format.alphaFormat != AlphaPremultiplication::Premultiplied;
++    bool premultiply = source.format.alphaFormat != AlphaPremultiplication::Premultiplied && destination.format.alphaFormat == AlphaPremultiplication::Premultiplied;
++    bool plainCopy = source.format.alphaFormat == AlphaPremultiplication::Unpremultiplied && !premultiply;
++    int toARGB = source.format.pixelFormat == PixelFormat::RGBA8 ? 24 : 0;
++    int fromARGB = destination.format.pixelFormat == PixelFormat::RGBA8 ? 8 : 0;
++    size_t width = destinationSize.width();
++
++    for (int y = 0; y < destinationSize.height(); ++y) {
++        auto sourceRow = source.rows.subspan(source.bytesPerRow * y, width * 4);
++        auto destinationRow = destination.rows.subspan(destination.bytesPerRow * y, width * 4);
++        const uint8_t* from = sourceRow.data();
++        uint8_t* to = destinationRow.data();
++        for (size_t x = 0; x < width; ++x, from += 4, to += 4) {
++            uint32_t pixel;
++            memcpy(&pixel, from, 4);
++            pixel = std::rotl(pixel, toARGB);
++            uint32_t alpha = pixel >> 24;
++            if (!plainCopy && alpha != 255) {
++                uint32_t red = pixel >> 16 & 255, green = pixel >> 8 & 255, blue = pixel & 255;
++                if (!alpha)
++                    pixel = 0;
++                else if (premultiply)
++                    pixel = alpha << 24 | (red * alpha + 254) / 255 << 16 | (green * alpha + 254) / 255 << 8 | (blue * alpha + 254) / 255;
++                else if (unpremultiply) {
++                    auto divide = [&](uint32_t channel) -> uint32_t {
++                        if (alpha == 1)
++                            return channel * 255 & 255;
++                        return static_cast<uint32_t>(static_cast<uint64_t>(channel * 255) * reciprocals[alpha] >> 32) & 255;
++                    };
++                    pixel = alpha << 24 | divide(red) << 16 | divide(green) << 8 | divide(blue);
++                }
++            }
++            pixel = std::rotl(pixel, fromARGB);
++            memcpy(to, &pixel, 4);
++        }
++    }
++}
++#endif
++
+ #if !(USE(ACCELERATE) && USE(CG))
+ static void copyImagePixels(const ConstPixelBufferConversionView& source, const PixelBufferConversionView& destination, const IntSize& destinationSize)
+ {
+@@ -542,6 +599,14 @@ void convertImagePixels(const ConstPixelBufferConversionView& source, const Pixe
+ 
+     // FIXME: In Linux platform the following paths could be optimized with ORC.
+ 
++#if USE(CAIRO) && CPU(BIG_ENDIAN)
++    static const bool byWord = !getenv("WEBKIT_DISABLE_FAST_PIXELS");
++    if (byWord) {
++        convertImagePixelsByWord(source, destination, destinationSize);
++        return;
++    }
++#endif
++
+     if (source.format.alphaFormat == destination.format.alphaFormat) {
+         if (source.format.pixelFormat == destination.format.pixelFormat) {
+             if (source.format.alphaFormat == AlphaPremultiplication::Premultiplied)

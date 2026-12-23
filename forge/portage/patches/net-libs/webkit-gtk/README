@@ -78,6 +78,8 @@ instructions.)
 0048         box shadows are kept (at most 8 templates, 512 KB, 10 seconds after the last use) and
              blurred without being converted to RGBA and back. WEBKIT_DISABLE_FAST_SHADOWS=1 turns
              both off. Not measured on a G4 yet.
+0049         canvas, filter and export pixels converted a word at a time on big-endian.
+             WEBKIT_DISABLE_FAST_PIXELS=1 turns it off. Not measured on a G4 yet.
 (0042, update rectangles packed into a smaller bitmap, made no difference on a PowerBook and is not
 here; there is no 0029 or 0026 either, a diagnostic and a patch that is part of 0024.)
 
