@@ -37,10 +37,11 @@ without AltiVec always has the old one.
 In thread_struct the FP registers begin in the middle of a line. The first loads (the
 FPSCR is one of them) still touch each of their nine lines once.
 
-A second processor has no part in it: the loads read the state of the task that runs
+With CONFIG_SMP it's off at the start, and regs_by_line=1 switches it on. As far as can be
+read a second processor has no part in it: the loads read the state of the task that runs
 here, which nobody else writes to meanwhile, and all of them come after the switch that
-handed the task over. It has never run on a Mac with two processors, though: the
-emulated one (qemu's mac99) has only one.
+handed the task over. But it has never run on two processors: the emulated Mac (qemu's
+mac99) has only one.
 
 load_up_fpu and load_up_altivec may use r3 to r6 and r10 only. (The comment there also
 allows r11, but fast_exception_return finds the frame by it.)
@@ -134,7 +135,7 @@ diff -urN a/arch/powerpc/kernel/process.c b/arch/powerpc/kernel/process.c
  
  #include <asm/interrupt.h>
  #include <asm/io.h>
-@@ -70,6 +71,40 @@
+@@ -70,6 +71,41 @@
  #define TM_DEBUG(x...) printk(KERN_INFO x)
  #else
  #define TM_DEBUG(x...) do { } while(0)
@@ -144,12 +145,13 @@ diff -urN a/arch/powerpc/kernel/process.c b/arch/powerpc/kernel/process.c
 +/*
 + * Load the floating point and vector registers one of each cache line first
 + * (load_up_fpu, load_up_altivec): on processors with AltiVec, unless
-+ * regs_by_line=0 is on the command line. It can be changed at any time in
++ * regs_by_line=0 is on the command line. With CONFIG_SMP only if regs_by_line=1
++ * is there. It can be changed at any time in
 + * /sys/module/kernel/parameters/regs_by_line: only the order is different.
 + */
 +extern bool ppc_regs_by_line;		/* for fpu.S and vector.S */
 +bool ppc_regs_by_line __read_mostly;
-+static bool regs_by_line_wanted = true;
++static bool regs_by_line_wanted = !IS_ENABLED(CONFIG_SMP);
 +
 +static int regs_by_line_choose(void)
 +{
