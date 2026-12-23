@@ -1,4 +1,22 @@
-# G4 Linux: keep /Applications in step with the programs installed, after each
-# install and removal (g4-applications-sync).
-post_pkg_postinst() { [ "${ROOT:-/}" = / ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1; true; }
-post_pkg_postrm() { [ "${ROOT:-/}" = / ] && /usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1; true; }
+# G4 Linux: after each package's install or removal, once all its files are in place or gone,
+# keep /Applications in step with the programs installed (g4-applications-sync), and the
+# programs' settings known (g4_schemas).
+#
+# The descriptions of the settings (GSettings) count only once they're compiled, together in one file.
+# Most ebuilds have that done; Gentoo's Gnumeric doesn't, and kept no settings. So this does it when the
+# descriptions aren't the ones it compiled last (their names, sizes and last changes: the same, not older, as a
+# Mac's clock can be wrong), and otherwise nothing. The new file is made beside the old one and then takes its
+# place; if it can't be made, the old one stays and the install goes on.
+g4_schemas() {
+	local s=${G4_ROOT:-}/usr/share/glib-2.0/schemas same=${G4_ROOT:-}/var/lib/g4linux/schemas.same now t
+	[ -d "$s" ] || return 0
+	now=$(cd "$s" && stat -c '%n %s %z' *.gschema.xml *.enums.xml *.gschema.override 2>/dev/null)
+	[ "$now" != "$(cat "$same" 2>/dev/null)" ] || return 0
+	command -v glib-compile-schemas >/dev/null && t=$(mktemp -d "$s/.g4new.XXXXXX") || return 0
+	if glib-compile-schemas --targetdir="$t" "$s" && [ -s "$t/gschemas.compiled" ] && chmod 644 "$t/gschemas.compiled" && mv -f "$t/gschemas.compiled" "$s/gschemas.compiled"; then
+		mkdir -p "${same%/*}" && printf '%s\n' "$now" > "$same"
+	fi
+	rm -rf "$s"/.g4new.*
+}
+post_pkg_postinst() { [ "${ROOT:-/}" = / ] && { g4_schemas; /usr/libexec/g4linux/g4-applications-sync; } >/dev/null 2>&1; true; }
+post_pkg_postrm() { [ "${ROOT:-/}" = / ] && { g4_schemas; /usr/libexec/g4linux/g4-applications-sync; } >/dev/null 2>&1; true; }
