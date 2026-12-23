@@ -91,6 +91,12 @@ Section=This Mac
 Words=back up copy restore recover undelete lost deleted earlier version disk drive external
 Apps=g4-backups
 
+[benchmark]
+Title=Benchmark
+Section=This Mac
+Words=speed fast slow performance test measure compare altivec score
+Apps=g4-benchmark
+
 [updates]
 Title=Updates
 Section=This Mac

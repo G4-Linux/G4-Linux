@@ -46,7 +46,7 @@ static int usage(FILE *f)
 		"     --output FILE                      where the result goes (else g4-bench-DATE.json, here)\n"
 		"     --rounds N, --seconds N            how often each test runs, and how long it may all take\n"
 		"     --dir FOLDER                       the disk to test (else /var/tmp's)\n"
-		"     --events                           what's happening, a line of JSON for each step\n"
+		"     --events [--wait]                  what's happening, a line of JSON for each step (and wait for a line back)\n"
 		"  g4-bench show FILE [--details]\n"
 		"  g4-bench compare BEFORE AFTER         what's faster, what's slower, and what only looks it\n"
 		"     --all                              also what's no different\n"
@@ -113,6 +113,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--quick")) r.o.full = 0, takes = 0;
 		else if (!strcmp(a, "--full")) r.o.full = 1, takes = 0;
 		else if (!strcmp(a, "--events")) r.o.events = 1, takes = 0;
+		else if (!strcmp(a, "--wait")) r.o.wait = 1, takes = 0;
 		else if (!strcmp(a, "--quiet")) r.o.quiet = 1, takes = 0;
 		else if (a[0] != '-') { if (nf == 2) return usage(stderr); file[nf++] = a; takes = 0; }
 		else if (!v) { fprintf(stderr, "g4-bench: %s: what's missing after it, or it isn't known\n", a); return 2; }

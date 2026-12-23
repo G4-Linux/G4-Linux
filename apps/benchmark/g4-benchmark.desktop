@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Benchmark
+GenericName=Speed Test
+Comment=See how fast this Mac is
+Exec=g4-benchmark %f
+Icon=g4-benchmark
+Terminal=false
+StartupNotify=true
+StartupWMClass=Benchmark
+Categories=GTK;System;Utility;
+Keywords=speed;fast;slow;performance;test;altivec;compare;

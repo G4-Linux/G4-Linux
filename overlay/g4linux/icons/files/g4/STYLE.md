@@ -24,6 +24,7 @@ If an icon needs an effect to be interesting, it has the wrong object.
 | activity | #35705f | #1c4238 |
 | archives | #c48a55 | #8f5b2c |
 | backups | #4a93e6 | #1f5cb4 |
+| benchmark | #a8447e | #6a1d4b |
 | books | #b24a58 | #7a2734 |
 | browser | #4a6cf0 | #2f45cc |
 | calculator | #ff9a4a | #e0601a |

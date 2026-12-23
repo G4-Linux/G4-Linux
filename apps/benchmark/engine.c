@@ -318,8 +318,16 @@ static void event(const struct run *r, const char *what, const struct outcome *o
 		json_putn(stdout, q->n ? median(q->v, q->n) : NAN);
 		printf(",\"unit\":\"%s\"", units[o->t->unit]);
 	}
+	if (r->next) { printf(",\"next\":"); json_puts(stdout, r->next); }
 	printf(",\"rounds\":%d,\"done\":%d,\"all\":%d}\n", r->rounds, done, all);
 	fflush(stdout);
+	/* A window that draws while a test runs takes time from it: with --wait it draws now. When it's gone, so are we. */
+	char c = 0;
+	while (r->o.wait && strcmp(what, "end") && !stop && c != '\n') {
+		struct pollfd q = { 0, POLLIN, 0 };
+		int k = poll(&q, 1, 1000);
+		if (k > 0 && read(0, &c, 1) <= 0) stop = 1;
+	}
 }
 
 int bench_run(struct run *r)
@@ -417,6 +425,8 @@ int bench_run(struct run *r)
 			o->nrounds = k + 1;
 			o->state = st;
 			done++;
+			r->next = NULL;
+			for (int n = i + 1; n < r->nout && !r->next; n++) if (r->out[order[n]].state == OK) r->next = r->out[order[n]].t->name;
 			event(r, "test", o, k, done, left * r->rounds);
 		}
 		if (stop) break;

@@ -4,8 +4,10 @@
     g4-bench run --full               everything, under 15 minutes      g4-bench show FILE      a result, for people
     g4-bench run --only mem.move,kernel.switch                          g4-bench compare BEFORE.json AFTER.json
 
-It needs nothing but the C library, runs as an ordinary user, installs nothing and leaves nothing running or lying about. A window for it can be
-made from `list --json`, `run --events --output FILE` (a line of JSON for each step) and the result file.
+It needs nothing but the C library, runs as an ordinary user, installs nothing and leaves nothing running or lying about. Its window, `g4-benchmark`,
+is a program of its own (app.c) and measures nothing: it starts `run --events --wait --output FILE`, which says each step in a line of JSON and then waits for a line back. The
+window draws between a line and its answer, and only every few seconds, so its drawing never falls into a measurement; if the window goes away, the run stops.
+Its bars are against `reference.c`, made by `tests/reference.py` from a PowerBook's results.
 
 ## Why it can be believed
 

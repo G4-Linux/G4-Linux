@@ -34,6 +34,9 @@ app("archives", ["#c48a55", "#8f5b2c"], f("M13 27H51V46.4Q51 50.4 47 50.4H17Q13 
 # Backups: a portable disk and its lead
 app("backups", ["#4a93e6", "#1f5cb4"], s("M40 41H45Q50.4 41 50.4 35.6V25.4", W, 3) + q(46.9, 17.6, 7, 9.4, 1.8, W) + q(48.4, 13.4, 4, 5.2, .8, "#bcd9fb") + q(12.4, 14.6, 28, 35.6, 5, W) + q(17.4, 19.8, 18, 13, 2.4, "#bcd9fb") + c(20.2, 43.6, 2.2, "#23b26d") + q(25.6, 42.2, 10, 2.8, 1.4, "#bcd9fb"),
     "wwwwwww.pp wpppppw.pp wpppppw.ww wpppppw.ww wwwwwww..w wwwwwww..w wwwwwwwwww waawwww... wwwwwww... ..........", dict(p="#9cc6f8", a="#23b26d"))
+# Benchmark: a stopwatch
+app("benchmark", ["#a8447e", "#6a1d4b"], q(30, 15.6, 4, 5, 0, "#ecc3d9") + q(27.6, 11.6, 8.8, 5.4, 1.8, W) + rot(42, 32, 35, q(29.6, 13.6, 4.8, 5.4, 1.4, "#ecc3d9")) + c(32, 35, 17, W) + f("M32 35V22.4A12.6 12.6 0 0 1 42.9 41.3Z", "#ffc83d") + s("M32 35L41.6 40.6", "#6a1d4b", 3) + c(32, 35, 3, "#6a1d4b"),
+    "...wwww... ....pp..p. ..wwwaww.. .wwwwaaww. .wwwwaaaw. .wwwwdaaw. .wwwwwddw. .wwwwwwww. ..wwwwww.. ..........", dict(p="#ecc3d9", a="#ffc83d", d="#6a1d4b"))
 # Books: three on a shelf
 app("books", ["#b24a58", "#7a2734"], q(12.6, 16, 9.6, 31, 2, W) + q(23.8, 20, 8.6, 27, 2, "#ffc66b") + rot(-14, 40, 47, q(36.4, 17.6, 9.4, 30, 2, "#f6d3d8")) + q(12.6, 21, 9.6, 3.4, 0, "#d8808c") + q(23.8, 25, 8.6, 3, 0, "#d98a1f") + q(11, 48.4, 42, 3.4, 1.7, W),
     "ww........ ww.aa..... wwpaa.bb.. wwpaa.bb.. wwpaa..bb. wwpaa..bb. wwpaa..bb. wwpaa...bb .......... wwwwwwwwww".replace("wwp", "ww."), dict(a="#ffc66b", b="#f6d3d8", p=W))

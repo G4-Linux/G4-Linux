@@ -85,6 +85,31 @@ assert [x["done"] for x in e[1:-1]] == list(range(1, len(e) - 1))
 assert {x["name"] for x in e[1:-1]} == {t["name"] for t in j["tests"]} and len({x["name"] for x in l}) == len(l) >= len(j["tests"])
 P
 
+# --wait: it goes on when it's told to, not before (the window draws in that time), it says what comes next, and it ends when nobody's there any more.
+json "$RUN" "$BENCH" "$T/wait.json" <<'P' && ok "--events --wait" || bad "--events --wait"
+import json, os, select, subprocess, sys, time
+run = sys.argv[1].split() + [sys.argv[2], "run", "--events", "--wait", "--rounds", "2", "--seconds", "2", "--only", "cpu.int", "--output", sys.argv[3]]
+def start(): return subprocess.Popen(run, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+def line(p):
+    b = b""
+    while not b.endswith(b"\n"):
+        c = os.read(p.stdout.fileno(), 1)
+        if not c: return None
+        b += c
+    return json.loads(b)
+p = start(); n = 0; expected = None
+while True:
+    e = line(p); n += 1
+    assert e and (expected is None or e.get("name") == expected), (e, expected)
+    expected = e.get("next")
+    if e["event"] == "end": break
+    if n in (1, 3): assert not select.select([p.stdout], [], [], 1.5)[0], "it didn't wait"
+    p.stdin.write(b"\n")
+assert p.wait(30) == 0 and n == e["all"] + 2 and json.load(open(sys.argv[3]))["run"]["finished"]
+os.remove(sys.argv[3]); p = start(); line(p); p.stdin.write(b"\n"); line(p); p.stdin.close(); t = time.time()
+assert p.wait(30) in (1, 3) and time.time() - t < 5, "it went on alone"
+P
+
 # Stopped half way, and killed: what it has is kept, and nothing goes on running. Its processes are known by the folder they're in.
 mine() { ls -l /proc/[0-9]*/cwd 2>/dev/null | grep -c -- "-> $T/in\$"; }		# one command: a busy machine has thousands to look at
 mkdir "$T/in"

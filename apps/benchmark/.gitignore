@@ -1,4 +1,5 @@
 /g4-bench
 /g4-bench-x
+/g4-benchmark
 *.o
 /g4-bench-*.json

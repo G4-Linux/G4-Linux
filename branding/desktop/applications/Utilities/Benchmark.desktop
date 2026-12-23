@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Benchmark
+Comment=See how fast this Mac is
+Exec=g4-benchmark
+Icon=g4-benchmark
+Terminal=false
