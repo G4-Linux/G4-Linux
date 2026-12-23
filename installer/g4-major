@@ -643,19 +643,18 @@ apply() {
 		progress 0.92 "Tidying up..."
 		emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >> "$LOG" 2>&1
 		emerge --usepkgonly --binpkg-respect-user-patches=n $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >> "$LOG" 2>&1
-		# G4 Linux's settings in other packages' files win over their plain defaults (as
-		# g4-update does); a person's own changes to /etc stay, the new file beside them.
-		local c t
-		for c in $(find /etc -name '._cfg[0-9][0-9][0-9][0-9]_*' 2>/dev/null); do
-			t="$(dirname "$c")/$(basename "$c" | sed 's/^\._cfg[0-9]*_//')"
-			if grep -qs "^obj $t " /var/db/pkg/g4linux/branding-*/CONTENTS; then rm -f "$c"; else note "kept your $t (the new one is $c)"; fi
-		done
 		mark tidy
 	fi
 	# 5. G4 Linux's settings, and the migrations the new release brings.
 	if ! done_step settings; then
 		progress 0.94 "Bringing your settings across..."
 		/usr/libexec/g4linux/g4-setup --update >> "$LOG" 2>&1 || note "g4-setup --update failed"
+		# G4 Linux's own files are as it has them now; a person's own changes to the rest of
+		# /etc stay, the new file beside them.
+		local c
+		for c in $(find /etc -name '._cfg[0-9][0-9][0-9][0-9]_*' 2>/dev/null); do
+			note "kept your ${c%/*}/${c##*/._cfg????_} (the new one is $c)"
+		done
 		[ -x /usr/libexec/g4linux/g4-migrate ] && /usr/libexec/g4linux/g4-migrate --system >> "$LOG" 2>&1
 		mark settings
 	fi

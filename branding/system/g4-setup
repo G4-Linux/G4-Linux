@@ -193,6 +193,15 @@ put() {
 	[ -f "$S/$1" ] || { say "(no $S/$1)"; return 0; }
 	mkdir -p "$(dirname "$R$2")"
 	install -m "${3:-0644}" "$S/$1" "$R$2"
+	settled "$2"
+}
+
+# settled FILE...: files in /etc that G4 Linux provides. Where another package brings a plain default
+# of its own for one, Portage leaves that beside it (._cfg0000_NAME), and asks about it after every
+# update. The file in use, ours or as its owner has changed it, isn't touched: only the copy goes.
+settled() {
+	local f
+	for f in "$@"; do rm -f "$R${f%/*}"/._cfg[0-9][0-9][0-9][0-9]_"${f##*/}"; done
 }
 
 # Printing: printers on the network turn up by themselves (DNS-SD), with
@@ -254,6 +263,12 @@ printing() {
 settings() {
 	# ---- Which G4 Linux this is ----
 	rm -f "$R/etc/os-release"; put system/os-release /etc/os-release
+
+	# ---- No question left over about the files G4 Linux provides ----
+	# branding's own (GTK's settings.ini, which GTK has too), and the list of locales, written below:
+	# locale-gen, with a list of its own, isn't on the disc and comes with the first update.
+	# shellcheck disable=SC2046
+	settled /etc/locale.gen $(sed -n 's|^obj \(/etc/[^ ]*\) .*|\1|p' "$R"/var/db/pkg/g4linux/branding-*/CONTENTS 2>/dev/null)
 
 	# ---- Services ----
 	# (g4-update-boot: Software Update's step at start-up, which installs a year's release

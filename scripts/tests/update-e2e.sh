@@ -6,7 +6,8 @@
 # itself, and the server has V's packages as its update 1, as the first update will.)
 # It passes when:
 #   1. g4-update checks update.json's signature, installs the release's package
-#      settings, brings the machine up to the release and reapplies its settings;
+#      settings, brings the machine up to the release and reapplies its settings,
+#      with no ._cfg file left in /etc;
 #   2. a program taken off the machine comes back from the release, signed;
 #   3. an update.json signed with another key is refused;
 #   4. a package that is unsigned, or signed with another key, is refused.
@@ -89,6 +90,8 @@ if [ $rc = 0 ] && grep -q "G4 Linux is now $now\." "$LOG"; then ok "g4-update br
 installed && ok "$PKG came back from the release, signed" || bad "$PKG was not reinstalled"
 grep -q '^verify-signature = true' "$T/etc/portage/binrepos.conf/g4linux.conf" && ok "the release's packages are fetched with signatures required" ||
   bad "binrepos.conf does not require signatures"
+left=$(sudo find "$T/etc" -name '._cfg*' -printf '%P ')
+[ -z "$left" ] && ok "no question left over about a file in /etc" || bad "Portage would still ask about: $left"
 
 # ---- 3: an update.json signed with another key ----
 other="$BR/tmp/other-gnupg"
