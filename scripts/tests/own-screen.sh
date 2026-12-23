@@ -3,7 +3,7 @@
 # look, with its window manager. The forge VM is shared, so everything started here is stopped by the number it was
 # started with, and nothing else is.
 #   own_folder NAME           T, a new folder, and the home and the rest in it
-#   own_screen                the screen, 1024 x 768 (DISPLAY)
+#   own_screen                the screen, 1024 x 768 (DISPLAY); OWN_SIZE=2048x1536 for another
 #   own_look light|dark
 #   own_shot FILE             a picture of it (PNG)
 #   own_shown CLASS SECONDS   waits for a program's window, then that long
@@ -26,7 +26,7 @@ own_started() { OWN_PIDS+=("$1"); }
 own_screen() {
 	local n
 	mkfifo "$T/number"; exec 6<> "$T/number"
-	Xvfb -displayfd 6 -screen 0 1024x768x24 -noreset -nolisten tcp > "$T/xvfb.log" 2>&1 < /dev/null & own_started $!
+	Xvfb -displayfd 6 -screen 0 "${OWN_SIZE:-1024x768}x24" -noreset -nolisten tcp > "$T/xvfb.log" 2>&1 < /dev/null & own_started $!
 	read -r -t 60 -u 6 n || { echo "no screen"; tail -3 "$T/xvfb.log"; exit 2; }
 	export DISPLAY=:$n
 	# (a bus that starts nothing by itself: the computer's own services aren't part of a test)
