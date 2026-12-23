@@ -1,0 +1,101 @@
+The bounds of what changed are painted only if they'd be painted with the whole scrollbar too, and the
+scrollbar's part is painted by itself (G4 Linux).
+0041 repaints only the scrollbar's thumb when a page scrolls. The bounds of what changed begin at the
+thumb then, not at the top of the view, so WebKit's rule (all of the bounds are painted once a quarter
+of them has changed) is met at much smaller steps, and the sooner the further down a page. On a 12"
+PowerBook an encyclopedia page took 116 ms a step of 128 pixels with r430, and 81 with r420.
+Now the rule is asked twice, as things are and as if all of the scrollbar had changed, and the bounds
+are painted only if it says so both times. What is painted instead are the pieces that changed, as
+before 0041, without the rest of the scrollbar. That is one more look at a few rectangles a picture.
+Counted (rectangles drawn in the window, that page from top to bottom, 128 pixels a step): 245,000
+pixels a step with r430 before this, 123,000 with it, 133,000 with r420.
+And where the thumb is beside the new strip or a bar that stays, the pieces were cut at the thumb's
+ends, all across the page: letters and shadows came out a little different there. Now the scrollbar's
+part of what changed is a piece of its own.
+WEBKIT_PAINT_BOUNDS=1 turns both off.
+
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -43,6 +43,7 @@
+ #include <WebCore/Page.h>
+ #include <WebCore/PageOverlayController.h>
+ #include <WebCore/Region.h>
++#include <WebCore/Scrollbar.h>
+ #include <WebCore/Settings.h>
+ #include <WebCore/ShareableBitmap.h>
+ #include <cstdlib>
+@@ -805,7 +806,57 @@
+         rects.append(bounds);
+     }
+ }
++
++// G4 Linux: when a page scrolls, only its scrollbar's thumb is repainted, no longer the scrollbar from
++// end to end. Two things follow from that, and both are put right here:
++// - The bounds of what changed are smaller, so shouldPaintBoundsRect() finds them a quarter full sooner:
++//   further down a long page, steps of 73 to 146 pixels (a notch of a wheel, two of them together)
++//   painted those bounds, where they had painted only the new strip and the scrollbar. So the question
++//   is asked a second time, as if all of the scrollbar had changed, and the bounds are painted only if
++//   both answers say so: no step paints more pixels than by either answer alone.
++// - Where the thumb is beside the new strip, or beside a bar that stays, the region's rectangles are cut
++//   at the thumb's ends, all across the page, and letters and shadows cut there come out a little
++//   different. So the scrollbar's part is painted by itself, and the page's pieces stay whole.
++// These are the main frame's scrollbars that this step of scrolling has moved, all of each. None with
++// WEBKIT_PAINT_BOUNDS=1, which leaves both out.
++static WebCore::Region scrollbarsMovedByScrolling(const WebPage& webPage, const WebCore::Region& dirtyRegion, const IntSize& scrollOffset)
++{
++    static const bool leftOut = [] {
++        const char* paintBounds = getenv("WEBKIT_PAINT_BOUNDS");
++        return paintBounds && !strcmp(paintBounds, "1");
++    }();
++    WebCore::Region scrollbars;
++    if (leftOut || scrollOffset.isZero())
++        return scrollbars;
+ 
++    RefPtr view = webPage.localMainFrameView();
++    if (!view)
++        return scrollbars;
++
++    auto add = [&](Scrollbar* scrollbar) {
++        if (!scrollbar)
++            return;
++        IntRect rect = scrollbar->frameRect();
++        rect.intersect(webPage.bounds());
++        if (!rect.isEmpty() && dirtyRegion.intersects(rect))
++            scrollbars.unite(rect);
++    };
++    if (scrollOffset.height())
++        add(view->verticalScrollbar());
++    if (scrollOffset.width())
++        add(view->horizontalScrollbar());
++    return scrollbars;
++}
++
++static bool shouldPaintBoundsRectWithWholeScrollbars(const WebCore::Region& dirtyRegion, const WebCore::Region& scrollbars)
++{
++    if (scrollbars.isEmpty())
++        return true;
++    WebCore::Region region = dirtyRegion;
++    region.unite(scrollbars);
++    return shouldPaintBoundsRect(region.bounds(), region.rects());
++}
++
+ void DrawingAreaCoordinatedGraphics::display(UpdateInfo& updateInfo)
+ {
+     ASSERT(!m_isPaintingSuspended || m_inUpdateGeometry);
+@@ -847,11 +898,15 @@
+         const char* paintBounds = getenv("WEBKIT_PAINT_BOUNDS");
+         return paintBounds && !strcmp(paintBounds, "0");
+     }();
++    auto scrollbars = scrollbarsMovedByScrolling(webPage.get(), m_dirtyRegion, m_scrollOffset);
+     if (countsCost)
+         choosePaintRects(rects, bounds);
+-    else if (shouldPaintBoundsRect(bounds, rects)) {
++    else if (shouldPaintBoundsRect(bounds, rects) && shouldPaintBoundsRectWithWholeScrollbars(m_dirtyRegion, scrollbars)) {
+         rects.clear();
+         rects.append(bounds);
++    } else if (!scrollbars.isEmpty()) {
++        rects = subtract(m_dirtyRegion, scrollbars).rects();
++        rects.appendVector(intersect(m_dirtyRegion, scrollbars).rects());
+     }
+ 
+     updateInfo.scrollRect = m_scrollRect;
