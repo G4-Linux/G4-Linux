@@ -12,6 +12,13 @@
 #   scripts/tests/boot-console.sh NAME --firmware --iso FILE|--disk FILE   the whole way:
 #        Open Firmware and GRUB on the screen (screenshots every 2 s at first), no serial console
 #
+# For a test that puts something of its own into the live CD's system (scripts/tests/clib-start.sh):
+#   --initramfs FILE   an archive (cpio) read after the CD's own initramfs: its files win
+#   --append ARGS      more words for the kernel's command line
+#   --until TEXT       end as soon as the console has said TEXT, not only when the minutes are over
+#   --after N          ...but go on for N seconds more, for the pictures of what's drawn by then
+#   --awake            press Shift before each picture, so that the screen doesn't go to sleep
+#
 # Writes out/boot/NAME/console.log (the console, as written), NAME/lines.txt (each line
 # once, with when it first came, that isn't the kernel's own banner) and NAME/shot-*.png.
 set -euo pipefail
@@ -19,13 +26,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${G4_WORK:-$HOME/work}"
 name="${1:?name}"; shift
-iso=""; disk=""; minutes=12; firmware=0
+iso=""; disk=""; minutes=12; firmware=0; more=""; append=""; until=""; after=0; heard=""; awake=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --iso) iso="$2"; shift ;;
     --disk) disk="$2"; shift ;;
     --minutes) minutes="$2"; shift ;;
     --firmware) firmware=1 ;;
+    --initramfs) more="$2"; shift ;;
+    --append) append="$2"; shift ;;
+    --until) until="$2"; shift ;;
+    --after) after="$2"; shift ;;
+    --awake) awake=1 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -57,6 +69,10 @@ if [ -n "$iso" ]; then
     xorriso -osirrox on -indev "$iso" -extract /boot/vmlinux "$T/vmlinux" \
       -extract /boot/initramfs.xz "$T/initramfs.xz" -extract /boot/grub/grub.cfg "$T/grub.cfg" >/dev/null 2>&1
     args=$(awk '$1 == "linux" { $1 = ""; $2 = ""; sub(/^ +/, ""); print; exit }' "$T/grub.cfg")
+    # (Archives follow each other on a boundary of 4 bytes, and the kernel unpacks them in turn.)
+    if [ -n "$more" ]; then
+      chmod u+w "$T/initramfs.xz"; truncate -s %4 "$T/initramfs.xz"; cat "$more" >> "$T/initramfs.xz"
+    fi
     QEMU+=(-kernel "$T/vmlinux" -initrd "$T/initramfs.xz")
   fi
 fi
@@ -85,6 +101,7 @@ elif [ -n "$disk" ]; then
   QEMU+=(-kernel "$T/vmlinux")
   [ -f "$T/initrd" ] && QEMU+=(-initrd "$T/initrd")
 fi
+args="$args${append:+ $append}"
 [ "$firmware" = 1 ] || QEMU+=(-append "$args console=tty0 console=ttyS0")
 shown="${args:-the menu, from Open Firmware}"
 echo "$shown" > "$OUT/args.txt"
@@ -97,6 +114,7 @@ qpid=$!
 { echo -1000 | sudo -n tee "/proc/$qpid/oom_score_adj" >/dev/null; } 2>/dev/null || true   # (as scripts/qemu-cd.sh)
 shot() {
   local ppm="$T/screen.ppm"; rm -f "$ppm"
+  [ "$awake" = 0 ] || { echo "sendkey shift" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || true; }
   echo "screendump $ppm" | socat - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || return 0
   # (On a busy machine it takes more than a second to be there. A picture that's missing is no reason to end: this
   # runs under "set -e".)
@@ -108,6 +126,8 @@ start=$(date +%s); n=0
 while kill -0 "$qpid" 2>/dev/null; do
   el=$(( $(date +%s) - start ))
   [ "$el" -ge $((minutes * 60)) ] && break
+  if [ -n "$until" ] && [ -z "$heard" ] && grep -qaF "$until" "$OUT/console.log" 2>/dev/null; then heard=$el; fi
+  [ -n "$heard" ] && [ $((el - heard)) -ge "$after" ] && break
   n=$((n + 1)); shot "shot-$(printf %03d $n)-$(printf %04d $el)s"
   # (often at first, for Open Firmware's and GRUB's text; then every 15 s)
   if [ "$firmware" = 1 ] && [ "$el" -lt 180 ]; then sleep 2; else sleep 15; fi
