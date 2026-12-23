@@ -1,0 +1,351 @@
+G4 Linux: pages are copied with AltiVec, with registers borrowed for the length of a page.
+
+copy_page() (copy on write after a fork, zram, migration) moves 4 bytes at a time: 8 loads and
+8 stores for a 32-byte line, about 22 cycles where the page is in the caches. A G4's
+AltiVec needs 2 and 2, about 7.
+
+enable_kernel_altivec() is too dear for one page: it saves the program's 32 registers and has
+them loaded again through an exception. The loop here uses four, and saves and restores just
+those on the stack, whoever they belong to, with preemption off (copy_altivec_32.S says why that
+is safe). Prefetching (four lines ahead) and claiming the new page's lines with dcbz are as
+before, so for a page that comes from memory nothing is won: the bus is the limit there.
+
+Chosen at the start if the processor has AltiVec; a G3 never gets here. altivec_copy=off on the
+command line leaves it all out; altivec_copy=page,... names what to use. What is in use:
+/sys/module/kernel/parameters/altivec_copy.
+
+--- a/Documentation/admin-guide/kernel-parameters.txt
++++ b/Documentation/admin-guide/kernel-parameters.txt
+@@ -435,6 +435,13 @@
+ 			See Documentation/arch/arm64/asymmetric-32bit.rst for more
+ 			information.
+ 
++	altivec_copy=	[PPC]
++			Format: { "off" | <what>[,<what>...] }
++			What 32-bit kernels copy with AltiVec on a G4:
++			page (copy_page()).
++			Without this parameter: all of it. In use:
++			/sys/module/kernel/parameters/altivec_copy.
++
+ 	amd_iommu=	[HW,X86-64]
+ 			Pass parameters to the AMD IOMMU driver in the system.
+ 			Possible values are:
+--- a/arch/powerpc/include/asm/altivec_copy.h
++++ b/arch/powerpc/include/asm/altivec_copy.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef _ASM_POWERPC_ALTIVEC_COPY_H
++#define _ASM_POWERPC_ALTIVEC_COPY_H
++
++/*
++ * The G4's copies with AltiVec: lib/copy_altivec_32.S (the loops) and
++ * lib/altivec_copy_32.c (when they are used).
++ */
++
++#ifndef __ASSEMBLER__
++
++void __copy_page(void *to, void *from);
++void __copy_page_altivec(void *to, void *from);
++
++#endif /* __ASSEMBLER__ */
++#endif /* _ASM_POWERPC_ALTIVEC_COPY_H */
+--- a/arch/powerpc/kernel/misc_32.S
++++ b/arch/powerpc/kernel/misc_32.S
+@@ -166,7 +166,11 @@
+ 	stw	r8,12(r3);	\
+ 	stwu	r9,16(r3)
+ 
++#ifdef CONFIG_ALTIVEC
++_GLOBAL(__copy_page)	/* copy_page() is in lib/altivec_copy_32.c */
++#else
+ _GLOBAL(copy_page)
++#endif
+ 	rlwinm	r5, r3, 0, L1_CACHE_BYTES - 1
+ 	addi	r3,r3,-4
+ 
+@@ -215,7 +219,9 @@
+ 	li	r0,MAX_COPY_PREFETCH
+ 	li	r11,4
+ 	b	2b
++#ifndef CONFIG_ALTIVEC
+ EXPORT_SYMBOL(copy_page)
++#endif
+ 
+ /*
+  * Extended precision shifts.
+--- a/arch/powerpc/lib/Makefile
++++ b/arch/powerpc/lib/Makefile
+@@ -35,6 +35,9 @@
+ endif
+ 
+ obj-$(CONFIG_PPC32)	+= div64.o copy_32.o crtsavres.o
++ifdef CONFIG_PPC32
++obj-$(CONFIG_ALTIVEC)	+= copy_altivec_32.o altivec_copy_32.o
++endif
+ 
+ obj-$(CONFIG_FUNCTION_ERROR_INJECTION)	+= error-inject.o
+ 
+--- a/arch/powerpc/lib/altivec_copy_32.c
++++ b/arch/powerpc/lib/altivec_copy_32.c
+@@ -0,0 +1,93 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * When the G4's kernel copies with AltiVec, and when it doesn't. The loops are in
++ * copy_altivec_32.S, which says why they can be used for as little as a page.
++ */
++#include <linux/export.h>
++#include <linux/init.h>
++#include <linux/moduleparam.h>
++#include <linux/preempt.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++#include <asm/altivec_copy.h>
++#include <asm/cputable.h>
++#include <asm/page.h>
++
++static bool altivec_copy_page __ro_after_init;
++
++void copy_page(void *to, void *from)
++{
++	if (altivec_copy_page) {
++		preempt_disable();
++		__copy_page_altivec(to, from);
++		preempt_enable();
++	} else {
++		__copy_page(to, from);
++	}
++}
++EXPORT_SYMBOL(copy_page);
++
++/*
++ * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page:
++ * only what's named, to find out which of them a machine doesn't like.
++ */
++static struct {
++	const char *name;
++	bool *on;
++	bool wanted;
++} altivec_copies[] = {
++	{ "page", &altivec_copy_page, true },
++};
++
++static int set_altivec_copy(const char *val, const struct kernel_param *kp)
++{
++	unsigned int i, found = 0;
++	size_t len;
++
++	if (!val)
++		return -EINVAL;
++	if (strcmp(val, "off")) {
++		for (; *val; val += len + (val[len] == ',')) {
++			len = strcspn(val, ",");
++			for (i = 0; i < ARRAY_SIZE(altivec_copies); i++)
++				if (len == strlen(altivec_copies[i].name) &&
++				    !strncmp(val, altivec_copies[i].name, len))
++					break;
++			if (i == ARRAY_SIZE(altivec_copies))
++				return -EINVAL;		/* said in the log; nothing changes */
++			found |= 1 << i;
++		}
++	}
++	for (i = 0; i < ARRAY_SIZE(altivec_copies); i++)
++		altivec_copies[i].wanted = found & (1 << i);
++	return 0;
++}
++
++/* /sys/module/kernel/parameters/altivec_copy: what is in use, not what was asked for */
++static int get_altivec_copy(char *buf, const struct kernel_param *kp)
++{
++	int i, len = 0;
++
++	for (i = 0; i < ARRAY_SIZE(altivec_copies); i++)
++		if (*altivec_copies[i].on)
++			len += sysfs_emit_at(buf, len, "%s%s", len ? "," : "", altivec_copies[i].name);
++	return len + sysfs_emit_at(buf, len, len ? "\n" : "off\n");
++}
++
++static const struct kernel_param_ops altivec_copy_ops = {
++	.set = set_altivec_copy,
++	.get = get_altivec_copy,
++};
++__core_param_cb(altivec_copy, &altivec_copy_ops, NULL, 0444);
++
++static int __init start_altivec_copy(void)
++{
++	int i;
++
++	if (!cpu_has_feature(CPU_FTR_ALTIVEC))
++		return 0;
++	for (i = 0; i < ARRAY_SIZE(altivec_copies); i++)
++		*altivec_copies[i].on = altivec_copies[i].wanted;
++	return 0;
++}
++early_initcall(start_altivec_copy);
+--- a/arch/powerpc/lib/copy_altivec_32.S
++++ b/arch/powerpc/lib/copy_altivec_32.S
+@@ -0,0 +1,165 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * Page copies, user copies and checksums with a few borrowed AltiVec
++ * registers, for the G4 (MPC74xx: 32-byte cache lines).
++ *
++ * enable_kernel_altivec() saves all 32 registers of a program that has them
++ * loaded and leaves it to fault them back in: too much for 4 kbytes. These
++ * routines switch MSR[VEC] on, save on the stack the two to seven registers
++ * they use, whoever they belong to, and put them and the MSR back as they
++ * were. So they take nothing from the program, nor from kernel code between
++ * enable_kernel_altivec() and disable_kernel_altivec() that they interrupt,
++ * and they may run in an interrupt. What they can't do is sleep: a context
++ * switch would save the borrowed registers as the program's own. The caller
++ * has disabled preemption, and page faults if user memory is touched.
++ *
++ * The other way round isn't safe, as for any use of AltiVec in the kernel: an
++ * interrupt that calls enable_kernel_altivec() would save the borrowed registers
++ * as the program's, and leave its own in them. Nothing does in a 32-bit kernel;
++ * whatever is added has to ask in_interrupt() first, or borrow as well.
++ *
++ * VSCR isn't saved: nothing here changes it (no saturating sums). VRSAVE is
++ * the program's own note, and the kernel saves all registers whatever it says.
++ */
++#include <linux/export.h>
++#include <asm/processor.h>
++#include <asm/page.h>
++#include <asm/cache.h>
++#include <asm/ppc_asm.h>
++
++#if L1_CACHE_BYTES != 32
++#error "These loops are for cache lines of 32 bytes"
++#endif
++
++/*
++ * How many lines ahead of the copy its source is prefetched. The 745x can wait
++ * for five missed lines at once (its load miss queue).
++ */
++#ifndef PREFETCH_LINES
++#define PREFETCH_LINES	4
++#endif
++#define PREFETCH_BYTES	(PREFETCH_LINES * L1_CACHE_BYTES)
++
++/* The frame: back chain, LR (unused), the MSR, then room for eight registers */
++#define VEC_FRAME	(16 + 8 * 16)
++#define VEC_MSR		8
++#define VEC_REG(n)	(16 + (n) * 16)
++
++	.machine push
++	.machine "7450"
++	.text
++
++/* Uses r0, r11, r12. The registers borrowed are v0 to v(\count - 1). */
++.macro BORROW_VEC count
++	mfmsr	r11
++	stwu	r1,-VEC_FRAME(r1)
++	oris	r0,r11,MSR_VEC@h
++	stw	r11,VEC_MSR(r1)
++	mtmsr	r0
++	isync
++	.set	n,0
++	.rept	\count
++	li	r12,VEC_REG(n)
++	stvx	n,r1,r12
++	.set	n,n+1
++	.endr
++.endm
++
++/*
++ * Uses r11, r12. There is no isync after the mtmsr: until the next context
++ * synchronizing instruction (at the latest the rfi to the program), the vector
++ * unit may stay on, and nothing uses it.
++ */
++.macro RETURN_VEC count
++	.set	n,0
++	.rept	\count
++	li	r12,VEC_REG(n)
++	lvx	n,r1,r12
++	.set	n,n+1
++	.endr
++	lwz	r11,VEC_MSR(r1)
++	addi	r1,r1,VEC_FRAME
++	mtmsr	r11
++.endm
++
++/*
++ * Every loop below runs twice: first with the source prefetched
++ * PREFETCH_LINES ahead, then for the last PREFETCH_LINES lines, which are on
++ * their way already, so that nothing after the source's end is fetched.
++ *
++ * PREFETCH_START: r4 = source, r5 = lines (at least one). Touches the first
++ * lines, and leaves r10 = offset to prefetch at, r6 = lines for the second time
++ * round, CTR = lines for the first. Uses r0.
++ */
++.macro PREFETCH_START
++	li	r10,0
++	cmplwi	r5,PREFETCH_LINES
++	li	r6,0
++	ble	.Lshort\@
++	li	r0,PREFETCH_LINES
++	mtctr	r0
++.Ltouch\@:
++	dcbt	r10,r4
++	addi	r10,r10,L1_CACHE_BYTES
++	bdnz	.Ltouch\@
++	li	r6,PREFETCH_LINES
++	subf	r5,r6,r5
++.Lshort\@:
++	mtctr	r5
++.endm
++
++/* After a loop's bdnz: go round again for the last lines, if there are any */
++.macro PREFETCH_AGAIN loop
++	cmpwi	r6,0
++	mtctr	r6
++	li	r6,0
++	li	r10,0
++	bne	\loop
++.endm
++
++/*
++ * void __copy_page_altivec(void *to, void *from)
++ *
++ * dcbz claims the lines of the new page without reading them from memory, as in
++ * the version without AltiVec.
++ */
++_GLOBAL(__copy_page_altivec)
++	BORROW_VEC 4
++	li	r0,PREFETCH_LINES
++	li	r10,0
++	mtctr	r0
++1:	dcbt	r10,r4
++	addi	r10,r10,L1_CACHE_BYTES
++	bdnz	1b
++	li	r5,(PAGE_SIZE / L1_CACHE_BYTES - PREFETCH_LINES) / 2
++	li	r6,PREFETCH_LINES / 2
++	addi	r9,r10,L1_CACHE_BYTES
++	li	r7,16
++	li	r8,32
++	li	r12,48
++2:	mtctr	r5
++3:	dcbt	r10,r4
++	dcbt	r9,r4
++	lvx	v0,0,r4
++	lvx	v1,r7,r4
++	lvx	v2,r8,r4
++	lvx	v3,r12,r4
++	addi	r4,r4,64
++	dcbz	0,r3
++	stvx	v0,0,r3
++	stvx	v1,r7,r3
++	dcbz	r8,r3
++	stvx	v2,r8,r3
++	stvx	v3,r12,r3
++	addi	r3,r3,64
++	bdnz	3b
++	cmpwi	r6,0
++	mr	r5,r6
++	li	r6,0
++	li	r10,0
++	li	r9,L1_CACHE_BYTES
++	bne	2b
++	RETURN_VEC 4
++	blr
++
++	.machine pop
