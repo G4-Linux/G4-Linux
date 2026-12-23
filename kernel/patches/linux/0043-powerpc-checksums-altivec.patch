@@ -8,6 +8,10 @@ borrowing and returning the registers. The data is prefetched as well, which it 
 Every packet over AirPort and USB Ethernet is added up like this, received or sent; the Mac's own
 Ethernet does it in hardware.
 
+On a kernel for two processors (CONFIG_SMP) the old way stays, unless altivec_copy=csum is on the
+command line: this has never run on a Mac with two processors, and the emulated one (qemu's
+mac99) has only one.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -439,7 +439,7 @@
@@ -16,9 +20,9 @@ Ethernet does it in hardware.
  			page (copy_page()), user (long copies from and to a
 -			program's memory).
 +			program's memory), csum (long checksums).
- 			Without this parameter: all of it. In use:
+ 			Without this parameter: all of it. On a kernel for
+ 			several processors (CONFIG_SMP): off. In use:
  			/sys/module/kernel/parameters/altivec_copy.
- 
 --- a/arch/powerpc/include/asm/altivec_copy.h
 +++ b/arch/powerpc/include/asm/altivec_copy.h
 @@ -17,6 +17,12 @@
@@ -94,13 +98,13 @@ Ethernet does it in hardware.
 +/*
 + * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page,user,csum:
   * only what's named, to find out which of them a machine doesn't like.
+  * With CONFIG_SMP it starts as off: this has never run on a Mac with two processors.
   */
- static struct {
-@@ -110,6 +133,7 @@
+@@ -111,6 +134,7 @@
  } altivec_copies[] = {
- 	{ "page", &altivec_copy_page, true },
- 	{ "user", &altivec_copy_user, true },
-+	{ "csum", &altivec_csum, true },
+ 	{ "page", &altivec_copy_page, !IS_ENABLED(CONFIG_SMP) },
+ 	{ "user", &altivec_copy_user, !IS_ENABLED(CONFIG_SMP) },
++	{ "csum", &altivec_csum, !IS_ENABLED(CONFIG_SMP) },
  };
  
  static int set_altivec_copy(const char *val, const struct kernel_param *kp)

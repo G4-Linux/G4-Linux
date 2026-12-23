@@ -11,6 +11,12 @@
 #define PAGE_SIZE 4096
 #define PAGE_MASK (~(PAGE_SIZE - 1))
 #define MSR_VEC 0x02000000
+#define IS_ENABLED(option) IS_##option
+#ifdef TWO_PROCESSORS
+#define IS_CONFIG_SMP 1
+#else
+#define IS_CONFIG_SMP 0
+#endif
 #ifdef __ASSEMBLER__
 #define _GLOBAL(n) .globl n; n:
 #define EXPORT_SYMBOL(x)

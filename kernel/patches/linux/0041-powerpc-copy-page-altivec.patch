@@ -14,9 +14,13 @@ Chosen at the start if the processor has AltiVec; a G3 never gets here. altivec_
 command line leaves it all out; altivec_copy=page,... names what to use. What is in use:
 /sys/module/kernel/parameters/altivec_copy.
 
+On a kernel for two processors (CONFIG_SMP) the old way stays, unless altivec_copy=page is on the
+command line: this has never run on a Mac with two processors, and the emulated one (qemu's
+mac99) has only one.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
-@@ -435,6 +435,13 @@
+@@ -435,6 +435,14 @@
  			See Documentation/arch/arm64/asymmetric-32bit.rst for more
  			information.
  
@@ -24,7 +28,8 @@ command line leaves it all out; altivec_copy=page,... names what to use. What is
 +			Format: { "off" | <what>[,<what>...] }
 +			What 32-bit kernels copy with AltiVec on a G4:
 +			page (copy_page()).
-+			Without this parameter: all of it. In use:
++			Without this parameter: all of it. On a kernel for
++			several processors (CONFIG_SMP): off. In use:
 +			/sys/module/kernel/parameters/altivec_copy.
 +
  	amd_iommu=	[HW,X86-64]
@@ -87,7 +92,7 @@ command line leaves it all out; altivec_copy=page,... names what to use. What is
  
 --- a/arch/powerpc/lib/altivec_copy_32.c
 +++ b/arch/powerpc/lib/altivec_copy_32.c
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,94 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * When the G4's kernel copies with AltiVec, and when it doesn't. The loops are in
@@ -120,13 +125,14 @@ command line leaves it all out; altivec_copy=page,... names what to use. What is
 +/*
 + * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page:
 + * only what's named, to find out which of them a machine doesn't like.
++ * With CONFIG_SMP it starts as off: this has never run on a Mac with two processors.
 + */
 +static struct {
 +	const char *name;
 +	bool *on;
 +	bool wanted;
 +} altivec_copies[] = {
-+	{ "page", &altivec_copy_page, true },
++	{ "page", &altivec_copy_page, !IS_ENABLED(CONFIG_SMP) },
 +};
 +
 +static int set_altivec_copy(const char *val, const struct kernel_param *kp)

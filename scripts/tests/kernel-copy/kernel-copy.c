@@ -289,16 +289,19 @@ int main(int argc, char **argv)
 #define ALL "page,user"
 #endif
 	static const struct { const char *word; int altivec, ok; const char *used; } words[] = {
+		{ 0, 0, 1, "off\n" }, { 0, 1, 1, IS_ENABLED(CONFIG_SMP) ? "off\n" : ALL "\n" },	/* nothing on the command line */
 		{ "off", 1, 1, "off\n" }, { "page", 1, 1, "page\n" }, { "usr", 1, 0, "page\n" }, { "user,", 1, 1, "user\n" }, { "user,pag", 1, 0, "user\n" },
 		{ "", 1, 1, "off\n" }, { "user,page", 1, 1, "page,user\n" }, { ALL, 0, 1, "off\n" }, { ALL, 1, 1, ALL "\n" } };
 	for (unsigned i = 0; i < ARRAY_SIZE(words); i++) {
 		char used[4096]; altivec_copy_user = false; has_altivec = 0;
-		if ((param_altivec_copy->set(words[i].word, 0) == 0) != words[i].ok) fail(words[i].word, i, 0, 0, 0);
+		if (words[i].word && (param_altivec_copy->set(words[i].word, 0) == 0) != words[i].ok) fail(words[i].word, i, 0, 0, 0);
 		has_altivec = words[i].altivec;
 		if (has_altivec) initcall_start_altivec_copy(); else { initcall_start_altivec_copy(); }
 		param_altivec_copy->get(used, 0);
-		if (has_altivec ? strcmp(used, words[i].used) : altivec_copy_user) { fail("in use", i, 0, 0, 0); printf("%s: %s", words[i].word, used); }
+		if (has_altivec ? strcmp(used, words[i].used) : altivec_copy_user) { fail("in use", i, 0, 0, 0); printf("%s: %s", words[i].word ? words[i].word : "no word", used); }
 	}
+	printf("%zu words for the command line%s: %ld failures\n", ARRAY_SIZE(words), IS_ENABLED(CONFIG_SMP) ? ", as with CONFIG_SMP" : "", failures);
+	if (argc > 1 && !strcmp(argv[1], "words")) return failures != 0;
 
 	if (middle) { taken_in_the_middle(60); printf("%s\n", failures ? "FAILED" : "PASSED"); return failures != 0; }
 	page_copies(); printf("page copies: %ld checks, %ld failures\n", checks, failures);

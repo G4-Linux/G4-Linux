@@ -16,6 +16,10 @@ while the ordinary routine's dcbz takes an alignment interrupt for each line.
 The 7400 and 7410 do dcba as they do dcbz, and nothing where dcbz would trap (MPC7410 manual,
 3.5.3.6); none of the 21 entries in the 7410's errata concerns these loads and stores.
 
+On a kernel for two processors (CONFIG_SMP) the old way stays, unless altivec_copy=user is on the
+command line: this has never run on a Mac with two processors, and the emulated one (qemu's
+mac99) has only one.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -438,7 +438,8 @@
@@ -25,9 +29,9 @@ The 7400 and 7410 do dcba as they do dcbz, and nothing where dcbz would trap (MP
 -			page (copy_page()).
 +			page (copy_page()), user (long copies from and to a
 +			program's memory).
- 			Without this parameter: all of it. In use:
+ 			Without this parameter: all of it. On a kernel for
+ 			several processors (CONFIG_SMP): off. In use:
  			/sys/module/kernel/parameters/altivec_copy.
- 
 --- a/arch/powerpc/include/asm/altivec_copy.h
 +++ b/arch/powerpc/include/asm/altivec_copy.h
 @@ -7,10 +7,26 @@
@@ -150,13 +154,13 @@ The 7400 and 7410 do dcba as they do dcbz, and nothing where dcbz would trap (MP
 +/*
 + * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page,user:
   * only what's named, to find out which of them a machine doesn't like.
+  * With CONFIG_SMP it starts as off: this has never run on a Mac with two processors.
   */
- static struct {
-@@ -37,6 +109,7 @@
+@@ -38,6 +110,7 @@
  	bool wanted;
  } altivec_copies[] = {
- 	{ "page", &altivec_copy_page, true },
-+	{ "user", &altivec_copy_user, true },
+ 	{ "page", &altivec_copy_page, !IS_ENABLED(CONFIG_SMP) },
++	{ "user", &altivec_copy_user, !IS_ENABLED(CONFIG_SMP) },
  };
  
  static int set_altivec_copy(const char *val, const struct kernel_param *kp)

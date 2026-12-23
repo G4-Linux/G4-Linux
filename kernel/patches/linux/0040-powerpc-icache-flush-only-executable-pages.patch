@@ -35,18 +35,28 @@ files looked through for code in segments not executable, and for icbi, which wh
 code on a G4 must use: libffi, PCRE2, JavaScriptCore, ld.so and libgcc). Not covered: what
 people build themselves, packages not on that machine, and ld.so and libgcc in detail.
 
+On a kernel for two processors (CONFIG_SMP) the old way stays, unless icache_flush=exec is on the
+command line: this has never run on a Mac with two processors, and the emulated one (qemu's
+mac99) has only one.
+
+By reading, two processors meet nothing new here: where a page is still flushed, it is the
+same code, under the same page table lock and before the PTE is written, with the same bit set
+after it. The bit only stays clear for longer.
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
-@@ -2232,6 +2232,14 @@
+@@ -2232,6 +2232,16 @@
  			boot time. When false, unconditionally disables IA32 emulation.
  
  
 +	icache_flush=	[PPC]
-+			Format: { "all" }
++			Format: { "exec" | "all" }
 +			On 32-bit hash MMUs (G3, G4), flush the instruction
-+			cache for every page a program maps, not just for
-+			those it maps executable. For programs that run code
-+			from memory they never marked executable. In use:
++			cache only for pages a program maps executable, or
++			for every page it maps. "all" is for programs that
++			run code from memory they never marked executable.
++			Without this parameter: exec. On a kernel for several
++			processors (CONFIG_SMP): all. In use:
 +			/sys/module/kernel/parameters/icache_flush.
 +
  	idle=		[X86,EARLY]
@@ -67,7 +77,7 @@ people build themselves, packages not on that machine, and ld.so and libgcc in d
  #include <asm/tlbflush.h>
  #include <asm/tlb.h>
  #include <asm/hugetlb.h>
-@@ -75,14 +77,48 @@
+@@ -75,14 +77,54 @@
  #ifdef CONFIG_PPC_BOOK3S
  
  /* Server-style MMU handles coherency when hashing if HW exec permission
@@ -87,15 +97,21 @@ people build themselves, packages not on that machine, and ld.so and libgcc in d
 + * The hardware can't stop a program from running code in a page that it never
 + * mapped executable, though (see access_error()), and that code may now find
 + * stale instructions: icache_flush=all on the command line flushes every page
-+ * again. (G4 Linux)
++ * again.
++ *
++ * With CONFIG_SMP that is how it starts, and icache_flush=exec changes it: this
++ * has never run on a Mac with two processors. (G4 Linux)
   */
-+static bool icache_flush_all __ro_after_init;
++static bool icache_flush_all __ro_after_init = IS_ENABLED(CONFIG_SMP);
 +
 +static int set_icache_flush(const char *val, const struct kernel_param *kp)
 +{
-+	if (!val || strcmp(val, "all"))
++	if (val && !strcmp(val, "all"))
++		icache_flush_all = true;
++	else if (val && !strcmp(val, "exec"))
++		icache_flush_all = false;
++	else
 +		return -EINVAL;
-+	icache_flush_all = true;
 +	return 0;
 +}
 +
