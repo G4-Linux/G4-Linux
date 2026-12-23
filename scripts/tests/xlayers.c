@@ -4,10 +4,11 @@
  * window, a see-through menu over that; then, step by step, small changes and changes of
  * what covers what: rounded corners, shadows, frosted glass in a menu and in a program's
  * window, windows opening, closing, fading, dragged about as jelly, going into the Dock and
- * coming out, one that fades over all of the screen (Launchpad), the desktop's window cut
- * into, gone, and back. After each step the screen is read and its checksum printed, with how
- * many of its pixels are the wallpaper's red. The same steps drawn with every layer and with
- * only those that show must give the same screens. */
+ * coming out, one as large as the screen doing the same, one that fades over all of the
+ * screen (Launchpad), the desktop's window cut into, gone, and back. After each step the
+ * screen is read and its checksum printed, with how many of its pixels are the wallpaper's
+ * red. The same steps drawn with every layer and with only those that show must give the
+ * same screens. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
@@ -284,6 +285,20 @@ int main(void)
 	state(in2, NormalState); XMapWindow(d, f2); paint(f2, in2, 460, 380, 0xffd8d8e0, 0xfff8f8f8, 0xffe8f0e8);
 	fill(in2, 0, 0, 140, 356, 0x60303040);
 	step("and out again", 2500);
+
+	/* One as large as the screen, square as a maximised one: it covers everything once it's
+	 * still, and nothing while it opens, goes into the Dock, comes out, or closes. */
+	Window in3, f3 = framed(0, 0, sw, sh, 0, &in3);
+	long square[4] = {0, 24, 0, 0};
+	cardinals(f3, "_G4_FRAME", square, 4);
+	XMapWindow(d, f3); paint(f3, in3, sw, sh, 0xc8c8d0, 0xf0e8e0, 0xe0e0f0);
+	step("a window as large as the screen", 1500);
+	state(in3, IconicState); usleep(20000); XUnmapWindow(d, f3);
+	step("into the Dock from there", 1500);
+	state(in3, NormalState); XMapWindow(d, f3); paint(f3, in3, sw, sh, 0xc8c8d0, 0xf0e8e0, 0xe0e0f0);
+	step("and out of it", 2500);
+	XUnmapWindow(d, f3); usleep(20000); XDestroyWindow(d, f3);
+	step("the large one closed", 1500);
 
 	/* One that covers the screen, fading in and out (Launchpad), drawn under meanwhile. */
 	Window pad = window(0, 0, sw, sh, 1);
