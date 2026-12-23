@@ -36,7 +36,8 @@ f=$(( $(grep -c "frame: " $T/comp.log) - f0 )); l=$(( $(grep -c "late damage" $T
 per=$(echo "scale=2; $f / 60" | bc)
 echo "60 steps: $f frames ($per a step), $l taking damage in late"
 # (How many steps X finishes in time depends on how busy the VM is: what must hold is that
-# the strip's damage does come into the copy's frame, and that steps stay near a frame each.)
+# the strip's damage does come into the copy's frame, and that steps stay near a frame each.
+# With others beside it, 27's own program has had as few as 13: run it alone.)
 [ $l -ge 15 ] && [ $f -le 90 ] && { echo "ok: the strip comes in the copy's frame"; exit 0; }
 [ $l -lt 15 ] && echo "FAIL: the strip's damage came into the copy's frame only $l times in 60"
 [ $f -gt 90 ] && echo "FAIL: more than 1.5 frames a step"

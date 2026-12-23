@@ -43,12 +43,17 @@ near() {   # what, got "r g b", want "r g b"
 }
 echo "1. opacity half (0x7fffffff)"
 xprop -id $cover -f _NET_WM_WINDOW_OPACITY 32c -set _NET_WM_WINDOW_OPACITY 0x7fffffff; sleep 1
-import -window root $T/a.png; sleep 0.55; import -window root $T/b.png
+import -window root $T/a.png
 # The plain desktop (31,36,51) half under the grey (224,224,224): about 127,130,137.
 near "the desktop through it, half and half" "$(px a 900 700)" "127 130 137"
-convert $T/a.png -crop 200x100+100+100 +repage $T/a-under.png; convert $T/b.png -crop 200x100+100+100 +repage $T/b-under.png
-d=$(compare -metric AE -fuzz 3% $T/a-under.png $T/b-under.png /dev/null 2>&1 | cut -d' ' -f1)
-[ "${d%%.*}" -gt 200 ] && echo "   ok: what's under it changes on the screen ($d pixels in 0.55 s)" || { echo "   WRONG: what's under it doesn't change on the screen (a kept picture never drawn again): $d pixels"; fail=1; }
+convert $T/a.png -crop 200x100+100+100 +repage $T/a-under.png
+# (Up to six more looks: the bar is back at the same place every 0.9 s, and on a busy VM one second look can come just
+# then. A kept picture that's never drawn again is the same in all of them.)
+for k in 1 2 3 4 5 6; do
+	sleep 0.25; import -window root $T/b.png; convert $T/b.png -crop 200x100+100+100 +repage $T/b-under.png
+	d=$(compare -metric AE -fuzz 3% $T/a-under.png $T/b-under.png /dev/null 2>&1 | cut -d' ' -f1); [ "${d%%.*}" -gt 200 ] && break
+done
+[ "${d%%.*}" -gt 200 ] && echo "   ok: what's under it changes on the screen ($d pixels, seen at look $k)" || { echo "   WRONG: what's under it doesn't change on the screen (a kept picture never drawn again): $d pixels"; fail=1; }
 echo "2. opacity 0, then none"
 xprop -id $cover -f _NET_WM_WINDOW_OPACITY 32c -set _NET_WM_WINDOW_OPACITY 0; sleep 0.6; import -window root $T/c.png
 near "at opacity 0, the desktop" "$(px c 900 700)" "31 36 51"
