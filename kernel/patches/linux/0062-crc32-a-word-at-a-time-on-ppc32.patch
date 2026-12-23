@@ -1,0 +1,159 @@
+lib/crc: powerpc32: CRC-32 and CRC-32C a word at a time
+
+Without a version for the architecture, the CRC-32 functions look up one byte
+at a time, and each lookup waits for the one before it: about 7 cycles a byte
+on a G4 (MPC7450UM: a load takes 3 cycles, the shift and the two XORs one
+each). 32-bit PowerPC has none, only a CRC-32C for POWER8.
+
+On a Mac that runs from a live disc or installs from it, everything read is
+checked this way: squashfs' XZ blocks carry a CRC-32. For 2 GB, unpacked, that
+is some 15 seconds at 1 GHz. ext4 and jbd2 use CRC-32C for their metadata.
+
+Add "slicing by 4": for each word four lookups in four tables side by side,
+less than 3 cycles a byte. The three tables more for each of the two polynomials
+are made at start-up from the ones that are there (6 KB in all; 4 KB, tables
+included, are used at a time). Slicing by 8 would take 8 KB of a 32 KB L1
+cache from the caller, for little more. AltiVec doesn't pay:
+it has no carryless multiplication, and with vperm that takes as many cycles
+as the lookups.
+
+It's plain integer code, so it can be used anywhere, in interrupts too.
+crc32.slices=0 on the kernel's command line switches it off.
+
+The cycles are estimates for a 7447A, from a trace of the instructions and
+the times in the manual: 7.0 a byte before and 2.75 after, with data and
+tables in the L1 cache. Not measured on a G4 yet.
+---
+
+--- a/lib/crc/Kconfig
++++ b/lib/crc/Kconfig
+@@ -67,6 +67,7 @@
+ 	default y if ARM64
+ 	default y if LOONGARCH && 64BIT
+ 	default y if MIPS && CPU_MIPSR6
++	default y if PPC32
+ 	default y if PPC64 && ALTIVEC
+ 	default y if RISCV && RISCV_ISA_ZBC
+ 	default y if S390
+--- a/lib/crc/Makefile
++++ b/lib/crc/Makefile
+@@ -26,7 +26,7 @@
+ CFLAGS_crc32-main.o += -I$(src)/$(SRCARCH)
+ crc32-$(CONFIG_ARM) += arm/crc32-core.o
+ crc32-$(CONFIG_ARM64) += arm64/crc32-core.o
+-crc32-$(CONFIG_PPC) += powerpc/crc32c-vpmsum_asm.o
++crc32-$(CONFIG_PPC64) += powerpc/crc32c-vpmsum_asm.o
+ crc32-$(CONFIG_RISCV) += riscv/crc32_lsb.o riscv/crc32_msb.o
+ crc32-$(CONFIG_S390) += s390/crc32le-vx.o s390/crc32be-vx.o
+ crc32-$(CONFIG_SPARC) += sparc/crc32c_asm.o
+--- /dev/null
++++ b/lib/crc/powerpc/crc32-ppc32.h
+@@ -0,0 +1,93 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * CRC-32 and CRC-32C for 32-bit PowerPC, a word at a time ("slicing by 4")
++ *
++ * One byte at a time, each table lookup waits for the one before it: about 7
++ * cycles a byte on a G4. Here four lookups run side by side for each word, less
++ * than 3 cycles a byte. Eight at a time might be a little faster still, but its
++ * 8 KB of tables would take a quarter of the L1 cache from the program that
++ * called; these are 4 KB. AltiVec has no carryless multiplication: doing it with vperm
++ * takes as many cycles as the lookups do, and can't be used in interrupts.
++ */
++#include <linux/cache.h>
++#include <linux/jump_label.h>
++#include <linux/moduleparam.h>
++
++/* [n][i]: the CRC of byte i and n + 1 zero bytes after it */
++static u32 crc32_slices[3][256] __ro_after_init __aligned(L1_CACHE_BYTES);
++static u32 crc32c_slices[3][256] __ro_after_init __aligned(L1_CACHE_BYTES);
++
++static __ro_after_init DEFINE_STATIC_KEY_FALSE(have_slices);
++
++static bool crc32_use_slices __initdata = true;
++module_param_named(slices, crc32_use_slices, bool, 0);
++MODULE_PARM_DESC(slices, "CRC-32 a word at a time, not a byte (default: on)");
++
++static __always_inline u32 crc32_by_words(u32 crc, const u8 *p, size_t len,
++					  const u32 table[256],
++					  const u32 slices[3][256])
++{
++	for (; len && !IS_ALIGNED((unsigned long)p, 4); len--)
++		crc = (crc >> 8) ^ table[(crc & 255) ^ *p++];
++
++	for (; len >= 4; len -= 4, p += 4) {
++		crc ^= le32_to_cpup((const __le32 *)p);
++		crc = slices[2][crc & 255] ^ slices[1][(crc >> 8) & 255] ^
++		      slices[0][(crc >> 16) & 255] ^ table[crc >> 24];
++	}
++
++	while (len--)
++		crc = (crc >> 8) ^ table[(crc & 255) ^ *p++];
++
++	return crc;
++}
++
++static u32 crc32_le_arch(u32 crc, const u8 *p, size_t len)
++{
++	if (len < 16 || !static_branch_likely(&have_slices))
++		return crc32_le_base(crc, p, len);
++
++	return crc32_by_words(crc, p, len, crc32table_le, crc32_slices);
++}
++
++static u32 crc32c_arch(u32 crc, const u8 *p, size_t len)
++{
++	if (len < 16 || !static_branch_likely(&have_slices))
++		return crc32c_base(crc, p, len);
++
++	return crc32_by_words(crc, p, len, crc32ctable_le, crc32c_slices);
++}
++
++#define crc32_be_arch crc32_be_base /* not implemented on this arch */
++
++static void __init crc32_fill_slices(u32 slices[3][256], const u32 table[256])
++{
++	int n, i;
++
++	for (i = 0; i < 256; i++) {
++		u32 crc = table[i];
++
++		for (n = 0; n < 3; n++) {
++			crc = (crc >> 8) ^ table[crc & 255];
++			slices[n][i] = crc;
++		}
++	}
++}
++
++#define crc32_mod_init_arch crc32_mod_init_arch
++static void __init crc32_mod_init_arch(void)
++{
++	if (!crc32_use_slices)
++		return;
++
++	crc32_fill_slices(crc32_slices, crc32table_le);
++	crc32_fill_slices(crc32c_slices, crc32ctable_le);
++	static_branch_enable(&have_slices);
++}
++
++static inline u32 crc32_optimizations_arch(void)
++{
++	if (static_key_enabled(&have_slices))
++		return CRC32_LE_OPTIMIZATION | CRC32C_OPTIMIZATION;
++	return 0;
++}
+--- a/lib/crc/powerpc/crc32.h
++++ b/lib/crc/powerpc/crc32.h
+@@ -1,4 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#ifdef CONFIG_PPC32
++#include "crc32-ppc32.h"
++#else
+ #include <asm/simd.h>
+ #include <asm/switch_to.h>
+ #include <linux/cpufeature.h>
+@@ -68,3 +71,4 @@
+ 		return CRC32C_OPTIMIZATION;
+ 	return 0;
+ }
++#endif /* !CONFIG_PPC32 */
