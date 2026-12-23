@@ -10,7 +10,7 @@
 #   1. the tools only the build root needs are removed (emerge --depclean),
 #   2. the machine's settings are applied (g4-setup, from g4linux/branding),
 #   3. the kernel and its modules go in,
-#   4. and the tree is squashed with xz and its PowerPC branch filter.
+#   4. and the tree is squashed with zstd.
 #
 # Two editions: "personal" adds what is not G4 Linux's to publish (Apple's
 # wallpapers, icons and fonts, Broadcom's Wi-Fi firmware: g4linux/personal,
@@ -452,15 +452,35 @@ sudo find "$IMG/var/cache/distfiles" -mindepth 1 -delete
 sudo find "$IMG/tmp" "$IMG/var/tmp" -mindepth 1 -delete
 
 # ---- 6. Squash ----
-log "Squashing the system (xz with the PowerPC filter)"
+log "Squashing the system (zstd)"
 mkdir -p "$OUT"
 sudo du -sh --apparent-size "$IMG" | awk '{print "   system: " $1}'
 # (-no-duplicates: files that are equal aren't one file on the disc. There are 29,000 small ones,
 # most in the records of the packages, and each would lie where the first like it does. An install
 # copies the folders in order, and had to unpack another megabyte of the disc for nearly every one.)
 # (-mem: its queues would take a quarter of the memory, 6 GB, which emulated Macs beside it may need.)
-sudo mksquashfs "$IMG" "$OUT/root.sfs.part" -noappend -no-progress -quiet -no-duplicates \
-  -comp xz -Xbcj powerpc -b 1M -processors "$(nproc)" -mem 1500M
+# (zstd, not xz: a seventh larger, but unpacking it is far less work, and a G4 unpacks some 2 GB in
+# an install. Level 22 made it no smaller than 19: blocks of 1 MB leave it nothing more to find.)
+# (xz's blocks carry a checksum, and it's all that notices a bad disc or stick. mksquashfs packs with
+# zstd's left out, and most damage would go into the installed files unseen. So zstd is asked for it,
+# by a function put in the place of the one mksquashfs calls in libzstd; the kernel and unsquashfs check
+# it by themselves. If that function isn't called one day, because mksquashfs has libzstd inside it or
+# calls another, the image has no checksums: sfs-sums.py looks at every block, and stops here.)
+sums="$(mktemp -d)"; chmod 755 "$sums"
+cc -shared -fPIC -O2 -Wall -o "$sums/sums.so" -xc - -xnone -lzstd <<'C'
+#include <zstd.h>
+size_t ZSTD_compressCCtx(ZSTD_CCtx *c, void *out, size_t room, const void *in, size_t size, int level)
+{
+	ZSTD_CCtx_reset(c, ZSTD_reset_session_and_parameters);
+	ZSTD_CCtx_setParameter(c, ZSTD_c_compressionLevel, level);
+	ZSTD_CCtx_setParameter(c, ZSTD_c_checksumFlag, 1);
+	return ZSTD_compress2(c, out, room, in, size);
+}
+C
+sudo env LD_PRELOAD="$sums/sums.so" mksquashfs "$IMG" "$OUT/root.sfs.part" -noappend -no-progress -quiet -no-duplicates \
+  -comp zstd -Xcompression-level 19 -b 1M -processors "$(nproc)" -mem 1500M
+rm -r "${sums:?}"
+sudo python3 -I "$ROOT/forge/sfs-sums.py" "$OUT/root.sfs.part"
 sudo chown "$(id -u):$(id -g)" "$OUT/root.sfs.part"
 mv "$OUT/root.sfs.part" "$OUT/root.sfs"
 printf '%s\n' "$release" > "$OUT/release"
