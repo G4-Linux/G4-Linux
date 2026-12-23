@@ -20,7 +20,8 @@ gcc -O2 -o $T/xpaced scripts/tests/xpaced.c -lX11 || exit 2
 export HOME=$T/home
 D=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
 [ -z "$D" ] && { echo "no free display"; exit 2; }
-Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&1 & X=$!
+# (-noreset: without it X starts afresh as its last client leaves: the program's test picture's, while the program itself connects: "no display")
+Xvfb :$D -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite >/dev/null 2>&1 & X=$!
 for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3; done
 export DISPLAY=:$D
 # (No wallpaper pixmap: the compositor's own plain desktop, 31,36,51.)
