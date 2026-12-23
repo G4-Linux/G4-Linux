@@ -17,6 +17,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/statfs.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -122,6 +123,21 @@ static int got_all(int fd, void *p, size_t n, double until)
 	return 1;
 }
 
+/* Where the samples are kept. A new process gets a copy of the page table of all private memory, and so every round's fork cost more than the
+ * one before (on the PowerBook 728 us in the first, 781 in the eighth). Shared memory's isn't copied, and this is never given back. */
+static double *keep(int n)
+{
+	static double *at;
+	static size_t left;
+	if (left < (size_t)n) {
+		void *p = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED) return NULL;
+		at = p; left = (1 << 20) / sizeof *at;
+	}
+	left -= (size_t)n;
+	return (at += n) - n;
+}
+
 /* One test, one round. */
 static enum state one(struct run *r, const struct test *t, uint64_t loops, unsigned seed, int disk, uint64_t disk_bytes, struct round *out, char *why, size_t whyn)
 {
@@ -153,8 +169,8 @@ static enum state one(struct run *r, const struct test *t, uint64_t loops, unsig
 	double limit = r->slot * 20 > 30 ? r->slot * 20 : 30, until = seconds() + limit;
 	int ok = got_all(p[0], &h, sizeof h, until) && h.magic == HEAD_MAGIC && h.n >= 0 && h.n <= 1000;
 	if (ok && h.n) {
-		out->v = malloc((size_t)h.n * sizeof *out->v);
-		ok = got_all(p[0], out->v, (size_t)h.n * sizeof *out->v, until);
+		out->v = keep(h.n);
+		ok = out->v && got_all(p[0], out->v, (size_t)h.n * sizeof *out->v, until);
 	}
 	close(p[0]);
 	/* Its group goes while its first process still holds the number, so nobody else can have it by now. */
@@ -174,7 +190,6 @@ static enum state one(struct run *r, const struct test *t, uint64_t loops, unsig
 		else if (stop) snprintf(why, whyn, "stopped");
 		else if (WIFSIGNALED(st)) snprintf(why, whyn, "it crashed: %s", strsignal(WTERMSIG(st)));
 		else snprintf(why, whyn, "it ended with status %d", WEXITSTATUS(st));
-		free(out->v);
 		out->v = NULL;
 		return FAILED;
 	}
@@ -359,7 +374,7 @@ int bench_run(struct run *r)
 			if (!stop && st == OK && q->stolen > 0.2) {		/* somebody else was at work: once more, and the calmer of the two counts. The result isn't looked at. */
 				struct round x;
 				char w[200];
-				if (one(r, o->t, q->loops, rnd(&s), disk, disk_bytes, &x, w, sizeof w) == OK && x.stolen < q->stolen) { free(q->v); *q = x; } else free(x.v);
+				if (one(r, o->t, q->loops, rnd(&s), disk, disk_bytes, &x, w, sizeof w) == OK && x.stolen < q->stolen) *q = x;
 				q->again = 1;
 			}
 			q->temperature = r->nsensors ? r->sensor[0].last : NAN;

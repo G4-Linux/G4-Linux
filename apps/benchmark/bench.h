@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <sys/types.h>
 
-#define BENCH_VERSION "1.0"
+#define BENCH_VERSION "1.1"
 
 /* ---- A test ---- */
 
