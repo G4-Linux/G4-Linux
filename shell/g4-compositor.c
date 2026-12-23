@@ -101,6 +101,7 @@ typedef struct Win {
 	XserverRegion pending;     /* damage not yet copied */
 	Damage damage;
 	int anim, gone, minimised, shown_once, dmg;
+	int waits;                 /* its drawing waits for an effect to end: which of deferred[], from 1 (damage_drawn) */
 	int rebind, attached;   /* (zero copy) its picture changed since attached as its texture; attached now */
 	double moved_at;           /* when it last moved: X calls a moved window all changed */
 	XRectangle *shape;         /* its bounding shape, in its own coordinates (NULL: a plain rectangle) */
@@ -3816,7 +3817,9 @@ static void settle_first(double t)
  * window every two seconds took a window closing on the 12-inch PowerBook from 30
  * frames a second to 20). Its picture is attached as ever; only drawing its place on the
  * screen waits, a fraction of a second. Small drawing (a cursor, a clock's hand) goes
- * on at once. */
+ * on at once, unless its window has a large one waiting: then it waits with it, or the
+ * window would be new there and old round it until the effect ends. The menu bar never
+ * waits: it changes just as an effect begins (another program is in front), and it's low. */
 #define DEFER_LEAST (128 * 128)       /* pixels: smaller drawing isn't put off */
 #define DEFER_MOST 8                  /* places kept apart (the menu bar and the Dock, say) */
 static int deferred[DEFER_MOST][4], ndeferred;
@@ -3831,20 +3834,23 @@ static int effect_playing(void)
 /* Screen damage from a window's drawing: now, or after the effect playing. */
 static void damage_drawn(Win *w, int x, int y, int width, int height)
 {
-	if (!w->anim && (long)width * height >= DEFER_LEAST && effect_playing()) {
-		/* Kept as it is (they're drawn after as separate boxes, not one round them all,
-		 * which the menu bar and the Dock made the whole screen); past DEFER_MOST, the
+	int menu_bar = w->is_dock && w->th <= sh / 16;
+	if (!w->anim && !menu_bar && (w->waits || (long)width * height >= DEFER_LEAST) && effect_playing()) {
+		/* Each window's own place (they're drawn after as separate boxes, not one round them
+		 * all, which the menu bar and the Dock made the whole screen); past DEFER_MOST, the
 		 * last one takes it in. */
-		if (ndeferred < DEFER_MOST) {
-			int *d = deferred[ndeferred++];
-			d[0] = x; d[1] = y; d[2] = x + width; d[3] = y + height;
-		} else {
-			int *d = deferred[DEFER_MOST - 1];
-			if (x < d[0]) d[0] = x;
-			if (y < d[1]) d[1] = y;
-			if (x + width > d[2]) d[2] = x + width;
-			if (y + height > d[3]) d[3] = y + height;
+		if (!w->waits) {
+			if (ndeferred < DEFER_MOST) {
+				int *n = deferred[ndeferred++];
+				n[0] = x; n[1] = y; n[2] = x + width; n[3] = y + height;
+			}
+			w->waits = ndeferred;
 		}
+		int *d = deferred[w->waits - 1];
+		if (x < d[0]) d[0] = x;
+		if (y < d[1]) d[1] = y;
+		if (x + width > d[2]) d[2] = x + width;
+		if (y + height > d[3]) d[3] = y + height;
 		return;
 	}
 	damage_rect(x, y, width, height);
@@ -3858,6 +3864,7 @@ static void release_deferred(void)
 		damage_rect(deferred[k][0], deferred[k][1], deferred[k][2] - deferred[k][0], deferred[k][3] - deferred[k][1]);
 	memset(deferred, 0, sizeof deferred);
 	ndeferred = 0;
+	for (Win *w = wins; w; w = w->next) w->waits = 0;
 }
 
 static void settle_hidden(double t)
