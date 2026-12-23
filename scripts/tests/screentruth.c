@@ -8,7 +8,9 @@
  * difference counts only when the window's picture was the same before and after the
  * screen was read (so a redraw caught half-way isn't one). Between reading the window
  * and the screen it waits SCREENTRUTH_WAIT_MS (150): longer than the compositor takes
- * to show a change, or a change just made reads as wrong.
+ * to show a change, or a change just made reads as wrong. SCREENTRUTH_REST="PID PID...",
+ * the compositor's and X's: it waits as long again, ten seconds at most, while any of them is
+ * running, waiting for its turn, or for the disk (on a busy VM they can wait for seconds).
  *
  *   screentruth SECONDS CLASS        one window: e.g. screentruth 20 g4-activity
  *   screentruth SECONDS all          every window on the screen (not menus)
@@ -20,6 +22,7 @@
  * of g4-compositor-4 (17 December): it runs on the PowerBook itself (no ImageMagick
  * there) and in the VM (scripts/tests/compositor-truth.sh). */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <stdio.h>
@@ -93,6 +96,29 @@ static Window last_win[MAXW];
 static int checked, wrong, moving, changes;
 static int wait_ms = 150;       /* SCREENTRUTH_WAIT_MS */
 
+static int resting(void)
+{
+	const char *p = getenv("SCREENTRUTH_REST");
+	while (p && *p) {
+		char *end, name[64], line[256];
+		long pid = strtol(p, &end, 10);
+		if (end == p) break;
+		p = end;
+		snprintf(name, sizeof name, "/proc/%ld/task", pid);
+		DIR *t = opendir(name);
+		for (struct dirent *e; t && (e = readdir(t));) {
+			if (e->d_name[0] == '.') continue;
+			snprintf(line, sizeof line, "/proc/%ld/task/%.20s/stat", pid, e->d_name);
+			FILE *f = fopen(line, "r");
+			char *c = f && fgets(line, sizeof line, f) ? strrchr(line, ')') : NULL;
+			if (f) fclose(f);
+			if (c && c[1] && (c[2] == 'R' || c[2] == 'D')) { closedir(t); return 0; }
+		}
+		if (t) closedir(t);
+	}
+	return 1;
+}
+
 /* One reading of one window: compared with the screen where it shows. */
 static void check(Window frame, int slot, double t)
 {
@@ -127,7 +153,9 @@ static void check(Window frame, int slot, double t)
 	}
 	if (kids) XFree(kids);
 	XImage *w1 = XGetImage(dpy, frame, x0, y0, w, h, AllPlanes, ZPixmap);
-	usleep(wait_ms * 1000);      /* (a frame or more for the compositor: longer than its frames' pacing) */
+	double from = now();
+	do usleep(wait_ms * 1000);   /* (a frame or more for the compositor: longer than its frames' pacing) */
+	while (!resting() && now() - from < 10);
 	XImage *s = XGetImage(dpy, root, fx + x0, fy + y0, w, h, AllPlanes, ZPixmap);
 	XImage *w2 = XGetImage(dpy, frame, x0, y0, w, h, AllPlanes, ZPixmap);
 	if (w1 && s && w2) {

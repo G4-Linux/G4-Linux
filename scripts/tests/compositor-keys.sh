@@ -12,23 +12,23 @@ T=$(mktemp -d /tmp/compositor-keys.XXXXXX); mkdir -p $T/home/.config/g4linux $T/
 stop() { comp_stop; }
 cleanup() { stop; kill $XT $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
-sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
+sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c; patient $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 # (g4-wm: the overview lays out managed windows, and F10 needs a program in front.)
 cp -r apps/wm/. $T/wm/; (cd $T/wm && make g4-wm >/dev/null 2>&1) || { echo "g4-wm didn't build"; exit 2; }
 export HOME=$T/home
 D=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
-Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&1 & X=$!
-sleep 1; export DISPLAY=:$D
-$T/wm/g4-wm >/dev/null 2>&1 & WM=$!; sleep 1
-xterm -geometry 40x10+100+100 & XT=$!; sleep 1.5
+Xvfb :$D -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite >/dev/null 2>&1 & X=$!
+export DISPLAY=:$D; x_up || { echo "Xvfb :$D didn't start"; exit 2; }
+$T/wm/g4-wm >/dev/null 2>&1 & WM=$!; wm_up || { echo "g4-wm didn't start"; exit 2; }
+xterm -geometry 40x10+100+100 & XT=$!; timeout 30 xdotool search --sync --onlyvisible --class xterm >/dev/null; sleep 0.5
 xdotool search --class xterm windowactivate 2>/dev/null; sleep 0.5
 fail=0
 start() {
 	# (On a busy VM the last one can still hold the screen a moment after it's gone: tried
 	# again, as compositor-rest.sh does.)
 	for try in 1 2 3; do
-		stop; env "$@" setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; C=$!; sleep 1.5
+		stop; env "$@" setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; C=$!; comp_up $T/comp.log
 		grep -q "another compositor" $T/comp.log || break
 		sleep 1
 	done
@@ -39,6 +39,7 @@ start() {
 try() {   # key(s) for xdotool, want
 	n=$(grep -c "overview" $T/comp.log)
 	xdotool key $1; sleep 0.9
+	[ "$2" = - ] || for k in $(seq 20); do [ $(grep -c "overview" $T/comp.log) -gt $n ] && break; sleep 0.3; done   # (a busy VM)
 	got=$(tail -n +1 $T/comp.log | grep "overview [0-9]" | sed -n "$((n + 1))p" | sed 's/.*overview \([0-9]\).*/\1/'); got=${got:--}
 	[ "$got" != - ] && { xdotool key Escape; sleep 0.8; }
 	[ "$got" = "$2" ] && echo "   ok: $1 -> $got" || { echo "   WRONG: $1 -> $got (want $2)"; fail=1; }
@@ -63,6 +64,7 @@ echo "5. Hot Corners: _G4_OVERVIEW on the root window (all, app, desktop), then 
 corner() {   # value, want
 	n=$(grep -c "overview" $T/comp.log)
 	xprop -root -f _G4_OVERVIEW 8s -set _G4_OVERVIEW "$1"; sleep 0.9
+	for k in $(seq 20); do [ $(grep -c "overview" $T/comp.log) -gt $n ] && break; sleep 0.3; done
 	got=$(grep "overview [0-9]" $T/comp.log | sed -n "$((n + 1))p" | sed 's/.*overview \([0-9]\).*/\1/'); got=${got:--}
 	left=$(xprop -root _G4_OVERVIEW 2>&1 | grep -c "not found")
 	[ "$got" != - ] && { xprop -root -f _G4_OVERVIEW 8s -set _G4_OVERVIEW "$1"; sleep 0.9; }   # (asked again: it closes)

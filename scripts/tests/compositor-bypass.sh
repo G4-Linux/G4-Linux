@@ -12,34 +12,37 @@ T=$(mktemp -d /tmp/compositor-bypass.XXXXXX); mkdir -p $T/wm $T/home; chmod 700 
 PIDS=()
 cleanup() { comp_stop; kill "${PIDS[@]}" 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
-sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
+sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c; patient $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 gcc -O2 -o $T/screentruth scripts/tests/screentruth.c -lX11 || exit 2
 gcc -O2 -o $T/xpopup scripts/tests/xpopup.c -lX11 || exit 2
 cp -r apps/wm/. $T/wm/; (cd $T/wm && make g4-wm >/dev/null 2>&1) || exit 2
 export HOME=$T/home
 D=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
-Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&1 & X=$!
-sleep 1; export DISPLAY=:$D
+Xvfb :$D -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite >/dev/null 2>&1 & X=$!
+export DISPLAY=:$D; x_up || { echo "Xvfb :$D didn't start"; exit 2; }
 xsetroot -solid '#3a5a80'
-$T/wm/g4-wm >/dev/null 2>&1 & PIDS+=($!); sleep 1
-env "$@" setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; PIDS+=($!); sleep 1.5
+$T/wm/g4-wm >/dev/null 2>&1 & PIDS+=($!); wm_up || { echo "g4-wm didn't start"; exit 2; }
+env "$@" setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; PIDS+=($!); comp_up $T/comp.log
 grep -q renderer $T/comp.log || { echo "the compositor didn't start"; exit 2; }
 xterm -class BypassGame -geometry 60x18+80+90 -e top -d 0.3 & PIDS+=($!)
 xlogo -geometry 220x220+700+420 & PIDS+=($!)
-sleep 2
+for k in BypassGame XLogo; do timeout 30 xdotool search --sync --onlyvisible --class $k >/dev/null; done; sleep 1
 game=$(xdotool search --class BypassGame | head -1); logo=$(xdotool search --class XLogo | head -1)
 xprop -id $game -f _NET_WM_BYPASS_COMPOSITOR 32c -set _NET_WM_BYPASS_COMPOSITOR 1
 fail=0
 said() { grep -c "$1" $T/comp.log; }
 step() {   # what was done, what the compositor should now be doing (direct|composited)
 	sleep 1.4
-	local d=$(said "draws straight to the screen") c=$(said "composited again")
-	local now=composited; [ $d -gt $c ] && now=direct
+	local d c now k
+	for k in $(seq 15); do       # (up to 4 s more: a busy VM)
+		d=$(said "draws straight to the screen") c=$(said "composited again") now=composited; [ $d -gt $c ] && now=direct
+		[ $now = "$2" ] && break; sleep 0.3
+	done
 	# (In the overview windows are drawn small, in a grid: not their own pictures where
 	# they are. There, only what the compositor does is checked.)
 	local out="the screen wrong 0 times (not read: the overview)"
-	[ "$3" = noread ] || out=$(SCREENTRUTH_WAIT_MS=250 SCREENTRUTH_MIN_CHANGES=0 $T/screentruth 3 all 2>&1 | tail -1)
+	[ "$3" = noread ] || out=$(SCREENTRUTH_REST="$X $(pgrep -g $COMP | tr '\n' ' ')" SCREENTRUTH_WAIT_MS=250 SCREENTRUTH_MIN_CHANGES=0 $T/screentruth 3 all 2>&1 | tail -1)
 	if [ "$now" = "$2" ] && echo "$out" | grep -q "wrong 0 times"; then echo "   ok: $1: $now; $out"
 	else echo "   WRONG: $1: $now (want $2); $out"; fail=1; fi
 }

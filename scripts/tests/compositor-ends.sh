@@ -15,7 +15,7 @@ T=$(mktemp -d /tmp/compositor-ends.XXXXXX); mkdir -p $T/home/.config/g4linux $T/
 stop() { comp_stop; }
 cleanup() { stop; kill $CW $NW $WM 2>/dev/null; sleep 0.3; kill $X 2>/dev/null; wait 2>/dev/null; rm -rf $T; }
 trap cleanup EXIT
-sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c
+sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$SRC" > $T/c.c; patient $T/c.c
 gcc -O2 -std=gnu11 -o $T/g4-compositor $T/c.c $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm 2>&1 | grep error && exit 2
 gcc -O2 -o $T/xclicks scripts/tests/xclicks.c -lX11 || exit 2
 # A window full of single pixels, each of its own colour: drawn half a pixel off, or smoothed, it shows.
@@ -41,35 +41,49 @@ cp -r apps/wm/. $T/wm/; (cd $T/wm && make g4-wm >/dev/null 2>&1) || { echo "g4-w
 export HOME=$T/home
 D=; for n in $(seq 40 89); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done
 [ -z "$D" ] && { echo "no free display"; exit 2; }
-Xvfb :$D -screen 0 1024x768x24 -nolisten tcp +extension Composite >/dev/null 2>&1 & X=$!
-for k in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X$D ] && break; sleep 0.3; done
-export DISPLAY=:$D
-$T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; sleep 1
+Xvfb :$D -screen 0 1024x768x24 -nolisten tcp -noreset +extension Composite >/dev/null 2>&1 & X=$!
+export DISPLAY=:$D; x_up || { echo "Xvfb :$D didn't start"; exit 2; }
+$T/wm/g4-wm >$T/wm.log 2>&1 & WM=$!; wm_up || { echo "g4-wm didn't start"; exit 2; }
 $T/noise NoiseTest 480 90 430 330 & NW=$!
 # A light grey window (224,224,224), its bottom edge at about 330; its Dock icon at 800,716.
 $T/xclicks window GenieTest 100 130 300 200 >/dev/null & CW=$!; sleep 1
-G4_PACE=33 G4_EFFECTS_SLOW=8 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; sleep 2
+G4_PACE=33 G4_EFFECTS_SLOW=8 setsid $T/g4-compositor --debug 2>$T/comp.log & COMP=$!; comp_up $T/comp.log
 grep -q "genie 1" $T/comp.log || { echo "   the compositor didn't start with the Genie on: $(tail -1 $T/comp.log)"; exit 2; }
 win=$(xwininfo -root -tree | awk '/"GenieTest"/ {print $1; exit}'); [ -n "$win" ] || { echo "no window"; exit 2; }
 xprop -id $win -f _NET_WM_ICON_GEOMETRY 32c -set _NET_WM_ICON_GEOMETRY 800,716,48,48
 fail=0
 shot() { import -window root $T/$1.png; }
-# watch WHAT LINE N: pictures until the log has its line LINE once more than N times, and how wide the window's grey was at each
-# height on the way, at most (below the window, above the icon). Kept over the runs: a slow moment can hide a part of one.
-declare -A most
+# still SECONDS: after that, until the screen has been the same three times running, nobody busy (up to 60 s): on a busy VM an effect
+# can stand for a second half way, and a picture taken then is of its middle, not of what it leaves.
+still() { local a b= n=0 t=$SECONDS; sleep "$1"; while [ $((SECONDS - t)) -lt 60 ]; do a=$(import -window root rgb:- | md5sum); [ "$a" = "$b" ] && resting && n=$((n + 1)) || n=0; [ $n -ge 2 ] && return; b=$a; sleep 0.7; done; }
+# watch WHAT LINE COMMAND...: the command, and pictures from then on until the log has its line LINE once more and nothing
+# moves; then how wide the window's grey was at each height on the way, at most (below the window, above the icon). (As many
+# pictures as there's time for, looked at afterwards: four or five of an effect can all miss it at one height.) Kept over the
+# runs: a slow moment can hide a part of one.
+declare -A most shots
 watch() {
-	local y c
-	for k in $(seq 40); do
-		shot s
+	local y c a b= n=0 k=0 t=$SECONDS what=$1 line=$2 had; shift 2
+	had=$(grep -c "$line" $T/comp.log)
+	"$@" &
+	while [ $((SECONDS - t)) -lt 90 ] && [ $k -lt 400 ]; do
+		k=$((k + 1)); import -window root -depth 8 rgb:$T/w$k.rgb
+		a=$(md5sum < $T/w$k.rgb)
+		if [ "$a" = "$b" ]; then rm $T/w$k.rgb; resting && n=$((n + 1)) || n=0; else n=0; fi
+		b=$a
+		[ $n -ge 2 ] && [ $(grep -c "$line" $T/comp.log) -gt $had ] && break
+	done
+	wait $!
+	for a in $T/w*.rgb; do
+		shots[$what]=$((${shots[$what]:-0} + 1))
 		for y in 440 520 620 690; do
-			c=$(convert $T/s.png -crop 1024x1+0+$y +repage txt:- | grep -c -i '#E0E0E0'); [ $c -gt ${most[$1 $y]:-0} ] && most[$1 $y]=$c
+			c=$(dd if=$a bs=3072 skip=$y count=1 2>/dev/null | od -An -v -tx1 -w3 | grep -c 'e0 e0 e0'); [ $c -gt ${most[$what $y]:-0} ] && most[$what $y]=$c
 		done
-		[ $(grep -c "$2" $T/comp.log) -gt $3 ] && break
+		rm $a
 	done
 }
 # left WHAT: the screen as it's left, and drawn whole again: the same.
 left() {
-	sleep 1; shot after; comp_signal USR1; sleep 1; shot whole
+	still 1; shot after; comp_signal USR1; still 1; shot whole
 	local d=$(compare -metric AE $T/after.png $T/whole.png /dev/null 2>&1 | cut -d' ' -f1)
 	[ "${d%%.*}" = 0 ] && echo "   ok: $1: just as the screen drawn whole" ||
 		{ echo "   WRONG: $1: $d pixels differ from the screen drawn whole ($(convert $T/after.png $T/whole.png -compose difference -composite -threshold 0 -trim -format '%wx%h%O' info:))"; fail=1
@@ -77,17 +91,15 @@ left() {
 }
 for run in 1 2; do
 	echo "$run. into the Dock, and out again"
-	n=$(grep -c "Genie, minimising: " $T/comp.log); xdotool windowminimize $win; watch "pouring in" "Genie, minimising: " $n; left "poured in $run"
-	n=$(grep -c "Genie, restoring: " $T/comp.log); xdotool windowactivate $win; watch "pouring out" "Genie, restoring: " $n; left "poured out $run"
+	watch "pouring in" "Genie, minimising: " xdotool windowminimize $win; left "poured in $run"
+	watch "pouring out" "Genie, restoring: " xdotool windowactivate $win; left "poured out $run"
 	c=$(convert $T/after.png -crop 1x1+250+250 -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)]' info:)
 	[ "$c" = "224 224 224" ] && echo "   ok: the window is back" || { echo "   WRONG: the window isn't back ($c)"; fail=1; }
 done
 for w in "pouring in" "pouring out"; do for y in 440 520 620 690; do
 	[ ${most[$w $y]:-0} -ge 10 ] && echo "   ok: $w: at $y, between the window and the Dock, up to ${most[$w $y]} pixels wide" ||
-		{ echo "   WRONG: $w: nothing of the window at $y, between it and the Dock"; fail=1; }
+		{ echo "   WRONG: $w: nothing of the window at $y, between it and the Dock (${shots[$w]:-0} different pictures)"; fail=1; grep "Genie, " $T/comp.log | sed 's/^g4-compositor: /   (compositor) /'; }
 done; done
-# still SECONDS: after that, until nothing on the screen has moved for a moment
-still() { local a b=; sleep "$1"; for k in $(seq 20); do a=$(import -window root rgb:- | md5sum); [ "$a" = "$b" ] && return; b=$a; sleep 0.7; done; }
 echo "3. the overview, opened and closed"
 xdotool mousemove 940 600; xdotool key ctrl+Up; still 4; shot open; xdotool key Escape; still 4
 [ "$(compare -metric AE $T/open.png $T/whole.png /dev/null 2>&1 | cut -d' ' -f1)" != 0 ] || { echo "   WRONG: the overview didn't open"; fail=1; }
