@@ -198,3 +198,25 @@ void json_putn(FILE *f, double v)
 {
 	if (isfinite(v)) fprintf(f, "%.6g", v); else fputs("null", f);
 }
+
+/* Results made before 23 December 2026 don't say the top speed, and what they measured is too low by the measuring loop's own
+ * count and branch: 128 additions took a G4 129.87 cycles (a PowerBook of 998.4 MHz measured itself as 984.065, in every run). */
+double mac_clock_measured(const struct json *mac)
+{
+	double mhz = json_num(mac, "clock_measured_mhz", 0);
+	return !(mhz > 0) ? 0 : !json_get(mac, "clock_top_mhz") && json_str(mac, "pvr", "")[0] ? mhz * 129.87 / 128 : mhz;
+}
+
+double mac_clock(const struct json *mac)
+{
+	double top = json_num(mac, "clock_top_mhz", 0);
+	return top > 0 ? top : mac_clock_measured(mac);
+}
+
+const char *clock_unit(double mhz, double *value, int *digits)
+{
+	int hundredths = (int)(mhz / 10 + 0.5);
+	*value = mhz < 995 ? mhz : mhz / 1000;
+	*digits = mhz < 995 || hundredths % 100 == 0 ? 0 : hundredths % 10 == 0 ? 1 : 2;
+	return mhz < 995 ? "MHz" : "GHz";
+}

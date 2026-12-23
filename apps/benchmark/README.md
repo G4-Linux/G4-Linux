@@ -67,23 +67,27 @@ There is no score. A slow disk and a quick processor don't add up to a number th
 
 ## What a PowerBook G4 measures
 
-A 12-inch PowerBook G4 (PowerBook6,2: a 7447/7457 at 984 MHz, 133 MHz bus, 1.25 GB) on 23 December 2026, `run --full`, 12 minutes 49 seconds, 187 of 189 tests; the other two need
-a second processor. "The manual" is Motorola's MPC7450 User's Manual (rev. 3.1, chapter 6). A result far off that is a mistake in the test, or a discovery.
+A 12-inch PowerBook G4 (PowerBook6,2: a 7447/7457 at 998.4 MHz, 133 MHz bus, 1.25 GB) on 23 December 2026: the middle of three runs of `run --full`, 745 to 773 seconds each, 189 of 194
+tests. Two need a second processor, and three a kernel that encrypts for programs. "The manual" is Motorola's MPC7450 User's Manual (rev. 3.1, chapter 6). A result far off that is a mistake in the test, or a discovery.
 
 | Test | Measured | The manual, or another program |
 |---|---|---|
-| `mem.latency.16k` | 3.03 ns | 3 cycles from the first-level cache (table 6-7): 3.05 |
-| `mem.latency.128k` | 10.2 ns | 9 cycles from the second level (6.7.6.5.5): 9.1, and some TLB misses |
+| `mem.latency.16k` | 3.02 ns | 3 cycles from the first-level cache (table 6-7): 3.00 |
+| `mem.latency.128k` | 10.3 ns | 9 cycles from the second level (6.7.6.5.5): 9.0, and some TLB misses |
 | `mem.latency.8m` | 129 ns | |
-| `mem.tlb.512` over `.64` | 31.8 over 3.03 ns | the TLB has 128 entries, for 512 KB |
-| `mem.move.gpr.8k` | 1318 MB/s | a load and a store of 4 bytes take 2 cycles: 1970 at most |
-| `mem.move.fpr.8k` | 2618 MB/s | a `stfd` alone takes 3 cycles: 2620 at most |
-| `mem.move.altivec.8k` | 6177 MB/s | 16 bytes in 2 cycles: 7870 at most |
-| `mem.move.altivec-dcbt.8m` | 322 MB/s (268 to 347) | 330, with another program |
-| `cpu.int.divide` | 27.1 ns | `divwu` 23 cycles, `mullw` 4, `subf` 1: 28.5, if none overlap |
-| `cpu.fp.divide` | 46.4 ns | `fdiv` 35, `fadd` 5, `fmul` 5: 45.7 |
+| `mem.tlb.512` over `.64` | 32.8 over 3.03 ns | the TLB has 128 entries, for 512 KB |
+| `mem.move.gpr.8k` | 1318 MB/s | a load and a store of 4 bytes take 2 cycles: 1997 at most |
+| `mem.move.fpr.8k` | 2618 MB/s | a `stfd` alone takes 3 cycles: 2662 at most |
+| `mem.move.altivec.8k` | 6172 MB/s | 16 bytes in 2 cycles: 7987 at most |
+| `mem.move.altivec-dcbt.8m` | 364 MB/s (360 to 369) | 330, with another program |
+| `cpu.int.divide` | 27.1 ns | `divwu` 23 cycles, `mullw` 4, `subf` 1: 28.0, if none overlap |
+| `cpu.fp.divide` | 46.4 ns | `fdiv` 35, `fadd` 5, `fmul` 5: 45.1 |
 | `kernel.fault.fresh` | 15.7 us | 16, with another program |
-| `kernel.switch` | 17.1 us (16.1 to 19.5) | 18, with another program and a copy on each side |
+| `kernel.switch` | 17.2 us (17.1 to 17.2) | 18, with another program and a copy on each side |
+
+The processor's clock is measured with a chain of additions, one a cycle. Until 23 December 2026 the measuring loop's own count and branch weren't taken into account, so results from before
+have it 1.5% too low (984 MHz for 998.4). `show`, `compare` and the window put that right when they read such a result. It never touched a test's number, and `compare` holds
+a round's clock only against others of the same run.
 
 ## What the names mean
 

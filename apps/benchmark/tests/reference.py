@@ -12,6 +12,8 @@ for r in fulls + [quick]:
     assert r["system"]["kernel_build"] == full["system"]["kernel_build"]
     # (clock_mhz is what the kernel said at that moment, and it changes)
     for key in ("model", "processor", "bus_mhz"): assert r["mac"][key] == full["mac"][key], key
+# (results from before 23 December 2026 don't have the top speed: json.c, mac_clock_measured)
+top = full["mac"].get("clock_top_mhz") or full["mac"]["clock_measured_mhz"] * 129.87 / 128
 q = {t["name"]: t["median"] for t in quick["tests"] if t["state"] == "ok"}
 f = {}
 for r in fulls:
@@ -28,7 +30,7 @@ print("""/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <string.h>
 
 const char reference_name[] = N_("%s"), reference_date[] = "%s";
-const struct measured reference[] = {""" % (full["program"]["version"], full["mac"]["model"], full["mac"]["clock_measured_mhz"], full["system"]["name"], full["system"]["kernel"], full["system"]["c_library"], ", ".join(r["date"] for r in fulls), quick["date"], name, full["date"]))
+const struct measured reference[] = {""" % (full["program"]["version"], full["mac"]["model"], top, full["system"]["name"], full["system"]["kernel"], full["system"]["c_library"], ", ".join(r["date"] for r in fulls), quick["date"], name, full["date"]))
 for n, v in f.items(): print('\t{ "%s", %s, %s },' % (n, num(statistics.median(v)), num(q.get(n))))
 print("""	{ NULL, NAN, NAN }
 };

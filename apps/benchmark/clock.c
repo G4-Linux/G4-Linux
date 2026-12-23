@@ -70,10 +70,13 @@ void clock_start(void)
 
 /* The processor's clock: a chain of additions, each waiting for the one before. A 74xx does
  * exactly one of those a cycle (MPC7450 User's Manual, table 6-5: addi, IU1, 1 cycle). An
- * x86 may do several at once or none at all, but a chain of multiplications takes it 3 each. */
+ * x86 may do several at once or none at all, but a chain of multiplications takes it 3 each.
+ * The loop's own count and branch cost a G4 about 2 cycles a turn: of 128 additions that's 1.5% (a PowerBook of 998.4 MHz was
+ * measured as 984 that way, until 23 December 2026), of 1024 it's 0.2%. */
 #define X4(x) x x x x
 #define X16(x) X4(x) X4(x) X4(x) X4(x)
 #define X128(x) X16(x) X16(x) X16(x) X16(x) X16(x) X16(x) X16(x) X16(x)
+#define X1024(x) X128(x) X128(x) X128(x) X128(x) X128(x) X128(x) X128(x) X128(x)
 double processor_mhz(void)
 {
 	double best = 0;
@@ -82,11 +85,11 @@ double processor_mhz(void)
 		double cycles;
 		uint64_t a = ticks();
 #if defined __powerpc__
-		for (int i = 0; i < 400; i++) __asm__ volatile(X128("addi %0,%0,1\n\t") : "+b"(x));
-		cycles = 400 * 128;
+		for (int i = 0; i < 50; i++) __asm__ volatile(X1024("addi %0,%0,1\n\t") : "+b"(x));
+		cycles = 50 * 1024;
 #elif defined __x86_64__
-		for (int i = 0; i < 400; i++) __asm__ volatile(X128("imul %0,%0\n\t") : "+r"(x));
-		cycles = 400 * 128 * 3;
+		for (int i = 0; i < 50; i++) __asm__ volatile(X1024("imul %0,%0\n\t") : "+r"(x));
+		cycles = 50 * 1024 * 3;
 #else
 		cycles = 0;
 #endif

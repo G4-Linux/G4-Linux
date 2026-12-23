@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Made by tests/reference.py from results of g4-bench 1.1 on one Mac: a PowerBook6,2 at 984 MHz, G4 Linux 27 Tasman, Linux 7.3.9-g4linux-r5, glibc 2.43.
+/* Made by tests/reference.py from results of g4-bench 1.1 on one Mac: a PowerBook6,2 at 998 MHz, G4 Linux 27 Tasman, Linux 7.3.9-g4linux-r5, glibc 2.43.
  * The middle of each test: in the full runs of 2026-12-23T03:41:09Z, 2026-12-23T03:55:03Z, 2026-12-23T04:09:01Z, and in the quick run of 2026-12-23T03:38:22Z. */
 #include "app.h"
 #include "g4tr.h"

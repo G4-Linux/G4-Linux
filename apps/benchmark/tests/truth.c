@@ -139,6 +139,22 @@ int main(int argc, char **argv)
 		CHECK(fabs(t / table[i][2] - 1) < 2e-5, "t(%g, %g) = %g, not %g", table[i][0], table[i][1], t, table[i][2]);
 	}
 	CHECK(student_p(0, 5) == 1 && student_p(INFINITY, 5) == 0, "p at its ends");
+	/* The processor's clock, as a result has it and as it's written: with the top speed, and in results from before, which don't say it */
+	static const struct { const char *mac, *written; double mhz; } clocks[] = {
+		{ "{\"pvr\":\"80020101\",\"clock_mhz\":765,\"clock_top_mhz\":998.4,\"clock_measured_mhz\":996.6}", "1 GHz", 998.4 }, { "{\"pvr\":\"80020101\",\"clock_mhz\":765,\"clock_measured_mhz\":984.065}", "1 GHz", 998.44 },
+		{ "{\"pvr\":\"80010201\",\"clock_top_mhz\":1333.33,\"clock_measured_mhz\":1331}", "1.33 GHz", 1333.33 }, { "{\"pvr\":\"80030102\",\"clock_top_mhz\":1499.9,\"clock_measured_mhz\":749}", "1.5 GHz", 1499.9 },
+		{ "{\"clock_top_mhz\":1666.6}", "1.67 GHz", 1666.6 }, { "{\"clock_top_mhz\":866.7}", "867 MHz", 866.7 }, { "{\"pvr\":null,\"clock_measured_mhz\":3000}", "3 GHz", 3000 }, { "{\"clock_top_mhz\":null,\"clock_measured_mhz\":null}", "0 MHz", 0 },
+	};
+	for (size_t i = 0; i < sizeof clocks / sizeof *clocks; i++) {
+		char why[100], w[40];
+		struct json *m = json_read(clocks[i].mac, strlen(clocks[i].mac), why, sizeof why);
+		double v;
+		int digits;
+		const char *unit = clock_unit(mac_clock(m), &v, &digits);
+		snprintf(w, sizeof w, "%.*f %s", digits, v, unit);
+		CHECK(m && fabs(mac_clock(m) - clocks[i].mhz) < 0.05 && !strcmp(w, clocks[i].written), "%s: %.2f, %s", clocks[i].mac, mac_clock(m), w);
+		json_free(m);
+	}
 	double v[] = { 5, 1, 9, 3, 100 }, w[] = { 4, 1, 3, 2 };
 	CHECK(median(v, 5) == 5 && median(w, 4) == 2.5 && mad(v, 5) == 4, "median %g %g, mad %g", median(v, 5), median(w, 4), mad(v, 5));
 	double hp[] = { 0.01, 0.04, 0.03, 0.005 };

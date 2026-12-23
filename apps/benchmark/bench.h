@@ -132,7 +132,7 @@ int spread_of(const struct side *s, struct spread *r);		/* 0: it takes two files
 struct cache { int level; char type[12]; long bytes, line, ways; };
 struct machine {
 	char model[64], processor[96], pvr[16], os[96], kernel[96], build[160], cmdline[1024], libc[32], libc_id[12], tunables[200], card[96], power[12];
-	double clock_mhz, bus_mhz;
+	double clock_mhz, clock_top_mhz, bus_mhz;	/* what the kernel says now, which changes with the load, and its top speed (0: it doesn't say) */
 	long memory, page;		/* MB, and bytes */
 	int cpus, altivec, linked_static, ncaches;
 	struct cache cache[8];

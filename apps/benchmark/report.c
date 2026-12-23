@@ -63,6 +63,7 @@ int result_write(const struct run *r, FILE *f)
 	field(f, "pvr", m->pvr);
 	fprintf(f, ",\"processors\":%d,\"altivec\":%s,", m->cpus, m->altivec ? "true" : "false");
 	number(f, "clock_mhz", m->clock_mhz > 0 ? m->clock_mhz : NAN); putc(',', f);
+	number(f, "clock_top_mhz", m->clock_top_mhz > 0 ? m->clock_top_mhz : NAN); putc(',', f);
 	number(f, "clock_measured_mhz", r->mhz_most > 0 ? r->mhz_most : NAN); putc(',', f);
 	number(f, "bus_mhz", m->bus_mhz > 0 ? m->bus_mhz : NAN); putc(',', f);
 	number(f, "timebase_mhz", clock_is_timebase ? timebase_hz / 1e6 : NAN);
@@ -191,7 +192,10 @@ static const char *brief(double v, char *b, size_t n)
 static void about(const struct json *j, const char *lead)
 {
 	const struct json *m = json_get(j, "mac"), *s = json_get(j, "system"), *r = json_get(j, "run"), *q = json_get(j, "conditions");
-	printf("%s%s, %s, %.0f MHz, %.0f MB\n", lead, json_str(m, "model", "?"), json_str(m, "processor", "?"), json_num(m, "clock_measured_mhz", 0), json_num(m, "memory_mb", 0));
+	double clock;
+	int digits;
+	const char *unit = clock_unit(mac_clock(m), &clock, &digits);
+	printf("%s%s, %s, %.*f %s, %.0f MB\n", lead, json_str(m, "model", "?"), json_str(m, "processor", "?"), digits, clock, unit, json_num(m, "memory_mb", 0));
 	printf("%*s%s, Linux %s, %s (%s)\n", (int)strlen(lead), "", json_str(s, "name", "?"), json_str(s, "kernel", "?"), json_str(s, "c_library", "?"), json_str(s, "c_library_linked", "?"));
 	printf("%*s%s, a %s run of %.0f rounds in %.0f s", (int)strlen(lead), "", json_str(j, "date", "?"), json_str(r, "mode", "?"), json_num(r, "rounds", 0), json_num(r, "seconds", 0));
 	const struct json *t = json_get(q, "temperatures");
@@ -482,7 +486,7 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	differs(a[0], b[0], "program", "version", "g4-bench");
 	differs(a[0], b[0], "program", "compiler", "compiler of g4-bench");
 	differs(a[0], b[0], "system", "c_library_linked", "way of having the C library");
-	double ca = json_num(json_get(a[0], "mac"), "clock_measured_mhz", 0), cb = json_num(json_get(b[0], "mac"), "clock_measured_mhz", 0);
+	double ca = mac_clock_measured(json_get(a[0], "mac")), cb = mac_clock_measured(json_get(b[0], "mac"));
 	if (ca > 0 && cb > 0 && fabs(ca / cb - 1) > 0.02) printf("! Not the same clock: %.0f MHz, and %.0f. That alone changes the numbers.\n", ca, cb);
 	const char *la = json_str(json_get(a[0], "system"), "c_library_code", ""), *lb = json_str(json_get(b[0], "system"), "c_library_code", "");
 	int other = strcmp(json_str(json_get(a[0], "system"), "kernel_build", ""), json_str(json_get(b[0], "system"), "kernel_build", "")) != 0;

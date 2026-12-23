@@ -111,7 +111,14 @@
       "number",
       "null"
      ],
-     "description": "what the kernel says"
+     "description": "what the kernel says; it may be what it's at just now"
+    },
+    "clock_top_mhz": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "the processor's top speed: cpufreq's, or without it the higher of the other two. Results from before 23 December 2026 don't have it, and there what's measured is 1.5% too low on a PowerPC"
     },
     "clock_measured_mhz": {
      "type": [

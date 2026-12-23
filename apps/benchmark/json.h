@@ -16,4 +16,8 @@ double json_num(const struct json *, const char *key, double or);
 int json_len(const struct json *);
 void json_puts(FILE *, const char *s);		/* with its quotes */
 void json_putn(FILE *, double v);		/* null for what isn't a number */
+/* The processor's clock, from a result's "mac", in MHz: its top speed, and the fastest that was measured. 0 where it isn't known. */
+double mac_clock(const struct json *mac);
+double mac_clock_measured(const struct json *mac);
+const char *clock_unit(double mhz, double *value, int *digits);	/* as it's written, and as About This Mac has it: 998.4 is "1 GHz" */
 #endif

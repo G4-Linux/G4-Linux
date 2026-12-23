@@ -123,6 +123,7 @@ void machine_read(struct machine *m)
 		}
 	}
 	if (f) fclose(f);
+	m->clock_top_mhz = atof(line_of("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq", b, sizeof b)) / 1e3;	/* kHz */
 	if (line_of("/proc/device-tree/model", b, sizeof b)[0]) snprintf(m->model, sizeof m->model, "%.63s", b);
 	if (!m->model[0]) snprintf(m->model, sizeof m->model, "not a Mac with a PowerPC");
 	DIR *d = opendir("/proc/device-tree/cpus");

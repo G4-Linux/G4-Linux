@@ -556,6 +556,13 @@ static void build(void)
 
 static char **steps;
 
+static void words_of(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	if (GTK_IS_LABEL(w)) g_printerr("words: %s\n", gtk_label_get_text(GTK_LABEL(w)));
+	else if (GTK_IS_CONTAINER(w)) gtk_container_foreach(GTK_CONTAINER(w), words_of, NULL);
+}
+
 static gboolean test_step(gpointer u)
 {
 	static int at, waited;
@@ -576,6 +583,7 @@ static gboolean test_step(gpointer u)
 	else if (g_str_has_prefix(s, "open=")) open_file(v);
 	else if (g_str_has_prefix(s, "save=")) save_to(v);
 	else if (g_str_has_prefix(s, "compare=")) compare_with(v);
+	else if (!strcmp(s, "words")) words_of(gtk_stack_get_visible_child(GTK_STACK(pages)), NULL);
 	else if (g_str_has_prefix(s, "scroll=")) {
 		GtkWidget *b = strcmp(on_page(), "compare") ? result_box : compare_box;
 		GList *l = gtk_container_get_children(GTK_CONTAINER(b));

@@ -90,6 +90,17 @@ assert f=={\"disk.read\",\"disk.write\",\"disk.read.random\"} and s=={\"kernel.e
 	printf '{"format":"else"}' > $H/Documents/not.json; printf '{"a":[1,' > $H/Documents/broken.json; head -c 3000 "$LAST" > $H/Documents/half.json; : > $H/Documents/empty.json
 	for f in not broken half empty missing; do WAIT=10 app "open=$H/Documents/$f.json"; ok "a file that's no result ($f): it says so" 'question && clean'; done; xdotool key Return; sleep 1
 	app "page=result" $H/Documents/one.json; ok "opened with a file: its result" 'clean && grep -q "^test: page=result$" $T/app.log'
+	app "page=result,words" $H/Documents/one.json
+	ok "the clock as About This Mac writes it: the top speed" 'clean && grep -qx "words: PowerBook G4 (15-inch, Early 2005), 1.5 GHz" $T/app.log && ! grep -q "full speed all the time" $T/app.log'
+	python3 -c "import json,sys; j=json.load(open(sys.argv[1])); j['mac']={'model':'PowerBook6,2','pvr':'80020101','clock_mhz':765,'clock_measured_mhz':984.065}
+for t in j['tests']:
+    for r in t['rounds']: r['mhz']=[984.0,984.065]
+json.dump(j,open(sys.argv[2],'w'))" $H/Documents/one.json $H/Documents/before.json
+	app "page=result,words" $H/Documents/before.json
+	ok "  and from a result that doesn't say it" 'clean && grep -qx "words: PowerBook G4 (12-inch, Late 2003), 1 GHz" $T/app.log && ! grep -q "full speed all the time" $T/app.log'
+	FAKE_MHZ=749 app "do=quick,page=result,words,save=$H/Documents/saving.json,compare=$H/Documents/one.json,page=compare,words"
+	ok "a Mac that saved power all the time: it says so" 'clean && grep -q "^words: The processor didn’t run at its full speed all the time" $T/app.log && grep -qx "words: PowerBook G4 (15-inch, Early 2005), 1.5 GHz" $T/app.log'
+	ok "  and beside one that didn't" 'grep -qx "words: The processor ran at 1.5 GHz before, and at 749 MHz after. That alone changes the numbers." $T/app.log'
 	G4_BENCHMARK_ENGINE=$REAL_BENCH WAIT=900 app "do=quick,page=result"; ok "the real g4-bench, a quick test" 'clean && grep -q "^test: page=result$" $T/app.log'
 	ok "  as the format says" 'python3 -c "import json,jsonschema,sys; j=json.load(open(sys.argv[1])); jsonschema.validate(j,json.load(open(sys.argv[2]))); assert len(j[\"tests\"])==49 and j[\"run\"][\"finished\"]" "$LAST" "$SRC/apps/benchmark/schema/g4-bench-1.schema.json"'
 	halt app; [ $F = 0 ] && echo "all ok"; exit $F ;;
@@ -102,6 +113,7 @@ shots)
 	app "open=$H/Documents/one.json,scroll=700"; shot result-2 $s
 	FAKE_BUSY=0.12 FAKE_POWER=battery FAKE_SPEED="libc.=2.6" app "do=quick,page=result"; shot busy $s
 	FAKE_SEED=2 FAKE_SPEED="disk.=1.5,cpu.vec.=1.28,cpu.=1.31,mem.=1.12,libc.memcpy=3.9,kernel.exec=1.1,kernel.=1.22" app "do=quick,page=result,compare=$H/Documents/one.json,page=compare"; shot compare $s
+	FAKE_MHZ=749 FAKE_SPEED="cpu.=0.66,mem.=0.9" app "do=quick,page=result"; shot saving $s; app "page=result,compare=$H/Documents/one.json,page=compare" "$LAST"; shot saving-compare $s
 	FAKE_DATE=2026-12-23T01:15:52Z app "do=full,page=result,do=every,scroll=1500"; shot every $s; halt app ;;
 quit) for p in app wm xvfb; do halt $p; done ;;
 *) sed -n 3,8p "$0"; exit 2 ;;

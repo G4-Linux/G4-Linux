@@ -24,7 +24,7 @@ void add_class(GtkWidget *w, const char *cls);
 gboolean result_is(const struct json *j);			/* one of g4-bench's that this can show */
 gboolean result_full(const struct json *j);
 gint64 result_time(const struct json *j);
-char *result_mac(const struct json *j);				/* "PowerBook G4 (12-inch, Late 2003), 984 MHz" */
+char *result_mac(const struct json *j);				/* "PowerBook G4 (12-inch, Late 2003), 1 GHz" */
 char *result_when(const struct json *j);			/* "Full test, 23 December 2026, 14:15" */
 GtkWidget *result_page(const struct json *j, gboolean every);
 GtkWidget *compare_page(const struct json *c, const struct json *before, const struct json *after, gboolean every);

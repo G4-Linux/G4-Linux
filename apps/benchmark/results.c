@@ -76,12 +76,23 @@ static char *model_name(const char *id)
 	return g_strdup(id);
 }
 
+static char *clock_words(double mhz)
+{
+	double v;
+	int digits;
+	const char *unit = clock_unit(mhz, &v, &digits);
+	g_autofree char *n = g4_num(v, digits);
+	return g_strdup_printf("%s %s", n, unit);
+}
+
 char *result_mac(const struct json *j)
 {
 	const struct json *m = json_get(j, "mac");
-	g_autofree char *name = model_name(json_str(m, "model", _("This Mac"))), *mhz = g4_num(json_num(m, "clock_measured_mhz", 0), 0);
-	/* a Mac's name and its processor's clock */
-	return json_num(m, "clock_measured_mhz", 0) > 0 ? g_strdup_printf(_("%1$s, %2$s MHz"), name, mhz) : g_strdup(name);
+	g_autofree char *name = model_name(json_str(m, "model", _("This Mac")));
+	if (!(mac_clock(m) > 0)) return g_strdup(name);
+	g_autofree char *clock = clock_words(mac_clock(m));
+	/* a Mac's name and its processor's clock: "PowerBook G4 (12-inch, Late 2003), 1 GHz" */
+	return g_strdup_printf(_("%1$s, %2$s"), name, clock);
 }
 
 char *result_when(const struct json *j)
@@ -204,7 +215,8 @@ static void note_add(GtkWidget *page, const char *text)
 static void notes(GtkWidget *page, const struct json *j)
 {
 	int all = 0, load = 0, slow = 0, failed = 0;
-	double most = json_num(json_get(j, "mac"), "clock_measured_mhz", 0);
+	/* (a Mac that saves power runs slower all the time: against the fastest it ran, nothing would show) */
+	double top = json_num(json_get(j, "mac"), "clock_top_mhz", 0), most = top > 0 ? top : json_num(json_get(j, "mac"), "clock_measured_mhz", 0);
 	for (const struct json *t = tests_of(j); t; t = t->next) {
 		const struct json *r = json_get(t, "rounds");
 		failed += !strcmp(json_str(t, "state", ""), "failed");
@@ -318,6 +330,13 @@ GtkWidget *compare_page(const struct json *c, const struct json *before, const s
 	gtk_box_pack_start(GTK_BOX(top), label(b, "bm-dim", TRUE), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(page), top, FALSE, FALSE, 0);
 	if (strcmp(json_str(json_get(before, "mac"), "model", ""), json_str(json_get(after, "mac"), "model", ""))) note_add(page, _("These are two different Macs."));
+	else {
+		double ca = mac_clock_measured(json_get(before, "mac")), cb = mac_clock_measured(json_get(after, "mac"));
+		if (ca > 0 && cb > 0 && fabs(ca / cb - 1) > 0.02) {	/* as g4-bench compare has it */
+			g_autofree char *wa = clock_words(ca), *wb = clock_words(cb), *s = g_strdup_printf(_("The processor ran at %1$s before, and at %2$s after. That alone changes the numbers."), wa, wb);
+			note_add(page, s);
+		}
+	}
 	if ((faster + slower + same + unsure) < not) note_add(page, _("Most tests can’t be judged, because other programs were busy. Quit them, and measure again."));
 	for (int g = 0; g < GROUPS; g++) {
 		GtkWidget *grid = NULL;

@@ -290,7 +290,8 @@ static void sum_up(struct run *r)
 		free(mid);
 	}
 	if (slow) note(r, "clock", "The processor's clock changed: it ran at %.0f to %.0f MHz, and in %d of %d measurements it was more than 3%% below its fastest.", r->mhz_least, r->mhz_most, slow, all);
-	if (r->m.clock_mhz > 0 && r->mhz_most > 0 && r->mhz_most < 0.97 * r->m.clock_mhz) note(r, "clock", "The processor says %.0f MHz, but never ran faster than %.0f.", r->m.clock_mhz, r->mhz_most);
+	if (!(r->m.clock_top_mhz > 0)) r->m.clock_top_mhz = r->m.clock_mhz > r->mhz_most ? r->m.clock_mhz : r->mhz_most;
+	if (r->mhz_most > 0 && r->mhz_most < 0.97 * r->m.clock_top_mhz) note(r, "clock", "The processor's top speed is %.0f MHz, but it never ran faster than %.0f.", r->m.clock_top_mhz, r->mhz_most);
 	if (r->busy_before > 0.05) note(r, "load", "Something else was working before it began: %.0f%% of the processor.", r->busy_before * 100);
 	if (busy) note(r, "load", "In %d of %d measurements something else had the processor for more than 3%% of the time (%.0f%% at the most).", busy, all, worst * 100);
 #ifndef GRAPHICS		/* there the X server is what's measured */
