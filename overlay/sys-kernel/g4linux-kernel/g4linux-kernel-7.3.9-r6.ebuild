@@ -3,6 +3,12 @@
 # 7.3.9-r1 (G4 Linux 27): the desktops' drivers as modules (35-desktops.config), file
 #     capabilities kept (EXT4_FS_SECURITY, SQUASHFS_XATTR), and a second flavour,
 #     g4linux-kernel-smp, for the dual Power Macs.
+# 7.3.9-r6: encrypted disks can be opened (XTS); the live disc is unpacked by a faster loop (0060);
+#     the instruction cache is flushed only for pages that can be run (0040), pages, long copies and
+#     checksums go through AltiVec (0041-0043), registers come back a cache line at a time (0050), and
+#     less work for a GeForce's buffers and the disc's checksums (0061, 0062). icache_flush=all,
+#     altivec_copy=off and regs_by_line=0 have the old ways back. With two processors only the
+#     first two are new, unless asked for.
 # 7.3.9-r5: FireWire is there at every start: a port that doesn't answer at first is switched
 #     off and on, and asked again (0024).
 # 7.3.9-r4: the system's disk found by its UUID, with the disk controllers' drivers built in;
