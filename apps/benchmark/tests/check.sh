@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-bench's own tests: is what it says true, is every test's work right, does it stop, and does it leave nothing behind?
 #   tests/check.sh                     everything, with sanitizers too (on the machine that builds it)
-#   BENCH=/path/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short    another build, through an emulator: short, and no sanitizers
+#   BENCH=/path/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short    another build, through an emulator. For the parts with sanitizers it
+#       needs those builds too, as they're made below: SAN=/path/g4-bench TRUTH=/path/truth, else they're left out
 # No number in here is about speed: an emulator or a busy build machine can't say anything about that.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -15,7 +16,14 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: $2, not $3"; fi; }
 json() { python3 - "$@"; }
 
 if [ -z "$short" ]; then
-	"$CC" -std=gnu11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$T/truth" tests/truth.c stats.c json.c report.c private.c -lm && "$T/truth" > "$T/truth.log" 2>&1
+	TRUTH=$T/truth SAN=$T/san/g4-bench
+	"$CC" -std=gnu11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -o "$TRUTH" tests/truth.c stats.c json.c report.c private.c -lm || bad "the build of tests/truth.c"
+	mkdir "$T/san"; cp ./*.c ./*.h Makefile "$T/san"
+	make -s -C "$T/san" CC="$CC" CFLAGS="-g -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined" g4-bench > "$T/san.log" 2>&1 || { bad "the build with sanitizers"; tail "$T/san.log"; }
+fi
+export ASAN_OPTIONS=detect_leaks=0
+if [ -n "${TRUTH:-}" ]; then
+	$RUN "$TRUTH" > "$T/truth.log" 2>&1
 	if [ $? = 0 ]; then ok "statistics, compare, damaged files: $(tail -1 "$T/truth.log")"; else bad "tests/truth.c"; tail -20 "$T/truth.log"; fi
 fi
 python3 tests/golden.py cpu.c > "$T/golden.log" && ok "the known answers are Python's too" || { bad "tests/golden.py"; cat "$T/golden.log"; }
@@ -124,10 +132,8 @@ P
 $RUN "$BENCH" compare "$T/all.json" "$T/other.json" > "$T/mixed.txt" 2>&1; is "a quick run against a full one: refused" "$? $(grep -c "can't be compared" "$T/mixed.txt")" "2 1"
 $RUN "$BENCH" compare --anyway "$T/all.json" "$T/other.json" > "$T/mixed.txt" 2>&1; is "  and with --anyway it's said" "$? $(grep -c '^! Quick runs and full ones' "$T/mixed.txt")" "0 1"
 
-if [ -z "$short" ]; then
-	mkdir "$T/san"; cp ./*.c ./*.h Makefile "$T/san"
-	make -s -C "$T/san" CC="$CC" CFLAGS="-g -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined" g4-bench > "$T/san.log" 2>&1 || { bad "the build with sanitizers"; tail "$T/san.log"; }
-	ASAN_OPTIONS=detect_leaks=0 "$T/san/g4-bench" run --quiet --full --rounds 1 --seconds 8 --dir "$T" --output "$T/san.json" > "$T/san.out" 2>&1
+if [ -n "${SAN:-}" ]; then
+	$RUN "$SAN" run --quiet --full --rounds 1 --seconds 8 --dir "$T" --output "$T/san.json" > "$T/san.out" 2>&1
 	is "every test, with the sanitizers watching" $? 0
 	grep -m5 "runtime error\|AddressSanitizer" "$T/san.out" && bad "the sanitizers found something"
 	json "$T/san.json" <<'P'
