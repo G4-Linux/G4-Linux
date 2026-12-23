@@ -1,0 +1,61 @@
+JavaScriptCore: on PowerPC, put_by_val works out its metadata's address only where it's used.
+
+The address was computed at the start of every op_put_by_val and used only by the rare ways that
+note something in the array profile.
+
+Measured together with the next patch. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+index 7fc7d69..614dfc5 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -2060,6 +2060,14 @@ end)
+ 
+ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
+     llintOpWithMetadata(op_%opcodeName%, opcodeStruct, macro (size, get, dispatch, metadata, return)
++        # The metadata (t5) is only for the array profile, which no tier fills or reads on PowerPC
++        # yet, except for the flags of the rare ways below: only they look it up there.
++        macro metadataForFlags()
++            if PPC
++                metadata(t5, t2)
++            end
++        end
++
+         macro contiguousPutByVal(storeCallback)
+             biaeq t3, -sizeof IndexingHeader + IndexingHeader::u.lengths.publicLength[t0], .outOfBounds
+         .storeResult:
+@@ -2069,6 +2077,7 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
+ 
+         .outOfBounds:
+             biaeq t3, -sizeof IndexingHeader + IndexingHeader::u.lengths.vectorLength[t0], .opPutByValOutOfBounds
++            metadataForFlags()
+             loadi %opcodeStruct%::Metadata::m_arrayProfile.m_arrayProfileFlags[t5], t2
+             ori constexpr ArrayProfileFlag::MayStoreHole, t2
+             storei t2, %opcodeStruct%::Metadata::m_arrayProfile.m_arrayProfileFlags[t5]
+@@ -2078,7 +2087,9 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
+         end
+ 
+         writeBarrierOnOperands(size, get, m_base, m_value)
+-        metadata(t5, t0)
++        if not PPC
++            metadata(t5, t0)
++        end
+         get(m_base, t0)
+         loadConstantOrVariablePayload(size, t0, CellTag, t1, .opPutByValSlow)
+         move t1, t2
+@@ -2147,6 +2158,7 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
+         dispatch()
+ 
+     .opPutByValArrayStorageEmpty:
++        metadataForFlags()
+         loadi %opcodeStruct%::Metadata::m_arrayProfile.m_arrayProfileFlags[t5], t2
+         ori constexpr ArrayProfileFlag::MayStoreHole, t2
+         storei t2, %opcodeStruct%::Metadata::m_arrayProfile.m_arrayProfileFlags[t5]
+@@ -2157,6 +2169,7 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
+         jmp .opPutByValArrayStorageStoreResult
+ 
+     .opPutByValOutOfBounds:
++        metadataForFlags()
+         loadi %opcodeStruct%::Metadata::m_arrayProfile.m_arrayProfileFlags[t5], t2
+         ori constexpr ArrayProfileFlag::OutOfBounds , t2
+         storei t2, %opcodeStruct%::Metadata::m_arrayProfile.m_arrayProfileFlags[t5]

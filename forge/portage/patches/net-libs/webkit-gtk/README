@@ -114,3 +114,4 @@ Tools: overlay/.shchk/jsperf (not published).
 0167         the next instruction's handler looked up at a handler's start. 12" PowerBook, 33 tests: 0.878
              of the time. The four together: 0.832 (0.825 to 0.839), 29 of 33 tests faster, none slower.
 0168         doubles loaded from where they are, not through two stores; no cror. 0.955 of the time.
+0169         put_by_val works out its metadata's address only where it's used (measured with 0170).
