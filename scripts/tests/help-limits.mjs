@@ -49,10 +49,11 @@ try {
   r = await ask("POST", "result", { token: a.secret, body: { id: a.id, seq, status: "done" } });
   check("...and one for a message there was, taken", r.code === 200, r);
 
+  await team("POST", "plan", { body: { places: 20 } });                      // (one Mac of each model, and room for all of these)
   let codes = [];
-  for (let i = 0; i < 8; i++) codes.push((await start("192.0.2.2")).code);
+  for (let i = 0; i < 8; i++) codes.push((await start("192.0.2.2", { model: `Test${i},1` })).code);
   check("one sender starts six sessions an hour at most", codes.join() === "200,200,200,200,200,200,429,429", codes);
-  check("...and others still can", (await start("192.0.2.3")).code === 200);
+  check("...and others still can", (await start("192.0.2.3", { model: "Test9,1" })).code === 200);
   codes = [];
   for (let i = 0; i < 12; i++) codes.push((await ask("POST", "report", { ip: "192.0.2.4", body: { model: "PowerBook6,8", report: "x", answers: { "a\u001b": "b\u001b[2J" } } })).code);
   check("one sender sends ten reports an hour at most", codes.filter((c) => c === 200).length === 10 && codes.at(-1) === 429, codes);
