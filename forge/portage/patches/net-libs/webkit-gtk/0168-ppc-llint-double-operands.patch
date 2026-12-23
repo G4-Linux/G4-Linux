@@ -1,0 +1,334 @@
+JavaScriptCore: on PowerPC, load double operands from where they are.
+
+A double operand was loaded as tag and payload into two registers, stored to the stack as two words
+and loaded back as one double. The G4 can't forward two stores to one load, so the load waited until
+both had left the store queue. The operand's address is kept now and the double loaded from it, in
+arithmetic, compares, compare-and-jump, and reads and writes of double arrays and typed arrays.
+Conditions that needed cror after fcmpu use two branches instead: cror waits for everything before
+it.
+
+On a PowerBook G4: 0.955 of the time over 33 tests, 8 rounds (95%: 0.944 to 0.966), 9 of them faster
+outside their spread, none slower; navier-stokes 0.775, nbody 0.755. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+index 0217c3c..7fc7d69 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -58,7 +58,7 @@ end
+ macro makeReturn(get, dispatch, fn)
+     fn(macro(tag, payload)
+         if PPC
+-            # t7 appears nowhere else in this file, so it can't be tag or payload: no moves.
++            # t7 is nowhere used for a tag or a payload, so it can't be either here: no moves.
+             get(m_dst, t7)
+             storei tag, TagOffset[cfr, t7, 8]
+             storei payload, PayloadOffset[cfr, t7, 8]
+@@ -645,6 +645,42 @@ macro loadConstantOrVariable2Reg(size, index, tag, payload)
+     end)
+ end
+ 
++# loadConstantOrVariable for an operand that may turn out to be a double. On PowerPC slot is left
++# holding the value's address, so that the double is loaded from where it already is: writing tag
++# and payload to the stack and reading them back as one double makes a G4 wait until both stores
++# have left its store queue. No instruction more than the usual way. Index may be the same register
++# as payload, and is clobbered; index, tag and slot must be different.
++macro loadConstantOrVariableAndSlot(size, index, tag, payload, slot)
++    if PPC
++        size(FirstConstantRegisterIndexNarrow, FirstConstantRegisterIndexWide16, FirstConstantRegisterIndexWide32, macro (FirstConstantRegisterIndex)
++            bigteq index, FirstConstantRegisterIndex, .constant
++            loadi TagOffset[cfr, index, 8], tag
++            leap [cfr, index, 8], slot
++            loadi PayloadOffset[slot], payload
++            jmp .done
++        .constant:
++            loadp CodeBlock[cfr], slot
++            loadp CodeBlock::m_constantRegisters + VectorBufferOffset[slot], slot
++            subi FirstConstantRegisterIndex, index
++            loadi TagOffset[slot, index, 8], tag
++            leap [slot, index, 8], slot
++            loadi PayloadOffset[slot], payload
++        .done:
++        end)
++    else
++        loadConstantOrVariable2Reg(size, index, tag, payload)
++    end
++end
++
++# The double that loadConstantOrVariableAndSlot found.
++macro loadDoubleOperand(tag, payload, slot, result)
++    if PPC
++        loadd [slot], result
++    else
++        fii2d payload, tag, result
++    end
++end
++
+ macro loadConstantOrVariablePayloadTagCustom(size, index, tagCheck, payload)
+     size(FirstConstantRegisterIndexNarrow, FirstConstantRegisterIndexWide16, FirstConstantRegisterIndexWide32, macro (FirstConstantRegisterIndex)
+         bigteq index, FirstConstantRegisterIndex, .constant
+@@ -1255,8 +1291,8 @@ macro binaryOpCustomStore(opcodeName, opcodeStruct, integerOperationAndStore, do
+     llintOpWithMetadata(op_%opcodeName%, opcodeStruct, macro (size, get, dispatch, metadata, return)
+         get(m_rhs, t2)
+         get(m_lhs, t0)
+-        loadConstantOrVariable(size, t2, t3, t1)
+-        loadConstantOrVariable2Reg(size, t0, t2, t0)
++        loadConstantOrVariableAndSlot(size, t2, t3, t1, t6)
++        loadConstantOrVariableAndSlot(size, t0, t2, t0, t7)
+         bineq t2, Int32Tag, .op1NotInt
+         bineq t3, Int32Tag, .op2NotInt
+         updateBinaryArithProfile(size, opcodeStruct, ArithProfileIntInt, t5, t2)
+@@ -1273,11 +1309,11 @@ macro binaryOpCustomStore(opcodeName, opcodeStruct, integerOperationAndStore, do
+         updateBinaryArithProfile(size, opcodeStruct, ArithProfileNumberInt, t5, t1)
+         jmp .op1NotIntReady
+     .op1NotIntOp2Double:
+-        fii2d t1, t3, ft1
++        loadDoubleOperand(t3, t1, t6, ft1)
+         updateBinaryArithProfile(size, opcodeStruct, ArithProfileNumberNumber, t5, t1)
+     .op1NotIntReady:
+         get(m_dst, t1)
+-        fii2d t0, t2, ft0
++        loadDoubleOperand(t2, t0, t7, ft0)
+         doubleOperation(ft0, ft1)
+         stored ft0, [cfr, t1, 8]
+         dispatch()
+@@ -1288,7 +1324,7 @@ macro binaryOpCustomStore(opcodeName, opcodeStruct, integerOperationAndStore, do
+         updateBinaryArithProfile(size, opcodeStruct, ArithProfileIntNumber, t5, t2)
+         get(m_dst, t2)
+         ci2ds t0, ft0
+-        fii2d t1, t3, ft1
++        loadDoubleOperand(t3, t1, t6, ft1)
+         doubleOperation(ft0, ft1)
+         stored ft0, [cfr, t2, 8]
+         dispatch()
+@@ -1353,7 +1389,7 @@ llintOpWithReturn(op_pow, OpPow, macro (size, get, dispatch, return)
+     get(m_rhs, t2)
+     get(m_lhs, t0)
+     loadConstantOrVariable(size, t2, t3, t1)
+-    loadConstantOrVariable2Reg(size, t0, t2, t0)
++    loadConstantOrVariableAndSlot(size, t0, t2, t0, t7)
+     bineq t3, Int32Tag, .slow
+ 
+     bilt t1, 0, .slow
+@@ -1364,7 +1400,7 @@ llintOpWithReturn(op_pow, OpPow, macro (size, get, dispatch, return)
+     jmp .lhsReady
+ .lhsNotInt:
+     bia t2, LowestTag, .slow
+-    fii2d t0, t2, ft0
++    loadDoubleOperand(t2, t0, t7, ft0)
+ .lhsReady:
+     get(m_dst, t2)
+     move 1, t0
+@@ -1867,10 +1903,14 @@ llintOpWithMetadata(op_get_by_val, OpGetByVal, macro (size, get, dispatch, metad
+ 
+     macro finishDoubleGetByVal(result, scratch1, scratch2, scratch3)
+         get(m_dst, scratch1)
+-        fd2ii result, scratch2, scratch3
+-        storei scratch3, TagOffset[cfr, scratch1, 8]
+-        storei scratch2, PayloadOffset[cfr, scratch1, 8]
+-        valueProfile(size, OpGetByVal, m_valueProfile, scratch3, scratch2, t5)
++        if PPC
++            stored result, [cfr, scratch1, 8]
++        else
++            fd2ii result, scratch2, scratch3
++            storei scratch3, TagOffset[cfr, scratch1, 8]
++            storei scratch2, PayloadOffset[cfr, scratch1, 8]
++            valueProfile(size, OpGetByVal, m_valueProfile, scratch3, scratch2, t5)
++        end
+         dispatch()
+     end
+ 
+@@ -1910,10 +1950,17 @@ llintOpWithMetadata(op_get_by_val, OpGetByVal, macro (size, get, dispatch, metad
+     biaeq t1, -sizeof IndexingHeader + IndexingHeader::u.lengths.publicLength[t3], .opGetByValSlow
+     loadd [t3, t1, 8], ft0
+     bdnequn ft0, ft0, .opGetByValSlow
+-    # FIXME: This could be massively optimized.
+-    fd2ii ft0, t1, t2
+-    get(m_dst, t0)
+-    jmp .opGetByValNotEmpty
++    if PPC
++        # No value profile to fill (see valueProfile), so the double needs no way through GPRs.
++        get(m_dst, t0)
++        stored ft0, [cfr, t0, 8]
++        dispatch()
++    else
++        # FIXME: This could be massively optimized.
++        fd2ii ft0, t1, t2
++        get(m_dst, t0)
++        jmp .opGetByValNotEmpty
++    end
+ 
+ .opGetByValNotDouble:
+     subi ArrayStorageShape, t2
+@@ -2056,12 +2103,12 @@ macro putByValOp(opcodeName, opcodeStruct, osrExitPoint)
+             macro (operand, scratch, base, index)
+                 const tag = scratch
+                 const payload = operand
+-                loadConstantOrVariable2Reg(size, operand, tag, payload)
++                loadConstantOrVariableAndSlot(size, operand, tag, payload, t6)
+                 bineq tag, Int32Tag, .notInt
+                 ci2ds payload, ft0
+                 jmp .ready
+             .notInt:
+-                fii2d payload, tag, ft0
++                loadDoubleOperand(tag, payload, t6, ft0)
+                 bdnequn ft0, ft0, .opPutByValSlow
+             .ready:
+                 stored ft0, [base, index, 8]
+@@ -2262,8 +2309,8 @@ macro compareOp(opcodeName, opcodeStruct, integerCompareAndSet, doubleCompareAnd
+     llintOpWithReturn(op_%opcodeName%, opcodeStruct, macro (size, get, dispatch, return)
+         get(m_lhs, t2)
+         get(m_rhs, t3)
+-        loadConstantOrVariable(size, t2, t0, t1)
+-        loadConstantOrVariable2Reg(size, t3, t2, t3)
++        loadConstantOrVariableAndSlot(size, t2, t0, t1, t6)
++        loadConstantOrVariableAndSlot(size, t3, t2, t3, t7)
+         bineq t0, Int32Tag, .op1NotInt
+         bineq t2, Int32Tag, .op2NotInt
+         integerCompareAndSet(t1, t3, t1)
+@@ -2276,16 +2323,16 @@ macro compareOp(opcodeName, opcodeStruct, integerCompareAndSet, doubleCompareAnd
+         ci2ds t3, ft1
+         jmp .op1NotIntReady
+     .op1NotIntOp2Double:
+-        fii2d t3, t2, ft1
++        loadDoubleOperand(t2, t3, t7, ft1)
+     .op1NotIntReady:
+-        fii2d t1, t0, ft0
++        loadDoubleOperand(t0, t1, t6, ft0)
+         doubleCompareAndSet(ft0, ft1, t1)
+         return(BooleanTag, t1)
+ 
+     .op2NotInt:
+         ci2ds t1, ft0
+         bia t2, LowestTag, .slow
+-        fii2d t3, t2, ft1
++        loadDoubleOperand(t2, t3, t7, ft1)
+         doubleCompareAndSet(ft0, ft1, t1)
+         return(BooleanTag, t1)
+ 
+@@ -2311,8 +2358,8 @@ macro compareJumpOp(opcodeName, opcodeStruct, integerCompare, doubleCompare)
+     llintOpWithJump(op_%opcodeName%, opcodeStruct, macro (size, get, jump, dispatch)
+         get(m_lhs, t2)
+         get(m_rhs, t3)
+-        loadConstantOrVariable(size, t2, t0, t1)
+-        loadConstantOrVariable2Reg(size, t3, t2, t3)
++        loadConstantOrVariableAndSlot(size, t2, t0, t1, t6)
++        loadConstantOrVariableAndSlot(size, t3, t2, t3, t7)
+         bineq t0, Int32Tag, .op1NotInt
+         bineq t2, Int32Tag, .op2NotInt
+         integerCompare(t1, t3, .jumpTarget)
+@@ -2325,16 +2372,16 @@ macro compareJumpOp(opcodeName, opcodeStruct, integerCompare, doubleCompare)
+         ci2ds t3, ft1
+         jmp .op1NotIntReady
+     .op1NotIntOp2Double:
+-        fii2d t3, t2, ft1
++        loadDoubleOperand(t2, t3, t7, ft1)
+     .op1NotIntReady:
+-        fii2d t1, t0, ft0
++        loadDoubleOperand(t0, t1, t6, ft0)
+         doubleCompare(ft0, ft1, .jumpTarget)
+         dispatch()
+ 
+     .op2NotInt:
+         ci2ds t1, ft0
+         bia t2, LowestTag, .slow
+-        fii2d t3, t2, ft1
++        loadDoubleOperand(t2, t3, t7, ft1)
+         doubleCompare(ft0, ft1, .jumpTarget)
+         dispatch()
+ 
+diff --git a/Source/JavaScriptCore/offlineasm/ppc.rb b/Source/JavaScriptCore/offlineasm/ppc.rb
+index b97277b..cb963e6 100644
+--- a/Source/JavaScriptCore/offlineasm/ppc.rb
++++ b/Source/JavaScriptCore/offlineasm/ppc.rb
+@@ -1171,49 +1171,21 @@ def ppcTestOperands(operands)
+     end
+ end
+ 
+-# Sets cr0.eq to the result of a floating-point comparison (fcmpu leaves
+-# lt/gt/eq/unordered in bits 0-3 of cr0); returns the condition to test.
+-def ppcFloatCondition(a, b, condName)
++# Compares two doubles (fcmpu leaves lt, gt, eq and unordered in cr0) and returns the conditions
++# to branch on: true if any of them is. Two branches, not one after a cror: the G4 runs a cror only
++# when everything before it is done.
++def ppcFloatConditions(a, b, condName)
+     $asm.puts "fcmpu 0, #{a.ppcOperand}, #{b.ppcOperand}"
+-    case condName
+-    when "eq"
+-        "eq"
+-    when "neq"
+-        $asm.puts "cror 2, 0, 1"
+-        "eq"
+-    when "gt"
+-        "gt"
+-    when "gteq"
+-        $asm.puts "cror 2, 1, 2"
+-        "eq"
+-    when "lt"
+-        "lt"
+-    when "lteq"
+-        $asm.puts "cror 2, 0, 2"
+-        "eq"
+-    when "equn"
+-        $asm.puts "cror 2, 2, 3"
+-        "eq"
+-    when "nequn"
+-        "ne"
+-    when "gtun"
+-        $asm.puts "cror 2, 1, 3"
+-        "eq"
+-    when "gtequn"
+-        "ge"
+-    when "ltun"
+-        $asm.puts "cror 2, 0, 3"
+-        "eq"
+-    when "ltequn"
+-        "le"
+-    else
+-        raise "Unknown floating-point condition #{condName}"
+-    end
++    {
++        "eq" => ["eq"], "neq" => ["lt", "gt"], "gt" => ["gt"], "gteq" => ["gt", "eq"],
++        "lt" => ["lt"], "lteq" => ["lt", "eq"], "equn" => ["eq", "so"], "nequn" => ["ne"],
++        "gtun" => ["gt", "so"], "gtequn" => ["ge"], "ltun" => ["lt", "so"], "ltequn" => ["le"]
++    }[condName] or raise "Unknown floating-point condition #{condName}"
+ end
+ 
+-def ppcEmitSetFromCondition(cond, dst)
++def ppcEmitSetFromConditions(conds, dst)
+     $asm.puts "li #{dst}, 1"
+-    $asm.puts "b#{cond} 0, .+8"
++    conds.each_with_index { | cond, i | $asm.puts "b#{cond} 0, .+#{4 * (conds.size - i + 1)}" }
+     $asm.puts "li #{dst}, 0"
+ end
+ 
+@@ -1614,18 +1586,16 @@ class Instruction
+             $asm.puts "cmpwi 0, #{dst}, 0"
+             ppcEmitCondBranch("eq", operands[2])
+         when /\Ab([df])(eq|neq|gt|gteq|lt|lteq|equn|nequn|gtun|gtequn|ltun|ltequn)\z/
+-            cond = ppcFloatCondition(operands[0], operands[1], $2)
+-            ppcEmitCondBranch(cond, operands[2])
++            ppcFloatConditions(operands[0], operands[1], $2).each { | cond | ppcEmitCondBranch(cond, operands[2]) }
+         when /\Ac([df])(eq|neq|nequn|gt|gteq|lt|lteq)\z/
+-            cond = ppcFloatCondition(operands[0], operands[1], $2)
+-            ppcEmitSetFromCondition(cond, operands[2].ppcOperand)
++            ppcEmitSetFromConditions(ppcFloatConditions(operands[0], operands[1], $2), operands[2].ppcOperand)
+ 
+         when /\Ab([ipb])(eq|neq|a|aeq|b|beq|gt|gteq|lt|lteq)\z/
+             cond = ppcCompareFor($1, $2, operands[0], operands[1])
+             ppcEmitCondBranch(cond, operands[2])
+         when /\Ac([ipb])(eq|neq|a|aeq|b|beq|gt|gteq|lt|lteq)\z/
+             cond = ppcCompareFor($1, $2, operands[0], operands[1])
+-            ppcEmitSetFromCondition(cond, operands[2].ppcOperand)
++            ppcEmitSetFromConditions([cond], operands[2].ppcOperand)
+         when /\Abt([ipb])(z|nz|s)\z/
+             type = $1
+             condName = $2
+@@ -1645,7 +1615,7 @@ class Instruction
+                 raise "tbs with a register mask" unless mask.immediate?
+             end
+             ppcEmitTest(type, value, mask)
+-            ppcEmitSetFromCondition(ppcTestCondition(type, condName), dst.ppcOperand)
++            ppcEmitSetFromConditions([ppcTestCondition(type, condName)], dst.ppcOperand)
+ 
+         when "move"
+             src, dst = operands
