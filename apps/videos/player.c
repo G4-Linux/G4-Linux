@@ -215,6 +215,31 @@ static void on_state(gpointer u)
 static gboolean close_later(gpointer u);
 static void full_screen(Player *p, gboolean on);
 
+#define BAR_ROUND 10   /* the controls' corners (CSS, below) */
+
+/* Over XVideo's picture nothing can be translucent, so outside the controls' round corners their
+ * window was black: it's cut to their shape instead. */
+static void cut_bar(Player *p)
+{
+	GdkWindow *w = gtk_widget_get_window(p->bar);
+	GtkAllocation a;
+	if (!w || !p->e)
+		return;
+	if (!engine_own_window(p->e)) {
+		gdk_window_shape_combine_region(w, NULL, 0, 0);
+		return;
+	}
+	gtk_widget_get_allocation(p->bar, &a);
+	cairo_region_t *r = cairo_region_create();
+	for (int y = 0; y < a.height; y++) {
+		double dy = BAR_ROUND - MIN(y, a.height - 1 - y) - .5;
+		int in = dy > 0 ? (int)(BAR_ROUND - sqrt(BAR_ROUND * BAR_ROUND - dy * dy)) : 0;
+		cairo_region_union_rectangle(r, &(cairo_rectangle_int_t){a.x + in, a.y + y, a.width - 2 * in, 1});
+	}
+	gdk_window_shape_combine_region(w, r, 0, 0);
+	cairo_region_destroy(r);
+}
+
 static void on_ready(gpointer u, int w, int h, gboolean audio_only)
 {
 	Player *p = u;
@@ -890,7 +915,7 @@ static const char CSS[] =
 	".videos-player .strip { background: alpha(#1e1e1e, 0.62); padding: 0 8px; min-height: 26px; }"
 	".videos-player .strip label { color: #e6e6e6; font-size: 9.75pt; }"
 	".videos-player .strip button { padding: 0; margin: 0 3px; min-width: 13px; min-height: 13px; border: none; background: none; box-shadow: none; }"
-	".videos-player .controls { background: alpha(#3a3632, 0.72); border-radius: 10px; padding: 6px 14px 8px;"
+	".videos-player .controls { background: alpha(#3a3632, 0.72); border-radius: " G_STRINGIFY(BAR_ROUND) "px; padding: 6px 14px 8px;"
 	"  border: 1px solid alpha(#ffffff, 0.08); }"
 	".videos-player .controls button { color: #f2f2f2; padding: 2px 6px; min-height: 22px; background: none; border: none; box-shadow: none; }"
 	".videos-player .controls button:hover { color: #ffffff; background: alpha(#ffffff, 0.10); }"
@@ -1095,6 +1120,8 @@ void player_open(const char *path)
 	gtk_widget_set_valign(p->bar, GTK_ALIGN_END);
 	gtk_widget_set_margin_bottom(p->bar, 20);
 	gtk_widget_set_size_request(p->bar, 420, -1);
+	g_signal_connect_swapped(p->bar, "map", G_CALLBACK(cut_bar), p);
+	g_signal_connect_swapped(p->bar, "size-allocate", G_CALLBACK(cut_bar), p);
 	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
 	GtkWidget *quiet = gtk_image_new_from_icon_name("audio-volume-low-symbolic", GTK_ICON_SIZE_MENU);
 	p->vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);

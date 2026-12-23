@@ -48,6 +48,7 @@ double engine_volume(Engine *e);
 void engine_set_mute(Engine *e, gboolean m);
 gboolean engine_muted(Engine *e);
 const char *engine_renderer(Engine *e);      /* "XVideo", "X11", "OpenGL" or "software" */
+gboolean engine_own_window(Engine *e);        /* the video is a window on the X server (XVideo, X11): nothing blends with it */
 char *engine_stats(Engine *e);               /* frames shown, dropped... */
 const char *engine_title(Engine *e);         /* the file's own title, if it says one */
 

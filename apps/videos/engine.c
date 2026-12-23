@@ -785,6 +785,11 @@ gboolean engine_muted(Engine *e)
 	return e->muted;
 }
 
+gboolean engine_own_window(Engine *e)
+{
+	return e->embed;
+}
+
 const char *engine_renderer(Engine *e)
 {
 	if (!e->embed)
