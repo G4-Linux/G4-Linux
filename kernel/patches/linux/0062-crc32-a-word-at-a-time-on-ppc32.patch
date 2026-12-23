@@ -20,6 +20,12 @@ as the lookups.
 It's plain integer code, so it can be used anywhere, in interrupts too.
 crc32.slices=0 on the kernel's command line switches it off.
 
+On a kernel for two processors (CONFIG_SMP) it's off unless crc32.slices=1 is
+on the command line. This has never run on a Mac with two processors, and the
+tables are filled after the second one has started, with nothing to order
+them before the key for it: a CRC worked out there in that moment could be
+wrong. Filling them before it starts (early_initcall) would do away with that.
+
 The cycles are estimates for a 7447A, from a trace of the instructions and
 the times in the manual: 7.0 a byte before and 2.75 after, with data and
 tables in the L1 cache. Not measured on a G4 yet.
@@ -48,7 +54,7 @@ tables in the L1 cache. Not measured on a G4 yet.
  crc32-$(CONFIG_SPARC) += sparc/crc32c_asm.o
 --- /dev/null
 +++ b/lib/crc/powerpc/crc32-ppc32.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,97 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * CRC-32 and CRC-32C for 32-bit PowerPC, a word at a time ("slicing by 4")
@@ -70,9 +76,13 @@ tables in the L1 cache. Not measured on a G4 yet.
 +
 +static __ro_after_init DEFINE_STATIC_KEY_FALSE(have_slices);
 +
-+static bool crc32_use_slices __initdata = true;
++/*
++ * The tables are filled when a second processor may already be running, and
++ * nothing makes it see them before the key: off by default with CONFIG_SMP.
++ */
++static bool crc32_use_slices __initdata = !IS_ENABLED(CONFIG_SMP);
 +module_param_named(slices, crc32_use_slices, bool, 0);
-+MODULE_PARM_DESC(slices, "CRC-32 a word at a time, not a byte (default: on)");
++MODULE_PARM_DESC(slices, "CRC-32 a word at a time, not a byte (default: on, off with SMP)");
 +
 +static __always_inline u32 crc32_by_words(u32 crc, const u8 *p, size_t len,
 +					  const u32 table[256],
