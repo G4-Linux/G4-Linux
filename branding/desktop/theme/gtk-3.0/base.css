@@ -314,6 +314,9 @@ notebook > header > tabs > tab:hover { background-color: @g4_hover; color: @g4_t
 notebook > header > tabs > tab:checked { background-color: @g4_content; color: @g4_text; box-shadow: 0 1px 1px rgba(0,0,0,.12); }
 notebook > header > tabs > tab label { font-weight: 500; }
 notebook > stack:not(:only-child) { background-color: @g4_content; }
+/* (tabs that can be moved, as the Browser's: Adwaita gives them a white of its own, half see-through, instead. In Dark the chosen one was light grey, and its light words were hard to read) */
+notebook > header > tabs > tab.reorderable-page:hover { background-color: @g4_hover; border-color: transparent; }
+notebook > header > tabs > tab.reorderable-page:checked, notebook > header > tabs > tab.reorderable-page:checked:hover { background-color: @g4_content; border-color: transparent; }
 /* (Adwaita marks the chosen tab with a bar in its own blue, and a hovered one in light grey: here, the accent and the separator) */
 notebook > header.top > tabs > tab:checked { box-shadow: inset 0 -3px @g4_accent; }
 notebook > header.bottom > tabs > tab:checked { box-shadow: inset 0 3px @g4_accent; }
