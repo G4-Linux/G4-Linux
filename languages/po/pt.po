@@ -8,6 +8,579 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#. A program's name.
+#: benchmark/app.c:436
+#: benchmark/app.c:523
+#: benchmark/app.c:61
+#: benchmark/app.c:655
+#: benchmark/g4-benchmark.desktop:3
+msgid "Benchmark"
+msgstr ""
+
+#: benchmark/app.c:154
+#, c-format
+msgid "About %d minute left"
+msgid_plural "About %d minutes left"
+msgstr[0] ""
+msgstr[1] ""
+
+#: benchmark/app.c:155
+#, c-format
+msgid "About %d seconds left"
+msgstr ""
+
+#: benchmark/app.c:155
+msgid "Almost done"
+msgstr ""
+
+#: benchmark/app.c:234
+#: benchmark/app.c:247
+msgid "It couldn’t be measured"
+msgstr ""
+
+#: benchmark/app.c:234
+msgid "The program that measures ended before it was done. Try again. If it happens again, open Terminal and type g4-bench run to see why."
+msgstr ""
+
+#: benchmark/app.c:256
+msgid "Getting ready"
+msgstr ""
+
+#: benchmark/app.c:257
+msgid "About 13 minutes"
+msgstr ""
+
+#: benchmark/app.c:257
+msgid "About a minute"
+msgstr ""
+
+#: benchmark/app.c:281
+msgid "Stopping"
+msgstr ""
+
+#: benchmark/app.c:290
+msgid "_Cancel"
+msgstr ""
+
+#: benchmark/app.c:301
+msgid "Results of Benchmark"
+msgstr ""
+
+#: benchmark/app.c:311
+#, c-format
+msgid "“%s” isn’t a result of Benchmark"
+msgstr ""
+
+#: benchmark/app.c:312
+msgid "Choose a file that was saved with Save in Benchmark, or written by g4-bench."
+msgstr ""
+
+#: benchmark/app.c:334
+msgid "It couldn’t be saved"
+msgstr ""
+
+#: benchmark/app.c:339
+msgid "Save the Result"
+msgstr ""
+
+#: benchmark/app.c:339
+msgid "_Save"
+msgstr ""
+
+#: benchmark/app.c:341
+#, c-format
+msgid "Benchmark %s.json"
+msgstr ""
+
+#: benchmark/app.c:368
+msgid "One is a quick test, the other a full one"
+msgstr ""
+
+#: benchmark/app.c:368
+msgid "They measure for different lengths of time, so their numbers can’t be compared. Choose a result of the same kind."
+msgstr ""
+
+#: benchmark/app.c:373
+msgid "They were measured by two versions of Benchmark"
+msgstr ""
+
+#: benchmark/app.c:373
+msgid "The newer one measures differently, so their numbers can’t be compared. Measure again with this one."
+msgstr ""
+
+#: benchmark/app.c:386
+msgid "They couldn’t be compared"
+msgstr ""
+
+#: benchmark/app.c:386
+msgid "One of the two files may be damaged."
+msgstr ""
+
+#: benchmark/app.c:408
+msgid "Open a Result"
+msgstr ""
+
+#: benchmark/app.c:408
+msgid "_Open"
+msgstr ""
+
+#: benchmark/app.c:422
+msgid "Compare With a Saved Result"
+msgstr ""
+
+#: benchmark/app.c:422
+msgid "_Compare"
+msgstr ""
+
+#: benchmark/app.c:436
+msgid "Hide Benchmark"
+msgstr ""
+
+#: benchmark/app.c:436
+msgid "Quit Benchmark"
+msgstr ""
+
+# unreviewed
+#: benchmark/app.c:437
+#: calculator/window.c:846
+msgid "File"
+msgstr "Ficheiro"
+
+#: benchmark/app.c:437
+msgid "Quick Test"
+msgstr ""
+
+#: benchmark/app.c:437
+msgid "Full Test"
+msgstr ""
+
+#: benchmark/app.c:437
+#: benchmark/app.c:500
+msgid "Stop"
+msgstr ""
+
+#: benchmark/app.c:438
+msgid "Open…"
+msgstr ""
+
+#: benchmark/app.c:438
+#: benchmark/app.c:541
+msgid "Save…"
+msgstr ""
+
+#: benchmark/app.c:438
+msgid "Compare With…"
+msgstr ""
+
+# unreviewed
+#: benchmark/app.c:438
+#: calculator/window.c:848
+msgid "Close"
+msgstr "Fechar"
+
+# unreviewed
+#: benchmark/app.c:439
+#: calculator/window.c:852
+msgid "View"
+msgstr "Visualização"
+
+#: benchmark/app.c:439
+msgid "Show Every Test"
+msgstr ""
+
+#: benchmark/app.c:457
+msgid "Start"
+msgstr ""
+
+#: benchmark/app.c:473
+msgid "How fast is this Mac?"
+msgstr ""
+
+#: benchmark/app.c:474
+msgid "Benchmark times what the processor, the memory, the system and the disk can do, and shows it beside another Mac. Nothing is sent anywhere."
+msgstr ""
+
+#: benchmark/app.c:479
+msgid "Quick test"
+msgstr ""
+
+#: benchmark/app.c:479
+msgid "The most important tests. About a minute."
+msgstr ""
+
+#: benchmark/app.c:480
+msgid "Full test"
+msgstr ""
+
+#: benchmark/app.c:480
+msgid "Every test, and more often, so that small differences show. About 13 minutes."
+msgstr ""
+
+#: benchmark/app.c:481
+msgid "Plug this Mac in and quit your other apps first. Then leave it alone until it’s done: whatever else it does makes the numbers lower."
+msgstr ""
+
+#: benchmark/app.c:483
+msgid "Show the Last Result"
+msgstr ""
+
+#: benchmark/app.c:495
+msgid "Measuring"
+msgstr ""
+
+#: benchmark/app.c:505
+msgid "Please don’t use this Mac until it’s done. This window changes only every few seconds, because drawing takes time from the tests."
+msgstr ""
+
+#: benchmark/app.c:536
+msgid "Show every test"
+msgstr ""
+
+#: benchmark/app.c:538
+msgid "Back to the Result"
+msgstr ""
+
+#: benchmark/app.c:539
+msgid "Measure Again"
+msgstr ""
+
+#: benchmark/app.c:540
+msgid "Compare…"
+msgstr ""
+
+#: benchmark/g4-benchmark.desktop:4
+msgid "Speed Test"
+msgstr ""
+
+#: benchmark/g4-benchmark.desktop:5
+msgid "See how fast this Mac is"
+msgstr ""
+
+# unreviewed
+#: benchmark/g4menu.h:111
+#: calculator/g4menu.h:111
+#, c-format
+msgid "Version %.*s (%s)"
+msgstr "Versão %.*s (%s)"
+
+# unreviewed
+#: benchmark/g4menu.h:112
+#: calculator/g4menu.h:112
+#, c-format
+msgid "Version %s"
+msgstr "Versão %s"
+
+# unreviewed
+#: benchmark/g4menu.h:154
+#: calculator/g4menu.h:154
+#, c-format
+msgid "Part of %s"
+msgstr "Parte de %s"
+
+# unreviewed
+#: benchmark/g4menu.h:290
+#: calculator/g4menu.h:290
+#, c-format
+msgid "About %s"
+msgstr "Acerca de %s"
+
+#: benchmark/names.c:9
+msgid "Processor"
+msgstr ""
+
+#: benchmark/names.c:9
+msgid "Memory"
+msgstr ""
+
+#: benchmark/names.c:9
+msgid "AltiVec"
+msgstr ""
+
+#: benchmark/names.c:9
+msgid "System"
+msgstr ""
+
+# unreviewed
+#: benchmark/names.c:9
+#: setup/installer.c:115
+msgid "Disk"
+msgstr "Disco"
+
+#: benchmark/names.c:13
+msgid "Sorting numbers"
+msgstr ""
+
+#: benchmark/names.c:14
+msgid "Arithmetic with whole numbers"
+msgstr ""
+
+#: benchmark/names.c:15
+msgid "Multiplying tables of numbers"
+msgstr ""
+
+#: benchmark/names.c:16
+msgid "Finding the tones in a sound"
+msgstr ""
+
+#: benchmark/names.c:17
+msgid "Running a small script"
+msgstr ""
+
+#: benchmark/names.c:18
+msgid "Compressing text"
+msgstr ""
+
+#: benchmark/names.c:19
+msgid "Expanding compressed text"
+msgstr ""
+
+#: benchmark/names.c:20
+msgid "Checking a download"
+msgstr ""
+
+#: benchmark/names.c:21
+msgid "Fetching one number from the cache"
+msgstr ""
+
+#: benchmark/names.c:22
+msgid "Fetching one number from memory"
+msgstr ""
+
+#: benchmark/names.c:23
+msgid "Reading"
+msgstr ""
+
+#: benchmark/names.c:24
+msgid "Writing"
+msgstr ""
+
+#: benchmark/names.c:25
+msgid "Copying, as apps do it"
+msgstr ""
+
+#: benchmark/names.c:26
+msgid "Copying small pieces, as apps do it"
+msgstr ""
+
+#: benchmark/names.c:27
+msgid "Mixing two pictures"
+msgstr ""
+
+#: benchmark/names.c:28
+msgid "Arithmetic with decimals"
+msgstr ""
+
+#: benchmark/names.c:29
+msgid "Comparing pictures of a film"
+msgstr ""
+
+#: benchmark/names.c:30
+msgid "Filtering sound"
+msgstr ""
+
+#: benchmark/names.c:31
+msgid "Turning points in space"
+msgstr ""
+
+#: benchmark/names.c:32
+msgid "Finding a letter in text"
+msgstr ""
+
+#: benchmark/names.c:33
+msgid "Starting a very small program"
+msgstr ""
+
+#: benchmark/names.c:34
+msgid "Switching between programs"
+msgstr ""
+
+#: benchmark/names.c:35
+msgid "Giving a program more memory"
+msgstr ""
+
+#: benchmark/names.c:36
+msgid "Reading a file that’s still in memory"
+msgstr ""
+
+#: benchmark/names.c:37
+msgid "Passing data between programs"
+msgstr ""
+
+#: benchmark/names.c:38
+msgid "Network traffic within this Mac"
+msgstr ""
+
+#: benchmark/names.c:39
+msgid "Reading a large file"
+msgstr ""
+
+#: benchmark/names.c:40
+msgid "Writing a large file"
+msgstr ""
+
+#: benchmark/names.c:41
+msgid "Finding a small piece of a file"
+msgstr ""
+
+#: benchmark/reference.c:10
+msgid "12-inch PowerBook G4, 1 GHz"
+msgstr ""
+
+#: benchmark/results.c:91
+msgid "This Mac"
+msgstr ""
+
+#: benchmark/results.c:95
+#, c-format
+msgid "%1$s, %2$s"
+msgstr ""
+
+#: benchmark/results.c:102
+#, c-format
+msgid "Full test, %1$s, %2$s"
+msgstr ""
+
+#: benchmark/results.c:102
+#, c-format
+msgid "Quick test, %1$s, %2$s"
+msgstr ""
+
+#: benchmark/results.c:111
+#, c-format
+msgid "%s million/s"
+msgstr ""
+
+#: benchmark/results.c:118
+msgid "about the same"
+msgstr ""
+
+#: benchmark/results.c:121
+#, c-format
+msgid "%s times as fast"
+msgstr ""
+
+#: benchmark/results.c:123
+msgid "%d%% faster"
+msgstr ""
+
+#: benchmark/results.c:123
+msgid "%d%% slower"
+msgstr ""
+
+#: benchmark/results.c:230
+msgid "Other programs were busy while this was measured, so some numbers may be too low. Quit them, and measure again."
+msgstr ""
+
+#: benchmark/results.c:231
+msgid "The processor didn’t run at its full speed all the time, so some numbers may be too low. Heat or the battery can be the reason."
+msgstr ""
+
+#: benchmark/results.c:232
+msgid "This was measured on battery power. Some Macs are slower then."
+msgstr ""
+
+#: benchmark/results.c:234
+#, c-format
+msgid "%d test went wrong and isn’t counted."
+msgid_plural "%d tests went wrong and aren’t counted."
+msgstr[0] ""
+msgstr[1] ""
+
+#: benchmark/results.c:253
+msgid "not measured"
+msgstr ""
+
+#: benchmark/results.c:253
+msgid "went wrong"
+msgstr ""
+
+#: benchmark/results.c:269
+#, c-format
+msgid "The line in the middle of each bar is our %s, measured with the same test. A longer bar is faster."
+msgstr ""
+
+#: benchmark/results.c:292
+#, c-format
+msgid "%s times as fast as without AltiVec"
+msgstr ""
+
+#: benchmark/results.c:309
+msgid "%s%% faster"
+msgstr ""
+
+#: benchmark/results.c:309
+msgid "%s%% slower"
+msgstr ""
+
+#: benchmark/results.c:312
+msgid "no real difference"
+msgstr ""
+
+#: benchmark/results.c:312
+msgid "varies too much to say"
+msgstr ""
+
+#: benchmark/results.c:312
+msgid "can’t be judged"
+msgstr ""
+
+#: benchmark/results.c:320
+#, c-format
+msgid "Before: %1$s. %2$s"
+msgstr ""
+
+#: benchmark/results.c:320
+#, c-format
+msgid "After: %1$s. %2$s"
+msgstr ""
+
+#: benchmark/results.c:321
+#, c-format
+msgid "%1$d faster, %2$d slower"
+msgstr ""
+
+#: benchmark/results.c:321
+msgid "No real difference"
+msgstr ""
+
+#: benchmark/results.c:323
+#, c-format
+msgid "%d shows no real difference. "
+msgid_plural "%d show no real difference. "
+msgstr[0] ""
+msgstr[1] ""
+
+#: benchmark/results.c:324
+#, c-format
+msgid "%d varies too much to say. "
+msgid_plural "%d vary too much to say. "
+msgstr[0] ""
+msgstr[1] ""
+
+#: benchmark/results.c:325
+#, c-format
+msgid "%d can’t be judged. "
+msgid_plural "%d can’t be judged. "
+msgstr[0] ""
+msgstr[1] ""
+
+#: benchmark/results.c:332
+msgid "These are two different Macs."
+msgstr ""
+
+#: benchmark/results.c:336
+#, c-format
+msgid "The processor ran at %1$s before, and at %2$s after. That alone changes the numbers."
+msgstr ""
+
+#: benchmark/results.c:340
+msgid "Most tests can’t be judged, because other programs were busy. Quit them, and measure again."
+msgstr ""
+
+#: benchmark/results.c:360
+msgid "A difference counts when it’s over 2% and chance alone would hardly ever show one like it. How fast some things are changes a little each time a Mac starts: to be sure of a small difference, measure more than once."
+msgstr ""
+
 # unreviewed
 #: calculator/engine.c:135
 #: calculator/number.c:258
@@ -24,30 +597,6 @@ msgstr "Erro"
 #: calculator/g4-calculator.desktop:5
 msgid "Do sums: basic, scientific or for programmers, with a paper tape"
 msgstr "Contas básicas, científicas ou para programadores, com fita de papel"
-
-# unreviewed
-#: calculator/g4menu.h:111
-#, c-format
-msgid "Version %.*s (%s)"
-msgstr "Versão %.*s (%s)"
-
-# unreviewed
-#: calculator/g4menu.h:112
-#, c-format
-msgid "Version %s"
-msgstr "Versão %s"
-
-# unreviewed
-#: calculator/g4menu.h:154
-#, c-format
-msgid "Part of %s"
-msgstr "Parte de %s"
-
-# unreviewed
-#: calculator/g4menu.h:290
-#, c-format
-msgid "About %s"
-msgstr "Acerca de %s"
 
 # unreviewed
 #. A program's name.
@@ -90,6 +639,12 @@ msgstr "Limpar a fita"
 #: calculator/tape.c:245
 msgid "Save Paper Tape"
 msgstr "Guardar a fita de papel"
+
+# unreviewed
+#: calculator/tape.c:246
+#: setup/installer.c:508
+msgid "Cancel"
+msgstr "Cancelar"
 
 # unreviewed
 #: calculator/tape.c:246
@@ -406,11 +961,6 @@ msgid "Quit Calculator"
 msgstr "Sair de Calculadora"
 
 # unreviewed
-#: calculator/window.c:846
-msgid "File"
-msgstr "Ficheiro"
-
-# unreviewed
 #: calculator/window.c:847
 msgid "Save Tape As…"
 msgstr "Guardar fita como…"
@@ -419,11 +969,6 @@ msgstr "Guardar fita como…"
 #: calculator/window.c:847
 msgid "Print Tape…"
 msgstr "Imprimir fita…"
-
-# unreviewed
-#: calculator/window.c:848
-msgid "Close"
-msgstr "Fechar"
 
 # unreviewed
 #: calculator/window.c:849
@@ -446,11 +991,6 @@ msgstr "Colar"
 #: calculator/window.c:851
 msgid "Clear Tape"
 msgstr "Limpar fita"
-
-# unreviewed
-#: calculator/window.c:852
-msgid "View"
-msgstr "Visualização"
 
 # unreviewed
 #: calculator/window.c:853
@@ -1052,141 +1592,141 @@ msgid "Making your account…"
 msgstr "A criar a sua conta…"
 
 # unreviewed
-#: setup/assistant.c:1473
+#: setup/assistant.c:1474
 msgid "The account was made, but can't be found."
 msgstr "A conta foi criada, mas não foi encontrada."
 
-#: setup/assistant.c:1504
+#: setup/assistant.c:1505
 msgid "Bringing your files…"
 msgstr ""
 
 # unreviewed
-#: setup/assistant.c:1513
+#: setup/assistant.c:1514
 msgid "Setting up your login passwords…"
 msgstr "A configurar as palavras-passe de início de sessão…"
 
 # unreviewed
-#: setup/assistant.c:1538
+#: setup/assistant.c:1539
 msgid "Something went wrong."
 msgstr "Ocorreu um problema."
 
-#: setup/assistant.c:1550
+#: setup/assistant.c:1551
 msgid "Your account is made, but your files aren’t all in it."
 msgstr ""
 
 # unreviewed
-#: setup/assistant.c:1550
+#: setup/assistant.c:1551
 msgid "Your account couldn't be made."
 msgstr "Não foi possível criar a sua conta."
 
 # unreviewed
-#: setup/assistant.c:1601
+#: setup/assistant.c:1602
 #, c-format
 msgid "Setting Up Your %s"
 msgstr "A configurar o seu %s"
 
 # unreviewed
-#: setup/assistant.c:1612
+#: setup/assistant.c:1613
 #: setup/installer.c:905
 msgid "Try Again"
 msgstr "Tentar de novo"
 
-#: setup/assistant.c:1616
+#: setup/assistant.c:1617
 msgid "Choose Other Files…"
 msgstr ""
 
-#: setup/assistant.c:1620
+#: setup/assistant.c:1621
 msgid "Go On Without Them"
 msgstr ""
 
 # unreviewed
-#: setup/assistant.c:1640
+#: setup/assistant.c:1641
 #, c-format
 msgid "Your %s Is Ready"
 msgstr "O seu %s está pronto"
 
 # unreviewed
-#: setup/assistant.c:1642
+#: setup/assistant.c:1643
 msgid "G4 Linux welcomes you next, then helps you choose how it looks."
 msgstr "A seguir, o G4 Linux dá-lhe as boas-vindas e ajuda-o a escolher o aspeto."
 
 # unreviewed
-#: setup/assistant.c:1666
+#: setup/assistant.c:1667
 msgid "Blue"
 msgstr "Azul"
 
 # unreviewed
-#: setup/assistant.c:1666
+#: setup/assistant.c:1667
 msgid "Purple"
 msgstr "Roxo"
 
 # unreviewed
-#: setup/assistant.c:1666
+#: setup/assistant.c:1667
 msgid "Pink"
 msgstr "Rosa"
 
 # unreviewed
-#: setup/assistant.c:1667
+#: setup/assistant.c:1668
 msgid "Red"
 msgstr "Vermelho"
 
 # unreviewed
-#: setup/assistant.c:1667
+#: setup/assistant.c:1668
 msgid "Orange"
 msgstr "Laranja"
 
 # unreviewed
-#: setup/assistant.c:1667
+#: setup/assistant.c:1668
 msgid "Yellow"
 msgstr "Amarelo"
 
 # unreviewed
-#: setup/assistant.c:1668
+#: setup/assistant.c:1669
 msgid "Green"
 msgstr "Verde"
 
 # unreviewed
-#: setup/assistant.c:1668
+#: setup/assistant.c:1669
 msgid "Graphite"
 msgstr "Grafite"
 
 # unreviewed
-#: setup/assistant.c:1846
+#: setup/assistant.c:1847
 msgid "Choose Your Look"
 msgstr "Escolha o aspeto"
 
 # unreviewed
-#: setup/assistant.c:1847
+#: setup/assistant.c:1848
 msgid "Select an appearance to see how it looks. You can change it later in System Settings."
 msgstr "Selecione um aspeto para ver como fica. Pode mudá-lo mais tarde em Definições do Sistema."
 
 # unreviewed
-#: setup/assistant.c:1850
+#: setup/assistant.c:1851
 msgid "Light"
 msgstr "Claro"
 
 # unreviewed
-#: setup/assistant.c:1850
+#: setup/assistant.c:1851
 msgid "Dark"
 msgstr "Escuro"
 
 # unreviewed
-#: setup/assistant.c:1850
+#: setup/assistant.c:1851
 msgid "Auto"
 msgstr "Automático"
 
 # unreviewed
-#: setup/assistant.c:1866
+#: setup/assistant.c:1867
 msgid "Auto is Light by day and Dark from sunset, where you are."
 msgstr "Automático é claro de dia e escuro a partir do pôr do sol, no local onde está."
 
 # unreviewed
-#: setup/assistant.c:1871
+#: setup/assistant.c:1872
 msgid "Accent colour:"
 msgstr "Cor de destaque:"
 
 # unreviewed
-#: setup/assistant.c:1992
+#: setup/assistant.c:1993
 #, c-format
 msgid ""
 "<b>%s</b>\n"
@@ -1196,7 +1736,7 @@ msgstr ""
 "Fotografia de %s · %s"
 
 # unreviewed
-#: setup/assistant.c:1993
+#: setup/assistant.c:1994
 msgid ""
 "<b>AltiVec</b>\n"
 "G4 Linux's own, after the G4's vector engine"
@@ -1205,7 +1745,7 @@ msgstr ""
 "Do G4 Linux, inspirado na unidade vetorial do G4"
 
 # unreviewed
-#: setup/assistant.c:1994
+#: setup/assistant.c:1995
 msgid ""
 "<b>Tasman</b>\n"
 "G4 Linux's own"
@@ -1214,93 +1754,93 @@ msgstr ""
 "Do G4 Linux"
 
 # unreviewed
-#: setup/assistant.c:2033
+#: setup/assistant.c:2034
 msgid "Choose Your Desktop Picture"
 msgstr "Escolha a imagem da secretária"
 
 # unreviewed
-#: setup/assistant.c:2034
+#: setup/assistant.c:2035
 msgid "Photographs of the Tasman, where G4 Linux 27 takes its name."
 msgstr "Fotografias de Tasman, a região que dá nome ao G4 Linux 27."
 
 # unreviewed
-#: setup/assistant.c:2088
+#: setup/assistant.c:2089
 msgid "Help Improve G4 Linux"
 msgstr "Ajude a melhorar o G4 Linux"
 
 # unreviewed
-#: setup/assistant.c:2089
+#: setup/assistant.c:2090
 msgid "G4 Linux is tuned for each G4, model by model. A report about this Mac helps the team make it run better on yours."
 msgstr "O G4 Linux é afinado para cada G4, modelo a modelo. Um relatório sobre este Mac ajuda a equipa a fazê-lo funcionar melhor no seu."
 
 # unreviewed
-#: setup/assistant.c:2095
+#: setup/assistant.c:2096
 msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, the drivers in use, and their error messages."
 msgstr "<b>Um relatório contém:</b> o modelo deste Mac, o processador, os chips gráfico, de som e de Wi-Fi, os controladores em uso e as respetivas mensagens de erro."
 
 # unreviewed
-#: setup/assistant.c:2098
+#: setup/assistant.c:2099
 msgid "<b>It never has:</b> your name, your files, your passwords, the computer's name, network names, or hardware addresses."
 msgstr "<b>Nunca contém:</b> o seu nome, os seus ficheiros, as suas palavras-passe, o nome do computador, nomes de redes ou endereços de hardware."
 
 # unreviewed
-#: setup/assistant.c:2102
+#: setup/assistant.c:2103
 msgid "Share a report about this Mac with the G4 Linux team"
 msgstr "Enviar um relatório sobre este Mac à equipa do G4 Linux"
 
 # unreviewed
-#: setup/assistant.c:2107
+#: setup/assistant.c:2108
 msgid "It's sent once, to G4 Linux's website, as setup finishes. Your password is asked for, because the report reads the system's logs."
 msgstr "É enviado uma única vez, para o site do G4 Linux, no fim da configuração. A palavra-passe é pedida porque o relatório lê os registos do sistema."
 
 # unreviewed
-#: setup/assistant.c:2134
+#: setup/assistant.c:2135
 #, c-format
 msgid "Your %s is ready. Enjoy G4 Linux."
 msgstr "O seu %s está pronto. Desfrute do G4 Linux."
 
 # unreviewed
-#: setup/assistant.c:2135
+#: setup/assistant.c:2136
 msgid "You're All Set"
 msgstr "Está tudo pronto"
 
 # unreviewed
-#: setup/assistant.c:2141
+#: setup/assistant.c:2142
 msgid "<b>System Settings</b>, in the Dock, has everything you chose here, and more."
 msgstr "<b>Definições do Sistema</b>, na Dock, tem tudo o que escolheu aqui, e mais."
 
 # unreviewed
-#: setup/assistant.c:2142
+#: setup/assistant.c:2143
 msgid "<b>Software Update</b> brings each new G4 Linux, big and small, from the menu bar."
 msgstr "<b>Atualização de Software</b> traz cada novo G4 Linux, grande ou pequeno, a partir da barra de menus."
 
 # unreviewed
-#: setup/assistant.c:2143
+#: setup/assistant.c:2144
 msgid "<b>The App Store</b> has more programs, made to run well on a G4."
 msgstr "<b>A App Store</b> tem mais programas, feitos para funcionar bem num G4."
 
 # unreviewed
-#: setup/assistant.c:2308
-#: setup/assistant.c:2410
-#: setup/assistant.c:2524
+#: setup/assistant.c:2309
+#: setup/assistant.c:2411
+#: setup/assistant.c:2525
 #: setup/installer.c:1186
 #: setup/installer.c:1413
 msgid "Continue"
 msgstr "Continuar"
 
 # unreviewed
-#: setup/assistant.c:2310
+#: setup/assistant.c:2311
 msgid "Continue Without Wi-Fi"
 msgstr "Continuar sem Wi-Fi"
 
 # unreviewed
-#: setup/assistant.c:2389
-#: setup/assistant.c:2523
+#: setup/assistant.c:2390
+#: setup/assistant.c:2524
 msgid "Back"
 msgstr "Anterior"
 
 # unreviewed
-#: setup/assistant.c:2418
+#: setup/assistant.c:2419
 msgid "Get Started"
 msgstr "Começar"
 
@@ -1308,8 +1848,8 @@ msgstr "Começar"
 #. A program's name.
 #: Assistant.desktop:3
 #: setup/Setup
-#: setup/assistant.c:2456
-#: setup/assistant.c:2484
+#: setup/assistant.c:2457
+#: setup/assistant.c:2485
 msgid "Setup Assistant"
 msgstr "Assistente de Configuração"
 
@@ -1451,11 +1991,6 @@ msgstr "Instalação"
 #: setup/installer.c:38
 msgid "Summary"
 msgstr "Resumo"
-
-# unreviewed
-#: setup/installer.c:115
-msgid "Disk"
-msgstr "Disco"
 
 # unreviewed
 #: setup/installer.c:131
@@ -1693,12 +2228,6 @@ msgstr "Apagar e instalar"
 #: (and 1 more)
 msgid "Install G4 Linux"
 msgstr "Instalar o G4 Linux"
-
-# unreviewed
-#: calculator/tape.c:246
-#: setup/installer.c:508
-msgid "Cancel"
-msgstr "Cancelar"
 
 # unreviewed
 #: setup/installer.c:618
@@ -2157,9 +2686,3 @@ msgid "About %d hour and %d minutes remaining"
 msgid_plural "About %d hours and %d minutes remaining"
 msgstr[0] "Falta cerca de %d hora e %d minutos"
 msgstr[1] "Faltam cerca de %d horas e %d minutos"
-
-#~ msgid "Minimise"
-#~ msgstr "Minimizar"
-
-#~ msgid "Zoom"
-#~ msgstr "Zoom"
