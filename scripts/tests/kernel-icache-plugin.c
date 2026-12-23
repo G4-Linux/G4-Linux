@@ -56,12 +56,27 @@ static void on_line(unsigned int cpu, void *data)
 	}
 }
 
+/* Where in memory an access goes, or NOT_MEMORY. QEMU is asked only about a program's addresses: asked about a device's after a store that
+ * moved the device (a PCI base address), it ends with an assertion. The kernel's own memory starts at page_offset, so that's a subtraction;
+ * what else is up there (devices, vmalloc) holds no code while no module is loaded. */
+#define NOT_MEMORY (~0ull)
+static uint64_t where(qemu_plugin_meminfo_t info, uint64_t vaddr)
+{
+	struct qemu_plugin_hwaddr *h;
+
+	vaddr &= 0xffffffff;
+	if (vaddr >= 0x80000000u)
+		return ram && vaddr >= page_offset && vaddr < page_offset + mem ? vaddr - page_offset : NOT_MEMORY;
+	h = qemu_plugin_get_hwaddr(info, vaddr);
+	if (!h || qemu_plugin_hwaddr_is_io(h) || qemu_plugin_hwaddr_phys_addr(h) >= mem)
+		return NOT_MEMORY;
+	return qemu_plugin_hwaddr_phys_addr(h);
+}
+
 static void on_store(unsigned int cpu, qemu_plugin_meminfo_t info, uint64_t vaddr, void *data)
 {
-	struct qemu_plugin_hwaddr *h = qemu_plugin_get_hwaddr(info, vaddr);
-	if (!h || qemu_plugin_hwaddr_is_io(h)) return;
-	uint64_t p = qemu_plugin_hwaddr_phys_addr(h);
-	if (p >= mem) return;
+	uint64_t p = where(info, vaddr);
+	if (p == NOT_MEMORY) return;
 	uint64_t l = p >> 5, e = (p + (1u << qemu_plugin_mem_size_shift(info)) - 1) >> 5;
 	for (; l <= e && l < mem >> 5; l++) {
 		line[l] |= DIRTY | (line[l] & CACHED ? STALE : 0);
@@ -72,10 +87,8 @@ static void on_store(unsigned int cpu, qemu_plugin_meminfo_t info, uint64_t vadd
 /* dcbst, dcbf and icbi: QEMU carries them out as a load from the line. data: the state they end */
 static void on_flush(unsigned int cpu, qemu_plugin_meminfo_t info, uint64_t vaddr, void *data)
 {
-	struct qemu_plugin_hwaddr *h = qemu_plugin_get_hwaddr(info, vaddr);
-	if (!h || qemu_plugin_hwaddr_is_io(h)) return;
-	uint64_t p = qemu_plugin_hwaddr_phys_addr(h);
-	if (p < mem) { line[p >> 5] &= ~(uint8_t)(uintptr_t)data; flushes++; }
+	uint64_t p = where(info, vaddr);
+	if (p != NOT_MEMORY) { line[p >> 5] &= ~(uint8_t)(uintptr_t)data; flushes++; }
 }
 
 static void on_tb(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)

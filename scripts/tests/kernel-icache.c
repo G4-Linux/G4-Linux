@@ -148,6 +148,11 @@ static int c_never_exec(void) { old(); uint32_t v = val(); char *p = map(RW, ANO
 static int c_never_exec_flushed(void) { old(); uint32_t v = val(); char *p = map(RW, ANON, -1); gen((void *)p, v); flush(p, N); int w = run(p, v); munmap(p, N); return w; }
 static int c_rw_rx_noflush(void) { old(); uint32_t v = val(); char *p = map(RW, ANON, -1); gen((void *)p, v); mprotect(p, N, RX); int w = run(p, v); munmap(p, N); return w; }
 static int c_read_rx_noflush(void) { old(); uint32_t v = val(); int fd = file("r"); put(fd, v); char *p = map(RW, ANON, -1); if (pread(fd, p, N, 0) != (ssize_t)N) _exit(95); mprotect(p, N, RX); int w = run(p, v); munmap(p, N); close(fd); return w; }
+/* What icache_flush=exec no longer flushes: code from the kernel, run in a page that was never made executable. For kernel-icache-plugin.c they show
+ * that it would see a flush that the kernel owed: it reports them with exec, and not with all. The kernel writes the first through write(), the
+ * second in copy_page() */
+static int c_data_run(void) { old(); uint32_t v = val(); int fd = file("n"); put(fd, v); char *p = map(PROT_READ, MAP_PRIVATE, fd); int w = run(p, v); munmap(p, N); close(fd); return w; }
+static int c_data_copy_run(void) { old(); uint32_t v = val(); int fd = file("m"); put(fd, v); char *p = map(RW, MAP_PRIVATE, fd); look(p); own(p); int w = run(p, v); munmap(p, N); close(fd); return w; }
 
 /* ---- the program writes code, and flushes it ---- */
 static int c_jit_rwx(void) { old(); uint32_t v = val(); char *p = map(RWX, ANON, -1); gen((void *)p, v); flush(p, N); int w = run(p, v); munmap(p, N); return w; }
@@ -447,6 +452,8 @@ static const struct { const char *n; int (*f)(void); char who; int fewer; } T[] 
 	{ "INFO never executable, flushed", c_never_exec_flushed, 'I', 4 },
 	{ "INFO RW then RX, no flush", c_rw_rx_noflush, 'I', 4 },
 	{ "INFO read() then RX, no flush", c_read_rx_noflush, 'I', 4 },
+	{ "INFO file as data, run as it is", c_data_run, 'I', 4 },
+	{ "INFO own copy as data, run so", c_data_copy_run, 'I', 4 },
 };
 
 /* For kernel-icache-plugin.c: "case n begins", in two instructions that do nothing to anybody else */

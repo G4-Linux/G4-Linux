@@ -43,6 +43,25 @@ By reading, two processors meet nothing new here: where a page is still flushed,
 same code, under the same page table lock and before the PTE is written, with the same bit set
 after it. The bit only stays clear for longer.
 
+Looked for a hole in an emulated Mac (7447A, one processor, 512 MB), with a plugin for QEMU that
+keeps the caches' book for every 32-byte line: written, not yet written back, old instructions
+perhaps cached, and who wrote it last (scripts/tests/kernel-icache-plugin.c, kernel-icache.c):
+ - The 20 cases where the kernel owes the flush: files mapped executable, or as data first and
+   then executable, private copies of their pages, another process, fork, pages swapped out and
+   in, mremap, programs from before PT_GNU_STACK, ptrace, /proc/self/mem, exec, signals. Then
+   Python's closures (libffi), PCRE2's compiler, and a test of the copies. In two runs programs
+   ran 124,081 and 125,519 lines new to the book: in none of these cases one that the kernel had
+   written and not flushed. The same for the kernel before this patch.
+ - Would it have seen one? Two cases where this patch leaves the flush out on purpose (code in a
+   page never made executable, written by write() and by copy_page()): 512 of 512 lines
+   reported, and 508 of 512 (the program had written the other 4 itself). The kernel before
+   this patch flushes those, and nothing the kernel wrote was reported.
+ - Code that a program read()s into a page and then makes executable without flushing: 512 lines
+   not flushed before this patch, none with it.
+What that can't show: a real G4's caches (the book follows the rules, not the chip), a second
+processor, what a disk writes to memory by itself (all files were in memory), and pages beyond
+the kernel's own mapping (more than 1.25 GB; the routine that flushes those isn't changed).
+
 --- a/Documentation/admin-guide/kernel-parameters.txt
 +++ b/Documentation/admin-guide/kernel-parameters.txt
 @@ -2232,6 +2232,16 @@
