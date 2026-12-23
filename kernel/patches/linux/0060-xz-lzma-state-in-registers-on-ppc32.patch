@@ -1,0 +1,429 @@
+xz: LZMA: keep the decoder's state in registers on 32-bit PowerPC
+
+lzma_main() keeps the range decoder's state (range, code, the input
+position) and the dictionary's position in struct xz_dec_lzma2. Every bit
+that is decoded writes range, and code half of the time, and the next bit
+reads them back. The compiler can't help it: the probabilities are stored
+through pointers in between, and the kernel is built with
+-fno-strict-aliasing.
+
+On processors that forward a store to a load that follows, that's cheap. The
+PowerPC 7450 family (G4) doesn't: a load from an address with a store on its
+way waits until that store has been retired and has reached the committed
+store queue, some 7 cycles later (MPC7450UM, table 6-31), and the load/store
+unit takes nothing else meanwhile. That is about as long as all the rest of
+the work for a bit, and a bit is what LZMA consists of: 1 MB of squashfs is
+some 2.5 million of them.
+
+So add lzma_main_regs(), the same loop with all of that in local variables:
+
+ - the state is loaded at the start and stored at the end of each call;
+ - bit trees of a known depth are unrolled, so that each bit's branch has a
+   history of its own;
+ - the byte before a literal is remembered, not read back just after it was
+   stored;
+ - matches are copied by words if they are at least four bytes back and don't
+   go round the end of the dictionary. This may write up to three bytes past
+   the match, in a dictionary of the decoder's own, where nothing is yet. In
+   single-call mode the dictionary is the caller's buffer, and bytes are
+   copied one at a time as before.
+
+The decoder's result, what it refuses and the state it leaves for the next
+call don't change. The kernel grows by some 5 to 10 KB. Boot wrappers
+(XZ_PREBOOT) and other architectures are built with lzma_main() as it was.
+
+It can be switched off with xz_dec.regs=0 on the kernel's command line, or at
+any time in /sys/module/xz_dec/parameters/regs: both keep the same state in
+struct xz_dec_lzma2 between calls.
+
+An estimate for a 7447A, from a trace of the instructions of one real 96 KB
+block and the times in MPC7450UM: 10.0 million cycles before and 7.0 million
+after, CRC32 included. Not measured on a G4 yet.
+---
+
+--- a/lib/xz/xz_dec_lzma2.c
++++ b/lib/xz/xz_dec_lzma2.c
+@@ -9,6 +9,18 @@
+ 
+ #include "xz_private.h"
+ #include "xz_lzma2.h"
++
++/*
++ * lzma_main_regs() below: more code, for processors that gain from it. The
++ * copies in boot wrappers (XZ_PREBOOT) stay small.
++ */
++#if defined(CONFIG_PPC32) && !defined(XZ_PREBOOT)
++#include <linux/moduleparam.h>
++#define XZ_LZMA_IN_REGISTERS
++static bool xz_lzma_in_registers __read_mostly = true;
++module_param_named(regs, xz_lzma_in_registers, bool, 0644);
++MODULE_PARM_DESC(regs, "LZMA's state in registers, not in memory (default: on)");
++#endif
+ 
+ /*
+  * Range decoder initialization eats the first five bytes of each LZMA chunk.
+@@ -749,7 +761,352 @@
+ 
+ 	lzma_state_long_rep(&s->lzma.state);
+ 	lzma_len(s, &s->lzma.rep_len_dec, pos_state);
++}
++
++#ifdef XZ_LZMA_IN_REGISTERS
++/*
++ * The LZMA decoder core once more, for processors where a load that follows a
++ * store to the same place is dear.
++ *
++ * lzma_main() keeps the range decoder's state and the dictionary's position in
++ * *s. Every bit decoded writes them and the next bit reads them back, and
++ * because the probabilities are written through pointers too, the compiler
++ * can't keep any of it in registers. On the PowerPC 7450 family such a load
++ * waits until the store has been retired and has reached the committed store
++ * queue, about 7 cycles after it began (MPC7450UM, table 6-31), and holds up
++ * the load/store unit meanwhile: longer than the rest of the bit takes.
++ *
++ * Here all of that lives in local variables, the bit trees are unrolled (each
++ * bit's branch then has a history of its own), the previous byte is remembered
++ * instead of read back, and matches are copied by words.
++ *
++ * What is decoded, what is refused, and the state left in *s for the next call
++ * are the same as lzma_main()'s.
++ */
++
++struct lzma_regs {
++	uint32_t range;
++	uint32_t code;
++	const uint8_t *in;
++};
++
++static __always_inline void rcr_normalize(struct lzma_regs *r)
++{
++	if (unlikely(r->range < RC_TOP_VALUE)) {
++		r->range <<= RC_SHIFT_BITS;
++		r->code = (r->code << RC_SHIFT_BITS) + *r->in++;
++	}
++}
++
++static __always_inline bool rcr_bit(struct lzma_regs *r, uint16_t *prob)
++{
++	uint32_t p = *prob;
++	uint32_t bound;
++
++	rcr_normalize(r);
++	bound = (r->range >> RC_BIT_MODEL_TOTAL_BITS) * p;
++	if (r->code < bound) {
++		r->range = bound;
++		*prob = p + ((RC_BIT_MODEL_TOTAL - p) >> RC_MOVE_BITS);
++		return false;
++	}
++
++	r->range -= bound;
++	r->code -= bound;
++	*prob = p - (p >> RC_MOVE_BITS);
++	return true;
++}
++
++/* A bit tree of a known number of bits, from the most significant one. */
++static __always_inline uint32_t rcr_bittree(struct lzma_regs *r,
++					    uint16_t *probs, unsigned int bits)
++{
++	uint32_t symbol = 1;
++	unsigned int i;
++
++#pragma GCC unroll 8
++	for (i = 0; i < bits; ++i) {
++		if (rcr_bit(r, &probs[symbol]))
++			symbol += symbol + 1;
++		else
++			symbol += symbol;
++	}
++
++	return symbol;
++}
++
++static __always_inline uint32_t rcr_reverse(struct lzma_regs *r,
++					    uint16_t *probs, uint32_t bits)
++{
++	uint32_t symbol = 1;
++	uint32_t add = 1;
++	uint32_t sum = 0;
++
++	do {
++		if (rcr_bit(r, &probs[symbol])) {
++			symbol += symbol + 1;
++			sum += add;
++		} else {
++			symbol += symbol;
++		}
++		add += add;
++	} while (--bits > 0);
++
++	return sum;
++}
++
++static __always_inline uint32_t rcr_len(struct lzma_regs *r,
++					struct lzma_len_dec *l,
++					uint32_t pos_state)
++{
++	if (!rcr_bit(r, &l->choice))
++		return rcr_bittree(r, l->low[pos_state], LEN_LOW_BITS)
++				- LEN_LOW_SYMBOLS + MATCH_LEN_MIN;
++
++	if (!rcr_bit(r, &l->choice2))
++		return rcr_bittree(r, l->mid[pos_state], LEN_MID_BITS)
++				- LEN_MID_SYMBOLS + MATCH_LEN_MIN
++				+ LEN_LOW_SYMBOLS;
++
++	return rcr_bittree(r, l->high, LEN_HIGH_BITS) - LEN_HIGH_SYMBOLS
++			+ MATCH_LEN_MIN + LEN_LOW_SYMBOLS + LEN_MID_SYMBOLS;
++}
++
++/* The copy of a match one byte at a time, round the end of the dictionary. */
++static noinline void dict_copy_bytes(uint8_t *buf, size_t pos, size_t back,
++				     size_t end, size_t left)
++{
++	do {
++		buf[pos++] = buf[back++];
++		if (back == end)
++			back = 0;
++	} while (--left > 0);
++}
++
++static noinline bool lzma_main_regs(struct xz_dec_lzma2 *s)
++{
++	struct lzma_dec *const lzma = &s->lzma;
++	uint8_t *const buf = s->dict.buf;
++	const size_t limit = s->dict.limit;
++	const size_t end = s->dict.end;
++	const size_t size = s->dict.size;
++	size_t full = s->dict.full;
++	size_t pos = s->dict.pos;
++	/*
++	 * A match copied by words may run over by three bytes. That's all
++	 * right in a dictionary of our own that hasn't wrapped yet: nothing is
++	 * there. In single-call mode the dictionary is the caller's buffer.
++	 */
++	const size_t slack = DEC_IS_MULTI(s->dict.mode) && full == pos
++			&& end >= 3 ? end - 3 : 0;
++	const uint8_t *const in_limit = s->rc.in + s->rc.in_limit;
++	const uint32_t pos_mask = lzma->pos_mask;
++	const uint32_t lit_mask = lzma->literal_pos_mask;
++	const uint32_t lc = lzma->lc;
++	struct lzma_regs r = {
++		.range = s->rc.range,
++		.code = s->rc.code,
++		.in = s->rc.in + s->rc.in_pos,
++	};
++	uint32_t rep0 = lzma->rep0;
++	uint32_t rep1 = lzma->rep1;
++	uint32_t rep2 = lzma->rep2;
++	uint32_t rep3 = lzma->rep3;
++	uint32_t state = lzma->state;
++	uint32_t prev = 0;
++	uint32_t rest = lzma->len;
++	bool ok = true;
++
++	if (full > 0)
++		prev = buf[(pos > 0 ? pos : end) - 1];
++
++	while (pos < limit && r.in <= in_limit) {
++		const uint32_t pos_state = pos & pos_mask;
++		uint32_t symbol;
++		uint32_t len;
++		size_t back;
++		size_t left;
++
++		if (!rcr_bit(&r, &lzma->is_match[state][pos_state])) {
++			uint16_t *probs = lzma->literal[(prev >> (8 - lc))
++					+ ((pos & lit_mask) << lc)];
++
++			if (state < LIT_STATES) {
++				symbol = rcr_bittree(&r, probs, 8);
++				/* 0 to 3: a literal before; 4 to 6: two before */
++				state = state <= STATE_SHORTREP_LIT_LIT
++						? STATE_LIT_LIT : state - 3;
++			} else {
++				uint32_t match;
++				uint32_t offset = 0x100;
++				unsigned int i;
++
++				back = pos - rep0 - 1;
++				if (rep0 >= pos)
++					back += end;
++				match = full > 0 || pos > 0
++						? (uint32_t)buf[back] << 1 : 0;
++
++				symbol = 1;
++#pragma GCC unroll 8
++				for (i = 0; i < 8; ++i) {
++					const uint32_t bit = match & offset;
++
++					match <<= 1;
++					if (rcr_bit(&r, &probs[offset + bit
++							+ symbol])) {
++						symbol += symbol + 1;
++						offset = bit;
++					} else {
++						symbol += symbol;
++						offset ^= bit;
++					}
++				}
++				state = state <= STATE_LIT_SHORTREP
++						? state - 3 : state - 6;
++			}
++
++			prev = symbol & 0xff;
++			buf[pos++] = prev;
++			continue;
++		}
++
++		if (!rcr_bit(&r, &lzma->is_rep[state])) {
++			/* A match with a distance of its own. */
++			uint32_t slot;
++
++			rep3 = rep2;
++			rep2 = rep1;
++			rep1 = rep0;
++			state = state < LIT_STATES ? STATE_LIT_MATCH
++						   : STATE_NONLIT_MATCH;
++
++			len = rcr_len(&r, &lzma->match_len_dec, pos_state);
++			slot = rcr_bittree(&r,
++				lzma->dist_slot[lzma_get_dist_state(len)],
++				DIST_SLOT_BITS) - DIST_SLOTS;
++
++			if (slot < DIST_MODEL_START) {
++				rep0 = slot;
++			} else {
++				uint32_t bits = (slot >> 1) - 1;
++
++				rep0 = 2 + (slot & 1);
++				if (slot < DIST_MODEL_END) {
++					rep0 <<= bits;
++					rep0 += rcr_reverse(&r,
++						lzma->dist_special + rep0
++							- slot - 1, bits);
++				} else {
++					bits -= ALIGN_BITS;
++					do {
++						uint32_t mask;
++
++						rcr_normalize(&r);
++						r.range >>= 1;
++						r.code -= r.range;
++						mask = 0 - (r.code >> 31);
++						r.code += r.range & mask;
++						rep0 = (rep0 << 1) + mask + 1;
++					} while (--bits > 0);
++					rep0 <<= ALIGN_BITS;
++					rep0 += rcr_reverse(&r,
++						lzma->dist_align, ALIGN_BITS);
++				}
++			}
++		} else {
++			/* One of the last four distances again. */
++			uint32_t tmp;
++
++			if (!rcr_bit(&r, &lzma->is_rep0[state])) {
++				if (!rcr_bit(&r, &lzma->is_rep0_long[state]
++								[pos_state])) {
++					state = state < LIT_STATES
++							? STATE_LIT_SHORTREP
++							: STATE_NONLIT_REP;
++					len = 1;
++					goto copy;
++				}
++			} else {
++				if (!rcr_bit(&r, &lzma->is_rep1[state])) {
++					tmp = rep1;
++				} else {
++					if (!rcr_bit(&r, &lzma->is_rep2[state])) {
++						tmp = rep2;
++					} else {
++						tmp = rep3;
++						rep3 = rep2;
++					}
++					rep2 = rep1;
++				}
++				rep1 = rep0;
++				rep0 = tmp;
++			}
++
++			state = state < LIT_STATES ? STATE_LIT_LONGREP
++						   : STATE_NONLIT_REP;
++			len = rcr_len(&r, &lzma->rep_len_dec, pos_state);
++		}
++
++copy:
++		/* full isn't kept up here, but it's never less than pos. */
++		if (unlikely((rep0 >= full && rep0 >= pos) || rep0 >= size)) {
++			ok = false;
++			break;
++		}
++
++		left = limit - pos;
++		if (left > len)
++			left = len;
++		rest = len - left;
++
++		back = pos - rep0 - 1;
++		if (rep0 >= pos)
++			back += end;
++
++		if (likely(rep0 >= 3 && rep0 < pos && pos + left <= slack)) {
++			const uint8_t *from = buf + back;
++			uint8_t *to = buf + pos;
++			uint32_t word;
++
++			pos += left;
++			for (;;) {
++				word = get_unaligned_be32(from);
++				put_unaligned_be32(word, to);
++				if (left <= 4)
++					break;
++				from += 4;
++				to += 4;
++				left -= 4;
++			}
++			prev = (word >> (32 - 8 * left)) & 0xff;
++		} else {
++			dict_copy_bytes(buf, pos, back, end, left);
++			pos += left;
++			prev = buf[pos - 1];
++		}
++	}
++
++	/* As lzma_main() leaves it: normalized. */
++	if (ok)
++		rcr_normalize(&r);
++
++	s->rc.range = r.range;
++	s->rc.code = r.code;
++	s->rc.in_pos = r.in - s->rc.in;
++	s->dict.pos = pos;
++	if (full < pos)
++		s->dict.full = pos;
++	lzma->len = rest;
++	lzma->rep0 = rep0;
++	lzma->rep1 = rep1;
++	lzma->rep2 = rep2;
++	lzma->rep3 = rep3;
++	lzma->state = state;
++
++	return ok;
+ }
++#endif
+ 
+ /* LZMA decoder core */
+ static bool lzma_main(struct xz_dec_lzma2 *s)
+@@ -763,6 +1120,11 @@
+ 	if (dict_has_space(&s->dict) && s->lzma.len > 0)
+ 		dict_repeat(&s->dict, &s->lzma.len, s->lzma.rep0);
+ 
++#ifdef XZ_LZMA_IN_REGISTERS
++	if (likely(READ_ONCE(xz_lzma_in_registers)))
++		return lzma_main_regs(s);
++#endif
++
+ 	/*
+ 	 * Decode more LZMA symbols. One iteration may consume up to
+ 	 * LZMA_IN_REQUIRED - 1 bytes.
