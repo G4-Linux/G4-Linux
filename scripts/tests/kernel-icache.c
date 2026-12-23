@@ -449,18 +449,24 @@ static const struct { const char *n; int (*f)(void); char who; int fewer; } T[] 
 	{ "INFO read() then RX, no flush", c_read_rx_noflush, 'I', 4 },
 };
 
+/* For kernel-icache-plugin.c: "case n begins", in two instructions that do nothing to anybody else */
+asm(".pushsection .text; .balign 4; icache_marks: .set n,0; .rept 64; lis 0,0x6b63; ori 0,0,n; blr; .set n,n+1; .endr; .popsection");
+extern const char icache_marks[];
+static void mark(unsigned n) { ((void (*)(void))(icache_marks + 12 * (n & 63)))(); }
+
 int main(int c, char **a)
 {
 	if (c > 1 && !strcmp(a[1], "--answer"))
 		return 42;
 	int rounds = c > 1 ? atoi(a[1]) : 400;
+	int seconds = getenv("KERNEL_ICACHE_SECONDS") ? atoi(getenv("KERNEL_ICACHE_SECONDS")) : 40;	/* for each case; an emulated Mac needs longer */
 	snprintf(dir, sizeof dir, "%s", c > 2 ? a[2] : "/var/tmp");
 	ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
 	if (sl < 0) return 2;
 	self[sl] = 0;
 	if (geteuid() == 0) { fprintf(stderr, "run this as an ordinary user: stale code can do anything its user can\n"); return 4; }
 	cpus = sysconf(_SC_NPROCESSORS_ONLN);
-	struct rlimit m = { 128 << 20, 128 << 20 }, t = { 60, 60 }, z = { 0, 0 }, f = { 4 << 20, 4 << 20 };
+	struct rlimit m = { 128 << 20, 128 << 20 }, t = { seconds + 20, seconds + 20 }, z = { 0, 0 }, f = { 4 << 20, 4 << 20 };
 	setrlimit(RLIMIT_AS, &m); setrlimit(RLIMIT_CPU, &t); setrlimit(RLIMIT_CORE, &z); setrlimit(RLIMIT_FSIZE, &f);
 	int out = dup(1), fail = 0, ctl = 0, unproven = 0;
 	if (open("/dev/null", O_RDWR) < 0) return 2;
@@ -473,9 +479,10 @@ int main(int c, char **a)
 		int r = rounds / T[i].fewer, pp[2], st;
 		if (r < 1) r = 1;
 		if (pipe(pp)) return 2;
+		mark(i + 1);
 		pid_t k = fork();
 		if (!k) {	/* the child keeps only the pipe: no terminal, no other files */
-			alarm(40);
+			alarm(seconds);
 			int fd = fcntl(pp[1], F_DUPFD, 60);
 			for (int q = 0; q < 60; q++) close(q);
 			if (open("/dev/null", O_RDWR) || dup(0) < 0 || dup(0) < 0) _exit(98);
@@ -501,6 +508,7 @@ int main(int c, char **a)
 		if (died) dprintf(out, " [%s %d]", WIFSIGNALED(st) ? "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st));
 		dprintf(out, "\n");
 	}
+	mark(63);
 	dprintf(out, "%s%s\n", fail ? "FAILED" : ctl ? "PASSED" : "INCONCLUSIVE", unproven ? " (some cases unproven: no swap)" : "");
 	return fail ? 1 : ctl ? 0 : 3;
 }
