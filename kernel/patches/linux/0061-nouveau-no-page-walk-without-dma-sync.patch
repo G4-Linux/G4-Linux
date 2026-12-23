@@ -15,6 +15,9 @@ microseconds at each submission, for nothing.
 Ask dma_dev_need_sync() first. That's the test each of those calls makes for
 itself, so nothing changes where a sync is needed.
 
+A kernel for two processors (CONFIG_SMP) walks as before: nobody has tried
+this one on such a Mac yet, and no reason is known why it shouldn't do there.
+
 The time is reckoned from the machine code and the MPC7450's manual. Not
 measured on a G4 yet.
 ---
@@ -27,7 +30,7 @@ measured on a G4 yet.
  	int i, j;
 +
 +	/* The calls in the loop do nothing for this device: don't walk its pages */
-+	if (!dma_dev_need_sync(drm->dev->dev))
++	if (!IS_ENABLED(CONFIG_SMP) && !dma_dev_need_sync(drm->dev->dev))
 +		return;
  
  	if (!ttm_dma || !ttm_dma->dma_address)
@@ -38,7 +41,7 @@ measured on a G4 yet.
  	int i, j;
 +
 +	/* The calls in the loop do nothing for this device: don't walk its pages */
-+	if (!dma_dev_need_sync(drm->dev->dev))
++	if (!IS_ENABLED(CONFIG_SMP) && !dma_dev_need_sync(drm->dev->dev))
 +		return;
  
  	if (!ttm_dma || !ttm_dma->dma_address)
