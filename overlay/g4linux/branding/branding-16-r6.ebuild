@@ -64,7 +64,7 @@ src_install() {
 	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd}
 	# Bluetooth (branding-16): BlueZ's settings, bluealsa's, and the udev rule that starts both
 	# as an adapter appears (g4-setup puts them in place).
-	doins system/{bluetooth-main.conf,bluealsa.confd,70-g4-bluetooth.rules}
+	doins system/{bluetooth-main.conf,bluealsa.confd,70-g4-bluetooth.rules,known-defaults}
 	# Mesa's settings (branding-10): glxgears without waiting for the refresh.
 	insinto /usr/share/drirc.d
 	newins desktop/drirc 90-g4linux.conf

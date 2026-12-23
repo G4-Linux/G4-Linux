@@ -1,0 +1,16 @@
+# sha256 of every version of these files that G4 Linux has provided (its "Name = " line left out).
+# g4-setup reads it: after an update it replaces a file only if it's one of these, or the plain one
+# of the package it belongs to. scripts/tests/owners-settings.sh says which are missing here.
+e330ca435c9f80d5e80fcd4cf2e30b4d2334e6b93b5d28bf96d2dd095352751a  70-g4-bluetooth.rules
+2127526adca1360d6f89bd9a7075905cc20afd54efb7da8ee57c615d9736ddc2  bluealsa.confd
+1559cdf52796d0ce7a19fdb9a26b9f8bf663e467117ec0b7d068a3e9f3ee1007  bluetooth-main.conf
+00b57fc8fa8ec95d142fc0913944078edeaea172f9f6c8d865b0e2bea6e6f551  iwd.conf
+456bac41e061f683a5f1dc550cea88676c3ed6331f230afc0200790d98efe219  iwd.confd
+1ac577057eacd7d6e6ed4800729c8c7f3b18929ee3f3e4da757e3b09723553a9  nftables.rules
+5113307cbd124e7609f83b014cd0eec64e0ac4f7a964132abd4f1937b2d1d739  nftables.rules
+a584143800993078268489ab42a2dc5678f081caf065e08f12e78a8f35b57832  pbbuttonsd.confd
+2fe64ceba1c337cd50b433b4f9c9a7abd9b574b56b8fdc0193ef33f96903106b  sudoers
+30d0dca97af0a1b7448e20eb443cd08e00f962c8e0725866e466c547e432ddd8  zram-init.conf
+a624093527d68936bf87861e00228b26c8efc5d1ec7308ed0cb817f6864a96a8  zram-init.conf
+ca080bacb20a56b8f038fe308e46abeae3490f8aab3bd83d12808cdecfa01c02  zram-init.conf
+e27e0e1508072d21fffef70a2dcc394cd489a4e21dd4ffd8869cfa84ef14b92f  zram-init.conf
