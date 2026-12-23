@@ -26,7 +26,11 @@ int unit_better(enum unit u) { return u == NS || u == US || u == MS ? LOWER : HI
 const char *const groups[] = { "processor", "memory", "kernel", "disk", "graphics", NULL };
 const char *const group_titles[] = { "Processor", "Memory", "Kernel", "Disk", "Graphics" };
 
-static const struct test *const tables[] = { cpu_tests, vector_tests, memory_tests, copy_tests, libc_tests, kernel_tests, disk_tests };
+#ifdef GRAPHICS		/* g4-bench-x: the same engine with other tests */
+static const struct test *const tables[] = { x_tests, gl_tests };
+#else
+static const struct test *const tables[] = { cpu_tests, vector_tests, memory_tests, copy_tests, libc_tests, kernel_tests, work_tests, disk_tests };
+#endif
 const struct test *test_at(int i)
 {
 	for (size_t k = 0; k < sizeof tables / sizeof *tables; k++)
@@ -179,6 +183,7 @@ static enum state one(struct run *r, const struct test *t, uint64_t loops, unsig
 	out->n = h.n;
 	out->mhz[0] = h.mhz[0]; out->mhz[1] = h.mhz[1];
 	out->stolen = h.stolen;
+	r->partners += h.partners / 1e9;
 	h.why[sizeof h.why - 1] = 0;
 	if (h.state != OK) snprintf(why, whyn, "%s", h.why);
 	return h.state;
@@ -241,7 +246,9 @@ static void sum_up(struct run *r)
 	if (r->m.clock_mhz > 0 && r->mhz_most > 0 && r->mhz_most < 0.97 * r->m.clock_mhz) note(r, "clock", "The processor says %.0f MHz, but never ran faster than %.0f.", r->m.clock_mhz, r->mhz_most);
 	if (r->busy_before > 0.05) note(r, "load", "Something else was working before it began: %.0f%% of the processor.", r->busy_before * 100);
 	if (busy) note(r, "load", "In %d of %d measurements something else had the processor for more than 3%% of the time (%.0f%% at the most).", busy, all, worst * 100);
+#ifndef GRAPHICS		/* there the X server is what's measured */
 	else if (r->busy_other > 0.10) note(r, "load", "Other programs and the kernel used %.0f%% of the processor during the run.", r->busy_other * 100);
+#endif
 	for (int i = 0; i < r->nsensors; i++)
 		if (r->sensor[i].most - r->sensor[i].first >= 10) note(r, "heat", "It got warmer: %s, from %.0f to %.0f degrees C.", r->sensor[i].name, r->sensor[i].first, r->sensor[i].most);
 	if (!strcmp(r->m.power, "battery")) note(r, "power", "It ran on the battery: some Macs are slower then.");
@@ -284,6 +291,9 @@ int bench_run(struct run *r)
 		wants_disk |= (t->flags & DISK) != 0;
 	}
 	time_t w = time(NULL);
+	struct timespec up;
+	clock_gettime(CLOCK_BOOTTIME, &up);
+	r->up = (double)up.tv_sec;
 	strftime(r->date, sizeof r->date, "%Y-%m-%dT%H:%M:%SZ", gmtime(&w));
 	struct sigaction a = { .sa_handler = stopped };
 	sigaction(SIGINT, &a, NULL); sigaction(SIGTERM, &a, NULL); sigaction(SIGHUP, &a, NULL);
@@ -291,6 +301,9 @@ int bench_run(struct run *r)
 
 	clock_start();
 	machine_read(&r->m);
+#ifdef GRAPHICS
+	graphics_name(r->m.card, sizeof r->m.card);
+#endif
 	r->nsensors = sensors_find(r->sensor, 6);
 	for (int i = 0; i < r->nsensors; i++) r->sensor[i].first = r->sensor[i].last = r->sensor[i].most = sensor_read(&r->sensor[i]);
 
@@ -308,6 +321,7 @@ int bench_run(struct run *r)
 		disk = disk_file(r, disk_bytes, why, sizeof why);
 		if (tty) fprintf(stderr, "\rWriting the file for the disk's tests...\033[K");
 		if (disk >= 0 && !disk_fill(disk, disk_bytes)) { snprintf(why, sizeof why, "its file couldn't be written: %s", strerror(errno)); close(disk); disk = -1; }
+		if (disk >= 0 && !stop) usleep(r->o.full ? 3000000 : 1500000);		/* a solid-state disk goes on tidying up after so much writing */
 	}
 	int left = 0;
 	for (int i = 0; i < r->nout; i++) {
@@ -342,6 +356,12 @@ int bench_run(struct run *r)
 			heat(r);
 			struct round *q = &o->r[k];
 			enum state st = one(r, o->t, k ? o->r[k - 1].loops : 0, rnd(&s), disk, disk_bytes, q, o->why, sizeof o->why);
+			if (!stop && st == OK && q->stolen > 0.2) {		/* somebody else was at work: once more, and the calmer of the two counts. The result isn't looked at. */
+				struct round x;
+				char w[200];
+				if (one(r, o->t, q->loops, rnd(&s), disk, disk_bytes, &x, w, sizeof w) == OK && x.stolen < q->stolen) { free(q->v); *q = x; } else free(x.v);
+				q->again = 1;
+			}
 			q->temperature = r->nsensors ? r->sensor[0].last : NAN;
 			if (stop) break;
 			o->nrounds = k + 1;
@@ -371,7 +391,7 @@ int bench_run(struct run *r)
 	getrusage(RUSAGE_CHILDREN, &u);
 	getrusage(RUSAGE_SELF, &own);
 	double mine = (double)(u.ru_utime.tv_sec + u.ru_stime.tv_sec + own.ru_utime.tv_sec + own.ru_stime.tv_sec) + (double)(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
-	b1 = busy_now(&all1) - b1 - mine;
+	b1 = busy_now(&all1) - b1 - mine - r->partners;
 	r->busy_other = b1 > 0 && r->took > 0 ? b1 / r->took / r->m.cpus : 0;
 	sum_up(r);
 	event(r, "end", NULL, 0, done, left * r->rounds);

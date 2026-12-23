@@ -65,6 +65,17 @@ print("failed %s, let it pass: %s" % (sum(x["state"] == "failed" for x in t) > 1
 P
 )" "failed True, let it pass: []"
 
+# What a window lives by: every line of --events is JSON, and it counts up to the end; and every test in the list has a name of its own.
+$RUN "$BENCH" run --events --rounds 2 --seconds 2 --only cpu.int,kernel.call --output "$T/events.json" > "$T/events"
+$RUN "$BENCH" list --json > "$T/list"
+json "$T/events" "$T/events.json" "$T/list" <<'P' && ok "--events and list --json" || bad "--events or list --json"
+import json, sys
+e = [json.loads(l) for l in open(sys.argv[1])]; j = json.load(open(sys.argv[2])); l = json.load(open(sys.argv[3]))
+assert e[0]["event"] == "start" and e[-1]["event"] == "end" and e[-1]["done"] == e[-1]["all"] == len(j["tests"]) * 2 == len(e) - 2, (e[0], e[-1])
+assert [x["done"] for x in e[1:-1]] == list(range(1, len(e) - 1))
+assert {x["name"] for x in e[1:-1]} == {t["name"] for t in j["tests"]} and len({x["name"] for x in l}) == len(l) >= len(j["tests"])
+P
+
 # Stopped half way, and killed: what it has is kept, and nothing goes on running. Its processes are known by the folder they're in.
 mine() { ls -l /proc/[0-9]*/cwd 2>/dev/null | grep -c -- "-> $T/in\$"; }		# one command: a busy machine has thousands to look at
 mkdir "$T/in"
@@ -92,6 +103,26 @@ for a in "run --only nosuchtest" "run --rounds 0" "run --seconds x" "show /etc/p
 	$RUN "$BENCH" $a > /dev/null 2>&1; is "g4-bench ${a##*/}: refused" $? 2
 done
 $RUN "$BENCH" compare --all "$T/all.json" "$T/all.json" > "$T/one.txt"; is "one round isn't judged" "$(grep -c 'too few rounds' "$T/one.txt" | awk '{print ($1 > 50)}')" 1
+
+# Another kernel, and one side's results all from one start of the Mac: compare says so. From two starts: it doesn't.
+json "$T/all.json" "$T" <<'P'
+import json, sys
+j = json.load(open(sys.argv[1]))
+def put(name, date, up, kernel):
+    j["date"] = date; j["conditions"]["up_s"] = up; j["system"]["kernel_build"] = kernel
+    json.dump(j, open("%s/%s.json" % (sys.argv[2], name), "w"))
+put("s1", "2026-12-23T01:00:00Z", 3600, "one"); put("s2", "2026-12-23T03:00:05Z", 10800, "one"); put("s3", "2026-12-24T00:30:00Z", 700, "one"); put("n1", "2026-12-24T02:00:00Z", 600, "two")
+P
+is "results from one start are told from two" "$(for s in s2 s3; do $RUN "$BENCH" compare "$T/s1.json,$T/$s.json" "$T/n1.json" | grep -c "first side's results are all from one start"; done | tr '\n' ' ')" "1 0 "
+
+# A quick run and a full one aren't held against each other, unless somebody insists.
+json "$T/all.json" "$T" <<'P'
+import json, sys
+j = json.load(open(sys.argv[1])); j["run"]["mode"] = "quick" if j["run"]["mode"] == "full" else "full"
+json.dump(j, open(sys.argv[2] + "/other.json", "w"))
+P
+$RUN "$BENCH" compare "$T/all.json" "$T/other.json" > "$T/mixed.txt" 2>&1; is "a quick run against a full one: refused" "$? $(grep -c "can't be compared" "$T/mixed.txt")" "2 1"
+$RUN "$BENCH" compare --anyway "$T/all.json" "$T/other.json" > "$T/mixed.txt" 2>&1; is "  and with --anyway it's said" "$? $(grep -c '^! Quick runs and full ones' "$T/mixed.txt")" "0 1"
 
 if [ -z "$short" ]; then
 	mkdir "$T/san"; cp ./*.c ./*.h Makefile "$T/san"

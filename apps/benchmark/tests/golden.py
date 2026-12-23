@@ -130,9 +130,14 @@ answers = {
     "packed crc": f"!= 0x{zlib.crc32(packed):08x}u)",
     "crc and sha256": f"b->t->a ? 0x{sha[0] ^ sha[7]:08x}u : 0x{zlib.crc32(data):08x}u",
 }
+work = {
+    "the kernel's sha256": "n == 64 * K ? 0x%08x : 0x%08x".replace("0x%08x", "0x%08xu") % tuple(d[0] ^ d[7] for d in (struct.unpack(">8I", hashlib.sha256(fill_random(n, 97)).digest()) for n in (65536, 4096))),
+}
 bad = 0
 source = open(sys.argv[1]).read() if len(sys.argv) > 1 else ""
-for name, a in answers.items():
+if source:
+    source += open(sys.argv[1].replace("cpu.c", "kernel-work.c")).read()
+for name, a in {**answers, **work}.items():
     ok = a in source
     bad += not ok
     print(f"{'ok  ' if ok else 'FAIL' if source else '    '} {name}: {a}")

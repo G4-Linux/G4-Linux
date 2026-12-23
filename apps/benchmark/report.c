@@ -4,6 +4,7 @@
 #include "bench.h"
 
 #include <math.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,6 +81,7 @@ int result_write(const struct run *r, FILE *f)
 	field(f, "c_library_code", m->libc_id); putc(',', f);
 	field(f, "c_library_tunables", m->tunables);
 	fprintf(f, ",\"page_bytes\":%ld},\n\"conditions\":{\"quiet\":%s,", m->page, r->nnotes ? "false" : "true");
+	number(f, "up_s", r->up); putc(',', f);
 	number(f, "busy_before", r->busy_before); putc(',', f);
 	number(f, "busy_during", r->busy_other); putc(',', f);
 	number(f, "clock_fastest_mhz", r->mhz_most > 0 ? r->mhz_most : NAN); putc(',', f);
@@ -144,7 +146,9 @@ int result_write(const struct run *r, FILE *f)
 			fprintf(f, "%s{\"loops\":%llu,\"mhz\":[", n++ ? "," : "", (unsigned long long)q->loops);
 			json_putn(f, q->mhz[0] > 0 ? q->mhz[0] : NAN); putc(',', f);
 			json_putn(f, q->mhz[1] > 0 ? q->mhz[1] : NAN);
-			fprintf(f, "],\"other\":%.3f,", q->stolen);
+			putc(']', f); putc(',', f);
+			number(f, "other", q->stolen >= 0 ? round(q->stolen * 1000) / 1000 : NAN);
+			fprintf(f, ",\"again\":%s,", q->again ? "true" : "false");
 			number(f, "temperature", q->temperature);
 			fputs(",\"samples\":[", f);
 			for (int s = 0; s < q->n; s++) { if (s) putc(',', f); json_putn(f, q->v[s]); }
@@ -177,23 +181,6 @@ static const struct json *find(const struct json *result, const char *name)
 
 static int good(const struct json *t) { return t && !strcmp(json_str(t, "state", ""), "ok") && json_num(t, "median", 0) > 0; }
 
-/* A group's score: 1000 for the reference Mac, 2000 for one twice as fast; the geometric mean over the tests that both have,
- * so that no test counts more because its numbers are larger. NAN where there's nothing to hold it against. */
-double score_of(const struct json *result, const struct json *reference, const char *group, int *used)
-{
-	double s = 0;
-	const struct json *t = json_get(result, "tests");
-	*used = 0;
-	if (!reference) return NAN;
-	for (t = t ? t->child : NULL; t; t = t->next) {
-		const struct json *q = find(reference, json_str(t, "name", ""));
-		if (strcmp(json_str(t, "group", ""), group) || !good(t) || !good(q) || strcmp(json_str(t, "unit", ""), json_str(q, "unit", ""))) continue;
-		s += log(speed_ratio(json_num(t, "median", 0), json_num(q, "median", 0), !strcmp(json_str(t, "better", ""), "lower")));
-		++*used;
-	}
-	return *used ? 1000 * exp(s / *used) : NAN;
-}
-
 static const char *brief(double v, char *b, size_t n)
 {
 	int d = !(v > 0) ? 0 : v >= 99.95 ? 0 : v >= 9.995 ? 1 : v >= 0.9995 ? 2 : 3;
@@ -215,23 +202,18 @@ static void about(const struct json *j, const char *lead)
 	for (n = n ? n->child : NULL; n; n = n->next) printf("%*s! %s\n", (int)strlen(lead), "", json_str(n, "text", ""));
 }
 
-int show(const char *file, const char *reference, int details)
+int show(const char *file, int details)
 {
-	struct json *j = result_open(file), *ref = NULL;
+	struct json *j = result_open(file);
 	char a[32], b[64];
 	if (!j) return 2;
-	if (reference && !(ref = result_open(reference))) { json_free(j); return 2; }
 	about(j, "");
 	for (int g = 0; groups[g]; g++) {
 		const struct json *t = json_get(j, "tests");
-		int n = 0, used;
+		int n = 0;
 		for (t = t ? t->child : NULL; t; t = t->next) {
 			if (strcmp(json_str(t, "group", ""), groups[g])) continue;
-			if (!n++) {
-				double s = score_of(j, ref, groups[g], &used);
-				if (used) printf("\n%s: %.0f (the reference Mac, %s, is 1000; from %d tests)\n", group_titles[g], s, json_str(json_get(ref, "mac"), "model", "?"), used);
-				else printf("\n%s (score: not measured yet, there's no reference Mac)\n", group_titles[g]);
-			}
+			if (!n++) printf("\n%s\n", group_titles[g]);
 			const char *state = json_str(t, "state", "failed");
 			if (strcmp(state, "ok")) { printf("  %-46s %10s  %s\n", json_str(t, "title", "?"), state, json_str(t, "why", "")); continue; }
 			double m = json_num(t, "median", NAN), low = json_num(t, "low", NAN), high = json_num(t, "high", NAN);
@@ -248,29 +230,12 @@ int show(const char *file, const char *reference, int details)
 	if (r && r->child) printf("\nHow many times as fast\n");
 	for (r = r ? r->child : NULL; r; r = r->next) printf("  %-54s %.2f\n", json_str(r, "title", ""), json_num(r, "times", NAN));
 	json_free(j);
-	json_free(ref);
 	return 0;
 }
 
 /* ---- Two results, or two sets of them ---- */
 
 struct pair { const char *name, *title, *group, *unit; int lower, judged, real; const char *problem; double ma, mb; struct change c; };
-
-static double *medians_of(const struct json *t, int *n)
-{
-	const struct json *r = json_get(t, "rounds");
-	double *m = calloc((size_t)json_len(r) + 1, sizeof *m);
-	*n = 0;
-	for (r = r ? r->child : NULL; r; r = r->next) {
-		const struct json *s = json_get(r, "samples");
-		int c = 0;
-		double *v = calloc((size_t)json_len(s) + 1, sizeof *v);
-		for (s = s ? s->child : NULL; s; s = s->next) if (s->type == JNUM && s->num > 0) v[c++] = s->num;
-		if (c) m[(*n)++] = median(v, c);
-		free(v);
-	}
-	return m;
-}
 
 static void side_free(struct side *s)
 {
@@ -296,6 +261,19 @@ static void differs(const struct json *a, const struct json *b, const char *part
 	if (strcmp(x, y)) printf("! Not the same %s: %s, and %s. That alone can change the numbers.\n", what, x, y);
 }
 
+/* A quick run and a full one come out differently with nothing changed (on the PowerBook: fork 9%, a pipe 6%, the second-level cache 5%): in the
+ * quick one other tests ran before each, and for less time. So they aren't held against each other. */
+static int mixed(struct json **a, int na, struct json **b, int nb)
+{
+	const char *m = json_str(json_get(a[0], "run"), "mode", "?");
+	int other = 0;
+	for (int i = 1; i < na; i++) other |= strcmp(m, json_str(json_get(a[i], "run"), "mode", "?")) != 0;
+	for (int i = 0; i < nb; i++) other |= strcmp(m, json_str(json_get(b[i], "run"), "mode", "?")) != 0;
+	if (other) fprintf(stderr, compare_anyway ? "! Quick runs and full ones: they differ by up to 10%% with nothing changed.\n"
+		: "g4-bench: a quick run and a full one can't be compared: they differ by up to 10%% with nothing changed. Take two of one kind (or --anyway).\n");
+	return other && !compare_anyway;
+}
+
 static void close_all(struct json **j, int n)
 {
 	for (int i = 0; j && i < n; i++) json_free(j[i]);
@@ -309,15 +287,104 @@ static struct json **open_all(char **f, int n)
 	return j;
 }
 
+/* The clock this run usually had: nine tenths of its measurements are no higher. (One that came out too high can't make all the others look slow.) */
+static int up(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
+static double usual_clock(const struct json *file)
+{
+	int n = 0, room = 0;
+	double *v = NULL, r;
+	const struct json *t = json_get(file, "tests");
+	for (t = t ? t->child : NULL; t; t = t->next) {
+		const struct json *q = json_get(t, "rounds");
+		for (q = q ? q->child : NULL; q; q = q->next) {
+			const struct json *m = json_get(q, "mhz");
+			for (m = m ? m->child : NULL; m; m = m->next) {
+				if (m->type != JNUM || !(m->num > 0)) continue;
+				if (n == room) v = realloc(v, (size_t)(room = room * 2 + 256) * sizeof *v);
+				v[n++] = m->num;
+			}
+		}
+	}
+	if (!n) return 0;
+	qsort(v, (size_t)n, sizeof *v, up);
+	r = v[(n - 1) * 9 / 10];
+	free(v);
+	return r;
+}
+
+/* What a round says about itself: others had over a fifth of the processor (less than that the middle of its samples bears: a
+ * desktop is never quite still), or the clock was down. Never looks at the result, so leaving such rounds out favours nobody. */
+int compare_anyway;
+enum { CALM, LOAD, CLOCK };
+static int disturbance(const struct json *round, double clock)
+{
+	if (compare_anyway) return CALM;
+	if (json_num(round, "other", 0) > 0.2) return LOAD;
+	const struct json *m = json_get(round, "mhz");
+	for (m = m ? m->child : NULL; m; m = m->next) if (m->type == JNUM && m->num > 0 && m->num < 0.97 * clock) return CLOCK;
+	return CALM;
+}
+
+/* Was a test disturbed in most of its rounds? Then what it says is about whoever disturbed it, and no arithmetic makes that good. */
+static const char *disturbed(const struct json *t, double clock)
+{
+	int n = 0, c[3] = { 0, 0, 0 };
+	const struct json *q = json_get(t, "rounds");
+	for (q = q ? q->child : NULL; q; q = q->next) { n++; c[disturbance(q, clock)]++; }
+	if ((n - c[CALM]) * 2 <= n) return NULL;
+	return c[LOAD] >= c[CLOCK] ? "other programs had over a fifth of the processor in most of its rounds (--anyway judges it all the same)"
+		: "the processor's clock was down in most of its rounds (--anyway judges it all the same)";
+}
+
+/* The middle of each round that nobody disturbed. */
+static double *medians_of(const struct json *t, double clock, int *n, int *left)
+{
+	const struct json *r = json_get(t, "rounds");
+	double *m = calloc((size_t)json_len(r) + 1, sizeof *m);
+	*n = 0;
+	for (r = r ? r->child : NULL; r; r = r->next) {
+		if (disturbance(r, clock) != CALM) { ++*left; continue; }
+		const struct json *s = json_get(r, "samples");
+		int c = 0;
+		double *v = calloc((size_t)json_len(s) + 1, sizeof *v);
+		for (s = s ? s->child : NULL; s; s = s->next) if (s->type == JNUM && s->num > 0) v[c++] = s->num;
+		if (c) m[(*n)++] = median(v, c);
+		free(v);
+	}
+	return m;
+}
+
+/* How many starts of the Mac are these results from? 0: some don't say. */
+static int starts(struct json **j, int n)
+{
+	int c = 0;
+	double at[64];
+	for (int i = 0; i < n; i++) {
+		struct tm t;
+		int k = 0;
+		double up = json_num(json_get(j[i], "conditions"), "up_s", -1);
+		memset(&t, 0, sizeof t);
+		if (up < 0 || c == 64 || sscanf(json_str(j[i], "date", ""), "%d-%d-%dT%d:%d:%d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec) != 6) return 0;
+		t.tm_year -= 1900; t.tm_mon--;
+		double s = (double)timegm(&t) - up;
+		while (k < c && fabs(at[k] - s) > 60) k++;		/* the clock is set right now and then */
+		if (k == c) at[c++] = s;
+	}
+	return c;
+}
+
 /* B against A. A difference counts when Holm's test over ALL the tests compared says it's not chance (under 5% for even one
  * wrong claim among them), and when it's at least `least`: two starts of the same Mac can differ by a percent or
  * two, and one file a side can't know by how much. */
 int compare(char **fa, int na, char **fb, int nb, double least, int json, int all)
 {
 	struct json **a = open_all(fa, na), **b = open_all(fb, nb);
-	if (!a || !b) { close_all(a, na); close_all(b, nb); return 2; }
+	if (!a || !b || mixed(a, na, b, nb)) { close_all(a, na); close_all(b, nb); return 2; }
 	const struct json *t = json_get(a[0], "tests");
-	int n = 0, m = 0;
+	int n = 0, m = 0, left = 0;
+	double *ca90 = calloc((size_t)na + 1, sizeof *ca90), *cb90 = calloc((size_t)nb + 1, sizeof *cb90);
+	for (int i = 0; i < na; i++) ca90[i] = usual_clock(a[i]);
+	for (int i = 0; i < nb; i++) cb90[i] = usual_clock(b[i]);
 	struct pair *p = calloc((size_t)json_len(t) + 1, sizeof *p);
 	struct side *sa = calloc((size_t)json_len(t) + 1, sizeof *sa), *sb = calloc((size_t)json_len(t) + 1, sizeof *sb);
 	for (t = t ? t->child : NULL; t; t = t->next) {
@@ -339,7 +406,8 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 				const char *st = json_str(x, "state", "missing");
 				if (!strcmp(st, "failed")) q->problem = side ? "it failed in the second" : "it failed in the first";
 				if (x && strcmp(json_str(x, "unit", ""), q->unit)) q->problem = "it isn't the same test in both";
-				s->medians[i] = medians_of(good(x) ? x : NULL, &s->rounds[i]);
+				if (good(x) && !q->problem) q->problem = disturbed(x, side ? cb90[i] : ca90[i]);
+				s->medians[i] = medians_of(good(x) ? x : NULL, side ? cb90[i] : ca90[i], &s->rounds[i], &left);
 				there |= good(x) << side;
 			}
 		}
@@ -367,7 +435,7 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	}
 
 	if (json) {
-		printf("{\"format\":\"g4-bench-compare\",\"version\":1,\"least\":%g,\"faster\":%d,\"slower\":%d,\"same\":%d,\"unsure\":%d,\"not_judged\":%d,\"tests\":[", least, faster, slower, same, unsure, broken);
+		printf("{\"format\":\"g4-bench-compare\",\"version\":1,\"least\":%g,\"faster\":%d,\"slower\":%d,\"same\":%d,\"unsure\":%d,\"not_judged\":%d,\"rounds_left_out\":%d,\"tests\":[", least, faster, slower, same, unsure, broken, left);
 		for (int i = 0; i < n; i++) {
 			const struct pair *q = &p[i];
 			double lo = q->lower ? 1 / q->c.high : q->c.low, hi = q->lower ? 1 / q->c.low : q->c.high, s = q->lower ? 1 / q->c.times : q->c.times;
@@ -394,6 +462,10 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	double ca = json_num(json_get(a[0], "mac"), "clock_measured_mhz", 0), cb = json_num(json_get(b[0], "mac"), "clock_measured_mhz", 0);
 	if (ca > 0 && cb > 0 && fabs(ca / cb - 1) > 0.02) printf("! Not the same clock: %.0f MHz, and %.0f. That alone changes the numbers.\n", ca, cb);
 	const char *la = json_str(json_get(a[0], "system"), "c_library_code", ""), *lb = json_str(json_get(b[0], "system"), "c_library_code", "");
+	int other = strcmp(json_str(json_get(a[0], "system"), "kernel_build", ""), json_str(json_get(b[0], "system"), "kernel_build", "")) != 0;
+	for (int side = 0; side < 2; side++)
+		if (other && (side ? nb : na) > 1 && starts(side ? b : a, side ? nb : na) == 1)
+			printf("! The %s side's results are all from one start of the Mac. Where the kernel's own data lies changes from start to start, and these can't show by how much: small differences in the kernel's tests may be that.\n", side ? "second" : "first");
 	printf("\nKernel %s; C library %s.\n", strcmp(json_str(json_get(a[0], "system"), "kernel_build", ""), json_str(json_get(b[0], "system"), "kernel_build", "")) ? "not the same build" : "the same build",
 		!*la || !*lb ? "built in, or not known" : strcmp(la, lb) ? "not the same build" : "the same build");
 
@@ -416,12 +488,14 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	printf("\n%d faster, %d slower, %d no real difference, %d vary too much to say", faster, slower, same, unsure);
 	if (broken) printf(", %d not judged", broken);
 	printf(".\n");
+	if (broken * 2 > n) printf("! MOST TESTS COULDN'T BE JUDGED: measure again, with nothing else at work.\n");
+	if (left) printf("%d rounds were left out: others had over a fifth of the processor, or its clock was down (--anyway takes them too).\n", left);
 	if (!all && same + unsure) printf("(--all shows those too.)\n");
 	printf("A difference counts here if it's over %.0f%%, and if chance would make even one like it, among all %d tests, less than once in 20 comparisons.\n", least * 100, judged);
 	if (na == 1 && nb == 1) printf("One run a side can't see what changes from one start of the Mac to the next: for a small difference, give several of each (A1.json,A2.json B1.json,B2.json).\n");
 end:
 	for (int i = 0; i < n; i++) { side_free(&sa[i]); side_free(&sb[i]); }
-	free(p); free(sa); free(sb); free(ps); free(which); free(real);
+	free(p); free(sa); free(sb); free(ps); free(which); free(real); free(ca90); free(cb90);
 	close_all(a, na); close_all(b, nb);
 	return 0;
 }
@@ -442,7 +516,9 @@ int spread(char **f, int n)
 	if (n < 2) { fprintf(stderr, "g4-bench: spread takes two results or more, of the same Mac with nothing changed\n"); close_all(j, n); return 2; }
 	const struct json *t = json_get(j[0], "tests");
 	struct row *r = calloc((size_t)json_len(t) + 1, sizeof *r);
-	int c = 0, sure = 0;
+	int c = 0, sure = 0, left = 0;
+	double *usual = calloc((size_t)n + 1, sizeof *usual);
+	for (int i = 0; i < n; i++) usual[i] = usual_clock(j[i]);
 	for (int i = 1; i < n; i++) {
 		differs(j[0], j[i], "mac", "model", "Mac");
 		differs(j[0], j[i], "system", "kernel_build", "kernel");
@@ -455,13 +531,14 @@ int spread(char **f, int n)
 		q->name = json_str(t, "name", ""); q->unit = json_str(t, "unit", "");
 		for (int i = 0; i < n; i++) {
 			const struct json *x = find(j[i], q->name);
-			s.medians[i] = medians_of(good(x) ? x : NULL, &s.rounds[i]);
+			s.medians[i] = medians_of(good(x) ? x : NULL, usual[i], &s.rounds[i], &left);
 		}
 		if (spread_of(&s, &q->s) && change_between(&s, &s, 1, &ch)) { q->middle = side_middle(&s); q->sees = ch.sees; sure += q->s.sure; c++; }
 		side_free(&s);
 	}
 	qsort(r, (size_t)c, sizeof *r, by_sees);
-	printf("%d results, %d tests in all of them. The ones that differ most come first.\n\n  %-36s %-16s %14s %14s %14s %16s\n", n, c, "", "in the middle", "start to start", "round to round", "least to most", "smallest to show");
+	free(usual);
+	printf("%d results, %d tests in all of them. The ones that differ most come first.\n(%d rounds left out: others had over a fifth of the processor, or its clock was down.)\n\n  %-36s %-16s %14s %14s %14s %16s\n", n, c, left, "", "in the middle", "start to start", "round to round", "least to most", "smallest to show");
 	for (int i = 0; i < c; i++) {
 		char a[32];
 		const struct row *q = &r[i];

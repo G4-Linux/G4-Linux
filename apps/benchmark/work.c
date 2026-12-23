@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <time.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -110,13 +111,16 @@ static void deal(struct bench *b)
 	}
 }
 
+static pid_t peers[8];
+static int npeers;
+
 pid_t peer(void)
 {
 	pid_t me = getpid(), p = fork();
 	if (!p) {
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
 		if (getppid() != me) _exit(0);
-	}
+	} else if (p > 0 && npeers < (int)(sizeof peers / sizeof *peers)) peers[npeers++] = p;
 	return p;
 }
 
@@ -152,6 +156,23 @@ static double used(void)
 	struct rusage u;
 	getrusage(RUSAGE_SELF, &u);
 	return (double)(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1e9 + (double)(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1e3;
+}
+
+static double used_by_peers(void)
+{
+	struct timespec s;
+	clockid_t c;
+	double ns = 0;
+	for (int i = 0; i < npeers; i++) if (!clock_getcpuclockid(peers[i], &c) && !clock_gettime(c, &s)) ns += (double)s.tv_sec * 1e9 + (double)s.tv_nsec;
+	return ns;
+}
+
+/* The same of all that belongs to the test: itself, what it started and saw end, and its partners. */
+static double used_by_all(void)
+{
+	struct rusage u;
+	getrusage(RUSAGE_CHILDREN, &u);
+	return used() + used_by_peers() + (double)(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1e9 + (double)(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1e3;
 }
 
 static void put(int fd, const void *p, size_t n)
@@ -213,12 +234,14 @@ void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned se
 	/* Loops enough for a sample of the target's length; then the samples. If those came out far shorter than they
 	 * should be, the loops were found wrongly (something held one of the first runs up): once more, from there. */
 	b.loops = loops ? loops : 1;
-	double cpu, wall;
+	double cpu, wall, all, everybody, ours;
 	for (int again = 0;; again++) {
 		ns = find_loops(&b, target);
 		h.loops = b.loops;
 		least = ns > slot * 1e9 / 3 ? 3 : 5;
 		h.n = 0;
+		everybody = busy_now(&all);
+		ours = used_by_all();
 		cpu = used();
 		uint64_t s0 = ticks();
 		do {
@@ -235,7 +258,15 @@ void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned se
 		wall = ticks_ns(ticks() - s0);
 		if (again == 3 || median(took, h.n) >= target / 4) break;
 	}
+	/* How much of the time somebody else worked. A test that never waits had what it didn't get taken from it. For the others it's
+	 * all the work there was, less their own; /proc/stat counts in hundredths of a second, hence the two. With the disk and the
+	 * screen that can't be told: the kernel's and the X server's work is the test's own, done by others. */
 	if (t->flags & BUSY) h.stolen = 1 - (used() - cpu) / wall;
+	else if (t->flags & DISK || !strcmp(t->group, "graphics")) h.stolen = NAN;
+	else {
+		ours = used_by_all() - ours;
+		h.stolen = ((busy_now(&all) - everybody) * 1e9 - ours - 20e6) / wall / (double)sysconf(_SC_NPROCESSORS_ONLN);
+	}
 	if (h.stolen < 0) h.stolen = 0;
 	h.mhz[1] = processor_mhz();
 
@@ -243,6 +274,7 @@ void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned se
 	if (t->check) h.state = t->check(&b);
 	else if (b.sum != (uint32_t)b.done * b.golden) h.state = no(&b, FAILED, "the work came out wrong (%08x, not %08x)", (unsigned)b.sum, (unsigned)((uint32_t)b.done * b.golden));
 end:
+	h.partners = used_by_peers();		/* nobody waits for them: the engine wouldn't know of it */
 	if (t->finish) t->finish(&b);
 	if (h.state != OK) h.n = 0;
 	memcpy(h.why, b.why, sizeof h.why);

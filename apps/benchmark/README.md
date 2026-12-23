@@ -31,11 +31,16 @@ and if it's at least 2% (`--least`). For the rest it says "no real difference", 
 `tests/truth.c` tries it on thousands of made-up results: no difference is taken for one in 1 to 3% of comparisons, 5% is found in 97% of the tests of a quick
 run and 99.9% of a full one, and in noise of 10% nothing is claimed.
 
+**A quick run and a full one aren't compared.** With nothing changed the PowerBook's differed by 9% in `kernel.fork`, 6% in a pipe and 5% in the second-level cache: other tests ran before each, and for less time.
+
+Whether a round was disturbed is decided without looking at its result: others had over a fifth of the processor, or its clock was down. The run measures such a round once more and keeps the calmer one; `compare` and `spread` leave out what's still disturbed, and a test with more than half of its rounds like that isn't judged at all, because its numbers are about whoever disturbed it. `--anyway` takes everything.
+
 **One result a side can't see what changes from one start of the Mac to the next.** For a kernel, take two or three of each, with a restart between:
 `compare A1.json,A2.json,A3.json B1.json,B2.json,B3.json`. It then uses the files as what varies, if they do.
+Several results from one start show how much the numbers move from hour to hour, but not where the kernel's own data comes to lie the next time; `compare` says so when that's all it has. A C library can be changed while the Mac runs: there one start is enough, and best is to alternate (before, after, before, after).
 
 **Which tests differ from start to start, and by how much?** `spread A1.json,A2.json,A3.json`, of one Mac with nothing changed, ranks them, and says how small a change
-each could show. No G4 has been asked yet.
+each could show. (One PowerBook has one full result so far, so there's no such list yet.)
 
 ## The result file
 
@@ -43,25 +48,27 @@ each could show. No G4 has been asked yet.
 test every sample of every round. `c_library_code` is a checksum of the library's code, so two builds of one version can be told apart. No host or user
 name, serial number, network address or disk's name is in it; on the kernel's command line those are "...".
 
-**Scores**: 1000 is the reference Mac, 2000 one twice as fast, the geometric mean over a group's tests. There is no reference Mac yet: until a real G4's full run is
-put at `/usr/share/g4linux/benchmark/reference.json` it says "not measured yet". No number for it is made up.
+There is no score. A slow disk and a quick processor don't add up to a number that says anything about either.
 
-## What to expect of a 1 GHz 7447 or 7457 (nothing here is measured by g4-bench yet)
+## What a PowerBook G4 measures
 
-From the MPC7450 User's Manual (rev. 3.1, chapter 6), at one cycle a nanosecond. A result far off is a mistake in the test, or a discovery.
+A 12-inch PowerBook G4 (PowerBook6,2: a 7447/7457 at 984 MHz, 133 MHz bus, 1.25 GB) on 23 December 2026, `run --full`, 12 minutes 49 seconds, 187 of 189 tests; the other two need
+a second processor. "The manual" is Motorola's MPC7450 User's Manual (rev. 3.1, chapter 6). A result far off that is a mistake in the test, or a discovery.
 
-| Test | Should be | Why |
+| Test | Measured | The manual, or another program |
 |---|---|---|
-| `mem.latency.16k` | 3.0 ns | a load from the first-level cache takes 3 cycles (table 6-7) |
-| `mem.latency.128k` | 9 ns | 9 cycles from the second level (6.7.6.5.5); 33 from a third at 4:1 |
-| `mem.tlb.512` over `.64` | more | the TLB has 128 entries, for 512 KB |
-| `mem.move.gpr.8k`, `.fpr.8k` | under 2000 MB/s | a load and a store of 4 bytes take 2 cycles; a `stfd` alone takes 3 |
-| `mem.move.altivec.8k` | under 8000 MB/s | 16 bytes in 2 cycles; 5100 was measured with another program |
-| `mem.move.altivec-dcbt.8m` | about 330 MB/s | measured with another program |
-| `cpu.int.divide` | about 28 ns | `divwu` 23 cycles, `mullw` 4, `subf` 1 |
-| `cpu.fp.divide` | about 45 ns | `fdiv` 35, `fadd` 5, `fmul` 5 |
-| `kernel.fault.fresh` | about 16 us | measured with another program |
-| `kernel.switch` | under 18 us | 18 us measured with another program, with a copy on each side |
+| `mem.latency.16k` | 3.03 ns | 3 cycles from the first-level cache (table 6-7): 3.05 |
+| `mem.latency.128k` | 10.2 ns | 9 cycles from the second level (6.7.6.5.5): 9.1, and some TLB misses |
+| `mem.latency.8m` | 129 ns | |
+| `mem.tlb.512` over `.64` | 31.8 over 3.03 ns | the TLB has 128 entries, for 512 KB |
+| `mem.move.gpr.8k` | 1318 MB/s | a load and a store of 4 bytes take 2 cycles: 1970 at most |
+| `mem.move.fpr.8k` | 2618 MB/s | a `stfd` alone takes 3 cycles: 2620 at most |
+| `mem.move.altivec.8k` | 6177 MB/s | 16 bytes in 2 cycles: 7870 at most |
+| `mem.move.altivec-dcbt.8m` | 322 MB/s (268 to 347) | 330, with another program |
+| `cpu.int.divide` | 27.1 ns | `divwu` 23 cycles, `mullw` 4, `subf` 1: 28.5, if none overlap |
+| `cpu.fp.divide` | 46.4 ns | `fdiv` 35, `fadd` 5, `fmul` 5: 45.7 |
+| `kernel.fault.fresh` | 15.7 us | 16, with another program |
+| `kernel.switch` | 17.1 us (16.1 to 19.5) | 18, with another program and a copy on each side |
 
 ## What the names mean
 
@@ -72,6 +79,8 @@ From the MPC7450 User's Manual (rev. 3.1, chapter 6), at one cycle a nanosecond.
 - `kernel.read.64k.hot`: one block again and again, from the processor's cache; without `.hot` it goes through 8 MB of memory.
 - `kernel.udp.checksum` against `kernel.udp`: the loopback device never needs a checksum, so a plain datagram (and all of TCP to itself) has none. Sent in parts it has: see kernel.c.
 - `kernel.exec` starts g4-bench itself, for nothing, the way it was started: by `ld.so.1 --library-path DIR g4-bench run` it's that C library's start that is measured.
+- `kernel.sha256`, `kernel.aes`: the kernel's own, asked for through a socket. `kernel.pack`, `kernel.unpack`: a page into zram and out again, with all that belongs to it; only where
+  zram is the first swap, so that nothing is written to a disk.
 - `disk.*` uses one file without a name in `/var/tmp` (`--dir`), 48 MB in a quick run and 256 in a full one, never a device. In a live system there's no disk to test, and it says so.
 
 ## Tests

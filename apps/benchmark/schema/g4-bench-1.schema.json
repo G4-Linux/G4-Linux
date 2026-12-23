@@ -263,6 +263,11 @@
      "type": "boolean",
      "description": "true: nothing in notes"
     },
+    "up_s": {
+     "type": "number",
+     "minimum": 0,
+     "description": "seconds since the Mac was started: results with the same date less this are from one start. Not in results of before 23 December 2026."
+    },
     "busy_before": {
      "type": [
       "number",
@@ -528,7 +533,11 @@
           "number",
           "null"
          ],
-         "description": "part of the time somebody else had the processor"
+         "description": "part of the time somebody else had the processor; null where it can't be told (disk, graphics). In results of before 23 December 2026 it is 0 for every test that waits: not measured."
+        },
+        "again": {
+         "type": "boolean",
+         "description": "somebody else had over a fifth of the processor, so it was measured twice, and this is the calmer of the two. Not in results of before 23 December 2026."
         },
         "temperature": {
          "type": [

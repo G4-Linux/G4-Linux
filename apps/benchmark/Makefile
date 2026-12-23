@@ -19,7 +19,7 @@ WORK += -mno-altivec
 VECTOR = -maltivec -mabi=altivec
 endif
 
-SRC = main.c engine.c work.c clock.c stats.c json.c machine.c private.c report.c cpu.c vector.c vector-altivec.c memory.c copy.c libc.c kernel.c altivec.c disk.c
+SRC = main.c engine.c work.c clock.c stats.c json.c machine.c private.c report.c cpu.c vector.c vector-altivec.c memory.c copy.c libc.c kernel.c kernel-work.c altivec.c disk.c
 OBJ = $(SRC:.c=.o)
 
 all: g4-bench

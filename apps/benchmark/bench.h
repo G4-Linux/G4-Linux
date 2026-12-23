@@ -58,7 +58,10 @@ struct bench {
 	char why[200];
 };
 
-extern const struct test cpu_tests[], vector_tests[], memory_tests[], copy_tests[], libc_tests[], kernel_tests[], disk_tests[];
+extern const struct test cpu_tests[], vector_tests[], memory_tests[], copy_tests[], libc_tests[], kernel_tests[], work_tests[], disk_tests[];
+extern const struct test x_tests[], gl_tests[];		/* g4-bench-x */
+void graphics_name(char *s, size_t n);
+int x_shown(void *display, unsigned long window);
 
 /* ---- For writing tests ---- */
 
@@ -155,7 +158,7 @@ extern char *self_start[];		/* and what starts it again the same way, for nothin
 
 /* ---- The run (engine.c) ---- */
 
-struct round { enum state state; uint64_t loops; int n; double *v; double mhz[2], stolen, temperature; };
+struct round { enum state state; uint64_t loops; int n; double *v; double mhz[2], stolen, temperature; int again; };
 struct outcome {
 	const struct test *t;
 	enum state state;
@@ -178,6 +181,8 @@ struct run {
 	struct options o;
 	struct machine m;
 	char date[32];
+	double up;			/* seconds since the Mac was started */
+	double partners;		/* seconds of work by the tests' partners */
 	double took, slot, busy_before, busy_other, mhz_most, mhz_least;
 	int finished, rounds, nout, nsensors, nnotes;
 	struct outcome *out;
@@ -197,10 +202,10 @@ void work(const struct test *, int fd, double slot, uint64_t loops, unsigned see
 /* ---- What it says (report.c) ---- */
 
 int result_write(const struct run *, FILE *);
-int show(const char *file, const char *reference, int details);
+int show(const char *file, int details);
 int compare(char **a, int na, char **b, int nb, double least, int json, int all);
+extern int compare_anyway;	/* also what was disturbed in most of its rounds */
 int spread(char **f, int n);
-double score_of(const struct json *result, const struct json *reference, const char *group, int *used);
 extern const struct ratio { const char *title, *a, *b; } ratios[];
 
 #endif

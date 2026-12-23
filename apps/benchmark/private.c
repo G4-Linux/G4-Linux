@@ -6,6 +6,17 @@
 #include <ctype.h>
 #include <string.h>
 
+/* A UUID, whatever it's called (G4 Linux's own g4linux.root= has one bare), or any other long number in base 16: 12 digits and more, dashes aside. */
+static int has_number_of_its_own(const char *s)
+{
+	int digits = 0;
+	for (; *s; s++) {
+		if (isxdigit((unsigned char)*s)) { if (++digits >= 12) return 1; }
+		else if (*s != '-') digits = 0;
+	}
+	return 0;
+}
+
 /* The kernel's command line, without what belongs to this one Mac: its disks' UUIDs and labels, network settings, names.
  * What's left out shows as "...", so that nobody thinks it wasn't there. */
 void cmdline_clean(const char *in, char *out, size_t n)
@@ -23,6 +34,7 @@ void cmdline_clean(const char *in, char *out, size_t n)
 		in += w;
 		int hide = 0;
 		for (int i = 0; own[i]; i++) if (strcasestr(word, own[i])) hide = 1;
+		if (has_number_of_its_own(word)) hide = 1;
 		int colons = 0;
 		for (char *p = word; *p; p++) colons += *p == ':';
 		if (colons >= 5) hide = 1;		/* an Ethernet address */

@@ -10,7 +10,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define REFERENCE "/usr/share/g4linux/benchmark/reference.json"
 
 char self_path[PATH_MAX];
 char *self_start[24];
@@ -48,10 +47,11 @@ static int usage(FILE *f)
 		"     --rounds N, --seconds N            how often each test runs, and how long it may all take\n"
 		"     --dir FOLDER                       the disk to test (else /var/tmp's)\n"
 		"     --events                           what's happening, a line of JSON for each step\n"
-		"  g4-bench show FILE [--details] [--reference FILE]\n"
+		"  g4-bench show FILE [--details]\n"
 		"  g4-bench compare BEFORE AFTER         what's faster, what's slower, and what only looks it\n"
 		"     --all                              also what's no different\n"
 		"     --least PERCENT                    the smallest difference that counts (2)\n"
+		"     --anyway                           also what was disturbed, and quick runs against full ones\n"
 		"     --json                             for a program\n"
 		"     Several results for each side are better: A1.json,A2.json B1.json,B2.json\n"
 		"  g4-bench spread A1,A2,A3              several results of one Mac with nothing changed: which tests differ, and by how much\n", f);
@@ -96,7 +96,7 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "--version")) { puts("g4-bench " BENCH_VERSION); return 0; }
 
 	static struct run r;
-	const char *cmd = argv[1], *output = NULL, *reference = NULL, *file[2] = { NULL, NULL };
+	const char *cmd = argv[1], *output = NULL, *file[2] = { NULL, NULL };
 	int json = 0, all = 0, details = 0, nf = 0;
 	double least = 2;
 	r.o.seed = (unsigned)time(NULL) * 2654435761u ^ (unsigned)getpid();
@@ -107,6 +107,7 @@ int main(int argc, char **argv)
 		int takes = 1;
 		if (!strcmp(a, "--json")) json = 1, takes = 0;
 		else if (!strcmp(a, "--all")) all = 1, takes = 0;
+		else if (!strcmp(a, "--anyway")) compare_anyway = 1, takes = 0;
 		else if (!strcmp(a, "--details")) details = 1, takes = 0;
 		else if (!strcmp(a, "--quick")) r.o.full = 0, takes = 0;
 		else if (!strcmp(a, "--full")) r.o.full = 1, takes = 0;
@@ -116,7 +117,6 @@ int main(int argc, char **argv)
 		else if (!v) { fprintf(stderr, "g4-bench: %s: what's missing after it, or it isn't known\n", a); return 2; }
 		else if (!strcmp(a, "--only")) r.o.only = v;
 		else if (!strcmp(a, "--output")) output = v;
-		else if (!strcmp(a, "--reference")) reference = v;
 		else if (!strcmp(a, "--dir")) r.o.dir = v;
 		else {
 			double d = strtod(v, &end);
@@ -131,10 +131,7 @@ int main(int argc, char **argv)
 	}
 
 	if (!strcmp(cmd, "list") && !nf) return list(json);
-	if (!strcmp(cmd, "show") && nf == 1) {
-		if (!reference && !access(REFERENCE, R_OK)) reference = REFERENCE;
-		return show(file[0], reference, details);
-	}
+	if (!strcmp(cmd, "show") && nf == 1) return show(file[0], details);
 	if (!strcmp(cmd, "compare") && nf == 2) {
 		char *a[64], *b[64], *x = strdup(file[0]), *y = strdup(file[1]);
 		int na = split(x, a, 64), nb = split(y, b, 64);
@@ -164,7 +161,7 @@ int main(int argc, char **argv)
 	int ok = result_write(&r, f);
 	ok &= !fclose(f);
 	if (!ok || rename(part, output)) { fprintf(stderr, "g4-bench: %s: %s\n", output, strerror(errno)); unlink(part); return 2; }
-	if (!r.o.events && !r.o.quiet) { show(output, !access(REFERENCE, R_OK) ? REFERENCE : NULL, 0); printf("\nThe whole result: %s\n", output); }
+	if (!r.o.events && !r.o.quiet) { show(output, 0); printf("\nThe whole result: %s\n", output); }
 	for (int i = 0; i < r.nout; i++) if (r.out[i].state == FAILED) return 1;
 	return r.finished ? 0 : 3;
 }

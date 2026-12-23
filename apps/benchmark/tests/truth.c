@@ -82,7 +82,7 @@ static double limit(int n) { return 0.05 + 3 * sqrt(0.05 * 0.95 / n); }
 
 /* ---- Whole files, through compare() itself ---- */
 
-struct made { const char *name, *unit, *better, *state; double truth, between; };
+struct made { const char *name, *unit, *better, *state; double truth, between; int busy, slow; };		/* busy, slow: in how many rounds */
 
 static void result(const char *path, const struct made *m, int n, int rounds, double shift, double boot)
 {
@@ -92,8 +92,8 @@ static void result(const char *path, const struct made *m, int n, int rounds, do
 		double here = m[i].truth * (1 + shift) * exp(boot * normal());
 		fprintf(f, "%s{\"name\":\"%s\",\"group\":\"memory\",\"title\":\"%s\",\"unit\":\"%s\",\"better\":\"%s\",\"state\":\"%s\",\"median\":%g,\"rounds\":[", i ? "," : "", m[i].name, m[i].name, m[i].unit, m[i].better, m[i].state, here);
 		for (int r = 0; r < rounds; r++) {
-			double q = here * exp(m[i].between * normal());
-			fprintf(f, "%s{\"samples\":[", r ? "," : "");
+			double q = here * exp(m[i].between * normal()) * (r < m[i].busy || r < m[i].slow ? 2.4 : 1);		/* a disturbed round says nonsense, as real ones do */
+			fprintf(f, "%s{\"mhz\":[%g,1000],\"other\":%g,\"samples\":[", r ? "," : "", r < m[i].slow ? 765.0 : r == 5 ? 1040 : 1000, r < m[i].busy ? 0.4 : 0.08);
 			for (int k = 0; k < 9; k++) fprintf(f, "%s%.6g", k ? "," : "", q * exp(0.005 * normal()));
 			fprintf(f, "]}");
 		}
@@ -187,8 +187,8 @@ int main(void)
 	char a[] = "/tmp/g4-bench-a.XXXXXX", b[] = "/tmp/g4-bench-b.XXXXXX";
 	close(mkstemp(a)); close(mkstemp(b));
 	struct made m[] = {
-		{ "same.rate", "MB/s", "higher", "ok", 330, 0.005 }, { "same.time", "ns", "lower", "ok", 9.02, 0.005 },
-		{ "noisy", "MB/s", "higher", "ok", 330, 0.12 }, { "gone", "us", "lower", "skipped", 5, 0.01 }, { "broken", "us", "lower", "failed", 5, 0.01 },
+		{ "same.rate", "MB/s", "higher", "ok", 330, 0.005, 0, 0 }, { "same.time", "ns", "lower", "ok", 9.02, 0.005, 0, 0 },
+		{ "noisy", "MB/s", "higher", "ok", 330, 0.12, 0, 0 }, { "gone", "us", "lower", "skipped", 5, 0.01, 0, 0 }, { "broken", "us", "lower", "failed", 5, 0.01, 0, 0 },
 	};
 	struct json *j;
 	result(a, m, 5, 7, 0, 0); result(b, m, 5, 7, 0, 0);
@@ -233,7 +233,7 @@ int main(void)
 			f = fopen(b, "w"); fwrite(exact, 1, len, f); fclose(f);
 			int keep = dup(1), keep2 = dup(2); char *fa[] = { a }, *fb[] = { b };
 			fflush(stdout); freopen("/dev/null", "w", stderr); FILE *o = fopen("/dev/null", "w"); dup2(fileno(o), 1);
-			compare(fa, 1, fb, 1, 0.02, k % 20 == 0, 1); show(b, a, 1);
+			compare(fa, 1, fb, 1, 0.02, k % 20 == 0, 1); show(b, 1);
 			fflush(stdout); dup2(keep, 1); dup2(keep2, 2); close(keep); close(keep2); fclose(o);
 		}
 		json_free(j);
@@ -247,6 +247,22 @@ int main(void)
 	CHECK(j && !strcmp(json_str(j, "a", ""), "\xc3\xa9\xf0\x9f\x98\x80\n") && json_len(json_get(j, "b")) == 4, "%s", j ? "wrong text" : why);
 	json_free(j);
 	unlink(a); unlink(b);
+
+	/* Disturbed in most rounds: never judged, however clear it looks. In a few: it is. And one clock measured too high doesn't spoil the rest. */
+	{
+		const struct made before[] = { { "calm", "ns", "lower", "ok", 100, 0.004, 0, 0 }, { "busy", "ns", "lower", "ok", 100, 0.004, 6, 0 }, { "slow", "ns", "lower", "ok", 100, 0.004, 0, 5 }, { "a-little", "ns", "lower", "ok", 100, 0.004, 2, 2 } };
+		const struct made after[] = { { "calm", "ns", "lower", "ok", 80, 0.004, 0, 0 }, { "busy", "ns", "lower", "ok", 80, 0.004, 0, 0 }, { "slow", "ns", "lower", "ok", 80, 0.004, 0, 0 }, { "a-little", "ns", "lower", "ok", 80, 0.004, 0, 0 } };
+		result(a, before, 4, 8, 0, 0); result(b, after, 4, 8, 0, 0);
+		for (int turn = 0; turn < 3; turn++) {
+			compare_anyway = turn == 2;
+			j = turn == 1 ? compared(b, a, 0.02) : compared(a, b, 0.02);
+			const char *real = turn == 1 ? "slower" : "faster", *not = turn == 2 ? real : "not judged";
+			CHECK(!strcmp(verdict(j, "calm"), real) && !strcmp(verdict(j, "a-little"), real) && !strcmp(verdict(j, "busy"), not) && !strcmp(verdict(j, "slow"), not),
+				"disturbed, turn %d: %s, %s, %s, %s", turn, verdict(j, "calm"), verdict(j, "a-little"), verdict(j, "busy"), verdict(j, "slow"));
+			json_free(j);
+		}
+		compare_anyway = 0;
+	}
 
 	/* Several starts: a spread of 3% between them is found and is about that; none isn't made up. */
 	{
@@ -270,6 +286,9 @@ int main(void)
 	char out[1024];
 	cmdline_clean("root=UUID=0b1c-22 ro quiet radeon.agpmode=-1 ip=10.0.0.4 hostname=petra rootfstype=ext4 cryptdevice=/dev/sda3:x mac=00:11:22:33:44:55 x=00:0a:95:00:00:01 root=/dev/sda3 g4linux.setup=http://h/x", out, sizeof out);
 	CHECK(!strcmp(out, "root=... ro quiet radeon.agpmode=-1 ip=... hostname=... rootfstype=ext4 cryptdevice=... mac=... x=... root=/dev/sda3 g4linux.setup=..."), "%s", out);
+	/* as an installed Mac has it: a disk's own number under a name of ours */
+	cmdline_clean("root=/dev/sda3 ro g4linux.root=0a1b2c3d-1234-5678-9abc-def012345678 vt.global_cursor_default=0 fw_devlink=off video=0123456789abcdef", out, sizeof out);
+	CHECK(!strcmp(out, "root=/dev/sda3 ro g4linux.root=... vt.global_cursor_default=0 fw_devlink=off video=..."), "%s", out);
 	cmdline_clean("", out, sizeof out);
 	CHECK(!*out, "%s", out);
 	char small[12];

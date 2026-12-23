@@ -10,7 +10,7 @@ struct head {
 	enum state state;
 	uint64_t loops;
 	int n;
-	double mhz[2], stolen;
+	double mhz[2], stolen, partners;
 	char why[200];
 };
 #endif
