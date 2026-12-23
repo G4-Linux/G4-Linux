@@ -74,7 +74,8 @@ Macs you can turn them on in **System Settings ▸ Desktop & Dock**. If the grap
 them properly they turn themselves off.
 
 **Shutting down** and restarting show the G4 losing its colour. If it takes more than ten seconds, a
-line says the Mac is still at work. Press **Esc** to see its messages.
+line says the Mac is still at work. Press **Esc** for the text console, where anything that goes wrong is
+written.
 
 ## The trackpad and keyboard
 
