@@ -1,0 +1,215 @@
+G4 Linux: checksums of 256 bytes and more are added up with AltiVec.
+
+__csum_partial() adds 4 bytes with each adde. The 745x starts such an instruction only when it is
+the oldest one under way, so a chain of them runs at one every 3 cycles (MPC7450 User's Manual,
+6.7.5): 1100 cycles for a full Ethernet packet. vmsumuhm adds 16 bytes in one: about 300, with
+borrowing and returning the registers. The data is prefetched as well, which it wasn't.
+
+Every packet over AirPort and USB Ethernet is added up like this, received or sent; the Mac's own
+Ethernet does it in hardware.
+
+--- a/Documentation/admin-guide/kernel-parameters.txt
++++ b/Documentation/admin-guide/kernel-parameters.txt
+@@ -439,7 +439,7 @@
+ 			Format: { "off" | <what>[,<what>...] }
+ 			What 32-bit kernels copy with AltiVec on a G4:
+ 			page (copy_page()), user (long copies from and to a
+-			program's memory).
++			program's memory), csum (long checksums).
+ 			Without this parameter: all of it. In use:
+ 			/sys/module/kernel/parameters/altivec_copy.
+ 
+--- a/arch/powerpc/include/asm/altivec_copy.h
++++ b/arch/powerpc/include/asm/altivec_copy.h
+@@ -17,6 +17,12 @@
+ /* What is left at the end of such a copy: less than this goes the ordinary way */
+ #define ALTIVEC_USER_TAIL	256
+ 
++/*
++ * A checksum with integer registers takes 0.75 cycles a byte, with AltiVec about
++ * 0.15 and 90 to begin and end with.
++ */
++#define ALTIVEC_CSUM_MIN	256
++
+ #ifndef __ASSEMBLER__
+ 
+ void __copy_page(void *to, void *from);
+@@ -28,5 +34,10 @@
+ unsigned long copy_tofrom_user_altivec(void __user *to, const void __user *from,
+ 				       unsigned long n);
+ 
++extern bool altivec_csum;
++unsigned int __csum_altivec(const void *buff, unsigned int len);
++__wsum __csum_partial_base(const void *buff, int len, __wsum sum);
++__wsum csum_partial_altivec(const void *buff, int len, __wsum sum);
++
+ #endif /* __ASSEMBLER__ */
+ #endif /* _ASM_POWERPC_ALTIVEC_COPY_H */
+--- a/arch/powerpc/lib/altivec_copy_32.c
++++ b/arch/powerpc/lib/altivec_copy_32.c
+@@ -7,16 +7,19 @@
+ #include <linux/init.h>
+ #include <linux/moduleparam.h>
+ #include <linux/preempt.h>
++#include <linux/sizes.h>
+ #include <linux/string.h>
+ #include <linux/sysfs.h>
+ #include <linux/uaccess.h>
+ #include <asm/altivec_copy.h>
++#include <asm/checksum.h>
+ #include <asm/cputable.h>
+ #include <asm/page.h>
+ #include <asm/time.h>
+ 
+ static bool altivec_copy_page __ro_after_init;
+ bool altivec_copy_user __ro_after_init;
++bool altivec_csum __ro_after_init;
+ 
+ void copy_page(void *to, void *from)
+ {
+@@ -100,7 +103,27 @@
+ }
+ 
+ /*
+- * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page,user:
++ * A checksum of ALTIVEC_CSUM_MIN bytes or more, from the start of
++ * __csum_partial() (checksum_32.S). In a softirq too: a received packet's is
++ * worked out there.
++ */
++__wsum csum_partial_altivec(const void *buff, int len, __wsum sum)
++{
++	unsigned int body = round_down((unsigned int)len, L1_CACHE_BYTES);
++	unsigned int s;
++
++	if (body > SZ_512K)	/* the most that __csum_altivec() can add up */
++		return __csum_partial_base(buff, len, sum);
++
++	preempt_disable();
++	s = __csum_altivec(buff, body);
++	preempt_enable();
++	return __csum_partial_base(buff + body, len - body,
++				   csum_add(sum, (__force __wsum)s));
++}
++
++/*
++ * altivec_copy=off on the kernel's command line: none of it. altivec_copy=page,user,csum:
+  * only what's named, to find out which of them a machine doesn't like.
+  */
+ static struct {
+@@ -110,6 +133,7 @@
+ } altivec_copies[] = {
+ 	{ "page", &altivec_copy_page, true },
+ 	{ "user", &altivec_copy_user, true },
++	{ "csum", &altivec_csum, true },
+ };
+ 
+ static int set_altivec_copy(const char *val, const struct kernel_param *kp)
+--- a/arch/powerpc/lib/checksum_32.S
++++ b/arch/powerpc/lib/checksum_32.S
+@@ -14,6 +14,7 @@
+ #include <asm/cache.h>
+ #include <asm/errno.h>
+ #include <asm/ppc_asm.h>
++#include <asm/altivec_copy.h>
+ 
+ 	.text
+ 
+@@ -24,6 +25,11 @@
+  * __csum_partial(buff, len, sum)
+  */
+ _GLOBAL(__csum_partial)
++#ifdef CONFIG_ALTIVEC
++	cmplwi	r4,ALTIVEC_CSUM_MIN
++	bge-	200f
++_GLOBAL(__csum_partial_base)
++#endif
+ 	subi	r3,r3,4
+ 	srawi.	r6,r4,2		/* Divide len by 4 and also clear carry */
+ 	beq	3f		/* if we're doing < 4 bytes */
+@@ -74,6 +80,14 @@
+ 	adde	r5,r5,r0
+ 5:	addze	r3,r5		/* add in final carry */
+ 	blr
++#ifdef CONFIG_ALTIVEC
++/* a long one: with AltiVec if this processor has it (altivec_copy_32.c) */
++200:	lis	r9,altivec_csum@ha
++	lbz	r0,altivec_csum@l(r9)
++	cmpwi	r0,0
++	beq	__csum_partial_base
++	b	csum_partial_altivec
++#endif
+ EXPORT_SYMBOL(__csum_partial)
+ 
+ /*
+--- a/arch/powerpc/lib/copy_altivec_32.S
++++ b/arch/powerpc/lib/copy_altivec_32.S
+@@ -241,4 +241,69 @@
+ 	EX_TABLE(23b,28b)
+ 	EX_TABLE(24b,28b)
+ 
++/*
++ * unsigned int __csum_altivec(const void *buff, unsigned int len)
++ *
++ * The sum of the big-endian halfwords from buff, wherever it starts. len is a
++ * multiple of 32, not 0, and at most 512 kbytes: each of the eight 32-bit sums
++ * then adds up at most 32768 halfwords, and none can overflow. The result is
++ * below 2^20, with no carry to add in.
++ *
++ * vmsumuhm with a vector of ones adds eight halfwords to four sums, and the
++ * 745x starts one such instruction a cycle. Integer registers need an adde for
++ * each four bytes, and a chain of those runs at one every three cycles (MPC7450
++ * User's Manual, 6.7.5: adde waits until it is the oldest instruction).
++ */
++_GLOBAL(__csum_altivec)
++	srwi	r5,r4,L1_CACHE_SHIFT
++	mr	r4,r3
++	BORROW_VEC 7
++	PREFETCH_START
++	li	r7,16
++	li	r8,32
++	andi.	r9,r4,15
++	vspltisw v5,0
++	vspltisw v6,0
++	vspltish v4,1
++	bne	5f
++1:	dcbt	r10,r4
++	lvx	v0,0,r4
++	lvx	v1,r7,r4
++	addi	r4,r4,32
++	vmsumuhm v5,v0,v4,v5
++	vmsumuhm v6,v1,v4,v6
++	bdnz	1b
++	PREFETCH_AGAIN 1b
++	b	8f
++
++5:	lvsl	v3,0,r4
++	lvx	v0,0,r4
++6:	dcbt	r10,r4
++	lvx	v1,r7,r4
++	lvx	v2,r8,r4
++	addi	r4,r4,32
++	vperm	v0,v0,v1,v3
++	vperm	v1,v1,v2,v3
++	vmsumuhm v5,v0,v4,v5
++	vmsumuhm v6,v1,v4,v6
++	vor	v0,v2,v2
++	bdnz	6b
++	PREFETCH_AGAIN 6b
++
++	/* Add each sum's two halfwords, both vectors into one, then its four words */
++8:	vspltisw v0,0
++	vmsumuhm v5,v5,v4,v0
++	vmsumuhm v5,v6,v4,v5
++	li	r12,VEC_REG(7)
++	stvx	v5,r1,r12
++	lwz	r3,VEC_REG(7)(r1)
++	lwz	r4,VEC_REG(7)+4(r1)
++	lwz	r5,VEC_REG(7)+8(r1)
++	lwz	r6,VEC_REG(7)+12(r1)
++	add	r3,r3,r4
++	add	r5,r5,r6
++	add	r3,r3,r5
++	RETURN_VEC 7
++	blr
++
+ 	.machine pop
