@@ -133,7 +133,7 @@ home)
 	ics_todo $R/garden g2 'Prune the lemon tree'
 	ics_todo $R/garden g3 'Plant the kumara' 'X-G4LINUX-FLAGGED:TRUE\r\n'
 	ics_todo $R/garden g4 'Order compost'
-	ics_todo $R/trip t1 'Book the campsite at Totaranui' 'DUE;VALUE=DATE:20261220\r\n'
+	ics_todo $R/trip t1 'Book the campsite at Tōtaranui' 'DUE;VALUE=DATE:20261220\r\n'
 	ics_todo $R/trip t2 'Check the tides'
 	ics_todo $R/trip t3 'Pack the snorkel gear'
 	# Stickies: four notes on the desktop.

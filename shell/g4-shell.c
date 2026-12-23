@@ -2454,6 +2454,11 @@ static char *picture_name(const char *file)
 			first = FALSE;
 		}
 	}
+	/* (The files' own names have no macrons.) */
+	static const char *const macrons[][2] = {{"Totaranui", "Tōtaranui"}, {"Tokangawha", "Tokangawhā"}};
+	for (guint i = 0; i < G_N_ELEMENTS(macrons); i++)
+		if (!strcmp(base, macrons[i][0]))
+			return g_strdup(macrons[i][1]);
 	return g_steal_pointer(&base);
 }
 

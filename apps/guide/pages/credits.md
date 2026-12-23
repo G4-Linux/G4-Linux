@@ -36,7 +36,7 @@ The lists are EasyList and EasyPrivacy, by [the EasyList authors](https://easyli
 | Tokangawhā, Abel Tasman National Park | Tristan Schmurr, CC BY 2.0 |
 | Anchorage Bay from the air | Hagai Agmon-Snir, CC BY-SA 4.0 |
 | Tonga Island | A S, CC BY 2.0 |
-| Totaranui Beach | Krzysztof Golik, CC BY-SA 4.0 |
+| Tōtaranui Beach | Krzysztof Golik, CC BY-SA 4.0 |
 | Wharariki Beach | Pseudopanax, public domain |
 | Tasman Lake and Glacier | Krzysztof Golik, CC BY-SA 4.0 |
 | Aoraki / Mount Cook at sunset | Pseudopanax, CC BY 3.0 |
