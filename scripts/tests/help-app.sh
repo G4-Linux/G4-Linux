@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Help Improve G4 Linux's window in the states its owner sees: not connected, a session under way (with what the
+# Help Improve G4 Linux's window in the states its owner sees: not connected, not able to, a session under way (with what the
 # team found and fixed), and everything that ran. Built and run in the VM itself, on a screen and a bus of its own.
 #   scripts/tests/help-app.sh [FOLDER]       (the pictures go there; default: a new folder in ~/work)
 set -u
@@ -36,6 +36,9 @@ shot() {  # NAME STATE [TAB]: opens the window on that state, pictures it, and c
 }
 state none > /dev/null
 shot not-connected none
+# The website's address given wrong: the agent's whole sentence can be read.
+printf "status=error\nerror=The address for G4 Linux's website is probably wrong: http instead of https, or a slash too many (308). The address: http://g4linux.com//api/help\n" > "$(state wrong)/state"
+shot wrong-address wrong
 shot session session
 shot session-log session log
 ok "a session doesn't look like none" '! cmp -s "$D/not-connected.png" "$D/session.png"'
