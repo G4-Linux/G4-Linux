@@ -13,7 +13,8 @@ made from `list --json`, `run --events --output FILE` (a line of JSON for each s
   process a hundred samples can agree to 0.1% and the next process be 15% off, because it got other pages of memory: the copies of 1 MB measured
   on a PowerBook on 22 December 2026 gave 331 MB/s in one run and 396 in another. An interval made from samples would have called that a sure difference.
 - **Pages in a random order.** The kernel hands the pages one process gave back to the next, in the same order, so all rounds would have the same luck
-  with the second-level cache. `pages()` touches them in a random order.
+  with the second-level cache. `pages()` touches them in a random order. Where a test's memory is about as large as that cache (64 KB to 2.5 MB), **every sample**
+  gets other pages, at the same addresses and with the same contents: a round is then the middle of several draws, and `mad` says how far they lie apart.
 - **The clock** is the PowerPC's time base, held against the kernel's clock before it's believed. Loop counts are found so that a sample lasts 2 to 50 ms; what
   that takes is the warm-up and isn't kept.
 - **A wrong answer is a failed test, not a fast one.** Every test's work ends in something that's checked: against an answer worked out another way
@@ -32,6 +33,9 @@ run and 99.9% of a full one, and in noise of 10% nothing is claimed.
 
 **One result a side can't see what changes from one start of the Mac to the next.** For a kernel, take two or three of each, with a restart between:
 `compare A1.json,A2.json,A3.json B1.json,B2.json,B3.json`. It then uses the files as what varies, if they do.
+
+**Which tests differ from start to start, and by how much?** `spread A1.json,A2.json,A3.json`, of one Mac with nothing changed, ranks them, and says how small a change
+each could show. No G4 has been asked yet.
 
 ## The result file
 
@@ -67,8 +71,10 @@ From the MPC7450 User's Manual (rev. 3.1, chapter 6), at one cycle a nanosecond.
 - `kernel.switch`: to another process and back, by two pipes, on one processor; `.altivec`: both have AltiVec registers in use, which the kernel must save and bring back.
 - `kernel.read.64k.hot`: one block again and again, from the processor's cache; without `.hot` it goes through 8 MB of memory.
 - `kernel.udp.checksum` against `kernel.udp`: the loopback device never needs a checksum, so a plain datagram (and all of TCP to itself) has none. Sent in parts it has: see kernel.c.
+- `kernel.exec` starts g4-bench itself, for nothing, the way it was started: by `ld.so.1 --library-path DIR g4-bench run` it's that C library's start that is measured.
 - `disk.*` uses one file without a name in `/var/tmp` (`--dir`), 48 MB in a quick run and 256 in a full one, never a device. In a live system there's no disk to test, and it says so.
 
 ## Tests
 
 `make check`, or for another processor `BENCH=ppc/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short`. An emulator shows that the work is right. It never says how fast.
+`G4_BENCH_SPOIL=all` makes every test's work wrong before it's checked: `make check` asks that not one of them passes then.

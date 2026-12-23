@@ -28,19 +28,20 @@ static int signed_right(const char *p, size_t n, uint64_t at)
 	return 1;
 }
 
-/* Random bytes, so that a disk or a file system that packs them has nothing to gain. */
+/* Sent to the disk as it goes, so that a stop is never far away: the kernel would take all of it at once, and then the last
+ * fsync() lasts as long as the disk does, with nothing that can end it. Random bytes, so that a disk or a file system that packs them has nothing to gain. */
 int disk_fill(int fd, uint64_t bytes)
 {
 	char *m = mmap(NULL, BIG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	if (m == MAP_FAILED) return 0;
 	fill_random(m, BIG, 67);
 	int ok = 1;
-	for (uint64_t at = 0; ok && at < bytes; at += BIG) {
+	for (uint64_t at = 0; ok && !stop && at < bytes; at += BIG) {
 		sign(m, BIG, at);
-		ok = pwrite64(fd, m, BIG, (off64_t)at) == BIG;
+		ok = pwrite64(fd, m, BIG, (off64_t)at) == BIG && (at / BIG % 16 != 15 || !fdatasync(fd));
 	}
 	munmap(m, BIG);
-	return ok && !fsync(fd);
+	return ok && !stop && !fsync(fd);
 }
 
 enum { DIRECT = 1, WRITE = 2, RANDOM = 4, SYNC = 8 };

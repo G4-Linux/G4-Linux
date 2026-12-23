@@ -13,6 +13,29 @@
 #define REFERENCE "/usr/share/g4linux/benchmark/reference.json"
 
 char self_path[PATH_MAX];
+char *self_start[24];
+
+/* What starts this program the way it was started. By "ld.so.1 --library-path DIR g4-bench run" the loader and its options come first: kernel.exec
+ * then starts a program with that C library too, not with the Mac's. The kernel still has the whole line; ld.so took its part away from argv. */
+static void find_self(const char *own)
+{
+	static char line[8192];
+	char exe[PATH_MAX];
+	int n = 0;
+	ssize_t e = readlink("/proc/self/exe", exe, sizeof exe - 1);
+	exe[e > 0 ? e : 0] = 0;
+	if (!strchr(own, '/') || !realpath(own, self_path)) snprintf(self_path, PATH_MAX, "%s", exe);
+	FILE *f = strcmp(exe, self_path) ? fopen("/proc/self/cmdline", "r") : NULL;
+	if (f) {
+		size_t len = fread(line, 1, sizeof line - 1, f), at = 0;
+		fclose(f);
+		while (at < len && n < 20 && strcmp(line + at, own)) { self_start[n++] = line + at; at += strlen(line + at) + 1; }
+		if (at >= len || n == 20) n = 0;		/* its own name isn't in it: not started that way */
+	}
+	self_start[n++] = self_path;
+	self_start[n++] = (char *)"--nothing";
+	self_start[n] = NULL;
+}
 
 static int usage(FILE *f)
 {
@@ -30,7 +53,8 @@ static int usage(FILE *f)
 		"     --all                              also what's no different\n"
 		"     --least PERCENT                    the smallest difference that counts (2)\n"
 		"     --json                             for a program\n"
-		"     Several results for each side are better: A1.json,A2.json B1.json,B2.json\n", f);
+		"     Several results for each side are better: A1.json,A2.json B1.json,B2.json\n"
+		"  g4-bench spread A1,A2,A3              several results of one Mac with nothing changed: which tests differ, and by how much\n", f);
 	return f == stdout ? 0 : 2;
 }
 
@@ -67,11 +91,7 @@ int main(int argc, char **argv)
 {
 	/* What kernel.exec starts: nothing at all. */
 	if (argc == 2 && !strcmp(argv[1], "--nothing")) _exit(7);
-	/* Started through another loader (ld.so --library-path ... g4-bench), /proc/self/exe is the loader: the name is right. */
-	if (!strchr(argv[0], '/') || !realpath(argv[0], self_path)) {
-		ssize_t n = readlink("/proc/self/exe", self_path, sizeof self_path - 1);
-		self_path[n > 0 ? n : 0] = 0;
-	}
+	find_self(argv[0]);
 	if (argc < 2 || !strcmp(argv[1], "help") || !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) return usage(argc < 2 ? stderr : stdout);
 	if (!strcmp(argv[1], "--version")) { puts("g4-bench " BENCH_VERSION); return 0; }
 
@@ -120,6 +140,11 @@ int main(int argc, char **argv)
 		int na = split(x, a, 64), nb = split(y, b, 64);
 		if (!na || !nb) return usage(stderr);
 		return compare(a, na, b, nb, least / 100, json, all);
+	}
+	if (!strcmp(cmd, "spread") && nf == 1) {
+		char *a[64], *x = strdup(file[0]);
+		int na = split(x, a, 64);
+		return na ? spread(a, na) : usage(stderr);
 	}
 	if (strcmp(cmd, "run") || nf) return usage(stderr);
 

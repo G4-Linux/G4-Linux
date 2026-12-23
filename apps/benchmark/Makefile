@@ -11,6 +11,9 @@ LDFLAGS ?=
 # The measured code has to be the same whatever flags a build has: a loop written in plain C must not turn into AltiVec, or
 # into a call of memcpy, or be left out as it's known what comes of it.
 WORK = -std=gnu11 -Wall -Wextra -O2 -fno-tree-vectorize -fno-tree-slp-vectorize -fno-tree-loop-distribute-patterns -fno-builtin -fno-unroll-loops -fno-lto
+# As every program of the disc is built (its compiler sets both by itself): without them a 32-bit program asks for times, files and folders by
+# older system calls than those programs do.
+WORK += -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64
 ifneq (,$(findstring powerpc,$(shell $(CC) -dumpmachine)))
 WORK += -mno-altivec
 VECTOR = -maltivec -mabi=altivec

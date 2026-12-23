@@ -189,6 +189,26 @@ int change_between(const struct side *a, const struct side *b, int tests, struct
 	return 1;
 }
 
+/* How much a test differs from one start of the Mac to the next, apart from what its rounds differ in each. */
+int spread_of(const struct side *s, struct spread *r)
+{
+	struct level l = level_of(s);
+	if (l.files < 2 || l.wdf < 2) return 0;
+	double within = l.within / l.wdf, each = l.between / (l.files - 1), per = (double)l.rounds / l.files, low = INFINITY, high = -INFINITY;
+	const double least = FLOOR * FLOOR;
+	double f = each * per / (within > least ? within : least);
+	r->rounds = expm1(sqrt(within));
+	r->starts = each > within / per ? expm1(sqrt(each - within / per)) : 0;
+	r->sure = beta_part(l.wdf / 2, (l.files - 1) / 2.0, l.wdf / (l.wdf + (l.files - 1) * f)) < 0.05;
+	for (int i = 0; i < s->files; i++) {
+		double m = median(s->medians[i], s->rounds[i]);
+		if (!(m > 0)) continue;
+		low = fmin(low, m); high = fmax(high, m);
+	}
+	r->range = high / low - 1;
+	return 1;
+}
+
 /* Holm's way with many tests at once: two hundred things compared at "95% sure" would give ten differences where
  * there's none. This keeps the chance that EVEN ONE of those it calls real is noise under alpha, however many there are. */
 static const double *holm_p;

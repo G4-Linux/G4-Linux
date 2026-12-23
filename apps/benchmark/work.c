@@ -60,12 +60,14 @@ int same(const void *a, const void *b, size_t n)
 	return !d;
 }
 
+static struct { char *p; size_t n; } area[8];	/* what pages() gave out */
+static int areas;
+
 /* Fresh memory. Which physical pages a program gets decides how well they fit into the second-level cache, and the
  * kernel gives the pages one process freed to the next, in the same order: then every round would have the same luck.
  * Touching them in a random order deals them out anew, so the rounds show how much luck there is in a number. */
-void *pages(struct bench *b, size_t bytes)
+static char *touched(struct bench *b, size_t n, size_t pg)
 {
-	size_t pg = (size_t)sysconf(_SC_PAGESIZE), n = (bytes + pg - 1) / pg;
 	char *p = mmap(NULL, n * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	uint32_t *o = malloc(n * sizeof *o), s = (b->seed += 0x9e3779b9u) | 1;
 	if (p == MAP_FAILED || !o) { fprintf(stderr, "g4-bench: not enough memory for %s\n", b->t->name); _exit(3); }
@@ -75,6 +77,37 @@ void *pages(struct bench *b, size_t bytes)
 	for (size_t i = 0; i < n; i++) p[o[i] * pg] = 0;
 	free(o);
 	return p;
+}
+
+void *pages(struct bench *b, size_t bytes)
+{
+	size_t pg = (size_t)sysconf(_SC_PAGESIZE), n = (bytes + pg - 1) / pg;
+	char *p = touched(b, n, pg);
+	if (areas < 8) { area[areas].p = p; area[areas++].n = n * pg; }
+	return p;
+}
+
+/* Where a test's memory is about as large as the second-level cache, the luck with its pages is most of what differs from run to run
+ * (a copy of 1 MB: 331 and 396 MB/s on one PowerBook, with nothing changed). There one draw a round is too few: every sample gets its own.
+ * The new pages are a random third of three times as many, come to the same addresses, and hold what the old ones held, so a test
+ * can't tell, and its answer stays the same. */
+static int dealt(const struct test *t)
+{
+	size_t n = 0;
+	for (int i = 0; i < areas; i++) n += area[i].n;
+	return (t->flags & BUSY) && (!strcmp(t->group, "memory") || !strcmp(t->group, "processor")) && n >= 64 * 1024 && n <= 2560 * 1024 && areas < 8;
+}
+
+static void deal(struct bench *b)
+{
+	size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+	for (int i = 0; i < areas; i++) {
+		size_t n = area[i].n;
+		char *q = touched(b, 3 * n / pg, pg);
+		memcpy(q, area[i].p, n);
+		if (mremap(q, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, area[i].p) != area[i].p) { fprintf(stderr, "g4-bench: no other memory for %s: %s\n", b->t->name, strerror(errno)); _exit(3); }
+		munmap(q + n, 2 * n);
+	}
 }
 
 pid_t peer(void)
@@ -150,6 +183,17 @@ static double find_loops(struct bench *b, double target)
 	return ns;
 }
 
+/* For the tests' own tests (G4_BENCH_SPOIL): as if the work had come out wrong. Its sum, its first bytes and the middle of its memory are changed: a
+ * check that lets that pass checks nothing. */
+static void ruin(struct bench *b)
+{
+	b->sum = ~b->sum;
+	for (int i = 0; i < areas; i++) {
+		area[i].p[area[i].n / 2] ^= (char)(0x55 + i);		/* not the same in a source and its copy */
+		if (area[i].p <= (char *)b->p[0] && (char *)b->p[0] + 16 <= area[i].p + area[i].n) for (int k = 0; k < 16; k++) ((char *)b->p[0])[k] ^= 0x55;
+	}
+}
+
 #define MOST 64
 void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned seed, int disk, uint64_t disk_bytes, const char *spoil)
 {
@@ -163,6 +207,8 @@ void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned se
 	if (target > 50e6) target = 50e6;
 	if (t->prepare && (h.state = t->prepare(&b)) != OK) goto end;
 	h.mhz[0] = processor_mhz();
+	int fresh = dealt(t);
+	if (fresh) { target = slot * 1e9 / 40; if (target < 2e6) target = 2e6; }	/* more samples, and shorter */
 
 	/* Loops enough for a sample of the target's length; then the samples. If those came out far shorter than they
 	 * should be, the loops were found wrongly (something held one of the first runs up): once more, from there. */
@@ -176,6 +222,13 @@ void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned se
 		cpu = used();
 		uint64_t s0 = ticks();
 		do {
+			if (fresh) {
+				uint64_t l = b.loops;
+				deal(&b);
+				b.loops = 1;		/* the first time through it, the caches have none of it */
+				once(&b, &own);
+				b.loops = l;
+			}
 			took[h.n] = ns = once(&b, &own);
 			v[h.n++] = value_of(t, own, b.loops);
 		} while (h.n < MOST && (h.n < least || ticks_ns(ticks() - t0) + ns < slot * 1e9));
@@ -186,7 +239,7 @@ void work(const struct test *t, int fd, double slot, uint64_t loops, unsigned se
 	if (h.stolen < 0) h.stolen = 0;
 	h.mhz[1] = processor_mhz();
 
-	if (spoil && !strcmp(spoil, t->name)) b.sum ^= 1u << (b.done % 31);
+	if (spoil && (!strcmp(spoil, t->name) || !strcmp(spoil, "all"))) ruin(&b);
 	if (t->check) h.state = t->check(&b);
 	else if (b.sum != (uint32_t)b.done * b.golden) h.state = no(&b, FAILED, "the work came out wrong (%08x, not %08x)", (unsigned)b.sum, (unsigned)((uint32_t)b.done * b.golden));
 end:

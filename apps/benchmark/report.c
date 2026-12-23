@@ -194,7 +194,7 @@ double score_of(const struct json *result, const struct json *reference, const c
 	return *used ? 1000 * exp(s / *used) : NAN;
 }
 
-static const char *nice(double v, char *b, size_t n)
+static const char *brief(double v, char *b, size_t n)
 {
 	int d = !(v > 0) ? 0 : v >= 99.95 ? 0 : v >= 9.995 ? 1 : v >= 0.9995 ? 2 : 3;
 	snprintf(b, n, "%.*f", d, v);
@@ -237,7 +237,7 @@ int show(const char *file, const char *reference, int details)
 			double m = json_num(t, "median", NAN), low = json_num(t, "low", NAN), high = json_num(t, "high", NAN);
 			b[0] = 0;
 			if (high > 0) snprintf(b, sizeof b, "+-%.1f%%", (high - low) / 2 / m * 100);
-			printf("  %-46s %10s %-8s %-8s", json_str(t, "title", "?"), nice(m, a, sizeof a), json_str(t, "unit", ""), b);
+			printf("  %-46s %10s %-8s %-8s", json_str(t, "title", "?"), brief(m, a, sizeof a), json_str(t, "unit", ""), b);
 			const struct json *f = json_get(t, "flags");
 			for (f = f ? f->child : NULL; f; f = f->next) if (f->str) printf(" (%s)", f->str);
 			if (details) printf("  %s", json_str(t, "name", ""));
@@ -272,6 +272,12 @@ static double *medians_of(const struct json *t, int *n)
 	return m;
 }
 
+static void side_free(struct side *s)
+{
+	for (int f = 0; f < s->files; f++) free(s->medians[f]);
+	free(s->medians); free(s->rounds);
+}
+
 static double side_middle(const struct side *s)
 {
 	double *v, m;
@@ -290,10 +296,16 @@ static void differs(const struct json *a, const struct json *b, const char *part
 	if (strcmp(x, y)) printf("! Not the same %s: %s, and %s. That alone can change the numbers.\n", what, x, y);
 }
 
+static void close_all(struct json **j, int n)
+{
+	for (int i = 0; j && i < n; i++) json_free(j[i]);
+	free(j);
+}
+
 static struct json **open_all(char **f, int n)
 {
 	struct json **j = calloc((size_t)n + 1, sizeof *j);
-	for (int i = 0; i < n; i++) if (!(j[i] = result_open(f[i]))) return NULL;
+	for (int i = 0; i < n; i++) if (!(j[i] = result_open(f[i]))) { close_all(j, i); return NULL; }
 	return j;
 }
 
@@ -303,7 +315,7 @@ static struct json **open_all(char **f, int n)
 int compare(char **fa, int na, char **fb, int nb, double least, int json, int all)
 {
 	struct json **a = open_all(fa, na), **b = open_all(fb, nb);
-	if (!a || !b) return 2;
+	if (!a || !b) { close_all(a, na); close_all(b, nb); return 2; }
 	const struct json *t = json_get(a[0], "tests");
 	int n = 0, m = 0;
 	struct pair *p = calloc((size_t)json_len(t) + 1, sizeof *p);
@@ -331,7 +343,8 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 				there |= good(x) << side;
 			}
 		}
-		if (there == 3 || q->problem) n++;	/* skipped on either side: nothing to say */
+		if (there == 3 || q->problem) n++;
+		else { side_free(&sa[n]); side_free(&sb[n]); }		/* skipped on either side: nothing to say */
 	}
 	for (int i = 0; i < n; i++) m += !p[i].problem;
 	double *ps = calloc((size_t)n + 1, sizeof *ps);
@@ -367,7 +380,7 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 			number(stdout, "smallest_seen", q->judged ? q->c.sees : NAN); printf("}");
 		}
 		printf("\n]}\n");
-		return 0;
+		goto end;
 	}
 
 	about(a[0], "First:  ");
@@ -393,7 +406,7 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 		if (strcmp(last, q->group)) { last = q->group; int g = 0; while (groups[g] && strcmp(groups[g], q->group)) g++; printf("\n%s\n", groups[g] ? group_titles[g] : q->group); }
 		printf("  %-34s ", q->name);
 		if (!q->judged) { printf("not judged: %s\n", q->problem); continue; }
-		printf("%8s -> %8s %-6s ", nice(q->ma, x, sizeof x), nice(q->mb, y, sizeof y), q->unit);
+		printf("%8s -> %8s %-6s ", brief(q->ma, x, sizeof x), brief(q->mb, y, sizeof y), q->unit);
 		if (q->real && s >= 2) printf("FASTER  %.2f times (%.2f to %.2f)", s, lo, hi);
 		else if (q->real) printf("%s %+.1f%% (%+.1f to %+.1f)", s > 1 ? "FASTER " : "slower ", (s - 1) * 100, (lo - 1) * 100, (hi - 1) * 100);
 		else if (q->c.sees > 0.05) printf("no real difference (it varies: only a change of over %.0f%% would show)", q->c.sees * 100);
@@ -406,5 +419,57 @@ int compare(char **fa, int na, char **fb, int nb, double least, int json, int al
 	if (!all && same + unsure) printf("(--all shows those too.)\n");
 	printf("A difference counts here if it's over %.0f%%, and if chance would make even one like it, among all %d tests, less than once in 20 comparisons.\n", least * 100, judged);
 	if (na == 1 && nb == 1) printf("One run a side can't see what changes from one start of the Mac to the next: for a small difference, give several of each (A1.json,A2.json B1.json,B2.json).\n");
+end:
+	for (int i = 0; i < n; i++) { side_free(&sa[i]); side_free(&sb[i]); }
+	free(p); free(sa); free(sb); free(ps); free(which); free(real);
+	close_all(a, na); close_all(b, nb);
+	return 0;
+}
+
+/* ---- Several results of the same thing: which tests differ, and how small a change could be seen in each? ---- */
+
+struct row { const char *name, *unit; double middle; struct spread s; double sees; };
+static int by_sees(const void *a, const void *b)
+{
+	const struct row *x = a, *y = b;
+	return (x->sees < y->sees) - (x->sees > y->sees);
+}
+
+int spread(char **f, int n)
+{
+	struct json **j = open_all(f, n);
+	if (!j) return 2;
+	if (n < 2) { fprintf(stderr, "g4-bench: spread takes two results or more, of the same Mac with nothing changed\n"); close_all(j, n); return 2; }
+	const struct json *t = json_get(j[0], "tests");
+	struct row *r = calloc((size_t)json_len(t) + 1, sizeof *r);
+	int c = 0, sure = 0;
+	for (int i = 1; i < n; i++) {
+		differs(j[0], j[i], "mac", "model", "Mac");
+		differs(j[0], j[i], "system", "kernel_build", "kernel");
+		differs(j[0], j[i], "system", "c_library_code", "C library");
+	}
+	for (t = t ? t->child : NULL; t; t = t->next) {
+		struct side s = { n, calloc((size_t)n, sizeof(int)), calloc((size_t)n, sizeof(double *)) };
+		struct change ch;
+		struct row *q = &r[c];
+		q->name = json_str(t, "name", ""); q->unit = json_str(t, "unit", "");
+		for (int i = 0; i < n; i++) {
+			const struct json *x = find(j[i], q->name);
+			s.medians[i] = medians_of(good(x) ? x : NULL, &s.rounds[i]);
+		}
+		if (spread_of(&s, &q->s) && change_between(&s, &s, 1, &ch)) { q->middle = side_middle(&s); q->sees = ch.sees; sure += q->s.sure; c++; }
+		side_free(&s);
+	}
+	qsort(r, (size_t)c, sizeof *r, by_sees);
+	printf("%d results, %d tests in all of them. The ones that differ most come first.\n\n  %-36s %-16s %14s %14s %14s %16s\n", n, c, "", "in the middle", "start to start", "round to round", "least to most", "smallest to show");
+	for (int i = 0; i < c; i++) {
+		char a[32];
+		const struct row *q = &r[i];
+		printf("  %-36s %9s %-6s %12.1f%%%c %13.1f%% %13.1f%% %15.1f%%\n", q->name, brief(q->middle, a, sizeof a), q->unit, q->s.starts * 100, q->s.sure ? '*' : ' ', q->s.rounds * 100, q->s.range * 100, q->sees * 100);
+	}
+	printf("\n* %d differ from start to start by more than their rounds explain (of %d, some %.0f would by chance).\n"
+		"Smallest to show: the change of ONE test, looked at alone, that %d results before and %d after could tell from chance. For all tests at once it's more.\n", sure, c, c * 0.05, n, n);
+	free(r);
+	close_all(j, n);
 	return 0;
 }

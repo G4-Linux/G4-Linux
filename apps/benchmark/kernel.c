@@ -142,21 +142,26 @@ static void thread_run(struct bench *b) { for (uint64_t l = b->loops; l; l--) { 
 
 /* ---- New processes ---- */
 
-static enum state fork_prepare(struct bench *b)
-{
-	if (b->t->b) b->p[0] = pages(b, (size_t)b->t->b);	/* so much memory to be shared with the new one */
-	return OK;
-}
-
 static void *nothing(void *p) { return p; }
 static NOINLINE pid_t start(int program)
 {
 	pid_t p = program ? vfork() : fork();
 	if (!p) {
-		if (program) execl(self_path, "g4-bench", "--nothing", (char *)NULL);
+		if (program) execv(self_start[0], self_start);
 		_exit(program ? 9 : 7);
 	}
 	return p;
+}
+
+static enum state fork_prepare(struct bench *b)
+{
+	int st;
+	if (b->t->b) b->p[0] = pages(b, (size_t)b->t->b);	/* so much memory to be shared with the new one */
+	if (b->t->a != 1) return OK;
+	/* Can it be started by its name at all? Not if it runs by a loader that isn't in this system. */
+	pid_t p = start(1);
+	if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st) || WEXITSTATUS(st) != 7) return no(b, SKIPPED, "g4-bench can't be started a second time here");
+	return OK;
 }
 
 static void fork_run(struct bench *b)

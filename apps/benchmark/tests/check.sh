@@ -57,12 +57,20 @@ print(*("%s:%s:%s" % (t["name"], t["state"], t["median"] is None) for t in json.
 P
 )" "cpu.int.mix:failed:True cpu.hash.crc32:ok:False"
 
+G4_BENCH_SPOIL=all $RUN "$BENCH" run --quiet --full --rounds 1 --seconds 4 --dir "$T" --output "$T/spoilt.json"
+is "every test's own check sees wrong work" "$(json "$T/spoilt.json" <<'P'
+import json, sys
+t = json.load(open(sys.argv[1]))["tests"]
+print("failed %s, let it pass: %s" % (sum(x["state"] == "failed" for x in t) > 100, [x["name"] for x in t if x["state"] == "ok"]))
+P
+)" "failed True, let it pass: []"
+
 # Stopped half way, and killed: what it has is kept, and nothing goes on running. Its processes are known by the folder they're in.
-mine() { local n=0 p; for p in /proc/[0-9]*; do [ "$(readlink "$p/cwd" 2>/dev/null)" = "$T/in" ] && n=$((n + 1)); done; echo $n; }
+mine() { ls -l /proc/[0-9]*/cwd 2>/dev/null | grep -c -- "-> $T/in\$"; }		# one command: a busy machine has thousands to look at
 mkdir "$T/in"
 B=$BENCH; case $B in /*) ;; *) B=$PWD/$B ;; esac
 (cd "$T/in" && exec $RUN "$B" run --quiet --only kernel,disk --dir "$T" --output ../stopped.json) & p=$!
-sleep 4; n=$(mine); kill -INT $p; wait $p; e=$?
+for i in $(seq 60); do sleep 0.5; n=$(mine); [ "$n" -ge 2 ] && break; done; kill -INT $p; wait $p; e=$?
 [ "$n" -ge 2 ] || bad "it had no processes to stop ($n)"
 [ $e = 3 ] || [ $e = 1 ] && ok "stopped: status $e" || bad "stopped: status $e"
 sleep 0.5; is "  nothing still runs" "$(mine)" 0
@@ -72,10 +80,12 @@ j = json.load(open(sys.argv[1])); print(j["run"]["finished"], any(n["kind"] == "
 P
 )" "False True"
 (cd "$T/in" && exec $RUN "$B" run --quiet --only kernel.switch,kernel.pipe,kernel.tcp --output ../killed.json) & p=$!
-sleep 3; n=$(mine); kill -KILL $p; wait $p 2>/dev/null
+for i in $(seq 60); do sleep 0.5; n=$(mine); [ "$n" -ge 2 ] && break; done; kill -KILL $p; wait $p 2>/dev/null
 [ "$n" -ge 2 ] || bad "it had no processes to kill ($n)"
 sleep 1; is "killed: nothing still runs" "$(mine)" 0
 rm -f "$T"/killed.json.part
+(cd "$T/in" && exec $RUN "$B" run --quiet --full --only disk --dir "$T" --output ../early.json) & p=$!
+sleep 2.3; kill -INT $p; s=$(date +%s); wait $p; [ $(($(date +%s) - s)) -le 4 ] && ok "stopped while it writes the disk's file: at once" || bad "it took $(($(date +%s) - s)) s to stop while it wrote the disk's file"
 is "no file left behind" "$(ls "$T" | grep -c '^g4-bench-')" 0
 
 for a in "run --only nosuchtest" "run --rounds 0" "run --seconds x" "show /etc/passwd" "compare $T/all.json" "show $T/nothing" "frobnicate"; do

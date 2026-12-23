@@ -397,8 +397,8 @@ static void all_run(struct bench *b)
 static enum state all_check(struct bench *b)
 {
 	struct share *s = b->p[0];
-	for (size_t i = 0; i < b->n[0]; i++) if (s[i].b.sum != (uint32_t)s[i].b.done * s[i].b.golden) return no(b, FAILED, "processor %d's work came out wrong", s[i].cpu);
-	return OK;
+	for (size_t i = 0; i < b->n[0]; i++) b->sum |= s[i].b.sum ^ (uint32_t)s[i].b.done * s[i].b.golden;
+	return b->sum ? no(b, FAILED, "a processor's work came out wrong") : OK;
 }
 
 #define WORK(n, title, unit, amount, f, a, prep, run, check) { "cpu." n, "processor", title, unit, amount, (f) | BUSY, a, 0, 0, prep, run, check, NULL }

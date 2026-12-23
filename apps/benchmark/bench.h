@@ -8,6 +8,7 @@
 #define G4_BENCH_H
 
 #include <stddef.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -116,6 +117,8 @@ struct change {
 };
 int change_between(const struct side *a, const struct side *b, int tests, struct change *c);	/* 0: too few rounds */
 void holm(const double *p, int n, double alpha, char *real);
+struct spread { double rounds, starts, range; int sure; };	/* parts: 0.03; sure: the files differ by more than their rounds explain */
+int spread_of(const struct side *s, struct spread *r);		/* 0: it takes two files, of two rounds at least */
 
 /* ---- JSON (json.c) ---- */
 
@@ -135,7 +138,7 @@ void json_putn(FILE *, double v);		/* null for what isn't a number */
 
 struct cache { int level; char type[12]; long bytes, line, ways; };
 struct machine {
-	char model[64], processor[96], pvr[16], os[96], kernel[96], build[160], cmdline[1024], libc[32], libc_id[12], tunables[200], card[32], power[12];
+	char model[64], processor[96], pvr[16], os[96], kernel[96], build[160], cmdline[1024], libc[32], libc_id[12], tunables[200], card[96], power[12];
 	double clock_mhz, bus_mhz;
 	long memory, page;		/* MB, and bytes */
 	int cpus, altivec, linked_static, ncaches;
@@ -148,6 +151,7 @@ int sensors_find(struct sensor *, int max);
 double sensor_read(const struct sensor *);	/* degrees C, or NAN */
 double busy_now(double *all);			/* /proc/stat: seconds of work so far, by everybody */
 extern char self_path[];		/* this program, however it was started */
+extern char *self_start[];		/* and what starts it again the same way, for nothing: the loader first, if it was started by one */
 
 /* ---- The run (engine.c) ---- */
 
@@ -186,6 +190,7 @@ const struct test *test_at(int i);	/* every test there is, then NULL */
 int test_wanted(const struct test *, const struct options *);
 int name_matches(const char *name, const char *patterns);
 int bench_run(struct run *);		/* 0, or an exit status */
+extern volatile sig_atomic_t stop;	/* somebody wants the run to end */
 int disk_fill(int fd, uint64_t bytes);
 void work(const struct test *, int fd, double slot, uint64_t loops, unsigned seed, int disk, uint64_t disk_bytes, const char *spoil) __attribute__((noreturn));
 
@@ -194,6 +199,7 @@ void work(const struct test *, int fd, double slot, uint64_t loops, unsigned see
 int result_write(const struct run *, FILE *);
 int show(const char *file, const char *reference, int details);
 int compare(char **a, int na, char **b, int nb, double least, int json, int all);
+int spread(char **f, int n);
 double score_of(const struct json *result, const struct json *reference, const char *group, int *used);
 extern const struct ratio { const char *title, *a, *b; } ratios[];
 

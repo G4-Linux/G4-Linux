@@ -34,7 +34,7 @@ const struct test *test_at(int i)
 	return NULL;
 }
 
-static volatile sig_atomic_t stop;
+volatile sig_atomic_t stop;
 static volatile pid_t now;		/* the test at work */
 
 static void stopped(int s)

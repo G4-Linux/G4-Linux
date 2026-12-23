@@ -248,6 +248,24 @@ int main(void)
 	json_free(j);
 	unlink(a); unlink(b);
 
+	/* Several starts: a spread of 3% between them is found and is about that; none isn't made up. */
+	{
+		double lots = 0, none = 0;
+		int found = 0, false_ones = 0;
+		for (int k = 0; k < 2000; k++) for (int sort = 0; sort < 2; sort++) {
+			double v[4][8], *m[4];
+			int rounds[4] = { 8, 8, 8, 8 };
+			struct side s = { 4, rounds, m };
+			struct spread r;
+			for (int i = 0; i < 4; i++) { double at = sort ? 0.03 * normal() : 0; m[i] = v[i]; for (int q = 0; q < 8; q++) v[i][q] = 100 * exp(at + 0.01 * normal()); }
+			CHECK(spread_of(&s, &r), "it can't say");
+			if (sort) lots += r.starts * r.starts, found += r.sure; else none += r.starts, false_ones += r.sure;
+		}
+		printf("spread, 4 starts: 3%% between them comes out as %.1f%%, found in %.0f%%; none comes out as %.2f%%, claimed in %.1f%%\n", sqrt(lots / 2000) * 100, found / 20.0, none / 20, false_ones / 20.0);
+		CHECK(sqrt(lots / 2000) > 0.027 && sqrt(lots / 2000) < 0.033 && found > 1600, "3%% between starts isn't seen as that");
+		CHECK(none / 2000 < 0.004 && false_ones < 2000 * 0.05 + 3 * sqrt(2000 * 0.05 * 0.95), "a spread where there's none: %d", false_ones);
+	}
+
 	/* Nothing that names one Mac */
 	char out[1024];
 	cmdline_clean("root=UUID=0b1c-22 ro quiet radeon.agpmode=-1 ip=10.0.0.4 hostname=petra rootfstype=ext4 cryptdevice=/dev/sda3:x mac=00:11:22:33:44:55 x=00:0a:95:00:00:01 root=/dev/sda3 g4linux.setup=http://h/x", out, sizeof out);

@@ -544,7 +544,8 @@
            "null"
           ]
          },
-         "minItems": 1
+         "minItems": 1,
+         "description": "In the processor's and memory's tests that use 64 KB to 2.5 MB each sample had other physical pages; elsewhere a round has its own."
         }
        },
        "required": [
