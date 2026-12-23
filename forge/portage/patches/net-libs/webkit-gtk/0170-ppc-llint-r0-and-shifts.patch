@@ -1,0 +1,139 @@
+JavaScriptCore: on PowerPC, keep the scaled index in r0 for longer, and shift instead of multiplying.
+
+What r0 holds is now tracked for every emitted line, so that a scaled index survives compares,
+branches and arithmetic that leave it alone, instead of being computed again. Multiplication by a
+power of two is a shift.
+
+On a PowerBook G4, with the patch before: 0.990 of the time over 33 tests, 8 rounds (95%: 0.981 to
+0.998), 5 of them faster outside their spread, one slower (crypto-md5, 1.049). (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/offlineasm/ppc.rb b/Source/JavaScriptCore/offlineasm/ppc.rb
+index cb963e6..389a3ee 100644
+--- a/Source/JavaScriptCore/offlineasm/ppc.rb
++++ b/Source/JavaScriptCore/offlineasm/ppc.rb
+@@ -327,15 +327,70 @@ end
+ 
+ #
+ # r0 reuse: a scaled index (slwi r0,index,shift) is often needed by two accesses in a row (a
+-# JSValue's tag and payload). Loads, stores and leas remember what r0 holds; every other
+-# instruction, and every label, forgets it.
++# JSValue's tag and payload, often with a tag check in between). Labels forget it.
+ #
+ 
+ $ppcR0Holds = nil
+ 
+-PPC_R0_SAFE_OPCODES = ["loadi", "loadis", "loadp", "loadb", "loadbsi", "loadh", "loadhsi",
+-                       "storei", "storep", "storeh", "storeb", "loadd", "stored", "loadf", "storef",
+-                       "leap", "leai"]
++# Every line the PPC backend emits goes through Assembler#puts; while lowering for PPC, each line
++# is checked for what it does to r0 and to the register r0 was computed from, so the remembered
++# scaled index survives compares, branches and arithmetic that leave both alone. Calls, labels,
++# directives and anything unrecognised forget it.
++PPC_CALL_MNEMONICS = ["bl", "bla", "bctrl", "blrl", "bcl", "bcctrl", "bclrl"]
++PPC_NO_GPR_WRITE_PREFIXES = ["b", "cmp", "fcmp", "mt", "cr", "dcb", "icb", "sync", "isync", "eieio", "tw", "trap", "nop", "mcrf"]
++
++def ppcForgetIfWritten(reg)
++    $ppcR0Holds = nil if reg == "0" or ($ppcR0Holds and reg == $ppcR0Holds[0])
++end
++
++def ppcUpdateFormBase(mnemonic, ops)
++    # lwzu/stwu/lfdu d,o(b) and lwzux/stwux/lfdux d,a,b write their base register.
++    return nil unless mnemonic =~ /^(l|st)[a-z]*ux?$/ and not mnemonic.end_with?("brx")
++    if mnemonic.end_with?("ux")
++        ops[1]
++    elsif ops[1] =~ /\(([0-9]+)\)/
++        $1
++    end
++end
++
++def ppcTrackR0Line(text)
++    t = text.strip
++    return if t.empty? or t.start_with?(".loc ", ".file ")
++    if t =~ /\A[0-9A-Za-z_.$]+:/ or t.start_with?(".") or t.start_with?("\"")
++        $ppcR0Holds = nil
++        return
++    end
++    mnemonic, rest = t.split(/\s+/, 2)
++    ops = rest ? rest.split(",").map { | o | o.strip } : []
++    if PPC_CALL_MNEMONICS.include?(mnemonic)
++        $ppcR0Holds = nil
++        return
++    end
++    base = ppcUpdateFormBase(mnemonic, ops)
++    ppcForgetIfWritten(base) if base
++    return if PPC_NO_GPR_WRITE_PREFIXES.any? { | p | mnemonic.start_with?(p) }
++    return if mnemonic.start_with?("st")                       # stores write memory only
++    return if mnemonic.start_with?("f") or mnemonic.start_with?("lf")   # FPR results
++    if ops.empty?
++        $ppcR0Holds = nil
++        return
++    end
++    ppcForgetIfWritten(ops[0])
++end
++
++# Installed on first use: backends.rb (and so this file) is loaded before asm.rb defines
++# Assembler#puts, which would replace a hook defined here.
++def ppcInstallR0Tracking
++    return if $ppcR0TrackingInstalled
++    Assembler.class_eval do
++        alias_method :ppcUntrackedPuts, :puts
++        def puts(*line)
++            ppcTrackR0Line(line.join('')) if $activeBackend == "PPC"
++            ppcUntrackedPuts(*line)
++        end
++    end
++    $ppcR0TrackingInstalled = true
++end
+ 
+ # Placed before every label by getModifiedListPPC: control flow can arrive there from elsewhere.
+ class PPCForgetR0 < NoChildren
+@@ -349,9 +404,10 @@ class PPCForgetR0 < NoChildren
+ end
+ 
+ def ppcEmitScaledIndex(index, shift)
+-    unless $ppcR0Holds == [index, shift]
++    raise "r0 tracking is not installed" unless $ppcR0TrackingInstalled
++    unless $ppcR0Holds == [index.to_s, shift.to_i]
+         $asm.puts "slwi 0, #{index}, #{shift}"
+-        $ppcR0Holds = [index, shift]
++        $ppcR0Holds = [index.to_s, shift.to_i]
+     end
+ end
+ 
+@@ -1337,20 +1393,10 @@ end
+ 
+ class Instruction
+     def lowerPPC
+-        if PPC_R0_SAFE_OPCODES.include? opcode
+-            lowerPPCInstruction
+-            ppcRecomputeBytecodePointer(self)
+-            # A load or lea that wrote the remembered index register invalidates r0's value.
+-            if $ppcR0Holds and not opcode.start_with?("store")
+-                dst = operands[-1]
+-                $ppcR0Holds = nil if dst.respond_to?(:ppcIsLR) and not dst.ppcIsLR and dst.register? and dst.ppcOperand == $ppcR0Holds[0]
+-            end
+-        else
+-            $ppcR0Holds = nil
+-            lowerPPCInstruction
+-            ppcRecomputeBytecodePointer(self)
+-            $ppcR0Holds = nil
+-        end
++        # What r0 holds is tracked line by line (ppcTrackR0Line).
++        ppcInstallR0Tracking
++        lowerPPCInstruction
++        ppcRecomputeBytecodePointer(self)
+     end
+ 
+     def lowerPPCInstruction
+@@ -1387,7 +1433,10 @@ class Instruction
+             ppcEmitCommutative("mullw", operands) {
+                 | d, x, v |
+                 v = ppcS32(v)
+-                if ppcS16?(v)
++                if v > 0 and (v & (v - 1)) == 0
++                    # A power of two: a 1-cycle shift instead of mulli's 3-4 cycles on the 7450.
++                    $asm.puts "slwi #{d}, #{x}, #{v.bit_length - 1}"
++                elsif ppcS16?(v)
+                     $asm.puts "mulli #{d}, #{x}, #{v}"
+                 else
+                     ppcEmitLoadImm("0", v)
