@@ -1,0 +1,698 @@
+G4 Linux: CSS is read with less work (GTK 3.24.52)
+
+Every GTK program reads the whole theme when it starts, about 1000 rules with 2000 selectors.
+The tokenizer looked each character of a name up in a string of all letters (strchr) and
+put names together character by character in a GString; it goes through a table and takes
+a name in one piece now (names with escapes or beyond ASCII go the old way). The tree of
+selectors, which finds the rules for a widget, was built by counting all parts of all selectors that
+are left in a new hash table for each of its 3600 nodes; each different part has a number
+now, and nodes beside each other share one count. The tree is the same, node for node.
+
+diff --git a/gtk/gtkcssparser.c b/gtk/gtkcssparser.c
+index a9f0d37..a423ad6 100644
+--- a/gtk/gtkcssparser.c
++++ b/gtk/gtkcssparser.c
+@@ -29,12 +29,32 @@
+ 
+ #define NEWLINE_CHARS "\r\n"
+ #define WHITESPACE_CHARS "\f \t"
+-#define NMSTART "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+-#define NMCHAR NMSTART "01234567890-_"
+-#define URLCHAR NMCHAR "!#$%&*~"
++/* A name's first character: a letter; the rest: letters, digits, - and _ */
+ 
+ #define GTK_IS_CSS_PARSER(parser) ((parser) != NULL)
+ 
++/* What a character can be in a name, looked up rather than searched for:
++ * a theme is over 100 kB of them, read at every program's start. */
++enum {
++  CHAR_NMSTART = 1 << 0,        /* begins one */
++  CHAR_NMCHAR  = 1 << 1         /* is in one */
++};
++
++#define L (CHAR_NMSTART | CHAR_NMCHAR)
++#define N (CHAR_NMCHAR)
++static const guint8 char_class[256] = {
++  ['0'] = N, ['1'] = N, ['2'] = N, ['3'] = N, ['4'] = N, ['5'] = N, ['6'] = N, ['7'] = N, ['8'] = N, ['9'] = N,
++  ['-'] = N, ['_'] = N,
++  ['a'] = L, ['b'] = L, ['c'] = L, ['d'] = L, ['e'] = L, ['f'] = L, ['g'] = L, ['h'] = L, ['i'] = L, ['j'] = L,
++  ['k'] = L, ['l'] = L, ['m'] = L, ['n'] = L, ['o'] = L, ['p'] = L, ['q'] = L, ['r'] = L, ['s'] = L, ['t'] = L,
++  ['u'] = L, ['v'] = L, ['w'] = L, ['x'] = L, ['y'] = L, ['z'] = L,
++  ['A'] = L, ['B'] = L, ['C'] = L, ['D'] = L, ['E'] = L, ['F'] = L, ['G'] = L, ['H'] = L, ['I'] = L, ['J'] = L,
++  ['K'] = L, ['L'] = L, ['M'] = L, ['N'] = L, ['O'] = L, ['P'] = L, ['Q'] = L, ['R'] = L, ['S'] = L, ['T'] = L,
++  ['U'] = L, ['V'] = L, ['W'] = L, ['X'] = L, ['Y'] = L, ['Z'] = L,
++};
++#undef L
++#undef N
++
+ struct _GtkCssParser
+ {
+   const char            *data;
+@@ -270,22 +290,26 @@ gtk_css_parser_skip_comment (GtkCssParser *parser)
+ void
+ _gtk_css_parser_skip_whitespace (GtkCssParser *parser)
+ {
+-  size_t len;
+-
+-  while (*parser->data)
++  while (TRUE)
+     {
+-      if (gtk_css_parser_new_line (parser))
+-        continue;
+-
+-      len = strspn (parser->data, WHITESPACE_CHARS);
+-      if (len)
++      switch (*parser->data)
+         {
+-          parser->data += len;
+-          continue;
++        case ' ':
++        case '\t':
++        case '\f':
++          parser->data++;
++          break;
++        case '\r':
++        case '\n':
++          gtk_css_parser_new_line (parser);
++          break;
++        case '/':
++          if (!gtk_css_parser_skip_comment (parser))
++            return;
++          break;
++        default:
++          return;
+         }
+-      
+-      if (!gtk_css_parser_skip_comment (parser))
+-        break;
+     }
+ }
+ 
+@@ -297,6 +321,11 @@ _gtk_css_parser_try (GtkCssParser *parser,
+   g_return_val_if_fail (GTK_IS_CSS_PARSER (parser), FALSE);
+   g_return_val_if_fail (string != NULL, FALSE);
+ 
++  /* Mostly it's something else, and the first character says so. */
++  if (*parser->data != *string &&
++      g_ascii_tolower (*parser->data) != g_ascii_tolower (*string))
++    return FALSE;
++
+   if (g_ascii_strncasecmp (parser->data, string, strlen (string)) != 0)
+     return FALSE;
+ 
+@@ -359,15 +388,32 @@ _gtk_css_parser_unescape (GtkCssParser *parser,
+   return;
+ }
+ 
++/* The plain characters of a name from here on (none of them escaped or outside ASCII, which
++ * _gtk_css_parser_read_char () is for): *plain says if the name ends where they do. */
++static gsize
++gtk_css_parser_name_length (GtkCssParser *parser,
++                            const char   *start,
++                            gboolean     *plain)
++{
++  const char *end = start;
++
++  while (char_class[(guchar) *end] & CHAR_NMCHAR)
++    end++;
++
++  *plain = *end != '\\' && (guchar) *end < 128;
++
++  return end - start;
++}
++
+ static gboolean
+ _gtk_css_parser_read_char (GtkCssParser *parser,
+                            GString *     str,
+-                           const char *  allowed)
++                           guint8        allowed)
+ {
+   if (*parser->data == 0)
+     return FALSE;
+ 
+-  if (strchr (allowed, *parser->data))
++  if (char_class[(guchar) *parser->data] & allowed)
+     {
+       g_string_append_c (str, *parser->data);
+       parser->data++;
+@@ -395,12 +441,26 @@ _gtk_css_parser_try_name (GtkCssParser *parser,
+                           gboolean      skip_whitespace)
+ {
+   GString *name;
++  gboolean plain;
++  gsize len;
+ 
+   g_return_val_if_fail (GTK_IS_CSS_PARSER (parser), NULL);
+ 
++  len = gtk_css_parser_name_length (parser, parser->data, &plain);
++  if (plain)
++    {
++      char *result = g_strndup (parser->data, len);
++
++      parser->data += len;
++      if (skip_whitespace)
++        _gtk_css_parser_skip_whitespace (parser);
++
++      return result;
++    }
++
+   name = g_string_new (NULL);
+ 
+-  while (_gtk_css_parser_read_char (parser, name, NMCHAR))
++  while (_gtk_css_parser_read_char (parser, name, CHAR_NMCHAR))
+     ;
+ 
+   if (skip_whitespace)
+@@ -415,10 +475,33 @@ _gtk_css_parser_try_ident (GtkCssParser *parser,
+ {
+   const char *start;
+   GString *ident;
++  gboolean plain;
++  gsize len;
+ 
+   g_return_val_if_fail (GTK_IS_CSS_PARSER (parser), NULL);
+ 
+   start = parser->data;
++
++  if (*start == '-')
++    start++;
++  if (char_class[(guchar) *start] & CHAR_NMSTART)
++    {
++      len = start - parser->data + gtk_css_parser_name_length (parser, start, &plain);
++      if (plain)
++        {
++          char *result = g_strndup (parser->data, len);
++
++          parser->data += len;
++          if (skip_whitespace)
++            _gtk_css_parser_skip_whitespace (parser);
++
++          return result;
++        }
++    }
++  else if (*start != '\\' && (guchar) *start < 128)
++    return NULL;
++
++  start = parser->data;
+   
+   ident = g_string_new (NULL);
+ 
+@@ -428,14 +511,14 @@ _gtk_css_parser_try_ident (GtkCssParser *parser,
+       parser->data++;
+     }
+ 
+-  if (!_gtk_css_parser_read_char (parser, ident, NMSTART))
++  if (!_gtk_css_parser_read_char (parser, ident, CHAR_NMSTART))
+     {
+       parser->data = start;
+       g_string_free (ident, TRUE);
+       return NULL;
+     }
+ 
+-  while (_gtk_css_parser_read_char (parser, ident, NMCHAR))
++  while (_gtk_css_parser_read_char (parser, ident, CHAR_NMCHAR))
+     ;
+ 
+   if (skip_whitespace)
+diff --git a/gtk/gtkcssselector.c b/gtk/gtkcssselector.c
+index 9739c5a..8188166 100644
+--- a/gtk/gtkcssselector.c
++++ b/gtk/gtkcssselector.c
+@@ -1440,74 +1440,6 @@ _gtk_css_selector_get_change (const GtkCssSelector *selector)
+ 
+ /******************** SelectorTree handling *****************/
+ 
+-static GHashTable *
+-gtk_css_selectors_count_initial_init (void)
+-{
+-  return g_hash_table_new ((GHashFunc)gtk_css_selector_hash_one, (GEqualFunc)gtk_css_selector_equal);
+-}
+-
+-static void
+-gtk_css_selectors_count_initial (const GtkCssSelector *selector, GHashTable *hash_one)
+-{
+-  if (!selector->class->is_simple)
+-    {
+-      guint count = GPOINTER_TO_INT (g_hash_table_lookup (hash_one, selector));
+-      g_hash_table_replace (hash_one, (gpointer)selector, GUINT_TO_POINTER (count + 1));
+-      return;
+-    }
+-
+-  for (;
+-       selector && selector->class->is_simple;
+-       selector = gtk_css_selector_previous (selector))
+-    {
+-      guint count = GPOINTER_TO_INT (g_hash_table_lookup (hash_one, selector));
+-      g_hash_table_replace (hash_one, (gpointer)selector, GUINT_TO_POINTER (count + 1));
+-    }
+-}
+-
+-static gboolean
+-gtk_css_selectors_has_initial_selector (const GtkCssSelector *selector, const GtkCssSelector *initial)
+-{
+-  if (!selector->class->is_simple)
+-    return gtk_css_selector_equal (selector, initial);
+-
+-  for (;
+-       selector && selector->class->is_simple;
+-       selector = gtk_css_selector_previous (selector))
+-    {
+-      if (gtk_css_selector_equal (selector, initial))
+-	return TRUE;
+-    }
+-
+-  return FALSE;
+-}
+-
+-static GtkCssSelector *
+-gtk_css_selectors_skip_initial_selector (GtkCssSelector *selector, const GtkCssSelector *initial)
+-{
+-  GtkCssSelector *found;
+-  GtkCssSelector tmp;
+-
+-  /* If the initial simple selector is not first, move it there so we can skip it
+-     without losing any other selectors */
+-  if (!gtk_css_selector_equal (selector, initial))
+-    {
+-      for (found = selector; found && found->class->is_simple; found = (GtkCssSelector *)gtk_css_selector_previous (found))
+-	{
+-	  if (gtk_css_selector_equal (found, initial))
+-	    break;
+-	}
+-
+-      g_assert (found != NULL && found->class->is_simple);
+-
+-      tmp = *found;
+-      *found = *selector;
+-      *selector = tmp;
+-    }
+-
+-  return (GtkCssSelector *)gtk_css_selector_previous (selector);
+-}
+-
+ static gboolean
+ gtk_css_selector_tree_match_foreach (const GtkCssSelector *selector,
+                                      const GtkCssMatcher  *matcher,
+@@ -1712,11 +1644,30 @@ _gtk_css_selector_tree_free (GtkCssSelectorTree *tree)
+ }
+ 
+ 
+-typedef struct {
++typedef struct _GtkCssSelectorRuleSetInfo GtkCssSelectorRuleSetInfo;
++
++struct _GtkCssSelectorRuleSetInfo {
++  GtkCssSelectorRuleSetInfo *next;
+   gpointer match;
+   GtkCssSelector *current_selector;
++  guint *current_id;                    /* the number each part of current_selector has in the builder */
+   GtkCssSelectorTree **selector_match;
+-} GtkCssSelectorRuleSetInfo;
++  guint ids[1];
++};
++
++struct _GtkCssSelectorTreeBuilder {
++  GtkCssSelectorRuleSetInfo *infos;
++  GPtrArray *all_infos;
++  GHashTable *numbers;                  /* each different part of the selectors, and its number + 1 */
++  GPtrArray *parts;                     /* by number */
++  guint *place;                         /* by number: where the level being worked on counts it */
++};
++
++/* How often a part is among the ones a level can begin with */
++typedef struct {
++  guint id;
++  guint count;
++} GtkCssSelectorCount;
+ 
+ static GtkCssSelectorTree *
+ get_tree (GByteArray *array, gint32 offset)
+@@ -1734,124 +1685,211 @@ alloc_tree (GByteArray *array, gint32 *offset)
+   return get_tree (array, *offset);
+ }
+ 
+-static gint32
+-subdivide_infos (GByteArray *array, GList *infos, gint32 parent_offset)
++/* The parts @info can begin with (a selector's simple ones up to the next combinator, or that combinator). */
++static guint
++gtk_css_selector_info_n_initial (const GtkCssSelectorRuleSetInfo *info)
+ {
+-  GHashTable *ht;
+-  GList *l;
+-  GList *matched;
+-  GList *remaining;
+-  gint32 tree_offset;
+-  GtkCssSelectorTree *tree;
+-  GtkCssSelectorRuleSetInfo *info;
+-  GtkCssSelector max_selector;
+-  GHashTableIter iter;
+-  guint max_count;
+-  gpointer key, value;
+-  GPtrArray *exact_matches;
+-  gint32 res;
++  const GtkCssSelector *selector = info->current_selector;
++  guint n = 0;
+ 
+-  if (infos == NULL)
+-    return GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
++  if (!selector->class->is_simple)
++    return 1;
++
++  for (; selector && selector->class->is_simple; selector = gtk_css_selector_previous (selector))
++    n++;
++
++  return n;
++}
+ 
+-  ht = gtk_css_selectors_count_initial_init ();
++static GArray *
++gtk_css_selector_infos_count (GtkCssSelectorTreeBuilder       *builder,
++                              const GtkCssSelectorRuleSetInfo *infos)
++{
++  GArray *counts = g_array_new (FALSE, FALSE, sizeof (GtkCssSelectorCount));
++  const GtkCssSelectorRuleSetInfo *info;
++  guint i, n;
+ 
+-  for (l = infos; l != NULL; l = l->next)
++  for (info = infos; info != NULL; info = info->next)
+     {
+-      info = l->data;
+-      gtk_css_selectors_count_initial (info->current_selector, ht);
++      n = gtk_css_selector_info_n_initial (info);
++      for (i = 0; i < n; i++)
++        {
++          guint id = info->current_id[i];
++          guint place = builder->place[id];
++
++          /* (left over from another level unless it says so here too) */
++          if (place < counts->len && g_array_index (counts, GtkCssSelectorCount, place).id == id)
++            g_array_index (counts, GtkCssSelectorCount, place).count++;
++          else
++            {
++              GtkCssSelectorCount count = { id, 1 };
++
++              builder->place[id] = counts->len;
++              g_array_append_val (counts, count);
++            }
++        }
+     }
+ 
+-  /* Pick the selector with highest count, and use as decision on this level
+-     as that makes it possible to skip the largest amount of checks later */
++  return counts;
++}
+ 
+-  max_count = 0;
++/* Gives the same tree as counting afresh for each node did, but counts once for all the
++ * nodes beside each other and takes away what each of them uses: the theme has about
++ * 2000 selectors, and every program does this when it starts. */
++static gint32
++subdivide_infos (GtkCssSelectorTreeBuilder *builder,
++                 GByteArray                *array,
++                 GtkCssSelectorRuleSetInfo *infos,
++                 gint32                     parent_offset)
++{
++  gint32 first_offset = GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
++  gint32 last_offset = GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
++  GArray *counts;
+ 
+-  g_hash_table_iter_init (&iter, ht);
+-  while (g_hash_table_iter_next (&iter, &key, &value))
++  if (infos == NULL)
++    return GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
++
++  counts = gtk_css_selector_infos_count (builder, infos);
++
++  while (infos != NULL)
+     {
+-      GtkCssSelector *selector = key;
+-      if (GPOINTER_TO_UINT (value) > max_count ||
+-	  (GPOINTER_TO_UINT (value) == max_count &&
+-	  gtk_css_selector_compare_one (selector, &max_selector) < 0))
+-	{
+-	  max_count = GPOINTER_TO_UINT (value);
+-	  max_selector = *selector;
+-	}
+-    }
++      GtkCssSelectorRuleSetInfo *info, *next;
++      GtkCssSelectorRuleSetInfo *matched = NULL;
++      GtkCssSelectorRuleSetInfo *remaining = NULL;
++      const GtkCssSelector *max_selector = NULL;
++      GPtrArray *exact_matches = NULL;
++      GtkCssSelectorTree *tree;
++      gint32 tree_offset, res;
++      guint i, n, max_count = 0, max_id = 0;
++
++      /* Pick the selector with highest count, and use as decision on this level
++         as that makes it possible to skip the largest amount of checks later */
++      for (i = 0; i < counts->len; i++)
++        {
++          const GtkCssSelectorCount *count = &g_array_index (counts, GtkCssSelectorCount, i);
++          const GtkCssSelector *selector = g_ptr_array_index (builder->parts, count->id);
+ 
+-  matched = NULL;
+-  remaining = NULL;
++          builder->place[count->id] = i;
+ 
+-  tree = alloc_tree (array, &tree_offset);
+-  tree->parent_offset = parent_offset;
+-  tree->selector = max_selector;
++          if (count->count > max_count ||
++              (count->count == max_count && max_count > 0 &&
++               gtk_css_selector_compare_one (selector, max_selector) < 0))
++            {
++              max_count = count->count;
++              max_selector = selector;
++              max_id = count->id;
++            }
++        }
+ 
+-  exact_matches = NULL;
+-  for (l = infos; l != NULL; l = l->next)
+-    {
+-      info = l->data;
++      g_assert (max_selector != NULL);
+ 
+-      if (gtk_css_selectors_has_initial_selector (info->current_selector, &max_selector))
+-	{
+-	  info->current_selector = gtk_css_selectors_skip_initial_selector (info->current_selector, &max_selector);
+-	  if (info->current_selector == NULL)
+-	    {
+-	      /* Matches current node */
+-	      if (exact_matches == NULL)
+-		exact_matches = g_ptr_array_new ();
+-	      g_ptr_array_add (exact_matches, info->match);
+-	      if (info->selector_match != NULL)
+-		*info->selector_match = GUINT_TO_POINTER (tree_offset);
+-	    }
+-	  else
+-	    matched = g_list_prepend (matched, info);
+-	}
++      tree = alloc_tree (array, &tree_offset);
++      tree->parent_offset = parent_offset;
++      tree->sibling_offset = GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
++      tree->selector = *max_selector;
++
++      if (last_offset == GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET)
++        first_offset = tree_offset;
+       else
+-	{
+-	  remaining = g_list_prepend (remaining, info);
+-	}
+-    }
++        get_tree (array, last_offset)->sibling_offset = tree_offset;
++      last_offset = tree_offset;
+ 
+-  if (exact_matches)
+-    {
+-      g_ptr_array_add (exact_matches, NULL); /* Null terminate */
+-      res = array->len;
+-      g_byte_array_append (array, (guint8 *)exact_matches->pdata,
+-			   exact_matches->len * sizeof (gpointer));
+-      g_ptr_array_free (exact_matches, TRUE);
+-    }
+-  else
+-    res = GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
+-  get_tree (array, tree_offset)->matches_offset = res;
++      for (info = infos; info != NULL; info = next)
++        {
++          next = info->next;
+ 
+-  res = subdivide_infos (array, matched, tree_offset);
+-  get_tree (array, tree_offset)->previous_offset = res;
++          n = gtk_css_selector_info_n_initial (info);
++          for (i = 0; i < n; i++)
++            {
++              if (info->current_id[i] == max_id)
++                break;
++            }
+ 
+-  res = subdivide_infos (array, remaining, parent_offset);
+-  get_tree (array, tree_offset)->sibling_offset = res;
++          if (i == n)
++            {
++              info->next = remaining;
++              remaining = info;
++              continue;
++            }
+ 
+-  g_list_free (matched);
+-  g_list_free (remaining);
+-  g_hash_table_unref (ht);
++          /* If the initial simple selector is not first, move it there so we can skip it
++             without losing any other selectors */
++          if (i != 0)
++            {
++              GtkCssSelector tmp = info->current_selector[i];
+ 
+-  return tree_offset;
+-}
++              info->current_selector[i] = info->current_selector[0];
++              info->current_selector[0] = tmp;
++              info->current_id[i] = info->current_id[0];
++              info->current_id[0] = max_id;
++            }
+ 
+-struct _GtkCssSelectorTreeBuilder {
+-  GList  *infos;
+-};
++          for (i = 0; i < n; i++)
++            g_array_index (counts, GtkCssSelectorCount, builder->place[info->current_id[i]]).count--;
++
++          info->current_selector = (GtkCssSelector *) gtk_css_selector_previous (info->current_selector);
++          info->current_id++;
++
++          if (info->current_selector == NULL)
++            {
++              /* Matches current node */
++              if (exact_matches == NULL)
++                exact_matches = g_ptr_array_new ();
++              g_ptr_array_add (exact_matches, info->match);
++              if (info->selector_match != NULL)
++                *info->selector_match = GUINT_TO_POINTER (tree_offset);
++            }
++          else
++            {
++              info->next = matched;
++              matched = info;
++            }
++        }
++
++      if (exact_matches)
++        {
++          g_ptr_array_add (exact_matches, NULL); /* Null terminate */
++          res = array->len;
++          g_byte_array_append (array, (guint8 *)exact_matches->pdata,
++                               exact_matches->len * sizeof (gpointer));
++          g_ptr_array_free (exact_matches, TRUE);
++        }
++      else
++        res = GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET;
++      get_tree (array, tree_offset)->matches_offset = res;
++
++      res = subdivide_infos (builder, array, matched, tree_offset);
++      get_tree (array, tree_offset)->previous_offset = res;
++
++      infos = remaining;
++    }
++
++  g_array_free (counts, TRUE);
++
++  return first_offset;
++}
+ 
+ GtkCssSelectorTreeBuilder *
+ _gtk_css_selector_tree_builder_new (void)
+ {
+-  return g_new0 (GtkCssSelectorTreeBuilder, 1);
++  GtkCssSelectorTreeBuilder *builder = g_new0 (GtkCssSelectorTreeBuilder, 1);
++
++  builder->all_infos = g_ptr_array_new_with_free_func (g_free);
++  builder->numbers = g_hash_table_new_full ((GHashFunc) gtk_css_selector_hash_one,
++                                            (GEqualFunc) gtk_css_selector_equal,
++                                            g_free, NULL);
++  builder->parts = g_ptr_array_new ();
++
++  return builder;
+ }
+ 
+ void
+ _gtk_css_selector_tree_builder_free  (GtkCssSelectorTreeBuilder *builder)
+ {
+-  g_list_free_full (builder->infos, g_free);
++  g_ptr_array_free (builder->all_infos, TRUE);
++  g_ptr_array_free (builder->parts, TRUE);
++  g_hash_table_unref (builder->numbers);
++  g_free (builder->place);
+   g_free (builder);
+ }
+ 
+@@ -1861,12 +1899,39 @@ _gtk_css_selector_tree_builder_add (GtkCssSelectorTreeBuilder *builder,
+ 				    GtkCssSelectorTree       **selector_match,
+ 				    gpointer                   match)
+ {
+-  GtkCssSelectorRuleSetInfo *info = g_new0 (GtkCssSelectorRuleSetInfo, 1);
++  GtkCssSelectorRuleSetInfo *info;
++  const GtkCssSelector *selector;
++  guint n = 0;
++
++  for (selector = selectors; selector; selector = gtk_css_selector_previous (selector))
++    n++;
+ 
++  info = g_malloc (G_STRUCT_OFFSET (GtkCssSelectorRuleSetInfo, ids) + n * sizeof (guint));
+   info->match = match;
+   info->current_selector = selectors;
++  info->current_id = info->ids;
+   info->selector_match = selector_match;
+-  builder->infos = g_list_prepend (builder->infos, info);
++
++  for (selector = selectors, n = 0; selector; selector = gtk_css_selector_previous (selector), n++)
++    {
++      guint number = GPOINTER_TO_UINT (g_hash_table_lookup (builder->numbers, selector));
++
++      if (number == 0)
++        {
++          GtkCssSelector *part = g_new (GtkCssSelector, 1);
++
++          *part = *selector;
++          g_ptr_array_add (builder->parts, part);
++          number = builder->parts->len;
++          g_hash_table_insert (builder->numbers, part, GUINT_TO_POINTER (number));
++        }
++
++      info->ids[n] = number - 1;
++    }
++
++  g_ptr_array_add (builder->all_infos, info);
++  info->next = builder->infos;
++  builder->infos = info;
+ }
+ 
+ /* Convert all offsets to node-relative */
+@@ -1900,11 +1965,13 @@ _gtk_css_selector_tree_builder_build (GtkCssSelectorTreeBuilder *builder)
+   GByteArray *array;
+   guint8 *data;
+   guint len;
+-  GList *l;
++  guint i;
+   GtkCssSelectorRuleSetInfo *info;
+ 
+   array = g_byte_array_new ();
+-  subdivide_infos (array, builder->infos, GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET);
++  builder->place = g_new0 (guint, builder->parts->len + 1);
++  subdivide_infos (builder, array, builder->infos, GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET);
++  builder->infos = NULL;
+ 
+   len = array->len;
+   data = g_byte_array_free (array, FALSE);
+@@ -1917,9 +1984,9 @@ _gtk_css_selector_tree_builder_build (GtkCssSelectorTreeBuilder *builder)
+   fixup_offsets (tree, data);
+ 
+   /* Convert offsets to final pointers */
+-  for (l = builder->infos; l != NULL; l = l->next)
++  for (i = 0; i < builder->all_infos->len; i++)
+     {
+-      info = l->data;
++      info = g_ptr_array_index (builder->all_infos, i);
+       if (info->selector_match)
+ 	*info->selector_match = (GtkCssSelectorTree *)(data + GPOINTER_TO_UINT (*info->selector_match));
+     }
