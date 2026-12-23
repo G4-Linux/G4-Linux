@@ -191,7 +191,7 @@ int main(int argc, char **argv)
 	trial(some(300), 60, 6, 0.25, 1, 8, 0.02, 0.02, 0.003, 0.02, &wrong, &found);
 	printf("one file a side, runs 2%% apart and that is known, 25%% better: %.1f%% found, %.1f%% wrong\n", found * 100, wrong * 100);
 	CHECK(found > 0.9 && wrong <= limit(some(300)), "not good enough");
-	/* As it really is: how much a test moves isn't the same for all of them, and the table comes from two runs, by the rule of tests/noise.py */
+	/* As it really is: how much a test moves isn't the same for all of them, and the table comes from a few runs (here the fewest: two), by the rule of tests/noise.py */
 	for (int files = 1; files <= 3; files += 2) for (int moved = 0; moved <= 6; moved += 6) {
 		int w = 0, f = 0;
 		for (int k = 0; k < some(400); k++) {

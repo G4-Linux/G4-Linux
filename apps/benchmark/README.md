@@ -14,7 +14,7 @@ made from `list --json`, `run --events --output FILE` (a line of JSON for each s
   on a PowerBook on 22 December 2026 gave 331 MB/s in one run and 396 in another. An interval made from samples would have called that a sure difference.
 - **Each round starts g4-bench afresh.** A copy of a running program (fork) has its addresses, all of them, and those can decide: in two runs of one PowerBook with nothing
   changed, `cpu.vec.transform.altivec` came to 33.5 in all eight rounds of the first and to 34.7 in all eight of the second. Rounds that agree like that make chance look like
-  a sure difference. With addresses of their own the rounds show it. A round that can't start, or ends too early, is a failed test and is said to be one.
+  a sure difference. With addresses of their own the rounds show it: both values came up within each of three runs of 1.1. A round that can't start, or ends too early, is a failed test and is said to be one.
 - **Pages in a random order.** The kernel hands the pages one process gave back to the next, in the same order, so all rounds would have the same luck
   with the second-level cache. `pages()` touches them in a random order. Where a test's memory is about as large as that cache (64 KB to 2.5 MB), **every sample**
   gets other pages, at the same addresses and with the same contents: a round is then the middle of several draws, and `mad` says how far they lie apart.
@@ -38,10 +38,15 @@ run and 99.9% of a full one, and in noise of 10% nothing is claimed.
 
 Whether a round was disturbed is decided without looking at its result: others had over a fifth of the processor, or its clock was down. The run measures such a round once more and keeps the calmer one; `compare` and `spread` leave out what's still disturbed, and a test with more than half of its rounds like that isn't judged at all, because its numbers are about whoever disturbed it. `--anyway` takes everything.
 
-**What a run can't know of itself** is how much the next one differs. `noise.c` has it for each test, made by `tests/noise.py` from two runs of one PowerBook with nothing
-changed: the more of what the test did and what others of its kind did. `compare` adds that, and counts in that a table from two runs isn't sure either. So with one result a side
-half of the tests can show a change of 7% and few can show 2%; a test in the second-level cache (128 KB to 384 KB) can show next to nothing. `--json` has the limit for each (`smallest_seen`).
-With three results a side, taken in turns, it's far better: in made-up runs a change of 6% was found in 94% of tests that way, and in 41% with one a side.
+**What a run can't know of itself** is how much the next one differs. `noise.c` has it for each test, made by `tests/noise.py` from three runs of one PowerBook with nothing
+changed: the more of what the test did and what others of its kind did. `compare` adds that, and counts in that a table from a few runs isn't sure either. `disk.read.cached`, for
+one, reads 360 or 430 MB/s, and a whole run can keep to one of the two. Tried on runs it wasn't made from (a table from two of the three, then each of those against the third),
+it claimed no difference in six comparisons of 189 tests.
+
+How small a change can be shown there, over all tests at once: with one result a side the middle test shows 6.5%, a quarter of them 2%. With three a side the middle one
+shows 2.9%, half of them 3%, a third 2%. Making a fresh page (`kernel.fault.fresh`) and writing to a file in memory (`disk.write.cached`) show only large ones. `--json` has the limit for each (`smallest_seen`).
+For `kernel.fault.fresh` that's because of one run: in two of its eight rounds, one after the other, a fresh page took 31 us instead of 15.7. Other tests that take new memory were slower
+there as well, nothing else was, and no other program was busy. The cause isn't known. Those rounds are kept, and the limit is as wide as they make it (50% with three results a side).
 
 **One result a side can't see what changes from one start of the Mac to the next.** For a kernel, take two or three of each, with a restart between:
 `compare A1.json,A2.json,A3.json B1.json,B2.json,B3.json`. It then uses the files as what varies, if they do.
