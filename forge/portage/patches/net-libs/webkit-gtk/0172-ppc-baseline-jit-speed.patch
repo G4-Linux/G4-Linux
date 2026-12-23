@@ -1,0 +1,2426 @@
+JavaScriptCore: on PowerPC, short fast paths for the Baseline JIT.
+
+As ported, every value went through memory from one bytecode to the next as two words, and property
+and element accesses took a call to a stub.
+
+- A conditional jump that reaches its target is one branch, not a branch around a branch.
+- Arithmetic and compares have their integer way in line and keep doubles in registers from one
+  bytecode to the next where nothing can jump in between. The G4 can't forward two stores to one
+  load, so a double put together from two words waits for both.
+- A bytecode takes what the last one stored from its registers.
+- Own properties, a prototype's property, an array's elements and length are read and written in
+  line; the ways that are rarely taken are moved behind the function.
+
+Not measured on a G4 yet. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+index 77b5dac..388ffab 100644
+--- a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+@@ -721,8 +721,10 @@ public:
+     void loadPair32(BaseIndex address, RegisterID dest1, RegisterID dest2)
+     {
+         RegisterID temp = tempAvoiding(dest1, dest2, address.base);
++        int32_t offset = address.offset;
++        address.offset = 0; // loadPair32 puts it into the loads themselves.
+         computeEffectiveAddress(address, temp);
+-        loadPair32(Address(temp), dest1, dest2);
++        loadPair32(Address(temp, offset), dest1, dest2);
+     }
+     void loadPair32(AbsoluteAddress address, RegisterID dest1, RegisterID dest2)
+     {
+@@ -800,9 +802,12 @@ public:
+     {
+         RegisterID temp = tempAvoiding(src1, src2, address.base);
+         ASSERT(temp != address.index);
++        int16_t offset = 0;
++        if (isInt16(address.offset) && isInt16(address.offset + 4))
++            offset = static_cast<int16_t>(std::exchange(address.offset, 0));
+         computeEffectiveAddress(address, temp);
+-        m_assembler.stw(src1, temp, 0);
+-        m_assembler.stw(src2, temp, 4);
++        m_assembler.stw(src1, temp, offset);
++        m_assembler.stw(src2, temp, offset + 4);
+     }
+     void storePair32(RegisterID src1, RegisterID src2, const void* address)
+     {
+@@ -1241,11 +1246,12 @@ public:
+             // Overflow iff the sum's sign differs from both operands'. Any operand may be r11/r12.
+             RegisterID t1 = op1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+             RegisterID t2 = t1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+-            m_assembler.add(immTempRegister, op1, op2);
+-            m_assembler.xor_(t1, op2, immTempRegister);
+-            m_assembler.xor_(t2, op1, immTempRegister);
++            RegisterID sum = dest == op1 || dest == op2 ? immTempRegister : dest;
++            m_assembler.add(sum, op1, op2);
++            m_assembler.xor_(t1, op2, sum);
++            m_assembler.xor_(t2, op1, sum);
+             m_assembler.and_(t1, t1, t2, true);                   // CR0.LT = overflow
+-            move(immTempRegister, dest);
++            move(sum, dest);
+             return makeBranchOnCR0(cond);
+         }
+         if (cond == Carry) {
+@@ -1261,6 +1267,17 @@ public:
+     Jump branchAdd32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchAdd32(cond, dest, src, dest); }
+     Jump branchAdd32(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
+     {
++        if (cond == Overflow && imm.m_value && isInt16(imm.m_value) && op1 != immTempRegister) {
++            // Adding a positive number overflowed if the sum is less than the operand, a negative one if it's greater.
++            RegisterID sum = dest == op1 ? immTempRegister : dest;
++            m_assembler.addi(sum, op1, static_cast<int16_t>(imm.m_value));
++            if (imm.m_value > 0)
++                m_assembler.cmpw(0, sum, op1);
++            else
++                m_assembler.cmpw(0, op1, sum);
++            move(sum, dest);
++            return makeBranchOnCR0(cond);                         // CR0.LT = overflow
++        }
+         RegisterID temp = tempAvoiding(op1, dest);
+         moveImm(imm.m_value, temp);
+         return branchAdd32(cond, op1, temp, dest);
+@@ -1292,11 +1309,12 @@ public:
+             // Overflow iff the operands' signs differ and the result's sign differs from op1's.
+             RegisterID t1 = op1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+             RegisterID t2 = t1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+-            m_assembler.subf(immTempRegister, op2, op1);          // op1 - op2
++            RegisterID difference = dest == op1 || dest == op2 ? immTempRegister : dest;
++            m_assembler.subf(difference, op2, op1);               // op1 - op2
+             m_assembler.xor_(t1, op1, op2);
+-            m_assembler.xor_(t2, op1, immTempRegister);
++            m_assembler.xor_(t2, op1, difference);
+             m_assembler.and_(t1, t1, t2, true);                   // CR0.LT = overflow
+-            move(immTempRegister, dest);
++            move(difference, dest);
+             return makeBranchOnCR0(cond);
+         }
+         ASSERT(cond != Carry);
+@@ -1306,6 +1324,8 @@ public:
+     Jump branchSub32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchSub32(cond, dest, src, dest); }
+     Jump branchSub32(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
+     {
++        if (cond == Overflow && imm.m_value && isInt16(imm.m_value) && isInt16(-imm.m_value) && op1 != immTempRegister)
++            return branchAdd32(cond, op1, TrustedImm32(-imm.m_value), dest);
+         RegisterID temp = tempAvoiding(op1, dest);
+         moveImm(imm.m_value, temp);
+         return branchSub32(cond, op1, temp, dest);
+@@ -1472,22 +1492,27 @@ public:
+         dataLabel = moveWithPatch(initialRightValue, dataTempRegister);
+         return branch32(cond, addressTempRegister, dataTempRegister);
+     }
++    PatchableJump keepLong(Jump jump)
++    {
++        m_assembler.keepLastConditionalJumpLong();
++        return PatchableJump(jump);
++    }
+     PatchableJump patchableBranchPtr(RelationalCondition cond, Address left, TrustedImmPtr right = TrustedImmPtr(nullptr))
+     {
+-        return PatchableJump(branch32(cond, left, TrustedImm32(static_cast<int32_t>(right.asIntptr()))));
++        return keepLong(branch32(cond, left, TrustedImm32(static_cast<int32_t>(right.asIntptr()))));
+     }
+-    PatchableJump patchableBranchTest32(ResultCondition cond, RegisterID reg, TrustedImm32 mask = TrustedImm32(-1)) { return PatchableJump(branchTest32(cond, reg, mask)); }
+-    PatchableJump patchableBranch8(RelationalCondition cond, Address left, TrustedImm32 imm) { return PatchableJump(branch8(cond, left, imm)); }
+-    PatchableJump patchableBranch16(RelationalCondition cond, Address left, TrustedImm32 imm) { return PatchableJump(branch16(cond, left, imm)); }
+-    PatchableJump patchableBranch32(RelationalCondition cond, RegisterID reg, TrustedImm32 imm) { return PatchableJump(branch32(cond, reg, imm)); }
+-    PatchableJump patchableBranch32(RelationalCondition cond, Address left, TrustedImm32 imm) { return PatchableJump(branch32(cond, left, imm)); }
++    PatchableJump patchableBranchTest32(ResultCondition cond, RegisterID reg, TrustedImm32 mask = TrustedImm32(-1)) { return keepLong(branchTest32(cond, reg, mask)); }
++    PatchableJump patchableBranch8(RelationalCondition cond, Address left, TrustedImm32 imm) { return keepLong(branch8(cond, left, imm)); }
++    PatchableJump patchableBranch16(RelationalCondition cond, Address left, TrustedImm32 imm) { return keepLong(branch16(cond, left, imm)); }
++    PatchableJump patchableBranch32(RelationalCondition cond, RegisterID reg, TrustedImm32 imm) { return keepLong(branch32(cond, reg, imm)); }
++    PatchableJump patchableBranch32(RelationalCondition cond, Address left, TrustedImm32 imm) { return keepLong(branch32(cond, left, imm)); }
+     PatchableJump patchableBranchPtrWithPatch(RelationalCondition cond, Address left, DataLabelPtr& dataLabel, TrustedImmPtr initialRightValue = TrustedImmPtr(nullptr))
+     {
+-        return PatchableJump(branchPtrWithPatch(cond, left, dataLabel, initialRightValue));
++        return keepLong(branchPtrWithPatch(cond, left, dataLabel, initialRightValue));
+     }
+     PatchableJump patchableBranch32WithPatch(RelationalCondition cond, Address left, DataLabel32& dataLabel, TrustedImm32 initialRightValue = TrustedImm32(0))
+     {
+-        return PatchableJump(branch32WithPatch(cond, left, dataLabel, initialRightValue));
++        return keepLong(branch32WithPatch(cond, left, dataLabel, initialRightValue));
+     }
+     PatchableJump patchableJump() { return PatchableJump(jump()); }
+ 
+@@ -1665,7 +1690,8 @@ public:
+     // Moving between GPRs and FPRs: through a 16-byte slot pushed below r1.
+     void moveIntsToDoubleImpl(RegisterID hi, RegisterID lo, FPRegisterID dest, bool zero)
+     {
+-        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        if (!m_frameHasConversionSlot)
++            m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+         if (zero) {
+             m_assembler.li(immTempRegister, 0);
+             hi = lo = immTempRegister;
+@@ -1673,24 +1699,24 @@ public:
+         m_assembler.stw(hi, stackPointerRegister, 8);
+         m_assembler.stw(lo, stackPointerRegister, 12);
+         m_assembler.lfd(dest, stackPointerRegister, 8);
+-        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++        if (!m_frameHasConversionSlot)
++            m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
+     }
+     // JSC's argument order on 32-bit is (payload/low, tag/high).
+     void moveIntsToDouble(RegisterID lo, RegisterID hi, FPRegisterID dest) { moveIntsToDoubleImpl(hi, lo, dest, false); }
+-    void moveDoubleToInts(FPRegisterID src, RegisterID lo, RegisterID hi)
++    void moveDoubleToInts(FPRegisterID src, RegisterID lo, RegisterID hi) { moveDoubleToIntsInSlot(src, lo, hi); }
++    void moveDoubleHiTo32(FPRegisterID src, RegisterID dest) { moveDoubleToIntsInSlot(src, PPCRegisters::InvalidGPRReg, dest); }
++    void moveDoubleToIntsInSlot(FPRegisterID src, RegisterID lo, RegisterID hi)
+     {
+-        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        if (!m_frameHasConversionSlot)
++            m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+         m_assembler.stfd(src, stackPointerRegister, 8);
+-        m_assembler.lwz(hi, stackPointerRegister, 8);
+-        m_assembler.lwz(lo, stackPointerRegister, 12);
+-        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
+-    }
+-    void moveDoubleHiTo32(FPRegisterID src, RegisterID dest)
+-    {
+-        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+-        m_assembler.stfd(src, stackPointerRegister, 8);
+-        m_assembler.lwz(dest, stackPointerRegister, 8);
+-        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++        if (hi != PPCRegisters::InvalidGPRReg)
++            m_assembler.lwz(hi, stackPointerRegister, 8);
++        if (lo != PPCRegisters::InvalidGPRReg)
++            m_assembler.lwz(lo, stackPointerRegister, 12);
++        if (!m_frameHasConversionSlot)
++            m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
+     }
+     void moveFloatTo32(FPRegisterID src, RegisterID dest)
+     {
+@@ -1785,9 +1811,22 @@ public:
+         m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
+     }
+ 
++    // Baseline code has its frame's 8(r1) to 15(r1) for this (maxFrameExtentForSlowPathCall) and the interpreter's two constants,
++    // f30 = 2^52 and f31 = 2^52 + 2^31, which hold as long as JavaScript runs: nothing to push and to make then.
++    void setFrameHasConversionSlot() { m_frameHasConversionSlot = true; }
++
+     // int32 -> double without fcfid: (0x43300000 << 32 | (x ^ 0x80000000)) - (2^52 + 2^31).
+     void convertInt32ToDouble(RegisterID src, FPRegisterID dest)
+     {
++        if (m_frameHasConversionSlot) {
++            m_assembler.xoris(immTempRegister, src, 0x8000);
++            m_assembler.stw(immTempRegister, stackPointerRegister, 12);
++            m_assembler.lis(immTempRegister, 0x4330);
++            m_assembler.stw(immTempRegister, stackPointerRegister, 8);
++            m_assembler.lfd(dest, stackPointerRegister, 8);
++            m_assembler.fsub(dest, dest, PPCRegisters::f31);
++            return;
++        }
+         m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+         m_assembler.xoris(immTempRegister, src, 0x8000);
+         m_assembler.stw(immTempRegister, stackPointerRegister, 12);
+@@ -1817,6 +1856,14 @@ public:
+     }
+     void convertUInt32ToDouble(RegisterID src, FPRegisterID dest, RegisterID)
+     {
++        if (m_frameHasConversionSlot) {
++            m_assembler.stw(src, stackPointerRegister, 12);
++            m_assembler.lis(immTempRegister, 0x4330);
++            m_assembler.stw(immTempRegister, stackPointerRegister, 8);
++            m_assembler.lfd(dest, stackPointerRegister, 8);
++            m_assembler.fsub(dest, dest, PPCRegisters::f30);
++            return;
++        }
+         m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+         m_assembler.stw(src, stackPointerRegister, 12);
+         m_assembler.lis(immTempRegister, 0x4330);
+@@ -1849,10 +1896,7 @@ public:
+     void truncateDoubleToInt32(FPRegisterID src, RegisterID dest)
+     {
+         m_assembler.fctiwz(fpTempRegister, src);
+-        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+-        m_assembler.stfd(fpTempRegister, stackPointerRegister, 8);
+-        m_assembler.lwz(dest, stackPointerRegister, 12);
+-        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++        moveDoubleToIntsInSlot(fpTempRegister, dest, PPCRegisters::InvalidGPRReg);
+     }
+     void truncateFloatToInt32(FPRegisterID src, RegisterID dest) { truncateDoubleToInt32(src, dest); }
+ 
+@@ -2093,6 +2137,7 @@ private:
+     }
+ 
+     bool m_swapResultWordsAfterNextCall { false };
++    bool m_frameHasConversionSlot { false };
+ 
+ protected:
+     friend class LinkBuffer;
+diff --git a/Source/JavaScriptCore/assembler/PPCAssembler.h b/Source/JavaScriptCore/assembler/PPCAssembler.h
+index 5d7f4c2..9364db9 100644
+--- a/Source/JavaScriptCore/assembler/PPCAssembler.h
++++ b/Source/JavaScriptCore/assembler/PPCAssembler.h
+@@ -383,7 +383,7 @@ public:
+         return m_buffer.label();
+     }
+ 
+-    // "bc !cond, .+8; b <target>"
++    // "bc !cond, .+8; b <target>", which linkJump makes "bc cond, <target>; nop" when the target is near enough.
+     AssemblerLabel conditionalJumpPlaceholder(int bo, int bi)
+     {
+         bc(bo == BranchIfTrue ? BranchIfFalse : BranchIfTrue, bi, 8);
+@@ -391,12 +391,40 @@ public:
+         return m_buffer.label();
+     }
+ 
++    // A conditional jump that relinkJump may turn elsewhere later keeps its b: until it's linked, its displacement says so.
++    void keepLastConditionalJumpLong()
++    {
++        uint32_t* last = reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(m_buffer.data()) + m_buffer.label().offset()) - 1;
++        ASSERT(*last == bInstruction(0));
++        *last = bInstruction(4);
++    }
++
++    // where: the b of a pair that hasn't been linked yet. offset: of the label behind it.
++    static bool makeNearConditionalJump(const uint32_t* where, unsigned offset, intptr_t displacement, uint32_t (&pair)[2])
++    {
++        if (offset < 8 || where[0] != bInstruction(0) || (where[-1] & 0xfc00ffff) != bcInstruction(0, 0, 8))
++            return false;
++        displacement += 4;
++        if (displacement < -0x8000 || displacement > 0x7ffc)
++            return false;
++        static_assert((BranchIfTrue ^ BranchIfFalse) == 8);
++        pair[0] = ((where[-1] ^ (8u << 21)) & 0xffff0000) | (static_cast<uint32_t>(displacement) & 0xfffc);
++        pair[1] = nopInstruction;
++        return true;
++    }
++
+     // ---- Linking (code still in the assembler buffer) ----
+     void linkJump(AssemblerLabel from, AssemblerLabel to)
+     {
+         ASSERT(from.isSet() && to.isSet());
+         uint32_t* where = reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(m_buffer.data()) + from.offset()) - 1;
+         intptr_t displacement = static_cast<intptr_t>(to.offset()) - static_cast<intptr_t>(from.offset() - 4);
++        uint32_t pair[2];
++        if (makeNearConditionalJump(where, from.offset(), displacement, pair)) {
++            where[-1] = pair[0];
++            where[0] = pair[1];
++            return;
++        }
+         RELEASE_ASSERT(isBranchDisplacement(displacement));
+         *where = bInstruction(displacement);
+     }
+@@ -434,7 +462,13 @@ public:
+     static void linkJump(void* code, AssemblerLabel from, void* to)
+     {
+         ASSERT(from.isSet());
+-        setBranch<jitMemcpyRepatch>(reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + from.offset()) - 1, to);
++        uint32_t* where = reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(code) + from.offset()) - 1;
++        uint32_t pair[2];
++        if (makeNearConditionalJump(where, from.offset(), reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(where), pair)) {
++            machineCodeCopy<jitMemcpyRepatch>(where - 1, pair, sizeof(pair));
++            return;
++        }
++        setBranch<jitMemcpyRepatch>(where, to);
+     }
+ 
+     static void linkCall(void* code, AssemblerLabel from, void* to)
+diff --git a/Source/JavaScriptCore/bytecode/StructureStubInfo.cpp b/Source/JavaScriptCore/bytecode/StructureStubInfo.cpp
+index 37c1244..84c1046 100644
+--- a/Source/JavaScriptCore/bytecode/StructureStubInfo.cpp
++++ b/Source/JavaScriptCore/bytecode/StructureStubInfo.cpp
+@@ -264,14 +264,38 @@ AccessGenerationResult StructureStubInfo::addAccessCase(const GCSafeConcurrentJS
+     if (result.generatedSomeCode()) {
+         if (useHandlerIC())
+             prependHandler(codeBlock, Ref { *result.handler() }, result.generatedMegamorphicCode());
+-        else
++        else {
+             rewireStubAsJumpInAccess(codeBlock, Ref { *result.handler() });
++            fillInlinePrototypeAccess(vm, codeBlock);
++        }
+     }
+ 
+     vm.writeBarrier(codeBlock);
+     return result;
+ }
+ 
++// A property of a prototype for the fast path that generateGetByIdInlineAccessBaselineDataIC makes for
++// CacheType::GetByIdPrototype. With handler ICs setInlinedHandler does it. The stub just made watches all that the fast path
++// takes for granted, and what it watches ends in reset(), which clears the structure. (G4 Linux)
++void StructureStubInfo::fillInlinePrototypeAccess(VM& vm, CodeBlock* codeBlock)
++{
++    if (!useDataIC || useHandlerIC() || preconfiguredCacheType != CacheType::GetByIdPrototype || inlineAccessBaseStructure() || !m_stub || m_stub->size() != 1)
++        return;
++    AccessCase& access = m_stub->at(0);
++    if (access.type() != AccessCase::Load || access.viaGlobalProxy() || access.usesPolyProto() || access.additionalSet())
++        return;
++    JSObject* holder = access.tryGetAlternateBase();
++    if (!holder || !isValidOffset(access.offset()))
++        return;
++    for (const ObjectPropertyCondition& condition : access.conditionSet()) {
++        if (!condition.isWatchableAssumingImpurePropertyWatchpoint(PropertyCondition::WatchabilityEffort::MakeNoChanges, Concurrency::MainThread))
++            return;
++    }
++    m_inlineHolder = holder;
++    byIdSelfOffset = access.offset();
++    m_inlineAccessBaseStructureID.set(vm, codeBlock, access.structure());
++}
++
+ void StructureStubInfo::reset(const ConcurrentJSLockerBase& locker, CodeBlock* codeBlock)
+ {
+     clearBufferedStructures();
+diff --git a/Source/JavaScriptCore/bytecode/StructureStubInfo.h b/Source/JavaScriptCore/bytecode/StructureStubInfo.h
+index 15ea64d..4e35f5c 100644
+--- a/Source/JavaScriptCore/bytecode/StructureStubInfo.h
++++ b/Source/JavaScriptCore/bytecode/StructureStubInfo.h
+@@ -353,6 +353,7 @@ private:
+     void clearInlinedHandler(CodeBlock*);
+     void initializeWithUnitHandler(CodeBlock*, Ref<InlineCacheHandler>&&);
+     void prependHandler(CodeBlock*, Ref<InlineCacheHandler>&&, bool isMegamorphic);
++    void fillInlinePrototypeAccess(VM&, CodeBlock*);
+     void rewireStubAsJumpInAccess(CodeBlock*, Ref<InlineCacheHandler>&&);
+ 
+ public:
+diff --git a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp b/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
+index 8f2d3a0..13d8811 100644
+--- a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
++++ b/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
+@@ -437,6 +437,22 @@ void AssemblyHelpers::emitStoreStructureWithTypeInfo(AssemblyHelpers& jit, Trust
+ void AssemblyHelpers::loadProperty(GPRReg object, GPRReg offset, JSValueRegs result)
+ {
+     ASSERT(noOverlap(offset, result));
++#if CPU(PPC)
++    // The object's own slots first, and without the common address below: 7 instructions instead of 13. (G4 Linux)
++    Jump isOutOfLine = branch32(GreaterThanOrEqual, offset, TrustedImm32(firstOutOfLineOffset));
++    lshift32(TrustedImm32(3), offset);
++    add32(object, offset);
++    loadValue(Address(offset, JSObject::offsetOfInlineStorage()), result);
++    Jump done = jump();
++
++    isOutOfLine.link(this);
++    loadPtr(Address(object, JSObject::butterflyOffset()), result.payloadGPR());
++    lshift32(TrustedImm32(3), offset);
++    sub32(offset, result.payloadGPR());
++    loadValue(Address(result.payloadGPR(), (firstOutOfLineOffset - 2) * sizeof(EncodedJSValue)), result);
++    done.link(this);
++    return;
++#endif
+     Jump isInline = branch32(LessThan, offset, TrustedImm32(firstOutOfLineOffset));
+ 
+     loadPtr(Address(object, JSObject::butterflyOffset()), result.payloadGPR());
+@@ -464,6 +480,21 @@ void AssemblyHelpers::storeProperty(JSValueRegs value, GPRReg object, GPRReg off
+     // Actually, object can be the same to scratch.
+     ASSERT(noOverlap(offset, scratch));
+     ASSERT(noOverlap(value, scratch));
++#if CPU(PPC)
++    Jump isOutOfLine = branch32(GreaterThanOrEqual, offset, TrustedImm32(firstOutOfLineOffset));
++    lshift32(TrustedImm32(3), offset);
++    add32(object, offset);
++    storeValue(value, Address(offset, JSObject::offsetOfInlineStorage()));
++    Jump done = jump();
++
++    isOutOfLine.link(this);
++    loadPtr(Address(object, JSObject::butterflyOffset()), scratch);
++    lshift32(TrustedImm32(3), offset);
++    sub32(offset, scratch);
++    storeValue(value, Address(scratch, (firstOutOfLineOffset - 2) * sizeof(EncodedJSValue)));
++    done.link(this);
++    return;
++#endif
+     Jump isInline = branch32(LessThan, offset, TrustedImm32(firstOutOfLineOffset));
+ 
+     loadPtr(Address(object, JSObject::butterflyOffset()), scratch);
+diff --git a/Source/JavaScriptCore/jit/JIT.cpp b/Source/JavaScriptCore/jit/JIT.cpp
+index bd8db82..b1fb874 100644
+--- a/Source/JavaScriptCore/jit/JIT.cpp
++++ b/Source/JavaScriptCore/jit/JIT.cpp
+@@ -80,6 +80,9 @@ JIT::JIT(VM& vm, BaselineJITPlan& plan, CodeBlock* codeBlock)
+     , m_profiledCodeBlock(codeBlock)
+     , m_unlinkedCodeBlock(codeBlock->unlinkedCodeBlock())
+ {
++#if CPU(PPC)
++    setFrameHasConversionSlot();
++#endif
+ }
+ 
+ JIT::~JIT() = default;
+@@ -198,6 +201,12 @@ void JIT::privateCompileMainPass()
+         m_pcToCodeOriginMapBuilder.appendItem(label(), CodeOrigin(m_bytecodeIndex));
+ 
+         m_labels[m_bytecodeIndex.offset()] = label();
++#if CPU(PPC)
++        // A bytecode without any code of its own (op_loop_hint) has the same place as this one, and who jumps to it has nothing in registers.
++        if (m_bytecodeStart == m_assembler.codeSize())
++            m_keptEnd = std::numeric_limits<size_t>::max();
++        m_bytecodeStart = m_assembler.codeSize();
++#endif
+ 
+         if (JITInternal::verbose)
+             dataLogLn("Baseline JIT emitting code for ", m_bytecodeIndex, " at offset ", (long)debugOffset());
+@@ -463,6 +472,52 @@ void JIT::privateCompileMainPass()
+ #endif
+ }
+ 
++#if CPU(PPC)
++bool JIT::emitGetKept(VirtualRegister src, JSValueRegs dst)
++{
++    unsigned user = m_bytecodeIndex.offset();
++    if (m_keptEnd != m_assembler.codeSize())
++        return false;
++    if (m_keptGets.isEmpty()) {
++        if (m_bytecodeStart != m_keptEnd)
++            return false;
++        m_keptUser = user;
++    } else if (m_keptUser != user)
++        return false;
++
++    m_keptGets.append(KeptGet { src, dst });
++    if (src == m_keptOperand) {
++        moveValueRegs(m_keptRegs, dst);
++        m_keptRegs = dst;
++        if (m_keptEntries.isEmpty() || m_keptEntries.last().bytecodeOffset != user)
++            m_keptEntries.append(KeptEntry { user, { }, { } });
++        m_keptEntries.last().gets = m_keptGets;
++        m_keptEntries.last().after = label();
++    } else {
++        emitGetVirtualRegisterFromMemory(src, dst);
++        if (!noOverlap(dst, m_keptRegs))
++            m_keptOperand = VirtualRegister();
++    }
++    m_keptEnd = m_assembler.codeSize();
++    return true;
++}
++
++void JIT::emitKeptEntries()
++{
++    m_keptEnd = std::numeric_limits<size_t>::max();
++    for (auto& entry : m_keptEntries) {
++        m_bytecodeIndex = BytecodeIndex(entry.bytecodeOffset);
++        Label start = label();
++        for (auto& get : entry.gets)
++            emitGetVirtualRegisterFromMemory(get.source, get.destination);
++        jump().linkTo(entry.after, this);
++        m_labels[entry.bytecodeOffset] = start;
++    }
++    m_bytecodeIndex = BytecodeIndex();
++    m_keptEntries.clear();
++}
++#endif
++
+ void JIT::privateCompileLinkPass()
+ {
+     unsigned jmpTableCount = m_jmpTable.size();
+@@ -578,6 +633,19 @@ void JIT::privateCompileSlowCases()
+         DEFINE_SLOWCASE_OP(op_iterator_open)
+         DEFINE_SLOWCASE_OP(op_iterator_next)
+ 
++#if CPU(PPC)
++        DEFINE_SLOWCASE_OP(op_unsigned)
++        DEFINE_SLOWCASE_OP(op_inc)
++        DEFINE_SLOWCASE_OP(op_dec)
++        DEFINE_SLOWCASE_OP(op_bitnot)
++        DEFINE_SLOWCASE_OP(op_bitand)
++        DEFINE_SLOWCASE_OP(op_bitor)
++        DEFINE_SLOWCASE_OP(op_bitxor)
++        DEFINE_SLOWCASE_OP(op_lshift)
++        DEFINE_SLOWCASE_OP(op_rshift)
++        DEFINE_SLOWCASE_OP(op_urshift)
++        DEFINE_SLOWCASE_OP(op_div)
++#else
+         DEFINE_SLOWCASE_SLOW_OP(unsigned)
+         DEFINE_SLOWCASE_SLOW_OP(inc)
+         DEFINE_SLOWCASE_SLOW_OP(dec)
+@@ -589,6 +657,7 @@ void JIT::privateCompileSlowCases()
+         DEFINE_SLOWCASE_SLOW_OP(rshift)
+         DEFINE_SLOWCASE_SLOW_OP(urshift)
+         DEFINE_SLOWCASE_SLOW_OP(div)
++#endif
+         DEFINE_SLOWCASE_SLOW_OP(create_this)
+         DEFINE_SLOWCASE_SLOW_OP(create_promise)
+         DEFINE_SLOWCASE_SLOW_OP(create_generator)
+@@ -627,6 +696,10 @@ void JIT::privateCompileSlowCases()
+     }
+ 
+     RELEASE_ASSERT(bytecodeCountHavingSlowCase == m_bytecodeCountHavingSlowCase);
++#if CPU(PPC)
++    RELEASE_ASSERT(m_doubleEntries.isEmpty());
++    RELEASE_ASSERT(m_stubsOfSlowCasesUsed == m_stubsOfSlowCases.size());
++#endif
+     RELEASE_ASSERT(m_getByIdIndex == m_getByIds.size());
+     RELEASE_ASSERT(m_getByIdWithThisIndex == m_getByIdsWithThis.size());
+     RELEASE_ASSERT(m_getByValWithThisIndex == m_getByValsWithThis.size());
+@@ -812,6 +885,9 @@ RefPtr<BaselineJITCode> JIT::compileAndLinkWithoutFinalizing(JITCompilationEffor
+         m_vm->jitSizeStatistics->markEnd(WTF::move(*sizeMarker), *this, m_plan);
+ 
+     privateCompileMainPass();
++#if CPU(PPC)
++    emitKeptEntries();
++#endif
+     privateCompileLinkPass();
+     privateCompileSlowCases();
+     
+diff --git a/Source/JavaScriptCore/jit/JIT.h b/Source/JavaScriptCore/jit/JIT.h
+index 131ec4a..dce676f 100644
+--- a/Source/JavaScriptCore/jit/JIT.h
++++ b/Source/JavaScriptCore/jit/JIT.h
+@@ -337,6 +337,7 @@ namespace JSC {
+         void emitGetVirtualRegister(VirtualRegister src, JSValueRegs dst);
+         void emitGetVirtualRegisterPayload(VirtualRegister src, RegisterID dst);
+         void emitPutVirtualRegister(VirtualRegister dst, JSValueRegs src);
++        void emitPutVirtualRegisterAndKeep(VirtualRegister dst, JSValueRegs src);
+ 
+     #if USE(JSVALUE32_64)
+         void emitGetVirtualRegisterTag(VirtualRegister src, RegisterID dst);
+@@ -861,6 +862,95 @@ namespace JSC {
+         BaselineJITPlan& m_plan;
+         Vector<FarCallRecord> m_farCalls;
+         Vector<Label> m_labels;
++#if CPU(PPC)
++        // What the last bytecode stored is still in registers: if the next one begins by loading it, it takes it from there. Who comes to that
++        // bytecode in any other way than from the one before (jumps, slow paths, OSR entry) goes through emitKeptEntries()'s code, which loads
++        // everything from memory: m_labels says so once the main pass is done. (G4 Linux)
++        struct KeptGet {
++            VirtualRegister source;
++            JSValueRegs destination;
++        };
++        struct KeptEntry {
++            unsigned bytecodeOffset;
++            Vector<KeptGet, 2> gets;
++            Label after;
++        };
++        bool emitGetKept(VirtualRegister, JSValueRegs);
++        void emitKeptEntries();
++        VirtualRegister m_keptOperand;
++        JSValueRegs m_keptRegs;
++        size_t m_keptEnd { std::numeric_limits<size_t>::max() }; // Where in the code it is true.
++        size_t m_bytecodeStart { 0 };
++        unsigned m_keptUser { 0 };
++        Vector<KeptGet, 2> m_keptGets;
++        Vector<KeptEntry> m_keptEntries;
++#endif
++        void emitGetVirtualRegisterFromMemory(VirtualRegister src, JSValueRegs dst);
++#if CPU(PPC)
++        // Arithmetic has two lanes, and no inline cache: integers in the fast path, doubles among the slow cases. See JITArithmetic.cpp. (G4 Linux)
++        struct NumberOperand {
++            enum Kind : uint8_t { Variable, Int32, Double, Other };
++            bool isVariable() const { return kind == Variable; }
++            bool isInt32() const { return kind == Int32; }
++            bool isDouble() const { return kind == Double; }
++            VirtualRegister reg;
++            Kind kind { Variable };
++            int32_t int32 { 0 };
++            const void* asDouble { nullptr }; // Where a constant is as a double, if it is anywhere.
++        };
++        enum class Side : uint8_t { None, Left, Right, Value };
++        enum class In : uint8_t { FastPath, SlowCases };
++        struct DoubleEntries {
++            JumpList left;
++            JumpList right;
++            JumpList value; // What a bytecode that stores stores.
++        };
++        NumberOperand numberOperand(VirtualRegister);
++        static bool haveNumberLanes(const NumberOperand&, const NumberOperand&);
++        template<typename Op> bool haveNumberLanes(const Op&);
++        void loadNumber(const NumberOperand&, FPRReg);
++        Side doubleLaneEntry(const JSInstruction*, VirtualRegister);
++        void emitDoubleResult(VirtualRegister dst, FPRReg, In);
++        void emitDoubleToInt32(FPRReg, GPRReg, JumpList& notInRange);
++        template<typename IntLane, typename DoubleLane>
++        void emitNumberLanes(const NumberOperand&, const NumberOperand&, JSValueRegs, JSValueRegs, const IntLane&, const DoubleLane&);
++        template<typename DoubleLane>
++        void emitDoubleLane(const NumberOperand&, const NumberOperand&, JSValueRegs, JSValueRegs, Vector<SlowCaseEntry>::iterator&, const DoubleLane&, JumpList& notNumbers);
++        template<typename Op> void emitArithmetic(const JSInstruction*);
++        template<typename Op> void emitArithmeticSlow(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        template<typename Op> void emitDoubleArithmetic(const JSInstruction*, In);
++        template<typename Op> void emitDoubleCompare(const JSInstruction*, In);
++        template<typename Op, typename EmitCompareFunctor>
++        void emitCompareLanes(const JSInstruction*, RelationalCondition, const EmitCompareFunctor&);
++        template<typename Op, typename SlowOperation, typename HandleReturnValueGPRFunctor>
++        void emitCompareLanesSlow(const JSInstruction*, SlowOperation, Vector<SlowCaseEntry>::iterator&, const HandleReturnValueGPRFunctor&);
++        template<typename Op> void emitIncrementSlow(const JSInstruction*, Vector<SlowCaseEntry>::iterator&, SlowPathFunction);
++        template<typename Op> void emitBitOpSlow(const JSInstruction*, Vector<SlowCaseEntry>::iterator&, SlowPathFunction);
++        void emitSlow_op_div(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_inc(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_dec(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_bitnot(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_bitand(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_bitor(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_bitxor(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_lshift(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_rshift(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_urshift(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_unsigned(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        // Property access: the slow cases have all that isn't for objects of the one structure that's cached, or elements of plain arrays.
++        Address structureStubInfoAddress(StructureStubInfoIndex, ptrdiff_t);
++        void emitCachedPropertyLoad(StructureStubInfoIndex, GPRReg base, GPRReg scratch1, GPRReg scratch2, JSValueRegs result, CacheType);
++        void emitDispatch(JITInlineCacheGenerator&, GPRReg stubInfoGPR);
++        void emitDispatchAndSlowPath(JITInlineCacheGenerator&, StructureStubInfoIndex, GPRReg stubInfoGPR, JumpList& notCell, const ScopedLambda<void()>& loadProfile);
++        void emitDoublePropertyStore(FPRReg, GPRReg base, GPRReg offset, GPRReg scratch);
++        void emitWriteBarrierOfFastPath(JSValueRegs value, GPRReg owner, GPRReg scratch);
++        void emitWriteBarrierOfFastPathSlow(Vector<SlowCaseEntry>::iterator&, GPRReg owner);
++        template<typename Op> void emitPutByValFast(const JSInstruction*);
++        template<typename Op> void emitPutByValSlow(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        Vector<StructureStubInfoIndex> m_stubsOfSlowCases; // First in, first out.
++        unsigned m_stubsOfSlowCasesUsed { 0 };
++        UncheckedKeyHashMap<unsigned, DoubleEntries, DefaultHash<unsigned>, WTF::UnsignedWithZeroKeyHashTraits<unsigned>> m_doubleEntries; // By bytecode offset.
++#endif
+         UncheckedKeyHashMap<BytecodeIndex, Label> m_checkpointLabels;
+         UncheckedKeyHashMap<BytecodeIndex, Label> m_fastPathResumeLabels;
+         Vector<JITGetByIdGenerator> m_getByIds;
+diff --git a/Source/JavaScriptCore/jit/JITArithmetic.cpp b/Source/JavaScriptCore/jit/JITArithmetic.cpp
+index 672462b..7ea3f19 100644
+--- a/Source/JavaScriptCore/jit/JITArithmetic.cpp
++++ b/Source/JavaScriptCore/jit/JITArithmetic.cpp
+@@ -44,6 +44,746 @@
+ 
+ namespace JSC {
+ 
++// The interpreter doesn't record the operands' types where there is no DFG JIT to read them (updateBinaryArithProfile), so
++// they'd always be empty here, and a MathIC would start as a jump to its slow path. Without a profile it starts as the
++// integer path, inline, and gets the full one, out of line, at the first other operand. (G4 Linux)
++template<typename Profile>
++static Profile* recordedProfile(Profile* profile)
++{
++#if CPU(PPC) && !ENABLE(DFG_JIT)
++    UNUSED_PARAM(profile);
++    return nullptr;
++#else
++    return profile;
++#endif
++}
++
++#if CPU(PPC)
++
++// Numbers on a G4 (G4 Linux). A value is a pair of words to most of this JIT, but a double that was stored as two words and is loaded as
++// one waits until both have reached the cache, 13 cycles. So doubles go between frame and FPRs in one piece here. The integer lane
++// is the bytecode's fast path; the double lane is among its slow cases, where one bytecode's result goes straight on to the next one's
++// double lane in its FPR (m_doubleEntries) if that is an operand of it. All of it is made at once: no code is changed after it has run.
++
++static constexpr int firstIntAsDouble = -128;
++static constexpr auto intsAsDoubles = [] {
++    std::array<double, 1152> result { };
++    for (size_t i = 0; i < result.size(); ++i)
++        result[i] = firstIntAsDouble + static_cast<int>(i);
++    return result;
++}();
++
++static constexpr int lastPowerOfTwo = 32;
++static constexpr auto negativePowersOfTwo = [] {
++    std::array<double, lastPowerOfTwo + 1> result { };
++    double value = 1;
++    for (auto& element : result) {
++        element = value;
++        value /= 2;
++    }
++    return result;
++}();
++
++static constexpr double int32InLowWord = 6755399441055744.0; // 1.5 * 2^52
++
++// Where the calling convention has the second and the third argument of a function of a pointer and two values; tag, payload.
++static constexpr JSValueRegs firstOperandRegs { GPRInfo::regT2, GPRInfo::regT3 };
++static constexpr JSValueRegs secondOperandRegs { GPRInfo::regT4, GPRInfo::regT5 };
++static constexpr GPRReg globalObjectOfOperationGPR = GPRInfo::argumentGPR0;
++static_assert(noOverlap(firstOperandRegs, secondOperandRegs, JSRInfo::returnValueJSR));
++
++JIT::NumberOperand JIT::numberOperand(VirtualRegister reg)
++{
++    if (!reg.isConstant())
++        return { reg, NumberOperand::Variable };
++    if (m_unlinkedCodeBlock->constantSourceCodeRepresentation(reg) == SourceCodeRepresentation::LinkTimeConstant)
++        return { reg, NumberOperand::Other };
++    JSValue value = getConstantOperand(reg);
++    if (value.isInt32()) {
++        int64_t index = static_cast<int64_t>(value.asInt32()) - firstIntAsDouble;
++        bool isInTable = index >= 0 && index < static_cast<int64_t>(intsAsDoubles.size());
++        return { reg, NumberOperand::Int32, value.asInt32(), isInTable ? &intsAsDoubles[index] : nullptr };
++    }
++    // The bytecode's constants stay where they are as long as there is code for it.
++    if (value.isDouble())
++        return { reg, NumberOperand::Double, 0, std::addressof(m_unlinkedCodeBlock->constantRegister(reg)) };
++    return { reg, NumberOperand::Other };
++}
++
++bool JIT::haveNumberLanes(const NumberOperand& left, const NumberOperand& right)
++{
++    return (left.isVariable() && right.kind != NumberOperand::Other) || (right.isVariable() && left.kind != NumberOperand::Other);
++}
++
++template<typename Op>
++bool JIT::haveNumberLanes(const Op& bytecode)
++{
++    if constexpr (Op::opcodeID == op_add || Op::opcodeID == op_sub || Op::opcodeID == op_mul || Op::opcodeID == op_div) {
++        if (!bytecode.m_operandTypes.first().mightBeNumber() || !bytecode.m_operandTypes.second().mightBeNumber())
++            return false;
++    }
++    NumberOperand left = numberOperand(bytecode.m_lhs);
++    NumberOperand right = numberOperand(bytecode.m_rhs);
++    if constexpr (Op::opcodeID == op_bitand || Op::opcodeID == op_bitor || Op::opcodeID == op_bitxor || Op::opcodeID == op_lshift || Op::opcodeID == op_rshift || Op::opcodeID == op_urshift) {
++        if (left.isDouble() || right.isDouble())
++            return false;
++    }
++    return haveNumberLanes(left, right);
++}
++
++void JIT::loadNumber(const NumberOperand& constant, FPRReg result)
++{
++    if (constant.asDouble)
++        loadDouble(TrustedImmPtr(constant.asDouble), result);
++    else {
++        ASSERT(constant.isInt32());
++        convertInt32ToDouble(TrustedImm32(constant.int32), result);
++    }
++}
++
++// Which operand of a bytecode reg is, if the bytecode has a double lane that takes it in fpRegT0.
++JIT::Side JIT::doubleLaneEntry(const JSInstruction* instruction, VirtualRegister reg)
++{
++    auto side = [&](auto bytecode) {
++        if (!haveNumberLanes(bytecode))
++            return Side::None;
++        return bytecode.m_lhs == reg ? Side::Left : bytecode.m_rhs == reg ? Side::Right : Side::None;
++    };
++    auto unary = [&](VirtualRegister operand) {
++        return operand == reg ? Side::Left : Side::None;
++    };
++    switch (instruction->opcodeID()) {
++#define BINARY(name, Name) case op_##name: return side(instruction->as<Op##Name>());
++    BINARY(add, Add)
++    BINARY(sub, Sub)
++    BINARY(mul, Mul)
++    BINARY(div, Div)
++    BINARY(less, Less)
++    BINARY(lesseq, Lesseq)
++    BINARY(greater, Greater)
++    BINARY(greatereq, Greatereq)
++    BINARY(jless, Jless)
++    BINARY(jlesseq, Jlesseq)
++    BINARY(jgreater, Jgreater)
++    BINARY(jgreatereq, Jgreatereq)
++    BINARY(jnless, Jnless)
++    BINARY(jnlesseq, Jnlesseq)
++    BINARY(jngreater, Jngreater)
++    BINARY(jngreatereq, Jngreatereq)
++    BINARY(bitand, Bitand)
++    BINARY(bitor, Bitor)
++    BINARY(bitxor, Bitxor)
++    BINARY(lshift, Lshift)
++    BINARY(rshift, Rshift)
++    BINARY(urshift, Urshift)
++#undef BINARY
++    case op_inc:
++        return unary(instruction->as<OpInc>().m_srcDst);
++    case op_dec:
++        return unary(instruction->as<OpDec>().m_srcDst);
++    case op_negate:
++        return unary(instruction->as<OpNegate>().m_operand);
++    case op_bitnot:
++        return unary(instruction->as<OpBitnot>().m_operand);
++    case op_put_by_id: {
++        auto bytecode = instruction->as<OpPutById>();
++        return bytecode.m_value == reg && bytecode.m_base != reg ? Side::Value : Side::None;
++    }
++    case op_put_by_val: {
++        auto bytecode = instruction->as<OpPutByVal>();
++        bool isPlain = !bytecode.m_property.isConstant() || isOperandConstantInt(bytecode.m_property);
++        return isPlain && bytecode.m_value == reg && bytecode.m_base != reg && bytecode.m_property != reg ? Side::Value : Side::None;
++    }
++    default:
++        return Side::None;
++    }
++}
++
++// The last thing a double lane does.
++void JIT::emitDoubleResult(VirtualRegister dst, FPRReg result, In place)
++{
++    storeDouble(result, addressFor(dst));
++
++    const auto& instructions = m_unlinkedCodeBlock->instructions();
++    unsigned start = m_bytecodeIndex.offset();
++    unsigned next = start + instructions.at(start)->size();
++    unsigned afterThis = next;
++    VirtualRegister copy = dst;
++    while (true) {
++        const auto* instruction = instructions.at(next).ptr();
++        if (instruction->opcodeID() == op_mov) {
++            auto mov = instruction->as<OpMov>();
++            if (mov.m_src != dst && mov.m_src != copy)
++                break;
++            storeDouble(result, addressFor(mov.m_dst));
++            copy = mov.m_dst;
++            next += instruction->size();
++            continue;
++        }
++        Side side = doubleLaneEntry(instruction, dst);
++        if (side == Side::None)
++            side = doubleLaneEntry(instruction, copy);
++        if (side == Side::None)
++            break;
++        moveDouble(result, fpRegT0);
++        auto& entries = m_doubleEntries.add(next, DoubleEntries { }).iterator->value;
++        (side == Side::Left ? entries.left : side == Side::Right ? entries.right : entries.value).append(jump());
++        return;
++    }
++
++    if (place == In::SlowCases)
++        emitJumpSlowToHot(jump(), next - start);
++    else if (next != afterThis)
++        addJump(jump(), next - start);
++}
++
++// ToInt32 of any double that is a whole number under 2^51 or whose whole part is an int32. Uses f0 and f13.
++void JIT::emitDoubleToInt32(FPRReg source, GPRReg result, JumpList& notInRange)
++{
++    constexpr FPRReg sum = PPCRegisters::f13;
++    constexpr FPRReg temp = PPCRegisters::f0;
++    ASSERT(noOverlap(source, sum, temp));
++    truncateDoubleToInt32(source, result);
++    // 0x7fffffff and 0x80000000 are what's too large and too small.
++    add32(TrustedImm32(static_cast<int32_t>(0x80000001)), result, dataTempRegister);
++    Jump done = branch32(Above, dataTempRegister, TrustedImm32(1));
++    // The sum's low word is the number modulo 2^32, if the sum has the constant's exponent and nothing was rounded.
++    loadDouble(TrustedImmPtr(&int32InLowWord), temp);
++    addDouble(source, temp, sum);
++    subDouble(sum, temp, temp);
++    notInRange.append(branchDouble(DoubleNotEqualOrUnordered, temp, source));
++    moveDoubleToInts(sum, result, dataTempRegister);
++    urshift32(TrustedImm32(20), dataTempRegister);
++    notInRange.append(branch32(NotEqual, dataTempRegister, TrustedImm32(0x433)));
++    done.link(this);
++}
++
++// The fast path: integers, or doubles where an operand is one that's known.
++template<typename IntLane, typename DoubleLane>
++void JIT::emitNumberLanes(const NumberOperand& left, const NumberOperand& right, JSValueRegs leftRegs, JSValueRegs rightRegs, const IntLane& intLane, const DoubleLane& doubleLane)
++{
++    if (left.isDouble() || right.isDouble()) {
++        const NumberOperand& variable = left.isDouble() ? right : left;
++        JSValueRegs regs = left.isDouble() ? rightRegs : leftRegs;
++        emitGetVirtualRegisterTag(variable.reg, regs.tagGPR());
++        addSlowCase(branchIfNotDoubleKnownNotInt32(regs));
++        loadDouble(addressFor(variable.reg), left.isDouble() ? fpRegT1 : fpRegT0);
++        loadNumber(left.isDouble() ? left : right, left.isDouble() ? fpRegT0 : fpRegT1);
++        doubleLane(In::FastPath);
++        return;
++    }
++    bool same = left.reg == right.reg;
++    if (left.isVariable())
++        emitGetVirtualRegister(left.reg, leftRegs);
++    if (right.isVariable() && !same)
++        emitGetVirtualRegister(right.reg, rightRegs);
++    if (left.isVariable())
++        emitJumpSlowCaseIfNotInt(leftRegs);
++    if (right.isVariable() && !same)
++        emitJumpSlowCaseIfNotInt(rightRegs);
++    intLane(same ? leftRegs.payloadGPR() : rightRegs.payloadGPR());
++}
++
++// The slow cases of emitNumberLanes: first those of its operands' types, then all that the integer lane added itself, which leaves both operands as they were.
++// The double lane takes its operands in fpRegT0 and fpRegT1, and doesn't fall through.
++template<typename DoubleLane>
++void JIT::emitDoubleLane(const NumberOperand& left, const NumberOperand& right, JSValueRegs leftRegs, JSValueRegs rightRegs, Vector<SlowCaseEntry>::iterator& iter, const DoubleLane& doubleLane, JumpList& notNumbers)
++{
++    struct IntOperand {
++        Jump isInt32;
++        Label converted;
++        VirtualRegister reg;
++        GPRReg payload;
++        FPRReg result;
++        bool isLoaded;
++    };
++    Vector<IntOperand, 4> intOperands;
++    Label lane;
++    bool same = left.reg == right.reg;
++    DoubleEntries entries = m_doubleEntries.take(m_bytecodeIndex.offset());
++
++    auto emitLane = [&] {
++        if (lane.isSet()) {
++            jump().linkTo(lane, this);
++            return;
++        }
++        lane = label();
++        doubleLane(In::SlowCases);
++    };
++    auto takeSlowCase = [&] {
++        ASSERT(hasAnySlowCases(iter));
++        Jump result = iter->from;
++        ++iter;
++        return result;
++    };
++    auto load = [&](const NumberOperand& operand, JSValueRegs regs, FPRReg result, bool isLoaded) {
++        if (!operand.isVariable()) {
++            loadNumber(operand, result);
++            return;
++        }
++        if (!isLoaded)
++            emitGetVirtualRegisterTag(operand.reg, regs.tagGPR());
++        Jump isInt32 = branchIfInt32(regs.tagGPR());
++        notNumbers.append(branchIfNotDoubleKnownNotInt32(regs));
++        loadDouble(addressFor(operand.reg), result);
++        intOperands.append(IntOperand { isInt32, label(), operand.reg, regs.payloadGPR(), result, isLoaded });
++    };
++
++    bool hasIntLane = !left.isDouble() && !right.isDouble();
++    Jump leftNotInt;
++    Jump rightNotInt;
++    if (hasIntLane && left.isVariable())
++        leftNotInt = takeSlowCase();
++    if (hasIntLane && right.isVariable() && !same)
++        rightNotInt = takeSlowCase();
++    JumpList ready;
++    bool hasEntries = !entries.left.empty() || !entries.right.empty();
++
++    if (leftNotInt.isSet()) {
++        leftNotInt.link(this);
++        notNumbers.append(branchIfNotDoubleKnownNotInt32(leftRegs));
++        loadDouble(addressFor(left.reg), fpRegT0);
++        if (same)
++            moveDouble(fpRegT0, fpRegT1);
++        else
++            load(right, rightRegs, fpRegT1, true);
++        if (hasEntries)
++            ready.append(jump());
++    }
++    if (!entries.right.empty()) {
++        entries.right.link(this);
++        moveDouble(fpRegT0, fpRegT1);
++        load(left, leftRegs, fpRegT0, false);
++        if (!entries.left.empty())
++            ready.append(jump());
++    }
++    if (!entries.left.empty()) {
++        entries.left.link(this);
++        if (same)
++            moveDouble(fpRegT0, fpRegT1);
++        else
++            load(right, rightRegs, fpRegT1, false);
++    }
++    ready.link(this);
++    if (leftNotInt.isSet() || hasEntries)
++        emitLane();
++
++    if (rightNotInt.isSet()) {
++        rightNotInt.link(this);
++        notNumbers.append(branchIfNotDoubleKnownNotInt32(rightRegs));
++        loadDouble(addressFor(right.reg), fpRegT1);
++        if (left.isVariable())
++            convertInt32ToDouble(leftRegs.payloadGPR(), fpRegT0);
++        else
++            loadNumber(left, fpRegT0);
++        emitLane();
++    }
++
++    if (!hasIntLane) {
++        const NumberOperand& variable = left.isDouble() ? right : left;
++        JSValueRegs regs = left.isDouble() ? rightRegs : leftRegs;
++        takeSlowCase().link(this);
++        notNumbers.append(branchIfNotInt32(regs.tagGPR()));
++        emitGetVirtualRegisterPayload(variable.reg, regs.payloadGPR());
++        convertInt32ToDouble(regs.payloadGPR(), left.isDouble() ? fpRegT1 : fpRegT0);
++        loadNumber(left.isDouble() ? left : right, left.isDouble() ? fpRegT0 : fpRegT1);
++        emitLane();
++    } else if (hasAnySlowCases(iter)) {
++        linkAllSlowCases(iter);
++        if (left.isVariable())
++            convertInt32ToDouble(leftRegs.payloadGPR(), fpRegT0);
++        else
++            loadNumber(left, fpRegT0);
++        if (same)
++            moveDouble(fpRegT0, fpRegT1);
++        else if (right.isVariable())
++            convertInt32ToDouble(rightRegs.payloadGPR(), fpRegT1);
++        else
++            loadNumber(right, fpRegT1);
++        emitLane();
++    }
++
++    for (auto& operand : intOperands) {
++        operand.isInt32.link(this);
++        if (!operand.isLoaded)
++            emitGetVirtualRegisterPayload(operand.reg, operand.payload);
++        convertInt32ToDouble(operand.payload, operand.result);
++        jump().linkTo(operand.converted, this);
++    }
++}
++
++// Dividing by a power of two is the same as multiplying by its reciprocal, and that takes 5 cycles instead of 35.
++static bool isDivisionByPowerOfTwo(OpcodeID opcodeID, int32_t right)
++{
++    return opcodeID == op_div && right > 0 && hasOneBitSet(right);
++}
++
++template<typename Op>
++void JIT::emitDoubleArithmetic(const JSInstruction* currentInstruction, In place)
++{
++    auto bytecode = currentInstruction->as<Op>();
++    if constexpr (Op::opcodeID == op_add)
++        addDouble(fpRegT0, fpRegT1, fpRegT0);
++    else if constexpr (Op::opcodeID == op_sub)
++        subDouble(fpRegT0, fpRegT1, fpRegT0);
++    else if constexpr (Op::opcodeID == op_mul)
++        mulDouble(fpRegT0, fpRegT1, fpRegT0);
++    else {
++        static_assert(Op::opcodeID == op_div);
++        if (isDivisionByPowerOfTwo(op_div, numberOperand(bytecode.m_rhs).int32))
++            mulDouble(fpRegT0, fpRegT1, fpRegT0);
++        else
++            divDouble(fpRegT0, fpRegT1, fpRegT0);
++    }
++    emitDoubleResult(bytecode.m_dst, fpRegT0, place);
++}
++
++template<typename Op> static constexpr auto arithmeticOperation()
++{
++    if constexpr (Op::opcodeID == op_add)
++        return operationValueAdd;
++    else if constexpr (Op::opcodeID == op_sub)
++        return operationValueSub;
++    else
++        return operationValueMul;
++}
++
++template<typename Op>
++void JIT::emitArithmetic(const JSInstruction* currentInstruction)
++{
++    constexpr GPRReg globalObjectGPR = globalObjectOfOperationGPR;
++    constexpr JSValueRegs leftRegs = firstOperandRegs;
++    constexpr JSValueRegs rightRegs = secondOperandRegs;
++    constexpr JSValueRegs resultRegs = returnValueJSR;
++    constexpr GPRReg result = resultRegs.payloadGPR();
++
++    auto bytecode = currentInstruction->as<Op>();
++    NumberOperand left = numberOperand(bytecode.m_lhs);
++    NumberOperand right = numberOperand(bytecode.m_rhs);
++
++    if (!haveNumberLanes(bytecode)) {
++        if constexpr (Op::opcodeID == op_div)
++            JITSlowPathCall(this, slow_path_div).call();
++        else {
++            emitGetVirtualRegister(bytecode.m_lhs, leftRegs);
++            emitGetVirtualRegister(bytecode.m_rhs, rightRegs);
++            loadGlobalObject(globalObjectGPR);
++            callOperationWithResult(arithmeticOperation<Op>(), resultRegs, globalObjectGPR, leftRegs, rightRegs);
++            emitPutVirtualRegisterAndKeep(bytecode.m_dst, resultRegs);
++        }
++        return;
++    }
++
++    emitNumberLanes(left, right, leftRegs, rightRegs, [&](GPRReg rightGPR) {
++        GPRReg leftGPR = leftRegs.payloadGPR();
++        if constexpr (Op::opcodeID == op_add) {
++            if (left.isInt32() || right.isInt32())
++                addSlowCase(branchAdd32(Overflow, left.isInt32() ? rightGPR : leftGPR, TrustedImm32(left.isInt32() ? left.int32 : right.int32), result));
++            else
++                addSlowCase(branchAdd32(Overflow, leftGPR, rightGPR, result));
++        } else if constexpr (Op::opcodeID == op_sub) {
++            if (right.isInt32())
++                addSlowCase(branchSub32(Overflow, leftGPR, TrustedImm32(right.int32), result));
++            else {
++                if (left.isInt32())
++                    move(TrustedImm32(left.int32), leftGPR);
++                addSlowCase(branchSub32(Overflow, leftGPR, rightGPR, result));
++            }
++        } else if constexpr (Op::opcodeID == op_mul) {
++            if (left.isInt32() || right.isInt32()) {
++                int32_t constant = left.isInt32() ? left.int32 : right.int32;
++                addSlowCase(branchMul32(Overflow, left.isInt32() ? rightGPR : leftGPR, TrustedImm32(constant), result));
++                if (constant <= 0)
++                    addSlowCase(branchTest32(Zero, result)); // It may be -0.
++            } else {
++                addSlowCase(branchMul32(Overflow, leftGPR, rightGPR, result));
++                Jump notZero = branchTest32(NonZero, result);
++                or32(leftGPR, rightGPR, result);
++                addSlowCase(branchTest32(Signed, result)); // -0
++                move(TrustedImm32(0), result);
++                notZero.link(this);
++            }
++        } else {
++            static_assert(Op::opcodeID == op_div);
++            // Whole quotients of whole numbers; the double lane does the rest.
++            if (right.isInt32() && right.int32 <= 0)
++                addSlowCase(jump());
++            else if (right.isInt32() && hasOneBitSet(right.int32)) {
++                if (right.int32 != 1)
++                    addSlowCase(branchTest32(NonZero, leftGPR, TrustedImm32(right.int32 - 1)));
++                rshift32(leftGPR, TrustedImm32(getLSBSet(right.int32)), result);
++            } else {
++                if (left.isInt32())
++                    move(TrustedImm32(left.int32), leftGPR);
++                if (right.isInt32())
++                    move(TrustedImm32(right.int32), rightGPR);
++                else
++                    addSlowCase(branch32(LessThanOrEqual, rightGPR, TrustedImm32(0)));
++                m_assembler.divw(result, leftGPR, rightGPR);
++                m_assembler.mullw(resultRegs.tagGPR(), result, rightGPR);
++                addSlowCase(branch32(NotEqual, resultRegs.tagGPR(), leftGPR));
++            }
++        }
++        boxInt32(result, resultRegs);
++        emitPutVirtualRegisterAndKeep(bytecode.m_dst, resultRegs);
++    }, [&](In place) {
++        emitDoubleArithmetic<Op>(currentInstruction, place);
++    });
++}
++
++template<typename Op>
++void JIT::emitArithmeticSlow(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
++{
++    constexpr GPRReg globalObjectGPR = globalObjectOfOperationGPR;
++    constexpr JSValueRegs leftRegs = firstOperandRegs;
++    constexpr JSValueRegs rightRegs = secondOperandRegs;
++
++    auto bytecode = currentInstruction->as<Op>();
++    NumberOperand left = numberOperand(bytecode.m_lhs);
++    NumberOperand right = numberOperand(bytecode.m_rhs);
++    JumpList notNumbers;
++
++    if (isDivisionByPowerOfTwo(Op::opcodeID, right.int32))
++        right.asDouble = &negativePowersOfTwo[getLSBSet(right.int32)];
++    emitDoubleLane(left, right, leftRegs, rightRegs, iter, [&](In place) {
++        emitDoubleArithmetic<Op>(currentInstruction, place);
++    }, notNumbers);
++
++    notNumbers.link(this);
++    if constexpr (Op::opcodeID == op_div)
++        JITSlowPathCall(this, slow_path_div).call();
++    else {
++        emitGetVirtualRegisterFromMemory(bytecode.m_lhs, leftRegs);
++        emitGetVirtualRegisterFromMemory(bytecode.m_rhs, rightRegs);
++        loadGlobalObject(globalObjectGPR);
++        callOperationWithResult(arithmeticOperation<Op>(), returnValueJSR, globalObjectGPR, leftRegs, rightRegs);
++        emitPutVirtualRegister(bytecode.m_dst, returnValueJSR);
++    }
++}
++
++template<typename Op>
++void JIT::emitIncrementSlow(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter, SlowPathFunction slowPath)
++{
++    auto bytecode = currentInstruction->as<Op>();
++    constexpr int32_t increment = Op::opcodeID == op_inc ? 1 : -1;
++    NumberOperand left { bytecode.m_srcDst, NumberOperand::Variable };
++    NumberOperand right { VirtualRegister(), NumberOperand::Int32, increment, &intsAsDoubles[increment - firstIntAsDouble] };
++    JumpList notNumbers;
++    emitDoubleLane(left, right, jsRegT10, jsRegT32, iter, [&](In place) {
++        addDouble(fpRegT0, fpRegT1, fpRegT0);
++        emitDoubleResult(bytecode.m_srcDst, fpRegT0, place);
++    }, notNumbers);
++    notNumbers.link(this);
++    JITSlowPathCall(this, slowPath).call();
++}
++
++template<typename Op>
++void JIT::emitBitOpSlow(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter, SlowPathFunction slowPath)
++{
++    auto bytecode = currentInstruction->as<Op>();
++    linkAllSlowCases(iter);
++    if (haveNumberLanes(bytecode)) {
++        constexpr JSValueRegs leftRegs = jsRegT10;
++        constexpr JSValueRegs rightRegs = jsRegT32;
++        NumberOperand left = numberOperand(bytecode.m_lhs);
++        NumberOperand right = numberOperand(bytecode.m_rhs);
++        DoubleEntries entries = m_doubleEntries.take(m_bytecodeIndex.offset());
++        JumpList fail;
++        JumpList ready;
++
++        auto toInt32 = [&](const NumberOperand& operand, JSValueRegs regs) {
++            if (!operand.isVariable())
++                return;
++            Jump isInt32 = branchIfInt32(regs.tagGPR());
++            fail.append(branchIfNotDoubleKnownNotInt32(regs));
++            loadDouble(addressFor(operand.reg), fpRegT0);
++            emitDoubleToInt32(fpRegT0, regs.payloadGPR(), fail);
++            isInt32.link(this);
++        };
++        auto other = [&](const NumberOperand& operand, JSValueRegs regs) {
++            if (operand.isVariable())
++                emitGetVirtualRegisterFromMemory(operand.reg, regs);
++            toInt32(operand, regs);
++        };
++
++        toInt32(left, leftRegs);
++        toInt32(right, rightRegs);
++        if (!entries.left.empty()) {
++            ready.append(jump());
++            entries.left.link(this);
++            emitDoubleToInt32(fpRegT0, leftRegs.payloadGPR(), fail);
++            other(right, rightRegs);
++        }
++        if (!entries.right.empty()) {
++            ready.append(jump());
++            entries.right.link(this);
++            emitDoubleToInt32(fpRegT0, rightRegs.payloadGPR(), fail);
++            other(left, leftRegs);
++        }
++        ready.link(this);
++
++        GPRReg result = leftRegs.payloadGPR();
++        if (left.isInt32())
++            move(TrustedImm32(left.int32), result);
++        auto operate = [&](auto rightOperand) {
++            if constexpr (Op::opcodeID == op_bitand)
++                and32(rightOperand, result);
++            else if constexpr (Op::opcodeID == op_bitor)
++                or32(rightOperand, result);
++            else if constexpr (Op::opcodeID == op_bitxor)
++                xor32(rightOperand, result);
++            else if constexpr (Op::opcodeID == op_lshift)
++                lshift32(rightOperand, result);
++            else if constexpr (Op::opcodeID == op_rshift)
++                rshift32(rightOperand, result);
++            else {
++                static_assert(Op::opcodeID == op_urshift);
++                urshift32(rightOperand, result);
++            }
++        };
++        constexpr bool isShift = Op::opcodeID == op_lshift || Op::opcodeID == op_rshift || Op::opcodeID == op_urshift;
++        if (right.isInt32())
++            operate(TrustedImm32(isShift ? right.int32 & 31 : right.int32));
++        else
++            operate(rightRegs.payloadGPR());
++        boxInt32(result, leftRegs);
++        emitPutVirtualRegister(bytecode.m_dst, leftRegs);
++        emitJumpSlowToHot(jump(), currentInstruction->size());
++        fail.link(this);
++    }
++    JITSlowPathCall(this, slowPath).call();
++}
++
++void JIT::emitSlow_op_inc(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitIncrementSlow<OpInc>(currentInstruction, iter, slow_path_inc); }
++void JIT::emitSlow_op_dec(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitIncrementSlow<OpDec>(currentInstruction, iter, slow_path_dec); }
++void JIT::emitSlow_op_div(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitArithmeticSlow<OpDiv>(currentInstruction, iter); }
++void JIT::emitSlow_op_bitand(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitBitOpSlow<OpBitand>(currentInstruction, iter, slow_path_bitand); }
++void JIT::emitSlow_op_bitor(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitBitOpSlow<OpBitor>(currentInstruction, iter, slow_path_bitor); }
++void JIT::emitSlow_op_bitxor(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitBitOpSlow<OpBitxor>(currentInstruction, iter, slow_path_bitxor); }
++void JIT::emitSlow_op_lshift(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitBitOpSlow<OpLshift>(currentInstruction, iter, slow_path_lshift); }
++void JIT::emitSlow_op_rshift(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitBitOpSlow<OpRshift>(currentInstruction, iter, slow_path_rshift); }
++void JIT::emitSlow_op_urshift(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter) { emitBitOpSlow<OpUrshift>(currentInstruction, iter, slow_path_urshift); }
++
++void JIT::emitSlow_op_bitnot(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
++{
++    auto bytecode = currentInstruction->as<OpBitnot>();
++    linkAllSlowCases(iter);
++    DoubleEntries entries = m_doubleEntries.take(m_bytecodeIndex.offset());
++    JumpList fail;
++    if (bytecode.m_operand.isConstant())
++        fail.append(jump());
++    else {
++        fail.append(branchIfNotDoubleKnownNotInt32(jsRegT10));
++        loadDouble(addressFor(bytecode.m_operand), fpRegT0);
++    }
++    entries.left.link(this);
++    emitDoubleToInt32(fpRegT0, jsRegT10.payloadGPR(), fail);
++    not32(jsRegT10.payloadGPR());
++    boxInt32(jsRegT10.payloadGPR(), jsRegT10);
++    emitPutVirtualRegister(bytecode.m_dst, jsRegT10);
++    emitJumpSlowToHot(jump(), currentInstruction->size());
++    fail.link(this);
++    JITSlowPathCall(this, slow_path_bitnot).call();
++}
++
++void JIT::emitSlow_op_unsigned(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
++{
++    auto bytecode = currentInstruction->as<OpUnsigned>();
++    linkSlowCase(iter); // Not an int32.
++    JITSlowPathCall(this, slow_path_unsigned).call();
++    emitJumpSlowToHot(jump(), currentInstruction->size());
++    linkSlowCase(iter); // 2^31 or more.
++    convertUInt32ToDouble(jsRegT10.payloadGPR(), fpRegT0);
++    emitDoubleResult(bytecode.m_dst, fpRegT0, In::SlowCases);
++}
++
++static constexpr MacroAssembler::DoubleCondition doubleCondition(OpcodeID opcodeID)
++{
++    switch (opcodeID) {
++    case op_less:
++    case op_jless:
++        return MacroAssembler::DoubleLessThanAndOrdered;
++    case op_lesseq:
++    case op_jlesseq:
++        return MacroAssembler::DoubleLessThanOrEqualAndOrdered;
++    case op_greater:
++    case op_jgreater:
++        return MacroAssembler::DoubleGreaterThanAndOrdered;
++    case op_greatereq:
++    case op_jgreatereq:
++        return MacroAssembler::DoubleGreaterThanOrEqualAndOrdered;
++    case op_jnless:
++        return MacroAssembler::DoubleGreaterThanOrEqualOrUnordered;
++    case op_jnlesseq:
++        return MacroAssembler::DoubleGreaterThanOrUnordered;
++    case op_jngreater:
++        return MacroAssembler::DoubleLessThanOrEqualOrUnordered;
++    case op_jngreatereq:
++        return MacroAssembler::DoubleLessThanOrUnordered;
++    default:
++        RELEASE_ASSERT_NOT_REACHED();
++    }
++}
++
++template<typename Op>
++void JIT::emitDoubleCompare(const JSInstruction* currentInstruction, In place)
++{
++    auto bytecode = currentInstruction->as<Op>();
++    if constexpr (Op::opcodeID == op_less || Op::opcodeID == op_lesseq || Op::opcodeID == op_greater || Op::opcodeID == op_greatereq) {
++        compareDouble(doubleCondition(Op::opcodeID), fpRegT0, fpRegT1, regT0);
++        boxBoolean(regT0, jsRegT10);
++        emitPutVirtualRegister(bytecode.m_dst, jsRegT10);
++    } else {
++        unsigned target = jumpTarget(currentInstruction, bytecode.m_targetLabel);
++        Jump isTrue = branchDouble(doubleCondition(Op::opcodeID), fpRegT0, fpRegT1);
++        if (place == In::SlowCases)
++            emitJumpSlowToHot(isTrue, target);
++        else
++            addJump(isTrue, target);
++    }
++    if (place == In::SlowCases)
++        emitJumpSlowToHot(jump(), currentInstruction->size());
++}
++
++template<typename Op, typename EmitCompareFunctor>
++void JIT::emitCompareLanes(const JSInstruction* currentInstruction, RelationalCondition condition, const EmitCompareFunctor& emitCompare)
++{
++    auto bytecode = currentInstruction->as<Op>();
++    NumberOperand left = numberOperand(bytecode.m_lhs);
++    NumberOperand right = numberOperand(bytecode.m_rhs);
++    emitNumberLanes(left, right, jsRegT10, jsRegT32, [&](GPRReg rightGPR) {
++        if (left.isInt32())
++            emitCompare(commute(condition), jsRegT32, TrustedImm32(left.int32));
++        else if (right.isInt32())
++            emitCompare(condition, jsRegT10, TrustedImm32(right.int32));
++        else
++            emitCompare(condition, jsRegT10, rightGPR);
++    }, [&](In place) {
++        emitDoubleCompare<Op>(currentInstruction, place);
++    });
++}
++
++template<typename Op, typename SlowOperation, typename HandleReturnValueGPRFunctor>
++void JIT::emitCompareLanesSlow(const JSInstruction* currentInstruction, SlowOperation operation, Vector<SlowCaseEntry>::iterator& iter, const HandleReturnValueGPRFunctor& handleReturnValueGPR)
++{
++    constexpr GPRReg globalObjectGPR = globalObjectOfOperationGPR;
++    constexpr JSValueRegs leftRegs = firstOperandRegs;
++    constexpr JSValueRegs rightRegs = secondOperandRegs;
++    auto bytecode = currentInstruction->as<Op>();
++    JumpList notNumbers;
++    emitDoubleLane(numberOperand(bytecode.m_lhs), numberOperand(bytecode.m_rhs), jsRegT10, jsRegT32, iter, [&](In place) {
++        emitDoubleCompare<Op>(currentInstruction, place);
++    }, notNumbers);
++    notNumbers.link(this);
++    emitGetVirtualRegisterFromMemory(bytecode.m_lhs, leftRegs);
++    emitGetVirtualRegisterFromMemory(bytecode.m_rhs, rightRegs);
++    loadGlobalObject(globalObjectGPR);
++    callOperation(operation, globalObjectGPR, leftRegs, rightRegs);
++    handleReturnValueGPR();
++}
++
++#endif // CPU(PPC)
++
+ void JIT::emit_op_less(const JSInstruction* currentInstruction)
+ {
+     emit_compare<OpLess>(currentInstruction, LessThan);
+@@ -194,7 +934,7 @@ void JIT::emit_op_unsigned(const JSInstruction* currentInstruction)
+     emitJumpSlowCaseIfNotInt(jsRegT10);
+     addSlowCase(branch32(LessThan, jsRegT10.payloadGPR(), TrustedImm32(0)));
+     boxInt32(jsRegT10.payloadGPR(), jsRegT10);
+-    emitPutVirtualRegister(result, jsRegT10);
++    emitPutVirtualRegisterAndKeep(result, jsRegT10);
+ }
+ 
+ template<typename Op>
+@@ -210,6 +950,12 @@ void JIT::emit_compare(const JSInstruction* instruction, RelationalCondition con
+         boxBoolean(left, leftJSR);
+         emitPutVirtualRegister(dst, leftJSR);
+     };
++#if CPU(PPC)
++    if (haveNumberLanes(bytecode)) {
++        emitCompareLanes<Op>(instruction, condition, emitCompare);
++        return;
++    }
++#endif
+     emit_compareImpl(op1, op2, condition, emitCompare);
+ }
+ 
+@@ -223,6 +969,12 @@ void JIT::emit_compareAndJump(const JSInstruction* instruction, RelationalCondit
+     auto emitCompareAndJump = [&](RelationalCondition cond, JSValueRegs leftJSR, auto right) {
+         addJump(branch32(cond, leftJSR.payloadGPR(), right), target);
+     };
++#if CPU(PPC)
++    if (haveNumberLanes(bytecode)) {
++        emitCompareLanes<Op>(instruction, condition, emitCompareAndJump);
++        return;
++    }
++#endif
+     emit_compareImpl(op1, op2, condition, emitCompareAndJump);
+ }
+ 
+@@ -348,6 +1100,12 @@ void JIT::emit_compareSlow(const JSInstruction* instruction, DoubleCondition con
+         boxBoolean(regT0, jsRegT10);
+         emitPutVirtualRegister(dst, jsRegT10);
+     };
++#if CPU(PPC)
++    if (haveNumberLanes(bytecode)) {
++        emitCompareLanesSlow<Op>(instruction, operation, iter, handleReturnValueGPR);
++        return;
++    }
++#endif
+     emit_compareSlowImpl(op1, op2, instruction->size(), operation, iter, handleReturnValueGPR, emitDoubleCompare);
+ }
+ 
+@@ -364,6 +1122,12 @@ void JIT::emit_compareAndJumpSlow(const JSInstruction* instruction, DoubleCondit
+     auto emitCompareAndJump = [&](FPRReg left, FPRReg right) {
+         emitJumpSlowToHot(branchDouble(condition, left, right), target);
+     };
++#if CPU(PPC)
++    if (haveNumberLanes(bytecode)) {
++        emitCompareLanesSlow<Op>(instruction, operation, iter, handleReturnValueGPR);
++        return;
++    }
++#endif
+     emit_compareSlowImpl(op1, op2, instruction->size(), operation, iter, handleReturnValueGPR, emitCompareAndJump);
+ }
+ 
+@@ -456,9 +1220,16 @@ void JIT::emit_op_inc(const JSInstruction* currentInstruction)
+ 
+     emitGetVirtualRegister(srcDst, jsRegT10);
+     emitJumpSlowCaseIfNotInt(jsRegT10);
++#if CPU(PPC)
++    // The slow case wants the operand as it was.
++    addSlowCase(branchAdd32(Overflow, jsRegT10.payloadGPR(), TrustedImm32(1), jsRegT32.payloadGPR()));
++    boxInt32(jsRegT32.payloadGPR(), jsRegT32);
++    emitPutVirtualRegisterAndKeep(srcDst, jsRegT32);
++#else
+     addSlowCase(branchAdd32(Overflow, TrustedImm32(1), jsRegT10.payloadGPR()));
+     boxInt32(jsRegT10.payloadGPR(), jsRegT10);
+-    emitPutVirtualRegister(srcDst, jsRegT10);
++    emitPutVirtualRegisterAndKeep(srcDst, jsRegT10);
++#endif
+ }
+ 
+ void JIT::emit_op_dec(const JSInstruction* currentInstruction)
+@@ -468,9 +1239,16 @@ void JIT::emit_op_dec(const JSInstruction* currentInstruction)
+ 
+     emitGetVirtualRegister(srcDst, jsRegT10);
+     emitJumpSlowCaseIfNotInt(jsRegT10);
++#if CPU(PPC)
++    // The slow case wants the operand as it was.
++    addSlowCase(branchSub32(Overflow, jsRegT10.payloadGPR(), TrustedImm32(1), jsRegT32.payloadGPR()));
++    boxInt32(jsRegT32.payloadGPR(), jsRegT32);
++    emitPutVirtualRegisterAndKeep(srcDst, jsRegT32);
++#else
+     addSlowCase(branchSub32(Overflow, TrustedImm32(1), jsRegT10.payloadGPR()));
+     boxInt32(jsRegT10.payloadGPR(), jsRegT10);
+-    emitPutVirtualRegister(srcDst, jsRegT10);
++    emitPutVirtualRegisterAndKeep(srcDst, jsRegT10);
++#endif
+ }
+ 
+ /* ------------------------------ BEGIN: OP_MOD ------------------------------ */
+@@ -518,6 +1296,38 @@ void JIT::emitSlow_op_mod(const JSInstruction*, Vector<SlowCaseEntry>::iterator&
+     slowPathCall.call();
+ }
+ 
++#elif CPU(PPC)
++
++void JIT::emit_op_mod(const JSInstruction* currentInstruction)
++{
++    auto bytecode = currentInstruction->as<OpMod>();
++    constexpr GPRReg left = jsRegT10.payloadGPR();
++    constexpr GPRReg right = jsRegT32.payloadGPR();
++    emitGetVirtualRegister(bytecode.m_lhs, jsRegT10);
++    emitGetVirtualRegister(bytecode.m_rhs, jsRegT32);
++    emitJumpSlowCaseIfNotInt(jsRegT10);
++    addSlowCase(branch32(LessThan, left, TrustedImm32(0)));
++    if (isOperandConstantInt(bytecode.m_rhs) && getOperandConstantInt(bytecode.m_rhs) > 0 && hasOneBitSet(getOperandConstantInt(bytecode.m_rhs)))
++        and32(TrustedImm32(getOperandConstantInt(bytecode.m_rhs) - 1), left);
++    else {
++        emitJumpSlowCaseIfNotInt(jsRegT32);
++        addSlowCase(branch32(LessThanOrEqual, right, TrustedImm32(0)));
++        m_assembler.divw(jsRegT10.tagGPR(), left, right);
++        m_assembler.mullw(jsRegT10.tagGPR(), jsRegT10.tagGPR(), right);
++        m_assembler.subf(left, jsRegT10.tagGPR(), left);
++    }
++    boxInt32(left, jsRegT10);
++    emitPutVirtualRegisterAndKeep(bytecode.m_dst, jsRegT10);
++}
++
++void JIT::emitSlow_op_mod(const JSInstruction*, Vector<SlowCaseEntry>::iterator& iter)
++{
++    linkAllSlowCases(iter);
++
++    JITSlowPathCall slowPathCall(this, slow_path_mod);
++    slowPathCall.call();
++}
++
+ #else // CPU(X86_64)
+ 
+ void JIT::emit_op_mod(const JSInstruction*)
+@@ -591,20 +1401,55 @@ void JIT::emitSlow_op_pow(const JSInstruction*, Vector<SlowCaseEntry>::iterator&
+ 
+ void JIT::emit_op_negate(const JSInstruction* currentInstruction)
+ {
+-    UnaryArithProfile* arithProfile = &m_unlinkedCodeBlock->unaryArithProfile(currentInstruction->as<OpNegate>().m_profileIndex);
++#if CPU(PPC)
++    auto bytecode = currentInstruction->as<OpNegate>();
++    emitGetVirtualRegister(bytecode.m_operand, jsRegT10);
++    addSlowCase(branchIfNotInt32(jsRegT10));
++    addSlowCase(branchTest32(Zero, jsRegT10.payloadGPR(), TrustedImm32(0x7fffffff))); // -0, or 2^31
++    neg32(jsRegT10.payloadGPR());
++    emitPutVirtualRegisterAndKeep(bytecode.m_dst, jsRegT10);
++#else
++    UnaryArithProfile* arithProfile = recordedProfile(&m_unlinkedCodeBlock->unaryArithProfile(currentInstruction->as<OpNegate>().m_profileIndex));
+     JITNegIC* negateIC = m_mathICs.addJITNegIC(arithProfile);
+     m_instructionToMathIC.add(currentInstruction, negateIC);
+     // FIXME: it would be better to call those operationValueNegate, since the operand can be a BigInt
+     emitMathICFast<OpNegate>(negateIC, currentInstruction, operationArithNegateProfiled, operationArithNegate);
++#endif
+ }
+ 
+ void JIT::emitSlow_op_negate(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    auto bytecode = currentInstruction->as<OpNegate>();
++    DoubleEntries entries = m_doubleEntries.take(m_bytecodeIndex.offset());
++    constexpr GPRReg globalObjectGPR = globalObjectOfOperationGPR;
++    constexpr JSValueRegs operandRegs = firstOperandRegs;
++    linkSlowCase(iter); // Not an int32.
++    Jump notNumber = branchIfNotDoubleKnownNotInt32(jsRegT10);
++    if (bytecode.m_operand.isConstant())
++        moveIntsToDouble(jsRegT10.payloadGPR(), jsRegT10.tagGPR(), fpRegT0);
++    else
++        loadDouble(addressFor(bytecode.m_operand), fpRegT0);
++    entries.left.link(this);
++    Label negate = label();
++    negateDouble(fpRegT0, fpRegT0);
++    emitDoubleResult(bytecode.m_dst, fpRegT0, In::SlowCases);
++    linkSlowCase(iter); // 0 or -2^31
++    convertInt32ToDouble(jsRegT10.payloadGPR(), fpRegT0);
++    jump().linkTo(negate, this);
++    notNumber.link(this);
++    emitGetVirtualRegisterFromMemory(bytecode.m_operand, operandRegs);
++    loadGlobalObject(globalObjectGPR);
++    // FIXME: it would be better to call operationValueNegate, since the operand can be a BigInt
++    callOperationWithResult(operationArithNegate, returnValueJSR, globalObjectGPR, operandRegs);
++    emitPutVirtualRegister(bytecode.m_dst, returnValueJSR);
++#else
+     linkAllSlowCases(iter);
+ 
+     JITNegIC* negIC = std::bit_cast<JITNegIC*>(m_instructionToMathIC.get(currentInstruction));
+     // FIXME: it would be better to call those operationValueNegate, since the operand can be a BigInt
+     emitMathICSlow<OpNegate>(negIC, currentInstruction, operationArithNegateProfiledOptimize, operationArithNegateProfiled, operationArithNegateOptimize);
++#endif
+ }
+ 
+ template<typename Op, typename SnippetGenerator>
+@@ -646,7 +1491,7 @@ void JIT::emitBitBinaryOpFastPath(const JSInstruction* currentInstruction)
+ 
+     ASSERT(gen.didEmitFastPath());
+     gen.endJumpList().link(this);
+-    emitPutVirtualRegister(result, resultRegs);
++    emitPutVirtualRegisterAndKeep(result, resultRegs);
+ 
+     addSlowCase(gen.slowPathJumpList());
+ }
+@@ -664,7 +1509,7 @@ void JIT::emit_op_bitnot(const JSInstruction* currentInstruction)
+ #if USE(JSVALUE64)
+     boxInt32(jsRegT10.payloadGPR(), jsRegT10);
+ #endif
+-    emitPutVirtualRegister(result, jsRegT10);
++    emitPutVirtualRegisterAndKeep(result, jsRegT10);
+ }
+ 
+ void JIT::emit_op_bitand(const JSInstruction* currentInstruction)
+@@ -721,7 +1566,7 @@ void JIT::emitRightShiftFastPath(const JSInstruction* currentInstruction, JITRig
+ 
+     ASSERT(gen.didEmitFastPath());
+     gen.endJumpList().link(this);
+-    emitPutVirtualRegister(result, resultRegs);
++    emitPutVirtualRegisterAndKeep(result, resultRegs);
+ 
+     addSlowCase(gen.slowPathJumpList());
+ }
+@@ -738,18 +1583,26 @@ void JIT::emit_op_urshift(const JSInstruction* currentInstruction)
+ 
+ void JIT::emit_op_add(const JSInstruction* currentInstruction)
+ {
+-    BinaryArithProfile* arithProfile = &m_unlinkedCodeBlock->binaryArithProfile(currentInstruction->as<OpAdd>().m_profileIndex);
++#if CPU(PPC)
++    emitArithmetic<OpAdd>(currentInstruction);
++#else
++    BinaryArithProfile* arithProfile = recordedProfile(&m_unlinkedCodeBlock->binaryArithProfile(currentInstruction->as<OpAdd>().m_profileIndex));
+     JITAddIC* addIC = m_mathICs.addJITAddIC(arithProfile);
+     m_instructionToMathIC.add(currentInstruction, addIC);
+     emitMathICFast<OpAdd>(addIC, currentInstruction, operationValueAddProfiled, operationValueAdd);
++#endif
+ }
+ 
+ void JIT::emitSlow_op_add(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    emitArithmeticSlow<OpAdd>(currentInstruction, iter);
++#else
+     linkAllSlowCases(iter);
+ 
+     JITAddIC* addIC = std::bit_cast<JITAddIC*>(m_instructionToMathIC.get(currentInstruction));
+     emitMathICSlow<OpAdd>(addIC, currentInstruction, operationValueAddProfiledOptimize, operationValueAddProfiled, operationValueAddOptimize);
++#endif
+ }
+ 
+ template <typename Op, typename Generator, typename ProfiledFunction, typename NonProfiledFunction>
+@@ -795,7 +1648,7 @@ void JIT::emitMathICFast(JITUnaryMathIC<Generator>* mathIC, const JSInstruction*
+     });
+ #endif
+ 
+-    emitPutVirtualRegister(result, resultRegs);
++    emitPutVirtualRegisterAndKeep(result, resultRegs);
+ }
+ 
+ template <typename Op, typename Generator, typename ProfiledFunction, typename NonProfiledFunction>
+@@ -862,7 +1715,7 @@ void JIT::emitMathICFast(JITBinaryMathIC<Generator>* mathIC, const JSInstruction
+     });
+ #endif
+ 
+-    emitPutVirtualRegister(result, resultRegs);
++    emitPutVirtualRegisterAndKeep(result, resultRegs);
+ }
+ 
+ template <typename Op, typename Generator, typename ProfiledRepatchFunction, typename ProfiledFunction, typename RepatchFunction>
+@@ -971,6 +1824,9 @@ void JIT::emitMathICSlow(JITBinaryMathIC<Generator>* mathIC, const JSInstruction
+ 
+ void JIT::emit_op_div(const JSInstruction* currentInstruction)
+ {
++#if CPU(PPC)
++    emitArithmetic<OpDiv>(currentInstruction);
++#else
+     auto bytecode = currentInstruction->as<OpDiv>();
+     VirtualRegister result = bytecode.m_dst;
+     VirtualRegister op1 = bytecode.m_lhs;
+@@ -1025,38 +1881,55 @@ void JIT::emit_op_div(const JSInstruction* currentInstruction)
+         JITSlowPathCall slowPathCall(this, slow_path_div);
+         slowPathCall.call();
+     }
++#endif
+ }
+ 
+ void JIT::emit_op_mul(const JSInstruction* currentInstruction)
+ {
+-    BinaryArithProfile* arithProfile = &m_unlinkedCodeBlock->binaryArithProfile(currentInstruction->as<OpMul>().m_profileIndex);
++#if CPU(PPC)
++    emitArithmetic<OpMul>(currentInstruction);
++#else
++    BinaryArithProfile* arithProfile = recordedProfile(&m_unlinkedCodeBlock->binaryArithProfile(currentInstruction->as<OpMul>().m_profileIndex));
+     JITMulIC* mulIC = m_mathICs.addJITMulIC(arithProfile);
+     m_instructionToMathIC.add(currentInstruction, mulIC);
+     emitMathICFast<OpMul>(mulIC, currentInstruction, operationValueMulProfiled, operationValueMul);
++#endif
+ }
+ 
+ void JIT::emitSlow_op_mul(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    emitArithmeticSlow<OpMul>(currentInstruction, iter);
++#else
+     linkAllSlowCases(iter);
+ 
+     JITMulIC* mulIC = std::bit_cast<JITMulIC*>(m_instructionToMathIC.get(currentInstruction));
+     emitMathICSlow<OpMul>(mulIC, currentInstruction, operationValueMulProfiledOptimize, operationValueMulProfiled, operationValueMulOptimize);
++#endif
+ }
+ 
+ void JIT::emit_op_sub(const JSInstruction* currentInstruction)
+ {
+-    BinaryArithProfile* arithProfile = &m_unlinkedCodeBlock->binaryArithProfile(currentInstruction->as<OpSub>().m_profileIndex);
++#if CPU(PPC)
++    emitArithmetic<OpSub>(currentInstruction);
++#else
++    BinaryArithProfile* arithProfile = recordedProfile(&m_unlinkedCodeBlock->binaryArithProfile(currentInstruction->as<OpSub>().m_profileIndex));
+     JITSubIC* subIC = m_mathICs.addJITSubIC(arithProfile);
+     m_instructionToMathIC.add(currentInstruction, subIC);
+     emitMathICFast<OpSub>(subIC, currentInstruction, operationValueSubProfiled, operationValueSub);
++#endif
+ }
+ 
+ void JIT::emitSlow_op_sub(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    emitArithmeticSlow<OpSub>(currentInstruction, iter);
++#else
+     linkAllSlowCases(iter);
+ 
+     JITSubIC* subIC = std::bit_cast<JITSubIC*>(m_instructionToMathIC.get(currentInstruction));
+     emitMathICSlow<OpSub>(subIC, currentInstruction, operationValueSubProfiledOptimize, operationValueSubProfiled, operationValueSubOptimize);
++#endif
+ }
+ 
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/jit/JITCall.cpp b/Source/JavaScriptCore/jit/JITCall.cpp
+index 7949469..e6f6d4e 100644
+--- a/Source/JavaScriptCore/jit/JITCall.cpp
++++ b/Source/JavaScriptCore/jit/JITCall.cpp
+@@ -58,7 +58,11 @@ template<typename Op>
+ void JIT::emitPutCallResult(const Op& bytecode)
+ {
+     emitValueProfilingSite(bytecode, returnValueJSR);
+-    emitPutVirtualRegister(destinationFor(bytecode, m_bytecodeIndex.checkpoint()).virtualRegister(), returnValueJSR);
++    VirtualRegister destination = destinationFor(bytecode, m_bytecodeIndex.checkpoint()).virtualRegister();
++    if constexpr (std::is_same_v<Op, OpCall>)
++        emitPutVirtualRegisterAndKeep(destination, returnValueJSR);
++    else
++        emitPutVirtualRegister(destination, returnValueJSR);
+ }
+ 
+ template<typename Op>
+diff --git a/Source/JavaScriptCore/jit/JITInlines.h b/Source/JavaScriptCore/jit/JITInlines.h
+index 9800d1e..37f82d5 100644
+--- a/Source/JavaScriptCore/jit/JITInlines.h
++++ b/Source/JavaScriptCore/jit/JITInlines.h
+@@ -362,6 +362,15 @@ ALWAYS_INLINE double JIT::getOperandConstantDouble(VirtualRegister src)
+ #endif
+ 
+ ALWAYS_INLINE void JIT::emitGetVirtualRegister(VirtualRegister src, JSValueRegs dst)
++{
++#if CPU(PPC)
++    if (emitGetKept(src, dst))
++        return;
++#endif
++    emitGetVirtualRegisterFromMemory(src, dst);
++}
++
++ALWAYS_INLINE void JIT::emitGetVirtualRegisterFromMemory(VirtualRegister src, JSValueRegs dst)
+ {
+     ASSERT(m_bytecodeIndex); // This method should only be called during hot/cold path generation, so that m_bytecodeIndex is set.
+     if (src.isConstant()) {
+@@ -379,6 +388,18 @@ ALWAYS_INLINE void JIT::emitPutVirtualRegister(VirtualRegister dst, JSValueRegs
+     storeValue(from, addressFor(dst));
+ }
+ 
++// Only as the very last thing a bytecode's fast path does, with nothing linked behind it.
++ALWAYS_INLINE void JIT::emitPutVirtualRegisterAndKeep(VirtualRegister dst, JSValueRegs from)
++{
++    emitPutVirtualRegister(dst, from);
++#if CPU(PPC)
++    m_keptOperand = dst;
++    m_keptRegs = from;
++    m_keptEnd = m_assembler.codeSize();
++    m_keptGets.shrink(0);
++#endif
++}
++
+ ALWAYS_INLINE void JIT::emitGetVirtualRegisterPayload(VirtualRegister src, RegisterID dst)
+ {
+ #if USE(JSVALUE64)
+diff --git a/Source/JavaScriptCore/jit/JITOpcodes.cpp b/Source/JavaScriptCore/jit/JITOpcodes.cpp
+index 96f6bf1..a488a18 100644
+--- a/Source/JavaScriptCore/jit/JITOpcodes.cpp
++++ b/Source/JavaScriptCore/jit/JITOpcodes.cpp
+@@ -63,8 +63,8 @@ void JIT::emit_op_mov(const JSInstruction* currentInstruction)
+         return;
+     }
+ 
+-    loadValue(addressFor(src), jsRegT10);
+-    storeValue(jsRegT10, addressFor(dst));
++    emitGetVirtualRegister(src, jsRegT10);
++    emitPutVirtualRegisterAndKeep(dst, jsRegT10);
+ }
+ 
+ void JIT::emit_op_end(const JSInstruction* currentInstruction)
+diff --git a/Source/JavaScriptCore/jit/JITPropertyAccess.cpp b/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
+index 7b6917e..96e504d 100644
+--- a/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
++++ b/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
+@@ -46,6 +46,97 @@
+ 
+ namespace JSC {
+ 
++#if CPU(PPC)
++// shapeGPR: 0 afterwards if it was Int32Shape.
++static CCallHelpers::Jump branchIfNotInt32OrContiguousShape(CCallHelpers& jit, GPRReg shapeGPR)
++{
++    static_assert(Int32Shape == 4 && ContiguousShape == 8);
++    jit.sub32(CCallHelpers::TrustedImm32(Int32Shape), shapeGPR);
++    return jit.branchTest32(CCallHelpers::NonZero, shapeGPR, CCallHelpers::TrustedImm32(0xfffb));
++}
++#endif
++
++#if CPU(PPC)
++// Property access on a G4 (G4 Linux). The inline cache's dispatch is two loads and a jump through the count register, which this processor
++// doesn't predict, and it needs the stub info's address: all of that is among the slow cases, and the fast path is short.
++
++CCallHelpers::Address JIT::structureStubInfoAddress(StructureStubInfoIndex index, ptrdiff_t offset)
++{
++    return Address(GPRInfo::jitDataRegister, static_cast<int32_t>(offset) - static_cast<int32_t>((index.m_index + 1) * sizeof(StructureStubInfo)));
++}
++
++// A property of an object whose structure the inline cache knows. One slow case.
++void JIT::emitCachedPropertyLoad(StructureStubInfoIndex index, GPRReg base, GPRReg scratch1, GPRReg scratch2, JSValueRegs result, CacheType cacheType)
++{
++    ASSERT(noOverlap(base, scratch1, scratch2));
++    load32(Address(base, JSCell::structureIDOffset()), scratch1);
++    load32(structureStubInfoAddress(index, StructureStubInfo::offsetOfInlineAccessBaseStructureID()), scratch2);
++    addSlowCase(branch32(NotEqual, scratch1, scratch2));
++    load32(structureStubInfoAddress(index, StructureStubInfo::offsetOfByIdSelfOffset()), scratch1);
++    if (cacheType == CacheType::GetByIdPrototype) {
++        loadPtr(structureStubInfoAddress(index, StructureStubInfo::offsetOfInlineHolder()), scratch2);
++        base = scratch2;
++    } else
++        ASSERT(cacheType == CacheType::GetByIdSelf);
++    loadProperty(base, scratch1, result);
++}
++
++void JIT::emitDoublePropertyStore(FPRReg value, GPRReg base, GPRReg offset, GPRReg scratch)
++{
++    ASSERT(noOverlap(base, offset, scratch));
++    Jump isOutOfLine = branch32(GreaterThanOrEqual, offset, TrustedImm32(firstOutOfLineOffset));
++    lshift32(TrustedImm32(3), offset);
++    add32(base, offset);
++    storeDouble(value, Address(offset, JSObject::offsetOfInlineStorage()));
++    emitJumpSlowToHot(jump(), m_unlinkedCodeBlock->instructionAt(m_bytecodeIndex)->size());
++    isOutOfLine.link(this);
++    loadPtr(Address(base, JSObject::butterflyOffset()), scratch);
++    lshift32(TrustedImm32(3), offset);
++    sub32(offset, scratch);
++    storeDouble(value, Address(scratch, (firstOutOfLineOffset - 2) * sizeof(EncodedJSValue)));
++    emitJumpSlowToHot(jump(), m_unlinkedCodeBlock->instructionAt(m_bytecodeIndex)->size());
++}
++
++// Of a store that can't have changed the owner's structure: only a cell matters to the collector. The call is the last slow case.
++void JIT::emitWriteBarrierOfFastPath(JSValueRegs value, GPRReg owner, GPRReg scratch)
++{
++    ASSERT(noOverlap(owner, scratch));
++    Jump valueNotCell = branchIfNotCell(value);
++    addSlowCase(barrierBranch(vm(), owner, scratch, true));
++    valueNotCell.link(this);
++}
++
++void JIT::emitWriteBarrierOfFastPathSlow(Vector<SlowCaseEntry>::iterator& iter, GPRReg owner)
++{
++    linkSlowCase(iter);
++    callOperationNoExceptionCheck(operationWriteBarrierSlowPath, TrustedImmPtr(&vm()), owner);
++}
++
++void JIT::emitDispatch(JITInlineCacheGenerator& gen, GPRReg stubInfoGPR)
++{
++    ASSERT(!Options::useHandlerIC());
++    gen.m_start = label();
++    loadPtr(Address(stubInfoGPR, StructureStubInfo::offsetOfHandler()), scratchRegister());
++    farJump(Address(scratchRegister(), InlineCacheHandler::offsetOfCallTarget()), JITStubRoutinePtrTag);
++    gen.m_done = label();
++    resetSP();
++}
++
++// Falls in from what goes to the inline cache, and falls out of its slow path; what the inline cache did itself goes on at the fast path's resume point.
++void JIT::emitDispatchAndSlowPath(JITInlineCacheGenerator& gen, StructureStubInfoIndex index, GPRReg stubInfoGPR, JumpList& notCell, const ScopedLambda<void()>& loadProfile)
++{
++    loadProfile();
++    loadStructureStubInfo(index, stubInfoGPR);
++    emitDispatch(gen, stubInfoGPR);
++    jump().linkTo(fastPathResumePoint(), this);
++    notCell.link(this);
++    loadProfile();
++    loadStructureStubInfo(index, stubInfoGPR);
++    gen.reportBaselineDataICSlowPathBegin(label());
++    nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
++}
++#endif
++
+ void JIT::emit_op_get_by_val(const JSInstruction* currentInstruction)
+ {
+     auto bytecode = currentInstruction->as<OpGetByVal>();
+@@ -63,6 +154,43 @@ void JIT::emit_op_get_by_val(const JSInstruction* currentInstruction)
+     emitGetVirtualRegister(base, baseJSR);
+     emitGetVirtualRegister(property, propertyJSR);
+ 
++#if CPU(PPC)
++    // Elements of arrays of integers and of anything, here. Holes, doubles and all else are slow cases, with base and property untouched.
++    if (!property.isConstant() || isOperandConstantInt(property)) {
++        constexpr GPRReg shapeGPR = scratch1GPR;
++        constexpr GPRReg butterflyGPR = stubInfoGPR;
++        constexpr GPRReg lengthGPR = profileGPR;
++        static_assert(noOverlap(baseJSR, propertyJSR, shapeGPR, butterflyGPR, lengthGPR, GPRInfo::metadataTableRegister, GPRInfo::jitDataRegister));
++        static_assert(noOverlap(resultJSR, shapeGPR, butterflyGPR, lengthGPR));
++        auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
++        m_stubsOfSlowCases.append(stubInfoIndex);
++        JITGetByValGenerator gen(
++            nullptr, stubInfo, JITType::BaselineJIT, CodeOrigin(m_bytecodeIndex), CallSiteIndex(m_bytecodeIndex), AccessType::GetByVal, RegisterSetBuilder::stubUnavailableRegisters(),
++            baseJSR, propertyJSR, resultJSR, profileGPR, stubInfoGPR);
++        if (isOperandConstantInt(property))
++            stubInfo->propertyIsInt32 = true;
++        m_getByVals.append(gen);
++
++        addSlowCase(branchIfNotCell(baseJSR));
++        load8(Address(baseJSR.payloadGPR(), JSCell::indexingTypeAndMiscOffset()), shapeGPR);
++        and32(TrustedImm32(IndexingShapeMask), shapeGPR);
++        addSlowCase(branchIfNotInt32OrContiguousShape(*this, shapeGPR));
++        if (!isOperandConstantInt(property))
++            addSlowCase(branchIfNotInt32(propertyJSR));
++        loadPtr(Address(baseJSR.payloadGPR(), JSObject::butterflyOffset()), butterflyGPR);
++        load32(Address(butterflyGPR, Butterfly::offsetOfPublicLength()), lengthGPR);
++        addSlowCase(branch32(AboveOrEqual, propertyJSR.payloadGPR(), lengthGPR));
++        getEffectiveAddress(BaseIndex(butterflyGPR, propertyJSR.payloadGPR(), TimesEight), butterflyGPR);
++        load32(Address(butterflyGPR, TagOffset), shapeGPR);
++        addSlowCase(branchIfEmpty(shapeGPR));
++        load32(Address(butterflyGPR, PayloadOffset), resultJSR.payloadGPR());
++        move(shapeGPR, resultJSR.tagGPR());
++        setFastPathResumePoint();
++        emitPutVirtualRegisterAndKeep(dst, resultJSR);
++        return;
++    }
++#endif
++
+     auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
+     loadStructureStubInfo(stubInfoIndex, stubInfoGPR);
+     materializePointerIntoMetadata(bytecode, OpGetByVal::Metadata::offsetOfArrayProfile(), profileGPR);
+@@ -84,7 +212,7 @@ void JIT::emit_op_get_by_val(const JSInstruction* currentInstruction)
+     resetSP(); // We might OSR exit here, so we need to conservatively reset SP
+     setFastPathResumePoint();
+     emitValueProfilingSite(bytecode, resultJSR);
+-    emitPutVirtualRegister(dst, resultJSR);
++    emitPutVirtualRegisterAndKeep(dst, resultJSR);
+ }
+ 
+ template<typename OpcodeType>
+@@ -100,6 +228,43 @@ void JIT::generateGetByValSlowCase(const OpcodeType&, Vector<SlowCaseEntry>::ite
+ 
+ void JIT::emitSlow_op_get_by_val(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    auto bytecode = currentInstruction->as<OpGetByVal>();
++    if (!bytecode.m_property.isConstant() || isOperandConstantInt(bytecode.m_property)) {
++        using BaselineJITRegisters::GetByVal::baseJSR;
++        using BaselineJITRegisters::GetByVal::propertyJSR;
++        using BaselineJITRegisters::GetByVal::stubInfoGPR;
++        using BaselineJITRegisters::GetByVal::profileGPR;
++        using BaselineJITRegisters::GetByVal::scratch1GPR;
++        constexpr GPRReg shapeGPR = scratch1GPR;
++        constexpr GPRReg butterflyGPR = stubInfoGPR;
++        constexpr GPRReg lengthGPR = profileGPR;
++
++        JumpList notCell;
++        JumpList dispatch;
++        notCell.append((iter++)->from);
++        Jump otherShape = (iter++)->from;
++        while (hasAnySlowCases(iter))
++            dispatch.append((iter++)->from);
++
++        otherShape.link(this);
++        dispatch.append(branch32(NotEqual, shapeGPR, TrustedImm32(DoubleShape - Int32Shape)));
++        if (!isOperandConstantInt(bytecode.m_property))
++            dispatch.append(branchIfNotInt32(propertyJSR));
++        loadPtr(Address(baseJSR.payloadGPR(), JSObject::butterflyOffset()), butterflyGPR);
++        load32(Address(butterflyGPR, Butterfly::offsetOfPublicLength()), lengthGPR);
++        dispatch.append(branch32(AboveOrEqual, propertyJSR.payloadGPR(), lengthGPR));
++        loadDouble(BaseIndex(butterflyGPR, propertyJSR.payloadGPR(), TimesEight), fpRegT0);
++        dispatch.append(branchIfNaN(fpRegT0));
++        emitDoubleResult(bytecode.m_dst, fpRegT0, In::SlowCases);
++
++        dispatch.link(this);
++        emitDispatchAndSlowPath(m_getByVals[m_getByValIndex++], m_stubsOfSlowCases[m_stubsOfSlowCasesUsed++], stubInfoGPR, notCell, scopedLambda<void()>([&] {
++            materializePointerIntoMetadata(bytecode, OpGetByVal::Metadata::offsetOfArrayProfile(), profileGPR);
++        }));
++        return;
++    }
++#endif
+     generateGetByValSlowCase(currentInstruction->as<OpGetByVal>(), iter);
+ }
+ 
+@@ -223,6 +388,142 @@ void JIT::emitSlow_op_check_private_brand(const JSInstruction*, Vector<SlowCaseE
+     nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
+ }
+ 
++#if CPU(PPC)
++// A store under the length of a writable array of integers or of anything, as the interpreter does it. All eight argument registers are taken, and
++// scratch1GPR is the metadata table's: base's tag gives its place, once it's known.
++template<typename Op>
++void JIT::emitPutByValFast(const JSInstruction* currentInstruction)
++{
++    using BaselineJITRegisters::PutByVal::baseJSR;
++    using BaselineJITRegisters::PutByVal::propertyJSR;
++    using BaselineJITRegisters::PutByVal::valueJSR;
++    constexpr GPRReg shapeGPR = baseJSR.tagGPR();
++    constexpr GPRReg butterflyGPR = BaselineJITRegisters::PutByVal::stubInfoGPR;
++    constexpr GPRReg lengthGPR = BaselineJITRegisters::PutByVal::profileGPR;
++    static_assert(noOverlap(baseJSR, propertyJSR, valueJSR, butterflyGPR, lengthGPR, GPRInfo::metadataTableRegister, GPRInfo::jitDataRegister));
++
++    auto bytecode = currentInstruction->as<Op>();
++    emitGetVirtualRegister(bytecode.m_base, baseJSR);
++    emitGetVirtualRegister(bytecode.m_property, propertyJSR);
++    emitGetVirtualRegister(bytecode.m_value, valueJSR);
++
++    addSlowCase(branchIfNotCell(baseJSR));
++    load8(Address(baseJSR.payloadGPR(), JSCell::indexingTypeAndMiscOffset()), shapeGPR);
++    and32(TrustedImm32(IndexingShapeAndWritabilityMask), shapeGPR);
++    addSlowCase(branchIfNotInt32OrContiguousShape(*this, shapeGPR));
++    if (!isOperandConstantInt(bytecode.m_property))
++        addSlowCase(branchIfNotInt32(propertyJSR));
++    loadPtr(Address(baseJSR.payloadGPR(), JSObject::butterflyOffset()), butterflyGPR);
++    load32(Address(butterflyGPR, Butterfly::offsetOfPublicLength()), lengthGPR);
++    addSlowCase(branch32(AboveOrEqual, propertyJSR.payloadGPR(), lengthGPR));
++    Jump isInt32 = branchIfInt32(valueJSR);
++    addSlowCase(branchTest32(Zero, shapeGPR));
++    isInt32.link(this);
++    storeValue(valueJSR, BaseIndex(butterflyGPR, propertyJSR.payloadGPR(), TimesEight));
++    emitWriteBarrierOfFastPath(valueJSR, baseJSR.payloadGPR(), butterflyGPR);
++}
++
++template<typename Op>
++void JIT::emitPutByValSlow(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
++{
++    using BaselineJITRegisters::PutByVal::baseJSR;
++    using BaselineJITRegisters::PutByVal::propertyJSR;
++    using BaselineJITRegisters::PutByVal::valueJSR;
++    using BaselineJITRegisters::PutByVal::profileGPR;
++    using BaselineJITRegisters::PutByVal::stubInfoGPR;
++    constexpr GPRReg shapeGPR = baseJSR.tagGPR();
++    constexpr GPRReg butterflyGPR = stubInfoGPR;
++    constexpr GPRReg lengthGPR = profileGPR;
++
++    auto bytecode = currentInstruction->as<Op>();
++    VirtualRegister property = bytecode.m_property;
++    NumberOperand value = numberOperand(bytecode.m_value);
++    auto next = [&] {
++        emitJumpSlowToHot(jump(), currentInstruction->size());
++    };
++
++    JumpList notCell;
++    JumpList dispatch;
++    notCell.append((iter++)->from);
++    Jump otherShape = (iter++)->from;
++    unsigned dispatched = isOperandConstantInt(property) ? 2 : 3;
++    for (unsigned i = 0; i < dispatched; ++i)
++        dispatch.append((iter++)->from);
++    emitWriteBarrierOfFastPathSlow(iter, baseJSR.payloadGPR());
++    next();
++
++    // What a double lane has just made, into an array of doubles or of anything: no words, and no write barrier.
++    DoubleEntries entries = m_doubleEntries.take(m_bytecodeIndex.offset());
++    if (!entries.value.empty()) {
++        entries.value.link(this);
++        JumpList load;
++        emitGetVirtualRegisterFromMemory(bytecode.m_base, baseJSR);
++        emitGetVirtualRegisterFromMemory(property, propertyJSR);
++        load.append(branchIfNotCell(baseJSR));
++        if (!isOperandConstantInt(property))
++            load.append(branchIfNotInt32(propertyJSR));
++        load8(Address(baseJSR.payloadGPR(), JSCell::indexingTypeAndMiscOffset()), shapeGPR);
++        and32(TrustedImm32(IndexingShapeAndWritabilityMask), shapeGPR);
++        Jump isContiguous = branch32(Equal, shapeGPR, TrustedImm32(ContiguousShape));
++        load.append(branch32(NotEqual, shapeGPR, TrustedImm32(DoubleShape)));
++        load.append(branchIfNaN(fpRegT0)); // That's a hole there.
++        isContiguous.link(this);
++        loadPtr(Address(baseJSR.payloadGPR(), JSObject::butterflyOffset()), butterflyGPR);
++        load32(Address(butterflyGPR, Butterfly::offsetOfPublicLength()), lengthGPR);
++        load.append(branch32(AboveOrEqual, propertyJSR.payloadGPR(), lengthGPR));
++        storeDouble(fpRegT0, BaseIndex(butterflyGPR, propertyJSR.payloadGPR(), TimesEight));
++        next();
++        load.link(this);
++        emitGetVirtualRegisterFromMemory(bytecode.m_base, baseJSR);
++        emitGetVirtualRegisterFromMemory(bytecode.m_value, valueJSR);
++        notCell.append(branchIfNotCell(baseJSR));
++        dispatch.append(jump());
++    }
++
++    otherShape.link(this);
++    if (value.kind != NumberOperand::Other) {
++        dispatch.append(branch32(NotEqual, shapeGPR, TrustedImm32(DoubleShape - Int32Shape)));
++        if (!isOperandConstantInt(property))
++            dispatch.append(branchIfNotInt32(propertyJSR));
++        loadPtr(Address(baseJSR.payloadGPR(), JSObject::butterflyOffset()), butterflyGPR);
++        load32(Address(butterflyGPR, Butterfly::offsetOfPublicLength()), lengthGPR);
++        dispatch.append(branch32(AboveOrEqual, propertyJSR.payloadGPR(), lengthGPR));
++        if (value.isVariable()) {
++            Jump isInt32 = branchIfInt32(valueJSR);
++            dispatch.append(branchIfNotDoubleKnownNotInt32(valueJSR));
++            loadDouble(addressFor(value.reg), fpRegT0);
++            dispatch.append(branchIfNaN(fpRegT0));
++            Label store = label();
++            storeDouble(fpRegT0, BaseIndex(butterflyGPR, propertyJSR.payloadGPR(), TimesEight));
++            next();
++            isInt32.link(this);
++            convertInt32ToDouble(valueJSR.payloadGPR(), fpRegT0);
++            jump().linkTo(store, this);
++        } else {
++            loadNumber(value, fpRegT0);
++            dispatch.append(branchIfNaN(fpRegT0));
++            storeDouble(fpRegT0, BaseIndex(butterflyGPR, propertyJSR.payloadGPR(), TimesEight));
++            next();
++        }
++    }
++
++    dispatch.link(this);
++    move(TrustedImm32(JSValue::CellTag), baseJSR.tagGPR());
++    materializePointerIntoMetadata(bytecode, Op::Metadata::offsetOfArrayProfile(), profileGPR);
++    JITPutByValGenerator& gen = m_putByVals[m_putByValIndex++];
++    StructureStubInfoIndex index = m_stubsOfSlowCases[m_stubsOfSlowCasesUsed++];
++    loadStructureStubInfo(index, stubInfoGPR);
++    emitDispatch(gen, stubInfoGPR);
++    emitWriteBarrier(bytecode.m_base, ShouldFilterBase); // The inline cache may have changed its structure.
++    next();
++    notCell.link(this);
++    materializePointerIntoMetadata(bytecode, Op::Metadata::offsetOfArrayProfile(), profileGPR);
++    loadStructureStubInfo(index, stubInfoGPR);
++    gen.reportBaselineDataICSlowPathBegin(label());
++    nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
++}
++#endif
++
+ template<typename Op>
+ void JIT::emit_op_put_by_val(const JSInstruction* currentInstruction)
+ {
+@@ -238,6 +539,24 @@ void JIT::emit_op_put_by_val(const JSInstruction* currentInstruction)
+     using BaselineJITRegisters::PutByVal::stubInfoGPR;
+     using BaselineJITRegisters::PutByVal::scratch1GPR;
+ 
++#if CPU(PPC)
++    if (!property.isConstant() || isOperandConstantInt(property)) {
++        auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
++        m_stubsOfSlowCases.append(stubInfoIndex);
++        ECMAMode ecmaMode = this->ecmaMode(bytecode);
++        bool isDirect = std::is_same_v<Op, OpPutByValDirect>;
++        m_putByVals.append(JITPutByValGenerator(
++            nullptr, stubInfo, JITType::BaselineJIT, CodeOrigin(m_bytecodeIndex), CallSiteIndex(m_bytecodeIndex),
++            isDirect ? (ecmaMode.isStrict() ? AccessType::PutByValDirectStrict : AccessType::PutByValDirectSloppy) : (ecmaMode.isStrict() ? AccessType::PutByValStrict : AccessType::PutByValSloppy),
++            RegisterSetBuilder::stubUnavailableRegisters(),
++            baseJSR, propertyJSR, valueJSR, profileGPR, stubInfoGPR));
++        if (isOperandConstantInt(property))
++            stubInfo->propertyIsInt32 = true;
++        emitPutByValFast<Op>(currentInstruction);
++        return;
++    }
++#endif
++
+     emitGetVirtualRegister(base, baseJSR);
+     emitGetVirtualRegister(property, propertyJSR);
+     emitGetVirtualRegister(value, valueJSR);
+@@ -272,7 +591,6 @@ void JIT::emit_op_put_by_val(const JSInstruction* currentInstruction)
+     // FIXME: Use UnconditionalWriteBarrier in Baseline effectively to reduce code size.
+     // https://bugs.webkit.org/show_bug.cgi?id=209395
+     emitWriteBarrier(base, ShouldFilterBase);
+-    setFastPathResumePoint();
+ }
+ 
+ template void JIT::emit_op_put_by_val<OpPutByVal>(const JSInstruction*);
+@@ -295,11 +613,25 @@ void JIT::generatePutByValSlowCase(const OpcodeType&, Vector<SlowCaseEntry>::ite
+ 
+ void JIT::emitSlow_op_put_by_val(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    auto bytecode = currentInstruction->as<OpPutByVal>();
++    if (!bytecode.m_property.isConstant() || isOperandConstantInt(bytecode.m_property)) {
++        emitPutByValSlow<OpPutByVal>(currentInstruction, iter);
++        return;
++    }
++#endif
+     generatePutByValSlowCase(currentInstruction->as<OpPutByVal>(), iter);
+ }
+ 
+ void JIT::emitSlow_op_put_by_val_direct(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
++#if CPU(PPC)
++    auto bytecode = currentInstruction->as<OpPutByValDirect>();
++    if (!bytecode.m_property.isConstant() || isOperandConstantInt(bytecode.m_property)) {
++        emitPutByValSlow<OpPutByValDirect>(currentInstruction, iter);
++        return;
++    }
++#endif
+     generatePutByValSlowCase(currentInstruction->as<OpPutByValDirect>(), iter);
+ }
+ 
+@@ -586,7 +918,7 @@ void JIT::emit_op_get_by_id_direct(const JSInstruction* currentInstruction)
+ 
+     setFastPathResumePoint();
+     emitValueProfilingSite(bytecode, resultJSR);
+-    emitPutVirtualRegister(resultVReg, resultJSR);
++    emitPutVirtualRegisterAndKeep(resultVReg, resultJSR);
+ }
+ 
+ void JIT::emitSlow_op_get_by_id_direct(const JSInstruction*, Vector<SlowCaseEntry>::iterator& iter)
+@@ -617,22 +949,31 @@ void JIT::emit_op_get_by_id(const JSInstruction* currentInstruction)
+     emitGetVirtualRegister(baseVReg, baseJSR);
+ 
+     auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
++#if !CPU(PPC)
+     loadStructureStubInfo(stubInfoIndex, stubInfoGPR);
+ 
+     emitJumpSlowCaseIfNotJSCell(baseJSR, baseVReg);
++#endif
+ 
+     JITGetByIdGenerator gen(
+         nullptr, stubInfo, JITType::BaselineJIT, CodeOrigin(m_bytecodeIndex), CallSiteIndex(m_bytecodeIndex), RegisterSetBuilder::stubUnavailableRegisters(),
+         CacheableIdentifier::createFromIdentifierOwnedByCodeBlock(m_unlinkedCodeBlock, *ident), baseJSR, resultJSR, stubInfoGPR, AccessType::GetById, cacheType);
+ 
++#if CPU(PPC)
++    using BaselineJITRegisters::GetById::scratch1GPR;
++    m_stubsOfSlowCases.append(stubInfoIndex);
++    addSlowCase(branchIfNotCell(baseJSR));
++    emitCachedPropertyLoad(stubInfoIndex, baseJSR.payloadGPR(), scratch1GPR, stubInfoGPR, resultJSR, cacheType);
++#else
+     gen.generateDataICFastPath(*this);
+     resetSP(); // We might OSR exit here, so we need to conservatively reset SP
+     addSlowCase();
++#endif
+     m_getByIds.append(gen);
+ 
+     setFastPathResumePoint();
+     emitValueProfilingSite(bytecode, resultJSR);
+-    emitPutVirtualRegister(resultVReg, resultJSR);
++    emitPutVirtualRegisterAndKeep(resultVReg, resultJSR);
+ }
+ 
+ void JIT::emit_op_get_length(const JSInstruction* currentInstruction)
+@@ -649,6 +990,21 @@ void JIT::emit_op_get_length(const JSInstruction* currentInstruction)
+ 
+     emitGetVirtualRegister(baseVReg, baseJSR);
+ 
++#if CPU(PPC)
++    auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
++    m_stubsOfSlowCases.append(stubInfoIndex);
++    m_getByIds.append(JITGetByIdGenerator(
++        nullptr, stubInfo, JITType::BaselineJIT, CodeOrigin(m_bytecodeIndex), CallSiteIndex(m_bytecodeIndex), RegisterSetBuilder::stubUnavailableRegisters(),
++        CacheableIdentifier::createFromImmortalIdentifier(ident->impl()), baseJSR, resultJSR, stubInfoGPR, AccessType::GetById, CacheType::ArrayLength));
++    addSlowCase(branchIfNotCell(baseJSR));
++    load8(Address(baseJSR.payloadGPR(), JSCell::indexingTypeAndMiscOffset()), scratch1GPR);
++    addSlowCase(branchTest32(Zero, scratch1GPR, TrustedImm32(IsArray)));
++    addSlowCase(branchTest32(Zero, scratch1GPR, TrustedImm32(IndexingShapeMask)));
++    loadPtr(Address(baseJSR.payloadGPR(), JSObject::butterflyOffset()), scratch1GPR);
++    load32(Address(scratch1GPR, ArrayStorage::lengthOffset()), scratch1GPR);
++    addSlowCase(branch32(LessThan, scratch1GPR, TrustedImm32(0)));
++    boxInt32(scratch1GPR, resultJSR);
++#else
+     auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
+     loadStructureStubInfo(stubInfoIndex, stubInfoGPR);
+ 
+@@ -666,27 +1022,43 @@ void JIT::emit_op_get_length(const JSInstruction* currentInstruction)
+     addSlowCase();
+     m_getByIds.append(gen);
+ 
++#endif
++
+     setFastPathResumePoint();
+     emitValueProfilingSite(bytecode, resultJSR);
+-    emitPutVirtualRegister(resultVReg, resultJSR);
++    emitPutVirtualRegisterAndKeep(resultVReg, resultJSR);
+ }
+ 
+ void JIT::emitSlow_op_get_by_id(const JSInstruction*, Vector<SlowCaseEntry>::iterator& iter)
+ {
+     ASSERT(BytecodeIndex(m_bytecodeIndex.offset()) == m_bytecodeIndex);
+     JITGetByIdGenerator& gen = m_getByIds[m_getByIdIndex++];
++#if CPU(PPC)
++    JumpList notCell;
++    notCell.append((iter++)->from);
++    linkAllSlowCases(iter);
++    emitDispatchAndSlowPath(gen, m_stubsOfSlowCases[m_stubsOfSlowCasesUsed++], BaselineJITRegisters::GetById::stubInfoGPR, notCell, scopedLambda<void()>([] { }));
++#else
+     linkAllSlowCases(iter);
+     gen.reportBaselineDataICSlowPathBegin(label());
+     nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
++#endif
+ }
+ 
+ void JIT::emitSlow_op_get_length(const JSInstruction*, Vector<SlowCaseEntry>::iterator& iter)
+ {
+     ASSERT(BytecodeIndex(m_bytecodeIndex.offset()) == m_bytecodeIndex);
+     JITGetByIdGenerator& gen = m_getByIds[m_getByIdIndex++];
++#if CPU(PPC)
++    JumpList notCell;
++    notCell.append((iter++)->from);
++    linkAllSlowCases(iter);
++    emitDispatchAndSlowPath(gen, m_stubsOfSlowCases[m_stubsOfSlowCasesUsed++], BaselineJITRegisters::GetById::stubInfoGPR, notCell, scopedLambda<void()>([] { }));
++#else
+     linkAllSlowCases(iter);
+     gen.reportBaselineDataICSlowPathBegin(label());
+     nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
++#endif
+ }
+ 
+ void JIT::emit_op_get_by_id_with_this(const JSInstruction* currentInstruction)
+@@ -756,15 +1128,28 @@ void JIT::emit_op_put_by_id(const JSInstruction* currentInstruction)
+     emitGetVirtualRegister(valueVReg, valueJSR);
+ 
+     auto [ stubInfo, stubInfoIndex ] = addUnlinkedStructureStubInfo();
++#if !CPU(PPC)
+     loadStructureStubInfo(stubInfoIndex, stubInfoGPR);
+ 
+     emitJumpSlowCaseIfNotJSCell(baseJSR, baseVReg);
++#endif
+ 
+     JITPutByIdGenerator gen(
+         nullptr, stubInfo, JITType::BaselineJIT, CodeOrigin(m_bytecodeIndex), CallSiteIndex(m_bytecodeIndex), RegisterSetBuilder::stubUnavailableRegisters(),
+         CacheableIdentifier::createFromIdentifierOwnedByCodeBlock(m_unlinkedCodeBlock, *ident),
+         baseJSR, valueJSR, stubInfoGPR, scratch1GPR, direct ? (ecmaMode.isStrict() ? AccessType::PutByIdDirectStrict : AccessType::PutByIdDirectSloppy) : (ecmaMode.isStrict() ? AccessType::PutByIdStrict : AccessType::PutByIdSloppy));
+ 
++#if CPU(PPC)
++    m_putByIds.append(gen);
++    m_stubsOfSlowCases.append(stubInfoIndex);
++    addSlowCase(branchIfNotCell(baseJSR));
++    load32(Address(baseJSR.payloadGPR(), JSCell::structureIDOffset()), scratch1GPR);
++    load32(structureStubInfoAddress(stubInfoIndex, StructureStubInfo::offsetOfInlineAccessBaseStructureID()), stubInfoGPR);
++    addSlowCase(branch32(NotEqual, scratch1GPR, stubInfoGPR));
++    load32(structureStubInfoAddress(stubInfoIndex, StructureStubInfo::offsetOfByIdSelfOffset()), scratch1GPR);
++    storeProperty(valueJSR, baseJSR.payloadGPR(), scratch1GPR, stubInfoGPR);
++    emitWriteBarrierOfFastPath(valueJSR, baseJSR.payloadGPR(), scratch1GPR);
++#else
+     gen.generateDataICFastPath(*this);
+     resetSP(); // We might OSR exit here, so we need to conservatively reset SP
+     addSlowCase();
+@@ -774,15 +1159,61 @@ void JIT::emit_op_put_by_id(const JSInstruction* currentInstruction)
+     // FIXME: Use UnconditionalWriteBarrier in Baseline effectively to reduce code size.
+     // https://bugs.webkit.org/show_bug.cgi?id=209395
+     emitWriteBarrier(baseVReg, ShouldFilterBase);
++#endif
+ }
+ 
+-void JIT::emitSlow_op_put_by_id(const JSInstruction*, Vector<SlowCaseEntry>::iterator& iter)
++void JIT::emitSlow_op_put_by_id(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
+     ASSERT(BytecodeIndex(m_bytecodeIndex.offset()) == m_bytecodeIndex);
+     JITPutByIdGenerator& gen = m_putByIds[m_putByIdIndex++];
++#if CPU(PPC)
++    using BaselineJITRegisters::PutById::baseJSR;
++    using BaselineJITRegisters::PutById::valueJSR;
++    using BaselineJITRegisters::PutById::stubInfoGPR;
++    using BaselineJITRegisters::PutById::scratch1GPR;
++    auto bytecode = currentInstruction->as<OpPutById>();
++    StructureStubInfoIndex index = m_stubsOfSlowCases[m_stubsOfSlowCasesUsed++];
++    JumpList notCell;
++    JumpList dispatch;
++    notCell.append((iter++)->from);
++    dispatch.append((iter++)->from);
++    emitWriteBarrierOfFastPathSlow(iter, baseJSR.payloadGPR());
++    emitJumpSlowToHot(jump(), currentInstruction->size());
++
++    // What a double lane has just made: no words, and no write barrier.
++    DoubleEntries entries = m_doubleEntries.take(m_bytecodeIndex.offset());
++    if (!entries.value.empty()) {
++        entries.value.link(this);
++        emitGetVirtualRegisterFromMemory(bytecode.m_base, baseJSR);
++        Jump baseNotCell = branchIfNotCell(baseJSR);
++        load32(Address(baseJSR.payloadGPR(), JSCell::structureIDOffset()), scratch1GPR);
++        load32(structureStubInfoAddress(index, StructureStubInfo::offsetOfInlineAccessBaseStructureID()), stubInfoGPR);
++        Jump otherStructure = branch32(NotEqual, scratch1GPR, stubInfoGPR);
++        load32(structureStubInfoAddress(index, StructureStubInfo::offsetOfByIdSelfOffset()), scratch1GPR);
++        emitDoublePropertyStore(fpRegT0, baseJSR.payloadGPR(), scratch1GPR, stubInfoGPR);
++        baseNotCell.link(this);
++        emitGetVirtualRegisterFromMemory(bytecode.m_value, valueJSR);
++        notCell.append(jump());
++        otherStructure.link(this);
++        emitGetVirtualRegisterFromMemory(bytecode.m_value, valueJSR);
++        dispatch.append(jump());
++    }
++
++    dispatch.link(this);
++    loadStructureStubInfo(index, stubInfoGPR);
++    emitDispatch(gen, stubInfoGPR);
++    emitWriteBarrier(bytecode.m_base, ShouldFilterBase); // The inline cache may have changed its structure.
++    emitJumpSlowToHot(jump(), currentInstruction->size());
++    notCell.link(this);
++    loadStructureStubInfo(index, stubInfoGPR);
++    gen.reportBaselineDataICSlowPathBegin(label());
++    nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
++#else
++    UNUSED_PARAM(currentInstruction);
+     linkAllSlowCases(iter);
+     gen.reportBaselineDataICSlowPathBegin(label());
+     nearCallThunk(CodeLocationLabel { InlineCacheCompiler::generateSlowPathCode(vm(), gen.accessType()).retaggedCode<NoPtrTag>() });
++#endif
+ }
+ 
+ void JIT::emit_op_in_by_id(const JSInstruction* currentInstruction)
+@@ -1343,7 +1774,7 @@ void JIT::emit_op_get_from_scope(const JSInstruction* currentInstruction)
+ 
+     setFastPathResumePoint();
+     emitValueProfilingSite(bytecode, returnValueJSR);
+-    emitPutVirtualRegister(dst, returnValueJSR);
++    emitPutVirtualRegisterAndKeep(dst, returnValueJSR);
+ }
+ 
+ void JIT::emitSlow_op_get_from_scope(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)

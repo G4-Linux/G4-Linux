@@ -118,9 +118,11 @@ Tools: overlay/.shchk/jsperf (not published).
 0168         doubles loaded from where they are, not through two stores; no cror. 0.955 of the time.
 0169         put_by_val works out its metadata's address only where it's used (measured with 0170).
 0170         a scaled index kept in r0 for longer, shifts for multiplications. With 0169: 0.990 of the time.
-0171         the Baseline JIT for 32-bit PowerPC. OFF by default: JSC_useBaselineJIT=true turns it on,
+0171-0172    the Baseline JIT for 32-bit PowerPC. OFF by default: JSC_useBaselineJIT=true turns it on,
              JSC_useJIT=false (lockdown, Browser's menu) turns off every JIT. No package has been built
-             with it yet. What the JIT needs to give the interpreter's results.
+             with them yet.
+0171         what the JIT needs to give the interpreter's results.
+0172         what makes it fast. Not measured on a G4 yet.
 0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.
