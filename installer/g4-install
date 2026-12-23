@@ -837,8 +837,8 @@ bootloader() {
 	GRUB_TOP_LEVEL="/boot/vmlinux-$(/usr/libexec/g4linux/g4-kernel-flavour --newest 2>/dev/null || true)"
 	EOF
 	# The disk's name in the Mac's startup picker (hold Option at the chime):
-	# "G4 Linux 2026.12" rather than GRUB's distributor name and version.
-	local label=(--bootloader-id="G4 Linux" --product-version="$(. "$T/etc/os-release" && echo "$VERSION_ID")")
+	# "G4 Linux 27" (os-release's VERSION, not 2027) rather than GRUB's distributor name and version.
+	local label=(--bootloader-id="G4 Linux" --product-version="$(. "$T/etc/os-release" && echo "${VERSION:-$VERSION_ID}")")
 	# GRUB does not set the firmware's boot-device itself: its name for the disk is
 	# wrong on these Macs (".../ata-6@d/@0:2,\\BootX"). That is done below.
 	chroot "$T" grub-install "${label[@]}" --no-nvram --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1 ||

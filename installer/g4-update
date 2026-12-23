@@ -53,6 +53,7 @@ MADE_FILE=/var/lib/g4linux/update-made     # when the newest update.json seen wa
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Software Update: %s\n' "$*" >&2; exit 1; }
 current() { ( . /etc/os-release 2>/dev/null; echo "${VERSION_ID:-0}" ); }
+shown() { ( . /etc/os-release 2>/dev/null; echo "${VERSION:-${VERSION_ID:-0}}" ); }   # (27, as people know it, not 2027)
 # Package updates between CDs: the same version, a higher revision (update.json's).
 REVISION_FILE=/etc/g4linux/revision
 revision() { cat "$REVISION_FILE" 2>/dev/null || echo 0; }
@@ -86,7 +87,7 @@ own_index() {
 			sum=$(python3 "$LIBEXEC/g4-update-pick" "$file" --index "$at")
 	fi
 	if [ "$(id -u)" = 0 ]; then
-		"$LIBEXEC/g4-index" use "$at" "$sum" "G4 Linux $(current)" || return 1
+		"$LIBEXEC/g4-index" use "$at" "$sum" "G4 Linux $(shown)" || return 1
 		say "$(sed -n 's/^sync-uri = file:\/\///p' /etc/portage/binrepos.conf/g4linux.conf)/Packages"
 	else
 		local mine="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux"
@@ -140,7 +141,7 @@ status() {
 			*) printf 'state=error\n' ;;
 		esac
 	fi
-	printf 'this=%s\nfree=%s\n' "$(. /etc/os-release; echo "${VERSION:-$VERSION_ID}")" "$(df -PB1 / | awk 'NR == 2 { print $4 }')"
+	printf 'this=%s\nfree=%s\n' "$(shown)" "$(df -PB1 / | awk 'NR == 2 { print $4 }')"
 	# A year's release under way: its own keys, as major_*.
 	[ -x "$MAJOR" ] && "$MAJOR" status 2>/dev/null | while IFS='=' read -r k v; do printf 'major_%s=%s\n' "$k" "$(esc "$v")"; done
 	return $code
@@ -243,7 +244,7 @@ done
 # 2. Where the packages are (the checked list), and that each must carry G4 Linux's
 #    signature. (Not Gentoo's own server: it has them for any PowerPC, under a key that is
 #    refused here.)
-"$LIBEXEC/g4-index" use "$U_BINHOST" "$U_INDEX" "G4 Linux $U_VERSION" || fail "not updating."
+"$LIBEXEC/g4-index" use "$U_BINHOST" "$U_INDEX" "G4 Linux $U_SHOWN" || fail "not updating."
 rm -f /etc/portage/binrepos.conf/gentoo.conf
 
 # 3. This Mac's kernel (one processor, or the dual Power Macs': g4-kernel-flavour), its
@@ -271,7 +272,7 @@ rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
 
 # Which package update this machine now has.
 mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"
-now="$( . /etc/os-release 2>/dev/null; echo "${VERSION:-${VERSION_ID:-0}}" )"    # (27, as people know it, not 2027)
+now="$(shown)"
 say "" "G4 Linux is now $now."
 # A restart only if this update brought a kernel (not one an earlier run did, already started).
 newest="$(comm -13 <(printf '%s\n' "$before") <(kernels) | tail -n 1)"
