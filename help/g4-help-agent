@@ -208,6 +208,10 @@ def request(method, path, body=None, secret=None, raw=None, binary=False):
             if e.code in (403, 404) and secret:
                 raise Gone(e.code) from e
             raise
+        except http.client.HTTPException as e:      # (an answer that broke off in the middle)
+            if isinstance(e, OSError):
+                raise
+            raise urllib.error.URLError(e) from e
         return got if binary else json.loads(got or b"{}")
     code, reason, hdrs, got = LINK.send(method, url, data, headers)
     if code >= 300:
@@ -419,6 +423,7 @@ class Agent:
         signal.set_wakeup_fd(w)
         busy, failures, sid, lost = 0.0, 0, self.s["id"], 0.0
         shown, shown_at = None, 0.0      # what the state file last said, and when
+        gone = 0                         # "no such session", how often in a row
         state(status="connecting", error="", running="")
         try:
             while not (self.ending or self.leaving) and time.time() < self.s["expires"]:
@@ -426,9 +431,16 @@ class Agent:
                     r = self.call("GET", f"/poll?id={sid}&after={self.s['after']}")
                     if failures:
                         say(f"the website answers again, after {failures} tries and {time.time() - lost:.0f} s")
-                    failures = 0
+                    failures = gone = 0
                 except Gone:
-                    break
+                    # Once can be a network's own page, or the website changing over: a session
+                    # is over when it's said three times, over ten seconds.
+                    gone += 1
+                    if gone >= 3:
+                        say("the website says that this session is over")
+                        break
+                    self.nap(5)
+                    continue
                 except (urllib.error.URLError, OSError, ValueError) as e:
                     failures += 1
                     why = str(getattr(e, "reason", e))[:200]
