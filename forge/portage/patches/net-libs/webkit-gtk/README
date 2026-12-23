@@ -109,3 +109,7 @@ Tools: overlay/.shchk/jsperf (not published).
              end-of-line string lists, Array.prototype.join, Atomics.waitAsync, weak API values,
              paint order lists, IndexedDB keys, @page selectors, user scripts, MediaSource in
              workers, Permissions-Policy parsing, accessibility. None has a CVE yet.
+0167-0170    JavaScriptCore only, put after the backports because they came later and need nothing of them:
+             the interpreter on PowerPC.
+0167         the next instruction's handler looked up at a handler's start. 12" PowerBook, 33 tests: 0.878
+             of the time. The four together: 0.832 (0.825 to 0.839), 29 of 33 tests faster, none slower.

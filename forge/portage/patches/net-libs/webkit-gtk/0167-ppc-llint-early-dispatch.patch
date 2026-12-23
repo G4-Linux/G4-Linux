@@ -1,0 +1,345 @@
+JavaScriptCore: on PowerPC, look up the next instruction's handler at a handler's start.
+
+A handler ended by adding its length to PC, loading the next opcode, scaling it, loading the
+handler's address, mtctr and bctr, each step waiting for the one before. A G4 can't predict a bctr:
+it stops fetching until the count register is known. The length is fixed and neither bytecode nor
+opcode map changes, so the lookup now runs at the start, beside the handler's first loads; the end
+is two additions and bctr.
+
+It's a pass over the lowered text (ppcScheduleDispatch in ppc.rb), only for ends that every path
+reaches without a call, another use of the count register, or a change of PC, PB or the opcode map.
+Other ends keep the whole sequence with the opcode loaded relative to the old PC. op_check_tdz,
+traps and op_loop_hint get a dispatch of their own on the slow way, so that the usual way stays
+clean; after the write barrier's call the count register is set up again.
+
+On a PowerBook G4: 0.878 of the time over 33 tests, 8 rounds (95%: 0.865 to 0.891), 26 of them
+faster outside their spread, none slower. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+index cf26d57..d40dbb9 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -2669,8 +2669,12 @@ preOp(dec, OpDec,
+ 
+ 
+ llintOp(op_loop_hint, OpLoopHint, macro (unused, unused, dispatch)
+-    checkSwitchToJITForLoop()
+-    dispatch()
++    if PPC
++        checkSwitchToJITForLoopAndDispatch(dispatch)
++    else
++        checkSwitchToJITForLoop()
++        dispatch()
++    end
+ end)
+ 
+ 
+@@ -2684,7 +2688,12 @@ macro checkTraps(dispatch)
+     dispatch()
+ .handleTraps:
+     callTrapHandler(.throwHandler)
+-    jmp .afterHandlingTraps
++    if PPC
++        # Not back to the usual way's dispatch: see ppcScheduleDispatch.
++        dispatch()
++    else
++        jmp .afterHandlingTraps
++    end
+ .throwHandler:
+     jmp _llint_throw_from_slow_path_trampoline
+ end
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+index 08c2ea5..0217c3c 100644
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -553,6 +553,30 @@ macro checkSwitchToJITForLoop()
+         end)
+ end
+ 
++# The same, but the way back from the slow path has a dispatch of its own, so that the usual way
++# reaches its dispatch with nothing changed since the handler's start (see ppcScheduleDispatch).
++macro checkSwitchToJITForLoopAndDispatch(dispatch)
++    checkSwitchToJIT(
++        1,
++        macro ()
++            storei PC, ArgumentCountIncludingThis + TagOffset[cfr]
++            prepareStateForCCall()
++            move cfr, a0
++            move PC, a1
++            cCall2(_llint_loop_osr)
++            btpz r0, .recover
++            move r1, sp
++
++            loadBaselineJITConstantPool()
++
++            jmp r0
++        .recover:
++            loadi ArgumentCountIncludingThis + TagOffset[cfr], PC
++            dispatch()
++        end)
++    dispatch()
++end
++
+ # loadVariable loads the value of field fieldName using macro get
+ # into register tagReg and payloadReg
+ # Clobbers: indexReg
+@@ -670,6 +694,10 @@ macro writeBarrierOnCellWithReload(cell, reloadAfterSlowPath)
+             cCall2Void(_llint_write_barrier_slow)
+             addp 8, sp
+             pop PC, PB
++            if PPC
++                # PC, PB and their sum are the handler's own again (see ppcScheduleDispatch).
++                emit "ppc_dispatch_again"
++            end
+             reloadAfterSlowPath()
+         end)
+ end
+@@ -936,6 +964,9 @@ llintOp(op_check_tdz, OpCheckTdz, macro (size, get, dispatch)
+     loadConstantOrVariableTag(size, t0, t1)
+     bineq t1, EmptyValueTag, .opNotTDZ
+     callSlowPath(_slow_path_check_tdz)
++    if PPC
++        dispatch()
++    end
+ 
+ .opNotTDZ:
+     dispatch()
+diff --git a/Source/JavaScriptCore/offlineasm/ppc.rb b/Source/JavaScriptCore/offlineasm/ppc.rb
+index 201711b..b97277b 100644
+--- a/Source/JavaScriptCore/offlineasm/ppc.rb
++++ b/Source/JavaScriptCore/offlineasm/ppc.rb
+@@ -632,6 +632,7 @@ class PPCCaptureEnd < NoChildren
+         text = $ppcBuffer.string
+         $asm.instance_variable_set(:@outp, $ppcRealOutput)
+         $ppcBuffer = nil
++        text = ppcScheduleDispatch(text)
+         $ppcRealOutput.write(ppcFixBranchRanges(text))
+     end
+ end
+@@ -663,6 +664,226 @@ class Sequence
+     end
+ end
+ 
++#
++# Early dispatch, run over the whole lowered interpreter.
++#
++# A handler ends by finding the next one: PC += n, load the opcode, scale it, load the handler's
++# address, mtctr, bctr. Each step waits for the one before, and the G4 can't predict a bctr: it
++# stops fetching until the count register is known. The length n of a handler's own instruction is
++# fixed, though, and neither the bytecode nor the opcode map ever changes, so all of it can be done
++# at the handler's start, beside its first operand loads. What's left at the end is PC += n and bctr.
++#
++# Only the ends that every path reaches from the handler's own label, without a call, another use of
++# the count register or a change of PC, PB or the opcode map, are changed. After a call (the slow
++# paths) the whole sequence stays, with the opcode loaded relative to the old PC, which takes two
++# steps off its chain. A jump gets the same.
++#
++# Where the usual way through a handler is joined again by a rare one that made a call and then
++# restored PC and PB (the write barrier), LowLevelInterpreter32_64.asm marks the place with
++# ppc_dispatch_again: the count register is set up again there. The marker isn't an instruction and
++# never gets any further than this.
++#
++
++PPC_ANY_LINE = /\A(\s*(?:"\.loc [^"]*"\s*)?)"(.*) \\n"(.*)\z/
++PPC_LOCAL_LABEL_LINE = /\A\s*(?:"\.loc [^"]*"\s*)?OFFLINE_ASM_LOCAL_LABEL\((\w+)\)/
++PPC_OPCODE_LABEL_LINE = /\A\s*(?:"\.loc [^"]*"\s*)?OFFLINE_ASM_OPCODE_LABEL\((\w+)\)/
++PPC_OTHER_LABEL_LINE = /\A\s*(?:"\.loc [^"]*"\s*)?OFFLINE_ASM_\w*LABEL\w*\(/
++PPC_LABEL_IN_INSN = /(?:LOCAL_LABEL_STRING|LABEL_REFERENCE)\((\w+)\)/
++PPC_DISPATCH_REGS = ["14", "19", "20", "21"]
++PPC_EARLY_REGS = ["8", "9", "10", "12"]
++PPC_DISPATCH_AGAIN = "ppc_dispatch_again"
++
++def ppcInsn(line)
++    m = PPC_ANY_LINE.match(line)
++    return nil unless m
++    text = m[2].strip
++    return nil if text.empty? or text.start_with?(".") or text.end_with?(":")
++    text
++end
++
++# The registers that an emitted instruction names, as numbers in text.
++def ppcRegistersNamed(insn)
++    insn.gsub(/" .*? "/, " ").sub(/\A\S+/, "").scan(/\b\d+\b/)
++end
++
++# Does this instruction end the time in which the count register, PC, PB, their sum and the
++# opcode map are what they were at the handler's start?
++def ppcEndsEarlyDispatch(insn)
++    op, rest = insn.split(" ", 2)
++    return true if op =~ /\A(bl|bcl|bctrl|blrl|bclrl|mtctr|bdn?z\w*|mtspr|isync|sc|trap)\z/ and not insn.start_with?("bcl 20, 31, ")
++    return false if op =~ /\A(cmp|fcmp|cr|b|mtlr|dcb|sync|eieio|lwsync|nop)/
++    ops = (rest or "").split(",").map { | o | o.strip }
++    if op =~ /\Ast/
++        return false unless op =~ /ux?\z/
++        return PPC_DISPATCH_REGS.any? { | r | ops[1] == r or ops[1].to_s.end_with?("(#{r})") }
++    end
++    return true if op !~ /\A(lf|f)/ and PPC_DISPATCH_REGS.include? ops[0]
++    return true if op =~ /\Al\w*ux?\z/ and PPC_DISPATCH_REGS.any? { | r | ops[1] == r or ops[1].to_s.end_with?("(#{r})") }
++    false
++end
++
++def ppcScheduleDispatch(text)
++    lines = text.split("\n", -1)
++    insns = lines.map { | line | ppcInsn(line) }
++    put = lambda { | index, insn |
++        m = PPC_ANY_LINE.match(lines[index])
++        lines[index] = "#{m[1]}\"#{insn} \\n\"#{m[3]}"
++    }
++
++    # The handlers, and the local labels that something outside their handler refers to.
++    starts = (0...lines.size).select { | i | PPC_OPCODE_LABEL_LINE.match(lines[i]) }
++    regions = starts.each_with_index.map { | s, k | [s, k + 1 < starts.size ? starts[k + 1] : lines.size] }
++    regionOf = {}
++    labelAt = {}
++    region = -1
++    lines.each_with_index {
++        | line, i |
++        region += 1 if region + 1 < starts.size and i == starts[region + 1]
++        if (m = PPC_LOCAL_LABEL_LINE.match(line))
++            labelAt[m[1]] = i
++            regionOf[m[1]] = region
++        end
++    }
++    outside = Set.new
++    region = -1
++    lines.each_with_index {
++        | line, i |
++        region += 1 if region + 1 < starts.size and i == starts[region + 1]
++        next if PPC_LOCAL_LABEL_LINE.match(line)
++        line.scan(PPC_LABEL_IN_INSN) { outside << $1 if regionOf[$1] and regionOf[$1] != region }
++    }
++
++    early = 0
++    late = 0
++    insertions = {}
++    regions.each {
++        | from, to |
++        body = (from...to).select { | i | insns[i] }
++
++        # :clean where the count register would still hold what the start put there.
++        state = {}
++        work = []
++        reach = lambda { | i, s |
++            next if i.nil? or i >= to
++            merged = (state[i].nil? or state[i] == s) ? s : :unclean
++            if state[i] != merged
++                state[i] = merged
++                work << i
++            end
++        }
++        reach.call(from, :clean)
++        (from + 1...to).each {
++            | i |
++            if (m = PPC_LOCAL_LABEL_LINE.match(lines[i]))
++                reach.call(i, :unclean) if outside.include? m[1]
++            elsif PPC_OTHER_LABEL_LINE.match(lines[i])
++                reach.call(i, :unclean)
++            end
++        }
++        until work.empty?
++            i = work.pop
++            s = state[i]
++            insn = insns[i]
++            if insn.nil?
++                reach.call(i + 1, s)
++                next
++            end
++            s = :unclean if ppcEndsEarlyDispatch(insn)
++            s = :clean if insn == PPC_DISPATCH_AGAIN
++            op = insn.split(" ", 2)[0]
++            if op =~ /\Ab/ and insn =~ PPC_LABEL_IN_INSN and op != "bl"
++                name = $1
++                reach.call(labelAt[name], s) if labelAt[name] and labelAt[name] >= from and labelAt[name] < to
++            elsif insn =~ /\Ab\w+ .*\.\+(\d+)\z/
++                skip = body.index(i) + $1.to_i / 4
++                reach.call(body[skip], s) if body[skip]
++            end
++            reach.call(i + 1, s) unless ["b", "bctr", "blr", "trap"].include? op
++        end
++
++        # The ends: seven instructions in a row, with nothing between them.
++        ends = []
++        body.each_cons(7) {
++            | seq |
++            next unless seq[6] - seq[0] == 6
++            a = seq.map { | i | insns[i] }
++            next unless a[1] == "add 21, 19, 14" and a[2] == "lbz 3, 0(21)" and a[3] == "slwi 0, 3, 2" and
++                a[4] == "lwzx 7, 20, 0" and a[5] == "mtctr 7" and a[6] == "bctr"
++            if a[0] =~ /\Aaddi 14, 14, (\d+)\z/
++                ends << [seq, $1.to_i, nil]
++            elsif a[0] =~ /\Aadd 14, 14, (\d+)\z/ and not PPC_DISPATCH_REGS.include? $1
++                ends << [seq, nil, $1]
++            end
++        }
++        lengths = ends.select { | seq, n, _ | n and state[seq[0]] == :clean }.map { | _, n, _ | n }.uniq
++
++        # The start: up to the first label or branch.
++        room = []
++        if lengths.size == 1
++            (from + 1...to).each {
++                | i |
++                break if PPC_OTHER_LABEL_LINE.match(lines[i])
++                next unless insns[i]
++                break if insns[i] =~ /\A(b|trap)/ or ppcEndsEarlyDispatch(insns[i]) or ends.any? { | seq, _, _ | seq[0] == i }
++                room << i
++            }
++        end
++        named = room.flat_map { | i | ppcRegistersNamed(insns[i]) }.uniq
++        reg = (PPC_EARLY_REGS - named)[0]
++        length = (lengths.size == 1 and reg) ? lengths[0] : nil
++        if ENV["PPC_OFFLINEASM_VERBOSE"] and not length and not lengths.empty?
++            $stderr.puts "offlineasm: PowerPC: no early dispatch in #{lines[from].strip}: lengths #{lengths}, register #{reg}"
++        end
++        if length
++            # Two of the handler's own instructions between each of these and the next.
++            after = lambda { | k |
++                if room.empty?
++                    # Nothing but a branch or an end: straight after the label.
++                    from
++                else
++                    k == 0 ? from : room[[2 * k, room.size].min - 1]
++                end
++            }
++            ["lbz #{reg}, #{length}(21)", "slwi #{reg}, #{reg}, 2", "lwzx #{reg}, 20, #{reg}", "mtctr #{reg}"].each_with_index {
++                | insn, k |
++                (insertions[after.call(k)] ||= []) << "    \"#{insn} \\n\""
++            }
++            early += 1
++        end
++        body.each {
++            | i |
++            next unless insns[i] == PPC_DISPATCH_AGAIN
++            lines[i] = nil
++            next unless length
++            insertions[i] = ["lbz 7, #{length}(21)", "slwi 7, 7, 2", "lwzx 7, 20, 7", "mtctr 7"].map { | insn | "    \"#{insn} \\n\"" }
++        }
++
++        ends.each {
++            | seq, n, r |
++            if n and n == length and state[seq[0]] == :clean
++                put.call(seq[0], "addi 14, 14, #{n}")
++                put.call(seq[1], "addi 21, 21, #{n}")
++                put.call(seq[2], "bctr")
++                seq[3..6].each { | i | lines[i] = nil }
++            else
++                late += 1
++                [n ? "lbz 7, #{n}(21)" : "lbzx 7, 21, #{r}",
++                 n ? "addi 14, 14, #{n}" : "add 14, 14, #{r}",
++                 "slwi 0, 7, 2",
++                 n ? "addi 21, 21, #{n}" : "add 21, 21, #{r}"].each_with_index { | insn, k | put.call(seq[k], insn) }
++            end
++        }
++    }
++    $stderr.puts "offlineasm: PowerPC: #{early} handlers with early dispatch, #{late} ends with the whole sequence" if ENV["PPC_OFFLINEASM_VERBOSE"]
++    result = []
++    lines.each_with_index {
++        | line, i |
++        result << line if line
++        result.concat(insertions[i]) if insertions[i]
++    }
++    result.join("\n")
++end
++
+ #
+ # Branch range fix-up, run over the whole lowered interpreter.
+ #
