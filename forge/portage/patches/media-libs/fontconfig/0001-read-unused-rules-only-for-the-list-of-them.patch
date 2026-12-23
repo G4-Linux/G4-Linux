@@ -1,0 +1,36 @@
+G4 Linux: a program that starts reads only the font rules in use (fontconfig 2.18.4)
+
+Since 2.13, starting fontconfig also parses every file in /etc/fonts/conf.avail that isn't
+in conf.d, to have a description of each for FcConfigFileInfoIter*(), which only the
+command fc-conflist asks for. On G4 Linux that's about 45 files and 110 kB of XML in every
+program that shows text, each time it starts; the rules in use are 76 kB.
+
+They are read when that list is asked for instead. fc-conflist says the same as before.
+
+diff --git a/src/fccfg.c b/src/fccfg.c
+index ae85007..310a50b 100644
+--- a/src/fccfg.c
++++ b/src/fccfg.c
+@@ -3233,6 +3233,9 @@ FcConfigFileInfoIterInit (FcConfig             *config,
+ 	c = FcConfigGetCurrent();
+     else
+ 	c = config;
++    /* The rules that are there but not in use: only this list has a use for them, so only this
++     * reads them, not every program as it starts. (Each file is read once, however often.) */
++    (void)FcConfigParseOnly (c, (const FcChar8 *)FC_TEMPLATEDIR, FcFalse);
+     FcPtrListIterInit (c->rulesetList, i);
+ }
+ 
+diff --git a/src/fcinit.c b/src/fcinit.c
+index 050fa4d..e7b527d 100644
+--- a/src/fcinit.c
++++ b/src/fcinit.c
+@@ -118,8 +118,6 @@ FcInitLoadOwnConfig (FcConfig *config)
+ 
+ 	return fallback;
+     }
+-    (void)FcConfigParseOnly (config, (const FcChar8 *)FC_TEMPLATEDIR, FcFalse);
+-
+     if (config->cacheDirs && config->cacheDirs->num == 0) {
+ 	FcChar8 *prefix, *p;
+ 	size_t   plen;
