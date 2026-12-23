@@ -3,15 +3,27 @@ A shadow is drawn into a small template, blurred there and then stretched around
 anew for every box and every repaint, and for the blur alone the template went from Cairo's pixels to
 RGBA without premultiplied alpha and back, though only its alpha is used: on a real G4, scrolling a page
 with cards, the conversion took 5.3% of the web process's time and the blur 2.8%.
-- The blur reads and writes the alpha where Cairo's pixel has it (blurLayerImage's new argument).
+- The blur gets Cairo's own pixels: on a big-endian CPU their alpha, the first byte, is put into the
+  last one, where the blur has it, and back afterwards.
 - Finished templates are kept on the main thread: at most 8, 512 KB in all, none above half of that,
   and all let go 10 seconds after the last use. The key is everything the template is made from: its
   size, the shape and corner radii in it, the blur's radius, the colour, outset or inset.
 WEBKIT_DISABLE_FAST_SHADOWS=1 turns off both.
+Tested (the blur alone, 30,000 random boxes, holes and layers in both ways, address and undefined
+behaviour sanitizers): every pixel's alpha is the same.
 
 --- a/Source/WebCore/platform/graphics/ShadowBlur.cpp
 +++ b/Source/WebCore/platform/graphics/ShadowBlur.cpp
-@@ -181,6 +181,99 @@ static float radiusToLegacyRadius(float radius)
+@@ -36,6 +36,8 @@
+ #include "ImageBuffer.h"
+ #include "PixelBuffer.h"
+ #include "Timer.h"
++#include <cstdlib>
++#include <cstring>
+ #include <numbers>
+ #include <wtf/CheckedPtr.h>
+ #include <wtf/Lock.h>
+@@ -181,6 +183,99 @@ static float radiusToLegacyRadius(float radius)
  {
      return radius > 8 ? 8 + 4 * sqrt((radius - 8) / 2) : radius;
  }
@@ -111,20 +123,7 @@ WEBKIT_DISABLE_FAST_SHADOWS=1 turns off both.
  #endif
  
  static const int templateSideLength = 1;
-@@ -292,9 +385,10 @@ void ShadowBlur::clear()
-     m_offset = FloatSize();
- }
- 
--void ShadowBlur::blurLayerImage(std::span<uint8_t> imageData, const IntSize& size, int rowStride)
-+void ShadowBlur::blurLayerImage(std::span<uint8_t> imageData, const IntSize& size, int rowStride, size_t alphaByte)
- {
--    constexpr std::array channels { 3, 0, 1, 3 };
-+    ASSERT(!alphaByte || alphaByte == 3);
-+    const std::array<int, 4> channels = alphaByte ? std::array { 3, 0, 1, 3 } : std::array { 0, 1, 2, 0 };
- 
-     std::array<std::array<int, 2>, 3> lobes; // indexed by pass, and left/right lobe
-     calculateLobes(lobes, m_blurRadius.width(), m_shadowsIgnoreTransforms);
-@@ -717,6 +811,19 @@ void ShadowBlur::drawRectShadowWithTiling(const AffineTransform& transform, cons
+@@ -717,6 +812,19 @@ void ShadowBlur::drawRectShadowWithTiling(const AffineTransform& transform, cons
      }
  #else
      UNUSED_PARAM(layerImageProperties);
@@ -144,7 +143,7 @@ WEBKIT_DISABLE_FAST_SHADOWS=1 turns off both.
  #endif
  
      if (auto layerImageBuffer = ImageBuffer::create(templateSize, RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, DestinationColorSpace::SRGB(), PixelFormat::BGRA8))
-@@ -771,6 +878,20 @@ void ShadowBlur::drawInsetShadowWithTiling(const AffineTransform& transform, con
+@@ -771,6 +879,20 @@ void ShadowBlur::drawInsetShadowWithTiling(const AffineTransform& transform, con
          drawInsetShadowWithTilingWithLayerImageBuffer(*layerImageBuffer, transform, fullRect, holeRect, templateSize, edgeSize, drawImage, fillRectWithHole, templateBounds, templateHole, redrawNeeded);
          return;
      }
@@ -165,21 +164,17 @@ WEBKIT_DISABLE_FAST_SHADOWS=1 turns off both.
  #endif
  
      if (auto layerImageBuffer = ImageBuffer::create(templateSize, RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, DestinationColorSpace::SRGB(), PixelFormat::BGRA8))
-@@ -903,12 +1024,25 @@ void ShadowBlur::blurShadowBuffer(ImageBuffer& layerImage, const IntSize& templa
+@@ -903,12 +1025,49 @@ void ShadowBlur::blurShadowBuffer(ImageBuffer& layerImage, const IntSize& templa
          return;
  
      PixelBufferFormat format { AlphaPremultiplication::Unpremultiplied, PixelFormat::RGBA8, DestinationColorSpace::SRGB() };
-+    size_t alphaByte = 3;
 +#if USE(CAIRO)
 +    // The pixels as the layer has them (G4 Linux): only their alpha counts, for the colour comes from
 +    // the fill that follows. Converting them to RGBA8 without premultiplied alpha and back took twice
-+    // as long as the blur. Cairo's pixel is a native word with the alpha at the top.
++    // as long as the blur.
 +    if (usesFastShadows()) {
 +        format = { AlphaPremultiplication::Premultiplied, layerImage.pixelFormat(), layerImage.colorSpace() };
 +        ASSERT(format.pixelFormat == PixelFormat::BGRA8);
-+#if CPU(BIG_ENDIAN)
-+        alphaByte = 0;
-+#endif
 +    }
 +#endif
      IntRect blurRect(IntPoint(), templateSize);
@@ -187,20 +182,35 @@ WEBKIT_DISABLE_FAST_SHADOWS=1 turns off both.
      if (!layerData)
          return;
  
--    blurLayerImage(layerData->bytes(), layerData->size(), layerData->size().width() * 4);
-+    blurLayerImage(layerData->bytes(), layerData->size(), layerData->size().width() * 4, alphaByte);
++#if USE(CAIRO) && CPU(BIG_ENDIAN)
++    // Cairo's pixel is a word with its alpha at the top, a big-endian one's first byte; the blur has
++    // it in the last one, and works in the first and second.
++    auto turnPixels = [&](auto&& turned) {
++        if (!usesFastShadows())
++            return;
++        auto bytes = layerData->bytes();
++        for (auto* at = bytes.data(), *end = at + bytes.size() / 4 * 4; at != end; at += 4) {
++            uint32_t pixel;
++            memcpy(&pixel, at, 4);
++            pixel = turned(pixel);
++            memcpy(at, &pixel, 4);
++        }
++    };
++    turnPixels([](uint32_t pixel) { return (pixel & 0x00FFFF00) | pixel >> 24; });
++    // The blur leaves out some of the last row's values and reads what was there: red and green, as
++    // RGBA8 had them, so that the shadow is the same to the last bit.
++    if (usesFastShadows()) {
++        auto lastRow = layerData->bytes().last(layerData->size().width() * 4);
++        for (auto* at = lastRow.data(), *end = at + lastRow.size(); at != end; at += 4) {
++            at[0] = at[3] ? at[1] * 255 / at[3] : 0;
++            at[1] = at[3] ? at[2] * 255 / at[3] : 0;
++        }
++    }
++#endif
+     blurLayerImage(layerData->bytes(), layerData->size(), layerData->size().width() * 4);
++#if USE(CAIRO) && CPU(BIG_ENDIAN)
++    turnPixels([](uint32_t pixel) { return (pixel & 0x00FFFFFF) | pixel << 24; });
++#endif
      layerImage.putPixelBuffer(*layerData, blurRect);
  }
- 
---- a/Source/WebCore/platform/graphics/ShadowBlur.h
-+++ b/Source/WebCore/platform/graphics/ShadowBlur.h
-@@ -75,7 +75,8 @@ public:
-     void drawInsetShadow(const AffineTransform&, const IntRect& clipBounds, const FloatRect& fullRect, const FloatRoundedRect& holeRect, const DrawBufferCallback&, const DrawImageCallback&, const FillRectWithHoleCallback&);
-     void drawShadowLayer(const AffineTransform&, const IntRect& clipBounds, const FloatRect& layerArea, const DrawShadowCallback&, const DrawBufferCallback&);
- 
--    void blurLayerImage(std::span<uint8_t>, const IntSize&, int stride);
-+    // alphaByte: where in a pixel its alpha is, 0 or 3. The other bytes are used to work in.
-+    void blurLayerImage(std::span<uint8_t>, const IntSize&, int stride, size_t alphaByte = 3);
- 
-     void clear();
  
