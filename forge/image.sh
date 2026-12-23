@@ -397,6 +397,23 @@ in_chroot "$IMG" 'set -e; mkdir -p /run/openrc /var/cache/rc
   /usr/libexec/rc/bin/rc-depend -u
   cp -p /run/openrc/deptree /run/openrc/depconfig /var/cache/rc/
   rm -r /run/openrc'
+# GStreamer's list of its plugins, finished, for every new account and the live session's (both homes come from
+# /etc/skel). GStreamer has no list for the whole Mac, and without one in the home folder the first film, sound or
+# web page there waits until each of some 160 plugins has been loaded once. It keeps each plugin's file time and
+# size, so it's made here, after the last change to any of them; one that doesn't match on the Mac is only looked at
+# again, and an account's own list wins as ever.
+if sudo test -x "$IMG/usr/bin/gst-inspect-1.0"; then
+  log "Listing GStreamer's plugins for new accounts"
+  in_chroot "$IMG" 'set -e; export HOME=$(mktemp -d); list=/etc/skel/.cache/gstreamer-1.0; bad=
+    said=$(gst-inspect-1.0 | tail -n 1); blocked=$(gst-inspect-1.0 -b)
+    set -- "$HOME"/.cache/gstreamer-1.0/registry.*.bin
+    [ $# = 1 ] && [ -s "$1" ] || { echo "GStreamer made no list of its plugins" >&2; exit 1; }
+    for f in /usr/lib/gstreamer-1.0/*.so; do grep -qaF "$f" "$1" || bad="$bad ${f##*/}"; done
+    case "$blocked" in *"Total count: 0 blacklisted files"*) ;; *) bad="$bad (and blocked: $blocked)" ;; esac
+    [ -z "$bad" ] || { echo "plugins that GStreamer could not list:$bad" >&2; exit 1; }
+    install -d -m 700 /etc/skel/.cache "$list"; install -m 644 "$1" "$list/"
+    echo "   ${1##*/}: $said"'
+fi
 chroot_umount "$IMG"; trap - EXIT
 # Static nodes for the first moments of boot, before devtmpfs is mounted.
 [ -e "$IMG/dev/console" ] || sudo mknod -m 600 "$IMG/dev/console" c 5 1

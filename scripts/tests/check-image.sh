@@ -211,6 +211,14 @@ programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmwa
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts g4-backup g4-backups g4-bench g4-benchmark"
 files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words"
+# GStreamer's list of plugins for new accounts, with every plugin there is in it (forge/image.sh makes it).
+if have_program gst-inspect-1.0; then
+  l=$(sudo find "$IMG/etc/skel/.cache/gstreamer-1.0" -name 'registry.*.bin' -size +0 2>/dev/null | head -n 1)
+  [ -n "$l" ] || bad "/etc/skel has no list of GStreamer's plugins"
+  for f in "$IMG"/usr/lib/gstreamer-1.0/*.so; do
+    [ -z "$l" ] || sudo grep -qaF "${f#"$IMG"}" "$l" || bad "GStreamer's list of plugins for new accounts lacks ${f##*/}"
+  done
+fi
 # Not part of G4 Linux: a build root that had it before mustn't bring it along.
 [ ! -e "$IMG/usr/bin/claude-g4" ] || bad "claude-g4 is on the image"
 # Software Update's year's releases in place (docs/park/major-updates.md).
