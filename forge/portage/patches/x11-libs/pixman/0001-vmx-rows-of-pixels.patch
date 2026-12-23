@@ -1,0 +1,656 @@
+G4 Linux: more of pixman's work done by AltiVec, 16 pixels at a time (pixman 0.46.4)
+
+pixman-vmx.c had AltiVec paths for a colour through a mask, for a picture
+onto a picture and for a few more, each 4 pixels at a time with single pixels
+at both ends of every row.  Everything else went through the general code:
+each row fetched, masked and combined in passes of their own.
+
+New: a picture through a mask of one value (drawn see-through) or through an
+A8 mask (round corners, cut-outs), with and without alpha; a colour into, or
+added through, an A8 mask; and the operations on A8 masks themselves.  Done
+again: a colour, with or without a mask (text, round shapes, shades), and a
+picture onto a picture.  One multiplication less a pixel where a mask is
+involved, no loops for single pixels, and pictures' clear and opaque parts
+aren't computed.
+
+What will be read is asked for 128 bytes ahead with dcbt, which made these
+paths 22 to 67 % faster from memory on a PowerBook6,2.  Not in a colour copied
+through a mask, which it made slower.  In memory that isn't cached the
+instruction does nothing; the comment in the code says where that is written.
+
+Only for big-endian AltiVec, which all these Macs are.  To turn AltiVec off
+in pixman altogether, as before: PIXMAN_DISABLE=vmx in the environment.
+
+--- a/pixman/pixman-vmx.c
++++ b/pixman/pixman-vmx.c
+@@ -2778,6 +2778,576 @@
+     }
+ }
+ 
++/* G4 Linux: rows of pixels, 4 or 16 at a time.
++ *
++ * The paths below come in two shapes, for 32-bit and for 8-bit destinations.
++ * Every row goes by the destination's 16-byte blocks.  A block that lies only
++ * partly in the row, at either end, is computed like the others and only its
++ * pixels in the row are stored, so there are no loops for single pixels: a
++ * glyph is a few blocks a row.  Of the sources only 16-byte blocks that hold
++ * a byte of the row are read, so nothing is read across a page's end that
++ * the row doesn't reach.
++ *
++ * 16 pixels at a time leave the processor several blocks to work on at once
++ * while it waits for a multiplication (4 cycles on a 7450) or for memory.
++ *
++ * Big-endian only, as all AltiVec Macs are.
++ */
++#ifdef WORDS_BIGENDIAN
++
++/* How far ahead memory is asked for, in bytes (0: not at all) */
++#ifndef VMX_AHEAD
++#define VMX_AHEAD 128
++#endif
++
++/* Asks for the two cache lines VMX_AHEAD bytes on, for what will be read: a
++ * destination that is only written isn't asked for.  dcbt is a hint, so an
++ * address past an image's end does no harm, and nothing that is drawn depends
++ * on it.  In video memory it does nothing: "If the block is caching-inhibited,
++ * the hint is ignored and the instruction is treated as a no-op" (Programming
++ * Environments Manual for 32-bit PowerPC, dcbt; the MPC7450's manual says the
++ * same in 3.4.4.1, the MPC7410's in 3.5.3.1).
++ */
++static force_inline void
++row_ahead (const void *p)
++{
++#if VMX_AHEAD
++    __asm__ ("dcbt %0,%1" : : "b" (VMX_AHEAD), "r" (p));
++    __asm__ ("dcbt %0,%1" : : "b" (VMX_AHEAD + 32), "r" (p));
++#endif
++}
++
++typedef enum { ROW_OVER, ROW_SRC, ROW_ADD } row_op_t;
++typedef enum { ROW_SOLID, ROW_8888, ROW_X888 } row_src_t;
++typedef enum { ROW_NO_MASK, ROW_MASK_N, ROW_MASK_8 } row_mask_t;
++
++#define VZERO vec_splat_u8 (0)
++#define VONES ((vector unsigned char) vec_splat_s8 (-1))
++
++/* 16 bytes from P on, of a row that has its bytes from FIRST to LAST; the
++ * others are anything.  P may lie before FIRST and P + 15 after LAST. */
++static force_inline vector unsigned char
++row_load (const void *p, const void *first, const void *last)
++{
++    const uint8_t *a = p, *b = a + 15;
++    vector unsigned char perm = vec_lvsl (0, a);
++
++    if (a < (const uint8_t *)first)
++	a = first;
++    if (b > (const uint8_t *)last)
++	b = last;
++
++    return vec_perm (vec_ld (0, a), vec_ld (0, b), perm);
++}
++
++/* the first 4 bytes, each for a whole pixel */
++static force_inline vector unsigned char
++row_expand (vector unsigned char m)
++{
++    m = vec_mergeh (m, m);
++
++    return vec_mergeh (m, m);
++}
++
++/* pixels FROM to TO - 1 of the block at D */
++static force_inline void
++row_store_part (vector unsigned char v, uint32_t *d, int from, int to)
++{
++    for (; from < to; from++)
++	vec_ste ((vector unsigned int)v, 0, d + from);
++}
++
++/* What every pixel needs, in registers: left to itself the compiler loads
++ * these again for each block, two loads for each. */
++typedef struct
++{
++    vector unsigned short half, eight;
++    vector unsigned char  pack, alpha;
++} row_const_t;
++
++static force_inline row_const_t
++row_const (void)
++{
++    row_const_t k;
++
++    k.half = create_mask_16_128 (128);
++    k.eight = vec_splat_u16 (8);
++    k.pack = (vector unsigned char){
++	0x00, 0x10, 0x02, 0x12, 0x04, 0x14, 0x06, 0x16,
++	0x08, 0x18, 0x0a, 0x1a, 0x0c, 0x1c, 0x0e, 0x1e,
++    };
++    k.alpha = (vector unsigned char){
++	0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x04, 0x04,
++	0x08, 0x08, 0x08, 0x08, 0x0C, 0x0C, 0x0C, 0x0C,
++    };
++    __asm__ ("" : "+v" (k.half), "+v" (k.eight), "+v" (k.pack), "+v" (k.alpha));
++
++    return k;
++}
++
++/* pix_multiply () */
++static force_inline vector unsigned char
++row_multiply (vector unsigned char a, vector unsigned char b, row_const_t k)
++{
++    vector unsigned short e = vec_adds (vec_mule (a, b), k.half);
++    vector unsigned short o = vec_adds (vec_mulo (a, b), k.half);
++
++    e = vec_adds (e, vec_sr (e, k.eight));
++    o = vec_adds (o, vec_sr (o, k.eight));
++
++    return (vector unsigned char)vec_perm (e, o, k.pack);
++}
++
++/* One block.  M has the same value in all 4 bytes of a pixel, so the alpha
++ * of S IN M is the first byte of the product, without another one. */
++static force_inline vector unsigned char
++row_block (row_op_t             op,
++	   row_mask_t           mask_kind,
++	   vector unsigned char s,
++	   vector unsigned char m,
++	   vector unsigned char d,
++	   row_const_t          k)
++{
++    vector unsigned char a;
++
++    if (mask_kind != ROW_NO_MASK)
++	s = row_multiply (s, m, k);
++
++    if (op == ROW_SRC)
++	return s;
++
++    if (op == ROW_ADD)
++	return pix_add (s, d);
++
++    a = vec_perm (s, s, k.alpha);
++
++    return pix_add (s, row_multiply (d, vec_nor (a, a), k));
++}
++
++/* VS: the source if it is solid; VM: the mask if it is */
++static force_inline void
++row_32 (row_op_t             op,
++	row_src_t            src_kind,
++	row_mask_t           mask_kind,
++	uint32_t            *dst,
++	const uint32_t      *src,
++	const uint8_t       *mask,
++	int                  w,
++	vector unsigned char vs,
++	vector unsigned char vm,
++	pixman_bool_t        opaque)
++{
++    const vector unsigned char alpha = mask_ff000000;
++    const row_const_t k = row_const ();
++    const uint8_t *src_last = (const uint8_t *)(src + w) - 1;
++    const uint8_t *mask_last = mask + w - 1;
++    const uint32_t *src_first = src;
++    const uint8_t *mask_first = mask;
++    int x = ((uintptr_t)dst & 15) >> 2;
++
++    if (x)
++    {
++	int n = MIN (4 - x, w);
++
++	dst -= x;
++	src -= x;
++	mask -= x;
++
++	if (src_kind != ROW_SOLID)
++	    vs = row_load (src, src_first, src_last);
++	if (src_kind == ROW_X888)
++	    vs = vec_or (vs, alpha);
++	if (mask_kind == ROW_MASK_8)
++	    vm = row_expand (row_load (mask, mask_first, mask_last));
++
++	if (op == ROW_SRC || mask_kind != ROW_MASK_8 || !vec_all_eq (vm, VZERO))
++	    row_store_part (row_block (op, mask_kind, vs, vm,
++				       vec_ld (0, (uint8_t *)dst), k),
++			    dst, x, x + n);
++
++	dst += 4;
++	src += 4;
++	mask += 4;
++	w -= n;
++    }
++
++    if (w >= 16)
++    {
++	const vector unsigned char src_perm = vec_lvsl (0, (const uint8_t *)src);
++	const vector unsigned char mask_perm = vec_lvsl (0, mask);
++
++	do
++	{
++	    vector unsigned char s0 = vs, s1 = vs, s2 = vs, s3 = vs;
++	    vector unsigned char m0 = vm, m1 = vm, m2 = vm, m3 = vm;
++	    vector unsigned char d0, d1, d2, d3;
++	    pixman_bool_t copy = FALSE;
++
++	    if (mask_kind == ROW_MASK_8)
++	    {
++		vector unsigned char m = vec_ld (0, mask);
++		vector unsigned char m_end = vec_ld (15, mask);
++
++		m = vec_perm (m, m_end, mask_perm);
++
++		if (op != ROW_SRC && vec_all_eq (m, VZERO))
++		    goto next;
++
++		if ((op == ROW_SRC || (op == ROW_OVER && opaque)) &&
++		    vec_all_eq (m, VONES))
++		    copy = TRUE;
++
++		m1 = vec_mergeh (m, m);
++		m3 = vec_mergel (m, m);
++		m0 = vec_mergeh (m1, m1);
++		m1 = vec_mergel (m1, m1);
++		m2 = vec_mergeh (m3, m3);
++		m3 = vec_mergel (m3, m3);
++	    }
++
++	    if (src_kind != ROW_SOLID)
++	    {
++		const uint8_t *s = (const uint8_t *)src;
++		vector unsigned char a1 = vec_ld (16, s);
++		vector unsigned char a2 = vec_ld (32, s);
++		vector unsigned char a3 = vec_ld (48, s);
++
++		row_ahead (src);
++		s0 = vec_perm (vec_ld (0, s), a1, src_perm);
++		s1 = vec_perm (a1, a2, src_perm);
++		s2 = vec_perm (a2, a3, src_perm);
++		s3 = vec_perm (a3, vec_ld (63, s), src_perm);
++
++		if (src_kind == ROW_X888)
++		{
++		    s0 = vec_or (s0, alpha);
++		    s1 = vec_or (s1, alpha);
++		    s2 = vec_or (s2, alpha);
++		    s3 = vec_or (s3, alpha);
++		}
++		else if (op == ROW_OVER && mask_kind == ROW_NO_MASK)
++		{
++		    /* Most of a picture is either clear or opaque */
++		    vector unsigned char any = vec_or (vec_or (s0, s1), vec_or (s2, s3));
++		    vector unsigned char all = vec_and (vec_and (s0, s1), vec_and (s2, s3));
++
++		    if (vec_all_eq (any, VZERO))
++			goto next;
++
++		    copy = is_opaque (all);
++		}
++	    }
++
++	    if (copy)
++	    {
++		vec_st (s0, 0, (uint8_t *)dst);
++		vec_st (s1, 16, (uint8_t *)dst);
++		vec_st (s2, 32, (uint8_t *)dst);
++		vec_st (s3, 48, (uint8_t *)dst);
++		goto next;
++	    }
++
++	    if (op != ROW_SRC)
++		row_ahead (dst);
++	    d0 = vec_ld (0, (uint8_t *)dst);
++	    d1 = vec_ld (16, (uint8_t *)dst);
++	    d2 = vec_ld (32, (uint8_t *)dst);
++	    d3 = vec_ld (48, (uint8_t *)dst);
++	    d0 = row_block (op, mask_kind, s0, m0, d0, k);
++	    d1 = row_block (op, mask_kind, s1, m1, d1, k);
++	    d2 = row_block (op, mask_kind, s2, m2, d2, k);
++	    d3 = row_block (op, mask_kind, s3, m3, d3, k);
++	    vec_st (d0, 0, (uint8_t *)dst);
++	    vec_st (d1, 16, (uint8_t *)dst);
++	    vec_st (d2, 32, (uint8_t *)dst);
++	    vec_st (d3, 48, (uint8_t *)dst);
++
++	next:
++	    dst += 16;
++	    src += 16;
++	    mask += 16;
++	    w -= 16;
++	} while (w >= 16);
++    }
++
++    for (; w > 0; w -= 4)
++    {
++	vector unsigned char d;
++
++	if (mask_kind == ROW_MASK_8)
++	{
++	    vm = row_expand (row_load (mask, mask, mask_last));
++
++	    if (op != ROW_SRC && vec_all_eq (vm, VZERO))
++		goto next4;
++	}
++
++	if (src_kind != ROW_SOLID)
++	    vs = row_load (src, src, src_last);
++	if (src_kind == ROW_X888)
++	    vs = vec_or (vs, alpha);
++
++	d = row_block (op, mask_kind, vs, vm, vec_ld (0, (uint8_t *)dst), k);
++	if (w >= 4)
++	    vec_st (d, 0, (uint8_t *)dst);
++	else
++	    row_store_part (d, dst, 0, w);
++
++    next4:
++	dst += 4;
++	src += 4;
++	mask += 4;
++    }
++}
++
++/* Bytes FROM to TO - 1 of the block at D */
++static force_inline void
++row_store_bytes (vector unsigned char v, uint8_t *d, int from, int to)
++{
++    while (from < to)
++    {
++	if (!(from & 3) && from + 4 <= to)
++	{
++	    vec_ste ((vector unsigned int)v, 0, (uint32_t *)(d + from));
++	    from += 4;
++	}
++	else
++	{
++	    vec_ste (v, 0, d + from);
++	    from++;
++	}
++    }
++}
++
++typedef enum { ROW_ADD_N_8, ROW_IN_N_8, ROW_IN_8 } row8_op_t;
++
++/* VS: the solid source's alpha in all 16 bytes */
++static force_inline vector unsigned char
++row8_block (row8_op_t            op,
++	    vector unsigned char m,
++	    vector unsigned char vs,
++	    vector unsigned char d,
++	    pixman_bool_t        opaque,
++	    row_const_t          k)
++{
++    if (op != ROW_IN_8 && !opaque)
++	m = row_multiply (m, vs, k);
++
++    return op == ROW_ADD_N_8 ? pix_add (m, d) : row_multiply (m, d, k);
++}
++
++static force_inline void
++row_8 (row8_op_t            op,
++       uint8_t             *dst,
++       const uint8_t       *mask,
++       int                  w,
++       vector unsigned char vs,
++       pixman_bool_t        opaque)
++{
++    const uint8_t *first = mask, *last = mask + w - 1;
++    const row_const_t k = row_const ();
++    int x = (uintptr_t)dst & 15;
++
++    if (x)
++    {
++	int n = MIN (16 - x, w);
++
++	dst -= x;
++	mask -= x;
++	row_store_bytes (row8_block (op, row_load (mask, first, last), vs,
++				     vec_ld (0, dst), opaque, k),
++			 dst, x, x + n);
++	dst += 16;
++	mask += 16;
++	w -= n;
++    }
++
++    if (w >= 64)
++    {
++	const vector unsigned char perm = vec_lvsl (0, mask);
++
++	do
++	{
++	    vector unsigned char a1 = vec_ld (16, mask);
++	    vector unsigned char a2 = vec_ld (32, mask);
++	    vector unsigned char a3 = vec_ld (48, mask);
++	    vector unsigned char d0, d1, d2, d3;
++
++	    row_ahead (mask);
++	    row_ahead (dst);
++	    d0 = row8_block (op, vec_perm (vec_ld (0, mask), a1, perm), vs,
++			     vec_ld (0, dst), opaque, k);
++	    d1 = row8_block (op, vec_perm (a1, a2, perm), vs,
++			     vec_ld (16, dst), opaque, k);
++	    d2 = row8_block (op, vec_perm (a2, a3, perm), vs,
++			     vec_ld (32, dst), opaque, k);
++	    d3 = row8_block (op, vec_perm (a3, vec_ld (63, mask), perm), vs,
++			     vec_ld (48, dst), opaque, k);
++	    vec_st (d0, 0, dst);
++	    vec_st (d1, 16, dst);
++	    vec_st (d2, 32, dst);
++	    vec_st (d3, 48, dst);
++
++	    dst += 64;
++	    mask += 64;
++	    w -= 64;
++	} while (w >= 64);
++    }
++
++    for (; w > 0; w -= 16)
++    {
++	vector unsigned char d = row8_block (op, row_load (mask, mask, last), vs,
++					     vec_ld (0, dst), opaque, k);
++
++	if (w >= 16)
++	    vec_st (d, 0, dst);
++	else
++	    row_store_bytes (d, dst, 0, w);
++
++	dst += 16;
++	mask += 16;
++    }
++}
++
++static force_inline void
++row_composite (pixman_implementation_t *imp,
++	       pixman_composite_info_t *info,
++	       row_op_t                 row_op,
++	       row_src_t                src_kind,
++	       row_mask_t               mask_kind)
++{
++    PIXMAN_COMPOSITE_ARGS (info);
++    uint32_t *dst_line, *src_line;
++    uint8_t *mask_line;
++    int dst_stride, src_stride = 0, mask_stride = 0;
++    vector unsigned char vs = vzero, vm = vzero;
++    pixman_bool_t opaque = src_kind == ROW_X888;
++
++    PIXMAN_IMAGE_GET_LINE (dest_image, dest_x, dest_y, uint32_t, dst_stride,
++			   dst_line, 1);
++
++    /* What isn't there is never read */
++    src_line = dst_line;
++    mask_line = (uint8_t *)dst_line;
++
++    if (src_kind == ROW_SOLID)
++    {
++	uint32_t src = _pixman_image_get_solid (imp, src_image,
++						dest_image->bits.format);
++
++	if (src == 0 && row_op != ROW_SRC)
++	    return;
++
++	opaque = ALPHA_8 (src) == 0xff;
++	vs = (vector unsigned char)create_mask_32_128 (src);
++    }
++    else
++    {
++	PIXMAN_IMAGE_GET_LINE (src_image, src_x, src_y, uint32_t, src_stride,
++			       src_line, 1);
++    }
++
++    if (mask_kind == ROW_MASK_N)
++    {
++	uint32_t mask = _pixman_image_get_solid (imp, mask_image, PIXMAN_a8r8g8b8);
++
++	/* Right for OVER, and all that comes here is: SRC would have to
++	 * clear the destination. */
++	if (ALPHA_8 (mask) == 0)
++	    return;
++
++	vm = splat_alpha ((vector unsigned char)create_mask_32_128 (mask));
++    }
++    else if (mask_kind == ROW_MASK_8)
++    {
++	PIXMAN_IMAGE_GET_LINE (mask_image, mask_x, mask_y, uint8_t, mask_stride,
++			       mask_line, 1);
++    }
++
++    while (height--)
++    {
++	row_32 (row_op, src_kind, mask_kind, dst_line, src_line, mask_line,
++		width, vs, vm, opaque);
++
++	dst_line += dst_stride;
++	src_line += src_stride;
++	mask_line += mask_stride;
++    }
++}
++
++static force_inline void
++row8_composite (pixman_implementation_t *imp,
++		pixman_composite_info_t *info,
++		row8_op_t                row_op)
++{
++    PIXMAN_COMPOSITE_ARGS (info);
++    uint8_t *dst_line, *mask_line;
++    int dst_stride, mask_stride;
++    uint8_t alpha = 0xff;
++    vector unsigned char vs;
++
++    PIXMAN_IMAGE_GET_LINE (dest_image, dest_x, dest_y, uint8_t, dst_stride,
++			   dst_line, 1);
++
++    if (row_op == ROW_IN_8)
++    {
++	PIXMAN_IMAGE_GET_LINE (src_image, src_x, src_y, uint8_t, mask_stride,
++			       mask_line, 1);
++    }
++    else
++    {
++	PIXMAN_IMAGE_GET_LINE (mask_image, mask_x, mask_y, uint8_t, mask_stride,
++			       mask_line, 1);
++	alpha = ALPHA_8 (_pixman_image_get_solid (imp, src_image,
++						  dest_image->bits.format));
++    }
++
++    vs = (vector unsigned char)create_mask_32_128 (alpha * 0x01010101U);
++
++    while (height--)
++    {
++	if (alpha == 0xff)
++	    row_8 (row_op, dst_line, mask_line, width, vs, TRUE);
++	else
++	    row_8 (row_op, dst_line, mask_line, width, vs, FALSE);
++
++	dst_line += dst_stride;
++	mask_line += mask_stride;
++    }
++}
++
++#define ROW_PATH(name, op, src, mask)					\
++static void								\
++vmx_composite_##name (pixman_implementation_t *imp,			\
++		      pixman_composite_info_t *info)			\
++{									\
++    row_composite (imp, info, op, src, mask);				\
++}
++
++#define ROW8_PATH(name, op)						\
++static void								\
++vmx_composite_##name (pixman_implementation_t *imp,			\
++		      pixman_composite_info_t *info)			\
++{									\
++    row8_composite (imp, info, op);					\
++}
++
++ROW_PATH (row_over_n_8888, ROW_OVER, ROW_SOLID, ROW_NO_MASK)
++ROW_PATH (row_over_8888_8888, ROW_OVER, ROW_8888, ROW_NO_MASK)
++ROW_PATH (row_over_n_8_8888, ROW_OVER, ROW_SOLID, ROW_MASK_8)
++ROW_PATH (over_8888_8_8888, ROW_OVER, ROW_8888, ROW_MASK_8)
++ROW_PATH (over_x888_8_8888, ROW_OVER, ROW_X888, ROW_MASK_8)
++ROW_PATH (over_8888_n_8888, ROW_OVER, ROW_8888, ROW_MASK_N)
++ROW_PATH (over_x888_n_8888, ROW_OVER, ROW_X888, ROW_MASK_N)
++ROW_PATH (src_n_8_8888, ROW_SRC, ROW_SOLID, ROW_MASK_8)
++ROW_PATH (add_n_8888, ROW_ADD, ROW_SOLID, ROW_NO_MASK)
++ROW_PATH (add_n_8_8888, ROW_ADD, ROW_SOLID, ROW_MASK_8)
++ROW8_PATH (add_n_8_8, ROW_ADD_N_8)
++ROW8_PATH (in_n_8_8, ROW_IN_N_8)
++ROW8_PATH (in_8_8, ROW_IN_8)
++
++#endif /* WORDS_BIGENDIAN */
++
+ /* clang-format off */
+ FAST_NEAREST_MAINLOOP (vmx_8888_8888_cover_OVER,
+ 		       scaled_nearest_scanline_vmx_8888_8888_OVER,
+@@ -2794,6 +3364,53 @@
+ 
+ static const pixman_fast_path_t vmx_fast_paths[] =
+ {
++#ifdef WORDS_BIGENDIAN
++    /* G4 Linux: before the older ones for the same formats */
++    PIXMAN_STD_FAST_PATH (OVER, solid, a8, a8r8g8b8, vmx_composite_row_over_n_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, a8, x8r8g8b8, vmx_composite_row_over_n_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, a8, a8b8g8r8, vmx_composite_row_over_n_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, a8, x8b8g8r8, vmx_composite_row_over_n_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, null, a8r8g8b8, vmx_composite_row_over_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, null, x8r8g8b8, vmx_composite_row_over_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, null, a8b8g8r8, vmx_composite_row_over_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, solid, null, x8b8g8r8, vmx_composite_row_over_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, null, a8r8g8b8, vmx_composite_row_over_8888_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, null, x8r8g8b8, vmx_composite_row_over_8888_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8b8g8r8, null, a8b8g8r8, vmx_composite_row_over_8888_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8b8g8r8, null, x8b8g8r8, vmx_composite_row_over_8888_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, a8, a8r8g8b8, vmx_composite_over_8888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, a8, x8r8g8b8, vmx_composite_over_8888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8b8g8r8, a8, a8b8g8r8, vmx_composite_over_8888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8b8g8r8, a8, x8b8g8r8, vmx_composite_over_8888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8r8g8b8, a8, a8r8g8b8, vmx_composite_over_x888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8r8g8b8, a8, x8r8g8b8, vmx_composite_over_x888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8b8g8r8, a8, a8b8g8r8, vmx_composite_over_x888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8b8g8r8, a8, x8b8g8r8, vmx_composite_over_x888_8_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, solid, a8r8g8b8, vmx_composite_over_8888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, solid, x8r8g8b8, vmx_composite_over_8888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8b8g8r8, solid, a8b8g8r8, vmx_composite_over_8888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, a8b8g8r8, solid, x8b8g8r8, vmx_composite_over_8888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8r8g8b8, solid, a8r8g8b8, vmx_composite_over_x888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8r8g8b8, solid, x8r8g8b8, vmx_composite_over_x888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8b8g8r8, solid, a8b8g8r8, vmx_composite_over_x888_n_8888),
++    PIXMAN_STD_FAST_PATH (OVER, x8b8g8r8, solid, x8b8g8r8, vmx_composite_over_x888_n_8888),
++    PIXMAN_STD_FAST_PATH (SRC, solid, a8, a8r8g8b8, vmx_composite_src_n_8_8888),
++    PIXMAN_STD_FAST_PATH (SRC, solid, a8, x8r8g8b8, vmx_composite_src_n_8_8888),
++    PIXMAN_STD_FAST_PATH (SRC, solid, a8, a8b8g8r8, vmx_composite_src_n_8_8888),
++    PIXMAN_STD_FAST_PATH (SRC, solid, a8, x8b8g8r8, vmx_composite_src_n_8_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, null, a8r8g8b8, vmx_composite_add_n_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, null, x8r8g8b8, vmx_composite_add_n_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, null, a8b8g8r8, vmx_composite_add_n_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, null, x8b8g8r8, vmx_composite_add_n_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, a8, a8r8g8b8, vmx_composite_add_n_8_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, a8, x8r8g8b8, vmx_composite_add_n_8_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, a8, a8b8g8r8, vmx_composite_add_n_8_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, a8, x8b8g8r8, vmx_composite_add_n_8_8888),
++    PIXMAN_STD_FAST_PATH (ADD, solid, a8, a8, vmx_composite_add_n_8_8),
++    PIXMAN_STD_FAST_PATH (IN, solid, a8, a8, vmx_composite_in_n_8_8),
++    PIXMAN_STD_FAST_PATH (IN, a8, null, a8, vmx_composite_in_8_8),
++#endif
++
+     PIXMAN_STD_FAST_PATH (OVER, solid,    null, a8r8g8b8, vmx_composite_over_n_8888),
+     PIXMAN_STD_FAST_PATH (OVER, solid,    null, x8r8g8b8, vmx_composite_over_n_8888),
+     PIXMAN_STD_FAST_PATH (OVER, a8r8g8b8, null, a8r8g8b8, vmx_composite_over_8888_8888),
