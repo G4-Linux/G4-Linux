@@ -118,7 +118,7 @@ mkdir -p "$O/g4linux/branding/files" && cp "$KEYS/test.gpg" "$O/g4linux/branding
 # The installer: this tree's (Software Update as it is now), with the fake 28's migrations.
 inst=$(ls "$O"/g4linux/installer/installer-*.ebuild | sort -V | tail -n 1)
 iv=$(basename "$inst" .ebuild)
-cp "$ROOT/overlay/g4linux/installer/installer-9.ebuild" "$O/g4linux/installer/$iv-r28.ebuild"
+cp "$(ls "$ROOT"/overlay/g4linux/installer/installer-*.ebuild | sort -V | tail -n 1)" "$O/g4linux/installer/$iv-r28.ebuild"
 
 # ---- 3. Its packages, built in a copy of the system ----
 if [ "$fresh" = 1 ] || [ ! -f "$W/fake28/Packages" ]; then
