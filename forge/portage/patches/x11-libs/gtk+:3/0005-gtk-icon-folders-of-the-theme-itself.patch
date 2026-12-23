@@ -1,0 +1,97 @@
+G4 Linux: an icon theme's folders are looked for only where they can be (GTK 3.24.52)
+
+For each folder that an icon theme's index names, GTK went through the places of all themes
+read before it as well as its own, building a path and asking the disk; hicolor's index names 649,
+of which about 50 hold icons, so a program that shows one icon made some 770 needless calls
+when it started, and read seven keys for each folder that isn't there. Now it looks in the theme's
+own places, and first of all whether the folder is there. (An icon in another theme's folder was
+found through that theme already, which is asked before.)
+
+Two differences, both where a theme's folder was read by another theme's index as well:
+- An icon in a folder that its theme has but its own index.theme doesn't name isn't found any more.
+  Example: G4's index names scalable/apps alone. A picture put into G4/48x48/apps was found all the
+  same, as hicolor's index names a 48x48/apps. Now G4's index has to name that folder.
+- gtk_icon_theme_get_icon_sizes() and the lists of icons by context go by the theme's own index
+  alone. Example: a PNG in G4's scalable/apps had the sizes 64, as G4's index says, and 128, as
+  hicolor's says of its own folder of that name. Now it has 64. SVGs have no size, before and now.
+Neither changes an icon of the disc's 58 themes or of the App Store's programs, as of December 2026.
+
+diff --git a/gtk/gtkicontheme.c b/gtk/gtkicontheme.c
+index 3516125..19fda85 100644
+--- a/gtk/gtkicontheme.c
++++ b/gtk/gtkicontheme.c
+@@ -3290,6 +3290,53 @@ scan_resources (GtkIconThemePrivate  *icon_theme,
+   return g_hash_table_size (dir->icons) > 0;
+ }
+ 
++/* Whether a theme has this folder at all. Its own places are the first in the list of all themes'
++ * (insert_theme () puts them there before it asks). hicolor's index names 650, and
++ * some 50 of them exist. */
++static gboolean
++theme_subdir_exists (GtkIconTheme *icon_theme,
++                     IconTheme    *theme,
++                     const gchar  *subdir)
++{
++  GtkIconThemePrivate *priv = icon_theme->priv;
++  gboolean exists = FALSE;
++  GList *d;
++  gint i;
++
++  for (d = priv->dir_mtimes, i = 0; d && i < priv->search_path_len && !exists; d = d->next, i++)
++    {
++      IconThemeDirMtime *dir_mtime = d->data;
++
++      if (!dir_mtime->exists)
++        continue;
++
++      if (dir_mtime->cache != NULL)
++        exists = _gtk_icon_cache_get_directory_index (dir_mtime->cache, subdir) != -1;
++      else
++        {
++          gchar *full_dir = g_build_filename (dir_mtime->dir, subdir, NULL);
++
++          exists = g_file_test (full_dir, G_FILE_TEST_IS_DIR);
++          g_free (full_dir);
++        }
++    }
++
++  if (!exists && strcmp (theme->name, FALLBACK_ICON_THEME) == 0)
++    {
++      for (d = priv->resource_paths; d && !exists; d = d->next)
++        {
++          gchar *full_dir = g_build_filename (d->data, subdir, "/", NULL);
++          gchar **children = g_resources_enumerate_children (full_dir, 0, NULL);
++
++          exists = children != NULL;
++          g_strfreev (children);
++          g_free (full_dir);
++        }
++    }
++
++  return exists;
++}
++
+ static void
+ theme_subdir_load (GtkIconTheme *icon_theme,
+                    IconTheme    *theme,
+@@ -3311,6 +3358,10 @@ theme_subdir_load (GtkIconTheme *icon_theme,
+   IconThemeDirMtime *dir_mtime;
+   gint scale;
+   gboolean has_icons;
++  gint i;
++
++  if (!theme_subdir_exists (icon_theme, theme, subdir))
++    return;
+ 
+   size = g_key_file_get_integer (theme_file, subdir, "Size", &error);
+   if (error)
+@@ -3363,7 +3414,8 @@ theme_subdir_load (GtkIconTheme *icon_theme,
+   else
+     scale = 1;
+ 
+-  for (d = icon_theme->priv->dir_mtimes; d; d = d->next)
++  /* (Only its own: it went through those of the themes before it as well, which are asked first.) */
++  for (d = icon_theme->priv->dir_mtimes, i = 0; d && i < icon_theme->priv->search_path_len; d = d->next, i++)
+     {
+       dir_mtime = (IconThemeDirMtime *)d->data;
+ 
