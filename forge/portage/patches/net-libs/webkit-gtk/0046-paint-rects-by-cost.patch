@@ -1,0 +1,97 @@
+Which rectangles are painted after a step of scrolling, chosen by what they cost (G4 Linux). Off:
+the old rule stays the default until this one is shown to be faster on a real G4.
+WEBKIT_PAINT_BOUNDS=0 chooses it.
+A page with a bar that stays at the top and a scrollbar leaves three rectangles to paint at each step.
+From about 100 pixels a step on they fill a quarter of their bounds, and then the bounds are painted,
+sent and copied: the whole view. Each rectangle is another walk through the page, though, and on a G4
+that isn't cheap either (measured on a 12" PowerBook: about 14 ms, as much as 45,000 pixels). So two
+rectangles become one where that adds fewer pixels than a walk costs, and all of them where the bounds
+cost no more.
+Tested (the function alone, 200,000 sets of rectangles, address and undefined behaviour sanitizers):
+everything dirty is painted, nothing outside the bounds, no pixel twice.
+
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -45,6 +45,9 @@
+ #include <WebCore/Region.h>
+ #include <WebCore/Settings.h>
+ #include <WebCore/ShareableBitmap.h>
++#include <cstdlib>
++#include <cstring>
++#include <limits>
+ #include <wtf/SetForScope.h>
+ 
+ #if PLATFORM(PLAYSTATION)
+@@ -752,6 +755,57 @@ static bool shouldPaintBoundsRect(const IntRect& bounds, const Vector<IntRect, 1
+     return wastedSpace <= wastedSpaceThreshold;
+ }
+ 
++// G4 Linux: which rectangles to paint when a step of scrolling or a change leaves several. The rule
++// above paints all of their bounds once they fill a quarter of it. With a bar that stays at the top
++// and a scrollbar those bounds are the whole view, so from about 100 pixels a step on every step
++// painted, sent and copied all of it. This one counts what it costs: each rectangle is another walk
++// through the page, worth about as much as painting and copying 45,000 pixels (a 1 GHz G4: 14 ms a
++// walk, 0.3 us a pixel). So two of them become one only where that adds fewer pixels than that. They
++// never overlap: a see-through page mustn't be painted twice in one place.
++// WEBKIT_PAINT_BOUNDS=0 chooses it, 1 the rule above, which stays until this one is shown to be
++// faster on a real G4.
++static void choosePaintRects(Vector<IntRect, 1>& rects, const IntRect& bounds)
++{
++    constexpr int64_t walkCost = 45000;
++    constexpr size_t mostRects = 32;
++
++    auto area = [](const IntRect& rect) {
++        return static_cast<int64_t>(rect.width()) * rect.height();
++    };
++    if (rects.size() > mostRects) {
++        rects.clear();
++        rects.append(bounds);
++        return;
++    }
++    while (rects.size() > 1) {
++        size_t first = 0, second = 0;
++        int64_t least = walkCost;
++        for (size_t i = 0; i < rects.size(); ++i) {
++            for (size_t j = i + 1; j < rects.size(); ++j) {
++                int64_t added = rects[i].intersects(rects[j]) ? std::numeric_limits<int64_t>::min()
++                    : area(unionRect(rects[i], rects[j])) - area(rects[i]) - area(rects[j]);
++                if (added < least) {
++                    least = added;
++                    first = i;
++                    second = j;
++                }
++            }
++        }
++        if (first == second)
++            break;
++        rects[first] = unionRect(rects[first], rects[second]);
++        rects.removeAt(second);
++    }
++
++    int64_t cost = 0;
++    for (auto& rect : rects)
++        cost += walkCost + area(rect);
++    if (cost >= walkCost + area(bounds)) {
++        rects.clear();
++        rects.append(bounds);
++    }
++}
++
+ void DrawingAreaCoordinatedGraphics::display(UpdateInfo& updateInfo)
+ {
+     ASSERT(!m_isPaintingSuspended || m_inUpdateGeometry);
+@@ -789,7 +843,13 @@ void DrawingAreaCoordinatedGraphics::display(UpdateInfo& updateInfo)
+         return;
+ 
+     auto rects = m_dirtyRegion.rects();
+-    if (shouldPaintBoundsRect(bounds, rects)) {
++    static const bool countsCost = [] {
++        const char* paintBounds = getenv("WEBKIT_PAINT_BOUNDS");
++        return paintBounds && !strcmp(paintBounds, "0");
++    }();
++    if (countsCost)
++        choosePaintRects(rects, bounds);
++    else if (shouldPaintBoundsRect(bounds, rects)) {
+         rects.clear();
+         rects.append(bounds);
+     }

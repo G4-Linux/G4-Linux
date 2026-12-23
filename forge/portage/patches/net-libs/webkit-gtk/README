@@ -72,6 +72,9 @@ instructions.)
 0044-0045    accelerated compositing on big-endian: the right colours in the texture mapper and in
              the read-back to the UI process, and off by default for apps that don't choose. (With
              WebGL off, as here, it's off in any case.) Checked in emulation only.
+0046         which rectangles a scroll step paints, chosen by what they cost, not by the share of
+             their bounds they fill. Off until it's shown to be faster on a G4:
+             WEBKIT_PAINT_BOUNDS=0 chooses it.
 0047         scrolling the whole view moves no pixels in the window's process: the backing store's
              rows are a ring, and only which one is the first changes.
              WEBKIT_DISABLE_BACKING_STORE_RING=1 turns it off. Not measured on a G4 yet.
