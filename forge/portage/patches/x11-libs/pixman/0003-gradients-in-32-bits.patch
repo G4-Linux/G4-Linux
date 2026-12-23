@@ -1,0 +1,47 @@
+G4 Linux: gradients without 64-bit conversions for every pixel (pixman 0.46.4)
+
+A linear gradient that changes along a row converted a double to 64 bits and
+64 bits to a float for every pixel.  A 32-bit PowerPC has no instruction for
+either, so these are two functions of libgcc's, and on a page with a gradient
+in the Browser they took more time than the colours did.  All but the farthest
+positions fit in 32 bits, which the processor converts itself, with the same
+result: truncated the one way, and rounded once the other.
+
+--- a/pixman/pixman-linear-gradient.c
++++ b/pixman/pixman-linear-gradient.c
+@@ -165,6 +165,20 @@
+ 	{
+ 	    fill_pixel (&walker, t, buffer, end);
+ 	}
++	else if (INT32_MIN < inc * width && inc * width < INT32_MAX)
++	{
++	    /* G4 Linux: every step fits in 32 bits, which the processor
++	     * converts itself; 64 bits take a function of libgcc's on a
++	     * 32-bit one, for every pixel.
++	     */
++	    int i;
++
++	    for (i = 0; buffer < end; i++, buffer += (Bpp / 4))
++	    {
++		if (!mask || *mask++)
++		    write_pixel (&walker, t + (int32_t)(inc * i), buffer);
++	    }
++	}
+ 	else
+ 	{
+ 	    int i;
+--- a/pixman/pixman-gradient-walker.c
++++ b/pixman/pixman-gradient-walker.c
+@@ -198,7 +198,11 @@
+     if (walker->need_reset || x < walker->left_x || x >= walker->right_x)
+ 	gradient_walker_reset (walker, x);
+ 
+-    y = x * (1.0f / 65536.0f);
++    /* G4 Linux: as in linear_get_scanline (); rounded once either way */
++    if (x == (int32_t)x)
++	y = (int32_t)x * (1.0f / 65536.0f);
++    else
++	y = x * (1.0f / 65536.0f);
+ 
+     /* Instead of [0...1] for ARGB, we want [0...255],
+      * multiply alpha with 255 and the color channels
