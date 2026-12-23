@@ -509,6 +509,18 @@ static int update_progress(double *frac)
 	return ok;
 }
 
+/* OpenRC's level: it writes the one it's going to before it does anything else. */
+static void run_level(char *level, int size)
+{
+	*level = 0;
+	FILE *f = fopen(RC_DIR "/softlevel", "r");
+	if (f) {
+		if (fgets(level, size, f))
+			level[strcspn(level, "\n")] = 0;
+		fclose(f);
+	}
+}
+
 static double boot_progress(int *done)
 {
 	double installing;
@@ -517,13 +529,8 @@ static double boot_progress(int *done)
 		return installing;
 	}
 	int started = count_dir(RC_DIR "/started");
-	char level[32] = "";
-	FILE *f = fopen(RC_DIR "/softlevel", "r");
-	if (f) {
-		if (fgets(level, sizeof level, f))
-			level[strcspn(level, "\n")] = 0;
-		fclose(f);
-	}
+	char level[32];
+	run_level(level, sizeof level);
 	struct stat st;
 	*done = stat(RC_DIR "/started/display-manager", &st) == 0 ||
 		(strcmp(level, "default") == 0 && count_dir(RC_DIR "/starting") == 0 &&
@@ -706,10 +713,18 @@ static void hand_over(void)
 	close(c);
 }
 
+/* Has someone turned the Mac off, or restarted it, while it was starting? (single: for one person, in text) */
+static int going_down(void)
+{
+	char level[32];
+	run_level(level, sizeof level);
+	return !strcmp(level, "shutdown") || !strcmp(level, "single");
+}
+
 /* This screen is gone and the Mac is still starting: it gave up, or a key put it away. The first console is in
  * front then, and there's nothing on it: OpenRC says only what's wrong there (rc_quiet), the kernel too, and
  * the login comes after the last service. A black screen, that was, with the Mac at work behind it, in the worst
- * case on its disk. So it says that it's starting, and what it waits for, until X is in front or all has started.
+ * case on its disk. So it says that it's starting, and what it waits for, until X is in front, all has started or it's going down.
  * Then the words go, also from above a login that was quicker. What others have written there stays; and once
  * someone writes below the words, or if there's no room for them, they're not brought up to date any more. */
 static void say_still_starting(void)
@@ -717,7 +732,7 @@ static void say_still_starting(void)
 	char text[640], said[640] = "", b[700];
 	int rows = 0, x = 0, y = 0, left = 0, top = 0, lines = 0, done = 0;
 	struct stat st;
-	for (; !stop && active_vt() != X_VT && !check_failed(now()); usleep(250000)) {
+	for (; !stop && !going_down() && active_vt() != X_VT && !check_failed(now()); usleep(250000)) {
 		boot_progress(&done);
 		if (done && lstat(RC_DIR "/rc.starting", &st) != 0)
 			break;
@@ -748,7 +763,8 @@ static void say_still_starting(void)
 		snprintf(b, sizeof b, "\0337\033[%d;1H\033[%dM\0338\033[%dA", top + 1, lines, lines);
 		on_first_console(b);
 	}
-	if (check_failed(now()))
+	/* (a check that ends because the Mac is going down hasn't failed) */
+	if (!stop && !going_down() && check_failed(now()))
 		say_check_failed();
 }
 

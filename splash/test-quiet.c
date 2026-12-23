@@ -95,7 +95,15 @@ static void starting_with(const char *service, const char *want)
 	unlink(f);
 }
 
-/* All has started, or the disk check has given up: nothing of the kind is said */
+static void level_is(const char *level)
+{
+	FILE *f = fopen("test-rc/softlevel", "w");
+	if (!f)
+		exit(2);
+	fprintf(f, "%s\n", level);
+	fclose(f);
+}
+
 static void nothing_said(const char *what)
 {
 	struct stat st;
@@ -213,6 +221,21 @@ int main(void)
 	if (mkdir("test-rc/rc.starting", 0755))
 		return 2;
 	lines_of(say_still_starting, "one of the many things it starts");
+	level_is("shutdown");
+	nothing_said("someone turns the Mac off: it isn't starting any more");
+	level_is("boot");
+	unlink("test-rc/started/fsck");
+	if (symlink("/nowhere/fsck", "test-rc/starting/fsck"))
+		return 2;
+	expect_failed("checking once more", 4000, 0);
+	unlink("test-rc/starting/fsck");
+	expect_failed("it's gone", 4001, 0);
+	level_is("shutdown");
+	nothing_said("someone turned the Mac off during the check: nothing about a fault");
+	level_is("boot");
+	lines_of(say_still_starting, "This Mac's disk has a fault");
+	mark("test-rc/started/fsck");
+	unlink("test-rc/softlevel");
 	rmdir("test-rc/rc.starting");
 	nothing_said("all has started: nothing more is said");
 	unlink("test-rc/started/display-manager");
