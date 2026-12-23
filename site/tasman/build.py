@@ -88,6 +88,9 @@ def plain(t):
 HERO_SIZES = "(min-width: 980px) 844px, calc(90vw - 40px)"
 
 
+DOT = '<img class="dot" src="/api/page" width="1" height="1" alt="">\n'      # the end of each page: counts it (site/lib/hits.js)
+
+
 class Site:
     def __init__(self):
         with open(os.path.join(HERE, "content.json"), encoding="utf-8") as f:
@@ -684,10 +687,11 @@ class Site:
 <div class="credits">%s</div>
 <div class="legal">%s %s</div>
 </div>
-</footer>
+%s</footer>
 </body>
 </html>
-""" % (cols, self.art("g4.svg", "G4 Linux", 31, 17, "mark"), lines)
+""" % (cols, self.art("g4.svg", "G4 Linux", 31, 17, "mark"), lines,
+               DOT if LIVE else "")
 
     # ---------------------------------------------------------------- build
 
@@ -815,7 +819,7 @@ class Site:
         pictures = (pictures.replace("/favicon.svg", self.asset("art/favicon.svg"))
                     .replace("/pictures.css", self.publish(os.path.join(HERE, "pictures.css"), "pictures.css")))
         if LIVE:
-            pictures = pictures.replace('<link rel="icon"', '<link rel="canonical" href="%s/pictures">\n<link rel="icon"' % URL, 1)
+            pictures = pictures.replace('<link rel="icon"', '<link rel="canonical" href="%s/pictures">\n<link rel="icon"' % URL, 1).replace("</body>", DOT + "</body>", 1)
         else:
             pictures = pictures.replace("<title>", '<meta name="robots" content="noindex, nofollow">\n<title>', 1)
         pages = {"index.html": index, "pictures.html": pictures, "releases.html": self.releases(), "technical.html": self.technical()}

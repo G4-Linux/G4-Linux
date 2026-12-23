@@ -20,7 +20,7 @@ set -euo pipefail
 
 SITE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SITE/.." && pwd)"
-PROJECT="${VERCEL_PROJECT:-g4-linux}"
+PROJECT="${VERCEL_PROJECT:-g4linux-tasman}"
 scan=1 deploy=1 images=0 render=0
 for arg in "$@"; do
   case "$arg" in
@@ -62,7 +62,8 @@ say "Checking GitHub for a release"
 python3 site/tools/release.py || echo "update: release check failed; keeping release.json" >&2
 
 say "Building site/public"
-python3 site/build.py
+python3 site/build.py                                      # the App Store's lists
+python3 site/tasman/build.py --live --into site/public      # the pages, over the old ones
 
 if [ "$deploy" = 1 ]; then
   say "Deploying to Vercel (production)"

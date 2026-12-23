@@ -595,3 +595,4 @@ h1.page { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; }
 	from { opacity: 0; transform: translateY(28px); }
 	to { opacity: 1; transform: none; }
 }
+.dot { position: absolute; }

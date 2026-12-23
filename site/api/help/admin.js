@@ -8,9 +8,11 @@
 //   GET  ?op=fetch&id=&name=&part=N            a part of a file from the Mac
 //   GET  ?op=plan                              which models are worked on or done, the places, closed
 //   POST ?op=plan {model, state} or {places} or {closed}   change that ("" takes it away)
+//   GET  ?op=hits&days=N                       how often the website's pages were opened (lib/hits.js)
 //   GET  ?op=reports                           the reports received
 //   GET  ?op=report&path=                      one of them
 import { db, json, body, bytes, handle, maintainer, session, store, validName, part, sessionTtl, tidySessions, validModel, plain, PLACES, HttpError } from "../../lib/help.js";
+import { hits } from "../../lib/hits.js";
 
 const TYPES = ["run", "note", "put", "get"];
 
@@ -45,6 +47,8 @@ export const GET = handle(async (request) => {
     }
     case "plan":
       return json({ places: PLACES, ...((await r.hgetall("help:plan")) || {}) });
+    case "hits":
+      return json({ days: await hits(Math.min(400, Math.max(1, Number(q.get("days")) || 14)), r, q.get("test") ? "hits-test" : "hits") });
     case "reports":
       return json({ reports: await store().list("reports/") });
     case "report": {

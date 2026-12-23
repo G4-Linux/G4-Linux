@@ -1,8 +1,11 @@
 # The G4 Linux website
 
-The homepage at **https://g4linux.com** (Vercel project `g4-linux`).
-One static page made from data: plain HTML and CSS, one small script for the
-screenshot gallery, no external fonts, trackers or analytics.
+The homepage at **https://g4linux.com** (Vercel project `g4linux-tasman`).
+Static pages made from data (`tasman/`): plain HTML and CSS, no scripts, no external fonts, no trackers.
+
+How often a page is opened is counted when its last picture, one dot, is fetched (`api/page.js`, `lib/hits.js`): a
+number for each day and page, and for each of a few sites that link here. Nothing about the visitor is kept: no
+address, browser or cookie. `scripts/g4-remote.mjs hits` shows the numbers.
 
 ## Updating it
 

@@ -45,6 +45,7 @@ function command([name, ...a]) {
       for (let i = 1; i < a.length; i += 2) { if (!h.has(S(a[i]))) n++; h.set(S(a[i]), S(a[i + 1])); }
       data.set(k, h); return n;
     }
+    case "hincrby": { const h = live(k) ?? new Map(), v = Number(h.get(S(a[1])) ?? 0) + Number(a[2]); h.set(S(a[1]), S(v)); data.set(k, h); return v; }
     case "hsetnx": {
       const h = live(k) ?? new Map();
       if (h.has(S(a[1]))) return 0;

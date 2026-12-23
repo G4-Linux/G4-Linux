@@ -64,6 +64,166 @@
           "value": "camera=(), microphone=(), geolocation=(), interest-cohort=(), browsing-topics=()"
         }
       ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(www\\.|forums\\.)?macrumors\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=macrumors.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(www\\.|m\\.)?youtube\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=youtube.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://github\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=github.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://www\\.google\\.[a-z.]+(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=google>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(html\\.)?duckduckgo\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=duckduckgo.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(www\\.)?bing\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=bing.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(www\\.|old\\.|out\\.)?reddit\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=reddit.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://news\\.ycombinator\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=news.ycombinator.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(www\\.|m\\.|l\\.|lm\\.)?facebook\\.com(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=facebook.com>; rel=preload; as=image"
+        }
+      ]
+    },
+    {
+      "source": "/(|technical|pictures|releases)",
+      "has": [
+        {
+          "type": "header",
+          "key": "referer",
+          "value": "https?://(x\\.com|t\\.co)(/.*)?"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</api/page?from=x.com>; rel=preload; as=image"
+        }
+      ]
     }
   ],
   "crons": [

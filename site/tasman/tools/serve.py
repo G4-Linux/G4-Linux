@@ -14,6 +14,9 @@ def rx(src):
     return re.compile("^" + src.replace("(.*)", "\0").replace(".", r"\.").replace("\0", "(.*)") + "$")
 
 
+DOT = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002014400" "3b")
+
+
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     status = 200
@@ -24,7 +27,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         path = self.path.split("?")[0]
         seen = {}
-        for h in conf.get("headers", []):
+        for h in [h for h in conf.get("headers", []) if "has" not in h]:
             if rx(h["source"]).match(path):
                 for x in h["headers"]:
                     seen[x["key"]] = x["value"].replace("; upgrade-insecure-requests", "")      # (plain http here)
@@ -45,6 +48,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self.redirect(r["destination"], 308 if r.get("permanent", True) else 307)
         if conf.get("cleanUrls") and path.endswith(".html"):
             return self.redirect(re.sub(r"(/index)?\.html$", "", path) or "/", 308)
+        if path == "/api/page":               # (the dot that counts a page on the real site; here it only comes)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/gif")
+            self.send_header("Content-Length", str(len(DOT)))
+            self.end_headers()
+            return self.wfile.write(DOT)
         f = os.path.join(root, path.lstrip("/"))
         if path != "/" and not os.path.isfile(f):
             if conf.get("cleanUrls") and os.path.isfile(f.rstrip("/") + ".html"):
@@ -67,7 +76,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def send_header(self, k, v):
         # (a header vercel.json sets for this path wins over the one guessed from the file's name)
         if k == "Content-type":
-            for h in conf.get("headers", []):
+            for h in [h for h in conf.get("headers", []) if "has" not in h]:
                 if rx(h["source"]).match(self.path.split("?")[0]) and any(x["key"] == "Content-Type" for x in h["headers"]):
                     return
         super().send_header(k, v)

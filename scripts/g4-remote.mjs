@@ -17,6 +17,7 @@
 //   g4-remote plan MODEL working|done|open    ... those of one model (PowerBook5,6)
 //   g4-remote plan places N                ... when N Macs are connected already
 //   g4-remote plan closed [TEXT] | plan open  ... all of them, while nobody is here
+//   g4-remote hits [DAYS]                  how often the website's pages were opened, and from where
 //   g4-remote reports                      the reports Macs have sent
 //   g4-remote report PATH                  one of them
 //   g4-remote tidy [--now]                 what the website's daily tidy would delete (or, do it)
@@ -222,6 +223,13 @@ switch (cmd) {
     const { data: p } = await call("GET", "plan"), models = Object.entries(p).filter(([k, v]) => k.startsWith("model:") && v);
     console.log(p.closed ? `Closed: ${plain(p.closed)}.` : `Open: ${p.places} places, one for each model.`);
     for (const [k, v] of models.sort()) console.log(`${plain(k.slice(6)).padEnd(16)} ${plain(v)}`);
+    break;
+  }
+  case "hits": {
+    const { data } = await call("GET", "hits", { query: { days: rest[0] || 14, ...(rest[1] === "test" && { test: 1 }) } });
+    const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${plain(k)} ${n}`).join(", ");
+    for (const d of data.days) if (d.views) console.log(`${d.day}  ${String(d.views).padStart(6)}  ${list(d.pages)}\n${" ".repeat(20)}from: ${list(d.from) || "-"}`);
+    console.log(`${data.days.reduce((n, d) => n + d.views, 0)} page views in ${data.days.length} days (from: the sites we look for; others and typed addresses show only as views)`);
     break;
   }
   case "reports": {
