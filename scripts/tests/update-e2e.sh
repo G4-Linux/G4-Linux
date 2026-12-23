@@ -83,8 +83,9 @@ grep -q "Couldn't find '$PKG'" "$LOG" && bad "$PKG isn't on the disc: this test 
 # ---- 1 and 2: the update ----
 log "Updating (emulated, so this takes a while)"
 run "G4_UPDATE_BASE=$BASE g4-update --yes"; rc=$?
+now=$(echo "$V" | cut -d. -f1-3); case "$V" in 2026.*) ;; *) now=${V#20} ;; esac    # (27, as people know it)
 # (A package update, V.N, keeps its release's version: G4 Linux is still V.)
-if [ $rc = 0 ] && grep -q "G4 Linux is now $(echo "$V" | cut -d. -f1-3)" "$LOG"; then ok "g4-update brought the machine to G4 Linux $V"; else bad "g4-update exited $rc (see $LOG)"; fi
+if [ $rc = 0 ] && grep -q "G4 Linux is now $now\." "$LOG"; then ok "g4-update brought the machine to G4 Linux $V"; else bad "g4-update exited $rc (see $LOG)"; fi
 installed && ok "$PKG came back from the release, signed" || bad "$PKG was not reinstalled"
 grep -q '^verify-signature = true' "$T/etc/portage/binrepos.conf/g4linux.conf" && ok "the release's packages are fetched with signatures required" ||
   bad "binrepos.conf does not require signatures"

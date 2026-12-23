@@ -277,7 +277,7 @@ done
 
 # Which package update this machine now has.
 mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"
-now="$(current)"
+now="$( . /etc/os-release 2>/dev/null; echo "${VERSION:-${VERSION_ID:-0}}" )"    # (27, as people know it, not 2027)
 say "" "G4 Linux is now $now."
 # A restart only if this update brought a kernel (not one an earlier run did, already started).
 newest="$(comm -13 <(printf '%s\n' "$before") <(kernels) | tail -n 1)"
