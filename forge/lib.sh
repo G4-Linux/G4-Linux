@@ -84,6 +84,31 @@ XR="$WORK/crossroot-amd64"
 TARGET="powerpc-unknown-linux-gnut64"
 DISTCC_PORT=3632
 
+# repo_cache REPOS: stores what Portage works out of each ebuild in REPOS/gentoo and REPOS/g4linux (metadata/md5-cache).
+# Whatever lacks an entry that fits, a Mac has to run itself, a second or more each, before its first install: G4
+# Linux's own had none, and 2,400 of Gentoo's no longer fit since buildroot.sh changes an eclass. Entries that fit stay as
+# they are. Done natively, in the cross root. One that doesn't fit only costs time: Portage compares the checksums.
+# G4_CACHE_JOBS: how many at once.
+repo_cache() {
+  local repos="$1" at=/mnt/g4repos r rc=0 l="${ROOT:?}/out/logs/repo-cache.log"
+  [ -x "$XR/usr/bin/egencache" ] || { echo "The ebuilds' metadata can't be stored: there's no cross root with Portage at $XR (bin/forge distcc makes it)." >&2; return 1; }
+  mkdir -p "$ROOT/out/logs"; chroot_mount "$XR"; sudo mkdir -p "$XR$at"
+  # (Slaves: unmounting them here must not unmount the ones they're taken from.)
+  sudo mount --rbind "$repos" "$XR$at" && sudo mount --make-rslave "$XR$at" || { echo "The ebuilds' metadata can't be stored: $repos can't be mounted in the cross root." >&2; return 1; }
+  for r in gentoo g4linux; do
+    in_chroot "$XR" "d=\$(mktemp -d /var/tmp/repo-cache.XXXXXX) && egencache --repositories-configuration='[DEFAULT]
+main-repo = gentoo
+[gentoo]
+location = $at/gentoo
+[g4linux]
+location = $at/g4linux' --cache-dir=\$d --repo=$r --update --jobs=${G4_CACHE_JOBS:-$(nproc)}; rc=\$?; rm -rf \$d; exit \$rc" || rc=1
+  done > "$l" 2>&1 < /dev/null
+  sudo umount -R -l "$XR$at"
+  [ ! -d "$repos/g4linux/metadata/md5-cache" ] || { sudo chown -R 0:0 "$repos/g4linux/metadata/md5-cache" && sudo chmod -R u=rwX,go=rX "$repos/g4linux/metadata/md5-cache"; } || rc=1
+  python3 -I "$ROOT/forge/repo-cache.py" "$repos" || rc=1
+  [ "$rc" = 0 ] || { echo "The ebuilds' metadata could not be stored for all of them: see out/logs/repo-cache.log. Every new Mac would have to work it out itself, so this stops here." >&2; return 1; }
+}
+
 # patched_installed ROOT CATEGORY FOLDER: each installed package (its PF) that a folder of
 # forge/portage/patches applies to, as Portage's eapply_user picks it: the folder is named
 # PN, PN-PV or PN-PV-PR, each optionally with :SLOT (x11-libs/gtk+:3 is GTK 3's, not GTK 2's).

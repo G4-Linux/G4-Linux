@@ -460,9 +460,9 @@ Portage passes them over here.
   And the release's package settings make the Mac **regenerate ebuild metadata** (the
   g4linux overlay has no metadata cache, `cache-formats =`, and some gentoo entries are stale
   after the forge's own changes): `ebuild.sh depend` runs on the Mac for each, at about a
-  second apiece on a G4. That costs today's in-year updates too. Recommended: `egencache
-  --update` for both repositories in `forge/release.sh` before packing them, and
-  `cache-formats = md5-dict` in the overlay's `layout.conf`. Later, the plan worked out as
+  second apiece on a G4. That costs today's in-year updates too. Done since then: `repo_cache`
+  (`forge/lib.sh`) stores it for both repositories, in the image and in the release's package
+  settings. Later, the plan worked out as
   the Mac runs could be kept and followed at the restart (the merge list, in order), saving
   two of those passes at the restart; it isn't yet, so that blockers are always resolved by
   Portage itself against the Mac as it is at that moment.
@@ -487,9 +487,7 @@ Portage passes them over here.
 7. **Same-version rebuilds** (see "Not settled"): until it's understood why Portage passed
    over them, bump a package's revision whenever a release rebuilds it for a reason, so every
    Mac takes it.
-8. **Metadata caches** in the release's package settings (`egencache`, and
-   `cache-formats = md5-dict` for the overlay): minutes saved on every update, in-year ones
-   too.
+8. **Metadata caches**: done, in the image and in the release's package settings (`repo_cache`).
 9. The installer package's ebuild (installer-9) gained the new files: it needs a revision
    bump when committed, and the branding package (g4-setup, g4-session) and settings, shell
    and splash packages too. The kernel-flavours builder's patch

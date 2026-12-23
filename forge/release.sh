@@ -341,10 +341,18 @@ n=$(ls "$OUT/packages" | wc -l)
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
 REPOS="repos-$FULL.tar.xz"
-# (Not the forge's scratch folders in G4 Linux's repository: overlay/.shchk and the like. All of it root's, and only
+# (With each ebuild's metadata, as the image has it: Software Update puts these in place of the Mac's. It's stored in a
+# layer over the build root's Gentoo repository and in a copy of G4 Linux's, so neither of the two themselves changes.
+# Not the forge's scratch folders in G4 Linux's repository: overlay/.shchk and the like. All of it root's, and only
 # root may write there, whoever's it is here: the updaters unpack it as it is, and Portage runs what's in it as root.)
-sudo tar -C "$BR/var/db/repos" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+rl="$(mktemp -d "$WORK/release-repos.XXXXXX")"; chmod 755 "$rl"; mkdir "$rl"/{upper,work,repos} "$rl"/repos/{gentoo,g4linux}
+trap 'sudo umount "$rl/repos/gentoo" 2>/dev/null; sudo rm -rf --one-file-system "$rl"' EXIT
+sudo mount -t overlay overlay -o "lowerdir=$BR/var/db/repos/gentoo,upperdir=$rl/upper,workdir=$rl/work" "$rl/repos/gentoo"
+sudo rsync -a --exclude='/.*' "$BR/var/db/repos/g4linux/" "$rl/repos/g4linux/"
+repo_cache "$rl/repos"
+sudo tar -C "$rl/repos" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
   --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
+sudo umount "$rl/repos/gentoo"; sudo rm -rf --one-file-system "$rl"; trap - EXIT
 sign "$OUT/$REPOS"
 
 # ---- 4. What Software Update reads ----

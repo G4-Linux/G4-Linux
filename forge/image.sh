@@ -257,6 +257,8 @@ in_chroot "$XR" "export PORTAGE_REPOSITORIES='$XREPOS'; ROOT=/mnt/g4img PORTAGE_
   > "$ROOT/out/logs/image-depclean.log" 2>&1 || rc=$?
 sudo umount "$XM/var/db/repos/g4linux" "$XM"
 [ "$rc" = 0 ] || { caches_on; echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
+log "Storing the ebuilds' metadata, so that a Mac needn't work it out"
+repo_cache "$IMG/var/db/repos" || { caches_on; exit 1; }
 # (The library search cache and environment, as the image's own tools write them: big-
 # endian, which a native ldconfig wouldn't.)
 in_chroot "$IMG" "env-update >/dev/null 2>&1; ldconfig" >/dev/null 2>&1 || true
