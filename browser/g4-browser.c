@@ -22,6 +22,7 @@
 #include <string.h>
 #include "reader.h"
 #include <glib/gstdio.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #define APP_ID "org.g4linux.Browser"
@@ -129,7 +130,7 @@ static void empty_script_cache(void)
 
 /* ---- History and bookmarks: two small text files beside the browser's other data ---- */
 
-enum { COL_TITLE, COL_URI, N_COLS };
+enum { COL_TITLE, COL_URI, COL_SEEK, N_COLS };   /* COL_SEEK: both, as they are looked through */
 static GtkListStore *visited;     /* the address box's suggestions, newest first */
 static GPtrArray *marks;          /* bookmarks, "address<TAB>title", in the order made */
 #define HISTORY_KEEP 2000
@@ -151,6 +152,14 @@ static char *one_line(const char *s)
 		if (*c == '\t' || *c == '\n' || *c == '\r')
 			*c = ' ';
 	return t;
+}
+
+/* A page's title and address without capitals, once and for all: 2000 of them are looked through at every key in the address box.
+ * (g_utf8_casefold() makes the same of plain ASCII, only slower.) */
+static char *seekable(const char *title, const char *uri)
+{
+	g_autofree char *both = g_strconcat(title, "\n", uri, NULL);
+	return g_str_is_ascii(both) ? g_ascii_strdown(both, -1) : g_utf8_casefold(both, -1);
 }
 
 /* A page that opened: to the top of the suggestions, once, and onto the end of the file. */
@@ -177,7 +186,8 @@ static void remember(const char *uri, const char *title)
 			break;
 		}
 	}
-	gtk_list_store_insert_with_values(visited, NULL, 0, COL_TITLE, t, COL_URI, uri, -1);
+	g_autofree char *seek = seekable(t, uri);
+	gtk_list_store_insert_with_values(visited, NULL, 0, COL_TITLE, t, COL_URI, uri, COL_SEEK, seek, -1);
 	g_autofree char *path = data_path("history.tsv");
 	FILE *f = fopen(path, "a");
 	if (f) {
@@ -186,13 +196,26 @@ static void remember(const char *uri, const char *title)
 	}
 }
 
+/* The pages of the last visit are on the disk soon after the next start, as when the file was written anew each time; no window waits for it. */
+static gpointer history_to_disk(gpointer path)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		fdatasync(fd);
+		close(fd);
+	}
+	g_free(path);
+	return NULL;
+}
+
 static void load_history(void)
 {
-	visited = gtk_list_store_new(N_COLS, G_TYPE_STRING, G_TYPE_STRING);
+	visited = gtk_list_store_new(N_COLS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
 	g_autofree char *dir = g_build_filename(g_get_user_data_dir(), "g4-browser", NULL);
 	g_mkdir_with_parents(dir, 0700);
 	g_autofree char *path = data_path("history.tsv"), *text = NULL;
-	if (!g_file_get_contents(path, &text, NULL, NULL))
+	gsize size;
+	if (!g_file_get_contents(path, &text, &size, NULL))
 		return;
 	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
 	g_autoptr(GHashTable) seen = g_hash_table_new(g_str_hash, g_str_equal);
@@ -206,10 +229,17 @@ static void load_history(void)
 		if (!worth_keeping(lines[i]) || g_hash_table_contains(seen, lines[i]))
 			continue;
 		g_hash_table_add(seen, lines[i]);
-		gtk_list_store_insert_with_values(visited, NULL, -1, COL_TITLE, tab + 1, COL_URI, lines[i], -1);
+		g_autofree char *seek = seekable(tab + 1, lines[i]);
+		gtk_list_store_insert_with_values(visited, NULL, -1, COL_TITLE, tab + 1, COL_URI, lines[i], COL_SEEK, seek, -1);
 		g_ptr_array_add(kept, lines[i]);
 	}
-	/* Written back without the repeats, oldest first, so the file stays small. */
+	/* Written back without the repeats, oldest first, so the file stays small. Not at every start: that waits for the disk.
+	 * But always when its end is torn (the power went while it was written): the next page would be joined to that line. */
+	gboolean torn = size && (strlen(text) != size || text[size - 1] != '\n');
+	if (!torn && g_strv_length(lines) < kept->len + 500) {
+		g_thread_unref(g_thread_new("history", history_to_disk, g_strdup(path)));
+		return;
+	}
 	GString *out = g_string_new(NULL);
 	for (int i = (int)kept->len - 1; i >= 0; i--) {
 		const char *u = kept->pdata[i];
@@ -222,10 +252,9 @@ static void load_history(void)
 static gboolean suggestion_matches(GtkEntryCompletion *c, const char *key, GtkTreeIter *it, gpointer data)
 {
 	(void)data;
-	g_autofree char *title = NULL, *uri = NULL;
-	gtk_tree_model_get(gtk_entry_completion_get_model(c), it, COL_TITLE, &title, COL_URI, &uri, -1);
-	g_autofree char *t = g_utf8_casefold(title ? title : "", -1), *u = g_utf8_casefold(uri ? uri : "", -1);
-	return strstr(t, key) || strstr(u, key);
+	g_autofree char *seek = NULL;
+	gtk_tree_model_get(gtk_entry_completion_get_model(c), it, COL_SEEK, &seek, -1);
+	return seek && strstr(seek, key);
 }
 
 static void load_marks(void)
