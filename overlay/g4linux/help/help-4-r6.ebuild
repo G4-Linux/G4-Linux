@@ -36,7 +36,7 @@ src_compile() {
 src_install() {
 	dobin g4-help g4-help-agent
 	exeinto /usr/libexec/g4linux
-	doexe g4-help-stop
+	doexe g4-help-stop g4-idea
 	newinitd g4-help.initd g4-help
 	# The G4 Linux team's key: the agent acts on nothing it hasn't signed.
 	insinto /usr/share/g4linux/keys

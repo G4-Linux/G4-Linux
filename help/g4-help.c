@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * g4-help: Help Improve G4 Linux. Two ways a Mac's owner can help make G4 Linux
- * right on their model:
+ * g4-help: Help Improve G4 Linux. How a Mac's owner can take part in making G4 Linux,
+ * and make it right on their model (three pages: Take Part, This Mac and Ideas):
  *
  *   Send a Report   a few checks (sound, keys, Wi-Fi, trackpad, sleep), then
  *                   g4-report's account of the hardware and its errors, sent to
@@ -10,6 +10,9 @@
  *                   (g4-help-agent). Its owner sees here whether the team is
  *                   connected, what they found and fixed, and every command they
  *                   ran; Stop ends it at once.
+ *   Ideas           what they'd like, in a few lines, for the team; and what the team
+ *                   is looking at, building and has done (g4-idea). Nothing is asked of
+ *                   the website before this page is opened.
  *
  * It comes from the App Store while G4 Linux is being tuned, model by model.
  *
@@ -18,6 +21,8 @@
  *   G4_HELP_STATE=DIR      read the session from DIR, not /var/lib/g4-help (for tests)
  *   G4_HELP_NO_UNIQUE=1    a window of its own, beside the one open (for tests)
  *   G4_HELP_TAB=log        Everything Run in front from the start (for tests)
+ *   G4_HELP_PAGE=ideas     that page in front from the start: start, mac or ideas (for tests)
+ *   G4_HELP_IDEA=FILE      the program that sends ideas and fetches the list (for tests)
  */
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -33,9 +38,11 @@
 #define AGENT "/usr/bin/g4-help-agent"
 #define STOPPER "/usr/libexec/g4linux/g4-help-stop"
 #define REPORT "/usr/bin/g4-report"
+#define IDEA "/usr/libexec/g4linux/g4-idea"
 
 static GtkWidget *win, *dot, *status_title, *status_detail, *running_label, *views, *switcher, *notes_page,
-	*notes_box, *log_page, *log_view, *start_button, *stop_button, *report_button, *report_result;
+	*notes_box, *log_page, *log_view, *start_button, *stop_button, *report_button, *report_result,
+	*pages, *idea_text, *idea_send, *idea_spin, *idea_result, *ideas_box;
 static char *machine_name, *machine_detail, *machine_icon;
 static gboolean busy;           /* starting or stopping */
 static double dot_r = .6, dot_g = .6, dot_b = .6;
@@ -828,6 +835,217 @@ static void on_report(GtkButton *b, gpointer u)
 	gtk_widget_set_sensitive(report_button, TRUE);
 }
 
+/* ---- Ideas: a few lines for the team, and what became of others' (g4-idea) ---- */
+
+static GSubprocess *idea_run(const char *what, const char *id, GSubprocessFlags more)
+{
+	const char *tool = g_getenv("G4_HELP_IDEA");
+	const char *argv[] = {tool ? tool : IDEA, what, id, NULL};
+	return g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE | more, NULL);
+}
+
+/* What g4-idea said: its answer, or NULL and why not. */
+static char *idea_answer(GObject *o, GAsyncResult *res, char **why)
+{
+	char *out = NULL;
+	g_autofree char *err = NULL;
+	gboolean ran = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(o), res, &out, &err, NULL);
+	if (ran && g_subprocess_get_if_exited(G_SUBPROCESS(o)) && g_subprocess_get_exit_status(G_SUBPROCESS(o)) == 0)
+		return out;
+	g_free(out);
+	*why = g_strdup(err && *g_strstrip(err) ? err : "G4 Linux's website didn't answer.");
+	return NULL;
+}
+
+/* The ideas this person has said they'd like too: a line each. */
+static char *liked_file(void)
+{
+	return g_build_filename(g_get_user_config_dir(), "g4linux", "ideas-liked", NULL);
+}
+
+static gboolean liked(const char *id)
+{
+	g_autofree char *f = liked_file(), *text = NULL;
+	if (!g_file_get_contents(f, &text, NULL, NULL))
+		return FALSE;
+	g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+	return g_strv_contains((const char *const *)lines, id);
+}
+
+static void like_button(GtkWidget *b, long n, gboolean mine)
+{
+	g_autofree char *t = mine ? g_strdup_printf(n > 1 ? "\342\234\223 You and %ld more" : "\342\234\223 You'd like this", n - 1)
+		: n > 0 ? g_strdup_printf("I'd Like This Too (%ld)", n) : g_strdup("I'd Like This Too");
+	gtk_button_set_label(GTK_BUTTON(b), t);
+	gtk_widget_set_sensitive(b, !mine);
+}
+
+static void on_liked(GObject *o, GAsyncResult *res, gpointer button)
+{
+	g_autofree char *why = NULL, *n = idea_answer(o, res, &why);
+	GtkWidget *b = button;
+	const char *id = g_object_get_data(G_OBJECT(b), "idea");
+	if (n) {
+		g_autofree char *f = liked_file(), *dir = g_path_get_dirname(f), *old = NULL;
+		g_mkdir_with_parents(dir, 0755);
+		(void)g_file_get_contents(f, &old, NULL, NULL);
+		g_autofree char *all = g_strdup_printf("%s%s\n", old ? old : "", id);
+		g_file_set_contents(f, all, -1, NULL);
+		like_button(b, strtol(n, NULL, 10), TRUE);
+	} else {
+		gtk_widget_set_sensitive(b, TRUE);
+		gtk_widget_set_tooltip_text(b, why);
+	}
+	g_object_unref(b);
+}
+
+static void on_like(GtkButton *b, gpointer u)
+{
+	(void)u;
+	GSubprocess *p = idea_run("like", g_object_get_data(G_OBJECT(b), "idea"), 0);
+	if (!p)
+		return;
+	gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
+	g_subprocess_communicate_utf8_async(p, NULL, NULL, on_liked, g_object_ref(b));
+	g_object_unref(p);
+}
+
+static GtkWidget *wrapped(const char *text);
+
+static void ideas_say(const char *text)
+{
+	GList *kids = gtk_container_get_children(GTK_CONTAINER(ideas_box));
+	for (GList *k = kids; k; k = k->next)
+		gtk_widget_destroy(k->data);
+	g_list_free(kids);
+	if (!text)
+		return;
+	GtkWidget *l = wrapped(text);
+	gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
+	gtk_box_pack_start(GTK_BOX(ideas_box), l, FALSE, FALSE, 0);
+	gtk_widget_show_all(ideas_box);
+}
+
+static gboolean ideas_there, ideas_asked;
+
+static void on_ideas(GObject *o, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	static const char *const STATES[][2] = {{"building", "Being built"}, {"looking", "Being looked at"}, {"done", "Done"}};
+	g_autofree char *why = NULL, *out = idea_answer(o, res, &why);
+	ideas_asked = FALSE;
+	if (!win)
+		return;
+	if (!out) {
+		ideas_say(why);
+		return;
+	}
+	ideas_there = TRUE;
+	ideas_say(NULL);
+	g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
+	for (guint i = 0; i < G_N_ELEMENTS(STATES); i++) {
+		gboolean headed = FALSE;
+		for (char **l = lines; *l; l++) {
+			g_auto(GStrv) f = g_strsplit(*l, "\t", 5);     /* id, state, likes, title, detail */
+			if (g_strv_length(f) != 5 || strcmp(f[1], STATES[i][0]))
+				continue;
+			if (!headed) {
+				GtkWidget *h = gtk_label_new(NULL);
+				markup(h, "<b>%s</b>", STATES[i][1]);
+				gtk_label_set_xalign(GTK_LABEL(h), 0);
+				gtk_box_pack_start(GTK_BOX(ideas_box), h, FALSE, FALSE, 2);
+				headed = TRUE;
+			}
+			GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12), *words = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+			GtkWidget *title = wrapped(f[3]), *detail = wrapped(f[4]);
+			gtk_label_set_max_width_chars(GTK_LABEL(title), 44);
+			gtk_label_set_max_width_chars(GTK_LABEL(detail), 44);
+			gtk_style_context_add_class(gtk_widget_get_style_context(detail), "dim-label");
+			gtk_box_pack_start(GTK_BOX(words), title, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(words), detail, FALSE, FALSE, 0);
+			gtk_box_pack_start(GTK_BOX(row), words, TRUE, TRUE, 0);
+			if (strcmp(f[1], "done")) {
+				GtkWidget *b = gtk_button_new();
+				g_object_set_data_full(G_OBJECT(b), "idea", g_strdup(f[0]), g_free);
+				like_button(b, strtol(f[2], NULL, 10), liked(f[0]));
+				gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+				g_signal_connect(b, "clicked", G_CALLBACK(on_like), NULL);
+				gtk_box_pack_end(GTK_BOX(row), b, FALSE, FALSE, 0);
+			}
+			gtk_widget_set_margin_bottom(row, 6);
+			gtk_box_pack_start(GTK_BOX(ideas_box), row, FALSE, FALSE, 0);
+		}
+	}
+	gtk_widget_show_all(ideas_box);
+}
+
+/* The list is fetched when the page is first looked at, and again if that failed. */
+static void ideas_fetch(void)
+{
+	if (ideas_there || ideas_asked)
+		return;
+	GSubprocess *p = idea_run("list", NULL, 0);
+	if (!p) {
+		ideas_say("The list can't be fetched: a part of Help is missing.");
+		return;
+	}
+	ideas_asked = TRUE;
+	ideas_say("Asking G4 Linux's website\342\200\246");
+	g_subprocess_communicate_utf8_async(p, NULL, NULL, on_ideas, NULL);
+	g_object_unref(p);
+}
+
+static void on_idea_sent(GObject *o, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	g_autofree char *why = NULL, *id = idea_answer(o, res, &why);
+	if (!win)
+		return;
+	gtk_spinner_stop(GTK_SPINNER(idea_spin));
+	gtk_widget_set_sensitive(idea_text, TRUE);
+	if (id) {
+		gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(idea_text)), "", 0);
+		markup(idea_result, "<span foreground='#2e8b3e' weight='bold'>Sent. Thank you!</span>  Every idea is read.");
+	} else {
+		markup(idea_result, "<span foreground='#b8730a' weight='bold'>Not sent.</span>  %s", why);
+		gtk_widget_set_sensitive(idea_send, TRUE);
+	}
+}
+
+static char *idea_words(void)
+{
+	GtkTextIter s, e;
+	GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(idea_text));
+	gtk_text_buffer_get_bounds(b, &s, &e);
+	return g_strstrip(gtk_text_buffer_get_text(b, &s, &e, FALSE));
+}
+
+static void on_idea_typed(GtkTextBuffer *b, gpointer u)
+{
+	(void)b; (void)u;
+	g_autofree char *t = idea_words();
+	gtk_widget_set_sensitive(idea_send, g_utf8_strlen(t, -1) >= 5);
+	if (*t)
+		text(idea_result, "");
+}
+
+static void on_idea_send(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	g_autofree char *t = idea_words();
+	GSubprocess *p = idea_run("send", NULL, G_SUBPROCESS_FLAGS_STDIN_PIPE);
+	if (!p) {
+		markup(idea_result, "<span foreground='#b8730a' weight='bold'>Not sent.</span>  A part of Help is missing.");
+		return;
+	}
+	gtk_widget_set_sensitive(idea_send, FALSE);
+	gtk_widget_set_sensitive(idea_text, FALSE);
+	text(idea_result, "");
+	gtk_spinner_start(GTK_SPINNER(idea_spin));
+	g_subprocess_communicate_utf8_async(p, t, NULL, on_idea_sent, NULL);
+	g_object_unref(p);
+}
+
 /* ---- The window ---- */
 
 static GtkWidget *section(GtkWidget *box, const char *title)
@@ -849,6 +1067,104 @@ static GtkWidget *wrapped(const char *text)
 	gtk_label_set_max_width_chars(GTK_LABEL(l), 64);
 	gtk_label_set_xalign(GTK_LABEL(l), 0);
 	return l;
+}
+
+static void to_page(const char *name)
+{
+	gtk_stack_set_visible_child_name(GTK_STACK(pages), name);
+}
+
+static void on_way(GtkButton *b, gpointer page)
+{
+	(void)b;
+	gboolean write_one = !strcmp(page, "write");
+	to_page(write_one ? "ideas" : page);
+	if (write_one)
+		gtk_widget_grab_focus(idea_text);
+}
+
+/* One way to take part: what it is, and the button that leads there. */
+static void way(GtkWidget *box, const char *title, const char *what, const char *button, const char *page)
+{
+	GtkWidget *s = section(box, title), *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+	GtkWidget *l = wrapped(what), *b = gtk_button_new_with_label(button);
+	gtk_label_set_max_width_chars(GTK_LABEL(l), 46);
+	gtk_widget_set_size_request(b, 150, -1);
+	gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+	g_signal_connect(b, "clicked", G_CALLBACK(on_way), (gpointer)page);
+	gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(row), b, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(s), row, FALSE, FALSE, 0);
+}
+
+static GtkWidget *start_page(void)
+{
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+	gtk_box_pack_start(GTK_BOX(box), wrapped("G4 Linux is open source, and anyone can look inside. For now it's moving very "
+		"fast, so what helps most isn't code but you: your Mac, and your ideas."), FALSE, FALSE, 4);
+	way(box, "Lend Us Your Mac", "Every G4 model is a little different, and we can only tune the ones we get to see. Start a help "
+		"session, or send a report of how yours runs.", "This Mac", "mac");
+	way(box, "Share an Idea", "What do you miss? What would make you use your G4 more often? A few lines are enough.", "Write\342\200\246", "write");
+	way(box, "See What's Happening", "What's being looked at, what's being built and what's done. Say which you'd like too.",
+		"Look", "ideas");
+	GtkWidget *l = wrapped("");
+	gtk_label_set_markup(GTK_LABEL(l), "Curious how it works? All of the code is at "
+		"<a href=\"https://github.com/G4-Linux/G4-Linux\">github.com/G4-Linux/G4-Linux</a>.");
+	gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 4);
+	return box;
+}
+
+static GtkWidget *ideas_page(void)
+{
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12), *s = section(box, "Share an Idea");
+	gtk_box_pack_start(GTK_BOX(s), wrapped("What do you miss, or what should work better? Your words go to the G4 Linux team with this Mac's "
+		"model and version. Not every idea can be built, but every one is read."), FALSE, FALSE, 0);
+	idea_text = gtk_text_view_new();
+	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(idea_text), GTK_WRAP_WORD_CHAR);
+	gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(idea_text), FALSE);
+	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(idea_text), 6);
+	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(idea_text), 4);
+	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_IN);
+	gtk_widget_set_size_request(sw, -1, 58);
+	gtk_container_add(GTK_CONTAINER(sw), idea_text);
+	gtk_box_pack_start(GTK_BOX(s), sw, FALSE, FALSE, 0);
+	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	idea_result = wrapped("");
+	gtk_label_set_max_width_chars(GTK_LABEL(idea_result), 48);
+	idea_spin = gtk_spinner_new();
+	idea_send = gtk_button_new_with_label("Send");
+	gtk_widget_set_sensitive(idea_send, FALSE);
+	gtk_widget_set_valign(idea_send, GTK_ALIGN_START);
+	g_signal_connect(idea_send, "clicked", G_CALLBACK(on_idea_send), NULL);
+	g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(idea_text)), "changed", G_CALLBACK(on_idea_typed), NULL);
+	gtk_box_pack_start(GTK_BOX(foot), idea_result, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(foot), idea_send, FALSE, FALSE, 0);
+	gtk_box_pack_end(GTK_BOX(foot), idea_spin, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(s), foot, FALSE, FALSE, 0);
+
+	GtkWidget *frame = gtk_frame_new(NULL), *label = gtk_label_new(NULL), *list = gtk_scrolled_window_new(NULL, NULL);
+	markup(label, "<b>%s</b>", "What's Happening");
+	gtk_frame_set_label_widget(GTK_FRAME(frame), label);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(list), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	ideas_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	gtk_container_set_border_width(GTK_CONTAINER(ideas_box), 12);
+	gtk_widget_set_size_request(list, -1, 214);     /* (three ideas and a bit of the next) */
+	gtk_container_add(GTK_CONTAINER(list), ideas_box);
+	gtk_container_add(GTK_CONTAINER(frame), list);
+	gtk_box_pack_start(GTK_BOX(box), frame, TRUE, TRUE, 0);
+	return box;
+}
+
+static void on_page(GObject *o, GParamSpec *p, gpointer u)
+{
+	(void)p;
+	const char *now = gtk_stack_get_visible_child_name(GTK_STACK(o));
+	GAction *a = g_action_map_lookup_action(G_ACTION_MAP(u), "page");  /* (View's tick) */
+	if (a && now)
+		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_string(now));
+	if (now && !strcmp(now, "ideas"))
+		ideas_fetch();
 }
 
 /* With larger text the window can need more height than the screen has between the menu bar and the Dock, and its
@@ -931,7 +1247,9 @@ static void a_report(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void
 static void a_start(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_start(NULL, NULL); }
 static void a_stop(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_stop(NULL, NULL); }
 static void a_close(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; if (win) gtk_window_close(GTK_WINDOW(win)); }
-static void a_tab(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; gtk_stack_set_visible_child_name(GTK_STACK(views), g_variant_get_string(v, NULL)); }
+static void a_tab(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; to_page("mac"); gtk_stack_set_visible_child_name(GTK_STACK(views), g_variant_get_string(v, NULL)); }
+static void a_page(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)u; to_page(g_variant_get_string(v, NULL)); }
+static void a_idea(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_way(NULL, (gpointer)"write"); }
 
 static void on_tab(GObject *o, GParamSpec *p, gpointer u)
 {
@@ -945,7 +1263,7 @@ static void on_tab(GObject *o, GParamSpec *p, gpointer u)
 static const GActionEntry actions[] = {
 	{"send-report", a_report, NULL, NULL, NULL, {0}}, {"start-session", a_start, NULL, NULL, NULL, {0}},
 	{"stop-session", a_stop, NULL, NULL, NULL, {0}}, {"close", a_close, NULL, NULL, NULL, {0}},
-	{"tab", NULL, "s", "'found'", a_tab, {0}},
+	{"tab", NULL, "s", "'found'", a_tab, {0}}, {"page", NULL, "s", "'start'", a_page, {0}}, {"share-idea", a_idea, NULL, NULL, NULL, {0}},
 };
 
 static const G4Menu menu[] = {
@@ -953,10 +1271,11 @@ static const G4Menu menu[] = {
 	{"Hide Help Improve G4 Linux", "app.hide", "<Primary>h"}, {"-", NULL, NULL},
 	{"Quit Help Improve G4 Linux", "app.quit", "<Primary>q"},
 	{"File", NULL, NULL},
-	{"Check and Send a Report…", "app.send-report", NULL}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Check and Send a Report…", "app.send-report", NULL}, {"Share an Idea…", "app.share-idea", NULL}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
 	{"Edit", NULL, NULL},
 	{"Copy", "app.copy", "<Primary>c"}, {"Select All", "app.select-all", "<Primary>a"},
 	{"View", NULL, NULL},
+	{"Take Part", "app.page::start", NULL}, {"This Mac", "app.page::mac", NULL}, {"Ideas", "app.page::ideas", NULL}, {"-", NULL, NULL},
 	{"Found and Fixed", "app.tab::found", NULL}, {"Everything Run", "app.tab::log", NULL},
 	{"Session", NULL, NULL},
 	{"Start a Help Session…", "app.start-session", NULL}, {"Stop Session", "app.stop-session", NULL},
@@ -997,13 +1316,23 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_style_context_add_class(gtk_widget_get_style_context(which), "dim-label");
 	gtk_box_pack_start(GTK_BOX(words), title, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(words), which, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(words), wrapped("G4 Linux is being tuned for every G4 Mac, one model at a time. "
-		"Yours can help: send a report of how it runs, or let the G4 Linux team work on it with you."), FALSE, FALSE, 6);
 	gtk_widget_set_valign(words, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(head), words, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(box), head, FALSE, FALSE, 0);
 
-	GtkWidget *r = section(box, "Send a Report");
+	/* Three pages, all as large as the largest, so that the window stays as it is. */
+	pages = gtk_stack_new();
+	gtk_stack_set_transition_type(GTK_STACK(pages), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+	GtkWidget *which_page = gtk_stack_switcher_new(), *mac = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+	gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(which_page), GTK_STACK(pages));
+	gtk_widget_set_halign(which_page, GTK_ALIGN_CENTER);
+	gtk_box_pack_start(GTK_BOX(box), which_page, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), pages, TRUE, TRUE, 0);
+	gtk_stack_add_titled(GTK_STACK(pages), start_page(), "start", "Take Part");
+	gtk_stack_add_titled(GTK_STACK(pages), mac, "mac", "This Mac");
+	gtk_stack_add_titled(GTK_STACK(pages), ideas_page(), "ideas", "Ideas");
+
+	GtkWidget *r = section(mac, "Send a Report");
 	gtk_box_pack_start(GTK_BOX(r), wrapped("A few quick checks, then a report of this Mac's hardware, drivers and "
 		"error messages. It leaves out your name, files, passwords, network names, addresses and serial numbers."), FALSE, FALSE, 0);
 	GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1016,7 +1345,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_box_pack_end(GTK_BOX(rrow), report_button, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(r), rrow, FALSE, FALSE, 0);
 
-	GtkWidget *s = section(box, "Work With the G4 Linux Team");
+	GtkWidget *s = section(mac, "Work With the G4 Linux Team");
 	GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	dot = gtk_drawing_area_new();
 	gtk_widget_set_size_request(dot, 14, 14);
@@ -1088,6 +1417,10 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_widget_show_all(win);
 	gtk_widget_hide(report_result);
 	refresh(NULL);
+	/* Take Part first; This Mac while a session runs, as the menu bar's sign for it opens this window. */
+	g_signal_connect(pages, "notify::visible-child-name", G_CALLBACK(on_page), app);
+	const char *page = g_getenv("G4_HELP_PAGE");
+	to_page(page ? page : agent_running() || g_getenv("G4_HELP_TAB") ? "mac" : "start");
 	if (g_getenv("G4_HELP_TAB"))            /* "log": Everything Run in front (for tests) */
 		gtk_stack_set_visible_child_name(GTK_STACK(views), g_getenv("G4_HELP_TAB"));
 	watch_state();

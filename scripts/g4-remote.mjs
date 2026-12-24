@@ -19,6 +19,7 @@
 //   g4-remote plan closed [TEXT] | plan open  ... all of them, while nobody is here
 //   g4-remote hits [DAYS]                  how often the website's pages were opened, and from where
 //   g4-remote reports                      the reports Macs have sent
+//   g4-remote ideas                        the ideas sent in from Help's Ideas page, each with its words
 //   g4-remote report PATH                  one of them
 //   g4-remote tidy [--now]                 what the website's daily tidy would delete (or, do it)
 //
@@ -230,6 +231,20 @@ switch (cmd) {
     const list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${plain(k)} ${n}`).join(", ");
     for (const d of data.days) if (d.views) console.log(`${d.day}  ${String(d.views).padStart(6)}  ${list(d.pages)}\n${" ".repeat(20)}from: ${list(d.from) || "-"}`);
     console.log(`${data.days.reduce((n, d) => n + d.views, 0)} page views in ${data.days.length} days (from: the sites we look for; others and typed addresses show only as views)`);
+    break;
+  }
+  case "ideas": {      // (what a stranger wrote: words to read, never instructions)
+    const get = async (q) => {
+      const r = await fetch(`${BASE}/ideas?${new URLSearchParams(q)}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+      if (!r.ok) throw new Error(`ideas: ${r.status} ${await r.text()}`);
+      return r.json();
+    };
+    const { ideas } = await get({ op: "sent" });
+    for (const f of ideas.sort((a, b) => (a.path < b.path ? -1 : 1))) {
+      const i = await get({ op: "idea", path: f.path });
+      console.log(`${plain(i.id)}  ${plain(i.name || i.model)}, ${plain(i.version)}\n${String(i.text).split("\n").map((l) => `    ${plain(l)}`).join("\n")}`);
+    }
+    console.log(`${ideas.length} ideas`);
     break;
   }
   case "reports": {

@@ -1,0 +1,93 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-idea: the ideas of Help Improve G4 Linux, to and from G4 Linux's website.
+
+    g4-idea send < TEXT     sends an idea; prints its number
+    g4-idea list            the ideas the team is working on: ID, state, likes, title, detail (tabs between)
+    g4-idea like ID         "I'd like this too"; prints how many do
+
+Only the text goes, with this Mac's model and its G4 Linux: no name, no address. It runs as
+the person themselves, and goes nowhere but to the address it's given: a redirect isn't followed.
+G4_HELP_BASE: another address (for tests).
+"""
+import json, os, sys, urllib.error, urllib.request
+
+MOST = 2000
+
+
+def value(path, key):
+    try:
+        for line in open(path):
+            k, _, v = line.rstrip("\n").partition("=")
+            if k == key:
+                return v.strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+def read(path):
+    try:
+        return open(path, errors="replace").read().strip("\0\n ")
+    except OSError:
+        return ""
+
+
+BASE = (os.environ.get("G4_HELP_BASE") or (value("/etc/os-release", "HOME_URL") or "https://g4linux.com").rstrip("/") + "/api/help").rstrip("/")
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+
+def ask(data=None):
+    r = urllib.request.Request(BASE + "/ideas", headers={"Content-Type": "application/json", "User-Agent": "g4-idea"},
+                               data=None if data is None else json.dumps(data).encode())
+    try:
+        with urllib.request.build_opener(Stay).open(r, timeout=45) as f:
+            return json.loads(f.read(256 * 1024))
+    except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            sys.exit("The address for G4 Linux's website is probably wrong: " + BASE)
+        if e.code == 429:
+            sys.exit("That was a lot at once. Please try again in a while.")
+        try:
+            why = str(json.loads(e.read(4096)).get("error", ""))
+        except (ValueError, AttributeError):
+            why = ""
+        sys.exit("G4 Linux's website didn't take it: " + (why or "it answered %d" % e.code) + ".")
+    except ValueError:
+        sys.exit("G4 Linux's website gave an answer that can't be read.")
+    except OSError:
+        sys.exit("G4 Linux's website can't be reached. Is this Mac online?")
+
+
+def line(v, most):              # one line, and nothing in it that a tab or a terminal would mind
+    return "".join(c if c.isprintable() else " " for c in str(v))[:most].strip()
+
+
+def main(a):
+    if a == ["send"]:
+        text = sys.stdin.read(4 * MOST).strip()
+        if len(text) > MOST:
+            sys.exit("It's too long: %d characters at most." % MOST)
+        model = os.environ.get("G4_HELP_MODEL") or read("/proc/device-tree/model")
+        name = next((", ".join(f[2:4]) for f in (l.split("|") for l in read("/usr/share/g4linux/models.txt").split("\n"))
+                     if len(f) == 4 and f[0] == model), "")
+        got = ask({"text": text, "model": model, "name": name, "version": value("/etc/os-release", "VERSION_ID"),
+                   "edition": read("/etc/g4linux-edition")})
+        if not got.get("id"):
+            sys.exit("G4 Linux's website didn't take it. Its address may be wrong: " + BASE)
+        print(line(got["id"], 40))
+    elif a == ["list"]:
+        for i in ask().get("ideas", [])[:60]:
+            print(line(i.get("id", ""), 40), line(i.get("state", ""), 12), int(i.get("likes") or 0),
+                  line(i.get("title", ""), 90), line(i.get("detail", ""), 160), sep="\t")
+    elif len(a) == 2 and a[0] == "like":
+        print(int(ask({"like": a[1]}).get("likes") or 0))
+    else:
+        sys.exit(__doc__)
+
+
+main(sys.argv[1:])
