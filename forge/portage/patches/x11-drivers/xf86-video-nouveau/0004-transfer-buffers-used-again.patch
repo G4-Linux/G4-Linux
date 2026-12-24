@@ -1,0 +1,179 @@
+The buffers pictures are carried to the card in are used again
+
+A picture over 16 KB goes to the card in a buffer both can reach, and comes back in one. A new one was made whenever a
+picture didn't fit in what was left of the last: for each picture of a page that scrolls, 2 to 3 MB, which the kernel clears first,
+page by page, and which is overwritten at once. Now the last three are kept (one on a Mac with less than 512 MB)
+and used again. Unused, they're given back after 5 to 10 seconds; before, the last one stayed for good.
+
+When is the card done with one? libdrm and the kernel say so (libdrm 2.4.134, Linux 7.3.9):
+- The kernel puts a fence on each buffer of the commands it's handed (nouveau_gem_ioctl_pushbuf(), nouveau_bo_fence()),
+  and the card's counter passes that once it has done them, copying included.
+- nouveau_bo_wait() with NOUVEAU_BO_NOBLOCK asks whether all of a buffer's fences have passed, and answers -EBUSY if not.
+  It never waits.
+- Commands still collected in the X server have no fence yet. nouveau_bo_wait() hands those over first if they use the
+  buffer, so it isn't taken for a free one. (They'd have gone at the end of the round in any case.)
+- It's asked for reading and writing. libdrm answers a question for reading only by itself, "free", as long as the card isn't
+  writing to the buffer; a picture going to the card is being read, and would be drawn over.
+- If the card has stopped, no buffer is ever free, and each picture gets a new one, as before.
+A buffer let go while the card still needs it stays until it's done: the commands hold on to it, then the kernel. That was so before.
+
+--- a/src/nv_type.h
++++ b/src/nv_type.h
+@@ -96,8 +96,14 @@
+ 	/* GPU context */
+ 	struct nouveau_client *client;
+ 
+-	struct nouveau_bo *transfer;
++	/* what pictures are carried to the card and back in, the last used first; see nouveau_exa_scratch() (G4 Linux) */
++#define NOUVEAU_TRANSFERS 3
++	struct nouveau_bo *transfer[NOUVEAU_TRANSFERS];
++	Bool transfer_used[NOUVEAU_TRANSFERS];
++	int transfers;
+ 	CARD32 transfer_offset;
++	OsTimerPtr transfer_timer;
++	Bool transfer_timed;
+ 
+ 	struct nouveau_object *channel;
+ 	struct nouveau_pushbuf *pushbuf;
+--- a/src/nv_proto.h
++++ b/src/nv_proto.h
+@@ -51,6 +51,7 @@
+ 
+ /* in nouveau_exa.c */
+ Bool nouveau_exa_init(ScreenPtr pScreen);
++void nouveau_exa_transfers_free(NVPtr pNv);
+ Bool nouveau_exa_pixmap_is_onscreen(PixmapPtr pPixmap);
+ bool nv50_style_tiled_pixmap(PixmapPtr ppix);
+ Bool NVAccelM2MF(NVPtr pNv, int w, int h, int cpp, uint32_t srco, uint32_t dsto,
+--- a/src/nv_driver.c
++++ b/src/nv_driver.c
+@@ -1270,7 +1270,7 @@
+ 
+ 	drmmode_remove_fb(pScrn);
+ 
+-	nouveau_bo_ref(NULL, &pNv->transfer);
++	nouveau_exa_transfers_free(pNv);
+ 	nouveau_bo_ref(NULL, &pNv->scanout);
+ 	return TRUE;
+ }
+--- a/src/nouveau_exa.c
++++ b/src/nouveau_exa.c
+@@ -211,35 +211,101 @@
+ 	       nouveau_pixmap_bo(ppix)->config.nv50.memtype;
+ }
+ 
++/* A picture goes to the card, and comes back, in a buffer both can reach. The kernel clears a new one, page by page
++ * as it's first written to: 2 to 3 MB for each picture of a page that scrolls, and all of it is overwritten at once. So the
++ * last few are kept and used again, a new one is made only if none is free, and after 5 to 10 seconds without a
++ * picture they're given back. A Mac with less than 512 MB keeps one, as it always did. (G4 Linux)
++ *
++ * Free is one the card has finished with. The kernel puts a fence on every buffer that the commands it is handed
++ * use, and nouveau_bo_wait() asks after those. It hands over the commands still waiting here first, if they use the
++ * buffer: until then there's no fence to see. It must be asked for reading and writing: to a question for reading only it
++ * says yes while the card is still reading, and the picture on its way there would be drawn over. */
++#define NOUVEAU_TRANSFER_MS 5000
++
++static CARD32
++nouveau_exa_transfer_timer(OsTimerPtr timer, CARD32 now, void *arg)
++{
++	NVPtr pNv = arg;
++	int i;
++
++	/* (used last comes first: those behind one that wasn't used weren't either) */
++	for (i = NOUVEAU_TRANSFERS - 1; i >= 0 && !pNv->transfer_used[i]; i--)
++		nouveau_bo_ref(NULL, &pNv->transfer[i]);
++	pNv->transfer_timed = i >= 0;
++	for (; i >= 0; i--)
++		pNv->transfer_used[i] = FALSE;
++	return pNv->transfer_timed ? NOUVEAU_TRANSFER_MS : 0;
++}
++
++void
++nouveau_exa_transfers_free(NVPtr pNv)
++{
++	int i;
++
++	TimerFree(pNv->transfer_timer);
++	pNv->transfer_timer = NULL;
++	pNv->transfer_timed = FALSE;
++	for (i = 0; i < NOUVEAU_TRANSFERS; i++) {
++		nouveau_bo_ref(NULL, &pNv->transfer[i]);
++		pNv->transfer_used[i] = FALSE;
++	}
++}
++
+ static int
+ nouveau_exa_scratch(NVPtr pNv, int size, struct nouveau_bo **pbo, int *off)
+ {
+-	struct nouveau_bo *bo;
+-	int ret;
++	struct nouveau_bo *bo = pNv->transfer[0];
++	int ret, i;
+ 
+-	if (!pNv->transfer ||
+-	     pNv->transfer->size <= pNv->transfer_offset + size) {
+-		ret = nouveau_bo_new(pNv->dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP,
+-				     0, NOUVEAU_ALIGN(size, 1 * 1024 * 1024),
+-				     NULL, &bo);
+-		if (ret != 0)
+-			return ret;
+-
+-		ret = nouveau_bo_map(bo, NOUVEAU_BO_RDWR, pNv->client);
+-		if (ret != 0) {
+-			nouveau_bo_ref(NULL, &bo);
+-			return ret;
++	if (!bo || bo->size <= pNv->transfer_offset + size) {
++		if (!pNv->transfers)
++			pNv->transfers = sysconf(_SC_PHYS_PAGES) / 1024 * (sysconf(_SC_PAGESIZE) / 1024) < 440 ?
++					 1 : NOUVEAU_TRANSFERS;
++
++		/* the one used longest ago is the likeliest to be free */
++		for (i = pNv->transfers - 1; i >= 0; i--) {
++			bo = pNv->transfer[i];
++			if (bo && bo->size >= size &&
++			    !nouveau_bo_wait(bo, NOUVEAU_BO_RDWR | NOUVEAU_BO_NOBLOCK, pNv->client))
++				break;
+ 		}
+ 
+-		nouveau_bo_ref(bo, &pNv->transfer);
+-		nouveau_bo_ref(NULL, &bo);
++		if (i < 0) {
++			ret = nouveau_bo_new(pNv->dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP,
++					     0, NOUVEAU_ALIGN(size, 1 * 1024 * 1024),
++					     NULL, &bo);
++			if (ret != 0)
++				return ret;
++
++			ret = nouveau_bo_map(bo, NOUVEAU_BO_RDWR, pNv->client);
++			if (ret != 0) {
++				nouveau_bo_ref(NULL, &bo);
++				return ret;
++			}
++
++			/* in the place of the one used longest ago; what the card still needs of that stays until then */
++			i = pNv->transfers - 1;
++			nouveau_bo_ref(NULL, &pNv->transfer[i]);
++		}
++
++		for (; i > 0; i--) {
++			pNv->transfer[i] = pNv->transfer[i - 1];
++			pNv->transfer_used[i] = pNv->transfer_used[i - 1];
++		}
++		pNv->transfer[0] = bo;
+ 		pNv->transfer_offset = 0;
+ 	}
+ 
+ 	*off = pNv->transfer_offset;
+-	*pbo = pNv->transfer;
++	*pbo = pNv->transfer[0];
+ 
+ 	pNv->transfer_offset += size;
++	pNv->transfer_used[0] = TRUE;
++	if (!pNv->transfer_timed) {
++		pNv->transfer_timer = TimerSet(pNv->transfer_timer, 0, NOUVEAU_TRANSFER_MS,
++					       nouveau_exa_transfer_timer, pNv);
++		pNv->transfer_timed = pNv->transfer_timer != NULL;
++	}
+ 	return 0;
+ }
+ 
