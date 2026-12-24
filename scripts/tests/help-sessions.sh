@@ -39,6 +39,10 @@ status() { sed -n 's/^status=//p' "$T/$1/state"; }
 echo "== Signed for one Mac"
 code=$(mac a "$PORT" start | tail -1); id=${code:0:12}
 check "a session's code has a check of the Mac's own ($code)" '[[ "$code" =~ ^G4(-[2-9A-Z]{4}){4}$ ]] && grep -qx "id=$code" $T/a/state'
+left() { echo $(( $(sed -n 's/^expires=//p' "$T/$1/state") - $(date +%s) )); }
+check "without a choice it lasts four hours" '[ "$(left a)" -gt 14300 ] && [ "$(left a)" -le 14400 ]'
+mac hours "$PORT" start 48 > /dev/null; check "48 hours chosen: 48 hours" '[ "$(left hours)" -gt 172700 ] && [ "$(left hours)" -le 172800 ]'; mac hours "$PORT" stop
+for h in 0 49 -1 8h "8 9" 1e1; do mac bad "$PORT" start "$h" > /dev/null 2>&1; check "\"$h\" hours: no session" '[ ! -e "$T/bad/session" ]'; done
 check "the team sees the same one" 'remote sessions | grep -q "^$code "'
 remote use "$code"; out=$(remote run "echo ran >> $T/marker; echo hello")
 check "a command runs" '[ "$out" = hello ] && [ "$(wc -l < $T/marker)" = 1 ]'

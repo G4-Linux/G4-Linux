@@ -19,6 +19,6 @@ If we've agreed on a time, choose Start a Help Session from the Session menu in 
 
 - While it runs, we can use any command on your Mac to find and fix the problem.
 - You see every command as it runs. We can't see your screen.
-- **Stop** ends it at once. It ends by itself after four hours, unless you've set it longer.
+- **Stop** ends it at once. It ends by itself after the time you choose at the start, 4 to 48 hours.
 
 Only start a session with people you know are from G4 Linux.

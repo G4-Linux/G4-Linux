@@ -362,5 +362,5 @@ yours help:
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while
   it runs. Each command must carry the team's signature, which your Mac checks:
   not even G4 Linux's website can make it run anything. **Stop** ends it at
-  once, and it ends by itself after four hours, unless you've set it longer. It carries on if
+  once, and it ends by itself after the time you choose at the start, 4 to 48 hours. It carries on if
   the Mac restarts, so the team can try a new kernel.

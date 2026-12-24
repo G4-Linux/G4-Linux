@@ -5,6 +5,7 @@
 # r1: a session can last up to 48 hours when /etc/g4linux/help.conf says hours=N.
 # help-4: a command that times out no longer holds the session if something it
 # started (setsid) still has its output.
+# r7: how long a session may last is chosen as it's started: 4, 8, 12, 24 or 48 hours.
 EAPI=8
 inherit toolchain-funcs
 

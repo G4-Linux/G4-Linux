@@ -514,8 +514,8 @@ static gboolean refresh(gpointer u)
 		markup(status_title, "<b>Not connected</b>");
 		text(status_detail,
 				   "Start a session and the G4 Linux team can look into and fix problems on this Mac while you watch. "
-				   "Every command they run shows here, and Stop ends it at once. It lasts up to four hours, "
-				   "and carries on if the Mac restarts.");
+				   "Every command they run shows here, and Stop ends it at once. You choose how long it may "
+				   "last, from four hours to two days, and it carries on if the Mac restarts.");
 	}
 	/* What runs now: its line kept while the session lasts, empty between commands, so
 	 * that the window isn't laid out again twice for every command. */
@@ -591,6 +591,27 @@ static void as_root(const char *const *argv)
 	refresh(NULL);
 }
 
+/* How long a session may last, in hours: its owner chooses each time (g4-help-agent and the website take 1 to 48). */
+static const int HOURS[] = {4, 8, 12, 24, 48};
+
+/* The choice shown first: four hours, or help.conf's hours=N where it's one of these. */
+static int usual_hours(void)
+{
+	g_autofree char *conf = NULL;
+	const char *f = g_getenv("G4_HELP_CONF");
+	if (g_file_get_contents(f ? f : "/etc/g4linux/help.conf", &conf, NULL, NULL)) {
+		g_auto(GStrv) lines = g_strsplit(conf, "\n", -1);
+		for (char **l = lines; *l; l++) {
+			int h;
+			if (sscanf(*l, " hours = %d", &h) == 1)
+				for (guint i = 0; i < G_N_ELEMENTS(HOURS); i++)
+					if (HOURS[i] == h)
+						return i;
+		}
+	}
+	return 0;
+}
+
 static void on_start(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
@@ -600,14 +621,30 @@ static void on_start(GtkButton *b, gpointer u)
 		"While the session runs, the team can run any command on this Mac, as its administrator, to find and "
 		"fix problems: you will see every one here. They can't see your screen, and they look only at what "
 		"they need. Stop ends the session at once.");
+	/* Longer than four hours: overnight, say, or while its owner is away. */
+	GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *box = gtk_combo_box_text_new();
+	GtkWidget *l = gtk_label_new_with_mnemonic("It ends by _itself after");
+	for (guint i = 0; i < G_N_ELEMENTS(HOURS); i++) {
+		g_autofree char *t = g_strdup_printf("%d hours", HOURS[i]);
+		gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(box), t);
+	}
+	gtk_combo_box_set_active(GTK_COMBO_BOX(box), usual_hours());
+	gtk_label_set_mnemonic_widget(GTK_LABEL(l), box);
+	gtk_box_pack_start(GTK_BOX(row), l, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), box, FALSE, FALSE, 0);
+	gtk_widget_show_all(row);
+	gtk_container_add(GTK_CONTAINER(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(d))), row);
 	gtk_dialog_add_buttons(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL, "Start Session", GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
-	int r = gtk_dialog_run(GTK_DIALOG(d));
+	/* (The hours come first, and would have the keyboard: Return would open them, not start.) */
+	gtk_widget_grab_focus(gtk_dialog_get_widget_for_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT));
+	int r = gtk_dialog_run(GTK_DIALOG(d)), at = gtk_combo_box_get_active(GTK_COMBO_BOX(box));
 	gtk_widget_destroy(d);
 	if (r != GTK_RESPONSE_ACCEPT)
 		return;
 	notes_shown = -1, commands_shown = -1;
-	const char *argv[] = {"pkexec", AGENT, "start", NULL};
+	g_autofree char *hours = g_strdup_printf("%d", HOURS[CLAMP(at, 0, (int)G_N_ELEMENTS(HOURS) - 1)]);
+	const char *argv[] = {"pkexec", AGENT, "start", hours, NULL};
 	as_root(argv);
 }
 
@@ -1403,7 +1440,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_box_pack_start(GTK_BOX(s), views, FALSE, FALSE, 0);
 
 	GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-	start_button = gtk_button_new_with_label("Start a Help Session…");
+	start_button = gtk_button_new_with_mnemonic("_Start a Help Session…");
 	stop_button = gtk_button_new_with_label("Stop Session");
 	gtk_style_context_add_class(gtk_widget_get_style_context(stop_button), "destructive-action");
 	g_signal_connect(start_button, "clicked", G_CALLBACK(on_start), NULL);

@@ -21,8 +21,8 @@ unsigned is acted on:
   put    a file from the team, checked against the SHA-256 in the message
   get    a file the team asks for
 
-A session ends when its owner presses Stop, when the team ends it, or after four hours
-(or the hours=N, up to 48, in /etc/g4linux/help.conf);
+A session ends when its owner presses Stop, when the team ends it, or after the hours its owner
+chose for it (start HOURS, 1 to 48; without them hours=N in /etc/g4linux/help.conf, or four);
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
 team's notes, and every command run) stays in /var/lib/g4-help until the next session.
 """
@@ -45,8 +45,10 @@ PATIENCE = 600                               # how long one package is waited fo
 
 
 def hours():
-    """How long this Mac's sessions last: four hours, or its owner's hours=N (1 to 48) in
-    /etc/g4linux/help.conf (root's to write), e.g. to keep one open while they're away."""
+    """How long this session lasts: what its owner chose in Help (start HOURS), or else four
+    hours, or the hours=N (1 to 48) in /etc/g4linux/help.conf (root's to write)."""
+    if sys.argv[1:2] == ["start"] and len(sys.argv) > 2:
+        return int(sys.argv[2])
     try:
         for line in open(CONF):
             k, _, v = line.strip().partition("=")
@@ -648,6 +650,8 @@ def need_root():
 
 def start():
     need_root()
+    if len(sys.argv) > 2 and not (sys.argv[2].isascii() and sys.argv[2].isdigit() and 1 <= int(sys.argv[2]) <= 48):
+        sys.exit("g4-help-agent: a session lasts 1 to 48 hours")
     if running():
         print(read_state().get("id", ""))
         return
@@ -677,7 +681,7 @@ def start():
         why = f"Couldn't reach G4 Linux's website ({getattr(e, 'reason', e)}). Is this Mac online?"
         state(status="error", error=why[:200])
         sys.exit(f"g4-help-agent: {why}")
-    # Four hours (or help.conf's) by this Mac's own clock, whatever the website says.
+    # The hours chosen (or help.conf's, or four) by this Mac's own clock, whatever the website says.
     expires = min(r["expires"] / 1000, time.time() + hours() * 3600)
     s = {"id": r["id"], "secret": r["secret"], "nonce": nonce, "expires": expires, "after": 0, "done": []}
     if r.get("nonce") != nonce:

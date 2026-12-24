@@ -55,6 +55,27 @@ printf "status=error\nerror=The address for G4 Linux's website is probably wrong
 shot wrong-address wrong "" mac
 shot session session
 shot session-log session log
+# Start a Help Session: how long it may last is chosen there, and it's what the agent is started with.
+mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$@" >> "%s/asked"\n' "$T" > "$T/bin/pkexec"; chmod +x "$T/bin/pkexec"
+asks() {  # NAME CONF KEYS...: Start, KEYS in the question, Start Session
+	name=$1 conf=$2; shift 2; rm -f "$T/asked"
+	env PATH="$T/bin:$PATH" G4_HELP_CONF="$conf" G4_HELP_MODEL=PowerBook6,2 G4_HELP_NO_UNIQUE=1 G4_HELP_STATE="$T/none" G4_HELP_PAGE=mac G4_HELP_IDEA="$T/idea" GTK_A11Y=none NO_AT_BRIDGE=1 \
+		dbus-run-session -- "$T/g4-help" > "$T/$name.log" 2>&1 & p=$!
+	w=; for _ in $(seq 60); do w=$(xdotool search --onlyvisible --name '^Help Improve G4 Linux' 2> /dev/null | head -1); [ -n "$w" ] && break; sleep .5; done; sleep 1.5
+	xdotool windowfocus --sync "$w" key alt+s; q=
+	for _ in $(seq 20); do q=$(xdotool search --onlyvisible --class g4-help 2> /dev/null | grep -vx "$w" | head -1); [ -n "$q" ] && break; sleep .25; done
+	sleep .7; [ -z "$q" ] || xdotool windowfocus --sync "$q"; for k in "$@"; do xdotool key "$k"; sleep .25; done
+	import -window root "$D/$name.png"; xdotool key Return; sleep 1; asked=$(cat "$T/asked" 2> /dev/null)
+	xdotool windowclose "$w" 2> /dev/null; sleep .4; kill $p 2> /dev/null; wait $p 2> /dev/null
+}
+asks start-usual /nonexistent
+ok "a session is started for four hours if nothing else is chosen ($asked)" '[[ "$asked" = */g4-help-agent" start 4" ]]'
+asks start-longest /nonexistent alt+i End Tab Tab
+ok "two days can be chosen from the keyboard ($asked)" '[[ "$asked" = */g4-help-agent" start 48" ]]'
+echo hours=12 > "$T/help.conf"; asks start-conf "$T/help.conf"
+ok "help.conf's hours are the ones offered first ($asked)" '[[ "$asked" = */g4-help-agent" start 12" ]]'
+echo hours=7 > "$T/help.conf"; asks start-other "$T/help.conf"
+ok "hours the question doesn't have: four ($asked)" '[[ "$asked" = */g4-help-agent" start 4" ]]'
 ok "a session doesn't look like none" '! cmp -s "$D/not-connected.png" "$D/session.png"'
 ok "Everything Run is another page" '! cmp -s "$D/session.png" "$D/session-log.png"'
 ok "Take Part is another page than This Mac" '! cmp -s "$D/take-part.png" "$D/not-connected.png"'
