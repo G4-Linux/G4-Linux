@@ -381,12 +381,14 @@ void activate(Client *c, Time t, bool from_pager)
 	if (c->minimised) {
 		restack();
 		dirty_stack = false;
+		coming_forward(c);
 		restore(c);
 	}
 	if (c->desktop != ALL_DESKTOPS && c->desktop != cur_desktop)
 		switch_desktop(c->desktop, t);
 	Client *m = modal_of(c);
 	focus_client(m ? m : c, t);
+	has_come(c);
 }
 
 /* May a new window come in front of the one in front (and take the keyboard, if it
