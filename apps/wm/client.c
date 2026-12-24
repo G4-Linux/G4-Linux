@@ -1005,6 +1005,27 @@ static void restore_tree(Client *c)
 			restore_tree(t);
 }
 
+/* C is about to be shown again, out of the Dock or by its program, and gets the keyboard as soon as it is (has_come, then): said in its state
+ * before it's mapped (set_net_state). Not when a dialog it waits on comes back with it: the dialog gets the keyboard. */
+void coming_forward(Client *c)
+{
+	if (!focusable(c) || (c->desktop != ALL_DESKTOPS && c->desktop != cur_desktop))
+		return;
+	for (Client *t = clients; t; t = t->next)
+		if (t != c && t->modal && owner_of(t) == c)
+			return;
+	coming = c;
+}
+
+void has_come(Client *c)
+{
+	if (coming != c)
+		return;
+	coming = NULL;
+	if (!c->focused)                /* (it didn't get it after all) */
+		set_net_state(c);
+}
+
 void restore(Client *c)
 {
 	if (!c->minimised)
@@ -1176,6 +1197,11 @@ void manage(Window w, bool adopting)
 		}
 	}
 	c->minimised = adopting ? iconic_before == IconicState : c->start_iconic;
+	/* (Only one its program hid and shows again, which has a WM_STATE from before. A new one draws itself once as it is.) */
+	long hidden = -1;
+	if (!adopting && !c->minimised && wa.map_state != IsViewable && c->type != T_SPLASH &&
+	    get_long_prop(w, A(WM_STATE), A(WM_STATE), &hidden) && hidden == WithdrawnState && focus_allowed(c))
+		coming_forward(c);
 	set_wm_state(c, c->minimised ? IconicState : NormalState);
 	set_net_state(c);
 	grab_buttons(c, false);
@@ -1219,6 +1245,7 @@ void manage(Window w, bool adopting)
 			c->attention = true;
 			set_net_state(c);
 		}
+		has_come(c);
 		return;
 	}
 	if (focus_allowed(c)) {
@@ -1237,6 +1264,7 @@ void manage(Window w, bool adopting)
 			set_net_state(c);
 		}
 	}
+	has_come(c);
 }
 
 void map_request(Window w)
@@ -1249,9 +1277,13 @@ void map_request(Window w)
 	}
 	/* Mapped again by the program while minimised: shown, in front. */
 	if (c->minimised) {
+		bool front = focus_allowed(c);
+		if (front)
+			coming_forward(c);
 		restore(c);
-		if (is_visible_here(c) && focus_allowed(c))
+		if (is_visible_here(c) && front)
 			activate(c, last_time, false);
+		has_come(c);
 	}
 }
 
@@ -1331,6 +1363,8 @@ void unmanage(Client *c, int how)
 			*p = c->next;
 			break;
 		}
+	if (coming == c)
+		coming = NULL;
 	stack_remove(c);
 	if (c->has_strut)
 		dirty_workarea = true;

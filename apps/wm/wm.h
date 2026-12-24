@@ -229,6 +229,7 @@ void ewmh_init(void);
 void ewmh_quit(bool restarting);
 void update_client_lists(void);
 void set_net_state(Client *c);
+extern Client *coming;              /* about to be mapped and given the keyboard (coming_forward), or NULL */
 void set_wm_state(Client *c, long state);
 void set_frame_extents(Window w, Extents e);
 void set_allowed_actions(Client *c);
@@ -288,6 +289,8 @@ void constrain_size(Client *c, int *w, int *h, bool by_user);
 void close_client(Client *c, Time t);
 void minimise(Client *c);
 void restore(Client *c);
+void coming_forward(Client *c);
+void has_come(Client *c);
 void set_maximised(Client *c, bool v, bool h);
 void set_fullscreen(Client *c, bool on);
 void refit(Client *c);

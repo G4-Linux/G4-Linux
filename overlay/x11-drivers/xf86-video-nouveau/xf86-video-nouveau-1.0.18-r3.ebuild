@@ -2,8 +2,9 @@
 # Distributed under the terms of the GNU General Public License v2
 
 # G4 Linux revision of Gentoo's xf86-video-nouveau-1.0.18, unchanged but for this note:
-# built with G4 Linux's patch (forge/portage/patches/x11-drivers/xf86-video-nouveau) so
-# that on 32 MB GeForce FX cards windows can be on the GPU, for zero-copy compositing.
+# built with G4 Linux's patches (forge/portage/patches/x11-drivers/xf86-video-nouveau) so
+# that on 32 MB GeForce FX cards windows can be on the GPU, for zero-copy compositing, and
+# (r3) the buffers pictures go to the card in are used again.
 # The revision is so Software Update installs the patched build over the plain one.
 
 EAPI=8

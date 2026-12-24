@@ -46,7 +46,7 @@ struct Grid {
 	double bx0, by0, bx1, by1;
 	GHashTable *band_base;
 	int drop_item;
-	guint rename_timer, changed_id, bar_id;
+	guint rename_timer, changed_id;
 	Entry *renaming;
 	PangoLayout *layout, *head_layout;
 	gulong sig[5];
@@ -1069,10 +1069,8 @@ static void on_adj(GtkAdjustment *adj, Grid *g)
 	gtk_widget_queue_draw(g->area);
 }
 
-static gboolean bar_idle(gpointer p)
+static gboolean bar_later(gpointer g)
 {
-	Grid *g = p;
-	g->bar_id = 0;
 	tell_bar(g);
 	return G_SOURCE_REMOVE;
 }
@@ -1081,11 +1079,9 @@ static gboolean bar_idle(gpointer p)
  * that asks after it in this window too: once a sheet had opened or closed, the next disk left the sidebar empty.) */
 static void on_size(GtkWidget *a, GdkRectangle *r, Grid *g)
 {
-	(void)a;
 	(void)r;
 	place(g);
-	if (!g->bar_id)
-		g->bar_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, bar_idle, g, NULL);
+	after_layout(a, bar_later, g);
 }
 
 Grid *grid_new(Win *w)
@@ -1141,8 +1137,7 @@ void grid_free(Grid *g)
 	gtk_drag_dest_unset(g->area);
 	if (g->changed_id)
 		g_source_remove(g->changed_id);
-	if (g->bar_id)
-		g_source_remove(g->bar_id);
+	after_layout_forget(g);
 	if (g->rename_timer)
 		g_source_remove(g->rename_timer);
 	grid_set_model(g, NULL);

@@ -153,6 +153,10 @@ void set_desktop_prop(Client *c)
 	set_cardinals(c->win, A(NET_WM_DESKTOP), XA_CARDINAL, &d, 1);
 }
 
+/* A window about to be shown and given the keyboard at once (coming_forward): its state says so before it's mapped. A GTK program
+ * reads there whether it has the keyboard, and told only afterwards it drew its window twice: greyed first, then as it is in front. */
+Client *coming;
+
 void set_net_state(Client *c)
 {
 	long v[16];
@@ -168,7 +172,7 @@ void set_net_state(Client *c)
 	if (c->above) v[n++] = A(NET_WM_STATE_ABOVE);
 	if (c->below) v[n++] = A(NET_WM_STATE_BELOW);
 	if (c->attention) v[n++] = A(NET_WM_STATE_DEMANDS_ATTENTION);
-	if (c->focused) v[n++] = A(NET_WM_STATE_FOCUSED);
+	if (c->focused || c == coming) v[n++] = A(NET_WM_STATE_FOCUSED);
 	set_cardinals(c->win, A(NET_WM_STATE), XA_ATOM, v, n);
 }
 

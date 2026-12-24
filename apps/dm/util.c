@@ -397,6 +397,23 @@ char *libc_switch(void)
 	return NULL;
 }
 
+/* The X server's "GLIBC_TUNABLES=...", or NULL for none: what this Mac was started with (GIVEN), and on a Mac with memory
+ * enough (MEM_KB, all of it), that the C library keeps the X server's large blocks. While a page scrolls, the server's drawing
+ * takes a new block of 2 to 3 MB for each picture and gives it back. On a 32-bit computer the C library fetches every block over
+ * 512 KB from the kernel, which has to clear it first, a page at a time, and all of it is drawn over at once. Kept, up to 24 MB
+ * at the end of its memory stay with the server when it doesn't need them, and what's free in between: so only from 768 MB on,
+ * where 24 are a thirtieth. Blocks of up to 16 MB, a picture of the largest screen's size (2560 x 1600). */
+#define X_KEEPS_FROM_KB 700000          /* (768 MB, less what the kernel takes for itself; 640 MB is under it) */
+#define X_KEEPS "glibc.malloc.mmap_threshold=16777216:glibc.malloc.trim_threshold=25165824"
+char *x_switches(char *out, size_t size, const char *given, long mem_kb)
+{
+	bool keeps = mem_kb >= X_KEEPS_FROM_KB && !(given && strstr(given, "glibc.malloc."));
+	if (!given && !keeps)
+		return NULL;
+	int n = snprintf(out, size, "%s%s%s", given ? given : "GLIBC_TUNABLES=", given && keeps ? ":" : "", keeps ? X_KEEPS : "");
+	return n > 0 && (size_t)n < size ? out : (char *)given;
+}
+
 /* The language: LANG, LANGUAGE and LC_* from Gentoo's /etc/env.d/02locale, then
  * /etc/locale.conf where there is one. (PAM's pam_env usually gives the session the
  * same from /etc/profile.env; this is for the login window, and in case it doesn't.) */
