@@ -101,6 +101,9 @@ instructions.)
              page stopped working" loaded, but the dead page stayed on the screen.
 0056         pictures aren't asked for as AVIF, which takes about 13 times a JPEG's work to unpack:
              servers that choose by that send WebP or JPEG. AVIF is still shown where a page has it.
+0058         a WebP picture with transparency that was painted while it arrived comes out right: it
+             stayed blank, or too dense where it's half transparent, until the page was loaded
+             again. WebKit's main branch has the same fault. Not seen on a G4 yet.
 0072         a page's first SVG picture no longer starts GStreamer, on the main thread, to ask it
              whether a picture is a film. Films and sound are as before. Not measured on a G4 yet.
 (0042, update rectangles packed into a smaller bitmap, made no difference on a PowerBook and is not
