@@ -126,3 +126,5 @@ Tools: overlay/.shchk/jsperf (not published).
              is a third party for cookies. With tracking prevention it carries and keeps none.
 0182         most likely CVE-2026-132500: a canvas keeps the context it was given while WebGL failed. WebGL is
              off in our apps, so it doesn't reach them.
+0183         from webkitglib/2.54 up to 2768e91863f8 (24 Dec 2026), no CVE yet: replace() with a regular expression
+             and a function notices when memory has run out (it gave back a wrong text).

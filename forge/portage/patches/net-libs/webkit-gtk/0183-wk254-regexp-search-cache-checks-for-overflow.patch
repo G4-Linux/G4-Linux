@@ -1,0 +1,28 @@
+The cache of regular expression results checks whether its list has become too long
+
+CVE:      none assigned yet: a security fix from Apple's Safari branches that WebKitGTK picked to
+          webkitglib/2.54 (rdar://186460952); WebKit bug 327021.
+Upstream: 2be9ed264cd5 on webkitglib/2.54 = c6c48e2e7732 (321067.323@safari-7626-branch).
+Port:     the check as published. Left out: an assertion for debug builds in MarkedVector's destructor
+          (MarkedVector.h, in 2.52 ArgList.h).
+Wrong:    results that no longer fitted into memory were left out without a word, and the shorter list was
+          then read as if it were complete.
+Mend:     the script gets an out of memory error, as for every other list of this kind.
+Reach:    yes: String.prototype.replace with a function, and 32-bit Macs run out of memory sooner.
+Test:     upstream has none of its own. Ours, r431's jsc in the emulated G4 with an allocation made to fail:
+          replace() called its function for a part of the matches only and gave back a wrong text;
+          now it throws "Out of memory". With enough memory the results are the same as before.
+
+--- a/Source/JavaScriptCore/runtime/StringPrototypeInlines.h
++++ b/Source/JavaScriptCore/runtime/StringPrototypeInlines.h
+@@ -747,6 +747,10 @@
+     // Nothing matches.
+     if (results.isEmpty())
+         RELEASE_AND_RETURN(scope, nullptr);
++    else if (results.hasOverflowed()) [[unlikely]] {
++        throwOutOfMemoryError(globalObject, scope);
++        return nullptr;
++    }
+ 
+     JSCellButterfly* result = JSCellButterfly::tryCreateFromArgList(vm, results);
+     if (!result) [[unlikely]] {
