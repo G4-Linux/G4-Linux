@@ -208,6 +208,13 @@ OSR
 - op_catch loads both the JIT data's and the metadata table's register again: put_by_val's stubs use
   the latter as a scratch register. An exit into a handler has to do the same.
 - Baseline and interpreter have different things in r19 (JIT data; the bytecode's address).
+- To be mended before the first OSR exit: LLInt::Registers::pcGPR (LLIntData.h) is r7, but the interpreter's
+  PC is r14; and the two checkpoint trampolines (LowLevelInterpreter.asm) stop the program on PowerPC. The
+  one for a call's result is written for a little-endian ARM. Without a DFG nothing gets there: only its
+  exits make a checkpoint's side state or use pcGPR.
+- When a function is compiled: 500 (thresholdForJITAfterWarmUp), and the interpreter counts 5 for a call, 10
+  for its return and 1 for a loop's turn. Those are numbers in LowLevelInterpreter.asm, not options:
+  executionCounterIncrementForEntry and ForLoop are the DFG's.
 
 Not known: how much a DFG gains here. Options.cpp turns useConcurrentJIT off on 32-bit (but for ARMv7 with
 LPAE), so compiling is in the foreground, and its time is waiting time for the person at the Mac.
