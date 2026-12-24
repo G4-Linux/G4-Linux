@@ -1,0 +1,186 @@
+glib-networking: the system's certificates are read once
+
+For a program's first encrypted connection the list of certificate authorities was read
+and worked through twice: for the GTlsDatabase, and again for the credentials that
+connections use, as those take ownership of a list. But a list that belongs to credentials
+can be used by others (gnutls_certificate_get_trust_list() is there for that). So the
+database gives its list to credentials that it keeps as long as it exists, and connections
+use these.
+
+A change of the certificates counts exactly as before. The second reading used to happen at
+the first connection, however long after the first; so the file is looked at then, and if it's
+no longer the one that was read (inode, size, times of modification and change), it's read
+again. Databases made from other files are read twice as before.
+
+The file's name is the one Gentoo configures GnuTLS with; GnuTLS has no function that tells.
+
+--- a/tls/gnutls/gtlsdatabase-gnutls.c
++++ b/tls/gnutls/gtlsdatabase-gnutls.c
+@@ -32,11 +32,18 @@
+ #include <gio/gio.h>
+ #include <glib/gi18n-lib.h>
+ #include <gnutls/x509.h>
++#include <string.h>
++#include <sys/stat.h>
+ 
+ #include "gtlscertificate-gnutls.h"
+ #include "gtlshttp.h"
+ #include "gtlsgnutls-version.h"
+ 
++/* The system's certificates, as GnuTLS is configured to find them
++ * (--with-default-trust-store-file). It has no function that tells.
++ */
++#define SYSTEM_TRUST_FILE "/etc/ssl/certs/ca-certificates.crt"
++
+ typedef struct
+ {
+   /*
+@@ -47,7 +54,16 @@
+    */
+   GMutex mutex;
+ 
++  /*
++   * The trust list belongs to trust_list_owner. These are the credentials
++   * for connections as well, if the system's certificates are still the same
++   * when the first connection is made; trust_file is what they were like
++   * just before they were read (st_ino is 0 if that isn't known).
++   */
+   gnutls_x509_trust_list_t trust_list;
++  GGnutlsCertificateCredentials *trust_list_owner;
++  struct stat trust_file;
++
+   GGnutlsCertificateCredentials *credentials;
+ 
+   /*
+@@ -264,7 +280,8 @@
+   g_clear_pointer (&priv->complete, g_hash_table_destroy);
+   g_clear_pointer (&priv->handles, g_hash_table_destroy);
+ 
+-  gnutls_x509_trust_list_deinit (priv->trust_list, 1);
++  priv->trust_list = NULL;
++  g_clear_pointer (&priv->trust_list_owner, g_gnutls_certificate_credentials_unref);
+   g_clear_pointer (&priv->credentials, g_gnutls_certificate_credentials_unref);
+ 
+   g_mutex_clear (&priv->mutex);
+@@ -632,6 +649,34 @@
+   return trust_list;
+ }
+ 
++/* What the file with the certificates is like, if they come from the system. */
++static void
++stat_trust_file (GTlsDatabaseGnutls *self,
++                 struct stat        *st)
++{
++  if (G_TLS_DATABASE_GNUTLS_GET_CLASS (self)->populate_trust_list != g_tls_database_gnutls_populate_trust_list ||
++      stat (SYSTEM_TRUST_FILE, st) != 0)
++    memset (st, 0, sizeof *st);
++}
++
++static gboolean
++trust_file_is_unchanged (GTlsDatabaseGnutls *self,
++                         const struct stat  *before)
++{
++  struct stat now;
++
++  stat_trust_file (self, &now);
++
++  return now.st_ino != 0 &&
++         now.st_ino == before->st_ino &&
++         now.st_dev == before->st_dev &&
++         now.st_size == before->st_size &&
++         now.st_mtim.tv_sec == before->st_mtim.tv_sec &&
++         now.st_mtim.tv_nsec == before->st_mtim.tv_nsec &&
++         now.st_ctim.tv_sec == before->st_ctim.tv_sec &&
++         now.st_ctim.tv_nsec == before->st_ctim.tv_nsec;
++}
++
+ GGnutlsCertificateCredentials *
+ g_tls_database_gnutls_get_credentials (GTlsDatabaseGnutls  *self,
+                                        GError             **error)
+@@ -645,6 +690,15 @@
+   if (priv->credentials)
+     goto out;
+ 
++  /* Reading the certificates takes a long time. If they are still as they
++   * were for this database, connections use the list that was made then.
++   */
++  if (priv->trust_list_owner && trust_file_is_unchanged (self, &priv->trust_file))
++    {
++      priv->credentials = g_gnutls_certificate_credentials_ref (priv->trust_list_owner);
++      goto out;
++    }
++
+   credentials = g_gnutls_certificate_credentials_new (&my_error);
+   if (!credentials)
+     {
+@@ -653,12 +707,7 @@
+     }
+ 
+   /* The gnutls_certificate_credentials_t takes ownership of the
+-   * gnutls_x509_trust_list_t, so we have to wastefully create a new one here
+-   * rather than reuse priv->trust_list.
+-   *
+-   * Alternatively, we could steal priv->trust_list, unsetting it in the priv
+-   * struct, to avoid duplicating this work. But this would violate the rule
+-   * that our private data is read-only after initialization. Let's not.
++   * gnutls_x509_trust_list_t.
+    */
+   trust_list = create_trust_list (self, error);
+   if (!trust_list)
+@@ -700,7 +749,9 @@
+ {
+   GTlsDatabaseGnutls *self = G_TLS_DATABASE_GNUTLS (initable);
+   GTlsDatabaseGnutlsPrivate *priv = g_tls_database_gnutls_get_instance_private (self);
++  GGnutlsCertificateCredentials *trust_list_owner = NULL;
+   gnutls_x509_trust_list_t trust_list = NULL;
++  struct stat trust_file;
+   GHashTable *subjects = NULL;
+   GHashTable *issuers = NULL;
+   GHashTable *complete = NULL;
+@@ -709,9 +760,24 @@
+   if (g_cancellable_set_error_if_cancelled (cancellable, error))
+     return FALSE;
+ 
++  trust_list_owner = g_gnutls_certificate_credentials_new (error);
++  if (!trust_list_owner)
++    return FALSE;
++
++  /* Before the certificates are read, so that no change goes unnoticed. */
++  stat_trust_file (self, &trust_file);
++
+   trust_list = create_trust_list (self, error);
+   if (!trust_list)
+-    return FALSE;
++    {
++      g_gnutls_certificate_credentials_unref (trust_list_owner);
++      return FALSE;
++    }
++
++  /* The credentials take ownership of the list; it can be used all the same,
++   * see gnutls_certificate_get_trust_list().
++   */
++  gnutls_certificate_set_trust_list (trust_list_owner->credentials, trust_list, 0);
+ 
+   subjects = bytes_multi_table_new ();
+   issuers = bytes_multi_table_new ();
+@@ -731,7 +797,8 @@
+       if (!priv->trust_list)
+         {
+           priv->trust_list = trust_list;
+-          trust_list = NULL;
++          priv->trust_list_owner = g_steal_pointer (&trust_list_owner);
++          priv->trust_file = trust_file;
+         }
+       if (!priv->subjects)
+         {
+@@ -751,8 +818,8 @@
+       g_mutex_unlock (&priv->mutex);
+     }
+ 
+-  if (trust_list)
+-    gnutls_x509_trust_list_deinit (trust_list, 1);
++  if (trust_list_owner)
++    g_gnutls_certificate_credentials_unref (trust_list_owner);
+   if (subjects)
+     g_hash_table_unref (subjects);
+   if (issuers)
