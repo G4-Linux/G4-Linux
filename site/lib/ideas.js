@@ -23,6 +23,8 @@ export const IDEAS = [
     detail: "Found in a report from a PowerBook. Linux may be making a 30-second wait twice as long." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
     detail: "The Mac mini and other Radeon Macs." },
+  { id: "kept-pages", state: "done", title: "Another website can no longer read a page the Browser kept",
+    detail: "A security fix. The copies kept before are thrown away once. In G4 Linux 27, update 7." },
   { id: "search-answers", state: "done", title: "Web pages that search text get the right answer",
     detail: "Some search patterns missed a match or found the wrong one, with emoji above all. In G4 Linux 27, update 6." },
   { id: "browser-security", state: "done", title: "Security fixes for the Browser",
