@@ -334,7 +334,7 @@ static void save_thumb(GdkPixbuf *pb, const char *file, const char *uri, gint64 
 	g_autofree char *tmp = g_strdup_printf("%s.%d.tmp", file, (int)getpid());
 	g_autofree char *mt = g_strdup_printf("%" G_GINT64_FORMAT, mtime);
 	if (gdk_pixbuf_save(pb, tmp, "png", NULL, "tEXt::Thumb::URI", uri, "tEXt::Thumb::MTime", mt,
-			    "tEXt::Software", "G4 Linux Pictures", NULL)) {
+			    "tEXt::Software", "G4 Linux Pictures", "compression", "1", NULL)) {
 		g_chmod(tmp, 0600);
 		if (g_rename(tmp, file) != 0)
 			g_unlink(tmp);

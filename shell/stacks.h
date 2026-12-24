@@ -154,7 +154,7 @@ static GdkPixbuf *stack_thumb(const char *path, const char *type, gint64 mtime, 
 	if (g_mkdir_with_parents(dir, 0700) == 0) {
 		g_autofree char *tmp = g_strdup_printf("%s.g4d%u.tmp", file, (unsigned)getpid());
 		if (gdk_pixbuf_save(pb, tmp, "png", NULL, "tEXt::Thumb::URI", uri, "tEXt::Thumb::MTime", mt,
-				    "tEXt::Software", "G4 Linux Dock", NULL)) {
+				    "tEXt::Software", "G4 Linux Dock", "compression", "1", NULL)) {
 			g_chmod(tmp, 0600);
 			if (g_rename(tmp, file) < 0)
 				g_unlink(tmp);

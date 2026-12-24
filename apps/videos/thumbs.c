@@ -78,7 +78,7 @@ gboolean thumbs_save(GdkPixbuf *pb, const char *file, const char *uri, gint64 mt
 	snprintf(mt, sizeof mt, "%" G_GINT64_FORMAT, mtime);
 	g_autofree char *tmp = g_strdup_printf("%s.g4v%u.tmp", file, (unsigned)getpid());
 	gboolean ok = gdk_pixbuf_save(pb, tmp, "png", NULL, "tEXt::Thumb::URI", uri, "tEXt::Thumb::MTime", mt,
-				      "tEXt::Software", "G4 Linux Videos", NULL);
+				      "tEXt::Software", "G4 Linux Videos", "compression", "1", NULL);
 	if (ok) {
 		g_chmod(tmp, 0600);
 		ok = g_rename(tmp, file) == 0;
