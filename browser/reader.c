@@ -335,22 +335,24 @@ static void esc(GString *o, const char *s)
  * (memchr, for each case of the first letter), as this runs over every page's HTML. */
 static const char *find_ci(const char *p, const char *e, const char *lit)
 {
-	size_t n = strlen(lit);
+	gsize n = strlen(lit);
 	char lo = lit[0], up = g_ascii_toupper(lit[0]);
-	const char *a = NULL, *b = NULL;
-	while (p && p + n <= e) {
-		if (!a || a < p)
-			a = memchr(p, lo, e - p);
-		if (up != lo && (!b || b < p))
-			b = memchr(p, up, e - p);
+	if (!p || p >= e)
+		return NULL;
+	const char *a = memchr(p, lo, e - p), *b = up != lo ? memchr(p, up, e - p) : NULL;
+	for (;;) {
 		const char *c = !a ? b : !b ? a : MIN(a, b);
-		if (!c || c + n > e)
+		if (!c || n > (gsize)(e - c))
 			return NULL;
 		if (!g_ascii_strncasecmp(c, lit, n))
 			return c;
-		p = c + 1;
+		/* Only the one that was used is looked for again. One that isn't there any more is
+		 * never looked for again: that would read to the page's end at every other letter. */
+		if (c == a)
+			a = memchr(c + 1, lo, e - c - 1);
+		else
+			b = memchr(c + 1, up, e - c - 1);
 	}
-	return NULL;
 }
 
 static gboolean is_root(const char *uri)
