@@ -1,3 +1,4 @@
+# branding-16-r9: models.txt knows the PowerBook G3 of 2000 (PowerBook3,1), for one with a G4 upgrade.
 # branding-16-r8 (27, update 3): the menu bar and the Dock are never given up on; programs built with
 # -static link again (the C library's static files, which 27's disc left out).
 # branding-16-r2: G4 Linux's new icons for the programs (copies of the icons package's), and the icon
