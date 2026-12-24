@@ -5,8 +5,10 @@
  * three seconds (asked again every three while the window is open). Force Quit, after a
  * sheet asks: its processes (_NET_WM_PID, on this machine, the person's own) are sent
  * SIGTERM, and two seconds later, if they're still there, SIGKILL; a window with no
- * such process has its connection ended (XKillClient). The desktop itself (g4-shell,
- * g4-wm, the compositor, the lock, the session) is never listed and never ended.
+ * such process has its connection ended (XKillClient). The desktop itself (g4-wm, the
+ * compositor, the lock, the session) is never listed and never ended; the menu bar and
+ * the Dock (g4-shell) are listed only while they aren't answering, and start again by
+ * themselves when they're ended (g4-session).
  *
  * A window whose close button was used, still open five seconds later and not answering
  * the ping sent with the close: Force Quit is offered for it, its sheet saying so.
@@ -92,6 +94,26 @@ bool fq_is_own(Window w)
 	return w && w == fq.win;
 }
 
+/* The menu bar and the Dock, and g4-shell's other windows (About This Mac): one program,
+ * and the only one of the desktop's own a person can end here, when it hangs. */
+#define SHELL "g4-shell"
+
+static bool is_shell(Client *c)
+{
+	return (c->res_name && !g_ascii_strcasecmp(c->res_name, SHELL)) ||
+	       (c->res_class && !g_ascii_strcasecmp(c->res_class, SHELL));
+}
+
+static const char *name_of(Client *c)
+{
+	return is_shell(c) ? "Menu Bar and Dock" : app_name(c);
+}
+
+static const char *key_of(Client *c)
+{
+	return is_shell(c) ? SHELL : app_key(c);
+}
+
 /* ---- Pings ---- */
 
 void ping_client(Client *c, Time t)
@@ -119,7 +141,7 @@ static void clear_rows(void)
 static int by_name(const void *a, const void *b)
 {
 	const Row *x = a, *y = b;
-	return g_utf8_collate(app_name(x->rep), app_name(y->rep));
+	return g_utf8_collate(name_of(x->rep), name_of(y->rep));
 }
 
 /* What the list says, to tell whether it changed: each program, and whether it's answering. */
@@ -139,9 +161,9 @@ static bool rebuild(Client *skip)
 	clear_rows();
 	double now = now_ms();
 	for (Client *c = clients; c; c = c->next) {
-		if (c == skip || !app_window(c) || app_protected(c))
+		if (c == skip || (is_shell(c) ? !not_answering(c, now) : !app_window(c) || app_protected(c)))
 			continue;
-		const char *k = app_key(c);
+		const char *k = key_of(c);
 		int i;
 		for (i = 0; i < fq.n && strcmp(fq.rows[i].key, k); i++) {
 		}
@@ -175,7 +197,8 @@ static void ping_round(void)
 {
 	Time t = server_time();
 	for (Client *c = clients; c; c = c->next)
-		if (app_window(c) && c->can_ping && !app_protected(c) && (!c->ping_sent || c->ping_answer == c->ping_sent))
+		if (c->can_ping && (is_shell(c) ? c->type == T_DOCK : app_window(c) && !app_protected(c)) &&
+		    (!c->ping_sent || c->ping_answer == c->ping_sent))
 			ping_client(c, t);
 	fq.next_round = now_ms() + PING_EVERY;
 }
@@ -254,7 +277,7 @@ static const char *sheet_name(void)
 {
 	for (int i = 0; i < fq.n; i++)
 		if (fq.sheet_key && !strcmp(fq.rows[i].key, fq.sheet_key))
-			return app_name(fq.rows[i].rep);
+			return name_of(fq.rows[i].rep);
 	return "?";
 }
 
@@ -299,7 +322,7 @@ static void draw(void)
 		}
 		cairo_set_source_surface(cr, app_icon(fq.rows[i].rep, 16), LIST_X + 8, y + (ROW - 16) / 2);
 		cairo_paint(cr);
-		char *name = g_markup_escape_text(app_name(fq.rows[i].rep), -1);
+		char *name = g_markup_escape_text(name_of(fq.rows[i].rep), -1);
 		char *m = fq.rows[i].hung ? g_strdup_printf("%s <span foreground=\"%s\">(not responding)</span>", name,
 							    sel ? "#ffd2cc" : look.dark ? "#ff453a" : "#d0021b")
 					  : g_strdup(name);
@@ -333,6 +356,15 @@ static void draw(void)
 		const char *more = fq.offer ? "You can wait for it to respond, or force it to quit and lose any unsaved "
 					      "changes."
 					    : "You will lose any unsaved changes.";
+		if (fq.sheet_key && !strcmp(fq.sheet_key, SHELL)) {
+			more = "They start again at once. Your open apps stay as they are.";
+			if (fq.offer) {
+				g_free(title);
+				title = g_strdup("The menu bar and the Dock aren’t responding.");
+				more = "You can wait for them, or force them to quit: they start again at once, and "
+				       "your open apps stay as they are.";
+			}
+		}
 		/* (Measured first, for the sheet's height.) */
 		PangoLayout *l = pango_cairo_create_layout(cr);
 		pango_layout_set_font_description(l, fq.bold);
@@ -511,10 +543,10 @@ static unsigned long long start_time(pid_t pid)
 }
 
 /* Its process, if it's one g4-wm may end: on this machine (WM_CLIENT_MACHINE), the
- * person's own, not the desktop's. */
+ * person's own, not the desktop's (but for the menu bar's and the Dock's). */
 static pid_t own_process(Client *c)
 {
-	if (c->pid <= 1 || app_protected(c))
+	if (c->pid <= 1 || c->pid == getpid() || c->pid == getppid() || (app_protected(c) && !is_shell(c)))
 		return 0;
 	char host[256] = "";
 	gethostname(host, sizeof host - 1);
@@ -554,10 +586,12 @@ static void force_quit(const char *key)
 	pid_t done[64];
 	int nd = 0;
 	for (Client *c = clients; c; c = c->next) {
-		if (!app_window(c) || strcmp(app_key(c), key) || app_protected(c))
+		if (strcmp(key_of(c), key) || (!is_shell(c) && (!app_window(c) || app_protected(c))))
 			continue;
 		pid_t pid = own_process(c);
 		if (!pid) {
+			if (is_shell(c))
+				continue;
 			/* (No process of its own to end: its connection, now.) */
 			say("force quit: %s (0x%lx): its connection ended", key, c->win);
 			XKillClient(dpy, c->win);
@@ -572,7 +606,8 @@ static void force_quit(const char *key)
 			add_kill(pid, None);
 			kill(pid, SIGTERM);
 		}
-		add_kill(0, c->win);           /* (if the window outlasts its process: its connection) */
+		if (!is_shell(c))
+			add_kill(0, c->win);   /* (if the window outlasts its process: its connection) */
 	}
 }
 
@@ -713,7 +748,7 @@ bool fq_event(XEvent *e)
 
 void fq_watch_close(Client *c)
 {
-	if (!c->can_ping || app_protected(c))
+	if (!c->can_ping || (app_protected(c) && !is_shell(c)))
 		return;
 	for (int i = 0; i < nwatches; i++)
 		if (watches[i].win == c->win)
@@ -730,7 +765,7 @@ static void offer(Client *c)
 {
 	say("0x%lx (%s) closed five seconds ago and isn't answering: Force Quit offered", c->win,
 	    c->res_class ? c->res_class : "?");
-	char *k = strdup(app_key(c));
+	char *k = strdup(key_of(c));
 	fq_open(last_time);
 	rebuild(NULL);
 	for (int i = 0; i < fq.n; i++)
@@ -835,7 +870,7 @@ void fq_forget(Client *c)
 		return;
 	bool had = false;
 	for (int i = 0; i < fq.n; i++)
-		had |= fq.rows[i].rep == c || !strcmp(fq.rows[i].key, app_key(c));
+		had |= fq.rows[i].rep == c || !strcmp(fq.rows[i].key, key_of(c));
 	if (!had)
 		return;
 	rebuild(c);

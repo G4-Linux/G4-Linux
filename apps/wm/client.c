@@ -1045,12 +1045,10 @@ void close_client(Client *c, Time t)
 	if (c->type == T_DOCK || c->type == T_DESKTOP)
 		return;
 	/* A window of the desktop itself (About This Mac, Software Update: g4-shell's) is only asked. Its connection is
-	 * the menu bar's and the Dock's too, and they would go with it. */
-	if (app_protected(c)) {
-		if (c->can_delete)
-			send_protocol(c, A(WM_DELETE_WINDOW), t);
+	 * the menu bar's and the Dock's too, and they would go with it. If it doesn't answer, Force Quit is offered. */
+	bool own = app_protected(c);
+	if (own && !c->can_delete)
 		return;
-	}
 	if (!c->can_delete) {
 		/* It never said it can be asked: the ICCCM's last resort. */
 		say("closing 0x%lx (%s), which can't be asked: its connection is ended", c->win,
@@ -1060,7 +1058,7 @@ void close_client(Client *c, Time t)
 	}
 	/* Asked before, and not answering pings since: it has stopped. A second close
 	 * ends it, as Force Quit would. */
-	if (c->close_asked && c->can_ping && c->ping_sent && c->ping_answer != c->ping_sent &&
+	if (!own && c->close_asked && c->can_ping && c->ping_sent && c->ping_answer != c->ping_sent &&
 	    t - c->close_asked > 3000) {
 		say("0x%lx (%s) isn't responding: its connection is ended", c->win, c->res_class ? c->res_class : "?");
 		XKillClient(dpy, c->win);

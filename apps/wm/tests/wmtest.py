@@ -3041,6 +3041,19 @@ def t_force_quit(s):
     xdo('key', 'Escape')
     check(wait_for(lambda: fq_window(s) is None), 'Escape: closed')
     check(shell in s.clients(), 'the menu bar never touched')
+    # The menu bar and the Dock, hung: listed then, and only then; ended, they aren't lost (g4-session starts them again).
+    bar = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'About', '--pid', '--class', 'g4-shell'], 'bar')
+    bw = s.find('About')
+    os.kill(bar.pid, signal.SIGSTOP)
+    s.message(bw, '_NET_CLOSE_WINDOW', 0, 2)
+    check(wait_for(lambda: fq_window(s) is not None, 9), 'g4-shell hung, its window closed: Force Quit offered')
+    fq = fq_window(s)
+    st = fq_state(s, fq)
+    check(st['sheet'] == 2 and st['rows'][st['sel']] == (bw, 1), 'for it: %r' % (st,))
+    xdo('key', 'Return')
+    check(wait_for(lambda: bar.poll() is not None, 5), 'ended')
+    xdo('key', 'Escape')
+    check(wait_for(lambda: fq_window(s) is None), 'Escape: closed again')
 
 
 def t_close_offer(s):
