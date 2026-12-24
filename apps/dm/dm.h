@@ -76,6 +76,7 @@ void plain_text(char *out, size_t size, const char *in); /* only printable ASCII
 bool valid_name(const char *name);                      /* an account name we'd use in a path */
 void locale_from_files(char ***env, size_t *n);
 char *libc_switch(void);                                /* "GLIBC_TUNABLES=...", if g4-dm was started with it, or NULL */
+char *x_switches(char *out, size_t size, const char *given, long mem_kb);
 void env_set(char ***env, size_t *n, const char *key, const char *value);
 const char *env_get(char **env, size_t n, const char *key);
 

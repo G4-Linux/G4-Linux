@@ -421,7 +421,9 @@ static bool x_start(void)
 		signal(SIGUSR1, SIG_IGN);      /* so the X server tells us when it's ready */
 		stdio_to_log();
 		closefrom(3);
-		char *env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/", libc_switch(), NULL};
+		char switches[512];
+		long mem_kb = sysconf(_SC_PHYS_PAGES) * (sysconf(_SC_PAGESIZE) / 1024);
+		char *env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/", x_switches(switches, sizeof switches, libc_switch(), mem_kb), NULL};
 		execve(argv[0], argv, env);
 		dprintf(2, "g4-dm: can't start %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
