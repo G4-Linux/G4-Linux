@@ -6,7 +6,9 @@
 # (0167 to 0170). r431 is r430 with 0051: a scroll step paints its strip again, not half the page. r432 is r431 with 0178: the script
 # cache's files belong to the site they were made on. r433 is r432 with 0180 to 0185 (cookies, dragged addresses, replace() without
 # memory, elliptic curve keys) and 0190 to 0194 (regular expressions that gave a wrong answer). r434 is r433 with 0187 and 0188: a page kept
-# in the disk cache is checked at its own server, after a redirect too, and the disk cache is emptied once. What each patch is:
+# in the disk cache is checked at its own server, after a redirect too, and the disk cache is emptied once. r435 is
+# r434 with a Baseline JIT for PowerPC (0171, 0172, 0174 to 0176 and 0196; off unless JSC_useBaselineJIT=true asks for it), a quicker writing
+# of the script cache (0177), less work for what moves, scrolls or can't be seen (0052 to 0060), and 0186. What each patch is:
 # forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8

@@ -141,14 +141,15 @@ Tools: overlay/.shchk/jsperf (not published).
 0169         put_by_val works out its metadata's address only where it's used (measured with 0170).
 0170         a scaled index kept in r0 for longer, shifts for multiplications. With 0169: 0.990 of the time.
 0171-0172    the Baseline JIT for 32-bit PowerPC. OFF by default: JSC_useBaselineJIT=true turns it on,
-             JSC_useJIT=false (lockdown, Browser's menu) turns off every JIT. No package has been built
-             with them yet.
+             JSC_useJIT=false (lockdown, Browser's menu) turns off every JIT. In the package from r435 on.
+             Off, because whole pages don't gain enough yet: "The Baseline JIT, tested" below.
 0171         what the JIT needs to give the interpreter's results.
 0172         what makes it fast. PowerBook G4 (7447A, 1 GHz), 33 tests, the engine by itself, against the
              interpreter with 0167-0170: 0.455 of the time (0.450 to 0.475), 32 tests faster, regexp-dna
              as before; peak memory +3.6%.
-0174-0176    fewer calls to C++ from the Baseline JIT; they need 0171 and 0172. By the cycle model (an
-             estimate, no time) the 33 tests come to 0.97 of 0172's, string-fasta to 0.46.
+0174-0176    fewer calls to C++ from the Baseline JIT; they need 0171 and 0172. The same PowerBook and
+             tests, against 0172: 0.965 of the time (0.955 to 0.985), string-fasta 0.445, earley-boyer
+             0.859; 3 better, 2 worse, 28 within the spread; peak memory the same.
 0174         for...in, object[name] with the loop's name, "name in object" and hasOwnProperty walk an
              object's own properties without a call. G4_JIT_OFF=forin turns it off.
 0175         === and == of different types and of strings are decided without a call where the types,
@@ -185,6 +186,65 @@ Tools: overlay/.shchk/jsperf (not published).
 0194         compiled lists of words with an empty one, or with $ and the m flag, gave another match. Since r430.
 0196         from webkitglib/2.54 (acb1fbf260a1): the property caches of code that was thrown away let go of what they watch.
              For the Baseline JIT; with it off, nothing of this runs. 0195 is free.
+
+The Baseline JIT, tested
+------------------------
+Whole pages (PowerBook G4, 7447A, 1 GHz; Speedometer's news, to-do, editor and charts pages in the
+Browser; JIT on against off; medians of 9 rounds, 20 for the to-do page): loading and the page's steps
+together 0.965 of the time. News 0.975 and charts 0.890 are faster beyond the spread, the editor (0.983)
+and the to-do page (1.016) aren't different. Memory of the page's process +3.6%. The to-do page's first
+30 additions are slower (1.75 against 1.48 s), its later steps faster: 214 functions, 1,070 KB of machine
+code, are compiled in the foreground, about 320 ms by the clock, most of it in the first ten additions.
+With a Browser that doesn't read that page again and again for Reader (before, it did so on another thread
+and hid what the JIT costs) the page takes 7.28 s with the JIT and 6.99 s without, 5 rounds each: the
+additions 1.16 against 0.92 s, the other steps the same.
+Twice or four times the threshold made nothing better in the engine's own tests (0.996, 1.016).
+
+What compares the JIT with the interpreter: the same library with the JIT off, on, on from the tenth run
+("early"), and on without 0174 and 0175. Upstream's tests (stress, es6, regular expressions, and those that
+came with its JIT fixes); random programs of plain JavaScript, of objects, of for...in and of ===; random
+programs that change a page's objects; and 30 single changes to an object, a prototype or a list of names
+between two uses that the machine code remembers.
+"0 differ" says something only if a mistake would be seen. So 12 mistakes were planted, one at a time:
+1-3, 8       in === : strings of one letter taken as equal, an object taken as itself, numbers taken as
+             something else, two-byte strings compared as bytes.
+4, 5, 7      in for...in, "in" and object[name]: not looking whether the object still has the same shape.
+6            in object[name]: one property too many taken as the object's own.
+11           an exception out of a function of the browser's not noticed.
+12           document.all taken as an ordinary object when compared with null.
+13           a setter's exception not noticed.
+14           a stub that isn't told when the prototype it was made for changes.
+All are seen, 1 to 8 by the programs of plain JavaScript, 4, 6 and 11 to 14 by those of a page. 13 and 14
+weren't at first, and both times it was the test: they had been planted in code that only 64-bit machines
+run, and the programs of a page changed their objects mostly before the code was compiled, and turned the
+caches off by deleting from prototypes that all of them share. Now they change things afterwards too, and
+delete from prototypes of their own; the setter that throws and the prototype that changes are among the
+single changes as well.
+
+Which engine each result came from (three were built, and only the last is in the package):
+- The engine by itself, that is the times of the 33 tests, the memory beside them and the 37 checks of new
+  code on the PowerBook: shells of 24 December with r431's patches and 0171 to 0176.
+- The four pages on the PowerBook (0.965) and the first 1,500 random programs of a page: a measuring engine
+  with 0171 to 0178, without 0180 to 0183, 0185 to 0188, 0190 to 0194 and 0196.
+- r435's own two libraries: the 1.75 against 1.48 s and the compiling on the to-do page, the 7.28 against
+  6.99 s, and these checks:
+    1,500 random programs of a page, JIT early, on, and on without 0174 and 0175, against off: 0 differ
+    30 single changes, the same settings: 0 differ
+    upstream's 67 tests for JIT mends, off, early and on: the same end in all three; 46 pass. The other 21
+      fail with the JIT off as well: they need WebAssembly, modules, a 64-bit machine or a missing hook
+    2,420 programs of regular expressions, r434's engine, off, early and on: 0 differ; 2,409 pass, 9 are left
+      out, 2 don't pass, with r434's engine neither
+    605 tests of es6, the same four: 0 differ; 595 pass, 10 don't, with r434's engine neither
+How much of the library was compiled for r435: one header that nearly every object includes has another
+  default in it (runtime/OptionsList.h, 0039's useBaselineJIT). The 35 objects that the changes reach were
+  compiled and linked; the other 880 are r434's, and it was shown like this that they may stay:
+    167 of them were compiled for real: byte for byte the same
+    of all 880 the preprocessed text was made twice, with the build's own command for each (-E instead of
+      -c), once with the old header and once with the new one: the same text. The build has no precompiled
+      header, so the text shows everything the compiler sees. One of the 880,
+      LowLevelInterpreter.cpp, was compared as a compiled file only, not as text: its command starts a
+      wrapper, not the compiler, and the program that made the texts can't turn that into an -E command.
+    the control, a file of the engine that does use the setting (Options.cpp's), came out different
 
 For the next tier (what 0030-0040 and 0167-0172 leave to a DFG JIT, or to another interpreter)
 -----------------------------------------------------------------------------------------------
