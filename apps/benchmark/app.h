@@ -28,4 +28,13 @@ char *result_mac(const struct json *j);				/* "PowerBook G4 (12-inch, Late 2003)
 char *result_when(const struct json *j);			/* "Full test, 23 December 2026, 14:15" */
 GtkWidget *result_page(const struct json *j, gboolean every);
 GtkWidget *compare_page(const struct json *c, const struct json *before, const struct json *after, gboolean every);
+
+/* app.c: a word with OK */
+void tell(const char *head, const char *why);
+
+/* send.c: asks whether FILE, a result, may go to G4 Linux, and sends it if so (by g4-bench send). CHANGED is called when a question comes and goes. */
+void send_ask(GtkWindow *over, const char *bench, const char *file, void (*changed)(void));
+gboolean send_busy(void);					/* there's a question, or one is being sent */
+gboolean send_ready(void);					/* (tests) */
+void send_test(const char *what);
 #endif

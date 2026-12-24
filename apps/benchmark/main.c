@@ -36,6 +36,17 @@ static void find_self(const char *own)
 	self_start[n] = NULL;
 }
 
+/* Sending a result to G4 Linux is another program's work (g4-bench-send): this one never talks to a network. It's beside this one where that was built. */
+static int send_with(char **a)
+{
+	char p[PATH_MAX];
+	const char *slash = strrchr(self_path, '/');
+	if (slash && (size_t)snprintf(p, sizeof p, "%.*s/g4-bench-send", (int)(slash - self_path), self_path) < sizeof p) execv(p, a);
+	execv("/usr/libexec/g4linux/g4-bench-send", a);
+	fprintf(stderr, "g4-bench: the program that sends a result can't be started: %s\n", strerror(errno));
+	return 2;
+}
+
 static int usage(FILE *f)
 {
 	fputs("g4-bench: how fast is this Mac, and did a change make it faster?\n\n"
@@ -54,7 +65,8 @@ static int usage(FILE *f)
 		"     --anyway                           also what was disturbed, and quick runs against full ones\n"
 		"     --json                             for a program\n"
 		"     Several results for each side are better: A1.json,A2.json B1.json,B2.json\n"
-		"  g4-bench spread A1,A2,A3              several results of one Mac with nothing changed: which tests differ, and by how much\n", f);
+		"  g4-bench spread A1,A2,A3              several results of one Mac with nothing changed: which tests differ, and by how much\n"
+		"  g4-bench send FILE                    to G4 Linux, for a record of how fast each kind of G4 is: it shows what goes out, and asks\n", f);
 	return f == stdout ? 0 : 2;
 }
 
@@ -95,6 +107,7 @@ int main(int argc, char **argv)
 	if (argc == 11 && !strcmp(argv[1], "--round")) return bench_round(argv + 2);
 	if (argc < 2 || !strcmp(argv[1], "help") || !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")) return usage(argc < 2 ? stderr : stdout);
 	if (!strcmp(argv[1], "--version")) { puts("g4-bench " BENCH_VERSION); return 0; }
+	if (!strcmp(argv[1], "send")) return send_with(argv + 1);
 
 	static struct run r;
 	const char *cmd = argv[1], *output = NULL, *file[2] = { NULL, NULL };
@@ -163,7 +176,11 @@ int main(int argc, char **argv)
 	int ok = result_write(&r, f);
 	ok &= !fclose(f);
 	if (!ok || rename(part, output)) { fprintf(stderr, "g4-bench: %s: %s\n", output, strerror(errno)); unlink(part); return 2; }
-	if (!r.o.events && !r.o.quiet) { show(output, 0); printf("\nThe whole result: %s\n", output); }
+	if (!r.o.events && !r.o.quiet) {
+		show(output, 0);
+		printf("\nThe whole result: %s\n", output);
+		if (r.finished && !r.o.only) printf("G4 Linux keeps a record of how fast each kind of G4 is. To add this one: g4-bench send %s (it shows what goes out, and asks).\n", output);
+	}
 	for (int i = 0; i < r.nout; i++) if (r.out[i].state == FAILED) return 1;
 	return r.finished ? 0 : 3;
 }

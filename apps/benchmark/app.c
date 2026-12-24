@@ -48,17 +48,23 @@ static const char CSS[] =
 	".g4-benchmark label.bm-faster, .g4-benchmark label.bm-slower { font-weight: 600; }"
 	".bm-card { background-color: @g4_content; border: 1px solid @g4_separator; border-radius: 8px; padding: 12px 16px; }"
 	".bm-note { background-color: @g4_warning_bg; border-radius: 6px; padding: 9px 12px; }"
+	".g4-benchmark textview.bm-sent { font-family: 'JetBrains Mono', monospace; font-size: 8.25pt; }"
 	".bm-foot { padding: 10px 14px; border-top: 1px solid @g4_separator; background-color: @g4_window; }";
 
 static const char *engine(void) { const char *e = g_getenv("G4_BENCHMARK_ENGINE"); return e ? e : "g4-bench"; }
 
 /* ---- small things ---- */
 
-static void tell(const char *head, const char *why)
+void tell(const char *head, const char *why)
 {
+	if (!win) return;
 	GtkWidget *m = gtk_message_dialog_new(win, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", head);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", why);
 	gtk_window_set_title(GTK_WINDOW(m), _("Benchmark"));
+	/* its words can be copied: a number, an address */
+	g_autoptr(GList) l = gtk_container_get_children(GTK_CONTAINER(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(m))));
+	for (GList *i = l; i; i = i->next) if (GTK_IS_LABEL(i->data)) gtk_label_set_selectable(i->data, TRUE);
+	gtk_widget_grab_focus(gtk_dialog_get_widget_for_response(GTK_DIALOG(m), GTK_RESPONSE_OK));
 	gtk_dialog_run(GTK_DIALOG(m));
 	gtk_widget_destroy(m);
 }
@@ -93,7 +99,7 @@ static void show_page(const char *name)
 	gtk_widget_set_visible(b_back, cmp);
 	enable("quick", !measuring); enable("full", !measuring); enable("open", !measuring);
 	enable("stop", measuring);
-	enable("save", res); enable("compare", res);
+	enable("save", res); enable("compare", res); enable("send", res);
 	enable("every", res || cmp);
 	enable("again", res); enable("back", cmp);
 	if (!strcmp(name, "start")) {
@@ -119,6 +125,20 @@ static void show_result(struct json *j)
 	fill(result_box, result_page(result, every));
 	show_page("result");
 }
+
+/* ---- "Send this result to G4 Linux?" (send.c) ---- */
+
+/* While it's asked, nothing else begins and the page stays the result it's about. */
+static void asking(void)
+{
+	static const char *const others[] = { "quick", "full", "open", "last", "save", "compare", "again", "back", "every", "send" };
+	if (!win) return;
+	enable("last", TRUE);
+	if (!send_busy()) { show_page(on_page()); return; }
+	for (gsize i = 0; i < G_N_ELEMENTS(others); i++) enable(others[i], FALSE);
+}
+
+static void ask_to_send(void) { send_ask(win, engine(), result_file, asking); }
 
 /* ---- measuring ---- */
 
@@ -227,7 +247,9 @@ static void on_ended(GObject *o, GAsyncResult *r, gpointer u)
 		return;
 	}
 	if (j) {
+		const struct json *whole = json_get(json_get(j, "run"), "finished");
 		show_result(j);
+		if (!stopping && whole && whole->type == JBOOL && whole->num > 0) ask_to_send();
 		return;
 	}
 	show_page("start");
@@ -398,6 +420,7 @@ ACT(a_quick, measure(FALSE))
 ACT(a_full, measure(TRUE))
 ACT(a_stop, stop_it())
 ACT(a_save, save())
+ACT(a_send, ask_to_send())
 ACT(a_again, show_page("start"))
 ACT(a_back, show_page("result"))
 ACT(a_close, gtk_window_close(win))
@@ -435,7 +458,8 @@ static void a_every(GSimpleAction *a, GVariant *v, gpointer u)
 static const G4Menu MENUS[] = {
 	{"Benchmark", NULL, NULL}, {"Hide Benchmark", "app.hide", "<Primary>h"}, {"-", NULL, NULL}, {"Quit Benchmark", "app.quit", "<Primary>q"},
 	{"File", NULL, NULL}, {"Quick Test", "app.quick", "<Primary>1"}, {"Full Test", "app.full", "<Primary>2"}, {"Stop", "app.stop", "<Primary>period"}, {"-", NULL, NULL},
-	{"Open…", "app.open", "<Primary>o"}, {"Save…", "app.save", "<Primary>s"}, {"Compare With…", "app.compare", "<Primary>d"}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
+	{"Open…", "app.open", "<Primary>o"}, {"Save…", "app.save", "<Primary>s"}, {"Compare With…", "app.compare", "<Primary>d"},
+	{"Send to G4 Linux…", "app.send", NULL}, {"-", NULL, NULL}, {"Close", "app.close", "<Primary>w"},
 	{"View", NULL, NULL}, {"Show Every Test", "app.every", "<Primary>e"},
 };
 
@@ -471,7 +495,7 @@ static GtkWidget *start_new(void)
 	add_class(v, "bm-start");
 	gtk_image_set_pixel_size(GTK_IMAGE(i), 96);
 	gtk_box_pack_start(GTK_BOX(w), label(_("How fast is this Mac?"), "bm-head", TRUE), FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(w), label(_("Benchmark times what the processor, the memory, the system and the disk can do, and shows it beside another Mac. Nothing is sent anywhere."), "bm-dim", TRUE), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(w), label(_("Benchmark times what the processor, the memory, the system and the disk can do, and shows it beside another Mac. When it’s done, it asks whether you’d like to send the result to G4 Linux. Nothing is sent unless you say so."), "bm-dim", TRUE), FALSE, FALSE, 0);
 	gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(h), i, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(h), w, TRUE, TRUE, 0);
@@ -574,7 +598,7 @@ static gboolean test_step(gpointer u)
 	}
 	const char *v = strchr(s, '=') ? strchr(s, '=') + 1 : "";
 	gboolean there = g_str_has_prefix(s, "page=") ? !strcmp(on_page(), v) : g_str_has_prefix(s, "do=") ? g_action_group_get_action_enabled(G_ACTION_GROUP(app), v)
-		: g_str_has_prefix(s, "done=") ? done >= atoi(v) : TRUE;
+		: g_str_has_prefix(s, "done=") ? done >= atoi(v) : g_str_has_prefix(s, "answer=") ? send_ready() : !strcmp(s, "sent") ? !send_busy() : TRUE;
 	if (!there && waited++ < 1200) return G_SOURCE_CONTINUE;
 	g_printerr("test: %s%s\n", s, there ? "" : ": WARNING: it isn't there");
 	waited = 0;
@@ -583,7 +607,12 @@ static gboolean test_step(gpointer u)
 	else if (g_str_has_prefix(s, "open=")) open_file(v);
 	else if (g_str_has_prefix(s, "save=")) save_to(v);
 	else if (g_str_has_prefix(s, "compare=")) compare_with(v);
+	else if (g_str_has_prefix(s, "answer=") && send_busy()) send_test(v);
 	else if (!strcmp(s, "words")) words_of(gtk_stack_get_visible_child(GTK_STACK(pages)), NULL);
+	else if (!strcmp(s, "said")) {		/* the words of what's over the window */
+		g_autoptr(GList) l = gtk_window_list_toplevels();
+		for (GList *i = l; i; i = i->next) if (GTK_IS_DIALOG(i->data) && gtk_widget_get_visible(i->data)) words_of(i->data, NULL);
+	}
 	else if (g_str_has_prefix(s, "scroll=")) {
 		GtkWidget *b = strcmp(on_page(), "compare") ? result_box : compare_box;
 		GList *l = gtk_container_get_children(GTK_CONTAINER(b));
@@ -614,7 +643,7 @@ static void on_startup(GApplication *a, gpointer u)
 	static const GActionEntry acts[] = {
 		{"quick", a_quick, NULL, NULL, NULL, {0}}, {"full", a_full, NULL, NULL, NULL, {0}}, {"stop", a_stop, NULL, NULL, NULL, {0}},
 		{"open", a_open, NULL, NULL, NULL, {0}}, {"last", a_last, NULL, NULL, NULL, {0}}, {"save", a_save, NULL, NULL, NULL, {0}},
-		{"compare", a_compare, NULL, NULL, NULL, {0}}, {"again", a_again, NULL, NULL, NULL, {0}}, {"back", a_back, NULL, NULL, NULL, {0}},
+		{"compare", a_compare, NULL, NULL, NULL, {0}}, {"send", a_send, NULL, NULL, NULL, {0}}, {"again", a_again, NULL, NULL, NULL, {0}}, {"back", a_back, NULL, NULL, NULL, {0}},
 		{"close", a_close, NULL, NULL, NULL, {0}}, {"every", NULL, NULL, "false", a_every, {0}},
 	};
 	gtk_window_set_default_icon_name("g4-benchmark");
@@ -644,7 +673,7 @@ static void on_open(GApplication *a, GFile **f, int n, const char *hint, gpointe
 	(void)hint;
 	on_activate(a, u);
 	g_autofree char *p = n ? g_file_get_path(f[0]) : NULL;
-	if (p && !bench) open_file(p);
+	if (p && !bench && !send_busy()) open_file(p);
 }
 
 int main(int argc, char **argv)

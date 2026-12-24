@@ -210,6 +210,14 @@
       "null"
      ]
     },
+    "update": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0,
+     "description": "the last update of G4 Linux that was installed, 0 for none; null on another system. Not in results of before 25 December 2026."
+    },
     "kernel": {
      "type": "string"
     },
@@ -244,6 +252,13 @@
       "string",
       "null"
      ]
+    },
+    "packages": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "the versions of some installed packages, where there are any: glibc, webkit-gtk, xorg-server, mesa. Not in results of before 25 December 2026."
     },
     "page_bytes": {
      "type": "integer",

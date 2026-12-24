@@ -86,6 +86,24 @@ static int cell(const char *path, uint32_t *v)		/* a number in the Open Firmware
 	return ok;
 }
 
+/* The version of an installed package, "2.52.6-r436": its folder's name in Portage's database. The newest, where there are several. */
+static void package(struct machine *m, const char *group, const char *name)
+{
+	char p[64], best[32] = "";
+	size_t n = strlen(name);
+	snprintf(p, sizeof p, "/var/db/pkg/%s", group);
+	DIR *d = opendir(p);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		const char *v = e->d_name + n + 1;
+		if (strncmp(e->d_name, name, n) || e->d_name[n] != '-' || !isdigit((unsigned char)*v) || strlen(v) >= sizeof best) continue;
+		if (strverscmp(v, best) > 0) snprintf(best, sizeof best, "%s", v);
+	}
+	if (d) closedir(d);
+	if (!best[0]) return;
+	snprintf(m->package[m->npackages].name, sizeof m->package->name, "%s", name);
+	snprintf(m->package[m->npackages++].version, sizeof m->package->version, "%s", best);
+}
+
 /* The C library's own code, as a checksum: two builds of the same version are told apart by it. */
 static int library(struct dl_phdr_info *i, size_t n, void *p)
 {
@@ -149,15 +167,23 @@ void machine_read(struct machine *m)
 	dl_iterate_phdr(library, m);
 	const char *tune = getenv("GLIBC_TUNABLES");
 	snprintf(m->tunables, sizeof m->tunables, "%.199s", tune ? tune : "");
+	/* Which G4 Linux: its update is what Software Update installed last (installer/g4-update). It's written down now, not when a result is sent:
+	 * by then the Mac may have another. */
+	m->update = -1;
 	f = fopen("/etc/os-release", "r");
 	while (f && fgets(l, sizeof l, f))
-		if (!strncmp(l, "PRETTY_NAME=", 12)) {
+		if (!strcmp(l, "ID=g4linux\n")) m->update = atoi(line_of("/etc/g4linux/revision", b, sizeof b));
+		else if (!strncmp(l, "PRETTY_NAME=", 12)) {
 			char *s = l + 12;
 			if (*s == '"' || *s == '\'') s++;
 			s[strcspn(s, "\"'\n")] = 0;
 			snprintf(m->os, sizeof m->os, "%.95s", s);
 		}
 	if (f) fclose(f);
+	package(m, "sys-libs", "glibc");
+	package(m, "net-libs", "webkit-gtk");
+	package(m, "x11-base", "xorg-server");
+	package(m, "media-libs", "mesa");
 	for (int i = 0; i < 4 && !m->card[0]; i++) {
 		char v[16], c[16];
 		snprintf(l, sizeof l, "/sys/class/drm/card%d/device/vendor", i);
