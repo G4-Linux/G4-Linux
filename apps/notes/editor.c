@@ -50,6 +50,7 @@ typedef struct {
 	gboolean pending;
 	GtkTextMark *pend_start, *pend_end;
 	Style src;
+	int last;                       /* the last line's number after the change before */
 	/* Undo and redo: Snap*, newest at the head. */
 	GQueue undo, redo;
 	gint64 last_edit;
@@ -122,25 +123,39 @@ static void set_tail(NotesView *v, Style s)
 	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(v), text_left(s));
 }
 
+/* One tag on all of a line, or off all of it. What's so already isn't touched: that would have it laid out and drawn again. */
+static void tag_line(NotesView *v, GtkTextTag *t, gboolean on, const GtkTextIter *a, const GtkTextIter *b)
+{
+	GtkTextIter next = *a;
+	gboolean first = gtk_text_iter_has_tag(a, t);
+	gboolean same = !gtk_text_iter_forward_to_tag_toggle(&next, t) || gtk_text_iter_compare(&next, b) >= 0;
+	if (same && first == on)
+		return;
+	if (on)
+		gtk_text_buffer_apply_tag(v->buf, t, a, b);
+	else
+		gtk_text_buffer_remove_tag(v->buf, t, a, b);
+}
+
 static void apply_style(NotesView *v, int line, Style s)
 {
 	GtkTextIter a, b;
 	line_range(v, line, &a, &b);
-	if (gtk_text_iter_equal(&a, &b)) {
+	gboolean empty = gtk_text_iter_equal(&a, &b);
+	Style was = empty ? v->tail : style_at(v, &a);
+	if (empty) {
 		set_tail(v, s);
-		return;
+	} else {
+		int level = P_IS_LIST(s.p) ? MIN(s.level, 3) : 0;
+		for (int p = 0; p < P_COUNT; p++)
+			tag_line(v, v->para[p], p == (int)s.p, &a, &b);
+		for (int l = 1; l < 4; l++)
+			tag_line(v, v->level[l], l == level, &a, &b);
+		tag_line(v, v->done, s.p == P_CHECK && s.done, &a, &b);
 	}
-	for (int p = 0; p < P_COUNT; p++)
-		gtk_text_buffer_remove_tag(v->buf, v->para[p], &a, &b);
-	for (int l = 1; l < 4; l++)
-		gtk_text_buffer_remove_tag(v->buf, v->level[l], &a, &b);
-	gtk_text_buffer_remove_tag(v->buf, v->done, &a, &b);
-	gtk_text_buffer_apply_tag(v->buf, v->para[s.p], &a, &b);
-	if (P_IS_LIST(s.p) && s.level > 0)
-		gtk_text_buffer_apply_tag(v->buf, v->level[MIN(s.level, 3)], &a, &b);
-	if (s.p == P_CHECK && s.done)
-		gtk_text_buffer_apply_tag(v->buf, v->done, &a, &b);
-	gtk_widget_queue_draw(GTK_WIDGET(v));
+	/* GTK draws again what a tag changes. It doesn't know a list's marks, nor that the numbers below may be others now. */
+	if ((P_IS_LIST(was.p) || P_IS_LIST(s.p)) && (was.p != s.p || was.level != s.level || was.done != s.done))
+		gtk_widget_queue_draw(GTK_WIDGET(v));
 }
 
 static int flags_at(NotesView *v, const GtkTextIter *it)
@@ -774,6 +789,7 @@ static void fill(NotesView *v, const char *body)
 	v->loading = FALSE;
 	v->pending = FALSE;
 	v->typing = 0;
+	v->last = last_line(v);
 	gtk_widget_queue_draw(GTK_WIDGET(v));
 }
 
@@ -1114,6 +1130,11 @@ static void settle(NotesView *v)
 		else
 			apply_style(v, line, next);
 	}
+	/* Lines came or went above a list: its numbers may be others now. */
+	int last = last_line(v);
+	if ((last != v->last || a != z) && z < last && P_IS_LIST(line_style(v, z + 1).p))
+		gtk_widget_queue_draw(GTK_WIDGET(v));
+	v->last = last;
 }
 
 static void on_begin_action(GtkTextBuffer *b, NotesView *v)
@@ -1409,8 +1430,12 @@ static void notes_view_draw_layer(GtkTextView *tv, GtkTextViewLayer layer, cairo
 	ring = fg;
 	ring.alpha *= .45;
 
+	/* The marks of the lines being drawn, and one row more on either side: a mark can be taller than its line. */
 	GdkRectangle vis;
-	gtk_text_view_get_visible_rect(tv, &vis);
+	if (!gdk_cairo_get_clip_rectangle(cr, &vis))
+		return;
+	vis.y -= INDENT;
+	vis.height += 2 * INDENT;
 	GtkTextIter it;
 	gtk_text_view_get_line_at_y(tv, &it, vis.y, NULL);
 	int line = gtk_text_iter_get_line(&it), last = last_line(v);
