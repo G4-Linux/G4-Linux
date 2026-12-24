@@ -85,6 +85,10 @@ instructions.)
              WEBKIT_DISABLE_FAST_PIXELS=1 turns it off. Not measured on a G4 yet.
 0051         a scroll step paints its strip again, not half the page: all of what changed is
              painted at once only if that would also be so with the whole scrollbar in it.
+0052         an animation that repeats for ever isn't applied while nothing of it can be seen: far
+             from the view, or on an element that isn't displayed. Its clock and its events go
+             on, and scripts get the present values. Only for what changes nothing but painting.
+             WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns it off. Not measured on a G4 yet.
 0055         after a page's process has ended, the new page is drawn whole: the Browser's notice "This
              page stopped working" loaded, but the dead page stayed on the screen.
 0072         a page's first SVG picture no longer starts GStreamer, on the main thread, to ask it
