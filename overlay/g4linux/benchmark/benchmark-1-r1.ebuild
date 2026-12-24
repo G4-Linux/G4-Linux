@@ -3,7 +3,8 @@
 # The processor with and without AltiVec, memory, the C library, the kernel and the disk (a file
 # of its own, taken away afterwards; never a device): 49 tests in about a minute, or all of them
 # in about 13. It keeps a run in one file, and tells a real difference between two from chance.
-# Nothing is sent anywhere, and nothing runs when it isn't asked to.
+# Nothing runs when it isn't asked to, and nothing is sent: only if the owner presses Send after a
+# run, and has it asked for each one, does g4-bench-send (Python) take that result to G4 Linux.
 EAPI=8
 inherit toolchain-funcs xdg
 
@@ -21,6 +22,7 @@ DEPEND="
 	x11-libs/libX11
 "
 RDEPEND="${DEPEND}
+	dev-lang/python:*
 	media-fonts/inter
 "
 BDEPEND="virtual/pkgconfig"
