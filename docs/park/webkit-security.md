@@ -208,6 +208,33 @@ Also judged: CVE-2026-132515 (41076c071c73, on main since 21 December). A cloned
 was used all the same. In 2.52 the list of results gets its size after every compile, so nothing is overrun; the page
 gets a wrong exception at most.
 
+## Patches 0190-0194 (regular expressions, 24 December 2026)
+
+A gap in how fixes were looked for: the rounds above go by advisories, by Apple's notes and by what is cherry-picked
+into webkitglib/2.54. What changed on WebKit's main line between 2.52's branch (January 2026) and 2.54.0 (September)
+and carries no security number was never looked at. For the regular expressions (JavaScriptCore/yarr) it now has been:
+90 commits, 66 of them with tests, 80 test files, all run with patterns compiled and interpreted. 14 failed in r431.
+Eight commits are ported; four more only differ from the standard in what is allowed as a pattern, and stay as they
+are (below). The other parts of the engine haven't been gone through like this.
+
+| Patch | What a page could get wrong | Upstream |
+|---|---|---|
+| 0190 | a match missed, or a wrong one, after a character outside the basic plane, with \b, \B or a back reference | 7f53c2a455ab, f458b13465b1, f44dcfd3c922, 8c6275e14417 |
+| 0191 | a pattern of tens of thousands of nested groups with a count ended the page's process | f30b516527da |
+| 0192 | a match missed on wide text after the same pattern had seen narrow text; since r430 | 9fac4e438d23, 6219e9ebc052 |
+| 0193 | a group in a lookahead that took no part had a text all the same; since r430 | 0bebf49082ee |
+| 0194 | a list of words with an empty one, or with $ and the m flag, gave the wrong word or none; since r430 | e6d0f57f8d04, 630d6be8962a |
+
+No memory fault was found in any of them. Seen and left as they are: /(?:)\1/u is allowed (062fabff2067), /[a-]/v is
+allowed (1088aa8bd998), /[a-z]/iu doesn't match U+017F and U+212A (faf717c136d1), a pattern too large gives a
+RangeError and not a SyntaxError (d73a66dd5be2). test262 finds one more that 2.52 has: \p{Lu} and \P{Lu} don't look
+at the i flag when it is only set for a part of the pattern, as in (?i:\p{Lu}).
+
+Tested in the emulated G4, r431 against r433, patterns compiled and interpreted: 2,420 files (test262's RegExp and the
+six String methods that take one, WebKit's stress and es6 tests with regular expressions): 2,409 pass, 9 are skipped by
+their own rules, 2 fail (the \p{Lu} above), and no file gives anything else in r433 than in r431. 2,000 random patterns
+on five texts each: 27 answers of r431 weren't those of an engine from another project; with these patches none.
+
 ## Queue: applicable, not yet ported
 
 Fixes on webkitglib/2.54 that reach 2.52 but need more than a mechanical port. In rough order of value:
@@ -237,6 +264,15 @@ Fixes on webkitglib/2.54 that reach 2.52 but need more than a mechanical port. I
 | a32be22e3e35 | Dedicated workers ignore their owner's cross-origin isolation | needs a new file |
 | b55ad92ef638 | UAF from mutating m_inDocumentShadowRoots while iterating | file layout differs |
 | c379afe13dd0, 2d2041cf284f | Network-process service-worker crashes (null m_loader; SWServer re-entry) | crash fixes; one hunk needs hand placement |
+
+Open item of our own: **WebKit's network cache isn't split by site.** One site can time a file that only another
+site loads, and tell whether that site was visited before. For the script cache 0178 closed this; for files it is
+open, in the cache on disk and in the memory cache within a page's process. The keys have a field for the site, but
+GTK's port is built without ENABLE_CACHE_PARTITIONING, so it is always empty (ResourceRequestBase::setCachePartition).
+Right to do, and not in a hurry: files that several sites share would be loaded and stored once per site, what is in
+the cache now would be loaded again once, and kept HTTP logins would go by site as well. To look at first: the check at
+NetworkConnectionToWebProcess.cpp:597, which ends a page's process that names a site it isn't allowed to, and has never
+run for real on GTK; and CVE-2026-64753 above, which is about just this field and only reaches builds that use it.
 
 ## Process (each release, and whenever the watcher says so)
 
@@ -383,11 +419,11 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-113952 | Safari 27.2 | WebKit | No | Cocoa-only: Lockdown Mode WebM player (62196da57183) | none |
 | CVE-2026-113955 | iOS 26.7.2 | WebKit | No | Cocoa-only: MediaPlayerPrivateWebM CORS (81d69724b4b6); GTK plays WebM through GStreamer | none |
 | CVE-2026-132361 | Safari 27.3 | WebKit | No | Pointer Authentication bypass: arm64e-only hardening | none |
-| CVE-2026-132406 | Safari 27.3 | WebKit | No | RegExp JIT, in code for ENABLE_YARR_JIT_UNICODE_EXPRESSIONS, which isn't compiled for PowerPC (51431775f708); upstream's three tests pass in r431's jsc with the RegExp JIT on and off | none |
+| CVE-2026-132406 | Safari 27.3 | WebKit | No | RegExp JIT, in code for ENABLE_YARR_JIT_UNICODE_EXPRESSIONS, which isn't compiled for PowerPC (51431775f708); upstream's three tests pass in r431's and r433's jsc with the RegExp JIT on and off | none |
 | CVE-2026-132411 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG Array#sort pivot, 4e509132a854) | none |
 | CVE-2026-132518 | Safari 27.3 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (wasm stack-overflow checks, d58828788190) | none |
 | CVE-2026-132519 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (FTL for-in, e018f67a7d8c) | none |
-| CVE-2026-132522 | Safari 27.3 | WebKit | No | JIT-only: the RegExp JIT's code inlined by the DFG and FTL (4f4a90f87541), which aren't built | none |
+| CVE-2026-132522 | Safari 27.3 | WebKit | No | JIT-only: the RegExp JIT's code inlined by the DFG and FTL (4f4a90f87541), which aren't built. Judged only from reading: upstream's change has no test | none |
 | CVE-2026-132525 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG strength reduction, 555786fe4057) | none |
 | CVE-2026-132528 | Safari 27.3 | WebKit | No | JIT-only: race between Structure::pin() and a concurrent compiler thread (8e8d0f676d94); none runs while the Baseline JIT is off. Look again before it is turned on | none |
 | CVE-2026-145404 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG constant folding of Object.keys, 93753f6fd78a) | none |
