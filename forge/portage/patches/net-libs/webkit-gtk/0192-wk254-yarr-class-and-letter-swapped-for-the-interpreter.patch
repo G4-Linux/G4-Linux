@@ -1,0 +1,207 @@
+YARR: a pattern the compiler gives up on is not left turned round for the interpreter
+
+CVE:      none.
+Upstream: 9fac4e438d23 (307629@main, bug 307774) and 6219e9ebc052 (307639@main, bug 307964), in 2.54.0, not
+          on webkitglib/2.52.
+Port:     both as published.
+Wrong:    to compile a pattern for text of 8-bit characters, a class and the letter after it change places.
+          If the compiler then gives up, the interpreter gets the pattern like that and uses it for
+          16-bit text too, where a class with the u flag may take two units: a match that is there isn't
+          found.
+Reach:    upstream it takes a compiler that runs out of memory. Here every pattern does it that the PowerPC
+          compiler hands over half way (a group with a count inside another, for one):
+          re = /[^a]bcd(e(f)*)*/u; re.exec("xbcdef"); re.exec("\u{10000}bcdef") gave null. Since r430,
+          the first with compiled patterns.
+Code:     JavaScriptCore/yarr/YarrJIT.cpp.
+Test:     upstream's two, and ours for the PowerPC case, included.
+
+--- a/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -742,9 +742,16 @@ class YarrGenerator final : public YarrJITInfo {
+             PatternTerm& nextTerm = alternative->m_terms[i + 1];
+ 
+             // We can move BMP only character classes after fixed character terms.
++            // When not decoding surrogate pairs (Char8 mode), only swap if the character class
++            // has no non-BMP characters and is not inverted. Otherwise the swapped pattern could
++            // be passed to byteCodeCompilePattern (on JIT allocation failure) and then executed
++            // against a Char16 string where the changed term order would cause misreads of
++            // surrogate pairs. An inverted class like [^a] has BMP-only class data but can match
++            // non-BMP characters (variable width in UTF-16), so it must not be swapped either.
+             if ((term.type == PatternTerm::Type::CharacterClass)
+                 && (term.quantityType == QuantifierType::FixedCount)
+-                && (!m_decodeSurrogatePairs || (term.characterClass->hasOneCharacterSize() && !term.m_invert))
++                && !term.m_invert
++                && ((!m_decodeSurrogatePairs && !term.characterClass->hasNonBMPCharacters()) || term.characterClass->hasOneCharacterSize())
+                 && (nextTerm.type == PatternTerm::Type::PatternCharacter)
+                 && (nextTerm.quantityType == QuantifierType::FixedCount)) {
+                 PatternTerm termCopy = term;
+--- /dev/null
++++ b/JSTests/stress/regexp-unicode-charclass-bmp-nonbmp-mixed.js
+@@ -0,0 +1,115 @@
++// This test checks that Unicode regular expressions with character classes containing
++// both BMP and non-BMP characters correctly match Char16 strings after previously
++// matching Char8 strings. A bug in optimizeAlternative caused the term order in
++// pattern.m_body to be swapped during Char8 JIT compilation; if the JIT allocation
++// subsequently failed the swapped pattern was passed to byteCodeCompilePattern,
++// causing the bytecode interpreter to misread surrogate pairs when executing against
++// Char16 strings.
++
++function shouldBe(actual, expected, description)
++{
++    if (actual !== expected)
++        throw new Error(description + ": expected " + expected + " but got " + actual);
++}
++
++function shouldMatch(re, str)
++{
++    let result = re.test(str);
++    if (!result)
++        throw new Error(re + ".test(" + JSON.stringify(str) + ") should be true but was false");
++}
++
++function shouldNotMatch(re, str)
++{
++    let result = re.test(str);
++    if (result)
++        throw new Error(re + ".test(" + JSON.stringify(str) + ") should be false but was true");
++}
++
++// Test 1: BMP + non-BMP mixed CharacterClass followed by fixed characters.
++// Char8 match first, then Char16 match (the original bug scenario).
++{
++    let re = /[a\u{10000}]bcd/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "abcd");             // Char8: BMP char matches
++        shouldMatch(re, "\u{10000}bcd");     // Char16: non-BMP char matches
++        shouldNotMatch(re, "Xbcd");          // no match
++        shouldNotMatch(re, "\u{10001}bcd");  // different non-BMP char, no match
++    }
++}
++
++// Test 2: Char16 match first, then Char8 match (reverse order).
++{
++    let re = /[a\u{10000}]bcd/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "\u{10000}bcd");     // Char16 first
++        shouldMatch(re, "abcd");             // Char8 second
++    }
++}
++
++// Test 3: Non-BMP character in CharacterClass with multiple BMP alternatives.
++{
++    let re = /[abc\u{10001}]xyz/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "axyz");
++        shouldMatch(re, "bxyz");
++        shouldMatch(re, "cxyz");
++        shouldMatch(re, "\u{10001}xyz");
++        shouldNotMatch(re, "dxyz");
++        shouldNotMatch(re, "\u{10000}xyz");
++    }
++}
++
++// Test 4: Multiple non-BMP characters in CharacterClass.
++{
++    let re = /[\u{10000}\u{10001}]bcd/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "\u{10000}bcd");
++        shouldMatch(re, "\u{10001}bcd");
++        shouldNotMatch(re, "abcd");          // BMP char not in class
++    }
++}
++
++// Test 5: BMP + non-BMP CharacterClass at end of pattern.
++{
++    let re = /abc[d\u{10000}]/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "abcd");
++        shouldMatch(re, "abc\u{10000}");
++        shouldNotMatch(re, "abce");
++    }
++}
++
++// Test 6: Pattern with BMP + non-BMP CharacterClass preceded by fixed characters.
++{
++    let re = /abc[d\u{10000}]efg/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "abcdefg");
++        shouldMatch(re, "abc\u{10000}efg");
++        shouldNotMatch(re, "abcXefg");
++    }
++}
++
++// Test 7: exec() returning match array with correct index.
++{
++    let re = /[a\u{10000}]bcd/u;
++    for (let i = 0; i < 100; i++) {
++        let m8 = re.exec("XabcdY");
++        shouldBe(m8[0], "abcd", "exec Char8 match string");
++        shouldBe(m8.index, 1, "exec Char8 match index");
++
++        let m16 = re.exec("X\u{10000}bcdY");
++        shouldBe(m16[0], "\u{10000}bcd", "exec Char16 match string");
++        shouldBe(m16.index, 1, "exec Char16 match index");
++    }
++}
++
++// Test 8: Inverted CharacterClass with non-BMP character.
++{
++    let re = /[^a\u{10000}]bcd/u;
++    for (let i = 0; i < 100; i++) {
++        shouldMatch(re, "Xbcd");
++        shouldNotMatch(re, "abcd");          // 'a' is in class
++        shouldNotMatch(re, "\u{10000}bcd");  // U+10000 is in class
++    }
++}
+--- /dev/null
++++ b/JSTests/stress/regexp-unicode-pattern-given-up-after-swap.js
+@@ -0,0 +1,14 @@
++// A class and a letter after it change places when a pattern is compiled for narrow text. A pattern the compiler then gives up on must not stay that way for wide text.
++let bad = [];
++for (let [src, narrow, wide] of [
++    ["[^a]bcd(?:(?:x|yz)*w)*", "xbcd", "\u{10000}bcd"],
++    ["[^a]bcd(?:(?:x|yz)*w)*", "xbcdxw", "\u{10000}bcdxw"],
++    ["[a\u{10000}]bcd(?:(?:x|yz)*w)*", "abcd", "\u{10000}bcd"],
++    ["[^a]bcd(e(f)*)*", "xbcdef", "\u{10000}bcdef"],
++    ["([^a])bcd\\1", "xbcdx", "\u{10000}bcd\u{10000}"],
++    ["(?<=q)[^a]bcd", "qxbcd", "q\u{10000}bcd"]]) {
++    let re = new RegExp(src, "u"), fresh = new RegExp(src + "(?:)", "u");
++    let n = re.exec(narrow), w = re.exec(wide), f = fresh.exec(wide);
++    if (!n || !w || JSON.stringify(w) !== JSON.stringify(f)) bad.push(src + ": after narrow text " + JSON.stringify(w) + ", alone " + JSON.stringify(f));
++}
++if (bad.length) throw new Error(bad.join("\n"));
+--- /dev/null
++++ b/JSTests/stress/yarr-jit-optimize-alternative-inverted-char-class.js
+@@ -0,0 +1,32 @@
++//@ requireOptions("--useExecutableAllocationFuzz=true", "--fireExecutableAllocationFuzzAtOrAfter=1")
++
++// Regression test for optimizeAlternative swapping an inverted character class
++// with a fixed character in Char8 mode. [^a] is BMP-only in its class data, but
++// being inverted it can match non-BMP characters (variable width in UTF-16).
++// When JIT allocation fails and falls back to bytecode with the already-swapped
++// pattern, executing against a Char16 string can cause surrogate pair misreads.
++
++function shouldBe(actual, expected, message) {
++    if (JSON.stringify(actual) !== JSON.stringify(expected))
++        throw new Error(message + ": expected " + JSON.stringify(expected) + " but got " + JSON.stringify(actual));
++}
++
++// Force Char8 compilation first (Latin1 string), then test with Char16 string
++// containing a non-BMP character. The non-BMP character \u{10000} is encoded as
++// the surrogate pair \uD800\uDC00 in UTF-16.
++
++var re = /[^a]bcd/u;
++
++// Char8 path: Latin1 string triggers Char8 JIT compilation (which does the swap)
++var result8 = re.exec("xbcd");
++shouldBe(result8[0], "xbcd", "Char8 match");
++
++// Char16 path: String with non-BMP character forces Char16 execution.
++// \u{10000} is not 'a', so [^a] should match it, followed by "bcd".
++var result16 = re.exec("\u{10000}bcd");
++shouldBe(result16 !== null, true, "Char16 match should not be null");
++shouldBe(result16[0], "\u{10000}bcd", "Char16 match with non-BMP character");
++
++// Additional test: ensure [^a] does NOT match 'a'
++var resultNoMatch = re.exec("abcd");
++shouldBe(resultNoMatch, null, "should not match 'a' followed by bcd");
