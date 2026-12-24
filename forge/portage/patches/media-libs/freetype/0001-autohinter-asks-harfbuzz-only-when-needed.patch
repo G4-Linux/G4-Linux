@@ -1,0 +1,470 @@
+freetype: the auto-hinter asks HarfBuzz for less, and for most of it only when needed
+
+Before the first glyph of a font is hinted, each of its glyphs gets a style (a script and
+sometimes a feature). For the glyphs that no character stands for, HarfBuzz follows all
+features of all scripts, a long search. Most programs never load such a glyph. Now:
+
+- that search is done when the first glyph without a style is asked for, or the table of
+  styles (the property "glyph-to-script-map"), or when a style without blue zones is switched
+  off, which goes by the table. The order in which styles are given is the same as before.
+- for a script's default features the glyphs of all its GPOS lookups were collected too, but
+  they are used for special features only. They're no longer collected.
+- whether a special feature has any character that blue zones are made from is asked first; if
+  it hasn't, it's left out, as before, without collecting its glyphs.
+
+Every glyph's style, and so every pixel, stays the same.
+
+--- a/src/autofit/afglobal.c
++++ b/src/autofit/afglobal.c
+@@ -125,7 +125,86 @@
+ #endif /* FT_DEBUG_LEVEL_TRACE */
+ 
+ 
+-  /* Compute the style index of each glyph within a given face. */
++  static void
++  af_face_globals_set_fallback_style( AF_FaceGlobals  globals )
++  {
++    FT_UShort*  gstyles = globals->glyph_styles;
++
++#ifdef FT_DEBUG_LEVEL_TRACE
++    FT_UShort  ss;
++#endif
++
++
++    /*
++     * By default, all uncovered glyphs are set to the fallback style.
++     * XXX: Shouldn't we disable hinting or do something similar?
++     */
++    if ( globals->fallback_style != AF_STYLE_UNASSIGNED )
++    {
++      FT_UInt  nn;
++
++
++      for ( nn = 0; nn < globals->glyph_count; nn++ )
++      {
++        if ( ( gstyles[nn] & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
++        {
++          gstyles[nn] &= ~AF_STYLE_MASK;
++          gstyles[nn] |= globals->fallback_style;
++        }
++      }
++    }
++
++#ifdef FT_DEBUG_LEVEL_TRACE
++
++    FT_TRACE4(( "\n" ));
++    FT_TRACE4(( "style coverage\n" ));
++    FT_TRACE4(( "==============\n" ));
++    FT_TRACE4(( "\n" ));
++
++    for ( ss = 0; af_style_classes[ss]; ss++ )
++    {
++      AF_StyleClass  style_class = af_style_classes[ss];
++      FT_UInt        count       = 0;
++      FT_UInt        idx;
++
++
++      FT_TRACE4(( "%s:\n", af_style_names[style_class->style] ));
++
++      for ( idx = 0; idx < globals->glyph_count; idx++ )
++      {
++        if ( ( gstyles[idx] & AF_STYLE_MASK ) == style_class->style )
++        {
++          if ( !( count % 10 ) )
++            FT_TRACE4(( " " ));
++
++          FT_TRACE4(( " %u", idx ));
++          count++;
++
++          if ( !( count % 10 ) )
++            FT_TRACE4(( "\n" ));
++        }
++      }
++
++      if ( !count )
++        FT_TRACE4(( "  (none)\n" ));
++      if ( count % 10 )
++        FT_TRACE4(( "\n" ));
++    }
++
++#endif /* FT_DEBUG_LEVEL_TRACE */
++  }
++
++
++  /*
++   * Compute the style index of each glyph within a given face.
++   *
++   * This handles the glyphs that are in the charmap and those of special
++   * coverages.  The remaining ones, which are reached by a script's default
++   * OpenType features only, stay AF_STYLE_UNASSIGNED until one of them is
++   * asked for: they need the closure of all features of all scripts, which
++   * takes a long time, and most programs never load such a glyph.  See
++   * `af_face_globals_complete_styles'.
++   */
+ 
+   static FT_Error
+   af_face_globals_compute_style_coverage( AF_FaceGlobals  globals )
+@@ -135,10 +214,13 @@
+     FT_CharMap  old_charmap = face->charmap;
+     FT_UShort*  gstyles     = globals->glyph_styles;
+     FT_UShort   ss;
+-    FT_UShort   dflt        = 0xFFFFU; /* a non-valid value */
+     FT_UInt     i;
+ 
+ 
++    globals->dflt_style       = 0xFFFFU; /* a non-valid value */
++    globals->fallback_style   = (FT_UShort)globals->module->fallback_style;
++    globals->styles_completed = FALSE;
++
+     /* the value AF_STYLE_UNASSIGNED means `uncovered glyph' */
+     for ( i = 0; i < globals->glyph_count; i++ )
+       gstyles[i] = AF_STYLE_UNASSIGNED;
+@@ -150,7 +232,8 @@
+        * Ignore this error; we simply use the fallback style.
+        * XXX: Shouldn't we rather disable hinting?
+        */
+-      error = FT_Err_Ok;
++      globals->styles_completed = TRUE;
++      error                     = FT_Err_Ok;
+       goto Exit;
+     }
+ 
+@@ -174,7 +257,7 @@
+       if ( style_class->coverage == AF_COVERAGE_DEFAULT )
+       {
+         if ( style_class->script == globals->module->default_script )
+-          dflt = ss;
++          globals->dflt_style = ss;
+ 
+         for ( range = script_class->script_uni_ranges;
+               range->first != 0;
+@@ -240,19 +323,6 @@
+       }
+     }
+ 
+-    /* handle the remaining default OpenType features ... */
+-    for ( ss = 0; af_style_classes[ss]; ss++ )
+-    {
+-      AF_StyleClass  style_class = af_style_classes[ss];
+-
+-
+-      if ( style_class->coverage == AF_COVERAGE_DEFAULT )
+-        af_shaper_get_coverage( globals, style_class, gstyles, 0 );
+-    }
+-
+-    /* ... and finally the default OpenType features of the default script */
+-    af_shaper_get_coverage( globals, af_style_classes[dflt], gstyles, 1 );
+-
+     /* mark ASCII digits */
+     for ( i = 0x30; i <= 0x39; i++ )
+     {
+@@ -264,66 +334,43 @@
+     }
+ 
+   Exit:
+-    /*
+-     * By default, all uncovered glyphs are set to the fallback style.
+-     * XXX: Shouldn't we disable hinting or do something similar?
+-     */
+-    if ( globals->module->fallback_style != AF_STYLE_UNASSIGNED )
+-    {
+-      FT_UInt  nn;
++    if ( globals->styles_completed )
++      af_face_globals_set_fallback_style( globals );
++
++    face->charmap = old_charmap;
++    return error;
++  }
+ 
+ 
+-      for ( nn = 0; nn < globals->glyph_count; nn++ )
+-      {
+-        if ( ( gstyles[nn] & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
+-        {
+-          gstyles[nn] &= ~AF_STYLE_MASK;
+-          gstyles[nn] |= globals->module->fallback_style;
+-        }
+-      }
+-    }
++  FT_LOCAL_DEF( void )
++  af_face_globals_complete_styles( AF_FaceGlobals  globals )
++  {
++    FT_UShort*  gstyles = globals->glyph_styles;
++    FT_UShort   ss;
+ 
+-#ifdef FT_DEBUG_LEVEL_TRACE
+ 
+-    FT_TRACE4(( "\n" ));
+-    FT_TRACE4(( "style coverage\n" ));
+-    FT_TRACE4(( "==============\n" ));
+-    FT_TRACE4(( "\n" ));
++    if ( globals->styles_completed )
++      return;
+ 
++    globals->styles_completed = TRUE;
++
++    /* handle the remaining default OpenType features ... */
+     for ( ss = 0; af_style_classes[ss]; ss++ )
+     {
+       AF_StyleClass  style_class = af_style_classes[ss];
+-      FT_UInt        count       = 0;
+-      FT_UInt        idx;
+-
+-
+-      FT_TRACE4(( "%s:\n", af_style_names[style_class->style] ));
+-
+-      for ( idx = 0; idx < globals->glyph_count; idx++ )
+-      {
+-        if ( ( gstyles[idx] & AF_STYLE_MASK ) == style_class->style )
+-        {
+-          if ( !( count % 10 ) )
+-            FT_TRACE4(( " " ));
+-
+-          FT_TRACE4(( " %u", idx ));
+-          count++;
+ 
+-          if ( !( count % 10 ) )
+-            FT_TRACE4(( "\n" ));
+-        }
+-      }
+ 
+-      if ( !count )
+-        FT_TRACE4(( "  (none)\n" ));
+-      if ( count % 10 )
+-        FT_TRACE4(( "\n" ));
++      if ( style_class->coverage == AF_COVERAGE_DEFAULT )
++        af_shaper_get_coverage( globals, style_class, gstyles, 0 );
+     }
+ 
+-#endif /* FT_DEBUG_LEVEL_TRACE */
++    /* ... and finally the default OpenType features of the default script */
++    af_shaper_get_coverage( globals,
++                            af_style_classes[globals->dflt_style],
++                            gstyles,
++                            1 );
+ 
+-    face->charmap = old_charmap;
+-    return error;
++    af_face_globals_set_fallback_style( globals );
+   }
+ 
+ 
+@@ -464,8 +511,14 @@
+     /* if we have a forced style (via `options'), use it, */
+     /* otherwise look into `glyph_styles' array           */
+     if ( style == AF_STYLE_NONE_DFLT || style + 1 >= AF_STYLE_MAX )
++    {
++      if ( ( globals->glyph_styles[gindex] & AF_STYLE_MASK ) ==
++             AF_STYLE_UNASSIGNED                             )
++        af_face_globals_complete_styles( globals );
++
+       style = (AF_Style)( globals->glyph_styles[gindex] &
+                           AF_STYLE_UNASSIGNED           );
++    }
+ 
+   Again:
+     style_class          = af_style_classes[style];
+--- a/src/autofit/afglobal.h
++++ b/src/autofit/afglobal.h
+@@ -110,6 +110,14 @@
+     FT_UInt          glyph_count;    /* unsigned face->num_glyphs */
+     FT_UShort*       glyph_styles;
+ 
++    /* Whether glyphs that need a script's default OpenType features have  */
++    /* their style in `glyph_styles' already, and what is needed for that: */
++    /* the style of the default script and the module's fallback style, as */
++    /* they were when this structure was made.                             */
++    FT_Bool          styles_completed;
++    FT_UShort        dflt_style;
++    FT_UShort        fallback_style;
++
+ #ifdef FT_CONFIG_OPTION_USE_HARFBUZZ
+     hb_font_t*       hb_font;
+     hb_buffer_t*     hb_buf;           /* for feature comparison */
+@@ -167,6 +175,11 @@
+   FT_LOCAL( void )
+   af_face_globals_free( void*  globals );
+ 
++  /* Make `glyph_styles' complete.  To be called before the whole array is */
++  /* read or modified.                                                      */
++  FT_LOCAL( void )
++  af_face_globals_complete_styles( AF_FaceGlobals  globals );
++
+   FT_LOCAL( FT_Bool )
+   af_face_globals_is_digit( AF_FaceGlobals  globals,
+                             FT_UInt         gindex );
+--- a/src/autofit/aflatin.c
++++ b/src/autofit/aflatin.c
+@@ -1056,6 +1056,8 @@
+       FT_TRACE5(( "no blue zones found:"
+                   " hinting disabled for this style\n" ));
+ 
++      af_face_globals_complete_styles( globals );
++
+       for ( i = 0; i < globals->glyph_count; i++ )
+       {
+         if ( ( gstyles[i] & AF_STYLE_MASK ) == sc->style )
+--- a/src/autofit/afmodule.c
++++ b/src/autofit/afmodule.c
+@@ -299,7 +299,10 @@
+ 
+       error = af_property_get_face_globals( prop->face, &globals, module );
+       if ( !error )
++      {
++        af_face_globals_complete_styles( globals );
+         prop->map = globals->glyph_styles;
++      }
+ 
+       return error;
+     }
+--- a/src/autofit/afshaper.c
++++ b/src/autofit/afshaper.c
+@@ -100,6 +100,48 @@
+   };
+ 
+ 
++  /* Check whether a feature's lookups substitute any of the characters */
++  /* that a style's blue zones are made from.                           */
++  static FT_Bool
++  af_shaper_has_blue_characters( AF_FaceGlobals   globals,
++                                 AF_StyleClass    style_class,
++                                 const hb_set_t*  gsub_lookups )
++  {
++    hb_face_t*  face = hb( font_get_face )( globals->hb_font );
++
++    AF_Blue_Stringset         bss = style_class->blue_stringset;
++    const AF_Blue_StringRec*  bs  = &af_blue_stringsets[bss];
++
++
++    for ( ; bs->string != AF_BLUE_STRING_MAX; bs++ )
++    {
++      const char*  p = &af_blue_strings[bs->string];
++
++
++      while ( *p )
++      {
++        hb_codepoint_t  ch;
++        hb_codepoint_t  gidx;
++        hb_codepoint_t  idx;
++
++
++        GET_UTF8_CHAR( ch, p );
++        gidx = FT_Get_Char_Index( globals->face, ch );
++
++        for ( idx = HB_SET_VALUE_INVALID;
++              hb( set_next )( gsub_lookups, &idx ); )
++        {
++          if ( hb( ot_layout_lookup_would_substitute )( face, idx,
++                                                        &gidx, 1, 1 ) )
++            return TRUE;
++        }
++      }
++    }
++
++    return FALSE;
++  }
++
++
+   static FT_Error
+   af_shaper_get_coverage_hb( AF_FaceGlobals  globals,
+                              AF_StyleClass   style_class,
+@@ -194,6 +236,19 @@
+     count = 0;
+ #endif
+ 
++    /*
++     * We check whether we can construct blue zones, using glyphs covered by
++     * the feature only.  In case there is not a single zone (that is, not a
++     * single character is covered), we skip this coverage.
++     *
++     */
++    if ( style_class->coverage != AF_COVERAGE_DEFAULT                  &&
++         !af_shaper_has_blue_characters( globals, style_class, gsub_lookups ) )
++    {
++      FT_TRACE4(( "  no blue characters found; style skipped\n" ));
++      goto Exit;
++    }
++
+     gsub_glyphs = hb( set_create )();
+     for ( idx = HB_SET_VALUE_INVALID; hb( set_next )( gsub_lookups, &idx ); )
+     {
+@@ -243,13 +298,17 @@
+                 af_style_names[style_class->style] ));
+     FT_TRACE4(( " " ));
+ 
++    /* The glyphs covered by GPOS lookups are used for special coverages  */
++    /* only (see below).  A script's default lookups have all its kerning */
++    /* and mark positioning; collecting their glyphs takes a long time.   */
+     gpos_lookups = hb( set_create )();
+-    hb( ot_layout_collect_lookups )( face,
+-                                     HB_OT_TAG_GPOS,
+-                                     script_tags,
+-                                     NULL,
+-                                     coverage_tags,
+-                                     gpos_lookups );
++    if ( style_class->coverage != AF_COVERAGE_DEFAULT )
++      hb( ot_layout_collect_lookups )( face,
++                                       HB_OT_TAG_GPOS,
++                                       script_tags,
++                                       NULL,
++                                       coverage_tags,
++                                       gpos_lookups );
+ 
+ #ifdef FT_DEBUG_LEVEL_TRACE
+     count = 0;
+@@ -281,55 +340,6 @@
+ #endif
+ 
+     /*
+-     * We now check whether we can construct blue zones, using glyphs
+-     * covered by the feature only.  In case there is not a single zone
+-     * (that is, not a single character is covered), we skip this coverage.
+-     *
+-     */
+-    if ( style_class->coverage != AF_COVERAGE_DEFAULT )
+-    {
+-      AF_Blue_Stringset         bss = style_class->blue_stringset;
+-      const AF_Blue_StringRec*  bs  = &af_blue_stringsets[bss];
+-
+-      FT_Bool  found = 0;
+-
+-
+-      for ( ; bs->string != AF_BLUE_STRING_MAX; bs++ )
+-      {
+-        const char*  p = &af_blue_strings[bs->string];
+-
+-
+-        while ( *p )
+-        {
+-          hb_codepoint_t  ch;
+-
+-
+-          GET_UTF8_CHAR( ch, p );
+-
+-          for ( idx = HB_SET_VALUE_INVALID; hb( set_next )( gsub_lookups,
+-                                                            &idx ); )
+-          {
+-            hb_codepoint_t  gidx = FT_Get_Char_Index( globals->face, ch );
+-
+-
+-            if ( hb( ot_layout_lookup_would_substitute )( face, idx,
+-                                                          &gidx, 1, 1 ) )
+-            {
+-              found = 1;
+-              break;
+-            }
+-          }
+-        }
+-      }
+-
+-      if ( !found )
+-      {
+-        FT_TRACE4(( "  no blue characters found; style skipped\n" ));
+-        goto Exit;
+-      }
+-    }
+-
+-    /*
+      * Various OpenType features might use the same glyphs at different
+      * vertical positions; for example, superscript and subscript glyphs
+      * could be the same.  However, the auto-hinter is completely
