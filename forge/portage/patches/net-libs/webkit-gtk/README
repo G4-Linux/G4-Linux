@@ -194,6 +194,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0199         from WebKit's main (c6426f158f47, October 2026): measuring text in an SVG drawing emptied the table of fonts,
              and the next restyle of <html> restyled the whole page. Now a width is remembered with the direction it was
              measured in, and nothing is emptied. Text of a page with a forced direction (<bdo>) is measured as before.
+0200         from WebKit's main (defc6ff688dd and 428fd736695d, August 2026): the margin of a block inside an inline box was
+             counted twice or lost when only a part of the page was laid out again. 2.52 does that without our patches
+             too, but the less is laid out, the more it shows: 0197 to 0199 shouldn't go without this one.
 
 Styles, tested
 --------------
@@ -215,12 +218,24 @@ Right or wrong, r435 against r435 with both patches, always every element's box,
   wrong in both alike; 23 have boxes that are wrong in r435 alone, 5 boxes that are wrong in both, not in the same way.
   The boxes are a fault of WebKit's own:
   after some changes of display or position a margin is counted twice or not at all, and which page shows it hangs on
-  how often the page was laid out. So a page may come out 8 pixels higher or lower than with r435. 8 differ by 2 to 7 pixels
+  how often the page was laid out. 0200 is WebKit's mend for a part of it. 8 differ by 2 to 7 pixels
   at the edge of a letter: WebKit doesn't repaint what sticks out of a letter's box when only its colour changes, and r435
   hid that by painting everything. The rest is which animations and transitions run at the moment of looking.
 - Each with another style or box was judged, at the first step at which the two engines differ, by a new page with the same elements and
   sheets from the start (styles) and by a real layout from nothing: the page taken out with display: none and put back (boxes).
 - 13 mistakes planted on purpose, one at a time: each is noticed.
+With 0199 and 0200 as well (r436), emulated G4, every box against the same page laid out from nothing:
+- 600 random pages with drawings beside them, at their end. Not right: r435 73, 0197 and 0198 72, with 0199 85, with 0200 54.
+  Those 54 are right with none of the four; 19 pages that r435 gets wrong are right with all four patches, and none the
+  other way round. In 48 of the 54 it's the judging: a page that is taken out loses its running transitions, so a box
+  jumps because its font, padding, display or width does. The other 6 are faults of the layout, no two alike.
+- The 3,000 random pages: 2,827 end as with r435. The 173 others, judged once nothing moves any more: 96 are right with
+  r436 alone, none with r435 alone, 66 with both, 11 with neither. 22 of them stand otherwise with r435 even when they are
+  loaded and laid out just once; a third engine has the boxes where r436 has them, on all 22.
+- WebKit's tests of blocks, lines, floats and margins (2,638), and of drawings and text (2,019): nothing that worked
+  before is different. The three tests that came with 0200 fail without it and pass with it.
+- Nine pages like real ones, looked at 99 times while they load, are scrolled and change width: 97 right, the same 2
+  wrong as with r435. Seven long articles, 42 looks: 41 right, the same 1 wrong.
 
 The Baseline JIT, tested
 ------------------------

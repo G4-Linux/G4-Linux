@@ -10,7 +10,8 @@
 # r434 with a Baseline JIT for PowerPC (0171, 0172, 0174 to 0176 and 0196; off unless JSC_useBaselineJIT=true asks for it), a quicker writing
 # of the script cache (0177), less work for what moves, scrolls or can't be seen (0052 to 0060), and 0186. r436 is r435 with 0197
 # (no styles for ::before and ::after that no rule gives any content), 0198 (a late style sheet with @supports or @keyframes
-# restyles what it is about, not the page) and 0199 (text in an SVG drawing no longer empties the table of fonts). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# restyles what it is about, not the page), 0199 (text in an SVG drawing no longer empties the table of fonts)
+# and 0200 (the margin of a block in an inline box is neither lost nor counted twice). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
