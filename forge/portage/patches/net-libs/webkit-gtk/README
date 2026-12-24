@@ -124,3 +124,5 @@ Tools: overlay/.shchk/jsperf (not published).
 0180         CVE-2026-146739: a javascript: address dragged onto a page is no longer run there.
 0181         CVE-2026-154236: a request from a page without a site of its own (a file, a page of no origin)
              is a third party for cookies. With tracking prevention it carries and keeps none.
+0182         most likely CVE-2026-132500: a canvas keeps the context it was given while WebGL failed. WebGL is
+             off in our apps, so it doesn't reach them.
