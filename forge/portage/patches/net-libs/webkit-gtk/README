@@ -146,6 +146,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0175         === and == of different types and of strings are decided without a call where the types,
              the lengths or the atoms say it. G4_JIT_OFF=equality turns it off, forin+equality both.
 0176         a slow path, the interpreter's too, notes its place in the bytecode by one subtraction.
+0177         the script cache (0025) finds a pointer's page by its address, not by going through all
+             pages from the first. The file is the same. Counted in an emulator: a script of 1.5 MB
+             read and written with all its functions, 3,791 -> 1,716 M cycles (an estimate).
 0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.
