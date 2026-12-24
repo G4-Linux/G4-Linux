@@ -1,0 +1,361 @@
+Rage 128 on a Mac: draw with the chip, and leave the screen to the kernel
+
+A Mac's Rage 128 has no PC video BIOS. The driver looked for its outputs there all the same,
+and stopped with a segmentation fault as X started, on every such Mac (upstream's issue 12
+and merge request 21). With a BIOS it would set the mode, the panel and its backlight by
+itself, from a guess: the reports of PowerBooks whose panel slowly turns white (upstream's
+issues 9 and 11) are from there.
+
+So with UseFBDev (the default on PowerPC) the kernel's aty128fb keeps the screen: its mode,
+clock, panel, backlight, blanking and palette. The driver has one output with the one mode the
+kernel shows, writes to none of those registers, and does what the kernel's frame buffer can't:
+windows moved and scrolled and areas filled by the chip (EXA), its cursor, and its video overlay
+(untried).
+
+Also:
+- without a video BIOS and without UseFBDev: a laptop's panel, else a VGA socket, and no
+  reading through a null pointer;
+- a drawing engine that doesn't answer after four resets stops X with a message, where it
+  tried for ever and left a frozen screen: whatever started X can start it another way;
+- "NoAccel" no longer starts EXA without its module, and the log says "disabled" when it is;
+- X going to a text console waits for the chip to finish first.
+
+Nothing chooses this driver: g4-graphics gives a Rage 128 fbdev. It has run in QEMU's
+Rage 128 Pro only, which has no panel and draws at once. The owner of a real Mac can try it with
+g4-rage128, which comes with it (overlay/x11-drivers/xf86-video-r128).
+
+--- a/src/r128_accel.c
++++ b/src/r128_accel.c
+@@ -144,13 +144,24 @@
+     OUTREG(R128_GEN_RESET_CNTL,   gen_reset_cntl);
+ }
+ 
++/* The engine has been reset, and still doesn't answer: after a few times, stop
++ * the server, rather than leave a screen that never changes again.  Whoever
++ * started it can then start it another way. */
++static void R128EngineGone(ScrnInfoPtr pScrn, int resets)
++{
++    if (resets < 4) return;
++    R128PTR(pScrn)->accelOn = FALSE;	/* so that R128LeaveVT doesn't wait for it */
++    FatalError("R128(%d): the chip's drawing engine doesn't answer\n",
++	       pScrn->scrnIndex);
++}
++
+ /* The FIFO has 64 slots.  This routines waits until at least `entries' of
+    these slots are empty. */
+ void R128WaitForFifoFunction(ScrnInfoPtr pScrn, int entries)
+ {
+     R128InfoPtr   info      = R128PTR(pScrn);
+     unsigned char *R128MMIO = info->MMIO;
+-    int           i;
++    int           i, resets = 0;
+ 
+     for (;;) {
+ 	for (i = 0; i < R128_TIMEOUT; i++) {
+@@ -166,6 +177,7 @@
+                     INREG(R128_GUI_PROBE)));
+ 	xf86DrvMsg(pScrn->scrnIndex, X_ERROR,
+ 		   "FIFO timed out, resetting engine...\n");
++	R128EngineGone(pScrn, resets++);
+ 	R128EngineReset(pScrn);
+ #ifdef R128DRI
+ 	R128CCE_RESET(pScrn, info);
+@@ -183,7 +195,7 @@
+ {
+     R128InfoPtr   info      = R128PTR(pScrn);
+     unsigned char *R128MMIO = info->MMIO;
+-    int           i;
++    int           i, resets = 0;
+ 
+     R128WaitForFifoFunction(pScrn, 64);
+ 
+@@ -203,6 +215,7 @@
+                         INREG(R128_GUI_PROBE)));
+ 	xf86DrvMsg(pScrn->scrnIndex, X_ERROR,
+ 		   "Idle timed out, resetting engine...\n");
++	R128EngineGone(pScrn, resets++);
+ #ifdef R128DRI
+         R128CCE_STOP(pScrn, info);
+ #endif
+--- a/src/r128_crtc.c
++++ b/src/r128_crtc.c
+@@ -806,6 +806,9 @@
+     unsigned char *R128MMIO = info->MMIO;
+     R128CrtcPrivatePtr r128_crtc = crtc->driver_private;
+ 
++    if (info->FBDev)
++        return;		/* the kernel's: fbdevHWDPMSSet, fbdevHWSaveScreen */
++
+     /* XXX: The HSYNC and VSYNC bits for CRTC2 don't exist on the r128? */
+     mask = r128_crtc->crtc_id ? R128_CRTC2_DISP_DIS : (R128_CRTC_DISPLAY_DIS | R128_CRTC_HSYNC_DIS | R128_CRTC_VSYNC_DIS);
+ 
+@@ -892,6 +895,9 @@
+     R128CrtcPrivatePtr r128_crtc = crtc->driver_private;
+     R128InfoPtr info = R128PTR(pScrn);
+     double dot_clock = adjusted_mode->Clock / 1000.0;
++
++    if (info->FBDev)
++        return;		/* the kernel has set it: fbdevHWModeInit */
+ 
+     if (r128_crtc->cursor_offset) r128_crtc_hide_cursor(crtc);
+     xf86PrintModeline(pScrn->scrnIndex, adjusted_mode);
+--- a/src/r128_driver.c
++++ b/src/r128_driver.c
+@@ -408,9 +408,9 @@
+ 
+ #ifdef XSERVER_LIBPCIACCESS
+     int size = info->PciInfo->rom_size > R128_VBIOS_SIZE ? info->PciInfo->rom_size : R128_VBIOS_SIZE;
+-    info->VBIOS = malloc(size);
++    info->VBIOS = calloc(1, size);
+ #else
+-    info->VBIOS = malloc(R128_VBIOS_SIZE);
++    info->VBIOS = calloc(1, R128_VBIOS_SIZE);
+ #endif
+ 
+     if (!info->VBIOS) {
+@@ -1172,15 +1172,23 @@
+ 
+ static Bool R128PreInitControllers(ScrnInfoPtr pScrn, xf86Int10InfoPtr pInt10)
+ {
++    R128InfoPtr info = R128PTR(pScrn);
+     xf86CrtcConfigPtr config = XF86_CRTC_CONFIG_PTR(pScrn);
+     int found = 0;
+     int i;
+ 
+-    if (!R128GetBIOSParameters(pScrn, pInt10))
+-        return FALSE;
++    if (info->FBDev) {
++        /* The mode, its clock and the panel are the kernel's: no video BIOS
++         * and no PLL to read, one controller, and one output with the one
++         * mode the kernel is showing (r128_output.c). */
++        R128EntPriv(pScrn)->HasCRTC2 = FALSE;
++    } else {
++        if (!R128GetBIOSParameters(pScrn, pInt10))
++            return FALSE;
+ 
+-    if (!R128GetPLLParameters(pScrn))
+-        return FALSE;
++        if (!R128GetPLLParameters(pScrn))
++            return FALSE;
++    }
+ 
+     if (!R128AllocateControllers(pScrn))
+         return FALSE;
+@@ -1323,6 +1331,7 @@
+ 
+     if (xf86ReturnOptValBool(info->Options, OPTION_NOACCEL, FALSE)) {
+         info->noAccel = TRUE;
++        info->useEXA = FALSE;	/* its module isn't loaded */
+     }
+ 
+ #ifdef USE_EXA
+@@ -1560,7 +1569,11 @@
+     /* Allocate an xf86CrtcConfig */
+     xf86CrtcConfigInit(pScrn, &R128CRTCResizeFuncs);
+ 
+-    R128LegacyMS(pScrn);
++    if (!R128LegacyMS(pScrn)) {
++        xf86DrvMsg(pScrn->scrnIndex, X_ERROR, "The screen can't be set up%s.\n",
++                   info->FBDev ? " on the kernel's frame buffer (aty128fb)" : "");
++        goto fail;
++    }
+ 
+     if (!xf86InitialConfiguration(pScrn, TRUE)) {
+         xf86DrvMsg(pScrn->scrnIndex, X_ERROR, "No valid modes.\n");
+@@ -1928,7 +1941,7 @@
+                            width, height);
+             }
+ 
+-            if (!info->noAccel) {
++            if (info->noAccel) {
+                 xf86DrvMsg(pScrn->scrnIndex, X_INFO,
+                            "Acceleration disabled.\n");
+             }
+@@ -2078,6 +2091,10 @@
+ 
+     if (info->FBDev) {
+ 	if (!fbdevHWModeInit(pScrn, pScrn->currentMode)) return FALSE;
++	fbdevHWAdjustFrame(pScrn, 0, 0);	/* the console may have scrolled */
++	/* Nothing is written to the chip here (r128_crtc_mode_set): this is for
++	 * the X server, whose cursor and RandR need to know the mode. */
++	if (!xf86SetDesiredModes(pScrn)) return FALSE;
+     } else {
+ 	if (!xf86SetDesiredModes(pScrn)) return FALSE;
+     }
+@@ -2696,6 +2713,9 @@
+     ScrnInfoPtr   pScrn = xf86ScreenToScrn(pScreen);
+     Bool unblank;
+ 
++    if (R128PTR(xf86ScreenToScrn(pScreen))->FBDev)
++	return fbdevHWSaveScreen(pScreen, mode);	/* the panel's power too */
++
+     unblank = xf86IsUnblank(mode);
+     if (unblank)
+ 	SetTimeSinceLastInputEvent();
+@@ -2843,6 +2863,7 @@
+     pScrn->vtSema = TRUE;
+     if (info->FBDev) {
+         if (!fbdevHWEnterVT(pScrn)) return FALSE;
++        if (!xf86SetDesiredModes(pScrn)) return FALSE;
+     } else {
+         if (!xf86SetDesiredModes(pScrn)) return FALSE;
+     }
+@@ -2889,12 +2910,15 @@
+         info->state_2d.composite_setup = FALSE;
+ #endif
+ #endif
++    if (info->accelOn)
++	R128WaitForIdle(pScrn);		/* the console draws with the processor */
++    if (info->FBDev) {
++        fbdevHWLeaveVT(pScrn);
++        return;
++    }
+     R128SavePalette(pScrn, save);
+     info->PaletteSavedOnVT = TRUE;
+-    if (info->FBDev)
+-        fbdevHWLeaveVT(pScrn);
+-    else
+-        R128Restore(pScrn);
++    R128Restore(pScrn);
+ }
+ 
+ 
+@@ -2923,9 +2947,10 @@
+     }
+ 
+ #ifdef USE_EXA
+-    if (info->useEXA) {
++    if (info->ExaDriver) {
+ 	exaDriverFini(pScreen);
+ 	free(info->ExaDriver);
++	info->ExaDriver = NULL;
+     }
+ #endif
+ 
+--- a/src/r128_exa.c
++++ b/src/r128_exa.c
+@@ -479,6 +479,7 @@
+ 
+     if (!exaDriverInit(pScreen, info->ExaDriver)) {
+         free(info->ExaDriver);
++        info->ExaDriver = NULL;
+ 	return FALSE;
+     }
+ 
+--- a/src/r128_output.c
++++ b/src/r128_output.c
+@@ -39,6 +39,7 @@
+ #endif
+ 
+ #include "xf86.h"
++#include "fbdevhw.h"
+ #include "xf86Modes.h"
+ #include "xf86Priv.h"
+ #include "xf86Privstr.h"
+@@ -82,6 +83,9 @@
+ 
+ static void r128_dpms(xf86OutputPtr output, int mode)
+ {
++    if (R128PTR(output->scrn)->FBDev)
++        return;		/* the kernel's: it knows this panel's power */
++
+     switch(mode) {
+     case DPMSModeOn:
+         R128DPMSSetOn(output);
+@@ -104,6 +108,10 @@
+ 
+ static int r128_mode_valid(xf86OutputPtr output, DisplayModePtr mode)
+ {
++    /* On the kernel's frame buffer: the mode it shows, and no other. */
++    if (R128PTR(output->scrn)->FBDev &&
++        !xf86ModesEqual(mode, fbdevHWGetBuildinMode(output->scrn)))
++        return MODE_PANEL;
+     return MODE_OK;
+ }
+ 
+@@ -125,6 +133,9 @@
+     xf86CrtcPtr crtc = output->crtc;
+     R128CrtcPrivatePtr r128_crtc = crtc->driver_private;
+ 
++    if (info->FBDev)
++        return;
++
+     if (r128_crtc->crtc_id == 0 && !info->isPro2)
+         R128InitRMXRegisters(&info->SavedReg, &info->ModeReg, output, adjusted_mode);
+ 
+@@ -156,6 +167,12 @@
+     ScrnInfoPtr pScrn = output->scrn;
+     R128OutputPrivatePtr r128_output = output->driver_private;
+ 
++    if (R128PTR(pScrn)->FBDev) {
++        r128_output->MonType = r128_output->type == OUTPUT_LVDS ? MT_LCD : MT_CRT;
++        output->subpixel_order = SubPixelUnknown;
++        return XF86OutputStatusConnected;	/* the kernel is showing a picture on it */
++    }
++
+     r128_output->MonType = MT_UNKNOWN;
+     R128ConnectorFindMonitor(pScrn, output);
+ 
+@@ -183,6 +200,18 @@
+ static DisplayModePtr r128_get_modes(xf86OutputPtr output)
+ {
+     DisplayModePtr modes;
++    if (R128PTR(output->scrn)->FBDev) {
++        modes = xf86DuplicateMode(fbdevHWGetBuildinMode(output->scrn));
++        if (modes) {
++            free((void *) modes->name);
++            modes->name = NULL;
++            xf86SetModeDefaultName(modes);
++            modes->type = M_T_DRIVER | M_T_PREFERRED;
++            modes->status = MODE_OK;
++            modes->prev = modes->next = NULL;
++        }
++        return modes;
++    }
+     modes = R128ProbeOutputModes(output);
+     return modes;
+ }
+@@ -474,15 +503,21 @@
+         otypes[i] = OUTPUT_NONE;
+     }
+ 
+-    /* non-x86 platform */
++    /* the kernel's one screen: a laptop's panel, or whatever a desktop has */
++    if (info->FBDev) {
++        otypes[0] = info->HasPanelRegs ? OUTPUT_LVDS : OUTPUT_VGA;
++        return;
++    }
++
++    /* No video BIOS (a Mac's chip has none): nothing below can be read. */
+     if (!info->VBIOS) {
+-        if (info->isDFP) {
+-            /* XXX assume LVDS on mobility chips */
+-            otypes[0] = OUTPUT_LVDS;
++        if (info->HasPanelRegs) {
++            otypes[0] = OUTPUT_LVDS;	/* the mobility chips */
+             otypes[1] = OUTPUT_VGA;
+         } else {
+             otypes[0] = OUTPUT_VGA;
+         }
++        return;
+     }
+ 
+     bios_header = R128_BIOS16(0x48);
+@@ -565,7 +600,7 @@
+         else
+             output->possible_crtcs = 2;
+ 
+-        if (otypes[i] != OUTPUT_LVDS && info->DDC) {
++        if (otypes[i] != OUTPUT_LVDS && info->DDC && !info->FBDev) {
+             i2c.ddc_reg      = R128_GPIO_MONID;
+             if (otypes[i] == OUTPUT_VGA && !pR128Ent->HasCRTC2) {
+                 i2c.put_clk_mask = R128_GPIO_MONID_EN_2;
+@@ -585,7 +620,7 @@
+             R128I2CInit(output, &r128_output->pI2CBus, output->name);
+         }
+ 
+-        if (otypes[i] == OUTPUT_LVDS)
++        if (otypes[i] == OUTPUT_LVDS && !info->FBDev)
+             R128GetPanelInfoFromBIOS(output);
+     }
+ 

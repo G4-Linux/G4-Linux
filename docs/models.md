@@ -403,7 +403,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 
 | Chip (models) | Kernel driver | X driver | 3D | Effects at the built-in screen | Effects default: today, proposed |
 |---|---|---|---|---|---|
-| Rage 128 M3 (3,2) | offb today (aty128fb doesn't bind on 7.3.9; linux/0014 fixes it, binds in QEMU) | fbdev on /dev/fb0 | software only | none: 8 MB, and the compositor stops on a software renderer | off; stays off |
+| Rage 128 M3 (3,1; 3,2) | aty128fb with linux/0014 (offb before it) | fbdev on /dev/fb0 | software only | none: 8 MB, and the compositor stops on a software renderer | off; stays off |
 | Radeon M6 RV100 (3,3) | radeon | radeon, DRI2 | Mesa Amber r100 | none: 16 MB at 1152x768 | off; stays off |
 | Radeon 7500 RV200 (3,4) | radeon | radeon, DRI2 | Amber r100 | all (32 MB; needs 20) | off; off until a tester |
 | Radeon 9000 RV250 (3,5) | radeon | radeon, DRI2 | Amber r200 | all (32 MB; needs 25 at 1280x854) | off; off until a tester |
@@ -427,7 +427,26 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   ("no OpenGL hardware"). Before 0014, the 3,2 has no aty128fb backlight (its brightness
   keys) and no aty128fb sleep path. Safe graphics keeps aty128fb off too
   (`video=aty128fb:off`), so if a real Rage 128's screen goes wrong with it, Open Firmware's
-  picture is still there to start with. xf86-video-r128 stays an opt-in trial.
+  picture is still there to start with. A PowerBook3,1 with a G4 upgrade has since run the
+  disc from USB; its owner found moving a window a bit slow.
+- **X's own Rage 128 driver (xf86-video-r128): a trial, never chosen.** As released (6.13.0)
+  it can't start on any Mac: it reads outputs from a PC video BIOS, and with none it stops with
+  a segmentation fault. Our patch (forge/portage/patches/x11-drivers/xf86-video-r128) leaves the
+  screen, its panel and its backlight to aty128fb, and draws with the chip: moving a window,
+  scrolling and filling. In QEMU's Rage 128 Pro, with 8 MB at 1024x768 and at 16 and 24/32 bits,
+  copies, fills, colours, both kinds of pointer and going to a console and back are right. QEMU
+  can't show the speed, a real panel, the real engine's queue, or fills with other operations
+  than a plain colour. Two owners of such PowerBooks reported upstream that their panel slowly
+  turned white with the driver as released, which is why ours never writes to the panel.
+  Two costs to look for on a real Mac. Pages a program draws off the screen: with X's default
+  policy each went to the chip and back (850 kB read for a 500x500 one), so the trial sets
+  MigrationHeuristic to "smart" (30 kB). And letters: the driver can't blend, and for such a
+  driver X's EXA draws a line of text letter by letter with all its checks (ExaCheckGlyphs,
+  miGlyphs), where fbdev does it at once (fbGlyphs): 3 to 7 times as slow in QEMU. If the trial
+  shows it too, that is a small change to the X server to make before this driver is chosen.
+  On a real Mac: `sudo g4-rage128`, installed with the driver. `measure` tries both drivers on a
+  screen of its own; `on` puts the desktop on r128 until the Mac restarts, going back by itself
+  if X doesn't come up, stops answering, or nobody says to keep it. On another chip it does nothing.
 - **Patch 40 (every Radeon before the 9500): the family from the PCI id.** g4-graphics
   learns a Radeon's family from the kernel's "initializing kernel modesetting" line. If
   that line has left the kernel's log, an RV280 got today's Mesa (no driver for it:

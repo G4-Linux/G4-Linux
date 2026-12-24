@@ -1,0 +1,276 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-rage128: a trial of X's own driver for the ATI Rage 128 (r128: the chip moves windows
+# itself), for a Mac with one: the first Titanium, the PowerBook G3 of 2000 with a G4, the
+# Cube, the early Power Mac G4s, the Xserve. The usual driver there (fbdev) draws everything
+# with the processor, and stays the usual one.
+#
+#   g4-rage128 check          whether this Mac can try it
+#   g4-rage128 measure        about two minutes of test pictures, then your desktop is back as
+#                             it was: is the drawing right, and how fast is each driver?
+#   g4-rage128 on [MINUTES]   your desktop on the new driver. This LOGS YOU OUT: save your work.
+#                             It goes back by itself after MINUTES (5) unless you say "keep",
+#                             and at once if it doesn't work
+#   g4-rage128 keep           stay with it until the Mac restarts
+#   g4-rage128 off            back to the usual driver (logs you out too)
+#   g4-rage128 status         which driver the desktop is on
+#
+# Use it with sudo, in Terminal. Restarting the Mac always puts everything back: all of it is
+# in memory (/run), but for a link in xorg.conf.d, which then leads nowhere and is passed over.
+#
+# In a help session, with no terminal to ask on: "g4-rage128 on 5 yes", once the owner has
+# saved their work and said so; and measure with --timeout 600.
+# From a folder with r128_drv.so and rage128-chip beside it, it uses those, not the system's.
+# (G4_TRIAL_DEPTH=16: at 16 bits. G4_TRIAL_OPTIONS: more lines for X's Device section.)
+set -u; umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+SELF=$(readlink -f "$0") HERE=$(dirname "$(readlink -f "$0")")
+SYS=${G4_SYS:-/sys} ETC=${G4_ETC:-/etc/X11}
+RUN=/run/rage128-trial LOG=/run/rage128-trial/log
+LINK=$ETC/xorg.conf.d/05-rage128-trial.conf     # (before 10-g4-graphics.conf: X takes the first)
+DRV=/usr/lib/xorg/modules/drivers/r128_drv.so CHIP=/usr/libexec/g4linux/rage128-chip
+[ -s "$HERE/r128_drv.so" ] && DRV=$HERE/r128_drv.so CHIP=$HERE/rage128-chip
+DEPTH=${G4_TRIAL_DEPTH:-24}
+
+say() { echo "$*"; [ -d $RUN ] && [ -w $RUN ] && echo "$(date +%T) $*" >> $LOG; return 0; }
+die() { echo "g4-rage128: $*" >&2; exit 1; }
+usage() { sed -n '3,20p' "$SELF" | sed 's/^# \{0,1\}//'; exit 1; }
+
+# A Mac without a Rage 128: one sentence, and nothing else is done.
+cards=0 ids=""
+for d in "$SYS"/bus/pci/devices/*; do
+	case "$(cat "$d/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+	cards=$((cards + 1)); i=$(cat "$d/vendor"):$(cat "$d/device")
+	case "$i" in
+		0x1002:0x4c4[56]|0x1002:0x4d4[6c]|0x1002:0x50[45]?|0x1002:0x52[45]?|0x1002:0x53[45]?|0x1002:0x54[45]?) ids=$i ;;
+	esac
+done
+[ -n "$ids" ] || { echo "This Mac's graphics chip isn't an ATI Rage 128, so there is nothing to try here, and nothing was changed."; exit 1; }
+
+root() { [ "$(id -u)" = 0 ] || die "this needs an administrator: sudo g4-rage128 ${1:-}"; }
+
+can() {
+	[ $cards = 1 ] || die "this Mac has more than one graphics card: the trial is only for a Rage 128 alone"
+	local fb own; fb=$(cat "$SYS/class/graphics/fb0/name" 2>/dev/null)
+	case "$fb" in
+		"ATY Rage128"*) ;;
+		*) die "Linux's own driver for this chip (aty128fb) isn't running the screen (${fb:-no screen}). Was the Mac started with Safe graphics?" ;;
+	esac
+	# Somebody's own arrangement of screens is theirs: X would take that, or a mix of the two.
+	own=$(grep -lisE '^[[:space:]]*Section[[:space:]]*"(ServerLayout|Screen)"' "$ETC/xorg.conf" "$ETC"/xorg.conf.d/*.conf | grep -vxF "$LINK" | head -1)
+	[ -z "$own" ] || die "this Mac has its owner's own settings for X ($own): the trial leaves those alone"
+	[ -s "$DRV" ] && [ -x "$CHIP" ] || die "$DRV or $CHIP isn't there"
+	grep -qs "drawing engine doesn't answer" "$DRV" || die "$DRV is without G4 Linux's changes and would crash here: run Software Update first"
+}
+
+ready() {      # what is written is in /run alone, and one link
+	mkdir -p $RUN/none || die "can't write to /run"
+	[ -L $LINK ] && [ ! -e $LINK ] && rm -f $LINK     # (from before a restart)
+	if [ "$DRV" != /usr/lib/xorg/modules/drivers/r128_drv.so ]; then
+		mkdir -p $RUN/modules/drivers && cp "$DRV" $RUN/modules/drivers/ || die "can't write to $RUN"
+	else rm -rf $RUN/modules; fi
+	say "this Mac: $(tr -d '\0' 2>/dev/null < /proc/device-tree/model), chip $ids, $(cat "$SYS/class/graphics/fb0/name"), $(cat "$SYS/class/graphics/fb0/virtual_size" 2>/dev/null)"
+}
+
+# X's settings for one driver.
+conf() {
+	[ -d $RUN/modules ] && printf 'Section "Files"\n\tModulePath "%s/modules,/usr/lib/xorg/modules"\nEndSection\n' $RUN
+	printf 'Section "Device"\n\tIdentifier "Rage 128 trial"\n\tDriver "%s"\n' "$1"
+	if [ "$1" = fbdev ]; then printf '\tOption "fbdev" "/dev/fb0"\n'
+	# (smart: with X's own "always", a page a program draws off the screen went to the chip and
+	# back each time, 850 kB; the processor reads the chip's memory slowly)
+	else printf '\tOption "UseFBDev" "on"\n\tOption "MigrationHeuristic" "smart"\n%s' "${G4_TRIAL_OPTIONS:+	$G4_TRIAL_OPTIONS
+}"; fi
+	printf 'EndSection\nSection "Screen"\n\tIdentifier "Rage 128 trial"\n\tDevice "Rage 128 trial"\n\tDefaultDepth %s\nEndSection\n' "$DEPTH"
+}
+
+# ---- Measuring, on a second X server ----
+
+one() {                                  # one DRIVER: the checks and the speeds
+	local drv=$1 x dog i up=""
+	conf "$drv" > "$RUN/$drv.conf"
+	# (-ac: no cookie, for the minute it runs; nothing from the network reaches it)
+	Xorg :9 vt9 -nolisten tcp -noreset -ac -config "$RUN/$drv.conf" -configdir $RUN/none \
+		-logfile "$RUN/Xorg.$drv.log" > "$RUN/$drv.out" 2>&1 < /dev/null &
+	x=$!; X9=$x
+	( sleep 150; kill -9 $x ) > /dev/null 2>&1 & dog=$!
+	for i in $(seq 60); do
+		kill -0 $x 2>/dev/null || break
+		[ -S /tmp/.X11-unix/X9 ] && DISPLAY=:9 "$CHIP" pointer 1 1 > /dev/null 2>&1 && { up=1; break; }
+		sleep .5
+	done
+	if [ -n "$up" ]; then
+		export DISPLAY=:9
+		say "== $drv, $DEPTH bits"
+		"$CHIP" check 2>&1 | grep -v '^ok' | sed 's/^/   /' | tee -a $LOG
+		# colour bars: the upper row drawn by the chip, the lower by the processor
+		"$CHIP" show 4 > /dev/null 2>&1
+		"$CHIP" bench 2 2>&1 | tee "$RUN/$drv.txt" >> $LOG
+		kill -0 $x 2>/dev/null || say "   X STOPPED during the test"
+	else
+		say "== $drv: X didn't start"
+	fi
+	kill $dog 2>/dev/null; kill $x 2>/dev/null
+	for i in $(seq 20); do kill -0 $x 2>/dev/null || break; sleep .25; done
+	kill -9 $x 2>/dev/null; wait $x 2>/dev/null; X9=
+	grep -E '\(EE\)|timed out|EXA Accel|VideoRAM|Fatal' "$RUN/Xorg.$drv.log" | grep -vE '\(EE\) error,|config directory|dbus-core' | sed 's/^/   /' | tee -a $LOG
+	[ -n "$up" ]
+}
+
+measure() {
+	root measure; can; ready
+	echo "Test pictures for about two minutes, then your desktop is back as it was."
+	echo "Please leave the Mac alone until then."
+	BACK=$(tr -dc 0-9 < /sys/class/tty/tty0/active) X9=
+	rm -f $RUN/fbdev.txt $RUN/r128.txt
+	trap '[ -n "$X9" ] && kill -9 $X9; chvt "${BACK:-7}"' EXIT
+	trap 'exit 1' INT TERM HUP
+	# How fast the processor reaches the chip's memory (not under an r128 desktop, whose
+	# pictures are there): what a moved window costs on fbdev.
+	on_r128 || { echo "== the chip's memory"; "$CHIP" vram 2>&1 | sed 's/^/   /'; } | tee -a $LOG
+	one fbdev; one r128
+	[ -s $RUN/fbdev.txt ] && [ -s $RUN/r128.txt ] || die "not both could be measured: $LOG, $RUN/Xorg.*.log"
+	{ echo; echo "How many a second:                            usual      new"
+	  awk -F'\t' 'NR == FNR { a[$1] = $2; next } $1 in a { printf "%-40s %10.1f %8.1f  %5.1f times\n", $1, a[$1], $2, a[$1] ? $2 / a[$1] : 0 }' $RUN/fbdev.txt $RUN/r128.txt; } | tee -a $LOG
+}
+
+# ---- The desktop itself ----
+
+# (Out of reach of Help's Stop, which ends all that its session started: a desktop stopped and
+# not started again would be a black screen.)
+restart() { env -u G4_HELP_SESSION setsid -w rc-service display-manager restart > /dev/null 2>&1 < /dev/null & wait $!; }
+desktop_x() { pgrep -o -f '(X|Xorg) :0 ' 2>/dev/null; }
+on_r128() { grep -q 'R128(0)' /var/log/Xorg.0.log 2>/dev/null; }
+# X answers: a client of ours gets in (g4-dm's own cookie).
+answers() {
+	local a; a=$(tr '\0' '\n' < "/proc/$(desktop_x)/cmdline" 2>/dev/null | grep -A1 '^-auth$' | tail -1)
+	[ -n "$a" ] && XAUTHORITY=$a DISPLAY=:0 timeout -k 1 "${1:-8}" "$CHIP" alive > /dev/null 2>&1
+}
+stop_watch() { [ -s $RUN/watch.pid ] && kill -USR1 "$(cat $RUN/watch.pid)" 2>/dev/null; rm -f $RUN/watch.pid; }
+# A notice on the desktop: true once somebody is logged in and their desktop took it.
+notice() {
+	local p u b; p=$(pgrep -x g4-shell | head -1); [ -n "$p" ] || return 1
+	u=$(stat -c %U "/proc/$p"); b=$(tr '\0' '\n' < "/proc/$p/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+	timeout 10 runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="$b" gdbus call --session --dest org.freedesktop.Notifications \
+		--object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+		"G4 Linux" 0 "" "$1" "$2" "[]" "{}" 60000 > /dev/null 2>&1 < /dev/null
+}
+agree() {      # agree [yes]: the owner's yes, typed here or said beforehand
+	local a; [ "${1:-}" = yes ] && return 0
+	printf '\nIs your work saved, and may this log you out? Type yes: '; read -r a
+	[ "$a" = yes ] || { echo "Nothing was changed."; exit 1; }
+}
+
+on() {      # on MINUTES [yes]
+	root on; can
+	[ -e $LINK ] && die "it is on already: sudo g4-rage128 keep, or off"
+	local s=s; [ "$1" = 1 ] && s=
+	cat <<TEXT
+This puts your whole desktop on the new driver for the Rage 128, to try it.
+
+It LOGS YOU OUT now. Save your work in every window first: what isn't saved
+is lost. The screen may be black for a minute.
+
+When your desktop is back, look around and move some windows. If all is well,
+open Terminal within $1 minute$s and type:
+
+    sudo g4-rage128 keep
+
+It then stays until the Mac restarts. If you don't, the usual driver comes back
+by itself, and that LOGS YOU OUT AGAIN: begin no work before you've typed it.
+
+If the screen stays black or looks wrong, wait: it goes back by itself.
+Restarting the Mac always puts the usual driver back.
+TEXT
+	[ "${2:-}" = yes ] || [ -t 0 ] || die "nothing was changed: once the owner's work is saved and they've said yes, g4-rage128 on $1 yes"
+	agree "${2:-}"
+	ready; stop_watch
+	conf r128 > $RUN/desktop.conf
+	ln -sfn $RUN/desktop.conf $LINK || die "can't write $LINK"
+	setsid bash "$SELF" watch "$1" > /dev/null 2>&1 < /dev/null &
+	say "The desktop starts again on the new driver. Back by itself in $1 minute$s, unless: sudo g4-rage128 keep"
+}
+
+# After the watcher was stopped from outside: once a restart that was under way is over, a
+# desktop that works is left alone (the next X is on the usual driver), and one that doesn't is
+# started again.
+back() {
+	local i
+	for i in $(seq 90); do pgrep -f 'rc-service display-manager restart' > /dev/null || break; sleep 1; done
+	for i in 1 2 3 4 5 6 7 8; do sleep 3; answers && exit 0; done
+	restart
+}
+
+# Goes with the trial: puts things back if X doesn't come up, or nobody says "keep".
+# Stopped from outside (Stop in Help ends all its session started, within three seconds), it
+# takes the settings away and leaves the rest to "back". So it waits for nothing without
+# hearing that: whatever takes time runs beside it.
+asks() { answers "$@" & wait $!; }
+watch() {
+	echo $$ > $RUN/watch.pid
+	local end ok="" since=0 told="" left n
+	trap 'exit 0' USR1
+	trap 'rm -f $LINK; say "the trial was stopped: the next X is on fbdev again"
+		env -u G4_HELP_SESSION setsid bash "$SELF" back > /dev/null 2>&1 < /dev/null & exit 0' TERM HUP INT
+	restart
+	end=$(( $(date +%s) + 90 ))
+	while [ "$(date +%s)" -lt $end ]; do
+		sleep 2 & wait $!
+		on_r128 && asks && { ok=1; break; }
+		# (its log says it died: seen twice, no need to wait for the rest)
+		grep -qE 'Fatal server error|Caught signal' /var/log/Xorg.0.log 2>/dev/null && since=$((since + 1))
+		[ $since -ge 2 ] && break
+	done
+	if [ -z "$ok" ]; then
+		cp /var/log/Xorg.0.log $RUN/Xorg.desktop.log 2>/dev/null
+		rm -f $LINK; say "X didn't come up on r128: back to fbdev (its log: $RUN/Xorg.desktop.log)"; restart; exit 0
+	fi
+	say "the desktop is on r128"; since=0
+	end=$(( $(date +%s) + $1 * 60 ))
+	while [ "$(date +%s)" -lt $end ]; do
+		sleep 3 & wait $!
+		# X gone or frozen (it's away for a moment as someone logs out): four looks in a row
+		if asks; then since=0; else since=$((since + 1)); fi
+		[ $since -ge 4 ] && { say "X stopped answering"; break; }
+		if [ -z "$told" ]; then
+			left=$(( (end - $(date +%s) + 59) / 60 )) n=s; [ $left = 1 ] && n=
+			notice "You're trying the Rage 128 driver" "If all looks right, open Terminal and type: sudo g4-rage128 keep. If not, the usual driver is back in $left minute${n}, and you're logged out." &
+			wait $! && told=1
+		elif [ $told = 1 ] && [ $((end - $(date +%s))) -le 60 ] && [ "$1" -gt 1 ]; then
+			told=2; notice "The usual driver is back in a minute" "You'll be logged out. To stay with this one, open Terminal and type: sudo g4-rage128 keep" & wait $!
+		fi
+	done
+	cp /var/log/Xorg.0.log $RUN/Xorg.desktop.log 2>/dev/null
+	rm -f $LINK; say "back to fbdev"; restart
+}
+
+off() {
+	root off
+	[ -e $LINK ] || on_r128 || { echo "It isn't on: nothing was changed."; exit 0; }
+	# (without a terminal it goes back at once: this is the way out)
+	if [ "${1:-}" != yes ] && [ -t 0 ]; then
+		echo "This puts the usual driver back, and LOGS YOU OUT. Restarting the Mac when it suits you does the same."; agree
+	fi
+	stop_watch; rm -f $LINK; say "back to fbdev"; restart
+}
+
+what=${1:-}; [ $# -gt 0 ] && shift
+case "$what" in
+	check) can; echo "This Mac can try it (chip $ids). To see what it would gain: sudo g4-rage128 measure" ;;
+	measure) measure ;;
+	on)
+		min=5 yes=""
+		for a; do case "$a" in yes) yes=yes ;; [1-9]|[1-5][0-9]|60) min=$a ;; *) die "on [MINUTES, 1 to 60]" ;; esac; done
+		on $min $yes ;;
+	watch) root; watch "${1:-5}" ;;      # (on starts it, and it "back")
+	back) root; back ;;
+	keep) root keep; [ -e $LINK ] || die "it isn't on"; stop_watch; say "It stays on the new driver until the Mac restarts, or: sudo g4-rage128 off"
+		echo "If the picture ever fades, freezes or looks wrong, restart the Mac." ;;
+	off) off "${1:-}" ;;
+	status)
+		if ! on_r128; then echo "The desktop is on the usual driver (fbdev)."
+		elif [ -s $RUN/watch.pid ] && [ -e $LINK ]; then echo "The desktop is on the new driver (r128). It goes back by itself, unless: sudo g4-rage128 keep"
+		else echo "The desktop is on the new driver (r128), until the Mac restarts or: sudo g4-rage128 off"; fi
+		[ -s $LOG ] && tail -5 $LOG; exit 0 ;;
+	*) usage ;;
+esac
