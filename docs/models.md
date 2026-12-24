@@ -488,17 +488,20 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   it can't start on any Mac: it reads outputs from a PC video BIOS, and with none it stops with
   a segmentation fault. Our patch (forge/portage/patches/x11-drivers/xf86-video-r128) leaves the
   screen, its panel and its backlight to aty128fb, and draws with the chip: moving a window,
-  scrolling and filling. In QEMU's Rage 128 Pro, with 8 MB at 1024x768 and at 16 and 24/32 bits,
+  scrolling and filling. In QEMU's Rage 128 Pro, with 8 MB at 1024x768 and 1152x768 and at 16 and 24/32 bits,
   copies, fills, colours, both kinds of pointer and going to a console and back are right. QEMU
   can't show the speed, a real panel, the real engine's queue, or fills with other operations
   than a plain colour. Two owners of such PowerBooks reported upstream that their panel slowly
   turned white with the driver as released, which is why ours never writes to the panel.
-  Two costs to look for on a real Mac. Pages a program draws off the screen: with X's default
-  policy each went to the chip and back (850 kB read for a 500x500 one), so the trial sets
-  MigrationHeuristic to "smart" (30 kB). And letters: the driver can't blend, and for such a
-  driver X's EXA draws a line of text letter by letter with all its checks (ExaCheckGlyphs,
-  miGlyphs), where fbdev does it at once (fbGlyphs): 3 to 7 times as slow in QEMU. If the trial
-  shows it too, that is a small change to the X server to make before this driver is chosen.
+  Two costs were in EXA, the part of the X server that draws for such drivers, and both are the
+  processor's. Pages a program draws off the screen: with X's default policy each went to the chip
+  and back (850 kB read for a 500x500 one), so the trial sets MigrationHeuristic to "smart"
+  (30 kB). And letters: the driver can't blend, and EXA then drew a text letter by letter with
+  all its checks, a quarter as fast as fbdev in QEMU. Our patch (forge/portage/patches/x11-base/xorg-server)
+  draws it at once, as fbdev does. In QEMU every pixel of 768 pages of letters of all kinds (smooth,
+  for flat panels, plain; 24 and 16 bits; 1024x768 and the Titanium's 1152x768) is then the same as
+  fbdev's. The patch acts only with a driver that can't blend. It changes two functions of EXA and
+  adds one; the rest is the same instruction for instruction.
   On a real Mac: `sudo g4-rage128`, installed with the driver. `measure` tries both drivers on a
   screen of its own; `on` puts the desktop on r128 until the Mac restarts, going back by itself
   if X doesn't come up, stops answering, or nobody says to keep it. On another chip it does nothing.
