@@ -189,6 +189,34 @@ Tools: overlay/.shchk/jsperf (not published).
 0197         from WebKit's main (2f26a21ea336, October 2026): no styles for ::before and ::after that no rule gives any
              content. Every site is asked for less motion here, and many answer with *, ::before, ::after { ... }, so
              each element got two more styles that nothing can show.
+0198         ours: a style sheet that comes late with @supports or @keyframes in it restyles the elements it can be about,
+             not the page. If one rule in it can't be judged, the page, as before. 0197 and 0198 don't need each other.
+
+Styles, tested
+--------------
+A long article (English Wikipedia's on this machine, a copy played back beside the Browser; PowerBook G4, 7447A,
+1 GHz; medians of 5 rounds with nothing else going on): the load event after 10.74 s with 0197 and 0198, 14.96 s with
+r435. Processor time 9.41 against 12.56 s, until the page is quiet 11.99 against 15.78 s. Styles worked out in the emulated
+G4: 5,705 elements instead of 15,400 to 18,800, and 1,316 ::before and ::after instead of 44,000 to 56,700.
+In about half the rounds the page takes 2 s longer, all in one pass that styles everything again. That is neither patch's:
+WebKit empties its table of fonts when it measures text in an SVG picture, and <html>'s font counts as another one after that
+if the picture comes later than the page's first styles.
+The site's script loader sometimes puts one <style> more into the page: it gathers its modules' styles until the next
+picture. So the number of elements can differ by one from round to round.
+Right or wrong, r435 against r435 with both patches, always every element's box, its computed styles and the picture:
+- 671 pages of WebKit's and the web platform's tests (generated content, counters, lists, getComputedStyle, animations,
+  @container) and 304 cases of late sheets of our own: the same, but for 9 pages that r435 draws in two ways itself.
+- 3,000 random pages with late sheets: styles wrong only with the patches: none. 53 pages differ in something:
+  one has 21 styles wrong in r435 alone (a part that was display: none kept an old colour and font), 5 have 57 styles
+  wrong in both alike; 23 have boxes that are wrong in r435 alone, 5 boxes that are wrong in both, not in the same way.
+  The boxes are a fault of WebKit's own:
+  after some changes of display or position a margin is counted twice or not at all, and which page shows it hangs on
+  how often the page was laid out. So a page may come out 8 pixels higher or lower than with r435. 8 differ by 2 to 7 pixels
+  at the edge of a letter: WebKit doesn't repaint what sticks out of a letter's box when only its colour changes, and r435
+  hid that by painting everything. The rest is which animations and transitions run at the moment of looking.
+- Each with another style or box was judged, at the first step at which the two engines differ, by a new page with the same elements and
+  sheets from the start (styles) and by a real layout from nothing: the page taken out with display: none and put back (boxes).
+- 13 mistakes planted on purpose, one at a time: each is noticed.
 
 The Baseline JIT, tested
 ------------------------
