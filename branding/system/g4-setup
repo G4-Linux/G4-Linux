@@ -500,9 +500,28 @@ image() {
 	say "done"
 }
 
+# The C library's static files (libc.a, libm.a): 27's disc left them out, and a program built with -static
+# couldn't be linked. Each goes back only where the C library's own list has it, with that list's sum.
+static_libraries() {
+	local t list f sum
+	[ -f "$S/static-libraries.tar.xz" ] || return 0
+	list="$(ls "$R"/var/db/pkg/sys-libs/glibc-*/CONTENTS 2>/dev/null)"
+	[ -f "$list" ] && [ ! -e "$R/usr/lib/libc.a" ] || return 0
+	t="$(mktemp -d "$R/var/tmp/g4-static.XXXXXX")" || return 0
+	if tar -xJf "$S/static-libraries.tar.xz" -C "$t"; then
+		for f in "$t"/*.a; do
+			sum="$(md5sum < "$f")"
+			grep -qsF "obj /usr/lib/${f##*/} ${sum%% *} " "$list" && [ ! -e "$R/usr/lib/${f##*/}" ] || continue
+			install -m 0644 "$f" "$R/usr/lib/${f##*/}"
+		done
+	fi
+	rm -r "${t:?}"
+}
+
 update() {
 	echo "G4 Linux settings, after an update:"
 	settings
+	static_libraries
 	say "done"
 }
 

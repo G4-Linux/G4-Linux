@@ -336,9 +336,12 @@ log "Leaving out what nobody using the Mac needs"
 # The cursors the desktop uses (macOS); apple-cursor installs their white twin too.
 sudo rm -rf "$IMG/usr/share/icons/macOS-White"
 # Static libraries and libtool's archives: nothing on the Mac links against them. (Not
-# the compiler's own, nor glibc's *_nonshared.a, which every link needs.)
+# the compiler's own, nor the C library's: people build programs of their own with -static,
+# and *_nonshared.a is in every link.)
 sudo find "$IMG/usr/lib" -xdev \( -name '*.a' -o -name '*.la' \) -type f \
-  ! -path '*/usr/lib/gcc/*' ! -name '*_nonshared.a' -delete
+  ! -path '*/usr/lib/gcc/*' -printf '/usr/lib/%P\n' | sort > "$WORK/static-libraries.txt"
+sed -n 's/^obj \(.*\.a\) [0-9a-f]* [0-9]*$/\1/p' "$IMG"/var/db/pkg/sys-libs/glibc-*/CONTENTS | sort |
+  comm -23 "$WORK/static-libraries.txt" - | sed "s|^|$IMG|" | tr '\n' '\0' | sudo xargs -0r rm -f
 # The English thesaurus (LibreOffice's: nothing on the disc reads it).
 sudo rm -rf "$IMG/usr/share/mythes"
 # URW's fonts: Books' three reading faces (P052, C059 and Nimbus Roman), as OpenType.
