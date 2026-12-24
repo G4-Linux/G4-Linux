@@ -16,6 +16,7 @@
 # r5: in Dark, g4-settingsd gives GTK programs the G4-Dark icons (icons-1-r6: WhiteSur's small
 # action and place icons drawn light) and G4's in Light, switching them as it does the theme.
 # r6: why Smooth effects are off, under their switch, where the graphics chip's test failed.
+# r9: Software Update's link says About This PowerBook on the PowerBook G3 with a G4 upgrade too.
 EAPI=8
 inherit toolchain-funcs xdg
 
