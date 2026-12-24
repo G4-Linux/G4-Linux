@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-install refuses a disk the installed system couldn't start from (its driver is a module,
 # and there is no initramfs), on a pretend /sys: a built-in ATA disk, a built-in driver that
-# has a /sys/module folder, a SCSI card's disk and a FireWire one. And the GRUB settings it
+# has a /sys/module folder, a SCSI card's disk and a FireWire one. Which disks it lists, and
+# the firmware's name for a FireWire one, on a pretend /sys as well. And the GRUB settings it
 # and the kernel packages write name the system's own disk by UUID.
 #   scripts/tests/installer-disk-module.sh
 set -u
@@ -44,6 +45,42 @@ is "just past the line at the end: one partition, up to it" "$(home_split /dev/s
 is "a few GB past it: the same" "$(home_split /dev/sda 90000 135000)" "only 131072"
 is "8 GB past it: a /home" "$(home_split /dev/sda 98000 139264)" 131072
 SIZE=120000; is "a 120 GB disk: one partition" "$(home_split /dev/sda 1 119999)" ""
+
+# Which disks it lists: a FireWire one can call itself "rbc"
+eval "$(sed -n '/^disks()/,/^}/p' installer/g4-install)"
+findmnt() { echo /dev/sda; }; udevadm() { :; }; disk_id() { echo "id-$1"; }; disk_model() { echo Model; }
+lsblk() {
+	case "$*" in
+	"-no PKNAME"*) ;;
+	"-dnpo NAME,TYPE,RO") printf '%s\n' "/dev/loop0 loop 1" "/dev/sda disk 0" "/dev/sdb rbc 0" "/dev/sdc disk 0" "/dev/sdd disk 1" "/dev/sr0 rom 0" "/dev/zram0 disk 0" ;;
+	*SIZE*) echo " 74.5G" ;;
+	esac
+}
+is "the disks listed: not the stick, a read-only one, a CD or memory" "$(disks | cut -f1,2 | tr '\t\n' ' ;')" "/dev/sdb 74.5G;/dev/sdc 74.5G;"
+unset -f lsblk
+
+# The firmware's name for a FireWire disk. The ROM is a real disk's, with its numbers made up:
+# the unit's directory at 12, its management agent (0x54) c000. "T" is 0x54 too, in the texts after it.
+fw=$G4_SYS/devices/pci0/fw/fw1
+mkdir -p "$fw/fw1.0/host4/target4:0:0/4:0:0:0" "$G4_SYS/block/sdb" "$G4_SYS/block/sda"
+ln -s "$fw/fw1.0/host4/target4:0:0/4:0:0:0" "$G4_SYS/block/sdb/device"
+ln -s "$G4_SYS/devices/pci0/sdac/host/target/unit" "$G4_SYS/block/sda/device"
+echo 0011223344556677:000430:0000 > "$fw/fw1.0/host4/target4:0:0/4:0:0:0/ieee1394_id"; echo 12 > "$fw/fw1.0/rom_index"
+rom() { printf '%s' "$@" | sed 's/../\\x&/g' | { IFS= read -r x; printf '%b' "$x"; } > "$fw/config_rom"; }
+rom 040473a0 31333934 00ff5002 00112233 44556677 0006772f 0c0083c0 03001122 54005448 0400911f 8100001a d1000001 \
+	000c4b98 1200609e 13010483 3c000102 5400c000 3a003c08 3800609e 390104d8 3b000000 3d000003 144e0000 17000001 81000013 54455354
+eval "$(sed -n '/^of_firewire()/,/^}/p; /^boot_device()/,/^}/p' installer/g4-install)"
+is "a FireWire disk's name" "$(of_firewire /dev/sdb)" "node@0011223344556677/sbp-2@c000/disk@0"
+note() { :; }; ofpathname() { echo "/pci@f4000000/firewire@e/@-1/@0"; }; of_unit() { echo 0; }
+of_controller() { case $1 in *sdb) echo /pci@f4000000/firewire@e ;; *) echo /pci@f2000000/mac-io@17/ata-4@1f000 ;; esac; }
+DISK=/dev/sdb BOOTPART=/dev/sdb2
+is "  and what the firmware is told" "$(boot_device)" '/pci@f4000000/firewire@e/node@0011223344556677/sbp-2@c000/disk@0:2,\System\Library\CoreServices\grub.elf'
+echo 0011223344556677:000430:0001 > "$fw/fw1.0/host4/target4:0:0/4:0:0:0/ieee1394_id"
+is "  the second disk of one box" "$(of_firewire /dev/sdb)" "node@0011223344556677/sbp-2@c000/disk@1"
+rom 040473a0 31333934 00ff5002 00112233 44556677 0006772f 0c0083c0 03001122 54005448 0400911f 8100001a d1000001 \
+	00024b98 1200609e 13010483 5400c000
+is "  no management agent in its directory: no name, not a wrong one" "$(of_firewire /dev/sdb; echo $?)" 1
+is "an ATA disk has no such name" "$(of_firewire /dev/sda; echo $?)" 1
 
 grub-probe() { echo 1234-ABCD; }
 settings() { ( GRUB_CMDLINE_LINUX=; . "$1"; echo "$GRUB_CMDLINE_LINUX" ); }

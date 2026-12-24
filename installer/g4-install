@@ -152,7 +152,8 @@ disks() {   # NAME SIZE MODEL ID lines for disks one could install to (ID: disk_
 	[ -n "$parent" ] && medium=/dev/$parent
 	udevadm settle -t 20 2>/dev/null || true
 	# The words and the ID are the same disk's: one that is changed in between is left out.
-	lsblk -dnpo NAME,TYPE,RO | awk -v medium="$medium" '$2 == "disk" && $3 == 0 && $1 != medium { print $1 }' |
+	# (Many FireWire disks call themselves "rbc", a disk with fewer commands.)
+	lsblk -dnpo NAME,TYPE,RO | awk -v medium="$medium" '($2 == "disk" || $2 == "rbc") && $3 == 0 && $1 != medium { print $1 }' |
 	grep -vE '^/dev/(zram|loop|sr)' | while read -r name; do
 		id=$(disk_id "$name") || id=
 		size=$(lsblk -dno SIZE "$name" 2>/dev/null | tr -d ' ')
@@ -898,6 +899,23 @@ of_unit() {
 	case "$t" in *:*:*:*) t=${t#*:}; t=${t#*:}; echo "${t%%:*}" ;; *) return 1 ;; esac
 }
 
+# A FireWire disk's name below its controller's: the node by the number its maker gave it, the
+# SBP-2 unit by its management agent, which its own ROM names (entry 0x54 of the unit's
+# directory), and the disk by its LUN. The firmware's device tree has the same names, but only
+# for a disk that was there as the Mac was switched on.
+of_firewire() {
+	local d id at len agent sys=${G4_SYS:-/sys}
+	d=$(readlink -f "$sys/block/${1#/dev/}/device" 2>/dev/null) || return 1
+	id=$(cat "$d/ieee1394_id" 2>/dev/null) || return 1     # NODE:DIRECTORY:LUN
+	while [ ! -e "$d/rom_index" ]; do d=${d%/*}; [ -n "$d" ] && [ "$d" != "$sys" ] || return 1; done
+	at=$(cat "$d/rom_index") && d=${d%/*} && [ -r "$d/config_rom" ] || return 1
+	len=$(od -An -v -tx1 -j $((at * 4)) -N 2 "$d/config_rom" | tr -d ' \n')
+	agent=$(od -An -v -tx1 -w4 -j $((at * 4 + 4)) -N $((16#$len * 4)) "$d/config_rom" |
+		tr -d ' ' | sed -n 's/^540*\([0-9a-f]\)/\1/p' | head -n 1)
+	[ -n "$agent" ] || return 1
+	printf 'node@%s/sbp-2@%s/disk@%x\n' "${id%%:*}" "$agent" "$((16#${id##*:}))"
+}
+
 # The firmware's boot-device for GRUB: "hd", the firmware's own name for the
 # internal disk, when that is where it is going, and GRUB by its path, which
 # needs nothing of the partition but its files. (Typed by hand on a PowerBook
@@ -905,7 +923,7 @@ of_unit() {
 # hd's controller as its slave (Apple's own aliases name it ultra1:
 # ".../ata-4@1f000/@1"), or sits on another controller: its own path then.
 boot_device() {
-	local n="${BOOTPART##*[!0-9]}" ctl hd dev="" unit
+	local n="${BOOTPART##*[!0-9]}" ctl hd dev="" unit unit_fw
 	ctl=$(of_controller "$DISK")
 	unit=$(of_unit "$DISK")
 	hd=$(tr -d '\0' < /proc/device-tree/aliases/hd 2>/dev/null)
@@ -915,6 +933,8 @@ boot_device() {
 	else
 		dev=$(ofpathname "$DISK" 2>/dev/null)
 		case "$dev" in */disk@*|*/sd@*) ;; *) dev="" ;; esac
+		# (ofpathname's answer for a FireWire disk is no name the firmware knows)
+		if unit_fw=$(of_firewire "$DISK"); then dev=${ctl:+$ctl/$unit_fw}; [ -n "$dev" ] || return 1; fi
 		# No answer from ofpathname: the firmware's own alias for that unit of that
 		# controller if it has one (ide1, ultra1), else the controller and the unit.
 		if [ -z "$dev" ] && [ -n "$ctl" ] && [ -n "$unit" ]; then
