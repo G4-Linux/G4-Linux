@@ -2,3 +2,4 @@
 media-video/ffmpeg ffmpeg-altivec.conf
 app-text/mupdf mupdf-cjk-fallback.conf
 net-wireless/bluez bluez-trim.conf
+dev-libs/nettle bind-own-functions.conf
