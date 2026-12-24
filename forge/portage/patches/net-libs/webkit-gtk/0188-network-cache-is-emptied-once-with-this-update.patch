@@ -1,0 +1,33 @@
+The network disk cache is emptied once when this update is installed
+
+CVE:      none; companion to 0187.
+Upstream: none. Our own change.
+Why:      a copy kept in the disk cache by the older engine cannot be trusted; 0187 stops a new copy
+          from being affected, but one already on disk would stay until it was fetched again. Raising
+          the cache's version number makes the network process start its store afresh and remove the
+          old one the first time this engine runs.
+What:     Storage::version 17 -> 18. deleteOldVersions(), run when the store opens, removes every
+          "Version N" folder below the current number and a fresh "Version 18" is made. Only the HTTP
+          disk cache lives under this folder: cookies, saved sign-ins, local storage, IndexedDB and the
+          bytecode cache are elsewhere and are untouched. 18 is below the number a later WebKit uses
+          (main 19; 2.52 and 2.54 at 17), so a later engine clears it in turn, and 2.52 is frozen.
+Reach:    everyone, once: the disk cache is empty after the update and fills again as pages are visited.
+Test:     built as r433 with 0187 and this; JavaScriptCore unchanged (byte for byte r433's), the engine
+          takes and gives the same symbols. In the emulated G4 with the Browser, a profile the older
+          engine had filled: after this engine runs, the "Version 17" folder is replaced by "Version
+          18", a copy the older engine had left readable to another site is gone and refused, and the
+          cookie and the local storage are still there; on a profile with no such copy nothing else
+          changes, and a readable text, a sign-in over three sites, a download and four pages are as
+          before.
+
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.h
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.h
+@@ -129,7 +129,7 @@
+     size_t approximateSize() const;
+ 
+     // Incrementing this number will delete all existing cache content for everyone. Do you really need to do it?
+-    static const unsigned version = 17;
++    static const unsigned version = 18;
+ 
+     String basePathIsolatedCopy() const;
+     String versionPath() const;
