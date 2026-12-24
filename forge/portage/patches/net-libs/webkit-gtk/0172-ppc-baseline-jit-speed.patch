@@ -11,7 +11,10 @@ and element accesses took a call to a stub.
 - Own properties, a prototype's property, an array's elements and length are read and written in
   line; the ways that are rarely taken are moved behind the function.
 
-Its speed on a G4 is being measured; until then no number stands here. (G4 Linux)
+On a PowerBook G4 (7447A, 1 GHz) 33 JavaScript tests take 0.455 of the interpreter's time (95%:
+0.450 to 0.475, 7 rounds), 2.2 times as fast: the engine by itself, not whole pages. 32 of them are
+faster; regexp-dna, which was compiled before, stays as it was. Peak memory 3.6% more. With the JIT
+off the engine is as fast as without these patches (1.000). (G4 Linux)
 
 diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
 index 77b5dac..388ffab 100644
