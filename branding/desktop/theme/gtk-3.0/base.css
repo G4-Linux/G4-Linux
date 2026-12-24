@@ -555,4 +555,6 @@ row:selected:focus, list row:selected:focus, flowboxchild:selected:focus, button
 	outline-color: @g4_on_accent; outline-offset: -4px; }
 .g4-segmented > button:checked:focus { outline-color: #ffffff; }
 .g4-sidebar row:selected:focus { outline-color: @g4_accent; outline-offset: -2px; }
-treeview.view:focus { outline-width: 0; }
+/* (A list draws no ring, and what it doesn't draw is the same with the focus and without. If any of it changed, the list would
+ * measure all its rows again and be drawn twice each time a menu opens over it, and again as it closes.) */
+treeview.view, treeview.view:focus { outline-color: @g4_focus_ring; outline-style: solid; outline-width: 0; outline-offset: -2px; -gtk-outline-radius: 5px; }
