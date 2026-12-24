@@ -69,9 +69,12 @@ def lines_of(page):
 def inventory(path):
     """CVEs, advisories, Apple notes and branch heads the inventory already covers."""
     text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+    # An advisory counts as known only in a table's row: a sentence that expected one ("WSA-... will name
+    # their commits") hid the advisory of 18 December 2026 for six days.
+    rows = "\n".join(l for l in text.splitlines() if l.startswith("|"))
     inv = {
         "cves": set(re.findall(r"CVE-\d{4}-\d{4,}", text)),
-        "wsa": set(re.findall(r"WSA-\d{4}-\d{4}", text)),
+        "wsa": set(re.findall(r"WSA-\d{4}-\d{4}", rows)),
         "bugs": set(re.findall(r"(?:bug|Bugzilla)[ :#]*(\d{6})", text)),
         "heads": dict(re.findall(r"webkit-watch: (webkitglib/[\d.]+) ([0-9a-f]{12,40})", text)),
         "apple_since": None,
