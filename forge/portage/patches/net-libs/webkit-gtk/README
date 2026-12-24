@@ -186,6 +186,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0194         compiled lists of words with an empty one, or with $ and the m flag, gave another match. Since r430.
 0196         from webkitglib/2.54 (acb1fbf260a1): the property caches of code that was thrown away let go of what they watch.
              For the Baseline JIT; with it off, nothing of this runs. 0195 is free.
+0197         from WebKit's main (2f26a21ea336, October 2026): no styles for ::before and ::after that no rule gives any
+             content. Every site is asked for less motion here, and many answer with *, ::before, ::after { ... }, so
+             each element got two more styles that nothing can show.
 
 The Baseline JIT, tested
 ------------------------
