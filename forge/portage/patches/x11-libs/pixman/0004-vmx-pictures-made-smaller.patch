@@ -1,0 +1,410 @@
+G4 Linux: pictures made smaller by AltiVec, with cairo's filter (pixman 0.46.4)
+
+cairo has pictures made smaller with a filter of its own size for each scale
+(PIXMAN_FILTER_SEPARABLE_CONVOLUTION): each pixel is the sum of a window of
+the source, 9 pixels for a picture at half its size and 289 from a sixteenth
+on.  pixman had only the general code for it, a pixel of the window at a time.
+This takes 4 of them at a time, and asks for each row of the window 128 bytes
+ahead.
+
+The products of the row's and the column's weights are rounded one by one, as
+the general code does it, so the sums are the same to the bit.  Pictures that
+are turned, that aren't a8r8g8b8 or x8r8g8b8, or whose filter has weights below
+0 (cairo's best quality) stay with the general code.  PIXMAN_DISABLE=vmx turns
+it off with the rest.
+
+--- a/pixman/pixman-vmx.c
++++ b/pixman/pixman-vmx.c
+@@ -32,6 +32,7 @@
+ #include "pixman-inlines.h"
+ #include "pixman-private.h"
+ #include <altivec.h>
++#include <stdlib.h>
+ 
+ static const vector unsigned char vzero = (const vector unsigned char){0};
+ static vector unsigned char       mask_ff000000;
+@@ -3823,6 +3824,359 @@
+     (FAST_PATH_STANDARD_FLAGS | FAST_PATH_ID_TRANSFORM |                       \
+      FAST_PATH_BITS_IMAGE | FAST_PATH_SAMPLES_COVER_CLIP_NEAREST)
+ 
++/* G4 Linux: pictures made smaller, with PIXMAN_FILTER_SEPARABLE_CONVOLUTION,
++ * which is what cairo asks for.
++ *
++ * Each pixel of the destination is a sum over a window of the source, and the
++ * filter's weights for rows and columns are multiplied for every pixel of it.
++ * The sums are the same as those of
++ * bits_image_fetch_separable_convolution_affine () in pixman-fast-path.c, with
++ * the products rounded one by one as there.  4 columns of a row at a time.
++ *
++ * Only for pictures that are neither turned nor sheared, and for weights from
++ * 0 to 65535, as a box has: with others, vmx_separable_init () leaves the work
++ * to the next implementation.
++ */
++#ifdef WORDS_BIGENDIAN
++
++/* How far ahead each row is asked for, in bytes (0: not at all) */
++#ifndef SEPARABLE_AHEAD
++#define SEPARABLE_AHEAD 128
++#endif
++
++static force_inline void
++separable_ahead (const void *p)
++{
++#if SEPARABLE_AHEAD
++    __asm__ ("dcbt %0,%1" : : "b" (SEPARABLE_AHEAD), "r" (p));
++#endif
++}
++
++/* Who does what isn't done here */
++static pixman_implementation_t *separable_fallback;
++
++/* The most columns, and rows, a window may have */
++#define SEPARABLE_MAX 64
++
++typedef struct
++{
++    int cwidth, cheight;
++    int groups;			     /* of 4 columns, the last filled up */
++    const vector unsigned int *fx;   /* the columns' weights: GROUPS for each
++				      * phase, 0 where it's filled up */
++    const pixman_fixed_t *fy;	     /* the rows' weights, CHEIGHT a phase */
++} separable_t;
++
++/* One pixel, in all 4 places.  OFFSET: where in each row its window begins, in
++ * bytes; LAST: the last byte wanted of the last group.  No byte is read but in
++ * blocks of 16 that hold a wanted one. */
++static force_inline vector unsigned int
++separable_pixel (const uint8_t *const        *rows,
++		 const vector unsigned short *fy,
++		 int                          n_rows,
++		 int                          offset,
++		 const vector unsigned int   *fx,
++		 int                          groups,
++		 int                          last,
++		 vector unsigned char         alpha)
++{
++    /* Two pixels' channels in turn, each in 16 bits, and their weights */
++    const vector unsigned char pix01 = (vector unsigned char){
++	0x10, 0x00, 0x10, 0x04, 0x10, 0x01, 0x10, 0x05,
++	0x10, 0x02, 0x10, 0x06, 0x10, 0x03, 0x10, 0x07,
++    };
++    const vector unsigned char pix23 = (vector unsigned char){
++	0x10, 0x08, 0x10, 0x0c, 0x10, 0x09, 0x10, 0x0d,
++	0x10, 0x0a, 0x10, 0x0e, 0x10, 0x0b, 0x10, 0x0f,
++    };
++    const vector unsigned char f01 = (vector unsigned char){
++	0x00, 0x01, 0x04, 0x05, 0x00, 0x01, 0x04, 0x05,
++	0x00, 0x01, 0x04, 0x05, 0x00, 0x01, 0x04, 0x05,
++    };
++    const vector unsigned char f23 = (vector unsigned char){
++	0x08, 0x09, 0x0c, 0x0d, 0x08, 0x09, 0x0c, 0x0d,
++	0x08, 0x09, 0x0c, 0x0d, 0x08, 0x09, 0x0c, 0x0d,
++    };
++    const vector unsigned int round =
++	vec_sl (vec_splat_u32 (1), vec_splat_u32 (15));
++    vector unsigned int sum01 = round, sum23 = vec_splat_u32 (0);
++    vector unsigned char v;
++    int i, j;
++
++    for (i = 0; i < n_rows; i++)
++    {
++	const uint8_t *p = rows[i] + offset;
++	const vector unsigned char shift = vec_lvsl (0, p);
++
++	for (j = 0; j < groups; j++)
++	{
++	    vector unsigned char s, f;
++
++	    s = vec_perm (vec_ld (j * 16, p),
++			  vec_ld (j == groups - 1 ? j * 16 + last : j * 16 + 15, p),
++			  shift);
++	    s = vec_or (s, alpha);
++	    f = (vector unsigned char)vec_add (
++		vec_mulo ((vector unsigned short)fx[j], fy[i]), round);
++
++	    sum01 = vec_msum ((vector unsigned short)vec_perm (s, VZERO, pix01),
++			      (vector unsigned short)vec_perm (f, f, f01), sum01);
++	    sum23 = vec_msum ((vector unsigned short)vec_perm (s, VZERO, pix23),
++			      (vector unsigned short)vec_perm (f, f, f23), sum23);
++	}
++    }
++
++    /* The upper halves; what is over 255 becomes 255 */
++    v = (vector unsigned char)vec_add (sum01, sum23);
++    v = vec_perm (v, v, (vector unsigned char){
++	    0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x0c, 0x0d,
++	    0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x0c, 0x0d,
++	});
++
++    return (vector unsigned int)vec_packsu ((vector unsigned short)v,
++					    (vector unsigned short)v);
++}
++
++/* A pixel whose window reaches over the picture's left or right end: the
++ * window is put together first.  X1: its first column. */
++static vector unsigned int
++separable_edge (const separable_t           *s,
++		const uint8_t *const        *rows,
++		const vector unsigned short *fy,
++		int                          n_rows,
++		int                          x1,
++		const vector unsigned int   *fx,
++		int                          width,
++		pixman_repeat_t              repeat_mode,
++		uint32_t                     alpha)
++{
++    vector unsigned int window[SEPARABLE_MAX * SEPARABLE_MAX / 4];
++    const uint8_t *window_rows[SEPARABLE_MAX];
++    int i, j;
++
++    for (i = 0; i < n_rows; i++)
++    {
++	uint32_t *w = (uint32_t *)(window + i * s->groups);
++
++	window_rows[i] = (const uint8_t *)w;
++
++	for (j = 0; j < s->cwidth; j++)
++	{
++	    int x = x1 + j;
++
++	    if (repeat (repeat_mode, &x, width))
++		w[j] = ((const uint32_t *)rows[i])[x] | alpha;
++	    else
++		w[j] = 0;
++	}
++
++	for (; j < s->groups * 4; j++)
++	    w[j] = 0;
++    }
++
++    return separable_pixel (window_rows, fy, n_rows, 0, fx, s->groups, 15,
++			    VZERO);
++}
++
++static force_inline uint32_t *
++separable_scanline (pixman_iter_t *iter, const uint32_t *mask, uint32_t alpha)
++{
++    const separable_t *s = iter->data;
++    const bits_image_t *bits = &iter->image->bits;
++    const pixman_fixed_t *params = iter->image->common.filter_params;
++    const pixman_repeat_t repeat_mode = iter->image->common.repeat;
++    const vector unsigned char valpha =
++	(vector unsigned char)create_mask_32_128 (alpha);
++    const int x_shift = 16 - pixman_fixed_to_int (params[2]);
++    const int y_shift = 16 - pixman_fixed_to_int (params[3]);
++    const int groups = s->groups;
++    const int last = (s->cwidth - 1) % 4 * 4 + 3;
++    const int line = iter->y++;
++    const uint8_t *rows[SEPARABLE_MAX];
++    vector unsigned short fy[SEPARABLE_MAX];
++    pixman_fixed_t vx, ux, y;
++    pixman_vector_t v;
++    int n_rows = 0, asked = -1;
++    int i, k, y1;
++
++    /* reference point is the center of the pixel */
++    v.vector[0] = pixman_int_to_fixed (iter->x) + pixman_fixed_1 / 2;
++    v.vector[1] = pixman_int_to_fixed (line) + pixman_fixed_1 / 2;
++    v.vector[2] = pixman_fixed_1;
++
++    if (!pixman_transform_point_3d (iter->image->common.transform, &v))
++	return iter->buffer;
++
++    vx = v.vector[0];
++    ux = iter->image->common.transform->matrix[0][0];
++
++    /* The rows are the same for the whole line.  Those that weigh nothing, or
++     * lie outside a picture without repeat, are left out. */
++    y = ((v.vector[1] >> y_shift) << y_shift) + ((1 << y_shift) >> 1);
++    y1 = pixman_fixed_to_int (y - pixman_fixed_e -
++			      (((s->cheight << 16) - pixman_fixed_1) >> 1));
++
++    for (i = 0; i < s->cheight; i++)
++    {
++	pixman_fixed_t f = s->fy[((y & 0xffff) >> y_shift) * s->cheight + i];
++	int ry = y1 + i;
++
++	if (f && repeat (repeat_mode, &ry, bits->height))
++	{
++	    rows[n_rows] = (const uint8_t *)(bits->bits + bits->rowstride * ry);
++	    fy[n_rows++] = (vector unsigned short)create_mask_16_128 (f);
++	}
++    }
++
++    for (k = 0; k < iter->width; k++, vx += ux)
++    {
++	const vector unsigned int *fx;
++	vector unsigned int d;
++	pixman_fixed_t x;
++	int x1;
++
++	if (mask && !mask[k])
++	    continue;
++
++	x = ((vx >> x_shift) << x_shift) + ((1 << x_shift) >> 1);
++	x1 = pixman_fixed_to_int (x - pixman_fixed_e -
++				  (((s->cwidth << 16) - pixman_fixed_1) >> 1));
++	fx = s->fx + ((x & 0xffff) >> x_shift) * groups;
++
++	if (x1 >= 0 && x1 <= bits->width - s->cwidth)
++	{
++	    /* Once for each cache line, not for each pixel */
++	    if (x1 >> 3 != asked)
++	    {
++		asked = x1 >> 3;
++
++		for (i = 0; i < n_rows; i++)
++		    separable_ahead (rows[i] + x1 * 4);
++	    }
++
++	    if (groups == 1)
++		d = separable_pixel (rows, fy, n_rows, x1 * 4, fx, 1, last, valpha);
++	    else
++		d = separable_pixel (rows, fy, n_rows, x1 * 4, fx, groups, last, valpha);
++	}
++	else
++	{
++	    d = separable_edge (s, rows, fy, n_rows, x1, fx, bits->width,
++				repeat_mode, alpha);
++	}
++
++	vec_ste (d, 0, iter->buffer + k);
++    }
++
++    return iter->buffer;
++}
++
++static uint32_t *
++vmx_separable_a8r8g8b8 (pixman_iter_t *iter, const uint32_t *mask)
++{
++    return separable_scanline (iter, mask, 0);
++}
++
++static uint32_t *
++vmx_separable_x8r8g8b8 (pixman_iter_t *iter, const uint32_t *mask)
++{
++    return separable_scanline (iter, mask, 0xff000000);
++}
++
++static void
++vmx_separable_fini (pixman_iter_t *iter)
++{
++    free (iter->data);
++}
++
++/* Are the weights such that the sums are right?  That is each from 0 to 65535,
++ * and those of a phase not more than 8 times what they should be, so that no
++ * sum reaches 1 << 31. */
++static pixman_bool_t
++separable_fits (const pixman_fixed_t *f, int n_phases, int n)
++{
++    int i;
++
++    while (n_phases--)
++    {
++	uint32_t sum = 0;
++
++	for (i = 0; i < n; i++, f++)
++	{
++	    if ((uint32_t)*f > 0xffff)
++		return FALSE;
++
++	    sum += *f;
++	}
++
++	if (sum > 8 * pixman_fixed_1)
++	    return FALSE;
++    }
++
++    return TRUE;
++}
++
++static void
++vmx_separable_init (pixman_iter_t *iter, const pixman_iter_info_t *info)
++{
++    const pixman_fixed_t *params = iter->image->common.filter_params;
++    const int cwidth = pixman_fixed_to_int (params[0]);
++    const int cheight = pixman_fixed_to_int (params[1]);
++    const int x_phases = 1 << pixman_fixed_to_int (params[2]);
++    const int y_phases = 1 << pixman_fixed_to_int (params[3]);
++    const pixman_fixed_t *f = params + 4;
++    separable_t *s;
++    uint32_t *fx;
++    int i, j;
++
++    if (cwidth > 0 && cwidth <= SEPARABLE_MAX	&&
++	cheight > 0 && cheight <= SEPARABLE_MAX	&&
++	x_phases <= 1024 && y_phases <= 1024	&&
++	separable_fits (f, x_phases, cwidth)	&&
++	separable_fits (f + x_phases * cwidth, y_phases, cheight))
++    {
++	const int groups = (cwidth + 3) / 4;
++
++	if ((s = malloc (sizeof *s + 15 + x_phases * groups * 16)))
++	{
++	    s->cwidth = cwidth;
++	    s->cheight = cheight;
++	    s->groups = groups;
++	    s->fy = f + x_phases * cwidth;
++
++	    fx = (uint32_t *)(((uintptr_t)(s + 1) + 15) & ~(uintptr_t)15);
++	    s->fx = (const vector unsigned int *)fx;
++
++	    for (i = 0; i < x_phases; i++)
++	    {
++		for (j = 0; j < cwidth; j++)
++		    *fx++ = *f++;
++		for (; j < groups * 4; j++)
++		    *fx++ = 0;
++	    }
++
++	    iter->data = s;
++	    iter->fini = vmx_separable_fini;
++	    return;
++	}
++    }
++
++    _pixman_implementation_iter_init (separable_fallback, iter, iter->image,
++				      iter->x, iter->y, iter->width,
++				      iter->height, (uint8_t *)iter->buffer,
++				      iter->iter_flags, iter->image_flags);
++}
++
++#define SEPARABLE_FLAGS							\
++    (FAST_PATH_NO_ALPHA_MAP		|				\
++     FAST_PATH_NO_ACCESSORS		|				\
++     FAST_PATH_HAS_TRANSFORM		|				\
++     FAST_PATH_AFFINE_TRANSFORM		|				\
++     FAST_PATH_SCALE_TRANSFORM		|				\
++     FAST_PATH_SEPARABLE_CONVOLUTION_FILTER)
++
++#endif /* WORDS_BIGENDIAN */
++
+ /* clang-format off */
+ static const pixman_iter_info_t vmx_iters[] =
+ {
+@@ -3832,6 +4186,14 @@
+     { PIXMAN_a8, IMAGE_FLAGS, ITER_NARROW,
+       _pixman_iter_init_bits_stride, vmx_fetch_a8, NULL
+     },
++#ifdef WORDS_BIGENDIAN
++    { PIXMAN_a8r8g8b8, SEPARABLE_FLAGS, ITER_NARROW | ITER_SRC,
++      vmx_separable_init, vmx_separable_a8r8g8b8, NULL
++    },
++    { PIXMAN_x8r8g8b8, SEPARABLE_FLAGS, ITER_NARROW | ITER_SRC,
++      vmx_separable_init, vmx_separable_x8r8g8b8, NULL
++    },
++#endif
+     { PIXMAN_null },
+ };
+ /* clang-format on */
+@@ -3873,6 +4235,9 @@
+ 
+     imp->fill = vmx_fill;
+ 
++#ifdef WORDS_BIGENDIAN
++    separable_fallback = fallback;
++#endif
+     imp->iter_info = vmx_iters;
+ 
+     return imp;
