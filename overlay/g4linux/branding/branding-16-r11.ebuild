@@ -1,3 +1,4 @@
+# branding-16-r11: the USB trackpads of 2005 take a finger anywhere (udev learns how far down they reach).
 # branding-16-r9: models.txt knows the PowerBook G3 of 2000 (PowerBook3,1), for one with a G4 upgrade.
 # branding-16-r8 (27, update 3): the menu bar and the Dock are never given up on; programs built with
 # -static link again (the C library's static files, which 27's disc left out).
@@ -144,6 +145,9 @@ src_install() {
 	# such, so typing pauses the trackpad (docs/models.md).
 	insinto /usr/share/libinput
 	doins desktop/60-g4linux-trackpads.quirks
+	# The same trackpads' true height: libinput took a finger below their top third for a resting thumb.
+	insinto /usr/lib/udev/rules.d
+	doins desktop/61-g4linux-trackpads.rules
 	# How text is drawn on an LCD, and the desktop's fonts for any program that
 	# asks for sans-serif or monospace.
 	insinto /etc/fonts/conf.d

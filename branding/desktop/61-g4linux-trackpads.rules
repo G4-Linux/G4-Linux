@@ -1,0 +1,21 @@
+# G4 Linux: how far down the USB trackpads of the 2005 PowerBooks and iBooks reach (docs/models.md).
+#
+# The kernel's driver, appletouch, gives positions four sensors further on than the range it
+# declares: 172 to 515 from top to bottom on a pad with 9 rows, where it says 0 to 343. So to
+# libinput a finger in the middle lay at the bottom edge, where it expects a resting thumb, and
+# it took no notice of any finger that came down below the top third. These are the true ranges;
+# udev's keyboard helper gives them to the kernel, as systemd's own hwdb does for later MacBooks.
+# Only the height: the driver sets the width itself, once it knows a 17-inch by its first sample.
+
+ACTION=="remove", GOTO="g4_trackpads_end"
+SUBSYSTEM!="input", GOTO="g4_trackpads_end"
+KERNEL!="event*", GOTO="g4_trackpads_end"
+
+# Geyser 2, 9 rows
+ATTRS{name}=="appletouch", ATTRS{id/vendor}=="05ac", ATTRS{id/product}=="0214|0215|0216", \
+  ENV{EVDEV_ABS_01}="172:515", RUN{builtin}+="keyboard"
+# Fountain and Geyser 1, 16 rows
+ATTRS{name}=="appletouch", ATTRS{id/vendor}=="05ac", ATTRS{id/product}=="020e|020f|030a|030b", \
+  ENV{EVDEV_ABS_01}="172:816", RUN{builtin}+="keyboard"
+
+LABEL="g4_trackpads_end"

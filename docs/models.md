@@ -203,6 +203,36 @@ Checked with libinput's own validator (`libinput quirks validate`, in the build 
 valid, and a broken file fails. Nothing in it can match the 12-inch 6,2: it has no USB
 keyboard or pad, and the ADB sections are limited to 6,7 and 6,8.
 
+**Fingers that were ignored (25 December 2026).** Owners
+of a 5,8 and of a 5,6 wrote that the pad now and then takes no input. Their reports show
+the same pad (05ac:0214), no USB errors, and libinput's message
+"missing right button, assuming it is a clickpad". The cause, seen in the emulated Mac with
+a made-up pad on the released system: appletouch gives every position four sensors further
+on than the range it declares (172 to 515 from top to bottom where it says 0 to 343), so to
+libinput the middle of the pad lay on its bottom edge. There, on a pad that is its own
+button, it expects a resting thumb: a finger that came down below about the top third was
+ignored until it moved fast. `61-g4linux-trackpads.rules` gives the kernel the true height
+(udev's keyboard helper, `EVDEV_ABS_01`; systemd's hwdb does so for three later MacBooks).
+
+| 05ac:0214, one finger or as said | as released | with the rule |
+|---|---|---|
+| strokes from row 1.5 of 0 to 8 (top) | taken | taken |
+| from rows 3 to 6.5 | ignored | taken |
+| from row 7 or lower (the lowest seventh) | ignored | ignored if slow, as on any clickpad |
+| tap in the middle; tap and drag; button held and drag | nothing; nothing; click only | click; drags; drags |
+| a thumb resting at the bottom, pad otherwise unused | ignored | ignored |
+| a wide palm resting there, nobody typing | ignored | the pointer trembles (about 80 to 120 points in 2.5 seconds, 10 from start to end) |
+| a palm coming down while typing | ignored | ignored |
+
+The pads of February 2005 (05ac:020e, 030a, 030b; 16 rows) lost about the lower two
+fifths instead of the lower two thirds; the 17-inch ones the same as the others of their time.
+
+libinput also has a quirk for pads like these (`ModelAppleTouchpadOneButton`, which it sets
+for two MacBooks). It is true of them too, and frees the fingers as well, but it switches
+the thumb detection off: a made-up thumb resting at the bottom then moved the pointer by 360
+points in 2.5 seconds. So G4 Linux doesn't set it. What decides on a real Mac: `libinput
+debug-events --verbose` says THUMB_STATE_JAILED for every finger it ignores this way.
+
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
 doesn't have: on every pre-2005 G4 the switch was greyed out, and tapping was whatever
