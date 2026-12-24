@@ -29,6 +29,7 @@ section 8 says what its owner confirms.
 
 | Model id | Mac | Processor | Graphics (kernel family) | Video memory | Screen |
 |---|---|---|---|---|---|
+| PowerBook3,1 | PowerBook G3 (FireWire), 2000: with a G4 upgrade only | 400/500 MHz G3 (750), no AltiVec: not enough; a tester's has a 600 MHz 7410 | Rage 128 Mobility M3 (aty128fb) | 8 MB | 14.1" 1024x768; VGA and S-video out |
 | PowerBook3,2 | Titanium, Jan 2001 | 400/500 MHz 7410 | Rage 128 Mobility M3 (aty128fb) | 8 MB | 15.2" 1152x768 |
 | PowerBook3,3 | Titanium Gigabit, Oct 2001 | 550 MHz 7410, 667 MHz 7455 | Mobility Radeon M6 (RV100) | 16 MB | 15.2" 1152x768; VGA out |
 | PowerBook3,4 | Titanium DVI, Apr 2002 | 667/800 MHz 7455 | Mobility Radeon 7500 (RV200) | 32 MB | 15.2" 1152x768; DVI (Radeon's own TMDS) |
@@ -60,6 +61,7 @@ and the first mini "internal tmds", aluminium PowerBooks and the late mini "exte
 
 | Model id | Trackpad | Fan controller | Keyboard light | Sound | Wi-Fi | FireWire | Sleep in the kernel's table |
 |---|---|---|---|---|---|---|---|
+| PowerBook3,1 | ADB † | none (PMU) † | no | snd-powermac, Screamer † | original AirPort (Lucent): no driver | 400 | as the 3,2: may sleep, not offered it |
 | PowerBook3,2 | ADB | none (PMU) † | no | snd-powermac, Tumbler (TAS3001) | original AirPort (Lucent): no driver | 400 | may sleep, but isn't offered it: aty128fb (linux/0014) says it can wake only with aty128fb.pmac_sleep=1, untried |
 | PowerBook3,3 | ADB | none (PMU) † | no | snd-powermac, Tumbler (TAS3001) | original AirPort: no driver | 400 | may sleep |
 | PowerBook3,4 | ADB | none (PMU) † | no | snd-powermac (TAS) † | original AirPort: no driver | 400 | may sleep |
@@ -101,8 +103,10 @@ Notes on the columns:
   pbbuttonsd starts, only where Open Firmware describes an LMU.
 - **Sound.** From snd-aoa's layout table, and g4-sound.initd for snd-powermac. The 12-inch
   6,2's TAS3004 is the one taken by snd-powermac. The first two Titaniums' Tumbler is from
-  snd-powermac's own list of Tumbler Macs that can record (sound/ppc/pmac.c).
-- **Wi-Fi.** The Titaniums' original AirPort card (Lucent, 802.11b) has had no driver since
+  snd-powermac's own list of Tumbler Macs that can record (sound/ppc/pmac.c). The
+  PowerBook3,1 is an older kind: the same driver knows that it can't swap the bytes of its
+  samples itself, and wakes its Screamer after a sleep in the 3,2's way (pmac.c, awacs.c).
+- **Wi-Fi.** The Titaniums' and the PowerBook3,1's original AirPort card (Lucent, 802.11b) has had no driver since
   Linux removed orinoco: a USB stick or Ethernet (00-powerbook6_2.config says so).
 - **Sleep.** Every model but the first 17-inch is "may sleep" in the kernel's table, which
   becomes "can sleep" only when the graphics driver says it can bring the chip back. Since

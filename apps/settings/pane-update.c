@@ -949,7 +949,8 @@ GtkWidget *update_build(void)
 		g_auto(GStrv) lines = g_strsplit(table, "\n", -1);
 		for (char **l = lines; *l; l++) {
 			g_auto(GStrv) f = g_strsplit(*l, "|", 4);
-			if (g_strv_length(f) == 4 && !strcmp(f[0], model) && g_str_has_suffix(f[2], " G4")) {
+			if (g_strv_length(f) == 4 && !strcmp(f[0], model) &&
+			    (g_str_has_suffix(f[2], " G4") || g_str_has_suffix(f[2], " G3"))) {
 				g_autofree char *kind = g_strndup(f[2], strlen(f[2]) - 3);
 				g_autofree char *label = g_strdup_printf(_("About This %s…"), kind);
 				gtk_button_set_label(GTK_BUTTON(su.about), label);

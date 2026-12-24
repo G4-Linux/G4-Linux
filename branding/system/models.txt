@@ -1,3 +1,4 @@
+PowerBook3,1|powerbook-g3|PowerBook G3|FireWire, 2000
 PowerBook3,2|powerbook-g4-titanium|PowerBook G4|15-inch Titanium, 2001
 PowerBook3,3|powerbook-g4-titanium|PowerBook G4|15-inch Titanium, Gigabit Ethernet, 2001
 PowerBook3,4|powerbook-g4-titanium|PowerBook G4|15-inch Titanium, DVI, 2002

@@ -39,6 +39,8 @@ mac PowerBook5,4 layout 51
 ! has modprobe && ok "15-inch 2004 (layout-id 51): snd-aoa, by udev" || no "15-inch: $(tr '\n' ';' < $T/calls)"
 mac PowerBook6,5 device 44
 ! has modprobe && ok "iBook G4 2004 (device-id 44): snd-aoa" || no "iBook: $(tr '\n' ';' < $T/calls)"
+mac PowerBook3,1 plain
+has "modprobe -q snd-powermac" && ! has "Line" && ok "PowerBook G3 of 2000 with a G4 upgrade (Screamer): snd-powermac, no line out touched" || no "PowerBook3,1: $(tr '\n' ';' < $T/calls)"
 mac PowerBook3,2 plain
 has "modprobe -q snd-powermac" && ! has "Line" && ok "Titanium 2001 (Tumbler): snd-powermac" || no "Titanium: $(tr '\n' ';' < $T/calls)"
 mac PowerMac3,1 plain
