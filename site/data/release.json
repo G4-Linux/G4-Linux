@@ -16,6 +16,15 @@
   {
    "kind": "update",
    "version": "2027",
+   "update": 5,
+   "name": "G4 Linux 27 Tasman: update 5",
+   "published": "2026-12-24T05:50:36Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u5",
+   "notes": "G4 Linux 27, update 5: for Macs with an ATI Rage 128, a faster graphics driver to try.\n\nOn these Macs the processor draws everything, so moving a window is slow. X has a driver that lets the graphics chip do it, but it stopped as it started, on every Mac. We've mended it, and you can try it. Thank you to the owner of a PowerBook G3 with a G4 upgrade, who found that windows move slowly!\n\n## New\n\n- **A driver for the Rage 128, as a trial you start yourself.** It's for the first Titanium PowerBook G4, the PowerBook G3 of 2000 with a G4 upgrade, the Cube, the Xserve and many early Power Mac G4s, if they have this chip. The chip then moves and scrolls windows itself. Your Mac keeps its usual driver unless you start the trial, and on Macs with another chip it does nothing.\n\n    **No real Mac has run it yet**, only an emulated one. Moving windows should be faster, but text may be drawn a good deal more slowly.\n\n    1. To see what your Mac would gain, open Terminal and type `sudo g4-rage128 measure`. Test pictures fill the screen for about two minutes. Then your desktop is back as you left it, and Terminal shows how fast each driver is.\n    2. To use it for the whole desktop, save your work, then type `sudo g4-rage128 on`. **This logs you out.**\n    3. If all looks right, open Terminal within five minutes and type `sudo g4-rage128 keep`. It stays until the Mac restarts. Without `keep`, the usual driver comes back by itself, **which logs you out again**.\n\n    **To go back**, restart the Mac, or type `sudo g4-rage128 off`, which logs you out too. If the screen stays black or looks wrong, wait five minutes, or restart. On a PowerBook, restart at once if the picture slowly fades to white: two owners saw that with the driver as it was before our changes.\n\n    Please tell us how it went, with Help Improve G4 Linux, in Launchpad. A help session is best: then we can look at it together.\n\n## Fixed\n\n- **The PowerBook G3 of 2000 has its name.** With a G4 upgrade it runs G4 Linux, but the installer, the Setup Assistant and Help called it \"Mac\", and the Setup Assistant took it for a desktop Mac.\n\n## Updating\n\nChoose **Software Update** in the G4 menu. If you started G4 Linux from the disc or a USB stick, install it first: what's on the disc doesn't change.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks.\n"
+  },
+  {
+   "kind": "update",
+   "version": "2027",
    "update": 4,
    "name": "G4 Linux 27 Tasman: update 4",
    "published": "2026-12-24T04:25:19Z",

@@ -5,8 +5,8 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
-  { id: "rage-128", state: "building", title: "Faster windows on Macs with an ATI Rage 128",
-    detail: "The first Titanium, the Cube, early Power Mac G4s, a G3 with a G4 upgrade: a trial to start yourself." },
+  { id: "slow-pictures", state: "building", title: "Pictures that stay blank or too dark on a slow connection",
+    detail: "WebP pictures with see-through parts, if they were shown while they were still arriving." },
   { id: "web-fonts", state: "building", title: "Pages that use web fonts",
     detail: "The Browser works out the whole page again for each font. Soon only the text that uses it." },
   { id: "secure-pages", state: "building", title: "Secure pages that take a G4 less work",
@@ -19,8 +19,12 @@ export const IDEAS = [
     detail: "For PowerBooks and iBooks that installed fine and then didn't start." },
   { id: "fixed-bars", state: "building", title: "Faster scrolling on pages with a bar that stays at the top",
     detail: "The Browser works out the whole page again at every step there, for nothing." },
+  { id: "late-disk", state: "looking", title: "A hard disk that takes a minute to answer at start-up",
+    detail: "Found in a report from a PowerBook. Linux may be making a 30-second wait twice as long." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
     detail: "The Mac mini and other Radeon Macs." },
+  { id: "rage-128", state: "done", title: "A driver to try on Macs with an ATI Rage 128",
+    detail: "The chip moves the windows itself. You start the trial; no real Mac has run it yet. In G4 Linux 27, update 5." },
   { id: "session-length", state: "done", title: "Choosing how long a help session may last",
     detail: "From 4 hours to two days. In G4 Linux 27, update 4." },
   { id: "right-click", state: "done", title: "Right-clicking on a web page no longer ends the Browser",
