@@ -221,11 +221,19 @@ ignored until it moved fast. `61-g4linux-trackpads.rules` gives the kernel the t
 | from row 7 or lower (the lowest seventh) | ignored | ignored if slow, as on any clickpad |
 | tap in the middle; tap and drag; button held and drag | nothing; nothing; click only | click; drags; drags |
 | a thumb resting at the bottom, pad otherwise unused | ignored | ignored |
-| a wide palm resting there, nobody typing | ignored | the pointer trembles (about 80 to 120 points in 2.5 seconds, 10 from start to end) |
+| a wide palm resting there, nobody typing | ignored | if it lies low enough ignored, else the pointer trembles (60 to 160 points in 2.5 seconds, 10 to 15 from start to end) |
 | a palm coming down while typing | ignored | ignored |
 
 The pads of February 2005 (05ac:020e, 030a, 030b; 16 rows) lost about the lower two
 fifths instead of the lower two thirds; the 17-inch ones the same as the others of their time.
+
+A resting palm is told from a finger only by where it lies (made-up palms of a like size:
+position 457 to 465 on 05ac:0214, just above the line at 463 where thumbs are looked for;
+711 to 721 on 030b, just around its line at 719). libinput knows three other signs, and
+none works here: pressure and size of a touch need `ABS_MT_PRESSURE` and
+`ABS_MT_TOUCH_MAJOR`, which appletouch doesn't report, and the edge, the only one measured
+in millimetres, is off for every Apple pad. appletouch's plain pressure ends at 300: a
+palm gave 300, a firm finger 283 to 300. What a real palm gives isn't known.
 
 libinput also has a quirk for pads like these (`ModelAppleTouchpadOneButton`, which it sets
 for two MacBooks). It is true of them too, and frees the fingers as well, but it switches
