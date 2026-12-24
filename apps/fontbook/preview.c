@@ -44,7 +44,7 @@ typedef struct {
 	Family *family;
 	Face *face;        /* or NULL: all the family's */
 	int size, width, height;
-	guint fit_id;
+	gboolean fit;       /* another width since it was measured */
 } Sample;
 
 /* How tall a face's sample will be, from its size and lines alone (no font loaded):
@@ -152,27 +152,45 @@ static gboolean sample_draw(GtkWidget *w, cairo_t *cr, Sample *s)
 	return FALSE;
 }
 
-/* (Measured again in a moment, not now: GTK is laying the window out and doesn't hear a new height that's asked for meanwhile, so in
- * a window made narrower the last of the samples couldn't be scrolled to.) */
-static gboolean sample_fit(gpointer w)
+/* Another width: measured again once the window has been laid out, not at once. GTK doesn't hear a new height that's asked for
+ * meanwhile, so in a window made narrower the last of the samples couldn't be scrolled to. And before the window is drawn: GTK
+ * repeats the layout until nothing asks for it any more, and draws then. (In an idle of its own it came after that, and the
+ * samples were drawn twice.) */
+static void fit_later(GtkWidget *w, gboolean *fit)
 {
-	Sample *s = g_object_get_data(w, "sample");
-	s->fit_id = 0;
+	GdkFrameClock *clock = gtk_widget_get_realized(w) ? gtk_widget_get_frame_clock(w) : NULL;
+	*fit = TRUE;
+	if (clock)
+		gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_LAYOUT);
+}
+
+static void fit_from(GtkWidget *w, GCallback laid_out)      /* (as W is realized: its window has a clock from then on) */
+{
+	GdkFrameClock *clock = gtk_widget_get_frame_clock(w);
+	g_signal_connect_object(clock, "layout", laid_out, w, G_CONNECT_AFTER);
+	gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_LAYOUT);
+}
+
+static void sample_laid_out(GdkFrameClock *clock, GtkWidget *w)
+{
+	(void)clock;
+	Sample *s = g_object_get_data(G_OBJECT(w), "sample");
+	if (!s->fit)
+		return;
+	s->fit = FALSE;
 	sample_measure(w, s);
-	return G_SOURCE_REMOVE;
+}
+
+static void sample_realize(GtkWidget *w, gpointer u)
+{
+	(void)u;
+	fit_from(w, G_CALLBACK(sample_laid_out));
 }
 
 static void sample_alloc(GtkWidget *w, GdkRectangle *a, Sample *s)
 {
-	if (a->width != s->width && !s->fit_id)
-		s->fit_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, sample_fit, w, NULL);
-}
-
-static void sample_free(Sample *s)
-{
-	if (s->fit_id)
-		g_source_remove(s->fit_id);
-	g_free(s);
+	if (a->width != s->width)
+		fit_later(w, &s->fit);
 }
 
 GtkWidget *sample_new(void)
@@ -180,9 +198,10 @@ GtkWidget *sample_new(void)
 	GtkWidget *w = gtk_drawing_area_new();
 	Sample *s = g_new0(Sample, 1);
 	s->size = 36;
-	g_object_set_data_full(G_OBJECT(w), "sample", s, (GDestroyNotify)sample_free);
+	g_object_set_data_full(G_OBJECT(w), "sample", s, g_free);
 	g_signal_connect(w, "draw", G_CALLBACK(sample_draw), s);
 	g_signal_connect(w, "size-allocate", G_CALLBACK(sample_alloc), s);
+	g_signal_connect_after(w, "realize", G_CALLBACK(sample_realize), NULL);
 	return w;
 }
 
@@ -202,7 +221,7 @@ typedef struct {
 	Face *face;
 	GArray *chars;     /* gunichar */
 	int size, cell, cols, width;
-	guint fit_id;
+	gboolean fit;
 } Rep;
 
 static void rep_measure(GtkWidget *w, Rep *r)
@@ -284,24 +303,30 @@ static gboolean rep_tip(GtkWidget *w, int x, int y, gboolean kb, GtkTooltip *tip
 	return TRUE;
 }
 
-static gboolean rep_fit(gpointer w)
+static void rep_laid_out(GdkFrameClock *clock, GtkWidget *w)     /* (these three as the samples') */
 {
-	Rep *r = g_object_get_data(w, "rep");
-	r->fit_id = 0;
+	(void)clock;
+	Rep *r = g_object_get_data(G_OBJECT(w), "rep");
+	if (!r->fit)
+		return;
+	r->fit = FALSE;
 	rep_measure(w, r);
-	return G_SOURCE_REMOVE;
 }
 
-static void rep_alloc(GtkWidget *w, GdkRectangle *a, Rep *r)     /* (as sample_alloc) */
+static void rep_realize(GtkWidget *w, gpointer u)
 {
-	if (a->width != r->width && !r->fit_id)
-		r->fit_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, rep_fit, w, NULL);
+	(void)u;
+	fit_from(w, G_CALLBACK(rep_laid_out));
+}
+
+static void rep_alloc(GtkWidget *w, GdkRectangle *a, Rep *r)
+{
+	if (a->width != r->width)
+		fit_later(w, &r->fit);
 }
 
 static void rep_free(Rep *r)
 {
-	if (r->fit_id)
-		g_source_remove(r->fit_id);
 	if (r->chars)
 		g_array_unref(r->chars);
 	g_free(r);
@@ -315,6 +340,7 @@ GtkWidget *repertoire_new(void)
 	g_object_set_data_full(G_OBJECT(w), "rep", r, (GDestroyNotify)rep_free);
 	g_signal_connect(w, "draw", G_CALLBACK(rep_draw), r);
 	g_signal_connect(w, "size-allocate", G_CALLBACK(rep_alloc), r);
+	g_signal_connect_after(w, "realize", G_CALLBACK(rep_realize), NULL);
 	g_signal_connect(w, "query-tooltip", G_CALLBACK(rep_tip), r);
 	gtk_widget_set_has_tooltip(w, TRUE);
 	return w;
