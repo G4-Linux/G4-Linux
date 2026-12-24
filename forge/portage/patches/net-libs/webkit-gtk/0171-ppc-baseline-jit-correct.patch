@@ -1,0 +1,461 @@
+JavaScriptCore: on PowerPC, a Baseline JIT that gives the interpreter's results.
+
+The Baseline JIT is still off by default: JSC_useBaselineJIT=true turns it on. JSC_useJIT=false
+(lockdown, Browser's menu) turns off every JIT, this one too. There is no DFG or FTL on PowerPC, so
+nothing is profiled for them.
+
+What was wrong or missing:
+
+- An operation that returns nothing but may throw returned a struct, which this ABI returns in
+  memory through a hidden first argument. It's an enum in r3 now.
+- Typed arrays' elements are little-endian on every machine: byte-reversed loads and stores in the
+  stubs.
+- A 64-bit constant into a floating-point register was not written yet.
+- The inline allocator took the free list's 64-bit numbers by the wrong halves.
+- Without handler ICs nothing filled the structure and offset that the fast paths of get, put and in
+  by name compare, so every access went through its stub.
+- The result of get_from_scope's slow way came back with tag and payload exchanged: wrong values
+  from global variables once the global object was a dictionary.
+- put_by_val's stubs use the metadata table's register as scratch and put it back only when what
+  they call returns. After an exception op_catch went on with what they had left in it. It loads the
+  register again.
+- Stubs that call a native getter or setter by name (RegExp.$1 and others) passed the PropertyName
+  itself. This ABI passes a class by reference, so they pass the address of a copy.
+- A branch reaches 32 MB. A function of 20,000 statements made 46 MB of code and ended the process
+  at an assertion. More than 64 KB of bytecode stays in the interpreter.
+- crossModifyingCodeFence() was a sync only. It has the isync that a second processor needs before
+  it runs code compiled on the first. (From reading the code; no Mac with two processors has run
+  it.)
+- A build with assertions compiles, and its check of a free interval allows this machine's heap
+  blocks of 64 KB. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+index 509f3c3..77b5dac 100644
+--- a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+@@ -1711,6 +1711,71 @@ public:
+         moveImm(imm.m_value, dataTempRegister);
+         move32ToFloat(dataTempRegister, dest);
+     }
++    // Typed arrays keep their elements little-endian on every machine (ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)):
++    // byte-reversed loads and stores. A double goes through the stack in two words. Clobber r0, r11, r12.
++    void load16LittleEndian(BaseIndex address, RegisterID dest)
++    {
++        RegisterID ra, rb;
++        xForm(address, addressTempRegister, ra, rb);
++        m_assembler.lhbrx(dest, ra, rb);
++    }
++    void load16SignedExtendTo32LittleEndian(BaseIndex address, RegisterID dest) { load16LittleEndian(address, dest); m_assembler.extsh(dest, dest); }
++    void load32LittleEndian(BaseIndex address, RegisterID dest)
++    {
++        RegisterID ra, rb;
++        xForm(address, addressTempRegister, ra, rb);
++        m_assembler.lwbrx(dest, ra, rb);
++    }
++    void store16LittleEndian(RegisterID src, BaseIndex address)
++    {
++        RegisterID ra, rb;
++        xForm(address, addressTempRegister, ra, rb);
++        m_assembler.sthbrx(src, ra, rb);
++    }
++    void store32LittleEndian(RegisterID src, BaseIndex address)
++    {
++        RegisterID ra, rb;
++        xForm(address, addressTempRegister, ra, rb);
++        m_assembler.stwbrx(src, ra, rb);
++    }
++    void loadFloatLittleEndian(BaseIndex address, FPRegisterID dest)
++    {
++        load32LittleEndian(address, dataTempRegister);
++        move32ToFloat(dataTempRegister, dest);
++    }
++    void storeFloatLittleEndian(FPRegisterID src, BaseIndex address)
++    {
++        moveFloatTo32(src, dataTempRegister);
++        store32LittleEndian(dataTempRegister, address);
++    }
++    void loadDoubleLittleEndian(BaseIndex address, FPRegisterID dest)
++    {
++        // rA = 0 in an X-form address is the number 0, not r0.
++        constexpr RegisterID zero = PPCRegisters::r0;
++        computeEffectiveAddress(address, addressTempRegister);
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.lwbrx(dataTempRegister, zero, addressTempRegister);
++        m_assembler.addi(addressTempRegister, addressTempRegister, 4);
++        m_assembler.stw(dataTempRegister, stackPointerRegister, 12);
++        m_assembler.lwbrx(dataTempRegister, zero, addressTempRegister);
++        m_assembler.stw(dataTempRegister, stackPointerRegister, 8);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++    void storeDoubleLittleEndian(FPRegisterID src, BaseIndex address)
++    {
++        constexpr RegisterID zero = PPCRegisters::r0;
++        computeEffectiveAddress(address, addressTempRegister);
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        m_assembler.stfd(src, stackPointerRegister, 8);
++        m_assembler.lwz(dataTempRegister, stackPointerRegister, 12);
++        m_assembler.stwbrx(dataTempRegister, zero, addressTempRegister);
++        m_assembler.lwz(dataTempRegister, stackPointerRegister, 8);
++        m_assembler.addi(addressTempRegister, addressTempRegister, 4);
++        m_assembler.stwbrx(dataTempRegister, zero, addressTempRegister);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
++
+     void move32ToDoubleHi(RegisterID src, FPRegisterID dest)
+     {
+         m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
+@@ -1970,7 +2035,17 @@ public:
+     void convertFloat16ToDouble(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
+     void countLeadingZeros64(RegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
+     void move64ToDouble(RegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
+-    void move64ToDouble(TrustedImm64, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
++    void move64ToDouble(TrustedImm64 imm, FPRegisterID dest)
++    {
++        uint64_t value = static_cast<uint64_t>(imm.m_value);
++        m_assembler.stwu(stackPointerRegister, stackPointerRegister, -16);
++        moveImm(static_cast<int32_t>(value >> 32), immTempRegister);
++        m_assembler.stw(immTempRegister, stackPointerRegister, 8);
++        moveImm(static_cast<int32_t>(value), immTempRegister);
++        m_assembler.stw(immTempRegister, stackPointerRegister, 12);
++        m_assembler.lfd(dest, stackPointerRegister, 8);
++        m_assembler.addi(stackPointerRegister, stackPointerRegister, 16);
++    }
+     void moveDoubleTo64(FPRegisterID, RegisterID) { UNREACHABLE_FOR_PLATFORM(); }
+     void moveVector(FPRegisterID, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
+     template<typename A> void loadVector(A, FPRegisterID) { UNREACHABLE_FOR_PLATFORM(); }
+diff --git a/Source/JavaScriptCore/bytecode/InlineAccess.cpp b/Source/JavaScriptCore/bytecode/InlineAccess.cpp
+index b1ce53d..24082a3 100644
+--- a/Source/JavaScriptCore/bytecode/InlineAccess.cpp
++++ b/Source/JavaScriptCore/bytecode/InlineAccess.cpp
+@@ -174,13 +174,20 @@ ALWAYS_INLINE static bool linkCodeInline(const char* name, CCallHelpers& jit, St
+     return false;
+ }
+ 
++// Without handler ICs nobody else fills the slots a data IC's own fast path reads (the structure and the offset, in
++// the StructureStubInfo), so every access went through its stub. The caller fills them once this says true. (G4 Linux)
++ALWAYS_INLINE static bool fastPathReadsSlots(StructureStubInfo& stubInfo, CacheType cacheType)
++{
++    return stubInfo.useDataIC && !Options::useHandlerIC() && stubInfo.preconfiguredCacheType == cacheType;
++}
++
+ bool InlineAccess::generateSelfPropertyAccess(StructureStubInfo& stubInfo, Structure* structure, PropertyOffset offset)
+ {
+     if (!hasConstantIdentifier(stubInfo.accessType))
+         return false;
+ 
+     if (stubInfo.useDataIC)
+-        return false;
++        return fastPathReadsSlots(stubInfo, CacheType::GetByIdSelf);
+ 
+     CCallHelpers jit;
+     
+@@ -237,7 +244,7 @@ bool InlineAccess::canGenerateSelfPropertyReplace(StructureStubInfo& stubInfo, P
+         return false;
+ 
+     if (stubInfo.useDataIC)
+-        return false;
++        return fastPathReadsSlots(stubInfo, CacheType::PutByIdReplace);
+ 
+     if (isInlineOffset(offset))
+         return true;
+@@ -253,7 +260,7 @@ bool InlineAccess::generateSelfPropertyReplace(StructureStubInfo& stubInfo, Stru
+     ASSERT(canGenerateSelfPropertyReplace(stubInfo, offset));
+ 
+     if (stubInfo.useDataIC)
+-        return false;
++        return fastPathReadsSlots(stubInfo, CacheType::PutByIdReplace);
+ 
+     CCallHelpers jit;
+ 
+@@ -379,7 +386,7 @@ bool InlineAccess::generateSelfInAccess(StructureStubInfo& stubInfo, Structure*
+         return false;
+ 
+     if (stubInfo.useDataIC)
+-        return false;
++        return fastPathReadsSlots(stubInfo, CacheType::InByIdSelf);
+ 
+     GPRReg base = stubInfo.m_baseGPR;
+     JSValueRegs value = stubInfo.valueRegs();
+diff --git a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
+index 746b7f6..f014411 100644
+--- a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
++++ b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
+@@ -1280,6 +1280,43 @@ void InlineCacheCompiler::emitDataICJumpNextHandler(CCallHelpers& jit)
+     jit.farJump(CCallHelpers::Address(GPRInfo::handlerGPR, InlineCacheHandler::offsetOfJumpTarget()), JITStubRoutinePtrTag);
+ }
+ 
++// Multi-byte elements of typed arrays are little-endian on every machine with
++// ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS) (see runtime/TypedArrayStorage.h). (G4 Linux)
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++#define TYPED_ARRAY_ELEMENT_ACCESS(name) name##LittleEndian
++#else
++#define TYPED_ARRAY_ELEMENT_ACCESS(name) name
++#endif
++static ALWAYS_INLINE void loadTypedArrayElement16SignedExtendTo32(CCallHelpers& jit, CCallHelpers::BaseIndex address, GPRReg dest) { jit.TYPED_ARRAY_ELEMENT_ACCESS(load16SignedExtendTo32)(address, dest); }
++static ALWAYS_INLINE void loadTypedArrayElement16(CCallHelpers& jit, CCallHelpers::BaseIndex address, GPRReg dest) { jit.TYPED_ARRAY_ELEMENT_ACCESS(load16)(address, dest); }
++static ALWAYS_INLINE void loadTypedArrayElement32(CCallHelpers& jit, CCallHelpers::BaseIndex address, GPRReg dest) { jit.TYPED_ARRAY_ELEMENT_ACCESS(load32)(address, dest); }
++static ALWAYS_INLINE void loadTypedArrayElementFloat(CCallHelpers& jit, CCallHelpers::BaseIndex address, FPRReg dest) { jit.TYPED_ARRAY_ELEMENT_ACCESS(loadFloat)(address, dest); }
++static ALWAYS_INLINE void loadTypedArrayElementDouble(CCallHelpers& jit, CCallHelpers::BaseIndex address, FPRReg dest) { jit.TYPED_ARRAY_ELEMENT_ACCESS(loadDouble)(address, dest); }
++static ALWAYS_INLINE void storeTypedArrayElement16(CCallHelpers& jit, GPRReg src, CCallHelpers::BaseIndex address) { jit.TYPED_ARRAY_ELEMENT_ACCESS(store16)(src, address); }
++static ALWAYS_INLINE void storeTypedArrayElement32(CCallHelpers& jit, GPRReg src, CCallHelpers::BaseIndex address) { jit.TYPED_ARRAY_ELEMENT_ACCESS(store32)(src, address); }
++static ALWAYS_INLINE void storeTypedArrayElementFloat(CCallHelpers& jit, FPRReg src, CCallHelpers::BaseIndex address) { jit.TYPED_ARRAY_ELEMENT_ACCESS(storeFloat)(src, address); }
++static ALWAYS_INLINE void storeTypedArrayElementDouble(CCallHelpers& jit, FPRReg src, CCallHelpers::BaseIndex address) { jit.TYPED_ARRAY_ELEMENT_ACCESS(storeDouble)(src, address); }
++#undef TYPED_ARRAY_ELEMENT_ACCESS
++
++// Between setupArguments() and the call, with the space of makeSpaceOnStackForCCall() on the stack. PowerPC's SysV ABI passes a class by reference, however
++// small: the register has the address of the caller's copy, not the one pointer that a PropertyName is. (G4 Linux)
++// A pointer goes in one register and a value in the next odd one and its neighbour: r3, r5:r6 and r7 for a getter, r3, r5:r6, r7:r8 and r9 for a setter.
++enum class CustomAccessorKind : bool { Getter, Setter };
++template<CustomAccessorKind kind>
++static ALWAYS_INLINE void passPropertyNameByReference(CCallHelpers& jit)
++{
++#if CPU(PPC)
++    static_assert(sizeof(PropertyName) == sizeof(UniquedStringImpl*));
++    static_assert(maxFrameExtentForSlowPathCall >= 3 * sizeof(void*));
++    constexpr GPRReg nameGPR = kind == CustomAccessorKind::Getter ? PPCRegisters::r7 : PPCRegisters::r9;
++    CCallHelpers::Address copy { CCallHelpers::stackPointerRegister, 2 * sizeof(void*) }; // Above the callee's back chain and return address.
++    jit.storePtr(nameGPR, copy);
++    jit.addPtr(CCallHelpers::TrustedImm32(copy.offset), copy.base, nameGPR);
++#else
++    UNUSED_PARAM(jit);
++#endif
++}
++
+ static MacroAssemblerCodeRef<JITThunkPtrTag> getByIdSlowPathCodeGenerator(VM& vm)
+ {
+     CCallHelpers jit;
+@@ -2183,12 +2220,12 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
+                     break;
+                 case 2:
+                     if (JSC::isSigned(type))
+-                        jit.load16SignedExtendTo32(CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesTwo), valueRegs.payloadGPR());
++                        loadTypedArrayElement16SignedExtendTo32(jit, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesTwo), valueRegs.payloadGPR());
+                     else
+-                        jit.load16(CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesTwo), valueRegs.payloadGPR());
++                        loadTypedArrayElement16(jit, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesTwo), valueRegs.payloadGPR());
+                     break;
+                 case 4:
+-                    jit.load32(CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour), valueRegs.payloadGPR());
++                    loadTypedArrayElement32(jit, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour), valueRegs.payloadGPR());
+                     break;
+                 default:
+                     CRASH();
+@@ -2217,11 +2254,11 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
+                     jit.convertFloat16ToDouble(m_scratchFPR, m_scratchFPR);
+                     break;
+                 case 4:
+-                    jit.loadFloat(CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour), m_scratchFPR);
++                    loadTypedArrayElementFloat(jit, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour), m_scratchFPR);
+                     jit.convertFloatToDouble(m_scratchFPR, m_scratchFPR);
+                     break;
+                 case 8: {
+-                    jit.loadDouble(CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesEight), m_scratchFPR);
++                    loadTypedArrayElementDouble(jit, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesEight), m_scratchFPR);
+                     break;
+                 }
+                 default:
+@@ -2688,10 +2725,10 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
+                     jit.store8(valueRegs.payloadGPR(), CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesOne));
+                     break;
+                 case 2:
+-                    jit.store16(valueRegs.payloadGPR(), CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesTwo));
++                    storeTypedArrayElement16(jit, valueRegs.payloadGPR(), CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesTwo));
+                     break;
+                 case 4:
+-                    jit.store32(valueRegs.payloadGPR(), CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour));
++                    storeTypedArrayElement32(jit, valueRegs.payloadGPR(), CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour));
+                     break;
+                 default:
+                     CRASH();
+@@ -2707,10 +2744,10 @@ void InlineCacheCompiler::generateWithGuard(unsigned index, AccessCase& accessCa
+                 break;
+             case 4:
+                 jit.convertDoubleToFloat(m_scratchFPR, m_scratchFPR);
+-                jit.storeFloat(m_scratchFPR, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour));
++                storeTypedArrayElementFloat(jit, m_scratchFPR, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesFour));
+                 break;
+             case 8: {
+-                jit.storeDouble(m_scratchFPR, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesEight));
++                storeTypedArrayElementDouble(jit, m_scratchFPR, CCallHelpers::BaseIndex(scratch2GPR, scratchGPR, CCallHelpers::TimesEight));
+                 break;
+             }
+             default:
+@@ -3280,6 +3317,7 @@ void InlineCacheCompiler::generateAccessCase(unsigned index, AccessCase& accessC
+                     CCallHelpers::TrustedImmPtr(globalObject),
+                     CCallHelpers::CellValue(baseForCustom),
+                     CCallHelpers::TrustedImmPtr(accessCase.uid()));
++                passPropertyNameByReference<CustomAccessorKind::Getter>(jit);
+                 jit.callOperation<CustomAccessorPtrTag>(customAccessor);
+             }
+             jit.setupResults(valueRegs);
+@@ -3298,6 +3336,7 @@ void InlineCacheCompiler::generateAccessCase(unsigned index, AccessCase& accessC
+                     CCallHelpers::CellValue(baseForCustom),
+                     valueRegs,
+                     CCallHelpers::TrustedImmPtr(accessCase.uid()));
++                passPropertyNameByReference<CustomAccessorKind::Setter>(jit);
+                 jit.callOperation<CustomAccessorPtrTag>(customAccessor);
+             }
+         }
+diff --git a/Source/JavaScriptCore/heap/FreeListInlines.h b/Source/JavaScriptCore/heap/FreeListInlines.h
+index f1cd0a4..c321126 100644
+--- a/Source/JavaScriptCore/heap/FreeListInlines.h
++++ b/Source/JavaScriptCore/heap/FreeListInlines.h
+@@ -60,7 +60,7 @@ void FreeList::forEach(const Func& func) const
+     FreeCell* cell = nextInterval();
+     char* intervalStart = m_intervalStart;
+     char* intervalEnd = m_intervalEnd;
+-    ASSERT(intervalEnd - intervalStart < (ptrdiff_t)(16 * KB));
++    ASSERT(intervalEnd - intervalStart < (ptrdiff_t)(std::max(16 * KB, CeilingOnPageSize))); // MarkedBlock::blockSize (G4 Linux)
+ 
+     while (true) {
+         for (; intervalStart < intervalEnd; intervalStart += m_cellSize)
+diff --git a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp b/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
+index 3b49bbc..8f2d3a0 100644
+--- a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
++++ b/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
+@@ -1017,17 +1017,24 @@ void AssemblyHelpers::emitAllocateWithNonNullAllocator(GPRReg resultGPR, const J
+     storePtr(scratchGPR, Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfIntervalStart()));
+     done = jump();
+ 
++    // The halves of a 64-bit number in memory. (G4 Linux)
++#if CPU(BIG_ENDIAN)
++    constexpr ptrdiff_t lowerWord = 4, upperWord = 0;
++#else
++    constexpr ptrdiff_t lowerWord = 0, upperWord = 4;
++#endif
++
+     // Get next interval (slower path)
+     popPath.link(this);
+     loadPtr(Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfNextInterval()), resultGPR);
+     zeroPath = branchTestPtr(ResultCondition::NonZero, resultGPR, TrustedImm32(1));
+-    load32(Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfSecret()), scratchGPR);
+-    xor32(Address(resultGPR, FreeCell::offsetOfScrambledBits()), scratchGPR); // Lower 32 bits -> offset to next interval
++    load32(Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfSecret() + lowerWord), scratchGPR);
++    xor32(Address(resultGPR, FreeCell::offsetOfScrambledBits() + lowerWord), scratchGPR); // Lower 32 bits -> offset to next interval
+     loadPtr(Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfNextInterval()), dataTempRegister);
+     addPtr(scratchGPR, dataTempRegister);
+     storePtr(dataTempRegister, Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfNextInterval()));
+-    load32(Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfSecret() + 4), scratchGPR);
+-    xor32(Address(resultGPR, FreeCell::offsetOfScrambledBits() + 4), scratchGPR); // Upper 32 bits -> size of interval
++    load32(Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfSecret() + upperWord), scratchGPR);
++    xor32(Address(resultGPR, FreeCell::offsetOfScrambledBits() + upperWord), scratchGPR); // Upper 32 bits -> size of interval
+     addPtr(resultGPR, scratchGPR);
+     storePtr(scratchGPR, Address(allocatorGPR, LocalAllocator::offsetOfFreeList() + FreeList::offsetOfIntervalEnd()));
+     jump(bumpLabel);
+diff --git a/Source/JavaScriptCore/jit/JITOpcodes.cpp b/Source/JavaScriptCore/jit/JITOpcodes.cpp
+index 1e4afb0..96f6bf1 100644
+--- a/Source/JavaScriptCore/jit/JITOpcodes.cpp
++++ b/Source/JavaScriptCore/jit/JITOpcodes.cpp
+@@ -1209,10 +1209,16 @@ void JIT::emit_op_catch(const JSInstruction* currentInstruction)
+     // we updated the exception handlers to point here). Because the LLInt uses a different value
+     // inside GPRInfo::jitDataRegister, the callee saves we restore above may not contain the correct register.
+     // So we replenish it here.
++#if CPU(PPC)
++    // The metadata table's register too: put_by_val's stubs have no other scratch register, and put it back only when what they call returns.
++    // An exception thrown there finds what they left in it. (G4 Linux)
++    emitMaterializeMetadataAndConstantPoolRegisters();
++#else
+     {
+         loadPtr(addressFor(CallFrameSlot::codeBlock), regT0);
+         loadPtr(Address(regT0, CodeBlock::offsetOfJITData()), GPRInfo::jitDataRegister);
+     }
++#endif
+ 
+     callOperationNoExceptionCheck(operationRetrieveAndClearExceptionIfCatchable, TrustedImmPtr(&vm()));
+     Jump isCatchableException = branchTest32(NonZero, returnValueGPR);
+diff --git a/Source/JavaScriptCore/jit/JITPropertyAccess.cpp b/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
+index 0a48a99..7b6917e 100644
+--- a/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
++++ b/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
+@@ -1549,6 +1549,8 @@ MacroAssemblerCodeRef<JITThunkPtrTag> JIT::slow_op_get_from_scopeGenerator(VM& v
+     jit.subPtr(TrustedImmPtr(16), stackPointerRegister);
+     jit.storePtr(metadataGPR, Address(stackPointerRegister));
+ 
++    // No setupArguments() here, which is what else tells the order of the result's two words. (G4 Linux)
++    jit.markResultWordsForNextCall<decltype(operationGetFromScope)>();
+     jit.callOperation<OperationPtrTag>(operationGetFromScope);
+     Jump exceptionCheck = jit.emitNonPatchableExceptionCheck(vm);
+ 
+diff --git a/Source/JavaScriptCore/jit/OperationResult.h b/Source/JavaScriptCore/jit/OperationResult.h
+index 881ec98..010e80e 100644
+--- a/Source/JavaScriptCore/jit/OperationResult.h
++++ b/Source/JavaScriptCore/jit/OperationResult.h
+@@ -162,9 +162,16 @@ ALWAYS_INLINE T makeOperationResult(Scope& scope, T result)
+ 
+ enum class ExceptionOperationResultTag : uint64_t { };
+ 
++#if CPU(PPC)
++// GCC on 32-bit PowerPC Linux returns every struct in memory, whatever its size, through a pointer
++// passed in r3: all the operation's arguments would be one register further on than the JIT puts
++// them. An enum comes back in r3, where the JIT looks for the exception. (G4 Linux)
++enum class ExceptionOperationResultVoid : uint32_t { };
++#else
+ struct ExceptionOperationResultVoid {
+     Exception* exception;
+ };
++#endif
+ 
+ template<typename T>
+ using ExceptionOperationResult = std::conditional_t<(std::is_same_v<T, void>), ExceptionOperationResultVoid, ExceptionOperationResultTag>;
+@@ -247,7 +254,11 @@ template<>
+ struct ExceptionOperationImplicitResult<void> {
+     ALWAYS_INLINE operator ExceptionOperationResultVoid()
+     {
++#if CPU(PPC)
++        return std::bit_cast<ExceptionOperationResultVoid>(exception);
++#else
+         return { exception };
++#endif
+     }
+ 
+     Exception* exception;
+diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+index 47f156b..b3f4940 100644
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -367,6 +367,14 @@ static inline bool shouldJIT(CodeBlock* codeBlock)
+         || !ensureGlobalJITAllowlist().contains(codeBlock))
+         return false;
+ 
++#if CPU(PPC)
++    // A branch reaches 32 MB, and all the memory for machine code isn't larger. A bytecode's machine code can be more than a hundred times its size, so what's
++    // larger than this stays in the interpreter: tables of data in global code, mostly, which run once. (G4 Linux)
++    constexpr size_t maximumInstructionsSize = 64 * KB;
++    if (codeBlock->instructionsSize() > maximumInstructionsSize)
++        return false;
++#endif
++
+     return Options::useBaselineJIT();
+ }
+ 
+diff --git a/Source/JavaScriptCore/yarr/YarrJIT.cpp b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+index e214ded..aaeda5f 100644
+--- a/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -5137,7 +5137,7 @@ class YarrGenerator final : public YarrJITInfo {
+             m_jit.subPtr(GPRInfo::callFrameRegister, CCallHelpers::TrustedImm32(stackSizeForCalleeSaves), MacroAssembler::linkRegister);
+             m_jit.move(MacroAssembler::linkRegister, MacroAssembler::stackPointerRegister);
+ #else
+-            ASSERT(!m_calleeSaves.find(MacroAssembler::regT0));
++            ASSERT(!m_calleeSaves.find(m_regs.regT0));
+             m_jit.subPtr(GPRInfo::callFrameRegister, CCallHelpers::TrustedImm32(stackSizeForCalleeSaves), m_regs.regT0);
+             m_jit.move(m_regs.regT0, MacroAssembler::stackPointerRegister);
+ #endif
+diff --git a/Source/WTF/wtf/Atomics.h b/Source/WTF/wtf/Atomics.h
+index 0eef9b8..5501254 100644
+--- a/Source/WTF/wtf/Atomics.h
++++ b/Source/WTF/wtf/Atomics.h
+@@ -303,7 +303,12 @@ inline void loadLoadFence() { std::atomic_thread_fence(std::memory_order_seq_cst
+ inline void loadStoreFence() { std::atomic_thread_fence(std::memory_order_seq_cst); }
+ inline void storeLoadFence() { std::atomic_thread_fence(std::memory_order_seq_cst); }
+ inline void storeStoreFence() { std::atomic_thread_fence(std::memory_order_seq_cst); }
++#if CPU(PPC)
++// Code that another processor wrote and flushed: what this one has fetched ahead is thrown away. (G4 Linux)
++inline void crossModifyingCodeFence() { asm volatile("sync\n\tisync" ::: "memory"); }
++#else
+ inline void crossModifyingCodeFence() { std::atomic_thread_fence(std::memory_order_seq_cst); } // Probably not strong enough.
++#endif
+ 
+ #endif
+ 

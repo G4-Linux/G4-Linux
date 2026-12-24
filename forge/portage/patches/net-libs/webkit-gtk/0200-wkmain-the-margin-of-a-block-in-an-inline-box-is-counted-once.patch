@@ -1,0 +1,59 @@
+The margin of a block inside an inline box is neither counted twice nor lost when only a part is laid out again (from WebKit).
+From: Alan Baradlay, 5 and 7 August 2026, reviewed by Antti Koivisto: WebKit's changes defc6ff688dd, "Margin after a block level box on a line is
+lost on relayout", https://bugs.webkit.org/show_bug.cgi?id=321091, and 428fd736695d, "A block level box's margin after is counted
+twice when only that box needs layout", https://bugs.webkit.org/show_bug.cgi?id=321236.
+In 2.52 a block inside an inline box (<span><div>, a card inside a link) is laid out as part of the inline box's lines. Two shortcuts
+for laying out only what changed forgot the margin between such a block and the line beside it:
+- If only something inside the block had changed, the block's margin was given to the container as well, once more: what follows moved down.
+- If the change began in a line after the block, as when a page is laid out while it still arrives, the margin was left out: what follows moved up.
+Which pages show it hangs on how often a page is laid out, so anything that lays out less can bring it out: 0197 to 0199 do.
+As WebKit has it, for 2.52.6 unaltered. WebKit's four layout tests aren't in the patch.
+
+--- a/Source/WebCore/layout/formattingContexts/inline/invalidation/InlineInvalidation.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/invalidation/InlineInvalidation.cpp
+@@ -434,6 +434,18 @@ bool InlineInvalidation::updateInlineDamage(const InvalidatedLine& invalidatedLi
+         return false;
+     }
+ 
++    auto precedingLineHasBlockLevelBox = [&] {
++        for (size_t index = 0; index < invalidatedLine.index; ++index) {
++            if (m_displayContent.lines[index].hasBlockLevelBox())
++                return true;
++        }
++        return false;
++    };
++    if (precedingLineHasBlockLevelBox()) {
++        m_inlineDamage.resetLayoutPosition();
++        return false;
++    }
++
+     auto partialContentTop = LayoutUnit { invalidatedLine.index ? m_displayContent.lines[invalidatedLine.index - 1].lineBoxLogicalRect().maxY() : 0 } + pageTopAdjustment;
+ 
+     auto layoutStartPosition = InlineDamage::LayoutPosition {
+--- a/Source/WebCore/rendering/RenderBlockFlow.cpp
++++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
+@@ -3961,9 +3961,22 @@ bool RenderBlockFlow::layoutSimpleBlockContentInInline(MarginInfo& marginInfo)
+     for (auto walker = InlineWalker(*this); !walker.atEnd(); walker.advance()) {
+         ASSERT(!walker.current()->selfNeedsLayout());
+ 
+-        auto* blockRenderer = dynamicDowncast<RenderBox>(*walker.current());
+-        if (!blockRenderer || !blockRenderer->isBlockLevelBox())
++        CheckedRef renderer = *walker.current();
++        CheckedPtr blockRenderer = dynamicDowncast<RenderBox>(renderer.get());
++        if (!blockRenderer || !blockRenderer->isBlockLevelBox()) {
++            // The line this content sits on consumes the margin after of the preceding block level box as the
++            // spacing before the line, so nothing is left to collapse with the container's margin after.
++            auto isContentfulInline = [&] {
++                if (CheckedPtr text = dynamicDowncast<RenderText>(renderer.get()))
++                    return text->hasRenderedText();
++                return !is<RenderInline>(renderer.get()) && !renderer->isFloatingOrOutOfFlowPositioned();
++            };
++            if (isContentfulInline()) {
++                marginInfo.setMargin({ }, { });
++                marginInfo.setAtBeforeSideOfBlock(false);
++            }
+             continue;
++        }
+ 
+         auto logicalHeight = blockRenderer->logicalHeight();
+         auto isEligibleForBlockOnlyLayout = [&] {

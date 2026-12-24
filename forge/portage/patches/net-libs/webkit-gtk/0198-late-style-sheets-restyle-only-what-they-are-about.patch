@@ -1,0 +1,182 @@
+A style sheet that arrives late with @supports or @keyframes in it doesn't restyle the whole page.
+G4 Linux, December 2026; WebKit's main branch of 25 December 2026 has nothing like it.
+When a page adds a style sheet, WebKit looks which elements its rules can be about and restyles only those. It did that
+for sheets of plain rules and @media only; with anything else in the sheet every element of the page was styled again.
+Scripts of large sites add small sheets all the time while the page loads, and many of those have @supports or
+@keyframes in them.
+@supports: its condition can't change, and if it holds, the rules in it count like any others. If one of those can't
+be judged (@layer, @container, @property, @font-face and so on), the whole page is styled again, as before.
+@keyframes: they matter to an element that has asked for an animation of that name and found none; WebKit keeps those
+names with the element. Such elements are styled again, in the document and in its shadow trees, which see the
+document's @keyframes too. An animation that runs already with an earlier rule of the name was and is told by
+Document::keyframesRuleDidChange(). A shadow tree's own sheet with @keyframes restyles that tree and its host, as before.
+
+--- a/Source/WebCore/style/StyleInvalidator.cpp
++++ b/Source/WebCore/style/StyleInvalidator.cpp
+@@ -26,11 +26,13 @@
+ #include "config.h"
+ #include "StyleInvalidator.h"
+ 
++#include "CSSKeyframesRule.h"
+ #include "Document.h"
+ #include "ElementChildIteratorInlines.h"
+ #include "ElementRareData.h"
+ #include "ElementRuleCollector.h"
+ #include "HTMLSlotElement.h"
++#include "KeyframeEffectStack.h"
+ #include "RuleSetBuilder.h"
+ #include "SelectorMatchingState.h"
+ #include "ShadowRoot.h"
+@@ -46,19 +48,30 @@
+ namespace WebCore {
+ namespace Style {
+ 
+-static bool shouldDirtyAllStyle(const Vector<Ref<StyleRuleBase>>& rules)
++static bool shouldDirtyAllStyle(const Vector<Ref<StyleRuleBase>>& rules, HashSet<AtomString>& keyframesNames)
+ {
+     for (auto& rule : rules) {
+         if (RefPtr styleRuleMedia = dynamicDowncast<StyleRuleMedia>(rule.get())) {
+-            if (shouldDirtyAllStyle(styleRuleMedia->childRules()))
++            if (shouldDirtyAllStyle(styleRuleMedia->childRules(), keyframesNames))
++                return true;
++            continue;
++        }
++        if (RefPtr styleRuleSupports = dynamicDowncast<StyleRuleSupports>(rule.get())) {
++            // The condition can't change. RuleSetBuilder looks at it too.
++            if (styleRuleSupports->conditionIsSupported() && shouldDirtyAllStyle(styleRuleSupports->childRules(), keyframesNames))
+                 return true;
+             continue;
+         }
+         if (RefPtr styleRuleWithNesting = dynamicDowncast<StyleRuleWithNesting>(rule.get())) {
+-            if (shouldDirtyAllStyle(styleRuleWithNesting->nestedRules()))
++            if (shouldDirtyAllStyle(styleRuleWithNesting->nestedRules(), keyframesNames))
+                 return true;
+             continue;
+         }
++        if (RefPtr keyframesRule = dynamicDowncast<StyleRuleKeyframes>(rule.get())) {
++            // Only elements with an animation of this name have to do with it.
++            keyframesNames.add(keyframesRule->name());
++            continue;
++        }
+         // FIXME: At least font faces don't need full recalc in all cases.
+         if (!is<StyleRule>(rule))
+             return true;
+@@ -66,23 +79,23 @@ static bool shouldDirtyAllStyle(const Vector<Ref<StyleRuleBase>>& rules)
+     return false;
+ }
+ 
+-static bool shouldDirtyAllStyle(const StyleSheetContents& sheet)
++static bool shouldDirtyAllStyle(const StyleSheetContents& sheet, HashSet<AtomString>& keyframesNames)
+ {
+     for (auto& import : sheet.importRules()) {
+         if (!import->styleSheet())
+             continue;
+-        if (shouldDirtyAllStyle(*import->styleSheet()))
++        if (shouldDirtyAllStyle(*import->styleSheet(), keyframesNames))
+             return true;
+     }
+-    if (shouldDirtyAllStyle(sheet.childRules()))
++    if (shouldDirtyAllStyle(sheet.childRules(), keyframesNames))
+         return true;
+     return false;
+ }
+ 
+-static bool shouldDirtyAllStyle(const Vector<Ref<StyleSheetContents>>& sheets)
++static bool shouldDirtyAllStyle(const Vector<Ref<StyleSheetContents>>& sheets, HashSet<AtomString>& keyframesNames)
+ {
+     for (auto& sheet : sheets) {
+-        if (shouldDirtyAllStyle(sheet))
++        if (shouldDirtyAllStyle(sheet, keyframesNames))
+             return true;
+     }
+     return false;
+@@ -91,8 +104,8 @@ static bool shouldDirtyAllStyle(const Vector<Ref<StyleSheetContents>>& sheets)
+ Invalidator::Invalidator(const Vector<Ref<StyleSheetContents>>& sheets, const MQ::MediaQueryEvaluator& mediaQueryEvaluator)
+     : m_ownedRuleSet(RuleSet::create())
+     , m_ruleSets({ { m_ownedRuleSet } })
+-    , m_dirtiesAllStyle(shouldDirtyAllStyle(sheets))
+ {
++    m_dirtiesAllStyle = shouldDirtyAllStyle(sheets, m_keyframesNames);
+     if (m_dirtiesAllStyle)
+         return;
+ 
+@@ -242,13 +255,52 @@ void Invalidator::invalidateStyle(Scope& scope)
+     }
+ 
+     if (RefPtr shadowRoot = scope.shadowRoot()) {
++        if (!m_keyframesNames.isEmpty()) {
++            // The host and slotted elements can use the names as well.
++            invalidateAllStyle(scope);
++            return;
++        }
+         invalidateStyle(*shadowRoot);
+         return;
+     }
+ 
++    if (!m_keyframesNames.isEmpty()) {
++        Ref document = scope.document();
++        invalidateStyleWithKeyframesNames(document);
++        // An animation in a shadow tree finds the document's @keyframes too.
++        for (Ref shadowRoot : document->inDocumentShadowRoots())
++            invalidateStyleWithKeyframesNames(shadowRoot);
++    }
++
+     invalidateStyle(scope.document());
+ }
+ 
++// New @keyframes matter to an animation that waits for its name: Styleable::updateCSSAnimations() keeps those names. One that runs with the keyframes of an earlier rule isn't looked for here, because
++// Document::keyframesRuleDidChange() has invalidated its element when the resolver got the new rule.
++void Invalidator::invalidateStyleWithKeyframesNames(ContainerNode& root)
++{
++    auto isAffected = [&](Element& element, const std::optional<PseudoElementIdentifier>& pseudoElementIdentifier) {
++        auto* keyframeEffectStack = element.keyframeEffectStack(pseudoElementIdentifier);
++        return keyframeEffectStack && keyframeEffectStack->hasInvalidCSSAnimationNames() && std::ranges::any_of(m_keyframesNames, [&](auto& name) {
++            return keyframeEffectStack->containsInvalidCSSAnimationName(name);
++        });
++    };
++
++    for (Ref element : descendantsOfType<Element>(root)) {
++        if (!element->mayHaveKeyframeEffects())
++            continue;
++        // The pseudo-elements of a view transition have names of their own, and all belong to the root element.
++        bool affected = isAffected(element, std::nullopt) || (element.ptr() == element->document().documentElement() && element->document().hasViewTransitionPseudoElementTree());
++        for (auto type : allPublicPseudoElementTypes) {
++            if (affected)
++                break;
++            affected = isAffected(element, PseudoElementIdentifier { type });
++        }
++        if (affected)
++            element->invalidateStyleInternal();
++    }
++}
++
+ void Invalidator::invalidateStyle(ShadowRoot& shadowRoot)
+ {
+     ASSERT(!m_dirtiesAllStyle);
+--- a/Source/WebCore/style/StyleInvalidator.h
++++ b/Source/WebCore/style/StyleInvalidator.h
+@@ -29,6 +29,7 @@
+ #include "RuleSet.h"
+ #include <wtf/Forward.h>
+ #include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
+ 
+ namespace WebCore {
+ 
+@@ -79,6 +80,7 @@ private:
+     void invalidateInShadowTreeIfNeeded(Element&);
+     void invalidateUserAgentParts(ShadowRoot&);
+     void invalidateStyleWithMatchElement(Element&, MatchElement);
++    void invalidateStyleWithKeyframesNames(ContainerNode&);
+ 
+     struct RuleInformation {
+         bool hasSlottedPseudoElementRules { false };
+@@ -95,6 +97,8 @@ private:
+ 
+     RuleInformation m_ruleInformation;
+ 
++    HashSet<AtomString> m_keyframesNames;
++
+     bool m_dirtiesAllStyle { false };
+ };
+ 

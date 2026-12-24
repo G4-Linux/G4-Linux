@@ -1,0 +1,35 @@
+A WebP picture that arrives in parts comes out right (G4 Linux).
+A picture is painted as far as it has arrived, and decoded again from its beginning when more of it is here.
+Two things went wrong for WebP pictures with transparency, for good, also once all of it had arrived:
+While only the transparency had come the size of the frame wasn't known, WebKit had libwebp decode into no
+bytes at all, and took its answer for a broken picture: it stayed blank. Now that means "not yet".
+And each time the frame was blended over what had been decoded of it before, so everything half transparent
+came out too dense. Now it starts anew, in new memory, as the part before may still be being painted.
+The code is the same in WebKit's main branch of 24 December 2026.
+
+--- a/Source/WebCore/platform/image-decoders/webp/WEBPImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/webp/WEBPImageDecoder.cpp
+@@ -169,6 +169,13 @@ void WEBPImageDecoder::decodeFrame(size_
+     if (!webpFrameAtIndex(demuxer, frameIndex, &webpFrame))
+         return;
+ 
++    // While no more than a frame's transparency has arrived, its size isn't known. There is nothing to decode yet, and nothing wrong with the picture.
++    if (webpFrame.width <= 0 || webpFrame.height <= 0) {
++        if (isAllDataReceived())
++            setFailed();
++        return;
++    }
++
+     const uint8_t* dataBytes = reinterpret_cast<const uint8_t*>(webpFrame.fragment.bytes);
+     size_t dataSize = webpFrame.fragment.size;
+     bool blend = webpFrame.blend_method == WEBP_MUX_BLEND ? true : false;
+@@ -179,7 +186,8 @@ void WEBPImageDecoder::decodeFrame(size_
+     buffer.setDisposalMethod(webpFrame.dispose_method == WEBP_MUX_DISPOSE_BACKGROUND ? ScalableImageDecoderFrame::DisposalMethod::RestoreToBackground : ScalableImageDecoderFrame::DisposalMethod::DoNotDispose);
+     ASSERT(!buffer.isComplete());
+ 
+-    if (buffer.isInvalid() && !initFrameBuffer(frameIndex, &webpFrame)) {
++    // A frame that has been decoded in part before starts anew, not on top of that part: it would be blended with itself. And in new memory: that part may be being painted.
++    if (!initFrameBuffer(frameIndex, &webpFrame)) {
+         setFailed();
+         return;
+     }

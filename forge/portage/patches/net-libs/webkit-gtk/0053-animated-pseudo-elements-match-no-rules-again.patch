@@ -1,0 +1,110 @@
+An animated ::before or ::after doesn't match the page's rules again for every picture (G4 Linux).
+When only an animation has moved on, WebKit takes the style from before the animation, which it keeps,
+and applies the animation to it. But it keeps none for an element whose ::before or ::after is
+animated and which isn't animated itself, and it never looks for the pseudo-element's own: both were
+matched against all rules of the page, for every picture. Spinners and shimmering placeholders are
+made that way. Now the element's style in use is taken, and the one kept for the pseudo-element, unless
+something about the element changed that they inherit.
+WEBKIT_MATCH_RULES_FOR_ANIMATIONS=1 turns it off.
+
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -73,6 +73,8 @@
+ #include "ViewTransition.h"
+ #include "WebAnimationTypes.h"
+ #include "WebAnimationUtilities.h"
++#include <cstdlib>
++#include <cstring>
+ #include <ranges>
+ 
+ namespace WebCore {
+@@ -149,6 +151,28 @@ void TreeResolver::popScope()
+     return m_scopeStack.removeLast();
+ }
+ 
++// G4 Linux: when only an animation has moved on, the rules that match are the same as before, and so is the style without the animation.
++// WebKit keeps that style for an element that is animated itself. But where the animation is on ::before or ::after, as spinners and
++// shimmering placeholders have it, both the element and each of its pseudo-elements were matched against all of the page's rules again, for
++// every picture: most of the work of such an animation. This is the style that was kept, or the one in use if there's no animation in it;
++// none if neither will do.
++// WEBKIT_MATCH_RULES_FOR_ANIMATIONS=1 turns this off.
++static std::unique_ptr<RenderStyle> styleWithoutAnimations(const Styleable& styleable, const RenderStyle* existingStyle)
++{
++    static const bool leftOut = [] {
++        const char* matchRules = getenv("WEBKIT_MATCH_RULES_FOR_ANIMATIONS");
++        return matchRules && !strcmp(matchRules, "1");
++    }();
++    if (leftOut)
++        return nullptr;
++
++    if (auto* lastStyleChangeEventStyle = styleable.lastStyleChangeEventStyle())
++        return styleable.hasPropertiesOverridenAfterAnimation() ? nullptr : RenderStyle::clonePtr(*lastStyleChangeEventStyle);
++    if (!existingStyle || styleable.hasKeyframeEffects())
++        return nullptr;
++    return RenderStyle::clonePtr(*existingStyle);
++}
++
+ // Takes an old style (from previous style resolution) and new style (from current
+ // style resolution), determine if the last successful position option should be
+ // invalidated. This follows the criterias in the spec:
+@@ -175,6 +199,11 @@ ResolvedStyle TreeResolver::styleForStyleable(const Styleable& styleable, Resolu
+ 
+     Ref element = styleable.element;
+ 
++    if (resolutionType == ResolutionType::AnimationOnly && !element->hasCustomStyleResolveCallbacks()) {
++        if (auto style = styleWithoutAnimations(styleable, existingStyle))
++            return { WTF::move(style) };
++    }
++
+     if (auto optionStyle = tryChoosePositionOption(styleable, resolutionContext))
+         return WTF::move(*optionStyle);
+ 
+@@ -377,9 +406,14 @@ auto TreeResolver::resolveElement(Element& element, const RenderStyle* existingS
+         }
+     }
+ 
++    // The element's own animation may have changed what its pseudo-elements inherit.
++    bool onlyAnimationsChanged = resolutionType == ResolutionType::AnimationOnly && !(update.changes - Change::NonInherited);
++    bool elementChanged = !update.changes.isEmpty();
++
+     auto resolveAndAddPseudoElementStyle = [&](const PseudoElementIdentifier& pseudoElementIdentifier) {
+         const RenderStyle* existingPseudoStyle = existingStyle ? existingStyle->getCachedPseudoStyle(pseudoElementIdentifier) : nullptr;
+-        auto pseudoElementUpdate = resolvePseudoElement(element, pseudoElementIdentifier, update, parent().isInDisplayNoneTree, existingPseudoStyle);
++        auto canReuseStyle = onlyAnimationsChanged && existingPseudoStyle && (!elementChanged || !existingPseudoStyle->hasExplicitlyInheritedProperties()) ? CanReuseStyle::Yes : CanReuseStyle::No;
++        auto pseudoElementUpdate = resolvePseudoElement(element, pseudoElementIdentifier, update, parent().isInDisplayNoneTree, existingPseudoStyle, canReuseStyle);
+ 
+         auto pseudoElementChanges = [&]() -> OptionSet<Change> {
+             if (pseudoElementUpdate) {
+@@ -443,7 +477,7 @@ auto TreeResolver::resolveElement(Element& element, const RenderStyle* existingS
+     return { WTF::move(update), descendantsToResolve };
+ }
+ 
+-std::optional<ElementUpdate> TreeResolver::resolvePseudoElement(Element& element, const PseudoElementIdentifier& pseudoElementIdentifier, const ElementUpdate& elementUpdate, IsInDisplayNoneTree isInDisplayNoneTree, const RenderStyle* existingStyle)
++std::optional<ElementUpdate> TreeResolver::resolvePseudoElement(Element& element, const PseudoElementIdentifier& pseudoElementIdentifier, const ElementUpdate& elementUpdate, IsInDisplayNoneTree isInDisplayNoneTree, const RenderStyle* existingStyle, CanReuseStyle canReuseStyle)
+ {
+     if (elementUpdate.style->display() == DisplayType::None)
+         return { };
+@@ -502,6 +536,11 @@ std::optional<ElementUpdate> TreeResolver::resolvePseudoElement(Element& element
+         if (pseudoSupportsPositionTry)
+             resolvedStyle = tryChoosePositionOption(styleable, resolutionContext);
+ 
++        if (!resolvedStyle && canReuseStyle == CanReuseStyle::Yes && (pseudoElementIdentifier.type == PseudoElementType::Before || pseudoElementIdentifier.type == PseudoElementType::After)) {
++            if (auto style = styleWithoutAnimations(styleable, existingStyle))
++                resolvedStyle = ResolvedStyle { WTF::move(style) };
++        }
++
+         if (!resolvedStyle) {
+             resolvedStyle = scope().resolver->styleForPseudoElement(element, pseudoElementIdentifier, resolutionContext);
+ 
+--- a/Source/WebCore/style/StyleTreeResolver.h
++++ b/Source/WebCore/style/StyleTreeResolver.h
+@@ -102,7 +102,8 @@ private:
+ 
+     HashSet<AnimatableCSSProperty> applyCascadeAfterAnimation(RenderStyle&, const HashSet<AnimatableCSSProperty>&, bool isTransition, const MatchResult&, const Element&, const ResolutionContext&);
+ 
+-    std::optional<ElementUpdate> resolvePseudoElement(Element&, const PseudoElementIdentifier&, const ElementUpdate&, IsInDisplayNoneTree, const RenderStyle*);
++    enum class CanReuseStyle : bool { No, Yes };
++    std::optional<ElementUpdate> resolvePseudoElement(Element&, const PseudoElementIdentifier&, const ElementUpdate&, IsInDisplayNoneTree, const RenderStyle*, CanReuseStyle);
+     std::optional<ElementUpdate> resolveAncestorPseudoElement(Element&, const PseudoElementIdentifier&, const ElementUpdate&);
+     std::optional<ResolvedStyle> resolveAncestorFirstLinePseudoElement(Element&, const ElementUpdate&);
+     std::optional<ResolvedStyle> resolveAncestorFirstLetterPseudoElement(Element&, const ElementUpdate&, ResolutionContext&);

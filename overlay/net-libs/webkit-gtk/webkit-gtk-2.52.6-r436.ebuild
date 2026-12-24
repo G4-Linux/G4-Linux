@@ -6,8 +6,12 @@
 # (0167 to 0170). r431 is r430 with 0051: a scroll step paints its strip again, not half the page. r432 is r431 with 0178: the script
 # cache's files belong to the site they were made on. r433 is r432 with 0180 to 0185 (cookies, dragged addresses, replace() without
 # memory, elliptic curve keys) and 0190 to 0194 (regular expressions that gave a wrong answer). r434 is r433 with 0187 and 0188: a page kept
-# in the disk cache is checked at its own server, after a redirect too, and the disk cache is emptied once. What each patch is:
-# forge/portage/patches/net-libs/webkit-gtk/README.
+# in the disk cache is checked at its own server, after a redirect too, and the disk cache is emptied once. r435 is
+# r434 with a Baseline JIT for PowerPC (0171, 0172, 0174 to 0176 and 0196; off unless JSC_useBaselineJIT=true asks for it), a quicker writing
+# of the script cache (0177), less work for what moves, scrolls or can't be seen (0052 to 0060), and 0186. r436 is r435 with 0197
+# (no styles for ::before and ::after that no rule gives any content), 0198 (a late style sheet with @supports or @keyframes
+# restyles what it is about, not the page), 0199 (text in an SVG drawing no longer empties the table of fonts)
+# and 0200 (the margin of a block in an inline box is neither lost nor counted twice). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"

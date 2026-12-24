@@ -1,0 +1,65 @@
+JavaScriptCore: the bytecode cache finds a pointer's page by its address.
+
+Writing a script's bytecode for the cache asks for every pointer in which of the encoder's 4 KB
+pages it lies, and went through all of them from the first: the work grew with the square of the
+script's size. On a page with 1.7 MB of scripts that was a third of the writing's work, counted in
+an emulator, and the writing is done on the page's main thread.
+
+The pages' starts are kept sorted by address now, and looked up by halves after the page in use has
+been tried. The cache that is written is the same. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/runtime/CachedTypes.cpp b/Source/JavaScriptCore/runtime/CachedTypes.cpp
+index 8d8e74d..186d0ee 100644
+--- a/Source/JavaScriptCore/runtime/CachedTypes.cpp
++++ b/Source/JavaScriptCore/runtime/CachedTypes.cpp
+@@ -127,14 +127,16 @@ public:
+     ptrdiff_t offsetOf(const void* address)
+     {
+         ptrdiff_t offset;
+-        ptrdiff_t baseOffset = 0;
+-        for (const auto& page : m_pages) {
+-            if (page.getOffset(address, offset))
+-                return baseOffset + offset;
+-            baseOffset += page.size();
+-        }
+-        RELEASE_ASSERT_NOT_REACHED();
+-        return 0;
++        if (m_currentPage->getOffset(address, offset))
++            return m_baseOffset + offset;
++        // The last page that begins at or before the address. (Going through all pages from the first one was a third of the work of writing a big script's cache.)
++        auto start = std::upper_bound(m_pageStarts.begin(), m_pageStarts.end(), address, [](const void* address, const PageStart& page) {
++            return address < page.address;
++        });
++        RELEASE_ASSERT(start != m_pageStarts.begin());
++        --start;
++        RELEASE_ASSERT(m_pages[start->index].getOffset(address, offset));
++        return start->baseOffset + offset;
+     }
+ 
+     void cachePtr(const void* ptr, ptrdiff_t offset)
+@@ -273,13 +275,25 @@ private:
+             size = roundUpToMultipleOf(minPageSize, size);
+         m_pages.append(Page { size });
+         m_currentPage = &m_pages.last();
++        PageStart start { m_currentPage->buffer(), m_baseOffset, m_pages.size() - 1 };
++        auto next = std::upper_bound(m_pageStarts.begin(), m_pageStarts.end(), start, [](const PageStart& a, const PageStart& b) {
++            return a.address < b.address;
++        });
++        m_pageStarts.insert(next - m_pageStarts.begin(), start);
+     }
+ 
++    struct PageStart {
++        const void* address;
++        ptrdiff_t baseOffset;
++        size_t index;
++    };
++
+     VM& m_vm;
+     FileSystem::FileHandle& m_fileHandle;
+     ptrdiff_t m_baseOffset;
+     Page* m_currentPage;
+     Vector<Page> m_pages;
++    Vector<PageStart> m_pageStarts; // By address.
+     UncheckedKeyHashMap<const void*, ptrdiff_t> m_ptrToOffsetMap;
+     LeafExecutableMap m_leafExecutables;
+ };

@@ -85,6 +85,28 @@ instructions.)
              WEBKIT_DISABLE_FAST_PIXELS=1 turns it off. Not measured on a G4 yet.
 0051         a scroll step paints its strip again, not half the page: all of what changed is
              painted at once only if that would also be so with the whole scrollbar in it.
+0052         an animation that repeats for ever isn't applied while nothing of it can be seen: far
+             from the view, or on an element that isn't displayed. Its clock and its events go
+             on, and scripts get the present values. Only for what changes nothing but painting.
+             WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns it off. Real PowerBook, a news page left open:
+             its process takes 0.1 % of the processor, 90-92 % before.
+0053         an animated ::before or ::after isn't matched against all of the page's rules again
+             for every picture. WEBKIT_MATCH_RULES_FOR_ANIMATIONS=1 turns it off. Real PowerBook,
+             the same page, with 0052: a scroll step of 32 px 326 -> 304 ms, of 102 px 322 -> 293.
+0054         a scroll step doesn't lay out what is fixed or sticky: the view gets its new origin
+             before the layers' places are worked out from it, not after. As before with
+             compositing, anchor positioning or snap points, and on pages that don't begin at the
+             top left. WEBKIT_LAYOUT_ON_SCROLL=1 turns it off. Not measured on a G4 yet.
+0055         after a page's process has ended, the new page is drawn whole: the Browser's notice "This
+             page stopped working" loaded, but the dead page stayed on the screen.
+0056         pictures aren't asked for as AVIF, which takes about 13 times a JPEG's work to unpack:
+             servers that choose by that send WebP or JPEG. AVIF is still shown where a page has it.
+0058         a WebP picture with transparency that was painted while it arrived comes out right: it
+             stayed blank, or too dense where it's half transparent, until the page was loaded
+             again. WebKit's main branch has the same fault. Not seen on a G4 yet.
+0060         WebKit's own mend of 27 November 2026 (a258e8052ce1), which 2.52 doesn't have: an element
+             with content-visibility: auto lost its content for good when its renderer was made anew,
+             as by another display or position of an element around it. Not seen on a G4 yet.
 0072         a page's first SVG picture no longer starts GStreamer, on the main thread, to ask it
              whether a picture is a film. Films and sound are as before. Not measured on a G4 yet.
 (0042, update rectangles packed into a smaller bitmap, made no difference on a PowerBook and is not
@@ -118,6 +140,24 @@ Tools: overlay/.shchk/jsperf (not published).
 0168         doubles loaded from where they are, not through two stores; no cror. 0.955 of the time.
 0169         put_by_val works out its metadata's address only where it's used (measured with 0170).
 0170         a scaled index kept in r0 for longer, shifts for multiplications. With 0169: 0.990 of the time.
+0171-0172    the Baseline JIT for 32-bit PowerPC. OFF by default: JSC_useBaselineJIT=true turns it on,
+             JSC_useJIT=false (lockdown, Browser's menu) turns off every JIT. In the package from r435 on.
+             Off, because whole pages don't gain enough yet: "The Baseline JIT, tested" below.
+0171         what the JIT needs to give the interpreter's results.
+0172         what makes it fast. PowerBook G4 (7447A, 1 GHz), 33 tests, the engine by itself, against the
+             interpreter with 0167-0170: 0.455 of the time (0.450 to 0.475), 32 tests faster, regexp-dna
+             as before; peak memory +3.6%.
+0174-0176    fewer calls to C++ from the Baseline JIT; they need 0171 and 0172. The same PowerBook and
+             tests, against 0172: 0.965 of the time (0.955 to 0.985), string-fasta 0.445, earley-boyer
+             0.859; 3 better, 2 worse, 28 within the spread; peak memory the same.
+0174         for...in, object[name] with the loop's name, "name in object" and hasOwnProperty walk an
+             object's own properties without a call. G4_JIT_OFF=forin turns it off.
+0175         === and == of different types and of strings are decided without a call where the types,
+             the lengths or the atoms say it. G4_JIT_OFF=equality turns it off, forin+equality both.
+0176         a slow path, the interpreter's too, notes its place in the bytecode by one subtraction.
+0177         the script cache (0025) finds a pointer's page by its address, not by going through all
+             pages from the first. The file is the same. Counted in an emulator: a script of 1.5 MB
+             read and written with all its functions, 3,791 -> 1,716 M cycles (an estimate).
 0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.
@@ -130,7 +170,9 @@ Tools: overlay/.shchk/jsperf (not published).
              and a function notices when memory has run out (it gave back a wrong text).
 0185         from the same range: Web Crypto checks an elliptic curve key's point in every format, not in SPKI
              only. 0184 is free: the SVG filter mend (e2413f0dd5d6) isn't needed, 2.52 doesn't look there.
-0187         from the same range, two changes in one: a page kept in the disk cache is checked at its own server,
+0186         from WebKitGTK 2.54.3, no CVE named: while a page is still being tried out in a new process, that
+             process can only ask the tab the few things such a page needs.
+0187         from webkitglib/2.54, two changes in one: a page kept in the disk cache is checked at its own server,
              after a redirect too.
 0188         with 0187: the network disk cache is emptied once when this update is installed, so a copy
              marked readable by the old fault is not left on disk.
@@ -142,3 +184,181 @@ Tools: overlay/.shchk/jsperf (not published).
 0192         a pattern the compiler hands over half way was left turned round: on wide text it missed matches. Since r430.
 0193         compiled patterns kept the capture of a lookahead they had left again. Since r430.
 0194         compiled lists of words with an empty one, or with $ and the m flag, gave another match. Since r430.
+0196         from webkitglib/2.54 (acb1fbf260a1): the property caches of code that was thrown away let go of what they watch.
+             For the Baseline JIT; with it off, nothing of this runs. 0195 is free.
+0197         from WebKit's main (2f26a21ea336, October 2026): no styles for ::before and ::after that no rule gives any
+             content. Every site is asked for less motion here, and many answer with *, ::before, ::after { ... }, so
+             each element got two more styles that nothing can show.
+0198         ours: a style sheet that comes late with @supports or @keyframes in it restyles the elements it can be about,
+             not the page. If one rule in it can't be judged, the page, as before. 0197 and 0198 don't need each other.
+0199         from WebKit's main (c6426f158f47, October 2026): measuring text in an SVG drawing emptied the table of fonts,
+             and the next restyle of <html> restyled the whole page. Now a width is remembered with the direction it was
+             measured in, and nothing is emptied. Text of a page with a forced direction (<bdo>) is measured as before.
+0200         from WebKit's main (defc6ff688dd and 428fd736695d, August 2026): the margin of a block inside an inline box was
+             counted twice or lost when only a part of the page was laid out again. 2.52 does that without our patches
+             too, but the less is laid out, the more it shows: 0197 to 0199 shouldn't go without this one.
+
+Styles, tested
+--------------
+A long article (English Wikipedia's on this machine, a copy played back beside the Browser; PowerBook G4, 7447A,
+1 GHz; medians of 5 rounds with nothing else going on): the load event after 10.74 s with 0197 and 0198, 14.96 s with
+r435. Processor time 9.41 against 12.56 s, until the page is quiet 11.99 against 15.78 s. Styles worked out in the emulated
+G4: 5,705 elements instead of 15,400 to 18,800, and 1,316 ::before and ::after instead of 44,000 to 56,700.
+With 0197 and 0198 alone the page takes 2 s longer in about half the rounds, all in one pass that styles everything again:
+WebKit empties its table of fonts when it measures text in an SVG picture, and <html>'s font counts as another one after that
+if the picture comes later than the page's first styles. 0199 ends that. It is shown in the emulated G4 only; the times above
+are from before it.
+The site's script loader sometimes puts one <style> more into the page: it gathers its modules' styles until the next
+picture. So the number of elements can differ by one from round to round.
+Right or wrong, r435 against r435 with both patches, always every element's box, its computed styles and the picture:
+- 671 pages of WebKit's and the web platform's tests (generated content, counters, lists, getComputedStyle, animations,
+  @container) and 304 cases of late sheets of our own: the same, but for 9 pages that r435 draws in two ways itself.
+- 3,000 random pages with late sheets: styles wrong only with the patches: none. 53 pages differ in something:
+  one has 21 styles wrong in r435 alone (a part that was display: none kept an old colour and font), 5 have 57 styles
+  wrong in both alike; 23 have boxes that are wrong in r435 alone, 5 boxes that are wrong in both, not in the same way.
+  The boxes are a fault of WebKit's own:
+  after some changes of display or position a margin is counted twice or not at all, and which page shows it hangs on
+  how often the page was laid out. 0200 is WebKit's mend for a part of it. 8 differ by 2 to 7 pixels
+  at the edge of a letter: WebKit doesn't repaint what sticks out of a letter's box when only its colour changes, and r435
+  hid that by painting everything. The rest is which animations and transitions run at the moment of looking.
+- Each with another style or box was judged, at the first step at which the two engines differ, by a new page with the same elements and
+  sheets from the start (styles) and by a real layout from nothing: the page taken out with display: none and put back (boxes).
+- 13 mistakes planted on purpose, one at a time: each is noticed.
+With 0199 and 0200 as well (r436), emulated G4, every box against the same page laid out from nothing:
+- 600 random pages with drawings beside them, at their end. Not right: r435 73, 0197 and 0198 72, with 0199 85, with 0200 54.
+  Those 54 are right with none of the four; 19 pages that r435 gets wrong are right with all four patches, and none the
+  other way round. In 48 of the 54 it's the judging: a page that is taken out loses its running transitions, so a box
+  jumps because its font, padding, display or width does. The other 6 are faults of the layout, no two alike.
+- The 3,000 random pages: 2,827 end as with r435. The 173 others, judged once nothing moves any more: 96 are right with
+  r436 alone, none with r435 alone, 66 with both, 11 with neither. 22 of them stand otherwise with r435 even when they are
+  loaded and laid out just once; a third engine has the boxes where r436 has them, on all 22.
+- WebKit's tests of blocks, lines, floats and margins (2,638), and of drawings and text (2,019): nothing that worked
+  before is different. The three tests that came with 0200 fail without it and pass with it.
+- Nine pages like real ones, looked at 99 times while they load, are scrolled and change width: 97 right, the same 2
+  wrong as with r435. Seven long articles, 42 looks: 41 right, the same 1 wrong.
+
+The Baseline JIT, tested
+------------------------
+Whole pages (PowerBook G4, 7447A, 1 GHz; Speedometer's news, to-do, editor and charts pages in the
+Browser; JIT on against off; medians of 9 rounds, 20 for the to-do page): loading and the page's steps
+together 0.965 of the time. News 0.975 and charts 0.890 are faster beyond the spread, the editor (0.983)
+and the to-do page (1.016) aren't different. Memory of the page's process +3.6%. The to-do page's first
+30 additions are slower (1.75 against 1.48 s), its later steps faster: 214 functions, 1,070 KB of machine
+code, are compiled in the foreground, about 320 ms by the clock, most of it in the first ten additions.
+With a Browser that doesn't read that page again and again for Reader (before, it did so on another thread
+and hid what the JIT costs) the page takes 7.28 s with the JIT and 6.99 s without, 5 rounds each: the
+additions 1.16 against 0.92 s, the other steps the same.
+Twice or four times the threshold made nothing better in the engine's own tests (0.996, 1.016).
+
+What compares the JIT with the interpreter: the same library with the JIT off, on, on from the tenth run
+("early"), and on without 0174 and 0175. Upstream's tests (stress, es6, regular expressions, and those that
+came with its JIT fixes); random programs of plain JavaScript, of objects, of for...in and of ===; random
+programs that change a page's objects; and 30 single changes to an object, a prototype or a list of names
+between two uses that the machine code remembers.
+"0 differ" says something only if a mistake would be seen. So 12 mistakes were planted, one at a time:
+1-3, 8       in === : strings of one letter taken as equal, an object taken as itself, numbers taken as
+             something else, two-byte strings compared as bytes.
+4, 5, 7      in for...in, "in" and object[name]: not looking whether the object still has the same shape.
+6            in object[name]: one property too many taken as the object's own.
+11           an exception out of a function of the browser's not noticed.
+12           document.all taken as an ordinary object when compared with null.
+13           a setter's exception not noticed.
+14           a stub that isn't told when the prototype it was made for changes.
+All are seen, 1 to 8 by the programs of plain JavaScript, 4, 6 and 11 to 14 by those of a page. 13 and 14
+weren't at first, and both times it was the test: they had been planted in code that only 64-bit machines
+run, and the programs of a page changed their objects mostly before the code was compiled, and turned the
+caches off by deleting from prototypes that all of them share. Now they change things afterwards too, and
+delete from prototypes of their own; the setter that throws and the prototype that changes are among the
+single changes as well.
+
+Which engine each result came from (three were built, and only the last is in the package):
+- The engine by itself, that is the times of the 33 tests, the memory beside them and the 37 checks of new
+  code on the PowerBook: shells of 24 December with r431's patches and 0171 to 0176.
+- The four pages on the PowerBook (0.965) and the first 1,500 random programs of a page: a measuring engine
+  with 0171 to 0178, without 0180 to 0183, 0185 to 0188, 0190 to 0194 and 0196.
+- r435's own two libraries: the 1.75 against 1.48 s and the compiling on the to-do page, the 7.28 against
+  6.99 s, and these checks:
+    1,500 random programs of a page, JIT early, on, and on without 0174 and 0175, against off: 0 differ
+    30 single changes, the same settings: 0 differ
+    upstream's 67 tests for JIT mends, off, early and on: the same end in all three; 46 pass. The other 21
+      fail with the JIT off as well: they need WebAssembly, modules, a 64-bit machine or a missing hook
+    2,420 programs of regular expressions, r434's engine, off, early and on: 0 differ; 2,409 pass, 9 are left
+      out, 2 don't pass, with r434's engine neither
+    605 tests of es6, the same four: 0 differ; 595 pass, 10 don't, with r434's engine neither
+How much of the library was compiled for r435: one header that nearly every object includes has another
+  default in it (runtime/OptionsList.h, 0039's useBaselineJIT). The 35 objects that the changes reach were
+  compiled and linked; the other 880 are r434's, and it was shown like this that they may stay:
+    167 of them were compiled for real: byte for byte the same
+    of all 880 the preprocessed text was made twice, with the build's own command for each (-E instead of
+      -c), once with the old header and once with the new one: the same text. The build has no precompiled
+      header, so the text shows everything the compiler sees. One of the 880,
+      LowLevelInterpreter.cpp, was compared as a compiled file only, not as text: its command starts a
+      wrapper, not the compiler, and the program that made the texts can't turn that into an -E command.
+    the control, a file of the engine that does use the setting (Options.cpp's), came out different
+
+For the next tier (what 0030-0040 and 0167-0172 leave to a DFG JIT, or to another interpreter)
+-----------------------------------------------------------------------------------------------
+What is there
+- The interpreter is assembly already, not the C loop: offlineasm has a PowerPC backend (ppc.rb), and
+  its instruction order is tuned for the 7450. JIT, interpreter and C++ share one stack and one frame.
+- MacroAssemblerPPC and PPCAssembler do what the Baseline JIT and Yarr need. A DFG needs more of them;
+  the compiler will name most of it. PlatformEnable.h has no DFG for PowerPC. DFGSpeculativeJIT32_64.cpp
+  is the 32-bit one; ARM_THUMB2 is the port to compare with, but it is little-endian.
+
+Registers (GPRInfo.h, FPRInfo.h, RegisterSet.cpp)
+- Ten: r3-r10 (regT0-regT7, also the arguments) and r18, r19 (metadata table, JIT data). r0, r11, r12
+  and f0, f13 are the macro assembler's own: any macro may use them.
+- VM entry saves r14-r21, f30 and f31 (pushCalleeSaves). r14-r17 are the interpreter's t4-t7,
+  temporaries: after a call it loads its PC (r14) again. So JIT code could use them too, but none does yet:
+  not tried. r20, r21, f30 and f31 hold its constants during the whole VM entry; code that changes them
+  must put them back before any way out.
+- Eight FPRs, f1-f8, all lost in a call. f14, f15 have names in FPRInfo.h, but nobody saves them.
+- r22-r30 are callee saves of the C ABI that JSC doesn't touch. A DFG will want some of them. Then VM
+  entry, the callee-save buffer, unwinding and OSR exit must all know them, at the same time.
+
+Calls
+- An EncodedJSValue is an int64_t: it comes back tag first (r3 tag, r4 payload), JSC wants it the other
+  way round. markResultWordsForNextCall() swaps by the operation's type, so call an operation with its
+  type. A result struct packed by OperationResult.h and a UGPRPair come back in JSC's order: no swap.
+- An int64_t argument begins in an odd register (r3, r5, r7, r9), tag first, and a register may be left
+  out for that; on the stack it is aligned to 8.
+- A void operation gives its exception in r3.
+- The SysV ABI hands a small class with a constructor over by reference (PropertyName does so).
+- [fp] is the caller's frame, [fp + 4] the return address, as on ARMv7. That isn't the C ABI's place
+  for LR, so a C function called needs its own linkage area below the frame.
+
+Machine code
+- cacheFlush: dcbst, sync, icbi, sync, isync, lines of 32 bytes. A changed instruction needs all of it;
+  another thread that runs it needs its own isync. Nothing in 0172 changes code after it has run.
+- A conditional branch reaches 32 KB either way. The macro assembler writes two instructions unless the target is
+  known to be near. An unconditional one reaches 32 MB, and the pool is never larger.
+- The Baseline JIT refuses more than 64 KB of bytecode (LLIntSlowPaths.cpp, shouldJIT).
+- A jump through CTR isn't predicted on a 7447. That's why the inline caches' fast paths are in line.
+- Two words stored and read as one double wait for the cache, about 13 cycles; so does the reverse.
+
+Profiles: the first thing a DFG will stumble over
+- Without a DFG nobody reads them, so they aren't kept. The interpreter doesn't record operands' types
+  (updateBinaryArithProfile), shouldEmitProfiling() is false, and recordedProfile() gives nullptr unless
+  ENABLE(DFG_JIT). The integer and double lanes of 0172 (JITArithmetic.cpp) never write one: with a DFG
+  they have to, or it will speculate on nothing. What keeping them costs must be measured as well.
+- The Baseline's fast paths for properties call emitValueProfilingSite, but have never run with it on.
+- LLIntSlowPaths' thresholds and the interpreter's "if JIT and not PPC" places are where profiling and
+  tier-up were taken out.
+
+OSR
+- Between two bytecodes a double may be in an FPR only (m_doubleEntries), never across a label that
+  something else jumps to. OSR entry and exit happen at such labels, and every value is in the frame
+  there. Keep that, or exits into the Baseline code will read old values.
+- op_catch loads both the JIT data's and the metadata table's register again: put_by_val's stubs use
+  the latter as a scratch register. An exit into a handler has to do the same.
+- Baseline and interpreter have different things in r19 (JIT data; the bytecode's address).
+- To be mended before the first OSR exit: LLInt::Registers::pcGPR (LLIntData.h) is r7, but the interpreter's
+  PC is r14; and the two checkpoint trampolines (LowLevelInterpreter.asm) stop the program on PowerPC. The
+  one for a call's result is written for a little-endian ARM. Without a DFG nothing gets there: only its
+  exits make a checkpoint's side state or use pcGPR.
+- When a function is compiled: 500 (thresholdForJITAfterWarmUp), and the interpreter counts 5 for a call, 10
+  for its return and 1 for a loop's turn. Those are numbers in LowLevelInterpreter.asm, not options:
+  executionCounterIncrementForEntry and ForLoop are the DFG's.
+
+Not known: how much a DFG gains here. Options.cpp turns useConcurrentJIT off on 32-bit (but for ARMv7 with
+LPAE), so compiling is in the foreground, and its time is waiting time for the person at the Mac.

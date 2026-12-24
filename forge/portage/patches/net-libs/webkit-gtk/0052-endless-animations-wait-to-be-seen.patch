@@ -1,0 +1,650 @@
+An animation that repeats for ever isn't applied while nothing of it can be seen (G4 Linux).
+With layers composited, transforms and opacity are the compositor's work. Here there is no compositor
+(0045), so each such animation asks for a rendering update 60 times a second, also far below the part
+of the page that is in the window; and with every update the styles of all running animations are
+worked out again, also of a ::before or ::after that isn't displayed. The front page of a newspaper
+keeps 46 of them (39 shimmering placeholders, which aren't displayed when less motion is asked for, as
+G4 Linux does, and 7 pulsing boxes far down): the page's process took 70 % of an emulated Mac's
+processor for as long as the page was open, with nothing moving, and each picture of a scroll step
+paid for all 46.
+Now such an animation waits. Its clock goes on, animationiteration comes as before, and a script that
+asks for a style or a place gets the present one. After each layout and before anything is painted all
+of them are looked at again, and what has come within 128 pixels of the view is applied in that same
+update. The standards leave it to the browser how often it samples an animation.
+Only where it is certain: opacity, filter, transform, translate, rotate, scale, colours and places of
+backgrounds, colours of borders and outlines, shadows, and a picture's fill and stroke. What moves
+waits only if all that it can cover on its way is out of view (a bound of our own: WebKit's
+computeExtentOfTransformAnimation() is an estimate, and orbits and overshooting curves leave it).
+Everything else goes on as before: what changes the layout or is inherited, skews and matrices, 3D,
+columns, a filter or a mirror around it, gradients and masks, anything that ends by itself.
+One difference remains: scrollWidth and scrollHeight of a box don't follow what an animation that
+waits would add to them.
+WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns it off.
+
+--- a/Source/WebCore/animation/AnimationTimelinesController.cpp
++++ b/Source/WebCore/animation/AnimationTimelinesController.cpp
+@@ -29,27 +29,46 @@
+ #include "AnimationEventBase.h"
+ #include "CSSAnimation.h"
+ #include "CSSTransition.h"
++#include "Chrome.h"
++#include "ChromeClient.h"
+ #include "ContainerNodeInlines.h"
+ #include "DocumentEventLoop.h"
+ #include "DocumentPage.h"
+ #include "DocumentTimeline.h"
++#include "DocumentView.h"
+ #include "DocumentWindow.h"
+ #include "ElementInlines.h"
+ #include "EventLoop.h"
+ #include "EventTargetInlines.h"
+ #include "GraphicsLayer.h"
++#include "HTMLElement.h"
+ #include "KeyframeEffect.h"
++#include "KeyframeEffectStack.h"
+ #include "LocalDOMWindow.h"
++#include "LocalFrameView.h"
+ #include "Logging.h"
++#include "Page.h"
++#include "RenderBoxInlines.h"
+ #include "RenderBoxModelObject.h"
++#include "RenderElementInlines.h"
++#include "RenderElementStyleInlines.h"
+ #include "RenderLayer.h"
+ #include "RenderLayerBacking.h"
+ #include "RenderObject.h"
++#include "RenderObjectInlines.h"
++#include "RenderStyle+GettersInlines.h"
++#include "RenderView.h"
++#include "SVGElement.h"
+ #include "ScrollTimeline.h"
+ #include "Settings.h"
++#include "StyleOriginatedAnimation.h"
+ #include "StyleOriginatedTimelinesController.h"
++#include "StyleTransformResolver.h"
+ #include "ViewTimeline.h"
+ #include "WebAnimation.h"
++#include "WebAnimationUtilities.h"
++#include <cstdlib>
++#include <cstring>
+ #include <ranges>
+ #include <wtf/HashSet.h>
+ #include <wtf/Ref.h>
+@@ -256,8 +275,418 @@ void AnimationTimelinesController::updateAnimationsAndSendEvents(ReducedResoluti
+     }
+ }
+ 
++// G4 Linux: effects that wait to be seen.
++//
++// A page can hold animations that never end: placeholders that shimmer until something is loaded, spinners, tickers. Each of them had its
++// styles resolved, its boxes updated and a picture's worth of work done for every picture the screen can show, sixty times a second, also
++// far below the part of the page that's in the window, or in a box that is hidden. (Where layers are composited, transforms and opacity are
++// the compositor's work; here there is no compositor.) On a page with 46 of them, none in view, that took 70 % of a G4 for as long as the
++// page was open.
++//
++// So an effect that repeats for ever isn't applied while nothing it paints can be in view, or while it paints nothing at all. It isn't
++// paused: its animation's clock goes on, events are sent as before, and a script that asks for a style or a place on the page gets the
++// present one. Once per rendering update, after layout and before anything is painted, each is looked at again, and one that has come into
++// view is applied in that same update.
++//
++// Only effects of which it's certain: those that change nothing but how their target is painted. One that can move its target waits only
++// if everything on its way is out of view too. All others go on as before.
++// WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns this off.
++namespace {
++enum class Reach : uint8_t { Unknown, Nothing, OwnBox, WithDescendants, Moves };
++}
++
++static Reach reachOfProperties(const KeyframeEffect& effect)
++{
++    auto& properties = effect.blendingKeyframes().properties();
++    if (properties.isEmpty())
++        return Reach::Unknown;
++
++    auto reach = Reach::OwnBox;
++    for (auto& property : properties) {
++        auto* propertyID = std::get_if<CSSPropertyID>(&property);
++        if (!propertyID)
++            return Reach::Unknown;
++        switch (*propertyID) {
++        case CSSPropertyBackgroundColor:
++        case CSSPropertyBackgroundPositionX:
++        case CSSPropertyBackgroundPositionY:
++        case CSSPropertyBackgroundSize:
++        case CSSPropertyBorderBottomColor:
++        case CSSPropertyBorderLeftColor:
++        case CSSPropertyBorderRightColor:
++        case CSSPropertyBorderTopColor:
++        case CSSPropertyBoxShadow:
++        case CSSPropertyOutlineColor:
++            break;
++        case CSSPropertyFill:
++        case CSSPropertyFillOpacity:
++        case CSSPropertyStroke:
++        case CSSPropertyStrokeDasharray:
++        case CSSPropertyStrokeDashoffset:
++        case CSSPropertyStrokeOpacity:
++            // Inherited, by pictures that may be anywhere if this isn't one itself.
++            if (!is<SVGElement>(effect.target()))
++                return Reach::Unknown;
++            break;
++        case CSSPropertyFilter:
++        case CSSPropertyOpacity:
++            reach = std::max(reach, Reach::WithDescendants);
++            break;
++        case CSSPropertyRotate:
++        case CSSPropertyScale:
++        case CSSPropertyTransform:
++        case CSSPropertyTranslate:
++            reach = Reach::Moves;
++            break;
++        default:
++            return Reach::Unknown;
++        }
++    }
++    return reach;
++}
++
++static bool repeatsForEver(KeyframeEffect& effect)
++{
++    RefPtr animation = effect.animation();
++    if (!animation || animation->pending() || animation->isSuspended() || animation->playState() != WebAnimation::PlayState::Running || animation->playbackRate() <= 0)
++        return false;
++    if (!std::isinf(effect.iterations()) || effect.getBasicTiming().phase != AnimationEffectPhase::Active)
++        return false;
++    return !effect.isRunningAccelerated() && !effect.isAboutToRunAccelerated();
++}
++
++// With display: none, as a page may have it for who asked for less motion, the animation of a ::before or ::after runs on. It has nothing to
++// draw and asks for no pictures, but was applied for each picture that something else asked for.
++static bool isNotDisplayed(const KeyframeEffect& effect)
++{
++    RefPtr target = effect.target();
++    if (!is<HTMLElement>(target) || effect.renderer() || effect.blendingKeyframes().properties().contains(CSSPropertyDisplay))
++        return false;
++    auto styleable = effect.targetStyleable();
++    if (!styleable)
++        return false;
++    if (auto& pseudoElement = styleable->pseudoElementIdentifier)
++        return pseudoElement->type == PseudoElementType::Before || pseudoElement->type == PseudoElementType::After;
++    return !target->hasDisplayContents();
++}
++
++static bool clips(const RenderElement& renderer)
++{
++    CheckedPtr box = dynamicDowncast<RenderBox>(renderer);
++    return box && box->hasNonVisibleOverflow() && box->style().overflowX() != Overflow::Visible && box->style().overflowY() != Overflow::Visible;
++}
++
++// The nearest box that cuts off whatever is outside of it, wherever the renderer is moved to.
++static RenderElement* clippingBoxAround(const RenderElement& renderer)
++{
++    for (auto* container = renderer.container(); container && !container->isRenderView(); container = container->container()) {
++        if (clips(*container))
++            return container;
++    }
++    return nullptr;
++}
++
++// What the box and all in it can cover while the effect moves it, in its own coordinates; none if that isn't certain. This holds for every
++// moment. KeyframeEffect::computeExtentOfTransformAnimation() is an estimate, made for layers that overlap: it looks at the keyframes, and
++// what turns on its way from one to the next can go far outside of them.
++static std::optional<LayoutRect> extentOfMovement(const KeyframeEffect& effect, const RenderBox& box, const LayoutRect& bounds)
++{
++    auto styleable = Styleable::fromRenderer(box);
++    auto* unanimatedStyle = styleable ? styleable->lastStyleChangeEventStyle() : nullptr;
++    if (!unanimatedStyle || effect.composite() != CompositeOperation::Replace || effect.iterationComposite() != IterationCompositeOperation::Replace)
++        return { };
++
++    auto overshoots = [](const TimingFunction* timingFunction) {
++        if (!timingFunction)
++            return false;
++        if (auto* cubicBezier = dynamicDowncast<CubicBezierTimingFunction>(*timingFunction))
++            return std::min(cubicBezier->y1(), cubicBezier->y2()) < 0 || std::max(cubicBezier->y1(), cubicBezier->y2()) > 1;
++        if (auto* linear = dynamicDowncast<LinearTimingFunction>(*timingFunction))
++            return std::ranges::any_of(linear->points(), [](auto& point) { return point.value < 0 || point.value > 1; });
++        return timingFunction->isSpringTimingFunction();
++    };
++    RefPtr styleOriginatedAnimation = dynamicDowncast<StyleOriginatedAnimation>(effect.animation());
++    if (overshoots(effect.timingFunction()) || (styleOriginatedAnimation && overshoots(styleOriginatedAnimation->backingAnimationTimingFunction())))
++        return { };
++
++    auto referenceBox = box.transformReferenceBoxRect();
++    bool turns = false;
++    double scale = 1;
++    double movesX = 0;
++    double movesY = 0;
++    double moves = 0;
++    auto addTranslation = [&](const TransformationMatrix& matrix) {
++        movesX += std::abs(matrix.m41());
++        movesY += std::abs(matrix.m42());
++        moves += std::hypot(matrix.m41(), matrix.m42());
++    };
++    auto addScale = [&](const TransformationMatrix& matrix) {
++        scale *= std::max({ 1., std::abs(matrix.m11()), std::abs(matrix.m22()) });
++    };
++
++    // All that any keyframe does, added up: between two of them each part of a transform is between their values for it.
++    const Style::Transform* parts = nullptr;
++    auto add = [&](const RenderStyle& style) {
++        TransformationMatrix translate, rotate, scaleMatrix;
++        style.translate().apply(translate, referenceBox.size());
++        addTranslation(translate);
++        style.scale().apply(scaleMatrix, referenceBox.size());
++        addScale(scaleMatrix);
++        style.rotate().apply(rotate, referenceBox.size());
++        if (!rotate.isAffine())
++            return false;
++        turns |= !rotate.isIdentity();
++
++        auto& transform = style.transform();
++        if (transform.isNone())
++            return true;
++        // Transforms of different parts are blended as matrices.
++        if (parts && !std::ranges::equal(*parts, transform, [](auto& a, auto& b) { return a->primitiveType() == b->primitiveType(); }))
++            return false;
++        parts = &transform;
++        for (auto& part : transform) {
++            TransformationMatrix matrix;
++            part->apply(matrix, referenceBox.size());
++            switch (part->type()) {
++            case Style::TransformFunctionType::Translate:
++            case Style::TransformFunctionType::TranslateX:
++            case Style::TransformFunctionType::TranslateY:
++            case Style::TransformFunctionType::TranslateZ:
++            case Style::TransformFunctionType::Translate3D:
++                addTranslation(matrix);
++                break;
++            case Style::TransformFunctionType::Scale:
++            case Style::TransformFunctionType::ScaleX:
++            case Style::TransformFunctionType::ScaleY:
++            case Style::TransformFunctionType::ScaleZ:
++            case Style::TransformFunctionType::Scale3D:
++                addScale(matrix);
++                break;
++            case Style::TransformFunctionType::Rotate:
++            case Style::TransformFunctionType::RotateZ:
++                turns = true;
++                break;
++            default:
++                return false;
++            }
++        }
++        return true;
++    };
++    if (!add(*unanimatedStyle))
++        return { };
++    for (auto& keyframe : effect.blendingKeyframes()) {
++        if (overshoots(keyframe.timingFunction()) || keyframe.compositeOperation().value_or(CompositeOperation::Replace) != CompositeOperation::Replace)
++            return { };
++        if (auto* style = keyframe.style(); style && !add(*style))
++            return { };
++    }
++
++    auto origin = Style::TransformResolver::computeTransformOrigin(box.style(), referenceBox).xy();
++    double reachX = std::max(std::abs(bounds.x().toDouble() - origin.x()), std::abs(bounds.maxX().toDouble() - origin.x()));
++    double reachY = std::max(std::abs(bounds.y().toDouble() - origin.y()), std::abs(bounds.maxY().toDouble() - origin.y()));
++    if (turns)
++        reachX = reachY = std::hypot(reachX, reachY) + moves;
++    else {
++        reachX += movesX;
++        reachY += movesY;
++    }
++    reachX *= scale;
++    reachY *= scale;
++    return LayoutRect(FloatRect(origin.x() - reachX, origin.y() - reachY, 2 * reachX, 2 * reachY));
++}
++
++// Whether something that the effect paints can be inside of rect, now or at any time in its iterations; true if that isn't certain.
++// movingInside: the renderers in which something is moved by another endless effect, and not cut off by a box in between.
++static bool canBeSeen(KeyframeEffect& effect, Reach reach, const IntRect& rect, const HashSet<const RenderElement*>& movingInside)
++{
++    CheckedPtr renderer = effect.renderer();
++    if (!renderer || renderer->isDocumentElementRenderer() || renderer->isBody())
++        return true;
++    // Columns: what is painted of a box can be in several places.
++    if (renderer->enclosingFragmentedFlow())
++        return true;
++
++    bool isTransparent = false;
++    CheckedPtr<RenderElement> svgRoot;
++    for (CheckedPtr<RenderElement> element = renderer; element; element = element->parent()) {
++        // A gradient, a mask, a symbol: it's painted wherever it is used.
++        if (element->isRenderSVGHiddenContainer() || element->isLegacyRenderSVGHiddenContainer() || element->isRenderSVGResourceContainer())
++            return true;
++        // Mirrored, moved by a filter, or turned in space: its place on the page isn't all there is to see of it.
++        if (element->hasReflection() || element->style().hasPerspective() || element->style().preserves3D() || (element != renderer && element->style().hasFilter()))
++            return true;
++        if (element != renderer && element->isRenderOrLegacyRenderSVGRoot())
++            svgRoot = element;
++        if (element->hasLayer() && element->style().opacity().isZero()) {
++            if (auto styleable = Styleable::fromRenderer(*element); styleable && !styleable->mayHaveNonZeroOpacity())
++                isTransparent = true;
++        }
++    }
++    if (isTransparent)
++        return false;
++
++    auto isInRect = [&](const LayoutRect& bounds) {
++        return rect.intersects(enclosingIntRect(bounds));
++    };
++
++    // (The outermost picture cuts off what's outside of it by a rule of its own.)
++    if (svgRoot)
++        return svgRoot->style().overflowX() == Overflow::Visible || svgRoot->style().overflowY() == Overflow::Visible || svgRoot->style().usedVisibility() != Visibility::Visible || isInRect(svgRoot->absoluteClippedOverflowRectForRepaint());
++
++    if (reach == Reach::OwnBox)
++        return isInRect(renderer->absoluteClippedOverflowRectForRepaint());
++
++    // (Without a layer, or with one that doesn't paint by itself, its bounds aren't known. An effect on opacity has none when it's at 1.)
++    CheckedPtr layerRenderer = dynamicDowncast<RenderLayerModelObject>(*renderer);
++    CheckedPtr layer = layerRenderer ? layerRenderer->layer() : nullptr;
++    if (!layer || !layer->isSelfPaintingLayer())
++        return true;
++
++    if (renderer->style().usedVisibility() != Visibility::Visible && !layer->hasVisibleContent() && !layer->hasVisibleDescendant())
++        return false;
++
++    bool hasMovingInside = movingInside.contains(renderer.get());
++    if (reach == Reach::Moves || hasMovingInside) {
++        if (CheckedPtr box = clippingBoxAround(*renderer); box && box->style().usedVisibility() == Visibility::Visible && !isInRect(box->absoluteClippedOverflowRectForRepaint()))
++            return false;
++        if (hasMovingInside)
++            return true;
++    }
++
++    // (Not the default flags: with those it's the part of the clip around it that comes back, wherever the layer is.)
++    auto bounds = layer->calculateLayerBounds(layer.get(), { }, { RenderLayer::IncludeFilterOutsets, RenderLayer::IncludePaintedFilterOutsets, RenderLayer::IncludeCompositedDescendants, RenderLayer::UseFragmentBoxesExcludingCompositing });
++    if (reach == Reach::WithDescendants)
++        return isInRect(renderer->computeRectForRepaint(bounds, nullptr));
++
++    // It moves: all that it can cover on its way, from its container's point of view, and from there as it is painted.
++    CheckedPtr box = dynamicDowncast<RenderBox>(*renderer);
++    CheckedPtr container = renderer->container();
++    if (!box || !container || box->style().position() == PositionType::Fixed)
++        return true;
++    auto styleable = Styleable::fromRenderer(*renderer);
++    auto* effects = styleable ? styleable->keyframeEffectStack() : nullptr;
++    if (!effects || effects->hasMatchingEffect([&](const KeyframeEffect& other) { return &other != &effect && animatablePropertiesContainTransformRelatedProperty(other.blendingKeyframes().properties()); }))
++        return true;
++    auto extent = extentOfMovement(effect, *box, bounds);
++    if (!extent)
++        return true;
++    extent->move(box->offsetFromContainer(*container, { }));
++    if (CheckedPtr containerBox = dynamicDowncast<RenderBox>(*container); containerBox && clips(*containerBox))
++        extent->intersect(containerBox->overflowClipRect({ }));
++    return isInRect(container->computeRectForRepaint(*extent, nullptr));
++}
++
++bool AnimationTimelinesController::isWaitingToBeSeen(const KeyframeEffect& effect) const
++{
++    return !m_effectsWaitingToBeSeen.isEmptyIgnoringNullReferences() && m_effectsWaitingToBeSeen.contains(effect);
++}
++
++void AnimationTimelinesController::updateEffectsWaitingToBeSeen()
++{
++    static const bool leftOut = [] {
++        const char* animateOutOfView = getenv("WEBKIT_ANIMATE_OUT_OF_VIEW");
++        return animateOutOfView && !strcmp(animateOutOfView, "1");
++    }();
++    if (leftOut || m_isSuspended)
++        return;
++
++    Vector<std::pair<Ref<KeyframeEffect>, Reach>> effects;
++    HashSet<const RenderElement*> movingInside;
++    for (Ref timeline : m_timelines) {
++        if (!timeline->isDocumentTimeline())
++            continue;
++        for (Ref animation : timeline->relevantAnimations()) {
++            RefPtr effect = animation->keyframeEffect();
++            if (!effect || !repeatsForEver(*effect))
++                continue;
++            if (!effect->renderer()) {
++                if (isNotDisplayed(*effect))
++                    effects.append({ effect.releaseNonNull(), Reach::Nothing });
++                continue;
++            }
++            auto reach = reachOfProperties(*effect);
++            if (reach == Reach::Unknown)
++                continue;
++            if (reach == Reach::Moves) {
++                for (auto* container = effect->renderer()->container(); container && !clips(*container); container = container->container())
++                    movingInside.add(container);
++            }
++            effects.append({ effect.releaseNonNull(), reach });
++        }
++    }
++
++    Ref document = m_document.get();
++    RefPtr view = document->view();
++    RefPtr page = document->page();
++    CheckedPtr renderView = document->renderView();
++    // (Writing from right to left in vertical lines flips the coordinates in between. A picture's document has no window to look at.)
++    if (!view || !page || !renderView || view->hasFlippedBlockRenderers() || document->printing() || page->chrome().client().isSVGImageChromeClient())
++        effects.clear();
++
++    auto waitedBefore = std::exchange(m_effectsWaitingToBeSeen, { });
++    m_targetsWaitingToBeSeen.clear();
++
++    if (!effects.isEmpty()) {
++        // What is close to the view counts as seen: shadows and filters may grow, and a page may look for what is about to come.
++        auto rect = view->windowToContents(view->windowClipRect());
++        if (!rect.isEmpty())
++            rect.inflate(128);
++        // With compositing, more than what's in view is painted beforehand.
++        if (renderView->usesCompositing())
++            rect.inflate(std::max(rect.width(), rect.height()));
++
++        for (auto& [effect, reach] : effects) {
++            if (reach != Reach::Nothing && canBeSeen(effect, reach, rect, movingInside))
++                continue;
++            m_effectsWaitingToBeSeen.add(effect.get());
++            if (RefPtr target = effect->target())
++                m_targetsWaitingToBeSeen.set(*target, -1_s);
++        }
++
++        // A script has changed something since the last layout: that is looked at in one more update, not in one after the other.
++        m_looksOnceMore = !m_looksOnceMore && (document->needsStyleRecalc() || view->needsLayout());
++        if (m_looksOnceMore)
++            page->scheduleRenderingUpdate(RenderingUpdateStep::Animations);
++    }
++
++    for (Ref effect : waitedBefore) {
++        if (m_effectsWaitingToBeSeen.contains(effect.get()))
++            continue;
++        LOG_WITH_STREAM(Animations, stream << "AnimationTimelinesController::updateEffectsWaitingToBeSeen, seen again: " << effect.ptr());
++        downcast<KeyframeEffect>(effect.get()).invalidate();
++        RefPtr animation = effect->animation();
++        if (RefPtr timeline = animation ? dynamicDowncast<DocumentTimeline>(animation->timeline()) : nullptr)
++            timeline->scheduleAnimationResolution();
++    }
++}
++
++void AnimationTimelinesController::applyEffectsWaitingToBeSeen(const Element& element)
++{
++    if (m_targetsWaitingToBeSeen.isEmptyIgnoringNullReferences())
++        return;
++
++    std::optional<Seconds> now;
++    for (RefPtr<const Element> target = element; target; target = target->parentOrShadowHostElement()) {
++        auto it = m_targetsWaitingToBeSeen.find(const_cast<Element&>(*target));
++        if (it == m_targetsWaitingToBeSeen.end())
++            continue;
++        if (!now)
++            now = currentTime();
++        // Time stands still while a script runs: once is enough.
++        if (!now || it->value == *now)
++            continue;
++        it->value = *now;
++        for (Ref effect : m_effectsWaitingToBeSeen) {
++            if (Ref keyframeEffect = downcast<KeyframeEffect>(effect.get()); keyframeEffect->target() == target)
++                keyframeEffect->invalidate();
++        }
++    }
++}
++
+ void AnimationTimelinesController::runPostRenderingUpdateTasks()
+ {
++    updateEffectsWaitingToBeSeen();
++
+ #if ENABLE(THREADED_ANIMATIONS)
+     if (m_document->settings().threadedScrollDrivenAnimationsEnabled()) {
+         for (Ref timeline : m_timelines)
+--- a/Source/WebCore/animation/AnimationTimelinesController.h
++++ b/Source/WebCore/animation/AnimationTimelinesController.h
+@@ -34,12 +34,16 @@
+ #include <wtf/CheckedRef.h>
+ #include <wtf/Markable.h>
+ #include <wtf/Seconds.h>
++#include <wtf/WeakHashMap.h>
+ #include <wtf/WeakHashSet.h>
+ 
+ namespace WebCore {
+ 
++class AnimationEffect;
+ class AnimationTimeline;
+ class Document;
++class Element;
++class KeyframeEffect;
+ class ScrollTimeline;
+ class WeakPtrImplWithEventTargetData;
+ class WebAnimation;
+@@ -65,6 +69,11 @@ public:
+     void runPostRenderingUpdateTasks();
+     void addPendingAnimation(WebAnimation&);
+ 
++    // G4 Linux: an effect that goes on for ever isn't applied where nobody can see it, until somebody can.
++    bool isWaitingToBeSeen(const KeyframeEffect&) const;
++    // For a script that asks about this element: what waits on it, or around it, is brought up to date first.
++    void applyEffectsWaitingToBeSeen(const Element&);
++
+     std::optional<Seconds> currentTime(UseCachedCurrentTime = UseCachedCurrentTime::Yes);
+     std::optional<FramesPerSecond> maximumAnimationFrameRate() const { return m_frameRateAligner.maximumFrameRate(); }
+     std::optional<Seconds> timeUntilNextTickForAnimationsWithFrameRate(FramesPerSecond) const;
+@@ -87,6 +96,7 @@ private:
+     void clearCachedCurrentTime();
+     void processPendingAnimations();
+     bool isPendingTimelineAttachment(const WebAnimation&) const;
++    void updateEffectsWaitingToBeSeen();
+ 
+     Ref<Document> protectedDocument() const { return m_document.get(); }
+ 
+@@ -99,11 +109,14 @@ private:
+     HashMap<FramesPerSecond, ReducedResolutionSeconds> m_animationFrameRateToLastTickTimeMap;
+     WeakHashSet<AnimationTimeline> m_timelines;
+     WeakHashSet<WebAnimation, WeakPtrImplWithEventTargetData> m_pendingAnimations;
++    WeakHashSet<AnimationEffect> m_effectsWaitingToBeSeen;
++    WeakHashMap<Element, Seconds, WeakPtrImplWithEventTargetData> m_targetsWaitingToBeSeen; // And when they were last applied for a script.
+     TaskCancellationGroup m_pendingAnimationsProcessingTaskCancellationGroup;
+     WeakRef<Document, WeakPtrImplWithEventTargetData> m_document;
+     FrameRateAligner m_frameRateAligner;
+     Markable<Seconds> m_cachedCurrentTime;
+     bool m_isSuspended { false };
++    bool m_looksOnceMore { false };
+ };
+ 
+ } // namespace WebCore
+--- a/Source/WebCore/animation/DocumentTimeline.h
++++ b/Source/WebCore/animation/DocumentTimeline.h
+@@ -76,6 +76,7 @@ public:
+     void documentDidUpdateAnimationsAndSendEvents();
+     void styleOriginatedAnimationsWereCreated();
+     void pendingStartTimeWasSetOnAnimation();
++    void scheduleAnimationResolution();
+ 
+     WEBCORE_EXPORT Seconds animationInterval() const;
+     void suspendAnimations() override;
+@@ -104,7 +105,6 @@ private:
+ 
+     void applyPendingAcceleratedAnimations();
+     void scheduleInvalidationTaskIfNeeded();
+-    void scheduleAnimationResolution();
+     void clearTickScheduleTimer();
+     void internalUpdateAnimationsAndSendEvents();
+     void scheduleNextTick();
+--- a/Source/WebCore/animation/KeyframeEffect.cpp
++++ b/Source/WebCore/animation/KeyframeEffect.cpp
+@@ -2087,9 +2087,18 @@ void KeyframeEffect::addPendingAcceleratedAction(AcceleratedAction action)
+     animation()->acceleratedStateDidChange();
+ }
+ 
++// G4 Linux: see AnimationTimelinesController::updateEffectsWaitingToBeSeen().
++static bool isWaitingToBeSeen(const KeyframeEffect& effect)
++{
++    RefPtr document = effect.document();
++    CheckedPtr controller = document ? document->timelinesController() : nullptr;
++    return controller && controller->isWaitingToBeSeen(effect);
++}
++
+ void KeyframeEffect::animationDidTick()
+ {
+-    invalidate();
++    if (!isWaitingToBeSeen(*this))
++        invalidate();
+     updateAcceleratedActions();
+ 
+     if (RefPtr viewTimeline = activeScrollTimeline())
+@@ -2688,7 +2697,7 @@ bool KeyframeEffect::ticksContinuouslyWhileActive() const
+         return false;
+     }
+ 
+-    return true;
++    return !isWaitingToBeSeen(*this);
+ }
+ 
+ Seconds KeyframeEffect::timeToNextTick(const BasicEffectTiming& timing)
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -3116,6 +3116,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+         return UpdateLayoutResult::NoChange;
+     }
+ 
++    if (context && m_timelinesController)
++        m_timelinesController->applyEffectsWaitingToBeSeen(*context);
++
+     UpdateLayoutResult result = UpdateLayoutResult::NoChange;
+ 
+     {
+@@ -3281,6 +3284,9 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
+ 
+     updateRelevancyOfContentVisibilityElements();
+ 
++    if (m_timelinesController)
++        m_timelinesController->applyEffectsWaitingToBeSeen(element);
++
+     updateStyleIfNeeded();
+ 
+     if (layoutOptions.containsAll({ LayoutOptions::TreatContentVisibilityHiddenAsVisible, LayoutOptions::TreatContentVisibilityAutoAsVisible })) {
+@@ -7278,8 +7284,12 @@ void Document::addListenerTypeIfNeeded(const AtomString& eventType)
+         addListenerType(ListenerType::FocusOut);
+         break;
+     default:
+-        if (typeInfo.isInCategory(EventCategory::CSSAnimation))
++        if (typeInfo.isInCategory(EventCategory::CSSAnimation)) {
++            // G4 Linux: animations that wait to be seen come to each of their iterations from now on.
++            if (!hasListenerType(ListenerType::CSSAnimation) && m_timeline)
++                m_timeline->scheduleAnimationResolution();
+             addListenerType(ListenerType::CSSAnimation);
++        }
+     }
+ }
+ 
+--- a/Source/WebCore/style/StyleExtractor.cpp
++++ b/Source/WebCore/style/StyleExtractor.cpp
+@@ -26,6 +26,7 @@
+ #include "config.h"
+ #include "StyleExtractor.h"
+ 
++#include "AnimationTimelinesController.h"
+ #include "CSSProperty.h"
+ #include "CSSRegisteredCustomProperty.h"
+ #include "CSSSerializationContext.h"
+@@ -184,6 +185,9 @@ bool Extractor::updateStyleIfNeededForProperty(Element& element, CSSPropertyID p
+ 
+     document->styleScope().flushPendingUpdate();
+ 
++    if (CheckedPtr timelinesController = document->timelinesController())
++        timelinesController->applyEffectsWaitingToBeSeen(element);
++
+     auto hasValidStyle = [&] {
+         auto shorthand = shorthandForProperty(propertyID);
+         if (shorthand.length()) {

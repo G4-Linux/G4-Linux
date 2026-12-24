@@ -1,0 +1,198 @@
+No styles are worked out for ::before and ::after that no rule gives any content (from WebKit).
+From: Charlie Wolfe, 2 October 2026, reviewed by Antti Koivisto: WebKit's change 2f26a21ea336, "Skip resolving ::before
+and ::after styles for rules that cannot generate content", https://bugs.webkit.org/show_bug.cgi?id=323564.
+A rule like *, ::before, ::after { animation-duration: 0.01ms !important } made WebKit work out two more styles for every
+element, though neither can ever be seen: without content there is no box. Many sites have such a rule for people who
+want less motion, and this system asks every site for less motion. Each rule now knows whether it can make such a box:
+it sets content to anything but none or normal, names an animation, or allows a transition of what can't be blended.
+An element whose rules can't, and that has no animation of its own on ::before or ::after, skips both.
+getComputedStyle() works them out when asked, as before.
+Altered for 2.52.6: a style has no bit free here to keep the answer, so the two pseudo-elements are left out of the list
+of those that rules were found for (Resolver::unadjustedStyleForElement); and the names of 2.52. WebKit's five layout tests
+aren't in the patch.
+
+--- a/Source/WebCore/style/ElementRuleCollector.cpp
++++ b/Source/WebCore/style/ElementRuleCollector.cpp
+@@ -573,6 +573,8 @@ inline bool ElementRuleCollector::ruleMatches(const RuleData& ruleData, unsigned
+     }
+ 
+     m_matchedPseudoElements.add(context.publicPseudoElements);
++    if (ruleData.pseudoElementBoxGeneration() == PseudoElementBoxGeneration::Normal && !context.publicPseudoElements.isEmpty())
++        m_pseudoElementBoxGeneration = PseudoElementBoxGeneration::Normal;
+     m_styleRelations.appendVector(context.styleRelations);
+ 
+     return selectorMatches;
+@@ -590,8 +592,12 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
+         if (m_selectorMatchingState && m_selectorMatchingState->selectorFilter.fastRejectSelector(ruleData.descendantSelectorIdentifierHashes()))
+             continue;
+ 
+-        if (matchRequest.ruleSet.hasContainerQueries() && !containerQueriesMatch(ruleData, matchRequest))
++        if (matchRequest.ruleSet.hasContainerQueries() && !containerQueriesMatch(ruleData, matchRequest)) {
++            // The element may be the query container for its own pseudo-elements.
++            if (ruleData.pseudoElementBoxGeneration() == PseudoElementBoxGeneration::Normal)
++                m_pseudoElementBoxGeneration = PseudoElementBoxGeneration::Normal;
+             continue;
++        }
+ 
+         std::optional<Vector<ScopingRootWithDistance>> scopingRoots;
+         if (matchRequest.ruleSet.hasScopeRules()) {
+--- a/Source/WebCore/style/ElementRuleCollector.h
++++ b/Source/WebCore/style/ElementRuleCollector.h
+@@ -73,6 +73,7 @@ public:
+     void clearMatchedRules();
+ 
+     EnumSet<PseudoElementType> matchedPseudoElements() const { return m_matchedPseudoElements; }
++    PseudoElementBoxGeneration pseudoElementBoxGeneration() const { return m_pseudoElementBoxGeneration; }
+     const Relations& styleRelations() const { return m_styleRelations; }
+ 
+     void addAuthorKeyframeRules(const StyleRuleKeyframe&);
+@@ -137,6 +138,7 @@ private:
+     Ref<MatchResult> m_result;
+     Relations m_styleRelations;
+     EnumSet<PseudoElementType> m_matchedPseudoElements;
++    PseudoElementBoxGeneration m_pseudoElementBoxGeneration { PseudoElementBoxGeneration::NotForBeforeOrAfter };
+ };
+ 
+ ALWAYS_INLINE void ElementRuleCollector::collectMatchingRulesForList(const RuleSet::RuleDataVector* rules, const MatchRequest& matchRequest)
+--- a/Source/WebCore/style/RuleData.cpp
++++ b/Source/WebCore/style/RuleData.cpp
+@@ -31,14 +31,18 @@
+ 
+ #include "CSSFontSelector.h"
+ #include "CSSKeyframesRule.h"
++#include "CSSPrimitiveValue.h"
++#include "CSSPropertyNames.h"
+ #include "CSSSelector.h"
+ #include "CSSSelectorList.h"
++#include "CSSValueList.h"
+ #include "CommonAtomStrings.h"
+ #include "HTMLNames.h"
+ #include "ScriptExecutionContext.h"
+ #include "SecurityOrigin.h"
+ #include "SelectorChecker.h"
+ #include "SelectorFilter.h"
++#include "StylePropertiesInlines.h"
+ #include "StyleResolver.h"
+ #include "StyleRule.h"
+ #include "StyleRuleImport.h"
+@@ -113,6 +117,57 @@ static inline PropertyAllowlist determinePropertyAllowlist(const CSSSelector& se
+     return PropertyAllowlist::None;
+ }
+ 
++static bool isKeywordOrKeywordList(const CSSValue& value, CSSValueID keyword)
++{
++    if (auto* list = dynamicDowncast<CSSValueList>(value)) {
++        for (auto& item : *list) {
++            if (!isValueID(item, keyword))
++                return false;
++        }
++        return true;
++    }
++    return isValueID(value, keyword);
++}
++
++// ::before/::after may follow another pseudo-element, like ::part(foo)::before or ::slotted(span)::after.
++static bool selectorHasBeforeOrAfterPseudoElement(const CSSSelector& selector)
++{
++    for (auto* component = &selector; component; component = component->precedingInComplexSelector()) {
++        if (component->match() == CSSSelector::Match::PseudoElement && (component->pseudoElement() == CSSSelector::PseudoElement::Before || component->pseudoElement() == CSSSelector::PseudoElement::After))
++            return true;
++    }
++    return false;
++}
++
++// ::before/::after only generate a box with non-'none' content, which animations and transitions can also supply.
++static PseudoElementBoxGeneration computePseudoElementBoxGeneration(const CSSSelector& selector, const StyleProperties& properties)
++{
++    if (!selectorHasBeforeOrAfterPseudoElement(selector))
++        return PseudoElementBoxGeneration::NotForBeforeOrAfter;
++
++    for (auto property : properties) {
++        auto& value = *property.value();
++        switch (property.id()) {
++        case CSSPropertyContent:
++            if (!isValueID(value, CSSValueNone) && !isValueID(value, CSSValueNormal))
++                return PseudoElementBoxGeneration::Normal;
++            break;
++        case CSSPropertyAnimationName:
++            if (!isKeywordOrKeywordList(value, CSSValueNone))
++                return PseudoElementBoxGeneration::Normal;
++            break;
++        case CSSPropertyTransitionBehavior:
++            // Only allow-discrete transitions can change 'content' or 'display'.
++            if (!isKeywordOrKeywordList(value, CSSValueNormal))
++                return PseudoElementBoxGeneration::Normal;
++            break;
++        default:
++            break;
++        }
++    }
++    return PseudoElementBoxGeneration::NotForBeforeOrAfter;
++}
++
+ RuleData::RuleData(const StyleRule& styleRule, unsigned selectorIndex, unsigned selectorListIndex, unsigned position, IsStartingStyle isStartingStyle)
+     : m_styleRuleWithSelectorIndex(&styleRule, static_cast<uint16_t>(selectorIndex))
+     , m_selectorListIndex(selectorListIndex)
+@@ -121,6 +176,7 @@ RuleData::RuleData(const StyleRule& styleRule, unsigned selectorIndex, unsigned
+     , m_propertyAllowlist(enumToUnderlyingType(determinePropertyAllowlist(selector())))
+     , m_isStartingStyle(enumToUnderlyingType(isStartingStyle))
+     , m_isEnabled(true)
++    , m_pseudoElementBoxGeneration(enumToUnderlyingType(computePseudoElementBoxGeneration(selector(), styleRule.properties())))
+     , m_position(position)
+     , m_descendantSelectorIdentifierHashes(SelectorFilter::collectHashes(selector()))
+ {
+--- a/Source/WebCore/style/RuleData.h
++++ b/Source/WebCore/style/RuleData.h
+@@ -38,6 +38,7 @@ enum class MatchBasedOnRuleHash : unsigned {
+ };
+ 
+ enum class IsStartingStyle : bool { No, Yes };
++enum class PseudoElementBoxGeneration : bool { Normal, NotForBeforeOrAfter };
+ 
+ class RuleData {
+ public:
+@@ -62,6 +63,7 @@ public:
+     unsigned selectorListIndex() const { return m_selectorListIndex; }
+ 
+     bool canMatchPseudoElement() const { return m_canMatchPseudoElement; }
++    PseudoElementBoxGeneration pseudoElementBoxGeneration() const { return static_cast<PseudoElementBoxGeneration>(m_pseudoElementBoxGeneration); }
+     MatchBasedOnRuleHash matchBasedOnRuleHash() const { return static_cast<MatchBasedOnRuleHash>(m_matchBasedOnRuleHash); }
+     unsigned linkMatchType() const { return m_linkMatchType; }
+     void setLinkMatchType(unsigned value) { m_linkMatchType = value; }
+@@ -84,6 +86,7 @@ private:
+     unsigned m_propertyAllowlist : 2;
+     unsigned m_isStartingStyle : 1;
+     unsigned m_isEnabled : 1;
++    unsigned m_pseudoElementBoxGeneration : 1;
+     // If we have more rules than 2^bitcount here we'll get confused about rule order.
+     unsigned m_position : 21;
+     SelectorFilter::Hashes m_descendantSelectorIdentifierHashes;
+--- a/Source/WebCore/style/StyleResolver.cpp
++++ b/Source/WebCore/style/StyleResolver.cpp
+@@ -335,8 +335,11 @@ UnadjustedStyle Resolver::unadjustedStyleForElement(Element& element, const Reso
+     else
+         collector.matchAllRules(m_matchAuthorAndUserStyles, matchingBehavior != RuleMatchingBehavior::MatchAllRulesExcludingSMIL);
+ 
+-    if (collector.matchedPseudoElements())
+-        style.setHasPseudoStyles(collector.matchedPseudoElements());
++    auto matchedPseudoElements = collector.matchedPseudoElements();
++    if (collector.pseudoElementBoxGeneration() == PseudoElementBoxGeneration::NotForBeforeOrAfter)
++        matchedPseudoElements.remove({ PseudoElementType::Before, PseudoElementType::After }); // No matching rule can generate a box. TreeResolver::resolvePseudoElement() looks for running animations.
++    if (matchedPseudoElements)
++        style.setHasPseudoStyles(matchedPseudoElements);
+ 
+     auto elementStyleRelations = commitRelationsToRenderStyle(style, element, collector.styleRelations());
+ 
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -518,7 +518,9 @@ std::optional<ElementUpdate> TreeResolver::resolvePseudoElement(Element& element
+         || pseudoElementIdentifier.type == PseudoElementType::ViewTransitionOld,
+         m_document->hasViewTransitionPseudoElementTree() && &element == m_document->documentElement());
+ 
+-    if (!elementUpdate.style->hasPseudoStyle(pseudoElementIdentifier.type))
++    // For ::before and ::after the style only says so if a matching rule can generate a box. Animations still might (e.g. animating 'content'), and running ones need updating.
++    bool isBeforeOrAfter = pseudoElementIdentifier.type == PseudoElementType::Before || pseudoElementIdentifier.type == PseudoElementType::After;
++    if (!elementUpdate.style->hasPseudoStyle(pseudoElementIdentifier.type) && !(isBeforeOrAfter && element.hasKeyframeEffects(pseudoElementIdentifier)))
+         return resolveAncestorPseudoElement(element, pseudoElementIdentifier, elementUpdate);
+ 
+     if ((pseudoElementIdentifier.type == PseudoElementType::FirstLine || pseudoElementIdentifier.type == PseudoElementType::FirstLetter) && !supportsFirstLineAndLetterPseudoElement(*elementUpdate.style))

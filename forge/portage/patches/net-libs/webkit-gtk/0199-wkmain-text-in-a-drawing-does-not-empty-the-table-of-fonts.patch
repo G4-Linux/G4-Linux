@@ -1,0 +1,120 @@
+Text in a drawing no longer empties the table of fonts, and widths of text with a forced direction are kept apart (from WebKit).
+From: Nikolas Zimmermann, 28 October 2026, reviewed by Vitor Roriz: WebKit's change c6426f158f47, "Text width cache mixes up
+widths with and without unicode-bidi: bidi-override", https://bugs.webkit.org/show_bug.cgi?id=325438.
+WebKit remembers how wide a piece of text is, by its characters alone. With a forced direction (<bdo>, unicode-bidi: bidi-override)
+the same characters can have another width, because other letters meet; whichever was measured first was taken for both. For text in
+an SVG drawing that had been hidden by emptying the whole table of fonts before each piece was measured, for "complex" text only, which
+in the GTK port is nearly all of it. The fonts of the page's styles were other objects after that, so the next time <html> was styled
+its font counted as changed, and since rem sizes hang on it, the whole page was styled and laid out again: 2 seconds more for a long
+article with one drawing in it, whenever the drawing came after the page's first styles.
+Now each width is kept with the direction it was measured in, and nothing is emptied.
+A font is still told from another by the object, not by its name: when the standard fonts change in the settings, or a web font
+arrives, the object is the only sign of it.
+Altered for 2.52.6: the table of 2.52 (WidthCache), a bool in place of the enum. Not in it: the other half of WebKit's change, which measures
+text of a page with a forced direction in that direction. Without it a plain word like "To" in <bdo dir=rtl>, which goes the short way
+of measuring, still gets the width it has from left to right (41.2 pixels instead of 44 at a size of 40), as before. In the patch
+is only that one width is never taken for the other. WebKit's layout tests aren't in the patch.
+
+--- a/Source/WebCore/platform/graphics/FontCascade.h
++++ b/Source/WebCore/platform/graphics/FontCascade.h
+@@ -474,7 +474,7 @@ inline float FontCascade::widthForTextUsingSimplifiedMeasuring(StringView text,
+     if (text.isEmpty())
+         return 0;
+     ASSERT(codePath(TextRun(text)) != CodePath::Complex);
+-    float* cacheEntry = fonts()->widthCache().add(text, std::numeric_limits<float>::quiet_NaN());
++    float* cacheEntry = fonts()->widthCache().add(text, std::numeric_limits<float>::quiet_NaN(), textDirection);
+     if (cacheEntry && !std::isnan(*cacheEntry))
+         return *cacheEntry;
+ 
+--- a/Source/WebCore/platform/graphics/WidthCache.h
++++ b/Source/WebCore/platform/graphics/WidthCache.h
+@@ -56,15 +56,17 @@ private:
+         {
+         }
+ 
+-        ALWAYS_INLINE SmallStringKey(StringView string)
++        // Bits 0-21 hold the hash, bits 22-23 the shaping direction and bits 24-31 the length.
++        ALWAYS_INLINE SmallStringKey(StringView string, unsigned shapingDirection)
+         {
+             unsigned length = string.length();
+             ASSERT(length <= s_capacity);
++            ASSERT(shapingDirection < 4);
+             if (string.is8Bit())
+                 copySmallCharacters(std::span { m_characters }, string.span8());
+             else
+                 copySmallCharacters(std::span { m_characters }, string.span16());
+-            m_hashAndLength = WYHash::computeHashAndMaskTop8Bits(std::span<const char16_t> { m_characters }.first(s_capacity)) | (length << 24);
++            m_hashAndLength = (WYHash::computeHashAndMaskTop8Bits(std::span<const char16_t> { m_characters }.first(s_capacity)) & 0x003fffffU) | (shapingDirection << 22) | (length << 24);
+         }
+ 
+         const char16_t* characters() const { return m_characters.data(); }
+@@ -111,7 +113,7 @@ public:
+     {
+     }
+ 
+-    float* add(StringView text, float entry)
++    float* add(StringView text, float entry, TextDirection direction = TextDirection::LTR, bool directionalOverride = false)
+     {
+         unsigned length = text.length();
+ 
+@@ -127,7 +129,7 @@ public:
+             return nullptr;
+         }
+ 
+-        return addSlowCase(text, entry);
++        return addSlowCase(text, entry, (direction == TextDirection::RTL ? 1 : 0) | (directionalOverride ? 2 : 0));
+     }
+ 
+     float* add(const TextRun& run, float entry, bool hasKerningOrLigatures, bool hasWordSpacingOrLetterSpacing, bool hasTextSpacing, GlyphOverflow* glyphOverflow)
+@@ -148,7 +150,7 @@ public:
+         if (hasTextSpacing && invalidateCacheForTextSpacing(run))
+             return nullptr;
+ 
+-        return add(run.text(), entry);
++        return add(run.text(), entry, run.direction(), run.directionalOverride());
+     }
+ 
+     void clear()
+@@ -159,7 +161,7 @@ public:
+ 
+ private:
+ 
+-    float* addSlowCase(StringView text, float entry)
++    float* addSlowCase(StringView text, float entry, unsigned shapingDirection)
+     {
+         if (MemoryPressureHandler::singleton().isUnderMemoryPressure())
+             return nullptr;
+@@ -171,11 +173,11 @@ private:
+             // The map use 0 for empty key, thus we do +1 here to avoid conflicting against empty key.
+             // This is fine since the key is uint32_t while character is char16_t. So +1 never causes overflow.
+             uint32_t character = text[0];
+-            auto addResult = m_singleCharMap.fastAdd(character + 1, entry);
++            auto addResult = m_singleCharMap.fastAdd((character + 1) | (shapingDirection << 17), entry);
+             isNewEntry = addResult.isNewEntry;
+             value = &addResult.iterator->value;
+         } else {
+-            auto addResult = m_map.fastAdd(text, entry);
++            auto addResult = m_map.fastAdd(SmallStringKey { text, shapingDirection }, entry);
+             isNewEntry = addResult.isNewEntry;
+             value = &addResult.iterator->value;
+         }
+--- a/Source/WebCore/rendering/svg/SVGTextMetricsBuilder.cpp
++++ b/Source/WebCore/rendering/svg/SVGTextMetricsBuilder.cpp
+@@ -21,7 +21,6 @@
+ #include "SVGTextMetricsBuilder.h"
+ 
+ #include "ComplexTextController.h"
+-#include "FontCascadeCache.h"
+ #include "FontCascadeInlines.h"
+ #include "RenderChildIterator.h"
+ #include "RenderSVGInline.h"
+@@ -125,9 +124,6 @@ void SVGTextMetricsBuilder::initializeMeasurementWithTextRenderer(RenderSVGInlin
+     m_run = SVGTextMetrics::constructTextRun(text);
+     m_isComplexText = shouldUseComplexTextController(scaledFont.codePath(m_run), scaledFont);
+ 
+-    if (m_isComplexText)
+-        FontCascadeCache::forCurrentThread().invalidate();
+-
+     m_canUseSimplifiedTextMeasuring = false;
+     if (!m_isComplexText) {
+         if (auto cachedValue = text.canUseSimplifiedTextMeasuring())

@@ -1,0 +1,19 @@
+Pictures aren't asked for as AVIF on PowerPC (G4 Linux).
+WebKit's request for a picture says which kinds it can show, and many servers choose by that. AVIF makes
+the smallest files, but unpacking one was counted at about 13 times a JPEG's work and 2.5 times a WebP's.
+Now AVIF isn't in that list, so such a server sends WebP or JPEG. A page that names an AVIF file itself,
+or offers one in a <picture>, still gets it, and it's shown as before.
+
+--- a/Source/WebCore/loader/cache/CachedResourceRequest.cpp
++++ b/Source/WebCore/loader/cache/CachedResourceRequest.cpp
+@@ -154,7 +154,9 @@ static String acceptHeaderValueForImageR
+     static MainThreadNeverDestroyed<String> staticPrefix = [] {
+         StringBuilder builder;
+         builder.append("image/webp,"_s);
+-#if HAVE(AVIF) || USE(AVIF)
++#if (HAVE(AVIF) || USE(AVIF)) && !CPU(PPC)
++        // G4 Linux: still shown where a page has nothing else, but not asked for. Decoding it is
++        // about 13 times a JPEG's work, and 2.5 times WebP's.
+         builder.append("image/avif,"_s);
+ #endif
+ #if HAVE(JPEGXL) || USE(JPEGXL)

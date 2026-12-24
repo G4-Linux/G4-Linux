@@ -1,0 +1,43 @@
+A page that is still being tried out can only send the synchronous messages meant for it
+
+CVE:      none known; WebKit bug 315484.
+Upstream: 17a44f5ccdc9 on webkitglib/2.54 = acb9b59d02a8 (316606.686@safari-7625-branch), in WebKitGTK 2.54.3.
+Port:     by hand: 2.52 reaches the history through backForwardList().
+Wrong:    while a navigation is tried out in a new process, that process's synchronous messages were passed
+          on to the tab, all of them, although the tab still shows the earlier page. Messages without an
+          answer have a list of what is allowed.
+Mend:     a list for these too: going back, deciding on a navigation, and questions about the history.
+Reach:    yes, if seldom: our Browser keeps a tab's sites in one process, except when a page asks for a
+          window group of its own (Cross-Origin-Opener-Policy).
+Test:     upstream has none. Ours, in the emulated G4: ordinary pages and pages with a window group of their own
+          in turn, thirteen steps by address, back, forward, reload and from script, each page with an alert, a
+          question, a prompt and a synchronous request while it loads: the same in every line before and after.
+          The refused messages themselves were not provoked.
+
+--- a/Source/WebKit/UIProcess/ProvisionalPageProxy.cpp
++++ b/Source/WebKit/UIProcess/ProvisionalPageProxy.cpp
+@@ -850,13 +850,19 @@
+         return;
+     }
+ 
+-    RefPtr page = m_page.get();
+-    if (page) {
+-        if (decoder.messageReceiverName() == Messages::WebBackForwardList::messageReceiverName())
+-            page->backForwardList().didReceiveSyncMessage(connection, decoder, replyEncoder);
+-        else
++    if (decoder.messageName() == Messages::WebPageProxy::ShouldGoToBackForwardListItemSync::name()) {
++        if (RefPtr page = m_page.get())
+             page->didReceiveSyncMessage(connection, decoder, replyEncoder);
++        return;
++    }
++
++    if (decoder.messageReceiverName() == Messages::WebBackForwardList::messageReceiverName()) {
++        if (RefPtr page = m_page.get())
++            page->backForwardList().didReceiveSyncMessage(connection, decoder, replyEncoder);
++        return;
+     }
++
++    LOG(ProcessSwapping, "Unhandled sync message %s from provisional process", description(decoder.messageName()).characters());
+ }
+ 
+ IPC::Connection* ProvisionalPageProxy::messageSenderConnection() const

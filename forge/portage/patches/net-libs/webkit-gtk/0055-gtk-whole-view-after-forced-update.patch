@@ -1,0 +1,32 @@
+WebKitGTK without accelerated compositing: after a page's process has ended, the new page is drawn whole
+(G4 Linux).
+
+The window keeps a page's picture (the backing store). A new process has none yet. If GTK then redraws a
+part of the view before the first picture has come (in the Browser the line below the toolbar, one pixel
+high), WebKit has the page paint at once, takes the whole new picture, but draws only that part of it.
+Nothing asked for the rest, so the dead page stayed on the screen: the Browser's notice "This page stopped
+working" was there but not seen, until the window got another size.
+
+Now the whole view is drawn once after a picture was fetched that way.
+
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+@@ -91,8 +91,16 @@
+     if (isInAcceleratedCompositingMode())
+         return;
+ 
+-    if (!m_backingStore && !forceUpdateIfNeeded())
+-        return;
++    if (!m_backingStore) {
++        if (!forceUpdateIfNeeded())
++            return;
++        // The picture just fetched is a whole new one, but only this rectangle of it is drawn now. If the
++        // page's process is another one than before, the rest of the view still shows the old page, and
++        // nothing else asks for it to be drawn (G4 Linux).
++        IntRect wholeView(IntPoint(), m_backingStore->size());
++        if (RefPtr page = this->page(); page && !rect.contains(wholeView))
++            page->setViewNeedsDisplay(wholeView);
++    }
+ 
+     m_backingStore->paint(cr, rect);
+     unpaintedRegion.subtract(IntRect(IntPoint(), m_backingStore->size()));

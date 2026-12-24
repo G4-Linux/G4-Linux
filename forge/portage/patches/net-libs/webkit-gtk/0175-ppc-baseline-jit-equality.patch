@@ -1,0 +1,375 @@
+JavaScriptCore: on PowerPC, === and == call C++ only when they have to.
+
+On 32-bit machines the Baseline JIT called C++ for === whenever the types differed, as in x ===
+undefined with an object in x, and for every comparison of two strings.
+
+- Values of different types are not equal, unless both are numbers. Against undefined, null, true or
+  false written in the program it takes one or two compares.
+- Two strings: the same one, one of another length, or two different atoms are decided at once, up
+  to 64 Latin-1 characters are compared in a shared piece of code, and only the rest (ropes, UTF-16,
+  longer ones) is a call.
+- == takes the same way for two strings, and knows two objects apart.
+
+G4_JIT_OFF=equality in the environment leaves it out. G4_JIT_OFF=forin+equality leaves out this and
+the patch before. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/jit/JIT.cpp b/Source/JavaScriptCore/jit/JIT.cpp
+index cb87a99..dca7838 100644
+--- a/Source/JavaScriptCore/jit/JIT.cpp
++++ b/Source/JavaScriptCore/jit/JIT.cpp
+@@ -677,8 +677,13 @@ void JIT::privateCompileSlowCases()
+         DEFINE_SLOWCASE_SLOW_OP(to_string)
+         DEFINE_SLOWCASE_SLOW_OP(to_object)
+         DEFINE_SLOWCASE_SLOW_OP(not)
++#if CPU(PPC)
++        DEFINE_SLOWCASE_OP(op_stricteq)
++        DEFINE_SLOWCASE_OP(op_nstricteq)
++#else
+         DEFINE_SLOWCASE_SLOW_OP(stricteq)
+         DEFINE_SLOWCASE_SLOW_OP(nstricteq)
++#endif
+         DEFINE_SLOWCASE_SLOW_OP(get_prototype_of)
+         DEFINE_SLOWCASE_SLOW_OP(check_tdz)
+         DEFINE_SLOWCASE_SLOW_OP(to_property_key)
+diff --git a/Source/JavaScriptCore/jit/JIT.h b/Source/JavaScriptCore/jit/JIT.h
+index 6fb5524..2c82f79 100644
+--- a/Source/JavaScriptCore/jit/JIT.h
++++ b/Source/JavaScriptCore/jit/JIT.h
+@@ -287,11 +287,19 @@ namespace JSC {
+         template<typename Op> void compileOpStrictEqJump(const JSInstruction*);
+     #elif USE(JSVALUE32_64)
+ #if CPU(PPC)
+-        // G4_JIT_OFF=NAME[,NAME] in the environment leaves these out: what they are for goes the general way then.
++        // G4_JIT_OFF=NAME[+NAME] in the environment leaves these out: what they are for goes the general way then.
+         enum class FastPath : uint8_t { ForIn, Equality };
+         static bool uses(FastPath);
+ #endif
+         void compileOpEqCommon(VirtualRegister src1, VirtualRegister src2);
++#if CPU(PPC)
++        void compileStrictEquality(VirtualRegister src1, VirtualRegister src2, JumpList& equal);
++        void compileStrictEqualitySlow(Vector<SlowCaseEntry>::iterator&);
++        void callStringEquality();
++        static MacroAssemblerCodeRef<JITThunkPtrTag> stringEqualityThunk(VM&);
++        void emitSlow_op_stricteq(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++        void emitSlow_op_nstricteq(const JSInstruction*, Vector<SlowCaseEntry>::iterator&);
++#endif
+         void compileOpEqSlowCommon(Vector<SlowCaseEntry>::iterator&);
+         void compileOpStrictEqCommon(VirtualRegister src1,  VirtualRegister src2);
+     #endif
+diff --git a/Source/JavaScriptCore/jit/JITOpcodes32_64.cpp b/Source/JavaScriptCore/jit/JITOpcodes32_64.cpp
+index 8199780..5eb325f 100644
+--- a/Source/JavaScriptCore/jit/JITOpcodes32_64.cpp
++++ b/Source/JavaScriptCore/jit/JITOpcodes32_64.cpp
+@@ -58,6 +58,32 @@ void JIT::compileOpEqSlowCommon(Vector<SlowCaseEntry>::iterator& iter)
+     genericCase.append(getSlowCase(iter)); // tags not equal
+ 
+     linkSlowCase(iter); // tags equal and JSCell
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        // The same cell; two objects; two strings. Everything else is the generic case.
++        Jump differentCells = branch32(NotEqual, jsRegT10.payloadGPR(), jsRegT32.payloadGPR());
++        move(TrustedImm32(1), returnValueGPR);
++        JumpList known;
++        known.append(jump());
++        differentCells.link(this);
++        Jump notObject = branchIfNotObject(jsRegT10.payloadGPR());
++        genericCase.append(branchIfNotObject(jsRegT32.payloadGPR()));
++        move(TrustedImm32(0), returnValueGPR);
++        known.append(jump());
++        notObject.link(this);
++        genericCase.append(branchIfNotString(jsRegT10.payloadGPR()));
++        genericCase.append(branchIfNotString(jsRegT32.payloadGPR()));
++        callStringEquality();
++        known.append(jump());
++
++        genericCase.append(getSlowCase(iter)); // doubles
++        genericCase.link(this);
++        loadGlobalObject(regT4);
++        callOperation(operationCompareEq, regT4, jsRegT10, jsRegT32);
++        known.link(this);
++        return;
++    }
++#endif
+     genericCase.append(branchIfNotString(jsRegT10.payloadGPR()));
+     genericCase.append(branchIfNotString(jsRegT32.payloadGPR()));
+ 
+@@ -175,9 +201,187 @@ void JIT::compileOpStrictEqCommon(VirtualRegister src1,  VirtualRegister src2)
+     firstIsObject.link(this);
+ }
+ 
++#if CPU(PPC)
++// Are the strings in the payloads of jsRegT10 and jsRegT32 equal? 1 or 0 in returnValueGPR. Without a call for flat strings that are the same, of different length,
++// both atoms, or of up to 64 Latin-1 characters. regT7: the bytecode's index, for the call. Changes every temporary.
++MacroAssemblerCodeRef<JITThunkPtrTag> JIT::stringEqualityThunk(VM& vm)
++{
++    CCallHelpers jit;
++    constexpr GPRReg left = jsRegT10.payloadGPR();
++    constexpr GPRReg right = jsRegT32.payloadGPR();
++    constexpr GPRReg leftImpl = regT4;
++    constexpr GPRReg rightImpl = regT5;
++    constexpr GPRReg length = regT6;
++    constexpr GPRReg bytecodeIndex = regT7;
++    static_assert(noOverlap(left, right, leftImpl, rightImpl, length, bytecodeIndex, regT1, regT3));
++    JumpList equal;
++    JumpList notEqual;
++    JumpList call;
++
++    equal.append(jit.branchPtr(Equal, left, right));
++    jit.loadPtr(Address(left, JSString::offsetOfValue()), leftImpl);
++    jit.loadPtr(Address(right, JSString::offsetOfValue()), rightImpl);
++    call.append(jit.branchIfRopeStringImpl(leftImpl));
++    call.append(jit.branchIfRopeStringImpl(rightImpl));
++    equal.append(jit.branchPtr(Equal, leftImpl, rightImpl));
++    jit.load32(Address(leftImpl, StringImpl::lengthMemoryOffset()), length);
++    jit.load32(Address(rightImpl, StringImpl::lengthMemoryOffset()), regT1);
++    notEqual.append(jit.branch32(NotEqual, length, regT1));
++    jit.load32(Address(leftImpl, StringImpl::flagsOffset()), regT1);
++    jit.load32(Address(rightImpl, StringImpl::flagsOffset()), regT3);
++    jit.and32(regT3, regT1);
++    notEqual.append(jit.branchTest32(NonZero, regT1, TrustedImm32(StringImpl::flagIsAtom())));
++    call.append(jit.branchTest32(Zero, regT1, TrustedImm32(StringImpl::flagIs8Bit())));
++    call.append(jit.branch32(Above, length, TrustedImm32(64)));
++
++    jit.loadPtr(Address(leftImpl, StringImpl::dataOffset()), leftImpl);
++    jit.loadPtr(Address(rightImpl, StringImpl::dataOffset()), rightImpl);
++    Label words = jit.label();
++    Jump rest = jit.branch32(Below, length, TrustedImm32(4));
++    jit.load32(Address(leftImpl), regT1);
++    jit.load32(Address(rightImpl), regT3);
++    notEqual.append(jit.branch32(NotEqual, regT1, regT3));
++    jit.addPtr(TrustedImm32(4), leftImpl);
++    jit.addPtr(TrustedImm32(4), rightImpl);
++    jit.sub32(TrustedImm32(4), length);
++    jit.jump().linkTo(words, &jit);
++    rest.link(&jit);
++    equal.append(jit.branchTest32(Zero, length));
++    jit.load8(Address(leftImpl), regT1);
++    jit.load8(Address(rightImpl), regT3);
++    notEqual.append(jit.branch32(NotEqual, regT1, regT3));
++    jit.addPtr(TrustedImm32(1), leftImpl);
++    jit.addPtr(TrustedImm32(1), rightImpl);
++    jit.sub32(TrustedImm32(1), length);
++    jit.jump().linkTo(words, &jit);
++
++    equal.link(&jit);
++    jit.move(TrustedImm32(1), returnValueGPR);
++    jit.ret();
++    notEqual.link(&jit);
++    jit.move(TrustedImm32(0), returnValueGPR);
++    jit.ret();
++
++    call.link(&jit);
++    jit.emitCTIThunkPrologue();
++    jit.store32(bytecodeIndex, tagFor(CallFrameSlot::argumentCountIncludingThis));
++    jit.prepareCallOperation(vm);
++    loadGlobalObject(jit, regT4);
++    jit.setupArguments<decltype(operationCompareStringEq)>(regT4, left, right);
++    jit.callOperation<OperationPtrTag>(operationCompareStringEq);
++    jit.emitCTIThunkEpilogue();
++    jit.jumpThunk(CodeLocationLabel(vm.getCTIStub(CommonJITThunkID::CheckException).retaggedCode<NoPtrTag>())); // (returns, with the result as it is, if there's none)
++
++    LinkBuffer patchBuffer(jit, GLOBAL_THUNK_ID, LinkBuffer::Profile::ExtraCTIThunk);
++    return FINALIZE_THUNK(patchBuffer, JITThunkPtrTag, "StringEquality"_s, "StringEquality");
++}
++
++void JIT::callStringEquality()
++{
++    move(TrustedImm32(m_bytecodeIndex.offset()), regT7);
++    nearCallThunk(CodeLocationLabel { vm().getCTIStub(stringEqualityThunk).retaggedCode<NoPtrTag>() });
++}
++
++// src1 === src2: jumps to equal, or goes on behind if they're different. Slow cases (jsRegT10 and jsRegT32 have the values then): numbers of which one is a double,
++// and cells that aren't the same one and aren't objects.
++void JIT::compileStrictEquality(VirtualRegister src1, VirtualRegister src2, JumpList& equal)
++{
++    auto constant = [&](VirtualRegister src) -> JSValue {
++        if (!src.isConstant() || !m_profiledCodeBlock->isConstantOwnedByUnlinkedCodeBlock(src))
++            return { };
++        return m_unlinkedCodeBlock->getConstant(src);
++    };
++    JSValue value = constant(src1);
++    VirtualRegister other = src2;
++    if (!value) {
++        value = constant(src2);
++        other = src1;
++    }
++    if (value && (value.isUndefinedOrNull() || value.isBoolean())) {
++        // Each is one bit pattern that no other value is equal to.
++        emitGetVirtualRegister(other, jsRegT10);
++        if (value.isUndefinedOrNull())
++            equal.append(branch32(Equal, jsRegT10.tagGPR(), TrustedImm32(value.tag())));
++        else {
++            Jump notBoolean = branch32(NotEqual, jsRegT10.tagGPR(), TrustedImm32(JSValue::BooleanTag));
++            equal.append(branch32(Equal, jsRegT10.payloadGPR(), TrustedImm32(value.payload())));
++            notBoolean.link(this);
++        }
++        return;
++    }
++
++    JumpList notEqual;
++    emitGetVirtualRegister(src1, jsRegT10);
++    emitGetVirtualRegister(src2, jsRegT32);
++    addSlowCase(branch32(Below, jsRegT10.tagGPR(), TrustedImm32(JSValue::LowestTag)));
++    Jump sameTag = branch32(Equal, jsRegT10.tagGPR(), jsRegT32.tagGPR());
++    addSlowCase(branch32(Below, jsRegT32.tagGPR(), TrustedImm32(JSValue::LowestTag)));
++    notEqual.append(jump());
++    sameTag.link(this);
++    equal.append(branch32(Equal, jsRegT10.payloadGPR(), jsRegT32.payloadGPR()));
++    notEqual.append(branchIfNotCell(jsRegT10));
++    notEqual.append(branchIfObject(jsRegT10.payloadGPR()));
++    addSlowCase(branchIfNotObject(jsRegT32.payloadGPR()));
++    notEqual.link(this);
++}
++
++void JIT::compileStrictEqualitySlow(Vector<SlowCaseEntry>::iterator& iter)
++{
++    linkAllSlowCases(iter);
++    JumpList generic;
++    generic.append(branchIfNotCell(jsRegT10));
++    generic.append(branchIfNotCell(jsRegT32));
++    generic.append(branchIfNotString(jsRegT10.payloadGPR()));
++    generic.append(branchIfNotString(jsRegT32.payloadGPR()));
++    callStringEquality();
++    Jump done = jump();
++    generic.link(this);
++    loadGlobalObject(regT4);
++    callOperation(operationCompareStrictEq, regT4, jsRegT10, jsRegT32);
++    done.link(this);
++}
++
++void JIT::emitSlow_op_stricteq(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
++{
++    if (!uses(FastPath::Equality)) {
++        emitSlowCaseCall(iter, slow_path_stricteq);
++        return;
++    }
++    compileStrictEqualitySlow(iter);
++    boxBoolean(returnValueGPR, jsRegT10);
++    emitPutVirtualRegister(currentInstruction->as<OpStricteq>().m_dst, jsRegT10);
++}
++
++void JIT::emitSlow_op_nstricteq(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
++{
++    if (!uses(FastPath::Equality)) {
++        emitSlowCaseCall(iter, slow_path_nstricteq);
++        return;
++    }
++    compileStrictEqualitySlow(iter);
++    xor32(TrustedImm32(1), returnValueGPR);
++    boxBoolean(returnValueGPR, jsRegT10);
++    emitPutVirtualRegister(currentInstruction->as<OpNstricteq>().m_dst, jsRegT10);
++}
++#endif // CPU(PPC)
++
+ void JIT::emit_op_stricteq(const JSInstruction* currentInstruction)
+ {
+     auto bytecode = currentInstruction->as<OpStricteq>();
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        JumpList equal;
++        compileStrictEquality(bytecode.m_lhs, bytecode.m_rhs, equal);
++        move(TrustedImm32(0), regT0);
++        Jump done = jump();
++        equal.link(this);
++        move(TrustedImm32(1), regT0);
++        done.link(this);
++        boxBoolean(regT0, jsRegT10);
++        emitPutVirtualRegister(bytecode.m_dst, jsRegT10);
++        return;
++    }
++#endif
+     compileOpStrictEqCommon(bytecode.m_lhs, bytecode.m_rhs);
+ 
+     compare32(Equal, jsRegT10.payloadGPR(), jsRegT32.payloadGPR(), regT0);
+@@ -189,6 +393,20 @@ void JIT::emit_op_stricteq(const JSInstruction* currentInstruction)
+ void JIT::emit_op_nstricteq(const JSInstruction* currentInstruction)
+ {
+     auto bytecode = currentInstruction->as<OpNstricteq>();
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        JumpList equal;
++        compileStrictEquality(bytecode.m_lhs, bytecode.m_rhs, equal);
++        move(TrustedImm32(1), regT0);
++        Jump done = jump();
++        equal.link(this);
++        move(TrustedImm32(0), regT0);
++        done.link(this);
++        boxBoolean(regT0, jsRegT10);
++        emitPutVirtualRegister(bytecode.m_dst, jsRegT10);
++        return;
++    }
++#endif
+     compileOpStrictEqCommon(bytecode.m_lhs, bytecode.m_rhs);
+ 
+     compare32(NotEqual, jsRegT10.payloadGPR(), jsRegT32.payloadGPR(), regT0);
+@@ -201,6 +419,14 @@ void JIT::emit_op_jstricteq(const JSInstruction* currentInstruction)
+ {
+     auto bytecode = currentInstruction->as<OpJstricteq>();
+     int target = jumpTarget(currentInstruction, bytecode.m_targetLabel);
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        JumpList equal;
++        compileStrictEquality(bytecode.m_lhs, bytecode.m_rhs, equal);
++        addJump(equal, target);
++        return;
++    }
++#endif
+ 
+     compileOpStrictEqCommon(bytecode.m_lhs, bytecode.m_rhs);
+ 
+@@ -211,6 +437,15 @@ void JIT::emit_op_jnstricteq(const JSInstruction* currentInstruction)
+ {
+     auto bytecode = currentInstruction->as<OpJnstricteq>();
+     int target = jumpTarget(currentInstruction, bytecode.m_targetLabel);
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        JumpList equal;
++        compileStrictEquality(bytecode.m_lhs, bytecode.m_rhs, equal);
++        addJump(jump(), target);
++        equal.link(this);
++        return;
++    }
++#endif
+ 
+     compileOpStrictEqCommon(bytecode.m_lhs, bytecode.m_rhs);
+ 
+@@ -219,10 +454,17 @@ void JIT::emit_op_jnstricteq(const JSInstruction* currentInstruction)
+ 
+ void JIT::emitSlow_op_jstricteq(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
+-    linkAllSlowCases(iter);
+-
+     auto bytecode = currentInstruction->as<OpJstricteq>();
+     unsigned target = jumpTarget(currentInstruction, bytecode.m_targetLabel);
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        compileStrictEqualitySlow(iter);
++        emitJumpSlowToHot(branchTest32(NonZero, returnValueGPR), target);
++        return;
++    }
++#endif
++
++    linkAllSlowCases(iter);
+     loadGlobalObject(regT4);
+     callOperation(operationCompareStrictEq, regT4, jsRegT10, jsRegT32);
+     emitJumpSlowToHot(branchTest32(NonZero, returnValueGPR), target);
+@@ -230,10 +472,17 @@ void JIT::emitSlow_op_jstricteq(const JSInstruction* currentInstruction, Vector<
+ 
+ void JIT::emitSlow_op_jnstricteq(const JSInstruction* currentInstruction, Vector<SlowCaseEntry>::iterator& iter)
+ {
+-    linkAllSlowCases(iter);
+-
+     auto bytecode = currentInstruction->as<OpJnstricteq>();
+     unsigned target = jumpTarget(currentInstruction, bytecode.m_targetLabel);
++#if CPU(PPC)
++    if (uses(FastPath::Equality)) {
++        compileStrictEqualitySlow(iter);
++        emitJumpSlowToHot(branchTest32(Zero, returnValueGPR), target);
++        return;
++    }
++#endif
++
++    linkAllSlowCases(iter);
+     loadGlobalObject(regT4);
+     callOperation(operationCompareStrictEq, regT4, jsRegT10, jsRegT32);
+     emitJumpSlowToHot(branchTest32(Zero, returnValueGPR), target);
