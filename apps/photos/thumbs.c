@@ -19,6 +19,7 @@
  * next scroll finds them ready. With nothing to do, both wait: no processor at all.
  */
 #include "photos.h"
+#include "g4preview.h"
 
 #include <glib/gstdio.h>
 #include <jpeglib.h>
@@ -136,6 +137,11 @@ static gboolean is_jpeg(const char *path)
  * n/8 of its size: libjpeg-turbo then does an eighth of the work for an eighth. */
 static GdkPixbuf *jpeg_load(const char *path, int w, int h, gboolean *other)
 {
+	if (w > 0 && w <= 256 && h > 0 && h <= 256) {   /* (a preview: a progressive one needn't be read to its end) */
+		GdkPixbuf *early = g4_preview_progressive(path, w, h, NULL);
+		if (early)
+			return early;
+	}
 	FILE *f = fopen(path, "rb");
 	if (!f)
 		return NULL;
@@ -305,7 +311,7 @@ static void save(GdkPixbuf *pb, const char *file, const char *uri, gint64 mtime)
 	snprintf(mt, sizeof mt, "%" G_GINT64_FORMAT, mtime);
 	g_autofree char *tmp = g_strdup_printf("%s.g4p%u.tmp", file, (unsigned)getpid());
 	if (gdk_pixbuf_save(pb, tmp, "png", NULL, "tEXt::Thumb::URI", uri, "tEXt::Thumb::MTime", mt,
-			    "tEXt::Software", "G4 Linux Photos", NULL)) {
+			    "tEXt::Software", "G4 Linux Photos", "compression", "1", NULL)) {
 		g_chmod(tmp, 0600);
 		if (g_rename(tmp, file) < 0)
 			g_remove(tmp);

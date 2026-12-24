@@ -21,6 +21,7 @@ DEPEND="
 	x11-libs/libX11
 	x11-libs/pango
 	x11-libs/gdk-pixbuf:2[jpeg]
+	media-libs/libjpeg-turbo:=
 "
 # Its own thumbnails and volume handling: no Tumbler or thunar-volman. mutool (mupdf)
 # for a PDF's first page in Quick View and Gallery; jpegtran (libjpeg-turbo) to turn
@@ -31,7 +32,6 @@ RDEPEND="${DEPEND}
 	gnome-base/librsvg
 	media-fonts/inter
 	app-text/mupdf
-	media-libs/libjpeg-turbo
 "
 BDEPEND="virtual/pkgconfig"
 

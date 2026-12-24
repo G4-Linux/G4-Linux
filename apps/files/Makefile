@@ -12,7 +12,7 @@ CFLAGS ?= -O2
 WARN = -std=gnu11 -Wall -Wextra
 LDFLAGS ?=
 
-PKGS = gtk+-3.0 gio-2.0 gio-unix-2.0 x11 cairo-xlib
+PKGS = gtk+-3.0 gio-2.0 gio-unix-2.0 x11 cairo-xlib libjpeg
 PKG_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(PKGS))
 PKG_LIBS := $(shell $(PKG_CONFIG) --libs $(PKGS))
 

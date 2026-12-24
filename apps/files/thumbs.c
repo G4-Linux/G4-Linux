@@ -6,6 +6,7 @@
  * of photos shows the ones in view soonest.
  */
 #include "files.h"
+#include "g4preview.h"
 #include <glib/gstdio.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -89,6 +90,24 @@ static GdkPixbuf *render_pdf(const char *path, guint n)
 	return pb;
 }
 
+/* A progressive JPEG's preview from its first scans (g4preview.h), of the size gdk-pixbuf would make it: w x h, the
+ * picture's own size, fitted into size x size. NULL: it isn't one, or it's too small for that. */
+static GdkPixbuf *progressive(const char *path, int w, int h, int size)
+{
+	int turned = 0;
+	GdkPixbuf *eighth = size <= 256 ? g4_preview_progressive(path, size, size, &turned) : NULL;
+	if (!eighth)
+		return NULL;
+	int fw = h > w ? (int)(.5 + (double)w * size / h) : size, fh = h > w ? size : (int)(.5 + (double)h * size / w);
+	GdkPixbuf *pb = gdk_pixbuf_scale_simple(eighth, MAX(1, fw), MAX(1, fh), GDK_INTERP_BILINEAR);
+	g_object_unref(eighth);
+	if (pb && turned) {
+		char o[2] = {(char)('0' + turned), 0};
+		gdk_pixbuf_set_option(pb, "orientation", o);
+	}
+	return pb;
+}
+
 static GdkPixbuf *render(TJob *j, int size)
 {
 	if (!strcmp(j->type, "application/pdf"))
@@ -101,8 +120,10 @@ static GdkPixbuf *render(TJob *j, int size)
 	gboolean jpeg = !strcmp(j->type, "image/jpeg");
 	if (w > 0 && h > 0 && (gint64)w * h > (jpeg ? 80000000 : 24000000))
 		return NULL;
-	GdkPixbuf *pb = (w > size || h > size || w <= 0) ? gdk_pixbuf_new_from_file_at_scale(j->path, size, size, TRUE, NULL)
-						       : gdk_pixbuf_new_from_file(j->path, NULL);
+	GdkPixbuf *pb = jpeg && w > 0 && h > 0 ? progressive(j->path, w, h, size) : NULL;
+	if (!pb)
+		pb = (w > size || h > size || w <= 0) ? gdk_pixbuf_new_from_file_at_scale(j->path, size, size, TRUE, NULL)
+						      : gdk_pixbuf_new_from_file(j->path, NULL);
 	if (pb) {
 		GdkPixbuf *o = gdk_pixbuf_apply_embedded_orientation(pb);
 		g_object_unref(pb);
@@ -125,7 +146,7 @@ static void save(GdkPixbuf *pb, const char *dir, const char *name, const char *u
 	char *dest = g_build_filename(dir, name, NULL);
 	char *tmp = g_strdup_printf("%s.g4f%u.tmp", dest, (unsigned)getpid());
 	if (gdk_pixbuf_save(pb, tmp, "png", NULL, "tEXt::Thumb::URI", uri, "tEXt::Thumb::MTime", mt,
-			    "tEXt::Software", "G4 Linux Files", NULL)) {
+			    "tEXt::Software", "G4 Linux Files", "compression", "1", NULL)) {
 		g_chmod(tmp, 0600);
 		if (g_rename(tmp, dest) < 0)
 			g_remove(tmp);
