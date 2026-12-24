@@ -88,10 +88,15 @@ instructions.)
 0052         an animation that repeats for ever isn't applied while nothing of it can be seen: far
              from the view, or on an element that isn't displayed. Its clock and its events go
              on, and scripts get the present values. Only for what changes nothing but painting.
-             WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns it off. Not measured on a G4 yet.
+             WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns it off. Real PowerBook, a news page left open:
+             its process takes 0.1 % of the processor, 90-92 % before.
 0053         an animated ::before or ::after isn't matched against all of the page's rules again
-             for every picture. WEBKIT_MATCH_RULES_FOR_ANIMATIONS=1 turns it off. Not measured on
-             a G4 yet.
+             for every picture. WEBKIT_MATCH_RULES_FOR_ANIMATIONS=1 turns it off. Real PowerBook,
+             the same page, with 0052: a scroll step of 32 px 326 -> 304 ms, of 102 px 322 -> 293.
+0054         a scroll step doesn't lay out what is fixed or sticky: the view gets its new origin
+             before the layers' places are worked out from it, not after. As before with
+             compositing, anchor positioning or snap points, and on pages that don't begin at the
+             top left. WEBKIT_LAYOUT_ON_SCROLL=1 turns it off. Not measured on a G4 yet.
 0055         after a page's process has ended, the new page is drawn whole: the Browser's notice "This
              page stopped working" loaded, but the dead page stayed on the screen.
 0072         a page's first SVG picture no longer starts GStreamer, on the main thread, to ask it

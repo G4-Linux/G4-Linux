@@ -1,0 +1,70 @@
+A step of a scroll doesn't lay out what is fixed or sticky any more (G4 Linux).
+Such an element's place in the window follows from where the page is scrolled to. WebKit worked it out
+with the layers' places, but before it had told the view where it is now, so it came out as before the
+step; then it marked every fixed and sticky element for a layout, which put that right. For that layout
+each of them is laid out with all it contains and all that is around it: on a news page with six of them
+layout was two fifths of the page's time in a step, as sampled on a PowerBook. Now the view is told
+first, the way it's done where a thread of its own scrolls, and the places are right at once. Whatever
+asks for a layout by itself still gets it, and gets one where there were two.
+As before: pages with compositing, pages where an element's place comes from another one's (anchor
+positioning), pages with snap points, for which the layout also notes at which point the page is, and
+pages that don't begin at the top left (written in columns, or from right to left and wider than the
+window), where the copy of a scroll step misses a part of such an element and the layout hides that.
+WEBKIT_LAYOUT_ON_SCROLL=1 turns it off.
+
+--- a/Source/WebCore/page/LocalFrameView.cpp
++++ b/Source/WebCore/page/LocalFrameView.cpp
+@@ -142,6 +142,8 @@
+ #include "VelocityData.h"
+ #include "VisualViewport.h"
+ #include "WheelEventTestMonitor.h"
++#include <cstring>
++#include <cstdlib>
+ #include <wtf/HexNumber.h>
+ #include <wtf/MemoryPressureHandler.h>
+ #include <wtf/Ref.h>
+@@ -3779,6 +3781,35 @@ void LocalFrameView::updatePlayStateForAllAnimationsIncludingSubframes()
+ }
+ #endif // ENABLE(ACCESSIBILITY_ANIMATION_CONTROL)
+ 
++// G4 Linux: a layout asks only how large the viewport is, not where. Where a fixed or sticky element is while the page scrolls is worked out with
++// the places of the layers. But those were updated before the viewport had its new origin: they were worked out from the old one, the wrong part
++// of the window was painted, and then all of these elements were laid out again, with what they contain and what is around them, for each step
++// of a scroll, which put both right. Now the viewport gets its origin first, as it does where a thread of its own scrolls
++// (AsyncScrollingCoordinator::reconcileScrollingState()), and updateLayoutViewport() finds nothing left to do.
++// It goes on as before if an element's place is taken from another one's (anchor positioning), with compositing, whose layers get their new
++// places by way of a layout, with snap points: only after a layout is it noted at which one the page is, to go back there when they move, and
++// on a page that doesn't begin at the top left (written in columns, or from right to left and wider than the window): there it isn't always
++// the right rectangle that is painted again after the copy, and the layout hides that.
++// WEBKIT_LAYOUT_ON_SCROLL=1 turns this off.
++static bool needsLayoutWhenScrolled(const LocalFrameView& view)
++{
++    static const bool leftOut = [] {
++        const char* layoutOnScroll = getenv("WEBKIT_LAYOUT_ON_SCROLL");
++        return layoutOnScroll && !strcmp(layoutOnScroll, "1");
++    }();
++    if (leftOut)
++        return true;
++
++    CheckedPtr renderView = view.renderView();
++    if (!renderView || renderView->usesCompositing())
++        return true;
++    if (!renderView->writingMode().isHorizontal() || renderView->writingMode().isBlockFlipped() || !view.scrollOrigin().isZero())
++        return true;
++    if (auto* snapOffsets = view.snapOffsetsInfo(); snapOffsets && !snapOffsets->isEmpty())
++        return true;
++    return view.hasAnchorPositionedViewportConstrainedObjects() || !renderView->document().styleScope().anchorPositionedToAnchorMap().isEmptyIgnoringNullReferences();
++}
++
+ void LocalFrameView::updateLayerPositionsAfterScrolling()
+ {
+     // If we're scrolling as a result of updating the view size after layout, we'll update widgets and layer positions soon anyway.
+@@ -3787,6 +3818,8 @@ void LocalFrameView::updateLayerPositionsAfterScrolling()
+ 
+     if (!layoutContext().isLayoutNested() && hasViewportConstrainedObjects()) {
+         if (auto* renderView = this->renderView()) {
++            if (m_frame->settings().visualViewportEnabled() && !m_layoutViewportOverrideRect && !needsLayoutWhenScrolled(*this))
++                setBaseLayoutViewportOrigin(computeLayoutViewportOrigin(visualViewportRect(), minStableLayoutViewportOrigin(), maxStableLayoutViewportOrigin(), layoutViewportRect(), scrollBehaviorForFixedElements()), TriggerLayoutOrNot::No);
+             updateWidgetPositions();
+             layoutContext().flushUpdateLayerPositions();
+             renderView->layer()->updateLayerPositionsAfterDocumentScroll();
