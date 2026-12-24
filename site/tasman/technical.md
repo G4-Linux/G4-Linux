@@ -723,9 +723,11 @@ Our first patch for the GeForce FX's vertices was faster than the one we ship: 1
 
 ### A benchmark that says when it can't tell
 
-`g4-bench` times the processor, memory, AltiVec, the C library, the kernel and the disk, in about 190 tests. They run in rounds, each round in new processes with fresh memory and in a new order. Every test's work is checked, and a wrong answer has no speed. `compare` calls a difference real only if chance alone would show one like it, in any of the tests, less than once in 20 comparisons. Benchmark is its window, with our PowerBook's results beside your own. Nothing is sent anywhere.
+`g4-bench` times the processor, memory, AltiVec, the C library, the kernel and the disk, in about 190 tests. They run in rounds, each round in new processes with fresh memory and in a new order. Every test's work is checked, and a wrong answer has no speed. `compare` calls a difference real only if chance alone would show one like it, in any of the tests, less than once in 20 comparisons. Benchmark is its window, with our PowerBook's results beside your own.
 
-**Where:** `apps/benchmark` · In Tasman
+Since update 9 it asks after each run whether to send the result to us, so that we can see how fast each kind of G4 is and whether updates help. It can show the whole text first, exactly as it goes out, and nothing goes out before Send is clicked. The sender knows by name which fields may go, and each has to look the way `g4-bench` writes it, so a field added later stays behind until we decide about it. There's no name, serial number, address or command line in a result, and no number that says which Mac it came from. The website checks it all again and keeps nothing about the sender with it. To stop floods it counts how many come from one address, only as a keyed hash, for two hours at most.
+
+**Where:** `apps/benchmark`, `site/api/help/benchmarks.js` · In Tasman
 
 ### Who is keeping it awake
 

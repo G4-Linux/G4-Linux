@@ -34,7 +34,20 @@ Two results of the same Mac are never quite the same. Benchmark says **faster** 
 
 To be sure of a small difference, measure more than once.
 
+## Sending a result to G4 Linux {#send}
+
+After each test, Benchmark asks whether you'd like to send the result to us. Results from many Macs show how fast each kind of G4 is, and whether our updates help.
+
+- Nothing is sent unless you click **Send**. Until then Benchmark doesn't contact our website at all.
+- Click **Show What's Sent** to see all of it, exactly as it goes out: this Mac's model, processor, memory and graphics, its version of G4 Linux, the figures, and conditions such as heat or battery power.
+- Your name, your Mac's name, its serial number and its network address aren't in it, and we don't keep the address it came from with it. So that nobody can flood us, our website counts how many come from one address, in a form it can't be read from, and forgets that within two hours.
+- We keep the result, and may show its figures on our website, by model.
+
+To send one later, open it in Benchmark and choose **Send to G4 Linux** from the File menu.
+
+Each result you send gets a number, such as B-2026-12-25-1a2b3c4d. If you'd like it deleted one day, write to us with that number, on the Ideas page of Help Improve G4 Linux. Nothing in the result says that it's yours, so we need the number to find it. This Mac keeps the numbers in `.local/share/g4linux/benchmark/sent.txt` in your home folder.
+
 ## Good to know
 
-- Nothing is sent anywhere. A saved result has no name of yours in it, and no serial number.
+- A saved result has no name of yours in it, and no serial number.
 - In Terminal, `g4-bench` does the same and more. Type `g4-bench help` to see how.
