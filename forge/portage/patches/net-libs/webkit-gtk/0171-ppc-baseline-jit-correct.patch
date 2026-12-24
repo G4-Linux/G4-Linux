@@ -25,7 +25,9 @@ What was wrong or missing:
   at an assertion. More than 64 KB of bytecode stays in the interpreter.
 - crossModifyingCodeFence() was a sync only. It has the isync that a second processor needs before
   it runs code compiled on the first. (From reading the code; no Mac with two processors has run
-  it.) (G4 Linux)
+  it.)
+- A build with assertions compiles, and its check of a free interval allows this machine's heap
+  blocks of 64 KB. (G4 Linux)
 
 diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
 index 509f3c3..77b5dac 100644
@@ -295,6 +297,19 @@ index 746b7f6..f014411 100644
                  jit.callOperation<CustomAccessorPtrTag>(customAccessor);
              }
          }
+diff --git a/Source/JavaScriptCore/heap/FreeListInlines.h b/Source/JavaScriptCore/heap/FreeListInlines.h
+index f1cd0a4..c321126 100644
+--- a/Source/JavaScriptCore/heap/FreeListInlines.h
++++ b/Source/JavaScriptCore/heap/FreeListInlines.h
+@@ -60,7 +60,7 @@ void FreeList::forEach(const Func& func) const
+     FreeCell* cell = nextInterval();
+     char* intervalStart = m_intervalStart;
+     char* intervalEnd = m_intervalEnd;
+-    ASSERT(intervalEnd - intervalStart < (ptrdiff_t)(16 * KB));
++    ASSERT(intervalEnd - intervalStart < (ptrdiff_t)(std::max(16 * KB, CeilingOnPageSize))); // MarkedBlock::blockSize (G4 Linux)
+ 
+     while (true) {
+         for (; intervalStart < intervalEnd; intervalStart += m_cellSize)
 diff --git a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp b/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
 index 3b49bbc..8f2d3a0 100644
 --- a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
@@ -414,6 +429,19 @@ index 47f156b..b3f4940 100644
      return Options::useBaselineJIT();
  }
  
+diff --git a/Source/JavaScriptCore/yarr/YarrJIT.cpp b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+index e214ded..aaeda5f 100644
+--- a/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -5137,7 +5137,7 @@ class YarrGenerator final : public YarrJITInfo {
+             m_jit.subPtr(GPRInfo::callFrameRegister, CCallHelpers::TrustedImm32(stackSizeForCalleeSaves), MacroAssembler::linkRegister);
+             m_jit.move(MacroAssembler::linkRegister, MacroAssembler::stackPointerRegister);
+ #else
+-            ASSERT(!m_calleeSaves.find(MacroAssembler::regT0));
++            ASSERT(!m_calleeSaves.find(m_regs.regT0));
+             m_jit.subPtr(GPRInfo::callFrameRegister, CCallHelpers::TrustedImm32(stackSizeForCalleeSaves), m_regs.regT0);
+             m_jit.move(m_regs.regT0, MacroAssembler::stackPointerRegister);
+ #endif
 diff --git a/Source/WTF/wtf/Atomics.h b/Source/WTF/wtf/Atomics.h
 index 0eef9b8..5501254 100644
 --- a/Source/WTF/wtf/Atomics.h

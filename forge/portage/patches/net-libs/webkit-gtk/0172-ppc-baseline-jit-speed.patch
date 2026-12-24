@@ -11,7 +11,7 @@ and element accesses took a call to a stub.
 - Own properties, a prototype's property, an array's elements and length are read and written in
   line; the ways that are rarely taken are moved behind the function.
 
-Not measured on a G4 yet. (G4 Linux)
+Its speed on a G4 is being measured; until then no number stands here. (G4 Linux)
 
 diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
 index 77b5dac..388ffab 100644
@@ -658,7 +658,7 @@ index 131ec4a..dce676f 100644
          UncheckedKeyHashMap<BytecodeIndex, Label> m_fastPathResumeLabels;
          Vector<JITGetByIdGenerator> m_getByIds;
 diff --git a/Source/JavaScriptCore/jit/JITArithmetic.cpp b/Source/JavaScriptCore/jit/JITArithmetic.cpp
-index 672462b..7ea3f19 100644
+index 672462b..d632e28 100644
 --- a/Source/JavaScriptCore/jit/JITArithmetic.cpp
 +++ b/Source/JavaScriptCore/jit/JITArithmetic.cpp
 @@ -44,6 +44,746 @@
@@ -863,7 +863,7 @@ index 672462b..7ea3f19 100644
 +{
 +    constexpr FPRReg sum = PPCRegisters::f13;
 +    constexpr FPRReg temp = PPCRegisters::f0;
-+    ASSERT(noOverlap(source, sum, temp));
++    ASSERT(source != sum && source != temp);
 +    truncateDoubleToInt32(source, result);
 +    // 0x7fffffff and 0x80000000 are what's too large and too small.
 +    add32(TrustedImm32(static_cast<int32_t>(0x80000001)), result, dataTempRegister);

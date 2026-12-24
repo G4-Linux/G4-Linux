@@ -122,7 +122,7 @@ Tools: overlay/.shchk/jsperf (not published).
              JSC_useJIT=false (lockdown, Browser's menu) turns off every JIT. No package has been built
              with them yet.
 0171         what the JIT needs to give the interpreter's results.
-0172         what makes it fast. Not measured on a G4 yet.
+0172         what makes it fast. Its speed on a G4 is being measured.
 0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.
