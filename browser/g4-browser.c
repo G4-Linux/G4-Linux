@@ -1918,6 +1918,11 @@ int main(int argc, char **argv)
 	 * VP9's take 4.5, and AV1's 14.) */
 	g_setenv("GST_PLUGIN_FEATURE_RANK",
 		 "avdec_vp9:NONE,vp9dec:NONE,avdec_av1:NONE,av1dec:NONE,dav1ddec:NONE", FALSE);
+	/* The engine can scroll without laying out what's fixed to the window again (WebKit patch 0054),
+	 * and a step then takes less than half the time. But that layout also painted over letters that
+	 * reach out of their line, and without it their tips can be missing on pages with sticky bars.
+	 * So it's done as before until the engine paints those itself. (Mail does the same.) */
+	g_setenv("WEBKIT_LAYOUT_ON_SCROLL", "1", FALSE);
 	GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_set_prgname("g4-browser");
 	g_signal_connect(app, "startup", G_CALLBACK(setup), NULL);
