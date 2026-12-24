@@ -16,6 +16,15 @@
   {
    "kind": "update",
    "version": "2027",
+   "update": 3,
+   "name": "G4 Linux 27 Tasman: update 3",
+   "published": "2026-12-24T03:25:20Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u3",
+   "notes": "G4 Linux 27, update 3: right-clicking in the Browser works again, and more that you reported.\n\nEverything here was found in reports sent with Help Improve G4 Linux, from a Mac mini and two 15-inch PowerBooks. Thank you!\n\n## Fixed\n\n- **Right-clicking in the Browser.** A right-click on a web page ended the Browser, on every Mac. Now the menu opens, with Open Link in Reader in it.\n- **The menu bar and the Dock come back.** If they stopped several times in a row, they stayed away until you logged in again. Now they're always started again. When that happened, and how they stopped, is now in the report you can send, so that we can find out why.\n- **Building your own programs with `-static`.** The C library's static files weren't on the disc, so the linker said it couldn't find `-lc`. This update puts them back.\n\n## Updating\n\nChoose **Software Update** in the G4 menu.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple, Anthropic, ElevenLabs or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks; Claude is made by Anthropic.\n"
+  },
+  {
+   "kind": "update",
+   "version": "2027",
    "update": 2,
    "name": "G4 Linux 27 Tasman: update 2",
    "published": "2026-12-24T02:05:45Z",

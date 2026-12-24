@@ -5,6 +5,10 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
+  { id: "session-length", state: "building", title: "Choosing how long a help session may last",
+    detail: "From 4 hours to two days. Ready, and being tried on test systems." },
+  { id: "secure-pages", state: "building", title: "Secure pages that take a G4 less work",
+    detail: "The Browser asks for the encryption that a G4 handles fastest. Being measured." },
   { id: "javascript", state: "building", title: "Faster web pages with a lot of JavaScript",
     detail: "The Browser turns scripts into the G4's own instructions. Being tested." },
   { id: "news-pages", state: "building", title: "Pages that leave the processor alone when nothing moves",
@@ -15,6 +19,12 @@ export const IDEAS = [
     detail: "The Browser works out the whole page again at every step there, for nothing." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
     detail: "The Mac mini and other Radeon Macs." },
+  { id: "right-click", state: "done", title: "Right-clicking on a web page no longer ends the Browser",
+    detail: "Found in your reports. In G4 Linux 27, update 3." },
+  { id: "desktop-back", state: "done", title: "The menu bar and the Dock always come back",
+    detail: "Found in a report from a PowerBook. In G4 Linux 27, update 3." },
+  { id: "static-programs", state: "done", title: "Building your own programs with -static works",
+    detail: "Found on a Mac mini. In G4 Linux 27, update 3." },
   { id: "ideas-page", state: "done", title: "A page to send ideas and see what's happening",
     detail: "This one. In G4 Linux 27, update 2." },
   { id: "services", state: "done", title: "A service you switched off stays off after an update",
