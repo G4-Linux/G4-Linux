@@ -3,7 +3,7 @@ media-video/ffmpeg ffmpeg-altivec.conf
 app-text/mupdf mupdf-cjk-fallback.conf
 net-wireless/bluez bluez-trim.conf
 dev-libs/nettle bind-own-functions.conf
-dev-libs/gmp bind-own-functions.conf
-dev-libs/leancrypto bind-own-functions.conf
+dev-libs/gmp bind-own-functions.conf gmp-no-manual.conf
+dev-libs/leancrypto bind-own-functions.conf leancrypto-shared-only.conf
 dev-libs/libunistring bind-own-functions.conf
 net-libs/gnutls bind-own-functions.conf gnutls-replaceable.conf
