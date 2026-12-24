@@ -106,7 +106,7 @@ trap down EXIT
 which=$(stat -c '%s %Y' "$ISO")
 # (One at a time: two of these side by side use the same unpacked disc, and the first unpacks it.)
 exec 7> "$D/system.lock"; flock 7
-if [ "$(cat "$D/system.from" 2>/dev/null)" != "$which" ]; then
+if [ ! -d "$D/system/etc" ] || [ "$(cat "$D/system.from" 2>/dev/null)" != "$which" ]; then
   sudo rm -rf --one-file-system "$WORK/update-from-disc/system" "$WORK/update-from-disc/system.from"
   sudo mount -o loop,ro "$ISO" "$R/disc" || exit 2
   sfs=$(find "$R/disc" -name '*.sfs' -o -name '*.squashfs' | head -1); [ -n "$sfs" ] || { echo "no system on $ISO" >&2; exit 2; }
