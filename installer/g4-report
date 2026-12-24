@@ -49,7 +49,8 @@ section() { printf '\n===== %s =====\n' "$1"; }
 run() { printf '$ %s\n' "$*"; "$@" 2>&1; }
 
 # ---- The model facts: what docs/models.md's matrix records for each G4 ----
-DT="${G4_DT:-/proc/device-tree}"
+# (the folder itself: /proc/device-tree is a link, and find doesn't look behind a link)
+DT="${G4_DT:-/sys/firmware/devicetree/base}"
 dtval() { { tr '\0' ' ' < "$1" | tr -cd '[:print:]' | sed 's/ *$//'; } 2>/dev/null; }
 kmsg() { dmesg 2>/dev/null | grep -E "$1" | head -n "${2:-20}"; }
 
@@ -119,10 +120,11 @@ model_facts() {
 	command -v libinput >/dev/null && libinput list-devices 2>/dev/null | awk 'BEGIN { RS = "" } /appletouch|ADB|Apple|[Tt]ouchpad/'
 
 	echo "--- fans and temperatures"
-	for f in "$(find "$DT" -name hwsensor-params-version 2>/dev/null | head -n 1)"; do
-		[ -n "$f" ] || { echo "no fan controller in the device tree (hwsensor-params-version)"; break; }
+	n=$(find "$DT" -name hwsensor-params-version 2>/dev/null)   # (more than one: the PMU has the battery's, the fan controller its own)
+	[ -n "$n" ] || echo "no sensors in the device tree (hwsensor-params-version)"
+	for f in $n; do
 		d=${f%/*}
-		printf 'fan controller node: %s, compatible %s, sensors: %s\n' "${d#$DT/}" "$(dtval "$d/compatible")" "$(dtval "$d/hwsensor-location")"
+		printf 'sensors at %s, compatible %s: %s\n' "${d#$DT/}" "$(dtval "$d/compatible")" "$(dtval "$d/hwsensor-location")"
 	done
 	kmsg 'adt746x|sensor [0-9]:|therm' 10
 	if [ -d /sys/devices/platform/temperatures ]; then
@@ -134,7 +136,9 @@ model_facts() {
 
 	echo "--- keyboard light, motion sensor"
 	n=$(find "$DT" \( -name 'lmu-controller*' -o -name 'lmu-micro*' \) 2>/dev/null | head -n 1)
-	printf 'keyboard light controller (LMU): %s\n' "${n:+${n#$DT/}}${n:-none}"
+	[ -n "$n" ] && n=${n#$DT/}
+	case "$model" in PowerBook5,8|PowerBook5,9) n="${n:-none, the PMU has the light on this model}" ;; esac
+	printf 'keyboard light controller (LMU): %s\n' "${n:-none}"
 	printf 'i2c-dev (pbbuttonsd reaches the LMU through it): %s\n' "$(lsmod 2>/dev/null | grep -q '^i2c_dev' && echo loaded || echo 'not loaded')"
 	kmsg 'ams:|motion sensor' 4
 

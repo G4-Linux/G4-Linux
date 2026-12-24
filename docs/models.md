@@ -11,8 +11,8 @@ own tables (Linux 7.3.9:
 `arch/powerpc/platforms/powermac/feature.c`, `drivers/gpu/drm/radeon/radeon_combios.c`,
 `sound/aoa/fabrics/layout.c`, `drivers/input/mouse/appletouch.c`,
 `drivers/macintosh/therm_adt746x.c`), the testers' reports, and what the 12-inch
-PowerBook6,2 has shown. Only the PowerBook6,2 and one Mac mini (PowerMac10,1) have run G4
-Linux in a Help session so far.
+PowerBook6,2 has shown. The PowerBook6,2 and a Mac mini (PowerMac10,1) have run G4 Linux in
+Help sessions; reports have also come from a PowerBook5,4, 5,6 and 5,8 (by 25 December).
 
 Processors, video memory and screens are as Apple sold each model. A cell marked † is
 what the model should have but no G4 Linux tester has shown yet:
@@ -41,7 +41,7 @@ section 8 says what its owner confirms.
 | PowerBook5,1 | 17", Jan 2003 | 1 GHz 7455 | GeForce4 440 Go (NV17) | 64 MB | 17" 1440x900 |
 | PowerBook5,2 | 15", Sep 2003 | 1/1.25 GHz 7455 | Mobility Radeon 9600 (RV350) | 64 MB | 15.2" 1280x854; DVI (SiI164) |
 | PowerBook5,3 | 17", Sep 2003 | 1.33 GHz 7455 | Mobility Radeon 9600 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
-| PowerBook5,4 | 15", Apr 2004 (a tester's, by its "2004" †) | 1.33/1.5 GHz 7447 | Mobility Radeon 9700 (RV350) | 64 MB | 15.2" 1280x854; DVI (SiI164) |
+| PowerBook5,4 | 15", Apr 2004 | 1.33/1.5 GHz 7447A | Mobility Radeon 9700 (RV350) | 64 MB | 15.2" 1280x854; DVI (SiI164) |
 | PowerBook5,5 | 17", Apr 2004 | 1.5 GHz 7447 | Mobility Radeon 9700 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
 | PowerBook5,6 | 15", Jan 2005 | 1.5/1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 64/128 MB | 15.2" 1280x854; DVI |
 | PowerBook5,7 | 17", Jan 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 17" 1440x900; DVI (dual link) |
@@ -73,12 +73,12 @@ and the first mini "internal tmds", aluminium PowerBooks and the late mini "exte
 | PowerBook5,1 | ADB | ADT746x † | yes (LMU) | † | AirPort Extreme | 800 + 400 | **no**: not "may sleep" |
 | PowerBook5,2 | ADB | ADT746x, two fans † | yes (LMU) | snd-aoa tas | AirPort Extreme | 800 + 400 | may sleep |
 | PowerBook5,3 | ADB | ADT746x, two fans † | yes (LMU) | † | AirPort Extreme | 800 + 400 | may sleep |
-| PowerBook5,4 | ADB | ADT746x, two fans † | yes (LMU) | snd-aoa tas (layout 51) | AirPort Extreme | 800 + 400 | may sleep |
+| PowerBook5,4 | ADB | ADT7460, two fans † | yes (LMU †) | snd-aoa tas (layout 51) (working) | AirPort Extreme | 800 + 400 | may sleep |
 | PowerBook5,5 | ADB | ADT746x, two fans † | yes (LMU) | † | AirPort Extreme | 800 + 400 | may sleep |
 | PowerBook5,6 | USB, appletouch (Fountain) | ADT746x, two fans † | yes (LMU) | snd-aoa tas (layout 70) | AirPort Extreme | 800 + 400 | may sleep |
 | PowerBook5,7 | USB, appletouch (Fountain/Geyser 1, 17" sensors) | ADT746x, two fans † | yes (LMU) | snd-aoa onyx + topaz (64/65) | AirPort Extreme | 800 + 400 | may sleep |
-| PowerBook5,8 | USB, appletouch (Geyser 2, 05ac:0214-0216) | ADT746x, two fans † | yes (LMU) | snd-aoa onyx + topaz (82) | AirPort Extreme | 800 + 400 | may sleep; no FireWire power control |
-| PowerBook5,9 | USB, appletouch (Geyser 2) | ADT746x, two fans † | yes (LMU) | snd-aoa onyx + topaz (84) | AirPort Extreme | 800 + 400 | may sleep; no FireWire power control |
+| PowerBook5,8 | USB, appletouch (Geyser 2, 05ac:0214-0216) | ADT746x, two fans † | yes (PMU) | snd-aoa onyx + topaz (82) | AirPort Extreme | 800 + 400 | may sleep; no FireWire power control |
+| PowerBook5,9 | USB, appletouch (Geyser 2) | ADT746x, two fans † | yes (PMU) | snd-aoa onyx + topaz (84) | AirPort Extreme | 800 + 400 | may sleep; no FireWire power control |
 | PowerBook6,3 | ADB | ADT746x, one fan † | no | TAS † | AirPort Extreme (option) | 400 | may sleep |
 | PowerBook6,5 | ADB | ADT746x, one fan † | no | snd-aoa tas (device-id 44) | AirPort Extreme (option) | 400 | may sleep |
 | PowerBook6,7 | USB, appletouch (trackpad only, 05ac:030a/030b) † | ADT746x, one fan † | no | snd-aoa tas (layouts 80, 92) | AirPort Extreme | 400 | may sleep |
@@ -100,7 +100,8 @@ Notes on the columns:
 - **Keyboard light.** The 15- and 17-inch aluminium PowerBooks light their keyboard
   through the LMU (`lmu-controller` or `lmu-micro` on I2C), which pbbuttonsd drives through
   `/dev/i2c-*`: it needs the i2c-dev module, which nothing loaded. Patch 62 loads it as
-  pbbuttonsd starts, only where Open Firmware describes an LMU.
+  pbbuttonsd starts, only where Open Firmware describes an LMU. The 5,8 and 5,9 have the
+  light and the light sensor on the PMU instead (pbbuttonsd's havePMUAmbient), without i2c-dev.
 - **Sound.** From snd-aoa's layout table, and g4-sound.initd for snd-powermac. The 12-inch
   6,2's TAS3004 is the one taken by snd-powermac. The first two Titaniums' Tumbler is from
   snd-powermac's own list of Tumbler Macs that can record (sound/ppc/pmac.c). The
