@@ -256,7 +256,7 @@ Fixes on webkitglib/2.54 that reach 2.52 but need more than a mechanical port. I
 | 7944a527d02d | Missing same-site check on targetBackForwardItemIdentifier (process model IPC) | both hunks reject |
 | 17a44f5ccdc9 | ProvisionalPageProxy forwards unallowlisted sync messages (IPC) | rejects |
 | 6c3da5f4d3d1 | Shared resource cache compares process identities wrongly (IPC) | rejects |
-| a9029296c826, 379428c13728 | Cached same-origin redirects revalidated against the wrong URL (cross-origin header merge) | rejects |
+| a9029296c826, 379428c13728 | Cached same-origin redirects revalidated against the wrong URL (cross-origin header merge) | mended: 0187 and 0188 |
 | dcf9ff965126 | Network process should validate download IDs from the web process | 6 of 29 reject |
 | 947a9f4e967b, e9f28cd6b422 | Drag-and-drop IPC: PropagateDragAndDrop target frame, startDrag message checks | rejects / missing file |
 | 91086f81084b | Validate WebPageProxyIdentifier from the web process against a per-process allow-list | large, files missing |
