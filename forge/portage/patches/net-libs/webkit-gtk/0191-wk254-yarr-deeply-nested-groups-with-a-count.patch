@@ -1,0 +1,58 @@
+YARR: a pattern of very many nested groups with a count is an error, not the end of the page's process
+
+CVE:      none.
+Upstream: f30b516527da (310888@main, bug 311612), in 2.54.0, not on webkitglib/2.52.
+Port:     as published.
+Wrong:    new RegExp("(?:".repeat(50000) + "a" + ")".repeat(50000) + "{1,2}") ran out of stack while the
+          group was copied, and the empty result was used: the C++ library's own check ended the process.
+Code:     JavaScriptCore/yarr/YarrPattern.cpp.
+Test:     upstream's, included.
+
+--- a/Source/JavaScriptCore/yarr/YarrPattern.cpp
++++ b/Source/JavaScriptCore/yarr/YarrPattern.cpp
+@@ -1879,7 +1879,10 @@ public:
+         else {
+             if (term.matchDirection() == Forward) {
+                 term.quantify(min, min, QuantifierType::FixedCount);
+-                m_alternative->m_terms.append(*copyTerm(term, /* filterStartsWithBOL */ false));
++                auto copied = copyTerm(term, /* filterStartsWithBOL */ false);
++                if (!copied) [[unlikely]]
++                    return;
++                m_alternative->m_terms.append(WTF::move(*copied));
+                 // NOTE: this term is interesting from an analysis perspective, in that it can be ignored.....
+                 m_alternative->lastTerm().quantify((max == quantifyInfinite) ? max : max - min, greedy ? QuantifierType::Greedy : QuantifierType::NonGreedy);
+                 if (m_alternative->lastTerm().type == PatternTerm::Type::ParenthesesSubpattern)
+@@ -1888,7 +1891,10 @@ public:
+                 term.quantify((max == quantifyInfinite) ? max : max - min, greedy ? QuantifierType::Greedy : QuantifierType::NonGreedy);
+                 if (term.type == PatternTerm::Type::ParenthesesSubpattern)
+                     term.parentheses.isCopy = true;
+-                m_alternative->m_terms.append(*copyTerm(term, /* filterStartsWithBOL */ false));
++                auto copied = copyTerm(term, /* filterStartsWithBOL */ false);
++                if (!copied) [[unlikely]]
++                    return;
++                m_alternative->m_terms.append(WTF::move(*copied));
+                 m_alternative->lastTerm().quantify(min, min, QuantifierType::FixedCount);
+                 if (m_alternative->lastTerm().type == PatternTerm::Type::ParenthesesSubpattern)
+                     m_alternative->lastTerm().parentheses.isCopy = false;
+--- /dev/null
++++ b/JSTests/stress/regexp-quantify-atom-copy-term-out-of-stack.js
+@@ -0,0 +1,19 @@
++//@ requireOptions("-e", "let depth=25000") if $memoryLimited
++
++depth = typeof(depth) === 'undefined' ? 50000 : depth;
++
++let expectedException = "SyntaxError: Invalid regular expression: regular expression too large";
++
++function test(source)
++{
++    try {
++        new RegExp(source);
++    } catch (e) {
++        if (e != expectedException)
++            throw "Expected \"" + expectedException + "\", but got \"" + e + "\" for: " + source.slice(0, 30) + "...";
++    }
++}
++
++test("(?:".repeat(depth) + "a" + ")".repeat(depth) + "{1,2}");
++
++test("(?<=" + "(?:".repeat(depth) + "a" + ")".repeat(depth) + "{1,2}" + ")");
