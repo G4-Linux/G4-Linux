@@ -1,0 +1,10 @@
+# G4 Linux (/etc/udev/rules.d/60-g4-disk.rules, put by g4-setup): the disk gets its work in
+# pieces of at most 512 KB. These Macs' disk controllers do one request at a time, and none
+# can be interrupted: with 4 MB, what Linux would allow, a program that needs one page of a
+# library waits longer while something large is written. Measured on a PowerBook6,2 with an SSD:
+# such a read takes 16 ms on average instead of 25, and one in twenty more than 26 instead of
+# 113. The price: writing alone takes 4 % longer.
+# Only with the scheduler this was measured with (mq-deadline, which has a fifo_batch), and only
+# where it's more than 512 KB: USB sticks and old disks have less, and would refuse it.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", TEST=="queue/iosched/fifo_batch", \
+  ATTR{queue/max_sectors_kb}=="[6-9][0-9][0-9]|[1-9][0-9][0-9][0-9]*", ATTR{queue/max_sectors_kb}="512"

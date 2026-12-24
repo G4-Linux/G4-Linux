@@ -71,7 +71,7 @@ src_install() {
 	insinto /usr/share/g4linux
 	doins "${T}/static-libraries.tar.xz"
 	insinto /usr/share/g4linux/system
-	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd}
+	doins system/{os-release,nftables.rules,sudoers,zram-init.conf,dhcpcd.conf,iwd.conf,iwd.confd,pbbuttonsd.confd,60-g4-disk.rules}
 	# Bluetooth (branding-16): BlueZ's settings, bluealsa's, and the udev rule that starts both
 	# as an adapter appears (g4-setup puts them in place).
 	doins system/{bluetooth-main.conf,bluealsa.confd,70-g4-bluetooth.rules,known-defaults}
