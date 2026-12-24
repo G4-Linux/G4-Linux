@@ -12,8 +12,9 @@
  * Automatic (the default for both) is done here, not by Linux's ondemand: the
  * PowerMac's cpufreq driver forbids that (CPUFREQ_NO_AUTO_DYNAMIC_SWITCHING), as a
  * change of speed goes through the PMU and stops the processor for some 30-40 ms
- * (timed on a 12-inch). So it changes seldom: up within a second of the processor
- * being half busy, down after 8 seconds under a fifth (userspace's scaling_setspeed).
+ * (timed on a 12-inch). So it changes seldom: up as soon as there's real work (a key or
+ * a click makes it look closely for two seconds), down after 8 seconds under a fifth
+ * (userspace's scaling_setspeed). The rules are in power-speed.h.
  * Full speed is each Mac's own (cpuinfo_max_freq): no Mac runs slower than it can
  * when it's busy, whatever its processor.
  *
@@ -24,8 +25,9 @@
  * devinit/nv04.c). Tried 32 times while a 3D program drew flat out: no errors.
  *
  * It looks at the power source (and the processor's load) every second, puts back a clock a sleep may have
- * reset, and writes what it set and the clocks it reads to /run/g4linux/power (for
- * the menu bar, which can't read the GPU's registers).
+ * reset, and writes what it set and the clocks it reads to /run/g4linux/power as they change (for
+ * the menu bar, which can't read the GPU's registers). At rest it does nothing more: keys and
+ * clicks wake it only while the processor is at its lowest speed, and it never reads which they were.
  *
  *   g4-power                         run (as root: /etc/init.d/g4-power)
  *   g4-power --once                  apply once, print the state, and exit
@@ -37,20 +39,28 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
+#include <linux/input.h>
 #include <math.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "power-speed.h"
 
+#ifndef CONF                  /* (the tests have their own) */
 #define CONF "/etc/g4linux/energy"
 #define STATE "/run/g4linux/power"
 #define CPUFREQ "/sys/devices/system/cpu/cpu0/cpufreq"
+#define INPUT "/dev/input"
+#define LOAD "/proc/stat"
+#endif
 #define NVPLL 0x680500        /* the core's PLL */
 #define MPLL 0x680504         /* the memory's */
 #define POWERCTRL_1 0x001584  /* PMC power control 1: holds a PLL while it's rewritten */
@@ -147,40 +157,107 @@ static void set_governor(const char *g)
 	if (f) { fputs(g, f); fclose(f); }
 }
 
-/* Automatic: how busy the processor was since the last look (0-100), from /proc/stat. */
-static int busy_percent(void)
+/* Automatic: the processor's time so far, and what of it was busy (ms), from /proc/stat. */
+static int read_load(long long *total, long long *busy)
 {
-	static unsigned long long last_total, last_idle;
-	unsigned long long v[8] = {0}, total = 0, idle;
-	FILE *f = fopen("/proc/stat", "r");
-	if (!f) return 0;
-	int n = fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
-	fclose(f);
-	if (n < 4) return 0;
-	for (int i = 0; i < 8; i++) total += v[i];
-	idle = v[3] + v[4];
-	int busy = 0;
-	if (last_total && total > last_total)
-		busy = (int)(100 * ((total - last_total) - (idle - last_idle)) / (total - last_total));
-	last_total = total; last_idle = idle;
-	return busy;
+	unsigned long long v[8] = {0}, sum = 0;
+	char b[256];
+	int fd = open(LOAD, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd < 0 ? -1 : read(fd, b, sizeof b - 1);
+	if (fd >= 0) close(fd);
+	if (n <= 0) return -1;
+	b[n] = 0;
+	if (sscanf(b, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) < 4) return -1;
+	for (int i = 0; i < 8; i++) sum += v[i];
+	long long tick = 1000 / sysconf(_SC_CLK_TCK);
+	*total = (long long)sum * tick; *busy = (long long)(sum - v[3] - v[4]) * tick;
+	return 0;
 }
 
-static void automatic_speed(void)
+static struct speed speed;
+static int two_speeds;          /* automatic, and there's a speed to change */
+
+static void change_speed(int what)
 {
-	static int quiet;          /* looks in a row (a second apart) under a fifth busy */
-	char lo[32], hi[32], cur[32];
-	if (read_line(CPUFREQ "/cpuinfo_min_freq", lo, sizeof lo) || read_line(CPUFREQ "/cpuinfo_max_freq", hi, sizeof hi) ||
-	    read_line(CPUFREQ "/scaling_cur_freq", cur, sizeof cur))
-		return;
-	int busy = busy_percent();
-	const char *want = NULL;
-	if (busy >= 50) { want = hi; quiet = 0; }
-	else if (busy < 20) { if (++quiet >= 8) want = lo; }
-	else quiet = 0;
-	if (!want || !strcmp(want, cur)) return;
+	char want[32], cur[32];
+	if (what == SPEED_STAYS) return;
+	if (read_line(what == SPEED_UP ? CPUFREQ "/cpuinfo_max_freq" : CPUFREQ "/cpuinfo_min_freq", want, sizeof want) ||
+	    read_line(CPUFREQ "/scaling_cur_freq", cur, sizeof cur) || !strcmp(want, cur)) return;
 	FILE *f = fopen(CPUFREQ "/scaling_setspeed", "w");
 	if (f) { fputs(want, f); fclose(f); }
+}
+
+/* The look every second. */
+static void automatic_speed(void)
+{
+	char lo[32], hi[32], cur[32];
+	long long total, busy;
+	two_speeds = 0;
+	if (read_line(CPUFREQ "/cpuinfo_min_freq", lo, sizeof lo) || read_line(CPUFREQ "/cpuinfo_max_freq", hi, sizeof hi) ||
+	    read_line(CPUFREQ "/scaling_cur_freq", cur, sizeof cur) || !strcmp(lo, hi) || read_load(&total, &busy))
+		return;
+	two_speeds = 1;
+	int high = !strcmp(cur, hi);
+	if (high && !speed.high) speed.up_busy = busy;
+	speed.high = high;                      /* (whatever set it) */
+	change_speed(speed_second(&speed, total, busy));
+}
+
+/* Keys and clicks, heard but never read: the devices tell that there was one (pointer movements are masked, and wake
+ * nobody), and are closed at the first. */
+static struct pollfd input[32];
+static int inputs, hearing;
+
+static void stop_hearing(void)
+{
+	while (inputs > 0) close(input[--inputs].fd);
+	hearing = 0;
+}
+
+static void hear(void)
+{
+	static struct timespec made;
+	struct stat st;
+	if (stat(INPUT, &st)) return;
+	if (hearing && st.st_mtim.tv_sec == made.tv_sec && st.st_mtim.tv_nsec == made.tv_nsec) return;
+	stop_hearing();                         /* (one was plugged in or out, or it listens anew) */
+	hearing = 1; made = st.st_mtim;
+	glob_t g;
+	if (glob(INPUT "/event*", 0, NULL, &g)) return;
+	for (size_t i = 0; i < g.gl_pathc && inputs < (int)(sizeof input / sizeof *input); i++) {
+		int fd = open(g.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0) continue;
+		enum { BITS = 8 * sizeof(long) };
+		unsigned long keys[KEY_CNT / BITS + 1] = {0}, only = 1ul << EV_KEY;
+		struct input_mask m = {.type = EV_SYN, .codes_size = sizeof only, .codes_ptr = (uintptr_t)&only};
+		/* a keyboard or something that points; not a gamepad, or the lid */
+		if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0 ||
+		    !((keys[KEY_ENTER / BITS] >> KEY_ENTER % BITS | keys[BTN_LEFT / BITS] >> BTN_LEFT % BITS) & 1) ||
+		    ioctl(fd, EVIOCSMASK, &m) < 0) {
+			close(fd);
+			continue;
+		}
+		input[inputs++] = (struct pollfd){.fd = fd, .events = POLLIN};
+	}
+	globfree(&g);
+}
+
+/* Until the next second's look: close looks, or waiting for a key. */
+static void between_looks(int ms)
+{
+	long long total, busy;
+	if (two_speeds && !speed.high && !speed.close) {
+		hear();
+		if (poll(input, inputs, ms) <= 0) return;
+		stop_hearing();
+		if (!read_load(&total, &busy)) speed_closely(&speed, 2000, total, busy);
+	} else if (two_speeds && !speed.high) {
+		poll(NULL, 0, SPEED_EVERY < ms ? SPEED_EVERY : ms);
+		if (SPEED_EVERY <= ms && !read_load(&total, &busy)) change_speed(speed_close_look(&speed, total, busy));
+	} else {
+		stop_hearing();
+		poll(NULL, 0, ms);
+	}
 }
 
 /* ---- The graphics core (NV34) ---- */
@@ -280,6 +357,7 @@ static void apply(int quiet)
 {
 	int ac = on_adapter(), m = ac ? want_adapter : want_battery;
 	set_governor(governors[m]);
+	two_speeds = 0;
 	if (m == 1) automatic_speed();
 	set_core(m == 0 || (m == 1 && ac) ? gpu_high : gpu_low);
 
@@ -296,9 +374,12 @@ static void apply(int quiet)
 	if (bar0)
 		n += snprintf(s + n, sizeof s - n, "gpu_core_mhz=%.1f\ngpu_memory_mhz=%.1f\ngpu_low_mhz=%d\ngpu_high_mhz=%d\n",
 			      pll_mhz(rd(NVPLL)), pll_mhz(rd(MPLL)), gpu_low, gpu_high);
-	mkdir("/run/g4linux", 0755);
-	FILE *f = fopen(STATE ".new", "w");
-	if (f) { fputs(s, f); fclose(f); rename(STATE ".new", STATE); }
+	static char told[sizeof s];
+	if (strcmp(s, told) || access(STATE, F_OK)) {
+		mkdir("/run/g4linux", 0755);
+		FILE *f = fopen(STATE ".new", "w");
+		if (f) { fputs(s, f); if (!fclose(f) && !rename(STATE ".new", STATE)) strcpy(told, s); }
+	}
 	if (!quiet) fputs(s, stdout);
 }
 
@@ -331,13 +412,18 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_term); signal(SIGINT, on_term);
 	/* (A setting saved is a new file: its inode tells, even twice in a second.) */
 	ino_t conf_ino = 0; time_t conf_mtime = 0;
+	struct timespec t;
+	long long next = 0;
 	while (!stop) {
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		long long now = t.tv_sec * 1000ll + t.tv_nsec / 1000000;
+		if (now < next) { between_looks((int)(next - now)); continue; }
+		next = now + 1000;
 		struct stat st;
 		if (stat(CONF, &st) == 0 && (st.st_ino != conf_ino || st.st_mtime != conf_mtime)) {
 			conf_ino = st.st_ino; conf_mtime = st.st_mtime; read_conf();
 		}
 		apply(1);
-		sleep(1);
 	}
 	unlink(STATE);
 	return 0;

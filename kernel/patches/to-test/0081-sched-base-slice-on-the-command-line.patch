@@ -1,0 +1,52 @@
+sched/fair: sched_slice_us= on the command line
+
+How long a program may run before another one's turn is 0.7 ms on one processor, and with
+the tick at 250 Hz that means at every tick, 4 ms. On a G4 a switch costs more than its
+own 8 us: the next program finds the 32 KB of L1 and much of the 512 KB of L2 filled with
+the last one's data. A longer slice means fewer switches between programs that both have
+work. A program that wakes up for a moment, as X does for the pointer, keeps its early
+turn: its deadline is what counts, and that one is nearer the less it has run.
+
+The value can only be changed in debugfs, which this kernel doesn't have. With
+sched_slice_us=N it's N microseconds from the start, 100 to 100000. Without it nothing
+changes.
+
+Seen in an emulated Mac only (counts, not speeds): two busy programs and one that wakes
+up now and then, switches a second 270 with 0.7 ms and 62 with 20 ms. The kit's part
+"slices" measures on a Mac what that's worth, by giving programs a slice of their own
+(sched_setattr()), and its figure decides which value to use.
+
+Without a kernel: a slice set with sched_setattr() is handed on to all children, so the
+first program of the session could be given one, and X and the compositor a short one.
+
+Not built and not tried.
+
+diff -urN a/kernel/sched/fair.c b/kernel/sched/fair.c
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -87,6 +87,25 @@
+ 
+ __read_mostly unsigned int sysctl_sched_migration_cost	= 500000UL;
+ 
++/*
++ * sched_slice_us=N: the base slice on one processor, 100 us to 100 ms as for
++ * sched_setattr(). For processors where a switch costs more than its
++ * instructions, and kernels without debugfs, where it could be set later.
++ */
++static int __init setup_sched_slice(char *str)
++{
++	unsigned int us;
++
++	if (kstrtouint(str, 0, &us) || us < 100 || us > 100 * USEC_PER_MSEC) {
++		pr_warn("sched_slice_us= takes 100 to 100000\n");
++		return 1;
++	}
++	normalized_sysctl_sched_base_slice = us * NSEC_PER_USEC;
++	sysctl_sched_base_slice = us * NSEC_PER_USEC;
++	return 1;
++}
++__setup("sched_slice_us=", setup_sched_slice);
++
+ static int __init setup_sched_thermal_decay_shift(char *str)
+ {
+ 	pr_warn("Ignoring the deprecated sched_thermal_decay_shift= option\n");

@@ -1,0 +1,293 @@
+powerpc/32s: a process that ends may leave its hash table entries for later
+
+When a process ends, every page of it that is in the hash table is searched for in the
+table, taken out, and its TLB entry invalidated, one at a time: sync, tlbie, sync. A
+process also has a number, its context, and no two living ones have the same. The hardware
+only finds entries of the context in the segment registers. So it's enough that the
+number isn't used again before its entries are gone, and they can go all at once.
+
+With dead_contexts=N on the command line, or in /sys/module/kernel/parameters at any
+time, exit_mmap() gives the dying process another number instead of flushing, before
+any of its memory is freed. Once N numbers are dead, the next process that ends goes
+through the whole hash table (1 MB on a 512 MB Mac), takes out the entries of the dead
+ones, invalidates the TLB, and gives the numbers back. With 0, the default, all is as it
+was. It isn't there with CONFIG_SMP: the other processor may still have the old number in
+its segment registers.
+
+Why it's right, step by step:
+ - Only exit_mmap() is concerned: mm->context.dies is set in arch_exit_mmap(), when
+   nobody runs in this address space any more.
+ - Memory is freed in batches, and before each batch mmu_gather calls tlb_flush(). That is
+   where the number changes, every time, so nothing freed can be reached.
+ - The last thread of the process still runs in the kernel with the old segments, until
+   it switches away. Its segment registers and thread.sr0 get the new number at the same
+   moment. A kernel thread that borrowed the address space isn't running then.
+ - A page that reclaim takes out of the dying process meanwhile is searched for under the
+   new number and not found. The old entry can't be reached, so that's in order.
+ - A number is given back only after the walk through the table and the tlbie of every
+   set. Those that die during the walk wait for the next one.
+ - The walk may throw out an entry that came in just then. Losing one is always allowed:
+   create_hpte() does it whenever a group is full.
+ - The numbers can't run out: at most 1024 dead before a walk, and from 4096 on processes
+   flush as before.
+
+What can go against it: dead entries take up room in the table, and living ones are
+thrown out more often. Linux of the 1990s worked this way, and it's what happened there: over
+nine in ten entries that came in threw another out, until the idle task cleared the dead
+ones away (Dougan, Mackerras, Yodaiken, "Optimizing the Idle Task and Other MMU Tricks",
+OSDI 1999). So N should be small. A process has a few hundred entries,
+and with 64 dead that is a quarter of the table of a 512 MB Mac.
+
+What it's worth: unknown, and small except where many programs start and end (scripts,
+building software). It isn't worth its risk before the starts measured on a Mac say so.
+The changes for fork (flushing only what was copied) are independent of it.
+
+NOT FOR A MAC WITH SOMEBODY'S DATA before scripts/tests/dead-contexts.sh has passed: a
+mistake here shows one program another one's memory. That test must first be seen to
+fail, on a kernel in which the walk's WRITE_ONCE() is left out. QEMU empties its own TLB
+at every change of a segment register, so the tlbie part can only be tried on a Mac.
+
+Not built and not tried.
+
+diff -urN a/arch/powerpc/include/asm/book3s/32/mmu-hash.h b/arch/powerpc/include/asm/book3s/32/mmu-hash.h
+--- a/arch/powerpc/include/asm/book3s/32/mmu-hash.h
++++ b/arch/powerpc/include/asm/book3s/32/mmu-hash.h
+@@ -177,6 +177,7 @@
+ 	unsigned long id;
+ 	unsigned long sr0;
+ 	void __user *vdso;
++	bool dies;		/* exit_mmap() has begun: see hash__exit_mmap() */
+ } mm_context_t;
+ 
+ #ifdef CONFIG_PPC_KUEP
+diff -urN a/arch/powerpc/include/asm/book3s/32/tlbflush.h b/arch/powerpc/include/asm/book3s/32/tlbflush.h
+--- a/arch/powerpc/include/asm/book3s/32/tlbflush.h
++++ b/arch/powerpc/include/asm/book3s/32/tlbflush.h
+@@ -12,6 +12,8 @@
+ void hash__flush_tlb_page(struct vm_area_struct *vma, unsigned long vmaddr);
+ void hash__flush_range(struct mm_struct *mm, unsigned long start, unsigned long end);
+ void hash__flush_gather(struct mmu_gather *tlb);
++void hash__exit_mmap(struct mm_struct *mm);
++void hash__renew_context(struct mm_struct *mm);
+ 
+ #ifdef CONFIG_SMP
+ void _tlbie(unsigned long address);
+diff -urN a/arch/powerpc/include/asm/tlb.h b/arch/powerpc/include/asm/tlb.h
+--- a/arch/powerpc/include/asm/tlb.h
++++ b/arch/powerpc/include/asm/tlb.h
+@@ -44,7 +44,8 @@
+ 					  unsigned long address)
+ {
+ #ifdef CONFIG_PPC_BOOK3S_32
+-	if (pte_val(*ptep) & _PAGE_HASHPTE)
++	/* (when all of it dies, hash__flush_gather() takes another context) */
++	if ((pte_val(*ptep) & _PAGE_HASHPTE) && !tlb->mm->context.dies)
+ 		flush_hash_entry(tlb->mm, ptep, address);
+ #endif
+ }
+diff -urN a/arch/powerpc/mm/book3s32/mmu_context.c b/arch/powerpc/mm/book3s32/mmu_context.c
+--- a/arch/powerpc/mm/book3s32/mmu_context.c
++++ b/arch/powerpc/mm/book3s32/mmu_context.c
+@@ -20,6 +20,10 @@
+ #include <linux/mm.h>
+ #include <linux/init.h>
+ #include <linux/export.h>
++#include <linux/moduleparam.h>
++#include <linux/mutex.h>
++#include <linux/bitmap.h>
++#include <linux/sched.h>
+ 
+ #include <asm/mmu_context.h>
+ 
+@@ -63,18 +67,24 @@
+ }
+ EXPORT_SYMBOL_GPL(__init_new_context);
+ 
+-/*
+- * Set up the context for a new address space.
+- */
+-int init_new_context(struct task_struct *t, struct mm_struct *mm)
++static void set_context(struct mm_struct *mm, unsigned long id)
+ {
+-	mm->context.id = __init_new_context();
++	mm->context.id = id;
+ 	mm->context.sr0 = CTX_TO_VSID(mm->context.id, 0);
+ 
+ 	if (IS_ENABLED(CONFIG_PPC_KUEP))
+ 		mm->context.sr0 |= SR_NX;
+ 	if (!kuap_is_disabled())
+ 		mm->context.sr0 |= SR_KS;
++}
++
++/*
++ * Set up the context for a new address space.
++ */
++int init_new_context(struct task_struct *t, struct mm_struct *mm)
++{
++	mm->context.dies = false;	/* (mm may be a copy of the parent's) */
++	set_context(mm, __init_new_context());
+ 
+ 	return 0;
+ }
+@@ -101,6 +111,126 @@
+ 	preempt_enable();
+ }
+ 
++#ifndef CONFIG_SMP
++/*
++ * Dead contexts. When a process ends, each of its pages that is in the hash
++ * table was searched there, taken out, and its TLB entry invalidated, with a
++ * sync before and after. With dead_contexts=N (on the command line, or in
++ * /sys/module/kernel/parameters at any time) the dying mm takes another
++ * context instead, and the old one is dead: nobody can reach its entries any
++ * more, as no segment register will ever hold its VSIDs again until its number
++ * is given out anew. That happens only after sweep_dead_contexts() has gone
++ * through the whole hash table and TLB, once N contexts are dead. 0 (as it was
++ * before): no context is left with entries.
++ *
++ * Every flush of a dying mm gives it a new context, not only the last one: its
++ * pages are freed in batches, and each batch must be unreachable by then.
++ *
++ * Only for one processor: another could still have the old context in its
++ * segment registers.
++ */
++#define MAX_DEAD	1024
++
++static unsigned int dead_contexts __read_mostly;
++core_param(dead_contexts, dead_contexts, uint, 0644);
++
++static DECLARE_BITMAP(dead_map, LAST_CONTEXT + 1);
++static DECLARE_BITMAP(sweep_map, LAST_CONTEXT + 1);
++static atomic_t nr_dead = ATOMIC_INIT(0);
++static DEFINE_MUTEX(sweep_mutex);
++
++/* CTX_TO_VSID() backwards: 801921 * 897 is 1 modulo 2^20. */
++static inline unsigned long vsid_to_ctx(u32 vsid)
++{
++	return ((((vsid - (vsid & 15) * 0x111) & 0xffffff) >> 4) * 801921) & 0xfffff;
++}
++
++static void sweep_dead_contexts(void)
++{
++	unsigned long sdr1 = mfspr(SPRN_SDR1), i, ctx;
++	/* 64 KB for each step of HTABMASK; two words an entry, the VSID in the first */
++	unsigned long n = ((sdr1 & 0x1ff) + 1) << 13;
++	u32 *hpte = __va(sdr1 & 0xffff0000);
++
++	if (!mutex_trylock(&sweep_mutex))
++		return;
++
++	/* Those that die from here on wait for the next time. */
++	for (i = 0; i < BITS_TO_LONGS(LAST_CONTEXT + 1); i++) {
++		sweep_map[i] = xchg(&dead_map[i], 0);
++		atomic_sub(hweight_long(sweep_map[i]), &nr_dead);
++	}
++
++	/*
++	 * An interrupt or another task may put a live entry here between the
++	 * load and the store. Then that one is lost, which is allowed at any
++	 * time (create_hpte() throws entries out just so): its page faults
++	 * into the table again, and its flush does the tlbie in any case.
++	 */
++	for (i = 0; i < n; i++, hpte += 2) {
++		u32 v;
++
++		if (!(i & 1023))
++			cond_resched();
++		v = READ_ONCE(*hpte);
++		if (!(v & 0x80000000))
++			continue;
++		ctx = vsid_to_ctx((v >> 7) & 0xffffff);
++		if (ctx <= LAST_CONTEXT && test_bit(ctx, sweep_map))
++			WRITE_ONCE(*hpte, 0);
++	}
++
++	/* The TLB: as flush_tlbs does (_tlbia() knows the 603's 32 sets only) */
++	mb();
++	for (i = 0; i < 1024; i++)
++		asm volatile("tlbie %0" : : "r" (i << PAGE_SHIFT) : "memory");
++	mb();
++
++	for (i = 0; i < BITS_TO_LONGS(LAST_CONTEXT + 1); i++)
++		if (sweep_map[i])
++			clear_bits(sweep_map[i], &context_map[i]);
++
++	mutex_unlock(&sweep_mutex);
++}
++
++/* From exit_mmap(), before anything is unmapped; may sleep. */
++void hash__exit_mmap(struct mm_struct *mm)
++{
++	unsigned int limit = min(READ_ONCE(dead_contexts), MAX_DEAD);
++	unsigned int nr = atomic_read(&nr_dead);
++
++	if (!mmu_has_feature(MMU_FTR_HPTE_TABLE))
++		return;
++	if (nr && nr >= limit)
++		sweep_dead_contexts();
++
++	/* If sweeping can't keep up, the numbers must not run out. */
++	mm->context.dies = limit && atomic_read(&nr_dead) < 4 * MAX_DEAD;
++}
++
++/* Instead of a flush: nothing that was mapped so far can be reached any more. */
++void hash__renew_context(struct mm_struct *mm)
++{
++	unsigned long old;
++
++	/* The OOM reaper may be here too: each number must die once only. */
++	preempt_disable();
++	old = mm->context.id;
++	set_context(mm, __init_new_context());
++	if (current->active_mm == mm) {
++		/* its last task, on its way out, runs on these segments */
++		current->thread.sr0 = mm->context.sr0;
++		switch_mmu_context(mm, mm, current);
++	}
++	atomic_inc(&nr_dead);
++	set_bit(old, dead_map);
++	preempt_enable();
++}
++#else
++void hash__exit_mmap(struct mm_struct *mm) { }
++void hash__renew_context(struct mm_struct *mm) { }
++#endif
++
+ /*
+  * Initialize the context management stuff.
+  */
+diff -urN a/arch/powerpc/mm/book3s32/tlb.c b/arch/powerpc/mm/book3s32/tlb.c
+--- a/arch/powerpc/mm/book3s32/tlb.c
++++ b/arch/powerpc/mm/book3s32/tlb.c
+@@ -108,7 +108,9 @@
+ 
+ void hash__flush_gather(struct mmu_gather *tlb)
+ {
+-	if (tlb->fullmm || tlb->need_flush_all)
++	if (tlb->mm->context.dies)
++		hash__renew_context(tlb->mm);
++	else if (tlb->fullmm || tlb->need_flush_all)
+ 		hash__flush_tlb_mm(tlb->mm);
+ 	else
+ 		hash__flush_range(tlb->mm, tlb->start, tlb->end);
+diff -urN a/arch/powerpc/mm/mmu_context.c b/arch/powerpc/mm/mmu_context.c
+--- a/arch/powerpc/mm/mmu_context.c
++++ b/arch/powerpc/mm/mmu_context.c
+@@ -11,6 +11,7 @@
+ 
+ #include <asm/mmu_context.h>
+ #include <asm/pgalloc.h>
++#include <asm/tlbflush.h>
+ 
+ #if defined(CONFIG_PPC32)
+ static inline void switch_mm_pgdir(struct task_struct *tsk,
+@@ -111,6 +112,9 @@
+ {
+ 	void *frag = pte_frag_get(&mm->context);
+ 
++#ifdef CONFIG_PPC_BOOK3S_32
++	hash__exit_mmap(mm);
++#endif
+ 	if (frag)
+ 		pte_frag_destroy(frag);
+ }

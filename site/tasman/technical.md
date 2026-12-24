@@ -90,10 +90,10 @@ Half of the memory is offered as compressed swap (zram with lz4), worked out at 
 
 ### Changing speed stops the clock
 
-On the 12-inch PowerBook every change of processor speed stops the processor for 30 to 40 ms, so the kernel's driver refuses the `ondemand` governor. A small daemon of ours does the job: up within a second when the processor is half busy, down after eight quiet seconds. It sets the GeForce FX's core too, 150 MHz on the power adapter and 100 on the battery.
+On the 12-inch PowerBook every change of processor speed stops the processor for 30 to 40 ms, so the kernel's driver refuses the `ondemand` governor. A small daemon of ours does the job: down after eight quiet seconds, and up when there is work. At rest it looks once a second. A key or a click makes it look every 40 ms for two seconds, so that work which follows gets the full speed after about 120 ms. It learns only that something was touched, never which key. It sets the GeForce FX's core too, 150 MHz on the power adapter and 100 on the battery.
 
-**What it bought:** from the graphics core alone, glxgears went from 166 to 214 frames a second and a textured fill of the screen from 9.0 to 7.65 ms, for 4 °C more under full load.
-**Where:** `shell/g4-power.c` · In Tasman
+**What it bought:** from the graphics core alone, glxgears went from 166 to 214 frames a second and a textured fill of the screen from 9.0 to 7.65 ms, for 4 °C more under full load. In a model, a second or more of work after a click ends about 0.2 s sooner than with one look a second; not yet measured on a Mac.
+**Where:** `shell/g4-power.c`, `shell/power-speed.h` · In Tasman
 
 ### Buffers the hardware can reach
 

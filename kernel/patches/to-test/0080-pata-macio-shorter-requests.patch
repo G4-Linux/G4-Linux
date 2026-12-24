@@ -1,0 +1,41 @@
+ata: pata_macio: begin with requests of at most 512 KB
+
+These controllers do one request at a time, and none can be interrupted. For disks
+with LBA48 libata allows 32 MB, and the block layer makes that 4 MB: 40 ms of nothing
+else at 100 MB/s, and far longer on a laptop's old disk. A program that needs one page
+of a library while something large is written waits for all of it.
+
+Begin with 512 KB. It's only where it starts: queue/max_sectors_kb in sysfs still goes
+up to what the hardware can do. Optical drives aren't touched. A rotating disk's
+read-ahead is twice the largest request, so it goes from 8 to 1 MB with this. An SSD's
+stays at 128 KB.
+
+Seen in an emulated Mac only, where times are no speeds, but one can be held against the
+other: small reads during a large write, the slowest one in twenty, 34 ms before and 8 ms
+with 512 KB, through sysfs. The kit's part "disk" measures it on a Mac.
+
+A udev rule does the same without a kernel, and for disks on PCI cards too:
+  ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ATTR{queue/max_sectors_kb}="512"
+(there the read-ahead stays as it is). If that's enough, this patch isn't needed.
+
+Not built and not tried.
+
+diff -urN a/drivers/ata/pata_macio.c b/drivers/ata/pata_macio.c
+--- a/drivers/ata/pata_macio.c
++++ b/drivers/ata/pata_macio.c
+@@ -829,6 +829,15 @@
+ 	/* This is lifted from sata_nv */
+ 	dev = &ap->link.device[sdev->id];
+ 
++	/*
++	 * One request at a time, and none can be interrupted: with LBA48 one
++	 * may be 4 MB, 40 ms or more on these disks, and a program that waits
++	 * for a few KB waits for all of it. Begin with 512 KB. (Only a start:
++	 * queue/max_sectors_kb in sysfs still goes up to max_hw_sectors_kb.)
++	 */
++	if (dev->class == ATA_DEV_ATA)
++		lim->max_user_sectors = SZ_512K >> SECTOR_SHIFT;
++
+ 	/* OHare has issues with non cache aligned DMA on some chipsets */
+ 	if (priv->kind == controller_ohare) {
+ 		lim->dma_alignment = 31;

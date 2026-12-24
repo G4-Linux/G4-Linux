@@ -50,3 +50,28 @@ today's kernel; then this one started cold and started warm: dmesg says "DS1775 
 thermometer" and "ADM1030 fan controller", cpu_temperature in
 /sys/devices/platform/temperature follows the work it does, and the fan is no louder than
 before. "fan at full speed" in dmesg on a healthy Mac means the patch is wrong there: send it.
+
+0080 to 0083 are for speed. They apply to 7.3.9 with our other patches, together or one by
+one, and the compiler accepts the files they change, for one processor and for two. No kernel
+with them has been built or started. 0081 to 0083 change nothing without a word on the kernel's
+command line, so one test kernel will do for all of them.
+
+0080-pata-macio-shorter-requests.patch: disk requests of 512 KB instead of 4 MB, so that a
+program waiting for a page doesn't wait for a long write. A udev rule does the same (in the
+patch's text) and comes first. To test: small reads during a large write, with 512 and with 4096
+in /sys/block/sda/queue/max_sectors_kb, and a large file's speed, which mustn't fall.
+
+0081-sched-base-slice-on-the-command-line.patch: sched_slice_us=N, how long a program runs
+before another's turn. To test: a value from the measurements first (3000 to 20000); switches a
+second in vmstat while two programs work; the pointer and typing must stay as quick, sound
+without gaps.
+
+0082-powerpc-32s-dead-contexts.patch: dead_contexts=N, a process that ends leaves its hash
+table entries for one sweep later on. Memory management: a mistake shows one program another's
+memory. To test, in this order: scripts/tests/dead-contexts.sh fails on a kernel whose sweep
+clears nothing; it passes in an emulated Mac; it passes on a Mac without anybody's data. Only
+then the gain: 1000 starts of a small program with 0, 16, 64 and 256.
+
+0083-sched-no-load-averages-on-one-processor.patch: sched_pelt=0 leaves out averages that
+nobody reads on one processor. To test: Activity Monitor's figures and /proc/pressure as
+before; a pipe's round trip with and without.
