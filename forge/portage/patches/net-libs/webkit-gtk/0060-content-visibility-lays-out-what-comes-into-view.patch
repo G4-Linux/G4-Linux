@@ -1,0 +1,159 @@
+Content that comes into view is laid out also if its renderer was made anew meanwhile (from WebKit).
+From: Simon Fraser, 27 November 2026, reviewed by Alan Baradlay: WebKit's change a258e8052ce1 (327963@main),
+"content-visibility: auto: revealed content keeps stale zero-height layout until something forces a layout
+flush", https://bugs.webkit.org/show_bug.cgi?id=321501. WebKitGTK's 2.52 branch doesn't have it.
+An element with content-visibility: auto whose renderer was made anew (it or an element around it got another
+display, or a position inside an inline element) was no longer known to be in view, but its new style still said
+so. Its content was skipped in the layout, and once the element was found to be in view, its style was the same
+as before, so nothing was laid out: the content stayed away for good. Now an element keeps what is known of it
+while its renderer is replaced, and content that isn't skipped any more is laid out in any case.
+Altered for 2.52.6: the places it applies to, "MarkOnlyThis" for "MarkingBehavior::OnlyThis", a plain loop
+over the set of elements, and protectedElement() for protect(element()). WebKit's layout test isn't in the patch.
+
+--- a/Source/WebCore/dom/ContentVisibilityDocumentState.cpp
++++ b/Source/WebCore/dom/ContentVisibilityDocumentState.cpp
+@@ -36,7 +36,9 @@
+ #include "Logging.h"
+ #include "NodeDocument.h"
+ #include "NodeRenderStyle.h"
++#include "RenderDescendantIterator.h"
+ #include "RenderElement.h"
++#include "RenderObjectInlines.h"
+ #include "RenderStyle+GettersInlines.h"
+ #include "Settings.h"
+ #include "SimpleRange.h"
+@@ -85,6 +87,7 @@ void ContentVisibilityDocumentState::obs
+ {
+     Ref document = element.document();
+     auto& state = document->contentVisibilityDocumentState();
++    state.m_elementsWithRetainedRelevancy.remove(element);
+     if (RefPtr intersectionObserver = state.intersectionObserver(document))
+         intersectionObserver->observe(element);
+ }
+@@ -100,6 +103,41 @@ void ContentVisibilityDocumentState::uno
+     element.setContentRelevancy({ });
+ }
+ 
++void ContentVisibilityDocumentState::rendererWillBeDestroyed(Element& element)
++{
++    Ref document = element.document();
++    if (!document->inRenderTreeUpdate() || !element.isConnected()) {
++        unobserve(element);
++        return;
++    }
++
++    // A render tree update that destroys the renderer of a connected element usually creates a new one for it right away, for example
++    // when the renderers of a subtree are rebuilt. The style of the new renderer was resolved against the element's current relevancy,
++    // so resetting the relevancy here would make the skipped state in that style disagree with the element's, and layout would skip
++    // content that style considers relevant. Keep the relevancy until the update is done; finishRenderTreeUpdate() resets it for
++    // elements that did not get a new content-visibility:auto renderer.
++    auto& state = document->contentVisibilityDocumentState();
++    if (RefPtr intersectionObserver = state.m_observer)
++        intersectionObserver->unobserve(element);
++    state.m_elementsWithRetainedRelevancy.add(element);
++}
++
++void ContentVisibilityDocumentState::finishRenderTreeUpdate()
++{
++    if (m_elementsWithRetainedRelevancy.isEmptyIgnoringNullReferences())
++        return;
++
++    Vector<Ref<Element>> elements;
++    for (auto& element : m_elementsWithRetainedRelevancy)
++        elements.append(element);
++    m_elementsWithRetainedRelevancy.clear();
++
++    for (auto& element : elements) {
++        removeViewportProximity(element);
++        element->setContentRelevancy({ });
++    }
++}
++
+ IntersectionObserver* ContentVisibilityDocumentState::intersectionObserver(Document& document)
+ {
+     if (!m_observer) {
+@@ -114,6 +152,26 @@ IntersectionObserver* ContentVisibilityD
+     return m_observer.get();
+ }
+ 
++// When a skipped content root is laid out, the layout bits of its whole subtree are cleared without the descendants being laid out.
++// Those descendants get laid out when the root becomes relevant because the change in used content-visibility makes style
++// resolution give every descendant a layout-affecting style change. That does not happen when the renderer was replaced in the
++// meantime: the new renderer already got the style for the relevant state, so the style does not change again when the
++// element's relevancy catches up. Dirty the stale content explicitly.
++static void markSkippedContentForRelayout(Element& target)
++{
++    CheckedPtr renderer = target.renderer();
++    if (!renderer)
++        return;
++
++    renderer->setNeedsLayout();
++    for (CheckedRef descendant : descendantsOfType<RenderObject>(*renderer)) {
++        auto wasSkippedDuringLastLayout = descendant->wasSkippedDuringLastLayoutDueToContentVisibility();
++        // Never had layout, or was skipped during the last one.
++        if (!wasSkippedDuringLastLayout || *wasSkippedDuringLastLayout)
++            descendant->setNeedsLayout(MarkOnlyThis);
++    }
++}
++
+ bool ContentVisibilityDocumentState::checkRelevancyOfContentVisibilityElement(Element& target, OptionSet<ContentRelevancy> relevancyToCheck) const
+ {
+     auto oldRelevancy = target.contentRelevancy();
+@@ -165,6 +223,8 @@ bool ContentVisibilityDocumentState::che
+     auto wasSkippedContent = target.isRelevantToUser() ? IsSkippedContent::No : IsSkippedContent::Yes;
+     target.setContentRelevancy(newRelevancy);
+     auto isSkippedContent = target.isRelevantToUser() ? IsSkippedContent::No : IsSkippedContent::Yes;
++    if (wasSkippedContent == IsSkippedContent::Yes && isSkippedContent == IsSkippedContent::No)
++        markSkippedContentForRelayout(target);
+     target.invalidateStyle();
+     updateAnimations(target, wasSkippedContent, isSkippedContent);
+     target.queueTaskKeepingThisNodeAlive(TaskSource::DOMManipulation, [&, isSkippedContent] {
+--- a/Source/WebCore/dom/ContentVisibilityDocumentState.h
++++ b/Source/WebCore/dom/ContentVisibilityDocumentState.h
+@@ -28,6 +28,7 @@
+ #include "IntersectionObserver.h"
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/WeakHashMap.h>
++#include <wtf/WeakHashSet.h>
+ 
+ namespace WebCore {
+ 
+@@ -46,6 +47,8 @@ class ContentVisibilityDocumentState {
+ public:
+     static void observe(Element&);
+     static void unobserve(Element&);
++    static void rendererWillBeDestroyed(Element&);
++    void finishRenderTreeUpdate();
+ 
+     void updateContentRelevancyForScrollIfNeeded(const Element& scrollAnchor);
+ 
+@@ -68,6 +71,7 @@ private:
+     RefPtr<IntersectionObserver> m_observer;
+ 
+     WeakHashMap<Element, ViewportProximity, WeakPtrImplWithEventTargetData> m_elementViewportProximities;
++    WeakHashSet<Element, WeakPtrImplWithEventTargetData> m_elementsWithRetainedRelevancy;
+ };
+ 
+ } // namespace
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -2847,6 +2847,8 @@ void Document::updateRenderTree(std::uni
+             RenderTreeUpdater updater(*this, callbackDisabler);
+             updater.commit(WTF::move(styleUpdate));
+         }
++        if (m_contentVisibilityDocumentState)
++            m_contentVisibilityDocumentState->finishRenderTreeUpdate();
+     }
+ }
+ 
+--- a/Source/WebCore/rendering/RenderElement.cpp
++++ b/Source/WebCore/rendering/RenderElement.cpp
+@@ -1242,7 +1242,7 @@ void RenderElement::willBeDestroyed()
+         checkedView()->removeRendererWithPausedImageAnimations(*this);
+ 
+     if (style().contentVisibility() == ContentVisibility::Auto && element())
+-        ContentVisibilityDocumentState::unobserve(*protectedElement());
++        ContentVisibilityDocumentState::rendererWillBeDestroyed(*protectedElement());
+ }
+ 
+ void RenderElement::setNeedsOutOfFlowMovementLayout(const RenderStyle* oldStyle)
