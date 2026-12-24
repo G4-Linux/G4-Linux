@@ -1,17 +1,16 @@
 # Copyright 1999-2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
-# G4 Linux revision of Gentoo's gnutls-3.8.13, unchanged but for this note: linked with
-# G4 Linux's settings (forge/portage/env/bind-own-functions.conf and gnutls-replaceable.conf),
-# so that programs start faster. The revision is so Software Update installs that build over
-# the plain one. It's the next one and no higher, so that Gentoo's own next version or revision,
-# which may mend a security hole, comes before it; the settings are for that too. Drop this
-# ebuild then.
+# G4 Linux copy of Gentoo's gnutls-3.8.14, which Gentoo hasn't marked as tested on PowerPC yet:
+# marked here, and otherwise unchanged but for this note. 3.8.14 mends security holes. It's linked
+# with G4 Linux's settings (forge/portage/env/bind-own-functions.conf and gnutls-replaceable.conf),
+# so that programs start faster; they are for Gentoo's own next versions too. Drop this ebuild when
+# Gentoo marks 3.8.14 or a later one "ppc".
 
 EAPI=8
 
 VERIFY_SIG_OPENPGP_KEY_PATH=/usr/share/openpgp-keys/gnutls.asc
-inherit libtool multilib-minimal verify-sig
+inherit libtool linux-info multilib-minimal verify-sig
 
 DESCRIPTION="Secure communications library implementing the SSL, TLS and DTLS protocols"
 HOMEPAGE="https://www.gnutls.org/"
@@ -24,8 +23,8 @@ LICENSE="GPL-3 LGPL-2.1+"
 # Subslot format:
 # <libgnutls.so number>.<libgnutlsxx.so number>
 SLOT="0/30.30"
-KEYWORDS="~alpha amd64 arm arm64 ~hppa ~m68k ~mips ppc ppc64 ~riscv ~s390 ~sparc x86"
-IUSE="brotli +cxx dane doc examples +idn nls +openssl pkcs11 +post-quantum sslv2 sslv3"
+KEYWORDS="~alpha ~amd64 ~arm ~arm64 ~hppa ~m68k ~mips ppc ~ppc64 ~riscv ~s390 ~sparc ~x86"
+IUSE="brotli +cxx dane doc examples +idn ktls nls +openssl pkcs11 +post-quantum sslv2 sslv3"
 IUSE+=" systemtap static-libs test test-full +tls-heartbeat tools zlib zstd"
 REQUIRED_USE="test-full? ( cxx dane doc examples idn nls openssl pkcs11 tls-heartbeat tools )"
 RESTRICT="!test? ( test )"
@@ -46,6 +45,7 @@ RDEPEND="
 "
 DEPEND="
 	${RDEPEND}
+	test? ( >=dev-util/cmocka-1.0.1[${MULTILIB_USEDEP}] )
 	test-full? ( sys-libs/libseccomp )
 	systemtap? ( dev-debug/systemtap )
 "
@@ -75,11 +75,17 @@ QA_CONFIG_IMPL_DECL_SKIP=(
 	static_assert
 )
 
+pkg_setup() {
+	if use ktls ; then
+		CONFIG_CHECK="~TLS ~TLS_DEVICE"
+		ERROR_TLS="You will be unable to offload TLS to kernel because CONFIG_TLS is not set!"
+		ERROR_TLS_DEVICE="You will be unable to offload TLS to kernel because CONFIG_TLS_DEVICE is not set!"
+		linux-info_pkg_setup
+	fi
+}
+
 src_prepare() {
 	default
-
-	# bug #520818
-	export TZ=UTC
 
 	use doc && HTML_DOCS+=( doc/gnutls.html )
 
@@ -87,15 +93,6 @@ src_prepare() {
 	# confusingly ignoring our ca-certificates and more importantly
 	# fails to compile in certain configurations
 	sed -i -e 's/__APPLE__/__NO_APPLE__/' lib/system/certs.c || die
-
-	# Fails with some combinations of USE="brotli zlib zstd"
-	# https://gitlab.com/gnutls/gnutls/-/issues/1721
-	# https://gitlab.com/gnutls/gnutls/-/merge_requests/1980
-	cat <<-EOF > tests/system-override-compress-cert.sh || die
-	#!/bin/sh
-	exit 77
-	EOF
-	chmod +x tests/system-override-compress-cert.sh || die
 
 	elibtoolize
 }
@@ -122,6 +119,10 @@ multilib_src_configure() {
 	# useful when just getting something built.
 	export gl_cv_warn_c__fanalyzer=no
 
+	if ! use test-full ; then
+		export FAKETIME=false DATEFUDGE=false
+	fi
+
 	local myeconfargs=(
 		--disable-valgrind-tests
 		$(multilib_native_enable manpages)
@@ -133,6 +134,7 @@ multilib_src_configure() {
 		$(multilib_native_use_enable tools)
 		$(use_enable cxx)
 		$(use_enable dane libdane)
+		$(use_enable ktls)
 		$(use_enable nls)
 		$(use_enable openssl openssl-compatibility)
 		$(use_enable sslv2 ssl2-support)
@@ -149,7 +151,6 @@ multilib_src_configure() {
 		--disable-rpath
 		--with-default-trust-store-file="${EPREFIX}"/etc/ssl/certs/ca-certificates.crt
 		--with-unbound-root-key-file="${EPREFIX}"/etc/dnssec/root-anchors.txt
-		--without-included-libtasn1
 		$("${S}/configure" --help | grep -o -- '--without-.*-prefix')
 	)
 
