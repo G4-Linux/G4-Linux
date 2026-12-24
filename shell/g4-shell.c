@@ -5323,6 +5323,8 @@ static GtkWidget *panel(const char *role)
 	gtk_window_set_title(GTK_WINDOW(w), role);
 	gtk_window_set_role(GTK_WINDOW(w), role);
 	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_DOCK);
+	/* (Asked to close, as a pager or a script may: no. GTK would destroy it, and the shell go on without.) */
+	g_signal_connect(w, "delete-event", G_CALLBACK(gtk_true), NULL);
 	gtk_window_set_decorated(GTK_WINDOW(w), FALSE);
 	gtk_window_set_accept_focus(GTK_WINDOW(w), FALSE);
 	gtk_window_set_skip_taskbar_hint(GTK_WINDOW(w), TRUE);

@@ -946,6 +946,19 @@ def t_close(s):
     # (Its connection is ended: its windows go. The program itself finds out when it next
     # talks to X; this one never does.)
     check(wait_for(lambda: c not in s.clients(), 5), 'stopped, asked again 3 s later: ended')
+    # The desktop's own programs (About This Mac is g4-shell's) are only ever asked: their connection is the menu bar's
+    # and the Dock's too.
+    own = s.spawn([sys.executable, HERE + '/xclient.py', 'window', 'About', '--hang', '--class', 'g4-shell'], 'about')
+    c = s.find('About')
+    s.message(c, '_NET_CLOSE_WINDOW', 0, 2)
+    time.sleep(3.7)
+    s.message(c, '_NET_CLOSE_WINDOW', 0, 2)
+    time.sleep(1)
+    check(c in s.clients() and own.poll() is None, "the desktop's own, stopped, asked again 3 s later: left alone")
+    dock = s.make('A Dock', 300, 40, cls='Panel', props={'_NET_WM_WINDOW_TYPE': (Xatom.ATOM, 32, [s.atom('_NET_WM_WINDOW_TYPE_DOCK')])})
+    s.message(dock, '_NET_CLOSE_WINDOW', 0, 2)
+    time.sleep(.5)
+    check(dock in s.clients(), 'a Dock or menu bar: closed by nobody')
 
 
 def t_focus_stealing(s):

@@ -1041,6 +1041,16 @@ void close_client(Client *c, Time t)
 {
 	if (!t)
 		t = server_time();      /* (a real time: it decides whether a program has stopped) */
+	/* The menu bar, the Dock and the desktop aren't closed by anybody. */
+	if (c->type == T_DOCK || c->type == T_DESKTOP)
+		return;
+	/* A window of the desktop itself (About This Mac, Software Update: g4-shell's) is only asked. Its connection is
+	 * the menu bar's and the Dock's too, and they would go with it. */
+	if (app_protected(c)) {
+		if (c->can_delete)
+			send_protocol(c, A(WM_DELETE_WINDOW), t);
+		return;
+	}
 	if (!c->can_delete) {
 		/* It never said it can be asked: the ICCCM's last resort. */
 		say("closing 0x%lx (%s), which can't be asked: its connection is ended", c->win,
