@@ -1,0 +1,57 @@
+The script cache's files belong to the site they were made on (G4 Linux).
+0025 named a script's file after the script's address alone. So a script that had run on one site also
+started fast on any other site that uses it, and that difference could tell the second site about the
+first visit. Nothing else could be learned or changed that way: a script's text is compared in full
+before its file is used.
+Now the site of the page in the window is part of the name, whichever frame a script is in, and
+wherever its address leads. A script that two sites share is kept once for each. On a page without a
+site (one from the disk) web scripts aren't kept.
+The folder has a number of its own for this. The files under the old names are never read again, and
+are removed when the first new one is written.
+
+--- a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
++++ b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+@@ -72,9 +72,13 @@
+ };
+ constexpr char trailerMagic[8] = { 'G', '4', 'j', 's', 'b', 'c', '0', '1' };
+ 
++// How the files are named. 2: with the page's site. Another number is another folder, and prune() removes
++// the old one, also when JavaScriptCore itself is the same.
++constexpr uint32_t namesVersion = 2;
++
+ struct Config {
+     String root;
+-    String directory; // root/<bytecode version>: other versions' files are never read again
++    String directory; // root/<bytecode version + namesVersion>: other versions' files are never read again
+     uint64_t maximumBytes { 64 * 1024 * 1024 };
+ };
+ 
+@@ -86,7 +90,7 @@
+         if (!root || *root != '/')
+             return result;
+         result.root = String::fromUTF8(root);
+-        result.directory = FileSystem::pathByAppendingComponent(result.root, makeString(hex(JSC::computeJSCBytecodeCacheVersion(), 8)));
++        result.directory = FileSystem::pathByAppendingComponent(result.root, makeString(hex(JSC::computeJSCBytecodeCacheVersion() + namesVersion, 8)));
+         if (const char* megabytes = getenv("WEBKIT_SCRIPT_CACHE_SIZE_MB"); megabytes && atoi(megabytes) > 0)
+             result.maximumBytes = static_cast<uint64_t>(atoi(megabytes)) * 1024 * 1024;
+         return result;
+@@ -209,7 +213,19 @@
+     if (!url.protocolIsInHTTPFamily() && !url.protocolIsFile())
+         return nullptr;
+ 
++    // The top page's site is part of the name: how fast a script starts must not tell one site that the script
++    // has run on another. (Not cachePartition(): it's empty in builds without ENABLE(CACHE_PARTITIONING), as
++    // WebKitGTK's are.) A page without a host has no site to go by, and its scripts aren't kept.
++    auto host = script.resourceRequest().firstPartyForCookies().host().toString();
++    auto site = ResourceRequest::partitionName(host);
++    if (site.isEmpty())
++        site = host;
++    if (site.isEmpty() && !url.protocolIsFile())
++        return nullptr;
++
+     SHA1 sha1;
++    sha1.addUTF8Bytes(site);
++    sha1.addUTF8Bytes("\n"_s);
+     sha1.addUTF8Bytes(url.string());
+     sha1.addUTF8Bytes(provider.sourceType() == JSC::SourceProviderSourceType::Module ? "\nmodule"_s : "\nclassic"_s);
+     auto digest = sha1.computeHexDigest();

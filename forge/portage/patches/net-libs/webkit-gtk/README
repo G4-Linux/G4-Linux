@@ -45,7 +45,7 @@ instructions.)
              WEBKIT_DISABLE_SCROLL_BLIT=1 turns the on-screen copy off.
 0025         big scripts' bytecode kept on disk between visits (WEBKIT_SCRIPT_CACHE_DIR, which
              Browser sets): written whole once a page has compiled what it needs, mapped and
-             checked against the live source next time.
+             checked against the live source next time. 0178 names the files by site as well.
 0027-0028    TypedArrays stored little-endian on big-endian CPUs, as the web expects (Emscripten
              output, Octane's Mandreel and zlib), and WebAudio's direct Float32Array use.
 0030-0034a   JavaScriptCore's LLInt in PowerPC assembly: an offlineasm backend for 32-bit
@@ -118,3 +118,6 @@ Tools: overlay/.shchk/jsperf (not published).
 0168         doubles loaded from where they are, not through two stores; no cror. 0.955 of the time.
 0169         put_by_val works out its metadata's address only where it's used (measured with 0170).
 0170         a scaled index kept in r0 for longer, shifts for multiplications. With 0169: 0.990 of the time.
+0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
+             no longer tells one site about a visit to another. The files under the old names are never
+             read, and go when the first new one is written.
