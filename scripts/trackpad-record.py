@@ -258,10 +258,13 @@ def report(rec):
     raw = rec["raw"]; gaps = [(round(a[0], 1), round(b[0] - a[0], 1)) for a, b in zip(raw, raw[1:]) if b[0] - a[0] > .5]
     print("samples from the trackpad  %5.1f a second; pauses over half a second: %s; USB errors: %d; not kept up with: %d and %d" % (len(raw) / max(raw[-1][0] - raw[0][0], .1), gaps[:8] or "none", len(rec["usb"]), rec.get("lost", 0), rec.get("driver_lost", 0)))
     f = fingers(raw); lost = []; idle = []; di = 0
-    for s, e, peak, row in f:
-        got = [x[0] for x in rec["driver"] if s - .02 <= x[0] <= e + .1 and x[4]]; mv = [x for x in li if x[1] == "moves" and s <= x[0] <= e + .3]; th = [x for x in li if x[1] == "thumb" and s <= x[0] <= e + .3]
+    at = sorted([x[0] for x in li if x[1] == "begins"] + [1e9]); thumbs = {}      # (the two clocks may differ by a few tenths of a second on a busy Mac: each to the nearest finger)
+    for t in [x[0] for x in li if x[1] == "thumb"]:
+        if f: thumbs[min(range(len(f)), key=lambda i: abs(f[i][0] - t))] = t
+    for i, (s, e, peak, row) in enumerate(f):
+        got = [x[0] for x in rec["driver"] if s - .02 <= x[0] <= e + .1 and x[4]]; t = thumbs.get(i); mv = t and [x for x in li if x[1] == "moves" and t < x[0] < next(b for b in at if b > t + .05)]
         if not got: lost.append((round(s, 1), round(e - s, 2), peak, round(row, 1)))
-        elif th and not mv: idle.append((round(s, 1), round(e - s, 2), peak, round(row, 1)))
+        elif t and not mv: idle.append((round(s, 1), round(e - s, 2), peak, round(row, 1)))
     print("fingers by the sensors     %d; the driver never saw %d of them, libinput ignored %d as a thumb" % (len(f), len(lost), len(idle)))
     for n, l in (("never seen by the driver", lost), ("ignored as a thumb", idle)):
         for x in l[:12]: print("  %s: at %.1f s, for %.2f s, strength %d, row %.1f" % (n, *x))
