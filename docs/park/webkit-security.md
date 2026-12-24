@@ -24,14 +24,14 @@ other six were here already), 48 from Apple's notes (Safari 26.6 to 27.3.1, iOS/
 | | CVEs |
 |---|---|
 | Fixed in the 2.52.6 release itself (WSA-2025-0001 to WSA-2026-0005) | 139 |
-| Bundled third-party code not reachable here: ANGLE 132 (built, WebGL off everywhere), Skia 79 (not built) | 211 |
-| Fixed upstream after 2.52.6, not a fault in this build: JIT 12, WebAssembly 8, Apple platforms 11, WebGPU 4, WebRTC 2, other 6 | 43 |
-| **Reach 2.52.6 and fixed by G4 Linux** | **39** |
+| Bundled third-party code not in this build: ANGLE 132, Skia 79 | 211 |
+| Fixed upstream after 2.52.6, not a fault in this build: JIT 12, WebAssembly 8, Apple platforms 11, WebGPU 4, WebRTC 2, WebGL 1, other 6 | 44 |
+| **Reach 2.52.6 and fixed by G4 Linux** | **38** |
 | ... by 0000 (the webkitglib/2.52 branch to 94b52db2) | 14 |
 | ... by 0005-0016 (ported in December, update 2) | 12 |
 | ... by 0100-0107 (18 December) | 8 |
 | ... by 0153 and 0158 (22 December; which CVEs they fix was found on the 24th) | 2 |
-| ... by 0180-0182 (24 December) | 3 |
+| ... by 0180 and 0181 (24 December) | 2 |
 | Reach 2.52.6, not fixed: CVE-2026-64753 (cache partition, a 33-file refactor) | 1 |
 | Unknown: the fix is not public yet (Safari 27.3's 7, WSA-2026-0007's 6, WSA-2026-0006's 5) | 18 |
 
@@ -48,7 +48,7 @@ are committed to forge/portage/patches.
 ## The risk picture
 
 - **The engine is the weakest point of the system, and is now patched by us alone.** Of the 101 CVEs fixed
-  upstream after 2.52.6 (not counting bundled ANGLE/Skia), 40 reach this build, 43 don't, and 18 can't be
+  upstream after 2.52.6 (not counting bundled ANGLE/Skia), 39 reach this build, 44 don't, and 18 can't be
   judged until their fixes are public.
   Each round we have to port the part that reaches us, more of it by hand as 2.54 moves away from 2.52.
 - **Open now:** CVE-2026-64753 (see Queue) and 18 CVEs whose fixes are not public: searched by bug
@@ -62,10 +62,8 @@ are committed to forge/portage/patches.
   and FTL, which this build doesn't contain. That no longer goes for all of the JIT: since 0036-0040 the RegExp
   JIT (Yarr) is built and on, so its fixes reach us (0152). The Baseline JIT is built and off by default. Before
   it is turned on, go through the rows of table B that say "JIT-only" again.
-- **ANGLE is dead weight.** It is compiled in only because the ebuild sets ENABLE_WEBGL=ON; WebGL is turned
-  off in every WebKit view on the disc (g4-browser, Mail), so its 132 CVEs don't reach pages. Building with
-  -DENABLE_WEBGL=OFF (the ebuild already does it for x86 without SSE) would remove that code from the library
-  and with it a whole class of future CVEs. Recommended for the next WebKit build that isn't a hotfix.
+- **WebGL and ANGLE aren't compiled in** any more (-DENABLE_WEBGL=OFF in the ebuild, seen in r430's cmakeconfig.h),
+  so ANGLE's 132 CVEs and WebGL's own can't reach pages.
 - **Big-endian makes us the only tester.** No one else runs this code big-endian; a backport that is right on
   x86 can still misbehave here (the CompactVariant crash fixed by 0002 was such a bug). Each security build
   should load the upstream tests that came with the patches (under LayoutTests/ and JSTests/ in them) in the
@@ -75,7 +73,7 @@ are committed to forge/portage/patches.
 
 JavaScriptCore with the LLInt in PowerPC assembly (0030-0034a) and the RegExp JIT (Yarr, 0036-0040); the Baseline
 JIT built but off by default; no DFG, FTL, B3 or WebAssembly (IPInt/BBQ/OMG). Cairo, not Skia
-(big-endian). ANGLE compiled, WebGL off at run time. Not built: WebRTC/libwebrtc, WebGPU, WebXR, EME, Web
+(big-endian). Not built: WebGL and ANGLE, WebRTC/libwebrtc, WebGPU, WebXR, EME, Web
 Authentication, speech synthesis and recognition, PDF.js, Gamepad. Built: video, MSE, MediaStream
 (getUserMedia, no WebRTC), Web Audio, WebCodecs (all through GStreamer), XSLT (system libxslt), MathML,
 notifications, OffscreenCanvas (also in workers), service and shared workers, IndexedDB, drag and drop,
@@ -190,7 +188,7 @@ were in already: CVE-2026-112697 (0015), CVE-2026-113949 (0016), CVE-2026-112702
 |---|---|---|---|
 | 0180 | CVE-2026-146739: a javascript: address dragged onto a page doesn't run there | 83d08788832c | hand port; seen before and after in the emulated G4 |
 | 0181 | CVE-2026-154236: requests from pages without a site of their own (files, blob: pages, pages of no origin) are third parties for cookies | 785c167b5b57, eeca9884e407 | two files as published, one by hand; seen before and after with local pages |
-| 0182 | CVE-2026-132500: a canvas keeps the context it was given while WebGL failed to start | 07e053529058 | as published; compiled, the fault itself not seen (WebGL doesn't start in the emulated G4 and is off in our apps) |
+| 0182 | CVE-2026-132500: a canvas keeps the context it was given while WebGL failed to start | 07e053529058 | as published; changes nothing here, as WebGL isn't compiled in: the object file is the same byte for byte |
 | 0183 | replace() with a regular expression and a function notices when memory has run out | 2be9ed264cd5 | without a debug assertion; seen before and after with an allocation made to fail |
 | 0185 | keys for elliptic curves are checked in every format | ba0544c1aa11 | as published; seen before and after: points beside the curve are refused now, 1,611 right keys go in |
 
@@ -342,7 +340,6 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-132509 | Safari 27.3 | WebKit | Fixed | SMIL retargeting heap over-read (b3896b9c11b7); code is in 2.52 | patch 0101 |
 | CVE-2026-132520 | Safari 27.3 | WebKit Storage | Fixed | IndexedDB object store identifier reuse, use-after-free (3596e9af92ba); code is in 2.52 | patch 0106 (IPC part adapted) |
 | CVE-2026-135055 | NVD (Red Hat) | WebKitGTK | Fixed | UI process trusted DMA-BUF plane vectors from the web process (7f5f4ad7fe55); same code in 2.52 | patch 0107 (hand-ported) |
-| CVE-2026-132500 | WSA-2026-0008 | WebKit Canvas | Fixed | use after free (bug 324848), most likely a canvas's context replaced while WebGL fails to start (07e053529058); code is in 2.52, but our apps have WebGL off | patch 0182 (match likely, about 80 %) |
 | CVE-2026-132512 | Safari 27.3 | WebKit | Fixed | UserActionElementSet::hasFlag (7c5e34d56ff2, bug 326635; the bug also carries a Cocoa change, 880989397584) | patch 0158 |
 | CVE-2026-145377 | Safari 27.3 | WebKit | Fixed | RenderLayer's paint list changed while it is walked (0771dff3b3c8, bug 328382) | patch 0153 |
 | CVE-2026-146739 | WSA-2026-0008 | WebKitGTK | Fixed | drag-and-drop of javascript: URIs ran script in the target's origin (bug 332955) | patch 0180 |
@@ -399,6 +396,7 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-132517 | Safari 27.3 | WebKit | No | JIT-only: DFG (aa68d8fc5553, bug 328019) | none |
 | CVE-2026-145397 | Safari 27.3 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (728ab041ab08, bug 328215) | none |
 | CVE-2026-145405 | Safari 27.3 | WebKit | No | WebGPU-only (40cdc16ae280 on main, bug 327266); WebGPU is not built | none |
+| CVE-2026-132500 | WSA-2026-0008 | WebKit Canvas | No | use after free (bug 324848), most likely a canvas's context replaced while WebGL fails to start (07e053529058); WebGL isn't compiled in | patch 0182, in case it ever is (match likely, about 80 %) |
 
 ### C. Fixed in the 2.52.6 release itself (WSA-2025-0001 to WSA-2026-0005)
 
@@ -548,138 +546,138 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 
 | CVE | Source | Component | Affected? | Why | Action |
 |---|---|---|---|---|---|
-| CVE-2025-8901 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2025-9478 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2025-10502 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-0908 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-3536 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-4448 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-4464 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-5283 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-6296 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-7354 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-7359 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-7900 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-7942 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-7943 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9877 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9878 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9879 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9882 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9899 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9900 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9901 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9904 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9908 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9910 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9911 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9913 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9914 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9915 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9916 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9925 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9926 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9927 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9935 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9940 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9941 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9942 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9944 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9946 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9953 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9965 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9969 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9975 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-9982 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10018 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10019 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10881 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10883 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10889 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10907 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10919 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10974 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10979 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-10994 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11004 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11040 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11051 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11061 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11065 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11066 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11087 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11088 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11090 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11104 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11109 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11110 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11111 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11113 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11123 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11137 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11138 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-11191 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-13780 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-13834 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-13859 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-13877 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-13883 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14044 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14125 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14152 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14382 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14386 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14388 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14390 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14396 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14398 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14400 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14411 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14412 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14413 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14418 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-14425 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-15109 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-16413 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17655 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17667 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17668 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17671 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17675 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17678 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17682 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17683 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17687 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17689 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17697 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17704 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17714 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17717 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17718 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17721 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17740 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17750 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17785 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17801 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17832 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-17847 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-78904 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-78905 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-78906 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-78965 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79043 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79118 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79120 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79127 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79130 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79131 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79149 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79188 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79189 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79229 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79269 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79270 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
-| CVE-2026-79275 | WSA-2026-0006 | ANGLE | No | ANGLE is compiled in for WebGL, but WebGL is off in every WebKit view on the disc (g4-browser, Mail); not reachable from pages | none; drop ANGLE with ENABLE_WEBGL=OFF (Open items) |
+| CVE-2025-8901 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2025-9478 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2025-10502 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-0908 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-3536 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-4448 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-4464 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-5283 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-6296 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-7354 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-7359 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-7900 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-7942 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-7943 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9877 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9878 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9879 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9882 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9899 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9900 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9901 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9904 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9908 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9910 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9911 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9913 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9914 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9915 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9916 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9925 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9926 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9927 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9935 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9940 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9941 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9942 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9944 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9946 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9953 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9965 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9969 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9975 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-9982 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10018 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10019 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10881 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10883 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10889 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10907 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10919 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10974 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10979 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-10994 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11004 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11040 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11051 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11061 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11065 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11066 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11087 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11088 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11090 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11104 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11109 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11110 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11111 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11113 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11123 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11137 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11138 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-11191 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-13780 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-13834 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-13859 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-13877 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-13883 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14044 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14125 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14152 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14382 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14386 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14388 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14390 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14396 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14398 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14400 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14411 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14412 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14413 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14418 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-14425 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-15109 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-16413 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17655 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17667 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17668 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17671 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17675 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17678 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17682 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17683 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17687 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17689 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17697 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17704 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17714 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17717 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17718 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17721 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17740 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17750 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17785 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17801 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17832 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-17847 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-78904 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-78905 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-78906 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-78965 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79043 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79118 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79120 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79127 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79130 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79131 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79149 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79188 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79189 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79229 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79269 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79270 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
+| CVE-2026-79275 | WSA-2026-0006 | ANGLE | No | ANGLE isn't built: it comes with WebGL only, and the ebuild sets ENABLE_WEBGL=OFF | none |
 | CVE-2024-1283 | WSA-2026-0006 | Skia | No | Skia is not built: big-endian builds draw with Cairo | none |
 | CVE-2024-7966 | WSA-2026-0006 | Skia | No | Skia is not built: big-endian builds draw with Cairo | none |
 | CVE-2024-8193 | WSA-2026-0006 | Skia | No | Skia is not built: big-endian builds draw with Cairo | none |
