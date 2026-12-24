@@ -191,6 +191,9 @@ Tools: overlay/.shchk/jsperf (not published).
              each element got two more styles that nothing can show.
 0198         ours: a style sheet that comes late with @supports or @keyframes in it restyles the elements it can be about,
              not the page. If one rule in it can't be judged, the page, as before. 0197 and 0198 don't need each other.
+0199         from WebKit's main (c6426f158f47, October 2026): measuring text in an SVG drawing emptied the table of fonts,
+             and the next restyle of <html> restyled the whole page. Now a width is remembered with the direction it was
+             measured in, and nothing is emptied. Text of a page with a forced direction (<bdo>) is measured as before.
 
 Styles, tested
 --------------
@@ -198,9 +201,10 @@ A long article (English Wikipedia's on this machine, a copy played back beside t
 1 GHz; medians of 5 rounds with nothing else going on): the load event after 10.74 s with 0197 and 0198, 14.96 s with
 r435. Processor time 9.41 against 12.56 s, until the page is quiet 11.99 against 15.78 s. Styles worked out in the emulated
 G4: 5,705 elements instead of 15,400 to 18,800, and 1,316 ::before and ::after instead of 44,000 to 56,700.
-In about half the rounds the page takes 2 s longer, all in one pass that styles everything again. That is neither patch's:
+With 0197 and 0198 alone the page takes 2 s longer in about half the rounds, all in one pass that styles everything again:
 WebKit empties its table of fonts when it measures text in an SVG picture, and <html>'s font counts as another one after that
-if the picture comes later than the page's first styles.
+if the picture comes later than the page's first styles. 0199 ends that. It is shown in the emulated G4 only; the times above
+are from before it.
 The site's script loader sometimes puts one <style> more into the page: it gathers its modules' styles until the next
 picture. So the number of elements can differ by one from round to round.
 Right or wrong, r435 against r435 with both patches, always every element's box, its computed styles and the picture:
