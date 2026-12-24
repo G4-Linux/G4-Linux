@@ -23,7 +23,10 @@ here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).
 - **Coming from G4 Linux 2026.12?** The disc doesn't update it. The installer erases the older G4
   Linux, so copy your files to another disk first. From 27 on, new versions come through
   [Software Update](#software-update) and keep your files.
-- **Keeping Mac OS X:** make at least 8 GB of room first, in Mac OS X's Disk Utility. Afterwards,
+- **Keeping Mac OS X:** make at least 8 GB of room first, in Mac OS X's Disk Utility: choose the
+  disk, then Partition, and make Mac OS X's partition smaller. Leave the room empty: a second
+  partition made there counts as used, and the installer can't offer it (take it away again with
+  the minus button). Afterwards,
   a line at the top of the screen says "Press X for Mac OS X" for three seconds as the Mac starts.
   Macs that can start Mac OS 9 get a 9 there too. Holding **Option** as it chimes shows every disk.
   G4 Linux's own start-up menu lists Mac OS X as well, but can't start it: that entry stops at
