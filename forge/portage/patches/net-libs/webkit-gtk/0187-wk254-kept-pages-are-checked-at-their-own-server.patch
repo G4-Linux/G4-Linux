@@ -1,0 +1,133 @@
+A page kept in the disk cache is checked at its own server, after a redirect too
+
+CVE:      none known; WebKit bugs 321455 and 334522.
+Upstream: 379428c13728 (316606.490@safari-7625-branch) and a9029296c826 (328985@main) on webkitglib/2.54.
+Port:     by hand, both in one. The headers of a conditional request are carried over in
+          NetworkResourceLoader.cpp itself, not by a new function of ResourceRequestBase.
+Wrong:    when a load went through a redirect from the disk cache, whether the kept copy of the target is
+          still good was asked at the first address of the load, not at the target's.
+Mend:     the target's own server is asked, and its answer goes to the target's entry. The request's own
+          conditions go along through a kept redirect, as through one from the network.
+Reach:    yes: ordinary pages.
+Test:     In the emulated G4, two local servers of test data, the Browser's settings (tracking
+          prevention on, no third-party cookies, the disk cache, the page kept, two starts on one
+          cache folder). Before, a script could read a stored cross-site page, picture, script or
+          signed-in answer reached through a redirect, and the freshness check went to the first
+          server; after, each such read is refused and the check goes to the target's own server.
+          Unchanged: same-site redirects, cross-site reads the target allows, 304 and 200 answers,
+          pages, pictures, scripts, frames, service workers, chains of redirects, 302/303/307/308,
+          conditional and cache-mode requests, back/forward/reload, downloads after a redirect, and a
+          sign-in through redirects. The engine was built again without the mend and is r433 byte for
+          byte first.
+
+--- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
+@@ -379,7 +379,7 @@
+     }
+     if (entry->needsValidation() || request.cachePolicy() == WebCore::ResourceRequestCachePolicy::RefreshAnyCacheData) {
+         LOADER_RELEASE_LOG("retrieveCacheEntryInternal: Cached entry needs revalidation");
+-        validateCacheEntry(WTF::move(entry));
++        validateCacheEntry(WTF::move(request), WTF::move(entry));
+         return;
+     }
+     LOADER_RELEASE_LOG("retrieveCacheEntryInternal: Cached entry is directly usable");
+@@ -970,11 +970,11 @@
+ 
+     if (m_cacheEntryForValidation) {
+         bool validationSucceeded = m_response.httpStatusCode() == httpStatus304NotModified;
+-        LOADER_RELEASE_LOG("didReceiveResponse: Received revalidation response (validationSucceeded=%d, wasOriginalRequestConditional=%d)", validationSucceeded, originalRequest().isConditional());
++        LOADER_RELEASE_LOG("didReceiveResponse: Received revalidation response (validationSucceeded=%d, wasCachedEntryRequestConditional=%d)", validationSucceeded, m_requestForCacheEntryValidation.isConditional());
+         if (validationSucceeded) {
+-            m_cacheEntryForValidation = protectedCache()->update(originalRequest(), *m_cacheEntryForValidation, m_response, m_privateRelayed);
++            m_cacheEntryForValidation = protectedCache()->update(m_requestForCacheEntryValidation, *m_cacheEntryForValidation, m_response, m_privateRelayed);
+             // If the request was conditional then this revalidation was not triggered by the network cache and we pass the 304 response to WebCore.
+-            if (originalRequest().isConditional()) {
++            if (m_requestForCacheEntryValidation.isConditional()) {
+                 // Add CORP header to the 304 response if previously set to avoid being blocked by load checker due to COEP.
+                 auto crossOriginResourcePolicy = m_cacheEntryForValidation->response().httpHeaderField(HTTPHeaderName::CrossOriginResourcePolicy);
+                 if (!crossOriginResourcePolicy.isEmpty())
+@@ -983,9 +983,12 @@
+                 if (!crossOriginEmbedderPolicy.isEmpty())
+                     m_response.setHTTPHeaderField(HTTPHeaderName::CrossOriginEmbedderPolicy, crossOriginEmbedderPolicy);
+                 m_cacheEntryForValidation = nullptr;
++                m_requestForCacheEntryValidation = { };
+             }
+-        } else
++        } else {
+             m_cacheEntryForValidation = nullptr;
++            m_requestForCacheEntryValidation = { };
++        }
+     }
+     if (m_cacheEntryForValidation)
+         return completionHandler(PolicyAction::Use);
+@@ -1156,6 +1159,7 @@
+         ASSERT(m_response.httpStatusCode() == httpStatus304NotModified);
+         LOG(NetworkCache, "(NetworkProcess) revalidated");
+         didRetrieveCacheEntry(WTF::move(m_cacheEntryForValidation));
++        m_requestForCacheEntryValidation = { };
+         return;
+     }
+ 
+@@ -1207,6 +1211,7 @@
+     ASSERT(!error.isNull());
+ 
+     m_cacheEntryForValidation = nullptr;
++    m_requestForCacheEntryValidation = { };
+ 
+     if (isSynchronous()) {
+         m_synchronousLoadData->error = error;
+@@ -1794,14 +1799,17 @@
+     dispatchDidFinishResourceLoad();
+ }
+ 
+-void NetworkResourceLoader::validateCacheEntry(std::unique_ptr<NetworkCache::Entry> entry)
++void NetworkResourceLoader::validateCacheEntry(WebCore::ResourceRequest&& request, std::unique_ptr<NetworkCache::Entry> entry)
+ {
+     LOADER_RELEASE_LOG("validateCacheEntry:");
+     ASSERT(!m_networkLoad);
+ 
++    // After a cached redirect, revalidate the redirect target.
++    ResourceRequest revalidationRequest = originalRequest().url() == request.url() ? originalRequest() : WTF::move(request);
++    m_requestForCacheEntryValidation = revalidationRequest;
++
+     // If the request is already conditional then the revalidation was not triggered by the disk cache
+     // and we should not overwrite the existing conditional headers.
+-    ResourceRequest revalidationRequest = originalRequest();
+     if (!revalidationRequest.isConditional()) {
+         String eTag = entry->response().httpHeaderField(HTTPHeaderName::ETag);
+         String lastModified = entry->response().httpHeaderField(HTTPHeaderName::LastModified);
+@@ -1825,7 +1833,14 @@
+     LOG(NetworkCache, "(NetworkProcess) Executing cached redirect");
+ 
+     m_isWaitingContinueWillSendRequestForCachedRedirect = true;
+-    willSendRedirectedRequest(WTF::move(request), ResourceRequest { *entry->redirectRequest() }, ResourceResponse { entry->response() }, [](auto) { });
++    // Like a redirect from the network, this carries the request's conditional headers, not those of the load that stored it.
++    ResourceRequest redirectRequest { *entry->redirectRequest() };
++    redirectRequest.makeUnconditional();
++    for (auto name : { HTTPHeaderName::IfMatch, HTTPHeaderName::IfModifiedSince, HTTPHeaderName::IfNoneMatch, HTTPHeaderName::IfRange, HTTPHeaderName::IfUnmodifiedSince }) {
++        if (auto value = request.httpHeaderField(name); !value.isNull())
++            redirectRequest.setHTTPHeaderField(name, value);
++    }
++    willSendRedirectedRequest(WTF::move(request), WTF::move(redirectRequest), ResourceResponse { entry->response() }, [](auto) { });
+ }
+ 
+ IPC::Connection* NetworkResourceLoader::messageSenderConnection() const
+--- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
++++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
+@@ -218,7 +218,7 @@
+     void retrieveCacheEntryInternal(std::unique_ptr<NetworkCache::Entry>&&, WebCore::ResourceRequest&&);
+     void didRetrieveCacheEntry(std::unique_ptr<NetworkCache::Entry>);
+     void sendResultForCacheEntry(std::unique_ptr<NetworkCache::Entry>);
+-    void validateCacheEntry(std::unique_ptr<NetworkCache::Entry>);
++    void validateCacheEntry(WebCore::ResourceRequest&&, std::unique_ptr<NetworkCache::Entry>);
+     void dispatchWillSendRequestForCacheEntry(WebCore::ResourceRequest&&, std::unique_ptr<NetworkCache::Entry>&&);
+ 
+     bool shouldInterruptLoadForXFrameOptions(const String&, const URL&);
+@@ -325,6 +325,7 @@
+     RefPtr<NetworkCache::Cache> m_cache;
+     WebCore::SharedBufferBuilder m_bufferedDataForCache;
+     std::unique_ptr<NetworkCache::Entry> m_cacheEntryForValidation;
++    WebCore::ResourceRequest m_requestForCacheEntryValidation;
+     std::unique_ptr<NetworkCache::Entry> m_cacheEntryForMaxAgeCapValidation;
+     bool m_isWaitingContinueWillSendRequestForCachedRedirect { false };
+     std::unique_ptr<NetworkCache::Entry> m_cacheEntryWaitingForContinueDidReceiveResponse;

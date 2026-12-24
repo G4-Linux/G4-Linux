@@ -130,6 +130,8 @@ Tools: overlay/.shchk/jsperf (not published).
              and a function notices when memory has run out (it gave back a wrong text).
 0185         from the same range: Web Crypto checks an elliptic curve key's point in every format, not in SPKI
              only. 0184 is free: the SVG filter mend (e2413f0dd5d6) isn't needed, 2.52 doesn't look there.
+0187         from the same range, two changes in one: a page kept in the disk cache is checked at its own server,
+             after a redirect too.
 0190-0194    regular expressions, from webkitglib/2.54: mends made between January and September 2026 that 2.52 never got
              and that no list of security fixes names. Found by running the tests of all 90 changes to YARR since 2.52
              was branched off. Each has upstream's tests in it.
