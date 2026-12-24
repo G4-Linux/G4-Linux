@@ -191,6 +191,7 @@ were in already: CVE-2026-112697 (0015), CVE-2026-113949 (0016), CVE-2026-112702
 | 0182 | CVE-2026-132500: a canvas keeps the context it was given while WebGL failed to start | 07e053529058 | as published; changes nothing here, as WebGL isn't compiled in: the object file is the same byte for byte |
 | 0183 | replace() with a regular expression and a function notices when memory has run out | 2be9ed264cd5 | without a debug assertion; seen before and after with an allocation made to fail |
 | 0185 | keys for elliptic curves are checked in every format | ba0544c1aa11 | as published; seen before and after: points beside the curve are refused now, 1,611 right keys go in |
+| 0186 | a page still being tried out in a new process can only ask the tab what it needs for that | 17a44f5ccdc9 | by hand; dialogs, back, forward and reload with window groups of their own are the same before and after; from r435 on |
 
 The advisory names no commits, and its bug numbers aren't those of the changes. 0180 and 0181 do what it describes,
 and nothing else in 2.54.4 does. For CVE-2026-132500 it only says "use after free": 0182 is the only mend of one in
@@ -310,7 +311,7 @@ Fixes on webkitglib/2.54 that reach 2.52 but need more than a mechanical port. I
 | b6cf002f2628 | JSDOMMapLike.cpp is missing exception checks | 1 of 5 rejects |
 | b964cbe9527f | Cross-site leak via CSP blockedURI for object/embed redirects | 2 of 3 reject |
 | 7944a527d02d | Missing same-site check on targetBackForwardItemIdentifier (process model IPC) | both hunks reject |
-| 17a44f5ccdc9 | ProvisionalPageProxy forwards unallowlisted sync messages (IPC) | rejects |
+| 17a44f5ccdc9 | ProvisionalPageProxy forwards unallowlisted sync messages (IPC) | mended: 0186 |
 | 6c3da5f4d3d1 | Shared resource cache compares process identities wrongly (IPC) | rejects |
 | a9029296c826, 379428c13728 | Cached same-origin redirects revalidated against the wrong URL (cross-origin header merge) | mended: 0187 and 0188 |
 | dcf9ff965126 | Network process should validate download IDs from the web process | 6 of 29 reject |

@@ -169,7 +169,9 @@ Tools: overlay/.shchk/jsperf (not published).
              and a function notices when memory has run out (it gave back a wrong text).
 0185         from the same range: Web Crypto checks an elliptic curve key's point in every format, not in SPKI
              only. 0184 is free: the SVG filter mend (e2413f0dd5d6) isn't needed, 2.52 doesn't look there.
-0187         from the same range, two changes in one: a page kept in the disk cache is checked at its own server,
+0186         from WebKitGTK 2.54.3, no CVE named: while a page is still being tried out in a new process, that
+             process can only ask the tab the few things such a page needs.
+0187         from webkitglib/2.54, two changes in one: a page kept in the disk cache is checked at its own server,
              after a redirect too.
 0188         with 0187: the network disk cache is emptied once when this update is installed, so a copy
              marked readable by the old fault is not left on disk.
