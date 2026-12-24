@@ -1046,6 +1046,7 @@ static int dock_win_h(void) { return DOCK_H + dock_head; }
 
 static cairo_surface_t *dock_back;   /* the wallpaper behind the whole Dock window */
 static double dock_light;
+static int dock_glass_w, dock_glass_h;
 
 /* The frosted glass, the screen's width (so the Dock growing or shrinking by an icon
  * needn't blur it again: that cost the 12-inch a stall each time a program opened or
@@ -1058,7 +1059,7 @@ static void paint_dock_glass(void)
 	cairo_surface_t *f = frost(x, y, w, DOCK_H, dock_classic ? 13 : 28, &dock_light);
 	if (dock_glass)
 		cairo_surface_destroy(dock_glass);
-	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, DOCK_H);
+	dock_glass = cairo_image_surface_create(CAIRO_FORMAT_RGB24, dock_glass_w = w, dock_glass_h = DOCK_H);
 	cairo_t *cr = cairo_create(dock_glass);
 	cairo_set_source_surface(cr, f, 0, 0);
 	cairo_paint(cr);
@@ -1467,8 +1468,8 @@ static void layout_dock(void)
 	int bx = w > SW ? 0 : (SW - w) / 2, head = (mag_px > ICON ? mag_px - ICON + 4 : 0) + TAG_ROOM;
 	gboolean resized = w != dock_w || bx != dock_bx || head != dock_head;
 	dock_w = w; dock_bx = bx; dock_head = head;
-	if (!dock_glass || !dock_back || cairo_image_surface_get_width(dock_glass) != SW ||
-	    cairo_image_surface_get_height(dock_glass) != DOCK_H || cairo_image_surface_get_height(dock_back) != dock_win_h())
+	if (!dock_glass || !dock_back || dock_glass_w != SW || dock_glass_h != DOCK_H ||
+	    cairo_image_surface_get_height(dock_back) != dock_win_h())
 		paint_dock_glass();
 	if (resized) {
 		gtk_widget_set_size_request(dock, dock_win_w(), dock_win_h());
@@ -1632,6 +1633,23 @@ static cairo_surface_t *dock_dot_pic(cairo_surface_t *like)
 	return dock_dot[k] = s;
 }
 
+/* See-through, the Dock is drawn on the X server, and the glass, made here, went there again for each picture of it: from the
+ * first time it's drawn it's kept there instead, in the window's own format. (Without a compositor cairo puts the Dock together
+ * here, on the wallpaper behind it, and the glass stays here too.) */
+static void glass_to_server(cairo_surface_t *like)
+{
+	if (cairo_surface_get_type(dock_glass) != CAIRO_SURFACE_TYPE_IMAGE || cairo_surface_get_type(like) == CAIRO_SURFACE_TYPE_IMAGE)
+		return;
+	cairo_surface_t *s = cairo_surface_create_similar(like, cairo_surface_get_content(like), dock_glass_w, dock_glass_h);
+	cairo_t *c = cairo_create(s);
+	cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_surface(c, dock_glass, 0, 0);
+	cairo_paint(c);
+	cairo_destroy(c);
+	cairo_surface_destroy(dock_glass);
+	dock_glass = s;
+}
+
 static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)w; (void)u;
@@ -1642,7 +1660,10 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 		cairo_paint(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		glass_to_server(cairo_get_target(cr));
 	} else if (dock_back) {
+		if (cairo_surface_get_type(dock_glass) != CAIRO_SURFACE_TYPE_IMAGE)
+			paint_dock_glass();     /* (the compositor has gone) */
 		cairo_set_source_surface(cr, dock_back, -dock_win_x(), 0);
 		cairo_paint(cr);
 	}
@@ -1665,6 +1686,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		cairo_rectangle(cr, ir - rr, rr, rr, DOCK_H - rr);
 		cairo_clip(cr);
 		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);      /* (nothing shows through it: a plain copy) */
 		cairo_paint(cr);
 		cairo_restore(cr);
 		cairo_set_source_surface(cr, dock_glass, -dock_win_x() - dock_bx, 0);
