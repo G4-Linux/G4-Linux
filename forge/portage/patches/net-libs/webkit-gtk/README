@@ -121,3 +121,4 @@ Tools: overlay/.shchk/jsperf (not published).
 0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.
+0180         CVE-2026-146739: a javascript: address dragged onto a page is no longer run there.
