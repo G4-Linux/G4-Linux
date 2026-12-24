@@ -701,9 +701,12 @@ static void on_open_in_reader(GSimpleAction *act, GVariant *param, Browser *b)
 	new_tab(b, r, NULL, TRUE);
 }
 
-static gboolean on_context_menu(WebKitWebView *v, WebKitContextMenu *menu, WebKitHitTestResult *hit, Browser *b)
+/* (WebKitGTK 4.1 gives the event too; 6.0 doesn't. Without it here the event is taken for what's under the
+ * pointer, and every right-click ends the Browser.) */
+static gboolean on_context_menu(WebKitWebView *v, WebKitContextMenu *menu, GdkEvent *ev, WebKitHitTestResult *hit, Browser *b)
 {
 	(void)v;
+	(void)ev;
 	const char *link = webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : NULL;
 	if (!link || !(g_str_has_prefix(link, "http://") || g_str_has_prefix(link, "https://")))
 		return FALSE;
