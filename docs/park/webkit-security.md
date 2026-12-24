@@ -60,8 +60,8 @@ are committed to forge/portage/patches.
   whole session.
 - **No optimizing JIT is a real advantage:** 12 of the CVEs and many of 2.54's unattributed fixes are in the DFG
   and FTL, which this build doesn't contain. That no longer goes for all of the JIT: since 0036-0040 the RegExp
-  JIT (Yarr) is built and on, so its fixes reach us (0152). The Baseline JIT is built and off by default. Before
-  it is turned on, go through the rows of table B that say "JIT-only" again.
+  JIT (Yarr) is built and on, so its fixes reach us (0152). The Baseline JIT is built and off by default; what
+  reaches it was gone through again, see "The Baseline JIT" below.
 - **WebGL and ANGLE aren't compiled in** any more (-DENABLE_WEBGL=OFF in the ebuild, seen in r430's cmakeconfig.h),
   so ANGLE's 132 CVEs and WebGL's own can't reach pages.
 - **Big-endian makes us the only tester.** No one else runs this code big-endian; a backport that is right on
@@ -234,6 +234,62 @@ Tested in the emulated G4, r431 against r433, patterns compiled and interpreted:
 six String methods that take one, WebKit's stress and es6 tests with regular expressions): 2,409 pass, 9 are skipped by
 their own rules, 2 fail (the \p{Lu} above), and no file gives anything else in r433 than in r431. 2,000 random patterns
 on five texts each: 27 answers of r431 weren't those of an engine from another project; with these patches none.
+
+## The Baseline JIT: what was dismissed for having no JIT (24 December 2026)
+
+0171-0176 bring a Baseline JIT that works on a G4. It is built and OFF by default. Everything this file and the round
+on webkitglib/2.54 (to 2768e91863f8) had put aside as "JIT-only" was read again with one question: does it touch the
+Baseline JIT, its property caches, its thunks, the assembler, on-stack replacement into Baseline, or shared code that
+only a JIT calls? DFG, FTL, B3 and WebAssembly aren't compiled in, whatever the switch says.
+
+| Upstream | CVE | What it mends | Reaches us with the Baseline JIT? |
+|---|---|---|---|
+| acb1fbf260a1 | | property caches of code that was thrown away watch freed keys and objects | **yes, by its class**: upstream's case needs the FTL, the stub routine is the one Baseline uses. Ported as 0196 with its test |
+| 2be9ed264cd5 | | an overflow check in replace()'s cache | yes, with or without a JIT: 0183 |
+| 51431775f708 | CVE-2026-132406 | RegExp JIT, place in the text after a class with a count | no: code for ENABLE_YARR_JIT_UNICODE_EXPRESSIONS, not compiled for PowerPC; its three tests pass |
+| 4f4a90f87541 | CVE-2026-132522 | RegExp JIT code inlined by the DFG and FTL | no: neither is built. Read only, upstream has no test |
+| 8e8d0f676d94 | CVE-2026-132528 | Structure::pin() against a compiler thread | no: there are no compiler threads on 32-bit; the Baseline JIT compiles on the page's own thread |
+| e018f67a7d8c, bad33b809ee3 | CVE-2026-132519 | for...in by value on dictionaries that gain properties | no: FTL. Baseline and 0174 compare the structure and the inline capacity at run time, at each step |
+| 16e8a3ccae08 | CVE-2026-112673 | GetByStatus walks past a prototype's static properties | no: only the DFG asks GetByStatus |
+| c622873bef10, 32dabaeb8682 | CVE-2026-112653 | store barriers left out | no: DFG and FTL leave them out; Baseline has them all |
+| 9c79bf07e590, 812dccb19c1a | | a fence missing after an allocation | no: DFG and FTL; collector and page take turns on 32-bit |
+| 0c8f568602e3 | CVE-2026-112659 | slots of cloned tuple nodes | no: DFG |
+| 4e509132a854, b3b79079daef | CVE-2026-132411 | sort() inlined | no: DFG |
+| 555786fe4057, 9a5e20b9b887 | CVE-2026-132525 | hasOwnProperty() reduced | no: DFG |
+| 93753f6fd78a | CVE-2026-145404 | Object.keys() folded | no: DFG |
+| fa413d32df0d | CVE-2026-86986 | a direct tail call leaves its caller's code without a root | no: DFG and FTL make such calls, Baseline doesn't |
+| aa68d8fc5553 | CVE-2026-132517 | variables of a module that waits at its top level: watchpoints, and code made anew when the inspector is opened | no: only the DFG relies on the watchpoints. The second half is a fault here too, with and without a JIT (upstream's two tests end in a crash), but it takes the web inspector, which the Browser doesn't offer |
+| 8527a0a892e8, ed1718511e73, 0377c2f293ab, a02cae685faa, 6b9c72b4bb33, 0ce069f3f794, 9df74b344ae7, 5980a4242cc7 | | constant folding, allocation sinking, range proofs, spread, instanceof across realms | no: DFG and FTL phases |
+| 507f2eec3351 | | FTL property caches and a floating-point scratch register | no: FTL; ours declare theirs (0171) |
+| f365535b7181, cdb58fd48cf9, 560c18069d76 | | ARM64's and x86's assemblers, JIT cage | no: other processors |
+| 8d959819c1cf | | a node removed from a red-black tree stays linked | no: the JIT's allocator frees such a node or puts it in again at once; the other user is a run loop that GTK doesn't use |
+| 0b99f0666a71 | | butterflies without an indexing header | already in (0000) |
+| 12901fd9075d, e724417db6d6, 91d585fe42bf, bc1ba5c9a1b6, cdd3e12f5d56, 1e60b906de25, 739f09b21af5, 4661a257a07b, bf126dd2712b, d3ba7a2903b7, 9f9650327d68, 728ab041ab08 | CVE-2026-86985, -113903, -145397 | WebAssembly and JSPI | no: not built |
+
+Judged by reading, and by upstream's own tests of these and the other JavaScriptCore changes in 2.54: 67 files, run in
+the emulated G4 in the test shell with the JIT and the mends above, with the Baseline JIT off, on, and on from the tenth
+run. 45 pass all three ways, and 2 more when they are run as the modules they are (off, and on from the tenth run).
+14 need WebAssembly, one a hook of the test shell that 2.52 hasn't got, one 64-bit addresses. One (for 8e8d0f676d94)
+passes with the JIT and wasn't finished without it after four minutes. The inspector's two crash, as said above, and one
+file is only a part of those.
+
+The PowerPC part of the JIT is ours alone; no advisory will
+ever name a fault in it. What stands for it is the tests named in
+forge/portage/patches/net-libs/webkit-gtk/README and the random programs run against the interpreter.
+
+What the JIT changes for a page that has already found a hole:
+
+- **Its memory is writable and executable at the same time**: one range of 32 MB, reserved when a page's process starts
+  (PROT_READ, WRITE and EXEC; no separate writable view, SEPARATED_WX_HEAP is ARM64 and Apple only). That isn't new: the
+  RegExp JIT has had the same range since r430, and it is on. The Baseline JIT puts much more code there. Taking "write"
+  away wouldn't help on these machines: a G4 has no "not executable" for a page, and Linux on it lets every readable page
+  be run. So whoever can write to a page's memory can run code there, with the JIT or without. The JIT makes it easier,
+  not possible.
+- **The sandbox is what holds then, and it doesn't change**: a page's process sees /usr and /etc read-only, its own
+  /tmp, no other processes, no network but through WebKit's own process, and a seccomp list of calls. What it doesn't
+  hold back: X11 (the process may read other windows and send them keys), the folder of the script cache, which it may write,
+  the messages WebKit's other processes take from it, and faults in the kernel. Where bubblewrap can't start, pages run without a
+  sandbox and the Browser says so.
 
 ## Queue: applicable, not yet ported
 
@@ -425,7 +481,7 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-132519 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (FTL for-in, e018f67a7d8c) | none |
 | CVE-2026-132522 | Safari 27.3 | WebKit | No | JIT-only: the RegExp JIT's code inlined by the DFG and FTL (4f4a90f87541), which aren't built. Judged only from reading: upstream's change has no test | none |
 | CVE-2026-132525 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG strength reduction, 555786fe4057) | none |
-| CVE-2026-132528 | Safari 27.3 | WebKit | No | JIT-only: race between Structure::pin() and a concurrent compiler thread (8e8d0f676d94); none runs while the Baseline JIT is off. Look again before it is turned on | none |
+| CVE-2026-132528 | Safari 27.3 | WebKit | No | JIT-only: race between Structure::pin() and a concurrent compiler thread (8e8d0f676d94); 32-bit has none, with the Baseline JIT neither | none |
 | CVE-2026-145404 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG constant folding of Object.keys, 93753f6fd78a) | none |
 | CVE-2026-132452 | Safari 27.3 | WebKit Process Model | No | Mac only: TranscodeChosenFiles (4bd62eaed7ad, bug 327394) | none |
 | CVE-2026-132515 | Safari 27.3 | WebKit | No | a cloned RegExp that can't be compiled again (41076c071c73 on main, bug 328534): 2.52 sizes the result list after every compile, so nothing is overrun | none; an isValid() check in SerializedScriptValue.cpp would do no harm |
