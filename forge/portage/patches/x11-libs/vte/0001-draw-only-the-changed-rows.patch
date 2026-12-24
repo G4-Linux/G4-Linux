@@ -1,0 +1,23 @@
+Only the rows that changed are drawn again
+
+ProcessingContext gathers the rows that incoming text has changed: from the
+smallest row to the largest. Such a span has to start empty, the smallest at
++G_MAXINT and the largest at -G_MAXINT, as it's set further down in post_CMD(),
+and as the comment in the constructor says. Its two members started the other
+way round, from the first row there could ever be to the last, and
+std::min() and std::max() never change that. So any text at all, even one
+letter typed, had the whole widget drawn again.
+
+--- a/src/vte.cc
++++ b/src/vte.cc
+@@ -136,8 +136,8 @@
+ 
+ class Terminal::ProcessingContext {
+ public:
+-        vte::grid::row_t m_bbox_top{-G_MAXINT};
+-        vte::grid::row_t m_bbox_bottom{G_MAXINT};
++        vte::grid::row_t m_bbox_top{G_MAXINT};
++        vte::grid::row_t m_bbox_bottom{-G_MAXINT};
+         bool m_modified{false};
+         bool m_bottom{false};
+         bool m_invalidated_text{false};
