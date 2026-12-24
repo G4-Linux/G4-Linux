@@ -17,7 +17,7 @@ g4-compositor: g4-compositor.c
 	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm
 g4-sysinfo: g4-sysinfo.c
 	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< $(shell $(PKG_CONFIG) --cflags --libs gtk+-3.0) -lm
-g4-power: g4-power.c
+g4-power: g4-power.c power-speed.h
 	$(CC) -O2 $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu11 $(LDFLAGS) -o $@ $< -lm
 clean:
 	rm -f g4-shell g4-login g4-welcome g4-store g4-compositor g4-power g4-sysinfo
