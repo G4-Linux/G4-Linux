@@ -181,6 +181,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0192         a pattern the compiler hands over half way was left turned round: on wide text it missed matches. Since r430.
 0193         compiled patterns kept the capture of a lookahead they had left again. Since r430.
 0194         compiled lists of words with an empty one, or with $ and the m flag, gave another match. Since r430.
+0196         from webkitglib/2.54 (acb1fbf260a1): the property caches of code that was thrown away let go of what they watch.
+             For the Baseline JIT; with it off, nothing of this runs. 0195 is free.
 
 For the next tier (what 0030-0040 and 0167-0172 leave to a DFG JIT, or to another interpreter)
 -----------------------------------------------------------------------------------------------

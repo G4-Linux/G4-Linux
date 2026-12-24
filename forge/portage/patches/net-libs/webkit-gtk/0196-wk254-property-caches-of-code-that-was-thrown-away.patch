@@ -1,0 +1,56 @@
+JSC: a property cache whose code was thrown away no longer watches objects that are gone
+
+CVE:      none.
+Upstream: acb1fbf260a1 (webkitglib/2.54, 30 October 2026; bug 321608).
+Port:     as published (both hunks are at other lines in 2.52).
+Wrong:    when compiled code is thrown away while it runs, its property caches are no longer kept up to date by the
+          garbage collector, but what they installed on other objects' structures stays and points to keys and
+          prototypes that may have been freed. Upstream's case needs the FTL. The Baseline JIT's caches are the same
+          class (PolymorphicAccessJITStubRoutine), so the check belongs to this build as soon as they are used.
+          With JSC_useBaselineJIT off (the default) neither function runs.
+Code:     JavaScriptCore/bytecode/AccessCase.cpp, JavaScriptCore/jit/GCAwareJITStubRoutine.cpp.
+Test:     upstream's, included.
+
+--- a/Source/JavaScriptCore/bytecode/AccessCase.cpp
++++ b/Source/JavaScriptCore/bytecode/AccessCase.cpp
+@@ -1253,6 +1253,8 @@ bool AccessCase::visitWeak(VM& vm) const
+     forEachDependentCell(vm, [&](JSCell* cell) {
+         isValid &= vm.heap.isMarked(cell);
+     });
++    if (m_identifier && m_identifier.isCell())
++        isValid &= vm.heap.isMarked(m_identifier.cell());
+     return isValid;
+ }
+ 
+--- a/Source/JavaScriptCore/jit/GCAwareJITStubRoutine.cpp
++++ b/Source/JavaScriptCore/jit/GCAwareJITStubRoutine.cpp
+@@ -168,6 +168,8 @@ bool PolymorphicAccessJITStubRoutine::visitWeakImpl(VM& vm)
+     bool isValid = true;
+     for (StructureID weakReference : m_weakStructures)
+         isValid &= vm.heap.isMarked(weakReference.decode());
++    for (auto& accessCase : m_cases)
++        isValid &= accessCase->visitWeak(vm);
+     isValid &= Base::visitWeakImpl(vm);
+     return isValid;
+ }
+--- /dev/null
++++ b/JSTests/stress/property-inline-cache-jettisoned-stub-stale-condition.js
+@@ -0,0 +1,18 @@
++//@ requireOptions("--forceEagerCompilation=1", "--maxAccessVariantListSize=64", "--alwaysUseShadowChicken=1")
++
++let g = 1;
++function probe(mode) {
++    let t = g;                       // FTL code watches g's constant-inference watchpoint
++    let arr = [1, 2, 3, 4, 5];
++    let acc = 0;
++    for (let i = 0; i < 4; i++)
++        if (arr[Symbol("k")] !== undefined) acc++;   // symbol-keyed GetByVal miss
++    if (mode) {
++        g = 2;                       // jettisons probe's FTL CodeBlock while probe is running
++        $vm.gc();                    // full GC + sync sweep: the symbols are freed
++        Array.prototype[Symbol("z")] = 1;   // transition -> fires the stale watchpoint
++    }
++    return t + acc;
++}
++for (let i = 0; i < 500; i++) probe(0);
++probe(1);
