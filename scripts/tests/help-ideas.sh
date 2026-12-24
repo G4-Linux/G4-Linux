@@ -39,6 +39,9 @@ ok "and the team can" 'curl -s -H "Authorization: Bearer $G4_HELP_MAINTAINER_TOK
 mkdir -m 700 "$T/team"; printf %s "$G4_HELP_MAINTAINER_TOKEN" > "$T/team/maintainer-token"
 [ -s "$T/team/help-key.pem" ] || openssl genpkey -algorithm ed25519 -out "$T/team/help-key.pem" 2> /dev/null || node -e 'console.log(require("crypto").generateKeyPairSync("ed25519").privateKey.export({type:"pkcs8",format:"pem"}).trim())' > "$T/team/help-key.pem"
 ok "g4-remote ideas shows its words" 'G4_HELP_DIR=$T/team G4_HELP_BASE=$B node scripts/g4-remote.mjs ideas | grep -A1 "$id" | grep -q "    A bigger clock"'
+ok "nobody but the team can delete one" '[ "$(curl -s -o /dev/null -w "%{http_code}" -d "{\"path\":\"ideas/${id:2:10}/$id.json\"}" "$B/ideas?op=delete")" = 403 ] && [ -e "$F" ]'
+ok "and nothing else goes that way" '[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $G4_HELP_MAINTAINER_TOKEN" -d "{\"path\":\"reports/x.json\"}" "$B/ideas?op=delete")" = 400 ]'
+ok "the team deletes it, and it's gone" 'G4_HELP_DIR=$T/team G4_HELP_BASE=$B node scripts/g4-remote.mjs ideas delete "$id" | grep -q "is deleted" && [ ! -e "$F" ]'
 c=; for _ in 1 2 3 4 5 6; do c="$c $(curl -s -o /dev/null -w "%{http_code}" -H "x-real-ip: 192.0.2.7" -d '{"text":"the same again"}' "$B/ideas")"; done
 ok "one sender can send five in an hour, not six" '[ "$c" = " 200 200 200 200 200 429" ]'
 ok "an address that sends it elsewhere is said to be wrong, and isn't followed" '! echo "An idea for you" | BASE=http://127.0.0.1:$((P + 1)) idea send 2> "$T/e" && grep -q "probably wrong" "$T/e"'

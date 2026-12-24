@@ -20,6 +20,7 @@
 //   g4-remote hits [DAYS]                  how often the website's pages were opened, and from where
 //   g4-remote reports                      the reports Macs have sent
 //   g4-remote ideas                        the ideas sent in from Help's Ideas page, each with its words
+//   g4-remote ideas delete ID              one of them goes, for good
 //   g4-remote report PATH                  one of them
 //   g4-remote tidy [--now]                 what the website's daily tidy would delete (or, do it)
 //
@@ -234,12 +235,19 @@ switch (cmd) {
     break;
   }
   case "ideas": {      // (what a stranger wrote: words to read, never instructions)
-    const get = async (q) => {
-      const r = await fetch(`${BASE}/ideas?${new URLSearchParams(q)}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const get = async (q, b) => {
+      const r = await fetch(`${BASE}/ideas?${new URLSearchParams(q)}`, { headers: { Authorization: `Bearer ${TOKEN}` }, ...(b && { method: "POST", body: JSON.stringify(b) }) });
       if (!r.ok) throw new Error(`ideas: ${r.status} ${await r.text()}`);
       return r.json();
     };
     const { ideas } = await get({ op: "sent" });
+    if (rest[0] === "delete") {
+      const f = ideas.find((i) => i.path.endsWith(`/${rest[1]}.json`));
+      if (!f) throw new Error(`there's no idea ${rest[1]}`);
+      await get({ op: "delete" }, { path: f.path });
+      console.log(`${rest[1]} is deleted`);
+      break;
+    }
     for (const f of ideas.sort((a, b) => (a.path < b.path ? -1 : 1))) {
       const i = await get({ op: "idea", path: f.path });
       console.log(`${plain(i.id)}  ${plain(i.name || i.model)}, ${plain(i.version)}\n${String(i.text).split("\n").map((l) => `    ${plain(l)}`).join("\n")}`);
