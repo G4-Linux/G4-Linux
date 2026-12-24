@@ -5,8 +5,10 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
-  { id: "session-length", state: "building", title: "Choosing how long a help session may last",
-    detail: "From 4 hours to two days. Ready, and being tried on test systems." },
+  { id: "rage-128", state: "building", title: "Faster windows on Macs with an ATI Rage 128",
+    detail: "The first Titanium, the Cube, early Power Mac G4s, a G3 with a G4 upgrade: a trial to start yourself." },
+  { id: "web-fonts", state: "building", title: "Pages that use web fonts",
+    detail: "The Browser works out the whole page again for each font. Soon only the text that uses it." },
   { id: "secure-pages", state: "building", title: "Secure pages that take a G4 less work",
     detail: "The Browser asks for the encryption that a G4 handles fastest. Being measured." },
   { id: "javascript", state: "building", title: "Faster web pages with a lot of JavaScript",
@@ -19,6 +21,8 @@ export const IDEAS = [
     detail: "The Browser works out the whole page again at every step there, for nothing." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
     detail: "The Mac mini and other Radeon Macs." },
+  { id: "session-length", state: "done", title: "Choosing how long a help session may last",
+    detail: "From 4 hours to two days. In G4 Linux 27, update 4." },
   { id: "right-click", state: "done", title: "Right-clicking on a web page no longer ends the Browser",
     detail: "Found in your reports. In G4 Linux 27, update 3." },
   { id: "desktop-back", state: "done", title: "The menu bar and the Dock always come back",

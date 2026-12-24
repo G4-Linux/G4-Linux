@@ -16,6 +16,15 @@
   {
    "kind": "update",
    "version": "2027",
+   "update": 4,
+   "name": "G4 Linux 27 Tasman: update 4",
+   "published": "2026-12-24T04:25:19Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u4",
+   "notes": "G4 Linux 27, update 4: choose how long a help session may last.\n\n## New\n\n- **Help Improve G4 Linux: a session as long as you like.** When you start one, choose when it ends by itself: after 4, 8, 12, 24 or 48 hours. It carries on if the Mac restarts, and Stop still ends it at once.\n\n## Updating\n\nChoose **Software Update** in the G4 menu.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks.\n"
+  },
+  {
+   "kind": "update",
+   "version": "2027",
    "update": 3,
    "name": "G4 Linux 27 Tasman: update 3",
    "published": "2026-12-24T03:25:20Z",
