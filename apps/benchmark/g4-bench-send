@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-bench-send: a result of g4-bench, to G4 Linux's website, if its owner wants that.
+
+    g4-bench send FILE               shows what goes out, all of it, and asks
+    g4-bench send --text FILE        what would go out, and nothing else (Benchmark's window shows it)
+    g4-bench send --post             sends what --text gave, exactly as it is, and prints its number
+
+What goes out is made of the fields named below and no others, each only if it looks as
+g4-bench writes it: what isn't known here is left out, so nothing new slips through by itself.
+There's no name, serial number, address or command line in it, and no number that says which
+Mac it was. It goes nowhere but to the address it's given: a redirect isn't followed.
+G4_HELP_BASE: another address (for tests).
+
+It ends with 0; 2: asked wrongly; 3: this result can't be sent; 4: no answer; 5: too many at
+once; 6: refused; 7: it was sent before, and this is its number.
+"""
+import datetime, hashlib, http.client, json, os, re, signal, sys, urllib.error, urllib.parse, urllib.request
+
+SECONDS = 60                    # for all of it
+MOST = 160 * 1024               # as the website has it (site/api/help/benchmarks.js)
+SENT = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "g4linux/benchmark/sent.txt")
+
+
+def end(code, why):
+    print(why, file=sys.stderr)
+    sys.exit(code)
+
+
+# ---- What may go out ----
+
+def like(pattern):
+    r = re.compile(pattern, re.ASCII)
+    return lambda v: v if isinstance(v, str) and r.fullmatch(v) else None
+
+
+def number(least, most, whole=False):
+    def check(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not least <= v <= most:
+            return None
+        return round(v) if whole else v
+    return check
+
+
+def one_of(*those):
+    return lambda v: v if v in those and type(v) in map(type, those) else None
+
+
+def each(check, most):          # a list, of what's allowed in it
+    return lambda v: [c for c in map(check, v[:most]) if c is not None] if isinstance(v, list) else []
+
+
+def only(**fields):             # an object, with these fields and no others
+    return lambda v: {k: check(v.get(k)) for k, check in fields.items()} if isinstance(v, dict) else None
+
+
+def kernel(v):                  # its version, and G4 Linux's own name for it: the name somebody gave their own stays here
+    m = re.match(r"(\d+\.\d+(?:\.\d+)?)(-g4linux(?:-smp)?(?:-r\d+)?(?!\S))?", v) if isinstance(v, str) else None
+    return m and m[1] + (m[2] or ("-other" if v != m[1] else ""))
+
+
+# A sensor is called what the Mac's firmware or the kernel calls it. Any other word: "sensor".
+PLACES = set("""cpu gpu hdd hd mem memory pwr power supply battery ctrlr controller intrepid uninorth northbridge drive drives bay disk optical slots slot dimm dimms diode
+    die ondie on top topside bottom bottomside side back backside front inlet outlet intake exhaust ambient case processor chip core heatsink sink sensor temp temperature system board u3 airport modem
+    incoming outgoing air tunnel adt adt7460 adt7467 adm1030 lm75 lm87 ds1775 ds1631 max6690 max6646 nouveau radeon local remote internal external and""".split())
+
+
+def sensor(v):
+    words = re.split(r"[ ,/_+-]+", v.lower()) if isinstance(v, str) and len(v) < 48 else ["?"]
+    return v if all(w.isdigit() and len(w) < 3 or w.rstrip("0123456789") in PLACES or w in PLACES or not w for w in words) else "sensor"
+
+
+# engine.c's notes, whole: a sentence that isn't one of them isn't sent.
+NOTES = [re.compile(n, re.ASCII) for n in (
+    r"The processor's clock changed: it ran at \d+ to \d+ MHz, and in \d+ of \d+ measurements it was more than 3% below its fastest\.",
+    r"The processor's top speed is \d+ MHz, but it never ran faster than \d+\.",
+    r"Something else was working before it began: \d+% of the processor\.",
+    r"In \d+ of \d+ measurements something else had the processor for more than 3% of the time \(\d+% at the most\)\.",
+    r"Other programs and the kernel used \d+% of the processor during the run\.",
+    r"It got warmer: (?P<sensor>.{1,47}), from -?\d+ to -?\d+ degrees C\.",
+    r"It ran on the battery: some Macs are slower then\.",
+    r"The Mac's two clocks differ by -?\d+\.\d\d%\.",
+    r"\d+ of \d+ tests varied by more than 5% either way from round to round: small differences in those can't be seen\.",
+    r"\d+ of \d+ tests failed\.",
+    r"Fewer than three rounds: compare won't judge by this result\.",
+    r"g4-bench can't start itself again here, so all rounds had the same addresses\. What those do can't be seen in this result\.",
+)]
+
+
+def note(v):
+    text = v.get("text") if isinstance(v, dict) else None
+    m = next((m for m in (n.fullmatch(text) for n in NOTES) if m), None) if isinstance(text, str) else None
+    if not m:
+        return None
+    where = m.groupdict().get("sensor")
+    return text.replace(where, sensor(where), 1) if where else text
+
+
+MHZ, PART, DEGREES, FIGURE = number(1, 9999), number(0, 1), number(-40, 150), number(1e-6, 1e9)
+VERSION = like(r"\d+(\.\d+){0,3}[a-z]?(_[a-z]+\d*)*(-r\d+)?")
+NAME = like(r"[a-z][a-z0-9]{0,11}(\.[a-z0-9][a-z0-9-]{0,23}){1,4}")
+MODEL = like(r"[A-Z][A-Za-z]{2,15}\d{1,2},\d{1,2}")
+
+PROGRAM = only(version=like(r"\d+\.\d+"), compiler=like(r"gcc \d+(\.\d+){0,2}( \d{8})?"))
+RUN = only(mode=one_of("quick", "full"), rounds=number(1, 100, True), seconds=number(1, 1e5, True))
+CACHE = only(level=number(1, 3, True), type=one_of("data", "instruction", "unified"), kb=number(1, 65536, True), line=number(8, 1024, True), ways=number(0, 1024, True))
+MAC = only(model=MODEL, processor=like(r"7[0-9]{2}[0-9A-Z]{0,2}(/7[0-9]{2}[0-9A-Z]{0,2})?( \(\d\.\d\))?(, altivec supported)?"), pvr=like(r"[0-9a-f]{8}"),
+           processors=number(1, 8, True), altivec=one_of(True, False), clock_mhz=MHZ, clock_top_mhz=MHZ, clock_measured_mhz=MHZ, bus_mhz=MHZ,
+           timebase_mhz=MHZ, memory_mb=number(1, 65536, True), caches=each(CACHE, 8), graphics=like(r"[0-9a-f]{4}:[0-9a-f]{4}"))
+SYSTEM = only(name=like(r"G4 Linux \d+(\.\d+){0,2}( [A-Z][a-z]{2,15})?"), update=number(0, 999, True), kernel=kernel, c_library=like(r"glibc \d+\.\d+"),
+              c_library_linked=one_of("static", "dynamic"), c_library_code=like(r"[0-9a-f]{8}"), page_bytes=number(4096, 65536, True))
+PACKAGES = {k: VERSION for k in ("glibc", "webkit-gtk", "xorg-server", "mesa")}
+CONDITIONS = only(quiet=one_of(True, False), busy_before=PART, busy_during=PART, clock_fastest_mhz=MHZ, clock_slowest_mhz=MHZ,
+                  timed_by=one_of("time base", "kernel's clock"), power=one_of("mains", "battery"),
+                  temperatures=each(only(sensor=sensor, start=DEGREES, most=DEGREES, end=DEGREES), 6))
+TEST = only(name=NAME, unit=one_of("ns", "us", "ms", "MB/s", "Mop/s", "a second"), better=one_of("higher", "lower"),
+            state=one_of("ok", "skipped", "failed"), flags=each(one_of("clock", "load", "noisy"), 3),
+            median=FIGURE, low=FIGURE, high=FIGURE, mad=number(0, 1e9))
+
+
+def middle(v):
+    v = sorted(x for x in v if FIGURE(x) is not None) if isinstance(v, list) else []
+    n = len(v)
+    return float("%.6g" % ((v[(n - 1) // 2] + v[n // 2]) / 2)) if n else None
+
+
+def a_test(t):
+    out = TEST(t)
+    if not out or None in (out["name"], out["unit"], out["better"], out["state"]):
+        return None
+    if out["state"] != "ok":
+        return {k: out[k] for k in ("name", "unit", "better", "state")}
+    # Each round, by its middle: the samples themselves stay here. With it the lowest clock before or after it, and the part others had.
+    rounds = [r for r in t["rounds"] if isinstance(r, dict)][:100] if isinstance(t.get("rounds"), list) else []
+    mhz = [[m for m in r.get("mhz", []) if MHZ(m)] if isinstance(r.get("mhz"), list) else [] for r in rounds]
+    out.update(rounds=[middle(r.get("samples")) for r in rounds], rounds_mhz=[min(m) if m else None for m in mhz],
+               rounds_other=[PART(r.get("other")) for r in rounds], measured_again=sum(r.get("again") is True for r in rounds))
+    return out if out["median"] and rounds and None not in out["rounds"] else None
+
+
+def summary(j):
+    run, mac = j.get("run"), MAC(j.get("mac"))
+    if not isinstance(run, dict) or run.get("finished") is not True or run.get("only") is not None:
+        end(3, "Only a whole run can be sent, quick or full: not one that was stopped, or that had some of the tests only.")
+    if not mac or not mac["model"] or (j.get("program") or {}).get("processor") != "powerpc":
+        end(3, "This result isn't from a Mac with a PowerPC.")
+    date = like(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")(j.get("date"))
+    up, system, tests = number(0, 1e8)((j.get("conditions") or {}).get("up_s")), j.get("system"), j.get("tests")
+    out = {"format": "g4-bench-summary", "version": 1, "program": PROGRAM(j.get("program")),
+           "day": date and date[:10],       # (not the hour, nor the second the Mac started: two results would show they're one Mac's)
+           "run": RUN(run), "mac": mac, "system": SYSTEM(system) or SYSTEM({}), "conditions": CONDITIONS(j.get("conditions")) or CONDITIONS({}),
+           "notes": each(note, 12)(j.get("notes")), "tests": [t for t in map(a_test, tests[:400]) if t] if isinstance(tests, list) else []}
+    had = system.get("packages") if isinstance(system, dict) else None
+    had = had if isinstance(had, dict) else {}
+    out["system"]["packages"] = {k: v for k, v in ((k, check(had.get(k))) for k, check in PACKAGES.items()) if v}
+    out["conditions"]["up_minutes"] = None if up is None else int(up // 60)
+    if not out["day"] or None in out["run"].values() or not out["program"]["version"] or not any(t["state"] == "ok" for t in out["tests"]):
+        end(3, "This result is damaged, or from another version of g4-bench.")
+    return out
+
+
+def written(s):                 # a line for each thing, and one for each test
+    one = lambda v: json.dumps(v, separators=(", ", ":"))
+    rows = [' %s: [\n%s\n ]' % (one(k), ",\n".join("  " + one(x) for x in v)) if isinstance(v, list) and v else " %s: %s" % (one(k), one(v)) for k, v in s.items()]
+    return "{\n%s\n}\n" % ",\n".join(rows)
+
+
+def text_of(path):
+    try:
+        with open(path, "rb") as f:
+            j = json.loads(f.read(64 << 20))
+    except OSError as e:
+        end(3, "%s: %s" % (path, e.strerror))
+    except (ValueError, RecursionError):
+        j = None
+    if not isinstance(j, dict) or j.get("format") != "g4-bench" or j.get("version") != 1 or not isinstance(j.get("program"), dict):
+        end(3, "%s isn't a result of g4-bench." % path)
+    if not isinstance(j.get("conditions"), dict):
+        j["conditions"] = {}
+    text = written(summary(j))
+    if len(text) > MOST:
+        end(3, "This result is too large to be sent.")
+    return text
+
+
+# ---- Sending it ----
+
+def value(path, key):
+    try:
+        for line in open(path):
+            k, _, v = line.rstrip("\n").partition("=")
+            if k == key:
+                return v.strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+def address():
+    base = (os.environ.get("G4_HELP_BASE") or (value("/etc/os-release", "HOME_URL") or "https://g4linux.com").rstrip("/") + "/api/help").rstrip("/")
+    u = urllib.parse.urlsplit(base)
+    if u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1")):
+        end(6, "The address for G4 Linux's website is wrong, it has to begin with https: " + base)
+    return base + "/benchmarks"
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a):
+        return None
+
+
+def too_long(*a):
+    raise TimeoutError
+
+
+def post(text):
+    to = address()
+    r = urllib.request.Request(to, headers={"Content-Type": "application/json", "User-Agent": "g4-bench-send"}, data=text.encode())
+    signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(SECONDS)
+    try:
+        with urllib.request.build_opener(Stay).open(r, timeout=SECONDS) as f:
+            got = json.loads(f.read(64 * 1024))
+        number = got.get("id") if isinstance(got, dict) else None
+        if not isinstance(number, str) or not re.fullmatch(r"B-\d{4}-\d\d-\d\d-[0-9a-f]{8}", number, re.ASCII):
+            raise ValueError
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            end(5, "That was a lot at once. Please try again in an hour.")
+        if 300 <= e.code < 400 or e.code == 404:
+            end(6, "The address for G4 Linux's website is probably wrong: " + to)
+        try:
+            why = "".join(c if c.isprintable() else " " for c in str(json.loads(e.read(4096))["error"]))[:200]
+        except (ValueError, KeyError, TypeError, OSError):
+            why = "it answered %d" % e.code
+        end(6, "G4 Linux's website didn't take it: %s." % why)
+    except ValueError:
+        end(6, "G4 Linux's website gave an answer that can't be read.")
+    except (OSError, http.client.HTTPException):
+        end(4, "G4 Linux's website can't be reached. Is this Mac online?")
+    except KeyboardInterrupt:
+        end(4, "\nIt broke off while it was being sent, so it may have arrived or not. Sending it again does no harm: on the same day it's kept once.")
+    finally:
+        signal.alarm(0)
+    remember(text, number)
+    return number
+
+
+# Which were sent, on this Mac only: so that none goes twice, and its owner finds the number again.
+def mark(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def sent_before(text):
+    try:
+        return next((w[0] for w in map(str.split, open(SENT)) if len(w) == 3 and w[2] == mark(text)), None)
+    except (OSError, ValueError):
+        return None
+
+
+def remember(text, number):
+    try:
+        os.makedirs(os.path.dirname(SENT), 0o700, exist_ok=True)
+        with open(SENT, "a") as f:
+            print(number, datetime.date.today(), mark(text), file=f)
+    except OSError:
+        pass
+
+
+THANKS = "Thank you. The result's number is %s.\nIf you'd like it deleted one day, write to us with that number, on the Ideas page of Help Improve G4 Linux."
+
+
+def main(a):
+    if a[:1] == ["--text"] and len(a) == 2:
+        text = text_of(a[1])
+        before = sent_before(text)
+        if before:
+            print(before)
+            sys.exit(7)
+        sys.stdout.write(text)
+    elif a == ["--post"]:
+        text = sys.stdin.read(MOST + 1)
+        try:
+            whole = isinstance(json.loads(text), dict) and text.startswith('{\n "format": "g4-bench-summary",\n') and text.endswith("\n}\n")
+        except (ValueError, RecursionError):
+            whole = False
+        if not whole or len(text) > MOST:
+            end(3, "What was to be sent isn't whole.")
+        print(post(text))
+    elif len(a) == 1 and not a[0].startswith("-"):
+        text = text_of(a[0])
+        before = sent_before(text)
+        if before:
+            print("This result was sent before. Its number is %s." % before)
+            sys.exit(7)
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            end(2, "Sending asks first, so it needs a Terminal. To see what would go out: g4-bench send --text %s" % a[0])
+        print(text + "\nThis is all that goes out. It shows how fast each kind of G4 is, and whether updates help. There's no name\n"
+              "and no serial number in it. We keep it, and may show the figures on our website, by model.\n")
+        if input("Send it to G4 Linux? Type yes to send it: ").strip().lower() not in ("y", "yes"):
+            print("Nothing was sent.")
+            return
+        print(THANKS % post(text))
+    else:
+        end(2, __doc__.strip())
+
+
+try:
+    main(sys.argv[1:])
+except (KeyboardInterrupt, EOFError):
+    end(2, "\nNothing was sent.")

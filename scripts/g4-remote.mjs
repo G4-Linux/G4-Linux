@@ -22,6 +22,10 @@
 //   g4-remote ideas                        the ideas sent in from Help's Ideas page, each with its words
 //   g4-remote ideas delete ID              one of them goes, for good
 //   g4-remote report PATH                  one of them
+//   g4-remote benchmarks                   the results of Benchmark that owners sent
+//   g4-remote benchmarks get PATH          one of them, whole
+//   g4-remote benchmarks table             by Mac and update: how many, and the middle of ten telling tests
+//   g4-remote benchmarks delete ID         one of them goes, for good, when its owner asks
 //   g4-remote tidy [--now]                 what the website's daily tidy would delete (or, do it)
 //
 // A session's code is its name and a check made from its Mac's own random value
@@ -255,6 +259,58 @@ switch (cmd) {
     console.log(`${ideas.length} ideas`);
     break;
   }
+  case "benchmarks": {
+    const get = async (q, b) => {
+      const r = await fetch(`${BASE}/benchmarks?${new URLSearchParams(q)}`, { headers: { Authorization: `Bearer ${TOKEN}` }, ...(b && { method: "POST", body: JSON.stringify(b) }) });
+      if (!r.ok) throw new Error(`benchmarks: ${r.status} ${await r.text()}`);
+      return r.json();
+    };
+    if (rest[0] === "get") {
+      console.log(JSON.stringify(await get({ op: "result", path: rest[1] || "" }), null, 1));
+      break;
+    }
+    const all = (await get({ op: "sent" })).benchmarks.sort((a, b) => (a.path < b.path ? -1 : 1));
+    if (rest[0] === "delete") {
+      const f = all.find((i) => i.path.endsWith(`/${rest[1]}.json`));
+      if (!f) throw new Error(`there's no result ${rest[1]}`);
+      await get({ op: "delete" }, { path: f.path });
+      console.log(`${rest[1]} is deleted`);
+      break;
+    }
+    if (rest[0] !== "table") {
+      if (rest[0]) throw new Error("benchmarks [get PATH] [table] [delete ID]");
+      for (const f of all) console.log(`${f.path}  ${f.size} bytes`);
+      console.log(`${all.length} results`);
+      break;
+    }
+    // Quick runs and full ones differ with nothing changed, and so do two versions of g4-bench: each has a table of
+    // its own (apps/benchmark/README.md). A Mac that sent several counts as often: nothing says which Mac one is from.
+    const TELLING = ["cpu.int.mix", "cpu.fp.fft", "cpu.vec.blend.altivec", "mem.latency.8m", "mem.copy.8m", "libc.memcpy.mix", "kernel.switch", "kernel.exec", "kernel.fault.fresh", "disk.read"];
+    const tables = new Map(), units = {};
+    for (let i = 0; i < all.length; i += 8)
+      for (const r of await Promise.all(all.slice(i, i + 8).map((f) => get({ op: "result", path: f.path })))) {
+        const m = r.mac, s = r.system, head = `${r.run.mode === "full" ? "Full" : "Quick"} runs, g4-bench ${r.program.version}`;
+        // (its top speed; results from before 23 December 2026 lack it, and measured 1.5% too little: json.c)
+        const mhz = m.clock_top_mhz || (m.clock_measured_mhz || 0) * (129.87 / 128), g4 = /^G4 Linux (\S+)/.exec(s.name || "");
+        const row = [m.model, mhz ? `${(mhz / 1000).toFixed(2)} GHz` : "?", `${g4 ? g4[1] : "?"} u${s.update ?? "?"}`].map(plain);
+        if (!tables.has(head)) tables.set(head, new Map());
+        const t = tables.get(head), key = JSON.stringify([row[0], row[1], g4 ? g4[1] : "", s.update ?? -1]);
+        if (!t.has(key)) t.set(key, { row, n: 0, of: {} });
+        const g = t.get(key);
+        g.n++;
+        for (const x of r.tests) if (TELLING.includes(x.name) && x.state === "ok") { (g.of[x.name] ??= []).push(x.median); units[x.name] = `${x.unit}${x.better === "lower" ? ", less is faster" : ""}`; }
+      }
+    const middle = (v) => { const s = [...v].sort((a, b) => a - b), n = s.length; return (s[(n - 1) >> 1] + s[n >> 1]) / 2; };
+    const brief = (v) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+    for (const [head, t] of [...tables].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const rows = [["Mac", "clock", "update", "results", ...TELLING.map((n) => n.replace(/^cpu\.|\.altivec$/g, ""))]];
+      for (const [, g] of [...t].sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true }))) rows.push([...g.row, String(g.n), ...TELLING.map((n) => (g.of[n] ? brief(middle(g.of[n])) : "-"))]);
+      const wide = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
+      console.log(`${head}\n${rows.map((r) => "  " + r.map((v, c) => (c < 3 ? v.padEnd(wide[c]) : v.padStart(wide[c]))).join("  ")).join("\n")}\n`);
+    }
+    console.log(`${all.length} results. The middle of each: ${TELLING.filter((n) => units[n]).map((n) => `${n} (${plain(units[n])})`).join(", ")}`);
+    break;
+  }
   case "reports": {
     const { data } = await call("GET", "reports");
     for (const r of data.reports) console.log(`${r.path}  ${r.size} bytes  ${r.at}`);
@@ -271,6 +327,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 31).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 35).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }

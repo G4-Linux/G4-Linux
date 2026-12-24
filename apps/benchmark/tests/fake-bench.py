@@ -4,7 +4,7 @@
 noise, made up in seconds instead of minutes, and say so (program: "made up"). Anything but `run` goes to the real g4-bench ($REAL_BENCH).
   FAKE_SPEED="disk.=0.6,cpu.vec.=1.4"   how fast, by the beginning of a test's name       FAKE_BUSY=0.2   the part of the rounds somebody disturbed
   FAKE_MS=20   how long a measurement takes      FAKE_DIE=30   it ends there, badly       FAKE_LOG=FILE   how long each answer took, in ms; its pid first
-  FAKE_MHZ=749   the clock it ran at"""
+  FAKE_MHZ=749   the clock it ran at             FAKE_HALF=1   it says itself that it was stopped, and ends as after a failed test"""
 import json, os, random, re, select, signal, sys, time
 real, here = os.environ["REAL_BENCH"], os.path.dirname(os.path.abspath(__file__))
 if len(sys.argv) < 2 or sys.argv[1] != "run": os.execv(real, [real] + sys.argv[1:])
@@ -42,7 +42,8 @@ for t in json.load(os.popen("'%s' list --json" % real)):
     if t["name"] not in got: continue
     m = [mid(r["samples"]) for r in got[t["name"]]]
     res.append({k: t[k] for k in ("name", "group", "title", "unit", "better")} | {"state": "ok", "why": None, "flags": [], "median": mid(m), "low": min(m), "high": max(m), "mad": 0, "rounds": got[t["name"]]})
-json.dump({"format": "g4-bench", "version": 1, "program": {"name": "made up", "version": "0", "compiler": "none"}, "date": env("FAKE_DATE") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    "run": {"mode": "full" if full else "quick", "rounds": rounds, "seconds": 60, "seed": 1, "only": None, "finished": True},
-    "mac": {"model": env("FAKE_MODEL", "PowerBook5,6"), "processor": "made up", "clock_mhz": 765, "clock_top_mhz": 1499, "clock_measured_mhz": mhz}, "system": {"name": "made up", "kernel_build": "x"},
+json.dump({"format": "g4-bench", "version": 1, "program": {"name": "made up", "version": "0.1", "compiler": "none", "processor": "powerpc"}, "date": env("FAKE_DATE") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    "run": {"mode": "full" if full else "quick", "rounds": rounds, "seconds": 60, "seed": 1, "only": None, "finished": not env("FAKE_HALF")},
+    "mac": {"model": env("FAKE_MODEL", "PowerBook5,6"), "processor": "7447A, altivec supported", "altivec": True, "processors": 1, "memory_mb": 1024, "clock_mhz": 765, "clock_top_mhz": 1499, "clock_measured_mhz": mhz}, "system": {"name": "G4 Linux 27 Tasman", "update": 9, "kernel": "7.3.9-g4linux-r6", "kernel_build": "x", "command_line": "quiet", "c_library": "glibc 2.43", "packages": {"glibc": "2.43-r1", "webkit-gtk": "2.52.6-r436"}},
     "conditions": {"quiet": True, "power": env("FAKE_POWER", "mains")}, "notes": [], "ratios": [], "tests": res}, open(out, "w"))
+if env("FAKE_HALF"): sys.exit(1)

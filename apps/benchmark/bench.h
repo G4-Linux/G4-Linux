@@ -134,8 +134,10 @@ struct machine {
 	char model[64], processor[96], pvr[16], os[96], kernel[96], build[160], cmdline[1024], libc[32], libc_id[12], tunables[200], card[96], power[12];
 	double clock_mhz, clock_top_mhz, bus_mhz;	/* what the kernel says now, which changes with the load, and its top speed (0: it doesn't say) */
 	long memory, page;		/* MB, and bytes */
-	int cpus, altivec, linked_static, ncaches;
+	int cpus, altivec, linked_static, ncaches, npackages;
+	int update;		/* the last update of G4 Linux that was installed, 0 for none; -1: another system */
 	struct cache cache[8];
+	struct { char name[16], version[32]; } package[4];	/* of those that make the most difference */
 };
 void machine_read(struct machine *);
 void cmdline_clean(const char *in, char *out, size_t n);	/* without what names this one Mac */

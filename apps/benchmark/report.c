@@ -74,6 +74,7 @@ int result_write(const struct run *r, FILE *f)
 	field(f, "graphics", m->card);
 	fputs("},\n\"system\":{", f);
 	field(f, "name", m->os); putc(',', f);
+	number(f, "update", m->update >= 0 ? m->update : NAN); putc(',', f);
 	field(f, "kernel", m->kernel); putc(',', f);
 	field(f, "kernel_build", m->build); putc(',', f);
 	field(f, "command_line", m->cmdline); putc(',', f);
@@ -81,7 +82,9 @@ int result_write(const struct run *r, FILE *f)
 	fprintf(f, ",\"c_library_linked\":\"%s\",", m->linked_static ? "static" : "dynamic");
 	field(f, "c_library_code", m->libc_id); putc(',', f);
 	field(f, "c_library_tunables", m->tunables);
-	fprintf(f, ",\"page_bytes\":%ld},\n\"conditions\":{\"quiet\":%s,", m->page, r->nnotes ? "false" : "true");
+	fputs(",\"packages\":{", f);
+	for (int i = 0; i < m->npackages; i++) { if (i) putc(',', f); field(f, m->package[i].name, m->package[i].version); }
+	fprintf(f, "},\"page_bytes\":%ld},\n\"conditions\":{\"quiet\":%s,", m->page, r->nnotes ? "false" : "true");
 	number(f, "up_s", r->up); putc(',', f);
 	number(f, "busy_before", r->busy_before); putc(',', f);
 	number(f, "busy_during", r->busy_other); putc(',', f);

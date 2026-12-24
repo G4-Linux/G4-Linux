@@ -4,7 +4,10 @@
     g4-bench run --full               everything, under 15 minutes      g4-bench show FILE      a result, for people
     g4-bench run --only mem.move,kernel.switch                          g4-bench compare BEFORE.json AFTER.json
 
-It needs nothing but the C library, runs as an ordinary user, installs nothing and leaves nothing running or lying about. Its window, `g4-benchmark`,
+    g4-bench send FILE                shows what would go to G4 Linux, and asks
+
+It needs nothing but the C library, runs as an ordinary user, installs nothing and leaves nothing running or lying about, and it never talks to a network: `send` is a
+program of its own (g4-bench-send, Python), see "Sending a result". Its window, `g4-benchmark`,
 is a program of its own (app.c) and measures nothing: it starts `run --events --wait --output FILE`, which says each step in a line of JSON and then waits for a line back. The
 window draws between a line and its answer, and only every few seconds, so its drawing never falls into a measurement; if the window goes away, the run stops.
 Its bars are against `reference.c`, made by `tests/reference.py` from a PowerBook's results.
@@ -61,9 +64,29 @@ each could show.
 
 `schema/g4-bench-1.schema.json` describes it: the Mac, its processor and clocks, caches, memory, kernel, command line, C library, the conditions, and for each
 test every sample of every round. `c_library_code` is a checksum of the library's code, so two builds of one version can be told apart. No host or user
-name, serial number, network address or disk's name is in it; on the kernel's command line those are "...".
+name, serial number, network address or disk's name is in it; on the kernel's command line those are "...". `update` is the update of G4 Linux the Mac had, and `packages` the
+versions of glibc, webkit-gtk, xorg-server and mesa: written down when it's measured, because by the time a result is sent or compared the Mac may have others.
 
 There is no score. A slow disk and a quick processor don't add up to a number that says anything about either.
+
+## Sending a result
+
+After every run that came to its end the window asks whether the result may go to G4 Linux (send.c), so that speed is on record by model and by update. Not after a run that was
+stopped, and not when an old result is opened; File > Send to G4 Linux does that. There's no "don't ask again" and no answer given beforehand: Return and Esc mean Don't Send,
+wherever the keyboard is. Nothing goes out before Send is pressed, not even a question whether the website is there.
+
+`g4-bench-send --text FILE` makes what goes out, without a network. The window shows that text and hands the same bytes to `--post`, so what's sent is what was shown.
+
+- **Only what's named goes.** The fields are listed in g4-bench-send, each with what it may look like; anything else stays, whatever it's called. A note goes only if it's one of the
+  sentences engine.c makes, and a kernel's own name only if it's G4 Linux's. `scripts/tests/benchmark-send.sh` plants names, numbers and addresses everywhere and looks for them.
+- **Each round's middle goes, not its samples**: 80 KB for a full run instead of 360. With it the lowest clock around the round and the part others had of the processor.
+- **No number that says two results are one Mac's** (though two from a rare model may well look it): none for the Mac, not even a random one, and none for the run (`seed`). The day without the time, and how long the Mac was on in minutes: together
+  the full ones would give the second it started.
+- **The website** (`site/api/help/benchmarks.js`) checks every field again, by itself, and keeps no address with it; for its limit of 10 an hour it has a keyed hash of the address, for two hours at most. The number it gives, B-DAY-..., comes from what's in the result: sent twice in a day
+  it's kept once. The Mac keeps the numbers in `~/.local/share/g4linux/benchmark/sent.txt`, so that an owner can have a result deleted.
+- **For the team**: `scripts/g4-remote.mjs benchmarks`, with `table` for a table by Mac and update, quick and full runs apart.
+
+A field that's to be sent has to be added in both places, and to what the question says if it's of another kind.
 
 ## What a PowerBook G4 measures
 
@@ -112,4 +135,5 @@ known, and every pixel is compared. While it runs, a window stands in the middle
 ## Tests
 
 `make check`, or for another processor `BENCH=ppc/g4-bench RUN="qemu-ppc -L ROOT" tests/check.sh --short`. An emulator shows that the work is right. It never says how fast.
+`scripts/tests/benchmark-app.sh` tries the window (`send` is the question, against `tests/fake-site.py`), `scripts/tests/benchmark-send.sh` what goes out and the website's side.
 `G4_BENCH_SPOIL=all` makes every test's work wrong before it's checked: `make check` asks that not one of them passes then.

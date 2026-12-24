@@ -26,7 +26,7 @@ OBJ = $(SRC:.c=.o)
 # g4-bench-x, the same with the tests that need a display. It's a program of its own, so that g4-bench needs none.
 XOBJ = main.o engine-x.o work.o clock.o stats.o noise.o json.o machine.o private.o report.o altivec.o disk.o x.o gl.o
 
-APP = app.c results.c names.c reference.c json.c
+APP = app.c send.c results.c names.c reference.c json.c
 
 all: g4-bench g4-benchmark
 
@@ -56,9 +56,10 @@ x.o gl.o: %.o: %.c bench.h Makefile
 	$(CC) $(CFLAGS) $(WORK) -pthread -c -o $@ $<
 
 install: all
-	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/g4linux/benchmark $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/128x128/apps
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/libexec/g4linux $(DESTDIR)$(PREFIX)/share/g4linux/benchmark $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/128x128/apps
 	install -m 755 g4-bench $(DESTDIR)$(PREFIX)/bin/g4-bench
 	install -m 755 g4-benchmark $(DESTDIR)$(PREFIX)/bin/g4-benchmark
+	install -m 755 g4-bench-send $(DESTDIR)$(PREFIX)/libexec/g4linux/g4-bench-send
 	install -m 644 g4-benchmark.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-benchmark.desktop
 	install -m 644 g4-benchmark.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/128x128/apps/g4-benchmark.png
 	install -m 644 schema/g4-bench-1.schema.json $(DESTDIR)$(PREFIX)/share/g4linux/benchmark/g4-bench-1.schema.json
