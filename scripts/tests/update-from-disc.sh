@@ -104,6 +104,8 @@ down() {
 trap down EXIT
 # (Unpacked once for each disc: 2.7 GB. The VM's kernel can't read it where it is: xz with PowerPC's filter.)
 which=$(stat -c '%s %Y' "$ISO")
+# (One at a time: two of these side by side use the same unpacked disc, and the first unpacks it.)
+exec 7> "$D/system.lock"; flock 7
 if [ "$(cat "$D/system.from" 2>/dev/null)" != "$which" ]; then
   sudo rm -rf --one-file-system "$WORK/update-from-disc/system" "$WORK/update-from-disc/system.from"
   sudo mount -o loop,ro "$ISO" "$R/disc" || exit 2
@@ -111,6 +113,7 @@ if [ "$(cat "$D/system.from" 2>/dev/null)" != "$which" ]; then
   sudo unsquashfs -no-progress -d "$D/system" "$sfs" > "$W/unpack.txt" 2>&1 || { tail -3 "$W/unpack.txt"; exit 2; }
   echo "$which" > "$D/system.from"; sudo umount "$R/disc"
 fi
+exec 7>&-
 sudo mount -t overlay overlay -o "lowerdir=$D/system,upperdir=$R/changes,workdir=$R/scratch" "$T" || exit 2
 chroot_mount "$T"
 run() { in_chroot "$T" "G4_UPDATE_BASE=$BASE G4_KERNEL_FLAVOUR=$FLAVOUR $*"; }

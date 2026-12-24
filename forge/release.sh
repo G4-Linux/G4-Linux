@@ -22,6 +22,12 @@
 # Read whole before it runs, so that editing it during a long build is safe.
 {
 set -euo pipefail
+# What it mounts is seen by it alone, and goes when it ends. The VM's mounts are shared: another build's copy of
+# the build root got one of ours too, kept it, and the folder couldn't be removed.
+if [ -z "${OWN_VIEW:-}" ]; then
+  mapfile -t given < <(env | grep -E '^G4_[A-Z_]+=')
+  exec sudo unshare --mount --propagation slave sudo -u "$(id -un)" env HOME="$HOME" PATH="$PATH" OWN_VIEW=1 "${given[@]}" bash "${BASH_SOURCE[0]}" "$@"
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 VERSION="${1:?a version, such as 2026.12.0}"
