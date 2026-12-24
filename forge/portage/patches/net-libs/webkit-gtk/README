@@ -128,3 +128,5 @@ Tools: overlay/.shchk/jsperf (not published).
              off in our apps, so it doesn't reach them.
 0183         from webkitglib/2.54 up to 2768e91863f8 (24 Dec 2026), no CVE yet: replace() with a regular expression
              and a function notices when memory has run out (it gave back a wrong text).
+0185         from the same range: Web Crypto checks an elliptic curve key's point in every format, not in SPKI
+             only. 0184 is free: the SVG filter mend (e2413f0dd5d6) isn't needed, 2.52 doesn't look there.
