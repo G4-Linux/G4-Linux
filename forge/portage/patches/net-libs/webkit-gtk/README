@@ -89,6 +89,9 @@ instructions.)
              from the view, or on an element that isn't displayed. Its clock and its events go
              on, and scripts get the present values. Only for what changes nothing but painting.
              WEBKIT_ANIMATE_OUT_OF_VIEW=1 turns it off. Not measured on a G4 yet.
+0053         an animated ::before or ::after isn't matched against all of the page's rules again
+             for every picture. WEBKIT_MATCH_RULES_FOR_ANIMATIONS=1 turns it off. Not measured on
+             a G4 yet.
 0055         after a page's process has ended, the new page is drawn whole: the Browser's notice "This
              page stopped working" loaded, but the dead page stayed on the screen.
 0072         a page's first SVG picture no longer starts GStreamer, on the main thread, to ask it
