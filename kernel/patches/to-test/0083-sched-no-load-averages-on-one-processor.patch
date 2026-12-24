@@ -1,0 +1,107 @@
+sched/fair: sched_pelt=0 leaves out the load averages where nobody reads them
+
+For every task and for the queue the scheduler keeps averages of how busy they were (PELT).
+They decide which processor a task goes to, how fast schedutil lets it run, and what share
+of a processor a group gets. With one processor, without schedutil and without groups
+nobody reads them. They are still worked out at every switch, wakeup and tick.
+
+Counted in an emulated Mac (instructions, not time): a switch between two programs with
+half a round through a pipe takes about 7,190 of them, and about 690 are these averages.
+So at most a tenth of a switch; a desktop at rest has 170 of them a second.
+
+With sched_pelt=0 on the command line they are left at what they are for a new task. Without
+it nothing changes. It can't be changed later, as they are added up when tasks come and go.
+Where something may read them (more than one processor, schedutil, groups, a cooling device
+made of the processor), the word doesn't exist and the code stays as it was.
+
+What stays: pressure (PSI, /proc/pressure), /proc/loadavg, the time each program has used,
+and who gets the next turn. None of them uses these averages. /proc/PID/sched shows them, and
+would show the values for a new task.
+
+The deadline server (some 160 instructions a switch) stays too, on purpose: it keeps a
+program with realtime priority that has gone wrong from stopping everything else.
+
+Not built and not tried.
+
+diff -urN a/kernel/sched/fair.c b/kernel/sched/fair.c
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -46,6 +46,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/memory-tiers.h>
+ #include <linux/mempolicy.h>
++#include <linux/moduleparam.h>
+ #include <linux/mutex_api.h>
+ #include <linux/profile.h>
+ #include <linux/psi.h>
+@@ -75,6 +76,24 @@
+ unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
+ 
+ /*
++ * The load averages (PELT) say which processor a task should go to, how fast
++ * schedutil lets it run, and what share of each processor a task group gets.
++ * On one processor, without schedutil and without groups, nobody reads them,
++ * and they are worked out at every switch, wakeup and tick. sched_pelt=0 on the
++ * command line leaves them at what they are for a new task. (Only at boot: they
++ * are added up as tasks come and go. /proc/PID/sched still shows them.)
++ */
++#if defined(CONFIG_SMP) || defined(CONFIG_CPU_FREQ_GOV_SCHEDUTIL) || \
++	defined(CONFIG_FAIR_GROUP_SCHED) || defined(CONFIG_CPU_THERMAL) || \
++	defined(CONFIG_DTPM_CPU)
++static inline bool load_avg_used(void) { return true; }
++#else
++static bool sched_pelt __ro_after_init = true;
++core_param(sched_pelt, sched_pelt, bool, 0444);
++static inline bool load_avg_used(void) { return sched_pelt; }
++#endif
++
++/*
+  * Default base time slice (request size r_i) for SCHED_NORMAL/SCHED_BATCH:
+  *
+  * Under EEVDF this is the request size used to compute the virtual
+@@ -5917,6 +5936,9 @@
+ 	 */
+ 	u32 divider = get_pelt_divider(&cfs_rq->avg);
+ 
++	if (!load_avg_used())
++		return;
++
+ 	/*
+ 	 * When we attach the @se to the @cfs_rq, we must align the decay
+ 	 * window because without that, really weird and wonderful things can
+@@ -5966,6 +5988,9 @@
+  */
+ static void detach_entity_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se)
+ {
++	if (!load_avg_used())
++		return;
++
+ 	dequeue_load_avg(cfs_rq, se);
+ 	__update_sa(&cfs_rq->avg, util, -se->avg.util_avg, -se->avg.util_sum);
+ 	__update_sa(&cfs_rq->avg, runnable, -se->avg.runnable_avg, -se->avg.runnable_sum);
+@@ -6061,9 +6086,14 @@
+ /* Update task and its cfs_rq load average */
+ static inline void update_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+ {
+-	u64 now = cfs_rq_clock_pelt(cfs_rq);
++	u64 now;
+ 	int decayed;
+ 
++	if (!load_avg_used())
++		return;
++
++	now = cfs_rq_clock_pelt(cfs_rq);
++
+ 	/*
+ 	 * Track task load average for carrying it to new CPU after migrated, and
+ 	 * track group sched_entity load average for task_h_load calculation in migration
+@@ -6126,6 +6156,9 @@
+ 	struct cfs_rq *cfs_rq = cfs_rq_of(se);
+ 	unsigned long flags;
+ 
++	if (!load_avg_used())
++		return;
++
+ 	/*
+ 	 * tasks cannot exit without having gone through wake_up_new_task() ->
+ 	 * enqueue_task_fair() which will have added things to the cfs_rq,
