@@ -7,8 +7,6 @@
 export const IDEAS = [
   { id: "slow-pictures", state: "building", title: "Pictures that stay blank or too dark on a slow connection",
     detail: "WebP pictures with see-through parts, if they were shown while they were still arriving." },
-  { id: "web-fonts", state: "building", title: "Pages that use web fonts",
-    detail: "The Browser works out the whole page again for each font. Soon only the text that uses it." },
   { id: "secure-pages", state: "building", title: "Secure pages that take a G4 less work",
     detail: "The Browser asks for the encryption that a G4 handles fastest. Being measured." },
   { id: "javascript", state: "building", title: "Faster web pages with a lot of JavaScript",
@@ -19,6 +17,8 @@ export const IDEAS = [
     detail: "For PowerBooks and iBooks that installed fine and then didn't start." },
   { id: "fixed-bars", state: "building", title: "Faster scrolling on pages with a bar that stays at the top",
     detail: "The Browser works out the whole page again at every step there, for nothing." },
+  { id: "web-fonts", state: "looking", title: "Pages that use web fonts",
+    detail: "The Browser works out the whole page again for each font. Our first try saved too little on a news page." },
   { id: "late-disk", state: "looking", title: "A hard disk that takes a minute to answer at start-up",
     detail: "Found in a report from a PowerBook. Linux may be making a 30-second wait twice as long." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
