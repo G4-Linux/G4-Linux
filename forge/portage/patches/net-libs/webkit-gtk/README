@@ -139,6 +139,13 @@ Tools: overlay/.shchk/jsperf (not published).
 0172         what makes it fast. PowerBook G4 (7447A, 1 GHz), 33 tests, the engine by itself, against the
              interpreter with 0167-0170: 0.455 of the time (0.450 to 0.475), 32 tests faster, regexp-dna
              as before; peak memory +3.6%.
+0174-0176    fewer calls to C++ from the Baseline JIT; they need 0171 and 0172. By the cycle model (an
+             estimate, no time) the 33 tests come to 0.97 of 0172's, string-fasta to 0.46.
+0174         for...in, object[name] with the loop's name, "name in object" and hasOwnProperty walk an
+             object's own properties without a call. G4_JIT_OFF=forin turns it off.
+0175         === and == of different types and of strings are decided without a call where the types,
+             the lengths or the atoms say it. G4_JIT_OFF=equality turns it off, forin+equality both.
+0176         a slow path, the interpreter's too, notes its place in the bytecode by one subtraction.
 0178         the script cache's files (0025) belong to the site they were made on: how fast a script starts
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.

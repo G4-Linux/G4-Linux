@@ -1,0 +1,26 @@
+JavaScriptCore: on PowerPC, a slow path notes its place in the bytecode by one subtraction.
+
+Every slow path of the interpreter and the Baseline JIT begins by noting where in the bytecode it
+is. It asked the unlinked code block for its instructions three times, by a call each, to get the
+difference of two pointers that are at hand. A build with assertions still checks that both ways say
+the same. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/interpreter/CallFrame.cpp b/Source/JavaScriptCore/interpreter/CallFrame.cpp
+index 755137e..ce1ab2b 100644
+--- a/Source/JavaScriptCore/interpreter/CallFrame.cpp
++++ b/Source/JavaScriptCore/interpreter/CallFrame.cpp
+@@ -111,7 +111,14 @@ const JSInstruction* CallFrame::currentVPC() const
+ 
+ void CallFrame::setCurrentVPC(const JSInstruction* vpc)
+ {
++#if CPU(PPC)
++    // Every slow path of the interpreter and the Baseline JIT begins with this. bytecodeIndex() asks the unlinked code for its instructions three times to say the same.
++    unsigned offset = reinterpret_cast<const uint8_t*>(vpc) - static_cast<const uint8_t*>(codeBlock()->instructionsRawPointer());
++    ASSERT(offset == codeBlock()->bytecodeOffset(vpc));
++    CallSiteIndex callSite { BytecodeIndex(offset) };
++#else
+     CallSiteIndex callSite(codeBlock()->bytecodeIndex(vpc));
++#endif
+     this[static_cast<int>(CallFrameSlot::argumentCountIncludingThis)].tag() = callSite.bits();
+     ASSERT(currentVPC() == vpc);
+ }

@@ -1,0 +1,277 @@
+JavaScriptCore: on PowerPC, for...in walks an object's own properties without a call.
+
+On 32-bit machines the Baseline JIT called C++ for every step of a for...in loop, for object[name]
+with the loop's name, and for "name in object" and object.hasOwnProperty(name).
+
+These have a way in line now, for an object whose enumerable properties are all its own and all in
+its Structure, as long as it keeps that Structure: the case the C++ decides by the same comparison
+of two StructureIDs. All else goes to the C++ as before: indexed properties, enumerable properties
+of a prototype, an object that changes under way, proxies. A loop variable that is assigned to or
+captured has other bytecodes, as before.
+
+G4_JIT_OFF=forin in the environment leaves it out. (G4 Linux)
+
+diff --git a/Source/JavaScriptCore/jit/JIT.cpp b/Source/JavaScriptCore/jit/JIT.cpp
+index b1fb874..cb87a99 100644
+--- a/Source/JavaScriptCore/jit/JIT.cpp
++++ b/Source/JavaScriptCore/jit/JIT.cpp
+@@ -472,6 +472,14 @@ void JIT::privateCompileMainPass()
+ #endif
+ }
+ 
++bool JIT::uses(FastPath path)
++{
++    static const char* const off = getenv("G4_JIT_OFF");
++    if (!off) [[likely]]
++        return true;
++    return !strstr(off, path == FastPath::ForIn ? "forin" : "equality");
++}
++
+ #if CPU(PPC)
+ bool JIT::emitGetKept(VirtualRegister src, JSValueRegs dst)
+ {
+diff --git a/Source/JavaScriptCore/jit/JIT.h b/Source/JavaScriptCore/jit/JIT.h
+index dce676f..6fb5524 100644
+--- a/Source/JavaScriptCore/jit/JIT.h
++++ b/Source/JavaScriptCore/jit/JIT.h
+@@ -286,6 +286,11 @@ namespace JSC {
+         template<typename Op> void compileOpStrictEq(const JSInstruction*);
+         template<typename Op> void compileOpStrictEqJump(const JSInstruction*);
+     #elif USE(JSVALUE32_64)
++#if CPU(PPC)
++        // G4_JIT_OFF=NAME[,NAME] in the environment leaves these out: what they are for goes the general way then.
++        enum class FastPath : uint8_t { ForIn, Equality };
++        static bool uses(FastPath);
++#endif
+         void compileOpEqCommon(VirtualRegister src1, VirtualRegister src2);
+         void compileOpEqSlowCommon(Vector<SlowCaseEntry>::iterator&);
+         void compileOpStrictEqCommon(VirtualRegister src1,  VirtualRegister src2);
+@@ -555,6 +560,9 @@ namespace JSC {
+         template<typename OpcodeType, typename SlowPathFunctionType>
+         void emit_enumerator_has_propertyImpl(const OpcodeType&, SlowPathFunctionType);
+         void emit_op_enumerator_in_by_val(const JSInstruction*);
++#if CPU(PPC)
++        template<typename Bytecode> Jump emitEnumeratorHasProperty(const Bytecode&);
++#endif
+         void emit_op_enumerator_has_own_property(const JSInstruction*);
+ 
+         template<typename OpcodeType>
+diff --git a/Source/JavaScriptCore/jit/JITPropertyAccess.cpp b/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
+index 96e504d..747c3d9 100644
+--- a/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
++++ b/Source/JavaScriptCore/jit/JITPropertyAccess.cpp
+@@ -2666,22 +2666,143 @@ void JIT::emitSlow_op_get_by_val_with_this(const JSInstruction*, Vector<SlowCase
+     UNREACHABLE_FOR_PLATFORM();
+ }
+ 
+-void JIT::emit_op_get_property_enumerator(const JSInstruction*)
++// for...in over an object whose enumerable properties are all its own and all in its Structure, for as long as it has that Structure: the cases CommonSlowPaths.cpp and
++// JSPropertyNameEnumerator::computeNext() decide by one comparison of StructureIDs. All else (indexed properties, enumerable ones of a prototype, a Structure that changed under way,
++// proxies) goes to them. The bytecodes for a loop variable that's assigned to or captured are other ones (ForInContext::finalize()), here as there.
++void JIT::emit_op_get_property_enumerator(const JSInstruction* currentInstruction)
+ {
++#if CPU(PPC)
++    JumpList slowCases;
++    Jump done;
++    if (uses(FastPath::ForIn)) {
++        // The enumerator of the last time, as in propertyNameEnumerator(). One that has to be checked against the prototypes isn't taken here.
++        auto bytecode = currentInstruction->as<OpGetPropertyEnumerator>();
++        emitGetVirtualRegister(bytecode.m_base, jsRegT10);
++        slowCases.append(branchIfNotCell(jsRegT10));
++        load8(Address(jsRegT10.payloadGPR(), JSCell::indexingTypeAndMiscOffset()), regT4);
++        and32(TrustedImm32(IndexingTypeMask), regT4);
++        slowCases.append(branch32(Above, regT4, TrustedImm32(ArrayWithUndecided)));
++        emitLoadStructure(vm(), jsRegT10.payloadGPR(), regT4);
++        loadPtr(Address(regT4, Structure::previousOrRareDataOffset()), regT4);
++        slowCases.append(branchTestPtr(Zero, regT4));
++        slowCases.append(branchIfStructure(regT4));
++        loadPtr(Address(regT4, StructureRareData::offsetOfCachedPropertyNameEnumeratorAndFlag()), regT0);
++        slowCases.append(branchTestPtr(Zero, regT0));
++        slowCases.append(branchTestPtr(NonZero, regT0, TrustedImm32(StructureRareData::cachedPropertyNameEnumeratorIsValidatedViaTraversingFlag)));
++        boxCell(regT0, jsRegT10);
++        emitPutVirtualRegister(bytecode.m_dst, jsRegT10);
++        done = jump();
++        slowCases.link(this);
++    }
++#else
++    UNUSED_PARAM(currentInstruction);
++#endif
+     JITSlowPathCall slowPathCall(this, slow_path_get_property_enumerator);
+     slowPathCall.call();
++#if CPU(PPC)
++    if (done.isSet())
++        done.link(this);
++#endif
+ }
+ 
+-void JIT::emit_op_enumerator_next(const JSInstruction*)
++void JIT::emit_op_enumerator_next(const JSInstruction* currentInstruction)
+ {
++#if CPU(PPC)
++    JumpList slowCases;
++    JumpList done;
++    if (uses(FastPath::ForIn)) {
++        auto bytecode = currentInstruction->as<OpEnumeratorNext>();
++        constexpr GPRReg enumeratorGPR = regT4;
++        constexpr GPRReg indexGPR = regT5;
++
++        emitGetVirtualRegisterPayload(bytecode.m_enumerator, enumeratorGPR);
++        load32(Address(enumeratorGPR, JSPropertyNameEnumerator::flagsOffset()), regT6);
++        slowCases.append(branch32(NotEqual, regT6, TrustedImm32(JSPropertyNameEnumerator::OwnStructureMode)));
++        emitGetVirtualRegister(bytecode.m_base, jsRegT32);
++        slowCases.append(branchIfNotCell(jsRegT32));
++        load32(Address(enumeratorGPR, JSPropertyNameEnumerator::cachedStructureIDOffset()), regT6);
++        load32(Address(jsRegT32.payloadGPR(), JSCell::structureIDOffset()), regT7);
++        slowCases.append(branch32(NotEqual, regT6, regT7));
++
++        // Mode and index are integers from the loop's beginning on: only their payloads change.
++        emitGetVirtualRegisterPayload(bytecode.m_mode, regT6);
++        emitGetVirtualRegisterPayload(bytecode.m_index, indexGPR);
++        static_assert(!JSPropertyNameEnumerator::InitMode);
++        Jump first = branchTest32(Zero, regT6);
++        add32(TrustedImm32(1), indexGPR);
++        store32(indexGPR, payloadFor(bytecode.m_index));
++        first.link(this);
++        move(TrustedImm32(JSPropertyNameEnumerator::OwnStructureMode), regT6);
++        store32(regT6, payloadFor(bytecode.m_mode));
++
++        load32(Address(enumeratorGPR, JSPropertyNameEnumerator::endStructurePropertyIndexOffset()), regT7);
++        Jump end = branch32(AboveOrEqual, indexGPR, regT7);
++        loadPtr(Address(enumeratorGPR, JSPropertyNameEnumerator::cachedPropertyNamesVectorOffset()), regT6);
++        loadPtr(BaseIndex(regT6, indexGPR, ScalePtr), regT0);
++        boxCell(regT0, jsRegT10);
++        emitPutVirtualRegister(bytecode.m_propertyName, jsRegT10);
++        done.append(jump());
++
++        end.link(this);
++        moveTrustedValue(vm().smallStrings.sentinelString(), jsRegT10);
++        emitPutVirtualRegister(bytecode.m_propertyName, jsRegT10);
++        done.append(jump());
++        slowCases.link(this);
++    }
++#else
++    UNUSED_PARAM(currentInstruction);
++#endif
+     JITSlowPathCall slowPathCall(this, slow_path_enumerator_next);
+     slowPathCall.call();
++#if CPU(PPC)
++    done.link(this);
++#endif
+ }
+ 
+-void JIT::emit_op_enumerator_get_by_val(const JSInstruction*)
++void JIT::emit_op_enumerator_get_by_val(const JSInstruction* currentInstruction)
+ {
++#if CPU(PPC)
++    JumpList slowCases;
++    JumpList done;
++    if (uses(FastPath::ForIn)) {
++        // As CommonSlowPaths::opEnumeratorGetByVal(): the index is the property's place in the object.
++        auto bytecode = currentInstruction->as<OpEnumeratorGetByVal>();
++        constexpr GPRReg enumeratorGPR = regT4;
++        constexpr GPRReg indexGPR = regT5;
++
++        emitGetVirtualRegister(bytecode.m_base, jsRegT10);
++        slowCases.append(branchIfNotCell(jsRegT10));
++        emitGetVirtualRegisterPayload(bytecode.m_mode, regT6);
++        slowCases.append(branch32(NotEqual, regT6, TrustedImm32(JSPropertyNameEnumerator::OwnStructureMode)));
++        emitGetVirtualRegisterPayload(bytecode.m_enumerator, enumeratorGPR);
++        load32(Address(jsRegT10.payloadGPR(), JSCell::structureIDOffset()), regT7);
++        load32(Address(enumeratorGPR, JSPropertyNameEnumerator::cachedStructureIDOffset()), regT6);
++        slowCases.append(branch32(NotEqual, regT6, regT7));
++
++        emitGetVirtualRegisterPayload(bytecode.m_index, indexGPR);
++        load32(Address(enumeratorGPR, JSPropertyNameEnumerator::cachedInlineCapacityOffset()), regT6);
++        Jump outOfLine = branch32(AboveOrEqual, indexGPR, regT6);
++        loadValue(BaseIndex(jsRegT10.payloadGPR(), indexGPR, TimesEight, JSObject::offsetOfInlineStorage()), jsRegT32);
++        emitPutVirtualRegister(bytecode.m_dst, jsRegT32);
++        done.append(jump());
++
++        outOfLine.link(this);
++        constexpr intptr_t offsetOfFirstProperty = offsetInButterfly(firstOutOfLineOffset) * static_cast<intptr_t>(sizeof(EncodedJSValue));
++        sub32(regT6, indexGPR, indexGPR); // Properties in the butterfly go downwards.
++        loadPtr(Address(jsRegT10.payloadGPR(), JSObject::butterflyOffset()), regT4);
++        loadValue(BaseIndex(regT4, indexGPR, TimesEight, offsetOfFirstProperty), jsRegT32);
++        emitPutVirtualRegister(bytecode.m_dst, jsRegT32);
++        done.append(jump());
++        slowCases.link(this);
++    }
++#else
++    UNUSED_PARAM(currentInstruction);
++#endif
+     JITSlowPathCall slowPathCall(this, slow_path_enumerator_get_by_val);
+     slowPathCall.call();
++#if CPU(PPC)
++    done.link(this);
++#endif
+ }
+ 
+ void JIT::emitSlow_op_enumerator_get_by_val(const JSInstruction*, Vector<SlowCaseEntry>::iterator&)
+@@ -2689,10 +2810,43 @@ void JIT::emitSlow_op_enumerator_get_by_val(const JSInstruction*, Vector<SlowCas
+     UNREACHABLE_FOR_PLATFORM();
+ }
+ 
+-void JIT::emit_op_enumerator_in_by_val(const JSInstruction*)
++#if CPU(PPC)
++// "name in object" and object.hasOwnProperty(name) with the loop's own name: true as long as the object has the enumerator's Structure.
++template<typename Bytecode>
++JIT::Jump JIT::emitEnumeratorHasProperty(const Bytecode& bytecode)
+ {
++    JumpList slowCases;
++    emitGetVirtualRegister(bytecode.m_base, jsRegT10);
++    slowCases.append(branchIfNotCell(jsRegT10));
++    emitGetVirtualRegisterPayload(bytecode.m_mode, regT6);
++    slowCases.append(branch32(NotEqual, regT6, TrustedImm32(JSPropertyNameEnumerator::OwnStructureMode)));
++    emitGetVirtualRegisterPayload(bytecode.m_enumerator, regT4);
++    load32(Address(jsRegT10.payloadGPR(), JSCell::structureIDOffset()), regT7);
++    load32(Address(regT4, JSPropertyNameEnumerator::cachedStructureIDOffset()), regT6);
++    slowCases.append(branch32(NotEqual, regT6, regT7));
++    moveTrustedValue(jsBoolean(true), jsRegT10);
++    emitPutVirtualRegister(bytecode.m_dst, jsRegT10);
++    Jump done = jump();
++    slowCases.link(this);
++    return done;
++}
++#endif
++
++void JIT::emit_op_enumerator_in_by_val(const JSInstruction* currentInstruction)
++{
++#if CPU(PPC)
++    Jump done;
++    if (uses(FastPath::ForIn))
++        done = emitEnumeratorHasProperty(currentInstruction->as<OpEnumeratorInByVal>());
++#else
++    UNUSED_PARAM(currentInstruction);
++#endif
+     JITSlowPathCall slowPathCall(this, slow_path_enumerator_in_by_val);
+     slowPathCall.call();
++#if CPU(PPC)
++    if (done.isSet())
++        done.link(this);
++#endif
+ }
+ 
+ void JIT::emit_op_enumerator_put_by_val(const JSInstruction*)
+@@ -2706,10 +2860,21 @@ void JIT::emitSlow_op_enumerator_put_by_val(const JSInstruction*, Vector<SlowCas
+     UNREACHABLE_FOR_PLATFORM();
+ }
+ 
+-void JIT::emit_op_enumerator_has_own_property(const JSInstruction*)
++void JIT::emit_op_enumerator_has_own_property(const JSInstruction* currentInstruction)
+ {
++#if CPU(PPC)
++    Jump done;
++    if (uses(FastPath::ForIn))
++        done = emitEnumeratorHasProperty(currentInstruction->as<OpEnumeratorHasOwnProperty>());
++#else
++    UNUSED_PARAM(currentInstruction);
++#endif
+     JITSlowPathCall slowPathCall(this, slow_path_enumerator_has_own_property);
+     slowPathCall.call();
++#if CPU(PPC)
++    if (done.isSet())
++        done.link(this);
++#endif
+ }
+ 
+ #endif
