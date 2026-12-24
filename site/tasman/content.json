@@ -337,6 +337,14 @@
     "text": "To see the Browser's window, where it took 2.6."
    },
    {
+    "stat": "9 ms",
+    "text": "To redraw what changed with four windows open, where it took 23."
+   },
+   {
+    "stat": "63 ms",
+    "text": "For a big step down a long web page, where it took 99."
+   },
+   {
     "stat": "1.2×",
     "text": "The speed at JavaScript over 33 tests, on top of the 28% above."
    },
@@ -349,7 +357,7 @@
     "text": "To work out a big program's first install, where it took four minutes."
    }
   ],
-  "line": "Measured on our 12-inch PowerBook G4 at 1 GHz on 23 December 2026, with our changes and without them. Calculator and Notes had run before: the first start after switching on takes longer. JavaScript is the engine by itself, not whole pages. [How each was done](/technical)."
+  "line": "Measured on our 12-inch PowerBook G4 at 1 GHz on 23 December 2026, with our changes and without them. Calculator and Notes had run before: the first start after switching on takes longer. JavaScript is the engine by itself, not whole pages. Redrawing and the long page, an encyclopedia's, were measured on 24 December and came with update 1. [How each was done](/technical)."
  },
  "apps_intro": {
   "eyebrow": "Apps",

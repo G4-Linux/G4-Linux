@@ -24,6 +24,8 @@ It's for people who build or maintain software for 32-bit PowerPC: kernels, driv
 | Copying 4 KB in the cache | 3.14 µs | 0.80 µs | AltiVec copies for glibc |
 | The Browser's own window, from its start | 2.58 s | 1.92 s | Browser |
 | A key typed in the Browser's address box | 43.5 ms | 12.8 ms | Browser |
+| Redrawing what changed, four windows open | 23.1 ms | 9.4 ms | Compositor (update 1) |
+| A 128-pixel step down a long page in the Browser | 99 ms | 63 ms | WebKit 0051 (update 1) |
 | Calculator, from its start to its window on the screen | 1.06 s | 0.79 s | GTK 0003 to 0005, `fontconfig/0001` |
 | JavaScript, 33 tests, once more | The engine without the four patches | 1.2 times as fast | WebKit 0167 to 0170 |
 | Dragging a window | 20 frames a second | a steady 30, a quarter of the time spent drawing | X driver, Mesa, kernel and compositor |
@@ -391,6 +393,7 @@ A whole screen of 1024x768 takes a GeForce FX 30 to 40 ms, which is all the time
 
 - X tells us the bounding box of what was drawn, which is often far less than the window. If the box lies inside an opaque window at the top, only that window is drawn there, and none of the layers under it: 22 ms of drawing a frame became 7 to 10.
 - An opaque window that fills the screen draws straight to it: Chromium B.S.U. went from 13 to 16.5 frames a second.
+- What a window hides isn't drawn beneath it, the wallpaper included (update 1). On the 12-inch PowerBook with four windows open, redrawing a part of 584x454 went from 23.1 to 9.4 ms, and the whole screen from 47.7 to 40.3.
 - Frames are timed only while something moves. At rest, only another program's drawing wakes the compositor.
 
 **What it bought:** the drawing in each frame of a dragged window went from 18 to 8 ms. Left to run as fast as it could, that was 53 to 59.5 frames a second.
@@ -426,7 +429,7 @@ A watchdog ends the compositor when a frame takes five seconds, and X draws the 
 
 ## The browser engine
 
-The Browser is built on WebKitGTK 2.52.6, with Cairo doing the drawing. In August 2026 upstream removed JavaScript values for 32-bit processors (`29ceb3c03d`), so the 2.52 branch is the last that runs on a G4. We carry 115 patches on it: one with the branch's own 109 later commits, 74 security backports, and 40 of ours. They're numbered, with a README, in `forge/portage/patches/net-libs/webkit-gtk`, and all are in Tasman.
+The Browser is built on WebKitGTK 2.52.6, with Cairo doing the drawing. In August 2026 upstream removed JavaScript values for 32-bit processors (`29ceb3c03d`), so the 2.52 branch is the last that runs on a G4. We carry 116 patches on it: one with the branch's own 109 later commits, 74 security backports, and 41 of ours. They're numbered, with a README, in `forge/portage/patches/net-libs/webkit-gtk`, and all are in Tasman.
 
 ### Right answers first
 
@@ -507,7 +510,8 @@ Building the `C_LOOP` with GCC's profiles was worth 4% in SunSpider and 7% in Oc
 ### Scrolling and pictures
 
 - **Scrolling copies (0024).** GDK 3 no longer moves pixels when a view scrolls, so each step drew and uploaded the whole page. Now X moves them with `XCopyArea`, and only the new strip is drawn, with any header that stays put. `WEBKIT_DISABLE_SCROLL_BLIT=1` turns it off.
-- **Less moved and less drawn at each step.** The window's own copy of the page keeps its rows in a ring, so a scroll changes which row is the first and moves none of them (0047). The scroll bar is drawn again only where its thumb was and is (0041). Speeds for scrolling aren't here: we're still measuring them.
+- **Less moved and less drawn at each step.** The window's own copy of the page keeps its rows in a ring, so a scroll changes which row is the first and moves none of them (0047). The scroll bar is drawn again only where its thumb was and is (0041).
+- **A step paints its strip again, not half the page (0051, update 1).** WebKit paints all of the box round what changed once a quarter of it has changed. With only the scroll bar's thumb drawn again (0041), that box had become smaller, so the rule was met at much smaller steps. Now it's asked twice, as things are and as if all of the scroll bar had changed, and the box is painted only if both agree: 123,000 pixels a step and not 245,000. On the 12-inch PowerBook a step of 128 pixels down a long encyclopedia page went from 99 to 63 ms, and one of 102 from 71 to 59. Steps of 32 pixels and the two other pages we tried stayed as they were.
 - **Shadows are kept (0048).** A box's shadow was drawn and blurred afresh at every repaint. Now up to eight finished ones are kept, and the blur works on Cairo's own pixels. Not measured on its own.
 - **Canvas pixels by the word (0049).** `getImageData()`, `putImageData()`, filters and PNG export took a pixel's bytes one by one. On a big-endian processor the two formats are a rotation apart. Not measured on its own.
 - **A picture isn't a film (0072).** Before a page's first SVG picture, the engine asked whether SVG is a kind of video. That question started GStreamer while the page waited. Now the answer is no, without asking.
