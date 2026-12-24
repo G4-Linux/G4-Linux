@@ -338,6 +338,12 @@ if [ -n "$facts_only" ]; then model_facts; exit 0; fi
 	for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
 		run loginctl show-session "$s" -p Seat -p VTNr -p Type -p Class -p Active -p Remote -p State
 	done
+	# (g4-session's note of each time the menu bar and the Dock stopped: when, how, after how long)
+	for s in /home/*/.cache/g4linux/shell-stops; do
+		[ -f "$s" ] && [ ! -L "$s" ] || continue
+		echo '$ when the menu bar and the Dock stopped'
+		grep -E '^[0-9: -]+ stopped with [0-9]+ after [0-9]+ s$' "$s" | tail -n 20
+	done
 	echo '$ the groups for hardware (how many accounts are in each)'
 	awk -F: '/^(wheel|audio|video|cdrom|plugdev|usb|input):/ { print $1 ": " split($4, who, ",") }' /etc/group
 

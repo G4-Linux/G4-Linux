@@ -95,16 +95,21 @@ if [ -x /usr/libexec/g4-settingsd ]; then
 	settingsd=$!
 fi
 
-# The menu bar, the Dock and the wallpaper; started again if it ever stops. Only
-# quick failures count (stopping within 30 seconds, five in a row): one that ran a
-# while and then stopped is started again, however long the session.
+# The menu bar, the Dock and the wallpaper; started again if it ever stops. After five
+# quick failures in a row (each within 30 seconds) it's tried only every 20 seconds, but it's
+# never given up: without it there's no menu left to log out from. When it stopped, and how, is
+# kept for a report (Help Improve G4 Linux), the last twenty times.
 (
-	tries=0
-	while [ "$tries" -lt 5 ]; do
+	stops="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux/shell-stops" tries=0
+	mkdir -p "${stops%/*}"
+	while :; do
 		started=$(date +%s)
 		g4-shell && break
-		if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
-		sleep 1
+		status=$? ran=$(( $(date +%s) - started ))
+		{ tail -n 19 "$stops" 2>/dev/null; echo "$(date '+%F %T') stopped with $status after $ran s"; } > "$stops.new"
+		mv -f "$stops.new" "$stops"
+		if [ "$ran" -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
+		if [ "$tries" -lt 5 ]; then sleep 1; else sleep 20; fi
 	done
 ) &
 shell=$!
