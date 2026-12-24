@@ -149,3 +149,63 @@ Tools: overlay/.shchk/jsperf (not published).
 0192         a pattern the compiler hands over half way was left turned round: on wide text it missed matches. Since r430.
 0193         compiled patterns kept the capture of a lookahead they had left again. Since r430.
 0194         compiled lists of words with an empty one, or with $ and the m flag, gave another match. Since r430.
+
+For the next tier (what 0030-0040 and 0167-0172 leave to a DFG JIT, or to another interpreter)
+-----------------------------------------------------------------------------------------------
+What is there
+- The interpreter is assembly already, not the C loop: offlineasm has a PowerPC backend (ppc.rb), and
+  its instruction order is tuned for the 7450. JIT, interpreter and C++ share one stack and one frame.
+- MacroAssemblerPPC and PPCAssembler do what the Baseline JIT and Yarr need. A DFG needs more of them;
+  the compiler will name most of it. PlatformEnable.h has no DFG for PowerPC. DFGSpeculativeJIT32_64.cpp
+  is the 32-bit one; ARM_THUMB2 is the port to compare with, but it is little-endian.
+
+Registers (GPRInfo.h, FPRInfo.h, RegisterSet.cpp)
+- Ten: r3-r10 (regT0-regT7, also the arguments) and r18, r19 (metadata table, JIT data). r0, r11, r12
+  and f0, f13 are the macro assembler's own: any macro may use them.
+- VM entry saves r14-r21, f30 and f31 (pushCalleeSaves). r14-r17 are the interpreter's t4-t7,
+  temporaries: after a call it loads its PC (r14) again. So JIT code could use them too, but none does yet:
+  not tried. r20, r21, f30 and f31 hold its constants during the whole VM entry; code that changes them
+  must put them back before any way out.
+- Eight FPRs, f1-f8, all lost in a call. f14, f15 have names in FPRInfo.h, but nobody saves them.
+- r22-r30 are callee saves of the C ABI that JSC doesn't touch. A DFG will want some of them. Then VM
+  entry, the callee-save buffer, unwinding and OSR exit must all know them, at the same time.
+
+Calls
+- An EncodedJSValue is an int64_t: it comes back tag first (r3 tag, r4 payload), JSC wants it the other
+  way round. markResultWordsForNextCall() swaps by the operation's type, so call an operation with its
+  type. A result struct packed by OperationResult.h and a UGPRPair come back in JSC's order: no swap.
+- An int64_t argument begins in an odd register (r3, r5, r7, r9), tag first, and a register may be left
+  out for that; on the stack it is aligned to 8.
+- A void operation gives its exception in r3.
+- The SysV ABI hands a small class with a constructor over by reference (PropertyName does so).
+- [fp] is the caller's frame, [fp + 4] the return address, as on ARMv7. That isn't the C ABI's place
+  for LR, so a C function called needs its own linkage area below the frame.
+
+Machine code
+- cacheFlush: dcbst, sync, icbi, sync, isync, lines of 32 bytes. A changed instruction needs all of it;
+  another thread that runs it needs its own isync. Nothing in 0172 changes code after it has run.
+- A conditional branch reaches 32 KB either way. The macro assembler writes two instructions unless the target is
+  known to be near. An unconditional one reaches 32 MB, and the pool is never larger.
+- The Baseline JIT refuses more than 64 KB of bytecode (LLIntSlowPaths.cpp, shouldJIT).
+- A jump through CTR isn't predicted on a 7447. That's why the inline caches' fast paths are in line.
+- Two words stored and read as one double wait for the cache, about 13 cycles; so does the reverse.
+
+Profiles: the first thing a DFG will stumble over
+- Without a DFG nobody reads them, so they aren't kept. The interpreter doesn't record operands' types
+  (updateBinaryArithProfile), shouldEmitProfiling() is false, and recordedProfile() gives nullptr unless
+  ENABLE(DFG_JIT). The integer and double lanes of 0172 (JITArithmetic.cpp) never write one: with a DFG
+  they have to, or it will speculate on nothing. What keeping them costs must be measured as well.
+- The Baseline's fast paths for properties call emitValueProfilingSite, but have never run with it on.
+- LLIntSlowPaths' thresholds and the interpreter's "if JIT and not PPC" places are where profiling and
+  tier-up were taken out.
+
+OSR
+- Between two bytecodes a double may be in an FPR only (m_doubleEntries), never across a label that
+  something else jumps to. OSR entry and exit happen at such labels, and every value is in the frame
+  there. Keep that, or exits into the Baseline code will read old values.
+- op_catch loads both the JIT data's and the metadata table's register again: put_by_val's stubs use
+  the latter as a scratch register. An exit into a handler has to do the same.
+- Baseline and interpreter have different things in r19 (JIT data; the bytecode's address).
+
+Not known: how much a DFG gains here. Options.cpp turns useConcurrentJIT off on 32-bit (but for ARMv7 with
+LPAE), so compiling is in the foreground, and its time is waiting time for the person at the Mac.
