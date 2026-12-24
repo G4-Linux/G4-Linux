@@ -137,3 +137,4 @@ Tools: overlay/.shchk/jsperf (not published).
 0191         very many nested groups with a count ended the page's process; now the pattern is an error.
 0192         a pattern the compiler hands over half way was left turned round: on wide text it missed matches. Since r430.
 0193         compiled patterns kept the capture of a lookahead they had left again. Since r430.
+0194         compiled lists of words with an empty one, or with $ and the m flag, gave another match. Since r430.
