@@ -3167,18 +3167,97 @@ static void toolbar_fold_now(Win *w)
 	gtk_widget_set_visible(w->search, entry);
 }
 
-static gboolean toolbar_fold(gpointer p)
+/* What has to wait until a window has been laid out, because it may ask for that again (GTK leaves waiting what is asked for
+ * meanwhile), is done before the window is drawn: GTK repeats the layout, up to four times, until nothing asks for it any more, and
+ * then draws once. In an idle of its own it came after the drawing, and each step of a resize was drawn twice. */
+typedef struct {
+	GdkFrameClock *clock;     /* (only compared) */
+	guint idle;               /* a window that isn't there yet has no clock: before its first drawing */
+	GSourceFunc f;
+	gpointer data;
+} Later;
+static GSList *laters;
+
+static void later_free(Later *l)
 {
-	Win *w = p;
-	w->fold_id = 0;
+	laters = g_slist_remove(laters, l);
+	if (l->idle)
+		g_source_remove(l->idle);
+	g_free(l);
+}
+
+static gboolean later_idle(gpointer p)
+{
+	Later l = *(Later *)p;
+	((Later *)p)->idle = 0;
+	later_free(p);
+	l.f(l.data);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_layout(GdkFrameClock *clock, gpointer u)
+{
+	(void)u;
+	for (guint n = g_slist_length(laters); n; n--) {     /* (what these ask for in their turn waits for the next layout) */
+		GSList *i = laters;
+		while (i && ((Later *)i->data)->clock != clock)
+			i = i->next;
+		if (!i)
+			break;
+		Later l = *(Later *)i->data;
+		later_free(i->data);
+		l.f(l.data);
+	}
+}
+
+void after_layout(GtkWidget *w, GSourceFunc f, gpointer data)
+{
+	GdkFrameClock *clock = gtk_widget_get_frame_clock(w);
+	for (GSList *i = laters; i; i = i->next) {
+		Later *l = i->data;
+		if (l->f == f && l->data == data) {
+			if (l->clock == clock)
+				return;
+			later_free(l);
+			break;
+		}
+	}
+	Later *l = g_new0(Later, 1);
+	l->clock = clock;
+	l->f = f;
+	l->data = data;
+	laters = g_slist_append(laters, l);
+	if (!clock) {
+		l->idle = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, later_idle, l, NULL);
+		return;
+	}
+	if (!g_object_get_data(G_OBJECT(clock), "g4-after-layout")) {
+		g_object_set_data(G_OBJECT(clock), "g4-after-layout", clock);
+		g_signal_connect_after(clock, "layout", G_CALLBACK(on_layout), NULL);
+	}
+	gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_LAYOUT);
+}
+
+void after_layout_forget(gpointer data)
+{
+	for (GSList *i = laters, *next; i; i = next) {
+		Later *l = i->data;
+		next = i->next;
+		if (l->data == data)
+			later_free(l);
+	}
+}
+
+static gboolean toolbar_fold(gpointer w)
+{
 	toolbar_fold_now(w);
 	return G_SOURCE_REMOVE;
 }
 
 static void queue_fold(Win *w)
 {
-	if (!w->fold_id && !w->closing)
-		w->fold_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, toolbar_fold, w, NULL);
+	if (!w->closing)
+		after_layout(w->page, toolbar_fold, w);
 }
 
 /* Mail installed or removed while Files is open: every toolbar lays itself out again. */
@@ -3243,10 +3322,9 @@ static gboolean scale_fits(Win *w)
 	return w->page_width <= 0 || w->page_width >= SCALE_HIDE_BELOW;
 }
 
-static gboolean layout_idle(gpointer p)
+static gboolean page_fold(gpointer p)
 {
 	Win *w = p;
-	w->layout_id = 0;
 	if (!w->closing)
 		sidebar_apply(w);
 	return G_SOURCE_REMOVE;
@@ -3254,11 +3332,10 @@ static gboolean layout_idle(gpointer p)
 
 static void on_page_size(GtkWidget *page, GdkRectangle *r, Win *w)
 {
-	(void)page;
 	if (r->width != w->page_width) {
 		w->page_width = r->width;
-		if (!w->layout_id && !w->closing)
-			w->layout_id = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 15, layout_idle, w, NULL);
+		if (!w->closing)
+			after_layout(page, page_fold, w);
 	}
 }
 
@@ -4217,13 +4294,10 @@ static void tab_free(Win *w)
 	windows = g_list_remove(windows, w);
 	if (w->status_id)
 		g_source_remove(w->status_id);
-	if (w->fold_id)
-		g_source_remove(w->fold_id);
-	if (w->layout_id)
-		g_source_remove(w->layout_id);
+	after_layout_forget(w);
 	if (w->grouped_id)
 		g_source_remove(w->grouped_id);
-	w->status_id = w->fold_id = w->layout_id = w->grouped_id = 0;
+	w->status_id = w->grouped_id = 0;
 	if (w->fs_cancel) {
 		g_cancellable_cancel(w->fs_cancel);
 		g_object_unref(w->fs_cancel);

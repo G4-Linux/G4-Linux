@@ -177,6 +177,8 @@ extern gboolean have_pictures, have_mail, have_archive;
 void apps_init(void);
 void apps_refresh(void);              /* installed or removed since? (at most every 3 s) */
 void win_apps_changed(void);          /* window.c: Share shown or hidden in every toolbar */
+void after_layout(GtkWidget *w, GSourceFunc f, gpointer data);   /* window.c: F(DATA), once W's window has been laid out */
+void after_layout_forget(gpointer data);
 gboolean markup_can(Entry *e);
 void markup_open(GtkWindow *parent, GFile *file);
 gboolean pictures_opens(Entry *e);
@@ -282,7 +284,6 @@ struct Win {
 	gulong grouped_sig[4];
 	GArray *grouped_map;
 	gboolean search_open;
-	guint fold_id, layout_id;
 	/* The Icons view's look (View Options): */
 	int spacing, text_px;
 	gboolean label_right, previews;
