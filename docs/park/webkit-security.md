@@ -2,32 +2,38 @@
 
 G4 Linux ships WebKitGTK 2.52.6. Upstream removed 32-bit JSValues in August 2026 (29ceb3c03d), so 2.52 is
 the last line that runs on a G4, and from here on its security is ours. This is the inventory of every
-WebKitGTK/WPE advisory from WSA-2025-0001 to WSA-2026-0007, every WebKit CVE in Apple's notes since Safari
+WebKitGTK/WPE advisory from WSA-2025-0001 to WSA-2026-0008, every WebKit CVE in Apple's notes since Safari
 26.6 (the last release before 2.52.6), and the WebKitGTK CVEs Red Hat filed at NVD, each judged against the
 code 2.52.6 actually has and the features this build compiles in.
 
 Markers for scripts/security/webkit-watch.py (it reports only what is newer than these, and any CVE id not
 in this file):
-- webkit-watch: webkitglib/2.52 03b8919f00ffb620ffcd1c2e073610fa2c5d167b
-- webkit-watch: webkitglib/2.54 192aa27bf2301981ff5aafb3e029623587328988
+- webkit-watch: webkitglib/2.52 b5e7f47b0c52ad8f96687d8662f6f26b943485b7
+- webkit-watch: webkitglib/2.54 2768e91863f8762ce0385317a486e53053a102de
 - webkit-watch: apple-notes-through 2026-12-21
+
+The watcher takes an advisory or a CVE as known as soon as its name stands anywhere in this file. So name one here
+only once it is judged: WSA-2026-0008 stood here as expected, came out on 18 December, and wasn't reported.
 
 ## Summary
 
-449 CVEs inventoried: 397 from WSA-2025-0001 to WSA-2026-0007, 47 more from Apple's notes (Safari 26.6 to
-27.3, iOS/iPadOS/macOS where they differ), 5 WebKitGTK CVEs from Red Hat at NVD.
+451 CVEs inventoried (24 December 2026): 397 from WSA-2025-0001 to WSA-2026-0007, 1 more from WSA-2026-0008 (its
+other six were here already), 48 from Apple's notes (Safari 26.6 to 27.3.1, iOS/iPadOS/macOS where they differ),
+5 WebKitGTK CVEs from Red Hat at NVD.
 
 | | CVEs |
 |---|---|
 | Fixed in the 2.52.6 release itself (WSA-2025-0001 to WSA-2026-0005) | 139 |
 | Bundled third-party code not reachable here: ANGLE 132 (built, WebGL off everywhere), Skia 79 (not built) | 211 |
-| Fixed upstream after 2.52.6 in code this build leaves out: JIT 11, WebAssembly 7, Apple platforms 9, WebGPU 3, WebRTC 2, other 5 | 37 |
-| **Reach 2.52.6 and fixed by G4 Linux** | **34** |
+| Fixed upstream after 2.52.6, not a fault in this build: JIT 12, WebAssembly 8, Apple platforms 11, WebGPU 4, WebRTC 2, other 6 | 43 |
+| **Reach 2.52.6 and fixed by G4 Linux** | **39** |
 | ... by 0000 (the webkitglib/2.52 branch to 94b52db2) | 14 |
 | ... by 0005-0016 (ported in December, update 2) | 12 |
-| ... by 0100-0107 (new, this round) | 8 |
+| ... by 0100-0107 (18 December) | 8 |
+| ... by 0153 and 0158 (22 December; which CVEs they fix was found on the 24th) | 2 |
+| ... by 0180-0182 (24 December) | 3 |
 | Reach 2.52.6, not fixed: CVE-2026-64753 (cache partition, a 33-file refactor) | 1 |
-| Unknown: the fix is not public yet (Safari 27.3's 14, WSA-2026-0007's 6, WSA-2026-0006's 5, Red Hat's 2) | 27 |
+| Unknown: the fix is not public yet (Safari 27.3's 7, WSA-2026-0007's 6, WSA-2026-0006's 5) | 18 |
 
 Beyond the CVEs: WebKitGTK cherry-picks Apple's security fixes into webkitglib/2.54 weeks before an advisory
 names them, most with only an rdar:// number. Since 2.54.0 (16 Sep) 123 such commits touch code; 39 of them
@@ -41,21 +47,21 @@ are committed to forge/portage/patches.
 
 ## The risk picture
 
-- **The engine is the weakest point of the system, and is now patched by us alone.** Of the 94 Apple and
-  WebKitGTK CVEs fixed upstream after 2.52.6 (not counting bundled ANGLE/Skia), 32 reach this build, 37 don't
-  (no JIT, WebAssembly, Skia, WebGPU or WebRTC here) and 25 can't be judged until their fixes are public.
-  Each round we have to port the third that reaches us, more of it by hand as 2.54 moves away from 2.52.
-- **Open now:** 27 CVEs whose fixes are not public. 14 are Safari 27.3's (14 Dec), and WebKitGTK 2.54.5 came out
-  the same day without an advisory yet: WSA-2026-0008 will name their commits. Two matter most:
-  CVE-2026-113897 (a web-content sandbox escape, in 2.54.3) and CVE-2026-146739 (drag-and-drop of javascript:
-  URLs runs script in the target page's origin; drag support is built). The watcher flags both sources.
+- **The engine is the weakest point of the system, and is now patched by us alone.** Of the 101 CVEs fixed
+  upstream after 2.52.6 (not counting bundled ANGLE/Skia), 40 reach this build, 43 don't, and 18 can't be
+  judged until their fixes are public.
+  Each round we have to port the part that reaches us, more of it by hand as 2.54 moves away from 2.52.
+- **Open now:** CVE-2026-64753 (see Queue) and 18 CVEs whose fixes are not public: searched by bug
+  number on main and webkitglib/2.54 on 24 December (the Safari branches on the 18th). The one that matters most is
+  CVE-2026-113897, a web-content sandbox escape that 2.54.3 fixes.
 - **The sandbox helps.** g4-browser runs pages in bubblewrap with seccomp, so a web-process bug still needs
   a second bug (UI process, kernel, X11) to escape. 0107 (DMA-BUF plane vectors) and 0138/0146 (navigation
   IPC checks) close three such second steps. X11 itself is not isolated: any web-process escape reaches the
   whole session.
-- **No JIT is a real advantage:** 11 of this round's CVEs and many of 2.54's unattributed fixes are in the
-  DFG/FTL/YarrJIT, which C_LOOP builds don't contain. JavaScriptCore's runtime and the LLInt still take fixes
-  (0100, 0113, 0125, 0151).
+- **No optimizing JIT is a real advantage:** 12 of the CVEs and many of 2.54's unattributed fixes are in the DFG
+  and FTL, which this build doesn't contain. That no longer goes for all of the JIT: since 0036-0040 the RegExp
+  JIT (Yarr) is built and on, so its fixes reach us (0152). The Baseline JIT is built and off by default. Before
+  it is turned on, go through the rows of table B that say "JIT-only" again.
 - **ANGLE is dead weight.** It is compiled in only because the ebuild sets ENABLE_WEBGL=ON; WebGL is turned
   off in every WebKit view on the disc (g4-browser, Mail), so its 132 CVEs don't reach pages. Building with
   -DENABLE_WEBGL=OFF (the ebuild already does it for x86 without SSE) would remove that code from the library
@@ -67,7 +73,8 @@ are committed to forge/portage/patches.
 
 ## What this build has (the filter used below)
 
-C_LOOP JavaScriptCore: no JIT, DFG, FTL, B3, Yarr JIT or WebAssembly (IPInt/BBQ/OMG). Cairo, not Skia
+JavaScriptCore with the LLInt in PowerPC assembly (0030-0034a) and the RegExp JIT (Yarr, 0036-0040); the Baseline
+JIT built but off by default; no DFG, FTL, B3 or WebAssembly (IPInt/BBQ/OMG). Cairo, not Skia
 (big-endian). ANGLE compiled, WebGL off at run time. Not built: WebRTC/libwebrtc, WebGPU, WebXR, EME, Web
 Authentication, speech synthesis and recognition, PDF.js, Gamepad. Built: video, MSE, MediaStream
 (getUserMedia, no WebRTC), Web Audio, WebCodecs (all through GStreamer), XSLT (system libxslt), MathML,
@@ -174,6 +181,35 @@ Not taken from this range:
   apply as is) and 0998448ff40d (Private Click Measurement, partly Cocoa).
 - Not security: the CMake, LBSE, hyphenation, icon database and test-bot commits.
 
+## Patches 0180-0185 (round of 24 December 2026)
+
+WSA-2026-0008 (18 December, seven CVEs) and webkitglib/2.54 from 192aa27bf230 to 2768e91863f8. Four of the seven
+were in already: CVE-2026-112697 (0015), CVE-2026-113949 (0016), CVE-2026-112702 (0105) and CVE-2026-135055 (0107).
+
+| Patch | What | Upstream | Port and test |
+|---|---|---|---|
+| 0180 | CVE-2026-146739: a javascript: address dragged onto a page doesn't run there | 83d08788832c | hand port; seen before and after in the emulated G4 |
+| 0181 | CVE-2026-154236: requests from pages without a site of their own (files, blob: pages, pages of no origin) are third parties for cookies | 785c167b5b57, eeca9884e407 | two files as published, one by hand; seen before and after with local pages |
+| 0182 | CVE-2026-132500: a canvas keeps the context it was given while WebGL failed to start | 07e053529058 | as published; compiled, the fault itself not seen (WebGL doesn't start in the emulated G4 and is off in our apps) |
+| 0183 | replace() with a regular expression and a function notices when memory has run out | 2be9ed264cd5 | without a debug assertion; seen before and after with an allocation made to fail |
+| 0185 | keys for elliptic curves are checked in every format | ba0544c1aa11 | as published; seen before and after: points beside the curve are refused now, 1,611 right keys go in |
+
+The advisory names no commits, and its bug numbers aren't those of the changes. 0180 and 0181 do what it describes,
+and nothing else in 2.54.4 does. For CVE-2026-132500 it only says "use after free": 0182 is the only mend of one in
+2.54.4 without a number of its own, so it is likely the one (about 80 %), not certain.
+
+Not taken from this range:
+- e2413f0dd5d6 (an SVG filter goes while it is painted with): it needs filters from other files to be resolved in
+  the renderer, which 2.52 doesn't do. Upstream's two tests pass here without it, freed memory overwritten.
+- 8d959819c1cf (RedBlackTree::remove leaves links in the removed node): the tree's users that keep a removed node are
+  the generic RunLoop, which GTK doesn't use, and MetaAllocator, which frees the node or inserts it anew at once.
+- b99a690a37ae (MSE track configuration from a worker's thread): MediaSource in workers isn't built for GTK.
+- Not security: the WPE, build and translation commits.
+
+Also judged: CVE-2026-132515 (41076c071c73, on main since 21 December). A cloned RegExp that can't be compiled again
+was used all the same. In 2.52 the list of results gets its size after every compile, so nothing is overrun; the page
+gets a wrong exception at most.
+
 ## Queue: applicable, not yet ported
 
 Fixes on webkitglib/2.54 that reach 2.52 but need more than a mechanical port. In rough order of value:
@@ -258,33 +294,24 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE | Source | Component | Affected? | Why | Action |
 |---|---|---|---|---|---|
 | CVE-2026-64753 | WSA-2026-0006 | WebKit | Yes | cache partition could disagree with firstPartyForCookies (71730beeaf06, 33 files); code is in 2.52 | deferred: large refactor, see Open items |
-| CVE-2026-64778 | WSA-2026-0006 | WebKit History | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (WebKit History); WSA says fixed in 2.54.0 | watch |
-| CVE-2026-64779 | WSA-2026-0006 | WebKit Storage | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (WebKit Storage); WSA says fixed in 2.54.0 | watch |
-| CVE-2026-64781 | WSA-2026-0006 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.0 | watch |
-| CVE-2026-64782 | WSA-2026-0006 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.0 | watch |
-| CVE-2026-65351 | WSA-2026-0006 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.0 | watch |
-| CVE-2026-112599 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.0 | watch |
-| CVE-2026-112626 | WSA-2026-0007 | WebKit JavaScript Bindings | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (JavaScript bindings); WSA says fixed in 2.54.3 | watch |
-| CVE-2026-112684 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.3 | watch |
-| CVE-2026-112693 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.3 | watch |
-| CVE-2026-113897 | WSA-2026-0007 | WebKit Process Model | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (web-content sandbox escape, process model); WSA says fixed in 2.54.3 | watch: high priority |
-| CVE-2026-113904 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches); WSA says fixed in 2.54.3 | watch |
+| CVE-2026-64778 | WSA-2026-0006 | WebKit History | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) (WebKit History); WSA says fixed in 2.54.0 | watch |
+| CVE-2026-64779 | WSA-2026-0006 | WebKit Storage | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) (WebKit Storage); WSA says fixed in 2.54.0 | watch |
+| CVE-2026-64781 | WSA-2026-0006 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.0 | watch |
+| CVE-2026-64782 | WSA-2026-0006 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.0 | watch |
+| CVE-2026-65351 | WSA-2026-0006 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.0 | watch |
+| CVE-2026-112599 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.0 | watch |
+| CVE-2026-112626 | WSA-2026-0007 | WebKit JavaScript Bindings | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) (JavaScript bindings); WSA says fixed in 2.54.3 | watch |
+| CVE-2026-112684 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.3 | watch |
+| CVE-2026-112693 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.3 | watch |
+| CVE-2026-113897 | WSA-2026-0007 | WebKit Process Model | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) (web-content sandbox escape, process model); WSA says fixed in 2.54.3 | watch: high priority |
+| CVE-2026-113904 | WSA-2026-0007 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec); WSA says fixed in 2.54.3 | watch |
 | CVE-2026-125350 | Safari 27.3 | libxslt | Unknown | libxslt double free, WebKit bug 330608: Apple ships its own libxslt; G4 Linux uses Gentoo's dev-libs/libxslt. Fix not public | watch libxslt upstream and Gentoo |
-| CVE-2026-132408 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-132415 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-132452 | Safari 27.3 | WebKit Process Model | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (process model) | watch |
-| CVE-2026-132512 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (2.54 tracking bug 326635 carries an unrelated Cocoa change, 880989397584) | watch |
-| CVE-2026-132514 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-132515 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-132517 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-132521 | Safari 27.3 | WebKit Storage | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) (WebKit Storage) | watch |
-| CVE-2026-145377 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-145397 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-145405 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
+| CVE-2026-132408 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) | watch |
+| CVE-2026-132415 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) | watch |
+| CVE-2026-132514 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) | watch |
+| CVE-2026-132521 | Safari 27.3 | WebKit Storage | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) (WebKit Storage) | watch |
 | CVE-2026-145406 | Safari 27.3 | WebKit | Unknown | "An app may be able to read sensitive location information" (bug 329816): fix not public; GTK has Geolocation through GeoClue | watch |
-| CVE-2026-145409 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug on main, webkitglib/2.54 or Safari branches) | watch |
-| CVE-2026-146739 | NVD (Red Hat) | WebKitGTK | Unknown | drag-and-drop of javascript: URIs runs script in the target origin (bug 332955); fix not public. Drag and drop is built (ENABLE_DRAG_SUPPORT) | watch: high priority |
-| CVE-2026-154236 | NVD (Red Hat) | WebKitGTK | Unknown | file:/blob: popups send SameSite/__Host- cookies cross-site (bug 323163); fix not public | watch |
+| CVE-2026-145409 | Safari 27.3 | WebKit | Unknown | fix not public yet (no commit names the bug: main and webkitglib/2.54 on 24 Dec, Safari branches on 18 Dec) | watch |
 | CVE-2026-64715 | WSA-2026-0006 | WebKit | Fixed | webkitglib/2.52 branch commit 808c74036a12 | 0000 |
 | CVE-2026-64784 | WSA-2026-0006 | WebKit | Fixed | webkitglib/2.52 branch commit 1551df23181f | 0000 |
 | CVE-2026-65331 | WSA-2026-0006 | WebKit | Fixed | webkitglib/2.52 branch commit 2518b601960e,5a72712dbe0e | 0000 |
@@ -315,6 +342,11 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-132509 | Safari 27.3 | WebKit | Fixed | SMIL retargeting heap over-read (b3896b9c11b7); code is in 2.52 | patch 0101 |
 | CVE-2026-132520 | Safari 27.3 | WebKit Storage | Fixed | IndexedDB object store identifier reuse, use-after-free (3596e9af92ba); code is in 2.52 | patch 0106 (IPC part adapted) |
 | CVE-2026-135055 | NVD (Red Hat) | WebKitGTK | Fixed | UI process trusted DMA-BUF plane vectors from the web process (7f5f4ad7fe55); same code in 2.52 | patch 0107 (hand-ported) |
+| CVE-2026-132500 | WSA-2026-0008 | WebKit Canvas | Fixed | use after free (bug 324848), most likely a canvas's context replaced while WebGL fails to start (07e053529058); code is in 2.52, but our apps have WebGL off | patch 0182 (match likely, about 80 %) |
+| CVE-2026-132512 | Safari 27.3 | WebKit | Fixed | UserActionElementSet::hasFlag (7c5e34d56ff2, bug 326635; the bug also carries a Cocoa change, 880989397584) | patch 0158 |
+| CVE-2026-145377 | Safari 27.3 | WebKit | Fixed | RenderLayer's paint list changed while it is walked (0771dff3b3c8, bug 328382) | patch 0153 |
+| CVE-2026-146739 | WSA-2026-0008 | WebKitGTK | Fixed | drag-and-drop of javascript: URIs ran script in the target's origin (bug 332955) | patch 0180 |
+| CVE-2026-154236 | WSA-2026-0008 | WebKitGTK | Fixed | file: and blob: pages and pages of no origin sent SameSite cookies cross-site (bug 323163) | patch 0181 |
 | CVE-2026-145407 | Safari 27.3 | WebKit | Fixed | bytecode streams past 2^30 alias BytecodeIndex values (fa8479017254); the LLInt uses them too | patch 0100 |
 | CVE-2026-145410 | Safari 27.3 | WebKit | Fixed | Web Animations commitStyles()/setKeyframes() use-after-free (9e56611abb96); code is in 2.52 | patch 0103 (hand-ported) |
 | CVE-2026-145416 | Safari 27.3 | WebKit | Fixed | nested iframe could drop inherited sandbox flags (ee8cdc5207ca); code is in 2.52 | patch 0102 |
@@ -340,13 +372,13 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-86973 | WSA-2026-0007 | WebRTC | No | WebRTC-only: libwebrtc AV1 packetizer (dadbbab1ad34); WebRTC is not built | none |
 | CVE-2026-86974 | WSA-2026-0007 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (JSToWasm IC, 4661a257a07b) | none |
 | CVE-2026-86985 | WSA-2026-0007 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (IPInt br_table, cdd3e12f5d56) | none |
-| CVE-2026-86986 | WSA-2026-0007 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (DFG/FTL direct tail call, fa413d32df0d) | none |
+| CVE-2026-86986 | WSA-2026-0007 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG/FTL direct tail call, fa413d32df0d) | none |
 | CVE-2026-112623 | WSA-2026-0007 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (BBQ callee reuse in OSR) | none |
-| CVE-2026-112653 | WSA-2026-0007 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT): DFG store-barrier elision around operationNewArrayBuffer (c622873bef10); the LLInt always runs its barriers | none |
-| CVE-2026-112659 | Safari 27.2 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (DFG tuple slots, 0c8f568602e3) | none |
+| CVE-2026-112653 | WSA-2026-0007 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built: DFG store-barrier elision around operationNewArrayBuffer (c622873bef10); the LLInt always runs its barriers | none |
+| CVE-2026-112659 | Safari 27.2 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG tuple slots, 0c8f568602e3) | none |
 | CVE-2026-112666 | WSA-2026-0007 | WebKit | No | code absent: 2.52 has no ::checkmark for customizable <select> (fix e64a4f86c077) | none |
 | CVE-2026-112669 | Safari 27.2 | WebKit | No | Cocoa-only: RemoteImageDecoderAVF (5ec5cc91d50a) | none |
-| CVE-2026-112673 | WSA-2026-0007 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT): GetByStatus/PutByStatus folding is DFG-only in C_LOOP builds (16e8a3ccae08) | none |
+| CVE-2026-112673 | WSA-2026-0007 | WebKit | No | JIT-only: GetByStatus/PutByStatus folding is used by the DFG only (16e8a3ccae08) | none |
 | CVE-2026-112680 | Safari 27.2 | WebKit | No | WebGPU-only (cb21dfb8fe90); WebGPU is not built | none |
 | CVE-2026-112699 | Safari 27.2 | WebKit | No | WebGPU-only (411a4c9160c6); WebGPU is not built | none |
 | CVE-2026-113901 | WSA-2026-0007 | WebRTC | No | Cocoa-only: AudioSampleDataSource (cd2d1307681e); speech recognition is not built | none |
@@ -354,14 +386,19 @@ Apple names; whether it reaches G4 Linux's 2.52.6; why; what we did. "Fixed" mea
 | CVE-2026-113952 | Safari 27.2 | WebKit | No | Cocoa-only: Lockdown Mode WebM player (62196da57183) | none |
 | CVE-2026-113955 | iOS 26.7.2 | WebKit | No | Cocoa-only: MediaPlayerPrivateWebM CORS (81d69724b4b6); GTK plays WebM through GStreamer | none |
 | CVE-2026-132361 | Safari 27.3 | WebKit | No | Pointer Authentication bypass: arm64e-only hardening | none |
-| CVE-2026-132406 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (YarrJIT, 51431775f708) | none |
-| CVE-2026-132411 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (DFG Array#sort pivot, 4e509132a854) | none |
+| CVE-2026-132406 | Safari 27.3 | WebKit | No | RegExp JIT, in code for ENABLE_YARR_JIT_UNICODE_EXPRESSIONS, which isn't compiled for PowerPC (51431775f708); upstream's three tests pass in r431's jsc with the RegExp JIT on and off | none |
+| CVE-2026-132411 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG Array#sort pivot, 4e509132a854) | none |
 | CVE-2026-132518 | Safari 27.3 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (wasm stack-overflow checks, d58828788190) | none |
-| CVE-2026-132519 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (FTL for-in, e018f67a7d8c) | none |
-| CVE-2026-132522 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (YarrJIT, 4f4a90f87541) | none |
-| CVE-2026-132525 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (DFG strength reduction, 555786fe4057) | none |
-| CVE-2026-132528 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT): race between Structure::pin() and a concurrent compiler thread (8e8d0f676d94); C_LOOP has no compiler threads | none |
-| CVE-2026-145404 | Safari 27.3 | WebKit | No | JIT-only: G4 Linux builds JavaScriptCore with C_LOOP (no JIT, DFG, FTL, B3, Yarr JIT) (DFG constant folding of Object.keys, 93753f6fd78a) | none |
+| CVE-2026-132519 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (FTL for-in, e018f67a7d8c) | none |
+| CVE-2026-132522 | Safari 27.3 | WebKit | No | JIT-only: the RegExp JIT's code inlined by the DFG and FTL (4f4a90f87541), which aren't built | none |
+| CVE-2026-132525 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG strength reduction, 555786fe4057) | none |
+| CVE-2026-132528 | Safari 27.3 | WebKit | No | JIT-only: race between Structure::pin() and a concurrent compiler thread (8e8d0f676d94); none runs while the Baseline JIT is off. Look again before it is turned on | none |
+| CVE-2026-145404 | Safari 27.3 | WebKit | No | JIT-only: the DFG, FTL and B3 aren't built (DFG constant folding of Object.keys, 93753f6fd78a) | none |
+| CVE-2026-132452 | Safari 27.3 | WebKit Process Model | No | Mac only: TranscodeChosenFiles (4bd62eaed7ad, bug 327394) | none |
+| CVE-2026-132515 | Safari 27.3 | WebKit | No | a cloned RegExp that can't be compiled again (41076c071c73 on main, bug 328534): 2.52 sizes the result list after every compile, so nothing is overrun | none; an isValid() check in SerializedScriptValue.cpp would do no harm |
+| CVE-2026-132517 | Safari 27.3 | WebKit | No | JIT-only: DFG (aa68d8fc5553, bug 328019) | none |
+| CVE-2026-145397 | Safari 27.3 | WebKit | No | WebAssembly-only: WebAssembly is off in this build (728ab041ab08, bug 328215) | none |
+| CVE-2026-145405 | Safari 27.3 | WebKit | No | WebGPU-only (40cdc16ae280 on main, bug 327266); WebGPU is not built | none |
 
 ### C. Fixed in the 2.52.6 release itself (WSA-2025-0001 to WSA-2026-0005)
 
