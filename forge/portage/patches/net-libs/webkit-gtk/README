@@ -136,3 +136,4 @@ Tools: overlay/.shchk/jsperf (not published).
 0190         the interpreter lost its place after a character outside the basic plane (\b, \B, back references).
 0191         very many nested groups with a count ended the page's process; now the pattern is an error.
 0192         a pattern the compiler hands over half way was left turned round: on wide text it missed matches. Since r430.
+0193         compiled patterns kept the capture of a lookahead they had left again. Since r430.

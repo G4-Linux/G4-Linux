@@ -1,0 +1,134 @@
+YARR: compiled patterns clear the captures of a lookahead they leave again
+
+CVE:      none.
+Upstream: 0bebf49082ee (308517@main, bug 308738), in 2.54.0, not on webkitglib/2.52.
+Port:     by hand (2.52 clears the start only, and knows no clearSubpattern()); the number a name stands for
+          is cleared as well, as the code for groups does.
+Wrong:    "x".match(/(?:(?=(x))y|x)/) gave ["x", "x"]; the group took no part, so it is undefined.
+Reach:    only compiled patterns, so since r430. The interpreter was right.
+Code:     JavaScriptCore/yarr/YarrJIT.cpp.
+Test:     upstream's and one of ours, included.
+
+--- a/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -4503,6 +4503,21 @@ class YarrGenerator final : public YarrJITInfo {
+             }
+             case YarrOpCode::ParentheticalAssertionEnd: {
+                 // Never backtrack into an assertion; later failures bail to before the begin.
++                // For positive assertions with captures, we must clear the captures before
++                // propagating the backtrack. The assertion matched and set captures, but
++                // something after it failed, so those captures must be reset to undefined.
++                PatternTerm* term = op.m_term;
++                if (!term->invert() && m_compileMode == JITCompileMode::IncludeSubpatterns && term->containsAnyCaptures()) {
++                    m_backtrackingState.link(&m_jit);
++                    for (unsigned subpattern = term->parentheses.subpatternId; subpattern <= term->parentheses.lastSubpatternId; subpattern++) {
++                        clearSubpatternStart(subpattern);
++                        if (m_pattern.m_numDuplicateNamedCaptureGroups) {
++                            if (auto duplicateNamedGroupId = m_pattern.m_duplicateNamedGroupForSubpatternId[subpattern])
++                                m_jit.store32(MacroAssembler::TrustedImm32(0), MacroAssembler::Address(m_regs.output, (offsetForDuplicateNamedGroupId(duplicateNamedGroupId) * sizeof(int))));
++                        }
++                    }
++                    m_backtrackingState.fallthrough();
++                }
+                 m_backtrackingState.takeBacktracksToJumpList(op.m_jumps, &m_jit);
+                 break;
+             }
+--- /dev/null
++++ b/JSTests/stress/regexp-lookahead-capture-backtrack.js
+@@ -0,0 +1,75 @@
++function shouldBe(actual, expected, msg) {
++    if (actual !== expected)
++        throw new Error("Bad value: " + actual + " expected: " + expected + (msg ? " (" + msg + ")" : ""));
++}
++
++function shouldBeNull(actual, msg) {
++    if (actual !== null)
++        throw new Error("Bad value: " + JSON.stringify(actual) + " expected: null" + (msg ? " (" + msg + ")" : ""));
++}
++
++function shouldBeUndefined(actual, msg) {
++    if (actual !== undefined)
++        throw new Error("Bad value: " + JSON.stringify(actual) + " expected: undefined" + (msg ? " (" + msg + ")" : ""));
++}
++
++for (var i = 0; i < testLoopCount; i++) {
++    var r;
++
++    r = "x".match(/(?:(?=(x))y|x)/);
++    shouldBe(r[0], "x", "case 1 match");
++    shouldBeUndefined(r[1], "case 1 group 1");
++
++    r = "ab".match(/(?:(?=(a)(b))x|.)/);
++    shouldBe(r[0], "a", "case 2 match");
++    shouldBeUndefined(r[1], "case 2 group 1");
++    shouldBeUndefined(r[2], "case 2 group 2");
++
++    r = "abcdef".match(/(?:c(?=(def))x|c)/);
++    shouldBe(r[0], "c", "case 3 match");
++    shouldBeUndefined(r[1], "case 3 group 1");
++
++    r = "abc".match(/(?:(?=(abc))d|a)/);
++    shouldBe(r[0], "a", "case 4 match");
++    shouldBeUndefined(r[1], "case 4 group 1");
++
++    r = "ab".match(/(?:(?:(?=(ab))c|a)d|ab)/);
++    shouldBe(r[0], "ab", "case 5 match");
++    shouldBeUndefined(r[1], "case 5 group 1");
++
++    r = "x".match(/(?:(?=(x))(?=(x))y|x)/);
++    shouldBe(r[0], "x", "case 6 match");
++    shouldBeUndefined(r[1], "case 6 group 1");
++    shouldBeUndefined(r[2], "case 6 group 2");
++
++    r = "x".match(/(?:y|(?=(x))z|x)/);
++    shouldBe(r[0], "x", "case 7 match");
++    shouldBeUndefined(r[1], "case 7 group 1");
++
++    r = "ab".match(/(?:(?=(a)(b))xy|ab)/);
++    shouldBe(r[0], "ab", "case 8 match");
++    shouldBeUndefined(r[1], "case 8 group 1");
++    shouldBeUndefined(r[2], "case 8 group 2");
++
++    r = "a".match(/(?:(?=(a))b|(?=(c))d|a)/);
++    shouldBe(r[0], "a", "case 9 match");
++    shouldBeUndefined(r[1], "case 9 group 1");
++    shouldBeUndefined(r[2], "case 9 group 2");
++
++    r = "x".match(/(?:(?=(?<n>x))y|x)/);
++    shouldBe(r[0], "x", "case 10 match");
++    shouldBeUndefined(r[1], "case 10 named group");
++
++    r = "abc".match(/(?:(?=(abc))+d|abc)/);
++    shouldBe(r[0], "abc", "case 11 match");
++    shouldBeUndefined(r[1], "case 11 group 1");
++
++    r = "a".match(/(?:(?=(a))b|a)(.?)/);
++    shouldBe(r[0], "a", "case 12 match");
++    shouldBeUndefined(r[1], "case 12 group 1");
++    shouldBe(r[2], "", "case 12 group 2");
++
++    r = "x".match(/(?:(?=(?<a>x))y|(?=(?<a>x))x)/);
++    shouldBe(r[0], "x", "case 13 match");
++    shouldBe(r.groups.a, "x", "case 13 duplicate named group");
++}
+--- /dev/null
++++ b/JSTests/stress/regexp-lookahead-captures-left-again.js
+@@ -0,0 +1,18 @@
++// The captures of a lookahead that was left again are undefined, compiled or not.
++
++function same(re, string, expected)
++{
++    let actual = JSON.stringify(re.exec(string));
++    if (actual !== expected)
++        throw new Error(re + " on " + JSON.stringify(string) + ": expected " + expected + " but got " + actual);
++}
++
++for (let i = 0; i < 200; ++i) {
++    same(/(?!(a)b)./, "ac", '["a",null]');
++    same(/(?!(a)(b)c)../, "abd", '["ab",null,null]');
++    same(/(?:(?=(x))y|x)/, "x", '["x",null]');
++    same(/(?:(?=(x))y|(?=(x))xz|x)/, "x", '["x",null,null]');
++    same(/(?:(?=(?<n>x))y|(?<n>x))/, "x", '["x",null,"x"]');
++}
++if (/(?:(?=(?<n>x))y|(?<n>x))/.exec("x").groups.n !== "x" || /(?:(?=(?<n>x))y|x)/.exec("x").groups.n !== undefined)
++    throw new Error("wrong group by name");
