@@ -122,3 +122,5 @@ Tools: overlay/.shchk/jsperf (not published).
              no longer tells one site about a visit to another. The files under the old names are never
              read, and go when the first new one is written.
 0180         CVE-2026-146739: a javascript: address dragged onto a page is no longer run there.
+0181         CVE-2026-154236: a request from a page without a site of its own (a file, a page of no origin)
+             is a third party for cookies. With tracking prevention it carries and keeps none.
