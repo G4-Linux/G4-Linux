@@ -1,0 +1,56 @@
+G4 Linux: what's in the rows of a list shares its styles as the rows do (GTK 3.24.52)
+
+GTK keeps the styles it has computed in a cache at each parent, so that the next child that's the
+same (name, classes, state, first or last) takes the one that's there. Nodes with the same style
+share that cache as well: what's in the second row of a list would find the styles of the first
+row's. But after a node's style had been computed, its cache was always cleared, because the
+styles in it could belong to the style without the animation that was running. So the rows shared
+their own style, and everything in each row was computed again.
+
+Now it's cleared only if there is an animation. And as a cache now really serves the children of
+several parents, a style isn't kept in it if it depends on which parent it is: on the parent's
+siblings or its position (rules like "row:nth-child(even) label" or "row + row label"). Whether a
+parent is a first or a last child was told apart already.
+
+diff --git a/gtk/gtkcssnode.c b/gtk/gtkcssnode.c
+index 3567b3e..320e61c 100644
+--- a/gtk/gtkcssnode.c
++++ b/gtk/gtkcssnode.c
+@@ -435,9 +435,14 @@ gtk_css_node_real_update_style (GtkCssNode   *cssnode,
+                                               gtk_css_node_get_style_provider (cssnode),
+                                               should_create_transitions (change) ? style : NULL);
+ 
+-      /* Clear the cache again, the static style we looked up above
+-       * may have populated it. */
+-      g_clear_pointer (&cssnode->cache, gtk_css_node_style_cache_unref);
++      /* Clear the cache again if there's an animation: the static style
++       * we looked up above may have populated it, and the children's
++       * styles depend on the animated one. Without an animation it is the
++       * style that the cache is for. (It was always cleared: the rows of a
++       * list shared their own style, but each computed those of all that's
++       * in it again. G4 Linux) */
++      if (new_style != new_static_style)
++        g_clear_pointer (&cssnode->cache, gtk_css_node_style_cache_unref);
+     }
+   else if (static_style != style && (change & GTK_CSS_CHANGE_TIMESTAMP))
+     {
+diff --git a/gtk/gtkcssnodestylecache.c b/gtk/gtkcssnodestylecache.c
+index c5d7562..7c4d68c 100644
+--- a/gtk/gtkcssnodestylecache.c
++++ b/gtk/gtkcssnodestylecache.c
+@@ -108,6 +108,15 @@ may_be_stored_in_cache (GtkCssStyle *style)
+   if (change & (GTK_CSS_CHANGE_NTH_CHILD | GTK_CSS_CHANGE_NTH_LAST_CHILD))
+     return FALSE;
+ 
++  /* The parent's cache in turn is shared between all nodes like the parent:
++   * the same goes for the siblings and the position of the parent, and of
++   * those above it. Whether they're a first or a last child is told apart. (G4 Linux) */
++  if (change & (GTK_CSS_CHANGE_PARENT_SIBLING_CLASS | GTK_CSS_CHANGE_PARENT_SIBLING_NAME |
++                GTK_CSS_CHANGE_PARENT_SIBLING_ID | GTK_CSS_CHANGE_PARENT_SIBLING_STATE |
++                GTK_CSS_CHANGE_PARENT_SIBLING_POSITION |
++                GTK_CSS_CHANGE_PARENT_NTH_CHILD | GTK_CSS_CHANGE_PARENT_NTH_LAST_CHILD))
++    return FALSE;
++
+   return TRUE;
+ }
+ 
