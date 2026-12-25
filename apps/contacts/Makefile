@@ -42,7 +42,7 @@ g4-contacts: $(OBJ) $(KC_OBJ)
 kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(SRC:.c=.o): contacts.h fileundo.h textundo.h spell.h ../dav/dav.h Makefile
+$(SRC:.c=.o): contacts.h g4rows.h fileundo.h textundo.h spell.h ../dav/dav.h Makefile
 
 dav-%.o: ../dav/%.c ../dav/dav.h ../dav/g4keep.h Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<

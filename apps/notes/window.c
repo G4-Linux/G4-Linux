@@ -10,6 +10,7 @@
 #include "g4glass.h"
 #include "g4frame.h"
 #include "g4print.h"
+#include "g4rows.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,7 @@ typedef struct {
 	gboolean opened;        /* ...and one of them open across the window */
 	guint save_id;
 	Sort sort;
+	G4Rows rows, cards;     /* (filled when they're seen) */
 } Win;
 
 static Win w;
@@ -212,6 +214,83 @@ static void settings_save(void)
 	g_key_file_save_to_file(k, path, NULL);
 }
 
+/* ---- Pictures in the list and on the cards: made once they're seen ---- */
+
+typedef struct {
+	GtkWidget *wd;          /* what shows it, and is told when it's there */
+	char *name;
+	int size;
+} Thumb;
+
+static GQueue thumbs = G_QUEUE_INIT;
+static guint thumbs_id;
+
+static void thumb_free(Thumb *t)
+{
+	g_free(t->name);
+	g_free(t);
+}
+
+static void thumb_gone(gpointer t, GObject *wd)
+{
+	(void)wd;
+	g_queue_remove(&thumbs, t);
+	thumb_free(t);
+}
+
+static gboolean thumbs_next(gpointer u)
+{
+	(void)u;
+	Thumb *t = g_queue_pop_head(&thumbs);
+	if (t) {
+		GdkPixbuf *p = picture_thumbnail(t->name, t->size, TRUE);
+		g_object_weak_unref(G_OBJECT(t->wd), thumb_gone, t);
+		if (p) {
+			g_object_set_data_full(G_OBJECT(t->wd), "thumb", p, g_object_unref);
+			gtk_widget_queue_draw(t->wd);
+		}
+		thumb_free(t);
+	}
+	if (thumbs.head)
+		return G_SOURCE_CONTINUE;
+	thumbs_id = 0;
+	return G_SOURCE_REMOVE;
+}
+
+/* The picture NAME, SIZE square, if it's there; else it comes, and the widget is drawn again. */
+static GdkPixbuf *thumb_of(GtkWidget *wd, const char *name, int size)
+{
+	GdkPixbuf *p = g_object_get_data(G_OBJECT(wd), "thumb");
+	if (p || g_object_get_data(G_OBJECT(wd), "thumb-asked"))
+		return p;
+	if ((p = picture_thumbnail(name, size, FALSE))) {
+		g_object_set_data_full(G_OBJECT(wd), "thumb", p, g_object_unref);
+		return p;
+	}
+	g_object_set_data(G_OBJECT(wd), "thumb-asked", GINT_TO_POINTER(1));
+	Thumb *t = g_new0(Thumb, 1);
+	t->wd = wd;
+	t->name = g_strdup(name);
+	t->size = size;
+	g_object_weak_ref(G_OBJECT(wd), thumb_gone, t);
+	g_queue_push_tail(&thumbs, t);
+	if (!thumbs_id)
+		thumbs_id = g_idle_add_full(GDK_PRIORITY_REDRAW + 10, thumbs_next, NULL, NULL);
+	return NULL;
+}
+
+/* In a row: drawn over its place. Given to the image itself, each would have the whole list laid out again. */
+static gboolean on_thumb_draw(GtkWidget *wd, cairo_t *cr, gpointer name)
+{
+	GdkPixbuf *p = thumb_of(wd, name, 40);
+	if (!p)
+		return FALSE;
+	gdk_cairo_set_source_pixbuf(cr, p, (gtk_widget_get_allocated_width(wd) - gdk_pixbuf_get_width(p)) / 2,
+	                            (gtk_widget_get_allocated_height(wd) - gdk_pixbuf_get_height(p)) / 2);
+	cairo_paint(cr);
+	return TRUE;
+}
+
 /* ---- Saving the note ---- */
 
 static GtkListBoxRow *row_of_note(gint64 id)
@@ -339,6 +418,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 	GtkWidget *old = gtk_bin_get_child(GTK_BIN(row));
 	if (old)
 		gtk_widget_destroy(old);
+	gtk_widget_set_size_request(GTK_WIDGET(row), -1, -1);   /* (an empty one's: g4rows.h) */
 	g_object_set_data(G_OBJECT(row), "pinned", GINT_TO_POINTER(n->pinned && !n->deleted));
 	GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	add_class(h, "g4-inset-line");      /* (the line under it starts at the words) */
@@ -347,6 +427,7 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 	gtk_label_set_xalign(GTK_LABEL(t), 0);
 	gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
 	add_class(t, "note-title");
+	g_object_set_data(G_OBJECT(row), "g4-title", t);
 	GtkWidget *meta = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	g_autofree char *when = short_date(w.sort == SORT_CREATED ? n->created : n->modified);
 	GtkWidget *d = gtk_label_new(when);
@@ -370,13 +451,18 @@ static void row_fill(GtkListBoxRow *row, NoteInfo *n)
 	}
 	gtk_box_pack_start(GTK_BOX(h), v, TRUE, TRUE, 0);
 	if (n->picture) {
-		g_autoptr(GdkPixbuf) thumb = picture_thumbnail(n->picture, 40);
-		if (thumb) {
-			GtkWidget *img = gtk_image_new_from_pixbuf(thumb);
-			add_class(img, "note-thumb");
-			gtk_widget_set_valign(img, GTK_ALIGN_CENTER);
-			gtk_box_pack_end(GTK_BOX(h), img, FALSE, FALSE, 0);
+		static GdkPixbuf *none; /* (its place, until the row is seen) */
+		if (!none) {
+			none = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, 40, 40);
+			gdk_pixbuf_fill(none, 0);
 		}
+		g_autoptr(GdkPixbuf) thumb = picture_thumbnail(n->picture, 40, FALSE);
+		GtkWidget *img = gtk_image_new_from_pixbuf(thumb ? thumb : none);
+		add_class(img, "note-thumb");
+		gtk_widget_set_valign(img, GTK_ALIGN_CENTER);
+		if (!thumb)
+			g_signal_connect_data(img, "draw", G_CALLBACK(on_thumb_draw), g_strdup(n->picture), (GClosureNotify)(void (*)(void))g_free, 0);
+		gtk_box_pack_end(GTK_BOX(h), img, FALSE, FALSE, 0);
 	}
 	gtk_container_add(GTK_CONTAINER(row), h);
 	gtk_widget_show_all(h);
@@ -407,31 +493,49 @@ static void notes_header(GtkListBoxRow *row, GtkListBoxRow *before, gpointer u)
 	gtk_list_box_row_set_header(row, l);
 }
 
+/* A row in the list, still empty; and what's in it, once it's seen (g4rows.h). */
+static void row_whose(GtkWidget *row, gpointer item)
+{
+	NoteInfo *n = item;
+	set_id(row, n->id);
+	g_object_set_data(G_OBJECT(row), "pinned", GINT_TO_POINTER(n->pinned && !n->deleted));  /* (for the headings) */
+}
+
+static char *note_text(gpointer item)
+{
+	NoteInfo *n = item;
+	return g_strconcat(*n->title ? n->title : _("New Note"), *n->snippet ? "\n" : "", n->snippet, NULL);
+}
+
+static void note_title(PangoLayout *layout, gpointer item)
+{
+	const char *title = ((NoteInfo *)item)->title;
+	pango_layout_set_text(layout, *title ? title : _("New Note"), -1);
+}
+
+static void row_seen(GtkWidget *row, gpointer item) { row_fill(GTK_LIST_BOX_ROW(row), item); }
+static guint has_picture(gpointer item) { return ((NoteInfo *)item)->picture != NULL; }
+
 static void fill_notes(gint64 select)
 {
 	save_now();
 	w.filling = TRUE;
+	g4_rows_stop(&w.rows);
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(w.notes));
 	for (GList *l = kids; l; l = l->next)
 		gtk_widget_destroy(l->data);
 	g_list_free(kids);
 	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
 	gboolean all;
-	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort, &all);
-	GtkListBoxRow *pick = NULL;
-	for (guint i = 0; i < notes->len; i++) {
-		NoteInfo *n = notes->pdata[i];
-		GtkWidget *row = gtk_list_box_row_new();
-		set_id(row, n->id);
-		row_fill(GTK_LIST_BOX_ROW(row), n);
-		gtk_widget_show(row);
-		gtk_list_box_insert(GTK_LIST_BOX(w.notes), row, -1);
-		/* The note asked for, else the first. */
-		if (!pick || n->id == select)
-			pick = GTK_LIST_BOX_ROW(row);
-	}
+	GPtrArray *notes = store_notes(w.folder, q, w.sort, &all);
 	gtk_label_set_text(GTK_LABEL(w.list_empty), !all ? _("These notes can’t be read.") : searching() ? _("No Results") : _("No Notes"));
 	gtk_stack_set_visible_child_name(GTK_STACK(w.list_stack), notes->len ? "list" : "empty");
+	w.rows.hidden = w.as_gallery;
+	g4_rows_start(&w.rows, w.notes, notes, row_whose, row_seen, note_text, note_title, has_picture);
+	/* The note asked for, else the first. */
+	GtkListBoxRow *pick = row_of_note(select);
+	if (!pick)
+		pick = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.notes), 0);
 	if (pick)
 		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), pick);
 	w.filling = FALSE;
@@ -988,8 +1092,6 @@ static void cmd_mail(void)
 
 typedef struct {
 	char *title, *snippet, *picture;
-	GdkPixbuf *thumb;
-	gboolean tried;
 } Card;
 
 static void card_free(gpointer data)
@@ -998,7 +1100,6 @@ static void card_free(gpointer data)
 	g_free(c->title);
 	g_free(c->snippet);
 	g_free(c->picture);
-	g_clear_object(&c->thumb);
 	g_free(c);
 }
 
@@ -1041,25 +1142,25 @@ static gboolean draw_card(GtkWidget *wd, cairo_t *cr, Card *c)
 	}
 	pango_font_description_free(fd);
 	g_object_unref(pl);
-	if (c->picture && !c->tried) {
-		c->tried = TRUE;
-		c->thumb = picture_thumbnail(c->picture, 64);
-	}
-	if (c->thumb && y + 20 < H) {
+	GdkPixbuf *thumb = c->picture ? thumb_of(wd, c->picture, 64) : NULL;
+	if (thumb && y + 20 < H) {
 		int side = MIN(H - y - 6, W - 16);
 		cairo_save(cr);
 		cairo_translate(cr, (W - side) / 2.0, y);
-		double k = (double)side / gdk_pixbuf_get_width(c->thumb);
+		double k = (double)side / gdk_pixbuf_get_width(thumb);
 		cairo_scale(cr, k, k);
-		gdk_cairo_set_source_pixbuf(cr, c->thumb, 0, 0);
+		gdk_cairo_set_source_pixbuf(cr, thumb, 0, 0);
 		cairo_paint(cr);
 		cairo_restore(cr);
 	}
 	return TRUE;
 }
 
-static GtkWidget *card_new(NoteInfo *n)
+static void card_whose(GtkWidget *child, gpointer item) { set_id(child, ((NoteInfo *)item)->id); }
+
+static void card_seen(GtkWidget *child, gpointer item)
 {
+	NoteInfo *n = item;
 	Card *c = g_new0(Card, 1);
 	c->title = g_strdup(n->title);
 	c->snippet = g_strdup(n->snippet);
@@ -1081,28 +1182,26 @@ static GtkWidget *card_new(NoteInfo *n)
 	gtk_box_pack_start(GTK_BOX(box), paper, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), d, FALSE, FALSE, 0);
-	GtkWidget *child = gtk_flow_box_child_new();
-	set_id(child, n->id);
 	gtk_container_add(GTK_CONTAINER(child), box);
-	gtk_widget_show_all(child);
-	return child;
+	gtk_widget_show_all(box);
 }
 
 static void fill_gallery(void)
 {
+	g4_rows_stop(&w.cards);
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(w.gallery));
 	for (GList *l = kids; l; l = l->next)
 		gtk_widget_destroy(l->data);
 	g_list_free(kids);
 	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
 	gboolean all;
-	g_autoptr(GPtrArray) notes = store_notes(w.folder, q, w.sort, &all);
-	for (guint i = 0; i < notes->len; i++) {
-		GtkWidget *card = card_new(notes->pdata[i]);
-		gtk_flow_box_insert(GTK_FLOW_BOX(w.gallery), card, -1);
-		if (get_id(card) == w.note)
-			gtk_flow_box_select_child(GTK_FLOW_BOX(w.gallery), GTK_FLOW_BOX_CHILD(card));
-	}
+	g4_rows_start(&w.cards, w.gallery, store_notes(w.folder, q, w.sort, &all), card_whose, card_seen, note_text, NULL, NULL);
+	GtkFlowBoxChild *c;
+	for (int i = 0; (c = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(w.gallery), i)); i++)
+		if (get_id(c) == w.note) {
+			gtk_flow_box_select_child(GTK_FLOW_BOX(w.gallery), c);
+			break;
+		}
 }
 
 static void on_card_selected(GtkFlowBox *fb, gpointer u)
@@ -1622,6 +1721,15 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 
 
 
+/* (for the tests: how many rows were empty when the window was drawn first) */
+static gboolean on_test_draw(GtkWidget *wd, cairo_t *cr, gpointer u)
+{
+	(void)cr; (void)u;
+	g_signal_handlers_disconnect_by_func(wd, on_test_draw, NULL);
+	g_printerr("test: drawn, %u rows empty\n", g4_rows_empty(&w.rows));
+	return FALSE;
+}
+
 /* The window has gone, and Notes may stay running a while (linger.h): save what is
  * left to save (its parts are still there while "destroy" runs), then forget it all, so
  * that the next window starts as the first did. */
@@ -1630,6 +1738,8 @@ static void on_win_destroy(GtkWidget *wd, gpointer u)
 	(void)wd;
 	(void)u;
 	save_now();
+	g4_rows_stop(&w.rows);
+	g4_rows_stop(&w.cards);
 	memset(&w, 0, sizeof w);
 }
 
@@ -1852,6 +1962,8 @@ static void build(void)
 	g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(win, "delete-event", G_CALLBACK(on_delete_event), NULL);
 	g_signal_connect(win, "destroy", G_CALLBACK(on_win_destroy), NULL);
+	if (g_getenv("G4_NOTES_TEST"))
+		g_signal_connect_after(win, "draw", G_CALLBACK(on_test_draw), NULL);
 	g4_glass_attach(w.win, w.side);
 	g4_frame_integrate(w.win, tb, FRAME_ROW);
 	gtk_widget_show_all(box);
@@ -1866,10 +1978,144 @@ static void build(void)
 static char **test_steps;
 static int test_at;
 
+static int test_still, test_slowly;
+/* (somebody scrolls to the list's end on a computer that's just fast enough: with each picture a window's height, and no time left between them) */
+static gboolean on_test_scroll(GtkWidget *wd, GdkFrameClock *c, gpointer u)
+{
+	(void)wd; (void)c; (void)u;
+	if (test_slowly && (w.rows.look || w.rows.later))
+		return G_SOURCE_CONTINUE;       /* (as somebody who reads: on once the rows in sight are filled) */
+	GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+	double at = gtk_adjustment_get_value(a), end = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+	test_still = at < end - 1 ? 0 : test_still + 1;
+	gtk_adjustment_set_value(a, MIN(at + gtk_adjustment_get_page_size(a), end));
+	gtk_widget_queue_draw(GTK_WIDGET(w.win));
+	g_usleep(20000);
+	return test_still < 5 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+/* (and somebody who reads the list from its end to its top: does what they look at stay where it is?) */
+static double test_moved;
+static gboolean on_test_back(GtkWidget *wd, GdkFrameClock *c, gpointer u)
+{
+	(void)wd; (void)c; (void)u;
+	static GtkWidget *row;
+	static double was;
+	GtkAllocation p;
+	if (w.rows.look || w.rows.id)
+		return G_SOURCE_CONTINUE;
+	GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+	double at = gtk_adjustment_get_value(a), page = gtk_adjustment_get_page_size(a);
+	if (row) {
+		gtk_widget_get_allocation(row, &p);
+		test_moved = MAX(test_moved, ABS(p.y - at - was));
+	}
+	if (at <= 0) {
+		row = NULL;
+		test_still = 5;
+		return G_SOURCE_REMOVE;
+	}
+	at = MAX(at - page * .9, 0);
+	gtk_adjustment_set_value(a, at);
+	row = GTK_WIDGET(gtk_list_box_get_row_at_y(GTK_LIST_BOX(w.notes), (int)(at + page / 2)));
+	gtk_widget_get_allocation(row, &p);
+	was = p.y - at;
+	return G_SOURCE_CONTINUE;
+}
+
+/* (what a screen reader is told of a row: its name, else what its labels say) */
+static void test_said(AtkObject *o, GString *to)
+{
+	const char *name = atk_object_get_name(o);
+	if (name && *name)
+		g_string_append_printf(to, "%s ", name);
+	for (int i = 0; !(name && *name) && i < atk_object_get_n_accessible_children(o); i++) {
+		AtkObject *child = atk_object_ref_accessible_child(o, i);
+		test_said(child, to);
+		g_object_unref(child);
+	}
+}
+
+/* The list flicked on, a page with each picture: what's to be seen of it then, and of the same place once it stands still. */
+static cairo_surface_t *test_flicked;
+static int test_pages, test_blank;
+
+static cairo_surface_t *test_page(void)
+{
+	GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, gtk_widget_get_allocated_width(w.notes), (int)gtk_adjustment_get_page_size(a));
+	cairo_t *cr = cairo_create(s);
+	cairo_translate(cr, 0, -gtk_adjustment_get_value(a));
+	gtk_widget_draw(w.notes, cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(s);
+	return s;
+}
+
+static void test_in_sight(GtkWidget *row, gpointer empty)
+{
+	GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+	GtkAllocation p;
+	gtk_widget_get_allocation(row, &p);
+	if (p.y + p.height > gtk_adjustment_get_value(a) && p.y < gtk_adjustment_get_value(a) + gtk_adjustment_get_page_size(a))
+		*(int *)empty += g4_rows_is_empty(row);
+}
+
+static gboolean on_test_flick(GtkWidget *wd, GdkFrameClock *c, gpointer u)
+{
+	(void)wd; (void)c; (void)u;
+	GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+	if (test_pages++ < 20) {
+		gtk_adjustment_set_value(a, gtk_adjustment_get_value(a) + gtk_adjustment_get_page_size(a));
+		return G_SOURCE_CONTINUE;
+	}
+	w.rows.moved = g_get_monotonic_time() + G_USEC_PER_SEC;         /* (however slow this computer is) */
+	if (test_pages < 24)
+		return G_SOURCE_CONTINUE;
+	gtk_container_foreach(GTK_CONTAINER(w.notes), test_in_sight, &test_blank);
+	test_flicked = test_page();
+	w.rows.moved = 0;
+	g4_rows_look(&w.rows);
+	return G_SOURCE_REMOVE;
+}
+
+/* What a screen reader is told by itself about the rows: that one has the focus, and that one has another name. */
+static GString *test_heard;
+
+static gboolean on_test_state(GSignalInvocationHint *hint, guint n, const GValue *v, gpointer u)
+{
+	(void)hint; (void)n; (void)u;
+	AtkObject *o = g_value_get_object(v);
+	GtkWidget *row = GTK_IS_ACCESSIBLE(o) ? gtk_accessible_get_widget(GTK_ACCESSIBLE(o)) : NULL;
+	if (row && GTK_IS_LIST_BOX_ROW(row) && !g_strcmp0(g_value_get_string(v + 1), "focused") && g_value_get_boolean(v + 2)) {
+		g_string_append(test_heard, g4_rows_is_empty(row) ? "focus, empty: " : "focus, filled: ");
+		test_said(o, test_heard);
+		g_string_append_c(test_heard, '\n');
+	}
+	return TRUE;
+}
+
+static gboolean on_test_renamed(GSignalInvocationHint *hint, guint n, const GValue *v, gpointer u)
+{
+	(void)hint; (void)n; (void)u;
+	AtkObject *o = g_value_get_object(v);
+	AtkPropertyValues *p = g_value_get_pointer(v + 1);
+	GtkWidget *row = GTK_IS_ACCESSIBLE(o) ? gtk_accessible_get_widget(GTK_ACCESSIBLE(o)) : NULL;
+	if (row && GTK_IS_LIST_BOX_ROW(row) && !strcmp(p->property_name, "accessible-name"))
+		g_string_append(test_heard, "another name\n");
+	return TRUE;
+}
+
 static gboolean test_step(gpointer u)
 {
 	(void)u;
 	const char *s = test_steps[test_at];
+	if (s && !strcmp(s, "flicked") && !test_flicked)
+		return G_SOURCE_CONTINUE;
+	if (s && !strcmp(s, "settled") && (w.rows.look || w.rows.id || w.rows.later || w.cards.look || w.cards.id || thumbs.head))
+		return G_SOURCE_CONTINUE;       /* (until all that are seen are filled) */
+	if (s && !strcmp(s, "hurried") && test_still < 5)
+		return G_SOURCE_CONTINUE;
 	if (!s) {
 		g_strfreev(test_steps);
 		test_steps = NULL;
@@ -1989,6 +2235,93 @@ static gboolean test_step(gpointer u)
 	} else if (!strcmp(s, "nomenu")) {
 		if (g4_menu_bar_in(w.win))
 			gtk_menu_shell_deactivate(GTK_MENU_SHELL(g4_menu_bar_in(w.win)));
+	}
+	else if (!strcmp(s, "jump")) {
+		GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+		gtk_adjustment_set_value(a, gtk_adjustment_get_upper(a));
+	}
+	else if (!strcmp(s, "hurry") || !strcmp(s, "read")) {
+		test_slowly = !strcmp(s, "read");
+		test_still = 0;
+		if (test_slowly)
+			gtk_adjustment_set_value(gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes)), 0);
+		gtk_widget_add_tick_callback(w.notes, on_test_scroll, NULL, NULL);
+	}
+	else if (!strcmp(s, "back")) {
+		test_still = 0;
+		test_moved = 0;
+		gtk_widget_add_tick_callback(w.notes, on_test_back, NULL, NULL);
+	}
+	else if (!strcmp(s, "flicked")) ;
+	else if (!strcmp(s, "flick"))
+		gtk_widget_add_tick_callback(w.notes, on_test_flick, NULL, NULL);
+	else if (g_str_has_prefix(s, "titles=")) {
+		cairo_surface_t *now = test_page();
+		int wide = cairo_image_surface_get_stride(now) / 4, ink = 0, other = 0, empty = 0;
+		const guint32 *p = (const guint32 *)(void *)cairo_image_surface_get_data(test_flicked), *q = (const guint32 *)(void *)cairo_image_surface_get_data(now);
+		for (int i = 0; i < wide * cairo_image_surface_get_height(now); i++)
+			if (p[i] != p[wide + 1]) {
+				ink++;
+				other += p[i] != q[i];
+			}
+		gtk_container_foreach(GTK_CONTAINER(w.notes), test_in_sight, &empty);
+		g_autofree char *o = g_strdup_printf("flicked %d empty, %s; still %d empty, %d other\n", test_blank, ink > 500 ? "titles" : "nothing drawn", empty, other);
+		g_file_set_contents(s + 7, o, -1, NULL);
+		cairo_surface_destroy(now);
+		cairo_surface_destroy(test_flicked);
+	}
+	else if (!strcmp(s, "listen")) {
+		test_heard = g_string_new(NULL);
+		g_signal_add_emission_hook(g_signal_lookup("state-change", ATK_TYPE_OBJECT), 0, on_test_state, NULL, NULL);
+		g_signal_add_emission_hook(g_signal_lookup("property-change", ATK_TYPE_OBJECT), 0, on_test_renamed, NULL, NULL);
+	}
+	else if (g_str_has_prefix(s, "heard=")) {
+		GtkWidget *row = gtk_window_get_focus(GTK_WINDOW(w.win));
+		g_string_append(test_heard, row && GTK_IS_LIST_BOX_ROW(row) && !g4_rows_is_empty(row) ? "now, filled: " : "now: ");
+		if (row)
+			test_said(gtk_widget_get_accessible(row), test_heard);
+		g_string_append_c(test_heard, '\n');
+		g_file_set_contents(s + 6, test_heard->str, -1, NULL);
+	}
+	else if (g_str_has_prefix(s, "say=")) {
+		GString *o = g_string_new(NULL);
+		AtkObject *list = gtk_widget_get_accessible(w.notes);
+		for (int i = 0; i < atk_object_get_n_accessible_children(list); i++) {
+			AtkObject *row = atk_object_ref_accessible_child(list, i);
+			GString *said = g_string_new(NULL);
+			test_said(row, said);
+			g_strdelimit(said->str, "\n", ' ');
+			g_string_append_printf(o, "%s\n", said->str);
+			g_string_free(said, TRUE);
+			g_object_unref(row);
+		}
+		g_file_set_contents(s + 4, o->str, -1, NULL);
+		g_string_free(o, TRUE);
+	}
+	else if (g_str_has_prefix(s, "rows=")) {
+		/* the list as it is now, a line for each row; then the cards; then the note shown */
+		GString *o = g_string_new(NULL);
+		GtkListBoxRow *r;
+		for (int i = 0; (r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.notes), i)); i++) {
+			GtkWidget *h = gtk_list_box_row_get_header(r);
+			g_string_append_printf(o, "%s%s%" G_GINT64_FORMAT "%s\n", h ? gtk_label_get_text(GTK_LABEL(h)) : "", h ? ": " : "",
+					       get_id(r), gtk_list_box_row_is_selected(r) ? " chosen" : "");
+		}
+		GtkFlowBoxChild *c;
+		for (int i = 0; (c = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(w.gallery), i)); i++)
+			g_string_append_printf(o, "card %" G_GINT64_FORMAT "%s\n", get_id(c), gtk_flow_box_child_is_selected(c) ? " chosen" : "");
+		GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
+		guint seen = 0;
+		for (int i = 0; (r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.notes), i)); i++) {
+			GtkAllocation p;
+			gtk_widget_get_allocation(GTK_WIDGET(r), &p);
+			seen += p.y + p.height > gtk_adjustment_get_value(a) && p.y < gtk_adjustment_get_value(a) + gtk_adjustment_get_page_size(a) &&
+				g4_rows_is_empty(GTK_WIDGET(r));
+		}
+		g_string_append_printf(o, "note %" G_GINT64_FORMAT "\nat %.0f\nhigh %.0f\nempty %u\nsight %u\nmoved %.0f\n", w.note,
+				       gtk_adjustment_get_value(a), gtk_adjustment_get_upper(a), g4_rows_empty(&w.rows), seen, test_moved);
+		g_file_set_contents(s + 5, o->str, -1, NULL);
+		g_string_free(o, TRUE);
 	}
 	else if (g_str_has_prefix(s, "dump=")) {
 		g_autofree char *body = editor_save(w.editor, NULL, NULL, NULL, NULL);

@@ -206,8 +206,8 @@ static GdkPixbuf *placeholder(void)
 }
 
 /* The picture as the note shows it: its small copy, made again from the picture
- * itself if that has gone. */
-static GdkPixbuf *picture_pixbuf(const char *name)
+ * itself if that has gone. Kept, if a note shows it. */
+static GdkPixbuf *picture_pixbuf(const char *name, gboolean keep)
 {
 	if (!picture_cache)
 		picture_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
@@ -226,22 +226,33 @@ static GdkPixbuf *picture_pixbuf(const char *name)
 	}
 	if (!p)
 		return placeholder();
-	g_hash_table_insert(picture_cache, g_strdup(name), g_object_ref(p));
+	if (keep)
+		g_hash_table_insert(picture_cache, g_strdup(name), g_object_ref(p));
 	return p;
 }
 
-GdkPixbuf *picture_thumbnail(const char *name, int size)
+GdkPixbuf *picture_thumbnail(const char *name, int size, gboolean make)
 {
+	static GHashTable *made;        /* "SIZE NAME": GdkPixbuf */
 	if (!name || strchr(name, '/'))
 		return NULL;
-	g_autoptr(GdkPixbuf) p = picture_pixbuf(name);
+	if (!made)
+		made = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+	g_autofree char *key = g_strdup_printf("%d %s", size, name);
+	GdkPixbuf *was = g_hash_table_lookup(made, key);
+	if (was || !make)
+		return was ? g_object_ref(was) : NULL;
+	g_autoptr(GdkPixbuf) p = picture_pixbuf(name, FALSE);
 	int w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p);
 	/* Filled, not fitted: the middle of it, square. */
 	double k = (double)size / MIN(w, h);
 	int sw = MAX(size, (int)(w * k + .5)), sh = MAX(size, (int)(h * k + .5));
 	g_autoptr(GdkPixbuf) scaled = gdk_pixbuf_scale_simple(p, sw, sh, GDK_INTERP_BILINEAR);
 	g_autoptr(GdkPixbuf) mid = gdk_pixbuf_new_subpixbuf(scaled, (sw - size) / 2, (sh - size) / 2, size, size);
-	return gdk_pixbuf_copy(mid);
+	GdkPixbuf *out = gdk_pixbuf_copy(mid);
+	if (out)
+		g_hash_table_insert(made, g_steal_pointer(&key), g_object_ref(out));
+	return out;
 }
 
 /* ---- The note as stored: reading ---- */
@@ -763,7 +774,7 @@ static void fill(NotesView *v, const char *body)
 		for (guint k = 0; k < l->items->len; k++) {
 			Item *it = l->items->pdata[k];
 			if (it->picture) {
-				GdkPixbuf *p = picture_pixbuf(it->picture);
+				GdkPixbuf *p = picture_pixbuf(it->picture, TRUE);
 				g_object_set_data_full(G_OBJECT(p), "notes-picture", g_strdup(it->picture), g_free);
 				gtk_text_buffer_insert_pixbuf(v->buf, &end, p);
 				g_object_unref(p);

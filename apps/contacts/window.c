@@ -7,6 +7,7 @@
 #include "g4menu.h"
 #include "g4glass.h"
 #include "g4frame.h"
+#include "g4rows.h"
 
 #define FRAME_ROW 30            /* the top row: the lights over the sidebar (g4frame.h) */
 
@@ -19,6 +20,7 @@ static GtkWidget *side, *people, *search, *count_label, *status_label, *status_s
 static Book *cur_book;                  /* NULL: every book */
 static Contact *cur_group;
 static Contact *cur_person;
+static G4Rows rows;                     /* the people's: filled when they're seen (g4rows.h) */
 static gboolean filling, dark;
 static guint sync_timer;
 static SyncTarget target;
@@ -65,11 +67,61 @@ static void people_row_drag(GtkWidget *w, GdkDragContext *ctx, GtkSelectionData 
 
 static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u);
 
+/* A person's row, still empty; and what's in it, once it's seen (g4rows.h). */
+static void row_whose(GtkWidget *row, gpointer c) { g_object_set_data(G_OBJECT(row), "contact", c); }
+static char *row_text(gpointer c) { return g_strdup(((Contact *)c)->display); }
+
+/* The name, its sorting part in bold. */
+static char *row_name(Contact *c)
+{
+	if (c->company || !c->first || !c->last || !*c->first || !*c->last)
+		return g_markup_printf_escaped("<b>%s</b>", c->display);
+	const char *a = first_name_last ? c->last : c->first, *b = first_name_last ? c->first : c->last;
+	gboolean bold_a = (sort_by_first != 0) == (first_name_last == 0);
+	return bold_a ? g_markup_printf_escaped("<b>%s</b> %s", a, b) : g_markup_printf_escaped("%s <b>%s</b>", a, b);
+}
+
+static void row_title(PangoLayout *layout, gpointer c)
+{
+	g_autofree char *mk = row_name(c);
+	pango_layout_set_markup(layout, mk, -1);
+}
+
+static void row_fill(GtkWidget *row, gpointer item)
+{
+	Contact *c = item;
+	GtkWidget *ev = gtk_event_box_new();
+	GtkWidget *l = gtk_label_new(NULL);
+	g_autofree char *mk = row_name(c);
+	gtk_label_set_markup(GTK_LABEL(l), mk);
+	g_object_set_data(G_OBJECT(row), "g4-title", l);
+	gtk_label_set_xalign(GTK_LABEL(l), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_pack_start(GTK_BOX(box), l, TRUE, TRUE, 0);
+	if (c->company) {
+		GtkWidget *ic = gtk_image_new_from_icon_name("x-office-address-book-symbolic", GTK_ICON_SIZE_MENU);
+		gtk_style_context_add_class(gtk_widget_get_style_context(ic), "dim-label");
+		gtk_box_pack_end(GTK_BOX(box), ic, FALSE, FALSE, 0);
+	}
+	gtk_container_add(GTK_CONTAINER(ev), box);
+	gtk_container_add(GTK_CONTAINER(row), ev);
+	g_object_set_data(G_OBJECT(ev), "contact", c);
+	gtk_drag_source_set(ev, GDK_BUTTON1_MASK, drag_targets, 1, GDK_ACTION_COPY);
+	gtk_drag_source_set_icon_name(ev, "avatar-default");
+	g_signal_connect(ev, "drag-data-get", G_CALLBACK(people_row_drag), NULL);
+	g_signal_connect_swapped(ev, "button-press-event", G_CALLBACK(on_person_press), row);
+	gtk_widget_show_all(ev);
+}
+
+static guint is_company(gpointer c) { return ((Contact *)c)->company != 0; }
+
 void window_refresh(void)
 {
 	if (!main_window)
 		return;
 	filling = TRUE;
+	g4_rows_stop(&rows);
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(main_window));
 	gboolean keys = focus && gtk_widget_is_ancestor(focus, people);
 	GtkAdjustment *scroll = gtk_list_box_get_adjustment(GTK_LIST_BOX(people));
@@ -79,56 +131,19 @@ void window_refresh(void)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	const char *words = gtk_entry_get_text(GTK_ENTRY(search));
-	g_autoptr(GPtrArray) list = store_people(cur_book, cur_group, words);
-	GtkListBoxRow *sel = NULL;
-	for (guint i = 0; i < list->len; i++) {
-		Contact *c = list->pdata[i];
-		GtkWidget *row = gtk_list_box_row_new();
-		GtkWidget *ev = gtk_event_box_new();
-		GtkWidget *l = gtk_label_new(NULL);
-		/* The name, its sorting part in bold. */
-		g_autofree char *mk = NULL;
-		if (!c->company && c->first && c->last && *c->first && *c->last) {
-			const char *a = first_name_last ? c->last : c->first, *b = first_name_last ? c->first : c->last;
-			gboolean bold_a = (sort_by_first != 0) == (first_name_last == 0);
-			mk = bold_a ? g_markup_printf_escaped("<b>%s</b> %s", a, b) : g_markup_printf_escaped("%s <b>%s</b>", a, b);
-		} else {
-			mk = g_markup_printf_escaped("<b>%s</b>", c->display);
-		}
-		gtk_label_set_markup(GTK_LABEL(l), mk);
-		gtk_label_set_xalign(GTK_LABEL(l), 0);
-		gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
-		GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-		gtk_box_pack_start(GTK_BOX(box), l, TRUE, TRUE, 0);
-		if (c->company) {
-			GtkWidget *ic = gtk_image_new_from_icon_name("x-office-address-book-symbolic", GTK_ICON_SIZE_MENU);
-			gtk_style_context_add_class(gtk_widget_get_style_context(ic), "dim-label");
-			gtk_box_pack_end(GTK_BOX(box), ic, FALSE, FALSE, 0);
-		}
-		gtk_container_add(GTK_CONTAINER(ev), box);
-		gtk_container_add(GTK_CONTAINER(row), ev);
-		g_object_set_data(G_OBJECT(row), "contact", c);
-		g_object_set_data(G_OBJECT(ev), "contact", c);
-		gtk_drag_source_set(ev, GDK_BUTTON1_MASK, drag_targets, 1, GDK_ACTION_COPY);
-		gtk_drag_source_set_icon_name(ev, "avatar-default");
-		g_signal_connect(ev, "drag-data-get", G_CALLBACK(people_row_drag), NULL);
-		g_signal_connect_swapped(ev, "button-press-event", G_CALLBACK(on_person_press), row);
-		gtk_widget_show_all(row);
-		gtk_container_add(GTK_CONTAINER(people), row);
-		if (c == cur_person)
-			sel = GTK_LIST_BOX_ROW(row);
-	}
+	GPtrArray *list = store_people(cur_book, cur_group, words);
 	g_autofree char *n = g_strdup_printf(P_("%u card", "%u cards", list->len), list->len);
 	gtk_label_set_text(GTK_LABEL(count_label), n);
-	if (sel) {
-		gtk_list_box_select_row(GTK_LIST_BOX(people), sel);
-	} else if (list->len && !card_editing()) {
-		GtkListBoxRow *first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(people), 0);
-		gtk_list_box_select_row(GTK_LIST_BOX(people), first);
+	guint at_person = 0;
+	gboolean sel = cur_person && g_ptr_array_find(list, cur_person, &at_person);
+	if (!sel && list->len && !card_editing())
 		cur_person = list->pdata[0];
-	} else if (!list->len) {
+	else if (!list->len)
 		cur_person = NULL;
-	}
+	gboolean choose = sel || (list->len && !card_editing());
+	g4_rows_start(&rows, people, list, row_whose, row_fill, row_text, row_title, is_company);
+	if (choose)
+		gtk_list_box_select_row(GTK_LIST_BOX(people), gtk_list_box_get_row_at_index(GTK_LIST_BOX(people), (int)at_person));
 	/* The keyboard was in the list: the arrows go on from who's chosen. (They began at the top of the window again: the search.) */
 	GtkListBoxRow *chosen = gtk_list_box_get_selected_row(GTK_LIST_BOX(people));
 	if (keys && chosen) {
@@ -211,6 +226,8 @@ static int ask_about(GtkWidget *question, Contact **c)
 
 void window_forget(Contact *c, Book *b)
 {
+	if (c)
+		g4_rows_forget(&rows, c);
 	if (c && c == cur_person)
 		cur_person = NULL;
 	if (c && c == cur_group)
@@ -1034,6 +1051,7 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	if (sync_timer)
 		g_source_remove(sync_timer);
 	sync_timer = 0;
+	g4_rows_stop(&rows);
 	main_window = NULL;
 }
 
