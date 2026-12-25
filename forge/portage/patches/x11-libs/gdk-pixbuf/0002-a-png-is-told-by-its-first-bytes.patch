@@ -1,0 +1,28 @@
+G4 Linux: a PNG is told by its first bytes, without the list of all kinds of files (gdk-pixbuf 2.44.8)
+
+To know what a picture is, all rules of the desktop's list of kinds of files were gone through,
+for every icon a program loads. Nearly all are PNGs, and that list, too, tells a PNG by its first
+eight bytes. If these are there and the first chunk is a PNG's, it is one. An animated PNG, which
+the list tells apart, and everything else, go the old way.
+
+--- a/gdk-pixbuf/gdk-pixbuf-io.c
++++ b/gdk-pixbuf/gdk-pixbuf-io.c
+@@ -991,7 +991,17 @@
+         gint j;
+         gboolean uncertain;
+ 
+-        mime_type = g_content_type_guess (NULL, buffer, size, &uncertain);
++        /* Nearly every picture that a program loads as it starts is a PNG, an icon. Those are told by
++         * their first bytes, as the list of all kinds of files would, but without going through it.
++         * (An animated one, with "acTL" next, has a kind of its own there.) */
++        if (size >= 41 &&
++            memcmp (buffer, "\211PNG\r\n\032\n", 8) == 0 &&
++            memcmp (buffer + 12, "IHDR", 4) == 0 &&
++            memcmp (buffer + 37, "acTL", 4) != 0) {
++                mime_type = g_content_type_from_mime_type ("image/png");
++                uncertain = FALSE;
++        } else
++                mime_type = g_content_type_guess (NULL, buffer, size, &uncertain);
+         if ((uncertain || g_str_equal (mime_type, "text/plain") || g_str_equal (mime_type, "application/gzip")) && filename != NULL) {
+                 g_free (mime_type);
+                 mime_type = g_content_type_guess (filename, buffer, size, NULL);
