@@ -2,9 +2,8 @@ A web font restyles only the elements it is for (G4 Linux).
 When a web font arrived, failed or had kept its text waiting for too long, WebKit worked out the styles of the whole page again, laid it out and
 painted it, once for each font file. Now that's done for the elements whose font can have the face in it, found by the same steps by which a font is
 chosen, with their pseudo-elements and shadow trees. If the page's own font (the root element's) is concerned, it's the whole page as before, because
-lengths anywhere may be measured in it. Elements that hold a container query are restyled with all that's in them.
+lengths anywhere may be measured in it. A face whose rule was read again meanwhile, because another sheet came, counts as the same. Elements that hold a container query are restyled with all that's in them.
 WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
-
 --- a/Source/WebCore/css/CSSFontSelector.cpp
 +++ b/Source/WebCore/css/CSSFontSelector.cpp
 @@ -39,6 +39,7 @@
@@ -37,7 +36,7 @@ WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
  #include <wtf/Ref.h>
  #include <wtf/SetForScope.h>
  #include <wtf/text/AtomString.h>
-@@ -304,9 +315,107 @@ void CSSFontSelector::opportunisticallyStartFontDataURLLoading(const FontCascade
+@@ -304,9 +315,108 @@
          face->opportunisticallyStartFontDataURLLoading(trustedType);
  }
  
@@ -47,16 +46,16 @@ WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
 +
 +// Whether a font of this description may have the face in it, by the same steps as fontRangesForFamily().
 +bool CSSFontSelector::mayUseFace(const FontCascadeDescription& description, CSSFontFace& face)
- {
--    dispatchInvalidationCallbacks();
++{
 +    auto faceIsUsedFor = [&](const AtomString& family) {
 +        RefPtr segmentedFace = m_cssFontFaceSet->fontFace(description.fontSelectionRequest(), family);
 +        if (!segmentedFace)
 +            return false;
 +        if (face.status() == CSSFontFace::Status::Failure)
 +            return true; // (Faces that have failed aren't put into a new one of these.)
++        // Another style sheet can have given its rule a new face meanwhile.
 +        return segmentedFace->constituentFaces().containsIf([&](auto& constituent) {
-+            return constituent.ptr() == &face;
++            return constituent.ptr() == &face || (face.cssConnection() && constituent->cssConnection() == face.cssConnection());
 +        });
 +    };
 +    auto& standardFamily = m_fontFamilyNames.at(FamilyNamesIndex::StandardFamily);
@@ -132,7 +131,8 @@ WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
 +}
 +
 +void CSSFontSelector::fontLoaded(CSSFontFace& face)
-+{
+ {
+-    dispatchInvalidationCallbacks();
 +    RefPtr document = dynamicDowncast<Document>(m_context.get());
 +    if (!document || !invalidateOnlyWhatUsesFace(*document, face)) {
 +        dispatchInvalidationCallbacks();
@@ -149,7 +149,7 @@ WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
  void CSSFontSelector::fontModified()
 --- a/Source/WebCore/css/CSSFontSelector.h
 +++ b/Source/WebCore/css/CSSFontSelector.h
-@@ -105,6 +105,8 @@ private:
+@@ -105,6 +105,8 @@
      explicit CSSFontSelector(ScriptExecutionContext&);
  
      void dispatchInvalidationCallbacks();
