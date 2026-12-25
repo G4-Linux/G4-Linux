@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The menu bar asks iwd for the Wi-Fi's signal every few seconds. While iwd isn't there yet, asking mustn't
+# The menu bar asks iwd for the Wi-Fi's signal every half minute. While iwd isn't there yet, asking mustn't
 # start it (D-Bus would, ahead of its service and the firewall). When it has run for half a minute and is gone,
 # D-Bus may bring it back, a few times; one that ends as soon as it has started isn't started again and again.
-# About three minutes. The real g4-shell on a screen and a bus of its own, with a Wi-Fi card that is only a folder.
+# About four minutes: each part waits longer than the time between two questions. The real g4-shell on a screen
+# and a bus of its own, with a Wi-Fi card that is only a folder.
 #   scripts/tests/wifi-not-woken.sh G4-SHELL      (in the forge VM; a built g4-shell, an older one to see it fail)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); SHELL_BIN=$(readlink -f "$1") || exit 2
@@ -32,8 +33,8 @@ cat > "$T/session" <<'S'
 "$SHELL_BIN" > "$T/said" 2>&1 & shell=$!
 woken() { grep -c . "$T/woken"; }; . "$T/iwd-for"
 sleep 12; echo "before it was there: $(woken) times woken"
-iwd_for 0.2; sleep 20; echo "it came and ended at once: $(woken) times woken"
-: > "$T/woken"; iwd_for 31; for i in $(seq 15); do [ ! -s "$T/woken" ] || break; sleep 1; done
+iwd_for 0.2; sleep 40; echo "it came and ended at once: $(woken) times woken"
+: > "$T/woken"; iwd_for 31; for i in $(seq 40); do [ ! -s "$T/woken" ] || break; sleep 1; done
 sleep 12; echo "it had run for a while: $(woken) times woken in 12 seconds"
 touch "$T/comes"; : > "$T/woken"; for i in $(seq 40); do [ ! -s "$T/woken" ] || break; sleep 1; done
 sleep 40; echo "it was brought back and ended at once: $(woken) times woken"
