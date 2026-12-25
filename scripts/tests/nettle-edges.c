@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nettle-edges OLD.so NEW.so: the patched functions at every place in memory. Source, destination and key at every offset from 0 to 15,
+/* nettle-edges OLD.so NEW.so [N]: the patched functions at every place in memory. Source, destination and key at every offset from 0 to 15,
  * the context at both places that its alignment allows, in place, memxor3 overlapping as CBC uses it; and each of them once more right
  * before an inaccessible page and right after one, so that reading or writing a byte beyond either end stops the program. Bytes around the
- * destination must stay as they were. OLD, in ordinary memory, gives what is right.
+ * destination must stay as they were. N: only every Nth length, which is quicker. OLD, in ordinary memory, gives what is right.
  * Built with the disc's compiler: gcc -O2 -o nettle-edges scripts/tests/nettle-edges.c -ldl   (nettle's headers only for the sizes of its contexts) */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -96,13 +96,14 @@ static const char *names[] = { "ChaCha20-Poly1305", "GCM-AES128", "GCM-AES256", 
 
 int main(int c, char **v)
 {
-	if (c < 3) { fprintf(stderr, "nettle-edges OLD.so NEW.so\n"); return 2; }
+	if (c < 3) { fprintf(stderr, "nettle-edges OLD.so NEW.so [N]\n"); return 2; }
+	int step = c > 3 && atoi(v[3]) > 1 ? atoi(v[3]) : 1;
 	load(&L[0], v[1]); load(&L[1], v[2]); areas(); struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = stop; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
 	static uint8_t text[6 * PG + 64], aad[200], want[6 * PG + 64]; uint8_t key[32], non[12], wt[16], gt[16]; char what[300];
 	fill(text, sizeof text); fill(aad, sizeof aad); fill(key, 32); fill(non, 12);
 	for (int which = 0; which < 7; which++)
 		for (int dec = 0; dec < 1 + (which < 3); dec++)
-			for (int li = 0; li < (int)NLEN; li++) {
+			for (int li = 0; li < (int)NLEN; li += step) {
 				size_t n = len_(li), al = which < 3 ? (size_t)(rnd() % 3 == 0 ? 0 : rnd() % 200) : 0;
 				if (which >= 5 && (n & 15)) continue;
 				run(0, which, dec, ctxmem[0], key, non, aad, al, n, want, text, wt);
