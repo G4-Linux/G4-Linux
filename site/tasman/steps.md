@@ -18,7 +18,7 @@ By hand, with every update:
 
 {steps} steps forward in {updates} updates, since G4 Linux 27 came out on {since}. Everything an owner gets is here, however small.
 
-Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on.
+Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
 ## Update 9
 
@@ -31,6 +31,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Faster: **Browser:** Keeping a page's scripts for the next visit takes less work, above all when they're large. *Seen in an emulated Mac.*
 - Faster: **Disk:** While something large is being written, a program that needs a little waits 16 thousandths of a second on average, not 24, measured with an SSD.
 - Faster: **Notes:** A letter you type has only its line drawn again: with 200 lines, 17 to 30 thousandths of a second of processor time, not about 100.
+- Faster: **Browser:** Scripts take a shortcut: at its slower steps, the engine finds its place in a script with one subtraction, not three calls. *Seen in an emulated Mac.*
 - New: **Benchmark:** After each whole test, it asks whether you'd like to send the figures to G4 Linux, and can show you all that would go out.
 - New: **Benchmark:** A result also notes which update was installed, so you can tell later what was measured.
 - Fixed: **Browser:** WebP pictures with see-through parts no longer stay blank, or too dark, when they arrive slowly. *Seen in an emulated Mac.*
@@ -61,7 +62,9 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Faster: **Scrolling, with NVIDIA graphics:** The driver uses the same buffers again; with the step above, a whole window is drawn in 28 thousandths of a second, not 35.
 - Faster: **After a click or a key:** If there's work to do, the processor is at full speed after 0.15 seconds, not after about one second.
 - Faster: **Dock:** With the effects on, it sends the graphics chip less for each picture as it magnifies. *Seen in an emulated Mac.*
+- New: **Help Improve G4 Linux:** Its report names the Mac's screen, by type, size and resolution, without a serial number.
 - Fixed: **Help Improve G4 Linux:** Its report finds the fan controller, the temperature sensors and the keyboard light's controller, where it used to say that there were none.
+- Fixed: **Software Update:** If you've changed the encryption settings yourself, your files stay as they are, and no question is left over about them. *Seen in an emulated Mac.*
 - Safer: **Secure connections:** GnuTLS 3.8.14 mends three faults that could end a program when memory ran out; we don't know of any attack.
 
 **What it costs:** the new GnuTLS is stricter about certificates. Of 77 websites that we tried because this could concern them, one no longer opens. And where scrolling uses the same memory again, the screen's program keeps some 20 MB more of it.
@@ -101,11 +104,12 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 
 ## Update 3
 
+- New: **Help Improve G4 Linux:** If the menu bar and the Dock have stopped, its report says when and how.
 - Fixed: **Browser:** A right-click on a web page opens its menu, where it used to end the Browser, on every computer.
 - Fixed: **Menu bar and Dock:** They're always started again; after stopping several times in a row, they used to stay away until you logged in again.
 - Fixed: **Building your own programs:** `-static` works again, as the C library's static files are back.
 
-All three were found in reports sent with Help Improve G4 Linux. Thank you!
+All three faults were found in reports sent with Help Improve G4 Linux. Thank you!
 
 ## Update 2
 
@@ -131,4 +135,4 @@ All three were found in reports sent with Help Improve G4 Linux. Thank you!
 - Fixed: **Software Update:** No question is left over about settings files that G4 Linux looks after itself.
 - Fixed: **Software Update:** When it's done, it says 27, not 2027.
 - Fixed: **Wallpapers:** Tōtaranui and Tokangawhā are spelled as they should be, in Settings and in the Wallpaper menu.
-- Safer: **Help Improve G4 Linux:** It goes only to the address it was given; one typed with http could be sent on to another website, with the session's secret.
+- Safer: **Help Improve G4 Linux:** It talks only to the address it was given, and no longer lets a website send it on to another.
