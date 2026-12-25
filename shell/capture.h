@@ -868,14 +868,7 @@ static cairo_surface_t *with_shadow(cairo_surface_t *win, cairo_region_t *shape)
 	cairo_surface_flush(m);
 	guint32 *px = (guint32 *)cairo_image_surface_get_data(m);
 	int stride = cairo_image_surface_get_stride(m) / 4;
-	guint32 *tmp = g_new(guint32, MAX(W, H));
-	for (int pass = 0; pass < 3; pass++) {
-		for (int j = 0; j < H; j++)
-			blur_line(px + j * stride, tmp, W, 1, 7);
-		for (int i = 0; i < W; i++)
-			blur_line(px + i, tmp, H, stride, 7);
-	}
-	g_free(tmp);
+	frost_blur(px, stride, W, H, 0, 0, W, H, 7, px, stride);
 	/* Its brightness becomes the shadow's darkness (premultiplied black: only alpha). */
 	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
 	guint32 *o = (guint32 *)cairo_image_surface_get_data(out);

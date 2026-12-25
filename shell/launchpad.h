@@ -458,6 +458,26 @@ static void lp_paint_entry(cairo_t *cr, LpEntry *e, double x, double y, double a
 	cairo_mask_surface(cr, e->label, lx, ly);
 }
 
+/* Blur a line of n pixels, step apart, with a box r wide each side. (Not frost.h's:
+ * this one stops at the picture's edge in every pass, as Launchpad's background always has.) */
+static void blur_line(guint32 *px, guint32 *tmp, int n, int step, int r)
+{
+	guint sr = 0, sg = 0, sb = 0, count = 2 * r + 1;
+	for (int i = -r; i <= r; i++) {
+		guint32 c = px[CLAMP(i, 0, n - 1) * step];
+		sr += c >> 16 & 255; sg += c >> 8 & 255; sb += c & 255;
+	}
+	for (int i = 0; i < n; i++) {
+		tmp[i] = sr / count << 16 | sg / count << 8 | sb / count;
+		guint32 out = px[CLAMP(i - r, 0, n - 1) * step], in = px[CLAMP(i + r + 1, 0, n - 1) * step];
+		sr += (in >> 16 & 255) - (out >> 16 & 255);
+		sg += (in >> 8 & 255) - (out >> 8 & 255);
+		sb += (in & 255) - (out & 255);
+	}
+	for (int i = 0; i < n; i++)
+		px[i * step] = tmp[i];
+}
+
 /* The wallpaper blurred and dimmed, made at a quarter size (kept until it changes). */
 static void lp_make_small(void)
 {
