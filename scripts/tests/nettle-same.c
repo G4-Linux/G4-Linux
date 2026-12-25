@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* nettle-same OLD.so NEW.so [HOW MANY]: does nettle with our patch give what it gives without it? For every length and place that matters, ChaCha20 with a counter that overflows, Poly1305 with the numbers that carry furthest, memxor3 and CBC in place.
+/* nettle-same OLD.so NEW.so [HOW MANY]: does nettle with our patch give what it gives without it? For every length and place that matters, ChaCha20 with a counter that overflows, Poly1305 with the numbers that carry furthest, memxor3, CBC in place, and AES-GCM.
  * On the Mac, or with the disc's compiler and QEMU_CPU=7447a: gcc -O2 -o nettle-same scripts/tests/nettle-same.c -ldl */
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef struct { uint8_t b[4096] __attribute__((aligned(16))); } ctx;
+typedef struct { uint8_t b[8192] __attribute__((aligned(16))); } ctx;
 struct lib { void (*key)(void *, const uint8_t *), (*nonce)(void *, const uint8_t *), (*counter)(void *, const uint8_t *), (*crypt)(void *, size_t, uint8_t *, const uint8_t *), (*crypt32)(void *, size_t, uint8_t *, const uint8_t *);
 	void (*pkey)(void *, const uint8_t *), (*pnonce)(void *, const uint8_t *), (*pup)(void *, size_t, const uint8_t *), (*pdig)(void *, size_t, uint8_t *); void *(*xor3)(void *, const void *, const void *, size_t);
-	void (*akey)(void *, const uint8_t *), (*adec)(const void *, size_t, uint8_t *, const uint8_t *); void (*cbc)(const void *, void *, size_t, uint8_t *, size_t, uint8_t *, const uint8_t *); } L[2];
+	void (*akey)(void *, const uint8_t *), (*adec)(const void *, size_t, uint8_t *, const uint8_t *); void (*cbc)(const void *, void *, size_t, uint8_t *, size_t, uint8_t *, const uint8_t *);
+	void (*gkey)(void *, const uint8_t *), (*giv)(void *, size_t, const uint8_t *), (*gad)(void *, size_t, const uint8_t *), (*genc)(void *, size_t, uint8_t *, const uint8_t *), (*gdec)(void *, size_t, uint8_t *, const uint8_t *), (*gdig)(void *, size_t, uint8_t *); } L[2];
 static void *sym(void *h, const char *n) { void *p = dlsym(h, n); if (!p) { printf("no %s\n", n); exit(2); } return p; }
 static void load(struct lib *l, const char *f)
 {
@@ -17,6 +18,7 @@ static void load(struct lib *l, const char *f)
 	l->key = sym(h, "nettle_chacha_set_key"); l->nonce = sym(h, "nettle_chacha_set_nonce"); l->counter = sym(h, "nettle_chacha_set_counter"); l->crypt = sym(h, "nettle_chacha_crypt"); l->crypt32 = sym(h, "nettle_chacha_crypt32");
 	l->pkey = sym(h, "nettle_poly1305_aes_set_key"); l->pnonce = sym(h, "nettle_poly1305_aes_set_nonce"); l->pup = sym(h, "nettle_poly1305_aes_update"); l->pdig = sym(h, "nettle_poly1305_aes_digest"); l->xor3 = sym(h, "nettle_memxor3");
 	l->akey = sym(h, "nettle_aes128_set_decrypt_key"); l->adec = sym(h, "nettle_aes128_decrypt"); l->cbc = sym(h, "nettle_cbc_decrypt");
+	l->gkey = sym(h, "nettle_gcm_aes256_set_key"); l->giv = sym(h, "nettle_gcm_aes256_set_iv"); l->gad = sym(h, "nettle_gcm_aes256_update"); l->genc = sym(h, "nettle_gcm_aes256_encrypt"); l->gdec = sym(h, "nettle_gcm_aes256_decrypt"); l->gdig = sym(h, "nettle_gcm_aes256_digest");
 }
 static uint32_t s = 1; static uint32_t rnd(void) { s ^= s << 13; s ^= s >> 17; return s ^= s << 5; }
 static void fill(uint8_t *p, size_t n, int how) { for (size_t i = 0; i < n; i++) p[i] = how == 1 ? 255 : how == 2 ? 0 : how == 3 ? (rnd() & 1 ? 255 : rnd() & 1 ? 0 : 0xfb + rnd() % 5) : rnd() >> 11; }
@@ -45,6 +47,11 @@ int main(int c, char **v)
 		uint8_t key[16], iv[2][16]; fill(key, 16, 0); fill(iv[0], 16, 0); memcpy(iv[1], iv[0], 16); size_t len = (rnd() % 100) * 16, a = rnd() & 15; fill(in, 2000, 0);
 		for (int k = 0; k < 2; k++) { ctx x; memcpy(out[k], in, 2000); L[k].akey(&x, key); L[k].cbc(&x, (void *)L[k].adec, 16, iv[k], len, out[k] + a, out[k] + a); }
 		n++; if (memcmp(out[0], out[1], 2000) || memcmp(iv[0], iv[1], 16)) { if (bad++ < 20) printf("CBC differs: %zu bytes at %zu\n", len, a); }
+	}
+	for (long i = 0; i < many / 2; i++) {   /* AES-GCM, with its state at any place that 8 divides, and moved to another halfway */
+		uint8_t key[32], iv[20], dg[2][16]; fill(key, 32, rnd() % 4); fill(iv, 20, rnd() % 4); size_t len = rnd() % (rnd() & 3 ? 700 : 3000), ad = rnd() % (rnd() & 1 ? 20 : 600), a = rnd() & 15, d = rnd() & 1 ? rnd() & 15 : 0, cut = len ? rnd() % len & -16 : 0, il = rnd() & 3 ? 12 : 1 + rnd() % 20, p1 = rnd() & 8, p2 = rnd() & 8; int dec = rnd() & 1; fill(in, sizeof in, rnd() % 4); fill(in2, 600, 0); static ctx x, y;
+		for (int k = 0; k < 2; k++) { memset(out[k], 0x5a, sizeof out[k]); uint8_t *g = x.b + p1, *h = y.b + p2; L[k].gkey(g, key); L[k].giv(g, il, iv); L[k].gad(g, ad, in2); (dec ? L[k].gdec : L[k].genc)(g, cut, out[k] + d, in + a); memcpy(h, g, 8000); memset(g, 1, 8000); (dec ? L[k].gdec : L[k].genc)(h, len - cut, out[k] + d + cut, in + a + cut); L[k].gdig(h, 16, dg[k]); }
+		n++; if (memcmp(out[0], out[1], sizeof out[0]) || memcmp(dg[0], dg[1], 16)) { if (bad++ < 25) printf("AES-GCM differs: %zu bytes, %zu more, cut at %zu, places %zu and %zu: %s\n", len, ad, cut, a, d, memcmp(dg[0], dg[1], 16) ? "the sum" : "the text"); }
 	}
 	printf("%ld cases, %ld differ\n", n, bad); return bad != 0;
 }

@@ -3,7 +3,8 @@
 
 # G4 Linux revision of Gentoo's nettle-3.10.2, unchanged but for this note: linked with
 # G4 Linux's setting (forge/portage/env/bind-own-functions.conf), so that programs start faster (r1),
-# and with the patch in forge/portage/patches/dev-libs/nettle, ChaCha20-Poly1305 for the G4 (r2).
+# and with the patches in forge/portage/patches/dev-libs/nettle, by which a G4 does the ciphers
+# of the Browser's connections, ChaCha20-Poly1305 and AES-GCM, by AltiVec (r2).
 # The revision is so Software Update installs that build over the plain one. It's
 # the next one and no higher, so that Gentoo's own next version or revision, which may
 # mend a security hole, comes before it; the setting is for that too. Drop this ebuild then.
