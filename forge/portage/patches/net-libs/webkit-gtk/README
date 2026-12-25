@@ -217,6 +217,8 @@ Tools: overlay/.shchk/jsperf (not published).
              before it.
 0210         ours: a blur that is shared among several processors had strips that were a row too high. Power Macs with two
              processors only.
+0211         ours: SHA-1 takes whole blocks: hashing what the disk cache holds was a sixth of a photo page's instructions.
+             80.9 -> 23.9 instructions a byte; the same hashes, SHA1.h unchanged.
 0212         ours: an element with a filter that runs over several columns shows the pieces in all of them, with the filter.
              They were missing, or came without it, depending on what else had to be painted.
 

@@ -1,0 +1,196 @@
+SHA-1 takes whole blocks at a time (G4 Linux).
+The network process hashes every body that it stores in the disk cache, and hashes it again each time it
+reads it from there. The hash has to stay: it is how a file that was only half written, or damaged since,
+is noticed, it is the name of the body's file, and it is part of the format on the disk.
+But it went byte by byte through a buffer with a check on each byte, and asked in each of the 80 steps
+which quarter of them this is. On a page with photographs that was a sixth of all instructions that the
+Browser ran.
+Now whole blocks are read straight from the caller's bytes, the 80 steps are written out by the compiler,
+and only the last 16 words of the schedule are kept. On a G4 they all fit into registers.
+The hashes are the same, so the cache that is there stays good. SHA1.h is unchanged: only SHA1.cpp is
+compiled again, and only libjavascriptcoregtk changes. Plain C++, for every processor.
+
+Instructions for each byte (PowerPC, counted in the emulator, pieces of 64 bytes to 1 MB): 80.9 -> 23.9.
+
+Tested: with sha1-test.cpp (compiled with the engine's own command, run in the emulator), each hash
+checked against Python's hashlib: the examples of FIPS 180, a million times "a", all lengths from 0 to 300
+at 16 alignments and up to the last byte before a page that can't be read, all ways to cut 0 to 200 bytes
+in two, 4,000 random series of pieces, 1 MB, and 600 MB (more than 2^32 bits). 29,427 hashes, no
+difference. Of 13 versions with a change planted in them the test fails for 11; the other two compute the
+same as before.
+
+--- a/Source/WTF/wtf/SHA1.cpp
++++ b/Source/WTF/wtf/SHA1.cpp
+@@ -32,9 +32,12 @@
+ #include "config.h"
+ #include <wtf/SHA1.h>
+ 
++#include <bit>
+ #include <cstddef>
++#include <utility>
+ #include <wtf/Assertions.h>
+ #include <wtf/HexNumber.h>
++#include <wtf/StdLibExtras.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/WTFString.h>
+ 
+@@ -69,38 +72,66 @@
+ 
+ #else
+ 
+-// A straightforward SHA-1 implementation based on RFC 3174.
+-// http://www.ietf.org/rfc/rfc3174.txt
+-// The names of functions and variables (such as "a", "b", and "f") follow notations in RFC 3174.
++// SHA-1 as RFC 3174 describes it (http://www.ietf.org/rfc/rfc3174.txt), with its names: a to e, f, k and w.
++// The network cache hashes every body it stores or reads, so this is written for speed: whole blocks are
++// taken straight from the caller's bytes, the 80 steps are written out by the compiler, and w is kept as
++// the last 16 words (section 6.2 of the RFC), which a processor with enough registers never has to store.
+ 
+-static inline uint32_t f(int t, uint32_t b, uint32_t c, uint32_t d)
++template<unsigned t> static ALWAYS_INLINE uint32_t word(std::array<uint32_t, 16>& w)
+ {
+-    ASSERT(t >= 0 && t < 80);
+-    if (t < 20)
+-        return (b & c) | ((~b) & d);
+-    if (t < 40)
+-        return b ^ c ^ d;
+-    if (t < 60)
+-        return (b & c) | (b & d) | (c & d);
+-    return b ^ c ^ d;
++    if constexpr (t >= 16)
++        std::get<t % 16>(w) = std::rotl(std::get<(t - 3) % 16>(w) ^ std::get<(t - 8) % 16>(w) ^ std::get<(t - 14) % 16>(w) ^ std::get<t % 16>(w), 1);
++    return std::get<t % 16>(w);
+ }
+ 
+-static inline uint32_t k(int t)
++template<unsigned t> static ALWAYS_INLINE void step(uint32_t a, uint32_t& b, uint32_t c, uint32_t d, uint32_t& e, std::array<uint32_t, 16>& w)
+ {
+-    ASSERT(t >= 0 && t < 80);
+-    if (t < 20)
+-        return 0x5a827999;
+-    if (t < 40)
+-        return 0x6ed9eba1;
+-    if (t < 60)
+-        return 0x8f1bbcdc;
+-    return 0xca62c1d6;
++    e += word<t>(w) + std::rotl(a, 5);
++    if constexpr (t < 20)
++        e += (d ^ (b & (c ^ d))) + 0x5a827999;
++    else if constexpr (t < 40)
++        e += (b ^ c ^ d) + 0x6ed9eba1;
++    else if constexpr (t < 60) {
++        // The majority of b, c and d. The two parts never have a bit in common, so they can be added one by one.
++        e += (b & c) + 0x8f1bbcdc;
++        e += d & (b ^ c);
++    } else
++        e += (b ^ c ^ d) + 0xca62c1d6;
++    b = std::rotl(b, 30);
+ }
+ 
+-static inline uint32_t rotateLeft(int n, uint32_t x)
++// Five steps, after which a to e are in their old places again.
++template<unsigned t> static ALWAYS_INLINE void fiveSteps(uint32_t& a, uint32_t& b, uint32_t& c, uint32_t& d, uint32_t& e, std::array<uint32_t, 16>& w)
+ {
+-    ASSERT(n >= 0 && n < 32);
+-    return (x << n) | (x >> (32 - n));
++    step<t>(a, b, c, d, e, w);
++    step<t + 1>(e, a, b, c, d, w);
++    step<t + 2>(d, e, a, b, c, w);
++    step<t + 3>(c, d, e, a, b, w);
++    step<t + 4>(b, c, d, e, a, w);
++}
++
++static void hashBlocks(std::array<uint32_t, 5>& hash, std::span<const uint8_t> blocks)
++{
++    ASSERT(!(blocks.size() % 64));
++
++    for (; !blocks.empty(); blocks = blocks.subspan(64)) {
++        auto block = blocks.first<64>();
++        std::array<uint32_t, 16> w;
++        [&]<size_t... i>(std::index_sequence<i...>) ALWAYS_INLINE_LAMBDA {
++            ((std::get<i>(w) = static_cast<uint32_t>(block[i * 4]) << 24 | block[i * 4 + 1] << 16 | block[i * 4 + 2] << 8 | block[i * 4 + 3]), ...);
++        }(std::make_index_sequence<16>());
++
++        auto [a, b, c, d, e] = hash;
++        [&]<size_t... i>(std::index_sequence<i...>) ALWAYS_INLINE_LAMBDA {
++            (fiveSteps<i * 5>(a, b, c, d, e, w), ...);
++        }(std::make_index_sequence<16>());
++
++        hash[0] += a;
++        hash[1] += b;
++        hash[2] += c;
++        hash[3] += d;
++        hash[4] += e;
++    }
+ }
+ 
+ SHA1::SHA1()
+@@ -108,15 +139,25 @@
+     reset();
+ }
+ 
+-void SHA1::addBytes(std::span<const std::byte> input)
++void SHA1::addBytes(std::span<const std::byte> bytes)
+ {
+-    for (auto byte : input) {
+-        ASSERT(m_cursor < 64);
+-        m_buffer[m_cursor++] = std::to_integer<uint8_t>(byte);
+-        ++m_totalBytes;
+-        if (m_cursor == 64)
+-            processBlock();
++    auto input = byteCast<uint8_t>(bytes);
++    m_totalBytes += input.size();
++
++    if (m_cursor) {
++        auto part = input.first(std::min(input.size(), m_buffer.size() - m_cursor));
++        memcpySpan(std::span { m_buffer }.subspan(m_cursor), part);
++        m_cursor += part.size();
++        if (m_cursor < m_buffer.size())
++            return;
++        processBlock();
++        input = input.subspan(part.size());
+     }
++
++    auto rest = input.size() % m_buffer.size();
++    hashBlocks(m_hash, input.first(input.size() - rest));
++    memcpySpan(std::span { m_buffer }, input.last(rest));
++    m_cursor = rest;
+ }
+ 
+ void SHA1::computeHash(Digest& digest)
+@@ -162,34 +203,7 @@
+ void SHA1::processBlock()
+ {
+     ASSERT(m_cursor == 64);
+-
+-    std::array <uint32_t, 80> w { };
+-    for (int t = 0; t < 16; ++t)
+-        w[t] = (m_buffer[t * 4] << 24) | (m_buffer[t * 4 + 1] << 16) | (m_buffer[t * 4 + 2] << 8) | m_buffer[t * 4 + 3];
+-    for (int t = 16; t < 80; ++t)
+-        w[t] = rotateLeft(1, w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]);
+-
+-    uint32_t a = m_hash[0];
+-    uint32_t b = m_hash[1];
+-    uint32_t c = m_hash[2];
+-    uint32_t d = m_hash[3];
+-    uint32_t e = m_hash[4];
+-
+-    for (int t = 0; t < 80; ++t) {
+-        uint32_t temp = rotateLeft(5, a) + f(t, b, c, d) + e + w[t] + k(t);
+-        e = d;
+-        d = c;
+-        c = rotateLeft(30, b);
+-        b = a;
+-        a = temp;
+-    }
+-
+-    m_hash[0] += a;
+-    m_hash[1] += b;
+-    m_hash[2] += c;
+-    m_hash[3] += d;
+-    m_hash[4] += e;
+-
++    hashBlocks(m_hash, m_buffer);
+     m_cursor = 0;
+ }
+ 
