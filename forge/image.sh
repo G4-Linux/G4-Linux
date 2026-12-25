@@ -447,8 +447,10 @@ for f in glob.glob(pkgs + "/*/*/environment.bz2"):
     os.chown(f + ".new", st.st_uid, st.st_gid); os.chmod(f + ".new", st.st_mode & 0o7777); os.replace(f + ".new", f); n += 1
 if n: print(f"   the project's address of today in {n} packages' saved environments")
 PY
-# Never ship the forge's address book or machine identity.
+# Never ship the forge's address book or machine identity, or random numbers kept for the next
+# start (seedrng's): every Mac would begin with the same ones.
 sudo rm -f "$IMG/etc/resolv.conf" "$IMG/etc/machine-id" "$IMG/var/lib/dbus/machine-id"
+sudo rm -rf "$IMG/var/lib/seedrng"
 # Source tarballs: our own packages' (built for the image after the copy) land here.
 # Already compressed, they cost the disc every byte (51 MB on 2026.12.5's).
 sudo find "$IMG/var/cache/distfiles" -mindepth 1 -delete

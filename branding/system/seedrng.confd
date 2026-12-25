@@ -1,0 +1,9 @@
+# G4 Linux's settings for seedrng, which keeps random numbers from one start for the next.
+#
+# It runs before zram-init and dbus, the first that need random numbers: without the kept ones
+# they wait for the kernel to collect new ones, about 7 seconds on a G4.
+rc_before="zram-init dbus"
+
+# yes: the kept numbers are mixed in, but don't count. Set it before you copy this disk to
+# another Mac, or delete /var/lib/seedrng on the copy: two Macs must not begin with the same ones.
+# skip_credit=no

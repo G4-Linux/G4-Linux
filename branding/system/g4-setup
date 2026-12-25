@@ -377,6 +377,7 @@ settings() {
 		cat "$S/system/dhcpcd.conf" >> "$R/etc/dhcpcd.conf"
 	fi
 	put system/zram-init.conf /etc/conf.d/zram-init
+	put system/seedrng.confd /etc/conf.d/seedrng
 
 	# ---- Printing (CUPS) and finding printers (Avahi) ----
 	printing
