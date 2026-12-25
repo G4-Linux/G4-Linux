@@ -1,0 +1,107 @@
+Offsets in a long text are looked up without walking every line before them (G4 Linux).
+A text field's text is one text with a box for each line (and for each line break). For each key the editor asks many times whether
+a caret may stand at an offset (Position::upstream, Position::downstream, RenderText's containsOffset), and each time every box from the
+first one was made into an iterator, copied and compared, until the one with the offset came. At the end of 200 lines that's
+half of the page's work for a letter: 38 of 76 ms on a 1 GHz G4.
+Now the boxes that end before the offset are passed over in the layout's own list, without iterators, and the three functions look only
+from the first box that can hold the offset: one that ends at most one character before it (the offset behind a line break
+belongs to the line before as well). A walk also ends at the first box that begins behind the offset. The three functions' own
+tests are as they were. Text that's reordered (right-to-left) and SVG's are looked up as before.
+WEBKIT_DISABLE_FAST_TEXT_OFFSETS=1 turns it off. No structure changes its size: only Position.cpp, RenderText.cpp and
+InlineIteratorLogicalOrderTraversal.cpp use the new part of the header.
+WebKit's main branch still walks from the first box (looked at in December 2026).
+
+--- a/Source/WebCore/dom/Position.cpp
++++ b/Source/WebCore/dom/Position.cpp
+@@ -749,7 +749,7 @@
+             }
+ 
+             unsigned textOffset = currentPosition.offsetInLeafNode();
+-            for (auto box = firstTextBox; box;) {
++            for (auto box = InlineIterator::firstTextBoxReaching(firstTextBox, orderCache, textOffset); box && !InlineIterator::isPastOffset(box, orderCache, textOffset);) {
+                 if (textOffset > box->start() && textOffset <= box->end())
+                     return currentPosition;
+ 
+@@ -855,7 +855,7 @@
+             }
+ 
+             unsigned textOffset = currentPosition.offsetInLeafNode();
+-            for (auto box = firstTextBox; box;) {
++            for (auto box = InlineIterator::firstTextBoxReaching(firstTextBox, orderCache, textOffset); box && !InlineIterator::isPastOffset(box, orderCache, textOffset);) {
+                 if (!box->length() && textOffset == box->start())
+                     return currentPosition;
+ 
+--- a/Source/WebCore/layout/integration/inline/InlineIteratorLogicalOrderTraversal.cpp
++++ b/Source/WebCore/layout/integration/inline/InlineIteratorLogicalOrderTraversal.cpp
+@@ -92,6 +92,44 @@
+     return { };
+ }
+ 
++static NEVER_INLINE bool readLooksUpOffsetsInPlainBoxes()
++{
++    return !getenv("WEBKIT_DISABLE_FAST_TEXT_OFFSETS");
++}
++
++static bool looksUpOffsetsInPlainBoxes()
++{
++    static const bool looksUp = readLooksUpOffsetsInPlainBoxes();
++    return looksUp;
++}
++
++// Text that's reordered (right-to-left) comes from the cache, sorted, and SVG's text has boxes of the older kind: both
++// are walked from their first box, as before.
++TextBoxIterator firstTextBoxReaching(const TextBoxIterator& firstTextBox, const TextLogicalOrderCache& cache, unsigned offset)
++{
++    if (cache || !firstTextBox || !looksUpOffsetsInPlainBoxes())
++        return firstTextBox;
++
++    auto* firstBox = firstTextBox->inlineBox();
++    if (!firstBox)
++        return firstTextBox;
++
++    auto& content = firstTextBox->modernPath().inlineContent();
++    auto& layoutBox = firstBox->layoutBox();
++    auto boxes = content.displayContent().boxes.span();
++    for (size_t index = content.indexForBox(*firstBox); index < boxes.size(); ++index) {
++        auto& box = boxes[index];
++        if (&box.layoutBox() == &layoutBox && box.text().end() + 1 >= offset)
++            return textBoxFor(content, index);
++    }
++    return { };
++}
++
++bool isPastOffset(const TextBoxIterator& textBox, const TextLogicalOrderCache& cache, unsigned offset)
++{
++    return textBox->start() > offset && !cache && looksUpOffsetsInPlainBoxes() && textBox->inlineBox();
++}
++
+ static LineLogicalOrderCache makeLineLogicalOrderCache(const LineBoxIterator& lineBox)
+ {
+     auto cache = makeUnique<LineLogicalOrderCacheData>();
+--- a/Source/WebCore/layout/integration/inline/InlineIteratorLogicalOrderTraversal.h
++++ b/Source/WebCore/layout/integration/inline/InlineIteratorLogicalOrderTraversal.h
+@@ -43,6 +43,12 @@
+ std::pair<TextBoxIterator, TextLogicalOrderCache> firstTextBoxInLogicalOrderFor(const RenderText&);
+ TextBoxIterator nextTextBoxInLogicalOrder(const TextBoxIterator&, TextLogicalOrderCache&);
+ 
++// G4 Linux: for looking an offset up. The first text box whose end is at most one character before the offset, or none;
++// the boxes left out end earlier, so an offset can't be in them, at their end or behind the line break after them.
++TextBoxIterator firstTextBoxReaching(const TextBoxIterator& firstTextBox, const TextLogicalOrderCache&, unsigned offset);
++// Whether this text box and all after it begin behind the offset.
++bool isPastOffset(const TextBoxIterator&, const TextLogicalOrderCache&, unsigned offset);
++
+ struct LineLogicalOrderCacheData {
+     WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(LineLogicalOrderCacheData);
+ 
+--- a/Source/WebCore/rendering/RenderText.cpp
++++ b/Source/WebCore/rendering/RenderText.cpp
+@@ -2057,7 +2057,8 @@
+ enum class OffsetType { Character, Caret };
+ static bool containsOffset(const RenderText& text, unsigned offset, OffsetType type)
+ {
+-    for (auto [box, orderCache] = InlineIterator::firstTextBoxInLogicalOrderFor(text); box; box = InlineIterator::nextTextBoxInLogicalOrder(box, orderCache)) {
++    auto [firstTextBox, orderCache] = InlineIterator::firstTextBoxInLogicalOrderFor(text);
++    for (auto box = InlineIterator::firstTextBoxReaching(firstTextBox, orderCache, offset); box; box = InlineIterator::nextTextBoxInLogicalOrder(box, orderCache)) {
+         auto start = box->start();
+         if (offset < start)
+             return false;
