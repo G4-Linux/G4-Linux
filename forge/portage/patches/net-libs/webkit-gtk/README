@@ -263,6 +263,37 @@ With 0199 and 0200 as well (r436), emulated G4, every box against the same page 
 - Nine pages like real ones, looked at 99 times while they load, are scrolled and change width: 97 right, the same 2
   wrong as with r435. Seven long articles, 42 looks: 41 right, the same 1 wrong.
 
+Scrolling, typing, tested
+-------------------------
+r437 (0054 on by default, 0201 to 0213) with cairo-1.18.4-r2, emulated G4, scrollbars and pictures as on the Mac, one processor.
+"Painted afresh": the same place in the page painted as a whole, right after the picture of the window was taken.
+- Scrolling, the window after each step against the same painted afresh: a news page with fixed and sticky parts, a long
+  article, sticky bars in the middle of a page, sticky bars in boxes that scroll, a page header that a script resizes, 143 steps
+  each: 713 of 715 the same to the last pixel, two with a rounding (at most 3 of 255). 40 random pages, 480 steps: 460 the
+  same, 12 with a rounding, eight with at most 10 of 255 at blurred shadows and filters.
+- Late sheets, 304 cases, the window after each change against the same painted afresh: all 1,520 pictures the same; r436 126
+  not. The 79 random pages with late sheets on which something differs from r436, 301 pictures: r437 one not (two
+  pixels at the edge of a half-transparent letter, at most 2 of 255), r436 46.
+- Boxes that grow with their text or by a script (0201), 11 kinds, 66 steps: none wrong; r436 five.
+- Where a letter stands in a line (0202): 3,000 random texts, 6,220,000 answers, the same as with the long way. Seven mistakes
+  planted on purpose: each is noticed.
+- Pages that ended their process (0206, 0207): WebKit's page for each and 600 random sets of frames that a script changes: all
+  stay up; r436 ends on both of WebKit's.
+- WebKit's five pages for 0208 and 0209: all right; r436 four wrong. Our seven for 0212: all right; r436 six wrong.
+- The blur of 0210 with one processor and with twelve: the same in 143 of 143 pictures; r436 in none.
+- SHA-1 (0211): 29,427 hashes of all lengths and cuts, the same as with the old code.
+- Every element's box and styles against r436: the 304 cases of late sheets and 3,000 random pages with them: the
+  states differ in one case and on 13 pages at some step, always in which animation or transition runs at the moment of
+  looking, how far it is, or whether an imported sheet is there yet. r436 alone shows both kinds there when the page is
+  repeated, and with a running animation no two runs are alike.
+- JavaScriptCore with the JIT off against r435's: 2,420 regular-expression tests, 605 of es6 and 4,852 stress tests end the
+  same, but for two of the first, for which r435 ran out of time on a busy machine. Upstream's 67 newer tests with the JIT off,
+  on and early: as r435, 46 pass; the other 21 can't run here or fail with r435 too.
+- All of this ran without 0213. With it, and with the very libraries of the package: the news page's 143 steps, every picture
+  the same as before; what one engine puts into the disk cache the other finds there, in both directions (26 files, none
+  asked for again). 0213 itself was measured on a PowerBook, see its header.
+
+
 The Baseline JIT, tested
 ------------------------
 Whole pages (PowerBook G4, 7447A, 1 GHz; Speedometer's news, to-do, editor and charts pages in the

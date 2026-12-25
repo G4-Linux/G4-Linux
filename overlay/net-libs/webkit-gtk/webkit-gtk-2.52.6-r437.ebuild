@@ -11,7 +11,9 @@
 # of the script cache (0177), less work for what moves, scrolls or can't be seen (0052 to 0060), and 0186. r436 is r435 with 0197
 # (no styles for ::before and ::after that no rule gives any content), 0198 (a late style sheet with @supports or @keyframes
 # restyles what it is about, not the page), 0199 (text in an SVG drawing no longer empties the table of fonts)
-# and 0200 (the margin of a block in an inline box is neither lost nor counted twice). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# and 0200 (the margin of a block in an inline box is neither lost nor counted twice). r437 is r436 with 0201 to 0212: scrolling lays out
+# and paints less and its edges are right (that needs cairo-1.18.4-r2), a letter typed into a long text paints only what it changes, SHA-1
+# takes less work, and mends for frames, columns, tables of mails, positioned boxes, filters and blurs. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
@@ -81,7 +83,7 @@ RDEPEND="
 	media-libs/woff2
 	net-libs/libsoup:3.0[introspection?]
 	virtual/zlib:=
-	x11-libs/cairo[X?]
+	>=x11-libs/cairo-1.18.4-r2[X?]
 	x11-libs/gtk+:3[aqua?,introspection?,wayland?,X?]
 	x11-libs/libdrm
 	avif? ( media-libs/libavif:= )
