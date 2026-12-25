@@ -1,0 +1,106 @@
+fontconfig isn't asked the same thing twice (G4 Linux).
+
+The fonts of a page are kept by the whole description of a text, its language among it. So a page with texts in forty languages asked
+fontconfig forty times for the same family, size, weight and slant, two million instructions each time. Its answers are kept now, those
+that say there's no such family as well, until the fonts are cleared out. Every font still gets a pattern of its own.
+
+WEBKIT_ASK_FONTCONFIG_AGAIN=1 turns it off.
+
+--- a/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
++++ b/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
+@@ -41,7 +41,10 @@
+ #include <wtf/Assertions.h>
+ #include <wtf/HashFunctions.h>
+ #include <wtf/HashMap.h>
++#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/text/CString.h>
++#include <wtf/text/StringHash.h>
+ 
+ #if PLATFORM(GTK) || (PLATFORM(WPE) && ENABLE(WPE_PLATFORM))
+ #include "SystemSettings.h"
+@@ -139,9 +142,27 @@
+     return fontForPlatformData(alternateFontData);
+ }
+ 
++// What fontconfig answered, by all that it was asked: the family, slant and weight, the size, and the way fonts are drawn.
++// A page asks the same again for every language that it has a text in. No pattern means that there's no such family here.
++using FontQuestion = std::tuple<String, unsigned, unsigned, unsigned long>;
++static HashMap<FontQuestion, RefPtr<FcPattern>>& fontAnswers()
++{
++    ASSERT(isMainThread());
++    static NeverDestroyed<HashMap<FontQuestion, RefPtr<FcPattern>>> answers;
++    return answers;
++}
++
++static bool shouldKeepFontAnswers()
++{
++    static const bool askAgain = getenv("WEBKIT_ASK_FONTCONFIG_AGAIN");
++    return !askAgain && isMainThread();
++}
++
+ void FontCache::platformPurgeInactiveFontData()
+ {
+     m_fontSetCache.clear();
++    if (isMainThread())
++        fontAnswers().clear();
+ }
+ 
+ static Vector<String> patternToFamilies(FcPattern& pattern)
+@@ -364,22 +385,19 @@
+         || equalLettersIgnoringASCIICase(familyNameString, "cursive"_s);
+ }
+ 
+-std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
++// The font that fontconfig has for a family, or null if it has none of that name.
++static RefPtr<FcPattern> matchFontFamily(const String& familyNameString, const FontDescription& fontDescription)
+ {
+-    // The CSS font matching algorithm (http://www.w3.org/TR/css3-fonts/#font-matching-algorithm)
+-    // says that we must find an exact match for font family, slant (italic or oblique can be used)
+-    // and font weight (we only match bold/non-bold here).
+     RefPtr<FcPattern> pattern = adoptRef(FcPatternCreate());
+     // Never choose unscalable fonts, as they pixelate when displayed at different sizes.
+     FcPatternAddBool(pattern.get(), FC_SCALABLE, FcTrue);
+ #if ENABLE(VARIATION_FONTS)
+     FcPatternAddBool(pattern.get(), FC_VARIABLE, FcDontCare);
+ #endif
+-    String familyNameString(getFamilyNameStringFromFamily(family));
+     if (!FcPatternAddString(pattern.get(), FC_FAMILY, reinterpret_cast<const FcChar8*>(familyNameString.utf8().data())))
+         return nullptr;
+ 
+-    if (!configurePatternForFontDescription(pattern.get(), fontDescription))
++    if (!FontCache::configurePatternForFontDescription(pattern.get(), fontDescription))
+         return nullptr;
+ 
+     // We do not normally allow fontconfig to substitute one font family for another, since this
+@@ -436,6 +454,30 @@
+     if (!matchedFontFamily)
+         return nullptr;
+ 
++    return resultPattern;
++}
++
++std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
++{
++    // The CSS font matching algorithm (http://www.w3.org/TR/css3-fonts/#font-matching-algorithm)
++    // says that we must find an exact match for font family, slant (italic or oblique can be used)
++    // and font weight (we only match bold/non-bold here).
++    String familyNameString(getFamilyNameStringFromFamily(family));
++    RefPtr<FcPattern> resultPattern;
++    if (shouldKeepFontAnswers() && !familyNameString.isNull()) {
++        FontQuestion question { familyNameString, fontWeightToFontconfigWeight(fontDescription.weight()) * 2 + !!fontDescription.fontStyleSlope(), std::bit_cast<unsigned>(fontDescription.computedSize()), cairo_font_options_hash(getDefaultCairoFontOptions()) };
++        auto addResult = fontAnswers().ensure(question, [&] {
++            return matchFontFamily(familyNameString, fontDescription);
++        });
++        // The font gets a pattern of its own, since its features and variations are added below.
++        if (addResult.iterator->value)
++            resultPattern = adoptRef(FcPatternDuplicate(addResult.iterator->value.get()));
++    } else
++        resultPattern = matchFontFamily(familyNameString, fontDescription);
++
++    if (!resultPattern)
++        return nullptr;
++
+     bool fixedWidth, syntheticBold, syntheticOblique;
+     getFontPropertiesFromPattern(resultPattern.get(), fontDescription, options, fixedWidth, syntheticBold, syntheticOblique);
+ 

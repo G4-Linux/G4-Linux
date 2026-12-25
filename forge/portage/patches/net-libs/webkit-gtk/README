@@ -260,6 +260,8 @@ Tools: overlay/.shchk/jsperf (not published).
              WEBKIT_DISABLE_FAST_CONTENT_RULES=1 turns it off.
 0235         ours: letters that are a cluster of their own whatever follows them (Latin, Cyrillic, kana, ideographs) don't go through ICU where a
              text is split by font. WEBKIT_ASK_ICU_FOR_CLUSTERS=1 turns it off.
+0236         ours: fontconfig's answers are kept (family, size, weight, slant), so a page with texts in many languages doesn't ask the same again.
+             WEBKIT_ASK_FONTCONFIG_AGAIN=1 turns it off.
 0239         ours: the engine's processes look into the libraries with the most names first when they start (WEBKIT_FIRST_LIBRARIES, from the
              ebuild's files/first-libraries), and the library finds its own functions itself.
 
