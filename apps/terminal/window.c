@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Terminal's windows and tabs. */
+#define _GNU_SOURCE             /* ptsname_r */
 #include "terminal.h"
 
+#include <fcntl.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,11 +28,21 @@
 
 typedef struct Win Win;
 
+/* A command that waits for its tab's first picture. */
+typedef struct {
+	char **argv, **env, *dir;
+	GSpawnFlags flags;
+	int line;                       /* the command's end of the terminal line, held open */
+} Start;
+
 typedef struct {
 	Win *w;
 	GtkWidget *page, *label;
 	VteTerminal *vt;
 	GPid pid;
+	Start *start;                   /* until it has been started */
+	guint start_id;
+	gboolean drawn;
 	gint64 started;
 	gboolean hold, exited;
 	char *title;                    /* --title */
@@ -65,6 +78,7 @@ static VteRegex *url_regex;
 
 static void tab_refresh(Tab *t);
 static void tab_close(Tab *t, gboolean ask);
+static void tab_drawn(Tab *t);
 static void win_close(Win *w, gboolean ask);
 static void win_title(Win *w);
 static Tab *tab_new(Win *w, const Spec *s, const char *cwd, char **env, Tab *from);
@@ -186,6 +200,8 @@ static char *win_busy(Win *w)
 /* The working directory of the tab's shell, for a new tab beside it. */
 static char *tab_cwd(Tab *t)
 {
+	if (t && t->start)
+		return g_strdup(t->start->dir);
 	if (!t || t->exited || t->pid <= 0)
 		return NULL;
 	char path[64];
@@ -449,6 +465,8 @@ static void on_bell(VteTerminal *vt, Tab *t)
 static gboolean on_draw_after(GtkWidget *wd, cairo_t *cr, Tab *t)
 {
 	(void)wd;
+	if (!t->drawn)
+		tab_drawn(t);
 	if (t->flashing) {
 		const GdkRGBA *c = &t->profile->fg;
 		cairo_set_source_rgba(cr, c->red, c->green, c->blue, .22);
@@ -754,6 +772,95 @@ static void on_spawned(VteTerminal *vt, GPid pid, GError *err, gpointer data)
 	g_free(what);
 }
 
+/* ---- Starting a tab's command ----
+ *
+ * Only once the tab has been drawn. A shell that starts (its files, the greeting) keeps a
+ * G4's one processor busy for more than half a second, and the window came up only then. */
+
+#define START_AT_LAST 1000      /* ms: for a tab that isn't drawn (behind another one, in the Dock) */
+#define START_DRAWN 10          /* ms after its first picture (by a timer: with another tab printing on and on, an
+                                 * idle function's turn would never come) */
+
+typedef struct {
+	GWeakRef vt;
+	char *what;
+	int line;
+} Started;
+
+static void reaped(GPid pid, int status, gpointer data)
+{
+	(void)status; (void)data;
+	g_spawn_close_pid(pid);
+}
+
+static void on_started(GObject *pty, GAsyncResult *res, gpointer data)
+{
+	Started *s = data;
+	GPid pid = -1;
+	GError *err = NULL;
+	vte_pty_spawn_finish(VTE_PTY(pty), res, &pid, &err);
+	VteTerminal *vt = g_weak_ref_get(&s->vt);
+	if (vt && g_object_get_data(G_OBJECT(vt), "term-tab")) {
+		if (!err)
+			vte_terminal_watch_child(vt, pid);
+		on_spawned(vt, pid, err, g_steal_pointer(&s->what));
+	} else if (pid > 0) {
+		/* Its tab was closed in the meantime. (It leads a session of its own.) */
+		kill(-pid, SIGHUP);
+		kill(pid, SIGHUP);
+		g_child_watch_add(pid, reaped, NULL);
+	}
+	/* Only now: a command that had ended already, with nobody else at that end, would have
+	 * the terminal hang up before anyone watched for its end, and the tab would stay. If it
+	 * couldn't be started, the terminal hangs up now. */
+	if (s->line >= 0)
+		close(s->line);
+	g_clear_object(&vt);
+	g_clear_error(&err);
+	g_weak_ref_clear(&s->vt);
+	g_free(s->what);
+	g_free(s);
+}
+
+static void start_free(Start *st)
+{
+	if (!st)
+		return;
+	if (st->line >= 0)
+		close(st->line);
+	g_strfreev(st->argv);
+	g_strfreev(st->env);
+	g_free(st->dir);
+	g_free(st);
+}
+
+static gboolean tab_start(gpointer data)
+{
+	Tab *t = data;
+	Start *st = g_steal_pointer(&t->start);
+	t->start_id = 0;
+	Started *s = g_new0(Started, 1);
+	g_weak_ref_init(&s->vt, t->vt);
+	s->what = g_strdup(st->argv[0]);
+	s->line = st->line;
+	st->line = -1;
+	t->started = g_get_monotonic_time();
+	vte_pty_spawn_async(vte_terminal_get_pty(t->vt), st->dir, st->argv, st->env, st->flags, NULL, NULL, NULL, -1, NULL,
+			    on_started, s);
+	start_free(st);
+	return G_SOURCE_REMOVE;
+}
+
+/* The tab's first picture is being drawn: its command comes next. */
+static void tab_drawn(Tab *t)
+{
+	t->drawn = TRUE;
+	if (!t->start)
+		return;
+	g_source_remove(t->start_id);
+	t->start_id = g_timeout_add(START_DRAWN, tab_start, t);
+}
+
 static void tab_spawn(Tab *t, char **argv, const char *dir, char **env)
 {
 	g_autofree char *shell = NULL, *login = NULL;
@@ -774,9 +881,26 @@ static void tab_spawn(Tab *t, char **argv, const char *dir, char **env)
 	g_auto(GStrv) envv = child_env(env);
 	g_free(t->cmd);
 	t->cmd = g_path_get_basename(argv[0]);
-	t->started = g_get_monotonic_time();
-	vte_terminal_spawn_async(t->vt, VTE_PTY_DEFAULT, dir, argv, envv, flags, NULL, NULL, NULL, -1, NULL,
-				 on_spawned, g_strdup(argv[0]));
+
+	/* The keyboard reaches the terminal from now on, so letters typed before the command
+	 * reads them wait for it. The command itself starts after the tab's first picture. */
+	GError *err = NULL;
+	VtePty *pty = vte_terminal_pty_new_sync(t->vt, VTE_PTY_DEFAULT, NULL, &err);
+	if (!pty) {
+		on_spawned(t->vt, -1, err, g_strdup(argv[0]));
+		g_clear_error(&err);
+		return;
+	}
+	Start *st = t->start = g_new0(Start, 1);
+	char line[64];
+	st->line = ptsname_r(vte_pty_get_fd(pty), line, sizeof line) ? -1 : open(line, O_RDWR | O_NOCTTY | O_CLOEXEC);
+	vte_terminal_set_pty(t->vt, pty);
+	g_object_unref(pty);
+	st->argv = g_strdupv(argv);
+	st->env = g_steal_pointer(&envv);
+	st->dir = g_strdup(dir);
+	st->flags = flags;
+	t->start_id = g_timeout_add(START_AT_LAST, tab_start, t);
 }
 
 /* Where a tab starts: --working-directory; for a command, where g4-terminal was run
@@ -814,6 +938,9 @@ static void tab_free(Tab *t)
 		g_source_remove(t->refresh_id);
 	if (t->close_id)
 		g_source_remove(t->close_id);
+	if (t->start_id)
+		g_source_remove(t->start_id);
+	start_free(t->start);
 	if (t->menu)
 		gtk_widget_destroy(t->menu);
 	g_free(t->menu_url);
