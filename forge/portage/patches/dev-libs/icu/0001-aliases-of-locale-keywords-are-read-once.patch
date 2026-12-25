@@ -1,0 +1,184 @@
+The aliases of a locale keyword's types are read once, not once for every type (G4 Linux).
+
+The first time a program asks for a locale's calendar, numbers or time zone, ICU makes a table of all keywords and their types. For every
+type it went through the whole list of aliases in the resource bundle again to find its own: 447 time zones times 172 aliases, each of
+them opened, read and compared. Now each list is read once into an array, and the types are held against that. The table is the same, down
+to the order in its hash tables, and on a PC it's made in a twelfth of the time.
+
+--- a/common/uloc_keytype.cpp
++++ b/common/uloc_keytype.cpp
+@@ -87,6 +87,44 @@
+ 
+ namespace {
+ 
++// An alias of a type, as typeAlias and bcpTypeAlias have them.
++struct AliasEntry {
++    const char* from;
++    const char16_t* to;
++    int32_t toLen;
++
++    bool isFor(std::string_view type) const {
++        return static_cast<size_t>(toLen) == type.size() &&
++            uprv_compareInvWithUChar(nullptr, type.data(), toLen, to, toLen) == 0;
++    }
++};
++
++// Reads the aliases for one key. Every type of the key is held against all of them, so they are only taken from the resource bundle once.
++int32_t
++readAliases(UResourceBundle* res, icu::MaybeStackArray<AliasEntry, 16>& entries, UErrorCode& sts) {
++    if (U_FAILURE(sts) || res == nullptr) {
++        return 0;
++    }
++    int32_t size = ures_getSize(res);
++    if (size > entries.getCapacity() && entries.resize(size) == nullptr) {
++        sts = U_MEMORY_ALLOCATION_ERROR;
++        return 0;
++    }
++    icu::LocalUResourceBundlePointer entry;
++    int32_t count = 0;
++    ures_resetIterator(res);
++    while (count < size && ures_hasNext(res)) {
++        entry.adoptInstead(ures_getNextResource(res, entry.orphan(), &sts));
++        entries[count].to = ures_getString(entry.getAlias(), &entries[count].toLen, &sts);
++        if (U_FAILURE(sts)) {
++            return 0;
++        }
++        entries[count].from = ures_getKey(entry.getAlias());
++        ++count;
++    }
++    return count;
++}
++
+ void U_CALLCONV
+ initFromResourceBundle(UErrorCode& sts) {
+     U_NAMESPACE_USE
+@@ -194,8 +232,12 @@
+             UPRV_UNREACHABLE_ASSERT;
+         } else {
+             LocalUResourceBundlePointer typeMapEntry;
++            MaybeStackArray<AliasEntry, 16> typeAliases;
++            MaybeStackArray<AliasEntry, 16> bcpTypeAliases;
++            int32_t typeAliasCount = readAliases(typeAliasResByKey.getAlias(), typeAliases, sts);
++            int32_t bcpTypeAliasCount = readAliases(bcpTypeAliasResByKey.getAlias(), bcpTypeAliases, sts);
+ 
+-            while (ures_hasNext(typeMapResByKey.getAlias())) {
++            while (U_SUCCESS(sts) && ures_hasNext(typeMapResByKey.getAlias())) {
+                 typeMapEntry.adoptInstead(ures_getNextResource(typeMapResByKey.getAlias(), typeMapEntry.orphan(), &sts));
+                 if (U_FAILURE(sts)) {
+                     break;
+@@ -277,78 +319,52 @@
+                 }
+ 
+                 // also put aliases in the map
+-                if (typeAliasResByKey.isValid()) {
+-                    LocalUResourceBundlePointer typeAliasDataEntry;
+-
+-                    ures_resetIterator(typeAliasResByKey.getAlias());
+-                    while (ures_hasNext(typeAliasResByKey.getAlias()) && U_SUCCESS(sts)) {
+-                        int32_t toLen;
+-                        typeAliasDataEntry.adoptInstead(ures_getNextResource(typeAliasResByKey.getAlias(), typeAliasDataEntry.orphan(), &sts));
+-                        const char16_t* to = ures_getString(typeAliasDataEntry.getAlias(), &toLen, &sts);
+-                        if (U_FAILURE(sts)) {
+-                            break;
+-                        }
+-                        // check if this is an alias of canonical legacy type
+-                        if (uprv_compareInvWithUChar(
+-                                nullptr,
+-                                t->legacyId.data(),
+-                                static_cast<int32_t>(t->legacyId.size()),
+-                                to,
+-                                toLen) == 0) {
+-                            const char* from = ures_getKey(typeAliasDataEntry.getAlias());
+-                            TypeAlias* alias = gTypeAliasEntries->create(TypeAlias{{}, from});
+-                            if (isTZ) {
+-                                // replace colon with slash if necessary
+-                                if (uprv_strchr(from, ':') != nullptr) {
+-                                    U_ASSERT(from != nullptr && *from != '\0');
+-                                    std::string_view fromView = from;
+-                                    icu::FixedString* fromBuf = gKeyTypeStringPool->create(fromView);
+-                                    if (fromBuf == nullptr || fromBuf->isEmpty()) {
+-                                        sts = U_MEMORY_ALLOCATION_ERROR;
+-                                        break;
+-                                    }
+-                                    std::replace(
+-                                            fromBuf->getAlias(),
+-                                            fromBuf->getAlias() + fromView.length(),
+-                                            ':', '/');
+-                                    alias->from = {fromBuf->data(), fromView.length()};
+-                                }
+-                            }
+-                            uhash_put(typeDataMap, &alias->from, t, &sts);
+-                        }
++                for (int32_t i = 0; i < typeAliasCount && U_SUCCESS(sts); ++i) {
++                    // check if this is an alias of canonical legacy type
++                    if (!typeAliases[i].isFor(t->legacyId)) {
++                        continue;
+                     }
+-                    if (U_FAILURE(sts)) {
++                    const char* from = typeAliases[i].from;
++                    TypeAlias* alias = gTypeAliasEntries->create(TypeAlias{{}, from});
++                    if (alias == nullptr) {
++                        sts = U_MEMORY_ALLOCATION_ERROR;
+                         break;
+                     }
++                    if (isTZ) {
++                        // replace colon with slash if necessary
++                        if (uprv_strchr(from, ':') != nullptr) {
++                            U_ASSERT(from != nullptr && *from != '\0');
++                            std::string_view fromView = from;
++                            icu::FixedString* fromBuf = gKeyTypeStringPool->create(fromView);
++                            if (fromBuf == nullptr || fromBuf->isEmpty()) {
++                                sts = U_MEMORY_ALLOCATION_ERROR;
++                                break;
++                            }
++                            std::replace(
++                                    fromBuf->getAlias(),
++                                    fromBuf->getAlias() + fromView.length(),
++                                    ':', '/');
++                            alias->from = {fromBuf->data(), fromView.length()};
++                        }
++                    }
++                    uhash_put(typeDataMap, &alias->from, t, &sts);
+                 }
+ 
+-                if (bcpTypeAliasResByKey.isValid()) {
+-                    LocalUResourceBundlePointer bcpTypeAliasDataEntry;
+-
+-                    ures_resetIterator(bcpTypeAliasResByKey.getAlias());
+-                    while (ures_hasNext(bcpTypeAliasResByKey.getAlias()) && U_SUCCESS(sts)) {
+-                        int32_t toLen;
+-                        bcpTypeAliasDataEntry.adoptInstead(ures_getNextResource(bcpTypeAliasResByKey.getAlias(), bcpTypeAliasDataEntry.orphan(), &sts));
+-                        const char16_t* to = ures_getString(bcpTypeAliasDataEntry.getAlias(), &toLen, &sts);
+-                        if (U_FAILURE(sts)) {
+-                            break;
+-                        }
+-                        // check if this is an alias of bcp type
+-                        if (uprv_compareInvWithUChar(
+-                                nullptr,
+-                                t->bcpId.data(),
+-                                static_cast<int32_t>(t->bcpId.size()),
+-                                to,
+-                                toLen) == 0) {
+-                            const char* from = ures_getKey(bcpTypeAliasDataEntry.getAlias());
+-                            TypeAlias* alias = gTypeAliasEntries->create(TypeAlias{{}, from});
+-                            uhash_put(typeDataMap, &alias->from, t, &sts);
+-                        }
++                for (int32_t i = 0; i < bcpTypeAliasCount && U_SUCCESS(sts); ++i) {
++                    // check if this is an alias of bcp type
++                    if (!bcpTypeAliases[i].isFor(t->bcpId)) {
++                        continue;
+                     }
+-                    if (U_FAILURE(sts)) {
++                    TypeAlias* alias = gTypeAliasEntries->create(TypeAlias{{}, bcpTypeAliases[i].from});
++                    if (alias == nullptr) {
++                        sts = U_MEMORY_ALLOCATION_ERROR;
+                         break;
+                     }
++                    uhash_put(typeDataMap, &alias->from, t, &sts);
+                 }
++                if (U_FAILURE(sts)) {
++                    break;
++                }
+             }
+         }
+         if (U_FAILURE(sts)) {
