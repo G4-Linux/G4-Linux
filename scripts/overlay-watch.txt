@@ -28,6 +28,7 @@ x11-drivers/xf86-video-nouveau | 1.0.18 | 1e62c72e231b7b17 |  | nothing in it th
 x11-drivers/xf86-video-r128 | 6.13.0 | 2ab1308344217b3a |  | nothing in it that ours lacks
 x11-libs/cairo | 1.18.4-r1 | 643562642399be79 | 1.18.6 bug:617474 again:2027-01-08 | 1.18.6's safety fixes are in files/; it also rounds rectangles in another way, so pictures have to be compared first; the bug is from 2017, and cairo has no fix for it; on the day: has cairo taken any of the fixes for fonts and gradients that were open on 25 December 2026, or for pictures inside PDFs, which its newest source has and no release? And does record_source() in cairo-xlib-source.c clear the pixmap that it plays a recording into? It didn't on that day; no program here gets there
 x11-libs/goffice | 0.10.61-r1 | beea6ed00c2b320c | 0.10.62 | 0.10.62 is for testing only; with the next build of Gnumeric
+x11-libs/libX11 | 1.8.14 | c6e5aff36ebd46bd |  | nothing in it that ours lacks
 x11-libs/vte | 0.84.1 | 5cb1bf81060893e5 | 0.84.3 | r2 has 0.84.3's four mends for this part: tabs in a window made narrower than them, the scroll bar's place when a terminal is shown, a division by zero in how much text to take at a time (it gave infinity, no crash), and a row number in its own type; the rest of 0.84.3 is for GTK 4, vte.sh and the example program
 x11-libs/wxGTK | 3.2.8.1-r2 | 0b20284c8a5a3244 |  | nothing in it that ours lacks
 x11-wm/windowmaker | 0.96.0-r1 | 6a67de455124ccf3 |  | nothing in it that ours lacks

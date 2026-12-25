@@ -10,7 +10,8 @@ or for those named, and says whether they are linked so there already. In the fo
 import collections, glob, os, re, struct, subprocess, sys
 
 # names that others have too, where it makes no difference whose is used
-SAME = {"locale_charset": "gnulib's, in wget and idn2 too: the same instructions in all three, and it keeps nothing"}
+SAME = {"locale_charset": "gnulib's, in wget and idn2 too: the same instructions in all three, and it keeps nothing",
+        "XParseGeometry": "libX11's, and freeglut's copy of it (its check doesn't find X's): the same code in 3.8.0 and libX11 1.8.14, word for word (624), and it keeps nothing"}
 # C++'s inline functions: every file that uses one has a copy, all the same (but new and delete are there to be replaced)
 INLINE = re.compile(r"_Z(?!n[wa]|d[la])")
 FORGE = os.path.dirname(os.path.realpath(__file__)) + "/../../forge/portage/"
