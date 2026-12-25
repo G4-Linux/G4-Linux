@@ -5,6 +5,7 @@
  * network until Load Remote Content for that message; pictures sent inside it (cid:)
  * shown; links open in the browser, never in the message. */
 #include "web.h"
+#include "g4pages.h"
 #include <gmodule.h>
 #include <string.h>
 #include <webkit2/webkit2.h>
@@ -107,6 +108,15 @@ static gboolean on_context_menu(WebKitWebView *w, WebKitContextMenu *m, GdkEvent
 	return webkit_context_menu_get_n_items(m) == 0;
 }
 
+/* The process that shows letters has ended (a crash, or the kernel needed its memory): the
+ * letter's text is shown instead of an empty view. The next letter starts a new one. */
+static void on_ended(WebKitWebView *v, WebKitWebProcessTerminationReason why, MailWeb *w)
+{
+	(void)v;
+	if (why != WEBKIT_WEB_PROCESS_TERMINATED_BY_API && w->html)
+		w->hooks.fallback(w->viewer);
+}
+
 static MailWeb *create(GtkStack *stack, const MailWebHooks *hooks, gpointer viewer)
 {
 	MailWeb *w = g_new0(MailWeb, 1);
@@ -123,6 +133,7 @@ static MailWeb *create(GtkStack *stack, const MailWebHooks *hooks, gpointer view
 	g_free(bw);
 	webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
 	webkit_web_context_register_uri_scheme(ctx, "cid", on_cid, w, NULL);
+	g4_pages_go_first(ctx);
 	w->ucm = webkit_user_content_manager_new();
 	w->web = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", ctx, "user-content-manager", w->ucm, NULL));
 	g_object_unref(ctx);
@@ -141,6 +152,7 @@ static MailWeb *create(GtkStack *stack, const MailWebHooks *hooks, gpointer view
 	webkit_settings_set_hardware_acceleration_policy(s, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
 	webkit_settings_set_default_font_family(s, "Inter");
 	webkit_settings_set_default_font_size(s, 14);
+	g_signal_connect(w->web, "web-process-terminated", G_CALLBACK(on_ended), w);
 	g_signal_connect(w->web, "decide-policy", G_CALLBACK(on_decide), w);
 	g_signal_connect(w->web, "context-menu", G_CALLBACK(on_context_menu), w);
 	gtk_stack_add_named(stack, GTK_WIDGET(w->web), "html");

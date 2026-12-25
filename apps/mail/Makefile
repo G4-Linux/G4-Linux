@@ -62,7 +62,7 @@ compose.o: textundo.h spell.h
 account.o: g4keep.h
 
 # The HTML view: WebKit's, a module (web.h).
-g4-mail-web.so: web.c web.h Makefile
+g4-mail-web.so: web.c web.h g4pages.h Makefile
 	$(CC) $(CFLAGS) -fPIC $(shell $(PKG_CONFIG) --cflags webkit2gtk-4.1 gmodule-2.0) $(LDFLAGS) -shared -o $@ web.c \
 		$(shell $(PKG_CONFIG) --libs webkit2gtk-4.1 gmodule-2.0)
 
