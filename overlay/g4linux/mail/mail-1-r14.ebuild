@@ -37,7 +37,7 @@ pkg_nofetch() {
 }
 
 src_compile() {
-	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)" WEBKIT=$(usex webkit 1 0) LIBSECRET=$(usex keyring 1 0)
+	emake CC="$(tc-getCC)" READELF="$(tc-getREADELF)" STRICT=1 PKG_CONFIG="$(tc-getPKG_CONFIG)" WEBKIT=$(usex webkit 1 0) LIBSECRET=$(usex keyring 1 0)
 }
 
 src_test() {

@@ -1,0 +1,50 @@
+The engine's processes find their names sooner when they start (G4 Linux).
+
+When a process starts, each of the 34,000 names that it uses is looked for in its hundred libraries, one after another, in the order in
+which they are linked. WEBKIT_FIRST_LIBRARIES names those to look into first; the ebuild gives it the ones with the most names (its
+files/first-libraries, made by scripts/browser/library-order.py). And libwebkit2gtk's calls to its own functions are bound when it's
+linked, as JavaScriptCore's are, instead of being looked for by name.
+
+--- a/Source/WebKit/CMakeLists.txt
++++ b/Source/WebKit/CMakeLists.txt
+@@ -1116,6 +1116,25 @@
+ WEBKIT_EXECUTABLE(NetworkProcess)
+ ADD_WEBKIT_PREFIX_HEADER(NetworkProcess)
+ 
++# The names that a process uses are looked for in its libraries, one library after another, when it starts. WEBKIT_FIRST_LIBRARIES
++# are those to look into first (as for -l, without the lib). It's best to have those first that have the most names.
++if (WEBKIT_FIRST_LIBRARIES)
++    set(FIRST_LIBRARIES "")
++    foreach (library IN LISTS WEBKIT_FIRST_LIBRARIES)
++        if (library STREQUAL "webkit2gtk-${WEBKITGTK_API_VERSION}")
++            list(APPEND FIRST_LIBRARIES "$<TARGET_LINKER_FILE:WebKit>")
++        elseif (library STREQUAL "javascriptcoregtk-${WEBKITGTK_API_VERSION}")
++            list(APPEND FIRST_LIBRARIES "$<TARGET_LINKER_FILE:JavaScriptCore>")
++        else ()
++            # (Not plain -l: the C++ compiler puts -lc and -lm at the end, wherever they are.)
++            list(APPEND FIRST_LIBRARIES "-Wl,-l${library}")
++        endif ()
++    endforeach ()
++    foreach (process WebProcess NetworkProcess)
++        target_link_options(${process} PRIVATE "-Wl,--push-state,--no-as-needed" ${FIRST_LIBRARIES} "-Wl,--pop-state")
++    endforeach ()
++endif ()
++
+ if (ENABLE_GPU_PROCESS)
+     list(APPEND GPUProcess_PRIVATE_INCLUDE_DIRECTORIES $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
+     WEBKIT_EXECUTABLE(GPUProcess)
+--- a/Source/WebKit/PlatformGTK.cmake
++++ b/Source/WebKit/PlatformGTK.cmake
+@@ -46,6 +46,12 @@
+     set_property(TARGET WebKit APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/webkitglib-symbols.map")
+ endif ()
+ 
++# The library's calls to its own functions go straight there. Otherwise each is looked for by its name in every library when a process
++# starts, 1,500 of them.
++if (WTF_CPU_PPC AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
++    target_link_options(WebKit PRIVATE "-Wl,-Bsymbolic-functions")
++endif ()
++
+ set(WebKit_USE_PREFIX_HEADER ON)
+ 
+ list(APPEND WebKit_UNIFIED_SOURCE_LIST_FILES

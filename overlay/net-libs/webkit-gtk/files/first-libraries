@@ -1,0 +1,21 @@
+# The libraries that WebKitWebProcess looks into first, those with the most names (scripts/browser/library-order.py makes this).
+libglib-2.0.so.0
+libepoxy.so.0
+libc.so.6
+libstdc++.so.6
+libjavascriptcoregtk-4.1.so.0
+libgstreamer-1.0.so.0
+libgobject-2.0.so.0
+libwebkit2gtk-4.1.so.0
+libX11.so.6
+libgio-2.0.so.0
+libgdk-3.so.0
+libcairo.so.2
+libdbus-1.so.3
+libsoup-3.0.so.0
+libgtk-3.so.0
+libharfbuzz.so.0
+libsqlite3.so.0
+libpango-1.0.so.0
+libm.so.6
+libatk-1.0.so.0

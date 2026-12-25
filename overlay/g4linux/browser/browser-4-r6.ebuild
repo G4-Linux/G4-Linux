@@ -43,7 +43,7 @@ pkg_nofetch() {
 # A newer WebKit later is fine: the browser has it compile them again for itself.
 src_compile() {
 	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)" CFLAGS="${CFLAGS}" LDFLAGS="${LDFLAGS}" \
-		g4-browser compile-blocklists
+		READELF="$(tc-getREADELF)" STRICT=1 g4-browser compile-blocklists
 	HOME="${T}" XDG_CACHE_HOME="${T}/cache" emake filters
 }
 
