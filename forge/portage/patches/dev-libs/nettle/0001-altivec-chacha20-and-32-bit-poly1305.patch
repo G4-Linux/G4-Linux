@@ -1,0 +1,387 @@
+G4 Linux: ChaCha20-Poly1305 by AltiVec and in words of 32 bits (nettle 3.10.2)
+
+Nettle has PowerPC code for 64-bit processors only.  On a G4 its general C
+code ran: one block of ChaCha20 at a time, Poly1305 in pieces of 26 bits.
+GnuTLS uses it for every connection of the web browser that a server lets
+use ChaCha20, which is most of them.
+
+ChaCha20: four blocks at a time in vectors, as nettle's own code for POWER7
+does it, written in C.  The rotations by 16 and 8 bits are permutations,
+which have a unit of their own in these processors.
+
+Poly1305: words of 32 bits instead of 26, so 16 multiplications a block
+instead of 25, as OpenSSL does it, and the loop over the blocks keeps the
+number in registers.
+
+memxor3, with which the cipher's stream is put onto the text: 16 bytes at a
+time, from the end as before, since CBC relies on that.
+
+Nothing here branches on a secret or uses one as an address, as in the code
+it replaces.  The format of the state in struct poly1305_ctx is nettle's own
+affair, also in its other versions.  Only for 32-bit big-endian PowerPC, and
+the vectors only where the compiler is told that there's AltiVec.
+
+--- a/chacha-core-internal.c
++++ b/chacha-core-internal.c
+@@ -126,3 +126,102 @@
+ 
+ 
+ 
++
++#if CHACHA_ALTIVEC
++#include <altivec.h>
++
++typedef __vector unsigned int v4;
++typedef __vector unsigned char v16;
++
++/* One word of the state from each of the four blocks in a vector. The
++   rotations by 16 and 8 are permutations: these have a unit of their own. */
++#define QROUND4(a, b, c, d) do {				\
++    a = vec_add (a, b); d = vec_xor (d, a); d = vec_perm (d, d, rot16);	\
++    c = vec_add (c, d); b = vec_xor (b, c); b = vec_rl (b, rot12);	\
++    a = vec_add (a, b); d = vec_xor (d, a); d = vec_perm (d, d, rot8);	\
++    c = vec_add (c, d); b = vec_xor (b, c); b = vec_rl (b, rot7);	\
++  } while (0)
++
++/* The words a, b, c, d of four blocks: added to the original ones, in
++   little-endian order, each block's together, at offset i of each block. */
++#define PUT4(i, a, b, c, d, a0, b0, c0, d0) do {		\
++    v4 t0, t1, t2, t3;						\
++    a = vec_add (a, a0); b = vec_add (b, b0);			\
++    c = vec_add (c, c0); d = vec_add (d, d0);			\
++    t0 = vec_mergeh (a, c); t1 = vec_mergeh (b, d);		\
++    t2 = vec_mergel (a, c); t3 = vec_mergel (b, d);		\
++    a = vec_mergeh (t0, t1); b = vec_mergel (t0, t1);		\
++    c = vec_mergeh (t2, t3); d = vec_mergel (t2, t3);		\
++    vec_st (vec_perm (a, a, swap), (i), dst);			\
++    vec_st (vec_perm (b, b, swap), 64 + (i), dst);		\
++    vec_st (vec_perm (c, c, swap), 128 + (i), dst);		\
++    vec_st (vec_perm (d, d, swap), 192 + (i), dst);		\
++  } while (0)
++
++/* dst must be aligned to 16 bytes. Carries of the block counter are added
++   to the next word if carry is all ones. */
++static inline __attribute__ ((always_inline)) void
++chacha_4core_altivec (uint32_t *dst, const uint32_t *src, unsigned rounds,
++		      v4 carry)
++{
++  const v16 rot16 = {2,3,0,1, 6,7,4,5, 10,11,8,9, 14,15,12,13};
++  const v16 rot8 = {1,2,3,0, 5,6,7,4, 9,10,11,8, 13,14,15,12};
++  const v16 swap = {3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12};
++  const v4 rot12 = vec_splat_u32 (12), rot7 = vec_splat_u32 (7);
++  const v4 count = {0, 1, 2, 3};
++  uint32_t in[_CHACHA_STATE_LENGTH] _CHACHA_ALIGNED;
++  v4 s0, s1, s2, s3, n0, n1;
++  v4 x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15;
++  unsigned i;
++
++  assert ( (rounds & 1) == 0);
++
++  memcpy (in, src, sizeof (in));
++  s0 = vec_ld (0, in); s1 = vec_ld (16, in);
++  s2 = vec_ld (32, in); s3 = vec_ld (48, in);
++
++  x0 = vec_splat (s0, 0); x1 = vec_splat (s0, 1);
++  x2 = vec_splat (s0, 2); x3 = vec_splat (s0, 3);
++  x4 = vec_splat (s1, 0); x5 = vec_splat (s1, 1);
++  x6 = vec_splat (s1, 2); x7 = vec_splat (s1, 3);
++  x8 = vec_splat (s2, 0); x9 = vec_splat (s2, 1);
++  x10 = vec_splat (s2, 2); x11 = vec_splat (s2, 3);
++  x12 = vec_splat (s3, 0); x13 = vec_splat (s3, 1);
++  x14 = vec_splat (s3, 2); x15 = vec_splat (s3, 3);
++  n1 = vec_add (x13, vec_and (vec_addc (x12, count), carry));
++  n0 = vec_add (x12, count);
++  x12 = n0; x13 = n1;
++
++  for (i = 0; i < rounds; i += 2)
++    {
++      QROUND4 (x0, x4, x8,  x12);
++      QROUND4 (x1, x5, x9,  x13);
++      QROUND4 (x2, x6, x10, x14);
++      QROUND4 (x3, x7, x11, x15);
++
++      QROUND4 (x0, x5, x10, x15);
++      QROUND4 (x1, x6, x11, x12);
++      QROUND4 (x2, x7, x8,  x13);
++      QROUND4 (x3, x4, x9,  x14);
++    }
++  PUT4 (0, x0, x1, x2, x3, vec_splat (s0, 0), vec_splat (s0, 1),
++	vec_splat (s0, 2), vec_splat (s0, 3));
++  PUT4 (16, x4, x5, x6, x7, vec_splat (s1, 0), vec_splat (s1, 1),
++	vec_splat (s1, 2), vec_splat (s1, 3));
++  PUT4 (32, x8, x9, x10, x11, vec_splat (s2, 0), vec_splat (s2, 1),
++	vec_splat (s2, 2), vec_splat (s2, 3));
++  PUT4 (48, x12, x13, x14, x15, n0, n1, vec_splat (s3, 2), vec_splat (s3, 3));
++}
++
++void
++_nettle_chacha_4core (uint32_t *dst, const uint32_t *src, unsigned rounds)
++{
++  chacha_4core_altivec (dst, src, rounds, vec_splat_u32 (-1));
++}
++
++void
++_nettle_chacha_4core32 (uint32_t *dst, const uint32_t *src, unsigned rounds)
++{
++  chacha_4core_altivec (dst, src, rounds, vec_splat_u32 (0));
++}
++#endif /* CHACHA_ALTIVEC */
+--- a/chacha-crypt.c
++++ b/chacha-crypt.c
+@@ -72,7 +72,7 @@
+ 			   uint8_t *dst,
+ 			   const uint8_t *src)
+ {
+-  uint32_t x[4*_CHACHA_STATE_LENGTH];
++  uint32_t x[4*_CHACHA_STATE_LENGTH] _CHACHA_ALIGNED;
+ 
+   if (!length)
+     return;
+@@ -195,7 +195,7 @@
+ 			     uint8_t *dst,
+ 			     const uint8_t *src)
+ {
+-  uint32_t x[4*_CHACHA_STATE_LENGTH];
++  uint32_t x[4*_CHACHA_STATE_LENGTH] _CHACHA_ALIGNED;
+ 
+   if (!length)
+     return;
+--- a/chacha-internal.h
++++ b/chacha-internal.h
+@@ -39,6 +39,19 @@
+ #include "nettle-types.h"
+ #include "chacha.h"
+ 
++/* On 32-bit PowerPC with AltiVec: four blocks at a time, in C
++   (chacha-core-internal.c). */
++#if defined(__ALTIVEC__) && defined(WORDS_BIGENDIAN) && !defined(__powerpc64__)
++# define CHACHA_ALTIVEC 1
++# define HAVE_NATIVE_chacha_4core 1
++/* Writes four blocks too: there's room for them in chacha-crypt.c. */
++# define _nettle_chacha_2core _nettle_chacha_4core
++# define _nettle_chacha_2core32 _nettle_chacha_4core32
++# define _CHACHA_ALIGNED __attribute__ ((aligned (16)))
++#else
++# define _CHACHA_ALIGNED
++#endif
++
+ void
+ _nettle_chacha_core(uint32_t *dst, const uint32_t *src, unsigned rounds);
+ 
+--- a/memxor3.c
++++ b/memxor3.c
+@@ -45,6 +45,33 @@
+ 
+ #define WORD_T_THRESH 16
+ 
++#if defined(__ALTIVEC__) && defined(WORDS_BIGENDIAN)
++#include <altivec.h>
++/* From how many bytes on vectors are used. */
++#define VECTOR_THRESH 64
++
++/* XORs vectors, from the end, as the functions for words below. dst + n is
++   aligned to 16 bytes, a and b needn't be. Only aligned vectors that hold
++   some of the bytes asked for are read. Returns how many bytes are left. */
++static size_t
++memxor3_altivec (unsigned char *dst,
++		 const unsigned char *a, const unsigned char *b, size_t n)
++{
++  const __vector unsigned char ap = vec_lvsl (0, a + n);
++  const __vector unsigned char bp = vec_lvsl (0, b + n);
++  __vector unsigned char a1 = vec_ld (n - 1, a), b1 = vec_ld (n - 1, b);
++
++  for (; n >= 16; n -= 16)
++    {
++      __vector unsigned char a0 = vec_ld (n - 16, a), b0 = vec_ld (n - 16, b);
++      vec_st (vec_xor (vec_perm (a0, a1, ap), vec_perm (b0, b1, bp)),
++	      n - 16, dst);
++      a1 = a0; b1 = b0;
++    }
++  return n;
++}
++#endif
++
+ /* For fat builds */
+ #if HAVE_NATIVE_memxor3
+ void *
+@@ -250,6 +277,17 @@
+   const unsigned char *a = a_in;
+   const unsigned char *b = b_in;
+ 
++#ifdef VECTOR_THRESH
++  if (n >= VECTOR_THRESH)
++    {
++      while ((uintptr_t) (dst + n) & 15)
++	{
++	  n--;
++	  dst[n] = a[n] ^ b[n];
++	}
++      n = memxor3_altivec (dst, a, b, n);
++    }
++#endif
+   if (n >= WORD_T_THRESH)
+     {
+       unsigned i;
+--- a/poly1305-internal.c
++++ b/poly1305-internal.c
+@@ -107,6 +107,139 @@
+ # define _nettle_poly1305_digest _nettle_poly1305_digest_c
+ #endif
+ 
++#if POLY1305_RADIX_32
++/* The number is h4 * 2^128 + h3 * 2^96 + ... + h0. The key's words are
++   under 2^28, and the upper three are multiples of 4, so 5/4 of one is
++   a whole number: that's what one is worth 2^130 further up. No sum of
++   products here reaches 2^63. */
++#undef r4
++#undef s1
++#undef s2
++#undef s3
++#undef s4
++#define s1 s32[0]
++#define s2 s32[1]
++#define s3 s32[2]
++
++void
++_nettle_poly1305_set_key(struct poly1305_ctx *ctx, const uint8_t key[16])
++{
++  ctx->r0 = LE_READ_UINT32(key) & 0x0fffffff;
++  ctx->r1 = LE_READ_UINT32(key+4) & 0x0ffffffc;
++  ctx->r2 = LE_READ_UINT32(key+8) & 0x0ffffffc;
++  ctx->r3 = LE_READ_UINT32(key+12) & 0x0ffffffc;
++
++  ctx->s1 = ctx->r1 + (ctx->r1 >> 2);
++  ctx->s2 = ctx->r2 + (ctx->r2 >> 2);
++  ctx->s3 = ctx->r3 + (ctx->r3 >> 2);
++
++  ctx->h0 = 0;
++  ctx->h1 = 0;
++  ctx->h2 = 0;
++  ctx->h3 = 0;
++  ctx->h4 = 0;
++}
++
++static inline const uint8_t *
++poly1305_blocks (struct poly1305_ctx *ctx, size_t blocks, const uint8_t *m,
++		 unsigned t4)
++{
++  const uint32_t kr0 = ctx->r0, kr1 = ctx->r1, kr2 = ctx->r2, kr3 = ctx->r3;
++  const uint32_t ks1 = ctx->s1, ks2 = ctx->s2, ks3 = ctx->s3;
++  uint32_t a0 = ctx->h0, a1 = ctx->h1, a2 = ctx->h2, a3 = ctx->h3;
++  uint32_t a4 = ctx->h4;
++
++  for (; blocks; blocks--, m += POLY1305_BLOCK_SIZE)
++    {
++      uint64_t d0, d1, d2, d3;
++      uint32_t c;
++
++      d0 = (uint64_t) a0 + LE_READ_UINT32(m);
++      d1 = (uint64_t) a1 + LE_READ_UINT32(m+4) + (d0 >> 32);
++      d2 = (uint64_t) a2 + LE_READ_UINT32(m+8) + (d1 >> 32);
++      d3 = (uint64_t) a3 + LE_READ_UINT32(m+12) + (d2 >> 32);
++      a0 = d0; a1 = d1; a2 = d2; a3 = d3;
++      a4 += (uint32_t) (d3 >> 32) + t4;
++
++      d0 = mul32x32_64(a0,kr0) + mul32x32_64(a1,ks3)
++	+ mul32x32_64(a2,ks2) + mul32x32_64(a3,ks1);
++      d1 = mul32x32_64(a0,kr1) + mul32x32_64(a1,kr0)
++	+ mul32x32_64(a2,ks3) + mul32x32_64(a3,ks2) + a4 * ks1;
++      d2 = mul32x32_64(a0,kr2) + mul32x32_64(a1,kr1)
++	+ mul32x32_64(a2,kr0) + mul32x32_64(a3,ks3) + a4 * ks2;
++      d3 = mul32x32_64(a0,kr3) + mul32x32_64(a1,kr2)
++	+ mul32x32_64(a2,kr1) + mul32x32_64(a3,kr0) + a4 * ks3;
++      a4 *= kr0;
++
++      d1 += d0 >> 32;
++      d2 += d1 >> 32;
++      d3 += d2 >> 32;
++      a4 += (uint32_t) (d3 >> 32);
++
++      /* What's above 2^130, times 5. a4 is at most 4 afterwards. */
++      c = (a4 >> 2) + (a4 & ~3U);
++      a4 &= 3;
++      d0 = (uint64_t) (uint32_t) d0 + c;
++      d1 = (uint64_t) (uint32_t) d1 + (uint32_t) (d0 >> 32);
++      d2 = (uint64_t) (uint32_t) d2 + (uint32_t) (d1 >> 32);
++      d3 = (uint64_t) (uint32_t) d3 + (uint32_t) (d2 >> 32);
++      a0 = d0; a1 = d1; a2 = d2; a3 = d3;
++      a4 += (uint32_t) (d3 >> 32);
++    }
++  ctx->h0 = a0; ctx->h1 = a1; ctx->h2 = a2; ctx->h3 = a3; ctx->h4 = a4;
++  return m;
++}
++
++const uint8_t *
++_nettle_poly1305_blocks (struct poly1305_ctx *ctx, size_t blocks,
++			 const uint8_t *m)
++{
++  return poly1305_blocks (ctx, blocks, m, 1);
++}
++
++void
++_nettle_poly1305_block (struct poly1305_ctx *ctx, const uint8_t *m, unsigned t4)
++{
++  poly1305_blocks (ctx, 1, m, t4);
++}
++
++/* Adds digest to the nonce */
++void
++_nettle_poly1305_digest (struct poly1305_ctx *ctx, union nettle_block16 *s)
++{
++  uint32_t mask;
++  uint64_t f0, f1, f2, f3;
++
++  /* Subtracts 2^130 - 5 if the number isn't smaller: then 5 more than it
++     reaches 2^130. */
++  f0 = (uint64_t) ctx->h0 + 5;
++  f1 = (uint64_t) ctx->h1 + (f0 >> 32);
++  f2 = (uint64_t) ctx->h2 + (f1 >> 32);
++  f3 = (uint64_t) ctx->h3 + (f2 >> 32);
++  mask = -((ctx->h4 + (uint32_t) (f3 >> 32)) >> 2);
++
++  f0 = (uint64_t) ((ctx->h0 & ~mask) | ((uint32_t) f0 & mask))
++    + LE_READ_UINT32(s->b);
++  f1 = (uint64_t) ((ctx->h1 & ~mask) | ((uint32_t) f1 & mask))
++    + LE_READ_UINT32(s->b+4) + (f0 >> 32);
++  f2 = (uint64_t) ((ctx->h2 & ~mask) | ((uint32_t) f2 & mask))
++    + LE_READ_UINT32(s->b+8) + (f1 >> 32);
++  f3 = (uint64_t) ((ctx->h3 & ~mask) | ((uint32_t) f3 & mask))
++    + LE_READ_UINT32(s->b+12) + (f2 >> 32);
++
++  LE_WRITE_UINT32(s->b, f0);
++  LE_WRITE_UINT32(s->b+4, f1);
++  LE_WRITE_UINT32(s->b+8, f2);
++  LE_WRITE_UINT32(s->b+12, f3);
++
++  ctx->h0 = 0;
++  ctx->h1 = 0;
++  ctx->h2 = 0;
++  ctx->h3 = 0;
++  ctx->h4 = 0;
++}
++#else /* !POLY1305_RADIX_32 */
++
+ void
+ _nettle_poly1305_set_key(struct poly1305_ctx *ctx, const uint8_t key[16])
+ {
+@@ -219,3 +352,4 @@
+   ctx->h3 = 0;
+   ctx->h4 = 0;
+ }
++#endif /* !POLY1305_RADIX_32 */
+--- a/poly1305-internal.h
++++ b/poly1305-internal.h
+@@ -46,6 +46,13 @@
+ #define POLY1305_DIGEST_SIZE 16
+ #define POLY1305_KEY_SIZE 16
+ 
++/* On 32-bit PowerPC: words of 32 bits, 16 multiplications a block instead
++   of 25, and a loop over the blocks (poly1305-internal.c). */
++#if defined(__powerpc__) && !defined(__powerpc64__)
++# define POLY1305_RADIX_32 1
++# define HAVE_NATIVE_poly1305_blocks 1
++#endif
++
+ /* Low-level internal interface. */
+ void _nettle_poly1305_set_key(struct poly1305_ctx *ctx, const uint8_t key[POLY1305_KEY_SIZE]);
+ /* Extracts digest, and adds it to s, the encrypted nonce. */
