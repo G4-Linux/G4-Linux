@@ -1,0 +1,65 @@
+The screen stays on while a film plays, asked for by the window's process (G4 Linux).
+
+A film in a page asks the desktop to keep the screen on, on the session bus, as org.freedesktop.ScreenSaver. The page's
+own process did it, which can't once it has no bus. The message to the window's process for exactly this was there
+(WebSleepDisablerClient), but WebKit for GTK didn't use it. Now it does. The window's process forgets a page's
+requests when that page's process ends (WebPageProxy::resetStateAfterProcessExited) and when it is closed.
+
+When it's asked for is WebKit's own rule (HTMLMediaElement::shouldDisableSleep): a film that's playing, has a sound track,
+and isn't set to play over and over. Not a sound without a picture. New: not while the film is muted (with GStreamer a
+muted film counted as one with sound), and not while the page is hidden, behind another tab or in a minimized window.
+When that changes, it's looked at again.
+
+A page can also ask without any film, by the Screen Wake Lock API. That never had an effect in G4 Linux; it isn't
+offered now, so that a page can't keep a Mac from locking.
+
+WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1 gives the old way back, for comparing: the page's process asks, and hidden pages
+and muted films count too.
+
+--- a/Source/WebCore/html/HTMLMediaElement.cpp
++++ b/Source/WebCore/html/HTMLMediaElement.cpp
+@@ -8440,6 +8440,13 @@
+     if (shouldBeAbleToSleep)
+         return SleepType::None;
+ 
++#if PLATFORM(GTK)
++    // Behind another tab or minimized, nobody watches it. And one that's muted is often an advertisement. (WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1: as before.)
++    static const bool onlyInFrontWithSound = !getenv("WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW");
++    if (onlyInFrontWithSound && (m_elementIsHidden || muted()))
++        return SleepType::None;
++#endif
++
+ #if HAVE(IDLE_SLEEP_STATE)
+     if (m_elementIsHidden)
+         return SleepType::System;
+--- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
++++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
+@@ -33,6 +33,7 @@
+ #include "WebPage.h"
+ #include "WebProcessCreationParameters.h"
+ #include "WebProcessExtensionManager.h"
++#include "WebSleepDisablerClient.h"
+ #include "WebSystemSoundDelegate.h"
+ #include <WebCore/PlatformScreen.h>
+ #include <WebCore/RenderTheme.h>
+@@ -261,6 +262,10 @@
+     WebCore::PlatformScreen::updateSingletonProperties(WTF::move(parameters.screenProperties));
+ 
+     WebCore::SystemSoundManager::singleton().setSystemSoundDelegate(makeUnique<WebSystemSoundDelegate>());
++
++    // The window's process asks for the screen to stay on: this one may have no message bus.
++    if (!getenv("WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW"))
++        WebCore::sleepDisablerClient() = makeUnique<WebSleepDisablerClient>();
+ #endif
+ 
+ #if PLATFORM(WPE) && ENABLE(WPE_PLATFORM)
+--- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
++++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
+@@ -6953,6 +6953,7 @@
+     WebKitLegacy:
+       default: false
+     WebKit:
++      "PLATFORM(GTK)": false
+       default: true
+     WebCore:
+       default: false

@@ -248,6 +248,8 @@ Tools: overlay/.shchk/jsperf (not published).
              driver and its LLVM only to find a name that nobody uses then.
 0223         ours: with WEBKIT_PAGES_WITHOUT_SESSION_BUS=1 a page has no session bus, and with NO_AT_BRIDGE=1 as well no accessibility
              bus either: a page's start no longer waits for a second sandboxed program that passes messages on.
+0224         ours: the window's process keeps the screen on while a film plays, because the page can't ask any more. Playing, with
+             sound, not muted, not in a loop, in front. Belongs to 0223. WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1 turns it off.
 
 Styles, tested
 --------------
