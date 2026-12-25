@@ -426,6 +426,13 @@ settings() {
 		sed -i -e 's/^LCD_AutoadjMode=linear[[:space:]]*$/LCD_AutoadjMode=off/' \
 			-e 's/^LCD_AutoadjMode=/# G4 Linux: the screen keeps the brightness you set. With "linear" it follows the light sensor (15- and 17-inch).\n&/' "$R/etc/pbbuttonsd.cnf"
 	fi
+	# On the battery pbbuttonsd dimmed the screen after a minute without a key or the pointer, in a film too, to
+	# level 1: with a Radeon that's 1 of 255, a black screen. g4-lock dims before the display sleeps, at the time
+	# set in Energy Saver, and not during a film: only it does. Once, as above.
+	if [ -f "$R/etc/pbbuttonsd.cnf" ] && ! grep -q '^# G4 Linux: the desktop dims' "$R/etc/pbbuttonsd.cnf"; then
+		sed -i -e 's/^onBattery_DimTime=600[[:space:]]*$/onBattery_DimTime=0/' \
+			-e 's/^onBattery_DimTime=/# G4 Linux: the desktop dims the screen (Energy Saver, in System Settings). In tenths of a second, 0: never.\n&/' "$R/etc/pbbuttonsd.cnf"
+	fi
 	# The ADB trackpads (every G4 laptop before 2005) ignore taps while keys are typed:
 	# pbbuttonsd turns tapping off at a key and back on when the pointer next moves.
 	# (System Settings' Tap to click sets the tapping itself, through pbbuttonsd; the 2005

@@ -5,6 +5,7 @@
  *   /mac/sensor        the light sensor's four bytes, for the I2C one and the PMU's
  *   /mac/env           the PMU's byte about the lid (1: closed) and the mains (4)
  *   /mac/keyboard      every level of the keyboard's light
+ *   /mac/keys          a FIFO for /dev/input/event0: a key pressed is a struct input_event written to it
  *   /mac/held-up       seconds that pbbuttonsd waits before its first level (if it's there)
  *   /mac/device-tree, /mac/pmu   in place of those in /proc */
 #define _GNU_SOURCE
@@ -94,6 +95,8 @@ int open64(const char *path, int flags, ...)
 	va_end(a);
 	if (!strcmp(path, "/dev/pmu"))
 		return pmu = REAL(open64)("/mac/interrupts", O_RDWR);     /* (a FIFO: no interrupts come) */
+	if (!strncmp(path, "/dev/input/event", 16))
+		return REAL(open64)(path[16] == '0' && !path[17] ? "/mac/keys" : "/none", O_RDWR);
 	if (!strcmp(path, "/dev/adb"))
 		return adb = REAL(open64)("/dev/null", O_RDWR);
 	if (!strncmp(path, "/dev/i2c-", 9))

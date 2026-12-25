@@ -25,12 +25,13 @@ mac() {
 	printf '%s\0' "$2" > "$M/sys/firmware/devicetree/base/model"; ln -s /sys/firmware/devicetree/base "$M/mac/device-tree"
 	case $3 in i2c) mkdir -p "$M/sys/firmware/devicetree/base/uni-n@f8000000/i2c@f8001000/lmu-controller@42" "$M/sys/class/i2c-dev/i2c-7"
 		printf '\0\0\0\x42' > "$M/sys/firmware/devicetree/base/uni-n@f8000000/i2c@f8001000/lmu-controller@42/reg"; echo "uni-n 0" > "$M/sys/class/i2c-dev/i2c-7/name" ;; esac
-	number "$4" > "$M/mac/sensor"; printf "\\x0$6" > "$M/mac/env"; mkfifo "$M/mac/interrupts"
+	number "$4" > "$M/mac/sensor"; printf "\\x0$6" > "$M/mac/env"; mkfifo "$M/mac/interrupts" "$M/mac/keys"
 	printf 'flags : 0000%s\ncharge : 3000\nmax_charge : 4000\ncurrent : 0\nvoltage : 12000\n' "$([ "$6" = 4 ] && echo 0011 || echo 0001)" > "$M/mac/pmu/battery_0"
 	printf 'AC Power               : %s\n' "$([ "$6" = 4 ] && echo 1 || echo 0)" > "$M/mac/pmu/info"
 	mkdir "$M/sys/class/backlight/radeon_bl0"; echo 255 > "$M/sys/class/backlight/radeon_bl0/max_brightness"; echo "$5" > "$M/sys/class/backlight/radeon_bl0/brightness"
 	echo "0.000 $5" > "$M/mac/written"; : > "$M/mac/keyboard"
-	sed -i -e '/^# G4 Linux: the screen keeps/d' -e 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=linear/' "$M/etc/pbbuttonsd.cnf"
+	sed -i -e '/^# G4 Linux: the \(screen keeps\|desktop dims\)/d' -e 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=linear/' \
+		-e 's/^onBattery_DimTime=.*/onBattery_DimTime=600/' "$M/etc/pbbuttonsd.cnf"
 	sed -n '1,/^}/p' > "$M/etc/conf.d/pbbuttonsd" <<-'O'
 		start_pre() {
 			if find "${G4_DT:-/sys/firmware/devicetree/base}" \( -name 'lmu-controller*' -o -name 'lmu-micro*' \) 2>/dev/null | grep -q .; then modprobe -q i2c-dev; fi
@@ -56,13 +57,28 @@ only=${G4_ONLY:-}; want() { [ -z "$only" ] || [[ " $only " == *" $1 "* ]]; }
 # keys NAME: the levels of the keyboard's light, those that follow each other counted once.
 keys() { uniq "$T/$1/mac/keyboard" | xargs; }
 
+rests() { sed -n 's/^onBattery_DimTime=//p' "$M/etc/pbbuttonsd.cnf"; }
+set_to() { sed -n 's/^LCD_AutoadjMode=//p' "$M/etc/pbbuttonsd.cnf"; }
+
 echo "== As it was (update 10)"
 want before && { mac before PowerBook5,4 i2c 80 255 4; starts 26; show
 	last=${END#* then }; case ${last% on} in 1[3-6]) last=dark ;; esac; ok "a 15-inch in an ordinary room ($END)" "$last" dark; }
 want off-alone && { mac off-alone PowerBook5,4 i2c 80 255 4; sed -i 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=off/' "$M/etc/pbbuttonsd.cnf"; starts 8; show
 	ok "following switched off and nothing else: the panel stays off" "$END" "2 written, then 255 off"; }
 
+# At rest on the battery (an iBook: no sensor) for 82 seconds, then a key. KEY: seconds from it until the light is at 63 of 255
+# again, the least that radeonfb ever gave a panel, and until the last level.
+rest() { starts 25 "sleep 82; tail -n 1 /mac/written > /mac/rested; cut -d' ' -f1 /proc/uptime > /mac/pressed
+		printf '\\0\\0\\0\\0\\0\\0\\0\\0\\0\\1\\0\\036\\0\\0\\0\\1' > /mac/keys"
+	RESTED=$(cut -d' ' -f2 "$M/mac/rested"); KEY=$(awk 'NR == FNR {t = $1; next} $1 > t && $2 >= 63 && !r {r = $1 - t} $1 > t {l = $1 - t} END {printf "%.0f %.0f", r, l}' "$M/mac/pressed" "$M/mac/written"); }
+want rest-was && { mac rest-was PowerBook6,5 none 0 255 0; rest; ok "at rest on the battery for 82 seconds" "$RESTED" 1
+	echo "      a key then: ${KEY% *} s until the light is at 63, ${KEY#* } s until it's at $(tail -n 1 "$M/mac/written" | cut -d' ' -f2)"; }
+
 echo "== After the update"
+want rest && { mac rest PowerBook6,5 none 0 255 0; update; sed -i 's/^onBattery_SuspendTime=.*/onBattery_SuspendTime=300/' "$M/etc/pbbuttonsd.cnf"; rest
+	ok "at rest on the battery for 82 seconds (and pbbuttonsd's time to sleep after 30 instead of 300), then a key" "$RESTED; $END" "255; 0 written, then 255 on"; }
+want running && { mac running PowerBook6,5 none 0 255 0; (sleep 10; update) & rest; wait
+	ok "the update while pbbuttonsd runs, on the battery: it goes on as it was until the next start" "$RESTED $(rests)" "1 0"; }
 want after && { mac after PowerBook5,4 i2c 80 255 4; update; starts 26; show; ok "the same Mac" "$END" "3 written, then 255 on"
 	want before && ok "its keyboard's light, as before" "$(keys after)" "$(keys before)"; }
 want battery && { mac battery PowerBook5,4 i2c 80 255 0; update; starts 12; show; ok "on its battery" "$END" "3 written, then 255 on"; }
@@ -72,7 +88,7 @@ want sunshine && { mac sunshine PowerBook5,6 i2c 1600 255 4; update; starts 12; 
 want level && { mac level PowerBook5,4 i2c 80 201 4; update; starts 12; show; ok "a level of 201 before" "$END" "3 written, then 201 on"; }
 want pmu && { mac pmu PowerBook5,8 pmu 80 255 4; update; starts 12; show; ok "the sensor on the PMU (PowerBook5,8)" "$END" "3 written, then 255 on"; }
 want by-hand && { mac by-hand PowerBook5,4 i2c 78 201 4; sed -i -e 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=off\nLCD_Brightness=99/' "$M/etc/pbbuttonsd.cnf"; update; starts 12; show
-	last=${END#* then }; ok "one who has set off and 99 % by hand before" "$last" "252 on"; }
+	ok "one who has set off and 99 % by hand before" "${END#* then }; $(grep -c '^LCD_Brightness=99$' "$M/etc/pbbuttonsd.cnf") $(set_to) $(rests)" "252 on; 1 off 0"; }
 want held-up && { mac held-up PowerBook5,4 i2c 80 255 4; echo 3 > "$M/mac/held-up"; update; starts 12; show; ok "pbbuttonsd held up for 3 s before its first level: the service's comes after its two all the same" "$END" "3 written, then 255 on"; }
 want lid && { mac lid PowerBook5,4 i2c 80 255 4; update; starts 48 "sleep 3; printf '\\005' > /mac/env; sleep 22; tail -n 1 /mac/written > /mac/closed; printf '\\004' > /mac/env"; show "" 200
 	ok "its lid closed: dark" "$(cut -d' ' -f2 "$M/mac/closed")" 0; ok "and opened again" "${END#* then }" "255 on"; }
@@ -84,12 +100,13 @@ for m in PowerBook6,8 PowerBook6,5 PowerBook3,5 PowerMac10,1; do
 done
 
 echo "== The setting"
-set_to() { sed -n 's/^LCD_AutoadjMode=//p' "$M/etc/pbbuttonsd.cnf"; }
 want once && { mac once PowerBook5,4 i2c 80 255 4; cp "$M/etc/pbbuttonsd.cnf" "$T/cnf"; update
-	ok "one line changes, and one says why" "$(diff "$T/cnf" "$M/etc/pbbuttonsd.cnf" | grep -c '^[<>]') $(set_to)" "3 off"
+	ok "two lines change, and for each one says why" "$(diff "$T/cnf" "$M/etc/pbbuttonsd.cnf" | grep -c '^[<>]') $(set_to) $(rests)" "6 off 0"
 	cp "$M/etc/pbbuttonsd.cnf" "$T/cnf"; update; ok "again: nothing more" "$(cmp "$T/cnf" "$M/etc/pbbuttonsd.cnf" && set_to)" off
-	sed -i 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=linear/' "$M/etc/pbbuttonsd.cnf"; update; ok "an owner who has it follow again afterwards keeps that" "$(set_to)" linear
-	mac hand PowerBook5,4 i2c 80 255 4; sed -i 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=hysteresis/' "$M/etc/pbbuttonsd.cnf"; update; ok "one who had chosen hysteresis too" "$(set_to)" hysteresis
+	sed -i -e 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=linear/' -e 's/^onBattery_DimTime=.*/onBattery_DimTime=600/' "$M/etc/pbbuttonsd.cnf"; update
+	ok "an owner who has it follow and dim again afterwards keeps that" "$(set_to) $(rests)" "linear 600"
+	mac hand PowerBook5,4 i2c 80 255 4; sed -i 's/^LCD_AutoadjMode=.*/LCD_AutoadjMode=hysteresis/; s/^onBattery_DimTime=.*/onBattery_DimTime=1200/' "$M/etc/pbbuttonsd.cnf"; update
+	ok "one who had chosen hysteresis and two minutes too" "$(set_to) $(rests)" "hysteresis 1200"
 	mac own PowerBook5,4 i2c 80 255 4; echo 'rc_need="localmount"' >> "$M/etc/conf.d/pbbuttonsd"; update; ok "with a conf.d/pbbuttonsd of the owner's own, which lacks the other half: left alone" "$(set_to)" linear; }
 echo; [ $fail = 0 ] && echo "all as it should be" || echo "NOT as it should be"
 exit $fail
