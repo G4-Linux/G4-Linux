@@ -12,9 +12,9 @@
  * Automatic (the default for both) is done here, not by Linux's ondemand: the
  * PowerMac's cpufreq driver forbids that (CPUFREQ_NO_AUTO_DYNAMIC_SWITCHING), as a
  * change of speed goes through the PMU and stops the processor for some 30-40 ms
- * (timed on a 12-inch). So it changes seldom: up as soon as there's real work (a key or
- * a click makes it look closely for two seconds), down after 8 seconds under a fifth
- * (userspace's scaling_setspeed). The rules are in power-speed.h.
+ * (timed on a 12-inch). So it changes seldom: up as soon as there's real work, however it
+ * began, down after 8 seconds under a fifth, or 30 on the power adapter (userspace's
+ * scaling_setspeed). The rules are in power-speed.h.
  * Full speed is each Mac's own (cpuinfo_max_freq): no Mac runs slower than it can
  * when it's busy, whatever its processor.
  *
@@ -26,8 +26,8 @@
  *
  * It looks at the power source (and the processor's load) every second, puts back a clock a sleep may have
  * reset, and writes what it set and the clocks it reads to /run/g4linux/power as they change (for
- * the menu bar, which can't read the GPU's registers). At rest it does nothing more: keys and
- * clicks wake it only while the processor is at its lowest speed, and it never reads which they were.
+ * the menu bar, which can't read the GPU's registers). At the lowest speed it looks at the load
+ * more often while the processor is awake, but never wakes it for that (see rest()).
  *
  *   g4-power                         run (as root: /etc/init.d/g4-power)
  *   g4-power --once                  apply once, print the state, and exit
@@ -36,12 +36,9 @@
  */
 #include <ctype.h>
 #include <dirent.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
-#include <linux/input.h>
 #include <math.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,6 +46,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -58,7 +56,6 @@
 #define CONF "/etc/g4linux/energy"
 #define STATE "/run/g4linux/power"
 #define CPUFREQ "/sys/devices/system/cpu/cpu0/cpufreq"
-#define INPUT "/dev/input"
 #define LOAD "/proc/stat"
 #endif
 #define NVPLL 0x680500        /* the core's PLL */
@@ -174,6 +171,9 @@ static int read_load(long long *total, long long *busy)
 	return 0;
 }
 
+static volatile sig_atomic_t stop;
+static void on_term(int sig) { (void)sig; stop = 1; }
+
 static struct speed speed;
 static int two_speeds;          /* automatic, and there's a speed to change */
 
@@ -188,7 +188,7 @@ static void change_speed(int what)
 }
 
 /* The look every second. */
-static void automatic_speed(void)
+static void automatic_speed(int adapter)
 {
 	char lo[32], hi[32], cur[32];
 	long long total, busy;
@@ -198,66 +198,31 @@ static void automatic_speed(void)
 		return;
 	two_speeds = 1;
 	int high = !strcmp(cur, hi);
-	if (high && !speed.high) speed.up_busy = busy;
+	if (high && !speed.high) speed.up_busy = speed.work = busy;
 	speed.high = high;                      /* (whatever set it) */
+	speed.patience = adapter ? 30 : 8;
 	change_speed(speed_second(&speed, total, busy));
 }
 
-/* Keys and clicks, heard but never read: the devices tell that there was one (pointer movements are masked, and wake
- * nobody), and are closed at the first. */
-static struct pollfd input[32];
-static int inputs, hearing;
-
-static void stop_hearing(void)
+/* Sleeps for `least` ms if the processor is at work then, and for up to `most` if it has nothing to do: a sleep with
+ * slack. Linux wakes an idle processor only when the slack is used up, but while there's work its tick runs (every
+ * 4 ms) and ends each sleep whose least time is over. That's so for a clock whose next timer is this one: on the
+ * usual clock it's always the tick's own, and the sleep would last to its end. So this uses CLOCK_BOOTTIME, on which
+ * hardly anything else waits. (If something does, the sleep is longer: the look every second is there as ever.) */
+static void rest(int least, int most)
 {
-	while (inputs > 0) close(input[--inputs].fd);
-	hearing = 0;
+	struct timespec t = {.tv_sec = least / 1000, .tv_nsec = least % 1000 * 1000000l};
+	prctl(PR_SET_TIMERSLACK, most > least ? (most - least) * 1000000ul : 0ul, 0, 0, 0);
+	clock_nanosleep(CLOCK_BOOTTIME, 0, &t, NULL);
 }
 
-static void hear(void)
-{
-	static struct timespec made;
-	struct stat st;
-	if (stat(INPUT, &st)) return;
-	if (hearing && st.st_mtim.tv_sec == made.tv_sec && st.st_mtim.tv_nsec == made.tv_nsec) return;
-	stop_hearing();                         /* (one was plugged in or out, or it listens anew) */
-	hearing = 1; made = st.st_mtim;
-	glob_t g;
-	if (glob(INPUT "/event*", 0, NULL, &g)) return;
-	for (size_t i = 0; i < g.gl_pathc && inputs < (int)(sizeof input / sizeof *input); i++) {
-		int fd = open(g.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-		if (fd < 0) continue;
-		enum { BITS = 8 * sizeof(long) };
-		unsigned long keys[KEY_CNT / BITS + 1] = {0}, only = 1ul << EV_KEY;
-		struct input_mask m = {.type = EV_SYN, .codes_size = sizeof only, .codes_ptr = (uintptr_t)&only};
-		/* a keyboard or something that points; not a gamepad, or the lid */
-		if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0 ||
-		    !((keys[KEY_ENTER / BITS] >> KEY_ENTER % BITS | keys[BTN_LEFT / BITS] >> BTN_LEFT % BITS) & 1) ||
-		    ioctl(fd, EVIOCSMASK, &m) < 0) {
-			close(fd);
-			continue;
-		}
-		input[inputs++] = (struct pollfd){.fd = fd, .events = POLLIN};
-	}
-	globfree(&g);
-}
-
-/* Until the next second's look: close looks, or waiting for a key. */
+/* Until the next second's look, in ms: at the lowest speed a look on the way, if the processor is awake. */
 static void between_looks(int ms)
 {
 	long long total, busy;
-	if (two_speeds && !speed.high && !speed.close) {
-		hear();
-		if (poll(input, inputs, ms) <= 0) return;
-		stop_hearing();
-		if (!read_load(&total, &busy)) speed_closely(&speed, 2000, total, busy);
-	} else if (two_speeds && !speed.high) {
-		poll(NULL, 0, SPEED_EVERY < ms ? SPEED_EVERY : ms);
-		if (SPEED_EVERY <= ms && !read_load(&total, &busy)) change_speed(speed_close_look(&speed, total, busy));
-	} else {
-		stop_hearing();
-		poll(NULL, 0, ms);
-	}
+	int least = two_speeds && !speed.high ? (speed.close ? SPEED_EVERY : SPEED_AWAKE) : ms;
+	rest(least < ms ? least : ms, ms);
+	if (least < ms && !stop && !read_load(&total, &busy)) change_speed(speed_look(&speed, total, busy));
 }
 
 /* ---- The graphics core (NV34) ---- */
@@ -358,7 +323,7 @@ static void apply(int quiet)
 	int ac = on_adapter(), m = ac ? want_adapter : want_battery;
 	set_governor(governors[m]);
 	two_speeds = 0;
-	if (m == 1) automatic_speed();
+	if (m == 1) automatic_speed(ac);
 	set_core(m == 0 || (m == 1 && ac) ? gpu_high : gpu_low);
 
 	char cur[32] = "", gov[32] = "", lo[32] = "", hi[32] = "";
@@ -382,9 +347,6 @@ static void apply(int quiet)
 	}
 	if (!quiet) fputs(s, stdout);
 }
-
-static volatile sig_atomic_t stop;
-static void on_term(int sig) { (void)sig; stop = 1; }
 
 int main(int argc, char **argv)
 {

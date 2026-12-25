@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Energy Saver's "Automatic" (shell/g4-power.c, shell/power-speed.h). First the rules on loads of every shape, in a model of a
 # 12-inch PowerBook and of a 7447A, against the rules they replaced; then g4-power itself with a pretend processor and load.
-# Runs on Linux, as anyone, in half a minute: scripts/tests/power-speed.sh
-# (Keys can't be pretended without a kernel: they were tried in an emulated Mac.)
+# Runs on Linux, as anyone, in a minute: scripts/tests/power-speed.sh
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; T=$(mktemp -d); P=; L=
 trap 'kill $P $L 2>/dev/null; rm -rf "${T:?}"' EXIT
@@ -11,9 +10,9 @@ fail=0
 ok() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; fail=1; fi; }
 ${CC:-gcc} -O2 -Wall -Wextra -Werror -o "$T/rules" "$ROOT/scripts/tests/power-speed.c" && "$T/rules"; ok $? "the rules, in the model"
 
-F="$T/freq"; mkdir "$F" "$T/input"; echo 765000 > "$F/cpuinfo_min_freq"; echo 998000 > "$F/cpuinfo_max_freq"; echo userspace > "$F/scaling_governor"
+F="$T/freq"; mkdir "$F"; echo 765000 > "$F/cpuinfo_min_freq"; echo 998000 > "$F/cpuinfo_max_freq"; echo userspace > "$F/scaling_governor"
 printf 998000 > "$F/scaling_setspeed"; ln -s scaling_setspeed "$F/scaling_cur_freq"; echo 2 > "$T/busy"
-${CC:-gcc} -O2 -Wall -Wextra -Werror -DCONF="\"$T/energy\"" -DSTATE="\"$T/state\"" -DCPUFREQ="\"$F\"" -DINPUT="\"$T/input\"" -DLOAD="\"$T/stat\"" -o "$T/g4-power" "$ROOT/shell/g4-power.c" -lm; ok $? "g4-power builds without a warning"
+${CC:-gcc} -O2 -Wall -Wextra -Werror -DCONF="\"$T/energy\"" -DSTATE="\"$T/state\"" -DCPUFREQ="\"$F\"" -DLOAD="\"$T/stat\"" -o "$T/g4-power" "$ROOT/shell/g4-power.c" -lm; ok $? "g4-power builds without a warning"
 # the pretend /proc/stat: as busy as $T/busy says, in hundredths
 python3 - "$T" <<'PY' &
 import os, sys, time
@@ -28,7 +27,7 @@ L=$!; sleep 0.5
 now() { date +%s%3N; }
 until_() { local a; a=$(now); while [ "$(cat "$1")" != "$2" ] && [ $(($(now) - a)) -lt "$3" ]; do sleep 0.02; done; echo $(($(now) - a)); }
 "$T/g4-power" & P=$!
-d=$(until_ "$F/scaling_cur_freq" 765000 12000); [ "$d" -ge 6800 ] && [ "$d" -le 10000 ]; ok $? "at rest, down after 8 quiet seconds ($d ms)"
+d=$(until_ "$F/scaling_cur_freq" 765000 36000); [ "$d" -ge 28800 ] && [ "$d" -le 32500 ]; ok $? "at rest, down after 30 quiet seconds on the power adapter ($d ms)     (this computer has no battery, or its adapter is in)"
 sleep 1.2; a=$(stat -c %i "$T/state"); sleep 2.2; [ "$a" = "$(stat -c %i "$T/state")" ]; ok $? "the note for the menu bar isn't written again when nothing changed"
 grep -q "^cpu_mhz=765" "$T/state"; ok $? "and says 765 MHz"
 echo 100 > "$T/busy"; d=$(until_ "$F/scaling_cur_freq" 998000 3000); [ "$d" -le 1300 ]; ok $? "busy without a key: up within a second and a bit ($d ms)"
