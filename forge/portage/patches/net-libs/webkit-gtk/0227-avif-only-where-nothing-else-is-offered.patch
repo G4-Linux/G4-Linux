@@ -2,8 +2,9 @@ AVIF pictures only where a page offers nothing else (G4 Linux).
 
 Many pages offer a picture in several formats and the first that the browser knows is taken: AVIF, then WebP, then JPEG. AVIF is the
 smallest to load and takes about 13 times a JPEG's work to unpack on a G4. A source of type image/avif in a
-<picture> is now passed over if a later source or the <img> itself has something else (more than a data: address that keeps the
-place). A picture that exists only as AVIF is shown as before.
+<picture> is now passed over if a later source for the same windows (media), or the <img> itself, has something as good. The <img>
+isn't as good if it only keeps the place (a data: address), or if it has one address where the AVIF has several sizes or is for
+certain windows only. A picture that exists only as AVIF is shown as before.
 
 WEBKIT_PREFER_AVIF=1 turns it off.
 
@@ -54,7 +55,7 @@ WEBKIT_PREFER_AVIF=1 turns it off.
  
          Ref document = this->document();
          RefPtr documentElement = document->documentElement();
-@@ -318,11 +336,25 @@
+@@ -318,11 +336,39 @@
          });
  
          if (!candidate.isEmpty()) {
@@ -63,15 +64,29 @@ WEBKIT_PREFER_AVIF=1 turns it off.
 +                sourceOfAVIF = source;
 +                continue;
 +            }
++            if (sourceOfAVIF) {
++                // One for other windows may show something else.
++                auto& mediaOfAVIF = sourceOfAVIF->attributeWithoutSynchronization(mediaAttr);
++                if (!mediaOfAVIF.isEmpty() && source->attributeWithoutSynchronization(mediaAttr) != mediaOfAVIF) {
++                    candidate = { };
++                    continue;
++                }
++            }
              setSourceElement(source);
              break;
          }
      }
  
 +    if (candidate.isEmpty() && sourceOfAVIF) {
-+        // The element's own picture is as good, unless it only keeps the place for one.
-+        auto& src = attributeWithoutSynchronization(srcAttr);
-+        if (!attributeWithoutSynchronization(srcsetAttr).isEmpty() || (!src.isEmpty() && !protocolIs(src, "data"_s)))
++        // The element's own picture is as good, unless it only keeps the place for one. A single address is as good as a source with a single one for all windows.
++        auto isPicture = [](const AtomString& value) {
++            return !value.isEmpty() && !protocolIs(StringView(value).trim(isASCIIWhitespace<char16_t>), "data"_s);
++        };
++        auto& srcset = attributeWithoutSynchronization(srcsetAttr);
++        bool isAsGood = srcset.isEmpty()
++            ? isPicture(attributeWithoutSynchronization(srcAttr)) && !sourceOfAVIF->attributeWithoutSynchronization(srcsetAttr).contains(',') && sourceOfAVIF->attributeWithoutSynchronization(mediaAttr).isEmpty()
++            : isPicture(srcset);
++        if (isAsGood)
 +            return { };
 +        setSourceElement(sourceOfAVIF.get());
 +        return candidateOfAVIF;
