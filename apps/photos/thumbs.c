@@ -122,6 +122,58 @@ static void jpeg_quiet(j_common_ptr ci, int level)
 	(void)ci; (void)level;
 }
 
+/* The file, 64 KB at a time. libjpeg's own way reads 4 KB, and its fast loop runs only while there are 2 or 3 KB ahead:
+ * half of a photo and more went through the slow one. */
+struct jfile {
+	struct jpeg_source_mgr pub;
+	FILE *f;
+	JOCTET buf[65536];
+};
+
+static void jfile_nothing(j_decompress_ptr ci)
+{
+	(void)ci;
+}
+
+static boolean jfile_more(j_decompress_ptr ci)
+{
+	struct jfile *s = (struct jfile *)ci->src;
+	size_t n = fread(s->buf, 1, sizeof s->buf, s->f);
+	if (!n) {   /* (cut off: an end, as libjpeg does it; what's there is shown) */
+		s->buf[0] = 0xFF;
+		s->buf[1] = JPEG_EOI;
+		n = 2;
+	}
+	s->pub.next_input_byte = s->buf;
+	s->pub.bytes_in_buffer = n;
+	return TRUE;
+}
+
+static void jfile_skip(j_decompress_ptr ci, long n)
+{
+	struct jpeg_source_mgr *s = ci->src;
+	if (n <= 0)
+		return;
+	while ((size_t)n > s->bytes_in_buffer) {
+		n -= (long)s->bytes_in_buffer;
+		jfile_more(ci);
+	}
+	s->next_input_byte += n;
+	s->bytes_in_buffer -= (size_t)n;
+}
+
+static void jfile_src(j_decompress_ptr ci, FILE *f)
+{
+	struct jfile *s = (*ci->mem->alloc_small)((j_common_ptr)ci, JPOOL_PERMANENT, sizeof *s);
+	memset(&s->pub, 0, sizeof s->pub);
+	s->pub.init_source = s->pub.term_source = jfile_nothing;
+	s->pub.fill_input_buffer = jfile_more;
+	s->pub.skip_input_data = jfile_skip;
+	s->pub.resync_to_restart = jpeg_resync_to_restart;
+	s->f = f;
+	ci->src = &s->pub;
+}
+
 static gboolean is_jpeg(const char *path)
 {
 	guint8 h[3] = {0};
@@ -159,7 +211,7 @@ static GdkPixbuf *jpeg_load(const char *path, int w, int h, gboolean *other)
 		return NULL;
 	}
 	jpeg_create_decompress(&ci);
-	jpeg_stdio_src(&ci, f);
+	jfile_src(&ci, f);
 	jpeg_read_header(&ci, TRUE);
 	if (ci.jpeg_color_space == JCS_CMYK || ci.jpeg_color_space == JCS_YCCK) {
 		/* (rare in photos: gdk-pixbuf knows Adobe's inverted CMYK) */

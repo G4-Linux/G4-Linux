@@ -10,7 +10,7 @@
 #include "files-progressive.h"
 #include <gio/gio.h>
 #include <math.h>
-/* Photos' picture_load, as it is and as if g4preview.h never had an answer */
+/* Photos' picture_load, as it is, and as if g4preview.h never had an answer and with libjpeg's own way of reading */
 #define picture_load photos_now
 #include "photos-load.h"
 #undef picture_load
@@ -21,8 +21,13 @@
 #define jpeg_quiet jpeg_quiet2
 #define jpeg_load jpeg_load2
 #define upright upright2
+#define jfile jfile2
+#define jfile_nothing jfile_nothing2
+#define jfile_more jfile_more2
+#define jfile_skip jfile_skip2
+#define jfile_src __attribute__((unused)) jfile_src2
 #define g4_preview_progressive(...) NULL
-#include "photos-load.h"
+#include "photos-load-before.h"
 #undef g4_preview_progressive
 #undef upright
 #define upright upright_files

@@ -11,6 +11,7 @@ D="${KEEP:-$T/files}"; mkdir -p "$D" "$T/cuts"; bad=0; pass() { echo "PASS  $1";
 cmp -s "$ROOT/apps/files/g4preview.h" "$ROOT/apps/photos/g4preview.h" && pass "Files and Photos have the same g4preview.h" || fail "Files' and Photos' g4preview.h differ"
 sed -n '/^static GdkPixbuf \*progressive(/,/^}/p' "$ROOT/apps/files/thumbs.c" > "$T/files-progressive.h"; [ -s "$T/files-progressive.h" ] || { fail "Files has no progressive()"; exit 1; }
 sed -n '/^struct jerr {/,/^\/\* A picture for cairo/p' "$ROOT/apps/photos/thumbs.c" | sed '$d' > "$T/photos-load.h"; grep -q picture_load "$T/photos-load.h" || { fail "Photos has no picture_load()"; exit 1; }
+grep -q "jfile_src(&ci, f);" "$T/photos-load.h" || { fail "Photos doesn't read with jfile_src()"; exit 1; }; sed 's/jfile_src(&ci, f);/jpeg_stdio_src(\&ci, f);/' "$T/photos-load.h" > "$T/photos-load-before.h"
 gcc -std=gnu11 -g -O1 -Wall -Wextra -Wno-misleading-indentation -fsanitize=address,undefined -I"$T" -I"$ROOT/apps/files" -o "$T/t" "$HERE/preview-progressive.c" $(pkg-config --cflags --libs gdk-pixbuf-2.0 gio-2.0 libjpeg) -lm || exit 1
 export ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1
 "$T/t" make "$D" "$@" > "$T/list" || { fail "the JPEGs couldn't be made"; exit 1; }
@@ -27,6 +28,9 @@ r="$("$T/t" reads "$D/0-late-colour.jpg")"; case "$r" in "read 1.0"*|"read 1.1"*
 echo "      more than 300 scans, the colours last: $("$T/t" reads "$D/0-many.jpg")"
 while read -r f; do case "$f" in */0-turned-*) t=${f#*turned-}; t=${t%%[lb]e.jpg};; *) t=1;; esac; for s in 256 128; do timeout 120 "$T/t" photos "$f" "$t" $s || echo "WRONG $? $f"; done; done < "$T/list" > "$T/photos" 2>&1
 m=$(grep -v -- "-restart-60" "$T/photos" | most); if grep -qE "WRONG|EARLY|OTHER|rror|Sanitizer" "$T/photos"; then fail "Photos: $(grep -E "WRONG|EARLY|rror" "$T/photos" | head -3)"; elif [ "${m:-999}" -le 8 ]; then pass "Photos: $(wc -l < "$T/photos") previews of the size and turn they had, $m of 255 is the largest difference"; else fail "Photos: a difference of $m of 255"; fi
+# (an ordinary photo has to be the same to the last bit, whole or cut off: only how it's read has changed)
+for f in "$D"/?-ordinary.jpg "$D/0-several-baseline.jpg" "$D/0-tiny.jpg"; do n=$(stat -c %s "$f"); for k in 0 1 300 700 4096 65535 65536 65537 131072 $((n / 2)) $((n - 2)); do [ $k -lt "$n" ] || continue; c="$T/cuts/ordinary-$k.jpg"; head -c $((n - k)) "$f" > "$c"; for s in 256 128 1024; do timeout 120 "$T/t" photos "$c" 1 $s || echo "WRONG $?"; done; done; done > "$T/same" 2>&1
+if [ -s "$T/same" ] && ! grep -vqE " by 0 at most|as before, no picture" "$T/same"; then pass "Photos: ordinary ones the same to the last bit ($(wc -l < "$T/same") previews, $(grep -c "no picture" "$T/same") of them none either way)"; else fail "Photos, ordinary: $(grep -vE " by 0 at most|as before, no picture" "$T/same" | head -3)"; fi
 f="$D/0-420.jpg"; "$T/t" cuts "$f" "$T/cuts" > "$T/cutlist"; while read -r c; do timeout 120 "$T/t" compare "$c" 256 || echo "WRONG $? $c"; done < "$T/cutlist" > "$T/cutout" 2>&1; cat "$T/cutout"; [ "$(grep -c "as before" "$T/cutout")" != "$(wc -l < "$T/cutlist")" ] && fail "cut off files" || pass "$(wc -l < "$T/cutlist") files cut off"
 for k in 420 apart grey turned-6le turned-6be; do timeout 900 "$T/t" damage "$D/0-$k.jpg" "${DAMAGED:-100}" 7 > "$T/d" 2>&1 && pass "$k: $(tail -1 "$T/d")" || { tail -5 "$T/d"; fail "$k, damaged"; }; done
 exit $bad
