@@ -172,11 +172,11 @@ void state_open(bool yes)
 	if (!note[0])
 		return;
 	snprintf(path, sizeof path, "%s/open%s", dir, note + strlen(dir) + strlen("/locked"));
-	if (!yes) {
-		unlink(path);
+	/* (Made anew each time: g4-sleep goes by when it was written.) */
+	unlink(path);
+	if (!yes)
 		return;
-	}
-	int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 	if (fd >= 0)
 		close(fd);
 }

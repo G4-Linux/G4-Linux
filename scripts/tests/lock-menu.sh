@@ -122,9 +122,15 @@ int main(void)
 }
 C
 gcc -o $T/heard $T/heard.c -lX11 -lXi && gcc -o $T/keys $T/keys.c -lX11 -lXi -lXtst -lxkbcommon && gcc -o $T/hold $T/hold.c -lX11 || exit 2
-# g4-sleep as root would run it: g4-lock --sleep signals the locker, and only ours is seen.
+# g4-sleep as root would run it, with a stand-in for root's g4-lock --sleep --covered: it signals the locker, only ours, and
+# waits for its note. (The real one: lock-early.sh. pgrep is for an older g4-sleep, which looked for itself.)
 printf '#!/bin/sh\n[ "$2" = g4-lock ] && [ -n "$(cat %s/pid)" ] && exec cat %s/pid\nexit 1\n' $T $T > $T/bin/pgrep
-printf '#!/bin/sh\nkill -s RTMIN+1 $(cat %s/pid)\n' $T > $T/bin/tell; printf '#!/bin/sh\nshift 2; echo "$*" >> %s/log.sleep\n' $T > $T/bin/logger; chmod +x $T/bin/*
+cat > $T/bin/tell <<TELL
+#!/bin/sh
+n=0; while :; do [ \$((n % 20)) != 0 ] || kill -s RTMIN+1 \$(cat $T/pid); [ "\$2" = --covered ] || exit 0; sleep .05
+	[ -z "\$(ls $T/run/g4-lock/locked* $T/run/g4-lock/open* 2>/dev/null)" ] || exit 0; n=\$((n + 1)); [ \$n -lt \$((G4_SLEEP_LIMIT * 20)) ] || exit 1; done
+TELL
+ printf '#!/bin/sh\nshift 2; echo "$*" >> %s/log.sleep\n' $T > $T/bin/logger; chmod +x $T/bin/*
 gosleep() { local a=$(date +%s%N); PATH=$T/bin:$PATH G4_LOCK_BIN=$T/bin/tell G4_SLEEP_LIMIT=$1 sh $T/lock/g4-sleep lock; TOOK=$((($(date +%s%N) - a) / 1000000)); }
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_RUNTIME_DIR=$T/run XDG_DATA_DIRS=$BR/usr/share:/usr/local/share:/usr/share NO_AT_BRIDGE=1 LANG=C.UTF-8 G4_SHELL_TEST=1
 D=; for n in $(seq 261 290); do [ -e /tmp/.X11-unix/X$n ] || [ -e /tmp/.X$n-lock ] || { D=$n; break; }; done

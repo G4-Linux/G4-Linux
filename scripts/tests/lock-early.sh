@@ -91,10 +91,26 @@ ok "end the wish: a g4-lock that takes the signal, a g4-login" "$(wishes)" 1; to
 guest "$T/bin/g4-dm" -c 'sleep 99; :'; sleep 1
 lid; sleep 1; ok "keep it going at the login window" "$(wishes)" 0; reset
 
+echo "7. the Mac is to sleep: who can hold that up, or hurry it"
+# A guest's own g4-lock, which takes the signal, and may say that its screen is covered.
+fake() { guest env XDG_RUNTIME_DIR="$T/guest" DISPLAY=:$D env --block-signal=RTMIN+1 "$T/bin/g4-lock" 99; }
+mkdir -p "$T/guest/g4-lock"; chown -R 65534:65534 "$T/guest"; slept() { cat "$T/then" 2>/dev/null; }
+goes() { rm -f "$T/then"; { s=$(date +%s%N); "$nap" lock; echo "$(state) $((($(date +%s%N) - s) / 1000000))" > "$T/then.new"; mv "$T/then.new" "$T/then"; } & w=$!; }
+within() { [ "$1" -lt "$2" ] && echo "within $2 ms" || echo "$1 ms"; }
+setpriv --reuid 65534 touch "$T/guest/g4-lock/locked:$D"; login; fake; touch "$T/go"; sleep 1; goes; sleep 3
+ok "somebody else's cover isn't yours: it waits for your lock screen" "$(slept)" ""; locker; wait $w; ok "and sleeps locked" "$(slept | cut -d' ' -f1)" locked; reset
+rm "$T/guest/g4-lock/locked:$D"; login; touch "$T/go"; sleep 1; locker; sleep 2; fake; sleep 0.3; goes; wait $w; read -r a b < "$T/then"
+ok "somebody else's g4-lock that's never covered holds it up for 3 seconds, not for 30" "$a $(within "$b" 6000)" "locked within 6000 ms"; reset
+echo "require-password=never" > "$T/home/.config/g4linux/lock"; login; touch "$T/go"; sleep 1; locker; sleep 2; goes; wait $w; read -r a b < "$T/then"
+ok "no password ever needed: it sleeps at once, unlocked" "$a $(within "$b" 2500)" "unlocked within 2500 ms"
+p=$(pgrep -x g4-lock); kill -STOP "$p"; echo "require-password=0" > "$T/home/.config/g4linux/lock"; goes; sleep 2
+ok "one needed since then: what was said before doesn't count" "$(slept)" ""; kill -CONT "$p"; wait $w; ok "and it sleeps locked" "$(slept | cut -d' ' -f1)" locked; reset
+echo "lock-on-lid=yes" > "$T/home/.config/g4linux/lock"
+
 # The other way round: a lock screen that never comes mustn't keep a shut Mac awake in a bag.
 took() { s=$(date +%s%N); "$@"; t=$((($(date +%s%N) - s) / 1000000)); [ $t -ge 2000 ] && [ $t -le 7000 ] && echo yes || echo "no, $t ms"; }
 export G4_SLEEP_LIMIT=4 G4_LID_LIMIT=4
-echo "7. no lock screen comes, or it does nothing: the Mac sleeps all the same, after the limit (4 s here, else 30)"
+echo "8. no lock screen comes, or it does nothing: the Mac sleeps all the same, after the limit (4 s here, else 30)"
 as "$T/bin/g4-session" 99 & sleep 0.2; ok "there is none" "$(took "$nap" lock)" yes
 ok "the lid of a Mac that stays awake" "$(took lidlock)" yes; reset
 as "$T/bin/g4-session" 99 & locker; sleep 2; kill -STOP "$(pgrep -x g4-lock)"; ok "it hangs" "$(took "$nap" lock)" yes; reset
