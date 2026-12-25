@@ -70,13 +70,13 @@ rom() { printf '%s' "$@" | sed 's/../\\x&/g' | { IFS= read -r x; printf '%b' "$x
 rom 040473a0 31333934 00ff5002 00112233 44556677 0006772f 0c0083c0 03001122 54005448 0400911f 8100001a d1000001 \
 	000c4b98 1200609e 13010483 3c000102 5400c000 3a003c08 3800609e 390104d8 3b000000 3d000003 144e0000 17000001 81000013 54455354
 eval "$(sed -n '/^of_firewire()/,/^}/p; /^boot_device()/,/^}/p' installer/g4-install)"
-is "a FireWire disk's name" "$(of_firewire /dev/sdb)" "node@0011223344556677/sbp-2@c000/disk@0"
+is "a FireWire disk's name" "$(of_firewire /dev/sdb)" "node@11223344556677/sbp-2@c000/disk@0"
 note() { :; }; ofpathname() { echo "/pci@f4000000/firewire@e/@-1/@0"; }; of_unit() { echo 0; }
 of_controller() { case $1 in *sdb) echo /pci@f4000000/firewire@e ;; *) echo /pci@f2000000/mac-io@17/ata-4@1f000 ;; esac; }
 DISK=/dev/sdb BOOTPART=/dev/sdb2
-is "  and what the firmware is told" "$(boot_device)" '/pci@f4000000/firewire@e/node@0011223344556677/sbp-2@c000/disk@0:2,\System\Library\CoreServices\grub.elf'
+is "  and what the firmware is told" "$(boot_device)" '/pci@f4000000/firewire@e/node@11223344556677/sbp-2@c000/disk@0:2,\System\Library\CoreServices\grub.elf'
 echo 0011223344556677:000430:0001 > "$fw/fw1.0/host4/target4:0:0/4:0:0:0/ieee1394_id"
-is "  the second disk of one box" "$(of_firewire /dev/sdb)" "node@0011223344556677/sbp-2@c000/disk@1"
+is "  the second disk of one box" "$(of_firewire /dev/sdb)" "node@11223344556677/sbp-2@c000/disk@1"
 rom 040473a0 31333934 00ff5002 00112233 44556677 0006772f 0c0083c0 03001122 54005448 0400911f 8100001a d1000001 \
 	00024b98 1200609e 13010483 5400c000
 is "  no management agent in its directory: no name, not a wrong one" "$(of_firewire /dev/sdb; echo $?)" 1

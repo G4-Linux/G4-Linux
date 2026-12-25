@@ -908,7 +908,7 @@ of_unit() {
 # directory), and the disk by its LUN. The firmware's device tree has the same names, but only
 # for a disk that was there as the Mac was switched on.
 of_firewire() {
-	local d id at len agent sys=${G4_SYS:-/sys}
+	local d id at len agent node sys=${G4_SYS:-/sys}
 	d=$(readlink -f "$sys/block/${1#/dev/}/device" 2>/dev/null) || return 1
 	id=$(cat "$d/ieee1394_id" 2>/dev/null) || return 1     # NODE:DIRECTORY:LUN
 	while [ ! -e "$d/rom_index" ]; do d=${d%/*}; [ -n "$d" ] && [ "$d" != "$sys" ] || return 1; done
@@ -917,7 +917,8 @@ of_firewire() {
 	agent=$(od -An -v -tx1 -w4 -j $((at * 4 + 4)) -N $((16#$len * 4)) "$d/config_rom" |
 		tr -d ' ' | sed -n 's/^540*\([0-9a-f]\)/\1/p' | head -n 1)
 	[ -n "$agent" ] || return 1
-	printf 'node@%s/sbp-2@%s/disk@%x\n' "${id%%:*}" "$agent" "$((16#${id##*:}))"
+	node=${id%%:*}; node=${node#"${node%%[!0]*}"}          # Apple writes the number without leading zeros
+	printf 'node@%s/sbp-2@%s/disk@%x\n' "${node:-0}" "$agent" "$((16#${id##*:}))"
 }
 
 # The firmware's boot-device for GRUB: "hd", the firmware's own name for the
