@@ -416,6 +416,16 @@ settings() {
 	# Energy Saver (g4-power) sets the processor's speed for the power source: pbbuttonsd
 	# leaves its policy as it is, so only one of them does.
 	[ -f "$R/etc/pbbuttonsd.cnf" ] && sed -i 's/^\(onAC_Policy\|onBattery_Policy\)=.*/\1=nochange/' "$R/etc/pbbuttonsd.cnf"
+	# The screen of the 15- and 17-inch PowerBooks keeps the brightness its owner sets. pbbuttonsd made it
+	# follow their light sensor, down to 1 % of the light in a dark room and 6 % in an ordinary one: with a Radeon
+	# that is a black screen, 15 seconds after the start. The keyboard's light still follows the sensor. Done
+	# once: the line above it says so, and one who has it follow again after that keeps it. (Only with the start_post
+	# of our own conf.d/pbbuttonsd: without either, the panel would stay off from pbbuttonsd's start on.)
+	if [ -f "$R/etc/pbbuttonsd.cnf" ] && grep -qs '^start_post()' "$R/etc/conf.d/pbbuttonsd" &&
+	   ! grep -q '^# G4 Linux: the screen keeps' "$R/etc/pbbuttonsd.cnf"; then
+		sed -i -e 's/^LCD_AutoadjMode=linear[[:space:]]*$/LCD_AutoadjMode=off/' \
+			-e 's/^LCD_AutoadjMode=/# G4 Linux: the screen keeps the brightness you set. With "linear" it follows the light sensor (15- and 17-inch).\n&/' "$R/etc/pbbuttonsd.cnf"
+	fi
 	# The ADB trackpads (every G4 laptop before 2005) ignore taps while keys are typed:
 	# pbbuttonsd turns tapping off at a key and back on when the pointer next moves.
 	# (System Settings' Tap to click sets the tapping itself, through pbbuttonsd; the 2005

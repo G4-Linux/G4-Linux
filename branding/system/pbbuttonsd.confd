@@ -4,9 +4,24 @@
 # module), which nothing loaded, so pbbuttonsd found no LMU. Loaded only where Open
 # Firmware describes an LMU (lmu-controller or lmu-micro); other Macs, the 12-inch
 # among them, are left as they are.
+g4_lmu() {
+	find "${G4_DT:-/sys/firmware/devicetree/base}" \( -name 'lmu-controller*' -o -name 'lmu-micro*' \) 2>/dev/null | grep -q .
+}
 start_pre() {
-	if find "${G4_DT:-/sys/firmware/devicetree/base}" \( -name 'lmu-controller*' -o -name 'lmu-micro*' \) 2>/dev/null | grep -q .; then
+	if g4_lmu; then
 		modprobe -q i2c-dev
 	fi
+	return 0
+}
+# Where pbbuttonsd finds a light sensor (the LMU's, or in the last two, PowerBook5,8 and
+# 5,9, the PMU's), it turns the screen's light to 0 as it starts, and back. The Radeon's
+# driver takes the first level after a 0 to mean off, whatever the level, and switches
+# the panel off: it's on again with the next one. So the same level once more.
+start_post() {
+	local l
+	g4_lmu || grep -qs '^PowerBook5,[89]' "${G4_DT:-/sys/firmware/devicetree/base}/model" || return 0
+	for l in /sys/class/backlight/radeon_bl*/brightness; do
+		[ -w "$l" ] && echo "$(cat "$l")" > "$l"
+	done
 	return 0
 }

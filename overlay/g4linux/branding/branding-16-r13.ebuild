@@ -1,3 +1,4 @@
+# branding-16-r13: the screen of the 15- and 17-inch PowerBooks doesn't follow the light sensor into the dark.
 # branding-16-r11: the USB trackpads of 2005 take a finger anywhere (udev learns how far down they reach).
 # branding-16-r9: models.txt knows the PowerBook G3 of 2000 (PowerBook3,1), for one with a G4 upgrade.
 # branding-16-r8 (27, update 3): the menu bar and the Dock are never given up on; programs built with
