@@ -19,6 +19,7 @@ media-libs/mesa | 26.2.7 | 80c9b31d8c45e243 | 26.2.8 26.3.1 26.3.2 again:2027-01
 net-ftp/filezilla | 3.72.1 | 13cddb95f6f760bb |  | nothing in it that ours lacks
 net-libs/glib-networking | 2.80.1 | e450b878ebebf08e | 2.90.1 | 2.90.1's security fixes are in files/; the version itself when Gentoo has it as stable
 net-libs/gnutls | 3.8.14 | 8cef0a624e2718ec |  | nothing in it that ours lacks
+net-libs/libsoup | 3.6.6 | cbfafae7295fb6c2 | 3.8.2 bug:954007 bug:973253 again:2027-01-15 | nothing in it that ours lacks; 3.8 isn't stable in Gentoo yet; the first bug is from 2025, and 3.6.5 and 3.6.6 have fixes for what it lists, though nobody here has gone through them one by one; the second is about programs that are a server with libsoup; on the day: is 3.8 stable, and are the bugs closed
 net-print/cups-filters | 2.0.1-r1 | e0da64884bc51a0a | bug:940315 bug:966005 bug:970481 | nothing in it that ours lacks; 940315 is about foomatic-rip, which isn't built here: look again before USE=foomatic is turned on, for this package or for all; 966005's fixes are in libcupsfilters-2.1.1-r1, Gentoo's own; 970481's is in the r1 that ours is made from
 net-print/libppd | 2.1.1 | dcda8aeed3cb722f |  | nothing in it that ours lacks
 sys-apps/dbus | 1.16.6-r1 | 68541852f61108d4 |  | nothing in it that ours lacks
