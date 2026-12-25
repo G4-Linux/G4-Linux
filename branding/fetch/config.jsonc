@@ -32,14 +32,12 @@
   "modules": [
     "title",
     "separator",
+    // Each "command" row starts several programs. For a new Terminal window, "fetch-info keep" makes a copy of these
+    // settings with the answers in them (all but the CPU's, whose clock changes): it needs such a row in one line.
     // The release and its update, as About This PowerBook says it.
     { "type": "command", "key": "System", "text": "/usr/libexec/g4linux/fetch-info system" },
-    {
-      // Open Firmware's model name, made readable.
-      "type": "command",
-      "key": "Machine",
-      "text": "/usr/libexec/g4linux/fetch-info machine"
-    },
+    // Open Firmware's model name, made readable.
+    { "type": "command", "key": "Machine", "text": "/usr/libexec/g4linux/fetch-info machine" },
     { "type": "kernel", "key": "Kernel" },
     { "type": "uptime", "key": "Uptime" },
     { "type": "packages", "key": "Packages" },
@@ -47,7 +45,7 @@
     { "type": "de", "key": "Desktop" },
     { "type": "terminal", "key": "Terminal" },
     // (Without "PowerPC": 36 letters fit beside the logo in a new window.)
-    { "type": "command", "key": "CPU", "text": "/usr/libexec/g4linux/fetch-info cpu | sed 's/^PowerPC //'" },
+    { "type": "command", "key": "CPU", "text": "/usr/libexec/g4linux/fetch-info cpu short" },
     { "type": "gpu", "key": "Graphics", "format": "{name}" },
     { "type": "memory", "key": "Memory" },
     { "type": "command", "key": "Compiler", "text": "/usr/libexec/g4linux/fetch-info compiler" },

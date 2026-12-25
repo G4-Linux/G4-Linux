@@ -23,13 +23,14 @@ machine)
 	fi
 	;;
 cpu)
-	awk -F': *' '/^cpu[ \t]*:/ && /altivec/ { split($2, n, ","); cpu = n[1]; vec = " + AltiVec" }
+	[ "$2" = short ] && p= || p='PowerPC '
+	exec awk -v p="$p" -F': *' '/^cpu[ \t]*:/ && /altivec/ { split($2, n, ","); cpu = n[1]; vec = " + AltiVec" }
 		/^clock/ && cpu { mhz = $2 + 0 }
 		/^model name/ && !name { name = $2 }
 		END { if (!cpu) print name ? name : "PowerPC"
-		      else if (mhz >= 995) printf "PowerPC G4 %s, %.2f GHz%s\n", cpu, mhz / 1000, vec
-		      else if (mhz) printf "PowerPC G4 %s, %d MHz%s\n", cpu, mhz, vec
-		      else printf "PowerPC G4 %s%s\n", cpu, vec }' /proc/cpuinfo 2>/dev/null
+		      else if (mhz >= 995) printf "%sG4 %s, %.2f GHz%s\n", p, cpu, mhz / 1000, vec
+		      else if (mhz) printf "%sG4 %s, %d MHz%s\n", p, cpu, mhz, vec
+		      else printf "%sG4 %s%s\n", p, cpu, vec }' /proc/cpuinfo 2>/dev/null
 	;;
 compiler)
 	v=$(gcc -dumpfullversion 2>/dev/null) && echo "GCC $v"
@@ -52,8 +53,38 @@ ciphers)
 		    -e 's/AES_\([0-9]*\)_\([A-Z]*\)/AES-\1-\2/' |
 		paste -sd' ' -
 	;;
+keep)
+	# keep FILE NAME: fastfetch's settings with these answers written into them, for the next Terminal windows
+	# (/etc/bash/bashrc.d/90-g4-fetch.sh says when they still hold). The first line has the time and NAME. It's
+	# written beside FILE and then takes its place, so nobody ever reads half of it. If it can't be written, nothing
+	# is said: the greeting works without it.
+	exec 2>/dev/null
+	trap '' HUP     # (it goes on when the window is closed meanwhile)
+	now=$(date +%s); umask 077; mkdir -p "${2%/*}" && rm -f "$2".?????? && t=$(mktemp "$2.XXXXXX") || exit 0
+	trap 'rm -f "$t"' EXIT
+	# A Mac whose clock battery is empty starts long ago: until the clock is set, nothing it keeps would hold.
+	[ /var/db/pkg/dev-libs -nt "$t" ] && exit 0
+	{
+		echo "// $now $3"
+		while IFS= read -r l; do
+			case $l in
+			*'"type": "command"'*'fetch-info '*'" }'*)
+				k=${l##*fetch-info } k=${k%%\"*} key=${l#*\"key\": \"} key=${key%%\"*}
+				case $k in system|machine|compiler|crypto|tls|ciphers)
+					v=$("$0" "$k" | sed -e 's/[\\"]/\\&/g' -e 's/{/{{/g')
+					# (A part that's missing has no row.)
+					[ -z "$v" ] || printf '    { "type": "custom", "key": "%s", "format": "%s" },\n' "$key" "$v"
+					continue ;;
+				esac ;;
+			esac
+			printf '%s\n' "$l"
+		done < /etc/xdg/fastfetch/config.jsonc
+	} > "$t"
+	# Whole, or not at all. Its time is that of the beginning: what changed meanwhile counts as newer.
+	[ "$(tail -n 1 "$t")" = "}" ] && touch -d "@$now" "$t" && mv -f "$t" "$2"
+	;;
 *)
-	echo "usage: fetch-info machine|cpu|compiler|crypto|tls|ciphers" >&2
+	echo "usage: fetch-info system|machine|cpu [short]|compiler|crypto|tls|ciphers|keep FILE NAME" >&2
 	exit 2
 	;;
 esac
