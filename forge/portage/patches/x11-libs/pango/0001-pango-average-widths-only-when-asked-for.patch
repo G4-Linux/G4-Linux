@@ -1,0 +1,257 @@
+G4 Linux: a font's average widths are measured only for those who ask (Pango 1.58.2)
+
+For the height of a line, a font's measures were made in full: also the average width of its
+letters and digits, for which a sentence and ten digits are laid out and some forty glyphs loaded
+and hinted. That's for every font, size and weight that shows a word. A layout needs the height
+and the underline's place; it asks for those alone now. The widths come when a program asks for
+them, or when a long line is broken.
+
+A font that was first met while another one was measured kept widths of 0; it has the right ones
+now. All else is the same.
+
+--- a/pango/pango-font-private.h
++++ b/pango/pango-font-private.h
+@@ -49,6 +49,10 @@
+                                    PangoMatrix *matrix);
+   int              (* get_absolute_size) (PangoFont *font);
+   PangoVariant     (* get_variant) (PangoFont *font);
++
++  /* Like get_metrics, but the approximate widths may be missing (0). NULL: there's only that. */
++  PangoFontMetrics * (* get_line_metrics) (PangoFont     *font,
++                                           PangoLanguage *language);
+ } PangoFontClassPrivate;
+ 
+ gboolean pango_font_is_hinted         (PangoFont *font);
+@@ -85,6 +89,23 @@
+     }
+ }
+ 
++/* The metrics of a font for those who need its heights and lines, not the approximate widths: for
++ * these a sample text is laid out and measured, some forty glyphs loaded, for each font. */
++static inline PangoFontMetrics *
++pango_font_get_line_metrics (PangoFont     *font,
++                             PangoLanguage *language)
++{
++  if (font)
++    {
++      GTypeClass *klass = (GTypeClass *) PANGO_FONT_GET_CLASS (font);
++      PangoFontClassPrivate *priv = (PangoFontClassPrivate *) g_type_class_get_private (klass, PANGO_TYPE_FONT);
++      if (priv->get_line_metrics)
++        return priv->get_line_metrics (font, language);
++    }
++
++  return pango_font_get_metrics (font, language);
++}
++
+ G_END_DECLS
+ 
+ #endif /* __PANGO_FONT_PRIVATE_H__ */
+--- a/pango/pango-layout.c
++++ b/pango/pango-layout.c
+@@ -5586,8 +5586,8 @@
+         {
+           PangoFontMetrics *metrics;
+ 
+-          metrics = pango_font_get_metrics (font,
+-                                            pango_context_get_language (layout->context));
++          metrics = pango_font_get_line_metrics (font,
++                                                 pango_context_get_language (layout->context));
+ 
+           if (metrics)
+             {
+@@ -5681,8 +5681,8 @@
+       int new_pos;
+ 
+       if (!metrics)
+-        metrics = pango_font_get_metrics (run->item->analysis.font,
+-                                          run->item->analysis.language);
++        metrics = pango_font_get_line_metrics (run->item->analysis.font,
++                                               run->item->analysis.language);
+ 
+       underline_thickness = pango_font_metrics_get_underline_thickness (metrics);
+       underline_position = pango_font_metrics_get_underline_position (metrics);
+@@ -5735,8 +5735,8 @@
+           PangoFontMetrics *height_metrics;
+           double xscale, yscale;
+ 
+-          height_metrics = pango_font_get_metrics (pango_analysis_get_size_font (&run->item->analysis),
+-                                                   run->item->analysis.language);
++          height_metrics = pango_font_get_line_metrics (pango_analysis_get_size_font (&run->item->analysis),
++                                                        run->item->analysis.language);
+ 
+           pango_font_get_scale_factors (pango_analysis_get_size_font (&run->item->analysis), &xscale, &yscale);
+           *height = pango_font_metrics_get_height (height_metrics) * MAX (xscale, yscale);
+@@ -5748,8 +5748,8 @@
+           double xscale, yscale;
+ 
+           if (!metrics)
+-            metrics = pango_font_get_metrics (run->item->analysis.font,
+-                                              run->item->analysis.language);
++            metrics = pango_font_get_line_metrics (run->item->analysis.font,
++                                                   run->item->analysis.language);
+ 
+           pango_font_get_scale_factors (run->item->analysis.font, &xscale, &yscale);
+           *height = pango_font_metrics_get_height (metrics) * MAX (xscale, yscale);
+--- a/pango/pango-renderer.c
++++ b/pango/pango-renderer.c
+@@ -25,6 +25,7 @@
+ #include "pango-renderer.h"
+ #include "pango-impl-utils.h"
+ #include "pango-layout-private.h"
++#include "pango-font-private.h"
+ 
+ #define N_RENDER_PARTS 5
+ 
+@@ -700,8 +701,8 @@
+           renderer->priv->overline != PANGO_OVERLINE_NONE ||
+           renderer->strikethrough)
+         {
+-          metrics = pango_font_get_metrics (run->item->analysis.font,
+-                                            run->item->analysis.language);
++          metrics = pango_font_get_line_metrics (run->item->analysis.font,
++                                                 run->item->analysis.language);
+ 
+           if (renderer->underline != PANGO_UNDERLINE_NONE)
+             add_underline (renderer, &state, metrics,
+--- a/pango/pangocairo-fcfont.c
++++ b/pango/pangocairo-fcfont.c
+@@ -32,6 +32,7 @@
+ #include "pangocairo-fc-private.h"
+ #include "pangofc-private.h"
+ #include "pango-impl-utils.h"
++#include "pango-font-private.h"
+ 
+ #include <hb-ot.h>
+ #include <freetype/ftmm.h>
+@@ -163,11 +164,13 @@
+   GObjectClass *object_class = G_OBJECT_CLASS (class);
+   PangoFontClass *font_class = PANGO_FONT_CLASS (class);
+   PangoFcFontClass *fc_font_class = PANGO_FC_FONT_CLASS (class);
++  PangoFontClassPrivate *pclass = g_type_class_get_private ((GTypeClass *) class, PANGO_TYPE_FONT);
+ 
+   object_class->finalize = pango_cairo_fc_font_finalize;
+ 
+   font_class->get_glyph_extents = pango_cairo_fc_font_get_glyph_extents;
+   font_class->get_metrics = _pango_cairo_font_get_metrics;
++  pclass->get_line_metrics = _pango_cairo_font_get_line_metrics;
+ 
+   fc_font_class->lock_face = pango_cairo_fc_font_lock_face;
+   fc_font_class->unlock_face = pango_cairo_fc_font_unlock_face;
+--- a/pango/pangocairo-font.c
++++ b/pango/pangocairo-font.c
+@@ -707,11 +707,13 @@
+ {
+   const char       *sample_str;
+   PangoFontMetrics *metrics;
++  gboolean          has_widths;
+ } PangoCairoFontMetricsInfo;
+ 
+-PangoFontMetrics *
+-_pango_cairo_font_get_metrics (PangoFont     *font,
+-			       PangoLanguage *language)
++static PangoFontMetrics *
++get_metrics (PangoFont     *font,
++             PangoLanguage *language,
++             gboolean       widths)
+ {
+   PangoCairoFont *cfont = (PangoCairoFont *) font;
+   PangoCairoFontPrivate *cf_priv = PANGO_CAIRO_FONT_PRIVATE (font);
+@@ -732,7 +734,7 @@
+       tmp_list = tmp_list->next;
+     }
+ 
+-  if (!tmp_list)
++  if (!tmp_list || (widths && !info->has_widths && !in_get_metrics))
+     {
+       PangoFontMap *fontmap;
+       PangoContext *context;
+@@ -748,14 +750,17 @@
+       /* XXX this is racy.  need a ref'ing getter... */
+       fontmap = pango_font_get_font_map (font);
+       if (!fontmap)
+-        return pango_font_metrics_new ();
++        return tmp_list ? pango_font_metrics_ref (info->metrics) : pango_font_metrics_new ();
+       fontmap = g_object_ref (fontmap);
+ 
+-      info = g_slice_new0 (PangoCairoFontMetricsInfo);
++      if (!tmp_list)
++        {
++          info = g_slice_new0 (PangoCairoFontMetricsInfo);
+ 
+-      cf_priv->metrics_by_lang = g_slist_prepend (cf_priv->metrics_by_lang, info);
++          cf_priv->metrics_by_lang = g_slist_prepend (cf_priv->metrics_by_lang, info);
+ 
+-      info->sample_str = sample_str;
++          info->sample_str = sample_str;
++        }
+ 
+       scaled_font = _pango_cairo_font_private_get_scaled_font (cf_priv);
+ 
+@@ -767,14 +772,16 @@
+       pango_cairo_context_set_font_options (context, font_options);
+       cairo_font_options_destroy (font_options);
+ 
+-      info->metrics = (* PANGO_CAIRO_FONT_GET_IFACE (font)->create_base_metrics_for_context) (cfont, context);
++      if (!tmp_list)
++        info->metrics = (* PANGO_CAIRO_FONT_GET_IFACE (font)->create_base_metrics_for_context) (cfont, context);
+ 
+       /* Ugly. We need to prevent recursion when we call into
+        * PangoLayout to determine approximate char width.
+        */
+-      if (!in_get_metrics)
++      if (widths && !in_get_metrics)
+         {
+           in_get_metrics = 1;
++          info->has_widths = TRUE;
+ 
+           /* Update approximate_*_width now */
+           layout = pango_layout_new (context);
+@@ -796,6 +803,14 @@
+           in_get_metrics = 0;
+         }
+ 
++      if (tmp_list)
++        {
++          /* (All but the widths was there.) */
++          g_object_unref (context);
++          g_object_unref (fontmap);
++          return pango_font_metrics_ref (info->metrics);
++        }
++
+       /* We may actually reuse ascent/descent we got from cairo here.  that's
+        * in cf_priv->font_extents.
+        */
+@@ -831,6 +846,22 @@
+   return pango_font_metrics_ref (info->metrics);
+ }
+ 
++PangoFontMetrics *
++_pango_cairo_font_get_metrics (PangoFont     *font,
++			       PangoLanguage *language)
++{
++  return get_metrics (font, language, TRUE);
++}
++
++/* The same without the approximate widths, unless someone has asked for them before: a line's
++ * height is wanted for every font, the widths only for few. */
++PangoFontMetrics *
++_pango_cairo_font_get_line_metrics (PangoFont     *font,
++				    PangoLanguage *language)
++{
++  return get_metrics (font, language, FALSE);
++}
++
+ static PangoCairoFontHexBoxInfo *
+ _pango_cairo_font_private_get_hex_box_info (PangoCairoFontPrivate *cf_priv)
+ {
+--- a/pango/pangocairo-private.h
++++ b/pango/pangocairo-private.h
+@@ -112,6 +112,8 @@
+ 						      PangoGlyph      glyph);
+ PangoFontMetrics * _pango_cairo_font_get_metrics (PangoFont     *font,
+ 						  PangoLanguage *language);
++PangoFontMetrics * _pango_cairo_font_get_line_metrics (PangoFont     *font,
++						       PangoLanguage *language);
+ PangoCairoFontHexBoxInfo *_pango_cairo_font_get_hex_box_info (PangoCairoFont *cfont);
+ 
+ void _pango_cairo_font_private_initialize (PangoCairoFontPrivate      *cf_priv,
