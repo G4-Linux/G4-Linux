@@ -730,6 +730,9 @@ copy_system() {
 	rm -f "$errs"
 	[ "$rc" = 0 ] || fail "Copying the system failed."
 	set_capabilities
+	# (GLib believes its modules' list only if it isn't older than any of them, and it was copied before them:
+	# else every program loads them all, each time it starts.)
+	touch -c "$T/usr/lib/gio/modules/giomodule.cache"
 }
 
 configure() {

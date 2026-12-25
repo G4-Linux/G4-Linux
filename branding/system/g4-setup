@@ -527,10 +527,24 @@ static_libraries() {
 	rm -r "${t:?}"
 }
 
+# GLib keeps a list of what each of its modules is for, so that a program loads only those it uses. It doesn't believe
+# a list that's older than a module, to the second: then every program loads them all each time it starts. The
+# installer's copy writes the list before the modules, so on some Macs the clock went on to the next second in between.
+modules_list() {
+	local d="$R/usr/lib/gio/modules" t f
+	t="$(stat -c %Z "$d/giomodule.cache" 2>/dev/null)" || return 0
+	for f in "$d"/*.so; do
+		[ -e "$f" ] && [ "$(stat -c %Z "$f")" -gt "$t" ] || continue
+		in_root gio-querymodules /usr/lib/gio/modules || say "(the list of GLib's modules could not be made again)"
+		return 0
+	done
+}
+
 update() {
 	echo "G4 Linux settings, after an update:"
 	settings
 	static_libraries
+	modules_list
 	say "done"
 }
 
