@@ -4,6 +4,7 @@
 dev-libs/gmp | 6.3.0-r2 | ff2692162b9da6d4 |  | nothing in it that ours lacks
 dev-libs/leancrypto | 1.7.2-r3 | 1656567d568cc44b | 1.8.0 1.9.1-r1 | only GnuTLS uses it, for ML-KEM, ML-DSA and random numbers; the newer versions mend its AES-GCM, which nothing here reaches; look again when GnuTLS takes its AES from it, or another package needs leancrypto
 dev-libs/libunistring | 1.4.2 | ad51158aae3f65aa |  | nothing in it that ours lacks
+dev-libs/libxml2 | 2.15.4 | e9f4e588d4276458 |  | nothing in it that ours lacks
 dev-libs/nettle | 3.10.2 | 24a670fc7964039e |  | nothing in it that ours lacks
 dev-libs/openssl | 4.1.1-r2 | b9b357d2238f54ff | bug:980397 | nothing in it that ours lacks; the bug is a leak in programs that turn on the check of OCSP answers, which OpenSSL doesn't by itself, and Mail doesn't; look again when one of G4 Linux's programs or packages does
 games-board/xboard | 4.9.1-r1 | 450755500ef677df |  | nothing in it that ours lacks
