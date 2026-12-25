@@ -1,0 +1,175 @@
+G4 Linux: the light of a laptop's screen, and of its keyboard.
+
+- At its start pbbuttonsd turned the screen's light to 0 and back where the Mac has a light sensor, to measure what
+  the sensor sees of the screen itself. That's a black screen at every start, for 0.8 seconds with a Radeon. Left out:
+  the same is measured whenever the light changes (display_lcdtimer).
+- The Radeon's driver (Linux 7.3.9 and before; radeon_legacy_encoders.c) stands still for a fifth of a second for each
+  level it's given, so fading in steps of 3 took 17 seconds from dark to full when a lid opened. Where a level takes
+  longer than a twentieth of a second, the next one is the one that's wanted.
+- The same driver takes the first level after a 0 to mean off, whatever the level is. So that one is given twice.
+- With onBattery_DimTime = 0 the desktop dims the screen (g4-lock), but nobody switched the keyboard's light off any
+  more. Now it goes off after a minute at rest on the battery, whatever the screen does, and on again with a key, the
+  pointer, the lid or the power adapter.
+--- a/src/module_display.c
++++ b/src/module_display.c
+@@ -155,23 +155,17 @@
+ 	base->flags.status 	   = STATUS_NORMAL;
+ 	base->flags.coveropen  = 1;  /* cover open by default same as in laptop module */
+ 
+-	/* If we have an Ambient light sensor in this Laptop, we must measure the LCD
+-	 * feedback to this sensor in current state. To do this we switch the backlight
+-	 * off for a moment and measure the real ambient light level.
++	/* How much of what the sensor sees is the screen's own light isn't measured here any more: that took the
++	 * light to 0 and back, a black screen at every start. display_lcdtimer() measures it whenever the light
++	 * changes.
+ 	 */
+ 	ambient                = tagfind(args, TAG_AMBIENTLIGHT, -1);
+ 	base->flags.lmu_enable = ambient == -1 ? 0 : 1;
++	base->flags.kbdresting = 0;
+ 	base->lcdfeedback      = 0;
+ 
+-	if (base->flags.lmu_enable) {
++	if (base->flags.lmu_enable)
+ 		print_msg (PBB_INFO, _("Ambient light sensor found.\n"));
+-		process_queue_single (CONFIGQUEUE, TAG_BACKLIGHTLEVEL, 0);
+-		base->lcdfeedback = ambient - process_queue_single (QUERYQUEUE, TAG_AMBIENTLIGHT, 0);
+-		process_queue_single (CONFIGQUEUE, TAG_BACKLIGHTLEVEL, base->lcdlight.current);
+-#if defined(DEBUG) && AMBIENT
+-		printf("Init: Ambient = %d, LCD feedback = %d\n", ambient, base->lcdfeedback);
+-#endif
+-	}
+ 
+ 	/* change the current brightness levels for LCD backlight and keyboard
+ 	 * illumination if there are some set in the configuration file.
+@@ -411,10 +405,13 @@
+ {
+ 	struct moddata_display *base = &modbase_display;
+ 	struct display_light *illu = &base->lcdlight;
+-	int preambient, postambient;
++	int preambient, postambient, wasoff;
++	gint64 begun;
++	static int slow = 0;
+ 
+ 	if (illu->current != illu->target) {
+-		if (illu->fading && abs(illu->current - illu->target) >= illu->fadingstep) {
++		wasoff = illu->current == 0;
++		if (!slow && illu->fading && abs(illu->current - illu->target) >= illu->fadingstep) {
+ 			if (illu->current > illu->target)  /* target is darker as current */
+ 				illu->current -= illu->fadingstep; 
+ 			else                               /* target is brighter as current */
+@@ -429,7 +426,14 @@
+ 				illu->target, illu->current, preambient, base->lcdfeedback, preambient - base->lcdfeedback);
+ #endif
+ 
++		begun = g_get_monotonic_time ();
+ 		process_queue_single (CONFIGQUEUE, TAG_BACKLIGHTLEVEL, illu->current);
++		/* The Radeon's driver takes a fifth of a second for each level: fading would take up to 17 seconds.
++		 * There it goes to the new level at once. And it takes the first level after a 0 to mean off,
++		 * whatever the level: so that one is given twice. */
++		slow = g_get_monotonic_time () - begun > 50000;
++		if (wasoff && illu->current)
++			process_queue_single (CONFIGQUEUE, TAG_BACKLIGHTLEVEL, illu->current);
+ 		display_framebuffer (illu->current ? 1: 0);
+ 		
+ 		postambient = process_queue_single (QUERYQUEUE, TAG_AMBIENTLIGHT, -1);
+@@ -580,7 +584,7 @@
+ 	                         { TAG_POWERSOURCE, 1 },
+ 	                         { TAG_END, 0 }};
+ 
+-	if (base->flags.lmu_enable && base->flags.status == STATUS_NORMAL) {
++	if (base->flags.lmu_enable && base->flags.status == STATUS_NORMAL && !base->flags.kbdresting) {
+ 		/* process this code only if an ambient light sensor was found
+ 		 * and the display is not dimmed or switched off */
+ 		process_queue (QUERYQUEUE, args);
+@@ -1235,6 +1239,8 @@
+  *       former value
+  *   @li <b>OP_DIM_RECOVER</b> - Reset the display brightness back
+  *       to the remembered level
++ *   @li <b>OP_REST_KBD</b> - Switch the keyboard's light off but
++ *       remember the former value; the display stays as it is
+  *
+  * If someone else has changed the display or keyboard brighhtness,
+  * this function also synchronize the internal brightness levels with
+@@ -1258,6 +1264,23 @@
+ 	 * check if we are still synchron here
+ 	 */
+ 	display_sync_lcdbrightness ();
++
++	if (op == OP_REST_KBD) {
++		if (base->flags.lmu_enable && base->flags.status == STATUS_NORMAL && !base->flags.kbdresting &&
++		    base->kbdlight.target > KBD_BRIGHTNESS_OFF) {
++			base->kbdlight.backup = base->kbdlight.target;
++			base->flags.kbdresting = 1;
++			display_set_kbdbrightness(KBD_BRIGHTNESS_OFF);
++		}
++		return;
++	}
++	/* Whatever comes next begins with the keyboard's light as it was. */
++	if (base->flags.kbdresting) {
++		base->flags.kbdresting = 0;
++		base->kbdlight.current = base->kbdlight.target = base->kbdlight.backup;
++		if (op == OP_DIM_RECOVER)
++			process_queue_single (CONFIGQUEUE, TAG_KEYBLIGHTLEVEL, base->kbdlight.current);
++	}
+ 	
+ 	if (((op == OP_DIM_RECOVER) && (base->flags.status == STATUS_NORMAL)) ||
+ 	     ((op == OP_DIM_LIGHT) && (base->flags.status != STATUS_NORMAL)) ||
+--- a/src/module_display.h
++++ b/src/module_display.h
+@@ -52,6 +52,7 @@
+ #define OP_DIM_LIGHT	1
+ #define OP_DIM_RECOVER	2
+ #define OP_DIM_OFF	3
++#define OP_REST_KBD	4  /* the keyboard's light only: off until OP_DIM_RECOVER */
+ 
+ #define LCD_BRIGHTNESS_OFF 0  /* lower ranges for light sources */
+ #define LCD_BRIGHTNESS_MIN 1  /* of 16 steps */
+@@ -70,6 +71,7 @@
+ 	unsigned int dimfullydark:1;
+ 	unsigned int status:2;
+ 	unsigned int coveropen:1;   /* track signal from TAG_COVERSTATUS */
++	unsigned int kbdresting:1;   /* the keyboard's light is off at rest, kbdlight.backup is what it was */
+ 	unsigned int nobacklight:1;  /* no backlight controller available */
+ 	unsigned int :0;
+ };
+--- a/src/module_powersave.c
++++ b/src/module_powersave.c
+@@ -236,6 +236,8 @@
+ {
+ 	struct moddata_power *base = &modbase_power;
+ 
++	if (base->mode == MODE_AWAKE && base->sleeptime >= KBD_TIME_REST)  /* (the keyboard's light) */
++		process_queue_single (CONFIGQUEUE, TAG_BRIGHTNESSOP, OP_DIM_RECOVER);
+ 	if (base->mode != MODE_AWAKE) {
+ 		process_queue_single (CONFIGQUEUE, TAG_BRIGHTNESSOP, OP_DIM_RECOVER);
+ 		base->flags.heartbeat = 0; /* disable heartbeat beep */
+@@ -570,7 +572,7 @@
+ 				 * resetted to the begining of the current mode.
+ 				 */
+ 				if (base->mode == MODE_AWAKE)
+-					base->sleeptime = 0;
++					power_awake ();
+ 				else if (base->mode == MODE_DIM)
+ 					base->sleeptime = base->activeProfile->dimtime;
+ 				power_check_battery (base->timeremaining, base->powersource);
+@@ -673,6 +675,10 @@
+ 			process_queue_single (CONFIGQUEUE, TAG_BRIGHTNESSOP, OP_DIM_LIGHT); /* then dim */
+ 			base->mode = MODE_DIM;
+ 		}
++		/* On battery the desktop dims the screen (dimtime 0), but the keyboard's light is ours alone. */
++		if (!base->activeProfile->dimtime && base->activeProfile == &base->onBattery
++		  && base->sleeptime == KBD_TIME_REST)
++			process_queue_single (CONFIGQUEUE, TAG_BRIGHTNESSOP, OP_REST_KBD);
+ 	case MODE_DIM:
+ 		if ((base->activeProfile->suspendtime)
+ 		  && (base->sleeptime > base->activeProfile->suspendtime)
+--- a/src/module_powersave.h
++++ b/src/module_powersave.h
+@@ -29,6 +29,7 @@
+ #define AC_TIME_SLEEP        3000      /* 3000=5 minutes, in 10th of a second */
+ 
+ #define BATTERY_TIME_DIM      600      /* 600=1 minutes, in 10th of a second */
++#define KBD_TIME_REST         600      /* the keyboard's light, on battery, where dimming is off */
+ #define BATTERY_TIME_SLEEP   3000      /* 3000=5 minutes, in 10th of a second */
+ 
+ #define SLEEPCOUNTDOWN         60      /* (seconds + 1) * 10 */
