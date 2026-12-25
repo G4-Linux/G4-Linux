@@ -8,8 +8,12 @@ partition (120 bytes) and takes the ext2/3/4 file system with that UUID. It look
 root='s first, so nothing else is read on a Mac whose names haven't moved, and a copy of
 the disk isn't mistaken for it; a disk there with another UUID is passed over. If root='s
 is gone and two copies are left, the first is taken and the log names both. If none is found within 10 seconds, root= is used as
-before. Kernels without this patch ignore the word, so older entries in GRUB's menu go on
-working. (g4-install and the kernel packages put it in /etc/default/grub.)
+before. With rootwait it goes on looking after that, for as long as root='s name isn't there
+either: a disk on FireWire or USB may take longer, and root= may have a name from the day of
+the installation that never comes back. It says so every 30 seconds, also with "quiet".
+(rootwait=N: for N seconds, if that's more than 10.)
+Kernels without this patch ignore the word, so older entries in GRUB's menu go on working.
+(g4-install and the kernel packages put it in /etc/default/grub.)
 (Not run on a Mac yet.)
 --- a/init/do_mounts.c
 +++ b/init/do_mounts.c
@@ -22,7 +26,7 @@ working. (g4-install and the kernel packages put it in /etc/default/grub.)
  
  #include <linux/nfs_fs.h>
  #include <linux/nfs_fs_sb.h>
-@@ -60,6 +62,88 @@
+@@ -60,6 +62,100 @@
  }
  
  __setup("root=", root_dev_setup);
@@ -44,7 +48,7 @@ working. (g4-install and the kernel packages put it in /etc/default/grub.)
 +
 +__setup("g4linux.root=", g4_root_setup);
 +
-+#define G4_ROOT_WAIT	10000	/* ms, for a disk on USB */
++#define G4_ROOT_WAIT	10000	/* ms, for a disk on USB; with rootwait it's looked for longer */
 +
 +static bool __init g4_is_root(dev_t dev)
 +{
@@ -67,7 +71,9 @@ working. (g4-install and the kernel packages put it in /etc/default/grub.)
 +
 +static void __init g4_find_root(void)
 +{
-+	ktime_t end = ktime_add_ms(ktime_get_raw(), G4_ROOT_WAIT);
++	ktime_t now, start = ktime_get_raw();
++	ktime_t end = ktime_add_ms(start, max(root_wait, G4_ROOT_WAIT));
++	bool there;
 +	struct class_dev_iter iter;
 +	struct device *dev;
 +	dev_t found = 0, named;
@@ -78,8 +84,8 @@ working. (g4-install and the kernel packages put it in /etc/default/grub.)
 +		 * root='s first, if it has the UUID too: a copy of the disk
 +		 * has the same one. Whatever else is there is not the root.
 +		 */
-+		if (!early_lookup_bdev(saved_root_name, &named) &&
-+		    g4_is_root(named))
++		there = !early_lookup_bdev(saved_root_name, &named);
++		if (there && g4_is_root(named))
 +			return;
 +		class_dev_iter_init(&iter, &block_class, NULL, NULL);
 +		while ((dev = class_dev_iter_next(&iter))) {
@@ -94,8 +100,18 @@ working. (g4-install and the kernel packages put it in /etc/default/grub.)
 +			strscpy(name, dev_name(dev), sizeof(name));
 +		}
 +		class_dev_iter_exit(&iter);
-+		if (found || ktime_after(ktime_get_raw(), end))
++		if (found)
 +			break;
++		now = ktime_get_raw();
++		if (ktime_after(now, end)) {
++			/* rootwait: on without end, unless root= is there to take */
++			if (root_wait >= 0 || there)
++				break;
++			/* an error, so that "quiet" lets it through */
++			pr_err("g4linux.root: waiting for the disk with UUID %pUb, %u s so far\n",
++			       &g4_root_uuid, (u32)ktime_ms_delta(now, start) / 1000);
++			end = ktime_add_ms(now, 30000);
++		}
 +		msleep(100);
 +	}
 +	if (!found) {
@@ -111,7 +127,7 @@ working. (g4-install and the kernel packages put it in /etc/default/grub.)
  
  static int __init rootwait_setup(char *str)
  {
-@@ -473,6 +557,8 @@
+@@ -473,6 +569,8 @@
  
  	md_run_setup();
  
