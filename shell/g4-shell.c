@@ -4508,6 +4508,10 @@ static gboolean tas3004_drc;    /* the TAS3004's compressor (its DRC Range runs 
 static snd_mixer_t *mixer;
 static gboolean mixer_tried;
 static snd_mixer_elem_t *mixer_el;
+/* At the start the mixer waits for the desktop to be drawn (sound_first): until then the
+ * menu bar's speaker has its place, with its waves pale. Whoever needs the volume before
+ * that, a key or a click, reads it at once. */
+static gboolean sound_waits = TRUE;
 /* The sound output changed (~/.asoundrc: a USB card, Bluetooth headphones): the default
  * mixer is taken again when it's next needed. */
 static void mixer_forget(void)
@@ -4540,6 +4544,7 @@ static snd_mixer_elem_t *mixer_elem(void)
 static void read_sound(void)
 {
 	snd_mixer_elem_t *e = mixer_elem();
+	sound_waits = FALSE;
 	volume = -1;
 	muted = FALSE;
 	if (!e)
@@ -4767,17 +4772,30 @@ static void read_hardware(void)
 	} else {
 		read_battery();
 		read_wifi();
-		read_sound();
+		if (!sound_waits)
+			read_sound();
 	}
 	gtk_widget_set_visible(battery_item, battery >= 0 && bar_battery);
 	gtk_widget_set_visible(wifi_item, wifi >= 0);
-	gtk_widget_set_visible(sound_item, volume >= 0);
+	gtk_widget_set_visible(sound_item, volume >= 0 || (sound_waits && g_file_test("/proc/asound/card0", G_FILE_TEST_EXISTS)));
 	gtk_widget_set_visible(battery_label, bar_percentage);
 	if (battery >= 0 && bar_percentage) {
 		g_autofree char *t = g_strdup_printf("%.0f%%", battery);
 		gtk_label_set_text(GTK_LABEL(battery_label), t);
 	}
 	gtk_widget_queue_draw(bar);
+}
+
+/* The desktop has been drawn: now the volume. */
+static gboolean sound_first(gpointer u)
+{
+	(void)u;
+	if (sound_waits && !hardware_test) {
+		read_sound();
+		gtk_widget_set_visible(sound_item, volume >= 0);
+		gtk_widget_queue_draw(sound_area);
+	}
+	return FALSE;
 }
 
 static void ink(GtkWidget *w, cairo_t *cr, double alpha)
@@ -4869,6 +4887,8 @@ static gboolean draw_sound(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean on_sound_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (sound_waits && !hardware_test)
+		read_sound();
 	set_sound(volume + (e->direction == GDK_SCROLL_UP ? .06 : -.06), FALSE);
 	return TRUE;
 }
@@ -5201,6 +5221,8 @@ static gboolean on_sound(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	static GtkWidget *pop, *slide;
 	if (e->button != 1) {
+		if (sound_waits && !hardware_test)
+			read_sound();
 		set_sound(-1, !muted);     /* any other button: mute */
 		return TRUE;
 	}
@@ -5401,8 +5423,11 @@ static gboolean up_first_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	static int left = 2;                /* the menu bar and the Dock */
 	g_signal_handlers_disconnect_by_func(w, up_first_draw, u);
 	g_autofree char *file = up_file();
-	if (--left == 0 && file && !g_file_test(file, G_FILE_TEST_EXISTS))
+	if (--left)
+		return FALSE;
+	if (file && !g_file_test(file, G_FILE_TEST_EXISTS))
 		g_idle_add_full(GDK_PRIORITY_REDRAW + 5, up_picture, NULL, NULL);
+	g_idle_add_full(GDK_PRIORITY_REDRAW + 6, sound_first, NULL, NULL);      /* (after the drawing, before "answers") */
 	return FALSE;
 }
 
