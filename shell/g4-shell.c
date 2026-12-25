@@ -3294,8 +3294,41 @@ static void on_shadows(GtkMenuItem *m, gpointer want)
 	}
 }
 
-/* A newer release, found by g4-update --check: its version, or NULL. */
+/* A newer release, found by g4-update --check: its version, or NULL. An update of this release has the same version and
+ * a number, in update_number; a year's release has none (0). */
 static char *update_ready;
+static int update_number;
+#ifndef REVISION_FILE
+#define REVISION_FILE "/etc/g4linux/revision"   /* the number of the update that's installed, as g4-update writes it */
+#endif
+
+/* What g4-update --check said: "G4 Linux 27 update 12 is available: updated packages.", "G4 Linux 28 is available. (...)",
+ * or NULL when there's nothing newer. */
+static void update_said(const char *out)
+{
+	g_clear_pointer(&update_ready, g_free);
+	update_number = 0;
+	if (!out || !g_str_has_prefix(out, "G4 Linux "))
+		return;
+	g_auto(GStrv) w = g_strsplit(out, " ", 6);
+	guint n = g_strv_length(w);
+	if (n >= 3)
+		update_ready = g_strdup(w[2]);
+	if (n >= 5 && !strcmp(w[3], "update"))
+		update_number = MAX(0, atoi(w[4]));
+}
+
+/* How many updates this Mac hasn't got yet, for the menu. The installed one's number is read each time, so the count is
+ * gone as soon as Software Update is through. All of them come in one go: the newest holds those before it. */
+static int updates_waiting(void)
+{
+	if (!update_ready)
+		return 0;
+	if (!update_number)
+		return 1;
+	g_autofree char *have = NULL;
+	return MAX(0, update_number - (g_file_get_contents(REVISION_FILE, &have, NULL, NULL) ? atoi(have) : 0));
+}
 static void on_update_checked(GObject *src, GAsyncResult *res, gpointer u)
 {
 	(void)u;
@@ -3303,13 +3336,7 @@ static void on_update_checked(GObject *src, GAsyncResult *res, gpointer u)
 	GSubprocess *p = G_SUBPROCESS(src);
 	if (!g_subprocess_communicate_utf8_finish(p, res, &out, NULL, NULL))
 		return;
-	g_clear_pointer(&update_ready, g_free);
-	/* "G4 Linux 2027.01 is available. (...)" when there is one. */
-	if (g_subprocess_get_if_exited(p) && g_subprocess_get_exit_status(p) == 0 && out && g_str_has_prefix(out, "G4 Linux ")) {
-		g_auto(GStrv) w = g_strsplit(out, " ", 4);
-		if (g_strv_length(w) >= 3)
-			update_ready = g_strdup(w[2]);
-	}
+	update_said(g_subprocess_get_if_exited(p) && g_subprocess_get_exit_status(p) == 0 ? out : NULL);
 }
 static gboolean check_updates(gpointer u);
 static gboolean check_updates_once(gpointer u)
@@ -3406,16 +3433,14 @@ static void upd_checked(GObject *src, GAsyncResult *res, gpointer u)
 		upd_show(UPD_DONE, title, _("Restart to install it: your Mac restarts twice on the way. Your files stay as they are."),
 			 _("Restart…"));
 	} else if (code == 0) {
-		g_auto(GStrv) w = g_strsplit(first, " ", 4);
-		g_free(update_ready);
-		update_ready = g_strdup(g_strv_length(w) >= 3 ? w[2] : "");
-		g_autofree char *title = g_strdup_printf(_("G4 Linux %s is available"), update_ready);
+		update_said(first);
+		g_autofree char *title = g_strdup_printf(_("G4 Linux %s is available"), update_ready ? update_ready : "");
 		g_autofree char *notes = g_strstrip(g_strdup(rest));
 		gtk_label_set_text(GTK_LABEL(upd.notes), notes);
 		gtk_widget_set_visible(upd.notes, *notes != 0);
 		upd_show(UPD_AVAILABLE, title, _("It downloads only what has changed. Your files and settings stay as they are."), _("Update Now"));
 	} else if (code == 1) {
-		g_clear_pointer(&update_ready, g_free);
+		update_said(NULL);
 		g_autofree char *os = os_version();
 		g_autofree char *detail = g_strdup_printf(_("%s is the newest release."), os);
 		gtk_widget_hide(upd.notes);
@@ -4037,17 +4062,21 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		menu_add(menu, _("Install G4 Linux…"), G_CALLBACK(on_install), NULL);
 		menu_line(menu);
 	}
-	/* Not here: the wallpaper, the Dock, the effects and Software Update
-	 * are in System Settings, which says when an update is ready. */
+	/* Not here: the wallpaper, the Dock and the effects are in System Settings. */
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
+	if (!live) {               /* (what runs from the disc can't be updated) */
+		int n = updates_waiting();
+		g_autofree char *count = n ? g_strdup_printf(P_("%d update", "%d updates", n), n) : NULL;
+		if (count)
+			menu_add_keys(menu, _("Software Update…"), count, G_CALLBACK(on_run), "g4-settings update");
+		else
+			menu_add(menu, _("Software Update…"), G_CALLBACK(on_run), "g4-settings update");
+	}
 	/* The welcome film again, whenever someone wants it (first login plays it by itself). */
 	if (g_find_program_in_path("g4-welcome"))
 		menu_add(menu, _("Welcome to G4 Linux"), G_CALLBACK(on_run), "g4-welcome --replay");
 	menu_line(menu);
-	if (update_ready && !live)
-		menu_add_keys(menu, _("System Settings…"), _("1 update"), G_CALLBACK(on_run), "g4-settings update");
-	else
-		menu_add(menu, _("System Settings…"), G_CALLBACK(on_run), "g4-settings");
+	menu_add(menu, _("System Settings…"), G_CALLBACK(on_run), "g4-settings");
 	if (!live)                 /* (installing on a system that runs from the disc would be lost) */
 		menu_add(menu, _("App Store…"), G_CALLBACK(on_run), "g4-store");
 	menu_line(menu);
