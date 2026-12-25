@@ -208,7 +208,7 @@ trap 'chroot_umount "$IMG"' EXIT
 # MIME's, GSettings', the GIO and pixbuf modules'), under emulation, a minute or more
 # each: 484 removals took hours, most of it caches rebuilt to be rebuilt again. During
 # the removals they do nothing; after, the real ones run once.
-CACHE_TOOLS="gtk-update-icon-cache gtk4-update-icon-cache update-desktop-database update-mime-database glib-compile-schemas gio-querymodules gdk-pixbuf-query-loaders"
+CACHE_TOOLS="gtk-update-icon-cache gtk4-update-icon-cache update-desktop-database update-mime-database glib-compile-schemas gio-querymodules gdk-pixbuf-query-loaders gtk-ready-theme"
 caches_off() {
   for t in $CACHE_TOOLS; do
     [ -e "$IMG/usr/bin/$t" ] && [ ! -e "$IMG/usr/bin/.$t.real" ] || continue
@@ -228,6 +228,7 @@ caches_on() {
     command -v glib-compile-schemas >/dev/null && glib-compile-schemas /usr/share/glib-2.0/schemas
     for m in /usr/lib*/gio/modules; do [ -d "$m" ] && gio-querymodules "$m"; done
     command -v gdk-pixbuf-query-loaders >/dev/null && gdk-pixbuf-query-loaders --update-cache
+    command -v gtk-ready-theme >/dev/null && gtk-ready-theme /usr/share/themes/G4/gtk-3.0/base.css
     true' > "$ROOT/out/logs/image-caches.log" 2>&1 || { echo "the caches failed: see out/logs/image-caches.log" >&2; exit 1; }
 }
 caches_off
