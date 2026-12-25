@@ -5322,9 +5322,69 @@ static gboolean draw_mark(GtkWidget *w, cairo_t *cr, gpointer u)
 	return FALSE;
 }
 
+/* ---- The desktop is there ----
+ *
+ * At a login everything else waits for the desktop: the session's other programs (g4-session) and the system's
+ * services. Once the wallpaper, the menu bar and the Dock have been drawn for the first time, the window manager runs
+ * and the shell has nothing left to do, so that a click is answered at once, it says so in
+ * $XDG_RUNTIME_DIR/g4-desktop-up: "drawn 21.34 answers 21.98", both in seconds since the Mac started. g4-session takes
+ * an old one away first; a shell that starts again in the same session leaves it as it is. */
+static double up_drawn;
+static int up_tries;
+
+static char *up_file(void)
+{
+	const char *dir = g_getenv("XDG_RUNTIME_DIR");      /* (nowhere else: others read it there) */
+	return dir && *dir ? g_build_filename(dir, "g4-desktop-up", NULL) : NULL;
+}
+
+static gboolean up_say(gpointer u);
+static gboolean up_again(gpointer u)
+{
+	g_idle_add_full(G_PRIORITY_LOW, up_say, u, NULL);
+	return FALSE;
+}
+
+static gboolean up_say(gpointer u)
+{
+	/* (no window manager yet: a program's window would have no title bar. Ten seconds, then without.) */
+	GdkScreen *screen = gdk_screen_get_default();
+	if (!gdk_x11_screen_supports_net_wm_hint(screen, gdk_atom_intern_static_string("_NET_ACTIVE_WINDOW")) && ++up_tries < 100) {
+		g_timeout_add(100, up_again, u);
+		return FALSE;
+	}
+	g_autofree char *file = up_file(), *text = NULL;
+	char a[G_ASCII_DTOSTR_BUF_SIZE], b[G_ASCII_DTOSTR_BUF_SIZE];
+	text = g_strdup_printf("drawn %s answers %s\n", g_ascii_formatd(a, sizeof a, "%.2f", up_drawn),
+			       g_ascii_formatd(b, sizeof b, "%.2f", g_get_monotonic_time() / 1e6));
+	if (file)
+		g_file_set_contents(file, text, -1, NULL);
+	return FALSE;
+}
+
+/* After the frame both were first drawn in: X has the last of it when it answers. */
+static gboolean up_picture(gpointer u)
+{
+	XSync(dpy, False);
+	up_drawn = g_get_monotonic_time() / 1e6;
+	return up_again(u);
+}
+
+static gboolean up_first_draw(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)cr;
+	static int left = 2;                /* the menu bar and the Dock */
+	g_signal_handlers_disconnect_by_func(w, up_first_draw, u);
+	g_autofree char *file = up_file();
+	if (--left == 0 && file && !g_file_test(file, G_FILE_TEST_EXISTS))
+		g_idle_add_full(GDK_PRIORITY_REDRAW + 5, up_picture, NULL, NULL);
+	return FALSE;
+}
+
 static GtkWidget *panel(const char *role)
 {
 	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+	g_signal_connect(w, "draw", G_CALLBACK(up_first_draw), NULL);
 	gtk_window_set_title(GTK_WINDOW(w), role);
 	gtk_window_set_role(GTK_WINDOW(w), role);
 	gtk_window_set_type_hint(GTK_WINDOW(w), GDK_WINDOW_TYPE_HINT_DOCK);

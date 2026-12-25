@@ -342,6 +342,12 @@ if [ -n "$facts_only" ]; then model_facts; exit 0; fi
 	for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
 		run loginctl show-session "$s" -p Seat -p VTNr -p Type -p Class -p Active -p Remote -p State
 	done
+	# (g4-shell's note: how many seconds after the Mac started the desktop was drawn, and answered)
+	for s in /run/user/*/g4-desktop-up; do
+		[ -f "$s" ] && [ ! -L "$s" ] || continue
+		echo '$ the desktop, seconds since the start'
+		grep -xE 'drawn [0-9.]+ answers [0-9.]+' "$s"
+	done
 	# (g4-session's note of each time the menu bar and the Dock stopped: when, how, after how long)
 	for s in /home/*/.cache/g4linux/shell-stops; do
 		[ -f "$s" ] && [ ! -L "$s" ] || continue
