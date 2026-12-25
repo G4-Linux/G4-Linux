@@ -73,8 +73,7 @@ instructions.)
              the read-back to the UI process, and off by default for apps that don't choose. (With
              WebGL off, as here, it's off in any case.) Checked in emulation only.
 0046         which rectangles a scroll step paints, chosen by what they cost, not by the share of
-             their bounds they fill. Off until it's shown to be faster on a G4:
-             WEBKIT_PAINT_BOUNDS=0 chooses it.
+             their bounds they fill. On since 0204; WEBKIT_PAINT_BOUNDS=1 brings back the share.
 0047         scrolling the whole view moves no pixels in the window's process: the backing store's
              rows are a ring, and only which one is the first changes.
              WEBKIT_DISABLE_BACKING_STORE_RING=1 turns it off. Not measured on a G4 yet.
@@ -96,7 +95,8 @@ instructions.)
 0054         a scroll step doesn't lay out what is fixed or sticky: the view gets its new origin
              before the layers' places are worked out from it, not after. As before with
              compositing, anchor positioning or snap points, and on pages that don't begin at the
-             top left. WEBKIT_LAYOUT_ON_SCROLL=1 turns it off. Not measured on a G4 yet.
+             top left. WEBKIT_DISABLE_SCROLL_WITHOUT_LAYOUT=1 turns it off (up to r436 the switch was
+             WEBKIT_LAYOUT_ON_SCROLL=1, and the Browser and Mail set it).
 0055         after a page's process has ended, the new page is drawn whole: the Browser's notice "This
              page stopped working" loaded, but the dead page stayed on the screen.
 0056         pictures aren't asked for as AVIF, which takes about 13 times a JPEG's work to unpack:
@@ -197,6 +197,13 @@ Tools: overlay/.shchk/jsperf (not published).
 0200         from WebKit's main (defc6ff688dd and 428fd736695d, August 2026): the margin of a block inside an inline box was
              counted twice or lost when only a part of the page was laid out again. 2.52 does that without our patches
              too, but the less is laid out, the more it shows: 0197 to 0199 shouldn't go without this one.
+0203         ours: 0047's ring also for pages wider than the window, with a scrollbar at the bottom.
+0204         ours: 0046's choice of pieces is on, and a piece looks 8 pixels around itself for letters that hang out of their
+             boxes. Needs cairo-1.18.4-r2, which draws a cut line of text as the whole one is drawn. With both, what a step
+             of a scroll leaves in the window is what painting the whole view would give, also with 0054.
+             WEBKIT_PAINT_BOUNDS=1 turns it off.
+0205         ours: no grey pixel and no dark spot at the top left of the page (a corner of scrollbars that isn't there; a
+             filter's shadow or blur of something out of view).
 
 Styles, tested
 --------------

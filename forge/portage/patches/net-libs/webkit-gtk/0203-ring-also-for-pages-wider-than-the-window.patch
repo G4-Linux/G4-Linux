@@ -1,0 +1,53 @@
+A page wider than the window scrolls without its rows being moved in memory too (G4 Linux, goes on from 0047).
+0047 left out every page with a scrollbar at the bottom: its 21 rows don't scroll, so each step moved all the others, 2.2 MB.
+Now rows above and below that stay where they are are put back after the turn, like the scrollbar's column at the side, as long as
+they are at most a quarter of the height. WEBKIT_DISABLE_BACKING_STORE_RING=1 turns off this and 0047.
+
+--- a/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
++++ b/Source/WebKit/UIProcess/cairo/BackingStoreCairo.cpp
+@@ -183,17 +183,20 @@ void BackingStore::incorporateUpdate(UpdateInfo&& updateInfo)
+ }
+ 
+ #if USE(CAIRO)
+-// The whole height of the view scrolls: its rows stay where they are in memory and only the first one
++// The whole height of the view scrolls, or nearly: its rows stay where they are in memory and only the first one
+ // is another (G4 Linux). Moving them all was 2.2 MB a step, about 11 ms on a 1 GHz G4. What doesn't
+ // scroll beside them, the scrollbar's column, is put back in its place. The new rows hold old pixels
+ // until the update's rectangles are drawn, as they do after a move.
++// Strips above and below that don't scroll are put back the same way: a page wider than the window has a
++// scrollbar at the bottom, and its 21 rows made every step move all the others.
+ // WEBKIT_DISABLE_BACKING_STORE_RING=1 turns it off.
+ bool BackingStore::scrollRows(const IntRect& scrollRect, int dy)
+ {
+     static const bool disabled = !!getenv("WEBKIT_DISABLE_BACKING_STORE_RING");
+     int width = m_size.width(), height = m_size.height();
+     int left = scrollRect.x(), right = width - scrollRect.maxX();
+-    if (disabled || scrollRect.y() || scrollRect.height() != height || left < 0 || right < 0 || left + right > width / 4)
++    int top = scrollRect.y(), bottom = height - scrollRect.maxY();
++    if (disabled || left < 0 || right < 0 || left + right > width / 4 || top < 0 || bottom < 0 || top + bottom > height / 4)
+         return false;
+ 
+     auto* data = cairo_image_surface_get_data(m_surface.get());
+@@ -209,6 +212,13 @@ bool BackingStore::scrollRows(const IntRect& scrollRect, int dy)
+             memcpy(side + y * sideBytes + leftBytes, row + rightStart, rightBytes);
+         }
+     }
++    Vector<uint8_t> strips(static_cast<size_t>(top + bottom) * stride);
++    auto* strip = strips.mutableSpan().data();
++    auto rowOfStrip = [&](int i) {
++        return data + rowInMemory(i < top ? i : height - bottom + i - top) * stride;
++    };
++    for (int i = 0; i < top + bottom; ++i)
++        memcpy(strip + i * stride, rowOfStrip(i), stride);
+     m_firstRow = ((m_firstRow - dy) % height + height) % height;
+     if (sideBytes) {
+         for (int y = 0; y < height; ++y) {
+@@ -217,6 +227,8 @@ bool BackingStore::scrollRows(const IntRect& scrollRect, int dy)
+             memcpy(row + rightStart, side + y * sideBytes + leftBytes, rightBytes);
+         }
+     }
++    for (int i = 0; i < top + bottom; ++i)
++        memcpy(rowOfStrip(i), strip + i * stride, stride);
+     cairo_surface_mark_dirty(m_surface.get());
+     return true;
+ }

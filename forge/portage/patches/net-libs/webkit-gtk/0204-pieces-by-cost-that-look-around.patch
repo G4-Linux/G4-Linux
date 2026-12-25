@@ -1,0 +1,267 @@
+A step of a scroll paints few, well-chosen pieces, and each looks a little around itself (G4 Linux, changes 0046).
+0046's choice by cost is on now. What becomes one piece takes along whatever its box reaches, and that is counted: pieces never
+overlap. The scrollbar's part is a piece of its own.
+With smaller pieces an old fault of WebKit's shows more often: letters are drawn past the boxes WebKit knows for them, by a pixel
+for their coloured edges, and by more where a font's letters lean or hang out of their line (the foot of a slanted f, the ring of an
+A with a tight line height). A piece beside such a box didn't have that part, and when a box moved on it stayed behind. So now
+- what lies up to 8 pixels outside a piece is looked for as well, past the window's edge too, and cut off at the piece's border
+  (ScrollView::s_looksAround, WebPage::drawRect()); only what is being updated asks for it,
+- a changed box takes 8 pixels to its left, its right and above it along, and 2 below, but not across a scrollbar's border,
+- what a scroll brings into view starts 8 pixels inside the part that is only moved.
+The other half of the cut letters is cairo's, and mended there (cairo-1.18.4-r2 or later is needed).
+WEBKIT_PAINT_BOUNDS=1 turns all of this off (0046's switch, which meant the opposite before).
+
+--- a/Source/WebCore/platform/ScrollView.cpp
++++ b/Source/WebCore/platform/ScrollView.cpp
+@@ -1398,6 +1398,8 @@ void ScrollView::paintPanScrollIcon(GraphicsContext& context)
+     context.drawImage(panScrollIcon, iconGCPoint);
+ }
+ 
++int ScrollView::s_looksAround = 0;
++
+ void ScrollView::paint(GraphicsContext& context, const IntRect& rect, SecurityOriginPaintPolicy securityOriginPaintPolicy, RegionContext* regionContext)
+ {
+     if (platformWidget()) {
+@@ -1426,6 +1428,7 @@ void ScrollView::paint(GraphicsContext& context, const IntRect& rect, SecurityOr
+             documentDirtyRect.moveBy(scrollPosition());
+ 
+             context.clip(visibleContentRect(LegacyIOSDocumentVisibleRect));
++            documentDirtyRect.inflate(s_looksAround);
+         }
+ 
+         paintContents(context, documentDirtyRect, securityOriginPaintPolicy, regionContext);
+--- a/Source/WebCore/platform/ScrollView.h
++++ b/Source/WebCore/platform/ScrollView.h
+@@ -385,6 +385,9 @@ public:
+ 
+     // Widget override. Handles painting of the contents of the view as well as the scrollbars.
+     WEBCORE_EXPORT void paint(GraphicsContext&, const IntRect&, Widget::SecurityOriginPaintPolicy = SecurityOriginPaintPolicy::AnyOrigin, RegionContext* = nullptr) final;
++
++    // G4 Linux: while this isn't 0, paint() looks for what there is to paint this many pixels around the rect too, also past the view's own edges. Nothing more is painted: the clip stays.
++    WEBCORE_EXPORT static int s_looksAround;
+     void paintScrollbars(GraphicsContext&, const IntRect&);
+ 
+     // Widget overrides to ensure that our children's visibility status is kept up to date when we get shown and hidden.
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -85,6 +85,60 @@ DrawingAreaCoordinatedGraphics::DrawingAreaCoordinatedGraphics(WebPage& webPage,
+ 
+ DrawingAreaCoordinatedGraphics::~DrawingAreaCoordinatedGraphics() = default;
+ 
++// Letters are drawn past the boxes WebKit knows for them: by a pixel to the left and right for their coloured edges, and by more where a font's letters lean or hang out of
++// their line: the foot of a slanted f, the ring of an A. So what lies this many pixels outside a piece is painted too, cut off at the piece's border (WebPage::drawRect());
++// a changed box takes as many to its left, to its right and above it along, or the foot of an f and the ring of an A would stay behind when their box moves on (below it
++// hardly anything hangs out); and what a scroll brings into view starts a little inside the part that is only moved, because the old edge of the view was painted without
++// what lay beyond it.
++static constexpr int aroundAPiece = 8;
++static constexpr int belowAChange = 2;
++
++// WEBKIT_PAINT_BOUNDS=1 brings back the way it was before: no piece looks around, and one box is painted as soon as its pieces fill a quarter of it.
++static bool paintsPiecesByCost()
++{
++    static const bool byCost = [] {
++        const char* paintBounds = getenv("WEBKIT_PAINT_BOUNDS");
++        return !paintBounds || strcmp(paintBounds, "1");
++    }();
++    return byCost;
++}
++
++// A changed box with what is around it, but neither from a scrollbar nor into one: nothing is drawn across that border, and the columns beside it would be a piece of their own.
++// (Under a scrollbar that lies over the page the page goes on.)
++static IntRect withWhatIsAround(const WebPage& webPage, IntRect rect)
++{
++    RefPtr view = webPage.localMainFrameView();
++    if (rect.isEmpty() || !view)
++        return rect;
++    int left = rect.x() - aroundAPiece;
++    int right = rect.maxX() + aroundAPiece;
++    int bottom = rect.maxY() + belowAChange;
++    for (auto* scrollbar : { view->verticalScrollbar(), view->horizontalScrollbar() }) {
++        if (!scrollbar)
++            continue;
++        IntRect bar = scrollbar->frameRect();
++        if (bar.contains(rect))
++            return rect;
++        if (scrollbar->isOverlayScrollbar())
++            continue;
++        if (bar.y() >= rect.maxY()) {
++            bottom = std::min(bottom, bar.y());
++            continue;
++        }
++        if (bar.maxY() <= rect.y())
++            continue;
++        if (bar.x() >= rect.maxX())
++            right = std::min(right, bar.x());
++        if (bar.maxX() <= rect.x())
++            left = std::max(left, bar.maxX());
++    }
++    rect.shiftXEdgeTo(left);
++    rect.shiftMaxXEdgeTo(right);
++    rect.shiftYEdgeBy(-aroundAPiece);
++    rect.shiftMaxYEdgeTo(bottom);
++    return rect;
++}
++
+ void DrawingAreaCoordinatedGraphics::setNeedsDisplay()
+ {
+     if (m_layerTreeHost) {
+@@ -105,7 +159,7 @@ void DrawingAreaCoordinatedGraphics::setNeedsDisplayInRect(const IntRect& rect)
+         return;
+     }
+ 
+-    IntRect dirtyRect = rect;
++    IntRect dirtyRect = paintsPiecesByCost() ? withWhatIsAround(m_webPage.get(), rect) : rect;
+     dirtyRect.intersect(m_webPage->bounds());
+     if (dirtyRect.isEmpty())
+         return;
+@@ -171,7 +225,19 @@ void DrawingAreaCoordinatedGraphics::scroll(const IntRect& scrollRect, const Int
+     }
+ 
+     // Compute the scroll repaint region.
+-    WebCore::Region scrollRepaintRegion = subtract(scrollRect, translate(scrollRect, scrollDelta));
++    IntRect moved = scrollRect;
++    moved.move(scrollDelta);
++    if (paintsPiecesByCost()) {
++        if (scrollDelta.width() > 0)
++            moved.shiftXEdgeBy(aroundAPiece);
++        if (scrollDelta.width() < 0)
++            moved.shiftMaxXEdgeBy(-aroundAPiece);
++        if (scrollDelta.height() > 0)
++            moved.shiftYEdgeBy(aroundAPiece);
++        if (scrollDelta.height() < 0)
++            moved.shiftMaxYEdgeBy(-aroundAPiece);
++    }
++    WebCore::Region scrollRepaintRegion = subtract(scrollRect, moved);
+ 
+     m_dirtyRegion.unite(scrollRepaintRegion);
+     scheduleDisplay();
+@@ -763,8 +829,7 @@ static bool shouldPaintBoundsRect(const IntRect& bounds, const Vector<IntRect, 1
+ // through the page, worth about as much as painting and copying 45,000 pixels (a 1 GHz G4: 14 ms a
+ // walk, 0.3 us a pixel). So two of them become one only where that adds fewer pixels than that. They
+ // never overlap: a see-through page mustn't be painted twice in one place.
+-// WEBKIT_PAINT_BOUNDS=0 chooses it, 1 the rule above, which stays until this one is shown to be
+-// faster on a real G4.
++// WEBKIT_PAINT_BOUNDS=1 brings back the rule above.
+ static void choosePaintRects(Vector<IntRect, 1>& rects, const IntRect& bounds)
+ {
+     constexpr int64_t walkCost = 45000;
+@@ -778,24 +843,44 @@ static void choosePaintRects(Vector<IntRect, 1>& rects, const IntRect& bounds)
+         rects.append(bounds);
+         return;
+     }
++    // What becomes one must not overlap any other: whatever its box reaches comes along, and is counted. (Without that a scrollbar's piece one pixel wider than the scrollbar ran into
++    // the bar at the top, and the two into the rest, until it was the whole view.)
+     while (rects.size() > 1) {
+-        size_t first = 0, second = 0;
+-        int64_t least = walkCost;
++        IntRect best;
++        int64_t most = 0;
+         for (size_t i = 0; i < rects.size(); ++i) {
+             for (size_t j = i + 1; j < rects.size(); ++j) {
+-                int64_t added = rects[i].intersects(rects[j]) ? std::numeric_limits<int64_t>::min()
+-                    : area(unionRect(rects[i], rects[j])) - area(rects[i]) - area(rects[j]);
+-                if (added < least) {
+-                    least = added;
+-                    first = i;
+-                    second = j;
++                IntRect box = unionRect(rects[i], rects[j]);
++                int64_t gain = 0;
++                for (size_t reached = 0; ;) {
++                    size_t count = 0;
++                    int64_t painted = 0;
++                    IntRect wider = box;
++                    for (auto& rect : rects) {
++                        if (!box.intersects(rect))
++                            continue;
++                        ++count;
++                        painted += area(rect);
++                        wider.unite(rect);
++                    }
++                    gain = walkCost * static_cast<int64_t>(count - 1) - (area(wider) - painted);
++                    box = wider;
++                    if (count == reached)
++                        break;
++                    reached = count;
++                }
++                if (gain > most) {
++                    most = gain;
++                    best = box;
+                 }
+             }
+         }
+-        if (first == second)
++        if (!most)
+             break;
+-        rects[first] = unionRect(rects[first], rects[second]);
+-        rects.removeAt(second);
++        rects.removeAllMatching([&](auto& rect) {
++            return best.intersects(rect);
++        });
++        rects.append(best);
+     }
+ 
+     int64_t cost = 0;
+@@ -894,14 +979,16 @@ void DrawingAreaCoordinatedGraphics::display(UpdateInfo& updateInfo)
+         return;
+ 
+     auto rects = m_dirtyRegion.rects();
+-    static const bool countsCost = [] {
+-        const char* paintBounds = getenv("WEBKIT_PAINT_BOUNDS");
+-        return paintBounds && !strcmp(paintBounds, "0");
+-    }();
++    bool countsCost = paintsPiecesByCost();
+     auto scrollbars = scrollbarsMovedByScrolling(webPage.get(), m_dirtyRegion, m_scrollOffset);
+-    if (countsCost)
++    if (countsCost) {
++        // The scrollbar's part is a piece of its own, or the thumb's ends would cut the others all across the page.
++        if (!scrollbars.isEmpty()) {
++            rects = subtract(m_dirtyRegion, scrollbars).rects();
++            rects.appendVector(intersect(m_dirtyRegion, scrollbars).rects());
++        }
+         choosePaintRects(rects, bounds);
+-    else if (shouldPaintBoundsRect(bounds, rects) && shouldPaintBoundsRectWithWholeScrollbars(m_dirtyRegion, scrollbars)) {
++    } else if (shouldPaintBoundsRect(bounds, rects) && shouldPaintBoundsRectWithWholeScrollbars(m_dirtyRegion, scrollbars)) {
+         rects.clear();
+         rects.append(bounds);
+     } else if (!scrollbars.isEmpty()) {
+@@ -926,7 +1013,7 @@ void DrawingAreaCoordinatedGraphics::display(UpdateInfo& updateInfo)
+ 
+     for (const auto& rect : rects) {
+         if (graphicsContext)
+-            webPage->drawRect(*graphicsContext, rect);
++            webPage->drawRect(*graphicsContext, rect, countsCost ? aroundAPiece : 0);
+         updateInfo.updateRects.append(rect);
+     }
+ 
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -2465,7 +2465,9 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+ #endif
+ }
+ 
+-void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
++// G4 Linux: lookAround is for a piece of a page. Only the piece is painted, but what's in it is looked for this many pixels around it as well, past the window's edge too: some letters reach out of
++// the box WebKit knows for them (the ring of an A in fonts that leave no room for it), and one whose box ends beside the piece would be missing that part in it.
++void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect, int lookAround)
+ {
+ #if PLATFORM(MAC)
+     RefPtr localMainFrame = this->localMainFrame();
+@@ -2478,6 +2480,7 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+     GraphicsContextStateSaver stateSaver(graphicsContext);
+     graphicsContext.clip(rect);
+ 
++    SetForScope looksAround { ScrollView::s_looksAround, lookAround };
+     m_mainFrame->coreLocalFrame()->protectedView()->paint(graphicsContext, rect);
+ 
+ #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION)
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -712,7 +712,7 @@ public:
+ 
+     // -- Called by the DrawingArea.
+     // FIXME: We could genericize these into a DrawingArea client interface. Would that be beneficial?
+-    void drawRect(WebCore::GraphicsContext&, const WebCore::IntRect&);
++    void drawRect(WebCore::GraphicsContext&, const WebCore::IntRect&, int lookAround = 0);
+ 
+     // -- Called from WebCore clients.
+     bool handleEditingKeyboardEvent(WebCore::KeyboardEvent&);

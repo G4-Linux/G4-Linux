@@ -1,0 +1,31 @@
+Two marks in the top left corner of the page that belong nowhere are gone (G4 Linux).
+- A grey pixel, at every scroll step of a page without two scrollbars: the corner between scrollbars was painted with its border of
+  1 pixel even if there's no such corner, at 0,0.
+- A dark or blurred spot of up to about 15 x 15 pixels: an element with a CSS filter that spreads (drop-shadow, blur) that is out of
+  view, but near it. What of it has to be painted is nothing, and an empty rectangle was widened by the filter's reach, at 0,0.
+WebKit's main branch has mended the second in the same way; the first is still there (looked at in December 2026).
+
+--- a/Source/WebCore/platform/adwaita/ScrollbarThemeAdwaita.cpp
++++ b/Source/WebCore/platform/adwaita/ScrollbarThemeAdwaita.cpp
+@@ -141,7 +141,8 @@ bool ScrollbarThemeAdwaita::paint(Scrollbar& scrollbar, GraphicsContext& graphic
+ 
+ void ScrollbarThemeAdwaita::paintScrollCorner(ScrollableArea& scrollableArea, GraphicsContext& graphicsContext, const IntRect& cornerRect)
+ {
+-    if (graphicsContext.paintingDisabled())
++    // Without two scrollbars there's no corner, and no pixel of its border at 0,0 either.
++    if (graphicsContext.paintingDisabled() || cornerRect.isEmpty())
+         return;
+ 
+     Color scrollbarBackgroundColor;
+--- a/Source/WebCore/rendering/RenderLayerFilters.cpp
++++ b/Source/WebCore/rendering/RenderLayerFilters.cpp
+@@ -177,6 +177,9 @@ GraphicsContext* RenderLayerFilters::beginFilterEffect(RenderElement& renderer,
+         }
+ 
+         dirtyFilterRegion = intersection(filterBoxRect, dirtyFilterRegion);
++        // Nothing of the element is near what's painted. An empty region has no place: widened by the outsets it would be painted at 0,0.
++        if (dirtyFilterRegion.isEmpty())
++            return nullptr;
+         filterRegion = dirtyFilterRegion;
+ 
+         if (!outsets.isZero())

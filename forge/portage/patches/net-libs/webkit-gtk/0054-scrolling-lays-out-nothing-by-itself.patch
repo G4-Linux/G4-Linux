@@ -10,7 +10,8 @@ As before: pages with compositing, pages where an element's place comes from ano
 positioning), pages with snap points, for which the layout also notes at which point the page is, and
 pages that don't begin at the top left (written in columns, or from right to left and wider than the
 window), where the copy of a scroll step misses a part of such an element and the layout hides that.
-WEBKIT_LAYOUT_ON_SCROLL=1 turns it off.
+WEBKIT_DISABLE_SCROLL_WITHOUT_LAYOUT=1 turns it off. (Up to r436 the switch was WEBKIT_LAYOUT_ON_SCROLL=1, which the Browser and Mail
+set themselves until letters at the edges of what is painted came out whole: 0204 and cairo-1.18.4-r2.)
 
 --- a/Source/WebCore/page/LocalFrameView.cpp
 +++ b/Source/WebCore/page/LocalFrameView.cpp
@@ -36,12 +37,12 @@ WEBKIT_LAYOUT_ON_SCROLL=1 turns it off.
 +// places by way of a layout, with snap points: only after a layout is it noted at which one the page is, to go back there when they move, and
 +// on a page that doesn't begin at the top left (written in columns, or from right to left and wider than the window): there it isn't always
 +// the right rectangle that is painted again after the copy, and the layout hides that.
-+// WEBKIT_LAYOUT_ON_SCROLL=1 turns this off.
++// WEBKIT_DISABLE_SCROLL_WITHOUT_LAYOUT=1 turns this off.
 +static bool needsLayoutWhenScrolled(const LocalFrameView& view)
 +{
 +    static const bool leftOut = [] {
-+        const char* layoutOnScroll = getenv("WEBKIT_LAYOUT_ON_SCROLL");
-+        return layoutOnScroll && !strcmp(layoutOnScroll, "1");
++        const char* disabled = getenv("WEBKIT_DISABLE_SCROLL_WITHOUT_LAYOUT");
++        return disabled && !strcmp(disabled, "1");
 +    }();
 +    if (leftOut)
 +        return true;
