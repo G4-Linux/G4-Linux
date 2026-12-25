@@ -1,0 +1,51 @@
+G4 Linux: lib/crc: powerpc32: ask ahead for what's summed
+
+ext4 keeps a CRC-32C of its metadata, and what's fresh from the disk is in memory, not in a cache. On a
+12" PowerBook (1 GHz 7447) that ran find over /usr, 13 % of all the time programs waited for a load was
+here, and nearly 5 % of all cycles. Nothing asks for a line before it's needed: one line after the
+other from memory costs 82 cycles of waiting each there, and about 30 if asked for five lines ahead
+(both measured on that Mac, with loops that only read). The summing itself is about 90 a line.
+
+So touch the line five on, and never one beyond the data. For data that's in the cache already, as what
+squashfs has just unpacked, it's one instruction in 32 bytes.
+
+Tested: the function as G4 code under qemu, both polynomials, every length to 700 and some to 4100 at
+every place in a cache line, blocks cut in two at every place: 51,986 sums, all as one byte at a time
+gives them, no touch outside the data; a planted mistake is found. Not measured on a G4 yet: 1 to 1.5 %
+of a find over /usr is what can be expected.
+---
+
+--- a/lib/crc/powerpc/crc32-ppc32.h
++++ b/lib/crc/powerpc/crc32-ppc32.h
+@@ -12,6 +12,9 @@
+ #include <linux/cache.h>
+ #include <linux/jump_label.h>
+ #include <linux/moduleparam.h>
++#include <linux/prefetch.h>
++
++#define CRC32_AHEAD	(5 * L1_CACHE_BYTES)
+ 
+ /* [n][i]: the CRC of byte i and n + 1 zero bytes after it */
+ static u32 crc32_slices[3][256] __ro_after_init __aligned(L1_CACHE_BYTES);
+@@ -34,6 +37,21 @@
+ 	for (; len && !IS_ALIGNED((unsigned long)p, 4); len--)
+ 		crc = (crc >> 8) ^ table[(crc & 255) ^ *p++];
+ 
++	/*
++	 * Metadata fresh from the disk is in memory, not in a cache, and nothing
++	 * here asks for a line before it's needed. So ask for the one five lines on.
++	 */
++	for (; len >= CRC32_AHEAD + L1_CACHE_BYTES; ) {
++		const u8 *stop = PTR_ALIGN(p + 1, L1_CACHE_BYTES);
++
++		prefetch(p + CRC32_AHEAD);
++		for (; p < stop; len -= 4, p += 4) {
++			crc ^= le32_to_cpup((const __le32 *)p);
++			crc = slices[2][crc & 255] ^ slices[1][(crc >> 8) & 255] ^
++			      slices[0][(crc >> 16) & 255] ^ table[crc >> 24];
++		}
++	}
++
+ 	for (; len >= 4; len -= 4, p += 4) {
+ 		crc ^= le32_to_cpup((const __le32 *)p);
+ 		crc = slices[2][crc & 255] ^ slices[1][(crc >> 8) & 255] ^
