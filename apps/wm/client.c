@@ -1205,10 +1205,9 @@ void manage(Window w, bool adopting)
 		}
 	}
 	c->minimised = adopting ? iconic_before == IconicState : c->start_iconic;
-	/* (Only one its program hid and shows again, which has a WM_STATE from before. A new one draws itself once as it is.) */
-	long hidden = -1;
-	if (!adopting && !c->minimised && wa.map_state != IsViewable && c->type != T_SPLASH &&
-	    get_long_prop(w, A(WM_STATE), A(WM_STATE), &hidden) && hidden == WithdrawnState && focus_allowed(c))
+	/* (A new one too: a GTK program told it's behind works out the look of everything in it for that, and again for the front, all
+	 * before its first picture.) */
+	if (!adopting && !c->minimised && wa.map_state != IsViewable && c->type != T_SPLASH && focus_allowed(c))
 		coming_forward(c);
 	set_wm_state(c, c->minimised ? IconicState : NormalState);
 	set_net_state(c);
