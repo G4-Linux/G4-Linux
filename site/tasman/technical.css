@@ -1,4 +1,4 @@
-/* The technical page (technical.md, technical.py), on top of style.css: a page to read, light or dark as the reader's
+/* The technical page (technical.md, technical.py) and /steps (steps.md, steps.py), on top of style.css: a page to read, light or dark as the reader's
  * system is, and to print. Nothing moves, and nothing is translucent. */
 
 .tech {
@@ -144,7 +144,24 @@
 .bar.mid { fill: var(--mid); }
 .key { color: var(--ink-2); font-size: 14px; }
 
+/* -------------------------------------------------------------- every step */
+/* A line begins with its own word; the colour only helps the eye along. */
+
+.tech-in.one { display: block; max-width: 804px; }
+.tech article .steps { margin: 0 0 24px; }
+.tech article .steps li { margin: 0; padding: 9px 0 9px 84px; border-top: 1px solid var(--rule); font-size: 16px; line-height: 1.45; }
+.tech article .steps li::before { display: none; }
+.steps li > b { position: absolute; left: 0; color: var(--tag-ink); font-weight: 600; }
+.steps li > b.new, .steps li > b.safer { color: var(--wait-ink); }
+.steps li > b.fixed { color: var(--ink-2); }
+.steps em { color: var(--ink-2); font-size: 14px; font-style: normal; }
+.table table.counts { font-variant-numeric: tabular-nums; }
+.counts th, .counts td { padding-top: 7px; padding-bottom: 7px; white-space: nowrap; }
+.counts tfoot th, .counts tfoot td { font-weight: 600; }
+
 @media (max-width: 699px) {
+	.steps li > b { position: static; display: block; }
+	.tech article .steps li { padding-left: 0; }
 	.tech-in { padding-top: 48px; padding-bottom: 88px; }
 	.tech h1 { font-size: 42px; }
 	.tech h1 + p { font-size: 19px; }
@@ -188,7 +205,7 @@
 	.tech h3 { font-size: 13pt; margin-top: 20pt; }
 	.tech h2, .tech h3, .table thead { break-after: avoid; }
 	.facts, .table table, .tech pre { font-size: 9pt; }
-	.tech tr, .facts, .tech pre { break-inside: avoid; }
+	.tech tr, .facts, .tech pre, .steps li { break-inside: avoid; }
 	.tech a, .tech a > code { color: inherit; }
 	.key, .facts dt, .table .score td:last-child, .table thead th { font-size: 8.5pt; }
 	.table { overflow: visible; }

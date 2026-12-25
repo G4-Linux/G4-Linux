@@ -9,8 +9,8 @@
     python3 -m http.server -d site/tasman/public 8027
 
 Standard library only; nothing is fetched, and the page has no JavaScript. The words are
-in content.json (the technical page's in technical.md: technical.py), the stylesheet is style.css
-(and technical.css for that page), the drawings are in art/, and the pictures
+in content.json (the technical page's in technical.md: technical.py; those of /steps in steps.md: steps.py), the stylesheet
+is style.css (and technical.css for those two pages), the drawings are in art/, and the pictures
 are in img/: made by tools/images.py from the screenshots, with img/manifest.json listing
 each one's size. In the preview a picture that isn't made yet shows as a labelled
 placeholder, so the page always builds.
@@ -43,7 +43,8 @@ import sys
 import tempfile
 from zoneinfo import ZoneInfo
 
-sys.dont_write_bytecode = True            # (technical.py is read from here, and leaves nothing beside it)
+sys.dont_write_bytecode = True            # (steps.py and technical.py are read from here, and leave nothing beside them)
+from steps import Steps                   # noqa: E402
 from technical import Technical           # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -695,23 +696,28 @@ class Site:
 
     # ---------------------------------------------------------------- build
 
-    def releases(self):
-        """/releases: every release and update, newest first, each one's name a link to its notes on GitHub. The old
-        site had this address, and what links to it still lands (#v2026.12.5). The list is site/data/release.json, which
-        site/tools/release.py brings up to date."""
-        c = self.c["releases"]
+    def history(self):
+        """Every release and update, newest first: site/data/release.json, which site/tools/release.py brings up to date. Each at
+        the project's address as it is now (content.json's "project"), and with "when", the day it came out in New Zealand."""
         path = os.path.join(HERE, "..", "data", "release.json")
         history = []
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 history = json.load(f).get("history") or []
+        for h in history:
+            h["url"] = re.sub(r"^https://github\.com/[^/]+/[^/]+", self.c["project"], h["url"])
+            h["when"] = datetime.datetime.fromisoformat(h["published"].replace("Z", "+00:00")).astimezone(ZoneInfo("Pacific/Auckland"))
+        return history
+
+    def releases(self):
+        """/releases: every release and update, newest first, each one's name a link to its notes on GitHub. The old
+        site had this address, and what links to it still lands (#v2026.12.5)."""
+        c = self.c["releases"]
         rows = []
-        for h in history:                    # (each at the project's address as it is now: content.json's "project")
-            url = re.sub(r"^https://github\.com/[^/]+/[^/]+", self.c["project"], h["url"])
-            when = datetime.datetime.fromisoformat(h["published"].replace("Z", "+00:00")).astimezone(ZoneInfo("Pacific/Auckland"))
+        for h in self.history():
             rows.append('<li id="v%s%s"><h3><a href="%s">%s</a></h3><p><time datetime="%s">%d %s</time></p></li>' % (
-                esc(h["version"]), "-%d" % h["update"] if h.get("update") else "", esc(url), esc(h["name"]),
-                esc(h["published"]), when.day, when.strftime("%B %Y")))
+                esc(h["version"]), "-%d" % h["update"] if h.get("update") else "", esc(h["url"]), esc(h["name"]),
+                esc(h["published"]), h["when"].day, h["when"].strftime("%B %Y")))
         return self.head(home=False, title=c["title"], desc=c["description"], path="/releases") + self.nav("/") + (
             '<main id="top"><section class="band light" id="releases"><div class="wrap">\n<h1 class="page">%s</h1>\n<p class="intro">%s</p>\n'
             '<ul class="rels">\n%s\n</ul>\n<p class="fine">%s</p>\n</div></section></main>\n'
@@ -737,6 +743,20 @@ class Site:
 </article>
 </main>
 """ % (side, title, opening, esc(c["contents"]), index, body.replace("</h2>\n", "</h2>\n<p class=\"key\">%s</p>\n" % inline(c["bars"]), 1)) + self.footer()
+
+    def steps_words(self):
+        with open(os.path.join(HERE, "steps.md"), encoding="utf-8") as f:
+            return Steps(f.read(), [h for h in self.history() if h["version"] == self.c["steps"]["version"]], inline)
+
+    def steps(self):
+        """/steps: every step forward since this release, update by update. Its words are steps.md, and steps.py makes them
+        into a page. It looks as /technical does, without the sections' names beside the text."""
+        c, words = self.c["steps"], self.steps_words()
+        for n in words.missing():
+            print("build: steps.md has no lines for update %d yet" % n, file=sys.stderr)
+        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
+        return self.head(home=False, title=c["title"], desc=c["description"], path="/steps", css=(css, "tech")) + self.nav("/", at="/steps") + (
+            '<main id="top" class="tech-in one">\n<article>\n%s\n</article>\n</main>\n' % words.html()) + self.footer()
 
     def page(self):
         parts = [self.head(), self.nav(), self.hero(), self.film(), self.one(), self.minerale(), self.access(), self.speed(),
@@ -822,7 +842,8 @@ class Site:
             pictures = pictures.replace('<link rel="icon"', '<link rel="canonical" href="%s/pictures">\n<link rel="icon"' % URL, 1).replace("</body>", DOT + "</body>", 1)
         else:
             pictures = pictures.replace("<title>", '<meta name="robots" content="noindex, nofollow">\n<title>', 1)
-        pages = {"index.html": index, "pictures.html": pictures, "releases.html": self.releases(), "technical.html": self.technical()}
+        pages = {"index.html": index, "pictures.html": pictures, "releases.html": self.releases(), "technical.html": self.technical(),
+                 "steps.html": self.steps()}
         pages["404.html"] = self.head(home=False) + self.nav("/") + (
             '<main id="top"><section class="band light"><div class="wrap"><h2>Not here.</h2><p class="intro">'
             '<a href="/">Back to G4 Linux 27</a></p></div></section></main></body></html>\n')
@@ -830,7 +851,8 @@ class Site:
             pages["robots.txt"] = "User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n" % URL
             pages["sitemap.xml"] = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                     '<url><loc>%s/</loc></url><url><loc>%s/pictures</loc></url>'
-                                    '<url><loc>%s/technical</loc></url><url><loc>%s/releases</loc></url></urlset>\n' % (URL, URL, URL, URL))
+                                    '<url><loc>%s/technical</loc></url><url><loc>%s/steps</loc></url>'
+                                    '<url><loc>%s/releases</loc></url></urlset>\n' % (URL, URL, URL, URL, URL))
         else:
             pages["robots.txt"] = "User-agent: *\nDisallow: /\n"
         for name, text in pages.items():

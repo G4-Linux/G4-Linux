@@ -1096,8 +1096,14 @@
   "title": "Releases: G4 Linux",
   "description": "Every release and update of G4 Linux, newest first, with its notes.",
   "headline": "Releases",
-  "intro": "Every release and update of G4 Linux, newest first. Each is built from source for the G4, and signed with G4 Linux's own key.",
+  "intro": "Every release and update of G4 Linux, newest first. Each is built from source for the G4, and signed with G4 Linux's own key. What each update to 27 brought, line by line: [every step](/steps).",
   "note": "The names lead to each one's notes and files on GitHub. Dates are New Zealand's, where G4 Linux is made."
+ },
+ "steps": {
+  "_help": "The page /steps: its words are steps.md (steps.py makes the page of them). version: the release whose updates they are.",
+  "title": "Every step: G4 Linux 27 Tasman",
+  "description": "Every step forward since G4 Linux 27: each thing that is faster, new, fixed or safer, update by update, in plain words.",
+  "version": "2027"
  },
  "disc_bytes": 531738624,
  "small": {
@@ -1215,7 +1221,7 @@
    ]
   ],
   "lines": [
-   "[Technical bits](/technical) · [Releases](/releases) · [Photographs](/pictures)",
+   "[Technical bits](/technical) · [Every step](/steps) · [Releases](/releases) · [Photographs](/pictures)",
    "Made by the G4 Linux project with Claude, in Aotearoa New Zealand.",
    "G4 Linux is an independent, free project. It isn't affiliated with or endorsed by the makers of the computers it runs on, or by Anthropic, the Gentoo Foundation or any other company or project named here.",
    "Mac, Mac mini, iMac, eMac, Power Mac, PowerBook, iBook, AltiVec, PowerPC, GeForce, Radeon, Wi-Fi, Gentoo and Claude are trademarks of their respective owners. Linux® is the registered trademark of Linus Torvalds in the U.S. and other countries. Other names are their owners'."
