@@ -9,7 +9,7 @@
 // day costs the database little: help sessions need it more than this does.
 import { Redis } from "@upstash/redis";
 
-export const PAGES = ["/", "/technical", "/steps", "/pictures", "/releases"];
+export const PAGES = ["/", "/technical", "/steps", "/speed", "/pictures", "/releases"];
 // (vercel.json has a rule for each: site-hits.mjs compares them)
 export const SITES = ["macrumors.com", "youtube.com", "github.com", "google", "duckduckgo.com", "bing.com", "reddit.com", "news.ycombinator.com", "facebook.com", "x.com"];
 const OURS = /^(www\.)?g4linux\.com$|^g4-linux\.vercel\.app$/;

@@ -1,5 +1,5 @@
-/* The technical page (technical.md, technical.py) and /steps (steps.md, steps.py), on top of style.css: a page to read, light or dark as the reader's
- * system is, and to print. Nothing moves, and nothing is translucent. */
+/* The technical page (technical.md, technical.py), /steps (steps.md, steps.py) and /speed (speed.md, timings.csv, speed.py), on top of style.css: a page to
+ * read, light or dark as the reader's system is, and to print. Nothing moves, and nothing is translucent. */
 
 .tech {
 	--panel: #f5f5f7;
@@ -162,6 +162,51 @@
 .tech article .parts li { margin: 0 22px 8px 0; padding: 0; color: var(--ink-2); font-size: 15px; }
 .tech article .parts li::before { display: none; }
 
+/* ------------------------------------------------------------------- speed */
+/* One colour for what's measured, grey for what was before; text keeps the text's colours. The sizes of a graph's own parts are in speed.py. */
+
+.tech article .figures { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 32px 0; }
+.tech article .figures li { flex: 0 0 47.5%; margin: 0; padding: 14px 0; border-top: 1px solid var(--rule); font-size: 15px; line-height: 1.4; }
+.tech article .figures li::before, .tech article .contents li::before { display: none; }
+.figures b { font-size: 25px; letter-spacing: -0.02em; font-weight: 600; }
+.figures b span { color: var(--ink-3); font-weight: 400; }
+.figures small { display: block; color: var(--ink-2); font-size: 13px; }
+.tech article .contents { margin: 32px 0; padding: 14px 20px; background: var(--panel); border-radius: 14px; }
+.tech article .contents li { margin: 0; padding: 4px 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.contents li > a:first-child { font-weight: 600; color: var(--ink); }
+
+.graphs { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.graph { flex: 0 1 348px; min-width: 0; margin: 0 0 26px; }
+.graph figcaption { margin: 0 0 8px; font-size: 14.5px; line-height: 1.35; font-weight: 600; }
+.graph figcaption span { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.graph svg { display: block; max-width: 100%; height: auto; overflow: visible; font-size: 12px; fill: var(--ink-2); }
+.graph .grid, .graph .zero { stroke: var(--rule); stroke-width: 1; fill: none; }
+.graph .zero { stroke: var(--ink-3); }
+.graph .n, .graph .e { text-anchor: end; }
+.graph .x { text-anchor: middle; }
+.graph .no { fill: var(--ink-3); }
+.graph .l { text-anchor: start; font-size: 11px; }
+.graph .v { fill: var(--ink); font-weight: 600; }
+.graph .line, .graph .gap { stroke: var(--now); stroke-width: 2; stroke-linecap: round; fill: none; }
+.graph .gap { stroke-dasharray: 2 5; }
+.graph .dot { fill: var(--now); stroke: var(--paper); stroke-width: 2; }
+.graph .hit { fill: none; pointer-events: all; }
+.graph .bar { fill: var(--now); margin: 0; }
+.graph .bar.was { fill: var(--was); }
+.tech article .note { margin: 6px 0; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.graph summary, .single + details > summary, .table + details > summary { cursor: pointer; margin-top: 6px; color: var(--link); font-size: 13px; }
+.graph .table { margin: 0; }
+.graph .table table { font-size: 13px; }
+.graph .table th, .graph .table td { padding: 4px 10px 4px 0; }
+.table .single { font-size: 14px; }
+.single th, .single td { padding-top: 7px !important; padding-bottom: 7px !important; }
+.numbers.single td { min-width: 0; }
+.single td:nth-child(3) { white-space: nowrap; font-weight: 600; }
+@media (min-width: 700px) { .single td { white-space: nowrap; } }
+.table + details { margin: -8px 0 20px; }
+.fold { margin: 0 0 24px; }
+.fold > summary { cursor: pointer; margin: 0 0 14px; color: var(--link); font-size: 15px; font-weight: 500; }
+
 @media (max-width: 699px) {
 	.steps li > b { position: static; display: block; }
 	.tech article .steps li { padding-left: 0; }
@@ -189,6 +234,9 @@
 	.table .score td { flex: 0 0 50%; padding-right: 14px; }
 	.table .score td:last-child::before { display: inline; content: attr(data-h) ": "; }
 
+	.tech article .figures li { flex-basis: 100%; }
+	.graph { flex-basis: 100%; }
+
 	/* Numbers stay a table. Where it's wider than the phone, it scrolls sideways under its first column. */
 	.numbers td { min-width: 84px; }
 	.numbers.c5 tbody th, .numbers.c5 thead th:first-child { position: -webkit-sticky; position: sticky; left: 0; background: var(--paper); }
@@ -212,5 +260,6 @@
 	.tech a, .tech a > code { color: inherit; }
 	.key, .facts dt, .table .score td:last-child, .table thead th { font-size: 8.5pt; }
 	.table { overflow: visible; }
-	.facts, .state, .bar, .tech code, .tech pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+	.graph { break-inside: avoid; }
+	.facts, .state, .bar, .graph svg, .tech code, .tech pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

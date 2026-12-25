@@ -1105,6 +1105,12 @@
   "description": "Every step forward in G4 Linux 27 and since: each thing that is faster, new, fixed or safer, update by update, in plain words.",
   "version": "2027"
  },
+ "measured": {
+  "_help": "The page /speed: its words are speed.md, its figures timings.csv (speed.py makes the page of them). version: the release whose updates they are.",
+  "title": "Speed, measured: G4 Linux 27 Tasman",
+  "description": "How long everything takes on a PowerBook G4, from G4 Linux 27 to today's update: every measured time as a graph, app by app, with its figures.",
+  "version": "2027"
+ },
  "disc_bytes": 531738624,
  "small": {
   "eyebrow": "Small",
@@ -1221,7 +1227,7 @@
    ]
   ],
   "lines": [
-   "[Technical bits](/technical) · [Every step](/steps) · [Releases](/releases) · [Photographs](/pictures)",
+   "[Technical bits](/technical) · [Every step](/steps) · [Speed](/speed) · [Releases](/releases) · [Photographs](/pictures)",
    "Made by the G4 Linux project with Claude, in Aotearoa New Zealand.",
    "G4 Linux is an independent, free project. It isn't affiliated with or endorsed by the makers of the computers it runs on, or by Anthropic, the Gentoo Foundation or any other company or project named here.",
    "Mac, Mac mini, iMac, eMac, Power Mac, PowerBook, iBook, AltiVec, PowerPC, GeForce, Radeon, Wi-Fi, Gentoo and Claude are trademarks of their respective owners. Linux® is the registered trademark of Linus Torvalds in the U.S. and other countries. Other names are their owners'."

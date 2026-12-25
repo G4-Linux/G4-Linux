@@ -3,14 +3,14 @@
 // that failed, a picture that didn't come (the Dark ones too), a page wider than the window, two parts with one id, a
 // link to a part that isn't there. At phone, tablet and desktop widths, in Google Chrome over its DevTools protocol
 // (no packages). Best on a server that sends vercel.json's headers.
-//   G4_PREVIEW_URL=http://localhost:8027/ node site/tasman/tools/check-page.mjs [PATH...]     (none: all five pages)
+//   G4_PREVIEW_URL=http://localhost:8027/ node site/tasman/tools/check-page.mjs [PATH...]     (none: all six pages)
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const BASE = (process.env.G4_PREVIEW_URL || "http://localhost:8027/").replace(/\/$/, "");
-const PATHS = process.argv.length > 2 ? process.argv.slice(2) : ["/", "/technical", "/steps", "/pictures", "/releases"];
+const PATHS = process.argv.length > 2 ? process.argv.slice(2) : ["/", "/technical", "/steps", "/speed", "/pictures", "/releases"];
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", PORT = 9341;
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), "g4check-"))}`,
   "--disable-gpu", "about:blank"], { stdio: "ignore" });

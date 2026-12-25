@@ -9,8 +9,8 @@
     python3 -m http.server -d site/tasman/public 8027
 
 Standard library only; nothing is fetched, and the page has no JavaScript. The words are
-in content.json (the technical page's in technical.md: technical.py; those of /steps in steps.md: steps.py), the stylesheet
-is style.css (and technical.css for those two pages), the drawings are in art/, and the pictures
+in content.json (the technical page's in technical.md: technical.py; those of /steps in steps.md: steps.py; those of /speed in
+speed.md, and its figures in timings.csv: speed.py), the stylesheet is style.css (and technical.css for those three pages), the drawings are in art/, and the pictures
 are in img/: made by tools/images.py from the screenshots, with img/manifest.json listing
 each one's size. In the preview a picture that isn't made yet shows as a labelled
 placeholder, so the page always builds.
@@ -43,7 +43,8 @@ import sys
 import tempfile
 from zoneinfo import ZoneInfo
 
-sys.dont_write_bytecode = True            # (steps.py and technical.py are read from here, and leave nothing beside them)
+sys.dont_write_bytecode = True            # (speed.py, steps.py and technical.py are read from here, and leave nothing beside them)
+import speed                              # noqa: E402
 from steps import Steps                   # noqa: E402
 from technical import Technical           # noqa: E402
 
@@ -758,6 +759,23 @@ class Site:
         return self.head(home=False, title=c["title"], desc=c["description"], path="/steps", css=(css, "tech")) + self.nav("/", at="/steps") + (
             '<main id="top" class="tech-in one">\n<article>\n%s\n</article>\n</main>\n' % words.html()) + self.footer()
 
+    def speed_words(self):
+        rows = speed.read(speed.CSV)
+        speed.check(rows, "timings.csv")
+        with open(os.path.join(HERE, "speed.md"), encoding="utf-8") as f:
+            return speed.Speed(rows, f.read(), [h for h in self.history() if h["version"] == self.c["measured"]["version"]], inline, esc)
+
+    def measured(self):
+        """/speed: every time that was measured, as graphs, app by app. The figures are timings.csv and the words speed.md; speed.py
+        makes them into a page, in /technical's looks."""
+        c, words = self.c["measured"], self.speed_words()
+        body = words.html()
+        if words.waiting:
+            print("build: timings.csv: %d values wait for their update to be out" % words.waiting, file=sys.stderr)
+        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
+        return self.head(home=False, title=c["title"], desc=c["description"], path="/speed", css=(css, "tech")) + self.nav("/", at="/speed") + (
+            '<main id="top" class="tech-in one">\n<article>\n%s\n</article>\n</main>\n' % body) + self.footer()
+
     def page(self):
         parts = [self.head(), self.nav(), self.hero(), self.film(), self.one(), self.minerale(), self.access(), self.speed(),
                  self.quicker(), self.apps_intro()]
@@ -806,6 +824,8 @@ class Site:
                         bad.append("%s: has \"%s\"" % (rel, word.decode()))
                 if n.endswith((".html", ".css", ".svg", ".txt")):
                     said = data.replace(b"codeberg.org/macos-powerpc", b"")
+                    if rel == "speed.html":      # (a measured value may look like a version: only there, and only where values stand)
+                        said = re.sub(rb"(?<=>)[\d.,]+(?=</t(?:d|ext)>)|\([\d.,]+ to [\d.,]+\)|(?<=: )[\d.,]+(?= )", b"", said)
                     for m in set(re.findall(rb"macos|\b10\.15\b|leopard|\bfinder\b|safari|itunes|\bg4-[a-z0-9]{4}-[a-z0-9]{4}\b", said.lower())):
                         bad.append("%s: has \"%s\"" % (rel, m.decode()))
                 if n.endswith(".html"):
@@ -843,7 +863,7 @@ class Site:
         else:
             pictures = pictures.replace("<title>", '<meta name="robots" content="noindex, nofollow">\n<title>', 1)
         pages = {"index.html": index, "pictures.html": pictures, "releases.html": self.releases(), "technical.html": self.technical(),
-                 "steps.html": self.steps()}
+                 "steps.html": self.steps(), "speed.html": self.measured()}
         pages["404.html"] = self.head(home=False) + self.nav("/") + (
             '<main id="top"><section class="band light"><div class="wrap"><h2>Not here.</h2><p class="intro">'
             '<a href="/">Back to G4 Linux 27</a></p></div></section></main></body></html>\n')
@@ -851,8 +871,8 @@ class Site:
             pages["robots.txt"] = "User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n" % URL
             pages["sitemap.xml"] = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                     '<url><loc>%s/</loc></url><url><loc>%s/pictures</loc></url>'
-                                    '<url><loc>%s/technical</loc></url><url><loc>%s/steps</loc></url>'
-                                    '<url><loc>%s/releases</loc></url></urlset>\n' % (URL, URL, URL, URL, URL))
+                                    '<url><loc>%s/technical</loc></url><url><loc>%s/steps</loc></url><url><loc>%s/speed</loc></url>'
+                                    '<url><loc>%s/releases</loc></url></urlset>\n' % (URL, URL, URL, URL, URL, URL))
         else:
             pages["robots.txt"] = "User-agent: *\nDisallow: /\n"
         for name, text in pages.items():
