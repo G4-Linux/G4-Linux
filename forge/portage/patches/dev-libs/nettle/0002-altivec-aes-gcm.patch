@@ -19,7 +19,8 @@ memxor uses memxor3's vectors.
 
 No branch and no address depends on a secret; for AES that's new.  Only the
 key's expansion (aes-set-key-internal.c) still uses a table of 256 bytes.
-For 32-bit big-endian PowerPC with AltiVec.
+For 32-bit big-endian PowerPC with AltiVec, chosen when nettle is built: such
+a build needs a G4.
 
 --- a/aes-encrypt-internal.c
 +++ b/aes-encrypt-internal.c
