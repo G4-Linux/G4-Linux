@@ -1,0 +1,83 @@
+G4 Linux: radeon: a texture moved out of the graphics memory can come back (radeon.vram_first=1).
+
+When a Radeon's own memory is full, pictures that were used longest ago are moved to the
+Mac's memory. What's drawn into comes back when it's next drawn into; what's only read (the
+wallpaper, the desktop's window, a window that isn't changing) may be read from either
+place, so it stayed where it was, for good, also with half the graphics memory free again:
+every picture of the desktop then read it over the PCI bus, 3 MB at 1024x768 and 8 MB at
+1920x1080 (30 and 80 ms if the bus carries 100 MB a second, which is an estimate).
+
+With vram_first=1 a texture in the Mac's memory goes back to the graphics memory when a
+command list uses it and there's room without moving anything else out, within the limit
+there already is on how much one list may move. No room: it stays, as before. It's what
+amdgpu does ("use GTT only as fallback for VRAM|GTT").
+
+Off by default: that it helps is worked out, not measured. It can be switched while the
+Mac runs: /sys/module/radeon/parameters/vram_first.
+(Read from the source, 7.3.9. A kernel with it starts in an emulated Mac, which has no Radeon.
+No Mac with one has run it.)
+--- a/drivers/gpu/drm/radeon/radeon.h
++++ b/drivers/gpu/drm/radeon/radeon.h
+@@ -111,6 +111,7 @@
+ extern int radeon_aspm;
+ extern int radeon_runtime_pm;
+ extern int radeon_hard_reset;
++extern int radeon_vram_first;
+ extern int radeon_vm_size;
+ extern int radeon_vm_block_size;
+ extern int radeon_deep_color;
+--- a/drivers/gpu/drm/radeon/radeon_drv.c
++++ b/drivers/gpu/drm/radeon/radeon_drv.c
+@@ -138,6 +138,7 @@
+ int radeon_aspm = -1;
+ int radeon_runtime_pm = -1;
+ int radeon_hard_reset;
++int radeon_vram_first;
+ int radeon_vm_size = 8;
+ int radeon_vm_block_size = -1;
+ int radeon_deep_color;
+@@ -213,6 +214,9 @@
+ 
+ MODULE_PARM_DESC(hard_reset, "PCI config reset (1 = force enable, 0 = disable (default))");
+ module_param_named(hard_reset, radeon_hard_reset, int, 0444);
++
++MODULE_PARM_DESC(vram_first, "Textures moved out of VRAM come back when there's room (1 = enable, 0 = disable (default))");
++module_param_named(vram_first, radeon_vram_first, int, 0644);
+ 
+ MODULE_PARM_DESC(vm_size, "VM address space size in gigabytes (default 4GB)");
+ module_param_named(vm_size, radeon_vm_size, int, 0444);
+--- a/drivers/gpu/drm/radeon/radeon_object.c
++++ b/drivers/gpu/drm/radeon/radeon_object.c
+@@ -463,6 +463,19 @@
+ 	return max(bytes_moved_threshold, 1024*1024ull);
+ }
+ 
++/*
++ * For a buffer that may be in either and is in GTT: VRAM if there's room for it
++ * without anything else having to go, else it stays (as amdgpu does).
++ */
++static void radeon_bo_gtt_as_fallback(struct radeon_bo *bo)
++{
++	unsigned int i;
++
++	for (i = 0; i < bo->placement.num_placement; i++)
++		if (bo->placements[i].mem_type == TTM_PL_TT)
++			bo->placements[i].flags |= TTM_PL_FLAG_FALLBACK;
++}
++
+ int radeon_bo_list_validate(struct radeon_device *rdev,
+ 			    struct drm_exec *exec,
+ 			    struct list_head *head, int ring)
+@@ -508,6 +521,12 @@
+ 
+ 		retry:
+ 			radeon_ttm_placement_from_domain(bo, domain);
++			if (READ_ONCE(radeon_vram_first) &&
++			    current_domain == RADEON_GEM_DOMAIN_GTT &&
++			    (lobj->preferred_domains & RADEON_GEM_DOMAIN_VRAM) &&
++			    (lobj->preferred_domains & RADEON_GEM_DOMAIN_GTT) &&
++			    bytes_moved <= bytes_moved_threshold)
++				radeon_bo_gtt_as_fallback(bo);
+ 			if (ring == R600_RING_TYPE_UVD_INDEX)
+ 				radeon_uvd_force_into_uvd_segment(bo, allowed);
+ 
