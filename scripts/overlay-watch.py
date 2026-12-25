@@ -12,13 +12,17 @@ Gentoo's public pages, for every package here that Gentoo has too:
   3. open bugs of Gentoo's security team that name the package (bugs.gentoo.org).
 
 What has been looked at is kept in scripts/overlay-watch.txt, with the reason why it isn't taken; only
-what isn't there is told. Run it with every update:
+what isn't there is told. Some things none of these pages tell, such as a fix that a package's makers have
+taken but not released yet: for them a package has a day in the list ("again:2027-01-31"), and from that
+day on it's told, until somebody has looked at it. Run it with every update:
 
   python3 scripts/overlay-watch.py                      what's new, as text
-  python3 scripts/overlay-watch.py --seen CATEGORY/PACKAGE "why"     it's looked at: keep that, with why
+  python3 scripts/overlay-watch.py --seen CATEGORY/PACKAGE "why" [YYYY-MM-DD]
+                                                        it's looked at: keep that, with why, and when to look again
 
 Read-only: plain requests for public pages, with a generic name; one that refuses is left alone.
 Only Python's own library. Ends with 0: nothing new, 1: something new, 2: a source didn't answer."""
+import datetime
 import glob
 import hashlib
 import json
@@ -34,8 +38,8 @@ KEPT = os.path.join(ROOT, "scripts/overlay-watch.txt")
 OWN = re.compile(r"^(g4linux|acct-group|acct-user|profiles|metadata|eclass|licenses)/|^sys-kernel/g4linux-")
 ELSEWHERE = {"net-libs/webkit-gtk": "scripts/security/webkit-watch.py"}
 HEAD = """# What scripts/overlay-watch.py has shown and somebody has looked at. For each package:
-#   category/package | Gentoo's ebuild that ours was compared with | its sum | newer versions and bugs that were looked at | why
-# Written by: scripts/overlay-watch.py --seen CATEGORY/PACKAGE "why"
+#   category/package | Gentoo's ebuild that ours was compared with | its sum | newer versions and bugs that were looked at, and the day to look again | why
+# Written by: scripts/overlay-watch.py --seen CATEGORY/PACKAGE "why" [YYYY-MM-DD]
 """
 
 
@@ -115,6 +119,15 @@ def keep(table):
             f.write(f"{cp} | {k['ebuild']} | {k['sum']} | {' '.join(k['seen'])} | {k['why']}\n")
 
 
+def again(seen):
+    """The day on which a package is to be looked at again, or None. (A day that isn't one is an error, or it would never come.)"""
+    days = [x[6:] for x in seen if x.startswith("again:")]
+    try:
+        return min(map(datetime.date.fromisoformat, days)) if days else None
+    except ValueError as e:
+        sys.exit(f"{KEPT}: {e}")
+
+
 def bugs():
     d = json.loads(get("https://bugs.gentoo.org/rest/bug?product=Gentoo%20Security&component=Vulnerabilities&resolution=---&include_fields=id,summary"))
     return d["bugs"]
@@ -138,12 +151,18 @@ def gentoo(cp, mine):
 
 def main():
     args = sys.argv[1:]
-    seen_now = args[1] if len(args) == 3 and args[0] == "--seen" else None
+    seen_now = args[1] if len(args) in (3, 4) and args[0] == "--seen" else None
     if args and not seen_now:
         sys.exit(__doc__)
-    mine, table, failed, told = ours(), kept(), [], 0
+    mine, table, failed, told, today = ours(), kept(), [], 0, datetime.date.today()
+    days = {cp: again(k["seen"]) for cp, k in table.items()}
     if seen_now and seen_now not in mine:
         sys.exit(f"overlay/ has no {seen_now}")
+    day = days.get(seen_now)
+    if len(args) == 4:
+        day = datetime.date.fromisoformat(args[3])
+    elif day and day <= today:      # (it has come, and this is the look; one that's still to come stays)
+        day = None
     try:
         open_bugs = bugs()
     except (OSError, ValueError, KeyError) as e:
@@ -163,7 +182,7 @@ def main():
         newer, ebuild, total = there
         named = [b for b in open_bugs if concerns(b["summary"], cp, mine[cp])]
         if seen_now:
-            table[cp] = dict(ebuild=ebuild or "-", sum=total or "-", seen=newer + [f"bug:{b['id']}" for b in named], why=args[2])
+            table[cp] = dict(ebuild=ebuild or "-", sum=total or "-", seen=newer + [f"bug:{b['id']}" for b in named] + ([f"again:{day}"] if day else []), why=args[2])
             keep(table)
             print(f"{cp}: kept")
             continue
@@ -176,6 +195,8 @@ def main():
         elif ebuild and total != k["sum"]:
             new.append(f"Gentoo's {ebuild} has changed since it was compared")
         new += [f"bug {b['id']}: {b['summary']}" for b in named if f"bug:{b['id']}" not in k["seen"]]
+        if days.get(cp) and days[cp] <= today:
+            new.append(f"to be looked at again since {days[cp]}")
         if new:
             told += 1
             print(f"{cp} {mine[cp]}\n  " + "\n  ".join(new) + (f"\n  ({k['why']})" if k["why"] else ""))
