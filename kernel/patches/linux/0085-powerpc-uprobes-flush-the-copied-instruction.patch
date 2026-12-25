@@ -1,0 +1,47 @@
+powerpc/uprobes: flush the copied instruction out of both caches
+
+A probe on an instruction that the kernel can't carry out itself (fadd, for example) lets the program
+run a copy of it, in a page of its own. arch_uprobe_copy_ixol() writes that copy and calls only
+flush_dcache_page(). On powerpc this just notes that the page isn't clean, and the next set_pte_at()
+flushes it. But this page is mapped already, so nothing does. Where the instruction cache isn't kept in
+step with the data cache, as on every G3 and G4, the program can run what was in that line before.
+
+Give powerpc its own version that flushes after copying, as arm, mips, riscv and others do. It concerns
+probed programs only.
+
+Seen with r6 in an emulated Mac that keeps the caches' book: 3000 calls of a function that starts with
+fadd, 2999 runs of a line that was written and not flushed. Not seen on a real Mac.
+With this patch in the same emulated Mac: 0 of 3000.
+
+--- a/arch/powerpc/kernel/uprobes.c
++++ b/arch/powerpc/kernel/uprobes.c
+@@ -12,6 +12,8 @@
+ #include <linux/uprobes.h>
+ #include <linux/uaccess.h>
+ #include <linux/kdebug.h>
++#include <linux/highmem.h>
++#include <linux/cacheflush.h>
+ 
+ #include <asm/sstep.h>
+ #include <asm/inst.h>
+@@ -215,3 +217,20 @@
+ 	else
+ 		return regs->gpr[1] < ret->stack;
+ }
++
++/*
++ * Copy an instruction to its slot and flush it: written back from the data
++ * cache, thrown out of the instruction cache. The page is mapped already, so
++ * no set_pte_at() comes that would do it. The kernel's own mapping of the
++ * page will do, as these instruction caches go by physical addresses.
++ */
++void arch_uprobe_copy_ixol(struct page *page, unsigned long vaddr,
++			   void *src, unsigned long len)
++{
++	void *kaddr = kmap_local_page(page);
++	void *dst = kaddr + offset_in_page(vaddr);
++
++	memcpy(dst, src, len);
++	flush_icache_range((unsigned long)dst, (unsigned long)dst + len);
++	kunmap_local(kaddr);
++}

@@ -1,0 +1,45 @@
+squashfs: a zstd frame's checksum may lie across two pages
+
+zstd_uncompress() gives the decoder the block's pages one after another, and stops with -EIO when it
+needs another one and there is none: "Shouldn't run out of pages before stream is done". But a frame
+can end in a checksum of four bytes. If it lies across two segments of the bio, the decoder has filled
+every page and still waits for its last bytes. The frame is whole, and the read fails.
+
+So a full block with a checksum can't be read if it ends one to three bytes into a page: 3 of the 4096
+places it can lie at. mksquashfs packs without checksums, so few will have met this. Ours have them, to
+notice a damaged disc, and on one of our discs the 102 MB library of the Browser had such a block. The
+installation stopped there. Debian's 6.12 on x86-64 can't read that block either.
+
+With no page left, the decoder is now given no room and may go on reading. Data beyond the last page
+is an error as before: zstd reports it when it can't get any further.
+
+Tested: that disc in an emulated G4, the library read and copied 8 times: 8 of 8 failed before, none
+now, and the sums are right. The same loop as a program, over five blocks of the disc: at each of the
+4096 places in a page, 3 refused before and none now; 7500 with a bit turned over, 7494 refused and 6
+unpacked right all the same; 995 cut short and 995 with more data than pages, all refused. Built into 7.3.9, in an emulated Mac with
+blocks of 8 KB: without it 17 reads in 3 of 5 files refused, with it all 5 files right.
+--- a/fs/squashfs/zstd_wrapper.c	2026-12-24 13:54:06.334010307 +1300
++++ b/fs/squashfs/zstd_wrapper.c	2026-12-24 13:54:06.370674395 +1300
+@@ -111,15 +111,15 @@
+ 			if (IS_ERR(out_buf.dst)) {
+ 				error = PTR_ERR(out_buf.dst);
+ 				break;
+-			} else if (out_buf.dst == NULL) {
+-				/* Shouldn't run out of pages
+-				 * before stream is done.
+-				 */
+-				error = -EIO;
+-				break;
+ 			}
++			/*
++			 * With all pages full, the frame's checksum may still
++			 * be to come, in the next segment of the bio. It needs
++			 * no room. More data than pages is still an error:
++			 * zstd stops when it can't go on.
++			 */
+ 			out_buf.pos = 0;
+-			out_buf.size = PAGE_SIZE;
++			out_buf.size = out_buf.dst ? PAGE_SIZE : 0;
+ 		}
+ 
+ 		total_out -= out_buf.pos;
