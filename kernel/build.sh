@@ -166,6 +166,11 @@ cp "$BUILD"/arch/powerpc/boot/{wrapper.a,of.o,epapr.o,empty.o,zImage.lds} "$OUT/
 "${CROSS_COMPILE}gcc" -m32 -mcpu=G4 -msoft-float -mno-altivec -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding \
   -fno-stack-protector -fno-strict-aliasing -nostdinc -isystem "$("${CROSS_COMPILE}gcc" -print-file-name=include)" \
   -I"$SRC/arch/powerpc/boot" -c -o "$OUT/wrapper/start-arguments.o" "$ROOT/kernel/start-arguments.c"
-# out/kernel/current is the single-processor kernel, current-smp the dual one.
-ln -sfn "$KERNEL_VERSION$FSUF" "$ROOT/out/kernel/current$FSUF"
+# out/kernel/current is the single-processor kernel, current-smp the dual one: those that go
+# out. (Not a new dual one while the one before is held: kernel.env.)
+if [ "$FLAVOUR" = smp ] && [ -n "${KERNEL_SMP_HELD:-}" ] && [ "$release" != "$KERNEL_SMP_HELD" ]; then
+  echo "   $release is for a trial: $KERNEL_SMP_HELD goes out until it has started on a Mac (kernel.env)"
+else
+  ln -sfn "$KERNEL_VERSION$FSUF" "$ROOT/out/kernel/current$FSUF"
+fi
 echo "   kernel $release: vmlinux $(du -h "$OUT/vmlinux" | cut -f1), modules $(du -h "$OUT/modules.tar" | cut -f1)"

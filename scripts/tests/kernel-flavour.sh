@@ -49,6 +49,10 @@ for k in 7.3.9-g4linux 7.3.9-g4linux-r1 7.3.9-g4linux-smp 7.3.9-g4linux-smp-r1; 
 : > "$T/boot/vmlinux-7.3.9-g4linux-r2.old"
 check "newest, one processor" 7.3.9-g4linux-r1 "$(G4_DEVICE_TREE=$one "$F" --newest "$T/boot")"
 check "newest, two processors" 7.3.9-g4linux-smp-r1 "$(G4_DEVICE_TREE=$two "$F" --newest "$T/boot")"
+# (One kind can be a revision behind the other: KERNEL_SMP_HELD in kernel/kernel.env.)
+mkdir -p "$T/boot-held"; for k in 7.3.9-g4linux-r6 7.3.9-g4linux-r7 7.3.9-g4linux-smp-r5 7.3.9-g4linux-smp-r6; do : > "$T/boot-held/vmlinux-$k"; done
+check "newest, two processors, a revision behind" 7.3.9-g4linux-smp-r6 "$(G4_DEVICE_TREE=$two "$F" --newest "$T/boot-held")"
+check "newest, one processor, a revision ahead" 7.3.9-g4linux-r7 "$(G4_DEVICE_TREE=$one "$F" --newest "$T/boot-held")"
 mkdir -p "$T/boot-up"; : > "$T/boot-up/vmlinux-7.3.9-g4linux"
 check "newest, two processors, only up there" 7.3.9-g4linux "$(G4_DEVICE_TREE=$two "$F" --newest "$T/boot-up")"
 
