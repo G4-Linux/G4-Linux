@@ -34,6 +34,10 @@ G_GNUC_UNUSED static char *g4_print_basename(const char *name)
 	for (char *c = b; *c; c++)
 		if (*c == '/')
 			*c = '-';
+	/* (a file's name has room for 255 bytes, ".pdf" with them) */
+	char *cut = strlen(b) > 200 ? g_utf8_find_prev_char(b, b + 201) : NULL;
+	if (cut)
+		*cut = '\0';
 	return b;
 }
 

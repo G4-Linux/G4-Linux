@@ -109,6 +109,16 @@ int main(int argc, char **argv)
 	g4_print_markup(NULL, "Costs 50% #1: naïve/draft.md", "Kia ora");
 	want("the next, by its own name", docs, "Costs 50% #1: naïve-draft.pdf");
 	count(docs, 2);
+	/* (a letter's subject can be of any length, and a file's name can't: cut between two letters) */
+	g_autoptr(GString) subject = g_string_new("x"), cut = g_string_new("x");
+	for (int i = 0; i < 300; i++)
+		g_string_append(subject, "ō");
+	for (int i = 0; i < 99; i++)
+		g_string_append(cut, "ō");
+	g_string_append(cut, ".pdf");
+	g4_print_markup(NULL, subject->str, "Kia ora");
+	want("a very long name, cut", docs, cut->str);
+	count(docs, 3);
 	g_autofree char *f = g_build_filename(other, "By another name.pdf", NULL), *uri = g_filename_to_uri(f, NULL, NULL);
 	chosen = uri;
 	g4_print_markup(NULL, "Third.txt", "Kia ora");
@@ -116,7 +126,7 @@ int main(int argc, char **argv)
 	want("one given a folder and a name", other, "By another name.pdf");
 	g4_print_markup(NULL, "Fourth.txt", "Kia ora");
 	want("the one after it, in that folder too", other, "Fourth.pdf");
-	count(docs, 2);
+	count(docs, 3);
 	count(other, 2);
 	/* That folder gone (a disk taken out), then no Documents either */
 	g_autofree char *away = g_strconcat(other, "-away", NULL), *gone = g_strconcat(docs, "-away", NULL);
