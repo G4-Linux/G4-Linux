@@ -1,0 +1,54 @@
+An element with a CSS filter that runs over two or more columns shows all of its pieces (G4 Linux).
+The filter was given one rectangle: the element's box as if it weren't broken into columns, at the place of its first piece. What lies
+in the next column is outside of it. There the text or picture was missing, or came without its filter: which of the two depended on
+what else had to be painted, so it changed while the page was scrolled.
+Now the rectangle goes around the pieces in all columns, worked out as for transparency (fragmentsBoundingBox), also for columns within
+columns, and the clip that the result gets goes around all pieces too. Each piece is still clipped to its own column when it's
+painted into the filter. When something changes in it, all of it is made anew, as what has changed is known by its place in the
+element and not in the column. Elements outside of columns take the same way as before.
+WebKit's main branch has the same fault, with a remark in the code that says so (looked at in December 2026).
+
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -3658,7 +3658,24 @@ GraphicsContext* RenderLayer::setupFilters(GraphicsContext& destinationContext,
+     LayoutRect filterRepaintRect = paintingFilters->dirtySourceRect();
+     filterRepaintRect.move(offsetFromRoot);
+ 
+-    auto rootRelativeBounds = calculateLayerBounds(paintingInfo.rootLayer, offsetFromRoot, { });
++    LayoutRect rootRelativeBounds;
++    if (CheckedPtr<const RenderLayer> paginationLayer = isTransformed() ? nullptr : enclosingPaginationLayerInSubtree(paintingInfo.rootLayer, ExcludeCompositedPaginatedLayers)) {
++        // In columns the layer's pieces lie in different places, and offsetFromRoot leads to the first one only. The filter's box holds them all.
++        rootRelativeBounds = calculateLayerBounds(paginationLayer.get(), offsetFromAncestor(paginationLayer.get()), { });
++        while (true) {
++            rootRelativeBounds = downcast<RenderFragmentedFlow>(paginationLayer->renderer()).fragmentsBoundingBox(rootRelativeBounds);
++            CheckedPtr<const RenderLayer> outerPaginationLayer = paginationLayer->parent()->enclosingPaginationLayerInSubtree(paintingInfo.rootLayer, ExcludeCompositedPaginatedLayers);
++            if (!outerPaginationLayer)
++                break;
++            rootRelativeBounds.move(paginationLayer->offsetFromAncestor(outerPaginationLayer.get()));
++            paginationLayer = WTF::move(outerPaginationLayer);
++        }
++        rootRelativeBounds.move(paginationLayer->offsetFromAncestor(paintingInfo.rootLayer));
++        // What has changed is known by its place in the layer, not by its piece.
++        if (!filterRepaintRect.isEmpty())
++            filterRepaintRect = rootRelativeBounds;
++    } else
++        rootRelativeBounds = calculateLayerBounds(paintingInfo.rootLayer, offsetFromRoot, { });
+ 
+     // When the filter is applied via a transparency layer directly on the destination context (e.g. CG drop-shadow),
+     // the switcher doesn't consult applyFilters's clipToRect path, so the ancestor border-radius clip would be lost.
+@@ -3914,8 +3931,14 @@ void RenderLayer::paintLayerContents(GraphicsContext& context, const LayerPainti
+             collectFragments(layerFragments, paintingInfo.rootLayer, paintingInfo.paintDirtyRect, ExcludeCompositedPaginatedLayers, PaintingClipRects, clipRectOptions, offsetFromRoot);
+             updatePaintingInfoForFragments(layerFragments, paintingInfo, localPaintFlags, shouldPaintContent, offsetFromRoot);
+ 
+-            // FIXME: Handle more than one fragment.
+             backgroundRect = layerFragments.isEmpty() ? ClipRect() : layerFragments[0].backgroundRect();
++            // In columns: around all pieces. Each one is clipped to its own column when it's painted into the filter.
++            for (size_t i = 1; i < layerFragments.size() && !backgroundRect.isInfinite(); ++i) {
++                auto pieceRect = layerFragments[i].backgroundRect();
++                bool affectedByRadius = backgroundRect.affectedByRadius() || pieceRect.affectedByRadius();
++                backgroundRect = pieceRect.isInfinite() ? pieceRect : ClipRect(unionRect(backgroundRect.rect(), pieceRect.rect()));
++                backgroundRect.setAffectedByRadius(affectedByRadius);
++            }
+ 
+             if (haveTransparency) {
+                 // If we have a filter and transparency, we have to eagerly start a transparency layer here, rather than risk a child layer lazily starts one with the wrong context.
