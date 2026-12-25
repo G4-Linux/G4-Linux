@@ -4253,8 +4253,10 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 
 static GtkWidget *programs_menu(void)
 {
+	/* (filled each time it opens, and not before: at the start nobody sees it) */
 	GtkWidget *menu = gtk_menu_new();
-	fill_programs(menu, NULL);
+	menu_add(menu, "Launchpad", NULL, NULL);
+	style_menu(menu);
 	g_signal_connect(menu, "show", G_CALLBACK(fill_programs), NULL);
 	return menu;
 }
