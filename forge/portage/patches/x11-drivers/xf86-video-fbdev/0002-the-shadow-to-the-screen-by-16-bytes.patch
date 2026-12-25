@@ -1,0 +1,148 @@
+fbdev: the shadow goes to the screen by 16 bytes at a time
+
+X draws in main memory with this driver, and copies what has changed to the screen. The processor
+doesn't cache the chip's memory: every store is a transfer of its own on the bus. On a
+PowerBook3,1 with a 7410 that is 37 MB/s by 4 bytes, 83 by 8 and 124 by 16.
+
+The copy is a memcpy() a row, which uses vector registers from 2048 bytes on: a program that uses
+them has them all saved at every switch, so for a short copy they don't pay. 2048 bytes are a row
+512 pixels wide. For a whole update they do pay, whatever its width, so the driver now does it by
+itself, with vector registers for every row and each box widened to whole 16 bytes. What is beside
+the box is the shadow's own, never older than the screen.
+
+A 7450-class processor on a 60x bus, an upgrade card in an older Mac, traps at each vector store
+to memory that isn't cached. So at the first update 4 KB go both ways, six times each in turn, and
+the quickest turn of each decides: about a millisecond in all, once, and nobody sees it, as it is
+the picture that belongs there. X's log says which way was quicker. If it can't tell (no AltiVec,
+a screen less than 1 KB wide), all is as before.
+
+On a PowerMac3,3 with a 1.8 GHz 7448 and a Rage 128 Pro on AGP it is 83 MB/s by 4 bytes, 126 by 8
+and 168 by 16, and nothing traps there. No card that traps has been measured. Linux does a trapped
+store by hand, so the picture is right and the test only takes longer, some milliseconds. With a
+program that plays such a processor the test kept the old way, and no such store came after it.
+
+--- a/src/fbdev.c
++++ b/src/fbdev.c
+@@ -19,6 +19,10 @@
+ #include "micmap.h"
+ #include "colormapst.h"
+ #include "xf86cmap.h"
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++#include <sys/auxv.h>
++#include <asm/cputable.h>
++#endif
+ #include "shadow.h"
+ #include "dgaproc.h"
+ 
+@@ -731,9 +735,111 @@
+     shadowUpdateRotatePacked(pScreen, pBuf);
+ }
+ 
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++/* The processor doesn't cache the screen's memory: every store is a transfer
++ * of its own on the bus, and the wider the better (on a PowerBook3,1 with a
++ * 7410, 37 MB/s by 4 bytes, 83 by 8, 124 by 16).  shadowUpdatePacked() copies
++ * a row with memcpy(), which has vector registers from 2048 bytes on only: a
++ * program that uses them has them all saved at every switch.  Here that is
++ * paid once for all the rows of all the boxes.
++ *
++ * The boxes are widened to whole 16 bytes, so that no store is narrower.  The
++ * pixels beside them are the shadow's own, which is never older than the
++ * screen.
++ *
++ * A 7450-class processor on a 60x bus (an upgrade card in an older Mac) traps
++ * at each of these stores: FBDevTryWide() finds out.
++ */
++static void
++FBDevCopyRow(CARD8 *d, const CARD8 *s, int n)	/* all of them whole 16 bytes */
++{
++    for (; n >= 64; n -= 64, s += 64, d += 64)
++        __asm__ __volatile__("dcbt %5,%0\n\tdcbt %6,%0\n\t"
++                             "lvx 0,0,%0\n\tlvx 1,%2,%0\n\t"
++                             "lvx 14,%3,%0\n\tlvx 15,%4,%0\n\t"
++                             "stvx 0,0,%1\n\tstvx 1,%2,%1\n\t"
++                             "stvx 14,%3,%1\n\tstvx 15,%4,%1"
++                             :: "r" (s), "r" (d), "b" (16), "b" (32),
++                              "b" (48), "b" (128), "b" (160)
++                             : "v0", "v1", "v14", "v15", "memory");
++    for (; n > 0; n -= 16, s += 16, d += 16)
++        __asm__ __volatile__("lvx 0,0,%0\n\tstvx 0,0,%1"
++                             :: "r" (s), "r" (d) : "v0", "memory");
++}
++
++/* Once, at the first update: the first 1 KB of four rows, both ways in turn,
++ * about a millisecond in all.  The best of six turns each, as any of them may
++ * be interrupted; and rows short enough for memcpy() to use no vectors.  What
++ * is written is what the screen is to show there anyway.
++ */
++static Bool
++FBDevTryWide(CARD8 *win, const CARD8 *sha, int size, int stride, int height)
++{
++    unsigned long long t, best[2] = { ~0ULL, ~0ULL };
++    int i, y;
++
++    if (!(getauxval(AT_HWCAP) & PPC_FEATURE_HAS_ALTIVEC) || height < 4 ||
++        size < 1024 || stride < 1024)
++        return FALSE;
++    for (i = 0; i < 12; i++) {
++        t = __builtin_ppc_get_timebase();
++        for (y = 0; y < 4; y++) {
++            if (i & 1)
++                FBDevCopyRow(win + y * size, sha + y * stride, 1024);
++            else
++                memcpy(win + y * size, sha + y * stride, 1024);
++        }
++        t = __builtin_ppc_get_timebase() - t;
++        if (t < best[i & 1])
++            best[i & 1] = t;
++    }
++    xf86Msg(X_INFO, "fbdev: the screen is written by %d bytes at a time "
++            "(4 KB: %llu ticks by 4 bytes, %llu by 16)\n",
++            best[1] < best[0] ? 16 : 4, best[0], best[1]);
++    return best[1] < best[0];
++}
++
++static Bool
++FBDevUpdateWide(ScreenPtr pScreen, shadowBufPtr pBuf)
++{
++    static int wide = -1;
++    RegionPtr damage = DamageRegion(pBuf->pDamage);
++    PixmapPtr pShadow = pBuf->pPixmap;
++    BoxPtr pbox = RegionRects(damage);
++    int nbox = RegionNumRects(damage), bpp = pShadow->drawable.bitsPerPixel;
++    int stride = pShadow->devKind, y;
++    CARD8 *sha = pShadow->devPrivate.ptr, *win;
++    CARD32 size;
++
++    if (wide == 0 || bpp < 8 || !nbox)
++        return FALSE;
++
++    win = (*pBuf->window) (pScreen, 0, 0, SHADOW_WINDOW_WRITE, &size, pBuf->closure);
++    if (!win)
++        return TRUE;		/* another console has the screen */
++    if (((unsigned long) sha | (unsigned long) win | stride | size) & 15)
++        return FALSE;
++
++    if (wide < 0 && !(wide = FBDevTryWide(win, sha, size, stride, pShadow->drawable.height)))
++        return FALSE;
++
++    for (; nbox--; pbox++) {
++        int x1 = (pbox->x1 * bpp / 8) & ~15, x2 = (pbox->x2 * bpp / 8 + 15) & ~15;
++
++        for (y = pbox->y1; y < pbox->y2; y++)
++            FBDevCopyRow(win + y * size + x1, sha + y * stride + x1, x2 - x1);
++    }
++    return TRUE;
++}
++#endif
++
+ static void
+ fbdevUpdatePacked(ScreenPtr pScreen, shadowBufPtr pBuf)
+ {
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++    if (FBDevUpdateWide(pScreen, pBuf))
++        return;
++#endif
+     shadowUpdatePacked(pScreen, pBuf);
+ }
+ 
