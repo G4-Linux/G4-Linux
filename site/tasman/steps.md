@@ -23,6 +23,11 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 11
+
+- Fixed: **Screen:** On aluminium PowerBooks with a 15- or 17-inch screen, the light sensor no longer makes the screen so dark that it looks black after logging in.
+- Fixed: **Screen:** On PowerBooks and iBooks with a Radeon chip, the screen no longer goes black on battery after a minute without a key, even during a film.
+
 ## Update 10
 
 - Faster: **Browser:** A page's display gets its turn while messages are still waiting: a newspaper's front page shows its contents after 5.6 seconds, not 10.5, a long article after 3.8, not 4.6.

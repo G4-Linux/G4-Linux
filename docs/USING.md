@@ -8,6 +8,8 @@ here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).
 
 - **From the disc:** put it in and hold **C** as the Mac chimes. G4 Linux starts from the disc, and
   nothing on your Mac changes until you choose to install.
+  On a PowerBook from 2000 with a G4 upgrade, the list that **Option** shows can leave the
+  screen blank while G4 Linux starts behind it: one owner found that, and holding C helped.
 - **From a USB stick:** write the disc's ISO to a stick of 1 GB or more
   (balenaEtcher, or `sudo dd if=g4linux-VERSION.iso of=/dev/rdiskN bs=4m` in
   Terminal on a newer Mac, where `diskN` is the stick in `diskutil list`). Plug it
@@ -18,6 +20,8 @@ here](https://github.com/G4-Linux/G4-Linux/blob/stable/2026.12.5/docs/USING.md).
   use: all of it, or the free space beside Mac OS X (at least 8 GB). Nothing changes until you
   confirm. A laptop needs its power adapter plugged in. It took 18 minutes from a DVD-R on a 1 GHz
   PowerBook. At the end, hold the trackpad or mouse button as the Mac restarts, and the disc comes out.
+  If it stops with "Could not write a partition map", something still had the disk
+  open, such as a window in Files. Start from the disc again and install first of all.
 - **Setting up:** the first time it starts, G4 Linux asks for your country, your keyboard, a Wi-Fi
   network, and your name and password. Then it shows you the desktop.
 - **Coming from G4 Linux 2026.12?** The disc doesn't update it. The installer erases the older G4
