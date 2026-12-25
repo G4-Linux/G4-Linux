@@ -1,0 +1,370 @@
+G4 Linux: a picture's rows are unfiltered by AltiVec (libpng 1.6.59)
+
+Each row of a PNG is stored as differences from its neighbours, by one of
+four filters, and libpng has vector code to undo them for many processors;
+for PowerPC only for those with VSX, POWER7 and later.  On a G4 the general
+C code did it one byte at a time, for the Paeth filter with two branches a
+byte that can't be foreseen.
+
+New: all four filters for 24- and 32-bit pixels, and "up" for every kind.
+Other pixels, and rows that aren't aligned, take the general code as before.
+
+Only for big-endian processors with AltiVec where libpng has no other vector
+code.  The results are the same bit by bit.
+
+--- a/pngrutil.c
++++ b/pngrutil.c
+@@ -4122,6 +4122,353 @@
+    }
+ }
+ 
++#if defined(__ALTIVEC__) && defined(__BIG_ENDIAN__) && \
++   !defined(PNG_FILTER_OPTIMIZATIONS)
++#  define PNG_ALTIVEC_FILTERS 1
++#  define PNG_FILTER_OPTIMIZATIONS png_init_filter_functions_altivec
++#endif
++
++#if PNG_ALTIVEC_FILTERS
++/* G4 Linux: the filters of 24- and 32-bit pixels, and "up" of any, by AltiVec,
++ * for 32-bit processors with it and without VSX.
++ *
++ * A row and the one before it start at an address that 16 divides (see
++ * png_read_start_row()); if not, the functions above are used.  Whole vectors
++ * are read and written: what's written after a row's end, up to 15 bytes, is
++ * inside the row's buffer, where there are at least 16.
++ *
++ * Average and Paeth need the pixel to the left, so they go pixel by pixel, in
++ * all of a vector at once, with one pixel of each result kept.  Pixels of 4
++ * bytes stay at their place in the vector.  Pixels of 3 bytes are done in 48
++ * bytes at a time, 4 times 4 pixels, and the last ones one byte at a time.
++ */
++#include <altivec.h>
++typedef __vector unsigned char png_v16;
++
++#define V_LD(i, p) vec_ld((long)(i), (p))
++#define V_ZERO vec_splat_u8(0)
++
++/* Half of a + b, rounded down. */
++#define V_HALF(a, b) \
++   vec_sub(vec_avg(a, b), vec_and(vec_xor(a, b), vec_splat_u8(1)))
++
++/* Of a, b and c the one nearest to a + b - c, a before b before c.  pa is the
++ * distance |b - c| and le all ones where b <= c.  If b - c and a - c have the
++ * same sign then c is never the nearest, and otherwise its distance is the
++ * difference between the two others'.
++ */
++static inline __attribute__((always_inline)) png_v16
++png_paeth_altivec(png_v16 a, png_v16 b, png_v16 c, png_v16 pa, png_v16 le)
++{
++   png_v16 pb = vec_sub(vec_max(a, c), vec_min(a, c));
++   png_v16 same = vec_xor(le, (png_v16)vec_cmpgt(a, c));
++   png_v16 pc = vec_or(vec_or(vec_subs(pa, pb), vec_subs(pb, pa)), same);
++   png_v16 not_a = vec_or((png_v16)vec_cmpgt(pa, pb),
++      (png_v16)vec_cmpgt(pa, pc));
++
++   return vec_sel(a, vec_sel(b, c, vec_cmpgt(pb, pc)), not_a);
++}
++#define V_DISTANCE(b, c) vec_sub(vec_max(b, c), vec_min(b, c))
++#define V_NOT_ABOVE(b, c) \
++   vec_nor((png_v16)vec_cmpgt(b, c), (png_v16)vec_cmpgt(b, c))
++
++static int
++png_rows_aligned(png_const_bytep row, png_const_bytep prev_row)
++{
++   return (((size_t)row | (size_t)prev_row) & 15) == 0;
++}
++
++static void
++png_read_filter_row_up_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   size_t i, n = row_info->rowbytes;
++
++   if (!png_rows_aligned(row, prev_row))
++   {
++      png_read_filter_row_up(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i < n; i += 16)
++      vec_st(vec_add(V_LD(i, row), V_LD(i, prev_row)), (long)i, row);
++}
++
++static void
++png_read_filter_row_sub4_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   size_t i, n = row_info->rowbytes;
++   png_v16 r = V_ZERO;
++
++   if (!png_rows_aligned(row, row))
++   {
++      png_read_filter_row_sub(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i < n; i += 16)
++   {
++      png_v16 x = V_LD(i, row);
++
++      x = vec_add(x, vec_sld(V_ZERO, x, 12));
++      x = vec_add(x, vec_sld(V_ZERO, x, 8));
++      r = vec_add(x, (png_v16)vec_splat((__vector unsigned int)r, 3));
++      vec_st(r, (long)i, row);
++   }
++}
++
++static void
++png_read_filter_row_sub3_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   const png_v16 last = {13,14,15,13,14,15,13,14,15,13,14,15,13,14,15,13};
++   size_t i, n = row_info->rowbytes;
++   png_v16 r = V_ZERO;
++
++   if (!png_rows_aligned(row, row))
++   {
++      png_read_filter_row_sub(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i < n; i += 16)
++   {
++      png_v16 x = V_LD(i, row);
++
++      x = vec_add(x, vec_sld(V_ZERO, x, 13));
++      x = vec_add(x, vec_sld(V_ZERO, x, 10));
++      x = vec_add(x, vec_sld(V_ZERO, x, 4));
++      r = vec_add(x, vec_perm(r, r, last));
++      vec_st(r, (long)i, row);
++   }
++}
++
++static void
++png_read_filter_row_avg4_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   const png_v16 m1 = {0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0};
++   const png_v16 m2 = {0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0};
++   const png_v16 m3 = {0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255};
++   size_t i, n = row_info->rowbytes;
++   png_v16 a = V_ZERO;
++
++   if (!png_rows_aligned(row, prev_row))
++   {
++      png_read_filter_row_avg(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i < n; i += 16)
++   {
++      png_v16 x = V_LD(i, row), b = V_LD(i, prev_row), r, s;
++
++      r = vec_add(x, V_HALF(a, b)); a = vec_sld(r, r, 12);
++      s = vec_add(x, V_HALF(a, b)); a = vec_sld(s, s, 12);
++      r = vec_sel(r, s, m1);
++      s = vec_add(x, V_HALF(a, b)); a = vec_sld(s, s, 12);
++      r = vec_sel(r, s, m2);
++      s = vec_add(x, V_HALF(a, b)); a = vec_sld(s, s, 12);
++      r = vec_sel(r, s, m3);
++      vec_st(r, (long)i, row);
++   }
++}
++
++static void
++png_read_filter_row_paeth4_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   const png_v16 m1 = {0,0,0,0,255,255,255,255,0,0,0,0,0,0,0,0};
++   const png_v16 m2 = {0,0,0,0,0,0,0,0,255,255,255,255,0,0,0,0};
++   const png_v16 m3 = {0,0,0,0,0,0,0,0,0,0,0,0,255,255,255,255};
++   size_t i, n = row_info->rowbytes;
++   png_v16 a = V_ZERO, before = V_ZERO;
++
++   if (!png_rows_aligned(row, prev_row))
++   {
++      png_read_filter_row_paeth_multibyte_pixel(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i < n; i += 16)
++   {
++      png_v16 x = V_LD(i, row), b = V_LD(i, prev_row), r, s;
++      png_v16 c = vec_sld(before, b, 12), pa = V_DISTANCE(b, c);
++      png_v16 le = V_NOT_ABOVE(b, c);
++
++      before = b;
++      r = vec_add(x, png_paeth_altivec(a, b, c, pa, le));
++      a = vec_sld(r, r, 12);
++      s = vec_add(x, png_paeth_altivec(a, b, c, pa, le));
++      a = vec_sld(s, s, 12);
++      r = vec_sel(r, s, m1);
++      s = vec_add(x, png_paeth_altivec(a, b, c, pa, le));
++      a = vec_sld(s, s, 12);
++      r = vec_sel(r, s, m2);
++      s = vec_add(x, png_paeth_altivec(a, b, c, pa, le));
++      a = vec_sld(s, s, 12);
++      r = vec_sel(r, s, m3);
++      vec_st(r, (long)i, row);
++   }
++}
++
++/* The last pixels of 3 bytes, from byte i on, which isn't 0. */
++static void
++png_last_avg3(png_bytep row, png_const_bytep prev_row, size_t i, size_t n)
++{
++   for (; i < n; i++)
++      row[i] = (png_byte)(row[i] + ((row[i-3] + prev_row[i]) >> 1));
++}
++
++static void
++png_last_paeth3(png_bytep row, png_const_bytep prev_row, size_t i, size_t n)
++{
++   for (; i < n; i++)
++   {
++      int a = row[i-3], b = prev_row[i], c = prev_row[i-3];
++      int pa = b - c, pb = a - c, pc = pa + pb;
++
++      pa = pa < 0 ? -pa : pa;
++      pb = pb < 0 ? -pb : pb;
++      pc = pc < 0 ? -pc : pc;
++      if (pb < pa)
++      {
++         pa = pb; a = b;
++      }
++      if (pc < pa) a = c;
++      row[i] = (png_byte)(row[i] + a);
++   }
++}
++
++/* 48 bytes of the row and of the one before it, as four vectors that begin
++ * with 12 bytes each, and back.
++ */
++#define V_SPLIT(q, p) do {\
++      png_v16 v0 = V_LD(i, p), v1 = V_LD(i + 16, p), v2 = V_LD(i + 32, p);\
++      q[0] = v0; q[1] = vec_sld(v0, v1, 12); q[2] = vec_sld(v1, v2, 8);\
++      q[3] = vec_sld(v2, v2, 4);\
++   } while (0)
++#define V_JOIN(r) do {\
++      vec_st(vec_sld(vec_sld(r[0], r[0], 12), r[1], 4), (long)i, row);\
++      vec_st(vec_sld(vec_sld(r[1], r[1], 12), r[2], 8), (long)i + 16, row);\
++      vec_st(vec_sld(vec_sld(r[2], r[2], 12), r[3], 12), (long)i + 32, row);\
++   } while (0)
++
++/* The first pixel of a row, whose left neighbour is 0, is like the others
++ * with a and c at 0.  Of each step's result three bytes are kept.
++ */
++static void
++png_read_filter_row_avg3_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   const png_v16 m1 = {0,0,0,255,255,255,0,0,0,0,0,0,0,0,0,0};
++   const png_v16 m2 = {0,0,0,0,0,0,255,255,255,0,0,0,0,0,0,0};
++   const png_v16 m3 = {0,0,0,0,0,0,0,0,0,255,255,255,0,0,0,0};
++   size_t i, n = row_info->rowbytes;
++   png_v16 a = V_ZERO;
++   int k;
++
++   if (n < 48 || !png_rows_aligned(row, prev_row))
++   {
++      png_read_filter_row_avg(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i + 48 <= n; i += 48)
++   {
++      png_v16 x[4], b[4], r[4];
++
++      V_SPLIT(x, row); V_SPLIT(b, prev_row);
++      for (k = 0; k < 4; k++)
++      {
++         png_v16 s, t = vec_add(x[k], V_HALF(a, b[k]));
++
++         a = vec_sld(t, t, 13);
++         s = vec_add(x[k], V_HALF(a, b[k])); a = vec_sld(s, s, 13);
++         t = vec_sel(t, s, m1);
++         s = vec_add(x[k], V_HALF(a, b[k])); a = vec_sld(s, s, 13);
++         t = vec_sel(t, s, m2);
++         s = vec_add(x[k], V_HALF(a, b[k])); a = vec_sld(s, s, 9);
++         r[k] = vec_sel(t, s, m3);
++      }
++      V_JOIN(r);
++   }
++   png_last_avg3(row, prev_row, i, n);
++}
++
++static void
++png_read_filter_row_paeth3_altivec(png_row_infop row_info, png_bytep row,
++    png_const_bytep prev_row)
++{
++   const png_v16 m1 = {0,0,0,255,255,255,0,0,0,0,0,0,0,0,0,0};
++   const png_v16 m2 = {0,0,0,0,0,0,255,255,255,0,0,0,0,0,0,0};
++   const png_v16 m3 = {0,0,0,0,0,0,0,0,0,255,255,255,0,0,0,0};
++   size_t i, n = row_info->rowbytes;
++   png_v16 a = V_ZERO, before = V_ZERO;
++   int k;
++
++   if (n < 48 || !png_rows_aligned(row, prev_row))
++   {
++      png_read_filter_row_paeth_multibyte_pixel(row_info, row, prev_row);
++      return;
++   }
++
++   for (i = 0; i + 48 <= n; i += 48)
++   {
++      png_v16 x[4], b[4], r[4];
++
++      V_SPLIT(x, row); V_SPLIT(b, prev_row);
++      for (k = 0; k < 4; k++)
++      {
++         /* before ends with the 12 bytes before b[k] */
++         png_v16 c = vec_sld(before, b[k], 13), pa = V_DISTANCE(b[k], c);
++         png_v16 le = V_NOT_ABOVE(b[k], c), s, t;
++
++         before = vec_sld(b[k], b[k], 12);
++         t = vec_add(x[k], png_paeth_altivec(a, b[k], c, pa, le));
++         a = vec_sld(t, t, 13);
++         s = vec_add(x[k], png_paeth_altivec(a, b[k], c, pa, le));
++         a = vec_sld(s, s, 13);
++         t = vec_sel(t, s, m1);
++         s = vec_add(x[k], png_paeth_altivec(a, b[k], c, pa, le));
++         a = vec_sld(s, s, 13);
++         t = vec_sel(t, s, m2);
++         s = vec_add(x[k], png_paeth_altivec(a, b[k], c, pa, le));
++         a = vec_sld(s, s, 9);
++         r[k] = vec_sel(t, s, m3);
++      }
++      V_JOIN(r);
++   }
++   png_last_paeth3(row, prev_row, i, n);
++}
++
++static void
++png_init_filter_functions_altivec(png_structrp pp, unsigned int bpp)
++{
++   pp->read_filter[PNG_FILTER_VALUE_UP-1] = png_read_filter_row_up_altivec;
++
++   if (bpp == 3)
++   {
++      pp->read_filter[PNG_FILTER_VALUE_SUB-1] =
++         png_read_filter_row_sub3_altivec;
++      pp->read_filter[PNG_FILTER_VALUE_AVG-1] =
++         png_read_filter_row_avg3_altivec;
++      pp->read_filter[PNG_FILTER_VALUE_PAETH-1] =
++         png_read_filter_row_paeth3_altivec;
++   }
++   else if (bpp == 4)
++   {
++      pp->read_filter[PNG_FILTER_VALUE_SUB-1] =
++         png_read_filter_row_sub4_altivec;
++      pp->read_filter[PNG_FILTER_VALUE_AVG-1] =
++         png_read_filter_row_avg4_altivec;
++      pp->read_filter[PNG_FILTER_VALUE_PAETH-1] =
++         png_read_filter_row_paeth4_altivec;
++   }
++}
++#endif /* PNG_ALTIVEC_FILTERS */
++
+ static void
+ png_init_filter_functions(png_structrp pp)
+    /* This function is called once for every PNG image (except for PNG images
