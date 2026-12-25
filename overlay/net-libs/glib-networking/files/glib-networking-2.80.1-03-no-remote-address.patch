@@ -1,0 +1,29 @@
+https://gitlab.gnome.org/GNOME/glib-networking/-/commit/dc5d08c9336dafb44f16eac29e70a0c7dec8dc36
+
+The last of these patches is made for the code as this one leaves it.
+
+From dc5d08c9336dafb44f16eac29e70a0c7dec8dc36 Mon Sep 17 00:00:00 2001
+From: Ignacio Casal Quinteiro <qignacio@amazon.com>
+Date: Mon, 1 Jun 2026 09:54:41 +0200
+Subject: [PATCH] Fix potential NULL dereference on remote_addr in constructed
+
+g_socket_connection_get_remote_address() can return NULL, use
+g_clear_object to handle this safely.
+
+Part-of: <https://gitlab.gnome.org/GNOME/glib-networking/-/merge_requests/280>
+---
+ tls/base/gtlsconnection-base.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tls/base/gtlsconnection-base.c b/tls/base/gtlsconnection-base.c
+--- a/tls/base/gtlsconnection-base.c
++++ b/tls/base/gtlsconnection-base.c
+@@ -2915,7 +2915,7 @@ g_tls_connection_base_constructed (GObject *object)
+                 }
+               g_free (cert_hash);
+             }
+-          g_object_unref (remote_addr);
++          g_clear_object (&remote_addr);
+         }
+       g_object_unref (base_conn);
+     }

@@ -1,0 +1,31 @@
+https://gitlab.gnome.org/GNOME/glib-networking/-/commit/817536ac4f453dbedc9245af5b36df1c7e4c8a06
+
+Not a security fix by its name, but the limit of 50 servers in the cache that the next ones rely on
+didn't work without it: 35 minutes after the start of the Mac the oldest entry wasn't found any more.
+
+From 817536ac4f453dbedc9245af5b36df1c7e4c8a06 Mon Sep 17 00:00:00 2001
+From: Ignacio Casal Quinteiro <qignacio@amazon.com>
+Date: Mon, 1 Jun 2026 09:57:01 +0200
+Subject: [PATCH] Fix oldest_expiration_time using INT_MAX instead of
+ G_MAXINT64
+
+The variable is gint64 but was initialized to INT_MAX, causing
+incorrect cache cleanup after ~35 minutes of system uptime.
+
+Part-of: <https://gitlab.gnome.org/GNOME/glib-networking/-/merge_requests/280>
+---
+ tls/base/gtlssessioncache.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tls/base/gtlssessioncache.c b/tls/base/gtlssessioncache.c
+--- a/tls/base/gtlssessioncache.c
++++ b/tls/base/gtlssessioncache.c
+@@ -63,7 +63,7 @@ session_cache_cleanup (GHashTable *cache)
+   gpointer key, value;
+   GTlsCacheData *cache_data;
+   gchar *session_id = NULL;
+-  gint64 oldest_expiration_time = INT_MAX;
++  gint64 oldest_expiration_time = G_MAXINT64;
+   gboolean removed = FALSE;
+ 
+   time = g_get_monotonic_time ();

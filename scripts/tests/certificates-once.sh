@@ -10,6 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; . "$ROOT/forge/lib.s
 T=$(mktemp -d "$WORK/certificates-once.XXXXXX"); trap 'sudo rm -rf "${T:?}"' EXIT; fail=0; bad() { echo "FAILED: $*"; fail=1; }
 src=$(ls "$BR"/var/cache/distfiles/glib-networking-[0-9]*.tar.* | sort -V | tail -1); [ -f "$src" ] || { echo "no source of glib-networking in the build root" >&2; exit 2; }
 for l in plain once; do mkdir -p "$T/$l" && tar -xf "$src" --strip-components=1 -C "$T/$l"; done; cp "$ROOT/scripts/tests/tls/trust.c" "$T/"; mkdir "$T"/{up,wk,x,up2,wk2,x2,keys,home}
+for l in plain once; do for p in "$ROOT"/overlay/net-libs/glib-networking/files/*.patch; do patch -s -p1 -d "$T/$l" < "$p" || { bad "$(basename "$p") doesn't fit $(basename "$src")"; exit 1; }; done; done
 for p in "$ROOT"/forge/portage/patches/net-libs/glib-networking/*.patch; do patch -s -p1 -d "$T/once" < "$p" || { bad "$(basename "$p") doesn't fit $(basename "$src")"; exit 1; }; done
 ( cd "$T/keys"; for a in ca other; do openssl req -x509 -newkey rsa:2048 -nodes -keyout $a.key -out $a.pem -days 3650 -subj "/CN=Test authority $a"; done; openssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj "/CN=server.example.com"
   printf 'subjectAltName=DNS:server.example.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > s.ext; openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 3000 -extfile s.ext -out s.pem ) > "$T/keys.log" 2>&1 || { cat "$T/keys.log"; exit 2; }

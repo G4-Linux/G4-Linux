@@ -1,12 +1,15 @@
 # Copyright 1999-2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
-# G4 Linux revision of Gentoo's glib-networking-2.80.1, unchanged but for this note: built with
-# G4 Linux's patch (forge/portage/patches/net-libs/glib-networking), which reads the system's
-# certificates once instead of twice for a program's first encrypted connection.
-# The revision is so Software Update installs the patched build over the plain one. It's
-# the next one and no higher, so that Gentoo's own next version or revision, which may
-# mend a security hole, comes before it; the patch goes into that too. Drop this ebuild then.
+# G4 Linux revision of Gentoo's glib-networking-2.80.1, with
+# - four security fixes from 2.90.1 (CVE-2026-103963, CVE-2026-113622, CVE-2026-113623 and
+#   CVE-2026-113624) and three small ones that they build on, each as upstream published it: files/;
+# - G4 Linux's patch (forge/portage/patches/net-libs/glib-networking), which reads the system's
+#   certificates once instead of twice for a program's first encrypted connection.
+# Gentoo has the fixes in 2.90.1, for testing only so far. A new version of Gentoo's comes before
+# this ebuild, but a new revision of 2.80.1 does not, for this repository's priority is the higher
+# one: so ours is compared with Gentoo's at every update, and a fix goes into the next revision here.
+# Drop this ebuild when 2.90.1 or later is taken; the patch for the certificates goes into that too.
 
 EAPI=8
 
@@ -37,6 +40,16 @@ BDEPEND="
 	virtual/pkgconfig
 	test? ( sys-apps/dbus )
 "
+
+PATCHES=(
+	"${FILESDIR}"/${P}-01-oldest-session-is-found.patch
+	"${FILESDIR}"/${P}-02-session-key-with-port.patch
+	"${FILESDIR}"/${P}-03-no-remote-address.patch
+	"${FILESDIR}"/${P}-04-CVE-2026-103963-tickets-bounded.patch
+	"${FILESDIR}"/${P}-05-CVE-2026-113623-handshake-data-bounded.patch
+	"${FILESDIR}"/${P}-06-CVE-2026-113622-certificate-purpose.patch
+	"${FILESDIR}"/${P}-07-CVE-2026-113624-session-of-another-certificate.patch
+)
 
 src_prepare() {
 	default
