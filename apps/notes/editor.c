@@ -1451,14 +1451,18 @@ static void notes_view_draw_layer(GtkTextView *tv, GtkTextViewLayer layer, cairo
 	gtk_text_view_get_line_at_y(tv, &it, vis.y, NULL);
 	int line = gtk_text_iter_get_line(&it), last = last_line(v);
 	for (; line <= last; line++) {
+		/* Only for a list's line is the text's own place asked: for that GTK lays its whole paragraph out again, after each letter typed.
+		 * Where a line begins, it knows. */
 		gtk_text_buffer_get_iter_at_line(v->buf, &it, line);
-		GdkRectangle r;
-		gtk_text_view_get_iter_location(tv, &it, &r);
-		if (r.y > vis.y + vis.height)
+		int top;
+		gtk_text_view_get_line_yrange(tv, &it, &top, NULL);
+		if (top > vis.y + vis.height)
 			break;
 		Style s = line_style(v, line);
 		if (!P_IS_LIST(s.p))
 			continue;
+		GdkRectangle r;
+		gtk_text_view_get_iter_location(tv, &it, &r);
 		/* The first row of the line: as tall as its text (a picture makes it taller). */
 		int lh = r.height;
 		PangoLayout *pl = gtk_widget_create_pango_layout(w, "8");
