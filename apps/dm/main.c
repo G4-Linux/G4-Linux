@@ -371,10 +371,10 @@ static void x_wait(int before, int limit, const char *what)
 	}
 }
 
-/* Does this Mac's X driver show the console's picture as it was? The Radeons' does (NVIDIA's black it out
- * until the patch in forge/portage/to-test is in). An emulated Mac's has the bytes of each pixel the other
+/* Does this Mac's X driver show the console's picture as it was? The Radeons' and NVIDIA's do (NVIDIA's with
+ * our patch, forge/portage/patches, xf86-video-nouveau 0002). An emulated Mac's has the bytes of each pixel the other
  * way round: the boot screen would stay there in the wrong colours, so X starts black. */
-static bool x_keeps_the_picture(void)
+bool x_keeps_the_picture(void)
 {
 	char b[256];
 	int fd = open("/proc/fb", O_RDONLY | O_CLOEXEC);

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The order in which g4-session starts things, with stand-ins that only note when: the lock screen
 # first, then what the desktop's first picture needs, and the rest once g4-shell has said that the
-# desktop is there (g4-desktop-up).
+# desktop is there (g4-desktop-up). After an automatic login the boot screen is left alone.
 #   scripts/tests/session-order.sh [TREE]        (default: this one; an older one, to see it fail). About 35 seconds.
 set -u
 cd "${1:-$(dirname "$0")/../..}" || exit 2
@@ -33,4 +33,7 @@ ok "the login window's picture is there meanwhile" "$(before g4-login g4-shell)"
 for n in g4-files g4-stickies g4-today g4-calendar g4-passwords; do ok "$n after the desktop" "$(before up $n)" yes; done
 ok "each only once" "$(echo "$order" | tr ' ' '\n' | grep '^g4-' | sort | uniq -d | xargs)" ""
 ok "all of them with the fuller text" "$(grep -E '^g4-(lock|files|shell|calendar)' "$T/order" | grep -vc no-stem-darkening=0)" 0
+run G4_SCREEN_KEPT=1
+ok "after an automatic login the boot screen stays" "$(at g4-login)" 0
+ok "...and no program is told of it" "$(grep -c 'kept$' "$T/order")" 0
 exit $fail

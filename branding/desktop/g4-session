@@ -8,8 +8,10 @@
 # program. The rest is in later(), below.
 
 # The login window's picture again, first of all: the screen is black after a login until
-# the desktop has drawn its wallpaper, which has all of this to wait for.
-g4-login --behind-session &
+# the desktop has drawn its wallpaper, which has all of this to wait for. (After an automatic
+# login the boot screen is still there, says g4-dm: it stays until the wallpaper comes.)
+[ -n "${G4_SCREEN_KEPT:-}" ] || g4-login --behind-session &
+unset G4_SCREEN_KEPT
 
 # Text a touch fuller (FreeType's stem darkening), in every program of the session.
 export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
@@ -210,7 +212,7 @@ gpu_proven() {
 case "$graphics" in safe|nogl|noeffects) effects_off=1 ;; *) effects_off= ;; esac
 if [ -z "$effects_off" ] && [ ! -e "/run/g4linux/basic-session-${USER:-$(id -un)}" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
 	command -v g4-compositor >/dev/null && { { [ -z "$small_mac" ] && gpu_proven; } || [ -e "$HOME/.config/g4linux/effects-on" ]; }; then
-	g4-compositor &
+	g4-compositor --after-wallpaper &
 fi
 
 # The windows: g4-wm. The desktop lasts as long as it does: logging out ends it

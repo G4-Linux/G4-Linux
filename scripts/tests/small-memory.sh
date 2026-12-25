@@ -8,7 +8,7 @@ T=$(mktemp -d); trap 'rm -r "${T:?}"' EXIT; no=0
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', not '$3'"; no=1; fi; }
 S=branding/desktop/g4-session
 { sed -n '/^small_mac=$/,/^\[ "\$memory"/p' $S; grep '^	\[ -z "$small_mac" \] && command -v g4-today' $S | sed 's/start //; s/ > .dev.null.*//'
-  echo 'graphics= effects_off='; sed -n '/^if \[ -z "\$effects_off" \]/,/^fi$/p' $S | sed 's/g4-compositor &$/g4-compositor/'; } > "$T/part"
+  echo 'graphics= effects_off='; sed -n '/^if \[ -z "\$effects_off" \]/,/^fi$/p' $S | sed 's/g4-compositor --after-wallpaper &$/g4-compositor/'; } > "$T/part"
 for p in g4-today g4-compositor; do printf '#!/bin/sh\necho %s >> "$T/ran"\n' $p > "$T/$p"; chmod 755 "$T/$p"; done
 session() {   # session KB [FILE]: what the session starts, on a chip proven for the effects
 	echo "MemTotal: $1 kB" > "$T/mem"; rm -rf "${T:?}/home" "$T/ran"; mkdir -p "$T/home/.config/g4linux"; : > "$T/ran"

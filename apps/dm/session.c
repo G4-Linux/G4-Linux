@@ -593,6 +593,10 @@ static void __attribute__((noreturn)) worker_main(int sock, Request *req, bool a
 	if (libc_switch())       /* (after PAM's, so that nothing of an account's changes it) */
 		env_set(&env, &n, "GLIBC_TUNABLES", strchr(libc_switch(), '=') + 1);
 
+	/* The boot screen is still there: g4-session leaves it until the desktop comes. */
+	if (automatic && x_keeps_the_picture())
+		env_set(&env, &n, "G4_SCREEN_KEPT", "1");
+
 	/* The cookie's file: in XDG_RUNTIME_DIR (theirs alone, gone with the session),
 	 * or ~/.Xauthority where there's none. */
 	char xauth[300];
