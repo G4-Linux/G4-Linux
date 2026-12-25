@@ -17,8 +17,10 @@
 #              never composited; and any other chip with only a framebuffer
 #
 # The screen's own size comes from the chip and the panel (KMS), so every G4's
-# screen, 1024x768 to 1680x1050, is used at its native resolution. Anything else
-# (an emulator's display, say) is left to X's own choice.
+# screen, 1024x768 to 1680x1050, is used at its native resolution. The Rage 128's
+# driver has no such knowledge and keeps the size the Mac starts with, often 640x480
+# on a monitor of another make: there g4-fb-size asks for the monitor's own. Anything
+# else (an emulator's display, say) is left to X's own choice.
 #
 # When the screen goes wrong, GRUB's Graphics menu starts the Mac another way, with
 # g4linux.graphics= on the kernel's command line (the last one counts):
@@ -58,12 +60,12 @@ Section "Extensions"
 	Option "GLX" "Disable"
 EndSection'
 
-# A Device section of the person's own, in another file of xorg.conf.d: its name.
-own_device() {
+# A Device section of the person's own (or a Screen section: own Screen), in another file of xorg.conf.d: its name.
+own() {
 	local f
 	for f in "$(dirname "$OUT")"/*.conf; do
 		[ -f "$f" ] && [ "$f" != "$OUT" ] || continue
-		grep -qi '^[[:space:]]*Section[[:space:]]*"Device"' "$f" && { echo "$f"; return 0; }
+		grep -qi '^[[:space:]]*Section[[:space:]]*"'"$1"'"' "$f" && { echo "$f"; return 0; }
 	done
 	return 1
 }
@@ -182,7 +184,7 @@ EndSection$noglx"
 	printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT"
 	exit 0
 fi
-if own=$(own_device); then
+if own=$(own Device); then
 	conf="# Written by g4-graphics at start-up: the graphics driver is chosen in
 # $own, so none is chosen here.$([ "$mode" = nogl ] && printf '\n# g4linux.graphics=nogl: no OpenGL.%s' "$noglx")"
 	if [ "${1:-}" = --show ]; then printf '%s\n' "$conf"; exit 0; fi
@@ -223,6 +225,11 @@ case "$driver:$gl" in nouveau:*|radeon:mesa) conf="$conf
 	Option \"PageFlip\" \"off\"" ;; esac
 conf="$conf
 EndSection"
+# A Rage 128 on a monitor that can show more than the Mac starts with (nothing if there's no such monitor, or a Screen of the person's own).
+if [ "$drv" = aty128fb ] && ! own Screen > /dev/null; then
+	size=$("${G4_FB_SIZE:-/usr/libexec/g4linux/g4-fb-size}" 2>/dev/null) && [ -n "$size" ] && conf="$conf
+$size"
+fi
 # (g4linux.graphics=nogl: the driver's 2D, and no OpenGL.)
 [ "$mode" = nogl ] && conf="# g4linux.graphics=nogl: no OpenGL.
 $conf$noglx"

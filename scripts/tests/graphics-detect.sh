@@ -88,6 +88,15 @@ flips() { grep -c '"PageFlip" "off"' "$T/$1/xorg/10-g4-graphics.conf"; }
 check "pb15-9700: no page flips" "$(flips pb15-9700)" 1
 check "pb12-fx5200: no page flips" "$(flips pb12-fx5200)" 1
 check "ibook-9200 (Amber): left as it was" "$(flips ibook-9200)" 0
+# The Rage 128's screen in its monitor's size (g4-fb-size; which size: scripts/tests/fb-size.py).
+printf '#!/bin/sh\nprintf "Section \\"Screen\\"\\n\\tIdentifier \\"G4 screen\\"\\nEndSection\\n"\n' > "$T/fb-size"; printf '#!/bin/sh\nexit 0\n' > "$T/fb-none"; chmod 755 "$T/fb-size" "$T/fb-none"
+screens() { G4_FB_SIZE="$T/$2" G4_SYSFS="$T/$1/sys" G4_XORG_DIR="$T/$1/xorg" branding/system/g4-graphics; echo "$(grep -c '^Section "Device"' "$T/$1/xorg/10-g4-graphics.conf") $(grep -c '^Section "Screen"' "$T/$1/xorg/10-g4-graphics.conf")"; }
+check "cube-rage128pro, a monitor that asks for more: our Device and its Screen" "$(screens cube-rage128pro fb-size)" "1 1"
+check "cube-rage128pro, nothing to ask for: our Device alone" "$(screens cube-rage128pro fb-none)" "1 0"
+check "cube-rage128pro, without the program: our Device alone" "$(screens cube-rage128pro gone)" "1 0"
+check "pb15-9700: never asked" "$(screens pb15-9700 fb-size)" "1 0"
+printf 'Section "Screen"\n\tIdentifier "Mine"\nEndSection\n' > "$T/cube-rage128pro/xorg/30-mine.conf"
+check "cube-rage128pro, a Screen of the person's own: none of ours" "$(screens cube-rage128pro fb-size)" "1 0"
 # A Device section of the person's own: never touched, and none of ours beside it.
 own="$T/pb15-9700/xorg/20-graphics.conf"; ours="$T/pb15-9700/xorg/10-g4-graphics.conf"
 printf '  section "Device"\n\tIdentifier "Mine"\n\tDriver "modesetting"\nEndSection\n' > "$own"; was=$(cksum < "$own")

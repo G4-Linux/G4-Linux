@@ -11,6 +11,8 @@
 #
 #   scripts/tests/graphics-qemu-ati.sh [rage128p|rv100|both] [ISO]   in the forge VM
 #   G4_KERNEL=vmlinux ...   another kernel (a test build); G4_LOGLEVEL=7 for all its lines
+#   MONITOR=1920x1080 ...   as if a monitor of that size had told the firmware of itself (g4-fb-size reads that from the device
+#                           tree, which the emulator's firmware leaves out): X has to come up in it, and does or the test fails
 #
 # (QEMU 10.0's OpenBIOS can't set up the rv100 model ("Cannot manage 'VGA controller'"),
 # and the kernel then stops before its console: only the Rage 128 runs here.)
@@ -39,6 +41,8 @@ echo "== the kernel's lines"; dmesg | grep -iE 'aty128|offb|radeon|\[drm\]|fb[0-
 echo "== framebuffers"; for f in /sys/class/graphics/fb*; do echo "$(basename $f) $(cat $f/name) on $(basename "$(readlink $f/device)" 2>/dev/null) $(cat $f/virtual_size 2>/dev/null) bpp $(cat $f/bits_per_pixel 2>/dev/null)"; done
 echo "== who holds the chip's memory"; grep -iE -B1 -A3 'offb|aty|radeon|display' /proc/iomem | head -20
 echo "== the chip and its kernel driver, now"; for d in /sys/bus/pci/devices/*; do case $(cat $d/class) in 0x03*) echo "$(basename $d) driver=$(basename "$(readlink $d/driver)" 2>/dev/null)";; esac; done
+if [ -d /fbroot ]; then export G4_FB_ROOT=/fbroot; mkdir -p /fbroot/sys/class/graphics/fb0 /fbroot/proc; cat /sys/class/graphics/fb0/name > /fbroot/sys/class/graphics/fb0/name
+	cat /proc/cmdline > /fbroot/proc/cmdline; echo "$(cat /sys/class/graphics/fb0/virtual_size),16777216" > /fbroot/size; /usr/libexec/g4linux/g4-fb-size --show; fi
 echo "== g4-graphics"; G4_DMESG=dmesg /usr/libexec/g4linux/g4-graphics --show; /usr/libexec/g4linux/g4-graphics
 echo "== X"
 Xorg :0 -nolisten tcp -noreset -ac vt1 > /tmp/x.out 2>&1 &
@@ -50,6 +54,7 @@ xsetroot -solid '#3a5f8a'; xdpyinfo | grep -E 'dimensions|depth of root'
 xterm -geometry 70x12+80+80 -bg white -fg black -e sh -c 'echo G4 Linux on this chip, uncomposited; sleep 600' &
 xclock -geometry 160x160+560+120 2>/dev/null &
 sleep 20
+echo "the frame buffer now: $(cat /sys/class/graphics/fb0/virtual_size), $(cat /sys/class/graphics/fb0/stride) bytes a line"
 echo "== X-UP"
 sleep 600
 EOF
@@ -59,13 +64,17 @@ import sys
 s = open(sys.argv[1]).read(); line = 'exec switch_root /mnt/root "$init"'
 assert s.count(line) == 1
 add = ('cp /g4-graphics /mnt/root/usr/libexec/g4linux/g4-graphics && chmod 755 /mnt/root/usr/libexec/g4linux/g4-graphics\n'
+       'cp /g4-fb-size /mnt/root/usr/libexec/g4linux/g4-fb-size && chmod 755 /mnt/root/usr/libexec/g4linux/g4-fb-size\n'
+       '[ ! -d /fbroot ] || cp -a /fbroot /mnt/root/fbroot\n'
        'cp /probe /mnt/root/probe\n'
        'exec switch_root /mnt/root /probe\n')
 open(sys.argv[2], "w").write(s.replace(line, add + line))
 PY
 chmod 755 "$T/init"
-cp "$ROOT/branding/system/g4-graphics" "$T/g4-graphics"
-(cd "$T" && printf '%s\n' init g4-graphics probe | cpio -o -H newc 2>/dev/null | xz --check=crc32 > "$T/extra.xz")
+cp "$ROOT/branding/system/g4-graphics" "$ROOT/branding/system/g4-fb-size" "$T/"
+if [ -n "${MONITOR:-}" ]; then mkdir -p "$T/fbroot/proc/device-tree/pci@f0000000/ATY,Rage128Ps@10"
+	python3 -I "$ROOT/scripts/tests/fb-size.py" --edid "$MONITOR" > "$T/fbroot/proc/device-tree/pci@f0000000/ATY,Rage128Ps@10/EDID" || exit 2; fi
+(cd "$T" && { printf '%s\n' init g4-graphics g4-fb-size probe; [ ! -d fbroot ] || find fbroot; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > "$T/extra.xz")
 cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 
 fail=0
@@ -84,6 +93,7 @@ one() {   # MODEL
 	while ! grep -q "== X-UP" "$log" 2>/dev/null && [ $n -lt 300 ]; do sleep 6; n=$((n + 1)); done
 	tr -d '\r' < "$log" | sed -n '/^== the chip/,/^== X-UP/p'
 	cp "$log" "$ROOT/out/logs/graphics-qemu-$model-serial.log"
+	[ -z "${MONITOR:-}" ] || { grep -q "the frame buffer now: ${MONITOR/x/,}," "$log" && echo "ok   X is on the monitor's own size, $MONITOR"; } || { echo "FAIL $model: X isn't on $MONITOR"; fail=1; }
 	if grep -q "== X-UP" "$log"; then
 		echo "screendump $T/$model.ppm" | socat - "UNIX-CONNECT:$mon" >/dev/null 2>&1; sleep 3
 		python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$T/$model.ppm" "$SHOTS/$model-x.png" &&

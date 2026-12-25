@@ -120,7 +120,7 @@ src_install() {
 	# The login screen first, then the services it doesn't need.
 	newinitd system/g4-desktop-first.initd g4-desktop-first
 	exeinto /usr/libexec/g4linux
-	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync system/g4-macos-boot
+	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-fb-size system/g4-applications-sync system/g4-macos-boot
 	# The fan controller's limits per model, run by g4-power's service (docs/models.md).
 	doexe system/g4-thermal
 	# Portage runs g4-applications-sync after each install and removal.
