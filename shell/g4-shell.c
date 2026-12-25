@@ -53,7 +53,7 @@ static int bar_h = 22;
 static gboolean bar_measure(void);
 static void on_text_size(GObject *o, GParamSpec *p, gpointer u);
 #define ICON icon_px          /* a Dock icon, with its margins (37 at first) */
-#define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
+#define ICON_SRC 192          /* the largest an icon's picture is kept, and magnified to */
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
@@ -470,6 +470,7 @@ static void stack_open(Item *it);
 static void stack_menu(Item *it, GtkWidget *menu);
 static void stack_free(Stack *s);
 static void stacks_draw_drop(cairo_t *cr, double *x, double *size);
+static void stacks_have_pictures(void);
 static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size);
 static gboolean badge_box(Item *it, double x, double y, double size, cairo_rectangle_int_t *q);
 static guint right_start(void);
@@ -479,20 +480,58 @@ static cairo_surface_t *dock_glass;
 static GPtrArray *items;
 static int dock_w, hover = -1, pressed = -1;
 
+/* An icon's picture: a square in the pixels of its file (128 for most), the picture in its middle, so that it's
+ * scaled only once, to the size it's drawn at (icon_image, icon_paint). A larger one is made ICON_SRC. */
 static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
 {
-	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON_SRC, ICON_SRC);
+	int w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), most = MAX(w, h);
+	int side = CLAMP(most, 42, ICON_SRC);   /* (a small picture isn't blown up past 1.25 at the Dock's own size, 52) */
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, side, side);
 	cairo_t *cr = cairo_create(s);
-	double w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), k = ICON_SRC / MAX(w, h);
-	if (k * 52.0 / ICON_SRC > 1.25)
-		k = 1.25 * ICON_SRC / 52.0;   /* a small picture isn't blown up past 1.25 at the Dock's own size */
-	cairo_translate(cr, (ICON_SRC - w * k) / 2, (ICON_SRC - h * k) / 2);
-	cairo_scale(cr, k, k);
-	gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
-	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+	if (most > side) {
+		double k = (double)side / most;
+		cairo_translate(cr, (side - w * k) / 2, (side - h * k) / 2);
+		cairo_scale(cr, k, k);
+		gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+	} else
+		gdk_cairo_set_source_pixbuf(cr, p, (side - w) / 2, (side - h) / 2);
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	return s;
+}
+
+static int icon_side(cairo_surface_t *icon) { return cairo_image_surface_get_width(icon); }
+
+/* An icon px pixels large: smaller with the good filter, larger with the best. */
+static cairo_surface_t *icon_image(cairo_surface_t *icon, int px)
+{
+	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+	cairo_t *c = cairo_create(img);
+	int side = icon_side(icon);
+	cairo_scale(c, (double)px / side, (double)px / side);
+	cairo_set_source_surface(c, icon, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(c), px > side ? CAIRO_FILTER_BEST : CAIRO_FILTER_GOOD);
+	cairo_paint(c);
+	cairo_destroy(c);
+	return img;
+}
+
+/* The same, straight onto a picture that's being drawn. */
+static void icon_paint(cairo_t *cr, cairo_surface_t *icon, double x, double y, int px)
+{
+	int side = icon_side(icon);
+	cairo_surface_t *img = px > side ? icon_image(icon, px) : NULL;
+	cairo_save(cr);
+	cairo_translate(cr, x, y);
+	if (!img)
+		cairo_scale(cr, (double)px / side, (double)px / side);
+	cairo_set_source_surface(cr, img ? img : icon, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	if (img)
+		cairo_surface_destroy(img);
 }
 
 static cairo_surface_t *launchpad_icon(void);
@@ -906,7 +945,7 @@ static Item *item_new(const char *name, const char *cmd, char **match, cairo_sur
 	it->name = g_strdup(name);
 	it->cmd = g_strdup(cmd);
 	it->match = match;
-	it->icon = icon ? icon : icon_named("program");
+	it->icon = icon;             /* (a folder's comes with its stack) */
 	it->pinned = pinned;
 	it->wins = g_array_new(FALSE, FALSE, sizeof(Window));
 	return it;
@@ -1288,6 +1327,7 @@ static void icon_place(Item *it, double x, double size, int *px, int *ix, int *i
 /* An icon's outline, for cutting the Dock's window along it: in each row of its picture, from where to where it's at
  * least half solid. Read once, and kept with the picture. */
 typedef struct {
+	int side;
 	short from[ICON_SRC], to[ICON_SRC];
 } Outline;
 static cairo_user_data_key_t outline_key;
@@ -1297,7 +1337,8 @@ static const Outline *icon_outline(cairo_surface_t *icon)
 	Outline *o = cairo_surface_get_user_data(icon, &outline_key);
 	if (o)
 		return o;
-	cairo_surface_t *a = cairo_image_surface_create(CAIRO_FORMAT_A8, ICON_SRC, ICON_SRC);
+	int side = icon_side(icon);
+	cairo_surface_t *a = cairo_image_surface_create(CAIRO_FORMAT_A8, side, side);
 	cairo_t *c = cairo_create(a);
 	cairo_set_source_surface(c, icon, 0, 0);
 	cairo_paint(c);
@@ -1305,8 +1346,9 @@ static const Outline *icon_outline(cairo_surface_t *icon)
 	cairo_surface_flush(a);
 	const unsigned char *row = cairo_image_surface_get_data(a);
 	o = g_new(Outline, 1);
-	for (int y = 0; y < ICON_SRC; y++, row += cairo_image_surface_get_stride(a)) {
-		int from = 0, to = ICON_SRC;
+	o->side = side;
+	for (int y = 0; y < side; y++, row += cairo_image_surface_get_stride(a)) {
+		int from = 0, to = side;
 		while (from < to && row[from] < 128) from++;
 		while (to > from && row[to - 1] < 128) to--;
 		o->from[y] = from;
@@ -1348,8 +1390,8 @@ static void region_add_icons(cairo_region_t *reg, guint n, const double *x, cons
 		icon_place(it, x[i], size[i], &px, &ix, &iy);
 		const Outline *o = it->icon && iy < 0 ? icon_outline(it->icon) : NULL;
 		for (int k = 0; o && k < px && iy + k < 0; k++) {
-			int s = (2 * k + 1) * ICON_SRC / (2 * px);
-			int from = (o->from[s] * px + ICON_SRC / 2) / ICON_SRC, to = (o->to[s] * px + ICON_SRC / 2) / ICON_SRC;
+			int side = o->side, s = (2 * k + 1) * side / (2 * px);
+			int from = (o->from[s] * px + side / 2) / side, to = (o->to[s] * px + side / 2) / side;
 			if (to > from)
 				rows[m++] = (cairo_rectangle_int_t){dock_bx + ix + from, dock_head + iy + k, to - from, 1};
 		}
@@ -1510,16 +1552,10 @@ static cairo_surface_t *icon_kept(cairo_surface_t *icon, cairo_surface_t *like, 
 		cairo_surface_set_user_data(icon, &kept_key, k, free_kept);
 	}
 	if (!k[px]) {
-		/* Made small here once, with the good filter; then sent to the X server. */
-		cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
-		cairo_t *c = cairo_create(img);
-		cairo_scale(c, (double)px / ICON_SRC, (double)px / ICON_SRC);
-		cairo_set_source_surface(c, icon, 0, 0);
-		cairo_pattern_set_filter(cairo_get_source(c), CAIRO_FILTER_GOOD);
-		cairo_paint(c);
-		cairo_destroy(c);
+		/* Scaled here once; then sent to the X server. */
+		cairo_surface_t *img = icon_image(icon, px);
 		k[px] = cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR_ALPHA, px, px);
-		c = cairo_create(k[px]);
+		cairo_t *c = cairo_create(k[px]);
 		cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
 		cairo_set_source_surface(c, img, 0, 0);
 		cairo_paint(c);
@@ -1656,6 +1692,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	guint n = items->len;
 	double x[n ? n : 1], size[n ? n : 1], l, r;
 	dock_geometry(x, size, &l, &r);
+	stacks_have_pictures();
 	if (dock_see_through()) {
 		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 		cairo_paint(cr);
@@ -1724,18 +1761,23 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			}
 		}
 		/* Whole pixels (in twos when magnified), its foot where it was: a plain copy of
-		 * a kept icon. (Pressed, darkened: drawn scaled, as before.) */
+		 * a kept icon, or of one made for this frame, if it's larger than its picture and too
+		 * large to keep. (Pressed, darkened: drawn scaled, as before.) */
 		int px = size[i] > ICON + .5 ? ICON + 2 * (int)lround((size[i] - ICON) / 2) : (int)lround(size[i]);
 		cairo_surface_t *kept = it->icon && (int)i != pressed ? icon_kept(it->icon, cairo_get_target(cr), px) : NULL;
-		if (kept) {
+		cairo_surface_t *made = it->icon && !kept && px > icon_side(it->icon) ? icon_image(it->icon, px) : NULL;
+		if (kept || made) {
+			kept = kept ? kept : made;
 			cairo_set_source_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
 			cairo_paint(cr);
-			if ((int)i == drop_hi) {        /* it will take what's dragged over it (stacks.h) */
+			if ((int)i == drop_hi || (int)i == pressed) {        /* it will take what's dragged over it (stacks.h) */
 				cairo_set_source_rgba(cr, 0, 0, 0, .35);
 				cairo_mask_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
 			}
+			if (made)
+				cairo_surface_destroy(made);
 		} else if (it->icon) {
-			double k = size[i] / ICON_SRC;
+			double k = size[i] / icon_side(it->icon);
 			cairo_save(cr);
 			cairo_translate(cr, x[i], y);
 			cairo_scale(cr, k, k);
@@ -3558,9 +3600,12 @@ static void software_update(GtkMenuItem *m, gpointer u)
 	gtk_container_set_border_width(GTK_CONTAINER(row), 20);
 	gtk_container_add(GTK_CONTAINER(upd.win), row);
 	cairo_surface_t *pic = icon_named("update");
-	GtkWidget *img = pic ? gtk_image_new_from_surface(pic) : gtk_image_new();
-	if (pic)
+	cairo_surface_t *large = pic ? icon_image(pic, ICON_SRC) : NULL;
+	GtkWidget *img = large ? gtk_image_new_from_surface(large) : gtk_image_new();
+	if (pic) {
 		cairo_surface_destroy(pic);
+		cairo_surface_destroy(large);
+	}
 	gtk_widget_set_valign(img, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
@@ -5649,6 +5694,8 @@ static void update_windows(void)
 				from = NULL;
 			if (!pic)
 				pic = icon_of_window(v[i]);
+			if (!pic)
+				pic = icon_named("program");
 			class[0] = g_ascii_toupper(class[0]);
 			it = item_new(k && k->name ? k->name : class, NULL, match, pic, FALSE);
 			it->icon_name = g_strdup(from);
@@ -6122,12 +6169,16 @@ static void make_dock(void)
 		g_autofree char *icon = g_key_file_get_string(k, *g, "Icon", NULL);
 		g_autofree char *cmd = g_key_file_get_string(k, *g, "Exec", NULL);
 		g_autofree char *folder = g_key_file_get_string(k, *g, "Folder", NULL);
-		cairo_surface_t *pic = icon ? icon_named(icon) : NULL;
+		cairo_surface_t *pic = icon && !folder ? icon_named(icon) : NULL;
 		if (!pic && !g_strcmp0(icon, "launchpad"))
 			pic = launchpad_icon();      /* (drawn here when the icon set hasn't one) */
+		if (!pic && !folder)
+			pic = icon_named("program");
 		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL), pic, TRUE);
 		it->icon_name = g_strdup(icon);
 		it->trash = !g_strcmp0(icon, "trash");
+		if (it->trash)
+			trash_shown = FALSE;         /* (this picture: update_trash has another only if it's full) */
 		g_ptr_array_add(items, it);
 		if (folder) {
 			/* A folder in the Dock (stacks.h). */

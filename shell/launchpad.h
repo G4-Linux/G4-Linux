@@ -351,13 +351,7 @@ static void lp_draw_icon(cairo_t *cr, const char *name, double x, double y, int 
 		s = icon_named("program");
 	if (!s)
 		return;
-	cairo_save(cr);
-	cairo_translate(cr, x, y);
-	cairo_scale(cr, (double)px / ICON_SRC, (double)px / ICON_SRC);
-	cairo_set_source_surface(cr, s, 0, 0);
-	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
-	cairo_paint(cr);
-	cairo_restore(cr);
+	icon_paint(cr, s, x, y, px);
 	cairo_surface_destroy(s);
 }
 
