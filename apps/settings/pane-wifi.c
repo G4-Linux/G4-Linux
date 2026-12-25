@@ -92,7 +92,7 @@ void wifi_shown(void)
 		return;
 	}
 	g_dbus_connection_call(bus, "net.connman.iwd", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL,
-			       G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 3000, NULL, on_objects, NULL);
+			       G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, NULL, on_objects, NULL);
 	g_object_unref(bus);
 }
 

@@ -2624,6 +2624,10 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 #define IWD "net.connman.iwd"
 #define AGENT_PATH "/org/g4linux/WifiAgent"
 static GDBusConnection *iwd_bus;
+/* The login screen comes before the network's services, so iwd may not be there yet. Asking for it must not
+ * start it: D-Bus would, ahead of its own service and of the firewall (or where the owner has turned it off).
+ * Once it has been there, D-Bus may bring it back. */
+static GDBusCallFlags iwd_start = G_DBUS_CALL_FLAGS_NO_AUTO_START;
 
 static GDBusConnection *iwd_connection(void)
 {
@@ -2661,7 +2665,7 @@ static GPtrArray *wifi_networks(char **station_out)
 	if (!c)
 		return nets;
 	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
-							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), iwd_start, 1500, NULL, NULL);
 	if (!objs)
 		return nets;
 	g_autoptr(GVariant) dict = g_variant_get_child_value(objs, 0);
@@ -2850,6 +2854,7 @@ static const char agent_xml[] =
 static void on_iwd_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer u)
 {
 	(void)name; (void)owner; (void)u;
+	iwd_start = G_DBUS_CALL_FLAGS_NONE;
 	static guint registered;
 	if (!registered) {
 		static const GDBusInterfaceVTable vtable = {on_agent_call, NULL, NULL, {0}};
@@ -2885,7 +2890,7 @@ static GVariant *iwd_managed(void)
 	if (!c)
 		return NULL;
 	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
-							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), iwd_start, 1500, NULL, NULL);
 	return objs ? g_variant_get_child_value(objs, 0) : NULL;
 }
 

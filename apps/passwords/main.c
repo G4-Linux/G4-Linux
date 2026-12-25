@@ -129,7 +129,7 @@ static void add_wifi(void)
 		return;
 	g_autoptr(GVariant) r = g_dbus_connection_call_sync(bus, "net.connman.iwd", "/", "org.freedesktop.DBus.ObjectManager",
 							    "GetManagedObjects", NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"),
-							    G_DBUS_CALL_FLAGS_NONE, 3000, NULL, NULL);
+							    G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, NULL, NULL);
 	if (!r)
 		return;
 	g_autoptr(GVariant) objs = g_variant_get_child_value(r, 0);
