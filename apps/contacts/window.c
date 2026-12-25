@@ -431,8 +431,14 @@ static void on_side(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 		return;
 	if (card_editing())
 		card_edit(FALSE);
-	cur_book = g_object_get_data(G_OBJECT(row), "book");
-	cur_group = g_object_get_data(G_OBJECT(row), "group");
+	Book *book = g_object_get_data(G_OBJECT(row), "book");
+	Contact *group = g_object_get_data(G_OBJECT(row), "group");
+	/* Said again of the row that's chosen already when it gets the focus, as when the window comes: everybody was
+	 * listed a second time at each start. */
+	if (book == cur_book && group == cur_group)
+		return;
+	cur_book = book;
+	cur_group = group;
 	cur_person = NULL;
 	window_refresh();
 }
