@@ -69,6 +69,7 @@ static void on_alarm(int s)
 /* The main loop has come round, and goes to work. */
 static void watch(void)
 {
+	alarm(0);       /* (first: the old one, coming between the next two, would leave the lock screen 8 seconds) */
 	limit = 0;
 	alarm(HELD_SAVER);
 }
