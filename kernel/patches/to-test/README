@@ -40,7 +40,7 @@ check for the other ADC+DVI Mac Radeons: the MDD's 9000 Pro, the 9800 Pro Mac).
 G4 Linux's configuration (W=1). To test: dmesg says "iMac G4: backlight level 0x..."; between
 0x158 and 0x534 a /sys/class/backlight/nv_backlight appears: try its brightness at 0, 8 and
 15. No such line: `tr '\0' '\n' < /proc/device-tree/.../backlight/backlight-control` isn't
-"mnca" (find /proc/device-tree -name backlight-control), and this patch isn't the answer.
+"mnca" (find /proc/device-tree/ -name backlight-control), and this patch isn't the answer.
 
 0017-therm-windtunnel-fails-towards-cooling.patch: the Mirrored Drive Doors' fan (PowerMac3,6)
 goes to full speed when its thermometer can't be believed or isn't found, where it was left as
