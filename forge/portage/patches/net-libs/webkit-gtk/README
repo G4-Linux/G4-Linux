@@ -250,6 +250,9 @@ Tools: overlay/.shchk/jsperf (not published).
              bus either: a page's start no longer waits for a second sandboxed program that passes messages on.
 0224         ours: the window's process keeps the screen on while a film plays, because the page can't ask any more. Playing, with
              sound, not muted, not in a loop, in front. Belongs to 0223. WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1 turns it off.
+0225         ours: on a Mac with one processor the garbage collector marks without the fences that are there for other processors.
+             WTF_fenceForOtherProcessors=1 turns it off. WebKit's own objects that weren't compiled anew still have the older,
+             stronger fence.
 0227         ours: a <picture>'s AVIF source is taken only if the page offers nothing else; it's about 13 times a JPEG's work to unpack.
              WEBKIT_PREFER_AVIF=1 turns it off.
 0229         ours: a page drawn by the processor doesn't load the OpenGL driver for GStreamer: that waits for the page's settings now.

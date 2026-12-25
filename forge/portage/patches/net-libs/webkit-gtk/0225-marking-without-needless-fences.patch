@@ -1,0 +1,225 @@
+The JavaScript garbage collector marks without fences it doesn't need on one processor (G4 Linux).
+Marking had a sync for every object visited and several more for each reference looked at, and a lock-free loop for every mark. They keep other
+processors and scripts that run at the same time in order. On 32-bit PowerPC no script runs while the collector marks (the concurrent collector is off,
+and that is checked now), and a load whose address depends on an earlier load stays in order without a sync. So on a Mac with one processor these syncs
+are left out. With more than one processor they stay until it has been tried there; WTF_fenceForOtherProcessors=1 or 0 in the environment overrules it.
+With one marker the mark is set in the ordinary way. And the object that will be visited four further on is fetched ahead.
+WebKit's own objects outside JavaScriptCore that weren't compiled anew still have the older, stronger fence.
+
+--- a/Source/JavaScriptCore/heap/GCSegmentedArray.h
++++ b/Source/JavaScriptCore/heap/GCSegmentedArray.h
+@@ -85,6 +85,7 @@ public:
+ 
+     bool canRemoveLast();
+     const T removeLast();
++    const T lastButOrNull(size_t) const;
+     bool refill();
+     
+     size_t size() const;
+--- a/Source/JavaScriptCore/heap/GCSegmentedArrayInlines.h
++++ b/Source/JavaScriptCore/heap/GCSegmentedArrayInlines.h
+@@ -205,6 +205,13 @@ inline const T GCSegmentedArray<T>::removeLast()
+     return m_segments.head()->data()[preDecTop()];
+ }
+ 
++// What removeLast() will give after this many others if nothing is appended until then. Looks into the last segment only.
++template <typename T>
++inline const T GCSegmentedArray<T>::lastButOrNull(size_t others) const
++{
++    return m_top > others ? m_segments.head()->data()[m_top - 1 - others] : nullptr;
++}
++
+ template <typename T>
+ inline bool GCSegmentedArray<T>::isEmpty() const
+ {
+--- a/Source/JavaScriptCore/heap/MarkedBlock.h
++++ b/Source/JavaScriptCore/heap/MarkedBlock.h
+@@ -357,6 +357,10 @@ public:
+     bool isMarked(HeapVersion markingVersion, const void*);
+     bool isMarked(const void*, Dependency);
+     bool testAndSetMarked(const void*, Dependency);
++#if CPU(PPC)
++    // One thread at most marks at any time: there is one marker, and the collector isn't concurrent. (G4 Linux)
++    static bool s_onlyOneMarks;
++#endif
+         
+     bool isAtom(const void*);
+     void clearMarked(const void*);
+@@ -631,6 +635,10 @@ inline bool MarkedBlock::isMarked(const void* p, Dependency dependency)
+ inline bool MarkedBlock::testAndSetMarked(const void* p, Dependency dependency)
+ {
+     assertMarksNotStale();
++#if CPU(PPC)
++    if (s_onlyOneMarks) [[likely]]
++        return dependency.consume(&header().m_marks)->testAndSet(atomNumber(p));
++#endif
+     return header().m_marks.concurrentTestAndSet(atomNumber(p), dependency);
+ }
+ 
+--- a/Source/JavaScriptCore/heap/SlotVisitor.cpp
++++ b/Source/JavaScriptCore/heap/SlotVisitor.cpp
+@@ -94,8 +94,19 @@ SlotVisitor::~SlotVisitor()
+     clearMarkStacks();
+ }
+ 
++#if CPU(PPC)
++bool MarkedBlock::s_onlyOneMarks = false;
++#endif
++
+ void SlotVisitor::didStartMarking()
+ {
++#if !CPU(X86_64) && !CPU(ARM64)
++    RELEASE_ASSERT(!Options::useConcurrentGC()); // visitChildren() has no fence here.
++#endif
++#if CPU(PPC)
++    MarkedBlock::s_onlyOneMarks = Options::numberOfGCMarkers() == 1 && !Options::useConcurrentGC();
++#endif
++
+     auto scope = heap()->collectionScope();
+     if (scope) {
+         switch (*scope) {
+@@ -367,7 +378,18 @@ ALWAYS_INLINE void SlotVisitor::visitChildren(const JSCell* cell)
+     
+     cell->setCellState(CellState::PossiblyBlack);
+     
++#if CPU(X86_64) || CPU(ARM64)
+     WTF::storeLoadFence();
++#else
++    // The fence is there for scripts that write into the object while it's being visited. On these processors
++    // Options::notifyOptionsChanged() turns the concurrent collector off, so no script runs until all the marking
++    // is done. Markers hand objects to each other under a lock, which orders what they have written.
++#if CPU(PPC)
++    if (WTF::fenceForOtherProcessors) [[unlikely]]
++        WTF::storeLoadFence();
++#endif
++    WTF::compilerFence();
++#endif
+     
+     switch (cell->type()) {
+     case StringType:
+@@ -505,8 +527,19 @@ NEVER_INLINE void SlotVisitor::drain(MonotonicTime timeout)
+                 
+                 m_isFirstVisit = (&stack == &m_collectorStack);
+ 
+-                for (unsigned countdown = Options::minimumNumberOfScansBetweenRebalance(); stack.canRemoveLast() && countdown--;)
++                for (unsigned countdown = Options::minimumNumberOfScansBetweenRebalance(); stack.canRemoveLast() && countdown--;) {
++#ifndef G4_NEXT
++#define G4_NEXT 4
++#endif
++#if CPU(PPC) && G4_NEXT
++                    // The objects after this one: those that were marked long ago are no longer in a cache.
++                    if (auto* next = stack.lastButOrNull(G4_NEXT)) {
++                        __builtin_prefetch(next);
++                        __builtin_prefetch(reinterpret_cast<const char*>(next) + 32);
++                    }
++#endif
+                     visitChildren(stack.removeLast());
++                }
+                 return IterationStatus::Done;
+             });
+         propagateExternalMemoryVisitedIfNecessary();
+--- a/Source/WTF/wtf/Atomics.h
++++ b/Source/WTF/wtf/Atomics.h
+@@ -312,7 +312,23 @@ inline void crossModifyingCodeFence() { std::atomic_thread_fence(std::memory_ord
+ 
+ #endif
+ 
+-#if CPU(ARM64) || CPU(X86) || CPU(X86_64)
++#if CPU(PPC)
++// PowerPC keeps loads in order when the address of the later one depends on the earlier one, just as ARM does.
++// The garbage collector had a sync for that instead, several for each object. On a Mac with one processor they
++// are left out; with more than one they stay until it has been tried there. WTF::initialize() decides, before
++// there is a second thread; WTF_fenceForOtherProcessors=1 or 0 in the environment overrules it. (G4 Linux)
++WTF_EXPORT_PRIVATE extern bool fenceForOtherProcessors;
++#endif
++
++#if CPU(PPC)
++inline void dependentLoadLoadFence()
++{
++    if (fenceForOtherProcessors) [[unlikely]]
++        loadLoadFence();
++    else
++        compilerFence();
++}
++#elif CPU(ARM64) || CPU(X86) || CPU(X86_64)
+ // Use this fence if you want a fence between loads that are already depdendent.
+ inline void dependentLoadLoadFence() { compilerFence(); }
+ #else
+@@ -395,6 +411,12 @@ public:
+         __asm__("eor %[out], %[in], %[in]"
+             : [out] "=r"(output)
+             : [in] "r"(input));
++#elif CPU(PPC)
++        if (fenceForOtherProcessors) [[unlikely]]
++            loadLoadFence();
++        __asm__("xor %[out], %[in], %[in]"
++            : [out] "=r"(output)
++            : [in] "r"(input));
+ #else
+         // No dependency is needed for this architecture.
+         loadLoadFence();
+@@ -442,7 +464,7 @@ public:
+     template<typename T>
+     static Dependency loadAndFence(const T* pointer, T& output)
+     {
+-#if CPU(ARM64) || CPU(ARM)
++#if CPU(ARM64) || CPU(ARM) || CPU(PPC)
+         T value = *opaque(pointer);
+         Dependency dependency = Dependency::fence(value);
+         output = opaque(value);
+@@ -460,7 +482,7 @@ public:
+     template<typename T>
+     T* consume(T* pointer)
+     {
+-#if CPU(ARM64) || CPU(ARM)
++#if CPU(ARM64) || CPU(ARM) || CPU(PPC)
+         return addOpaqueZero(pointer, m_value);
+ #else
+         UNUSED_PARAM(m_value);
+--- a/Source/WTF/wtf/NumberOfCores.cpp
++++ b/Source/WTF/wtf/NumberOfCores.cpp
+@@ -40,8 +40,16 @@
+ #include <windows.h>
+ #endif
+ 
++#if CPU(PPC)
++#include <wtf/Atomics.h>
++#endif
++
+ namespace WTF {
+ 
++#if CPU(PPC)
++bool fenceForOtherProcessors = true;
++#endif
++
+ int numberOfProcessorCores()
+ {
+     const int defaultIfUnavailable = 1;
+--- a/Source/WTF/wtf/Threading.cpp
++++ b/Source/WTF/wtf/Threading.cpp
+@@ -27,9 +27,12 @@
+ #include <wtf/Threading.h>
+ 
+ #include <cstring>
++#include <unistd.h>
++#include <wtf/Atomics.h>
+ #include <wtf/DateMath.h>
+ #include <wtf/Gigacage.h>
+ #include <wtf/NeverDestroyed.h>
++#include <wtf/NumberOfCores.h>
+ #include <wtf/PrintStream.h>
+ #include <wtf/RunLoop.h>
+ #include <wtf/ThreadGroup.h>
+@@ -482,6 +485,12 @@ void initialize()
+     std::call_once(onceKey, [] {
+ #if ENABLE(CONJECTURE_ASSERT)
+         wtfConjectureAssertIsEnabled = !!getenv("ENABLE_WEBKIT_CONJECTURE_ASSERT");
++#endif
++#if CPU(PPC)
++        if (const char* fence = getenv("WTF_fenceForOtherProcessors"))
++            fenceForOtherProcessors = *fence != '0';
++        else
++            fenceForOtherProcessors = numberOfProcessorCores() != 1 || sysconf(_SC_NPROCESSORS_CONF) != 1;
+ #endif
+         setPermissionsOfConfigPage();
+         Config::initialize();
