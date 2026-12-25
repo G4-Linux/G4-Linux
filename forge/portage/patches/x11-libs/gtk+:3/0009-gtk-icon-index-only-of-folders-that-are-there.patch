@@ -1,0 +1,278 @@
+G4 Linux: of an icon theme's index, only the folders that are there are read (GTK 3.24.52)
+
+An icon theme's index.theme has a group of keys for each folder. hicolor's, which every program
+reads, names 649, and about 50 of them hold icons; each program read them all when it started, took
+seven keys out of each, and then found that most of the folders aren't there.
+
+Now the folders are asked for first: the theme's icon-theme.cache says which hold icons (or the
+disk does, where there's no cache), and so do the pictures a program brings along. The groups of
+the others are left out before the index is read.
+
+A theme without a cache that has folders three deep ("16x16/stock/media") has all of those read, as before.
+
+diff --git a/gtk/gtkiconcache.c b/gtk/gtkiconcache.c
+--- a/gtk/gtkiconcache.c
++++ b/gtk/gtkiconcache.c
+@@ -300,6 +300,46 @@ _gtk_icon_cache_get_icon_flags (GtkIconC
+   return GET_UINT16 (cache->buffer, image_offset + 2);
+ }
+ 
++/* Adds the names of the directories that hold icons to a set. The names belong to the cache. */
++void
++_gtk_icon_cache_add_directories (GtkIconCache *cache,
++                                 GHashTable   *directories)
++{
++  guint32 hash_offset = GET_UINT32 (cache->buffer, 4);
++  guint32 dir_list_offset = GET_UINT32 (cache->buffer, 8);
++  guint32 n_buckets = GET_UINT32 (cache->buffer, hash_offset);
++  guint32 n_dirs = GET_UINT32 (cache->buffer, dir_list_offset);
++  guchar *used = g_new0 (guchar, n_dirs + 1);
++  guint32 i, j;
++
++  for (i = 0; i < n_buckets; i++)
++    {
++      guint32 chain_offset = GET_UINT32 (cache->buffer, hash_offset + 4 + 4 * i);
++
++      while (chain_offset != 0xffffffff)
++        {
++          guint32 image_list_offset = GET_UINT32 (cache->buffer, chain_offset + 8);
++          guint32 n_images = GET_UINT32 (cache->buffer, image_list_offset);
++
++          for (j = 0; j < n_images; j++)
++            {
++              guint32 dir = GET_UINT16 (cache->buffer, image_list_offset + 4 + 8 * j);
++
++              if (dir < n_dirs)
++                used[dir] = TRUE;
++            }
++
++          chain_offset = GET_UINT32 (cache->buffer, chain_offset);
++        }
++    }
++
++  for (i = 0; i < n_dirs; i++)
++    if (used[i])
++      g_hash_table_add (directories, cache->buffer + GET_UINT32 (cache->buffer, dir_list_offset + 4 + 4 * i));
++
++  g_free (used);
++}
++
+ gboolean
+ _gtk_icon_cache_has_icons (GtkIconCache *cache,
+ 			   const gchar  *directory)
+diff --git a/gtk/gtkiconcache.h b/gtk/gtkiconcache.h
+--- a/gtk/gtkiconcache.h
++++ b/gtk/gtkiconcache.h
+@@ -31,6 +31,8 @@ gboolean      _gtk_icon_cache_has_icon
+ gboolean      _gtk_icon_cache_has_icon_in_directory (GtkIconCache *cache,
+ 					             const gchar  *icon_name,
+ 					             const gchar  *directory);
++void          _gtk_icon_cache_add_directories (GtkIconCache *cache,
++                                               GHashTable   *directories);
+ gboolean      _gtk_icon_cache_has_icons      (GtkIconCache *cache,
+                                               const gchar  *directory);
+ void	      _gtk_icon_cache_add_icons      (GtkIconCache *cache,
+diff --git a/gtk/gtkicontheme.c b/gtk/gtkicontheme.c
+--- a/gtk/gtkicontheme.c
++++ b/gtk/gtkicontheme.c
+@@ -1123,6 +1123,172 @@ static const gchar builtin_hicolor_index
+ "Size=64\n"
+ "Type=Threshold\n";
+ 
++/* What programs bring along for hicolor: every folder of a resource path, however deep. (The path has no slash at its end:
++ * with two of them GResource finds nothing.) */
++static void
++add_resource_folders (const gchar  *top,
++                      const gchar  *folder,
++                      GHashTable   *folders,
++                      GStringChunk *names)
++{
++  gchar *path = g_strconcat (top, "/", folder, *folder ? "/" : "", NULL);
++  gchar **children = g_resources_enumerate_children (path, 0, NULL);
++  gint i;
++
++  for (i = 0; children && children[i]; i++)
++    {
++      gsize length = strlen (children[i]);
++      gchar *sub;
++
++      if (length < 2 || children[i][length - 1] != '/')
++        continue;
++
++      children[i][length - 1] = '\0';
++      sub = *folder ? g_strconcat (folder, "/", children[i], NULL) : g_strdup (children[i]);
++      g_hash_table_add (folders, g_string_chunk_insert (names, sub));
++      add_resource_folders (top, sub, folders, names);
++      g_free (sub);
++    }
++
++  g_strfreev (children);
++  g_free (path);
++}
++
++/* The folders a theme may have icons in, as "48x48/apps" or "apps": those that its own places hold, and for hicolor what
++ * programs bring along. It may name more than there are, but never leaves one out, except deeper ones ("16x16/stock/media")
++ * of a place without a cache: then it returns FALSE. */
++static gboolean
++add_theme_folders (GtkIconTheme *icon_theme,
++                   const gchar  *theme_name,
++                   GHashTable   *folders,
++                   GStringChunk *names)
++{
++  GtkIconThemePrivate *priv = icon_theme->priv;
++  gboolean all = TRUE;
++  GList *d;
++  gint i;
++
++  for (d = priv->dir_mtimes, i = 0; d && i < priv->search_path_len; d = d->next, i++)
++    {
++      IconThemeDirMtime *dir_mtime = d->data;
++      const gchar *name, *sub;
++      GDir *dir;
++
++      if (!dir_mtime->exists)
++        continue;
++
++      if (dir_mtime->cache == NULL)
++        dir_mtime->cache = _gtk_icon_cache_new_for_path (dir_mtime->dir);
++
++      if (dir_mtime->cache != NULL)
++        {
++          _gtk_icon_cache_add_directories (dir_mtime->cache, folders);
++          continue;
++        }
++
++      all = FALSE;
++      dir = g_dir_open (dir_mtime->dir, 0, NULL);
++      while (dir && (name = g_dir_read_name (dir)))
++        {
++          gchar *path = g_build_filename (dir_mtime->dir, name, NULL);
++          GDir *subdir = g_dir_open (path, 0, NULL);
++
++          if (subdir)
++            {
++              g_hash_table_add (folders, g_string_chunk_insert (names, name));
++              while ((sub = g_dir_read_name (subdir)))
++                {
++                  gchar *both = g_strconcat (name, "/", sub, NULL);
++
++                  g_hash_table_add (folders, g_string_chunk_insert (names, both));
++                  g_free (both);
++                }
++              g_dir_close (subdir);
++            }
++          g_free (path);
++        }
++      if (dir)
++        g_dir_close (dir);
++    }
++
++  if (strcmp (theme_name, FALLBACK_ICON_THEME) == 0)
++    for (d = priv->resource_paths; d; d = d->next)
++      {
++        gchar *top = g_strdup (d->data);
++        gsize length = strlen (top);
++
++        while (length > 0 && top[length - 1] == '/')
++          top[--length] = '\0';
++
++        add_resource_folders (top, "", folders, names);
++        g_free (top);
++      }
++
++  return all;
++}
++
++/* Reads a theme's index, but of its groups, one for each folder, only those whose folder may be there. hicolor's names 649
++ * and a computer has some fifty of them. */
++static gboolean
++load_theme_index (GtkIconTheme  *icon_theme,
++                  const gchar   *theme_name,
++                  GKeyFile      *theme_file,
++                  const gchar   *path,
++                  GError       **error)
++{
++  GHashTable *folders;
++  GStringChunk *names;
++  gchar *text, *line, *next, *to;
++  gsize length;
++  gboolean all, wanted = TRUE;
++  gboolean result;
++
++  if (!g_file_get_contents (path, &text, &length, error))
++    return FALSE;
++
++  folders = g_hash_table_new (g_str_hash, g_str_equal);
++  names = g_string_chunk_new (1024);
++  all = add_theme_folders (icon_theme, theme_name, folders, names);
++
++  /* (What's kept moves up in the same place.) */
++  for (line = to = text; line < text + length; line = next)
++    {
++      gchar *start = line, *end;
++
++      next = memchr (line, '\n', text + length - line);
++      next = next ? next + 1 : text + length;
++
++      while (start < next && g_ascii_isspace (*start))
++        start++;
++
++      if (start < next && *start == '[' && (end = memchr (start, ']', next - start)))
++        {
++          gchar *slash;
++
++          *end = '\0';
++          slash = strchr (start + 1, '/');
++          wanted = strcmp (start + 1, "Icon Theme") == 0 ||
++                   g_hash_table_contains (folders, start + 1) ||
++                   (!all && slash && strchr (slash + 1, '/'));
++          *end = ']';
++        }
++
++      if (wanted)
++        {
++          memmove (to, line, next - line);
++          to += next - line;
++        }
++    }
++
++  g_hash_table_unref (folders);
++  g_string_chunk_free (names);
++
++  result = g_key_file_load_from_data (theme_file, text, to - text, 0, error);
++  g_free (text);
++
++  return result;
++}
++
+ static void
+ insert_theme (GtkIconTheme *icon_theme,
+               const gchar  *theme_name)
+@@ -1179,7 +1345,7 @@ insert_theme (GtkIconTheme *icon_theme,
+         {
+           theme_file = g_key_file_new ();
+           g_key_file_set_list_separator (theme_file, ',');
+-          if (!g_key_file_load_from_file (theme_file, path, 0, &error))
++          if (!load_theme_index (icon_theme, theme_name, theme_file, path, &error))
+             {
+               g_key_file_free (theme_file);
+               theme_file = NULL;
+@@ -1235,13 +1401,16 @@ insert_theme (GtkIconTheme *icon_theme,
+                            NULL);
+ 
+   theme->dirs = NULL;
++  /* (One without a group isn't there, or its theme says nothing of it.) */
+   for (i = 0; dirs[i] != NULL; i++)
+-    theme_subdir_load (icon_theme, theme, theme_file, dirs[i]);
++    if (g_key_file_has_group (theme_file, dirs[i]))
++      theme_subdir_load (icon_theme, theme, theme_file, dirs[i]);
+ 
+   if (scaled_dirs)
+     {
+       for (i = 0; scaled_dirs[i] != NULL; i++)
+-        theme_subdir_load (icon_theme, theme, theme_file, scaled_dirs[i]);
++        if (g_key_file_has_group (theme_file, scaled_dirs[i]))
++          theme_subdir_load (icon_theme, theme, theme_file, scaled_dirs[i]);
+     }
+   g_strfreev (dirs);
+   g_strfreev (scaled_dirs);
