@@ -1,0 +1,32 @@
+G4 Linux: a label's letters keep their coloured edges (GTK 3.24.52)
+
+A label draws in its own rectangle or in that of its letters, whichever reaches further, and
+everything outside is cut off. The letters' rectangle is that of their outlines. With subpixel
+smoothing a letter's picture is up to a pixel wider on either side, so a label that begins right
+with a letter ("W", "f", "/") lost that letter's coloured edge. It could still be seen at times,
+because cairo draws text without cutting when the outlines fit; with cairo's own patch
+(x11-libs/cairo, 0001) it no longer does.
+
+Now a label counts one pixel more on each side. Only the area changes, not where anything lies.
+
+--- a/gtk/gtklabel.c
++++ b/gtk/gtklabel.c
+@@ -4090,6 +4090,18 @@
+   gtk_label_ensure_layout (label);
+   get_layout_location (label, &x, &y);
+   pango_layout_get_pixel_extents (priv->layout, &ink_rect, NULL);
++
++  /* These are the outlines. Smoothing for a screen with coloured stripes
++   * spreads a letter by up to a pixel beyond its outline.
++   */
++  if (ink_rect.width > 0 && ink_rect.height > 0)
++    {
++      ink_rect.x -= 1;
++      ink_rect.y -= 1;
++      ink_rect.width += 2;
++      ink_rect.height += 2;
++    }
++
+   context = gtk_widget_get_style_context (GTK_WIDGET (label));
+   _gtk_css_shadows_value_get_extents (_gtk_style_context_peek_property (context, GTK_CSS_PROPERTY_TEXT_SHADOW), &extents);
+ 
