@@ -447,6 +447,7 @@ const char *app_name(Client *c);
 void app_forget(Client *c);
 bool app_window(Client *c);
 cairo_surface_t *app_icon(Client *c, int size);
+void app_icon_changed(Client *c);
 void apps_note_new(void);
 void apps_warm(void);
 void apps_start(void);

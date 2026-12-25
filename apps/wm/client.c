@@ -1462,6 +1462,7 @@ void property_changed(Client *c, Atom a, int state)
 			read_icon(c);
 			frame_redraw(c);
 		}
+		app_icon_changed(c);
 	} else if (a == A(GTK_FRAME_EXTENTS)) {
 		read_gtk_extents(c);
 		if (c->max_v || c->max_h || c->fullscreen)

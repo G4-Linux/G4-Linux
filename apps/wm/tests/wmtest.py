@@ -3002,6 +3002,45 @@ def t_switcher(s):
     s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
 
 
+def t_switcher_icon(s):
+    """The switcher shows the icon a window gives itself, if we have no picture of the program: also one that comes
+    after the window, or a larger one in place of a small one."""
+    def icon(size, colour):
+        return [size, size] + [colour] * (size * size)
+
+    def shown():
+        """The colour in the middle of the first program's icon in the switcher."""
+        xdo('keydown', 'super')
+        xdo('key', 'Tab')
+        ok = wait_for(lambda: switcher(s) is not None and switcher(s)['us'] > 0)
+        a = switcher(s)['apps'][0] if ok else (0, 0, 0, 2, 2)
+        time.sleep(0.2)
+        d = s.root.get_image(a[1] + a[3] // 2, a[2] + a[4] // 2 - 8, 1, 1, X.ZPixmap, 0xffffffff).data
+        xdo('key', 'Escape')
+        xdo('keyup', 'super')
+        wait_for(lambda: switcher(s) is None)
+        return a[0], (d[2], d[1], d[0])
+
+    def give(w, *icons):
+        w.change_property(s.atom('_NET_WM_ICON'), Xatom.CARDINAL, 32, sum(icons, []))
+        s.d.sync()
+        time.sleep(0.4)
+
+    s.make('other', 300, 200, cls='Otherwindow')
+    w = s.make('nosuchprogram', 400, 300, cls='Nosuchprogram')
+    check(wait_for(lambda: s.active() == w), 'in front')
+    time.sleep(0.4)
+    first = shown()
+    check(first[0] == w and first[1] != (255, 0, 0), 'no icon yet: %r' % (first,))
+    win = s.win(w)
+    give(win, icon(16, 0xffff0000))
+    got = shown()
+    check(got[1] == (255, 0, 0), 'its icon, given after the window: %r' % (got,))
+    give(win, icon(16, 0xffff0000), icon(96, 0xff00ff00))
+    got = shown()
+    check(got[1] == (0, 255, 0), 'the large one in its place: %r' % (got,))
+
+
 def t_switcher_windows(s):
     """The chosen program's windows all come forward, the one last used in front; the
     others' stay behind. Command-` goes round the program's own windows (WeeChat's, not
@@ -3673,7 +3712,7 @@ TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
+         t_switcher, t_switcher_icon, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
          t_last_picture, t_grown_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
 
 
