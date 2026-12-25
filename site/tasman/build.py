@@ -507,17 +507,27 @@ class Site:
             '<li class="rv"><p class="big">%s</p><p>%s</p></li>' % (inline(x["stat"]), inline(x["text"])) for x in points))
 
     def speed(self):
-        s = self.c["speed"]
+        """The newest update's figures and two graphs, from what was measured (timings.csv): /speed has all of them."""
+        s, w = dict(self.c["speed"]), self.speed_words()
+        s["intro"] = s["intro"].replace("{last}", w.name(w.last).lower().replace(" ", "\u00a0"))
+        stats = []
+        for x in s["stats"]:
+            before, now, unit, was, _ = w.ends(*x["of"])
+            stats.append({"stat": "%s %s" % (now, x.get("unit", unit)), "text": x["text"].replace("{before}", before).replace("{from}", (was[0].lower() + was[1:]).replace(" ", "\u00a0"))})
         notes = "".join('<li id="note-%d">%s</li>' % (i + 1, inline(n)) for i, n in enumerate(s["notes"]))
         return """<section class="band grey" id="speed">
 <div class="wrap">
 %s
 %s
+<div class="graphs">%s</div>
+<p class="fine rv">%s</p>
+<p class="ctas"><a class="more" href="%s">%s</a></p>
 <p class="voice rv">%s</p>
 <ol class="notes">%s</ol>
 </div>
 </section>
-""" % (self.head_block(s, minor=True), self.stats(s["stats"]), inline(s["voice"]), notes)
+""" % (self.head_block(s, minor=True), self.stats(stats, "stats four"), "".join(w.pick(a, m, table=False) for a, m in s["graphs"]), inline(s["line"]),
+       esc(s["link"][1]), esc(s["link"][0]), inline(s["voice"]), notes)
 
     def quicker(self):
         """What the same G4 does quicker with our changes than without them: numbers a person can feel."""
@@ -766,15 +776,17 @@ class Site:
             return speed.Speed(rows, f.read(), [h for h in self.history() if h["version"] == self.c["measured"]["version"]], inline, esc)
 
     def measured(self):
-        """/speed: every time that was measured, as graphs, app by app. The figures are timings.csv and the words speed.md; speed.py
-        makes them into a page, in /technical's looks."""
-        c, words = self.c["measured"], self.speed_words()
-        body = words.html()
+        """/speed and the pages under it: every time that was measured, as graphs. The figures are timings.csv and the words speed.md;
+        speed.py makes them into pages, in /technical's looks. {the file's name: the page}"""
+        c, words, out = self.c["measured"], self.speed_words(), {}
+        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
+        for at, (name, body) in words.pages().items():
+            title = c["title"] if at == "/speed" else c["under"] % name
+            out[at[1:] + ".html"] = self.head(home=False, title=title, desc=c["description"], path=at, css=(css, "tech")) + self.nav("/", at=at) + (
+                '<main id="top" class="tech-in one">\n<article class="%s">\n%s\n</article>\n</main>\n' % ("speed" if at == "/speed" else "speed parts", body)) + self.footer()
         if words.waiting:
             print("build: timings.csv: %d values wait for their update to be out" % words.waiting, file=sys.stderr)
-        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
-        return self.head(home=False, title=c["title"], desc=c["description"], path="/speed", css=(css, "tech")) + self.nav("/", at="/speed") + (
-            '<main id="top" class="tech-in one">\n<article>\n%s\n</article>\n</main>\n' % body) + self.footer()
+        return out
 
     def page(self):
         parts = [self.head(), self.nav(), self.hero(), self.film(), self.one(), self.minerale(), self.access(), self.speed(),
@@ -824,8 +836,8 @@ class Site:
                         bad.append("%s: has \"%s\"" % (rel, word.decode()))
                 if n.endswith((".html", ".css", ".svg", ".txt")):
                     said = data.replace(b"codeberg.org/macos-powerpc", b"")
-                    if rel == "speed.html":      # (a measured value may look like a version: only there, and only where values stand)
-                        said = re.sub(rb"(?<=>)[\d.,]+(?=</t(?:d|ext)>)|\([\d.,]+ to [\d.,]+\)|(?<=: )[\d.,]+(?= )", b"", said)
+                    if rel.startswith("speed"):  # (a measured value may look like a version: only there, and only where values stand)
+                        said = re.sub(rb"(?<=>)[\d.,]+(?=[ <])|\([\d.,]+ to [\d.,]+\)|(?<=: )[\d.,]+(?= )", b"", said)
                     for m in set(re.findall(rb"macos|\b10\.15\b|leopard|\bfinder\b|safari|itunes|\bg4-[a-z0-9]{4}-[a-z0-9]{4}\b", said.lower())):
                         bad.append("%s: has \"%s\"" % (rel, m.decode()))
                 if n.endswith(".html"):
@@ -863,7 +875,7 @@ class Site:
         else:
             pictures = pictures.replace("<title>", '<meta name="robots" content="noindex, nofollow">\n<title>', 1)
         pages = {"index.html": index, "pictures.html": pictures, "releases.html": self.releases(), "technical.html": self.technical(),
-                 "steps.html": self.steps(), "speed.html": self.measured()}
+                 "steps.html": self.steps(), **self.measured()}
         pages["404.html"] = self.head(home=False) + self.nav("/") + (
             '<main id="top"><section class="band light"><div class="wrap"><h2>Not here.</h2><p class="intro">'
             '<a href="/">Back to G4 Linux 27</a></p></div></section></main></body></html>\n')
@@ -871,14 +883,16 @@ class Site:
             pages["robots.txt"] = "User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n" % URL
             pages["sitemap.xml"] = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                     '<url><loc>%s/</loc></url><url><loc>%s/pictures</loc></url>'
-                                    '<url><loc>%s/technical</loc></url><url><loc>%s/steps</loc></url><url><loc>%s/speed</loc></url>'
-                                    '<url><loc>%s/releases</loc></url></urlset>\n' % (URL, URL, URL, URL, URL, URL))
+                                    '<url><loc>%s/technical</loc></url><url><loc>%s/steps</loc></url>'
+                                    '<url><loc>%s/releases</loc></url>%s</urlset>\n' % (URL, URL, URL, URL, URL, "".join(
+                                        "<url><loc>%s/%s</loc></url>" % (URL, n[:-5]) for n in pages if n.startswith("speed"))))
         else:
             pages["robots.txt"] = "User-agent: *\nDisallow: /\n"
         for name, text in pages.items():
             if not LIVE:                     # (so that the preview's links work on any small server, which knows only files)
                 text = re.sub(r'href="/(%s)(?=["#])' % "|".join(n[:-5] for n in pages if n.endswith(".html") and n not in ("index.html", "404.html")),
                               r'href="/\1.html', text)
+            os.makedirs(os.path.dirname(os.path.join(OUT, name)), exist_ok=True)
             with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
                 f.write(text.replace(self.css_url, stylesheet))
         self.check()

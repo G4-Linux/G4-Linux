@@ -290,33 +290,62 @@
   ]
  },
  "speed": {
+  "_help": "stats: of: an app and a measure of timings.csv; the figure is the newest version's, {before} the first one's and {from} that version. graphs: two of /speed's. {last}: the newest update.",
   "eyebrow": "Speed",
   "title": "Every pixel, every frame, considered.",
-  "intro": "We worked on the graphics driver so that something as simple as the Dock could feel effortless. Then we measured it, on the slowest G4 laptop we have: a 1 GHz 12-inch PowerBook from 2003.",
+  "intro": "We worked on the graphics driver so that something as simple as the Dock could feel effortless. Then we went on to the Browser, the disk and the apps. We measure on the slowest G4 laptop we have: a 1 GHz 12-inch PowerBook from 2003. These are the figures of {last}.",
   "stats": [
    {
-    "stat": "30 fps",
-    "text": "The Dock, the Genie, All Windows and Launchpad, on a GeForce FX Go5200.^1"
+    "of": [
+     "Browser",
+     "A long encyclopedia article, until it has loaded"
+    ],
+    "text": "For a long encyclopedia article to load. In {from} it took {before}.^1"
    },
    {
-    "stat": "0",
-    "text": "Windows drawn while nothing is happening. At rest, Minerale rests.^2"
+    "of": [
+     "Browser",
+     "A newspaper's front page, just left open"
+    ],
+    "unit": "%",
+    "text": "Of the processor for a newspaper's front page that's only left open. In {from} it was {before}.^2"
    },
    {
-    "stat": "54%",
-    "text": "Fewer requests with the Browser's blocker on, over six everyday pages.^3"
+    "of": [
+     "Notes",
+     "A letter in a note of 200 lines, processor time"
+    ],
+    "text": "Of the processor for a letter typed in a long note. In {from} it was {before}.^3"
    },
    {
-    "stat": "28%",
-    "text": "Less time for the same JavaScript than with the engine before it, on the G4 itself.^4"
+    "of": [
+     "Disk",
+     "A read while something large is written, on average"
+    ],
+    "text": "Until a program can read from the disk while something large is written. In {from} it was {before}.^4"
    }
+  ],
+  "graphs": [
+   [
+    "Browser",
+    "To-do list: opened, filled, ticked, half cleared"
+   ],
+   [
+    "Windows",
+    "The whole window drawn again"
+   ]
+  ],
+  "line": "Not everything got faster: that front page now takes longer to show its first contents. What got slower has its graph too.",
+  "link": [
+   "Every graph, app by app",
+   "/speed"
   ],
   "voice": "The fastest code is the code that was never needed.",
   "notes": [
-   "Measured on a 12-inch PowerBook G4 (1 GHz, 1.25 GB, GeForce FX Go5200) at 1024 by 768, from the compositor's own frame timings, 18 December 2026. Desktop Effects are on from the start with a GeForce FX; with other graphics, turn them on in System Settings.",
-   "The same PowerBook at rest with the display asleep, watched for 20 seconds: no window drew.",
-   "Six everyday web pages, saved and played back with the blocker and without it. These requests were counted with the same engine on a PC, not on the PowerBook.",
-   "SunSpider, 7,446 ms to 5,359 ms; Octane, 151.4 to 209.5, where more is better. Both engines on the same PowerBook, 19 December 2026."
+   "Measured on a 12-inch PowerBook G4 (1 GHz, 1.25 GB, GeForce FX Go5200, an SSD) on 25 December 2026. The pages are saved copies that the PowerBook sends to itself, so the Internet's own pace isn't in it.",
+   "What the page's own process takes in 20 seconds, with nobody touching anything.",
+   "A note of 200 lines, 5 letters a second; what all programs together take for one.",
+   "On average, while 48 MB are written to an SSD. We haven't measured it with an old hard disk. The writing takes a little longer for it."
   ]
  },
  "quicker": {
@@ -346,7 +375,7 @@
    },
    {
     "stat": "1.2×",
-    "text": "The speed at JavaScript over 33 tests, on top of the 28% above."
+    "text": "The speed at JavaScript over 33 tests, from 27's last four changes to the engine alone."
    },
    {
     "stat": "2×",
@@ -377,7 +406,7 @@
     {
      "stat": "54%",
      "title": "The blocker",
-     "text": "Ads and trackers are never fetched: 54% fewer requests, over six everyday pages.",
+     "text": "Ads and trackers are never fetched: 54% fewer requests, over six everyday pages (counted on a PC).",
      "shot": "x-browser-blocker",
      "alt": "The Browser's menu, at Turn off blocking for this site"
     },
@@ -1106,8 +1135,9 @@
   "version": "2027"
  },
  "measured": {
-  "_help": "The page /speed: its words are speed.md, its figures timings.csv (speed.py makes the page of them). version: the release whose updates they are.",
+  "_help": "The page /speed and those under it: their words are speed.md, their figures timings.csv (speed.py makes the pages of them). version: the release whose updates they are. under: the title of a page under it.",
   "title": "Speed, measured: G4 Linux 27 Tasman",
+  "under": "%s, measured: G4 Linux 27 Tasman",
   "description": "How long everything takes on a PowerBook G4, from G4 Linux 27 to today's update: every measured time as a graph, app by app, with its figures.",
   "version": "2027"
  },

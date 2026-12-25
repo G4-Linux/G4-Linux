@@ -163,41 +163,26 @@
 .tech article .parts li::before { display: none; }
 
 /* ------------------------------------------------------------------- speed */
-/* One colour for what's measured, grey for what was before; text keeps the text's colours. The sizes of a graph's own parts are in speed.py. */
+/* /speed and the pages under it. The graphs' own looks are at the end of style.css: the home page has some too. */
 
+.tech article .among { margin: 0 0 28px; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
+.among b { color: var(--ink); font-weight: 600; }
+.among span { color: var(--ink-3); }
+.speed h2 a { color: var(--ink); }
+.tech .parts h1 + p { font-size: 17px; line-height: 1.47; letter-spacing: 0; }
+.tech .parts h2 { font-size: 23px; line-height: 1.25; letter-spacing: -0.014em; margin: 60px 0 12px; padding-top: 0; border-top: 0; scroll-margin-top: 74px; }
+.tech .parts #emulated { margin-top: 88px; padding-top: 28px; border-top: 1px solid var(--rule); }
+.tech .parts .from + h2 { margin-top: 36px; }
 .tech article .figures { display: flex; flex-wrap: wrap; justify-content: space-between; margin: 32px 0; }
 .tech article .figures li { flex: 0 0 47.5%; margin: 0; padding: 14px 0; border-top: 1px solid var(--rule); font-size: 15px; line-height: 1.4; }
-.tech article .figures li::before, .tech article .contents li::before { display: none; }
+.tech article .figures li::before { display: none; }
 .figures b { font-size: 25px; letter-spacing: -0.02em; font-weight: 600; }
 .figures b span { color: var(--ink-3); font-weight: 400; }
 .figures small { display: block; color: var(--ink-2); font-size: 13px; }
-.tech article .contents { margin: 32px 0; padding: 14px 20px; background: var(--panel); border-radius: 14px; }
-.tech article .contents li { margin: 0; padding: 4px 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
-.contents li > a:first-child { font-weight: 600; color: var(--ink); }
-
-.graphs { display: flex; flex-wrap: wrap; justify-content: space-between; }
-.graph { flex: 0 1 348px; min-width: 0; margin: 0 0 26px; }
-.graph figcaption { margin: 0 0 8px; font-size: 14.5px; line-height: 1.35; font-weight: 600; }
-.graph figcaption span { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; }
-.graph svg { display: block; max-width: 100%; height: auto; overflow: visible; font-size: 12px; fill: var(--ink-2); }
-.graph .grid, .graph .zero { stroke: var(--rule); stroke-width: 1; fill: none; }
-.graph .zero { stroke: var(--ink-3); }
-.graph .n, .graph .e { text-anchor: end; }
-.graph .x { text-anchor: middle; }
-.graph .no { fill: var(--ink-3); }
-.graph .l { text-anchor: start; font-size: 11px; }
-.graph .v { fill: var(--ink); font-weight: 600; }
-.graph .line, .graph .gap { stroke: var(--now); stroke-width: 2; stroke-linecap: round; fill: none; }
-.graph .gap { stroke-dasharray: 2 5; }
-.graph .dot { fill: var(--now); stroke: var(--paper); stroke-width: 2; }
-.graph .hit { fill: none; pointer-events: all; }
-.graph .bar { fill: var(--now); margin: 0; }
-.graph .bar.was { fill: var(--was); }
+.tech article .contents { margin: 20px 0 28px; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
+.tech article .from { margin: 72px 0 0; padding: 22px 0 0; border-top: 1px solid var(--rule); color: var(--ink-2); }
 .tech article .note { margin: 6px 0; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
-.graph summary, .single + details > summary, .table + details > summary { cursor: pointer; margin-top: 6px; color: var(--link); font-size: 13px; }
-.graph .table { margin: 0; }
-.graph .table table { font-size: 13px; }
-.graph .table th, .graph .table td { padding: 4px 10px 4px 0; }
+.single + details > summary, .table + details > summary { cursor: pointer; margin-top: 6px; color: var(--link); font-size: 13px; }
 .table .single { font-size: 14px; }
 .single th, .single td { padding-top: 7px !important; padding-bottom: 7px !important; }
 .numbers.single td { min-width: 0; }
@@ -235,7 +220,6 @@
 	.table .score td:last-child::before { display: inline; content: attr(data-h) ": "; }
 
 	.tech article .figures li { flex-basis: 100%; }
-	.graph { flex-basis: 100%; }
 
 	/* Numbers stay a table. Where it's wider than the phone, it scrolls sideways under its first column. */
 	.numbers td { min-width: 84px; }
