@@ -5,6 +5,8 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
+  { id: "encryption-altivec", state: "building", title: "Encrypted pages and downloads, with AltiVec",
+    detail: "The most common encryption on the web runs at 56 MB a second instead of 9, on a 1 GHz PowerBook. Being tested." },
   { id: "small-pictures", state: "building", title: "Pictures drawn smaller than they are, with AltiVec",
     detail: "A photo three times smaller takes 26 thousandths of a second instead of 147, on a 1 GHz PowerBook. Being tested." },
   { id: "letter-edges", state: "building", title: "Letters that lose their edge",
