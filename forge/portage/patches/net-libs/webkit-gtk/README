@@ -246,6 +246,8 @@ Tools: overlay/.shchk/jsperf (not published).
              fonts together. They were shaped anew for every measuring. WEBKIT_DISABLE_WIDTHS_WITH_SPACING=1 turns it off.
 0222         ours: with WEBKIT_DISABLE_DMABUF_RENDERER=1 the graphics device isn't looked up for every page, which loaded the OpenGL
              driver and its LLVM only to find a name that nobody uses then.
+0223         ours: with WEBKIT_PAGES_WITHOUT_SESSION_BUS=1 a page has no session bus, and with NO_AT_BRIDGE=1 as well no accessibility
+             bus either: a page's start no longer waits for a second sandboxed program that passes messages on.
 
 Styles, tested
 --------------
