@@ -1,0 +1,37 @@
+A page that's drawn by the processor doesn't load the OpenGL driver (G4 Linux).
+
+When a page's process starts, GStreamer's part of WebKit asks for an OpenGL display to hand films over with, and the driver comes with it:
+Mesa and LLVM, some 50 MB of code to map and link. With accelerated drawing off nobody uses it. The question whether it's off was
+asked before the page's settings had come; now the settings are waited for.
+
+Our engine is built without WebGL (-DENABLE_WEBGL=OFF), so there's no page on a G4 that needs the driver after all.
+
+--- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
+@@ -2187,9 +2187,11 @@
+ #if USE(GSTREAMER_GL)
+ static std::optional<GRefPtr<GstContext>> requestGLContext(ASCIILiteral contextType)
+ {
+-    auto& sharedDisplay = PlatformDisplay::sharedDisplay();
+-    auto* gstGLDisplay = sharedDisplay.gstGLDisplay();
+-    auto* gstGLContext = sharedDisplay.gstGLContext();
++    auto* sharedDisplay = PlatformDisplay::sharedDisplayIfExists();
++    if (!sharedDisplay)
++        return std::nullopt;
++    auto* gstGLDisplay = sharedDisplay->gstGLDisplay();
++    auto* gstGLContext = sharedDisplay->gstGLContext();
+ 
+     if (!gstGLDisplay || !gstGLContext)
+         return std::nullopt;
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -304,7 +304,8 @@
+ {
+     Settings& settings = m_webPage->corePage()->settings();
+ #if PLATFORM(GTK)
+-    if (settings.acceleratedCompositingEnabled())
++    // (Not the page's settings: when it's being made, they don't have the preferences yet, and say yes.)
++    if (store.getBoolValueForKey(WebPreferencesKey::acceleratedCompositingEnabledKey()))
+         WebProcess::singleton().initializePlatformDisplayIfNeeded();
+ #endif
+     settings.setForceCompositingMode(store.getBoolValueForKey(WebPreferencesKey::forceCompositingModeKey()));

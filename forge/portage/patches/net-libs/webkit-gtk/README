@@ -252,6 +252,7 @@ Tools: overlay/.shchk/jsperf (not published).
              sound, not muted, not in a loop, in front. Belongs to 0223. WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1 turns it off.
 0227         ours: a <picture>'s AVIF source is taken only if the page offers nothing else; it's about 13 times a JPEG's work to unpack.
              WEBKIT_PREFER_AVIF=1 turns it off.
+0229         ours: a page drawn by the processor doesn't load the OpenGL driver for GStreamer: that waits for the page's settings now.
 
 Styles, tested
 --------------
