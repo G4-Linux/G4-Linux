@@ -9,15 +9,22 @@
  * and the X server keeps the cover after this process ends (RetainPermanent), with
  * the keyboard's focus on it, until the next g4-lock puts its own in its place.
  *
- * A compositor (g4-compositor) draws every window itself, into its overlay window, and
- * shows only what it draws: if it ever didn't draw the cover (out of graphics memory, a
- * fault, anything), the desktop would show through, locked. So with a compositor
- * running there are two covers: the usual one (32-bit, which also keeps a compositor
- * from setting itself aside for a full-screen window, as g4-compositor does), and an
- * opaque black one inside the compositor's overlay window, which X draws straight to
- * the screen above whatever the compositor draws. The lock screen and the saver are
- * drawn in that one. Both go up the moment the screen locks, before the lock screen
- * has drawn itself: black first, never the desktop.
+ * Raising it again comes after the fact, though: X has shown the other window by then,
+ * and if this process doesn't get the processor for a while (a slow Mac, much to do),
+ * it's there to be read. So there are two covers: that one, and an opaque black one
+ * inside the overlay window of X's Composite extension, which X itself keeps above every
+ * other window, menus too, whatever opens or raises itself. The lock screen and the
+ * saver are drawn in it. It's there only while the cover is up, and costs no graphics
+ * memory. (Without the extension: the first cover alone.)
+ *
+ * It's also where a compositor (g4-compositor) draws every window itself, showing only
+ * what it draws: if it ever didn't draw the cover (out of graphics memory, a fault,
+ * anything), the desktop would show through, locked. Our cover is inside, above whatever
+ * the compositor draws. (The first one is 32-bit then, which also keeps an older
+ * g4-compositor from setting itself aside for a full-screen window.)
+ *
+ * Both go up the moment the screen locks, before the lock screen has drawn itself: black
+ * first, never the desktop.
  *
  * Covered first, then the keyboard and pointer: locking never waits for another program
  * to let go of them (an open menu holds both), and never gives up. How they're had all
@@ -51,7 +58,7 @@ double last_input;
 
 typedef struct {
 	Window root, cover;
-	Window overlay, inner;          /* the compositor's overlay window (held), and our cover in it */
+	Window overlay, inner;          /* X's overlay window (held), and our cover in it */
 	Visual *argb;                   /* a 32-bit visual for the cover, with a compositor */
 	Colormap argb_cmap;
 	int w, h;
@@ -151,8 +158,8 @@ void set_state(const char *state)
 	XFlush(dpy);
 }
 
-/* Where the lock screen and the saver are drawn: the cover inside the compositor's
- * overlay window when there is one, else the cover itself. */
+/* Where the lock screen and the saver are drawn: the cover inside the overlay window
+ * when there is one, else the cover itself. */
 static Window host(int s)
 {
 	return scr[s].inner ? scr[s].inner : scr[s].cover;
@@ -315,14 +322,14 @@ static bool compositor_on(int s)
 	return have_composite && XGetSelectionOwner(dpy, s == 0 ? a_cm : XInternAtom(dpy, name, False)) != None;
 }
 
-/* Our opaque black cover inside the compositor's overlay window (made if there's a
- * compositor and it isn't there yet). True if there is one now. */
+/* Our opaque black cover inside the overlay window (made if it isn't there yet).
+ * True if there is one now: not without X's Composite extension. */
 static bool inner_create(int s)
 {
 	Scr *c = &scr[s];
 	if (c->inner)
 		return true;
-	if (!compositor_on(s))
+	if (!have_composite)
 		return false;
 	if (!c->overlay) {
 		c->overlay = XCompositeGetOverlayWindow(dpy, c->root);
@@ -338,8 +345,7 @@ static bool inner_create(int s)
 	a.event_mask = ExposureMask | StructureNotifyMask;
 	c->inner = XCreateWindow(dpy, c->overlay, 0, 0, c->w, c->h, 0, CopyFromParent, InputOutput, CopyFromParent,
 				 CWBackPixel | CWBackingStore | CWEventMask, &a);
-	XStoreName(dpy, c->inner, "Lock Screen (over the compositor)");
-	say("a compositor is drawing the screen: the lock screen goes in its overlay window too");
+	XStoreName(dpy, c->inner, "Lock Screen (over everything)");
 	return true;
 }
 
@@ -347,8 +353,8 @@ static void covers_create(void)
 {
 	for (int s = 0; s < nscr; s++) {
 		Scr *c = &scr[s];
-		/* With a compositor: our cover in its overlay window first. */
-		bool comp = compositor_on(s) && inner_create(s);
+		/* Our cover in the overlay window first. */
+		bool over = inner_create(s), comp = over && compositor_on(s);
 		if (!c->cover) {
 			XSetWindowAttributes a = {0};
 			a.override_redirect = True;
@@ -361,7 +367,8 @@ static void covers_create(void)
 			if (comp && c->argb) {
 				/* 32-bit and opaque black: nothing is drawn in it (the lock screen is in
 				 * the overlay window's cover), and a compositor doesn't set itself aside
-				 * for it. */
+				 * for it. (Not without one: a window of another depth than the screen's
+				 * gets a picture of its own from X, as big as the screen, for nothing.) */
 				a.background_pixel = 0xff000000;
 				a.border_pixel = 0;
 				a.colormap = c->argb_cmap;
@@ -463,8 +470,8 @@ static void inner_on_top(int s)
  * besides the map and restack events that raise it at once. */
 static void check_top(void)
 {
-	/* A compositor started while locked: our cover in its overlay window, and the lock
-	 * screen (and the saver) moved into it. */
+	/* The overlay window couldn't be had before, and a compositor draws in it now: our
+	 * cover in it, and the lock screen (and the saver) moved there. */
 	if (!scr[0].inner && compositor_on(0) && inner_create(0)) {
 		XMapWindow(dpy, scr[0].overlay);
 		XMapRaised(dpy, scr[0].inner);
@@ -480,6 +487,9 @@ static void check_top(void)
 	unsigned int n = 0;
 	if (!XQueryTree(dpy, scr[0].root, &r, &p, &kids, &n))
 		return;
+	/* (Below the overlay window, which X always keeps first.) */
+	if (n && scr[0].overlay && kids[n - 1] == scr[0].overlay)
+		n--;
 	Window top = n ? kids[n - 1] : None;
 	if (kids)
 		XFree(kids);
@@ -1172,7 +1182,7 @@ void lock_event(XEvent *e)
 				XMapWindow(dpy, scr[s].overlay);
 		for (int s = 0; s < nscr; s++)
 			if (e->xunmap.window == scr[s].inner && scr[s].inner && mapped) {
-				say("something unmapped the cover over the compositor: putting it back");
+				say("something unmapped the cover over everything: putting it back");
 				XMapRaised(dpy, scr[s].inner);
 			}
 		break;
@@ -1181,7 +1191,7 @@ void lock_event(XEvent *e)
 			if (e->xdestroywindow.window == scr[s].inner && scr[s].inner) {
 				/* (Gone with the overlay window, or destroyed: made again, the lock
 				 * screen and saver with it.) */
-				say("the cover over the compositor went: making it again");
+				say("the cover over everything went: making it again");
 				scr[s].inner = None;
 				if (s == 0) {
 					saver_stop();
