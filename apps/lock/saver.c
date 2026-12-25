@@ -315,13 +315,15 @@ void saver_stop(void)
 	restart_at = 0;
 }
 
-void saver_kill_now(void)
+bool saver_kill_now(void)
 {
 	/* (From a signal handler: kill() only.) */
+	bool any = pid > 0 || dying > 0;
 	if (pid > 0)
 		kill(-pid, SIGKILL);
 	if (dying > 0)
 		kill(-dying, SIGKILL);
+	return any;
 }
 
 void saver_resize(int w, int h)

@@ -34,12 +34,43 @@ enum { M_SESSION, M_NOW, M_LID, M_SLEEP, M_STATUS };
 
 static int x_errors;
 
-/* The watchdog: if the locker is held up for 8 seconds (a saver that grabbed the X
- * server, say), the saver and the lock screen are killed, which frees it. */
+/* The watchdog. A program that holds the X server for itself holds up the locker, too, and
+ * nobody could unlock: after 8 seconds the screen saver is ended, which may be anyone's.
+ * The lock screen is ours and does no such thing: it's far more often the Mac that's slow
+ * (little memory, everything loading), so it's ended much later, and later still in the
+ * first two minutes, while the desktop starts. (The clock's time: a locker that waits for
+ * the X server uses no processor time, whether the server is stuck or only slow.) */
+#define HELD_SAVER 8
+static double began;
+static volatile sig_atomic_t limit;     /* the lock screen's, once the saver's has passed; else 0 */
+
+int lock_patience(void)
+{
+	return now() - began < 120 ? 60 : 30;
+}
+
 static void on_alarm(int s)
 {
 	(void)s;
-	lock_watchdog();
+	int e = errno;
+	static const char saver[] = "g4-lock: held up for 8 seconds: ending the screen saver\n",
+		ui30[] = "g4-lock: held up for 30 seconds: ending the lock screen\n",
+		ui60[] = "g4-lock: held up for 60 seconds: ending the lock screen\n";
+	if (!limit) {
+		limit = lock_patience();
+		alarm(limit - HELD_SAVER);
+		if (saver_kill_now() && write(STDERR_FILENO, saver, sizeof saver - 1) < 0) {}
+	} else if (ui_kill_now()) {
+		if (write(STDERR_FILENO, limit == 30 ? ui30 : ui60, sizeof ui30 - 1) < 0) {}
+	}
+	errno = e;
+}
+
+/* The main loop has come round, and goes to work. */
+static void watch(void)
+{
+	limit = 0;
+	alarm(HELD_SAVER);
 }
 
 static int x_error(Display *d, XErrorEvent *e)
@@ -274,6 +305,7 @@ static bool note_exists(void)
 
 int main(int argc, char **argv)
 {
+	began = now();
 	int mode = -1;
 	bool patient = false;
 	for (int i = 1; i < argc; i++) {
@@ -378,7 +410,7 @@ int main(int argc, char **argv)
 	struct sigaction sa = {.sa_handler = on_alarm, .sa_flags = SA_RESTART};
 	sigaction(SIGALRM, &sa, NULL);
 	for (;;) {
-		alarm(8);
+		watch();
 		while (XPending(dpy)) {
 			XEvent e;
 			XNextEvent(dpy, &e);
@@ -411,7 +443,7 @@ int main(int argc, char **argv)
 		alarm(0);
 		if (poll(fds, n, ms) < 0 && errno != EINTR)
 			usleep(10000);
-		alarm(8);
+		watch();
 		lock_fds_ready(fds + 2, (ifd >= 0 ? iat : n) - 2);
 		if (ifd >= 0 && fds[iat].revents)
 			idle_fd_ready();

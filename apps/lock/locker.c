@@ -108,6 +108,7 @@ static unsigned ping_sent, pong_got;    /* "ping N" / "pong N": a lock screen th
 static double ping_at, next_ping;
 static double ui_restart_at, ui_deaths_since;
 static int ui_deaths;
+static volatile sig_atomic_t ui_hangs;  /* ended for doing nothing, since the screen locked */
 static char ui_buf[128];
 static size_t ui_len;
 
@@ -143,12 +144,13 @@ static void wipe(void)
 
 Window lock_root(void) { return scr[0].root; }
 
-void lock_watchdog(void)
+bool ui_kill_now(void)
 {
 	/* (From a signal handler: kill() only.) */
-	saver_kill_now();
-	if (ui_pid > 0)
-		kill(ui_pid, SIGKILL);
+	if (ui_pid <= 0 || kill(ui_pid, SIGKILL))
+		return false;
+	ui_hangs++;
+	return true;
 }
 
 void set_state(const char *state)
@@ -847,6 +849,7 @@ void lock_now(bool relock)
 		set_state("locking");
 	remember_focus();
 	locked = shown = true;
+	ui_hangs = 0;
 	view = VIEW_PASSWORD;
 	last_input = now();
 	dark = false;
@@ -892,6 +895,7 @@ void saver_to_locked(void)
 	if (locked || !shown)
 		return;
 	locked = true;
+	ui_hangs = 0;
 	state_write(failures);
 	if (mapped)
 		set_state("locked");
@@ -1333,18 +1337,19 @@ void lock_child_exited(pid_t pid, int status)
 	ui_close();
 	if (!shown)
 		return;
-	if (WIFSIGNALED(status))
-		say("the lock screen stopped (signal %d): the plain one until it's back", WTERMSIG(status));
-	else
-		say("the lock screen stopped (status %d): the plain one until it's back", WEXITSTATUS(status));
 	double t = now();
 	if (t - ui_deaths_since > 60) {
 		ui_deaths = 0;
 		ui_deaths_since = t;
 	}
-	/* Started again, sooner or later; after five stops in a minute, not until the next lock. */
-	if (++ui_deaths <= 5)
+	/* Started again, sooner or later; but not until the next lock after five stops in a minute,
+	 * nor when a second one hangs, too: the plain one shows what's typed, a picture that stands
+	 * still doesn't. */
+	bool again = ++ui_deaths <= 5 && ui_hangs < 2;
+	if (again)
 		ui_restart_at = t + .25 * (1 << (ui_deaths - 1));
+	say("the lock screen stopped (%s %d): the plain one %s", WIFSIGNALED(status) ? "signal" : "status",
+	    WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status), again ? "until it's back" : "until the next lock");
 	if (!mapped)
 		covers_map();
 	draw_plain(0);
@@ -1396,11 +1401,15 @@ void lock_timers(double t, double *next)
 	}
 	/* Is the lock screen still answering? One that hangs is killed (the plain
 	 * screen shows) and started again. */
+	static double looked;
+	if (t - looked > 5 && ping_sent != pong_got)
+		ping_at = t;    /* it's the locker that was held up: the answer may be there, unread */
+	looked = t;
 	if (ui_pid && ui_ready) {
 		if (t >= next_ping) {
-			if (ping_sent != pong_got && t - ping_at > 6) {
-				say("the lock screen stopped answering: starting it again");
-				kill(ui_pid, SIGKILL);
+			if (ping_sent != pong_got && t - ping_at > lock_patience()) {
+				say("the lock screen hasn't answered for %.0f seconds: ending it", t - ping_at);
+				ui_kill_now();
 			} else if (ping_sent == pong_got) {
 				ui_send("ping %u", ++ping_sent);
 				ping_at = t;

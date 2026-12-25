@@ -90,7 +90,8 @@ void set_state(const char *state);
 void lock_cleanup_retained(void);
 void lock_finish(void);         /* stopping (not locked): put things back */
 Window lock_root(void);
-void lock_watchdog(void);       /* the locker is held up: kill its helpers (signal-safe) */
+int lock_patience(void);        /* seconds a lock screen that does nothing is given (signal-safe) */
+bool ui_kill_now(void);         /* the watchdog's: was there one? (signal-safe) */
 
 /* ---- Screen savers: saver.c ---- */
 
@@ -103,7 +104,7 @@ void saver_stop(void);                          /* freeze it at once, hide it, e
 void saver_resize(int w, int h);
 bool saver_child_exited(pid_t pid, int status); /* true if it was the saver */
 void saver_timers(double t, double *next);
-void saver_kill_now(void);                      /* from the watchdog (async-signal-safe) */
+bool saver_kill_now(void);                      /* the watchdog's: was there one? (async-signal-safe) */
 pid_t spawn(const char *prog, char *const argv[], int in, int out, bool lowly, char **env);
 
 /* ---- The state on disk: state.c ---- */
