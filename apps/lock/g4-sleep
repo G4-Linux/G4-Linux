@@ -45,6 +45,7 @@ sync
 echo deep > /sys/power/mem_sleep
 if echo mem > /sys/power/state; then
 	logger -t g4-sleep "awake"
+	$G4LOCK --awake
 else
 	logger -t g4-sleep "the Mac didn't sleep"
 	exit 1

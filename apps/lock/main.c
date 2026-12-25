@@ -9,10 +9,11 @@
  *   g4-lock --lid       the lid has closed: lock if the person asked for that
  *   g4-lock --sleep     the Mac is going to sleep: lock unless the password is never needed
  *   g4-lock --sleep --covered   the same, and wait until every screen is (g4-sleep)
+ *   g4-lock --awake     the Mac is awake again, or its lid open: the screen's light back up
  *   g4-lock --status    say unlocked, saver, locking or locked
  *
- * Run as root (pbbuttonsd's lid script), --now, --lid and --sleep signal every
- * person's locker: SIGUSR1 locks, SIGUSR2 is the lid, SIGRTMIN+1 sleep. */
+ * Run as root (pbbuttonsd's lid script), --now, --lid, --sleep and --awake signal every
+ * person's locker: SIGUSR1 locks, SIGUSR2 is the lid, SIGRTMIN+1 sleep, SIGRTMIN+2 awake. */
 #define _GNU_SOURCE
 #include "lock.h"
 
@@ -32,7 +33,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { M_SESSION, M_NOW, M_LID, M_SLEEP, M_STATUS };
+enum { M_SESSION, M_NOW, M_LID, M_SLEEP, M_AWAKE, M_STATUS };
 
 static int x_errors;
 
@@ -97,12 +98,13 @@ static int x_gone(Display *d)
 
 static void usage(FILE *f)
 {
-	fputs("usage: g4-lock --session | --now | --lid [--wait] | --sleep [--wait|--covered] | --status\n"
+	fputs("usage: g4-lock --session | --now | --lid [--wait] | --sleep [--wait|--covered] | --awake | --status\n"
 	      "  --session  watch for the Mac being left alone, and lock (what g4-session runs)\n"
 	      "  --now      lock the screen now\n"
 	      "  --lid      the lid has closed: lock if lock-on-lid is set\n"
 	      "  --sleep    going to sleep: lock unless the password is never needed\n"
-	      "  --wait     with those two: if somebody's desktop is still starting, once its locker is there\n"
+	      "  --awake    awake again, or the lid open: the screen's light back up\n"
+	      "  --wait     with --lid and --sleep: if somebody's desktop is still starting, once its locker is there\n"
 	      "  --covered  with --sleep: wait until every screen is locked, 30 seconds at most\n"
 	      "  --status   unlocked, saver, locking or locked\n"
 	      "Settings: ~/.config/g4linux/lock\n", f);
@@ -415,6 +417,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--now") || !strcmp(argv[i], "-l")) mode = M_NOW;
 		else if (!strcmp(argv[i], "--lid")) mode = M_LID;
 		else if (!strcmp(argv[i], "--sleep")) mode = M_SLEEP;
+		else if (!strcmp(argv[i], "--awake")) mode = M_AWAKE;
 		else if (!strcmp(argv[i], "--wait")) patient = true;
 		else if (!strcmp(argv[i], "--covered")) cover = true;
 		else if (!strcmp(argv[i], "--status")) mode = M_STATUS;
@@ -435,7 +438,7 @@ int main(int argc, char **argv)
 	 * that comes early can't end us before we're ready for it. */
 	sigset_t sigs;
 	sigemptyset(&sigs);
-	int list[] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2, SIGRTMIN + 1};
+	int list[] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2, SIGRTMIN + 1, SIGRTMIN + 2};
 	for (unsigned i = 0; i < sizeof list / sizeof *list; i++)
 		sigaddset(&sigs, list[i]);
 	sigprocmask(SIG_BLOCK, &sigs, NULL);
@@ -447,13 +450,13 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		sigprocmask(SIG_UNBLOCK, &sigs, NULL);          /* (it may wait: the Mac shutting down ends it) */
-		int sig = mode == M_NOW ? SIGUSR1 : mode == M_LID ? SIGUSR2 : SIGRTMIN + 1;
+		int sig = mode == M_NOW ? SIGUSR1 : mode == M_LID ? SIGUSR2 : mode == M_AWAKE ? SIGRTMIN + 2 : SIGRTMIN + 1;
 		if (cover && mode == M_SLEEP)
 			return cover_everyone(sig);
-		return signal_lockers(sig, patient && mode != M_NOW);
+		return signal_lockers(sig, patient && mode != M_NOW && mode != M_AWAKE);
 	}
-	if (mode == M_LID || mode == M_SLEEP) {
-		fprintf(stderr, "g4-lock: --lid and --sleep are for root (pbbuttonsd)\n");
+	if (mode == M_LID || mode == M_SLEEP || mode == M_AWAKE) {
+		fprintf(stderr, "g4-lock: --lid, --sleep and --awake are for root (pbbuttonsd)\n");
 		return 2;
 	}
 
@@ -559,8 +562,10 @@ int main(int argc, char **argv)
 			if (s == SIGCHLD) {
 				int status;
 				pid_t pid;
-				while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+				while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+					light_child_exited(pid);
 					lock_child_exited(pid, status);
+				}
 			} else if (s == SIGTERM || s == SIGINT) {
 				if (locked) {
 					say("asked to stop while the screen is locked: staying");
@@ -580,6 +585,9 @@ int main(int argc, char **argv)
 					say("the lid closed: locking");
 					lock_now(false);
 				}
+			} else if (s == SIGRTMIN + 2) {
+				if (mode == M_SESSION)
+					idle_awake();
 			} else if (s == SIGRTMIN + 1) {
 				settings_changed();
 				state_open(settings.require_password < 0);

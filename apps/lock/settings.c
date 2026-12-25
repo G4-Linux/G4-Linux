@@ -9,6 +9,8 @@
  *   saver=aurora            the screen saver: a program in /usr/libexec/g4linux/savers
  *                           (blank: none, the screen goes black)
  *   saver-on-battery=no     run it on battery too (otherwise blank, to save power)
+ *   dim-on-battery=2        on battery, minutes without use before the screen's light goes down to a
+ *                           quarter (light.c; never: 0)
  *   drift.speed=1           a saver's own settings: NAME.SETTING=value (SAVERS.md)
  *
  * Times may say their unit: 30s, 5m, 1h. On the live CD, where the person has no
@@ -96,7 +98,7 @@ void settings_load(void)
 {
 	find_path();
 	settings = (Settings){.display_sleep = 600, .screen_saver = 0, .require_password = live_cd() ? -1 : 0,
-			      .lock_on_lid = false, .saver = "aurora", .saver_on_battery = false};
+			      .lock_on_lid = false, .saver = "aurora", .saver_on_battery = false, .dim_on_battery = 120};
 	struct stat st;
 	existed = stat(path, &st) == 0;
 	seen = existed ? st.st_mtim : (struct timespec){0};
@@ -122,6 +124,8 @@ void settings_load(void)
 			settings.display_sleep = n > 0 ? n : 0;
 		else if (!strcmp(k, "screen-saver") && duration(v, 60, &n))
 			settings.screen_saver = n > 0 ? n : 0;
+		else if (!strcmp(k, "dim-on-battery") && duration(v, 60, &n))
+			settings.dim_on_battery = n > 0 ? n : 0;
 		else if (!strcmp(k, "require-password") && duration(v, 1, &n))
 			settings.require_password = n;
 		else if (!strcmp(k, "lock-on-lid"))

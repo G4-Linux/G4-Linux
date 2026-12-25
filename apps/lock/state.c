@@ -68,6 +68,15 @@ void state_init(void)
 	snprintf(note, sizeof note, "%s/locked%s", dir, display);
 }
 
+/* The path of a note of ours beside it. */
+bool state_path(const char *what, char *out, size_t room)
+{
+	if (!dir[0])
+		return false;
+	snprintf(out, room, "%s/%s", dir, what);
+	return true;
+}
+
 /* The X server's token: made once, kept on its root window until it ends. */
 static bool root_token(char *out, bool make)
 {
