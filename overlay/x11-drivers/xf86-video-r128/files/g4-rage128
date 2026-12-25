@@ -49,6 +49,17 @@ done
 
 root() { [ "$(id -u)" = 0 ] || die "this needs an administrator: sudo g4-rage128 ${1:-}"; }
 
+# The size the monitor asks for, where the Mac starts with a smaller one: G4 Linux's own Monitor section
+# (g4-fb-size), in the file X has it from. The trial's X takes the same.
+sized() { case "$1" in */10-g4-graphics.conf|*/15-g4-screen.conf) grep -q 'g4-fb-size' "$1" ;; *) false ;; esac; }
+monitor() {
+	local f
+	for f in "$ETC"/xorg.conf.d/15-g4-screen.conf "$ETC"/xorg.conf.d/10-g4-graphics.conf; do
+		[ -r "$f" ] && sized "$f" || continue
+		sed -n '/^Section "Monitor"/,/^EndSection/p' "$f" | sed 's/Identifier ".*"/Identifier "Rage 128 trial"/'; return
+	done
+}
+
 can() {
 	[ $cards = 1 ] || die "this Mac has more than one graphics card: the trial is only for a Rage 128 alone"
 	local fb own; fb=$(cat "$SYS/class/graphics/fb0/name" 2>/dev/null)
@@ -57,7 +68,9 @@ can() {
 		*) die "Linux's own driver for this chip (aty128fb) isn't running the screen (${fb:-no screen}). Was the Mac started with Safe graphics?" ;;
 	esac
 	# Somebody's own arrangement of screens is theirs: X would take that, or a mix of the two.
-	own=$(grep -lisE '^[[:space:]]*Section[[:space:]]*"(ServerLayout|Screen)"' "$ETC/xorg.conf" "$ETC"/xorg.conf.d/*.conf | grep -vxF "$LINK" | head -1)
+	# (not G4 Linux's own, which only has the size this Mac's monitor asks for: see monitor)
+	own=$(grep -lisE '^[[:space:]]*Section[[:space:]]*"(ServerLayout|Screen)"' "$ETC/xorg.conf" "$ETC"/xorg.conf.d/*.conf | grep -vxF "$LINK" |
+		while read -r f; do sized "$f" || echo "$f"; done | head -1)
 	[ -z "$own" ] || die "this Mac has its owner's own settings for X ($own): the trial leaves those alone"
 	[ -s "$DRV" ] && [ -x "$CHIP" ] || die "$DRV or $CHIP isn't there"
 	grep -qs "drawing engine doesn't answer" "$DRV" || die "$DRV is without G4 Linux's changes and would crash here: run Software Update first"
@@ -69,7 +82,8 @@ ready() {      # what is written is in /run alone, and one link
 	if [ "$DRV" != /usr/lib/xorg/modules/drivers/r128_drv.so ]; then
 		mkdir -p $RUN/modules/drivers && cp "$DRV" $RUN/modules/drivers/ || die "can't write to $RUN"
 	else rm -rf $RUN/modules; fi
-	say "this Mac: $(tr -d '\0' 2>/dev/null < /proc/device-tree/model), chip $ids, $(cat "$SYS/class/graphics/fb0/name"), $(cat "$SYS/class/graphics/fb0/virtual_size" 2>/dev/null)"
+	local size; size=$(monitor | sed -n 's/.*Modeline "\([0-9x]*\)".*/\1/p' | head -1)
+	say "this Mac: $(tr -d '\0' 2>/dev/null < /proc/device-tree/model), chip $ids, $(cat "$SYS/class/graphics/fb0/name"), $(cat "$SYS/class/graphics/fb0/virtual_size" 2>/dev/null)${size:+, for X $size}"
 }
 
 # X's settings for one driver.
@@ -81,7 +95,12 @@ conf() {
 	# back each time, 850 kB; the processor reads the chip's memory slowly)
 	else printf '\tOption "UseFBDev" "on"\n\tOption "MigrationHeuristic" "smart"\n%s' "${G4_TRIAL_OPTIONS:+	$G4_TRIAL_OPTIONS
 }"; fi
-	printf 'EndSection\nSection "Screen"\n\tIdentifier "Rage 128 trial"\n\tDevice "Rage 128 trial"\n\tDefaultDepth %s\nEndSection\n' "$DEPTH"
+	printf 'EndSection\n'
+	local mon size; mon=$(monitor); size=$(printf '%s' "$mon" | sed -n 's/.*Modeline "\([0-9x]*\)".*/\1/p' | head -1)
+	[ -z "$size" ] || printf '%s\n' "$mon"
+	printf 'Section "Screen"\n\tIdentifier "Rage 128 trial"\n\tDevice "Rage 128 trial"\n\tDefaultDepth %s\n' "$DEPTH"
+	[ -z "$size" ] || printf '\tMonitor "Rage 128 trial"\n\tSubSection "Display"\n\t\tDepth %s\n\t\tModes "%s"\n\tEndSubSection\n' "$DEPTH" "$size"
+	printf 'EndSection\n'
 }
 
 # ---- Measuring, on a second X server ----
@@ -93,7 +112,7 @@ one() {                                  # one DRIVER: the checks and the speeds
 	Xorg :9 vt9 -nolisten tcp -noreset -ac -config "$RUN/$drv.conf" -configdir $RUN/none \
 		-logfile "$RUN/Xorg.$drv.log" > "$RUN/$drv.out" 2>&1 < /dev/null &
 	x=$!; X9=$x
-	( sleep 150; kill -9 $x ) > /dev/null 2>&1 & dog=$!
+	( sleep 400; kill -9 $x ) > /dev/null 2>&1 & dog=$!
 	for i in $(seq 60); do
 		kill -0 $x 2>/dev/null || break
 		[ -S /tmp/.X11-unix/X9 ] && DISPLAY=:9 "$CHIP" pointer 1 1 > /dev/null 2>&1 && { up=1; break; }
@@ -102,6 +121,7 @@ one() {                                  # one DRIVER: the checks and the speeds
 	if [ -n "$up" ]; then
 		export DISPLAY=:9
 		say "== $drv, $DEPTH bits"
+		say "   $(DISPLAY=:9 xdpyinfo 2>/dev/null | sed -n 's/^ *dimensions: *\([0-9x]*\).*/\1/p') points"
 		"$CHIP" check 2>&1 | grep -v '^ok' | sed 's/^/   /' | tee -a $LOG
 		# colour bars: the upper row drawn by the chip, the lower by the processor
 		"$CHIP" show 4 > /dev/null 2>&1
@@ -113,13 +133,13 @@ one() {                                  # one DRIVER: the checks and the speeds
 	kill $dog 2>/dev/null; kill $x 2>/dev/null
 	for i in $(seq 20); do kill -0 $x 2>/dev/null || break; sleep .25; done
 	kill -9 $x 2>/dev/null; wait $x 2>/dev/null; X9=
-	grep -E '\(EE\)|timed out|EXA Accel|VideoRAM|Fatal' "$RUN/Xorg.$drv.log" | grep -vE '\(EE\) error,|config directory|dbus-core' | sed 's/^/   /' | tee -a $LOG
+	grep -E '\(EE\)|timed out|EXA Accel|VideoRAM|Fatal|The kernel.s (screen|driver)' "$RUN/Xorg.$drv.log" | grep -vE '\(EE\) error,|config directory|dbus-core' | sed 's/^/   /' | tee -a $LOG
 	[ -n "$up" ]
 }
 
 measure() {
 	root measure; can; ready
-	echo "Test pictures for about two minutes, then your desktop is back as it was."
+	echo "Test pictures for about two minutes, longer on a large monitor. Then your desktop is back as it was."
 	echo "Please leave the Mac alone until then."
 	BACK=$(tr -dc 0-9 < /sys/class/tty/tty0/active) X9=
 	rm -f $RUN/fbdev.txt $RUN/r128.txt
