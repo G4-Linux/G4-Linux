@@ -6,7 +6,7 @@
   "desktop": 3410,
   "everything": 2110,
   "access": 1021,
-  "speed": 1404,
+  "speed": 1382,
   "quicker": 815,
   "apps": 813,
   "app-browser": 1543,
@@ -30,7 +30,7 @@
   "desktop": 3410,
   "everything": 2110,
   "access": 1021,
-  "speed": 1404,
+  "speed": 1382,
   "quicker": 815,
   "apps": 813,
   "app-browser": 1552,
@@ -55,7 +55,7 @@
    "desktop": 948,
    "everything": 1523,
    "access": 830,
-   "speed": 1564,
+   "speed": 1616,
    "quicker": 819,
    "apps": 385,
    "app-browser": 438,
@@ -151,6 +151,7 @@
    "whose-work-this-stands-on": 422
   },
   "steps": {
+   "update-10": 6018,
    "update-9": 2567,
    "update-8": 2339,
    "update-7": 287,
@@ -273,6 +274,7 @@
   "whose-work-this-stands-on": 239.2188
  },
  "steps": {
+  "update-10": 3543.4063,
   "update-9": 1493.1406,
   "update-8": 1378.4063,
   "update-7": 265.2344,

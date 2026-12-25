@@ -23,6 +23,68 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 10
+
+- Faster: **Browser:** A page's display gets its turn while messages are still waiting: a newspaper's front page shows its contents after 5.6 seconds, not 10.5, a long article after 3.8, not 4.6.
+- Faster: **Browser:** A video's controls are built after the page's first picture: such a page shows its contents after 1 second, not 1.9.
+- Faster: **Browser:** A step of scrolling no longer lays out the page again: a newspaper's front page takes 0.1 seconds a step, not 0.27.
+- Faster: **Browser:** A letter in a long text field is on the screen after 0.05 seconds, not 0.09, in a formatted one after 0.08, not 0.15.
+- Faster: **Start:** The Mac no longer waits twice for random numbers that were on its disk all along: about 8 seconds less.
+- Faster: **Start:** The login screen and the desktop come before the services they don't need: with the step before, the desktop begins after 26 seconds, not 41.
+- Faster: **Secure connections:** The web's most common encryption, AES, is undone with AltiVec: 48 MB a second, not 8.6, and its stronger kind 40, not 8.
+- Faster: **Secure connections:** ChaCha20, which most websites use with a G4, goes through AltiVec as well: 62 MB a second, not 36.
+- Faster: **Programs:** GTK is built without its own developers' checks: Notes, Mail and Text open about a tenth sooner, Files and System Settings a twentieth.
+- Faster: **Programs:** A new window is told at once that it's in front, so none works out its look twice, as 22 of 48 did, for up to 125 thousandths of a second.
+- Faster: **Terminal:** The window comes first and the shell after it: it's there after 0.7 seconds, not 1.3, and a second one after 0.15, not 0.31.
+- Faster: **Terminal:** The greeting keeps the answers that only change with an update: in a second window you can type after 0.6 seconds, not 1.0.
+- Faster: **Terminal:** A letter you type has only its own row drawn again: on the screen after 8 thousandths of a second, not 40.
+- Faster: **Files, Photos:** The small pictures of progressive JPEGs, a kind many websites use, are made about five times as fast.
+- Faster: **Files, Photos:** A large photo's small picture is ready after 0.19 seconds, not 0.30 in Files and 0.35 in Photos, with the next three steps.
+- Faster: **Photos in JPEG:** A look into a table passes several of a large photo's codes at once.
+- Faster: **Photos:** A photo is read in pieces of 64 KB, not 4.
+- Faster: **Files, Photos, Pictures, Videos, Dock:** Small pictures are kept with less compression, which takes a third to half of the time.
+- Faster: **Pictures:** One that's shown smaller than it is goes through AltiVec: three to four times as fast. The Dock's growing icons are drawn that way too.
+- Faster: **PNG pictures:** AltiVec undoes their filters: a photograph is read a fifth faster.
+- Faster: **Contacts:** It no longer makes its list twice when it starts, which counts most with many people. *Seen in an emulated Mac.*
+- New: **Force Quit:** If the menu bar and the Dock ever hang, they're in the list and start again by themselves. *Seen in an emulated Mac.*
+- New: **Help:** For the PowerBooks and iBooks of 2005, a help session can now record how the trackpad sees a finger, and nothing that's typed. *Seen in an emulated Mac.*
+- Fixed: **Browser:** A page you've visited comes from a sleeping hard disk again, not from the network: 5.2 seconds, not 9.7, with 68 photos. The disk's sleep was played.
+- Fixed: **Browser:** Without a network at that moment, such a page didn't come at all. Now it does.
+- Fixed: **Browser:** A page made of frames no longer stops when its script adds rows or columns.
+- Fixed: **Browser:** A page with text in columns whose lines are cut off with "…" no longer stops.
+- Fixed: **Browser:** What's in a table's cell no longer slips out of its row after something in the row has changed.
+- Fixed: **Browser:** A box that a page puts at a fixed place stays there when text appears before it.
+- Fixed: **Browser:** A shadow or blur on text in several columns no longer makes a part of the text disappear.
+- Fixed: **Browser:** On a Mac with two processors, blurred pictures no longer have strips that are one line too high. *Seen in an emulated Mac.*
+- Fixed: **Browser:** A page can be saved as a PDF again, named after its title. *Seen in an emulated Mac.*
+- Fixed: **Printing:** A very long name or subject no longer stops Print to File in Calendar, Contacts, Mail, Notes, Photos, Pictures and Text.
+- Fixed: **Letters:** They keep their edges when only a part of a window is drawn again, in every program. That was still open in update 9.
+- Fixed: **Letters:** The first and the last one of a label keep their coloured edges too.
+- Fixed: **Pictures:** The name under the first small picture stands in its place at once. *Seen in an emulated Mac.*
+- Fixed: **Menu bar and Dock:** Closing a window that doesn't answer a second time no longer makes both disappear for a moment. *Seen in an emulated Mac.*
+- Fixed: **Terminal:** A program in a zoomed window is told the window's true size from the start.
+- Fixed: **Mail:** If the part that shows a letter with pictures has ended, you see the letter's text, not an empty place. *Seen in an emulated Mac.*
+- Fixed: **Today:** The weather comes as soon as the network does. After a start it could stay empty for five minutes. *Seen in an emulated Mac.*
+- Fixed: **Wi-Fi:** If you've turned its service off, the menu bar no longer starts it again.
+- Fixed: **Programs:** After an unlucky moment during the installation, each one started a little slower than it had to. The update finds that and mends it. *Seen in an emulated Mac.*
+- Fixed: **FireWire:** A Mac whose system is on a FireWire disk no longer starts a kernel that can't read it. *Seen in an emulated Mac.*
+- Safer: **Secure connections:** Browser, Calendar, Contacts, Music, Podcasts and others refuse a certificate that was given out for another use, such as signing mail.
+- Safer: **Secure connections:** A server can no longer make a program use more and more memory, and a session is only resumed with the certificate it began with.
+- Safer: **Secure connections:** AES takes the same time whatever the key is, so its time gives nothing away about it.
+- Safer: **Browser:** A page that brings a broken font no longer ends: only the letter is missing. *Seen in an emulated Mac.*
+- Safer: **Printing:** Letters are checked more strictly when something is printed or saved as a PDF. *Seen in an emulated Mac.*
+- Safer: **Memory:** When all of it is used, a web page is closed, not the program with your work in it. The page's place says so. *Seen in an emulated Mac.*
+- Safer: **Firewall:** It's up before the Mac joins a Wi-Fi, not a moment after.
+- Safer: **Lock screen:** A window that opens while the Mac is locked can't be seen any more. Without the effects it could show for an instant.
+- Safer: **Lock screen:** Closing the lid locks the Mac even while you're being logged in, if you've asked for that. *Seen in an emulated Mac.*
+- Safer: **Lock screen:** If the program that shows it ever hangs, the Mac stays locked and the password still opens it.
+
+**What it costs:** the first Terminal window after an update takes a little longer until you can type, because the greeting's answers are asked for anew. Wi-Fi comes about 6 seconds later in a start. In the Browser, a letter in a simple editor without scripts takes 3 to 7 % more of the processor, and a video's controls are complete 0.15 seconds later than before.
+
+**On again:** the Browser's own way of scrolling, which update 9 had switched off, now that no letter loses its tips.
+
+**Still open:** a page that fills a Mac with 512 MB still makes it slow for minutes before it's closed.
+
 ## Update 9
 
 - Faster: **Browser:** Small style sheets that arrive late restyle only what they're about; with the next two steps, a long Wikipedia article loads in 8.9 seconds, not 14.3.
