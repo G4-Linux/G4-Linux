@@ -44,7 +44,9 @@ xsetroot -solid '#3a5a80'
 [ "$3" != comp ] || comp
 "$T/lock/g4-lock" --session > log 2>&1 & L=$!; soon unlocked; sleep 1
 mkfifo in out; "$T/over" look fb/Xvfb_screen0 < in > out & exec 7> in 8< out
-begin; "$T/over" open plain 600000 & sleep 1; look; [ "$h" -gt 0 ] && echo "   (unlocked, it's seen: $h of $n looks)" || { echo "   FAILED: the looker is blind"; fail=1; }
+begin; "$T/over" open plain 600000 &
+for i in $(seq 30); do sleep 1; look; [ "$h" = 0 ] || break; done         # (in a busy VM the compositor can take longer than a second over its first picture)
+[ "$h" -gt 0 ] && echo "   (unlocked, it's seen: $h of $n looks, in second $i)" || { echo "   FAILED: the looker is blind"; tail -5 comp.log 2>/dev/null; fail=1; }
 "$T/lock/g4-lock" --now; soon locked || { echo "   FAILED: not locked"; fail=1; }; begin; sleep 3; seen "the desktop, once it says it's locked"
 if [ "$3" = late ]; then begin; "$T/over" open plain 6000 & o=$!; comp; wait $o; sleep 0.5; seen "a compositor starts, a window open"; fi
 win plain 1500 "an ordinary window"; win above 1500 "one that stays above"; win menu 1500 "a menu"; win raise 1500 "one that raises itself all the time"
