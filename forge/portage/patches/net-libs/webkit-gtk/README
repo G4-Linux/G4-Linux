@@ -197,6 +197,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0200         from WebKit's main (defc6ff688dd and 428fd736695d, August 2026): the margin of a block inside an inline box was
              counted twice or lost when only a part of the page was laid out again. 2.52 does that without our patches
              too, but the less is laid out, the more it shows: 0197 to 0199 shouldn't go without this one.
+0201         ours: a box in which only the height was changed by script, as editors do for each letter to fit their box to
+             the text, is painted only where it grew or shrank.
 0203         ours: 0047's ring also for pages wider than the window, with a scrollbar at the bottom.
 0204         ours: 0046's choice of pieces is on, and a piece looks 8 pixels around itself for letters that hang out of their
              boxes. Needs cairo-1.18.4-r2, which draws a cut line of text as the whole one is drawn. With both, what a step

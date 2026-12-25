@@ -1,0 +1,90 @@
+A box whose height alone is changed isn't painted again as a whole (G4 Linux).
+Editors on web pages fit their box to the text at every key: the script takes the box's min-height (or
+a textarea's height) away, asks how tall the text is and sets it again. The box ends as it was, but any
+change of a style that needs layout marks the box itself, and a marked box is painted as a whole after
+layout (LayoutRepainter::repaintAfterLayout; for one with a layer, setLayerNeedsFullRepaint as well). So
+each letter painted the whole editor, sent it to the window and had it drawn there: 366,800 pixels
+instead of 18,400 on a page with 200 lines of text.
+Now such a box is marked as if a child had changed. It's laid out in the same way, and only what it gains
+or loses is painted, by the rules for a box that grows with its text (borders, shadows, round corners and
+backgrounds that depend on the size included). Only for a plain block among blocks, in horizontal writing,
+where nothing but height, min-height and max-height is different; every other box goes the old way.
+Two of those rules were missing, for boxes that grow with their text as well. The dots and dashes of a border or
+an outline are spread along the whole length of a side, so they move when the box grows, and the old ones were
+left on the screen. And a box that's turned or scaled is so about a point that depends on its size, so all of
+it moves a little. Such boxes are painted as a whole now when their size changes.
+WebKit's main branch still paints all of it (looked at in December 2026).
+
+--- a/Source/WebCore/rendering/RenderElement.cpp
++++ b/Source/WebCore/rendering/RenderElement.cpp
+@@ -1269,9 +1269,44 @@
+     setOutOfFlowChildNeedsStaticPositionLayoutBit(false);
+ }
+ 
++// G4 Linux: whether nothing but a plain block's height, min-height or max-height is another now. Boxes whose size
++// matters to more than the blocks below them (in a line, a table, columns, a flexible box or a grid, floating or
++// positioned ones), and the page's own, aren't meant: they're laid out and painted as before.
++static bool onlyHeightOfPlainBlockChanged(const RenderElement& renderer, const RenderStyle& oldStyle)
++{
++    auto& style = renderer.style();
++    if (oldStyle.height() == style.height() && oldStyle.minHeight() == style.minHeight() && oldStyle.maxHeight() == style.maxHeight())
++        return false;
++
++    CheckedPtr block = dynamicDowncast<RenderBlockFlow>(renderer);
++    if (!block || !block->everHadLayout() || block->selfNeedsLayout() || !is<RenderBlockFlow>(block->parent()))
++        return false;
++    if (block->isInline() || block->isFloatingOrOutOfFlowPositioned() || block->isRenderTableCell() || block->isRenderTextControlSingleLine() || block->isFieldset())
++        return false;
++    if (block->multiColumnFlow() || block->isRenderFragmentedFlow() || block->isRenderMultiColumnSet() || block->fragmentedFlowState() != RenderObject::FragmentedFlowState::NotInsideFlow)
++        return false;
++    if (block->isDocumentElementRenderer() || is<HTMLBodyElement>(block->element()))
++        return false;
++    if (!style.writingMode().isHorizontal() || !block->parent()->writingMode().isHorizontal())
++        return false;
++
++    auto oldStyleWithNewHeight = RenderStyle::clone(oldStyle);
++    oldStyleWithNewHeight.setHeight(Style::PreferredSize { style.height() });
++    oldStyleWithNewHeight.setMinHeight(Style::MinimumSize { style.minHeight() });
++    oldStyleWithNewHeight.setMaxHeight(Style::MaximumSize { style.maxHeight() });
++    return Style::difference(oldStyleWithNewHeight, style) == Style::Difference { };
++}
++
+ void RenderElement::setNeedsLayoutForStyleDifference(Style::Difference diff, const RenderStyle* oldStyle)
+ {
+-    if (diff == Style::DifferenceResult::Layout)
++    if (diff == Style::DifferenceResult::Layout && oldStyle && onlyHeightOfPlainBlockChanged(*this, *oldStyle)) {
++        // Laid out as if a child had changed: then only what the box gains or loses is painted, not all of it.
++        // (Not setChildNeedsLayout(): it does nothing if a child has changed as well, and the boxes around may
++        // not know of that when this one is a layout boundary. They must, as its height may change.)
++        setNormalChildNeedsLayoutBit(true);
++        scheduleLayout(CheckedPtr { markContainingBlocksForLayout() }.get());
++        setNeedsPreferredWidthsUpdate();
++    } else if (diff == Style::DifferenceResult::Layout)
+         setNeedsLayoutAndPreferredWidthsUpdate();
+     else if (diff == Style::DifferenceResult::LayoutOutOfFlowMovementOnly)
+         setNeedsOutOfFlowMovementLayout(oldStyle);
+@@ -1423,6 +1458,24 @@
+                 return true;
+         }
+ 
++        // G4 Linux: a box is turned or scaled about a point that depends on its size, so all of it moves a little.
++        if (hasLayer()) {
++            if (auto* transform = downcast<RenderLayerModelObject>(*this).layer()->transform(); transform && !transform->isIdentityOrTranslation())
++                return true;
++        }
++
++        // G4 Linux: dots and dashes are spread along the whole length of a side, so all of them move when the box gets longer.
++        auto hasDotsOrDashes = [](BorderStyle side) {
++            return side == BorderStyle::Dotted || side == BorderStyle::Dashed;
++        };
++        auto& outlineStyle = outlineStyleForRepaint();
++        if (outlineStyle.outlineStyle() == OutlineStyle::Dotted || outlineStyle.outlineStyle() == OutlineStyle::Dashed)
++            return true;
++        if (oldOutlineBounds.height() != newOutlineBounds.height() && (hasDotsOrDashes(style().borderLeftStyle()) || hasDotsOrDashes(style().borderRightStyle())))
++            return true;
++        if (oldOutlineBounds.width() != newOutlineBounds.width() && (hasDotsOrDashes(style().borderTopStyle()) || hasDotsOrDashes(style().borderBottomStyle())))
++            return true;
++
+         // If we don't have a background/border/mask, then nothing to do.
+         if (!hasVisibleBoxDecorations())
+             return false;
