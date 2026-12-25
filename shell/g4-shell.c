@@ -5435,6 +5435,7 @@ static GtkWidget *panel(const char *role)
 #include "launchpad.h"
 #include "stacks.h"
 #include "badges.h"
+#include "keepawake.h"
 #include "hotcorners.h"
 #include "globalmenu.h"
 #include "controlclick.h"
@@ -6127,6 +6128,7 @@ static void make_dock(void)
 	g_signal_connect(dock, "button-release-event", G_CALLBACK(on_dock_release), NULL);
 	stacks_accept_drops();
 	badges_start();                   /* counts on the icons (badges.h) */
+	keepawake_start();                /* the screen stays on during a film (keepawake.h) */
 	launchpad_warm_later();           /* Launchpad's pictures made ahead, once (launchpad.h) */
 
 }
