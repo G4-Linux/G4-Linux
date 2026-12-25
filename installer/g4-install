@@ -571,16 +571,44 @@ new_part() {
 		$1 ~ /^[0-9]+$/ && $6 == name && !($2 in old) { c++; num = $1 }
 		END { if (c == 1) print num }'
 }
+# What's open on the disk is closed before it's erased: a volume looked at in Files, an older Linux's swap space. The
+# kernel lets nobody write a partition map over partitions in use. What can't be closed is named, and nothing is changed.
+let_go() {   # let_go DEVICE...: these, and what's on them
+	local dev on p swap busy=""
+	while read -r dev; do
+		while read -r swap _; do
+			[ "$(readlink -f "$swap")" = "$(readlink -f "$dev")" ] || continue
+			swapoff "$swap" >&3 2>&1 && note "swap space on $dev: no longer used" || busy="$busy $dev"
+		done < <(sed 1d /proc/swaps)
+		if on=$(findmnt -no TARGET --source "$dev" 2>/dev/null) && [ -n "$on" ]; then
+			umount -A "$dev" >&3 2>&1 || { sleep 2; umount -A "$dev" >&3 2>&1; } || { busy="$busy $dev"; continue; }
+			note "closed: $dev (it was open at ${on//$'\n'/, })"
+		fi
+		# (A program with a view of its own of the disks can keep it open as well, and only its end lets go: it's named.)
+		on=$(lsblk -dnro MAJ:MIN "$dev" 2>/dev/null) && [ -n "$on" ] || continue
+		p=$(grep -l " $on " /proc/[0-9]*/mountinfo 2>/dev/null | head -n 1 | cut -d/ -f3)
+		[ -z "$p" ] || busy="$busy $dev, by $(cat "/proc/$p/comm" 2>/dev/null)"
+	done < <(lsblk -nrpo PATH "$@" 2>/dev/null | sort -u)
+	[ -z "$busy" ] || fail "Something is still using this disk (${busy# }), so nothing was changed. Close the windows that show it, or start the Mac from the disc again, then install."
+}
+# The devices this installation writes over: the whole disk, or only the partitions chosen by hand.
+to_let_go() { case "$LAYOUT" in erase) let_go "$DISK" ;; manual) let_go "$BOOTPART" "$ROOTPART" ${HOMEPART:+"$HOMEPART"} ;; esac; }
 partition() {
 	local start end n m h="" before="" split
 	# Kept open until the installer ends: a disk that's open keeps its name even if it's
 	# unplugged, so no other can take it between a check and what is written after it.
 	exec {DISK_OPEN}<"$DISK" || fail "Could not open $DISK."
 	same_disk
+	to_let_go   # (once more: the check of the disc takes minutes)
 	case "$LAYOUT" in
 		erase)
-			wipefs -aq "$DISK" >&3 2>&1
-			parted -s "$DISK" mklabel mac >&3 2>&1 || fail "Could not write a partition map on $DISK."
+			# (udev looks at a disk that was just written to or closed, and for that moment it's in use: again, then.)
+			for n in 1 2 3 4 5; do
+				udevadm settle -t 20 2>/dev/null; wipefs -aq "$DISK" >&3 2>&1; udevadm settle -t 20 2>/dev/null
+				parted -s "$DISK" mklabel mac >&3 2>&1 && break
+				[ "$n" -lt 5 ] || fail "Could not write a partition map on $DISK."
+				note "the disk is still in use: try $n"; sleep 2
+			done
 			start=1; end=$(( $(mib "$DISK") - 1 )) ;;
 		free)
 			read -r start end <<<"$(free_space "$DISK")"
@@ -982,6 +1010,7 @@ finish() {
 }
 
 install_all() {
+	same_disk; to_let_go
 	check_disc
 	progress 2 "Partitioning $DISK"; partition
 	progress 6 "Formatting"; format
