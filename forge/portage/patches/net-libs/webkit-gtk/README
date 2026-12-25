@@ -208,6 +208,9 @@ Tools: overlay/.shchk/jsperf (not published).
              WEBKIT_PAINT_BOUNDS=1 turns it off.
 0205         ours: no grey pixel and no dark spot at the top left of the page (a corner of scrollbars that isn't there; a
              filter's shadow or blur of something out of view).
+0206         from WebKit's main (3a2cd4ea9ef8, November 2026): a set of frames that got more rows or columns from a script
+             ended the page's process.
+0207         from WebKit's main (f7131818ac47, January 2026): lines cut off with "..." in columns ended the page's process.
 
 Styles, tested
 --------------

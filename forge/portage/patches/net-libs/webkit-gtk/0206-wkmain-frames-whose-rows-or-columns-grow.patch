@@ -1,0 +1,19 @@
+A set of frames that a script gives more rows or columns no longer ends the page's process (from WebKit).
+From: Ahmad Saleem, 8 November 2026, reviewed by Alan Baradlay: WebKit's change 3a2cd4ea9ef8, "RenderFrameSet::edgeInfo() crashes when
+rows/cols attributes grow before relayout", https://bugs.webkit.org/show_bug.cgi?id=326156.
+The number of rows and columns was taken from the element, but the lists that are asked with it have the size of the last layout.
+Asked between the two, WebKit's own check of the bounds ended the process. As WebKit has it. WebKit's test isn't in the patch.
+
+--- a/Source/WebCore/rendering/RenderFrameSet.cpp
++++ b/Source/WebCore/rendering/RenderFrameSet.cpp
+@@ -416,8 +416,8 @@ FrameEdgeInfo RenderFrameSet::edgeInfo() const
+ {
+     FrameEdgeInfo result(frameSetElement().noResize(), true);
+     
+-    int rows = frameSetElement().totalRows();
+-    int cols = frameSetElement().totalCols();
++    size_t rows = m_rows.m_sizes.size();
++    size_t cols = m_cols.m_sizes.size();
+     if (rows && cols) {
+         result.setPreventResize(LeftFrameEdge, m_cols.m_preventResize[0]);
+         result.setAllowBorder(LeftFrameEdge, m_cols.m_allowBorder[0]);

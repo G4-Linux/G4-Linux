@@ -1,0 +1,21 @@
+Lines cut off with "..." in columns no longer end the page's process (from WebKit).
+From: Alan Baradlay, 21 January 2026, reviewed by Antti Koivisto: WebKit's change f7131818ac47, "[IFC] Crash in Content::setLineEllipsis on
+paginated content", https://bugs.webkit.org/show_bug.cgi?id=305863.
+Text in columns is laid out several times over, and the second time an earlier line can get its dots after a later one. The list was
+then to "grow" to a smaller size, which WebKit's own check answers by ending the process. As WebKit has it, without its test.
+
+--- a/Source/WebCore/layout/formattingContexts/inline/display/InlineDisplayContent.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/display/InlineDisplayContent.cpp
+@@ -91,7 +91,11 @@ void Content::setLineEllipsis(size_t lineIndex, Line::Ellipsis&& ellipsis)
+     if (!lineEllipses)
+         lineEllipses = makeUnique<LineEllipses>();
+ 
+-    lineEllipses->grow(lineIndex + 1);
++    if (lineEllipses->size() <= lineIndex)
++        lineEllipses->grow(lineIndex + 1);
++    else
++        ASSERT(lineEllipses->at(lineIndex));
++
+     lineEllipses->at(lineIndex) = WTF::move(ellipsis);
+ }
+ 
