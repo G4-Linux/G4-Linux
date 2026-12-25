@@ -35,6 +35,12 @@ ok "a Mac gets its services" "$(cd "$D/etc/runlevels/default" && echo *)" "avahi
 rm "$D/etc/runlevels/default/cupsd"; touch "$D/etc/init.d/cronie"; update
 ok "one the owner took out stays out, a new one comes" "$(cd "$D/etc/runlevels/default" && echo *)" "avahi-daemon cronie nftables"
 
+# The firewall comes before Wi-Fi, by one line in nftables' settings; an order of the owner's own stays.
+new order; printf 'SAVE_ON_STOP="yes"\n' > "$D/etc/conf.d/nftables"; update; update
+ok "the firewall's settings, after two updates" "$(cat "$D/etc/conf.d/nftables")" "$(printf 'SAVE_ON_STOP="no"\nrc_before="iwd"   # G4 Linux')"
+printf 'SAVE_ON_STOP="no"\nrc_before="net iwd"\n' > "$D/etc/conf.d/nftables"; update
+ok "an order of the owner's own stays" "$(grep -c rc_before "$D/etc/conf.d/nftables") $(tail -n 1 "$D/etc/conf.d/nftables")" '1 rc_before="net iwd"'
+
 new plain; echo 'iwd_args=""' > "$D/etc/conf.d/iwd"; echo "obj /etc/conf.d/iwd $(md5sum < "$D/etc/conf.d/iwd" | cut -d' ' -f1) 1" > "$D/var/db/pkg/net-wireless/iwd-3/CONTENTS"
 update; ok "a package's plain file is replaced by ours" "$(same)" 11
 new older; mkdir -p "$D/var/lib/nftables"

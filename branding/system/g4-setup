@@ -347,8 +347,12 @@ settings() {
 		if [ -x "$R/usr/sbin/g4-dm" ] || [ ! -x "$R/usr/bin/wdm" ]; then dm=g4-dm; else dm=wdm; fi
 		sed -i "s/^DISPLAYMANAGER=.*/DISPLAYMANAGER=\"$dm\"/" "$R/etc/conf.d/display-manager"
 	fi
-	[ -f "$R/etc/conf.d/nftables" ] &&
+	if [ -f "$R/etc/conf.d/nftables" ]; then
 		sed -i 's/^SAVE_ON_STOP=.*/SAVE_ON_STOP="no"/' "$R/etc/conf.d/nftables"
+		# The firewall before Wi-Fi too, not only before the network's addresses (dhcpcd): the kernel gives a
+		# joined Wi-Fi IPv6 addresses by itself. An order of the owner's own stays.
+		grep -q '^[[:space:]]*rc_before=' "$R/etc/conf.d/nftables" || echo 'rc_before="iwd"   # G4 Linux' >> "$R/etc/conf.d/nftables"
+	fi
 
 	# ---- The disk ----
 	put system/60-g4-disk.rules /etc/udev/rules.d/60-g4-disk.rules
