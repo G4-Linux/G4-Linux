@@ -1,0 +1,118 @@
+The disk cache waits for a hard disk that has to spin up, and never without a limit.
+G4 Linux, December 2026; WebKit's main branch of 25 December 2026 has nothing like it.
+The cache's reads were given up when none had begun for 1.5 s and some were still out. A hard disk at rest answers
+nobody for some seconds, and then everything that a page asked for in that time was fetched again although it's in the
+cache. After sleep the network may not be there yet either.
+Now they're given up when none has answered for 8 s: longer than a disk needs to spin up, and once for all of them. A
+disk with much to do still answers every now and then, so it's waited for; before, that was so too as long as each
+answer let another read begin.
+Reads that were given up count as under way until the disk answers. With six of them out, all later ones waited behind
+them without any limit. Now those go to the network at once, until the first of the six is back.
+The cost: a disk that answers nothing for 1.5 to 8 s is waited for now, also when the network would have been faster.
+With a disk that never answers again, a page takes some 5 s more, once.
+Measured on a PowerBook6,2 (1 GHz): a page with 76 pictures visited again, from a server in the house held to 2 MB/s and
+40 ms for each request; two visits each, before and after:
+  the disk awake                         1.31 s and 1.31 s (from the disk itself, file cache emptied: 1.71 and 1.47)
+  no answer from the disk for 4 s        9.73 s and 5.21 s; 69 files fetched again, and none
+  the same, no network for the first 5 s no page within 45 s, and 5.24 s
+  a disk that never answers              9.63 s and 14.66 s; 8 pictures the page asks for later never came, and all do
+The disk at rest was played, by a library that holds back the cache's reads: no real disk's spin-up was measured.
+
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
+@@ -855,6 +855,18 @@
+     });
+ }
+ 
++// If the disk doesn't answer at all for this long we rather go to network. It has to be longer than a hard disk at rest needs
++// until it turns: fetching everything again takes longer than that, and a computer that has just woken up may not have a network yet.
++static constexpr Seconds readTimeout { 8_s };
++
++void Storage::restartReadOperationTimeout()
++{
++    ASSERT(RunLoop::isMain());
++
++    if (m_readOperationTimeoutTimer.isActive())
++        m_readOperationTimeoutTimer.startOneShot(readTimeout);
++}
++
+ void Storage::dispatchReadOperation(std::unique_ptr<ReadOperation> readOperationPtr)
+ {
+     ASSERT(RunLoop::isMain());
+@@ -873,11 +885,8 @@
+     ++m_readOperationDispatchCount;
+ 
+     // Avoid randomness during testing.
+-    if (m_mode != Mode::AvoidRandomness) {
+-        // I/O pressure may make disk operations slow. If they start taking very long time we rather go to network.
+-        const Seconds readTimeout = 1500_ms;
++    if (m_mode != Mode::AvoidRandomness && !m_readOperationTimeoutTimer.isActive())
+         m_readOperationTimeoutTimer.startOneShot(readTimeout);
+-    }
+ 
+     ioQueue().dispatch([this, protectedThis = Ref { *this }, identifier, recordPath = crossThreadCopy(WTF::move(recordPath)), blobPath = crossThreadCopy(WTF::move(blobPath))]() mutable {
+         readRecordFromData(identifier, MonotonicTime::now(), FileSystem::readEntireFile(recordPath));
+@@ -896,6 +905,7 @@
+         auto* readOperation = m_activeReadOperations.get(identifier);
+         RELEASE_ASSERT(readOperation);
+ 
++        restartReadOperationTimeout();
+         readOperation->finishReadRecord(WTF::move(record), recordIOStartTime, recordIOEndTime);
+         if (readOperation->canFinish())
+             finishReadOperation(identifier);
+@@ -914,6 +924,7 @@
+         auto* readOperation = m_activeReadOperations.get(identifier);
+         RELEASE_ASSERT(readOperation);
+ 
++        restartReadOperationTimeout();
+         readOperation->finishReadBlob(WTF::move(blob), blobIOStartTime, blobIOEndTime);
+         if (readOperation->canFinish())
+             finishReadOperation(identifier);
+@@ -926,6 +937,7 @@
+ 
+     auto readOperation = m_activeReadOperations.take(identifier);
+     RELEASE_ASSERT(readOperation);
++    m_didCancelReadOperations = false;
+ 
+     bool success = readOperation->finish();
+     if (success)
+@@ -945,6 +957,8 @@
+ {
+     ASSERT(RunLoop::isMain());
+ 
++    m_didCancelReadOperations = true;
++
+     for (auto& readOperation : m_activeReadOperations.values())
+         readOperation->cancel();
+ 
+@@ -1089,6 +1103,12 @@
+ 
+     if (retrieveFromMemory(m_activeWriteOperations.values(), key, completionHandler))
+         return;
++
++    // The canceled reads stay active until the disk answers. Nobody gets an answer before them, so don't wait behind them.
++    if (m_didCancelReadOperations) {
++        completionHandler({ }, { });
++        return;
++    }
+ 
+     auto readOperation = makeUnique<ReadOperation>(key, priority, WTF::move(completionHandler));
+     readOperation->updateForStart(m_readOperationDispatchCount);
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.h
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.h
+@@ -160,6 +160,7 @@
+     void dispatchPendingReadOperations();
+     void finishReadOperation(Storage::ReadOperationIdentifier);
+     void cancelAllReadOperations();
++    void restartReadOperationTimeout();
+ 
+     class WriteOperation;
+     void dispatchWriteOperation(std::unique_ptr<WriteOperation>);
+@@ -218,6 +219,7 @@
+     PriorityQueue<std::unique_ptr<ReadOperation>, &isHigherPriority> m_pendingReadOperations;
+     HashMap<ReadOperationIdentifier, std::unique_ptr<ReadOperation>> m_activeReadOperations;
+     WebCore::Timer m_readOperationTimeoutTimer;
++    bool m_didCancelReadOperations { false };
+ 
+     Lock m_activitiesLock;
+     HashCountedSet<WriteOperationIdentifier> m_writeOperationActivities WTF_GUARDED_BY_LOCK(m_activitiesLock);

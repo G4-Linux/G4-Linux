@@ -221,6 +221,8 @@ Tools: overlay/.shchk/jsperf (not published).
              80.9 -> 23.9 instructions a byte; the same hashes, SHA1.h unchanged.
 0212         ours: an element with a filter that runs over several columns shows the pieces in all of them, with the filter.
              They were missing, or came without it, depending on what else had to be painted.
+0213         ours: the disk cache gives up its reads only when the disk has answered none of them for 8 s, no longer when none
+             had begun for 1.5 s: a hard disk at rest needs some seconds to turn, and a page's files were all fetched again.
 
 Styles, tested
 --------------
