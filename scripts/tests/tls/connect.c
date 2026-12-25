@@ -4,6 +4,7 @@
  *   connect -n COUNT ADDRESS PORT NAME       that often one after the other: how many of the sessions were resumed
  *   connect -g ADDRESS PORT NAME             and gets what's there: how much, and its SHA-256
  *   connect -a FILE ...                      with the authorities in FILE instead of the system's
+ *   connect -m TEXT ...                      and says whether a file with TEXT in its name is mapped at the end
  * "accepted" or "refused:" with GIO's reasons; ends with 0 for accepted, 1 for refused, 2 if there was no connection. */
 #include <gio/gio.h>
 #include <stdlib.h>
@@ -41,6 +42,16 @@ static gboolean say(GIOStream *s, const char *line, const char *wanted, GError *
 	}
 }
 
+static const char *mapped;
+
+static void say_mapped(void)
+{
+	char *s = NULL;
+	if (g_file_get_contents("/proc/self/maps", &s, NULL, NULL))
+		g_print("%s %s\n", mapped, strstr(s, mapped) ? "in use" : "not opened");
+	g_free(s);
+}
+
 int main(int argc, char **argv)
 {
 	static const char *const names[] = { "unknown authority", "other name", "not yet valid", "expired", "revoked", "insecure", "not good for this" };
@@ -53,6 +64,12 @@ int main(int argc, char **argv)
 			g_print("%s: %s\n", argv[2], e->message);
 			return 2;
 		}
+		argv += 2;
+		argc -= 2;
+	}
+	if (argc > 2 && !strcmp(argv[1], "-m")) {
+		mapped = argv[2];
+		atexit(say_mapped);
 		argv += 2;
 		argc -= 2;
 	}

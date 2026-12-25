@@ -23,6 +23,10 @@ Each of the many other projects is named with its licence in the App Store.
 
 The lists are EasyList and EasyPrivacy, by [the EasyList authors](https://easylist.to/).
 
+## Certificates for websites
+
+Some websites leave out a certificate that shows who signed theirs. The ones that Browser fills in are from the [Common CA Database (CCADB)](https://www.ccadb.org), as Mozilla lists them, under the [Community Data License Agreement, Permissive, version 2.0](https://cdla.dev/permissive-2-0/).
+
 ## Weather, music and podcasts
 
 - The forecast is from MET Norway.

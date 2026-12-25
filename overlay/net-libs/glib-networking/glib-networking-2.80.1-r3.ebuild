@@ -4,12 +4,14 @@
 # G4 Linux revision of Gentoo's glib-networking-2.80.1, with
 # - four security fixes from 2.90.1 (CVE-2026-103963, CVE-2026-113622, CVE-2026-113623 and
 #   CVE-2026-113624) and three small ones that they build on, each as upstream published it: files/;
-# - G4 Linux's patch (forge/portage/patches/net-libs/glib-networking), which reads the system's
-#   certificates once instead of twice for a program's first encrypted connection.
+# - G4 Linux's two patches (forge/portage/patches/net-libs/glib-networking): the system's
+#   certificates are read once instead of twice for a program's first encrypted connection, and
+#   an authority's certificate that a server left out is found in g4linux/certificates.
 # Gentoo has the fixes in 2.90.1, for testing only so far. A new version of Gentoo's comes before
 # this ebuild, but a new revision of 2.80.1 does not, for this repository's priority is the higher
 # one: so ours is compared with Gentoo's at every update, and a fix goes into the next revision here.
-# Drop this ebuild when 2.90.1 or later is taken; the patch for the certificates goes into that too.
+# Drop this ebuild when 2.90.1 or later is taken; both patches go into that too, and the dependency
+# on g4linux/certificates.
 
 EAPI=8
 
@@ -29,7 +31,7 @@ RDEPEND="
 	>=dev-libs/glib-2.73.3:2[${MULTILIB_USEDEP}]
 	libproxy? ( >=net-libs/libproxy-0.4.16[${MULTILIB_USEDEP}] )
 	>=net-libs/gnutls-3.7.4:=[${MULTILIB_USEDEP}]
-	ssl? ( app-misc/ca-certificates )
+	ssl? ( app-misc/ca-certificates g4linux/certificates )
 	gnome? ( gnome-base/gsettings-desktop-schemas )
 "
 DEPEND="${RDEPEND}
