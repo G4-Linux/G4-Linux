@@ -9,4 +9,5 @@ dev-libs/libunistring bind-own-functions.conf
 net-libs/gnutls bind-own-functions.conf gnutls-replaceable.conf
 dev-libs/libxml2 bind-own-functions.conf
 x11-libs/libX11 bind-own-functions.conf
+media-libs/libepoxy bind-own-names.conf
 x11-libs/gtk+:3 no-cast-checks.conf

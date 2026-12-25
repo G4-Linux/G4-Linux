@@ -12,6 +12,7 @@ games-emulation/openmsx | - | - | 20.0-r2 | 20.0 draws only with OpenGL 2.1, whi
 games-fps/freedoom-data | 0.13.0 | de6b600a125d4a0a |  | nothing in it that ours lacks
 games-puzzle/gnome-sudoku | - | - | 50.4 51.0.1 | from 45 on it needs GTK 4
 media-libs/freetype | 2.15.0 | 0041ac8ea326e110 |  | nothing in it that ours lacks
+media-libs/libepoxy | 1.5.10-r3 | b97a7bc57d31082c |  | nothing in it that ours lacks
 media-libs/libpng | 1.6.59-r1 | 10d467010f36276c |  | nothing in it that ours lacks
 media-libs/libwebp | 1.6.0 | ff672d6c04c66336 |  | nothing in it that ours lacks
 media-libs/mesa | 26.2.7 | 80c9b31d8c45e243 | 26.2.8 26.3.1 26.3.2 again:2027-01-08 | 26.2.8 was read on 26 December 2026: nothing in it that one of our cards would show, and its two confidential reports are about others; it comes once Gentoo has it as stable for ppc, after scripts/tests/radeon-commands.sh has compared what both hand to a Radeon; its fix for glClearTexImage on a GeForce FX goes along the next time our Mesa changes; 26.3 when it's no longer new
