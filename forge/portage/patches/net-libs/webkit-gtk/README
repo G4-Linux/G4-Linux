@@ -244,6 +244,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0220         from WebKit's main (7eace684cc1f): text with and without kerning shared the widths kept for a word.
 0221         ours: the widths of words with letter or word spacing are kept too, for each spacing by itself, 6,144 at most for all
              fonts together. They were shaped anew for every measuring. WEBKIT_DISABLE_WIDTHS_WITH_SPACING=1 turns it off.
+0222         ours: with WEBKIT_DISABLE_DMABUF_RENDERER=1 the graphics device isn't looked up for every page, which loaded the OpenGL
+             driver and its LLVM only to find a name that nobody uses then.
 
 Styles, tested
 --------------
