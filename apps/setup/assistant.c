@@ -27,7 +27,7 @@
  * Tests: G4_SETUP_DRY=1 changes nothing (what it would run goes to standard error);
  * G4_SETUP_ROOT and G4_SETUP_DATA put the system's files elsewhere; G4_IWD_BUS=session
  * talks to a stand-in iwd; --page ID opens at a page; G4_SETUP_SAY_PAGE=1 names each page
- * on standard error as it's shown.
+ * on standard error as it's shown, and says what the Wi-Fi page shows.
  */
 #define _GNU_SOURCE
 #include "setup-ui.h"
@@ -603,11 +603,12 @@ static void wifi_scan(void)
 {
 	GDBusConnection *c = iwd_bus();
 	if (c && station)
-		g_dbus_connection_call(c, IWD, station, "net.connman.iwd.Station", "Scan", NULL, NULL, G_DBUS_CALL_FLAGS_NONE,
+		g_dbus_connection_call(c, IWD, station, "net.connman.iwd.Station", "Scan", NULL, NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START,
 				       5000, NULL, NULL, NULL);
 }
 
-/* The networks in reach, strongest first. */
+/* The networks in reach, strongest first. (Looking mustn't start iwd: D-Bus would, at a first login ahead of
+ * its own service and the firewall, and again every four seconds where it can't run.) */
 static void wifi_read(void)
 {
 	g_clear_pointer(&nets, g_ptr_array_unref);
@@ -616,7 +617,7 @@ static void wifi_read(void)
 	if (!c)
 		return;
 	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
-							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, NULL);
 	if (!objs)
 		return;
 	g_autoptr(GVariant) dict = g_variant_get_child_value(objs, 0);
@@ -634,7 +635,7 @@ static void wifi_read(void)
 	if (!station)
 		return;
 	g_autoptr(GVariant) ordered = g_dbus_connection_call_sync(c, IWD, station, "net.connman.iwd.Station", "GetOrderedNetworks",
-								  NULL, G_VARIANT_TYPE("(a(on))"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+								  NULL, G_VARIANT_TYPE("(a(on))"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, NULL);
 	if (!ordered)
 		return;
 	g_autoptr(GVariant) list = g_variant_get_child_value(ordered, 0);
@@ -723,6 +724,28 @@ static void wifi_pw_update(void)
 	gtk_widget_set_sensitive(wifi_join, !joining);
 }
 
+/* At a first login iwd may still be on its way: its service begins once the desktop is there. So for half a minute,
+ * and only with a card for it, "none found" would be too early. When it has started, it has 6 seconds to show one. */
+static gboolean wifi_may_come(void)
+{
+	static gint64 since, started;
+	gint64 now = g_get_monotonic_time();
+	if (!since)
+		since = now;
+	g_autofree char *service = sui_sys("/run/openrc/started/iwd"), *net = sui_sys("/sys/class/net");
+	if (!started && g_file_test(service, G_FILE_TEST_EXISTS))
+		started = now;
+	if (now - since > 30 * G_USEC_PER_SEC || (started && now - started > 6 * G_USEC_PER_SEC))
+		return FALSE;
+	g_autoptr(GDir) d = g_dir_open(net, 0, NULL);
+	for (const char *n; d && (n = g_dir_read_name(d));) {
+		g_autofree char *phy = g_build_filename(net, n, "phy80211", NULL);
+		if (g_file_test(phy, G_FILE_TEST_EXISTS))
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static void wifi_fill(void)
 {
 	g_autofree char *keep = NULL;
@@ -736,9 +759,13 @@ static void wifi_fill(void)
 	if (!have) {
 		/* The Titaniums' AirPort card is the original one (802.11b, Lucent): it has had no
 		 * Linux driver for years, and could only use WEP, which anyone nearby can break. */
-		gboolean titanium = g_str_has_prefix(sui_machine()->model, "PowerBook3,");
-		gtk_label_set_text(GTK_LABEL(wifi_none), online()
+		gboolean titanium = g_str_has_prefix(sui_machine()->model, "PowerBook3,"), cable = online();
+		gboolean wait = !cable && wifi_may_come();
+		if (g_getenv("G4_SETUP_SAY_PAGE"))
+			g_printerr("wifi: %s\n", cable ? "cable" : wait ? "looking" : "none");
+		gtk_label_set_text(GTK_LABEL(wifi_none), cable
 			? _("This Mac is connected by Ethernet. You can join Wi-Fi later from the menu bar.")
+			: wait ? _("Looking for networks…")
 			: titanium
 			? _("This PowerBook's AirPort card is the first kind, which can't join today's networks safely. Connect an "
 			  "Ethernet cable now, or plug in a USB Wi-Fi adapter (Help lists ones that work), then join from the menu bar.")
@@ -746,6 +773,8 @@ static void wifi_fill(void)
 			  "work), or join a network later from the menu bar."));
 		return;
 	}
+	if (g_getenv("G4_SETUP_SAY_PAGE"))
+		g_printerr("wifi: %u networks\n", nets->len);
 	const char *connected = NULL;
 	GString *seen = g_string_new(NULL);
 	for (guint i = 0; i < nets->len; i++) {
