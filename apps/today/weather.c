@@ -25,6 +25,8 @@ static Weather w;
 static SoupSession *session;
 static gboolean fetching;
 static gint64 failed_at;     /* when the last try failed */
+static gboolean no_answer;   /* and nobody answered: offline, say */
+static void (*asked)(void);  /* who hears of a new one */
 
 const Weather *weather_now(void)
 {
@@ -261,6 +263,38 @@ static gint64 http_date(const char *s)
 	return t ? g_date_time_to_unix(t) : 0;
 }
 
+/* The network has come (at a login it comes after the desktop): what nobody answered is asked for now if the panel is
+ * open, and otherwise as soon as it opens. (Two seconds after the last change: a new address comes in several, and the
+ * names' server last. When MET itself has said no, its five minutes stay.) */
+static gboolean network_there(gpointer u)
+{
+	*(guint *)u = 0;
+	if (no_answer && failed_at) {
+		failed_at = 0;
+		if (panel_shown())
+			weather_update(asked);
+	}
+	return FALSE;
+}
+
+static void on_network(GNetworkMonitor *n, gboolean up, gpointer u)
+{
+	(void)n;
+	guint *id = u;
+	if (*id)
+		g_source_remove(*id);
+	*id = up ? g_timeout_add_seconds(2, network_there, id) : 0;
+}
+
+static void watch_network(void)
+{
+	static guint id;
+	static gboolean watching;
+	if (!watching)
+		g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(on_network), &id);
+	watching = TRUE;
+}
+
 static void fetched(GObject *src, GAsyncResult *res, gpointer data)
 {
 	Fetch *f = data;
@@ -277,6 +311,9 @@ static void fetched(GObject *src, GAsyncResult *res, gpointer data)
 		failed_at = 0;
 	else
 		failed_at = now;
+	no_answer = status == 0;
+	if (no_answer)
+		watch_network();
 	if (body && (status == 200 || status == 203)) {
 		gsize len;
 		const char *data = g_bytes_get_data(body, &len);
@@ -353,7 +390,7 @@ void weather_update(void (*done)(void))
 	if (same && m.modified && *m.modified)
 		soup_message_headers_replace(soup_message_get_request_headers(msg), "If-Modified-Since", m.modified);
 	Fetch *f = g_new0(Fetch, 1);
-	f->done = done;
+	f->done = asked = done;
 	f->place = g_strdup(pl->name);
 	f->msg = msg;
 	fetching = TRUE;
