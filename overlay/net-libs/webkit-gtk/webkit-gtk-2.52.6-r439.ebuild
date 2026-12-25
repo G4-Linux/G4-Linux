@@ -14,7 +14,8 @@
 # and 0200 (the margin of a block in an inline box is neither lost nor counted twice). r437 is r436 with 0201 to 0212: scrolling lays out
 # and paints less and its edges are right (that needs cairo-1.18.4-r2), a letter typed into a long text paints only what it changes, SHA-1
 # takes less work, and mends for frames, columns, tables of mails, positioned boxes, filters and blurs. r438 is r437 with 0214: an underline
-# knows the letters above it. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# knows the letters above it. r439 is r438 with 0215 and 0216: a page that has been laid out is shown before its other messages are handled,
+# and a video's controls come after that. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
