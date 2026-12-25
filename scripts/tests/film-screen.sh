@@ -1,12 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# In the VM: film-screen.sh [asks] [page]. The screen stays on, and the Mac unlocked, while a program asks for it (shell/keepawake.h: org.freedesktop.ScreenSaver, as
+# In the VM: film-screen.sh [asks] [page] [videos]. The screen stays on, and the Mac unlocked, while a program asks for it (shell/keepawake.h: org.freedesktop.ScreenSaver, as
 # a film in a web page does), and not a moment longer: the real g4-shell and g4-lock on a screen and a bus of their own, with the setting "the display
 # sleeps after 35 seconds" (it dims then, and 15 seconds later the Mac locks). "asks": a small program asks, 9 minutes. "page":
 # films in web pages, by this computer's WebKit: with sound, then paused; over and over; 4 minutes (that a silent one or one in a tab behind doesn't
-# count is our own engine's doing). None: both.
+# count is our own engine's doing). "videos": Videos (apps/videos) plays a film, by mpv into its window and by the processor, and then waits, paused; 5 minutes. None: all. VIDEOS=FOLDER: another Videos' source.
 set -u; ROOT=$(cd "$(dirname "$0")/../.." && pwd); . "$ROOT/scripts/tests/own-screen.sh"
-PARTS=" ${*:-asks page} "; own_folder filmscreen; trap own_end EXIT; BR=$OWN_BR
+PARTS=" ${*:-asks page videos} "; own_folder filmscreen; trap own_end EXIT; BR=$OWN_BR
 cp -r "$ROOT/apps/lock" "$T/lock"; cp -r "$ROOT/shell" "$T/shell"; mkdir "$T/data"; cp -as "$BR"/usr/share/g4linux/. "$T/data/" 2> /dev/null
 make -s -C "$T/lock" LIBEXECDIR="$T/lock" SAVERDIR="$T/lock/savers" CFLAGS=-O1 g4-lock g4-lock-ui > "$T/make.log" 2>&1 || { tail -5 "$T/make.log"; exit 2; }
 sed -i "s|^#define DATA \"/usr/share/g4linux\"|#define DATA \"$T/data\"|" "$T/shell/g4-shell.c"
@@ -77,5 +77,16 @@ C
 	ok "a film with sound in a web page: the Mac stays unlocked" "$(state)" open; ok "and undimmed (left alone for $((most / 1000)) s at most)" "$([ $most -lt 34000 ] && echo yes)" yes
 	kill -USR1 $P; n=$(locks 80); ok "paused, it locks at its time (after $n s)" "$(between "$n" 16 56)" yes; opens; kill $P; wait $P 2> /dev/null
 	page loop; n=$(locks 80); ok "a film that's played over and over: it locks at its time (after $n s)" "$(between "$n" 40 56)" yes; opens; kill $P; wait $P 2> /dev/null
+fi
+if [[ $PARTS = *" videos "* ]]; then
+	cp -r "${VIDEOS:-$ROOT/apps/videos}" "$T/videos"; make -s -C "$T/videos" CFLAGS=-O1 g4-videos > "$T/make.log" 2>&1 || { tail -5 "$T/make.log"; exit 2; }
+	film="$HOME/Videos/film.mkv"; ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=size=320x240:rate=10 -f lavfi -i sine=f=300:sample_rate=22050 -t 300 -c:v mpeg4 -c:a mp2 -ac 1 "$film" < /dev/null
+	export G4_VIDEOS_AO=null
+	for way in xv sw; do
+		[ $way = xv ] && what="drawn by mpv" || what="drawn by Videos"; G4_VIDEOS_RENDER=$way "$T/videos/g4-videos" "$film" > "$T/videos.log" 2>&1 < /dev/null & V=$!; own_started $V
+		own_shown g4-videos 3; xdotool mousemove 400 330; most=0; for i in $(seq 48); do sleep 1; n=$(say i); [ "$n" -gt $most ] && most=$n; done
+		ok "a film plays, $what: the Mac stays unlocked" "$(state)" open; ok "and undimmed (left alone for $((most / 1000)) s at most)" "$([ $most -lt 34000 ] && echo yes)" yes
+		xdotool key space; n=$(locks 80); ok "paused, it locks at its time (after $n s)" "$(between "$n" 40 56)" yes; opens; kill $V; wait $V 2> /dev/null
+	done
 fi
 echo "$LOOKED looked at, $FAILED failed"; [ "$FAILED" = 0 ]

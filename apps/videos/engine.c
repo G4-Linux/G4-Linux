@@ -67,6 +67,8 @@ struct Engine {
 	char *path, *title;
 	double start;
 	gboolean paused, ended, audio_only, muted, loaded;
+	gboolean asking;         /* the screen is to stay on: asked for, or being asked */
+	guint asked;             /* the request's number, once it's here */
 	double duration, volume;
 	int vw, vh;
 	gint wake_pending, update_pending;
@@ -173,6 +175,52 @@ static int choose(void)
 	return out;
 }
 
+/* ---- The screen stays on while a film plays ----
+ *
+ * mpv only sees to that where it draws into our window itself (XVideo). So the desktop is asked,
+ * the way any program can (org.freedesktop.ScreenSaver: shell/keepawake.h), while a film plays;
+ * not paused, not at its end, and not for sound alone. */
+static void screen_call(const char *method, GVariant *args, GAsyncReadyCallback answer, gpointer u)
+{
+	static GDBusConnection *bus;
+	if (!bus && !(bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL))) {
+		g_variant_unref(g_variant_ref_sink(args));
+		if (answer)
+			answer(NULL, NULL, u);
+		return;
+	}
+	g_dbus_connection_call(bus, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver",
+			       method, args, NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, answer, u);
+}
+
+static void screen_answer(GObject *bus, GAsyncResult *result, gpointer u);
+
+static void screen_stays_on(Engine *e)
+{
+	gboolean plays = !e->dead && e->loaded && !e->paused && !e->ended && !e->audio_only;
+	if (plays && !e->asking) {
+		e->asking = TRUE;
+		screen_call("Inhibit", g_variant_new("(ss)", "Videos", "a film plays"), screen_answer, eref(e));
+	} else if (!plays && e->asked) {
+		screen_call("UnInhibit", g_variant_new("(u)", e->asked), NULL, NULL);
+		e->asked = 0;
+		e->asking = FALSE;
+	}
+}
+
+static void screen_answer(GObject *bus, GAsyncResult *result, gpointer u)
+{
+	Engine *e = u;
+	g_autoptr(GVariant) v = bus ? g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, NULL) : NULL;
+	if (v)
+		g_variant_get(v, "(u)", &e->asked);
+	if (!e->asked)
+		e->asking = FALSE;        /* (nobody there: asked again when it next plays) */
+	else
+		screen_stays_on(e);       /* (paused or closed meanwhile?) */
+	eunref(e);
+}
+
 /* ---- News from mpv ---- */
 
 static void read_state(Engine *e)
@@ -238,6 +286,7 @@ static gboolean on_wake(gpointer p)
 				for (guint i = 0; i < s->len; i++)
 					g_printerr("g4-videos:   subtitles: %s%s\n", ((Choice *)s->pdata[i])->label, ((Choice *)s->pdata[i])->selected ? " (chosen)" : "");
 			}
+			screen_stays_on(e);
 			if (e->calls.ready)
 				e->calls.ready(e->u, e->vw, e->vh, e->audio_only);
 			break;
@@ -246,12 +295,14 @@ static gboolean on_wake(gpointer p)
 			if (e->loaded) {
 				int ow = e->vw, oh = e->vh;
 				read_size(e);
+				screen_stays_on(e);
 				if ((ow != e->vw || oh != e->vh) && e->calls.ready)
 					e->calls.ready(e->u, e->vw, e->vh, e->audio_only);
 			}
 			break;
 		case MPV_EVENT_PROPERTY_CHANGE:
 			read_state(e);
+			screen_stays_on(e);
 			if (e->calls.state)
 				e->calls.state(e->u);
 			break;
@@ -693,6 +744,7 @@ void engine_free(Engine *e)
 	if (!e)
 		return;
 	e->dead = TRUE;
+	screen_stays_on(e);
 	mpv_set_wakeup_callback(e->mpv, NULL, NULL);
 	if (e->rc) {
 		if (e->gl && gtk_widget_get_realized(e->widget))
