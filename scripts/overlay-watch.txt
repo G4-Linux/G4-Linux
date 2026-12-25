@@ -1,0 +1,32 @@
+# What scripts/overlay-watch.py has shown and somebody has looked at. For each package:
+#   category/package | Gentoo's ebuild that ours was compared with | its sum | newer versions and bugs that were looked at | why
+# Written by: scripts/overlay-watch.py --seen CATEGORY/PACKAGE "why"
+dev-libs/gmp | 6.3.0-r2 | ff2692162b9da6d4 |  | nothing in it that ours lacks
+dev-libs/leancrypto | 1.7.2-r3 | 1656567d568cc44b | 1.8.0 1.9.1-r1 | only GnuTLS uses it, for ML-KEM, ML-DSA and random numbers; the newer versions mend its AES-GCM, which nothing here reaches
+dev-libs/libunistring | 1.4.2 | ad51158aae3f65aa |  | nothing in it that ours lacks
+dev-libs/nettle | 3.10.2 | 24a670fc7964039e |  | nothing in it that ours lacks
+dev-libs/openssl | 4.1.1-r2 | b9b357d2238f54ff | bug:980397 | nothing in it that ours lacks; the bug is a leak in programs that turn on the check of OCSP answers, which OpenSSL doesn't by itself
+games-board/xboard | 4.9.1-r1 | 450755500ef677df |  | nothing in it that ours lacks
+games-emulation/openmsx | - | - | 20.0-r2 | 20.0 draws only with OpenGL 2.1, which many a G4's graphics card doesn't have
+games-fps/freedoom-data | 0.13.0 | de6b600a125d4a0a |  | nothing in it that ours lacks
+games-puzzle/gnome-sudoku | - | - | 50.4 51.0.1 | from 45 on it needs GTK 4
+media-libs/freetype | 2.15.0 | 0041ac8ea326e110 |  | nothing in it that ours lacks
+media-libs/libpng | 1.6.59-r1 | 10d467010f36276c |  | nothing in it that ours lacks
+media-libs/libwebp | 1.6.0 | ff672d6c04c66336 |  | nothing in it that ours lacks
+media-libs/mesa | 26.2.7 | 80c9b31d8c45e243 | 26.2.8 26.3.1 26.3.2 | 26.2.8 is to be looked at for the update after 27.10: mends for nv30 and for nouveau's end of a device; 26.3 when it's no longer new
+net-ftp/filezilla | 3.72.1 | 13cddb95f6f760bb |  | nothing in it that ours lacks
+net-libs/glib-networking | 2.80.1 | e450b878ebebf08e | 2.90.1 | 2.90.1's security fixes are in files/; the version itself when Gentoo has it as stable
+net-libs/gnutls | 3.8.14 | 8cef0a624e2718ec |  | nothing in it that ours lacks
+net-print/cups-filters | 2.0.1-r1 | e0da64884bc51a0a | bug:940315 bug:966005 bug:970481 | nothing in it that ours lacks; 940315 is about foomatic-rip, which isn't built here (USE=-foomatic); 966005's fixes are in libcupsfilters-2.1.1-r1, Gentoo's own; 970481's is in the r1 that ours is made from
+net-print/libppd | 2.1.1 | dcda8aeed3cb722f |  | nothing in it that ours lacks
+virtual/notification-daemon | 0 | 47b78bb5b9a92cff |  | nothing in it that ours lacks
+x11-drivers/xf86-input-libinput | 1.5.0 | f9bfefab0157e08f |  | nothing in it that ours lacks
+x11-drivers/xf86-video-ati | 22.0.0 | 1237d031278e629c |  | nothing in it that ours lacks
+x11-drivers/xf86-video-fbdev | 0.5.1 | c2e8e80235194ae2 |  | nothing in it that ours lacks
+x11-drivers/xf86-video-nouveau | 1.0.18 | 1e62c72e231b7b17 |  | nothing in it that ours lacks
+x11-drivers/xf86-video-r128 | 6.13.0 | 2ab1308344217b3a |  | nothing in it that ours lacks
+x11-libs/cairo | 1.18.4-r1 | 643562642399be79 | 1.18.6 bug:617474 | 1.18.6's safety fixes are in files/; it also rounds rectangles in another way, so pictures have to be compared first; the bug is from 2017, and cairo has no fix for it
+x11-libs/goffice | 0.10.61-r1 | beea6ed00c2b320c | 0.10.62 | 0.10.62 is for testing only; with the next build of Gnumeric
+x11-libs/vte | 0.84.1 | 5cb1bf81060893e5 | 0.84.3 | 0.84.3 is to be looked at for the update after 27.10: a possible division by zero, the scroll bar's place, tabs in lines that are wrapped anew
+x11-libs/wxGTK | 3.2.8.1-r2 | 0b20284c8a5a3244 |  | nothing in it that ours lacks
+x11-wm/windowmaker | 0.96.0-r1 | 6a67de455124ccf3 |  | nothing in it that ours lacks

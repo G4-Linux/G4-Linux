@@ -393,6 +393,12 @@ sign "$OUT/update.json"
 log "Rot watch (out/release/${VERSION}${UPDATE:+.$UPDATE}/rot-watch.md)"
 "$ROOT/scripts/rot-watch.sh" > "$OUT/rot-watch.md" 2> /dev/null ||
   echo "   the rot watch didn't finish (not fatal): run scripts/rot-watch.sh by hand"
+# And what Gentoo has that our overlay's packages don't yet: a fix in a revision of Gentoo's never
+# replaces ours by itself. Look at each before the update goes out, and keep that with --seen.
+log "Overlay watch (out/release/${VERSION}${UPDATE:+.$UPDATE}/overlay-watch.txt)"
+python3 "$ROOT/scripts/overlay-watch.py" > "$OUT/overlay-watch.txt" 2> /dev/null &&
+  echo "   Gentoo has nothing for them that hasn't been looked at" ||
+  { sed 's/^/   /' "$OUT/overlay-watch.txt"; echo "   look at these before the update goes out: scripts/overlay-watch.py"; }
 if [ -n "$UPDATE" ]; then
   log "Update $VERSION.$UPDATE is ready in out/release/$VERSION.$UPDATE ($n package files). Next, on the Mac: scripts/publish-release.sh $VERSION --update $UPDATE"
   exit

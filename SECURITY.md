@@ -10,6 +10,9 @@ key:
 The key is in `branding/system/g4linux-release.asc`. Each release's
 `SHA256SUMS` is signed with it.
 
+The packages that G4 Linux changes itself are compared with Gentoo's at every
+update (`scripts/overlay-watch.py`), so that a fix made there isn't missed here.
+
 ## Reporting a vulnerability
 
 Please report security problems privately, through GitHub's **Report a
