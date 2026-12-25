@@ -229,6 +229,11 @@ Tools: overlay/.shchk/jsperf (not published).
              and 24.0 ms. (The patch speaks of more than half of the instructions: that was a count in the emulator.)
 0215         ours: a page's display gets its turn while messages are waiting. Until now a page that was laid out came to the screen
              only when the answers for all its pictures and the load event had been handled.
+0216         ours: a video's controls are built after the page's first display, no longer in the middle of reading the page, where
+             each player cost a layout of all of it.
+             A newspaper's front page, empty cache, no scripts, PowerBook G4 (7447A, 1 GHz), four loads each, the mean of the two
+             in the middle: on the screen after 9.4 s, with 0215 alone 7.3 s, with 0216 alone 8.4 s, with both 5.6 s; the load
+             event after 7.7, 8.1, 5.6 and 6.1 s. Other pages, and pages with scripts, haven't been measured.
 
 Styles, tested
 --------------

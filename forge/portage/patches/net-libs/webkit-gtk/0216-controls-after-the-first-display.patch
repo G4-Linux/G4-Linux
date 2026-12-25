@@ -1,0 +1,317 @@
+A video's controls are built after the page's first display (G4 Linux).
+The controls of a video are made by a script, and that script asks for styles and boxes. WebKit ran it as soon as the video's element was in the page,
+in the middle of reading it, and each time the whole page as far as it had come was given its styles and laid out, for a player that often isn't even
+in view. Now the controls wait: the first layout and the first display are done without them, and the next one brings them. An audio element isn't
+changed, because its size comes from its controls. Neither is a player that fills the screen or a page that is only a film.
+A page that can't be seen, one that is only printed for example, gets its controls when it has been read, and printing builds and lays them out first.
+WEBKIT_DISABLE_MEDIA_CONTROLS_AFTER_LAYOUT=1 turns it off.
+
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -84,6 +84,7 @@
+ #include "DocumentInlines.h"
+ #include "DocumentLoader.h"
+ #include "DocumentMarkerController.h"
++#include "DocumentMediaElement.h"
+ #include "DocumentQuirks.h"
+ #include "DocumentResourceLoader.h"
+ #include "DocumentSecurityOrigin.h"
+@@ -4389,6 +4390,11 @@ void Document::implicitClose()
+             svgExtensions->dispatchLoadEventToOutermostSVGElements();
+     }
+ 
++#if ENABLE(VIDEO)
++    if (RefPtr page = this->page(); page && !page->isVisible())
++        DocumentMediaElement::buildWaitingControls(*this);
++#endif
++
+     dispatchWindowLoadEvent();
+     dispatchPageshowEvent(PageshowEventPersistence::NotPersisted);
+     if (m_whenWindowLoadEventOrDestroyed)
+@@ -8425,6 +8431,13 @@ void Document::finishedParsing()
+         // See https://bugs.webkit.org/show_bug.cgi?id=36864 starting around comment 35.
+         updateStyleIfNeeded();
+ 
++#if ENABLE(VIDEO)
++        // The same goes for the pictures on a player's buttons in a page that can't be seen: it may be printed.
++        // One that can be seen is displayed first.
++        if (RefPtr page = this->page(); page && !page->isVisible() && !styleScope().hasPendingSheets())
++            DocumentMediaElement::buildWaitingControls(*this);
++#endif
++
+         frame->loader().finishedParsing();
+         InspectorInstrumentation::domContentLoadedEventFired(*frame);
+     }
+--- a/Source/WebCore/dom/DocumentMediaElement.cpp
++++ b/Source/WebCore/dom/DocumentMediaElement.cpp
+@@ -31,7 +31,10 @@
+ #include "CommonVM.h"
+ #include "DOMWrapperWorld.h"
+ #include "Document.h"
++#include "DocumentPage.h"
+ #include "FrameDestructionObserverInlines.h"
++#include "HTMLMediaElement.h"
++#include "Page.h"
+ #include "RenderTheme.h"
+ #include "ScriptController.h"
+ #include "ScriptSourceCode.h"
+@@ -70,6 +73,85 @@ ASCIILiteral DocumentMediaElement::supplementName()
+     return "DocumentMediaElement"_s;
+ };
+ 
++// WEBKIT_DISABLE_MEDIA_CONTROLS_AFTER_LAYOUT=1 turns this off.
++static bool controlsWaitForLayout()
++{
++    static const bool wait = [] {
++        const char* disabled = getenv("WEBKIT_DISABLE_MEDIA_CONTROLS_AFTER_LAYOUT");
++        return !disabled || !*disabled || *disabled == '0';
++    }();
++    return wait;
++}
++
++bool DocumentMediaElement::letControlsWaitForLayout(HTMLMediaElement& element)
++{
++    Ref document = this->document();
++    RefPtr page = document->page();
++    if (!page || document->isMediaDocument() || !controlsWaitForLayout())
++        return false;
++
++    m_waitingForLayout.add(element);
++    // Any step will do: a rendering update builds what waits after each of its layouts.
++    page->scheduleRenderingUpdate(RenderingUpdateStep::Resize);
++    return true;
++}
++
++bool DocumentMediaElement::buildWaitingControls(Document& document)
++{
++    auto* supplement = downcast<DocumentMediaElement>(Supplement<Document>::from(&document, supplementName()));
++    if (!supplement || supplement->m_waitingForLayout.isEmptyIgnoringNullReferences())
++        return false;
++
++    Vector<Ref<HTMLMediaElement>> elements;
++    for (auto& element : supplement->m_waitingForLayout)
++        elements.append(element);
++    supplement->m_waitingForLayout.clear();
++
++    Ref protectedDocument { document };
++    for (auto& element : elements) {
++        if (&element->document() == &document)
++            element->buildMediaControlsAfterLayout();
++    }
++    return true;
++}
++
++bool DocumentMediaElement::buildWaitingControlsAfterFirstDisplay(Document& document)
++{
++    auto* supplement = downcast<DocumentMediaElement>(Supplement<Document>::from(&document, supplementName()));
++    if (!supplement || supplement->m_waitingForLayout.isEmptyIgnoringNullReferences())
++        return false;
++
++    RefPtr page = document.page();
++    if (!page)
++        return false;
++
++    // This rendering update ends with the first display. Building the controls can take longer than all of it, so they
++    // come with the next one.
++    if (!supplement->m_firstRenderingUpdate) {
++        supplement->m_firstRenderingUpdate = page->lastRenderingUpdateTimestamp();
++        page->scheduleRenderingUpdate(RenderingUpdateStep::Resize);
++    }
++    if (supplement->m_firstRenderingUpdate == page->lastRenderingUpdateTimestamp())
++        return false;
++
++    return buildWaitingControls(document);
++}
++
++void DocumentMediaElement::prepareControlsForPrinting(Document& document)
++{
++    if (!controlsWaitForLayout())
++        return;
++
++    buildWaitingControls(document);
++
++    Vector<Ref<HTMLMediaElement>> elements;
++    document.forEachMediaElement([&elements](auto& element) {
++        elements.append(element);
++    });
++    for (auto& element : elements)
++        element->layOutMediaControls();
++}
++
+ bool DocumentMediaElement::setupAndCallMediaControlsJS(NOESCAPE const JSSetupFunction& task)
+ {
+     if (!ensureMediaControlsScript())
+--- a/Source/WebCore/dom/DocumentMediaElement.h
++++ b/Source/WebCore/dom/DocumentMediaElement.h
+@@ -31,6 +31,7 @@
+ #include <wtf/CheckedPtr.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/TypeCasts.h>
++#include <wtf/WeakListHashSet.h>
+ 
+ namespace JSC {
+ class JSGlobalObject;
+@@ -40,6 +41,7 @@ namespace WebCore {
+ 
+ class DOMWrapperWorld;
+ class Document;
++class HTMLMediaElement;
+ class JSDOMGlobalObject;
+ class ScriptController;
+ 
+@@ -53,6 +55,14 @@ public:
+     using JSSetupFunction = Function<bool(JSDOMGlobalObject&, JSC::JSGlobalObject&, ScriptController&, DOMWrapperWorld&)>;
+     bool setupAndCallMediaControlsJS(NOESCAPE const JSSetupFunction&);
+ 
++    // The script that builds a player's controls asks for styles and boxes. While the page is still coming in, or in the middle of
++    // a script, that forces a layout of the whole page, so the controls wait until the page has been read or laid out by itself.
++    // Only a video's: the size of an audio element comes from the controls' style sheet.
++    bool letControlsWaitForLayout(HTMLMediaElement&);
++    static bool buildWaitingControls(Document&);
++    static bool buildWaitingControlsAfterFirstDisplay(Document&);
++    static void prepareControlsForPrinting(Document&);
++
+ private:
+     bool isDocumentMediaElement() const final { return true; }
+     static ASCIILiteral supplementName();
+@@ -66,6 +76,8 @@ private:
+     CheckedRef<Document> m_document;
+     RefPtr<DOMWrapperWorld> m_isolatedWorld;
+     bool m_haveParsedMediaControlsScript { false };
++    WeakListHashSet<HTMLMediaElement> m_waitingForLayout;
++    MonotonicTime m_firstRenderingUpdate;
+ };
+ 
+ }
+--- a/Source/WebCore/html/HTMLMediaElement.cpp
++++ b/Source/WebCore/html/HTMLMediaElement.cpp
+@@ -7999,7 +7999,7 @@ bool HTMLMediaElement::shouldForceControlsDisplay() const
+     return isVideo() && autoplay() && (mediaSession().hasBehaviorRestriction(MediaElementSession::RequireUserGestureForVideoDueToLowPowerMode) || mediaSession().hasBehaviorRestriction(MediaElementSession::RequireUserGestureForVideoDueToAggressiveThermalMitigation));
+ }
+ 
+-void HTMLMediaElement::configureMediaControls()
++bool HTMLMediaElement::requiresMediaControls()
+ {
+     bool requireControls = controls();
+ 
+@@ -8019,12 +8019,36 @@ void HTMLMediaElement::configureMediaControls()
+         requireControls = true;
+ #endif
+ 
+-    if (!requireControls || !isConnected() || !inActiveDocument())
++    return requireControls && isConnected() && inActiveDocument();
++}
++
++void HTMLMediaElement::configureMediaControls()
++{
++    if (!requiresMediaControls())
++        return;
++
++    if (isVideo() && m_controlsState == ControlsState::None && !isFullscreen() && DocumentMediaElement::from(protectedDocument()).letControlsWaitForLayout(*this))
+         return;
+ 
+     ensureMediaControls();
+ }
+ 
++void HTMLMediaElement::buildMediaControlsAfterLayout()
++{
++    if (requiresMediaControls())
++        ensureMediaControls();
++}
++
++void HTMLMediaElement::layOutMediaControls()
++{
++    // The controls lay themselves out in animation frames, which a page that isn't visible doesn't get.
++    // When their size changes, they do it at once.
++    if (m_controlsState != ControlsState::Ready)
++        return;
++    if (RefPtr root = userAgentShadowRoot())
++        root->dispatchEvent(Event::create(eventNames().resizeEvent, Event::CanBubble::No, Event::IsCancelable::No));
++}
++
+ void HTMLMediaElement::captionPreferencesChanged()
+ {
+     if (!isVideo())
+--- a/Source/WebCore/html/HTMLMediaElement.h
++++ b/Source/WebCore/html/HTMLMediaElement.h
+@@ -569,6 +569,8 @@ public:
+     void setControllerForBindings(MediaController*);
+ 
+     void enteredOrExitedFullscreen() { configureMediaControls(); }
++    void buildMediaControlsAfterLayout();
++    void layOutMediaControls();
+ 
+     unsigned long long fileSize() const;
+ 
+@@ -1031,6 +1033,7 @@ private:
+     void invalidateOfficialPlaybackPosition();
+ 
+     void configureMediaControls();
++    bool requiresMediaControls();
+ 
+     void prepareMediaFragmentURI();
+     void applyMediaFragmentURI();
+--- a/Source/WebCore/page/LocalFrame.cpp
++++ b/Source/WebCore/page/LocalFrame.cpp
+@@ -45,6 +45,7 @@
+ #include "DiagnosticLoggingClient.h"
+ #include "DiagnosticLoggingKeys.h"
+ #include "DocumentLoader.h"
++#include "DocumentMediaElement.h"
+ #include "FrameDestructionObserverInlines.h"
+ #include "FrameInlines.h"
+ #include "DocumentPage.h"
+@@ -700,6 +701,15 @@ void LocalFrame::setPrinting(bool printing, FloatSize pageSize, FloatSize origin
+     // See https://bugs.webkit.org/show_bug.cgi?id=43704
+     ResourceCacheValidationSuppressor validationSuppressor(document->cachedResourceLoader());
+ 
++#if ENABLE(VIDEO)
++    // What is printed may never have been on the screen.
++    if (printing) {
++        DocumentMediaElement::prepareControlsForPrinting(*document);
++        if (!view())
++            return;
++    }
++#endif
++
+     protectedView()->adjustMediaTypeForPrinting(printing);
+ 
+     // FIXME: Consider invoking Page::updateRendering or an equivalent.
+--- a/Source/WebCore/page/Page.cpp
++++ b/Source/WebCore/page/Page.cpp
+@@ -69,6 +69,7 @@
+ #include "DocumentInlines.h"
+ #include "DocumentLoader.h"
+ #include "DocumentMarkerController.h"
++#include "DocumentMediaElement.h"
+ #include "DocumentPage.h"
+ #include "DocumentResourceLoader.h"
+ #include "DocumentSyncClient.h"
+@@ -2232,6 +2233,18 @@ void Page::updateRendering()
+ 
+     layoutIfNeeded();
+ 
++    auto buildWaitingMediaControls = [&] {
++        bool built = false;
++#if ENABLE(VIDEO)
++        forEachRenderableDocument([&built] (Document& document) {
++            if (DocumentMediaElement::buildWaitingControlsAfterFirstDisplay(document))
++                built = true;
++        });
++#endif
++        return built;
++    };
++    buildWaitingMediaControls();
++
+     auto runProcessingStep = [&](RenderingUpdateStep step, NOESCAPE const Function<void(Document&)>& perDocumentFunction) {
+         m_renderingUpdateRemainingSteps.last().remove(step);
+         forEachRenderableDocument(perDocumentFunction);
+@@ -2313,6 +2326,8 @@ void Page::updateRendering()
+     });
+ 
+     layoutIfNeeded();
++    if (buildWaitingMediaControls())
++        layoutIfNeeded();
+ 
+     // FIXME: This suppression shouldn't be needed.
+     SUPPRESS_UNCOUNTED_LAMBDA_CAPTURE runProcessingStep(RenderingUpdateStep::ResizeObservations, [&] (Document& document) {
