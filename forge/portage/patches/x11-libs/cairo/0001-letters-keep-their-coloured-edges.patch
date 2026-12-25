@@ -1,0 +1,83 @@
+Letters keep their coloured edges when only part of them is drawn
+
+With subpixel smoothing a letter's picture is up to a pixel wider on either side
+than its outline: FreeType's filter spreads each edge over the neighbours (above
+and below, where a screen's stripes lie flat). The extents that cairo works out
+for text are the outline's. Where the text has to be clipped, or drawn by way of
+a mask, it's cut to those extents too, and the first and the last letter lose
+their coloured edge. A window that draws again only what has changed then looks
+a little different from one drawn whole.
+
+Only the area is made wider, after it's known whether letters overlap: that
+answer decides between the quick way to draw text and the slow one. Without
+subpixel smoothing nothing changes; where the program leaves the choice to the
+font's own settings, it isn't known here, and all four sides are widened. The few
+operators that also clear what lies beside the letters (IN and the like) keep the
+area they had: Xlib's way of drawing doesn't clear inside of it.
+
+Known and not touched: without hinted metrics (GTK's own setting is with them)
+the extents come from another outline than the one that's drawn, and a letter can
+still lose a row or a column. A change for that is open in cairo's own project
+(issue 987).
+
+--- a/src/cairo-composite-rectangles.c
++++ b/src/cairo-composite-rectangles.c
+@@ -454,6 +454,46 @@ _cairo_composite_rectangles_init_for_box
+     return status;
+ }
+ 
++/* The filter for subpixel smoothing spreads a glyph's picture by up to one
++ * pixel across the screen's stripes, which the outline's extents don't tell. */
++static void
++_cairo_composite_rectangles_add_lcd_fringe (cairo_rectangle_int_t	*mask,
++					    const cairo_font_options_t	*options)
++{
++    cairo_bool_t across, along;
++
++    if (mask->width <= 0 || mask->height <= 0)
++	return;
++
++    switch (options->antialias) {
++    case CAIRO_ANTIALIAS_SUBPIXEL:
++    case CAIRO_ANTIALIAS_BEST:
++	along = options->subpixel_order == CAIRO_SUBPIXEL_ORDER_VRGB ||
++		options->subpixel_order == CAIRO_SUBPIXEL_ORDER_VBGR;
++	across = ! along;
++	break;
++    case CAIRO_ANTIALIAS_DEFAULT:
++	/* the font's own settings decide, and they aren't known here */
++	across = along = TRUE;
++	break;
++    case CAIRO_ANTIALIAS_NONE:
++    case CAIRO_ANTIALIAS_GRAY:
++    case CAIRO_ANTIALIAS_FAST:
++    case CAIRO_ANTIALIAS_GOOD:
++    default:
++	return;
++    }
++
++    if (across) {
++	mask->x -= 1;
++	mask->width += 2;
++    }
++    if (along) {
++	mask->y -= 1;
++	mask->height += 2;
++    }
++}
++
+ cairo_int_status_t
+ _cairo_composite_rectangles_init_for_glyphs (cairo_composite_rectangles_t *extents,
+ 					     cairo_surface_t *surface,
+@@ -481,6 +521,11 @@ _cairo_composite_rectangles_init_for_gly
+ 	_cairo_composite_rectangles_fini(extents);
+ 	return status;
+     }
++
++    /* (Other operators clear what the glyphs leave free, and only outside of this area.) */
++    if (extents->is_bounded & CAIRO_OPERATOR_BOUND_BY_MASK)
++	_cairo_composite_rectangles_add_lcd_fringe (&extents->mask, &scaled_font->options);
++
+     if (overlap && *overlap &&
+ 	scaled_font->options.antialias == CAIRO_ANTIALIAS_NONE &&
+ 	_cairo_pattern_is_opaque_solid (&extents->source_pattern.base))
