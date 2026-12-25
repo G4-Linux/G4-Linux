@@ -1,0 +1,391 @@
+G4 Linux: tables for a photo's Huffman codes (libjpeg-turbo 3.1.4.1)
+
+Four fifths of the time that an ordinary photo of 12 million points takes at
+an eighth of its size, as for the small pictures of Files and Photos, goes
+into its Huffman codes, although only the first coefficient of each block is
+wanted: the others are read one by one to find where the next block begins.
+Now one look into a table passes as many of them as have their codes in the
+next 11 bits.  Where the coefficients are wanted, one look gives code and
+value together.
+
+Filling the tables takes time, so only scans with many blocks get them; all
+others go through decode_mcu_fast(), which is as it was.  Pictures and
+warnings are the same as before, of damaged files too.  Progressive files,
+those with restart markers, and the encoder aren't touched.
+
+Nothing in here is made for one processor, but it was measured on a G4 only.
+
+--- a/src/jdhuff.c
++++ b/src/jdhuff.c
+@@ -66,12 +66,176 @@
+   /* Whether we care about the DC and AC coefficient values for each block */
+   boolean dc_needed[D_MAX_BLOCKS_IN_MCU];
+   boolean ac_needed[D_MAX_BLOCKS_IN_MCU];
++
++  /* Whether this scan is for decode_mcu_tables(), and what that needs: for
++   * blocks whose AC coefficients nobody wants, tables that skip several of
++   * them at once (see make_skip_tbl); for the others, tables that give a
++   * coefficient with one look (see make_fast_tbl) */
++  boolean use_tables;
++  unsigned short *skip_tbls[NUM_HUFF_TBLS];
++  unsigned short *skip_cur_tbls[D_MAX_BLOCKS_IN_MCU];
++  int *fast_tbls[NUM_HUFF_TBLS];
++  int *fast_cur_tbls[D_MAX_BLOCKS_IN_MCU];
+ } huff_entropy_decoder;
+ 
+ typedef huff_entropy_decoder *huff_entropy_ptr;
+ 
+ 
+ /*
++ * Skipping AC coefficients.  An image at 1/8 of its size takes only the DC
++ * coefficient of each block, yet all the others have to be read to find the
++ * next block.  Their values don't matter, so one look at the next SKIP_BITS
++ * bits can pass as many of them as have their codes in there.
++ *
++ * An entry holds the bits to drop in its lower 5 bits, SKIP_END if the last
++ * code is an end of block, and how far to go on in the block in its upper
++ * 8 bits.  That's one more for an end of block after other codes: if those
++ * complete the block, the end of block belongs to the next one, and the entry
++ * must not be used.  SKIP_NONE goes beyond any block: the next code is longer
++ * than SKIP_BITS, or needs more bits than the bit buffer is sure to have.
++ */
++
++#define SKIP_BITS  11
++#define SKIP_MOST  16           /* FILL_BIT_BUFFER_FAST provides as many */
++#define SKIP_END  0x20
++#define SKIP_NONE  0xFF00
++
++LOCAL(void)
++make_skip_tbl(j_decompress_ptr cinfo, d_derived_tbl *dtbl,
++              unsigned short **ptbl)
++{
++  unsigned short *tbl;
++  int look, bits, go, end, l, s, next;
++
++  if (*ptbl == NULL)
++    *ptbl = (unsigned short *)
++      (*cinfo->mem->alloc_small) ((j_common_ptr)cinfo, JPOOL_IMAGE,
++                                  sizeof(unsigned short) << SKIP_BITS);
++  tbl = *ptbl;
++
++  for (look = 0; look < (1 << SKIP_BITS); look++) {
++    bits = go = end = 0;
++    while (!end && bits < SKIP_BITS) {
++      /* The next HUFF_LOOKAHEAD bits, with zeros after the last one known */
++      s = ((look << HUFF_LOOKAHEAD) >> (SKIP_BITS - bits)) &
++          ((1 << HUFF_LOOKAHEAD) - 1);
++      s = dtbl->lookup[s];
++      l = s >> HUFF_LOOKAHEAD;
++      if (l > HUFF_LOOKAHEAD || bits + l > SKIP_BITS)
++        break;                  /* too long, or not all of it is known */
++      s &= (1 << HUFF_LOOKAHEAD) - 1;
++      next = go + (s >> 4) + 1;
++      s &= 15;
++      if (s == 0 && next != go + 16) {
++        end = SKIP_END;
++        next = go ? go + 1 : 0;
++      }
++      if (bits + l + s > SKIP_MOST || next >= DCTSIZE2) {
++        end = 0;
++        break;
++      }
++      bits += l + s;
++      go = next;
++    }
++    tbl[look] = (unsigned short)(bits ? (go << 8) | end | bits : SKIP_NONE);
++  }
++}
++
++
++/*
++ * Reading AC coefficients.  Most of them have their code and their value
++ * within the next FAST_BITS bits.  An entry holds the bits to drop in its
++ * lower 8 bits, how far to go on in the block in the next 8, and the value in
++ * its upper 16 bits.  FAST_END is an end of block, and 0 means that the code
++ * and the value need more bits.
++ */
++
++#define FAST_BITS  9
++#define FAST_END  0x80
++
++LOCAL(void)
++make_fast_tbl(j_decompress_ptr cinfo, d_derived_tbl *dtbl, int **ptbl)
++{
++  int *tbl;
++  int look, l, s, r, v;
++
++  if (*ptbl == NULL)
++    *ptbl = (int *)
++      (*cinfo->mem->alloc_small) ((j_common_ptr)cinfo, JPOOL_IMAGE,
++                                  sizeof(int) << FAST_BITS);
++  tbl = *ptbl;
++
++  for (look = 0; look < (1 << FAST_BITS); look++) {
++    tbl[look] = 0;
++    s = dtbl->lookup[look >> (FAST_BITS - HUFF_LOOKAHEAD)];
++    l = s >> HUFF_LOOKAHEAD;
++    r = (s >> 4) & 15;
++    s &= 15;
++    if (l > HUFF_LOOKAHEAD || l + s > FAST_BITS)
++      continue;
++    v = 0;
++    if (s) {
++      v = (look >> (FAST_BITS - l - s)) & ((1 << s) - 1);
++      if (v < (1 << (s - 1)))
++        v -= (1 << s) - 1;        /* (as HUFF_EXTEND) */
++    }
++    tbl[look] = (int)((unsigned int)v << 16) | ((r + 1) << 8) | (l + s) |
++                (s == 0 && r != 15 ? FAST_END : 0);
++  }
++}
++
++
++/*
++ * Filling these tables takes time, about 50 us for each of the first kind and
++ * 10 us for each of the second on a 1 GHz PowerPC 7447, so only scans with
++ * many blocks get them.  From these numbers on, no picture became slower that
++ * was measured there, not even strongly compressed ones that are handed over
++ * 4 KB at a time (decode_mcu() uses decode_mcu_slow() for the last 3 KB or so
++ * of each piece).  Scans with restart markers never get to use them.
++ */
++
++#define SKIP_BLOCKS  16384      /* a scan with AC coefficients to skip */
++#define FAST_BLOCKS  2048       /* any other */
++
++LOCAL(void)
++make_tables(j_decompress_ptr cinfo)
++{
++  huff_entropy_ptr entropy = (huff_entropy_ptr)cinfo->entropy;
++  boolean skip_made[NUM_HUFF_TBLS] = { FALSE };
++  boolean fast_made[NUM_HUFF_TBLS] = { FALSE };
++  int blkn, actbl;
++  JDIMENSION least = FAST_BLOCKS;
++
++  for (blkn = 0; blkn < cinfo->blocks_in_MCU; blkn++) {
++    if (!entropy->ac_needed[blkn])
++      least = SKIP_BLOCKS;
++  }
++  entropy->use_tables = !cinfo->restart_interval &&
++    cinfo->MCUs_per_row * cinfo->MCU_rows_in_scan * cinfo->blocks_in_MCU >=
++    least;
++  if (!entropy->use_tables)
++    return;
++
++  for (blkn = 0; blkn < cinfo->blocks_in_MCU; blkn++) {
++    actbl = cinfo->cur_comp_info[cinfo->MCU_membership[blkn]]->ac_tbl_no;
++    if (entropy->ac_needed[blkn]) {
++      if (!fast_made[actbl])
++        make_fast_tbl(cinfo, entropy->ac_derived_tbls[actbl],
++                      &entropy->fast_tbls[actbl]);
++      fast_made[actbl] = TRUE;
++      entropy->fast_cur_tbls[blkn] = entropy->fast_tbls[actbl];
++    } else {
++      if (!skip_made[actbl])
++        make_skip_tbl(cinfo, entropy->ac_derived_tbls[actbl],
++                      &entropy->skip_tbls[actbl]);
++      skip_made[actbl] = TRUE;
++      entropy->skip_cur_tbls[blkn] = entropy->skip_tbls[actbl];
++    }
++  }
++}
++
++
++/*
+  * Initialize for a Huffman-compressed scan.
+  */
+ 
+@@ -121,6 +285,7 @@
+       entropy->dc_needed[blkn] = entropy->ac_needed[blkn] = FALSE;
+     }
+   }
++  make_tables(cinfo);
+ 
+   /* Initialize bitread state variables */
+   entropy->bitstate.bits_left = 0;
+@@ -750,6 +915,158 @@
+ 
+ 
+ /*
++ * The same with the tables of make_tables().  If it returns FALSE, the MCU is
++ * decode_mcu_fast()'s.
++ */
++
++#define BUFSIZE  (DCTSIZE2 * 8)
++
++LOCAL(boolean)
++decode_mcu_tables(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
++{
++  huff_entropy_ptr entropy = (huff_entropy_ptr)cinfo->entropy;
++  BITREAD_STATE_VARS;
++  JOCTET *buffer, *ahead;
++  int blkn, i;
++  savable_state state;
++
++  /* Load up working state */
++  BITREAD_LOAD_STATE(cinfo, entropy->bitstate);
++  buffer = (JOCTET *)br_state.next_input_byte;
++  state = entropy->saved;
++
++  for (blkn = 0; blkn < cinfo->blocks_in_MCU; blkn++) {
++    JBLOCKROW block = MCU_data ? MCU_data[blkn] : NULL;
++    d_derived_tbl *dctbl = entropy->dc_cur_tbls[blkn];
++    d_derived_tbl *actbl = entropy->ac_cur_tbls[blkn];
++    register int s, k, r, l;
++
++    HUFF_DECODE_FAST(s, l, dctbl);
++    if (s) {
++      FILL_BIT_BUFFER_FAST
++      r = GET_BITS(s);
++      s = HUFF_EXTEND(r, s);
++    }
++
++    if (entropy->dc_needed[blkn]) {
++      int ci = cinfo->MCU_membership[blkn];
++      /* (See decode_mcu_slow() about UBSan here) */
++      s += state.last_dc_val[ci];
++      state.last_dc_val[ci] = s;
++      if (block)
++        (*block)[0] = (JCOEF)s;
++    }
++
++    if (entropy->ac_needed[blkn] && block) {
++      int *fast = entropy->fast_cur_tbls[blkn];
++
++      /* k: the last coefficient read */
++      for (k = 0; k < DCTSIZE2 - 1;) {
++        FILL_BIT_BUFFER_FAST
++        s = fast[PEEK_BITS(FAST_BITS)];
++        if (s) {
++          DROP_BITS(s & 0x1F);
++          if (s & FAST_END) break;
++          k += (s >> 8) & 0xFF;
++          /* (after 16 zeros, that writes the last of them once more) */
++          (*block)[jpeg_natural_order[k]] = (JCOEF)(s >> 16);
++          continue;
++        }
++
++        /* Longer ones */
++        HUFF_DECODE_FAST(s, l, actbl);
++        r = s >> 4;
++        s &= 15;
++
++        if (s) {
++          k += r + 1;
++          FILL_BIT_BUFFER_FAST
++          r = GET_BITS(s);
++          s = HUFF_EXTEND(r, s);
++          (*block)[jpeg_natural_order[k]] = (JCOEF)s;
++        } else {
++          if (r != 15) break;
++          k += 16;
++        }
++      }
++
++    } else if (!entropy->ac_needed[blkn]) {
++      unsigned short *skip = entropy->skip_cur_tbls[blkn];
++
++      /* k: the last coefficient passed */
++      for (k = 0; k < DCTSIZE2 - 1;) {
++        FILL_BIT_BUFFER_FAST
++        r = skip[PEEK_BITS(SKIP_BITS)];
++        l = k + (r >> 8);
++        if (l < DCTSIZE2) {
++          DROP_BITS(r & 0x1F);
++          if (r & SKIP_END) break;
++          k = l;
++          continue;
++        }
++
++        /* One by one */
++        HUFF_DECODE_FAST(s, l, actbl);
++        r = s >> 4;
++        s &= 15;
++
++        if (s) {
++          k += r + 1;
++          FILL_BIT_BUFFER_FAST
++          DROP_BITS(s);
++        } else {
++          if (r != 15) break;
++          k += 16;
++        }
++      }
++
++    } else {                    /* wanted, but their lines are skipped */
++
++      for (k = 1; k < DCTSIZE2; k++) {
++        HUFF_DECODE_FAST(s, l, actbl);
++        r = s >> 4;
++        s &= 15;
++
++        if (s) {
++          k += r;
++          FILL_BIT_BUFFER_FAST
++          DROP_BITS(s);
++        } else {
++          if (r != 15) break;
++          k += 15;
++        }
++      }
++    }
++  }
++
++  if (cinfo->unread_marker != 0) {
++    cinfo->unread_marker = 0;
++    return FALSE;
++  }
++
++  /* decode_mcu_fast() may have read 2 bytes more by now, as it asks for bits
++   * before each value too.  Where they can matter, this MCU is left to it: if
++   * they are the last ones before it's decode_mcu_slow()'s turn, and if there
++   * is a marker before, between or right after them.  So damaged files give
++   * the same warnings as without these tables.
++   */
++  if (br_state.bytes_in_buffer - (buffer - br_state.next_input_byte) <
++      BUFSIZE * (size_t)cinfo->blocks_in_MCU + 4)
++    return FALSE;
++  for (i = 0, ahead = buffer; i < 3; i++) {
++    if (*ahead++ == 0xFF && *ahead++ != 0)
++      return FALSE;
++  }
++
++  br_state.bytes_in_buffer -= (buffer - br_state.next_input_byte);
++  br_state.next_input_byte = buffer;
++  BITREAD_SAVE_STATE(cinfo, entropy->bitstate);
++  entropy->saved = state;
++  return TRUE;
++}
++
++
++/*
+  * Decode and return one MCU's worth of Huffman-compressed coefficients.
+  * The coefficients are reordered from zigzag order into natural array order,
+  * but are not dequantized.
+@@ -764,8 +1081,6 @@
+  * this module, since we'll just re-assign them on the next call.)
+  */
+ 
+-#define BUFSIZE  (DCTSIZE2 * 8)
+-
+ METHODDEF(boolean)
+ decode_mcu(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
+ {
+@@ -790,7 +1105,9 @@
+   if (!entropy->pub.insufficient_data) {
+ 
+     if (usefast) {
+-      if (!decode_mcu_fast(cinfo, MCU_data)) goto use_slow;
++      if (!(entropy->use_tables && decode_mcu_tables(cinfo, MCU_data)) &&
++          !decode_mcu_fast(cinfo, MCU_data))
++        goto use_slow;
+     } else {
+ use_slow:
+       if (!decode_mcu_slow(cinfo, MCU_data)) return FALSE;
+@@ -832,5 +1149,7 @@
+   /* Mark tables unallocated */
+   for (i = 0; i < NUM_HUFF_TBLS; i++) {
+     entropy->dc_derived_tbls[i] = entropy->ac_derived_tbls[i] = NULL;
++    entropy->skip_tbls[i] = NULL;
++    entropy->fast_tbls[i] = NULL;
+   }
+ }
