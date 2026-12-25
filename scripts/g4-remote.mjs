@@ -181,7 +181,10 @@ switch (cmd) {
   case "note": {
     const [id, [kind, ...text]] = await session(rest);
     if (!["found", "fixed", "info"].includes(kind)) throw new Error("note [ID] found|fixed|info TEXT");
-    await send(id, "note", JSON.stringify({ kind, text: text.join(" ") }));
+    const words = text.join(" ").replace(/\s+/g, " ").trim();
+    // The Help program shows the first 600 characters, and nothing of what comes after.
+    if (words.length > 580) throw new Error(`a note has 580 characters at most, this one has ${words.length}: send it in parts`);
+    await send(id, "note", JSON.stringify({ kind, text: words }));
     break;
   }
   case "put": {
