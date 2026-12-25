@@ -939,7 +939,8 @@ boot_device() {
 		dev=$(ofpathname "$DISK" 2>/dev/null)
 		case "$dev" in */disk@*|*/sd@*) ;; *) dev="" ;; esac
 		# (ofpathname's answer for a FireWire disk is no name the firmware knows)
-		if unit_fw=$(of_firewire "$DISK"); then dev=${ctl:+$ctl/$unit_fw}; [ -n "$dev" ] || return 1; fi
+		if unit_fw=$(of_firewire "$DISK"); then dev=${ctl:+$ctl/$unit_fw}; [ -n "$dev" ] || return 1
+		elif [ -e "${G4_SYS:-/sys}/block/${DISK#/dev/}/device/ieee1394_id" ]; then return 1; fi   # no name rather than a wrong one
 		# No answer from ofpathname: the firmware's own alias for that unit of that
 		# controller if it has one (ide1, ultra1), else the controller and the unit.
 		if [ -z "$dev" ] && [ -n "$ctl" ] && [ -n "$unit" ]; then

@@ -80,6 +80,7 @@ is "  the second disk of one box" "$(of_firewire /dev/sdb)" "node@11223344556677
 rom 040473a0 31333934 00ff5002 00112233 44556677 0006772f 0c0083c0 03001122 54005448 0400911f 8100001a d1000001 \
 	00024b98 1200609e 13010483 5400c000
 is "  no management agent in its directory: no name, not a wrong one" "$(of_firewire /dev/sdb; echo $?)" 1
+is "  and nothing is told to the firmware" "$(boot_device; echo $?)" 1
 is "an ATA disk has no such name" "$(of_firewire /dev/sda; echo $?)" 1
 
 # The controller's name, from the kernel's record of the device tree
