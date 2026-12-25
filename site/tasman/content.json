@@ -1102,7 +1102,7 @@
  "steps": {
   "_help": "The page /steps: its words are steps.md (steps.py makes the page of them). version: the release whose updates they are.",
   "title": "Every step: G4 Linux 27 Tasman",
-  "description": "Every step forward since G4 Linux 27: each thing that is faster, new, fixed or safer, update by update, in plain words.",
+  "description": "Every step forward in G4 Linux 27 and since: each thing that is faster, new, fixed or safer, update by update, in plain words.",
   "version": "2027"
  },
  "disc_bytes": 531738624,

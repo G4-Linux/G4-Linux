@@ -158,6 +158,9 @@
 .table table.counts { font-variant-numeric: tabular-nums; }
 .counts th, .counts td { padding-top: 7px; padding-bottom: 7px; white-space: nowrap; }
 .counts tfoot th, .counts tfoot td { font-weight: 600; }
+.tech article .parts { display: flex; flex-wrap: wrap; margin: 0 0 8px; }
+.tech article .parts li { margin: 0 22px 8px 0; padding: 0; color: var(--ink-2); font-size: 15px; }
+.tech article .parts li::before { display: none; }
 
 @media (max-width: 699px) {
 	.steps li > b { position: static; display: block; }

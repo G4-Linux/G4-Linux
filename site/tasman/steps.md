@@ -1,5 +1,5 @@
 <!--
-The words of /steps: every step forward since G4 Linux 27, update by update. steps.py makes the page of them, and counts.
+The words of /steps: every step forward since G4 Linux 27, update by update, and in the release itself. steps.py makes the page of them, and counts.
 By hand, with every update:
 
 - A new "## Update N" on top. The page takes its date and its release notes' address from site/data/release.json, and isn't
@@ -10,13 +10,16 @@ By hand, with every update:
 - What had only run in an emulated Mac ends with "*Seen in an emulated Mac.*"
 - Under the lines, not counted: what an update costs, what was changed back, what's still open.
 - Not here: tests, notes, the website, what is built but switched off. About a security fix, only what the release notes say.
+- The release itself is the last section, "## G4 Linux 27", in parts, "### Browser". Before it was 2026.12.5: what was only
+  broken in between is no step. A new program is one New line and a few for what it can do. What an update has changed
+  again stands as it is today, once.
 
     python3 site/tasman/steps.py        the count by update and kind, and the lines that are too long
 -->
 
 # Every step
 
-{steps} steps forward in {updates} updates, since G4 Linux 27 came out on {since}. Everything an owner gets is here, however small.
+{steps} steps forward in {updates} updates since G4 Linux 27 came out on {since}, and {release} in the release itself. Everything an owner gets is here, however small.
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
@@ -136,3 +139,506 @@ All three faults were found in reports sent with Help Improve G4 Linux. Thank yo
 - Fixed: **Software Update:** When it's done, it says 27, not 2027.
 - Fixed: **Wallpapers:** Tōtaranui and Tokangawhā are spelled as they should be, in Settings and in the Wallpaper menu.
 - Safer: **Help Improve G4 Linux:** It talks only to the address it was given, and no longer lets a website send it on to another.
+
+## G4 Linux 27
+
+Release 27 is a whole new system, set here beside the release before it, 2026.12.5. A new program has one line, and a few more for what it can do. What was only broken while we worked on 27 isn't counted, since nobody ever had it.
+
+Where an update has changed something again, it stands here as it is today, or up there with that update. *Seen in an emulated Mac* means here that the gain or the cure had only been seen there when 27 came out.
+
+### Browser
+
+- Faster: JavaScript runs on an interpreter written for the G4; with the next step, the SunSpider test takes 5.3 seconds, not 6.5.
+- Faster: Searching text for patterns, as scripts often do, runs as the G4's own code: one test takes 88 thousandths of a second, not 1,158.
+- Faster: The engine looks up a script's next step earlier; with the next three steps, scripts run 1.2 times as fast, over 33 tests of the engine alone.
+- Faster: Numbers with a fraction are loaded in one step, not in two halves that the processor had to wait for.
+- Faster: Storing something into a list skips an address that's hardly ever needed.
+- Faster: The engine remembers where it has just found something, and doesn't work it out again.
+- Faster: The engine no longer keeps notes that only help on other processors: 5 to 13 % fewer instructions in seven tests. *Seen in an emulated Mac.*
+- Faster: The engine finds its own functions at once, so each page's process starts with less work. *Seen in an emulated Mac.*
+- Faster: Calling a function in a script takes fewer steps. *Seen in an emulated Mac.*
+- Faster: Large scripts are kept on the disk, ready to run: the 30 biggest of a news site load in 2 seconds, not 10. *Seen in an emulated Mac.*
+- Faster: Scrolling moves the part of the page that stays in view, and draws only the new strip.
+- Faster: While a page moves, its pictures are drawn in a simpler way; as soon as it stops, they're sharp again.
+- Faster: A scroll step redraws only the part of the scroll bar that moves, which takes 11 to 13 % off each picture of the page.
+- Faster: The window no longer moves its own copy of the page, 2.2 MB, at every scroll step. *Seen in an emulated Mac.*
+- Faster: The shadows round a page's boxes are drawn once and kept, not blurred again for every picture. *Seen in an emulated Mac.*
+- Faster: Pictures that a page paints itself are converted a dot at a time, not a colour at a time. *Seen in an emulated Mac.*
+- Faster: A page's first drawing (SVG) no longer starts everything for films and sound. The whole page had to wait for that.
+- Faster: Photos are unpacked at the size they're shown in, and kept so, not at their full size.
+- Faster: Its blocker of ads and trackers is stronger: 54 % fewer requests over six real pages, saved and played back.
+- Faster: Its window is there after 1.9 seconds, not 2.6.
+- Faster: A key typed in the address box takes 12.8 thousandths of a second, not 43.5.
+- Faster: A start no longer writes your whole history to the disk again, and no longer waits for it.
+- Faster: While a page loads, only what has changed in the toolbar is drawn, not the whole window laid out at every step.
+- New: Reader shows only the article, without the rest of the page.
+- New: Reader shows a recipe with its ingredients and its steps, where the page describes them.
+- New: Open Link in Reader, in the right-click menu, goes straight to the article.
+- New: You can turn the blocker off for one website that needs it.
+- New: You can ask a website for its lighter version.
+- Fixed: Closed while it was still starting, it could crash: 5 times in 14 tries. Now it ends well.
+- Fixed: Some photos had the wrong colours, orange turned to red. Their colour profiles are read the right way round now.
+- Fixed: Scripts that read the same data both as bytes and as numbers got nonsense. They get the right numbers now.
+- Fixed: Pages that make their own sound with a script hand over the right numbers too.
+- Fixed: How much memory a page may take goes by how much there is; it was 400 MB on every computer.
+- Safer: Its engine has dozens of security fixes from newer versions.
+
+### Mail, Calendar and Contacts
+
+- New: **Mail,** a new program, reads and sends your email, in conversations, and searches it.
+- New: **Mail:** Without internet, what you send waits in the Outbox and goes when you're online.
+- New: **Mail:** You can make, rename and delete mailboxes, and drag messages into them.
+- New: **Mail:** Invitations can be answered in the message, and go into Calendar.
+- New: **Mail:** A message's pictures are fetched from the internet only when you ask, since fetching them tells the sender that you've read it.
+- New: **Calendar,** a new program: day, week, month and year, events that repeat, and alerts.
+- New: **Calendar:** What you change can be undone, and redone.
+- New: **Calendar and Contacts** work alone, or in step with a server that speaks CalDAV and CardDAV.
+- New: **Contacts,** a new program: your address book, whose birthdays show in Calendar.
+
+**Still open:** Outlook.com and Hotmail can't sign in to Mail yet, and neither can Google's calendars and contacts. Calendar and Contacts haven't been tried with an iCloud or Fastmail account.
+
+### Files
+
+- Faster: The list scrolls with less work: 150 clicks of the wheel over 2,000 files take 3.2 seconds of processor time, not 4.2.
+- New: What you do can be undone, and redone.
+- New: A folder can be merged with another of the same name, not only replace it.
+- New: Tabs: several folders in one window.
+- New: Tags in seven colours, and a place at the left for each.
+- New: Gallery shows one large picture, with the others in a strip below.
+- New: A pane at the side shows what a file looks like, and what's known about it.
+- New: Recents lists the files that you've used last.
+- New: Files can be grouped, by kind or by date for instance.
+- New: Rotate Left turns a photo without opening it, and a JPEG without losing any quality.
+- New: The files in your Desktop folder, and the disks you plug in, show on the desktop.
+- New: Stacks tidy the desktop's files into piles by kind.
+- New: Its settings have a window of their own.
+- New: View Options sets how large the icons and their names are, for one window or for all.
+- New: Compress makes a zip of what you've chosen.
+- New: Send a file with Mail from the right-click menu.
+- New: Write and draw on a picture or a PDF, straight from Files.
+- New: Connect to Server opens folders on other computers, over SFTP, FTP or WebDAV.
+- New: Go to Folder takes a path that you type, and offers the names that fit.
+- New: The hidden half of old Mac files (the resource fork) stays with them when they're copied, renamed, moved or thrown away.
+- New: Get Info shows an old Mac file's type, its creator and its hidden half.
+- New: When you copy from an old Mac disk, it says once what the copies may lack, before you erase the disk.
+- New: The list at the left has your favourite folders and every disk, with simple pictures.
+- New: Its window can be made much narrower, so it fits half or a third of the screen.
+- New: Clicked in the Dock while it's in front, it opens another window.
+- New: WebP pictures show as small pictures too.
+- Fixed: Open in New Window and other choices in the right-click menus did nothing. They work again.
+- Fixed: Moving to another disk removes the original only once its whole copy is there and still matches.
+- Fixed: A copy appears only when it's whole. One that was cut short no longer looks finished.
+- Fixed: After Put Back, nothing of the file stays behind in the Trash, which could hide a later one of the same name.
+- Fixed: If Replace can't be finished, the old file is put back where it was, not left in the Trash.
+- Fixed: If part of a folder can't be read, on an old disk for instance, it says so. The copy used to look complete.
+- Fixed: Closing the Get Info window of a folder could end Files, and whatever it was copying.
+- Fixed: Closing a window in Columns just as you chose something could end Files.
+- Fixed: A copy no longer waits for ever when the window with its question is closed. It stops.
+- Fixed: Programs written in C++, Go, Rust, CSS, JavaScript or Python open in Text with a double-click, not in whatever came first.
+
+### Music, sound and films
+
+- Faster: **Films and sound:** The first in a new account starts after 0.23 seconds, not 3.1: a long list now comes ready made.
+- New: **Music:** Playlists of your own.
+- New: **Music:** Up Next shows what will play, and you can change it.
+- New: **Music:** A song's details can be edited.
+- New: **Music:** A visualiser: light that moves with the music, in the window or over the whole screen, with a calmer choice.
+- New: **Videos,** a new program, plays films, DVDs and your screen recordings, and goes on where you stopped.
+- New: **Videos:** The desktop's effects stand aside for a film: a DVD in a window takes 55 % of the processor.
+- New: **Podcasts,** a new program, follows shows, keeps episodes on the disk, and plays them faster or slower.
+- New: **Voice Memos,** a new program, records from the microphone, and plays, trims and names what you've recorded.
+- New: **Voice Memos:** Quiet voices are made louder by themselves, since the built-in microphone hardly hears them.
+- New: **Sound:** The built-in microphone is ready from the first start.
+- Fixed: **Music:** Importing a second CD whose name nobody knows no longer writes over the first one's songs.
+- Fixed: **Music:** Importing the same CD again brings only the songs that are missing.
+- Fixed: **Music:** A CD with a very long name in Japanese, Chinese or Korean can be imported.
+- Fixed: **Music:** How an import ended can be read, that the disk was full for instance. The message was gone at once.
+- Fixed: **Music:** The arrow keys work on the page it opens with, without a click first.
+- Fixed: **Music:** Its first window is never wider than the screen, however long your folder's name is.
+- Fixed: **Music:** Told to quit while it's asking you something, it waits for the answer.
+- Fixed: **Radio:** Closed while its stations are still arriving, it no longer crashes.
+- Fixed: **Sound:** On desktop computers, the sockets for speakers and headphones are switched on at the first start.
+- Fixed: **Sound:** A computer without a sound chip, such as the Cube, no longer loads anything for one.
+
+### Photos and pictures
+
+- New: **Photos,** a new program: your pictures by year, month and day, with favourites and albums.
+- New: **Photos** brings in pictures from a camera, or from its card.
+- New: **Photos:** What you delete waits in Recently Deleted, and can be put back until the Trash is emptied.
+- New: **Pictures** opens PDFs too, with their contents at the side; you can search them and copy their words.
+- New: **Pictures:** Draw, highlight, and put arrows, words and your signature on a picture or a PDF.
+- New: **Pictures:** Crop a picture, change its size, turn it, and save it.
+- New: **Pictures and Photos** show WebP pictures.
+- New: **Camera,** a new program: photos and short videos with a webcam or a FireWire camera, with a countdown, a mirror and effects.
+- New: **Scan,** a new program: pages into a PDF, or photos, from a scanner on your network that needs no driver.
+
+**Still open:** Camera and Scan have only been tried with a stand-in for the camera and the scanner.
+
+### Writing, reading and sums
+
+- Faster: **Text** stays ready for five minutes after its last window closes, so it opens again in 0.6 seconds, not 0.94.
+- New: **Text:** Documents with fonts, sizes, colours, lists and a ruler, saved as RTF.
+- New: **Notes,** a new program: notes in folders, with checklists, tables and pictures.
+- New: **Reminders,** a new program: lists in colour, with an alert when something's due. Each can repeat, and have smaller ones under it.
+- New: **Stickies,** a new program: coloured notes that stay on the desktop, and come back when you log in.
+- New: **Books,** a new program, reads EPUB books, keeps your PDFs beside them, and remembers your page.
+- New: **Books:** Sepia and Night colours, bookmarks, and letters as large as you like.
+- New: **Dictionary,** a new program: meanings, pronunciation and a thesaurus. Its English words are a free download of 9 MB.
+- New: **Look Up**, in every program, shows what the word you've chosen means.
+- New: **Calculator** is G4 Linux's own now, with a scientific side, one for programmers, and a paper tape.
+- New: **Spelling** is checked as you write in Mail, Notes, Stickies, Reminders, Calendar and Contacts, and never changed by itself.
+- New: **Spelling** goes by the English of where you live. New Zealand's has te reo Māori's words.
+- Fixed: **Text:** Saving asks before it goes over what another program has changed in the file meanwhile.
+
+### Tools
+
+- New: **Lathe,** a new program, is for writing programs: whole folders, several cursors at once, building and running, and Git.
+- New: **Passwords,** a new program, makes and keeps your passwords and secure notes, encrypted, and opens with the password you log in with.
+- New: **Backups,** a new program: copies of your files on a USB or FireWire disk, made each day that it's connected.
+- New: **Backups:** Go back to any day's copy, of one file or of everything.
+- New: **Backups:** Restore an Earlier Version, in Files, shows the days on which a file was different.
+- New: **Disk Utility,** a new program, checks, erases and divides disks, and says how a disk is wearing.
+- New: **Disk Utility** makes and burns disc images, and reads a burned disc again to be sure of it.
+- New: **Activity Monitor,** a new program: every program that's running, and how hard the processor, memory, disks and network work.
+- New: **Activity Monitor** shows which programs use the G4's AltiVec unit, and how much.
+- New: **Console,** a new program: what the system is saying, with a search. It opens, saves and copies logs.
+- New: **Font Book,** a new program: see every font, install your own, and turn any of them off.
+- New: **Benchmark,** a new program, times the processor, memory and disk, compares two results, and says when a difference isn't real.
+- New: **Archive Utility,** a new program, opens and makes zip files, and opens tar, 7z, RAR and encrypted zips.
+- New: **Archive Utility** opens old Mac archives itself: StuffIt, Compact Pro, BinHex, MacBinary and HFS disk images.
+- New: **The Guide,** a new program: nineteen pages on the computer itself, and every program's Help menu opens it at the right one.
+- Fixed: **Terminal:** The scroll bar keeps its colours in countries that write decimals with a comma.
+- Fixed: **Terminal:** The greeting fits a new window. The ends of its longest lines were cut off.
+- Fixed: **Terminal:** In the greeting, long names of models leave out their last details instead of being cut off.
+- Fixed: **Terminal:** When G4 Linux runs from a disc, the greeting's first line comes too. *Seen in an emulated Mac.*
+
+**Still open:** the copies that Backups makes aren't encrypted, and it hadn't been tried with a disk of its own. Burning a disc hadn't been tried for real either. Keep another copy of anything that matters.
+
+### Windows and desktops
+
+- New: Windows have a manager of G4 Linux's own, made to work with the menu bar, the Dock and the effects.
+- New: Drag a window to a side for half the screen, or to a corner for a quarter.
+- New: Keys put a window in a half, a third or a quarter of the screen, or in its middle.
+- New: Two windows side by side share an edge: drag it, and both change.
+- New: With one window in a half, your other windows are offered for the rest.
+- New: ⌘ Tab goes between programs, and can quit or hide one on the way.
+- New: ⌥⌘ Esc lists the programs, says which one isn't answering, and stops it.
+- New: If a window won't close because its program is stuck, you're asked whether to stop the program.
+- New: A window can fill the whole screen; the menu bar and the Dock slide in when you go to an edge.
+- New: Desktops can be added and taken away.
+- New: Some windows go without a title bar, with their three buttons beside the tools, which leaves more room.
+- New: Showing the desktop works without the effects too.
+- New: Showing the desktop leaves your Stickies where they are.
+- New: With a second display, the menu bar and the Dock stay on the main one, and each has its own wallpaper. *Seen in an emulated Mac.*
+- New: Unplug a display, and its windows come to the one that's left. *Seen in an emulated Mac.*
+- Fixed: After a game has changed the screen's size, every window goes back to its place.
+- Fixed: If the window manager has to start again, your windows stay as they were.
+
+### Effects
+
+- Faster: A window pours into the Dock, and out of it, at a steady 30 frames a second; the pace used to be uneven.
+- Faster: Only what has changed on the screen is drawn again: 7 to 10 thousandths of a second for a picture, not 22.
+- Faster: The cube turns back to a desktop full of large windows at 29 frames a second, not 19.8.
+- Faster: Turned by hand, the cube draws only the sides that you see, and runs at 29 frames a second.
+- Faster: Programs on other desktops needn't draw their windows anew when you come back.
+- Faster: At rest, the effects never wake the processor.
+- Faster: The effects leave 3 MB more of the graphics chip's memory free, and take less where there's little.
+- Faster: A game that asks may draw straight to the screen: Chromium B.S.U. in a window takes 15 % of the processor, not 24.
+- Faster: Every window at a glance runs at 30 frames a second: what stands still behind the windows is kept as two pictures.
+- New: Frosted glass lies under the menus, the Dock and the panels.
+- New: All Windows has a row of your desktops at the top. Drag a window to one to move it there.
+- New: The effects turn themselves off if the graphics chip can't draw them right.
+- New: They stay off where the screen is too large for the graphics chip, as two displays can be.
+- Fixed: A window that's dragged is no longer torn: 8 of 321 pictures were, and 215 of 310 before.
+- Fixed: A new window shows once its program has drawn it. The wallpaper could be seen inside its frame, for over a second.
+- Fixed: After some games, each picture took two seconds, because the graphics chip had stopped keeping time. The effects go by the clock then.
+
+### Menu bar
+
+- Faster: It wakes the processor 56 times a minute at rest, not 106.
+- New: The menus of G4 Linux's programs are in the menu bar.
+- New: The menu with a program's name can hide it, hide the others, or quit it.
+- New: The G4 menu has what you've used last, Force Quit and Lock Screen.
+- New: Its keys: ⌃⌥M goes to the menus, and the arrows move between them.
+- New: The clock can go by 24 hours, and its date and the battery's percentage can be left out.
+- New: Bluetooth has its place there, with what's connected.
+- New: A green camera shows while any program has a camera open, and which one it is.
+- New: A small disk shows while a backup is being made, or when one needs looking at.
+- New: Programs from the App Store show their own names.
+- New: It grows with larger text.
+- New: Its menus and questions name the computer that you have: About This iMac, for instance.
+- New: The brightness keys show the level on the screen, as the volume keys do.
+- Fixed: The item with the load and the temperature has room for its degree sign.
+- Fixed: About This Mac names the graphics chip plainly; its line used to be cut off in the middle of a word.
+
+### Dock
+
+- Faster: As it grows under the pointer, a picture of it takes 8.5 thousandths of a second to draw, not 54.
+- Faster: Its corners, dots and badges are kept as pictures too: the pointer's way along it takes half the desktop's processor time.
+- Faster: It asks each window for its details once: changing desktops four times takes 14 such questions, not 126.
+- Faster: It always has the same width inside, so a program that opens or ends no longer makes it stutter.
+- Faster: It stays at rest beside a window that's shown here from another computer. That kept the whole desktop busy.
+- New: Documents and Downloads open in place, as a fan or a grid. Drop another folder on the Dock to add it.
+- New: Two styles, Modern in light frosted glass and Classic, and how dark the glass is.
+- New: A red number on an icon says that something waits, new mail for instance.
+- New: Drop files on the Trash to throw them away, or a disk to eject it.
+- New: It can be used from the keyboard: ⌃⌥D, then the arrows or a first letter.
+- Fixed: Without the effects, icons that grow stand in front of your windows, no longer on squares of wallpaper.
+
+### Launchpad, Search and Today
+
+- New: **Launchpad** shows every program you have. Type a few letters to find one.
+- New: **Launchpad:** Drop one icon on another to make a folder, and give it a name.
+- New: **Launchpad** fades in and out at about 30 frames a second.
+- New: **Search** (⌘ Space) finds programs, files and settings.
+- New: **Search** does sums, and converts units.
+- New: **Search** finds words in Dictionary, once its words are there.
+- New: **Today** slides in from the right, with your events, your reminders, the weather and other cities' time.
+- New: **Notices** come from G4 Linux itself, and Today keeps those of today and yesterday.
+- New: **Do Not Disturb** holds notices back, and keeps them for later.
+- New: **Hot Corners:** Push the pointer into a corner to see every window, Launchpad, Today or the desktop, or to lock the screen.
+- New: **The Applications folder** has what you've installed, and lets go of what you've removed.
+
+### The look
+
+- New: **Light, Dark or Auto,** which changes at sunrise and sunset.
+- New: **Eight accent colours** for buttons, switches and what's chosen.
+- New: **Folders and the Trash** can take the accent colour, and so can the programs' icons.
+- New: **Nine wallpapers:** photographs of Tasman, the region, and of other places named after Abel Tasman.
+- New: **Icons** of G4 Linux's own.
+- New: **A welcome film** at the first start, with "Welcome" in eighteen languages.
+- New: **Programs that bring their own title bars** get the same three buttons as all the others.
+- New: **In Dark,** other people's programs have icons that can be seen.
+- Fixed: **Japanese** is written with Japanese shapes, and no longer with Chinese ones.
+- Fixed: **Programs that ask for the system's own font** get the one that the desktop has.
+
+### Opening programs and drawing
+
+- Faster: **Opening programs:** They read the look's rules with much less work; with the next three steps, Calculator opens in 0.8 seconds, not 1.1.
+- Faster: **Opening programs:** What a rule sets is read only once something needs it. Notes opens in 1.2 seconds with these four, not 1.5.
+- Faster: **Opening programs:** Icons are looked for only where they can be: some 770 fewer questions to the disk for each program.
+- Faster: **Opening programs:** Only the rules for fonts that are in use are read, not another 45 files each time.
+- Faster: **Opening programs:** Small icons come ready drawn: 0.8 thousandths of a second for each, not 8 to 14.
+- Faster: **Opening programs:** The look's rules are shorter, with only what's needed.
+- Faster: **Scrolling:** Programs move what stays in view, and draw only the new strip: with the next step, icons take 41 thousandths of a second, not 102.
+- Faster: **Scrolling:** What a program keeps ready is moved in place, without a second copy: a list takes 105 thousandths of a second, not 130.
+- Faster: **Text, shadows and see-through pictures** are drawn 16 dots at a time with AltiVec: text from memory at 62.3 million dots a second, not 38.7.
+- Faster: **Pictures drawn larger or smaller** come from memory nearly three times as fast.
+- Faster: **Gradients** no longer need sums that a G4 has to do in many steps: 34 million dots a second, not 22.2.
+- Faster: **Moving things about in memory** uses AltiVec: scrolling and copying a window there takes 23 % less time.
+
+### Pictures of the screen, and screen savers
+
+- New: ⇧⌘3 takes a picture of the screen, ⇧⌘4 of a part of it, or of one window.
+- New: Hold Control as well, and the picture is ready to paste instead of being saved.
+- New: ⇧⌘5 lets you choose what to take, after a few seconds if you like.
+- New: The screen can be recorded, with the microphone and with rings where you click.
+- New: Stop a recording in the menu bar. Its saving shows as it goes on.
+- New: Four screen savers made for the G4's graphics chips: Aurora, Southern Cross, Glass G4, and your own photos.
+- New: They run at 30 frames a second on a GeForce FX, and draw less by themselves where that's too much.
+
+### Logging in and locking
+
+- New: The login window shows your own wallpaper, blurred, and can be used from the keyboard.
+- New: The lock screen looks the same, with the time, the battery and Wi-Fi. While it waits, it never wakes the processor.
+- New: When something needs your password, the question says which program is asking.
+- New: Logging in opens your saved passwords too. You aren't asked again.
+- Fixed: **NVIDIA graphics:** The screen no longer goes dark for half a second or more as the desktop ends or starts again.
+- Fixed: **The first 17-inch PowerBook:** Closing the lid locks the screen.
+
+### System Settings
+
+- New: All settings are in one window, with a search.
+- New: A ? on every page opens that page's own help.
+- New: Settings for everyone are behind a lock: it asks for the password once, and keeps it for a few minutes.
+- New: Choose your picture, change your password, or have the computer log in by itself.
+- New: **Displays:** Night Tint makes the colours warmer after dark.
+- New: **Displays:** Two displays can be put in order by dragging them, or show the same. *Seen in an emulated Mac.*
+- New: **Keyboard:** How fast a held key repeats, how fast the pointer goes, and which way a page scrolls.
+
+### Accessibility
+
+- New: Larger text, up to twice the size.
+- New: A larger pointer, and more contrast.
+- New: Reduce Motion: windows, the Dock and Launchpad change without moving.
+- New: Zoom makes the whole screen larger, by keys that work on every keyboard, or by Control and scrolling.
+- New: Sticky keys: press Command, then C, one after the other.
+- New: The keypad can move the pointer.
+- New: A clear ring shows which button or field the keyboard is on.
+- New: Words on the accent colour can be read, whichever colour you choose.
+- New: Buttons with only a picture have a name, ready for a screen reader.
+
+**Still open:** there's no screen reader yet.
+
+### Keyboards, trackpad and mouse
+
+- New: Hold Control and click for a right click, with the trackpad or any mouse. It can be switched off.
+- New: Command and a click add to what's chosen already.
+- New: Command with X, C, V or A works in every program's text fields. It used to type the letter.
+- New: On laptops with a British, French, German, Italian, Portuguese, Spanish or Swiss keyboard, the small Enter key types signs such as @ and €.
+- New: Portuguese, Swiss German, Swiss French and Japanese keyboards.
+- New: Taps click on the older trackpads too, those from before 2005.
+- New: On those older trackpads, taps don't count while you type.
+- Fixed: **Spanish keyboards** typed the signs of the U.S. one. Now they type what's printed.
+- Fixed: **Italian keyboards** were an old typewriter's, with the digits behind Shift. Now they type what's printed.
+- Fixed: **New Zealand keyboards** type macrons with the Option key: ā ē ī ō ū.
+- Fixed: **Text screens:** French, German and British keyboards type the signs that are printed on them there too, so a password is the same everywhere.
+- Fixed: **Desktop computers:** The Enter key by the digits is Enter again, and the right Command key is Command. They clicked the mouse's buttons.
+- Fixed: **Laptops of 2005:** Typing keeps the trackpad still there too. The keyboard wasn't known as the laptop's own.
+
+### Printing and Bluetooth
+
+- New: **Printing** without drivers, to printers that speak IPP Everywhere, AirPrint or Mopria. Those on your network show up by themselves. *Seen in an emulated Mac.*
+- New: **Printing** from Text, Notes, Photos, Pictures, Mail, Calendar, Contacts and the Browser. *Seen in an emulated Mac.*
+- New: **Printing:** What you can print, you can also save as a PDF. *Seen in an emulated Mac.*
+- New: **Bluetooth** headphones and speakers, whose volume follows the keys. *Seen in an emulated Mac.*
+- New: **Bluetooth** keyboards and mice. *Seen in an emulated Mac.*
+- New: **Bluetooth:** A phone's internet connection. *Seen in an emulated Mac.*
+
+**Still open:** no printer and no Bluetooth device had been tried for real. Printers that need a driver of their own can't be used yet.
+
+### Processor and memory
+
+- Faster: Memory that a program uses for the first time is ready after 8.4 millionths of a second, not 15.1.
+- Faster: Whole pages of memory are copied with AltiVec: after a program starts another, 9.98 millionths of a second for each, not 17.07.
+- Faster: A file that's in memory already is read twice as fast.
+- Faster: What programs hand each other through a pipe goes 1.7 times as fast, in pieces of 64 KB.
+- Faster: With one processor, the system's kernel no longer waits for a second one that isn't there.
+- Faster: With 256 or 384 MB of memory, more of it holds what's set aside, packed small, and the effects don't start by themselves.
+- New: A kernel of its own for the desktop computers with two processors. The installer picks the right one. *Seen in an emulated Mac.*
+- New: **The first Power Mac G4s and the Cube:** The processor's own temperature is shown.
+
+**What it costs:** small network packets take up to 2 % longer. With two processors, most of these steps stay switched off, since nobody has tried them there.
+
+### Disks, cards and cameras
+
+- New: Encrypted USB disks from another Linux (LUKS) open. *Seen in an emulated Mac.*
+- New: USB webcams and FireWire cameras are recognised.
+- New: **Power Mac G4:** The usual ATA and Serial ATA cards work, and G4 Linux can start from a disk on one.
+- New: **Power Mac G4:** Adaptec and LSI cards for SCSI disks have their drivers.
+- New: **Power Mac G4:** Intel's gigabit Ethernet cards have their driver, and so have VIA's USB 2 cards.
+- New: **The first Power Mac G4 (PCI Graphics):** Its own disk controller and Ethernet have their drivers.
+- New: **Cinema displays:** Their brightness can be changed, where it goes over USB.
+- New: **Xserve:** The lights on the front show how busy the processors are.
+- Fixed: **FireWire** gets three tries at each start. Once in a while its chip answered too late, and it was missing until the next one.
+
+### Graphics chips
+
+- Faster: **GeForce:** A program that draws no longer has every page of its pictures looked through for nothing.
+- New: **When the screen goes wrong,** the start-up menu has choices for it: without effects, without 3D, or safe graphics.
+- New: **Mac mini:** A choice in the start-up menu for a DVI screen that stays dark.
+- Fixed: **Radeon 9600 and 9700:** What left PowerBooks with a black screen is mended. Nobody with one has confirmed it yet.
+- Fixed: **Radeon 9000 and 9200:** No more missing triangles in 3D, as checked on a real Radeon 9200.
+- Fixed: **Rage 128,** in the first Power Mac G4s and the Cube: its driver never started. Now it does. *Seen in an emulated Mac.*
+- Fixed: **Safe graphics** reaches the desktop. On screens that start with 256 colours, it showed nothing. *Seen in an emulated Mac.*
+- Fixed: **eMac:** Its own screen lights up when it doesn't say what it is. Nobody has tried it on one yet.
+- Fixed: **GeForce FX:** Glows and see-through shapes in games are no longer solid squares.
+- Fixed: **Chromium B.S.U.:** What you can collect is drawn whole, no longer as a plain square.
+
+### Heat, power and sleep
+
+- Fixed: **15- and 17-inch PowerBooks:** The fans start 5 °C later, nearer to where the laptop's firmware has them.
+- Fixed: **15- and 17-inch PowerBooks:** What looks for the keyboard's light runs only where there is one.
+- Fixed: **Power Mac G4 (Mirrored Drive Doors):** Its fan is looked after by a driver of its own, and the temperature is shown.
+- Fixed: **Sleep** in the menu, or closing the lid, could freeze a laptop. Sleep is grey now, and the lid only turns the screen off.
+
+**Still open:** laptops don't sleep yet. With the lid closed, the screen is off, but the computer stays on and warm.
+
+### Network
+
+- Faster: **Wi-Fi and USB Ethernet:** The sums that check each packet are done with AltiVec, 16 bytes at a time.
+- New: **AirPort Extreme** works from the disc. You don't need to turn it on first.
+- New: **PowerBook G4 Titanium:** The Setup Assistant says why its own Wi-Fi card can't join, and what to use instead.
+- Fixed: **A flat clock battery:** The date is right as soon as you're online. Secure websites, Mail and the App Store had to wait for it.
+- Fixed: **Firewalls:** Two of the kernel's parts for them were missing, since only capital letters tell their names from two others.
+
+### Installing, and the first start
+
+- New: The installer has windows and pictures now, and asks one thing: which disk.
+- New: It shows how far it is and how much time is left, and keeps the screen on.
+- New: It shows every disk, and which ones the computer couldn't start from.
+- New: If the disks couldn't be looked at, Try Again looks once more.
+- New: It can use a second disk inside a Power Mac G4, which then starts by itself. *Seen in an emulated Mac.*
+- New: **Disks over 128 GB in models from before 2003:** The system goes where the computer can start it, and your files get the rest. *Seen in an emulated Mac.*
+- New: **Beside Mac OS X:** Press X as the computer starts, and Mac OS X starts instead. *Seen in an emulated Mac.*
+- New: **The Setup Assistant** asks for your country, keyboard, Wi-Fi and account at the first start, then how the desktop should look.
+- New: **The Setup Assistant** brings your files in, from a backup or from a home folder that you copied to a disk.
+- New: Every G4 is called by its own name, from the Cube to the Xserve.
+- Fixed: 'Install in the free space' formats only the partitions that it has just made. It could have taken those of an older G4 Linux.
+- Fixed: How much has been copied no longer goes past 100 %.
+- Fixed: **The text installer** takes your password with the keyboard that you've chosen. On some, you couldn't log in with it afterwards.
+- Fixed: A card or a disk that you add later no longer keeps the computer from finding the disk that it starts from. *Seen in an emulated Mac.*
+- Fixed: The formats for 843 countries' dates and money took 233 MB of the disk. Now those of the 22 regions offered take 9.8 MB.
+- Safer: The whole disc is read before anything on your disk is changed, so a bad spot on it can't leave you with half a system.
+- Safer: It writes only to the very disk that you agreed to, even if disks are plugged in or out meanwhile.
+- Safer: Only one installation runs at a time.
+
+### The disc
+
+- Faster: It's unpacked with a third less work for the processor: 40 blocks of it take 2.03 seconds, not 3.10.
+- Faster: The sums that check what's read from it are done four bytes at a time, not one by one.
+- New: It fits on a CD-R.
+- New: It's found in a FireWire drive too. *Seen in an emulated Mac.*
+- New: If the start-up menu doesn't come, there's a second way to start it from the firmware's own prompt. *Seen in an emulated Mac.*
+- Fixed: It starts whichever way it was burned.
+- Fixed: On a USB stick, the list of its parts is also where some models may look for it.
+- Fixed: If an older G4 Linux disc is still in the drive, a new USB stick no longer starts the old one. *Seen in an emulated Mac.*
+- Fixed: If no disc was found, "exit" looks for it once more, and doesn't go on without one. *Seen in an emulated Mac.*
+
+### Starting up and shutting down
+
+- Faster: The index of all the manuals isn't made anew each day. That kept the processor busy for a quarter of an hour.
+- Faster: From the disc, the G4 is on the screen after 8 seconds, not 67. *Seen in an emulated Mac.*
+- New: Shutting down has a screen of its own: the G4 that fills with colour at the start empties again.
+- New: The G4 fills with the accent colour that you've chosen.
+- New: If a disk check can't mend a disk, plain words say what has happened and what to do.
+- New: If a start takes very long, the screen says that the computer is still at work, and with what.
+- Fixed: The start-up picture stays as long as something is still starting. It used to give up after five minutes in all.
+- Fixed: If a disk needs you, the start-up picture makes way for the messages at once.
+- Fixed: A quiet start no longer shows stray lines from the system.
+- Fixed: The start-up picture comes on computers whose screen starts with 256 colours, and stays until the login window is there. *Seen in an emulated Mac.*
+- Fixed: **Radeon graphics:** The start-up picture goes on filling when the graphics driver takes over. It could stand still, or go black. *Seen in an emulated Mac.*
+- Fixed: When you shut down, each part of the system gets 20 seconds to end, not 5, so there are no red messages when it's slow. *Seen in an emulated Mac.*
+- Fixed: **iBook G4 of 2004:** What stopped some of them in the firmware, before the start-up menu, is mended. *Seen in an emulated Mac.*
+- Fixed: Two more faults that could have stopped a computer before the start-up menu are mended. *Seen in an emulated Mac.*
+
+### Software Update
+
+- New: From 27 on, each year's release comes through Software Update, and your files and settings stay. *Seen in an emulated Mac.*
+- New: If the login window doesn't come up after such a release, the system from before comes back by itself. *Seen in an emulated Mac.*
+- New: You can also go back to the system from before, for 14 days. *Seen in an emulated Mac.*
+- New: Updates can install by themselves, if you like.
+- Fixed: It opens in front of Welcome and About, no longer behind them.
+- Fixed: An administrator's password that you've set (root's) stays after an update.
+
+### App Store
+
+- Faster: The first time you install a big program such as Gnumeric, it's ready to begin after 45 seconds, not 241.
+- New: It's new inside: rows for making, working, playing and more, and a page with pictures for each program.
+- New: Search finds a program by what it's for.
+- New: It says how large the whole download is, before you begin.
+- New: Stop ends an install, and never leaves half a program behind.
+- New: When something goes wrong, it says so in plain words, and Try Again tries once more.
+- New: Three free MSX games: The Menace from Triton, The Sword of Ianna, and Mutants from the Deep, at full speed at 1 GHz.
+- New: **openMSX** has the MSX home computers of the eighties, for games that you own.
+- New: **Mednafen** plays the games that you own for the Mega Drive and six other consoles.
+- New: **HomeBank** keeps an eye on your accounts and your spending.
+- New: **Xfburn** burns files, music and disc images.
+- New: **Grsync** keeps two folders the same.
+- New: **Remmina** shows another computer's screen in a window, in the right colours.
+- Fixed: **Gnumeric** shows 23.1 as 23.1, not as 23.2, and works with very large numbers. *Seen in an emulated Mac.*
+- Fixed: **XBoard** brings GNU Chess with it. It used to come as a board with nobody to play. *Seen in an emulated Mac.*
+- Fixed: Programs from the App Store remember their settings. Gnumeric forgot them each time. *Seen in an emulated Mac.*
+- Fixed: If something else still needs a program that you remove, it says so.
+
+**No longer on the disc:** Git, Vim, tmux, htop, WeeChat and WireGuard's tools are in the App Store now. VLC, Audacious, cmus, MuPDF, NetSurf and Galculator made way for G4 Linux's own programs.
+
+### Help Improve, and the licence
+
+- Faster: **Help Improve G4 Linux:** While somebody helps you, it takes 0.85 % of the processor, not 6.3 %.
+- Faster: Its window adds only what's new, and doesn't lay out everything again: 1.6 % of the processor, not 27.
+- New: It's on every computer from the start, and no longer only in the App Store.
+- Fixed: Stop also ends what a session has started in the background.
+- Fixed: Stop never leaves a program half installed.
+- Safer: Its report leaves out names, addresses and serial numbers.
+- New: **The licence:** G4 Linux's own programs are under the GNU GPL, version 2 or later: free to use, to change and to pass on.
