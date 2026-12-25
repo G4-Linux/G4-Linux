@@ -59,15 +59,32 @@
 
 .tech h1 { font-size: 56px; line-height: 1.05; letter-spacing: -0.025em; margin-bottom: 28px; }
 .tech h2 { font-size: 36px; line-height: 1.12; margin: 88px 0 20px; padding-top: 28px; border-top: 1px solid var(--rule); }
+/* (A section, and each of its pieces, keeps the room around it outside: what's laid out by itself, below, has no margins
+ * that reach out of it.) */
+.tech article > section { margin: 88px 0 20px; }
+.tech article > section > h2, .tech .piece > h3 { margin-top: 0; }
+.tech article > section > :last-child, .tech article > section > :last-child > li:last-child,
+.tech article .piece > :last-child, .tech article .piece > :last-child > li:last-child { margin-bottom: 0; }
 .tech h3 { font-size: 23px; line-height: 1.25; letter-spacing: -0.014em; color: var(--ink); margin: 60px 0 12px; }
+.piece { margin-top: 60px; }
 .tech article p, .tech article ul, .tech article ol { margin: 0 0 16px; }
 .tech article li { position: relative; margin: 0 0 10px; padding-left: 22px; }
 .tech article ul > li::before { content: ""; position: absolute; left: 5px; top: 0.62em; width: 0; height: 0; border: 2.5px solid var(--ink-3); border-radius: 50%; }
 .tech article ol { counter-reset: n; }
 .tech article ol > li { counter-increment: n; padding-left: 28px; }
 .tech article ol > li::before { content: counter(n) "."; position: absolute; left: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.tech h3[id] { scroll-margin-top: 74px; }
+.tech h3[id], .piece { scroll-margin-top: 74px; }
 .nb { white-space: nowrap; }
+
+/* A section is laid out only as it comes near the window, and then only those of its pieces, or of the release's lists of
+ * steps, that are near it too: a G4 otherwise lays out all of a 40,000-pixel page before it shows any of it. How tall each
+ * one will be was measured (tools/band-heights.mjs), so that links land where they should and nothing jumps; build.py adds
+ * those heights below. The words have the same width in every window this wide. Paper gets everything.
+ * (The names links go to are the sections' own, not their headings': a browser that marks where you are, beside the text,
+ * knows only the places it has laid out.) */
+@media screen and (min-width: 804px) {
+	.tech article > section, .piece, .tech h3 + .key + .steps { content-visibility: auto; contain-intrinsic-size: auto 1000px; }
+}
 @media (min-width: 420px) { .nc { white-space: nowrap; } }
 .tech h1 + p { font-size: 21px; line-height: 1.42; letter-spacing: -0.012em; }
 
@@ -199,7 +216,9 @@
 	.tech h1 { font-size: 42px; }
 	.tech h1 + p { font-size: 19px; }
 	.tech h2 { font-size: 29px; margin-top: 64px; }
+	.tech article > section { margin-top: 64px; }
 	.tech h3 { font-size: 21px; margin-top: 48px; }
+	.piece { margin-top: 48px; }
 	.facts { padding: 4px 16px; }
 	.facts > div { display: block; }
 	.facts dt { padding: 0; }
@@ -237,7 +256,9 @@
 	.tech h1 { font-size: 26pt; }
 	.tech h1 + p { font-size: 12pt; }
 	.tech h2 { font-size: 18pt; margin-top: 28pt; padding-top: 12pt; }
+	.tech article > section { margin-top: 28pt; }
 	.tech h3 { font-size: 13pt; margin-top: 20pt; }
+	.piece { margin-top: 20pt; }
 	.tech h2, .tech h3, .table thead { break-after: avoid; }
 	.facts, .table table, .tech pre { font-size: 9pt; }
 	.tech tr, .facts, .tech pre, .steps li { break-inside: avoid; }

@@ -316,12 +316,12 @@ class Technical:
         for name, intro, items in sections:
             k, self.base = self.ids[name], SECTIONS.get(name)
             contents.append((k, self.inline(name), [(self.ids[x[0]], self.inline(x[0])) for x in items]))
-            body.append('<section aria-labelledby="%s">\n<h2 id="%s">%s%s</h2>' % (k, k, self.inline(name), self.hash(k, name)))
+            body.append('<section id="%s" aria-labelledby="t-%s">\n<h2 id="t-%s">%s%s</h2>' % (k, k, k, self.inline(name), self.hash(k, name)))
             body += [self.block(b) for b in intro]
             for words, blocks in items:
                 k, self.base = self.ids[words], SECTIONS.get(words, SECTIONS.get(name))
-                body.append('<h3 id="%s">%s%s</h3>' % (k, self.inline(words), self.hash(k, words)))
-                body += [self.block(b) for b in blocks]
+                body.append('<div class="piece" id="%s">\n<h3>%s%s</h3>' % (k, self.inline(words), self.hash(k, words)))
+                body += [self.block(b) for b in blocks] + ["</div>"]
             body.append("</section>")
         return contents, self.inline(title), first, "\n".join(body)
 

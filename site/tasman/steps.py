@@ -95,7 +95,7 @@ class Steps:
             row('<th scope="row">All</th>', "", every + whole)))
 
         def head(ident, name, h, lines):
-            return ['<section aria-labelledby="%s">\n<h2 id="%s">%s</h2>' % (ident, ident, name),
+            return ['<section id="%s" aria-labelledby="t-%s">\n<h2 id="t-%s">%s</h2>' % (ident, ident, ident, name),
                     '<p class="key"><time datetime="%s">%s</time> \u00b7 %s \u00b7 <a href="%s">Release notes</a></p>' % (
                         h["when"].date(), self.day(h), self.said(lines), h["url"])]
         for n, lines, after in self.updates:

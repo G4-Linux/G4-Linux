@@ -35,6 +35,7 @@ takes the page's own screenshots.
 import datetime
 import hashlib
 import html
+import html.parser
 import json
 import os
 import re
@@ -91,6 +92,53 @@ HERO_SIZES = "(min-width: 980px) 844px, calc(90vw - 40px)"
 
 
 DOT = '<img class="dot" src="/api/page" width="1" height="1" alt="">\n'      # the end of each page: counts it (site/lib/hits.js)
+
+
+class Parts(html.parser.HTMLParser):
+    """The parts of a page that are laid out only as they come near the window, and how many letters each has, spaces left
+    out: the home page's bands, and the sections, pieces and long lists of the pages to read. Named as tools/band-heights.mjs names them."""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    def __init__(self):
+        super().__init__()
+        self.count, self.open, self.before = {}, [], []     # (before: what has just closed beside this, the last two)
+
+    @classmethod
+    def letters(cls, page):
+        p = cls()
+        p.feed(page)
+        return p.count
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        names = (a.get("class") or "").split()
+        part = None
+        if tag == "section" and "band" in names and "hero" not in names:
+            part = a.get("id")
+        elif tag == "section" and self.open and self.open[-1][0] == "article":
+            part = a.get("id")
+        elif "piece" in names:
+            part = a.get("id")
+        elif "steps" in names and len(self.before) == 2 and self.before[0][0] == "h3" and "key" in self.before[1][1]:
+            part = "#%s+.key+.steps" % self.before[0][2]
+        if part:
+            self.count[part] = 0
+        if tag not in self.VOID:
+            self.open.append((tag, names, a.get("id"), part, self.before))
+            self.before = []
+
+    def handle_endtag(self, tag):
+        while self.open:
+            t, names, ident, _, before = self.open.pop()
+            self.before = (before + [(t, names, ident)])[-2:]
+            if t == tag:
+                break
+
+    def handle_data(self, data):
+        n = len(re.sub(r"\s+", "", data))
+        for _, _, _, part, _ in self.open:
+            if part:
+                self.count[part] += n
 
 
 class Site:
@@ -743,7 +791,7 @@ class Site:
         side = "".join('<li><a href="#%s">%s</a></li>' % (i, t) for i, t, _ in contents)
         index = "".join('<li><a href="#%s">%s</a>%s</li>' % (i, t, "<ul>%s</ul>" % "".join('<li><a href="#%s">%s</a></li>' % x for x in items) if items else "")
                         for i, t, items in contents)
-        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
+        css = self.reading_css()
         return self.head(home=False, title=c["title"], desc=c["description"], path="/technical", css=(css, "tech")) + self.nav("/", at="/technical") + """<main id="top" class="tech-in">
 <nav class="side" aria-label="Sections"><ul>%s</ul></nav>
 <article>
@@ -765,7 +813,7 @@ class Site:
         c, words = self.c["steps"], self.steps_words()
         for n in words.missing():
             print("build: steps.md has no lines for update %d yet" % n, file=sys.stderr)
-        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
+        css = self.reading_css()
         return self.head(home=False, title=c["title"], desc=c["description"], path="/steps", css=(css, "tech")) + self.nav("/", at="/steps") + (
             '<main id="top" class="tech-in one">\n<article>\n%s\n</article>\n</main>\n' % words.html()) + self.footer()
 
@@ -779,7 +827,7 @@ class Site:
         """/speed and the pages under it: every time that was measured, as graphs. The figures are timings.csv and the words speed.md;
         speed.py makes them into pages, in /technical's looks. {the file's name: the page}"""
         c, words, out = self.c["measured"], self.speed_words(), {}
-        css = self.publish(os.path.join(HERE, "technical.css"), "technical.css")
+        css = self.reading_css()
         for at, (name, body) in words.pages().items():
             title = c["title"] if at == "/speed" else c["under"] % name
             out[at[1:] + ".html"] = self.head(home=False, title=title, desc=c["description"], path=at, css=(css, "tech")) + self.nav("/", at=at) + (
@@ -798,21 +846,60 @@ class Site:
         parts += [self.download(), self.footer()]
         return "".join(parts)
 
-    def band_sizes(self):
-        """Each band's own height, as measured (tools/band-heights.mjs: band-heights.json), for
-        content-visibility's estimate: links to a band further down then land where they should,
-        though the bands between them haven't been laid out. At the G4's 1024-wide screen and
-        up to 1199, and at 1440 for wider."""
+    @staticmethod
+    def heights():
+        """How tall each part of the long pages is, as measured (tools/band-heights.mjs: band-heights.json)."""
         path = os.path.join(HERE, "tools", "band-heights.json")
-        if not os.path.exists(path):
-            return ""
-        sizes = json.load(open(path))
-        out = []
+        return json.load(open(path)) if os.path.exists(path) else {}
+
+    def band_sizes(self):
+        """Each band's own height, for content-visibility's estimate: links to a band further down then land where they
+        should, though the bands between them haven't been laid out. At the G4's 1024-wide screen and up to 1199, and at
+        1440 for wider."""
+        sizes, out = self.heights(), []
         for media, key in (("(min-width: 735px) and (max-width: 1199px)", "1024"), ("(min-width: 1200px)", "1440")):
             rules = "".join("#%s{contain-intrinsic-size:auto %dpx}" % (i, h) for i, h in sorted(sizes.get(key, {}).items()))
             if rules:
                 out.append("@media %s{%s}" % (media, rules))
         return "\n/* the bands' measured heights (band-heights.json) */\n" + "\n".join(out) + "\n" if out else ""
+
+    def reading_css(self):
+        """technical.css, for the pages to read, with the measured heights of the sections of /technical and /steps. (A name
+        that both had would need the page's own as well: check_heights() refuses it.)"""
+        with open(os.path.join(HERE, "technical.css"), encoding="utf-8") as f:
+            css = f.read()
+        # (a name that begins with a figure, "3d-from-the-chip", is written "\33 d-from-the-chip" in CSS)
+        named = lambda key: key if key.startswith("#") else "#" + re.sub(r"^(\d)", r"\\3\1 ", key)
+        rules = "".join("%s{contain-intrinsic-size:auto %spx}" % (named(key), h)
+                        for page in ("technical", "steps") for key, h in self.heights().get(page, {}).items())
+        os.makedirs(os.path.join(OUT, "a"), exist_ok=True)
+        tmp = os.path.join(OUT, "a", ".technical.css")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(css + "\n/* the sections' measured heights (band-heights.json) */\n@media screen and (min-width: 804px){%s}\n" % rules)
+        name = self.publish(tmp, "technical.css")
+        os.remove(tmp)
+        return name
+
+    def check_heights(self, pages):
+        """The measured heights are of the words as they stand: a part that has none, or whose words have since changed by
+        more than two lines or so, is named. The live site isn't made until they have been measured again."""
+        kept, stale = self.heights(), []
+        both = set(kept.get("technical", {})) & set(kept.get("steps", {}))
+        if both:
+            sys.exit("build: /technical and /steps both have a section %s: one of them needs another name" % ", ".join(sorted(both)))
+        for page, key in (("index.html", "1024"), ("technical.html", "technical"), ("steps.html", "steps")):
+            for part, n in Parts.letters(pages[page]).items():
+                was, tall = kept.get("letters", {}).get(key, {}).get(part), kept.get(key, {}).get(part)
+                if not was or not tall:
+                    stale.append("%s: %s has never been measured" % (page, part))
+                elif tall * abs(n - was) / was > 60:
+                    stale.append("%s: %s had %d letters when it was measured, and has %d" % (page, part, was, n))
+        if stale:
+            print("build: " + "\nbuild: ".join(stale), file=sys.stderr)
+            say = "how tall the parts of the pages are has to be measured again: node site/tasman/tools/band-heights.mjs (its first lines say how)"
+            if LIVE:
+                sys.exit("build: --live: " + say)
+            print("build: " + say, file=sys.stderr)
 
     def large_sizes(self):
         """The size of each picture that opens large, as a class (no size can be in the markup: enlarge())."""
@@ -896,6 +983,7 @@ class Site:
             with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
                 f.write(text.replace(self.css_url, stylesheet))
         self.check()
+        self.check_heights(pages)
         for name in sorted(set(self.missing)):
             print("build: not made yet: %s" % name, file=sys.stderr)
         if self.on:
