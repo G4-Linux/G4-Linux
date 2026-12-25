@@ -13,7 +13,8 @@
 # restyles what it is about, not the page), 0199 (text in an SVG drawing no longer empties the table of fonts)
 # and 0200 (the margin of a block in an inline box is neither lost nor counted twice). r437 is r436 with 0201 to 0212: scrolling lays out
 # and paints less and its edges are right (that needs cairo-1.18.4-r2), a letter typed into a long text paints only what it changes, SHA-1
-# takes less work, and mends for frames, columns, tables of mails, positioned boxes, filters and blurs. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# takes less work, and mends for frames, columns, tables of mails, positioned boxes, filters and blurs. r438 is r437 with 0214: an underline
+# knows the letters above it. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
