@@ -116,6 +116,8 @@ src_install() {
 	# before GRUB, which is what starts them (g4-macos-boot).
 	doexe system/42_macos
 	newinitd system/g4-power.initd g4-power
+	# The login screen first, then the services it doesn't need.
+	newinitd system/g4-desktop-first.initd g4-desktop-first
 	exeinto /usr/libexec/g4linux
 	doexe fetch/fetch-info system/g4-setup system/g4-graphics system/g4-applications-sync system/g4-macos-boot
 	# The fan controller's limits per model, run by g4-power's service (docs/models.md).

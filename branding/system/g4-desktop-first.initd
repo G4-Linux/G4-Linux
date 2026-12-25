@@ -1,0 +1,103 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# G4 Linux: the login screen and the desktop come first. A Mac with one processor does one thing at a time,
+# and each service that starts before them, or beside them, makes everybody wait half a second more. This one
+# starts the login screen as soon as what it needs is there. The services named below, which nobody misses in
+# those seconds, begin when the desktop is there and the Mac has a quiet moment: at the latest 12 seconds
+# after the login screen's start, or 6 after the desktop came.
+#
+# Only the order changes, and only at the start: nothing here says what a service does, and at shutdown all
+# is as without it. An order of your own in /etc/conf.d (rc_need, rc_after, rc_before) counts as ever.
+# To have the old order back: rc-update del g4-desktop-first
+
+description="The login screen first, then the services it doesn't need"
+
+depend() {
+	need localmount display-manager-setup
+	use dbus elogind xfs
+	# (As display-manager has it itself: these belong before a login screen.)
+	after bootmisc consolefont modules keymaps quota gpm lircmd readahead-list
+	# (The firewall comes before the network by its own word, "before net"; iwd is named here to be sure.)
+	before hwclock sysklogd nftables iwd dhcpcd chronyd cronie avahi-daemon cupsd pbbuttonsd g4-power g4-help
+	keyword -prefix
+}
+
+# something_first SERVICE: is there something that has to come right before it and isn't up yet? For a login
+# screen that's an account or a folder that comes over the network, the first start's assistant, or an order of
+# your own. (OpenRC's list is read as it is, because rc-depend also names what comes before something that has
+# long started. A name like "net" is there with the services that provide it.)
+something_first() {
+	local s
+	[ -s "$RC_SVCDIR/deptree" ] || return 0
+	for s in $(awk -F "'" -v "id_of=$1" '{ split($1, a, "_"); n = a[2] }
+			a[3] == "service=" { id[$2] = n }
+			a[3] ~ /^i(need|use|want|after)$/ { before[n] = before[n] " " $2 }
+			a[3] == "providedby" { by[n] = by[n] " " $2 }
+			END { k = split(before[id[id_of]], b, " "); for (i = 1; i <= k; i++) print b[i], by[id[b[i]]] }' "$RC_SVCDIR/deptree"); do
+		# (g4-splash-down only has work at shutdown, and this one is what's asking.)
+		case $s in g4-splash-down|"$RC_SVCNAME") continue ;; esac
+		[ ! -e "/etc/runlevels/$RC_RUNLEVEL/$s" ] || [ -e "$RC_SVCDIR/started/$s" ] || return 0
+	done
+	return 1
+}
+
+# Has the kernel set the right time already? It takes the Mac's clock for UTC. Where local time is kept in it, as
+# Mac OS 9 does, or where the kernel found no time there, hwclock has to come before the login screen: a session
+# mustn't see the time jump by hours.
+time_is_right() {
+	local kernel_did=0
+	[ ! -r /sys/class/rtc/rtc0/hctosys ] || read -r kernel_did < /sys/class/rtc/rtc0/hctosys
+	[ "$kernel_did" = 1 ] &&
+		[ "$(. /etc/conf.d/hwclock > /dev/null 2>&1; echo "${clock:-${CLOCK:-UTC}}$clock_args$CLOCK_OPTS")" = UTC ]
+}
+
+# How long the Mac has been up, in seconds, and the processor's time so far, in hundredths of a second: all of
+# it, and what of that it had nothing to do. (Waiting for the disk isn't "nothing to do": it's counted by itself.)
+look() {
+	local cpu user nice system wait irq softirq steal rest
+	read -r up rest < /proc/uptime
+	up=${up%.*}
+	read -r cpu user nice system idle wait irq softirq steal rest < /proc/stat
+	all=$((user + nice + system + idle + wait + irq + softirq + steal))
+}
+
+# The menu bar writes this file when wallpaper, menu bar and Dock are on the screen.
+desktop_there() {
+	set -- /run/user/*/g4-desktop-up
+	[ -e "$1" ]
+}
+
+# A login window that waits for somebody (no session has begun).
+login_window() {
+	pgrep -x g4-login > /dev/null && ! pgrep -x g4-session > /dev/null
+}
+
+start() {
+	# No login screen (nogui), or something has to come first: then all goes in its old order.
+	[ -e "/etc/runlevels/$RC_RUNLEVEL/display-manager" ] && [ ! -e /run/.nogui ] &&
+		! something_first display-manager || return 0
+	# (Without --nodeps a service that comes after this one would wait for it to end.)
+	time_is_right || [ -e "$RC_SVCDIR/started/hwclock" ] || /etc/init.d/hwclock --nodeps start
+	rc-service --ifstopped display-manager start || return 0
+
+	# Until the desktop or a login window is there and half of the last half second was quiet. (A menu bar that
+	# doesn't write its file is waited for until the first limit, a login screen that has given up isn't.)
+	local up all idle all_before idle_before limit there=
+	look
+	limit=$((up + ${wait_for_desktop:-12}))
+	while [ "$up" -lt "$limit" ]; do
+		all_before=$all idle_before=$idle
+		sleep 0.5
+		look
+		if [ -z "$there" ] && desktop_there; then
+			there=yes limit=$((up + ${wait_for_quiet:-6}))
+		fi
+		[ $(((idle - idle_before) * 2)) -ge $((all - all_before)) ] || continue
+		[ -z "$there" ] && ! login_window && pgrep -x g4-dm > /dev/null || break
+	done
+
+	# The first of the others is what makes the keys for brightness and volume work.
+	[ ! -e "/etc/runlevels/$RC_RUNLEVEL/pbbuttonsd" ] || [ -e "$RC_SVCDIR/started/pbbuttonsd" ] ||
+		something_first pbbuttonsd || /etc/init.d/pbbuttonsd --nodeps start
+	return 0
+}

@@ -303,7 +303,8 @@ settings() {
 	# (g4-update-boot: Software Update's step at start-up, which installs a year's release
 	# that was prepared, and checks the new system's first starts.)
 	for s in elogind zram-init g4-sound g4-graphics alsasound g4-update-boot; do given "$s" boot; done
-	for s in dbus display-manager iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables g4-power; do
+	# (g4-desktop-first: starts the login screen ahead of the services it doesn't need.)
+	for s in dbus display-manager g4-desktop-first iwd dhcpcd chronyd sysklogd cronie pbbuttonsd nftables g4-power; do
 		given "$s" default
 	done
 	# A quicker start: every service costs a G4 about half a second, so none runs

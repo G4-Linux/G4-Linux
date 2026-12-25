@@ -104,7 +104,7 @@ for link in "$IMG"/etc/runlevels/*/*; do
   t="$(readlink "$link")"
   [ -x "$IMG$t" ] || bad "runlevel $(basename "$(dirname "$link")") has $(basename "$link"), but $t is missing"
 done
-for svc in g4-splash g4-splash-down g4-splash-end g4-live display-manager iwd dhcpcd nftables zram-init dbus elogind cronie; do
+for svc in g4-splash g4-splash-down g4-splash-end g4-live display-manager g4-desktop-first iwd dhcpcd nftables zram-init dbus elogind cronie; do
   ls "$IMG"/etc/runlevels/*/"$svc" >/dev/null 2>&1 || bad "service $svc is in no runlevel"
 done
 
