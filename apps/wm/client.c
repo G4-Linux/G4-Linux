@@ -1006,10 +1006,11 @@ static void restore_tree(Client *c)
 }
 
 /* C is about to be shown again, out of the Dock or by its program, and gets the keyboard as soon as it is (has_come, then): said in its state
- * before it's mapped (set_net_state). Not when a dialog it waits on comes back with it: the dialog gets the keyboard. */
+ * before it's mapped (set_net_state). Not when a dialog it waits on comes back with it: the dialog gets the keyboard; nor while the
+ * screen is locked: nobody does. */
 void coming_forward(Client *c)
 {
-	if (!focusable(c) || (c->desktop != ALL_DESKTOPS && c->desktop != cur_desktop))
+	if (screen_locked() || !focusable(c) || (c->desktop != ALL_DESKTOPS && c->desktop != cur_desktop))
 		return;
 	for (Client *t = clients; t; t = t->next)
 		if (t != c && t->modal && owner_of(t) == c)

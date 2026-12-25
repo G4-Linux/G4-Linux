@@ -294,12 +294,73 @@ void set_active(Client *c)
 	dirty_stack = true;     /* (a full-screen window is above the Dock only while in front) */
 }
 
+/* ---- While the screen is locked ----
+ *
+ * g4-lock says so on the root window (_G4_LOCK_STATE: "locking", "locked", "saver", then
+ * "unlocked"). Till then the keyboard is the lock screen's: windows open, close and come
+ * forward behind it as ever, but none is given the keyboard, nor looks as if it had it.
+ * Unlocked, the window that's in front by then gets it; if nothing asked for it in the
+ * meantime, all is left as it was (g4-lock gives the keys back itself). */
+static bool lock_on, focus_held;
+
+bool screen_locked(void)
+{
+	return lock_on;
+}
+
+/* The person's click or key got here: whatever the property says (a locker that went
+ * without a word), nothing covers the screen. */
+void lock_over(void)
+{
+	if (!lock_on)
+		return;
+	lock_on = false;
+	Window f = None;
+	int revert;
+	XGetInputFocus(dpy, &f, &revert);
+	debug("unlocked%s", focus_held ? ": the keyboard to the window in front" : "");
+	if (focus_held)
+		focus_fallback(NULL, last_time);
+	else if (f == None || f == PointerRoot)
+		/* (The locker was started again while locked: it doesn't know who had the keys.) */
+		focus_client(active, last_time);
+	focus_held = false;
+}
+
+void lock_state_read(void)
+{
+	Atom type;
+	int format;
+	unsigned long n = 0, left;
+	unsigned char *data = NULL;
+	bool on = false;
+	if (XGetWindowProperty(dpy, root, A(G4_LOCK_STATE), 0, 16, False, AnyPropertyType, &type, &format, &n, &left,
+			       &data) == Success && data && format == 8)
+		on = n && strcmp((char *)data, "unlocked");
+	if (data)
+		XFree(data);
+	if (!on)
+		lock_over();
+	else if (!lock_on) {
+		debug("the screen is locked: no window is given the keyboard");
+		lock_on = true;
+	}
+}
+
 /* Give a window the keyboard, as its WM_HINTS and WM_PROTOCOLS say it takes it: set
  * on it, or told it may take it (WM_TAKE_FOCUS), or both. NULL: no window. */
 void focus_client(Client *c, Time t)
 {
 	if (c && (!c->visible || c->type == T_DOCK || c->type == T_MENU || c->type == T_NOTIFICATION))
 		c = NULL;
+	if (lock_on) {
+		focus_held = true;
+		if (active && !active->visible)
+			set_active(NULL);
+		else if (!active)
+			set_active_prop();      /* (the one in front has closed) */
+		return;
+	}
 	if (!c) {
 		XSetInputFocus(dpy, wmwin, RevertToPointerRoot, CurrentTime);
 		set_active(NULL);
