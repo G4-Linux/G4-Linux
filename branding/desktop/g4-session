@@ -11,6 +11,12 @@
 # the desktop has drawn its wallpaper, which has all of this to wait for.
 g4-login --behind-session &
 
+# Text a touch fuller (FreeType's stem darkening), in every program of the session.
+export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
+
+# GTK draws everything on the CPU here: no animations, no smooth scrolling.
+export GTK_OVERLAY_SCROLLING=0
+
 # Terminal colours and fonts: G4 Linux's, then the person's own. (Without the C preprocessor,
 # half a second on a G4, unless their file has something for it.)
 xrdb -nocpp -merge /usr/share/g4linux/Xresources
@@ -65,18 +71,9 @@ small_mac=
 read -r _ memory _ < "${G4_MEMINFO:-/proc/meminfo}"
 [ "$memory" -lt 400000 ] 2>/dev/null && small_mac=1
 
-# How GTK programs draw, for those that start after it.
-look() {
-	# Text a touch fuller (FreeType's stem darkening).
-	export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
-	# GTK draws everything on the CPU here: no animations, no smooth scrolling.
-	export GTK_OVERLAY_SCROLLING=0
-}
-
 # The password prompt for administrators' tasks (Software Update, the App Store);
 # started again if it stops, unless it keeps failing at once.
 keep_agent() {
-	look
 	tries=0
 	while [ "$tries" -lt 5 ]; do
 		started=$SECONDS
@@ -144,15 +141,12 @@ later() {
 	# The login keychain (g4linux/keychain): if its password isn't this login's (changed with
 	# root's passwd, say), Passwords offers to update it or make a new one.
 	# It says nothing otherwise.
-	look
 	command -v g4-passwords >/dev/null && start g4-passwords --check-keychain > /dev/null 2>&1
 	[ -n "$pipe" ] && exec {pipe}<&-
 	wait
 }
 later &
 later=$!
-
-look
 
 # System Settings' choices that X forgets at logout (the keyboard's layout and key
 # repeat, the trackpad and mouse, the screens' arrangement, the night tint, the alert

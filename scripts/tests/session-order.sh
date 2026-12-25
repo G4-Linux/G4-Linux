@@ -32,4 +32,5 @@ ok "...and before the menu bar" "$(before g4-lock g4-shell)" yes
 ok "the login window's picture is there meanwhile" "$(before g4-login g4-shell)" yes
 for n in g4-files g4-stickies g4-today g4-calendar g4-passwords; do ok "$n after the desktop" "$(before up $n)" yes; done
 ok "each only once" "$(echo "$order" | tr ' ' '\n' | grep '^g4-' | sort | uniq -d | xargs)" ""
+ok "all of them with the fuller text" "$(grep -E '^g4-(lock|files|shell|calendar)' "$T/order" | grep -vc no-stem-darkening=0)" 0
 exit $fail
