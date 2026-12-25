@@ -5,6 +5,8 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
+  { id: "missing-certificate", state: "building", title: "Websites that the Browser refuses, such as Macintosh Garden",
+    detail: "They leave out one of their certificates; the Browser will fill that gap. Until then, http:// in front of the address works, for reading only." },
   { id: "many-tabs", state: "building", title: "Many tabs at once without a standstill",
     detail: "Tabs behind load one after another, and the one in front comes first. Tried on a PowerBook; being tested further." },
   { id: "long-lists", state: "building", title: "Notes and Contacts with hundreds of entries",
