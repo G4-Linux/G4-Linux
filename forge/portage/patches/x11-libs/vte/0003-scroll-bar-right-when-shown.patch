@@ -1,0 +1,57 @@
+In vte 0.84.3
+https://gitlab.gnome.org/GNOME/vte/-/commit/15a61787b99ffa56f933276d6286ee03365a3f62
+
+From 15a61787b99ffa56f933276d6286ee03365a3f62 Mon Sep 17 00:00:00 2001
+From: Egmont Koblinger <egmont@gmail.com>
+Date: Sat, 31 Oct 2026 13:43:23 +0100
+Subject: [PATCH] widget: Update the scrollbar position when mapping the widget
+
+https://gitlab.gnome.org/GNOME/vte/-/work_items/2969
+(cherry picked from commit adce4d4230387a1d4207f64c052c90d2537b3937)
+---
+ src/vte.cc         | 7 +++++--
+ src/vteinternal.hh | 2 +-
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/src/vte.cc b/src/vte.cc
+index b01666bb..7bea3b4f 100644
+--- a/src/vte.cc
++++ b/src/vte.cc
+@@ -1932,10 +1932,10 @@ Terminal::queue_adjustment_changed()
+ }
+ 
+ void
+-Terminal::queue_adjustment_value_changed(double v)
++Terminal::queue_adjustment_value_changed(double v, bool force)
+ {
+         /* FIXME: do this check in pixel space? */
+-	if (_vte_double_equal(v, m_screen->scroll_delta))
++	if (_vte_double_equal(v, m_screen->scroll_delta) && !force)
+                 return;
+ 
+         _vte_debug_print(vte::debug::category::ADJ,
+@@ -8580,6 +8580,9 @@ Terminal::widget_map()
+ {
+         m_widget_mapped = true;
+         adjust_adjustments_full();
++        /* Force updating the scrollbar position:
++         * https://gitlab.gnome.org/GNOME/vte/-/work_items/2969 */
++        queue_adjustment_value_changed(m_screen->scroll_delta, true);
+ }
+ 
+ void
+diff --git a/src/vteinternal.hh b/src/vteinternal.hh
+index 4ba6357e..dc0ece4f 100644
+--- a/src/vteinternal.hh
++++ b/src/vteinternal.hh
+@@ -1343,7 +1343,7 @@ public:
+         void emit_eof();
+         void emit_selection_changed();
+         void queue_adjustment_changed();
+-        void queue_adjustment_value_changed(double v);
++        void queue_adjustment_value_changed(double v, bool force = false);
+         void queue_adjustment_value_changed_clamped(double v);
+         void adjust_adjustments();
+         void adjust_adjustments_full();
+-- 
+GitLab

@@ -1,0 +1,31 @@
+In vte 0.84.3
+https://gitlab.gnome.org/GNOME/vte/-/commit/6e8f399d97844a08100e815b1ca15253c3865f1e
+
+From 6e8f399d97844a08100e815b1ca15253c3865f1e Mon Sep 17 00:00:00 2001
+From: Egmont Koblinger <egmont@gmail.com>
+Date: Mon, 16 Nov 2026 13:49:17 +0100
+Subject: [PATCH] widget: Use correct data type
+
+Use correct data type for the new ring end when dropping lines from
+the bottom after rewrapping the contents.
+
+(cherry picked from commit bce3f41b2d63f9649619440b3e26004463559d94)
+---
+ src/vte.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/vte.cc b/src/vte.cc
+index 7bea3b4f..6fa8ade0 100644
+--- a/src/vte.cc
++++ b/src/vte.cc
+@@ -8149,7 +8149,7 @@ Terminal::screen_set_size(VteScreen *screen_,
+ 		drop3 = old_top_lines - new_top_lines;
+ 		drop = MIN(MIN(drop1, drop2), drop3);
+ 		if (drop > 0) {
+-			int new_ring_next = screen_->insert_delta + m_row_count - drop;
++                        auto new_ring_next = screen_->insert_delta + m_row_count - drop;
+ 			_vte_debug_print(vte::debug::category::RESIZE,
+ 					"Dropping {} [== MIN({}, {}, {})] rows at the bottom",
+                                          drop, drop1, drop2, drop3);
+-- 
+GitLab

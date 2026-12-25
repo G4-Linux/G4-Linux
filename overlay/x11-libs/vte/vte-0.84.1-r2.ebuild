@@ -2,8 +2,9 @@
 # Distributed under the terms of the GNU General Public License v2
 
 # G4 Linux revision of Gentoo's vte-0.84.1, unchanged but for this note: built with G4 Linux's
-# patch (forge/portage/patches/x11-libs/vte), so that a letter that comes in has its row drawn
-# again and not the whole terminal.
+# patches (forge/portage/patches/x11-libs/vte), so that a letter that comes in has its row drawn
+# again and not the whole terminal, and with four mends from vte 0.84.3: tabs in a window that is
+# made very narrow, the scroll bar's place when a terminal is shown, and two numbers.
 # The revision is so Software Update installs the patched build over the plain one.
 
 EAPI=8
