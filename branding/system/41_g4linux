@@ -34,7 +34,9 @@ done
 [ -n "$list" ] || exit 0
 linux=$(echo $list | tr ' ' '\n' | version_sort -r | head -n 1)
 # Of this Mac's kind (one processor, or the dual Power Macs'), should /boot hold both.
-k=$(/usr/libexec/g4linux/g4-kernel-flavour --newest "${G4_BOOT:-/boot}" 2>/dev/null) || k=
+# (What it has to say is for whoever runs grub-mkconfig, and Software Update's log.)
+k=
+[ ! -x /usr/libexec/g4linux/g4-kernel-flavour ] || k=$(/usr/libexec/g4linux/g4-kernel-flavour --newest "${G4_BOOT:-/boot}") || k=
 [ -n "$k" ] && [ -f "${G4_BOOT:-/boot}/vmlinux-$k" ] && linux="${G4_BOOT:-/boot}/vmlinux-$k"
 version=${linux##*/vmlinux-}
 path=$(make_system_path_relative_to_its_root "$linux")

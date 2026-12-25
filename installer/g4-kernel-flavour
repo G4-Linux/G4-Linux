@@ -14,7 +14,9 @@
 #   g4-kernel-flavour --of NAME    the flavour of a kernel, by its name (uname -r)
 #   g4-kernel-flavour --newest [BOOT]
 #                                  the newest kernel of this Mac's flavour in BOOT (/boot), by
-#                                  name; of the other flavour only if there is none of its own
+#                                  name; of the other flavour only if there is none of its own.
+#                                  If / is on a FireWire disk: the newest that can start from
+#                                  one; if none can, the newest, and it says so
 #   g4-kernel-flavour --world      (as root, for g4-install) the world file names this Mac's
 #                                  flavour, and no other kernel
 #   g4-kernel-flavour --keep       (as root, for Software Update and g4-major) the same, so the
@@ -25,7 +27,8 @@
 # the single-processor kernel (the live CD's) runs a dual Mac on one, and the tree still
 # lists both. For tests: G4_DEVICE_TREE=DIR another device tree, G4_KERNEL_FLAVOUR=up|smp
 # the answer, G4_WORLD=FILE another world file, G4_VDB=DIR another /var/db/pkg,
-# G4_RUNNING=NAME another running kernel.
+# G4_RUNNING=NAME another running kernel, G4_SYS=DIR another /sys, G4_ROOT_DEV=MAJOR:MINOR
+# another disk for /.
 set -uo pipefail
 
 DT="${G4_DEVICE_TREE:-/proc/device-tree}"
@@ -65,14 +68,41 @@ kernels_in() {
 	done | sort -V
 }
 
+# Whether / is on a FireWire disk (its SCSI device has a FireWire identity).
+root_on_firewire() {
+	local d sys="${G4_SYS:-/sys}"
+	d=$(readlink -f "$sys/dev/block/${G4_ROOT_DEV:-$(mountpoint -d / 2>/dev/null)}" 2>/dev/null) && [ -d "$d" ] || return 1
+	while [ -n "$d" ]; do
+		[ -e "$d/ieee1394_id" ] && return 0
+		d=${d%/*}
+	done
+	return 1
+}
+# Whether a kernel can start from one: there is no initramfs to load a driver from, so
+# FireWire has to be built in. (No config beside it: nobody knows, so no.)
+starts_from_firewire() {   # BOOT NAME
+	grep -qx 'CONFIG_FIREWIRE_OHCI=y' "$1/config-$2" 2>/dev/null && grep -qx 'CONFIG_FIREWIRE_SBP2=y' "$1/config-$2"
+}
+
 newest() {
-	local boot="${1:-/boot}" want k best="" any=""
+	local boot="${1:-/boot}" want k best="" any="" fw="" fbest="" fany=""
 	want=$(flavour)
+	root_on_firewire && fw=1
 	while read -r k; do
 		[ -n "$k" ] || continue
 		any=$k
 		[ "$(of "$k")" = "$want" ] && best=$k
+		[ -n "$fw" ] && starts_from_firewire "$boot" "$k" || continue
+		fany=$k
+		[ "$(of "$k")" = "$want" ] && fbest=$k
 	done < <(kernels_in "$boot")
+	if [ -n "$fany" ]; then
+		best=${fbest:-$fany}
+	elif [ -n "$fw" ] && [ -n "$any" ]; then
+		k="This Mac starts from a FireWire disk, and no kernel in $boot has FireWire built in. ${best:-$any} comes first, but it may not start: keep a G4 Linux disc or stick at hand."
+		echo "g4-kernel-flavour: WARNING: $k" >&2
+		logger -t g4-kernel-flavour -p user.err "$k" 2>/dev/null
+	fi
 	echo "${best:-$any}"
 }
 
@@ -108,6 +138,6 @@ case "${1:-}" in
 	--newest) newest "${2:-/boot}" ;;
 	--world) world ;;
 	--keep) world "${G4_RUNNING:-$(uname -r)}" ;;
-	-h|--help) sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//' ;;
+	-h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//' ;;
 	*) echo "g4-kernel-flavour: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac

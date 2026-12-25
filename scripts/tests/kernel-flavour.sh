@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # installer/g4-kernel-flavour on pretend Macs: Open Firmware device trees with one and two
 # processors (as a 12-inch PowerBook's and a dual Power Mac G4's /cpus look), a /boot
-# with kernels of both flavours, and the world file Software Update keeps. Runs anywhere:
+# with kernels of both flavours, a system on a FireWire disk, and the world file Software Update
+# keeps. Runs anywhere:
 #   scripts/tests/kernel-flavour.sh
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -50,6 +51,42 @@ check "newest, one processor" 7.3.9-g4linux-r1 "$(G4_DEVICE_TREE=$one "$F" --new
 check "newest, two processors" 7.3.9-g4linux-smp-r1 "$(G4_DEVICE_TREE=$two "$F" --newest "$T/boot")"
 mkdir -p "$T/boot-up"; : > "$T/boot-up/vmlinux-7.3.9-g4linux"
 check "newest, two processors, only up there" 7.3.9-g4linux "$(G4_DEVICE_TREE=$two "$F" --newest "$T/boot-up")"
+
+# A Mac that starts from a FireWire disk: only a kernel with FireWire built in can, so the
+# newest of those comes first. A disk on FireWire has its identity in /sys (ieee1394_id).
+sys="$T/sys"; mkdir -p "$sys/dev/block"
+disk() {   # MAJOR:MINOR FOLDER [ieee1394_id]
+	mkdir -p "$sys/devices/$2/block/sda/sda3"; ln -s "../../devices/$2/block/sda/sda3" "$sys/dev/block/$1"
+	[ -z "${3:-}" ] || echo "$3" > "$sys/devices/$2/ieee1394_id"
+}
+disk 8:3 pci0002:20/0002:20:0e.0/fw1/fw1.0/host6/target6:0:0/6:0:0:0 00d04b0123456789:00609e:0000
+disk 8:19 pci0002:20/0002:20:0d.0/ata1/host0/target0:0:0/0:0:0:0
+kernel() {   # BOOT NAME [y|m]: with FireWire built in, as modules, or without a config
+	mkdir -p "$1"; : > "$1/vmlinux-$2"
+	[ -z "${3:-}" ] || printf 'CONFIG_FIREWIRE=%s\nCONFIG_FIREWIRE_OHCI=%s\nCONFIG_FIREWIRE_SBP2=%s\n' "$3" "$3" "$3" > "$1/config-$2"
+}
+fw() { G4_SYS=$sys G4_ROOT_DEV=$1 G4_DEVICE_TREE=$2 "$F" --newest "$3" 2>"$T/said"; }
+b="$T/fw1"; kernel "$b" 7.3.9-g4linux-r6 m; kernel "$b" 7.3.9-g4linux-r6fw y
+check "FireWire: r6fw, not r6" 7.3.9-g4linux-r6fw "$(fw 8:3 "$one" "$b")"
+kernel "$b" 7.3.9-g4linux-r7 m
+check "FireWire: a later kernel that can't start isn't first" 7.3.9-g4linux-r6fw "$(fw 8:3 "$one" "$b")"
+check "FireWire: nothing to say then" "" "$(cat "$T/said")"
+check "an ordinary disk: the newest, as ever" 7.3.9-g4linux-r7 "$(fw 8:19 "$one" "$b")"
+check "a disk /sys doesn't know: the newest" 7.3.9-g4linux-r7 "$(fw 9:9 "$one" "$b")"
+kernel "$b" 7.3.9-g4linux-r8
+check "FireWire: no config beside the newest: not that one" 7.3.9-g4linux-r6fw "$(fw 8:3 "$one" "$b")"
+check "an ordinary disk: a config isn't asked for" 7.3.9-g4linux-r8 "$(fw 8:19 "$one" "$b")"
+kernel "$b" 7.3.9-g4linux-r9 y
+check "FireWire: the newest that can" 7.3.9-g4linux-r9 "$(fw 8:3 "$one" "$b")"
+kernel "$b" 7.3.9-g4linux-smp-r6 m
+check "FireWire, two processors: one that starts before one of its kind" 7.3.9-g4linux-r9 "$(fw 8:3 "$two" "$b")"
+kernel "$b" 7.3.9-g4linux-smp-r9 y
+check "FireWire, two processors: its own kind" 7.3.9-g4linux-smp-r9 "$(fw 8:3 "$two" "$b")"
+b="$T/fw2"; kernel "$b" 7.3.9-g4linux-r5; kernel "$b" 7.3.9-g4linux-r6 m
+check "FireWire: none can: the newest all the same" 7.3.9-g4linux-r6 "$(fw 8:3 "$one" "$b")"
+check "and it says so" 1 "$(grep -c 'WARNING.*FireWire' "$T/said")"
+check "FireWire: only OHCI built in isn't enough" 7.3.9-g4linux-r6 "$(printf 'CONFIG_FIREWIRE_OHCI=y\nCONFIG_FIREWIRE_SBP2=m\n' > "$b/config-7.3.9-g4linux-r5"; fw 8:3 "$one" "$b")"
+check "no kernel at all: nothing" "" "$(mkdir -p "$T/fw3"; fw 8:3 "$one" "$T/fw3")"
 
 # --keep: the world file names the flavour's package and the running kernel's slot.
 vdb="$T/vdb"
