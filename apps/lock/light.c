@@ -12,9 +12,10 @@
  * nothing. Not where the owner has pbbuttonsd dim (onBattery_DimTime in /etc/pbbuttonsd.cnf).
  *
  * The brightness keys are pbbuttonsd's. If one of them is the key that wakes the screen, pbbuttonsd
- * counts from the lowered level, at the same moment as the light goes back: it may end up just above the
+ * counts from the lowered level, at the same moment as the light goes back: it may end up next to the
  * lowered one. A lid opened again ends there too. So for a moment after going back it's looked at, and a level
- * that has come to rest down there is put right, once. One that somebody has set from the full light stays.
+ * that has come to rest down there is put right, until the light has been seen up. What somebody sets from
+ * the full light stays: also when the key for darker woke it, and pbbuttonsd took its step after the light was back.
  *
  * What the light was is noted in $XDG_RUNTIME_DIR/g4-lock/light: a locker that's started again finds it.
  * A Mac that wakes, or whose lid opens, tells the locker (g4-lock --awake): as good as a touch. */
@@ -40,6 +41,7 @@ static int was, low, most;
 static bool lowered;
 static pid_t setter;            /* writing a level: done when it has ended */
 static int looks, last_level;
+static bool righted;            /* it has been put right once */
 static double look_at;
 
 static int number(const char *light, const char *what)
@@ -119,6 +121,12 @@ static pid_t set(int level)
 	_exit(127);
 }
 
+/* Is a level the lowered one, or a few steps of the keys from it? Not where it's nearer to what the light was. */
+static bool down_there(int level)
+{
+	return level <= low + most / 8 + 2 && 2 * level < low + was;
+}
+
 static void note(bool there)
 {
 	char path[600];
@@ -179,13 +187,14 @@ void light_back(double t)
 	lowered = false;
 	/* Somebody else has set another level meanwhile (System Settings, from far away): that one stays. */
 	int level = number(name, "brightness");
-	if (level > low + most / 8 + 2) {
+	if (!down_there(level)) {
 		note(false);
 		return;
 	}
 	set(was);
 	looks = LOOKS;
 	last_level = -1;
+	righted = false;
 	look_at = t + LOOK;
 }
 
@@ -199,10 +208,13 @@ void light_timers(double t, double *next)
 		look_at = t + LOOK;
 		if (setter)
 			level = -1;             /* (elogind hasn't got to it yet) */
-		if (!looks || (level >= 0 && level == last_level)) {
-			if (level != was && level <= low + most / 8 + 2)
-				set(was);
+		if (level >= 0 && down_there(level) && (level == last_level || !looks)) {
+			set(was);               /* (and looked at again: a key pressed just now can do the same once more) */
+			righted = true;
+			level = -1;
+		} else if (level >= 0 && !down_there(level) && (level == last_level || righted))
 			looks = 0;
+		if (!looks) {
 			note(false);
 			return;
 		}

@@ -81,6 +81,14 @@ sleep 1.5; ok "the lid, shut and opened with the light down (pbbuttonsd's 0, the
 
 want keys && { echo "6. the brightness keys, and an owner's own level"
 new radeon_bl0 255 255; sleep 4; touch_; for i in 67 70 73 76 79; do echo $i > "$T/light/radeon_bl0/brightness"; sleep 0.15; done; sleep 2; ok "the key that wakes it is a brightness key, which counts from 64: full in the end" "$(level)" 255
+b="$T/light/nv_backlight/brightness"
+new nv_backlight 15 15; sleep 4; touch_; echo 3 > "$b"; sleep 2; ok "the key for darker wakes it, and counts from 4, before the light is back: full in the end" "$(level)" 15
+new nv_backlight 15 15; sleep 4; touch_; sleep 0.35; echo 14 > "$b"; sleep 2; ok "or after it's back: one step darker" "$(level) ($(asked))" "14 (4 15)"
+new nv_backlight 15 8; sleep 4; touch_; sleep 0.35; echo 7 > "$b"; sleep 2; ok "the same from 8" "$(level) ($(asked))" "7 (4 8)"
+new nv_backlight 15 15; sleep 4; touch_; sleep 0.35; echo 3 > "$b"; for i in $(seq 60); do [ "$(asked)" = "4 15 15" ] && [ "$(level)" = 15 ] && break; sleep 0.05; done; echo 2 > "$b"; touch_; sleep 2.5
+ok "pressed twice, the second time in the moment it's put right: full in the end" "$(level) ($(asked))" "15 (4 15 15 15)"
+new nv_backlight 15 15; sleep 4; touch_; sleep 0.35; echo 3 > "$b"; for i in $(seq 60); do [ "$(asked)" = "4 15 15" ] && [ "$(level)" = 15 ] && break; sleep 0.05; done; sleep 0.8; echo 3 > "$b"; sleep 2.5
+ok "put right, seen up, and then set to 3 by somebody: that stays" "$(level) ($(asked))" "3 (4 15 15)"
 new radeon_bl0 255 255; sleep 4; touch_; sleep 0.5; echo 207 > "$T/light/radeon_bl0/brightness"; sleep 2; ok "set from the full light just after: that stays" "$(level) ($(asked))" "207 (64 255)"
 new radeon_bl0 255 255; sleep 4; echo 150 > "$T/light/radeon_bl0/brightness"; touch_; sleep 2; ok "set from elsewhere while it's down: that stays" "$(level) ($(asked))" "150 (64)"
 for l in 0 40 63 70; do new radeon_bl0 255 $l; sleep 4; touch_; sleep 1.5; ok "a dark room, the owner's own $l: neither lowered nor raised" "$(level) ($(asked))" "$l ()"; done
