@@ -1,0 +1,222 @@
+Widths of words with letter or word spacing are kept too (G4 Linux).
+A word with letter or word spacing was shaped anew every time it was measured, and so was the space after it. Every spacing of a font now has widths of
+its own: at most four spacings for a font, and 6,144 widths for all fonts together (1 MB at most). They go when memory is short, like the others.
+WEBKIT_DISABLE_WIDTHS_WITH_SPACING=1 turns it off.
+
+--- a/Source/WebCore/platform/graphics/FontCascade.cpp
++++ b/Source/WebCore/platform/graphics/FontCascade.cpp
+@@ -297,7 +297,10 @@ float FontCascade::width(const TextRun& run, SingleThreadWeakHashSet<const Font>
+     }
+ 
+     bool hasWordSpacingOrLetterSpacing = wordSpacing() || letterSpacing();
+-    float* cacheEntry = fonts()->widthCache().add(run, std::numeric_limits<float>::quiet_NaN(), enableKerning() || requiresShaping(), hasWordSpacingOrLetterSpacing, !textAutospace().isNoAutospace(), glyphOverflow);
++    auto* widthCache = &fonts()->widthCache();
++    if (hasWordSpacingOrLetterSpacing)
++        widthCache = run.spacingDisabled() ? nullptr : fonts()->widthCacheForSpacing(letterSpacing(), wordSpacing());
++    float* cacheEntry = widthCache ? widthCache->add(run, std::numeric_limits<float>::quiet_NaN(), enableKerning() || requiresShaping(), !textAutospace().isNoAutospace(), glyphOverflow) : nullptr;
+     if (cacheEntry && !std::isnan(*cacheEntry))
+         return *cacheEntry;
+ 
+--- a/Source/WebCore/platform/graphics/FontCascadeCache.cpp
++++ b/Source/WebCore/platform/graphics/FontCascadeCache.cpp
+@@ -78,7 +78,7 @@ void FontCascadeCache::invalidate()
+ void FontCascadeCache::clearWidthCaches()
+ {
+     for (auto& value : m_entries.values())
+-        value->fonts.get().widthCache().clear();
++        value->fonts.get().clearWidthCaches();
+ }
+ 
+ void FontCascadeCache::pruneUnreferencedEntries()
+--- a/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
++++ b/Source/WebCore/platform/graphics/FontCascadeFonts.cpp
+@@ -33,6 +33,7 @@
+ #include "FontCache.h"
+ #include "FontCascade.h"
+ #include "GlyphPage.h"
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebCore {
+@@ -103,6 +104,70 @@ void FontCascadeFonts::GlyphPageCacheEntry::setSingleFontPage(RefPtr<GlyphPage>&
+ 
+ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(FontCascadeFonts);
+ 
++struct FontCascadeFonts::WidthsWithSpacing {
++    WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(WidthsWithSpacing);
++
++    WidthsWithSpacing(float letterSpacing, float wordSpacing)
++        : letterSpacing(letterSpacing)
++        , wordSpacing(wordSpacing)
++        , widthCache(WidthCache::SharesLimit::Yes)
++    {
++        all().append(this);
++    }
++
++    ~WidthsWithSpacing() { all().removeFirst(this); }
++
++    static Vector<WidthsWithSpacing*>& all()
++    {
++        static NeverDestroyed<Vector<WidthsWithSpacing*>> all;
++        return all;
++    }
++
++    float letterSpacing;
++    float wordSpacing;
++    WidthCache widthCache;
++};
++
++// The same size as before these widths: FontCascadeFonts is laid out as it was, but for its new last member.
++struct SameSizeAsWidthCache {
++    int numbers[2];
++    void* tables[2];
++    bool flags[2];
++};
++static_assert(sizeof(WidthCache) == sizeof(SameSizeAsWidthCache));
++
++WidthCache* FontCascadeFonts::widthCacheForSpacing(float letterSpacing, float wordSpacing)
++{
++    constexpr size_t mostSpacings = 4; // For a font.
++    constexpr unsigned mostWidths = 6144; // For all fonts together: 1 MB at most, 40 bytes for a place in tables that are at least a quarter full.
++
++    static const bool disabled = !!getenv("WEBKIT_DISABLE_WIDTHS_WITH_SPACING");
++    if (disabled || !isMainThread())
++        return nullptr;
++
++    if (WidthCache::total() >= mostWidths) {
++        for (auto* widths : WidthsWithSpacing::all())
++            widths->widthCache.clear();
++    }
++
++    for (auto& widths : m_widthsWithSpacing) {
++        if (widths->letterSpacing == letterSpacing && widths->wordSpacing == wordSpacing)
++            return &widths->widthCache;
++    }
++
++    // A script that changes the spacing step by step makes a new one each time: the oldest goes.
++    if (m_widthsWithSpacing.size() == mostSpacings)
++        m_widthsWithSpacing.removeAt(0);
++    m_widthsWithSpacing.append(makeUnique<WidthsWithSpacing>(letterSpacing, wordSpacing));
++    return &m_widthsWithSpacing.last()->widthCache;
++}
++
++void FontCascadeFonts::clearWidthCaches()
++{
++    m_widthCache.clear();
++    m_widthsWithSpacing.clear();
++}
++
+ FontCascadeFonts::FontCascadeFonts()
+     : m_cachedPrimaryFont(nullptr)
+     , m_generation(FontCache::forCurrentThread()->generation())
+--- a/Source/WebCore/platform/graphics/FontCascadeFonts.h
++++ b/Source/WebCore/platform/graphics/FontCascadeFonts.h
+@@ -77,6 +77,10 @@ public:
+ 
+     WidthCache& widthCache() { return m_widthCache; }
+     const WidthCache& widthCache() const { return m_widthCache; }
++    // Letter and word spacing are no part of the font, and each of them makes other widths: every spacing has a cache of its
++    // own. Null away from the main thread.
++    WidthCache* widthCacheForSpacing(float letterSpacing, float wordSpacing);
++    void clearWidthCaches();
+ 
+     const Font& primaryFont(const FontCascadeDescription&, FontSelector*);
+     WEBCORE_EXPORT const FontRanges& realizeFallbackRangesAt(const FontCascadeDescription&, FontSelector*, unsigned fallbackIndex);
+@@ -138,6 +142,9 @@ private:
+ #if ASSERT_ENABLED
+     std::optional<Ref<Thread>> m_thread;
+ #endif
++
++    struct WidthsWithSpacing;
++    Vector<std::unique_ptr<WidthsWithSpacing>> m_widthsWithSpacing;
+ };
+ 
+ inline bool FontCascadeFonts::isFixedPitch(const FontCascadeDescription& description, FontSelector* fontSelector)
+--- a/Source/WebCore/platform/graphics/WidthCache.h
++++ b/Source/WebCore/platform/graphics/WidthCache.h
+@@ -43,6 +43,7 @@ namespace WebCore {
+ struct GlyphOverflow;
+ 
+ class WidthCache {
++    WTF_MAKE_NONCOPYABLE(WidthCache);
+ private:
+     // Used to optimize small strings as hash table keys. Avoids malloc'ing an out-of-line StringImpl.
+     class SmallStringKey {
+@@ -113,6 +114,20 @@ public:
+     {
+     }
+ 
++    // One of several that share a limit (the widths of text with letter or word spacing): s_total counts what they keep
++    // together. Such text always has to be shaped, so every text is looked up, not only samples.
++    enum class SharesLimit : bool { Yes };
++    explicit WidthCache(SharesLimit)
++        : m_interval(0)
++        , m_countdown(0)
++        , m_sharesLimit(true)
++    {
++    }
++
++    static unsigned total() { return s_total; }
++
++    ~WidthCache() { forgetSize(); }
++
+     float* add(StringView text, float entry, TextDirection direction = TextDirection::LTR, bool directionalOverride = false)
+     {
+         unsigned length = text.length();
+@@ -132,14 +147,11 @@ public:
+         return addSlowCase(text, entry, (direction == TextDirection::RTL ? 1 : 0) | (directionalOverride ? 2 : 0));
+     }
+ 
+-    float* add(const TextRun& run, float entry, bool hasKerningOrLigatures, bool hasWordSpacingOrLetterSpacing, bool hasTextSpacing, GlyphOverflow* glyphOverflow)
++    float* add(const TextRun& run, float entry, bool hasKerningOrLigatures, bool hasTextSpacing, GlyphOverflow* glyphOverflow)
+     {
+         // The width cache is not really profitable unless we're doing expensive glyph transformations.
+         if (!hasKerningOrLigatures)
+             return nullptr;
+-        // Word spacing and letter spacing can change the width of a word.
+-        if (hasWordSpacingOrLetterSpacing)
+-            return nullptr;
+         // What only this run has isn't part of the key (after WebKit's 7f770319491a).
+         if (run.expansion() || run.horizontalGlyphStretch() != 1)
+             return nullptr;
+@@ -158,11 +170,17 @@ public:
+ 
+     void clear()
+     {
++        forgetSize();
+         m_singleCharMap.clear();
+         m_map.clear();
+     }
+ 
+ private:
++    void forgetSize()
++    {
++        if (m_sharesLimit)
++            s_total -= m_singleCharMap.size() + m_map.size();
++    }
+ 
+     float* addSlowCase(StringView text, float entry, unsigned shapingDirection)
+     {
+@@ -185,6 +203,12 @@ private:
+             value = &addResult.iterator->value;
+         }
+ 
++        if (m_sharesLimit) {
++            if (isNewEntry)
++                ++s_total;
++            return value;
++        }
++
+         // Cache hit: ramp up by sampling the next few words.
+         if (!isNewEntry) {
+             m_interval = s_minInterval;
+@@ -234,6 +258,9 @@ private:
+     SingleCharMap m_singleCharMap;
+     Map m_map;
+     bool m_hasSeenIdeograph { false };
++    bool m_sharesLimit { false }; // (In what was padding: FontCascadeFonts, which holds one of these, keeps its layout.)
++
++    static inline unsigned s_total { 0 };
+ };
+ 
+ } // namespace WebCore
