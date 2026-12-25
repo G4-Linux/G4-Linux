@@ -1,0 +1,31 @@
+A blur that several processors share has no strips that are a row too high (G4 Linux).
+The picture is cut into as many strips as there are processors, and the rows that are left over go one each to the first strips. When the
+strips are put together again, the place of a strip was worked out from its own height and not from that of the ones before it, so
+from the first lower strip on all of them came back a row too high. It concerns Macs with two processors, and
+pictures whose height isn't even; with one processor nothing is cut. WebKit's main branch has the same fault (looked at in December 2026).
+
+--- a/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurSoftwareApplier.cpp
++++ b/Source/WebCore/platform/graphics/filters/software/FEGaussianBlurSoftwareApplier.cpp
+@@ -409,8 +409,8 @@ inline void FEGaussianBlurSoftwareApplier::applyPlatform(PixelBuffer& ioBuffer,
+ 
+             parallelJobs.execute();
+ 
+-            // Copy together the parts of the image.
+-            currentY = 0;
++            // Copy together the parts of the image. A part begins where the one before it ends, and that one may be a row higher than itself.
++            currentY = blockHeight + (jobsWithExtra ? 1 : 0);
+             for (int job = 1; job < jobs; job++) {
+                 ApplyParameters& params = parallelJobs.parameter(job);
+                 int sourceOffset;
+@@ -418,10 +418,10 @@ inline void FEGaussianBlurSoftwareApplier::applyPlatform(PixelBuffer& ioBuffer,
+                 int size;
+                 int adjustedBlockHeight = job < jobsWithExtra ? blockHeight + 1 : blockHeight;
+ 
+-                currentY += adjustedBlockHeight;
+                 sourceOffset = extraHeight * scanline;
+                 destinationOffset = currentY * scanline;
+                 size = adjustedBlockHeight * scanline;
++                currentY += adjustedBlockHeight;
+ 
+                 memcpySpan(ioBuffer.bytes().subspan(destinationOffset), params.ioBuffer->bytes().subspan(sourceOffset, size));
+             }

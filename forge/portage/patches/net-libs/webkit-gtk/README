@@ -215,6 +215,8 @@ Tools: overlay/.shchk/jsperf (not published).
              another height. Mails made of tables are where it's seen.
 0209         from WebKit's main (f953bf22808b, November 2026): a positioned box with a top of its own went down with the text
              before it.
+0210         ours: a blur that is shared among several processors had strips that were a row too high. Power Macs with two
+             processors only.
 
 Styles, tested
 --------------
