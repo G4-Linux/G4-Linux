@@ -7,6 +7,9 @@
 #   g4-sleep can      exit 0 if this Mac can sleep
 #   g4-sleep lock     every person's lock screen up (unless they never need a
 #                     password), waiting until it is: what's done before any sleep
+#   g4-sleep lid-lock WHAT   the lid has closed on a Mac that stays awake: every lock
+#                     screen told (WHAT: --lid or --sleep, as g4-lock takes them), as
+#                     soon as it's there if somebody's desktop is only just starting
 #   g4-sleep [WHY]    lock, then sleep; exit 1 if this Mac can't sleep
 #
 # It can when the kernel offers the PMU's sleep ("deep" in /sys/power/mem_sleep: a
@@ -35,13 +38,23 @@ notes() {
 	done
 }
 
-# True if every running lock screen has its cover up, or has no password to ask for.
+# True if there's a lock screen, and every one has its cover up or no password to ask for.
 covered() {
 	notes | {
+		some=1
 		while IFS="$(printf '\t')" read -r locked open; do
 			[ -e "$locked" ] || [ -e "$open" ] || exit 1
+			some=0
 		done
+		exit $some
 	}
+}
+
+# True if somebody's desktop is there or on its way: g4-session runs, or g4-dm's worker is
+# logging somebody in (a second g4-dm) and the login window has gone.
+session() {
+	pgrep -x g4-session > /dev/null && return 0
+	[ "$(pgrep -x g4-dm | wc -l)" -gt 1 ] && ! pgrep -u g4-greeter -x g4-login > /dev/null 2>&1
 }
 
 # Every lock screen up, then on. The cover goes up at once, whatever menu is open, so this
@@ -49,13 +62,16 @@ covered() {
 # that stopped is being started again by g4-session, which counts as not up), for LIMIT
 # seconds: past that the lock screen itself is broken, and a Mac that never slept, shut in a
 # bag, would only cook.
+# (LIMIT by the clock, whole seconds: on a slow Mac the looking itself takes longer than the pauses.)
 LIMIT=${G4_SLEEP_LIMIT:-30}
+clock() { read -r t _ < /proc/uptime; t=${t%%.*}; }
 lock() {
 	n=0
-	while [ $n -lt $((LIMIT * 10)) ]; do
+	clock; end=$((t + LIMIT + 1))
+	while clock; [ "$t" -lt "$end" ]; do
 		if [ $((n % 10)) = 0 ]; then
 			if $G4LOCK --sleep; then asked=yes
-			elif ! pgrep -x g4-session > /dev/null; then return 0   # (no one's session running)
+			elif ! session; then return 0      # (no one's session running)
 			else asked=no; fi
 		fi
 		sleep 0.1
@@ -67,6 +83,7 @@ lock() {
 
 case "${1:-}" in
 can) can; exit ;;
+lid-lock) exec "$G4LOCK" "${2:---lid}" --wait ;;
 lock) lock; exit 0 ;;
 esac
 can || exit 1

@@ -12,6 +12,8 @@
 #                 (lock-on-lid=yes), as before. The first 17-inch PowerBook (PowerBook5,1)
 #                 can never sleep (the kernel's table of Macs leaves it out): its lid
 #                 locks every screen as sleep would (unless they never need a password).
+#                 While somebody's desktop is still starting, its lock screen is told as
+#                 soon as it's there (in the background too).
 #   suspend       pbbuttonsd is putting the Mac to sleep: every lock screen up first
 #
 # g4-lock, run as root, signals each person's locker; it decides by their settings.
@@ -22,9 +24,11 @@ case "$1" in
 			exit 0
 		fi
 		if [ "$({ tr -d '\0' < "${G4_DT:-/proc/device-tree}/model"; } 2>/dev/null)" = PowerBook5,1 ]; then
-			exec /usr/bin/g4-lock --sleep
+			how=--sleep
+		else
+			how=--lid
 		fi
-		exec /usr/bin/g4-lock --lid ;;
+		setsid /usr/libexec/g4-lock/g4-sleep lid-lock $how < /dev/null > /dev/null 2>&1 & ;;
 	suspend) /usr/libexec/g4-lock/g4-sleep lock ;;
 esac
 exit 0
