@@ -223,6 +223,9 @@ Tools: overlay/.shchk/jsperf (not published).
              They were missing, or came without it, depending on what else had to be painted.
 0213         ours: the disk cache gives up its reads only when the disk has answered none of them for 8 s, no longer when none
              had begun for 1.5 s: a hard disk at rest needs some seconds to turn, and a page's files were all fetched again.
+0214         ours: an underline keeps the outlines of the letters above it. For the gaps where a letter reaches into the line, every
+             letter's path was copied and walked over each time a link was painted: more than half of the page's instructions in a
+             scroll step on a long article. The gaps are the same.
 
 Styles, tested
 --------------
@@ -292,6 +295,18 @@ r437 (0054 on by default, 0201 to 0213) with cairo-1.18.4-r2, emulated G4, scrol
 - All of this ran without 0213. With it, and with the very libraries of the package: the news page's 143 steps, every picture
   the same as before; what one engine puts into the disk cache the other finds there, in both directions (26 files, none
   asked for again). 0213 itself was measured on a PowerBook, see its header.
+
+r438 is r437 with 0214. Of the three libraries only libwebkit2gtk is another. With the very library of the package, against r437:
+- 81 pictures of 60 pages with random lines under, above and through text, all their kinds, many thicknesses and offsets, zoom,
+  sideways text, Latin, Greek, Cyrillic, Chinese, Japanese, Korean, Arabic, Hebrew and Thai letters and emoji, with web fonts that
+  come, go and come again under the same address: all the same, also with the kept outlines switched off.
+- WebKit's 58 pages about lines under, above and through text: all the same.
+- A build that finds each letter's gap both ways: 76,000 letters, 18,232 of them with a gap, none different.
+- With room for 2,000 points only, so that the outlines were thrown away more than 400 times: the 81 pictures are the same. With the
+  letters half a pixel off on purpose, 71 of the 81 are different: a mistake would be noticed.
+- The pages for scrolling above, once more: the same figures. The 304 cases of late sheets: every picture, each element's box and
+  styles as with r437. 600 random pages with late sheets: the same, but for two on which an animation runs at the moment of
+  looking; their pictures are the same, and r437 differs from itself there in the same values.
 
 
 The Baseline JIT, tested

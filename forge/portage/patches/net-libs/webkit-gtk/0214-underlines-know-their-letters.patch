@@ -1,0 +1,209 @@
+An underline knows the letters above it (G4 Linux).
+Where a letter reaches down into an underline the line leaves a gap. To find the gaps, FontCascade::lineSegmentsForIntersectionsWithRect() asked
+for the path of every letter above the line each time the line was painted, had the path copied and moved to the letter's place, and walked over
+it. With cairo each of these copies is a surface, a context and three walks. Links on the web are underlined: of a step of a scroll on a long
+article, more than half of the instructions of the page's process were for these gaps.
+Now a letter's points are kept, at its own place, with how far up and down they reach. A letter that doesn't reach the line, and that's nearly
+every one, costs two comparisons; for the others the points are moved with the same sums as before, so that the gaps are the same.
+The points belong to the Font, which is one file in one size, slant and weight, and go when it goes. They're emptied with WebKit's other
+font caches when memory is short, and when there are more than 600 kB of them.
+WEBKIT_DISABLE_GLYPH_OUTLINES=1 turns it off.
+WebKit's main branch still asks for every path (looked at in December 2026).
+
+--- a/Source/WebCore/platform/graphics/FontCascade.cpp
++++ b/Source/WebCore/platform/graphics/FontCascade.cpp
+@@ -42,6 +42,7 @@
+ #include <wtf/RobinHoodHashSet.h>
+ #include <wtf/SortedArrayMap.h>
+ #include <wtf/TZoneMallocInlines.h>
++#include <wtf/WeakHashMap.h>
+ #include <wtf/text/AtomStringHash.h>
+ #include <wtf/text/StringBuilder.h>
+ #include <wtf/text/TextStream.h>
+@@ -1811,6 +1812,96 @@ static void findPathIntersections(GlyphIterationState& state, const PathElement&
+     state.currentPoint = point;
+ }
+ 
++// G4 Linux: a glyph's outline as findPathIntersections() needs it, at its own place, and how far up and down its points reach. An underline asks for every glyph above it each time
++// it's painted, and a copy of the glyph's path was made and moved to the glyph's place for that, though most letters end above the line. A Font is one file at one size, slant and
++// weight, made ones included; its outlines go when it goes, and all of them when memory is short or when there are too many. WEBKIT_DISABLE_GLYPH_OUTLINES=1 turns it off.
++struct GlyphOutline {
++    struct Element {
++        PathElement::Type type;
++        FloatPoint end;
++    };
++    Vector<Element> elements; // None for an empty glyph, and for one that is only a picture.
++    float top { std::numeric_limits<float>::infinity() };
++    float bottom { -std::numeric_limits<float>::infinity() };
++};
++
++using GlyphOutlines = HashMap<unsigned, GlyphOutline, DefaultHash<unsigned>, WTF::UnsignedWithZeroKeyHashTraits<unsigned>>; // (deletedGlyph is the largest Glyph there is.)
++
++static constexpr size_t mostOutlineElements = 50000; // 600 kB; an article with links in three fonts has about 5,000.
++static size_t s_outlineElements;
++
++static SingleThreadWeakHashMap<const Font, GlyphOutlines>& allGlyphOutlines()
++{
++    static MainThreadNeverDestroyed<SingleThreadWeakHashMap<const Font, GlyphOutlines>> outlines;
++    return outlines.get();
++}
++
++void FontCascade::releaseGlyphOutlines()
++{
++    ASSERT(isMainThread());
++    allGlyphOutlines().clear();
++    s_outlineElements = 0;
++}
++
++static GlyphOutline outlineOfGlyph(const Font& font, Glyph glyph)
++{
++    GlyphOutline outline;
++    font.pathForGlyph(glyph).applyElements([&](const PathElement& element) {
++        FloatPoint end;
++        switch (element.type) {
++        case PathElement::Type::MoveToPoint:
++        case PathElement::Type::AddLineToPoint:
++            end = element.points[0];
++            break;
++        case PathElement::Type::AddQuadCurveToPoint:
++            end = element.points[1];
++            break;
++        case PathElement::Type::AddCurveToPoint:
++            end = element.points[2];
++            break;
++        case PathElement::Type::CloseSubpath:
++            outline.elements.append({ element.type, { } });
++            return;
++        }
++        outline.elements.append({ element.type, end });
++        outline.top = std::min(outline.top, end.y());
++        outline.bottom = std::max(outline.bottom, end.y());
++    });
++    outline.elements.shrinkToFit();
++    s_outlineElements += outline.elements.size();
++    return outline;
++}
++
++static GlyphOutlines& glyphOutlines(const Font& font)
++{
++    return allGlyphOutlines().ensure(font, [] {
++        return GlyphOutlines { };
++    }).iterator->value;
++}
++
++// The same sums as when the path itself is moved: in double, and then a float.
++static void findOutlineIntersections(GlyphIterationState& state, const GlyphOutline& outline, double x, double y)
++{
++    if (static_cast<float>(outline.bottom + y) < state.y1 || static_cast<float>(outline.top + y) > state.y2)
++        return;
++    for (auto& element : outline.elements) {
++        PathElement moved;
++        moved.type = element.type == PathElement::Type::MoveToPoint || element.type == PathElement::Type::CloseSubpath ? element.type : PathElement::Type::AddLineToPoint;
++        moved.points[0] = FloatPoint(static_cast<float>(element.end.x() + x), static_cast<float>(element.end.y() + y));
++        findPathIntersections(state, moved);
++    }
++}
++
++static bool keepsGlyphOutlines()
++{
++    static const bool disabled = !!getenv("WEBKIT_DISABLE_GLYPH_OUTLINES");
++    if (disabled || !isMainThread())
++        return false;
++    if (s_outlineElements > mostOutlineElements)
++        FontCascade::releaseGlyphOutlines();
++    return true;
++}
++
+ class GlyphToPathTranslator {
+ public:
+     GlyphToPathTranslator(const TextRun& textRun, const GlyphBuffer& glyphBuffer, const FloatPoint& textOrigin)
+@@ -1826,6 +1917,7 @@ public:
+ 
+     bool containsMorePaths() { return m_index != m_glyphBuffer.size(); }
+     Path path();
++    void findIntersections(GlyphIterationState&);
+     std::pair<float, float> extents();
+     GlyphUnderlineType underlineType();
+     void advance();
+@@ -1836,6 +1928,8 @@ private:
+     const GlyphBuffer& m_glyphBuffer;
+     Ref<const Font> m_fontData;
+     AffineTransform m_translation;
++    GlyphOutlines* m_outlines { nullptr };
++    const Font* m_outlinesOf { nullptr };
+ };
+ 
+ Path GlyphToPathTranslator::path()
+@@ -1845,6 +1939,19 @@ Path GlyphToPathTranslator::path()
+     return path;
+ }
+ 
++void GlyphToPathTranslator::findIntersections(GlyphIterationState& state)
++{
++    if (!m_outlines || m_outlinesOf != m_fontData.ptr()) {
++        m_outlines = &glyphOutlines(m_fontData);
++        m_outlinesOf = m_fontData.ptr();
++    }
++    auto glyph = m_glyphBuffer.glyphAt(m_index);
++    auto& outline = m_outlines->ensure(glyph, [&] {
++        return outlineOfGlyph(m_fontData, glyph);
++    }).iterator->value;
++    findOutlineIntersections(state, outline, m_translation.e(), m_translation.f());
++}
++
+ std::pair<float, float> GlyphToPathTranslator::extents()
+ {
+     auto beginning = m_translation.mapPoint(FloatPoint(0, 0));
+@@ -1879,14 +1986,19 @@ Vector<FloatSegment> FontCascade::lineSegmentsForIntersectionsWithRect(const Tex
+ 
+     FloatPoint origin = textOrigin + WebCore::size(glyphBuffer.initialAdvance());
+     GlyphToPathTranslator translator(run, glyphBuffer, origin);
++    bool keepsOutlines = keepsGlyphOutlines();
+     for (; translator.containsMorePaths(); translator.advance()) {
+         GlyphIterationState info = { FloatPoint(0, 0), FloatPoint(0, 0), lineExtents.y(), lineExtents.y() + lineExtents.height(), lineExtents.x() + lineExtents.width(), lineExtents.x() };
+         switch (translator.underlineType()) {
+         case GlyphUnderlineType::SkipDescenders: {
+-            Path path = translator.path();
+-            path.applyElements([&](const PathElement& element) {
+-                findPathIntersections(info, element);
+-            });
++            if (keepsOutlines)
++                translator.findIntersections(info);
++            else {
++                Path path = translator.path();
++                path.applyElements([&](const PathElement& element) {
++                    findPathIntersections(info, element);
++                });
++            }
+             if (info.minX < info.maxX)
+                 result.append({ info.minX - lineExtents.x(), info.maxX - lineExtents.x() });
+             break;
+--- a/Source/WebCore/platform/graphics/FontCascade.h
++++ b/Source/WebCore/platform/graphics/FontCascade.h
+@@ -149,6 +149,7 @@ public:
+     void drawEmphasisMarks(GraphicsContext&, const TextRun&, const AtomString& mark, const FloatPoint&, unsigned from = 0, std::optional<unsigned> to = std::nullopt) const;
+ 
+     Vector<FloatSegment> lineSegmentsForIntersectionsWithRect(const TextRun&, const FloatPoint& textOrigin, const FloatRect& lineExtents) const;
++    static void releaseGlyphOutlines(); // G4 Linux: what lineSegmentsForIntersectionsWithRect() keeps.
+ 
+     float widthOfTextRange(const TextRun&, unsigned from, unsigned to, float& outWidthBeforeRange, float& outWidthAfterRange) const;
+     WEBCORE_EXPORT float width(const TextRun&, SingleThreadWeakHashSet<const Font>* fallbackFonts = nullptr, GlyphOverflow* = nullptr) const;
+--- a/Source/WebCore/platform/graphics/FontCache.cpp
++++ b/Source/WebCore/platform/graphics/FontCache.cpp
+@@ -42,6 +42,7 @@
+ #include "WorkerOrWorkletThread.h"
+ #include <wtf/Function.h>
+ #include <wtf/HashMap.h>
++#include <wtf/MainThread.h>
+ #include <wtf/MemoryPressureHandler.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -439,6 +440,8 @@ void FontCache::releaseNoncriticalMemory()
+ {
+     purgeInactiveFontData();
+     m_fontCascadeCache.clearWidthCaches();
++    if (isMainThread())
++        FontCascade::releaseGlyphOutlines();
+     platformReleaseNoncriticalMemory();
+ }
+ 
