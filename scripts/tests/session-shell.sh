@@ -13,7 +13,7 @@ grep -q g4-shell "$T/loop" || { echo "the loop isn't there any more"; exit 2; }
 printf '#!/bin/sh\necho x >> "%s/starts"; n=$(wc -l < "%s/starts"); [ "$n" -ge "$(cat "%s/ends")" ] && exit 0; exit 139\n' "$T" "$T" "$T" > "$T/bin/g4-shell"
 printf '#!/bin/sh\necho "$1" >> "%s/sleeps"\n' "$T" > "$T/bin/sleep"          # (no waiting: only how long it would)
 chmod 755 "$T/bin"/*
-run() { rm -f "$T/starts" "$T/sleeps"; echo "$1" > "$T/ends"; env -i PATH="$T/bin:$PATH" HOME="$T/home" sh "$T/loop"; }
+run() { rm -f "$T/starts" "$T/sleeps"; echo "$1" > "$T/ends"; env -i PATH="$T/bin:$PATH" HOME="$T/home" bash "$T/loop"; }
 run 30
 ok "stopped 29 times at once, it's still started again" "$(wc -l < "$T/starts" | tr -d ' ')" 30
 ok "quickly at first, then every 20 seconds" "$(head -5 "$T/sleeps" | xargs)" "1 1 1 1 20"

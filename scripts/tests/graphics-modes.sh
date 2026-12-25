@@ -51,7 +51,7 @@ c=$(graphics safe "quiet")
 echo "2. g4-session's choice of the compositor"
 choice() {   # the kernel's command line, 1 for a Mac with little memory: started or not
 	# (The part of g4-session that decides, run with this command line.)
-	sed -n '/^graphics=\$(tr/,/^fi$/p' branding/desktop/g4-session |
+	sed -n '/^open= graphics=$/,/^done$/p; /^case "\$graphics" in/,/^fi$/p' branding/desktop/g4-session |
 		sed -e "s|/proc/cmdline|$T/cl|" -e 's|g4-compositor &|echo started|' -e 's|command -v g4-compositor >/dev/null|true|' > "$T/choice.sh"
 	echo "$1" > "$T/cl"
 	( gpu_proven() { return 0; }; small_mac=${2:-}; HOME="$T/home"; . "$T/choice.sh" )
