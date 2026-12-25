@@ -234,6 +234,8 @@ Tools: overlay/.shchk/jsperf (not published).
              A newspaper's front page, empty cache, no scripts, PowerBook G4 (7447A, 1 GHz), four loads each, the mean of the two
              in the middle: on the screen after 9.4 s, with 0215 alone 7.3 s, with 0216 alone 8.4 s, with both 5.6 s; the load
              event after 7.7, 8.1, 5.6 and 6.1 s. Other pages, and pages with scripts, haven't been measured.
+0217         ours: a style element whose whole text is replaced sends one load event, not two. The first was for the sheet without any
+             text, and it could come before the new sheet's imports had loaded.
 
 Styles, tested
 --------------
