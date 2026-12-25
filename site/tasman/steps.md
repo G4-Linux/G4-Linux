@@ -166,7 +166,7 @@ Where an update has changed something again, it stands here as it is today, or u
 - Faster: Pictures that a page paints itself are converted a dot at a time, not a colour at a time. *Seen in an emulated Mac.*
 - Faster: A page's first drawing (SVG) no longer starts everything for films and sound. The whole page had to wait for that.
 - Faster: Photos are unpacked at the size they're shown in, and kept so, not at their full size.
-- Faster: Its blocker of ads and trackers is stronger: 54 % fewer requests over six real pages, saved and played back.
+- Faster: Its blocker of ads and trackers is stronger: 54 % fewer requests over six real pages, counted on another kind of computer.
 - Faster: Its window is there after 1.9 seconds, not 2.6.
 - Faster: A key typed in the address box takes 12.8 thousandths of a second, not 43.5.
 - Faster: A start no longer writes your whole history to the disk again, and no longer waits for it.
@@ -247,7 +247,7 @@ Where an update has changed something again, it stands here as it is today, or u
 - New: **Videos:** The desktop's effects stand aside for a film: a DVD in a window takes 55 % of the processor.
 - New: **Podcasts,** a new program, follows shows, keeps episodes on the disk, and plays them faster or slower.
 - New: **Voice Memos,** a new program, records from the microphone, and plays, trims and names what you've recorded.
-- New: **Voice Memos:** Quiet voices are made louder by themselves, since the built-in microphone hardly hears them.
+- New: **Voice Memos:** It makes quiet voices louder, since the built-in microphone hardly hears them.
 - New: **Sound:** The built-in microphone is ready from the first start.
 - Fixed: **Music:** Importing a second CD whose name nobody knows no longer writes over the first one's songs.
 - Fixed: **Music:** Importing the same CD again brings only the songs that are missing.
@@ -338,7 +338,7 @@ Where an update has changed something again, it stands here as it is today, or u
 
 - Faster: A window pours into the Dock, and out of it, at a steady 30 frames a second; the pace used to be uneven.
 - Faster: Only what has changed on the screen is drawn again: 7 to 10 thousandths of a second for a picture, not 22.
-- Faster: The cube turns back to a desktop full of large windows at 29 frames a second, not 19.8.
+- Faster: The cube turns back to a desktop full of large windows at 29 frames a second.
 - Faster: Turned by hand, the cube draws only the sides that you see, and runs at 29 frames a second.
 - Faster: Programs on other desktops needn't draw their windows anew when you come back.
 - Faster: At rest, the effects never wake the processor.
@@ -349,13 +349,13 @@ Where an update has changed something again, it stands here as it is today, or u
 - New: All Windows has a row of your desktops at the top. Drag a window to one to move it there.
 - New: The effects turn themselves off if the graphics chip can't draw them right.
 - New: They stay off where the screen is too large for the graphics chip, as two displays can be.
-- Fixed: A window that's dragged is no longer torn: 8 of 321 pictures were, and 215 of 310 before.
+- Fixed: A window that's dragged is hardly ever torn now: in 8 of 321 pictures, against 215 of 310.
 - Fixed: A new window shows once its program has drawn it. The wallpaper could be seen inside its frame, for over a second.
 - Fixed: After some games, each picture took two seconds, because the graphics chip had stopped keeping time. The effects go by the clock then.
 
 ### Menu bar
 
-- Faster: It wakes the processor 56 times a minute at rest, not 106.
+- Faster: At rest, it wakes the processor less than once a second.
 - New: The menus of G4 Linux's programs are in the menu bar.
 - New: The menu with a program's name can hide it, hide the others, or quit it.
 - New: The G4 menu has what you've used last, Force Quit and Lock Screen.
@@ -373,8 +373,8 @@ Where an update has changed something again, it stands here as it is today, or u
 
 ### Dock
 
-- Faster: As it grows under the pointer, a picture of it takes 8.5 thousandths of a second to draw, not 54.
-- Faster: Its corners, dots and badges are kept as pictures too: the pointer's way along it takes half the desktop's processor time.
+- Faster: As it grows under the pointer, each picture of it is drawn in 8.5 thousandths of a second.
+- Faster: Its corners, dots and badges are kept as pictures too, so moving the pointer along it is less work.
 - Faster: It asks each window for its details once: changing desktops four times takes 14 such questions, not 126.
 - Faster: It always has the same width inside, so a program that opens or ends no longer makes it stutter.
 - Faster: It stays at rest beside a window that's shown here from another computer. That kept the whole desktop busy.
@@ -527,7 +527,7 @@ Where an update has changed something again, it stands here as it is today, or u
 - Faster: **GeForce:** A program that draws no longer has every page of its pictures looked through for nothing.
 - New: **When the screen goes wrong,** the start-up menu has choices for it: without effects, without 3D, or safe graphics.
 - New: **Mac mini:** A choice in the start-up menu for a DVI screen that stays dark.
-- Fixed: **Radeon 9600 and 9700:** What left PowerBooks with a black screen is mended. Nobody with one has confirmed it yet.
+- Fixed: **Radeon 9600 and 9700:** What left PowerBooks with a black screen is mended. Reports from two 15-inch ones of 2004 have confirmed it since.
 - Fixed: **Radeon 9000 and 9200:** No more missing triangles in 3D, as checked on a real Radeon 9200.
 - Fixed: **Rage 128,** in the first Power Mac G4s and the Cube: its driver never started. Now it does. *Seen in an emulated Mac.*
 - Fixed: **Safe graphics** reaches the desktop. On screens that start with 256 colours, it showed nothing. *Seen in an emulated Mac.*
@@ -568,7 +568,7 @@ Where an update has changed something again, it stands here as it is today, or u
 - Fixed: How much has been copied no longer goes past 100 %.
 - Fixed: **The text installer** takes your password with the keyboard that you've chosen. On some, you couldn't log in with it afterwards.
 - Fixed: A card or a disk that you add later no longer keeps the computer from finding the disk that it starts from. *Seen in an emulated Mac.*
-- Fixed: The formats for 843 countries' dates and money took 233 MB of the disk. Now those of the 22 regions offered take 9.8 MB.
+- Fixed: Formats for the dates and money of 843 languages and regions took 233 MB of the disk. The 22 that are offered take 9.8 MB.
 - Safer: The whole disc is read before anything on your disk is changed, so a bad spot on it can't leave you with half a system.
 - Safer: It writes only to the very disk that you agreed to, even if disks are plugged in or out meanwhile.
 - Safer: Only one installation runs at a time.
@@ -635,8 +635,8 @@ Where an update has changed something again, it stands here as it is today, or u
 
 ### Help Improve, and the licence
 
-- Faster: **Help Improve G4 Linux:** While somebody helps you, it takes 0.85 % of the processor, not 6.3 %.
-- Faster: Its window adds only what's new, and doesn't lay out everything again: 1.6 % of the processor, not 27.
+- Faster: **Help Improve G4 Linux:** While somebody helps you, it takes less than 1 % of the processor.
+- Faster: Its window adds only what's new, and no longer lays out everything again.
 - New: It's on every computer from the start, and no longer only in the App Store.
 - Fixed: Stop also ends what a session has started in the background.
 - Fixed: Stop never leaves a program half installed.
