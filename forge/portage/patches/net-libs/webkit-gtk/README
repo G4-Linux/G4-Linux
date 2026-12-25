@@ -224,8 +224,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0213         ours: the disk cache gives up its reads only when the disk has answered none of them for 8 s, no longer when none
              had begun for 1.5 s: a hard disk at rest needs some seconds to turn, and a page's files were all fetched again.
 0214         ours: an underline keeps the outlines of the letters above it. For the gaps where a letter reaches into the line, every
-             letter's path was copied and walked over each time a link was painted: more than half of the page's instructions in a
-             scroll step on a long article. The gaps are the same.
+             letter's path was copied and walked over each time a link was painted. The gaps are the same. A step of 102 pixels
+             through a long article on a PowerBook G4 (7447A, 1 GHz): 44.8 ms a picture, 47.9 with r437; the page's process 21.0
+             and 24.0 ms. (The patch speaks of more than half of the instructions: that was a count in the emulator.)
 
 Styles, tested
 --------------
