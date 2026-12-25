@@ -211,6 +211,10 @@ Tools: overlay/.shchk/jsperf (not published).
 0206         from WebKit's main (3a2cd4ea9ef8, November 2026): a set of frames that got more rows or columns from a script
              ended the page's process.
 0207         from WebKit's main (f7131818ac47, January 2026): lines cut off with "..." in columns ended the page's process.
+0208         from WebKit's main (42319cdd1173, January 2026): content of a table cell stayed where it was when its row got
+             another height. Mails made of tables are where it's seen.
+0209         from WebKit's main (f953bf22808b, November 2026): a positioned box with a top of its own went down with the text
+             before it.
 
 Styles, tested
 --------------

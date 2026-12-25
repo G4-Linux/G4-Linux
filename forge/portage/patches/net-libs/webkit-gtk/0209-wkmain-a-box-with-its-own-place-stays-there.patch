@@ -1,0 +1,31 @@
+An absolutely positioned box with a top or a left of its own isn't moved in that direction by what comes before it (from WebKit).
+From: Alan Baradlay, 20 November 2026, reviewed by Antti Koivisto: WebKit's change f953bf22808b, "Absolutely positioned box with top set and
+left: auto is moved by the height of a preceding block-in-inline when that inline stops being display: none",
+https://bugs.webkit.org/show_bug.cgi?id=332568.
+When a text before such a box got another height, the box was moved along in both directions if only its left was left open. As WebKit
+has it: each direction for itself, and only if the page has left it open. WebKit's four tests aren't in the patch.
+
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.cpp
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.cpp
+@@ -647,14 +647,16 @@ void LineLayout::updateRenderTreePositions(const Vector<LineAdjustment>& lineAdj
+             ASSERT(renderer.layer());
+             auto& layer = *renderer.layer();
+             auto borderBoxLogicalTopLeft = Layout::BoxGeometry::borderBoxTopLeft(logicalGeometry);
+-            auto previousStaticPosition = LayoutPoint { layer.staticInlinePosition(), layer.staticBlockPosition() };
+-            auto delta = borderBoxLogicalTopLeft - previousStaticPosition;
+-            auto hasStaticInlinePositioning = layoutBox.style().hasStaticInlinePosition(renderer.isHorizontalWritingMode());
+ 
+             if (layoutBox.style().isOriginalDisplayInlineType()) {
++                auto previousStaticPosition = LayoutPoint { layer.staticInlinePosition(), layer.staticBlockPosition() };
++                auto delta = borderBoxLogicalTopLeft - previousStaticPosition;
++                auto isHorizontalWritingMode = blockFlow.writingMode().isHorizontal();
++                auto inlineDelta = layoutBox.style().hasStaticInlinePosition(isHorizontalWritingMode) ? delta.width() : 0_lu;
++                auto blockDelta = layoutBox.style().hasStaticBlockPosition(isHorizontalWritingMode) ? delta.height() : 0_lu;
++
+                 blockFlow.setStaticInlinePositionForChild(renderer, borderBoxLogicalTopLeft.x());
+-                if (hasStaticInlinePositioning)
+-                    renderer.move(delta.width(), delta.height());
++                renderer.move(isHorizontalWritingMode ? inlineDelta : blockDelta, isHorizontalWritingMode ? blockDelta : inlineDelta);
+             }
+ 
+             layer.setStaticBlockPosition(borderBoxLogicalTopLeft.y());

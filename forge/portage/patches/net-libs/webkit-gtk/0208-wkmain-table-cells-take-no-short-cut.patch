@@ -1,0 +1,20 @@
+A table cell with a block in an inline box has the right height again after its row has got another one (from WebKit).
+From: Antti Koivisto, 15 January 2026, reviewed by Alan Baradlay: WebKit's change 42319cdd1173, "perf test page flickers when loading or
+relaunching", https://bugs.webkit.org/show_bug.cgi?id=305577. It also mends what 243ff832411a does (Alan Baradlay, 30 April 2026,
+"Cars and Bids email formatted weird", https://bugs.webkit.org/show_bug.cgi?id=313661), which is the one that shows in this engine.
+2.52 lays out only the blocks in a line if nothing else has changed. A table asks its cells again to have their content moved, and the
+short cut found nothing to do: the content stayed where it was. Mails made of tables look wrong by it. WebKit's tests aren't in the patch.
+
+--- a/Source/WebCore/rendering/RenderBlockFlow.cpp
++++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
+@@ -3958,6 +3958,10 @@ bool RenderBlockFlow::layoutSimpleBlockContentInInline(MarginInfo& marginInfo)
+     if (!inlineLayout())
+         return false;
+ 
++    // Tables rely on inline layout recomputing the block height.
++    if (isRenderTableCell())
++        return false;
++
+     for (auto walker = InlineWalker(*this); !walker.atEnd(); walker.advance()) {
+         ASSERT(!walker.current()->selfNeedsLayout());
+ 
