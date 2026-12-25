@@ -7,3 +7,13 @@ rc_before="zram-init dbus"
 # yes: the kept numbers are mixed in, but don't count. Set it before you copy this disk to
 # another Mac, or delete /var/lib/seedrng on the copy: two Macs must not begin with the same ones.
 # skip_credit=no
+
+# None that count were kept (the first start, or the Mac was always just switched off): the kernel is
+# asked for good ones in the background. That sets it collecting now, while others work, and as soon as
+# it has them they are kept for the next start. (It gives up after five minutes, and runs only once.)
+start_post()
+{
+	[ ! -e "${seed_dir:-/var/lib/seedrng}/seed.credit" ] || return 0
+	(flock -n 9 && nice -n 19 timeout 300 head -c 1 /dev/random > /dev/null && seedrng_with_options) \
+		< /dev/null > /dev/null 2>&1 9> /run/seedrng-later.lock &
+}
