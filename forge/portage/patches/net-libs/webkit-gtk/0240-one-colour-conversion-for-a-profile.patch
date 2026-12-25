@@ -1,0 +1,361 @@
+Pictures with the same colour profile share one conversion, and sRGB isn't converted (G4 Linux).
+
+For every picture with a colour profile a new conversion to sRGB was worked out, 33 million instructions, most of them for some 50,000
+powers; then every pixel went through it, 156 instructions each. Most of these profiles are sRGB itself, in one of its many spellings.
+A picture whose profile has sRGB's curves (less than half a step from them) and sRGB's colours (less than one step at their brightest)
+is shown as it is now. It differs from the converted one by one step of 255 at most, in about one colour of a hundred. For all other
+profiles the conversions of the last eight are kept and shared.
+
+WEBKIT_CONVERT_EVERY_PICTURE=1 turns it off.
+
+--- a/Source/WebCore/platform/graphics/lcms/LCMSSharedTransform.h
++++ b/Source/WebCore/platform/graphics/lcms/LCMSSharedTransform.h
+@@ -0,0 +1,189 @@
++/*
++ * Copyright (C) 2026 The G4 Linux project
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Library General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Library General Public License for more details.
++ *
++ * You should have received a copy of the GNU Library General Public License
++ * along with this library; see the file COPYING.LIB.  If not, write to
++ * the Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
++ * Boston, MA 02110-1301, USA.
++ */
++
++#pragma once
++
++#if USE(LCMS)
++
++#include "LCMSUniquePtr.h"
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdlib>
++#include <optional>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/StdLibExtras.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/Vector.h>
++
++namespace WebCore {
++
++// A transform from the colors of a picture's profile to sRGB, for the words of a frame buffer. Threads can use one at the same time.
++class LCMSSharedTransform : public ThreadSafeRefCounted<LCMSSharedTransform> {
++public:
++    static Ref<LCMSSharedTransform> create(LCMSTransformPtr&& transform) { return adoptRef(*new LCMSSharedTransform(WTF::move(transform))); }
++
++    void convert(void* pixels, unsigned count) const { cmsDoTransform(m_transform.get(), pixels, pixels, count); }
++
++private:
++    explicit LCMSSharedTransform(LCMSTransformPtr&& transform)
++        : m_transform(WTF::move(transform))
++    {
++    }
++
++    const LCMSTransformPtr m_transform;
++};
++
++namespace LCMSNearlySRGB {
++
++using Matrix = std::array<std::array<double, 3>, 3>;
++
++struct Description {
++    Matrix colorants;
++    std::array<const cmsToneCurve*, 3> curves;
++};
++
++// What a profile says that has no more than three primary colors and three curves.
++inline std::optional<Description> describe(cmsHPROFILE profile)
++{
++    auto deviceClass = cmsGetDeviceClass(profile);
++    if ((deviceClass != cmsSigDisplayClass && deviceClass != cmsSigColorSpaceClass) || cmsGetColorSpace(profile) != cmsSigRgbData || cmsGetPCS(profile) != cmsSigXYZData)
++        return std::nullopt;
++    for (auto tag : { cmsSigAToB0Tag, cmsSigAToB1Tag, cmsSigAToB2Tag, cmsSigDToB0Tag, cmsSigDToB1Tag, cmsSigDToB2Tag, cmsSigDToB3Tag }) {
++        if (cmsIsTag(profile, tag))
++            return std::nullopt;
++    }
++    constexpr std::array colorantTags { cmsSigRedColorantTag, cmsSigGreenColorantTag, cmsSigBlueColorantTag };
++    constexpr std::array curveTags { cmsSigRedTRCTag, cmsSigGreenTRCTag, cmsSigBlueTRCTag };
++    Description description;
++    for (unsigned i = 0; i < 3; ++i) {
++        auto* colorant = static_cast<const cmsCIEXYZ*>(cmsReadTag(profile, colorantTags[i]));
++        description.curves[i] = static_cast<const cmsToneCurve*>(cmsReadTag(profile, curveTags[i]));
++        if (!colorant || !description.curves[i])
++            return std::nullopt;
++        description.colorants[0][i] = colorant->X;
++        description.colorants[1][i] = colorant->Y;
++        description.colorants[2][i] = colorant->Z;
++    }
++    return description;
++}
++
++// The step from 0 to 255 for an amount of light, not rounded. It can be under 0 or over 255 for a color that sRGB doesn't have.
++inline double step(double light)
++{
++    if (light < 0)
++        return -step(-light);
++    return 255 * (light <= 0.0031308 ? light * 12.92 : 1.055 * std::pow(light, 1 / 2.4) - 0.055);
++}
++
++// Whether the picture's own numbers can be shown as they are: each curve is less than half a step from sRGB's, and the brightest of every
++// color less than one.
++inline bool isNearlySRGB(cmsHPROFILE profile, cmsHPROFILE sRGBProfile)
++{
++    auto source = describe(profile);
++    auto sRGB = describe(sRGBProfile);
++    if (!source || !sRGB)
++        return false;
++
++    for (auto* curve : source->curves) {
++        for (unsigned i = 0; i < 256; ++i) {
++            if (!(std::abs(step(cmsEvalToneCurveFloat(curve, i / 255.f)) - i) < 0.5))
++                return false;
++        }
++    }
++
++    auto& m = sRGB->colorants;
++    auto minor = [&](unsigned row, unsigned column) {
++        unsigned r1 = (row + 1) % 3, r2 = (row + 2) % 3, c1 = (column + 1) % 3, c2 = (column + 2) % 3;
++        return m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1];
++    };
++    double determinant = m[0][0] * minor(0, 0) + m[0][1] * minor(0, 1) + m[0][2] * minor(0, 2);
++    for (unsigned color = 1; color < 8; ++color) {
++        std::array<double, 3> xyz { };
++        for (unsigned row = 0; row < 3; ++row) {
++            for (unsigned i = 0; i < 3; ++i)
++                xyz[row] += color >> i & 1 ? source->colorants[row][i] : 0;
++        }
++        for (unsigned i = 0; i < 3; ++i) {
++            double light = (minor(0, i) * xyz[0] + minor(1, i) * xyz[1] + minor(2, i) * xyz[2]) / determinant;
++            if (!(std::abs(step(light) - (color >> i & 1 ? 255 : 0)) < 1))
++                return false;
++        }
++    }
++    return true;
++}
++
++} // namespace LCMSNearlySRGB
++
++// The transform for a picture with this profile, or null if there's nothing to convert: for sRGB itself, in one of its many spellings, or if the
++// profile is broken. Making one means some 50,000 powers, so those of the last few profiles are kept: most pictures of a site have the same.
++// WEBKIT_CONVERT_EVERY_PICTURE=1: a new one for each picture, for sRGB as well.
++inline RefPtr<LCMSSharedTransform> transformToSRGB(std::span<const uint8_t> data)
++{
++    struct KnownProfile {
++        Vector<uint8_t> data;
++        RefPtr<LCMSSharedTransform> transform;
++    };
++    constexpr size_t mostProfiles = 8;
++    static Lock lock;
++    static NeverDestroyed<Vector<KnownProfile>> knownProfiles;
++    static const bool convertEveryPicture = getenv("WEBKIT_CONVERT_EVERY_PICTURE");
++
++    if (!convertEveryPicture) {
++        Locker locker { lock };
++        auto& profiles = knownProfiles.get();
++        for (size_t i = 0; i < profiles.size(); ++i) {
++            if (equalSpans(profiles[i].data.span(), data)) {
++                std::rotate(profiles.begin(), profiles.begin() + i, profiles.begin() + i + 1);
++                return profiles[0].transform;
++            }
++        }
++    }
++
++    RefPtr<LCMSSharedTransform> transform;
++    auto profile = LCMSProfilePtr(cmsOpenProfileFromMem(data.data(), data.size()));
++    if (profile && cmsGetColorSpace(profile.get()) == cmsSigRgbData) {
++        auto sRGBProfile = LCMSProfilePtr(cmsCreate_sRGBProfile());
++        // The frame buffer's native ARGB words are B, G, R, A bytes on little-endian machines
++        // and A, R, G, B on big-endian ones.
++#if CPU(BIG_ENDIAN)
++        constexpr auto format = TYPE_ARGB_8;
++#else
++        constexpr auto format = TYPE_BGRA_8;
++#endif
++        if (convertEveryPicture || !LCMSNearlySRGB::isNearlySRGB(profile.get(), sRGBProfile.get())) {
++            if (auto created = LCMSTransformPtr(cmsCreateTransform(profile.get(), format, sRGBProfile.get(), format, INTENT_RELATIVE_COLORIMETRIC, 0)))
++                transform = LCMSSharedTransform::create(WTF::move(created));
++        }
++    }
++
++    if (!convertEveryPicture) {
++        Locker locker { lock };
++        auto& profiles = knownProfiles.get();
++        if (profiles.size() == mostProfiles)
++            profiles.removeLast();
++        profiles.insert(0, KnownProfile { Vector<uint8_t>(data), transform });
++    }
++    return transform;
++}
++
++} // namespace WebCore
++
++#endif // USE(LCMS)
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.cpp
+@@ -45,7 +45,7 @@
+ #include <wtf/text/ParsingUtilities.h>
+ 
+ #if USE(LCMS)
+-#include "LCMSUniquePtr.h"
++#include "LCMSSharedTransform.h"
+ #endif
+ 
+ extern "C" {
+@@ -678,7 +678,7 @@
+ {
+     m_reader = nullptr;
+ #if USE(LCMS)
+-    m_iccTransform.reset();
++    m_iccTransform = nullptr;
+ #endif
+ }
+ 
+@@ -739,7 +739,7 @@
+ 
+ #if USE(LCMS)
+         if (m_iccTransform)
+-            cmsDoTransform(m_iccTransform.get(), row.data(), row.data(), info->output_width);
++            m_iccTransform->convert(row.data(), info->output_width);
+ #endif
+     }
+     return true;
+@@ -772,7 +772,7 @@
+ 
+ #if USE(LCMS)
+             if (m_iccTransform)
+-                cmsDoTransform(m_iccTransform.get(), row, row, info->output_width);
++                m_iccTransform->convert(row, info->output_width);
+ #endif
+          }
+          return true;
+@@ -833,19 +833,7 @@
+     if (!buffer)
+         return;
+ 
+-    auto span = buffer->span();
+-    auto iccProfile = LCMSProfilePtr(cmsOpenProfileFromMem(span.data(), span.size()));
+-    if (!iccProfile || cmsGetColorSpace(iccProfile.get()) != cmsSigRgbData)
+-        return;
+-
+-    auto srgbProfile = LCMSProfilePtr(cmsCreate_sRGBProfile());
+-    // The frame buffer's native ARGB words are B, G, R, A bytes on little-endian machines
+-    // and A, R, G, B on big-endian ones.
+-#if CPU(BIG_ENDIAN)
+-    m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_ARGB_8, srgbProfile.get(), TYPE_ARGB_8, INTENT_RELATIVE_COLORIMETRIC, 0));
+-#else
+-    m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_BGRA_8, srgbProfile.get(), TYPE_BGRA_8, INTENT_RELATIVE_COLORIMETRIC, 0));
+-#endif
++    m_iccTransform = transformToSRGB(buffer->span());
+ }
+ #endif
+ 
+--- a/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
++++ b/Source/WebCore/platform/image-decoders/jpeg/JPEGImageDecoder.h
+@@ -35,7 +35,7 @@
+ #undef FALSE
+ 
+ #if USE(LCMS)
+-#include "LCMSUniquePtr.h"
++#include "LCMSSharedTransform.h"
+ #endif
+ 
+ extern "C" {
+@@ -103,7 +103,7 @@
+         std::array<PlatformImagePtr, 3> m_subsampledImages;
+         size_t m_subsampledDataSize { 0 };
+ #if USE(LCMS)
+-        LCMSTransformPtr m_iccTransform;
++        RefPtr<LCMSSharedTransform> m_iccTransform;
+ #endif
+     };
+ 
+--- a/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.cpp
+@@ -48,7 +48,7 @@
+ #include <wtf/UniqueArray.h>
+ 
+ #if USE(LCMS)
+-#include "LCMSUniquePtr.h"
++#include "LCMSSharedTransform.h"
+ #endif
+ 
+ #if defined(PNG_LIBPNG_VER_MAJOR) && defined(PNG_LIBPNG_VER_MINOR) && (PNG_LIBPNG_VER_MAJOR > 1 || (PNG_LIBPNG_VER_MAJOR == 1 && PNG_LIBPNG_VER_MINOR >= 4))
+@@ -290,7 +290,7 @@
+ {
+     m_reader = nullptr;
+ #if USE(LCMS)
+-    m_iccTransform.reset();
++    m_iccTransform = nullptr;
+ #endif
+ }
+ 
+@@ -414,19 +414,8 @@
+         unsigned char* iccProfileData;
+         png_uint_32 iccProfileDataSize;
+         int compressionType;
+-        if (png_get_iCCP(png, info, &iccProfileTitle, &compressionType, &iccProfileData, &iccProfileDataSize)) {
+-            auto iccProfile = LCMSProfilePtr(cmsOpenProfileFromMem(iccProfileData, iccProfileDataSize));
+-            if (iccProfile && cmsGetColorSpace(iccProfile.get()) == cmsSigRgbData) {
+-                auto srgbProfile = LCMSProfilePtr(cmsCreate_sRGBProfile());
+-                // The frame buffer's native ARGB words are B, G, R, A bytes on little-endian
+-                // machines and A, R, G, B on big-endian ones.
+-#if CPU(BIG_ENDIAN)
+-                m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_ARGB_8, srgbProfile.get(), TYPE_ARGB_8, INTENT_RELATIVE_COLORIMETRIC, 0));
+-#else
+-                m_iccTransform = LCMSTransformPtr(cmsCreateTransform(iccProfile.get(), TYPE_BGRA_8, srgbProfile.get(), TYPE_BGRA_8, INTENT_RELATIVE_COLORIMETRIC, 0));
+-#endif
+-            }
+-        }
++        if (png_get_iCCP(png, info, &iccProfileTitle, &compressionType, &iccProfileData, &iccProfileDataSize))
++            m_iccTransform = transformToSRGB(unsafeMakeSpan(iccProfileData, iccProfileDataSize));
+     }
+ #endif
+ 
+@@ -567,7 +556,7 @@
+ 
+ #if USE(LCMS)
+     if (m_iccTransform)
+-        cmsDoTransform(m_iccTransform.get(), destinationRow.data(), destinationRow.data(), width);
++        m_iccTransform->convert(destinationRow.data(), width);
+ #endif
+ 
+     if (nonTrivialAlphaMask && !buffer.hasAlpha())
+@@ -944,7 +933,7 @@
+         }
+ #if USE(LCMS)
+         if (m_iccTransform)
+-            cmsDoTransform(m_iccTransform.get(), destinationRow.data(), destinationRow.data(), rect.width());
++            m_iccTransform->convert(destinationRow.data(), rect.width());
+ #endif
+     }
+ 
+--- a/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.h
++++ b/Source/WebCore/platform/image-decoders/png/PNGImageDecoder.h
+@@ -31,7 +31,7 @@
+ #include <png.h>
+ 
+ #if USE(LCMS)
+-#include "LCMSUniquePtr.h"
++#include "LCMSSharedTransform.h"
+ #endif
+ 
+ namespace WebCore {
+@@ -140,7 +140,7 @@
+         std::array<png_byte, 12 + 256 * 3> m_dataPLTE;
+         std::array<png_byte, 12 + 256> m_datatRNS;
+ #if USE(LCMS)
+-    LCMSTransformPtr m_iccTransform;
++    RefPtr<LCMSSharedTransform> m_iccTransform;
+ #endif
+ 
+     };
