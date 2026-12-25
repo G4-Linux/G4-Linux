@@ -82,6 +82,15 @@ rom 040473a0 31333934 00ff5002 00112233 44556677 0006772f 0c0083c0 03001122 5400
 is "  no management agent in its directory: no name, not a wrong one" "$(of_firewire /dev/sdb; echo $?)" 1
 is "an ATA disk has no such name" "$(of_firewire /dev/sda; echo $?)" 1
 
+# The controller's name, from the kernel's record of the device tree
+eval "$(sed -n '/^of_controller()/,/^}/p' installer/g4-install)"
+c=$G4_SYS/devices/pci0/sdac
+printf '/pci@f2000000' > "$G4_SYS/devices/pci0/devspec"; printf '/pci@f2000000/mac-io@17/ata-4@1f000' > "$c/devspec"
+is "the controller of the Mac's own disk" "$(of_controller /dev/sda; echo $?)" "/pci@f2000000/mac-io@17/ata-4@1f000
+0"
+printf '(null)' > "$c/devspec"; is "  a card the firmware doesn't know: no name, nor the bus's above it" "$(of_controller /dev/sda; echo $?)" 1
+rm "$c/devspec"; is "  nothing said at the card: the next one up" "$(of_controller /dev/sda)" "/pci@f2000000"
+
 grub-probe() { echo 1234-ABCD; }
 settings() { ( GRUB_CMDLINE_LINUX=; . "$1"; echo "$GRUB_CMDLINE_LINUX" ); }
 sed -n '/default\/grub" <<-.EOF./,/^	EOF$/p' installer/g4-install | sed '1d;$d;s/^	//' > "$T/grub"

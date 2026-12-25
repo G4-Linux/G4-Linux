@@ -881,10 +881,14 @@ bless_boot() {
 # Open Firmware's name for the controller DISK is on (e.g. /pci@f4000000/ata-6@d),
 # from the kernel's record of the device tree.
 of_controller() {
-	local d
-	d=$(readlink -f "/sys/block/${1#/dev/}/device" 2>/dev/null) || return 1
-	while [ -n "$d" ] && [ "$d" != /sys ] && [ "$d" != / ]; do
-		if [ -r "$d/devspec" ]; then tr -d '\0' < "$d/devspec"; return 0; fi
+	local d at sys=${G4_SYS:-/sys}
+	d=$(readlink -f "$sys/block/${1#/dev/}/device" 2>/dev/null) || return 1
+	while [ -n "$d" ] && [ "$d" != "$sys" ] && [ "$d" != / ]; do
+		if [ -r "$d/devspec" ]; then
+			at=$(tr -d '\0' < "$d/devspec")
+			# "(null)": a card the firmware has no name for. The bus above has one, but it isn't the disk's.
+			case "$at" in /*) printf '%s\n' "$at"; return 0 ;; *) return 1 ;; esac
+		fi
 		d=${d%/*}
 	done
 	return 1
