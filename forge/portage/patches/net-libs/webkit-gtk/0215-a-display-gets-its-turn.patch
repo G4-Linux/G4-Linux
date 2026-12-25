@@ -1,0 +1,141 @@
+A page's display gets its turn while messages are waiting (G4 Linux).
+On the main thread of a page's process everything that comes from the other processes, and much of what WebKit does later, is a function in the run
+loop's queue. The queue is one source of the loop, and the timer that displays what has changed is another. While functions are waiting the timer
+isn't asked. When a page comes in, the queue holds the answers for all its pictures, scripts and fonts and then the load event, and on a G4 that's
+seconds of work: the page was laid out, and nothing of it was on the screen until everything else had been done.
+Now a display that is due stops the queue once, between two of its functions; the timer has its turn, and the queue goes on where it was. The order of
+the functions stays the same. After a display the next one may do that only when four times its length have gone by, so that at most a fifth of the
+time goes into displays while messages are waiting. The first display of a page doesn't wait.
+WEBKIT_DISABLE_DISPLAY_BETWEEN_MESSAGES=1 turns it off.
+
+--- a/Source/WTF/wtf/RunLoop.cpp
++++ b/Source/WTF/wtf/RunLoop.cpp
+@@ -121,9 +121,26 @@ bool RunLoop::isCurrent() const
+     return runLoopHolder().isSet() && this == &RunLoop::currentSingleton();
+ }
+ 
++// Only for the main run loop, and only used on its thread.
++static MonotonicTime otherSourcesDueAt;
++static bool isLettingOtherSourcesIn = false;
++
++void RunLoop::letOtherSourcesInAt(MonotonicTime time)
++{
++    ASSERT(isMain());
++    otherSourcesDueAt = time;
++}
++
+ void RunLoop::performWork()
+ {
+     bool didSuspendFunctions = false;
++    bool isMainRunLoop = isMain();
++
++    // The functions are a source of their own, and one that comes before the others of the same priority.
++    if (isMainRunLoop && std::exchange(isLettingOtherSourcesIn, false)) {
++        wakeUp();
++        return;
++    }
+ 
+     {
+         Locker locker { m_nextIterationLock };
+@@ -141,6 +158,13 @@ void RunLoop::performWork()
+             break;
+         }
+ 
++        if (isMainRunLoop && otherSourcesDueAt && MonotonicTime::now() >= otherSourcesDueAt) [[unlikely]] {
++            otherSourcesDueAt = { };
++            isLettingOtherSourcesIn = true;
++            didSuspendFunctions = true;
++            break;
++        }
++
+         auto function = m_currentIteration.takeFirst();
+         function();
+     }
+--- a/Source/WTF/wtf/RunLoop.h
++++ b/Source/WTF/wtf/RunLoop.h
+@@ -116,6 +116,10 @@ public:
+ 
+     WTF_EXPORT_PRIVATE void suspendFunctionDispatchForCurrentCycle();
+ 
++    // From this time on the main run loop's functions stop once, between two of them, until the other sources have
++    // had their turn. Their order stays. { } takes it back.
++    WTF_EXPORT_PRIVATE static void letOtherSourcesInAt(MonotonicTime);
++
+     enum class CycleResult { Continue, Stop };
+     WTF_EXPORT_PRIVATE CycleResult static cycle(RunLoopMode = DefaultRunLoopMode);
+ 
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -49,6 +49,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <limits>
++#include <wtf/Scope.h>
+ #include <wtf/SetForScope.h>
+ 
+ #if PLATFORM(PLAYSTATION)
+@@ -293,8 +294,10 @@ void DrawingAreaCoordinatedGraphics::setLayerTreeStateIsFrozen(bool isFrozen)
+         m_exitCompositingTimer.stop();
+     else if (m_wantsToExitAcceleratedCompositingMode)
+         exitAcceleratedCompositingModeSoon();
+-    else if (!m_layerTreeHost)
++    else if (!m_layerTreeHost) {
++        m_nextTurn = { }; // The first display of a page doesn't wait.
+         scheduleDisplay();
++    }
+ }
+ 
+ void DrawingAreaCoordinatedGraphics::updatePreferences(const WebPreferencesStore& store)
+@@ -733,6 +736,16 @@ void DrawingAreaCoordinatedGraphics::exitAcceleratedCompositingMode()
+     }
+ }
+ 
++// WEBKIT_DISABLE_DISPLAY_BETWEEN_MESSAGES=1 turns this off.
++static bool displaysBetweenMessages()
++{
++    static const bool between = [] {
++        const char* disabled = getenv("WEBKIT_DISABLE_DISPLAY_BETWEEN_MESSAGES");
++        return !disabled || !*disabled || *disabled == '0';
++    }();
++    return between;
++}
++
+ void DrawingAreaCoordinatedGraphics::scheduleDisplay()
+ {
+     ASSERT(!m_layerTreeHost);
+@@ -749,6 +762,11 @@ void DrawingAreaCoordinatedGraphics::scheduleDisplay()
+         return;
+ 
+     m_displayTimer.startOneShot(0_s);
++
++    // The timer has its turn when all messages that are waiting have been handled. While a page loads, that can be all
++    // its pictures at once and then the load event, with nothing on the screen yet although the layout was done long ago.
++    if (displaysBetweenMessages())
++        RunLoop::letOtherSourcesInAt(std::max(m_nextTurn, MonotonicTime::now()));
+ }
+ 
+ void DrawingAreaCoordinatedGraphics::displayTimerFired()
+@@ -762,6 +780,13 @@ void DrawingAreaCoordinatedGraphics::display()
+     ASSERT(!m_isWaitingForDidUpdate);
+     ASSERT(!m_inUpdateGeometry);
+ 
++    // At most a fifth of the time goes into displays while messages are waiting.
++    RunLoop::letOtherSourcesInAt({ });
++    auto setNextTurn = makeScopeExit([this, protectedThis = Ref { *this }, begin = MonotonicTime::now()] {
++        auto end = MonotonicTime::now();
++        m_nextTurn = end + 4 * (end - begin);
++    });
++
+     if (m_layerTreeStateIsFrozen)
+         return;
+ 
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
+@@ -171,6 +171,7 @@ private:
+     bool m_shouldSendEnterAcceleratedCompositingMode { false };
+ 
+     RunLoop::Timer m_displayTimer;
++    MonotonicTime m_nextTurn; // When a display may interrupt the messages that are waiting.
+ 
+ #if PLATFORM(GTK)
+     bool m_transientZoom { false };
