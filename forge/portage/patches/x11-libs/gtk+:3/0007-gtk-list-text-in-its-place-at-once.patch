@@ -1,0 +1,21 @@
+G4 Linux: a list's text is in its place the first time as well (GTK 3.24.52)
+
+A cell whose height comes from its font (gtk_cell_renderer_text_set_fixed_height_from_font)
+works that height out when it's next asked for its size or drawn. When it was drawn first, the
+function went back right after that, before it had looked where the text belongs: the first text
+of the list stood at the left, whatever its alignment, until something had it drawn again. In
+Pictures' sidebar that was the name below the first picture.
+
+GTK's newest sources (3.24 and main, looked at in December 2026) do the same.
+
+--- a/gtk/gtkcellrenderertext.c
++++ b/gtk/gtkcellrenderertext.c
+@@ -1773,7 +1773,7 @@
+ 	  height = NULL;
+ 	}
+       priv->calc_fixed_height = FALSE;
+-      if (width == NULL)
++      if (width == NULL && x_offset == NULL && y_offset == NULL)
+ 	return;
+     }
+   
