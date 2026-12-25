@@ -13,6 +13,7 @@ cp "$L/copy_32.S" "$L/copy_altivec_32.S" "$L/altivec_copy_32.c" "$W/"
 if grep -q __csum_altivec "$L/copy_altivec_32.S"; then cp "$L/checksum_32.S" "$W/"; D=-DHAVE_CSUM; else echo > "$W/checksum_32.S"; fi
 { echo '#include "stubs/kernel.h"'; M=$S/arch/powerpc/kernel/misc_32.S; sed -n '/^#define COPY_16_BYTES/,/stwu/p' "$M"
   echo '_GLOBAL(__copy_page)'; sed -n '/rlwinm	r5, r3, 0, L1_CACHE_BYTES - 1/,/b	2b/p' "$M" | sed '/EMIT_WARN_ENTRY/d; /twnei/d'; } > "$W/page_32.S"
+grep -q __copy_page_altivec_block "$L/copy_altivec_32.S" && D="$D -DHAVE_BLOCK"
 # their includes all become the one stub, but the header that's under test
 mkdir "$W/stubs/asm"; cp "$S/arch/powerpc/include/asm/altivec_copy.h" "$W/stubs/asm/"
 sed -i -E 's,^#include <asm/altivec_copy.h>,#include "stubs/asm/altivec_copy.h",; s,^#include <.*,#include "stubs/kernel.h",' "$W"/copy_32.S "$W"/copy_altivec_32.S "$W"/altivec_copy_32.c "$W"/checksum_32.S

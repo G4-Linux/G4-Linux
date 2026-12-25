@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * The kernel's copies and checksums with AltiVec (kernel/patches/linux/0041 to 0043), as a program: the kernel's own files,
+ * The kernel's copies and checksums with AltiVec (kernel/patches/linux/0041 to 0043 and 0089), as a program: the kernel's own files,
  * built for user space by kernel-copy.sh, against plain C and against the kernel's ordinary routines. Checked each time:
  * the bytes, what's before and after them, the count of bytes not copied, all 32 vector registers, VSCR and the MSR, and
  * that preemption and page faults are on again.
@@ -44,6 +44,7 @@ uint32_t get_msr(void); void set_msr(uint32_t);
 
 unsigned long TASK_SIZE;
 int preempt_count, pagefaults_off, resched, decs, has_altivec = 1;
+uint32_t test_pvr = 0x80030101;
 
 enum { HERE, MISSING, NOT_THERE };
 static uint8_t *user, *kern;			/* PAGES pages each, a forbidden one on both sides */
@@ -225,9 +226,11 @@ static void taken_in_the_middle(int seconds)
 	if (!all) fail("an access never faulted, so its exception entry wasn't tested", 0, 0, 0, 0);
 }
 
-static void page_copies(void)
+static void page_copies(const char *ways)
 {
 	uint8_t *a = area(1), *b = area(1);
+	if (param_altivec_copy->set(ways, 0)) fail(ways, 0, 0, 0, 0);
+	initcall_start_altivec_copy();
 	for (int i = 0; i < 200; i++) {
 		fill(a, PG); fill(b, PG);
 		before(); copy_page(b, a); after("copy_page", i, 0, 0);
@@ -284,14 +287,31 @@ int main(int argc, char **argv)
 
 	/* the word on the command line, and what the kernel says is in use */
 #ifdef HAVE_CSUM
-#define ALL "page,user,csum"
+#define ALL "page,user,csum" BLOCK
 #else
 #define ALL "page,user"
+#endif
+#ifdef HAVE_BLOCK
+#define BLOCK ",block"
+	/* nothing on the command line: the processor's number decides */
+	static const struct { uint32_t pvr; int block; } cpus[] = { { 0x000c0209, 0 }, { 0x800c1104, 0 }, { 0x80000201, 0 }, { 0x80000203, 0 }, { 0x80000210, 0 },
+		{ 0x80010201, 0 }, { 0x80010302, 0 }, { 0x80010303, 1 }, { 0x80010304, 1 }, { 0x80020101, 1 }, { 0x80030101, 1 }, { 0x80040202, 1 } };
+	for (unsigned i = 0; i < ARRAY_SIZE(cpus); i++) {
+		char used[4096]; test_pvr = cpus[i].pvr; initcall_start_altivec_copy(); param_altivec_copy->get(used, 0);
+		if (!!strstr(used, "block") != (cpus[i].block && !IS_ENABLED(CONFIG_SMP))) { fail("processor", test_pvr, 0, 0, 0); printf("%s", used); }
+	}
+	printf("%zu processors: %ld failures\n", ARRAY_SIZE(cpus), failures); test_pvr = 0x80030101;
+#else
+#define BLOCK ""
 #endif
 	static const struct { const char *word; int altivec, ok; const char *used; } words[] = {
 		{ 0, 0, 1, "off\n" }, { 0, 1, 1, IS_ENABLED(CONFIG_SMP) ? "off\n" : ALL "\n" },	/* nothing on the command line */
 		{ "off", 1, 1, "off\n" }, { "page", 1, 1, "page\n" }, { "usr", 1, 0, "page\n" }, { "user,", 1, 1, "user\n" }, { "user,pag", 1, 0, "user\n" },
-		{ "", 1, 1, "off\n" }, { "user,page", 1, 1, "page,user\n" }, { ALL, 0, 1, "off\n" }, { ALL, 1, 1, ALL "\n" } };
+		{ "", 1, 1, "off\n" }, { "user,page", 1, 1, "page,user\n" }, { ALL, 0, 1, "off\n" }, { ALL, 1, 1, ALL "\n" },
+#ifdef HAVE_BLOCK
+		{ "block", 1, 1, "off\n" }, { "block,page", 1, 1, "page,block\n" }, { ALL, 1, 1, ALL "\n" },
+#endif
+	};
 	for (unsigned i = 0; i < ARRAY_SIZE(words); i++) {
 		char used[4096]; altivec_copy_user = false; has_altivec = 0;
 		if (words[i].word && (param_altivec_copy->set(words[i].word, 0) == 0) != words[i].ok) fail(words[i].word, i, 0, 0, 0);
@@ -304,7 +324,12 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "words")) return failures != 0;
 
 	if (middle) { taken_in_the_middle(60); printf("%s\n", failures ? "FAILED" : "PASSED"); return failures != 0; }
-	page_copies(); printf("page copies: %ld checks, %ld failures\n", checks, failures);
+	page_copies("off"); page_copies("page");
+#ifdef HAVE_BLOCK
+	page_copies("page,block");
+#endif
+	param_altivec_copy->set(ALL, 0); initcall_start_altivec_copy();
+	printf("page copies: %ld checks, %ld failures\n", checks, failures);
 	user_copies(quick);
 	printf("user copies: %ld checks, %ld failures; %ld faults, %ld pages brought in, %ld found by the exception table, %ld of them with AltiVec on\n",
 		checks, failures, faults, brought_in, fixups, vec_fixups);
