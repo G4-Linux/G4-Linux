@@ -41,7 +41,7 @@ section 8 says what its owner confirms.
 | PowerBook5,1 | 17", Jan 2003 | 1 GHz 7455 | GeForce4 440 Go (NV17) | 64 MB | 17" 1440x900 |
 | PowerBook5,2 | 15", Sep 2003 | 1/1.25 GHz 7455 | Mobility Radeon 9600 (RV350) | 64 MB | 15.2" 1280x854; DVI (SiI164) |
 | PowerBook5,3 | 17", Sep 2003 | 1.33 GHz 7455 | Mobility Radeon 9600 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
-| PowerBook5,4 | 15", Apr 2004 | 1.33/1.5 GHz 7447A | Mobility Radeon 9700 (RV350) | 64 MB | 15.2" 1280x854; DVI (SiI164) |
+| PowerBook5,4 | 15", Apr 2004 | 1.33/1.5 GHz 7447A | Mobility Radeon 9700 (RV350) | 64/128 MB | 15.2" 1280x854; DVI (SiI164) |
 | PowerBook5,5 | 17", Apr 2004 | 1.5 GHz 7447 | Mobility Radeon 9700 (RV350) | 64 MB | 17" 1440x900; DVI (SiI164) |
 | PowerBook5,6 | 15", Jan 2005 | 1.5/1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 64/128 MB | 15.2" 1280x854; DVI |
 | PowerBook5,7 | 17", Jan 2005 | 1.67 GHz 7447A | Mobility Radeon 9700 (RV350) | 128 MB | 17" 1440x900; DVI (dual link) |
@@ -456,7 +456,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 | GeForce FX Go5200 NV34 (6,2; 6,4; 6,8) | nouveau | nouveau, DRI3, no page flips | today's Mesa nv30 | all | on (proven on 6,2; gpu_proven's 10de:03xx already turns it on for the 6,4 and 6,8) |
 | Radeon 9200 RV280 (iBook 6,3, 6,5) | radeon | radeon, DRI2 | Amber r200 | all (32 MB; needs 18) | off; on once measured (radeon-compositing.md predicts it fits) |
 | Radeon 9200 RV280 (mini 10,1, 10,2) | radeon | radeon, DRI2 | Amber r200 | 32 MB: all to 1152x864, light to 1280x1024, none at 1680x1050 or 1920x1080; 64 MB: all at 1920x1080 | off; the compositor already stops itself where it can't fit |
-| Radeon 9600/9700 RV350 (5,2-5,9) | radeon | radeon (EXA), DRI3 | today's Mesa r300 | all (64/128 MB) | off; on once one has run the effects at 30 fps (add RV350 to gpu_proven) |
+| Radeon 9600/9700 RV350 (5,2-5,9) | radeon | radeon (EXA), DRI3 | today's Mesa r300 | all (64/128 MB) | off; measured in December 2026 on a 5,4 with 128 MB: a whole picture 8 ms, a tiny change 1 ms, nothing drawn by the processor. On once sleep and the lock screen have been seen with them (add RV350 to gpu_proven) |
 | Radeon 9550 RV350 (iBook 6,7) | radeon | radeon, DRI3 | today's Mesa r300 | all (32 MB; needs 18) | off; with the other RV350s |
 
 - **The Titanium with the Rage 128 runs uncomposited on the safe 2D driver**, though not
