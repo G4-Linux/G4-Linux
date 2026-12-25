@@ -2626,8 +2626,22 @@ static void wallpapers(GtkMenuItem *m, gpointer u)
 static GDBusConnection *iwd_bus;
 /* The login screen comes before the network's services, so iwd may not be there yet. Asking for it must not
  * start it: D-Bus would, ahead of its own service and of the firewall (or where the owner has turned it off).
- * Once it has been there, D-Bus may bring it back. */
-static GDBusCallFlags iwd_start = G_DBUS_CALL_FLAGS_NO_AUTO_START;
+ * Only when it has run for a while and is gone, D-Bus may bring it back: three times at most, half a minute
+ * apart. One that ends as soon as it has started (no Wi-Fi card, or somebody asked too early) is left alone. */
+#define IWD_A_WHILE (30 * G_USEC_PER_SEC)
+static int iwd_tries;
+static gint64 iwd_since;
+
+static GDBusCallFlags iwd_start(void)
+{
+	static gint64 last;
+	gint64 now = g_get_monotonic_time();
+	if (iwd_tries <= 0 || (last && now - last < IWD_A_WHILE))
+		return G_DBUS_CALL_FLAGS_NO_AUTO_START;
+	iwd_tries--;
+	last = now;
+	return G_DBUS_CALL_FLAGS_NONE;
+}
 
 static GDBusConnection *iwd_connection(void)
 {
@@ -2665,7 +2679,7 @@ static GPtrArray *wifi_networks(char **station_out)
 	if (!c)
 		return nets;
 	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
-							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), iwd_start, 1500, NULL, NULL);
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), iwd_start(), 1500, NULL, NULL);
 	if (!objs)
 		return nets;
 	g_autoptr(GVariant) dict = g_variant_get_child_value(objs, 0);
@@ -2854,7 +2868,8 @@ static const char agent_xml[] =
 static void on_iwd_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer u)
 {
 	(void)name; (void)owner; (void)u;
-	iwd_start = G_DBUS_CALL_FLAGS_NONE;
+	iwd_since = g_get_monotonic_time();
+	iwd_tries = 0;
 	static guint registered;
 	if (!registered) {
 		static const GDBusInterfaceVTable vtable = {on_agent_call, NULL, NULL, {0}};
@@ -2865,14 +2880,22 @@ static void on_iwd_appeared(GDBusConnection *c, const char *name, const char *ow
 		}
 	}
 	g_dbus_connection_call(c, IWD, "/net/connman/iwd", "net.connman.iwd.AgentManager", "RegisterAgent",
-			       g_variant_new("(o)", AGENT_PATH), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+			       g_variant_new("(o)", AGENT_PATH), NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, NULL, NULL);
+}
+
+/* It's gone (or wasn't there when we began to look). */
+static void on_iwd_vanished(GDBusConnection *c, const char *name, gpointer u)
+{
+	(void)c; (void)name; (void)u;
+	iwd_tries = iwd_since && g_get_monotonic_time() - iwd_since >= IWD_A_WHILE ? 3 : 0;
+	iwd_since = 0;
 }
 
 static void wifi_start(void)
 {
 	GDBusConnection *c = iwd_connection();
 	if (c)
-		g_bus_watch_name_on_connection(c, IWD, G_BUS_NAME_WATCHER_FLAGS_NONE, on_iwd_appeared, NULL, NULL, NULL);
+		g_bus_watch_name_on_connection(c, IWD, G_BUS_NAME_WATCHER_FLAGS_NONE, on_iwd_appeared, on_iwd_vanished, NULL, NULL);
 }
 
 /* ---- Wi-Fi Settings: a window, not iwctl in Terminal ----
@@ -2890,7 +2913,7 @@ static GVariant *iwd_managed(void)
 	if (!c)
 		return NULL;
 	g_autoptr(GVariant) objs = g_dbus_connection_call_sync(c, IWD, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
-							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), iwd_start, 1500, NULL, NULL);
+							       NULL, G_VARIANT_TYPE("(a{oa{sa{sv}}})"), iwd_start(), 1500, NULL, NULL);
 	return objs ? g_variant_get_child_value(objs, 0) : NULL;
 }
 
