@@ -1,0 +1,109 @@
+G4 Linux: a container passes over the children that aren't in sight (GTK 3.24.52)
+
+To draw a part of itself, a container asked each of its children in turn: a clip was made for it,
+and what was left of it was looked at. In a list with 600 rows, of which one or two were to be
+drawn, that took ten times as long as drawing them, with every few pixels scrolled.
+
+A child is only ever drawn within its own clip, which has its shadow and its focus ring in it. If
+that doesn't touch the part that's drawn, nothing came of it, so it's passed over after comparing
+the two rectangles. A child with a window of its own, or in another window than its container's, is
+asked as before; so is one whose place isn't worked out yet, or whose clip is empty, and all of them
+if the drawing is turned. The same children get the signal "draw", in the same order.
+
+--- a/gtk/gtkcontainer.c
++++ b/gtk/gtkcontainer.c
+@@ -29,6 +29,7 @@
+ #include "gtkcontainerprivate.h"
+ 
+ #include <stdarg.h>
++#include <math.h>
+ #include <string.h>
+ #include <stdlib.h>
+ 
+@@ -3606,19 +3607,43 @@
+   int window_depth;
+ } ChildOrderInfo;
+ 
++typedef struct {
++  GtkContainer *container;
++  GArray *child_infos;
++  cairo_t *cr;
++  double x1, y1, x2, y2;        /* the part that's drawn, in the coordinates of the children's allocations */
++} ChildOrderData;
++
++/* A child is drawn within its clip only. If that lies outside of what's drawn now, nothing would come of it:
++ * a long list has hundreds of those, and asking each one takes far longer than drawing the few that are seen.
++ * (Not for a child with a window of its own, or in another one than the container's: its place is found
++ * by the windows. Nor for one whose place isn't worked out yet, or whose clip is empty.) */
++static inline gboolean
++gtk_container_child_is_outside (ChildOrderData *data,
++                                GtkWidget      *child)
++{
++  const GtkAllocation *clip = &child->priv->clip;
++
++  return child->priv->window == GTK_WIDGET (data->container)->priv->window &&
++         !_gtk_widget_get_has_window (child) &&
++         !_gtk_widget_get_alloc_needed (child) &&
++         clip->width > 0 && clip->height > 0 &&
++         (clip->y >= data->y2 || (double) clip->y + clip->height <= data->y1 ||
++          clip->x >= data->x2 || (double) clip->x + clip->width <= data->x1);
++}
++
+ static void
+ gtk_container_draw_forall (GtkWidget *widget,
+                            gpointer   client_data)
+ {
+-  struct {
+-    GtkContainer *container;
+-    GArray *child_infos;
+-    cairo_t *cr;
+-  } *data = client_data;
++  ChildOrderData *data = client_data;
+   ChildOrderInfo info;
+   GList *siblings;
+   GdkWindow *window;
+ 
++  if (gtk_container_child_is_outside (data, widget))
++    return;
++
+   if (gtk_container_should_propagate_draw (data->container, widget, data->cr))
+     {
+       info.child = widget;
+@@ -3651,11 +3676,32 @@
+   GArray *child_infos;
+   int i;
+   ChildOrderInfo *child_info;
+-  struct {
+-    GtkContainer *container;
+-    GArray *child_infos;
+-    cairo_t *cr;
+-  } data;
++  ChildOrderData data;
++  cairo_matrix_t matrix;
++
++  cairo_get_matrix (cr, &matrix);
++  if (matrix.xy == 0 && matrix.yx == 0)
++    {
++      cairo_clip_extents (cr, &data.x1, &data.y1, &data.x2, &data.y2);
++      data.x1 = floor (data.x1);
++      data.y1 = floor (data.y1);
++      data.x2 = ceil (data.x2);
++      data.y2 = ceil (data.y2);
++
++      if (!_gtk_widget_get_has_window (widget))
++        {
++          data.x1 += widget->priv->allocation.x;
++          data.x2 += widget->priv->allocation.x;
++          data.y1 += widget->priv->allocation.y;
++          data.y2 += widget->priv->allocation.y;
++        }
++    }
++  else
++    {
++      /* (turned, or slanted: every child is asked) */
++      data.x1 = data.y1 = -G_MAXDOUBLE;
++      data.x2 = data.y2 = G_MAXDOUBLE;
++    }
+ 
+   child_infos = g_array_new (FALSE, TRUE, sizeof (ChildOrderInfo));
+ 
