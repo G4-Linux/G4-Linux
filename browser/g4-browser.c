@@ -65,6 +65,7 @@ static char *START_PAGE;   /* the person's own start page, or ours */
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
 static void update_chrome(Browser *b);
+static gboolean on_page_prints(WebKitWebView *v, WebKitPrintOperation *op, Browser *b);
 
 static WebKitWebView *current_view(Browser *b)
 {
@@ -1120,6 +1121,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_crashed), b);
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
 	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), b);
+	g_signal_connect(v, "print", G_CALLBACK(on_page_prints), b);
 
 	gtk_widget_show(GTK_WIDGET(v));
 	int n = gtk_notebook_append_page(b->tabs, GTK_WIDGET(v), box);
@@ -1362,14 +1364,17 @@ static void on_print_failed(WebKitPrintOperation *op, GError *e, Browser *b)
 	gtk_widget_destroy(d);
 }
 
-static void on_print_finished(WebKitPrintOperation *op, gpointer u) { (void)u; g_object_unref(op); }
-
-static void print_page(Browser *b)
+/* What was chosen, for the next page (WebKit prints after the dialog has gone, and says so when it's done) */
+static void on_print_finished(WebKitPrintOperation *op, gpointer u)
 {
-	WebKitWebView *v = current_view(b);
-	if (!v)
-		return;
-	WebKitPrintOperation *op = webkit_print_operation_new(v);
+	(void)u;
+	g_clear_object(&print_settings);
+	print_settings = gtk_print_settings_copy(webkit_print_operation_get_print_settings(op));
+}
+
+/* How every page is printed: from the menu, and with a button of its own */
+static void print_prepare(WebKitPrintOperation *op, WebKitWebView *v, Browser *b)
+{
 	GtkPrintSettings *s = print_settings ? gtk_print_settings_copy(print_settings) : gtk_print_settings_new();
 	const char *title = webkit_web_view_get_title(v);
 	g_autofree char *base = g_strdup(title && *title ? title : "Web Page");
@@ -1394,14 +1399,27 @@ static void print_page(Browser *b)
 	webkit_print_operation_set_print_settings(op, s);
 	g_object_unref(s);
 	g_signal_connect(op, "failed", G_CALLBACK(on_print_failed), b);
-	if (webkit_print_operation_run_dialog(op, GTK_WINDOW(b->window)) == WEBKIT_PRINT_OPERATION_RESPONSE_PRINT) {
-		g_clear_object(&print_settings);
-		print_settings = gtk_print_settings_copy(webkit_print_operation_get_print_settings(op));
-		/* (WebKit prints after the dialog has gone: the operation goes when it's done) */
-		g_signal_connect(op, "finished", G_CALLBACK(on_print_finished), NULL);
-	} else {
+	g_signal_connect(op, "finished", G_CALLBACK(on_print_finished), NULL);
+}
+
+static void print_page(Browser *b)
+{
+	WebKitWebView *v = current_view(b);
+	if (!v)
+		return;
+	WebKitPrintOperation *op = webkit_print_operation_new(v);
+	print_prepare(op, v, b);
+	if (webkit_print_operation_run_dialog(op, GTK_WINDOW(b->window)) == WEBKIT_PRINT_OPERATION_RESPONSE_PRINT)
+		g_signal_connect(op, "finished", G_CALLBACK(g_object_unref), NULL);
+	else
 		g_object_unref(op);
-	}
+}
+
+/* A page's own Print button: WebKit opens the dialog itself (FALSE), for the frame that asked, while the page waits. */
+static gboolean on_page_prints(WebKitWebView *v, WebKitPrintOperation *op, Browser *b)
+{
+	print_prepare(op, v, b);
+	return FALSE;
 }
 
 static void on_print(GtkMenuItem *i, Browser *b) { (void)i; print_page(b); }
