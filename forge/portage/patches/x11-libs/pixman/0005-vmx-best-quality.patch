@@ -1,0 +1,507 @@
+G4 Linux: cairo's best quality by AltiVec, too (pixman 0.46.4)
+
+cairo's best filter (CAIRO_FILTER_BEST) comes to pixman as a separable
+convolution whose weights are partly below 0, as a cubic's are.
+0004-vmx-pictures-made-smaller.patch takes weights from 0 to 65535 only and
+left these to the general code, which multiplies a pixel at a time: about a
+thousand instructions for each pixel of a picture made larger, 4 x 4 pixels
+of the source.  Our Dock asks for it for icons that are drawn larger than
+their files; any program may.
+
+A weight is taken as HIGH * 65536 + LOW with a signed LOW here, and so is the
+product of a row's and a column's, rounded as the general code rounds it; the
+channels are multiplied with both halves.  All of it is right modulo 1 << 32,
+and separable_fits () sees to it that the sums are smaller than that, so the
+pixels are the same to the bit.  Rows with small weights need no high half
+and are done first.  Weights that could make a sum too large still go to the
+general code.  PIXMAN_DISABLE=vmx turns it off with the rest.
+
+--- a/pixman/pixman-vmx.c
++++ b/pixman/pixman-vmx.c
+@@ -3833,9 +3833,11 @@
+  * bits_image_fetch_separable_convolution_affine () in pixman-fast-path.c, with
+  * the products rounded one by one as there.  4 columns of a row at a time.
+  *
+- * Only for pictures that are neither turned nor sheared, and for weights from
+- * 0 to 65535, as a box has: with others, vmx_separable_init () leaves the work
+- * to the next implementation.
++ * Only for pictures that are neither turned nor sheared.  Weights from 0 to
++ * 65535, as a box has, are the simple case; those of cairo's best quality, some
++ * of them below 0, take separable_pixel_signed ().  With weights that could
++ * make a sum too large, vmx_separable_init () leaves the work to the next
++ * implementation.
+  */
+ #ifdef WORDS_BIGENDIAN
+ 
+@@ -3865,14 +3867,38 @@
+     const vector unsigned int *fx;   /* the columns' weights: GROUPS for each
+ 				      * phase, 0 where it's filled up */
+     const pixman_fixed_t *fy;	     /* the rows' weights, CHEIGHT a phase */
++    uint32_t most;		     /* the largest of the columns' weights,
++				      * without its sign; if they're signed */
+ } separable_t;
+ 
++/* A row's weight.  Where weights are signed, each is HIGH * 65536 + LOW with a
++ * LOW from -32768 to 32767, the columns' (in 32 bits: HIGH, LOW), too. */
++typedef struct
++{
++    vector unsigned short f;	     /* the weight itself, if it isn't signed */
++    vector signed short   low;
++    vector signed short   cross;     /* LOW, HIGH in turn */
++    vector signed short   high;
++} separable_row_t;
++
++static force_inline int
++separable_low (pixman_fixed_t f)
++{
++    return (int16_t)(f & 0xffff);
++}
++
++static force_inline int
++separable_high (pixman_fixed_t f)
++{
++    return (f - separable_low (f)) / 65536;
++}
++
+ /* One pixel, in all 4 places.  OFFSET: where in each row its window begins, in
+  * bytes; LAST: the last byte wanted of the last group.  No byte is read but in
+  * blocks of 16 that hold a wanted one. */
+ static force_inline vector unsigned int
+ separable_pixel (const uint8_t *const        *rows,
+-		 const vector unsigned short *fy,
++		 const separable_row_t       *fy,
+ 		 int                          n_rows,
+ 		 int                          offset,
+ 		 const vector unsigned int   *fx,
+@@ -3917,7 +3943,7 @@
+ 			  shift);
+ 	    s = vec_or (s, alpha);
+ 	    f = (vector unsigned char)vec_add (
+-		vec_mulo ((vector unsigned short)fx[j], fy[i]), round);
++		vec_mulo ((vector unsigned short)fx[j], fy[i].f), round);
+ 
+ 	    sum01 = vec_msum ((vector unsigned short)vec_perm (s, VZERO, pix01),
+ 			      (vector unsigned short)vec_perm (f, f, f01), sum01);
+@@ -3937,12 +3963,153 @@
+ 					    (vector unsigned short)v);
+ }
+ 
++/* The same for signed weights.  The first N_SMALL rows' weights are so small
++ * that no product with a column's reaches a half (32768).
++ *
++ * A product of two weights, rounded as the general code does it, is
++ *
++ *   (HIGH * HIGH << 16) + HIGH * LOW + LOW * HIGH + ((LOW * LOW + 0x8000) >> 16)
++ *
++ * and is itself taken as a high and a low half for the multiplications with
++ * the channels: nothing is lost on the way, and the sums are right modulo
++ * 1 << 32, which is enough (separable_fits ()). */
++typedef struct
++{
++    /* Two pixels' channels in turn, each in 16 bits */
++    vector unsigned char pix01, pix23;
++    /* Two products' low halves in turn, 4 times, and their high ones */
++    vector unsigned char low01, low23, high01, high23;
++    /* The upper halves of 4 sums, twice */
++    vector unsigned char upper;
++} separable_bytes_t;
++
++static const separable_bytes_t separable_bytes =
++{
++    { 0x10, 0x00, 0x10, 0x04, 0x10, 0x01, 0x10, 0x05,
++      0x10, 0x02, 0x10, 0x06, 0x10, 0x03, 0x10, 0x07 },
++    { 0x10, 0x08, 0x10, 0x0c, 0x10, 0x09, 0x10, 0x0d,
++      0x10, 0x0a, 0x10, 0x0e, 0x10, 0x0b, 0x10, 0x0f },
++    { 0x02, 0x03, 0x06, 0x07, 0x02, 0x03, 0x06, 0x07,
++      0x02, 0x03, 0x06, 0x07, 0x02, 0x03, 0x06, 0x07 },
++    { 0x0a, 0x0b, 0x0e, 0x0f, 0x0a, 0x0b, 0x0e, 0x0f,
++      0x0a, 0x0b, 0x0e, 0x0f, 0x0a, 0x0b, 0x0e, 0x0f },
++    { 0x00, 0x01, 0x04, 0x05, 0x00, 0x01, 0x04, 0x05,
++      0x00, 0x01, 0x04, 0x05, 0x00, 0x01, 0x04, 0x05 },
++    { 0x08, 0x09, 0x0c, 0x0d, 0x08, 0x09, 0x0c, 0x0d,
++      0x08, 0x09, 0x0c, 0x0d, 0x08, 0x09, 0x0c, 0x0d },
++    { 0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x0c, 0x0d,
++      0x00, 0x01, 0x04, 0x05, 0x08, 0x09, 0x0c, 0x0d },
++};
++
++/* Loaded, and not constants to the compiler, which would load them again for
++ * every pixel. */
++static force_inline separable_bytes_t
++separable_load_bytes (void)
++{
++    const unsigned char *p = (const unsigned char *)&separable_bytes;
++    separable_bytes_t b;
++
++    __asm__ ("" : "+r" (p));
++    b.pix01 = vec_ld (0, p);
++    b.pix23 = vec_ld (16, p);
++    b.low01 = vec_ld (32, p);
++    b.low23 = vec_ld (48, p);
++    b.high01 = vec_ld (64, p);
++    b.high23 = vec_ld (80, p);
++    b.upper = vec_ld (96, p);
++
++    return b;
++}
++
++static force_inline vector unsigned int
++separable_pixel_signed (const uint8_t *const      *rows,
++			const separable_row_t     *fy,
++			int                        n_small,
++			int                        n_rows,
++			int                        offset,
++			const vector unsigned int *fx,
++			int                        groups,
++			int                        last,
++			vector unsigned char       alpha,
++			separable_bytes_t          b)
++{
++    const vector unsigned int sixteen = (vector unsigned int)vec_splat_s32 (-16);
++    const vector signed int round =
++	(vector signed int)vec_sl (vec_splat_u32 (1), vec_splat_u32 (15));
++    vector signed int sum01 = round, sum23 = vec_splat_s32 (0);
++    vector signed int up01 = vec_splat_s32 (0), up23 = vec_splat_s32 (0);
++    vector unsigned char v;
++    int i, j;
++
++#define SEPARABLE_4_PIXELS()						\
++    s = vec_perm (vec_ld (j * 16, p),					\
++		  vec_ld (j == groups - 1 ? j * 16 + last : j * 16 + 15, p), \
++		  shift);						\
++    s = vec_or (s, alpha);						\
++    s01 = (vector signed short)vec_perm (s, VZERO, b.pix01);		\
++    s23 = (vector signed short)vec_perm (s, VZERO, b.pix23);		\
++    f = vec_sra (vec_add (vec_mulo ((vector signed short)fx[j],		\
++				    fy[i].low), round), sixteen);	\
++    f = vec_msum ((vector signed short)fx[j], fy[i].cross, f)
++
++    for (i = 0; i < n_small; i++)
++    {
++	const uint8_t *p = rows[i] + offset;
++	const vector unsigned char shift = vec_lvsl (0, p);
++
++	for (j = 0; j < groups; j++)
++	{
++	    vector unsigned char s;
++	    vector signed short s01, s23;
++	    vector signed int f;
++
++	    SEPARABLE_4_PIXELS ();
++	    sum01 = vec_msum (s01, (vector signed short)vec_perm (f, f, b.low01), sum01);
++	    sum23 = vec_msum (s23, (vector signed short)vec_perm (f, f, b.low23), sum23);
++	}
++    }
++
++    for (; i < n_rows; i++)
++    {
++	const uint8_t *p = rows[i] + offset;
++	const vector unsigned char shift = vec_lvsl (0, p);
++
++	for (j = 0; j < groups; j++)
++	{
++	    vector unsigned char s;
++	    vector signed short s01, s23;
++	    vector signed int f, g;
++
++	    SEPARABLE_4_PIXELS ();
++	    f = vec_add (f, vec_sl (vec_mule ((vector signed short)fx[j],
++					      fy[i].high), sixteen));
++	    g = vec_add (f, round);
++	    sum01 = vec_msum (s01, (vector signed short)vec_perm (f, f, b.low01), sum01);
++	    sum23 = vec_msum (s23, (vector signed short)vec_perm (f, f, b.low23), sum23);
++	    up01 = vec_msum (s01, (vector signed short)vec_perm (g, g, b.high01), up01);
++	    up23 = vec_msum (s23, (vector signed short)vec_perm (g, g, b.high23), up23);
++	}
++    }
++
++#undef SEPARABLE_4_PIXELS
++
++    /* The upper halves; what is below 0 becomes 0, what is over 255 255 */
++    v = (vector unsigned char)vec_add (
++	vec_add (sum01, sum23), vec_sl (vec_add (up01, up23), sixteen));
++    v = vec_perm (v, v, b.upper);
++
++    return (vector unsigned int)vec_packsu ((vector signed short)v,
++					    (vector signed short)v);
++}
++
+ /* A pixel whose window reaches over the picture's left or right end: the
+- * window is put together first.  X1: its first column. */
++ * window is put together first.  X1: its first column.  N_SMALL: as above, or
++ * -1 if the weights aren't signed. */
+ static vector unsigned int
+ separable_edge (const separable_t           *s,
+ 		const uint8_t *const        *rows,
+-		const vector unsigned short *fy,
++		const separable_row_t       *fy,
++		int                          n_small,
+ 		int                          n_rows,
+ 		int                          x1,
+ 		const vector unsigned int   *fx,
+@@ -3974,12 +4141,27 @@
+ 	    w[j] = 0;
+     }
+ 
++    if (n_small >= 0)
++    {
++	return separable_pixel_signed (window_rows, fy, n_small, n_rows, 0, fx,
++				       s->groups, 15, VZERO, separable_load_bytes ());
++    }
++
+     return separable_pixel (window_rows, fy, n_rows, 0, fx, s->groups, 15,
+ 			    VZERO);
+ }
+ 
++/* Does no product of a row's weight F with a column's reach a half, and is F
++ * its own low half? */
++static force_inline pixman_bool_t
++separable_small (const separable_t *s, pixman_fixed_t f)
++{
++    return abs (f) < 0x8000 && (uint64_t)abs (f) * s->most < 0x7fff0000;
++}
++
+ static force_inline uint32_t *
+-separable_scanline (pixman_iter_t *iter, const uint32_t *mask, uint32_t alpha)
++separable_scanline (pixman_iter_t *iter, const uint32_t *mask, uint32_t alpha,
++		    pixman_bool_t is_signed)
+ {
+     const separable_t *s = iter->data;
+     const bits_image_t *bits = &iter->image->bits;
+@@ -3990,14 +4172,20 @@
+     const int x_shift = 16 - pixman_fixed_to_int (params[2]);
+     const int y_shift = 16 - pixman_fixed_to_int (params[3]);
+     const int groups = s->groups;
+-    const int last = (s->cwidth - 1) % 4 * 4 + 3;
++    const int cwidth = s->cwidth;
++    const int last = (cwidth - 1) % 4 * 4 + 3;
++    const int width = iter->width;
++    const int right = bits->width - cwidth;
++    const vector unsigned int *weights = s->fx;
++    const separable_bytes_t bytes = separable_load_bytes ();
++    uint32_t *buffer = iter->buffer;
+     const int line = iter->y++;
+     const uint8_t *rows[SEPARABLE_MAX];
+-    vector unsigned short fy[SEPARABLE_MAX];
++    separable_row_t fy[SEPARABLE_MAX];
+     pixman_fixed_t vx, ux, y;
+     pixman_vector_t v;
+-    int n_rows = 0, asked = -1;
+-    int i, k, y1;
++    int n_rows = 0, n_small = -1, asked = -1;
++    int i, k, y1, pass;
+ 
+     /* reference point is the center of the pixel */
+     v.vector[0] = pixman_int_to_fixed (iter->x) + pixman_fixed_1 / 2;
+@@ -4016,19 +4204,43 @@
+     y1 = pixman_fixed_to_int (y - pixman_fixed_e -
+ 			      (((s->cheight << 16) - pixman_fixed_1) >> 1));
+ 
+-    for (i = 0; i < s->cheight; i++)
++    /* Signed weights: the rows with small ones first */
++    for (pass = 0; pass < (is_signed ? 2 : 1); pass++)
+     {
+-	pixman_fixed_t f = s->fy[((y & 0xffff) >> y_shift) * s->cheight + i];
+-	int ry = y1 + i;
+-
+-	if (f && repeat (repeat_mode, &ry, bits->height))
++	for (i = 0; i < s->cheight; i++)
+ 	{
+-	    rows[n_rows] = (const uint8_t *)(bits->bits + bits->rowstride * ry);
+-	    fy[n_rows++] = (vector unsigned short)create_mask_16_128 (f);
++	    pixman_fixed_t f = s->fy[((y & 0xffff) >> y_shift) * s->cheight + i];
++	    int ry = y1 + i;
++
++	    if (is_signed && separable_small (s, f) == pass)
++		continue;
++
++	    if (f && repeat (repeat_mode, &ry, bits->height))
++	    {
++		separable_row_t *r = &fy[n_rows];
++
++		if (is_signed)
++		{
++		    const int low = separable_low (f), high = separable_high (f);
++
++		    r->low = (vector signed short)create_mask_16_128 (low);
++		    r->high = (vector signed short)create_mask_16_128 (high);
++		    r->cross = vec_mergeh (r->low, r->high);
++		}
++		else
++		{
++		    r->f = (vector unsigned short)create_mask_16_128 (f);
++		}
++
++		rows[n_rows++] = (const uint8_t *)(bits->bits + bits->rowstride * ry);
++	    }
+ 	}
++
++	if (is_signed && !pass)
++	    n_small = n_rows;
+     }
+ 
+-    for (k = 0; k < iter->width; k++, vx += ux)
++    for (k = 0; k < width; k++, vx += ux)
+     {
+ 	const vector unsigned int *fx;
+ 	vector unsigned int d;
+@@ -4040,10 +4252,10 @@
+ 
+ 	x = ((vx >> x_shift) << x_shift) + ((1 << x_shift) >> 1);
+ 	x1 = pixman_fixed_to_int (x - pixman_fixed_e -
+-				  (((s->cwidth << 16) - pixman_fixed_1) >> 1));
+-	fx = s->fx + ((x & 0xffff) >> x_shift) * groups;
++				  (((cwidth << 16) - pixman_fixed_1) >> 1));
++	fx = weights + ((x & 0xffff) >> x_shift) * groups;
+ 
+-	if (x1 >= 0 && x1 <= bits->width - s->cwidth)
++	if (x1 >= 0 && x1 <= right)
+ 	{
+ 	    /* Once for each cache line, not for each pixel */
+ 	    if (x1 >> 3 != asked)
+@@ -4054,33 +4266,49 @@
+ 		    separable_ahead (rows[i] + x1 * 4);
+ 	    }
+ 
+-	    if (groups == 1)
++	    if (is_signed && groups == 1)
++		d = separable_pixel_signed (rows, fy, n_small, n_rows, x1 * 4, fx, 1, last, valpha, bytes);
++	    else if (is_signed)
++		d = separable_pixel_signed (rows, fy, n_small, n_rows, x1 * 4, fx, groups, last, valpha, bytes);
++	    else if (groups == 1)
+ 		d = separable_pixel (rows, fy, n_rows, x1 * 4, fx, 1, last, valpha);
+ 	    else
+ 		d = separable_pixel (rows, fy, n_rows, x1 * 4, fx, groups, last, valpha);
+ 	}
+ 	else
+ 	{
+-	    d = separable_edge (s, rows, fy, n_rows, x1, fx, bits->width,
+-				repeat_mode, alpha);
++	    d = separable_edge (s, rows, fy, n_small, n_rows, x1, fx,
++				bits->width, repeat_mode, alpha);
+ 	}
+ 
+-	vec_ste (d, 0, iter->buffer + k);
++	vec_ste (d, 0, buffer + k);
+     }
+ 
+-    return iter->buffer;
++    return buffer;
+ }
+ 
+ static uint32_t *
+ vmx_separable_a8r8g8b8 (pixman_iter_t *iter, const uint32_t *mask)
+ {
+-    return separable_scanline (iter, mask, 0);
++    return separable_scanline (iter, mask, 0, FALSE);
+ }
+ 
+ static uint32_t *
+ vmx_separable_x8r8g8b8 (pixman_iter_t *iter, const uint32_t *mask)
+ {
+-    return separable_scanline (iter, mask, 0xff000000);
++    return separable_scanline (iter, mask, 0xff000000, FALSE);
++}
++
++static uint32_t *
++vmx_separable_signed_a8r8g8b8 (pixman_iter_t *iter, const uint32_t *mask)
++{
++    return separable_scanline (iter, mask, 0, TRUE);
++}
++
++static uint32_t *
++vmx_separable_signed_x8r8g8b8 (pixman_iter_t *iter, const uint32_t *mask)
++{
++    return separable_scanline (iter, mask, 0xff000000, TRUE);
+ }
+ 
+ static void
+@@ -4089,11 +4317,13 @@
+     free (iter->data);
+ }
+ 
+-/* Are the weights such that the sums are right?  That is each from 0 to 65535,
+- * and those of a phase not more than 8 times what they should be, so that no
+- * sum reaches 1 << 31. */
++/* Are the weights such that the sums are right?  Those of a phase, all taken as
++ * positive, must not be more than 8 times what they should be, so that no sum
++ * reaches 1 << 31.  IS_SIGNED becomes TRUE if one isn't from 0 to 65535, MOST
++ * the largest. */
+ static pixman_bool_t
+-separable_fits (const pixman_fixed_t *f, int n_phases, int n)
++separable_fits (const pixman_fixed_t *f, int n_phases, int n,
++		pixman_bool_t *is_signed, uint32_t *most)
+ {
+     int i;
+ 
+@@ -4103,10 +4333,18 @@
+ 
+ 	for (i = 0; i < n; i++, f++)
+ 	{
+-	    if ((uint32_t)*f > 0xffff)
++	    const uint32_t size = *f < 0 ? -(uint32_t)*f : (uint32_t)*f;
++
++	    if (size > 8 * pixman_fixed_1)
+ 		return FALSE;
+ 
+-	    sum += *f;
++	    if ((uint32_t)*f > 0xffff)
++		*is_signed = TRUE;
++
++	    if (size > *most)
++		*most = size;
++
++	    sum += size;
+ 	}
+ 
+ 	if (sum > 8 * pixman_fixed_1)
+@@ -4125,6 +4363,8 @@
+     const int x_phases = 1 << pixman_fixed_to_int (params[2]);
+     const int y_phases = 1 << pixman_fixed_to_int (params[3]);
+     const pixman_fixed_t *f = params + 4;
++    pixman_bool_t is_signed = FALSE;
++    uint32_t most_x = 0, most_y = 0;
+     separable_t *s;
+     uint32_t *fx;
+     int i, j;
+@@ -4132,8 +4372,8 @@
+     if (cwidth > 0 && cwidth <= SEPARABLE_MAX	&&
+ 	cheight > 0 && cheight <= SEPARABLE_MAX	&&
+ 	x_phases <= 1024 && y_phases <= 1024	&&
+-	separable_fits (f, x_phases, cwidth)	&&
+-	separable_fits (f + x_phases * cwidth, y_phases, cheight))
++	separable_fits (f, x_phases, cwidth, &is_signed, &most_x)	&&
++	separable_fits (f + x_phases * cwidth, y_phases, cheight, &is_signed, &most_y))
+     {
+ 	const int groups = (cwidth + 3) / 4;
+ 
+@@ -4143,18 +4383,28 @@
+ 	    s->cheight = cheight;
+ 	    s->groups = groups;
+ 	    s->fy = f + x_phases * cwidth;
++	    s->most = most_x;
+ 
+ 	    fx = (uint32_t *)(((uintptr_t)(s + 1) + 15) & ~(uintptr_t)15);
+ 	    s->fx = (const vector unsigned int *)fx;
+ 
+ 	    for (i = 0; i < x_phases; i++)
+ 	    {
+-		for (j = 0; j < cwidth; j++)
+-		    *fx++ = *f++;
++		for (j = 0; j < cwidth; j++, f++)
++		{
++		    *fx++ = is_signed ?
++			(uint32_t)separable_high (*f) << 16 | (*f & 0xffff) : (uint32_t)*f;
++		}
+ 		for (; j < groups * 4; j++)
+ 		    *fx++ = 0;
+ 	    }
+ 
++	    if (is_signed)
++	    {
++		iter->get_scanline = info->format == PIXMAN_a8r8g8b8 ?
++		    vmx_separable_signed_a8r8g8b8 : vmx_separable_signed_x8r8g8b8;
++	    }
++
+ 	    iter->data = s;
+ 	    iter->fini = vmx_separable_fini;
+ 	    return;
