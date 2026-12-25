@@ -1,0 +1,31 @@
+In cairo 1.18.6
+https://gitlab.freedesktop.org/cairo/cairo/-/commit/d97438f1be9a01bc305df2bbb415d1f3b8b507eb
+
+From d97438f1be9a01bc305df2bbb415d1f3b8b507eb Mon Sep 17 00:00:00 2001
+From: Luca Bacci <luca.bacci982@gmail.com>
+Date: Fri, 27 Mar 2026 16:01:15 +0100
+Subject: [PATCH] Drop unneeded assert
+
+We can't ensure that no error happened whatsoever.
+
+Fixes #929
+---
+ src/cairo-colr-glyph-render.c | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/src/cairo-colr-glyph-render.c b/src/cairo-colr-glyph-render.c
+index d28e0ba16..d3e523d25 100644
+--- a/src/cairo-colr-glyph-render.c
++++ b/src/cairo-colr-glyph-render.c
+@@ -1095,8 +1095,6 @@ draw_paint (cairo_colr_glyph_render_t *render,
+     FT_Vector orig_delta;
+     cairo_status_t status = CAIRO_STATUS_SUCCESS;
+ 
+-    assert (cairo_status (cr) == CAIRO_STATUS_SUCCESS);
+-
+     if (!FT_Get_Paint (render->face, *paint, &p))
+ 	return CAIRO_STATUS_NO_MEMORY;
+ 
+-- 
+GitLab
+

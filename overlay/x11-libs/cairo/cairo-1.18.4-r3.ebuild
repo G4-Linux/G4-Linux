@@ -1,10 +1,16 @@
 # Copyright 1999-2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
-# G4 Linux revision of Gentoo's cairo-1.18.4-r1, unchanged but for this note: built with G4 Linux's
-# patches (forge/portage/patches/x11-libs/cairo), so that letters aren't cut off at their edges,
-# above all where only a part of a window is drawn again.
-# One of cairo's own tests changes from pass to fail with them, record2x-text-transform: its
+# G4 Linux revision of Gentoo's cairo-1.18.4-r1, with
+# - twelve safety fixes from cairo 1.18.6, each as upstream published it (files/): fonts are checked
+#   more strictly, on the screen and when a document is printed or saved as PDF;
+# - G4 Linux's patches (forge/portage/patches/x11-libs/cairo), so that letters aren't cut off at their
+#   edges, above all where only a part of a window is drawn again.
+# Gentoo has 1.18.6 for testing only so far. It also changes how rectangles are rounded, so compare
+# pictures before it's taken; the twelve patches go then.
+# A new revision of Gentoo's 1.18.4 doesn't come before this ebuild, for this repository's priority is
+# the higher one: so ours is compared with Gentoo's at every update.
+# One of cairo's own tests changes from pass to fail with G4 Linux's, record2x-text-transform: its
 # reference picture lacks the tips of four letters, which are drawn now. Drawn straight at double
 # size, as the test says its reference is made, the text looks as it does with the patches.
 # On an X window, text drawn with the operators IN, OUT, DEST_IN or DEST_ATOP can leave a row or a
@@ -63,6 +69,18 @@ BDEPEND="
 
 PATCHES=(
 	"${FILESDIR}"/${PN}-respect-fontconfig.patch
+	"${FILESDIR}"/${P}-01-clip-all-clipped.patch
+	"${FILESDIR}"/${P}-02-glyph-size-overflow.patch
+	"${FILESDIR}"/${P}-03-scan-converter-jmp-buf.patch
+	"${FILESDIR}"/${P}-04-colour-glyph-assert.patch
+	"${FILESDIR}"/${P}-05-cff-subrs-offset.patch
+	"${FILESDIR}"/${P}-06-cff-fdselect-range.patch
+	"${FILESDIR}"/${P}-07-cff-range-checks.patch
+	"${FILESDIR}"/${P}-08-cff-dictionary-end.patch
+	"${FILESDIR}"/${P}-09-cff-fdselect-bounds.patch
+	"${FILESDIR}"/${P}-10-cff-operator-sizes.patch
+	"${FILESDIR}"/${P}-11-cff-offset-overflow.patch
+	"${FILESDIR}"/${P}-12-type1-charstring-end.patch
 )
 
 src_configure() {

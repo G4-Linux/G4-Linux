@@ -1,0 +1,47 @@
+In cairo 1.18.6
+https://gitlab.freedesktop.org/cairo/cairo/-/commit/1d3347a6904fd4d9a57e4a5e4819de885fce6e46
+
+From 1d3347a6904fd4d9a57e4a5e4819de885fce6e46 Mon Sep 17 00:00:00 2001
+From: Matthias Clasen <mclasen@redhat.com>
+Date: Thu, 22 May 2025 14:33:54 -0400
+Subject: [PATCH] Fix a crash in the clipping code
+
+When cairo_is_all_clipped return true, we must not attempt
+to change any of the clip fields, since it is pointing to
+the static const __cairo_clip_all.
+
+Moving the check for ->region into the 'if' is fine, since
+it will always be NULL for _cairo_clip_all.
+
+This was causing a crash in inkscape, see
+https://gitlab.com/inkscape/inkscape/-/issues/5631
+---
+ src/cairo-clip.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/src/cairo-clip.c b/src/cairo-clip.c
+index 0822ea908..870a86c26 100644
+--- a/src/cairo-clip.c
++++ b/src/cairo-clip.c
+@@ -337,13 +337,13 @@ _cairo_clip_intersect_clip (cairo_clip_t *clip,
+ 	    else
+ 		clip = _cairo_clip_intersect_clip_path (clip, other->path);
+ 	}
+-    }
+ 
+-    if (clip->region) {
+-	cairo_region_destroy (clip->region);
+-	clip->region = NULL;
++        if (clip->region) {
++	    cairo_region_destroy (clip->region);
++	    clip->region = NULL;
++        }
++        clip->is_region = FALSE;
+     }
+-    clip->is_region = FALSE;
+ 
+     return clip;
+ }
+-- 
+GitLab
+
