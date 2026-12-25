@@ -239,6 +239,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0218         ours: a web font restyles only the elements it is for, with their pseudo-elements and shadow trees. For every font file
              that came, WebKit worked out the styles of the whole page again. If the root element's font is concerned, it's still
              the whole page. WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
+0219         from WebKit's main (7f770319491a): a word beside an ideograph could be given the width it has elsewhere, or the other
+             way round (text-autospace).
 
 Styles, tested
 --------------
