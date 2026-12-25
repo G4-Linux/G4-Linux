@@ -21,6 +21,7 @@
 #include <libsoup/soup.h>
 #include <string.h>
 #include "reader.h"
+#include "g4pages.h"
 #include <glib/gstdio.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -969,12 +970,14 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
-	if (why == WEBKIT_WEB_PROCESS_CRASHED)
+	/* (the kernel ends the largest page when all the memory is used, and WebKit calls that a crash) */
+	gboolean memory = g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		empty_script_cache();
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
 	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
-	       why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT ?
+	       memory ?
 	       "It needed more memory than this computer could spare." :
 	       "Something on it crashed. The rest of the browser is fine.", TRUE);
 }
@@ -1850,6 +1853,7 @@ static void setup(GApplication *app, gpointer data)
 	} else {
 		g_warning("no sandbox here: pages run with the browser's own permissions");
 	}
+	g4_pages_go_first(context);
 	g_signal_connect(context, "download-started", G_CALLBACK(on_download_started), NULL);
 
 	g_autofree char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
