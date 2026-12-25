@@ -236,6 +236,9 @@ Tools: overlay/.shchk/jsperf (not published).
              event after 7.7, 8.1, 5.6 and 6.1 s. Other pages, and pages with scripts, haven't been measured.
 0217         ours: a style element whose whole text is replaced sends one load event, not two. The first was for the sheet without any
              text, and it could come before the new sheet's imports had loaded.
+0218         ours: a web font restyles only the elements it is for, with their pseudo-elements and shadow trees. For every font file
+             that came, WebKit worked out the styles of the whole page again. If the root element's font is concerned, it's still
+             the whole page. WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
 
 Styles, tested
 --------------
