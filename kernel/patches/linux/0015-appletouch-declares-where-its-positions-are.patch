@@ -1,0 +1,63 @@
+G4 Linux: appletouch declares the range its positions really come in.
+
+The driver measures a finger on an array with four spare places before the first sensor
+(there so that smoothing doesn't cut the edges, since 2014), and never takes
+the four off again. So every position lies four sensors further on than the range it
+declares: 172 to 515 from top to bottom on the PowerBooks' last pad (05ac:0214, 9 rows),
+where it says 0 to 343, and 256 to 1151 across, where it says 0 to 895.
+
+Whoever trusts the declared range has the middle of the pad at its bottom edge. libinput
+took fingers there for a resting thumb and ignored them: on that pad every finger that
+came down below the top third, unless it moved fast.
+
+Declare the true range, and leave the positions as they are: 0 means "no finger" inside
+the driver, and systemd's hwdb gives these very numbers for three MacBooks' pads
+(05ac:021b, 0229 and 022a: 256 to 1471, 256 to 831), so what it says stays right. So does
+the udev rule in G4 Linux's branding package (61-g4linux-trackpads.rules), which says the
+same for kernels without this patch.
+--- a/drivers/input/mouse/appletouch.c
++++ b/drivers/input/mouse/appletouch.c
+@@ -153,6 +153,13 @@
+  */
+ #define ATP_SMOOTHSIZE	34
+ 
++/*
++ * Positions are measured on that array, so the first sensor lies four sensors
++ * from zero. These are the ends of the range they really come in.
++ */
++#define ATP_ABS_MIN(fact)		(4 * (fact))
++#define ATP_ABS_MAX(sensors, fact)	(((sensors) + 3) * (fact) - 1)
++
+ /* maximum pressure this driver will report */
+ #define ATP_PRESSURE	300
+ 
+@@ -496,9 +503,10 @@
+ 			dev_info(&dev->intf->dev,
+ 				"appletouch: 17\" model detected.\n");
+ 
+-			input_set_abs_params(dev->input, ABS_X, 0,
+-					     (dev->info->xsensors_17 - 1) *
+-							dev->info->xfact - 1,
++			input_set_abs_params(dev->input, ABS_X,
++					     ATP_ABS_MIN(dev->info->xfact),
++					     ATP_ABS_MAX(dev->info->xsensors_17,
++							 dev->info->xfact),
+ 					     dev->info->fuzz, 0);
+ 			break;
+ 		}
+@@ -889,11 +897,11 @@
+ 
+ 	set_bit(EV_ABS, input_dev->evbit);
+ 
+-	input_set_abs_params(input_dev, ABS_X, 0,
+-			     (dev->info->xsensors - 1) * dev->info->xfact - 1,
++	input_set_abs_params(input_dev, ABS_X, ATP_ABS_MIN(dev->info->xfact),
++			     ATP_ABS_MAX(dev->info->xsensors, dev->info->xfact),
+ 			     dev->info->fuzz, 0);
+-	input_set_abs_params(input_dev, ABS_Y, 0,
+-			     (dev->info->ysensors - 1) * dev->info->yfact - 1,
++	input_set_abs_params(input_dev, ABS_Y, ATP_ABS_MIN(dev->info->yfact),
++			     ATP_ABS_MAX(dev->info->ysensors, dev->info->yfact),
+ 			     dev->info->fuzz, 0);
+ 	input_set_abs_params(input_dev, ABS_PRESSURE, 0, ATP_PRESSURE, 0, 0);
+ 
