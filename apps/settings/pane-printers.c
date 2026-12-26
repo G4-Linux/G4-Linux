@@ -539,13 +539,18 @@ static void on_minus(GtkButton *b, gpointer u)
 	Printer *p = chosen_printer();
 	if (!p || !p->name || busy)
 		return;
-	g_autofree char *title = g_strdup_printf(_("Delete “%s”?"), p->info && *p->info ? p->info : p->name);
+	/* The one asked about, by its name: while the question is up the printers are looked at again (on_tick),
+	 * p goes with the last look, and the one chosen can be another. */
+	g_autofree char *name = g_strdup(p->name), *says = g_strdup(p->info && *p->info ? p->info : p->name);
+	g_autofree char *title = g_strdup_printf(_("Delete “%s”?"), says);
 	if (!confirm(title, _("Its waiting documents are deleted with it. A printer on the network can be added again."),
 		     _("Delete Printer")))
 		return;
-	const char *args[] = {"printer-remove", p->name, NULL};
+	if (!find(last, name))
+		return;                 /* (it has gone meanwhile) */
+	const char *args[] = {"printer-remove", name, NULL};
 	busy = TRUE;
-	g_autofree char *what = g_strdup_printf(_("“%s” couldn’t be deleted."), p->info && *p->info ? p->info : p->name);
+	g_autofree char *what = g_strdup_printf(_("“%s” couldn’t be deleted."), says);
 	run_helper(args, NULL, on_helper_done, g_strdup(what));
 	g_clear_pointer(&chosen, g_free);
 }
