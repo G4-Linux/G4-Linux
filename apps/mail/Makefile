@@ -44,14 +44,22 @@ endif
 override CFLAGS += -std=gnu11 -Wall -Wextra $(DEFS) $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
+# The libraries that most of Mail's names are in are searched first, so it starts sooner. STRICT=1: stop if the list is out of date.
+STRICT ?= 0
+READELF ?= readelf
+FIRST := $(shell CC='$(CC)' CFLAGS='$(filter -m%,$(CFLAGS))' LDFLAGS='$(LDFLAGS)' READELF="$(READELF)" STRICT="$(STRICT)" ./first-libraries.sh first-libraries || echo stop)
+ifeq ($(lastword $(FIRST)),stop)
+$(error first-libraries is out of date)
+endif
+
 CORE = util.c mime.c build.c tls.c imap.c smtp.c store.c account.c oauth.c sync.c
 UI = main.c icons.c window.c viewer.c invite.c compose.c prefs.c notify.c contacts.c
 OBJ = $(CORE:.c=.o) $(UI:.c=.o)
 
 all: g4-mail $(WEB)
 
-g4-mail: $(OBJ) $(KC_OBJ)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(KC_OBJ) $(LDLIBS)
+g4-mail: $(OBJ) $(KC_OBJ) first-libraries
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(FIRST) $(OBJ) $(KC_OBJ) $(LDLIBS)
 
 kc-client.o: $(KC_DIR)/kc-client.c $(KC_DIR)/kc-client.h
 	$(CC) $(CFLAGS) -c -o $@ $<

@@ -203,6 +203,7 @@ It is Broadcom's and isn't free software (`overlay/g4linux/wifi-firmware`).
 | `apps/` | G4 Linux's own programs, a folder each; also the window manager (`wm`), the login (`dm`) and lock screens, the installer's window and Setup Assistant (`setup`), and the Guide (`guide`) |
 | `shell/` | The menu bar, Dock, Launchpad and Search (`g4-shell`), the desktop's effects (`g4-compositor`), the App Store (`g4-store`) and the login window (`g4-login`) |
 | `browser/`, `radio/` | g4-browser, with its ad and tracker lists; the internet radio program |
+| `certificates/` | Certificates that some websites leave out, for the Browser and other programs, and how the list is made |
 | `installer/` | The installer's engine, the live session, Software Update (`g4-update`), the `g4` command, reports, the Wi-Fi firmware |
 | `help/` | Help Improve G4 Linux, and the help sessions' agent |
 | `languages/` | Every text of G4 Linux's own, and its translations ([docs/languages.md](docs/languages.md)) |
@@ -278,8 +279,10 @@ Attribution-ShareAlike 4.0 (`LICENSE-artwork`), like Gentoo's artwork; the wallp
 photographs are their photographers', under the licences listed in
 `branding/art/wallpapers/g4/CREDITS.md`. The browser's ad and tracker lists are made
 from EasyList and EasyPrivacy by the EasyList authors, under the GNU GPL version 3 or
-Creative Commons Attribution-ShareAlike 3.0 (`browser/blocklist/LICENSE`). The programs
-it installs keep their own licences.
+Creative Commons Attribution-ShareAlike 3.0 (`browser/blocklist/LICENSE`). The certificates in
+`certificates/` are from the Common CA Database (CCADB), as Mozilla lists them, under the Community
+Data License Agreement, Permissive, version 2.0 (`certificates/LICENSE`). The programs it installs
+keep their own licences.
 
 The firmware for Broadcom's Wi-Fi chips, which the CD carries, is Broadcom's and not free software.
 Fonts, pictures and system software that can't be passed on are not in this repository or in public

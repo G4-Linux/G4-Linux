@@ -466,7 +466,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   builder found it in QEMU's mac99 with a Rage 128 Pro; the fix is linux/0014, whose first part
   binds there: built as a module on the release kernel, it took over from offb, claimed
   both BARs ("aty128fb FB" and "aty128fb MMIO" in /proc/iomem) and fb0 became "ATY Rage128"
-  at 1024x768; a real Rage 128 Mac still has to confirm it). X is on
+  at 1024x768; a Power Mac G4 (Gigabit Ethernet) with a Rage 128 Pro has confirmed it). X is on
   fbdev on /dev/fb0 either way (g4-graphics now sends an unbound Rage 128 there too);
   gpu_proven trusts only the GeForce FX, and g4-compositor exits on a software renderer
   ("no OpenGL hardware"). Before 0014, the 3,2 has no aty128fb backlight (its brightness
@@ -474,6 +474,16 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   (`video=aty128fb:off`), so if a real Rage 128's screen goes wrong with it, Open Firmware's
   picture is still there to start with. A PowerBook3,1 with a G4 upgrade has since run the
   disc from USB; its owner found moving a window a bit slow.
+- **A Rage 128 tower or Cube on a monitor of another make** starts at 640x480 or so: aty128fb
+  keeps the firmware's size (0014) and X's fbdev keeps the kernel's. The firmware has read the
+  monitor's EDID all the same (`ATY,Rage128Ps@10/EDID` in the device tree), so g4-graphics has
+  `g4-fb-size` write X's Monitor and Screen sections from it: the monitor's own size, if the
+  memory holds it. aty128fb rounds the sync's width to eights and X refuses a timing that comes
+  back changed, so it asks in eights from the start. Never ask this driver with
+  FB_ACTIVATE_TEST: it loses the word on the way and sets the size. Macs with a screen of their
+  own, digital plugs and Safe graphics are left alone; `SIZE=` in /etc/g4linux/screen.conf
+  chooses another. Seen on a Power Mac G4 (Gigabit Ethernet) with a 1920x1080 monitor. Tests: `scripts/tests/fb-size.py`, and `MONITOR=1920x1080
+  scripts/tests/graphics-qemu-ati.sh rage128p` for X on an emulated card.
 - **X's own Rage 128 driver (xf86-video-r128): a trial, never chosen.** As released (6.13.0)
   it can't start on any Mac: it reads outputs from a PC video BIOS, and with none it stops with
   a segmentation fault. Our patch (forge/portage/patches/x11-drivers/xf86-video-r128) leaves the

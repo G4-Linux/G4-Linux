@@ -1,0 +1,26 @@
+No film picture (XVideo) above 125 MHz, when the kernel has set the mode.
+
+The chip's overlay can do 125 MHz; 1920x1080 has 148.5. For a mode of its own this driver divides a faster clock for it.
+With UseFBDev it sets no mode and doesn't know the clock: it would run the overlay at the whole of it. So above 125 MHz
+there's no overlay, and a program that shows films draws them by the processor, as it does with X's fbdev driver.
+
+--- a/src/r128_video.c
++++ b/src/r128_video.c
+@@ -86,7 +86,16 @@
+     XF86VideoAdaptorPtr newAdaptor = NULL;
+     int num_adaptors;
+ 
+-    newAdaptor = R128SetupImageVideo(pScreen);
++    /* The overlay can do 125 MHz. For a mode of its own this driver runs it at a half or a quarter of a faster clock;
++     * of a mode that the kernel has set it doesn't know the clock, and would run it at the whole. So there: no overlay,
++     * and films are drawn by the processor. */
++    if (R128PTR(pScrn)->FBDev && (!pScrn->currentMode || pScrn->currentMode->Clock > 125000))
++        xf86DrvMsg(pScrn->scrnIndex, X_INFO, "No film picture (XVideo) at %.1f MHz: the chip's can do 125\n",
++                   pScrn->currentMode ? pScrn->currentMode->Clock / 1000. : 0.);
++    else {
++        newAdaptor = R128SetupImageVideo(pScreen);
++        xf86DrvMsg(pScrn->scrnIndex, X_INFO, "The chip's film picture (XVideo) is offered\n");
++    }
+ 
+     num_adaptors = xf86XVListGenericAdaptors(pScrn, &adaptors);
+ 

@@ -1,0 +1,133 @@
+The content blocker looks at each character of an address once (G4 Linux).
+
+Every address a page asks for is run through the Browser's lists: for each, a program of small steps that look at the address's next
+character. At every step the loop fetched the character and made it lower case again, checked several times that it's still inside the
+program, and sorted out what kind of step it is in two rounds. The steps that look at a character have a loop of their own now, with one
+check for each and the character kept until a step takes it. Everything else (what to block, the end of the program) goes as before.
+
+WEBKIT_DISABLE_FAST_CONTENT_RULES=1 turns it off.
+
+--- a/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
++++ b/Source/WebCore/contentextensions/DFABytecodeInterpreter.cpp
+@@ -27,6 +27,7 @@
+ #include "DFABytecodeInterpreter.h"
+ 
+ #include "ContentExtensionsDebugging.h"
++#include <cstdlib>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/text/CString.h>
+ 
+@@ -246,6 +247,94 @@
+     return actions;
+ }
+ 
++// The steps of one DFA that look at a character, with the current character kept and one check that an instruction is whole, up to the
++// first instruction that is something else (an action, the end) or lies too near to the end of the bytecode: the loop in interpret() has that.
++// WEBKIT_DISABLE_FAST_CONTENT_RULES=1: it has all of them, as before. (G4 Linux)
++static ALWAYS_INLINE void takeCharacterSteps(std::span<const uint8_t> bytecode, std::span<const Latin1Character> url, uint32_t& urlIndex, uint32_t& programCounter)
++{
++    constexpr size_t longestStart = sizeof(DFABytecodeInstruction) + 2 * sizeof(uint8_t) + sizeof(int32_t);
++    if (bytecode.size() < longestStart)
++        return;
++    size_t lastWholeStart = bytecode.size() - longestStart;
++    auto distanceAt = [&](size_t index, unsigned size) -> int32_t {
++        switch (size) {
++        case 1:
++            return static_cast<int8_t>(bytecode[index]);
++        case 2:
++            return getBits<int16_t>(bytecode, index);
++        case 3:
++            return getBits<uint16_t>(bytecode, index) | static_cast<int32_t>(static_cast<int8_t>(bytecode[index + 2])) << 16;
++        default:
++            return getBits<int32_t>(bytecode, index);
++        }
++    };
++
++    size_t counter = programCounter;
++    size_t index = urlIndex;
++    // An imaginary null character comes after the last one, and nothing after that.
++    while (index <= url.size()) {
++        uint8_t character = index < url.size() ? url[index] : 0;
++        uint8_t lowercase = toASCIILower(character);
++        // The instructions that look at this character, until one of them takes it.
++        while (true) {
++            if (counter > lastWholeStart) [[unlikely]]
++                goto done;
++            uint8_t first = bytecode[counter];
++            unsigned size = ((first & DFABytecodeJumpSizeMask) >> 4) + 1;
++            auto instruction = static_cast<DFABytecodeInstruction>(first & DFABytecodeInstructionMask);
++            size_t jump;
++            switch (instruction) {
++            case DFABytecodeInstruction::CheckValueCaseInsensitive:
++            case DFABytecodeInstruction::CheckValueCaseSensitive: {
++                jump = counter + 2;
++                if (bytecode[counter + 1] != (instruction == DFABytecodeInstruction::CheckValueCaseSensitive ? character : lowercase)) {
++                    counter = jump + size;
++                    continue;
++                }
++                break;
++            }
++            case DFABytecodeInstruction::JumpTableCaseInsensitive:
++            case DFABytecodeInstruction::JumpTableCaseSensitive: {
++                uint8_t value = instruction == DFABytecodeInstruction::JumpTableCaseSensitive ? character : lowercase;
++                uint8_t low = bytecode[counter + 1];
++                uint8_t high = bytecode[counter + 2];
++                if (value < low || value > high) {
++                    counter += 3 + size * (high - low + 1);
++                    continue;
++                }
++                jump = counter + 3 + size * (value - low);
++                if (jump > bytecode.size() - sizeof(int32_t)) [[unlikely]]
++                    goto done;
++                break;
++            }
++            case DFABytecodeInstruction::CheckValueRangeCaseInsensitive:
++            case DFABytecodeInstruction::CheckValueRangeCaseSensitive: {
++                uint8_t value = instruction == DFABytecodeInstruction::CheckValueRangeCaseSensitive ? character : lowercase;
++                jump = counter + 3;
++                if (value < bytecode[counter + 1] || value > bytecode[counter + 2]) {
++                    counter = jump + size;
++                    continue;
++                }
++                break;
++            }
++            case DFABytecodeInstruction::Jump:
++                if (index >= url.size())
++                    goto done;
++                jump = counter + 1;
++                break;
++            default:
++                goto done;
++            }
++            counter += distanceAt(jump, size);
++            break;
++        }
++        ++index;
++    }
++done:
++    programCounter = counter;
++    urlIndex = index;
++}
++
+ auto DFABytecodeInterpreter::interpret(const String& urlString, ResourceFlags flags) -> Actions
+ {
+     CString urlCString;
+@@ -260,7 +349,8 @@
+     ASSERT(url.data());
+     
+     Actions actions;
+-    
++    static const bool fast = !getenv("WEBKIT_DISABLE_FAST_CONTENT_RULES");
++
+     uint32_t programCounter = 0;
+     while (programCounter < m_bytecode.size()) {
+ 
+@@ -294,6 +384,8 @@
+         uint32_t urlIndex = 0;
+         while (true) {
+             ASSERT(programCounter <= m_bytecode.size());
++            if (fast)
++                takeCharacterSteps(m_bytecode, url, urlIndex, programCounter);
+             switch (getInstruction(m_bytecode, programCounter)) {
+ 
+             case DFABytecodeInstruction::Terminate:

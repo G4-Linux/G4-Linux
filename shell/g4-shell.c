@@ -53,7 +53,7 @@ static int bar_h = 22;
 static gboolean bar_measure(void);
 static void on_text_size(GObject *o, GParamSpec *p, gpointer u);
 #define ICON icon_px          /* a Dock icon, with its margins (37 at first) */
-#define ICON_SRC 192          /* icons are drawn this big, and scaled: sharp when magnified */
+#define ICON_SRC 192          /* the largest an icon's picture is kept, and magnified to */
 #define GAP 1                 /* between icons */
 #define PAD 6                 /* around them */
 #define DOCK_H (ICON + 2 * PAD)
@@ -470,6 +470,7 @@ static void stack_open(Item *it);
 static void stack_menu(Item *it, GtkWidget *menu);
 static void stack_free(Stack *s);
 static void stacks_draw_drop(cairo_t *cr, double *x, double *size);
+static void stacks_have_pictures(void);
 static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size);
 static gboolean badge_box(Item *it, double x, double y, double size, cairo_rectangle_int_t *q);
 static guint right_start(void);
@@ -479,20 +480,58 @@ static cairo_surface_t *dock_glass;
 static GPtrArray *items;
 static int dock_w, hover = -1, pressed = -1;
 
+/* An icon's picture: a square in the pixels of its file (128 for most), the picture in its middle, so that it's
+ * scaled only once, to the size it's drawn at (icon_image, icon_paint). A larger one is made ICON_SRC. */
 static cairo_surface_t *icon_from_pixbuf(GdkPixbuf *p)
 {
-	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON_SRC, ICON_SRC);
+	int w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), most = MAX(w, h);
+	int side = CLAMP(most, 42, ICON_SRC);   /* (a small picture isn't blown up past 1.25 at the Dock's own size, 52) */
+	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, side, side);
 	cairo_t *cr = cairo_create(s);
-	double w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), k = ICON_SRC / MAX(w, h);
-	if (k * 52.0 / ICON_SRC > 1.25)
-		k = 1.25 * ICON_SRC / 52.0;   /* a small picture isn't blown up past 1.25 at the Dock's own size */
-	cairo_translate(cr, (ICON_SRC - w * k) / 2, (ICON_SRC - h * k) / 2);
-	cairo_scale(cr, k, k);
-	gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
-	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+	if (most > side) {
+		double k = (double)side / most;
+		cairo_translate(cr, (side - w * k) / 2, (side - h * k) / 2);
+		cairo_scale(cr, k, k);
+		gdk_cairo_set_source_pixbuf(cr, p, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+	} else
+		gdk_cairo_set_source_pixbuf(cr, p, (side - w) / 2, (side - h) / 2);
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	return s;
+}
+
+static int icon_side(cairo_surface_t *icon) { return cairo_image_surface_get_width(icon); }
+
+/* An icon px pixels large: smaller with the good filter, larger with the best. */
+static cairo_surface_t *icon_image(cairo_surface_t *icon, int px)
+{
+	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+	cairo_t *c = cairo_create(img);
+	int side = icon_side(icon);
+	cairo_scale(c, (double)px / side, (double)px / side);
+	cairo_set_source_surface(c, icon, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(c), px > side ? CAIRO_FILTER_BEST : CAIRO_FILTER_GOOD);
+	cairo_paint(c);
+	cairo_destroy(c);
+	return img;
+}
+
+/* The same, straight onto a picture that's being drawn. */
+static void icon_paint(cairo_t *cr, cairo_surface_t *icon, double x, double y, int px)
+{
+	int side = icon_side(icon);
+	cairo_surface_t *img = px > side ? icon_image(icon, px) : NULL;
+	cairo_save(cr);
+	cairo_translate(cr, x, y);
+	if (!img)
+		cairo_scale(cr, (double)px / side, (double)px / side);
+	cairo_set_source_surface(cr, img ? img : icon, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	if (img)
+		cairo_surface_destroy(img);
 }
 
 static cairo_surface_t *launchpad_icon(void);
@@ -906,7 +945,7 @@ static Item *item_new(const char *name, const char *cmd, char **match, cairo_sur
 	it->name = g_strdup(name);
 	it->cmd = g_strdup(cmd);
 	it->match = match;
-	it->icon = icon ? icon : icon_named("program");
+	it->icon = icon;             /* (a folder's comes with its stack) */
 	it->pinned = pinned;
 	it->wins = g_array_new(FALSE, FALSE, sizeof(Window));
 	return it;
@@ -1288,6 +1327,7 @@ static void icon_place(Item *it, double x, double size, int *px, int *ix, int *i
 /* An icon's outline, for cutting the Dock's window along it: in each row of its picture, from where to where it's at
  * least half solid. Read once, and kept with the picture. */
 typedef struct {
+	int side;
 	short from[ICON_SRC], to[ICON_SRC];
 } Outline;
 static cairo_user_data_key_t outline_key;
@@ -1297,7 +1337,8 @@ static const Outline *icon_outline(cairo_surface_t *icon)
 	Outline *o = cairo_surface_get_user_data(icon, &outline_key);
 	if (o)
 		return o;
-	cairo_surface_t *a = cairo_image_surface_create(CAIRO_FORMAT_A8, ICON_SRC, ICON_SRC);
+	int side = icon_side(icon);
+	cairo_surface_t *a = cairo_image_surface_create(CAIRO_FORMAT_A8, side, side);
 	cairo_t *c = cairo_create(a);
 	cairo_set_source_surface(c, icon, 0, 0);
 	cairo_paint(c);
@@ -1305,8 +1346,9 @@ static const Outline *icon_outline(cairo_surface_t *icon)
 	cairo_surface_flush(a);
 	const unsigned char *row = cairo_image_surface_get_data(a);
 	o = g_new(Outline, 1);
-	for (int y = 0; y < ICON_SRC; y++, row += cairo_image_surface_get_stride(a)) {
-		int from = 0, to = ICON_SRC;
+	o->side = side;
+	for (int y = 0; y < side; y++, row += cairo_image_surface_get_stride(a)) {
+		int from = 0, to = side;
 		while (from < to && row[from] < 128) from++;
 		while (to > from && row[to - 1] < 128) to--;
 		o->from[y] = from;
@@ -1348,8 +1390,8 @@ static void region_add_icons(cairo_region_t *reg, guint n, const double *x, cons
 		icon_place(it, x[i], size[i], &px, &ix, &iy);
 		const Outline *o = it->icon && iy < 0 ? icon_outline(it->icon) : NULL;
 		for (int k = 0; o && k < px && iy + k < 0; k++) {
-			int s = (2 * k + 1) * ICON_SRC / (2 * px);
-			int from = (o->from[s] * px + ICON_SRC / 2) / ICON_SRC, to = (o->to[s] * px + ICON_SRC / 2) / ICON_SRC;
+			int side = o->side, s = (2 * k + 1) * side / (2 * px);
+			int from = (o->from[s] * px + side / 2) / side, to = (o->to[s] * px + side / 2) / side;
 			if (to > from)
 				rows[m++] = (cairo_rectangle_int_t){dock_bx + ix + from, dock_head + iy + k, to - from, 1};
 		}
@@ -1510,16 +1552,10 @@ static cairo_surface_t *icon_kept(cairo_surface_t *icon, cairo_surface_t *like, 
 		cairo_surface_set_user_data(icon, &kept_key, k, free_kept);
 	}
 	if (!k[px]) {
-		/* Made small here once, with the good filter; then sent to the X server. */
-		cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
-		cairo_t *c = cairo_create(img);
-		cairo_scale(c, (double)px / ICON_SRC, (double)px / ICON_SRC);
-		cairo_set_source_surface(c, icon, 0, 0);
-		cairo_pattern_set_filter(cairo_get_source(c), CAIRO_FILTER_GOOD);
-		cairo_paint(c);
-		cairo_destroy(c);
+		/* Scaled here once; then sent to the X server. */
+		cairo_surface_t *img = icon_image(icon, px);
 		k[px] = cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR_ALPHA, px, px);
-		c = cairo_create(k[px]);
+		cairo_t *c = cairo_create(k[px]);
 		cairo_set_operator(c, CAIRO_OPERATOR_SOURCE);
 		cairo_set_source_surface(c, img, 0, 0);
 		cairo_paint(c);
@@ -1656,6 +1692,7 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	guint n = items->len;
 	double x[n ? n : 1], size[n ? n : 1], l, r;
 	dock_geometry(x, size, &l, &r);
+	stacks_have_pictures();
 	if (dock_see_through()) {
 		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 		cairo_paint(cr);
@@ -1724,18 +1761,23 @@ static gboolean on_dock_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			}
 		}
 		/* Whole pixels (in twos when magnified), its foot where it was: a plain copy of
-		 * a kept icon. (Pressed, darkened: drawn scaled, as before.) */
+		 * a kept icon, or of one made for this frame, if it's larger than its picture and too
+		 * large to keep. (Pressed, darkened: drawn scaled, as before.) */
 		int px = size[i] > ICON + .5 ? ICON + 2 * (int)lround((size[i] - ICON) / 2) : (int)lround(size[i]);
 		cairo_surface_t *kept = it->icon && (int)i != pressed ? icon_kept(it->icon, cairo_get_target(cr), px) : NULL;
-		if (kept) {
+		cairo_surface_t *made = it->icon && !kept && px > icon_side(it->icon) ? icon_image(it->icon, px) : NULL;
+		if (kept || made) {
+			kept = kept ? kept : made;
 			cairo_set_source_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
 			cairo_paint(cr);
-			if ((int)i == drop_hi) {        /* it will take what's dragged over it (stacks.h) */
+			if ((int)i == drop_hi || (int)i == pressed) {        /* it will take what's dragged over it (stacks.h) */
 				cairo_set_source_rgba(cr, 0, 0, 0, .35);
 				cairo_mask_surface(cr, kept, round(x[i] + (size[i] - px) / 2), round(y + size[i] - px));
 			}
+			if (made)
+				cairo_surface_destroy(made);
 		} else if (it->icon) {
-			double k = size[i] / ICON_SRC;
+			double k = size[i] / icon_side(it->icon);
 			cairo_save(cr);
 			cairo_translate(cr, x[i], y);
 			cairo_scale(cr, k, k);
@@ -3252,8 +3294,41 @@ static void on_shadows(GtkMenuItem *m, gpointer want)
 	}
 }
 
-/* A newer release, found by g4-update --check: its version, or NULL. */
+/* A newer release, found by g4-update --check: its version, or NULL. An update of this release has the same version and
+ * a number, in update_number; a year's release has none (0). */
 static char *update_ready;
+static int update_number;
+#ifndef REVISION_FILE
+#define REVISION_FILE "/etc/g4linux/revision"   /* the number of the update that's installed, as g4-update writes it */
+#endif
+
+/* What g4-update --check said: "G4 Linux 27 update 12 is available: updated packages.", "G4 Linux 28 is available. (...)",
+ * or NULL when there's nothing newer. */
+static void update_said(const char *out)
+{
+	g_clear_pointer(&update_ready, g_free);
+	update_number = 0;
+	if (!out || !g_str_has_prefix(out, "G4 Linux "))
+		return;
+	g_auto(GStrv) w = g_strsplit(out, " ", 6);
+	guint n = g_strv_length(w);
+	if (n >= 3)
+		update_ready = g_strdup(w[2]);
+	if (n >= 5 && !strcmp(w[3], "update"))
+		update_number = MAX(0, atoi(w[4]));
+}
+
+/* How many updates this Mac hasn't got yet, for the menu. The installed one's number is read each time, so the count is
+ * gone as soon as Software Update is through. All of them come in one go: the newest holds those before it. */
+static int updates_waiting(void)
+{
+	if (!update_ready)
+		return 0;
+	if (!update_number)
+		return 1;
+	g_autofree char *have = NULL;
+	return MAX(0, update_number - (g_file_get_contents(REVISION_FILE, &have, NULL, NULL) ? atoi(have) : 0));
+}
 static void on_update_checked(GObject *src, GAsyncResult *res, gpointer u)
 {
 	(void)u;
@@ -3261,13 +3336,7 @@ static void on_update_checked(GObject *src, GAsyncResult *res, gpointer u)
 	GSubprocess *p = G_SUBPROCESS(src);
 	if (!g_subprocess_communicate_utf8_finish(p, res, &out, NULL, NULL))
 		return;
-	g_clear_pointer(&update_ready, g_free);
-	/* "G4 Linux 2027.01 is available. (...)" when there is one. */
-	if (g_subprocess_get_if_exited(p) && g_subprocess_get_exit_status(p) == 0 && out && g_str_has_prefix(out, "G4 Linux ")) {
-		g_auto(GStrv) w = g_strsplit(out, " ", 4);
-		if (g_strv_length(w) >= 3)
-			update_ready = g_strdup(w[2]);
-	}
+	update_said(g_subprocess_get_if_exited(p) && g_subprocess_get_exit_status(p) == 0 ? out : NULL);
 }
 static gboolean check_updates(gpointer u);
 static gboolean check_updates_once(gpointer u)
@@ -3364,16 +3433,14 @@ static void upd_checked(GObject *src, GAsyncResult *res, gpointer u)
 		upd_show(UPD_DONE, title, _("Restart to install it: your Mac restarts twice on the way. Your files stay as they are."),
 			 _("Restart…"));
 	} else if (code == 0) {
-		g_auto(GStrv) w = g_strsplit(first, " ", 4);
-		g_free(update_ready);
-		update_ready = g_strdup(g_strv_length(w) >= 3 ? w[2] : "");
-		g_autofree char *title = g_strdup_printf(_("G4 Linux %s is available"), update_ready);
+		update_said(first);
+		g_autofree char *title = g_strdup_printf(_("G4 Linux %s is available"), update_ready ? update_ready : "");
 		g_autofree char *notes = g_strstrip(g_strdup(rest));
 		gtk_label_set_text(GTK_LABEL(upd.notes), notes);
 		gtk_widget_set_visible(upd.notes, *notes != 0);
 		upd_show(UPD_AVAILABLE, title, _("It downloads only what has changed. Your files and settings stay as they are."), _("Update Now"));
 	} else if (code == 1) {
-		g_clear_pointer(&update_ready, g_free);
+		update_said(NULL);
 		g_autofree char *os = os_version();
 		g_autofree char *detail = g_strdup_printf(_("%s is the newest release."), os);
 		gtk_widget_hide(upd.notes);
@@ -3558,9 +3625,12 @@ static void software_update(GtkMenuItem *m, gpointer u)
 	gtk_container_set_border_width(GTK_CONTAINER(row), 20);
 	gtk_container_add(GTK_CONTAINER(upd.win), row);
 	cairo_surface_t *pic = icon_named("update");
-	GtkWidget *img = pic ? gtk_image_new_from_surface(pic) : gtk_image_new();
-	if (pic)
+	cairo_surface_t *large = pic ? icon_image(pic, ICON_SRC) : NULL;
+	GtkWidget *img = large ? gtk_image_new_from_surface(large) : gtk_image_new();
+	if (pic) {
 		cairo_surface_destroy(pic);
+		cairo_surface_destroy(large);
+	}
 	gtk_widget_set_valign(img, GTK_ALIGN_START);
 	gtk_box_pack_start(GTK_BOX(row), img, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(row), col, TRUE, TRUE, 0);
@@ -3992,17 +4062,21 @@ static void on_g4_menu(GtkWidget *menu, gpointer u)
 		menu_add(menu, _("Install G4 Linux…"), G_CALLBACK(on_install), NULL);
 		menu_line(menu);
 	}
-	/* Not here: the wallpaper, the Dock, the effects and Software Update
-	 * are in System Settings, which says when an update is ready. */
+	/* Not here: the wallpaper, the Dock and the effects are in System Settings. */
 	menu_add(menu, about_this, G_CALLBACK(about), NULL);
+	if (!live) {               /* (what runs from the disc can't be updated) */
+		int n = updates_waiting();
+		g_autofree char *count = n ? g_strdup_printf(P_("%d update", "%d updates", n), n) : NULL;
+		if (count)
+			menu_add_keys(menu, _("Software Update…"), count, G_CALLBACK(on_run), "g4-settings update");
+		else
+			menu_add(menu, _("Software Update…"), G_CALLBACK(on_run), "g4-settings update");
+	}
 	/* The welcome film again, whenever someone wants it (first login plays it by itself). */
 	if (g_find_program_in_path("g4-welcome"))
 		menu_add(menu, _("Welcome to G4 Linux"), G_CALLBACK(on_run), "g4-welcome --replay");
 	menu_line(menu);
-	if (update_ready && !live)
-		menu_add_keys(menu, _("System Settings…"), _("1 update"), G_CALLBACK(on_run), "g4-settings update");
-	else
-		menu_add(menu, _("System Settings…"), G_CALLBACK(on_run), "g4-settings");
+	menu_add(menu, _("System Settings…"), G_CALLBACK(on_run), "g4-settings");
 	if (!live)                 /* (installing on a system that runs from the disc would be lost) */
 		menu_add(menu, _("App Store…"), G_CALLBACK(on_run), "g4-store");
 	menu_line(menu);
@@ -4253,8 +4327,10 @@ static void fill_programs(GtkWidget *menu, gpointer u)
 
 static GtkWidget *programs_menu(void)
 {
+	/* (filled each time it opens, and not before: at the start nobody sees it) */
 	GtkWidget *menu = gtk_menu_new();
-	fill_programs(menu, NULL);
+	menu_add(menu, "Launchpad", NULL, NULL);
+	style_menu(menu);
 	g_signal_connect(menu, "show", G_CALLBACK(fill_programs), NULL);
 	return menu;
 }
@@ -4506,6 +4582,10 @@ static gboolean tas3004_drc;    /* the TAS3004's compressor (its DRC Range runs 
 static snd_mixer_t *mixer;
 static gboolean mixer_tried;
 static snd_mixer_elem_t *mixer_el;
+/* At the start the mixer waits for the desktop to be drawn (sound_first): until then the
+ * menu bar's speaker has its place, with its waves pale. Whoever needs the volume before
+ * that, a key or a click, reads it at once. */
+static gboolean sound_waits = TRUE;
 /* The sound output changed (~/.asoundrc: a USB card, Bluetooth headphones): the default
  * mixer is taken again when it's next needed. */
 static void mixer_forget(void)
@@ -4538,6 +4618,7 @@ static snd_mixer_elem_t *mixer_elem(void)
 static void read_sound(void)
 {
 	snd_mixer_elem_t *e = mixer_elem();
+	sound_waits = FALSE;
 	volume = -1;
 	muted = FALSE;
 	if (!e)
@@ -4765,17 +4846,30 @@ static void read_hardware(void)
 	} else {
 		read_battery();
 		read_wifi();
-		read_sound();
+		if (!sound_waits)
+			read_sound();
 	}
 	gtk_widget_set_visible(battery_item, battery >= 0 && bar_battery);
 	gtk_widget_set_visible(wifi_item, wifi >= 0);
-	gtk_widget_set_visible(sound_item, volume >= 0);
+	gtk_widget_set_visible(sound_item, volume >= 0 || (sound_waits && g_file_test("/proc/asound/card0", G_FILE_TEST_EXISTS)));
 	gtk_widget_set_visible(battery_label, bar_percentage);
 	if (battery >= 0 && bar_percentage) {
 		g_autofree char *t = g_strdup_printf("%.0f%%", battery);
 		gtk_label_set_text(GTK_LABEL(battery_label), t);
 	}
 	gtk_widget_queue_draw(bar);
+}
+
+/* The desktop has been drawn: now the volume. */
+static gboolean sound_first(gpointer u)
+{
+	(void)u;
+	if (sound_waits && !hardware_test) {
+		read_sound();
+		gtk_widget_set_visible(sound_item, volume >= 0);
+		gtk_widget_queue_draw(sound_area);
+	}
+	return FALSE;
 }
 
 static void ink(GtkWidget *w, cairo_t *cr, double alpha)
@@ -4867,6 +4961,8 @@ static gboolean draw_sound(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean on_sound_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (sound_waits && !hardware_test)
+		read_sound();
 	set_sound(volume + (e->direction == GDK_SCROLL_UP ? .06 : -.06), FALSE);
 	return TRUE;
 }
@@ -5199,6 +5295,8 @@ static gboolean on_sound(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	static GtkWidget *pop, *slide;
 	if (e->button != 1) {
+		if (sound_waits && !hardware_test)
+			read_sound();
 		set_sound(-1, !muted);     /* any other button: mute */
 		return TRUE;
 	}
@@ -5399,8 +5497,11 @@ static gboolean up_first_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	static int left = 2;                /* the menu bar and the Dock */
 	g_signal_handlers_disconnect_by_func(w, up_first_draw, u);
 	g_autofree char *file = up_file();
-	if (--left == 0 && file && !g_file_test(file, G_FILE_TEST_EXISTS))
+	if (--left)
+		return FALSE;
+	if (file && !g_file_test(file, G_FILE_TEST_EXISTS))
 		g_idle_add_full(GDK_PRIORITY_REDRAW + 5, up_picture, NULL, NULL);
+	g_idle_add_full(GDK_PRIORITY_REDRAW + 6, sound_first, NULL, NULL);      /* (after the drawing, before "answers") */
 	return FALSE;
 }
 
@@ -5435,6 +5536,7 @@ static GtkWidget *panel(const char *role)
 #include "launchpad.h"
 #include "stacks.h"
 #include "badges.h"
+#include "keepawake.h"
 #include "hotcorners.h"
 #include "globalmenu.h"
 #include "controlclick.h"
@@ -5621,6 +5723,8 @@ static void update_windows(void)
 				from = NULL;
 			if (!pic)
 				pic = icon_of_window(v[i]);
+			if (!pic)
+				pic = icon_named("program");
 			class[0] = g_ascii_toupper(class[0]);
 			it = item_new(k && k->name ? k->name : class, NULL, match, pic, FALSE);
 			it->icon_name = g_strdup(from);
@@ -6094,12 +6198,16 @@ static void make_dock(void)
 		g_autofree char *icon = g_key_file_get_string(k, *g, "Icon", NULL);
 		g_autofree char *cmd = g_key_file_get_string(k, *g, "Exec", NULL);
 		g_autofree char *folder = g_key_file_get_string(k, *g, "Folder", NULL);
-		cairo_surface_t *pic = icon ? icon_named(icon) : NULL;
+		cairo_surface_t *pic = icon && !folder ? icon_named(icon) : NULL;
 		if (!pic && !g_strcmp0(icon, "launchpad"))
 			pic = launchpad_icon();      /* (drawn here when the icon set hasn't one) */
+		if (!pic && !folder)
+			pic = icon_named("program");
 		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL), pic, TRUE);
 		it->icon_name = g_strdup(icon);
 		it->trash = !g_strcmp0(icon, "trash");
+		if (it->trash)
+			trash_shown = FALSE;         /* (this picture: update_trash has another only if it's full) */
 		g_ptr_array_add(items, it);
 		if (folder) {
 			/* A folder in the Dock (stacks.h). */
@@ -6127,6 +6235,7 @@ static void make_dock(void)
 	g_signal_connect(dock, "button-release-event", G_CALLBACK(on_dock_release), NULL);
 	stacks_accept_drops();
 	badges_start();                   /* counts on the icons (badges.h) */
+	keepawake_start();                /* the screen stays on during a film (keepawake.h) */
 	launchpad_warm_later();           /* Launchpad's pictures made ahead, once (launchpad.h) */
 
 }

@@ -109,7 +109,7 @@ static bool file_says(const char *path, const char *key, char *out, size_t room)
 }
 
 /* On battery? g4-power's note, else the PMU's own word. */
-static bool on_battery(void)
+bool on_battery(void)
 {
 	char v[32];
 	if (file_says("/run/g4linux/power", "source", v, sizeof v))

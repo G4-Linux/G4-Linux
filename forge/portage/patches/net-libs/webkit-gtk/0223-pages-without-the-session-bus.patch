@@ -1,0 +1,58 @@
+Pages without the session bus and without the accessibility bus (G4 Linux).
+
+Every page's process gets a process of its own that lets it speak to a few names on the session bus and on the
+accessibility bus (xdg-dbus-proxy, in a sandbox of its own). The program's window stands still until that one is ready:
+bwrap twice and a program with GLib, on a G4 that's just loading other pages.
+
+A page uses the session bus to announce what it plays, for a remote control of players, and to ask a desktop portal for
+the screen or a camera. G4 Linux has no portal, and nothing of its own listens to the players. With
+WEBKIT_PAGES_WITHOUT_SESSION_BUS set the bus isn't in a page's sandbox, and its address there is "disabled:". The price: a player's remote control such as
+playerctl no longer sees a film in a web page. The screen is kept on during a film by the window's process
+(0224), so the two belong together.
+
+The accessibility bus was started for the first page, and waited for, even with NO_AT_BRIDGE=1, by which GTK leaves it
+alone and which G4 Linux sets for the whole session. Now that counts here too, with the same switch: it takes both
+variables. Without NO_AT_BRIDGE the pages have the accessibility bus as before.
+
+With both there's no such process.
+
+
+--- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+@@ -228,6 +228,12 @@ static void bindIfExists(Vector<CString>& args, const char* path, BindFlags bind
+ 
+ static void bindDBusSession(Vector<CString>& args, XDGDBusProxy& dbusProxy, bool allowPortals)
+ {
++    if (g_getenv("WEBKIT_PAGES_WITHOUT_SESSION_BUS")) {
++        // Not just unset: GLib would then start a bus of its own in the sandbox (dbus-launch --autolaunch).
++        args.appendVector(Vector<CString> { "--setenv", "DBUS_SESSION_BUS_ADDRESS", "disabled:" });
++        return;
++    }
++
+     auto dbusSessionProxyPath = dbusProxy.dbusSessionProxy(BASE_DIRECTORY, allowPortals ? XDGDBusProxy::AllowPortals::Yes : XDGDBusProxy::AllowPortals::No);
+     if (!dbusSessionProxyPath)
+         return;
+--- a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
++++ b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
+@@ -252,7 +252,7 @@ void WebProcessPool::platformInitializeWebProcess(const WebProcessProxy& process
+     static const char* address = getenv("WEBKIT_A11Y_BUS_ADDRESS");
+     if (address)
+         parameters.accessibilityBusAddress = String::fromUTF8(address);
+-    else
++    else if (!accessibilityBusAddress().isEmpty())
+         parameters.accessibilityBusAddress = m_sandboxEnabled && shouldUseBubblewrap() ? sandboxedAccessibilityBusAddress() : accessibilityBusAddress();
+ 
+     parameters.accessibilityBusName = accessibilityBusName();
+@@ -368,6 +368,12 @@ const String& WebProcessPool::accessibilityBusAddress() const
+     if (m_accessibilityBusAddress.has_value())
+         return m_accessibilityBusAddress.value();
+ 
++    // As in GTK: the person has no assistive technology, so its bus isn't started for the pages either.
++    if (getenv("WEBKIT_PAGES_WITHOUT_SESSION_BUS") && !g_strcmp0(getenv("NO_AT_BRIDGE"), "1")) {
++        m_accessibilityBusAddress = String();
++        return m_accessibilityBusAddress.value();
++    }
++
+     const char* addressEnv = getenv("AT_SPI_BUS_ADDRESS");
+     if (addressEnv && *addressEnv) {
+         m_accessibilityBusAddress = String::fromUTF8(addressEnv);

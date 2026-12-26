@@ -43,6 +43,14 @@ done
 mac two "ATY Rage128" 0x1002 0x5046 0x10de 0x0110; trial on 5 yes; [ $? != 0 ] && grep -q "more than one graphics card" "$T/out" && left_alone; ok $? "a second graphics card: left alone"
 mac safe "OFfb ATY,Rage" 0x1002 0x5046; trial on 5 yes; [ $? != 0 ] && grep -q "Safe graphics" "$T/out" && left_alone; ok $? "Safe graphics: left alone"
 mac own "ATY Rage128" 0x1002 0x5046; printf 'Section "Screen"\n\tIdentifier "Mine"\nEndSection\n' > "$E/xorg.conf.d/50-mine.conf"; trial on 5 yes; [ $? != 0 ] && grep -q "50-mine.conf" "$T/out" && left_alone; ok $? "the owner's own screens for X: left alone"
+# (G4 Linux's own file, with the size the monitor asks for, isn't the owner's: the trial's X takes that size)
+printf '# The size this Mac'"'"'s monitor asks for, from what it says of itself (g4-fb-size).\nSection "Monitor"\n\tIdentifier "G4 monitor"\n\tModeline "1920x1080" 148.500 1920 2008 2056 2200 1080 1084 1089 1125 +hsync +vsync\nEndSection\nSection "Screen"\n\tIdentifier "G4 screen"\nEndSection\n' > "$T/sized"
+for f in 10-g4-graphics.conf 15-g4-screen.conf; do
+	mac "sized-${f%%-*}" "ATY Rage128" 0x1002 0x5046; cp "$T/sized" "$E/xorg.conf.d/$f"; trial check; ok $? "a larger monitor ($f): can try it"
+	(eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 RUN=$T/run conf r128) > "$T/out"
+	[ "$(grep -c 'Modeline "1920x1080" 148.500' "$T/out")" = 1 ] && grep -q 'Modes "1920x1080"' "$T/out" && ! grep -q "G4 monitor" "$T/out"; ok $? "   and the trial's X takes its size"
+done
+mac mixed "ATY Rage128" 0x1002 0x5046; cp "$T/sized" "$E/xorg.conf.d/10-g4-graphics.conf"; printf 'Section "ServerLayout"\nEndSection\n' > "$E/xorg.conf"; trial on 5 yes; [ $? != 0 ] && grep -q "xorg.conf)" "$T/out" && left_alone; ok $? "the owner's own beside it: left alone"
 mac plain "ATY Rage128" 0x1002 0x5046; cp "$T/kit/r128_drv.so" "$T/good"; echo "the driver as released" > "$T/kit/r128_drv.so"; trial on 5 yes; [ $? != 0 ] && grep -q "Software Update" "$T/out" && left_alone; ok $? "a driver without our patch: not started"; cp "$T/good" "$T/kit/r128_drv.so"
 mac cube "ATY Rage128" 0x1002 0x5046
 trial on; [ $? != 0 ] && grep -q "LOGS YOU OUT" "$T/out" && grep -q "Save your work" "$T/out" && grep -q "nothing was changed" "$T/out" && left_alone; ok $? "on, without a terminal or a yes: says what it does, and does nothing"

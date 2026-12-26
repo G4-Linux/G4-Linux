@@ -1,0 +1,21 @@
+# The libraries that g4-mail looks into first, those with the most names (scripts/browser/library-order.py makes this).
+libepoxy.so.0
+libc.so.6
+libstdc++.so.6
+libglib-2.0.so.0
+libX11.so.6
+libgobject-2.0.so.0
+libgio-2.0.so.0
+libdbus-1.so.3
+libgdk-3.so.0
+libgtk-3.so.0
+libcairo.so.2
+libpango-1.0.so.0
+libharfbuzz.so.0
+libsqlite3.so.0
+libmount.so.1
+libatk-1.0.so.0
+libcares.so.2
+libfreetype.so.6
+libpng16.so.16
+libatspi.so.0

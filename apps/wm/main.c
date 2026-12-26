@@ -544,6 +544,8 @@ static void handle_event(XEvent *e)
 		last_time = e->xproperty.time;
 		if (e->xproperty.window == root && e->xproperty.atom == A(G4_APPEARANCE))
 			look_changed();     /* (Light or Dark, or the accent, chosen in Settings) */
+		if (e->xproperty.window == root && e->xproperty.atom == A(G4_LOCK_STATE))
+			lock_state_read();
 		if (e->xproperty.window == root || e->xproperty.window == wmwin)
 			break;
 		if ((c = find_client(e->xproperty.window)))
@@ -553,6 +555,7 @@ static void handle_event(XEvent *e)
 		handle_client_message(&e->xclient);
 		break;
 	case ButtonPress:
+		lock_over();
 		handle_button(&e->xbutton);
 		break;
 	case ButtonRelease:
@@ -569,6 +572,7 @@ static void handle_event(XEvent *e)
 		handle_crossing(&e->xcrossing);
 		break;
 	case KeyPress:
+		lock_over();
 		handle_key(&e->xkey);
 		break;
 	case KeyRelease:
@@ -586,6 +590,11 @@ static void handle_event(XEvent *e)
 			/* (Parked on another workspace, it took the keyboard itself: given back.) */
 			debug("0x%lx (parked) took the focus: given back", c->win);
 			focus_client(active && active->visible ? active : NULL, last_time);
+			break;
+		}
+		if (c && c != active && screen_locked()) {
+			debug("0x%lx took the focus itself, the screen locked", c->win);
+			focus_client(c, last_time);     /* (when it's unlocked) */
 			break;
 		}
 		if (c && c != active && c->visible && !cycling) {
@@ -738,7 +747,8 @@ static void leave(bool restarting)
 	unmanage_all();
 	ewmh_quit(restarting);
 	XUngrabKey(dpy, AnyKey, AnyModifier, root);
-	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
+	if (!screen_locked())           /* (the lock screen's, then) */
+		XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
 	XDestroyWindow(dpy, wmwin);
 	XSync(dpy, False);
 	XCloseDisplay(dpy);
@@ -872,6 +882,7 @@ int main(int argc, char **argv)
 	ewmh_init();
 	keys_grab();
 	look_init();
+	lock_state_read();
 	apps_start();
 	adopt_windows();
 	flush_dirty();

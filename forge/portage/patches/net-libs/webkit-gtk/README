@@ -234,6 +234,49 @@ Tools: overlay/.shchk/jsperf (not published).
              A newspaper's front page, empty cache, no scripts, PowerBook G4 (7447A, 1 GHz), four loads each, the mean of the two
              in the middle: on the screen after 9.4 s, with 0215 alone 7.3 s, with 0216 alone 8.4 s, with both 5.6 s; the load
              event after 7.7, 8.1, 5.6 and 6.1 s. Other pages, and pages with scripts, haven't been measured.
+0217         ours: a style element whose whole text is replaced sends one load event, not two. The first was for the sheet without any
+             text, and it could come before the new sheet's imports had loaded.
+0218         ours: a web font restyles only the elements it is for, with their pseudo-elements and shadow trees. For every font file
+             that came, WebKit worked out the styles of the whole page again. If the root element's font is concerned, it's still
+             the whole page. WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
+0219         from WebKit's main (7f770319491a): a word beside an ideograph could be given the width it has elsewhere, or the other
+             way round (text-autospace).
+0220         from WebKit's main (7eace684cc1f): text with and without kerning shared the widths kept for a word.
+0221         ours: the widths of words with letter or word spacing are kept too, for each spacing by itself, 6,144 at most for all
+             fonts together. They were shaped anew for every measuring. WEBKIT_DISABLE_WIDTHS_WITH_SPACING=1 turns it off.
+0222         ours: with WEBKIT_DISABLE_DMABUF_RENDERER=1 the graphics device isn't looked up for every page, which loaded the OpenGL
+             driver and its LLVM only to find a name that nobody uses then.
+0223         ours: with WEBKIT_PAGES_WITHOUT_SESSION_BUS=1 a page has no session bus, and with NO_AT_BRIDGE=1 as well no accessibility
+             bus either: a page's start no longer waits for a second sandboxed program that passes messages on.
+0224         ours: the window's process keeps the screen on while a film plays, because the page can't ask any more. Playing, with
+             sound, not muted, not in a loop, in front. Belongs to 0223. WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1 turns it off.
+0225         ours: on a Mac with one processor the garbage collector marks without the fences that are there for other processors.
+             WTF_fenceForOtherProcessors=1 turns it off. WebKit's own objects that weren't compiled anew still have the older,
+             stronger fence.
+0226         ours: typing repaints a line from the first word that's different, not the whole width, and a line that is as it was not at all.
+             WEBKIT_REPAINT_WHOLE_LINES=1 turns it off.
+0227         ours: a <picture>'s AVIF source is taken only if the page offers nothing as good; it's about 13 times a JPEG's work to unpack.
+             WEBKIT_PREFER_AVIF=1 turns it off.
+0228         ours: fewer style rules are tried for every element: those with an attribute that SVG changes late, those with the names inside
+             :is() or :where(), those for ::marker and ::selection, :fullscreen and :autofill have places of their own.
+             WEBKIT_FEW_RULE_BUCKETS=1 turns it off.
+0229         ours: a page drawn by the processor doesn't load the OpenGL driver for GStreamer: that waits for the page's settings now.
+0230         ours: the HTML parser takes text, scripts and quoted attribute values many characters at a time.
+             WEBKIT_TOKENIZE_BY_CHARACTER=1 turns it off.
+0232         WebKit 319846@main (bc2c8875fc15, bug 322559): the interpreter's caches for instanceof get their first state.
+0233         ours: instanceof, typeof, for...in, conditions, ==, bit operations, {} and new are done by the 32-bit interpreter itself, not by calls
+             to C++; the types a function has seen aren't written down without the DFG compiler.
+             WEBKIT_DISABLE_INTERPRETER_SHORTCUTS=1 turns it off, except for a function's beginning.
+0234         ours: the content blocker looks at each character of an address once.
+             WEBKIT_DISABLE_FAST_CONTENT_RULES=1 turns it off.
+0235         ours: letters that are a cluster of their own whatever follows them (Latin, Cyrillic, kana, ideographs) don't go through ICU where a
+             text is split by font. WEBKIT_ASK_ICU_FOR_CLUSTERS=1 turns it off.
+0236         ours: fontconfig's answers are kept (family, size, weight, slant), so a page with texts in many languages doesn't ask the same again.
+             WEBKIT_ASK_FONTCONFIG_AGAIN=1 turns it off.
+0239         ours: the engine's processes look into the libraries with the most names first when they start (WEBKIT_FIRST_LIBRARIES, from the
+             ebuild's files/first-libraries), and the library finds its own functions itself.
+0240         ours: pictures with the same colour profile share one conversion to sRGB, and those that are sRGB anyway aren't converted (JPEG and PNG).
+             WEBKIT_CONVERT_EVERY_PICTURE=1 turns it off.
 
 Styles, tested
 --------------

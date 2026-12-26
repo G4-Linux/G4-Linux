@@ -1,0 +1,84 @@
+ata: pata_macio: give the first reset the time the ATA standard allows
+
+After a reset the first drive on a cable stays busy until the second one has passed its self-test,
+for up to 31 seconds, and every further SRST starts that anew. libata waits 10 seconds, sends SRST,
+and gives its first two tries 10 seconds each, so such a drive answers only in the third try. A
+PowerBook5,8 had its disk after 60 seconds, 29.4 after the third SRST.
+
+On Kauai (the PCI ATA cell of the later G4s) give the first SRST at start-up and after sleep 35
+seconds, as long as libata's third. A drive that answers sooner is treated as before, an empty cable
+is still seen at once, and later errors keep libata's times. If a drive took more than 5 seconds, say
+how long, and what its error register holds: 81h means that the second drive is the one that's ill.
+
+(No Mac with a slow drive has run it. The emulated Mac has no such ATA cell. That the second drive is the cause on that
+PowerBook is likely, not proven; a drive that's slow by itself is helped in the same way.)
+
+--- a/drivers/ata/pata_macio.c
++++ b/drivers/ata/pata_macio.c
+@@ -248,6 +248,9 @@
+ 	struct device			*dev;
+ 	int				irq;
+ 	u32				treg[2][2];
++
++	/* The next SRST is the first since the drives were (perhaps) reset */
++	bool				first_srst;
+ 	void __iomem			*tfregs;
+ 	void __iomem			*kauai_fcr;
+ 	struct dbdma_cmd *		dma_table_cpu;
+@@ -760,6 +763,8 @@
+ {
+ 	dev_dbg(priv->dev, "Enabling & resetting...\n");
+ 
++	priv->first_srst = true;
++
+ 	if (priv->mediabay)
+ 		return;
+ 
+@@ -926,6 +931,39 @@
+ }
+ #endif /* CONFIG_PM_SLEEP */
+ 
++/*
++ * After any reset the first drive on a cable stays busy until the second has
++ * passed its self-test, for up to 31 seconds (ATA/ATAPI-6, 9.1 and 9.2), and
++ * another SRST starts that anew. libata gives its first two tries 10 seconds
++ * each, so such a drive could only answer in the third, a minute after the
++ * start. Give the first one the time that libata gives the third.
++ */
++#define PATA_MACIO_FIRST_SRST_MS	35000
++
++static int pata_macio_softreset(struct ata_link *link, unsigned int *classes,
++				unsigned long deadline)
++{
++	struct ata_port *ap = link->ap;
++	struct pata_macio_priv *priv = ap->private_data;
++	unsigned long start = jiffies;
++	int rc;
++
++	if (priv->kauai_fcr && priv->first_srst)
++		deadline = ata_deadline(start, PATA_MACIO_FIRST_SRST_MS);
++	priv->first_srst = false;
++
++	rc = ata_sff_softreset(link, classes, deadline);
++
++	/* 81h: the first drive is well, the second failed or never answered */
++	if (!rc && time_after(jiffies, start + 5 * HZ)) {
++		ap->ops->sff_dev_select(ap, 0);
++		ata_link_warn(link, "ready %u ms after SRST (error register %02x)\n",
++			      jiffies_to_msecs(jiffies - start),
++			      ioread8(ap->ioaddr.error_addr));
++	}
++	return rc;
++}
++
+ static const struct scsi_host_template pata_macio_sht = {
+ 	__ATA_BASE_SHT(DRV_NAME),
+ 	.sg_tablesize		= PATA_MACIO_SG_TABLESIZE,
+@@ -942,6 +980,7 @@
+ 	.inherits		= &ata_bmdma_port_ops,
+ 
+ 	.freeze			= pata_macio_freeze,
++	.reset.softreset	= pata_macio_softreset,
+ 	.set_piomode		= pata_macio_set_timings,
+ 	.set_dmamode		= pata_macio_set_timings,
+ 	.cable_detect		= pata_macio_cable_detect,

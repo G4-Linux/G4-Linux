@@ -6,9 +6,10 @@
  * while they play a film (XResetScreenSaver, `xset s reset`) are heard. Then, as set
  * in ~/.config/g4linux/lock:
  *
+ *   on battery, at dim-on-battery, the screen's light goes down (light.c);
  *   the screen saver, if there is one (a slow drift of the wallpaper);
- *   at display-sleep, the screen dims (the graphics chip's gamma, over two seconds),
- *   and 15 seconds later turns off (DPMS);
+ *   at display-sleep, the screen dims (the graphics chip's gamma, over two seconds;
+ *   not where its light is down already), and 15 seconds later turns off (DPMS);
  *   require-password seconds after the screen saver began or the screen went off,
  *   the screen locks (at once, by default: as it goes off).
  *
@@ -16,8 +17,8 @@
  *
  * Nothing is asked of the X server while nothing happens: the X server says when the
  * idle time reaches the next of those marks, and when someone comes back while it
- * matters (dimmed, asleep, or the saver up), with alarms on its IDLETIME counter (the
- * SYNC extension). The settings file is watched (inotify) rather than looked at. (It
+ * matters (dimmed, its light down, asleep, or the saver up), with alarms on its
+ * IDLETIME counter (the SYNC extension). The settings file is watched (inotify) rather than looked at. (It
  * used to ask every 5 s, every second with the display asleep, ten times a second while
  * dimmed: 1-5 wake-ups a second on a G4, of the locker and the X server both.) Where
  * the X server has no IDLETIME counter it asks as before. */
@@ -44,6 +45,7 @@
 static XScreenSaverInfo *info;
 static bool have_dpms, have_gamma;
 static bool dimmed, asleep;
+static bool no_light;           /* no light to lower here, looked at once each time the Mac is left alone */
 static double dim_started, undim_at, idle_next, last_idle;
 static double saver_retry;
 static XSyncCounter idle_counter;       /* the X server's IDLETIME, or None */
@@ -205,6 +207,7 @@ void idle_init(void)
 		close(watch_fd);        /* (no folder yet: looked at every 5 s, as before) */
 		watch_fd = -1;
 	}
+	light_init();
 	XFlush(dpy);
 }
 
@@ -252,13 +255,30 @@ void idle_fd_ready(void)
 	char buf[4096];
 	while (read(watch_fd, buf, sizeof buf) > 0)
 		;
-	if (settings_changed())
+	if (settings_changed() || light_lowered())      /* (the power adapter?) */
 		idle_next = 0;
+}
+
+/* While the light is down: is the power adapter back? g4-power's note is replaced when it is. */
+static void power_watch(bool on)
+{
+	static int w = -1;
+	if (watch_fd < 0 || on == (w >= 0))
+		return;
+	if (on) {
+		w = inotify_add_watch(watch_fd, "/run/g4linux", IN_MOVED_TO);
+	} else {
+		inotify_rm_watch(watch_fd, w);
+		w = -1;
+	}
 }
 
 void idle_activity(void)
 {
 	undim();
+	light_back(now());
+	power_watch(false);
+	no_light = false;
 	asleep = false;
 	saver_retry = 0;
 	idle_next = 0;
@@ -267,6 +287,17 @@ void idle_activity(void)
 void idle_finish(void)
 {
 	undim();
+	light_finish();
+}
+
+/* Someone woke the Mac or opened its lid. (A display that's off comes on with a key, as ever.) */
+void idle_awake(void)
+{
+	if (!light_lowered() || asleep)
+		return;
+	XResetScreenSaver(dpy);
+	idle_activity();
+	last_idle = 0;
 }
 
 static void at(double *next, double t)
@@ -285,6 +316,7 @@ void idle_timers(double t, double *next)
 		double k = 1 - (1 - DIM_TO) * fmin(1, (t - dim_started) / DIM_FADE);
 		gamma_scale(k);
 	}
+	light_timers(t, next);
 	if (t < idle_next && !(dimmed && !idle_counter)) {
 		at(next, idle_next);
 		return;
@@ -300,7 +332,7 @@ void idle_timers(double t, double *next)
 	double idle = info->idle / 1000.0;
 	if (idle + .3 < last_idle) {
 		/* Someone is back. */
-		if (dimmed || asleep)
+		if (dimmed || asleep || light_lowered())
 			idle_activity();
 		if (shown && !locked)
 			saver_hide();
@@ -312,6 +344,7 @@ void idle_timers(double t, double *next)
 	double dim_at = s->display_sleep > 0 ? s->display_sleep : NEVER;
 	double sleep_at = s->display_sleep > 0 ? s->display_sleep + DIM_SECS : NEVER;
 	double begins = fmin(saver_at, sleep_at);
+	double low_at = s->dim_on_battery > 0 && s->dim_on_battery < dim_at ? s->dim_on_battery : NEVER;
 	double lock_at = s->require_password >= 0 && begins < NEVER ? begins + s->require_password : NEVER;
 
 	if (idle >= saver_at && !shown && t >= saver_retry && idle < sleep_at) {
@@ -320,7 +353,14 @@ void idle_timers(double t, double *next)
 	}
 	if (idle >= lock_at && !locked)
 		lock_now(false);
-	if (idle >= dim_at && idle < sleep_at && !dimmed && !asleep && !(locked && shown))
+	if (idle < low_at)
+		no_light = false;
+	if (light_lowered() && (idle < low_at || (!asleep && !on_battery())))   /* (asleep: as it wakes) */
+		light_back(t);
+	else if (idle >= low_at && !light_lowered() && !no_light && !dimmed && !asleep && on_battery())
+		no_light = !light_lower();
+	power_watch(light_lowered());
+	if (idle >= dim_at && idle < sleep_at && !dimmed && !asleep && !light_lowered() && !(locked && shown))
 		dim_begin(t);
 	if (idle >= sleep_at && !asleep) {
 		display_off();
@@ -329,17 +369,20 @@ void idle_timers(double t, double *next)
 			undim_at = t + 1;
 	}
 
-	double marks[] = {saver_at, lock_at, dim_at, sleep_at};
+	double marks[] = {saver_at, lock_at, low_at, dim_at, sleep_at};
 	if (idle_counter) {
 		/* Told, not asking: an alarm at the next mark, and one for someone coming back
 		 * while it matters. Only the dimming itself (2 s), a retry and, without
 		 * inotify, the settings file are looked at by the clock. */
 		double mark = NEVER;
+		bool past = false;      /* (one of them is over: it's to be set again when someone's back) */
 		for (unsigned i = 0; i < sizeof marks / sizeof *marks; i++)
 			if (marks[i] < NEVER && marks[i] > idle)
 				mark = fmin(mark, marks[i]);
+			else if (marks[i] < NEVER)
+				past = true;
 		alarm_set(&mark_alarm, mark < NEVER ? mark * 1000 : -1, XSyncPositiveComparison);
-		alarm_set(&back_alarm, dimmed || asleep || shown ? fmax(idle * 1000 - 50, 1) : -1, XSyncNegativeComparison);
+		alarm_set(&back_alarm, past || dimmed || asleep || shown ? fmax(idle * 1000 - 50, 1) : -1, XSyncNegativeComparison);
 		XFlush(dpy);
 		double wait = watch_fd >= 0 ? 3600 : 5;
 		if (dimmed && t - dim_started < DIM_FADE + .2)
@@ -358,7 +401,7 @@ void idle_timers(double t, double *next)
 			wait = fmin(wait, marks[i] - idle);
 	if (dimmed)
 		wait = fmin(wait, .1);  /* back during the dim: brighten at once */
-	else if (asleep && !shown)
+	else if (light_lowered() || (asleep && !shown))
 		wait = fmin(wait, 1);
 	idle_next = t + fmax(wait, .05);
 	at(next, idle_next);

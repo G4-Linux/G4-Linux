@@ -21,8 +21,12 @@
 #include <libsoup/soup.h>
 #include <string.h>
 #include "reader.h"
+#include "standstill.h"
+#define G4_PAGES_FOUND(pid) page_found(pid)
+static void page_found(int pid);
 #include "g4pages.h"
 #include <glib/gstdio.h>
+#include <glib-unix.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -65,11 +69,113 @@ static char *START_PAGE;   /* the person's own start page, or ours */
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
 static void update_chrome(Browser *b);
+static gboolean on_page_prints(WebKitWebView *v, WebKitPrintOperation *op, Browser *b);
 
 static WebKitWebView *current_view(Browser *b)
 {
 	int n = gtk_notebook_get_current_page(b->tabs);
 	return n < 0 ? NULL : WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, n));
+}
+
+#include "tabsleep.h"
+
+/* ---- Which process a tab has ----
+ *
+ * WebKit doesn't tell. But it numbers them as it starts them, and the number is the first word after the program's
+ * name: so the first tab whose process isn't known has the lowest number that isn't given away. They're only matched
+ * when there are as many of the one as of the other. It's for one thing alone: the page somebody writes in is to be
+ * the last that's ended for want of memory (standstill.h). A tab whose process stays unknown is ended like any other. */
+static GPtrArray *starting;     /* the tabs, in the order their processes were started; NULL: some other's */
+static GArray *found;           /* struct { pid, number } of those no tab has yet */
+static GHashTable *seen_pages;  /* pid: number */
+typedef struct { int pid, number; } Found;
+
+static void written_in(WebKitWebView *v, gboolean yes)
+{
+	Rest *r = rest_of(v);
+	r->written = yes;
+	if (yes && r->pid)
+		standstill_written(r->pid);
+	else if (!yes && r->pid && atomic_load(&standstill.written) == r->pid)
+		standstill_written(0);
+}
+
+static gboolean page_started(gpointer unused)
+{
+	(void)unused;
+	static double last;
+	WebKitWebView *one = NULL;
+	int n = 0;
+	if (tabs_now() - last > 90) {   /* (one that ended before it was seen would keep the two apart for ever) */
+		g_ptr_array_set_size(starting, 0);
+		g_array_set_size(found, 0);
+	}
+	last = tabs_now();
+	for (GList *l = views; l; l = l->next) {
+		Rest *r = rest_of(l->data);
+		if (!r->started && !r->shared && webkit_web_view_is_loading(l->data)) {
+			r->started = TRUE;
+			one = l->data;
+			n++;
+		}
+	}
+	g_ptr_array_add(starting, n == 1 ? one : NULL);
+	return G_SOURCE_REMOVE;
+}
+
+/* (WebKit says it before it starts one, and the tab begins to load right after it) */
+static void on_page_starts(WebKitWebContext *c, gpointer unused)
+{
+	(void)c; (void)unused;
+	g_idle_add_full(G_PRIORITY_HIGH, page_started, NULL, NULL);
+}
+
+static gint by_number(gconstpointer a, gconstpointer b) { return ((const Found *)a)->number - ((const Found *)b)->number; }
+
+static void page_found(int pid)
+{
+	standstill_page(pid);
+	g_autofree char *path = g_strdup_printf("/proc/%d/cmdline", pid), *s = NULL;
+	gsize len = 0;
+	if (!starting || !g_file_get_contents(path, &s, &len, NULL) || strlen(s) + 1 >= len)
+		return;
+	Found f = { pid, atoi(s + strlen(s) + 1) };
+	if (!f.number || GPOINTER_TO_INT(g_hash_table_lookup(seen_pages, GINT_TO_POINTER(pid))) == f.number)
+		return;
+	g_hash_table_insert(seen_pages, GINT_TO_POINTER(pid), GINT_TO_POINTER(f.number));
+	g_array_append_val(found, f);
+	if (found->len != starting->len)
+		return;
+	g_array_sort(found, by_number);
+	for (guint i = 0; i < found->len; i++) {
+		WebKitWebView *v = g_ptr_array_index(starting, i);
+		if (!v)
+			continue;
+		rest_of(v)->pid = g_array_index(found, Found, i).pid;
+		g_debug("process %d: %s", rest_of(v)->pid, webkit_web_view_get_uri(v));
+		if (rest_of(v)->written)
+			standstill_written(rest_of(v)->pid);
+	}
+	g_array_set_size(found, 0);
+	g_ptr_array_set_size(starting, 0);
+}
+
+/* The tab's process has ended (gone FALSE), or the tab is gone. */
+static void page_ended(gpointer v, Rest *r, gboolean gone)
+{
+	guint i;
+	if (g_ptr_array_find(starting, v, &i)) {
+		if (gone)
+			g_ptr_array_index(starting, i) = NULL;
+		else
+			g_ptr_array_remove_index(starting, i);
+	}
+	if (r) {
+		if (r->pid && atomic_load(&standstill.written) == r->pid)
+			standstill_written(0);
+		r->started = r->written = FALSE;
+		r->pid = 0;
+	}
 }
 
 /* ---- What the person typed: an address, or a search ---- */
@@ -413,6 +519,8 @@ static void apply_site(WebKitWebView *v, const char *uri, gboolean asked_already
 static void load_in(WebKitWebView *v, const char *uri)
 {
 	g_object_set_data(G_OBJECT(v), "first-page", NULL);   /* (this one instead) */
+	g_debug("begins to load: %s", uri);
+	tab_begins(v);
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
 }
@@ -820,6 +928,8 @@ static void tab_title(WebKitWebView *v)
 
 static void on_view_changed(WebKitWebView *v, GParamSpec *pspec, Browser *b)
 {
+	if (tab_changed(v, pspec ? g_param_spec_get_name(pspec) : NULL))
+		return;
 	/* The title comes after the page has loaded, as often as not. */
 	if (pspec && !strcmp(g_param_spec_get_name(pspec), "title")) {
 		const char *t = webkit_web_view_get_title(v);
@@ -841,6 +951,8 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
 	if (ev == WEBKIT_LOAD_STARTED)
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
+	if (ev == WEBKIT_LOAD_COMMITTED)
+		written_in(v, FALSE);
 	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
 		webkit_web_view_get_main_resource(v) : NULL;
 	if (page && ev == WEBKIT_LOAD_COMMITTED)
@@ -849,6 +961,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		look_at(v, page);   /* (if it had all come before the signal was connected) */
 	if (ev == WEBKIT_LOAD_FINISHED)
 		remember(uri, webkit_web_view_get_title(v));
+	tab_loads(v, ev);
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -862,7 +975,11 @@ static gboolean on_chrome_soon(gpointer b)
 
 static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b)
 {
-	(void)nb; (void)page; (void)n;
+	(void)nb; (void)n;
+	WebKitWebView *before = current_view(b);
+	if (before && GTK_WIDGET(before) != page && !gtk_widget_in_destruction(GTK_WIDGET(before)))
+		tab_left(before);
+	tab_shown(WEBKIT_WEB_VIEW(page));
 	if (!b->chrome_soon)
 		b->chrome_soon = g_idle_add(on_chrome_soon, b);
 }
@@ -877,8 +994,10 @@ static gboolean first_pages(gpointer data)
 	for (int i = 0; i < gtk_notebook_get_n_pages(b->tabs); i++) {
 		WebKitWebView *v = WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, i));
 		g_autofree char *uri = g_strdup(g_object_get_data(G_OBJECT(v), "first-page"));
-		if (uri)
+		if (uri && v == current_view(b))
 			load_in(v, uri);
+		else if (uri)
+			tab_waits(v);
 	}
 	return G_SOURCE_REMOVE;
 }
@@ -930,6 +1049,7 @@ static void notice(WebKitWebView *v, const char *uri, const char *title, const c
 		"<h1>%s</h1><p>%s</p>", title, colour, heading, text);
 	g_autofree char *link = g_markup_printf_escaped("<p><a href=\"%s\">Try again</a></p>", uri);
 	g_autofree char *html = g_strconcat(page, again ? link : "", NULL);
+	rest_of(v)->ours_next = TRUE;
 	webkit_web_view_load_alternate_html(v, html, uri, NULL);
 }
 
@@ -970,8 +1090,11 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
-	/* (the kernel ends the largest page when all the memory is used, and WebKit calls that a crash) */
-	gboolean memory = g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	page_ended(v, rest_of(v), FALSE);
+	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
+		return;
+	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
+	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		empty_script_cache();
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
@@ -985,6 +1108,8 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 static void on_download_finished(WebKitDownload *d, gpointer data)
 {
 	(void)data;
+	if (g_object_get_data(G_OBJECT(d), "from"))
+		rest_of(g_object_get_data(G_OBJECT(d), "from"))->downloads--;
 	if (g_object_get_data(G_OBJECT(d), "failed"))
 		return;   /* "finished" follows "failed" */
 	const char *dest = webkit_download_get_destination(d);
@@ -1031,6 +1156,11 @@ static gboolean on_decide_destination(WebKitDownload *d, const char *suggested, 
 static void on_download_started(WebKitWebContext *ctx, WebKitDownload *d, gpointer data)
 {
 	(void)ctx; (void)data;
+	WebKitWebView *from = webkit_download_get_web_view(d);
+	if (from) {
+		rest_of(from)->downloads++;
+		g_object_set_data_full(G_OBJECT(d), "from", g_object_ref(from), g_object_unref);
+	}
 	g_signal_connect(d, "decide-destination", G_CALLBACK(on_decide_destination), NULL);
 	g_signal_connect(d, "failed", G_CALLBACK(on_download_failed), NULL);
 	g_signal_connect(d, "finished", G_CALLBACK(on_download_finished), NULL);
@@ -1046,6 +1176,7 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		WebKitURIRequest *req = webkit_navigation_action_get_request(act);
 		gboolean post = !g_strcmp0(webkit_uri_request_get_http_method(req), "POST");
 		g_object_set_data_full(G_OBJECT(v), "posted", post ? g_strdup(webkit_uri_request_get_uri(req)) : NULL, g_free);
+		tab_sends_form(v, webkit_uri_request_get_uri(req), post);
 		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
 		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
 		     webkit_navigation_action_get_modifiers(act) & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))) {
@@ -1074,6 +1205,8 @@ static void on_view_gone(gpointer data, GObject *gone)
 {
 	(void)data;
 	views = g_list_remove(views, gone);
+	page_ended(gone, NULL, TRUE);
+	tab_gone(gone);
 }
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus)
@@ -1092,8 +1225,12 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 					     "website-policies", policies, NULL));
 	views = g_list_prepend(views, v);
 	g_object_weak_ref(G_OBJECT(v), on_view_gone, NULL);
-	g_object_set_data(G_OBJECT(v), "browser", b);
+	if (related) {
+		rest_of(v)->shared = rest_of(related)->shared = TRUE;
+		rest_of(v)->pid = rest_of(related)->pid;
+	}
 	set_blocking(v, TRUE);
+	g_object_set_data(G_OBJECT(v), "browser", b);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	GtkWidget *label = gtk_label_new("New tab");
@@ -1120,6 +1257,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	g_signal_connect(v, "web-process-terminated", G_CALLBACK(on_crashed), b);
 	g_signal_connect(v, "decide-policy", G_CALLBACK(on_decide_policy), b);
 	g_signal_connect(v, "context-menu", G_CALLBACK(on_context_menu), b);
+	g_signal_connect(v, "print", G_CALLBACK(on_page_prints), b);
 
 	gtk_widget_show(GTK_WIDGET(v));
 	int n = gtk_notebook_append_page(b->tabs, GTK_WIDGET(v), box);
@@ -1127,10 +1265,12 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
-	if (!related && b->drawn)
-		load_in(v, uri ? uri : START_PAGE);
-	else if (!related)
+	if (!related)
 		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(uri ? uri : START_PAGE), g_free);
+	if (!related && b->drawn && v == current_view(b))
+		load_in(v, uri ? uri : START_PAGE);
+	else if (!related && b->drawn)
+		tab_waits(v);
 	if (!uri && !related)
 		gtk_widget_grab_focus(GTK_WIDGET(b->address));
 	return v;
@@ -1274,6 +1414,31 @@ static gboolean jit_wanted(void)
 	return on;
 }
 
+static gboolean sleep_wanted(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *path = settings_path();
+	return !g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL) || !g_key_file_has_key(k, "tabs", "sleep", NULL) ||
+	       g_key_file_get_boolean(k, "tabs", "sleep", NULL);
+}
+
+static void setting(const char *group, const char *key, gboolean on)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *path = settings_path(), *dir = g_path_get_dirname(path);
+	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	g_key_file_set_boolean(k, group, key, on);
+	g_mkdir_with_parents(dir, 0700);
+	g_key_file_save_to_file(k, path, NULL);
+}
+
+static void on_sleep(GtkCheckMenuItem *item, Browser *b)
+{
+	(void)b;
+	tabs_may_sleep = gtk_check_menu_item_get_active(item);
+	setting("tabs", "sleep", tabs_may_sleep);
+}
+
 static void apply_jit(gboolean on)   /* for the web processes started from now on */
 {
 	if (on) g_unsetenv("JSC_useJIT");
@@ -1284,12 +1449,7 @@ static void on_jit(GtkCheckMenuItem *item, Browser *b)
 {
 	(void)b;
 	gboolean on = gtk_check_menu_item_get_active(item);
-	g_autoptr(GKeyFile) k = g_key_file_new();
-	g_autofree char *path = settings_path(), *dir = g_path_get_dirname(path);
-	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
-	g_key_file_set_boolean(k, "engine", "jit", on);
-	g_mkdir_with_parents(dir, 0700);
-	g_key_file_save_to_file(k, path, NULL);
+	setting("engine", "jit", on);
 	apply_jit(on);
 }
 
@@ -1362,14 +1522,17 @@ static void on_print_failed(WebKitPrintOperation *op, GError *e, Browser *b)
 	gtk_widget_destroy(d);
 }
 
-static void on_print_finished(WebKitPrintOperation *op, gpointer u) { (void)u; g_object_unref(op); }
-
-static void print_page(Browser *b)
+/* What was chosen, for the next page (WebKit prints after the dialog has gone, and says so when it's done) */
+static void on_print_finished(WebKitPrintOperation *op, gpointer u)
 {
-	WebKitWebView *v = current_view(b);
-	if (!v)
-		return;
-	WebKitPrintOperation *op = webkit_print_operation_new(v);
+	(void)u;
+	g_clear_object(&print_settings);
+	print_settings = gtk_print_settings_copy(webkit_print_operation_get_print_settings(op));
+}
+
+/* How every page is printed: from the menu, and with a button of its own */
+static void print_prepare(WebKitPrintOperation *op, WebKitWebView *v, Browser *b)
+{
 	GtkPrintSettings *s = print_settings ? gtk_print_settings_copy(print_settings) : gtk_print_settings_new();
 	const char *title = webkit_web_view_get_title(v);
 	g_autofree char *base = g_strdup(title && *title ? title : "Web Page");
@@ -1394,14 +1557,27 @@ static void print_page(Browser *b)
 	webkit_print_operation_set_print_settings(op, s);
 	g_object_unref(s);
 	g_signal_connect(op, "failed", G_CALLBACK(on_print_failed), b);
-	if (webkit_print_operation_run_dialog(op, GTK_WINDOW(b->window)) == WEBKIT_PRINT_OPERATION_RESPONSE_PRINT) {
-		g_clear_object(&print_settings);
-		print_settings = gtk_print_settings_copy(webkit_print_operation_get_print_settings(op));
-		/* (WebKit prints after the dialog has gone: the operation goes when it's done) */
-		g_signal_connect(op, "finished", G_CALLBACK(on_print_finished), NULL);
-	} else {
+	g_signal_connect(op, "finished", G_CALLBACK(on_print_finished), NULL);
+}
+
+static void print_page(Browser *b)
+{
+	WebKitWebView *v = current_view(b);
+	if (!v)
+		return;
+	WebKitPrintOperation *op = webkit_print_operation_new(v);
+	print_prepare(op, v, b);
+	if (webkit_print_operation_run_dialog(op, GTK_WINDOW(b->window)) == WEBKIT_PRINT_OPERATION_RESPONSE_PRINT)
+		g_signal_connect(op, "finished", G_CALLBACK(g_object_unref), NULL);
+	else
 		g_object_unref(op);
-	}
+}
+
+/* A page's own Print button: WebKit opens the dialog itself (FALSE), for the frame that asked, while the page waits. */
+static gboolean on_page_prints(WebKitWebView *v, WebKitPrintOperation *op, Browser *b)
+{
+	print_prepare(op, v, b);
+	return FALSE;
 }
 
 static void on_print(GtkMenuItem *i, Browser *b) { (void)i; print_page(b); }
@@ -1466,6 +1642,11 @@ static GtkWidget *build_menu(Browser *b)
 	gtk_widget_set_sensitive(jit, !jit_forced_off);
 	g_signal_connect(jit, "toggled", G_CALLBACK(on_jit), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), jit);
+	GtkWidget *rest = gtk_check_menu_item_new_with_label("Unused tabs sleep when memory is short");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(rest), tabs_may_sleep);
+	gtk_widget_set_tooltip_text(rest, "A tab you haven't looked at for a while gives its memory back, and loads again when you click it");
+	g_signal_connect(rest, "toggled", G_CALLBACK(on_sleep), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), rest);
 	GtkWidget *clear = gtk_menu_item_new_with_label("Clear history");
 	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
@@ -1545,6 +1726,9 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		}
 		}
 	}
+	if (v && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
+	    gdk_keyval_to_unicode(ev->keyval) > ' ' && gtk_window_get_focus(GTK_WINDOW(b->window)) == GTK_WIDGET(v))
+		written_in(v, TRUE);
 	if (mods == GDK_MOD1_MASK && v) {
 		if (ev->keyval == GDK_KEY_Left) { webkit_web_view_go_back(v); return TRUE; }
 		if (ev->keyval == GDK_KEY_Right) { webkit_web_view_go_forward(v); return TRUE; }
@@ -1805,6 +1989,13 @@ static WebKitSettings *copy_settings(WebKitSettings *from)
 	return to;
 }
 
+static gboolean on_standstill_asks(int fd, GIOCondition c, gpointer unused)
+{
+	(void)fd; (void)c; (void)unused;
+	standstill_answer();
+	return G_SOURCE_CONTINUE;
+}
+
 static void setup(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
@@ -1862,6 +2053,15 @@ static void setup(GApplication *app, gpointer data)
 		g_warning("no sandbox here: pages run with the browser's own permissions");
 	}
 	g4_pages_go_first(context);
+	starting = g_ptr_array_new();
+	found = g_array_new(FALSE, FALSE, sizeof(Found));
+	seen_pages = g_hash_table_new(NULL, NULL);
+	g_signal_connect(context, "initialize-web-extensions", G_CALLBACK(on_page_starts), NULL);
+	standstill_start();
+	if (standstill.ask > 0)
+		g_unix_fd_add(standstill.ask, G_IO_IN, on_standstill_asks, NULL);
+	tabs_may_sleep = sleep_wanted();
+	tabs_start();
 	g_signal_connect(context, "download-started", G_CALLBACK(on_download_started), NULL);
 
 	g_autofree char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
@@ -1917,7 +2117,9 @@ static void open_uris(GApplication *app, GFile **files, int n, const char *hint,
 	Browser *b = w ? g_object_get_data(G_OBJECT(w), "browser") : new_window(GTK_APPLICATION(app));
 	for (int i = 0; i < n; i++) {
 		g_autofree char *uri = g_file_get_uri(files[i]);
-		new_tab(b, uri, NULL, i == 0);
+		WebKitWebView *v = new_tab(b, uri, NULL, i == 0);
+		if (!i)      /* its page has the keyboard: without this a new window gives it to the toolbar */
+			gtk_widget_grab_focus(GTK_WIDGET(v));
 	}
 	gtk_window_present(GTK_WINDOW(b->window));
 }
@@ -1930,6 +2132,12 @@ int main(int argc, char **argv)
 	 * VP9's take 4.5, and AV1's 14.) */
 	g_setenv("GST_PLUGIN_FEATURE_RANK",
 		 "avdec_vp9:NONE,vp9dec:NONE,avdec_av1:NONE,av1dec:NONE,dav1ddec:NONE", FALSE);
+	/* Pages are drawn by the processor here (acceleration "never", no WebGL). The engine still set up OpenGL for
+	 * the first one, to find out which buffers the graphics card shares, and the window stood still for it. */
+	g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+	/* Pages have no way to the message bus: nothing here asks them over it, and the window stood still until each page's
+	 * own proxy to it was ready. (An owner's playerctl doesn't see a film in a page any more.) */
+	g_setenv("WEBKIT_PAGES_WITHOUT_SESSION_BUS", "1", FALSE);
 	GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_set_prgname("g4-browser");
 	g_signal_connect(app, "startup", G_CALLBACK(setup), NULL);

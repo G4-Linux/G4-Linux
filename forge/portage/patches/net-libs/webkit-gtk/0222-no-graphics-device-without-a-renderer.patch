@@ -1,0 +1,20 @@
+No graphics device looked up when no renderer shares buffers (G4 Linux).
+
+WEBKIT_DISABLE_DMABUF_RENDERER=1 says that pages are drawn by the processor alone. rendererBufferTransportMode() then
+returns at once, but the line before it still asked for the main graphics device, for which OpenGL is set up in the
+window's own process: with Mesa, and a processor that's just loading a page, seconds in which the window stands still.
+The device is only needed to share buffers with it, which can't happen then. Without the variable all is as before.
+
+
+--- a/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
++++ b/Source/WebKit/UIProcess/glib/WebProcessPoolGLib.cpp
+@@ -191,6 +191,9 @@ void WebProcessPool::platformInitializeWebProcess(const WebProcessProxy& process
+ #endif
+ 
+ #if USE(GBM)
++#if PLATFORM(GTK)
++    if (!AcceleratedBackingStore::rendererBufferTransportMode().isEmpty())
++#endif
+     parameters.drmDevice = drmMainDevice();
+ #endif
+ 

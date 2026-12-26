@@ -1,0 +1,160 @@
+A web font restyles only the elements it is for (G4 Linux).
+When a web font arrived, failed or had kept its text waiting for too long, WebKit worked out the styles of the whole page again, laid it out and
+painted it, once for each font file. Now that's done for the elements whose font can have the face in it, found by the same steps by which a font is
+chosen, with their pseudo-elements and shadow trees. If the page's own font (the root element's) is concerned, it's the whole page as before, because
+lengths anywhere may be measured in it. A face whose rule was read again meanwhile, because another sheet came, counts as the same. Elements that hold a container query are restyled with all that's in them.
+WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
+--- a/Source/WebCore/css/CSSFontSelector.cpp
++++ b/Source/WebCore/css/CSSFontSelector.cpp
+@@ -39,6 +39,7 @@
+ #include "CachedFont.h"
+ #include "CachedResourceLoader.h"
+ #include "DocumentSettingsValues.h"
++#include "ElementRareData.h"
+ #include "Font.h"
+ #include "FontCache.h"
+ #include "FontCascadeDescription.h"
+@@ -47,11 +48,21 @@
+ #include "FontSelectorClient.h"
+ #include "FrameLoader.h"
+ #include "LocalFrame.h"
++#include "LocalFrameView.h"
++#include "LocalFrameViewLayoutContext.h"
+ #include "Logging.h"
++#include "NodeRenderStyle.h"
++#include "PseudoElement.h"
++#include "RenderElement.h"
++#include "RenderStyle+GettersInlines.h"
++#include "RenderView.h"
+ #include "ResourceLoadObserver.h"
++#include "ShadowRoot.h"
+ #include "StyleProperties.h"
+ #include "StyleResolver.h"
+ #include "StyleRule.h"
++#include "StyleScope.h"
++#include "TypedElementDescendantIteratorInlines.h"
+ #include <wtf/Ref.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/text/AtomString.h>
+@@ -304,9 +315,108 @@
+         face->opportunisticallyStartFontDataURLLoading(trustedType);
+ }
+ 
+-void CSSFontSelector::fontLoaded(CSSFontFace&)
++// G4 Linux: a web font that arrives, fails or keeps the page waiting for too long is news only for the elements whose font it is part of. WebKit worked out the styles of the whole
++// page again, laid it out and painted it, once for each font file: seconds on a G4, for the one arrow that an icon font draws.
++
++// Whether a font of this description may have the face in it, by the same steps as fontRangesForFamily().
++bool CSSFontSelector::mayUseFace(const FontCascadeDescription& description, CSSFontFace& face)
++{
++    auto faceIsUsedFor = [&](const AtomString& family) {
++        RefPtr segmentedFace = m_cssFontFaceSet->fontFace(description.fontSelectionRequest(), family);
++        if (!segmentedFace)
++            return false;
++        if (face.status() == CSSFontFace::Status::Failure)
++            return true; // (Faces that have failed aren't put into a new one of these.)
++        // Another style sheet can have given its rule a new face meanwhile.
++        return segmentedFace->constituentFaces().containsIf([&](auto& constituent) {
++            return constituent.ptr() == &face || (face.cssConnection() && constituent->cssConnection() == face.cssConnection());
++        });
++    };
++    auto& standardFamily = m_fontFamilyNames.at(FamilyNamesIndex::StandardFamily);
++    for (unsigned i = 0; i < description.familyCount(); ++i) {
++        auto& family = description.familyAt(i);
++        if (family.isNull())
++            continue;
++        if (family == m_fontFamilyNames.at(FamilyNamesIndex::MathFamily) || faceIsUsedFor(family))
++            return true;
++    }
++    auto standard = resolveGenericFamily(description, standardFamily);
++    return faceIsUsedFor(standard ? *standard : standardFamily);
++}
++
++// False if it has to be the whole page. WEBKIT_RESTYLE_ALL_FOR_A_FONT=1: always.
++bool CSSFontSelector::invalidateOnlyWhatUsesFace(Document& document, CSSFontFace& face)
++{
++    static const bool disabled = !!getenv("WEBKIT_RESTYLE_ALL_FOR_A_FONT");
++    if (disabled || !document.renderView() || document.backForwardCacheState() != Document::NotInBackForwardCache || document.hasPendingFullStyleRebuild())
++        return false;
++    if (document.inStyleRecalc() || document.inRenderTreeUpdate() || document.isResolvingTreeStyle() || !document.view() || document.view()->layoutContext().isInLayout())
++        return false;
++
++    // The page's own font: lengths of any element may be measured in it.
++    RefPtr root = document.documentElement();
++    if (!root || !root->renderStyle() || mayUseFace(root->renderStyle()->fontDescription(), face))
++        return false;
++
++    HashMap<const FontCascadeFonts*, bool> known; // Few fonts, many elements.
++    auto isAffected = [&](const RenderStyle& style) {
++        auto& font = style.fontCascade();
++        if (!font.fonts())
++            return mayUseFace(font.fontDescription(), face);
++        return known.ensure(font.fonts(), [&] {
++            return mayUseFace(font.fontDescription(), face);
++        }).iterator->value;
++    };
++    auto isOrHoldsAffected = [&](const RenderStyle* style) {
++        if (!style)
++            return false;
++        if (isAffected(*style))
++            return true;
++        for (auto& pseudoStyle : style->cachedPseudoStyles().values()) {
++            if (pseudoStyle && isAffected(*pseudoStyle))
++                return true;
++        }
++        return false;
++    };
++
++    Vector<Ref<Element>> affected;
++    Function<void(ContainerNode&)> look = [&](ContainerNode& scope) {
++        for (Ref element : descendantsOfType<Element>(scope)) {
++            RefPtr before = element->beforePseudoElement();
++            RefPtr after = element->afterPseudoElement();
++            if (isOrHoldsAffected(element->existingComputedStyle()) || isOrHoldsAffected(element->renderOrDisplayContentsStyle())
++                || (before && isOrHoldsAffected(before->renderOrDisplayContentsStyle())) || (after && isOrHoldsAffected(after->renderOrDisplayContentsStyle())))
++                affected.append(element.copyRef());
++            if (RefPtr shadowRoot = element->shadowRoot())
++                look(*shadowRoot);
++        }
++    };
++    look(document);
++
++    document.styleScope().invalidateMatchedDeclarationsCache();
++    for (Ref element : affected) {
++        CheckedPtr style = element->existingComputedStyle();
++        if (style && style->containerType() != ContainerType::Normal)
++            element->invalidateStyleForSubtree(); // Its queries may be about lengths measured in its font.
++        else
++            element->invalidateStyle();
++    }
++    return true;
++}
++
++void CSSFontSelector::fontLoaded(CSSFontFace& face)
+ {
+-    dispatchInvalidationCallbacks();
++    RefPtr document = dynamicDowncast<Document>(m_context.get());
++    if (!document || !invalidateOnlyWhatUsesFace(*document, face)) {
++        dispatchInvalidationCallbacks();
++        return;
++    }
++
++    ++m_version;
++    for (auto& client : copyToVector(m_clients)) {
++        if (m_clients.contains(client) && client != static_cast<FontSelectorClient*>(document.get()))
++            client->fontsNeedUpdate(*this);
++    }
+ }
+ 
+ void CSSFontSelector::fontModified()
+--- a/Source/WebCore/css/CSSFontSelector.h
++++ b/Source/WebCore/css/CSSFontSelector.h
+@@ -105,6 +105,8 @@
+     explicit CSSFontSelector(ScriptExecutionContext&);
+ 
+     void dispatchInvalidationCallbacks();
++    bool mayUseFace(const FontCascadeDescription&, CSSFontFace&); // G4 Linux, as the next one.
++    bool invalidateOnlyWhatUsesFace(Document&, CSSFontFace&);
+ 
+     void opportunisticallyStartFontDataURLLoading(const FontCascadeDescription&, const AtomString& family) final;
+ 

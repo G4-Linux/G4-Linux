@@ -1,0 +1,20 @@
+A style element whose text is replaced sends one load event, not two (G4 Linux).
+When a script gives a style element another text, WebKit first takes the old text out and makes a sheet of nothing, and then makes the sheet of the
+new text. Each of the two sheets sent a load event. The first one came before the imports of the new sheet had loaded, and a page that waits for a
+load event took it for the one it was waiting for. The standard has one event for one change. Now the event of the emptied sheet is dropped if it's
+still waiting when the new text arrives. A script that adds to the text in two steps still gets two events.
+
+
+--- a/Source/WebCore/html/HTMLStyleElement.cpp
++++ b/Source/WebCore/html/HTMLStyleElement.cpp
+@@ -153,6 +153,10 @@ void HTMLStyleElement::removedFromAncestor(RemovalType removalType, ContainerNod
+ void HTMLStyleElement::childrenChanged(const ChildChange& change)
+ {
+     HTMLElement::childrenChanged(change);
++    // Replacing the whole text arrives here twice: once without any text, and once with the new one. That's one change to a page, so the load event of the
++    // emptied sheet isn't sent if it still waits: the page would take it for that of the new sheet, whose imports may not be there yet.
++    if (change.type == ChildChange::Type::AllChildrenReplaced)
++        styleLoadEventSenderSingleton().cancelEvent(*this);
+     m_styleSheetOwner.childrenChanged(*this);
+ }
+ 

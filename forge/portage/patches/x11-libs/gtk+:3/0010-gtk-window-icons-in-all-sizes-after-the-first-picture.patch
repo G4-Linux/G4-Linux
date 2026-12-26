@@ -1,0 +1,192 @@
+G4 Linux: a window's icon in all sizes comes after its first picture (GTK 3.24.52)
+
+A window with an icon of the theme loaded it in every size there is, up to nine files and 256
+pixels, and sent them all to X before the window was there. Two are enough at first: the one for a
+title bar's 16 pixels and the one for the Dock or a switcher (up to 96), chosen as they choose it.
+All sizes together are sent as before once the window has been drawn and nothing else is waiting,
+or after two seconds if it's never drawn.
+
+An icon that the program makes itself, or one of a single size, is sent at once, as before. So is
+one that's changed later.
+
+--- a/gtk/gtkwindow.c
++++ b/gtk/gtkwindow.c
+@@ -267,6 +267,9 @@
+   guint    use_subsurface            : 1;
+ 
+   guint    in_present                : 1;
++  guint    icons_all                 : 1; /* The theme's icon is made in all its sizes */
++  guint    icons_later               : 1; /* ... will be, after the next picture at the latest */
++  guint    icons_id;
+ 
+   GdkWindowTypeHint type_hint;
+ 
+@@ -510,7 +513,8 @@
+ 
+ static void     update_themed_icon                    (GtkWindow    *window);
+ static GList   *icon_list_from_theme                  (GtkWindow    *window,
+-						       const gchar  *name);
++						       const gchar  *name,
++						       gboolean     *more);
+ static void     gtk_window_realize_icon               (GtkWindow    *window);
+ static void     gtk_window_unrealize_icon             (GtkWindow    *window);
+ static void     update_window_buttons                 (GtkWindow    *window);
+@@ -4489,9 +4493,32 @@
+   return info;
+ }
+ 
++/* The one of these sizes that's shown where there's room for WANT pixels: the smallest that isn't
++ * smaller, or else the largest. (-1 is made at 48.) */
++static gint
++icon_size_for (const gint *sizes,
++               gint        want)
++{
++  gint i, best = 0;
++
++  for (i = 1; sizes[i]; i++)
++    {
++      gint size = sizes[i] == -1 ? 48 : sizes[i];
++      gint than = sizes[best] == -1 ? 48 : sizes[best];
++
++      if (than < want ? size > than : (size >= want && size < than))
++        best = i;
++    }
++
++  return sizes[best];
++}
++
++/* @more: NULL for the icon in all its sizes. Otherwise two at most, for a title bar (16 pixels) and
++ * for a dock or a list of windows (up to 96), and whether there are more. */
+ static GList *
+ icon_list_from_theme (GtkWindow   *window,
+-		      const gchar *name)
++		      const gchar *name,
++		      gboolean    *more)
+ {
+   GList *list;
+ 
+@@ -4506,6 +4533,17 @@
+ 
+   sizes = gtk_icon_theme_get_icon_sizes (icon_theme, name);
+ 
++  if (more && sizes[0] && sizes[1])
++    {
++      gint title = icon_size_for (sizes, 16), dock = icon_size_for (sizes, 96);
++
++      *more = title == dock || sizes[2];
++      sizes[0] = title;
++      sizes[1] = title == dock ? 0 : dock;
++      if (sizes[1])
++        sizes[2] = 0;
++    }
++
+   list = NULL;
+   for (i = 0; sizes[i]; i++)
+     {
+@@ -4522,6 +4560,10 @@
+ 					 sizes[i], 0, NULL);
+       if (icon)
+ 	list = g_list_append (list, icon);
++
++      /* (There was only a larger one, which will do for both.) */
++      if (more && icon && gdk_pixbuf_get_width (icon) == sizes[i + 1])
++        break;
+     }
+ 
+   g_free (sizes);
+@@ -4529,10 +4571,26 @@
+   return list;
+ }
+ 
++/* The window has been drawn, and nothing else is waiting: now its icon in all sizes. */
++static gboolean
++gtk_window_realize_all_icons (gpointer data)
++{
++  GtkWindow *window = data;
++
++  window->priv->icons_id = 0;
++  window->priv->icons_later = FALSE;
++  window->priv->icons_all = TRUE;
++  ensure_icon_info (window)->realized = FALSE;
++  gtk_window_realize_icon (window);
++
++  return G_SOURCE_REMOVE;
++}
++
+ static void
+ gtk_window_realize_icon (GtkWindow *window)
+ {
+   GtkWindowPrivate *priv = window->priv;
++  gboolean more = FALSE, *first;
+   GtkWidget *widget;
+   GtkWindowIconInfo *info;
+   GdkWindow *gdk_window;
+@@ -4557,13 +4615,17 @@
+   info->using_default_icon = FALSE;
+   info->using_parent_icon = FALSE;
+   info->using_themed_icon = FALSE;
+-  
++
++  /* An icon of the theme, up to ten files, the largest of 256 pixels and more: before the window
++   * is there, only the two that will be shown. */
++  first = priv->icons_all ? NULL : &more;
++
+   icon_list = info->icon_list;
+ 
+   /* Look up themed icon */
+   if (icon_list == NULL && info->icon_name) 
+     {
+-      icon_list = icon_list_from_theme (window, info->icon_name);
++      icon_list = icon_list_from_theme (window, info->icon_name, first);
+       if (icon_list)
+ 	info->using_themed_icon = TRUE;
+     }
+@@ -4587,13 +4649,22 @@
+   /* Look up themed icon */
+   if (icon_list == NULL && default_icon_name) 
+     {
+-      icon_list = icon_list_from_theme (window, default_icon_name);
++      icon_list = icon_list_from_theme (window, default_icon_name, first);
+       info->using_default_icon = TRUE;
+       info->using_themed_icon = TRUE;
+     }
+ 
+   info->realized = TRUE;
+ 
++  /* (The others come after the first picture, or in two seconds if there's none: a window that
++   * starts out as an icon.) */
++  if (more && !priv->icons_id)
++    {
++      priv->icons_later = TRUE;
++      priv->icons_id = gdk_threads_add_timeout_full (G_PRIORITY_LOW, 2000, gtk_window_realize_all_icons, window, NULL);
++      g_source_set_name_by_id (priv->icons_id, "[gtk+] gtk_window_realize_all_icons");
++    }
++
+   gdk_window_set_icon_list (gdk_window, icon_list);
+   if (GTK_IS_HEADER_BAR (priv->title_box))
+     _gtk_header_bar_update_window_icon (GTK_HEADER_BAR (priv->title_box), window);
+@@ -4677,6 +4748,9 @@
+ {
+   GtkWindowIconInfo *info;
+ 
++  window->priv->icons_later = FALSE;
++  g_clear_handle_id (&window->priv->icons_id, g_source_remove);
++
+   info = get_icon_info (window);
+ 
+   if (info == NULL)
+@@ -10526,6 +10600,14 @@
+   if (GTK_WIDGET_CLASS (gtk_window_parent_class)->draw)
+     ret = GTK_WIDGET_CLASS (gtk_window_parent_class)->draw (widget, cr);
+ 
++  if (priv->icons_later)
++    {
++      priv->icons_later = FALSE;
++      g_source_remove (priv->icons_id);
++      priv->icons_id = gdk_threads_add_idle_full (G_PRIORITY_LOW, gtk_window_realize_all_icons, widget, NULL);
++      g_source_set_name_by_id (priv->icons_id, "[gtk+] gtk_window_realize_all_icons");
++    }
++
+   return ret;
+ }
+ 

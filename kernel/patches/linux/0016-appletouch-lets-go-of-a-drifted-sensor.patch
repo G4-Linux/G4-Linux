@@ -1,0 +1,59 @@
+G4 Linux: appletouch lets go of a sensor that drifted under a finger.
+
+The pads of the PowerBooks and iBooks of 2005 (Geyser 1 and 2) send each sensor's value,
+and the driver adds up its changes. It starts from nothing again whenever neither axis
+shows a finger, which takes care of drift while the pad is unused. But a sensor whose
+value at rest rises by the threshold (5 of 255) while a finger lies on the pad still
+stands above it when the finger is gone. That axis then goes on showing a finger, the sums
+are never cleared, and it stays so until the sensor falls again: every finger after that
+counts as two, so a stroke scrolls and the pointer stands still, for minutes or longer.
+Documentation/input/devices/appletouch.rst says how much these pads drift with heat.
+
+A finger always shows on both axes. When only one has shown one for 20 samples in a row
+(about 0.15 seconds), take it for a drifted sensor and start from nothing.
+
+This doesn't help when a sensor on each axis drifted under the same finger: that looks
+like a finger that lies there.
+--- a/drivers/input/mouse/appletouch.c
++++ b/drivers/input/mouse/appletouch.c
+@@ -175,6 +175,12 @@
+  */
+ #define ATP_SCALE	12
+ 
++/*
++ * A finger shows on both axes. After so many samples with one on a single axis
++ * (about 0.15 s), that is a sensor whose value at rest has moved.
++ */
++#define ATP_ONE_AXIS_SAMPLES	20
++
+ /* Geyser initialization constants */
+ #define ATP_GEYSER_MODE_READ_REQUEST_ID		1
+ #define ATP_GEYSER_MODE_WRITE_REQUEST_ID	9
+@@ -219,6 +225,7 @@
+ 	int			smooth[ATP_SMOOTHSIZE];
+ 	int			smooth_tmp[ATP_SMOOTHSIZE];
+ 	int			idlecount;	/* number of empty packets */
++	int			one_axis;	/* samples with a finger on one axis */
+ 	struct work_struct	work;
+ };
+ 
+@@ -606,6 +613,19 @@
+ 			      dev->info->yfact, &y_z, &y_f);
+ 	key = dev->data[dev->info->datalen - 1] & ATP_STATUS_BUTTON;
+ 
++	/*
++	 * These pads drift, with heat above all. A sensor that moves up by the
++	 * threshold while a finger lies there still counts as a finger when that
++	 * is gone, and as the accumulator is only reset once neither axis shows
++	 * one, it would stay for good: the next finger would then be two.
++	 */
++	if (!x == !y) {
++		dev->one_axis = 0;
++	} else if (++dev->one_axis >= ATP_ONE_AXIS_SAMPLES) {
++		dev->one_axis = 0;
++		x = y = x_f = y_f = 0;
++	}
++
+ 	fingers = max(x_f, y_f);
+ 
+ 	if (x && y && fingers == dev->fingers_old) {

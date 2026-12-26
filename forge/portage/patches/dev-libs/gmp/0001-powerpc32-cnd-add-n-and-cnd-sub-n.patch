@@ -1,0 +1,123 @@
+GMP, for the PowerPC G4: mpn_cnd_add_n and mpn_cnd_sub_n in assembler
+
+An addition (or a subtraction) under a condition that nobody may learn from the time it takes: nettle's
+elliptic curves do several after each multiplication, to bring the number back below the prime.  GMP has it
+in assembler for the 64-bit PowerPC and in C for the 32-bit one, and there every carry is found by two
+compares, which the compiler turns into carry instructions that wait for each other: 16 cycles a limb on a
+PowerBook6,2 for 8 limbs, 8 with this file, which has one carry instruction a limb.
+
+It's the 64-bit version's way, with 32-bit loads and stores.  As there, no branch, no address and no number
+of rounds depends on the condition or on the numbers.
+
+GMP's configure takes the file because it's there; without this patch, or built with --disable-assembly,
+GMP has its C code again.
+
+--- /dev/null
++++ b/mpn/powerpc32/cnd_aors_n.asm
+@@ -0,0 +1,106 @@
++dnl  PowerPC-32 mpn_cnd_add_n, mpn_cnd_sub_n.
++
++dnl  Written for G4 Linux after GMP's PowerPC-64 version (mpn/powerpc64/mode64/
++dnl  cnd_aors_n.asm, Copyright 1999-2001, 2003-2005, 2007, 2011, 2012 Free
++dnl  Software Foundation, Inc.), under the same licences.
++
++dnl  This file is part of the GNU MP Library.
++dnl
++dnl  The GNU MP Library is free software; you can redistribute it and/or modify
++dnl  it under the terms of either:
++dnl
++dnl    * the GNU Lesser General Public License as published by the Free
++dnl      Software Foundation; either version 3 of the License, or (at your
++dnl      option) any later version.
++dnl
++dnl  or
++dnl
++dnl    * the GNU General Public License as published by the Free Software
++dnl      Foundation; either version 2 of the License, or (at your option) any
++dnl      later version.
++dnl
++dnl  or both in parallel, as here.
++dnl
++dnl  The GNU MP Library is distributed in the hope that it will be useful, but
++dnl  WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
++dnl  or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++dnl  for more details.
++dnl
++dnl  You should have received copies of the GNU General Public License and the
++dnl  GNU Lesser General Public License along with the GNU MP Library.  If not,
++dnl  see https://www.gnu.org/licenses/.
++
++include(`../config.m4')
++
++C                   cycles/limb
++C 744x,745x (G4+):       5.5
++
++C The generic C code finds each carry with two compares, which GCC makes into
++C carry instructions too; on a 744x those wait for each other, three cycles
++C apiece.  Here there is one carry instruction a limb.  Nothing depends on
++C cnd or on the limbs but the values: no branch, no address.
++
++C INPUT PARAMETERS
++define(`cnd',	`r3')
++define(`rp',	`r4')
++define(`up',	`r5')
++define(`vp',	`r6')
++define(`n',	`r7')
++
++ifdef(`OPERATION_cnd_add_n',`
++  define(ADDSUBC,	adde)
++  define(func,		mpn_cnd_add_n)
++  define(GENRVAL,	`addi	r3, r3, 1')
++  define(CLRCB,		`addic	r0, r0, 0')
++')
++ifdef(`OPERATION_cnd_sub_n',`
++  define(ADDSUBC,	subfe)
++  define(func,		mpn_cnd_sub_n)
++  define(GENRVAL,	`neg	r3, r3')
++  define(CLRCB,		`addic	r0, r1, -1')
++')
++
++MULFUNC_PROLOGUE(mpn_cnd_add_n mpn_cnd_sub_n)
++
++ASM_START()
++PROLOGUE(func)
++	subfic	cnd, cnd, 0	C carry set iff cnd = 0
++	subfe	cnd, cnd, cnd	C cnd = 0 if cnd was 0, else all ones
++	andi.	r0, n, 1
++	srwi	n, n, 1
++	CLRCB			C no carry, or no borrow
++	beq	cr0, L(even)
++
++	lwz	r8, 0(up)
++	lwz	r9, 0(vp)
++	addi	up, up, 4
++	addi	vp, vp, 4
++	and	r9, r9, cnd
++	ADDSUBC	r8, r9, r8
++	stw	r8, 0(rp)
++	addi	rp, rp, 4
++
++L(even):
++	cmpwi	cr0, n, 0
++	beq	cr0, L(ret)
++	mtctr	n
++
++L(top):	lwz	r8, 0(up)
++	lwz	r9, 0(vp)
++	lwz	r10, 4(up)
++	lwz	r11, 4(vp)
++	and	r9, r9, cnd
++	and	r11, r11, cnd
++	addi	up, up, 8
++	addi	vp, vp, 8
++	ADDSUBC	r8, r9, r8
++	ADDSUBC	r10, r11, r10
++	stw	r8, 0(rp)
++	stw	r10, 4(rp)
++	addi	rp, rp, 8
++	bdnz	L(top)
++
++L(ret):	subfe	r3, r0, r0	C carry - 1
++	GENRVAL
++	blr
++EPILOGUE()

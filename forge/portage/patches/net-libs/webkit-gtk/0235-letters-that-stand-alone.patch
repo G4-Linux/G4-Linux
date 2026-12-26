@@ -1,0 +1,124 @@
+Letters that stand alone don't go through ICU (G4 Linux).
+
+Where a text is split by font, ICU was asked for every letter where its cluster ends, whether it's normalized, and what kind of emoji it
+is. For Latin and Cyrillic letters, dashes, quotation marks, kana and ideographs the answer is always the same as long as another of them
+follows: a cluster of its own, unchanged, no emoji. ICU's iterator is only made when a text has something else.
+
+WEBKIT_ASK_ICU_FOR_CLUSTERS=1 turns it off.
+
+--- a/Source/WebCore/platform/graphics/ComplexTextController.cpp
++++ b/Source/WebCore/platform/graphics/ComplexTextController.cpp
+@@ -31,6 +31,7 @@
+ #include "GlyphBuffer.h"
+ #include "RenderBlock.h"
+ #include "RenderText.h"
++#include "SimpleClusters.h"
+ #include "TextRun.h"
+ #include <algorithm>
+ #include <unicode/ubrk.h>
+@@ -383,10 +384,22 @@
+     RefPtr<const Font> smallSynthesizedFont;
+     RefPtr<const Font> halfWidthFont;
+ 
+-    CachedTextBreakIterator graphemeClusterIterator(m_run->text(), { }, TextBreakIterator::CharacterMode { }, m_fontCascade->fontDescription().computedLocale());
++    // Most letters are a cluster of their own; ICU's iterator is only made when there's one that needn't be.
++    std::optional<CachedTextBreakIterator> graphemeClusterIterator;
++    auto advanceByCluster = [&](unsigned& index, char32_t& baseCharacter) {
++        char16_t character = baseOfString[index];
++        if (isClusterOfItsOwn(character) && (index + 1 == m_end || isClusterOfItsOwn(baseOfString[index + 1]))) [[likely]] {
++            baseCharacter = character;
++            ++index;
++            return;
++        }
++        if (!graphemeClusterIterator)
++            graphemeClusterIterator.emplace(m_run->text(), std::span<const char16_t> { }, TextBreakIterator::CharacterMode { }, m_fontCascade->fontDescription().computedLocale());
++        advanceByCombiningCharacterSequence(*graphemeClusterIterator, index, baseCharacter);
++    };
+ 
+     char32_t baseCharacter;
+-    advanceByCombiningCharacterSequence(graphemeClusterIterator, currentIndex, baseCharacter);
++    advanceByCluster(currentIndex, baseCharacter);
+ 
+     // We don't perform font fallback on the capitalized characters when small caps is synthesized.
+     // We may want to change this code to do so in the future; if we do, then the logic in initiateFontLoadingByAccessingGlyphDataIfApplicable()
+@@ -420,7 +433,7 @@
+         auto previousIndex = currentIndex;
+         halfWidthFont = nullptr;
+ 
+-        advanceByCombiningCharacterSequence(graphemeClusterIterator, currentIndex, baseCharacter);
++        advanceByCluster(currentIndex, baseCharacter);
+ 
+         if (synthesizedFont) {
+             if (auto capitalizedBase = capitalized(baseCharacter)) {
+--- a/Source/WebCore/platform/graphics/SimpleClusters.h
++++ b/Source/WebCore/platform/graphics/SimpleClusters.h
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (C) 2026 G4 Linux
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <cstdlib>
++#include <unicode/utypes.h>
++
++namespace WebCore {
++
++// Characters that are a cluster of their own whenever another of them follows, that normalization (NFC) leaves alone, and that nobody
++// would show as an emoji without being asked: Latin letters with and without accents, Cyrillic ones, dashes, quotation marks and dots,
++// kana and ideographs. Everything else takes the way over ICU. WEBKIT_ASK_ICU_FOR_CLUSTERS=1: they do too.
++inline bool isClusterOfItsOwn(char16_t c)
++{
++    static const bool ask = getenv("WEBKIT_ASK_ICU_FOR_CLUSTERS");
++    if (ask) [[unlikely]]
++        return false;
++    if (c < 0x300)
++        return c >= 0x20 && !(c >= 0x7F && c < 0xA0) && c != 0xAD;
++    return (c >= 0x400 && c <= 0x481) || (c >= 0x2010 && c <= 0x2027) || (c >= 0x3041 && c <= 0x3096) || (c >= 0x30A1 && c <= 0x30FA) || (c >= 0x4E00 && c <= 0x9FFF);
++}
++
++} // namespace WebCore
+--- a/Source/WebCore/platform/graphics/cairo/FontCairoHarfbuzzNG.cpp
++++ b/Source/WebCore/platform/graphics/cairo/FontCairoHarfbuzzNG.cpp
+@@ -30,6 +30,7 @@
+ #if USE(CAIRO)
+ 
+ #include "FontCache.h"
++#include "SimpleClusters.h"
+ #include "SurrogatePairAwareTextIterator.h"
+ #include <wtf/text/CharacterProperties.h>
+ 
+@@ -95,6 +96,12 @@
+ 
+ RefPtr<const Font> FontCascade::fontForCombiningCharacterSequence(StringView stringView) const
+ {
++    // Most often it's one letter, which normalizing doesn't change and which is no emoji.
++    if (stringView.length() == 1 && isClusterOfItsOwn(stringView[0])) {
++        if (RefPtr font = glyphDataForCharacter(stringView[0], false, NormalVariant).font.get())
++            return font;
++    }
++
+     auto normalizedString = normalizedNFC(stringView);
+ 
+     // Code below relies on normalizedNFC never narrowing a 16-bit input string into an 8-bit output string.

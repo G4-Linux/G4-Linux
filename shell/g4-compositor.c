@@ -4445,6 +4445,36 @@ static void on_term(int s)
 	_exit(0);
 }
 
+/* Until the wallpaper is there (Esetroot's convention), ten seconds at most. At a login it comes a moment after this
+ * program: a screen taken over sooner would be plain blue till then, in place of the picture still on it. */
+static int after_wallpaper;
+static void await_wallpaper(Display *d)
+{
+	Window r = DefaultRootWindow(d);
+	Atom want = XInternAtom(d, "_XROOTPMAP_ID", False);
+	double end = now() + 10;
+	XSelectInput(d, r, PropertyChangeMask);
+	for (;;) {
+		Atom type; int fmt; unsigned long n = 0, after; unsigned char *data = NULL;
+		int there = XGetWindowProperty(d, r, want, 0, 1, False, XA_PIXMAP, &type, &fmt, &n, &after, &data) == Success && data && n;
+		if (data) XFree(data);
+		if (there) return;
+		for (int said = 0; !said;) {
+			while (!said && XPending(d)) {
+				XEvent e;
+				XNextEvent(d, &e);
+				said = e.type == PropertyNotify && e.xproperty.atom == want;
+			}
+			double left = end - now();
+			if (left <= 0) return;
+			if (said) break;
+			fd_set f; FD_ZERO(&f); FD_SET(ConnectionNumber(d), &f);
+			struct timeval t = {(long)left, (long)((left - (long)left) * 1e6)};
+			select(ConnectionNumber(d) + 1, &f, NULL, NULL, &t);
+		}
+	}
+}
+
 /* Before anything here touches OpenGL. Returns only if the desktop is to be drawn. */
 static void ready(void)
 {
@@ -4458,6 +4488,7 @@ static void ready(void)
 	if (!d) die("no display");
 	snprintf(now_, sizeof now_, "_NET_WM_CM_S%d", DefaultScreen(d));
 	int taken = XGetSelectionOwner(d, XInternAtom(d, now_, False)) != None;
+	if (!taken && after_wallpaper) await_wallpaper(d);
 	XCloseDisplay(d);
 	if (taken) die("another compositor is running");
 	snprintf(now_, sizeof now_, "%016llx", (unsigned long long)stack_now());
@@ -4643,6 +4674,7 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--debug")) debug = 1;
 		if (!strcmp(argv[i], "--try")) asked = 1;        /* (turned on by hand) */
+		if (!strcmp(argv[i], "--after-wallpaper")) after_wallpaper = 1;      /* (a session starting) */
 		if (!strcmp(argv[i], "--check")) check = 1;      /* (the test picture alone, and what it says) */
 	}
 	if (check) {

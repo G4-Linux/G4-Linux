@@ -1,0 +1,412 @@
+Typing repaints a line from the change on, not the whole line (G4 Linux).
+
+When a line of text was laid out anew, the whole width of its block was painted again, for every letter typed: the part before the
+change, which looks as before, and what lies to the right of the text. Now it's painted from the first word that's different, with
+the room a letter can reach over its neighbour. A line that is as it was isn't painted at all. It stays the whole line where that
+can't be known: with text from right to left, with another line height or place, with decorations, shadows or anything but text on
+the line, and where the lines' place depends on the block's height.
+
+WEBKIT_REPAINT_WHOLE_LINES=1 turns it off.
+
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContentBuilder.cpp
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContentBuilder.cpp
+@@ -35,6 +35,7 @@
+ #include "RenderBoxInlines.h"
+ #include "RenderStyle+GettersInlines.h"
+ #include "StringTruncator.h"
++#include "TextUtil.h"
+ 
+ namespace WebCore {
+ namespace LayoutIntegration {
+@@ -97,10 +98,11 @@
+ {
+ }
+ 
+-FloatRect InlineContentBuilder::build(std::unique_ptr<Layout::InlineLayoutResult>&& layoutResult, InlineContent& inlineContent, const Layout::InlineDamage* lineDamage) const
++std::pair<FloatRect, InlineContentBuilder::HasSides> InlineContentBuilder::build(std::unique_ptr<Layout::InlineLayoutResult>&& layoutResult, InlineContent& inlineContent, const Layout::InlineDamage* lineDamage, LeaveOutWhatStayed leaveOutWhatStayed) const
+ {
+     inlineContent.releaseCaches();
+     auto damageRect = FloatRect { };
++    auto hasSides = HasSides::No;
+ 
+     if (!layoutResult || layoutResult->range == Layout::InlineLayoutResult::Range::Full) {
+         for (auto& line : inlineContent.displayContent().lines)
+@@ -116,10 +118,10 @@
+         for (auto& line : inlineContent.displayContent().lines)
+             damageRect.unite(line.inkOverflow());
+     } else
+-        damageRect = handlePartialDisplayContentUpdate(WTF::move(*layoutResult), inlineContent, lineDamage);
++        std::tie(damageRect, hasSides) = handlePartialDisplayContentUpdate(WTF::move(*layoutResult), inlineContent, lineDamage, leaveOutWhatStayed);
+ 
+     computeIsFirstIsLastBoxAndBidiReorderingForInlineContent(inlineContent.displayContent().boxes);
+-    return damageRect;
++    return { damageRect, hasSides };
+ }
+ 
+ void InlineContentBuilder::updateLineOverflow(InlineContent& inlineContent) const
+@@ -285,7 +287,181 @@
+     boxes[lastRootInlineBoxIndex].setIsLastForLayoutBox();
+ }
+ 
+-FloatRect InlineContentBuilder::handlePartialDisplayContentUpdate(Layout::InlineLayoutResult&& layoutResult, InlineContent& inlineContent, const Layout::InlineDamage* lineDamage) const
++// WEBKIT_REPAINT_WHOLE_LINES=1 turns leaving out off.
++static bool repaintsWholeLines()
++{
++    static const bool wholeLines = [] {
++        const char* value = getenv("WEBKIT_REPAINT_WHOLE_LINES");
++        return value && *value && *value != '0';
++    }();
++    return wholeLines;
++}
++
++// The boxes of one line, which stand beside each other.
++static std::span<const InlineDisplay::Box> boxesOfNextLine(const InlineDisplay::Boxes& boxes, size_t& index)
++{
++    auto first = index;
++    while (index < boxes.size() && boxes[index].lineIndex() == boxes[first].lineIndex())
++        ++index;
++    return boxes.span().subspan(first, index - first);
++}
++
++static bool isAsItWas(const InlineDisplay::Box& before, const InlineDisplay::Box& after)
++{
++    if (&before.layoutBox() != &after.layoutBox()
++        || before.isText() != after.isText()
++        || before.isSoftLineBreak() != after.isSoftLineBreak()
++        || before.isInlineBox() != after.isInlineBox()
++        || before.isEllipsis() || after.isEllipsis()
++        || before.isBlockLevelBox() || after.isBlockLevelBox()
++        || before.isGenericInlineLevelBox() || after.isGenericInlineLevelBox()
++        || before.bidiLevel() != after.bidiLevel()
++        || before.isFirstFormattedLine() != after.isFirstFormattedLine()
++        || before.hasContent() != after.hasContent()
++        || before.isFullyTruncated() || after.isFullyTruncated()
++        || before.visualRectIgnoringBlockDirection() != after.visualRectIgnoringBlockDirection()
++        || before.inkOverflow() != after.inkOverflow()
++        || before.expansion().horizontalExpansion != after.expansion().horizontalExpansion)
++        return false;
++    if (after.isNonRootInlineBox()) {
++        // Its background and its edges can depend on its parts on other lines.
++        auto* renderer = after.layoutBox().rendererForIntegration();
++        return renderer && !renderer->hasVisibleBoxDecorations() && !after.style().hasOutline();
++    }
++    if (!after.isTextOrSoftLineBreak())
++        return true;
++    auto& textBefore = before.text();
++    auto& textAfter = after.text();
++    return textBefore.hasHyphen() == textAfter.hasHyphen()
++        && !textBefore.partiallyVisibleContentLength() && !textAfter.partiallyVisibleContentLength()
++        && textBefore.isInsideShapingBoundary() == textAfter.isInsideShapingBoundary()
++        && textBefore.isAtShapingBoundaryStart() == textAfter.isAtShapingBoundaryStart()
++        && textBefore.isAtShapingBoundaryEnd() == textAfter.isAtShapingBoundaryEnd()
++        && textBefore.renderedContent() == textAfter.renderedContent();
++}
++
++static bool isAsItWas(const InlineDisplay::Line& before, std::span<const InlineDisplay::Box> boxesBefore, const InlineDisplay::Line& after, std::span<const InlineDisplay::Box> boxesAfter)
++{
++    if (before.hasEllipsis() || after.hasEllipsis()
++        || before.isFullyTruncatedInBlockDirection() || after.isFullyTruncatedInBlockDirection()
++        || before.lineBoxRect() != after.lineBoxRect()
++        || before.baseline() != after.baseline()
++        || before.contentLogicalLeft() != after.contentLogicalLeft()
++        || before.contentLogicalWidth() != after.contentLogicalWidth()
++        || boxesBefore.size() != boxesAfter.size())
++        return false;
++    for (size_t i = 0; i < boxesAfter.size(); ++i) {
++        if (!isAsItWas(boxesBefore[i], boxesAfter[i]))
++            return false;
++    }
++    return true;
++}
++
++std::optional<float> InlineContentBuilder::leftOfChangeOnLine(std::span<const InlineDisplay::Box> before, std::span<const InlineDisplay::Box> after) const
++{
++    // Only for the plain case: text of the block itself, from left to right, with nothing on it that reaches far to the left, and no line along
++    // it either: where its dots and dashes are hangs on its length.
++    auto isPlain = [](auto& style) {
++        return style.writingMode().isHorizontal() && style.isLeftToRightDirection() && !style.hasTextShadow() && !style.hasPositiveStrokeWidth() && style.textEmphasisStyle().isNone() && style.textDecorationLineInEffect().isNone()
++            && style.fontCascade().letterSpacing() >= 0 && style.fontCascade().wordSpacing() >= 0;
++    };
++    if (!isPlain(m_blockFlow.style()) || !isPlain(m_blockFlow.firstLineStyle()) || m_blockFlow.isRenderSVGBlock())
++        return { };
++    // The background of ::first-line is as long as the line's content, and so is the picture in it.
++    if (&m_blockFlow.firstLineStyle() != &m_blockFlow.style() && m_blockFlow.firstLineStyle().hasBackground())
++        return { };
++    for (auto boxes : { before, after }) {
++        for (auto& box : boxes) {
++            if (box.isRootInlineBox())
++                continue;
++            if (!box.isTextOrSoftLineBreak() && !box.isLineBreakBox())
++                return { };
++            if ((box.bidiLevel() && box.bidiLevel() != UBIDI_DEFAULT_LTR) || box.isFullyTruncated() || box.expansion().horizontalExpansion)
++                return { };
++        }
++    }
++    if (before.empty() || after.empty() || !before[0].isRootInlineBox() || !after[0].isRootInlineBox()
++        || before[0].left() != after[0].left() || before[0].top() != after[0].top() || before[0].bottom() != after[0].bottom())
++        return { };
++
++    size_t i = 1;
++    while (i < before.size() && i < after.size() && isAsItWas(before[i], after[i]))
++        ++i;
++    if (i == before.size() && i == after.size())
++        return { };
++    if (i == before.size())
++        return after[i].left();
++    if (i == after.size())
++        return before[i].left();
++
++    auto left = std::min(before[i].left(), after[i].left());
++    if (!before[i].isText() || !after[i].isText() || &before[i].layoutBox() != &after[i].layoutBox()
++        || before[i].left() != after[i].left() || before[i].top() != after[i].top() || before[i].bottom() != after[i].bottom()
++        || before[i].isWordSeparator() != after[i].isWordSeparator())
++        return left;
++    auto& textBefore = before[i].text();
++    auto& textAfter = after[i].text();
++    if (textBefore.hasHyphen() || textAfter.hasHyphen() || textBefore.renderedContent() != textBefore.originalContent() || textAfter.renderedContent() != textAfter.originalContent())
++        return left;
++
++    // Letters are shaped with their neighbours. So it's not the first other letter that counts, but the word before the one it's in.
++    auto contentBefore = textBefore.originalContent();
++    auto contentAfter = textAfter.originalContent();
++    unsigned same = 0;
++    unsigned shorter = std::min(contentBefore.length(), contentAfter.length());
++    while (same < shorter && contentBefore[same] == contentAfter[same])
++        ++same;
++    unsigned spaces = 0;
++    while (same) {
++        if (contentAfter[same - 1] == space && ++spaces == 2)
++            break;
++        --same;
++    }
++    if (!same)
++        return left;
++    auto& textBox = downcast<Layout::InlineTextBox>(after[i].layoutBox());
++    if (textAfter.start() + same > textBox.content().length())
++        return left;
++    return left + Layout::TextUtil::width(textBox, after[i].style().fontCascade(), textAfter.start(), textAfter.start() + same, left);
++}
++
++InlineContentBuilder::WhatStayed InlineContentBuilder::whatStayed(const InlineDisplay::Content& before, size_t firstLine, size_t lineCount, const InlineDisplay::Content& after) const
++{
++    if (after.lines.isEmpty())
++        return { };
++    Vector<std::span<const InlineDisplay::Box>, 8> boxesBefore;
++    Vector<std::span<const InlineDisplay::Box>, 8> boxesAfter;
++    size_t index = before.lines[firstLine].firstBoxIndex();
++    for (size_t i = 0; i < lineCount && index < before.boxes.size(); ++i)
++        boxesBefore.append(boxesOfNextLine(before.boxes, index));
++    index = 0;
++    while (index < after.boxes.size())
++        boxesAfter.append(boxesOfNextLine(after.boxes, index));
++    if (boxesBefore.size() != lineCount || boxesAfter.size() != after.lines.size())
++        return { };
++
++    WhatStayed stayed;
++    size_t shorter = std::min(lineCount, after.lines.size());
++    while (stayed.leadingLines < shorter && isAsItWas(before.lines[firstLine + stayed.leadingLines], boxesBefore[stayed.leadingLines], after.lines[stayed.leadingLines], boxesAfter[stayed.leadingLines]))
++        ++stayed.leadingLines;
++    while (stayed.trailingLines < shorter - stayed.leadingLines) {
++        size_t lineBefore = lineCount - 1 - stayed.trailingLines;
++        size_t lineAfter = after.lines.size() - 1 - stayed.trailingLines;
++        if (!isAsItWas(before.lines[firstLine + lineBefore], boxesBefore[lineBefore], after.lines[lineAfter], boxesAfter[lineAfter]))
++            break;
++        ++stayed.trailingLines;
++    }
++
++    if (lineCount == after.lines.size() && lineCount - stayed.leadingLines - stayed.trailingLines == 1) {
++        auto& lineBefore = before.lines[firstLine + stayed.leadingLines];
++        auto& lineAfter = after.lines[stayed.leadingLines];
++        if (!lineBefore.hasEllipsis() && !lineAfter.hasEllipsis() && lineBefore.lineBoxRect() == lineAfter.lineBoxRect() && lineBefore.baseline() == lineAfter.baseline())
++            stayed.leftOfChange = leftOfChangeOnLine(boxesBefore[stayed.leadingLines], boxesAfter[stayed.leadingLines]);
++    }
++    return stayed;
++}
++
++std::pair<FloatRect, InlineContentBuilder::HasSides> InlineContentBuilder::handlePartialDisplayContentUpdate(Layout::InlineLayoutResult&& layoutResult, InlineContent& inlineContent, const Layout::InlineDamage* lineDamage, LeaveOutWhatStayed leaveOutWhatStayed) const
+ {
+     auto firstDamagedLineIndex = [&]() -> std::optional<size_t> {
+         auto& displayContentFromPreviousLayout = inlineContent.displayContent();
+@@ -347,7 +523,7 @@
+         for (auto& line : inlineContent.displayContent().lines)
+             damagedRect.unite(line.inkOverflow());
+         inlineContent.displayContent().clear();
+-        return damagedRect;
++        return { damagedRect, HasSides::No };
+     }
+ 
+     auto numberOfNewLines = layoutResult.displayContent.lines.size();
+@@ -360,8 +536,13 @@
+             damagedRect.unite(lines[firstLineIndex + i].inkOverflow());
+     };
+ 
++    // G4 Linux: a line that's the same as before needn't be painted again, nor what comes before a change on its line.
++    auto stayed = WhatStayed { };
++    if (leaveOutWhatStayed == LeaveOutWhatStayed::Yes && !repaintsWholeLines())
++        stayed = whatStayed(inlineContent.displayContent(), *firstDamagedLineIndex, *numberOfDamagedLines, layoutResult.displayContent);
++
+     // Repaint the damaged content boundary.
+-    adjustDamagedRectWithLineRange(*firstDamagedLineIndex, *numberOfDamagedLines);
++    adjustDamagedRectWithLineRange(*firstDamagedLineIndex + stayed.leadingLines, *numberOfDamagedLines - stayed.leadingLines - stayed.trailingLines);
+ 
+     switch (layoutResult.range) {
+     case Layout::InlineLayoutResult::Range::FullFromDamage: {
+@@ -397,9 +578,13 @@
+ 
+     adjustDisplayLines(inlineContent, *firstDamagedLineIndex);
+     // Repaint the new content boundary.
+-    adjustDamagedRectWithLineRange(*firstDamagedLineIndex, numberOfNewLines);
++    adjustDamagedRectWithLineRange(*firstDamagedLineIndex + stayed.leadingLines, numberOfNewLines - stayed.leadingLines - stayed.trailingLines);
+ 
+-    return damagedRect;
++    if (!stayed.leftOfChange)
++        return { damagedRect, HasSides::No };
++    if (*stayed.leftOfChange > damagedRect.x())
++        damagedRect.shiftXEdgeTo(std::min(*stayed.leftOfChange, damagedRect.maxX()));
++    return { damagedRect, HasSides::Yes };
+ }
+ 
+ }
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContentBuilder.h
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationInlineContentBuilder.h
+@@ -41,13 +41,23 @@
+ public:
+     InlineContentBuilder(const RenderBlockFlow&);
+ 
+-    FloatRect build(std::unique_ptr<Layout::InlineLayoutResult>&&, InlineContent&, const Layout::InlineDamage*) const;
++    // G4 Linux: with Yes a partial update's rect is only for what isn't as it was; HasSides::Yes says that its left and right edge count too.
++    enum class LeaveOutWhatStayed : bool { No, Yes };
++    enum class HasSides : bool { No, Yes };
++    std::pair<FloatRect, HasSides> build(std::unique_ptr<Layout::InlineLayoutResult>&&, InlineContent&, const Layout::InlineDamage*, LeaveOutWhatStayed) const;
+     void updateLineOverflow(InlineContent&) const;
+ 
+ private:
+     void adjustDisplayLines(InlineContent&, size_t startIndex) const;
+     void computeIsFirstIsLastBoxAndBidiReorderingForInlineContent(InlineDisplay::Boxes&) const;
+-    FloatRect handlePartialDisplayContentUpdate(Layout::InlineLayoutResult&&, InlineContent&, const Layout::InlineDamage*) const;
++    std::pair<FloatRect, HasSides> handlePartialDisplayContentUpdate(Layout::InlineLayoutResult&&, InlineContent&, const Layout::InlineDamage*, LeaveOutWhatStayed) const;
++    struct WhatStayed {
++        size_t leadingLines { 0 };
++        size_t trailingLines { 0 };
++        std::optional<float> leftOfChange;
++    };
++    WhatStayed whatStayed(const InlineDisplay::Content& before, size_t firstLine, size_t lineCount, const InlineDisplay::Content& after) const;
++    std::optional<float> leftOfChangeOnLine(std::span<const InlineDisplay::Box> before, std::span<const InlineDisplay::Box> after) const;
+ 
+     const RenderBlockFlow& m_blockFlow;
+ };
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.cpp
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.cpp
+@@ -456,8 +456,18 @@
+     return { };
+ }
+ 
++std::optional<std::pair<LayoutUnit, LayoutUnit>> LineLayout::takeRepaintSides()
++{
++    auto isTheOnlyLayout = std::exchange(m_layoutsSinceSidesWereTaken, 0) == 1;
++    auto sides = std::exchange(m_repaintSides, std::nullopt);
++    return isTheOnlyLayout ? sides : std::nullopt;
++}
++
+ std::optional<LayoutRect> LineLayout::layout(RenderBlockFlow::MarginInfo& marginInfo, ForceFullLayout forcedFullLayout)
+ {
++    ++m_layoutsSinceSidesWereTaken;
++    m_repaintSides = { };
++
+     if (forcedFullLayout == ForceFullLayout::Yes && m_lineDamage)
+         Layout::InlineInvalidation::resetInlineDamage(*m_lineDamage);
+ 
+@@ -505,7 +515,17 @@
+     auto layoutResult = inlineFormattingContext.layout(inlineContentConstraints(), m_lineDamage.get());
+ 
+     auto didDiscardContent = layoutResult && layoutResult->didDiscardContent;
+-    auto repaintRect = constructContent(inlineFormattingContext.layoutState(), WTF::move(layoutResult));
++    // Only where nothing but the text or the boxes in it changed, and nothing moves the lines afterwards. Selected text is marked past the end of its
++    // line, up to the edge of the block, and how far hangs on the next line too. With CSS.highlights other letters can be marked although the text is the same.
++    auto leaveOutWhatStayed = isPartialLayout && m_lineDamage
++        && !m_lineDamage->reasons().contains(Layout::InlineDamage::Reason::StyleChange) && !m_lineDamage->reasons().contains(Layout::InlineDamage::Reason::Pagination)
++        && flow().style().alignContent().isNormal() && flow().selectionState() == RenderObject::HighlightState::None && !flow().document().hasHighlight() && flow().writingMode().isHorizontal() && !flow().isRenderSVGBlock() && !flow().view().frameView().layoutContext().layoutState()->isPaginated();
++    auto [repaintRect, repaintRectHasSides] = constructContent(inlineFormattingContext.layoutState(), WTF::move(layoutResult), leaveOutWhatStayed);
++    if (repaintRectHasSides) {
++        // A letter can reach out of its place on both sides, as an italic f does.
++        auto reach = std::max(flow().style().fontCascade().size(), flow().firstLineStyle().fontCascade().size());
++        m_repaintSides = std::pair { LayoutUnit::fromFloatFloor(repaintRect.x() - reach), LayoutUnit::fromFloatCeil(repaintRect.maxX() + reach) };
++    }
+ 
+     m_lineDamage = { };
+ 
+@@ -530,9 +550,10 @@
+     return isPartialLayout ? std::optional { LayoutRect { repaintRect } } : std::nullopt;
+ }
+ 
+-FloatRect LineLayout::constructContent(const Layout::InlineLayoutState& inlineLayoutState, std::unique_ptr<Layout::InlineLayoutResult>&& layoutResult)
++std::pair<FloatRect, bool> LineLayout::constructContent(const Layout::InlineLayoutState& inlineLayoutState, std::unique_ptr<Layout::InlineLayoutResult>&& layoutResult, bool leaveOutWhatStayed)
+ {
+-    auto damagedRect = InlineContentBuilder { flow() }.build(WTF::move(layoutResult), ensureInlineContent(), m_lineDamage.get());
++    auto [damagedRect, hasSides] = InlineContentBuilder { flow() }.build(WTF::move(layoutResult), ensureInlineContent(), m_lineDamage.get(),
++        leaveOutWhatStayed ? InlineContentBuilder::LeaveOutWhatStayed::Yes : InlineContentBuilder::LeaveOutWhatStayed::No);
+ 
+     m_inlineContent->setClearGapBeforeFirstLine(inlineLayoutState.clearGapBeforeFirstLine());
+     m_inlineContent->setClearGapAfterLastLine(inlineLayoutState.clearGapAfterLastLine());
+@@ -544,7 +565,7 @@
+     // FIXME: These needs to be incorporated into the partial damage.
+     auto offsetAndGaps = m_inlineContent->firstLinePaginationOffset() + m_inlineContent->clearBeforeAfterGaps();
+     damagedRect.expand({ 0, offsetAndGaps });
+-    return damagedRect;
++    return { damagedRect, hasSides == InlineContentBuilder::HasSides::Yes };
+ }
+ 
+ void LineLayout::updateRenderTreePositions(const Vector<LineAdjustment>& lineAdjustments, const Layout::InlineLayoutState& inlineLayoutState, bool didDiscardContent)
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.h
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.h
+@@ -94,6 +94,8 @@
+ 
+     enum class ForceFullLayout : bool { No, Yes };
+     std::optional<LayoutRect> layout(RenderBlockFlow::MarginInfo&, ForceFullLayout = ForceFullLayout::No);
++    // G4 Linux: the left and right edge of what layout() wants painted, if they're known and it was the only layout() since this was last asked. Without them it's the block's whole width.
++    std::optional<std::pair<LayoutUnit, LayoutUnit>> takeRepaintSides();
+     void paint(PaintInfo&, const LayoutPoint& paintOffset, const RenderInline* layerRenderer = nullptr);
+     bool hitTest(const HitTestRequest&, HitTestResult&, const HitTestLocation&, const LayoutPoint& accumulatedOffset, HitTestAction, const RenderInline* layerRenderer = nullptr);
+     void adjustForPagination();
+@@ -150,7 +152,7 @@
+ 
+ private:
+     void preparePlacedFloats();
+-    FloatRect constructContent(const Layout::InlineLayoutState&, std::unique_ptr<Layout::InlineLayoutResult>&&);
++    std::pair<FloatRect, bool> constructContent(const Layout::InlineLayoutState&, std::unique_ptr<Layout::InlineLayoutResult>&&, bool leaveOutWhatStayed);
+     Vector<LineAdjustment> adjustContentForPagination(const Layout::BlockLayoutState&, bool isPartialLayout);
+     void updateRenderTreePositions(const Vector<LineAdjustment>&, const Layout::InlineLayoutState&, bool didDiscardContent);
+ 
+@@ -181,6 +183,8 @@
+     std::unique_ptr<Layout::InlineDamage> m_lineDamage;
+     std::unique_ptr<InlineContent> m_inlineContent;
+     BoxGeometryUpdater m_boxGeometryUpdater;
++    std::optional<std::pair<LayoutUnit, LayoutUnit>> m_repaintSides;
++    unsigned m_layoutsSinceSidesWereTaken { 0 };
+ };
+ 
+ }
+--- a/Source/WebCore/rendering/RenderBlockFlow.cpp
++++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
+@@ -689,6 +689,7 @@
+     // FIXME: This repaint logic should be moved into a separate helper function!
+     // Repaint with our new bounds if they are different from our old bounds.
+     bool didFullRepaint = repainter.repaintAfterLayout();
++    auto repaintSides = inlineLayout() ? inlineLayout()->takeRepaintSides() : std::nullopt;
+     if (!didFullRepaint && repaintLogicalTop != repaintLogicalBottom && (styleToUse.usedVisibility() == Visibility::Visible || enclosingLayer()->hasVisibleContent())) {
+         // FIXME: We could tighten up the left and right invalidation points if we let layoutInlineChildren fill them in based off the particular lines
+         // it had to lay out. We wouldn't need the hasNonVisibleOverflow() hack in that case either.
+@@ -701,7 +702,12 @@
+             repaintLogicalLeft = std::min(repaintLogicalLeft, logicalLeftLayoutOverflow());
+             repaintLogicalRight = std::max(repaintLogicalRight, logicalRightLayoutOverflow());
+         }
+-        
++        if (repaintSides && !alignContentShift && isHorizontalWritingMode()) {
++            // G4 Linux: one line changed, and it's known from where on.
++            repaintLogicalLeft = std::max(repaintLogicalLeft, repaintSides->first);
++            repaintLogicalRight = std::max(repaintLogicalLeft, std::min(repaintLogicalRight, repaintSides->second));
++        }
++
+         LayoutRect repaintRect;
+         if (isHorizontalWritingMode())
+             repaintRect = LayoutRect(repaintLogicalLeft, repaintLogicalTop, repaintLogicalRight - repaintLogicalLeft, repaintLogicalBottom - repaintLogicalTop);

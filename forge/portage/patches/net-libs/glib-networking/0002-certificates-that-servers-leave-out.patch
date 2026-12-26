@@ -1,0 +1,196 @@
+glib-networking: a certificate that the server left out is found here
+
+A website should send its own certificate and those of the authorities between it and a root.
+Some servers send only their own. Other browsers open such a site all the same: Firefox carries
+the certificates of the authorities in between with it since version 75 (Mozilla calls it
+"Intermediate CA Preloading"), and others fetch the missing one from the address that's written in
+the certificate. glib-networking did neither, so the Browser said that the site isn't safe.
+
+GnuTLS has a call for this (gnutls_x509_trust_list_set_getissuer_function). It's made when a chain
+doesn't end at a certificate that's trusted. The answer comes from a file that the package
+g4linux/certificates brings, by the name and the key identifier that the certificate gives for its
+issuer. Nothing is fetched: that would go unencrypted, and tell the authority which site is visited.
+
+What's found is never trusted by itself. GnuTLS puts it into the chain as if the server had sent it
+and then checks the whole chain as before: every signature, dates, the name, purposes, the limits
+that authorities have, and that it ends at a root of the system's.
+
+GnuTLS also asks for some chains that open without an answer. These cases get none, so that they end as
+they did without the file: a certificate that signs OCSP answers, one that has the name of a trusted
+certificate (a root's other certificate, signed by an older authority), one that signed itself, one with
+more than 15 purposes (or more than 512 bytes of them, which takes GnuTLS long to read), and one whose
+issuer in the file has expired.
+
+A website with a gap that also staples an OCSP answer mostly stays refused: GnuTLS needs the
+missing certificate for the answer too, and doesn't ask for it there. Databases that are made from a
+file of their own (GTlsFileDatabase) stay as they are.
+
+--- a/tls/gnutls/gtlsdatabase-gnutls.c
++++ b/tls/gnutls/gtlsdatabase-gnutls.c
+@@ -44,6 +44,12 @@
+  */
+ #define SYSTEM_TRUST_FILE "/etc/ssl/certs/ca-certificates.crt"
+ 
++/* The certificates of authorities that stand between websites' own and the
++ * system's, each under the SHA-256 of its name (in DER) and key identifier.
++ * They fill a gap in a chain and are never trusted themselves.
++ */
++#define BETWEEN_FILE "/usr/share/g4linux/certificates/between.gresource"
++
+ typedef struct
+ {
+   /*
+@@ -604,6 +610,141 @@
+   return uri;
+ }
+ 
++/* As many of a certificate's purposes are looked through. */
++#define MAX_PURPOSES 15
++
++/* Whether to look for the issuer of a certificate at all.
++ *
++ * Not for one that signs OCSP answers. GnuTLS checks the signer of a stapled
++ * answer with the same trust list, and an answer about any website would count
++ * if the responder of any authority in the file had signed it.
++ *
++ * Not for one that has the name of a trusted certificate either. Some servers
++ * also send a root's other certificate, signed by an older authority. GnuTLS
++ * ends such a chain at the root that it has, but only if nothing follows: with
++ * the older authority it would have to be right up to that one's root. Nor for
++ * one that signed itself, for the same reason: such a server may send the older
++ * authority's own root too.
++ */
++static gboolean
++may_have_a_gap (gnutls_x509_trust_list_t trust_list,
++                gnutls_x509_crt_t        cert)
++{
++  gnutls_x509_crt_t trusted;
++  gnutls_datum_t name;
++  unsigned char purposes[512];
++  char purpose[128];
++  size_t size = sizeof (purposes);
++  unsigned int i;
++  int ret;
++
++  if (gnutls_x509_crt_check_issuer (cert, cert))
++    return FALSE;
++
++  /* For each purpose GnuTLS reads the whole list again, and a certificate can
++   * have tens of thousands: so only if the list is short.
++   */
++  ret = gnutls_x509_crt_get_extension_by_oid (cert, "2.5.29.37", 0, purposes, &size, NULL);
++  if (ret != 0 && ret != GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE)
++    return FALSE;
++
++  for (i = 0; ; i++)
++    {
++      size = sizeof (purpose);
++      ret = gnutls_x509_crt_get_key_purpose_oid (cert, i, purpose, &size, NULL);
++      if (ret == GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE)
++        break;
++      if (i == MAX_PURPOSES)
++        return FALSE;
++      if (ret == GNUTLS_E_SHORT_MEMORY_BUFFER)
++        continue;
++      if (ret != 0 || strcmp (purpose, GNUTLS_KP_OCSP_SIGNING) == 0)
++        return FALSE;
++    }
++
++  if (gnutls_x509_crt_get_raw_dn (cert, &name) != 0)
++    return FALSE;
++  ret = gnutls_x509_trust_list_get_issuer_by_dn (trust_list, &name, &trusted, 0);
++  gnutls_free (name.data);
++  if (ret != 0)
++    return TRUE;
++  gnutls_x509_crt_deinit (trusted);
++  return FALSE;
++}
++
++/* GnuTLS calls this while it checks a chain, where neither the server nor the
++ * trust list has the issuer of a certificate: the server left one out. What's
++ * returned here becomes a part of the chain as if the server had sent it, so
++ * everything is checked as ever: signatures, dates, purposes, limits, and that
++ * the chain ends at a certificate that's trusted.
++ */
++static int
++find_missing_issuer (gnutls_x509_trust_list_t    trust_list,
++                     const gnutls_x509_crt_t     cert,
++                     gnutls_x509_crt_t         **issuers,
++                     unsigned int               *issuers_size)
++{
++  static GResource *between = NULL;
++  static gsize opened = 0;
++  unsigned char key_id[128];
++  size_t key_id_size = sizeof (key_id);
++  gnutls_datum_t name, der;
++  GChecksum *checksum;
++  GBytes *issuer;
++  gchar *path;
++  gsize size;
++
++  *issuers = NULL;
++  *issuers_size = 0;
++
++  if (!may_have_a_gap (trust_list, cert))
++    return 0;
++
++  /* Once for a program, when it's first needed. Without the file every
++   * incomplete chain is refused, and so is one whose issuer isn't in it.
++   */
++  if (g_once_init_enter (&opened))
++    {
++      between = g_resource_load (BETWEEN_FILE, NULL);
++      g_once_init_leave (&opened, 1);
++    }
++
++  if (!between ||
++      gnutls_x509_crt_get_authority_key_id (cert, key_id, &key_id_size, NULL) != 0 ||
++      gnutls_x509_crt_get_raw_issuer_dn (cert, &name) != 0)
++    return 0;
++
++  checksum = g_checksum_new (G_CHECKSUM_SHA256);
++  g_checksum_update (checksum, name.data, name.size);
++  g_checksum_update (checksum, key_id, key_id_size);
++  path = g_strconcat ("/between/", g_checksum_get_string (checksum), NULL);
++  issuer = g_resource_lookup_data (between, path, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
++  g_free (path);
++  g_checksum_free (checksum);
++  gnutls_free (name.data);
++  if (!issuer)
++    return 0;
++
++  der.data = (unsigned char *)g_bytes_get_data (issuer, &size);
++  der.size = size;
++  if (gnutls_x509_crt_list_import2 (issuers, issuers_size, &der, GNUTLS_X509_FMT_DER, 0) < 0)
++    {
++      *issuers = NULL;
++      *issuers_size = 0;
++    }
++  else if (gnutls_x509_crt_get_expiration_time (**issuers) < time (NULL))
++    {
++      /* As if it weren't there: the website's own hasn't expired. */
++      gnutls_x509_crt_deinit (**issuers);
++      gnutls_free (*issuers);
++      *issuers = NULL;
++      *issuers_size = 0;
++    }
++  g_bytes_unref (issuer);
++
++  return 0;
++}
++
+ static gboolean
+ g_tls_database_gnutls_populate_trust_list (GTlsDatabaseGnutls        *self,
+                                            gnutls_x509_trust_list_t   trust_list,
+@@ -626,6 +767,11 @@
+       g_set_error (error, G_TLS_ERROR, G_TLS_ERROR_MISC,
+                    _("System trust contains zero trusted certificates; please investigate your GnuTLS configuration"));
+     }
++
++  /* Only here: a database of its own file has just what's in that file. */
++  if (gerr > 0)
++    gnutls_x509_trust_list_set_getissuer_function (trust_list, find_missing_issuer);
++
+   return gerr > 0;
+ }
+ 

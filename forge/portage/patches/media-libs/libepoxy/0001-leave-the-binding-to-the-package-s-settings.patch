@@ -1,0 +1,17 @@
+Leave how the library is bound to the package's settings
+
+libepoxy's build asks the linker for -Bsymbolic-functions, after the options from outside, so that a
+-Bsymbolic there does nothing.  But its GL and EGL functions are variables, pointers that it sets to the
+driver's functions at the first call: about 3,500 names that the loader looks up in every program with
+a window.  G4 Linux builds it with -Bsymbolic (forge/portage/env/bind-own-names.conf), which is for variables too.
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -49,7 +49,7 @@
+ common_ldflags = []
+ 
+ if host_system == 'linux' and cc.get_id() == 'gcc'
+-  common_ldflags += cc.get_supported_link_arguments([ '-Wl,-Bsymbolic-functions', '-Wl,-z,relro' ])
++  common_ldflags += cc.get_supported_link_arguments([ '-Wl,-z,relro' ])
+ endif
+ 
+ # Maintain compatibility with autotools; see: https://github.com/anholt/libepoxy/issues/108

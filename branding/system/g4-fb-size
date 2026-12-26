@@ -1,0 +1,143 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-fb-size: a Rage 128's screen in the size its monitor asks for.
+
+The kernel's aty128fb keeps the size Open Firmware starts a Mac with, and X's fbdev driver keeps the kernel's. For a monitor of
+another make that's often 640x480, though the firmware has read what the monitor says of itself (its EDID) and left it in the
+device tree. g4-graphics runs this for aty128fb: it writes the Monitor and Screen sections with which X sets the size the monitor
+names first, if that's larger than the screen's. X sets it on its own console each time it comes to it, and takes the kernel's
+size, as before, if the driver doesn't take this one.
+
+  g4-fb-size            the sections, for g4-graphics; nothing if the screen is to be left alone
+  g4-fb-size --show     what the screen shows, what the monitor asks for, and what comes of it
+
+Left alone: a Mac with a screen of its own (the Titaniums of 2001), a monitor on a digital plug (aty128fb doesn't set up that side), one without a sound EDID, a size the start-up options
+name (video=aty128fb:...), Safe graphics. A size of the owner's own: SIZE=1280x1024 in /etc/g4linux/screen.conf (SIZE=firmware: as
+the Mac starts), if the monitor says that it can show it. Nothing here changes the screen: it only reads. (And nothing should ask
+aty128fb about a size with FB_ACTIVATE_TEST: it loses that word on the way and sets the size.)"""
+import fcntl, glob, os, re, struct, sys
+
+ROOT = os.environ.get("G4_FB_ROOT", "")                         # (the test's own /proc, /etc and /sys, and a file for the screen)
+
+# Other sizes, as VESA times them: kHz, then across and down: shown, sync's start and end, whole; 1: across +, 2: down +
+VESA = {(1600, 1200): (162000, 1600, 1664, 1856, 2160, 1200, 1201, 1204, 1250, 3), (1280, 1024): (108000, 1280, 1328, 1440, 1688, 1024, 1025, 1028, 1066, 3),
+        (1024, 768): (65000, 1024, 1048, 1184, 1344, 768, 771, 777, 806, 0), (800, 600): (40000, 800, 840, 968, 1056, 600, 601, 605, 628, 3)}
+
+
+def monitor(b):
+    """What the EDID says: the first timing it names, the sizes it can show at 60 Hz, and its ranges. None for one that isn't sound."""
+    if len(b) < 128 or b[:8] != bytes.fromhex("00ffffffffffff00") or sum(b[:128]) % 256 or b[18] != 1:
+        return None
+    can = {s: VESA[s] for s, yes in (((800, 600), b[35] & 1), ((1024, 768), b[36] & 8)) if yes}
+    for i in range(38, 54, 2):
+        if b[i] > 1 and b[i + 1] & 63 == 0:
+            x = (b[i] + 31) * 8
+            s = x, x * (10, 3, 4, 9)[b[i + 1] >> 6] // (16, 4, 5, 16)[b[i + 1] >> 6]
+            if s in VESA:
+                can[s] = VESA[s]
+    d, first = b[54:72], None
+    if d[0] | d[1]:
+        ha, hb, va, vb = d[2] | (d[4] & 0xF0) << 4, d[3] | (d[4] & 15) << 8, d[5] | (d[7] & 0xF0) << 4, d[6] | (d[7] & 15) << 8
+        hf, hs, vf, vs = d[8] | (d[11] & 0xC0) << 2, d[9] | (d[11] & 0x30) << 4, d[10] >> 4 | (d[11] & 12) << 2, d[10] & 15 | (d[11] & 3) << 4
+        both = d[17] & 0x18 == 0x18                             # two sync lines of their own: then the flags give their polarity
+        if ha >= 640 and va >= 480 and hs and vs and hf + hs <= hb and vf + vs <= vb and not d[17] & 0x80:
+            first = ha, va
+            can[first] = ((d[0] | d[1] << 8) * 10, ha, ha + hf, ha + hf + hs, ha + hb, va, va + vf, va + vf + vs, va + vb,
+                          (1 if d[17] & 2 else 0) | (2 if d[17] & 4 else 0) if both else 0)
+    ranges = None
+    for i in (72, 90, 108):
+        if b[i:i + 4] == b"\0\0\0\xfd" and 0 < b[i + 5] <= b[i + 6] and 0 < b[i + 7] <= b[i + 8]:
+            ranges = b[i + 7], b[i + 8], b[i + 5], b[i + 6]
+    return {"digital": bool(b[20] & 0x80), "first": first, "can": can, "ranges": ranges}
+
+
+def wanted(m, now, choice, memory):
+    """The timing to use, or None to leave the screen alone. now: the size on the screen; choice: the owner's, or None."""
+    if m["digital"] or choice == "firmware":
+        return None
+    can = {s: fitted(t) for s, t in m["can"].items()}
+    fits = [s for s, t in can.items() if s[0] % 8 == 0 and s[0] <= 2048 and s[0] < t[2] < t[3] < t[4] <= 4096 and t[3] - t[2] < 512
+            and t[7] - t[6] < 32 and t[8] <= 2048 and s[0] * s[1] * 4 <= memory]                       # (what the chip's registers hold, and its memory)
+    if choice:
+        s = tuple(int(n) for n in choice.split("x"))
+        return can[s] if s in fits else None
+    larger = [s for s in fits if s[0] > now[0] and s[1] > now[1] and (not m["first"] or s[0] <= m["first"][0] and s[1] <= m["first"][1])]
+    return can[m["first"] if m["first"] in larger else max(larger)] if larger else None
+
+
+def fitted(t):
+    """The timing as aty128fb can set it: across, the sync and the whole line in eights. X refuses a size that the driver has changed on
+    the way, be it by a hair (a 24-inch monitor's sync of 44 comes back as 48)."""
+    khz, ha, h1, h2, ht, *down = t
+    h2, ht = h1 + (h2 - h1 + 7) // 8 * 8, ht // 8 * 8
+    h1, h2 = (h1, h2) if h2 < ht else (h1 - (h2 - ht + 8), ht - 8)
+    return (khz, ha, h1, h2, ht, *down)
+
+
+def sections(t, ranges):
+    khz, ha, h1, h2, ht, va, v1, v2, vt, sync = t
+    line, rate = khz / ht, khz * 1000 / ht / vt
+    lo, hi, slow, fast = ranges or (line, line, rate, rate)     # (a monitor names its first timing though it may lie at the edge of its ranges)
+    return """# The size this Mac's monitor asks for, from what it says of itself (g4-fb-size). To choose another: SIZE=1280x1024 in
+# /etc/g4linux/screen.conf, or SIZE=firmware for the size the Mac starts with.
+Section "Monitor"
+	Identifier "G4 monitor"
+	HorizSync %.1f - %.1f
+	VertRefresh %.1f - %.1f
+	Modeline "%dx%d" %.3f %d %d %d %d %d %d %d %d %shsync %svsync
+EndSection
+Section "Screen"
+	Identifier "G4 screen"
+	Device "G4 graphics"
+	Monitor "G4 monitor"
+	DefaultDepth 24
+	SubSection "Display"
+		Depth 24
+		Modes "%dx%d"
+	EndSubSection
+EndSection""" % (min(lo, line - .5), max(hi, line + .5), min(slow, rate - .5), max(fast, rate + .5), ha, va, khz / 1000, ha, h1, h2, ht, va, v1, v2, vt,
+                "-+"[sync & 1], "-+"[sync >> 1], ha, va)
+
+
+def read(path, mode="r"):
+    try:
+        with open(ROOT + path, mode) as f:
+            return f.read()
+    except OSError:
+        return b"" if "b" in mode else ""
+
+
+def main():
+    if sys.argv[1:] not in ([], ["--show"]):
+        sys.exit(__doc__)
+    say = print if sys.argv[1:] else lambda *a: None
+    if not read("/sys/class/graphics/fb0/name").startswith("ATY Rage128"):
+        return say("not a Rage 128 on aty128fb: left alone")
+    if re.match(r"PowerBook|PowerMac(2,|4,1)", read("/proc/device-tree/model")):
+        return say("a Mac with a screen of its own: left alone")
+    line = read("/proc/cmdline").split()
+    if "g4linux.graphics=safe" in line or any(w.startswith("video=aty128fb:") for w in line):
+        return say("the start-up options choose the screen: left alone")
+    found = [m for m in (monitor(read(p[len(ROOT):], "rb")) for p in sorted(glob.glob(ROOT + "/proc/device-tree/pci@*/ATY,*/EDID"))) if m]
+    if len(found) != 1:
+        return say("%d monitors describe themselves in the device tree: left alone" % len(found))
+    m = found[0]
+    if ROOT:
+        now, memory = tuple(int(n) for n in read("/size").split(",")[:2]), int(read("/size").split(",")[2])
+    else:
+        with open("/dev/fb0", "rb", 0) as fb:                   # FBIOGET_VSCREENINFO, FBIOGET_FSCREENINFO
+            now = struct.unpack_from("=2I", fcntl.ioctl(fb, 0x4600, bytes(160)))
+            memory = struct.unpack_from("=16sLI", fcntl.ioctl(fb, 0x4602, bytes(68)))[2]
+    choice = re.findall(r"^SIZE=(\d{3,4}x\d{3,4}|firmware)[ \t]*$", read("/etc/g4linux/screen.conf"), re.M)
+    t = wanted(m, now, choice[-1] if choice else None, memory)
+    say("the screen starts at %dx%d with %d MB; the monitor is on %s and asks for %s" % (*now, memory >> 20, "a digital plug" if m["digital"] else "VGA",
+        "%dx%d" % m["first"] if m["first"] else "nothing"))
+    if not t:
+        return say("left alone")
+    if sys.argv[1:]:
+        return print("X is to set %dx%d at %.0f Hz" % (t[1], t[5], t[0] * 1000 / t[4] / t[8]))
+    print(sections(t, m["ranges"]))
+
+
+if __name__ == "__main__":
+    main()

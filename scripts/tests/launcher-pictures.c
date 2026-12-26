@@ -19,7 +19,8 @@ int main(int argc, char **argv)
 			continue;
 		}
 		cairo_surface_flush(s);
-		guint32 c = *(guint32 *)(cairo_image_surface_get_data(s) + ICON_SRC / 2 * cairo_image_surface_get_stride(s) + ICON_SRC / 2 * 4);
+		guint32 c = *(guint32 *)(cairo_image_surface_get_data(s) + cairo_image_surface_get_height(s) / 2 * cairo_image_surface_get_stride(s) +
+					  cairo_image_surface_get_width(s) / 2 * 4);
 		printf("%s %06x\n", base, c & 0xffffff);
 		cairo_surface_destroy(s);
 	}

@@ -987,6 +987,110 @@ def t_focus_stealing(s):
     check(wait_for(lambda: s.active() == d), 'a newer time: focused')
 
 
+def t_locked(s):
+    """While g4-lock covers the screen (_G4_LOCK_STATE) no window gets the keyboard or the look of the
+    one in front, whatever opens, closes or asks; unlocked, the one in front by then has it."""
+    def lock(state):
+        s.root.change_property(s.atom('_G4_LOCK_STATE'), Xatom.STRING, 8, state)
+        s.d.sync()
+        time.sleep(0.3)
+
+    def keys():
+        f = s.d.get_input_focus().focus
+        return f if isinstance(f, int) else f.id
+
+    def lit():
+        return [w for w in s.clients() if '_NET_WM_STATE_FOCUSED' in s.states(w)]
+    cover = s.d.screen().root.create_window(0, 0, 50, 50, 0, X.CopyFromParent, override_redirect=1)
+
+    def covered(relocked=False):     # (as g4-lock does it: the word, the cover, the keys to the cover)
+        was = keys()
+        lock(b'locking')
+        cover.map()
+        cover.set_input_focus(X.RevertToPointerRoot, X.CurrentTime)
+        lock(b'locked')
+        return was
+
+    def uncovered(was):              # (was: who had the keys; None, a locker that was started again)
+        cover.unmap()
+        if was:
+            s.win(was).set_input_focus(X.RevertToPointerRoot, X.CurrentTime)
+        lock(b'unlocked')
+    a = s.make('Working', 400, 300, cls='Writer')
+    check(wait_for(lambda: s.active() == a and keys() == a), 'focused')
+    # Nothing happens meanwhile: all as it was.
+    uncovered(covered())
+    check(s.active() == a and keys() == a and lit() == [a], 'as it was: %r %r' % (s.active() == a, lit()))
+    # The locker started again while locked: it doesn't know who had them.
+    covered()
+    uncovered(None)
+    check(wait_for(lambda: keys() == a), 'a locker started again: the keys are back')
+    # A window opens; one asks to come forward; one takes the focus itself.
+    was = covered()
+    b = s.make('Opened meanwhile', 300, 200, cls='New')
+    time.sleep(0.3)
+    check(keys() == cover.id, 'opened while locked: the keys stay with the cover')
+    check(s.active() == a and lit() == [a], 'and it has not the look of the one in front')
+    check(s.stacking().index(b) > s.stacking().index(a), 'though it is in front')
+    check('_NET_WM_STATE_DEMANDS_ATTENTION' not in s.states(b), 'and asks for nothing')
+    uncovered(was)
+    check(wait_for(lambda: s.active() == b and keys() == b), 'unlocked: it has the keyboard')
+    check(lit() == [b], 'and the look: %r' % lit())
+    was = covered()
+    s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
+    time.sleep(0.3)
+    check(keys() == cover.id and s.active() == b and lit() == [b], 'asked forward while locked: not yet')
+    uncovered(was)
+    check(wait_for(lambda: s.active() == a and keys() == a and lit() == [a]), 'unlocked: forward')
+    was = covered()
+    s.win(b).set_input_focus(X.RevertToPointerRoot, X.CurrentTime)
+    s.d.sync()
+    time.sleep(0.3)
+    check(s.active() == a and lit() == [a], 'one that takes it itself: not the look')
+    uncovered(was)
+    check(s.active() == keys() and lit() == [keys()], 'unlocked: one of them, the same everywhere')
+    # One that says it was opened before the last input waits behind, as ever.
+    s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
+    check(wait_for(lambda: s.active() == a), 'in front')
+    was = covered()
+    q = s.make('No Focus Please', 200, 100, cls='Quiet', props={'_NET_WM_USER_TIME': (Xatom.CARDINAL, 32, [0])})
+    time.sleep(0.3)
+    uncovered(was)
+    check(s.active() == a and keys() == a, 'user time 0: behind, unlocked too')
+    # The one in front closes; one goes into the Dock and comes back.
+    was = covered()
+    s.win(a).destroy()
+    s.d.sync()
+    check(wait_for(lambda: not s.active()), 'closed while locked: none in front')
+    check(keys() == cover.id and lit() == [], 'and none has the look')
+    s.message(b, 'WM_CHANGE_STATE', 3)
+    check(wait_for(lambda: s.wm_state(b) == 3), 'into the Dock')
+    s.win(b).map()
+    s.d.sync()
+    check(wait_for(lambda: s.wm_state(b) == 1), 'and out of it')
+    time.sleep(0.3)
+    check(keys() == cover.id and not s.active() and lit() == [], 'none has it')
+    uncovered(was)
+    check(wait_for(lambda: s.active() in (b, q) and keys() == s.active() and lit() == [s.active()]), 'unlocked: the next has it')
+    # g4-wm starting afresh while locked.
+    was = covered()
+    os.kill(s.wm.pid, signal.SIGHUP)
+    time.sleep(1.5 * SLOW)
+    check(wait_for(lambda: s.frame(b)), 'started afresh')
+    check(keys() == cover.id and lit() == [], 'the keys still with the cover')
+    uncovered(was)
+    check(wait_for(lambda: s.active() in (b, q) and keys() == s.active()), 'unlocked: a window has them')
+    # A locker that went without a word: a click counts.
+    lock(b'locked')
+    n = s.make('Clicked', 200, 100, 600, 400)
+    time.sleep(0.3)
+    x, y, _, _ = s.geom(n)
+    xdo('mousemove', x + 50, y + 50)
+    xdo('click', 1)
+    check(wait_for(lambda: s.active() == n and keys() == n), 'a click on a window: nothing covers the screen')
+    lock(b'unlocked')
+
+
 def frames_snapshot(s):
     out = {}
     for c in s.clients():
@@ -2898,6 +3002,45 @@ def t_switcher(s):
     s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
 
 
+def t_switcher_icon(s):
+    """The switcher shows the icon a window gives itself, if we have no picture of the program: also one that comes
+    after the window, or a larger one in place of a small one."""
+    def icon(size, colour):
+        return [size, size] + [colour] * (size * size)
+
+    def shown():
+        """The colour in the middle of the first program's icon in the switcher."""
+        xdo('keydown', 'super')
+        xdo('key', 'Tab')
+        ok = wait_for(lambda: switcher(s) is not None and switcher(s)['us'] > 0)
+        a = switcher(s)['apps'][0] if ok else (0, 0, 0, 2, 2)
+        time.sleep(0.2)
+        d = s.root.get_image(a[1] + a[3] // 2, a[2] + a[4] // 2 - 8, 1, 1, X.ZPixmap, 0xffffffff).data
+        xdo('key', 'Escape')
+        xdo('keyup', 'super')
+        wait_for(lambda: switcher(s) is None)
+        return a[0], (d[2], d[1], d[0])
+
+    def give(w, *icons):
+        w.change_property(s.atom('_NET_WM_ICON'), Xatom.CARDINAL, 32, sum(icons, []))
+        s.d.sync()
+        time.sleep(0.4)
+
+    s.make('other', 300, 200, cls='Otherwindow')
+    w = s.make('nosuchprogram', 400, 300, cls='Nosuchprogram')
+    check(wait_for(lambda: s.active() == w), 'in front')
+    time.sleep(0.4)
+    first = shown()
+    check(first[0] == w and first[1] != (255, 0, 0), 'no icon yet: %r' % (first,))
+    win = s.win(w)
+    give(win, icon(16, 0xffff0000))
+    got = shown()
+    check(got[1] == (255, 0, 0), 'its icon, given after the window: %r' % (got,))
+    give(win, icon(16, 0xffff0000), icon(96, 0xff00ff00))
+    got = shown()
+    check(got[1] == (0, 255, 0), 'the large one in its place: %r' % (got,))
+
+
 def t_switcher_windows(s):
     """The chosen program's windows all come forward, the one last used in front; the
     others' stay behind. Command-` goes round the program's own windows (WeeChat's, not
@@ -3564,12 +3707,12 @@ def t_desktops_dynamic(s):
 
 
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
-         t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing,
+         t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing, t_locked,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_corners, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
-         t_switcher, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
+         t_switcher, t_switcher_icon, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
          t_last_picture, t_grown_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
 
 

@@ -4,6 +4,7 @@
 dev-libs/gmp | 6.3.0-r2 | ff2692162b9da6d4 |  | nothing in it that ours lacks
 dev-libs/leancrypto | 1.7.2-r3 | 1656567d568cc44b | 1.8.0 1.9.1-r1 | only GnuTLS uses it, for ML-KEM, ML-DSA and random numbers; the newer versions mend its AES-GCM, which nothing here reaches; look again when GnuTLS takes its AES from it, or another package needs leancrypto
 dev-libs/libunistring | 1.4.2 | ad51158aae3f65aa |  | nothing in it that ours lacks
+dev-libs/libxml2 | 2.15.4 | e9f4e588d4276458 |  | nothing in it that ours lacks
 dev-libs/nettle | 3.10.2 | 24a670fc7964039e |  | nothing in it that ours lacks
 dev-libs/openssl | 4.1.1-r2 | b9b357d2238f54ff | bug:980397 | nothing in it that ours lacks; the bug is a leak in programs that turn on the check of OCSP answers, which OpenSSL doesn't by itself, and Mail doesn't; look again when one of G4 Linux's programs or packages does
 games-board/xboard | 4.9.1-r1 | 450755500ef677df |  | nothing in it that ours lacks
@@ -11,22 +12,28 @@ games-emulation/openmsx | - | - | 20.0-r2 | 20.0 draws only with OpenGL 2.1, whi
 games-fps/freedoom-data | 0.13.0 | de6b600a125d4a0a |  | nothing in it that ours lacks
 games-puzzle/gnome-sudoku | - | - | 50.4 51.0.1 | from 45 on it needs GTK 4
 media-libs/freetype | 2.15.0 | 0041ac8ea326e110 |  | nothing in it that ours lacks
+media-libs/harfbuzz | 12.3.2 | f03c2bb1c17d3d29 |  | nothing in it that ours lacks
+media-libs/lcms | 2.19.1 | d219c7277c275b6f | 2.20 | nothing in it that ours lacks; 2.20 isn't stable in Gentoo yet
+media-libs/libepoxy | 1.5.10-r3 | b97a7bc57d31082c |  | nothing in it that ours lacks
 media-libs/libpng | 1.6.59-r1 | 10d467010f36276c |  | nothing in it that ours lacks
 media-libs/libwebp | 1.6.0 | ff672d6c04c66336 |  | nothing in it that ours lacks
-media-libs/mesa | 26.2.7 | 80c9b31d8c45e243 | 26.2.8 26.3.1 26.3.2 again:2027-01-08 | 26.2.8 is to be looked at for the update after 27.10: mends for nv30 and for nouveau's end of a device; 26.3 when it's no longer new
+media-libs/mesa | 26.2.7 | 80c9b31d8c45e243 | 26.2.8 26.3.1 26.3.2 again:2027-01-08 | 26.2.8 was read on 26 December 2026: nothing in it that one of our cards would show, and its two confidential reports are about others; it comes once Gentoo has it as stable for ppc, after scripts/tests/radeon-commands.sh has compared what both hand to a Radeon; its fix for glClearTexImage on a GeForce FX goes along the next time our Mesa changes; 26.3 when it's no longer new
 net-ftp/filezilla | 3.72.1 | 13cddb95f6f760bb |  | nothing in it that ours lacks
 net-libs/glib-networking | 2.80.1 | e450b878ebebf08e | 2.90.1 | 2.90.1's security fixes are in files/; the version itself when Gentoo has it as stable
 net-libs/gnutls | 3.8.14 | 8cef0a624e2718ec |  | nothing in it that ours lacks
+net-libs/libsoup | 3.6.6 | cbfafae7295fb6c2 | 3.8.2 bug:954007 bug:973253 again:2027-01-15 | nothing in it that ours lacks; 3.8 isn't stable in Gentoo yet; the first bug is from 2025, and 3.6.5 and 3.6.6 have fixes for what it lists, though nobody here has gone through them one by one; the second is about programs that are a server with libsoup; on the day: is 3.8 stable, and are the bugs closed
 net-print/cups-filters | 2.0.1-r1 | e0da64884bc51a0a | bug:940315 bug:966005 bug:970481 | nothing in it that ours lacks; 940315 is about foomatic-rip, which isn't built here: look again before USE=foomatic is turned on, for this package or for all; 966005's fixes are in libcupsfilters-2.1.1-r1, Gentoo's own; 970481's is in the r1 that ours is made from
 net-print/libppd | 2.1.1 | dcda8aeed3cb722f |  | nothing in it that ours lacks
+sys-apps/dbus | 1.16.6-r1 | 68541852f61108d4 |  | nothing in it that ours lacks
 virtual/notification-daemon | 0 | 47b78bb5b9a92cff |  | nothing in it that ours lacks
 x11-drivers/xf86-input-libinput | 1.5.0 | f9bfefab0157e08f |  | nothing in it that ours lacks
 x11-drivers/xf86-video-ati | 22.0.0 | 1237d031278e629c |  | nothing in it that ours lacks
 x11-drivers/xf86-video-fbdev | 0.5.1 | c2e8e80235194ae2 |  | nothing in it that ours lacks
 x11-drivers/xf86-video-nouveau | 1.0.18 | 1e62c72e231b7b17 |  | nothing in it that ours lacks
 x11-drivers/xf86-video-r128 | 6.13.0 | 2ab1308344217b3a |  | nothing in it that ours lacks
-x11-libs/cairo | 1.18.4-r1 | 643562642399be79 | 1.18.6 bug:617474 again:2027-01-08 | 1.18.6's safety fixes are in files/; it also rounds rectangles in another way, so pictures have to be compared first; the bug is from 2017, and cairo has no fix for it; on the day: has cairo taken any of the fixes for fonts and gradients that were open on 25 December 2026, or for pictures inside PDFs, which its newest source has and no release?
+x11-libs/cairo | 1.18.4-r1 | 643562642399be79 | 1.18.6 bug:617474 again:2027-01-08 | 1.18.6's safety fixes are in files/; it also rounds rectangles in another way, so pictures have to be compared first; the bug is from 2017, and cairo has no fix for it; on the day: has cairo taken any of the fixes for fonts and gradients that were open on 25 December 2026, or for pictures inside PDFs, which its newest source has and no release? And does record_source() in cairo-xlib-source.c clear the pixmap that it plays a recording into? It didn't on that day; no program here gets there
 x11-libs/goffice | 0.10.61-r1 | beea6ed00c2b320c | 0.10.62 | 0.10.62 is for testing only; with the next build of Gnumeric
-x11-libs/vte | 0.84.1 | 5cb1bf81060893e5 | 0.84.3 again:2027-01-08 | 0.84.3 is to be looked at for the update after 27.10: a possible division by zero, the scroll bar's place, tabs in lines that are wrapped anew
+x11-libs/libX11 | 1.8.14 | c6e5aff36ebd46bd |  | nothing in it that ours lacks
+x11-libs/vte | 0.84.1 | 5cb1bf81060893e5 | 0.84.3 | r2 has 0.84.3's four mends for this part: tabs in a window made narrower than them, the scroll bar's place when a terminal is shown, a division by zero in how much text to take at a time (it gave infinity, no crash), and a row number in its own type; the rest of 0.84.3 is for GTK 4, vte.sh and the example program
 x11-libs/wxGTK | 3.2.8.1-r2 | 0b20284c8a5a3244 |  | nothing in it that ours lacks
 x11-wm/windowmaker | 0.96.0-r1 | 6a67de455124ccf3 |  | nothing in it that ours lacks

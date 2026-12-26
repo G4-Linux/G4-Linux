@@ -210,7 +210,7 @@ programs="g4-session g4-install g4-splash g4-get g4-run g4-update g4-wifi-firmwa
           g4-shell g4-login g4-welcome fastfetch g4-wm g4-dm startx xterm g4-terminal g4-files g4-text g4-pictures iwctl dhcpcd
           nft sudo grub-install grub-mkconfig parted hformat rsync dialog ntfs-3g udisksctl gcc openssl gpgv
           b43-fwcutter aplay curl localedef g4-lathe g4-guide g4-podcasts g4-backup g4-backups g4-bench g4-benchmark"
-files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words"
+files="/etc/skel/.config/gtk-3.0/bookmarks /usr/share/g4linux/words /usr/share/g4linux/certificates/between.gresource"
 # GStreamer's list of plugins for new accounts, with every plugin there is in it (forge/image.sh makes it).
 if have_program gst-inspect-1.0; then
   l=$(sudo find "$IMG/etc/skel/.cache/gstreamer-1.0" -name 'registry.*.bin' -size +0 2>/dev/null | head -n 1)

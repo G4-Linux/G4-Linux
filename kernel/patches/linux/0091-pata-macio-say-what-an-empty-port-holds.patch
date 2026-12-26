@@ -1,0 +1,41 @@
+ata: pata_macio: say what the registers of a port without a drive hold
+
+A port where no drive is found gets no line at all, and the same silence covers an empty cable,
+a loose one, a drive without power, and a drive that failed its self-test. Say once for each
+port at the start (and after sleep) that there's no drive, with its status and error register: ff
+or 7f in both means that nobody drives the lines, anything else that something hangs there.
+
+--- a/drivers/ata/pata_macio.c
++++ b/drivers/ata/pata_macio.c
+@@ -946,9 +946,10 @@
+ 	struct ata_port *ap = link->ap;
+ 	struct pata_macio_priv *priv = ap->private_data;
+ 	unsigned long start = jiffies;
++	bool first = priv->first_srst;
+ 	int rc;
+ 
+-	if (priv->kauai_fcr && priv->first_srst)
++	if (priv->kauai_fcr && first)
+ 		deadline = ata_deadline(start, PATA_MACIO_FIRST_SRST_MS);
+ 	priv->first_srst = false;
+ 
+@@ -961,6 +962,19 @@
+ 			      jiffies_to_msecs(jiffies - start),
+ 			      ioread8(ap->ioaddr.error_addr));
+ 	}
++
++	/*
++	 * An empty port, a loose cable, a drive without power and one that
++	 * failed its self-test all look the same to libata, which says nothing.
++	 * All ones or 7fh: nobody drives the lines. Anything else: somebody does.
++	 */
++	if (!rc && first && !ata_class_enabled(classes[0]) &&
++	    !ata_class_enabled(classes[1])) {
++		ap->ops->sff_dev_select(ap, 0);
++		ata_link_info(link, "no drive (status %02x, error register %02x)\n",
++			      ioread8(ap->ioaddr.altstatus_addr),
++			      ioread8(ap->ioaddr.error_addr));
++	}
+ 	return rc;
+ }
+ 

@@ -369,10 +369,7 @@ bool assist_event(XEvent *e)
 		return true;
 	case PropertyNotify: {
 		/* The screen locking (g4-lock wants the keyboard and pointer): away. */
-		static Atom lock_state;
-		if (!lock_state)
-			lock_state = XInternAtom(dpy, "_G4_LOCK_STATE", False);
-		if (e->xproperty.window == root && e->xproperty.atom == lock_state)
+		if (e->xproperty.window == root && e->xproperty.atom == A(G4_LOCK_STATE))
 			assist_hide();
 		return false;
 	}

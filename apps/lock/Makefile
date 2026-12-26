@@ -15,7 +15,7 @@ override CFLAGS += -std=gnu11 -Wall -Wextra -DLIBEXEC='"$(LIBEXECDIR)"' -DSAVERS
 
 # The locker: Xlib and its extensions only.
 LOCK_PKGS = x11 xext xi xscrnsaver xrandr xcomposite
-LOCK_SRC = main.c locker.c saver.c state.c settings.c idle.c
+LOCK_SRC = main.c locker.c saver.c state.c settings.c idle.c light.c
 LOCK_OBJ = $(LOCK_SRC:.c=.o)
 # The lock screen and the drift saver: cairo, Pango and gdk-pixbuf, no GTK.
 UI_PKGS = x11 xrandr cairo cairo-xlib pangocairo gdk-pixbuf-2.0 glib-2.0

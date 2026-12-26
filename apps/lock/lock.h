@@ -56,6 +56,7 @@ typedef struct {
 	bool lock_on_lid;       /* lock when the lid closes */
 	char saver[32];         /* the screen saver's name ("blank": none) */
 	bool saver_on_battery;  /* run it on battery too (otherwise blank, to save power) */
+	int dim_on_battery;     /* on battery: seconds without use before the screen's light goes down; 0: never */
 } Settings;
 
 extern Settings settings;
@@ -107,9 +108,12 @@ void saver_timers(double t, double *next);
 bool saver_kill_now(void);                      /* the watchdog's: was there one? (async-signal-safe) */
 pid_t spawn(const char *prog, char *const argv[], int in, int out, bool lowly, char **env);
 
+bool on_battery(void);
+
 /* ---- The state on disk: state.c ---- */
 
 void state_init(void);
+bool state_path(const char *what, char *out, size_t room);      /* a note's path; false: no folder for them */
 bool state_locked_note(int *failures);  /* a note that this display is locked, by this X server */
 void state_write(int failures);
 void state_clear(void);
@@ -121,7 +125,18 @@ void idle_init(void);
 void idle_timers(double t, double *next);
 void idle_activity(void);       /* someone is back */
 void idle_finish(void);
+void idle_awake(void);          /* the Mac woke, or its lid opened */
 bool idle_event(XEvent *e);     /* an X server alarm of ours (XSync IDLETIME): handled */
 int idle_fd(void);              /* the settings folder watched (inotify), to wait on; -1 if not */
 void idle_fd_ready(void);
 void display_off(void);
+
+/* ---- The screen's light, on battery: light.c ---- */
+
+void light_init(void);
+bool light_lower(void);         /* down to a quarter; false: nothing to lower */
+bool light_lowered(void);
+void light_back(double t);
+void light_timers(double t, double *next);
+void light_finish(void);
+void light_child_exited(pid_t pid);

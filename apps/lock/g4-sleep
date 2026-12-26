@@ -23,62 +23,11 @@ can() {
 	grep -qw deep /sys/power/mem_sleep 2>/dev/null && ! grep -qsx 'SLEEP=no' $CONF
 }
 
-# Each running lock screen's notes ($XDG_RUNTIME_DIR/g4-lock/locked$DISPLAY: its cover is up;
-# open$DISPLAY: this person never needs a password), or under ~/.cache/g4linux: the two on a line.
-notes() {
-	for p in $(pgrep -x g4-lock); do
-		[ "$(stat -c %u /proc/$p 2>/dev/null)" = 0 ] && continue
-		env=$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null) || continue
-		rt=$(printf '%s\n' "$env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)
-		home=$(printf '%s\n' "$env" | sed -n 's/^HOME=//p' | head -n 1)
-		disp=$(printf '%s\n' "$env" | sed -n 's/^DISPLAY=//p' | head -n 1 | tr / _)
-		[ -n "$disp" ] || continue
-		dir=${rt:+$rt/g4-lock}
-		printf '%s\t%s\n' "${dir:-$home/.cache/g4linux/g4-lock}/locked$disp" "${dir:-$home/.cache/g4linux/g4-lock}/open$disp"
-	done
-}
-
-# True if there's a lock screen, and every one has its cover up or no password to ask for.
-covered() {
-	notes | {
-		some=1
-		while IFS="$(printf '\t')" read -r locked open; do
-			[ -e "$locked" ] || [ -e "$open" ] || exit 1
-			some=0
-		done
-		exit $some
-	}
-}
-
-# True if somebody's desktop is there or on its way: g4-session runs, or g4-dm's worker is
-# logging somebody in (a second g4-dm) and the login window has gone.
-session() {
-	pgrep -x g4-session > /dev/null && return 0
-	[ "$(pgrep -x g4-dm | wc -l)" -gt 1 ] && ! pgrep -u g4-greeter -x g4-login > /dev/null 2>&1
-}
-
-# Every lock screen up, then on. The cover goes up at once, whatever menu is open, so this
-# takes a fraction of a second. A lock screen that isn't up is asked again each second (one
-# that stopped is being started again by g4-session, which counts as not up), for LIMIT
-# seconds: past that the lock screen itself is broken, and a Mac that never slept, shut in a
-# bag, would only cook.
-# (LIMIT by the clock, whole seconds: on a slow Mac the looking itself takes longer than the pauses.)
-LIMIT=${G4_SLEEP_LIMIT:-30}
-clock() { read -r t _ < /proc/uptime; t=${t%%.*}; }
+# Every lock screen up, then on (g4-lock looks whose there have to be, and waits for them). One
+# that isn't up in time is broken, and a Mac that never slept, shut in a bag, would only cook.
 lock() {
-	n=0
-	clock; end=$((t + LIMIT + 1))
-	while clock; [ "$t" -lt "$end" ]; do
-		if [ $((n % 10)) = 0 ]; then
-			if $G4LOCK --sleep; then asked=yes
-			elif ! session; then return 0      # (no one's session running)
-			else asked=no; fi
-		fi
-		sleep 0.1
-		[ $asked = yes ] && covered && return 0
-		n=$((n + 1))
-	done
-	logger -t g4-sleep "a lock screen wasn't up after $LIMIT s, so it's broken: sleeping all the same"
+	"$G4LOCK" --sleep --covered ||
+		logger -t g4-sleep "a lock screen wasn't up after ${G4_SLEEP_LIMIT:-30} s, so it's broken: sleeping all the same"
 }
 
 case "${1:-}" in
@@ -96,6 +45,7 @@ sync
 echo deep > /sys/power/mem_sleep
 if echo mem > /sys/power/state; then
 	logger -t g4-sleep "awake"
+	$G4LOCK --awake
 else
 	logger -t g4-sleep "the Mac didn't sleep"
 	exit 1

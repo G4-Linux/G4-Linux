@@ -14,6 +14,8 @@
 #                 locks every screen as sleep would (unless they never need a password).
 #                 While somebody's desktop is still starting, its lock screen is told as
 #                 soon as it's there (in the background too).
+#   cover-open    and opened: every person's locker is told, so a screen whose light had gone
+#                 down on the battery is bright again
 #   suspend       pbbuttonsd is putting the Mac to sleep: every lock screen up first
 #
 # g4-lock, run as root, signals each person's locker; it decides by their settings.
@@ -29,6 +31,7 @@ case "$1" in
 			how=--lid
 		fi
 		setsid /usr/libexec/g4-lock/g4-sleep lid-lock $how < /dev/null > /dev/null 2>&1 & ;;
+	cover-open) setsid /usr/bin/g4-lock --awake < /dev/null > /dev/null 2>&1 & ;;
 	suspend) /usr/libexec/g4-lock/g4-sleep lock ;;
 esac
 exit 0

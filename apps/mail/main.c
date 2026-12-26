@@ -598,6 +598,10 @@ int main(int argc, char **argv)
 		g_setenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING", "1", TRUE);
 	else if (!g_strcmp0(subsampling, "0"))
 		g_unsetenv("WEBKIT_DISABLE_IMAGE_SUBSAMPLING");
+	/* No OpenGL set up for letters, which the processor draws (as in the Browser) */
+	g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+	/* Letters have no way to the message bus (also as in the Browser) */
+	g_setenv("WEBKIT_PAGES_WITHOUT_SESSION_BUS", "1", FALSE);
 	gdk_set_allowed_backends("x11");
 	/* WM_CLASS ("g4-mail", "Mail"): the menu bar and the Dock know it by that */
 	g_set_prgname("g4-mail");

@@ -1,0 +1,28 @@
+G4 Linux: a media bay without #size-cells is mended, as was meant.
+
+PowerBooks with a media bay, such as the PowerBook3,1 (Pismo), warn at every start:
+WARNING: drivers/of/base.c:151 at of_bus_n_size_cells, from macio_add_one_device().
+The firmware's node for the bay has no #size-cells, which its drives' addresses are read with.
+prom_init puts the property in, for nodes of the type "escc", "i2s" or "media-bay". But
+it reads the type into 8 bytes, and "media-bay" has nine letters: it's cut short and never the
+same. Without the property the kernel goes on to the node above, mac-io, and takes its value.
+
+--- a/arch/powerpc/kernel/prom_init.c
++++ b/arch/powerpc/kernel/prom_init.c
+@@ -2954,13 +2954,13 @@
+ static void __init fixup_device_tree_pmac(void)
+ {
+ 	__be32 val = 1;
+-	char type[8];
++	char type[16];		/* "media-bay" and its end need ten */
+ 	phandle node;
+ 
+ 	// Some pmacs are missing #size-cells on escc or i2s nodes
+ 	for (node = 0; prom_next_node(&node); ) {
+-		type[0] = '\0';
+-		prom_getprop(node, "device_type", type, sizeof(type));
++		memset(type, 0, sizeof(type));
++		prom_getprop(node, "device_type", type, sizeof(type) - 1);
+ 		if (prom_strcmp(type, "escc") && prom_strcmp(type, "i2s") &&
+ 		    prom_strcmp(type, "media-bay"))
+ 			continue;

@@ -192,8 +192,9 @@ With the lid closed the Mac is still on, and still warm. Shut it down before it 
 
 ## Software Update
 
-Open **System Settings ▸ Software Update**. The G4 menu says "1 update" beside System Settings when
-there's something new. **Update Now** asks for your password and installs only what changed,
+Choose **Software Update…** in the G4 menu, at the top left (or open **System Settings ▸ Software Update**). When
+there's something new, the menu says how many updates are waiting, "2 updates" for example. They're installed all at
+once: the newest holds those before it. **Update Now** asks for your password and installs only what changed,
 ready-built for the G4 and signed with G4 Linux's release key. If there's a new kernel, it offers to
 restart. **Automatically keep my Mac up to date** does all that by itself.
 

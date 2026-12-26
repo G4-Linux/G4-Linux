@@ -1,0 +1,35 @@
+Widths with and without kerning are kept apart (G4 Linux, from WebKit's 7eace684cc1f, https://bugs.webkit.org/show_bug.cgi?id=327981).
+A font's kept widths were shared by text with font-kerning: none and text with kerning, so that a word could be given the other one's width once it had
+been measured often enough. font-kerning is part of the key now, and each has widths of its own; the fonts themselves stay shared.
+
+--- a/Source/WebCore/platform/graphics/FontCascadeCache.cpp
++++ b/Source/WebCore/platform/graphics/FontCascadeCache.cpp
+@@ -103,7 +103,8 @@ static FontCascadeCacheKey makeFontCascadeCacheKey(const FontCascadeDescription&
+         Vector<FontFamilyName, 3>(familyCount, [&](size_t i) { return description.familyAt(i); }),
+         hasComplexFontSelector ? fontSelector->uniqueId() : 0,
+         hasComplexFontSelector ? fontSelector->version() : 0,
+-        hasComplexFontSelector
++        hasComplexFontSelector,
++        description.kerning()
+     };
+ }
+ 
+--- a/Source/WebCore/platform/graphics/FontCascadeCache.h
++++ b/Source/WebCore/platform/graphics/FontCascadeCache.h
+@@ -224,14 +224,14 @@ struct FontCascadeCacheKey {
+     unsigned fontSelectorId { 0 };
+     unsigned fontSelectorVersion { 0 };
+     bool hasComplexFontSelector { true };
+-
++    Kerning kerning { Kerning::Auto };
+ 
+     friend bool operator==(const FontCascadeCacheKey&, const FontCascadeCacheKey&) = default;
+ };
+ 
+ inline void add(Hasher& hasher, const FontCascadeCacheKey& key)
+ {
+-    add(hasher, key.fontDescriptionKey, key.families, key.fontSelectorId, key.fontSelectorVersion);
++    add(hasher, key.fontDescriptionKey, key.families, key.fontSelectorId, key.fontSelectorVersion, key.kerning);
+ }
+ 
+ struct FontCascadeCacheEntry {

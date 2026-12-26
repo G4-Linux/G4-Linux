@@ -1,0 +1,141 @@
+The screen stays on while a film plays, asked for by the window's process (G4 Linux).
+
+A film in a page asks the desktop to keep the screen on, on the session bus, as org.freedesktop.ScreenSaver. The page's
+own process did it, which can't once it has no bus. The message to the window's process for exactly this was there
+(WebSleepDisablerClient), but WebKit for GTK didn't use it. Now it does. The window's process forgets a page's
+requests when that page's process ends (WebPageProxy::resetStateAfterProcessExited) and when it is closed. A film that
+stops before the desktop has answered: the answer is waited for and taken back. The question was only cancelled, which
+the desktop doesn't hear of, and it would have kept the screen on for as long as the window's process lives.
+
+When it's asked for is WebKit's own rule (HTMLMediaElement::shouldDisableSleep): a film that's playing, has a sound track,
+and isn't set to play over and over. Not a sound without a picture. New: not while the film is muted (with GStreamer a
+muted film counted as one with sound), and not while the page is hidden, behind another tab or in a minimized window.
+When that changes, it's looked at again.
+
+A page can also ask without any film, by the Screen Wake Lock API. That never had an effect in G4 Linux; it isn't
+offered now, so that a page can't keep a Mac from locking.
+
+WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1 gives the old way back, for comparing: the page's process asks, and hidden pages
+and muted films count too.
+
+--- a/Source/WebCore/html/HTMLMediaElement.cpp
++++ b/Source/WebCore/html/HTMLMediaElement.cpp
+@@ -8440,6 +8440,13 @@
+     if (shouldBeAbleToSleep)
+         return SleepType::None;
+ 
++#if PLATFORM(GTK)
++    // Behind another tab or minimized, nobody watches it. And one that's muted is often an advertisement. (WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW=1: as before.)
++    static const bool onlyInFrontWithSound = !getenv("WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW");
++    if (onlyInFrontWithSound && (m_elementIsHidden || muted()))
++        return SleepType::None;
++#endif
++
+ #if HAVE(IDLE_SLEEP_STATE)
+     if (m_elementIsHidden)
+         return SleepType::System;
+--- a/Source/WebCore/PAL/pal/system/glib/SleepDisablerGLib.cpp
++++ b/Source/WebCore/PAL/pal/system/glib/SleepDisablerGLib.cpp
+@@ -76,6 +76,23 @@
+     }, this);
+ }
+ 
++// G4 Linux: when the film stops while the desktop is being asked, the answer is waited for and taken back. The question was only cancelled, which the desktop doesn't
++// hear of: it kept the screen on until this process ended, and that's the window's process now.
++struct PendingInhibitor {
++    GRefPtr<GCancellable> cancellable;
++    SleepDisablerGLib* disabler;
++};
++
++static void releaseScreenSaverInhibitor(GDBusProxy* screenSaverProxy, unsigned cookie)
++{
++    g_dbus_proxy_call(screenSaverProxy, "UnInhibit", g_variant_new("(u)", cookie), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, [](GObject* proxy, GAsyncResult* result, gpointer) {
++        GUniqueOutPtr<GError> error;
++        GRefPtr<GVariant> returnValue = adoptGRef(g_dbus_proxy_call_finish(G_DBUS_PROXY(proxy), result, &error.outPtr()));
++        if (error)
++            g_warning("Calling %s.UnInhibit failed: %s", g_dbus_proxy_get_interface_name(G_DBUS_PROXY(proxy)), error->message);
++    }, nullptr);
++}
++
+ SleepDisablerGLib::~SleepDisablerGLib()
+ {
+     if (m_cancellable)
+@@ -100,13 +117,21 @@
+     } else
+         return;
+ 
+-    g_dbus_proxy_call(m_screenSaverProxy.get(), "Inhibit", parameters, G_DBUS_CALL_FLAGS_NONE, -1, m_cancellable.get(), [](GObject* proxy, GAsyncResult* result, gpointer userData) {
++    bool usesPortal = shouldUsePortal();
++    g_dbus_proxy_call(m_screenSaverProxy.get(), "Inhibit", parameters, G_DBUS_CALL_FLAGS_NONE, -1, usesPortal ? m_cancellable.get() : nullptr, [](GObject* proxy, GAsyncResult* result, gpointer userData) {
++        std::unique_ptr<PendingInhibitor> pending(static_cast<PendingInhibitor*>(userData));
+         GUniqueOutPtr<GError> error;
+         GRefPtr<GVariant> returnValue = adoptGRef(g_dbus_proxy_call_finish(G_DBUS_PROXY(proxy), result, &error.outPtr()));
+-        if (g_error_matches(error.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        if (g_cancellable_is_cancelled(pending->cancellable.get())) {
++            unsigned cookie = 0;
++            if (returnValue && g_variant_is_of_type(returnValue.get(), G_VARIANT_TYPE("(u)")))
++                g_variant_get(returnValue.get(), "(u)", &cookie);
++            if (cookie)
++                releaseScreenSaverInhibitor(G_DBUS_PROXY(proxy), cookie);
+             return;
++        }
+ 
+-        auto* self = static_cast<SleepDisablerGLib*>(userData);
++        auto* self = pending->disabler;
+         if (error)
+             g_warning("Calling %s.Inhibit failed: %s", g_dbus_proxy_get_interface_name(G_DBUS_PROXY(proxy)), error->message);
+         else {
+@@ -117,20 +142,14 @@
+                 g_variant_get(returnValue.get(), "(u)", &self->m_screenSaverCookie);
+         }
+         self->m_cancellable = nullptr;
+-    }, this);
++    }, new PendingInhibitor { m_cancellable, this });
+ }
+ 
+ void SleepDisablerGLib::releaseInhibitor()
+ {
+     if (!shouldUsePortal()) {
+         ASSERT(m_screenSaverCookie);
+-        g_dbus_proxy_call(m_screenSaverProxy.get(), "UnInhibit", g_variant_new("(u)", m_screenSaverCookie), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, [](GObject* proxy, GAsyncResult* result, gpointer) {
+-            GUniqueOutPtr<GError> error;
+-            GRefPtr<GVariant> returnValue = adoptGRef(g_dbus_proxy_call_finish(G_DBUS_PROXY(proxy), result, &error.outPtr()));
+-            if (error)
+-                g_warning("Calling %s.UnInhibit failed: %s", g_dbus_proxy_get_interface_name(G_DBUS_PROXY(proxy)), error->message);
+-        }, nullptr);
+-
++        releaseScreenSaverInhibitor(m_screenSaverProxy.get(), m_screenSaverCookie);
+         return;
+     }
+ 
+--- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
++++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
+@@ -33,6 +33,7 @@
+ #include "WebPage.h"
+ #include "WebProcessCreationParameters.h"
+ #include "WebProcessExtensionManager.h"
++#include "WebSleepDisablerClient.h"
+ #include "WebSystemSoundDelegate.h"
+ #include <WebCore/PlatformScreen.h>
+ #include <WebCore/RenderTheme.h>
+@@ -261,6 +262,10 @@
+     WebCore::PlatformScreen::updateSingletonProperties(WTF::move(parameters.screenProperties));
+ 
+     WebCore::SystemSoundManager::singleton().setSystemSoundDelegate(makeUnique<WebSystemSoundDelegate>());
++
++    // The window's process asks for the screen to stay on: this one may have no message bus.
++    if (!getenv("WEBKIT_DISABLE_SCREEN_ON_BY_WINDOW"))
++        WebCore::sleepDisablerClient() = makeUnique<WebSleepDisablerClient>();
+ #endif
+ 
+ #if PLATFORM(WPE) && ENABLE(WPE_PLATFORM)
+--- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
++++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
+@@ -6953,6 +6953,7 @@
+     WebKitLegacy:
+       default: false
+     WebKit:
++      "PLATFORM(GTK)": false
+       default: true
+     WebCore:
+       default: false

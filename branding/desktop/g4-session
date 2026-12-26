@@ -1,28 +1,49 @@
-#!/bin/sh
+#!/bin/bash
 # g4-session: G4 Linux's desktop. The login screen (g4-dm) and the live
-# CD start it: settings first, the helpers, then the menu bar and Dock
-# (g4-shell) and g4-wm, which looks after the windows.
+# CD start it: settings first, then the menu bar and Dock (g4-shell) and g4-wm, which
+# looks after the windows, and once the desktop is there everything else.
+#
+# A G4 has one processor. Whatever starts before the first picture makes everybody wait for
+# it, so only what the picture needs comes before it, and what bash can do itself starts no
+# program. The rest is in later(), below.
 
 # The login window's picture again, first of all: the screen is black after a login until
-# the desktop has drawn its wallpaper, which has all of this to wait for.
-g4-login --behind-session &
+# the desktop has drawn its wallpaper, which has all of this to wait for. (After an automatic
+# login the boot screen is still there, says g4-dm: it stays until the wallpaper comes.)
+[ -n "${G4_SCREEN_KEPT:-}" ] || g4-login --behind-session &
+unset G4_SCREEN_KEPT
 
-# Terminal colours and fonts: G4 Linux's, then the person's own.
-xrdb -merge /usr/share/g4linux/Xresources
-[ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
+# Text a touch fuller (FreeType's stem darkening), in every program of the session.
+export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
+
+# GTK draws everything on the CPU here: no animations, no smooth scrolling.
+export GTK_OVERLAY_SCROLLING=0
+
+# Terminal colours and fonts: G4 Linux's, then the person's own. (Without the C preprocessor,
+# half a second on a G4, unless their file has something for it.)
+xrdb -nocpp -merge /usr/share/g4linux/Xresources
+if [ -f "$HOME/.Xresources" ]; then
+	cpp=-nocpp
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in \#*|*/\**|*//*) cpp= ;; esac
+	done < "$HOME/.Xresources"
+	xrdb $cpp -merge "$HOME/.Xresources"
+fi
 
 # The lock screen and screen saver (g4-lock). If it ever stops while the screen is
 # locked, it is started again at once and locks again before anything else (it keeps
 # a note while locked, and its cover stays up meanwhile); otherwise after a moment.
-# Started before the rest: from here on the lid, the Mac's sleep and Lock Screen find it there.
-# (But after the settings above, which the lock screen's text needs.)
-(
-	locked="${XDG_RUNTIME_DIR:-$HOME/.cache/g4linux}/g4-lock/locked$(printf %s "$DISPLAY" | tr / _)"
+locked="${XDG_RUNTIME_DIR:-$HOME/.cache/g4linux}/g4-lock/locked${DISPLAY//\//_}"
+keep_lock() {
 	while :; do
 		g4-lock --session && break
 		if [ -e "$locked" ]; then sleep 0.05; else sleep 2; fi
 	done
-) &
+}
+# Before the rest, a tenth of a second: from here on the lid, the Mac's sleep and Lock Screen find it
+# there, and a screen that was locked is locked again before the desktop comes. (But after the
+# settings above, which the lock screen's text needs.)
+keep_lock &
 lock=$!
 
 # A session bus for GTK programs, Files and notifications.
@@ -38,54 +59,96 @@ export XDG_CURRENT_DESKTOP=Minerale XDG_SESSION_DESKTOP=minerale DESKTOP_SESSION
 # migrate.d/user scripts), before anything reads them.
 [ -x /usr/libexec/g4linux/g4-migrate ] && /usr/libexec/g4linux/g4-migrate --user --quiet
 
-# Documents, Music, Pictures... on first login.
-command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
-
-# The Applications folder in the file browser's sidebar.
-mkdir -p "$HOME/.config/gtk-3.0"
-grep -qs '^file:///Applications' "$HOME/.config/gtk-3.0/bookmarks" ||
-	echo 'file:///Applications Applications' >> "$HOME/.config/gtk-3.0/bookmarks"
-
-# Files in the background: drives and discs mount and open as they go in.
-# (Notifications are the menu bar's own, in g4-shell.)
-command -v g4-files >/dev/null && g4-files --daemon > /dev/null 2>&1 &
-# Alerts for events and reminders (Calendar's helper gives both; Reminders' own if no Calendar),
-# and the sticky notes that were open when the last session ended.
-if command -v g4-calendar >/dev/null; then
-	g4-calendar --daemon > /dev/null 2>&1 &     # calendar alerts, syncing, and Reminders' alerts too
-elif command -v g4-reminders >/dev/null; then
-	g4-reminders --daemon > /dev/null 2>&1 &
-fi
-# A Mac with 256 or 384 MB: what only makes things quicker or prettier isn't kept in memory.
-# (400,000 kB: what the kernel leaves of 384 MB is under it, and of 512 MB well over.)
-small_mac=
-[ "$(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' "${G4_MEMINFO:-/proc/meminfo}")" -lt 400000 ] 2>/dev/null && small_mac=1
-# The Today panel (g4-today), kept built but hidden so the menu bar's ☰ opens it at once.
-# (Without this one, ☰ starts it when it's wanted.)
-[ -z "$small_mac" ] && command -v g4-today >/dev/null && g4-today --daemon > /dev/null 2>&1 &
-command -v g4-stickies >/dev/null && g4-stickies --login > /dev/null 2>&1 &
-
-# Text a touch fuller (FreeType's stem darkening).
-export FREETYPE_PROPERTIES="autofitter:no-stem-darkening=0 cff:no-stem-darkening=0"
-
-# GTK draws everything on the CPU here: no animations, no smooth scrolling.
-export GTK_OVERLAY_SCROLLING=0
 # No accessibility bus unless it's wanted: connecting to it costs every GTK program
 # about 1% of a G4's processor and 5 wake-ups a second at rest.
 export NO_AT_BRIDGE=1
 
+# Documents, Music, Pictures... on first login: before the Dock shows them. (Later: in later().)
+user_dirs() { command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update; }
+[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs" ] || user_dirs
+
+# A Mac with 256 or 384 MB: what only makes things quicker or prettier isn't kept in memory.
+# (400,000 kB: what the kernel leaves of 384 MB is under it, and of 512 MB well over.)
+small_mac=
+read -r _ memory _ < "${G4_MEMINFO:-/proc/meminfo}"
+[ "$memory" -lt 400000 ] 2>/dev/null && small_mac=1
+
 # The password prompt for administrators' tasks (Software Update, the App Store);
 # started again if it stops, unless it keeps failing at once.
-(
+keep_agent() {
 	tries=0
 	while [ "$tries" -lt 5 ]; do
-		started=$(date +%s)
+		started=$SECONDS
 		/usr/libexec/g4-polkit-agent && break
-		if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
+		if [ $((SECONDS - started)) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
 		sleep 2
 	done
-) &
-agent=$!
+}
+
+# Wait SECONDS without starting a program: reading from a pipe that nobody writes to.
+nap() { if [ -n "${pipe:-}" ]; then read -r -t "$1" -u "$pipe" _; else sleep "$1"; fi; }
+
+# Wait until the processor was idle for half of a quarter second, two seconds at most.
+quiet() {
+	local i idle before=
+	for i in 1 2 3 4 5 6 7 8 9; do
+		read -r _ _ _ _ idle _ < /proc/stat
+		[ -n "$before" ] && [ $((idle - before)) -ge 12 ] && break
+		before=$idle
+		nap 0.25
+	done
+}
+
+# In the background, without the pipe above.
+start() { if [ -n "$pipe" ]; then "$@" {pipe}<&- & else "$@" & fi; }
+
+# Everything the first picture doesn't need: once g4-shell says that the desktop is there and
+# answers (g4-desktop-up; the system's services wait for the same), one after another.
+up=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/g4-desktop-up}
+[ -n "$up" ] && [ -e "$up" ] && rm -f "$up"
+later() {
+	local pipe= i agent=
+	trap 'kill $agent 2>/dev/null; exit 0' TERM
+	{ exec {pipe}<> <(:); } 2>/dev/null || pipe=
+	# (20 seconds at most: a shell that can't say so doesn't keep the rest away.)
+	for ((i = 0; i < 200; i++)); do
+		[ -n "$up" ] && [ -e "$up" ] && break
+		nap 0.1
+	done
+
+	user_dirs
+	# The Applications folder in the file browser's sidebar.
+	local marks="$HOME/.config/gtk-3.0/bookmarks"
+	[ -d "${marks%/*}" ] || mkdir -p "${marks%/*}"
+	grep -qs '^file:///Applications' "$marks" || echo 'file:///Applications Applications' >> "$marks"
+	# Files in the background: the files on the desktop, and drives and discs mount and open
+	# as they go in. (Notifications are the menu bar's own, in g4-shell.)
+	command -v g4-files >/dev/null && start g4-files --daemon > /dev/null 2>&1
+	# The sticky notes that were open when the last session ended.
+	command -v g4-stickies >/dev/null && start g4-stickies --login > /dev/null 2>&1
+	quiet
+	start keep_agent
+	agent=$!
+	# The Today panel (g4-today), kept built but hidden so the menu bar's ☰ opens it at once.
+	# (Without this one, ☰ starts it when it's wanted.)
+	[ -z "$small_mac" ] && command -v g4-today >/dev/null && start g4-today --daemon > /dev/null 2>&1
+	quiet
+	# Alerts for events and reminders (Calendar's helper gives both; Reminders' own if no Calendar).
+	if command -v g4-calendar >/dev/null; then
+		start g4-calendar --daemon > /dev/null 2>&1     # calendar alerts, syncing, and Reminders' alerts too
+	elif command -v g4-reminders >/dev/null; then
+		start g4-reminders --daemon > /dev/null 2>&1
+	fi
+	quiet
+	# The login keychain (g4linux/keychain): if its password isn't this login's (changed with
+	# root's passwd, say), Passwords offers to update it or make a new one.
+	# It says nothing otherwise.
+	command -v g4-passwords >/dev/null && start g4-passwords --check-keychain > /dev/null 2>&1
+	[ -n "$pipe" ] && exec {pipe}<&-
+	wait
+}
+later &
+later=$!
 
 # System Settings' choices that X forgets at logout (the keyboard's layout and key
 # repeat, the trackpad and mouse, the screens' arrangement, the night tint, the alert
@@ -103,11 +166,11 @@ fi
 # kept for a report (Help Improve G4 Linux), the last twenty times.
 (
 	stops="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux/shell-stops" tries=0
-	mkdir -p "${stops%/*}"
+	[ -d "${stops%/*}" ] || mkdir -p "${stops%/*}"
 	while :; do
-		started=$(date +%s)
+		started=$SECONDS
 		g4-shell && break
-		status=$? ran=$(( $(date +%s) - started ))
+		status=$? ran=$((SECONDS - started))
 		{ tail -n 19 "$stops" 2>/dev/null; echo "$(date '+%F %T') stopped with $status after $ran s"; } > "$stops.new"
 		mv -f "$stops.new" "$stops"
 		if [ "$ran" -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
@@ -116,15 +179,17 @@ fi
 ) &
 shell=$!
 
-# The login keychain (g4linux/keychain): if its password isn't this login's (changed with
-# root's passwd, say), Passwords offers to update it or make a new one.
-# It says nothing otherwise.
-command -v g4-passwords >/dev/null && ( sleep 4; exec g4-passwords --check-keychain ) > /dev/null 2>&1 &
-
 # Tests in the emulator: "g4linux.open=PROGRAM" on the kernel's command line
 # opens PROGRAM once the desktop is up (commas stand for spaces).
-open=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.open=//p' | head -n 1 | tr ',' ' ')
-[ -n "$open" ] && ( sleep 25; exec $open ) &
+open= graphics=
+read -r -a words < /proc/cmdline
+for word in "${words[@]}"; do
+	case "$word" in
+		g4linux.open=*) [ -n "$open" ] || { open=${word#*=}; open=${open//,/ }; } ;;
+		g4linux.graphics=*) graphics=${word#*=} ;;      # (used below)
+	esac
+done
+if [ -n "$open" ]; then ( sleep 25; exec $open ) & fi
 
 # The desktop drawn on the graphics chip, with its effects (g4-compositor): not
 # when switched off in the G4 menu (~/.config/g4linux/no-effects), nor when Shift
@@ -134,19 +199,20 @@ open=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.open=//p' | head -n 1 |
 # (Desktop Effects > Smooth Effects, kept as ~/.config/g4linux/effects-on), and so it does
 # on a Mac with little memory (small_mac, above), whatever its chip.
 gpu_proven() {
+	local d maker chip
 	for d in /sys/class/drm/card[0-9]/device; do
-		[ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue
-		case "$(cat "$d/device" 2>/dev/null)" in 0x03??) return 0 ;; esac
+		maker= chip=
+		{ read -r maker < "$d/vendor"; read -r chip < "$d/device"; } 2>/dev/null
+		case "$maker $chip" in "0x10de 0x03"??) return 0 ;; esac
 	done
 	return 1
 }
 # Nor when the Mac was started from GRUB's Graphics menu without them
 # (g4linux.graphics=safe, nogl or noeffects: g4-graphics has the details).
-graphics=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^g4linux\.graphics=//p' | tail -n 1)
 case "$graphics" in safe|nogl|noeffects) effects_off=1 ;; *) effects_off= ;; esac
-if [ -z "$effects_off" ] && [ ! -e "/run/g4linux/basic-session-$(id -un)" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
+if [ -z "$effects_off" ] && [ ! -e "/run/g4linux/basic-session-${USER:-$(id -un)}" ] && [ ! -e "$HOME/.config/g4linux/no-effects" ] &&
 	command -v g4-compositor >/dev/null && { { [ -z "$small_mac" ] && gpu_proven; } || [ -e "$HOME/.config/g4linux/effects-on" ]; }; then
-	g4-compositor &
+	g4-compositor --after-wallpaper &
 fi
 
 # The windows: g4-wm. The desktop lasts as long as it does: logging out ends it
@@ -157,12 +223,12 @@ fi
 # build in a running session: pkill -HUP -x g4-wm. It starts afresh in place.)
 tries=0
 while [ "$tries" -lt 5 ]; do
-	started=$(date +%s)
+	started=$SECONDS
 	g4-wm && break
-	if [ $(( $(date +%s) - started )) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
+	if [ $((SECONDS - started)) -lt 30 ]; then tries=$((tries + 1)); else tries=0; fi
 	sleep 1
 done
-kill "$shell" "$lock" "$agent" $settingsd 2>/dev/null
+kill "$lock" "$shell" "$later" $settingsd 2>/dev/null
 pkill -u "$(id -u)" -x g4-shell 2>/dev/null
 pkill -u "$(id -u)" -x g4-compositor 2>/dev/null
 pkill -u "$(id -u)" -x g4-lock 2>/dev/null

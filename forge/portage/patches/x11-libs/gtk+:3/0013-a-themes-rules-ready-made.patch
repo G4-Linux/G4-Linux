@@ -1,0 +1,1167 @@
+G4 Linux: a theme's rules ready-made (GTK 3.24.52)
+
+Every program reads the theme's CSS when it starts: some 2,000 selectors are parsed, sorted and made
+into the tree that GTK matches widgets with, and it's the same tree each time. The new tool
+gtk-ready-theme FILE.css works it out once and writes it as numbers to FILE.css.ready, beside the
+theme. A program that finds that file builds the tree from the numbers and reads a rule's
+declarations when a widget first needs them, as it did before.
+
+- The file is only used if it belongs to the same owner as the theme's file, was made by this very
+  version of GTK on a machine with this byte order, and if its checksum is right. The checksum covers
+  the text of the theme and of all that it imports. Every number in it is checked against its bounds
+  before it's used. If anything isn't right, the theme is read as before, without a word.
+- Colours (@define-color) come from other files and are read as before, so one file serves light, dark
+  and every accent. Rules after an import, as for more contrast, are sorted in by their rank. If rules
+  come before the import, the theme is read as before.
+- GTK_NO_READY_THEME=1 in the environment, or no such file: as before.
+
+All rules, and what each sets, are the same with it and without it.
+
+--- a/gtk/gtk-ready-theme.c
++++ b/gtk/gtk-ready-theme.c
+@@ -0,0 +1,47 @@
++/* gtk-ready-theme FILE.css...: writes FILE.css.ready beside each, with a theme's rules ready-made, so that programs
++ * don't work them out at each start (gtkcssprovider.c). For the file with a theme's rules, as they import it; again
++ * whenever the theme or GTK changes: an old one isn't used.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library. If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include "config.h"
++
++#include <gtk/gtk.h>
++
++#include "gtkcssproviderprivate.h"
++
++int
++main (int    argc,
++      char **argv)
++{
++  int i, status = argc < 2 ? 2 : 0;
++
++  if (argc < 2)
++    g_printerr ("gtk-ready-theme FILE.css...\n");
++
++  for (i = 1; i < argc; i++)
++    {
++      GError *error = NULL;
++
++      if (!_gtk_css_provider_save_ready (argv[i], &error))
++        {
++          g_printerr ("%s\n", error->message);
++          g_error_free (error);
++          status = 1;
++        }
++    }
++
++  return status;
++}
+--- a/gtk/gtkcssparser.c
++++ b/gtk/gtkcssparser.c
+@@ -156,6 +156,15 @@
+   parser->line_start = parser->data - position;
+ }
+ 
++/* Where the parser is, in the text it was given. */
++const char *
++_gtk_css_parser_get_text (GtkCssParser *parser)
++{
++  g_return_val_if_fail (GTK_IS_CSS_PARSER (parser), NULL);
++
++  return parser->data;
++}
++
+ static GFile *
+ gtk_css_parser_get_base_file (GtkCssParser *parser)
+ {
+--- a/gtk/gtkcssparserprivate.h
++++ b/gtk/gtkcssparserprivate.h
+@@ -47,6 +47,7 @@
+ 
+ guint           _gtk_css_parser_get_line          (GtkCssParser          *parser);
+ guint           _gtk_css_parser_get_position      (GtkCssParser          *parser);
++const char *    _gtk_css_parser_get_text        (GtkCssParser          *parser);
+ void            _gtk_css_parser_set_position      (GtkCssParser          *parser,
+                                                    guint                  line,
+                                                    guint                  position);
+--- a/gtk/gtkcssprovider.c
++++ b/gtk/gtkcssprovider.c
+@@ -19,7 +19,9 @@
+ 
+ #include <string.h>
+ #include <stdlib.h>
++#include <sys/stat.h>
+ 
++#include <glib/gstdio.h>
+ #include <gdk-pixbuf/gdk-pixbuf.h>
+ #include <cairo-gobject.h>
+ 
+@@ -138,6 +140,8 @@
+   GSList *state;
+ };
+ 
++typedef struct _GtkCssReadyNotes GtkCssReadyNotes;
++
+ struct _GtkCssProviderPrivate
+ {
+   GScanner *scanner;
+@@ -152,6 +156,9 @@
+ 
+   GPtrArray *deferred;          /* GtkCssDeferred: a theme's (NULL for any other CSS) */
+   GPtrArray *texts;             /* GBytes: the files they point into */
++  char *ready;                  /* a ready-made file, until the tree is made of it */
++  gboolean without_ready;       /* it was a wrong one */
++  GtkCssReadyNotes *notes;      /* while a ready-made file is written */
+ };
+ 
+ enum {
+@@ -337,6 +344,7 @@
+ {
+   GtkCssProviderPrivate *priv = css_provider->priv;
+ 
++  g_clear_pointer (&priv->ready, g_free);
+   g_clear_pointer (&priv->deferred, g_ptr_array_unref);
+   g_clear_pointer (&priv->texts, g_ptr_array_unref);
+ }
+@@ -574,7 +582,7 @@
+ 
+   priv = css_provider->priv = gtk_css_provider_get_instance_private (css_provider);
+ 
+-  priv->rulesets = g_array_new (FALSE, FALSE, sizeof (GtkCssRuleset));
++  priv->rulesets = g_array_new (FALSE, TRUE, sizeof (GtkCssRuleset));
+ 
+   priv->symbolic_colors = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                                  (GDestroyNotify) g_free,
+@@ -1352,11 +1360,18 @@
+   return TRUE;
+ }
+ 
++static void gtk_css_ready_note_statement (GtkCssScanner *scanner);
++static void gtk_css_ready_note_other (GtkCssProvider *provider);
++
+ static void
+ parse_at_keyword (GtkCssScanner *scanner)
+ {
+   if (parse_import (scanner))
+-    return;
++    {
++      gtk_css_ready_note_other (scanner->provider);
++      return;
++    }
++  gtk_css_ready_note_statement (scanner);
+   if (parse_color_definition (scanner))
+     return;
+   if (parse_binding_set (scanner))
+@@ -1766,7 +1781,10 @@
+   if (_gtk_css_parser_begins_with (scanner->parser, '@'))
+     parse_at_keyword (scanner);
+   else
+-    parse_ruleset (scanner);
++    {
++      gtk_css_ready_note_other (scanner->provider);
++      parse_ruleset (scanner);
++    }
+ }
+ 
+ static void
+@@ -1803,6 +1821,10 @@
+   return 0;
+ }
+ 
++static void gtk_css_provider_finish_ready (GtkCssProvider *css_provider);
++static void gtk_css_ready_note_rank (GtkCssProvider       *provider,
++                                     const GtkCssSelector *selector);
++
+ static void
+ gtk_css_provider_postprocess (GtkCssProvider *css_provider)
+ {
+@@ -1810,6 +1832,12 @@
+   GtkCssSelectorTreeBuilder *builder;
+   guint i;
+ 
++  if (priv->ready != NULL)
++    {
++      gtk_css_provider_finish_ready (css_provider);
++      return;
++    }
++
+   g_array_sort (priv->rulesets, gtk_css_provider_compare_rule);
+ 
+   builder = _gtk_css_selector_tree_builder_new ();
+@@ -1835,12 +1863,572 @@
+ 
+       ruleset = &g_array_index (priv->rulesets, GtkCssRuleset, i);
+ 
++      if (priv->notes)
++        gtk_css_ready_note_rank (css_provider, ruleset->selector);
+       _gtk_css_selector_free (ruleset->selector);
+       ruleset->selector = NULL;
+     }
+ #endif
+ }
+ 
++/* A theme's rules ready-made: beside FILE.css may be a FILE.css.ready, with what reading FILE.css
++ * and what it imports gives: the tree of its selectors, and where in the texts the declarations
++ * and the statements with an @ are. A program that starts then doesn't parse some 2000 selectors,
++ * sort them and make the tree, which are the same every time.
++ *
++ * It's used for the first rules of a theme only; more may come after them, and colours. The file
++ * must belong to the owner of FILE.css, and be made by this version of GTK, and the texts must be
++ * the ones it was made of: a checksum tells. Nothing in it is a pointer, and every number is
++ * checked. With anything wrong the theme is read as it always was, without a word.
++ * GTK_NO_READY_THEME=1: as if there were none.
++ *
++ * In the file: these numbers, in the machine's own byte order, then the strings. */
++enum {
++  READY_MAGIC, READY_FORMAT, READY_LENGTH, READY_CHECKSUM, READY_VERSION,
++  READY_FILES, READY_NAMES, READY_NODES, READY_LISTS, READY_RULES, READY_BLOCKS, READY_STATEMENTS, READY_STRINGS,
++  READY_HEADER
++};
++#define READY_IS_MAGIC 0x47526479u
++#define READY_IS_FORMAT 1               /* another one whenever any of this changes, or what a selector means */
++#define READY_IS_VERSION (GTK_MAJOR_VERSION << 20 | GTK_MINOR_VERSION << 10 | GTK_MICRO_VERSION)
++
++typedef struct { guint32 name, length, checksum; } ReadyFile;
++typedef struct { guint32 file, offset, line, position; } ReadyBlock;
++typedef struct { guint32 file, offset, line, position, count; } ReadyStatements;
++typedef struct { guint32 block, node, rank; } ReadyRule;
++
++static void gtk_css_provider_load_theme_file (GtkCssProvider *css_provider,
++                                              GFile          *file);
++
++struct _GtkCssReadyNotes
++{
++  GPtrArray *files;             /* the GFile of each of the texts */
++  GArray *statements;           /* NoteStatement */
++  GArray *ranks;                /* of the rules, in their order */
++  gboolean following;           /* nothing but statements since the last one, in the same text */
++  gboolean errors;
++};
++
++typedef struct { const char *text; guint line, position, count; } NoteStatement;
++
++static void
++gtk_css_ready_note_statement (GtkCssScanner *scanner)
++{
++  GtkCssReadyNotes *notes = scanner->provider->priv->notes;
++  NoteStatement note;
++
++  if (notes == NULL)
++    return;
++
++  if (notes->following)
++    {
++      g_array_index (notes->statements, NoteStatement, notes->statements->len - 1).count++;
++      return;
++    }
++
++  note.count = 1;
++  note.text = _gtk_css_parser_get_text (scanner->parser);
++  note.line = _gtk_css_parser_get_line (scanner->parser);
++  note.position = _gtk_css_parser_get_position (scanner->parser);
++  g_array_append_val (notes->statements, note);
++  notes->following = TRUE;
++}
++
++static void
++gtk_css_ready_note_other (GtkCssProvider *provider)
++{
++  if (provider->priv->notes)
++    provider->priv->notes->following = FALSE;
++}
++
++static void
++gtk_css_ready_note_rank (GtkCssProvider       *provider,
++                         const GtkCssSelector *selector)
++{
++  guint32 rank = _gtk_css_selector_get_rank (selector);
++
++  g_array_append_val (provider->priv->notes->ranks, rank);
++}
++
++static guint32
++ready_checksum (const void *data,
++                gsize       length)
++{
++  const guint8 *p = data;
++  guint32 sum = length, word;
++
++  for (; length >= 4; p += 4, length -= 4)
++    {
++      memcpy (&word, p, 4);
++      sum = (sum ^ word) * 0x9e3779b1u;
++      sum = (sum << 13) | (sum >> 19);
++    }
++  for (; length > 0; p++, length--)
++    sum = (sum ^ *p) * 0x9e3779b1u;
++
++  return sum ^ (sum >> 15);
++}
++
++typedef struct
++{
++  const guint32 *head, *names, *nodes, *lists;
++  const ReadyFile *files;
++  const ReadyRule *rules;
++  const ReadyBlock *blocks;
++  const ReadyStatements *statements;
++  const char *strings;
++} ReadyParts;
++
++/* Where everything in it is; FALSE: that isn't one, or not all of it. */
++static gboolean
++ready_get_parts (const char *data,
++                 gsize       length,
++                 ReadyParts *parts)
++{
++  const guint32 *head = (const guint32 *) data;
++  guint64 need;
++
++  if (length < READY_HEADER * 4 || length > G_MAXINT32 || length % 4 != 0 ||
++      head[READY_MAGIC] != READY_IS_MAGIC || head[READY_FORMAT] != READY_IS_FORMAT ||
++      head[READY_VERSION] != READY_IS_VERSION || head[READY_LENGTH] != length ||
++      head[READY_CHECKSUM] != ready_checksum (head + READY_VERSION, length - READY_VERSION * 4))
++    return FALSE;
++
++  need = READY_HEADER * 4 + (guint64) head[READY_FILES] * sizeof (ReadyFile) + (guint64) head[READY_NAMES] * 4 +
++         (guint64) head[READY_NODES] * GTK_CSS_SELECTOR_TREE_NODE * 4 + (guint64) head[READY_LISTS] * 4 +
++         (guint64) head[READY_RULES] * sizeof (ReadyRule) + (guint64) head[READY_BLOCKS] * sizeof (ReadyBlock) +
++         (guint64) head[READY_STATEMENTS] * sizeof (ReadyStatements) + head[READY_STRINGS];
++  if (need != length || head[READY_STRINGS] == 0 || data[length - 1] != 0 || head[READY_RULES] == 0 || head[READY_FILES] == 0)
++    return FALSE;
++
++  parts->head = head;
++  parts->files = (const ReadyFile *) (head + READY_HEADER);
++  parts->names = (const guint32 *) (parts->files + head[READY_FILES]);
++  parts->nodes = parts->names + head[READY_NAMES];
++  parts->lists = parts->nodes + head[READY_NODES] * GTK_CSS_SELECTOR_TREE_NODE;
++  parts->rules = (const ReadyRule *) (parts->lists + head[READY_LISTS]);
++  parts->blocks = (const ReadyBlock *) (parts->rules + head[READY_RULES]);
++  parts->statements = (const ReadyStatements *) (parts->blocks + head[READY_BLOCKS]);
++  parts->strings = (const char *) (parts->statements + head[READY_STATEMENTS]);
++
++  return TRUE;
++}
++
++static char *
++ready_read (const char *path,
++            gsize      *length)
++{
++  char *name = g_strconcat (path, ".ready", NULL), *data = NULL;
++  GStatBuf theirs, its;
++
++  if (g_stat (name, &its) != 0 || !S_ISREG (its.st_mode) ||
++      g_stat (path, &theirs) != 0 || its.st_uid != theirs.st_uid ||
++      !g_file_get_contents (name, &data, length, NULL))
++    data = NULL;
++
++  g_free (name);
++
++  return data;
++}
++
++static gboolean
++gtk_css_provider_load_ready (GtkCssProvider *css_provider,
++                             GFile          *file)
++{
++  GtkCssProviderPrivate *priv = css_provider->priv;
++  ReadyParts r;
++  char *path, *data;
++  GPtrArray *texts, *text_files;
++  GFile *dir;
++  gsize length;
++  guint i, k;
++  gboolean done = FALSE;
++
++  if (priv->deferred == NULL || priv->without_ready || priv->notes || gtk_keep_css_sections ||
++      priv->rulesets->len > 0 || priv->ready != NULL || !g_file_is_native (file) || g_getenv ("GTK_NO_READY_THEME"))
++    return FALSE;
++
++  path = g_file_get_path (file);
++  data = ready_read (path, &length);
++  g_free (path);
++  if (data == NULL)
++    return FALSE;
++
++  texts = g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
++  text_files = g_ptr_array_new_with_free_func (g_object_unref);
++  dir = g_file_get_parent (file);
++
++  if (!ready_get_parts (data, length, &r))
++    goto out;
++
++  /* the texts: are they the ones? */
++  for (i = 0; i < r.head[READY_FILES]; i++)
++    {
++      GFile *f;
++      GBytes *text;
++
++      if (r.files[i].name >= r.head[READY_STRINGS])
++        goto out;
++      f = g_file_resolve_relative_path (dir, r.strings + r.files[i].name);
++      g_ptr_array_add (text_files, f);
++      text = gtk_file_load_bytes (f, NULL, NULL);
++      if (text == NULL)
++        goto out;
++      g_ptr_array_add (texts, text);
++      if (g_bytes_get_size (text) != r.files[i].length ||
++          ready_checksum (g_bytes_get_data (text, NULL), r.files[i].length) != r.files[i].checksum)
++        goto out;
++    }
++
++  for (i = 0; i < r.head[READY_NAMES]; i++)
++    if (r.names[i] >= r.head[READY_STRINGS])
++      goto out;
++  for (i = 0; i < r.head[READY_BLOCKS]; i++)
++    if (r.blocks[i].file >= texts->len || r.blocks[i].offset >= r.files[r.blocks[i].file].length)
++      goto out;
++  for (i = 0; i < r.head[READY_STATEMENTS]; i++)
++    if (r.statements[i].file >= texts->len || r.statements[i].offset >= r.files[r.statements[i].file].length)
++      goto out;
++  for (i = 0; i < r.head[READY_RULES]; i++)
++    if (r.rules[i].block >= r.head[READY_BLOCKS] || r.rules[i].node >= r.head[READY_NODES] ||
++        (i > 0 && r.rules[i].rank < r.rules[i - 1].rank))
++      goto out;
++
++  /* the rules, in the order they'll have */
++  k = priv->deferred->len;
++  for (i = 0; i < r.head[READY_BLOCKS]; i++)
++    {
++      GtkCssDeferred *deferred = g_slice_new0 (GtkCssDeferred);
++
++      deferred->text = (const char *) g_bytes_get_data (g_ptr_array_index (texts, r.blocks[i].file), NULL) + r.blocks[i].offset;
++      deferred->line = r.blocks[i].line;
++      deferred->position = r.blocks[i].position;
++      deferred->file = g_object_ref (g_ptr_array_index (text_files, r.blocks[i].file));
++      g_ptr_array_add (priv->deferred, deferred);
++    }
++  g_array_set_size (priv->rulesets, r.head[READY_RULES]);       /* (all 0) */
++  for (i = 0; i < r.head[READY_RULES]; i++)
++    g_array_index (priv->rulesets, GtkCssRuleset, i).deferred = g_ptr_array_index (priv->deferred, k + r.rules[i].block);
++
++  for (i = 0; i < texts->len; i++)
++    g_ptr_array_add (priv->texts, g_bytes_ref (g_ptr_array_index (texts, i)));
++
++  /* colours and the like */
++  for (i = 0; i < r.head[READY_STATEMENTS]; i++)
++    {
++      const char *text = g_bytes_get_data (g_ptr_array_index (texts, r.statements[i].file), NULL);
++      GtkCssScanner *scanner = gtk_css_scanner_new (css_provider, NULL, NULL, g_ptr_array_index (text_files, r.statements[i].file),
++                                                    text + r.statements[i].offset);
++
++      _gtk_css_parser_set_position (scanner->parser, r.statements[i].line, r.statements[i].position);
++      gtk_css_scanner_push_section (scanner, GTK_CSS_SECTION_DOCUMENT);
++      for (k = 0; k < r.statements[i].count && _gtk_css_parser_begins_with (scanner->parser, '@'); k++)
++        parse_at_keyword (scanner);
++      gtk_css_scanner_pop_section (scanner, GTK_CSS_SECTION_DOCUMENT);
++      gtk_css_scanner_destroy (scanner);
++    }
++
++  priv->ready = data;
++  data = NULL;
++  done = TRUE;
++
++out:
++  g_ptr_array_unref (texts);
++  g_ptr_array_unref (text_files);
++  g_object_unref (dir);
++  g_free (data);
++
++  return done;
++}
++
++/* All of the theme is read: the ready-made rules get their tree, and those that came after them
++ * (as with more contrast) their places among them, by rank, and a small tree of their own after it.
++ * If a number in it is wrong after all, there's no tree: gtk_css_provider_load_theme_file () sees that. */
++static void
++gtk_css_provider_finish_ready (GtkCssProvider *css_provider)
++{
++  GtkCssProviderPrivate *priv = css_provider->priv;
++  const guint32 *head = (const guint32 *) priv->ready;
++  ReadyParts r;
++  GQuark *quarks;
++  guint *places;
++  guint n, extra, i, k;
++  gsize size;
++
++  if (!ready_get_parts (priv->ready, head[READY_LENGTH], &r))
++    return;
++
++  n = head[READY_RULES];
++  extra = priv->rulesets->len - n;
++  places = g_new (guint, n);
++
++  if (extra > 0)
++    {
++      GArray *all = g_array_sized_new (FALSE, TRUE, sizeof (GtkCssRuleset), n + extra);
++      GArray *others = g_array_sized_new (FALSE, TRUE, sizeof (GtkCssRuleset), extra);
++
++      g_array_append_vals (others, &g_array_index (priv->rulesets, GtkCssRuleset, n), extra);
++      g_array_sort (others, gtk_css_provider_compare_rule);
++      for (i = 0, k = 0; i < n || k < extra; )
++        {
++          const GtkCssRuleset *other = k < extra ? &g_array_index (others, GtkCssRuleset, k) : NULL;
++
++          if (i < n && (other == NULL || r.rules[i].rank <= _gtk_css_selector_get_rank (other->selector)))
++            {
++              places[i] = all->len;
++              g_array_append_vals (all, &g_array_index (priv->rulesets, GtkCssRuleset, i), 1);
++              i++;
++            }
++          else
++            {
++              g_array_append_vals (all, other, 1);
++              k++;
++            }
++        }
++      g_array_unref (others);
++      g_array_unref (priv->rulesets);
++      priv->rulesets = all;
++    }
++  else
++    {
++      for (i = 0; i < n; i++)
++        places[i] = i;
++    }
++
++  quarks = g_new (GQuark, head[READY_NAMES] + 1);
++  for (i = 0; i < head[READY_NAMES]; i++)
++    quarks[i] = g_quark_from_string (r.strings + r.names[i]);
++  priv->tree = _gtk_css_selector_tree_from_numbers (r.nodes, head[READY_NODES], r.lists, head[READY_LISTS],
++                                                    quarks, head[READY_NAMES],
++                                                    priv->rulesets->data, sizeof (GtkCssRuleset), places, n, &size);
++  g_free (quarks);
++
++  if (priv->tree != NULL && extra > 0)
++    {
++      GtkCssSelectorTreeBuilder *builder = _gtk_css_selector_tree_builder_new ();
++      GtkCssSelectorTree *tree;
++
++      for (i = 0; i < priv->rulesets->len; i++)
++        {
++          GtkCssRuleset *ruleset = &g_array_index (priv->rulesets, GtkCssRuleset, i);
++
++          if (ruleset->selector != NULL)
++            _gtk_css_selector_tree_builder_add (builder, ruleset->selector, &ruleset->selector_match, ruleset);
++        }
++      tree = _gtk_css_selector_tree_builder_build (builder);
++      priv->tree = _gtk_css_selector_tree_join (priv->tree, size, tree, _gtk_css_selector_tree_builder_get_size (builder));
++      _gtk_css_selector_tree_builder_free (builder);
++
++      for (i = 0; i < priv->rulesets->len; i++)
++        {
++          GtkCssRuleset *ruleset = &g_array_index (priv->rulesets, GtkCssRuleset, i);
++
++          if (ruleset->selector != NULL)
++            {
++              ruleset->selector_match = (GtkCssSelectorTree *) ((guint8 *) priv->tree + size +
++                                                                ((guint8 *) ruleset->selector_match - (guint8 *) tree));
++              _gtk_css_selector_free (ruleset->selector);
++              ruleset->selector = NULL;
++            }
++        }
++      _gtk_css_selector_tree_free (tree);
++    }
++
++  if (priv->tree != NULL)
++    for (i = 0; i < n; i++)
++      g_array_index (priv->rulesets, GtkCssRuleset, places[i]).selector_match =
++        (GtkCssSelectorTree *) ((guint8 *) priv->tree + r.rules[i].node * _gtk_css_selector_tree_node_size ());
++
++  g_free (places);
++  if (priv->tree != NULL)
++    g_clear_pointer (&priv->ready, g_free);
++}
++
++static void
++gtk_css_ready_note_error (GtkCssProvider *provider,
++                          GtkCssSection  *section,
++                          const GError   *error,
++                          GtkCssReadyNotes *notes)
++{
++  if (!g_error_matches (error, GTK_CSS_PROVIDER_ERROR, GTK_CSS_PROVIDER_ERROR_DEPRECATED))
++    g_printerr ("%s: %s\n", G_STRFUNC, error->message);
++  notes->errors = TRUE;
++}
++
++static gboolean
++ready_find_text (GtkCssProvider *provider,
++                 const char     *text,
++                 guint32        *file,
++                 guint32        *offset)
++{
++  guint i;
++
++  for (i = 0; i < provider->priv->texts->len; i++)
++    {
++      gsize size;
++      const char *data = g_bytes_get_data (g_ptr_array_index (provider->priv->texts, i), &size);
++
++      if (text >= data && text < data + size)
++        {
++          *file = i;
++          *offset = text - data;
++          return TRUE;
++        }
++    }
++
++  return FALSE;
++}
++
++/* Writes PATH.ready for the theme's file PATH. */
++gboolean
++_gtk_css_provider_save_ready (const char  *path,
++                              GError     **error)
++{
++  GtkCssProvider *provider = gtk_css_provider_new ();
++  GtkCssProviderPrivate *priv = provider->priv;
++  GtkCssReadyNotes notes = { g_ptr_array_new_with_free_func (g_object_unref),
++                             g_array_new (FALSE, FALSE, sizeof (NoteStatement)),
++                             g_array_new (FALSE, FALSE, 4), FALSE, FALSE };
++  GArray *nodes = g_array_new (FALSE, FALSE, 4), *lists = g_array_new (FALSE, FALSE, 4), *out = g_array_new (FALSE, FALSE, 4);
++  GArray *rules = g_array_new (FALSE, FALSE, sizeof (ReadyRule)), *blocks = g_array_new (FALSE, FALSE, sizeof (ReadyBlock));
++  GArray *statements = g_array_new (FALSE, FALSE, sizeof (ReadyStatements)), *files = g_array_new (FALSE, FALSE, sizeof (ReadyFile));
++  GPtrArray *names = g_ptr_array_new ();
++  GHashTable *numbers = g_hash_table_new (NULL, NULL), *places = g_hash_table_new (NULL, NULL);
++  GString *strings = g_string_new (NULL);
++  GFile *file = g_file_new_for_path (path), *dir = g_file_get_parent (file);
++  const char *why = NULL;
++  char *ready = NULL;
++  guint32 head[READY_HEADER] = { 0, };
++  gboolean ok = FALSE;
++  guint i;
++
++  priv->notes = &notes;
++  g_signal_connect (provider, "parsing-error", G_CALLBACK (gtk_css_ready_note_error), &notes);
++  gtk_css_provider_load_theme_file (provider, file);
++
++  if (notes.errors)
++    why = "there are mistakes in it";
++  else if (priv->rulesets->len == 0 || priv->tree == NULL)
++    why = "there are no rules in it";
++  else if (!_gtk_css_selector_tree_to_numbers (priv->tree, priv->rulesets->data, sizeof (GtkCssRuleset), nodes, lists, names, numbers))
++    why = "a selector doesn't fit";
++
++  for (i = 0; !why && i < priv->texts->len; i++)
++    {
++      gsize size;
++      const char *data = g_bytes_get_data (g_ptr_array_index (priv->texts, i), &size);
++      char *name = g_file_get_relative_path (dir, g_ptr_array_index (notes.files, i));
++      ReadyFile f = { strings->len, size, ready_checksum (data, size) };
++
++      if (name)
++        g_string_append_len (strings, name, strlen (name) + 1);
++      else
++        why = "it imports a file from elsewhere";
++      g_free (name);
++      g_array_append_val (files, f);
++    }
++
++  for (i = 0; !why && i < priv->deferred->len; i++)
++    {
++      const GtkCssDeferred *deferred = g_ptr_array_index (priv->deferred, i);
++      ReadyBlock b = { 0, 0, deferred->line, deferred->position };
++
++      if (!ready_find_text (provider, deferred->text, &b.file, &b.offset))
++        why = "a rule isn't in its texts";
++      g_array_append_val (blocks, b);
++      g_hash_table_insert (places, (gpointer) deferred, GUINT_TO_POINTER (i + 1));
++    }
++
++  for (i = 0; !why && i < priv->rulesets->len; i++)
++    {
++      const GtkCssRuleset *ruleset = &g_array_index (priv->rulesets, GtkCssRuleset, i);
++      ReadyRule r = { GPOINTER_TO_UINT (g_hash_table_lookup (places, ruleset->deferred)) - 1,
++                      GPOINTER_TO_UINT (g_hash_table_lookup (numbers, ruleset->selector_match)) - 1,
++                      g_array_index (notes.ranks, guint32, i) };
++
++      if (r.block == GTK_CSS_SELECTOR_TREE_NONE || r.node == GTK_CSS_SELECTOR_TREE_NONE)
++        why = "a rule can't wait";
++      g_array_append_val (rules, r);
++    }
++
++  for (i = 0; !why && i < notes.statements->len; i++)
++    {
++      const NoteStatement *note = &g_array_index (notes.statements, NoteStatement, i);
++      ReadyStatements s = { 0, 0, note->line, note->position, note->count };
++
++      if (!ready_find_text (provider, note->text, &s.file, &s.offset))
++        why = "a statement isn't in its texts";
++      g_array_append_val (statements, s);
++    }
++
++  if (!why)
++    {
++      GArray *name_places = g_array_new (FALSE, FALSE, 4);
++
++      for (i = 0; i < names->len; i++)
++        {
++          guint32 place = strings->len;
++          const char *name = g_ptr_array_index (names, i);
++
++          g_array_append_val (name_places, place);
++          g_string_append_len (strings, name, strlen (name) + 1);
++        }
++      while (strings->len % 4 != 0)
++        g_string_append_c (strings, 0);
++
++      head[READY_MAGIC] = READY_IS_MAGIC;
++      head[READY_FORMAT] = READY_IS_FORMAT;
++      head[READY_VERSION] = READY_IS_VERSION;
++      head[READY_FILES] = files->len;
++      head[READY_NAMES] = names->len;
++      head[READY_NODES] = nodes->len / GTK_CSS_SELECTOR_TREE_NODE;
++      head[READY_LISTS] = lists->len;
++      head[READY_RULES] = rules->len;
++      head[READY_BLOCKS] = blocks->len;
++      head[READY_STATEMENTS] = statements->len;
++      head[READY_STRINGS] = strings->len;
++      g_array_append_vals (out, head, READY_HEADER);
++      g_array_append_vals (out, files->data, files->len * sizeof (ReadyFile) / 4);
++      g_array_append_vals (out, name_places->data, name_places->len);
++      g_array_append_vals (out, nodes->data, nodes->len);
++      g_array_append_vals (out, lists->data, lists->len);
++      g_array_append_vals (out, rules->data, rules->len * sizeof (ReadyRule) / 4);
++      g_array_append_vals (out, blocks->data, blocks->len * sizeof (ReadyBlock) / 4);
++      g_array_append_vals (out, statements->data, statements->len * sizeof (ReadyStatements) / 4);
++      g_array_append_vals (out, strings->str, strings->len / 4);
++      g_array_index (out, guint32, READY_LENGTH) = out->len * 4;
++      g_array_index (out, guint32, READY_CHECKSUM) = ready_checksum (&g_array_index (out, guint32, READY_VERSION), (out->len - READY_VERSION) * 4);
++
++      ready = g_strconcat (path, ".ready", NULL);
++      ok = g_file_set_contents (ready, out->data, out->len * 4, error);
++      g_free (ready);
++      g_array_unref (name_places);
++    }
++  else
++    g_set_error (error, GTK_CSS_PROVIDER_ERROR, GTK_CSS_PROVIDER_ERROR_FAILED, "%s: %s", path, why);
++
++  priv->notes = NULL;
++  g_object_unref (provider);
++  g_object_unref (file);
++  g_object_unref (dir);
++  g_ptr_array_unref (notes.files);
++  g_array_unref (notes.statements);
++  g_array_unref (notes.ranks);
++  g_array_unref (nodes);
++  g_array_unref (lists);
++  g_array_unref (out);
++  g_array_unref (rules);
++  g_array_unref (blocks);
++  g_array_unref (statements);
++  g_array_unref (files);
++  g_ptr_array_unref (names);
++  g_hash_table_unref (numbers);
++  g_hash_table_unref (places);
++  g_string_free (strings, TRUE);
++
++  return ok;
++}
++
+ static gboolean
+ gtk_css_provider_load_internal (GtkCssProvider *css_provider,
+                                 GtkCssScanner  *parent,
+@@ -1860,7 +2448,9 @@
+   else
+     error_handler = 0; /* silence gcc */
+ 
+-  if (text == NULL)
++  if (text == NULL && gtk_css_provider_load_ready (css_provider, file))
++    ;
++  else if (text == NULL)
+     {
+       GError *load_error = NULL;
+ 
+@@ -1909,6 +2499,7 @@
+                                      file,
+                                      text);
+ 
++      gtk_css_ready_note_other (css_provider);
+       parse_stylesheet (scanner);
+ 
+       gtk_css_scanner_destroy (scanner);
+@@ -1919,6 +2510,8 @@
+ 
+   if (free_bytes)
+     {
++      if (css_provider->priv->notes != NULL)
++        g_ptr_array_add (css_provider->priv->notes->files, g_object_ref (file));
+       if (css_provider->priv->texts != NULL)
+         g_ptr_array_add (css_provider->priv->texts, free_bytes);
+       else
+@@ -2031,13 +2624,24 @@
+ gtk_css_provider_load_theme_file (GtkCssProvider *css_provider,
+                                   GFile          *file)
+ {
++  GtkCssProviderPrivate *priv = css_provider->priv;
++
++again:
+   gtk_css_provider_reset (css_provider);
+ 
+-  css_provider->priv->deferred = g_ptr_array_new_with_free_func (gtk_css_deferred_free);
+-  css_provider->priv->texts = g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
++  priv->deferred = g_ptr_array_new_with_free_func (gtk_css_deferred_free);
++  priv->texts = g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
+ 
+   gtk_css_provider_load_internal (css_provider, NULL, file, NULL, NULL);
+ 
++  /* (a wrong number in the ready-made file: as if it weren't there) */
++  if (priv->ready != NULL)
++    {
++      priv->without_ready = TRUE;
++      goto again;
++    }
++  priv->without_ready = FALSE;
++
+   _gtk_style_provider_private_changed (GTK_STYLE_PROVIDER_PRIVATE (css_provider));
+ }
+ 
+--- a/gtk/gtkcssproviderprivate.h
++++ b/gtk/gtkcssproviderprivate.h
+@@ -32,6 +32,10 @@
+ 
+ void   gtk_css_provider_set_keep_css_sections (void);
+ 
++_GDK_EXTERN
++gboolean _gtk_css_provider_save_ready  (const char     *path,
++                                        GError        **error);
++
+ G_END_DECLS
+ 
+ #endif /* __GTK_CSS_PROVIDER_PRIVATE_H__ */
+--- a/gtk/gtkcssselector.c
++++ b/gtk/gtkcssselector.c
+@@ -1661,6 +1661,7 @@
+   GHashTable *numbers;                  /* each different part of the selectors, and its number + 1 */
+   GPtrArray *parts;                     /* by number */
+   guint *place;                         /* by number: where the level being worked on counts it */
++  gsize size;                           /* of the tree */
+ };
+ 
+ /* How often a part is among the ones a level can begin with */
+@@ -1974,6 +1975,7 @@
+   builder->infos = NULL;
+ 
+   len = array->len;
++  builder->size = len;
+   data = g_byte_array_free (array, FALSE);
+ 
+   /* shrink to final size */
+@@ -2002,3 +2004,251 @@
+ 
+   return tree;
+ }
++
++/******************** A tree as numbers *****************/
++
++/* A theme's tree is the same on every start, so it can be kept in a file (gtkcssprovider.c)
++ * as numbers: which kind of selector each node is, what it compares with, and its place among
++ * the others. What it matches are places in the provider's array of rules. */
++
++static const GtkCssSelectorClass * const selector_kinds[] = {   /* (in a file: add at the end only) */
++  &GTK_CSS_SELECTOR_ANY, &GTK_CSS_SELECTOR_NOT_ANY,
++  &GTK_CSS_SELECTOR_NAME, &GTK_CSS_SELECTOR_NOT_NAME,
++  &GTK_CSS_SELECTOR_ID, &GTK_CSS_SELECTOR_NOT_ID,
++  &GTK_CSS_SELECTOR_CLASS, &GTK_CSS_SELECTOR_NOT_CLASS,
++  &GTK_CSS_SELECTOR_PSEUDOCLASS_STATE, &GTK_CSS_SELECTOR_NOT_PSEUDOCLASS_STATE,
++  &GTK_CSS_SELECTOR_PSEUDOCLASS_POSITION, &GTK_CSS_SELECTOR_NOT_PSEUDOCLASS_POSITION,
++  &GTK_CSS_SELECTOR_DESCENDANT, &GTK_CSS_SELECTOR_CHILD,
++  &GTK_CSS_SELECTOR_SIBLING, &GTK_CSS_SELECTOR_ADJACENT
++};
++
++static void
++gtk_css_selector_tree_collect (const GtkCssSelectorTree *tree,
++                               GPtrArray                *all)
++{
++  for (; tree != NULL; tree = gtk_css_selector_tree_get_sibling (tree))
++    {
++      g_ptr_array_add (all, (gpointer) tree);
++      gtk_css_selector_tree_collect (gtk_css_selector_tree_get_previous (tree), all);
++    }
++}
++
++static int
++compare_places (gconstpointer a,
++                gconstpointer b)
++{
++  const guint8 *p = *(const guint8 **) a, *q = *(const guint8 **) b;
++
++  return p < q ? -1 : p > q;
++}
++
++/* @numbers gets the number of each node, + 1. FALSE: something in it doesn't fit. */
++gboolean
++_gtk_css_selector_tree_to_numbers (const GtkCssSelectorTree *tree,
++                                   gconstpointer             matches,
++                                   gsize                     match_size,
++                                   GArray                   *nodes,
++                                   GArray                   *lists,
++                                   GPtrArray                *names,
++                                   GHashTable               *numbers)
++{
++  GPtrArray *all = g_ptr_array_new ();
++  GHashTable *known = g_hash_table_new (g_str_hash, g_str_equal);
++  gboolean fits = TRUE;
++  guint i, k;
++
++  gtk_css_selector_tree_collect (tree, all);
++  g_ptr_array_sort (all, compare_places);       /* (in memory as they were: the first one first) */
++  for (i = 0; i < all->len; i++)
++    g_hash_table_insert (numbers, g_ptr_array_index (all, i), GUINT_TO_POINTER (i + 1));
++
++  for (i = 0; i < all->len; i++)
++    {
++      const GtkCssSelectorTree *node = g_ptr_array_index (all, i);
++      const GtkCssSelector *selector = &node->selector;
++      const char *name = NULL;
++      gpointer *match = gtk_css_selector_tree_get_matches (node);
++      guint32 n[GTK_CSS_SELECTOR_TREE_NODE], end = GTK_CSS_SELECTOR_TREE_NONE;
++
++      for (k = 0; k < G_N_ELEMENTS (selector_kinds) && selector_kinds[k] != selector->class; k++)
++        ;
++      fits = fits && k < G_N_ELEMENTS (selector_kinds);
++      n[0] = k;
++      n[1] = 0;
++
++      if (k == 2 || k == 3)
++        name = selector->name.name;
++      else if (k == 4 || k == 5)
++        name = selector->id.name;
++      else if (k == 6 || k == 7)
++        name = g_quark_to_string (selector->style_class.style_class);
++      else if (k == 8 || k == 9)
++        n[1] = selector->state.state;
++      else if (k == 10 || k == 11)
++        {
++          gssize a = selector->position.a, b = selector->position.b;
++
++          fits = fits && a >= -8192 && a < 8192 && b >= -8192 && b < 8192;      /* (14 bits, as where a pointer has 32) */
++          n[1] = selector->position.type | ((guint32) (a + 8192) << 4) | ((guint32) (b + 8192) << 18);
++        }
++
++      if (name)
++        {
++          if (!g_hash_table_contains (known, name))
++            {
++              g_hash_table_insert (known, (gpointer) name, GUINT_TO_POINTER (names->len));
++              g_ptr_array_add (names, (gpointer) name);
++            }
++          n[1] = GPOINTER_TO_UINT (g_hash_table_lookup (known, name));
++        }
++
++      /* (NULL isn't in the table: 0 - 1 is GTK_CSS_SELECTOR_TREE_NONE) */
++      n[2] = GPOINTER_TO_UINT (g_hash_table_lookup (numbers, gtk_css_selector_tree_get_parent (node))) - 1;
++      n[3] = GPOINTER_TO_UINT (g_hash_table_lookup (numbers, gtk_css_selector_tree_get_previous (node))) - 1;
++      n[4] = GPOINTER_TO_UINT (g_hash_table_lookup (numbers, gtk_css_selector_tree_get_sibling (node))) - 1;
++      n[5] = match ? lists->len : GTK_CSS_SELECTOR_TREE_NONE;
++      g_array_append_vals (nodes, n, G_N_ELEMENTS (n));
++
++      for (; match && *match; match++)
++        {
++          guint32 number = ((const guint8 *) *match - (const guint8 *) matches) / match_size;
++
++          g_array_append_val (lists, number);
++        }
++      if (n[5] != GTK_CSS_SELECTOR_TREE_NONE)
++        g_array_append_val (lists, end);
++    }
++
++  g_hash_table_unref (known);
++  g_ptr_array_free (all, TRUE);
++
++  return fits;
++}
++
++/* @places: where in @matches each number of a list is now. */
++GtkCssSelectorTree *
++_gtk_css_selector_tree_from_numbers (const guint32 *nodes,
++                                     guint          n_nodes,
++                                     const guint32 *lists,
++                                     guint          n_lists,
++                                     const GQuark  *names,
++                                     guint          n_names,
++                                     gpointer       matches,
++                                     gsize          match_size,
++                                     const guint   *places,
++                                     guint          n_places,
++                                     gsize         *size)
++{
++  GtkCssSelectorTree *tree;
++  gpointer *match;
++  guint i;
++
++  if (n_nodes == 0 || n_nodes > 100000 || n_lists > 100000 ||
++      (n_lists > 0 && lists[n_lists - 1] != GTK_CSS_SELECTOR_TREE_NONE))
++    return NULL;
++
++  /* the nodes, and after them the lists of what they match */
++  *size = n_nodes * sizeof (GtkCssSelectorTree) + n_lists * sizeof (gpointer);
++  tree = g_malloc0 (*size);
++  match = (gpointer *) (tree + n_nodes);
++
++  for (i = 0; i < n_lists; i++)
++    {
++      if (lists[i] == GTK_CSS_SELECTOR_TREE_NONE)
++        continue;
++      if (lists[i] >= n_places)
++        goto wrong;
++      match[i] = (guint8 *) matches + places[lists[i]] * match_size;
++    }
++
++  for (i = 0; i < n_nodes; i++, nodes += GTK_CSS_SELECTOR_TREE_NODE)
++    {
++      GtkCssSelectorTree *node = tree + i;
++      guint32 kind = nodes[0], value = nodes[1];
++
++      if (kind >= G_N_ELEMENTS (selector_kinds) || (kind >= 2 && kind <= 7 && value >= n_names))
++        goto wrong;
++      /* (a parent comes before its nodes, and those beside each other in turn: never round in a circle) */
++      if ((nodes[2] != GTK_CSS_SELECTOR_TREE_NONE && nodes[2] >= i) ||
++          (nodes[3] != GTK_CSS_SELECTOR_TREE_NONE && (nodes[3] <= i || nodes[3] >= n_nodes)) ||
++          (nodes[4] != GTK_CSS_SELECTOR_TREE_NONE && (nodes[4] <= i || nodes[4] >= n_nodes)))
++        goto wrong;
++      if (nodes[5] != GTK_CSS_SELECTOR_TREE_NONE && nodes[5] >= n_lists)
++        goto wrong;
++
++      node->selector.class = selector_kinds[kind];
++      if (kind == 2 || kind == 3)
++        node->selector.name.name = g_quark_to_string (names[value]);
++      else if (kind == 4 || kind == 5)
++        node->selector.id.name = g_quark_to_string (names[value]);
++      else if (kind == 6 || kind == 7)
++        node->selector.style_class.style_class = names[value];
++      else if (kind == 8 || kind == 9)
++        node->selector.state.state = value;
++      else if (kind == 10 || kind == 11)
++        {
++          if ((value & 15) > POSITION_SORTED)
++            goto wrong;
++          node->selector.position.type = value & 15;
++          node->selector.position.a = (int) ((value >> 4) & 16383) - 8192;
++          node->selector.position.b = (int) (value >> 18) - 8192;
++        }
++
++#define OFFSET(n) ((n) == GTK_CSS_SELECTOR_TREE_NONE ? GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET \
++                   : ((gint32) (n) - (gint32) i) * (gint32) sizeof (GtkCssSelectorTree))
++      node->parent_offset = OFFSET (nodes[2]);
++      node->previous_offset = OFFSET (nodes[3]);
++      node->sibling_offset = OFFSET (nodes[4]);
++#undef OFFSET
++      node->matches_offset = nodes[5] == GTK_CSS_SELECTOR_TREE_NONE ? GTK_CSS_SELECTOR_TREE_EMPTY_OFFSET
++                             : (gint32) ((guint8 *) (match + nodes[5]) - (guint8 *) node);
++    }
++
++  return tree;
++
++wrong:
++  g_free (tree);
++  return NULL;
++}
++
++gsize
++_gtk_css_selector_tree_node_size (void)
++{
++  return sizeof (GtkCssSelectorTree);
++}
++
++/* One tree with what both match. (Offsets are from the node they're in, so a tree can be moved.) */
++GtkCssSelectorTree *
++_gtk_css_selector_tree_join (GtkCssSelectorTree       *tree,
++                             gsize                     size,
++                             const GtkCssSelectorTree *last,
++                             gsize                     last_size)
++{
++  GtkCssSelectorTree *node;
++
++  tree = g_realloc (tree, size + last_size);
++  memcpy ((guint8 *) tree + size, last, last_size);
++
++  for (node = tree; gtk_css_selector_tree_get_sibling (node); node = (GtkCssSelectorTree *) gtk_css_selector_tree_get_sibling (node))
++    ;
++  node->sibling_offset = (guint8 *) tree + size - (guint8 *) node;
++
++  return tree;
++}
++
++gsize
++_gtk_css_selector_tree_builder_get_size (GtkCssSelectorTreeBuilder *builder)
++{
++  return builder->size;
++}
++
++/* A number that orders selectors as _gtk_css_selector_compare () does. */
++guint32
++_gtk_css_selector_get_rank (const GtkCssSelector *selector)
++{
++  guint ids = 0, classes = 0, elements = 0;
++
++  _gtk_css_selector_get_specificity (selector, &ids, &classes, &elements);
++
++  return MIN (ids, 1023) << 20 | MIN (classes, 1023) << 10 | MIN (elements, 1023);
++}
+--- a/gtk/gtkcssselectorprivate.h
++++ b/gtk/gtkcssselectorprivate.h
+@@ -57,6 +57,34 @@
+ GtkCssSelectorTree *       _gtk_css_selector_tree_builder_build (GtkCssSelectorTreeBuilder *builder);
+ void                       _gtk_css_selector_tree_builder_free  (GtkCssSelectorTreeBuilder *builder);
+ 
++#define GTK_CSS_SELECTOR_TREE_NODE 6    /* numbers for each node */
++#define GTK_CSS_SELECTOR_TREE_NONE G_MAXUINT32
++gboolean                   _gtk_css_selector_tree_to_numbers   (const GtkCssSelectorTree  *tree,
++                                                                gconstpointer              matches,
++                                                                gsize                      match_size,
++                                                                GArray                    *nodes,
++                                                                GArray                    *lists,
++                                                                GPtrArray                 *names,
++                                                                GHashTable                *numbers);
++GtkCssSelectorTree *       _gtk_css_selector_tree_from_numbers (const guint32             *nodes,
++                                                                guint                      n_nodes,
++                                                                const guint32             *lists,
++                                                                guint                      n_lists,
++                                                                const GQuark              *names,
++                                                                guint                      n_names,
++                                                                gpointer                   matches,
++                                                                gsize                      match_size,
++                                                                const guint               *places,
++                                                                guint                      n_places,
++                                                                gsize                     *size);
++GtkCssSelectorTree *       _gtk_css_selector_tree_join        (GtkCssSelectorTree        *tree,
++                                                                gsize                      size,
++                                                                const GtkCssSelectorTree  *last,
++                                                                gsize                      last_size);
++gsize                      _gtk_css_selector_tree_builder_get_size (GtkCssSelectorTreeBuilder *builder);
++gsize                      _gtk_css_selector_tree_node_size   (void);
++guint32                    _gtk_css_selector_get_rank         (const GtkCssSelector      *selector);
++
+ const char *gtk_css_pseudoclass_name (GtkStateFlags flags);
+ 
+ G_END_DECLS
+--- a/gtk/meson.build
++++ b/gtk/meson.build
+@@ -1106,6 +1106,15 @@
+ )
+ gtk_tools += gtk_query_settings
+ 
++gtk_ready_theme = executable(
++  'gtk-ready-theme',
++  'gtk-ready-theme.c',
++  c_args: gtk_cargs,
++  dependencies: libgtk_dep,
++  install: true
++)
++gtk_tools += gtk_ready_theme
++
+ gtk_builder_tool = executable(
+   'gtk-builder-tool',
+   'gtk-builder-tool.c',

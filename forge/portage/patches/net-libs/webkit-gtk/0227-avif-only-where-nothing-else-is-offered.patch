@@ -1,0 +1,118 @@
+AVIF pictures only where a page offers nothing else (G4 Linux).
+
+Many pages offer a picture in several formats and the first that the browser knows is taken: AVIF, then WebP, then JPEG. AVIF is the
+smallest to load and takes about 13 times a JPEG's work to unpack on a G4. A source of type image/avif in a
+<picture> is now passed over if a later source for the same windows (media), or the <img> itself, has something as good. The <img>
+isn't as good if it only keeps the place (a data: address), or if it has one address where the AVIF has several sizes or is for
+certain windows only. A picture that exists only as AVIF is shown as before.
+
+WEBKIT_PREFER_AVIF=1 turns it off.
+
+--- a/Source/WebCore/html/HTMLImageElement.cpp
++++ b/Source/WebCore/html/HTMLImageElement.cpp
+@@ -269,6 +269,18 @@
+     return StringView(typeAttribute).left(semicolonIndex).trim(isASCIIWhitespace<char16_t>).toStringWithoutCopying();
+ }
+ 
++// G4 Linux: an AVIF picture takes about 13 times a JPEG's work to unpack on a G4, so it's taken only if a page offers nothing else.
++// WEBKIT_PREFER_AVIF=1 turns this off.
++bool takesAVIFLast(); // For HTMLPreloadScanner.cpp too.
++bool takesAVIFLast()
++{
++    static const bool last = [] {
++        const char* value = getenv("WEBKIT_PREFER_AVIF");
++        return !value || !*value || *value == '0';
++    }();
++    return last;
++}
++
+ ImageCandidate HTMLImageElement::bestFitSourceFromPictureElement()
+ {
+     RefPtr picture = pictureElement();
+@@ -276,6 +288,8 @@
+         return { };
+ 
+     ImageCandidate candidate;
++    ImageCandidate candidateOfAVIF;
++    RefPtr<HTMLSourceElement> sourceOfAVIF;
+ 
+     for (RefPtr<Node> child = picture->firstChild(); child && child != this; child = child->nextSibling()) {
+         auto* source = dynamicDowncast<HTMLSourceElement>(*child);
+@@ -286,12 +300,16 @@
+         if (srcset.isEmpty())
+             continue;
+ 
++        bool isAVIF = false;
+         auto& typeAttribute = source->attributeWithoutSynchronization(typeAttr);
+         if (!typeAttribute.isNull()) {
+             auto type = extractMIMETypeFromTypeAttributeForLookup(typeAttribute);
+             if (!type.isEmpty() && !MIMETypeRegistry::isSupportedImageVideoOrSVGMIMEType(type))
+                 continue;
++            isAVIF = equalLettersIgnoringASCIICase(type, "image/avif"_s);
+         }
++        if (isAVIF && sourceOfAVIF)
++            continue;
+ 
+         Ref document = this->document();
+         RefPtr documentElement = document->documentElement();
+@@ -318,11 +336,39 @@
+         });
+ 
+         if (!candidate.isEmpty()) {
++            if (isAVIF && takesAVIFLast()) {
++                candidateOfAVIF = std::exchange(candidate, { });
++                sourceOfAVIF = source;
++                continue;
++            }
++            if (sourceOfAVIF) {
++                // One for other windows may show something else.
++                auto& mediaOfAVIF = sourceOfAVIF->attributeWithoutSynchronization(mediaAttr);
++                if (!mediaOfAVIF.isEmpty() && source->attributeWithoutSynchronization(mediaAttr) != mediaOfAVIF) {
++                    candidate = { };
++                    continue;
++                }
++            }
+             setSourceElement(source);
+             break;
+         }
+     }
+ 
++    if (candidate.isEmpty() && sourceOfAVIF) {
++        // The element's own picture is as good, unless it only keeps the place for one. A single address is as good as a source with a single one for all windows.
++        auto isPicture = [](const AtomString& value) {
++            return !value.isEmpty() && !protocolIs(StringView(value).trim(isASCIIWhitespace<char16_t>), "data"_s);
++        };
++        auto& srcset = attributeWithoutSynchronization(srcsetAttr);
++        bool isAsGood = srcset.isEmpty()
++            ? isPicture(attributeWithoutSynchronization(srcAttr)) && !sourceOfAVIF->attributeWithoutSynchronization(srcsetAttr).contains(',') && sourceOfAVIF->attributeWithoutSynchronization(mediaAttr).isEmpty()
++            : isPicture(srcset);
++        if (isAsGood)
++            return { };
++        setSourceElement(sourceOfAVIF.get());
++        return candidateOfAVIF;
++    }
++
+     return candidate;
+ }
+ 
+--- a/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
++++ b/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
+@@ -103,6 +103,8 @@
+     return "unknown"_s;
+ }
+ 
++bool takesAVIFLast(); // HTMLImageElement.cpp
++
+ class TokenPreloadScanner::StartTagScanner {
+ public:
+     explicit StartTagScanner(Document& document, TagId tagId, float deviceScaleFactor = 1.0)
+@@ -271,6 +273,9 @@
+                 // when multiple type attributes present: first value wins, ignore subsequent (to match ImageElement parser and Blink behaviours)
+                 m_typeAttribute = attributeValue.toString();
+                 m_typeMatched &= MIMETypeRegistry::isSupportedImageVideoOrSVGMIMEType(m_typeAttribute);
++                // G4 Linux: whether an AVIF picture is taken depends on what else there is, which isn't known here yet.
++                if (takesAVIFLast() && equalLettersIgnoringASCIICase(StringView(m_typeAttribute).trim(isASCIIWhitespace<char16_t>), "image/avif"_s))
++                    m_typeMatched = false;
+             }
+             break;
+         case TagId::Script:

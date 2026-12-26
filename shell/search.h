@@ -1024,13 +1024,7 @@ static cairo_surface_t *sr_icon(const char *name, GIcon *gicon, int size)
 	if (!p && name) {
 		cairo_surface_t *big = icon_named(name);
 		if (big) {
-			s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
-			cairo_t *cr = cairo_create(s);
-			cairo_scale(cr, (double)size / ICON_SRC, (double)size / ICON_SRC);
-			cairo_set_source_surface(cr, big, 0, 0);
-			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
-			cairo_paint(cr);
-			cairo_destroy(cr);
+			s = icon_image(big, size);
 			cairo_surface_destroy(big);
 		}
 	}

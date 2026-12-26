@@ -1,0 +1,651 @@
+G4 Linux: a font is found with about a third of the work (fontconfig 2.18.4)
+
+A program that shows its first window asks for a font about ten times. For each, all rules in use
+are gone through, and then all fonts are compared. Counted natively, with G4 Linux's own rules and
+fonts, that and reading the rules is 33 million instructions in a start of Notes; now it's 20.
+
+- The families that are asked for (often a hundred, with all that the rules add) were put into two
+  tables, each name copied, only to look up a few in them. They are looked up in the list itself
+  now, after a glance at a filter of first letters, which rules out most. While a found font is
+  changed the tables stay, because there they may differ from the list.
+- A name in a rule that's only compared isn't copied first.
+- Only the entries that a rule has set are cleared before the next one, not all of them.
+- All fonts are compared by the first few priorities only, down to the family, and in full only
+  those that are the best by these. A font that's worse there can't win by the ones after it.
+- Letters are put into a buffer by the piece, not one by one, and an element's name in the rules is
+  told by its first letter before the whole of it is compared.
+
+What's found is the same. FC_DEBUG's score of every font is as it was too.
+
+--- a/src/fccfg.c
++++ b/src/fccfg.c
+@@ -1600,10 +1600,13 @@
+ {
+     FcHashTable *family_blank_hash;
+     FcHashTable *family_hash;
++    FcBool       listed;               /* all of them are the pattern's own values, looked up there */
++    FcStrFilter  filter, blank_filter; /* (only then) */
+ } FamilyTable;
+ 
+ static FcBool
+ FamilyTableLookup (FamilyTable   *table,
++                   FcValueListPtr values,
+                    FcOp           _op,
+                    const FcChar8 *s)
+ {
+@@ -1611,6 +1614,21 @@
+     int               flags = FC_OP_GET_FLAGS (_op);
+     FcHashTable      *hash;
+ 
++    if (table->listed) {
++	FcBool blanks = (flags & FcOpFlagIgnoreBlanks) != 0;
++
++	/* (nearly always it's none of them, which the filter mostly knows) */
++	if (!FcStrFilterHas (blanks ? &table->blank_filter : &table->filter, s, blanks))
++	    return FcFalse;
++	for (; values; values = FcValueListNext (values)) {
++	    const FcChar8 *v = FcValueString (&values->value);
++
++	    if (!(blanks ? FcStrCmpIgnoreBlanksAndCase (v, s) : FcStrCmpIgnoreCase (v, s)))
++		return FcTrue;
++	}
++	return FcFalse;
++    }
++
+     if (flags & FcOpFlagIgnoreBlanks)
+ 	hash = table->family_blank_hash;
+     else
+@@ -1628,6 +1646,11 @@
+ 	const FcChar8    *s = FcValueString (&ll->value);
+ 	FamilyTableEntry *fe;
+ 
++	if (table->listed) {
++	    FcStrFilterAdd (&table->filter, s, FcFalse);
++	    FcStrFilterAdd (&table->blank_filter, s, FcTrue);
++	    continue;
++	}
+ 	if (!FcHashTableFind (table->family_hash, (const void *)s, (void **)&fe)) {
+ 	    fe = malloc (sizeof (FamilyTableEntry));
+ 	    if (!fe)
+@@ -1655,6 +1678,8 @@
+ {
+     FamilyTableEntry *fe;
+ 
++    if (table->listed)
++	return;
+     if (FcHashTableFind (table->family_hash, (void *)s, (void **)&fe)) {
+ 	fe->count--;
+ 	if (fe->count == 0)
+@@ -1677,11 +1702,19 @@
+ 
+ static FcBool
+ FamilyTableInit (FamilyTable *table,
+-                 FcPattern   *p)
++                 FcPattern   *p,
++                 FcBool       listed)
+ {
+     FcPatternElt *e;
+     FcBool        ret = FcTrue;
+ 
++    table->listed = listed;
++    if (listed) {
++	table->family_blank_hash = table->family_hash = NULL;
++	memset (&table->filter, 0, sizeof (table->filter));
++	memset (&table->blank_filter, 0, sizeof (table->blank_filter));
++	goto families;
++    }
+     table->family_blank_hash = FcHashTableCreate ((FcHashFunc)FcStrHashIgnoreBlanksAndCase,
+                                                   (FcCompareFunc)FcStrCmpIgnoreBlanksAndCase,
+                                                   (FcCopyFunc)copy_string,
+@@ -1696,6 +1729,7 @@
+                                             free);
+     if (!table->family_blank_hash || !table->family_hash)
+ 	return FcFalse;
++families:
+     e = FcPatternObjectFindElt (p, FC_FAMILY_OBJECT);
+     if (e)
+ 	ret = FamilyTableAdd (table, FcPatternEltValues (e));
+@@ -1722,19 +1756,27 @@
+ {
+     FcValueList *ret = 0;
+     FcExpr      *e = t->expr;
++    FcExpr      *next;
+     FcValue      value;
+     FcValueList *v;
+     FcOp         op;
++    FcBool       constant;
+ 
+     while (e) {
+ 	/* Compute the value of the match expression */
+ 	if (FC_OP_GET_OP (e->op) == FcOpComma) {
+-	    value = FcConfigEvaluate (p, p_pat, object, kind, e->u.tree.left);
+-	    e = e->u.tree.right;
+-	} else {
++	    next = e->u.tree.right;
++	    e = e->u.tree.left;
++	} else
++	    next = 0;
++	/* (a string that's only compared needn't be copied) */
++	constant = FC_OP_GET_OP (e->op) == FcOpString;
++	if (constant) {
++	    value.type = FcTypeString;
++	    value.u.s = e->u.sval;
++	} else
+ 	    value = FcConfigEvaluate (p, p_pat, object, kind, e);
+-	    e = 0;
+-	}
++	e = next;
+ 
+ 	/*
+ 	 * The family table only holds strings. Other value types, e.g. the
+@@ -1745,14 +1787,14 @@
+ 	    value.type == FcTypeString) {
+ 	    op = FC_OP_GET_OP (t->op);
+ 	    if (op == FcOpEqual || op == FcOpListing) {
+-		if (!FamilyTableLookup (table, t->op, FcValueString (&value))) {
++		if (!FamilyTableLookup (table, values, t->op, FcValueString (&value))) {
+ 		    ret = 0;
+ 		    goto done;
+ 		}
+ 	    }
+ 	    if (op == FcOpNotEqual && t->qual == FcQualAll) {
+ 		ret = 0;
+-		if (!FamilyTableLookup (table, t->op, FcValueString (&value))) {
++		if (!FamilyTableLookup (table, values, t->op, FcValueString (&value))) {
+ 		    ret = values;
+ 		}
+ 		goto done;
+@@ -1773,7 +1815,8 @@
+ 	    }
+ 	}
+     done:
+-	FcValueDestroy (value);
++	if (!constant)
++	    FcValueDestroy (value);
+     }
+     return ret;
+ }
+@@ -1968,7 +2011,7 @@
+     FcValue        v;
+     FcPtrList     *s;
+     FcPtrListIter  iter, iter2;
+-    FcRule        *r;
++    FcRule        *r, *last = NULL;
+     FcRuleSet     *rs;
+     FcValueList   *l, **value = NULL, *vl;
+     FcPattern     *m;
+@@ -2065,12 +2108,18 @@
+ 	FcPatternPrint (p);
+     }
+ 
+-    if (!FamilyTableInit (&data, p)) {
++    /* (While a found font is changed, some edits don't reach the table: only there it isn't the same as the list.) */
++    if (!FamilyTableInit (&data, p, kind != FcMatchFont)) {
+ 	retval = FcFalse;
+ 	FamilyTableClear (&data);
+ 	goto bail1;
+     }
+ 
++    for (i = 0; i < nobjs; i++) {
++	elt[i] = NULL;
++	value[i] = NULL;
++	tst[i] = NULL;
++    }
+     FcPtrListIterInit (s, &iter);
+     for (; FcPtrListIterIsValid (s, &iter); FcPtrListIterNext (s, &iter)) {
+ 	rs = (FcRuleSet *)FcPtrListIterGetValue (s, &iter);
+@@ -2079,12 +2128,16 @@
+ 	}
+ 	FcPtrListIterInit (rs->subst[kind], &iter2);
+ 	for (; FcPtrListIterIsValid (rs->subst[kind], &iter2); FcPtrListIterNext (rs->subst[kind], &iter2)) {
+-	    r = (FcRule *)FcPtrListIterGetValue (rs->subst[kind], &iter2);
+-	    for (i = 0; i < nobjs; i++) {
+-		elt[i] = NULL;
+-		value[i] = NULL;
+-		tst[i] = NULL;
++	    /* (only the tests of the one before have set any of them) */
++	    for (r = last; r; r = r->next) {
++		if (r->type == FcRuleTest) {
++		    i = FC_OBJ_ID (r->u.test->object);
++		    elt[i] = NULL;
++		    value[i] = NULL;
++		    tst[i] = NULL;
++		}
+ 	    }
++	    last = r = (FcRule *)FcPtrListIterGetValue (rs->subst[kind], &iter2);
+ 	    for (; r; r = r->next) {
+ 		switch (r->type) {
+ 		case FcRuleUnknown:
+--- a/src/fcint.h
++++ b/src/fcint.h
+@@ -1674,6 +1674,31 @@
+ FcPrivate FcChar32
+ FcStrHashIgnoreBlanksAndCase (const FcChar8 *s);
+ 
++/* Which names a table can hold at all, told by their first two letters: most of those that are
++ * looked up aren't in it, and needn't be hashed to know that. */
++typedef struct _FcStrFilter {
++    FcChar32 bits[32];
++} FcStrFilter;
++
++FcPrivate FcChar32
++FcStrFilterKey (const FcChar8 *s, FcBool ignore_blanks);
++
++static inline void
++FcStrFilterAdd (FcStrFilter *f, const FcChar8 *s, FcBool ignore_blanks)
++{
++    FcChar32 k = FcStrFilterKey (s, ignore_blanks);
++
++    f->bits[k >> 5] |= (FcChar32)1 << (k & 31);
++}
++
++static inline FcBool
++FcStrFilterHas (const FcStrFilter *f, const FcChar8 *s, FcBool ignore_blanks)
++{
++    FcChar32 k = FcStrFilterKey (s, ignore_blanks);
++
++    return (f->bits[k >> 5] >> (k & 31)) & 1;
++}
++
+ FcPrivate FcChar8 *
+ FcStrRealPath (const FcChar8 *path);
+ 
+--- a/src/fcmatch.c
++++ b/src/fcmatch.c
+@@ -515,68 +515,80 @@
+  * walking long lists of family names. We speed this up with a
+  * hash table.
+  */
+-typedef struct
+-{
+-    double strong_value;
+-    double weak_value;
++typedef struct _FamilyEntry {
++    struct _FamilyEntry *next;
++    const FcChar8       *name;
++    FcChar32             hash;
++    double               strong_value;
++    double               weak_value;
+ } FamilyEntry;
+ 
++/* The families that are asked for (often a hundred, with all that the rules add), and how near the
++ * front each is. All fonts' names are looked up in it. */
+ typedef struct
+ {
+-    FcHashTable *family_hash;
++    FcStrFilter  filter;
++    FamilyEntry *buckets[64];
++    FamilyEntry *entries;
+ } FcCompareData;
+ 
+ static void
+ FcCompareDataClear (FcCompareData *data)
+ {
+-    FcHashTableDestroy (data->family_hash);
++    free (data->entries);
++}
++
++static FamilyEntry *
++FcCompareDataFind (const FcCompareData *data, const FcChar8 *name, FcChar32 hash)
++{
++    FamilyEntry *e;
++
++    for (e = data->buckets[hash % 64]; e; e = e->next)
++	if (e->hash == hash && !FcStrCmpIgnoreBlanksAndCase (e->name, name))
++	    break;
++    return e;
+ }
+ 
+ static FcBool
+ FcCompareDataInit (FcPattern     *pat,
+                    FcCompareData *data)
+ {
+-    FcHashTable   *table;
+     FcPatternElt  *elt;
+     FcValueListPtr l;
+-    int            i;
+-    const void    *key;
+-    FamilyEntry   *e;
+-
+-    table = FcHashTableCreate ((FcHashFunc)FcStrHashIgnoreBlanksAndCase,
+-                               (FcCompareFunc)FcStrCmpIgnoreBlanksAndCase,
+-                               NULL,
+-                               NULL,
+-                               NULL,
+-                               free);
+-    if (!table)
+-	return FcFalse;
++    int            i, n = 0;
+ 
++    memset (data, 0, sizeof (*data));
+     elt = FcPatternObjectFindElt (pat, FC_FAMILY_OBJECT);
+-    if (elt) {
+-	for (l = FcPatternEltValues (elt), i = 0; l; l = FcValueListNext (l), i++) {
+-	    key = FcValueString (&l->value);
+-	    if (!FcHashTableFind (table, key, (void **)&e)) {
+-		e = malloc (sizeof (FamilyEntry));
+-		if (!e) {
+-		    FcHashTableDestroy (table);
+-		    return FcFalse;
+-		}
+-		e->strong_value = 1e99;
+-		e->weak_value = 1e99;
+-		FcHashTableAdd (table, (void *)key, e);
+-	    }
+-	    if (l->binding == FcValueBindingWeak) {
+-		if (i < e->weak_value)
+-		    e->weak_value = i;
+-	    } else {
+-		if (i < e->strong_value)
+-		    e->strong_value = i;
+-	    }
++    if (!elt)
++	return FcTrue;
++    for (l = FcPatternEltValues (elt); l; l = FcValueListNext (l))
++	n++;
++    data->entries = malloc ((n ? n : 1) * sizeof (FamilyEntry));
++    if (!data->entries)
++	return FcFalse;
++    for (l = FcPatternEltValues (elt), i = 0, n = 0; l; l = FcValueListNext (l), i++) {
++	const FcChar8 *name = FcValueString (&l->value);
++	FcChar32       hash = FcStrHashIgnoreBlanksAndCase (name);
++	FamilyEntry   *e = FcCompareDataFind (data, name, hash);
++
++	if (!e) {
++	    e = &data->entries[n++];
++	    e->name = name;
++	    e->hash = hash;
++	    e->strong_value = 1e99;
++	    e->weak_value = 1e99;
++	    e->next = data->buckets[hash % 64];
++	    data->buckets[hash % 64] = e;
++	    FcStrFilterAdd (&data->filter, name, FcTrue);
++	}
++	if (l->binding == FcValueBindingWeak) {
++	    if (i < e->weak_value)
++		e->weak_value = i;
++	} else {
++	    if (i < e->strong_value)
++		e->strong_value = i;
+ 	}
+     }
+-
+-    data->family_hash = table;
+     return FcTrue;
+ }
+ 
+@@ -587,22 +599,21 @@
+                    FcValueListPtr v2orig,
+                    double        *value,
+                    FcResult      *result,
+-                   FcHashTable   *table)
++                   FcCompareData *data)
+ {
+     FcValueListPtr v2;
+     double         strong_value;
+     double         weak_value;
+-    const void    *key;
++    const FcChar8 *key;
+     FamilyEntry   *e;
+ 
+-    assert (table != NULL);
+-
+     strong_value = 1e99;
+     weak_value = 1e99;
+ 
+     for (v2 = v2orig; v2; v2 = FcValueListNext (v2)) {
+ 	key = FcValueString (&v2->value);
+-	if (FcHashTableFind (table, key, (void **)&e)) {
++	if (FcStrFilterHas (&data->filter, key, FcTrue) &&
++	    (e = FcCompareDataFind (data, key, FcStrHashIgnoreBlanksAndCase (key)))) {
+ 	    if (e->strong_value < strong_value)
+ 		strong_value = e->strong_value;
+ 	    if (e->weak_value < weak_value)
+@@ -651,11 +662,11 @@
+ 	    i2++;
+ 	else if (i < 0)
+ 	    i1++;
+-	else if (elt_i1->object == FC_FAMILY_OBJECT && data->family_hash) {
++	else if (elt_i1->object == FC_FAMILY_OBJECT) {
+ 	    if (!FcCompareFamilies (pat, FcPatternEltValues (elt_i1),
+ 	                            fnt, FcPatternEltValues (elt_i2),
+ 	                            value, result,
+-	                            data->family_hash))
++	                            data))
+ 		return FcFalse;
+ 	    i1++;
+ 	    i2++;
+@@ -851,6 +862,98 @@
+     return newp;
+ }
+ 
++/* The priorities down to the family's strong one, which decide between nearly all fonts */
++#define PRI_FIRST_END (PRI_FAMILY_STRONG + 1)
++
++/* The scores of just those: value[PRI_FIRST_END]. ELTS are the NELT of PAT's that they come from. */
++static FcBool
++FcCompareFirst (FcPattern     *pat,
++                FcPatternElt **elts,
++                int            nelt,
++                FcPattern     *fnt,
++                double        *value,
++                FcResult      *result,
++                FcCompareData *data)
++{
++    double        all[PRI_END];
++    FcPatternElt *elt_i2 = FcPatternElts (fnt), *end = elt_i2 + fnt->num;
++    int           i, i1;
++
++    for (i = 0; i < PRI_FIRST_END; i++)
++	all[i] = 0.0;
++
++    for (i1 = 0; i1 < nelt; i1++) {
++	FcPatternElt    *elt_i1 = elts[i1];
++	const FcMatcher *match = FcObjectToMatcher (elt_i1->object, FcFalse);
++
++	while (elt_i2 < end && FcObjectCompare (elt_i2->object, elt_i1->object) < 0)
++	    elt_i2++;
++	if (elt_i2 == end)
++	    break;
++	if (elt_i2->object != elt_i1->object)
++	    continue;
++	if (elt_i1->object == FC_FAMILY_OBJECT) {
++	    if (!FcCompareFamilies (pat, FcPatternEltValues (elt_i1),
++	                            fnt, FcPatternEltValues (elt_i2),
++	                            all, result, data))
++		return FcFalse;
++	} else if (!FcCompareValueList (elt_i1->object, match,
++	                                FcPatternEltValues (elt_i1),
++	                                FcPatternEltValues (elt_i2),
++	                                NULL, all, NULL, result))
++	    return FcFalse;
++    }
++    for (i = 0; i < PRI_FIRST_END; i++)
++	value[i] = all[i];
++    return FcTrue;
++}
++
++/* Only a font that's the best by the first priorities can be the best by all of them: these, in
++ * their order. The rest needn't be compared any further. */
++static int
++FcFontSetFirst (FcFontSet    **sets,
++                int            nsets,
++                FcPattern     *p,
++                FcPattern    **first,
++                FcResult      *result,
++                FcCompareData *data)
++{
++    double        score[PRI_FIRST_END], bestscore[PRI_FIRST_END];
++    FcPatternElt *elts[PRI_FIRST_END];
++    FcFontSet    *s;
++    int           set, f, i, n = 0, nelt = 0;
++
++    for (i = 0; i < p->num; i++) {
++	FcPatternElt    *e = &FcPatternElts (p)[i];
++	const FcMatcher *match = FcObjectToMatcher (e->object, FcFalse);
++
++	/* (each has a priority of its own, so there are never more of them than priorities) */
++	if (match && match->strong < PRI_FIRST_END)
++	    elts[nelt++] = e;
++    }
++
++    for (set = 0; set < nsets; set++) {
++	s = sets[set];
++	if (!s)
++	    continue;
++	for (f = 0; f < s->nfont; f++) {
++	    if (!FcCompareFirst (p, elts, nelt, s->fonts[f], score, result, data))
++		return -1;
++	    for (i = 0; n && i < PRI_FIRST_END && score[i] == bestscore[i]; i++)
++		;
++	    if (n && i < PRI_FIRST_END) {
++		if (score[i] > bestscore[i])
++		    continue;
++		n = 0;
++	    }
++	    if (!n)
++		memcpy (bestscore, score, sizeof (score));
++	    first[n++] = s->fonts[f];
++	}
++    }
++    return n;
++}
++
+ static FcPattern *
+ FcFontSetMatchInternal (FcFontSet **sets,
+                         int         nsets,
+@@ -865,6 +968,8 @@
+     int                 set;
+     FcCompareData       data;
+     const FcPatternElt *elt;
++    FcPattern         **first = NULL;
++    FcFontSet           firstset, *firstsets = &firstset;
+ 
+     for (i = 0; i < PRI_END; i++)
+ 	bestscore[i] = 0;
+@@ -877,6 +982,25 @@
+     if (!FcCompareDataInit (p, &data))
+ 	return 0;
+ 
++    /* (With FC_DBG_MATCHV the score of every font is wanted.) */
++    if (!(FcDebug() & FC_DBG_MATCHV)) {
++	for (f = 0, set = 0; set < nsets; set++)
++	    f += sets[set] ? sets[set]->nfont : 0;
++	first = f ? malloc (f * sizeof (*first)) : NULL;
++	if (first) {
++	    memset (&firstset, 0, sizeof (firstset));
++	    firstset.fonts = first;
++	    firstset.nfont = FcFontSetFirst (sets, nsets, p, first, result, &data);
++	    if (firstset.nfont < 0) {
++		free (first);
++		FcCompareDataClear (&data);
++		return 0;
++	    }
++	    sets = &firstsets;
++	    nsets = 1;
++	}
++    }
++
+     for (set = 0; set < nsets; set++) {
+ 	s = sets[set];
+ 	if (!s)
+@@ -887,6 +1011,7 @@
+ 		FcPatternPrint (s->fonts[f]);
+ 	    }
+ 	    if (!FcCompare (p, s->fonts[f], score, result, &data)) {
++		free (first);
+ 		FcCompareDataClear (&data);
+ 		return 0;
+ 	    }
+@@ -910,6 +1035,7 @@
+ 	}
+     }
+ 
++    free (first);
+     FcCompareDataClear (&data);
+ 
+     /* Update the binding according to the score to indicate how exactly values matches on. */
+--- a/src/fcstr.c
++++ b/src/fcstr.c
+@@ -424,6 +424,25 @@
+     return h;
+ }
+ 
++/* Below 1024, and the same for all names that FcStrCmpIgnoreCase(), or FcStrCmpIgnoreBlanksAndCase(),
++ * says are equal. */
++FcChar32
++FcStrFilterKey (const FcChar8 *s, FcBool ignore_blanks)
++{
++    FcCaseWalker w;
++    FcChar8      c1, c2 = 0;
++
++    FcStrCaseWalkerInit (s, &w);
++    if (ignore_blanks) {
++	if ((c1 = FcStrCaseWalkerNextNonBlank (&w)))
++	    c2 = FcStrCaseWalkerNextNonBlank (&w);
++    } else {
++	if ((c1 = FcStrCaseWalkerNext (&w)))
++	    c2 = FcStrCaseWalkerNext (&w);
++    }
++    return (((FcChar32)c1 << 5) ^ c2) & 1023;
++}
++
+ FcChar32
+ FcStrHashIgnoreBlanksAndCase (const FcChar8 *s)
+ {
+@@ -431,6 +450,17 @@
+     FcCaseWalker w;
+     FcChar8      c;
+ 
++    /* (letters of one byte, which nearly all are) */
++    for (; (c = *s) && (c & 0xc0) != 0xc0; s++) {
++	if (c == ' ')
++	    continue;
++	if ('A' <= c && c <= 'Z')
++	    c = c - 'A' + 'a';
++	h = ((h << 3) ^ (h >> 3)) ^ c;
++    }
++    if (!c)
++	return h;
++
+     FcStrCaseWalkerInit (s, &w);
+     while ((c = FcStrCaseWalkerNextNonBlank (&w)))
+ 	h = ((h << 3) ^ (h >> 3)) ^ c;
+@@ -1036,9 +1066,23 @@
+ FcBool
+ FcStrBufData (FcStrBuf *buf, const FcChar8 *s, int len)
+ {
+-    while (len-- > 0)
+-	if (!FcStrBufChar (buf, *s++))
+-	    return FcFalse;
++    while (len > 0) {
++	int n = buf->size - buf->len;
++
++	if (n > len)
++	    n = len;
++	if (n > 0) {
++	    memcpy (buf->buf + buf->len, s, n);
++	    buf->len += n;
++	} else {
++	    /* (this makes room) */
++	    if (!FcStrBufChar (buf, *s))
++		return FcFalse;
++	    n = 1;
++	}
++	s += n;
++	len -= n;
++    }
+     return FcTrue;
+ }
+ 
+--- a/src/fcxml.c
++++ b/src/fcxml.c
+@@ -608,7 +608,7 @@
+ {
+     int i;
+     for (i = 0; i < NUM_ELEMENT_MAPS; i++)
+-	if (!strcmp ((char *)name, fcElementMap[i].name))
++	if (name[0] == fcElementMap[i].name[0] && !strcmp ((char *)name, fcElementMap[i].name))
+ 	    return fcElementMap[i].element;
+     for (i = 0; fcElementIgnoreName[i] != NULL; i++)
+ 	if (!strncmp ((char *)name, fcElementIgnoreName[i], strlen (fcElementIgnoreName[i])))

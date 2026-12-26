@@ -1,0 +1,87 @@
+On the kernel's screen, set the size that X's settings name before taking over what is there.
+
+aty128fb keeps the size Open Firmware starts a Mac with, often 640x480 on a monitor of another make, and with
+UseFBDev this driver took that. X's fbdev driver sets a Modeline from the Monitor section, by asking the kernel's
+driver on X's own console; now this one does too, before it reads the size. Only for a Modeline of the section's
+own that "Modes" names first. If the kernel's driver doesn't take it, the screen stays as it is, and X's log says so.
+
+--- a/src/r128_driver.c
++++ b/src/r128_driver.c
+@@ -64,6 +64,11 @@
+ 
+ #include <string.h>
+ #include <stdio.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/fb.h>
+ 
+ 				/* Driver data structures */
+ #include "r128.h"
+@@ -1376,6 +1381,57 @@
+     R128CRTCResize
+ };
+ 
++/* The size X's settings name first, set by the kernel's driver before anything here asks for its own: aty128fb keeps
++ * the one Open Firmware starts a Mac with, often 640x480 on a monitor of another make. Only a Modeline of the Monitor
++ * section's own counts, not one of X's list. X's console is in front already, so it's this one's size and no other's.
++ * If the kernel won't, the screen stays as it is. */
++static void R128KernelSize(ScrnInfoPtr pScrn)
++{
++    const char *want = pScrn->display && pScrn->display->modes ? pScrn->display->modes[0] : NULL;
++    DisplayModePtr own;
++    struct fb_fix_screeninfo fix;
++    struct fb_var_screeninfo v;
++    int fd;
++
++    for (own = pScrn->monitor->Modes; own; own = own->next)
++        if (want && own->name && !strcmp(own->name, want) && !(own->type & M_T_DEFAULT))
++            break;
++    if (!own || own->Clock <= 0)
++        return;
++    fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++        return;
++    if (!ioctl(fd, FBIOGET_FSCREENINFO, &fix) && !strncmp(fix.id, "ATY Rage128", 11) && !ioctl(fd, FBIOGET_VSCREENINFO, &v) &&
++        (v.xres != own->HDisplay || v.yres != own->VDisplay)) {
++        int was_x = v.xres, was_y = v.yres;
++
++        v.xres = v.xres_virtual = own->HDisplay;
++        v.yres = v.yres_virtual = own->VDisplay;
++        v.xoffset = v.yoffset = 0;
++        v.pixclock = 1000000000 / own->Clock;
++        v.right_margin = own->HSyncStart - own->HDisplay;
++        v.hsync_len = own->HSyncEnd - own->HSyncStart;
++        v.left_margin = own->HTotal - own->HSyncEnd;
++        v.lower_margin = own->VSyncStart - own->VDisplay;
++        v.vsync_len = own->VSyncEnd - own->VSyncStart;
++        v.upper_margin = own->VTotal - own->VSyncEnd;
++        v.sync = (own->Flags & V_PHSYNC ? FB_SYNC_HOR_HIGH_ACT : 0) | (own->Flags & V_PVSYNC ? FB_SYNC_VERT_HIGH_ACT : 0);
++        v.vmode = FB_VMODE_NONINTERLACED;
++        v.bits_per_pixel = pScrn->bitsPerPixel;
++        v.red.length = pScrn->weight.red;
++        v.green.length = pScrn->weight.green;
++        v.blue.length = pScrn->weight.blue;
++        v.activate = FB_ACTIVATE_NOW;       /* (never FB_ACTIVATE_TEST: aty128fb sets the size for that too) */
++        if (!ioctl(fd, FBIOPUT_VSCREENINFO, &v) && !ioctl(fd, FBIOGET_VSCREENINFO, &v))
++            xf86DrvMsg(pScrn->scrnIndex, X_CONFIG, "The kernel's screen was %dx%d and is %dx%d now, as \"%s\" says\n", was_x, was_y,
++                       (int) v.xres, (int) v.yres, want);
++        else
++            xf86DrvMsg(pScrn->scrnIndex, X_WARNING, "The kernel's driver doesn't take \"%s\" (%s): the screen stays at %dx%d\n", want,
++                       strerror(errno), was_x, was_y);
++    }
++    close(fd);
++}
++
+ static Bool R128LegacyMS(ScrnInfoPtr pScrn)
+ {
+     R128InfoPtr      info = R128PTR(pScrn);
+@@ -1385,6 +1441,7 @@
+     if (info->FBDev) {
+         /* check for linux framebuffer device */
+         if (!xf86LoadSubModule(pScrn, "fbdevhw")) goto exit;
++        R128KernelSize(pScrn);
+         if (!fbdevHWInit(pScrn, info->PciInfo, NULL)) goto exit;
+         pScrn->SwitchMode    = fbdevHWSwitchModeWeak();
+         pScrn->AdjustFrame   = fbdevHWAdjustFrameWeak();

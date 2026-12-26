@@ -8,10 +8,12 @@
  *                       Exits 0 once the screen is locked, 1 if it couldn't be.
  *   g4-lock --lid       the lid has closed: lock if the person asked for that
  *   g4-lock --sleep     the Mac is going to sleep: lock unless the password is never needed
+ *   g4-lock --sleep --covered   the same, and wait until every screen is (g4-sleep)
+ *   g4-lock --awake     the Mac is awake again, or its lid open: the screen's light back up
  *   g4-lock --status    say unlocked, saver, locking or locked
  *
- * Run as root (pbbuttonsd's lid script), --now, --lid and --sleep signal every
- * person's locker: SIGUSR1 locks, SIGUSR2 is the lid, SIGRTMIN+1 sleep. */
+ * Run as root (pbbuttonsd's lid script), --now, --lid, --sleep and --awake signal every
+ * person's locker: SIGUSR1 locks, SIGUSR2 is the lid, SIGRTMIN+1 sleep, SIGRTMIN+2 awake. */
 #define _GNU_SOURCE
 #include "lock.h"
 
@@ -28,9 +30,10 @@
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
-enum { M_SESSION, M_NOW, M_LID, M_SLEEP, M_STATUS };
+enum { M_SESSION, M_NOW, M_LID, M_SLEEP, M_AWAKE, M_STATUS };
 
 static int x_errors;
 
@@ -69,6 +72,7 @@ static void on_alarm(int s)
 /* The main loop has come round, and goes to work. */
 static void watch(void)
 {
+	alarm(0);       /* (first: the old one, coming between the next two, would leave the lock screen 8 seconds) */
 	limit = 0;
 	alarm(HELD_SAVER);
 }
@@ -94,12 +98,14 @@ static int x_gone(Display *d)
 
 static void usage(FILE *f)
 {
-	fputs("usage: g4-lock --session | --now | --lid [--wait] | --sleep [--wait] | --status\n"
+	fputs("usage: g4-lock --session | --now | --lid [--wait] | --sleep [--wait|--covered] | --awake | --status\n"
 	      "  --session  watch for the Mac being left alone, and lock (what g4-session runs)\n"
 	      "  --now      lock the screen now\n"
 	      "  --lid      the lid has closed: lock if lock-on-lid is set\n"
 	      "  --sleep    going to sleep: lock unless the password is never needed\n"
-	      "  --wait     with those two: if somebody's desktop is still starting, once its locker is there\n"
+	      "  --awake    awake again, or the lid open: the screen's light back up\n"
+	      "  --wait     with --lid and --sleep: if somebody's desktop is still starting, once its locker is there\n"
+	      "  --covered  with --sleep: wait until every screen is locked, 30 seconds at most\n"
 	      "  --status   unlocked, saver, locking or locked\n"
 	      "Settings: ~/.config/g4linux/lock\n", f);
 }
@@ -166,41 +172,45 @@ static void add(People *p, long uid)
 		p->uid[p->n++] = uid;
 }
 
-/* As root: tell the lockers, each person's once (told), with "all" also those of people whose desktop
- * isn't g4-dm's. A locker that doesn't wait for the signal yet (it has only just been started) would be
- * ended by it: that one isn't told. True while somebody's desktop is there or on its way, and their
- * locker hasn't been told: g4-dm's worker is logging them in (a second g4-dm) and the login window has
- * gone. They are whoever that g4-dm's children belong to, which no program of anybody else's can be.
- * Without g4-dm (startx) there's only the name to go by: whoever runs a g4-session. */
-static bool tell_lockers(int sig, bool all, People *told)
+/* What there is to lock: the processes, and whose desktop is there. Those are whoever the children of
+ * root's own g4-dm belong to, which no program of anybody else's can be. Without g4-dm (startx) there's
+ * only the name to go by: whoever runs a g4-session. "coming": somebody's desktop is there or on its way.
+ * g4-dm's worker is logging them in (a second g4-dm) and the login window has gone. */
+typedef struct {
+	Proc *list;
+	int n;
+	People here;
+	bool coming;
+} Look;
+
+static Look look(void)
 {
 	struct passwd *pw = getpwnam("g4-greeter");
-	Proc *list = NULL;
-	int n = 0, room = 0, dms = 0;
+	Look l = {.n = 0};
+	int room = 0, dms = 0;
 	long dm[16];
 	bool window = false;
-	People here = {.n = 0};
 	DIR *d = opendir("/proc");
 	for (struct dirent *e; d && (e = readdir(d));) {
 		char *end;
 		long pid = strtol(e->d_name, &end, 10);
 		if (*end || pid <= 1 || pid == getpid())
 			continue;
-		if (n == room) {
-			Proc *more = realloc(list, (size_t)(room += 128) * sizeof *list);
+		if (l.n == room) {
+			Proc *more = realloc(l.list, (size_t)(room += 128) * sizeof *l.list);
 			if (!more)
 				break;
-			list = more;
+			l.list = more;
 		}
-		if (!proc_read(pid, &list[n]))
+		if (!proc_read(pid, &l.list[l.n]))
 			continue;
-		if (is_dm(&list[n]) && dms < (int)(sizeof dm / sizeof *dm))
+		if (is_dm(&l.list[l.n]) && dms < (int)(sizeof dm / sizeof *dm))
 			dm[dms++] = pid;
-		n++;
+		l.n++;
 	}
 	if (d)
 		closedir(d);
-	for (Proc *p = list; p < list + n; p++) {
+	for (Proc *p = l.list; p < l.list + l.n; p++) {
 		if (pw && p->uid == (long)pw->pw_uid) {
 			window |= !strcmp(p->name, "g4-login");
 			continue;
@@ -209,18 +219,34 @@ static bool tell_lockers(int sig, bool all, People *told)
 		for (int i = 0; i < dms; i++)
 			theirs |= p->parent == dm[i];
 		if (theirs && p->uid)
-			add(&here, p->uid);
+			add(&l.here, p->uid);
 	}
+	l.coming = dms ? dms > 1 && !window : l.here.n > 0;
+	return l;
+}
+
+/* Is it a person's locker? One that doesn't wait for the signal yet (it has only just been started) would
+ * be ended by it: that one doesn't count. */
+static bool is_locker(const Proc *p, int sig)
+{
+	return !strcmp(p->name, "g4-lock") && p->uid && (p->blocked >> (sig - 1) & 1);
+}
+
+/* As root: tell the lockers, each person's once (told), with "all" also those of people whose desktop
+ * isn't g4-dm's. True while somebody's desktop is there or on its way, and their locker hasn't been told. */
+static bool tell_lockers(int sig, bool all, People *told)
+{
+	Look l = look();
 	People before = *told;
-	for (Proc *p = list; p < list + n; p++)
-		if (!strcmp(p->name, "g4-lock") && p->uid && (p->blocked >> (sig - 1) & 1) &&
-		    (all || among(&here, p->uid)) && !among(&before, p->uid) && kill((pid_t)p->pid, sig) == 0)
+	for (Proc *p = l.list; p < l.list + l.n; p++)
+		if (is_locker(p, sig) && (all || among(&l.here, p->uid)) && !among(&before, p->uid) &&
+		    kill((pid_t)p->pid, sig) == 0)
 			add(told, p->uid);
-	free(list);
-	bool waiting = !here.n;
-	for (int i = 0; i < here.n; i++)
-		waiting |= !among(told, here.uid[i]);
-	return waiting && (dms ? dms > 1 && !window : here.n > 0);
+	free(l.list);
+	bool waiting = !l.here.n;
+	for (int i = 0; i < l.here.n; i++)
+		waiting |= !among(told, l.here.uid[i]);
+	return waiting && l.coming;
 }
 
 /* As root: tell every person's locker. 1: there was none to tell (yet). With "patient", for the lid of a
@@ -238,6 +264,84 @@ static int signal_lockers(int sig, bool patient)
 		wanted = tell_lockers(sig, false, &told);
 	}
 	return told.n ? 0 : 1;
+}
+
+/* Is the screen of this locker covered? Its note says so (state.c), or that this person never needs a
+ * password: that one has to be from after they were asked ("since"), as it may be another now. */
+static bool covered(const Proc *p, const struct timespec *since)
+{
+	static char env[65536];
+	char path[64], file[1024], display[128] = "", dir[800] = "", cache[800] = "";
+	snprintf(path, sizeof path, "/proc/%ld/environ", p->pid);
+	FILE *f = fopen(path, "re");
+	size_t n = f ? fread(env, 1, sizeof env - 1, f) : 0;
+	if (f)
+		fclose(f);
+	env[n] = 0;
+	for (char *e = env; e < env + n; e += strlen(e) + 1) {
+		if (!strncmp(e, "DISPLAY=", 8))
+			snprintf(display, sizeof display, "%s", e + 8);
+		else if (!strncmp(e, "XDG_RUNTIME_DIR=", 16) && e[16])
+			snprintf(dir, sizeof dir, "%s/g4-lock", e + 16);
+		else if (!strncmp(e, "HOME=", 5))
+			snprintf(cache, sizeof cache, "%s/.cache/g4linux/g4-lock", e + 5);
+	}
+	for (char *c = display; *c; c++)
+		if (*c == '/')
+			*c = '_';
+	if (!display[0])
+		return false;
+	struct stat st;
+	snprintf(file, sizeof file, "%s/locked%s", dir[0] ? dir : cache, display);
+	if (lstat(file, &st) == 0)
+		return true;
+	snprintf(file, sizeof file, "%s/open%s", dir[0] ? dir : cache, display);
+	return lstat(file, &st) == 0 && (st.st_mtim.tv_sec > since->tv_sec ||
+		(st.st_mtim.tv_sec == since->tv_sec && st.st_mtim.tv_nsec >= since->tv_nsec));
+}
+
+/* As root, before the Mac sleeps: every locker told, and on once everybody here has their screen covered (a
+ * fraction of a second: the cover goes up at once, whatever menu is open). They're told again each second:
+ * a locker that stopped is being started again by g4-session. Past the limit the lock screen itself is
+ * broken, and a Mac that never slept, shut in a bag, would only cook: 1, and it sleeps all the same.
+ * A g4-lock of somebody whose desktop isn't g4-dm's (startx, or any program that calls itself so) is told and
+ * waited for, too, but not for long: it can't keep the Mac awake, nor stand in for anybody else's. */
+#define OTHERS 3
+static int cover_everyone(int sig)
+{
+	const char *limit = getenv("G4_SLEEP_LIMIT");   /* (another, for tests) */
+	double began_at = now(), end = began_at + (limit ? atof(limit) : 30), next = 0;
+	struct timespec since = {0};
+	for (;;) {
+		bool tell = now() >= next, waiting = false;
+		if (tell) {
+			next = now() + 1;
+			clock_gettime(CLOCK_REALTIME_COARSE, &since);   /* (the clock that files' times come from) */
+		}
+		Look l = look();
+		People safe = {.n = 0};
+		for (Proc *p = l.list; p < l.list + l.n; p++) {
+			if (!is_locker(p, sig))
+				continue;
+			if (tell)
+				kill((pid_t)p->pid, sig);
+			if (covered(p, &since))
+				add(&safe, p->uid);
+		}
+		for (Proc *p = l.list; p < l.list + l.n; p++)
+			waiting |= is_locker(p, sig) && !among(&safe, p->uid) && !among(&l.here, p->uid) && now() < began_at + OTHERS;
+		free(l.list);
+		if (l.coming) {
+			waiting |= !l.here.n;
+			for (int i = 0; i < l.here.n; i++)
+				waiting |= !among(&safe, l.here.uid[i]);
+		}
+		if (!waiting)
+			return 0;
+		if (now() >= end)
+			return 1;
+		usleep(100000);
+	}
 }
 
 static bool read_state(Display *d, Atom a, char *out, size_t room)
@@ -307,13 +411,15 @@ int main(int argc, char **argv)
 {
 	began = now();
 	int mode = -1;
-	bool patient = false;
+	bool patient = false, cover = false;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--session")) mode = M_SESSION;
 		else if (!strcmp(argv[i], "--now") || !strcmp(argv[i], "-l")) mode = M_NOW;
 		else if (!strcmp(argv[i], "--lid")) mode = M_LID;
 		else if (!strcmp(argv[i], "--sleep")) mode = M_SLEEP;
+		else if (!strcmp(argv[i], "--awake")) mode = M_AWAKE;
 		else if (!strcmp(argv[i], "--wait")) patient = true;
+		else if (!strcmp(argv[i], "--covered")) cover = true;
 		else if (!strcmp(argv[i], "--status")) mode = M_STATUS;
 		else if (!strcmp(argv[i], "--version")) { printf("g4-lock %s, for G4 Linux\n", LOCK_VERSION); return 0; }
 		else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(stdout); return 0; }
@@ -332,7 +438,7 @@ int main(int argc, char **argv)
 	 * that comes early can't end us before we're ready for it. */
 	sigset_t sigs;
 	sigemptyset(&sigs);
-	int list[] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2, SIGRTMIN + 1};
+	int list[] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2, SIGRTMIN + 1, SIGRTMIN + 2};
 	for (unsigned i = 0; i < sizeof list / sizeof *list; i++)
 		sigaddset(&sigs, list[i]);
 	sigprocmask(SIG_BLOCK, &sigs, NULL);
@@ -344,11 +450,13 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		sigprocmask(SIG_UNBLOCK, &sigs, NULL);          /* (it may wait: the Mac shutting down ends it) */
-		int sig = mode == M_NOW ? SIGUSR1 : mode == M_LID ? SIGUSR2 : SIGRTMIN + 1;
-		return signal_lockers(sig, patient && mode != M_NOW);
+		int sig = mode == M_NOW ? SIGUSR1 : mode == M_LID ? SIGUSR2 : mode == M_AWAKE ? SIGRTMIN + 2 : SIGRTMIN + 1;
+		if (cover && mode == M_SLEEP)
+			return cover_everyone(sig);
+		return signal_lockers(sig, patient && mode != M_NOW && mode != M_AWAKE);
 	}
-	if (mode == M_LID || mode == M_SLEEP) {
-		fprintf(stderr, "g4-lock: --lid and --sleep are for root (pbbuttonsd)\n");
+	if (mode == M_LID || mode == M_SLEEP || mode == M_AWAKE) {
+		fprintf(stderr, "g4-lock: --lid, --sleep and --awake are for root (pbbuttonsd)\n");
 		return 2;
 	}
 
@@ -454,8 +562,10 @@ int main(int argc, char **argv)
 			if (s == SIGCHLD) {
 				int status;
 				pid_t pid;
-				while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+				while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+					light_child_exited(pid);
 					lock_child_exited(pid, status);
+				}
 			} else if (s == SIGTERM || s == SIGINT) {
 				if (locked) {
 					say("asked to stop while the screen is locked: staying");
@@ -475,6 +585,9 @@ int main(int argc, char **argv)
 					say("the lid closed: locking");
 					lock_now(false);
 				}
+			} else if (s == SIGRTMIN + 2) {
+				if (mode == M_SESSION)
+					idle_awake();
 			} else if (s == SIGRTMIN + 1) {
 				settings_changed();
 				state_open(settings.require_password < 0);

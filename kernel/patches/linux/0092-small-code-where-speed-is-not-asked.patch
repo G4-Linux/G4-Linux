@@ -1,0 +1,162 @@
+G4 Linux: small code for the parts whose speed nobody notices
+
+The kernel's code can't be swapped out; on a Mac with 256 MB each megabyte of it counts.
+-Os for the whole kernel saves 4 MB, but it makes the paths that are run all day longer: a wakeup
+there and back, a system call, a page fault take 19 to 29 % more instructions, over as
+many lines of the code cache or more (counted in an emulated Mac). So only the parts that are big
+and seldom run get it: NFS and its RPC, the setting up of devices, and of nouveau what a G4's chips
+never run or only as the screen is set up. Small code calls helpers to save registers, which
+the kernel itself has now, but no module. radeon, DRM's core and all of the drawing stay as they are.
+
+--- a/drivers/gpu/drm/display/Makefile
++++ b/drivers/gpu/drm/display/Makefile
+@@ -1,5 +1,8 @@
+ # SPDX-License-Identifier: MIT
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
++
+ obj-$(CONFIG_DRM_DISPLAY_DP_AUX_BUS) += drm_dp_aux_bus.o
+ 
+ drm_display_helper-y := drm_display_helper_mod.o
+--- a/drivers/base/Makefile
++++ b/drivers/base/Makefile
+@@ -1,6 +1,9 @@
+ # SPDX-License-Identifier: GPL-2.0
+ # Makefile for the Linux device tree
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++ccflags-y += -Os
++
+ obj-y			:= component.o core.o bus.o dd.o syscore.o \
+ 			   driver.o class.o platform.o \
+ 			   cpu.o firmware.o init.o map.o devres.o \
+--- a/drivers/of/Makefile
++++ b/drivers/of/Makefile
+@@ -1,4 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0
++
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
+ obj-y = base.o cpu.o device.o module.o platform.o property.o
+ obj-$(CONFIG_OF_KOBJ) += kobj.o
+ obj-$(CONFIG_OF_DYNAMIC) += dynamic.o
+--- a/drivers/pci/Makefile
++++ b/drivers/pci/Makefile
+@@ -2,6 +2,9 @@
+ #
+ # Makefile for the PCI bus specific drivers.
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
++
+ obj-$(CONFIG_PCI)		+= access.o bus.o probe.o host-bridge.o \
+ 				   remove.o pci.o pci-driver.o search.o \
+ 				   rebar.o rom.o setup-res.o irq.o vpd.o \
+--- a/fs/lockd/Makefile
++++ b/fs/lockd/Makefile
+@@ -3,6 +3,9 @@
+ # Makefile for the linux lock manager stuff
+ #
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
++
+ ccflags-y += -I$(src)			# needed for trace events
+ 
+ obj-$(CONFIG_LOCKD) += lockd.o
+--- a/fs/nfs/Makefile
++++ b/fs/nfs/Makefile
+@@ -3,6 +3,9 @@
+ # Makefile for the Linux nfs filesystem routines.
+ #
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++ccflags-y += -Os
++
+ obj-$(CONFIG_NFS_FS) += nfs.o
+ 
+ CFLAGS_nfstrace.o += -I$(src)
+--- a/net/ethtool/Makefile
++++ b/net/ethtool/Makefile
+@@ -1,5 +1,8 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
++
+ obj-y				+= ioctl.o common.o
+ 
+ obj-$(CONFIG_ETHTOOL_NETLINK)	+= ethtool_nl.o
+--- a/net/mptcp/Makefile
++++ b/net/mptcp/Makefile
+@@ -1,4 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0
++
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
+ obj-$(CONFIG_MPTCP) += mptcp.o
+ 
+ mptcp-y := protocol.o subflow.o options.o token.o crypto.o ctrl.o pm.o diag.o \
+--- a/net/sunrpc/Makefile
++++ b/net/sunrpc/Makefile
+@@ -3,6 +3,9 @@
+ # Makefile for Linux kernel SUN RPC
+ #
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
++
+ 
+ obj-$(CONFIG_SUNRPC) += sunrpc.o
+ obj-$(CONFIG_SUNRPC_GSS) += auth_gss/
+--- a/net/xfrm/Makefile
++++ b/net/xfrm/Makefile
+@@ -3,6 +3,9 @@
+ # Makefile for the XFRM subsystem.
+ #
+ 
++# G4 Linux: small rather than fast, no path that counts goes through here
++subdir-ccflags-y += -Os
++
+ xfrm_interface-$(CONFIG_XFRM_INTERFACE) += xfrm_interface_core.o
+ 
+ ifeq ($(CONFIG_XFRM_INTERFACE),m)
+--- a/drivers/gpu/drm/nouveau/Kbuild
++++ b/drivers/gpu/drm/nouveau/Kbuild
+@@ -72,3 +72,12 @@
+ nouveau-y += gv100_fence.o
+ 
+ obj-$(CONFIG_DRM_NOUVEAU) += nouveau.o
++
++# G4 Linux: small rather than fast what a G4's chips (NV10 to NV4x) never run, or only as the Mac
++# starts and changes the screen. Drawing isn't in it: submission, fences, memory, channels.
++nouveau-small := $(filter dispnv50/% $(addprefix nvkm/,falcon/% engine/ce/% engine/disp/% \
++	engine/gr/ctx% engine/sec2/% $(addprefix subdev/,$(addsuffix /%,acr bios clk devinit fsp \
++	fuse gpio gsp i2c iccsense mxm pmu therm top volt)) $(addsuffix /g%,engine/fifo engine/gr \
++	subdev/bar subdev/bus subdev/fb subdev/instmem subdev/ltc subdev/mc subdev/mmu \
++	subdev/pci)),$(nouveau-y))
++$(foreach o,$(nouveau-small),$(eval CFLAGS_$(o) := -Os))
+--- a/arch/powerpc/lib/Makefile
++++ b/arch/powerpc/lib/Makefile
+@@ -35,6 +35,8 @@
+ endif
+ 
+ obj-$(CONFIG_PPC32)	+= div64.o copy_32.o crtsavres.o
++# (G4 Linux: what small code calls, for the kernel's own parts built with -Os; a module can't use it)
++obj-$(CONFIG_PPC32)	+= savres_32.o
+ ifdef CONFIG_PPC32
+ obj-$(CONFIG_ALTIVEC)	+= copy_altivec_32.o altivec_copy_32.o
+ endif
+--- a/arch/powerpc/lib/savres_32.S
++++ b/arch/powerpc/lib/savres_32.S
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * The helpers GCC calls in code made with -Os, for the few parts of the kernel that are.
++ * crtsavres.o itself goes into each module as well, and stays empty for that reason.
++ */
++#ifndef CONFIG_CC_OPTIMIZE_FOR_SIZE
++#define CONFIG_CC_OPTIMIZE_FOR_SIZE 1
++#include "crtsavres.S"
++#endif

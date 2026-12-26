@@ -1,0 +1,23 @@
+G4 Linux: radeon: a list's wait for its own buffers, cut short by a signal, starts again
+without an error in the log.
+
+"Failed to parse relocation -4!" in a Mac mini's log is EINTR: a command list waited for a
+buffer another program's list was holding, and a signal came. X has one every 5 ms while it
+draws (its scheduler's timer), so whenever the graphics memory is short, and lists take
+long, this happens again and again. Every other interrupted wait there is -ERESTARTSYS, which
+is quiet; the lock of a list's own buffer passed -EINTR on. Nothing went wrong by it: libdrm
+makes the call again after -EINTR, as the kernel does after -ERESTARTSYS. So this changes the
+log, not the speed: it's the moving of buffers that takes the time there.
+(Read from the source, 7.3.9. A kernel with it starts in an emulated Mac, which has no Radeon.
+No Mac with one has run it.)
+--- a/drivers/gpu/drm/radeon/radeon_object.c
++++ b/drivers/gpu/drm/radeon/radeon_object.c
+@@ -479,7 +479,7 @@
+ 						 1);
+ 			drm_exec_retry_on_contention(exec);
+ 			if (unlikely(r && r != -EALREADY))
+-				return r;
++				return r == -EINTR ? -ERESTARTSYS : r;
+ 		}
+ 	}
+ 

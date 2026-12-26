@@ -22,7 +22,7 @@ g4-notes: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(OBJ): notes.h Makefile
-window.o: g4menu.h g4glass.h
+window.o: g4menu.h g4glass.h g4rows.h
 editor.o: spell.h
 main.o: linger.h
 

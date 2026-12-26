@@ -1,0 +1,218 @@
+Text, scripts and attribute values are read many characters at a time (G4 Linux).
+
+The HTML parser looked at each character of a page by itself: is it one of the few that mean something here, is it a new line, is the
+buffer full. Text, the inside of <script>, <style> and <textarea>, and quoted attribute values are now taken in one piece up to the
+next character that means something there (<, &, the closing quote, a new line, a zero). Those go the way they always went.
+
+WEBKIT_TOKENIZE_BY_CHARACTER=1 turns it off.
+
+--- a/Source/WebCore/html/parser/HTMLTokenizer.cpp
++++ b/Source/WebCore/html/parser/HTMLTokenizer.cpp
+@@ -32,6 +32,8 @@
+ #include "HTMLEntityParser.h"
+ #include "HTMLNames.h"
+ #include "MarkupTokenizerInlines.h"
++#include <array>
++#include <cstdlib>
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringBuilder.h>
+ 
+@@ -45,6 +47,46 @@
+     return toASCIILowerUnchecked(character);
+ }
+ 
++// Text, scripts and the values of attributes are taken many characters at a time, up to the next one that means something there.
++// WEBKIT_TOKENIZE_BY_CHARACTER=1: one after the other, as before.
++static bool s_tokenizeByCharacter;
++
++static constexpr std::array<bool, 256> specialCharacters(std::initializer_list<Latin1Character> characters)
++{
++    std::array<bool, 256> isSpecial { };
++    // InputStreamPreprocessor looks after these.
++    for (auto character : { '\0', '\n', '\r' })
++        isSpecial[character] = true;
++    for (auto character : characters)
++        isSpecial[character] = true;
++    return isSpecial;
++}
++static constexpr auto specialInText = specialCharacters({ '<', '&' });
++static constexpr auto specialInScript = specialCharacters({ '<' });
++static constexpr auto specialInDoubleQuotes = specialCharacters({ '"', '&' });
++static constexpr auto specialInSingleQuotes = specialCharacters({ '\'', '&' });
++
++static NEVER_INLINE std::span<const char16_t> characters16Until(const SegmentedString& source, const std::array<bool, 256>& isSpecial)
++{
++    return source.charactersUntil<char16_t>(isSpecial);
++}
++
++template<typename Append> static ALWAYS_INLINE bool takeCharactersUntil(SegmentedString& source, const std::array<bool, 256>& isSpecial, const Append& append)
++{
++    if (s_tokenizeByCharacter) [[unlikely]]
++        return false;
++    auto take = [&](auto characters) {
++        if (characters.empty())
++            return false;
++        append(characters);
++        source.advancePast(characters);
++        return true;
++    };
++    if (source.currentPieceHas8BitCharacters())
++        return take(source.charactersUntil<Latin1Character>(isSpecial));
++    return take(characters16Until(source, isSpecial));
++}
++
+ inline bool HTMLTokenizer::inEndTagBufferingState() const
+ {
+     switch (m_state) {
+@@ -66,6 +108,8 @@
+     : m_preprocessor(*this)
+     , m_options(options)
+ {
++    static const bool byCharacter = !!getenv("WEBKIT_TOKENIZE_BY_CHARACTER");
++    s_tokenizeByCharacter = byCharacter;
+ }
+ 
+ inline void HTMLTokenizer::bufferASCIICharacter(char16_t character)
+@@ -215,6 +259,11 @@
+         }
+         if (character == kEndOfFileMarker)
+             return emitEndOfFile(source);
++        if (takeCharactersUntil(source, specialInText, [&](auto characters) {
++            m_token.appendToCharacter(characters);
++        })) {
++            SWITCH_TO(DataState);
++        }
+         bufferCharacter(character);
+         ADVANCE_TO(DataState);
+     END_STATE()
+@@ -232,6 +281,11 @@
+             ADVANCE_PAST_NON_NEWLINE_TO(RCDATALessThanSignState);
+         if (character == kEndOfFileMarker)
+             RECONSUME_IN(DataState);
++        if (takeCharactersUntil(source, specialInText, [&](auto characters) {
++            m_token.appendToCharacter(characters);
++        })) {
++            SWITCH_TO(RCDATAState);
++        }
+         bufferCharacter(character);
+         ADVANCE_TO(RCDATAState);
+     END_STATE()
+@@ -247,6 +301,11 @@
+             ADVANCE_PAST_NON_NEWLINE_TO(RAWTEXTLessThanSignState);
+         if (character == kEndOfFileMarker)
+             RECONSUME_IN(DataState);
++        if (takeCharactersUntil(source, specialInScript, [&](auto characters) {
++            m_token.appendToCharacter(characters);
++        })) {
++            SWITCH_TO(RAWTEXTState);
++        }
+         bufferCharacter(character);
+         ADVANCE_TO(RAWTEXTState);
+     END_STATE()
+@@ -256,6 +315,11 @@
+             ADVANCE_PAST_NON_NEWLINE_TO(ScriptDataLessThanSignState);
+         if (character == kEndOfFileMarker)
+             RECONSUME_IN(DataState);
++        if (takeCharactersUntil(source, specialInScript, [&](auto characters) {
++            m_token.appendToCharacter(characters);
++        })) {
++            SWITCH_TO(ScriptDataState);
++        }
+         bufferCharacter(character);
+         ADVANCE_TO(ScriptDataState);
+     END_STATE()
+@@ -792,6 +856,11 @@
+             m_token.endAttribute();
+             RECONSUME_IN(DataState);
+         }
++        if (takeCharactersUntil(source, specialInDoubleQuotes, [&](auto characters) {
++            m_token.appendToAttributeValue(characters);
++        })) {
++            SWITCH_TO(AttributeValueDoubleQuotedState);
++        }
+         m_token.appendToAttributeValue(character);
+         ADVANCE_TO(AttributeValueDoubleQuotedState);
+     END_STATE()
+@@ -810,6 +879,11 @@
+             m_token.endAttribute();
+             RECONSUME_IN(DataState);
+         }
++        if (takeCharactersUntil(source, specialInSingleQuotes, [&](auto characters) {
++            m_token.appendToAttributeValue(characters);
++        })) {
++            SWITCH_TO(AttributeValueSingleQuotedState);
++        }
+         m_token.appendToAttributeValue(character);
+         ADVANCE_TO(AttributeValueSingleQuotedState);
+     END_STATE()
+--- a/Source/WebCore/platform/text/SegmentedString.h
++++ b/Source/WebCore/platform/text/SegmentedString.h
+@@ -19,6 +19,8 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
++#include <array>
+ #include <wtf/Deque.h>
+ #include <wtf/text/ParsingUtilities.h>
+ #include <wtf/text/StringView.h>
+@@ -61,6 +63,12 @@
+     void advancePastNonNewline(); // Faster than calling advance when we know the current character is not a newline.
+     void advancePastNewline(); // Faster than calling advance when we know the current character is a newline.
+ 
++    // The characters from the current one up to the first for which isSpecial is set, and never the last of a piece of the source. There are none if
++    // the piece has characters of the other size. isSpecial has to be set for a newline: advancePast() counts no lines.
++    template<typename CharacterType> std::span<const CharacterType> charactersUntil(const std::array<bool, 256>& isSpecial) const;
++    template<typename CharacterType> void advancePast(std::span<const CharacterType>);
++    bool currentPieceHas8BitCharacters() const { return m_currentSubstring.is8Bit; }
++
+     enum AdvancePastResult { DidNotMatch, DidMatch, NotEnoughCharacters };
+     AdvancePastResult advancePast(ASCIILiteral literal) { return advancePast<false>(literal); }
+     AdvancePastResult advancePastLettersIgnoringASCIICase(ASCIILiteral literal) { return advancePast<true>(literal); }
+@@ -101,6 +109,14 @@
+             { }
+             std::span<const Latin1Character> currentCharacter8;
+             std::span<const char16_t> currentCharacter16;
++
++            template<typename CharacterType> std::span<const CharacterType>& characters()
++            {
++                if constexpr (std::is_same_v<CharacterType, char16_t>)
++                    return currentCharacter16;
++                else
++                    return currentCharacter8;
++            }
+         } s;
+         bool is8Bit { true };
+         bool doNotExcludeLineNumbers { true };
+@@ -272,6 +288,31 @@
+     (this->*m_advanceAndUpdateLineNumberFunction)();
+ }
+ 
++template<typename CharacterType>
++inline std::span<const CharacterType> SegmentedString::charactersUntil(const std::array<bool, 256>& isSpecial) const
++{
++    ASSERT(isSpecial['\n']);
++    if (m_currentSubstring.is8Bit != std::is_same_v<CharacterType, Latin1Character> || m_currentSubstring.length() < 2)
++        return { };
++    auto pieces = m_currentSubstring.s;
++    auto characters = pieces.template characters<CharacterType>();
++    characters = characters.first(characters.size() - 1);
++    auto end = std::find_if(characters.begin(), characters.end(), [&](CharacterType character) {
++        return character < isSpecial.size() && isSpecial[character];
++    });
++    return characters.first(end - characters.begin());
++}
++
++template<typename CharacterType>
++inline void SegmentedString::advancePast(std::span<const CharacterType> characters)
++{
++    auto& rest = m_currentSubstring.s.template characters<CharacterType>();
++    ASSERT(characters.data() == rest.data() && characters.size() < rest.size());
++    skip(rest, characters.size());
++    m_currentCharacter = rest.front();
++    updateAdvanceFunctionPointersIfNecessary();
++}
++
+ ALWAYS_INLINE void SegmentedString::advancePastNonNewline()
+ {
+     ASSERT(m_currentCharacter != '\n');

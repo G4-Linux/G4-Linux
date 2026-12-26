@@ -303,6 +303,7 @@ bool app_window(Client *c)
 /* ---- Icons ---- */
 
 static GHashTable *icons;          /* "key@size" -> the picture at that size */
+static GHashTable *from_window;    /* the keys of those whose window's own icon was asked for */
 
 static cairo_surface_t *png(const char *path)
 {
@@ -373,8 +374,10 @@ static cairo_surface_t *at_size(cairo_surface_t *src, int size)
 cairo_surface_t *app_icon(Client *c, int size)
 {
 	resolve(c);
-	if (!icons)
+	if (!icons) {
 		icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)cairo_surface_destroy);
+		from_window = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	}
 	char *key = g_strdup_printf("%s@%d", c->app_key, size);
 	cairo_surface_t *s = g_hash_table_lookup(icons, key);
 	if (s) {
@@ -382,6 +385,7 @@ cairo_surface_t *app_icon(Client *c, int size)
 		return s;
 	}
 	cairo_surface_t *src = picture_named(c->app_icon);
+	bool windows = !src;
 	if (src) {
 		s = at_size(src, size);
 		cairo_surface_destroy(src);
@@ -399,10 +403,32 @@ cairo_surface_t *app_icon(Client *c, int size)
 		cairo_destroy(cr);
 	}
 	/* (Kept within bounds: past MAX_ICONS, started afresh.) */
-	if (g_hash_table_size(icons) >= MAX_ICONS)
+	if (g_hash_table_size(icons) >= MAX_ICONS) {
 		g_hash_table_remove_all(icons);
+		g_hash_table_remove_all(from_window);
+	}
 	g_hash_table_insert(icons, key, s);
+	if (windows)
+		g_hash_table_add(from_window, g_strdup(c->app_key));    /* (it may change, or come later: app_icon_changed) */
 	return s;
+}
+
+static gboolean icon_of(gpointer key, gpointer picture, gpointer app)
+{
+	(void)picture;
+	size_t n = strlen(app);
+	return !strncmp(key, app, n) && strrchr(key, '@') == (char *)key + n;
+}
+
+/* A window's own icon has changed. If its program is shown with that one (we have no picture
+ * for it), it's read again, while nothing else is happening. */
+void app_icon_changed(Client *c)
+{
+	if (!c->app_key || !from_window || !g_hash_table_remove(from_window, c->app_key))
+		return;
+	g_hash_table_foreach_remove(icons, icon_of, c->app_key);
+	app_forget(c);
+	apps_note_new();
 }
 
 /* Windows opened since: their programs worked out, and the switcher's icons read, now,

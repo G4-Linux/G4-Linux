@@ -1,0 +1,45 @@
+In vte 0.84.3
+https://gitlab.gnome.org/GNOME/vte/-/commit/4c228d27f1a5355ce878a65115b2e8d3f4a32256
+
+From 4c228d27f1a5355ce878a65115b2e8d3f4a32256 Mon Sep 17 00:00:00 2001
+From: Egmont Koblinger <egmont@gmail.com>
+Date: Sat, 14 Nov 2026 16:29:35 +0100
+Subject: [PATCH] ring: Fix rewrapping TAB characters that don't fit in a row
+
+In the rewrapping code, if a character wouldn't fit in the current
+row then we first wrapped to a next line and then placed it there.
+
+At the beginning of a line this was not only pointless (the character
+still wouldn't fit in the next row), but caused problems since our
+streams do not support empty, soft-wrapped rows.
+
+No longer wrap to a new row if we're in the first column.
+Let characters that are wider than the terminal overflow to the right
+in the current row, rather than the next.
+
+https://gitlab.gnome.org/GNOME/gnome-terminal/-/issues/8158
+(cherry picked from commit 63d8cffc720f2f25e44c0c7e6887d06ea5d48dfe)
+---
+ src/ring.cc | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/ring.cc b/src/ring.cc
+index a6907a09..15e1c646 100644
+--- a/src/ring.cc
++++ b/src/ring.cc
+@@ -1356,7 +1356,12 @@ Ring::rewrap(column_t columns,
+ 				paragraph_len -= runlength;
+ 			} else {
+ 				while (runlength) {
+-					if (col >= columns - attr_change.attr.columns() + 1) {
++                                        /* If the next character wouldn't fit in this row then we need to wrap now.
++                                         * Except if we're in the first column: then wrapping is pointless (the
++                                         * character wouldn't fit in the next row either), and our streams don't
++                                         * support empty soft-wrapped rows that such wrapping would create.
++                                         * See https://gitlab.gnome.org/GNOME/gnome-terminal/-/issues/8158 */
++                                        if (col > 0 && col >= columns - attr_change.attr.columns() + 1) {
+ 						/* Wrap now, write the soft wrapped row's record */
+                                                 new_record.width = col;
+ 						new_record.soft_wrapped = 1;
+-- 
+GitLab

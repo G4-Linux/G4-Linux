@@ -44,6 +44,7 @@ struct Stack {
 	GPtrArray *ents;                 /* StackEnt, in order */
 	GFileMonitor *mon;
 	guint reload, gen;
+	gboolean bare;                   /* its picture is the folder alone */
 	Item *it;
 };
 
@@ -236,6 +237,7 @@ static void stack_load_free(gpointer p)
 }
 
 static void stack_compose(Stack *s);
+static gboolean stack_shows(const Stack *s);
 static void stack_pop_refresh(Stack *s);
 
 static gboolean stack_alive(Stack *s)
@@ -256,7 +258,8 @@ static void stack_loaded(GObject *src, GAsyncResult *res, gpointer u)
 	if (s->ents)
 		g_ptr_array_unref(s->ents);
 	s->ents = g_steal_pointer(&l->ents);
-	stack_compose(s);
+	if (!s->it->icon || !s->bare || stack_shows(s))
+		stack_compose(s);
 	stack_pop_refresh(s);
 }
 
@@ -359,22 +362,28 @@ static void ent_draw(cairo_t *cr, StackEnt *e, double x, double y, double size, 
 	cairo_restore(cr);
 }
 
+/* Is anything on the folder in the Dock's picture? */
+static gboolean stack_shows(const Stack *s) { return !s->as_folder && s->ents && s->ents->len; }
+
 /* The Dock's picture of it: the folder, and on it the newest things, stacked a little
- * askew, the newest on top. */
-static void stack_compose(Stack *s)
+ * askew, the newest on top. At the start it's made when the folder has been read, or when
+ * the Dock is drawn, if that comes first. */
+#define STACK_SIDE 128
+static void stack_picture(Stack *s)
 {
 	Item *it = s->it;
 	cairo_surface_t *folder = icon_named(stack_folder_icon(s->path));
 	if (!folder)
 		folder = icon_named("folder");
-	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON_SRC, ICON_SRC);
+	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, STACK_SIDE, STACK_SIDE);
 	cairo_t *cr = cairo_create(out);
 	if (folder) {
-		cairo_set_source_surface(cr, folder, 0, 0);
-		cairo_paint(cr);
+		icon_paint(cr, folder, 0, 0, STACK_SIDE);
 		cairo_surface_destroy(folder);
 	}
-	int n = s->as_folder || !s->ents ? 0 : MIN(3, (int)s->ents->len);
+	int n = stack_shows(s) ? MIN(3, (int)s->ents->len) : 0;
+	s->bare = !n;
+	cairo_scale(cr, STACK_SIDE / 192.0, STACK_SIDE / 192.0);     /* (what's below is as on a picture of 192) */
 	/* Dated order for the picture, whatever the sort: what's newest is what's on top. */
 	StackEnt *pick[3] = {NULL, NULL, NULL};
 	if (n) {
@@ -388,9 +397,9 @@ static void stack_compose(Stack *s)
 	}
 	static const double tilt[] = {0, -.10, .08}, dx[] = {0, -10, 9}, dy[] = {0, -6, -4};
 	for (int i = n - 1; i >= 0; i--) {
-		double size = ICON_SRC * .70;
+		double size = 192 * .70;
 		cairo_save(cr);
-		cairo_translate(cr, ICON_SRC / 2.0 + dx[i], ICON_SRC * .58 + dy[i]);
+		cairo_translate(cr, 192 / 2.0 + dx[i], 192 * .58 + dy[i]);
 		cairo_rotate(cr, tilt[i]);
 		ent_draw(cr, pick[i], -size / 2, -size / 2, size, TRUE);
 		cairo_restore(cr);
@@ -399,8 +408,23 @@ static void stack_compose(Stack *s)
 	if (it->icon)
 		cairo_surface_destroy(it->icon);
 	it->icon = out;
+}
+
+static void stack_compose(Stack *s)
+{
+	stack_picture(s);
 	if (dock)
 		gtk_widget_queue_draw(dock);
+}
+
+/* The Dock is about to be drawn. */
+static void stacks_have_pictures(void)
+{
+	for (guint i = 0; i < items->len; i++) {
+		Item *it = items->pdata[i];
+		if (it->stack && !it->icon)
+			stack_picture(it->stack);
+	}
 }
 
 /* ---- The fan and the grid ---- */
@@ -1010,7 +1034,6 @@ static Stack *stack_new(Item *it, const char *spec, const char *sort, const char
 	if (s->mon)
 		g_signal_connect(s->mon, "changed", G_CALLBACK(stack_changed), s);
 	it->stack = s;
-	stack_compose(s);
 	stack_load(s);
 	return s;
 }

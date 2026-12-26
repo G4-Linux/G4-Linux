@@ -1,0 +1,21 @@
+G4 Linux: radeon: visible graphics memory is never more than there is.
+
+A Mac mini G4's Radeon 9200 has 32 MB of memory behind an aperture of 128 MB. The driver says that all
+of the aperture can be reached by the processor, and programs plan with that. Say no more than there is.
+(Read from the source, 7.3.9. A kernel with it starts in an emulated Mac, which has no Radeon.
+No Mac with one has run it.)
+--- a/drivers/gpu/drm/radeon/r100.c
++++ b/drivers/gpu/drm/radeon/r100.c
+@@ -2841,6 +2841,12 @@
+ 			rdev->mc.mc_vram_size = config_aper_size;
+ 		else
+ 			rdev->mc.mc_vram_size = rdev->mc.real_vram_size;
++		/* The aperture can be larger than the memory behind it (128 MB for the
++		 * 32 MB of a Mac mini G4's Radeon 9200). User space plans with what's
++		 * visible, so say no more than there is.
++		 */
++		if (rdev->mc.visible_vram_size > rdev->mc.real_vram_size)
++			rdev->mc.visible_vram_size = rdev->mc.real_vram_size;
+ 	}
+ }
+ 

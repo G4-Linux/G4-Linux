@@ -62,6 +62,16 @@ struct kernel_param_ops { int (*set)(const char *, const struct kernel_param *),
 #define SZ_512K 0x80000
 #define offset_in_page(p) ((unsigned long)(p) & ~PAGE_MASK)
 #define CPU_FTR_ALTIVEC 1
+typedef uint32_t u32;
+extern uint32_t test_pvr;		/* the processor the test plays */
+#define SPRN_PVR test_pvr
+#define mfspr(r) (r)
+#define PVR_VER(pvr) (((pvr) >> 16) & 0xffff)
+#define PVR_REV(pvr) ((pvr) & 0xffff)
+#define PVR_VER_7455 0x8001
+#define PVR_VER_7447 0x8002
+#define PVR_VER_7447A 0x8003
+#define PVR_VER_7448 0x8004
 extern unsigned long TASK_SIZE;		/* where the test says the "kernel's" half begins */
 extern int preempt_count, pagefaults_off, resched, decs, has_altivec;
 void taken_away(void);

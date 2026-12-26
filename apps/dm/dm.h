@@ -95,6 +95,10 @@ bool wait_pid(pid_t pid, int ms, int *status);
 #define BOOT_COLOUR "/etc/g4linux/boot-colour"
 void note_accent(const char *name, const char *home, uid_t uid, gid_t gid, const char *to);
 
+/* ---- The screen (main.c) ---- */
+
+bool x_keeps_the_picture(void);
+
 /* ---- The login window's messages (greeter.c) ---- */
 
 typedef struct {

@@ -3,6 +3,7 @@
  * The wallpaper, and frosted glass made from it. Shared by g4-shell and
  * g4-login; include it after the screen's size, SW and SH.
  */
+#include "frost.h"
 /* The wallpaper to start with: Tasman (else the G4 processor, AltiVec). */
 static const char *default_wallpaper(void)
 {
@@ -46,65 +47,33 @@ static cairo_surface_t *picture(const char *file)
 	return s;
 }
 
-/* Blur a line of n pixels, step apart, with a box r wide each side. */
-static void blur_line(guint32 *px, guint32 *tmp, int n, int step, int r)
-{
-	guint sr = 0, sg = 0, sb = 0, count = 2 * r + 1;
-	for (int i = -r; i <= r; i++) {
-		guint32 c = px[CLAMP(i, 0, n - 1) * step];
-		sr += c >> 16 & 255; sg += c >> 8 & 255; sb += c & 255;
-	}
-	for (int i = 0; i < n; i++) {
-		tmp[i] = sr / count << 16 | sg / count << 8 | sb / count;
-		guint32 out = px[CLAMP(i - r, 0, n - 1) * step], in = px[CLAMP(i + r + 1, 0, n - 1) * step];
-		sr += (in >> 16 & 255) - (out >> 16 & 255);
-		sg += (in >> 8 & 255) - (out >> 8 & 255);
-		sb += (in & 255) - (out & 255);
-	}
-	for (int i = 0; i < n; i++)
-		px[i * step] = tmp[i];
-}
-
 /* The wallpaper behind a rectangle, frosted. *light says how bright it is, 0 to 1. */
 static cairo_surface_t *frost(int x, int y, int w, int h, int r, double *light)
 {
-	int m = 3 * r, W = w + 2 * m, H = h + 2 * m;
-	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
-	cairo_t *cr = cairo_create(s);
-	if (wall) {
-		cairo_set_source_surface(cr, wall, m - x, m - y);
-		cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
-	} else {
+	cairo_surface_t *from = wall ? cairo_surface_reference(wall) : cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1, 1);
+	if (!wall) {
+		cairo_t *cr = cairo_create(from);
 		cairo_set_source_rgb(cr, .12, .15, .28);
+		cairo_paint(cr);
+		cairo_destroy(cr);
 	}
-	cairo_paint(cr);
-	cairo_destroy(cr);
-	cairo_surface_flush(s);
-	guint32 *px = (guint32 *)cairo_image_surface_get_data(s);
-	int stride = cairo_image_surface_get_stride(s) / 4;
-	guint32 *tmp = g_new(guint32, MAX(W, H));
-	for (int pass = 0; pass < 3; pass++) {
-		for (int j = 0; j < H; j++)
-			blur_line(px + j * stride, tmp, W, 1, r);
-		for (int i = 0; i < W; i++)
-			blur_line(px + i, tmp, H, stride, r);
-	}
-	g_free(tmp);
-	double sum = 0;
-	for (int j = m; j < H - m; j += 2)
-		for (int i = m; i < W - m; i += 4) {
-			guint32 c = px[j * stride + i];
-			sum += .299 * (c >> 16 & 255) + .587 * (c >> 8 & 255) + .114 * (c & 255);
-		}
-	if (light)
-		*light = sum / (((h + 1) / 2) * ((w + 3) / 4)) / 255;
-	cairo_surface_mark_dirty(s);
+	cairo_surface_flush(from);
 	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
-	cr = cairo_create(out);
-	cairo_set_source_surface(cr, s, -m, -m);
-	cairo_paint(cr);
-	cairo_destroy(cr);
-	cairo_surface_destroy(s);
+	guint32 *px = (guint32 *)cairo_image_surface_get_data(out);
+	int stride = cairo_image_surface_get_stride(out) / 4;
+	frost_blur((const guint32 *)cairo_image_surface_get_data(from), cairo_image_surface_get_stride(from) / 4,
+		   cairo_image_surface_get_width(from), cairo_image_surface_get_height(from), x, y, w, h, r, px, stride);
+	cairo_surface_mark_dirty(out);
+	cairo_surface_destroy(from);
+	if (light) {
+		double sum = 0;
+		for (int j = 0; j < h; j += 2)
+			for (int i = 0; i < w; i += 4) {
+				guint32 c = px[j * stride + i];
+				sum += .299 * (c >> 16 & 255) + .587 * (c >> 8 & 255) + .114 * (c & 255);
+			}
+		*light = sum / (((h + 1) / 2) * ((w + 3) / 4)) / 255;
+	}
 	return out;
 }
 

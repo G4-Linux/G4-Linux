@@ -1,0 +1,16 @@
+instanceof's caches are set up (WebKit 319846@main, bc2c8875fc15, bug 322559).
+
+The interpreter's caches for instanceof were never given their first state when a function's bytecode was linked, so every instanceof
+went the long way round. This is upstream's own mend, unchanged: op_instanceof is linked with the others in CodeBlock::finishCreation.
+
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+@@ -519,6 +519,8 @@
+         LINK(OpEnumeratorPutByVal)
+         LINK(OpPutPrivateName)
+ 
++        LINK(OpInstanceof)
++
+         LINK(OpSetPrivateBrand)
+         LINK(OpCheckPrivateBrand)
+ 

@@ -4,13 +4,15 @@
 
 Not if something is meant to put its own in the place of one of them. So this fails if a library leaves a function open for that (a weak one), if a
 program or library that can be in one process with it has a function of the same name, or if a program has the address of one as a fixed one of its own.
-Data mustn't be bound: a program may have its own copy of it. Two things are allowed: names that the package's settings keep replaceable (--export-dynamic-symbol=NAME in forge/portage/env), which must then still be
+Data mustn't be bound: a program may have its own copy of it. Unless the package's settings say -Bsymbolic: then its data is bound too, and this fails
+if a program or another library has a variable of the same name (a program at a fixed address that uses a library's variable has its own copy of it). Two things are allowed: names that the package's settings keep replaceable (--export-dynamic-symbol=NAME in forge/portage/env), which must then still be
 looked up by name, and those in SAME below. Looks through every program and library of ROOT (default: the build root) for the packages that have the setting,
 or for those named, and says whether they are linked so there already. In the forge VM, about two minutes."""
 import collections, glob, os, re, struct, subprocess, sys
 
 # names that others have too, where it makes no difference whose is used
-SAME = {"locale_charset": "gnulib's, in wget and idn2 too: the same instructions in all three, and it keeps nothing"}
+SAME = {"locale_charset": "gnulib's, in wget and idn2 too: the same instructions in all three, and it keeps nothing",
+        "XParseGeometry": "libX11's, and freeglut's copy of it (its check doesn't find X's): the same code in 3.8.0 and libX11 1.8.14, word for word (624), and it keeps nothing"}
 # C++'s inline functions: every file that uses one has a copy, all the same (but new and delete are there to be replaced)
 INLINE = re.compile(r"_Z(?!n[wa]|d[la])")
 FORGE = os.path.dirname(os.path.realpath(__file__)) + "/../../forge/portage/"
@@ -18,7 +20,7 @@ root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.env
 settings = {}
 for path in glob.glob(FORGE + "package.env/*"):
     for f in (line.split("#")[0].split() for line in open(path)):
-        if "bind-own-functions.conf" in f[1:]:
+        if {"bind-own-functions.conf", "bind-own-names.conf"} & set(f[1:]):
             settings[f[0]] = " ".join(open(FORGE + "env/" + name).read() for name in f[1:])
 packages = sys.argv[2:] or list(settings)
 
@@ -44,12 +46,14 @@ def elf(path):
     return struct.unpack(">H", head[16:18])[0] if len(head) == 20 and head[:6] == b"\x7fELF\1\2" else 0
 
 
-own, kept, theirs, bad = {}, set(), set(), 0
+own, owndata, kept, theirs, bad = {}, {}, set(), set(), 0
 for package in packages:
     found = glob.glob("%s/var/db/pkg/%s-[0-9]*" % (root, glob.escape(package)))
     if not found:
         sys.exit("%s isn't installed in %s" % (package, root))
-    keep = set(re.findall(r"--export-dynamic-symbol=(\w+)", re.sub(r"(?m)^\s*#.*", "", settings.get(package, ""))))
+    flags = re.sub(r"(?m)^\s*#.*", "", settings.get(package, ""))
+    keep = set(re.findall(r"--export-dynamic-symbol=(\w+)", flags))
+    alldata = re.search(r"-Bsymbolic(?![-\w])", flags) is not None
     kept |= keep
     for line in open(found[0] + "/CONTENTS"):
         f = line.split()
@@ -59,6 +63,8 @@ for package in packages:
         for name, kind, binding, value, defined in symbols(root + f[1]):
             if defined and kind == "OBJECT":
                 data[value] = name
+                if alldata:
+                    owndata.setdefault(name, set()).add(f[1])
             if defined and kind in ("FUNC", "IFUNC"):
                 here.add(name)
                 if binding != "WEAK" or not INLINE.match(name):
@@ -69,7 +75,7 @@ for package in packages:
         r = [x.split() for x in run("readelf", "-rW", root + f[1])]
         named = [x[4].split("@")[0] for x in r if len(x) >= 5 and x[2].startswith("R_PPC")]
         bound = {data[int(x[3], 16)] for x in r if len(x) == 4 and x[2] == "R_PPC_RELATIVE" and int(x[3], 16) in data}
-        if bound and not set(named) & set(data.values()):
+        if bound and not set(named) & set(data.values()) and not alldata:
             print("FAILED: %s is bound to its own data too: %s" % (f[1], ", ".join(sorted(bound)[:5])))
             bad = 1
         named = [n for n in named if n in here]
@@ -98,6 +104,8 @@ for folder, _, names in os.walk(root + "/usr"):
             for name, _, _, value, defined in symbols(path):
                 if name in own and (defined or (kind == 2 and value)):
                     again[short].add(name)
+                if name in owndata and defined:
+                    again[short].add(name)
 
 
 def process(path):
@@ -118,9 +126,9 @@ for path in needs:
         for library in inside & theirs:
             together[other, library].add(path)
 apart = []
-print("%d functions of %d libraries, against %d programs and libraries" % (len(own), len(theirs), len(needs) - len(theirs)))
+print("%d functions%s of %d libraries, against %d programs and libraries" % (len(own), " and %d variables" % len(owndata) if owndata else "", len(theirs), len(needs) - len(theirs)))
 for other, names in sorted(again.items()):
-    clash = {n for n in names if any((other, library) in together for library in own[n])}
+    clash = {n for n in names if any((other, library) in together for library in own.get(n, set()) | owndata.get(n, set()))}
     if clash - kept - set(SAME):
         print("FAILED: %s has these too, in one process with the library: %s" % (other, ", ".join(sorted(clash - kept - set(SAME))[:8])))
         bad = 1

@@ -1,6 +1,6 @@
 # G4 Linux: after each package's install or removal, once all its files are in place or gone,
 # keep /Applications in step with the programs installed (g4-applications-sync), and the
-# programs' settings known (g4_schemas).
+# programs' settings known (g4_schemas) and the theme's rules ready (g4_theme).
 #
 # The descriptions of the settings (GSettings) count only once they're compiled, together in one file.
 # Most ebuilds have that done; Gentoo's Gnumeric doesn't, and kept no settings. So this does it when the
@@ -18,5 +18,23 @@ g4_schemas() {
 	fi
 	rm -rf "$s"/.g4new.*
 }
-post_pkg_postinst() { [ "${ROOT:-/}" = / ] && { g4_schemas; /usr/libexec/g4linux/g4-applications-sync; } >/dev/null 2>&1; true; }
-post_pkg_postrm() { [ "${ROOT:-/}" = / ] && { g4_schemas; /usr/libexec/g4linux/g4-applications-sync; } >/dev/null 2>&1; true; }
+# The theme's rules, worked out once for all programs (gtk-ready-theme, GTK's own tool): again when the theme or GTK
+# isn't what it was made of. Until then, and if it can't be made, programs read the theme themselves, as they always did.
+# It never holds up an install (a minute at most), and the file goes when the theme or the tool goes.
+g4_theme() {
+	local c=${G4_ROOT:-}/usr/share/themes/G4/gtk-3.0 same=${G4_ROOT:-}/var/lib/g4linux/theme.same now tool
+	if [ ! -f "$c/base.css" ] || ! tool=$(command -v gtk-ready-theme); then
+		[ -e "$c/base.css.ready" ] || return 0
+		rm -f "$c/base.css.ready" "$same"; rmdir -p --ignore-fail-on-non-empty "$c" 2>/dev/null; return 0
+	fi
+	now=$(stat -L -c '%n %s %z' "$c"/*.css "$tool" 2>/dev/null)
+	[ -s "$c/base.css.ready" ] && [ "$now" = "$(cat "$same" 2>/dev/null)" ] && return 0
+	if timeout -k 5 60 gtk-ready-theme "$c/base.css" && chmod 644 "$c/base.css.ready"; then
+		mkdir -p "${same%/*}" && printf '%s\n' "$now" > "$same"
+	else
+		rm -f "$c/base.css.ready"
+	fi
+	return 0
+}
+post_pkg_postinst() { [ "${ROOT:-/}" = / ] && { g4_schemas; g4_theme; /usr/libexec/g4linux/g4-applications-sync; } >/dev/null 2>&1; true; }
+post_pkg_postrm() { [ "${ROOT:-/}" = / ] && { g4_schemas; g4_theme; /usr/libexec/g4linux/g4-applications-sync; } >/dev/null 2>&1; true; }

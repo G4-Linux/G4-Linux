@@ -1,0 +1,35 @@
+A word's kept width isn't used where the run has spacing of its own (G4 Linux, from WebKit's 7f770319491a, https://bugs.webkit.org/show_bug.cgi?id=337112).
+With text-autospace, a word that comes after an ideograph is wider than the same word elsewhere, by an eighth of an ideograph. The widths that are kept
+didn't know the difference: the word could be given the other one's width, in either direction. Such a run is measured by itself now, and so is one
+that is justified or stretched. The note that an ideograph was seen also starts at "no"; it had no starting value.
+
+--- a/Source/WebCore/platform/graphics/WidthCache.h
++++ b/Source/WebCore/platform/graphics/WidthCache.h
+@@ -140,6 +140,9 @@ public:
+         // Word spacing and letter spacing can change the width of a word.
+         if (hasWordSpacingOrLetterSpacing)
+             return nullptr;
++        // What only this run has isn't part of the key (after WebKit's 7f770319491a).
++        if (run.expansion() || run.horizontalGlyphStretch() != 1)
++            return nullptr;
+         // Since this is just a width cache, we don't have enough information to satisfy glyph queries.
+         if (glyphOverflow)
+             return nullptr;
+@@ -147,7 +150,7 @@ public:
+         if (run.allowTabs())
+             return nullptr;
+         // width calculation with text-spacing depends on context of adjacent characters.
+-        if (hasTextSpacing && invalidateCacheForTextSpacing(run))
++        if (hasTextSpacing && (run.textSpacingState().lastCharacterClassFromPreviousRun == TextSpacing::CharacterClass::Ideograph || invalidateCacheForTextSpacing(run)))
+             return nullptr;
+ 
+         return add(run.text(), entry, run.direction(), run.directionalOverride());
+@@ -230,7 +233,7 @@ private:
+     int m_countdown;
+     SingleCharMap m_singleCharMap;
+     Map m_map;
+-    bool m_hasSeenIdeograph;
++    bool m_hasSeenIdeograph { false };
+ };
+ 
+ } // namespace WebCore
