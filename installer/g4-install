@@ -775,6 +775,12 @@ rsync_attrs_only() {
 	[ "$n" -gt 0 ]
 }
 
+# For the log, when something couldn't be read or written: the memory there is, and what the kernel said last.
+kernel_said() {
+	note "memory: $(awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapFree):/ { printf "%s %d MB  ", $1, $2 / 1024 }' /proc/meminfo)"
+	dmesg 2>/dev/null | tail -n 30 | sed 's/^/kernel: /' >&3
+}
+
 copy_system() {
 	mkdir -p "$T"
 	same_disk "$ROOTPART"
@@ -784,37 +790,49 @@ copy_system() {
 		# files go to the system's partition, to be hidden the next time it is.)
 		mkdir -p "$T/home" && { chattr +i "$T/home" 2>&3 || true; } && mount -o noatime "$HOMEPART" "$T/home" || fail "Could not mount $HOMEPART."
 	fi
-	local pct last=0 started=$SECONDS rc errs
+	local pct last=0 started=$SECONDS rc errs again=""
 	errs=$(mktemp) || fail "Could not make a temporary file."
-	# (Its progress, a line rewritten after each \r, read as it comes: through tr it would
-	# wait for 4 KB at a time. Its errors to the log, and kept, to read below. The disc's ready-made
-	# list of services stays behind: this Mac's are a little different, and it keeps its own. So would random
-	# numbers kept for the next start, if the disc had any: this Mac makes its own.)
-	rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 --exclude='/var/cache/rc/*' --exclude='/var/lib/seedrng' "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2> "$errs" |
-		while read -r -d $'\r' _ pct _; do
-			pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
-			# (rsync's figure can pass 100% while it finishes: files the live system
-			# wrote as it ran, links and attributes. Held at 99 until it's done.)
-			[ "$pct" -gt 99 ] && pct=99
-			[ "$pct" -gt "$last" ] || continue; last=$pct
-			# The copy's time left, for the graphical installer's "About 8 minutes
-			# remaining": from its own pace so far. (rsync's estimate goes by the moment's
-			# rate, and climbs as the copy nears its end, where the files are small.)
-			if [ "$ui" = answers ] && [ "$pct" -ge 2 ]; then
-				printf 'ETA %d\n' $(( (SECONDS - started) * (100 - pct) / pct ))
-			fi
-			progress $((10 + pct * 70 / 100)) "Copying the system from the disc ($pct%)"
-		done
-	rc=${PIPESTATUS[0]}
-	cat "$errs" >&3
-	# Every file copied, only extended attributes or ACLs not set: carry on (a 98% install
-	# isn't thrown away for them), with the capabilities set again just below.
-	if [ "$rc" = 23 ] && rsync_attrs_only "$errs"; then
-		note "copied; $(grep -c '^rsync:' "$errs") extended attributes or ACLs couldn't be set on the new disk (above)"
-		rc=0
-	fi
+	while :; do
+		# (Its progress, a line rewritten after each \r, read as it comes: through tr it would
+		# wait for 4 KB at a time. Its errors to the log, and kept, to read below. The disc's ready-made
+		# list of services stays behind: this Mac's are a little different, and it keeps its own. So would random
+		# numbers kept for the next start, if the disc had any: this Mac makes its own.)
+		rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 --exclude='/var/cache/rc/*' --exclude='/var/lib/seedrng' "${KERNEL_SKIP[@]}" "$LIVE/" "$T/" 2> "$errs" |
+			while read -r -d $'\r' _ pct _; do
+				pct=${pct%\%}; [[ "$pct" =~ ^[0-9]+$ ]] || continue
+				# (rsync's figure can pass 100% while it finishes: files the live system
+				# wrote as it ran, links and attributes. Held at 99 until it's done.)
+				[ "$pct" -gt 99 ] && pct=99
+				[ "$pct" -gt "$last" ] || continue; last=$pct
+				# The copy's time left, for the graphical installer's "About 8 minutes
+				# remaining": from its own pace so far. (rsync's estimate goes by the moment's
+				# rate, and climbs as the copy nears its end, where the files are small.)
+				if [ "$ui" = answers ] && [ "$pct" -ge 2 ]; then
+					printf 'ETA %d\n' $(( (SECONDS - started) * (100 - pct) / pct ))
+				fi
+				progress $((10 + pct * 70 / 100)) "Copying the system from the disc ($pct%)"
+			done
+		rc=${PIPESTATUS[0]}
+		cat "$errs" >&3
+		# Every file copied, only extended attributes or ACLs not set: carry on (a 98% install
+		# isn't thrown away for them), with the capabilities set again just below.
+		if [ "$rc" = 23 ] && rsync_attrs_only "$errs"; then
+			note "copied; $(grep -c '^rsync:' "$errs") extended attributes or ACLs couldn't be set on the new disk (above)"
+			rc=0
+		fi
+		[ "$rc" != 0 ] || break
+		note "the copy ended with rsync's $rc${again:+, the second time too}"
+		kernel_said
+		# Some files couldn't be read or written (rsync's 23): once more, from the disc and not from memory, and only
+		# what's missing. Never a third time: a system with files missing isn't one.
+		[ "$rc" = 23 ] && [ -z "$again" ] || break
+		note "again, for what is missing"
+		again=1 last=99   # (the progress stays where it is)
+		{ echo 3 > /proc/sys/vm/drop_caches; } 2>/dev/null
+	done
 	rm -f "$errs"
 	[ "$rc" = 0 ] || fail "Copying the system failed."
+	[ -z "$again" ] || note "copied: the second time nothing was missing"
 	set_capabilities
 	# (GLib believes its modules' list only if it isn't older than any of them, and it was copied before them:
 	# else every program loads them all, each time it starts.)
