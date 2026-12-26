@@ -72,6 +72,7 @@ for d in "$SRC"/*.desktop; do
 	p=$(prog "$(key Exec "$d")"); [ -n "$p" ] || continue
 	case $p in                                                       # engines or duplicates of G4 Linux's own apps
 	mpv|mupdf|mupdf-gl|vlc|audacious|galculator|netsurf-gtk3|xarchiver|htop) continue ;;
+	assistant6|qdbusviewer6) continue ;;                             # Qt's tools for programmers: they come with FCEUX, unasked
 	geany) grep -qs '^dev-util/geany' "$WORLD" || continue ;;        # from the App Store; not an old disc's, which nobody chose
 	g4-settings) sub="" ;;                                           # System Settings sits in Applications
 	esac

@@ -10,6 +10,10 @@
 # And each package its packages declare, followed the same way, must be on the disc or have a
 # binary package: Portage on a Mac refuses to install the add-on otherwise. (Frozen-Bubble's
 # Perl modules were in the build root, but had no binary packages.)
+# And a Mac's Portage must take each: one that Gentoo hasn't marked as tested on PowerPC needs a
+# line in our own profile, overlay/profiles/g4linux/powerbook-g4/package.accept_keywords, which every
+# Mac has. (Qt's lines went with the last program on the disc that used it. SuperTux, mGBA and FCEUX
+# were on the shelves, with all their packages, and couldn't be installed on any Mac with 27.)
 # And each of those packages must be the one the release would take: for a package that is
 # installed in the build root, forge/release.sh takes that version's, so a newer one that was
 # only put among the binary packages would never reach the App Store. Nor would one that has
@@ -28,6 +32,7 @@
 #   STORE_PKGDIR=DIR[:DIR...]  binary packages elsewhere than the build root's ($WORK/binpkgs);
 #                      several: the first one's build of a package wins
 #   G4_STORE_CONF=FILE another list than shell/store.conf
+#   G4_KEYWORDS=FILE   other keywords than our profile's
 #   G4_IMAGE_VDB=DIR   the disc's installed-package database ($WORK/image-root/var/db/pkg)
 #   G4_BUILDROOT_VDB=DIR  the build root's (its var/db/pkg); "none": not the release's choice
 #                      (packages that are only being tried, not in the build root yet)
@@ -73,6 +78,10 @@ def dep_cps(dep):
         slot = slot.split("/")[0].rstrip("=*") or None
         out.add((a, slot))
     return out
+
+def needs(e):
+    """all that Portage brings along with a binary package (PDEPEND: after it, as Qt's translations with Qt)"""
+    return " ".join(e.get(k, "") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))
 
 def dep_tree(dep):
     """a dependency string as a list of tokens, ("||", [...]) and ("&&", [...])"""
@@ -123,6 +132,52 @@ def vercmp(a, b):
             return 1 if x > y else -1
     x, y = (len(na), la, sa, ra), (len(nb), lb, sb, rb)
     return (x > y) - (x < y)
+
+# What a Mac's Portage takes: marked as tested on PowerPC ("ppc"), or allowed by our profile, which every Mac has.
+kwfile, allowed = os.environ.get("G4_KEYWORDS") or os.path.join(overlay, "profiles/g4linux/powerbook-g4/package.accept_keywords"), []
+for line in open(kwfile):
+    words = line.split("#")[0].split()
+    if words:
+        op, name = re.match(r"^([<>=~]*)([^:\[]+)", words[0]).groups()
+        cp = VER.sub("", name.rstrip("*")) if op else name
+        allowed.append((cp, op, name[len(cp) + 1:] if op else "", words[1:] or ["~ppc"]))
+def taken(e):
+    """whether a Mac's Portage would take this package, by its keywords"""
+    cp, marks = cp_of_cpv(e["CPV"]), e.get("KEYWORDS", "").split()
+    if "ppc" in marks:
+        return True
+    ver = e["CPV"][len(cp) + 1:]
+    fits = {"": lambda v: True, "=": lambda v: ver.startswith(v[:-1]) if v.endswith("*") else vercmp(ver, v) == 0,
+            "~": lambda v: vercmp(ver.split("-r")[0], v) == 0, "<": lambda v: vercmp(ver, v) < 0, "<=": lambda v: vercmp(ver, v) <= 0,
+            ">": lambda v: vercmp(ver, v) > 0, ">=": lambda v: vercmp(ver, v) >= 0}
+    return any("**" in ks or "~ppc" in ks and "~ppc" in marks for c, op, v, ks in allowed if c == cp and fits[op](v))
+def refused(e):
+    """the packages that come with this one, itself too, that a Mac's Portage wouldn't take: {package: who needs it}"""
+    out, seen = {}, set()
+    def package(cp, slot):
+        """what would be installed for it: nothing, if the disc has it (or if there is none: absent() says that)"""
+        return None if (cp in on_disc if slot is None else (cp, slot) in disc_slots) else pkgs.get(cp) if slot is None else slotted.get((cp, slot))
+    def at_once(tree):
+        return sum(len(t[1]) and at_once(t[1]) if not isinstance(t, str) else
+                   sum(1 for d in dep_cps(t) if (p := package(*d)) and not taken(p)) for t in tree)
+    def follow(e, who):
+        if not taken(e):
+            out.setdefault(e["CPV"], []).append(who)
+        if e["CPV"] not in seen:
+            seen.add(e["CPV"]); walk(dep_tree(needs(e)), cp_of_cpv(e["CPV"]))
+    def walk(tree, who):
+        for t in tree:
+            if isinstance(t, str):
+                for p in filter(None, (package(*d) for d in dep_cps(t))):
+                    follow(p, who)
+            elif t[0] == "&&":
+                walk(t[1], who)
+            else:   # one of them will do: the first that's there and taken
+                there = [[x] for x in t[1] if not absent([x])]
+                if there:
+                    walk(min(there, key=at_once), who)
+    follow(e, "the app itself")
+    return out
 
 # The binary packages: their newest build of each package, and of each of its slots; and all.
 pkgs, slotted, builds = {}, {}, {}
@@ -358,7 +413,7 @@ for atom in atoms:
             continue
         brought[e["CPV"]] = e
         asked.setdefault((cp_of_cpv(e["CPV"]), slot_of(e)), (e, []))[1].append(atom)
-        todo += list(dep_cps(e.get("RDEPEND", "")))
+        todo += list(dep_cps(needs(e)))
     brings[atom] = brought
     have = set(disc_provides)
     for e in brought.values():
@@ -369,16 +424,19 @@ for atom in atoms:
             missing.setdefault(so, []).append(cp_of_cpv(cpv))
     nopkg = {}
     for cpv, e in sorted(brought.items()):
-        for a in sorted(absent(dep_tree(e.get("RDEPEND", "")))):
+        for a in sorted(absent(dep_tree(needs(e)))):
             nopkg.setdefault(a, []).append(cp_of_cpv(cpv))
     for a, who in sorted(nopkg.items()):
         problem([atom], f"{atom}: {a}, which {', '.join(who)} depends on, has no binary package and isn't on the disc")
-    if missing or nopkg:
+    no = refused(pkgs[atom])
+    for cpv, who in sorted(no.items()):
+        problem([atom], f"{atom}: a Mac refuses {cpv}, for {', '.join(sorted(set(who)))}: Gentoo hasn't marked it as tested on PowerPC, and our profile's package.accept_keywords has no line for it")
+    if missing or nopkg or no:
         bad += int(not release or atom not in hidden)
         for so, who in sorted(missing.items()):
             problem([atom], f"{atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
     else:
-        print(f"ok    {atom}: {len(brought)} packages, all they depend on, and every library they need, on the disc or with them")
+        print(f"ok    {atom}: {len(brought)} packages a Mac takes, all they depend on, and every library they need, on the disc or with them")
 dead = 0
 for name, pkg, command in opens:
     if pkg not in brings and pkg not in on_disc:
