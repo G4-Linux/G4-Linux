@@ -566,6 +566,25 @@ Contact *contact_find(const char *uid)
 	return NULL;
 }
 
+/* The same card may be in two address books: only its file tells which one is meant. */
+char *contact_path(const Contact *c) { return g_strconcat(c->book->dir, "/", c->file, NULL); }
+
+Contact *contact_at(const char *path)
+{
+	for (guint i = 0; path && books && i < books->len; i++) {
+		Book *b = books->pdata[i];
+		size_t n = strlen(b->dir);
+		if (strncmp(path, b->dir, n) || path[n] != '/')
+			continue;
+		for (guint k = 0; k < b->cards->len; k++) {
+			Contact *c = b->cards->pdata[k];
+			if (!strcmp(c->file, path + n + 1))
+				return c;
+		}
+	}
+	return NULL;
+}
+
 /* ---- Lists ---- */
 
 static gint by_sort_key(gconstpointer a, gconstpointer b)

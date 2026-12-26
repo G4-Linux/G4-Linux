@@ -26,8 +26,8 @@ static gboolean filling, dark;
 static guint sync_timer;
 static SyncTarget target;
 
-enum { DRAG_UID = 1 };
-static const GtkTargetEntry drag_targets[] = {{(char *)"application/x-g4-contact", GTK_TARGET_SAME_APP, DRAG_UID}};
+enum { DRAG_CARD = 1 };
+static const GtkTargetEntry drag_targets[] = {{(char *)"application/x-g4-contact", GTK_TARGET_SAME_APP, DRAG_CARD}};
 
 gboolean window_is_dark(void)
 {
@@ -62,8 +62,9 @@ static void people_row_drag(GtkWidget *w, GdkDragContext *ctx, GtkSelectionData 
 {
 	(void)ctx; (void)info; (void)time; (void)u;
 	Contact *c = g_object_get_data(G_OBJECT(w), "contact");
-	if (c)
-		gtk_selection_data_set(sel, gtk_selection_data_get_target(sel), 8, (const guchar *)c->uid, (gint)strlen(c->uid));
+	g_autofree char *path = c ? contact_path(c) : NULL;
+	if (path)
+		gtk_selection_data_set(sel, gtk_selection_data_get_target(sel), 8, (const guchar *)path, (gint)strlen(path));
 }
 
 static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u);
@@ -391,7 +392,7 @@ static void act_export(GtkMenuItem *i, gpointer u)
 static void act_add_to(GtkMenuItem *i, gpointer u)
 {
 	(void)u;
-	Contact *g = contact_find(g_object_get_data(G_OBJECT(i), "group"));
+	Contact *g = contact_at(g_object_get_data(G_OBJECT(i), "group"));
 	if (g && menu_contact) {
 		group_add(g, menu_contact);
 		window_sync(FALSE);
@@ -428,7 +429,7 @@ static gboolean person_menu(GtkListBoxRow *row, GdkEvent *e)
 			Contact *g = groups->pdata[k];
 			GtkWidget *gi = gtk_check_menu_item_new_with_label(g->display);
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(gi), group_has(g, c));
-			g_object_set_data_full(G_OBJECT(gi), "group", g_strdup(g->uid), g_free);
+			g_object_set_data_full(G_OBJECT(gi), "group", contact_path(g), g_free);
 			if (!group_has(g, c))
 				g_signal_connect(gi, "activate", G_CALLBACK(act_add_to), NULL);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), gi);
@@ -465,26 +466,19 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	return e->button == 3 && e->type == GDK_BUTTON_PRESS && person_menu(GTK_LIST_BOX_ROW(w), (GdkEvent *)e);
 }
 
-/* Somebody was clicked on while the list was made again (g4rows.h). It's the card's file that's looked for: the same card may be in
- * two address books, and then only that tells them apart. */
+/* Somebody was clicked on while the list was made again (g4rows.h). */
 static char *row_file(GtkWidget *row)
 {
 	Contact *c = g_object_get_data(G_OBJECT(row), "contact");
-	return c ? g_strdup_printf("%s/%s", c->book->dir, c->file) : g_strdup("");
-}
-
-static gboolean is_file(const Contact *c, const char *path)
-{
-	size_t n = strlen(c->book->dir);
-	return !strncmp(path, c->book->dir, n) && path[n] == '/' && !strcmp(path + n + 1, c->file);
+	return c ? contact_path(c) : g_strdup("");
 }
 
 static void on_person_clicked(const char *path, GdkEvent *menu)
 {
+	Contact *who = contact_at(path);
 	GtkListBoxRow *row;
-	for (int i = 0; (row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(people), i)); i++) {
-		Contact *c = g_object_get_data(G_OBJECT(row), "contact");
-		if (!c || !is_file(c, path))
+	for (int i = 0; who && (row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(people), i)); i++) {
+		if (g_object_get_data(G_OBJECT(row), "contact") != who)
 			continue;
 		clicked = search_waits();
 		gtk_list_box_select_row(GTK_LIST_BOX(people), row);
@@ -555,8 +549,8 @@ static void group_drop(GtkWidget *w, GdkDragContext *ctx, int x, int y, GtkSelec
 	int len = gtk_selection_data_get_length(sel);
 	gboolean ok = FALSE;
 	if (g && data && len > 0) {
-		g_autofree char *uid = g_strndup((const char *)data, len);
-		Contact *c = contact_find(uid);
+		g_autofree char *path = g_strndup((const char *)data, len);
+		Contact *c = contact_at(path);
 		if (c && c->book == g->book && book_writable(g->book)) {
 			group_add(g, c);
 			ok = TRUE;
