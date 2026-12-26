@@ -522,10 +522,11 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   | Rage 128 Pro (5046), 16 MB | PowerMac3,3 | 1920x1080 | 20 of 20, letters the same on 72 pages (as in update 14) | kept until a restart |
   | Rage 128 (PCI Graphics), Titanium at 1152x768, Cube, Xserve | none | | | |
 
-  Not tried on any of them: a film above 125 MHz, the screen dark and awake again, a visit to a
-  console, and a PowerBook's sleep. Before it can be the default: each of the three kinds of chip
-  (Rage 128, Rage 128 Pro, Mobility M3) on a real Mac for a week, with the screen dark and awake
-  again, a console, and sleep on a PowerBook. Until then it's its owner's choice.
+  The screen dark and awake again: right on the PowerMac3,3 at 1920x1080, as its owner reported it. Not
+  tried on any of them: a film above 125 MHz, a visit to a console, and a PowerBook's sleep. Before it
+  can be the default: each of the three kinds of chip (Rage 128, Rage 128 Pro, Mobility M3) on a real
+  Mac for a week, with the screen dark and awake again, a console, and sleep on a PowerBook. Until then
+  it's its owner's choice.
 - **Patch 40 (every Radeon before the 9500): the family from the PCI id.** g4-graphics
   learns a Radeon's family from the kernel's "initializing kernel modesetting" line. If
   that line has left the kernel's log, an RV280 got today's Mesa (no driver for it:

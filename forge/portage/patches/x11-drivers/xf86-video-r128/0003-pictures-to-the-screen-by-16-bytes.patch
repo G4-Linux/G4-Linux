@@ -12,9 +12,11 @@ menu or a button is narrower. The driver now has the function EXA asks for such 
 A 7450-class processor on a 60x bus, an upgrade card in an older Mac, traps at each vector store
 to memory that isn't cached. So as X starts, 4 KB go both ways, six times each in turn, to a page
 beyond the screen's, and the quickest turn of each decides: about a millisecond in all, reckoned
-from the PowerBook3,1's speeds. The log says which way was quicker. No card that traps has been
-measured: how long the test takes there, and that it then keeps the old way, is not known from a
-real Mac.
+from the PowerBook3,1's speeds. The log says which way was quicker. On a PowerMac3,3 with an
+upgrade card with two 7448s it was the 16 bytes, by more than two to one (530 ticks against 1168,
+and 534 against 1191 when it was tried again): that card doesn't trap there. One that does still
+hasn't been seen: how long the test takes on it, and that it then keeps the old way, is not known
+from a real Mac.
 
 --- a/src/r128_exa.c
 +++ b/src/r128_exa.c
