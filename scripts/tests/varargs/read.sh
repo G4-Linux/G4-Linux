@@ -14,6 +14,6 @@ F=$(for p in gtk+-3.0 gstreamer-1.0 webkit2gtk-4.1 libsoup-3.0 json-glib-1.0 sql
 left() { comm -13 <(xargs -r realpath -m < /w/read | sort -u) <(find /w/src -name '*.c' -o -name '*.cc' | sort); }
 for s in $(left); do case $s in */xf86-video-r128/*|/w/src/kernel/*|/w/src/scripts/*) ;; *) (cd "$(dirname "$s")" && /k/cc-check -std=gnu11 -D_GNU_SOURCE $F -I. -I.. -I../.. -I/w/src/apps -I/w/src/shell -c "$(basename "$s")") ;; esac; done
 # (the shutdown screen's words are drawn by a tool that has to run while it's built; the kernel's and the X driver's own sources need theirs)
-echo "   $(sort -u /w/read | wc -l) sources read"; { xargs -r realpath -m < /w/failed; left; } | sort -u | sed 's|^/w/src/||' | grep -vE '^(scripts/|splash/|kernel/|overlay/x11-drivers/)' > /w/unread; sed 's/^/   not read to its end: /' /w/unread
+echo "   $(xargs -r realpath -m < /w/read | sort -u | wc -l) sources read"; { xargs -r realpath -m < /w/failed; left; } | sort -u | sed 's|^/w/src/||' | grep -vE '^(scripts/|splash/|kernel/|overlay/x11-drivers/)' > /w/unread; sed 's/^/   not read to its end: /' /w/unread
 grep -hE 'warning:.*\[-Wformat=\]|warning:.*Wformat-extra' /w/said | sort -u | sed 's/^/   the compiler says: /'
 exit 0

@@ -45,5 +45,5 @@ for f in k/faults.c w/faults.cc; do diff <(grep -n '/\* fault' "$H/faults.c" | c
 
 echo "== our programs"
 python3 -I "$H/compare.py" ${ALL:+--all} --base /w/src/ "$T/w/types.txt" "$T/w/calls.json"; r=$?
-[ ! -s "$T/w/unread" ] || { echo "FAILED: $(wc -l < "$T/w/unread") sources aren't read to their end (above)"; grep -m 5 error: "$T/w/said"; r=1; }
+[ ! -s "$T/w/unread" ] || { echo "FAILED: not every source was read to its end (above: $(wc -l < "$T/w/unread"))"; grep -E "^($(sed 's|.*/||' "$T/w/unread" | paste -sd'|')):.*error:" "$T/w/said" | head -5; r=1; }
 exit $r
