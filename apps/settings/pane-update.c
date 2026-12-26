@@ -18,6 +18,7 @@
  * "Automatically" is AUTO_UPDATE= in /etc/g4linux/update.conf (the helper's auto-update
  * task), which /etc/cron.daily/g4-auto-update reads.
  *
+ * How much an update is (programs, megabytes) comes from g4-update --needs, once it's shown.
  * What it last found is kept in ~/.cache/g4linux/software-update ([Check] checked=,
  * state=, says=, notes=): the App Store's Updates reads it too. */
 #define _GNU_SOURCE
@@ -51,10 +52,15 @@ static struct {
 	gboolean restart_needed, filling;
 	gboolean exited, eof;           /* the update: finished, and all it said read */
 	int code;                       /* ...and how it finished */
+	GSubprocess *needs;             /* g4-update --needs, as it works out how much the update is */
+	gboolean asked;                 /* it was asked, for the update offered now */
+	int programs;                   /* what it said: how many programs (0: not known), */
+	gint64 bytes;                   /* ...and what's still to be downloaded (-1: not known) */
 } su;
 
 static void show_state(void);
 static void check_now(void);
+static void forget_how_much(void);
 
 /* ---- What this is ---- */
 
@@ -274,6 +280,7 @@ static void check_now(void)
 		return;
 	}
 	su.state = S_CHECKING;
+	forget_how_much();
 	g_subprocess_communicate_utf8_async(su.proc, NULL, NULL, on_checked, GINT_TO_POINTER(TRUE));
 	show_state();
 }
@@ -287,6 +294,65 @@ static void look_locally(void)
 				   "--status", "--local", NULL);
 	if (su.proc)
 		g_subprocess_communicate_utf8_async(su.proc, NULL, NULL, on_checked, GINT_TO_POINTER(FALSE));
+}
+
+/* ---- How much it is ---- */
+
+/* "14 programs, 60 MB to download.", or "": not known. */
+static char *how_much(void)
+{
+	int n = su.programs;
+	if (n <= 0)
+		return g_strdup("");
+	if (su.bytes < 0)
+		return g_strdup_printf(P_("%d program.", "%d programs.", n), n);
+	if (su.bytes == 0)
+		return g_strdup_printf(P_("%d program, downloaded already.", "%d programs, downloaded already.", n), n);
+	g_autofree char *size = g4_size(su.bytes);
+	return g_strdup_printf(P_("%1$d program, %2$s to download.", "%1$d programs, %2$s to download.", n), n, size);
+}
+
+static void on_needs(GObject *o, GAsyncResult *res, gpointer u)
+{
+	(void)u;
+	GSubprocess *p = G_SUBPROCESS(o);
+	g_autofree char *out = NULL;
+	gboolean ran = g_subprocess_communicate_utf8_finish(p, res, &out, NULL, NULL);
+	if (p != su.needs)
+		return;                 /* (about an update that's no longer the one offered) */
+	g_clear_object(&su.needs);
+	if (!ran || !g_subprocess_get_successful(p) || !out)
+		return;
+	g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
+	for (char **l = lines; *l; l++) {
+		if (g_str_has_prefix(*l, "programs="))
+			su.programs = (int)g_ascii_strtoll(*l + 9, NULL, 10);
+		else if (g_str_has_prefix(*l, "bytes="))
+			su.bytes = g_ascii_strtoll(*l + 6, NULL, 10);
+	}
+	show_state();
+}
+
+/* It's not known at once: the release's list of packages is fetched for it, and this Mac's own is read. So it's asked
+ * only as an update is shown here, once for each, and never by the daily look. */
+static void ask_how_much(void)
+{
+	if (su.asked || live_cd())
+		return;
+	su.asked = TRUE;
+	su.needs = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL, "g4-update",
+				    "--needs", NULL);
+	if (su.needs)
+		g_subprocess_communicate_utf8_async(su.needs, NULL, NULL, on_needs, NULL);
+}
+
+/* Another update may be offered now, or part of it is here already. */
+static void forget_how_much(void)
+{
+	g_clear_object(&su.needs);
+	su.asked = FALSE;
+	su.programs = 0;
+	su.bytes = -1;
 }
 
 /* ---- Updating ---- */
@@ -425,6 +491,8 @@ static void update_finished(void)
 	if (!su.exited || !su.eof)
 		return;
 	int code = su.code;
+	if (code != 126 && code != 127)
+		forget_how_much();
 	g_clear_object(&su.out);
 	g_clear_object(&su.proc);
 	if (code == 0 && !g_strcmp0(su.major_stage, "ready")) {
@@ -665,7 +733,12 @@ static void show_state(void)
 		break;
 	case S_AVAILABLE:
 		title = g_strdup(_("An update is available for your Mac"));
-		detail = g_strdup(su.says && *su.says ? su.says : "");
+		/* (Its line is there from the start, so nothing moves under the pointer once it's known.) */
+		ask_how_much();
+		{
+			g_autofree char *much = how_much();
+			detail = g_strdup_printf("%s\n%s", su.says ? su.says : "", *much ? much : "\302\240");
+		}
 		notes = su.notes_text;
 		button = _("Update Now");
 		break;

@@ -13,6 +13,8 @@
 #   g4-update --status   the same, as a [Status] key file for System Settings, with how
 #                        far a year's release has got (prepared, installing, on trial)
 #   g4-update --status --local   only the latter (no network)
+#   g4-update --needs    what the update offered brings to this Mac: programs= (how many it
+#                        installs) and bytes= (what's still to be downloaded for it)
 #   g4-update --yes      update without asking
 #   g4-update --yes --auto       the daily automatic update: a year's release is not
 #                        prepared by itself, only offered
@@ -147,13 +149,41 @@ status() {
 	return $code
 }
 
+# brings INDEX: programs= (how many packages the update installs here) and bytes= (what it still has to download, with
+# the package settings: not said if their size isn't known). INDEX: the release's list of packages, checked.
+brings() {
+	local out settings
+	out=$(nice -n 10 python3 "$LIBEXEC/g4-update-needs" "$1") && [ -n "$out" ] || return 4
+	printf '%s\n' "$out" | sed -n '/^programs=/p'
+	# (GitHub sends on to where the file is: the last answer's length is the file's. An error has a length too.)
+	settings=$(curl -fsSLI --max-time 60 "$U_REPOS" 2>/dev/null) || settings=""
+	settings=$(printf '%s\n' "$settings" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
+	[ "$settings" -gt 0 ] && printf 'bytes=%s\n' "$(( $(printf '%s\n' "$out" | sed -n 's/^bytes=//p') + settings ))"
+	return 0
+}
+needs() {
+	local dir
+	describe || return $?
+	pending && [ "$U_OFFLINE" != 1 ] || return 1
+	dir="$CACHE/index"; [ "$(id -u)" = 0 ] || dir="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux/update"
+	"$LIBEXEC/g4-index" fetch "$U_BINHOST" "$U_INDEX" "$dir" || return 2
+	brings "$dir/Packages"
+}
+# The same in words, for a terminal: "14 programs, 60 MB to download."
+brings_said() {
+	brings "$1" 2>/dev/null | awk -F= '$1 == "programs" { n = $2 } $1 == "bytes" { b = $2; known = 1 }
+		END { if (n > 0) printf "%d program%s%s.\n", n, n == 1 ? "" : "s",
+			!known ? "" : b == 0 ? ", downloaded already" : b < 1e6 ? sprintf(", %.0f KB to download", b / 1e3) : sprintf(", %.0f MB to download", b / 1e6) }'
+}
+
 yes=0 auto=0 local_only=0 action=update
 for a in "$@"; do
 	case "$a" in
-		-h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h|--help) sed -n '3,/^[^#]/ { /^#/ s/^# \{0,1\}//p }' "$0"; exit 0 ;;
 		--check) action=check ;;
 		--status) action=status ;;
 		--local) local_only=1 ;;
+		--needs) action=needs ;;
 		--index) action=index ;;
 		-y|--yes) yes=1 ;;
 		--auto) auto=1 ;;
@@ -164,6 +194,7 @@ for a in "$@"; do
 done
 case "$action" in
 	status) status "$local_only"; exit $? ;;
+	needs) needs; exit $? ;;
 	check)
 		describe || exit $?
 		case "$(major_stage)" in
@@ -220,14 +251,14 @@ if [ "$U_OFFLINE" = 1 ]; then
 	"$MAJOR" prepare
 	exit $?
 fi
-if [ "$yes" != 1 ]; then
-	read -r -p "Update now? [Y/n] " answer
-	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
-fi
-
 # 1. Its list of packages, checked, and the package settings it was built with, so its
 #    packages match. (Both here before anything is changed.)
 "$LIBEXEC/g4-index" fetch "$U_BINHOST" "$U_INDEX" "$CACHE/index" || fail "not updating."
+if [ "$yes" != 1 ]; then
+	brings_said "$CACHE/index/Packages"
+	read -r -p "Update now? [Y/n] " answer
+	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
+fi
 say "Fetching the package settings..."
 fetch "$U_REPOS" "$CACHE/repos.tar.xz" && fetch "$U_REPOS.sig" "$CACHE/repos.tar.xz.sig" || fail "could not fetch them."
 signed "$CACHE/repos.tar.xz" || fail "they are not signed with G4 Linux's key."
