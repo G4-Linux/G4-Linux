@@ -21,6 +21,7 @@ DEPEND="
 	x11-libs/libX11
 	x11-libs/libXext
 	x11-libs/libXrender
+	x11-libs/libXv
 "
 RDEPEND="${DEPEND}
 	app-shells/bash
@@ -40,7 +41,7 @@ src_configure() {
 src_compile() {
 	xorg-3_src_compile
 	$(tc-getCC) ${CPPFLAGS} ${CFLAGS} ${LDFLAGS} -o "${T}"/rage128-chip \
-		"${FILESDIR}"/rage128-chip.c -lXrender -lXext -lX11 || die
+		"${FILESDIR}"/rage128-chip.c -lXv -lXrender -lXext -lX11 || die
 }
 
 src_install() {

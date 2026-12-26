@@ -1,0 +1,20 @@
+The chip's own film picture (XVideo) at the clock it can do, when the kernel has set the mode.
+
+Above 125 MHz the overlay must run at a half or a quarter of the screen's clock (ECP_DIV). The driver took that clock
+from what it had worked out for a mode of its own. With UseFBDev it sets none, so it was 0, and the overlay ran at the
+whole 148.5 MHz of 1920x1080. Now it's the clock of the mode that the kernel shows.
+
+--- a/src/r128_video.c
++++ b/src/r128_video.c
+@@ -72,6 +72,11 @@
+     unsigned char   *R128MMIO = info->MMIO;
+     int             dot_clock = info->ModeReg.dot_clock_freq;
+ 
++    /* The kernel has set the mode: nothing here has worked its clock out, and at 0 the overlay would run at the full
++     * clock of a large screen, more than it can (125 MHz). Until a mode is known, the slowest. */
++    if (info->FBDev)
++        dot_clock = pScrn->currentMode && pScrn->currentMode->Clock > 0 ? pScrn->currentMode->Clock / 10 : 25000;
++
+     if (dot_clock < 12500)      pPriv->ecp_div = 0;
+     else if (dot_clock < 25000) pPriv->ecp_div = 1;
+     else                        pPriv->ecp_div = 2;

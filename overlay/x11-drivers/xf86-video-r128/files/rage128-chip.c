@@ -23,11 +23,18 @@
  *                        a part of it that isn't on the screen. What a moved window costs
  *                        on fbdev is this, times its size. Not while X is on r128: it keeps
  *                        pictures there
+ *   chip clock           (root) the clock of the screen, and of the chip's own film picture
+ *                        (XVideo), as the chip has them now. The film picture can do 125 MHz:
+ *                        above that it must run at a half or a quarter
+ *   chip film SECONDS    the colours of "show" again, the upper row as a film by XVideo with a
+ *                        bar that moves through it, the lower by the processor. Only if
+ *                        "clock" has said that it's right
  */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/Xrender.h>
 #include <X11/extensions/XShm.h>
+#include <X11/extensions/Xvlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -576,11 +583,94 @@ static int vram(void)
 	return 0;
 }
 
+/* ---- the film picture ---- */
+
+/* Register 8 of the clocks: bits 8 and 9 say by how much the screen's clock is divided for it. */
+static int clocks(void)
+{
+	struct fb_var_screeninfo v;
+	int fb = open("/dev/fb0", O_RDWR), r = open("/sys/class/graphics/fb0/device/resource2", O_RDWR);
+	if (fb < 0 || r < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &v) || !v.pixclock) {
+		perror("chip: the clocks");
+		return 2;
+	}
+	volatile uint8_t *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, r, 0);
+	if (m == MAP_FAILED) {
+		perror("chip: the chip's registers");
+		return 2;
+	}
+	uint8_t was = m[8];                                      /* which clock register is chosen */
+	m[8] = 8;                                                /* (without the bit for writing) */
+	__sync_synchronize();
+	uint32_t e = __builtin_bswap32(*(volatile uint32_t *)(m + 12));
+	__sync_synchronize();
+	m[8] = was;
+	static const int by[4] = {1, 2, 4, 0};
+	int n = by[e >> 8 & 3];
+	double mhz = 1e6 / v.pixclock, film = n ? mhz / n : 0;
+	printf("the screen: %ux%u, %.1f MHz; the film picture: a %s of it, %.1f MHz (register %08x): %s\n", v.xres, v.yres, mhz,
+	       n == 1 ? "whole" : n == 2 ? "half" : n == 4 ? "quarter" : "part nobody knows", film, e, n && film <= 125 ? "right" : "TOO FAST");
+	return !(n && film <= 125);
+}
+
+static int film(int s)
+{
+	static const int c[6][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}, {128, 128, 128}, {255, 160, 0}};
+	unsigned na = 0; XvAdaptorInfo *a = NULL; XvPortID port = 0;
+	if (XvQueryAdaptors(d, root, &na, &a) == Success)
+		for (unsigned i = 0; i < na && !port; i++)
+			for (unsigned k = 0; k < a[i].num_ports && !port; k++)
+				if (a[i].type & XvImageMask && XvGrabPort(d, a[i].base_id + k, CurrentTime) == Success)
+					port = a[i].base_id + k;
+	if (!port) {
+		printf("no film picture here\n");
+		return 2;
+	}
+	W = DisplayWidth(d, DefaultScreen(d)), H = DisplayHeight(d, DefaultScreen(d));
+	w = window(0, 0, W, H, rgb(30, 40, 60));
+	int n = W / 6, fw = 720, fh = 288;
+	XImage *im = image(n, H / 3);
+	for (int i = 0; i < 6; i++) {
+		for (int y = 0; y < H / 3; y++)
+			for (int x = 0; x < n; x++)
+				XPutPixel(im, x, y, rgb(c[i][0], c[i][1], c[i][2]));
+		XPutImage(d, w, gc, im, 0, 0, i * n, H / 2 + 10, n, H / 3);
+	}
+	XvImage *f = XvCreateImage(d, port, 0x32315659 /* YV12 */, NULL, fw, fh);     /* what Videos sends: one light, two colours */
+	if (!f || !(f->data = malloc(f->data_size)))
+		return 2;
+	uint8_t *Y = (uint8_t *)f->data + f->offsets[0], *V = (uint8_t *)f->data + f->offsets[1], *U = (uint8_t *)f->data + f->offsets[2];
+	double end = now() + s; int shown = 0;
+	while (now() < end) {
+		int bar = shown * 4 % (fw - 24);
+		for (int y = 0; y < fh; y++)
+			for (int x = 0; x < fw; x++) {
+				const int *p = c[x * 6 / fw]; int in = x >= bar && x < bar + 24;
+				Y[y * f->pitches[0] + x] = in ? 16 : 16.5 + .257 * p[0] + .504 * p[1] + .098 * p[2];
+				if (!(y & 1) && !(x & 1)) {
+					U[y / 2 * f->pitches[2] + x / 2] = in ? 128 : 128.5 - .148 * p[0] - .291 * p[1] + .439 * p[2];
+					V[y / 2 * f->pitches[1] + x / 2] = in ? 128 : 128.5 + .439 * p[0] - .368 * p[1] - .071 * p[2];
+				}
+			}
+		XvPutImage(d, port, w, gc, f, 0, 0, fw, fh, 0, H / 8, n * 6, H / 3);
+		XSync(d, False);
+		shown++;
+		usleep(20000);
+	}
+	XvStopVideo(d, port, w);
+	XvUngrabPort(d, port, CurrentTime);
+	XSync(d, False);
+	printf("%d pictures of a film shown in %d s\n", shown, s);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *what = argc > 1 ? argv[1] : "";
 	if (!strcmp(what, "vram"))
 		return vram();
+	if (!strcmp(what, "clock"))
+		return clocks();
 	if (!(d = XOpenDisplay(NULL))) {
 		fprintf(stderr, "chip: no X server on %s\n", XDisplayName(NULL));
 		return 2;
@@ -607,6 +697,8 @@ int main(int argc, char **argv)
 		show(argc > 2 ? atoi(argv[2]) : 5);
 		return 0;
 	}
+	if (!strcmp(what, "film"))
+		return film(argc > 2 ? atoi(argv[2]) : 20);
 	if (!strcmp(what, "pointer") && argc > 3) {
 		XWarpPointer(d, None, root, 0, 0, 0, 0, atoi(argv[2]), atoi(argv[3]));
 		XSync(d, False);
@@ -616,6 +708,6 @@ int main(int argc, char **argv)
 		XSync(d, False);
 		return 0;
 	}
-	fprintf(stderr, "chip check | bench [SECONDS [WORDS]] | text [SEED] | show SECONDS | pointer X Y | alive | vram\n");
+	fprintf(stderr, "chip check | bench [SECONDS [WORDS]] | text [SEED] | show SECONDS | film SECONDS | pointer X Y | alive | vram | clock\n");
 	return 2;
 }
