@@ -8,6 +8,7 @@ dev-libs/leancrypto bind-own-functions.conf leancrypto-shared-only.conf
 dev-libs/libunistring bind-own-functions.conf
 net-libs/gnutls bind-own-functions.conf gnutls-replaceable.conf
 dev-libs/libxml2 bind-own-functions.conf
+dev-db/sqlite bind-own-functions.conf
 x11-libs/libX11 bind-own-functions.conf
 sys-apps/dbus bind-own-functions.conf
 net-libs/libsoup bind-own-functions.conf
