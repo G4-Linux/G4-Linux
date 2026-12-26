@@ -1,0 +1,144 @@
+Rows added at the end of a table that has its layout already are repainted together, once (G4 Linux).
+A cell's place in its table is set after its own layout, and a cell that has another place than before is repainted at both.
+A new cell has no place before: it counted as moved from the table's first corner, so each was repainted there and at its
+own place, with its borders worked out both times.
+Now a cell remembers whether its section has given it a place. Rows at the end of a table with new cells only are repainted
+once, all together, with whatever goes over their cells' edges, and with the row before them if their borders are shared (the
+one between the two may be another one now). Every other row goes the old way, and so do rows and cells with a layer of their own (a transform, for
+example), and tables in columns, on paper and in vertical writing.
+WEBKIT_DISABLE_NEW_ROWS_REPAINTED_TOGETHER=1 switches it off.
+
+--- a/Source/WebCore/rendering/RenderTableCell.h
++++ b/Source/WebCore/rendering/RenderTableCell.h
+@@ -66,6 +66,10 @@ public:
+     LayoutUnit minLogicalWidthForColumnSizing();
+     LayoutUnit maxLogicalWidthForColumnSizing();
+ 
++    // Whether its section has given it a place already.
++    bool hasPlace() const { return m_hasPlace; }
++    void setHasPlace() { m_hasPlace = true; }
++
+     void setCellLogicalWidth(LayoutUnit logicalWidthInTableDirection);
+ 
+     RectEdges<LayoutUnit> borderWidths() const override;
+@@ -217,6 +221,7 @@ private:
+     mutable unsigned m_hasEmptyCollapsedStartBorder: 1;
+     mutable unsigned m_hasEmptyCollapsedEndBorder: 1;
+     bool m_isComputingPreferredSize { false };
++    bool m_hasPlace { false };
+     LayoutUnit m_intrinsicPaddingBefore { 0 };
+     LayoutUnit m_intrinsicPaddingAfter { 0 };
+     mutable std::optional<LayoutUnit> m_orthogonalCellContentIntrinsicHeight;
+--- a/Source/WebCore/rendering/RenderTableSection.cpp
++++ b/Source/WebCore/rendering/RenderTableSection.cpp
+@@ -49,6 +49,7 @@
+ #include "RenderView.h"
+ #include "StylePrimitiveNumericTypes+Evaluation.h"
+ #include <limits>
++#include <stdlib.h>
+ #include <ranges>
+ #include <wtf/HashSet.h>
+ #include <wtf/StackStats.h>
+@@ -572,6 +573,35 @@ void RenderTableSection::relayoutCellIfFlexed(RenderTableCell& cell, int rowInde
+         m_grid[rowIndex].baseline = std::max(m_grid[rowIndex].baseline, baseline);
+ }
+ 
++// Rows that were added at the end of a table which already had its layout: their cells haven't had a place yet. WebKit asked for
++// two repaints of each of them, one at the table's first corner, where the cell never was. With 1,400 rows of four cells that is
++// a twelfth of the work of the whole page. Now these rows are repainted together, once.
++// WEBKIT_DISABLE_NEW_ROWS_REPAINTED_TOGETHER=1: each cell by itself, as it was.
++static bool repaintsNewRowsTogether()
++{
++    static const bool together = !getenv("WEBKIT_DISABLE_NEW_ROWS_REPAINTED_TOGETHER");
++    return together;
++}
++
++static size_t firstOfTheNewRowsAtTheEnd(const RenderTableSection& section, size_t numberOfRows)
++{
++    size_t firstNewRow = numberOfRows;
++    for (size_t index = numberOfRows; index--; ) {
++        CheckedPtr row = section.rowRendererAt(index);
++        if (!row)
++            break;
++        CheckedPtr cell = row->firstCell();
++        if (!cell)
++            continue;
++        for (; cell; cell = cell->nextCell()) {
++            if (cell->hasPlace())
++                return firstNewRow;
++        }
++        firstNewRow = index;
++    }
++    return firstNewRow;
++}
++
+ void RenderTableSection::layoutRows()
+ {
+     SetLayoutNeededForbiddenScope layoutForbiddenScope(*this);
+@@ -589,6 +619,12 @@ void RenderTableSection::layoutRows()
+ 
+     LayoutStateMaintainer statePusher(*this, locationOffset(), isTransformed() || writingMode().isBlockFlipped());
+ 
++    bool repaintsMovedCells = !table()->selfNeedsLayout() && !view().frameView().layoutContext().needsFullRepaint();
++    size_t firstNewRow = numberOfRows;
++    if (repaintsMovedCells && repaintsNewRowsTogether() && writingMode().isHorizontal() && !writingMode().isBlockFlipped() && !view().frameView().layoutContext().layoutState()->isPaginated())
++        firstNewRow = firstOfTheNewRowsAtTheEnd(*this, numberOfRows);
++    LayoutRect overflowOfNewCells;
++
+     for (size_t rowIndex = 0; rowIndex < numberOfRows; rowIndex++) {
+         // Set the row's x/y position and width/height.
+         if (RenderTableRow* rowRenderer = m_grid[rowIndex].rowRenderer) {
+@@ -661,6 +697,17 @@ void RenderTableSection::layoutRows()
+             if (childOffset.width() || childOffset.height()) {
+                 view().frameView().layoutContext().addLayoutDelta(childOffset);
+ 
++                if (cell->rowIndex() >= firstNewRow && !cell->hasLayer() && !cell->row()->hasLayer()) {
++                    LayoutUnit outline { cell->style().usedOutlineSize() };
++                    if (outline || cell->hasVisualOverflow()) {
++                        auto overflow = cell->visualOverflowRect();
++                        overflow.moveBy(cell->location());
++                        overflow.inflate(outline);
++                        overflowOfNewCells.unite(overflow);
++                    }
++                    continue;
++                }
++
+                 // If the child moved, we have to repaint it as well as any floating/positioned
+                 // descendants.  An exception is if we need a layout.  In this case, we know we're going to
+                 // repaint ourselves (and the child) anyway.
+@@ -686,6 +733,27 @@ void RenderTableSection::layoutRows()
+     updateLayerTransform();
+ 
+     computeOverflowFromCells(numberOfRows, numberOfEffectiveColumns);
++
++    if (firstNewRow < numberOfRows) {
++        LayoutUnit top = firstNewRow ? m_rowPos[firstNewRow] : 0_lu;
++        if (table()->collapseBorders()) {
++            // From the row before them on, since the border between the two may be another one now. Before the section's first row
++            // there may be another section, and half of the border between them lies there.
++            if (firstNewRow)
++                top = firstNewRow > 1 ? m_rowPos[firstNewRow - 1] : 0_lu;
++            else {
++                for (size_t index = 0; index < numberOfRows && !top; ++index) {
++                    CheckedPtr row = rowRendererAt(index);
++                    for (CheckedPtr cell = row ? row->firstCell() : nullptr; cell; cell = cell->nextCell())
++                        top = std::min(top, -(cell->borderBefore() + 1_lu));
++                }
++            }
++        }
++        LayoutRect newRows(0_lu, top, width(), height() - top);
++        newRows.inflate(std::max({ 0_lu, outerBorderStart(), outerBorderEnd(), outerBorderBefore(), outerBorderAfter() }));
++        newRows.unite(overflowOfNewCells);
++        repaintRectangle(newRows, false);
++    }
+ }
+ 
+ bool RenderTableSection::hasOverflowingCell() const
+@@ -1685,6 +1753,7 @@ void RenderTableSection::setLogicalPositionForCell(RenderTableCell* cell, unsign
+         cellLocation = cellLocation.transposedPoint();
+     cell->setLogicalLocation(cellLocation);
+     view().frameView().layoutContext().addLayoutDelta(oldCellLocation - cell->location());
++    cell->setHasPlace();
+ }
+ 
+ } // namespace WebCore
