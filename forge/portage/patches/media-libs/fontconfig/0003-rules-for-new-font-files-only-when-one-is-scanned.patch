@@ -1,0 +1,206 @@
+G4 Linux: a program that starts doesn't make rules for scanning font files (fontconfig 2.18.4)
+
+Since 2.18, an alias for one of the generic families (sans-serif, serif, monospace and so on) also makes
+three rules for each family it names, which tell a font file that's scanned to which generic family
+it belongs. With G4 Linux's rules those are 930 of 1,281, 5 of the 23 million instructions that a
+program's first question for a font takes, and memory in every program that shows text. But files are
+scanned only when fonts have been added.
+
+Now an alias leaves one entry in their place, 26 altogether, and the rules are made from them when the
+first file is scanned: the same rules, in the same order. A lock of its own keeps threads that scan at the same time
+apart; the one for the current configuration may be held already, while its fonts are looked through.
+
+--- a/src/fccfg.c
++++ b/src/fccfg.c
+@@ -2031,6 +2031,8 @@
+     if (!config)
+ 	return FcFalse;
+ 
++    if (kind == FcMatchScan)
++	FcConfigMakeScanRules (config);
+     s = config->subst[kind];
+     if (kind == FcMatchPattern) {
+ 	strs = FcConfigGetDefaultLangs (config);
+@@ -2141,6 +2143,7 @@
+ 	    for (; r; r = r->next) {
+ 		switch (r->type) {
+ 		case FcRuleUnknown:
++		case FcRuleAlias:
+ 		    /* shouldn't be reached */
+ 		    break;
+ 		case FcRuleTest:
+--- a/src/fcint.h
++++ b/src/fcint.h
+@@ -377,7 +377,8 @@
+ typedef enum _FcRuleType {
+     FcRuleUnknown,
+     FcRuleTest,
+-    FcRuleEdit
++    FcRuleEdit,
++    FcRuleAlias /* a FcRuleAliasScan: rules for FcMatchScan that aren't made yet */
+ } FcRuleType;
+ 
+ typedef struct _FcRule {
+@@ -389,6 +390,15 @@
+     } u;
+ } FcRule;
+ 
++/* What an alias of a generic family says about a font file that's scanned. It points into the
++ * alias' own rule, which is in the same rule set. */
++typedef struct _FcRuleAliasScan {
++    FcRule         rule;
++    const FcExpr  *families;
++    const FcChar8 *generic;
++    FcValueBinding binding;
++} FcRuleAliasScan;
++
+ typedef struct _FcRuleSet {
+     FcRef      ref;
+     FcChar8   *name;
+@@ -591,6 +601,7 @@
+      */
+     FcPtrList *subst[FcMatchKindEnd];
+     int        maxObjects; /* maximum number of tests in all substs */
++    FcBool     scanAliases; /* there are FcRuleAlias in subst[FcMatchScan] */
+     /*
+      * List of patterns used to control font file selection
+      */
+@@ -1296,6 +1307,9 @@
+ void
+ FcRuleDestroy (FcRule *rule);
+ 
++FcPrivate void
++FcConfigMakeScanRules (FcConfig *config);
++
+ /* fclang.c */
+ typedef struct {
+     const FcChar8   lang[16];
+--- a/src/fcxml.c
++++ b/src/fcxml.c
+@@ -2106,26 +2106,90 @@
+     }
+ }
+ 
++/* These rules are only for a font file that's scanned, which hardly any program does: they are
++ * made when it comes to that. Until then one entry stands in their place. */
+ static void
+ FcParseAliasForGenericFamily (FcConfigParse *parse,
+                               const FcExpr  *test,
+                               const FcExpr  *edit,
+-                              FcOp           op,
+                               FcValueBinding binding)
+ {
+     const FcConstant *c;
++    FcRuleAliasScan  *a;
+ 
+     if (!test || test->op != FcOpString || !edit)
+ 	return;
+     c = FcNameGetConstantFor (test->u.sval, FC_GENERIC_FAMILY);
+     if (!c)
+ 	return;
+-    _FcParseAliasForGenericFamilyWalk (parse, edit, test->u.sval, op, binding);
++    a = (FcRuleAliasScan *)malloc (sizeof (FcRuleAliasScan));
++    if (!a)
++	return;
++    a->rule.next = NULL;
++    a->rule.type = FcRuleAlias;
++    a->families = edit;
++    a->generic = test->u.sval;
++    a->binding = binding;
++    if (FcRuleSetAdd (parse->ruleset, &a->rule, FcMatchScan) == -1)
++	free (a);
++    else
++	parse->config->scanAliases = FcTrue;
++}
++
++static FcMutex scan_rules_mutex = FC_MUTEX_IMPL_INIT;
++
++static void
++FcScanRuleDestroy (void *data)
++{
++    FcRuleDestroy ((FcRule *)data);
++}
++
++/* Before the rules for FcMatchScan are gone through. (Not under the lock of the current
++ * configuration: that may be held while its fonts are scanned.) */
++void
++FcConfigMakeScanRules (FcConfig *config)
++{
++    FcPtrListIter sets, iter, at;
++
++    FcMutexLock (&scan_rules_mutex);
++    if (config->scanAliases) {
++	FcPtrListIterInit (config->subst[FcMatchScan], &sets);
++	for (; FcPtrListIterIsValid (config->subst[FcMatchScan], &sets); FcPtrListIterNext (config->subst[FcMatchScan], &sets)) {
++	    FcRuleSet    *rs = (FcRuleSet *)FcPtrListIterGetValue (config->subst[FcMatchScan], &sets);
++	    FcPtrList    *old = rs->subst[FcMatchScan], *made = FcPtrListCreate (FcScanRuleDestroy);
++	    FcConfigParse parse;
++
++	    if (!made)
++		continue;
++	    memset (&parse, 0, sizeof (parse));
++	    parse.config = config;
++	    parse.ruleset = rs;
++	    rs->subst[FcMatchScan] = made;
++	    FcPtrListIterInit (old, &iter);
++	    while (FcPtrListIterIsValid (old, &iter)) {
++		FcRule *r = (FcRule *)FcPtrListIterGetValue (old, &iter);
++
++		FcPtrListIterRemove (old, &iter); /* (the entry, not the rule) */
++		if (r->type == FcRuleAlias) {
++		    FcRuleAliasScan *a = (FcRuleAliasScan *)r;
++
++		    _FcParseAliasForGenericFamilyWalk (&parse, a->families, a->generic, FcOpAppend, a->binding);
++		    FcRuleDestroy (r);
++		} else {
++		    FcPtrListIterInitAtLast (made, &at);
++		    if (!FcPtrListIterAdd (made, &at, r))
++			FcRuleDestroy (r);
++		}
++	    }
++	    FcPtrListDestroy (old);
++	}
++	config->scanAliases = FcFalse;
++    }
++    FcMutexUnlock (&scan_rules_mutex);
+ }
+ 
+ static void
+ FcParseAliasAddEdit (FcConfigParse *parse,
+-                     FcExpr        *texpr,
+                      FcExpr        *eexpr,
+                      FcOp           op,
+                      FcValueBinding binding,
+@@ -2144,7 +2208,6 @@
+ 	return;
+     }
+     *tail_for_pat = (*tail_for_pat)->next;
+-    FcParseAliasForGenericFamily (parse, texpr, eexpr, op, binding);
+ }
+ 
+ static void
+@@ -2243,11 +2306,11 @@
+ 	}
+     }
+     if (prefer)
+-	FcParseAliasAddEdit (parse, family, prefer, FcOpPrepend, binding, &r);
++	FcParseAliasAddEdit (parse, prefer, FcOpPrepend, binding, &r);
+     if (accept)
+-	FcParseAliasAddEdit (parse, family, accept, FcOpAppend, binding, &r);
++	FcParseAliasAddEdit (parse, accept, FcOpAppend, binding, &r);
+     if (def)
+-	FcParseAliasAddEdit (parse, family, def, FcOpAppendLast, binding, &r);
++	FcParseAliasAddEdit (parse, def, FcOpAppendLast, binding, &r);
+ 
+     if ((n = FcRuleSetAdd (parse->ruleset, rule, FcMatchPattern)) == -1) {
+ 	FcRuleDestroy (rule);
+@@ -2255,6 +2318,9 @@
+     } else if (parse->config->maxObjects < n) {
+ 	parse->config->maxObjects = n;
+     }
++    for (r = rule; r; r = r->next)
++	if (r->type == FcRuleEdit)
++	    FcParseAliasForGenericFamily (parse, family, r->u.edit->expr, binding);
+ }
+ 
+ static void
