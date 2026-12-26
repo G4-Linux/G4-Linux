@@ -109,6 +109,7 @@ typedef struct Job {
 	char *undo_name;                /* "Move of “X”" */
 	gboolean redo;
 	GList *no_trash;                /* items whose disk has no Trash */
+	GHashTable *asked;              /* OP_DELETE, OP_EMPTY_TRASH: GFile -> Asked, what the person said yes to (NULL: not asked) */
 	GtkWidget *row, *label, *sub, *bar;
 	gint64 started;
 	GThread *thread;
@@ -1910,6 +1911,86 @@ gboolean still_item(GFile *f, const Which *w)
 	       (!w->sized || (n.size == w->size && n.changed == w->changed));
 }
 
+/* ---- What a question about deleting was about ---- */
+
+/* An item as it was when the question came up. By the answer another may be at its place: a disk of the same name was
+ * put in, or in the Trash it was put back, and another of its name thrown away. */
+typedef struct {
+	Which which;
+	guint64 dev;
+	char *trashed;          /* in the Trash: when it went there, and from where */
+} Asked;
+
+static void asked_free(gpointer p)
+{
+	g_free(((Asked *)p)->trashed);
+	g_free(p);
+}
+
+static GHashTable *asked_table(void) { return g_hash_table_new_full(g_file_hash, (GEqualFunc)g_file_equal, g_object_unref, asked_free); }
+
+/* What is in the Trash now. SHOWN: how many of them its window shows ("._" companions are part of theirs). */
+static GHashTable *trash_now(GCancellable *cancel, guint *shown, GError **err)
+{
+	GHashTable *t = asked_table();
+	GFile *trash = g_file_new_for_uri("trash:///"), *child;
+	GFileEnumerator *en = g_file_enumerate_children(trash, "standard::name,standard::display-name,trash::deletion-date,trash::orig-path",
+							G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancel, err);
+	GFileInfo *i;
+	while (en && g_file_enumerator_iterate(en, &i, &child, cancel, err) && i)
+		if (g_file_has_parent(child, trash)) {
+			Asked *a = g_new0(Asked, 1);
+			char *when = g_file_info_get_attribute_as_string(i, "trash::deletion-date"), *from = g_file_info_get_attribute_as_string(i, "trash::orig-path");
+			a->trashed = g_strdup_printf("%s %s", when ? when : "", from ? from : "");
+			g_free(when);
+			g_free(from);
+			if (shown && !name_is_appledouble(g_file_info_get_display_name(i)))
+				++*shown;
+			g_hash_table_insert(t, g_object_ref(child), a);
+		}
+	g_clear_object(&en);
+	g_object_unref(trash);
+	return t;
+}
+
+static GHashTable *asked_items(GList *files)
+{
+	GHashTable *t = asked_table(), *trash = NULL;
+	for (GList *l = files; l; l = l->next) {
+		Asked *a = g_new0(Asked, 1);
+		const char *p = disk_path(l->data);
+		struct stat st;
+		if (file_is_trash(l->data)) {
+			if (!trash)
+				trash = trash_now(NULL, NULL, NULL);
+			const Asked *is = g_hash_table_lookup(trash, l->data);
+			a->trashed = is ? g_strdup(is->trashed) : NULL;
+		} else if (p && !lstat(p, &st)) {
+			a->dev = st.st_dev;
+			a->which = which_item(l->data);
+		}
+		g_hash_table_replace(t, g_object_ref(l->data), a);
+	}
+	g_clear_pointer(&trash, g_hash_table_unref);
+	return t;
+}
+
+/* F isn't what was asked about: something else is at its place. (Nothing there: FALSE, it's said that it couldn't be deleted.) TRASH: what is
+ * in the Trash now, read when it's first needed. */
+static gboolean another_now(Job *j, GFile *f, GHashTable **trash)
+{
+	const Asked *a = j->asked ? g_hash_table_lookup(j->asked, f) : NULL;
+	struct stat st;
+	if (a && a->trashed) {
+		if (!*trash)
+			*trash = trash_now(j->cancel, NULL, NULL);
+		const Asked *is = g_hash_table_lookup(*trash, f);
+		return is && strcmp(is->trashed, a->trashed);
+	}
+	const char *p = a && a->which.known ? disk_path(f) : NULL;     /* (a server's items have no number: by their names, as ever) */
+	return p && !lstat(p, &st) && ((guint64)st.st_dev != a->dev || !still_item(f, &a->which));
+}
+
 static void job_step(Job *j, StepKind kind, GFile *a, GFile *b, guint64 ino)
 {
 	j->steps = g_list_prepend(j->steps, step_new(kind, a, b, ino));
@@ -2646,21 +2727,30 @@ static gpointer job_thread(gpointer p)
 		}
 		break;
 	}
-	case OP_DELETE:
+	case OP_DELETE: {
 		j->counting = TRUE;
 		for (GList *l = j->sources; l; l = l->next)
 			count_tree(j, l->data);
 		j->total_bytes = 0;
 		j->counting = FALSE;
 		set_what(j, n == 1 ? _("Deleting") : P_("Deleting %d item", "Deleting %d items", n), n);
+		GHashTable *trash = NULL;
 		for (GList *l = j->sources; l; l = l->next) {
+			if (another_now(j, l->data, &trash)) {
+				char *name = item_name(l->data);
+				add_error(j, _("“%s” was left where it is, because it isn’t the same item any more."), name);
+				g_free(name);
+				continue;
+			}
 			GFile *ad = appledouble_of(l->data);
 			delete_tree(j, l->data);
 			if (ad && !g_file_query_exists(l->data, NULL))
 				g_file_delete(ad, NULL, NULL);
 			g_clear_object(&ad);
 		}
+		g_clear_pointer(&trash, g_hash_table_unref);
 		break;
+	}
 	case OP_STEPS:
 		j->total_items = g_list_length(j->todo);
 		set_what(j, j->redo ? _("Redoing %s") : _("Undoing %s"), j->undo_name);
@@ -2668,17 +2758,20 @@ static gpointer job_thread(gpointer p)
 			run_step(j, l->data);
 		break;
 	case OP_EMPTY_TRASH: {
-		/* Only ever the items in trash:///; the trash backend erases folders whole. */
-		GFile *trash = g_file_new_for_uri("trash:///");
+		/* Only ever the items in trash:///; the trash backend erases folders whole. And only those the question was about: what came
+		 * since, or is in the Trash of a disk plugged in since, stays. */
 		GPtrArray *items = g_ptr_array_new_with_free_func(g_object_unref);
 		GError *err = NULL;
-		GFileEnumerator *en = g_file_enumerate_children(trash, "standard::name", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, j->cancel, &err);
-		GFileInfo *ci;
-		GFile *child;
-		while (en && g_file_enumerator_iterate(en, &ci, &child, j->cancel, &err) && ci)
-			if (g_file_has_parent(child, trash))
+		GHashTable *now = trash_now(j->cancel, NULL, &err);
+		GHashTableIter each;
+		gpointer child, is;
+		g_hash_table_iter_init(&each, now);
+		while (g_hash_table_iter_next(&each, &child, &is)) {
+			const Asked *a = j->asked ? g_hash_table_lookup(j->asked, child) : is;
+			if (a && !g_strcmp0(a->trashed, ((Asked *)is)->trashed))
 				g_ptr_array_add(items, g_object_ref(child));
-		g_clear_object(&en);
+		}
+		g_hash_table_unref(now);
 		if (err && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
 			add_error(j, _("The Trash couldn’t be read: %s"), err->message);
 		g_clear_error(&err);
@@ -2701,7 +2794,6 @@ static gpointer job_thread(gpointer p)
 			g_mutex_unlock(&j->lock);
 		}
 		g_ptr_array_unref(items);
-		g_object_unref(trash);
 		break;
 	}
 	}
@@ -2993,6 +3085,7 @@ static gboolean job_finished(gpointer p)
 	g_list_free_full(j->created, g_object_unref);
 	g_list_free_full(j->sources, g_object_unref);
 	g_list_free_full(j->no_trash, g_object_unref);
+	g_clear_pointer(&j->asked, g_hash_table_unref);
 	g_strfreev(j->mounts);
 	for (guint i = 0; j->disks && i < j->disks->len; i++) {
 		DiskFd *d = &g_array_index(j->disks, DiskFd, i);
@@ -3060,10 +3153,13 @@ void ops_run_steps(GtkWindow *parent, GList *steps, const char *name, gboolean r
 	job_start(j, parent);
 }
 
-void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest)
+/* ASKED (taken): what a question before it was about, for OP_DELETE and OP_EMPTY_TRASH; else NULL. */
+static void run_asked(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest, GHashTable *asked)
 {
-	if (kind != OP_EMPTY_TRASH && !sources)
+	if (kind != OP_EMPTY_TRASH && !sources) {
+		g_clear_pointer(&asked, g_hash_table_unref);
 		return;
+	}
 	if ((kind == OP_COPY || kind == OP_MOVE) && (!dest || file_is_trash(dest))) {
 		if (dest && file_is_trash(dest))
 			kind = OP_TRASH;
@@ -3088,11 +3184,18 @@ void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest)
 			j->sources = g_list_append(j->sources, g_object_ref(l->data));
 	}
 	if (kind != OP_EMPTY_TRASH && !j->sources) {
+		g_clear_pointer(&asked, g_hash_table_unref);
 		g_free(j);
 		return;
 	}
 	j->dest = dest ? g_object_ref(dest) : NULL;
+	j->asked = asked;
 	job_start(j, parent);
+}
+
+void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest)
+{
+	run_asked(parent, kind, sources, dest, NULL);
 }
 
 /* For tests (g4-files --op, main.c): what to answer when a name is taken. */
@@ -3269,37 +3372,32 @@ void ops_new_folder(Win *w)
 	}
 }
 
-static void on_empty_response(GtkDialog *d, int resp, gpointer p)
+static void on_empty_response(GtkDialog *d, int resp, gpointer asked)
 {
-	(void)p;
-	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(d));
-	gtk_widget_destroy(GTK_WIDGET(d));
 	if (resp == GTK_RESPONSE_ACCEPT)
-		ops_run(parent, OP_EMPTY_TRASH, NULL, NULL);
+		run_asked(gtk_window_get_transient_for(GTK_WINDOW(d)), OP_EMPTY_TRASH, NULL, NULL, g_hash_table_ref(asked));
+	gtk_widget_destroy(GTK_WIDGET(d));
 }
 
 void ops_empty_trash(GtkWindow *parent)
 {
-	GFile *trash = g_file_new_for_uri("trash:///");
-	GFileInfo *i = g_file_query_info(trash, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT, 0, NULL, NULL);
-	guint32 n = i ? g_file_info_get_attribute_uint32(i, G_FILE_ATTRIBUTE_TRASH_ITEM_COUNT) : 1;
-	g_clear_object(&i);
+	guint shown = 0;
+	GError *err = NULL;
+	GHashTable *asked = trash_now(NULL, &shown, &err);
+	guint n = shown ? shown : g_hash_table_size(asked);
 	if (!n) {
-		g_object_unref(trash);
+		if (err) {
+			char *why = g_strdup_printf(_("The Trash couldn’t be read: %s"), err->message);
+			show_error(parent, _("The Trash couldn’t be emptied completely."), why);
+			g_free(why);
+		}
+		g_clear_error(&err);
+		g_hash_table_unref(asked);
 		return;
 	}
-	/* The items as the Trash shows them: "._" companions are part of theirs. */
-	GFileEnumerator *en = g_file_enumerate_children(trash, "standard::display-name", 0, NULL, NULL);
-	guint32 shown = 0;
-	GFileInfo *ci;
-	while (en && g_file_enumerator_iterate(en, &ci, NULL, NULL, NULL) && ci)
-		shown += !name_is_appledouble(g_file_info_get_display_name(ci));
-	if (en && shown)
-		n = shown;
-	g_clear_object(&en);
-	g_object_unref(trash);
+	g_clear_error(&err);
 	if (!prefs.warn_trash) {    /* (Preferences > Advanced: no warning) */
-		ops_run(parent, OP_EMPTY_TRASH, NULL, NULL);
+		run_asked(parent, OP_EMPTY_TRASH, NULL, NULL, asked);
 		return;
 	}
 	GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
@@ -3311,19 +3409,23 @@ void ops_empty_trash(GtkWindow *parent)
 	GtkWidget *b = gtk_dialog_add_button(GTK_DIALOG(d), _("Empty Trash"), GTK_RESPONSE_ACCEPT);
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "destructive-action");
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
-	g_signal_connect(d, "response", G_CALLBACK(on_empty_response), NULL);
+	g_signal_connect_data(d, "response", G_CALLBACK(on_empty_response), asked, (GClosureNotify)(void *)g_hash_table_unref, 0);
 	gtk_widget_show(d);
 }
 
 /* Delete Immediately: asked every time, for there is no way back. NO_TRASH: Move to Trash
  * was wanted, on a disk or server that has none. */
-static void on_delete_response(GtkDialog *d, int resp, gpointer p)
+static void on_delete_response(GtkDialog *d, int resp, gpointer files)
 {
-	GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(d));
-	gtk_widget_destroy(GTK_WIDGET(d));
 	if (resp == GTK_RESPONSE_ACCEPT)
-		ops_run(parent, OP_DELETE, p, NULL);
-	g_list_free_full(p, g_object_unref);
+		run_asked(gtk_window_get_transient_for(GTK_WINDOW(d)), OP_DELETE, files, NULL, g_hash_table_ref(g_object_get_data(G_OBJECT(d), "asked")));
+	gtk_widget_destroy(GTK_WIDGET(d));
+}
+
+static void files_free(gpointer files, GClosure *c)
+{
+	(void)c;
+	g_list_free_full(files, g_object_unref);
 }
 
 void ops_delete_ask(GtkWindow *parent, GList *files, gboolean no_trash)
@@ -3351,7 +3453,8 @@ void ops_delete_ask(GtkWindow *parent, GList *files, gboolean no_trash)
 	gtk_style_context_add_class(gtk_widget_get_style_context(b), "destructive-action");
 	message_ready(d, GTK_RESPONSE_CANCEL);
 	GList *own = g_list_copy_deep(files, (GCopyFunc)(void *)g_object_ref, NULL);
-	g_signal_connect(d, "response", G_CALLBACK(on_delete_response), own);
+	g_object_set_data_full(G_OBJECT(d), "asked", asked_items(files), (GDestroyNotify)g_hash_table_unref);
+	g_signal_connect_data(d, "response", G_CALLBACK(on_delete_response), own, files_free, 0);
 	gtk_widget_show(d);
 	g_free(ask);
 	g_free(name);

@@ -42,6 +42,12 @@ gboolean card_editing(void)
 	return editing && cur;
 }
 
+gboolean card_has_keys(void)
+{
+	GtkWidget *focus = main_window ? gtk_window_get_focus(GTK_WINDOW(main_window)) : NULL;
+	return card_editing() && focus && gtk_widget_is_ancestor(focus, root);
+}
+
 /* Undo, while the note's being typed: FALSE if it isn't. */
 gboolean card_undo_note(gboolean redo)
 {
@@ -131,6 +137,8 @@ static gboolean draw_avatar(GtkWidget *w, cairo_t *cr, gpointer u)
 static void choose_picture(GtkMenuItem *i, gpointer u)
 {
 	(void)i; (void)u;
+	if (!cur)
+		return;
 	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Choose a Picture"), GTK_WINDOW(main_window),
 							       GTK_FILE_CHOOSER_ACTION_OPEN, _("Choose"), _("Cancel"));
 	GtkFileFilter *f = gtk_file_filter_new();
@@ -166,6 +174,8 @@ static gboolean on_avatar(GtkWidget *w, GdkEventButton *e, gpointer u)
 	(void)u;
 	if (!editing || e->type != GDK_BUTTON_PRESS)
 		return FALSE;
+	if (!card_has_keys())
+		gtk_entry_grab_focus_without_selecting(GTK_ENTRY(cur->company ? e_org : e_first));     /* (a search that takes effect meanwhile leaves this card open) */
 	GtkWidget *m = gtk_menu_new();
 	GtkWidget *a = gtk_menu_item_new_with_label(_("Choose a Picture…"));
 	g_signal_connect(a, "activate", G_CALLBACK(choose_picture), NULL);
@@ -831,12 +841,14 @@ void card_edit(gboolean on)
 static void on_edit(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
+	window_search_now();
 	card_edit(!editing);
 }
 
 static void on_share(GtkButton *b, gpointer u)
 {
 	(void)b; (void)u;
+	window_search_now();
 	if (!cur)
 		return;
 	GtkFileChooserNative *fc = gtk_file_chooser_native_new(_("Export vCard"), GTK_WINDOW(main_window), GTK_FILE_CHOOSER_ACTION_SAVE,

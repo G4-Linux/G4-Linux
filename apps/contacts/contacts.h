@@ -161,6 +161,7 @@ extern GtkWidget *main_window;
 void window_new(void);
 void window_refresh(void);              /* the list again (and the card) */
 void window_show(Contact *c);           /* select a card */
+void window_search_now(void);           /* what was typed last is searched for: before anything's done to the card that's shown */
 void window_forget(Contact *c, Book *b);        /* it's going away (one or the other) */
 void window_status(const char *msg, gboolean error);
 void window_sync(gboolean force);
@@ -178,6 +179,7 @@ GtkWidget *card_new(void);
 void card_show(Contact *c);             /* NULL: none */
 void card_edit(gboolean on);            /* Edit, or Done */
 gboolean card_editing(void);
+gboolean card_has_keys(void);           /* it's being changed, and the keyboard's in it */
 gboolean card_undo_note(gboolean redo);
 void card_merge(Contact *c, Contact *now);      /* c has been changed elsewhere, to now */
 Contact *card_contact(void);

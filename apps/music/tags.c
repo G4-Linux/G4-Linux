@@ -134,7 +134,8 @@ gboolean tags_write_one(TagEdit *e, GError **err)
 	g_autoptr(GFile) from = g_file_new_for_path(e->path), to = g_file_new_for_path(copy);
 	/* (TagLib doesn't say when a write fell short: there was room, and it reads back) */
 	goffset more = 262144 + (e->art ? (goffset)g_bytes_get_size(e->art) : 0);
-	if (!g_file_copy(from, to, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, err) || !g4_save_room(copy, more, err) ||
+	/* (with today's date, not the song's: a scan of the library takes an old copy for one left behind, and deletes it) */
+	if (!g_file_copy(from, to, G_FILE_COPY_OVERWRITE | G_FILE_COPY_TARGET_DEFAULT_MODIFIED_TIME, NULL, NULL, NULL, err) || !g4_save_room(copy, more, err) ||
 	    !change(copy, e, err) || !g4_save_room(copy, 65536, err) ||
 	    (!reads_back(copy, e->path, e) && !fail(err, "The change couldn't be written."))) {
 		g4_save_abandon(copy);

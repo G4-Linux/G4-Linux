@@ -45,6 +45,11 @@ typedef struct {
 	guint tick;
 	GQueue reading;                 /* paths whose waveform is to be read */
 	gboolean decoding, trimming, quit_after, filling;
+	char *searched;                 /* the search field's words the list was last made with */
+	gboolean clicked;               /* in the list, since the field's last letter, */
+	gint64 clicked_at;              /* ... and when */
+	guint search_source;
+	gboolean unfound;               /* the one shown plays on, though the search didn't find it */
 } Win;
 
 static Win w;
@@ -52,6 +57,7 @@ static Win w;
 static void fill_list(const char *select);
 static void show_memo(Memo *m);
 static void update_controls(void);
+static void search_now(void);
 
 /* ---- Small things ---- */
 
@@ -465,12 +471,19 @@ static void row_fill(GtkWidget *row, Memo *m)
 static gboolean list_filter(GtkListBoxRow *row, gpointer u)
 {
 	(void)u;
-	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
+	const char *q = w.searched ? w.searched : "";
 	if (!*q)
 		return TRUE;
 	Memo *m = g_object_get_data(G_OBJECT(row), "memo");
 	g_autofree char *a = g_utf8_casefold(m->name, -1), *b = g_utf8_casefold(q, -1);
 	return strstr(a, b) != NULL;
+}
+
+/* Is the recording at I in the list as it's shown? */
+static gboolean row_found(guint i)
+{
+	GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.list), (int)i);
+	return row && gtk_widget_get_child_visible(GTK_WIDGET(row));
 }
 
 static void fill_list(const char *select)
@@ -588,6 +601,7 @@ static void seek_to(double s)
 
 static void cmd_play(void)
 {
+	search_now();
 	if (!w.cur || w.mode == M_RECORD || !w.player)
 		return;
 	if (player_playing(w.player)) {
@@ -612,6 +626,7 @@ static void show_memo(Memo *m)
 	if (w.player)
 		player_close(w.player);
 	w.cur = m;
+	w.unfound = FALSE;
 	w.pos = 0;
 	if (w.mode == M_TRIM)
 		w.mode = M_IDLE;
@@ -733,7 +748,8 @@ static void cmd_pause_recording(void)
 
 static void cmd_trim(void)
 {
-	if (!w.cur || w.mode == M_RECORD || w.trimming || duration() <= 0)
+	search_now();
+	if (!w.cur || w.unfound || w.mode == M_RECORD || w.trimming || duration() <= 0)
 		return;
 	if (w.player)
 		player_pause(w.player);
@@ -821,11 +837,18 @@ static void commit_name(void)
 		row_fill(GTK_WIDGET(row), w.cur);
 }
 
+/* The keyboard to the list: to a row, as the list itself doesn't take it */
+static void list_focus(void)
+{
+	GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(w.list));
+	gtk_window_set_focus(w.win, row && gtk_widget_get_child_visible(GTK_WIDGET(row)) ? GTK_WIDGET(row) : NULL);
+}
+
 static void on_title_activate(GtkEntry *e, gpointer u)
 {
 	(void)e; (void)u;
 	commit_name();
-	gtk_widget_grab_focus(w.list);
+	list_focus();
 }
 
 static gboolean on_title_focus_out(GtkWidget *e, GdkEvent *ev, gpointer u)
@@ -837,7 +860,8 @@ static gboolean on_title_focus_out(GtkWidget *e, GdkEvent *ev, gpointer u)
 
 static void cmd_rename(void)
 {
-	if (w.cur && w.mode != M_RECORD) {
+	search_now();
+	if (w.cur && !w.unfound && w.mode != M_RECORD) {
 		gtk_widget_grab_focus(w.title);
 		gtk_editable_select_region(GTK_EDITABLE(w.title), 0, -1);
 	}
@@ -845,7 +869,8 @@ static void cmd_rename(void)
 
 static void cmd_delete(void)
 {
-	if (!w.cur || w.mode == M_RECORD || w.trimming)
+	search_now();
+	if (!w.cur || w.unfound || w.mode == M_RECORD || w.trimming)
 		return;
 	if (w.player)
 		player_close(w.player);
@@ -870,7 +895,14 @@ static void cmd_delete(void)
 		g_clear_error(&e);
 		return;
 	}
-	Memo *next = i + 1 < w.memos->len ? w.memos->pdata[i + 1] : i > 0 ? w.memos->pdata[i - 1] : NULL;
+	/* The one after it is shown, or the one before: of those in the list, which a search has made shorter */
+	Memo *next = NULL;
+	for (guint k = i + 1; k < w.memos->len && !next; k++)
+		if (row_found(k))
+			next = w.memos->pdata[k];
+	for (guint k = i; k > 0 && !next; k--)
+		if (row_found(k - 1))
+			next = w.memos->pdata[k - 1];
 	g_autofree char *keep = next ? g_strdup(next->path) : NULL;
 	w.cur = NULL;
 	rescan(keep);
@@ -881,6 +913,91 @@ static void cmd_show_in_files(void)
 {
 	g_autofree char *uri = g_filename_to_uri(memos_dir(), NULL, NULL);
 	gtk_show_uri_on_window(w.win, uri, GDK_CURRENT_TIME, NULL);
+}
+
+/* ---- The search ----
+ * The field tells of its words 150 ms after the last letter, on a busy Mac later. Until then the list shows, and
+ * has chosen, what it did before. So whatever acts on the recording shown has the search take effect first: one
+ * that isn't found isn't shown any more, or, if it's playing, plays on but can't be deleted, renamed or trimmed.
+ * But one clicked after the last letter is the one meant. */
+
+static gboolean search_waits(void)
+{
+	return strcmp(gtk_entry_get_text(GTK_ENTRY(w.search)), w.searched ? w.searched : "") != 0;
+}
+
+static void search_apply(void)
+{
+	gboolean meant = w.clicked;
+	g_free(w.searched);
+	w.searched = g_strdup(gtk_entry_get_text(GTK_ENTRY(w.search)));
+	w.clicked = FALSE;
+	gtk_list_box_invalidate_filter(GTK_LIST_BOX(w.list));
+	guint i = 0;
+	if (w.mode == M_RECORD || !w.cur || !g_ptr_array_find(w.memos, w.cur, &i))
+		return;
+	if (row_found(i) || meant) {
+		w.unfound = FALSE;
+	} else if (w.player && player_playing(w.player)) {
+		w.unfound = TRUE;
+	} else {
+		gtk_list_box_unselect_all(GTK_LIST_BOX(w.list));
+		show_memo(NULL);
+		return;
+	}
+	update_controls();
+}
+
+static void search_now(void)
+{
+	if (!w.clicked && search_waits())
+		search_apply();
+}
+
+/* Not under the hand of somebody who clicked before the search took effect: they hold the button, or type a new
+ * name; nor while something's asked about the recording. */
+static gboolean search_held(void)
+{
+	return gtk_grab_get_current() || w.drag ||
+	       (w.clicked && (g_get_monotonic_time() - w.clicked_at < 500000 || gtk_window_get_focus(w.win) == w.title));
+}
+
+static gboolean search_again(gpointer u)
+{
+	(void)u;
+	if (search_waits() && search_held())
+		return G_SOURCE_CONTINUE;
+	w.search_source = 0;
+	if (search_waits())
+		search_apply();
+	return G_SOURCE_REMOVE;
+}
+
+static void on_search(GtkSearchEntry *e, gpointer u)
+{
+	(void)e; (void)u;
+	if (!search_waits())
+		return;
+	if (!search_held())
+		search_apply();
+	else if (!w.search_source)
+		w.search_source = g_timeout_add(100, search_again, NULL);
+}
+
+static void on_search_letter(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	w.clicked = FALSE;
+}
+
+static gboolean on_list_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
+{
+	(void)lb; (void)e; (void)u;
+	if (search_waits()) {
+		w.clicked = TRUE;
+		w.clicked_at = g_get_monotonic_time();
+	}
+	return FALSE;
 }
 
 /* ---- The waveforms' clicks and drags ---- */
@@ -959,8 +1076,9 @@ static void update_controls(void)
 	gtk_widget_set_visible(w.b_done, rec);
 	gtk_widget_set_visible(w.b_cancel, trim);
 	gtk_widget_set_visible(w.b_apply, trim);
-	gtk_widget_set_sensitive(w.b_trim, have && !rec && !trim && !w.trimming);
-	gtk_widget_set_sensitive(w.b_delete, have && !rec && !w.trimming);
+	gtk_widget_set_sensitive(w.b_trim, have && !w.unfound && !rec && !trim && !w.trimming);
+	gtk_widget_set_sensitive(w.b_delete, have && !w.unfound && !rec && !w.trimming);
+	gtk_widget_set_sensitive(w.title, !w.unfound && !rec);
 	gtk_widget_set_sensitive(w.b_play, have && !w.trimming);
 	gtk_widget_set_visible(w.b_trim, !rec);
 	gtk_widget_set_visible(w.b_delete, !rec);
@@ -1022,13 +1140,15 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	(void)wd; (void)u;
 	GdkModifierType m = e->state;
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0, ctrl = (m & GDK_CONTROL_MASK) != 0;
+	if (gtk_window_get_focus(w.win) != w.search)
+		search_now();
 	GtkWidget *f = gtk_window_get_focus(w.win);
 	gboolean in_entry = f && GTK_IS_ENTRY(f);
 	if (!(cmd || ctrl)) {
 		if (in_entry) {
 			if (e->keyval == GDK_KEY_Escape && f == w.title) {
 				gtk_entry_set_text(GTK_ENTRY(w.title), w.cur ? w.cur->name : "");
-				gtk_widget_grab_focus(w.list);
+				list_focus();
 				return TRUE;
 			}
 			return FALSE;
@@ -1121,7 +1241,9 @@ static void build(void)
 	w.list = gtk_list_box_new();
 	gtk_list_box_set_filter_func(GTK_LIST_BOX(w.list), list_filter, NULL, NULL);
 	g_signal_connect(w.list, "row-selected", G_CALLBACK(on_row), NULL);
-	g_signal_connect_swapped(w.search, "search-changed", G_CALLBACK(gtk_list_box_invalidate_filter), w.list);
+	g_signal_connect(w.list, "button-press-event", G_CALLBACK(on_list_press), NULL);
+	g_signal_connect(w.search, "changed", G_CALLBACK(on_search_letter), NULL);
+	g_signal_connect(w.search, "search-changed", G_CALLBACK(on_search), NULL);
 	GtkWidget *lsw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(lsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(lsw), w.list);

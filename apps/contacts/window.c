@@ -116,6 +116,39 @@ static void row_fill(GtkWidget *row, gpointer item)
 
 static guint is_company(gpointer c) { return ((Contact *)c)->company != 0; }
 
+/* The search. Its field tells of what was typed a moment after the last letter (150 ms, and longer when there's much to do). Until then the
+ * card that's shown is the one from before: what was typed into it went to somebody else, and Delete asked about them. So whatever is done to the
+ * person who's shown calls window_search_now() first, and then it's done to who was searched for. But somebody clicked after the last letter, or a
+ * card with the keyboard in it, is who's meant: then the search waits. */
+static char *listed;            /* the words that the list was made with */
+static gboolean clicked;        /* somebody was, since the last letter */
+
+static gboolean search_waits(void)
+{
+	return strcmp(listed ? listed : "", gtk_entry_get_text(GTK_ENTRY(search)));
+}
+
+static void search_people(void)
+{
+	/* A card that's being typed into stays as it is until Done; one that isn't any more is done now. */
+	if (card_has_keys()) {
+		window_refresh();
+		return;
+	}
+	if (!clicked)
+		cur_person = NULL;
+	if (card_editing())
+		card_edit(FALSE);       /* (it makes the list, too) */
+	else
+		window_refresh();
+}
+
+void window_search_now(void)
+{
+	if (main_window && search_waits() && !clicked && !card_has_keys())
+		search_people();
+}
+
 void window_refresh(void)
 {
 	if (!main_window)
@@ -131,6 +164,9 @@ void window_refresh(void)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	const char *words = gtk_entry_get_text(GTK_ENTRY(search));
+	g_free(listed);
+	listed = g_strdup(words);
+	clicked = FALSE;
 	GPtrArray *list = store_people(cur_book, cur_group, words);
 	g_autofree char *n = g_strdup_printf(P_("%u card", "%u cards", list->len), list->len);
 	gtk_label_set_text(GTK_LABEL(count_label), n);
@@ -138,7 +174,7 @@ void window_refresh(void)
 	gboolean sel = cur_person && g_ptr_array_find(list, cur_person, &at_person);
 	if (!sel && list->len && !card_editing())
 		cur_person = list->pdata[0];
-	else if (!list->len)
+	else if (!list->len && !card_editing())
 		cur_person = NULL;
 	gboolean choose = sel || (list->len && !card_editing());
 	g4_rows_start(&rows, people, list, row_whose, row_fill, row_text, row_title, is_company);
@@ -172,6 +208,7 @@ static void on_person(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 	(void)lb; (void)u;
 	if (filling)
 		return;
+	clicked = search_waits();
 	Contact *c = row ? g_object_get_data(G_OBJECT(row), "contact") : NULL;
 	if (c == cur_person)
 		return;
@@ -187,6 +224,7 @@ void window_show(Contact *c)
 {
 	if (!c)
 		return;
+	gtk_entry_set_text(GTK_ENTRY(search), "");      /* (first: everybody is listed at once, with whoever comes first) */
 	cur_person = c;
 	if (cur_book && cur_book != c->book) {
 		cur_book = NULL;
@@ -195,7 +233,6 @@ void window_show(Contact *c)
 	}
 	if (cur_group && !group_has(cur_group, c))
 		cur_group = NULL;
-	gtk_entry_set_text(GTK_ENTRY(search), "");
 	window_refresh();
 }
 
@@ -360,6 +397,7 @@ static void act_remove_from(GtkMenuItem *i, gpointer u)
 static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u;
+	clicked = search_waits();
 	if (e->button != 3 || e->type != GDK_BUTTON_PRESS)
 		return FALSE;
 	Contact *c = g_object_get_data(G_OBJECT(w), "contact");
@@ -888,6 +926,10 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(main_window));
 	gboolean typing = focus && (GTK_IS_ENTRY(focus) || GTK_IS_TEXT_VIEW(focus));
 	guint k = gdk_keyval_to_lower(e->keyval);
+	/* Every key but those that write in the search field */
+	if (focus != search || cmd || k == GDK_KEY_Down || k == GDK_KEY_KP_Down || k == GDK_KEY_Up || k == GDK_KEY_KP_Up || k == GDK_KEY_Tab ||
+	    k == GDK_KEY_KP_Tab || k == GDK_KEY_ISO_Left_Tab)
+		window_search_now();
 	if (cmd && !(m & GDK_MOD1_MASK)) {
 		switch (k) {
 		case GDK_KEY_n: shift ? window_new_group() : window_new_contact(FALSE); return TRUE;
@@ -928,7 +970,7 @@ static void a_new_company(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; 
 static void a_new_group(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_new_group(); }
 static void a_import(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_import(NULL); }
 static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; act_export_all(NULL, NULL); }
-static void a_print(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; card_print(GTK_WINDOW(main_window)); }
+static void a_print(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_search_now(); card_print(GTK_WINDOW(main_window)); }
 static void a_refresh(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; window_sync(TRUE); }
 static void a_undo(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; undo(FALSE); }
 static void a_redo(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; undo(TRUE); }
@@ -938,6 +980,7 @@ static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v
 static void a_edit_card(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a; (void)v; (void)u;
+	window_search_now();
 	if (cur_person)
 		card_edit(!card_editing());
 }
@@ -945,6 +988,7 @@ static void a_edit_card(GSimpleAction *a, GVariant *v, gpointer u)
 static void a_delete(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a; (void)v; (void)u;
+	window_search_now();
 	if (cur_person && !card_editing())
 		delete_contact(cur_person);
 }
@@ -1030,8 +1074,14 @@ static void on_style(GtkWidget *w, gpointer u)
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
 	(void)e; (void)u;
-	cur_person = NULL;
-	window_refresh();
+	if (search_waits())
+		search_people();
+}
+
+static void on_search_typed(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	clicked = FALSE;
 }
 
 static void store_changed(void)
@@ -1052,6 +1102,8 @@ static void on_destroy(GtkWidget *w, gpointer u)
 		g_source_remove(sync_timer);
 	sync_timer = 0;
 	g4_rows_stop(&rows);
+	g_clear_pointer(&listed, g_free);
+	clicked = FALSE;
 	main_window = NULL;
 }
 
@@ -1155,6 +1207,7 @@ void window_new(void)
 	gtk_widget_set_margin_end(search, 10);
 	gtk_widget_set_margin_top(search, 10);
 	gtk_widget_set_margin_bottom(search, 6);
+	g_signal_connect(search, "changed", G_CALLBACK(on_search_typed), NULL);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_start(GTK_BOX(pbox), search, FALSE, FALSE, 0);
 	people = gtk_list_box_new();

@@ -487,8 +487,24 @@ static gboolean row_click(GtkWidget *a, GdkEventButton *e, Row *r)
 	if (e->type != GDK_BUTTON_PRESS || e->button != 1)
 		return FALSE;
 	int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "tag"));
-	ops_set_tag(GTK_WINDOW(gtk_widget_get_toplevel(a)), r->files, i, r->state[i] != 2);
-	row_sync(r);
+	gboolean on = r->state[i] != 2;
+	GtkWindow *top = GTK_WINDOW(gtk_widget_get_toplevel(a));
+	GList *files = NULL;
+	for (GList *l = r->files; l; l = l->next)
+		files = g_list_append(files, g_object_ref(l->data));
+	g_object_ref(a);
+	/* The preview's row goes when a waiting search takes effect. Its items may still be meant: those found. */
+	Win *w = r->w;
+	if (w && win_search_now(w)) {
+		g_list_free_full(files, g_object_unref);
+		files = win_selected_files(w);
+	}
+	if (files)
+		ops_set_tag(top, files, i, on);
+	if (gtk_widget_get_parent(a))
+		row_sync(r);
+	g_object_unref(a);
+	g_list_free_full(files, g_object_unref);
 	return TRUE;
 }
 

@@ -256,6 +256,10 @@ struct Win {
 	GtkTreeStore *store;
 	GtkTreeModel *model;          /* the store, or a filter of it while searching */
 	char *search_fold;
+	char *searched;               /* the field's words the views were last made with */
+	gboolean clicked;             /* in the views, since the field's last letter, */
+	gint64 clicked_at;            /* ... and when */
+	guint search_id;
 	ViewMode mode;
 	GList *back, *fwd;            /* GFile */
 	int sort;
@@ -307,6 +311,8 @@ void win_reload(Win *w);
 void win_set_mode(Win *w, ViewMode mode);
 void files_menus_install(void);          /* the menu bar's menus (window.c) */
 void win_selection_changed(Win *w);
+gboolean win_search_now(Win *w);              /* before anything is done with what's chosen or shown: has a waiting search take effect */
+void win_clicked(Win *w);                     /* a press in one of the views */
 GList *win_selected(Win *w);                  /* Entry*, not owned */
 GList *win_selected_files(Win *w);            /* GFile, owned */
 GFile *win_target_dir(Win *w);                /* not owned */
@@ -345,6 +351,7 @@ Columns *columns_new(Win *w);
 GtkWidget *columns_widget(Columns *c);
 void columns_set_root(Columns *c, GtkTreeModel *model, GFile *root);
 GList *columns_selected(Columns *c);
+GtkTreeView *columns_first(Columns *c);
 GFile *columns_dir(Columns *c);
 void columns_select(Columns *c, GList *files);
 void columns_select_all(Columns *c);

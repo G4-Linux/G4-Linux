@@ -28,6 +28,8 @@ typedef struct {
 	gboolean dirty, filling, sidebar;
 	gboolean as_gallery;    /* the notes as cards (View > as Gallery) */
 	gboolean opened;        /* ...and one of them open across the window */
+	char *listed;           /* the words that the list was made with */
+	gboolean clicked;       /* a note was chosen in the list since the last letter in the search field */
 	guint save_id;
 	Sort sort;
 	G4Rows rows, cards;     /* (filled when they're seen) */
@@ -41,8 +43,10 @@ GtkApplication *notes_app;
 
 static void show_note(gint64 id);
 static void fill_notes(gint64 select);
+static void list_notes(gint64 select, gboolean stays);
 static void fill_gallery(void);
 static void set_view(gboolean gallery, gboolean opened);
+static void update_buttons(void);
 static void fill_folders(void);
 static void menus_note(void);
 static void menus_undo(void);
@@ -148,6 +152,34 @@ static char *long_date(gint64 t)
 }
 
 static gboolean searching(void) { return *gtk_entry_get_text(GTK_ENTRY(w.search)) != 0; }
+
+/* The search field tells of what was typed a moment after the last letter. Until then the list and the note shown are still the old ones: whatever is
+ * done to the note shown calls search_now() first, so that it's done to what was searched for. A note that's being typed into, or that was clicked
+ * meanwhile, is the one that's meant, and stays. */
+static gboolean search_waits(void)
+{
+	return !w.filling && strcmp(w.listed ? w.listed : "", gtk_entry_get_text(GTK_ENTRY(w.search)));
+}
+
+static gboolean typing_in_note(void)
+{
+	GtkWidget *f = gtk_window_get_focus(w.win);
+	return w.note && f && (f == w.editor || gtk_widget_is_ancestor(f, w.editor));   /* (or in a table's cell) */
+}
+
+static void search_run(void)
+{
+	gboolean typing = typing_in_note();
+	if (w.opened && !typing)
+		set_view(TRUE, FALSE);
+	list_notes(w.clicked ? w.note : searching() ? -1 : 0, typing || (w.clicked && !w.as_gallery));
+}
+
+static void search_now(void)
+{
+	if (search_waits() && !w.clicked)
+		search_run();
+}
 
 /* ---- Settings: ~/.config/g4linux/notes.ini ---- */
 
@@ -516,8 +548,12 @@ static void note_title(PangoLayout *layout, gpointer item)
 static void row_seen(GtkWidget *row, gpointer item) { row_fill(GTK_LIST_BOX_ROW(row), item); }
 static guint has_picture(gpointer item) { return ((NoteInfo *)item)->picture != NULL; }
 
-static void fill_notes(gint64 select)
+static void fill_notes(gint64 select) { list_notes(select, FALSE); }
+
+/* STAYS: the note that's shown goes on being shown, whether it's in the list or not. */
+static void list_notes(gint64 select, gboolean stays)
 {
+	stays = stays && w.note;
 	save_now();
 	w.filling = TRUE;
 	g4_rows_stop(&w.rows);
@@ -526,6 +562,8 @@ static void fill_notes(gint64 select)
 		gtk_widget_destroy(l->data);
 	g_list_free(kids);
 	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
+	g_free(w.listed);
+	w.listed = g_strdup(q);
 	gboolean all;
 	GPtrArray *notes = store_notes(w.folder, q, w.sort, &all);
 	gtk_label_set_text(GTK_LABEL(w.list_empty), !all ? _("These notes can’t be read.") : searching() ? _("No Results") : _("No Notes"));
@@ -533,13 +571,16 @@ static void fill_notes(gint64 select)
 	w.rows.hidden = w.as_gallery;
 	g4_rows_start(&w.rows, w.notes, notes, row_whose, row_seen, note_text, note_title, has_picture);
 	/* The note asked for, else the first. */
-	GtkListBoxRow *pick = row_of_note(select);
-	if (!pick)
+	GtkListBoxRow *pick = row_of_note(stays ? w.note : select);
+	if (!pick && !stays)
 		pick = gtk_list_box_get_row_at_index(GTK_LIST_BOX(w.notes), 0);
 	if (pick)
 		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), pick);
 	w.filling = FALSE;
-	show_note(pick ? get_id(pick) : 0);
+	if (stays)
+		update_buttons();
+	else
+		show_note(pick ? get_id(pick) : 0);
 	if (w.as_gallery && !w.opened)
 		fill_gallery();
 }
@@ -549,6 +590,8 @@ static void on_note_selected(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 	(void)lb; (void)u;
 	if (w.filling)
 		return;
+	if (row)
+		w.clicked = TRUE;
 	if (row && get_id(row) == w.note)
 		return;
 	g_autoptr(GError) e = NULL;
@@ -734,6 +777,7 @@ static gint64 neighbour(gint64 id)
 
 static void cmd_delete_note(void)
 {
+	search_now();
 	if (!w.note)
 		return;
 	save_now();
@@ -759,6 +803,7 @@ static void cmd_delete_note(void)
 
 static void cmd_pin(void)
 {
+	search_now();
 	if (!w.note)
 		return;
 	save_now();
@@ -840,6 +885,7 @@ static char *body_to_give(void)
 
 static void export_note(gboolean html)
 {
+	search_now();
 	if (!w.note)
 		return;
 	save_now();
@@ -873,6 +919,7 @@ static void export_note(gboolean html)
 /* Print: the note as it reads, through GTK's print dialog (g4print.h): Print to File makes a PDF. */
 static void cmd_print(void)
 {
+	search_now();
 	if (!w.note)
 		return;
 	save_now();
@@ -890,6 +937,7 @@ static void cmd_export_html(void) { export_note(TRUE); }
 
 static void cmd_picture(void)
 {
+	search_now();
 	if (!w.note || !gtk_text_view_get_editable(GTK_TEXT_VIEW(w.editor)))
 		return;
 	GtkWidget *d = gtk_file_chooser_dialog_new(_("Add a Picture"), w.win, GTK_FILE_CHOOSER_ACTION_OPEN,
@@ -924,9 +972,15 @@ static gboolean editing(void)
 	return w.note && gtk_text_view_get_editable(GTK_TEXT_VIEW(w.editor));
 }
 
+static gboolean may_edit(void)
+{
+	search_now();
+	return editing();
+}
+
 static void para(Para p)
 {
-	if (!editing())
+	if (!may_edit())
 		return;
 	editor_set_para(w.editor, p);
 	gtk_widget_grab_focus(w.editor);
@@ -944,13 +998,13 @@ static void cmd_checklist(void) { para(P_CHECK); }
 
 static void cmd_checked(void)
 {
-	if (editing())
+	if (may_edit())
 		editor_toggle_checked(w.editor);
 }
 
 static void inl(int f)
 {
-	if (editing())
+	if (may_edit())
 		editor_toggle_inline(w.editor, f);
 }
 
@@ -961,25 +1015,25 @@ static void cmd_strike(void) { inl(F_STRIKE); }
 
 static void cmd_indent(void)
 {
-	if (editing())
+	if (may_edit())
 		editor_indent(w.editor, 1);
 }
 
 static void cmd_outdent(void)
 {
-	if (editing())
+	if (may_edit())
 		editor_indent(w.editor, -1);
 }
 
 static void cmd_undo(void)
 {
-	if (editing())
+	if (may_edit())
 		editor_undo(w.editor);
 }
 
 static void cmd_redo(void)
 {
-	if (editing())
+	if (may_edit())
 		editor_redo(w.editor);
 }
 
@@ -1064,13 +1118,14 @@ void notes_quit(void)
 
 static void cmd_table(void)
 {
-	if (editing())
+	if (may_edit())
 		editor_insert_table(w.editor);
 }
 
 /* Share: the note in a new message (Mail), or as a file. */
 static void cmd_mail(void)
 {
+	search_now();
 	if (!w.note)
 		return;
 	save_now();
@@ -1452,7 +1507,7 @@ static void menus_install(void)
 static void on_style_button(GtkButton *b, gpointer u)
 {
 	(void)u;
-	if (!editing())
+	if (!may_edit())
 		return;
 	Para cur = editor_get_para(w.editor);
 	GtkWidget *m = gtk_menu_new();
@@ -1506,9 +1561,11 @@ static void on_recover_item(GtkMenuItem *i, gpointer u)
 static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 {
 	(void)u;
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
+	if (row)
+		w.clicked = TRUE;
 	if (e->type != GDK_BUTTON_PRESS || e->button != 3)
 		return FALSE;
-	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
 	if (!row)
 		return FALSE;
 	gtk_list_box_select_row(GTK_LIST_BOX(lb), row);
@@ -1587,6 +1644,10 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	GdkModifierType m = e->state;
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0;
 	gboolean ctrl = (m & GDK_CONTROL_MASK) != 0, shift = (m & GDK_SHIFT_MASK) != 0;
+	/* (every key but those that write in the search field) */
+	if (focus_widget() != w.search || cmd || ctrl || e->keyval == GDK_KEY_Down || e->keyval == GDK_KEY_KP_Down || e->keyval == GDK_KEY_Up ||
+	    e->keyval == GDK_KEY_KP_Up || e->keyval == GDK_KEY_Tab || e->keyval == GDK_KEY_KP_Tab || e->keyval == GDK_KEY_ISO_Left_Tab)
+		search_now();
 	GtkWidget *focus = focus_widget();
 	gboolean in_field = focus && GTK_IS_ENTRY(focus);
 	gboolean in_note = focus == w.editor;
@@ -1712,11 +1773,14 @@ static GtkWidget *table_glyph(void)
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
 	(void)e; (void)u;
-	if (w.filling)
-		return;
-	if (w.opened)
-		set_view(TRUE, FALSE);
-	fill_notes(searching() ? -1 : 0);
+	if (search_waits())
+		search_run();
+}
+
+static void on_search_typed(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	w.clicked = FALSE;
 }
 
 
@@ -1740,6 +1804,7 @@ static void on_win_destroy(GtkWidget *wd, gpointer u)
 	save_now();
 	g4_rows_stop(&w.rows);
 	g4_rows_stop(&w.cards);
+	g_free(w.listed);
 	memset(&w, 0, sizeof w);
 }
 
@@ -1855,6 +1920,7 @@ static void build(void)
 	gtk_entry_set_width_chars(GTK_ENTRY(w.search), 18);
 	gtk_widget_set_valign(w.search, GTK_ALIGN_CENTER);
 	g_signal_connect(w.search, "search-changed", G_CALLBACK(on_search), NULL);
+	g_signal_connect(w.search, "changed", G_CALLBACK(on_search_typed), NULL);
 	GtkWidget *order[] = {views, w.b_sidebar, NULL, w.b_delete, w.b_new, NULL, w.b_table, w.b_check, w.b_style,
 			      NULL, w.b_picture, w.b_share};
 	for (guint i = 0; i < G_N_ELEMENTS(order); i++)

@@ -224,6 +224,7 @@ static gboolean is_text(const char *type)
 
 static Entry *qv_entry(QuickView *q)
 {
+	win_search_now(q->w);
 	GList *sel = win_selected(q->w);
 	Entry *e = sel ? sel->data : NULL;
 	g_list_free(sel);
@@ -233,6 +234,7 @@ static Entry *qv_entry(QuickView *q)
 static void on_qv_rotate(GtkButton *b, QuickView *q)
 {
 	(void)b;
+	win_search_now(q->w);
 	GList *sel = win_selected(q->w);
 	ops_rotate_left(GTK_WINDOW(q->w->window), sel);
 	g_list_free(sel);
@@ -250,6 +252,7 @@ static void on_qv_markup(GtkButton *b, QuickView *q)
 
 static void on_qv_share(GtkButton *b, QuickView *q)
 {
+	win_search_now(q->w);
 	GList *sel = win_selected(q->w);
 	GtkWidget *menu = share_menu(q->w, sel);
 	g_list_free(sel);
