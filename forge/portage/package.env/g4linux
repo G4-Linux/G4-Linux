@@ -16,3 +16,4 @@ media-libs/lcms bind-own-functions.conf
 media-libs/harfbuzz bind-own-functions.conf
 media-libs/libepoxy bind-own-names.conf
 x11-libs/gtk+:3 no-cast-checks.conf
+games-strategy/freeciv freeciv-one-entry.conf
