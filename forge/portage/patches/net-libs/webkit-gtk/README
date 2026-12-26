@@ -292,6 +292,8 @@ Tools: overlay/.shchk/jsperf (not published).
              Until now it was cancelled and the element stayed where it was, half transparent for example, until its style was worked
              out in full for another reason. No switch, as WebKit has it. The second test in the patch is ours: WebKit's own passes
              here without the change too.
+0251         WebKit 75c76714a5df (bug 323646): a style query in ::before or ::after of the container itself asks its new style, not the
+             one before. No switch, as WebKit has it.
 
 Styles, tested
 --------------
