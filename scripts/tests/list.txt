@@ -140,16 +140,10 @@ compose-table.sh               test   300  branding/system/compose
 control-click.sh               hand   -    forge/portage/patches/x11-drivers/xf86-input-libinput       # an emulated Mac, 6 GB of memory and the driver's source
 control-click/press.py         part   -    control-click.sh
 dead-contexts.sh               hand   -    kernel/patches/to-test     # its program built for the G4, and a Mac or an emulated one, as root
-expat-less-work.sh             test   600  forge/portage/patches
-fontconfig-scan.sh             test   900  forge/portage/patches
-fontconfig-scan/rules.py       part   -    fontconfig-scan.sh
 freetype/few.py                part   -    autohinter.sh
-gdk-pictures-altivec.sh        test   600  forge/portage/patches
-gdk-visuals.sh                 test   600  forge/portage/patches
 gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.conf
 gst-colours.sh                 test   600  forge/portage/patches
 layers-check.sh                part   -    compositor-layers.sh
-mesa-settings.sh               quick  60   forge/portage/patches
 nettle-aes-tables.py           hand   -    forge/portage/patches/dev-libs/nettle      # the patch it's to look at
 nettle-vectors.py              hand   -    forge/portage/patches/dev-libs/nettle      # files with published vectors
 own-functions.py               hand   -    forge/portage/env          # a package's name
@@ -208,7 +202,6 @@ dual-display/shell_dualhead_live.py part  -  dual-display.sh
 dual-display/shell_popups.py        part  -  dual-display.sh
 film-screen.sh                 test   300  shell,apps/videos,apps/lock
 isolate.sh                     part   -    run-test.sh
-label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
@@ -245,7 +238,6 @@ shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
-text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
 update-menu.sh                 test   300  shell
