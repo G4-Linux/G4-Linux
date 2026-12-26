@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Contacts: a click that comes while the list of people is made again belongs to who was under the mouse, and a card that's saved doesn't have the
-# list made again a second later (contacts-click.c). Homes, a screen and people of its own, no server. In the VM:
+# list made again a second later. And whoever is dragged to a group is the one that goes into it (contacts-click.c). Homes, a screen and people
+# of its own, no server. In the VM:
 #   scripts/tests/contacts-click.sh [CASE...]       APPS=FOLDER: another source tree's apps, with contacts, dav and keychain in it
 #   SANITIZE=1: with the address and undefined behaviour sanitizers
 set -u
