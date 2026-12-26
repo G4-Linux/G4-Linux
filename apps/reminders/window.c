@@ -43,11 +43,15 @@ typedef struct {
 	gboolean show_completed, filling, reload_wanted;
 	Info *info;                     /* the info, when it's open */
 	guint going;                    /* ticked reminders leaving the list in a moment */
+	GtkWidget *menu;                /* the right-click menu, while it's open */
+	char *listed;                   /* the words that were searched for last */
+	gboolean clicked;               /* a reminder was clicked since the last letter in the search field */
 } Win;
 
 static Win w;
 
 static void refresh(const char *select);
+static void show_view(View v, List *l);
 static void fill_items(const char *select, gboolean focus_it);
 static Item *selected_item(void);
 
@@ -103,6 +107,58 @@ static gboolean busy(void)
 		return TRUE;
 	Item *it = focused_item();
 	return it && (it->r->unsaved || g_strcmp0(gtk_entry_get_text(GTK_ENTRY(it->entry)), it->r->title));
+}
+
+/* The search field tells of what was typed a moment after the last letter. Until then the old list is still there, with a reminder chosen in it:
+ * whatever is done to the chosen one calls search_now() first, so that it's done to one that was found, or to none. One that's being typed into,
+ * or has its info or its menu open, stays: the search waits until that's done. */
+static gboolean search_waits(void)
+{
+	return strcmp(w.listed ? w.listed : "", gtk_entry_get_text(GTK_ENTRY(w.search)));
+}
+
+static gboolean one_in_hand(void) { return focused_item() || w.info || w.menu; }
+
+static void search_run(void)
+{
+	g_free(w.listed);
+	w.listed = g_strdup(gtk_entry_get_text(GTK_ENTRY(w.search)));
+	if (*w.listed) {
+		w.view = V_SEARCH;
+		w.list = NULL;
+		refresh(NULL);
+	} else if (w.view == V_SEARCH) {
+		w.view = V_TODAY;
+		w.list = NULL;
+		refresh(NULL);
+	}
+}
+
+static void search_now(void)
+{
+	if (search_waits() && !w.clicked && !one_in_hand())
+		search_run();
+}
+
+/* The search is over; whoever calls this shows something else. */
+static void search_end(void)
+{
+	g_clear_pointer(&w.listed, g_free);
+	if (!*gtk_entry_get_text(GTK_ENTRY(w.search)))
+		return;
+	gboolean was = w.filling;
+	w.filling = TRUE;
+	gtk_entry_set_text(GTK_ENTRY(w.search), "");
+	w.filling = was;
+}
+
+/* The one in hand is done with: the search that waited for it. */
+static gboolean later_search(gpointer u)
+{
+	(void)u;
+	if (search_waits() && !one_in_hand())
+		search_run();
+	return G_SOURCE_REMOVE;
 }
 
 static void update_counts(void);
@@ -469,6 +525,8 @@ static gboolean on_entry_focus_out(GtkWidget *e, GdkEvent *ev, Item *it)
 		return FALSE;
 	if (gtk_widget_get_toplevel(GTK_WIDGET(e)) != GTK_WIDGET(w.win))
 		return FALSE;
+	if (!gtk_widget_in_destruction(GTK_WIDGET(w.win)) && search_waits())
+		g_idle_add(later_search, NULL);
 	if (!commit(it)) {
 		/* The empty new one goes (after this event: its row is the one leaving). */
 		g_idle_add(later_refresh, NULL);
@@ -945,6 +1003,7 @@ static Item *selected_item(void)
 
 static void cmd_info(void)
 {
+	search_now();
 	if (w.info)     /* (it's open: done with it) */
 		refresh(NULL);
 	else
@@ -953,6 +1012,7 @@ static void cmd_info(void)
 
 static void cmd_flag(void)
 {
+	search_now();
 	Item *it = selected_item();
 	if (!it || (it->r->unsaved && !commit(it)))
 		return;
@@ -964,6 +1024,7 @@ static void cmd_flag(void)
 
 static void cmd_complete(void)
 {
+	search_now();
 	Item *it = selected_item();
 	if (!it)
 		return;
@@ -973,6 +1034,7 @@ static void cmd_complete(void)
 
 static void cmd_delete(void)
 {
+	search_now();
 	settle_info();
 	Item *it = selected_item();
 	if (!it)
@@ -1009,6 +1071,7 @@ static void cmd_delete(void)
 /* Make the chosen reminder a subtask of the one above it (one level). */
 static void cmd_indent(void)
 {
+	search_now();
 	Item *it = selected_item();
 	if (!it || (it->r->unsaved && !commit(it)))
 		return;
@@ -1029,6 +1092,7 @@ static void cmd_indent(void)
 
 static void cmd_outdent(void)
 {
+	search_now();
 	Item *it = selected_item();
 	if (!it || !it->r->parent)
 		return;
@@ -1055,9 +1119,11 @@ static void new_reminder_after(Reminder *after)
 
 static void cmd_new_reminder(void)
 {
-	if (w.view == V_SEARCH) {
-		gtk_entry_set_text(GTK_ENTRY(w.search), "");
-	}
+	search_now();
+	if (w.view == V_SEARCH)
+		show_view(V_TODAY, NULL);
+	else
+		search_end();           /* (one still waiting would take the new one away) */
 	Item *it = selected_item();
 	if (it && it->r->unsaved)
 		return;
@@ -1135,8 +1201,6 @@ static gboolean ask_list(const char *title, const char *ok, char **name, char **
 	gtk_widget_destroy(dlg);
 	return ok_;
 }
-
-static void show_view(View v, List *l);
 
 static void cmd_new_list(void)
 {
@@ -1469,6 +1533,8 @@ static void refresh(const char *select)
 	update_counts();
 	fill_lists();
 	fill_items(keep, refocus);
+	if (search_waits())
+		g_idle_add(later_search, NULL);
 }
 
 static void show_view(View v, List *l)
@@ -1476,11 +1542,8 @@ static void show_view(View v, List *l)
 	settle_typing();
 	w.view = v;
 	w.list = l;
-	if (v != V_SEARCH && *gtk_entry_get_text(GTK_ENTRY(w.search))) {
-		w.filling = TRUE;
-		gtk_entry_set_text(GTK_ENTRY(w.search), "");
-		w.filling = FALSE;
-	}
+	if (v != V_SEARCH)
+		search_end();
 	refresh(NULL);
 }
 
@@ -1525,16 +1588,15 @@ static void on_list_row(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
-	(void)u;
-	if (w.filling)
-		return;
-	if (*gtk_entry_get_text(GTK_ENTRY(e))) {
-		w.view = V_SEARCH;
-		w.list = NULL;
-		refresh(NULL);
-	} else if (w.view == V_SEARCH) {
-		show_view(V_TODAY, NULL);
-	}
+	(void)e; (void)u;
+	if (!w.filling && search_waits() && !one_in_hand())
+		search_run();
+}
+
+static void on_search_typed(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	w.clicked = FALSE;
 }
 
 /* (the list by its id: they may have been read again while the menu was open, or it may have gone) */
@@ -1554,8 +1616,18 @@ static void on_delete_list_item(GtkMenuItem *i, const char *id)
 		delete_list(l);
 }
 
+static void menu_done(GtkMenuShell *m, gpointer u)
+{
+	(void)m; (void)u;
+	w.menu = NULL;
+	if (search_waits())
+		g_idle_add(later_search, NULL);
+}
+
 static void popup(GtkWidget *m, GdkEvent *e)
 {
+	w.menu = m;
+	g_signal_connect(m, "selection-done", G_CALLBACK(menu_done), NULL);
 	gtk_widget_show_all(m);
 	/* (gone once what was chosen has run: at "deactivate", which comes before that, it'd take the choice with it) */
 	g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
@@ -1596,9 +1668,11 @@ static gboolean on_lists_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 static gboolean on_items_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 {
 	(void)u;
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
+	if (row)
+		w.clicked = TRUE;
 	if (e->type != GDK_BUTTON_PRESS || e->button != 3)
 		return FALSE;
-	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
 	Item *it = row ? g_object_get_data(G_OBJECT(row), "item") : NULL;
 	if (!it || !it->r)
 		return FALSE;
@@ -1621,6 +1695,7 @@ static gboolean on_blank_press(GtkWidget *wd, GdkEventButton *e, gpointer u)
 {
 	(void)wd; (void)u;
 	if (e->type == GDK_BUTTON_PRESS && e->button == 1 && w.view != V_SEARCH) {
+		w.clicked = TRUE;       /* (in the list that's seen) */
 		cmd_new_reminder();
 		return TRUE;
 	}
@@ -1651,6 +1726,7 @@ static void view_flagged(void) { show_view(V_FLAGGED, NULL); }
 
 static void undo(gboolean redo)
 {
+	search_now();
 	Item *it = focused_item();
 	if (w.info) {
 		gtk_widget_error_bell(GTK_WIDGET(w.win));
@@ -1790,6 +1866,10 @@ static gboolean on_key(GtkWidget *wd, GdkEventKey *e, gpointer u)
 	GdkModifierType m = e->state;
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0, ctrl = (m & GDK_CONTROL_MASK) != 0;
 	gboolean shift = (m & GDK_SHIFT_MASK) != 0;
+	/* (every key but those that write in the search field) */
+	if (gtk_window_get_focus(w.win) != w.search || cmd || ctrl || e->keyval == GDK_KEY_Down || e->keyval == GDK_KEY_KP_Down || e->keyval == GDK_KEY_Up ||
+	    e->keyval == GDK_KEY_KP_Up || e->keyval == GDK_KEY_Tab || e->keyval == GDK_KEY_KP_Tab || e->keyval == GDK_KEY_ISO_Left_Tab)
+		search_now();
 	GtkWidget *f = gtk_window_get_focus(w.win);
 	gboolean in_entry = f && GTK_IS_ENTRY(f);
 	if (!(cmd || ctrl) || (m & GDK_MOD1_MASK)) {
@@ -1992,6 +2072,7 @@ static void build(void)
 	w.search = gtk_search_entry_new();
 	gtk_entry_set_placeholder_text(GTK_ENTRY(w.search), "Search");
 	g_signal_connect(w.search, "search-changed", G_CALLBACK(on_search), NULL);
+	g_signal_connect(w.search, "changed", G_CALLBACK(on_search_typed), NULL);
 	gtk_box_pack_start(GTK_BOX(side), w.search, FALSE, FALSE, 0);
 	GtkWidget *tiles = gtk_grid_new();
 	gtk_grid_set_row_spacing(GTK_GRID(tiles), 8);
@@ -2098,6 +2179,7 @@ static void show_uid(const char *uid)
 	Reminder *r = rem_find(uid);
 	if (!r)
 		return;
+	search_end();
 	if (r->done && !w.show_completed)
 		set_completed(TRUE);
 	w.view = V_LIST;
