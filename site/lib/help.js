@@ -71,6 +71,10 @@ let files = {
   },
 };
 export const store = () => files;
+// (Vercel takes at most 1,000 at a time; a Mac that was worked on for two days can have more.)
+export async function removeFiles(paths) {
+  for (let i = 0; i < paths.length; i += 500) await files.del(paths.slice(i, i + 500));
+}
 export function useFiles(f) {
   files = f;
 }
@@ -195,8 +199,7 @@ export function maintainer(request) {
 export async function forget(id) {
   const r = db();
   await r.del(`help:s:${id}`, `help:s:${id}:msg`, `help:s:${id}:seq`, `help:s:${id}:out`, `help:s:${id}:asked`, `help:s:${id}:bytes`);
-  const s = store();
-  await s.del((await s.list(`files/${id}/`)).map((f) => f.path));
+  await removeFiles((await store().list(`files/${id}/`)).map((f) => f.path));
   await r.zrem("help:sessions", id);      // (last: if a step fails, tidySessions finds it again)
 }
 
@@ -207,7 +210,7 @@ export async function tidySessions(most = 20) {
   for (const id of await r.zrange("help:sessions", 0, -1)) {
     const m = await r.hgetall(`help:s:${id}`);
     if (m && m.id) live.push(m);
-    else if (most-- > 0) await forget(id);
+    else if (most-- > 0) await forget(id).catch((e) => console.error("forget:", e.message));      // (tried again next time; the others are listed all the same)
   }
   return live;
 }
@@ -220,7 +223,7 @@ export async function tidyFiles({ dry = false, now = Date.now() } = {}) {
   const days = Number(process.env.G4_HELP_REPORT_DAYS);
   const reports = days >= 1 ? (await store().list("reports/")).filter((f) => now - new Date(f.at) > days * 86400 * 1000) : [];
   const paths = [...old, ...reports].map((f) => f.path);
-  if (!dry) for (let i = 0; i < paths.length; i += 500) await store().del(paths.slice(i, i + 500));
+  if (!dry) await removeFiles(paths);
   return { dry, files: old.length, reports: reports.length, bytes: [...old, ...reports].reduce((n, f) => n + f.size, 0) };
 }
 async function liveSessions() {
