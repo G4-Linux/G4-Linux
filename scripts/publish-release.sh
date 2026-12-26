@@ -18,6 +18,9 @@ v = sys.argv[2]
 print(next((e.get("name") for e in json.load(open(sys.argv[1])).get("releases", []) if e.get("version") == v and e.get("name")), "G4 Linux " + v))' "$1" "$V"
 }
 
+# G4 Linux's part of the package settings by itself (none in a release made before 27's update 14).
+own_settings() { [ ! -f "$D/settings-$1.tar.xz.sig" ] || printf '%s\n' "$D/settings-$1.tar.xz" "$D/settings-$1.tar.xz.sig"; }
+
 # A package update (forge/release.sh VERSION --update N): its packages as the pre-release
 # packages-VERSION-uN (packages-VERSION.N for 2026.12.x), then vVERSION's update.json
 # replaced by its own, which points Software Update there. In that order, so no Mac reads
@@ -34,7 +37,7 @@ if [ "${2:-}" = --update ]; then
   gh release view "$T" -R "$REPO" >/dev/null 2>&1 ||
     gh release create "$T" -R "$REPO" --prerelease --title "$name: update $N" "$@"
   (cd "$D/packages" && ls | xargs -n 40 gh release upload "$T" -R "$REPO" --clobber)
-  gh release upload "$T" -R "$REPO" --clobber "$D/repos-$F.tar.xz" "$D/repos-$F.tar.xz.sig"
+  gh release upload "$T" -R "$REPO" --clobber "$D/repos-$F.tar.xz" "$D/repos-$F.tar.xz.sig" $(own_settings "$F")
   gh release upload "v$V" -R "$REPO" --clobber "$D/update.json" "$D/update.json.sig"
   # Macs read update.json from whichever release is "latest": after Tasman, a 2026.12.5
   # hotfix's file (which lists every line) goes there too.
@@ -62,5 +65,5 @@ notes="release-notes/$V.md"; [ -f "$notes" ] || notes=/dev/null
 gh release create "v$V" -R "$REPO" --title "$name" --notes-file "$notes" \
   $([ -n "$hold" ] && echo --prerelease || echo --latest) \
   "$D/g4linux-$V.iso" "$D/SHA256SUMS" "$D/SHA256SUMS.sig" "$D/update.json" "$D/update.json.sig" \
-  "$D/repos-$V.tar.xz" "$D/repos-$V.tar.xz.sig"
+  "$D/repos-$V.tar.xz" "$D/repos-$V.tar.xz.sig" $(own_settings "$V")
 echo "Published: https://github.com/$REPO/releases/tag/v$V${hold:+ (held: a pre-release until --go)}"

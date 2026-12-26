@@ -267,6 +267,8 @@ sudo umount "$XM/var/db/repos/g4linux" "$XM"
 [ "$rc" = 0 ] || { caches_on; echo "depclean failed: see out/logs/image-depclean.log" >&2; exit 1; }
 log "Storing the ebuilds' metadata, so that a Mac needn't work it out"
 repo_cache "$IMG/var/db/repos" || { caches_on; exit 1; }
+# (Which Gentoo part this is, by its content: a Mac with the release's needn't fetch it again with its first update.)
+sudo python3 -I "$ROOT/forge/repos-id.py" "$IMG/var/db/repos/gentoo" --write > /dev/null || { caches_on; echo "Gentoo's repository got no ID" >&2; exit 1; }
 # (The library search cache and environment, as the image's own tools write them: big-
 # endian, which a native ldconfig wouldn't.)
 in_chroot "$IMG" "env-update >/dev/null 2>&1; ldconfig" >/dev/null 2>&1 || true

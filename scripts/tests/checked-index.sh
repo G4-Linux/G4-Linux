@@ -97,15 +97,21 @@ check "a newer one is taken" '[ $rc = 1 ] && [[ "$out" == *"up to date"* ]]'
 export G4_ROOT=$W/root; mkdir -p "$W/root/var/db/pkg/app-misc/"{hello-1,same-1}; echo 5 | tee "$W"/root/var/db/pkg/app-misc/{hello-1,same-1}/BUILD_TIME > /dev/null
 { printf 'ARCH: ppc\nURI: %s/download\n\n' "$U"; for p in "hello-2 1900000" "same-1 4000000" "other-1 8000000"; do
   printf 'CPV: app-misc/%s\nBUILD_TIME: 5\nSIZE: %s\nPATH: packages-2027.1/%s.gpkg.tar\n\n' "${p% *}" "${p#* }" "${p% *}"; done; } > "$P"
-head -c 500000 /dev/zero > "$W/srv/releases/none"
-offered() { publish "$J" "$P"; sed -i 's/"revision": 0/"revision": 1/' "$J"; gpg --batch --yes --quiet --detach-sign --output "$J.sig" "$J"; }
-MADE=4000 offered; disc
+offered() { # [SIZE]: an update of 27.1, whose package settings are that large
+  publish "$J" "$P"; python3 - "$J" "${1:-0}" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["releases"] = [{k: d[k] for k in ("version", "binhost", "repos", "notes")} | {"revision": 1, "from": "2027", "size": {"repos": int(sys.argv[2])}}]
+json.dump(d, open(sys.argv[1], "w"))
+PY
+  gpg --batch --yes --quiet --detach-sign --output "$J.sig" "$J"; }
+MADE=4000 offered 500000; disc
 out=$(person g4-update --needs 2>/dev/null); rc=$?
 check "an ordinary user is told how much an update is, its settings too" '[ $rc = 0 ] && [ "$out" = "programs=1
 bytes=2400000" ]'
 check "...from a list of their own" 'cmp -s "$P" "$W/home/.cache/g4linux/update/Packages" && [ -z "$(find "$W/lib" -name "*Packages*")" ]'
 out=$(mac "mount -t tmpfs t /run; mount -t tmpfs t /var/log; g4-update <<< n" 2>&1); check "a terminal says it before it asks" '[[ "$out" == *"1 program, 2 MB to download."*"Not updating."* ]]'
-rm "$W/srv/releases/none"; out=$(person g4-update --needs 2>/dev/null)
+MADE=4000 offered; out=$(person g4-update --needs 2>/dev/null)
 check "the settings' size isn't known: no size that's too small" '[ "$out" = "programs=1" ]'
 sed -i 's/1900000/1900001/' "$P"; rm -rf "$W/home/.cache"; out=$(person g4-update --needs 2>/dev/null); rc=$?
 check "a list changed on its way: nothing is said by it" '[ $rc != 0 ] && [ -z "$out" ]'

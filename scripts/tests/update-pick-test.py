@@ -149,7 +149,7 @@ META = os.path.join(ROOT, "forge", "update-meta.py")
 tmp = tempfile.mkdtemp()
 
 
-def meta(previous, version, revision, policy_lines, name="", shown=""):
+def meta(previous, version, revision, policy_lines, name="", shown="", own=()):
     pol = os.path.join(tmp, "policy.conf")
     open(pol, "w").write("\n".join(policy_lines) + "\n")
     prev = ""
@@ -160,7 +160,7 @@ def meta(previous, version, revision, policy_lines, name="", shown=""):
     index = os.path.join(tmp, "Packages")
     open(index, "w").write(f"URI: {GH}\n\nCPV: app-misc/x-{version}.{revision}\n")
     r = subprocess.run([sys.executable, META, out, pol, prev, version, str(revision), f"{GH}/packages-{version}",
-                        f"{GH}/v{version}/repos-{version}.tar.xz", f"notes of {version}", name, shown, "1000", "2000", index],
+                        f"{GH}/v{version}/repos-{version}.tar.xz", f"notes of {version}", name, shown, "1000", "2000", index, *own],
                        capture_output=True, text=True)
     return (json.load(open(out)) if r.returncode == 0 else None), r
 
@@ -204,6 +204,26 @@ check("...and earlier releases' stay, for the Macs still on them", len(sum_of(d2
 check("a list no release named has none", sum_of(d28, f"{GH}/packages-1999") == "")
 check("nor has one whose sum isn't one", sum_of({"indexes": {f"{GH}/p": "abc; reboot"}}, f"{GH}/p") == "")
 check("a file that names no lists says so", pick(rel("2026.12.5"), "2026.12.4")["INDEX"] == "")
+
+
+# ---- G4 Linux's part of the package settings by itself, for a Mac that has the Gentoo part it goes with ----
+A, B = "a" * 128, f"{GH}/packages-2027/settings-2027-u3.tar.xz"
+d3, _ = meta(d27, "2027", 3, POLICY, "G4 Linux 27 Tasman", "27", ("55000000", B, "60000", A))
+g = pick(d3, "2027", 2)
+check("a release that has it: a Mac is told where it is, its size, its Gentoo part's ID, and the whole one's size",
+      (g["SETTINGS"], g["SETTINGS_SIZE"], g["GENTOO"], g["REPOS_SIZE"]) == (B, "60000", A, "55000000"))
+check("...and the whole one's address as ever, which is all that updaters before it read", g["REPOS"].endswith("repos-2027.tar.xz"))
+none = ("", "0", "", "0")
+g = pick(d27, "2027", 0) if d27["releases"][0]["revision"] else pick(meta(d27, "2027", 1, POLICY)[0], "2027")
+check("a release that hasn't: nothing", (g["SETTINGS"], g["SETTINGS_SIZE"], g["GENTOO"], g["REPOS_SIZE"]) == none)
+for what, wrong in {"no ID": {"url": B, "size": 5}, "an ID that isn't one": {"url": B, "size": 5, "gentoo": "abc; reboot"}, "no size": {"url": B, "gentoo": A},
+                    "a size that isn't one": {"url": B, "size": "5; reboot", "gentoo": A}, "no address": {"size": 5, "gentoo": A}, "not even a list": "x"}.items():
+    g = pick(v2(rel("2026.12.5"), [rel("2027", 1, "2027", settings=wrong)]), "2027")
+    check(f"...nor with {what}", g["STATE"] == "available" and (g["SETTINGS"], g["SETTINGS_SIZE"], g["GENTOO"]) == none[:3])
+dn, r = meta(d27, "2027", 3, POLICY, own=("55000000", B, "60000", ""))
+check("release.sh can't publish it without the ID", dn is None and "ID" in r.stderr)
+d4, _ = meta(d3, "2026.12.5", 2, POLICY)
+check("another line's release keeps it as it was", next(e for e in d4["releases"] if e["version"] == "2027")["settings"]["gentoo"] == A)
 
 print("update-pick: %d failed" % fails)
 sys.exit(1 if fails else 0)

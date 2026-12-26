@@ -402,10 +402,31 @@ print(f"   {len(want) - len(none)} of G4 Linux's own {len(want)} packages have t
 sys.exit(bool(bad) or not want)
 PY
 repo_cache "$rl/repos"
-sudo tar -C "$rl/repos" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
-  --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
+# Gentoo's part, 133,000 files, is the same from one update to the next, unless a newer one was taken in. So it gets an ID made
+# from its content, which goes to the Macs with it, and G4 Linux's part (all of it) is packed by itself too: a Mac whose Gentoo
+# part has this ID fetches only that. "about" says what it is, so it can't be taken for another release's.
+snapshot="$(sudo python3 -I "$ROOT/forge/repos-id.py" "$rl/repos/gentoo" --write)" || { echo "Gentoo's part got no ID (see above)" >&2; exit 1; }
+snapshot="${snapshot%% *}"; SETTINGS="settings-$FULL.tar.xz"
+printf 'release=%s revision=%s gentoo=%s\n' "$VERSION" "${UPDATE:-0}" "$snapshot" | sudo tee "$rl/repos/about" > /dev/null
+pack() { sudo tar -C "$rl/repos" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - "$@" | xz -T0 -6; }
+pack gentoo g4linux > "$OUT/$REPOS" && pack about g4linux > "$OUT/$SETTINGS" || { echo "the package settings were not packed (see above)" >&2; exit 1; }
+python3 - "$previous" "$VERSION" "$snapshot" "$(stat -c %s "$OUT/$REPOS")" "$(stat -c %s "$OUT/$SETTINGS")" <<'PY'
+import json, os, sys
+previous, version, snapshot, whole, own = sys.argv[1:]
+d = json.load(open(previous)) if previous and os.path.exists(previous) else {}
+e = next((e for e in d.get("releases", []) if isinstance(e, dict) and e.get("version") == version), {})
+had = (e.get("settings") or {}).get("gentoo")
+name = f"{version}{'-u%s' % e['revision'] if e.get('revision') else ''}"
+whole, own = f"{int(whole) / 1e6:.1f} MB", f"{int(own) / 1e6:.2f} MB"
+if had == snapshot:
+    print(f"   Gentoo's part is, by its content, the one of {name}: Macs that have it fetch only G4 Linux's, {own} instead of {whole}")
+elif had:
+    print(f"   Gentoo's part is another one than {name}'s: every Mac fetches it all this time, {whole} (and {own} from then on)")
+else:
+    print(f"   {name if e else 'Nothing published'} doesn't say which Gentoo part it has: every Mac fetches it all this time, {whole}")
+PY
 sudo umount "$rl/repos/gentoo"; sudo rm -rf --one-file-system "$rl"; trap - EXIT
-sign "$OUT/$REPOS"
+sign "$OUT/$REPOS"; sign "$OUT/$SETTINGS"
 
 # ---- 4. What Software Update reads ----
 notes="$ROOT/release-notes/$FULL.md"
@@ -430,7 +451,8 @@ PY
 )
 installed=$(cat "$IMG"/var/db/pkg/*/*/SIZE 2>/dev/null | awk '{ s += $1 } END { printf "%.0f", s }')
 python3 "$ROOT/forge/update-meta.py" "$OUT/update.json" "$ROOT/forge/update-policy.conf" "$previous" \
-  "$VERSION" "${UPDATE:-0}" "$BASE/$TAG" "$BASE/$where/$REPOS" "$text" "$pretty" "$shown" "$download" "$installed" "$OUT/packages/Packages" ||
+  "$VERSION" "${UPDATE:-0}" "$BASE/$TAG" "$BASE/$where/$REPOS" "$text" "$pretty" "$shown" "$download" "$installed" "$OUT/packages/Packages" \
+  "$(stat -c %s "$OUT/$REPOS")" "$BASE/$where/$SETTINGS" "$(stat -c %s "$OUT/$SETTINGS")" "$snapshot" ||
   { echo "update.json was not written (see above)" >&2; exit 1; }
 sign "$OUT/update.json"
 
@@ -453,7 +475,7 @@ fi
 # ---- 5. The CD ----
 log "The CD"
 cp "$ISO" "$OUT/g4linux-$VERSION.iso"
-(cd "$OUT" && sha256sum "g4linux-$VERSION.iso" "repos-$VERSION.tar.xz" > SHA256SUMS)
+(cd "$OUT" && sha256sum "g4linux-$VERSION.iso" "repos-$VERSION.tar.xz" "settings-$VERSION.tar.xz" > SHA256SUMS)
 sign "$OUT/SHA256SUMS"
 log "Release $VERSION is ready in out/release/$VERSION ($n package files). Next, on the Mac: scripts/publish-release.sh $VERSION"
 exit
