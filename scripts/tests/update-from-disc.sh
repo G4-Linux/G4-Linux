@@ -11,7 +11,9 @@
 #   3. every file of those packages is the new system's, byte for byte;
 #   4. no settings file is left for the owner to look at (._cfg), beyond those of the owner's own;
 #   5. what the Mac's owner had changed (a port opened in the firewall) is as it was;
-#   6. asked again, it says there's nothing to do.
+#   6. asked again, it says there's nothing to do;
+#   7. the same update once more, as the next one will come: the Mac has the Gentoo part that goes with it, so it fetches only
+#      G4 Linux's part of the package settings (settings-....tar.xz), and has the same settings then as from the whole.
 # In the forge VM, after forge/image.sh --public and forge/release.sh VERSION --update N:
 #   scripts/tests/update-from-disc.sh VERSION N [ISO]      (out/release/VERSION/g4linux-VERSION.iso)
 #   PROCESSORS=2: as a Mac with two, which keeps the other kernel (its own port too, to run both at once)
@@ -76,7 +78,7 @@ for d in sorted(os.listdir(releases)):
     for where in ("packages-" + d, "v" + d):
         os.makedirs(os.path.join(srv, "download", where), exist_ok=True)
         for f in os.listdir(os.path.join(releases, d)):
-            if f.startswith("repos-"):
+            if f.startswith(("repos-", "settings-")):
                 os.symlink(os.path.join(releases, d, f), os.path.join(srv, "download", where, f))
 def walk(x):
     if isinstance(x, dict):
@@ -183,5 +185,17 @@ sudo find "$T/etc" -name '._cfg*' | sort | comm -13 "$W/cfg-before.txt" - > "$W/
 [ "$(sudo md5sum "$owners")" = "$own" ] && ok "the owner's firewall is as it was" || bad "the owner's firewall was written over"
 run "g4-update --check" > "$W/again.txt" 2>&1; rc=$?; sed 's/^/   /' "$W/again.txt" | tail -2
 [ $rc = 1 ] && grep -qi "up to date" "$W/again.txt" && ok "asked again, there's nothing to do" || bad "asked again, it ended with $rc"      # (1: nothing newer)
+
+# ---- 7. The next update's way to the package settings ----
+if [ ! -f "$REL/settings-$U.tar.xz.sig" ]; then echo "   ($U has no settings by themselves: the short way isn't tried)"
+else
+  ids() { for r in gentoo g4linux; do sudo python3 -I "$ROOT/forge/repos-id.py" "$T/var/db/repos/$r"; done; }
+  was=$(ids); echo $((N - 1)) | sudo tee "$T/etc/g4linux/revision" > /dev/null; seen=$(wc -l < "$W/server.log")
+  sudo rm -rf --one-file-system "$T/var/db/repos/g4linux/g4linux"                     # (so it has to be brought)
+  s=$SECONDS; run "g4-update --yes" > "$W/short.txt" 2>&1; rc=$?
+  asked=$(tail -n +$((seen + 1)) "$W/server.log" | grep -oE 'GET [^ ]*(repos|settings)-[^ ]*xz ' | sed 's|.*/||' | paste -sd' ' -)
+  [ $rc = 0 ] && [ "$(echo $asked)" = "settings-$U.tar.xz" ] && ok "the next update fetches G4 Linux's settings alone, in $((SECONDS - s)) s here" || bad "the next update ended with $rc and fetched ${asked:-nothing} (see $W/short.txt)"
+  [ "$(ids)" = "$was" ] && ok "...and the Mac has the settings it had from the whole" || bad "its settings aren't those of the whole archive"
+fi
 echo "== $pass passed, $fail failed"
 [ "$fail" = 0 ]

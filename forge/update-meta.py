@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """update.json for a release: what Software Update reads at releases/latest/download.
 
-  update-meta.py OUT POLICY PREVIOUS VERSION REVISION BINHOST REPOS NOTES NAME SHOWN DOWNLOAD INSTALLED INDEX
+  update-meta.py OUT POLICY PREVIOUS VERSION REVISION BINHOST REPOS NOTES NAME SHOWN DOWNLOAD INSTALLED INDEX \
+                 [REPOS_SIZE SETTINGS SETTINGS_SIZE GENTOO]
 
 OUT        the update.json to write (unsigned; release.sh signs it)
 POLICY     forge/update-policy.conf
@@ -14,6 +15,9 @@ NOTES      the notes' first paragraph
 NAME, SHOWN   "G4 Linux 28 Central", "28" (os-release's PRETTY_NAME and VERSION)
 DOWNLOAD, INSTALLED   bytes: all its packages, and the installed system (for the space check)
 INDEX      its list of packages (out/release/VERSION/packages/Packages)
+REPOS_SIZE   bytes: the package settings, REPOS
+SETTINGS, SETTINGS_SIZE, GENTOO   the address of G4 Linux's part of them by itself, its bytes, and the ID of the Gentoo
+           part it goes with (forge/repos-id.py): a Mac that has that one needs no other. "" "" "": the release has none
 
 Format 2 (installer/g4-update-pick reads it): "releases" lists each line's newest release
 with "from", the oldest version that may take it in place (POLICY). The top-level fields are
@@ -77,11 +81,16 @@ def published(path):
     return out
 
 
-def main(out, policy, previous, version, revision, binhost, repos, notes, name, shown, download, installed, index):
+def main(out, policy, previous, version, revision, binhost, repos, notes, name, shown, download, installed, index,
+         repos_size=0, settings="", settings_size=0, gentoo=""):
     p = read_policy(policy)
     this = {"version": version, "revision": int(revision), "binhost": binhost, "repos": repos,
             "notes": notes, "name": name, "shown": shown,
-            "size": {"download": int(download or 0), "installed": int(installed or 0)}}
+            "size": {"download": int(download or 0), "installed": int(installed or 0), "repos": int(repos_size or 0)}}
+    if settings:
+        if not re.fullmatch(r"[0-9a-f]{128}", gentoo) or int(settings_size) <= 0:
+            sys.exit("update-meta: G4 Linux's own settings by themselves need their size and the ID of the Gentoo part they go with")
+        this["settings"] = {"url": settings, "size": int(settings_size), "gentoo": gentoo}
     # One release a line, the newest: this one replaces its line's.
     by_line = {}
     for e in published(previous) + [this]:
@@ -123,6 +132,6 @@ def main(out, policy, previous, version, revision, binhost, repos, notes, name, 
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 14:
+    if len(sys.argv) not in (14, 18):
         sys.exit(__doc__)
     main(*sys.argv[1:])
