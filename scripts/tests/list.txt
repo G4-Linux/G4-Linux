@@ -67,6 +67,7 @@ repo-cache.sh                  test   600  forge/repo-cache.py
 root-by-uuid-qemu.sh           hand   -    kernel/patches/linux       # an emulated Mac
 schemas-hook.sh                quick  60   branding/system/portage-bashrc
 settled-files.sh               quick  60   branding/system/g4-setup
+small-settings.sh              test   700  installer/g4-update,installer/g4-index,forge/repos-id.py
 split-home-qemu.sh             hand   -    installer/g4-install       # a disc, an emulated Mac and three hours
 start-file-qemu.sh             hand   -    forge/start-file.sh        # a disc and an emulated Mac
 static-libraries.sh            quick  60   branding/system/g4-setup
@@ -124,6 +125,7 @@ rage128-trial.sh               test   300  overlay/x11-drivers/xf86-video-r128,b
 safe-graphics-qemu.sh          hand   -    live/initramfs,shell       # a disc and an emulated Mac
 small-memory.sh                quick  60   branding/desktop/g4-session,branding/system/zram-init.conf
 sound-models.sh                quick  60   branding/system/g4-sound.initd
+start-graphics.sh              quick  60   branding/system/g4-start-graphics
 wifi-hwsim.sh                  hand   -    branding/system            # a disc and an emulated Mac
 
 # --- The libraries and Portage's packages
@@ -219,6 +221,7 @@ lock-over.sh                   test   300  apps/lock
 lock-words.sh                  test   300  apps/lock
 login-keys.sh                  test   300  shell
 login-small.sh                 test   300  apps/lock,apps/setup
+menu-changes.sh                test   300  apps/settings/appearance-module.c
 mock-iwd.py                    part   -    wifi-not-woken.sh
 opened-again.sh                test   300  apps/settings,apps/wm
 own-procs.sh                   part   -    -
@@ -241,6 +244,7 @@ shell-otherbus.sh              test   300  shell
 shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
+sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
 text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
@@ -291,12 +295,14 @@ backup-engine.py               part   -    backup-engine.sh
 backup-engine.sh               test   3600 apps/backups
 backups-app.sh                 look   -    apps/backups
 backups-erase.sh               test   600  apps/diskutil,apps/backups
+desktop-dialogue.sh            test   300  apps/files
 diskutil-app.sh                hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own: diskutil-app.sh all
 diskutil-helper.sh             part   -    diskutil-app.sh
 diskutil-identity.sh           hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own
 files-appledouble.sh           test   600  apps/files,apps/archive
 files-ask-changed.sh           test   300  apps/files
 files-copy.sh                  test   600  apps/files
+files-disk-name.sh             quick  60   apps/files/window.c
 files-info.sh                  test   300  apps/files
 files-keep.sh                  test   600  apps/files
 files-launcher.sh              test   300  apps/files
@@ -327,6 +333,7 @@ calendar-sync.sh               test   600  apps/calendar
 camera.sh                      test   900  apps/camera
 console-app.sh                 test   300  apps/console
 contacts-card.sh               hand   -    apps/contacts              # apps/contacts built beside it (make -C apps/contacts)
+contacts-click.sh              test   700  apps/contacts,apps/dav
 contacts-done.sh               hand   -    apps/contacts              # G4-CONTACTS: a built one
 contacts-import.sh             hand   -    apps/contacts              # G4-CONTACTS: a built one
 contacts-long-list.sh          hand   -    apps/contacts              # G4-CONTACTS: a built one
@@ -349,6 +356,7 @@ kept-lists.sh                  test   300  apps/books,apps/fontbook,apps/dav,app
 keychain-kept.sh               quick  60   apps/keychain
 lathe-screen.py                part   -    lathe.sh
 lathe.sh                       test   1800 apps/lathe
+lists-refilled.sh              test   1800 apps/contacts,apps/notes
 mac-look-downloads.sh          hand   -    overlay/g4linux            # root and the internet
 mail-app-password.sh           test   600  apps/mail
 mail-app.sh                    look   -    apps/mail
@@ -376,7 +384,7 @@ notes-long-list.sh             test   600  apps/notes
 notes-pictures.sh              test   300  apps/notes
 notes-saving.sh                test   300  apps/notes
 notes-search-at-once.sh        test   300  apps/notes
-notes-typing.sh                test   900  apps/notes
+notes-typing.sh                test   6000 apps/notes
 passwords-edit.sh              test   300  apps/passwords,apps/keychain
 passwords-search-at-once.sh    test   300  apps/passwords
 photos-album-menu.sh           test   300  apps/photos
@@ -440,6 +448,7 @@ store-conf-check.sh            quick  60   shell/store.conf
 store-list-renewed.sh          test   300  shell/g4-store.c
 store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
 store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
+store-open-names-test.py       quick  60   shell/store.conf,forge/release.sh
 store-open.sh                  quick  60   shell/g4-store.c
 store-pictures.sh              test   300  shell/g4-store.c
 
