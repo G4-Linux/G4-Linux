@@ -186,10 +186,7 @@ for line in sys.stdin:
 			grep -qxF "${c#*:}" <<<"$names" && atoms+=("${c#*:}")
 		done
 		say "Installing ${atoms[*]}..."
-		emerge_g4 --noreplace "${atoms[@]}"; code=$?
-		# (Portage notes what was chosen after a package's last step, and the launcher of Geany waits for that note.)
-		/usr/libexec/g4linux/g4-applications-sync >/dev/null 2>&1
-		[ "$code" = 0 ] && say "Done."
+		emerge_g4 --noreplace "${atoms[@]}" && say "Done."
 		;;
 	remove)
 		[ $# -gt 0 ] || die "remove what? (g4 remove PACKAGE)"
