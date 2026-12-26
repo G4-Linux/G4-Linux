@@ -1655,6 +1655,9 @@ static void notes_view_init(NotesView *v)
 	g_object_unref(tt);
 	gtk_text_view_set_buffer(GTK_TEXT_VIEW(v), v->buf);
 	g_object_unref(v->buf);
+	/* The marks that notes_view_draw_layer puts there go by lines, and only a paragraph's first line has one: so GTK needn't draw the whole
+	 * paragraph for each letter, only the lines that changed. (Our GTK's own, since update 13; another one doesn't look at it.) */
+	g_object_set_data(G_OBJECT(v), "gtk-text-view-draws-by-line", GINT_TO_POINTER(1));
 
 	/* The paragraph styles first, then how far in a list is, then the words' own
 	 * looks: later tags win where they disagree. */
