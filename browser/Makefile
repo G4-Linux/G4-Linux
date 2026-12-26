@@ -12,7 +12,7 @@ LISTS := $(sort $(wildcard blocklist/g4-*.json))
 
 all: g4-browser filters
 
-g4-browser: g4-browser.c reader.c reader.h g4pages.h
+g4-browser: g4-browser.c reader.c reader.h g4pages.h tabsleep.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ g4-browser.c reader.c $(LDLIBS)
 
 compile-blocklists: compile-blocklists.c

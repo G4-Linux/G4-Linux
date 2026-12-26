@@ -73,6 +73,8 @@ static WebKitWebView *current_view(Browser *b)
 	return n < 0 ? NULL : WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, n));
 }
 
+#include "tabsleep.h"
+
 /* ---- What the person typed: an address, or a search ---- */
 
 static char *to_uri(const char *text)
@@ -414,6 +416,8 @@ static void apply_site(WebKitWebView *v, const char *uri, gboolean asked_already
 static void load_in(WebKitWebView *v, const char *uri)
 {
 	g_object_set_data(G_OBJECT(v), "first-page", NULL);   /* (this one instead) */
+	g_debug("begins to load: %s", uri);
+	tab_begins(v);
 	apply_site(v, uri, FALSE);
 	webkit_web_view_load_uri(v, uri);
 }
@@ -821,6 +825,8 @@ static void tab_title(WebKitWebView *v)
 
 static void on_view_changed(WebKitWebView *v, GParamSpec *pspec, Browser *b)
 {
+	if (tab_changed(v))
+		return;
 	/* The title comes after the page has loaded, as often as not. */
 	if (pspec && !strcmp(g_param_spec_get_name(pspec), "title")) {
 		const char *t = webkit_web_view_get_title(v);
@@ -863,7 +869,8 @@ static gboolean on_chrome_soon(gpointer b)
 
 static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b)
 {
-	(void)nb; (void)page; (void)n;
+	(void)nb; (void)n;
+	tab_shown(WEBKIT_WEB_VIEW(page));
 	if (!b->chrome_soon)
 		b->chrome_soon = g_idle_add(on_chrome_soon, b);
 }
@@ -878,8 +885,10 @@ static gboolean first_pages(gpointer data)
 	for (int i = 0; i < gtk_notebook_get_n_pages(b->tabs); i++) {
 		WebKitWebView *v = WEBKIT_WEB_VIEW(gtk_notebook_get_nth_page(b->tabs, i));
 		g_autofree char *uri = g_strdup(g_object_get_data(G_OBJECT(v), "first-page"));
-		if (uri)
+		if (uri && v == current_view(b))
 			load_in(v, uri);
+		else if (uri)
+			tab_waits(v);
 	}
 	return G_SOURCE_REMOVE;
 }
@@ -1129,10 +1138,12 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	gtk_notebook_set_show_tabs(b->tabs, gtk_notebook_get_n_pages(b->tabs) > 1);
 	if (focus)
 		gtk_notebook_set_current_page(b->tabs, n);
-	if (!related && b->drawn)
-		load_in(v, uri ? uri : START_PAGE);
-	else if (!related)
+	if (!related)
 		g_object_set_data_full(G_OBJECT(v), "first-page", g_strdup(uri ? uri : START_PAGE), g_free);
+	if (!related && b->drawn && v == current_view(b))
+		load_in(v, uri ? uri : START_PAGE);
+	else if (!related && b->drawn)
+		tab_waits(v);
 	if (!uri && !related)
 		gtk_widget_grab_focus(GTK_WIDGET(b->address));
 	return v;
