@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Activity Monitor: what's done right after a search's last letter (activity-search-at-once.c). Homes and a screen of its own. In the VM:
-#   scripts/tests/search-at-once.sh     APPS=FOLDER: another source tree's apps
+# Activity Monitor and Podcasts: what's done right after a search's last letter (activity-search-at-once.c, podcasts-search-at-once.c). Homes and a screen
+# of their own, no internet. In the VM:
+#   scripts/tests/search-at-once.sh [activity|podcasts...]     APPS=FOLDER: another source tree's apps
 #   SANITIZE=1: with the address and undefined behaviour sanitizers
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd) W=$(mktemp -d /var/tmp/search-at-once.XXXXXX) || exit 1
@@ -13,13 +14,14 @@ Xvfb -displayfd 5 -screen 0 1100x700x24 -nolisten tcp -noreset 5> $W/display > /
 for _ in $(seq 900); do [ -s $W/display ] && break; sleep .1; done
 export DISPLAY=:$(cat $W/display) GDK_BACKEND=x11 NO_AT_BRIDGE=1 LC_ALL=C.UTF-8 TZ=Pacific/Auckland GTK_USE_PORTAL=0
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS LANGUAGE
-[ $# -gt 0 ] || set -- activity
+[ $# -gt 0 ] || set -- activity podcasts
 pass=0 fail=0 n=0
 for a; do
 	cp -r "${APPS:-$S/apps}/$a" $W/$a && find $W/$a -name '*.o' -delete; cd $W/$a || exit 1
 	case $a in
 	activity) P="gtk+-3.0" D='-DACT_HELPER="/nowhere" -DACT_ALTIVEC="/nowhere"' O="cell.c inspect.c panels.c procs.c quit.c system.c altivec.c" ;;
-	*) echo "activity?" >&2; exit 2 ;;
+	podcasts) P="gtk+-3.0 gstreamer-1.0 libsoup-3.0 libxml-2.0 json-glib-1.0 sqlite3 libpng x11" D= O="art.c feed.c list.c net.c notes.c player.c rows.c store.c window.c" ;;
+	*) echo "activity or podcasts?" >&2; exit 2 ;;
 	esac
 	C="cc -std=gnu11 -O1 -g -Wall -Wextra $F $D -I. -I$S/scripts/tests $(pkg-config --cflags $P)"
 	$C -Dmain=${a}_main -c -o main-test.o main.c && $C -o $W/$a-test $S/scripts/tests/$a-search-at-once.c main-test.o $O $(pkg-config --libs $P) -lm || { fail=$((fail + 1)); continue; }
