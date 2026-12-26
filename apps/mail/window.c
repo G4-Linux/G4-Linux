@@ -50,6 +50,10 @@ static sqlite3_stmt *row_stmt;
 static char *search_text;
 static GHashTable *search_hits;  /* gint64 ids the servers found */
 static guint search_serial;
+static char *searched;           /* the field's words the list was last made with */
+static gboolean clicked;         /* in the list, since the field's last letter, */
+static gint64 clicked_at;        /* ... and when */
+static guint search_source;
 static int sort_by;              /* 0 date, 1 from, 2 subject, 3 size */
 static gboolean sort_up, only_unread, conversations = TRUE, sent_view;
 static guint rebuild_source, side_source;
@@ -73,6 +77,7 @@ static void menus_update(int selected);
 static void side_rebuild(void);
 static void update_title(void);
 static void set_view(const char *folders, const char *name, int role, const char *key);
+static gboolean search_now(void);
 
 /* ======================================================================== */
 /* The list's model: just rows                                              */
@@ -1267,6 +1272,7 @@ static void act_compose(void)
 
 static void act_delete(void)
 {
+	search_now();
 	GArray *ids = selected_messages(TRUE);
 	take_away(ids, 0, ROLE_TRASH, _("Delete"));
 	g_array_unref(ids);
@@ -1274,6 +1280,7 @@ static void act_delete(void)
 
 static void act_archive(void)
 {
+	search_now();
 	GArray *ids = selected_messages(TRUE);
 	take_away(ids, 0, ROLE_ARCHIVE, _("Archive"));
 	g_array_unref(ids);
@@ -1281,6 +1288,7 @@ static void act_archive(void)
 
 static void act_junk(void)
 {
+	search_now();
 	GArray *ids = selected_messages(TRUE);
 	/* in Junk, the button says Not Junk: back to the Inbox */
 	if (view.role == ROLE_JUNK)
@@ -1292,6 +1300,7 @@ static void act_junk(void)
 
 static void reply(ComposeKind k)
 {
+	search_now();
 	gint64 id = viewer_msg(viewer);
 	Message *m = viewer_message(viewer);
 	if (!id || !m) {
@@ -1304,7 +1313,7 @@ static void reply(ComposeKind k)
 static void act_reply(void) { reply(C_REPLY); }
 static void act_reply_all(void) { reply(C_REPLY_ALL); }
 static void act_forward(void) { reply(C_FORWARD); }
-static void act_print(void) { if (viewer) viewer_print(viewer, main_window); }
+static void act_print(void) { search_now(); if (viewer) viewer_print(viewer, main_window); }
 
 static gboolean all_have(GArray *ids, int flag)
 {
@@ -1320,6 +1329,7 @@ static gboolean all_have(GArray *ids, int flag)
 
 static void act_flag(void)
 {
+	search_now();
 	GArray *ids = selected_messages(FALSE);
 	set_flags(ids, !all_have(ids, F_FLAGGED), F_FLAGGED);
 	g_array_unref(ids);
@@ -1327,6 +1337,7 @@ static void act_flag(void)
 
 static void act_toggle_read(void)
 {
+	search_now();
 	GArray *ids = selected_messages(TRUE);
 	set_flags(ids, !all_have(ids, F_SEEN), F_SEEN);
 	g_array_unref(ids);
@@ -1377,6 +1388,7 @@ static GtkWidget *move_menu(void)
 static void on_move_button(GtkButton *b, gpointer u)
 {
 	(void)u;
+	search_now();
 	GtkWidget *m = move_menu();
 	gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
 }
@@ -1657,9 +1669,19 @@ static GtkWidget *mi(GtkWidget *menu, const char *label, void (*fn)(void))
 	return it;
 }
 
+/* Has the field other words than the list was made with? */
+static gboolean search_waits(void)
+{
+	return strcmp(gtk_entry_get_text(GTK_ENTRY(search)), searched ? searched : "") != 0;
+}
+
 static gboolean on_list_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)u;
+	if (search_waits()) {
+		clicked = TRUE;
+		clicked_at = g_get_monotonic_time();
+	}
 	if (e->type == GDK_BUTTON_PRESS)
 		drag_press(w, e);
 	if (e->type != GDK_BUTTON_PRESS || e->button != 3)
@@ -1693,18 +1715,49 @@ static gboolean on_list_button(GtkWidget *w, GdkEventButton *e, gpointer u)
 	return TRUE;
 }
 
-/* ---- Search ---- */
+/* ---- Search ----
+ * The field tells of its words 150 ms after the last letter, on a busy Mac later. Until then the list shows,
+ * and has chosen, what it did before. So whatever acts on the message chosen or shown has the search take effect
+ * first: what isn't found is neither. But a message clicked in the list after the last letter is the one meant. */
 
-static void on_search(GtkSearchEntry *e, gpointer u)
+static void search_apply(void)
 {
-	(void)u;
+	gboolean meant = clicked;
+	g_free(searched);
+	searched = g_strdup(gtk_entry_get_text(GTK_ENTRY(search)));
+	clicked = FALSE;
 	g_free(search_text);
-	search_text = g_strdup(gtk_entry_get_text(GTK_ENTRY(e)));
-	g_strstrip(search_text);
+	search_text = g_strstrip(g_strdup(searched));
 	if (search_hits)
 		g_hash_table_remove_all(search_hits);
 	search_serial++;
+	/* the message chosen stays so if it's found (as itself: what was a whole conversation is one message now) */
+	gint64 was = selected_id();
+	gboolean found = FALSE, whole = FALSE;
+	for (guint i = 0; was && order && i < order->len; i++)
+		if (g_array_index(order, Entry, i).id == was)
+			whole = g_array_index(order, Entry, i).count > 1;
 	list_rebuild(FALSE);
+	for (guint i = 0; was && !found && i < order->len; i++)
+		if (g_array_index(order, Entry, i).id == was && g_array_index(order, Entry, i).count <= 1) {
+			GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(list_view));
+			GtkTreePath *p = gtk_tree_path_new_from_indices(i, -1);
+			g_signal_handlers_block_by_func(sel, on_list_selection, list_view);
+			gtk_tree_selection_select_path(sel, p);
+			g_signal_handlers_unblock_by_func(sel, on_list_selection, list_view);
+			gtk_tree_path_free(p);
+			found = TRUE;
+		}
+	if (found) {
+		Restore *r = g_new0(Restore, 1);
+		r->sel = was;
+		g_idle_add_full(G_PRIORITY_HIGH_IDLE + 30, restore_scroll, r, NULL);
+		if (whole || viewer_msg(viewer) != was)
+			viewer_show(viewer, was, NULL);
+		update_toolbar();
+	} else if (*search_text && !meant) {
+		viewer_show(viewer, 0, NULL);
+	}
 	/* the servers look through the messages' text too */
 	if (strlen(search_text) >= 3)
 		for (guint i = 0; view.folders && i < view.folders->len; i++) {
@@ -1713,6 +1766,60 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 			if (a)
 				sync_search(a, f, search_text, search_serial);
 		}
+}
+
+static gboolean search_now(void)
+{
+	if (!main_window || clicked || !search_waits())
+		return FALSE;
+	search_apply();
+	return TRUE;
+}
+
+/* Not under the hand of somebody who clicked before the search took effect: their second click of two, their
+ * menu, the messages they drag. */
+static gboolean search_held(void)
+{
+	GtkWidget *g = gtk_grab_get_current();
+	if (dragged || (g && GTK_IS_MENU_SHELL(g)))
+		return TRUE;
+	if (!clicked)
+		return FALSE;
+	GdkModifierType mods = 0;
+	GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(main_window));
+	if (gw)
+		gdk_window_get_device_position(gw, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_window_get_display(gw))), NULL, NULL, &mods);
+	return (mods & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK)) || g_get_monotonic_time() - clicked_at < 500000;
+}
+
+static gboolean search_again(gpointer u)
+{
+	(void)u;
+	if (search_waits() && search_held())
+		return G_SOURCE_CONTINUE;
+	search_source = 0;
+	if (search_waits())
+		search_apply();
+	return G_SOURCE_REMOVE;
+}
+
+static void on_search(GtkSearchEntry *e, gpointer u)
+{
+	(void)e;
+	(void)u;
+	if (!main_window || !search_waits())
+		return;
+	if (!search_held())
+		search_apply();
+	else if (!search_source)
+		search_source = g_timeout_add(100, search_again, NULL);
+}
+
+static void on_search_letter(GtkEditable *e, gpointer u)
+{
+	(void)e;
+	(void)u;
+	clicked = FALSE;
 }
 
 /* ======================================================================== */
@@ -1985,12 +2092,13 @@ static void set_view(const char *folders, const char *name, int role, const char
 	if (search_hits)
 		g_hash_table_remove_all(search_hits);
 	/* a search was in the mailbox we left */
-	if (search_text && *search_text) {
+	if (*gtk_entry_get_text(GTK_ENTRY(search))) {
 		g_signal_handlers_block_by_func(search, on_search, NULL);
 		gtk_entry_set_text(GTK_ENTRY(search), "");
 		g_signal_handlers_unblock_by_func(search, on_search, NULL);
-		g_clear_pointer(&search_text, g_free);
 	}
+	g_clear_pointer(&search_text, g_free);
+	g_clear_pointer(&searched, g_free);
 	list_rebuild(FALSE);
 	GtkAdjustment *adj = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(list_view));
 	gtk_adjustment_set_value(adj, 0);
@@ -2779,7 +2887,7 @@ void window_select_message(gint64 msg)
 	/* new mail is in an Inbox: show the Inboxes if it isn't in view */
 	if (!in_view(m->folder) || view.flagged)
 		select_key("role:1");
-	if (search_text && *search_text)
+	if (*gtk_entry_get_text(GTK_ENTRY(search)))
 		gtk_entry_set_text(GTK_ENTRY(search), "");
 	list_rebuild(FALSE);
 	for (guint i = 0; order && i < order->len; i++) {
@@ -2960,6 +3068,7 @@ static void act_prefs(void) { prefs_show(0); }
 
 static void act_mark_all_read(void)
 {
+	search_now();
 	GArray *ids = g_array_new(FALSE, FALSE, sizeof(gint64));
 	for (guint i = 0; order && i < order->len; i++) {
 		Entry *e = &g_array_index(order, Entry, i);
@@ -3194,6 +3303,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	guint k = gdk_keyval_to_lower(e->keyval);
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(w));
 	gboolean typing = focus && GTK_IS_EDITABLE(focus);
+	if (focus != search)
+		search_now();
 	if (mods == GDK_CONTROL_MASK) {
 		switch (k) {
 		case GDK_KEY_n: act_compose(); return TRUE;
@@ -3250,7 +3361,12 @@ static void on_destroy(GtkWidget *w, gpointer u)
 		g_source_remove(rebuild_source);
 	if (side_source)
 		g_source_remove(side_source);
-	rebuild_source = side_source = 0;
+	if (search_source)
+		g_source_remove(search_source);
+	rebuild_source = side_source = search_source = 0;
+	/* (the next window's field is empty) */
+	g_clear_pointer(&search_text, g_free);
+	g_clear_pointer(&searched, g_free);
 	main_window = NULL;
 }
 
@@ -3321,6 +3437,7 @@ GtkWindow *window_new(void)
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_widget_set_size_request(search, 180, -1);
 	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
+	g_signal_connect(search, "changed", G_CALLBACK(on_search_letter), NULL);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), search, TRUE, TRUE, 0);
 	gtk_widget_set_margin_start(search, 10);
