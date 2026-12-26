@@ -354,7 +354,33 @@ REPOS="repos-$FULL.tar.xz"
 rl="$(mktemp -d "$WORK/release-repos.XXXXXX")"; chmod 755 "$rl"; mkdir "$rl"/{upper,work,repos} "$rl"/repos/{gentoo,g4linux}
 trap 'sudo umount "$rl/repos/gentoo" 2>/dev/null; sudo rm -rf --one-file-system "$rl"' EXIT
 sudo mount -t overlay overlay -o "lowerdir=$BR/var/db/repos/gentoo,upperdir=$rl/upper,workdir=$rl/work" "$rl/repos/gentoo"
-sudo rsync -a --exclude='/.*' "$BR/var/db/repos/g4linux/" "$rl/repos/g4linux/"
+# (G4 Linux's as the image has them, which the packages come from: the build root's is a view of this folder's
+# overlay, another revision's when the image was built from a copy of the sources. A kernel without its recipe
+# is taken away again by the update that brought it.)
+sudo rsync -a --exclude='/.*' "$IMG/var/db/repos/g4linux/" "$rl/repos/g4linux/"
+sudo python3 -I - "$OUT/packages/Packages" "$IMG/var/db/pkg" "$rl/repos/g4linux" <<'PY' || { echo "the package settings don't fit the packages: stopping" >&2; exit 1; }
+import os, re, sys
+index, vdb, repo = sys.argv[1:]
+want = {}
+for block in open(index).read().split("\n\n"):
+    f = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l)
+    if f.get("CPV") and f.get("REPO") == "g4linux":
+        want[f["CPV"]] = "the index"
+for cat in os.listdir(vdb):
+    for pf in os.listdir(os.path.join(vdb, cat)):
+        r = os.path.join(vdb, cat, pf, "repository")
+        if os.path.exists(r) and open(r).read().strip() == "g4linux":
+            want[f"{cat}/{pf}"] = "the image"
+def recipe(cpv):
+    cat, pf = cpv.split("/")
+    return os.path.join(repo, cat, re.sub(r"-[0-9][^-]*(-r[0-9]+)?$", "", pf), pf + ".ebuild")
+none = sorted(c for c in want if not os.path.isfile(recipe(c)))
+bad = [c for c in none if want[c] == "the image"]
+for c in none:                      # (an add-on of the App Store's may be an older build than its recipe)
+    print(f"   {'no recipe' if c in bad else 'NOTE: no recipe'} for {c} (in {want[c]})", file=sys.stderr)
+print(f"   {len(want) - len(none)} of G4 Linux's own {len(want)} packages have their recipe")
+sys.exit(bool(bad) or not want)
+PY
 repo_cache "$rl/repos"
 sudo tar -C "$rl/repos" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
   --exclude=.git --exclude=distfiles --exclude='g4linux/.*' -cf - gentoo g4linux | xz -T0 -6 > "$OUT/$REPOS"
