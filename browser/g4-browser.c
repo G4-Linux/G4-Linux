@@ -1100,7 +1100,7 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
 	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
-		kept_aside(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), g_get_monotonic_time() / G_USEC_PER_SEC - rest_of(v)->begun);
+		kept_crashed(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), rest_of(v)->begun, g_get_monotonic_time() / G_USEC_PER_SEC);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
@@ -2038,14 +2038,8 @@ static void setup(GApplication *app, gpointer data)
 	 * a private window, when it has one, would leave this unset.) */
 	g_autofree char *scripts_dir = g_build_filename(cache_dir, "scripts", NULL);
 	g_mkdir_with_parents(scripts_dir, 0700);
-	kept_aside(scripts_dir, -1);
 	g_autofree char *choices = settings_path();
-	int scripts_mb = kept_mb(choices, scripts_dir);
-	if (scripts_mb) {
-		g_autofree char *mb = g_strdup_printf("%d", scripts_mb);
-		g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
-		g_setenv("WEBKIT_SCRIPT_CACHE_SIZE_MB", mb, TRUE);
-	}
+	kept_apply(choices, scripts_dir);
 	jit_forced_off = g_file_test("/etc/g4linux/browser-no-jit", G_FILE_TEST_EXISTS);
 	compiler_engine((void *)webkit_web_view_new);
 	apply_jit(jit_wanted());
