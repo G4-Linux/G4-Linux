@@ -385,6 +385,7 @@ void preview_refresh(Preview *p)
 static void on_rotate(GtkButton *b, Preview *p)
 {
 	(void)b;
+	win_search_now(p->w);
 	GList *sel = win_selected(p->w);
 	ops_rotate_left(GTK_WINDOW(p->w->window), sel);
 	g_list_free(sel);
@@ -393,6 +394,7 @@ static void on_rotate(GtkButton *b, Preview *p)
 static void on_markup(GtkButton *b, Preview *p)
 {
 	(void)b;
+	win_search_now(p->w);
 	if (p->file)
 		markup_open(GTK_WINDOW(p->w->window), p->file);
 }
@@ -427,6 +429,7 @@ static void on_tags_item(GtkMenuItem *mi, Preview *p)
 /* More…: the programs that open it, and the tags. */
 static void on_more(GtkButton *b, Preview *p)
 {
+	win_search_now(p->w);
 	if (!p->file)
 		return;
 	GtkWidget *menu = gtk_menu_new();
@@ -463,6 +466,7 @@ static void on_more(GtkButton *b, Preview *p)
 
 static void on_add_tags(GtkButton *b, Preview *p)
 {
+	win_search_now(p->w);
 	if (p->files)
 		tags_popover(GTK_WIDGET(b), p->w, p->files);
 }

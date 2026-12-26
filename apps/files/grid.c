@@ -704,7 +704,8 @@ static gboolean rename_later(gpointer p)
 {
 	Grid *g = p;
 	g->rename_timer = 0;
-	grid_rename(g);
+	if (gtk_widget_has_focus(g->area))      /* (not over a search typed meanwhile) */
+		grid_rename(g);
 	return G_SOURCE_REMOVE;
 }
 
@@ -732,6 +733,7 @@ static void band_update(Grid *g)
 static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Grid *g)
 {
 	gtk_widget_grab_focus(a);
+	win_clicked(g->w);
 	if (g->entry)
 		rename_end(g, TRUE);
 	ensure_rows(g);

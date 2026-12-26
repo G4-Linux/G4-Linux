@@ -49,6 +49,9 @@ static void sidebar_sync(Win *w);
 static void pathbar_update(Win *w);
 static void bars_apply(Win *w);
 static void try_select_after(Win *w);
+static gboolean search_waits(Win *w);
+static gboolean grouped_rebuild(gpointer data);
+static gboolean selection_changed_idle(gpointer p);
 static void update_nav_buttons(Win *w);
 static gboolean scale_fits(Win *w);
 static void open_search(Win *w);
@@ -313,6 +316,7 @@ gboolean list_button_press(GtkWidget *tvw, GdkEventButton *ev, Win *w)
 	GtkTreeView *tv = GTK_TREE_VIEW(tvw);
 	if (ev->window != gtk_tree_view_get_bin_window(tv))
 		return FALSE;
+	win_clicked(w);
 	if (ev->state & (GDK_MOD4_MASK | GDK_SUPER_MASK))
 		ev->state |= GDK_CONTROL_MASK;  /* Cmd-click adds to the selection, as Ctrl-click does */
 	GtkTreePath *p = NULL;
@@ -1116,8 +1120,9 @@ static void set_location(Win *w, GFile *loc)
 	char *t = file_display_name(loc);
 	win_set_title(w, t);
 	g_free(t);
-	if (w->search_fold) {
+	if (w->search_fold || search_waits(w)) {
 		g_clear_pointer(&w->search_fold, g_free);
+		g_clear_pointer(&w->searched, g_free);
 		g_signal_handlers_block_matched(w->search, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
 		gtk_entry_set_text(GTK_ENTRY(w->search), "");
 		g_signal_handlers_unblock_matched(w->search, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, w);
@@ -1546,6 +1551,7 @@ static void on_group_btn(GtkButton *b, Win *w)
 /* The toolbar's Tags button: the chosen items' tags, in a popover. */
 static void on_tags_btn(GtkButton *b, Win *w)
 {
+	win_search_now(w);
 	GList *files = win_selected_files(w);
 	gboolean local = files != NULL;
 	for (GList *l = files; l; l = l->next)
@@ -1610,6 +1616,7 @@ static gboolean versions_offer(GFile *f)
 static void win_do(Win *w, const char *a)
 {
 	GtkWindow *gw = GTK_WINDOW(w->window);
+	win_search_now(w);
 	if (!strcmp(a, "open")) {
 		GList *sel = win_selected(w);
 		win_open(w, sel, FALSE);
@@ -2047,6 +2054,7 @@ void win_popup_menu(Win *w, GdkEvent *ev, gboolean on_items)
 
 static void on_share_btn(GtkButton *b, Win *w)
 {
+	win_search_now(w);
 	GList *sel = win_selected(w);
 	GtkWidget *menu = share_menu(w, sel);
 	g_list_free(sel);
@@ -2057,6 +2065,7 @@ static void on_share_btn(GtkButton *b, Win *w)
 
 static void on_action_button(GtkButton *b, Win *w)
 {
+	win_search_now(w);
 	GList *sel = win_selected(w);
 	GtkWidget *menu = build_menu(w, sel != NULL);
 	g_list_free(sel);
@@ -2102,6 +2111,7 @@ static void view_focus(Win *w)
 
 void win_set_mode(Win *w, ViewMode mode)
 {
+	win_search_now(w);
 	GList *sel = win_selected_files(w);
 	gboolean was_columns = w->mode == VIEW_COLUMNS;
 	if (w->mode == VIEW_COLUMNS && mode != VIEW_COLUMNS) {
@@ -2159,21 +2169,166 @@ static void on_view_btn(GtkToggleButton *b, Win *w)
 	win_set_mode(w, (ViewMode)i);
 }
 
-static void on_search(GtkSearchEntry *e, Win *w)
+/* ---- The search ----
+ * The field tells of its words 150 ms after the last letter, on a busy Mac later. Until then the
+ * views show, and have chosen, what they did before. So whatever acts on what's chosen or shown
+ * has the search take effect first, and acts on what is still in sight. But somebody who clicked
+ * in a view after the last letter means what they saw there. */
+
+static const char *search_words(Win *w)
 {
-	const char *t = gtk_entry_get_text(GTK_ENTRY(e));
+	return w->search ? gtk_entry_get_text(GTK_ENTRY(w->search)) : "";
+}
+
+static gboolean search_waits(Win *w)
+{
+	return strcmp(search_words(w), w->searched ? w->searched : "") != 0;
+}
+
+void win_clicked(Win *w)
+{
+	if (search_waits(w)) {
+		w->clicked = TRUE;
+		w->clicked_at = g_get_monotonic_time();
+	}
+}
+
+typedef struct {
+	GtkTreeView *tv;
+	GHashTable *was;
+	GPtrArray *keep;
+	gboolean same;
+} Keep;
+
+static gboolean keep_row(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, gpointer data)
+{
+	Keep *k = data;
+	if (!g_hash_table_contains(k->was, row_entry(m, it)))
+		return FALSE;
+	GtkTreePath *up = gtk_tree_path_copy(p);
+	if (gtk_tree_path_get_depth(p) == 1 || (gtk_tree_path_up(up) && gtk_tree_view_row_expanded(k->tv, up))) {
+		k->same = k->same && gtk_tree_selection_path_is_selected(gtk_tree_view_get_selection(k->tv), p);
+		g_ptr_array_add(k->keep, gtk_tree_path_copy(p));
+	}
+	gtk_tree_path_free(up);
+	return FALSE;
+}
+
+/* The rows of a list that were chosen stay chosen, if they're still in sight, and no others:
+ * GTK chooses the row after one that goes, which nobody did. */
+static void tree_keep(GtkTreeView *tv, GHashTable *was)
+{
+	GtkTreeSelection *s = gtk_tree_view_get_selection(tv);
+	GtkTreeModel *m = gtk_tree_view_get_model(tv);
+	Keep k = {tv, was, g_ptr_array_new_with_free_func((GDestroyNotify)gtk_tree_path_free), TRUE};
+	if (m && g_hash_table_size(was))
+		gtk_tree_model_foreach(m, keep_row, &k);
+	if (!k.same || gtk_tree_selection_count_selected_rows(s) != (int)k.keep->len) {
+		if (k.keep->len)
+			gtk_tree_view_set_cursor(tv, k.keep->pdata[0], NULL, FALSE);
+		else
+			gtk_tree_selection_unselect_all(s);
+		for (guint i = 1; i < k.keep->len; i++)
+			gtk_tree_selection_select_path(s, k.keep->pdata[i]);
+	}
+	g_ptr_array_unref(k.keep);
+}
+
+static void search_apply(Win *w)
+{
+	const char *t = search_words(w);
+	g_free(w->searched);
+	w->searched = g_strdup(t);
+	w->clicked = FALSE;
 	g_clear_pointer(&w->search_fold, g_free);
 	if (*t) {
 		char *n = g_utf8_normalize(t, -1, G_NORMALIZE_ALL);
 		w->search_fold = g_utf8_casefold(n ? n : t, -1);
 		g_free(n);
 	}
+	/* What was chosen: its Entries, which stay when their rows go. Icons and Gallery keep the
+	 * choice in them, so what isn't found loses it here, or it would come back with the rest. */
+	GHashTable *was = g_hash_table_new(NULL, NULL);
+	GtkTreeView *tv = w->mode == VIEW_COLUMNS ? columns_first(w->columns) : active_tree(w);
+	GList *sel = tv ? tree_selected(tv) : NULL;
+	for (GList *l = sel; l; l = l->next)
+		g_hash_table_add(was, l->data);
+	g_list_free(sel);
+	if (w->search_fold && w->loader) {
+		GHashTableIter hi;
+		gpointer e;
+		g_hash_table_iter_init(&hi, w->loader->entries);
+		while (g_hash_table_iter_next(&hi, NULL, &e))
+			if (((Entry *)e)->sel && !strstr(((Entry *)e)->fold, w->search_fold))
+				((Entry *)e)->sel = 0;
+	}
 	GtkTreeModel *m = w->model;
 	if (w->search_fold && m && GTK_IS_TREE_MODEL_FILTER(m))
 		gtk_tree_model_filter_refilter(GTK_TREE_MODEL_FILTER(m));
 	else
 		set_views_model(w);
-	win_selection_changed(w);
+	if (w->grouped_id)
+		grouped_rebuild(w);
+	tv = w->mode == VIEW_COLUMNS ? columns_first(w->columns) : active_tree(w);
+	if (tv)
+		tree_keep(tv, was);
+	g_hash_table_destroy(was);
+	/* (at once: the preview and Quick View mustn't go on offering what isn't found) */
+	if (w->status_id)
+		g_source_remove(w->status_id);
+	selection_changed_idle(w);
+}
+
+gboolean win_search_now(Win *w)
+{
+	if (w->desk || w->closing || w->clicked || !search_waits(w))
+		return FALSE;
+	search_apply(w);
+	return TRUE;
+}
+
+/* Not under the hand of somebody who clicked before the search took effect: their second click of
+ * two, their menu, the item they drag or whose name they type. */
+static gboolean search_held(Win *w)
+{
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(w->window)), *g = gtk_grab_get_current();
+	if (dnd_own || (g && GTK_IS_MENU_SHELL(g)) || (f && GTK_IS_EDITABLE(f) && gtk_widget_is_ancestor(f, w->stack)))
+		return TRUE;
+	if (!w->clicked)
+		return FALSE;
+	GdkModifierType mods = 0;
+	GdkWindow *gw = gtk_widget_get_window(w->window);
+	if (gw)
+		gdk_window_get_device_position(gw, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_window_get_display(gw))), NULL, NULL, &mods);
+	return (mods & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK)) || g_get_monotonic_time() - w->clicked_at < 500000;
+}
+
+static gboolean search_again(gpointer p)
+{
+	Win *w = p;
+	if (search_waits(w) && search_held(w))
+		return G_SOURCE_CONTINUE;
+	w->search_id = 0;
+	if (search_waits(w))
+		search_apply(w);
+	return G_SOURCE_REMOVE;
+}
+
+static void on_search(GtkSearchEntry *e, Win *w)
+{
+	(void)e;
+	if (w->closing || !search_waits(w))
+		return;
+	if (!search_held(w))
+		search_apply(w);
+	else if (!w->search_id)
+		w->search_id = g_timeout_add(100, search_again, w);
+}
+
+static void on_search_letter(GtkEditable *e, Win *w)
+{
+	(void)e;
+	w->clicked = FALSE;
 }
 
 static void on_search_stop(GtkSearchEntry *e, Win *w)
@@ -2239,6 +2394,8 @@ gboolean win_key(Win *w, GdkEventKey *e)
 	gboolean cmd = (e->state & CMD_MASK) != 0, shift = (e->state & GDK_SHIFT_MASK) != 0;
 	guint k = gdk_keyval_to_lower(e->keyval);
 	gboolean free_keys = not_typing(w);
+	if (cmd || in_views(w))
+		win_search_now(w);
 	if (cmd) {
 		/* These work everywhere, even while typing in the search field. */
 		switch (k) {
@@ -2413,7 +2570,7 @@ gboolean win_key(Win *w, GdkEventKey *e)
 			quickview_close(w);
 			return TRUE;
 		}
-		if (w->search_fold) {
+		if (*gtk_entry_get_text(GTK_ENTRY(w->search))) {
 			gtk_entry_set_text(GTK_ENTRY(w->search), "");
 			return TRUE;
 		}
@@ -3388,6 +3545,7 @@ static void on_more_sidebar(GtkMenuItem *mi, Win *w)
 
 static void on_more(GtkButton *b, Win *w)
 {
+	win_search_now(w);
 	GtkWidget *menu = gtk_menu_new();
 	if (!gtk_widget_get_visible(w->tool_views)) {
 		const char *names[] = {N_("as Icons"), N_("as List"), N_("as Columns"), N_("as Gallery"), N_("as Covers")};
@@ -4328,7 +4486,12 @@ static void tab_free(Win *w)
 	g_list_free_full(w->fwd, g_object_unref);
 	g_list_free_full(w->select_after, g_object_unref);
 	w->back = w->fwd = w->select_after = NULL;
+	if (w->search_id)
+		g_source_remove(w->search_id);
+	w->search_id = 0;
 	g_free(w->search_fold);
+	g_free(w->searched);
+	w->searched = NULL;
 	g_free(w->typeahead);
 	if (w->list_defer_path)
 		gtk_tree_path_free(w->list_defer_path);
@@ -4465,6 +4628,7 @@ static Win *tab_new(Frame *f, GFile *location, ViewMode mode, Win *like)
 	gtk_entry_set_width_chars(GTK_ENTRY(w->search), 4);
 	gtk_widget_set_size_request(w->search, SEARCH_FULL, -1);
 	gtk_widget_set_valign(w->search, GTK_ALIGN_CENTER);
+	g_signal_connect(w->search, "changed", G_CALLBACK(on_search_letter), w);
 	g_signal_connect(w->search, "search-changed", G_CALLBACK(on_search), w);
 	g_signal_connect(w->search, "stop-search", G_CALLBACK(on_search_stop), w);
 	g_signal_connect(w->search, "focus-out-event", G_CALLBACK(on_search_focus_out), w);

@@ -643,6 +643,7 @@ static void bar_to(Covers *c, double x)
 static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Covers *c)
 {
 	(void)a;
+	win_clicked(c->w);
 	gtk_widget_grab_focus(c->list);
 	if (ev->y >= c->bar_y - 4 && ev->x >= c->bar_x && ev->x <= c->bar_x + c->bar_w) {
 		if (ev->type != GDK_BUTTON_PRESS || ev->button != 1)

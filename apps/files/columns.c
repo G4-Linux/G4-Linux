@@ -344,6 +344,13 @@ void columns_set_root(Columns *c, GtkTreeModel *model, GFile *root)
 		col_add(c, root, model);
 }
 
+/* The first column's list: the only one a search is for. */
+GtkTreeView *columns_first(Columns *c)
+{
+	Col *col = col_at(c, 0);
+	return col ? GTK_TREE_VIEW(col->tv) : NULL;
+}
+
 static Col *active_col(Columns *c)
 {
 	Col *col = col_at(c, c->active);

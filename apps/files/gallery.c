@@ -554,6 +554,7 @@ static void open_chosen(Gallery *g, gboolean tab)
 static gboolean on_strip_press(GtkWidget *a, GdkEventButton *ev, Gallery *g)
 {
 	(void)a;
+	win_clicked(g->w);
 	ensure_rows(g);
 	gtk_widget_grab_focus(g->area);
 	int i = strip_hit(g, ev->x);
@@ -608,6 +609,7 @@ static gboolean on_strip_scroll(GtkWidget *a, GdkEventScroll *ev, Gallery *g)
 
 static gboolean on_area_press(GtkWidget *a, GdkEventButton *ev, Gallery *g)
 {
+	win_clicked(g->w);
 	gtk_widget_grab_focus(a);
 	Entry *e = row(g, g->cur);
 	if (ev->type == GDK_2BUTTON_PRESS && ev->button == 1 && e) {
