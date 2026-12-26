@@ -1,0 +1,23 @@
+G4 Linux: Freeciv with SDL shows the game also on a slow computer.
+
+The client runs one waiting job in each round, the first of its list, and new ones were put at the
+front. While a unit blinks the map's job comes back in every round, as soon as a round takes longer
+than the blinking. Then whatever else waited never had its turn: after "Start" the server had begun
+the game, and the client stayed on the page before it for good. (Seen with rounds of 2 seconds.)
+Now a new job goes to the end, as with the other clients.
+Upstreamable as it stands. GPL-2.0-or-later, as Freeciv.
+
+--- a/client/gui-sdl2/gui_main.c
++++ b/client/gui-sdl2/gui_main.c
+@@ -1225,7 +1225,10 @@
+     cb->callback = callback;
+     cb->data = data;
+ 
+-    callback_list_prepend(callbacks, cb);
++    /* At the end: one is run in each round, the first. If a new one could go
++       before it, those that come in every round (the map's, while a unit
++       blinks) would keep the others waiting for good on a slow computer. */
++    callback_list_append(callbacks, cb);
+   }
+ }
+ 

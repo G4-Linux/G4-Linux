@@ -1,0 +1,124 @@
+G4 Linux: Freeciv with SDL in its right colours on a big-endian processor.
+
+Its window's picture, its map's and its plain tiles were made with their colours in another order
+on a big-endian processor, and then handed over as SDL_PIXELFORMAT_ARGB8888. That format, like
+the masks, says where each colour is in the pixel as a number, and so is the same everywhere. On
+a G4 everything was blue and purple: red and green had changed places, blue was always full.
+(In SDL 1.2's days the masks were for pictures loaded byte by byte.)
+
+And fill_rect_alpha() takes the top byte of a pixel for its alpha value. In a picture from a file,
+and in one that SDL_gfx resized, that byte is red on a big-endian processor, and alpha is at the
+bottom: an area half covered with white lost its red and was turquoise. Such pictures now have a
+loop of their own. Little-endian processors have alpha on top there, and nothing changes for them.
+Upstreamable as it stands. GPL-2.0-or-later, as Freeciv.
+
+--- a/client/gui-sdl2/graphics.c
++++ b/client/gui-sdl2/graphics.c
+@@ -559,21 +559,14 @@
+ 
+   free_surfaces();
+ 
+-  if (is_bigendian()) {
+-    main_surface = SDL_CreateRGBSurface(0, width, height, 32,
+-                                        0x0000FF00, 0x00FF0000,
+-                                        0xFF000000, 0x000000FF);
+-    main_data.map = SDL_CreateRGBSurface(0, width, height, 32,
+-                                         0x0000FF00, 0x00FF0000,
+-                                         0xFF000000, 0x000000FF);
+-  } else {
+-    main_surface = SDL_CreateRGBSurface(0, width, height, 32,
+-                                        0x00FF0000, 0x0000FF00,
+-                                        0x000000FF, 0xFF000000);
+-    main_data.map = SDL_CreateRGBSurface(0, width, height, 32,
+-                                         0x00FF0000, 0x0000FF00,
+-                                         0x000000FF, 0xFF000000);
+-  }
++  /* The masks are of the pixel as a number, so they're the same on every
++     computer: those of SDL_PIXELFORMAT_ARGB8888, as main_data.maintext has it. */
++  main_surface = SDL_CreateRGBSurface(0, width, height, 32,
++                                      0x00FF0000, 0x0000FF00,
++                                      0x000000FF, 0xFF000000);
++  main_data.map = SDL_CreateRGBSurface(0, width, height, 32,
++                                       0x00FF0000, 0x0000FF00,
++                                       0x000000FF, 0xFF000000);
+ 
+   if (main_surface == NULL || main_data.map == NULL) {
+     log_fatal(_("Failed to create RGB surface: %s"), SDL_GetError());
+@@ -860,6 +853,44 @@
+ }
+ 
+ /**********************************************************************//**
++  The same for a surface with its alpha value at the bottom of the pixel.
++  Pictures from files are like that on big-endian computers: their bytes
++  are in the order R, G, B, A.
++**************************************************************************/
++static int fill_rect_alpha_below(SDL_Surface *surf, SDL_Rect *prect,
++                                 SDL_Color *pcolor)
++{
++  SDL_Rect area = {0, 0, surf->w, surf->h};
++  Uint32 color = SDL_MapRGB(surf->format, pcolor->r, pcolor->g,
++                            pcolor->b) >> 8;
++  int x, y;
++
++  if (prect != NULL && !SDL_IntersectRect(prect, &area, &area)) {
++    return 0;
++  }
++
++  lock_surf(surf);
++
++  for (y = 0; y < area.h; y++) {
++    Uint32 *pixel = (Uint32 *)((Uint8 *)surf->pixels
++                               + (area.y + y) * surf->pitch) + area.x;
++
++    for (x = 0; x < area.w; x++, pixel++) {
++      Uint32 rb = (*pixel >> 8) & 0x00FF00FF;
++      Uint32 g = (*pixel >> 8) & 0x0000FF00;
++
++      rb += ((color & 0x00FF00FF) - rb) * pcolor->a >> 8;
++      g += ((color & 0x0000FF00) - g) * pcolor->a >> 8;
++      *pixel = ((rb & 0x00FF00FF) | (g & 0x0000FF00)) << 8 | (*pixel & 0xFF);
++    }
++  }
++
++  unlock_surf(surf);
++
++  return 0;
++}
++
++/**********************************************************************//**
+   Fill rectangle with color with alpha channel.
+ **************************************************************************/
+ int fill_rect_alpha(SDL_Surface *surf, SDL_Rect *prect,
+@@ -879,6 +910,11 @@
+     return -3;
+   }
+ 
++  if (surf->format->BytesPerPixel == 4
++      && surf->format->Amask == 0x000000FF) {
++    return fill_rect_alpha_below(surf, prect, pcolor);
++  }
++
+   return __FillRectAlpha8888_32bit(surf, prect, pcolor);
+ }
+ 
+--- a/client/gui-sdl2/sprite.c
++++ b/client/gui-sdl2/sprite.c
+@@ -144,15 +144,9 @@
+   fc_assert_ret_val(height > 0, NULL);
+   fc_assert_ret_val(pcolor != NULL, NULL);
+ 
+-  if (is_bigendian()) {
+-    mypixbuf = SDL_CreateRGBSurface(SDL_SWSURFACE, width, height, 32,
+-                                    0x0000FF00, 0x00FF0000,
+-                                    0xFF000000, 0x000000FF);
+-  } else {
+-    mypixbuf = SDL_CreateRGBSurface(SDL_SWSURFACE, width, height, 32,
+-                                    0x00FF0000, 0x0000FF00,
+-                                    0x000000FF, 0xFF000000);
+-  }
++  mypixbuf = SDL_CreateRGBSurface(SDL_SWSURFACE, width, height, 32,
++                                  0x00FF0000, 0x0000FF00,
++                                  0x000000FF, 0xFF000000);
+ 
+   SDL_FillRect(mypixbuf, NULL,
+                SDL_MapRGBA(mypixbuf->format,
