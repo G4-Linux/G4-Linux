@@ -18,10 +18,12 @@ echo 'iwd_args=""' > "$E/conf.d/._cfg0001_iwd"
 # The owner's: a line of their own in two of those, and a file no one here provides.
 echo 'gtk-font-name = Comic Neue 14' >> "$E/gtk-3.0/settings.ini"; echo 'mi_NZ.UTF-8 UTF-8' >> "$E/locale.gen"
 echo '# mine' > "$E/ssl/openssl.cnf"; echo '# a new default' > "$E/ssl/._cfg0000_openssl.cnf"
+printf 'TapTyping=true\nonBattery_DimTime=300\n' > "$E/pbbuttonsd.cnf"; echo 'onBattery_DimTime=600' > "$E/._cfg0000_pbbuttonsd.cnf"
 echo 'Port 2222' > "$E/ssh/sshd_config"; echo '#Port 22' > "$E/ssh/._cfg0000_sshd_config"
 sums() { (cd "$E" && md5sum gtk-3.0/settings.ini locale.gen ssl/openssl.cnf ssh/sshd_config ssh/._cfg0000_sshd_config); }
 before=$(sums)
 bash "$T/g4-setup" --root "$T/disc" --update > "$T/said" 2>&1; ok "g4-setup --update ends well" $? 0
 ok "what is still asked about" "$(cd "$E" && find . -name '._cfg*')" ./ssh/._cfg0000_sshd_config
 ok "the files in use are as they were" "$(sums)" "$before"
+ok "an owner's own time in pbbuttonsd.cnf stays" "$(grep -c '^onBattery_DimTime=300$' "$E/pbbuttonsd.cnf")" 1
 exit $fail

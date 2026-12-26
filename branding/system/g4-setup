@@ -295,9 +295,10 @@ settings() {
 	# ---- No question left over about the files G4 Linux provides ----
 	# branding's own (GTK's settings.ini, which GTK has too), and the list of locales, written below:
 	# locale-gen, with a list of its own, isn't on the disc and comes with the first update. And OpenSSL's
-	# settings, whose default is ours (forge/portage/patches): beside one that its owner has changed.
+	# settings, whose default is ours (forge/portage/patches): beside one that its owner has changed. And
+	# pbbuttonsd's, whose package is ours: what G4 Linux changes in it, it changes below, line by line.
 	# shellcheck disable=SC2046
-	settled /etc/locale.gen /etc/ssl/openssl.cnf $(sed -n 's|^obj \(/etc/[^ ]*\) .*|\1|p' "$R"/var/db/pkg/g4linux/branding-*/CONTENTS 2>/dev/null)
+	settled /etc/locale.gen /etc/ssl/openssl.cnf /etc/pbbuttonsd.cnf $(sed -n 's|^obj \(/etc/[^ ]*\) .*|\1|p' "$R"/var/db/pkg/g4linux/branding-*/CONTENTS 2>/dev/null)
 
 	# ---- Services ----
 	# (g4-update-boot: Software Update's step at start-up, which installs a year's release
