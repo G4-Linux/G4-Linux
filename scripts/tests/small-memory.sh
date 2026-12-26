@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # A Mac with 256 or 384 MB: the session doesn't keep the Today panel in memory or start the effects by
 # itself, and has more compressed swap; from 512 MB up nothing changes. On pretend memory sizes: the
-# lines are g4-session's and zram-init.conf's own.
+# lines are g4-session's and zram-init.conf's own. And that swap at the shutdown.
 cd "$(dirname "$0")/../.." || exit 2
 T=$(mktemp -d); trap 'rm -r "${T:?}"' EXIT; no=0
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', not '$3'"; no=1; fi; }
@@ -26,4 +26,9 @@ is "1.25 GB, effects turned off by hand" "$(session 1290000 no-effects)" "g4-tod
 is "compressed swap: 256 MB, three quarters" "$(zram 236912)" 173
 is "compressed swap: 512 MB, half as before" "$(zram 499000)" 243
 is "compressed swap: 1.25 GB, half as before" "$(zram 1290000)" 629
+# OpenRC runs the service's stop with the runlevel's name: no devices, nothing to put away.
+devices() { RC_RUNLEVEL=$1 G4_MEMINFO=$T/mem sh -c '. branding/system/zram-init.conf; echo "$num_devices"'; }
+is "compressed swap: as the Mac turns off or restarts it's left alone" "$(devices shutdown)" 0
+is "compressed swap: at the start it's there" "$(devices boot)" 1
+is "compressed swap: for single-user mode it's put away" "$(devices single)" 1
 exit $no
