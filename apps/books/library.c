@@ -53,6 +53,20 @@ static void book_free(Book *b)
 	g_free(b);
 }
 
+/* One of one's own, for while a menu is open: the shelf's go when the folder is read again. */
+static Book *book_dup(const Book *b)
+{
+	Book *c = g_new0(Book, 1);
+	c->path = g_strdup(b->path);
+	c->title = g_strdup(b->title);
+	c->author = g_strdup(b->author);
+	c->key = g_strdup(b->key);
+	c->cover_png = g_strdup(b->cover_png);
+	c->pdf = b->pdf;
+	c->mtime = b->mtime;
+	return c;
+}
+
 /* ---- Reading the books (in a thread) ---- */
 
 static char *cover_file(const char *path)
@@ -440,12 +454,15 @@ static void on_menu_done(GtkWidget *m, gpointer u)
 
 static gboolean on_tile_press(GtkWidget *w, GdkEventButton *e, Book *b)
 {
+	(void)w;
 	if (e->button == 1 && e->type == GDK_2BUTTON_PRESS) {
 		open_book(b);
 		return TRUE;
 	}
 	if (e->button == 3 && e->type == GDK_BUTTON_PRESS) {
 		GtkWidget *menu = gtk_menu_new();
+		b = book_dup(b);
+		g_object_set_data_full(G_OBJECT(menu), "book", b, (GDestroyNotify)book_free);
 		const char *labels[] = {"Open", "Show in Files", NULL, "Move to Trash"};
 		GCallback cbs[] = {G_CALLBACK(on_open_item), G_CALLBACK(on_show_in_files), NULL, G_CALLBACK(on_trash_item)};
 		for (int i = 0; i < 4; i++) {
@@ -455,7 +472,9 @@ static gboolean on_tile_press(GtkWidget *w, GdkEventButton *e, Book *b)
 			gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 		}
 		gtk_widget_show_all(menu);
-		gtk_menu_attach_to_widget(GTK_MENU(menu), w, NULL);
+		/* (Not to its tile, which goes when the folder is read again: the menu went from the screen
+		 * with it, but kept the mouse and keyboard, and nothing in Books could be clicked.) */
+		gtk_menu_attach_to_widget(GTK_MENU(menu), win, NULL);
 		g_signal_connect(menu, "deactivate", G_CALLBACK(on_menu_done), NULL);
 		gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)e);
 		return TRUE;
