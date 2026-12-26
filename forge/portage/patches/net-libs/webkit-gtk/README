@@ -305,6 +305,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0261         ours: a page that decodes sound itself (WebCodecs) no longer ends its process, and gets sound. The numbers that describe it to
              GStreamer had another size than their type says, and a 32-bit processor read on from the wrong place. MP3 gets a decoder
              that can read it. Goes together with 0263. No switch.
+0263         ours: sound that a page decodes, or gives and takes as numbers, is in the right order of bytes: AudioDecoder's result,
+             AudioData's copyTo() and constructor, PCM both ways, and a page's own sound in a stream. Needs 0027. Goes together with
+             0261. No switch.
 
 Styles, tested
 --------------

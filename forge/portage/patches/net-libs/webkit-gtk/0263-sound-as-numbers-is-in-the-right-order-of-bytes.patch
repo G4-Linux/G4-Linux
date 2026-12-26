@@ -1,0 +1,128 @@
+Sound that a page decodes, or gives and takes as numbers, is in the right order of bytes (G4 Linux).
+A G4 has the highest byte of a number first; the web, and since 0027 a page's own arrays here, the lowest. Four places in WebKit mixed them up:
+  AudioDecoder    asked GStreamer for its result as "F32LE", lowest byte first. AudioData, which the page gets, knows this processor's own
+                  order only, and a page that asked for its format or copied the sound out ended its process. Now it's the own order
+  AudioData       copyTo() and the constructor copied the bytes as they were, so a page's Float32Array, Int16Array and Int32Array got noise
+                  and gave noise. Now they are turned round on the way in and out (0028 named this as left to do)
+  PCM             "pcm-s16" is, by the standard, sound in the format s16, so as a page's Int16Array has it: the lowest byte first. The same
+                  for its relatives. AudioDecoder and AudioEncoder took this processor's own order
+  a page's sound  that goes into a stream (Web Audio's createMediaStreamDestination) was called "F32LE" and was in the own order: noise
+Pictures that have more than 8 bits for a colour (VideoFrame) are as they were.
+WebKit's newest source has the first, the third and the fourth too (December 2026). Nothing changes where the lowest byte comes first.
+Needs 0027. Goes together with 0261. No switch.
+
+--- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceGStreamer.cpp
++++ b/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceGStreamer.cpp
+@@ -43,7 +43,7 @@ void MediaStreamAudioSource::consumeAudio(AudioBus& bus, size_t numberOfFrames)
+ 
+     // Lazily initialize caps, the settings don't change so this is OK.
+     if (!m_caps || GST_AUDIO_INFO_CHANNELS(&m_info) != static_cast<int>(bus.numberOfChannels())) {
+-        gst_audio_info_set_format(&m_info, GST_AUDIO_FORMAT_F32LE, m_currentSettings.sampleRate(), bus.numberOfChannels(), nullptr);
++        gst_audio_info_set_format(&m_info, GST_AUDIO_FORMAT_F32, m_currentSettings.sampleRate(), bus.numberOfChannels(), nullptr);
+         GST_AUDIO_INFO_LAYOUT(&m_info) = GST_AUDIO_LAYOUT_NON_INTERLEAVED;
+         m_caps = adoptGRef(gst_audio_info_to_caps(&m_info));
+     }
+--- a/Source/WebCore/Modules/webcodecs/WebCodecsAudioData.cpp
++++ b/Source/WebCore/Modules/webcodecs/WebCodecsAudioData.cpp
+@@ -34,9 +34,22 @@
+ #include "JSDOMPromiseDeferred.h"
+ #include "PlatformRawAudioData.h"
+ #include "WebCodecsAudioDataAlgorithms.h"
++#include <JavaScriptCore/TypedArrayStorage.h>
+ 
+ namespace WebCore {
+ 
++// A page's arrays have the lowest byte of each number first on every processor (TypedArrayStorage.h). Sound that WebKit holds is in
++// the processor's own order.
++static void flipSamples(std::span<uint8_t> bytes, AudioSampleFormat format)
++{
++    auto size = computeBytesPerSample(format);
++    auto samples = bytes.first(bytes.size() / size * size);
++    if (size == 2)
++        JSC::flipTypedArrayStorage(spanReinterpretCast<uint16_t>(samples));
++    else if (size == 4)
++        JSC::flipTypedArrayStorage(spanReinterpretCast<uint32_t>(samples));
++}
++
+ // https://www.w3.org/TR/webcodecs/#dom-audiodata-audiodata
+ ExceptionOr<Ref<WebCodecsAudioData>> WebCodecsAudioData::create(ScriptExecutionContext& context, Init&& init)
+ {
+@@ -44,6 +57,11 @@ ExceptionOr<Ref<WebCodecsAudioData>> WebCodecsAudioData::create(ScriptExecutionC
+         return Exception { ExceptionCode::TypeError, "Invalid init data"_s };
+ 
+     auto rawData = init.data.span();
++#if ENABLE(LITTLE_ENDIAN_TYPED_ARRAYS)
++    Vector<uint8_t> flippedData(rawData);
++    flipSamples(flippedData.mutableSpan(), init.format);
++    rawData = flippedData.span();
++#endif
+     auto data = PlatformRawAudioData::create(WTF::move(rawData), init.format, init.sampleRate, init.timestamp, init.numberOfFrames, init.numberOfChannels);
+ 
+     if (!data)
+@@ -137,6 +155,7 @@ ExceptionOr<void> WebCodecsAudioData::copyTo(BufferSource&& source, CopyToOption
+         return Exception { ExceptionCode::RangeError, "Buffer is too small"_s };
+ 
+     m_data.audioData->copyTo(source.mutableSpan(), destFormat, options.planeIndex, options.frameOffset, options.frameCount, maxCopyElementCount);
++    flipSamples(source.mutableSpan().first(allocationSize), destFormat);
+     return { };
+ }
+ 
+--- a/Source/WebCore/platform/audio/gstreamer/AudioDecoderGStreamer.cpp
++++ b/Source/WebCore/platform/audio/gstreamer/AudioDecoderGStreamer.cpp
+@@ -192,17 +192,18 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
+     } else if (codecName.startsWith("pcm-"_s)) {
+         auto components = codecName.split('-');
+         auto pcmFormat = components[1].convertToASCIILowercase();
++        // PCM's numbers are as in a page's arrays: the lowest byte first on every processor.
+         GstAudioFormat gstPcmFormat = GST_AUDIO_FORMAT_UNKNOWN;
+         if (pcmFormat == "u8"_s)
+             gstPcmFormat = GST_AUDIO_FORMAT_U8;
+         else if (pcmFormat == "s16"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_S16;
++            gstPcmFormat = GST_AUDIO_FORMAT_S16LE;
+         else if (pcmFormat == "s24"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_S24;
++            gstPcmFormat = GST_AUDIO_FORMAT_S24LE;
+         else if (pcmFormat == "s32"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_S32;
++            gstPcmFormat = GST_AUDIO_FORMAT_S32LE;
+         else if (pcmFormat == "f32"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_F32;
++            gstPcmFormat = GST_AUDIO_FORMAT_F32LE;
+         else {
+             GST_WARNING("Invalid LPCM codec format: %s", pcmFormat.ascii().data());
+             return;
+@@ -224,7 +225,7 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
+     GRefPtr<GstElement> harnessedElement = gst_bin_new(binName.ascii().data());
+     auto audioconvert = gst_element_factory_make("audioconvert", nullptr);
+     auto outputCapsFilter = gst_element_factory_make("capsfilter", nullptr);
+-    auto outputCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE", nullptr));
++    auto outputCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, GST_AUDIO_NE(F32), nullptr));
+     g_object_set(outputCapsFilter, "caps", outputCaps.get(), nullptr);
+     gst_bin_add_many(GST_BIN_CAST(harnessedElement.get()), audioconvert, outputCapsFilter, element.get(), nullptr);
+ 
+--- a/Source/WebCore/platform/audio/gstreamer/AudioEncoderGStreamer.cpp
++++ b/Source/WebCore/platform/audio/gstreamer/AudioEncoderGStreamer.cpp
+@@ -323,17 +323,18 @@ String GStreamerInternalAudioEncoder::initialize(const String& codecName, const
+     } else if (codecName.startsWith("pcm-"_s)) {
+         auto components = codecName.split('-');
+         auto pcmFormat = components[1].convertToASCIILowercase();
++        // PCM's numbers are as in a page's arrays: the lowest byte first on every processor.
+         GstAudioFormat gstPcmFormat = GST_AUDIO_FORMAT_UNKNOWN;
+         if (pcmFormat == "u8"_s)
+             gstPcmFormat = GST_AUDIO_FORMAT_U8;
+         else if (pcmFormat == "s16"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_S16;
++            gstPcmFormat = GST_AUDIO_FORMAT_S16LE;
+         else if (pcmFormat == "s24"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_S24;
++            gstPcmFormat = GST_AUDIO_FORMAT_S24LE;
+         else if (pcmFormat == "s32"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_S32;
++            gstPcmFormat = GST_AUDIO_FORMAT_S32LE;
+         else if (pcmFormat == "f32"_s)
+-            gstPcmFormat = GST_AUDIO_FORMAT_F32;
++            gstPcmFormat = GST_AUDIO_FORMAT_F32LE;
+         else
+             return makeString("Invalid LPCM codec format: "_s, pcmFormat);
+ 
