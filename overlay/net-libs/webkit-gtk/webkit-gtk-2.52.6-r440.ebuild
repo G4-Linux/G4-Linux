@@ -15,7 +15,10 @@
 # and paints less and its edges are right (that needs cairo-1.18.4-r2), a letter typed into a long text paints only what it changes, SHA-1
 # takes less work, and mends for frames, columns, tables of mails, positioned boxes, filters and blurs. r438 is r437 with 0214: an underline
 # knows the letters above it. r439 is r438 with 0215 and 0216: a page that has been laid out is shown before its other messages are handled,
-# and a video's controls come after that. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# and a video's controls come after that. r440 is r439 with 0217 to 0230, 0232 to 0236, 0239 and 0240: pages load and restyle with less
+# work (web fonts, widths of words, rules, the parser, letters, fontconfig, colour profiles, the content blocker), the interpreter does more
+# by itself, the garbage collector needs fewer fences, typing repaints less, a film keeps the screen on, and the engine's processes start
+# sooner. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"
@@ -298,7 +301,11 @@ src_configure() {
 		# G4 Linux: JavaScriptCore's LLInt in PowerPC assembly (instead of the C_LOOP) with the
 		# RegExp JIT on and the Baseline JIT off by default (forge/portage/patches 0030-0040).
 		# JSC_useJIT=false turns the JIT off at run time (Browser's menu does it for new pages).
+		# The engine's processes look into the libraries with the most of their names first (0239; scripts/browser/library-order.py).
+		local first=$(sed -n 's/^lib\(.*\)\.so\..*/\1/p' "${FILESDIR}"/first-libraries | tr '\n' ';')
+		[[ ${first} ]] || die "files/first-libraries is empty"
 		mycmakeargs+=(
+			-DWEBKIT_FIRST_LIBRARIES="${first%;}"
 			-DENABLE_C_LOOP=OFF
 			-DENABLE_JIT=ON
 			-DENABLE_DFG_JIT=OFF
