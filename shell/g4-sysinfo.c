@@ -263,17 +263,22 @@ static GPtrArray *dt_strings(const char *path, gsize skip)
 	return a;
 }
 
-/* The first cpu node: /proc/device-tree/cpus/PowerPC,G4@0 */
-static char *dt_cpu(void)
+/* The first cpu node: /proc/device-tree/cpus/PowerPC,G4@0; and how many there are. */
+static char *dt_cpu(int *count)
 {
+	char *first = NULL;
 	g_autoptr(GPtrArray) names = list_dir(DT "/cpus");
 	for (guint i = 0; names && i < names->len; i++) {
 		g_autofree char *p = g_build_filename(DT "/cpus", names->pdata[i], NULL);
 		g_autofree char *type = read_strf("%s/device_type", p);
-		if (!g_strcmp0(type, "cpu"))
-			return g_steal_pointer(&p);
+		if (g_strcmp0(type, "cpu"))
+			continue;
+		if (count)
+			++*count;
+		if (!first)
+			first = g_steal_pointer(&p);
 	}
-	return NULL;
+	return first;
 }
 
 /* ---- Formatting ---- */
@@ -683,7 +688,7 @@ static void read_caches(void)
 					    parse_size(size), (int)read_num(0, "%s/ways_of_associativity", dir),
 					    (int)read_num(0, "%s/coherency_line_size", dir), 0};
 	}
-	g_autofree char *node = dt_cpu();
+	g_autofree char *node = dt_cpu(NULL);
 	if (node && !cache_level(1, 0)) {
 		guint32 d = 0, i = 0, line = 0, sets = 0;
 		dt_u32f(&line, "%s/d-cache-block-size", node);
@@ -702,9 +707,25 @@ typedef struct {
 	char *chip, *name, *revision;
 	double mhz, bus_mhz, timebase_mhz, ratio;
 	gboolean altivec;
-	int count;
+	int count, there;     /* processors in use, and those in the Mac */
 } Cpu;
 static Cpu cpu;
+
+/* The L2 of a chip whose firmware gives it no size, as some processor cards' does. From the 7450 on it's in the chip, as
+ * large in each and as fast as the chip. (A 7400's or 7410's is a part of its own, so nobody knows: it isn't shown.) */
+static void chip_l2(unsigned pvr)
+{
+	Cache *c = cache_level(2, 0);
+	if (!c || c->size)
+		return;
+	guint64 kb = pvr == 0x8004 ? 1024 : pvr == 0x8002 || pvr == 0x8003 ? 512 : pvr == 0x8000 || pvr == 0x8001 ? 256 : 0;
+	if (kb) {
+		*c = (Cache){2, 'U', kb << 10, 8, 0, cpu.mhz};
+	} else {
+		*c = caches[--ncaches];
+		qsort(caches, (size_t)ncaches, sizeof *caches, cache_cmp);
+	}
+}
 
 static void read_cpu(void)
 {
@@ -739,7 +760,7 @@ static void read_cpu(void)
 	cpu.chip = g_strdup(model ? model : chip ? chip : "");
 	const char *family = g_str_has_prefix(cpu.chip, "74") ? "PowerPC G4" : g_str_has_prefix(cpu.chip, "7") ? "PowerPC G3" : "PowerPC";
 	cpu.name = *cpu.chip ? g_strdup_printf("%s (%s)", family, cpu.chip) : g_strdup(family);
-	g_autofree char *node = dt_cpu();
+	g_autofree char *node = dt_cpu(&cpu.there);
 	guint32 hz = 0, bus = 0, ratio = 0;
 	if (node && dt_u32f(&hz, "%s/clock-frequency", node) && hz)
 		cpu.mhz = hz / 1e6;
@@ -750,6 +771,7 @@ static void read_cpu(void)
 	if (node && dt_u32f(&ratio, "%s/processor-to-bus-ratio*2", node))
 		cpu.ratio = ratio / 2.0;
 	cpu.timebase_mhz = kv_num(info, "timebase", ':', 0) / 1e6;
+	chip_l2(pvr);
 }
 
 static char *cache_text(const Cache *c, gboolean full)
@@ -1645,8 +1667,8 @@ static void cpu_build(GtkWidget *page)
 	GtkWidget *g = grid_new(card(page, "Processor"));
 	row(g, "Processor Name", cpu.name);
 	row_opt(g, "Processor Speed", speed);
-	if (cpu.count > 1) {
-		g_autofree char *n = g_strdup_printf("%d", cpu.count);
+	if (cpu.count > 1 || cpu.there > 1) {      /* (the kernel for one processor uses one of two) */
+		g_autofree char *n = cpu.there > cpu.count ? g_strdup_printf("%d, %d in use", cpu.there, cpu.count) : g_strdup_printf("%d", cpu.count);
 		row(g, "Processors", n);
 	}
 	row(g, "AltiVec", cpu.altivec ? "Yes" : "No");
