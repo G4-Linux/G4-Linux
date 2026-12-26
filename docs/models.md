@@ -488,20 +488,45 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   it can't start on any Mac: it reads outputs from a PC video BIOS, and with none it stops with
   a segmentation fault. Our patch (forge/portage/patches/x11-drivers/xf86-video-r128) leaves the
   screen, its panel and its backlight to aty128fb, and draws with the chip: moving a window,
-  scrolling and filling. In QEMU's Rage 128 Pro, with 8 MB at 1024x768 and at 16 and 24/32 bits,
+  scrolling and filling. In QEMU's Rage 128 Pro, with 8 MB at 1024x768 and 1152x768 and at 16 and 24/32 bits,
   copies, fills, colours, both kinds of pointer and going to a console and back are right. QEMU
   can't show the speed, a real panel, the real engine's queue, or fills with other operations
   than a plain colour. Two owners of such PowerBooks reported upstream that their panel slowly
   turned white with the driver as released, which is why ours never writes to the panel.
-  Two costs to look for on a real Mac. Pages a program draws off the screen: with X's default
-  policy each went to the chip and back (850 kB read for a 500x500 one), so the trial sets
-  MigrationHeuristic to "smart" (30 kB). And letters: the driver can't blend, and for such a
-  driver X's EXA draws a line of text letter by letter with all its checks (ExaCheckGlyphs,
-  miGlyphs), where fbdev does it at once (fbGlyphs): 3 to 7 times as slow in QEMU. If the trial
-  shows it too, that is a small change to the X server to make before this driver is chosen.
+  Two costs were in EXA, the part of the X server that draws for such drivers, and both are the
+  processor's. Pages a program draws off the screen: with X's default policy each went to the chip
+  and back (850 kB read for a 500x500 one), so the trial sets MigrationHeuristic to "smart"
+  (30 kB). And letters: the driver can't blend, and EXA then drew a text letter by letter with
+  all its checks, a quarter as fast as fbdev in QEMU. Our patch (forge/portage/patches/x11-base/xorg-server)
+  draws it at once, as fbdev does. In QEMU every pixel of 768 pages of letters of all kinds (smooth,
+  for flat panels, plain; 24 and 16 bits; 1024x768 and the Titanium's 1152x768) is then the same as
+  fbdev's. The patch acts only with a driver that can't blend. It changes two functions of EXA and
+  adds one; the rest is the same instruction for instruction.
+  Drivers that can blend (radeon, nouveau) never reach those lines. Shown with the package itself on an
+  emulated G4 processor: a stand-in driver, set up as radeon's or as nouveau's and drawing by itself, wrote
+  down every call it got while 72 pages of letters and 20 test pictures were drawn. With 21.1.26 and with
+  21.1.26-r1 those are the same calls in the same order (160,908 as radeon, 167,995 as nouveau), and the
+  same pictures. The real drivers weren't run for this: that's for a real Mac.
   On a real Mac: `sudo g4-rage128`, installed with the driver. `measure` tries both drivers on a
   screen of its own; `on` puts the desktop on r128 until the Mac restarts, going back by itself
   if X doesn't come up, stops answering, or nobody says to keep it. On another chip it does nothing.
+  The chip's film picture (XVideo) can do 125 MHz. Above that the driver runs it at half the
+  screen's clock, but no real chip has shown yet that it does so when the kernel has set the size. So
+  there it's offered only to `g4-rage128 film`, which asks the chip first (Option "FilmAbove125MHz").
+
+  Where it has been seen on real Macs, as of 27 December 2026:
+
+  | Chip | Mac | Screen | Checked | As the desktop |
+  |---|---|---|---|---|
+  | Mobility M3 (4c46), 8 MB | PowerBook3,1 with a G4 | 1024x768 | 20 of 20 pictures, letters the same on 72 pages (an early trial) | kept until a restart |
+  | Rage 128 Pro (5046), 16 MB | PowerMac3,3 | 1920x1080 | 20 of 20, letters the same on 72 pages (as in update 14) | kept until a restart |
+  | Rage 128 (PCI Graphics), Titanium at 1152x768, Cube, Xserve | none | | | |
+
+  The screen dark and awake again: right on the PowerMac3,3 at 1920x1080, as its owner reported it. Not
+  tried on any of them: a film above 125 MHz, a visit to a console, and a PowerBook's sleep. Before it
+  can be the default: each of the three kinds of chip (Rage 128, Rage 128 Pro, Mobility M3) on a real
+  Mac for a week, with the screen dark and awake again, a console, and sleep on a PowerBook. Until then
+  it's its owner's choice.
 - **Patch 40 (every Radeon before the 9500): the family from the PCI id.** g4-graphics
   learns a Radeon's family from the kernel's "initializing kernel modesetting" line. If
   that line has left the kernel's log, an RV280 got today's Mesa (no driver for it:

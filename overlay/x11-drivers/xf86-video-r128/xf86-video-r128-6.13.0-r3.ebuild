@@ -21,6 +21,7 @@ DEPEND="
 	x11-libs/libX11
 	x11-libs/libXext
 	x11-libs/libXrender
+	x11-libs/libXv
 "
 RDEPEND="${DEPEND}
 	app-shells/bash
@@ -40,7 +41,7 @@ src_configure() {
 src_compile() {
 	xorg-3_src_compile
 	$(tc-getCC) ${CPPFLAGS} ${CFLAGS} ${LDFLAGS} -o "${T}"/rage128-chip \
-		"${FILESDIR}"/rage128-chip.c -lXrender -lXext -lX11 || die
+		"${FILESDIR}"/rage128-chip.c -lXv -lXrender -lXext -lX11 || die
 }
 
 src_install() {
@@ -48,4 +49,15 @@ src_install() {
 	dobin "${FILESDIR}"/g4-rage128
 	exeinto /usr/libexec/g4linux
 	doexe "${T}"/rage128-chip
+}
+
+# A trial's archive from a help session puts the command in /usr/local, where Terminal finds it
+# before this one. What is installed here is newer: only this one stays.
+pkg_postinst() {
+	xorg-3_pkg_postinst
+	local kit="${EROOT}"/usr/local/lib/rage128 link="${EROOT}"/usr/local/bin/g4-rage128
+	[[ $(readlink "${link}") != ../lib/rage128/g4-rage128 ]] || rm -f "${link}"
+	[[ -d ${kit} ]] || return 0
+	rm -f "${kit}"/{g4-rage128,rage128-chip,r128_drv.so,libexa.so,fbdev_drv.so}
+	rmdir --ignore-fail-on-non-empty "${kit}"
 }

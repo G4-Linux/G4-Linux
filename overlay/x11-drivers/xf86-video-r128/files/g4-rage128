@@ -6,8 +6,9 @@
 # with the processor, and stays the usual one.
 #
 #   g4-rage128 check          whether this Mac can try it
-#   g4-rage128 measure        about two minutes of test pictures, then your desktop is back as
+#   g4-rage128 measure        two to three minutes of test pictures, then your desktop is back as
 #                             it was: is the drawing right, and how fast is each driver?
+#   g4-rage128 film           20 seconds of coloured fields as a film that the chip shows, to look at
 #   g4-rage128 on [MINUTES]   your desktop on the new driver. This LOGS YOU OUT: save your work.
 #                             It goes back by itself after MINUTES (5) unless you say "keep",
 #                             and at once if it doesn't work
@@ -20,7 +21,9 @@
 #
 # In a help session, with no terminal to ask on: "g4-rage128 on 5 yes", once the owner has
 # saved their work and said so; and measure with --timeout 600.
-# From a folder with r128_drv.so and rage128-chip beside it, it uses those, not the system's.
+# From a folder with r128_drv.so and rage128-chip beside it, it uses those, not the system's; and
+# with libexa.so there too, that one (the part of X that draws for the driver). With fbdev_drv.so
+# there, "measure" tries that as well, beside the usual one; "on" never does.
 # (G4_TRIAL_DEPTH=16: at 16 bits. G4_TRIAL_OPTIONS: more lines for X's Device section.)
 set -u; umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -30,11 +33,14 @@ RUN=/run/rage128-trial LOG=/run/rage128-trial/log
 LINK=$ETC/xorg.conf.d/05-rage128-trial.conf     # (before 10-g4-graphics.conf: X takes the first)
 DRV=/usr/lib/xorg/modules/drivers/r128_drv.so CHIP=/usr/libexec/g4linux/rage128-chip
 [ -s "$HERE/r128_drv.so" ] && DRV=$HERE/r128_drv.so CHIP=$HERE/rage128-chip
+EXA=; [ -s "$HERE/libexa.so" ] && EXA=$HERE/libexa.so
+FB2=; [ -s "$HERE/fbdev_drv.so" ] && FB2=$HERE/fbdev_drv.so
 DEPTH=${G4_TRIAL_DEPTH:-24}
+FILM=                                    # set by the film step alone
 
 say() { echo "$*"; [ -d $RUN ] && [ -w $RUN ] && echo "$(date +%T) $*" >> $LOG; return 0; }
 die() { echo "g4-rage128: $*" >&2; exit 1; }
-usage() { sed -n '3,20p' "$SELF" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '3,21p' "$SELF" | sed 's/^# \{0,1\}//'; exit 1; }
 
 # A Mac without a Rage 128: one sentence, and nothing else is done.
 cards=0 ids=""
@@ -79,22 +85,29 @@ can() {
 ready() {      # what is written is in /run alone, and one link
 	mkdir -p $RUN/none || die "can't write to /run"
 	[ -L $LINK ] && [ ! -e $LINK ] && rm -f $LINK     # (from before a restart)
-	if [ "$DRV" != /usr/lib/xorg/modules/drivers/r128_drv.so ]; then
-		mkdir -p $RUN/modules/drivers && cp "$DRV" $RUN/modules/drivers/ || die "can't write to $RUN"
-	else rm -rf $RUN/modules; fi
+	# (removed first, never written over: an X that runs may have the old ones open)
+	rm -rf $RUN/modules $RUN/modules2
+	[ -z "$FB2" ] || { mkdir -p $RUN/modules2/drivers && cp "$FB2" $RUN/modules2/drivers/; } || die "can't write to $RUN"
+	if [ "$DRV" != /usr/lib/xorg/modules/drivers/r128_drv.so ] || [ -n "$EXA" ]; then
+		mkdir -p $RUN/modules/drivers && cp "$DRV" $RUN/modules/drivers/ && { [ -z "$EXA" ] || cp "$EXA" $RUN/modules/; } || die "can't write to $RUN"
+	fi
 	local size; size=$(monitor | sed -n 's/.*Modeline "\([0-9x]*\)".*/\1/p' | head -1)
 	say "this Mac: $(tr -d '\0' 2>/dev/null < /proc/device-tree/model), chip $ids, $(cat "$SYS/class/graphics/fb0/name"), $(cat "$SYS/class/graphics/fb0/virtual_size" 2>/dev/null)${size:+, for X $size}"
 }
 
-# X's settings for one driver.
+# X's settings for one driver (and "fbdev 2", the one beside this).
 conf() {
-	[ -d $RUN/modules ] && printf 'Section "Files"\n\tModulePath "%s/modules,/usr/lib/xorg/modules"\nEndSection\n' $RUN
+	local m=$RUN/modules; [ "$1" = fbdev ] && m=$RUN/modules${2:-0}
+	[ -d $m ] && printf 'Section "Files"\n\tModulePath "%s,/usr/lib/xorg/modules"\nEndSection\n' $m
 	printf 'Section "Device"\n\tIdentifier "Rage 128 trial"\n\tDriver "%s"\n' "$1"
 	if [ "$1" = fbdev ]; then printf '\tOption "fbdev" "/dev/fb0"\n'
 	# (smart: with X's own "always", a page a program draws off the screen went to the chip and
 	# back each time, 850 kB; the processor reads the chip's memory slowly)
 	else printf '\tOption "UseFBDev" "on"\n\tOption "MigrationHeuristic" "smart"\n%s' "${G4_TRIAL_OPTIONS:+	$G4_TRIAL_OPTIONS
-}"; fi
+}"
+		# (above 125 MHz the driver offers no film picture but for this step, which asks the chip first)
+		[ -z "$FILM" ] || printf '\tOption "FilmAbove125MHz" "on"\n'
+	fi
 	printf 'EndSection\n'
 	local mon size; mon=$(monitor); size=$(printf '%s' "$mon" | sed -n 's/.*Modeline "\([0-9x]*\)".*/\1/p' | head -1)
 	[ -z "$size" ] || printf '%s\n' "$mon"
@@ -105,53 +118,99 @@ conf() {
 
 # ---- Measuring, on a second X server ----
 
-one() {                                  # one DRIVER: the checks and the speeds
-	local drv=$1 x dog i up=""
-	conf "$drv" > "$RUN/$drv.conf"
+# A second X server for one driver ("fbdev 2": the one beside this); true once it answers.
+second_x() {
+	local drv=$1${2:-} i
+	conf "$@" > "$RUN/$drv.conf"
 	# (-ac: no cookie, for the minute it runs; nothing from the network reaches it)
 	Xorg :9 vt9 -nolisten tcp -noreset -ac -config "$RUN/$drv.conf" -configdir $RUN/none \
 		-logfile "$RUN/Xorg.$drv.log" > "$RUN/$drv.out" 2>&1 < /dev/null &
-	x=$!; X9=$x
-	( sleep 400; kill -9 $x ) > /dev/null 2>&1 & dog=$!
+	X9=$!; ( sleep 400; kill -9 $X9 ) > /dev/null 2>&1 & DOG=$!
 	for i in $(seq 60); do
-		kill -0 $x 2>/dev/null || break
-		[ -S /tmp/.X11-unix/X9 ] && DISPLAY=:9 "$CHIP" pointer 1 1 > /dev/null 2>&1 && { up=1; break; }
+		kill -0 $X9 2>/dev/null || break
+		[ -S /tmp/.X11-unix/X9 ] && DISPLAY=:9 "$CHIP" pointer 1 1 > /dev/null 2>&1 && { export DISPLAY=:9; return 0; }
 		sleep .5
 	done
-	if [ -n "$up" ]; then
-		export DISPLAY=:9
+	say "== $drv: X didn't start"; return 1
+}
+end_x() {                                # end_x DRIVER: it ends, and what its log has to say
+	local i x=$X9
+	kill $DOG 2>/dev/null; kill $x 2>/dev/null
+	for i in $(seq 20); do kill -0 $x 2>/dev/null || break; sleep .25; done
+	kill -9 $x 2>/dev/null; wait $x 2>/dev/null; X9=
+	grep -E "\(EE\)|timed out|EXA Accel|VideoRAM|Fatal|kernel's (screen|driver)" "$RUN/Xorg.$1.log" | grep -vE '\(EE\) error,|config directory|dbus-core' | sed 's/^/   /' | tee -a $LOG
+}
+# Your desktop in front again, however this ends.
+begin_x() {
+	BACK=$(tr -dc 0-9 < /sys/class/tty/tty0/active) X9=
+	trap '[ -n "$X9" ] && kill -9 $X9; chvt "${BACK:-7}"' EXIT
+	trap 'exit 1' INT TERM HUP
+}
+
+one() {                                  # one DRIVER [2]: the checks and the speeds
+	local drv=$1${2:-} up=
+	if second_x "$@"; then
+		up=1
 		say "== $drv, $DEPTH bits"
-		say "   $(DISPLAY=:9 xdpyinfo 2>/dev/null | sed -n 's/^ *dimensions: *\([0-9x]*\).*/\1/p') points"
+		say "   $(xdpyinfo 2>/dev/null | sed -n 's/^ *dimensions: *\([0-9x]*\).*/\1/p') points"
 		"$CHIP" check 2>&1 | grep -v '^ok' | sed 's/^/   /' | tee -a $LOG
 		# colour bars: the upper row drawn by the chip, the lower by the processor
 		"$CHIP" show 4 > /dev/null 2>&1
+		"$CHIP" text > "$RUN/$drv.text" 2> /dev/null
 		"$CHIP" bench 2 2>&1 | tee "$RUN/$drv.txt" >> $LOG
-		kill -0 $x 2>/dev/null || say "   X STOPPED during the test"
-	else
-		say "== $drv: X didn't start"
+		kill -0 $X9 2>/dev/null || say "   X STOPPED during the test"
 	fi
-	kill $dog 2>/dev/null; kill $x 2>/dev/null
-	for i in $(seq 20); do kill -0 $x 2>/dev/null || break; sleep .25; done
-	kill -9 $x 2>/dev/null; wait $x 2>/dev/null; X9=
-	grep -E '\(EE\)|timed out|EXA Accel|VideoRAM|Fatal|The kernel.s (screen|driver)' "$RUN/Xorg.$drv.log" | grep -vE '\(EE\) error,|config directory|dbus-core' | sed 's/^/   /' | tee -a $LOG
+	end_x "$drv"
 	[ -n "$up" ]
+}
+
+film() {                                 # the chip's own film picture (XVideo), which Videos uses
+	root film; can; on_r128 && die "your desktop is on the new driver: first sudo g4-rage128 off"
+	ready
+	cat <<'TEXT'
+Two rows of coloured fields for 20 seconds, on a dark screen. The upper row is a
+film that the graphics chip shows, and a dark bar moves through it. The lower one
+is a picture. Please look whether:
+
+  1. both rows have the same colours, field by field
+  2. the bar moves, and nothing flickers, on the whole screen
+  3. the film's edges are straight, with nothing beside them
+
+Then your desktop is back as it was. Begins in 10 seconds.
+TEXT
+	sleep "${G4_TRIAL_WAIT:-10}"; begin_x
+	local good= FILM=1
+	if second_x r128; then
+		say "== a film, $DEPTH bits"
+		# Above 125 MHz the film picture must run at a half or a quarter of the screen's clock.
+		# Asked of the chip itself, before anything is shown.
+		if "$CHIP" clock > $RUN/clock 2>&1; then good=1; fi
+		say "   $(cat $RUN/clock)"
+		if [ -n "$good" ]; then "$CHIP" film 20 2>&1 | sed 's/^/   /' | tee -a $LOG; else say "   So no film was shown."; fi
+	fi
+	end_x r128
+	[ -n "$good" ]
 }
 
 measure() {
 	root measure; can; ready
-	echo "Test pictures for about two minutes, longer on a large monitor. Then your desktop is back as it was."
+	local t=three; [ -z "$FB2" ] || t=four
+	echo "Test pictures for about $t minutes, longer on a large monitor. Then your desktop is back as it was."
 	echo "Please leave the Mac alone until then."
-	BACK=$(tr -dc 0-9 < /sys/class/tty/tty0/active) X9=
-	rm -f $RUN/fbdev.txt $RUN/r128.txt
-	trap '[ -n "$X9" ] && kill -9 $X9; chvt "${BACK:-7}"' EXIT
-	trap 'exit 1' INT TERM HUP
+	rm -f $RUN/{fbdev,fbdev2,r128}.{txt,text}
+	begin_x
 	# How fast the processor reaches the chip's memory (not under an r128 desktop, whose
 	# pictures are there): what a moved window costs on fbdev.
 	on_r128 || { echo "== the chip's memory"; "$CHIP" vram 2>&1 | sed 's/^/   /'; } | tee -a $LOG
-	one fbdev; one r128
+	one fbdev; [ -z "$FB2" ] || one fbdev 2; one r128
 	[ -s $RUN/fbdev.txt ] && [ -s $RUN/r128.txt ] || die "not both could be measured: $LOG, $RUN/Xorg.*.log"
-	{ echo; echo "How many a second:                            usual      new"
-	  awk -F'\t' 'NR == FNR { a[$1] = $2; next } $1 in a { printf "%-40s %10.1f %8.1f  %5.1f times\n", $1, a[$1], $2, a[$1] ? $2 / a[$1] : 0 }' $RUN/fbdev.txt $RUN/r128.txt; } | tee -a $LOG
+	local v
+	for v in ${FB2:+fbdev2} r128; do
+		paste $RUN/fbdev.text $RUN/$v.text | awk -F'\t' -v v=$v '$1 != $3 || $2 != $4 { n++ } END {
+			if (!NR) print "   letters: not compared"; else if (n) print "   LETTERS DIFFER on " n " of " NR " pages (" v ")"; else print "   letters: the same as usual on all " NR " pages (" v ")" }' | tee -a $LOG
+		{ echo; [ $v = r128 ] && echo "How many a second:                            usual      new" || echo "How many a second:                            usual    fbdev, copying by 16 bytes"
+		  awk -F'\t' 'NR == FNR { a[$1] = $2; next } $1 in a { printf "%-40s %10.1f %8.1f  %5.1f times\n", $1, a[$1], $2, a[$1] ? $2 / a[$1] : 0 }' $RUN/fbdev.txt $RUN/$v.txt; echo; } | tee -a $LOG
+	done
 }
 
 # ---- The desktop itself ----
@@ -278,6 +337,7 @@ what=${1:-}; [ $# -gt 0 ] && shift
 case "$what" in
 	check) can; echo "This Mac can try it (chip $ids). To see what it would gain: sudo g4-rage128 measure" ;;
 	measure) measure ;;
+	film) film ;;
 	on)
 		min=5 yes=""
 		for a; do case "$a" in yes) yes=yes ;; [1-9]|[1-5][0-9]|60) min=$a ;; *) die "on [MINUTES, 1 to 60]" ;; esac; done
