@@ -1232,7 +1232,7 @@ static void end_rename(Desktop *d, gboolean commit)
 				g_hash_table_insert(d->pending, g_strdup(final), p);
 				save_places(d);
 			}
-			ops_rename(GTK_WINDOW(d->win), file, final);
+			ops_rename_to(GTK_WINDOW(d->win), file, final);
 			g_free(final);
 		}
 		g_object_unref(file);

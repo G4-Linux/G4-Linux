@@ -503,7 +503,8 @@ void ops_test_answer(const char *answer);  /* keep, replace or stop when a name 
 void ops_run(GtkWindow *parent, OpKind kind, GList *sources, GFile *dest);
 void ops_delete_ask(GtkWindow *parent, GList *files, gboolean no_trash);   /* Delete Immediately */
 void ops_new_folder(Win *w);
-void ops_rename(GtkWindow *parent, GFile *file, const char *new_name);
+void ops_rename(GtkWindow *parent, GFile *file, const char *typed);
+void ops_rename_to(GtkWindow *parent, GFile *file, const char *new_name);   /* (asked about already) */
 void ops_empty_trash(GtkWindow *parent);
 void ops_copy_clipboard(GList *files);
 void ops_paste(Win *w, gboolean move);   /* move: Move Item Here */
