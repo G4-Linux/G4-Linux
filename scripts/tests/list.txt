@@ -1,0 +1,464 @@
+# What each script in this folder is, for run.sh: every .sh and .py has a line.
+#
+#   TEST  WHEN  SECONDS  FOR  [ARGUMENT...]      # a remark
+#
+# WHEN   quick   a test that runs by itself in a minute or less
+#        test    a test that runs by itself, and takes longer
+#        hand    a test that needs something given to it, or another machine: the remark says what
+#        look    makes pictures or figures for somebody to look at, and has no verdict
+#        part    a part of the tests named under FOR (- for many)
+# SECONDS  the most it may take on a machine with something to spare, some three times what it takes (- where run.sh doesn't run it)
+# FOR    the programs and settings it tries, as paths from the top of the tree, with commas and no spaces: run.sh --since and --for go by it
+#
+# A test ends with 0 only if everything was as it should be, 77 if it left something out, 2 if it couldn't be run.
+
+# --- Update, installation, release
+applications-sync.sh           test   180  branding/system/g4-applications-sync
+boot-device-disks.sh           test   600  installer/g4-install
+bluetooth-vhci-payload.sh      part   -    bluetooth-vhci.sh
+bluetooth-vhci.sh              hand   -    apps/settings,kernel/patches/linux       # ISO VMLINUX PAYLOAD: a disc, its kernel, and what bluetooth-vhci-payload.sh made
+checked-index.sh               quick  120  forge/release-index.py,installer/g4-index
+check-bootstrap.sh             hand   -    installer/g4-install       # DISK-IMAGE: an installed disk
+check-image.sh                 hand   -    forge/image.sh             # the image as it was last made (~/work/image-root); forge/image.sh runs it
+check-sources.sh               hand   -    forge/image.sh             # the image as it was last made; check-image.sh runs it
+encrypted-disk.sh              hand   -    installer/g4-install,live/initramfs       # an emulated Mac, some minutes
+emu-install.sh                 hand   -    installer/g4-install       # a disc and hours: a whole installation in an emulated Mac
+emu-install/common.sh          part   -    emu-install.sh
+emu-install/hfs.sh             part   -    emu-install.sh
+emu-install/install.sh         part   -    emu-install.sh
+emu-install/probe.sh           part   -    emu-install.sh
+fb-size.py                     quick  60   branding/system/g4-fb-size
+full-run.sh                    hand   -    forge/image.sh,forge/iso.sh,installer/g4-install       # the disc in out, and hours: everything before a release
+g4-get-discovery.sh            hand   -    installer/g4-get           # the top of the tree, and a network with nobody else's server on port 8080
+g4-get-e2e.sh                  hand   -    installer/g4-get           # root, the image and the internet
+g4-remove.sh                   quick  60   installer/g4
+get-public.sh                  quick  60   installer/g4-get
+graphics-detect.sh             quick  60   branding/system/g4-graphics
+graphics-modes.sh              quick  60   branding/system/g4-graphics,branding/system/41_g4linux,branding/desktop/g4-session
+image-names-test.py            quick  60   scripts/tests/image-names.py
+image-names.py                 part   -    check-image.sh,image-names-test.py
+installer-alone.sh             test   600  installer/g4-install
+installer-consent.sh           test   600  installer/g4-install
+installer-disc.sh              test   300  installer/g4-install
+installer-disk-module.sh       quick  60   installer/g4-install
+installer-free-space.sh        quick  60   installer/g4-install
+installer-keyboard.sh          quick  60   installer/g4-install,branding/system/g4-setup
+installer-large-text.sh        test   600  apps/setup
+installer-partition.sh         hand   -    installer/g4-install       # REPO, as root; needs hfsutils, which Debian 13 no longer has
+kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
+major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
+major-update/boot-test.sh      hand   -    installer/g4-major         # an emulated Mac and hours, after major-update-e2e.sh
+major-update/make-world.sh     part   -    major-update-e2e.sh
+major-update/migrate.d/2028-10-software-update-conf.sh   part  -  major-update-e2e.sh
+major-update/migrate.d/user/2028-10-dock.sh              part  -  major-update-e2e.sh
+major-update/pane-shots.sh     look   -    apps/settings
+major-update/serve.py          part   -    major-update-e2e.sh,store-pictures.sh,videos-thumbnails.sh
+major-update/stop.sh           part   -    major-update-e2e.sh
+migrate-keeps.sh               quick  60   installer/g4-migrate
+modules-list.sh                quick  60   branding/system/g4-setup,installer/g4-install
+old-kernels.sh                 quick  60   branding/system/g4-setup
+owners-settings.sh             quick  60   branding/system/g4-setup,branding/system/known-defaults
+package-updates.sh             quick  60   overlay/g4linux
+release-index-test.py          hand   -    forge/release-index.py     # the packages of 2026.12.0 beside it
+release-keys.sh                quick  60   branding/system/g4-setup
+release-packages-test.py       quick  60   forge/release.sh
+renamed-package.sh             quick  120  forge/portage/patches/sys-apps/portage
+repo-cache.sh                  test   600  forge/repo-cache.py
+root-by-uuid-qemu.sh           hand   -    kernel/patches/linux       # an emulated Mac
+schemas-hook.sh                quick  60   branding/system/portage-bashrc
+settled-files.sh               quick  60   branding/system/g4-setup
+split-home-qemu.sh             hand   -    installer/g4-install       # a disc, an emulated Mac and three hours
+start-file-qemu.sh             hand   -    forge/start-file.sh        # a disc and an emulated Mac
+static-libraries.sh            quick  60   branding/system/g4-setup
+tls-settings-update.sh         test   300  branding/system/g4-setup,branding/system/gnutls.config
+update-e2e.sh                  hand   -    forge/release.sh           # the image and a release's packages; forge/release.sh runs it
+update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update       # VERSION N: a release, a disc, and an hour
+update-pick-test.py            quick  60   installer/g4-update-pick,forge/update-meta.py
+update-size.sh                 test   300  installer/g4-update-needs,apps/settings
+usb-map.sh                     quick  60   forge/usb-map.py
+
+# --- Starting up, the kernel, the graphics driver, the sound
+apfs-be.sh                     hand   -    kernel/patches/apfs        # APFS_KO RAW_IMAGE SHA256S: a module, a Mac's image and its sums
+apm-partition.py               part   -    boot-console.sh,bootx.py,browser-boot.sh,check-bootstrap.sh,full-run.sh,split-home-qemu.sh
+boot-console.sh                look   -    live/initramfs
+bootx.py                       part   -    check-bootstrap.sh
+busybox-cross.sh               part   -    apfs-be.sh,grub-cd.sh,live-boot-chain.sh
+clib-start.sh                  look   -    forge
+disk-boot.sh                   look   -    forge/image.sh
+drive-doors-fan.sh             hand   -    kernel/patches/linux       # THERM_WINDTUNNEL.C: the driver's source, patched
+g4-thermal.sh                  quick  60   branding/system/g4-thermal
+gl/gpuclk.py                   look   -    kernel/patches/linux
+gl/ppmdiff.py                  part   -    gl/r200-look.sh
+gl/r200-look.sh                look   -    forge/portage/patches
+gl/vram-look.py                look   -    forge/portage/patches
+graphics-qemu-ati.sh           hand   -    branding/system/g4-graphics,branding/system/g4-fb-size       # a disc and an emulated Mac
+grub-anywhere.sh               look   -    forge/iso.sh
+grub-cd.sh                     look   -    forge/iso.sh
+grub-code.py                   part   -    check-image.sh
+grub-memory.py                 part   -    grub-memory.sh
+grub-memory.sh                 hand   -    forge/portage/patches/sys-boot/grub       # a disc
+grub-watch.sh                  look   -    forge/iso.sh
+hfsplus-forks.sh               hand   -    kernel/patches/linux       # a machine with the patched kernel, as root
+kernel-copy/kernel-copy.sh     hand   -    kernel/patches/linux       # LINUX-SOURCE: a patched tree
+kernel-copy/planted.sh         hand   -    kernel/patches/linux       # LINUX-SOURCE: a patched tree; half an hour
+kernel-icache.sh               look   -    kernel/patches/linux
+kernel-regs/run.sh             hand   -    kernel/patches/linux       # a patched tree beside it
+kernel-switch/build.sh         part   -    kernel-switch/qemu.sh,kernel-switch/kit.sh
+kernel-switch/kit-stops.sh     hand   -    kernel/patches/linux       # what kernel-switch/build.sh made
+kernel-switch/kit.sh           hand   -    kernel/patches/linux       # a real Mac
+kernel-switch/qemu.sh          hand   -    kernel/patches/linux       # what kernel-switch/build.sh made
+light-sensor.sh                test   300  branding/system/g4-setup
+live-boot-chain.sh             part   -    disk-boot.sh,grub-cd.sh,macos-disk.sh
+live-late-disc.sh              hand   -    live/initramfs             # an emulated Mac
+live-welcome.sh                test   300  shell,branding/desktop/g4-session
+macos-boot.sh                  quick  60   branding/system/g4-macos-boot,branding/system/42_macos
+macos-burn.py                  part   -    full-run.sh,grub-memory.sh
+macos-disk.sh                  part   -    macos-menu.sh
+macos-menu.sh                  hand   -    branding/system/g4-macos-boot       # an emulated Mac
+nouveau-transfer.sh            quick  60   forge/portage/patches/x11-drivers
+ofw-probe.sh                   look   -    forge/iso.sh
+ofw-type.sh                    look   -    forge/iso.sh
+radeon-commands.sh             hand   -    forge/portage/patches      # OLD NEW: two builds of Mesa
+radeon-commands/compare.py     part   -    radeon-commands.sh,varargs.sh
+rage128-trial.sh               test   300  overlay/x11-drivers/xf86-video-r128,branding/system/g4-graphics
+safe-graphics-qemu.sh          hand   -    live/initramfs,shell       # a disc and an emulated Mac
+small-memory.sh                quick  60   branding/desktop/g4-session,branding/system/zram-init.conf
+sound-models.sh                quick  60   branding/system/g4-sound.initd
+wifi-hwsim.sh                  hand   -    branding/system            # a disc and an emulated Mac
+
+# --- The libraries and Portage's packages
+autohinter.sh                  test   900  forge/portage/patches/media-libs/freetype
+certificate-limits.sh          test   600  overlay/net-libs/glib-networking
+certificate-missing.sh         test   900  overlay/net-libs/glib-networking
+certificate-purpose.sh         test   600  overlay/net-libs/glib-networking
+certificates-once.sh           test   900  overlay/net-libs/glib-networking,forge/portage/patches/net-libs/glib-networking
+cipher-order.sh                test   600  branding/system/gnutls.config
+clock-online.sh                test   300  installer/clock.dhcpcd-hook
+compose-table.sh               test   300  branding/system/compose
+control-click.sh               hand   -    forge/portage/patches/x11-drivers/xf86-input-libinput       # an emulated Mac, 6 GB of memory and the driver's source
+control-click/press.py         part   -    control-click.sh
+dead-contexts.sh               hand   -    kernel/patches/to-test     # its program built for the G4, and a Mac or an emulated one, as root
+expat-less-work.sh             test   600  forge/portage/patches
+fontconfig-scan.sh             test   900  forge/portage/patches
+fontconfig-scan/rules.py       part   -    fontconfig-scan.sh
+freetype/few.py                part   -    autohinter.sh
+gdk-pictures-altivec.sh        test   600  forge/portage/patches
+gdk-visuals.sh                 test   600  forge/portage/patches
+gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.conf
+gst-colours.sh                 test   600  forge/portage/patches
+layers-check.sh                part   -    compositor-layers.sh
+mesa-settings.sh               quick  60   forge/portage/patches
+nettle-aes-tables.py           hand   -    forge/portage/patches/dev-libs/nettle      # the patch it's to look at
+nettle-vectors.py              hand   -    forge/portage/patches/dev-libs/nettle      # files with published vectors
+own-functions.py               hand   -    forge/portage/env          # a package's name
+pixbuf-png-texts.sh            test   900  forge/portage/patches
+qjs-be-each.sh                 hand   -    overlay                    # QuickJS's source in /tmp/qjs, which nothing puts there
+qjs-be-test.sh                 hand   -    overlay                    # QuickJS's source in /tmp/qjs, which nothing puts there
+tls-hello.py                   part   -    cipher-order.sh
+tls/servers.py                 part   -    certificate-missing.sh,certificate-purpose.sh
+varargs.sh                     test   900  apps,shell
+varargs/compare.py             part   -    varargs.sh,radeon-commands.sh
+varargs/read.sh                part   -    varargs.sh
+webp-altivec.sh                test   900  forge/portage/patches/media-libs/libwebp
+
+# --- The desktop: menu bar, Dock, window manager, compositor, lock screen, login
+app-brackets.py                part   -    app-checks.sh
+app-checks.sh                  part   -    context-menus.sh,fontbook-narrow.sh,photos-checks.sh,pictures-marks.sh,pictures-signatures.sh,videos-checks.sh
+app-screen.sh                  part   -    context-menus.sh,fontbook-narrow.sh,photos-app.sh,pictures-marks.sh,pictures-signatures.sh,videos-app.sh
+backup-bar.sh                  test   300  shell
+bluez-mock.py                  part   -    bluetooth-ui.sh
+brightness-bezel.sh            test   300  shell
+build-head.sh                  test   900  apps,shell
+camera-bar.sh                  test   300  shell
+compositor-activity.sh         test   300  shell/g4-compositor.c
+compositor-bar.sh              test   300  shell/g4-compositor.c
+compositor-bypass.sh           test   300  shell/g4-compositor.c
+compositor-cube.sh             test   300  shell/g4-compositor.c
+compositor-ends.sh             test   600  shell/g4-compositor.c
+compositor-fade.sh             test   300  shell/g4-compositor.c
+compositor-firstframe.sh       test   600  shell/g4-compositor.c,apps/wm
+compositor-gate.sh             hand   -    shell/g4-compositor.c      # runs all the others with "compositor" in their names one after another, as they're run here singly
+compositor-glass.sh            test   300  shell/g4-compositor.c
+compositor-keys.sh             test   300  shell/g4-compositor.c
+compositor-late.sh             test   300  shell/g4-compositor.c
+compositor-layers.sh           test   300  shell/g4-compositor.c
+compositor-lock.sh             test   600  shell/g4-compositor.c,apps/lock
+compositor-login.sh            test   300  shell/g4-compositor.c
+compositor-moveto.sh           test   300  shell/g4-compositor.c
+compositor-proof.sh            test   300  shell/g4-compositor.c
+compositor-rest.sh             test   300  shell/g4-compositor.c
+compositor-screen-limits.sh    test   300  shell/g4-compositor.c
+compositor-screensize.sh       test   300  shell/g4-compositor.c
+compositor-scrot.sh            test   300  shell/g4-compositor.c
+compositor-still.sh            test   300  shell/g4-compositor.c
+compositor-truth.sh            test   600  shell/g4-compositor.c
+compositor-wobbly.sh           test   300  shell/g4-compositor.c
+context-menus.sh               test   900  apps,shell
+desktop-closed.sh              test   300  shell
+dock-cut-out.sh                test   300  shell
+dock-keys.sh                   test   300  shell
+dock-menu-gone.sh              test   300  shell
+dual-display.sh                test   900  shell,apps/wm,apps/settings
+dual-display/display_unplug.py      part  -  dual-display.sh
+dual-display/own_procs.py           part  -  dual-display.sh
+dual-display/shell_dualhead.py      part  -  dual-display.sh
+dual-display/shell_dualhead_live.py part  -  dual-display.sh
+dual-display/shell_popups.py        part  -  dual-display.sh
+film-screen.sh                 test   300  shell,apps/videos,apps/lock
+isolate.sh                     part   -    run-test.sh
+label-sizes.sh                 test   300  branding/desktop/theme
+launcher-pictures.sh           test   300  shell
+launchpad-dock.sh              test   300  shell
+lock-early.sh                  test   300  apps/lock
+lock-held.sh                   test   300  apps/lock
+lock-hung.sh                   test   300  apps/lock
+lock-light.sh                  test   300  apps/lock
+lock-light/elogind.py          part   -    lock-light.sh
+lock-menu.sh                   test   600  apps/lock,shell
+lock-over.sh                   test   300  apps/lock
+lock-words.sh                  test   300  apps/lock
+login-keys.sh                  test   300  shell
+login-small.sh                 test   300  apps/lock,apps/setup
+mock-iwd.py                    part   -    wifi-not-woken.sh
+opened-again.sh                test   300  apps/settings,apps/wm
+own-procs.sh                   part   -    -
+own-screen.sh                  part   -    camera.sh,desktop-closed.sh,dock-cut-out.sh,film-screen.sh,launchpad-dock.sh,lock-words.sh,scan.sh,today-weather-network.sh
+polkit-agent-late.sh           test   300  apps/polkit
+polkit-agent.sh                quick  60   apps/polkit
+polkit-dialog.sh               test   300  apps/polkit
+power-speed.sh                 quick  60   shell/g4-power.c,shell/power-speed.h
+program-paths.sh               part   -    check-image.sh
+run-test.sh                    quick  240  scripts/tests/run.sh,scripts/tests/isolate.sh,scripts/tests/own-group.sh
+own-group.sh                   part   -    run-test.sh,store-apps.sh
+g4-screen.sh                   part   -    store-apps.sh
+store-apps-files.py            part   -    store-apps.sh
+run.sh                         part   -    run-test.sh
+savers.sh                      test   600  apps/savers
+screen-sizes.sh                look   -    shell
+session-order.sh               quick  120  shell,branding/desktop/g4-session
+session-shell.sh               quick  60   shell,branding/desktop/g4-session
+shell-otherbus.sh              test   300  shell
+shell-still.sh                 test   300  shell
+shell-u27.sh                   look   -    shell
+sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
+text-view.sh                   test   300  branding/desktop/theme
+theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
+ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
+update-menu.sh                 test   300  shell
+volume-keys.sh                 test   300  shell
+wifi-not-woken.sh              hand   -    shell                      # G4-SHELL: a built one
+wm-lib.sh                      part   -    appearance.sh,modern-apps.sh,modern-productivity.sh
+zoom.sh                        test   300  apps/settings
+
+# --- System Settings, Setup, Guide, Help
+access-contrast.py             quick  60   apps/settings,branding/desktop/theme
+appearance.sh                  test   600  apps/settings,branding/desktop/theme
+audacious-skin.sh              look   -    branding/desktop
+bluetooth-ui.sh                look   -    apps/settings,shell
+command-click.sh               test   300  apps/settings
+command-keys.sh                test   300  apps/settings
+control-click-settings.sh      test   300  apps/settings,shell/controlclick.h
+default-apps.py                quick  60   branding/desktop/mimeapps.list
+fake-notifications.py          part   -    calendar-alerts.sh
+guide.sh                       test   600  apps/guide
+help-app.sh                    test   600  help
+help-ideas.sh                  hand   -    site/lib/ideas.js          # site/node_modules (npm install in site)
+help-redirects.py              test   300  help
+help-remote.sh                 hand   -    site/api/help              # site/node_modules, root and the internet
+help-sessions.sh               hand   -    site/api/help              # site/node_modules (npm install in site)
+keyboards-typed.py             test   600  apps/settings,apps/setup,branding/system/g4-setup
+keyboards.py                   quick  60   apps/settings,apps/setup,branding/system/g4-setup
+printers-ask-scan.sh           test   300  apps/settings
+report-facts.sh                quick  60   installer/g4-report
+report-private.sh              quick  60   installer/g4-report
+settings-adb-trackpad.sh       test   300  apps/settings
+settings-app.sh                part   -    settings-checks.sh,settings-daemon.sh,settings-displays.sh,settings-gallery.sh,settings-wallpapers.sh
+settings-checks.sh             test   1800 apps/settings
+settings-daemon.sh             test   600  apps/settings
+settings-displays.sh           test   900  apps/settings
+settings-gallery.sh            look   -    apps/settings
+settings-helper.sh             test   600  apps/settings
+settings-large-text.sh         test   600  apps/settings
+settings-panes.py              quick  60   apps/settings,shell/search.h
+settings-wallpapers.sh         look   -    apps/settings,branding/art/wallpapers
+
+# --- Files, archives, disks, backups
+archive-mac.sh                 test   900  apps/archive
+archive-mac/fuzz.py            part   -    archive-mac.sh
+archive-mac/macfiles.py        part   -    archive-mac.sh,files-appledouble.sh,fuzz/binary-seeds.py
+archive-safe.sh                quick  60   apps/archive
+backup-engine.py               part   -    backup-engine.sh
+backup-engine.sh               test   3600 apps/backups
+backups-app.sh                 look   -    apps/backups
+backups-erase.sh               test   600  apps/diskutil,apps/backups
+diskutil-app.sh                hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own: diskutil-app.sh all
+diskutil-helper.sh             part   -    diskutil-app.sh
+diskutil-identity.sh           hand   -    apps/diskutil              # isolate.sh --disks, for loop devices of its own
+files-appledouble.sh           test   600  apps/files,apps/archive
+files-ask-changed.sh           test   300  apps/files
+files-copy.sh                  test   600  apps/files
+files-info.sh                  test   300  apps/files
+files-keep.sh                  test   600  apps/files
+files-launcher.sh              test   300  apps/files
+files-resize.sh                test   300  apps/files
+files-search-at-once.sh        test   300  apps/files
+files-server.sh                test   600  apps/files
+files-sidebar.sh               test   300  apps/files
+files-trash.sh                 test   300  apps/files
+files-versions.sh              test   300  apps/files
+print-to-file.sh               test   600  apps
+
+# --- The apps
+activity-many.sh               test   300  apps/activity
+apps-smoke.sh                  hand   -    apps                       # the live preview (scripts/preview.sh start), and an hour; the only one that opens each program as the G4's own
+benchmark-app.sh               look   -    apps/benchmark
+benchmark-send.sh              test   300  apps/benchmark,site/api/help/benchmarks.js
+books-menu-reread.sh           test   300  apps/books
+calculator-regions.sh          quick  60   apps/calculator
+calendar-alerts.sh             test   600  apps/calendar
+calendar-app.sh                part   -    calendar-alerts.sh,calendar-screens.sh,calendar-sync.sh,contacts-sync.sh
+calendar-cut.sh                hand   -    apps/calendar              # G4-CALENDAR: one built with -DSYNC_TEST
+calendar-data.py               part   -    calendar-screens.sh,calendar-sync.sh,modern-productivity.sh
+calendar-import.sh             hand   -    apps/calendar              # G4-CALENDAR: a built one
+calendar-invite.py             hand   -    apps/calendar              # G4-CALENDAR: a built one
+calendar-screens.sh            look   -    apps/calendar,apps/contacts
+calendar-search-at-once.sh     test   300  apps/calendar
+calendar-sync.sh               test   600  apps/calendar
+camera.sh                      test   900  apps/camera
+console-app.sh                 test   300  apps/console
+contacts-card.sh               hand   -    apps/contacts              # apps/contacts built beside it (make -C apps/contacts)
+contacts-done.sh               hand   -    apps/contacts              # G4-CONTACTS: a built one
+contacts-import.sh             hand   -    apps/contacts              # G4-CONTACTS: a built one
+contacts-long-list.sh          hand   -    apps/contacts              # G4-CONTACTS: a built one
+contacts-search-at-once.sh     test   300  apps/contacts
+contacts-sidebar.sh            hand   -    apps/contacts              # G4-CONTACTS: a built one
+contacts-sync.sh               test   600  apps/contacts,apps/dav
+contacts-undo-sync.sh          hand   -    apps/contacts              # CONTACTS-TEST: built with make contacts-test
+dav-common.sh                  part   -    dav-etag.sh,dav-keep.sh
+dav-etag.sh                    hand   -    apps/calendar,apps/contacts       # G4-CALENDAR G4-CONTACTS: built ones
+dav-keep.sh                    hand   -    apps/calendar,apps/contacts       # G4-CALENDAR G4-CONTACTS: built ones
+dav-refuse.py                  part   -    dav-common.sh,contacts-undo-sync.sh
+delete-safe.sh                 test   300  apps/photos
+fontbook-list-held.sh          test   300  apps/fontbook
+fontbook-narrow.sh             test   300  apps/fontbook
+fuzz/binary-seeds.py           part   -    fuzz/run.sh,fuzz/seeds.sh,archive-mac.sh
+fuzz/build.sh                  part   -    fuzz/run.sh
+fuzz/run.sh                    hand   -    apps,shell                 # TARGET SECONDS, after fuzz/build.sh and fuzz/seeds.sh: hours, best left overnight
+fuzz/seeds.sh                  part   -    fuzz/run.sh
+kept-lists.sh                  test   300  apps/books,apps/fontbook,apps/dav,apps/words,apps/mail
+keychain-kept.sh               quick  60   apps/keychain
+lathe-screen.py                part   -    lathe.sh
+lathe.sh                       test   1800 apps/lathe
+mac-look-downloads.sh          hand   -    overlay/g4linux            # root and the internet
+mail-app-password.sh           test   600  apps/mail
+mail-app.sh                    look   -    apps/mail
+mail-fake-browser.py           part   -    mail-app-password.sh
+mail-fake-provider.py          part   -    mail-app-password.sh
+mail-faults.py                 part   -    mail-faults.sh
+mail-faults.sh                 hand   -    apps/mail                  # MAIL_TEST SRV PORT USER: a built mail-test and a running mail-server.sh
+mail-gen.py                    part   -    mail-server.sh
+mail-invite.sh                 hand   -    apps/mail,apps/calendar    # BAR-TEST FOLDER: a built bar-test and g4-calendar, and a screen
+mail-search-at-once.sh         test   600  apps/mail
+mail-server.sh                 part   -    mail-app.sh,mail-faults.sh,modern-productivity-screens.sh
+mail-submit.py                 part   -    mail-server.sh
+mail-windows.sh                test   900  apps/mail
+modern-apps.sh                 look   -    apps
+modern-productivity-screens.sh look   -    apps
+modern-productivity.sh         look   -    apps
+music-cd.sh                    test   300  apps/music
+music-info-reread.sh           test   300  apps/music
+music-large-text.sh            test   300  apps/music
+music-library.sh               test   300  apps/music
+music-quit.sh                  test   300  apps/music
+music-safe.sh                  test   300  apps/music
+music-visualiser.sh            test   900  apps/music
+notes-long-list.sh             test   600  apps/notes
+notes-pictures.sh              test   300  apps/notes
+notes-saving.sh                test   300  apps/notes
+notes-search-at-once.sh        test   300  apps/notes
+notes-typing.sh                test   900  apps/notes
+passwords-edit.sh              test   300  apps/passwords,apps/keychain
+passwords-search-at-once.sh    test   300  apps/passwords
+photos-album-menu.sh           test   300  apps/photos
+photos-app.sh                  part   -    photos-checks.sh,photos-perf.sh,photos-screens.sh
+photos-ask-scan.sh             test   300  apps/photos
+photos-camera.sh               test   300  apps/photos
+photos-card.sh                 test   300  apps/photos
+photos-checks.sh               test   900  apps/photos
+photos-data.py                 part   -    photos-app.sh
+photos-find.py                 part   -    photos-checks.sh
+photos-import-close.sh         test   300  apps/photos
+photos-perf.sh                 look   -    apps/photos
+photos-scan.sh                 test   300  apps/photos
+photos-screens.sh              look   -    apps/photos
+photos-search-at-once.sh       test   300  apps/photos
+pictures-marks.sh              hand   -    apps/pictures              # G4-PICTURES: one built with MuPDF
+pictures-safe.sh               hand   -    apps/pictures              # G4-PICTURES: one built with MuPDF
+pictures-signatures.sh         hand   -    apps/pictures              # G4-PICTURES: one built with MuPDF
+podcasts.sh                    test   1800 apps/podcasts
+podcasts/art-pictures.py       part   -    podcasts.sh
+podcasts/make-podcasts.sh      part   -    podcasts.sh
+podcasts/net-server.py         part   -    podcasts.sh
+podcasts/podcast-server.py     part   -    podcasts.sh
+podcasts/podcasts-app.py       part   -    podcasts.sh
+preview-progressive.sh         test   600  apps/files,apps/photos
+radio-app.sh                   look   -    shell
+reminders-search-at-once.sh    test   300  apps/reminders
+reminders-windows.sh           test   600  apps/reminders
+repeat-rules.sh                test   600  apps/calendar
+scan.sh                        test   900  apps/scan
+search-at-once.sh              test   900  apps
+stickies-notes.sh              test   300  apps/stickies
+still-in-use.sh                test   1800 apps
+terminal-colours.sh            quick  60   apps/terminal
+text-saving.sh                 test   300  apps/text
+today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
+today-checks.sh                test   600  apps/today
+today-data.py                  part   -    today-app.sh
+today-moved.sh                 hand   -    apps/today                 # apps/today built beside it (make -C apps/today)
+today-screens.sh               look   -    apps/today
+today-shell.sh                 test   300  apps/today,shell
+today-slide.sh                 hand   -    apps/today                 # apps/today built beside it (make -C apps/today)
+today-weather-network.sh       test   300  apps/today
+today-weather-server.py        part   -    today-checks.sh,today-screens.sh,today-weather-network.sh
+videos-app.sh                  part   -    videos-checks.sh
+videos-camera.sh               test   300  apps/videos
+videos-checks.sh               test   900  apps/videos
+videos-thumbnails.sh           test   300  apps/videos
+voicememos-disk.sh             test   300  apps/voicememos
+voicememos-search-at-once.sh   test   300  apps/voicememos
+voicememos-trim.sh             quick  60   apps/voicememos
+
+# --- The App Store and its apps
+store-apps.sh                  hand   -    shell/store.conf           # --shown or --untested, --jobs: a night, with a Mac with the last update (~/work/update-from-disc)
+store-addons-g4.sh             part   -    store-addons/xfburn-mounted.sh,store-addons/grsync.sh
+store-addons-user.sh           look   -    shell/store.conf
+store-addons/grsync.sh         hand   -    shell/store.conf           # store-addons-g4.sh, an emulated Mac
+store-addons/xfburn-mounted.sh hand   -    shell/store.conf           # ISO: a disc, an emulated Mac, and what store-addons-g4.sh needs
+store-app.sh                   look   -    shell/g4-store.c
+store-conf-check.sh            quick  60   shell/store.conf
+store-list-renewed.sh          test   300  shell/g4-store.c
+store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
+store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
+store-open.sh                  quick  60   shell/g4-store.c
+store-pictures.sh              test   300  shell/g4-store.c
+
+# --- The Browser
+browser-blocker.sh             test   600  browser
+browser-boot.sh                hand   -    browser                    # full-run.sh runs it: an emulated Mac
+browser-checks.py              hand   -    browser                    # the live preview (scripts/preview.sh start)
+browser-dark.py                test   600  browser,apps/settings
+browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
+browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
+browser-keyboard.py            test   600  browser
+browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
+browser-pages-first.sh         test   300  browser
+browser-reader-look.sh         quick  60   browser
+browser-reader.sh              test   600  browser
+browser-right-click.sh         test   600  browser
+browser-sites.sh               look   -    browser
+browser-smoke.sh               look   -    browser
+browser-standstill.py          test   900  browser
+browser-tabs-sleep.py          test   1800 browser
+browser_test.py                part   -    browser-checks.py,browser-drive.py
+webkit-be.sh                   test   900  browser,forge/portage/patches

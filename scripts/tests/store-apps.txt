@@ -1,0 +1,102 @@
+# What store-apps.sh does in each app of the App Store, once it's installed and opened as the App Store opens it.
+#
+#   APP, as in store.conf | STEP ; STEP ; ...
+#
+# window SECONDS [NAME]   until there's a window (with NAME in its title) and something in it
+# wait SECONDS
+# key KEY...              xdotool's names, one after another
+# type TEXT
+# click X Y [BUTTON]      in the window
+# drag X Y X2 Y2          pressed at the first place, let go at the second (old menus need it)
+# run COMMAND             as somebody in Terminal, for what has no window of its own; the App Store's own command isn't started then
+# open COMMAND            the same app once more, with something particular (/home/live has two of store-apps-files.py's: three bands, red, green, blue)
+# look WORDS              nothing: for whoever looks at the pictures, what to look for; it stands in the results
+# says WORDS              what that has to have said (a regular expression)
+# Each window, key, type, click and drag leaves a picture. It counts as "works" if one of them changes the picture by more than it changes by itself.
+
+# --- Without a record of ever having been started (as of 27 December 2026)
+yt-dlp | run yt-dlp --version && yt-dlp --list-extractors | grep -x youtube ; says ^youtube$
+AbiWord | window 180 ; type Hello from a G4
+Tux Paint | window 240 ; wait 20 ; click 400 300
+Transmission | window 180 ; key ctrl+o
+The Battle for Wesnoth | window 400 ; wait 30 ; key Return
+Freeciv | look gold and red, not blue, and after the start menu and the page before the game, a map with units ; window 240 ; wait 20 ; click 537 307 ; wait 60 ; click 590 456 ; wait 40 ; key shift+Return ; wait 20
+LGeneral | window 180 ; click 320 240 ; key Return
+OpenTyrian | window 180 ; key Return ; key Return ; key Down
+Pingus | look colours, and in the last picture a level with stone behind it, darkened: missing, or the game ended, is a G4's fault ; window 240 ; click 400 300 ; key Return ; open pingus /usr/share/pingus/levels/wip/stone10-grumbel.pingus ; window 240 ; key space
+NetHack | window 120 ; key y ; key space ; key space ; key space ; key n ; key l
+ScummVM | look colours of its window, and the games in it: Beneath a Steel Sky and the others ; window 240 ; key Tab ; click 500 200
+DOSBox | look the last picture has three bands, red over green over blue ; window 180 ; type dir ; key Return ; open dosbox /home/live/colours.com ; window 180 ; wait 20 ; key a
+Chocolate Doom | window 120 ; key Return
+FCEUX | window 240 ; key alt+f
+mGBA | look the last picture has three bands, red over green over blue ; window 240 ; key alt+f ; open mgba-qt /home/live/colours.gba ; window 240 ; key alt+f
+Git | run cd /tmp && git init -q a && cd a && echo one > f && git add f && git -c user.name=t -c user.email=t@localhost commit -q -m first && git log --oneline ; says first$
+Vim | window 120 ; key i ; type Hello from a G4 ; key Escape
+htop | window 120 ; key F5
+tmux | window 120 ; type echo $((6 * 7)) ; key Return
+WireGuard | run wg genkey | wg pubkey ; says ^[A-Za-z0-9+/]{43}=$
+
+# --- Only ever started in an emulated G4
+WeeChat | window 120 ; type /version ; key Return
+Gnumeric | window 180 ; type 42 ; key Return
+Remmina | window 180 ; key ctrl+n
+XBoard | window 180 ; type e4 ; key Return
+
+# --- Started on the 12-inch PowerBook
+HomeBank | window 180 ; key Escape ; key alt+f
+Geany | window 180 ; key ctrl+n ; type hello
+Xfburn | window 180 ; key Return ; key alt+f
+Grsync | window 180 ; key alt+f
+Chromium B.S.U. | window 240 ; key Return
+SuperTux | look F12 takes a screenshot at the end: the game may end by it on a G4 ; window 400 ; key Return ; key Down ; key F12
+LinCity-NG | window 240 ; click 400 300 ; key Return
+LTris | window 180 ; key Return ; click 320 240
+XGalaga | window 120 ; key space ; key Left Left Left
+xBill | window 120 ; drag 22 13 30 40
+Tint | window 120 ; key 1 Return ; key Left
+openMSX | window 240 ; key Escape ; key Return
+MSX Games | window 240 ; key Return
+
+# --- Not shown yet ("untested" in store.conf): nobody has started them on a G4
+Liferea | window 240 ; key ctrl+n
+FileZilla | window 240 ; key Escape ; key alt+f
+Jump 'n Bump | window 120 ; key Return
+TecnoballZ | window 180 ; key Return ; key space
+Extreme Tux Racer | window 240 ; key Return ; key Return
+X-Moto | window 300 ; key Return ; key Escape
+Emilia Pinball | window 240 ; key Return ; key Down
+Atomix | window 120 ; key ctrl+n
+GNU Backgammon | window 240 ; key ctrl+n
+Mahjongg | window 120 ; key h ; click 300 200
+Dungeon Crawl Stone Soup | window 300 ; type Tester ; key Return
+Angband | window 180 ; key Return ; key Return
+Abuse | window 180 ; key Return ; click 160 100
+Stella | window 180 ; key Return ; key Down
+Snes9x | window 180 ; key alt+f
+VICE | look a red border at the end, round a blue screen ; window 300 ; wait 20 ; type print 6*7 ; key Return ; type poke 53280,2 ; key Return
+Fuse | window 180 ; key F1
+Atari800 | window 180 ; key F1
+Hatari | window 180 ; key F12
+Freedoom | window 180 ; key Return ; key Return ; key Return
+Quake | window 240 ; key Escape ; key Return
+Marathon | window 300 ; key Return
+Marathon 2: Durandal | window 300 ; key Return
+Marathon Infinity | window 300 ; key Return
+Beneath a Steel Sky | window 300 ; wait 20 ; key Escape
+Flight of the Amazon Queen | window 300 ; wait 20 ; key Escape
+Lure of the Temptress | window 300 ; wait 20 ; key Escape
+Drascula | window 300 ; wait 20 ; key Escape
+OpenTTD | window 300 ; click 400 300 ; key Return
+Simutrans | window 400 ; click 400 300 ; key Return
+Enigma | window 240 ; key Return ; click 320 240
+Fish Fillets | window 240 ; click 320 240
+Neverball | window 300 ; key Return ; click 400 300
+Neverputt | window 300 ; key Return ; click 400 300
+Frozen-Bubble | look words cut off ; window 240 ; key Return ; key Left Left space
+Teeworlds | window 300 ; key Escape ; click 400 300
+Ri-li | window 180 ; click 400 300 ; key Return
+Tali | window 180 ; key ctrl+n ; click 300 200
+Tetravex | window 180 ; key ctrl+n ; click 200 200
+Hitori | window 180 ; click 150 150
+Aisleriot | window 240 ; key space
+Sudoku | window 240 ; click 300 200 ; key 5

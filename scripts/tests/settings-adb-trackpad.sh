@@ -4,10 +4,14 @@
 # pbbuttonsd sets: g4-settingsd (the same code as the pane's) with a stand-in pbbcmd
 # (answering as pbbuttonsd does, and noting each change) and a pretend
 # /proc/bus/input/devices.
-#   scripts/tests/settings-adb-trackpad.sh [BUILD]   BUILD: where g4-settingsd is
-#                                                    (/tmp/g4s/build)
-# Run in the VM, with Xvfb: bin/forge run scripts/tests/settings-adb-trackpad.sh
+#   bin/forge run scripts/tests/settings-adb-trackpad.sh [BUILD]     BUILD: where g4-settingsd is; without it it's built,
+#                                                                    in a system of its own (isolate.sh)
 set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+if [ $# = 0 ]; then
+	[ -n "${G4_ISOLATED:-}" ] || exec "$HERE/isolate.sh" bash "$HERE/settings-adb-trackpad.sh"
+	"$HERE/settings-app.sh" build || exit 2
+fi
 B=${1:-/tmp/g4s/build}
 T=$(mktemp -d /tmp/g4adb.XXXX); trap 'kill $xvfb 2>/dev/null; rm -rf "$T"' EXIT
 DPY=:${G4ADB_DISPLAY:-94}   # (a display number nothing else uses)

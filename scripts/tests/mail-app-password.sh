@@ -99,7 +99,8 @@ test)
 	export XDG_RUNTIME_DIR=$D/run SSL_CERT_FILE=$D/ca.pem G4_MAIL_DEBUG=1
 	browser $D/home
 	: > $D/browser.log
-	echo "== mail-test mime"; ./mail-test mime 2> /dev/null | tail -1
+	echo "== mail-test mime"; ./mail-test mime > mime.txt 2> /dev/null
+	r0=$?; tail -1 mime.txt
 	echo "== mail-test apppw"; ./mail-test apppw localhost 2> $D/debug-apppw.log
 	r1=$?
 	echo "== mail-test oauth"; G4_MAIL_OAUTH_CONF=$D/oauth.conf ./mail-test oauth localhost 2> $D/debug-oauth.log
@@ -107,12 +108,32 @@ test)
 	echo "== mail-test oauth-off"; G4_MAIL_OAUTH_CONF=/dev/null ./mail-test oauth-off 2> /dev/null
 	r3=$?
 	echo "== the stand-in browser"; cat $D/browser.log
-	grep -c "" $D/fake.log | sed 's/^/fake server log lines: /'
-	! grep -E "kauri|rimu|totara|pohutukawa|wxyz|qrstuv" $D/fake.log && echo "no password in the fake's log"
-	# Mail's own log (G4_MAIL_DEBUG=1): never a token, code or verifier
-	! grep -E "ya29\.fake|1//0fake|M\.C5fake|EwBfake|4/0fake|code_verifier|Bearer " $D/debug-*.log && echo "no token in Mail's debug log"
-	grep -c "" $D/debug-oauth.log | sed 's/^/Mail debug log lines (oauth): /'
-	[ $r1 = 0 ] && [ $r2 = 0 ] && [ $r3 = 0 ] ;;
+	# Mail's own log (G4_MAIL_DEBUG=1), and the server's: never a password, token, code or verifier, plain or in base64, as
+	# signing in sends them. (Where one is, by file and line: never what it is. And an empty log has shown nothing.)
+	leaks() { # leaks PATTERN FILE...
+		python3 - "$@" <<'PY'
+import base64, os, re, sys
+secret, bad = re.compile(sys.argv[1]), 0
+def plain(line):
+    yield line
+    for word in re.findall(r"[A-Za-z0-9+/]{12,}", line):     # (a log may cut a line short: whole groups of four only)
+        yield base64.b64decode(word[:len(word) // 4 * 4]).decode("latin-1")
+for name in sys.argv[2:]:
+    lines = open(name, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(name) else []
+    at = [n for n, line in enumerate(lines, 1) if any(secret.search(t) for t in plain(line))]
+    bad |= not lines or bool(at)
+    print(f"FAIL  {name} is empty or not there: nothing was looked at" if not lines else
+          f"FAIL  a password or token in {name}, line {', '.join(map(str, at[:20]))}" if at else
+          f"ok    no password or token in {os.path.basename(name)} ({len(lines)} lines)")
+sys.exit(bad)
+PY
+	}
+	passwords="kauri|rimu|totara|pohutukawa|wxyz|qrstuv"
+	leaks "$passwords" $D/fake.log; r4=$?
+	leaks "$passwords|ya29\.fake|1//0fake|M\.C5fake|EwBfake|4/0fake|code_verifier|Bearer " $D/debug-apppw.log $D/debug-oauth.log; r5=$?
+	stop > /dev/null
+	echo "mime $r0, app password $r1, sign-in $r2, sign-in off $r3, the server's log $r4, Mail's log $r5 (0: passed)"
+	[ "$r0$r1$r2$r3$r4$r5" = 000000 ] ;;
 ui-home)
 	# for scripts/tests/mail-app.sh (G4MT_CA=$D/ca.pem): a Gmail account at the fake
 	T=/tmp/g4mt/home

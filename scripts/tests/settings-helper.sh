@@ -3,9 +3,11 @@
 # System Settings' root helper through real pkexec and polkit, in the forge VM: each
 # action does what it should inside the pretend system, refuses what it shouldn't,
 # and pkexec asks polkit about the right action (the policy's exec.argv1).
-# First: scripts/tests/settings-app.sh build && ... root && ... polkit-on
-#   bin/forge run scripts/tests/settings-helper.sh
+#   bin/forge run scripts/tests/settings-helper.sh       in a system of its own (isolate.sh): what it needs is built there
 set -u
+HERE=$(cd "$(dirname "$0")" && pwd); S=$HERE/settings-app.sh
+[ -n "${G4_ISOLATED:-}" ] || exec "$HERE/isolate.sh" dbus-run-session -- bash "$HERE/settings-helper.sh" "$@"
+"$S" build && "$S" root && "$S" polkit-on || exit 2
 T=/tmp/g4s
 R=$T/root
 H=/usr/libexec/g4-settings-helper

@@ -136,3 +136,4 @@ if [ "${1:-}" = big ]; then
 	ok "$BIG events down again" '[ $(ls $(acct_dir /alice/work/) | wc -l) -ge $BIG ]'
 fi
 echo "sync tests: $pass passed, $fail failed"
+[ $fail = 0 ]

@@ -294,3 +294,12 @@ Every GTK app on the PowerBook connects to the accessibility bus (`at-spi2-regis
 - G4 Linux has no screen reader set up. The session could start apps with `NO_AT_BRIDGE=1` (as it does
   `GTK_OVERLAY_SCROLLING=0`), and leave it out once someone turns accessibility on.
 - I haven't changed any system file. Owner: the session's (with Settings' Accessibility, if it has one).
+
+## Settings that were measured and stay out
+
+So that nobody measures them again. The limits were set before the measurement.
+
+- **glibc's malloc: each thread keeps more small blocks** (`glibc.malloc.tcache_count=1024`, and the same with `arena_max=1`), 27 December, the
+  12-inch PowerBook, 8 rounds, in brackets today's setting against itself: five programs' starts by the clock -0.3 ± 2.0 % and -0.9 ± 1.4 %
+  (-0.5; at least -2 was asked for), the news page's processor time until it's loaded -1.0 ± 0.5 % and -1.7 ± 0.6 % (0.0; at least -2), its first
+  contents +4.2 ± 2.6 % and -1.2 ± 3.9 % (-0.8), and 0.7 MB more memory for the page, 0.3 to 0.4 for its window.

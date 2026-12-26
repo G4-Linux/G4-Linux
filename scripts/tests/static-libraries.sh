@@ -20,7 +20,9 @@ right() { local n=0 f; for f in "$D"/usr/lib/*.a; do cmp -s "$f" "$B/usr/lib/${f
 want=$(set -- $names; echo $#)
 mac disc; update; ok "a Mac from the disc gets them, byte for byte" "$(right)" "$want"
 ok "readable by everyone, and no scraps left" "$(stat -c %a "$D/usr/lib/libc.a") $(ls -A "$D/var/tmp" | wc -l)" "644 0"
-before=$(ls -l --time-style=full-iso "$D/usr/lib"); update; ok "the next update leaves them alone" "$(ls -l --time-style=full-iso "$D/usr/lib")" "$before"
+# (without ls's first line: how many blocks they take changes by itself, a little later)
+list() { ls -l --time-style=full-iso "$D/usr/lib" | tail -n +2; }
+before=$(list); update; ok "the next update leaves them alone" "$(list)" "$before"
 mac own; echo mine > "$D/usr/lib/libm.a"; update; ok "a file that's there already stays" "$(cat "$D/usr/lib/libm.a") $(right)" "mine $((want - 1))"
 mac other; sed -i -E 's#^(obj /usr/lib/[^ ]*\.a) [0-9a-f]+#\1 00000000000000000000000000000000#' "$D/var/db/pkg/sys-libs/${g##*/}/CONTENTS"; update
 ok "with another C library, none" "$(ls "$D/usr/lib" | wc -l)" 0

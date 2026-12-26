@@ -30,7 +30,9 @@ make g4-shell CFLAGS="-O2" > build.log 2>&1 || { echo "g4-shell didn't build:"; 
 cd /
 
 $S stop > /dev/null 2>&1
-[ -x $T/build/apps/today/g4-today ] || $S build | head -2
+# (Built each time: one left there from another day is another day's Today.)
+$S build > $T/build.txt 2>&1; head -n 2 $T/build.txt
+[ -x $T/build/apps/today/g4-today ] && [ -x $T/build/apps/calendar/g4-calendar ] && [ -x $T/wm/g4-wm ] || { echo "Today, Calendar or g4-wm didn't build:"; cat $T/build.txt; exit 1; }
 $S data > /dev/null
 touch $H/.config/g4linux/welcomed
 export G4_SHELL_TEST=1 G4_TODAY_NO_NETWORK=1 GTK_THEME=G4
@@ -73,3 +75,4 @@ echo "      screenshots: out/app-shots/today-shell*.png (see -dnd: no banner; -b
 pkill -f "$SH/g4-shell"
 $S stop > /dev/null
 echo "$pass passed, $fail failed"
+[ $fail = 0 ]
