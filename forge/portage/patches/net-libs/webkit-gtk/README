@@ -263,6 +263,7 @@ Tools: overlay/.shchk/jsperf (not published).
 0229         ours: a page drawn by the processor doesn't load the OpenGL driver for GStreamer: that waits for the page's settings now.
 0230         ours: the HTML parser takes text, scripts and quoted attribute values many characters at a time.
              WEBKIT_TOKENIZE_BY_CHARACTER=1 turns it off.
+0232         WebKit 319846@main (bc2c8875fc15, bug 322559): the interpreter's caches for instanceof get their first state.
 0234         ours: the content blocker looks at each character of an address once.
              WEBKIT_DISABLE_FAST_CONTENT_RULES=1 turns it off.
 0235         ours: letters that are a cluster of their own whatever follows them (Latin, Cyrillic, kana, ideographs) don't go through ICU where a
