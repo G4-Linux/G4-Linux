@@ -10,6 +10,7 @@
  * Album Artwork (a cover.jpg beside the songs). Preferences can turn it all off.
  */
 #include "music.h"
+#include <glib/gstdio.h>
 #include <stdlib.h>
 
 #define MB "https://musicbrainz.org/ws/2"
@@ -454,16 +455,28 @@ static void info_free(InfoAsk *i)
 }
 
 typedef struct {
-	Track *t;
+	Track *t;                  /* (held: the library may be read again while it's asked about) */
 	char *title, *artist;
 	int number;
 } Change;
 
-static void write_tags(Album *a, const char *album, const char *album_artist, int year, GPtrArray *changes)
+/* Is what's at the song's place now still the song that was shown? (The file, too: the library may not have seen yet that it's another.) */
+static gboolean still_that_song(const Track *t)
+{
+	const Track *now = lib_find(t->path);
+	GStatBuf st;
+	if (!now || g_stat(t->path, &st) || (gint64)st.st_mtime != now->mtime)
+		return FALSE;
+	return now == t || ( !g_strcmp0(now->title, t->title) && !g_strcmp0(now->akey, t->akey) && now->number == t->number && now->disc == t->disc);
+}
+
+static void write_tags(const char *was, const char *album, const char *album_artist, int year, GPtrArray *changes)
 {
 	GPtrArray *edits = g_ptr_array_new_with_free_func((GDestroyNotify)tag_edit_free);
 	for (guint i = 0; i < changes->len; i++) {
 		Change *c = changes->pdata[i];
+		if (!still_that_song(c->t))
+			continue;
 		TagEdit *e = tag_edit_new(c->t->path);
 		char n[16];
 		if (c->title)
@@ -484,12 +497,21 @@ static void write_tags(Album *a, const char *album, const char *album_artist, in
 		}
 		g_ptr_array_add(edits, e);
 	}
-	g_autofree char *m = g_strdup_printf("Updated %u songs of “%s”.", edits->len, album ? album : a->title);
+	if (edits->len < changes->len) {
+		ui_show_error("Not all of the songs were changed", "Some were moved or changed while you were asked. Get the album's info again for those.");
+		lib_scan_quietly();
+	}
+	if (!edits->len) {
+		g_ptr_array_unref(edits);
+		return;
+	}
+	g_autofree char *m = g_strdup_printf("Updated %u songs of “%s”.", edits->len, album ? album : was);
 	tags_write(edits, m);
 }
 
 static void change_free(Change *c)
 {
+	track_unref(c->t);
 	g_free(c->title); g_free(c->artist);
 	g_free(c);
 }
@@ -551,7 +573,7 @@ static void on_release(GBytes *b, guint status, gpointer data)
 		if (!hit)
 			continue;
 		Change *c = g_new0(Change, 1);
-		c->t = t;
+		c->t = track_ref(t);
 		c->title = g_strdup(sget(hit, "title"));
 		c->artist = credit(hit);
 		if (!c->artist || !*c->artist) {
@@ -568,7 +590,8 @@ static void on_release(GBytes *b, guint status, gpointer data)
 		info_free(ia);
 		return;
 	}
-	/* Show what would change, and change it only if asked. */
+	/* Show what would change, and change it only if asked. (The album may be made anew meanwhile.) */
+	g_autofree char *was = g_strdup(a->title);
 	GtkWidget *d = gtk_dialog_new_with_buttons("Get Album Info", GTK_WINDOW(app_window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
 						   "Cancel", GTK_RESPONSE_CANCEL, "Write to the Songs", GTK_RESPONSE_OK, NULL);
 	GtkWidget *box = gtk_dialog_get_content_area(GTK_DIALOG(d));
@@ -601,7 +624,7 @@ static void on_release(GBytes *b, guint status, gpointer data)
 	gtk_box_pack_start(GTK_BOX(box), note, FALSE, FALSE, 0);
 	gtk_widget_show_all(d);
 	if (gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK)
-		write_tags(a, album, album_artist, year, changes);
+		write_tags(was, album, album_artist, year, changes);
 	gtk_widget_destroy(d);
 	g_ptr_array_unref(changes);
 	info_free(ia);
