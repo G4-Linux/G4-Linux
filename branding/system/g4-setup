@@ -589,6 +589,8 @@ update() {
 	static_libraries
 	modules_list
 	old_kernels
+	# (An owner whose GeForce 4 MX shows a picture with its own driver keeps it, whatever the new kernel does by itself.)
+	[ -n "$R" ] || /usr/libexec/g4linux/g4-start-graphics update || say "(GRUB's menu could not be made again)"
 	say "done"
 }
 
