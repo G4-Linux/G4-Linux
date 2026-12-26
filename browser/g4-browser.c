@@ -2005,6 +2005,9 @@ int main(int argc, char **argv)
 	 * VP9's take 4.5, and AV1's 14.) */
 	g_setenv("GST_PLUGIN_FEATURE_RANK",
 		 "avdec_vp9:NONE,vp9dec:NONE,avdec_av1:NONE,av1dec:NONE,dav1ddec:NONE", FALSE);
+	/* Pages are drawn by the processor here (acceleration "never", no WebGL). The engine still set up OpenGL for
+	 * the first one, to find out which buffers the graphics card shares, and the window stood still for it. */
+	g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
 	GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_HANDLES_OPEN);
 	g_set_prgname("g4-browser");
 	g_signal_connect(app, "startup", G_CALLBACK(setup), NULL);
