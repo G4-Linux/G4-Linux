@@ -50,3 +50,14 @@ src_install() {
 	exeinto /usr/libexec/g4linux
 	doexe "${T}"/rage128-chip
 }
+
+# A trial's archive from a help session puts the command in /usr/local, where Terminal finds it
+# before this one. What is installed here is newer: only this one stays.
+pkg_postinst() {
+	xorg-3_pkg_postinst
+	local kit="${EROOT}"/usr/local/lib/rage128 link="${EROOT}"/usr/local/bin/g4-rage128
+	[[ $(readlink "${link}") != ../lib/rage128/g4-rage128 ]] || rm -f "${link}"
+	[[ -d ${kit} ]] || return 0
+	rm -f "${kit}"/{g4-rage128,rage128-chip,r128_drv.so,libexa.so,fbdev_drv.so}
+	rmdir --ignore-fail-on-non-empty "${kit}"
+}
