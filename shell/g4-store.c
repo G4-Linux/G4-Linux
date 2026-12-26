@@ -59,6 +59,7 @@ static GtkWidget *updates_badge;
 static GPtrArray *apps;          /* the shelves (store.conf) */
 static GPtrArray *apps_shown;    /* the shelves the page was made from, if they've been replaced since */
 static GPtrArray *everything;    /* the whole repository (g4 catalogue), for searching */
+static GPtrArray *everything_shown;    /* ... as the page has it, if a newer list has come since */
 static gboolean everything_asked;
 static char **categories;
 static char *page;               /* discover, create, work, play, develop, own, categories, updates,
@@ -157,6 +158,8 @@ static void app_free(App *a)
 	g_strfreev(a->screens);
 	g_free(a);
 }
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(App, app_free)
 
 static App *app_dup(const App *a)
 {
@@ -585,7 +588,10 @@ static gboolean core(const char *package)
  * ~/.cache/g4linux/catalogue (the next search needn't wait for it). */
 static void take_catalogue(const char *out)
 {
-	if (everything)
+	/* (kept until the page goes, as the shelves are: its buttons point at the apps in it) */
+	if (everything && !everything_shown)
+		everything_shown = everything;
+	else if (everything)
 		g_ptr_array_unref(everything);
 	everything = g_ptr_array_new_with_free_func((GDestroyNotify)app_free);
 	g_auto(GStrv) lines = g_strsplit(out, "\n", -1);
@@ -998,9 +1004,11 @@ static gboolean ready_for(App *a)
 	return TRUE;
 }
 
-static void on_get(GtkButton *b, App *a)
+/* (An app of one's own while something's asked about it: the page may be made again meanwhile, and its apps go.) */
+static void on_get(GtkButton *b, App *shown)
 {
 	(void)b;
+	g_autoptr(App) a = app_dup(shown);
 	if (ready_for(a))
 		queue(a, FALSE);
 }
@@ -1027,9 +1035,10 @@ static void on_update(GtkButton *b, App *a)
 	open_software_update();
 }
 
-static void on_remove(GtkButton *b, App *a)
+static void on_remove(GtkButton *b, App *shown)
 {
 	(void)b;
+	g_autoptr(App) a = app_dup(shown);
 	GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
 					      "Remove %s?", a->name);
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "You can get it again from the App Store at any time.");
@@ -2503,6 +2512,7 @@ static void show_page(void)
 		gtk_widget_destroy(k->data);
 	g_list_free(kids);
 	g_clear_pointer(&apps_shown, g_ptr_array_unref);
+	g_clear_pointer(&everything_shown, g_ptr_array_unref);
 	if (!strcmp(page, "discover"))
 		discover_page();
 	else if (!strcmp(page, "categories"))

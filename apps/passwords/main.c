@@ -149,6 +149,7 @@ static void add_wifi(void)
 
 static void forget_shown(void);
 static void refilter(void);
+static gboolean search_now(void);
 
 static void update_bar(void)
 {
@@ -429,6 +430,7 @@ static void on_show(GtkToggleButton *b, gpointer u)
 		forget_shown();
 		return;
 	}
+	search_now();
 	char *s = fetch_secret(SHOW);
 	if (!s) {
 		forget_shown();
@@ -998,17 +1000,112 @@ static void refilter(void)
 	gtk_widget_set_visible(p.empty, !any);
 }
 
+/* ---- The search ----
+ * The field tells of its words 150 ms after the last letter, on a busy Mac later. Until then the list shows,
+ * and has chosen, what it did before. So whatever acts on the one chosen has the search take effect first,
+ * and then only one that's found is chosen. But one clicked after the last letter is the one meant. */
+
+static char *searched;           /* the field's words the list was last made with */
+static gboolean clicked;         /* in the list, since the field's last letter, */
+static gint64 clicked_at;        /* ... and when */
+static guint search_source;
+
+static gboolean search_waits(void)
+{
+	return strcmp(gtk_entry_get_text(GTK_ENTRY(p.search)), searched ? searched : "") != 0;
+}
+
+/* Which one is chosen, in words of its own (rows come and go) */
+static char *chosen_key(void)
+{
+	GtkTreeIter it;
+	g_autofree char *k = NULL, *sv = NULL, *ac = NULL;
+	if (!selected(&it))
+		return NULL;
+	gtk_tree_model_get(p.sorted, &it, C_KIND, &k, C_SERVICE, &sv, C_RAW, &ac, -1);
+	return g_strjoin("\n", k ? k : "", sv ? sv : "", ac ? ac : "", NULL);
+}
+
+static void search_apply(void)
+{
+	g_free(searched);
+	searched = g_strdup(gtk_entry_get_text(GTK_ENTRY(p.search)));
+	clicked = FALSE;
+	g_autofree char *was = chosen_key();
+	refilter();
+	/* (GTK chooses the row after one that goes, which nobody did) */
+	g_autofree char *is = chosen_key();
+	if (is && g_strcmp0(is, was))
+		gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(p.view)));
+}
+
+static gboolean search_now(void)
+{
+	if (!p.win || clicked || !search_waits())
+		return FALSE;
+	search_apply();
+	return TRUE;
+}
+
+/* Not under the hand of somebody who clicked before the search took effect (the second click of two may
+ * follow), nor while something's asked about the one they chose. */
+static gboolean search_held(void)
+{
+	return asking || (clicked && g_get_monotonic_time() - clicked_at < 500000);
+}
+
+static gboolean search_again(gpointer u)
+{
+	(void)u;
+	if (search_waits() && search_held())
+		return G_SOURCE_CONTINUE;
+	search_source = 0;
+	if (search_waits())
+		search_apply();
+	return G_SOURCE_REMOVE;
+}
+
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
 	(void)e; (void)u;
-	refilter();
+	if (!search_waits())
+		return;
+	if (!search_held())
+		search_apply();
+	else if (!search_source)
+		search_source = g_timeout_add(100, search_again, NULL);
+}
+
+static void on_search_letter(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	clicked = FALSE;
+}
+
+static gboolean on_view_press(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)w; (void)e; (void)u;
+	if (search_waits()) {
+		clicked = TRUE;
+		clicked_at = g_get_monotonic_time();
+	}
+	return FALSE;
+}
+
+/* A key in the list: Return is for the one that was chosen, not for the one that has come to its place. */
+static gboolean on_view_key(GtkWidget *w, GdkEventKey *e, gpointer u)
+{
+	(void)w; (void)u;
+	GtkTreeIter it;
+	return search_now() && !selected(&it) &&
+	       (e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter || e->keyval == GDK_KEY_ISO_Enter || e->keyval == GDK_KEY_space);
 }
 
 static void on_section(GtkListBox *b, GtkListBoxRow *row, gpointer u)
 {
 	(void)b; (void)u;
 	p.section = row ? g_object_get_data(G_OBJECT(row), "kind") : NULL;
-	refilter();
+	search_apply();
 }
 
 static void act(GSimpleAction *a, GVariant *v, gpointer u)
@@ -1017,6 +1114,7 @@ static void act(GSimpleAction *a, GVariant *v, gpointer u)
 	const char *n = g_action_get_name(G_ACTION(a));
 	if (asking)
 		return;              /* (a sheet is up: it's answered first) */
+	search_now();
 	if (!strcmp(n, "copy-password"))
 		copy_password();
 	else if (!strcmp(n, "delete"))
@@ -1069,6 +1167,9 @@ static void on_destroy(GtkWidget *w, gpointer u)
 {
 	(void)w; (void)u;
 	forget_shown();
+	if (search_source)
+		g_source_remove(search_source);
+	search_source = 0;
 	p.d_pw = NULL;
 	p.d_show = NULL;
 	if (p.clip_timer) {   /* (closing: the copy is taken back now rather than later) */
@@ -1173,6 +1274,7 @@ static void build_window(void)
 	gtk_entry_set_placeholder_text(GTK_ENTRY(p.search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(p.search), 20);
 	gtk_widget_set_valign(p.search, GTK_ALIGN_CENTER);
+	g_signal_connect(p.search, "changed", G_CALLBACK(on_search_letter), NULL);
 	g_signal_connect(p.search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(tb), p.search, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(outer), tb, FALSE, FALSE, 0);
@@ -1290,6 +1392,8 @@ static void build_window(void)
 	}
 	g_signal_connect(gtk_tree_view_get_selection(GTK_TREE_VIEW(p.view)), "changed", G_CALLBACK(on_selection), NULL);
 	g_signal_connect(p.view, "row-activated", G_CALLBACK(on_activated), NULL);
+	g_signal_connect(p.view, "button-press-event", G_CALLBACK(on_view_press), NULL);
+	g_signal_connect(p.view, "key-press-event", G_CALLBACK(on_view_key), NULL);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(scroll), p.view);

@@ -1222,8 +1222,9 @@ static void end_rename(Desktop *d, gboolean commit)
 		char *shown = entry_label(it->e);
 		gboolean same = !strcmp(text, shown);
 		g_free(shown);
-		/* (The name it will have: an extension kept or changed, as asked.) */
-		char *final = *text && !same && !strchr(text, '/') ? prefs_rename_name(GTK_WINDOW(d->win), it->e->file, text) : NULL;
+		/* (The name it will have: an extension kept or changed, as asked. While it's asked the Desktop may be read again, and IT go.) */
+		GFile *file = g_object_ref(it->e->file);
+		char *final = *text && !same && !strchr(text, '/') ? prefs_rename_name(GTK_WINDOW(d->win), file, text) : NULL;
 		if (final) {
 			/* The icon stays where it is under its new name. */
 			gpointer p = g_hash_table_lookup(d->places, key);
@@ -1231,9 +1232,10 @@ static void end_rename(Desktop *d, gboolean commit)
 				g_hash_table_insert(d->pending, g_strdup(final), p);
 				save_places(d);
 			}
-			ops_rename(GTK_WINDOW(d->win), it->e->file, final);
+			ops_rename(GTK_WINDOW(d->win), file, final);
 			g_free(final);
 		}
+		g_object_unref(file);
 	}
 	gtk_widget_hide(d->rename);
 	gtk_widget_grab_focus(d->area);
