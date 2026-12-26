@@ -1128,14 +1128,40 @@
   "intro": "Every release and update of G4 Linux, newest first. Each is built from source for the G4, and signed with G4 Linux's own key. What each update to 27 brought, line by line: [every step](/steps).",
   "note": "The names lead to each one's notes and files on GitHub. Dates are New Zealand's, where G4 Linux is made."
  },
+ "contribute": {
+  "_help": "How to help: the home page's last part, and the button that floats on every page (float). wait, wait_why: instead of the button, until GitHub shows the sponsors' page (sponsors.json, \"open\": tools/sponsors.py).",
+  "float": "Contribute",
+  "eyebrow": "Contribute",
+  "title": "Help keep it going.",
+  "intro": "G4 Linux is free, and stays free. What you give goes towards the cost of building it. Once or every month, any amount.",
+  "cta": "Contribute on GitHub",
+  "href": "https://github.com/sponsors/G4-Linux",
+  "more": "The people who help",
+  "wait": "Opens soon",
+  "wait_why": "GitHub is checking our sponsors page. The button works as soon as that's done.",
+  "without": "Just as welcome: a few minutes of your time.",
+  "points": [
+   {
+    "title": "Measure your G4",
+    "text": "Run Benchmark, in Utilities, and say yes when it asks to send the result. Most models are still missing."
+   },
+   {
+    "title": "Send a report",
+    "text": "Help Improve G4 Linux, in Utilities, shows us how your model does. What's mended for one goes out to everyone."
+   },
+   {
+    "title": "Share an idea",
+    "text": "The same app has a page for ideas. You can see there what's being worked on, too."
+   }
+  ]
+ },
  "thanks": {
   "_help": "The page /thanks. sponsors.json has the sponsors who are public on GitHub (tools/sponsors.py asks GitHub for them). models: the models whose owners connected or sent a report; never a name.",
   "title": "Thank you: G4 Linux",
   "description": "The people who support G4 Linux, and the computers whose owners helped to make it work.",
   "headline": "Thank you.",
-  "intro": "G4 Linux is free, and stays free. These people help to pay for what it costs to make.",
-  "none": "Nobody is on this list yet. You could be the first.",
-  "button": "Support G4 Linux on GitHub",
+  "intro": "G4 Linux is free, and stays free. The people who help with its costs are named here.",
+  "none": "Nobody yet. You could be the first.",
   "how": "Once or every month, with any amount. GitHub asks whether your name may be shown. If you say no, it isn't here either, and we're just as grateful.",
   "helped": "They helped too.",
   "helped_intro": "Their owners connected with Help Improve G4 Linux, or sent a report, and what they showed made it better for everyone. No names, only the models.",
@@ -1281,7 +1307,7 @@
    ]
   ],
   "lines": [
-   "[Technical bits](/technical) · [Every step](/steps) · [Speed](/speed) · [Releases](/releases) · [Photographs](/pictures) · [Thank you](/thanks)",
+   "[Technical bits](/technical) · [Every step](/steps) · [Speed](/speed) · [Releases](/releases) · [Photographs](/pictures) · [Contribute](/#contribute) · [Thank you](/thanks)",
    "Made by the G4 Linux project with Claude, in Aotearoa New Zealand.",
    "G4 Linux is an independent, free project. It isn't affiliated with or endorsed by the makers of the computers it runs on, or by Anthropic, the Gentoo Foundation or any other company or project named here.",
    "Mac, Mac mini, iMac, eMac, Power Mac, PowerBook, iBook, AltiVec, PowerPC, GeForce, Radeon, Wi-Fi, Gentoo and Claude are trademarks of their respective owners. Linux® is the registered trademark of Linus Torvalds in the U.S. and other countries. Other names are their owners'."
