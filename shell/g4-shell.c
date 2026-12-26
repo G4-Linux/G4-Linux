@@ -463,6 +463,7 @@ typedef struct {
 	guint watch;
 	int x;                  /* its left edge in the Dock */
 	int hop;                /* frames left of its launch hop */
+	guint number;           /* its own, never given twice: what an open menu keeps of it (app_add) */
 	Stack *stack;           /* a folder's, on the Dock's right */
 } Item;
 
@@ -941,7 +942,9 @@ static gboolean trust_applications(gpointer tries)
 
 static Item *item_new(const char *name, const char *cmd, char **match, cairo_surface_t *icon, gboolean pinned)
 {
+	static guint numbers;
 	Item *it = g_new0(Item, 1);
+	it->number = ++numbers;
 	it->name = g_strdup(name);
 	it->cmd = g_strdup(cmd);
 	it->match = match;
@@ -2084,20 +2087,17 @@ static void item_quit(Item *it)
 }
 
 static void on_activate_window(GtkMenuItem *m, gpointer w) { (void)m; activate(GPOINTER_TO_SIZE(w)); }
-static void on_new_window(GtkMenuItem *m, Item *it) { (void)m; launch(it); }
-static void on_quit_item(GtkMenuItem *m, Item *it)
-{
-	(void)m;
-	item_quit(it);
-}
+static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, Item *it);
+static void on_app_new(GtkMenuItem *m, gpointer u);
+static void on_app_quit(GtkMenuItem *m, gpointer u);
 static void on_empty_trash(GtkMenuItem *m, gpointer u) { (void)m; (void)u; run("gio trash --empty"); }
 
-static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer data)
+/* Over the middle of a Dock icon (MIDDLE: the screen's, not the icon's item, which may go while the menu is open). */
+static void menu_over_dock(GtkMenu *menu, gint *x, gint *y, gboolean *push, gpointer middle)
 {
-	Item *it = data;
 	GtkRequisition r;
 	gtk_widget_get_preferred_size(GTK_WIDGET(menu), NULL, &r);
-	*x = MX + CLAMP((SW - dock_w) / 2 + it->x + ICON / 2 - r.width / 2, 4, SW - r.width - 4);
+	*x = MX + CLAMP(GPOINTER_TO_INT(middle) - r.width / 2, 4, SW - r.width - 4);
 	*y = MY + SH - DOCK_H - DOCK_UP - (mag_px > ICON ? (int)((mag_px - ICON) * mag_amount) : 0) - r.height - 6;
 	*push = FALSE;
 }
@@ -2120,12 +2120,12 @@ static void item_menu(Item *it, GdkEventButton *e)
 	if (it->stack)
 		stack_menu(it, menu);
 	if (it->cmd)
-		menu_add(menu, it->wins->len ? _("New Window") : _("Open"), G_CALLBACK(on_new_window), it);
+		app_add(menu, it->wins->len ? _("New Window") : _("Open"), G_CALLBACK(on_app_new), it);
 	if (item_running(it))
-		menu_add(menu, _("Quit"), G_CALLBACK(on_quit_item), it);
+		app_add(menu, _("Quit"), G_CALLBACK(on_app_quit), it);
 	style_menu(menu);
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, it, e->button, e->time);
+	gtk_menu_popup(GTK_MENU(menu), NULL, NULL, menu_over_dock, GINT_TO_POINTER((SW - dock_w) / 2 + it->x + ICON / 2), e->button, e->time);
 	if (!e->button)          /* (by keyboard: its first choice chosen) */
 		gtk_menu_shell_select_first(GTK_MENU_SHELL(menu), TRUE);
 	G_GNUC_END_IGNORE_DEPRECATIONS
@@ -4370,8 +4370,16 @@ static Item *item_named(const char *name)
 			return items->pdata[i];
 	return NULL;
 }
-/* Menu items keep the program's name, not the Dock's item, which may be gone by the time they're chosen. */
-static Item *chosen_item(GtkMenuItem *m) { return item_named(g_object_get_data(G_OBJECT(m), "app")); }
+/* Menu items keep the number of the Dock's item, not the item, which may be gone by the time they're chosen (nor its
+ * name: two programs can have the same). */
+static Item *chosen_item(GtkMenuItem *m)
+{
+	guint number = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(m), "item"));
+	for (guint i = 0; i < items->len; i++)
+		if (((Item *)items->pdata[i])->number == number)
+			return items->pdata[i];
+	return NULL;
+}
 static void on_app_new(GtkMenuItem *m, gpointer u) { (void)u; Item *it = chosen_item(m); if (it) launch(it); }
 static void on_app_hide(GtkMenuItem *m, gpointer u)
 {
@@ -4406,10 +4414,10 @@ static void on_app_quit(GtkMenuItem *m, gpointer u)
 	if (it)
 		item_quit(it);
 }
-static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, const char *app)
+static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, Item *it)
 {
 	GtkWidget *m = menu_add(menu, label, cb, NULL);
-	g_object_set_data_full(G_OBJECT(m), "app", g_strdup(app), g_free);
+	g_object_set_data(G_OBJECT(m), "item", GUINT_TO_POINTER(it->number));
 	return m;
 }
 
@@ -4441,7 +4449,7 @@ static void on_app_menu(GtkWidget *menu, gpointer u)
 	if (it) {
 		g_autofree char *hide = g_strdup_printf(_("Hide %s"), item_says(it)), *quit = g_strdup_printf(_("Quit %s"), item_says(it));
 		if (it->cmd) {
-			app_add(menu, _("New Window"), G_CALLBACK(on_app_new), it->name);
+			app_add(menu, _("New Window"), G_CALLBACK(on_app_new), it);
 			menu_line(menu);
 		}
 		/* Preferences…, when the program's .desktop file offers them ([Desktop Action
@@ -4457,11 +4465,11 @@ static void on_app_menu(GtkWidget *menu, gpointer u)
 			menu_line(menu);
 		}
 		g_clear_object(&info);
-		app_add(menu, hide, G_CALLBACK(on_app_hide), it->name);
-		app_add(menu, _("Hide Others"), G_CALLBACK(on_app_hide_others), it->name);
+		app_add(menu, hide, G_CALLBACK(on_app_hide), it);
+		app_add(menu, _("Hide Others"), G_CALLBACK(on_app_hide_others), it);
 		menu_add(menu, _("Show All"), G_CALLBACK(on_app_show_all), NULL);
 		menu_line(menu);
-		app_add(menu, quit, G_CALLBACK(on_app_quit), it->name);
+		app_add(menu, quit, G_CALLBACK(on_app_quit), it);
 	}
 	gtk_widget_show_all(menu);
 }
