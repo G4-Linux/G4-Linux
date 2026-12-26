@@ -1,0 +1,67 @@
+A family that there's no font of is looked for once (G4 Linux).
+A style sheet names fonts for several systems, one after the other, and WebKit asks fontconfig for each of them in every size, weight and slant that the page
+has. For most names there's no font here, and the answer is the same in all sizes. 0236 keeps the answers, but by the whole question. Now a name without a font
+is kept by itself, until the fonts are cleared out. A page with a to-do list and many sizes asks 37 times instead of 153.
+A rule in fontconfig's own settings that gives a name a font only in some sizes or weights would be missed; none of the rules that come with it does that.
+A page can tell by timing that another page in the same process has asked for a missing name; with 0236 that was so for the same size only.
+WEBKIT_ASK_FONTCONFIG_AGAIN=1 turns it off, with 0236. Needs 0236.
+
+diff --git a/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp b/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
+--- a/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
++++ b/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
+@@ -41,6 +41,7 @@
+ #include <wtf/Assertions.h>
+ #include <wtf/HashFunctions.h>
+ #include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
+ #include <wtf/MainThread.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/text/CString.h>
+@@ -152,6 +153,15 @@ static HashMap<FontQuestion, RefPtr<FcPattern>>& fontAnswers()
+     return answers;
+ }
+ 
++// The families that there's no font of. That doesn't depend on the size, the weight or the slant, and most of a page's questions are for such names:
++// each style sheet has a list of them, for other systems, and asks for all of them in every size.
++static HashSet<String, ASCIICaseInsensitiveHash>& familiesWithoutFont()
++{
++    ASSERT(isMainThread());
++    static NeverDestroyed<HashSet<String, ASCIICaseInsensitiveHash>> families;
++    return families;
++}
++
+ static bool shouldKeepFontAnswers()
+ {
+     static const bool askAgain = getenv("WEBKIT_ASK_FONTCONFIG_AGAIN");
+@@ -161,8 +171,10 @@ static bool shouldKeepFontAnswers()
+ void FontCache::platformPurgeInactiveFontData()
+ {
+     m_fontSetCache.clear();
+-    if (isMainThread())
++    if (isMainThread()) {
+         fontAnswers().clear();
++        familiesWithoutFont().clear();
++    }
+ }
+ 
+ static Vector<String> patternToFamilies(FcPattern& pattern)
+@@ -465,6 +477,8 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
+     String familyNameString(getFamilyNameStringFromFamily(family));
+     RefPtr<FcPattern> resultPattern;
+     if (shouldKeepFontAnswers() && !familyNameString.isNull()) {
++        if (familiesWithoutFont().contains(familyNameString))
++            return nullptr;
+         FontQuestion question { familyNameString, fontWeightToFontconfigWeight(fontDescription.weight()) * 2 + !!fontDescription.fontStyleSlope(), std::bit_cast<unsigned>(fontDescription.computedSize()), cairo_font_options_hash(getDefaultCairoFontOptions()) };
+         auto addResult = fontAnswers().ensure(question, [&] {
+             return matchFontFamily(familyNameString, fontDescription);
+@@ -472,6 +486,10 @@ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDe
+         // The font gets a pattern of its own, since its features and variations are added below.
+         if (addResult.iterator->value)
+             resultPattern = adoptRef(FcPatternDuplicate(addResult.iterator->value.get()));
++        else {
++            fontAnswers().remove(addResult.iterator);
++            familiesWithoutFont().add(familyNameString);
++        }
+     } else
+         resultPattern = matchFontFamily(familyNameString, fontDescription);
+ 
