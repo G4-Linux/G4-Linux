@@ -18,6 +18,7 @@
 # Each test has a system of its own (isolate.sh) and a session bus, and a ~/work of its own, in which there are the
 # VM's build root, image, sources and downloads, to be read only: nothing it does reaches those, or another builder. All of it is
 # deleted once it's done.
+# Each has a share of the processors of its own, too: the quick ones as much as one builder, the longer ones 30 % of that (G4_WEIGHT=N for another).
 # What it said stays in out/tests/NAME.log. Its time is list.txt's, for a machine with something to spare; G4_SLOW=3 for three times it.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd); LIST=${G4_TEST_LIST:-$HERE/list.txt}
@@ -110,8 +111,10 @@ fi
 
 L=$REPO/out/tests; mkdir -p "$L"; R=$(mktemp -d "$HOME/.g4-tests.XXXXXX") || exit 2
 trap 'sudo rm -rf --one-file-system "${R:?}"' EXIT
+. "$HERE/own-group.sh"
 one() {      # TEST: run it, and write its result
-	local t=$1 n s rc d most said r
+	local t=$1 n s rc d most said r; local w=100; [ "${when[$t]}" = quick ] || w=30
+	own_group "test-$t" "${G4_WEIGHT:-$w}"
 	n=${t//\//_}; n=${n%.*}; d=$R/$n; mkdir -p "$d/work"; s=$(date +%s)
 	most=$((${limit[$t]/-/600} * ${G4_SLOW:-1})); local how=(bash "$HERE/$t"); [[ $t != *.py ]] || how=(python3 "$HERE/$t")
 	# (-k: a test that doesn't end when it's asked to; with it goes its whole system)

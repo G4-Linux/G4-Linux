@@ -228,7 +228,10 @@ polkit-agent.sh                quick  60   apps/polkit
 polkit-dialog.sh               test   300  apps/polkit
 power-speed.sh                 quick  60   shell/g4-power.c,shell/power-speed.h
 program-paths.sh               part   -    check-image.sh
-run-test.sh                    quick  240  scripts/tests/run.sh,scripts/tests/isolate.sh
+run-test.sh                    quick  240  scripts/tests/run.sh,scripts/tests/isolate.sh,scripts/tests/own-group.sh
+own-group.sh                   part   -    run-test.sh,store-apps.sh
+g4-screen.sh                   part   -    store-apps.sh
+store-apps-files.py            part   -    store-apps.sh
 run.sh                         part   -    run-test.sh
 savers.sh                      test   600  apps/savers
 screen-sizes.sh                look   -    shell
@@ -427,6 +430,7 @@ voicememos-search-at-once.sh   test   300  apps/voicememos
 voicememos-trim.sh             quick  60   apps/voicememos
 
 # --- The App Store and its apps
+store-apps.sh                  hand   -    shell/store.conf           # --shown or --untested, --jobs: a night, with a Mac with the last update (~/work/update-from-disc)
 store-addons-g4.sh             part   -    store-addons/xfburn-mounted.sh,store-addons/grsync.sh
 store-addons-user.sh           look   -    shell/store.conf
 store-addons/grsync.sh         hand   -    shell/store.conf           # store-addons-g4.sh, an emulated Mac

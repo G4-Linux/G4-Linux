@@ -7,7 +7,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); fail=0
 T=$(mktemp -d "$HOME/.run-test.XXXXXX") || exit 2; trap 'rm -rf "${T:?}"' EXIT
 ok() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: wanted “$3”, got “$2”"; fail=1; fi; }
-S=$T/scripts/tests; mkdir -p "$S/sub" "$T/apps/a" "$T/apps/ab" "$T/shell"; cp "$HERE/run.sh" "$HERE/isolate.sh" "$S/"; printf 'out\nsaid\n' > "$T/.gitignore"
+S=$T/scripts/tests; mkdir -p "$S/sub" "$T/apps/a" "$T/apps/ab" "$T/shell"; cp "$HERE/run.sh" "$HERE/isolate.sh" "$HERE/own-group.sh" "$S/"; printf 'out\nsaid\n' > "$T/.gitignore"
 echo a > "$T/apps/a/a.c"; echo ab > "$T/apps/ab/ab.c"; echo b > "$T/shell/b.c"
 t() { printf '#!/bin/bash\n%s\n' "$2" > "$S/$1"; }
 t good.sh 'echo "PASS all"'
@@ -25,6 +25,7 @@ cat > "$S/list.txt" <<'X'
 # a list
 run.sh      part 0 -
 isolate.sh  part 0 run.sh
+own-group.sh part 0 run.sh
 slow.sh     test 3  shell/b.c
 good.sh     quick 60 apps/a
 bad.sh      quick 60 apps/ab
