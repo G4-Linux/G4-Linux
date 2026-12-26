@@ -13,6 +13,7 @@ games-fps/freedoom-data | 0.13.0 | de6b600a125d4a0a |  | nothing in it that ours
 games-puzzle/gnome-sudoku | - | - | 50.4 51.0.1 | from 45 on it needs GTK 4
 media-libs/freetype | 2.15.0 | 0041ac8ea326e110 |  | nothing in it that ours lacks
 media-libs/harfbuzz | 12.3.2 | f03c2bb1c17d3d29 |  | nothing in it that ours lacks
+media-libs/lcms | 2.19.1 | d219c7277c275b6f | 2.20 | nothing in it that ours lacks; 2.20 isn't stable in Gentoo yet
 media-libs/libepoxy | 1.5.10-r3 | b97a7bc57d31082c |  | nothing in it that ours lacks
 media-libs/libpng | 1.6.59-r1 | 10d467010f36276c |  | nothing in it that ours lacks
 media-libs/libwebp | 1.6.0 | ff672d6c04c66336 |  | nothing in it that ours lacks
