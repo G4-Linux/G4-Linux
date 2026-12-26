@@ -1,0 +1,93 @@
+A picture in <picture> is asked for early the way its <img> says, so it isn't asked for twice.
+While the parser waits for a script, the rest of the page is looked through for what will be needed. In a <picture> the address comes from
+a <source>, but crossorigin, referrerpolicy and fetchpriority stand on the <img>, and once a <source> fitted they weren't read. So the
+early request went out without them:
+- with crossorigin the real one couldn't take it over while it was under way, and the picture was asked for again;
+- with referrerpolicy="no-referrer" the server was still told which page the picture is on;
+- fetchpriority="high", common on the big picture at the top of a page, did nothing.
+Since 0242 the source's request waits for its <img>; now it takes these three from it. Of the <img>'s own addresses none is read, as
+before. A picture without them, or outside <picture>, is asked for as before.
+On a test page with nine pictures, four of them with crossorigin and a <source> that fits, the server got 20 requests; now it gets 9.
+An important picture in a <picture> after 24 others was asked for as the 25th; now it's the 3rd (without <picture> it was, and is, the 2nd).
+When an attribute stands twice in one tag, the first one counts, as in the element. The last one did, for pictures, scripts and links
+alike: with referrerpolicy="no-referrer" first and "unsafe-url" second, the server got the page's whole address. And
+referrerpolicy on a <link> to a style sheet wasn't followed at all by the early request; now it is.
+Needs 0242.
+
+--- a/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
++++ b/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
+@@ -126,7 +126,11 @@ public:
+             return;
+ 
+         Ref document = m_document.get();
+-        for (auto& attribute : attributes) {
++        for (size_t i = 0; i < attributes.size(); ++i) {
++            auto& attribute = attributes[i];
++            // An attribute that stands twice in a tag: the first one counts, as in the element.
++            if (attributes.findIf([&](auto& other) { return other.name == attribute.name; }) != i)
++                continue;
+             auto knownAttributeName = AtomString::lookUp(attribute.name.span());
+             processAttribute(knownAttributeName, attribute.value.span(), pictureState);
+         }
+@@ -197,6 +201,15 @@ public:
+         return m_tagId == TagId::Img && HTMLImageElement::hasLazyLoadableAttributeValue(m_lazyloadAttribute);
+     }
+ 
++    // A <source> says where the picture is, its <img> says how it's asked for.
++    void setImageAttributes(PreloadRequest& request) const
++    {
++        ASSERT(m_tagId == TagId::Img);
++        request.setCrossOriginMode(m_crossOriginMode);
++        request.setReferrerPolicy(m_referrerPolicy);
++        request.setFetchPriority(m_fetchPriority);
++    }
++
+     static bool match(const AtomString& name, const QualifiedName& qName)
+     {
+         ASSERT(isMainThread());
+@@ -238,7 +251,9 @@ private:
+                     break;
+                 }
+             }
+-            if (inPicture && alreadyMatchedSource)
++            // The matched <source> replaces only the <img>'s addresses; crossorigin, referrerpolicy and
++            // fetchpriority are for the <source>'s request too.
++            if (inPicture && alreadyMatchedSource && (match(attributeName, srcAttr) || match(attributeName, srcsetAttr) || match(attributeName, sizesAttr)))
+                 break;
+             if (match(attributeName, srcsetAttr) && m_srcSetAttribute.isNull()) {
+                 m_srcSetAttribute = attributeValue.toString();
+@@ -558,8 +573,10 @@ void TokenPreloadScanner::scan(const HTMLToken& token, Vector<std::unique_ptr<Pr
+             auto& pictureState = m_pictureSourceState.last();
+             if (scanner.isLazyloadingImage())
+                 pictureState.bufferedSourceRequest.reset();
+-            else if (auto buffered = WTF::move(pictureState.bufferedSourceRequest))
++            else if (auto buffered = WTF::move(pictureState.bufferedSourceRequest)) {
++                scanner.setImageAttributes(*buffered);
+                 requests.append(WTF::move(buffered));
++            }
+         }
+ 
+         if (request)
+--- a/Source/WebCore/html/parser/HTMLResourcePreloader.cpp
++++ b/Source/WebCore/html/parser/HTMLResourcePreloader.cpp
+@@ -67,8 +67,7 @@ CachedResourceRequest PreloadRequest::resourceRequest(Document& document)
+         if (crossOriginMode.isNull())
+             crossOriginMode = CachedScriptFetcher::defaultCrossOriginModeForModule;
+     }
+-    if (m_resourceType == CachedResource::Type::Script || m_resourceType == CachedResource::Type::JSON || m_resourceType == CachedResource::Type::ImageResource)
+-        options.referrerPolicy = m_referrerPolicy;
++    options.referrerPolicy = m_referrerPolicy;
+     options.fetchPriority = m_fetchPriority;
+     options.nonce = m_nonceAttribute;
+     options.integrity = m_integrityAttribute;
+--- a/Source/WebCore/html/parser/HTMLResourcePreloader.h
++++ b/Source/WebCore/html/parser/HTMLResourcePreloader.h
+@@ -55,6 +55,8 @@ public:
+     const String& media() const { return m_mediaAttribute; }
+     void setCharset(const String& charset) { m_charset = charset.isolatedCopy(); }
+     void setCrossOriginMode(const String& mode) { m_crossOriginMode = mode; }
++    void setReferrerPolicy(ReferrerPolicy policy) { m_referrerPolicy = policy; }
++    void setFetchPriority(RequestPriority priority) { m_fetchPriority = priority; }
+     void setNonce(const String& nonce) { m_nonceAttribute = nonce; }
+     void setIntegrity(const String& integrity) { m_integrityAttribute = integrity; }
+     void setScriptIsAsync(bool value) { m_scriptIsAsync = value; }

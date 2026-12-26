@@ -284,6 +284,10 @@ Tools: overlay/.shchk/jsperf (not published).
              when they stand in <picture>: the look ahead asked for their <source> before it had seen the <img>. A test page with 60
              pictures, 30 of them late, sends 20 requests before its load event, not 50. No switch, as WebKit has it.
 0246         ours: boxes that stand at the beginning of a block take over a change of its ::first-line. (WebKit's own fault, not in our patches.)
+0247         ours: a picture in <picture> is asked for early with its <img>'s crossorigin, referrerpolicy and fetchpriority. Without them it
+             was asked for again (with crossorigin), and fetchpriority=high did nothing. Test page: 9 requests, not 20. Also: an
+             attribute that stands twice in a tag counts as in the element, the first one; and a style sheet's <link> is asked for
+             with its referrerpolicy, which the early request ignored. Needs 0242. No switch.
 
 Styles, tested
 --------------
