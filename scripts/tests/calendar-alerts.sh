@@ -103,3 +103,4 @@ kill $HELPER $FAKE 2>/dev/null
 kill $(cat $T/bus.pid) 2>/dev/null
 echo "--- notifications:"; cut -c1-150 $T/notes.log
 echo "alert tests: $pass passed, $fail failed"
+[ $fail = 0 ]

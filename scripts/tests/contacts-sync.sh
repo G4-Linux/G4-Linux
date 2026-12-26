@@ -68,3 +68,4 @@ ok "and on the 29th in a leap year" '$S cal --list 2028-02-29 | grep -q "Hemi Ki
 ok "a birthday without a year (vCard 4)" '$S cal --list 2027-07-04 | grep -q "Ana Clarke’s Birthday"'
 
 echo "contacts sync tests: $pass passed, $fail failed"
+[ $fail = 0 ]

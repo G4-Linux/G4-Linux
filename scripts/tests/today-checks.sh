@@ -154,3 +154,4 @@ kill $SP 2> /dev/null
 
 kill "$(cat $T/met.pid)" 2> /dev/null
 echo "$pass passed, $fail failed"
+[ $fail = 0 ]
