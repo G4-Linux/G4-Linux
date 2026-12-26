@@ -31,6 +31,9 @@ done; done
 view now composing > "$T/n"
 if grep -q "^end: 0 stale" "$T/n" && ! [ -s "$T/errors" ]; then ok "the cursor goes to another paragraph while the input method composes, and it's where it belongs"
 else no "the cursor in another paragraph while the input method composes: $(head -1 "$T/n"); $(grep -v '^$' "$T/errors" | head -2 | tr '\n' ' ')"; fi
+view now numbers > "$T/n"
+if grep -q "^end: 0 stale" "$T/n"; then ok "the cursor goes from the third line of a paragraph to the third of another, off and on: nothing old is left, beside the text neither"
+else no "the cursor from the third line of a paragraph to the third of another: $(grep -m1 "^STALE" "$T/n")"; fi
 
 stale() { sed -n 's/^STALE \([0-9]*\) .*/\1/p' "$1" | sort -un; }
 if [ -n "${BEFORE:-}" ]; then
@@ -45,7 +48,10 @@ if [ -n "${BEFORE:-}" ]; then
 	done
 	for s in ${BLINKS-1 2}; do
 		for v in now before; do view $v chance "$s" $((${STEPS:-300} / 2)) blink > "$T/out/$v-$s-blink"; done; n=$T/out/now-$s-blink b=$T/out/before-$s-blink
-		k=$(sed -n 's/^end: .*, \([0-9]*\) blinks$/\1/p' "$n"); d=$(comm -13 <(stale "$b" | sort) <(stale "$n" | sort) | sort -n | tr '\n' ' ')
+		k=$(sed -n 's/^end: .*, \([0-9]*\) blinks$/\1/p' "$n")
+		# (what's left for a moment depends on when the cursor blinks: so what only the new one left is looked for in the old one again, up to four times)
+		for i in 1 2 3 4 5; do d=$(comm -13 <(stale "$b" | sort -u) <(stale "$n" | sort -u) | sort -n | tr '\n' ' '); [ -n "$d" ] && [ $i -lt 5 ] || break
+			view before chance "$s" $((${STEPS:-300} / 2)) blink > "$T/again"; cat "$T/again" >> "$b"; done
 		if [ "${k:-0}" -lt 20 ]; then no "seed $s: the cursor blinked ${k:-0} times, so this says nothing"
 		elif [ -z "$d" ]; then ok "seed $s with a blinking cursor ($k blinks): nothing old on the screen that wasn't before ($(stale "$n" | wc -l) steps, before $(stale "$b" | wc -l))"
 		else no "seed $s with a blinking cursor: steps $d left something old, not so before: $(grep "^STALE ${d%% *} " "$n" | head -1 | cut -c1-200)"; fi

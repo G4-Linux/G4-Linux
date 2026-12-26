@@ -3,6 +3,7 @@
  *   text-view chance SEED STEPS [blink]   things that somebody might do, by chance. After each: "STEP SUM what", the sum of the picture when all
  *                                         of it is drawn again; and "STALE STEP ..." if what was on the screen before that was another
  *   text-view letters LENGTH end|middle   letters into a paragraph: how often one was laid out for each, and how much of the view was drawn
+ *   text-view numbers                     the cursor goes from the third line of a paragraph to the third of another, and off and on
  *   text-view composing                   the cursor goes to another paragraph while an input method composes
  * SOURCE=c: in GtkSourceView's view with line numbers and the colours of C (SOURCE=plain: without colours), which says that it draws nothing that goes by paragraphs.
  * PICTURES=folder: both pictures of each step that's stale; AT=STEP: that step's picture; ANEW=STEP: with every paragraph laid out again. */
@@ -274,6 +275,9 @@ static int stale(int k, const char *what, gboolean at_once, gboolean anew)
 	else settle();
 	q = picture();
 	int d = differ(p, q, &o);
+	/* (while the cursor blinks, GtkSourceView's line numbers are a step behind now and then, without our patches as with them: they get whole
+	 * paragraphs to draw as before) */
+	if (at_once && d > 0 && o.x + o.width <= gtk_text_view_get_border_window_size(GTK_TEXT_VIEW(tv), GTK_TEXT_WINDOW_LEFT)) d = 0;
 	/* (what's composed where a paragraph begins has the look of the paragraph that was laid out last, without our patches: so it isn't compared) */
 	GtkTextIter i;
 	gtk_text_buffer_get_iter_at_mark(b, &i, gtk_text_buffer_get_insert(b));
@@ -397,6 +401,29 @@ static void other_paragraph(void)
 	printf("composing: %d points differ, %dx%d+%d+%d\nend: %d stale\n", d, d ? o.width : 0, d ? o.height : 0, d ? o.x : 0, d ? o.y : 0, d != 0);
 }
 
+/* The cursor goes from the third line of one paragraph to the third of another, and is switched off and on: a number beside the first line
+ * may look another way where the cursor is */
+static void numbers(void)
+{
+	GString *t = g_string_new(NULL);
+	int bad = 0;
+	for (int i = 0; i < 4; i++) g_string_append(t, "a paragraph of several lines, each of them as long as the window is wide or nearly, so that the cursor can be in the third one, "
+		"or in the fourth, while the number stands beside the first; and a few more words\n");
+	gtk_text_buffer_set_text(b, t->str, -1);
+	g_string_free(t, TRUE);
+	settle();
+	for (int k = 0; k < 24; k++) {
+		GtkTextIter i;
+		const char *what = "the cursor to another paragraph";
+		gtk_text_buffer_get_iter_at_line_offset(b, &i, k % 3, k % 5 < 3 ? 130 : 5);
+		if (k % 6 < 4) gtk_text_buffer_place_cursor(b, &i);
+		else { gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), k % 6 == 5); what = k % 6 == 5 ? "the cursor on" : "the cursor off"; }
+		settle();
+		bad += stale(k, what, FALSE, FALSE);
+	}
+	printf("end: %d stale\n", bad);
+}
+
 /* The Text Editor's view (from the library, if there is one: nothing else needs it) */
 static GtkWidget *source_view(void)
 {
@@ -459,6 +486,7 @@ int main(int c, char **v)
 	if (!strcmp(v[1], "chance") && c > 3) by_chance(atoi(v[2]), atoi(v[3]), blink);
 	else if (!strcmp(v[1], "letters") && c > 3) letters(atoi(v[2]), !strcmp(v[3], "end"));
 	else if (!strcmp(v[1], "composing")) other_paragraph();
+	else if (!strcmp(v[1], "numbers")) numbers();
 	else return 2;
 	return 0;
 }

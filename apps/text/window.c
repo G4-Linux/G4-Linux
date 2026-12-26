@@ -2039,6 +2039,9 @@ static Doc *doc_new(void)
 	gtk_text_view_set_pixels_below_lines(tv, 1);
 	gtk_source_view_set_auto_indent(d->view, TRUE);
 	gtk_source_view_set_smart_home_end(d->view, GTK_SOURCE_SMART_HOME_END_BEFORE);
+	/* Nothing of what GtkSourceView can draw by whole paragraphs behind its text (the line with the cursor, marks, spaces) is used here: so
+	 * GTK needn't draw the whole paragraph for each letter, only the lines that changed. (Our GTK's own; another one doesn't look at it.) */
+	g_object_set_data(G_OBJECT(d->view), "gtk-text-view-draws-by-line", GINT_TO_POINTER(1));
 	d->search = gtk_source_search_context_new(d->buf, NULL);
 	gtk_source_search_context_set_highlight(d->search, FALSE);
 
