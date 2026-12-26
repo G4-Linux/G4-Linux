@@ -150,6 +150,8 @@ user_procs() {
 	done
 }
 no_user_procs() { [ -z "$(user_procs)" ]; }
+# The same, with a moment for processes that g4-dm has killed and that are just ending.
+no_user_procs_left() { wait_until 3 no_user_procs; }
 
 shot() {
 	x import -window root "$SHOTS/$1.png" 2>/dev/null ||
@@ -219,7 +221,7 @@ check_clean() {
 	check "g4-dm has stopped" dm_gone
 	check "the X server has stopped" test -z "$(xpid)"
 	check "the login window's account has no processes" test -z "$(greeter_procs)"
-	check "the test account has no processes" no_user_procs
+	check "the test account has no processes" no_user_procs_left
 	user_procs | while read -r p rest; do echo "    left: $p (parent $(ps -o ppid= -p $p | tr -d ' ') $(ps -o user= -p "$(ps -o ppid= -p $p)" 2>/dev/null)) $rest"; done
 	check "the X server's cookie is gone" test ! -e /run/g4-dm/xserver.auth
 	check "the login window's folder is gone" test ! -e /run/g4-dm/greeter
@@ -621,7 +623,7 @@ t_x_kill() {
 	kill -KILL "$x1"
 	if wait_until 30 in_log "the X server stopped during $U's session"; then ok "X killed during the session: noticed"; else bad "X's end during the session wasn't noticed"; fi
 	if wait_until 40 new_greeter_up "$x1"; then ok "a new X server and login window"; else bad "no login window after X died"; fi
-	check "nothing of the session survived" no_user_procs
+	check "nothing of the session survived" no_user_procs_left
 	user_procs | sed 's/^/    left: /'
 	check "the session's cookie file is gone" test ! -e /run/user/$UID_T/Xauthority
 	finish
