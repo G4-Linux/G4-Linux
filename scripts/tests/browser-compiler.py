@@ -30,15 +30,15 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 2; i++) {
 		const char *mine = i ? "always" : "auto"; put("compiler", mine); put("compiler-off", NULL); put("compiler-crash", NULL);
 		start(); is(mine, compiler.on && env("WEBKIT_COMPILER_WINDOW_MS", i ? "0" : "10"), 1);
-		is("the first", compiler_crashed(path, t), COMPILER_RESTS); is("a tab of the same process", compiler_crashed(path, t + 3), COMPILER_RESTS); compiler_apply(path, TRUE); is("it rests", compiler.on || g_getenv("JSC_useBaselineJIT"), 0);
-		start(); is("the Browser opened again", compiler.on, 1); is("the second", compiler_crashed(path, t + 3 * day), COMPILER_STAYS_OFF); is("a tab of the same process, the second", compiler_crashed(path, t + 3 * day + 5), COMPILER_STAYS_OFF);
+		is("the first", compiler_crashed(path, t, t), COMPILER_RESTS); is("a tab of the same process", compiler_crashed(path, t + 3, t + 3), COMPILER_RESTS); is("and one while the clock is set back", compiler_crashed(path, t - day, t + 4), COMPILER_RESTS); compiler_apply(path, TRUE); is("it rests", compiler.on || g_getenv("JSC_useBaselineJIT"), 0);
+		start(); is("the Browser opened again", compiler.on, 1); is("the second", compiler_crashed(path, t + 3 * day, t + 3 * day), COMPILER_STAYS_OFF); is("a tab of the same process, the second", compiler_crashed(path, t + 3 * day + 5, t + 3 * day + 5), COMPILER_STAYS_OFF);
 		start(); is("opened again after the second", compiler.on, 0); { g_autofree char *c = key("compiler"); is("the choice stays", !strcmp(c, mine), 1); }
 		put("compiler-off", "1-2"); start(); is("another engine", compiler.on, 1);
-		put("compiler-off", NULL); put("compiler-crash", NULL); start(); compiler_crashed(path, t); start(); is("eight days later it's the first again", compiler_crashed(path, t + 8 * day), COMPILER_RESTS);
-		put("compiler-crash", "1800000000 1-2"); start(); is("another engine's crash", compiler_crashed(path, t + day), COMPILER_RESTS);
-		put("compiler-crash", NULL); start(); compiler_crashed(path, t); compiler_cleared(path); compiler_apply(path, TRUE); { g_autofree char *c = key("compiler-crash"); is("taken back", compiler.on && !c, 1); }
-		start(); compiler_crashed(path, t); start(); compiler_crashed(path, t + day); compiler_cleared(path); start(); { g_autofree char *c = key("compiler-crash"); is("the second taken back, the first stays", compiler.on && c, 1); }
-		put("compiler-crash", "rubbish"); start(); is("rubbish in the file", compiler_crashed(path, t), COMPILER_RESTS); put("compiler-crash", "1900000000 x"); start(); is("the clock set back", compiler_crashed(path, t), COMPILER_RESTS);
+		put("compiler-off", NULL); put("compiler-crash", NULL); start(); compiler_crashed(path, t, t); start(); is("eight days later it's the first again", compiler_crashed(path, t + 8 * day, t + 8 * day), COMPILER_RESTS);
+		put("compiler-crash", "1800000000 1-2"); start(); is("another engine's crash", compiler_crashed(path, t + day, t + day), COMPILER_RESTS);
+		put("compiler-crash", NULL); start(); compiler_crashed(path, t, t); compiler_cleared(path); compiler_apply(path, TRUE); { g_autofree char *c = key("compiler-crash"); is("taken back", compiler.on && !c, 1); }
+		start(); compiler_crashed(path, t, t); start(); compiler_crashed(path, t + day, t + day); compiler_cleared(path); start(); { g_autofree char *c = key("compiler-crash"); is("the second taken back, the first stays", compiler.on && c, 1); }
+		put("compiler-crash", "rubbish"); start(); is("rubbish in the file", compiler_crashed(path, t, t), COMPILER_RESTS); put("compiler-crash", "1900000000 x"); start(); is("the clock set back", compiler_crashed(path, t, t), COMPILER_RESTS);
 	}
 	put("compiler", "off"); start(); is("off", compiler.on, 0);
 end:	printf("%s: the rules%s: %d checks, %d wrong\n", bad ? "BAD" : "ok", one ? "" : ", two processors", done, bad); return bad != 0;

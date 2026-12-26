@@ -956,7 +956,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
 	if (ev == WEBKIT_LOAD_STARTED) {
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
-		rest_of(v)->begun = g_get_real_time() / G_USEC_PER_SEC;
+		rest_of(v)->begun = g_get_monotonic_time() / G_USEC_PER_SEC;
 	}
 	if (ev == WEBKIT_LOAD_COMMITTED)
 		written_in(v, FALSE);
@@ -1098,7 +1098,7 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 static gboolean without_compiler(WebKitWebView *v, const char *uri)
 {
 	Rest *r = rest_of(v);
-	gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+	gint64 now = g_get_monotonic_time() / G_USEC_PER_SEC;
 	g_autofree char *path = settings_path();
 	if (r->plain) {
 		if (now - r->plain < 120 && compiler.rests) {   /* the same page again, without it: so that wasn't it */
@@ -1110,7 +1110,7 @@ static gboolean without_compiler(WebKitWebView *v, const char *uri)
 	}
 	if (compiler.rests ? r->begun > compiler.crashed : !compiler.on)   /* (while it rests: only a page from before that can have had it) */
 		return FALSE;
-	gboolean off = compiler_crashed(path, now) == COMPILER_STAYS_OFF;
+	gboolean off = compiler_crashed(path, g_get_real_time() / G_USEC_PER_SEC, now) == COMPILER_STAYS_OFF;
 	apply_jit(jit_wanted());
 	r->plain = now;
 	static gint64 told;

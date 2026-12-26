@@ -32,7 +32,7 @@ typedef enum { COMPILER_UNTOUCHED, COMPILER_RESTS, COMPILER_STAYS_OFF } Compiler
 static struct {
 	gboolean on;               /* page processes started now have it */
 	gboolean rests;            /* off until the Browser is opened again */
-	gint64 crashed;            /* when a crash was last counted, seconds */
+	gint64 crashed;            /* when a crash was last counted, by the steady clock, seconds */
 	CompilerVerdict verdict;   /* and what came of it */
 } compiler;
 
@@ -113,10 +113,10 @@ static void compiler_note(const char *path, const char *key, const char *value)
 	g_key_file_save_to_file(k, path, NULL);
 }
 
-/* A page's process that had the compiler has crashed, at the time now (seconds). */
-static CompilerVerdict compiler_crashed(const char *path, gint64 now)
+/* A page's process that had the compiler has crashed. now: the time of day, for the week, which outlasts the Browser; steady: a clock that nobody sets, for this run of it. In seconds. */
+static CompilerVerdict compiler_crashed(const char *path, gint64 now, gint64 steady)
 {
-	if (compiler.crashed && now - compiler.crashed >= 0 && now - compiler.crashed <= COMPILER_SAME)
+	if (compiler.verdict != COMPILER_UNTOUCHED && steady - compiler.crashed <= COMPILER_SAME)
 		return compiler.verdict;
 	g_autoptr(GKeyFile) k = g_key_file_new();
 	g_autofree char *before = NULL;
@@ -132,7 +132,7 @@ static CompilerVerdict compiler_crashed(const char *path, gint64 now)
 		compiler_note(path, "compiler-crash", one);
 	}
 	compiler.rests = TRUE;
-	compiler.crashed = now;
+	compiler.crashed = steady;
 	return compiler.verdict = second ? COMPILER_STAYS_OFF : COMPILER_RESTS;
 }
 
