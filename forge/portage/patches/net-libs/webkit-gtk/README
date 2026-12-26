@@ -318,6 +318,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0263         ours: sound that a page decodes, or gives and takes as numbers, is in the right order of bytes: AudioDecoder's result,
              AudioData's copyTo() and constructor, PCM both ways, and a page's own sound in a stream. Needs 0027. Goes together with
              0261. No switch.
+0266         WebKit's own (8 December 2026, bug 334156): sound that's taken apart into channels for a page is given back. A page that
+             decodes stereo sound for ten minutes and copies it out grew by 450 MB, now by about 30. No switch, as WebKit has it.
 
 Styles, tested
 --------------
