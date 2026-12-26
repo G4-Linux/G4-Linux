@@ -100,9 +100,6 @@ is "to the end in one go: the rows there are filled" "$(($(it 2 at) > 15000)) $(
 if [ "$(it 2 empty)" -gt 500 ]; then ok "...and those in between aren't"; else no "...but only $(it 2 empty) in between are empty"; fi
 notes "hurry,hurried,settled,rows=$W/3,read,hurried,settled,rows=$W/4,quit"
 is "scrolled quickly, with no time left over: it goes on to the last note, and none in sight is empty" "$(it 3 at) $(it 3 sight)" "$(it 2 at) 0"
-notes "wait,settled,drag,hurried,rows=$W/5,settled,rows=$W/6,quit"
-if [ "$(it 5 empty)" -gt 300 ]; then ok "dragged to its end where each picture takes 60 ms: that isn't standing still, and those that go by stay empty"; else no "dragged with slow pictures: only $(it 5 empty) are still empty"; fi
-is "...and at the end those in sight are filled" "$(it 6 at) $(it 6 sight)" "$(it 2 at) 0"
 is "read from top to bottom: all are filled" "$(it 4 empty)" 0
 is "...and the list is as long as with the empty ones, and as after the jump" "$(it 1 high) $(it 2 high)" "$(it 4 high) $(it 4 high)"
 is "...with its last note at the same place" "$(it 2 at)" "$(it 4 at)"

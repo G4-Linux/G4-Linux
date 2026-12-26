@@ -3,9 +3,7 @@
 # Contacts with 700 people: only the rows that are seen are filled, and the keys, the search and the one who's chosen
 # are as they always were. A home and a screen of its own, no server. In the VM:
 #   make -C apps/contacts && scripts/tests/contacts-long-list.sh apps/contacts/g4-contacts [FOLDER, for a picture of each step]
-# SLOW=4 waits four times as long after each key: for a computer with much else to do
 set -u
-sleep() { command sleep "$(awk "BEGIN { print $1 * ${SLOW:-1} }")"; }
 G=$(realpath "$1") shots=${2:-}
 W=$(mktemp -d /var/tmp/contacts-long.XXXXXX) || exit 1
 B=$W/home/.local/share/g4linux/contacts/home

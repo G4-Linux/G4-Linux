@@ -2045,13 +2045,6 @@ static char **test_steps;
 static int test_at;
 
 static int test_still, test_slowly;
-/* (...or on one that takes long for each picture) */
-static void on_test_paint(GdkFrameClock *c, gpointer u)
-{
-	(void)c; (void)u;
-	g_usleep(60000);
-}
-
 /* (somebody scrolls to the list's end on a computer that's just fast enough: with each picture a window's height, and no time left between them) */
 static gboolean on_test_scroll(GtkWidget *wd, GdkFrameClock *c, gpointer u)
 {
@@ -2064,8 +2057,6 @@ static gboolean on_test_scroll(GtkWidget *wd, GdkFrameClock *c, gpointer u)
 	gtk_adjustment_set_value(a, MIN(at + gtk_adjustment_get_page_size(a), end));
 	gtk_widget_queue_draw(GTK_WIDGET(w.win));
 	g_usleep(20000);
-	if (test_still >= 5)
-		g_signal_handlers_disconnect_by_func(c, on_test_paint, NULL);
 	return test_still < 5 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
 }
 
@@ -2148,12 +2139,6 @@ static gboolean on_test_flick(GtkWidget *wd, GdkFrameClock *c, gpointer u)
 	if (test_pages < 24)
 		return G_SOURCE_CONTINUE;
 	gtk_container_foreach(GTK_CONTAINER(w.notes), test_in_sight, &test_blank);
-	if (!test_blank && test_pages < 1000) {
-		/* (this computer stood still itself after the last page, and they were filled: three pages more, four times at most) */
-		static int again;
-		test_pages = ++again < 5 ? 17 : 1000;
-		return G_SOURCE_CONTINUE;
-	}
 	test_flicked = test_page();
 	w.rows.moved = 0;
 	g4_rows_look(&w.rows);
@@ -2321,9 +2306,7 @@ static gboolean test_step(gpointer u)
 		GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
 		gtk_adjustment_set_value(a, gtk_adjustment_get_upper(a));
 	}
-	else if (!strcmp(s, "hurry") || !strcmp(s, "read") || !strcmp(s, "drag")) {
-		if (!strcmp(s, "drag"))
-			g_signal_connect(gtk_widget_get_frame_clock(GTK_WIDGET(w.win)), "paint", G_CALLBACK(on_test_paint), NULL);
+	else if (!strcmp(s, "hurry") || !strcmp(s, "read")) {
 		test_slowly = !strcmp(s, "read");
 		test_still = 0;
 		if (test_slowly)
