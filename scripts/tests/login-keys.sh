@@ -54,10 +54,11 @@ while True:
 p.terminate(); p.wait()
 P
 gcc -c -o $T/people.o $T/people.c && make -C $T/shell clean > /dev/null 2>&1
-make -C $T/shell CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined $T/people.o" g4-login > $T/build.log 2>&1 || { grep -m5 -iE 'error|undefined' $T/build.log; exit 2; }
+make -C $T/shell CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -DMEM_SLEEP='\"$T/mem_sleep\"'" LDFLAGS="-fsanitize=address,undefined $T/people.o" g4-login > $T/build.log 2>&1 || { grep -m5 -iE 'error|undefined' $T/build.log; exit 2; }
 Xvfb -displayfd 5 -screen 0 1024x768x24 -noreset -nolisten tcp 5> $T/display > /dev/null 2>&1 & X=$!
 for i in $(seq 100); do [ -s $T/display ] && break; sleep .1; done
 export DISPLAY=:$(cat $T/display) HOME=$T XDG_RUNTIME_DIR=$T/run LANG=C.UTF-8 GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS=disabled: ASAN_OPTIONS=detect_leaks=0
+echo "s2idle [deep]" > $T/mem_sleep       # (a Mac that can sleep, whatever the VM can)
 word='two words'                         # (with a space: what pressed the button)
 key() { local k; for k; do xdotool key "$k"; sleep .15; done; }
 write() { xdotool type --delay 60 "$1"; sleep .2; }
@@ -93,5 +94,10 @@ try "a wrong one sent by the arrow with a button chosen, then the right one" one
 try "Sleep pressed by the mouse with Restart chosen" one "Sleep, in: ada" "key Down Right" sleep_button "says 1" "write '$word'" "key Return"
 try "Other…: a click back in the name, and in the password" one "in: cy" "key shift+Tab Return" "key Down" name "write cy" "key Down" second "write '$word'" "key Return"
 try "two accounts: Cancel chosen, a click in the field" two "in: ada" "key Return" "key Tab" field "write '$word'" "key Return"
+echo "== A Mac that can't sleep"
+echo "[s2idle]" > $T/mem_sleep
+try "no Sleep: the first button is Restart" one "Restart" "key Down space"
+rm $T/mem_sleep
+try "...nor where the kernel says nothing of sleep" one "Restart" "key Down space"
 [ $fail = 0 ] && echo "LOGIN KEYS: passed" || echo "LOGIN KEYS: FAILED"
 exit $fail

@@ -25,7 +25,7 @@
  * g4-dm (G4 Linux 27's login manager, apps/dm) runs it as "g4-login -f3 --g4-dm",
  * as its own unprivileged account. The protocol is the same, but Shift held is sent
  * as the session's name ("basic"), g4-dm writes the note for g4-session (this
- * account can't), and there is Sleep (code 5: g4-dm keeps this window up). FD 3 is a
+ * account can't), and there is Sleep, on a Mac that can (code 5: g4-dm keeps this window up). FD 3 is a
  * socket: when a login is refused for a reason other than the password (locked
  * after too many tries, logins off, an expired password or account), g4-dm sends a
  * byte saying which, then SIGUSR2.
@@ -57,6 +57,7 @@ static int SW, SH;
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "glass.h"
 #pragma GCC diagnostic pop
+#include "cansleep.h"
 
 typedef struct { char *login, *name, *wallpaper; cairo_surface_t *picture, *soft; } User;
 
@@ -394,7 +395,7 @@ static void set_buttons(void)
 		buttons[nbuttons++] = B_CANCEL;
 		return;
 	}
-	if (g4dm || testing)
+	if (testing || (g4dm && mac_can_sleep()))       /* (as the G4 menu: not on a Mac that would hang) */
 		buttons[nbuttons++] = B_SLEEP;
 	buttons[nbuttons++] = B_RESTART;
 	buttons[nbuttons++] = B_SHUT_DOWN;
