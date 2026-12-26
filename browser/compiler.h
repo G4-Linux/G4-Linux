@@ -6,7 +6,8 @@
  * settings.ini has the person's choice, compiler= under [engine]:
  *   auto    functions that run often in a short time are compiled; not on a Mac with two processors, until
  *           one has shown that code made on one is seen by the other, and not with little memory, since it takes some
- *   always  every function that has run a few times, whatever the memory
+ *   always  every function that has run a few times, whatever the memory. Only for whoever writes it here: the Settings
+ *           don't offer it, since most pages take longer with it on a G4 at 1 GHz, on later visits too
  *   off     none
  * Nothing chosen: COMPILER_DEFAULT.
  * G4_BROWSER_COMPILER= has the same three for one start, on any Mac. JSC_useBaselineJIT in the Browser's own
