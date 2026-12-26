@@ -1,0 +1,1326 @@
+More of JavaScript is done by the interpreter itself (G4 Linux).
+
+The 32-bit interpreter calls C++ for many things that the 64-bit one does in place; with JavaScript's compiler off, as it is on
+PowerPC, a program spends much of its time in these calls. Done in place now:
+- instanceof, typeof x == "...", for...in over a plain object's names, Object.getPrototypeOf
+- conditions with undefined, null, strings and objects; ==, != and === of numbers, strings that are the same, and objects
+- | & ^ ~ << >> >>> with numbers that aren't integers, sums that leave the integers, a string's length
+- a function's beginning, and a plain object's making ({} and new F), as long as the collector has a cell at hand
+Whatever isn't the plain case goes the way it went: an object that pretends to be undefined, a proxy, a function with its own
+Symbol.hasInstance, an object that changes while its names are read.
+The types a function has seen are no longer written down either: only the DFG compiler asks for them, and PowerPC has none.
+
+WEBKIT_DISABLE_INTERPRETER_SHORTCUTS=1 turns it off, except for a function's beginning and the types seen.
+
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+@@ -297,8 +297,7 @@
+     , m_isJettisoned(false)
+     , m_numCalleeLocals(other.m_numCalleeLocals)
+     , m_numVars(other.m_numVars)
+-    , m_numberOfArgumentsToSkip(other.m_numberOfArgumentsToSkip)
+-    , m_couldBeTainted(other.m_couldBeTainted)
++    , m_numberOfArgumentsToSkipAndCouldBeTainted(other.m_numberOfArgumentsToSkipAndCouldBeTainted)
+     , m_hasDebuggerStatement(false)
+     , m_steppingMode(SteppingModeDisabled)
+     , m_numBreakpoints(0)
+@@ -376,6 +375,7 @@
+     setNumParameters(unlinkedCodeBlock->numParameters(), allocateArgumentValueProfiles);
+ 
+     m_couldBeTainted = source().provider()->couldBeTainted();
++    ASSERT(m_couldBeTainted == !!(m_numberOfArgumentsToSkipAndCouldBeTainted & couldBeTaintedBit));
+     vm.heap.codeBlockSet().add(this);
+     checker().set(CrashChecker::This, checker().hash(this));
+     checker().set(CrashChecker::Metadata, checker().hash(this, m_metadata.get()));
+@@ -1126,7 +1126,11 @@
+ void CodeBlock::setNumParameters(unsigned newValue, bool allocateArgumentValueProfiles)
+ {
+     m_numParameters = newValue;
++#if ENABLE(DFG_JIT)
+     m_argumentValueProfiles = FixedVector<ArgumentValueProfile>((Options::useJIT() && allocateArgumentValueProfiles) ? newValue : 0);
++#else
++    UNUSED_PARAM(allocateArgumentValueProfiles);
++#endif
+ }
+ 
+ CodeBlock* CodeBlock::specialOSREntryBlockOrNull()
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -457,6 +457,12 @@
+     FixedVector<ArgumentValueProfile>& argumentValueProfiles() { return m_argumentValueProfiles; }
+ 
+     ValueProfile& valueProfileForOffset(unsigned profileOffset) { return m_metadata->valueProfileForOffset(profileOffset); }
++    ALWAYS_INLINE void recordValue([[maybe_unused]] unsigned profileOffset, [[maybe_unused]] JSValue value)
++    {
++#if ENABLE(DFG_JIT)
++        valueProfileForOffset(profileOffset).m_buckets[0] = JSValue::encode(value);
++#endif
++    }
+ 
+     ValueProfile* tryGetValueProfileForBytecodeIndex(BytecodeIndex);
+     ValueProfile& valueProfileForBytecodeIndex(BytecodeIndex);
+@@ -974,8 +980,19 @@
+     const unsigned m_numCalleeLocals;
+     const unsigned m_numVars;
+     unsigned m_numParameters;
+-    unsigned m_numberOfArgumentsToSkip : 31 { 0 };
+-    unsigned m_couldBeTainted : 1 { 0 };
++    union {
++        // The LLInt reads this as a word and looks at m_couldBeTainted's bit.
++        unsigned m_numberOfArgumentsToSkipAndCouldBeTainted { 0 };
++        struct {
++            unsigned m_numberOfArgumentsToSkip : 31;
++            unsigned m_couldBeTainted : 1;
++        };
++    };
++#if CPU(BIG_ENDIAN)
++    static constexpr unsigned couldBeTaintedBit = 1;
++#else
++    static constexpr unsigned couldBeTaintedBit = 0x80000000;
++#endif
+     uint32_t m_osrExitCounter { 0 };
+     union {
+         unsigned m_debuggerRequests;
+--- a/Source/JavaScriptCore/bytecode/UnlinkedCodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/UnlinkedCodeBlock.cpp
+@@ -324,6 +324,7 @@
+ {
+     RELEASE_ASSERT(!m_metadata->isFinalized());
+ 
++#if ENABLE(DFG_JIT)
+     {
+         unsigned numberOfValueProfiles = numParameters();
+         if (m_metadata->hasMetadata()) {
+@@ -332,6 +333,7 @@
+ 
+         m_valueProfiles = FixedVector<UnlinkedValueProfile>(numberOfValueProfiles);
+     }
++#endif
+ 
+     if (m_metadata->hasMetadata()) {
+         unsigned numberOfArrayProfiles = 0;
+--- a/Source/JavaScriptCore/bytecode/UnlinkedMetadataTableInlines.h
++++ b/Source/JavaScriptCore/bytecode/UnlinkedMetadataTableInlines.h
+@@ -71,9 +71,14 @@
+ ALWAYS_INLINE unsigned UnlinkedMetadataTable::addValueProfile()
+ {
+     ASSERT(!m_isFinalized);
++#if ENABLE(DFG_JIT)
+     m_hasMetadata = true;
+     // Preinecrement because we want the first value profile's offset to be 1, since it's negative indexed.
+     return ++m_numValueProfiles;
++#else
++    // Nothing but the DFG reads value profiles, so there are none without it. CodeBlock::recordValue() knows.
++    return 0;
++#endif
+ }
+ 
+ template <typename Bytecode>
+--- a/Source/JavaScriptCore/llint/LLIntData.cpp
++++ b/Source/JavaScriptCore/llint/LLIntData.cpp
+@@ -63,6 +63,9 @@
+ 
+ #if !ENABLE(C_LOOP)
+ extern "C" void SYSV_ABI llint_entry(void*, void*, void*);
++#if USE(JSVALUE32_64) && CPU(PPC)
++extern "C" void SYSV_ABI llint_without_shortcuts_entry(void*, void*, void*);
++#endif
+ 
+ #endif // !ENABLE(C_LOOP)
+ 
+@@ -154,6 +157,12 @@
+     // Step 1: fill in opcodeMaps.
+     llint_entry(opcodeMap, opcodeMapWide16, opcodeMapWide32);
+ 
++#if USE(JSVALUE32_64) && CPU(PPC)
++    // The interpreter compares, tests and converts values itself, as on 64-bit processors. With this set it calls C++ for all of that.
++    if (getenv("WEBKIT_DISABLE_INTERPRETER_SHORTCUTS")) [[unlikely]]
++        llint_without_shortcuts_entry(opcodeMap, opcodeMapWide16, opcodeMapWide32);
++#endif
++
+ #if ENABLE(WEBASSEMBLY)
+     if (Options::useWasm())
+         IPInt::initialize();
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -161,7 +161,7 @@
+     } while (false)
+ 
+ #define LLINT_PROFILE_VALUE(value) do { \
+-        codeBlock->valueProfileForOffset(bytecode.m_valueProfile).m_buckets[0] = JSValue::encode(value); \
++        codeBlock->recordValue(bytecode.m_valueProfile, value); \
+     } while (false)
+ 
+ #define LLINT_CALL_END_IMPL(callFrame, callTarget, callTargetTag) \
+@@ -1016,7 +1016,7 @@
+     JSValue result = performLLIntGetByID(codeBlock->bytecodeIndex(pc).withCheckpoint(OpIteratorOpen::getNext), codeBlock, globalObject, iterator, vm.propertyNames->next, metadata.m_modeMetadata);
+     LLINT_CHECK_EXCEPTION();
+     nextRegister = result;
+-    codeBlock->valueProfileForOffset(bytecode.m_nextValueProfile).m_buckets[0] = JSValue::encode(result);
++    codeBlock->recordValue(bytecode.m_nextValueProfile, result);
+     LLINT_END();
+ }
+ 
+@@ -1036,7 +1036,7 @@
+     JSValue result = performLLIntGetByID(codeBlock->bytecodeIndex(pc).withCheckpoint(OpIteratorNext::getDone), codeBlock, globalObject, iteratorReturn, vm.propertyNames->done, metadata.m_doneModeMetadata);
+     LLINT_CHECK_EXCEPTION();
+     doneRegister = result;
+-    codeBlock->valueProfileForOffset(bytecode.m_doneValueProfile).m_buckets[0] = JSValue::encode(result);
++    codeBlock->recordValue(bytecode.m_doneValueProfile, result);
+     LLINT_END();
+ }
+ 
+@@ -1056,7 +1056,7 @@
+     JSValue result = performLLIntGetByID(codeBlock->bytecodeIndex(pc).withCheckpoint(OpIteratorNext::getValue), codeBlock, globalObject, iteratorReturn, vm.propertyNames->value, metadata.m_valueModeMetadata);
+     LLINT_CHECK_EXCEPTION();
+     valueRegister = result;
+-    codeBlock->valueProfileForOffset(bytecode.m_valueValueProfile).m_buckets[0] = JSValue::encode(result);
++    codeBlock->recordValue(bytecode.m_valueValueProfile, result);
+     LLINT_END();
+ }
+ 
+@@ -1070,7 +1070,7 @@
+     LLINT_CHECK_EXCEPTION();
+ 
+     callFrame->uncheckedR(bytecode.m_hasInstanceOrPrototype) = result;
+-    codeBlock->valueProfileForOffset(bytecode.m_hasInstanceValueProfile).m_buckets[0] = JSValue::encode(result);
++    codeBlock->recordValue(bytecode.m_hasInstanceValueProfile, result);
+     LLINT_END();
+ }
+ 
+@@ -1084,7 +1084,7 @@
+     LLINT_CHECK_EXCEPTION();
+ 
+     callFrame->uncheckedR(bytecode.m_hasInstanceOrPrototype) = result;
+-    codeBlock->valueProfileForOffset(bytecode.m_prototypeValueProfile).m_buckets[0] = JSValue::encode(result);
++    codeBlock->recordValue(bytecode.m_prototypeValueProfile, result);
+     LLINT_END();
+ }
+ 
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -745,6 +745,7 @@
+ const MasqueradesAsUndefined = constexpr MasqueradesAsUndefined
+ const ImplementsDefaultHasInstance = constexpr ImplementsDefaultHasInstance
+ const OverridesGetPrototype = constexpr OverridesGetPrototype
++const OverridesGetCallData = constexpr OverridesGetCallData
+ 
+ # Bytecode operand constants.
+ const FirstConstantRegisterIndexNarrow = constexpr FirstConstantRegisterIndex8
+@@ -1853,6 +1854,8 @@
+ # Expects that CodeBlock is in t1, which is what prologue() leaves behind.
+ # Must call dispatch(0) after calling this.
+ macro functionInitialization(profileArgSkip)
++    # Nothing but the DFG reads these profiles, and PowerPC doesn't have one. (G4 Linux)
++    if not PPC
+     # Profile the arguments. Unfortunately, we have no choice but to do this. This
+     # code is pretty horrendous because of the difference in ordering between
+     # arguments and value profiles, the desire to have a simple loop-down-to-zero
+@@ -1889,6 +1892,7 @@
+     end
+     baddpnz -8, t0, .argumentProfileLoop
+ .argumentProfileDone:
++    end
+ end
+ 
+ macro doReturn()
+@@ -2471,7 +2475,9 @@
+ end
+ 
+ slowPathOp(create_rest)
+-slowPathOp(create_this)
++if not PPC # (G4 Linux: LowLevelInterpreter32_64.asm)
++    slowPathOp(create_this)
++end
+ slowPathOp(create_promise)
+ slowPathOp(create_generator)
+ slowPathOp(create_async_generator)
+@@ -2479,11 +2485,9 @@
+ slowPathOp(define_data_property)
+ slowPathOp(get_by_val_with_this)
+ 
+-if not JSVALUE64
+-    slowPathOp(get_prototype_of)
++if JSVALUE64
++    slowPathOp(is_callable)
+ end
+-
+-slowPathOp(is_callable)
+ slowPathOp(is_constructor)
+ slowPathOp(new_array_buffer)
+ slowPathOp(new_array_with_spread)
+@@ -2496,7 +2500,9 @@
+ slowPathOp(strcat)
+ slowPathOp(throw_static_error)
+ slowPathOp(typeof)
+-slowPathOp(typeof_is_object)
++if JSVALUE64
++    slowPathOp(typeof_is_object)
++end
+ slowPathOp(unreachable)
+ slowPathOp(new_promise)
+ slowPathOp(new_generator)
+@@ -2526,7 +2532,9 @@
+ llintSlowPathOp(new_func_exp)
+ llintSlowPathOp(new_generator_func)
+ llintSlowPathOp(new_generator_func_exp)
+-llintSlowPathOp(new_object)
++if not PPC # (G4 Linux: LowLevelInterpreter32_64.asm)
++    llintSlowPathOp(new_object)
++end
+ llintSlowPathOp(new_reg_exp)
+ llintSlowPathOp(put_getter_by_id)
+ llintSlowPathOp(put_getter_by_val)
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -927,12 +927,13 @@
+     btiz t2, .opEnterDone
+     move UndefinedTag, t0
+     move 0, t1
+-    negi t2
++    lshiftp 3, t2
++    subp t3, t2, t2
+ .opEnterLoop:
+-    storei t0, TagOffset[t3, t2, 8]
+-    storei t1, PayloadOffset[t3, t2, 8]
+-    addi 1, t2
+-    btinz t2, .opEnterLoop
++    subp 8, t3
++    storei t0, TagOffset[t3]
++    storei t1, PayloadOffset[t3]
++    bpneq t3, t2, .opEnterLoop
+ .opEnterDone:
+     if C_LOOP
+         # slow_path_enter's work without a slow-path frame (G4 Linux).
+@@ -943,6 +944,17 @@
+         addp 8, sp
+         pop PC, PB
+     elsif PPC
++        # What slow_path_enter does, but for a CodeBlock that has to be remembered by the collector or whose source could be tainted.
++        loadp CodeBlock[cfr], t2
++        bbbeq JSCell::m_cellState[t2], BlackThreshold, .opEnterSlow
++        btinz CodeBlock::m_numberOfArgumentsToSkipAndCouldBeTainted[t2], (constexpr CodeBlock::couldBeTaintedBit), .opEnterSlow
++        loadi CodeBlock::m_scopeRegister[t2], t1
++        loadi Callee + PayloadOffset[cfr], t0
++        loadp JSCallee::m_scope[t0], t0
++        storei CellTag, TagOffset[cfr, t1, 8]
++        storei t0, PayloadOffset[cfr, t1, 8]
++        dispatchOp(narrow, op_enter)
++    .opEnterSlow:
+         # The same lean entry; PB and PC are in callee-saved registers on PowerPC.
+         move cfr, a0
+         cCall2Void(_llint_cloop_op_enter)
+@@ -952,6 +964,72 @@
+     dispatchOp(narrow, op_enter)
+ 
+ 
++# A new object in the free room its allocator is just filling, as the Baseline JIT does it. If that's full, or if there is no
++# allocator (prototypes kept in the objects), C++ does it. (G4 Linux)
++macro allocateObject(allocator, structure, result, scratch1, scratch2, slow)
++    btpz allocator, slow
++    loadp (constexpr (LocalAllocator::offsetOfFreeList() + FreeList::offsetOfIntervalStart()))[allocator], result
++    loadp (constexpr (LocalAllocator::offsetOfFreeList() + FreeList::offsetOfIntervalEnd()))[allocator], scratch1
++    loadi (constexpr (LocalAllocator::offsetOfFreeList() + FreeList::offsetOfCellSize()))[allocator], scratch2
++    bpaeq result, scratch1, slow
++    addp result, scratch2
++    storep scratch2, (constexpr (LocalAllocator::offsetOfFreeList() + FreeList::offsetOfIntervalStart()))[allocator]
++    loadi (constexpr (Structure::indexingModeIncludingHistoryOffset()))[structure], scratch1
++    storep structure, JSCell::m_structureID[result]
++    storei scratch1, (constexpr (JSCell::indexingTypeAndMiscOffset()))[result]
++    storep 0, JSObject::m_butterfly[result]
++    loadb (constexpr (Structure::inlineCapacityOffset()))[structure], scratch1
++    btiz scratch1, .done
++    addp (constexpr (JSObject::offsetOfInlineStorage())), result, scratch2
++    move EmptyValueTag, structure
++    move 0, allocator
++.next:
++    storei structure, TagOffset[scratch2]
++    storei allocator, PayloadOffset[scratch2]
++    addp 8, scratch2
++    subi 1, scratch1
++    btinz scratch1, .next
++.done:
++end
++
++if PPC
++    llintOpWithMetadata(op_new_object, OpNewObject, macro (size, get, dispatch, metadata, return)
++        metadata(t5, t0)
++        loadp (constexpr (OpNewObject::Metadata::offsetOfObjectAllocationProfile() + ObjectAllocationProfile::offsetOfAllocator()))[t5], t1
++        loadp (constexpr (OpNewObject::Metadata::offsetOfObjectAllocationProfile() + ObjectAllocationProfile::offsetOfStructure()))[t5], t2
++        allocateObject(t1, t2, t0, t3, t5, .opNewObjectSlow)
++        move CellTag, t1
++        return(t1, t0)
++
++    .opNewObjectSlow:
++        callSlowPath(_llint_slow_path_new_object)
++        dispatch()
++    end)
++
++    llintOpWithMetadata(op_create_this, OpCreateThis, macro (size, get, dispatch, metadata, return)
++        get(m_callee, t0)
++        loadp PayloadOffset[cfr, t0, 8], t0
++        bbneq JSCell::m_type[t0], JSFunctionType, .opCreateThisSlow
++        loadp JSFunction::m_executableOrRareData[t0], t3
++        btpz t3, (constexpr JSFunction::rareDataTag), .opCreateThisSlow
++        metadata(t5, t1)
++        loadp OpCreateThis::Metadata::m_cachedCallee[t5], t2
++        bpeq t2, t0, .theSameCallee
++        bpneq t2, 1, .opCreateThisSlow
++    .theSameCallee:
++        loadp (constexpr (FunctionRareData::offsetOfObjectAllocationProfile() + ObjectAllocationProfileWithPrototype::offsetOfAllocator() - JSFunction::rareDataTag))[t3], t1
++        loadp (constexpr (FunctionRareData::offsetOfObjectAllocationProfile() + ObjectAllocationProfileWithPrototype::offsetOfStructure() - JSFunction::rareDataTag))[t3], t2
++        allocateObject(t1, t2, t0, t3, t5, .opCreateThisSlow)
++        move CellTag, t1
++        return(t1, t0)
++
++    .opCreateThisSlow:
++        callSlowPath(_slow_path_create_this)
++        dispatch()
++    end)
++end
++
++
+ llintOpWithProfile(op_get_argument, OpGetArgument, macro (size, get, dispatch, return)
+     get(m_index, t2)
+     loadi PayloadOffset + ArgumentCountIncludingThis[cfr], t0
+@@ -1035,50 +1113,180 @@
+ end)
+ 
+ 
+-llintOpWithReturn(op_not, OpNot, macro (size, get, dispatch, return)
+-    get(m_operand, t0)
+-    loadConstantOrVariable(size, t0, t2, t3)
+-    bineq t2, BooleanTag, .opNotSlow
+-    xori 1, t3
+-    return(t2, t3)
+-
+-.opNotSlow:
+-    callSlowPath(_slow_path_not)
+-    dispatch()
+-end)
++# Goes to truthy or falsy as the value has it, whatever it is but a BigInt or something that pretends
++# to be undefined: those go to slow. Most conditions of a page are objects, strings or undefined. (G4 Linux)
++macro branchOnTruthiness(tag, payload, scratch, truthy, falsy, slow)
++    bieq tag, CellTag, .cell
++    biaeq tag, BooleanTag, .payloadSays # Int32Tag is the one above BooleanTag.
++    biaeq tag, UndefinedTag, falsy # NullTag is between the two.
++    biaeq tag, LowestTag, slow
++    # A double: 0, -0 and what is no number are false.
++    lshifti tag, 1, scratch
++    btiz scratch, .payloadSays # A tiny number has its bits in the payload.
++    bib scratch, 0xffe00000, truthy
++    bia scratch, 0xffe00000, falsy
++    btinz payload, falsy
++    jmp truthy
++
++.cell:
++    loadb JSCell::m_type[payload], scratch
++    bieq scratch, StringType, .string
++    bibeq scratch, constexpr LastMaybeFalsyCellPrimitive, slow
++    btbnz JSCell::m_flags[payload], MasqueradesAsUndefined, slow
++    jmp truthy
++
++.string:
++    loadp JSString::m_fiber[payload], scratch
++    btpnz scratch, isRopeInPointer, truthy # The empty string is never a rope.
++    loadi StringImpl::m_length[scratch], payload
++
++.payloadSays:
++    btinz payload, truthy
++    jmp falsy
++end
++
++
++# Compares two strings that are no ropes, both of them with 8-bit letters. Clobbers all four registers.
++macro branchOnStringEquality(left, right, length, scratch, equal, notEqual, slow)
++    loadp JSString::m_fiber[left], left
++    loadp JSString::m_fiber[right], right
++    btpnz left, isRopeInPointer, slow
++    btpnz right, isRopeInPointer, slow
++    bpeq left, right, equal
++    loadi StringImpl::m_length[left], length
++    bineq length, StringImpl::m_length[right], notEqual
++    bia length, 256, slow
++    btiz StringImpl::m_hashAndFlags[left], HashFlags8BitBuffer, slow
++    btiz StringImpl::m_hashAndFlags[right], HashFlags8BitBuffer, slow
++    loadp StringImpl::m_data8[left], left
++    loadp StringImpl::m_data8[right], right
++
++.fourLetters:
++    bib length, 4, .oneLetter
++    subi 4, length
++    loadi [left, length, 1], scratch
++    bineq scratch, [right, length, 1], notEqual
++    jmp .fourLetters
++
++.oneLetter:
++    btiz length, equal
++    subi 1, length
++    loadb [left, length, 1], scratch
++    bbneq scratch, [right, length, 1], notEqual
++    jmp .oneLetter
++end
++
++
++# === for all but an int32 and a double, BigInts and strings that branchOnStringEquality() leaves alone.
++# immediate compares the payloads of two values of the same kind. Clobbers all four registers but on the way there. (G4 Linux)
++macro branchOnStrictEquality(leftTag, leftPayload, rightTag, rightPayload, immediate, equal, notEqual, slow)
++    bineq leftTag, rightTag, .otherTag
++    bieq leftTag, CellTag, .cells
++    biaeq leftTag, LowestTag, immediate
++    # Two doubles with the same upper half: equal if the lower halves are and it is a number.
++    bineq leftPayload, rightPayload, notEqual
++    lshifti 1, leftTag
++    bib leftTag, 0xffe00000, equal
++    bia leftTag, 0xffe00000, notEqual
++    btiz leftPayload, equal
++    jmp notEqual
++
++.otherTag:
++    # Only two numbers can be equal with other tags: 0 and -0, or an int32 and a double.
++    addi 1, leftTag
++    addi 1, rightTag
++    biaeq leftTag, LowestTag + 1, notEqual
++    biaeq rightTag, LowestTag + 1, notEqual
++    btiz leftTag, slow
++    btiz rightTag, slow
++    subi 1, leftTag
++    subi 1, rightTag
++    ori rightTag, leftTag
++    lshifti 1, leftTag
++    btinz leftTag, notEqual
++    btinz leftPayload, notEqual
++    btinz rightPayload, notEqual
++    jmp equal
++
++.cells:
++    bpeq leftPayload, rightPayload, equal
++    loadb JSCell::m_type[leftPayload], leftTag
++    loadb JSCell::m_type[rightPayload], rightTag
++    biaeq leftTag, ObjectType, notEqual
++    biaeq rightTag, ObjectType, notEqual
++    bineq leftTag, StringType, slow
++    bineq rightTag, StringType, slow
++    branchOnStringEquality(leftPayload, rightPayload, leftTag, rightTag, equal, notEqual, slow)
++end
++
++
++# The same for ==: what may have to be converted goes to slow.
++macro branchOnLooseEquality(leftTag, leftPayload, rightTag, rightPayload, immediate, equal, notEqual, slow)
++    bineq leftTag, rightTag, slow
++    bieq leftTag, CellTag, .cells
++    biaeq leftTag, LowestTag, immediate
++    jmp slow
++
++.cells:
++    bpeq leftPayload, rightPayload, equal
++    loadb JSCell::m_type[leftPayload], leftTag
++    loadb JSCell::m_type[rightPayload], rightTag
++    biaeq leftTag, ObjectType, .leftIsObject
++    bineq leftTag, StringType, slow
++    bineq rightTag, StringType, slow
++    branchOnStringEquality(leftPayload, rightPayload, leftTag, rightTag, equal, notEqual, slow)
++
++.leftIsObject:
++    biaeq rightTag, ObjectType, notEqual
++    jmp slow
++end
+ 
+ 
+-macro equalityComparisonOp(opcodeName, opcodeStruct, integerComparison)
++macro equalityComparisonOpWith(opcodeName, opcodeStruct, branchOnEquality, integerComparison)
+     llintOpWithReturn(op_%opcodeName%, opcodeStruct, macro (size, get, dispatch, return)
+         get(m_rhs, t2)
+         get(m_lhs, t0)
+         loadConstantOrVariable(size, t2, t3, t1)
+         loadConstantOrVariable2Reg(size, t0, t2, t0)
+-        bineq t2, t3, .opEqSlow
+-        bieq t2, CellTag, .opEqSlow
+-        bib t2, LowestTag, .opEqSlow
++        branchOnEquality(t2, t0, t3, t1, .compare, .equal, .notEqual, .slow)
++
++    .equal:
++        move t1, t0
++    .compare:
+         integerComparison(t0, t1, t0)
+         return(BooleanTag, t0)
+ 
+-    .opEqSlow:
++    .notEqual:
++        move 0, t0
++        move 1, t1
++        jmp .compare
++
++    .slow:
+         callSlowPath(_slow_path_%opcodeName%)
+         dispatch()
+     end)
+ end
+ 
+ 
+-macro equalityJumpOp(opcodeName, opcodeStruct, integerComparison)
++macro equalityJumpOpWith(opcodeName, opcodeStruct, branchOnEquality, integerComparison)
+     llintOpWithJump(op_%opcodeName%, opcodeStruct, macro (size, get, jump, dispatch)
+         get(m_rhs, t2)
+         get(m_lhs, t0)
+         loadConstantOrVariable(size, t2, t3, t1)
+         loadConstantOrVariable2Reg(size, t0, t2, t0)
+-        bineq t2, t3, .slow
+-        bieq t2, CellTag, .slow
+-        bib t2, LowestTag, .slow
++        branchOnEquality(t2, t0, t3, t1, .compare, .equal, .notEqual, .slow)
++
++    .equal:
++        move t1, t0
++    .compare:
+         integerComparison(t0, t1, .jumpTarget)
+         dispatch()
+ 
++    .notEqual:
++        move 0, t0
++        move 1, t1
++        jmp .compare
++
+     .jumpTarget:
+         jump(m_targetLabel)
+ 
+@@ -1089,6 +1297,36 @@
+ end
+ 
+ 
++llintOpWithReturn(op_not, OpNot, macro (size, get, dispatch, return)
++    get(m_operand, t0)
++    loadConstantOrVariable(size, t0, t2, t3)
++    bineq t2, BooleanTag, .opNotOther
++    xori 1, t3
++    return(t2, t3)
++
++.opNotOther:
++    branchOnTruthiness(t2, t3, t1, .opNotTruthy, .opNotFalsy, .opNotSlow)
++.opNotTruthy:
++    return(BooleanTag, 0)
++.opNotFalsy:
++    return(BooleanTag, 1)
++
++.opNotSlow:
++    callSlowPath(_slow_path_not)
++    dispatch()
++end)
++
++
++macro equalityComparisonOp(opcodeName, opcodeStruct, integerComparison)
++    equalityComparisonOpWith(opcodeName, opcodeStruct, branchOnLooseEquality, integerComparison)
++end
++
++
++macro equalityJumpOp(opcodeName, opcodeStruct, integerComparison)
++    equalityJumpOpWith(opcodeName, opcodeStruct, branchOnLooseEquality, integerComparison)
++end
++
++
+ macro equalNullComparisonOp(opcodeName, opcodeStruct, fn)
+     llintOpWithReturn(opcodeName, opcodeStruct, macro (size, get, dispatch, return)
+         get(m_operand, t0)
+@@ -1131,49 +1369,12 @@
+ 
+ 
+ macro strictEqOp(opcodeName, opcodeStruct, equalityOperation)
+-    llintOpWithReturn(op_%opcodeName%, opcodeStruct, macro (size, get, dispatch, return)
+-        get(m_rhs, t2)
+-        get(m_lhs, t0)
+-        loadConstantOrVariable(size, t2, t3, t1)
+-        loadConstantOrVariable2Reg(size, t0, t2, t0)
+-        bineq t2, t3, .slow
+-        bib t2, LowestTag, .slow
+-        bineq t2, CellTag, .notStringOrSymbol
+-        bbaeq JSCell::m_type[t0], ObjectType, .notStringOrSymbol
+-        bbb JSCell::m_type[t1], ObjectType, .slow
+-    .notStringOrSymbol:
+-        equalityOperation(t0, t1, t0)
+-        return(BooleanTag, t0)
+-
+-    .slow:
+-        callSlowPath(_slow_path_%opcodeName%)
+-        dispatch()
+-    end)
++    equalityComparisonOpWith(opcodeName, opcodeStruct, branchOnStrictEquality, equalityOperation)
+ end
+ 
+ 
+ macro strictEqualityJumpOp(opcodeName, opcodeStruct, equalityOperation)
+-    llintOpWithJump(op_%opcodeName%, opcodeStruct, macro (size, get, jump, dispatch)
+-        get(m_rhs, t2)
+-        get(m_lhs, t0)
+-        loadConstantOrVariable(size, t2, t3, t1)
+-        loadConstantOrVariable2Reg(size, t0, t2, t0)
+-        bineq t2, t3, .slow
+-        bib t2, LowestTag, .slow
+-        bineq t2, CellTag, .notStringOrSymbol
+-        bbaeq JSCell::m_type[t0], ObjectType, .notStringOrSymbol
+-        bbb JSCell::m_type[t1], ObjectType, .slow
+-    .notStringOrSymbol:
+-        equalityOperation(t0, t1, .jumpTarget)
+-        dispatch()
+-
+-    .jumpTarget:
+-        jump(m_targetLabel)
+-
+-    .slow:
+-        callSlowPath(_llint_slow_path_%opcodeName%)
+-        nextInstruction()
+-    end)
++    equalityJumpOpWith(opcodeName, opcodeStruct, branchOnStrictEquality, equalityOperation)
+ end
+ 
+ 
+@@ -1297,9 +1498,24 @@
+         bineq t3, Int32Tag, .op2NotInt
+         updateBinaryArithProfile(size, opcodeStruct, ArithProfileIntInt, t5, t2)
+         get(m_dst, t2)
+-        integerOperationAndStore(t3, t0, t1, .slow, t2)
++        integerOperationAndStore(t3, t0, t1, .noInt32, t2)
+         dispatch()
+ 
++    .noInt32:
++        if PPC
++            # The result is no int32 (or -0): the same with doubles, which hold it as the language wants it. (G4 Linux)
++            loadi PayloadOffset[t7], t0
++            loadi PayloadOffset[t6], t1
++            ci2ds t0, ft0
++            ci2ds t1, ft1
++            doubleOperation(ft0, ft1)
++            get(m_dst, t2)
++            stored ft0, [cfr, t2, 8]
++            dispatch()
++        else
++            jmp .slow
++        end
++
+     .op1NotInt:
+         # First operand is definitely not an int, the second operand could be anything.
+         bia t2, LowestTag, .slow
+@@ -1425,24 +1641,91 @@
+ llintOpWithReturn(op_unsigned, OpUnsigned, macro (size, get, dispatch, return)
+     get(m_operand, t1)
+     loadConstantOrVariablePayload(size, t1, Int32Tag, t2, .opUnsignedSlow)
+-    bilt t2, 0, .opUnsignedSlow
++    bilt t2, 0, .opUnsignedDouble
+     return (Int32Tag, t2)
++.opUnsignedDouble:
++    # The double's bits: the topmost one is the 1 before the point, times 2^31. (G4 Linux)
++    lshifti t2, 1, t3
++    urshifti 12, t3
++    ori 0x41e00000, t3
++    lshifti 21, t2
++    return (t3, t2)
+ .opUnsignedSlow:
+     callSlowPath(_slow_path_unsigned)
+     dispatch()
+ end)
+ 
+ 
++# ToInt32 of a double, from its two halves: the result is left in low. Clobbers the other registers. (G4 Linux)
++macro int32OfDouble(high, low, exponent, sign)
++    move high, sign
++    urshifti high, 20, exponent
++    andi 0x7ff, exponent
++    andi 0xfffff, high
++    ori 0x100000, high
++    # The number is now high:low * 2^(exponent - 1075).
++    subi 1075, exponent
++    bigteq exponent, 0, .shiftLeft
++    negi exponent
++    bigteq exponent, 32, .onlyHighIsLeft
++    urshifti exponent, low
++    negi exponent
++    addi 32, exponent
++    lshifti exponent, high
++    ori high, low
++    jmp .withSign
++
++.onlyHighIsLeft:
++    subi 32, exponent
++    bigteq exponent, 32, .zero
++    urshifti exponent, high
++    move high, low
++    jmp .withSign
++
++.shiftLeft:
++    bigteq exponent, 32, .zero # Infinity and what is no number, too.
++    lshifti exponent, low
++    jmp .withSign
++
++.zero:
++    move 0, low
++.withSign:
++    bigteq sign, 0, .done
++    negi low
++.done:
++end
++
++
++# ToInt32 of a value that isn't an int32: goes to slow for cells only.
++macro int32OfOther(tag, payload, scratch, scratch2, slow)
++    bieq tag, CellTag, slow
++    # The payload of true is 1, that of false, null and undefined is 0.
++    biaeq tag, UndefinedTag, .done
++    biaeq tag, LowestTag, slow
++    int32OfDouble(tag, payload, scratch, scratch2)
++.done:
++end
++
++
+ macro commonBitOp(opKind, opcodeName, opcodeStruct, operation)
+     opKind(op_%opcodeName%, opcodeStruct, macro (size, get, dispatch, return)
+         get(m_rhs, t2)
+         get(m_lhs, t0)
+         loadConstantOrVariable(size, t2, t3, t1)
+         loadConstantOrVariable2Reg(size, t0, t2, t0)
+-        bineq t3, Int32Tag, .slow
+-        bineq t2, Int32Tag, .slow
++        bineq t3, Int32Tag, .rhsNotInt
++        bineq t2, Int32Tag, .lhsNotInt
++    .ready:
+         operation(t0, t1)
+-        return (t3, t0)
++        return (Int32Tag, t0)
++
++    .rhsNotInt:
++        bieq t2, CellTag, .slow
++        int32OfOther(t3, t1, t5, t6, .slow)
++        bieq t2, Int32Tag, .ready
++    .lhsNotInt:
++        int32OfOther(t2, t0, t5, t6, .slow)
++        jmp .ready
+ 
+     .slow:
+         callSlowPath(_slow_path_%opcodeName%)
+@@ -1475,9 +1758,13 @@
+ llintOpWithReturn(op_bitnot, OpBitnot, macro (size, get, dispatch, return)
+     get(m_operand, t0)
+     loadConstantOrVariable(size, t0, t2, t3)
+-    bineq t2, Int32Tag, .opBitNotSlow
++    bineq t2, Int32Tag, .opBitNotOther
++.opBitNotReady:
+     noti t3
+     return (Int32Tag, t3)
++.opBitNotOther:
++    int32OfOther(t2, t3, t0, t1, .opBitNotSlow)
++    jmp .opBitNotReady
+  .opBitNotSlow:
+     callSlowPath(_slow_path_bitnot)
+     dispatch()
+@@ -1539,7 +1826,79 @@
+ end)
+ 
+ 
+-slowPathOp(typeof_is_function)
++# What a value is can be read off its cell for all but the few classes that bring their own
++# getCallData(), and those that pretend to be undefined. (G4 Linux)
++llintOpWithReturn(op_typeof_is_function, OpTypeofIsFunction, macro (size, get, dispatch, return)
++    get(m_operand, t1)
++    loadConstantOrVariable(size, t1, t0, t2)
++    bineq t0, CellTag, .opTypeofIsFunctionNo
++    loadb JSCell::m_type[t2], t0
++    bieq t0, JSFunctionType, .opTypeofIsFunctionYes
++    bib t0, ObjectType, .opTypeofIsFunctionNo
++    btbnz JSCell::m_flags[t2], (OverridesGetCallData | MasqueradesAsUndefined), .opTypeofIsFunctionSlow
++.opTypeofIsFunctionNo:
++    return(BooleanTag, 0)
++.opTypeofIsFunctionYes:
++    return(BooleanTag, 1)
++.opTypeofIsFunctionSlow:
++    callSlowPath(_slow_path_typeof_is_function)
++    dispatch()
++end)
++
++
++llintOpWithReturn(op_typeof_is_object, OpTypeofIsObject, macro (size, get, dispatch, return)
++    get(m_operand, t1)
++    loadConstantOrVariable(size, t1, t0, t2)
++    bineq t0, CellTag, .opTypeofIsObjectNotCell
++    loadb JSCell::m_type[t2], t0
++    bib t0, ObjectType, .opTypeofIsObjectNo
++    bieq t0, JSFunctionType, .opTypeofIsObjectNo
++    btbnz JSCell::m_flags[t2], (OverridesGetCallData | MasqueradesAsUndefined), .opTypeofIsObjectSlow
++    return(BooleanTag, 1)
++.opTypeofIsObjectNo:
++    return(BooleanTag, 0)
++.opTypeofIsObjectNotCell:
++    cieq t0, NullTag, t0
++    return(BooleanTag, t0)
++.opTypeofIsObjectSlow:
++    callSlowPath(_slow_path_typeof_is_object)
++    dispatch()
++end)
++
++
++llintOpWithReturn(op_is_callable, OpIsCallable, macro (size, get, dispatch, return)
++    get(m_operand, t1)
++    loadConstantOrVariable(size, t1, t0, t2)
++    bineq t0, CellTag, .opIsCallableNo
++    loadb JSCell::m_type[t2], t0
++    bieq t0, JSFunctionType, .opIsCallableYes
++    btbnz JSCell::m_flags[t2], OverridesGetCallData, .opIsCallableSlow
++.opIsCallableNo:
++    return(BooleanTag, 0)
++.opIsCallableYes:
++    return(BooleanTag, 1)
++.opIsCallableSlow:
++    callSlowPath(_slow_path_is_callable)
++    dispatch()
++end)
++
++
++llintOpWithReturn(op_get_prototype_of, OpGetPrototypeOf, macro (size, get, dispatch, return)
++    get(m_value, t1)
++    loadConstantOrVariable(size, t1, t0, t2)
++    bineq t0, CellTag, .opGetPrototypeOfSlow
++    bbb JSCell::m_type[t2], ObjectType, .opGetPrototypeOfSlow
++    btbnz JSCell::m_flags[t2], OverridesGetPrototype, .opGetPrototypeOfSlow
++    loadp JSCell::m_structureID[t2], t2
++    loadi TagOffset + Structure::m_prototype[t2], t0
++    # Empty: the objects of this structure keep their prototypes themselves.
++    bieq t0, EmptyValueTag, .opGetPrototypeOfSlow
++    loadi PayloadOffset + Structure::m_prototype[t2], t1
++    return(t0, t1)
++.opGetPrototypeOfSlow:
++    callSlowPath(_slow_path_get_prototype_of)
++    dispatch()
++end)
+ 
+ 
+ llintOpWithReturn(op_is_boolean, OpIsBoolean, macro (size, get, dispatch, return)
+@@ -1784,7 +2143,7 @@
+     bbneq t1, constexpr GetByIdMode::ProtoLoad, .opGetLengthArrayLength
+     loadi OpGetLength::Metadata::m_modeMetadata.protoLoadMode.structureID[t5], t1
+     loadis OpGetLength::Metadata::m_modeMetadata.protoLoadMode.cachedOffset[t5], t2
+-    bineq JSCell::m_structureID[t3], t1, .opGetLengthSlow
++    bineq JSCell::m_structureID[t3], t1, .opGetLengthOther
+     loadp OpGetLength::Metadata::m_modeMetadata.protoLoadMode.cachedSlot[t5], t3
+     loadPropertyAtVariableOffset(t2, t3, t0, t1)
+     valueProfile(size, OpGetLength, m_valueProfile, t0, t1, t5)
+@@ -1793,7 +2152,7 @@
+ .opGetLengthArrayLength:
+     bbneq t1, constexpr GetByIdMode::ArrayLength, .opGetLengthUnset
+     loadb JSCell::m_indexingTypeAndMisc[t3], t2
+-    btiz t2, IsArray, .opGetLengthSlow
++    btiz t2, IsArray, .opGetLengthOther
+     btiz t2, IndexingShapeMask, .opGetLengthSlow
+     loadp JSObject::m_butterfly[t3], t0
+     loadi -sizeof IndexingHeader + IndexingHeader::u.lengths.publicLength[t0], t0
+@@ -1804,18 +2163,27 @@
+ .opGetLengthUnset:
+     bbneq t1, constexpr GetByIdMode::Unset, .opGetLengthDefault
+     loadi OpGetLength::Metadata::m_modeMetadata.unsetMode.structureID[t5], t1
+-    bineq JSCell::m_structureID[t3], t1, .opGetLengthSlow
++    bineq JSCell::m_structureID[t3], t1, .opGetLengthOther
+     valueProfile(size, OpGetLength, m_valueProfile, UndefinedTag, 0, t5)
+     return(UndefinedTag, 0)
+ 
+ .opGetLengthDefault:
+     loadi OpGetLength::Metadata::m_modeMetadata.defaultMode.structureID[t5], t1
+     loadis OpGetLength::Metadata::m_modeMetadata.defaultMode.cachedOffset[t5], t2
+-    bineq JSCell::m_structureID[t3], t1, .opGetLengthSlow
++    bineq JSCell::m_structureID[t3], t1, .opGetLengthOther
+     loadPropertyAtVariableOffset(t2, t3, t0, t1)
+     valueProfile(size, OpGetLength, m_valueProfile, t0, t1, t5)
+     return(t0, t1)
+ 
++.opGetLengthOther:
++    # None of these modes knows strings. (G4 Linux)
++    bbneq JSCell::m_type[t3], StringType, .opGetLengthSlow
++    loadp JSString::m_fiber[t3], t0
++    btpnz t0, isRopeInPointer, .opGetLengthSlow
++    loadi StringImpl::m_length[t0], t0
++    valueProfile(size, OpGetLength, m_valueProfile, Int32Tag, t0, t5)
++    return(Int32Tag, t0)
++
+ .opGetLengthSlow:
+     callSlowPath(_llint_slow_path_get_length)
+     dispatch()
+@@ -2199,10 +2567,21 @@
+ macro llintJumpTrueOrFalseOp(opcodeName, opcodeStruct, conditionOp, notUsed)
+     llintOpWithJump(op_%opcodeName%, opcodeStruct, macro (size, get, jump, dispatch)
+         get(m_condition, t1)
+-        loadConstantOrVariablePayload(size, t1, BooleanTag, t0, .slow)
++        loadConstantOrVariable(size, t1, t2, t0)
++        bineq t2, BooleanTag, .other
++    .decide:
+         conditionOp(t0, .target)
+         dispatch()
+ 
++    .other:
++        branchOnTruthiness(t2, t0, t1, .truthy, .falsy, .slow)
++    .truthy:
++        move 1, t0
++        jmp .decide
++    .falsy:
++        move 0, t0
++        jmp .decide
++
+     .target:
+         jump(m_targetLabel)
+ 
+@@ -2744,7 +3123,10 @@
+ 
+     traceExecution()  # This needs to be here because we don't want to clobber t0, t1, t2, t3 above.
+ 
+-    callSlowPath(_llint_slow_path_profile_catch)
++    # For the DFG, which PowerPC doesn't have. (G4 Linux)
++    if not PPC
++        callSlowPath(_llint_slow_path_profile_catch)
++    end
+ 
+     dispatchOp(size, op_catch)
+ end)
+@@ -3604,6 +3986,10 @@
+ end)
+ 
+ llintOpWithReturn(op_enumerator_in_by_val, OpEnumeratorInByVal, macro (size, get, dispatch, return)
++    enumeratorInOwnStructure(size, get, .inSlowPath)
++    return(BooleanTag, 1)
++
++.inSlowPath:
+     callSlowPath(_slow_path_enumerator_in_by_val)
+     dispatch()
+ .osrReturnPoint:
+@@ -3611,7 +3997,25 @@
+     return(r1, r0)
+ end)
+ 
++llintOpWithReturn(op_enumerator_has_own_property, OpEnumeratorHasOwnProperty, macro (size, get, dispatch, return)
++    enumeratorInOwnStructure(size, get, .hasOwnSlowPath)
++    return(BooleanTag, 1)
++
++.hasOwnSlowPath:
++    callSlowPath(_slow_path_enumerator_has_own_property)
++    dispatch()
++end)
++
+ llintOpWithReturn(op_enumerator_get_by_val, OpEnumeratorGetByVal, macro (size, get, dispatch, return)
++    enumeratorInOwnStructure(size, get, .getSlowPath)
++
++    get(m_index, t2)
++    loadi PayloadOffset[cfr, t2, 8], t2
++    enumeratorIndexToOffset()
++    loadPropertyAtVariableOffset(t2, t0, t1, t3)
++    return(t1, t3)
++
++.getSlowPath:
+     callSlowPath(_slow_path_enumerator_get_by_val)
+     dispatch()
+ .osrReturnPoint:
+@@ -3621,6 +4025,19 @@
+ end)
+ 
+ llintOpWithReturn(op_enumerator_put_by_val, OpEnumeratorPutByVal, macro (size, get, dispatch, return)
++    enumeratorInOwnStructure(size, get, .putSlowPath)
++    btinz Structure::m_bitField[t2], ((constexpr Structure::s_hasReadOnlyOrGetterSetterPropertiesExcludingProtoBits) | (constexpr Structure::s_isWatchingReplacementBits)), .putSlowPath
++
++    get(m_index, t2)
++    loadi PayloadOffset[cfr, t2, 8], t2
++    enumeratorIndexToOffset()
++    get(m_value, t5)
++    loadConstantOrVariable(size, t5, t3, t1)
++    storePropertyAtVariableOffset(t2, t0, t3, t1)
++    writeBarrierOnOperands(size, get, m_base, m_value)
++    dispatch()
++
++.putSlowPath:
+     callSlowPath(_slow_path_enumerator_put_by_val)
+     dispatch()
+ .osrReturnPoint:
+@@ -3628,17 +4045,171 @@
+     dispatch()
+ end)
+ 
+-llintOpWithReturn(op_instanceof, OpInstanceof, macro (size, get, dispatch, return)
+-    callSlowPath(_llint_slow_path_instanceof)
+-    dispatch()
++# As in LowLevelInterpreter64.asm, and the way up the chain of prototypes is gone here as well. (G4 Linux)
++llintOpWithMetadata(op_instanceof, OpInstanceof, macro (size, get, dispatch, metadata, return)
++
++    macro store(tag, payload)
++        get(m_hasInstanceOrPrototype, t2)
++        storei tag, TagOffset[cfr, t2, 8]
++        storei payload, PayloadOffset[cfr, t2, 8]
++    end
++
++    macro loadObject(field, tag, payload, notObjectLabel)
++        get(field, t1)
++        loadConstantOrVariable(size, t1, tag, payload)
++        bineq tag, CellTag, notObjectLabel
++        bbb JSCell::m_type[payload], ObjectType, notObjectLabel
++    end
++
++.getHasInstance:
++    loadObject(m_constructor, t0, t3, .throwStaticError)
++    metadata(t2, t1)
++    performGetByIDHelper(OpInstanceof, m_hasInstanceModeMetadata, m_hasInstanceValueProfile, .getHasInstanceSlow, size, macro (tag, payload)
++        store(tag, payload)
++        jmp .getPrototype
++    end)
++
++.getHasInstanceSlow:
++    callSlowPath(_llint_slow_path_get_hasInstance_from_instanceof)
++    branchIfException(_llint_throw_from_slow_path_trampoline)
++    jmp .getPrototype
++
+ .osrReturnPoint:
++    # Only an inlined getter for Symbol.hasInstance would come back here.
+     getterSetterOSRExitReturnPoint(op_instanceof, size)
++    valueProfile(size, OpInstanceof, m_hasInstanceValueProfile, r1, r0, t2)
++    store(r1, r0)
++
++.getPrototype:
++    loadVariable(get, m_hasInstanceOrPrototype, t2, t0, t1)
++    bineq t0, CellTag, .instanceofCustom
++    loadp CodeBlock[cfr], t2
++    loadp CodeBlock::m_globalObject[t2], t2
++    loadp JSGlobalObject::m_functionProtoHasInstanceSymbolFunction[t2], t2
++    bpneq t1, t2, .instanceofCustom
++    get(m_constructor, t1)
++    loadConstantOrVariablePayloadUnchecked(size, t1, t3)
++    btbz JSCell::m_flags[t3], ImplementsDefaultHasInstance, .instanceofCustom
++
++    loadObject(m_value, t0, t2, .false)
++    metadata(t2, t1)
++    performGetByIDHelper(OpInstanceof, m_prototypeModeMetadata, m_prototypeValueProfile, .getPrototypeSlow, size, macro (tag, payload)
++        store(tag, payload)
++        jmp .instanceof
++    end)
++
++.getPrototypeSlow:
++    callSlowPath(_llint_slow_path_get_prototype_from_instanceof)
++    branchIfException(_llint_throw_from_slow_path_trampoline)
++
++.instanceof:
++    loadVariable(get, m_hasInstanceOrPrototype, t2, t0, t1)
++    bineq t0, CellTag, .instanceofSlow
++    bbb JSCell::m_type[t1], ObjectType, .instanceofSlow
++    get(m_value, t2)
++    loadConstantOrVariablePayloadUnchecked(size, t2, t3)
++.next:
++    # t3 is an object of the chain, t1 the one that is looked for.
++    btbnz JSCell::m_flags[t3], OverridesGetPrototype, .instanceofSlow
++    loadp JSCell::m_structureID[t3], t2
++    loadi TagOffset + Structure::m_prototype[t2], t0
++    loadi PayloadOffset + Structure::m_prototype[t2], t3
++    bineq t0, CellTag, .end
++    bpneq t3, t1, .next
++    return(BooleanTag, 1)
++
++.end:
++    # Null, or empty: then the object keeps its prototype itself.
++    bieq t0, EmptyValueTag, .instanceofSlow
++.false:
++    return(BooleanTag, 0)
++
++.instanceofSlow:
++    callSlowPath(_llint_slow_path_instanceof_from_instanceof)
++    dispatch()
++
++.throwStaticError:
++    callSlowPath(_slow_path_throw_static_error_from_instanceof)
++    dispatch()
++
++.instanceofCustom:
++    callSlowPath(_slow_path_instanceof_custom_from_instanceof)
++    dispatch()
++end)
++
++# for...in, as in LowLevelInterpreter64.asm. Only the optimizing compilers, which there are none of
++# here, read what the steps below would note in m_enumeratorMetadata. (G4 Linux)
++llintOpWithReturn(op_get_property_enumerator, OpGetPropertyEnumerator, macro (size, get, dispatch, return)
++    get(m_base, t1)
++    loadConstantOrVariablePayload(size, t1, CellTag, t0, .slowPath)
++
++    loadb JSCell::m_indexingTypeAndMisc[t0], t1
++    andi IndexingTypeMask, t1
++    bia t1, ArrayWithUndecided, .slowPath
++
++    loadp JSCell::m_structureID[t0], t1
++    loadp Structure::m_previousOrRareData[t1], t1
++    btpz t1, .slowPath
++    bbeq JSCell::m_type[t1], StructureType, .slowPath
++
++    loadp StructureRareData::m_cachedPropertyNameEnumeratorAndFlag[t1], t1
++    btpz t1, .slowPath
++    btpnz t1, (constexpr StructureRareData::cachedPropertyNameEnumeratorIsValidatedViaTraversingFlag), .slowPath
++
++    return(CellTag, t1)
++
++.slowPath:
++    callSlowPath(_slow_path_get_property_enumerator)
+     dispatch()
+ end)
+ 
+-slowPathOp(get_property_enumerator)
+-slowPathOp(enumerator_next)
+-slowPathOp(enumerator_has_own_property)
++# Goes on only while the enumerator's own structure is the object's: t0 is the object then, t1 the enumerator.
++macro enumeratorInOwnStructure(size, get, slowLabel)
++    get(m_mode, t2)
++    loadi PayloadOffset[cfr, t2, 8], t2
++    bineq t2, constexpr JSPropertyNameEnumerator::OwnStructureMode, slowLabel
++
++    get(m_base, t1)
++    loadConstantOrVariablePayload(size, t1, CellTag, t0, slowLabel)
++
++    get(m_enumerator, t1)
++    loadp PayloadOffset[cfr, t1, 8], t1
++    loadi JSPropertyNameEnumerator::m_cachedStructureID[t1], t2
++    bineq t2, JSCell::m_structureID[t0], slowLabel
++end
++
++# Turns the index of a name of the enumerator (t1) in t2 into the property's offset. Clobbers t1.
++macro enumeratorIndexToOffset()
++    loadi JSPropertyNameEnumerator::m_cachedInlineCapacity[t1], t1
++    bib t2, t1, .isInline
++    subi t1, t2
++    addi firstOutOfLineOffset, t2
++.isInline:
++end
++
++llintOp(op_enumerator_next, OpEnumeratorNext, macro (size, get, dispatch)
++    # The first and the last step of a loop always take the slow path.
++    enumeratorInOwnStructure(size, get, .nextSlowPath)
++
++    get(m_index, t3)
++    loadi PayloadOffset[cfr, t3, 8], t2
++    addi 1, t2
++    loadi JSPropertyNameEnumerator::m_endStructurePropertyIndex[t1], t0
++    biaeq t2, t0, .nextSlowPath
++
++    storei t2, PayloadOffset[cfr, t3, 8]
++    loadp JSPropertyNameEnumerator::m_propertyNames[t1], t1
++    loadp [t1, t2, 4], t1
++
++    get(m_propertyName, t3)
++    storei CellTag, TagOffset[cfr, t3, 8]
++    storei t1, PayloadOffset[cfr, t3, 8]
++    dispatch()
++
++.nextSlowPath:
++    callSlowPath(_slow_path_enumerator_next)
++    dispatch()
++end)
+ if PPC
+     # int32 % int32 without a slow path when the dividend is not negative (so the result can't
+     # be -0) and the divisor is not 0; everything else goes to slow_path_mod as before. The
+@@ -3663,3 +4234,103 @@
+ end
+ 
+ llintSlowPathOp(has_structure_with_flags)
++
++# The operations above that do more than they used to without C++, with all of it left to C++: LLIntData.cpp takes these
++# instead if WEBKIT_DISABLE_INTERPRETER_SHORTCUTS is set. (G4 Linux)
++macro opWithoutShortcuts(opcodeName, slowPath)
++    commonOp(llint_%opcodeName%_without_shortcuts, traceExecution, macro (size)
++        callSlowPath(slowPath)
++        dispatchOp(size, opcodeName)
++    end)
++end
++
++macro jumpWithoutShortcuts(opcodeName, slowPath)
++    commonOp(llint_%opcodeName%_without_shortcuts, traceExecution, macro (size)
++        callSlowPath(slowPath)
++        nextInstruction()
++    end)
++end
++
++if PPC
++    opWithoutShortcuts(op_not, _slow_path_not)
++    opWithoutShortcuts(op_eq, _slow_path_eq)
++    opWithoutShortcuts(op_neq, _slow_path_neq)
++    opWithoutShortcuts(op_stricteq, _slow_path_stricteq)
++    opWithoutShortcuts(op_nstricteq, _slow_path_nstricteq)
++    opWithoutShortcuts(op_add, _slow_path_add)
++    opWithoutShortcuts(op_sub, _slow_path_sub)
++    opWithoutShortcuts(op_mul, _slow_path_mul)
++    opWithoutShortcuts(op_lshift, _slow_path_lshift)
++    opWithoutShortcuts(op_rshift, _slow_path_rshift)
++    opWithoutShortcuts(op_urshift, _slow_path_urshift)
++    opWithoutShortcuts(op_unsigned, _slow_path_unsigned)
++    opWithoutShortcuts(op_bitand, _slow_path_bitand)
++    opWithoutShortcuts(op_bitor, _slow_path_bitor)
++    opWithoutShortcuts(op_bitxor, _slow_path_bitxor)
++    opWithoutShortcuts(op_bitnot, _slow_path_bitnot)
++    opWithoutShortcuts(op_typeof_is_function, _slow_path_typeof_is_function)
++    opWithoutShortcuts(op_typeof_is_object, _slow_path_typeof_is_object)
++    opWithoutShortcuts(op_is_callable, _slow_path_is_callable)
++    opWithoutShortcuts(op_get_prototype_of, _slow_path_get_prototype_of)
++    opWithoutShortcuts(op_get_property_enumerator, _slow_path_get_property_enumerator)
++    opWithoutShortcuts(op_enumerator_next, _slow_path_enumerator_next)
++    opWithoutShortcuts(op_enumerator_in_by_val, _slow_path_enumerator_in_by_val)
++    opWithoutShortcuts(op_enumerator_has_own_property, _slow_path_enumerator_has_own_property)
++    opWithoutShortcuts(op_enumerator_get_by_val, _slow_path_enumerator_get_by_val)
++    opWithoutShortcuts(op_enumerator_put_by_val, _slow_path_enumerator_put_by_val)
++    opWithoutShortcuts(op_get_length, _llint_slow_path_get_length)
++    opWithoutShortcuts(op_instanceof, _llint_slow_path_instanceof)
++    opWithoutShortcuts(op_new_object, _llint_slow_path_new_object)
++    opWithoutShortcuts(op_create_this, _slow_path_create_this)
++    jumpWithoutShortcuts(op_jtrue, _llint_slow_path_jtrue)
++    jumpWithoutShortcuts(op_jfalse, _llint_slow_path_jfalse)
++    jumpWithoutShortcuts(op_jeq, _llint_slow_path_jeq)
++    jumpWithoutShortcuts(op_jneq, _llint_slow_path_jneq)
++    jumpWithoutShortcuts(op_jstricteq, _llint_slow_path_jstricteq)
++    jumpWithoutShortcuts(op_jnstricteq, _llint_slow_path_jnstricteq)
++
++    macro useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, opcodeName)
++        setEntryAddress(constexpr %opcodeName%, _llint_%opcodeName%_without_shortcuts)
++        setEntryAddressWide16(constexpr %opcodeName%, _llint_%opcodeName%_without_shortcuts_wide16)
++        setEntryAddressWide32(constexpr %opcodeName%, _llint_%opcodeName%_without_shortcuts_wide32)
++    end
++
++    entry(llint_without_shortcuts, macro ()
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_not)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_eq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_neq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_stricteq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_nstricteq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_add)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_sub)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_mul)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_lshift)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_rshift)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_urshift)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_unsigned)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_bitand)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_bitor)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_bitxor)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_bitnot)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_typeof_is_function)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_typeof_is_object)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_is_callable)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_get_prototype_of)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_get_property_enumerator)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_enumerator_next)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_enumerator_in_by_val)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_enumerator_has_own_property)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_enumerator_get_by_val)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_enumerator_put_by_val)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_get_length)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_instanceof)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_new_object)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_create_this)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_jtrue)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_jfalse)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_jeq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_jneq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_jstricteq)
++        useWithoutShortcuts(setEntryAddress, setEntryAddressWide16, setEntryAddressWide32, op_jnstricteq)
++    end)
++end
+--- a/Source/JavaScriptCore/runtime/CommonSlowPaths.cpp
++++ b/Source/JavaScriptCore/runtime/CommonSlowPaths.cpp
+@@ -146,7 +146,7 @@
+     PROFILE_VALUE_IN(value__, m_valueProfile)
+ 
+ #define PROFILE_VALUE_IN(value, profileName) do { \
+-        codeBlock->valueProfileForOffset(bytecode.profileName).m_buckets[0] = JSValue::encode(value); \
++        codeBlock->recordValue(bytecode.profileName, value); \
+     } while (false)
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_create_this)

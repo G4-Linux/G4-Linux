@@ -264,6 +264,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0230         ours: the HTML parser takes text, scripts and quoted attribute values many characters at a time.
              WEBKIT_TOKENIZE_BY_CHARACTER=1 turns it off.
 0232         WebKit 319846@main (bc2c8875fc15, bug 322559): the interpreter's caches for instanceof get their first state.
+0233         ours: instanceof, typeof, for...in, conditions, ==, bit operations, {} and new are done by the 32-bit interpreter itself, not by calls
+             to C++; the types a function has seen aren't written down without the DFG compiler.
+             WEBKIT_DISABLE_INTERPRETER_SHORTCUTS=1 turns it off, except for a function's beginning.
 0234         ours: the content blocker looks at each character of an address once.
              WEBKIT_DISABLE_FAST_CONTENT_RULES=1 turns it off.
 0235         ours: letters that are a cluster of their own whatever follows them (Latin, Cyrillic, kana, ideographs) don't go through ICU where a
