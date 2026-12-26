@@ -16,6 +16,7 @@
  * R reload, Shift+R Reader, F find, +/-/0 zoom, Tab next tab, Q quit; Alt+Left/Right back
  * and forward; Esc stops loading or closes the find bar.
  */
+#define _GNU_SOURCE   /* (dladdr, for compiler.h) */
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
@@ -70,6 +71,9 @@ static char *START_PAGE;   /* the person's own start page, or ours */
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
 static void update_chrome(Browser *b);
 static gboolean on_page_prints(WebKitWebView *v, WebKitPrintOperation *op, Browser *b);
+static char *settings_path(void);
+static gboolean jit_wanted(void);
+static void apply_jit(gboolean on);
 
 static WebKitWebView *current_view(Browser *b)
 {
@@ -78,6 +82,7 @@ static WebKitWebView *current_view(Browser *b)
 }
 
 #include "tabsleep.h"
+#include "compiler.h"
 
 /* ---- Which process a tab has ----
  *
@@ -949,8 +954,10 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		g_object_set_data_full(G_OBJECT(v), "wanted", g_strdup(uri), g_free);
 	if (ev != WEBKIT_LOAD_FINISHED)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
-	if (ev == WEBKIT_LOAD_STARTED)
+	if (ev == WEBKIT_LOAD_STARTED) {
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
+		rest_of(v)->begun = g_get_real_time() / G_USEC_PER_SEC;
+	}
 	if (ev == WEBKIT_LOAD_COMMITTED)
 		written_in(v, FALSE);
 	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
@@ -1086,6 +1093,38 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 	return TRUE;
 }
 
+/* A page's process crashed. With JavaScript's compiler on it may have been that: then the page is opened once more, without
+ * it (compiler.h), and TRUE is the answer. */
+static gboolean without_compiler(WebKitWebView *v, const char *uri)
+{
+	Rest *r = rest_of(v);
+	gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+	g_autofree char *path = settings_path();
+	if (r->plain) {
+		if (now - r->plain < 120 && compiler.rests) {   /* the same page again, without it: so that wasn't it */
+			compiler_cleared(path);
+			apply_jit(jit_wanted());
+		}
+		r->plain = 0;
+		return FALSE;
+	}
+	if (compiler.rests ? r->begun > compiler.crashed : !compiler.on)   /* (while it rests: only a page from before that can have had it) */
+		return FALSE;
+	gboolean off = compiler_crashed(path, now) == COMPILER_STAYS_OFF;
+	apply_jit(jit_wanted());
+	r->plain = now;
+	static gint64 told;
+	if (now - told > COMPILER_SAME) {
+		const char *argv[] = {"notify-send", "-i", "dialog-information", "A page stopped working and was opened again", off ?
+			"It's the second time in a week, so JavaScript is no longer turned into fast code until the next update of the Browser's engine." :
+			"In case turning JavaScript into fast code was the reason, that's off until you open the Browser again.", NULL};
+		g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+	}
+	told = now;
+	webkit_web_view_load_uri(v, uri);
+	return TRUE;
+}
+
 /* The page's own process died: say so, rather than leave a blank window. */
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
@@ -1099,6 +1138,8 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 		empty_script_cache();
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
+	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
+		return;
 	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
 	       memory ?
 	       "It needed more memory than this computer could spare." :
@@ -1393,10 +1434,11 @@ static void on_javascript(GtkCheckMenuItem *item, Browser *b)
 }
 
 /* ---- The fast JavaScript engine (JIT) ----
- * WebKit turns busy scripts' regular expressions into PowerPC code. Switched off, pages opened from
- * then on run every script in the interpreter: slower, but a way round any trouble with the JIT.
- * The choice is kept in settings.ini; /etc/g4linux/browser-no-jit (made from a Help session) turns
- * it off on the whole Mac. */
+ * WebKit turns busy scripts' regular expressions into PowerPC code, and with the compiler (below) the
+ * scripts' own functions too. Switched off, pages opened from then on run every script in the
+ * interpreter: slower, but a way round any trouble with the JIT. The choice is kept in settings.ini;
+ * /etc/g4linux/browser-no-jit (made from a Help session) turns it off on the whole Mac.
+ * The compiler has its own setting, and a way back when a page crashes with it: compiler.h. */
 static char *settings_path(void)
 {
 	return g_build_filename(g_get_user_config_dir(), "g4-browser", "settings.ini", NULL);
@@ -1441,6 +1483,8 @@ static void on_sleep(GtkCheckMenuItem *item, Browser *b)
 
 static void apply_jit(gboolean on)   /* for the web processes started from now on */
 {
+	g_autofree char *path = settings_path();
+	compiler_apply(path, on);
 	if (on) g_unsetenv("JSC_useJIT");
 	else g_setenv("JSC_useJIT", "false", TRUE);
 }
@@ -2031,6 +2075,7 @@ static void setup(GApplication *app, gpointer data)
 	g_mkdir_with_parents(scripts_dir, 0700);
 	g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
 	jit_forced_off = g_file_test("/etc/g4linux/browser-no-jit", G_FILE_TEST_EXISTS);
+	compiler_engine((void *)webkit_web_view_new);
 	apply_jit(jit_wanted());
 	/* Engine r420 alone: its JPEG subsampling (WebKit patch 0022) decodes a JPEG again on every
 	 * repaint while it's on screen, so scrolling past photos stalls (1.5 s frames on a G4; off:
