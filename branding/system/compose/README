@@ -1,0 +1,20 @@
+B4_024_313cb605_00280cc0: Xlib's table of composed characters (dead keys, the Compose key), ready-made.
+
+Each program that opens Xlib's own input method (the lock screen, xterm, mpv, SDL's games) reads
+/usr/share/X11/locale/en_US.UTF-8/Compose, 456 KB of text, and works the table out from it, ten times as much
+work as all the rest of opening it. Xlib takes a finished one instead from /var/cache/libx11/compose, if
+
+  - the folder and the file are root's, and nobody else may write to them;
+  - everybody may read the file (Xlib itself makes them so that only their owner can: 0600);
+  - the file is newer than the text; an older one is passed over, and the text read as before.
+
+The name says for what it is: B for big-endian, 4 the version of its form, 024 the size of an entry, and a sum
+each of the text's path and of "UTF-8". 187 of the languages' settings use this same text; those with one of
+their own (Brazil, Greece, Finland and others) read theirs as before.
+
+Xlib compares only the times. So that a table never stands for another text, made-from has the text's sum, and
+the package leaves the table out where another text is installed. A text that's updated later is newer, and the
+table is passed over until this package is made again.
+
+scripts/tests/compose-table.sh makes the table again with the G4's own Xlib and compares; when it differs, or has
+another name, because Xlib or the text has changed, "compose-table.sh --make" puts the new one here.

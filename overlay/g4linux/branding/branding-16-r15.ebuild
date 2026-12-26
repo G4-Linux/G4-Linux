@@ -25,6 +25,7 @@ SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"
 
+DEPEND="x11-misc/compose-tables"
 RDEPEND="
 	app-misc/fastfetch
 	dev-libs/openssl
@@ -134,6 +135,15 @@ src_install() {
 	newins system/gnutls.config config
 	insinto /etc/sysctl.d
 	newins system/sysctl.conf 90-g4linux.conf
+	# Xlib's table of composed characters, ready-made (system/compose/README): only if it's the one of the text that's
+	# installed here (x11-misc/compose-tables). Xlib itself only looks whether the table is newer: its time is now.
+	if ( cd "${ESYSROOT}/usr/share/X11/locale" && sha256sum --status -c "${S}/system/compose/made-from" ); then
+		insinto /var/cache/libx11/compose
+		doins system/compose/B4_*
+		touch "${ED}"/var/cache/libx11/compose/B4_* || die
+	else
+		ewarn "The table of composed characters is of another text: left out (scripts/tests/compose-table.sh --make)"
+	fi
 	# Modules for every start: the laptops' thermal and fan controller.
 	insinto /usr/lib/modules-load.d
 	newins system/modules-load.conf g4linux.conf
