@@ -33,6 +33,8 @@ export const IDEAS = [
     detail: "Notes with 600 notes opens in 1.2 seconds instead of 5.3, on a 1 GHz PowerBook. In G4 Linux 27, update 12." },
   { id: "many-tabs", state: "done", title: "Many tabs at once without a standstill",
     detail: "Eight pages opened together: a program opens after 1.2 seconds meanwhile, not 6.6. Unused tabs sleep when memory is short. In G4 Linux 27, update 12." },
+  { id: "delete-after-search", state: "done", title: "Delete that takes what you searched for, and nothing else",
+    detail: "Calendar, Contacts, Files, Mail, Notes, Passwords, Photos, Reminders and Voice Memos. In G4 Linux 27, update 13." },
   { id: "full-size", state: "done", title: "The right screen size on a Power Mac G4 or Cube with a Rage 128",
     detail: "On a monitor with VGA it started at 640 by 480. Found and tried with an owner. In G4 Linux 27, update 12." },
   { id: "battery-light", state: "done", title: "A screen that saves battery, and comes back at once",
