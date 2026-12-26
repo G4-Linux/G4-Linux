@@ -16,8 +16,8 @@
 #   scripts/tests/update-from-disc.sh VERSION N [ISO]      (out/release/VERSION/g4linux-VERSION.iso)
 #   PROCESSORS=2: as a Mac with two, which keeps the other kernel (its own port too, to run both at once)
 #   KEEP=NAME: a Mac that passed is kept as it is then, as NAME; STATE=NAME: the Mac is that one, not the
-#   disc's: as most Macs are that get the next update, and only what changed is installed (minutes, not
-#   an hour and a half). Before an update goes out, one run from the disc with its final files is still due.
+#   disc's: as most Macs are that get the next update, and only what changed is installed (under an hour, not
+#   several). Before an update goes out, one run from the disc with its final files is still due.
 #   FOLDER=DIR AT=http://ADDRESS:PORT: only makes the server's folder, for a real Mac on the same
 #   network. Serve DIR there (python3 -m http.server --bind ADDRESS --directory DIR PORT), and on
 #   the Mac: G4_UPDATE_BASE=http://ADDRESS:PORT/releases g4-update
@@ -170,7 +170,7 @@ b = dict(l.rstrip("\n").split(" ", 1) for l in open(w + "/before.txt")); a = dic
 def sha(p):
     t = open(p, "rb").read()
     return hashlib.sha256(t.rstrip(b"\n") if p.endswith("/gdk-pixbuf-2.0/2.10.0/loaders.cache") else t).hexdigest()
-n = 0; wrong = []
+n = 0; wrong = []; blocks = []
 for p in sorted(a):
     if a[p] == b.get(p) or not os.path.isdir(f"{img}/var/db/pkg/{p}"):
         continue
@@ -180,8 +180,11 @@ for p in sorted(a):
         f = l[4:].rsplit(" ", 2)[0]; x, y = mac + f, img + f; n += 1
         if not os.path.lexists(y) and (not os.path.lexists(x) or f.startswith(("/usr/share/locale/", "/usr/share/doc/"))):
             continue                        # (left out of both; or of the disc, which has English only, and no packages' documentation)
+        if f.endswith(".a") and os.path.isfile(x) and not os.path.lexists(y):
+            blocks.append(f); continue      # (a library to compile others with, which the image leaves out: no program reads it when it runs)
         if not os.path.lexists(x) or not os.path.lexists(y) or (os.path.isfile(x) and os.path.isfile(y) and sha(x) != sha(y)):
             wrong.append(f)
+if blocks: print("   NOTE: only for compiling, and not in the image:", *blocks)
 print(f"   {n} files looked at; different: {len(wrong)}", *wrong[:20], sep="\n     " if wrong else "")
 sys.exit(bool(wrong) or not n)
 PY
