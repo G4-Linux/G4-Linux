@@ -361,6 +361,7 @@ yours help:
 - **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad), then a report of the
   Mac's hardware, disks, drivers and error messages. Your files, passwords and network names aren't in
   it, and neither are your name, your addresses on the network or your devices' serial numbers.
+  With two processors it also says how often each driver was called, and on which of them.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

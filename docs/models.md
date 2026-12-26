@@ -632,8 +632,8 @@ pbbuttonsd's trackpad settings, libinput's view; the fan controller's device-tre
 and sensor names, the driver's lines and sysfs values, and with i2c-dev loaded the chip's
 own settings (SMBus byte reads only); the LMU, i2c-dev, the motion sensor; sound, Wi-Fi,
 Ethernet, FireWire and Bluetooth lines; each disk's size, scheduler, read-ahead and longest
-request, and whether it turns (not its model or number); sleep states, the PMU's information
-and battery.
+request, and whether it turns (not its model or number); with two processors running, how
+often each interrupt went to which of them; sleep states, the PMU's information and battery.
 The same section opens the full report. Smoke-tested in the forge VM (a PC: everything
 missing, no errors) and against a pretend 15-inch device tree (Boot ROM, fan node and
 sensor names, an Open Firmware EDID decoded).

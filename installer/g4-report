@@ -13,7 +13,8 @@
 #
 #   g4-report --facts         only this Mac's model facts (docs/models.md's matrix: chip,
 #                             screen, trackpad, fans, keyboard light, sound, Wi-Fi,
-#                             FireWire, disks, sleep), on the screen; nothing is written
+#                             FireWire, disks, with two processors the interrupts, sleep),
+#                             on the screen; nothing is written
 #
 # Everything it does is read: nothing is loaded, set or started. (With i2c-dev loaded,
 # --facts also reads the fan chip's own settings, Apple's, over I2C.)
@@ -28,7 +29,7 @@ case "${1:-}" in
 	--send) send="${2:?--send needs a URL}" ;;
 	--web) web=yes; answers="${2:-}" ;;
 	--facts) facts_only=yes ;;
-	-h|--help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
@@ -157,6 +158,20 @@ model_facts() {
 		for f in rotational read_ahead_kb max_sectors_kb max_hw_sectors_kb; do printf ', %s %s' "$f" "$(cat "$d/queue/$f" 2>/dev/null)"; done
 		echo
 	done
+
+	# (only with two processors running: does the Mac's controller give an interrupt to one of them, or to both?)
+	n=${G4_PROC:-/proc}
+	if [ "$(head -n 1 "$n/interrupts" 2>/dev/null | grep -o 'CPU[0-9]' | wc -l)" -gt 1 ]; then
+		echo "--- two processors: which of them each interrupt went to"
+		echo "(the numbers: how often each processor was called for it. Below, the processors that Linux allows: 1, 2, or 3 for both."
+		echo "last_unhandled 0: every call found something to do. Not 0, at a disk or network that was busy and has a number in"
+		echo "both columns: the second processor may have been called for nothing.)"
+		cat "$n/interrupts"
+		for f in "$n"/irq/*/spurious; do
+			[ -r "$f" ] || continue
+			d=${f%/spurious}; printf 'interrupt %s: may go to %s, %s\n' "${d##*/}" "$(cat "$d/smp_affinity" 2>/dev/null)" "$(tr '\n' ' ' < "$f" | sed 's/ *$//')"
+		done
+	fi
 
 	echo "--- sleep and battery"
 	printf 'sleep states: %s; mem_sleep: %s\n' "$(cat /sys/power/state 2>/dev/null)" "$(cat /sys/power/mem_sleep 2>/dev/null)"
