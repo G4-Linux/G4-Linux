@@ -341,6 +341,8 @@ static void tick_view(void)
 		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_string(PAGES[page]));
 }
 
+static char *searched;             /* what's shown was searched for */
+
 static void refresh(void)
 {
 	if (!stack || visual_on)           /* (shown afresh when the visualiser goes) */
@@ -348,6 +350,8 @@ static void refresh(void)
 	refreshing = TRUE;
 	tick_view();
 	const char *q = gtk_entry_get_text(GTK_ENTRY(search));
+	g_free(searched);
+	searched = g_strdup(q);
 	if (page == P_RADIO) {
 		radio_filter(radio, q);
 		gtk_stack_set_visible_child_name(GTK_STACK(stack), "radio");
@@ -1906,6 +1910,25 @@ static void act_reveal(GtkMenuItem *i, gpointer u)
 	}
 }
 
+/* What's typed in the search field takes effect 150 ms after its last letter. Something done before that isn't for the song or album chosen earlier:
+ * so the search takes effect now, unless another has been chosen since. */
+static void on_search(GtkSearchEntry *e, gpointer u);
+static gconstpointer typed_on;     /* what was chosen at the last letter (only to compare) */
+
+static gconstpointer chosen_now(void)
+{
+	Track *t = ui_selected_track();
+	return t ? (gconstpointer)t : ui_selected_album();
+}
+
+static void on_typed(GtkEditable *e, gpointer u) { (void)e; (void)u; typed_on = chosen_now(); }
+
+static void search_now(void)
+{
+	if (g_strcmp0(searched, gtk_entry_get_text(GTK_ENTRY(search))) && chosen_now() == typed_on)
+		on_search(GTK_SEARCH_ENTRY(search), NULL);
+}
+
 /* ---- The menu bar's menus (g4menu.h): each item an action of Music's ---- */
 
 #define ACTION(name, ...) \
@@ -1914,14 +1937,14 @@ ACTION(prefs, preferences())
 ACTION(quit, if (app_window) gtk_window_close(GTK_WINDOW(app_window)))     /* (as its close button: a question that's open stays) */
 ACTION(new_playlist, new_playlist(NULL))
 ACTION(undo, undo())
-ACTION(play_next, act_queue(NULL, GINT_TO_POINTER(1)))
-ACTION(play_later, act_queue(NULL, NULL))
-ACTION(song_info, act_song_info(NULL, NULL))
+ACTION(play_next, search_now(); act_queue(NULL, GINT_TO_POINTER(1)))
+ACTION(play_later, search_now(); act_queue(NULL, NULL))
+ACTION(song_info, search_now(); act_song_info(NULL, NULL))
 ACTION(import_playlist, import_playlist())
 ACTION(export_playlist, act_export(NULL, NULL))
 ACTION(import_cd, if (!cd_importing()) cd_import())
 ACTION(rescan, lib_scan())
-ACTION(remove, act_remove_from(NULL, NULL))
+ACTION(remove, search_now(); act_remove_from(NULL, NULL))
 ACTION(find, gtk_widget_grab_focus(search))
 ACTION(play, on_play())
 ACTION(next, player_next())
@@ -1929,8 +1952,8 @@ ACTION(previous, player_previous())
 ACTION(reveal, act_reveal(NULL, NULL))
 ACTION(louder, gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) + 0.08))
 ACTION(quieter, gtk_range_set_value(GTK_RANGE(volume), gtk_range_get_value(GTK_RANGE(volume)) - 0.08))
-ACTION(info, act_info(NULL, NULL))
-ACTION(artwork, act_artwork(NULL, NULL))
+ACTION(info, search_now(); act_info(NULL, NULL))
+ACTION(artwork, search_now(); act_artwork(NULL, NULL))
 ACTION(shuffle, ui_shuffle_toggle())
 ACTION(back, ui_back())
 ACTION(eject, cd_eject())
@@ -2065,7 +2088,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_comma: preferences(); return TRUE;
 		case GDK_KEY_n: new_playlist(NULL); return TRUE;
 		case GDK_KEY_z: undo(); return TRUE;
-		case GDK_KEY_i: act_song_info(NULL, NULL); return TRUE;
+		case GDK_KEY_i: a_song_info(NULL, NULL, NULL); return TRUE;
 		case GDK_KEY_l: act_reveal(NULL, NULL); return TRUE;
 		case GDK_KEY_e: if (cd_now) cd_eject(); return TRUE;
 		case GDK_KEY_q: case GDK_KEY_w: gtk_window_close(GTK_WINDOW(app_window)); return TRUE;
@@ -2391,6 +2414,7 @@ static void build_window(void)
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search");
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 12);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
+	g_signal_connect(search, "changed", G_CALLBACK(on_typed), NULL);
 	gtk_box_pack_start(GTK_BOX(side_box), search, FALSE, FALSE, 0);
 	sidebar = gtk_list_box_new();
 	gtk_list_box_set_header_func(GTK_LIST_BOX(sidebar), side_header, NULL, NULL);
