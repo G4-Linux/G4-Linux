@@ -83,6 +83,7 @@ static WebKitWebView *current_view(Browser *b)
 
 #include "tabsleep.h"
 #include "compiler.h"
+#include "kept.h"
 
 /* ---- Which process a tab has ----
  *
@@ -204,42 +205,6 @@ static char *to_uri(const char *text)
 		return g_strconcat(here ? "http://" : "https://", t, NULL);
 	g_autofree char *q = g_uri_escape_string(t, NULL, TRUE);
 	return g_strconcat(SEARCH, q, NULL);
-}
-
-/* ---- The scripts' bytecode cache (WebKit patch 0025) ---- */
-
-static void remove_tree(const char *path)
-{
-	if (!g_file_test(path, G_FILE_TEST_IS_DIR) || g_file_test(path, G_FILE_TEST_IS_SYMLINK)) {
-		g_unlink(path);
-		return;
-	}
-	GDir *d = g_dir_open(path, 0, NULL);
-	if (d) {
-		const char *name;
-		while ((name = g_dir_read_name(d))) {
-			g_autofree char *child = g_build_filename(path, name, NULL);
-			remove_tree(child);
-		}
-		g_dir_close(d);
-	}
-	g_rmdir(path);
-}
-
-/* Emptied when a page's process crashes, so a damaged file can't crash the same page twice.
- * The folder itself stays: the sandbox binds it. */
-static void empty_script_cache(void)
-{
-	const char *dir = g_getenv("WEBKIT_SCRIPT_CACHE_DIR");
-	GDir *d = dir ? g_dir_open(dir, 0, NULL) : NULL;
-	if (!d)
-		return;
-	const char *name;
-	while ((name = g_dir_read_name(d))) {
-		g_autofree char *child = g_build_filename(dir, name, NULL);
-		remove_tree(child);
-	}
-	g_dir_close(d);
 }
 
 /* ---- History and bookmarks: two small text files beside the browser's other data ---- */
@@ -1135,7 +1100,7 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
 	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
-		empty_script_cache();
+		kept_aside(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), g_get_monotonic_time() / G_USEC_PER_SEC - rest_of(v)->begun);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
@@ -2067,13 +2032,20 @@ static void setup(GApplication *app, gpointer data)
 	webkit_memory_pressure_settings_set_strict_threshold(mem, 0.8);
 	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.6);
 
-	/* Big scripts' compiled bytecode is kept between visits (WebKit patch 0025): a script the
+	/* Big scripts' compiled bytecode is kept between visits (WebKit patch 0025, kept.h): a script the
 	 * browser has run before skips parsing, most of its start-up cost on a G4. A WebKit
 	 * without the patch ignores the variable. (The browser has no private browsing yet;
 	 * a private window, when it has one, would leave this unset.) */
 	g_autofree char *scripts_dir = g_build_filename(cache_dir, "scripts", NULL);
 	g_mkdir_with_parents(scripts_dir, 0700);
-	g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
+	kept_aside(scripts_dir, -1);
+	g_autofree char *choices = settings_path();
+	int scripts_mb = kept_mb(choices, scripts_dir);
+	if (scripts_mb) {
+		g_autofree char *mb = g_strdup_printf("%d", scripts_mb);
+		g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
+		g_setenv("WEBKIT_SCRIPT_CACHE_SIZE_MB", mb, TRUE);
+	}
 	jit_forced_off = g_file_test("/etc/g4linux/browser-no-jit", G_FILE_TEST_EXISTS);
 	compiler_engine((void *)webkit_web_view_new);
 	apply_jit(jit_wanted());
