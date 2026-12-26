@@ -231,6 +231,35 @@ static GtkWidget *g4_rows_new(GtkWidget *box)
 	return g_object_new(types[card], NULL);
 }
 
+/* A new row at the end, which isn't shown yet. If the list is on the screen and the row is shown already, GTK declares the styles
+ * of all the others invalid and works them out again, for each new one: some 200,000 for 700 rows. If all are there before the
+ * first is shown, it's 700. And a GtkContainer has each one counted among the others, to tell a screen reader: where none can ask
+ * (NO_AT_BRIDGE=1, as our desktop sets it) it goes straight into the list. Where one may, all is as GTK does it, one after the
+ * other. (It pays for rows as light as these. Where they're full when they're added, they are what takes the time.) */
+static void g4_rows_add(GtkWidget *box, GtkWidget *row)
+{
+	if (g_strcmp0(g_getenv("NO_AT_BRIDGE"), "1")) {
+		gtk_widget_show(row);
+		gtk_container_add(GTK_CONTAINER(box), row);
+	} else if (GTK_IS_FLOW_BOX(box)) {
+		gtk_flow_box_insert(GTK_FLOW_BOX(box), row, -1);
+	} else {
+		gtk_list_box_insert(GTK_LIST_BOX(box), row, -1);
+	}
+}
+
+/* Then all of them are shown, before anything is drawn. For each one GTK looks for the next that's shown already, so it goes from
+ * the end up; and some at a time, because the first of them gets a heading that's thrown away when the one before it is shown. */
+static void g4_rows_show(GtkWidget **rows, guint n)
+{
+	for (guint end = n; end; ) {
+		guint from = end - MIN(end, 32);
+		for (guint i = from; i < end; i++)
+			gtk_widget_show(rows[i]);
+		end = from;
+	}
+}
+
 /* ---- Filling those that are seen ---- */
 
 static GtkWidget *g4_rows_at(G4Rows *r, int i, GtkAllocation *a)
@@ -611,9 +640,9 @@ G_GNUC_UNUSED static void g4_rows_start(G4Rows *r, GtkWidget *box, GPtrArray *it
 		g_object_set_data(G_OBJECT(rows[i]), "g4-place", GUINT_TO_POINTER(i + 1));
 		g_object_set_data(G_OBJECT(rows[i]), "g4-rows", r);
 		whose(rows[i], items->pdata[i]);
-		gtk_widget_show(rows[i]);
-		gtk_container_add(GTK_CONTAINER(box), rows[i]);
+		g4_rows_add(box, rows[i]);
 	}
+	g4_rows_show(rows, items->len);
 
 	/* The new rows have no place yet, nor has a window that isn't there: which ones are going to be in sight? */
 	int width, height;
