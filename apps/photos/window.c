@@ -37,6 +37,7 @@ static char *card;
 static gboolean setting, first_load = TRUE, dark;
 
 static void show_source(void);
+static void select_current(void);
 static void rebuild_sidebar(void);
 
 /* ---- Colours ---- */
@@ -174,6 +175,101 @@ void window_library_changed(void)
 		thumbs_background(library);
 }
 
+/* ---- The search ----
+ * The field tells of its words 150 ms after the last letter, on a busy Mac later. Until then the grid shows, and
+ * has chosen, what it did before. So whatever acts on the photo chosen or shown has the search take effect first,
+ * and then none is. But a photo clicked after the last letter is the one meant. */
+
+static char *searched;           /* the field's words the grid was last made with */
+static gboolean clicked;         /* in the grid, since the field's last letter, */
+static gint64 clicked_at;        /* ... and when */
+static guint search_source;
+
+static gboolean in_viewer(void)
+{
+	return !g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer");
+}
+
+static gboolean search_waits(void)
+{
+	return g_strcmp0(gtk_entry_get_text(GTK_ENTRY(search)), searched ? searched : "") != 0;
+}
+
+static void search_apply(void)
+{
+	g_free(searched);
+	searched = g_strdup(gtk_entry_get_text(GTK_ENTRY(search)));
+	clicked = FALSE;
+	if (source != S_LIBRARY && source != S_SEARCH)
+		source = S_LIBRARY;
+	if (!*searched)
+		first_load = TRUE;
+	if (in_viewer())
+		gtk_stack_set_visible_child_name(GTK_STACK(stack), "grid");
+	show_source();
+	select_current();
+}
+
+static void search_now(void)
+{
+	if (!clicked && search_waits())
+		search_apply();
+}
+
+/* Not under the hand of somebody who clicked before the search took effect: their second click of two, the photo
+ * they opened, their menu; nor while something's asked about the photos they chose. */
+static gboolean search_held(void)
+{
+	return gtk_grab_get_current() || (clicked && (in_viewer() || g_get_monotonic_time() - clicked_at < 500000));
+}
+
+static gboolean search_again(gpointer u)
+{
+	(void)u;
+	if (search_waits() && search_held() && !(clicked && in_viewer()))
+		return G_SOURCE_CONTINUE;
+	search_source = 0;
+	if (search_waits() && !search_held())   /* (a photo is open: window_back_to_grid sees to it) */
+		search_apply();
+	return G_SOURCE_REMOVE;
+}
+
+static void on_search(GtkSearchEntry *e, gpointer u)
+{
+	(void)e; (void)u;
+	if (*gtk_entry_get_text(GTK_ENTRY(search)) && !search_waits())
+		return;
+	if (!search_held())
+		search_apply();
+	else if (!search_source && !(clicked && in_viewer()))
+		search_source = g_timeout_add(100, search_again, NULL);
+}
+
+static void on_search_letter(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	clicked = FALSE;
+}
+
+static void photo_clicked(void)
+{
+	if (search_waits()) {
+		clicked = TRUE;
+		clicked_at = g_get_monotonic_time();
+	}
+}
+
+/* Somebody went elsewhere: no search. */
+static void search_clear(void)
+{
+	clicked = FALSE;
+	gtk_entry_set_text(GTK_ENTRY(search), "");
+	if (search_source)
+		g_source_remove(search_source);
+	search_source = 0;
+	g_clear_pointer(&searched, g_free);
+}
+
 /* ---- What the grid shows ---- */
 
 /* A list of some of the library's photos: each held, so they outlive a reload of the
@@ -267,7 +363,7 @@ static void show_source(void)
 	switch (source) {
 	case S_LIBRARY:
 	case S_SEARCH: {
-		const char *q = gtk_entry_get_text(GTK_ENTRY(search));
+		const char *q = searched ? searched : "";
 		if (*q) {
 			g_autofree char *fold = g_utf8_casefold(q, -1);
 			GPtrArray *a = borrow();
@@ -403,7 +499,7 @@ static void on_view(GtkToggleButton *b, gpointer u)
 	if (setting || !gtk_toggle_button_get_active(b))
 		return;
 	pset.view = GPOINTER_TO_INT(u);
-	gtk_entry_set_text(GTK_ENTRY(search), "");
+	search_clear();
 	source = S_LIBRARY;
 	first_load = TRUE;
 	show_source();
@@ -459,6 +555,7 @@ void window_show_photo(Photo *p)
 static void on_open(Grid *g, Photo *p)
 {
 	(void)g;
+	photo_clicked();
 	window_show_photo(p);
 }
 
@@ -474,6 +571,8 @@ void window_back_to_grid(void)
 	}
 	update_toolbar();
 	grid_focus(grid);
+	if (search_waits())
+		on_search(NULL, NULL);
 }
 
 static void on_back(GtkButton *b, gpointer u)
@@ -525,6 +624,7 @@ void window_set_viewer_buttons(void)
 static void on_sel_changed(Grid *g)
 {
 	(void)g;
+	photo_clicked();
 	window_set_viewer_buttons();
 }
 
@@ -532,6 +632,7 @@ static void on_sel_changed(Grid *g)
 
 static void favourite(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len || source == S_DELETED)
 		return;
@@ -608,6 +709,7 @@ static void turned(GObject *o, GAsyncResult *r, gpointer u)
 
 static void rotate(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len || source == S_DELETED)
 		return;
@@ -646,6 +748,7 @@ static void spawn(const char *const *argv)
 
 static void share_mail(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len)
 		return;
@@ -663,6 +766,7 @@ static void share_mail(void)
  * print dialog, whose Print to File makes a PDF). */
 static void print_photos(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len)
 		return;
@@ -675,6 +779,7 @@ static void print_photos(void)
 
 static void edit_in_pictures(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len)
 		return;
@@ -735,6 +840,7 @@ static gboolean ask(const char *title, const char *text, const char *yes)
 
 static void delete_photos(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len || source == S_DELETED || source == S_CARD)
 		return;
@@ -965,6 +1071,7 @@ static void a_undo(GSimpleAction *a, GVariant *v, gpointer d)
 
 static void remove_from_album(void)
 {
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (!t->len)
 		return;
@@ -980,6 +1087,7 @@ static void remove_from_album(void)
 static void act(GtkMenuItem *m, gpointer u)
 {
 	(void)m;
+	search_now();
 	const char *what = u;
 	g_autoptr(GPtrArray) t = targets();
 	if (!strcmp(what, "open") && t->len)
@@ -1040,6 +1148,7 @@ static GtkWidget *album_menu(void)
 static void on_menu(Grid *g, GdkEventButton *e)
 {
 	(void)g;
+	photo_clicked();
 	g_autoptr(GPtrArray) t = targets();
 	GtkWidget *menu = gtk_menu_new();
 	gboolean any = t->len > 0;
@@ -1120,6 +1229,7 @@ static void on_panel_closed(GtkWidget *pop, gpointer u)
 static void on_info(GtkButton *b, gpointer u)
 {
 	(void)u;
+	search_now();
 	g_autoptr(GPtrArray) t = targets();
 	if (t->len != 1)
 		return;
@@ -1336,7 +1446,7 @@ static void on_side(GtkListBox *l, GtkListBoxRow *row, gpointer u)
 		return;
 	}
 	source = r->src;
-	gtk_entry_set_text(GTK_ENTRY(search), "");
+	search_clear();
 	source = r->src;
 	if (r->src == S_ALBUM) {
 		album_id = r->album;
@@ -1429,6 +1539,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	(void)w; (void)u;
 	guint k = e->keyval;
 	gboolean ctrl = (e->state & GDK_CONTROL_MASK) != 0;
+	if (!gtk_widget_has_focus(search))
+		search_now();
 	gboolean viewer = !g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer");
 	if (gtk_widget_has_focus(search) && !(ctrl && k == GDK_KEY_f) && k != GDK_KEY_Escape)
 		return FALSE;
@@ -1452,7 +1564,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		}
 	}
 	if (k == GDK_KEY_Escape && gtk_widget_has_focus(search)) {
-		gtk_entry_set_text(GTK_ENTRY(search), "");
+		search_clear();
 		grid_focus(grid);
 		return TRUE;
 	}
@@ -1474,7 +1586,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	}
 	if (ctrl && k >= GDK_KEY_1 && k <= GDK_KEY_4) {
 		source = S_LIBRARY;
-		gtk_entry_set_text(GTK_ENTRY(search), "");
+		search_clear();
 		set_view((int)(k - GDK_KEY_1));
 		first_load = TRUE;
 		if (viewer)
@@ -1525,7 +1637,7 @@ static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
 	if (k < 0 || k > 3)
 		return;
 	source = S_LIBRARY;
-	gtk_entry_set_text(GTK_ENTRY(search), "");
+	search_clear();
 	set_view(k);
 	first_load = TRUE;
 	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer"))
@@ -1595,19 +1707,6 @@ static void on_grid_key(Grid *g, GdkEventKey *e)
 {
 	(void)g;
 	on_key(main_window, e, NULL);
-}
-
-static void on_search(GtkSearchEntry *e, gpointer u)
-{
-	(void)e; (void)u;
-	if (source != S_LIBRARY && source != S_SEARCH)
-		source = S_LIBRARY;
-	if (!*gtk_entry_get_text(GTK_ENTRY(search)))
-		first_load = TRUE;
-	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer"))
-		gtk_stack_set_visible_child_name(GTK_STACK(stack), "grid");
-	show_source();
-	select_current();
 }
 
 /* ---- The window ---- */
@@ -1842,6 +1941,7 @@ void window_new(void)
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 14);
 	gtk_widget_set_valign(search, GTK_ALIGN_CENTER);
+	g_signal_connect(search, "changed", G_CALLBACK(on_search_letter), NULL);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
 	gtk_box_pack_end(GTK_BOX(bar), search, FALSE, FALSE, 0);
 	rot_btn = tool_icon("object-rotate-left-symbolic", _("Rotate left (Ctrl+R)"));
