@@ -29,7 +29,20 @@ now=$(state)
 [ $dry = 0 ] && [ -n "$now" ] && [ "$now" = "$(cat "$SAME" 2>/dev/null)" ] && exit 0
 
 key() { sed -n "s/^$1=//p" "$2" | head -n 1; }
-prog() { set -- $1; for w in "$@"; do case $w in env|g4-run|apps|web|media|*=*) ;; *) basename "$w"; return;; esac; done; }
+# The program a launcher opens. (In "g4-terminal --title=NetHack -x nethack" that's nethack, not Terminal.)
+prog() {
+	set -- $1; t=""
+	for w in "$@"; do
+		case $t$w in
+		g4-terminal) t="$w " ;;
+		"g4-terminal -x"|"g4-terminal --execute") t="" ;;
+		"g4-terminal "*) ;;
+		env|g4-run|apps|web|media|*=*) ;;
+		*) basename "$w"; return ;;
+		esac
+	done
+	[ -z "$t" ] || echo g4-terminal
+}
 
 # The programs G4 Linux's own launchers already open (not counting ours from the list).
 have=$(for f in "$APPS"/*.desktop "$APPS"/Utilities/*.desktop; do

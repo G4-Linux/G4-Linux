@@ -21,6 +21,9 @@ run > /dev/null; rm "$A/A Test Game.desktop"; run > /dev/null; ok "a launcher th
 run > /dev/null; rm "$S/test-game.desktop"; ok "-n says what it would do and does nothing" 'run -n | grep -q "^remove .*A Test Game" && [ -e "$A/A Test Game.desktop" ]'
 run > /dev/null; ok "a removed program goes" '[ ! -e "$A/A Test Game.desktop" ] && [ -e "$A/Utilities/A Test Tool.desktop" ]'
 rm "$S/test-tool.desktop"; touch -d '1 January 2001' "$S"; run > /dev/null; ok "also when the folder's date says 2001" '[ ! -e "$A/Utilities/A Test Tool.desktop" ]'
+launcher "A Test Rogue" test-rogue Game; sed -i 's/^Exec=.*/Exec=g4-terminal --title=Rogue --geometry=80x26 -x test-rogue/' "$S/test-rogue.desktop"; launcher "A Second Terminal" g4-terminal Utility
+run > /dev/null; ok "a game that runs in Terminal appears, and a second launcher of Terminal's own doesn't" '[ -x "$A/A Test Rogue.desktop" ] && [ ! -e "$A/A Second Terminal.desktop" ]'
+rm "$S/test-rogue.desktop" "$S/g4-terminal.desktop"; run > /dev/null; ok "and it goes again" '[ ! -e "$A/A Test Rogue.desktop" ]'
 run > /dev/null; before=$(cd "$A" && find . -type f | sort | xargs -d '\n' md5sum); rm "$T/var/lib/g4linux/applications.same"; run > /dev/null
 ok "the whole pass gives the same folder" '[ "$before" = "$(cd "$A" && find . -type f | sort | xargs -d "\n" md5sum)" ]'
 own=$(cd "$SYS/Applications" && find . -name '*.desktop' | wc -l); ok "all $own launchers of the system's own are as they were" '[ "$own" -gt 0 ] && [ "$(cd "$SYS/Applications" && find . -name "*.desktop" -exec cmp -s {} "$A/{}" \; -print | wc -l)" = "$own" ]'
