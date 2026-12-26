@@ -117,14 +117,15 @@ diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.h b/Source/JavaScriptCore/
 diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
 --- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
 +++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
-@@ -1448,7 +1448,10 @@
+@@ -1448,7 +1448,11 @@
  
  void BytecodeGenerator::emitLoopHint()
  {
 -    OpLoopHint::emit(this);
 +    // G4 Linux: the mark at a loop's head is only for the JIT, which enters the loop there. Without it, every round of every loop took a step
 +    // that does nothing. Code that the bytecode cache keeps from a time without the JIT only isn't entered in the middle of a loop later.
-+    if (Options::useBaselineJIT())
++    // (The tests' way out of an endless loop is counted there too.)
++    if (Options::useBaselineJIT() || Options::returnEarlyFromInfiniteLoopsForFuzzing())
 +        OpLoopHint::emit(this);
      emitCheckTraps();
  }
