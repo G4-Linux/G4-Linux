@@ -71,9 +71,11 @@ try {
   r = await ask("GET", "tidy", { token: "cron-word" });
   check("the daily tidy deletes those, and a running session's files stay", r.code === 200 && files() === before - 2 &&
     fs.existsSync(path.join(dir, `files/${a.id}/out/wanted.bin/000`)), r);
+  for (let i = 0; i < 1200; i++) put(`files/${a.id}/out/many-${i}.txt/000`);     // (after two days' work on one Mac)
   r = await ask("DELETE", `session?id=${a.id}`, { token: a.secret });
   const gone = await ask("GET", `poll?id=${a.id}&after=0`, { token: a.secret });
-  check("a session that's stopped takes its files with it", r.code === 200 && gone.code === 404 && !fs.existsSync(path.join(dir, `files/${a.id}/out/wanted.bin/000`)), { r, gone });
+  const still = await team("GET", "sessions");
+  check("a session that's stopped takes its files with it, more than a thousand too", r.code === 200 && gone.code === 404 && files() === fs.readdirSync(path.join(dir, "reports"), { recursive: true }).filter((f) => f.endsWith(".json")).length && still.code === 200, { r, gone, still: still.code, files: files() });
 } finally {
   server.kill();
   fs.rmSync(dir, { recursive: true, force: true });

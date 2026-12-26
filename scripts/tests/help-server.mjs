@@ -115,6 +115,7 @@ help.useFiles({
       .map((p) => ({ path: p, size: fs.statSync(path.join(dir, p)).size, at: fs.statSync(path.join(dir, p)).mtime }));
   },
   async del(paths) {
+    if (paths.length > 1000) throw new Error("Cannot delete more than 1,000 urls at once");     // (as Vercel says)
     for (const p of paths) fs.rmSync(path.join(dir, p), { force: true });
   },
 });

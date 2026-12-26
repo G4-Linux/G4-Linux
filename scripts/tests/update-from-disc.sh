@@ -156,7 +156,11 @@ sudo python3 - "$W" "$T" "$IMG" <<'PY' && ok "their files are the new system's, 
 import hashlib, os, sys
 w, mac, img = sys.argv[1:]
 b = dict(l.rstrip("\n").split(" ", 1) for l in open(w + "/before.txt")); a = dict(l.rstrip("\n").split(" ", 1) for l in open(w + "/after.txt"))
-sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+# (GDK's list of picture formats is written by its own tool on each Mac, not unpacked: with --update-cache, as the image
+# has it, it ends in one empty line less than printed, as its package does it. Only that much may differ.)
+def sha(p):
+    t = open(p, "rb").read()
+    return hashlib.sha256(t.rstrip(b"\n") if p.endswith("/gdk-pixbuf-2.0/2.10.0/loaders.cache") else t).hexdigest()
 n = 0; wrong = []
 for p in sorted(a):
     if a[p] == b.get(p) or not os.path.isdir(f"{img}/var/db/pkg/{p}"):
