@@ -53,6 +53,8 @@ P
 	for a in "${names[@]}"; do
 		conf of "$a" > /dev/null 2>&1 || { echo "$a isn't in store.conf"; bad=2; continue; }
 		grep -qF "$a |" "$HERE/store-apps.txt" || { echo "$a has no line in store-apps.txt: what should be done in it?"; bad=2; continue; }
+		w=$(grep -F "$a |" "$HERE/store-apps.txt" | head -n 1 | sed 's/^[^|]*|//; s/ *; */\n/g' | awk 'NF && $1 !~ /^(window|wait|key|type|click|drag|run|open|look|says)$/ { print $1; exit }')
+		[ -z "$w" ] || { echo "$a: store-apps.txt: what is “$w”? (A step ends at each \";\".)"; bad=2; continue; }
 		[ -n "$again" ] || ! grep -F "$a | " "$O/results.txt" 2>/dev/null | grep -vq "| couldn't be tried |" || { echo "$a: done already ($(grep -F "$a | " "$O/results.txt" | cut -d'|' -f2,3))"; continue; }
 		while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
 		[ "$(df --output=avail -BG "$W" | tail -n 1 | tr -dc 0-9)" -ge "${G4_FREE:-8}" ] || { echo "stopped: less than ${G4_FREE:-8} GB free"; bad=2; break; }
