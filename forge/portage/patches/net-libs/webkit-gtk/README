@@ -346,6 +346,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0274         ours: the end of a film without sound is its end, also when its last pictures were left out by a slow Mac or its header states
              too much. The player read the message before the mark that proves it was set, and took it for an old one. Needs nothing.
              No switch.
+0276         ours: a film that paused for data goes on when they're there. Its note about that pause was undone when a jump ended just then,
+             or gone when "enough data" was reported twice, and it stood still for good. Goes together with 0270. No switch.
 0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
              full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
              (browser/kept.h goes by that after a crash).
