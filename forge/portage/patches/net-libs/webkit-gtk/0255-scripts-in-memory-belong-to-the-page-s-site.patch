@@ -1,0 +1,281 @@
+The scripts that a page's process keeps in memory belong to the page's site (G4 Linux).
+JavaScriptCore keeps the bytecode of the scripts it has compiled, for the next page that has the same script. What they are found by was the script's text,
+its kind and the host that the script came from, not the page. A process can hold pages of several sites, one after the other or in frames, so a page could
+tell by timing whether a script from a common address had been run for another site before. The site of the page in the window is part of the name now, as in
+the store on disk. A page without a site (data:, about:) is one of its own, and a frame that was taken out of its page shares with nobody.
+What this doesn't close: frames in one page share, whatever their own sites are. How fast a common file is loaded still tells, since the caches of files, in
+memory and on disk, aren't divided by site in builds for Linux. And compiled regular expressions are shared by all pages of a process, as in every WebKit.
+
+diff --git a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp
+--- a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp
++++ b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.cpp
+@@ -217,7 +217,7 @@ UnlinkedFunctionExecutable* UnlinkedFunctionExecutable::fromGlobalCode(
+     VM& vm = globalObject->vm();
+     CodeCache* codeCache = vm.codeCache();
+     OptionSet<CodeGenerationMode> codeGenerationMode = globalObject->defaultCodeGenerationMode();
+-    UnlinkedFunctionExecutable* executable = codeCache->getUnlinkedGlobalFunctionExecutable(vm, name, source, lexicallyScopedFeatures, codeGenerationMode, functionConstructorParametersEndPosition, error);
++    UnlinkedFunctionExecutable* executable = codeCache->getUnlinkedGlobalFunctionExecutable(vm, globalObject, name, source, lexicallyScopedFeatures, codeGenerationMode, functionConstructorParametersEndPosition, error);
+ 
+     if (globalObject->hasDebugger())
+         globalObject->debugger()->sourceParsed(globalObject, source.provider(), error.line(), error.message());
+diff --git a/Source/JavaScriptCore/runtime/CodeCache.cpp b/Source/JavaScriptCore/runtime/CodeCache.cpp
+--- a/Source/JavaScriptCore/runtime/CodeCache.cpp
++++ b/Source/JavaScriptCore/runtime/CodeCache.cpp
+@@ -153,16 +153,36 @@ UnlinkedModuleProgramCodeBlock* recursivelyGenerateUnlinkedCodeBlockForModulePro
+     return recursivelyGenerateUnlinkedCodeBlock<UnlinkedModuleProgramCodeBlock>(vm, source, lexicallyScopedFeatures, scriptMode, codeGenerationMode, error, evalContextType);
+ }
+ 
++// Which site's page asks for a script (G4 Linux). A process can hold pages of several sites, one after the other or in frames, and a script that's in this cache starts faster:
++// how fast mustn't tell one site what somebody had open on another. So the site is part of the name that a script has in the cache. WebCore says which it is (bindings/js/CommonVM.cpp);
++// without WebCore, as in jsc, there's only one. A script's name in stored bytecode stays as it was: that store keeps the sites apart by itself.
++static String (*s_siteOfGlobalObject)(JSGlobalObject*);
++
++JS_EXPORT_PRIVATE void setSiteOfGlobalObject(String (*function)(JSGlobalObject*));
++void setSiteOfGlobalObject(String (*function)(JSGlobalObject*))
++{
++    s_siteOfGlobalObject = function;
++}
++
++static String nameWithSite(JSGlobalObject* globalObject, const String& name)
++{
++    return s_siteOfGlobalObject ? makeString(s_siteOfGlobalObject(globalObject), '\n', name) : name;
++}
++
+ template <class UnlinkedCodeBlockType, class ExecutableType>
+-UnlinkedCodeBlockType* CodeCache::getUnlinkedGlobalCodeBlock(VM& vm, ExecutableType* executable, const SourceCode& source, JSParserScriptMode scriptMode, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error, EvalContextType evalContextType)
++UnlinkedCodeBlockType* CodeCache::getUnlinkedGlobalCodeBlock(VM& vm, JSGlobalObject* globalObject, ExecutableType* executable, const SourceCode& source, JSParserScriptMode scriptMode, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error, EvalContextType evalContextType)
+ {
+     DerivedContextType derivedContextType = executable->derivedContextType();
+     bool isArrowFunctionContext = executable->isArrowFunctionContext();
+-    SourceCodeKey key(
+-        source, String(), CacheTypes<UnlinkedCodeBlockType>::codeType, executable->lexicallyScopedFeatures(), scriptMode,
+-        derivedContextType, evalContextType, isArrowFunctionContext, codeGenerationMode,
+-        std::nullopt);
+-    UnlinkedCodeBlockType* unlinkedCodeBlock = m_sourceCode.findCacheAndUpdateAge<UnlinkedCodeBlockType>(vm, key);
++    auto keyWithName = [&](const String& name) {
++        return SourceCodeKey(
++            source, name, CacheTypes<UnlinkedCodeBlockType>::codeType, executable->lexicallyScopedFeatures(), scriptMode,
++            derivedContextType, evalContextType, isArrowFunctionContext, codeGenerationMode,
++            std::nullopt);
++    };
++    SourceCodeKey key = keyWithName(String());
++    SourceCodeKey keyInCache = keyWithName(nameWithSite(globalObject, String()));
++    UnlinkedCodeBlockType* unlinkedCodeBlock = m_sourceCode.findCacheAndUpdateAge<UnlinkedCodeBlockType>(vm, keyInCache, key);
+     if (unlinkedCodeBlock && Options::useCodeCache()) {
+         unsigned lineCount = unlinkedCodeBlock->lineCount();
+         unsigned startColumn = unlinkedCodeBlock->startColumn() + source.startColumn().oneBasedInt();
+@@ -179,7 +199,7 @@ UnlinkedCodeBlockType* CodeCache::getUnlinkedGlobalCodeBlock(VM& vm, ExecutableT
+     unlinkedCodeBlock = generateUnlinkedCodeBlock<UnlinkedCodeBlockType, ExecutableType>(vm, executable, source, scriptMode, codeGenerationMode, error, evalContextType);
+ 
+     if (unlinkedCodeBlock && Options::useCodeCache()) {
+-        m_sourceCode.addCache(key, SourceCodeValue(vm, unlinkedCodeBlock, m_sourceCode.age()));
++        m_sourceCode.addCache(keyInCache, SourceCodeValue(vm, unlinkedCodeBlock, m_sourceCode.age()));
+ 
+         key.source().provider().cacheBytecode([&] {
+             return encodeCodeBlock(vm, key, unlinkedCodeBlock);
+@@ -192,26 +212,26 @@ UnlinkedCodeBlockType* CodeCache::getUnlinkedGlobalCodeBlock(VM& vm, ExecutableT
+     return unlinkedCodeBlock;
+ }
+ 
+-UnlinkedProgramCodeBlock* CodeCache::getUnlinkedProgramCodeBlock(VM& vm, ProgramExecutable* executable, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error)
++UnlinkedProgramCodeBlock* CodeCache::getUnlinkedProgramCodeBlock(VM& vm, JSGlobalObject* globalObject, ProgramExecutable* executable, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error)
+ {
+-    return getUnlinkedGlobalCodeBlock<UnlinkedProgramCodeBlock>(vm, executable, source, JSParserScriptMode::Classic, codeGenerationMode, error, EvalContextType::None);
++    return getUnlinkedGlobalCodeBlock<UnlinkedProgramCodeBlock>(vm, globalObject, executable, source, JSParserScriptMode::Classic, codeGenerationMode, error, EvalContextType::None);
+ }
+ 
+-UnlinkedEvalCodeBlock* CodeCache::getUnlinkedEvalCodeBlock(VM& vm, IndirectEvalExecutable* executable, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error, EvalContextType evalContextType)
++UnlinkedEvalCodeBlock* CodeCache::getUnlinkedEvalCodeBlock(VM& vm, JSGlobalObject* globalObject, IndirectEvalExecutable* executable, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error, EvalContextType evalContextType)
+ {
+-    return getUnlinkedGlobalCodeBlock<UnlinkedEvalCodeBlock>(vm, executable, source, JSParserScriptMode::Classic, codeGenerationMode, error, evalContextType);
++    return getUnlinkedGlobalCodeBlock<UnlinkedEvalCodeBlock>(vm, globalObject, executable, source, JSParserScriptMode::Classic, codeGenerationMode, error, evalContextType);
+ }
+ 
+-UnlinkedModuleProgramCodeBlock* CodeCache::getUnlinkedModuleProgramCodeBlock(VM& vm, ModuleProgramExecutable* executable, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error)
++UnlinkedModuleProgramCodeBlock* CodeCache::getUnlinkedModuleProgramCodeBlock(VM& vm, JSGlobalObject* globalObject, ModuleProgramExecutable* executable, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error)
+ {
+-    return getUnlinkedGlobalCodeBlock<UnlinkedModuleProgramCodeBlock>(vm, executable, source, JSParserScriptMode::Module, codeGenerationMode, error, EvalContextType::None);
++    return getUnlinkedGlobalCodeBlock<UnlinkedModuleProgramCodeBlock>(vm, globalObject, executable, source, JSParserScriptMode::Module, codeGenerationMode, error, EvalContextType::None);
+ }
+ 
+-UnlinkedFunctionExecutable* CodeCache::getUnlinkedGlobalFunctionExecutable(VM& vm, const Identifier& name, const SourceCode& source, LexicallyScopedFeatures lexicallyScopedFeatures, OptionSet<CodeGenerationMode> codeGenerationMode, std::optional<int> functionConstructorParametersEndPosition, ParserError& error)
++UnlinkedFunctionExecutable* CodeCache::getUnlinkedGlobalFunctionExecutable(VM& vm, JSGlobalObject* globalObject, const Identifier& name, const SourceCode& source, LexicallyScopedFeatures lexicallyScopedFeatures, OptionSet<CodeGenerationMode> codeGenerationMode, std::optional<int> functionConstructorParametersEndPosition, ParserError& error)
+ {
+     bool isArrowFunctionContext = false;
+     SourceCodeKey key(
+-        source, name.string(), SourceCodeType::FunctionType,
++        source, nameWithSite(globalObject, name.string()), SourceCodeType::FunctionType,
+         lexicallyScopedFeatures,
+         JSParserScriptMode::Classic,
+         DerivedContextType::None,
+@@ -219,7 +239,7 @@ UnlinkedFunctionExecutable* CodeCache::getUnlinkedGlobalFunctionExecutable(VM& v
+         isArrowFunctionContext,
+         codeGenerationMode,
+         functionConstructorParametersEndPosition);
+-    UnlinkedFunctionExecutable* executable = m_sourceCode.findCacheAndUpdateAge<UnlinkedFunctionExecutable>(vm, key);
++    UnlinkedFunctionExecutable* executable = m_sourceCode.findCacheAndUpdateAge<UnlinkedFunctionExecutable>(vm, key, key);
+     if (executable && Options::useCodeCache()) {
+         if (!executable->sourceURLDirective().isNull())
+             source.provider()->setSourceURLDirective(executable->sourceURLDirective());
+diff --git a/Source/JavaScriptCore/runtime/CodeCache.h b/Source/JavaScriptCore/runtime/CodeCache.h
+--- a/Source/JavaScriptCore/runtime/CodeCache.h
++++ b/Source/JavaScriptCore/runtime/CodeCache.h
+@@ -95,13 +95,13 @@ public:
+     iterator end() { return m_map.end(); }
+ 
+     template<typename UnlinkedCodeBlockType>
+-    UnlinkedCodeBlockType* findCacheAndUpdateAge(VM& vm, const SourceCodeKey& key)
++    UnlinkedCodeBlockType* findCacheAndUpdateAge(VM& vm, const SourceCodeKey& key, const SourceCodeKey& keyOnDisk)
+     {
+         prune();
+ 
+         iterator findResult = m_map.find(key);
+         if (findResult == m_map.end())
+-            return fetchFromDisk<UnlinkedCodeBlockType>(vm, key);
++            return fetchFromDisk<UnlinkedCodeBlockType>(vm, keyOnDisk);
+ 
+         int64_t age = m_age - findResult->value.age;
+         if (age > m_capacity) {
+@@ -223,10 +223,10 @@ private:
+ class CodeCache {
+     WTF_MAKE_TZONE_ALLOCATED(CodeCache);
+ public:
+-    UnlinkedProgramCodeBlock* getUnlinkedProgramCodeBlock(VM&, ProgramExecutable*, const SourceCode&, OptionSet<CodeGenerationMode>, ParserError&);
+-    UnlinkedEvalCodeBlock* getUnlinkedEvalCodeBlock(VM&, IndirectEvalExecutable*, const SourceCode&, OptionSet<CodeGenerationMode>, ParserError&, EvalContextType);
+-    UnlinkedModuleProgramCodeBlock* getUnlinkedModuleProgramCodeBlock(VM&, ModuleProgramExecutable*, const SourceCode&, OptionSet<CodeGenerationMode>, ParserError&);
+-    UnlinkedFunctionExecutable* getUnlinkedGlobalFunctionExecutable(VM&, const Identifier&, const SourceCode&, LexicallyScopedFeatures, OptionSet<CodeGenerationMode>, std::optional<int> functionConstructorParametersEndPosition, ParserError&);
++    UnlinkedProgramCodeBlock* getUnlinkedProgramCodeBlock(VM&, JSGlobalObject*, ProgramExecutable*, const SourceCode&, OptionSet<CodeGenerationMode>, ParserError&);
++    UnlinkedEvalCodeBlock* getUnlinkedEvalCodeBlock(VM&, JSGlobalObject*, IndirectEvalExecutable*, const SourceCode&, OptionSet<CodeGenerationMode>, ParserError&, EvalContextType);
++    UnlinkedModuleProgramCodeBlock* getUnlinkedModuleProgramCodeBlock(VM&, JSGlobalObject*, ModuleProgramExecutable*, const SourceCode&, OptionSet<CodeGenerationMode>, ParserError&);
++    UnlinkedFunctionExecutable* getUnlinkedGlobalFunctionExecutable(VM&, JSGlobalObject*, const Identifier&, const SourceCode&, LexicallyScopedFeatures, OptionSet<CodeGenerationMode>, std::optional<int> functionConstructorParametersEndPosition, ParserError&);
+ 
+     void updateCache(const UnlinkedFunctionExecutable*, const SourceCode&, CodeSpecializationKind, const UnlinkedFunctionCodeBlock*);
+ 
+@@ -235,7 +235,7 @@ public:
+ 
+ private:
+     template <class UnlinkedCodeBlockType, class ExecutableType> 
+-    UnlinkedCodeBlockType* getUnlinkedGlobalCodeBlock(VM&, ExecutableType*, const SourceCode&, JSParserScriptMode, OptionSet<CodeGenerationMode>, ParserError&, EvalContextType);
++    UnlinkedCodeBlockType* getUnlinkedGlobalCodeBlock(VM&, JSGlobalObject*, ExecutableType*, const SourceCode&, JSParserScriptMode, OptionSet<CodeGenerationMode>, ParserError&, EvalContextType);
+ 
+     CodeCacheMap m_sourceCode;
+ };
+diff --git a/Source/JavaScriptCore/runtime/IndirectEvalExecutable.cpp b/Source/JavaScriptCore/runtime/IndirectEvalExecutable.cpp
+--- a/Source/JavaScriptCore/runtime/IndirectEvalExecutable.cpp
++++ b/Source/JavaScriptCore/runtime/IndirectEvalExecutable.cpp
+@@ -54,7 +54,7 @@ inline IndirectEvalExecutable* IndirectEvalExecutable::createImpl(JSGlobalObject
+     OptionSet<CodeGenerationMode> codeGenerationMode = globalObject->defaultCodeGenerationMode();
+ 
+     UnlinkedEvalCodeBlock* unlinkedEvalCode = vm.codeCache()->getUnlinkedEvalCodeBlock(
+-        vm, executable, executable->source(), codeGenerationMode, error, evalContextType);
++        vm, globalObject, executable, executable->source(), codeGenerationMode, error, evalContextType);
+ 
+     if (globalObject->hasDebugger())
+         globalObject->debugger()->sourceParsed(globalObject, executable->source().provider(), error.line(), error.message());
+diff --git a/Source/JavaScriptCore/runtime/ModuleProgramExecutable.cpp b/Source/JavaScriptCore/runtime/ModuleProgramExecutable.cpp
+--- a/Source/JavaScriptCore/runtime/ModuleProgramExecutable.cpp
++++ b/Source/JavaScriptCore/runtime/ModuleProgramExecutable.cpp
+@@ -53,7 +53,7 @@ UnlinkedModuleProgramCodeBlock* ModuleProgramExecutable::getUnlinkedCodeBlock(JS
+ 
+     ParserError error;
+     OptionSet<CodeGenerationMode> codeGenerationMode = globalObject->defaultCodeGenerationMode();
+-    unlinkedModuleProgramCode = vm.codeCache()->getUnlinkedModuleProgramCodeBlock(vm, this, source(), codeGenerationMode, error);
++    unlinkedModuleProgramCode = vm.codeCache()->getUnlinkedModuleProgramCodeBlock(vm, globalObject, this, source(), codeGenerationMode, error);
+ 
+     if (globalObject->hasDebugger())
+         globalObject->debugger()->sourceParsed(globalObject, source().provider(), error.line(), error.message());
+diff --git a/Source/JavaScriptCore/runtime/ProgramExecutable.cpp b/Source/JavaScriptCore/runtime/ProgramExecutable.cpp
+--- a/Source/JavaScriptCore/runtime/ProgramExecutable.cpp
++++ b/Source/JavaScriptCore/runtime/ProgramExecutable.cpp
+@@ -92,7 +92,7 @@ JSObject* ProgramExecutable::initializeGlobalProperties(VM& vm, JSGlobalObject*
+     ParserError error;
+     OptionSet<CodeGenerationMode> codeGenerationMode = globalObject->defaultCodeGenerationMode();
+     UnlinkedProgramCodeBlock* unlinkedCodeBlock = vm.codeCache()->getUnlinkedProgramCodeBlock(
+-        vm, this, source(), codeGenerationMode, error);
++        vm, globalObject, this, source(), codeGenerationMode, error);
+ 
+     if (globalObject->hasDebugger())
+         globalObject->debugger()->sourceParsed(globalObject, source().provider(), error.line(), error.message());
+diff --git a/Source/WebCore/bindings/js/CommonVM.cpp b/Source/WebCore/bindings/js/CommonVM.cpp
+--- a/Source/WebCore/bindings/js/CommonVM.cpp
++++ b/Source/WebCore/bindings/js/CommonVM.cpp
+@@ -26,10 +26,13 @@
+ #include "config.h"
+ #include "CommonVM.h"
+ 
++#include "DocumentPage.h"
++#include "JSDOMGlobalObject.h"
+ #include "JSDOMWindow.h"
+ #include "LocalDOMWindow.h"
+ #include "LocalFrame.h"
+ #include "OpportunisticTaskScheduler.h"
++#include "ResourceRequest.h"
+ #include "ScriptController.h"
+ #include "WebCoreJSClientData.h"
+ #include <JavaScriptCore/EdenGCActivityCallback.h>
+@@ -38,6 +41,7 @@
+ #include <JavaScriptCore/MachineStackMarker.h>
+ #include <JavaScriptCore/VM.h>
+ #include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/RunLoop.h>
+ #include <wtf/text/AtomString.h>
+ 
+@@ -45,10 +49,49 @@
+ #include "WebCoreThreadInternal.h"
+ #endif
+ 
++namespace JSC {
++JS_EXPORT_PRIVATE void setSiteOfGlobalObject(String (*)(JSGlobalObject*)); // (JavaScriptCore/runtime/CodeCache.cpp; G4 Linux)
++}
++
+ namespace WebCore {
+ 
+ JSC::VM* g_commonVMOrNull;
+ 
++static String siteOfPage(const Document& page)
++{
++    auto host = page.url().host().toString();
++    auto site = ResourceRequest::partitionName(host);
++    if (site.isEmpty())
++        site = host;
++    if (site.isEmpty())
++        return makeString("page "_s, page.identifier().object().toString());
++    return makeString(page.url().protocol(), "://"_s, site);
++}
++
++// The site of the page in the window, for whichever frame a script runs in, as ScriptBytecodeCache.cpp has it for the store on disk. A page without a site is one of its own.
++static String siteOfGlobalObject(JSC::JSGlobalObject* globalObject)
++{
++    if (&globalObject->vm() != g_commonVMOrNull)
++        return { }; // A worker: its machine is its own, and so is its cache.
++    auto* domGlobalObject = JSC::jsDynamicCast<JSDOMGlobalObject*>(globalObject);
++    RefPtr context = domGlobalObject ? domGlobalObject->scriptExecutionContext() : nullptr;
++    RefPtr document = dynamicDowncast<Document>(context.get());
++    // (A frame that has been taken out of its page has no page in the window any more: it shares with nobody.)
++    RefPtr page = document && document->page() ? document->mainFrameDocument() : nullptr;
++    if (!page) {
++        static uint64_t number;
++        return makeString("none "_s, ++number);
++    }
++    // A page's site doesn't change, and some scripts call eval() or new Function() thousands of times.
++    static NeverDestroyed<std::optional<ScriptExecutionContextIdentifier>> lastPage;
++    static NeverDestroyed<String> lastSite;
++    if (lastPage.get() != page->identifier()) {
++        lastSite.get() = siteOfPage(*page);
++        lastPage.get() = page->identifier();
++    }
++    return lastSite.get();
++}
++
+ JSC::VM& commonVMSlow()
+ {
+     ASSERT(isMainThread());
+@@ -73,6 +116,7 @@ JSC::VM& commonVMSlow()
+ #endif
+ 
+     g_commonVMOrNull = &vm;
++    JSC::setSiteOfGlobalObject(siteOfGlobalObject);
+ 
+     vm.heap.acquireAccess(); // At any time, we may do things that affect the GC.
+ 
