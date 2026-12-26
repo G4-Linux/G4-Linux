@@ -13,6 +13,12 @@
 #   Without 3D           the chip's driver for 2D only, no effects (=nogl)
 #   Without effects      the desktop without the compositor's effects (=noeffects)
 #
+# and, on a Mac that starts by itself with Open Firmware's screen (g4-start-graphics: a GeForce 4 MX or
+# Go, or G4 Linux was installed from Safe graphics):
+#
+#   The graphics chip's own driver
+#                        for this start; it stays once somebody has used the desktop with it
+#
 # and on a Mac mini only:
 #
 #   Mac mini: a DVI screen that stays dark
@@ -52,6 +58,21 @@ entry() {   # title, id, more of the kernel's arguments
 }
 
 echo "submenu 'Graphics (if the screen goes wrong)' \$menuentry_id_option 'g4linux-graphics' {"
+start="${G4_START_GRAPHICS:-/usr/libexec/g4linux/g4-start-graphics}" own=
+case " ${GRUB_CMDLINE_LINUX_DEFAULT:-} " in *" g4linux.graphics=safe "*) own="g4linux.graphics=own" ;; esac
+if [ -x "$start" ] && "$start" here; then
+	case " ${GRUB_CMDLINE_LINUX_DEFAULT:-} " in *" nouveau.modeset=1 "*) ;; *) own="nouveau.modeset=1 g4linux.graphics=own" ;; esac
+fi
+if [ -n "$own" ]; then
+	usual=$args args=
+	set -f
+	for w in $usual; do
+		case "$w" in nouveau.modeset=0|radeon.modeset=0|video=aty128fb:off|g4linux.graphics=safe) ;; *) args="$args${args:+ }$w" ;; esac
+	done
+	set +f
+	entry "The graphics chip's own driver, kept once you've used it" own "$own"
+	args=$usual
+fi
 entry "Safe graphics: Open Firmware's screen, no 3D, no effects" safe "nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe"
 entry "Without 3D: the graphics chip for 2D only, no effects" nogl "g4linux.graphics=nogl"
 entry "Without effects" noeffects "g4linux.graphics=noeffects"

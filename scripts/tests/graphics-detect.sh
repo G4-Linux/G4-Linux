@@ -62,6 +62,22 @@ check "pb12-fx5200, no line in the log: the same" "$(gl pb12-fx5200 '')" "DRI3 "
 machine imac15-gf2mx nouveau 0x10de 0x0110;    expect imac15-gf2mx nouveau
 machine imac17-gf4mx nouveau 0x10de 0x0189;    expect imac17-gf4mx nouveau
 machine pb12-gf4-420 nouveau 0x10de 0x0179;    expect pb12-gf4-420 nouveau
+# Apple's GeForce 4 MX and Go that the kernel left to Open Firmware (no driver, Apple's table there): X draws on its
+# screen, without OpenGL, and at once. A PC's card, the 17-inch iMac of 2002, one whose driver was asked for: as before.
+left() {   # NAME DEVICE MODEL WORDS TABLE: X's driver, and whether GLX is off
+	machine "$1" none 0x10de "$2"; local d="$T/$1/sys/bus/pci/devices/0000:00:10.0"
+	mkdir -p "$d/of_node" "$T/$1/dt"; [ -z "$5" ] || : > "$d/of_node/NVDA,BMP"
+	printf '%s\0MacRISC2\0' "$3" > "$T/$1/dt/compatible"; echo "$4" > "$T/$1/cmdline"
+	G4_SYSFS="$T/$1/sys" G4_DT="$T/$1/dt" G4_CMDLINE="$T/$1/cmdline" G4_XORG_DIR="$T/$1/xorg" branding/system/g4-graphics
+	sed -n 's/^\tDriver "\(.*\)"/\1/p; s/^\tOption "GLX" "Disable"/no-GLX/p' "$T/$1/xorg/10-g4-graphics.conf" 2>/dev/null | tr '\n' ' '
+}
+s0=$(date +%s%N)
+check "a GeForce 4 MX left to Open Firmware: fbdev, no OpenGL" "$(left qs-gf4mx 0x0171 PowerMac3,5 quiet yes)" "fbdev no-GLX "
+check "a GeForce 4 420 Go: the same" "$(left pb61 0x0179 PowerBook6,1 quiet yes)" "fbdev no-GLX "
+ms=$(( ($(date +%s%N) - s0) / 1000000 )); [ $ms -lt 2000 ]; check "...without waiting for a driver ($ms ms)" $? 0
+check "...started with its own driver, which didn't come: left to X" "$(left qs-own 0x0171 PowerMac3,5 "quiet nouveau.modeset=1 g4linux.graphics=own" yes)" ""
+check "a PC's GeForce 4 MX: left to X" "$(left qs-pc 0x0171 PowerMac3,5 quiet "")" ""
+check "the 17-inch iMac G4 of 2002: left to X" "$(left imac45 0x0171 PowerMac4,5 quiet yes)" ""
 machine pm-gf3 nouveau 0x10de 0x0202;          expect pm-gf3 nouveau
 machine pm-gf4ti nouveau 0x10de 0x0253;        expect pm-gf4ti nouveau
 machine imac20-fx5200u nouveau 0x10de 0x0322;  expect imac20-fx5200u nouveau
