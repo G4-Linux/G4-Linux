@@ -1,0 +1,90 @@
+From: Carlos Garcia Campos <cgarcia@igalia.com>
+Subject: date-utils: do not consider year 9999 as invalid
+
+Remove a test case from date-test checking that and also rewrite the
+invalid timezone test in cookies-test, that was actually failing
+to build the date because of the year. An invalid timezone doesn't
+make the date to be rejected, the value is just ignored and the date is
+created with the UTC timezone.
+
+(From libsoup's development branch, 15 December 2026, for 3.6.6: only
+the constant in its test is written out here. A cookie that "expires"
+on 31 December 9999, as many servers write for "never", was forgotten
+when the Browser was closed.)
+
+--- a/libsoup/soup-date-utils.c
++++ b/libsoup/soup-date-utils.c
+@@ -172,7 +172,7 @@
+ 	while (*end == ' ' || *end == '-')
+ 		end++;
+ 	*date_string = end;
+-	return *year > 0 && *year < 9999;
++	return *year > 0 && *year <= 9999;
+ }
+ 
+ static inline gboolean
+--- a/tests/cookies-test.c
++++ b/tests/cookies-test.c
+@@ -458,6 +458,16 @@
+ 	g_assert_true (soup_cookie_get_expires (cookie) != NULL);
+ 	g_assert_true (g_date_time_to_unix (soup_cookie_get_expires (cookie)) > time (NULL));
+ 	soup_cookie_free (cookie);
++}
++
++static void
++do_cookies_parsing_max_date (void)
++{
++        SoupCookie *cookie = soup_cookie_parse ("NAME=VALUE; Expires=Fri, 31 Dec 9999 23:59:59 GMT", NULL);
++        g_assert_nonnull (cookie);
++        g_assert_nonnull (soup_cookie_get_expires (cookie));
++        g_assert_cmpint (g_date_time_to_unix (soup_cookie_get_expires (cookie)), ==, G_GINT64_CONSTANT (253402300799));
++        soup_cookie_free (cookie);
+ }
+ 
+ static void
+@@ -473,11 +483,22 @@
+ static void
+ do_cookies_parsing_invalid_timezone (void)
+ {
+-	SoupCookie *cookie = soup_cookie_parse ("NAME=VALUE;expires=Mon, 31 Dec 9999 23:59:59 -1000", NULL);
+-	g_test_bug ("https://gitlab.gnome.org/GNOME/libsoup/-/issues/459");
+-	g_assert_nonnull (cookie);
+-	g_assert_null (soup_cookie_get_expires (cookie));
+-	soup_cookie_free (cookie);
++        SoupCookie *cookie1, *cookie2;
++
++        g_test_bug ("https://gitlab.gnome.org/GNOME/libsoup/-/issues/459");
++
++        cookie1 = soup_cookie_parse ("NAME=VALUE;expires=Mon, 31 Dec 1999 23:59:59 -99999", NULL);
++        g_assert_nonnull (cookie1);
++        cookie2 = soup_cookie_parse ("NAME=VALUE;expires=Mon, 31 Dec 1999 23:59:59", NULL);
++        g_assert_nonnull (cookie2);
++
++        g_assert_nonnull (soup_cookie_get_expires (cookie1));
++        g_assert_nonnull (soup_cookie_get_expires (cookie2));
++
++        g_assert_true (g_date_time_equal (soup_cookie_get_expires (cookie1), soup_cookie_get_expires (cookie2)));
++
++        soup_cookie_free (cookie1);
++        soup_cookie_free (cookie2);
+ }
+ 
+ static void
+@@ -738,6 +759,7 @@
+ 	g_test_add_func ("/cookies/parsing/no-path-null-origin", do_cookies_parsing_nopath_nullorigin);
+ 	g_test_add_func ("/cookies/parsing/max-age-int32-overflow", do_cookies_parsing_max_age_int32_overflow);
+ 	g_test_add_func ("/cookies/parsing/max-age-long-overflow", do_cookies_parsing_max_age_long_overflow);
++	g_test_add_func ("/cookies/parsing/max-date", do_cookies_parsing_max_date);
+ 	g_test_add_func ("/cookies/parsing/int32-overflow", do_cookies_parsing_int32_overflow);
+ 	g_test_add_func ("/cookies/parsing/invalid-timezone", do_cookies_parsing_invalid_timezone);
+ 	g_test_add_func ("/cookies/parsing/equal-nullpath", do_cookies_equal_nullpath);
+--- a/tests/date-test.c
++++ b/tests/date-test.c
+@@ -195,7 +195,6 @@
+ 	{ "Sat, 00-Nov-2004 08:09:07 GMT", NULL },
+ 	{ "Sat, 32-Nov-2004 08:09:07 GMT", NULL },
+ 	{ "Sat, 06-Nov-0 08:09:07 GMT", NULL },
+-	{ "Sat, 06-Nov-9999 08:09:07 GMT", NULL },
+ 	{ "Sat, 06-Nov-2004 0-1:09:07 GMT", NULL },
+ 	{ "(Sat), Nov  6 -1:09:07 2004", NULL },
+ 	{ "Sat, 06-Nov-2004 24:09:07 GMT", NULL },

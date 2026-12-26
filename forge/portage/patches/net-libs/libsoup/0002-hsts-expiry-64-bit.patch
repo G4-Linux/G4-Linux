@@ -1,0 +1,62 @@
+From: Claudio Saavedra <csaavedra@igalia.com>
+Subject: hsts-enforcer-db: Don't truncate expiry dates on platforms with 32-bit long
+
+Expiry dates were converted to gulong before being stored in the
+database and parsed back with strtoul(). Where long is 32 bits, any
+date after 2106, such as the one of a policy with a max-age of 100
+years, was truncated, so the policy came back from the database with
+the wrong expiry date, usually one in the past.
+
+Store and parse the expiry date as a 64-bit value, as returned by
+g_date_time_to_unix().
+
+(From libsoup's development branch, 19 November 2026, for 3.6.6,
+without its test, as Gentoo leaves out the tests for HSTS.)
+
+--- a/libsoup/hsts/soup-hsts-enforcer-db.c
++++ b/libsoup/hsts/soup-hsts-enforcer-db.c
+@@ -127,7 +127,7 @@
+ 
+ #define QUERY_ALL "SELECT id, host, max_age, expiry, include_subdomains FROM soup_hsts_policies;"
+ #define CREATE_TABLE "CREATE TABLE soup_hsts_policies (id INTEGER PRIMARY KEY, host TEXT UNIQUE, max_age INTEGER, expiry INTEGER, include_subdomains INTEGER)"
+-#define QUERY_INSERT "INSERT OR REPLACE INTO soup_hsts_policies VALUES((SELECT id FROM soup_hsts_policies WHERE host=%Q), %Q, %lu, %lu, %u);"
++#define QUERY_INSERT "INSERT OR REPLACE INTO soup_hsts_policies VALUES((SELECT id FROM soup_hsts_policies WHERE host=%Q), %Q, %lu, %lld, %u);"
+ #define QUERY_DELETE "DELETE FROM soup_hsts_policies WHERE host=%Q;"
+ 
+ enum {
+@@ -146,7 +146,7 @@
+ 	SoupHSTSEnforcer *hsts_enforcer = SOUP_HSTS_ENFORCER (data);
+ 
+ 	char *host;
+-	gulong expire_time;
++	gint64 expire_time;
+ 	unsigned long max_age;
+ 	time_t now;
+ 	GDateTime *expires;
+@@ -155,7 +155,7 @@
+ 	now = time (NULL);
+ 
+ 	host = argv[COL_HOST];
+-	expire_time = strtoul (argv[COL_EXPIRY], NULL, 10);
++	expire_time = g_ascii_strtoll (argv[COL_EXPIRY], NULL, 10);
+ 
+ 	if (now >= expire_time)
+ 		return 0;
+@@ -277,14 +277,14 @@
+ 
+ 	/* Insert the new policy or update the existing one. */
+ 	if (new_policy && soup_hsts_policy_get_expires (new_policy)) {
+-		gulong expires;
++		gint64 expires;
+ 
+-		expires = (gulong)g_date_time_to_unix (soup_hsts_policy_get_expires (new_policy));
++		expires = g_date_time_to_unix (soup_hsts_policy_get_expires (new_policy));
+ 		query = sqlite3_mprintf (QUERY_INSERT,
+ 					 soup_hsts_policy_get_domain (new_policy),
+ 					 soup_hsts_policy_get_domain (new_policy),
+ 					 soup_hsts_policy_get_max_age (new_policy),
+-					 expires,
++					 (long long)expires,
+ 					 soup_hsts_policy_includes_subdomains (new_policy));
+ 		g_assert (query);
+ 		exec_query_with_try_create_table (priv->db, query, NULL, NULL);
