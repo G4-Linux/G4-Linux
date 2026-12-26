@@ -15,12 +15,14 @@
 #                            Mac's only disk, after two Mac OS X volumes and free space: what
 #                            --probe says, erasing refused, then the whole install in the free
 #                            space; every other partition must stay as it was, and G4 Linux
-#                            start from the new one (about 2 hours)
+#                            start from the new one. Then the copy is started once more, by the
+#                            firmware's path to its blessed folder, to the desktop (about 3 hours)
 #   emu-install.sh hfs       what the G4's kernel shows of classic Mac files on HFS and HFS+
 #                            (HFSPLUS_IMAGE: an HFS+ volume with "plain", "typed", "forked" and
 #                            "both"; FILES_PPC: a g4-files for the G4, to move them with)
 #
 #   ISO=out/g4linux.iso  KERNEL=  INITRD=   the disc, and the kernel and initramfs made with it
+#   START=20             minutes the installed system has to start (more in a busy VM)
 #   --dry                make everything and say what would run, but start no emulator
 #
 # Runs in the forge VM, one emulated Mac at a time:  bin/forge run scripts/tests/emu-install.sh probe
@@ -36,6 +38,17 @@ KERNEL="${KERNEL:-$ROOT/out/kernel/current/vmlinux}" INITRD="${INITRD:-$WORK/liv
 for f in "$ISO" "$KERNEL" "$INITRD"; do [ -s "$f" ] || { echo "no $f" >&2; exit 2; }; done
 [ "$(awk '/MemAvailable/ { print int($2 / 1048576) }' /proc/meminfo)" -ge 6 ] || { echo "under 6 GB of memory free: not now" >&2; exit 2; }
 [ "$(df -PBG "$WORK" | awk 'NR == 2 { print int($4) }')" -ge $((whole ? 10 : 6)) ] || { echo "not enough room in $WORK" >&2; exit 2; }
+# Which disc it is, how it's packed, and whether that kernel can read it: said first, not found out hours later.
+if [ "$(sha256sum < "$ISO" | cut -d' ' -f1)" = "$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' "$ROOT/site/tasman/img/disc.json")" ]; then echo "== the published disc: $ISO"
+else echo "== THIS IS NOT THE PUBLISHED DISC: $ISO"; fi
+at=$(xorriso -indev "$ISO" -find /g4linux/root.sfs -exec report_lba -- 2>/dev/null | awk -F, '/^File data lba/ { print $2 + 0; exit }')
+packed=$(od -An -t u2 --endian=little -j $((${at:-0} * 2048 + 20)) -N 2 "$ISO" | tr -d ' ')   # (the squashfs's own number for it)
+release=$(strings -n 20 "$KERNEL" | sed -n 's/^Linux version \([^ ]*\) .*/\1/p' | head -n 1)
+case "$packed" in 4) packed=xz ;; 6) packed=zstd ;; *) packed="unknown ($packed)" ;; esac
+echo "== its system is packed with $packed; the kernel is ${release:-unknown}"
+# (Kernels before r7 can't read every block of a disc packed with zstd: patch 0064.)
+[ "$packed" != zstd ] || [ "$(printf '%s\n' 7.3.9-g4linux-r7 "${release:-0}" | sort -V | head -n 1)" = 7.3.9-g4linux-r7 ] ||
+	{ echo "that kernel can't read all of a disc packed with zstd: it takes 7.3.9-g4linux-r7 or later" >&2; exit 2; }
 T=$(mktemp -d "$WORK/emu-install.XXXXXX") || exit 1
 SERIAL="$ROOT/out/logs/emu-install-$mode.log"; mkdir -p "$ROOT/out/logs"; : > "$SERIAL"
 QPID=""
@@ -60,7 +73,7 @@ install -m 755 "$ROOT/scripts/tests/emu-install/"*.sh "$P/payload/emu/"
 printf '[ "$(tty)" = /dev/tty1 ] && { bash /emu/%s.sh > /dev/ttyS0 2>&1; sync; poweroff -f; }\n' "$mode" > "$P/payload/usr/share/g4linux/live/root_profile"
 (cd "$P" && find . | sort | cpio -o -H newc --quiet --owner 0:0) | xz --check=crc32 > "$T/over.xz" || exit 1
 # (the kernel wants each archive to begin on four bytes)
-cp "$INITRD" "$T/initrd"; truncate -s %4 "$T/initrd"; cat "$T/over.xz" >> "$T/initrd"
+cat "$INITRD" > "$T/initrd"; truncate -s %4 "$T/initrd"; cat "$T/over.xz" >> "$T/initrd"
 
 # ---- The disks: the first blank, the second somebody's ----
 truncate -s "$([ "$mode" = install ] && echo 10G || echo 9G)" "$T/first.img"; truncate -s 9G "$T/second.img"
@@ -105,10 +118,16 @@ if [ "$mode" = probe ]; then
 	[ "$(tr -d '\0' < "$T/first.img" | head -c 1 | wc -c)" = 0 ] && pass "nothing was written to the first" || fail "the first disk was written to"
 elif [ "$whole" = 1 ] && [ "$bad" = 0 ]; then
 	"$ROOT/scripts/tests/check-bootstrap.sh" "$T/first.img" && pass "its boot partition is as a Mac's firmware needs it" || fail "its boot partition"
-	"$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$T/first.img" --minutes 20 > "$ROOT/out/logs/emu-install-start.log" 2>&1
+	"$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$T/first.img" --minutes "${START:-20}" > "$ROOT/out/logs/emu-install-start.log" 2>&1
 	grep -q '^== PASS\|^== TIMEOUT' "$ROOT/out/logs/emu-install-start.log" &&
 		[ "$(identify -format %wx%h "$(ls "$ROOT"/out/screens/cd-*.png | tail -n 1)" 2>/dev/null)" = 1280x800 ] &&
 		pass "it starts by itself, to the login window (look at out/screens)" || fail "starting it: see out/logs/emu-install-start.log"
+fi
+if [ "$mode" = here ] && [ "$bad" = 0 ]; then
+	"$ROOT/scripts/qemu-cd.sh" --check --boot-path 'hd:7,\\:tbxi' --disk "$T/first.img" --until-desktop --minutes $((${START:-20} * 3)) > "$ROOT/out/logs/emu-install-copy.log" 2>&1
+	grep -q '^== DESKTOP UP' "$ROOT/out/logs/emu-install-copy.log" && pass "the disc's copy still starts, to its desktop" || fail "starting the disc's copy: see out/logs/emu-install-copy.log"
+	[ "$(python3 "$ROOT/scripts/tests/emu-install/disk.py" sums "$T/first.img" 3 5 7)" = "$kept" ] &&
+		pass "after both starts too: the volumes and the copy are as they were" || fail "a start changed a partition that was there"
 fi
 [ "$bad" = 0 ] && { rm -r "${T:?}"; echo "== $mode passed"; exit 0; }
 echo "== $mode: $bad failed (kept: $T)"; exit 1

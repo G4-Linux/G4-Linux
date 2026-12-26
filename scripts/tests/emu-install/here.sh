@@ -17,7 +17,7 @@ was=$(s)
 answers "$A" "erase $A $(id_of "$A")" | g4-install --answers > /tmp/o 2>&1
 grep -q "^ERROR G4 Linux was started from this disk, so it can't be erased" /tmp/o && [ "$(s)" = "$was" ] && pass "erasing it is refused, and its map is as it was" || fail "erasing: $(tail -n 1 /tmp/o)"
 answers "$A" "free $A $(id_of "$A")" | sed 's/^LAYOUT=.*/LAYOUT=free/' | g4-install --answers 2>&1 | tee /tmp/o | sed -u 's/^/SHOW /'
-tail -n 1 /tmp/o | grep -q '^DONE' && pass "installed in the free space" || { fail "it didn't finish: $(tail -n 1 /tmp/o)"; tail -n 30 /var/log/g4-install.log | sed 's/^/SHOW log: /'; }
+tail -n 1 /tmp/o | grep -q '^DONE' && pass "installed in the free space" || { fail "it didn't finish: $(tail -n 1 /tmp/o)"; tail -n 60 /var/log/g4-install.log | sed 's/^/SHOW log: /'; }
 parted -s "$A" unit s print | sed 's/^/SHOW /'
 grep -E 'boot: |boot-device: |the firmware|Mac OS on this disk|closed: ' /var/log/g4-install.log | sed 's/^/SHOW log: /'
 diff <(LC_ALL=C parted -sm "$A" unit s print | awk -F: '$1 ~ /^[0-9]+$/ { print $1, $2 + 0, $4 + 0 }' | sort -n) \
