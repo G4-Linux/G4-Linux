@@ -21,6 +21,9 @@
 #include <libsoup/soup.h>
 #include <string.h>
 #include "reader.h"
+#include "standstill.h"
+#define G4_PAGES_FOUND(pid) page_found(pid)
+static void page_found(int pid);
 #include "g4pages.h"
 #include <glib/gstdio.h>
 #include <glib-unix.h>
@@ -75,6 +78,105 @@ static WebKitWebView *current_view(Browser *b)
 }
 
 #include "tabsleep.h"
+
+/* ---- Which process a tab has ----
+ *
+ * WebKit doesn't tell. But it numbers them as it starts them, and the number is the first word after the program's
+ * name: so the first tab whose process isn't known has the lowest number that isn't given away. They're only matched
+ * when there are as many of the one as of the other. It's for one thing alone: the page somebody writes in is to be
+ * the last that's ended for want of memory (standstill.h). A tab whose process stays unknown is ended like any other. */
+static GPtrArray *starting;     /* the tabs, in the order their processes were started; NULL: some other's */
+static GArray *found;           /* struct { pid, number } of those no tab has yet */
+static GHashTable *seen_pages;  /* pid: number */
+typedef struct { int pid, number; } Found;
+
+static void written_in(WebKitWebView *v, gboolean yes)
+{
+	Rest *r = rest_of(v);
+	r->written = yes;
+	if (yes && r->pid)
+		standstill_written(r->pid);
+	else if (!yes && r->pid && atomic_load(&standstill.written) == r->pid)
+		standstill_written(0);
+}
+
+static gboolean page_started(gpointer unused)
+{
+	(void)unused;
+	static double last;
+	WebKitWebView *one = NULL;
+	int n = 0;
+	if (tabs_now() - last > 90) {   /* (one that ended before it was seen would keep the two apart for ever) */
+		g_ptr_array_set_size(starting, 0);
+		g_array_set_size(found, 0);
+	}
+	last = tabs_now();
+	for (GList *l = views; l; l = l->next) {
+		Rest *r = rest_of(l->data);
+		if (!r->started && !r->shared && webkit_web_view_is_loading(l->data)) {
+			r->started = TRUE;
+			one = l->data;
+			n++;
+		}
+	}
+	g_ptr_array_add(starting, n == 1 ? one : NULL);
+	return G_SOURCE_REMOVE;
+}
+
+/* (WebKit says it before it starts one, and the tab begins to load right after it) */
+static void on_page_starts(WebKitWebContext *c, gpointer unused)
+{
+	(void)c; (void)unused;
+	g_idle_add_full(G_PRIORITY_HIGH, page_started, NULL, NULL);
+}
+
+static gint by_number(gconstpointer a, gconstpointer b) { return ((const Found *)a)->number - ((const Found *)b)->number; }
+
+static void page_found(int pid)
+{
+	standstill_page(pid);
+	g_autofree char *path = g_strdup_printf("/proc/%d/cmdline", pid), *s = NULL;
+	gsize len = 0;
+	if (!starting || !g_file_get_contents(path, &s, &len, NULL) || strlen(s) + 1 >= len)
+		return;
+	Found f = { pid, atoi(s + strlen(s) + 1) };
+	if (!f.number || GPOINTER_TO_INT(g_hash_table_lookup(seen_pages, GINT_TO_POINTER(pid))) == f.number)
+		return;
+	g_hash_table_insert(seen_pages, GINT_TO_POINTER(pid), GINT_TO_POINTER(f.number));
+	g_array_append_val(found, f);
+	if (found->len != starting->len)
+		return;
+	g_array_sort(found, by_number);
+	for (guint i = 0; i < found->len; i++) {
+		WebKitWebView *v = g_ptr_array_index(starting, i);
+		if (!v)
+			continue;
+		rest_of(v)->pid = g_array_index(found, Found, i).pid;
+		g_debug("process %d: %s", rest_of(v)->pid, webkit_web_view_get_uri(v));
+		if (rest_of(v)->written)
+			standstill_written(rest_of(v)->pid);
+	}
+	g_array_set_size(found, 0);
+	g_ptr_array_set_size(starting, 0);
+}
+
+/* The tab's process has ended (gone FALSE), or the tab is gone. */
+static void page_ended(gpointer v, Rest *r, gboolean gone)
+{
+	guint i;
+	if (g_ptr_array_find(starting, v, &i)) {
+		if (gone)
+			g_ptr_array_index(starting, i) = NULL;
+		else
+			g_ptr_array_remove_index(starting, i);
+	}
+	if (r) {
+		if (r->pid && atomic_load(&standstill.written) == r->pid)
+			standstill_written(0);
+		r->started = r->written = FALSE;
+		r->pid = 0;
+	}
+}
 
 /* ---- What the person typed: an address, or a search ---- */
 
@@ -849,6 +951,8 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
 	if (ev == WEBKIT_LOAD_STARTED)
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
+	if (ev == WEBKIT_LOAD_COMMITTED)
+		written_in(v, FALSE);
 	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
 		webkit_web_view_get_main_resource(v) : NULL;
 	if (page && ev == WEBKIT_LOAD_COMMITTED)
@@ -986,10 +1090,11 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
+	page_ended(v, rest_of(v), FALSE);
 	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
 		return;
-	/* (the kernel ends the largest page when all the memory is used, and WebKit calls that a crash) */
-	gboolean memory = g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
+	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
+	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
 		empty_script_cache();
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
@@ -1100,6 +1205,7 @@ static void on_view_gone(gpointer data, GObject *gone)
 {
 	(void)data;
 	views = g_list_remove(views, gone);
+	page_ended(gone, NULL, TRUE);
 	tab_gone(gone);
 }
 
@@ -1119,10 +1225,12 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 					     "website-policies", policies, NULL));
 	views = g_list_prepend(views, v);
 	g_object_weak_ref(G_OBJECT(v), on_view_gone, NULL);
-	g_object_set_data(G_OBJECT(v), "browser", b);
-	if (related)
+	if (related) {
 		rest_of(v)->shared = rest_of(related)->shared = TRUE;
+		rest_of(v)->pid = rest_of(related)->pid;
+	}
 	set_blocking(v, TRUE);
+	g_object_set_data(G_OBJECT(v), "browser", b);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
 	GtkWidget *label = gtk_label_new("New tab");
@@ -1618,6 +1726,9 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		}
 		}
 	}
+	if (v && !(mods & GDK_MOD1_MASK) && (!cmd || gdk_keyval_to_lower(ev->keyval) == GDK_KEY_v) &&
+	    gdk_keyval_to_unicode(ev->keyval) > ' ' && gtk_window_get_focus(GTK_WINDOW(b->window)) == GTK_WIDGET(v))
+		written_in(v, TRUE);
 	if (mods == GDK_MOD1_MASK && v) {
 		if (ev->keyval == GDK_KEY_Left) { webkit_web_view_go_back(v); return TRUE; }
 		if (ev->keyval == GDK_KEY_Right) { webkit_web_view_go_forward(v); return TRUE; }
@@ -1878,6 +1989,13 @@ static WebKitSettings *copy_settings(WebKitSettings *from)
 	return to;
 }
 
+static gboolean on_standstill_asks(int fd, GIOCondition c, gpointer unused)
+{
+	(void)fd; (void)c; (void)unused;
+	standstill_answer();
+	return G_SOURCE_CONTINUE;
+}
+
 static void setup(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
@@ -1935,6 +2053,13 @@ static void setup(GApplication *app, gpointer data)
 		g_warning("no sandbox here: pages run with the browser's own permissions");
 	}
 	g4_pages_go_first(context);
+	starting = g_ptr_array_new();
+	found = g_array_new(FALSE, FALSE, sizeof(Found));
+	seen_pages = g_hash_table_new(NULL, NULL);
+	g_signal_connect(context, "initialize-web-extensions", G_CALLBACK(on_page_starts), NULL);
+	standstill_start();
+	if (standstill.ask > 0)
+		g_unix_fd_add(standstill.ask, G_IO_IN, on_standstill_asks, NULL);
 	tabs_may_sleep = sleep_wanted();
 	tabs_start();
 	g_signal_connect(context, "download-started", G_CALLBACK(on_download_started), NULL);

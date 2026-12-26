@@ -24,6 +24,11 @@
  * has nearly all of it for itself still goes before a page. */
 #define G4_PAGES_FIRST 900
 
+/* A program may want to know each page's process: it defines this before. */
+#ifndef G4_PAGES_FOUND
+#define G4_PAGES_FOUND(pid) ((void)0)
+#endif
+
 static guint64 g4_pages_kills;
 static int g4_pages_looks, g4_pages_missing;
 
@@ -73,6 +78,7 @@ static inline int g4_pages_mark(void)
 			up = g4_pages_parent(up, other);
 		if (up != (int)getpid())
 			continue;
+		G4_PAGES_FOUND(pid);
 		snprintf(path, sizeof path, "/proc/%d/oom_score_adj", pid);
 		FILE *f = fopen(path, "r+e");
 		if (!f)

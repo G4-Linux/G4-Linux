@@ -53,6 +53,8 @@ typedef struct {
 	double further;        /* when it got further with loading */
 	char *sent;            /* the address a form was sent to */
 	gboolean answer;       /* this page is what came back */
+	int pid;               /* its process, once it's known (g4-browser.c says how) */
+	gboolean started, written;   /* it has one; somebody has typed into this page */
 	gboolean ours, ours_next;   /* the Browser's own words are shown: that a page didn't come, or needed too much memory */
 	char *at;              /* its place, as JavaScript: "x, y" */
 	gboolean put_back;     /* woken: to its place, once it has loaded */
