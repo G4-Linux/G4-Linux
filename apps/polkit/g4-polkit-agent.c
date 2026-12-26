@@ -194,6 +194,15 @@ static char *name_for(const char *path, gboolean program)
 	return name ? g_strdup(name) : program ? NULL : desktop_name(base);
 }
 
+/* polkit's own words, for under the heading. For what pkexec runs they're "Authentication is needed to run `/usr/bin/g4-update --yes' as the super
+ * user": NULL where the heading names that program already. */
+static char *words_for(const char *action, PolkitDetails *details, const char *message)
+{
+	g_autofree char *run = !g_strcmp0(action, "org.freedesktop.policykit.exec") ? pkexec_program(details, message) : NULL;
+	g_autofree char *base = run ? g_path_get_basename(run) : NULL;
+	return base && trusted(run) && known(base, TRUE) ? NULL : g_strdup(message);
+}
+
 /* The name the heading uses: a program G4 Linux knows; else the program that asked
  * (past any shell it ran through); else what pkexec is to run; else "A program". */
 static char *who_asks(const char *action, PolkitDetails *details, const char *message)
@@ -589,7 +598,7 @@ static void initiate(PolkitAgentListener *l, const gchar *action_id, const gchar
 	r->task = task;
 	r->people = people;
 	r->cookie = g_strdup(cookie);
-	r->message = g_strdup(message);
+	r->message = words_for(action_id, details, message);
 	r->icon = g_strdup(icon_name);
 	r->program = who_asks(action_id, details, message);
 	r->to = r->from = -1;

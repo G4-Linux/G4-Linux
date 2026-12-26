@@ -226,6 +226,7 @@ static void show_window(void)
 {
 	if (D.win || !D.people->len)
 		return;
+	gdk_set_program_class(D.program && *D.program ? D.program : "Password");      /* (the menu bar has this window's program by its class) */
 	GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	D.win = w;
 	gtk_window_set_title(GTK_WINDOW(w), D.program ? D.program : "Password");
