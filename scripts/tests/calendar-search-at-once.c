@@ -127,6 +127,12 @@ static gboolean on_offer(const char *action)
 	return g_action_group_get_action_enabled(G_ACTION_GROUP(cal_app), action);
 }
 
+static gboolean gone(const char *uid, const char *title)
+{
+	Event *e = event_find_uid(uid);
+	return title ? e && !g_strcmp0(e->summary, title) : !e;
+}
+
 /* The next question: what it says, then how it's answered, after it has stood there for a while. */
 static struct { char *says; int answer; void (*meanwhile)(void); gint64 since; } q;
 static gboolean look(gpointer u)
@@ -156,6 +162,29 @@ static void answer(int with, void (*meanwhile)(void))
 	memset(&q, 0, sizeof q);
 	q.answer = with, q.meanwhile = meanwhile;
 	g_timeout_add(20, look, NULL);
+}
+
+/* A sync writes the event with another TITLE, or takes it away (NULL); Calendar sees that a moment later. */
+static void from_elsewhere(const char *uid, const char *title)
+{
+	g_autofree char *f = g_strdup_printf("%s/%s.ics", folder, uid), *text = NULL;
+	if (!title) {
+		g_remove(f);
+	} else if (g_file_get_contents(f, &text, NULL, NULL)) {
+		char *p = strstr(text, "SUMMARY:");
+		g_autofree char *new = g_strdup_printf("%.*sSUMMARY:%s%s", (int)(p - text), text, title, p + strcspn(p, "\r\n"));
+		g_file_set_contents(f, new, -1, NULL);
+	}
+	for (int i = 0; i < 80 && !gone(uid, title); i++)
+		wait_ms(50);
+	check(gone(uid, title), "Calendar", "hasn't seen the change");
+	wait_ms(100);
+}
+static void foxtrot_goes(void) { from_elsewhere("e5", NULL); }
+static void told(const char *words)
+{
+	const char *t = gtk_label_get_text(GTK_LABEL(status_label));
+	check(strstr(t, words) != NULL, "said is", t);
 }
 static void others_are_found(void) { gtk_entry_set_text(GTK_ENTRY(search), "charlie"); }
 
@@ -279,6 +308,58 @@ static gboolean run(gpointer u)
 		key(GDK_KEY_Delete, 0);
 		wait_ms(400);
 		kept(ALL), check(!file_has("e5", "EXDATE"), "after Cancel, Foxtrot quay", "lacks a day");
+	}
+	CASE("Edit one that a sync has just changed") {
+		search_for("wharf");
+		wait_ms(600);
+		light("Delta wharf");
+		from_elsewhere("e4", "Delta wharf later");
+		key(GDK_KEY_e, GDK_CONTROL_MASK);
+		told("just been changed");
+		wait_ms(600);
+		check(!editor_is_open() && found_shown(), "what's found", "isn't shown any more");
+		light("Delta wharf later");             /* (it's listed as it is now) */
+		key(GDK_KEY_e, GDK_CONTROL_MASK), letters("abcd");
+		wait_ms(500);
+		key(GDK_KEY_Return, 0);
+		wait_ms(500);
+		kept("Alpha, Bravo wharf, Charlie, Delta wharf laterabcd, Foxtrot quay");
+	}
+	CASE("Delete one that a sync has just changed") {
+		search_for("wharf");
+		wait_ms(600);
+		light("Delta wharf");
+		from_elsewhere("e4", "Delta wharf later");
+		key(GDK_KEY_Delete, 0);
+		told("just been changed");
+		wait_ms(600);
+		kept("Alpha, Bravo wharf, Charlie, Delta wharf later, Foxtrot quay");
+		light("Delta wharf later");
+		a_delete(NULL, NULL, NULL);
+		wait_ms(400);
+		kept("Alpha, Bravo wharf, Charlie, Foxtrot quay");
+	}
+	CASE("Delete one that a sync has just deleted") {
+		search_for("wharf");
+		wait_ms(600);
+		light("Delta wharf");
+		from_elsewhere("e4", NULL);
+		a_delete(NULL, NULL, NULL);
+		told("just been deleted");
+		wait_ms(600);
+		kept("Alpha, Bravo wharf, Charlie, Foxtrot quay");
+		check(found_shown() && !gtk_list_box_get_row_at_index(GTK_LIST_BOX(results_list), 1), "still among what's found is", "the one that's gone");
+	}
+	CASE("Delete one that repeats, gone while it's asked about") {
+		search_for("quay");
+		wait_ms(600);
+		light("Foxtrot quay");
+		answer(1, foxtrot_goes);
+		a_delete(NULL, NULL, NULL);
+		wait_ms(600);
+		kept("Alpha, Bravo wharf, Charlie, Delta wharf");
+		GtkListBoxRow *r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(results_list), 0);
+		check(found_shown() && r && !g_object_get_data(G_OBJECT(r), "occ"), "said is to be that nothing's found; still there is", "the one that's gone");
 	}
 	CASE("Backspace in the search field") {
 		search_for("wharf");

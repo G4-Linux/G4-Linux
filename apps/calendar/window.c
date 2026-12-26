@@ -921,11 +921,16 @@ static void search_now(void)
 	run_search(NULL);
 }
 
+static Occ *highlighted(void)           /* among what was found; its event may have gone since */
+{
+	GtkListBoxRow *row = finds() ? gtk_list_box_get_selected_row(GTK_LIST_BOX(results_list)) : NULL;
+	return row ? g_object_get_data(G_OBJECT(row), "occ") : NULL;
+}
+
 /* The event that something's to be done to: FALSE if there's none in sight that's selected or highlighted. */
 static gboolean chosen(Occ *o)
 {
-	GtkListBoxRow *row = finds() ? gtk_list_box_get_selected_row(GTK_LIST_BOX(results_list)) : NULL;
-	Occ *found = row ? g_object_get_data(G_OBJECT(row), "occ") : NULL;
+	Occ *found = highlighted();
 	*o = !finds() ? selected : found ? *found : (Occ){0};
 	return o->ev != NULL;
 }
@@ -933,14 +938,24 @@ static gboolean chosen(Occ *o)
 static gboolean meant(Occ *o)
 {
 	search_now();
+	Occ *found = highlighted();
+	if (found && occ_gone(found)) {
+		search_later();         /* (what there is now) */
+		return FALSE;
+	}
 	return chosen(o);
 }
 
 static void delete_meant(void)
 {
-	Occ o;
-	if (!meant(&o) || !delete_occ(GTK_WINDOW(main_window), &o))
+	Occ o, *found;
+	if (!meant(&o))
 		return;
+	if (!delete_occ(GTK_WINDOW(main_window), &o)) {
+		if ((found = highlighted()) && !found->ev)
+			search_later(); /* (it went while it was asked about) */
+		return;
+	}
 	window_select(NULL);
 	if (finds())
 		run_search(NULL);
@@ -1170,7 +1185,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 	if (typing)
 		return FALSE;
 	Occ o;
-	if ((k == GDK_KEY_Delete || k == GDK_KEY_BackSpace) && chosen(&o)) {
+	if ((k == GDK_KEY_Delete || k == GDK_KEY_BackSpace) && (chosen(&o) || highlighted())) {
 		delete_meant();
 		return TRUE;
 	}
