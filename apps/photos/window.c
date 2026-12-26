@@ -581,16 +581,20 @@ static void on_back(GtkButton *b, gpointer u)
 	window_back_to_grid();
 }
 
-/* What the buttons act on: the photo shown, or the chosen ones. */
+/* What the buttons act on: the photo shown, or the chosen ones. Each is held: while something is asked about them
+ * the library may be read again (new pictures came in), and the photos it had go, but for those held. */
 static GPtrArray *targets(void)
 {
+	GPtrArray *a = borrow();
 	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer")) {
-		GPtrArray *a = g_ptr_array_new();
 		if (viewer_photo())
-			g_ptr_array_add(a, viewer_photo());
+			hold(a, viewer_photo());
 		return a;
 	}
-	return grid_selection(grid);
+	g_autoptr(GPtrArray) chosen = grid_selection(grid);
+	for (guint i = 0; i < chosen->len; i++)
+		hold(a, chosen->pdata[i]);
+	return a;
 }
 
 void window_set_viewer_buttons(void)
@@ -965,11 +969,10 @@ static char *ask_name(const char *title, const char *now)
 	return r;
 }
 
-static void add_to_album(gint64 id)
+static void add_to_album(gint64 id, GPtrArray *t)
 {
 	if (!id)
 		return;          /* (the album couldn't be made: said already) */
-	g_autoptr(GPtrArray) t = targets();
 	for (guint i = 0; i < t->len; i++)
 		db_album_add(id, ((Photo *)t->pdata[i])->id);
 	rebuild_sidebar();
@@ -980,17 +983,19 @@ static void add_to_album(gint64 id)
 static void on_add_album(GtkMenuItem *m, gpointer u)
 {
 	(void)m;
-	add_to_album(*(gint64 *)u);
+	g_autoptr(GPtrArray) t = targets();
+	add_to_album(*(gint64 *)u, t);
 }
 
 static void new_album(gboolean with_chosen)
 {
+	g_autoptr(GPtrArray) t = targets();   /* (those chosen now, not once it has its name) */
 	g_autofree char *name = ask_name(_("New Album"), _("Untitled Album"));
 	if (!name)
 		return;
 	gint64 id = db_album_new(name);
 	if (with_chosen)
-		add_to_album(id);
+		add_to_album(id, t);
 	rebuild_sidebar();
 }
 
@@ -1187,10 +1192,11 @@ static void on_link(Grid *g, int which)
 {
 	(void)g;
 	if (source == S_DELETED) {
+		g_autoptr(GPtrArray) these = g_ptr_array_ref(shown);   /* (held: what's shown may be another list by the answer) */
 		if (which == 0)
-			recover(shown);
+			recover(these);
 		else
-			delete_for_good(shown);
+			delete_for_good(these);
 		return;
 	}
 	slideshow_start(shown, 0);
@@ -1813,6 +1819,14 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer u)
 	return FALSE;
 }
 
+static void on_destroy(GtkWidget *w, gpointer u)
+{
+	(void)w; (void)u;
+	if (search_source)
+		g_source_remove(search_source);
+	search_source = 0;
+}
+
 static time_t last_look;
 
 static gboolean on_focus(GtkWidget *w, GdkEventFocus *e, gpointer u)
@@ -1887,6 +1901,7 @@ void window_new(void)
 	gtk_style_context_add_class(gtk_widget_get_style_context(main_window), "g4photos");
 	g_signal_connect(main_window, "key-press-event", G_CALLBACK(on_key), NULL);
 	g_signal_connect(main_window, "delete-event", G_CALLBACK(on_delete), NULL);
+	g_signal_connect(main_window, "destroy", G_CALLBACK(on_destroy), NULL);
 	g_signal_connect(main_window, "style-updated", G_CALLBACK(on_style), NULL);
 	g_signal_connect(main_window, "focus-in-event", G_CALLBACK(on_focus), NULL);
 
