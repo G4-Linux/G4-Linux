@@ -1440,6 +1440,14 @@ static void lp_shape(void)
 	cairo_region_destroy(reg);
 }
 
+/* The Dock has another shape, and the cut follows it: opened by a click in the Dock, the icons are still large under the
+ * pointer, and small a moment later (the windows behind showed where they had been); a program may come or go as well. */
+static void launchpad_dock_changed(void)
+{
+	if (lp.win && !lp.closing && gtk_widget_get_realized(lp.win))
+		lp_shape();
+}
+
 /* The search field: a small rounded one of frosted glass, white text. */
 static const char *LP_CSS =
 	".g4-lp entry { background: rgba(255,255,255,.20); border: 1px solid rgba(255,255,255,.28); border-radius: 6px;"
