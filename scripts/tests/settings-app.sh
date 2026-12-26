@@ -44,7 +44,7 @@ build)
 	echo "make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"
 	grep -E 'warning|error' build.log | head -20
 	# The drift saver, from the lock screen's source.
-	mkdir -p $T/lock && cp -a $REPO/apps/lock/. $T/lock/ && (cd $T/lock && make -s savers/drift CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
+	rm -rf "${T:?}/lock"; mkdir -p $T/lock && cp -a $REPO/apps/lock/. $T/lock/ && (cd $T/lock && make -s savers/drift CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	# G4 Linux's window manager, so focus and dialogs behave as on the desktop.
 	mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
 	ls -la $B/g4-settings $B/g4-settingsd $B/g4-settings-helper $B/g4-settings-helper-test $T/lock/savers/drift $T/wm/g4-wm | awk '{print $5, $9}' ;;
