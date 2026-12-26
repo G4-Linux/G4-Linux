@@ -860,4 +860,5 @@ void editor_open(GtkWidget *relative, const GdkRectangle *at, Occ *o, gboolean i
 		gtk_editable_select_region(GTK_EDITABLE(e->title), 0, -1);
 	else
 		gtk_editable_set_position(GTK_EDITABLE(e->title), -1);
+	window_keys_waited();
 }

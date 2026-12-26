@@ -290,6 +290,7 @@ void window_new_event(void);
 void window_reload_calendars(void);
 void window_reload_all(void);           /* read everything again (the time zone changed) */
 void window_show_event(const char *uid, gint64 when);
+void window_keys_waited(void);          /* the popover's there: what was typed before that is for it */
 gboolean is_dark(void);
 /* Colours for drawing, for light and dark. */
 typedef struct {

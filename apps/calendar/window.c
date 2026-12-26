@@ -136,11 +136,41 @@ static void show_view(void)
 	update_title();
 }
 
+/* The search. Its field tells of what was typed a moment after the last letter, and only a moment later it's searched for. What's found hides the
+ * day, week or month; but the event selected there was still the one that Delete and Edit Event acted on. So whatever is done to an event asks
+ * meant() which: what was typed last is searched for first, and while what's found is shown it's the one highlighted there, or none. */
+static char *listed;                    /* the words that were searched for last */
+
+static gboolean finds(void)             /* what was found is shown */
+{
+	return gtk_stack_get_visible_child(GTK_STACK(stack)) == results;
+}
+
+static gboolean search_waits(void)
+{
+	return strcmp(listed ? listed : "", gtk_entry_get_text(GTK_ENTRY(search)));
+}
+
+static void search_later_stop(void)
+{
+	if (search_id)
+		g_source_remove(search_id);
+	search_id = 0;
+}
+
+/* The search is over: the day, week or month is shown next. */
+static void search_end(void)
+{
+	g_clear_pointer(&listed, g_free);
+	gtk_entry_set_text(GTK_ENTRY(search), "");
+	search_later_stop();
+}
+
 void window_refresh(void)
 {
 	if (!main_window)
 		return;
-	if (gtk_stack_get_visible_child(GTK_STACK(stack)) != results)
+	if (!finds())
 		show_view();
 	gtk_widget_queue_draw(mini);
 }
@@ -156,8 +186,8 @@ void window_go(gint64 day, ViewKind v)
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(view_btn[v]), TRUE);
 		setting_view = FALSE;
 	}
-	if (gtk_stack_get_visible_child(GTK_STACK(stack)) == results)
-		gtk_entry_set_text(GTK_ENTRY(search), "");
+	if (finds())
+		search_end();
 	show_view();
 	if (v == VIEW_DAY || v == VIEW_WEEK)
 		grid_scroll_to_hour(grid, -1);
@@ -721,12 +751,22 @@ static gint by_start(gconstpointer a, gconstpointer b)
 	return x->start < y->start ? -1 : x->start > y->start;
 }
 
-static void on_search(GtkSearchEntry *e, gpointer u);
+static void search_later(void);
 
 static void found_free(gpointer o)
 {
 	occ_let_go(o);
 	g_free(o);
+}
+
+/* The day of one that was found, with it selected. */
+static void show_found(Occ copy)
+{
+	search_end();
+	window_go(day_floor(copy.start), VIEW_DAY);
+	window_select(&copy);
+	if (!copy.allday)
+		grid_scroll_to_hour(grid, minute_of_day(copy.start) / 60.0 - 1);
 }
 
 static void on_result(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
@@ -736,15 +776,17 @@ static void on_result(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
 		return;
 	Occ *o = g_object_get_data(G_OBJECT(row), "occ");
 	if (occ_gone(o)) {
-		on_search(NULL, NULL);          /* (what there is now) */
+		search_later();         /* (what there is now) */
 		return;
 	}
-	Occ copy = *o;
-	gtk_entry_set_text(GTK_ENTRY(search), "");
-	window_go(day_floor(copy.start), VIEW_DAY);
-	window_select(&copy);
-	if (!copy.allday)
-		grid_scroll_to_hour(grid, minute_of_day(copy.start) / 60.0 - 1);
+	show_found(*o);
+}
+
+static void on_highlight(GtkListBox *lb, GtkListBoxRow *row, gpointer u)
+{
+	(void)lb; (void)row; (void)u;
+	if (main_window)
+		menus_update();
 }
 
 static gboolean draw_dot(GtkWidget *w, cairo_t *cr, gpointer u)
@@ -761,8 +803,14 @@ static gboolean draw_dot(GtkWidget *w, cairo_t *cr, gpointer u)
 static gboolean run_search(gpointer u)
 {
 	(void)u;
-	search_id = 0;
+	search_later_stop();
+	if (editor_is_open()) {         /* (an event that's being typed into isn't taken away) */
+		search_later();
+		return G_SOURCE_REMOVE;
+	}
 	const char *text = gtk_entry_get_text(GTK_ENTRY(search));
+	g_free(listed);
+	listed = g_strdup(text);
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(results_list));
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
@@ -844,15 +892,72 @@ static gboolean run_search(gpointer u)
 	gtk_label_set_markup(GTK_LABEL(title), mk);
 	gtk_widget_hide(subtitle);
 	gtk_stack_set_visible_child(GTK_STACK(stack), results);
+	gtk_list_box_unselect_all(GTK_LIST_BOX(results_list));  /* (the first is highlighted by itself if the hidden day had the keyboard) */
+	want_editor = FALSE;
+	window_select(NULL);            /* (it can't be seen any more) */
 	return G_SOURCE_REMOVE;
+}
+
+static void search_later(void)
+{
+	search_later_stop();
+	search_id = g_timeout_add(180, run_search, NULL);
 }
 
 static void on_search(GtkSearchEntry *e, gpointer u)
 {
 	(void)e; (void)u;
-	if (search_id)
-		g_source_remove(search_id);
-	search_id = g_timeout_add(180, run_search, NULL);
+	if (search_waits())
+		search_later();
+	else
+		search_later_stop();
+}
+
+static void search_now(void)
+{
+	if (!search_waits() || editor_is_open())
+		return;
+	search_later_stop();
+	run_search(NULL);
+}
+
+/* The event that something's to be done to: FALSE if there's none in sight that's selected or highlighted. */
+static gboolean chosen(Occ *o)
+{
+	GtkListBoxRow *row = finds() ? gtk_list_box_get_selected_row(GTK_LIST_BOX(results_list)) : NULL;
+	Occ *found = row ? g_object_get_data(G_OBJECT(row), "occ") : NULL;
+	*o = !finds() ? selected : found ? *found : (Occ){0};
+	return o->ev != NULL;
+}
+
+static gboolean meant(Occ *o)
+{
+	search_now();
+	return chosen(o);
+}
+
+static void delete_meant(void)
+{
+	Occ o;
+	if (!meant(&o) || !delete_occ(GTK_WINDOW(main_window), &o))
+		return;
+	window_select(NULL);
+	if (finds())
+		run_search(NULL);
+	else
+		window_refresh();
+	window_sync(FALSE);
+}
+
+static void edit_meant(void)
+{
+	Occ o;
+	if (!meant(&o))
+		return;
+	if (finds())
+		show_found(o);
+	want_editor = TRUE;
+	gtk_widget_queue_draw(stack);
 }
 
 /* ---- New events, and the menu ---- */
@@ -893,6 +998,10 @@ void window_show_event(const char *uid, gint64 when)
 	Event *e = event_find_uid(uid);
 	if (!e)
 		return;
+	gboolean found = finds();
+	search_end();
+	if (found)
+		show_view();
 	gint64 day = day_floor(when ? when : e->start);
 	if (settings.view == VIEW_YEAR || settings.view == VIEW_MONTH ||
 	    !(settings.view == VIEW_DAY ? day == day_floor(view_date)
@@ -971,18 +1080,57 @@ static void undo(gboolean redo)
 		break;
 	}
 	window_select(NULL);
-	window_refresh();
+	if (finds())
+		run_search(NULL);
+	else
+		window_refresh();
+}
+
+/* What's typed after New Event or Edit Event, before the event's popover is there, is for the popover: it's drawn with the next picture. (Until then
+ * letters went into the search field, or nowhere.) If it hasn't come after a second, they go on as they are. */
+static GQueue waiting = G_QUEUE_INIT;
+static guint waiting_id;
+
+static gboolean type_waiting(gpointer u)
+{
+	(void)u;
+	waiting_id = 0;
+	want_editor = FALSE;
+	GQueue now = waiting;           /* (one of them may ask for a popover again: those after it wait for that) */
+	g_queue_init(&waiting);
+	for (GdkEvent *e; (e = g_queue_pop_head(&now)); gdk_event_free(e))
+		if (main_window)
+			gtk_main_do_event(e);
+	return G_SOURCE_REMOVE;
+}
+
+void window_keys_waited(void)
+{
+	if (!waiting_id)
+		return;
+	g_source_remove(waiting_id);
+	waiting_id = g_idle_add_full(G_PRIORITY_HIGH, type_waiting, NULL, NULL);        /* (before any that come now) */
 }
 
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (want_editor && !editor_is_open()) {
+		g_queue_push_tail(&waiting, gdk_event_copy((GdkEvent *)e));
+		if (!waiting_id)
+			waiting_id = g_timeout_add(1000, type_waiting, NULL);
+		return TRUE;
+	}
 	GdkModifierType m = e->state;
 	gboolean cmd = (m & (GDK_SUPER_MASK | GDK_MOD4_MASK | GDK_CONTROL_MASK)) != 0;
 	gboolean shift = (m & GDK_SHIFT_MASK) != 0;
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(main_window));
 	gboolean typing = focus && GTK_IS_ENTRY(focus);
 	guint k = gdk_keyval_to_lower(e->keyval);
+	/* Every key but those that write in the search field */
+	if (focus != search || cmd || k == GDK_KEY_Down || k == GDK_KEY_KP_Down || k == GDK_KEY_Up || k == GDK_KEY_KP_Up || k == GDK_KEY_Tab ||
+	    k == GDK_KEY_KP_Tab || k == GDK_KEY_ISO_Left_Tab)
+		search_now();
 	if (cmd && !(m & GDK_MOD1_MASK)) {
 		switch (k) {
 		case GDK_KEY_1: case GDK_KEY_2: case GDK_KEY_3: case GDK_KEY_4:
@@ -1014,23 +1162,16 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		case GDK_KEY_Left: step(-1); return TRUE;
 		case GDK_KEY_Right: step(1); return TRUE;
 		case GDK_KEY_e:
-			if (selected.ev) {
-				want_editor = TRUE;
-				gtk_widget_queue_draw(stack);
-			}
+			edit_meant();
 			return TRUE;
 		}
 		return FALSE;
 	}
 	if (typing)
 		return FALSE;
-	if ((k == GDK_KEY_Delete || k == GDK_KEY_BackSpace) && selected.ev) {
-		Occ o = selected;
-		if (delete_occ(GTK_WINDOW(main_window), &o)) {
-			window_select(NULL);
-			window_refresh();
-			window_sync(FALSE);
-		}
+	Occ o;
+	if ((k == GDK_KEY_Delete || k == GDK_KEY_BackSpace) && chosen(&o)) {
+		delete_meant();
 		return TRUE;
 	}
 	if (k == GDK_KEY_Escape && selected.ev) {
@@ -1064,6 +1205,7 @@ static void a_export(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void
 static void a_print(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a; (void)v; (void)u;
+	search_now();
 	GtkWidget *shown = gtk_stack_get_visible_child(GTK_STACK(stack));
 	if (!shown || shown == results)
 		return;
@@ -1105,21 +1247,13 @@ static void a_redo(GSimpleAction *a, GVariant *v, gpointer u)
 static void a_delete(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a; (void)v; (void)u;
-	Occ o = selected;
-	if (selected.ev && delete_occ(GTK_WINDOW(main_window), &o)) {
-		window_select(NULL);
-		window_refresh();
-		window_sync(FALSE);
-	}
+	delete_meant();
 }
 
 static void a_edit(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a; (void)v; (void)u;
-	if (selected.ev) {
-		want_editor = TRUE;
-		gtk_widget_queue_draw(stack);
-	}
+	edit_meant();
 }
 
 static const GActionEntry actions[] = {
@@ -1164,12 +1298,14 @@ static void menus_update(void)
 {
 	GActionMap *m = G_ACTION_MAP(cal_app);
 	GAction *a;
+	Occ o;
+	gboolean one = main_window && stack ? chosen(&o) : selected.ev != NULL;
 	if ((a = g_action_map_lookup_action(m, "view")))
 		g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_int32(settings.view));
 	if ((a = g_action_map_lookup_action(m, "delete")))
-		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), selected.ev != NULL);
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), one);
 	if ((a = g_action_map_lookup_action(m, "edit-event")))
-		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), selected.ev != NULL);
+		g_simple_action_set_enabled(G_SIMPLE_ACTION(a), one);
 }
 
 static void menus_install(void)
@@ -1248,8 +1384,10 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	if (search_id)
 		g_source_remove(search_id);
 	tick_id = sync_timer = search_id = 0;
+	g_clear_pointer(&listed, g_free);
+	window_keys_waited();
 	store_flush();
-	main_window = NULL;
+	main_window = stack = NULL;
 }
 
 /* Each minute, on the minute: the red line for now moves (drawn again only if it is on
@@ -1474,6 +1612,7 @@ void window_new(void)
 	year = year_new();
 	results_list = gtk_list_box_new();
 	g_signal_connect(results_list, "row-activated", G_CALLBACK(on_result), NULL);
+	g_signal_connect(results_list, "row-selected", G_CALLBACK(on_highlight), NULL);
 	results = gtk_scrolled_window_new(NULL, NULL);
 	gtk_style_context_add_class(gtk_widget_get_style_context(results), "results");
 	gtk_container_add(GTK_CONTAINER(results), results_list);
