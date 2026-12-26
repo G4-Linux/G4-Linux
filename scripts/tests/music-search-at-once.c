@@ -134,6 +134,19 @@ static void go_on(void)
 		ACT("remove");
 		playlist_is(p, "Alpha, Bravo, Charlie");
 	}
+	CASE("Music: Remove from Playlist, the same song clicked again right after the last letter") {
+		Playlist *p = three();
+		choose(plist, "Alpha");
+		key(GDK_KEY_f, GDK_CONTROL_MASK);
+		letters("bravo");
+		GdkRectangle r;
+		g_autoptr(GtkTreePath) top = gtk_tree_path_new_first();
+		gtk_tree_view_get_cell_area(GTK_TREE_VIEW(plist), top, gtk_tree_view_get_column(GTK_TREE_VIEW(plist), 1), &r);
+		press_at(gtk_tree_view_get_bin_window(GTK_TREE_VIEW(plist)), r.x + 5, r.y + r.height / 2);
+		check(ui_selected_track() && !strcmp(ui_selected_track()->title, "Alpha"), "still to be chosen", "Alpha");
+		ACT("remove");
+		playlist_is(p, "Bravo, Charlie");
+	}
 	CASE("Music: Remove from Playlist, no search") {
 		Playlist *p = three();
 		choose(plist, "Alpha");

@@ -41,6 +41,22 @@ static void key(guint k, GdkModifierType m)
 	g_free(codes);
 }
 
+/* The left button, pressed and let go in W at X, Y. */
+G_GNUC_UNUSED static void press_at(GdkWindow *w, double x, double y)
+{
+	for (int up = 0; up < 2; up++) {
+		GdkEvent *e = gdk_event_new(up ? GDK_BUTTON_RELEASE : GDK_BUTTON_PRESS);
+		e->button.window = g_object_ref(w);
+		e->button.x = x;
+		e->button.y = y;
+		e->button.button = 1;
+		e->button.time = 1000;
+		gdk_event_set_device(e, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default())));
+		gtk_main_do_event(e);
+		gdk_event_free(e);
+	}
+}
+
 static void letters(const char *s) { for (; *s; s++) key(gdk_unicode_to_keyval(*s), 0); }
 
 /* Every label shown in W, one after another. */

@@ -1243,13 +1243,20 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 
 static void on_typed(GtkEditable *e, gpointer u) { (void)e; (void)u; typed_on = list_selected(); }
 
+/* The keyboard is in the list: something was clicked there, be it the episode that was chosen already. (A button may have it after a click too.) */
+static gboolean in_list(void)
+{
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(app_window));
+	return f && f != search && !GTK_IS_BUTTON(f);
+}
+
 /* What's typed in the search field takes effect 150 ms after its last letter. Something done before that is for what was found, not for the episode
- * chosen earlier: so the search takes effect now, unless another episode has been chosen since. */
+ * chosen earlier: so the search takes effect now, unless an episode has been chosen since. */
 gint64 window_chosen(void)
 {
 	if (page == P_SHOWS || page == P_FIND)
 		return 0;                        /* (no episodes there) */
-	if (g_strcmp0(searched, gtk_entry_get_text(GTK_ENTRY(search))) && list_selected() == typed_on)
+	if (g_strcmp0(searched, gtk_entry_get_text(GTK_ENTRY(search))) && list_selected() == typed_on && !in_list())
 		fill_page();
 	return list_selected();
 }

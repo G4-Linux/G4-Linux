@@ -29,6 +29,26 @@ static void are(const char *want)
 	check(!strcmp(s->str, want), what, s->str);
 }
 
+/* The list draws its rows itself: the window's largest drawing area */
+static void largest(GtkWidget *w, gpointer best)
+{
+	GtkWidget **b = best;
+	if (GTK_IS_DRAWING_AREA(w) && gtk_widget_get_mapped(w) && gtk_widget_get_can_focus(w) &&
+	    (!*b || gtk_widget_get_allocated_height(w) > gtk_widget_get_allocated_height(*b)))
+		*b = w;
+	if (GTK_IS_CONTAINER(w))
+		gtk_container_forall(GTK_CONTAINER(w), largest, best);
+}
+
+static void click_first(void)
+{
+	GtkWidget *list = NULL;
+	largest(app_window, &list);
+	check(list != NULL, "there's to be", "a list");
+	if (list)
+		press_at(gtk_widget_get_window(list), 60, 20);
+}
+
 static void go(void)
 {
 	window_go("latest");
@@ -72,6 +92,13 @@ static void go(void)
 		list_select(ids[2]);             /* (Charlie, still in the list) */
 		key(GDK_KEY_M, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
 		are("Charlie played");
+	}
+	CASE("Podcasts: Played, the same one clicked again right after the last letter") {
+		letters("bravo");
+		click_first();                   /* (Alpha, still in the list) */
+		check(list_selected() == ids[0], "still to be chosen", NAMES[0]);
+		key(GDK_KEY_M, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+		are("Alpha played");
 	}
 	CASE("Podcasts: Play Later, then on in the list") {
 		letters("wharf");

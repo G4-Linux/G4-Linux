@@ -1911,7 +1911,7 @@ static void act_reveal(GtkMenuItem *i, gpointer u)
 }
 
 /* What's typed in the search field takes effect 150 ms after its last letter. Something done before that isn't for the song or album chosen earlier:
- * so the search takes effect now, unless another has been chosen since. */
+ * so the search takes effect now, unless one has been chosen since. */
 static void on_search(GtkSearchEntry *e, gpointer u);
 static gconstpointer typed_on;     /* what was chosen at the last letter (only to compare) */
 
@@ -1923,9 +1923,16 @@ static gconstpointer chosen_now(void)
 
 static void on_typed(GtkEditable *e, gpointer u) { (void)e; (void)u; typed_on = chosen_now(); }
 
+/* The keyboard is in a list: something was clicked there, be it what was chosen already. (A button may have it after a click too.) */
+static gboolean in_list(void)
+{
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(app_window));
+	return f && f != search && !GTK_IS_BUTTON(f);
+}
+
 static void search_now(void)
 {
-	if (g_strcmp0(searched, gtk_entry_get_text(GTK_ENTRY(search))) && chosen_now() == typed_on)
+	if (g_strcmp0(searched, gtk_entry_get_text(GTK_ENTRY(search))) && chosen_now() == typed_on && !in_list())
 		on_search(GTK_SEARCH_ENTRY(search), NULL);
 }
 
