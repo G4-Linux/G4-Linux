@@ -313,6 +313,11 @@ Tools: overlay/.shchk/jsperf (not published).
              the script and the host it came from as its name, so a page could tell by timing that a script from a common address had
              been run for another site before. 0178 did this for the store on disk. Not closed by it: frames in one page share; how
              fast a common file is loaded still tells; compiled regular expressions are shared in a process. No switch.
+0256         ours: a script that came from the store on disk stays in memory for the site's next page, like one that was compiled there
+             (WEBKIT_READ_SCRIPTS_FOR_EVERY_PAGE=1: it's read again every time, as before). And with the Baseline JIT on, machine code
+             that a page has made is used again by the site's next page (JSC_useBaselineJITCodeSharing, which was for 64-bit only).
+             Without that every function that had ever been busy was compiled again on every page, at its first call. Code that no page
+             uses any more goes once the pool is three quarters full, and a refused function asks again later. Needs 0255.
 0258         ours: a family that there's no font of is looked for once, not in every size and weight. A to-do page with many sizes asks
              fontconfig 37 times instead of 153, and its whole run from the start of its process has 7 % fewer pieces of code to go
              through (counted in the emulated G4). Needs 0236; the same switch.
