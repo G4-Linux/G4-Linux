@@ -341,6 +341,8 @@ Tools: overlay/.shchk/jsperf (not published).
              decodes stereo sound for ten minutes and copies it out grew by 450 MB, now by about 30. No switch, as WebKit has it.
 0268         ours: the time that a page is told of a film's picture is right where the film's own time begins later than 0, as in most
              MP4s with B-pictures. It was 0.08 s too late. Shows only with 0262. No switch.
+0270         WebKit's own (2 November 2026, bug 329629): a film that's sent somewhere else no longer keeps its note "waits for data" when
+             its data are there. Goes together with 0276. No switch, as WebKit has it.
 0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
              full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
              (browser/kept.h goes by that after a crash).
