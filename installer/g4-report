@@ -13,7 +13,7 @@
 #
 #   g4-report --facts         only this Mac's model facts (docs/models.md's matrix: chip,
 #                             screen, trackpad, fans, keyboard light, sound, Wi-Fi,
-#                             FireWire, sleep), on the screen; nothing is written
+#                             FireWire, disks, sleep), on the screen; nothing is written
 #
 # Everything it does is read: nothing is loaded, set or started. (With i2c-dev loaded,
 # --facts also reads the fan chip's own settings, Apple's, over I2C.)
@@ -149,6 +149,14 @@ model_facts() {
 	echo "--- Wi-Fi, Bluetooth, Ethernet, FireWire"
 	lspci -nn 2>/dev/null | grep -iE 'network|wireless|ethernet|1394|firewire|bluetooth|usb'
 	kmsg 'b43|Broadcom 43|ssb:|bcma|sungem|firewire_ohci|ohci1394|Bluetooth' 16
+
+	echo "--- disks: how large, and how the kernel reads them"
+	for d in "${G4_BLOCK:-/sys/block}"/[hs]d*; do
+		n=$(cat "$d/size" 2>/dev/null); [ "${n:-0}" -gt 0 ] || continue   # (a card reader without a card)
+		printf 'disk %s: %s GB, scheduler %s' "${d##*/}" "$((n / 1953125))" "$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$d/queue/scheduler" 2>/dev/null)"
+		for f in rotational read_ahead_kb max_sectors_kb max_hw_sectors_kb; do printf ', %s %s' "$f" "$(cat "$d/queue/$f" 2>/dev/null)"; done
+		echo
+	done
 
 	echo "--- sleep and battery"
 	printf 'sleep states: %s; mem_sleep: %s\n' "$(cat /sys/power/state 2>/dev/null)" "$(cat /sys/power/mem_sleep 2>/dev/null)"

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Does g4-report --facts find the sensors and the keyboard light in Open Firmware's device
 # tree? On pretend trees: a PowerBook5,4 (lmu-controller), a 5,6 (lmu-micro, on a bus of its
-# own), a 5,8 (its light is the PMU's) and a Mac mini (none). Linux only.
+# own), a 5,8 (its light is the PMU's) and a Mac mini (none). And a pretend hard disk, whose
+# model and serial number must stay out. Linux only.
 #   scripts/tests/report-facts.sh
 set -u
 cd "$(dirname "$0")/../.." || exit 1
@@ -19,7 +20,11 @@ want() { # WHAT LINE: the facts have exactly this line, once
 	if [ "$(grep -cxF -- "$2" "$T/out")" = 1 ]; then echo "ok: $1"; else echo "NOT ok: $1: no line \"$2\""; bad=$((bad + 1)); fi
 }
 root=; [ "$(id -u)" = 0 ] || root=sudo   # (g4-report runs as root, and through its own sudo G4_DT wouldn't reach it)
-facts() { $root env G4_DT="$T/dt" bash installer/g4-report --facts > "$T/out" 2>/dev/null; }
+facts() { $root env G4_DT="$T/dt" G4_BLOCK="$T/block" bash installer/g4-report --facts > "$T/out" 2>/dev/null; }
+
+mkdir -p "$T/block"/{sda,sdb}/{queue,device}; echo 117210240 > "$T/block/sda/size"; echo 0 > "$T/block/sdb/size"
+echo "[mq-deadline] kyber none" > "$T/block/sda/queue/scheduler"; echo "PRETEND DISK" > "$T/block/sda/device/model"; echo PRETEND-NUMBER > "$T/block/sda/device/serial"
+echo 1 > "$T/block/sda/queue/rotational"; echo 1024 > "$T/block/sda/queue/read_ahead_kb"; echo 512 > "$T/block/sda/queue/max_sectors_kb"; echo 32767 > "$T/block/sda/queue/max_hw_sectors_kb"
 
 tree PowerBook5,4
 sensors pci@f2000000/mac-io@17/via-pmu@16000 pmu BATTERY
@@ -29,6 +34,8 @@ facts
 want "5,4: the battery's sensor" "sensors at pci@f2000000/mac-io@17/via-pmu@16000, compatible pmu: BATTERY"
 want "5,4: the fan controller's, after it" "sensors at uni-n@f8000000/i2c@f8001000/fan@15c, compatible adt7460: CPU/INTREPID BOTTOMSIDE CPU BOTTOMSIDE PWR SUPPLY BOTTOMSIDE"
 want "5,4: the keyboard light" "keyboard light controller (LMU): uni-n@f8000000/i2c@f8001000/lmu-controller@84"
+want "a hard disk" "disk sda: 60 GB, scheduler mq-deadline, rotational 1, read_ahead_kb 1024, max_sectors_kb 512, max_hw_sectors_kb 32767"
+if grep -qE 'PRETEND|disk sdb' "$T/out"; then echo "NOT ok: the disk's model or number, or an empty card reader"; bad=$((bad + 1)); else echo "ok: neither its model nor its number, and no empty card reader"; fi
 
 tree PowerBook5,6
 mkdir -p "$T/dt/uni-n@f8000000/i2c@f8001000/i2c-bus@0/lmu-micro@84"

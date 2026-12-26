@@ -2123,7 +2123,7 @@ static GtkWidget *build_diagnostics(void)
 	gtk_widget_set_size_request(box, 470, -1);
 	gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
 	gtk_box_pack_start(GTK_BOX(box), sui_markup(_("<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi "
-						    "chips, the drivers in use, and their error messages."), "gs-body", 0, 62),
+						    "chips, its disks, the drivers in use, and their error messages."), "gs-body", 0, 62),
 			   FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(box), sui_markup(_("<b>It never has:</b> your name, your files, your passwords, the computer's "
 						    "name, network names, or hardware addresses."), "gs-body", 0, 62),
