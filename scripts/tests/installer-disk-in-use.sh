@@ -16,10 +16,10 @@ trap end EXIT
 check() { if eval "$2"; then echo "ok    $1"; pass=$((pass + 1)); else echo "FAIL  $1: $(tail -n 2 "$W/said")"; tail -n 6 "$LOG" | sed "s|^|      |"; failed=$((failed + 1)); fi; }
 exec 3>>"$LOG"; mkdir "$W/a" "$W/b"
 ui=answers auto=1 DISK_ID=test NEED_MIB=8192 LEFT=
-eval "$(sed -n '/^fail() {/,/^}/p; /^note() /p; /^part_of() {/,/^}/p; /^mib() /p; /^starts() /p; /^new_part() {/,/^}/p; /^let_go() {/,/^}/p; /^to_let_go() /p; /^partition() {/,/^}/p; /^format() {/,/^}/p' "$INST")"
+eval "$(sed -n '/^fail() {/,/^}/p; /^note() /p; /^part_of() {/,/^}/p; /^map_text() /p; /^known_as_mapped() {/,/^}/p; /^mib() /p; /^starts() /p; /^new_part() {/,/^}/p; /^let_go() {/,/^}/p; /^to_let_go() /p; /^partition() {/,/^}/p; /^format() {/,/^}/p' "$INST")"
 # (The VM's kernel doesn't know Apple's partition maps, as a Mac's does: partx tells it.)
 partprobe() { partx -d "$1" 2>/dev/null; partx -a "$1" 2>/dev/null; udevadm settle; }
-say_line() { echo "$1 $2"; }; same_disk() { :; }; home_split() { :; }; free_space() { echo "1200 9000"; }
+say_line() { echo "$1 $2"; }; same_disk() { :; }; started_on() { return 1; }; home_split() { :; }; free_space() { echo "1200 9000"; }
 declare -F to_let_go > /dev/null || { to_let_go() { :; }; echo "(this installer doesn't close anything)"; }
 fresh() {   # a disk as another system left it: a volume, and swap space
 	umount "$W/a" "$W/b" 2>/dev/null; swapoff "${P}4" 2>/dev/null

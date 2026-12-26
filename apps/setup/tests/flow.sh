@@ -148,10 +148,25 @@ stop
 
 # A SCSI card's disk only, which the installed system couldn't start from: the same.
 : > "$FAKE_LOG"
-FAKE_SCENARIO=scsi setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
+FAKE_SCENARIO=scsi setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
 page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
 check "A disk the installed system couldn't start from can't be chosen" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
 stop
+
+# Started from a copy of the disc on the Mac's own disk: its free space only.
+to_ready started-here
+import -window root "$T/started-here.png"
+xdotool key Return; sleep 1; xdotool key Return; page_is $LOG done 20; sleep .5; import -window root "$T/started-here-done.png"
+check "Started from the Mac's own disk: its free space is what's sent" grep -qx 'CONFIRM=free /dev/sda SER-sda:120034123776:1' "$FAKE_LOG"
+stop
+for s in started-full started-bare; do
+	: > "$FAKE_LOG"
+	FAKE_SCENARIO=$s setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+	page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+	import -window root "$T/$s.png"; xdotool key Return; sleep .5; xdotool key Down Down space; sleep .3; xdotool key Return; sleep 1
+	check "...and with no room on it ($s), it stays on Select a Destination" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
+	stop
+done
 
 echo "== g4-install's copy, rsync stood in for (a scratch folder, nothing mounted)"
 copy_case() {   # copy_case EXIT ERROR-LINE...: copy_system with rsync failing so; its log -> $T/copy/log
@@ -165,7 +180,7 @@ copy_case() {   # copy_case EXIT ERROR-LINE...: copy_system with rsync failing s
 		T=$C/target
 		exec 3>> $C/log
 		note() { echo "note: $*" >&3; }; fail() { echo "failed: $*" >&3; exit 1; }
-		progress() { :; }; mount() { :; }
+		progress() { :; }; mount() { :; }; same_disk() { :; }
 		rsync() { printf '  1,000  50%%  1.00MB/s  0:00:01\r  2,000  100%%  1.00MB/s  0:00:00\r'; cat "$C/errors" >&2; return "$code"; }
 		setcap() { echo "setcap $1 ${2#$C/target}" >&3; }
 		copy_system > /dev/null && echo copied >&3

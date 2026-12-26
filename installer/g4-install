@@ -143,13 +143,35 @@ ans() { printf '%s' "${A[$1]:-}"; }
 default_host() { tr 'A-Z ' 'a-z-' <<<"${MAC:-Mac}" | tr -cd 'a-z0-9-'; }
 
 # ---- The disks ----
+# What this G4 Linux was started from: the drive with the disc, a whole USB stick, or a partition a copy of the disc
+# was put on. By the mounted volume's device number: a name can become another disk's. Nothing if it can't be told.
+medium() {
+	local n
+	n=$(awk -v at="${DISC%/g4linux/*}" '$5 == at { n = $3 } END { print n }' /proc/self/mountinfo) && [ -n "$n" ] &&
+		n=$(readlink -f "/sys/dev/block/$n") && [ -e "$n/dev" ] && echo "/dev/${n##*/}"
+}
+medium_disk() {   # the disk it's on: itself, if it isn't a partition
+	local m d
+	m=$(medium) || return 1
+	if d=$(part_disk "$m"); then echo "/dev/$d"; else echo "$m"; fi
+}
+# Whether G4 Linux was started from a partition of DISK: then the disk can't be erased, and that partition stays.
+started_on() {
+	local m
+	m=$(medium) && [ "$m" != "$1" ] && [ "/dev/$(part_disk "$m")" = "$1" ]
+}
+STARTED="G4 Linux was started from this disk, so it can't be erased. To erase it, start this $MAC from a CD or a USB stick."
+map_of() {   # DISK's partition map: "mac", "gpt", "msdos"...
+	LC_ALL=C parted -sm "$1" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }'
+}
+
 disks() {   # NAME SIZE MODEL ID lines for disks one could install to (ID: disk_id's)
-	# Not the USB stick G4 Linux is running from, when it started from one.
-	# (The image fills the stick, so it is mounted whole; were it a partition, its disk.)
-	local medium parent name size id
-	medium=$(findmnt -no SOURCE /mnt/live/cdrom 2>/dev/null) || medium=
-	parent=$(lsblk -no PKNAME "$medium" 2>/dev/null | head -n 1) || parent=
-	[ -n "$parent" ] && medium=/dev/$parent
+	# Not the USB stick G4 Linux is running from (the image fills it, so it's mounted whole). A disk with a copy of
+	# the disc on one of its partitions is another matter: it can be the Mac's only one, and has room beside that.
+	# (Without an Apple partition map there's no way of using that room.)
+	local medium name size id
+	medium=$(medium_disk) || medium=
+	[ "$auto" = 1 ] || ! started_on "$medium" || [ "$(map_of "$medium")" != mac ] || medium=
 	udevadm settle -t 20 2>/dev/null || true
 	# The words and the ID are the same disk's: one that is changed in between is left out.
 	# (Many FireWire disks call themselves "rbc", a disk with fewer commands.)
@@ -187,12 +209,23 @@ disk_id() {
 	printf '%s:%s:%s\n' "${ser:-none}" "$size" "$seq"
 }
 # Asked again just before anything is written: DISK is still the disk that was agreed to
-# (and PARTITION, if given, is on it).
+# (and PARTITION, if given, is on it), and what this G4 Linux was started from is left alone.
 same_disk() {   # same_disk [PARTITION]
 	[ -n "${DISK_ID:-}" ] && [ "$(disk_id "$DISK")" = "$DISK_ID" ] ||
 		fail "$DISK isn't the disk you chose any more (was a disk unplugged, or plugged in?). It was left alone. Start the installer again."
 	[ -z "${1:-}" ] || [ "$(part_disk "$1")" = "${DISK##*/}" ] ||
 		fail "$1 isn't on $DISK, so it was left alone. Start the installer again."
+	keep_medium "$@"
+}
+keep_medium() {   # keep_medium [PARTITION]: none, and it's about everything this layout writes to
+	local m p
+	m=$(medium) || return 0
+	[ "$m" != "$DISK" ] || fail "$DISK is what G4 Linux was started from, so it was left alone. Choose another disk."
+	[ "$LAYOUT" != erase ] || ! started_on "$DISK" || fail "$STARTED Nothing was changed."
+	[ $# -gt 0 ] || [ "$LAYOUT" != manual ] || set -- "$ROOTPART" "$BOOTPART"
+	for p in "$@"; do
+		[ "$(readlink -f "$p")" != "$m" ] || fail "G4 Linux was started from $p, so it was left alone. Choose another partition."
+	done
 }
 part_disk() {   # the disk partition PART is on, by the kernel's own record: "sda"
 	local d
@@ -303,7 +336,7 @@ choose_layout() {
 		msg "This disk can't be used" "$why\n\nChoose another."
 		choose_disk; choose_layout; return
 	fi
-	label=$(LC_ALL=C parted -sm "$DISK" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
+	label=$(map_of "$DISK")
 	if [ "$auto" = 1 ]; then
 		[ -z "$label" ] || [ "$label" = unknown ] || fail "--auto only installs onto a blank disk, and $DISK is not blank."
 		LAYOUT=erase; return
@@ -311,7 +344,7 @@ choose_layout() {
 	if [ "$ui" = answers ]; then
 		LAYOUT=$(ans LAYOUT)
 		case "$LAYOUT" in
-			erase) ;;
+			erase) ! started_on "$DISK" || fail "$STARTED Nothing was changed." ;;
 			free)
 				[ "$label" = mac ] || fail "$DISK has no Mac partition map: there is no free space beside Mac OS X to use."
 				free=$(free_space "$DISK")
@@ -321,7 +354,8 @@ choose_layout() {
 		esac
 		return
 	fi
-	opts+=(erase "Erase the whole disk and install G4 Linux")
+	local about="Erasing deletes everything on $DISK, Mac OS X included.\n\nTo keep Mac OS X, first make room with its Disk Utility, then choose the free space here."
+	if started_on "$DISK"; then about="$STARTED"; else opts+=(erase "Erase the whole disk and install G4 Linux"); fi
 	if [ "$label" = mac ]; then
 		free=$(free_space "$DISK")
 		if [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ] && [ "$(home_split "$DISK" $free)" = far ]; then
@@ -329,17 +363,18 @@ choose_layout() {
 		elif [ -n "$free" ] && [ $(( ${free#* } - ${free% *} )) -ge "$NEED_MIB" ]; then
 			opts+=(free "Install into the free space ($(( (${free#* } - ${free% *}) / 1024 )) GB), keeping the rest")
 		fi
+		[ ${#opts[@]} -gt 0 ] || about="$about\n\nIt has less than $((NEED_MIB / 1024)) GB of free space in one piece, too little to install beside what's on it."
 		opts+=(manual "Use partitions I have made myself")
 	fi
-	LAYOUT=$(D --title "How to use $DISK" --menu \
-		"Erasing deletes everything on $DISK, Mac OS X included.\n\nTo keep Mac OS X, first make room with its Disk Utility, then choose the free space here." \
-		0 0 0 "${opts[@]}") || { quit_check; choose_layout; return; }
+	LAYOUT=$(D --title "How to use $DISK" --menu "$about" 0 0 0 "${opts[@]}") || { quit_check; choose_layout; return; }
 	if [ "$LAYOUT" = manual ]; then choose_partitions; fi
 }
 
 choose_partitions() {
-	local list=()
+	local list=() medium
+	medium=$(medium) || medium=
 	while read -r num start end size fs name flags; do
+		[ "$(part_of "$DISK" "$num")" != "$medium" ] || continue
 		list+=("$(part_of "$DISK" "$num")" "$size ${name:-} ${fs:-}")
 	done < <(LC_ALL=C parted -sm "$DISK" unit MiB print 2>/dev/null | awk -F: 'NR > 2 {
 		gsub(/;/, "", $7); print $1, $2, $3, $4, ($5 == "" ? "-" : $5), ($6 == "" ? "-" : $6), $7 }')
@@ -571,6 +606,20 @@ new_part() {
 		$1 ~ /^[0-9]+$/ && $6 == name && !($2 in old) { c++; num = $1 }
 		END { if (c == 1) print num }'
 }
+# Whether the kernel has partitions NUMBER... of DISK where MAP has them. While one of a disk's partitions is in use,
+# the kernel doesn't read the map again: it's only told of each change. (MAP comes from map_text, taken before the
+# kernel is told: parted opens the disk to write even if it only looks, and udev has the map read again after that.)
+map_text() { LC_ALL=C parted -sm "$1" unit B print; }
+known_as_mapped() {   # known_as_mapped MAP DISK NUMBER...
+	local map=$1 disk=$2 n p; shift 2
+	for n in "$@"; do
+		p=$(part_of "$disk" "$n"); p=${G4_SYS:-/sys}/class/block/${p##*/}
+		[ -e "$p/start" ] && awk -F: -v n="$n" -v at="$(cat "$p/start")" -v size="$(cat "$p/size")" '
+			$1 == n && $2 + 0 == at * 512 && $4 + 0 == size * 512 { f = 1 } END { exit !f }' <<<"$map" && continue
+		note "partition $n of $disk: the kernel has $(cat "$p/start" "$p/size" 2>/dev/null | tr '\n' ' '), the map $(grep "^$n:" <<<"$map")"
+		return 1
+	done
+}
 # What's open on the disk is closed before it's erased: a volume looked at in Files, an older Linux's swap space. The
 # kernel lets nobody write a partition map over partitions in use. What can't be closed is named, and nothing is changed.
 let_go() {   # let_go DEVICE...: these, and what's on them
@@ -594,7 +643,7 @@ let_go() {   # let_go DEVICE...: these, and what's on them
 # The devices this installation writes over: the whole disk, or only the partitions chosen by hand.
 to_let_go() { case "$LAYOUT" in erase) let_go "$DISK" ;; manual) let_go "$BOOTPART" "$ROOTPART" ${HOMEPART:+"$HOMEPART"} ;; esac; }
 partition() {
-	local start end n m h="" before="" split
+	local start end n m h="" before="" split kept="" try map
 	# Kept open until the installer ends: a disk that's open keeps its name even if it's
 	# unplugged, so no other can take it between a check and what is written after it.
 	exec {DISK_OPEN}<"$DISK" || fail "Could not open $DISK."
@@ -604,6 +653,7 @@ partition() {
 		erase)
 			# (udev looks at a disk that was just written to or closed, and for that moment it's in use: again, then.)
 			for n in 1 2 3 4 5; do
+				same_disk
 				udevadm settle -t 20 2>/dev/null; wipefs -aq "$DISK" >&3 2>&1; udevadm settle -t 20 2>/dev/null
 				parted -s "$DISK" mklabel mac >&3 2>&1 && break
 				[ "$n" -lt 5 ] || fail "Could not write a partition map on $DISK."
@@ -612,7 +662,9 @@ partition() {
 			start=1; end=$(( $(mib "$DISK") - 1 )) ;;
 		free)
 			read -r start end <<<"$(free_space "$DISK")"
-			before=$(starts "$DISK") && [ -n "$before" ] || fail "Could not read the partitions on $DISK." ;;
+			before=$(starts "$DISK") && [ -n "$before" ] || fail "Could not read the partitions on $DISK."
+			! started_on "$DISK" || { kept=$(medium); kept=${kept##*[!0-9]}; }
+			[ -z "$kept" ] || known_as_mapped "$(map_text "$DISK")" "$DISK" "$kept" || fail "The partitions on $DISK have changed since this $MAC started, so nothing was changed. Start it again, then install." ;;
 	esac
 	HOMEPART=
 	if [ "$LAYOUT" != manual ]; then
@@ -631,7 +683,12 @@ partition() {
 		BOOTPART=$(part_of "$DISK" "$n")
 		ROOTPART=$(part_of "$DISK" "$m")
 		[ -z "$h" ] || HOMEPART=$(part_of "$DISK" "$h")
-		partprobe "$DISK" >&3 2>&1; udevadm settle 2>/dev/null; sleep 1
+		map=$(map_text "$DISK")
+		for try in 1 2; do
+			partprobe "$DISK" >&3 2>&1; udevadm settle 2>/dev/null; sleep "$try"
+			known_as_mapped "$map" "$DISK" "$n" "$m" $h $kept && break
+			[ "$try" = 1 ] || fail "The new partitions on $DISK can't be used until this $MAC has been started again, so nothing was formatted."
+		done
 	fi
 	note "boot: $BOOTPART system: $ROOTPART${HOMEPART:+ home: $HOMEPART}"
 	[ -b "$ROOTPART" ] && [ -b "$BOOTPART" ] && { [ -z "$HOMEPART" ] || [ -b "$HOMEPART" ]; } || fail "The new partitions did not appear ($BOOTPART, $ROOTPART)."
@@ -720,6 +777,7 @@ rsync_attrs_only() {
 
 copy_system() {
 	mkdir -p "$T"
+	same_disk "$ROOTPART"
 	mount -o noatime "$ROOTPART" "$T" || fail "Could not mount $ROOTPART."
 	if [ -n "${HOMEPART:-}" ]; then
 		# (The folder under it can't be written to: should /home ever not be mounted, nobody's
@@ -852,6 +910,7 @@ setup_after_film() {
 
 bootloader() {
 	modprobe hfs 2>/dev/null
+	same_disk "$BOOTPART"
 	mount -t hfs "$BOOTPART" "$T/boot/NWBB" || fail "Could not mount the boot partition $BOOTPART."
 	cat > "$T/etc/default/grub" <<-'EOF'
 	# Written by g4-install. After changing it: sudo grub-mkconfig -o /boot/grub/grub.cfg
@@ -874,10 +933,12 @@ bootloader() {
 	local label=(--bootloader-id="G4 Linux" --product-version="$(. "$T/etc/os-release" && echo "${VERSION:-$VERSION_ID}")")
 	# GRUB does not set the firmware's boot-device itself: its name for the disk is
 	# wrong on these Macs (".../ata-6@d/@0:2,\\BootX"). That is done below.
+	same_disk "$BOOTPART"
 	chroot "$T" grub-install "${label[@]}" --no-nvram --macppc-directory=/boot/NWBB "$BOOTPART" >&3 2>&1 ||
 		fail "Could not install GRUB."
 	chroot "$T" grub-mkconfig -o /boot/grub/grub.cfg >&3 2>&1 || fail "Could not write GRUB's menu."
 	umount "$T/boot/NWBB"
+	same_disk "$BOOTPART"
 	bless_boot || note "(could not bless the boot partition's folder)"
 	if ! set_boot_device; then
 		local how="${BOOT_DEVICE:-hd:${BOOTPART##*[!0-9]},\\System\\Library\\CoreServices\\grub.elf}"
@@ -1034,6 +1095,8 @@ install_all() {
 #                                   largest free run (Apple partition maps only)
 #                                   ID: which disk it is, for CONFIRM (disk_id);
 #                                   FIT: ok, small or big (over 2 TB)
+#   medium DISK PARTITION           G4 Linux was started from this partition of the disk:
+#                                   it can't be erased, only its free space used
 #   macos DISK PARTITION KIND NAME<TAB>VOLUME   each Mac OS found (g4-macos-boot --detect)
 #   g4linux DISK PARTITION VERSION  a G4 Linux already there (erased with its disk)
 #   end
@@ -1062,7 +1125,7 @@ probe_disks() {
 	list=$(disks)
 	while IFS=$'\t' read -r name size model id; do
 		[ -n "$name" ] || continue
-		label=$(LC_ALL=C parted -sm "$name" print 2>/dev/null | awk -F: 'NR == 2 { print $6 }')
+		label=$(map_of "$name")
 		free=0
 		if [ "$label" = mac ]; then
 			f=$(free_space "$name")
@@ -1078,6 +1141,7 @@ probe_disks() {
 			if [ "$part" = far ]; then free=0; halves="$halves far"; elif [ "${part%% *}" = only ]; then halves="$halves cut"; elif [ -n "$part" ]; then halves="$halves free"; fi
 		fi
 		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$bytes" "$model" "${label:-none}" "$free" "${tran:-}" "$id" "$(disk_fit "$name")"
+		! started_on "$name" || printf 'medium\t%s\t%s\n' "$name" "$(medium)"
 		[ -z "$halves" ] || printf 'home\t%s\t%s\t%s\n' "$name" "$halves" "$((SYSTEM_MIB / 1024))"
 		/usr/libexec/g4linux/g4-macos-boot --detect "$name" 2>/dev/null | while read -r kind dev n rest; do
 			vol=$(blkid -o value -s LABEL "$dev" 2>/dev/null)
@@ -1125,7 +1189,8 @@ fi
 exec 4> >(dialog --backtitle "$TITLE" --title "Installing" --gauge "Starting" 8 70 0 >/dev/tty)
 install_all
 exec 4>&-; sleep 1
+out=" Hold the $BUTTON button as the $MAC chimes and the CD comes out."; ! started_on "$DISK" || out=""
 if D --title "G4 Linux is installed" --yes-label "Restart" --no-label "Not yet" --yesno \
-	"G4 Linux is on $DISK. Your login is \"$USERNAME\".${MACOS_NOTE:-}$NVRAM_NOTE\n\nRestart now? Hold the $BUTTON button as the $MAC chimes and the CD comes out." 0 0 >/dev/null; then
+	"G4 Linux is on $DISK. Your login is \"$USERNAME\".${MACOS_NOTE:-}$NVRAM_NOTE\n\nRestart now?$out" 0 0 >/dev/null; then
 	reboot
 fi
