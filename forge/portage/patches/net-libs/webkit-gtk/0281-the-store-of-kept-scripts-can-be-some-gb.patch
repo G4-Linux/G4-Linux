@@ -1,0 +1,183 @@
+The store of kept scripts (0025) can be some GB (G4 Linux).
+
+- How much it holds is counted in a file of its own beside the scripts, "total": every page's process adds what it wrote, under a lock.
+  The store is looked through only when it's full, once a month, or when that number is missing or damaged. Until now every page that kept
+  a script looked through all of it, which with some GB is thousands of files on an old disk.
+- Whatever size it's given (WEBKIT_SCRIPT_CACHE_SIZE_MB), it takes a quarter at most of what's free together with what it holds, and where
+  less than 256 MB would be left free, nothing new is kept.
+- A script's use is marked on the open file before anything reads it, not afterwards on another thread. If the file is damaged and the page's
+  process crashes on it, the Browser goes by that time and doesn't put it back.
+
+diff --git a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+--- a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
++++ b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+@@ -35,6 +35,9 @@
+ #include <atomic>
+ #include <cstdlib>
+ #include <cstring>
++#include <fcntl.h>
++#include <sys/file.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <wtf/FileHandle.h>
+ #include <wtf/FileSystem.h>
+@@ -119,8 +122,72 @@ bool isVersionDirectoryName(const String& name)
+     return true;
+ }
+ 
+-// On the disk queue. Keeps the cache under its cap, least recently used first.
+-void prune()
++// The disk isn't the cache's alone: whatever size it's given, it takes a quarter at most of what's free together with what it holds itself, and nothing any more where less than this would be left.
++constexpr uint64_t leastFree = 256 * 1024 * 1024;
++constexpr Seconds longestWithoutALook = 24_h * 30;
++
++uint64_t cap(uint64_t free, uint64_t held)
++{
++    return std::min(config().maximumBytes, (free + held) / 4);
++}
++
++// How much the folder holds, in a file of its own beside the scripts, so that a store of some GB is looked through when it's full and once a month, and not by each page that keeps a script. Every page's
++// process adds what it wrote. What was replaced or given up isn't taken off: that only makes the next look come earlier, and a look counts anew. Held while a process adds or looks. (G4 Linux)
++class Total {
++    WTF_MAKE_NONCOPYABLE(Total);
++public:
++    Total()
++        : m_file(open(FileSystem::pathByAppendingComponent(config().directory, "total"_s).utf8().data(), O_RDWR | O_CREAT | O_CLOEXEC, 0600))
++    {
++        if (m_file >= 0 && flock(m_file, LOCK_EX)) {
++            close(m_file);
++            m_file = -1;
++        }
++    }
++
++    ~Total()
++    {
++        if (m_file >= 0)
++            close(m_file); // The lock goes with it.
++    }
++
++    // Nothing where nobody has counted yet, or not for a long time.
++    std::optional<uint64_t> bytes() const
++    {
++        Content content;
++        if (m_file < 0 || pread(m_file, &content, sizeof(content), 0) != static_cast<ssize_t>(sizeof(content)))
++            return std::nullopt;
++        auto sinceLook = WallTime::now() - WallTime::fromRawSeconds(content.looked);
++        if (!(sinceLook >= 0_s && sinceLook < longestWithoutALook))
++            return std::nullopt;
++        return content.bytes;
++    }
++
++    void now(uint64_t bytes) { write(&bytes, sizeof(bytes), offsetof(Content, bytes)); }
++
++    void counted(uint64_t bytes)
++    {
++        Content content { bytes, WallTime::now().secondsSinceEpoch().value() };
++        write(&content, sizeof(content), 0);
++    }
++
++private:
++    struct Content {
++        uint64_t bytes;
++        double looked;
++    };
++
++    void write(const void* data, size_t size, off_t offset)
++    {
++        if (m_file >= 0 && pwrite(m_file, data, size, offset) != static_cast<ssize_t>(size))
++            [[maybe_unused]] auto emptied = ftruncate(m_file, 0); // Better no number than a wrong one.
++    }
++
++    int m_file;
++};
++
++// On the disk queue. Keeps the cache under its cap, least recently used first, and says what's left.
++uint64_t prune(uint64_t free)
+ {
+     auto& config = WebCore::config();
+     for (auto& name : FileSystem::listDirectory(config.root)) {
+@@ -155,28 +222,46 @@ void prune()
+         entries.append({ WTF::move(path), *time, *size });
+         total += *size;
+     }
+-    if (total <= config.maximumBytes)
+-        return;
++    auto maximumBytes = cap(free, total);
++    if (total <= maximumBytes)
++        return total;
+     std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) {
+         return a.time < b.time;
+     });
+     for (auto& entry : entries) {
+-        if (total <= config.maximumBytes / 4 * 3)
++        if (total <= maximumBytes / 4 * 3)
+             break;
+         if (FileSystem::deleteFile(entry.path))
+             total -= entry.size;
+     }
++    return total;
++}
++
++// On the disk queue, after so many bytes were written.
++void keepUnderCap(uint64_t free, uint64_t written)
++{
++    Total total;
++    auto before = total.bytes();
++    if (!before || *before + written > cap(free, *before))
++        total.counted(prune(free));
++    else if (written)
++        total.now(*before + written);
+ }
+ 
+ // On the disk queue. Readers only ever see a whole file: it is written aside and renamed over.
+ void writeFile(const String& path, Vector<uint8_t>&& data)
+ {
+-    static bool pruned;
+-    static uint64_t writtenSincePrune;
+     static std::atomic<unsigned> serial;
+ 
+     auto& config = WebCore::config();
+     FileSystem::makeAllDirectories(config.directory);
++    auto free = FileSystem::volumeFreeSpace(config.directory);
++    if (!free)
++        return;
++    if (*free < leastFree + data.size()) {
++        keepUnderCap(*free, 0);
++        return;
++    }
+     auto temporaryPath = makeString(path, '.', getpid(), '-', serial++, ".tmp"_s);
+     {
+         auto handle = FileSystem::openFile(temporaryPath, FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::User);
+@@ -193,12 +278,7 @@ void writeFile(const String& path, Vector<uint8_t>&& data)
+         FileSystem::deleteFile(temporaryPath);
+         return;
+     }
+-    writtenSincePrune += data.size();
+-    if (!pruned || writtenSincePrune > config.maximumBytes / 8) {
+-        pruned = true;
+-        writtenSincePrune = 0;
+-        prune();
+-    }
++    keepUnderCap(*free, data.size());
+ }
+ 
+ } // namespace
+@@ -269,6 +349,8 @@ RefPtr<JSC::CachedBytecode> ScriptBytecodeCache::load()
+         || trailer.cacheVersion != JSC::computeJSCBytecodeCacheVersion()
+         || trailer.sourceHash != m_sourceHash || trailer.sourceLength != m_sourceLength)
+         return nullptr;
++    // Its use is marked before anything reads it: if it's damaged and this process crashes on it, the Browser goes by this time and doesn't put it back.
++    futimens(handle.platformHandle(), nullptr);
+     auto mappedFile = handle.map(FileSystem::MappedFileMode::Private);
+     if (!mappedFile)
+         return nullptr;
+@@ -276,9 +358,6 @@ RefPtr<JSC::CachedBytecode> ScriptBytecodeCache::load()
+     m_state = State::Loaded;
+     m_cachedFunctions = trailer.functionCount;
+     start();
+-    diskQueue().dispatch([path = m_path.isolatedCopy()] {
+-        FileSystem::updateFileModificationTime(path);
+-    });
+     return JSC::CachedBytecode::create(WTF::move(*mappedFile));
+ }
+ 
