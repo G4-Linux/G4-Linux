@@ -1,0 +1,53 @@
+A nonce that the element ignores doesn't count for the early request either (G4 Linux).
+A page's Content-Security-Policy can say that only scripts and style sheets with a certain nonce may be loaded. An element's nonce doesn't
+count when an attribute stands twice in its tag, or, for a script, when "<script" or "<style" stands in one of its attributes: that's how a
+nonce looks that was put into somebody else's tag. The look through the rest of the page while the parser waits didn't know that rule. So a
+file was asked for early that the page's policy doesn't allow. It was never run, but its server got the request.
+Now the early request goes by the same rule as the element, except for scripts under 'strict-dynamic', which are asked for early as before.
+https://www.w3.org/TR/CSP3/#is-element-nonceable
+Needs 0247.
+
+--- a/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
++++ b/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
+@@ -119,6 +119,17 @@ public:
+     {
+     }
+ 
++    // As in Element::isNonceable(): https://www.w3.org/TR/CSP3/#is-element-nonceable
++    static bool hasTagInAttribute(const HTMLToken::AttributeList& attributes)
++    {
++        auto hasTag = [](StringView text) {
++            return text.containsIgnoringASCIICase("<script"_s) || text.containsIgnoringASCIICase("<style"_s);
++        };
++        return attributes.containsIf([&](auto& attribute) {
++            return hasTag(attribute.name.span()) || hasTag(attribute.value.span());
++        });
++    }
++
+     void processAttributes(const HTMLToken::AttributeList& attributes, Vector<PreloadScannerPictureState>& pictureState)
+     {
+         ASSERT(isMainThread());
+@@ -126,15 +137,22 @@ public:
+             return;
+ 
+         Ref document = m_document.get();
++        bool hasDuplicateAttribute = false;
+         for (size_t i = 0; i < attributes.size(); ++i) {
+             auto& attribute = attributes[i];
+             // An attribute that stands twice in a tag: the first one counts, as in the element.
+-            if (attributes.findIf([&](auto& other) { return other.name == attribute.name; }) != i)
++            if (attributes.findIf([&](auto& other) { return other.name == attribute.name; }) != i) {
++                hasDuplicateAttribute = true;
+                 continue;
++            }
+             auto knownAttributeName = AtomString::lookUp(attribute.name.span());
+             processAttribute(knownAttributeName, attribute.value.span(), pictureState);
+         }
+ 
++        // Where the element ignores its nonce, the early request is checked by the page's policy without one, too.
++        if (!m_nonceAttribute.isNull() && (hasDuplicateAttribute || (m_tagId == TagId::Script && hasTagInAttribute(attributes))))
++            m_nonceAttribute = { };
++
+         if (m_tagId == TagId::Source && !pictureState.isEmpty() && !pictureState.last().sourceMatched && m_mediaMatched && m_typeMatched && !m_srcSetAttribute.isEmpty()) {
+             auto sourceSize = SizesAttributeParser(m_sizesAttribute, document).effectiveSize();
+             ImageCandidate imageCandidate = bestFitSourceForImageAttributes(m_deviceScaleFactor, AtomString { m_urlToLoad }, m_srcSetAttribute, sourceSize);

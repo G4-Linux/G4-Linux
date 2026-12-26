@@ -297,6 +297,9 @@ Tools: overlay/.shchk/jsperf (not published).
              here without the change too.
 0251         WebKit 75c76714a5df (bug 323646): a style query in ::before or ::after of the container itself asks its new style, not the
              one before. No switch, as WebKit has it.
+0254         ours: a nonce that the element ignores (an attribute twice in the tag, "<script" in a script's attribute) doesn't count for the
+             early request either. Files that the page's Content-Security-Policy doesn't allow were asked for, though never run. Needs
+             0247. No switch.
 
 Styles, tested
 --------------
