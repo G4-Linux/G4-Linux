@@ -688,6 +688,8 @@ static char *plain(const char *line, double *frac)
 		return g_strdup("Working out what it needs…");
 	if (g_str_has_prefix(l, "* ") && strlen(l) > 2)
 		return g_strdup(l + 2);
+	if (g_str_has_prefix(l, "Installing ") && strchr(l, '/'))
+		return g_strdup("Getting ready…");      /* (the `g4` command's first word, with packages' names: "g4linux/radio") */
 	if (g_str_has_prefix(l, "Installing ") || g_str_has_prefix(l, "Removing ") || g_str_has_prefix(l, "Downloading "))
 		return g_strdup(l);
 	return NULL;

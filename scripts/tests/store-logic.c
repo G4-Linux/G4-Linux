@@ -44,8 +44,22 @@ static void because(gboolean removing, const char *said, const char *has)
 	check(strstr(why, has) != NULL, what);
 }
 
+/* What the App Store shows for a line of the `g4` command's or emerge's. */
+static void shows(const char *line, const char *words)
+{
+	double f = -1;
+	g_autofree char *said = plain(line, &f), *what = g_strdup_printf("“%s” is shown as: %s", line, said ? said : "nothing");
+	check(!g_strcmp0(said, words), what);
+}
+
 int main(void)
 {
+	shows("Installing g4linux/radio...", "Getting ready…");
+	shows("Installing games-emulation/openmsx games-emulation/msx-games...", "Getting ready…");
+	shows("Calculating dependencies  ... done!", "Working out what it needs…");
+	shows(">>> Fetching (1 of 2) g4linux/radio-1::g4linux", "Downloading 1 of 2…");
+	shows(">>> Installing (2 of 2) g4linux/radio-1-r3::g4linux", "Installing 2 of 2: radio");
+	shows("Done.", NULL);
 	load_store();
 	static const char *const q[][2] = {
 		{"email", "Browser"}, {"photo editor", "Pictures"}, {"word processor", "AbiWord"}, {"spreadsheets", "Gnumeric"},

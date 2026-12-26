@@ -1438,6 +1438,8 @@ static void cut_dock(const cairo_region_t *shape)
 	g_free(rs);
 }
 
+static void launchpad_dock_changed(void);
+
 /* The Dock window is cut to the bar and the magnified icons above it. */
 static void shape_dock(void)
 {
@@ -1492,6 +1494,7 @@ static void shape_dock(void)
 	}
 	cairo_region_destroy(reg);
 	cairo_region_destroy(vis);
+	launchpad_dock_changed();
 }
 
 static void layout_dock(void)

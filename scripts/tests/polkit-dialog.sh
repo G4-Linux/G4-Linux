@@ -3,7 +3,7 @@
 # The password prompt's window (g4-polkit-dialog.c, built into a test with the memory checker; no polkitd, nobody
 # asked), under G4 Linux's theme in Light and in Dark, and under another: every word on it can be read (its contrast
 # with the window is measured), also after a wrong password; and a wrong password, then the right one, each reaches
-# the agent as typed.
+# the agent as typed. And the program's name for the menu bar (WM_CLASS): the one that asks.
 #   scripts/tests/polkit-dialog.sh [DIALOGDIR]      (default apps/polkit; an older copy, to see it fail), in the forge VM
 [ "$(uname)" = Linux ] || { echo "run this in the forge VM (bin/forge run)"; exit 2; }
 cd "$(dirname "$0")/../.." || exit 2
@@ -15,6 +15,8 @@ cat > $T/t.c <<'C'
 #include "g4-polkit-dialog.c"
 #undef main
 #include <fcntl.h>
+#include <gdk/gdkx.h>
+#include <X11/Xutil.h>
 static int bad, answers[2];
 static double part(double c) { return c <= .03928 ? c / 12.92 : pow((c + .055) / 1.055, 2.4); }
 /* (a see-through colour, over the window) */
@@ -84,6 +86,9 @@ int main(int argc, char **argv)
 	say_line("person QWRh"); say_line("show");
 	if (!D.win)
 		return 2;
+	XClassHint h = {0};
+	XGetClassHint(GDK_DISPLAY_XDISPLAY(gdk_display_get_default()), GDK_WINDOW_XID(gtk_widget_get_window(D.win)), &h);
+	printf(!g_strcmp0(h.res_class, "Disk Utility") ? "   ok: in the menu bar: %s\n" : (bad = 1, "   FAILED: in the menu bar: %s, not Disk Utility\n"), h.res_class);
 	read_all("the question");
 	type("nope", "answer 0 bm9wZQ==\n");
 	say_line("wrong");
@@ -94,7 +99,7 @@ int main(int argc, char **argv)
 	return bad;
 }
 C
-gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -I"$SRC" -o $T/t $T/t.c $(pkg-config --cflags --libs gtk+-3.0) -lm > $T/build.log 2>&1 || { grep -m3 error $T/build.log; exit 2; }
+gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -I"$SRC" -o $T/t $T/t.c $(pkg-config --cflags --libs gtk+-3.0) -lX11 -lm > $T/build.log 2>&1 || { grep -m3 error $T/build.log; exit 2; }
 Xvfb -displayfd 5 -screen 0 800x500x24 -noreset -nolisten tcp 5> $T/display > /dev/null 2>&1 & X=$!
 for i in $(seq 100); do [ -s $T/display ] && break; sleep .1; done
 export DISPLAY=:$(cat $T/display) HOME=$T/home XDG_RUNTIME_DIR=$T/run XDG_DATA_DIRS=$T/share:/usr/local/share:/usr/share LANG=C.UTF-8

@@ -10,9 +10,12 @@
  * about 2 kB). This lays them over the theme, a step above it, so the theme's rules take them; GTK restyles
  * each window and nothing else is read. A program in another theme is left alone.
  *
- * It costs a program nothing until a switch: no timers, nothing watched but GTK's own settings. */
+ * It costs a program nothing until a switch: no timers, nothing watched but GTK's own settings.
+ *
+ * And because every GTK 3 program loads it, a few things all of them need are here too, each under its own heading. */
 #include <gtk/gtk.h>
 #include <gtk/gtk-a11y.h>
+#include <gdk/gdkx.h>
 #include <string.h>
 
 #define MARK "/* g4-appearance"
@@ -78,6 +81,32 @@ static void reach(gboolean on)
 	for (GList *l = tops; l; l = l->next)
 		reach_all(l->data, GINT_TO_POINTER(on));
 	g_list_free(tops);
+}
+
+/* ---- A program that's opened again ----
+ * A link in a note while the Browser is open behind it, "Open" in the App Store: the program that's already open is
+ * told of it, and asks for its window to come to the front. GTK asks with the time of the person's last click in that
+ * same program, so to the window manager it was an old window pushing itself forward, and it stayed behind; the link
+ * opened in a tab nobody saw. Somebody has just opened it, so now is the time that counts. (Nothing comes forward by
+ * this alone: only a program that asks. One that has no window yet is just starting, and is left as it is.) */
+static gboolean on_opened_again(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
+{
+	(void)h; (void)n; (void)u;
+	GObject *app = g_value_get_object(&v[0]);
+	GdkWindow *w = NULL;
+	for (GList *l = GTK_IS_APPLICATION(app) ? gtk_application_get_windows(GTK_APPLICATION(app)) : NULL; l && !w; l = l->next)
+		w = gtk_widget_get_window(l->data);
+	if (w && GDK_IS_X11_WINDOW(w))
+		gdk_x11_window_set_user_time(w, gdk_x11_get_server_time(w));
+	return TRUE;
+}
+
+static void opened_again(void)
+{
+	static const char *const ways[] = {"activate", "open", "command-line"};
+	g_type_class_ref(G_TYPE_APPLICATION);
+	for (guint i = 0; i < G_N_ELEMENTS(ways); i++)
+		g_signal_add_emission_hook(g_signal_lookup(ways[i], G_TYPE_APPLICATION), 0, on_opened_again, NULL, NULL);
 }
 
 /* ---- Names ----
@@ -269,9 +298,13 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 	names_from_tooltips();
 	command_keys();
 	command_clicks();
+	opened_again();
 	GtkSettings *s = gtk_settings_get_default();
 	if (!s)
 		return;
+	/* Words that can be copied (Software Update's release, Get Info) aren't all selected, in blue, as soon as a window
+	 * opens or Tab comes by. */
+	g_object_set(s, "gtk-label-select-on-focus", FALSE, NULL);
 	g_object_get(s, "gtk-color-scheme", &at_start, NULL);
 	if (g_getenv("G4_APPEARANCE_DEBUG"))
 		g_printerr("libg4-appearance: loaded, scheme at start %s\n", at_start && *at_start ? "set" : "none");

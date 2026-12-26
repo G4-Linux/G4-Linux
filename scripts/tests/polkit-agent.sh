@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The password prompt's agent (g4-polkit-agent.c, built into a test with AddressSanitizer; no polkitd,
 # nobody asked): a request cancelled in the very moment its window answers; and whose name the prompt
-# gives, for programs of ours and for ones that only call themselves that.
+# gives, for programs of ours and for ones that only call themselves that; and polkit's own words, its command
+# line only where the name doesn't say what's to run.
 #   scripts/tests/polkit-agent.sh [AGENTDIR]      (default apps/polkit), in the forge VM, not as root
 [ "$(uname)" = Linux ] || { echo "run this in the forge VM (bin/forge run)"; exit 2; }
 cd "$(dirname "$0")/../.."
@@ -29,6 +30,16 @@ static void name(const char *what, const char *action, const char *program, cons
 	bad |= !ok;
 	g_object_unref(d);
 }
+static void words(const char *what, const char *action, const char *program, const char *message, const char *want)
+{
+	PolkitDetails *d = polkit_details_new();
+	if (program) polkit_details_insert(d, "program", program);
+	g_autofree char *got = words_for(action, d, message);
+	gboolean ok = !g_strcmp0(got, want);
+	printf(ok ? "   ok: %s: %s\n" : "   FAILED: %s: %s, not %s\n", what, got ? got : "nothing under it", want ? want : "nothing");
+	bad |= !ok;
+	g_object_unref(d);
+}
 static GPid start(char **argv) { GPid p = 0; g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &p, NULL); g_usleep(400000); return p; }
 static GCancellable *can;
 static int answered;
@@ -45,6 +56,11 @@ int main(int argc, char **argv)
 	name("our updater", X, "/usr/bin/g4-update", "needed to run `/usr/bin/g4-update --yes' as the super user", 0, "Software Update");
 	name("our updater, by the message", X, NULL, "needed to run `/usr/bin/g4-update --yes' as the super user", 0, "Software Update");
 	name("a g4-update of someone's own", X, fake, fakesay, 0, qfake);
+	const char *ours = "Authentication is needed to run `/usr/bin/g4-update --yes' as the super user", *other = "Authentication is needed to run `/usr/bin/thing' as the super user";
+	words("our updater", X, "/usr/bin/g4-update", ours, NULL);
+	words("a g4-update of someone's own", X, fake, fakesay, fakesay);
+	words("a program without a name", X, "/usr/bin/thing", other, other);
+	words("what a program asks in its own words", "org.test", NULL, "Authentication is required to format a disk", "Authentication is required to format a disk");
 	GPid a = start((char *[]){store, "60", NULL}), b = start((char *[]){thing, "60", NULL}), c = start((char *[]){"python3", script, NULL}), e = start((char *[]){"/bin/sleep", "60", NULL});
 	name("a g4-store of someone's own, asking", "org.test", NULL, "", a, qstore);
 	name("one with a menu entry of its own making", "org.test", NULL, "", b, qthing);
