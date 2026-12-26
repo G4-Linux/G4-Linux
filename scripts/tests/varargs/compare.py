@@ -31,8 +31,10 @@ TRIPLES = {"gst_structure_new": 1, "gst_structure_set": 1, "gst_caps_new_simple"
 TRIPLES_GET = {"gst_structure_get": 1}
 PAIRS = {"jsc_value_function_call": 1, "jsc_value_object_invoke_method": 2, "jsc_value_constructor_call": 1}
 TAGS = {"gst_tag_list_new": 0, "gst_tag_list_add": 2}
-TAG64 = {"duration": "guint64", "geo-location-latitude": "gdouble", "geo-location-longitude": "gdouble", "geo-location-elevation": "gdouble", "replaygain-track-gain": "gdouble", "replaygain-track-peak": "gdouble", "replaygain-album-gain": "gdouble",
-         "replaygain-album-peak": "gdouble", "replaygain-reference-level": "gdouble", "beats-per-minute": "gdouble", "capturing-shutter-speed": None}
+TAG64 = {"duration": "guint64", "beats-per-minute": "gdouble", "image-horizontal-ppi": "gdouble", "image-vertical-ppi": "gdouble", "capturing-shutter-speed": None}  # (a fraction: two numbers)
+TAG64.update({"replaygain-" + n: "gdouble" for n in ("track-gain", "track-peak", "album-gain", "album-peak", "reference-level")})
+TAG64.update({"geo-location-" + n: "gdouble" for n in ("latitude", "longitude", "elevation", "horizontal-error", "movement-speed", "movement-direction", "capture-direction")})
+TAG64.update({"capturing-" + n: "gdouble" for n in ("focal-ratio", "focal-length", "focal-length-35mm", "digital-zoom-ratio", "exposure-compensation")})
 
 
 def passed(a):
@@ -207,8 +209,11 @@ class Checker:
         a = c["args"]; i = first
         while i + 1 < len(a) and not last(a[i]):
             for n in a[i].get("texts") or ["?"]:
-                self.one(c, "tag \"%s\"" % n, TAG64.get(n, "gint"), a[i + 1], False)
-            i += 2
+                if n == "?" or TAG64.get(n, "") is None:
+                    self.say("ASK", c, "a tag whose name isn't in the text, or a fraction: it gets %s" % a[i + 1]["type"])
+                else:
+                    self.one(c, "tag \"%s\"" % n, TAG64.get(n, "gint"), a[i + 1], False)
+            i += 2 if TAG64.get(n, "") is not None else 3
 
     def rows(self, c, first, get):
         """columns of a list: which list isn't known, so it's fine if one of the program's lists takes them all"""

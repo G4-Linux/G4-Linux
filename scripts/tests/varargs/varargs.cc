@@ -121,6 +121,7 @@ int plugin_init(struct plugin_name_args *p, struct plugin_gcc_version *v)
 	if (!plugin_default_version_check(v, &gcc_version)) { error("varargs: made for another compiler"); return 1; }
 	const char *file = NULL; for (int i = 0; i < p->argc; i++) if (!strcmp(p->argv[i].key, "out")) file = p->argv[i].value;
 	out = file ? fopen(file, "a") : stderr; if (!out) { error("varargs: %s cannot be opened", file); return 1; }
-	setvbuf(out, NULL, _IOFBF, 1 << 20);
+	/* (a buffer of its own: without one the C library takes 4 KB, and several compilers at once would write into the middle of each other's lines) */
+	static char buffer[1 << 20]; setvbuf(out, buffer, _IOFBF, sizeof buffer);
 	register_callback(p->base_name, PLUGIN_PRE_GENERICIZE, function, NULL); return 0;
 }
