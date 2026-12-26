@@ -1,0 +1,59 @@
+The end of a film without sound is its end, also when the last pictures are missing or its header states too much (G4 Linux).
+WebKit's player ignores an "end" that belongs to the time before a jump. It takes one for that if the film's place is before the stated length
+and the part that shows the picture has no mark "at the end". But GStreamer sends the message first and sets the mark afterwards, so with one
+processor the player could read the message in between. The place is before the stated length whenever a header states too much, and also when
+the last pictures were left out because the Mac was too slow for them. Then the real end was ignored: the page was never told that the film had
+ended, and with 0277 a film that loops stood still for good.
+Now the player also asks that part for its own note, which is set before the message goes out, and which a jump clears like the mark.
+With sound the player sees another mark long before the message, so those films never had this fault.
+WebKit's newest source has the same gap.
+Needs nothing. No switch.
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -84,6 +84,7 @@
+ #include <cstring>
+ #include <glib.h>
+ #include <gst/audio/streamvolume.h>
++#include <gst/base/gstbasesink.h>
+ #include <gst/gst.h>
+ #include <gst/pbutils/missing-plugins.h>
+ #include <gst/pbutils/pbutils.h>
+@@ -2104,6 +2105,25 @@ void MediaPlayerPrivateGStreamer::muteChangedCallback(MediaPlayerPrivateGStreame
+     });
+ }
+ 
++static bool isSinkAtItsEnd(GRefPtr<GstElement> sink)
++{
++    while (sink && GST_IS_BIN(sink.get())) {
++        GUniquePtr<GstIterator> iterator(gst_bin_iterate_sinks(GST_BIN_CAST(sink.get())));
++        GValue value = G_VALUE_INIT;
++        if (gst_iterator_next(iterator.get(), &value) != GST_ITERATOR_OK)
++            return false;
++        sink = GST_ELEMENT_CAST(g_value_get_object(&value));
++        g_value_unset(&value);
++    }
++    if (!sink || !GST_IS_BASE_SINK(sink.get()))
++        return false;
++
++    GST_OBJECT_LOCK(sink.get());
++    bool isAtItsEnd = GST_BASE_SINK_CAST(sink.get())->eos;
++    GST_OBJECT_UNLOCK(sink.get());
++    return isAtItsEnd;
++}
++
+ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+ {
+     GUniqueOutPtr<GError> err;
+@@ -2209,6 +2229,11 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+             eosFlagIsSetInSink = sinkPad && GST_PAD_IS_EOS(sinkPad.get());
+         }
+ 
++        // G4 Linux: a sink posts its end first, and only then does its pad get the flag. With one processor the message can be read in between, and the
++        // end of a silent film whose last pictures are missing was taken for an old one. The sink's own note is there before the message goes out, and
++        // a flush takes it away as well. (Not under the sink's preroll lock: it holds that one while it waits for this thread to draw.)
++        eosFlagIsSetInSink = eosFlagIsSetInSink || (player && player->isVideoPlayer() && isSinkAtItsEnd(m_videoSink)) || isSinkAtItsEnd(m_audioSink);
++
+         MediaTime playbackPosition = GST_CLOCK_TIME_IS_VALID(gstreamerPosition)? MediaTime(gstreamerPosition, GST_SECOND) : MediaTime::zeroTime();
+         if (!player->isLooping() && !eosFlagIsSetInSink && duration.isValid()
+             && ((m_playbackRate >= 0 && playbackPosition < duration && duration.isFinite())
