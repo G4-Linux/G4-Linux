@@ -403,18 +403,26 @@ static gboolean as_read(const Contact *c)
 	       st.st_size == c->size;
 }
 
+/* Something was found that this program hasn't written itself, and the window hasn't been told yet (store_shown). */
+static gboolean news;
+
+void store_shown(void) { news = FALSE; }
+
 /* Before it's changed here: a sync may have written it this very second, and the news of that is still on its way. What's new
  * in it is taken over first, so that a save doesn't put back what was there before. */
 void contact_catch_up(Contact *c)
 {
 	Contact *now = as_read(c) ? NULL : read_card(c->book, c->file);
-	if (now)
-		take_over(c, now);
+	if (!now)
+		return;
+	take_over(c, now);
+	news = TRUE;            /* (when the folder is read again, there's nothing new in it any more) */
 }
 
 void store_reload_book(Book *b)
 {
 	VdirInfo *i = vdir_info(b->dir);
+	news = news || g_strcmp0(b->name, i->name) || b->readonly != i->readonly;
 	g_free(b->name);
 	b->name = g_strdup(i->name);
 	b->readonly = i->readonly;
@@ -433,6 +441,7 @@ void store_reload_book(Book *b)
 		if (old) {
 			if (as_read(old))
 				continue;
+			news = TRUE;
 			Contact *now = read_card(b, name);
 			if (now) {
 				take_over(old, now);
@@ -442,16 +451,20 @@ void store_reload_book(Book *b)
 			continue;
 		}
 		Contact *c = read_card(b, name);
-		if (c)
+		if (c) {
+			news = TRUE;
 			g_ptr_array_add(b->cards, c);
+		}
 	}
 	if (d)
 		g_dir_close(d);
 	/* (one deleted elsewhere while it's being changed here is kept: Done writes it again) */
 	for (guint k = 0; k < b->cards->len; k++)
 		if (!g_hash_table_contains(seen, ((Contact *)b->cards->pdata[k])->file) &&
-		    !(card_editing() && card_contact() == b->cards->pdata[k]))
+		    !(card_editing() && card_contact() == b->cards->pdata[k])) {
+			news = TRUE;
 			g_ptr_array_remove_index(b->cards, k--);
+		}
 }
 
 static int account_rank(const char *id)
@@ -509,14 +522,18 @@ void store_rescan(void)
 		if (!b) {
 			b = book_from(info);
 			g_ptr_array_add(books, b);
+			news = TRUE;
 		}
+		news = news || g_strcmp0(b->account, info->account);
 		g_free(b->account);
 		b->account = g_strdup(info->account);
 		store_reload_book(b);
 	}
 	for (guint i = 0; i < books->len; i++)
-		if (!g_hash_table_contains(seen, ((Book *)books->pdata[i])->dir))
+		if (!g_hash_table_contains(seen, ((Book *)books->pdata[i])->dir)) {
+			news = TRUE;
 			g_ptr_array_remove_index(books, i--);
+		}
 	g_ptr_array_sort(books, book_order);
 }
 
@@ -1209,7 +1226,8 @@ static gboolean watch_fire(gpointer u)
 	watch_id = 0;
 	store_rescan();
 	store_watch(watch_cb);
-	if (watch_cb)
+	/* (most often it's what was just saved here, and the list has it: made again a second later it would take a click with it) */
+	if (watch_cb && news)
 		watch_cb();
 	return G_SOURCE_REMOVE;
 }
