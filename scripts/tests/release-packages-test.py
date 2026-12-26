@@ -3,6 +3,7 @@
 """The packages that an update publishes (forge/release.sh): the disc's, the App Store's add-ons, and what each of them asks for,
 also at the moment it's installed. The C library asks for locale-gen then, and the disc is made without it: with no locale-gen
 to be had, Portage leaves a Mac's old C library there and says that all went well.
+And a package is needed in its slot: a disc with GTK 3 has nothing for an app that asks for GTK 2, though the name is the same.
 
     python3 scripts/tests/release-packages-test.py      (anywhere: on a small tree made for it)
 """
@@ -22,8 +23,16 @@ BUILT = {   # what the build machine has: what each asks for, by kind
     "games-puzzle/tiles-2": {"RDEPEND": "sys-libs/glibc", "IDEPEND": "app-eselect/eselect-tiles", "BDEPEND": "dev-build/meson"},
     "app-eselect/eselect-tiles-1": {},
     "dev-build/meson-1.9": {},
+    "x11-libs/gtk+-3.24.52": {"SLOT": "3"},
+    "x11-libs/gtk+-2.24.33-r4": {"SLOT": "2", "RDEPEND": "x11-themes/adwaita"},
+    "x11-themes/adwaita-3.28": {},
+    "dev-lang/lua-5.1.5-r200": {"SLOT": "5.1"},
+    "dev-lang/lua-5.4.8": {"SLOT": "5.4"},
+    "dev-lang/python-3.13.9": {"SLOT": "3.13"},
+    "dev-lang/python-3.14.2": {"SLOT": "3.14"},
+    "games-board/chess-4": {"RDEPEND": "x11-libs/gtk+:2 x11-libs/gtk+:3 >=dev-lang/lua-5.4:5.4=[deprecated] || ( dev-lang/python:3.14 dev-lang/python:3.13 )"},
 }
-DISC = ["sys-libs/glibc-2.43-r7", "app-shells/bash-5.3", "app-crypt/pinentry-1.3.3"]
+DISC = ["sys-libs/glibc-2.43-r7", "app-shells/bash-5.3", "app-crypt/pinentry-1.3.3", "x11-libs/gtk+-3.24.52", "dev-lang/lua-5.1.5-r200", "dev-lang/python-3.13.9"]
 fail = 0
 def check(ok, what, detail=""):
     global fail
@@ -47,9 +56,9 @@ def published(ready):
         for cpv in ready:
             path = f"{cpv}-1.gpkg.tar"
             (pkgs / path).parent.mkdir(parents=True, exist_ok=True); (pkgs / path).write_bytes(b"package")
-            index.append(f"CPV: {cpv}\nBUILD_TIME: 1760000000\nBUILD_ID: 1\nPATH: {path}")
+            index.append(f"CPV: {cpv}\nBUILD_TIME: 1760000000\nBUILD_ID: 1\nPATH: {path}\nSLOT: {BUILT[cpv].get('SLOT', '0')}")
         (pkgs / "Packages").write_text("\n\n".join(index) + "\n\n")
-        store.write_text("package=games-puzzle/tiles\n")
+        store.write_text("package=games-puzzle/tiles\npackage=games-board/chess\n")
         r = subprocess.run([sys.executable, "-", pkgs, disc, stage, store], input=PICK, text=True, capture_output=True)
         if r.returncode:
             print(r.stderr[-600:])
@@ -63,6 +72,9 @@ check("app-admin/eselect-1.4.30" in got, "...and what that needs itself", sorted
 check({"games-puzzle/tiles-2", "net-libs/soup-3", "app-eselect/eselect-tiles-1"} <= got, "the add-ons, and what they ask for", sorted(got))
 check("dev-build/meson-1.9" not in got, "not what's needed only to build one", sorted(got))
 check(not missing, "nothing is missing", missing)
+check({"x11-libs/gtk+-2.24.33-r4", "dev-lang/lua-5.4.8"} <= got, "a package that the disc has in another slot only", sorted(got))
+check("x11-themes/adwaita-3.28" in got, "...and what that needs itself", sorted(got))
+check("dev-lang/python-3.14.2" not in got, "either of two will do, and the disc has one: not the other", sorted(got))
 got, missing = published([c for c in BUILT if not c.startswith("sys-apps/locale-gen")])
 check(any("sys-apps/locale-gen" in m for m in missing), "with no ready-built locale-gen it stops, and names it", missing)
 sys.exit(fail)
