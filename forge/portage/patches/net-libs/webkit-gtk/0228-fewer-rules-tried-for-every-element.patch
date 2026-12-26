@@ -1,0 +1,432 @@
+Fewer style rules are tried for every element (G4 Linux).
+
+Rules are kept by the id, class, attribute or tag they need, so that only a few are tried for an element. What fits none of these is
+tried for every element of the page. Six kinds of rules no longer are:
+- those with an attribute that SVG elements change late ([type=...], [href], [width] and others): kept by the attribute, as the
+  others are; an SVG element is asked for its attributes first if there are such rules
+- those whose names stand in an :is() or :where(): kept by what's in there, if it's one selector, or all of its selectors have tags
+- those for ::marker, ::selection and others for all elements: the element itself only notes which ones exist
+- :fullscreen, tried only while something fills the screen, and :autofill, only for an <input>
+- those for a -webkit- pseudo-element that no engine of this kind has: nothing can match them, so they're left out
+
+WEBKIT_FEW_RULE_BUCKETS=1 turns it off.
+
+--- a/Source/WebCore/style/ElementRuleCollector.cpp
++++ b/Source/WebCore/style/ElementRuleCollector.cpp
+@@ -37,6 +37,7 @@
+ #include "CSSValueKeywords.h"
+ #include "ContainerQueryEvaluator.h"
+ #include "DeclarationOrigin.h"
++#include "DocumentFullscreen.h"
+ #include "ElementInlines.h"
+ #include "ElementRareData.h"
+ #include "ElementTextDirection.h"
+@@ -212,6 +213,26 @@
+     }
+ }
+ 
++static bool isShowingSomethingFullscreen(const Document& document)
++{
++#if ENABLE(FULLSCREEN_API)
++    RefPtr fullscreen = document.fullscreenIfExists();
++    return fullscreen && fullscreen->isFullscreen();
++#else
++    UNUSED_PARAM(document);
++    return false;
++#endif
++}
++
++// "::marker", "*::marker" or "html|*::marker": see RuleSet::addToUniversalPseudoElementRules().
++static std::pair<PseudoElementType, bool> universalPseudoElement(const CSSSelector& selector)
++{
++    if (selector.match() == CSSSelector::Match::PseudoElement)
++        return { *CSSSelector::stylePseudoElementTypeFor(selector.pseudoElement()), false };
++    ASSERT(selector.match() == CSSSelector::Match::Tag);
++    return { *CSSSelector::stylePseudoElementTypeFor(selector.precedingInComplexSelector()->pseudoElement()), selector.tagQName().namespaceURI() != starAtom() };
++}
++
+ void ElementRuleCollector::collectMatchingRules(const MatchRequest& matchRequest)
+ {
+     ASSERT_WITH_MESSAGE(!(m_mode == SelectorChecker::Mode::StyleInvalidation && m_pseudoElementRequest), "When in StyleInvalidation or SharingRules, SelectorChecker does not try to match the pseudo ID. While ElementRuleCollector supports matching a particular pseudoId in this case, this would indicate a error at the call site since matching a particular element should be unnecessary.");
+@@ -232,10 +253,15 @@
+         for (auto& className : element.classNames())
+             collectMatchingRulesForList(matchRequest.ruleSet.classRules(className), matchRequest);
+     }
+-    if (element.hasAttributesWithoutUpdate() && matchRequest.ruleSet.hasAttributeRules()) {
++    auto hasAttributes = [&] {
++        // An SVG element can have changed "class", "href", "width" and others without its attributes knowing yet.
++        return matchRequest.ruleSet.hasLazyAttributeRules() && element.isSVGElement() ? element.hasAttributes() : element.hasAttributesWithoutUpdate();
++    };
++    if (matchRequest.ruleSet.hasAttributeRules() && hasAttributes()) {
+         Vector<const RuleSet::RuleDataVector*, 4> ruleVectors;
+         for (auto& attribute : element.attributes()) {
+-            if (auto* rules = matchRequest.ruleSet.attributeRules(attribute.localName(), isHTML))
++            // An element can have both "href" and "xlink:href".
++            if (auto* rules = matchRequest.ruleSet.attributeRules(attribute.localName(), isHTML); rules && !ruleVectors.contains(rules))
+                 ruleVectors.append(rules);
+         }
+         for (auto* rules : ruleVectors)
+@@ -253,8 +279,32 @@
+         collectMatchingRulesForList(matchRequest.ruleSet.rootElementRules(), matchRequest);
+     collectMatchingRulesForList(matchRequest.ruleSet.tagRules(element.localName(), isHTML), matchRequest);
+     collectMatchingRulesForList(matchRequest.ruleSet.universalRules(), matchRequest);
+-}
+ 
++    if (m_mode == SelectorChecker::Mode::StyleInvalidation || isShowingSomethingFullscreen(element.document()))
++        collectMatchingRulesForList(matchRequest.ruleSet.fullscreenRules(), matchRequest);
++
++    auto& universalPseudoElements = matchRequest.ruleSet.universalPseudoElements(element.isHTMLElement());
++    if (m_pseudoElementRequest) {
++        if (universalPseudoElements.types.contains(m_pseudoElementRequest->type()))
++            collectMatchingRulesForList(matchRequest.ruleSet.universalPseudoElementRules(), matchRequest);
++    } else if (m_mode == SelectorChecker::Mode::ResolvingStyle) {
++        // The element itself gets nothing from these rules, except that it's known to have such pseudo-elements.
++        // As in collectMatchingRulesForListSlow(), a rule in an @media that doesn't apply, or without properties, doesn't count.
++        if (!(universalPseudoElements.types & allPublicPseudoElementTypes).isEmpty()) {
++            for (auto& ruleData : *matchRequest.ruleSet.universalPseudoElementRules()) {
++                if (!ruleData.isEnabled() || (ruleData.styleRule().properties().isEmpty() && !m_shouldIncludeEmptyRules))
++                    continue;
++                auto [type, isOnlyForHTML] = universalPseudoElement(ruleData.selector());
++                if (!allPublicPseudoElementTypes.contains(type) || (isOnlyForHTML && !element.isHTMLElement()))
++                    continue;
++                m_matchedPseudoElements.add(type);
++                if (ruleData.pseudoElementBoxGeneration() == PseudoElementBoxGeneration::Normal)
++                    m_pseudoElementBoxGeneration = PseudoElementBoxGeneration::Normal;
++            }
++        }
++    } else
++        collectMatchingRulesForList(matchRequest.ruleSet.universalPseudoElementRules(), matchRequest);
++}
+ 
+ Vector<MatchedProperties>& ElementRuleCollector::declarationsForOrigin(DeclarationOrigin declarationOrigin)
+ {
+--- a/Source/WebCore/style/RuleSet.cpp
++++ b/Source/WebCore/style/RuleSet.cpp
+@@ -50,6 +50,7 @@
+ #include "StyleRuleImport.h"
+ #include "StyleSheetContents.h"
+ #include "UserAgentParts.h"
++#include <cstdlib>
+ #include <ranges>
+ 
+ namespace WebCore {
+@@ -123,14 +124,41 @@
+     return !hasOnlyOneCompound && hasHostInLastCompound;
+ }
+ 
+-static bool shouldHaveBucketForAttributeName(const CSSSelector& attributeSelector)
++enum class AttributeBucket : uint8_t { No, Yes, OnlyIfNothingElse };
++static AttributeBucket bucketForAttributeName(const CSSSelector& attributeSelector)
+ {
+     // Don't make buckets for lazy attributes since we don't want to synchronize.
+     if (attributeSelector.attribute().localNameLowercase() == HTMLNames::styleAttr->localName())
+-        return false;
++        return AttributeBucket::No;
++    // SVG elements have to synchronize these first, and there "type", "class", "href", "width" and others are among them.
+     if (SVGElement::animatableAttributeForName(attributeSelector.attribute().localName()) != nullQName())
+-        return false;
+-    return true;
++        return AttributeBucket::OnlyIfNothingElse;
++    return AttributeBucket::Yes;
++}
++
++// Rules in the universal bucket are tried for every element. WEBKIT_FEW_RULE_BUCKETS=1 leaves there what WebKit 2.52 has there.
++static bool hasMoreBuckets()
++{
++    static const bool hasMoreBuckets = !getenv("WEBKIT_FEW_RULE_BUCKETS");
++    return hasMoreBuckets;
++}
++
++static const CSSSelector* tagSelectorInSubject(const CSSSelector& complexSelector)
++{
++    for (auto* selector = &complexSelector; selector; selector = selector->precedingInComplexSelector()) {
++        if (selector->match() == CSSSelector::Match::Tag && selector->tagQName().localName() != starAtom())
++            return selector;
++        if (selector->relation() != CSSSelector::Relation::Subselector)
++            return nullptr;
++    }
++    return nullptr;
++}
++
++static bool haveAllTagSelectorsInSubjects(const CSSSelectorList& selectorList)
++{
++    return std::ranges::all_of(selectorList, [](auto& selector) {
++        return !!tagSelectorInSubject(selector);
++    });
+ }
+ 
+ void RuleSet::addRule(const StyleRule& rule, unsigned selectorIndex, unsigned selectorListIndex)
+@@ -192,7 +220,19 @@
+ #if ENABLE(VIDEO)
+     const CSSSelector* cuePseudoElementSelector = nullptr;
+ #endif
++    // Only looked at for a rule that would go into the universal bucket.
++    const CSSSelector* lazyAttributeSelector = nullptr;
++    const CSSSelector* fullscreenSelector = nullptr;
++    const CSSSelector* autofillSelector = nullptr;
++    const CSSSelector* otherPseudoElementSelector = nullptr;
++    const CSSSelectorList* selectorListWithTags = nullptr;
++    bool hasUnknownPseudoElement = false;
++    bool mayMatchHostOrScope = false;
++
+     const CSSSelector* selector = &ruleData.selector();
++    // An element that matches the rule also matches what's in an :is() or :where() with a single selector.
++    Vector<const CSSSelector*, 4> nestedSelectors;
++    bool isNested = false;
+     do {
+         switch (selector->match()) {
+         case CSSSelector::Match::Id:
+@@ -219,14 +259,25 @@
+         case CSSSelector::Match::Contain:
+         case CSSSelector::Match::Begin:
+         case CSSSelector::Match::End:
+-            if (shouldHaveBucketForAttributeName(*selector))
++            switch (bucketForAttributeName(*selector)) {
++            case AttributeBucket::Yes:
+                 attributeSelector = selector;
++                break;
++            case AttributeBucket::OnlyIfNothingElse:
++                lazyAttributeSelector = selector;
++                break;
++            case AttributeBucket::No:
++                break;
++            }
+             break;
+         case CSSSelector::Match::Tag:
+             if (selector->tagQName().localName() != starAtom())
+                 tagSelector = selector;
+             break;
+         case CSSSelector::Match::PseudoElement:
++            // Rules nested in one for a pseudo-element, ":is(x::part(y)):hover", match nothing.
++            if (isNested)
++                break;
+             switch (selector->pseudoElement()) {
+             case CSSSelector::PseudoElement::UserAgentPart:
+             case CSSSelector::PseudoElement::UserAgentPartLegacyAlias:
+@@ -250,7 +301,11 @@
+                 if (selector->argumentList()->first() != starAtom())
+                     namedPseudoElementSelector = selector;
+                 break;
++            case CSSSelector::PseudoElement::WebKitUnknown:
++                hasUnknownPseudoElement = true;
++                break;
+             default:
++                otherPseudoElementSelector = selector;
+                 break;
+             }
+             break;
+@@ -268,17 +323,41 @@
+                 focusVisibleSelector = selector;
+                 break;
+             case CSSSelector::PseudoClass::Host:
+-                hostPseudoClassSelector = selector;
++                if (!isNested)
++                    hostPseudoClassSelector = selector;
+                 break;
+             case CSSSelector::PseudoClass::Root:
+                 rootElementSelector = selector;
+                 break;
+             case CSSSelector::PseudoClass::Scope:
+-                m_hasHostOrScopePseudoClassRulesInUniversalBucket = true;
++                mayMatchHostOrScope = true;
++                break;
++#if ENABLE(FULLSCREEN_API)
++            case CSSSelector::PseudoClass::Fullscreen:
++            case CSSSelector::PseudoClass::InternalInWindowFullscreen:
++            case CSSSelector::PseudoClass::InternalFullscreenDocument:
++            case CSSSelector::PseudoClass::InternalAnimatingFullscreenTransition:
++                fullscreenSelector = selector;
++                break;
++#endif
++            case CSSSelector::PseudoClass::Autofill:
++            case CSSSelector::PseudoClass::WebKitAutofillAndObscured:
++            case CSSSelector::PseudoClass::WebKitAutofillStrongPassword:
++            case CSSSelector::PseudoClass::WebKitAutofillStrongPasswordViewable:
++                autofillSelector = selector;
+                 break;
+             default:
+-                if (hasHostOrScopePseudoClassSubjectInSelectorList(selector->selectorList()))
+-                    m_hasHostOrScopePseudoClassRulesInUniversalBucket = true;
++                if (hasHostOrScopePseudoClassSubjectInSelectorList(selector->selectorList())) {
++                    mayMatchHostOrScope = true;
++                    break;
++                }
++                if (selector->pseudoClass() == CSSSelector::PseudoClass::Is || selector->pseudoClass() == CSSSelector::PseudoClass::Where) {
++                    auto* selectorList = selector->selectorList();
++                    if (selectorList && selectorList->size() == 1)
++                        nestedSelectors.append(&selectorList->first());
++                    else if (selectorList && !selectorList->isEmpty() && haveAllTagSelectorsInSubjects(*selectorList))
++                        selectorListWithTags = selectorList;
++                }
+                 break;
+             }
+             break;
+@@ -291,9 +370,13 @@
+             break;
+         }
+         // We only process the subject (rightmost compound selector).
+-        if (selector->relation() != CSSSelector::Relation::Subselector)
+-            break;
+-        selector = selector->precedingInComplexSelector();
++        selector = selector->relation() == CSSSelector::Relation::Subselector ? selector->precedingInComplexSelector() : nullptr;
++        if (!selector && !isNested && mayMatchHostOrScope)
++            m_hasHostOrScopePseudoClassRulesInUniversalBucket = true;
++        if (!selector && !nestedSelectors.isEmpty() && !mayMatchHostOrScope && hasMoreBuckets()) {
++            selector = nestedSelectors.takeLast();
++            isNested = true;
++        }
+     } while (selector);
+ 
+     if (!m_hasHostPseudoClassRulesMatchingInShadowTree)
+@@ -410,10 +493,85 @@
+         return;
+     }
+ 
++    if (hasMoreBuckets() && !mayMatchHostOrScope) {
++        // Nothing is, or ever has, a pseudo-element with a -webkit- name that isn't known.
++        if (hasUnknownPseudoElement)
++            return;
++
++        if (lazyAttributeSelector) {
++            addToRuleSet(lazyAttributeSelector->attribute().localName(), m_attributeLocalNameRules, ruleData);
++            addToRuleSet(lazyAttributeSelector->attribute().localNameLowercase(), m_attributeLowercaseLocalNameRules, ruleData);
++            m_hasLazyAttributeRules = true;
++            return;
++        }
++
++        if (selectorListWithTags) {
++            // The names can be the same, also only in lower case.
++            auto addOnce = [&](const AtomString& name, AtomRuleMap& map) {
++                auto* rules = map.get(name);
++                if (!rules || rules->last().position() != ruleData.position())
++                    addToRuleSet(name, map, ruleData);
++            };
++            for (auto& nested : *selectorListWithTags) {
++                auto* nestedTagSelector = tagSelectorInSubject(nested);
++                addOnce(nestedTagSelector->tagQName().localName(), m_tagLocalNameRules);
++                addOnce(nestedTagSelector->tagLowercaseLocalName(), m_tagLowercaseLocalNameRules);
++            }
++            return;
++        }
++
++        if (autofillSelector) {
++            // Only an <input> can be filled in.
++            addToRuleSet(HTMLNames::inputTag->localName(), m_tagLocalNameRules, ruleData);
++            addToRuleSet(HTMLNames::inputTag->localName(), m_tagLowercaseLocalNameRules, ruleData);
++            return;
++        }
++
++        if (fullscreenSelector) {
++            m_fullscreenRules.append(ruleData);
++            return;
++        }
++
++        if (otherPseudoElementSelector && !containerQueryIdentifier && !scopeRuleIdentifier && addToUniversalPseudoElementRules(*otherPseudoElementSelector, ruleData))
++            return;
++    }
++
+     // If we didn't find a specialized map to stick it in, file under universal rules.
+     m_universalRules.append(ruleData);
+ }
+ 
++bool RuleSet::addToUniversalPseudoElementRules(const CSSSelector& pseudoElementSelector, const RuleData& ruleData)
++{
++    // "::marker" and "*::marker", nothing longer.
++    if (pseudoElementSelector.precedingInComplexSelector())
++        return false;
++
++    bool isOnlyForHTML = false;
++    if (auto& first = ruleData.selector(); &first != &pseudoElementSelector) {
++        if (first.precedingInComplexSelector() != &pseudoElementSelector || first.match() != CSSSelector::Match::Tag || first.tagQName().localName() != starAtom())
++            return false;
++        auto& namespaceURI = first.tagQName().namespaceURI();
++        isOnlyForHTML = namespaceURI == HTMLNames::xhtmlNamespaceURI;
++        if (!isOnlyForHTML && namespaceURI != starAtom())
++            return false;
++    }
++
++    auto type = CSSSelector::stylePseudoElementTypeFor(pseudoElementSelector.pseudoElement());
++    if (!type)
++        return false;
++
++    m_universalPseudoElementRules.append(ruleData);
++    auto add = [&](UniversalPseudoElements& pseudoElements) {
++        pseudoElements.types.add(*type);
++        if (ruleData.pseudoElementBoxGeneration() == PseudoElementBoxGeneration::Normal)
++            pseudoElements.boxGeneration = PseudoElementBoxGeneration::Normal;
++    };
++    add(m_universalPseudoElementsForHTML);
++    if (!isOnlyForHTML)
++        add(m_universalPseudoElements);
++    return true;
++}
++
+ void RuleSet::addPageRule(StyleRulePage& rule)
+ {
+     m_pageRules.append(rule);
+@@ -461,6 +619,8 @@
+     traverseVector(m_focusVisiblePseudoClassRules);
+     traverseVector(m_rootElementRules);
+     traverseVector(m_universalRules);
++    traverseVector(m_fullscreenRules);
++    traverseVector(m_universalPseudoElementRules);
+ }
+ 
+ template<typename Function> void RuleSet::traverseRuleDatas(Function&& function) const
+@@ -564,6 +724,8 @@
+     m_focusVisiblePseudoClassRules.shrinkToFit();
+     m_rootElementRules.shrinkToFit();
+     m_universalRules.shrinkToFit();
++    m_fullscreenRules.shrinkToFit();
++    m_universalPseudoElementRules.shrinkToFit();
+ 
+     m_pageRules.shrinkToFit();
+     m_features.shrinkToFit();
+--- a/Source/WebCore/style/RuleSet.h
++++ b/Source/WebCore/style/RuleSet.h
+@@ -114,11 +114,24 @@
+     const RuleDataVector* rootElementRules() const { return &m_rootElementRules; }
+     const RuleDataVector* universalRules() const { return &m_universalRules; }
+ 
++    // These only match while something is shown on the whole screen.
++    const RuleDataVector* fullscreenRules() const { return &m_fullscreenRules; }
++
++    // Rules like "::marker", for every element or every HTML element. Which pseudo-elements they are for is known without trying them.
++    struct UniversalPseudoElements {
++        EnumSet<PseudoElementType> types { };
++        PseudoElementBoxGeneration boxGeneration { PseudoElementBoxGeneration::NotForBeforeOrAfter };
++    };
++    const RuleDataVector* universalPseudoElementRules() const { return &m_universalPseudoElementRules; }
++    const UniversalPseudoElements& universalPseudoElements(bool isHTMLElement) const { return isHTMLElement ? m_universalPseudoElementsForHTML : m_universalPseudoElements; }
++
+     const Vector<Ref<StyleRulePage>>& pageRules() const { return m_pageRules; }
+ 
+     unsigned ruleCount() const { return m_ruleCount; }
+ 
+     bool hasAttributeRules() const { return !m_attributeLocalNameRules.isEmpty(); }
++    // For attributes that an SVG element may have to synchronize first.
++    bool hasLazyAttributeRules() const { return m_hasLazyAttributeRules; }
+     bool hasUserAgentPartRules() const { return !m_userAgentPartRules.isEmpty(); }
+     bool hasHostPseudoClassRulesMatchingInShadowTree() const { return m_hasHostPseudoClassRulesMatchingInShadowTree; }
+     bool hasHostOrScopePseudoClassRulesInUniversalBucket() const { return m_hasHostOrScopePseudoClassRulesInUniversalBucket; }
+@@ -149,6 +162,7 @@
+     using ScopeRuleIdentifier = unsigned;
+ 
+     void addRule(RuleData&&, CascadeLayerIdentifier, ContainerQueryIdentifier, ScopeRuleIdentifier, RuleFeatureSet::CollectionContext*);
++    bool addToUniversalPseudoElementRules(const CSSSelector& pseudoElementSelector, const RuleData&);
+ 
+     struct ResolverMutatingRule {
+         Ref<StyleRuleBase> rule;
+@@ -244,6 +258,12 @@
+     bool m_hasHostPseudoClassRulesMatchingInShadowTree { false };
+     bool m_hasViewportDependentMediaQueries { false };
+     bool m_hasHostOrScopePseudoClassRulesInUniversalBucket { false };
++    bool m_hasLazyAttributeRules { false };
++
++    RuleDataVector m_fullscreenRules;
++    RuleDataVector m_universalPseudoElementRules;
++    UniversalPseudoElements m_universalPseudoElementsForHTML;
++    UniversalPseudoElements m_universalPseudoElements;
+ };
+ 
+ inline const RuleSet::RuleDataVector* RuleSet::attributeRules(const AtomString& key, bool isHTMLName) const
