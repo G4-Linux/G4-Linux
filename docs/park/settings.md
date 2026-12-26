@@ -47,7 +47,7 @@ libxkbfile-dev, xinput, x11-utils.
 - `scripts/tests/settings-checks.sh`: every pane driven under g4-wm in Xvfb, files checked
   (desktop 12, effects 8, keyboard 8, energy 6, lock 13, users 6, password 4, datetime 7,
   wifi/update 4, Show All/back/forward/search 9). Real g4-power used for Energy Saver.
-- `scripts/tests/settings-displays.sh start|checks|lower`: two real RandR outputs on Xorg's
+- `scripts/tests/settings-displays.sh`: two real RandR outputs on Xorg's
   dummy driver: 18/18 (resize+Keep, unanswered revert, drag, mirror on/off, brightness via
   helper, night tint gamma incl. schedule).
 - `scripts/tests/settings-daemon.sh`: 18/18 (--once, only-what's-set, watch, a new input

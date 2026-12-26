@@ -1,18 +1,23 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# System Settings' Displays pane on two screens: X.Org's dummy driver (16 virtual
-# outputs; DUMMY0 stands for the built-in screen, DUMMY1 an external one) on :79,
-# with g4-wm. Resolutions, keeping or going back, arranging by dragging, mirroring,
-# the night tint's gamma, and the brightness through the helper.
-# First: scripts/tests/settings-app.sh build && ... root && ... polkit-on
-#   bin/forge run scripts/tests/settings-displays.sh [start|checks|stop]
+# System Settings' Displays pane on two screens: X.Org's dummy driver (16 virtual outputs; DUMMY0 stands for the built-in
+# screen, DUMMY1 an external one), with g4-wm. Resolutions, keeping them or going back, arranging by dragging, mirroring, the
+# night tint's gamma, and the brightness through the helper.
+#   bin/forge run scripts/tests/settings-displays.sh [screens] [tint]      (both; about three minutes)
+#   scripts/tests/settings-displays.sh start      only the two screens, for another test in the same system
+# In a system of its own (isolate.sh), like settings-checks.sh; controls are found by their names (ui.py).
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 S=$REPO/scripts/tests/settings-app.sh
+export G4_BUILDROOT=${G4_BUILDROOT:-$HOME/work/buildroot-ppc} G4S_OUT=${G4S_OUT:-$REPO/out/settings}
+if [ -z "${G4_ISOLATED:-}" ] && [ "${1:-}" != start ]; then
+	exec "$REPO/scripts/tests/isolate.sh" bash -c 'dbus-run-session -- bash "$0" "$@" 2>&1 | grep -v -e dbus-daemon -e xdg-desktop-portal -e pw.conf -e "^SpiRegistry" -e "^$"; exit ${PIPESTATUS[0]}' "$REPO/scripts/tests/settings-displays.sh" "$@"
+fi
 T=/tmp/g4s
 R=$T/root
 C=$T/config/g4linux
-export DISPLAY=:79 G4S_DISPLAY=:79 G4_SETTINGS_BUILTIN=DUMMY0
+unset NO_AT_BRIDGE; export G4S_A11Y=1 DISPLAY=:79 G4S_DISPLAY=:79 G4_SETTINGS_BUILTIN=DUMMY0
+[ "${1:-}" = start ] || { "$S" build && "$S" root > /dev/null && "$S" polkit-on; } || exit 2
 ok=0; bad=0
 pass() { echo "PASS  $*"; ok=$((ok + 1)); }
 fail() { echo "FAIL  $*"; bad=$((bad + 1)); }
@@ -46,125 +51,127 @@ dummy() {
 	X
 }
 up() {
-	sudo pkill -f "Xorg :79" 2>/dev/null; sleep 1
-	mkdir -p $T $REPO/out/settings; dummy > $T/dummy.conf
+	mkdir -p $G4S_OUT; dummy > $T/dummy.conf
 	sudo Xorg :79 -config $T/dummy.conf -noreset -nolisten tcp -logfile $T/xorg79.log > /dev/null 2>&1 &
-	for _ in $(seq 1 20); do xdpyinfo > /dev/null 2>&1 && break; sleep .5; done
+	for _ in $(seq 1 40); do xdpyinfo > /dev/null 2>&1 && break; sleep .5; done
 	xrandr --output DUMMY0 --mode 1024x768
 	for m in 1280x1024 1024x768 800x600; do xrandr --addmode DUMMY1 $m; done
 	xrandr --addmode DUMMY0 800x600
 	xrandr --output DUMMY1 --mode 1280x1024 --right-of DUMMY0
-	xrandr | grep -E "^DUMMY[01] "
+	[ "$(xrandr | grep -cE '^DUMMY[01] connected .*[0-9]x[0-9]')" = 2 ] || { echo "no two screens here"; tail -n 5 $T/xorg79.log; exit 2; }
 }
 
-# Coordinates are relative to the window's client area (its toolbar's top left).
-OX=0; OY=0
-locate() {
-	local w; w=$(timeout 5 xdotool search --onlyvisible --classname g4-settings 2>/dev/null | head -1)
-	[ -n "$w" ] || return
-	OX=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left X: *//p'); OY=$(xwininfo -id "$w" | sed -n 's/.*Absolute upper-left Y: *//p')
+# ui VERB ROLE NAME: a control, by its name; tab, choose and check for short.
+ui() { python3 "$REPO/scripts/tests/ui.py" g4-settings "$@" 2>> $T/ui.log || { fail "$(tail -n 1 $T/ui.log | cut -c1-300)"; return 1; }; }
+tab() { ui click "radio button" "$1"; sleep .6; }
+choose() { ui choose "$1" "$2"; sleep "${3:-.8}"; }
+check() { ui click "check box" "$1"; sleep .6; }
+# within SECONDS COMMAND...: true as soon as the command is (a busy machine takes its time).
+within() { local n=$(($1 * 5)); shift; while ! "$@" > /dev/null 2>&1; do n=$((n - 1)); [ $n -gt 0 ] || return 1; sleep .2; done; }
+# The Arrangement's drawing area, and the middle of a screen in it, fitted as the pane fits it (view_fit in pane-displays.c), from xrandr.
+area() {
+	ui at "check box" "Mirror displays" > /dev/null || return      # (which waits until it's there)
+	read AX AY AW AH < <(python3 "$REPO/scripts/tests/ui.py" g4-settings tree 2>/dev/null | sed -n 's/^ *drawing area *(\([0-9]*\), \([0-9]*\), \([0-9]*\), \([0-9]*\))$/\1 \2 \3 \4/p' | head -n 1); [ -n "$AH" ] || fail "the Arrangement isn't showing"
 }
-# The middle of a screen as the Arrangement draws it: its drawing area is at 29,91,
-# 610 x 190, fitted as the pane fits it (view_fit in pane-displays.c), from xrandr.
 middle() {
-	xrandr | awk -v want="$1" '/ connected/ { for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+$/) {
+	xrandr | awk -v want="$1" -v X="$AX" -v Y="$AY" -v W="$AW" -v H="$AH" '/ connected/ { for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+$/) {
 			split($i, a, /[x+]/); n++; name[n] = $1; w[n] = a[1]; h[n] = a[2]; x[n] = a[3]; y[n] = a[4] } }
 		END { minx = miny = 1e9; maxx = maxy = -1e9
 			for (i = 1; i <= n; i++) { if (x[i] < minx) minx = x[i]; if (y[i] < miny) miny = y[i];
 				if (x[i] + w[i] > maxx) maxx = x[i] + w[i]; if (y[i] + h[i] > maxy) maxy = y[i] + h[i] }
-			k = (610 - 40) / (maxx - minx); if ((190 - 40) / (maxy - miny) < k) k = (190 - 40) / (maxy - miny); if (k > .16) k = .16
-			x0 = (610 - (maxx - minx) * k) / 2 - minx * k; y0 = (190 - (maxy - miny) * k) / 2 - miny * k
-			for (i = 1; i <= n; i++) if (name[i] == want) printf "%d %d\n", 29 + x0 + (x[i] + w[i] / 2) * k, 91 + y0 + (y[i] + h[i] / 2) * k }'
+			k = (W - 40) / (maxx - minx); if ((H - 40) / (maxy - miny) < k) k = (H - 40) / (maxy - miny); if (k > .16) k = .16
+			x0 = (W - (maxx - minx) * k) / 2 - minx * k; y0 = (H - (maxy - miny) * k) / 2 - miny * k
+			for (i = 1; i <= n; i++) if (name[i] == want) printf "%d %d\n", X + x0 + (x[i] + w[i] / 2) * k, Y + y0 + (y[i] + h[i] / 2) * k }'
 }
-click() { xdotool mousemove $(($1 + OX)) $(($2 + OY)) click 1; sleep "${3:-.5}"; }
-combo() { xdotool mousemove $(($1 + OX)) $(($2 + OY)) click 1; sleep .5; xdotool key Escape; sleep .2; for _ in $(seq 1 "${4:-1}"); do xdotool key "$3"; sleep .3; done; sleep .5; }
-shot() { $T/vmshot $REPO/out/settings/check-$1.png $OX $OY 680 690 > /dev/null; }
+shot() { import -window root $G4S_OUT/check-$1.png; }
 geom() { xrandr | sed -n "s/^$1 connected \(primary \)\{0,1\}\([0-9x+]*\).*/\2/p"; }
 saved() { sed -n "s/^$1=//p" $C/displays 2>/dev/null; }
 # keep: answer the "Keep these display settings?" question with Keep.
-keep() { local d; for _ in $(seq 1 20); do d=$(xdotool search --onlyvisible --name '^Keep Display Settings$' 2>/dev/null | head -1); [ -n "$d" ] && break; sleep .25; done
-	[ -n "$d" ] || { echo "(no question)"; return 1; }
-	shot "${1:-keep}"; xdotool windowactivate --sync "$d" 2>/dev/null; xdotool windowfocus "$d"; sleep .3; xdotool key Return; sleep 1.5; }
+question() { d=$(xdotool search --onlyvisible --name '^Keep Display Settings$' 2>/dev/null | head -n 1); [ -n "$d" ]; }
+keep() {
+	within 10 question || { fail "no question whether to keep it"; return 1; }
+	# (No picture here, and not by name: it only waits 15 seconds, and a busy machine needs that for less.)
+	xdotool windowactivate --sync "$d" 2>/dev/null; xdotool windowfocus "$d"; sleep .3; xdotool key Return; sleep 1.5
+}
+size_is() { [ "$(geom DUMMY1)" = "$1" ]; }
+item() { echo "${1/x/ × }"; }      # as the pop-up writes a size
 
-checks() {
+screens() {
 	rm -f $C/displays
-	$S start displays > /dev/null; sleep 1; locate
+	$S start displays > /dev/null; sleep 1; area
 	shot displays-two
 	[ "$(geom DUMMY0)" = 1024x768+0+0 ] && [ "$(geom DUMMY1)" = 1280x1024+1024+0 ] && pass "two screens: built-in 1024x768, external 1280x1024 to its right" || fail "start: $(geom DUMMY0) $(geom DUMMY1)"
-	read mx my < <(middle DUMMY1); click $mx $my
-	# The external's sizes as the pane lists them: distinct, biggest first.
+	# A click on the external screen in the Arrangement chooses it.
+	read mx my < <(middle DUMMY1); xdotool mousemove $mx $my click 1; sleep .8
+	# The external's sizes as the pane lists them: distinct, biggest first; the two after the one it has.
 	sizes=$(xrandr | sed -n '/^DUMMY1 /,/^[A-Z]/p' | awk '/^   [0-9]+x[0-9]+ /{split($1,a,"x"); print a[1]*a[2], $1}' | sort -rn -k1,1 -s | awk '!seen[$2]++{print $2}')
-	# (Down: the size after the current one, 1280x1024.)
 	s1=$(echo "$sizes" | grep -A2 -x 1280x1024 | sed -n 2p); s2=$(echo "$sizes" | grep -A2 -x 1280x1024 | sed -n 3p)
-	combo 300 456 Down
-	keep keep-question
-	[ "$(geom DUMMY1)" = "$s1+1024+0" ] && pass "external to the next size down ($s1), kept" || fail "DUMMY1: $(geom DUMMY1), wanted $s1"
+	tab Resolution
+	choose Resolution "$(item $s1)"
+	keep
+	within 5 size_is "$s1+1024+0" && pass "external to $s1, kept" || fail "DUMMY1: $(geom DUMMY1), wanted $s1"
 	saved DUMMY1 | grep -q "^$s1@[0-9.]*+1024+0$" && saved DUMMY0 | grep -q '^1024x768@[0-9.]*+0+0$' && grep -q '^\[Screens DUMMY0 DUMMY1\]' $C/displays &&
 		pass "saved: [Screens DUMMY0 DUMMY1] DUMMY0=$(saved DUMMY0) DUMMY1=$(saved DUMMY1)" || fail "displays: $(cat $C/displays 2>&1)"
-	combo 300 456 Down
-	sleep 1; [ "$(geom DUMMY1)" = "$s2+1024+0" ] && pass "then $s2, while it asks" || fail "second size: $(geom DUMMY1), wanted $s2"
+	choose Resolution "$(item $s2)"
+	within 5 size_is "$s2+1024+0" && within 10 question && pass "then $s2, while it asks" || fail "second size: $(geom DUMMY1), wanted $s2 and the question"
 	shot keep-countdown
-	sleep 17
-	[ "$(geom DUMMY1)" = "$s1+1024+0" ] && pass "unanswered: back to $s1 after 15 seconds" || fail "no revert: $(geom DUMMY1)"
-	saved DUMMY1 | grep -q "^$s1@" && pass "and the file still has $s1" || fail "saved: $(saved DUMMY1)"
+	within 40 size_is "$s1+1024+0" && pass "unanswered: back to $s1" || fail "no revert: $(geom DUMMY1)"
+	! question && saved DUMMY1 | grep -q "^$s1@" && pass "the question is gone, and the file still has $s1" || fail "saved: $(saved DUMMY1)"
 	# Drag the external screen from beside the built-in to below it.
-	sleep .5; shot arrange-before
+	tab Arrangement; area
 	read mx my < <(middle DUMMY1); read bx by < <(middle DUMMY0)
-	xdotool mousemove $((OX + mx)) $((OY + my)) mousedown 1; sleep .2
+	xdotool mousemove $mx $my mousedown 1; sleep .3
 	# (to under the built-in: its middle, a screen's height lower)
-	tx=$bx; ty=$((by + (by - 91) + 20))
-	for i in 1 2 3 4 5 6 7 8 9 10; do xdotool mousemove $((OX + mx + (tx - mx) * i / 10)) $((OY + my + (ty - my) * i / 10)); sleep .03; done
-	sleep .2; xdotool mouseup 1; sleep 1.5
+	tx=$bx; ty=$((by + (by - AY) + 20))
+	for i in 1 2 3 4 5 6 7 8 9 10; do xdotool mousemove $((mx + (tx - mx) * i / 10)) $((my + (ty - my) * i / 10)); sleep .05; done
+	sleep .3; xdotool mouseup 1; sleep 1.5
 	g=$(geom DUMMY1)
 	[ "${g##*+}" = 768 ] && [ "${g%%+*}" = "$s1" ] && pass "dragged below: the external now at $g, touching the built-in's bottom edge" || fail "drag: $g"
 	saved DUMMY1 | grep -q '+768$' && pass "the new place saved ($(saved DUMMY1))" || fail "saved: $(saved DUMMY1)"
 	shot arranged-below
-	click 54 296 .5
+	check "Mirror displays"
 	keep
 	d0=$(geom DUMMY0); d1=$(geom DUMMY1)
 	[ "$d0" = "$d1" ] && [ "${d0#*+}" = "0+0" ] && pass "mirror: both the same ($d0), at 0,0" || fail "mirror: $d0 $d1"
 	shot mirrored
-	click 54 296 .5
+	check "Mirror displays"
 	keep
 	d0=$(geom DUMMY0); d1=$(geom DUMMY1)
 	[ "${d0#*+}" = "0+0" ] && [ "$d1" != "$d0" ] && [ "${d1##*+}" = 0 ] && pass "mirror off: side by side again ($d0, $d1)" || fail "unmirror: $d0 $d1"
-	# The night tint: its gamma, on the screens' CRTCs.
-	xdotool mousemove $((OX + 620)) $((OY + 450)); for _ in $(seq 1 8); do xdotool click 5; sleep .05; done; sleep .5
-	shot displays-lower
 }
 
-lower() {
-	$S stop > /dev/null; $S start displays > /dev/null; sleep 1; locate
-	xdotool mousemove $((OX + 340)) $((OY + 400)); for _ in $(seq 1 10); do xdotool click 5; sleep .05; done; sleep .5
-	shot displays-bottom
-	gamma() { xrandr --verbose | sed -n '/^DUMMY0 /,/^[A-Z]/p' | sed -n 's/^\tGamma: *//p' | head -1; }
+tint() {
+	$S stop > /dev/null; $S start displays > /dev/null; ui at "radio button" "Night Tint" > /dev/null || return
+	gamma() { xrandr --verbose | sed -n '/^DUMMY0 /,/^[A-Z]/p' | sed -n 's/^\tGamma: *//p' | head -n 1; }
+	kept() { sed -n "s/^$1=//p" $C/displays 2>/dev/null; }
 	[ "$(gamma)" = 1.0:1.0:1.0 ] && pass "gamma straight to begin with" || fail "gamma: $(gamma)"
 	# Brightness: elogind can't here (no backlight of its own, a remote session): the helper.
-	echo 11 | sudo tee $R/sys/class/backlight/nv_backlight/brightness > /dev/null
-	click 491 488; xdotool key Home Right Right Right Right; sleep 2
-	[ "$(sudo cat $R/sys/class/backlight/nv_backlight/brightness)" = 5 ] && pass "brightness 5 of 16 (through the helper, as elogind refused)" ||
-		fail "brightness: $(sudo cat $R/sys/class/backlight/nv_backlight/brightness)"
-	combo 294 580 Down
-	[ "$(sed -n 's/^mode=//p' $C/displays)" = on ] && pass "night tint On: displays [Night Tint] mode=on" || fail "tint: $(grep -A4 'Night Tint' $C/displays)"
+	bl=$R/sys/class/backlight/nv_backlight/brightness; echo 11 | sudo tee $bl > /dev/null
+	tab "Built-in Display"; ui slide Brightness .5; xdotool key --delay 80 Home Right Right Right Right
+	at5() { [ "$(sudo cat $bl)" = 5 ]; }
+	within 10 at5 && pass "brightness 5 of 16 (through the helper, as elogind refused)" || fail "brightness: $(sudo cat $bl)"
+	tab "Night Tint"; choose "Warmer colours after dark" On
+	[ "$(kept mode)" = on ] && pass "night tint On: displays [Night Tint] mode=on" || fail "tint: $(grep -A4 'Night Tint' $C/displays)"
 	g1=$(gamma); [ -n "$g1" ] && [ "$g1" != 1.0:1.0:1.0 ] && pass "the screens' gamma warmer: $g1" || fail "gamma on: $g1"
-	click 431 620; xdotool key End; sleep .8
-	g2=$(gamma); [ "$(sed -n 's/^warmth=//p' $C/displays)" = 100 ] && [ "$g2" != "$g1" ] && pass "warmth 100: warmth=100, gamma $g2" || fail "warmth: $g2 $(grep warmth $C/displays)"
+	ui slide Warmth .5; xdotool key End; sleep .8
+	g2=$(gamma); [ "$(kept warmth)" = 100 ] && [ "$g2" != "$g1" ] && pass "warmth 100: warmth=100, gamma $g2" || fail "warmth: $g2 $(kept warmth)"
 	shot tint-on
-	combo 294 580 Down
-	[ "$(sed -n 's/^mode=//p' $C/displays)" = scheduled ] && grep -q '^from=21:00$' $C/displays && grep -q '^to=07:00$' $C/displays &&
+	choose "Warmer colours after dark" Scheduled
+	[ "$(kept mode)" = scheduled ] && [ "$(kept from)" = 21:00 ] && [ "$(kept to)" = 07:00 ] &&
 		pass "Scheduled: mode=scheduled, from=21:00, to=07:00" || fail "scheduled: $(grep -A5 'Night Tint' $C/displays)"
-	h=$(date +%H); [ "$h" -ge 21 ] || [ "$h" -lt 7 ] && want=warm || want=straight
+	h=$(TZ=Pacific/Auckland date +%-H); [ "$h" -ge 21 ] || [ "$h" -lt 7 ] && want=warm || want=straight
 	g3=$(gamma); { [ $want = warm ] && [ "$g3" != 1.0:1.0:1.0 ]; } || { [ $want = straight ] && [ "$g3" = 1.0:1.0:1.0 ]; } &&
 		pass "at $(date +%H:%M) the schedule says $want: gamma $g3" || fail "schedule: $g3 at $(date +%H:%M)"
 	shot tint-scheduled
-	combo 294 580 Home
-	[ "$(gamma)" = 1.0:1.0:1.0 ] && [ "$(sed -n 's/^mode=//p' $C/displays)" = off ] && pass "Off: gamma straight again, mode=off" || fail "off: $(gamma)"
+	choose "Warmer colours after dark" Off
+	[ "$(gamma)" = 1.0:1.0:1.0 ] && [ "$(kept mode)" = off ] && pass "Off: gamma straight again, mode=off" || fail "off: $(gamma)"
 }
 
-case "${1:-}" in
-start) up ;;
-lower) lower; echo "== $ok passed, $bad failed" ;;
-checks) checks; echo "== $ok passed, $bad failed" ;;
-stop) pkill -f "$T/wm/g4-wm" ; pkill -f "$T/build/g4-settings( |$)"; sudo pkill -f "Xorg :79"; echo stopped ;;
-*) sed -n '3,10p' "$0" ;;
-esac
+up
+[ "${1:-}" != start ] || exit 0
+for part in "${@:-screens tint}"; do
+	for p in $part; do case $p in screens | tint) $p ;; *) sed -n '3,8p' "$0"; exit 2 ;; esac; done
+done
+$S stop > /dev/null
+echo "== $ok passed, $bad failed"
+[ $bad = 0 ]

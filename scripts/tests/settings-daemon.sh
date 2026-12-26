@@ -8,9 +8,11 @@
 #   - the dummy X server :79 (settings-displays.sh start): screens unplugged and plugged
 #     in again, and the night tint.
 #   - a pretend /proc/asound and /dev/snd: the sound output following a USB card.
-# First: scripts/tests/settings-app.sh build && ... root; settings-displays.sh start
-#   bin/forge run scripts/tests/settings-daemon.sh
+#   bin/forge run scripts/tests/settings-daemon.sh       in a system of its own (isolate.sh): what it needs is built there
 set -u
+HERE=$(cd "$(dirname "$0")" && pwd); S=$HERE/settings-app.sh
+[ -n "${G4_ISOLATED:-}" ] || exec "$HERE/isolate.sh" dbus-run-session -- bash "$HERE/settings-daemon.sh" "$@"
+"$S" build && "$S" root && "$S" start && "$HERE/settings-displays.sh" start || exit 2
 T=/tmp/g4s
 R=$T/root
 C=$T/config/g4linux
