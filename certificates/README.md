@@ -12,17 +12,18 @@ Nothing is fetched while you browse. Asking the authority for the missing certif
 
 ## Where they're from
 
-[Mozilla's report](https://ccadb.my.salesforce-sites.com/mozilla/MozillaIntermediateCertsCSVReport) of the certificates between websites and the roots in its programme, from the [Common CA Database (CCADB)](https://www.ccadb.org). It leaves out withdrawn and expired ones. Firefox carries the same kind of list for the same reason.
+The [Common CA Database (CCADB)](https://www.ccadb.org), in which the makers of browsers keep what they know about authorities. Two of its [public reports](https://www.ccadb.org/resources) are used: the one with all certificates' records says which were withdrawn, the ones by decade have the certificates themselves. Firefox carries the same kind of list for the same reason. Mozilla's own shorter report, used until update 12, lacks authorities whose own root is new and stands under an older one for now, such as Let's Encrypt's of 2025.
 
 The data is under the [Community Data License Agreement, Permissive, version 2.0](https://cdla.dev/permissive-2-0/) (`LICENSE`). Its text goes with the list wherever it's passed on, and the database is named. Neither CCADB nor Mozilla endorses G4 Linux.
 
 `between.pem` has those that
 
+- haven't been withdrawn, by the database's record of them, and are trusted by Mozilla, whose roots G4 Linux carries,
 - are for websites (or for anything),
 - are good on the day of the list,
 - lead to a root that G4 Linux carries, with every signature checked by OpenSSL.
 
-There's one for each name and key: the one that's nearest to a root and good for the longest time. Other certificates of a root itself aren't needed.
+There's one for each name and key: the one that's nearest to a root, then the one that's good for the longest time, then the one whose signature takes the least time to check. Other certificates of a root itself aren't needed.
 
 ## A new list
 
@@ -32,7 +33,9 @@ On a Linux system with today's roots and OpenSSL 3:
 
     python3 certificates/between.py renew
 
-`ROOTS=file` names another list of roots. It stops if there are clearly fewer than in the last list, or if more than 2 % of the last list are gone that haven't expired, as the report may be cut off; `FEWER=yes` takes it all the same. It says how many are gone: some are withdrawn each time. Then give the ebuild in `overlay/g4linux/certificates` the day that's in the first line of `between.pem` as its version, and run
+(It fetches about 30 MB. `renew FOLDER` takes the reports from a folder instead.)
+
+`ROOTS=file` names another list of roots. It stops if a certificate is missing for one of the records, if there are clearly fewer than in the last list, or if more than 2 % of the last list are gone that haven't expired, as a report may be cut off; `FEWER=yes` takes it all the same. It says how many are gone: some are withdrawn each time. Then give the ebuild in `overlay/g4linux/certificates` the day that's in the first line of `between.pem` as its version, and run
 
     scripts/tests/certificate-missing.sh
 
