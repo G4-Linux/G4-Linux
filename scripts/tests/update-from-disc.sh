@@ -15,6 +15,9 @@
 # In the forge VM, after forge/image.sh --public and forge/release.sh VERSION --update N:
 #   scripts/tests/update-from-disc.sh VERSION N [ISO]      (out/release/VERSION/g4linux-VERSION.iso)
 #   PROCESSORS=2: as a Mac with two, which keeps the other kernel (its own port too, to run both at once)
+#   KEEP=NAME: a Mac that passed is kept as it is then, as NAME; STATE=NAME: the Mac is that one, not the
+#   disc's: as most Macs are that get the next update, and only what changed is installed (minutes, not
+#   an hour and a half). Before an update goes out, one run from the disc with its final files is still due.
 #   FOLDER=DIR AT=http://ADDRESS:PORT: only makes the server's folder, for a real Mac on the same
 #   network. Serve DIR there (python3 -m http.server --bind ADDRESS --directory DIR PORT), and on
 #   the Mac: G4_UPDATE_BASE=http://ADDRESS:PORT/releases g4-update
@@ -22,7 +25,7 @@ set -uo pipefail
 # What it mounts is seen by the test alone, and goes when it ends: the VM's services would keep a copy each.
 if [ -z "${FOLDER:-}" ] && [ -z "${OWN_VIEW:-}" ]; then
   exec sudo unshare --mount --propagation slave sudo -u "$(id -un)" env HOME="$HOME" PATH="$PATH" OWN_VIEW=1 \
-    G4_RELEASES="${G4_RELEASES:-}" PORT="${PORT:-}" LOG="${LOG:-}" PROCESSORS="${PROCESSORS:-1}" WORK="${WORK:-}" bash "${BASH_SOURCE[0]}" "$@"
+    G4_RELEASES="${G4_RELEASES:-}" PORT="${PORT:-}" LOG="${LOG:-}" PROCESSORS="${PROCESSORS:-1}" WORK="${WORK:-}" KEEP="${KEEP:-}" STATE="${STATE:-}" bash "${BASH_SOURCE[0]}" "$@"
 fi
 [ -n "${WORK:-}" ] || unset WORK
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,6 +40,9 @@ D="$WORK/update-from-disc"; W="$D/last-$FLAVOUR"; SRV="${FOLDER:-$W/server}"
 PORT="${PORT:-809$((9 - ${PROCESSORS:-1}))}"; BASE="${AT:-http://127.0.0.1:$PORT}/releases"
 KEYHOME="$WORK/release-gnupg"; IMG="$WORK/image-root"
 LOG="${LOG:-$W/log.txt}"
+KEEP="${KEEP:-}"; STATE="${STATE:-}"; case "$KEEP$STATE" in *[!A-Za-z0-9.-]*) echo "KEEP and STATE: letters, digits, dots and dashes" >&2; exit 2 ;; esac
+[ -z "$STATE" ] || [ -d "$D/states/$STATE/var/db/pkg" ] || { echo "no Mac is kept as $STATE: $(ls "$D/states" 2>/dev/null | paste -sd' ' -)" >&2; exit 2; }
+[ -z "$KEEP" ] || [ ! -e "$D/states/$KEEP" ] || { echo "a Mac is kept as $KEEP already: $D/states/$KEEP" >&2; exit 2; }
 pass=0; fail=0
 ok()  { echo "PASS $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL $*"; fail=$((fail + 1)); }
@@ -98,6 +104,9 @@ R=$(mktemp -d "$D/run.XXXXXX") || exit 2
 T="$R/mac"; mkdir "$R"/{mac,disc,changes,scratch}
 down() {
   kill $server 2>/dev/null; chroot_umount "$T" 2>/dev/null; mountpoint -q "$T" && sudo umount "$T"; mountpoint -q "$R/disc" && sudo umount "$R/disc"
+  # (Kept only if it passed, and once nothing is mounted over it any more.)
+  if [ -n "$KEEP" ] && [ "$fail" = 0 ] && [ "$pass" -gt 0 ] && [ ! -e "$D/states/$KEEP" ] && ! grep -q " $T" /proc/self/mounts; then
+    mkdir -p "$D/states" && sudo mv -T "$R/changes" "$D/states/$KEEP" && echo "kept as $KEEP"; fi
   if grep -q " $R/" /proc/self/mounts; then echo "still mounted, left as it is: $R"
   else case "$R" in "$WORK"/update-from-disc/run.??????) sudo rm -rf --one-file-system "$R" ;; esac; fi
 }
@@ -114,7 +123,7 @@ if [ ! -d "$D/system/etc" ] || [ "$(cat "$D/system.from" 2>/dev/null)" != "$whic
   echo "$which" > "$D/system.from"; sudo umount "$R/disc"
 fi
 exec 7>&-
-sudo mount -t overlay overlay -o "lowerdir=$D/system,upperdir=$R/changes,workdir=$R/scratch" "$T" || exit 2
+sudo mount -t overlay overlay -o "lowerdir=${STATE:+$D/states/$STATE:}$D/system,upperdir=$R/changes,workdir=$R/scratch" "$T" || exit 2
 chroot_mount "$T"
 run() { in_chroot "$T" "G4_UPDATE_BASE=$BASE G4_KERNEL_FLAVOUR=$FLAVOUR $*"; }
 packages() { (cd "$1/var/db/pkg" && ls -d */*-[0-9]* | while read -r p; do echo "$p $(cat "$p/BUILD_TIME" 2>/dev/null)"; done | sort); }
