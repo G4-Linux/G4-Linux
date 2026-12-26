@@ -288,6 +288,9 @@ Tools: overlay/.shchk/jsperf (not published).
              with its referrerpolicy, which the early request ignored. Needs 0242. No switch.
 0248         WebKit eeeb01ce5ab8 (bug 320786): the look ahead reads imagesrcset on <link rel=preload as=image> and asks
              for the size that fits. It asked for href as well, so two pictures were loaded for one. No switch, as WebKit has it.
+0249         ours: in a table with shared borders (border-collapse: collapse) a cell keeps its borders' widths while its table is laid
+             out. They were worked out from up to a dozen styles each time, about 185 times per cell. Nothing is kept from one layout to
+             the next. WEBKIT_DISABLE_KEPT_BORDER_WIDTHS=1 turns it off.
 0250         WebKit 80194fc1f8a9 (bug 331776): a transition that is running goes on when a script sets a colour on the element's parent.
              Until now it was cancelled and the element stayed where it was, half transparent for example, until its style was worked
              out in full for another reason. No switch, as WebKit has it. The second test in the patch is ours: WebKit's own passes
