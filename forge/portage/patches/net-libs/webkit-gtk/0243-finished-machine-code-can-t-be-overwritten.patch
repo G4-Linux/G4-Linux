@@ -1,0 +1,211 @@
+Finished machine code can't be overwritten (G4 Linux).
+
+The memory for machine code, 32 MB of addresses, was readable, writable and executable at once: for the regular expressions' code of
+today, and for functions' code if the Baseline JIT is on. WebKit closes such memory on other processors (ENABLE(MPROTECT_RX_TO_RWX),
+or two mappings), but not on 32-bit PowerPC. Now it's readable and executable; LinkBuffer opens the pages it writes and closes them
+when the piece is finished, and each function that changes finished code (a branch, a constant, a call) does the same around its write.
+The page counts are WebKit's own: a page that two pieces share stays open until both are done.
+
+These processors have no mark against executing a page, so this keeps code from being changed. It can't keep data from being run.
+
+G4_JIT_OFF=protect, or a list with that word, turns it off.
+
+--- a/Source/JavaScriptCore/assembler/LinkBuffer.cpp
++++ b/Source/JavaScriptCore/assembler/LinkBuffer.cpp
+@@ -486,6 +486,10 @@ void LinkBuffer::linkCode(MacroAssembler& macroAssembler, JITCompilationEffort e
+     void* code = m_code.dataLocation();
+ #if CPU(ARM64)
+     RELEASE_ASSERT(roundUpToMultipleOf<Assembler::instructionSize>(code) == code);
++#endif
++#if CPU(PPC)
++    // Until performFinalization(): between the two, link() and patch() write into it as well.
++    ExecutableAllocator::singleton().startWriting(code, m_size);
+ #endif
+     performJITMemcpy<jitMemcpyRepatch>(code, buffer.data(), buffer.codeSize());
+ #elif CPU(ARM_THUMB2)
+@@ -564,7 +568,7 @@ void LinkBuffer::performFinalization()
+         task->run(*this);
+     for (auto& task : m_lateLinkTasks)
+         task->run(*this);
+-#if ENABLE(MPROTECT_RX_TO_RWX)
++#if ENABLE(MPROTECT_RX_TO_RWX) || (CPU(PPC) && ENABLE(JIT))
+     ExecutableAllocator::singleton().finishWriting(code(), m_size);
+ #endif
+ 
+--- a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+@@ -1541,6 +1541,7 @@ public:
+     {
+         // The replaced word was the "lis" of "lis r11,hi; ori r11,r11,lo".
+         uint32_t lis = PPCAssembler::dForm(15, dataTempRegister, 0, static_cast<int16_t>(reinterpret_cast<uint32_t>(initialValue) >> 16));
++        MachineCodeWriter<true> writer(instructionStart.dataLocation(), sizeof(lis));
+         machineCodeCopy<jitMemcpyRepatch>(instructionStart.dataLocation(), &lis, sizeof(lis));
+         PPCAssembler::cacheFlush(instructionStart.dataLocation(), sizeof(lis));
+     }
+--- a/Source/JavaScriptCore/assembler/PPCAssembler.h
++++ b/Source/JavaScriptCore/assembler/PPCAssembler.h
+@@ -33,6 +33,7 @@
+ #include <limits.h>
+ #include <stdint.h>
+ #include <wtf/Assertions.h>
++#include <wtf/Noncopyable.h>
+ 
+ namespace JSC {
+ 
+@@ -71,6 +72,32 @@ typedef enum : int8_t {
+ //  - A Call's label is just after "lis r12,hi; ori r12,r12,lo; mtctr r12; bctrl" (or "bctr" for
+ //    a tail call): calls reach anything, including C++ in the library.
+ //  - A DataLabelPtr / DataLabel32 label is just after "lis rD,hi; ori rD,rD,lo".
++// Finished machine code is writable only while one of these is there for it (G4 Linux; ExecutableAllocator.cpp has the reasons). LinkBuffer opens what it links by itself.
++JS_EXPORT_PRIVATE void openMachineCode(const void*, size_t);
++JS_EXPORT_PRIVATE void closeMachineCode(const void*, size_t);
++
++template<bool isFinishedCode>
++class MachineCodeWriter {
++    WTF_MAKE_NONCOPYABLE(MachineCodeWriter);
++public:
++    MachineCodeWriter(const void* start, size_t size)
++        : m_start(start)
++        , m_size(size)
++    {
++        if constexpr (isFinishedCode)
++            openMachineCode(m_start, m_size);
++    }
++    ~MachineCodeWriter()
++    {
++        if constexpr (isFinishedCode)
++            closeMachineCode(m_start, m_size);
++    }
++
++private:
++    const void* m_start;
++    size_t m_size;
++};
++
+ class PPCAssembler {
+ public:
+     typedef PPCRegisters::RegisterID RegisterID;
+@@ -438,6 +465,7 @@ public:
+         intptr_t displacement = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(where);
+         RELEASE_ASSERT(isBranchDisplacement(displacement));
+         uint32_t instruction = bInstruction(displacement);
++        MachineCodeWriter<(*repatch).contains(RepatchingFlag::Flush)> writer(where, sizeof(instruction));
+         machineCodeCopy<noFlush(repatch)>(where, &instruction, sizeof(instruction));
+         if constexpr ((*repatch).contains(RepatchingFlag::Flush))
+             cacheFlush(where, sizeof(instruction));
+@@ -449,6 +477,7 @@ public:
+         uint32_t instructions[2] = { lisAddress[0], lisAddress[1] };
+         instructions[0] = (instructions[0] & 0xffff0000) | (value >> 16);
+         instructions[1] = (instructions[1] & 0xffff0000) | (value & 0xffff);
++        MachineCodeWriter<(*repatch).contains(RepatchingFlag::Flush)> writer(lisAddress, sizeof(instructions));
+         machineCodeCopy<noFlush(repatch)>(lisAddress, instructions, sizeof(instructions));
+         if constexpr ((*repatch).contains(RepatchingFlag::Flush))
+             cacheFlush(lisAddress, sizeof(instructions));
+@@ -510,6 +539,7 @@ public:
+             intptr_t displacement = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(last);
+             RELEASE_ASSERT(isBranchDisplacement(displacement));
+             uint32_t instruction = bInstruction(displacement, *last & 1);
++            MachineCodeWriter<true> writer(last, sizeof(instruction));
+             machineCodeCopy<jitMemcpyRepatch>(last, &instruction, sizeof(instruction));
+             cacheFlush(last, sizeof(instruction));
+             return;
+@@ -550,6 +580,7 @@ public:
+ 
+     static void replaceWithNops(void* instructionStart, size_t size)
+     {
++        MachineCodeWriter<true> writer(instructionStart, size);
+         fillNops<jitMemcpyRepatch>(instructionStart, size);
+         cacheFlush(instructionStart, size);
+     }
+--- a/Source/JavaScriptCore/jit/ExecutableAllocator.cpp
++++ b/Source/JavaScriptCore/jit/ExecutableAllocator.cpp
+@@ -531,7 +531,12 @@ public:
+             m_bytesReserved += reservation.size;
+ #endif
+ 
+-#if ENABLE(MPROTECT_RX_TO_RWX)
++#if CPU(PPC)
++            // Machine code can be run and read, and written only while LinkBuffer or a repatching function has its pages open (G4 Linux). G4_JIT_OFF=protect, or a list with that word: always writable, as before.
++            const char* off = getenv("G4_JIT_OFF");
++            m_isWritableOnlyWhenOpen = !(off && strstr(off, "protect")) && !mprotect(reservation.base, reservation.size, PROT_READ | PROT_EXEC);
++#endif
++#if ENABLE(MPROTECT_RX_TO_RWX) || CPU(PPC)
+             ptrdiff_t pagesInReservation = (std::bit_cast<uint8_t*>(g_jscConfig.endExecutableMemory) - std::bit_cast<uint8_t*>(g_jscConfig.startExecutableMemory)) / executablePageSize();
+             m_pageWriterCounts = std::bit_cast<uint8_t*>(WTF::fastZeroedMalloc(pagesInReservation));
+ #endif
+@@ -675,7 +680,7 @@ public:
+     }
+ #endif
+ 
+-#if ENABLE(MPROTECT_RX_TO_RWX)
++#if ENABLE(MPROTECT_RX_TO_RWX) || CPU(PPC)
+     static std::pair<size_t, size_t> pageRangeForWrittenRegion(const void* start, size_t sizeInBytes, size_t pageSize)
+     {
+         size_t startPage = std::bit_cast<uintptr_t>(std::bit_cast<uint8_t*>(start) - std::bit_cast<uint8_t*>(g_jscConfig.startExecutableMemory)) / pageSize;
+@@ -685,6 +690,10 @@ public:
+ 
+     void startWriting(const void* start, size_t sizeInBytes)
+     {
++#if CPU(PPC)
++        if (!m_isWritableOnlyWhenOpen || !sizeInBytes)
++            return;
++#endif
+         size_t pageSize = executablePageSize();
+         auto [startPage, endPage] = pageRangeForWrittenRegion(start, sizeInBytes, pageSize);
+         uint8_t* startAddress = std::bit_cast<uint8_t*>(g_jscConfig.startExecutableMemory);
+@@ -708,6 +717,10 @@ public:
+ 
+     void finishWriting(const void* start, size_t sizeInBytes)
+     {
++#if CPU(PPC)
++        if (!m_isWritableOnlyWhenOpen || !sizeInBytes)
++            return;
++#endif
+         size_t pageSize = executablePageSize();
+         auto [startPage, endPage] = pageRangeForWrittenRegion(start, sizeInBytes, pageSize);
+         uint8_t* startAddress = std::bit_cast<uint8_t*>(g_jscConfig.startExecutableMemory);
+@@ -1119,9 +1132,12 @@ private:
+     Allocator m_allocator;
+ #endif // ENABLE(JUMP_ISLANDS)
+ 
+-#if ENABLE(MPROTECT_RX_TO_RWX)
++#if ENABLE(MPROTECT_RX_TO_RWX) || CPU(PPC)
+     Lock m_pageLock;
+-    uint8_t* m_pageWriterCounts;
++    uint8_t* m_pageWriterCounts { nullptr };
++#endif
++#if CPU(PPC)
++    bool m_isWritableOnlyWhenOpen { false };
+ #endif
+ 
+     size_t m_bytesReserved { 0 };
+@@ -1400,10 +1416,17 @@ void dumpJITMemory(const void* dst, const void* src, size_t size)
+ #endif
+ }
+ 
+-#if ENABLE(MPROTECT_RX_TO_RWX)
++#if ENABLE(MPROTECT_RX_TO_RWX) || CPU(PPC)
+ void ExecutableAllocator::startWriting(const void* start, size_t sizeInBytes) { g_jscConfig.fixedVMPoolExecutableAllocator->startWriting(start, sizeInBytes); }
+ void ExecutableAllocator::finishWriting(const void* start, size_t sizeInBytes) { g_jscConfig.fixedVMPoolExecutableAllocator->finishWriting(start, sizeInBytes); }
++#endif
+ 
++#if CPU(PPC)
++void openMachineCode(const void* start, size_t sizeInBytes) { ExecutableAllocator::singleton().startWriting(start, sizeInBytes); }
++void closeMachineCode(const void* start, size_t sizeInBytes) { ExecutableAllocator::singleton().finishWriting(start, sizeInBytes); }
++#endif
++
++#if ENABLE(MPROTECT_RX_TO_RWX)
+ void* performJITMemcpyWithMProtect(void *dst, const void *src, size_t n)
+ {
+     g_jscConfig.fixedVMPoolExecutableAllocator->startWriting(dst, n);
+--- a/Source/JavaScriptCore/jit/ExecutableAllocator.h
++++ b/Source/JavaScriptCore/jit/ExecutableAllocator.h
+@@ -351,7 +351,7 @@ public:
+ 
+     Lock& getLock() const;
+ 
+-#if ENABLE(MPROTECT_RX_TO_RWX)
++#if ENABLE(MPROTECT_RX_TO_RWX) || CPU(PPC)
+     void startWriting(const void* start, size_t sizeInBytes);
+     void finishWriting(const void* start, size_t sizeInBytes);
+ #endif
