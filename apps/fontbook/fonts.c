@@ -487,10 +487,17 @@ void fonts_changed(void (*cb)(void))
 	listeners = g_list_append(listeners, cb);
 }
 
+static int held;
+static gboolean changed;               /* (while it was held) */
+
 /* fontconfig read again (its settings and the folders), and Pango told, so the new list
  * is drawn with; then whoever shows it. */
 static void reload(void)
 {
+	if (held) {
+		changed = TRUE;
+		return;
+	}
 	FcInitReinitialize();
 	pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(pango_cairo_font_map_get_default()));
 	load();
@@ -546,14 +553,44 @@ typedef struct {
 	gpointer data;
 } Job;
 
-static void cached(GObject *src, GAsyncResult *res, gpointer u)
+static GList *waiting;                 /* Job: told when it's no longer held */
+
+static void tell(Job *j)
 {
-	Job *j = u;
-	g_subprocess_wait_finish(G_SUBPROCESS(src), res, NULL);
-	reload();
 	if (j->done)
 		j->done(j->data);
 	g_free(j);
+}
+
+static void known(Job *j)
+{
+	reload();
+	if (held)
+		waiting = g_list_append(waiting, j);
+	else
+		tell(j);
+}
+
+void fonts_hold(void) { held++; }
+
+void fonts_let_go(void)
+{
+	if (--held)
+		return;
+	if (changed) {
+		changed = FALSE;
+		reload();
+	}
+	GList *told = g_steal_pointer(&waiting);
+	for (GList *l = told; l; l = l->next)
+		tell(l->data);
+	g_list_free(told);
+}
+
+static void cached(GObject *src, GAsyncResult *res, gpointer u)
+{
+	g_subprocess_wait_finish(G_SUBPROCESS(src), res, NULL);
+	known(u);
 }
 
 /* fc-cache on your folder (a moment), then read again. */
@@ -569,10 +606,7 @@ static void recache(void (*done)(gpointer), gpointer data)
 		g_subprocess_wait_async(p, NULL, cached, j);
 		g_object_unref(p);
 	} else {
-		reload();
-		if (done)
-			done(data);
-		g_free(j);
+		known(j);
 	}
 }
 
@@ -645,7 +679,7 @@ gboolean fonts_remove(Family *f, gboolean (*for_good)(gpointer data), gpointer d
 			g_hash_table_add(done, (gpointer)path);
 			GFile *file = g_file_new_for_path(path);
 			GError *e = NULL;
-			gboolean gone = g_file_trash(file, NULL, &e);
+			gboolean gone = g_file_trash(file, NULL, &e) || g_error_matches(e, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
 			if (!gone) {
 				if (good < 0)
 					good = for_good && for_good(data);

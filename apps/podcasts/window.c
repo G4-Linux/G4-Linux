@@ -1105,9 +1105,14 @@ static void header(void)
 
 /* ---- The pages ---- */
 
+static char *searched;                   /* what the page shown was searched for */
+static gint64 typed_on;                  /* the episode that was chosen at the search's last letter */
+
 static void fill_page(void)
 {
 	const char *q = gtk_entry_get_text(GTK_ENTRY(search));
+	g_free(searched);
+	searched = g_strdup(q);
 	switch (page) {
 	case P_SHOWS: fill_shows(); break;
 	case P_LATEST: header(); list_set(LIST_LATEST, 0, q); break;
@@ -1236,6 +1241,26 @@ static void on_search(GtkSearchEntry *e, gpointer u)
 		fill_page();
 }
 
+static void on_typed(GtkEditable *e, gpointer u) { (void)e; (void)u; typed_on = list_selected(); }
+
+/* The keyboard is in the list: something was clicked there, be it the episode that was chosen already. (A button may have it after a click too.) */
+static gboolean in_list(void)
+{
+	GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(app_window));
+	return f && f != search && !GTK_IS_BUTTON(f);
+}
+
+/* What's typed in the search field takes effect 150 ms after its last letter. Something done before that is for what was found, not for the episode
+ * chosen earlier: so the search takes effect now, unless an episode has been chosen since. */
+gint64 window_chosen(void)
+{
+	if (page == P_SHOWS || page == P_FIND)
+		return 0;                        /* (no episodes there) */
+	if (g_strcmp0(searched, gtk_entry_get_text(GTK_ENTRY(search))) && list_selected() == typed_on && !in_list())
+		fill_page();
+	return list_selected();
+}
+
 static void on_add(void) { window_add(NULL); }
 static void on_refresh(void) { net_refresh(0, TRUE); window_shows_changed(); }
 
@@ -1250,6 +1275,7 @@ static GtkWidget *make_sidebar(void)
 	gtk_entry_set_placeholder_text(GTK_ENTRY(search), _("Search"));
 	gtk_entry_set_width_chars(GTK_ENTRY(search), 12);
 	g_signal_connect(search, "search-changed", G_CALLBACK(on_search), NULL);
+	g_signal_connect(search, "changed", G_CALLBACK(on_typed), NULL);
 	gtk_box_pack_start(GTK_BOX(side), search, FALSE, FALSE, 0);
 	sidebar = gtk_list_box_new();
 	for (int i = 0; i < (net_can_search() ? P_COUNT : P_FIND); i++) {

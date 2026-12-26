@@ -46,7 +46,7 @@ void save_settings(void)
 #define ACTION(name, ...) \
 	static void a_##name(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; __VA_ARGS__; }
 /* (one that's about the episode chosen) */
-#define CHOSEN(name, ...) ACTION(name, gint64 id = list_selected(); if (id) { __VA_ARGS__; })
+#define CHOSEN(name, ...) ACTION(name, gint64 id = window_chosen(); if (id) { __VA_ARGS__; })
 
 ACTION(prefs, window_preferences())
 ACTION(close, if (app_window) gtk_window_close(GTK_WINDOW(app_window)))
@@ -57,7 +57,7 @@ ACTION(refresh, net_refresh(window_show(), TRUE); window_shows_changed())
 ACTION(remove_show, if (window_show()) window_unsubscribe(window_show()))
 ACTION(find, window_find())
 ACTION(back, window_back())
-ACTION(play, if (playing) player_toggle(); else if (list_selected()) do_play(list_selected()))
+ACTION(play, if (playing) player_toggle(); else { gint64 id = window_chosen(); if (id) do_play(id); })
 ACTION(next, player_next())
 ACTION(skip_back, player_skip(-setting("back", 15)))
 ACTION(skip_on, player_skip(setting("forward", 30)))

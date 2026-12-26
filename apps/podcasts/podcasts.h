@@ -223,6 +223,7 @@ void window_find(void);
 void window_back(void);
 void window_unsubscribe(gint64 show);
 gint64 window_show(void);                /* the one whose page this is, or 0 */
+gint64 window_chosen(void);              /* the episode chosen in the list that's shown, or 0 */
 gboolean window_seen(void);
 char *when_text(gint64 t);
 char *length_text(double secs);
