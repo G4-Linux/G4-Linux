@@ -21,7 +21,8 @@
   "every": 1271,
   "small": 456,
   "update": 1409,
-  "download": 1471
+  "download": 1471,
+  "contribute": 719
  },
  "1440": {
   "film": 773,
@@ -45,7 +46,8 @@
   "every": 1349,
   "small": 456,
   "update": 1487,
-  "download": 1506
+  "download": 1506,
+  "contribute": 727
  },
  "letters": {
   "1024": {
@@ -70,7 +72,8 @@
    "every": 1379,
    "small": 147,
    "update": 380,
-   "download": 1322
+   "download": 1322,
+   "contribute": 545
   },
   "technical": {
    "what-bought-the-most": 1981,

@@ -1,7 +1,7 @@
 /* G4 Linux 27 Tasman: the launch page. One stylesheet, no scripts.
  *
  * Made to be smooth on a G4 as well as on a new machine:
- * - only the bar stays put as the page scrolls, and nothing is translucent over the page;
+ * - only the bar and one small button stay put as the page scrolls, and nothing is translucent over the page;
  * - no filter or backdrop-filter, and no shadows with a big blur on big things;
  * - motion only on small text and tiles (opacity and a small move), only where the
  *   browser has scroll-driven animations, and never with reduced motion asked for;
@@ -529,7 +529,7 @@ h1.page { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; }
 }
 .then p { margin-top: 12px; color: var(--ink-2); font-size: 16px; line-height: 1.45; }
 
-.foot { background: var(--paper-2); color: var(--ink-2); font-size: 12px; line-height: 1.5; padding: 48px 0 64px; }
+.foot { background: var(--paper-2); color: var(--ink-2); font-size: 12px; line-height: 1.5; padding: 48px 0 96px; }
 .foot .wrap { text-align: left; }
 .credits { display: flex; flex-wrap: wrap; margin: 0 -12px; }
 .credits div { flex: 1 1 220px; margin: 0 12px 24px; }
@@ -537,6 +537,27 @@ h1.page { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; }
 .legal { border-top: 1px solid var(--line); padding-top: 18px; }
 .legal p { margin-top: 6px; }
 .legal .mark { width: 31px; height: 17px; display: block; margin-bottom: 10px; }
+
+/* -------------------------------------------------------------- contribute */
+/* The button in the corner of every page: opaque and small, with a hairline like the bar's, so that a G4 has little to draw
+ * again as the page scrolls. Its heart has the shell's colours. (The footer leaves room for it at the page's end.) */
+
+.give {
+	position: fixed; right: 24px; bottom: 24px; z-index: 40; display: flex; align-items: center;
+	padding: 11px 20px 11px 16px; border: 1px solid var(--line); border-radius: 980px;
+	background: #fff; color: var(--ink); font-size: 15px; line-height: 1.2; font-weight: 500;
+	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.10);
+}
+.give:hover { text-decoration: none; border-color: #1667b5; }
+.give:focus-visible { outline: 3px solid #0b5ccf; outline-offset: 3px; }
+.give .heart { width: 18px; height: 18px; margin-right: 8px; }
+@media (max-width: 734px) { .give { right: 16px; bottom: 16px; padding: 10px 16px 10px 13px; font-size: 14px; } }
+@media print { .give { display: none; } }
+
+/* (not open yet: the button's shape, but nothing to press) */
+.pill.wait { background: var(--paper-2); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); }
+.pill.wait:hover { background: var(--paper-2); }
+.fine.soon { margin-top: 18px; }
 
 /* --------------------------------------------------- larger and smaller screens */
 
