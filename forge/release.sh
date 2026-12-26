@@ -77,12 +77,15 @@ signed() {
 # The App Store's packages, before anything is made: every app that's shown has one, with all it
 # needs and the program that Open starts, and what's taken below is the newest of each. (A
 # missing one is only a NOTE there.)
+store_complete() { # store_complete PACKAGES BUILDROOT-VDB|none WHAT'S-WRONG-IF-NOT
+  if ! STORE_PKGDIR="$1" G4_IMAGE_VDB="$IMG/var/db/pkg" G4_BUILDROOT_VDB="$2" \
+    bash "$ROOT/scripts/tests/store-needed-check.sh" --release > "$WORK/release-store-check"; then
+    { grep -v '^ok' "$WORK/release-store-check"; echo "$3: stopping"; } >&2; exit 1
+  fi
+  grep -v '^ok' "$WORK/release-store-check"
+}
 log "Looking at the App Store's packages"
-if ! STORE_PKGDIR="$BR/var/cache/binpkgs" G4_IMAGE_VDB="$IMG/var/db/pkg" G4_BUILDROOT_VDB="$BR/var/db/pkg" \
-  bash "$ROOT/scripts/tests/store-needed-check.sh" --release > "$WORK/release-store-check"; then
-  { grep -v '^ok' "$WORK/release-store-check"; echo "the App Store would have old packages, or apps it can't install or open: stopping"; } >&2; exit 1
-fi
-grep -v '^ok' "$WORK/release-store-check"
+store_complete "$BR/var/cache/binpkgs" "$BR/var/db/pkg" "the App Store would have old packages, or apps it can't install or open"
 rm -rf "$OUT"; mkdir -p "$OUT/packages"
 
 # The update.json published now. What it says of the other lines goes into this one, which
@@ -184,14 +187,25 @@ def installed(d):
     return m
 brvdb = os.path.join(pkgdir[: -len("/var/cache/binpkgs")], "var/db/pkg")
 on_disc, in_br = installed(vdb), installed(brvdb)
+# What's needed is a package and its slot, "x11-libs/gtk+:2": the disc's GTK 3 is no use to what asks for GTK 2, though the name is
+# the same. (XBoard, NetHack and Freeciv were published without their GTK 2 and Lua 5.4 that way, and no Mac could install them.)
+def slot_of(db, cpv):
+    path = os.path.join(db, cpv, "SLOT")
+    return open(path).read().strip().split("/")[0] if os.path.exists(path) else "0"
+def names(db, have):
+    """The packages there are: each by its name alone, and with its slot."""
+    return set(have) | {f"{cp}:{slot_of(db, cpv)}" for cp, cpvs in have.items() for cpv in cpvs}
+disc_has, br_has = names(vdb, on_disc), names(brvdb, in_br)
 def atom_cp(tok):
+    """The package that a dependency names, with its slot if it says one."""
     had_op = bool(re.match(r"^[<>=~]", tok))
     a = re.sub(r"^[<>=~]+", "", tok)
-    a = re.sub(r"\[.*\]$", "", a).split(":")[0]
-    return VER.sub("", a) if had_op else a
+    a, _, slot = re.sub(r"\[.*\]$", "", a).partition(":")
+    slot = slot.split("/")[0].rstrip("=*")
+    return (VER.sub("", a) if had_op else a) + (":" + slot if slot else "")
 def dep_cps(text):
     """The packages a dependency string asks for (any USE condition's too). Of an
-    either-of group, the first already there (built or on the CD), else the first."""
+    either-of group, the first that's on the CD, else the first that's built, else the first."""
     toks = text.split()
     def group(i):           # toks[i] is "(": the members up to its ")", and where it ends
         members, i = [], i + 1
@@ -209,7 +223,7 @@ def dep_cps(text):
                 alts = []
                 for alt in it[1]:
                     got = set(); walk([alt] if not isinstance(alt, list) else alt, got); alts.append(got)
-                pick = next((a for a in alts if a and all(c in in_br or c in on_disc for c in a)), alts[0] if alts else set())
+                pick = next((a for has in (disc_has, disc_has | br_has) for a in alts if a and a <= has), alts[0] if alts else set())
                 out |= pick
             elif isinstance(it, list):
                 walk(it, out)
@@ -252,18 +266,20 @@ addons = ["media-plugins/gst-plugins-soup"] + [l.split("=", 1)[1].strip() for l 
 seen, extra = set(), 0
 # What the disc's own packages ask for at the moment they're installed (IDEPEND: the C library's is locale-gen). The disc is made
 # without it, but a Mac needs it for a newer one of them: Portage would leave the old one there, and say that all went well.
-at_install = {d: cpv for cpvs in on_disc.values() for cpv in cpvs for d in needs(cpv, vdb, ("IDEPEND",)) if d not in on_disc}
+at_install = {d: cpv for cpvs in on_disc.values() for cpv in cpvs for d in needs(cpv, vdb, ("IDEPEND",)) if d not in disc_has}
 queue = [(cp, cp) for cp in addons if cp not in on_disc] + list(at_install.items())
 while queue:
-    cp, why = queue.pop(0)
-    if cp in seen or cp in on_disc: continue
-    seen.add(cp)
-    if cp not in in_br:
+    want, why = queue.pop(0)
+    if want in seen or want in disc_has: continue
+    seen.add(want)
+    cp, _, slot = want.partition(":")
+    if want not in br_has:
         # Not installed in the build root (as G4 Linux's own add-ons may not be): its
         # newest ready-built package, and what its index entry says it needs.
-        cands = [b for cpv, bs in by_cpv.items() if cpv and cpv.startswith(cp + "-") and cpv[len(cp) + 1:][:1].isdigit() for b in bs]
+        cands = [b for cpv, bs in by_cpv.items() if cpv and cpv.startswith(cp + "-") and cpv[len(cp) + 1:][:1].isdigit() for b in bs
+                 if not slot or b.get("SLOT", "0").split("/")[0] == slot]
         if not cands:
-            print(f"   NOTE: no ready-built {cp} ({why}): the App Store can't install it")
+            print(f"   NOTE: no ready-built {want} ({why}): the App Store can't install it")
             continue
         b = max(cands, key=lambda b: (int(b.get("BUILD_TIME", "0") or 0), int(b.get("BUILD_ID", "0") or 0)))
         dst = os.path.join(stage, b["PATH"])
@@ -273,14 +289,15 @@ while queue:
             open(os.path.join(stage, "CHOSEN"), "a").write(f"{b['CPV']}\t{b.get('BUILD_TIME', '')}\t{b['PATH']}\n")
             taken += 1
             if cp not in addons: extra += 1
-        queue += [(d, why) for d in dep_cps(" ".join(b.get(k, "") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))) if d not in seen and d not in on_disc]
+        queue += [(d, why) for d in dep_cps(" ".join(b.get(k, "") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))) if d not in seen and d not in disc_has]
         continue
-    for cpv in in_br[cp]:
+    for cpv in in_br[cp]:   # (its other slots too: what has been published once stays so)
         if take(cpv, why):
             if cp not in addons: extra += 1
-            queue += [(d, why) for d in needs(cpv) if d not in seen and d not in on_disc]
+            queue += [(d, why) for d in needs(cpv) if d not in seen and d not in disc_has]
 print(f"   App Store add-ons: {len([a for a in addons if a not in on_disc])}, with {extra} packages that they or the CD's own ask for and the CD hasn't")
-staged = {cp_of(*line.split("\t")[0].split("/")) for line in open(os.path.join(stage, "CHOSEN"))} if taken else set()
+staged = {line.split("\t")[0] for line in open(os.path.join(stage, "CHOSEN"))} if taken else set()
+staged = {cp_of(*cpv.split("/")) for cpv in staged} | {f"{cp_of(*cpv.split('/'))}:{b.get('SLOT', '0').split('/')[0]}" for cpv in staged for b in by_cpv[cpv]}
 missing += [f"{cp} ({at_install[cp]} asks for it when it's installed)" for cp in sorted(at_install) if cp not in staged]
 print(f"   {taken} packages; {len(missing)} without a ready-built package")
 if missing:
@@ -344,6 +361,9 @@ sudo python3 "$ROOT/forge/release-index.py" write "$stage" "$OUT/packages" "$TAG
 sudo rm -rf "$stage"; sudo chown -R "$(id -u):$(id -g)" "$OUT"
 n=$(ls "$OUT/packages" | wc -l)
 [ "$n" -le 1000 ] || { echo "$n files: more than one GitHub release can hold (1000)" >&2; exit 1; }
+# The App Store's packages once more, by the finished index alone: what the build root has is no use to a Mac if it wasn't taken.
+log "Looking at the App Store's packages in the finished index"
+store_complete "$OUT/packages" none "the App Store would offer apps that this release's packages can't install or open"
 
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"

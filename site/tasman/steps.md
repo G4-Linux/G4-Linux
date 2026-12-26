@@ -23,6 +23,39 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 13
+
+- Fixed: **Calendar:** While a search's results are shown, Delete and Edit Event are for the highlighted result, not for an event hidden behind them.
+- Fixed: **Calendar:** Letters typed right after New Event all go into its name.
+- Fixed: **Mail:** After a search, Delete, Junk, Archive, Flag and Move take the message that was found, not the one chosen before.
+- Fixed: **Mail:** Reply and Forward are for the message you searched for, not for the one that was open before.
+- Fixed: **Mail:** In a conversation, Delete during a search takes only the message that was found.
+- Fixed: **Mail:** A search typed and left at once for another mailbox no longer hides messages there.
+- Fixed: **Notes:** Delete Note, Print or a style right after a search is for the note you searched for, and so are the letters you type.
+- Fixed: **Reminders:** Delete, Flag and Mark as Completed right after a search aren't done to the reminder chosen before it.
+- Fixed: **Reminders:** What you type into a new reminder right after a search isn't lost.
+- Fixed: **Files:** After a search, Move to Trash, Rename, Copy and Open take what was found, not what was chosen before.
+- Fixed: **Files:** A search typed and left at once for another folder no longer hides files there.
+- Fixed: **Contacts:** Edit, Delete, Print and Export right after a search are for the person you searched for.
+- Fixed: **Contacts:** A search while you're changing a card doesn't lose what you type next.
+- Fixed: **Contacts:** Choosing a picture for a card right after a search doesn't end the program.
+- Fixed: **Passwords:** Delete, Copy, Change and Show are for the password that was found, never for one that nobody chose.
+- Fixed: **Photos:** Delete, Rotate, Print and Share right after a search are for the photos that were found.
+- Fixed: **Photos:** A delete that's being asked about takes exactly those photos, also while many new pictures come in.
+- Fixed: **Voice Memos:** Delete, Rename and Trim are only for a recording in the list, and after a delete the next one there is shown.
+- Fixed: **App Store:** Get, Remove and Open are always for the program whose page is open, also once a newer list has been loaded.
+- Fixed: **App Store:** XBoard can be installed; something it needs had been missing.
+- Fixed: **System Settings:** Delete Printer deletes the printer it asked about, however long the question is on the screen.
+- Fixed: **Files:** Empty Trash erases what was in the Trash when it asked, not what came later or with another disk.
+- Fixed: **Files:** Delete Immediately leaves a file alone if another one has taken its place while it asked.
+- Fixed: **Files:** Renaming on the Desktop and opening many items are for the files you chose, also when others change meanwhile.
+- Fixed: **Books:** A book's menu stays open and works while another book is copied in.
+- Fixed: **Music:** Get Album Info writes only to the songs it has shown you, also when songs change while it asks.
+- Fixed: **Music:** Changing a song's info no longer fails when Music happens to be reading the library.
+- Fixed: **Dock:** Quit in a program's menu never goes to another program, also when its last window closes meanwhile.
+- Fixed: **Menu bar:** With two programs of the same name, Quit goes to the one in front.
+- New: **Browser:** 144 more certificate authorities that some servers forget to send, so more websites open.
+
 ## Update 12
 
 - Faster: **Login:** The desktop comes first and everything that can wait after it: the menu bar and the Dock are there after 0.87 seconds, not 1.75.
