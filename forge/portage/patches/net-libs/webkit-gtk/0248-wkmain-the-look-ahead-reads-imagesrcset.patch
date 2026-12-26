@@ -1,0 +1,38 @@
+A picture that a page announces in several sizes is loaded once, not twice (from WebKit).
+From: Ahmad Saleem, 4 August 2026, reviewed by Frederic Wang Nelar and Chris Dumez: WebKit's change eeeb01ce5ab8, "imagesrcset does not
+override href for <link rel="preload" as="image">", https://bugs.webkit.org/show_bug.cgi?id=320786.
+<link rel=preload as=image href=... imagesrcset=...> names one picture in several sizes. The look ahead knew only href and asked for that
+one; the link itself then chose the size that fits and asked for it too. Now the look ahead chooses as the link does.
+On a test page with six preload links, two of them like that, the server got 8 requests; now it gets 6, and the size that fits is asked
+for before the script at the top of the page is there, not after it.
+As WebKit has it, but for the lines around it. WebKit's test isn't in the patch.
+
+--- a/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
++++ b/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
+@@ -151,6 +151,15 @@ public:
+             setURLToLoadAllowingReplacement(imageCandidate.string.view);
+         }
+ 
++        // Resolve between href and imagesrcset for <link rel=preload as=image>, the same way
++        // LinkLoader::preloadIfNeeded does. Otherwise the scanner would fetch href while the
++        // link element fetches the source set candidate, downloading the image twice.
++        if (m_tagId == TagId::Link && m_linkIsPreload && !m_srcSetAttribute.isEmpty() && resourceType() == CachedResource::Type::ImageResource) {
++            auto sourceSize = SizesAttributeParser(m_sizesAttribute, document).effectiveSize();
++            ImageCandidate imageCandidate = bestFitSourceForImageAttributes(m_deviceScaleFactor, AtomString { m_urlToLoad }, m_srcSetAttribute, sourceSize);
++            setURLToLoadAllowingReplacement(imageCandidate.string.view);
++        }
++
+         if (m_metaIsViewport && !m_metaContent.isNull())
+             document->processViewport(m_metaContent, ViewportArguments::Type::ViewportMeta);
+ 
+@@ -351,6 +360,10 @@ private:
+                 m_referrerPolicy = parseReferrerPolicy(attributeValue, ReferrerPolicySource::ReferrerPolicyAttribute).value_or(ReferrerPolicy::EmptyString);
+             else if (match(attributeName, fetchpriorityAttr))
+                 m_fetchPriority = parseEnumerationFromString<RequestPriority>(attributeValue.toString()).value_or(RequestPriority::Auto);
++            else if (match(attributeName, imagesrcsetAttr) && m_srcSetAttribute.isNull())
++                m_srcSetAttribute = attributeValue.toString();
++            else if (match(attributeName, imagesizesAttr) && m_sizesAttribute.isNull())
++                m_sizesAttribute = attributeValue.toString();
+             break;
+         case TagId::Input:
+             if (match(attributeName, srcAttr))
