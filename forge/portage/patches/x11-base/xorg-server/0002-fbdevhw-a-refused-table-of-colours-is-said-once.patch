@@ -1,0 +1,32 @@
+A kernel's driver that refuses the table of colours is named in X's log once, not 240 times at each start.
+
+On a screen that needs no such table (16 or 32 bits a point), Linux's graphics drivers take the first 16 colours for
+the console and refuse the other 240 of X's 256, one by one. Nothing is wrong with the picture.
+
+--- a/hw/xfree86/fbdevhw/fbdevhw.c
++++ b/hw/xfree86/fbdevhw/fbdevhw.c
+@@ -82,6 +82,7 @@
+ 
+ enum {
+     FBIOBLANK_UNSUPPORTED = 0,
++    FBIOPUTCMAP_REPORTED,
+ };
+ 
+ Bool
+@@ -786,9 +787,13 @@
+         red = (colors[indices[i]].red << 8) | colors[indices[i]].red;
+         green = (colors[indices[i]].green << 8) | colors[indices[i]].green;
+         blue = (colors[indices[i]].blue << 8) | colors[indices[i]].blue;
+-        if (-1 == ioctl(fPtr->fd, FBIOPUTCMAP, (void *) &cmap))
+-            xf86DrvMsg(pScrn->scrnIndex, X_ERROR,
+-                       "FBIOPUTCMAP: %s\n", strerror(errno));
++        /* Once in the log: on a screen that needs no table of colours, a kernel's driver takes 16 and refuses 240. */
++        if (-1 == ioctl(fPtr->fd, FBIOPUTCMAP, (void *) &cmap) &&
++            !(fPtr->unsupported_ioctls & (1 << FBIOPUTCMAP_REPORTED))) {
++            xf86DrvMsg(pScrn->scrnIndex, X_WARNING,
++                       "FBIOPUTCMAP: %s (color %d of %d; said once)\n", strerror(errno), indices[i], numColors);
++            fPtr->unsupported_ioctls |= 1 << FBIOPUTCMAP_REPORTED;
++        }
+     }
+ }
+ 
