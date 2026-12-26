@@ -317,16 +317,24 @@ static gboolean fit_menu(gpointer menu)
 	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(w), w), &screen);
 	/* (one that a program places itself, as over the Dock, asks for no more than there's room for below where it is: with
 	 * each step up it may ask for more) */
-	for (int step = 0, was = -1; step < 20 && was != m->high; step++) {
-		GtkAllocation a = {0, 0, MAX(m->wide, gdk_window_get_width(w)), MIN(m->high, screen.height)};
+	for (int step = 0, wide = -1, high = -1; step < 20 && (wide != m->wide || high != m->high); step++) {
+		wide = m->wide;                 /* (what's asked for can change again as it's laid out: on_menu_allocate) */
+		high = m->high;
+		GtkAllocation a = {0, 0, MAX(wide, gdk_window_get_width(w)), MIN(high, screen.height)};
 		gdk_window_resize(w, a.width, a.height);
 		gtk_widget_size_allocate(top, &a);
 		gtk_menu_reposition(menu);
 		gtk_widget_queue_resize_no_redraw(menu);        /* (or GTK goes by what it has measured already) */
 		GtkRequisition wants;
 		gtk_widget_get_preferred_size(top, NULL, &wants);
-		was = m->high;
+		m->wide = MAX(wants.width, m->wide);
 		m->high = wants.height;
+	}
+	/* (That it was laid out here may have asked for one more turn: all is done, and a menu whose size went back and forth
+	 * would never rest.) */
+	if (m->id) {
+		g_source_remove(m->id);
+		m->id = 0;
 	}
 	return G_SOURCE_REMOVE;
 }
