@@ -362,6 +362,7 @@ static void remove_family(Win *w)
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), _("Its files go to the Trash. Documents that use it will show another font."));
 	gtk_dialog_add_buttons(GTK_DIALOG(d), _("Cancel"), GTK_RESPONSE_CANCEL, _("Remove"), GTK_RESPONSE_ACCEPT, NULL);
 	gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
+	fonts_hold();                 /* (a font that has just been added may get known now: the list, and what's chosen, stay until it's done) */
 	int r = gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_hide(d);
 	if (r == GTK_RESPONSE_ACCEPT) {
@@ -371,6 +372,7 @@ static void remove_family(Win *w)
 		g_free(err);
 	}
 	gtk_widget_destroy(d);
+	fonts_let_go();
 }
 
 static void installed(gpointer data)
@@ -484,8 +486,10 @@ static gboolean destroy_later(gpointer m)
 static void on_menu_done(GtkWidget *m, gpointer u)
 {
 	(void)u;
-	g_idle_add(destroy_later, g_object_ref(m));   /* (after the item's own handler) */
+	g_idle_add(destroy_later, g_object_ref(m));   /* (after the item's own handler: it's still about what it says) */
 }
+
+static void menu_gone(gpointer u, GObject *m) { (void)u; (void)m; fonts_let_go(); }
 
 static gboolean on_tree_press(GtkWidget *t, GdkEventButton *e, Win *w)
 {
@@ -547,6 +551,8 @@ static gboolean on_tree_press(GtkWidget *t, GdkEventButton *e, Win *w)
 	gtk_widget_show_all(menu);
 	gtk_menu_attach_to_widget(GTK_MENU(menu), t, NULL);
 	g_signal_connect(menu, "deactivate", G_CALLBACK(on_menu_done), NULL);
+	g_object_weak_ref(G_OBJECT(menu), menu_gone, NULL);
+	fonts_hold();
 	gtk_menu_popup_at_pointer(GTK_MENU(menu), (GdkEvent *)e);
 	return TRUE;
 }
