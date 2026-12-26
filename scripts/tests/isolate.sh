@@ -60,7 +60,7 @@ for d in etc usr var; do
 	mount -t overlay overlay -o "lowerdir=/$d,upperdir=$S/$d/up,workdir=$S/$d/work" "/$d" || exit 1
 done
 mkdir -p "$S/tmp" && chmod 1777 "$S/tmp" && mount --bind "$S/tmp" /tmp
-mount -t tmpfs -o mode=755 tmpfs /run && mkdir -p /run/dbus /run/lock /run/polkit-1/rules.d "/run/user/$MYUID" && chown "$MYUID:$MYGID" "/run/user/$MYUID"
+mount -t tmpfs -o mode=755 tmpfs /run && mkdir -p /run/dbus /run/lock /run/polkit-1/rules.d "/run/user/$MYUID" && chmod 1777 /run/lock && chown "$MYUID:$MYGID" "/run/user/$MYUID"
 [ -z "$DISKS" ] || { mkdir -p /run/udev /run/udisks2 && mount --move "$S/udev" /run/udev; } || exit 1
 # What the tests ask of the VM's own services, answered here.
 mkdir -p /var/log/isolate && chmod 777 /var/log/isolate
