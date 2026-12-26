@@ -1,0 +1,71 @@
+A style query for a container's own ::before or ::after asks the container's new style (WebKit 75c76714a5df, bug 323646).
+While styles are worked out, the new ones are kept apart until all are done. A container's own pseudo-elements come before its new style is put there, so
+"@container style(...)" compared with the old one: after a change of the container, its ::before was a step behind.
+As in WebKit, but for one thing: where no styles are being worked out, the container's present style is asked, as before; WebKit answers that no longer.
+Its test is css/css-conditional/container-queries/pseudo-elements-005.html of the web platform tests: the third of its three was wrong.
+
+--- a/Source/WebCore/style/ContainerQueryEvaluator.cpp
++++ b/Source/WebCore/style/ContainerQueryEvaluator.cpp
+@@ -67,8 +67,13 @@ static const RenderStyle* styleForContainer(const Element& container, OptionSet<
+ {
+     // Any element can be a style container and we haven't necessarily committed the style to render tree yet.
+     // Look it up from the currently computed style update instead.
+-    if (requiredAxes.isEmpty() && evaluationState && evaluationState->styleUpdate)
+-        return evaluationState->styleUpdate->elementStyle(container);
++    if (requiredAxes.isEmpty() && evaluationState) {
++        if (evaluationState->hostElementStyle && evaluationState->hostElementStyle->element.ptr() == &container)
++            return evaluationState->hostElementStyle->style.ptr();
++
++        if (evaluationState->styleUpdate)
++            return evaluationState->styleUpdate->elementStyle(container);
++    }
+ 
+     return container.existingComputedStyle();
+ }
+--- a/Source/WebCore/style/ContainerQueryEvaluator.h
++++ b/Source/WebCore/style/ContainerQueryEvaluator.h
+@@ -36,9 +36,23 @@ class Element;
+ 
+ namespace Style {
+ 
++struct HostElementStyle {
++    CheckedRef<const Element> element;
++    CheckedRef<const RenderStyle> style;
++};
++
+ struct ContainerQueryEvaluationState {
+     Vector<Ref<const Element>> sizeQueryContainers;
++
++    // Style::Update of the current style resolution has the latest style,
++    // unlike render style which only gets updated after render tree update.
+     CheckedPtr<Style::Update> styleUpdate;
++
++    // In the context when a pseudo-element's style is being resolved (which could
++    // include container queries being evaluated), this is the style of its host.
++    // It's populated right after the host style is resolved, but before its
++    // pseudo-elements' styles are.
++    std::optional<HostElementStyle> hostElementStyle;
+ };
+ 
+ class ContainerQueryEvaluator : public MQ::GenericMediaQueryEvaluator<ContainerQueryEvaluator> {
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -73,6 +73,7 @@
+ #include "ViewTransition.h"
+ #include "WebAnimationTypes.h"
+ #include "WebAnimationUtilities.h"
++#include <wtf/SetForScope.h>
+ #include <cstdlib>
+ #include <cstring>
+ #include <ranges>
+@@ -410,6 +411,10 @@ auto TreeResolver::resolveElement(Element& element, const RenderStyle* existingS
+     bool onlyAnimationsChanged = resolutionType == ResolutionType::AnimationOnly && !(update.changes - Change::NonInherited);
+     bool elementChanged = !update.changes.isEmpty();
+ 
++    SetForScope hostElementStyleScope(
++        scope().selectorMatchingState.containerQueryEvaluationState.hostElementStyle,
++        HostElementStyle { element, *update.style });
++
+     auto resolveAndAddPseudoElementStyle = [&](const PseudoElementIdentifier& pseudoElementIdentifier) {
+         const RenderStyle* existingPseudoStyle = existingStyle ? existingStyle->getCachedPseudoStyle(pseudoElementIdentifier) : nullptr;
+         auto canReuseStyle = onlyAnimationsChanged && existingPseudoStyle && (!elementChanged || !existingPseudoStyle->hasExplicitlyInheritedProperties()) ? CanReuseStyle::Yes : CanReuseStyle::No;

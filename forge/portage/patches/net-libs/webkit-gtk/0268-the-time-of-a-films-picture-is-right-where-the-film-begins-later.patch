@@ -1,0 +1,17 @@
+The time of a film's picture is right where the film's own time begins later than 0 (G4 Linux).
+An MP4 with B-pictures usually has its first picture at 0.08 s in the film's own time, and says so in its edit list. The sink that's used
+without a compositor gave its pictures on without that, so the time that requestVideoFrameCallback tells the page was two pictures too late.
+Shows only with 0262. Needs nothing. No switch.
+
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
+@@ -151,7 +151,8 @@ static void webkitVideoSinkRepaintCancelled(WebKitVideoSink* sink)
+ static GRefPtr<GstSample> webkitVideoSinkRequestRender(WebKitVideoSink* sink, GstBuffer* buffer)
+ {
+     WebKitVideoSinkPrivate* priv = sink->priv;
+-    GRefPtr<GstSample> sample = adoptGRef(gst_sample_new(buffer, priv->currentCaps.get(), nullptr, nullptr));
++    // A film's own time can begin later than 0. The segment says where, and without it the time of its pictures is that much too late.
++    GRefPtr<GstSample> sample = adoptGRef(gst_sample_new(buffer, priv->currentCaps.get(), &GST_BASE_SINK(sink)->segment, nullptr));
+ 
+     // The video info structure is valid only if the sink handled an allocation query.
+     GstVideoFormat format = GST_VIDEO_INFO_FORMAT(&priv->info);

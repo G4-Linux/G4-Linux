@@ -1,0 +1,21 @@
+A page that draws a film's pictures itself is told of them, without a compositor too (G4 Linux).
+requestVideoFrameCallback calls a page back with each new picture of a film. WebKit knows by a count whether there's a new one, and counted
+only where pictures go to its compositor. Without one, as in our Browser, the count stayed at 0 and the page was never called: a film
+that a page draws itself (effects, players that cut or mix) stayed empty.
+Now a picture is counted in that way too, once, also when the sink gives it out a second time.
+Needs nothing. No switch.
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4046,6 +4046,11 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+     }
+ 
+     if (!m_canRenderingBeAccelerated) {
++        // The page can ask to be told of each new picture (requestVideoFrameCallback), and this number says whether there's one.
++        if (!isDuplicateSample) {
++            Locker sampleLocker { m_sampleMutex };
++            ++m_sampleCount;
++        }
+         Locker locker { m_drawLock };
+         if (m_isBeingDestroyed)
+             return;

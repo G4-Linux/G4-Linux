@@ -1,0 +1,567 @@
+JavaScript's interpreter in ten more steps (G4 Linux). Without JavaScript's compiler, which is off unless it's asked for:
+
+- a property that a place in the program doesn't know yet, because its objects are of several kinds or don't have it, is looked for in one
+  cache for all places (WebKit's MegamorphicCache, which only the compiler filled so far) before C++ is called
+- the most frequent kinds of access come first in get_by_id, resolve_scope and get_from_scope
+- one write barrier for a put instead of two, and only where the collector has been through the object
+- a jump whose distance doesn't fit into its instruction finds it in a small table of its function, once such jumps have been taken 16 times
+- no mark at a loop's head, which only the compiler needs
+- an operation's own data is found without rounding, where that can't be needed (checked when it's compiled), and a register is copied
+  in one piece
+
+WEBKIT_DISABLE_INTERPRETER_SHORTCUTS=1 turns off the jumps' table and the cache for all places, WEBKIT_DISABLE_SHARED_LOOKUPS=1 only the cache.
+The other steps have no switch.
+
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.cpp b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+@@ -878,6 +878,11 @@
+             CrashChecker::Metadata, cc.value(), cc.hash(this, m_metadata.get()), this, m_metadata.get());
+     }
+ 
++#if !ENABLE(DFG_JIT)
++    if (std::bit_cast<uintptr_t>(m_farJumps) >= FarJumps::takenBeforeTable)
++        fastFree(m_farJumps);
++#endif
++
+     VM& vm = *m_vm;
+ 
+     if (JITCode::isBaselineCode(jitType())) {
+@@ -3427,6 +3432,45 @@
+     return m_unlinkedCode->outOfLineJumpOffset(offset);
+ }
+ 
++#if !ENABLE(DFG_JIT)
++void CodeBlock::rememberFarJump(JSInstructionStream::Offset offset, int distance)
++{
++    static const bool isDisabled = getenv("WEBKIT_DISABLE_INTERPRETER_SHORTCUTS");
++    if (isDisabled) [[unlikely]]
++        return;
++
++    auto makeTable = [](unsigned size) {
++        auto* table = static_cast<FarJumps*>(fastZeroedMalloc(OBJECT_OFFSETOF(FarJumps, entries) + size * sizeof(FarJumps::Entry)));
++        table->mask = size - 1;
++        return table;
++    };
++
++    uintptr_t taken = std::bit_cast<uintptr_t>(m_farJumps);
++    if (taken < FarJumps::takenBeforeTable) {
++        m_farJumps = taken + 1 < FarJumps::takenBeforeTable ? std::bit_cast<FarJumps*>(taken + 1) : makeTable(FarJumps::minSize);
++        return;
++    }
++
++    while (true) {
++        auto& entry = m_farJumps->entries[offset & m_farJumps->mask];
++        unsigned size = m_farJumps->mask + 1;
++        // (No jump is at 0: that's where op_enter is.)
++        if (!entry.offset || size == FarJumps::maxSize) {
++            entry = { offset, distance };
++            return;
++        }
++        auto* larger = makeTable(size * 2);
++        for (unsigned i = 0; i < size; ++i) {
++            auto& old = m_farJumps->entries[i];
++            if (old.offset)
++                larger->entries[old.offset & larger->mask] = old;
++        }
++        fastFree(m_farJumps);
++        m_farJumps = larger;
++    }
++}
++#endif
++
+ const JSInstruction* CodeBlock::outOfLineJumpTarget(const JSInstruction* pc)
+ {
+     int offset = bytecodeOffset(pc);
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.h b/Source/JavaScriptCore/bytecode/CodeBlock.h
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -331,6 +331,22 @@
+     void linkIncomingCall(JSCell* caller, CallLinkInfoBase*);
+ 
+     const JSInstruction* outOfLineJumpTarget(const JSInstruction* pc);
++#if !ENABLE(DFG_JIT)
++    // Most jumps have their distance in one byte. The interpreter finds the distances that don't fit into it here, by the jump's place in
++    // the program, once such jumps have been taken a few times in this code.
++    struct FarJumps {
++        struct Entry {
++            unsigned offset;
++            int distance;
++        };
++        static constexpr unsigned takenBeforeTable = 16;
++        static constexpr unsigned minSize = 8;
++        static constexpr unsigned maxSize = 256;
++        unsigned mask;
++        Entry entries[1];
++    };
++    void rememberFarJump(JSInstructionStream::Offset, int distance);
++#endif
+     int outOfLineJumpOffset(JSInstructionStream::Offset offset)
+     {
+         return m_unlinkedCode->outOfLineJumpOffset(offset);
+@@ -993,7 +1009,14 @@
+ #else
+     static constexpr unsigned couldBeTaintedBit = 0x80000000;
+ #endif
++#if ENABLE(DFG_JIT)
+     uint32_t m_osrExitCounter { 0 };
++#else
++    union {
++        uint32_t m_osrExitCounter { 0 };
++        FarJumps* m_farJumps; // Below FarJumps::takenBeforeTable it's how many were taken so far.
++    };
++#endif
+     union {
+         unsigned m_debuggerRequests;
+         struct {
+diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+@@ -1448,7 +1448,11 @@
+ 
+ void BytecodeGenerator::emitLoopHint()
+ {
+-    OpLoopHint::emit(this);
++    // G4 Linux: the mark at a loop's head is only for the JIT, which enters the loop there. Without it, every round of every loop took a step
++    // that does nothing. Code that the bytecode cache keeps from a time without the JIT only isn't entered in the middle of a loop later.
++    // (The tests' way out of an endless loop is counted there too.)
++    if (Options::useBaselineJIT() || Options::returnEarlyFromInfiniteLoopsForFuzzing())
++        OpLoopHint::emit(this);
+     emitCheckTraps();
+ }
+ 
+diff --git a/Source/JavaScriptCore/llint/LLIntData.cpp b/Source/JavaScriptCore/llint/LLIntData.cpp
+--- a/Source/JavaScriptCore/llint/LLIntData.cpp
++++ b/Source/JavaScriptCore/llint/LLIntData.cpp
+@@ -26,6 +26,7 @@
+ #include "config.h"
+ #include "LLIntData.h"
+ 
++#include "BytecodeStructs.h"
+ #include "InPlaceInterpreter.h"
+ #include "JSCConfig.h"
+ #include "LLIntCLoop.h"
+@@ -61,6 +62,26 @@
+ 
+ static_assert(sizeof(OpcodeConfig) <= OpcodeConfigSizeToProtect);
+ 
++#if USE(JSVALUE32_64) && CPU(PPC)
++// metadataAt4() in LowLevelInterpreter.asm doesn't round up: right if the operation's own metadata is aligned to 4, and that of every
++// operation before it in the table to 4 or more. (G4 Linux)
++static constexpr unsigned alignmentsInMetadataTable[] = {
++#define METADATA_ALIGNMENT(alignment) alignment,
++    FOR_EACH_BYTECODE_METADATA_ALIGNMENT(METADATA_ALIGNMENT)
++#undef METADATA_ALIGNMENT
++};
++template<typename Op>
++static consteval bool isAt4()
++{
++    for (unsigned i = 0; i < static_cast<unsigned>(Op::opcodeID); ++i) {
++        if (alignmentsInMetadataTable[i] < 4)
++            return false;
++    }
++    return alignof(typename Op::Metadata) == 4;
++}
++static_assert(isAt4<OpGetById>() && isAt4<OpPutById>() && isAt4<OpResolveScope>() && isAt4<OpGetFromScope>() && isAt4<OpPutToScope>() && isAt4<OpGetLength>());
++#endif
++
+ #if !ENABLE(C_LOOP)
+ extern "C" void SYSV_ABI llint_entry(void*, void*, void*);
+ #if USE(JSVALUE32_64) && CPU(PPC)
+diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -62,6 +62,7 @@
+ #include "LLIntPrototypeLoadAdaptiveStructureWatchpoint.h"
+ #include "LLIntThunks.h"
+ #include "MaxFrameExtentForSlowPathCall.h"
++#include "MegamorphicCache.h"
+ #include "ObjectConstructor.h"
+ #include "ObjectPropertyConditionSet.h"
+ #include "ProtoCallFrameInlines.h"
+@@ -1015,6 +1016,54 @@
+     vm.writeBarrier(codeBlock);
+ }
+ 
++#if CPU(PPC)
++// Puts what a property look-up has found, or that there's nothing, into the VM's MegamorphicCache, where op_get_by_id looks when an object isn't
++// of the kind that this place in the program has seen last. The conditions are getByIdMegamorphic()'s in JITOperations.cpp; a function's own
++// properties that aren't made yet (its name, length and prototype) make it stricter here.
++static void rememberLookupForAllPlaces(VM& vm, JSGlobalObject* globalObject, JSValue baseValue, UniquedStringImpl* uid, const PropertySlot& slot)
++{
++    static_assert(sizeof(MegamorphicCache::LoadEntry) == 16 && !MegamorphicCache::structureIDHashShift1 && !MegamorphicCache::offsetOfLoadCachePrimaryEntries());
++    static_assert(FixedVector<Identifier>::Storage::offsetOfData() == FixedVector<void*>::Storage::offsetOfData() && sizeof(Identifier) == sizeof(void*));
++    static const bool isDisabled = getenv("WEBKIT_DISABLE_SHARED_LOOKUPS") || getenv("WEBKIT_DISABLE_INTERPRETER_SHORTCUTS");
++    if (isDisabled || !baseValue.isObject() || slot.isTaintedByOpaqueObject())
++        return;
++    if (!slot.isUnset() && (!slot.isCacheableValue() || slot.cachedOffset() < 0 || slot.cachedOffset() > MegamorphicCache::maxOffset))
++        return;
++
++    JSObject* baseObject = asObject(baseValue);
++    JSObject* holder = slot.isUnset() ? nullptr : slot.slotBase();
++    JSObject* object = baseObject;
++    while (true) {
++        Structure* structure = object->structure();
++        if (!structure->propertyAccessesAreCacheable() || structure->needImpurePropertyWatchpoint())
++            return;
++        if (object == holder)
++            break;
++        if (TypeInfo::overridesGetOwnPropertySlot(object->inlineTypeFlags()) && object->type() != ArrayType && object != globalObject->arrayPrototype())
++            return;
++        if (!structure->propertyAccessesAreCacheableForAbsence() || !structure->hasMonoProto() || structure->typeInfo().overridesGetPrototype())
++            return;
++        JSValue prototype = object->getPrototypeDirect();
++        if (!prototype.isObject()) {
++            if (holder)
++                return;
++            break;
++        }
++        object = asObject(prototype);
++    }
++
++    if (holder == baseObject)
++        vm.ensureMegamorphicCache().initAsHit(baseObject->structureID(), uid, baseObject, slot.cachedOffset(), true);
++    else if (baseObject->structure()->isDictionary())
++        return;
++    else if (holder)
++        vm.ensureMegamorphicCache().initAsHit(baseObject->structureID(), uid, holder, slot.cachedOffset(), false);
++    else
++        vm.ensureMegamorphicCache().initAsMiss(baseObject->structureID(), uid);
++}
++#endif
++
++template<bool rememberForAllPlaces = false>
+ static JSValue performLLIntGetByID(BytecodeIndex bytecodeIndex, CodeBlock* codeBlock, JSGlobalObject* globalObject, JSValue baseValue, const Identifier& ident, GetByIdModeMetadata& metadata)
+ {
+     VM& vm = globalObject->vm();
+@@ -1024,6 +1073,15 @@
+     JSValue result = baseValue.get(globalObject, ident, slot);
+     RETURN_IF_EXCEPTION(throwScope, { });
+ 
++#if CPU(PPC)
++    if constexpr (rememberForAllPlaces) {
++        // The first kind of object that a place sees is only kept there. (hitCountForLLIntCaching: a property of a prototype is kept from the second time on.)
++        bool hasSeenAnother = metadata.mode != GetByIdMode::ArrayLength && metadata.defaultMode.structureID && baseValue.isCell() && metadata.defaultMode.structureID != baseValue.asCell()->structureID();
++        if (Options::useLLIntICs() && (hasSeenAnother || !metadata.hitCountForLLIntCaching || slot.isUnset()))
++            rememberLookupForAllPlaces(vm, globalObject, baseValue, ident.impl(), slot);
++    }
++#endif
++
+     if (Options::useLLIntICs()
+         && baseValue.isCell()
+         && slot.isCacheable()
+@@ -1089,7 +1147,7 @@
+     const Identifier& ident = codeBlock->identifier(bytecode.m_property);
+     JSValue baseValue = getOperand(callFrame, bytecode.m_base);
+ 
+-    JSValue result = performLLIntGetByID(codeBlock->bytecodeIndex(pc), codeBlock, globalObject, baseValue, ident, metadata.m_modeMetadata);
++    JSValue result = performLLIntGetByID<true>(codeBlock->bytecodeIndex(pc), codeBlock, globalObject, baseValue, ident, metadata.m_modeMetadata);
+     LLINT_RETURN_PROFILED(result);
+ }
+ 
+@@ -2641,6 +2699,10 @@
+ 
+ LLINT_SLOW_PATH_DECL(slow_path_out_of_line_jump_target)
+ {
++#if !ENABLE(DFG_JIT)
++    CodeBlock* codeBlock = callFrame->codeBlock();
++    codeBlock->rememberFarJump(codeBlock->bytecodeOffset(pc), codeBlock->outOfLineJumpOffset(pc));
++#endif
+     pc = callFrame->codeBlock()->outOfLineJumpTarget(pc);
+     LLINT_END_IMPL();
+ }
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.asm
+@@ -603,10 +603,37 @@
+     andp mask, dst
+ end
+ 
++# The same without rounding up, for operations whose metadata is aligned to 4: what's before it in the table is a multiple of 4 already.
++# LLIntData.cpp checks that when it's compiled. (G4 Linux)
++macro metadataAt4(size, opcode, dst, scratch)
++    loadh (constexpr %opcode%::opcodeID * 2 + MetadataOffsetTable16Offset)[metadataTable], dst
++    btinz dst, .setUpOffset
++    loadi (constexpr %opcode%::opcodeID * 4 + MetadataOffsetTable32Offset)[metadataTable], dst
++.setUpOffset:
++    getu(size, opcode, m_metadataID, scratch)
++    muli sizeof %opcode%::Metadata, scratch
++    addi scratch, dst
++    addp metadataTable, dst
++end
++
+ macro jumpImpl(dispatchIndirect, targetOffsetReg)
+     btiz targetOffsetReg, .outOfLineJumpTarget
+     dispatchIndirect(targetOffsetReg)
+ .outOfLineJumpTarget:
++    if PPC
++        # The distance didn't fit into the instruction. CodeBlock::rememberFarJump() has put it into a table, unless it's new. (G4 Linux)
++        loadp CodeBlock[cfr], t1
++        loadp CodeBlock::m_farJumps[t1], t1
++        bpb t1, (constexpr (CodeBlock::FarJumps::takenBeforeTable)), .farJumpSlow
++        loadi CodeBlock::FarJumps::mask[t1], t2
++        andi PC, t2
++        lshiftp 3, t2
++        addp t2, t1
++        bineq CodeBlock::FarJumps::entries + CodeBlock::FarJumps::Entry::offset[t1], PC, .farJumpSlow
++        loadi CodeBlock::FarJumps::entries + CodeBlock::FarJumps::Entry::distance[t1], targetOffsetReg
++        dispatchIndirect(targetOffsetReg)
++    .farJumpSlow:
++    end
+     callSlowPath(_llint_slow_path_out_of_line_jump_target)
+     nextInstruction()
+ end
+diff --git a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter32_64.asm
+@@ -1095,13 +1095,14 @@
+         size(FirstConstantRegisterIndexNarrow, FirstConstantRegisterIndexWide16, FirstConstantRegisterIndexWide32, macro (FirstConstantRegisterIndex)
+             bigteq t1, FirstConstantRegisterIndex, .constant
+             loadd [cfr, t1, 8], ft0
+-            jmp .done
++            get(m_dst, t7)
++            stored ft0, [cfr, t7, 8]
++            dispatch()
+         .constant:
+             loadp CodeBlock[cfr], t2
+             loadp CodeBlock::m_constantRegisters + VectorBufferOffset[t2], t2
+             subi FirstConstantRegisterIndex, t1
+             loadd [t2, t1, 8], ft0
+-        .done:
+         end)
+         get(m_dst, t7)
+         stored ft0, [cfr, t7, 8]
+@@ -2077,17 +2078,66 @@
+ 
+ end
+ 
++# The cache of a place in the program holds one kind of object. Where a place sees several, or a property that isn't there, the answer
++# is in the VM's MegamorphicCache for all places, by the object's structure and the name; slow_path_get_by_id puts it there. (G4 Linux)
++# cell is in t3, and all other temporaries are used.
++macro loadFromMegamorphicCache(getProperty, return, slow)
++    loadp CodeBlock[cfr], t1
++    loadp CodeBlock::m_vm[t1], t5
++    loadp VM::m_megamorphicCache[t5], t5
++    btpnz t5, 3, slow # LazyUniqueRef: it hasn't been made yet.
++    loadp CodeBlock::m_unlinkedCode[t1], t1
++    getProperty(t2)
++    loadp UnlinkedCodeBlock::m_identifiers[t1], t1
++    loadp (constexpr (VoidPointerFixedVector::Storage::offsetOfData()))[t1, t2, PtrSize], t2
++    loadi JSCell::m_structureID[t3], t0
++
++    # MegamorphicCache::primaryHash()
++    urshifti t0, (constexpr (MegamorphicCache::structureIDHashShift2)), t1
++    xori t0, t1
++    loadi StringImpl::m_hashAndFlags[t2], t6
++    urshifti (constexpr (StringImpl::s_flagCount)), t6
++    addi t6, t1
++    andi (constexpr (MegamorphicCache::loadCachePrimaryMask)), t1
++    lshifti 4, t1 # sizeof(MegamorphicCache::LoadEntry), see slow_path_get_by_id
++    addp t5, t1
++
++    bpneq MegamorphicCache::LoadEntry::m_uid[t1], t2, slow
++    bineq MegamorphicCache::LoadEntry::m_structureID[t1], t0, slow
++    loadh (constexpr (MegamorphicCache::offsetOfEpoch()))[t5], t6
++    loadh MegamorphicCache::LoadEntry::m_epoch[t1], t0
++    bineq t0, t6, slow
++    loadp MegamorphicCache::LoadEntry::m_holder[t1], t0
++    btpz t0, .notThere
++    loadh MegamorphicCache::LoadEntry::m_offset[t1], t2
++    bpeq t0, 1, .itsOwn # JSCell::seenMultipleCalleeObjects()
++    move t0, t3
++.itsOwn:
++    loadPropertyAtVariableOffset(t2, t3, t0, t1)
++    return(t0, t1)
++.notThere:
++    return(UndefinedTag, 0)
++end
++
+ llintOpWithMetadata(op_get_by_id, OpGetById, macro (size, get, dispatch, metadata, return)
+-    metadata(t5, t0)
++    if PPC
++        metadataAt4(size, OpGetById, t5, t0)
++    else
++        metadata(t5, t0)
++    end
+     loadb OpGetById::Metadata::m_modeMetadata.mode[t5], t1
+     get(m_base, t0)
++    if PPC
++        # The most frequent kind first. (G4 Linux)
++        bbeq t1, constexpr GetByIdMode::Default, .opGetByIdDefault
++    end
+ 
+ .opGetByIdProtoLoad:
+     bbneq t1, constexpr GetByIdMode::ProtoLoad, .opGetByIdArrayLength
+     loadi OpGetById::Metadata::m_modeMetadata.protoLoadMode.structureID[t5], t1
+     loadConstantOrVariablePayload(size, t0, CellTag, t3, .opGetByIdSlow)
+     loadis OpGetById::Metadata::m_modeMetadata.protoLoadMode.cachedOffset[t5], t2
+-    bineq JSCell::m_structureID[t3], t1, .opGetByIdSlow
++    bineq JSCell::m_structureID[t3], t1, .opGetByIdOtherKind
+     loadp OpGetById::Metadata::m_modeMetadata.protoLoadMode.cachedSlot[t5], t3
+     loadPropertyAtVariableOffset(t2, t3, t0, t1)
+     valueProfile(size, OpGetById, m_valueProfile, t0, t1, t5)
+@@ -2097,7 +2147,7 @@
+     bbneq t1, constexpr GetByIdMode::ArrayLength, .opGetByIdUnset
+     loadConstantOrVariablePayload(size, t0, CellTag, t3, .opGetByIdSlow)
+     loadb JSCell::m_indexingTypeAndMisc[t3], t2
+-    btiz t2, IsArray, .opGetByIdSlow
++    btiz t2, IsArray, .opGetByIdOtherKind
+     btiz t2, IndexingShapeMask, .opGetByIdSlow
+     loadp JSObject::m_butterfly[t3], t0
+     loadi -sizeof IndexingHeader + IndexingHeader::u.lengths.publicLength[t0], t0
+@@ -2109,7 +2159,7 @@
+     bbneq t1, constexpr GetByIdMode::Unset, .opGetByIdDefault
+     loadi OpGetById::Metadata::m_modeMetadata.unsetMode.structureID[t5], t1
+     loadConstantOrVariablePayload(size, t0, CellTag, t3, .opGetByIdSlow)
+-    bineq JSCell::m_structureID[t3], t1, .opGetByIdSlow
++    bineq JSCell::m_structureID[t3], t1, .opGetByIdOtherKind
+     valueProfile(size, OpGetById, m_valueProfile, UndefinedTag, 0, t5)
+     return(UndefinedTag, 0)
+ 
+@@ -2117,11 +2167,16 @@
+     loadi OpGetById::Metadata::m_modeMetadata.defaultMode.structureID[t5], t1
+     loadConstantOrVariablePayload(size, t0, CellTag, t3, .opGetByIdSlow)
+     loadis OpGetById::Metadata::m_modeMetadata.defaultMode.cachedOffset[t5], t2
+-    bineq JSCell::m_structureID[t3], t1, .opGetByIdSlow
++    bineq JSCell::m_structureID[t3], t1, .opGetByIdOtherKind
+     loadPropertyAtVariableOffset(t2, t3, t0, t1)
+     valueProfile(size, OpGetById, m_valueProfile, t0, t1, t5)
+     return(t0, t1)
+ 
++.opGetByIdOtherKind:
++    if PPC
++        loadFromMegamorphicCache(macro (dst) getu(size, OpGetById, m_property, dst) end, return, .opGetByIdSlow)
++    end
++
+ .opGetByIdSlow:
+     callSlowPath(_llint_slow_path_get_by_id)
+     dispatch()
+@@ -2133,7 +2188,11 @@
+ end)
+ 
+ llintOpWithMetadata(op_get_length, OpGetLength, macro (size, get, dispatch, metadata, return)
+-    metadata(t5, t0)
++    if PPC
++        metadataAt4(size, OpGetLength, t5, t0)
++    else
++        metadata(t5, t0)
++    end
+     loadb OpGetLength::Metadata::m_modeMetadata.mode[t5], t1
+     get(m_base, t0)
+     loadConstantOrVariablePayload(size, t0, CellTag, t3, .opGetLengthSlow)
+@@ -2195,13 +2254,37 @@
+ end)
+ 
+ llintOpWithMetadata(op_put_by_id, OpPutById, macro (size, get, dispatch, metadata, return)
+-    writeBarrierOnOperands(size, get, m_base, m_value)
+-    metadata(t5, t3)
++    if not PPC
++        writeBarrierOnOperands(size, get, m_base, m_value)
++    end
++    if PPC
++        metadataAt4(size, OpPutById, t5, t3)
++    else
++        metadata(t5, t3)
++    end
+     get(m_base, t3)
+     loadConstantOrVariablePayload(size, t3, CellTag, t0, .opPutByIdSlow)
+     loadi JSCell::m_structureID[t0], t2
+     bineq t2, OpPutById::Metadata::m_oldStructureID[t5], .opPutByIdSlow
+ 
++    if PPC
++        # The barrier for the value and the one for a new structure in one, and only for an object that the collector has been through:
++        # most haven't been. Nothing below runs the collector, so it's as good before the store as after it. (G4 Linux)
++        bba JSCell::m_cellState[t0], BlackThreshold, .opPutByIdNoBarrier
++        loadi OpPutById::Metadata::m_newStructureID[t5], t1
++        btinz t1, .opPutByIdBarrier
++        get(m_value, t1)
++        loadConstantOrVariableTag(size, t1, t3)
++        bineq t3, CellTag, .opPutByIdNoBarrier
++    .opPutByIdBarrier:
++        writeBarrierOnCellWithReload(t0, macro() end)
++        metadataAt4(size, OpPutById, t5, t3)
++        get(m_base, t3)
++        loadConstantOrVariablePayload(size, t3, CellTag, t0, .opPutByIdSlow)
++        loadi JSCell::m_structureID[t0], t2
++    .opPutByIdNoBarrier:
++    end
++
+     # At this point, we have:
+     # t5 -> metadata
+     # t2 -> currentStructureID
+@@ -2239,7 +2322,9 @@
+     loadConstantOrVariable(size, t1, t2, t3)
+     loadi OpPutById::Metadata::m_offset[t5], t1
+     storePropertyAtVariableOffset(t1, t0, t2, t3)
+-    writeBarrierOnOperand(size, get, m_base)
++    if not PPC
++        writeBarrierOnOperand(size, get, m_base)
++    end
+     dispatch()
+ 
+ .opPutByIdNotTransition:
+@@ -3289,8 +3374,16 @@
+         return(CellTag, t0)
+     end
+ 
+-    metadata(t5, t0)
++    if PPC
++        metadataAt4(size, OpResolveScope, t5, t0)
++    else
++        metadata(t5, t0)
++    end
+     loadi OpResolveScope::Metadata::m_resolveType[t5], t0
++    if PPC
++        # A variable of a function further out is the most frequent kind. (G4 Linux)
++        bieq t0, ClosureVar, .rClosureVarNow
++    end
+ 
+ #rGlobalProperty:
+     bineq t0, GlobalProperty, .rGlobalVar
+@@ -3308,6 +3401,7 @@
+ 
+ .rClosureVar:
+     bineq t0, ClosureVar, .rModuleVar
++.rClosureVarNow:
+     resolveScope()
+ 
+ .rModuleVar:
+@@ -3375,9 +3469,16 @@
+         return(t1, t2)
+     end
+ 
+-    metadata(t5, t0)
++    if PPC
++        metadataAt4(size, OpGetFromScope, t5, t0)
++    else
++        metadata(t5, t0)
++    end
+     loadi OpGetFromScope::Metadata::m_getPutInfo + GetPutInfo::m_operand[t5], t0
+     andi ResolveTypeMask, t0
++    if PPC
++        bieq t0, ClosureVar, .gClosureVarNow
++    end
+ 
+ #gGlobalProperty:
+     bineq t0, GlobalProperty, .gGlobalVar
+@@ -3397,6 +3498,7 @@
+ 
+ .gClosureVar:
+     bineq t0, ClosureVar, .gGlobalPropertyWithVarInjectionChecks
++.gClosureVarNow:
+     loadVariable(get, m_scope, t2, t1, t0)
+     getClosureVar()
+ 
+@@ -3496,7 +3598,11 @@
+     .noNeedForTDZCheck:
+     end
+ 
+-    metadata(t5, t0)
++    if PPC
++        metadataAt4(size, OpPutToScope, t5, t0)
++    else
++        metadata(t5, t0)
++    end
+     loadi OpPutToScope::Metadata::m_getPutInfo + GetPutInfo::m_operand[t5], t0
+     andi ResolveTypeMask, t0
+ 

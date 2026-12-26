@@ -18,7 +18,10 @@
 # and a video's controls come after that. r440 is r439 with 0217 to 0230, 0232 to 0236, 0239 and 0240: pages load and restyle with less
 # work (web fonts, widths of words, rules, the parser, letters, fontconfig, colour profiles, the content blocker), the interpreter does more
 # by itself, the garbage collector needs fewer fences, typing repaints less, a film keeps the screen on, and the engine's processes start
-# sooner. What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# sooner. r441 is r440 without 0217 and with 0241 to 0252, 0254 to 0256, 0258, 0260 to 0266, 0268, 0270, 0274, 0276, 0278, 0280 and 0281:
+# less work for tables, styles, pictures and missing fonts, JavaScript's interpreter in ten more steps, a site's next page finds what the
+# one before has compiled, films and a page's own sound that broke off or ended the page, and the Baseline JIT's rules for what it compiles
+# (it's still off unless JSC_useBaselineJIT=true asks for it). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"

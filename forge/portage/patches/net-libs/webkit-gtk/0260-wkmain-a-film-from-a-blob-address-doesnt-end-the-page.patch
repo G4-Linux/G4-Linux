@@ -1,0 +1,20 @@
+A film or sound from a blob: address no longer ends the page's process (from WebKit).
+From: Philippe Normand, 22 October 2026, reviewed by Xabier Rodriguez-Calvar: WebKit's change 1fe3c5000a84, "[GStreamer] Web process
+crashes on 32-bit when playing blob: media with preload=auto", https://bugs.webkit.org/show_bug.cgi?id=328163.
+GStreamer's "ring-buffer-max-size" is a number of 64 bits. WebKit passed one of 32 bits, so a 32-bit processor read the end mark as the
+number's other half, and what happened to be in the next register as the name of one more property. Looking that name up crashed.
+It's the same for every kind of file, for it happens before anything of the file is read. Films from an ordinary address and from a
+MediaSource don't get there.
+As WebKit has it, but for the line beside it.
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -2739,7 +2739,7 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+     // mode. Some demuxers (matroskademux) don't work as well in push mode.
+     if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
+         if (isBlob)
+-            g_object_set(element, "ring-buffer-max-size", 2 * MB, nullptr);
++            g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
+         else if (!isMediaSource() && !isMediaStreamPlayer())
+             g_object_set(element, "download", TRUE, nullptr);
+     }

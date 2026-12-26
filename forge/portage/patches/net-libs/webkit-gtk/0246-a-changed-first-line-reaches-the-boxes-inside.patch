@@ -1,0 +1,45 @@
+A changed ::first-line reaches the boxes at the beginning of its block (G4 Linux).
+
+The first line of a block can stand in a block inside it, or in a ::before. Those take the ::first-line style over, but when it
+changed (a class set, a rule added, another letter size) only the block itself was laid out and drawn again. What stood inside kept
+the old size and colour for its first line until something else made it new, so text could stand too high, too low or in the old
+colour. Now a box with such a borrowed style is compared by that as well. An unchanged page does nothing more than before.
+
+It's in WebKit's own code and older than our patches.
+
+--- a/Source/WebCore/style/StyleDifference.cpp
++++ b/Source/WebCore/style/StyleDifference.cpp
+@@ -543,6 +543,13 @@ public:
+             // FIXME: Not all first line style changes actually need layout.
+             if (*aFirstLineStyle != *bFirstLineStyle)
+                 return true;
++        } else {
++            // A block without ::first-line rules of its own has a style for its first line too when it stands at the beginning of a
++            // block that has them (TreeResolver::resolveAncestorFirstLinePseudoElement). (G4 Linux)
++            auto* aFirstLineStyle = a.getCachedPseudoStyle({ PseudoElementType::FirstLine });
++            auto* bFirstLineStyle = b.getCachedPseudoStyle({ PseudoElementType::FirstLine });
++            if (!aFirstLineStyle != !bFirstLineStyle || (aFirstLineStyle && *aFirstLineStyle != *bFirstLineStyle))
++                return true;
+         }
+ 
+         return false;
+--- a/Source/WebCore/rendering/updating/RenderTreeUpdaterGeneratedContent.cpp
++++ b/Source/WebCore/rendering/updating/RenderTreeUpdaterGeneratedContent.cpp
+@@ -219,7 +219,16 @@ void RenderTreeUpdater::GeneratedContent::updateBeforeOrAfterPseudoElement(Eleme
+ 
+     auto* existingStyle = pseudoElement ? pseudoElement->renderOrDisplayContentsStyle() : nullptr;
+ 
+-    auto styleChanges = existingStyle ? Style::determineChanges(*updateStyle, *existingStyle) : Style::Change::Renderer;
++    // What the box takes over from its block's ::first-line isn't a part of its own style, so determineChanges() doesn't see when that changes. (G4 Linux)
++    auto hasSameFirstLineStyle = [&] {
++        auto* newFirstLineStyle = updateStyle->getCachedPseudoStyle({ PseudoElementType::FirstLine });
++        auto* existingFirstLineStyle = existingStyle->getCachedPseudoStyle({ PseudoElementType::FirstLine });
++        return newFirstLineStyle && existingFirstLineStyle ? *newFirstLineStyle == *existingFirstLineStyle : !newFirstLineStyle && !existingFirstLineStyle;
++    };
++
++    OptionSet<Style::Change> styleChanges = existingStyle ? Style::determineChanges(*updateStyle, *existingStyle) : OptionSet<Style::Change> { Style::Change::Renderer };
++    if (!styleChanges && !hasSameFirstLineStyle())
++        styleChanges = Style::Change::NonInherited;
+     if (!styleChanges)
+         return;
+ 

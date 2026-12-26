@@ -1,0 +1,161 @@
+With the Baseline JIT on, no function is compiled until the page is there (G4 Linux).
+
+While a page loads, most functions run a few hundred times and never again: compiling them took longer than it gave back. Until the
+page's load event has ended and its first contents are drawn, functions stay in the interpreter; from then on they're compiled
+as before, counted anew. After ten seconds the wait ends in any case. A page that goes from one address to the next waits again.
+Regular expressions are compiled as before. Without the Baseline JIT, which is off unless it's asked for, nothing changes.
+
+WEBKIT_COMPILER_WAITS_FOR_PAGE is the longest wait in seconds; 0 turns it off.
+
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -70,6 +70,7 @@
+ #include "SuperSampler.h"
+ #include "VMInlines.h"
+ #include "VMTrapsInlines.h"
++#include <wtf/MonotonicTime.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/StringPrintStream.h>
+ 
+@@ -361,6 +362,32 @@ static FunctionAllowlist& ensureGlobalJITAllowlist()
+     return baselineAllowlist;
+ }
+ 
++#if CPU(PPC)
++// While a page loads, functions stay in the interpreter (G4 Linux): most of them run a few times then, and compiling takes the only processor away from the page. From its load event and
++// its first contents on, calls and turns of loops are counted, from nothing. No page can hold it up for longer than this. WEBKIT_COMPILER_WAITS_FOR_PAGE: the seconds, 0 for not at all.
++static std::atomic<uint32_t> s_compilerWaitsUntil { 0 }; // (seconds of the monotonic clock, one word: other threads read it too)
++
++static uint32_t longestWaitForAPage()
++{
++    static const uint32_t seconds = [] {
++        const char* value = getenv("WEBKIT_COMPILER_WAITS_FOR_PAGE");
++        return value ? static_cast<uint32_t>(std::clamp(atoi(value), 0, 60)) : 10u;
++    }();
++    return seconds;
++}
++
++static bool compilerWaitsForAPage()
++{
++    uint32_t until = s_compilerWaitsUntil.load(std::memory_order_relaxed);
++    if (!until) [[likely]]
++        return false;
++    if (static_cast<uint32_t>(MonotonicTime::now().secondsSinceEpoch().seconds()) < until)
++        return true;
++    s_compilerWaitsUntil.compare_exchange_strong(until, 0, std::memory_order_relaxed);
++    return false;
++}
++#endif
++
+ static inline bool shouldJIT(CodeBlock* codeBlock)
+ {
+     if (!Options::bytecodeRangeToJITCompile().isInRange(codeBlock->instructionsSize())
+@@ -399,6 +426,14 @@ static inline bool jitCompileAndSetHeuristics(VM& vm, CodeBlock* codeBlock)
+         }
+     }
+ 
++#if CPU(PPC)
++    if (codeBlock->jitType() != JITType::BaselineJIT && compilerWaitsForAPage()) {
++        auto* unlinkedCodeBlock = codeBlock->unlinkedCodeBlock();
++        unlinkedCodeBlock->llintExecuteCounter().setNewThreshold(unlinkedCodeBlock->thresholdForJIT(Options::thresholdForJITAfterWarmUp()), codeBlock);
++        return false;
++    }
++#endif
++
+     if (!codeBlock->checkIfJITThresholdReached()) {
+         CODEBLOCK_LOG_EVENT(codeBlock, "delayJITCompile", ("threshold not reached, counter = ", codeBlock->llintExecuteCounter()));
+         dataLogLnIf(Options::verboseOSR(), "    JIT threshold should be lifted.");
+@@ -2904,4 +2939,18 @@ extern "C" NO_RETURN_DUE_TO_CRASH void SYSV_ABI llint_crash()
+ 
+ } } // namespace JSC::LLInt
+ 
++#if CPU(PPC)
++namespace JSC {
++
++// WebCore/dom/Document.cpp calls it.
++JS_EXPORT_PRIVATE void letCompilerWaitForAPage(bool);
++void letCompilerWaitForAPage(bool wait)
++{
++    uint32_t seconds = wait ? LLInt::longestWaitForAPage() : 0;
++    LLInt::s_compilerWaitsUntil.store(seconds ? static_cast<uint32_t>(MonotonicTime::now().secondsSinceEpoch().seconds()) + seconds : 0, std::memory_order_relaxed);
++}
++
++} // namespace JSC
++#endif
++
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -461,6 +461,12 @@
+ #define DOCUMENT_RELEASE_LOG(channel, fmt, ...) RELEASE_LOG(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
+ #define DOCUMENT_RELEASE_LOG_ERROR(channel, fmt, ...) RELEASE_LOG_ERROR(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
+ 
++#if CPU(PPC)
++namespace JSC {
++JS_EXPORT_PRIVATE void letCompilerWaitForAPage(bool); // (JavaScriptCore/llint/LLIntSlowPaths.cpp; G4 Linux)
++}
++#endif
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(Document);
+@@ -3506,8 +3512,37 @@ void Document::createRenderTree()
+ #endif // PLATFORM(MAC)
+ }
+ 
++#if CPU(PPC)
++// The page that JavaScript's compiler waits for (LLIntSlowPaths.cpp): the last one that began to load, until its load event is over and its first contents are there (G4 Linux).
++static Markable<ScriptExecutionContextIdentifier>& pageTheCompilerWaitsFor()
++{
++    static NeverDestroyed<Markable<ScriptExecutionContextIdentifier>> identifier;
++    return identifier;
++}
++
++static void letCompilerWaitFor(const Document& document)
++{
++    if (!document.isTopDocument() || document.loadEventFinished() || !(document.url().protocolIsInHTTPFamily() || document.url().protocolIsFile()))
++        return;
++    pageTheCompilerWaitsFor() = document.identifier();
++    JSC::letCompilerWaitForAPage(true);
++}
++
++static void letCompilerStartAfter(const Document& document)
++{
++    if (pageTheCompilerWaitsFor() != document.identifier())
++        return;
++    pageTheCompilerWaitsFor() = std::nullopt;
++    JSC::letCompilerWaitForAPage(false);
++}
++#endif
++
+ void Document::didBecomeCurrentDocumentInFrame()
+ {
++#if CPU(PPC)
++    letCompilerWaitFor(*this);
++#endif
++
+     protectedFrame()->checkedScript()->updateDocument();
+ 
+     // Many of these functions have event handlers which can detach the frame synchronously, so we must check repeatedly in this function.
+@@ -4397,6 +4432,10 @@ void Document::implicitClose()
+ 
+     dispatchWindowLoadEvent();
+     dispatchPageshowEvent(PageshowEventPersistence::NotPersisted);
++#if CPU(PPC)
++    if (m_loadEventFinished && m_didEnqueueFirstContentfulPaint)
++        letCompilerStartAfter(*this);
++#endif
+     if (m_whenWindowLoadEventOrDestroyed)
+         m_whenWindowLoadEventOrDestroyed();
+ 
+@@ -4525,6 +4564,10 @@ void Document::enqueuePaintTimingEntryIfNeeded()
+ 
+         protectedWindow()->performance().reportFirstContentfulPaint(nowTime);
+         m_didEnqueueFirstContentfulPaint = true;
++#if CPU(PPC)
++        if (m_loadEventFinished)
++            letCompilerStartAfter(*this);
++#endif
+     };
+ 
+     auto enqueueLargestContentfulPaintIfNecessary = [&]() {

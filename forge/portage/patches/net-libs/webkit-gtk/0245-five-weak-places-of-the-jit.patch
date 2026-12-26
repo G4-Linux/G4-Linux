@@ -1,0 +1,223 @@
+Five weak places of the PowerPC JIT (G4 Linux). No page can reach one of them today; all were found by reading.
+
+- branchAdd32 on a number in memory stored it only after its jump had been decided, and not at all if it jumped.
+- branchAdd32, branchSub32: a result in r11 or r12 was overwritten by the check for overflow.
+- The inline caches' write through the global object's proxy called C++ without room for that function's own stack words.
+- With none of the scratch registers free, an address was made in one that was in use. Now the engine stops.
+- A stack pointer was held against the stack's end as a signed number: wrong from 2 GB on, where our kernel has no user's memory.
+  The same comparison in the regular expressions' JIT is mended with it.
+
+--- a/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC.h
+@@ -159,7 +159,7 @@ private:
+     {
+         if (addressTempRegister != a && addressTempRegister != b && addressTempRegister != c)
+             return addressTempRegister;
+-        ASSERT(dataTempRegister != a && dataTempRegister != b && dataTempRegister != c);
++        RELEASE_ASSERT(dataTempRegister != a && dataTempRegister != b && dataTempRegister != c);
+         return dataTempRegister;
+     }
+ 
+@@ -1240,32 +1240,37 @@ public:
+ 
+     // Arithmetic with overflow / result checks. Overflow is computed from signs into CR0.LT
+     // (XER[OV]/[SO] would need clearing first, and mtxer serializes the G4).
+-    Jump branchAdd32(ResultCondition cond, RegisterID op1, RegisterID op2, RegisterID dest)
++private:
++    // An overflow is looked for with r11 and r12: a result that belongs into one of them, or into an operand, waits in r0.
++    static RegisterID resultBeforeOverflowCheck(RegisterID dest, RegisterID op1, RegisterID op2)
++    {
++        return dest == op1 || dest == op2 || dest == addressTempRegister || dest == dataTempRegister ? immTempRegister : dest;
++    }
++    // The sum and CR0 for makeBranchOnCR0(cond); stores and moves may come before the branch.
++    void add32ForBranch(ResultCondition cond, RegisterID op1, RegisterID op2, RegisterID dest)
+     {
+         if (cond == Overflow) {
+             // Overflow iff the sum's sign differs from both operands'. Any operand may be r11/r12.
+             RegisterID t1 = op1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+             RegisterID t2 = t1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+-            RegisterID sum = dest == op1 || dest == op2 ? immTempRegister : dest;
++            RegisterID sum = resultBeforeOverflowCheck(dest, op1, op2);
+             m_assembler.add(sum, op1, op2);
+             m_assembler.xor_(t1, op2, sum);
+             m_assembler.xor_(t2, op1, sum);
+             m_assembler.and_(t1, t1, t2, true);                   // CR0.LT = overflow
+             move(sum, dest);
+-            return makeBranchOnCR0(cond);
++            return;
+         }
+         if (cond == Carry) {
+             m_assembler.addc(dest, op1, op2);
+             m_assembler.li(immTempRegister, 0);
+             m_assembler.addze(immTempRegister, immTempRegister);
+             m_assembler.cmpwi(0, immTempRegister, 0);             // EQ = no carry
+-            return makeBranchOnCR0(cond);
++            return;
+         }
+         m_assembler.add(dest, op1, op2, true);
+-        return makeBranchOnCR0(cond);
+     }
+-    Jump branchAdd32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchAdd32(cond, dest, src, dest); }
+-    Jump branchAdd32(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
++    void add32ForBranch(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
+     {
+         if (cond == Overflow && imm.m_value && isInt16(imm.m_value) && op1 != immTempRegister) {
+             // Adding a positive number overflowed if the sum is less than the operand, a negative one if it's greater.
+@@ -1275,12 +1280,25 @@ public:
+                 m_assembler.cmpw(0, sum, op1);
+             else
+                 m_assembler.cmpw(0, op1, sum);
+-            move(sum, dest);
+-            return makeBranchOnCR0(cond);                         // CR0.LT = overflow
++            move(sum, dest);                                      // CR0.LT = overflow
++            return;
+         }
+         RegisterID temp = tempAvoiding(op1, dest);
+         moveImm(imm.m_value, temp);
+-        return branchAdd32(cond, op1, temp, dest);
++        add32ForBranch(cond, op1, temp, dest);
++    }
++
++public:
++    Jump branchAdd32(ResultCondition cond, RegisterID op1, RegisterID op2, RegisterID dest)
++    {
++        add32ForBranch(cond, op1, op2, dest);
++        return makeBranchOnCR0(cond);
++    }
++    Jump branchAdd32(ResultCondition cond, RegisterID src, RegisterID dest) { return branchAdd32(cond, dest, src, dest); }
++    Jump branchAdd32(ResultCondition cond, RegisterID op1, TrustedImm32 imm, RegisterID dest)
++    {
++        add32ForBranch(cond, op1, imm, dest);
++        return makeBranchOnCR0(cond);
+     }
+     Jump branchAdd32(ResultCondition cond, TrustedImm32 imm, RegisterID dest) { return branchAdd32(cond, dest, imm, dest); }
+     Jump branchAdd32(ResultCondition cond, Address src, RegisterID dest)
+@@ -1291,16 +1309,16 @@ public:
+     Jump branchAdd32(ResultCondition cond, TrustedImm32 imm, Address dest)
+     {
+         load32(dest, addressTempRegister);
+-        Jump result = branchAdd32(cond, addressTempRegister, imm, addressTempRegister);
+-        store32(addressTempRegister, dest);
+-        return result;
++        add32ForBranch(cond, addressTempRegister, imm, addressTempRegister);
++        store32(addressTempRegister, dest);                       // (leaves CR0 alone; the sum is there whether the branch is taken or not)
++        return makeBranchOnCR0(cond);
+     }
+     Jump branchAdd32(ResultCondition cond, TrustedImm32 imm, AbsoluteAddress dest)
+     {
+         load32(dest.m_ptr, addressTempRegister);
+-        Jump result = branchAdd32(cond, addressTempRegister, imm, addressTempRegister);
++        add32ForBranch(cond, addressTempRegister, imm, addressTempRegister);
+         store32(addressTempRegister, dest.m_ptr);
+-        return result;
++        return makeBranchOnCR0(cond);
+     }
+ 
+     Jump branchSub32(ResultCondition cond, RegisterID op1, RegisterID op2, RegisterID dest)
+@@ -1309,7 +1327,7 @@ public:
+             // Overflow iff the operands' signs differ and the result's sign differs from op1's.
+             RegisterID t1 = op1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+             RegisterID t2 = t1 == addressTempRegister ? dataTempRegister : addressTempRegister;
+-            RegisterID difference = dest == op1 || dest == op2 ? immTempRegister : dest;
++            RegisterID difference = resultBeforeOverflowCheck(dest, op1, op2);
+             m_assembler.subf(difference, op2, op1);               // op1 - op2
+             m_assembler.xor_(t1, op1, op2);
+             m_assembler.xor_(t2, op1, difference);
+--- a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
++++ b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.cpp
+@@ -3573,9 +3573,11 @@ void InlineCacheCompiler::generateAccessCase(unsigned index, AccessCase& accessC
+ 
+             auto spillState = preserveLiveRegistersToStackForCallWithoutExceptions();
+ 
++            jit.makeSpaceOnStackForCCall(); // (the C function keeps its return address in its caller's frame: over a saved register otherwise)
+             jit.setupArguments<decltype(operationWriteBarrierSlowPath)>(CCallHelpers::TrustedImmPtr(&vm), scratchGPR);
+             jit.prepareCallOperation(vm);
+             jit.callOperation<OperationPtrTag>(operationWriteBarrierSlowPath);
++            jit.reclaimSpaceOnStackForCCall();
+             restoreLiveRegistersFromStackForCall(spillState);
+ 
+             skipBarrier.link(&jit);
+--- a/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
++++ b/Source/JavaScriptCore/jit/AssemblyHelpers.cpp
+@@ -1817,7 +1817,7 @@ void AssemblyHelpers::getArityPadding(VM& vm, unsigned numberOfParameters, GPRRe
+     and32(TrustedImm32(~1U), scratchGPR0);
+     lshiftPtr(TrustedImm32(3), scratchGPR0);
+     subPtr(stackPointerRegister, scratchGPR0, scratchGPR1);
+-    stackOverflow.append(branchPtr(GreaterThan, AbsoluteAddress(vm.addressOfSoftStackLimit()), scratchGPR1));
++    stackOverflow.append(branchPtr(Above, AbsoluteAddress(vm.addressOfSoftStackLimit()), scratchGPR1));
+ }
+ 
+ #if USE(JSVALUE64)
+--- a/Source/JavaScriptCore/jit/JIT.cpp
++++ b/Source/JavaScriptCore/jit/JIT.cpp
+@@ -865,7 +865,7 @@ RefPtr<BaselineJITCode> JIT::compileAndLinkWithoutFinalizing(JITCompilationEffor
+     if (maxFrameSize > Options::reservedZoneSize()) [[unlikely]]
+         stackOverflow.append(branchPtr(Above, regT1, callFrameRegister));
+ #endif
+-    stackOverflow.append(branchPtr(GreaterThan, AbsoluteAddress(m_vm->addressOfSoftStackLimit()), regT1));
++    stackOverflow.append(branchPtr(Above, AbsoluteAddress(m_vm->addressOfSoftStackLimit()), regT1));
+ 
+     move(regT1, stackPointerRegister);
+     checkStackPointerAlignment();
+--- a/Source/JavaScriptCore/jit/JITOpcodes.cpp
++++ b/Source/JavaScriptCore/jit/JITOpcodes.cpp
+@@ -1518,7 +1518,7 @@ void JIT::emit_op_enter(const JSInstruction*)
+             addPtr(TrustedImm32((base + index) * sizeof(Register)), GPRInfo::callFrameRegister, scratch2GPR);
+             auto initLoop = label();
+             storePair64(scratch3JSR.payloadGPR(), scratch3JSR.payloadGPR(), PostIndexAddress(scratch2GPR, sizeof(Register) * 2));
+-            branchPtr(LessThan, scratch2GPR, scratch1GPR).linkTo(initLoop, this);
++            branchPtr(Below, scratch2GPR, scratch1GPR).linkTo(initLoop, this);
+         }
+ #else
+         addPtr(TrustedImm32((base + localsToInit) * sizeof(Register)), GPRInfo::callFrameRegister, scratch1GPR);
+@@ -1526,7 +1526,7 @@ void JIT::emit_op_enter(const JSInstruction*)
+         auto initLoop = label();
+         storeValue(scratch3JSR, Address(scratch2GPR));
+         addPtr(TrustedImm32(sizeof(Register)), scratch2GPR);
+-        branchPtr(LessThan, scratch2GPR, scratch1GPR).linkTo(initLoop, this);
++        branchPtr(Below, scratch2GPR, scratch1GPR).linkTo(initLoop, this);
+ #endif
+     }
+ 
+--- a/Source/JavaScriptCore/jit/SetupVarargsFrame.cpp
++++ b/Source/JavaScriptCore/jit/SetupVarargsFrame.cpp
+@@ -81,7 +81,7 @@ static void emitSetupVarargsFrameFastCase(VM& vm, CCallHelpers& jit, GPRReg numU
+ #if !CPU(ADDRESS64)
+     slowCase.append(jit.branchPtr(CCallHelpers::Above, scratchGPR2, GPRInfo::callFrameRegister));
+ #endif
+-    slowCase.append(jit.branchPtr(CCallHelpers::GreaterThan, CCallHelpers::AbsoluteAddress(vm.addressOfSoftStackLimit()), scratchGPR2));
++    slowCase.append(jit.branchPtr(CCallHelpers::Above, CCallHelpers::AbsoluteAddress(vm.addressOfSoftStackLimit()), scratchGPR2));
+ 
+     // Before touching stack values, we should update the stack pointer to protect them from signal stack.
+     jit.addPtr(CCallHelpers::TrustedImm32(sizeof(CallerFrameAndPC)), scratchGPR2, CCallHelpers::stackPointerRegister);
+--- a/Source/JavaScriptCore/jit/ThunkGenerators.cpp
++++ b/Source/JavaScriptCore/jit/ThunkGenerators.cpp
+@@ -1267,7 +1267,7 @@ MacroAssemblerCodeRef<JITThunkPtrTag> boundFunctionCallGenerator(VM& vm)
+     
+     jit.negPtr(GPRInfo::regT2);
+     jit.addPtr(CCallHelpers::stackPointerRegister, GPRInfo::regT2);
+-    CCallHelpers::Jump haveStackSpace = jit.branchPtr(CCallHelpers::LessThanOrEqual, CCallHelpers::AbsoluteAddress(vm.addressOfSoftStackLimit()), GPRInfo::regT2);
++    CCallHelpers::Jump haveStackSpace = jit.branchPtr(CCallHelpers::BelowOrEqual, CCallHelpers::AbsoluteAddress(vm.addressOfSoftStackLimit()), GPRInfo::regT2);
+ 
+     // Throw Stack Overflow exception
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::regT3);
+@@ -1434,7 +1434,7 @@ MacroAssemblerCodeRef<JITThunkPtrTag> remoteFunctionCallGenerator(VM& vm)
+ 
+     jit.negPtr(GPRInfo::regT2);
+     jit.addPtr(CCallHelpers::stackPointerRegister, GPRInfo::regT2);
+-    CCallHelpers::Jump haveStackSpace = jit.branchPtr(CCallHelpers::LessThanOrEqual, CCallHelpers::AbsoluteAddress(vm.addressOfSoftStackLimit()), GPRInfo::regT2);
++    CCallHelpers::Jump haveStackSpace = jit.branchPtr(CCallHelpers::BelowOrEqual, CCallHelpers::AbsoluteAddress(vm.addressOfSoftStackLimit()), GPRInfo::regT2);
+ 
+     // Throw Stack Overflow exception
+     jit.copyCalleeSavesToEntryFrameCalleeSavesBuffer(vm.topEntryFrame, GPRInfo::regT3);
+--- a/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ b/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -5537,7 +5537,7 @@ public:
+             // Create space on stack for matching context data.
+             // Note that this stack check cannot clobber m_regs.regT1 as it is needed for the slow path we call if we fail the stack check.
+             m_jit.addPtr(MacroAssembler::TrustedImm32(-m_callFrameSizeInBytes), MacroAssembler::stackPointerRegister, m_regs.regT0);
+-            MacroAssembler::Jump stackOk = m_jit.branchPtr(MacroAssembler::LessThanOrEqual, MacroAssembler::AbsoluteAddress(const_cast<VM*>(m_vm)->addressOfSoftStackLimit()), m_regs.regT0);
++            MacroAssembler::Jump stackOk = m_jit.branchPtr(MacroAssembler::BelowOrEqual, MacroAssembler::AbsoluteAddress(const_cast<VM*>(m_vm)->addressOfSoftStackLimit()), m_regs.regT0);
+ 
+             // Exceeded stack limit, punt to the interpreter.
+             m_jit.move(MacroAssembler::TrustedImmPtr((void*)static_cast<size_t>(JSRegExpResult::JITCodeFailure)), m_regs.returnRegister);

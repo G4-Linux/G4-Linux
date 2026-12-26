@@ -1,0 +1,494 @@
+A site's next page has the same bytecode, its counters and its machine code (G4 Linux).
+A script that came from the store on disk wasn't put into the memory cache: every page of a site read it anew and compiled anew what the store didn't have.
+It stays now like one that was compiled here. WEBKIT_READ_SCRIPTS_FOR_EVERY_PAGE=1 is the old way. If the store drops a script's file because it holds too
+little of what the page ran, the script goes from memory too, so that the next page compiles it and writes a fuller file, as before.
+And the Baseline JIT's code is used again by the next page with the same script, as WebKit does it on 64-bit processors. The counters stay with the bytecode,
+so without this every function that had ever been busy was compiled again on every page, at its first call. JSC_useBaselineJITCodeSharing=false turns it off;
+it means nothing while the Baseline JIT is off.
+The bytecode holds that code and lives as long as the script, so ten sites filled 20 of the pool's 32 MB, and nothing made room. From three quarters of what may
+be used on, the code goes that no page uses any more, the longest unused first, until a third is left; that needs no collection. From nine tenths on, because pages
+that are gone may still hold theirs, a full collection is asked for: a second later, or once nobody has typed or scrolled for two seconds; at most every 30 seconds, and if
+the last one brought the pool down by less than a tenth, everything is in use, and the next comes no sooner than after a minute, then two, four, eight and ten.
+A full collection that comes by itself does the same from half on.
+A function that doesn't fit any more isn't compiled, and asks again after 32,000 turns, some 2,000 calls. Until now a refused function was never asked for again. WebKit's own
+measure doesn't help there: with 786,048 of 786,432 bytes taken it gives 1.0 to a function of 400 bytes, the same as in an empty pool.
+
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.cpp b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+@@ -856,8 +856,13 @@ void CodeBlock::setupWithUnlinkedBaselineCode(Ref<BaselineJITCode> jitCode)
+         break;
+     }
+ 
+-    if (jitCode->m_isShareable && !unlinkedCodeBlock()->m_unlinkedBaselineCode && Options::useBaselineJITCodeSharing())
+-        unlinkedCodeBlock()->m_unlinkedBaselineCode = WTF::move(jitCode);
++    if (jitCode->m_isShareable && Options::useBaselineJITCodeSharing()) {
++        // (It's in use again: see Heap::finalizeUnconditionalFinalizers(). G4 Linux)
++        Locker locker { unlinkedCodeBlock()->cellLock() };
++        unlinkedCodeBlock()->resetAge();
++        if (!unlinkedCodeBlock()->m_unlinkedBaselineCode)
++            unlinkedCodeBlock()->m_unlinkedBaselineCode = WTF::move(jitCode);
++    }
+ }
+ #endif // ENABLE(JIT)
+ 
+@@ -1805,6 +1810,11 @@ void CodeBlock::finalizeUnconditionally(VM& vm, CollectionScope)
+     }
+ #endif // ENABLE(DFG_JIT)
+ 
++#if ENABLE(JIT)
++    if (jitType() == JITType::BaselineJIT && m_unlinkedCode->m_unlinkedBaselineCode)
++        m_unlinkedCode->resetAge(); // (See Heap::finalizeUnconditionalFinalizers(). G4 Linux)
++#endif
++
+     auto updateActivity = [&] {
+         if (!VM::useUnlinkedCodeBlockJettisoning())
+             return;
+diff --git a/Source/JavaScriptCore/heap/FullGCActivityCallback.cpp b/Source/JavaScriptCore/heap/FullGCActivityCallback.cpp
+--- a/Source/JavaScriptCore/heap/FullGCActivityCallback.cpp
++++ b/Source/JavaScriptCore/heap/FullGCActivityCallback.cpp
+@@ -40,6 +40,9 @@ FullGCActivityCallback::~FullGCActivityCallback() = default;
+ 
+ void FullGCActivityCallback::doCollection(VM& vm)
+ {
++    if (waitsForQuiet())
++        return;
++
+     JSC::Heap& heap = vm.heap;
+     setDidGCRecently(false);
+ 
+diff --git a/Source/JavaScriptCore/heap/GCActivityCallback.cpp b/Source/JavaScriptCore/heap/GCActivityCallback.cpp
+--- a/Source/JavaScriptCore/heap/GCActivityCallback.cpp
++++ b/Source/JavaScriptCore/heap/GCActivityCallback.cpp
+@@ -88,8 +88,45 @@ void GCActivityCallback::didAllocate(JSC::Heap& heap, size_t bytes)
+     scheduleTimer(newDelay);
+ }
+ 
++static std::atomic<GCActivityCallback*> s_wantedWhenQuiet { nullptr };
++static std::atomic<uint32_t> s_lastInput { 0 };
++
++static uint32_t nowInSeconds()
++{
++    return static_cast<uint32_t>(MonotonicTime::now().secondsSinceEpoch().seconds());
++}
++
++JS_EXPORT_PRIVATE void noteUserInput();
++void noteUserInput()
++{
++    s_lastInput.store(nowInSeconds(), std::memory_order_relaxed);
++}
++
++void GCActivityCallback::collectWhenQuiet(Seconds delay)
++{
++    s_wantedWhenQuiet.store(this, std::memory_order_relaxed);
++    if (auto timeUntilFire = this->timeUntilFire(); timeUntilFire && *timeUntilFire <= delay)
++        return;
++    m_delay = delay;
++    setTimeUntilFire(delay);
++}
++
++bool GCActivityCallback::waitsForQuiet()
++{
++    if (s_wantedWhenQuiet.load(std::memory_order_relaxed) != this)
++        return false;
++    uint32_t lastInput = s_lastInput.load(std::memory_order_relaxed);
++    if (!lastInput || nowInSeconds() - lastInput > 2)
++        return false;
++    m_delay = s_decade;
++    collectWhenQuiet(2_s);
++    return true;
++}
++
+ void GCActivityCallback::willCollect()
+ {
++    GCActivityCallback* wanted = this;
++    s_wantedWhenQuiet.compare_exchange_strong(wanted, nullptr, std::memory_order_relaxed);
+     cancel();
+ }
+ 
+diff --git a/Source/JavaScriptCore/heap/GCActivityCallback.h b/Source/JavaScriptCore/heap/GCActivityCallback.h
+--- a/Source/JavaScriptCore/heap/GCActivityCallback.h
++++ b/Source/JavaScriptCore/heap/GCActivityCallback.h
+@@ -56,9 +56,14 @@ public:
+     bool didGCRecently() const { return m_didGCRecently; }
+     void setDidGCRecently(bool didGCRecently) { m_didGCRecently = didGCRecently; }
+ 
++    // A collection that's only wanted because the pool for machine code is getting full: after this time, but not while somebody types or scrolls. (G4 Linux)
++    void collectWhenQuiet(Seconds);
++
+     static bool s_shouldCreateGCTimer;
+ 
+ protected:
++    bool waitsForQuiet();
++
+     virtual Seconds lastGCLength(Heap&) = 0;
+     virtual double gcTimeSlice(size_t bytes) = 0;
+     virtual double deathRate(Heap&) = 0;
+diff --git a/Source/JavaScriptCore/heap/Heap.cpp b/Source/JavaScriptCore/heap/Heap.cpp
+--- a/Source/JavaScriptCore/heap/Heap.cpp
++++ b/Source/JavaScriptCore/heap/Heap.cpp
+@@ -21,6 +21,7 @@
+ #include "config.h"
+ #include "Heap.h"
+ 
++#include "BaselineJITCode.h"
+ #include "BuiltinExecutables.h"
+ #include "CodeBlock.h"
+ #include "CodeBlockSetInlines.h"
+@@ -28,6 +29,7 @@
+ #include "ConservativeRoots.h"
+ #include "EdenGCActivityCallback.h"
+ #include "Exception.h"
++#include "ExecutableAllocator.h"
+ #include "FastMallocAlignedMemoryAllocator.h"
+ #include "FullGCActivityCallback.h"
+ #include "FunctionExecutableInlines.h"
+@@ -766,6 +768,57 @@ void Heap::finalizeMarkedUnconditionalFinalizers(CellSet& cellSet, CollectionSco
+         });
+ }
+ 
++#if ENABLE(JIT)
++// Machine code that a site's pages share is held by the script's bytecode, which lives as long as the script (G4 Linux). The pool would fill up over an evening, and in a full one nothing
++// is compiled any more. So when more than half of what compiling may use is full, a full collection lets the code go that wasn't used for the longest time, until a third is left.
++// Bytecode gets older with every full collection; linking its machine code to a page makes it young again, and so does a CodeBlock that's still alive (CodeBlock.cpp).
++// Without a collection only code goes that no CodeBlock has any more: that needs a look at the bytecode only, not at the whole heap.
++static void letSharedMachineCodeGo(JSC::Heap& heap, bool isCollecting)
++{
++    std::array<Vector<UnlinkedCodeBlock*>, UnlinkedCodeBlock::maxAge + 1> ownersByAge;
++    size_t size = 0;
++    auto look = [&](IsoSubspace* space) {
++        if (!space)
++            return;
++        auto add = [&](HeapCell* cell, HeapCell::Kind) {
++            auto* owner = static_cast<UnlinkedCodeBlock*>(cell);
++            if (!owner->m_unlinkedBaselineCode)
++                return;
++            size += owner->m_unlinkedBaselineCode->size();
++            if (isCollecting ? owner->age() : owner->m_unlinkedBaselineCode->hasOneRef())
++                ownersByAge[owner->age()].append(owner);
++        };
++        if (isCollecting)
++            space->forEachMarkedCell(add);
++        else
++            space->forEachLiveCell(add);
++    };
++    look(heap.m_unlinkedFunctionCodeBlockSpace.get());
++    look(heap.m_unlinkedProgramCodeBlockSpace.get());
++    look(heap.m_unlinkedModuleProgramCodeBlockSpace.get());
++    look(heap.m_unlinkedEvalCodeBlockSpace.get());
++    size_t enough = (Options::jitMemoryReservationSize() ? static_cast<size_t>(Options::jitMemoryReservationSize()) : 32 * MB) / 4;
++    size_t sizeBefore = size;
++    for (unsigned age = UnlinkedCodeBlock::maxAge + 1; age-- && size > enough;) {
++        for (auto* owner : ownersByAge[age]) {
++            if (size <= enough)
++                break;
++            size -= owner->m_unlinkedBaselineCode->size();
++            owner->m_unlinkedBaselineCode = nullptr;
++        }
++    }
++    dataLogLnIf(Options::logGC(), "[pool] shared machine code: ", sizeBefore / 1024, " KB before, ", size / 1024, " KB now", isCollecting ? "" : ", without a collection");
++}
++
++void letUnusedMachineCodeGo(VM& vm)
++{
++    if (!Options::useBaselineJITCodeSharing())
++        return;
++    HeapIterationScope iterationScope(vm.heap);
++    letSharedMachineCodeGo(vm.heap, false);
++}
++#endif
++
+ void Heap::finalizeUnconditionalFinalizers()
+ {
+     CollectionScope collectionScope = this->collectionScope().value_or(CollectionScope::Full);
+@@ -815,6 +868,11 @@ void Heap::finalizeUnconditionalFinalizers()
+     if (m_webAssemblyInstanceSpace)
+         finalizeMarkedUnconditionalFinalizers<JSWebAssemblyInstance>(*m_webAssemblyInstanceSpace, collectionScope);
+ #endif
++
++#if ENABLE(JIT)
++    if (collectionScope == CollectionScope::Full && Options::useBaselineJITCodeSharing() && (ExecutableAllocator::memoryPressureMultiplier(0) > 2 || ExecutableAllocator::underMemoryPressure()))
++        letSharedMachineCodeGo(*this, true);
++#endif
+ }
+ 
+ void Heap::willStartIterating()
+diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -42,6 +42,7 @@
+ #include "FrameTracers.h"
+ #include "FunctionAllowlist.h"
+ #include "FunctionCodeBlock.h"
++#include "GCActivityCallback.h"
+ #include "GetterSetter.h"
+ #include "InterpreterInlines.h"
+ #include "JITExceptions.h"
+@@ -71,12 +72,15 @@
+ #include "SuperSampler.h"
+ #include "VMInlines.h"
+ #include "VMTrapsInlines.h"
++#include <wtf/MainThread.h>
+ #include <wtf/MonotonicTime.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/StringPrintStream.h>
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
++namespace JSC { void letUnusedMachineCodeGo(VM&); } // Heap.cpp
++
+ namespace JSC { namespace LLInt {
+ 
+ #define LLINT_BEGIN_NO_SET_PC() \
+@@ -406,6 +410,61 @@ static inline bool shouldJIT(CodeBlock* codeBlock)
+     return Options::useBaselineJIT();
+ }
+ 
++#if CPU(PPC)
++// How full the pool for machine code is, of what compiling may use. From three quarters on, code that no page uses any more goes, at most every ten seconds. From nine tenths
++// on, a full collection is asked for, since pages that are gone may still hold code: a second later or when nobody types or scrolls any more, and not more often than every 30 seconds.
++// (Not sooner: a page that needs so much itself would only have its code thrown away and compiled again.) If the last one brought the pool down by less than a tenth, all of the code is
++// in use, and the next one comes no sooner than after a minute, then two, four and at last ten. In a full pool nothing is compiled, but a function asks again later. (G4 Linux)
++static double machineCodeFull()
++{
++    double full = 1 - 1 / ExecutableAllocator::memoryPressureMultiplier(0);
++    return full || !ExecutableAllocator::underMemoryPressure() ? full : 1; // The multiplier of a full pool is 1, like an empty one's.
++}
++
++static bool machineCodeHasRoom(VM& vm)
++{
++    // A worker only keeps to the limit. Its own heap has little to let go, and if it asked, the page couldn't for a while.
++    if (!isMainThread())
++        return machineCodeFull() < 0.97;
++
++    static MonotonicTime looked;
++    static MonotonicTime asked;
++    static Seconds wait;
++    static double fullThen;
++    static double least;
++
++    double full = machineCodeFull();
++    least = std::min(least, full);
++    if (full < 0.75)
++        return true;
++    MonotonicTime now = MonotonicTime::now();
++    if (!looked || now >= looked + 10_s) {
++        looked = now;
++        letUnusedMachineCodeGo(vm);
++        full = machineCodeFull();
++        least = std::min(least, full);
++    }
++    if (full < 0.9)
++        return true;
++    bool helped = least < fullThen - 0.1;
++    if (!asked || now >= asked + (helped ? 30_s : wait)) {
++        wait = !asked || helped ? 60_s : std::min<Seconds>(wait * 2, 600_s);
++        asked = now;
++        fullThen = full;
++        least = full;
++        if (RefPtr callback = vm.heap.fullActivityCallback())
++            callback->collectWhenQuiet(1_s);
++        dataLogLnIf(Options::logGC(), "[pool] ", static_cast<unsigned>(full * 100), " % full: a full collection when it's quiet, the next not before ", static_cast<unsigned>(wait.seconds()), " s");
++    }
++    if (full < 0.97)
++        return true;
++    static unsigned refused;
++    if (Options::logGC() && hasOneBitSet(++refused)) [[unlikely]]
++        dataLogLn("[pool] full: ", refused, " times nothing was compiled");
++    return false;
++}
++#endif
++
+ // Returns true if we should try to OSR.
+ static inline bool jitCompileAndSetHeuristics(VM& vm, CodeBlock* codeBlock)
+ {
+@@ -435,6 +494,18 @@ static inline bool jitCompileAndSetHeuristics(VM& vm, CodeBlock* codeBlock)
+     }
+ #endif
+ 
++#if CPU(PPC)
++    if (codeBlock->jitType() != JITType::BaselineJIT && !machineCodeHasRoom(vm)) [[unlikely]] {
++        // It asks again after 32,000 turns, some 2,000 calls. A threshold, as above, would have it ask after every 500 to 1,000, and very small functions would feel that.
++        constexpr int32_t turns = 32000;
++        auto& counter = codeBlock->unlinkedCodeBlock()->llintExecuteCounter();
++        counter.m_activeThreshold = Options::thresholdForJITAfterWarmUp();
++        counter.m_totalCount = turns;
++        counter.m_counter = -turns;
++        return false;
++    }
++#endif
++
+     if (!codeBlock->checkIfJITThresholdReached()) {
+         CODEBLOCK_LOG_EVENT(codeBlock, "delayJITCompile", ("threshold not reached, counter = ", codeBlock->llintExecuteCounter()));
+         dataLogLnIf(Options::verboseOSR(), "    JIT threshold should be lifted.");
+diff --git a/Source/JavaScriptCore/runtime/CodeCache.cpp b/Source/JavaScriptCore/runtime/CodeCache.cpp
+--- a/Source/JavaScriptCore/runtime/CodeCache.cpp
++++ b/Source/JavaScriptCore/runtime/CodeCache.cpp
+@@ -34,6 +34,15 @@ namespace JSC {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(CodeCache);
+ 
++bool CodeCacheMap::keepsWhatCameFromDisk()
++{
++    static const bool keeps = [] {
++        const char* value = getenv("WEBKIT_READ_SCRIPTS_FOR_EVERY_PAGE");
++        return Options::useCodeCache() && !(value && !strcmp(value, "1"));
++    }();
++    return keeps;
++}
++
+ void CodeCacheMap::pruneSlowCase()
+ {
+     m_minCapacity = std::max(m_size - m_sizeAtLastPrune, static_cast<int64_t>(0));
+@@ -164,6 +173,14 @@ void setSiteOfGlobalObject(String (*function)(JSGlobalObject*))
+     s_siteOfGlobalObject = function;
+ }
+ 
++// The store on disk has dropped this script's file, since it lacked too much of what the page ran, and the next page is to compile the script and write a fuller one (WebCore's ScriptBytecodeCache; G4 Linux).
++// It wouldn't if it found the script in memory.
++JS_EXPORT_PRIVATE void forgetScript(VM&, unsigned hash, unsigned length);
++void forgetScript(VM& vm, unsigned hash, unsigned length)
++{
++    vm.codeCache()->forgetScript(hash, length);
++}
++
+ static String nameWithSite(JSGlobalObject* globalObject, const String& name)
+ {
+     return s_siteOfGlobalObject ? makeString(s_siteOfGlobalObject(globalObject), '\n', name) : name;
+diff --git a/Source/JavaScriptCore/runtime/CodeCache.h b/Source/JavaScriptCore/runtime/CodeCache.h
+--- a/Source/JavaScriptCore/runtime/CodeCache.h
++++ b/Source/JavaScriptCore/runtime/CodeCache.h
+@@ -100,8 +100,13 @@ public:
+         prune();
+ 
+         iterator findResult = m_map.find(key);
+-        if (findResult == m_map.end())
+-            return fetchFromDisk<UnlinkedCodeBlockType>(vm, keyOnDisk);
++        if (findResult == m_map.end()) {
++            auto* codeBlock = fetchFromDisk<UnlinkedCodeBlockType>(vm, keyOnDisk);
++            // What came from the disk is kept here like what was compiled (G4 Linux): the site's next page has the same bytecode then, with its counters and its machine code, and needn't read it again.
++            if (codeBlock && keepsWhatCameFromDisk())
++                addCache(key, SourceCodeValue(vm, codeBlock, m_age));
++            return codeBlock;
++        }
+ 
+         int64_t age = m_age - findResult->value.age;
+         if (age > m_capacity) {
+@@ -142,6 +147,17 @@ public:
+         m_map.remove(it);
+     }
+ 
++    // For the script with this text, whichever site's page had it (G4 Linux).
++    void removeScript(unsigned hash, unsigned length)
++    {
++        m_map.removeIf([&](auto& entry) {
++            if (entry.key.length() != length || entry.key.source().provider().hash() != hash)
++                return false;
++            m_size -= entry.key.length();
++            return true;
++        });
++    }
++
+     void clear()
+     {
+         m_size = 0;
+@@ -152,6 +168,8 @@ public:
+     int64_t age() { return m_age; }
+ 
+ private:
++    static bool keepsWhatCameFromDisk(); // WEBKIT_READ_SCRIPTS_FOR_EVERY_PAGE=1 turns it off.
++
+     template<typename UnlinkedCodeBlockType>
+     UnlinkedCodeBlockType* fetchFromDiskImpl(VM& vm, const SourceCodeKey& key)
+     {
+@@ -231,6 +249,7 @@ public:
+     void updateCache(const UnlinkedFunctionExecutable*, const SourceCode&, CodeSpecializationKind, const UnlinkedFunctionCodeBlock*);
+ 
+     void clear() { m_sourceCode.clear(); }
++    void forgetScript(unsigned hash, unsigned length) { m_sourceCode.removeScript(hash, length); }
+     JS_EXPORT_PRIVATE void write();
+ 
+ private:
+diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -562,6 +562,12 @@ static void disableAllSignalHandlerBasedOptions();
+ 
+ static void overrideDefaults()
+ {
++#if CPU(PPC)
++    // Machine code that a page has made is used again by the site's next page with the same script, as on 64-bit processors (G4 Linux). Otherwise every function that has ever run often
++    // is compiled again on every page, at its first call. It means nothing unless the Baseline JIT is on. JSC_useBaselineJITCodeSharing=false turns it off.
++    Options::useBaselineJITCodeSharing() = true;
++#endif
++
+ #if OS(DARWIN)
+     if (Options::machExceptionHandlerSandboxPolicy == Options::SandboxPolicy::Block)
+         disableAllSignalHandlerBasedOptions();
+diff --git a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+--- a/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
++++ b/Source/WebCore/bindings/js/ScriptBytecodeCache.cpp
+@@ -48,6 +48,10 @@
+ #include <wtf/WorkQueue.h>
+ #include <wtf/text/MakeString.h>
+ 
++namespace JSC {
++JS_EXPORT_PRIVATE void forgetScript(VM&, unsigned hash, unsigned length); // (JavaScriptCore/runtime/CodeCache.cpp)
++}
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(ScriptBytecodeCache);
+@@ -318,6 +322,8 @@ void ScriptBytecodeCache::finish()
+     if (state == State::Loaded) {
+         // Written by a visit cut short, or the page has changed what it runs: start again.
+         if (m_compiledFunctions > std::max(32u, m_cachedFunctions / 4)) {
++            JSC::JSLockHolder lock(commonVM());
++            JSC::forgetScript(commonVM(), m_sourceHash, m_sourceLength);
+             diskQueue().dispatch([path = m_path.isolatedCopy()] {
+                 FileSystem::deleteFile(path);
+             });
+diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
+--- a/Source/WebCore/page/EventHandler.cpp
++++ b/Source/WebCore/page/EventHandler.cpp
+@@ -187,6 +187,10 @@
+ #include <wtf/cocoa/RuntimeApplicationChecksCocoa.h>
+ #endif
+ 
++namespace JSC {
++JS_EXPORT_PRIVATE void noteUserInput(); // GCActivityCallback.cpp
++}
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(EventHandler);
+@@ -4155,6 +4159,7 @@ void EventHandler::capsLockStateMayHaveChanged() const
+ 
+ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent)
+ {
++    JSC::noteUserInput(); // A collection that can wait waits. (G4 Linux)
+     Ref frame = m_frame.get();
+     RefPtr protectedView { frame->view() };
+ 
+diff --git a/Source/WebCore/platform/ScrollableArea.cpp b/Source/WebCore/platform/ScrollableArea.cpp
+--- a/Source/WebCore/platform/ScrollableArea.cpp
++++ b/Source/WebCore/platform/ScrollableArea.cpp
+@@ -47,6 +47,10 @@
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/TextStream.h>
+ 
++namespace JSC {
++JS_EXPORT_PRIVATE void noteUserInput(); // GCActivityCallback.cpp
++}
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollableArea);
+@@ -231,6 +235,7 @@ void ScrollableArea::notifyScrollPositionChanged(const ScrollPosition& position)
+ void ScrollableArea::scrollPositionChanged(const ScrollPosition& position)
+ {
+     IntPoint oldPosition = scrollPosition();
++    JSC::noteUserInput(); // A collection that can wait waits. (G4 Linux)
+     // Tell the derived class to scroll its contents.
+     setScrollOffset(scrollOffsetFromPosition(position));
+ 

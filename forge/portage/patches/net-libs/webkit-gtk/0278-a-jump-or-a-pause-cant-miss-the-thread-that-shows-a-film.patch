@@ -1,0 +1,64 @@
+A jump or a pause can't miss the thread that shows a film (G4 Linux).
+Where films are drawn without the graphics card, the thread that has a new picture hands it over and waits until the main thread has drawn it.
+Meanwhile it holds the lock of GStreamer's sink. A jump or a pause, on the main thread, needs that lock too: so it first tells the sink to
+stop waiting (unlock), then takes the lock, and then takes the word back (unlock_stop). WebKit's sink looks at that word once, before it hands
+the picture over. If the word came just after that look and before the wait began, nobody heard it: the picture's thread waited for the main
+thread, the main thread for the lock, and the page stood still for good, with all its scripts. With one processor a thread can be stopped at
+just that point for as long as others need it.
+Now the word is looked at once more, under the lock that the wait itself uses, as the last thing before the wait. It holds from GStreamer's
+unlock to its unlock_stop, so for as long as the main thread may be waiting, and not for one picture. A picture that comes in that time is
+treated as one whose wait was broken off, as before. Closing a film isn't changed, and neither is a film that just plays.
+A looping film can still stop a page when it's paused or scrolled away while its first jump waits for room: that's another wait (0277).
+No switch: without it there's nothing to win.
+
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4092,6 +4092,11 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+         Locker locker { m_drawLock };
+         if (m_isBeingDestroyed)
+             return;
++        // The sink may have been unlocked, for a seek or a pause, after it handed over this sample: cancelRepaint() has then
++        // been here already and won't come again, and the main thread, which would have to draw, waits for render() to return.
++        // An unlock after this check finds m_drawLock taken until the wait below has begun, so that it can't be missed.
++        if (m_isUsingFallbackVideoSink && webkitVideoSinkIsUnlocked(m_videoSink.get()))
++            return;
+         m_drawTimer.startOneShot(0_s);
+         m_drawCondition.wait(m_drawLock);
+         return;
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
+@@ -88,6 +88,12 @@ public:
+         m_sample = nullptr;
+     }
+ 
++    bool isUnlocked()
++    {
++        Locker locker { m_sampleLock };
++        return m_unlocked;
++    }
++
+     bool requestRender(WebKitVideoSink* sink, GstBuffer* buffer)
+     {
+         GRefPtr<GstSample> sample;
+@@ -308,6 +314,11 @@ GstElement* webkitVideoSinkNew()
+     return GST_ELEMENT(g_object_new(WEBKIT_TYPE_VIDEO_SINK, nullptr));
+ }
+ 
++bool webkitVideoSinkIsUnlocked(GstElement* sink)
++{
++    return WEBKIT_VIDEO_SINK(sink)->priv->scheduler.isUnlocked();
++}
++
+ #undef GST_CAT_DEFAULT
+ 
+ #endif // ENABLE(VIDEO) && USE(GSTREAMER)
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.h
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.h
+@@ -49,4 +49,7 @@ GType webkit_video_sink_get_type();
+ 
+ GstElement* webkitVideoSinkNew();
+ 
++// True from GstBaseSink's unlock() to its unlock_stop(): a thread waits, or is about to wait, for the lock that the sink's render() runs under.
++bool webkitVideoSinkIsUnlocked(GstElement*);
++
+ #endif // USE(GSTREAMER)
