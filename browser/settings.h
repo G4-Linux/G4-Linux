@@ -288,7 +288,7 @@ static void open_settings(Browser *b)
 	gtk_container_add(GTK_CONTAINER(w), g);
 
 	struct { CompilerMode mode; const char *name, *note; } modes[] = {
-		{COMPILER_AUTO, "Automatic", "What a page uses a lot is turned into fast code, if there's memory."},
+		{COMPILER_AUTO, "Automatic", "What a page uses a lot is turned into fast code. Some pages get faster, others a little slower."},
 		{COMPILER_OFF, "Off", "Nothing is turned into fast code."},
 	};
 	GtkWidget *l = gtk_label_new("JavaScript compiler:");
