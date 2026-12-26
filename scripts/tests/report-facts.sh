@@ -3,7 +3,8 @@
 # Does g4-report --facts find the sensors and the keyboard light in Open Firmware's device
 # tree? On pretend trees: a PowerBook5,4 (lmu-controller), a 5,6 (lmu-micro, on a bus of its
 # own), a 5,8 (its light is the PMU's) and a Mac mini (none). And a pretend hard disk, whose
-# model and serial number must stay out. And the interrupts: only with two processors. Linux only.
+# model and serial number must stay out. And the interrupts: only with two processors. And a
+# GeForce's own table, whole but for a screen's serial number. Linux only.
 #   scripts/tests/report-facts.sh
 set -u
 cd "$(dirname "$0")/../.." || exit 1
@@ -62,6 +63,34 @@ want "two processors: the counts, as the kernel has them" "$(sed -n 2p "$T/proc/
 want "two processors: one that was called for nothing" "interrupt 16: may go to 3, count 1264 unhandled 1 last_unhandled 4294782728 ms"
 want "two processors: one that wasn't" "interrupt 41: may go to 3, count 0 unhandled 0 last_unhandled 0 ms"
 if [ "$(grep -c '^interrupt ' "$T/out")" = 2 ]; then echo "ok: nothing about one without such a file"; else echo "NOT ok: $(grep -c '^interrupt ' "$T/out") interrupts, not 2"; bad=$((bad + 1)); fi
+
+# A GeForce's table: 3000 bytes with two screens' descriptions in it (one with a wrong sum), and 70,000 bytes.
+if grep -q "GeForce's table" "$T/out"; then echo "NOT ok: a GeForce's table on a Mac without one"; bad=$((bad + 1)); else echo "ok: no GeForce, no table"; fi
+tree PowerMac3,5; mkdir -p "$T/dt/pci@f0000000/NVDA,Parent@10"
+python3 - "$T" <<'PY'
+import random, sys
+random.seed(17); b = bytearray(random.randbytes(3000))
+e = bytearray(bytes.fromhex("00ffffffffffff000610159278563412") + bytes(112)); e[54:72] = bytes.fromhex("302a009851002a4030701300782d1100001e")
+e[72:90] = b"\0\0\0\xff\0SECRETSERIAL1"; e[90:108] = b"\0\0\0\xfc\0Studio LCD\n  "; e[127] = -sum(e[:127]) % 256
+b[1000:1128] = e; e[127] ^= 1; b[2000:2128] = e
+open(sys.argv[1] + "/table", "wb").write(b)
+PY
+cp "$T/table" "$T/dt/pci@f0000000/NVDA,Parent@10/NVDA,BMP"; facts
+want "a GeForce's table: where, how big" "GeForce's table at pci@f0000000/NVDA,Parent@10/NVDA,BMP: 3000 bytes, screens described in it: 2; packed (zlib), in hex:"
+if python3 - "$T" <<'PY'
+import re, sys, zlib
+t = open(sys.argv[1] + "/out").read()
+got = zlib.decompress(bytes.fromhex("".join(re.search(r"in hex:\n((?:[0-9a-f]+\n)+)", t).group(1).split())))
+was = open(sys.argv[1] + "/table", "rb").read()
+changed = [i for i in range(3000) if got[i] != was[i]]
+allowed = {a + i for a in (1000, 2000) for i in [*range(12, 16), *range(77, 90)]} | {1127}
+assert len(got) == 3000 and set(changed) <= allowed, changed
+assert b"SECRET" not in got and b"\x78\x56\x34\x12" not in got and b"Studio LCD" in got
+assert sum(got[1000:1128]) % 256 == 0 and got[2127] == was[2127]
+PY
+then echo "ok: ...as it is, but for the screens' serial numbers, and its sum is right again"; else echo "NOT ok: the GeForce's table isn't as it should be"; bad=$((bad + 1)); fi
+head -c 70000 /dev/urandom > "$T/dt/pci@f0000000/NVDA,Parent@10/NVDA,BMP"; facts
+if grep -qF "NVDA,BMP: 65536 bytes" "$T/out"; then echo "ok: no more than 64 KB of one"; else echo "NOT ok: a table of 70,000 bytes"; bad=$((bad + 1)); fi
 
 # The folder it looks in by itself must not be a link: find stays outside one.
 d=$(sed -n 's/^DT="${G4_DT:-\(.*\)}"$/\1/p' installer/g4-report)
