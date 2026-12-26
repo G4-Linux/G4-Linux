@@ -1,8 +1,13 @@
-The chip's own film picture (XVideo) at the clock it can do, when the kernel has set the mode.
+The chip's own film picture (XVideo) at the clock it can do, when the kernel has set the mode; and no wait for it without an end.
 
 Above 125 MHz the overlay must run at a half or a quarter of the screen's clock (ECP_DIV). The driver took that clock
 from what it had worked out for a mode of its own. With UseFBDev it sets none, so it was 0, and the overlay ran at the
-whole 148.5 MHz of 1920x1080. Now it's the clock of the mode that the kernel shows.
+whole 148.5 MHz of 1920x1080. Now it's the clock of the mode that the kernel shows. No real chip has shown yet that it
+takes the half then, so above 125 MHz the film picture is offered only with Option "FilmAbove125MHz", which g4-rage128's
+film step sets for itself. Without it films are drawn by the processor, as with X's fbdev driver.
+
+For each film picture the driver waited for the overlay without a limit: one that didn't answer stopped X. Now that's a
+tenth of a second, and X's log says so.
 
 --- a/src/r128_video.c
 +++ b/src/r128_video.c
@@ -18,3 +23,78 @@ whole 148.5 MHz of 1920x1080. Now it's the clock of the mode that the kernel sho
      if (dot_clock < 12500)      pPriv->ecp_div = 0;
      else if (dot_clock < 25000) pPriv->ecp_div = 1;
      else                        pPriv->ecp_div = 2;
+@@ -86,7 +91,16 @@
+     XF86VideoAdaptorPtr newAdaptor = NULL;
+     int num_adaptors;
+ 
+-    newAdaptor = R128SetupImageVideo(pScreen);
++    /* Above 125 MHz the overlay runs at a part of the screen's clock (R128ECP). No Mac has shown yet that it does when the
++     * kernel has set the mode, so there it's offered only if X's settings ask for it, as g4-rage128's film step does. */
++    if (R128PTR(pScrn)->FBDev && (!pScrn->currentMode || pScrn->currentMode->Clock > 125000) &&
++        !xf86SetBoolOption(pScrn->options, "FilmAbove125MHz", FALSE))
++        xf86DrvMsg(pScrn->scrnIndex, X_INFO, "No film picture (XVideo) at %.1f MHz: above 125 it's only for the film step\n",
++                   pScrn->currentMode ? pScrn->currentMode->Clock / 1000. : 0.);
++    else {
++        newAdaptor = R128SetupImageVideo(pScreen);
++        xf86DrvMsg(pScrn->scrnIndex, X_INFO, "The chip's film picture (XVideo) is offered\n");
++    }
+ 
+     num_adaptors = xf86XVListGenericAdaptors(pScrn, &adaptors);
+ 
+@@ -642,6 +656,34 @@
+     return offset;
+ }
+ 
++/* Asks the overlay to take new values, and waits until it's ready for them: within a picture or two of the screen's. One that
++ * never is would stop X for good, and the desktop with it. So after a tenth of a second this film picture is left out, and the
++ * next ones for five seconds. */
++static Bool
++R128OverlayReady(ScrnInfoPtr pScrn)
++{
++    unsigned char *R128MMIO = R128PTR(pScrn)->MMIO;
++    static Bool stuck = FALSE, said = FALSE;
++    static CARD32 last;
++    CARD32 start = GetTimeInMillis();
++
++    if (stuck && start - last < 5000)
++        return FALSE;
++    OUTREG(R128_OV0_REG_LOAD_CNTL, 1);
++    while (!(INREG(R128_OV0_REG_LOAD_CNTL) & (1 << 3))) {
++        if (GetTimeInMillis() - start < 100)
++            continue;
++        OUTREG(R128_OV0_REG_LOAD_CNTL, 0);
++        if (!said)
++            xf86DrvMsg(pScrn->scrnIndex, X_ERROR, "The chip's film picture doesn't answer: films stay dark\n");
++        stuck = said = TRUE;
++        last = GetTimeInMillis();
++        return FALSE;
++    }
++    stuck = FALSE;
++    return TRUE;
++}
++
+ static void
+ R128DisplayVideo422(
+     ScrnInfoPtr pScrn,
+@@ -706,8 +748,8 @@
+ 
+     left = (left >> 16) & 7;
+ 
+-    OUTREG(R128_OV0_REG_LOAD_CNTL, 1);
+-    while(!(INREG(R128_OV0_REG_LOAD_CNTL) & (1 << 3)));
++    if (!R128OverlayReady(pScrn))
++        return;
+ 
+     OUTREG(R128_OV0_H_INC, h_inc | ((h_inc >> 1) << 16));
+     OUTREG(R128_OV0_STEP_BY, step_by | (step_by << 8));
+@@ -800,8 +842,8 @@
+     leftUV = (left >> 17) & 15;
+     left = (left >> 16) & 15;
+ 
+-    OUTREG(R128_OV0_REG_LOAD_CNTL, 1);
+-    while(!(INREG(R128_OV0_REG_LOAD_CNTL) & (1 << 3)));
++    if (!R128OverlayReady(pScrn))
++        return;
+ 
+     OUTREG(R128_OV0_H_INC, h_inc | ((h_inc >> 1) << 16));
+     OUTREG(R128_OV0_STEP_BY, step_by | (step_by << 8));

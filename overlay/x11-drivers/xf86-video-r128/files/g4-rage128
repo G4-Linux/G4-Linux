@@ -36,6 +36,7 @@ DRV=/usr/lib/xorg/modules/drivers/r128_drv.so CHIP=/usr/libexec/g4linux/rage128-
 EXA=; [ -s "$HERE/libexa.so" ] && EXA=$HERE/libexa.so
 FB2=; [ -s "$HERE/fbdev_drv.so" ] && FB2=$HERE/fbdev_drv.so
 DEPTH=${G4_TRIAL_DEPTH:-24}
+FILM=                                    # set by the film step alone
 
 say() { echo "$*"; [ -d $RUN ] && [ -w $RUN ] && echo "$(date +%T) $*" >> $LOG; return 0; }
 die() { echo "g4-rage128: $*" >&2; exit 1; }
@@ -103,7 +104,10 @@ conf() {
 	# (smart: with X's own "always", a page a program draws off the screen went to the chip and
 	# back each time, 850 kB; the processor reads the chip's memory slowly)
 	else printf '\tOption "UseFBDev" "on"\n\tOption "MigrationHeuristic" "smart"\n%s' "${G4_TRIAL_OPTIONS:+	$G4_TRIAL_OPTIONS
-}"; fi
+}"
+		# (above 125 MHz the driver offers no film picture but for this step, which asks the chip first)
+		[ -z "$FILM" ] || printf '\tOption "FilmAbove125MHz" "on"\n'
+	fi
 	printf 'EndSection\n'
 	local mon size; mon=$(monitor); size=$(printf '%s' "$mon" | sed -n 's/.*Modeline "\([0-9x]*\)".*/\1/p' | head -1)
 	[ -z "$size" ] || printf '%s\n' "$mon"
@@ -175,7 +179,7 @@ is a picture. Please look whether:
 Then your desktop is back as it was. Begins in 10 seconds.
 TEXT
 	sleep "${G4_TRIAL_WAIT:-10}"; begin_x
-	local good=
+	local good= FILM=1
 	if second_x r128; then
 		say "== a film, $DEPTH bits"
 		# Above 125 MHz the film picture must run at a half or a quarter of the screen's clock.

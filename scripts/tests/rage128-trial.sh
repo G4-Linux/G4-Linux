@@ -47,9 +47,12 @@ mac own "ATY Rage128" 0x1002 0x5046; printf 'Section "Screen"\n\tIdentifier "Min
 printf '# The size this Mac'"'"'s monitor asks for, from what it says of itself (g4-fb-size).\nSection "Monitor"\n\tIdentifier "G4 monitor"\n\tModeline "1920x1080" 148.500 1920 2008 2056 2200 1080 1084 1089 1125 +hsync +vsync\nEndSection\nSection "Screen"\n\tIdentifier "G4 screen"\nEndSection\n' > "$T/sized"
 for f in 10-g4-graphics.conf 15-g4-screen.conf; do
 	mac "sized-${f%%-*}" "ATY Rage128" 0x1002 0x5046; cp "$T/sized" "$E/xorg.conf.d/$f"; trial check; ok $? "a larger monitor ($f): can try it"
-	(eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 RUN=$T/run conf r128) > "$T/out"
+	(eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 FILM= RUN=$T/run conf r128) > "$T/out"
 	[ "$(grep -c 'Modeline "1920x1080" 148.500' "$T/out")" = 1 ] && grep -q 'Modes "1920x1080"' "$T/out" && ! grep -q "G4 monitor" "$T/out"; ok $? "   and the trial's X takes its size"
 done
+# (Above 125 MHz the driver offers its film picture only if it's asked to: by the film step, not by a desktop or a measurement.)
+given() { (eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 FILM=$1 RUN=$T/run conf r128) > "$T/out"; grep -c 'Option "FilmAbove125MHz" "on"' "$T/out"; }
+[ "$(given "") $(given 1)" = "0 1" ] && [ "$(sed -n '/^film()/,/^}/p' "$T/kit/g4-rage128" | grep -c 'FILM=1')" = 1 ] && [ "$(grep -cE 'FILM=.' "$T/kit/g4-rage128")" = 2 ] && grep -q '^FILM= ' "$T/kit/g4-rage128"; ok $? "only the film step asks for the chip's film picture on a large screen"
 mac mixed "ATY Rage128" 0x1002 0x5046; cp "$T/sized" "$E/xorg.conf.d/10-g4-graphics.conf"; printf 'Section "ServerLayout"\nEndSection\n' > "$E/xorg.conf"; trial on 5 yes; [ $? != 0 ] && grep -q "xorg.conf)" "$T/out" && left_alone; ok $? "the owner's own beside it: left alone"
 mac plain "ATY Rage128" 0x1002 0x5046; cp "$T/kit/r128_drv.so" "$T/good"; echo "the driver as released" > "$T/kit/r128_drv.so"; trial on 5 yes; [ $? != 0 ] && grep -q "Software Update" "$T/out" && left_alone; ok $? "a driver without our patch: not started"; cp "$T/good" "$T/kit/r128_drv.so"
 mac cube "ATY Rage128" 0x1002 0x5046
