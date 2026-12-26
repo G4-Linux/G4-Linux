@@ -68,6 +68,8 @@ With update 12, 33 test programs take 11 % less time in all, the best of them ab
 
 ## apps | Apps
 
+With update 12, Files, Mail, Notes, System Settings and Text show their first picture after 0.73 to 1 second instead of 0.84 to 1.16: 14 % less in all. Each was started ten times with update 11, and ten times after installing update 12 on the same Mac.
+
 + Notes | A letter in a note of 200 lines, processor time
 + Calculator | Start, until its window is drawn
 ~ one | The apps from here on were measured in one version so far. The same measurement of every version is being made, and will be added.
