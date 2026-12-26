@@ -119,9 +119,11 @@ if [ "$mode" = probe ]; then
 elif [ "$whole" = 1 ] && [ "$bad" = 0 ]; then
 	"$ROOT/scripts/tests/check-bootstrap.sh" "$T/first.img" && pass "its boot partition is as a Mac's firmware needs it" || fail "its boot partition"
 	"$ROOT/scripts/qemu-cd.sh" --check --from-disk --disk "$T/first.img" --minutes "${START:-20}" > "$ROOT/out/logs/emu-install-start.log" 2>&1
-	grep -q '^== PASS\|^== TIMEOUT' "$ROOT/out/logs/emu-install-start.log" &&
-		[ "$(identify -format %wx%h "$(ls "$ROOT"/out/screens/cd-*.png | tail -n 1)" 2>/dev/null)" = 1280x800 ] &&
-		pass "it starts by itself, to the login window (look at out/screens)" || fail "starting it: see out/logs/emu-install-start.log"
+	# (By the login window's thousands of colours, in any of the pictures: after ten minutes its display sleeps, and the last ones
+	# are black. The start-up screens have a few hundred.)
+	seen=""; for f in "$ROOT"/out/screens/cd-*.png; do [ "$(identify -format %k "$f" 2>/dev/null || echo 0)" -le 5000 ] || { seen=$(basename "$f"); break; }; done
+	grep -q '^== PASS\|^== TIMEOUT' "$ROOT/out/logs/emu-install-start.log" && [ -n "$seen" ] &&
+		pass "it starts by itself, to the login window (out/screens/$seen)" || fail "starting it: see out/logs/emu-install-start.log"
 fi
 if [ "$mode" = here ] && [ "$bad" = 0 ]; then
 	"$ROOT/scripts/qemu-cd.sh" --check --boot-path 'hd:7,\\:tbxi' --disk "$T/first.img" --until-desktop --minutes $((${START:-20} * 3)) > "$ROOT/out/logs/emu-install-copy.log" 2>&1
