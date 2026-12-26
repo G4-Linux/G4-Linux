@@ -40,10 +40,12 @@ pkg_nofetch() {
 # The blocker's lists are compiled here, once, by the WebKit the browser runs with (a G4
 # would take minutes at first launch). WebKit writes them in the CPU's byte order, so
 # this has to run as PowerPC code: in the build root, under qemu, about two minutes.
+# Then join-blocklists puts their many small automata together, a few minutes more.
 # A newer WebKit later is fine: the browser has it compile them again for itself.
 src_compile() {
 	emake CC="$(tc-getCC)" PKG_CONFIG="$(tc-getPKG_CONFIG)" CFLAGS="${CFLAGS}" LDFLAGS="${LDFLAGS}" \
-		READELF="$(tc-getREADELF)" STRICT=1 g4-browser compile-blocklists
+		CXX="$(tc-getCXX)" CXXFLAGS="${CXXFLAGS}" \
+		READELF="$(tc-getREADELF)" STRICT=1 g4-browser compile-blocklists join-blocklists
 	HOME="${T}" XDG_CACHE_HOME="${T}/cache" emake filters
 }
 

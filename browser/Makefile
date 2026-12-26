@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 PREFIX ?= /usr
 CC ?= cc
+CXX ?= c++
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -pipe
+CXXFLAGS ?= -O2 -pipe
 # (libxml2 for Reader: Calendar and Contacts use it too, and WebKit itself)
 override CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter $(shell $(PKG_CONFIG) --cflags webkit2gtk-4.1 gtk+-3.0 libsoup-3.0 libxml-2.0)
 override LDLIBS += $(shell $(PKG_CONFIG) --libs webkit2gtk-4.1 gtk+-3.0 libsoup-3.0 libxml-2.0) -lm
@@ -26,11 +28,15 @@ g4-browser: g4-browser.c reader.c reader.h g4pages.h standstill.h tabsleep.h fir
 compile-blocklists: compile-blocklists.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
+join-blocklists: join-blocklists.cc
+	$(CXX) $(CXXFLAGS) -std=c++20 -Wall -Wextra $(LDFLAGS) -o $@ $<
+
 # The lists in WebKit's compiled form, which is in the CPU's byte order: made on the kind
 # of machine they're for (for a G4, in the PowerPC build root), never copied across.
-filters: compile-blocklists $(LISTS) blocklist/SOURCES
+filters: compile-blocklists join-blocklists $(LISTS) blocklist/SOURCES
 	rm -rf filters.tmp
 	./compile-blocklists filters.tmp $(LISTS)
+	./join-blocklists filters.tmp/ContentRuleList-*
 	for l in $(LISTS); do basename $$l .json; done > filters.tmp/lists
 	cp blocklist/SOURCES filters.tmp/SOURCES
 	rm -rf filters && mv filters.tmp filters
@@ -45,6 +51,6 @@ install: g4-browser filters
 	install -Dm644 g4-browser.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-browser.desktop
 
 clean:
-	rm -rf g4-browser compile-blocklists filters filters.tmp
+	rm -rf g4-browser compile-blocklists join-blocklists filters filters.tmp
 
 .PHONY: all install clean
