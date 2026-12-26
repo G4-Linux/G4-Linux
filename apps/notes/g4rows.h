@@ -39,7 +39,7 @@
 #define G4_ROWS_MS 8            /* so long at most with one picture while it moves: a row or two on a G4 */
 #define G4_ROWS_STILL_MS 50     /* ...and while it doesn't: all that's in sight, or nearly */
 #define G4_ROWS_READ 10         /* when more new ones than that come a second, nobody reads more than titles */
-#define G4_ROWS_STILL 40        /* it stands still once it hasn't moved for so many ms */
+#define G4_ROWS_STILL 40        /* it stands still once it hasn't moved for so many ms after such a picture */
 
 /* How the title of an empty row is drawn: as in a filled one of its kind. */
 typedef struct {
@@ -70,6 +70,8 @@ typedef struct {
 	double was, step;       /* where it was at the last picture, and how far it had moved by then */
 	int fast;               /* for how many pictures it's gone by quicker than one reads */
 	gint64 moved;
+	gint64 drawn;           /* when the last picture that it moved in was finished; 0: it's being drawn */
+	gint64 pace;            /* ms from the last but one to the last movement */
 	gint64 beside;          /* the picture after which one above or below was filled */
 } G4Rows;
 
@@ -369,12 +371,25 @@ static GtkAdjustment *g4_rows_scroll(GtkWidget *box)
 	return GTK_IS_SCROLLABLE(view) ? gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(view)) : NULL;
 }
 
+/* For how many ms more it counts as moving; none, or less: it stands still. From the end of the last picture that it moved
+ * in: one that moves by a window's height alone takes longer than G4_ROWS_STILL on a G4, and if that was standing still,
+ * all that goes by would be filled, which makes the next one take longer still. And if it has come on slowly, a gap as
+ * long as those before isn't its end either. */
+static gint64 g4_rows_moves(G4Rows *r)
+{
+	gint64 wait = r->fast > 1 ? CLAMP(r->pace * 3 / 2, G4_ROWS_STILL, 3 * G4_ROWS_STILL) : G4_ROWS_STILL;
+	gint64 now = g_get_monotonic_time();
+	if (r->moved && !r->drawn && now - r->moved < G_USEC_PER_SEC)
+		return wait;    /* (a picture that isn't finished within a second won't be: the window has gone from the screen) */
+	return wait - (now - MAX(r->moved, r->drawn)) / 1000;
+}
+
 static gboolean g4_rows_beside(gpointer data)
 {
 	G4Rows *r = data;
 	GtkAdjustment *a = g4_rows_scroll(r->box);
 	double at = gtk_adjustment_get_value(a), page = gtk_adjustment_get_page_size(a);
-	gboolean moves = g_get_monotonic_time() - r->moved < G4_ROWS_STILL * 1000;
+	gboolean moves = g4_rows_moves(r) > 0;
 	if (moves) {
 		/* One between two pictures: with more of them the next picture would come late. */
 		gint64 now = gdk_frame_clock_get_frame_counter(r->clock);
@@ -395,12 +410,12 @@ static void g4_rows_look(G4Rows *r);
 static gboolean g4_rows_still(gpointer data)
 {
 	G4Rows *r = data;
-	gint64 still = (g_get_monotonic_time() - r->moved) / 1000;
+	gint64 left = g4_rows_moves(r);
 	r->later = 0;
-	if (still < G4_ROWS_STILL || (still > 2 * G4_ROWS_STILL && !r->waited)) {
-		/* (That picture alone took so long: it may well go on moving with the next one.) */
-		r->waited = still > 2 * G4_ROWS_STILL;
-		r->later = g_timeout_add(G4_ROWS_STILL, g4_rows_still, r);
+	if (left > 0 || (left < -G4_ROWS_STILL && !r->waited)) {
+		/* (Something else took so long: it may well go on moving with the next one.) */
+		r->waited = left < -G4_ROWS_STILL;
+		r->later = g_timeout_add(left > 0 ? (guint)left : G4_ROWS_STILL, g4_rows_still, r);
 		return G_SOURCE_REMOVE;
 	}
 	r->fast = 0;
@@ -416,16 +431,23 @@ static void g4_rows_see(GdkFrameClock *clock, gpointer data)
 		return;
 	GtkAdjustment *a = g4_rows_scroll(r->box);
 	double at = gtk_adjustment_get_value(a), page = gtk_adjustment_get_page_size(a), far = fabs(at - r->was);
+	gboolean rests = r->fast < 2 && g4_rows_moves(r) <= 0;          /* (once it goes by quickly, g4_rows_still() says so) */
+	if (r->early && r->fast && !(far > 0) && !rests)
+		return;         /* (it may yet move with this picture: that's known at its "update") */
 	r->look = FALSE;
 	r->step = at - r->was;
 	r->was = at;
 	gint64 now = g_get_monotonic_time(), still = (now - r->moved) / 1000;
 	int high = MAX(r->high[0] ? r->high[0] : r->high[1], 1);
+	if (rests)
+		r->fast = 0;
 	if (far > 0) {
 		/* (the first of them may be a jump: that shows what's there) */
 		gint64 ms = still > 60 ? still : CLAMP(still, 1, 25);           /* (it's no slower because a picture is late) */
 		r->fast = still >= 500 ? 1 : far * 1000 > G4_ROWS_READ * high * ms ? r->fast + 1 : 0;
+		r->pace = still;
 		r->moved = now;
+		r->drawn = 0;
 	}
 	guint left = 0;
 	if (r->title && r->fast > 1) {
@@ -439,8 +461,6 @@ static void g4_rows_see(GdkFrameClock *clock, gpointer data)
 			r->later = g_timeout_add(G4_ROWS_STILL, g4_rows_still, r);
 		}
 	} else {
-		if (!(far > 0))
-			r->fast = 0;
 		left = g4_rows_fill(r, a, at, at + page, far > 0 ? G4_ROWS_MS : G4_ROWS_STILL_MS, FALSE);
 		if (!left && !r->id)
 			r->id = g_idle_add_full(G_PRIORITY_LOW, g4_rows_beside, r, NULL);
@@ -449,6 +469,15 @@ static void g4_rows_see(GdkFrameClock *clock, gpointer data)
 		r->look = TRUE;
 		gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_UPDATE);
 	}
+}
+
+/* A picture is finished. */
+static void g4_rows_was_drawn(GdkFrameClock *clock, gpointer data)
+{
+	G4Rows *r = data;
+	(void)clock;
+	if (!r->drawn)
+		r->drawn = g_get_monotonic_time();
 }
 
 /* Before the picture starts, in time for the styles: the rows that come next while it scrolls (as far on as it moved the
@@ -480,6 +509,7 @@ static void g4_rows_look(G4Rows *r)
 		g_signal_connect(clock, "before-paint", G_CALLBACK(g4_rows_see_early), r);
 		g_signal_connect_after(clock, "update", G_CALLBACK(g4_rows_see), r);
 		g_signal_connect_after(clock, "layout", G_CALLBACK(g4_rows_settle), r);
+		g_signal_connect_after(clock, "after-paint", G_CALLBACK(g4_rows_was_drawn), r);
 	}
 	r->look = TRUE;
 	gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_UPDATE);
