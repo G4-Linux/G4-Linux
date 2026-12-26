@@ -7,7 +7,8 @@
 #   g4 search WORD...      programs and libraries you can install
 #   g4 info PACKAGE...     what each is, its version, whether it's installed
 #   g4 install PACKAGE...  install them, with what they need
-#   g4 remove PACKAGE...   remove them, and what nothing else needs any more
+#   g4 remove PACKAGE...   remove them; what they brought along, if nothing else needs it,
+#                          goes with the next update
 #   g4 list                what you installed, and G4 Linux's own sets
 #   g4 upgrade             bring everything up to date (Software Update)
 #   g4 catalogue           every package, one a line: name, version, installed
