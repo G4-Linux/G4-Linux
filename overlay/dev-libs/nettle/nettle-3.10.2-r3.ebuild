@@ -4,11 +4,12 @@
 # G4 Linux revision of Gentoo's nettle-3.10.2, unchanged but for this note: linked with
 # G4 Linux's setting (forge/portage/env/bind-own-functions.conf), so that programs start faster (r1),
 # and with the patches in forge/portage/patches/dev-libs/nettle, by which a G4 does the ciphers
-# of the Browser's connections, ChaCha20-Poly1305 and AES-GCM, by AltiVec (r2).
+# of the Browser's connections, ChaCha20-Poly1305 and AES-GCM, by AltiVec (r2), and P-256's
+# reduction, for signatures and key exchanges, in the G4's own instructions (r3).
 # The vector code is chosen when the package is built, not when a program runs: like the
 # rest of G4 Linux (-mcpu=7450 -maltivec), this build is for G4s only; on a G3 its
 # ciphers stop with an illegal instruction.
-# The revision is so Software Update installs that build over the plain one. It's two
+# The revision is so Software Update installs that build over the plain one. It's three
 # above Gentoo's, so a Gentoo 3.10.2-r1 wouldn't come before it: so ours is
 # compared with Gentoo's at every update, and a fix goes into the next revision here. Gentoo's
 # next version does come before it; the setting and the patches go into that too. Drop
