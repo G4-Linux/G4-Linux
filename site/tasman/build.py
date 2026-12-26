@@ -782,6 +782,20 @@ class Site:
             '<ul class="rels">\n%s\n</ul>\n<p class="fine">%s</p>\n</div></section></main>\n'
             % (inline(c["headline"]), inline(c["intro"]), "\n".join(rows), inline(c["note"]))) + self.footer()
 
+    def thanks(self):
+        """/thanks: the sponsors who are public on GitHub (sponsors.json: tools/sponsors.py), and the models whose owners helped."""
+        c = self.c["thanks"]
+        with open(os.path.join(HERE, "sponsors.json"), encoding="utf-8") as f:
+            names = json.load(f)
+        rows = ['<li><h3><a href="https://github.com/%s">%s</a></h3></li>' % (esc(n), esc(n)) for n in names]
+        return self.head(home=False, title=c["title"], desc=c["description"], path="/thanks") + self.nav("/") + (
+            '<main id="top"><section class="band light"><div class="wrap">\n<h1 class="page">%s</h1>\n<p class="intro">%s</p>\n%s\n<p class="intro"><a class="pill" href="https://github.com/sponsors/G4-Linux">%s</a></p>\n<p class="fine">%s</p>\n'
+            '</div></section>\n<section class="band grey"><div class="wrap">\n<h2>%s</h2>\n<p class="intro">%s</p>\n<ul class="rels">\n%s\n</ul>\n'
+            '<p class="fine">%s</p>\n</div></section></main>\n'
+            % (inline(c["headline"]), inline(c["intro"]), '<ul class="rels">\n%s\n</ul>' % "\n".join(rows) if rows else '<p class="intro">%s</p>' % inline(c["none"]),
+               esc(c["button"]), inline(c["how"]), inline(c["helped"]), inline(c["helped_intro"]), "\n".join("<li><h3>%s</h3></li>" % esc(m) for m in c["models"]),
+               inline(c["note"]))) + self.footer()
+
     def technical(self):
         """/technical: what was done for the G4 at each level, for people who work on 32-bit PowerPC. Its words are
         technical.md, and technical.py makes them into a page."""
@@ -962,7 +976,7 @@ class Site:
         else:
             pictures = pictures.replace("<title>", '<meta name="robots" content="noindex, nofollow">\n<title>', 1)
         pages = {"index.html": index, "pictures.html": pictures, "releases.html": self.releases(), "technical.html": self.technical(),
-                 "steps.html": self.steps(), **self.measured()}
+                 "steps.html": self.steps(), "thanks.html": self.thanks(), **self.measured()}
         pages["404.html"] = self.head(home=False) + self.nav("/") + (
             '<main id="top"><section class="band light"><div class="wrap"><h2>Not here.</h2><p class="intro">'
             '<a href="/">Back to G4 Linux 27</a></p></div></section></main></body></html>\n')
@@ -971,7 +985,7 @@ class Site:
             pages["sitemap.xml"] = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                     '<url><loc>%s/</loc></url><url><loc>%s/pictures</loc></url>'
                                     '<url><loc>%s/technical</loc></url><url><loc>%s/steps</loc></url>'
-                                    '<url><loc>%s/releases</loc></url>%s</urlset>\n' % (URL, URL, URL, URL, URL, "".join(
+                                    '<url><loc>%s/releases</loc></url><url><loc>%s/thanks</loc></url>%s</urlset>\n' % (URL, URL, URL, URL, URL, URL, "".join(
                                         "<url><loc>%s/%s</loc></url>" % (URL, n[:-5]) for n in pages if n.startswith("speed"))))
         else:
             pages["robots.txt"] = "User-agent: *\nDisallow: /\n"
