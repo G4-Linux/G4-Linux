@@ -724,11 +724,22 @@ static void on_segment(GtkToggleButton *b, gpointer data)
 
 /* ---- Doing things to the selected process ---- */
 
+/* What's typed in the search field takes effect 150 ms after its last letter. Something done before that isn't for a process chosen earlier that isn't
+ * among those found: so the search takes effect now, and what isn't found isn't chosen any more. */
+static gboolean found_selected(int *pid, unsigned long long *start)
+{
+	const char *t = gtk_entry_get_text(GTK_ENTRY(W.search));
+	g_autofree char *now = *t ? g_utf8_casefold(t, -1) : NULL;
+	if (g_strcmp0(now, W.filter))
+		on_search(GTK_SEARCH_ENTRY(W.search), NULL);
+	return selected(pid, start);
+}
+
 static void do_inspect(void)
 {
 	int pid;
 	unsigned long long start;
-	if (selected(&pid, &start))
+	if (found_selected(&pid, &start))
 		inspect_open(W.win, pid, start);
 }
 
@@ -736,7 +747,7 @@ static void do_quit(void)
 {
 	int pid;
 	unsigned long long start;
-	if (selected(&pid, &start))
+	if (found_selected(&pid, &start))
 		quit_ask(W.win, pid, start);
 }
 
@@ -744,7 +755,7 @@ static void do_signal(void)
 {
 	int pid;
 	unsigned long long start;
-	if (selected(&pid, &start))
+	if (found_selected(&pid, &start))
 		signal_ask(W.win, pid, start);
 }
 
@@ -772,7 +783,10 @@ static void on_row_activated(GtkTreeView *tv, GtkTreePath *path, GtkTreeViewColu
 	(void)path;
 	(void)col;
 	(void)u;
-	do_inspect();
+	int pid;
+	unsigned long long start;
+	if (selected(&pid, &start))        /* (the row that was double-clicked, found or not) */
+		inspect_open(W.win, pid, start);
 }
 
 static void on_selection(GtkTreeSelection *s, gpointer u)
