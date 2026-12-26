@@ -91,7 +91,7 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Safer: **Lock screen:** Before the Mac sleeps, it makes sure that everybody who's logged in has their lock screen in front. *Seen in an emulated Mac.*
 - Safer: **Lock screen:** While the Mac is locked, no window behind it gets the keyboard, not even if the lock screen's program had to start again.
 
-**What it costs:** right after Notes or Contacts opens with hundreds of entries, the way to the very end of the list takes longer, 8.9 seconds instead of 5.2 with 600 notes, until all rows are there.
+**What it costs:** scrolling through a whole list of 600 notes, a window's height at a time and right after Notes opens, takes 8.9 seconds instead of 5.2. Opening and scrolling together take 10.0 instead of 10.5. The End key still gets there in under a tenth of a second.
 
 **A Mac with two processors** keeps its kernel for now: the new one hasn't been tried on one yet. If you have such a Mac and would like to, tell us in Help Improve G4 Linux.
 

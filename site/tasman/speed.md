@@ -89,7 +89,7 @@ With update 12, Files, Mail, Notes, System Settings and Text show their first pi
 
 Since update 9, only the line that you type in is drawn again. Since update 12, a list of hundreds of notes makes its rows as they come into sight.
 
-This got slower with update 12: right after opening, the way to the very end of a list of 600 notes takes 8.9 seconds instead of 5.2, until all its rows are there. It's the same with a long list in Contacts.
+This got slower with update 12: scrolling through a whole list of 600 notes, a window's height at a time and right after opening, takes 8.9 seconds instead of 5.2. It's the same with a long list in Contacts. Opening and scrolling together take 10.0 seconds instead of 10.5, and the End key gets there in under a tenth of a second.
 
 ### Stickies
 ### Voice Memos
