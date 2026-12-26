@@ -420,7 +420,8 @@ static char *progress_of(const char *line, double *frac)
 	if (sscanf(l, ">>> Completed (%d of %d)", &n, &of) == 2) {
 		if (of > 0)
 			*frac = .08 + .9 * n / of;
-		return NULL;
+		/* (after the last one what isn't needed any more is looked for, which takes minutes and says nothing) */
+		return n == of ? g_strdup(_("Finishing…")) : NULL;
 	}
 	if (g_str_has_prefix(l, "G4 Linux is now ")) {
 		*frac = 1;
