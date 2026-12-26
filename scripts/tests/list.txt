@@ -456,6 +456,7 @@ store-pictures.sh              test   300  shell/g4-store.c
 browser-blocker.sh             test   600  browser
 browser-boot.sh                hand   -    browser                    # full-run.sh runs it: an emulated Mac
 browser-checks.py              hand   -    browser                    # the live preview (scripts/preview.sh start)
+browser-compiler.py            test   600  browser
 browser-dark.py                test   600  browser,apps/settings
 browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
@@ -465,6 +466,8 @@ browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
 browser-right-click.sh         test   600  browser
+browser-scripts.py             quick  120  browser
+browser-settings.py            test   900  browser
 browser-sites.sh               look   -    browser
 browser-smoke.sh               look   -    browser
 browser-standstill.py          test   900  browser
