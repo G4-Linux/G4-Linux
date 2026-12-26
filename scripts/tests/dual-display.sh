@@ -17,10 +17,21 @@ sed "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$BR/usr/share/g4linux\
 gcc -O1 -std=gnu11 -w -o $T/g4-shell $T/shell/g4-shell.c $(pkg-config --cflags --libs gtk+-3.0 alsa x11 xcomposite xext xrandr xi) -lm || exit 2
 cp -r apps/wm $T/wm && (cd $T/wm && make -s clean && make -s g4-wm) >/dev/null 2>&1 || exit 2
 cp -r apps/settings $T/settings && (cd $T/settings && make -s clean && make -s g4-settings g4-settingsd) >/dev/null 2>&1 || exit 2
-out=$(python3 scripts/tests/dual-display/shell_dualhead.py $T/g4-shell $T/wm/g4-wm 2>&1
-      python3 scripts/tests/dual-display/shell_dualhead_live.py $T/g4-shell $T/wm/g4-wm $T/settings/g4-settings 2>&1
-      python3 scripts/tests/dual-display/shell_popups.py $T/g4-shell $T/wm/g4-wm 2>&1
-      gcc -shared -fPIC -O1 -o $T/unplug.so scripts/tests/dual-display/unplug.c -ldl &&
-	python3 scripts/tests/dual-display/display_unplug.py $T/settings/g4-settingsd $T/wm/g4-wm $T/unplug.so $T/g4-shell 2>&1 || echo "FAIL unplugging")
-echo "$out" | grep -E "^(ok|FAIL|==|[0-9]+ failed)"
-! echo "$out" | grep -q "^FAIL"
+gcc -shared -fPIC -O1 -o $T/unplug.so scripts/tests/dual-display/unplug.c -ldl || exit 2
+fails=0
+# (Each says how it ended with its status, and must have looked at something: one that stops on a mistake of its own prints
+# no FAIL. What it said last is shown then.)
+run() { # run PROGRAM ARGUMENT...
+	local p=$1 rc n; shift
+	echo "== $p"
+	python3 "scripts/tests/dual-display/$p" "$@" > $T/said 2>&1; rc=$?
+	grep -E "^(ok|FAIL|==|[0-9]+ failed)" $T/said; n=$(grep -c "^ok" $T/said)
+	[ $rc = 0 ] && [ "$n" -gt 0 ] && ! grep -q "^FAIL" $T/said && return
+	fails=$((fails + 1)); echo "FAIL  $p ended with $rc after $n that were right"; grep -q "^FAIL" $T/said || tail -n 8 $T/said | sed 's/^/      /'
+}
+run shell_dualhead.py $T/g4-shell $T/wm/g4-wm
+run shell_dualhead_live.py $T/g4-shell $T/wm/g4-wm $T/settings/g4-settings
+run shell_popups.py $T/g4-shell $T/wm/g4-wm
+run display_unplug.py $T/settings/g4-settingsd $T/wm/g4-wm $T/unplug.so $T/g4-shell
+echo "4 programs, $fails failed"
+[ $fails = 0 ]
