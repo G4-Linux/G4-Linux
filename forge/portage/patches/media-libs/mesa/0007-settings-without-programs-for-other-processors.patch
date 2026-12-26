@@ -1,0 +1,54 @@
+G4 Linux: a program that uses OpenGL reads Mesa's settings in less than half the time (Mesa 26.2.7)
+
+Each program that uses OpenGL reads the settings Mesa keeps for programs by name, twice: libGLX and the
+driver have a reader each. 77 of the 164 in the main file are for Windows programs or for ones built for
+x86, by the end of the file's name; none of them runs on a PowerPC, so nothing ever matches them. On a
+PowerPC the files are now installed without those, and without comments and indentation. What's left is
+the same, in the same order. For all other processors they're installed as they are.
+
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -395,7 +395,18 @@
+ )
+ 
+ # Only install the drirc file if we build with support for parsing drirc files
+-if use_xmlconfig
++if use_xmlconfig and host_machine.cpu_family() == 'ppc'
++   foreach f : files_drirc
++      custom_target(
++         input : f,
++         output : '@PLAINNAME@',
++         command : [prog_python, files('drirc_short.py'), '@INPUT@', '@OUTPUT@'],
++         install : true,
++         install_dir : join_paths(get_option('datadir'), 'drirc.d'),
++         install_tag : 'runtime',
++      )
++   endforeach
++elif use_xmlconfig
+    install_data(files_drirc, install_dir : join_paths(get_option('datadir'), 'drirc.d'), install_tag : 'runtime')
+ endif
+ 
+--- /dev/null
++++ b/src/util/drirc_short.py
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: MIT
++"""drirc_short.py IN OUT: settings for programs, without those for Windows programs and for programs built for another kind of
++processor, by the end of the file's name, and without comments and indentation. For a processor that runs none of them."""
++import re
++import sys
++
++OTHERS = re.compile(r"\.[eE][xX][eE]$|[^a-z](x86|x64|x86_64|i[3-6]86|amd64|linux64)$")
++
++
++def application(m):
++    name = re.search(r'\sexecutable="([^"]*)"', m[1])
++    return "" if name and OTHERS.search(name[1]) else m[0]
++
++
++with open(sys.argv[1], encoding="utf-8") as f:
++    s = f.read()
++s = re.sub(r"<!--.*?-->", "", s, flags=re.S)
++s = re.sub(r"<application\b([^>]*)>.*?</application>", application, s, flags=re.S)
++s = re.sub(r"\n\s+", "\n", s)
++with open(sys.argv[2], "w", encoding="utf-8") as f:
++    f.write(s)
