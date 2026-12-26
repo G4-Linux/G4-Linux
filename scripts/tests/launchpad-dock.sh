@@ -2,12 +2,18 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # In the VM: launchpad-dock.sh [G4-SHELL]. Launchpad opened by a click in the Dock, whose icons are enlarged under the pointer
 # then: it's whole once they're small again, and nothing of the white window behind it shows where they were. Without the
-# effects (no compositor), as most Macs have it. A screen, a bus and a home of its own (own-screen.sh). SHOT=NAME keeps the pictures.
+# effects (no compositor); EFFECTS=1: with them. A screen, a bus and a home of its own (own-screen.sh). SHOT=NAME keeps the pictures.
 set -u; ROOT=$(cd "$(dirname "$0")/../.." && pwd); . "$ROOT/scripts/tests/own-screen.sh"
 export OWN_SIZE=1024x768 G4_SHELL_TEST=1
 own_folder lpdock; trap own_end EXIT
 S=${1:-}; [ -n "$S" ] || { cp -r "$ROOT/shell" "$T/shell"; sed -i "s|^#define DATA \"/usr/share/g4linux\"|#define DATA \"$OWN_BR/usr/share/g4linux\"|" "$T/shell/g4-shell.c"; make -s -C "$T/shell" g4-shell CFLAGS=-O1 > "$T/make.log" 2>&1 || { tail -5 "$T/make.log"; exit 1; }; S=$T/shell/g4-shell; }
 own_screen
+if [ -n "${EFFECTS:-}" ]; then     # (it refuses a graphics chip that only pretends, as a real Mac should; here there's no other)
+	sed 's/if (strstr(renderer, "softpipe") || strstr(renderer, "llvmpipe")) {/if (0) {/' "$ROOT/shell/g4-compositor.c" > "$T/c.c"
+	gcc -O2 -std=gnu11 -I"$ROOT/shell" -o "$T/g4-compositor" "$T/c.c" $(pkg-config --cflags --libs gl x11 xcomposite xdamage xfixes xext cairo) -lm > "$T/c.log" 2>&1 || { grep error "$T/c.log" | head -5; exit 1; }
+	G4_PACE=33 "$T/g4-compositor" --debug > "$T/comp.log" 2>&1 < /dev/null & own_started $!
+	for i in $(seq 300); do grep -q renderer "$T/comp.log" && break; sleep .1; done; grep -q renderer "$T/comp.log" || { echo "the effects didn't start"; tail -3 "$T/comp.log"; exit 1; }; sleep 2
+fi
 "$S" > "$T/shell.log" 2>&1 < /dev/null & own_started $!
 for i in $(seq 300); do [ -n "$(xdotool search --onlyvisible --name '^menubar$' 2>/dev/null)" ] && break; sleep .1; done; sleep 2
 xmessage -geometry 1000x700+10+30 -bg white -fg white "x" > /dev/null 2>&1 & own_started $!

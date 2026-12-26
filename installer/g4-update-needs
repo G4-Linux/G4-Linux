@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""g4-update-needs: what an update brings to this Mac, before it begins, from the release's
+list of packages (checked by g4-index) and what's installed.
+
+  g4-update-needs PACKAGES [--list]
+      programs=N    how many packages it installs
+      bytes=N       how much of them is still to be downloaded (what's here already isn't)
+      --list        and each package, as CATEGORY/NAME-VERSION
+
+It goes by the rules g4-update has emerge go by (--update --deep, ready-built packages only):
+in each slot the newest version, or the same one built anew; what those ask for that this Mac
+lacks, and what any installed one asks for to be installed (IDEPEND: the disc hasn't got it);
+and the newest kernel, which has a slot of its own. emerge itself would say the same,
+but takes minutes on a G4 and must have the update's settings in place first.
+"""
+import functools
+import os
+import re
+import sys
+
+ROOT = os.environ.get("G4_ROOT", "/")
+VDB = os.path.join(ROOT, "var/db/pkg")
+WORLD = os.path.join(ROOT, "var/lib/portage/world")
+FETCHED = os.path.join(ROOT, "var/cache/binhost/g4linux")
+LEFT_OUT = {"g4linux/personal", "sys-firmware/b43-firmware"}       # (g4-update's KEEP_LOCAL)
+VERSION = re.compile(r"^(.+?)-(\d[^-/]*(?:-r\d+)?)$")
+PARTS = re.compile(r"^([0-9.]+)([a-z]?)((?:_(?:alpha|beta|pre|rc|p)\d*)*)(?:-r(\d+))?$")
+SUFFIX = {"alpha": 0, "beta": 1, "pre": 2, "rc": 3, "p": 5}
+
+
+def split(cpv):
+    m = VERSION.match(cpv)
+    return m.groups() if m else (cpv, "")
+
+
+@functools.lru_cache(maxsize=None)
+def parts(v):
+    m = PARTS.match(v)
+    if not m:
+        return ["0"], "", [(4, 0)], 0
+    nums, letter, suffixes, rev = m.groups()
+    return (nums.split("."), letter,
+            [(SUFFIX[k], int(n or 0)) for k, n in re.findall(r"_(alpha|beta|pre|rc|p)(\d*)", suffixes)] + [(4, 0)],
+            int(rev or 0))
+
+
+def vercmp(a, b):
+    """-1, 0 or 1: Portage's order of two versions (1.2b_rc3-r4)."""
+    (na, la, sa, ra), (nb, lb, sb, rb) = parts(a), parts(b)
+    for i, (x, y) in enumerate(zip(na, nb)):
+        # (After the first, a number that starts with 0 is compared as a fraction is.)
+        x, y = (x.rstrip("0"), y.rstrip("0")) if i and "0" in (x[:1], y[:1]) else (int(x or 0), int(y or 0))
+        if x != y:
+            return 1 if x > y else -1
+    x, y = (len(na), la, sa, ra), (len(nb), lb, sb, rb)
+    return (x > y) - (x < y)
+
+
+def word(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def read_index(path):
+    """{CATEGORY/NAME: its packages}"""
+    out = {}
+    with open(path) as f:
+        blocks = f.read().split("\n\n")
+    for b in blocks[1:]:
+        e = dict(l.split(": ", 1) for l in b.splitlines() if ": " in l)
+        if "CPV" not in e:
+            continue
+        e["cp"], e["v"] = split(e["CPV"])
+        e["slot"] = e.get("SLOT", "0").split("/")[0]
+        out.setdefault(e["cp"], []).append(e)
+    return out
+
+
+def newest(es):
+    return max(es, key=functools.cmp_to_key(
+        lambda a, b: vercmp(a["v"], b["v"]) or int(a.get("BUILD_TIME", 0) or 0) - int(b.get("BUILD_TIME", 0) or 0)), default=None)
+
+
+def read_installed():
+    """{CATEGORY/NAME: {slot: (version, its folder)}}"""
+    out = {}
+    for cat in os.listdir(VDB):
+        d = os.path.join(VDB, cat)
+        for pf in os.listdir(d) if os.path.isdir(d) else ():
+            cp, v = split(cat + "/" + pf)
+            if v and not pf.startswith("-"):          # ("-MERGING-...": not there yet)
+                here = os.path.join(d, pf)
+                out.setdefault(cp, {})[word(os.path.join(here, "SLOT")).split("/")[0] or "0"] = (v, here)
+    return out
+
+
+def tree(words):
+    """A dependency string's words, as lists: ("||", [...]) for a choice, [...] for a group."""
+    out = []
+    while words:
+        w = words.pop(0)
+        if w == ")":
+            break
+        if w == "||" and words[:1] == ["("]:
+            words.pop(0)
+            out.append(("||", tree(words)))
+        elif w == "(":
+            out.append(tree(words))
+        elif not w.endswith("?"):
+            out.append(w)
+    return out
+
+
+class Mac:
+    def __init__(self, index, installed):
+        self.index, self.installed, self.take = index, installed, {}
+
+    def add(self, e):
+        if e and e["cp"] not in LEFT_OUT and (e["cp"], e["slot"]) not in self.take:
+            self.take[e["cp"], e["slot"]] = e
+            self.ask(tree((e.get("RDEPEND", "") + " " + e.get("PDEPEND", "") + " " + e.get("IDEPEND", "")).split()))
+
+    def missing(self, atom):
+        """What an atom asks for that this Mac won't have: None (nothing), a package, or False (nobody has it)."""
+        if atom.startswith("!"):
+            return None
+        m = re.match(r"^([<>=~]*)([^:\[]+)(?::([^\[]*))?", atom)
+        op, name, slot = m[1], m[2].rstrip("*"), re.split(r"[/=*]", m[3] or "")[0]
+        cp, v = split(name) if op else (name, "")
+
+        def fits(have):
+            if not v:
+                return True
+            if op == "~":
+                return vercmp(have.split("-r")[0], v) == 0
+            if op == "=":
+                return have.startswith(v) if m[2].endswith("*") else vercmp(have, v) == 0
+            n = vercmp(have, v)
+            return {"<": n < 0, "<=": n <= 0, ">": n > 0, ">=": n >= 0}.get(op, True)
+        for s, (have, _) in self.installed.get(cp, {}).items():
+            if (not slot or s == slot) and fits(have):
+                return None
+        found = [e for e in self.index.get(cp, ()) if (not slot or e["slot"] == slot) and fits(e["v"])]
+        if any(self.take.get((cp, e["slot"])) is e for e in found):
+            return None
+        return newest(found) or False
+
+    def lacks(self, node):
+        """Every package a node asks for that isn't here, or False if it can't be had."""
+        if isinstance(node, str):
+            e = self.missing(node)
+            return [] if e is None else [e] if e else False
+        if isinstance(node, tuple):
+            best = False
+            for n in node[1]:
+                got = self.lacks(n)
+                if got == []:
+                    return []
+                best = best or got
+            return best
+        every = [self.lacks(n) for n in node]
+        return False if False in every else sum(every, [])
+
+    def ask(self, nodes):
+        for n in nodes:
+            for e in self.lacks(n) or ():
+                self.add(e)
+
+
+def main(path, every):
+    mac = Mac(read_index(path), read_installed())
+    for cp, slots in mac.installed.items():
+        for slot, (v, here) in slots.items():
+            e = newest([e for e in mac.index.get(cp, ()) if e["slot"] == slot])
+            if not e:
+                continue
+            n = vercmp(e["v"], v)
+            if n > 0 or (n == 0 and e.get("BUILD_TIME") and e["BUILD_TIME"] != word(os.path.join(here, "BUILD_TIME"))):
+                mac.add(e)
+    for atom in word(WORLD).split():
+        if ":" not in atom and atom in mac.installed:
+            e = newest(mac.index.get(atom, ()))
+            if e and e["slot"] not in mac.installed[atom] and \
+                    all(vercmp(e["v"], v) > 0 for v, _ in mac.installed[atom].values()):
+                mac.add(e)
+    for slots in mac.installed.values():
+        for _, here in slots.values():
+            mac.ask(tree(word(os.path.join(here, "IDEPEND")).split()))
+    size = 0
+    for e in mac.take.values():
+        n = int(e.get("SIZE", 0) or 0)
+        try:
+            here = os.path.getsize(os.path.join(FETCHED, e.get("PATH", "")))
+        except OSError:
+            here = 0
+        size += 0 if here == n else n
+    print("programs=%d\nbytes=%d" % (len(mac.take), size))
+    if every:
+        print(*sorted(e["CPV"] for e in mac.take.values()), sep="\n")
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if a != "--list"]
+    if len(args) != 1:
+        sys.exit("usage: g4-update-needs PACKAGES [--list]")
+    main(args[0], "--list" in sys.argv)
