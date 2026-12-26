@@ -331,6 +331,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0263         ours: sound that a page decodes, or gives and takes as numbers, is in the right order of bytes: AudioDecoder's result,
              AudioData's copyTo() and constructor, PCM both ways, and a page's own sound in a stream. Needs 0027. Goes together with
              0261. No switch.
+0264         ours: a silent film that was scrolled out of sight goes on when it's in sight again. The player asked itself to go on while it
+             still took the film for one out of sight, and threw its own note away. Needs nothing. No switch. WebKit's newest source has
+             rewritten this part (bug 315755).
 0265         WebKit's own (3 December 2026, bug 334144): sound that a page makes itself (AudioData) has as many frames as the page says,
              also when it hands over more bytes than they need. Copying such a piece failed, took the wrong channel, or a check stopped
              the page's process. No switch, as WebKit has it.
