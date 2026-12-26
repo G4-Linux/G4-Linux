@@ -578,6 +578,27 @@ static gboolean appearance_dark(void)
 	return prefer;
 }
 
+/* In Dark, websites that have a dark version are asked for it. WebKit goes by this setting of GTK's, or by a theme
+ * whose name ends in "-dark"; ours is G4-Appearance-1, light or dark. (g4-settingsd sets the word on the root window
+ * before GTK hears of the change.) Someone who chose another theme keeps theirs as it is.
+ *
+ * The setting is for WebKit alone: GTK would read its whole theme again, a few hundred milliseconds on a G4, and that's
+ * dark already. So GTK's own part of the change is left out. */
+static void follow_appearance(void)
+{
+	GtkSettings *s = gtk_settings_get_default();
+	g_autofree char *theme = NULL;
+	gboolean now = FALSE, dark = appearance_dark();
+	g_object_get(s, "gtk-theme-name", &theme, "gtk-application-prefer-dark-theme", &now, NULL);
+	if (now == dark || !theme || g_ascii_strncasecmp(theme, "G4", 2))
+		return;
+	GObjectClass *k = G_OBJECT_GET_CLASS(s);
+	void (*act)(GObject *, GParamSpec *) = k->notify;
+	k->notify = NULL;
+	g_object_set(s, "gtk-application-prefer-dark-theme", dark, NULL);
+	k->notify = act;
+}
+
 /* -- Whether to offer Reader: a quick look at each page's HTML, away from the window -- */
 
 typedef struct {
@@ -908,7 +929,7 @@ static void update_chrome(Browser *b)
 	gtk_entry_set_progress_fraction(b->address, loading && p < 1.0 ? p : 0.0);
 	const char *title = webkit_web_view_get_title(v);
 	if (!title || !*title)
-		title = "G4 Linux browser";
+		title = "Browser";
 	if (g_strcmp0(title, gtk_window_get_title(GTK_WINDOW(b->window))))
 		gtk_window_set_title(GTK_WINDOW(b->window), title);
 	gtk_widget_set_visible(b->watch, video_page(uri));
@@ -1999,6 +2020,9 @@ static gboolean on_standstill_asks(int fd, GIOCondition c, gpointer unused)
 static void setup(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
+	follow_appearance();
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(follow_appearance), NULL);
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(follow_appearance), NULL);
 	g_autofree char *own = g_build_filename(g_get_user_config_dir(), "g4-browser", "start.html", NULL);
 	START_PAGE = g_file_test(own, G_FILE_TEST_EXISTS) ? g_filename_to_uri(own, NULL, NULL) : g_strdup(DEFAULT_START);
 

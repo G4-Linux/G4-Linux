@@ -16,7 +16,7 @@ for url in "$@"; do
     [ "$(crashes)" -gt 0 ] && { result=CRASHED; break; }
     page=$(title)
     case "$page" in
-      ""|"G4 Linux browser"|"$url"*) ;;
+      ""|"G4 Linux browser"|"Browser"|"$url"*) ;;
       *) seen=${seen:-$SECONDS}; [ $((SECONDS - seen)) -ge 40 ] && { result=up; break; } ;;
     esac
   done
