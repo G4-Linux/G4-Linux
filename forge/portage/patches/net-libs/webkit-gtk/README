@@ -302,6 +302,10 @@ Tools: overlay/.shchk/jsperf (not published).
              here without the change too.
 0251         WebKit 75c76714a5df (bug 323646): a style query in ::before or ::after of the container itself asks its new style, not the
              one before. No switch, as WebKit has it.
+0252         ours: ten more steps in JavaScript's interpreter: one cache of looked-up properties for all places, the most frequent kinds of
+             access first, one write barrier for a put, a table for long jumps, no mark at a loop's head, and less work to find an
+             operation's own data. 0.959 of update 12's time over 33 programs on a PowerBook. WEBKIT_DISABLE_INTERPRETER_SHORTCUTS=1
+             turns off the table and the cache, WEBKIT_DISABLE_SHARED_LOOKUPS=1 only the cache.
 0254         ours: a nonce that the element ignores (an attribute twice in the tag, "<script" in a script's attribute) doesn't count for the
              early request either. Files that the page's Content-Security-Policy doesn't allow were asked for, though never run. Needs
              0247. No switch.
