@@ -1,0 +1,23 @@
+G4 Linux: in Launchpad it's called "Freeciv", without "(SDL2)": it's the only one in the package.
+
+--- a/bootstrap/org.freeciv.sdl2.desktop
++++ b/bootstrap/org.freeciv.sdl2.desktop
+@@ -1,11 +1,11 @@
+ [Desktop Entry]
+-Name=Freeciv (SDL2)
+-Name[ca]=Freeciv (SDL2)
+-Name[es]=Freeciv (SDL2)
+-Name[fr]=Freeciv (SDL2)
+-Name[nb]=Freeciv (SDL2)
+-Name[pt]=Freeciv (SDL2)
+-Name[ru]=Freeciv (SDL2)
++Name=Freeciv
++Name[ca]=Freeciv
++Name[es]=Freeciv
++Name[fr]=Freeciv
++Name[nb]=Freeciv
++Name[pt]=Freeciv
++Name[ru]=Freeciv
+ Comment=Turn-based strategy game inspired by the history of human civilization
+ Comment[ca]=Joc d'estratègia inspirat en la història de la civilització humana
+ Comment[da]=Strategispil inspireret af den menneskelige civilisations historie
