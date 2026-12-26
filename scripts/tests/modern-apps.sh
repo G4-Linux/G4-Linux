@@ -14,6 +14,7 @@
 # Run in the VM: bin/forge run scripts/tests/modern-apps.sh build settings
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/scripts/tests/wm-lib.sh"
 T=/tmp/g4mod
 BR=$HOME/work/buildroot-ppc
 SIZE=${SIZE:-1024}
@@ -48,9 +49,7 @@ case "${1:-}" in
 build)
 	shift
 	[ -x $T/vmshot ] || gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
-	if [ ! -x $T/wm/g4-wm ] || [ -n "${WM:-}" ]; then
-		rm -rf $T/wm && mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean >/dev/null 2>&1; make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
-	fi
+	build_wm $T/wm || exit 1
 	rm -rf $T/share/themes/G4 && cp -a $REPO/branding/desktop/theme $T/share/themes/G4
 	for a in "$@"; do
 		rm -rf $T/src/$a && mkdir -p $T/src/$a && cp -a $REPO/apps/$a/. $T/src/$a/ || continue
@@ -68,6 +67,7 @@ screen)
 	if [ ! -f $T/bus ] || ! dbus-send --session --dest=org.freedesktop.DBus --print-reply / org.freedesktop.DBus.GetId >/dev/null 2>&1; then
 		dbus-daemon --session --fork --print-address > $T/bus && export DBUS_SESSION_BUS_ADDRESS="$(cat $T/bus)"
 	fi
+	old_wm_out $T/wm
 	if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
 		setsid $T/wm/g4-wm > $T/wm$DPY.log 2>&1 < /dev/null &
 		sleep 1

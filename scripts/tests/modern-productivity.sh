@@ -15,6 +15,7 @@
 # Run in the VM: bin/forge run scripts/tests/modern-productivity.sh build notes
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/scripts/tests/wm-lib.sh"
 T=/tmp/g4pro
 B=$T/build
 BR=$HOME/work/buildroot-ppc
@@ -75,6 +76,7 @@ PY
 	# g4-wm's Light or Dark (g4-settingsd's root property in the session)
 	if [ "${MOD_DARK:-0}" = 1 ]; then xprop -root -f _G4_APPEARANCE 8u -set _G4_APPEARANCE "dark accent=#0a84ff"
 	else xprop -root -f _G4_APPEARANCE 8u -set _G4_APPEARANCE "light accent=#007aff"; fi
+	old_wm_out $T/wm
 	if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
 		setsid $T/wm/g4-wm > $T/wm.log 2>&1 < /dev/null &
 		sleep 1
@@ -96,9 +98,7 @@ build)
 		ln -sf $B/apps/$app/g4-$app $B/bin/g4-$app
 	done
 	[ -x $T/vmshot ] || gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
-	if [ ! -x $T/wm/g4-wm ] || [ -n "${MOD_WM:-}" ]; then
-		mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s clean && make -s CFLAGS="-O1" 2>&1 | grep -E 'warning|error' | head -5)
-	fi ;;
+	build_wm $T/wm || exit 1 ;;
 home)
 	pkill -f "$B/bin/g4-" 2>/dev/null; sleep .3
 	rm -rf $T/home && mkdir -p $T/home/Documents && gtk_settings
