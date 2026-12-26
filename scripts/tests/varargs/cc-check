@@ -1,0 +1,24 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Stands in for the C compiler (as cxx-check: for the C++ one) in a Makefile: it reads each source with the plugin and makes no code, only empty files where make waits for some.
+# What asks the compiler something (-E, -M, -print...) goes to the real one. /w/calls.json: the calls. /w/said: what the compiler says. /w/read, /w/failed: the sources.
+case $0 in *cxx-check) real=powerpc-unknown-linux-gnut64-g++ ;; *) real=powerpc-unknown-linux-gnut64-gcc ;; esac
+base=("$real" --sysroot=/sysroot -mcpu=7450 -maltivec -mabi=altivec -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64); o='' obj='' skip='' src=() args=()
+for a; do
+	if [ -n "$skip" ]; then [ "$skip" != -o ] || o=$a; skip=; continue; fi
+	case $a in
+	-E|-M|-MM|-print*|-dump*|--version|-v|--help*|-fsyntax-only|-) exec "${base[@]}" "$@" ;;
+	-o|-MF|-MT|-MQ) skip=$a ;;
+	-c) obj=1 ;;
+	-MD|-MMD|-MP|-Werror|*.o|*.a|*.so) ;;
+	*.c|*.cc|*.cpp|*.cxx|*.C) src+=("$a"); args+=("$a") ;;
+	*) args+=("$a") ;;
+	esac
+done
+if [ ${#src[@]} -gt 0 ]; then
+	"${base[@]}" "${args[@]}" -Wformat=2 -fsyntax-only -fplugin=/w/varargs.so -fplugin-arg-varargs-out=/w/calls.json >> /w/said 2>&1 || printf '%s\n' "${src[@]/#/$PWD/}" >> /w/failed
+	printf '%s\n' "${src[@]/#/$PWD/}" >> /w/read
+	[ -z "$obj" ] || [ -n "$o" ] || for s in "${src[@]}"; do s=${s##*/}; : > "${s%.*}.o"; done
+fi
+[ -z "$o" ] || { : > "$o"; chmod 755 "$o"; }
+exit 0

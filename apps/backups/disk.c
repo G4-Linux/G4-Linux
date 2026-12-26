@@ -22,7 +22,7 @@ static dev_t attached;
 static char attached_name[64];
 Disk disk_used;
 
-static char *slurp(const char *fmt, ...)
+__attribute__((format(printf, 1, 2))) static char *slurp(const char *fmt, ...)
 {
 	char path[PATH_MAX];
 	va_list ap;

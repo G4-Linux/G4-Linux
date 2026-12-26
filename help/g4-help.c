@@ -181,7 +181,7 @@ static gboolean on_dot_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
-static void markup(GtkWidget *label, const char *fmt, ...)
+G_GNUC_PRINTF(2, 3) static void markup(GtkWidget *label, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);

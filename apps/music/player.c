@@ -555,7 +555,10 @@ static void on_source_setup(GstElement *b, GstElement *src, gpointer u)
 	GObjectClass *k = G_OBJECT_GET_CLASS(src);
 	if (g_object_class_find_property(k, "user-agent"))
 		g_object_set(src, "user-agent", "G4LinuxMusic/1", NULL);
-	if (g_object_class_find_property(k, "timeout"))
+	/* (seconds, as HTTP takes them. RTSP's and UDP's own is a 64-bit number of something else: this one, on a G4,
+	 * would take the end mark for its other half) */
+	GParamSpec *wait = g_object_class_find_property(k, "timeout");
+	if (wait && wait->value_type == G_TYPE_UINT)
 		g_object_set(src, "timeout", 20, NULL);
 	if (g_object_class_find_property(k, "device") && player_track && g_str_has_prefix(player_track->path, "cdda:"))
 		g_object_set(src, "device", g_getenv("G4_MUSIC_CD") ? g_getenv("G4_MUSIC_CD") : "/dev/sr0", NULL);
