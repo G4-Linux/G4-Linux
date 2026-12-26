@@ -1534,7 +1534,7 @@ msgid "G4 Linux is tuned for each G4, model by model. A report about this Mac he
 msgstr ""
 
 #: setup/assistant.c:2096
-msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, the drivers in use, and their error messages."
+msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, its disks, the drivers in use, and their error messages."
 msgstr ""
 
 #: setup/assistant.c:2099
