@@ -302,6 +302,9 @@ Tools: overlay/.shchk/jsperf (not published).
              0247. No switch.
 0260         WebKit 1fe3c5000a84 (bug 328163): a film or sound from a blob: address no longer ends the page's process. A 64-bit
              property got a 32-bit number, and a 32-bit processor read on past the end of the list. No switch, as WebKit has it.
+0261         ours: a page that decodes sound itself (WebCodecs) no longer ends its process, and gets sound. The numbers that describe it to
+             GStreamer had another size than their type says, and a 32-bit processor read on from the wrong place. MP3 gets a decoder
+             that can read it. Goes together with 0263. No switch.
 
 Styles, tested
 --------------
