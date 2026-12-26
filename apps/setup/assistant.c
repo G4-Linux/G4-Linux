@@ -724,6 +724,19 @@ static void wifi_pw_update(void)
 	gtk_widget_set_sensitive(wifi_join, !joining);
 }
 
+/* Whether this Mac has anything for Wi-Fi at all: a card or an adapter that Linux has a driver for. */
+static gboolean wifi_card(void)
+{
+	g_autofree char *net = sui_sys("/sys/class/net");
+	g_autoptr(GDir) d = g_dir_open(net, 0, NULL);
+	for (const char *n; d && (n = g_dir_read_name(d));) {
+		g_autofree char *phy = g_build_filename(net, n, "phy80211", NULL);
+		if (g_file_test(phy, G_FILE_TEST_EXISTS))
+			return TRUE;
+	}
+	return FALSE;
+}
+
 /* At a first login iwd may still be on its way: its service begins once the desktop is there. So for half a minute,
  * and only with a card for it, "none found" would be too early. When it has started, it has 6 seconds to show one. */
 static gboolean wifi_may_come(void)
@@ -732,18 +745,12 @@ static gboolean wifi_may_come(void)
 	gint64 now = g_get_monotonic_time();
 	if (!since)
 		since = now;
-	g_autofree char *service = sui_sys("/run/openrc/started/iwd"), *net = sui_sys("/sys/class/net");
+	g_autofree char *service = sui_sys("/run/openrc/started/iwd");
 	if (!started && g_file_test(service, G_FILE_TEST_EXISTS))
 		started = now;
 	if (now - since > 30 * G_USEC_PER_SEC || (started && now - started > 6 * G_USEC_PER_SEC))
 		return FALSE;
-	g_autoptr(GDir) d = g_dir_open(net, 0, NULL);
-	for (const char *n; d && (n = g_dir_read_name(d));) {
-		g_autofree char *phy = g_build_filename(net, n, "phy80211", NULL);
-		if (g_file_test(phy, G_FILE_TEST_EXISTS))
-			return TRUE;
-	}
-	return FALSE;
+	return wifi_card();
 }
 
 static void wifi_fill(void)
@@ -1007,8 +1014,9 @@ static void wifi_shown(void)
 		wifi_timer = g_timeout_add_seconds(4, wifi_tick, NULL);
 }
 
-/* The second half shows Wi-Fi only when there's no connection yet. */
-static gboolean wifi_wanted(void) { return system_mode || !online(); }
+/* The second half shows Wi-Fi only when there's no connection yet, and something to join one with: without, the page could
+ * but say once more that no Wi-Fi was found. */
+static gboolean wifi_wanted(void) { return system_mode || (!online() && wifi_card()); }
 
 /* ===================================================================== */
 /* Bring your files from a backup (--system)                              */

@@ -40,7 +40,7 @@ settings_ini() { printf '[Settings]\ngtk-theme-name = G4\ngtk-icon-theme-name = 
 settings_ini
 
 pretend() {
-	rm -rf $R && mkdir -p $R/usr/share/g4linux/setup $R/usr/share/zoneinfo $R/proc/bus/input $R/etc/env.d \
+	rm -rf $R && mkdir -p $R/sys/class/net/wlan0/phy80211 $R/usr/share/g4linux/setup $R/usr/share/zoneinfo $R/proc/bus/input $R/etc/env.d \
 		$R/etc/g4linux $R/etc/runlevels/default
 	cp -a $REPO/branding/art/wallpapers/g4 $R/usr/share/g4linux/wallpapers
 	cp $REPO/branding/system/models.txt $REPO/branding/art/welcome-g4.png $R/usr/share/g4linux/
