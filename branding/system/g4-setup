@@ -559,11 +559,36 @@ modules_list() {
 	done
 }
 
+# An update that clears an older kernel of G4 Linux's away leaves two things of it behind: the folder with its modules
+# (Portage leaves /lib/modules alone), 19 MB, and its line in GRUB's menu, which would start nothing. The folder goes
+# where that kernel is gone from /boot and isn't the one that runs now; the menu is made again where it names one of
+# ours that isn't there. An owner's own kernels, by any other name, are left alone, and so is everything while /boot
+# holds none of ours (then it's elsewhere, or not mounted).
+old_kernels() {
+	local m v f=/boot/grub/grub.cfg ours='^[0-9.]+-g4linux(-smp)?(-r[0-9]+)?$'
+	compgen -G "$R/boot/vmlinux-*-g4linux*" > /dev/null || return 0
+	# (A kernel on trial is somewhere else in /boot, under its usual name.)
+	[ ! -e "$R/boot/g4-start-kit" ] && [ ! -e "$R/boot/g4-trial" ] || return 0
+	for m in "$R"/lib/modules/*-g4linux*; do
+		v="${m##*/}"
+		[[ "$v" =~ $ours ]] && [ -d "$m" ] && [ ! -L "$m" ] || continue
+		[ ! -e "$R/boot/vmlinux-$v" ] && [ "$v" != "$(uname -r)" ] || continue
+		rm -rf --one-file-system "$m"
+	done
+	[ -f "$R$f" ] || return 0
+	for v in $(sed -n 's|.*[[:blank:]]/boot/vmlinux-\([^[:blank:]]*\).*|\1|p' "$R$f" | sort -u); do
+		[[ "$v" =~ $ours ]] && [ ! -e "$R/boot/vmlinux-$v" ] || continue
+		in_root grub-mkconfig -o "$f" > /dev/null 2>&1 || say "(GRUB's menu could not be made again)"
+		return 0
+	done
+}
+
 update() {
 	echo "G4 Linux settings, after an update:"
 	settings
 	static_libraries
 	modules_list
+	old_kernels
 	say "done"
 }
 
