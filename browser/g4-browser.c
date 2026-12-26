@@ -23,6 +23,7 @@
 #include "reader.h"
 #include "g4pages.h"
 #include <glib/gstdio.h>
+#include <glib-unix.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -825,7 +826,7 @@ static void tab_title(WebKitWebView *v)
 
 static void on_view_changed(WebKitWebView *v, GParamSpec *pspec, Browser *b)
 {
-	if (tab_changed(v))
+	if (tab_changed(v, pspec ? g_param_spec_get_name(pspec) : NULL))
 		return;
 	/* The title comes after the page has loaded, as often as not. */
 	if (pspec && !strcmp(g_param_spec_get_name(pspec), "title")) {
@@ -856,6 +857,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		look_at(v, page);   /* (if it had all come before the signal was connected) */
 	if (ev == WEBKIT_LOAD_FINISHED)
 		remember(uri, webkit_web_view_get_title(v));
+	tab_loads(v, ev);
 	if (v == current_view(b))
 		update_chrome(b);
 }
@@ -870,6 +872,9 @@ static gboolean on_chrome_soon(gpointer b)
 static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b)
 {
 	(void)nb; (void)n;
+	WebKitWebView *before = current_view(b);
+	if (before && GTK_WIDGET(before) != page && !gtk_widget_in_destruction(GTK_WIDGET(before)))
+		tab_left(before);
 	tab_shown(WEBKIT_WEB_VIEW(page));
 	if (!b->chrome_soon)
 		b->chrome_soon = g_idle_add(on_chrome_soon, b);
@@ -940,6 +945,7 @@ static void notice(WebKitWebView *v, const char *uri, const char *title, const c
 		"<h1>%s</h1><p>%s</p>", title, colour, heading, text);
 	g_autofree char *link = g_markup_printf_escaped("<p><a href=\"%s\">Try again</a></p>", uri);
 	g_autofree char *html = g_strconcat(page, again ? link : "", NULL);
+	rest_of(v)->ours_next = TRUE;
 	webkit_web_view_load_alternate_html(v, html, uri, NULL);
 }
 
@@ -980,6 +986,8 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
 	(void)b;
+	if (why == WEBKIT_WEB_PROCESS_TERMINATED_BY_API && rest_of(v)->asleep)
+		return;
 	/* (the kernel ends the largest page when all the memory is used, and WebKit calls that a crash) */
 	gboolean memory = g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
@@ -995,6 +1003,8 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 static void on_download_finished(WebKitDownload *d, gpointer data)
 {
 	(void)data;
+	if (g_object_get_data(G_OBJECT(d), "from"))
+		rest_of(g_object_get_data(G_OBJECT(d), "from"))->downloads--;
 	if (g_object_get_data(G_OBJECT(d), "failed"))
 		return;   /* "finished" follows "failed" */
 	const char *dest = webkit_download_get_destination(d);
@@ -1041,6 +1051,11 @@ static gboolean on_decide_destination(WebKitDownload *d, const char *suggested, 
 static void on_download_started(WebKitWebContext *ctx, WebKitDownload *d, gpointer data)
 {
 	(void)ctx; (void)data;
+	WebKitWebView *from = webkit_download_get_web_view(d);
+	if (from) {
+		rest_of(from)->downloads++;
+		g_object_set_data_full(G_OBJECT(d), "from", g_object_ref(from), g_object_unref);
+	}
 	g_signal_connect(d, "decide-destination", G_CALLBACK(on_decide_destination), NULL);
 	g_signal_connect(d, "failed", G_CALLBACK(on_download_failed), NULL);
 	g_signal_connect(d, "finished", G_CALLBACK(on_download_finished), NULL);
@@ -1056,6 +1071,7 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec,
 		WebKitURIRequest *req = webkit_navigation_action_get_request(act);
 		gboolean post = !g_strcmp0(webkit_uri_request_get_http_method(req), "POST");
 		g_object_set_data_full(G_OBJECT(v), "posted", post ? g_strdup(webkit_uri_request_get_uri(req)) : NULL, g_free);
+		tab_sends_form(v, webkit_uri_request_get_uri(req), post);
 		if (webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
 		    (webkit_navigation_action_get_mouse_button(act) == 2 ||
 		     webkit_navigation_action_get_modifiers(act) & (GDK_CONTROL_MASK | GDK_SUPER_MASK | GDK_MOD4_MASK))) {
@@ -1084,6 +1100,7 @@ static void on_view_gone(gpointer data, GObject *gone)
 {
 	(void)data;
 	views = g_list_remove(views, gone);
+	tab_gone(gone);
 }
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus)
@@ -1103,6 +1120,8 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 	views = g_list_prepend(views, v);
 	g_object_weak_ref(G_OBJECT(v), on_view_gone, NULL);
 	g_object_set_data(G_OBJECT(v), "browser", b);
+	if (related)
+		rest_of(v)->shared = rest_of(related)->shared = TRUE;
 	set_blocking(v, TRUE);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -1287,6 +1306,31 @@ static gboolean jit_wanted(void)
 	return on;
 }
 
+static gboolean sleep_wanted(void)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *path = settings_path();
+	return !g_key_file_load_from_file(k, path, G_KEY_FILE_NONE, NULL) || !g_key_file_has_key(k, "tabs", "sleep", NULL) ||
+	       g_key_file_get_boolean(k, "tabs", "sleep", NULL);
+}
+
+static void setting(const char *group, const char *key, gboolean on)
+{
+	g_autoptr(GKeyFile) k = g_key_file_new();
+	g_autofree char *path = settings_path(), *dir = g_path_get_dirname(path);
+	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
+	g_key_file_set_boolean(k, group, key, on);
+	g_mkdir_with_parents(dir, 0700);
+	g_key_file_save_to_file(k, path, NULL);
+}
+
+static void on_sleep(GtkCheckMenuItem *item, Browser *b)
+{
+	(void)b;
+	tabs_may_sleep = gtk_check_menu_item_get_active(item);
+	setting("tabs", "sleep", tabs_may_sleep);
+}
+
 static void apply_jit(gboolean on)   /* for the web processes started from now on */
 {
 	if (on) g_unsetenv("JSC_useJIT");
@@ -1297,12 +1341,7 @@ static void on_jit(GtkCheckMenuItem *item, Browser *b)
 {
 	(void)b;
 	gboolean on = gtk_check_menu_item_get_active(item);
-	g_autoptr(GKeyFile) k = g_key_file_new();
-	g_autofree char *path = settings_path(), *dir = g_path_get_dirname(path);
-	g_key_file_load_from_file(k, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
-	g_key_file_set_boolean(k, "engine", "jit", on);
-	g_mkdir_with_parents(dir, 0700);
-	g_key_file_save_to_file(k, path, NULL);
+	setting("engine", "jit", on);
 	apply_jit(on);
 }
 
@@ -1495,6 +1534,11 @@ static GtkWidget *build_menu(Browser *b)
 	gtk_widget_set_sensitive(jit, !jit_forced_off);
 	g_signal_connect(jit, "toggled", G_CALLBACK(on_jit), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), jit);
+	GtkWidget *rest = gtk_check_menu_item_new_with_label("Unused tabs sleep when memory is short");
+	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(rest), tabs_may_sleep);
+	gtk_widget_set_tooltip_text(rest, "A tab you haven't looked at for a while gives its memory back, and loads again when you click it");
+	g_signal_connect(rest, "toggled", G_CALLBACK(on_sleep), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), rest);
 	GtkWidget *clear = gtk_menu_item_new_with_label("Clear history");
 	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
@@ -1891,6 +1935,8 @@ static void setup(GApplication *app, gpointer data)
 		g_warning("no sandbox here: pages run with the browser's own permissions");
 	}
 	g4_pages_go_first(context);
+	tabs_may_sleep = sleep_wanted();
+	tabs_start();
 	g_signal_connect(context, "download-started", G_CALLBACK(on_download_started), NULL);
 
 	g_autofree char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
