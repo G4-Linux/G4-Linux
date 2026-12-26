@@ -300,6 +300,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0254         ours: a nonce that the element ignores (an attribute twice in the tag, "<script" in a script's attribute) doesn't count for the
              early request either. Files that the page's Content-Security-Policy doesn't allow were asked for, though never run. Needs
              0247. No switch.
+0260         WebKit 1fe3c5000a84 (bug 328163): a film or sound from a blob: address no longer ends the page's process. A 64-bit
+             property got a 32-bit number, and a 32-bit processor read on past the end of the list. No switch, as WebKit has it.
 
 Styles, tested
 --------------
