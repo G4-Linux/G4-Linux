@@ -2117,7 +2117,9 @@ static void open_uris(GApplication *app, GFile **files, int n, const char *hint,
 	Browser *b = w ? g_object_get_data(G_OBJECT(w), "browser") : new_window(GTK_APPLICATION(app));
 	for (int i = 0; i < n; i++) {
 		g_autofree char *uri = g_file_get_uri(files[i]);
-		new_tab(b, uri, NULL, i == 0);
+		WebKitWebView *v = new_tab(b, uri, NULL, i == 0);
+		if (!i)      /* its page has the keyboard: without this a new window gives it to the toolbar */
+			gtk_widget_grab_focus(GTK_WIDGET(v));
 	}
 	gtk_window_present(GTK_WINDOW(b->window));
 }
