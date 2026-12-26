@@ -298,9 +298,9 @@
    {
     "of": [
      "Starting the Mac",
-     "Until the desktop's program begins"
+     "Until the desktop is drawn"
     ],
-    "text": "From the kernel's first moment until the desktop begins. In {from} it was {before}.^1"
+    "text": "From the kernel's first moment until the desktop is drawn, with one processor. In {from} it was {before}.^1"
    },
    {
     "of": [
@@ -320,9 +320,9 @@
    {
     "of": [
      "Notes",
-     "A letter in a note of 200 lines, processor time"
+     "Start with 600 notes, until its first picture"
     ],
-    "text": "Of the processor for a letter typed in a long note. In {from} it was {before}.^4"
+    "text": "To open Notes with 600 notes in it. In {from} it took {before}.^4"
    }
   ],
   "graphs": [
@@ -335,17 +335,17 @@
     "Newspaper's front page, 102 dots a step"
    ]
   ],
-  "line": "Not everything got faster: a long article without its scripts counts as loaded later, though it's on the screen sooner. What got slower has its graph too.",
+  "line": "Not everything got faster: right after Notes opens, the way to the very end of 600 notes takes longer. What got slower has its graph too.",
   "link": [
    "Every graph, app by app",
    "/speed"
   ],
   "voice": "The fastest code is the code that was never needed.",
   "notes": [
-   "Without the firmware and the start menu, from an SSD. One start before, two after.",
+   "Without the firmware and the start menu, from an SSD, with no disc in the drive. Two starts each.",
    "Measured on a 12-inch PowerBook G4 (1 GHz, 1.25 GB, GeForce FX Go5200, an SSD) on 25 and 26 December 2026. The pages are saved copies that the PowerBook sends to itself, so the Internet's own pace isn't in it.",
    "What the page's own process takes in 20 seconds, with nobody touching anything.",
-   "A note of 200 lines, 5 letters a second; what all programs together take for one."
+   "Made-up notes. Notes had run before: the first start after switching on takes longer."
   ]
  },
  "quicker": {

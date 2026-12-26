@@ -23,6 +23,78 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 12
+
+- Faster: **Login:** The desktop comes first and everything that can wait after it: the menu bar and the Dock are there after 0.87 seconds, not 1.75.
+- Faster: **Menu bar:** The Programs menu is filled when you open it, not while the desktop starts.
+- Faster: **Dock:** Each icon is made once, straight from its own picture, not from one that was already made smaller.
+- Faster: **Dock:** The glass behind it is blurred by AltiVec, straight from the wallpaper: 0.022 seconds each time, not 0.171.
+- Faster: **Notes:** With 600 notes, the window is there after 1.2 seconds, not 5.3, and a search is done after 1, not 2.6.
+- Faster: **Contacts:** With 700 people, the window is there after 1.1 seconds, not 3.3.
+- Faster: **Notes, Contacts:** Scrolling a long list passes over the rows that aren't in sight: 100 pictures in 1.75 seconds, not 2.23, in Notes.
+- Faster: **Notes:** A letter typed in the middle of a 400-character paragraph is on the screen after 0.022 seconds, not 0.050.
+- Faster: **Programs:** A theme's rules come ready-made instead of being read anew: every program's first picture comes about 0.05 seconds sooner.
+- Faster: **Programs:** What's in the rows of a list shares its looks, as the rows themselves do.
+- Faster: **Programs:** Of a set of icons, only the folders that are really there are looked through.
+- Faster: **Programs:** A window's icon in all its sizes is made after the window's first picture, not before it.
+- Faster: **Programs:** A text field that hides nothing no longer tries out four kinds of dot for passwords.
+- Faster: **Programs:** A font is found with less work.
+- Faster: **Programs:** The average width of a font's letters is measured only when somebody asks for it.
+- Faster: **Programs:** A PNG picture is recognised by its first bytes, without a list of all kinds of files.
+- Faster: **Programs:** Seven libraries that most of them use no longer look up their own functions by name.
+- Faster: **Secure connections:** Checking a website's signature of the usual kind takes 6.6 thousandths of a second, not 7.4, a stronger one 15.0, not 17.1.
+- Faster: **Pictures:** Those that are made smaller in the best quality go through AltiVec, too, and take less than half the time.
+- Faster: **Screen:** Without a driver for the graphics chip, as with a Rage 128, what changes in a window reaches the screen up to 1.6 times as fast.
+- Faster: **Browser:** Tabs behind load one after another: with eight pages opened at once, a program opens after 1.2 seconds meanwhile, not 6.6.
+- Faster: **Browser, Mail:** They no longer set up OpenGL, which their pages never use. *Seen in an emulated Mac.*
+- Faster: **Browser:** A news page shows its first text and pictures after 4.6 seconds, not 5.5, and is complete after 5.6, not 6.6. Many of the steps below add up to that.
+- Faster: **Browser, Mail:** Of the 70 to 100 libraries they need, those with the most names are looked through first: the Browser and each page's process start 0.035 seconds sooner.
+- Faster: **Browser:** A page's text, scripts and values are read many characters at a time.
+- Faster: **Browser:** Fewer style rules are tried for every element of a page.
+- Faster: **Browser:** A web font that arrives restyles only the text it's for, not the whole page.
+- Faster: **Browser:** The same question about a font is asked once, not again for each language on the page.
+- Faster: **Browser:** Letters that stand alone skip the search for combined ones.
+- Faster: **Browser:** Words with letter or word spacing are measured once, not each time anew.
+- Faster: **Browser:** Pictures with the same colour profile share one conversion, and those that are sRGB already aren't converted.
+- Faster: **Browser:** Where a page offers a picture in several forms, the Browser passes over AVIF, which takes a G4 about 13 times a JPEG's work.
+- Faster: **Browser:** The list that blocks ads and trackers looks at an address in 0.05 thousandths of a second, not 0.22.
+- Faster: **Browser:** A page no longer has a helper of its own to speak with the desktop. Remote controls for players no longer see a film in a page.
+- Faster: **JavaScript:** The interpreter does more by itself: 33 test programs take 11 % less time in all, and four of them 1 to 2 % longer.
+- Faster: **JavaScript:** With one processor, clearing out 133 MB of objects takes 1.2 seconds, not 2.1.
+- Faster: **Programs:** The first number written in somebody's language takes 0.025 seconds, not 0.105.
+- Faster: **Browser:** Typing repaints a line from the changed word on, not the whole line. *Seen in an emulated Mac.*
+- Faster: **Kernel:** With one processor, the desktop is there 27.9 seconds after the kernel begins, not 32.6. With a disc in the drive, it's 28.1, not 33.5.
+- Faster: **Kernel:** A page of memory that two programs shared, and one now changes, is copied in 14.2 millionths of a second, not 15.7, on the later G4s: 7447, 7448, 7457 and later 7455.
+- Faster: **Energy Saver:** With "Automatic", full speed also comes at once for work that begins without a key or a click, such as a page that goes on loading.
+- New: **Software Update:** It has its own line in the G4 menu, with the number of updates that are waiting.
+- New: **Browser:** When memory gets short, tabs that nobody has looked at for a while go to sleep, and load again when they're clicked. *Seen in an emulated Mac.*
+- New: **Screen:** On battery, its light goes down to about a quarter after two minutes at rest, and comes back at the first touch. Not during a film with sound.
+- New: **Kernel:** A Mac with one processor can start from a FireWire disk. An owner's Power Mac G4 does, with a trial kernel.
+- New: **Kernel:** At the start, it waits for a disk that takes long to answer. *Seen in an emulated Mac.*
+- Fixed: **Browser:** Websites that leave out one of their certificates open, such as Macintosh Garden.
+- Fixed: **Browser:** Words beside Chinese or Japanese characters, and text without kerning, have their own width. *Seen in an emulated Mac.*
+- Fixed: **Browser:** When a script replaces a page's style, the page hears of it once, when the new one is there. *Seen in an emulated Mac.*
+- Fixed: **Browser:** A page's own Print button uses the same settings as the menu's Print, and a PDF gets the page's name. *Seen in an emulated Mac.*
+- Fixed: **Browser:** After a link from Mail or a page from Files, the space bar and Page Down scroll the page at once, without a click on it first.
+- Fixed: **Browser, Videos:** The screen stays on during a film with sound, however it's drawn, and goes to sleep as usual once it's paused.
+- Fixed: **Screen:** On a Power Mac G4 or Cube with a Rage 128 and a monitor on VGA, the desktop comes up in the size the monitor asks for.
+- Fixed: **Screen:** On PowerBooks with a light sensor, it no longer goes dark for a moment as the Mac starts. *Seen in an emulated Mac.*
+- Fixed: **Screen:** A brightness key that wakes the screen no longer leaves it nearly dark. *Seen in an emulated Mac.*
+- Fixed: **Login:** After an automatic login, the start picture stays until the desktop is there, without a blue screen in between. *Seen in an emulated Mac.*
+- Fixed: **Login:** Files, Calendar, Today, the sticky notes and the lock screen show their text as full as every other program.
+- Fixed: **Programs:** Labels and fields in Hindi, and in other scripts whose letters come from a second font, are no longer too narrow.
+- Fixed: **Terminal:** After text has come in a tab behind, the scroll bar stands in the right place when you go to that tab.
+- Fixed: **Window switcher:** A program that gives its own icon a moment late, or a better one later, is shown with it.
+- Fixed: **Disks:** A drive that needs up to 35 seconds to answer after a start or sleep gets them. No Mac with such a drive has tried it yet.
+- Fixed: **Trackpad:** On the PowerBooks and iBooks of 2005, a sensor that has drifted is no longer taken for a finger. None has tried it yet.
+- Safer: **Browser:** A page that fills all the memory until nothing answers is ended, with a word in its place, before the whole Mac stands still. *Seen in an emulated Mac.*
+- Safer: **Lock screen:** Before the Mac sleeps, it makes sure that everybody who's logged in has their lock screen in front. *Seen in an emulated Mac.*
+- Safer: **Lock screen:** While the Mac is locked, no window behind it gets the keyboard, not even if the lock screen's program had to start again.
+
+**What it costs:** right after Notes or Contacts opens with hundreds of entries, the way to the very end of the list takes longer, 8.9 seconds instead of 5.2 with 600 notes, until all rows are there.
+
+**A Mac with two processors** keeps its kernel for now: the new one hasn't been tried on one yet. If you have such a Mac and would like to, tell us in Help Improve G4 Linux.
+
 ## Update 11
 
 - Fixed: **Screen:** On aluminium PowerBooks with a 15- or 17-inch screen, the light sensor no longer makes the screen so dark that it looks black after logging in.

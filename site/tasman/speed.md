@@ -17,7 +17,8 @@ says how a row is written.
 
 How long things take on a G4, from G4 Linux 27 to today's {last}, with every graph's figures under it: {values} of them, in {graphs} graphs.
 
-= Starting the Mac | Until the desktop's program begins | from the kernel's first moment until the desktop begins
+= Starting the Mac | Until the desktop is drawn | from the kernel's first moment until the desktop is drawn, with one processor
+= Notes | Start with 600 notes, until its first picture | to open Notes with 600 notes in it
 = Browser | A newspaper's front page, until its contents are on the screen | until a newspaper's front page is on the screen
 = Scrolling in the Browser | Newspaper's front page, 102 dots a step | for a step down that front page
 = Browser | To-do list: opened, filled, ticked, half cleared | for a to-do list on the web: opened, filled, ticked and half cleared
@@ -43,7 +44,9 @@ Pages are saved copies that this Mac sends to itself, so the Internet's own pace
 
 Since update 10, a page is drawn while the rest of it is still arriving. A newspaper's front page, which update 9 had made slower to appear, is on the screen in about half the time.
 
-This got slower. A long article without its scripts counts as loaded after 4.2 seconds instead of 2.8, though it's on the screen 0.8 seconds sooner, and a short page after 0.53 instead of 0.44, though it's on the screen as soon as before. A page with a film shows its contents after 1 second instead of 1.9, but its last part after 3.5 instead of 3.4. And since update 6 a script that one site has used no longer starts quickly on another: that could tell the second site where you'd been.
+With update 12, a news page shows its first text and pictures after 4.6 seconds instead of 5.5, and has loaded after 5.6 instead of 6.6. These are other pages than those above, so they have graphs of their own.
+
+This got slower with update 10. A long article without its scripts counts as loaded after 4.2 seconds instead of 2.8, though it's on the screen 0.8 seconds sooner, and a short page after 0.53 instead of 0.44, though it's on the screen as soon as before. A page with a film shows its contents after 1 second instead of 1.9, but its last part after 3.5 instead of 3.4. And since update 6 a script that one site has used no longer starts quickly on another: that could tell the second site where you'd been.
 
 ### Scrolling in the Browser
 
@@ -59,7 +62,9 @@ This got slower with update 10: without the page's scripts, a letter in such an 
 
 ### JavaScript
 
-The engine by itself. A page also has to be fetched, laid out and drawn. These tests haven't been run with an update yet.
+The engine by itself. A page also has to be fetched, laid out and drawn.
+
+With update 12, 33 test programs take 11 % less time in all, the best of them about half. Four take 1 to 2 % longer.
 
 ## apps | Apps
 
@@ -80,7 +85,9 @@ The engine by itself. A page also has to be fetched, laid out and drawn. These t
 ### Reminders
 ### Notes
 
-Since update 9, only the line that you type in is drawn again.
+Since update 9, only the line that you type in is drawn again. Since update 12, a list of hundreds of notes makes its rows as they come into sight.
+
+This got slower with update 12: right after opening, the way to the very end of a list of 600 notes takes 8.9 seconds instead of 5.2, until all its rows are there. It's the same with a long list in Contacts.
 
 ### Stickies
 ### Voice Memos
@@ -149,7 +156,7 @@ What the processor draws by itself, before it reaches the screen.
 
 ### Starting the Mac
 
-With an SSD, counted from when the kernel begins. Since update 10, the start no longer waits for random numbers that were on the disk all along, and the login screen and the desktop come before the services they don't need. So Wi-Fi begins about 6 seconds later than before, and printing about 5. One start before and two after.
+With an SSD, counted from when the kernel begins. Since update 10, the start no longer waits for random numbers that were on the disk all along, and the login screen and the desktop come before the services they don't need. So Wi-Fi begins about 6 seconds later than before, and printing about 5. One start before and two after. Since update 12, a new kernel starts sooner on a G4 with one processor: two starts with each, without a disc in the drive.
 
 ### Disk
 
