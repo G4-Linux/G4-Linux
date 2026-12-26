@@ -302,6 +302,9 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 	GtkSettings *s = gtk_settings_get_default();
 	if (!s)
 		return;
+	/* Words that can be copied (Software Update's release, Get Info) aren't all selected, in blue, as soon as a window
+	 * opens or Tab comes by. */
+	g_object_set(s, "gtk-label-select-on-focus", FALSE, NULL);
 	g_object_get(s, "gtk-color-scheme", &at_start, NULL);
 	if (g_getenv("G4_APPEARANCE_DEBUG"))
 		g_printerr("libg4-appearance: loaded, scheme at start %s\n", at_start && *at_start ? "set" : "none");

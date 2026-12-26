@@ -31,6 +31,7 @@ for m in super ctrl; do
 		c clip none; c set $f words; c focus $f; key $m+a $m+c; is "$f: $m-A, $m-C copies" $f "words|words|0"
 		key $m+x; is "$f: $m-X cuts" $f "|words|0"; key $m+v $m+v; is "$f: $m-V, twice" $f "wordswords|words|0"
 	done
+	c clip none; c focus entry; c focus label; key $m+c; is "label: the keyboard comes to it, and nothing is selected" label "a label's words|none|0"
 	c clip none; c focus label; key $m+a $m+c; is "label: $m-A, $m-C copies" label "a label's words|a label's words|0"
 	c clip none; c set password secret; c focus password; key $m+a $m+c; is "password: $m-C copies nothing" password "secret|none|0"
 	key $m+x; is "password: $m-X cuts nothing" password "secret|none|0"; c clip pasted; key $m+a $m+v; is "password: $m-V pastes" password "pasted|pasted|0"
