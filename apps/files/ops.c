@@ -3298,7 +3298,18 @@ static void rename_done(GObject *src, GAsyncResult *res, gpointer p)
 	g_application_release(G_APPLICATION(app));
 }
 
-void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
+/* Asked for with a name typed: an extension is kept when hidden, or a change of it asked about (Preferences). */
+void ops_rename(GtkWindow *parent, GFile *file, const char *typed)
+{
+	gboolean name = typed && *typed && !strchr(typed, '/') && strcmp(typed, ".") && strcmp(typed, "..");
+	char *final = name ? prefs_rename_name(parent, file, typed) : g_strdup(typed);
+	if (final)
+		ops_rename_to(parent, file, final);
+	g_free(final);
+}
+
+/* The same without a question: NEW_NAME is the name it's to have. */
+void ops_rename_to(GtkWindow *parent, GFile *file, const char *new_name)
 {
 	if (!new_name || !*new_name || !strcmp(new_name, ".") || !strcmp(new_name, ".."))
 		return;
@@ -3306,23 +3317,14 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 		show_error(parent, _("Names can’t contain “/”."), _("Please choose a different name."));
 		return;
 	}
-	/* An extension kept when hidden, or a change of extension asked about (Preferences). */
-	char *final = prefs_rename_name(parent, file, new_name);
-	if (!final)
-		return;
 	char *base = g_file_get_basename(file);
-	gboolean same = !g_strcmp0(base, final);
+	gboolean same = !g_strcmp0(base, new_name);
 	g_free(base);
-	if (same) {
-		g_free(final);
+	if (same)
 		return;
-	}
-	new_name = final;
 	GFile *dir = g_file_get_parent(file);
-	if (!dir) {
-		g_free(final);
+	if (!dir)
 		return;
-	}
 	GFile *target = g_file_get_child_for_display_name(dir, new_name, NULL);
 	if (target && !g_file_equal(target, file) && g_file_query_exists(target, NULL)) {
 		char *msg = g_strdup_printf(_("The name “%s” is already taken."), new_name);
@@ -3330,7 +3332,6 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 		g_free(msg);
 		g_object_unref(target);
 		g_object_unref(dir);
-		g_free(final);
 		return;
 	}
 	g_clear_object(&target);
@@ -3342,7 +3343,6 @@ void ops_rename(GtkWindow *parent, GFile *file, const char *new_name)
 	/* GIO refuses when the name is taken by then; it never replaces. */
 	g_application_hold(G_APPLICATION(app));
 	g_file_set_display_name_async(file, new_name, G_PRIORITY_DEFAULT, NULL, rename_done, c);
-	g_free(final);
 }
 
 void ops_new_folder(Win *w)

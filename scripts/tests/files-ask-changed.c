@@ -241,6 +241,7 @@ static void go(void)
 	CASE("A name on the Desktop, with another extension") {
 		rename_on_desktop("plan.txt", "plan.log");
 		is_asked("Are you sure you want to change the extension from “.txt” to “.log”?");
+		check(questions == 1, "it's to be asked", questions > 1 ? "once, not again" : "once");
 		folder_has("Desktop", "chart.txt (chart), list.txt (list), plan.log (plan)");
 	}
 	CASE("A name on the Desktop, and a file comes there while it asks") {
