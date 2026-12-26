@@ -144,9 +144,13 @@ static void settings_show(void)
 		state = g_strdup("Not yet available while this Mac uses both processors.");
 	else if (m != COMPILER_OFF && (stays || compiler.rests))
 		state = g_strdup_printf("%s. %s", CRASH_WORDS, compiler_told(stays));
+	if (m == COMPILER_ALWAYS)     /* (written into the file by hand: compiler.h says why there's no choice for it) */
+		m = COMPILER_AUTO;
 	prefs.showing = TRUE;
 	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(prefs.mode[m]), TRUE);
 	for (int i = 0; i < 3; i++) {
+		if (!prefs.mode[i])
+			continue;
 		gboolean can = jit && (!two || i == COMPILER_OFF);
 		gtk_widget_set_sensitive(prefs.mode[i], can);
 		gtk_widget_set_sensitive(prefs.mode_note[i], can);
@@ -285,7 +289,6 @@ static void open_settings(Browser *b)
 
 	struct { CompilerMode mode; const char *name, *note; } modes[] = {
 		{COMPILER_AUTO, "Automatic", "What a page uses a lot is turned into fast code, if there's memory."},
-		{COMPILER_ALWAYS, "Always", "Nearly everything is. The first visit to a page can take longer."},
 		{COMPILER_OFF, "Off", "Nothing is turned into fast code."},
 	};
 	GtkWidget *l = gtk_label_new("JavaScript compiler:");
@@ -349,7 +352,8 @@ static void open_settings(Browser *b)
 	gtk_grid_attach(GTK_GRID(g), l, 0, row++, 3, 1);
 
 	for (int i = 0; i < 3; i++)
-		g_signal_connect(prefs.mode[i], "clicked", G_CALLBACK(on_compiler), GINT_TO_POINTER(i));
+		if (prefs.mode[i])
+			g_signal_connect(prefs.mode[i], "clicked", G_CALLBACK(on_compiler), GINT_TO_POINTER(i));
 	g_signal_connect(prefs.automatic, "toggled", G_CALLBACK(on_automatic), NULL);
 	g_signal_connect(prefs.space, "value-changed", G_CALLBACK(on_space), NULL);
 	gtk_widget_show_all(g);

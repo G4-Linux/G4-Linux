@@ -14,7 +14,7 @@ if not SIZE:
     sys.exit(max(done))
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); T = tempfile.mkdtemp(prefix="settings-", dir=os.environ.get("TMPDIR", "/var/tmp")); bad = looked = 0; browser = wm = None
 H = T + "/home"; INI = H + "/.config/g4-browser/settings.ini"; STORE = H + "/.cache/g4-browser/scripts"; ANSWER = T + "/controls"; SHARE = os.path.expanduser("~/work/buildroot-ppc/usr/share")
-STEPS = [0, 64, 128, 256, 512, 1024, 2048, 4096]; WORD = {"Automatic": "auto", "Always": "always", "Off": "off"}
+STEPS = [0, 64, 128, 256, 512, 1024, 2048, 4096]; WORD = {"Automatic": "auto", "Off": "off"}
 
 SPY = r"""#define main browser_main
 #include "g4-browser.c"
@@ -153,16 +153,16 @@ try:
         os.makedirs(PICTURES, exist_ok=True)
         for dark in (False, True):
             look(dark)
-            for name, ini, processors in (("automatic", "[engine]\ncompiler=auto\n", 1), ("4gb", "[engine]\ncompiler=always\nscripts-mb=4096\n", 1), ("two-processors", "", 2)):
+            for name, ini, processors in (("automatic", "[engine]\ncompiler=auto\n", 1), ("4gb", "[engine]\ncompiler=off\nscripts-mb=4096\n", 1), ("two-processors", "", 2)):
                 store(37); start(ini, processors); settings(); time.sleep(1.5); x("mousemove", 5, 5); time.sleep(.5); f = f"{PICTURES}/{SIZE}-{'dark' if dark else 'light'}-{name}.png"; subprocess.run(["import", "-window", "root", f]); print(f, flush=True); end()
         raise SystemExit
 
-    default = {"OFF": "Off", "AUTO": "Automatic", "ALWAYS": "Always"}[re.search(r"#define COMPILER_DEFAULT COMPILER_(\w+)", open(ROOT + "/browser/compiler.h").read())[1]]; wants = {"auto": "true 4", "always": "true 0", "off": "off"}
+    default = {"OFF": "Off", "AUTO": "Automatic"}[re.search(r"#define COMPILER_DEFAULT COMPILER_(\w+)", open(ROOT + "/browser/compiler.h").read())[1]]; wants = {"auto": "true 4", "always": "true 0", "off": "off"}
     print("-- the keyboard alone, nothing chosen yet", flush=True); store(3); start()
     ok(settings(), "Ctrl+comma opens it"); time.sleep(1); w = words(); ok(chosen() == default, f"the compiler is what nothing chosen means: {chosen()}"); auto_mb = int(amount().split()[0]); ok(one("GtkCheckButton")["value"] == 1 and 64 <= auto_mb <= 256, f"the space is automatic: {amount()}")
     m = re.search(r"3 MB in use, ([\d.]+) (GB|MB) free on the disk", w); free = float(m[1]) * (1024 if m[2] == "GB" else 1) if m else 0; ok(abs(free - free_mb()) < 120, f"in use and free: {m and m[0]}"); ok(not os.path.exists(INI), "opening it wrote nothing"); print("      " + w)
     ok(next(c for c in controls()[1] if c["focus"])["text"] == chosen(), "the keyboard is on the choice")
-    for k in {"Off": "Up Up Down Down", "Automatic": "Down Down Up Up", "Always": "Up Down Down Up"}[default].split():      # (each of the three, whatever the default is)
+    for k in {"Off": "Up Down Up Down", "Automatic": "Down Up Down Up"}[default].split():      # (both, whatever the default is)
         was = chosen(); key(k); now = chosen(); ok(now != was and setting("compiler") == WORD[now], f"{k}: {was} -> {now}, compiler={setting('compiler')}"); p = new_page(); ok(p["compiler"] == wants[WORD[now]], f"a page opened now has: {p['compiler']}")
     ok(setting("scripts-mb") is None, "the space is still untouched"); key("Tab"); ok(one("GtkCheckButton")["focus"], "Tab goes on to Automatic")
     key("space"); near = min(STEPS, key=lambda s: abs(s - auto_mb)); ok(setting("scripts-mb") == str(near) and not one("GtkCheckButton")["value"], f"switched off: the step nearest to {auto_mb} MB, scripts-mb={setting('scripts-mb')}")
@@ -176,30 +176,31 @@ try:
     ok(settings() and WORD[chosen()] == setting("compiler"), "opened again it shows what's in the file"); n = len(pages()); key("ctrl+w"); ok(until(lambda: not is_open(), 5) and len(pages()) == n, "Ctrl+W closes it, not a tab"); end()
 
     print("-- the mouse", flush=True); start("[engine]\n# mine\njit=true\n"); click(max((c for c in controls()[1] if c["kind"] == "GtkMenuButton"), key=lambda c: c["x"])); time.sleep(.6); click(one("GtkMenuItem", "Settings…")); ok(until(is_open, 5), "Settings… in the menu opens it"); time.sleep(.8)
-    for n in ("Automatic", "Always", "Off", "Automatic"): click(one("GtkRadioButton", n), 40); ok(setting("compiler") == WORD[n] and chosen() == n, f"{n}: compiler={setting('compiler')}")
+    for n in ("Automatic", "Off", "Automatic"): click(one("GtkRadioButton", n), 40); ok(setting("compiler") == WORD[n] and chosen() == n, f"{n}: compiler={setting('compiler')}")
     click(one("GtkCheckButton"), 40); ok(setting("scripts-mb") is not None, f"Automatic off: scripts-mb={setting('scripts-mb')}"); s = one("GtkScale"); at = int(s["value"]); px = lambda i: round(s["x"] + 9 + (s["w"] - 18) / 7 * i); y = s["y"] + s["h"] // 2
     x("mousemove", px(at), y); x("mousedown", 1); [(x("mousemove", px(at) + round((px(6) - px(at)) * i / 8), y), time.sleep(.05)) for i in range(1, 9)]; time.sleep(.2); x("mouseup", 1); time.sleep(1); ok(setting("scripts-mb") == "2048", f"the slider drawn to 2 GB: scripts-mb={setting('scripts-mb')}")
     click(one("GtkCheckButton"), 40); ok(setting("scripts-mb") is None, "Automatic again")
-    s = one("GtkScale"); r = one("GtkRadioButton", "Always"); x("mousemove", px(1), y, "click", 1, "mousemove", r["x"] + 40, r["y"] + r["h"] // 2, "click", 1); time.sleep(1.2); ok(setting("scripts-mb") not in (None, "256") and setting("compiler") == "always", f"the slider, and something else at once: scripts-mb={setting('scripts-mb')}, compiler={setting('compiler')}")
+    s = one("GtkScale"); r = one("GtkRadioButton", "Off"); x("mousemove", px(1), y, "click", 1, "mousemove", r["x"] + 40, r["y"] + r["h"] // 2, "click", 1); time.sleep(1.2); ok(setting("scripts-mb") not in (None, "256") and setting("compiler") == "off", f"the slider, and something else at once: scripts-mb={setting('scripts-mb')}, compiler={setting('compiler')}")
     ok("# mine" in open(INI).read() and setting("jit") == "true", "what else was in the file is still there"); n = pages(); key("Escape"); key("F5"); time.sleep(3); ok(pages() == n, "a page that's open keeps its process, and what it had, when it's loaded again"); end()
 
     print("-- a page that's open, and what's opened from it after another choice", flush=True); server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Links); server.daemon_threads = True; threading.Thread(target=server.serve_forever, daemon=True).start()
     for what, row, press, new in (("a link in the same tab, the same site", 0, (), False), ("a link in the same tab, another site", 1, (), False), ("the same with Ctrl held: a new tab", 1, ("ctrl",), True), ("a middle click: a new tab", 0, (2,), True), ("a link that opens a tab itself", 2, (), None)):
         start("[engine]\ncompiler=off\n"); subprocess.run([T + "/g4-browser", f"http://localhost:{server.server_port}/start"], env=env, timeout=60, capture_output=True); until(lambda: "start" in Links.asked); time.sleep(4)
-        settings(); click(one("GtkRadioButton", "Always"), 40); key("Escape"); time.sleep(.5); Links.asked.clear(); v = one("WebKitWebView"); was = worked(); x("mousemove", v["x"] + 60, v["y"] + 50 * row + 25); time.sleep(.2)
+        settings(); click(one("GtkRadioButton", "Automatic"), 40); key("Escape"); time.sleep(.5); Links.asked.clear(); v = one("WebKitWebView"); was = worked(); x("mousemove", v["x"] + 60, v["y"] + 50 * row + 25); time.sleep(.2)
         if press == ("ctrl",): x("keydown", "ctrl", "click", 1, "keyup", "ctrl")
         else: x("click", *(press or (1,)))
         until(lambda: Links.asked, 15); time.sleep(6); now = worked(); did = {p: now[p] - was.get(p, 0) for p in now}; p = max(did, key=did.get); got = f"{what}: {'a new process' if p not in was else 'the process there was'}, {has(p)}"
         if new is None: print("      " + got, flush=True)      # (the window says "may": the engine decides)
-        else: ok(Links.asked[:1] == [("same", "other")[row]] and (p not in was, has(p)) == (new, "true 0" if new else "off"), got)
+        else: ok(Links.asked[:1] == [("same", "other")[row]] and (p not in was, has(p)) == (new, "true 4" if new else "off"), got)
         end()
 
-    print("-- the menu's JIT off", flush=True); start("[engine]\njit=false\ncompiler=always\n"); settings(); ok("Fast JavaScript engine (JIT): Off" in words() and not any(c["can"] for c in controls()[1] if c["kind"] == "GtkRadioButton"), "it says so, and the compiler is grey"); end()
-    print("-- two processors", flush=True); start("[engine]\ncompiler=always\n", 2); settings(); r = {c["text"]: c for c in controls()[1] if c["kind"] == "GtkRadioButton"}; ok("uses both processors" in words() and not r["Automatic"]["can"] and not r["Always"]["can"] and chosen() == "Off", "it says so, Automatic and Always are grey, Off is shown")
-    click(r["Off"], 40); ok(setting("compiler") == "always", "the choice in the file stays, though Off is clicked"); p = new_page(); ok(p["compiler"] == "off", "a page has: " + p["compiler"]); end()
-    print("-- a crash with the compiler on, and a second one", flush=True); start("[engine]\ncompiler=always\n"); settings(); ok("stopped working" not in words(), "nothing said before"); os.kill(pages()[-1], signal.SIGABRT); ok(until(lambda: "until you open the Browser again" in words(), 30), "the open window says that it's off until the Browser is opened again"); print("      " + words()); ok(chosen() == "Always", "the choice stays"); end()
+    print("-- \"always\", written into the file by hand", flush=True); start("[engine]\ncompiler=always\n"); settings(); ok(chosen() == "Automatic" and not any(c["text"] == "Always" for c in controls()[1]), "the window shows Automatic and doesn't offer Always"); ok(setting("compiler") == "always", "opening it wrote nothing"); key("Escape"); p = new_page(); ok(p["compiler"] == "true 0", f"a page has: {p['compiler']}"); end()
+    print("-- the menu's JIT off", flush=True); start("[engine]\njit=false\ncompiler=auto\n"); settings(); ok("Fast JavaScript engine (JIT): Off" in words() and not any(c["can"] for c in controls()[1] if c["kind"] == "GtkRadioButton"), "it says so, and the compiler is grey"); end()
+    print("-- two processors", flush=True); start("[engine]\ncompiler=auto\n", 2); settings(); r = {c["text"]: c for c in controls()[1] if c["kind"] == "GtkRadioButton"}; ok("uses both processors" in words() and not r["Automatic"]["can"] and chosen() == "Off", "it says so, Automatic is grey, Off is shown")
+    click(r["Off"], 40); ok(setting("compiler") == "auto", "the choice in the file stays, though Off is clicked"); p = new_page(); ok(p["compiler"] == "off", "a page has: " + p["compiler"]); end()
+    print("-- a crash with the compiler on, and a second one", flush=True); start("[engine]\ncompiler=auto\n"); settings(); ok("stopped working" not in words(), "nothing said before"); os.kill(pages()[-1], signal.SIGABRT); ok(until(lambda: "until you open the Browser again" in words(), 30), "the open window says that it's off until the Browser is opened again"); print("      " + words()); ok(chosen() == "Automatic", "the choice stays"); end()
     again(); settings(); ok("stopped working" not in words(), "the Browser opened again: nothing said"); os.kill(pages()[-1], signal.SIGABRT); ok(until(lambda: "until the next update" in words(), 30), "the second: off until the next engine"); end()
-    again(); settings(); ok("until the next update" in words() and chosen() == "Always", "the Browser opened again: it still says so"); key("Down"); ok(setting("compiler") == "off" and "stopped working" not in words(), "with Off chosen there's nothing to say"); end()
+    again(); settings(); ok("until the next update" in words() and chosen() == "Automatic", "the Browser opened again: it still says so"); key("Down"); ok(setting("compiler") == "off" and "stopped working" not in words(), "with Off chosen there's nothing to say"); end()
 finally:
     for p in (browser, wm):
         if p and p.poll() is None: p.kill()
