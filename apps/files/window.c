@@ -1407,30 +1407,59 @@ static void open_file(Win *w, Entry *e)
 	g_object_unref(ctx);
 }
 
+/* What opening needs of an entry, kept: the entry itself goes when its folder is read again. */
+static gpointer entry_kept(gconstpointer p, gpointer u)
+{
+	(void)u;
+	const Entry *e = p;
+	Entry *k = g_new0(Entry, 1);
+	k->file = g_object_ref(e->file);
+	k->info = e->info ? g_object_ref(e->info) : NULL;
+	k->app = e->app ? g_object_ref(e->app) : NULL;
+	k->base = g_strdup(e->base);
+	k->name = g_strdup(e->name);
+	k->is_dir = e->is_dir;
+	k->is_app = e->is_app;
+	return k;
+}
+
+static void kept_free(gpointer p)
+{
+	Entry *k = p;
+	g_object_unref(k->file);
+	g_clear_object(&k->info);
+	g_clear_object(&k->app);
+	g_free(k->base);
+	g_free(k->name);
+	g_free(k);
+}
+
 void win_open(Win *w, GList *entries, gboolean new_window)
 {
 	int dirs = 0, n = 0;
 	for (GList *l = entries; l; l = l->next, n++)
 		dirs += ((Entry *)l->data)->is_dir;
+	GList *copy = g_list_copy_deep(entries, entry_kept, NULL);
 	if (n > 12) {
 		GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(w->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL,
 						      _("Are you sure you want to open %d items?"), n);
 		int r = gtk_dialog_run(GTK_DIALOG(d));
 		gtk_widget_destroy(d);
-		if (r != GTK_RESPONSE_OK)
+		if (r != GTK_RESPONSE_OK) {
+			g_list_free_full(copy, kept_free);
 			return;
+		}
 	}
-	GList *copy = g_list_copy(entries);
 	for (GList *l = copy; l; l = l->next) {
 		Entry *e = l->data;
+		if (n > 12 && g_file_is_native(e->file) && g_file_query_file_type(e->file, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) == G_FILE_TYPE_UNKNOWN)
+			continue;                /* (it went while it was asked) */
 		if (e->is_dir) {
 			if (new_window || dirs > 1 || w->desk)   /* (from the desktop: always a window) */
 				win_new(e->file, w->mode);
 			else {
-				GFile *f = g_object_ref(e->file);
-				win_go(w, f, TRUE, NULL);
-				g_object_unref(f);
-				break; /* the entries are gone with the old folder */
+				win_go(w, e->file, TRUE, NULL);
+				break;
 			}
 		} else if (file_is_trash(e->file)) {
 			show_error(GTK_WINDOW(w->window), _("Items in the Trash can’t be opened."),
@@ -1439,7 +1468,7 @@ void win_open(Win *w, GList *entries, gboolean new_window)
 		} else
 			open_file(w, e);
 	}
-	g_list_free(copy);
+	g_list_free_full(copy, kept_free);
 }
 
 /* Folders in new tabs (Cmd-double-click, a middle click, Open in New Tab); anything
