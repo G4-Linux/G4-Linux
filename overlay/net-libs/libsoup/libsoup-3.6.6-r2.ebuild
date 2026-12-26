@@ -3,6 +3,8 @@
 
 # G4 Linux revision of Gentoo's libsoup-3.6.6, unchanged but for this note: linked with
 # G4 Linux's setting (forge/portage/env/bind-own-functions.conf), so that programs start faster.
+# With r2 it's built with the patches in forge/portage/patches/net-libs/libsoup: cookies that
+# expire after 2106 or in the year 9999 are still there when the Browser is opened again.
 # The revision is so Software Update installs that build over the plain one. It's
 # the next one and no higher, so that Gentoo's own next version or revision, which may
 # mend a security hole, comes before it; the setting is for that too. Drop this ebuild then.
