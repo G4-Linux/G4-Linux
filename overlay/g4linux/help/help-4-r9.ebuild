@@ -6,6 +6,7 @@
 # help-4: a command that times out no longer holds the session if something it
 # started (setsid) still has its output.
 # r7: how long a session may last is chosen as it's started: 4, 8, 12, 24 or 48 hours.
+# r9: the Mac's owner can write back to the team in the session's window.
 EAPI=8
 inherit toolchain-funcs
 
