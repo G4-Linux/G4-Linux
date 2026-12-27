@@ -23,6 +23,19 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 16
+
+- Faster: **Browser:** Typing a reply in a long forum thread. In a copy of one on a 12-inch PowerBook, a letter shows up after 0.09 seconds instead of about a second.
+- Fixed: **Browser:** Fast typing in such a thread no longer falls behind. The letters used to wait more than three seconds, now about a hundredth.
+- Fixed: **Browser:** If you click elsewhere while a page is still busy with what you typed, the letters stay where you typed them.
+- Fixed: **Browser:** A double click, and marking text with the pointer, wait their turn behind your typing too.
+- New: **Doom** in the App Store. It opens straight into the game, with the first episode included.
+- New: **Doom:** Twice the resolution, smoother movement, and all settings in the game's own menu. It's Crispy Doom.
+- New: **Doom:** Own the full game? Open its .WAD file once, and it's in the list from then on.
+- Fixed: **Doom:** Chocolate Doom had nothing to play and asked for a "command line parameter". The update changes it to Doom, and copies your saved games and settings.
+- New: **Freedoom** in the App Store: a complete free game with its own levels.
+- New: **Help:** While the team is connected to help you, you can write back to them.
+
 ## Update 15
 
 - Fixed: **Fan:** It no longer jumps from one speed to another. In a test of hard work and rest on a 12-inch PowerBook, sudden changes went from 15 to 1.

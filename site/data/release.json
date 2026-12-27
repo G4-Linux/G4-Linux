@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-27",
+ "checked": "2026-12-28",
  "latest": {
   "tag": "v2027",
   "name": "G4 Linux 27 Tasman",
@@ -13,6 +13,15 @@
   }
  },
  "history": [
+  {
+   "kind": "update",
+   "version": "2027",
+   "update": 16,
+   "name": "G4 Linux 27 Tasman: update 16",
+   "published": "2026-12-27T14:20:08Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u16",
+   "notes": "G4 Linux 27, update 16: typing keeps up in long forum threads, clicks land where you mean them, Doom, and a way to answer us in Help.\n\n## The Browser\n\n- **Typing a reply in a long forum thread is much quicker.** In a copy of a long thread on a 12-inch PowerBook at 1 GHz, a letter now shows up after about 0.09 seconds. Before, it took about a second, and fast typing fell more than three seconds behind.\n- **A click no longer overtakes your typing.** If you click somewhere else while a page is still busy with what you typed, the letters stay where you typed them. Double clicks and marking text with the pointer wait their turn, too.\n- The Browser no longer searches a page for links to load ahead.\n\nThank you to everyone who told us how typing felt on their Mac. That's how we found both.\n\n## Doom\n\n- **Doom is in the App Store,** in place of Chocolate Doom. It opens straight into the game, with the first episode included.\n- It's Crispy Doom inside: twice the resolution, smoother movement, and all the settings in the game's own menu.\n- **If you own the full game,** open its .WAD file once, drop it on the window, or put it in the Doom folder inside Games. It's in the list from then on.\n- **Freedoom,** a complete free game with its own levels, is there too.\n- If you have Chocolate Doom, the update changes it to Doom. Your saved games and settings are copied, and the old ones stay where they are.\n\n## Help Improve G4 Linux\n\n- **You can write back to us.** When your Mac is connected and we've written to you, there's a line under our notes to answer in. Press Return to send it.\n- What you write is encrypted on its way to our website. The team can read it there until the session ends, and then it's deleted.\n\n**How this update was tried:** the whole update ran on a 12-inch PowerBook and on four emulated Macs before it came out. If something doesn't work, open Software Update, click **Advanced**, choose **Put Back the Previous System**, and please tell us with Help Improve G4 Linux.\n\nEvery single change is on [g4linux.com/steps](https://g4linux.com/steps).\n\n## Updating\n\nChoose **Software Update** in the G4 menu. Afterwards, quit the Browser and open it again to get the new engine.\n\n**You don't need to restart.** Software Update may say at the end that a new kernel is installed. That's a mistake of ours: this update has none, and your Mac already runs the newest one. If you do restart, nothing is lost.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks.\n"
+  },
   {
    "kind": "update",
    "version": "2027",
