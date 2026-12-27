@@ -248,6 +248,7 @@ shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
+text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
 update-menu.sh                 test   300  shell
