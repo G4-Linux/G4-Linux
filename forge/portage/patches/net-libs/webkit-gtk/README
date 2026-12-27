@@ -368,6 +368,10 @@ Tools: overlay/.shchk/jsperf (not published).
              No switch. scripts/tests/webkit-positioned-boxes.py. WebKit's main branch still does it the old way (27 December 2026).
              3,150 of WebKit's own layout tests give the same text and the same picture with it and without; 13 of the first 1,188 don't
              with a version that never lays such a box out.
+0285         ours: on a page that's behind with its work, letters, clicks and drags arrive in the order in which they were done. A click
+             overtook the letters that waited, and they were written at the click's place; letters overtook a double click or the end of
+             a drag. Only in the window's process (WebPageProxy). No switch. scripts/tests/browser-click-order.py. WebKitGTK 2.54.5 and
+             WebKit's main branch (28 December 2026) still have the fault.
 
 Styles, tested
 --------------
