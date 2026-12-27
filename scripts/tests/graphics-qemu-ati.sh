@@ -63,7 +63,8 @@ python3 - "$ROOT/live/initramfs/init" "$T/init" <<'PY'
 import sys
 s = open(sys.argv[1]).read(); line = 'exec switch_root /mnt/root "$init"'
 assert s.count(line) == 1
-add = ('cp /g4-graphics /mnt/root/usr/libexec/g4linux/g4-graphics && chmod 755 /mnt/root/usr/libexec/g4linux/g4-graphics\n'
+add = ('cp() { /busybox-whole cp "$@"; }; chmod() { /busybox-whole chmod "$@"; }\n'
+       'cp /g4-graphics /mnt/root/usr/libexec/g4linux/g4-graphics && chmod 755 /mnt/root/usr/libexec/g4linux/g4-graphics\n'
        'cp /g4-fb-size /mnt/root/usr/libexec/g4linux/g4-fb-size && chmod 755 /mnt/root/usr/libexec/g4linux/g4-fb-size\n'
        '[ ! -d /fbroot ] || cp -a /fbroot /mnt/root/fbroot\n'
        'cp /probe /mnt/root/probe\n'
@@ -72,9 +73,12 @@ open(sys.argv[2], "w").write(s.replace(line, add + line))
 PY
 chmod 755 "$T/init"
 cp "$ROOT/branding/system/g4-graphics" "$ROOT/branding/system/g4-fb-size" "$T/"
+# (The disc's own busybox has only what its first program needs: cp and chmod come from a whole one, which answers to no name that begins otherwise.)
+BB=${G4_BUSYBOX:-$HOME/work/buildroot-ppc/bin/busybox}; [ -s "$BB" ] || { echo "FAILED: no whole busybox ($BB)"; exit 1; }
+cp "$BB" "$T/busybox-whole"
 if [ -n "${MONITOR:-}" ]; then mkdir -p "$T/fbroot/proc/device-tree/pci@f0000000/ATY,Rage128Ps@10"
 	python3 -I "$ROOT/scripts/tests/fb-size.py" --edid "$MONITOR" > "$T/fbroot/proc/device-tree/pci@f0000000/ATY,Rage128Ps@10/EDID" || exit 2; fi
-(cd "$T" && { printf '%s\n' init g4-graphics g4-fb-size probe; [ ! -d fbroot ] || find fbroot; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > "$T/extra.xz")
+(cd "$T" && { printf '%s\n' init g4-graphics g4-fb-size probe busybox-whole; [ ! -d fbroot ] || find fbroot; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > "$T/extra.xz")
 cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 
 fail=0
