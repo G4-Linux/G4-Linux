@@ -8,8 +8,8 @@
  *
  * Never lowered: a process that has any page in front, or one that plays sound, or hears or sees; and one whose tab isn't
  * known for sure (page-part.c says it). Nor is anything done if it couldn't be taken back: an ordinary program may always
- * lower a priority, and raise it only as far as RLIMIT_NICE allows. The package's limits.d/g4-browser.conf allows it as far as
- * the usual priority, from the next login on. */
+ * lower a priority, and raise it only as far as the RLIMIT_NICE of the process it's done to allows; a page's process has the Browser's.
+ * The package's limits.d/g4-browser.conf allows people's accounts to go as far as the usual priority, from the next login on. */
 #include <sys/resource.h>
 
 #define GIVE_WAY 10
