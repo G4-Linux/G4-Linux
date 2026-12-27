@@ -363,7 +363,16 @@ n=$(ls "$OUT/packages" | wc -l)
 [ "$n" -le 1000 ] || { echo "$n files: more than one GitHub release can hold (1000)" >&2; exit 1; }
 # The App Store's packages once more, by the finished index alone: what the build root has is no use to a Mac if it wasn't taken.
 log "Looking at the App Store's packages in the finished index"
-store_complete "$OUT/packages" none "the App Store would offer apps that this release's packages can't install or open"
+# (The index names each package with the release that has it, packages-2027-u3/NAME: the look goes through a folder with
+# a link for each of them. What an update leaves as it was lies in the earlier ones' folders, not in this one's.)
+view="$(mktemp -d "$WORK/release-view.XXXXXX")"
+cp "$OUT/packages/Packages" "$view/"
+for t in $(sed -nE 's|^PATH: ([^/]+)/.*|\1|p' "$OUT/packages/Packages" | sort -u); do
+  if [ "$t" = "$TAG" ]; then ln -s "$OUT/packages" "$view/$t"; else ln -s "$ROOT/out/release/${t#packages-}/packages" "$view/$t"; fi
+  [ -d "$view/$t/" ] || { echo "the index has packages of $t, and out/release/${t#packages-} isn't here to look at them: stopping" >&2; exit 1; }
+done
+store_complete "$view" none "the App Store would offer apps that this release's packages can't install or open"
+rm -f "$view"/*; rmdir "$view"
 
 # ---- 3. The package settings they were built with ----
 log "Packing the package settings"
