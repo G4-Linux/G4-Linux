@@ -106,8 +106,6 @@ for ours in APPS:
         want["apps"][n] = ("accent/blue" if ours in ACCENT_APPS else "set", ours)
 want["places"].update({n: ("accent/blue", o) for n, o in {"folder-applications": "folder-applications", "folder-saved-search": "folder-search", "folder-recent": "folder-recent", "folder-remote": "folder-remote", "folder-home": "folder-home", "folder-development": "folder-development"}.items()})
 want["devices"].setdefault("printer-network", ("things", "dev-printer"))
-# (WhiteSur's picture of these had Apple's logo, so build.sh links them to the laptop. A desktop Mac isn't one: ours are drawn.)
-want["devices"].update({n: ("things", "dev-display") for n in "computer display gnome-dev-computer monitor system video-display".split()}); want["devices"]["video-television"] = ("things", "dev-tv")
 want["places"].update({"network": ("things", "dev-network"), "network-server": ("things", "dev-network"), "network-workgroup": ("things", "dev-network")})
 # (Of the apps' names, only those above as pictures: WhiteSur's hundreds of others lead to its own copy of ours.)
 named = {n for ours, names in APPS.items() for n in ["g4-" + ours] + names.split() + ALSO.get(ours, [])}
