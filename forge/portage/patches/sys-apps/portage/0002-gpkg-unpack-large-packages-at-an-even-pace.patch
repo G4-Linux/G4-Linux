@@ -1,0 +1,126 @@
+gpkg: unpack large packages at an even pace
+
+The names unpacked so far were kept in a list, and it was searched twice for every member: the
+more there were, the longer each took. The icons have 60,000. A set answers at once.
+
+Then two things that were done again for every member and had the same answer each time:
+
+- Four paths were resolved from / on, the root's and the parent's among them. A parent that's a
+  real directory, with no symlink on the way to it, stays one while a package is unpacked. For
+  its other members it's enough to see that no symlink has their name; if one has, that's
+  resolved as before.
+- The owner's and the group's names were looked up in /etc/passwd and /etc/group.
+
+What's refused, and what's written, is the same: scripts/tests/portage-unpack.sh.
+
+--- a/lib/portage/gpkg.py
++++ b/lib/portage/gpkg.py
+@@ -674,20 +674,54 @@
+         self.tar = tar
+         self.prefix = prefix
+         self.closed = False
+-        self.file_list = []
++        self.file_list = set()
++        self._real_dirs = set()
++        self._ids = {}
+ 
+     @staticmethod
+     def _check_symlink_path(root, name):
+         """
+         Resolve existing symlinks on disk and reject paths outside root.
+         This does not check a new symlink's target from the tar header.
++        Return the real paths of root and of name.
+         """
+         real_root = os.path.realpath(root)
+         real_path = os.path.realpath(os.path.join(root, name))
+         if os.path.commonpath((real_root, real_path)) != real_root:
+             writemsg(colorize("BAD", f"Danger: symlink escape detected: {name}\n"))
+             raise ValueError("Symlink escape detected.")
++        return real_root, real_path
++
++    def _check_member_path(self, root, name):
++        """
++        Check the parent of name, then name itself.
++
++        A parent that was found to be a real directory, with no symlink on the
++        way to it, stays one: tarfile never removes or renames a directory (it
++        unlinks what is in the way of a new link, which fails for a directory),
++        and root is a private temporary directory. All that is left to look at
++        for the parent's other members is whether a symlink has their name.
++        """
++        path = os.path.join(root, name)
++        parent = os.path.dirname(path)
++        if parent in self._real_dirs:
++            try:
++                mode = os.lstat(path).st_mode
++            except OSError:
++                return
++            if stat.S_ISLNK(mode):
++                self._check_symlink_path(root, name)
++            return
+ 
++        # Check the parent too: replacing a symlink must not modify an outside directory.
++        name_parent = os.path.dirname(name)
++        real_root, real_parent = self._check_symlink_path(root, name_parent)
++        self._check_symlink_path(root, name)
++        if real_parent == os.path.normpath(
++            os.path.join(real_root, name_parent)
++        ) and os.path.isdir(parent):
++            self._real_dirs.add(parent)
++
+     def _check_hardlink(self, root, member):
+         """Check the on-disk hardlink source and any relocated symlink target."""
+         self._check_symlink_path(root, member.linkname)
+@@ -725,11 +759,32 @@
+             writemsg(colorize("BAD", f"Danger: hardlink escape detected: {name}\n"))
+             raise ValueError("Hardlink escape detected.")
+ 
+-        # Check the parent too: replacing a symlink must not modify an outside directory.
+-        self._check_symlink_path(extract_dir, os.path.dirname(name))
+-        self._check_symlink_path(extract_dir, name)
++        self._check_member_path(extract_dir, name)
+         if member.islnk():
+             self._check_hardlink(extract_dir, member)
++
++    def _look_up_owner(self, member: tarfile.TarInfo):
++        """
++        Replace the names of member's owner and group by the ids they have here,
++        as tarfile's chown does, but look each name up once: tarfile does it for
++        every member, and each time reads /etc/passwd and /etc/group.
++        """
++        for name, number, look_up in (
++            ("gname", "gid", grp.getgrnam),
++            ("uname", "uid", pwd.getpwnam),
++        ):
++            value = getattr(member, name)
++            if not value:
++                continue
++            key = (name, value)
++            if key not in self._ids:
++                try:
++                    self._ids[key] = look_up(value)[2]
++                except KeyError:
++                    self._ids[key] = None
++            if self._ids[key] is not None:
++                setattr(member, number, self._ids[key])
++            setattr(member, name, "")
+ 
+     def extractall(self, dest_dir: str):
+         """
+@@ -751,11 +806,15 @@
+             self.tar.extraction_filter = tarfile.fully_trusted_filter
+         except AttributeError:
+             pass
++        # Without the right to change owners, tarfile doesn't try to.
++        owner = os.geteuid() == 0
+         try:
+             for member in self.tar:
+                 self._check_member(member, temp_dir.name)
+ 
+-                self.file_list.append(member.name)
++                self.file_list.add(member.name)
++                if owner:
++                    self._look_up_owner(member)
+                 self.tar.extract(member, path=temp_dir.name)
+ 
+             self._check_symlink_path(temp_dir.name, self.prefix)
