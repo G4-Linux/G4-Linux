@@ -361,6 +361,11 @@ Tools: overlay/.shchk/jsperf (not published).
 0283         WebKit's own (8 April 2026, bug 311672): a page isn't searched for links to load ahead after each change of its style, unless
              one of its rules asks for it. The Browser has that feature off since update 16 (new_settings in g4-browser.c); this is for
              Mail and for programs that use WebKit without that. No switch. scripts/tests/browser-links-ahead.py measures it.
+0284         ours: a positioned box that doesn't say where it belongs (no top and no bottom, or no left and no right) is laid out again
+             only if that would move or resize it, by WebKit's own functions. It was laid out with every layout of the block it
+             belongs to, usually one around the whole page: with 112 of them in a thread of a forum, a letter typed into a reply took
+             354 ms of the page's time on a PowerBook G4, and 166 when their places were stated by hand. Exceptions are in the patch.
+             No switch. scripts/tests/webkit-positioned-boxes.py. WebKit's main branch still does it the old way (27 December 2026).
 
 Styles, tested
 --------------

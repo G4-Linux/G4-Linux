@@ -474,3 +474,4 @@ browser-standstill.py          test   900  browser
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 webkit-be.sh                   test   900  browser,forge/portage/patches
+webkit-positioned-boxes.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its last part, the time, says BAD, and rightly
