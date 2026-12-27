@@ -1244,7 +1244,7 @@
   ]
  },
  "download": {
-  "eyebrow": "G4 Linux 27 Tasman",
+  "eyebrow": "G4 Linux 27.1 Tasman",
   "title": "Twenty years on, the G4 is just getting started.",
   "intro": "Free, and open source. Burn it to a CD or DVD, and start your G4 from it.",
   "cta": "Download",
@@ -1278,7 +1278,8 @@
    "line": "G4 Linux starts without touching the disk inside your G4. Try it for as long as you like. To keep it, click **Install G4 Linux**, the first icon in the Dock."
   },
   "small": [
-   "[Starting from the disc or a USB stick, step by step]({project}/blob/main/docs/USING.md#starting). [What's new, what isn't finished, and what to know first]({project}/blob/main/release-notes/2027.md).",
+   "[Starting from the disc or a USB stick, step by step]({project}/blob/main/docs/USING.md#starting). [What's new on this disc]({project}/blob/main/release-notes/2027.1.md), and [what isn't finished, and what to know first]({project}/blob/main/release-notes/2027.md).",
+   "Already running 27? Open Software Update instead: it brings the same, and there's no need to install again. 27.1 is a new disc with the first 18 updates in it.",
    "Coming from G4 Linux 2026.12? This disc installs afresh, for the last time: copy your files to another disk first.",
    "In English, for now. G4 Linux's own code is GPL-2.0-or-later."
   ]
