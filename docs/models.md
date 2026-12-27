@@ -264,6 +264,10 @@ leaves and then only at every 16th sample. Such a finger is seen after 0.02 seco
 pad's own noise and a slow rise of all its sensors still make none
 (`scripts/tests/trackpads-2005/soft-landing.py`, its limits written down beforehand).
 
+Under a light finger the two aren't enough. A sensor that crosses the threshold moves the
+position by 1 to 1.8 mm at once, and 0012 lowers the pressure too: at half of a finger's strength
+from 47 to 36, where libinput stops the pointer. 0012 waits until both are mended.
+
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
 doesn't have: on every pre-2005 G4 the switch was greyed out, and tapping was whatever
