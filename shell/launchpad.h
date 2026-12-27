@@ -12,7 +12,8 @@
  *
  * Drag a program to move it; let it rest on another for a moment and they make a
  * folder, whose name you can change by clicking it. Drag one out of a folder to take it
- * out. The order is kept in ~/.config/g4linux/launchpad.
+ * out, or onto the Dock to keep it there (it stays in Launchpad too). The order is kept in
+ * ~/.config/g4linux/launchpad.
  *
  * The programs are Search's (search.h): the menu's, and the launchers in /Applications;
  * those in /Applications/Utilities start in a Utilities folder.
@@ -96,6 +97,7 @@ enum { LP_OPENING = 1, LP_SLIDING, LP_FADING_IN, LP_FADING_OUT };
 
 static void lp_save(void);
 static void lp_close(void);
+static gboolean dock_takes(const char *launcher, double x, double y, gboolean drop);   /* (stacks.h) */
 
 /* ------------------------------------------------------------ The entries -- */
 
@@ -1065,8 +1067,25 @@ static gboolean lp_edge_flip(gpointer u)
 	return G_SOURCE_REMOVE;
 }
 
+/* Nothing's about to happen to the grid: no folder in the making, no other page. */
+static void lp_drag_rest(void)
+{
+	if (lp.target_timer)
+		g_source_remove(lp.target_timer);
+	if (lp.edge_timer)
+		g_source_remove(lp.edge_timer);
+	lp.target_timer = lp.edge_timer = 0;
+	lp.edge_dir = 0;
+	lp.target = NULL;
+}
+
 static void lp_drag_move(void)
 {
+	if (dock_takes(lp.drag->app ? lp.drag->app->path : NULL, lp.mx, lp.my, FALSE)) {
+		lp_drag_rest();
+		gtk_widget_queue_draw(lp.win);
+		return;
+	}
 	if (lp.folder) {
 		/* Out of the panel: out of the folder, onto the grid. */
 		double fx, fy, fw, fh;
@@ -1140,13 +1159,20 @@ static void lp_drag_move(void)
 
 static void lp_end_drag(gboolean drop)
 {
-	if (lp.target_timer)
-		g_source_remove(lp.target_timer);
-	if (lp.edge_timer)
-		g_source_remove(lp.edge_timer);
-	lp.target_timer = lp.edge_timer = 0;
-	lp.edge_dir = 0;
-	LpEntry *d = lp.drag;
+	LpEntry *d = lp.drag, *onto = lp.target;
+	lp_drag_rest();
+	if (dock_takes(drop && d && d->app ? d->app->path : NULL, lp.mx, lp.my, TRUE)) {
+		/* Kept in the Dock: here all is as it was, as the file has it (one from a folder left that on its way). */
+		drop = FALSE;
+		if (lp.drag_from_folder) {
+			lp.drag_from_folder = NULL;
+			g_clear_pointer(&lp.layout_mtime, g_free);
+			lp.drag = NULL;
+			lp.shown = NULL;
+			lp_build();
+			lp_set_shown();
+		}
+	}
 	if (drop && d && lp.folder) {
 		/* Moved within the folder. */
 		int slot = lp_folder_slot_at(lp.mx, lp.my);
@@ -1160,9 +1186,9 @@ static void lp_end_drag(gboolean drop)
 	} else if (drop && d) {
 		guint at;
 		g_ptr_array_find(lp.top, d, &at);
-		if (lp.target && lp.target != d) {
+		if (onto && onto != d) {
 			/* Onto another: into its folder, or a folder of the two. */
-			LpEntry *t = lp.target;
+			LpEntry *t = onto;
 			g_ptr_array_steal_index(lp.top, at);
 			if (t->kids) {
 				g_ptr_array_add(t->kids, d);
@@ -1189,8 +1215,22 @@ static void lp_end_drag(gboolean drop)
 	lp.drag_from_folder = NULL;
 	lp.dragging = FALSE;
 	lp.drag = NULL;
-	lp.target = NULL;
 	gtk_widget_queue_draw(lp.win);
+}
+
+/* A program of the grid's dragged over the Dock, which has the pointer there; DROP: let go of there. FALSE: none is. */
+static gboolean launchpad_dragged(double x, double y, gboolean drop)
+{
+	if (!lp.win || lp.closing || !lp.dragging)
+		return FALSE;
+	lp.mx = x;
+	lp.my = y;
+	if (drop) {
+		lp.pressed = FALSE;
+		lp_end_drag(TRUE);
+	} else
+		lp_drag_move();
+	return TRUE;
 }
 
 /* --------------------------------------------------------------- Events -- */

@@ -198,6 +198,7 @@ compositor-wobbly.sh           test   300  shell/g4-compositor.c
 context-menus.sh               test   900  apps,shell
 desktop-closed.sh              test   300  shell
 dock-cut-out.sh                test   300  shell
+dock-keep.sh                   test   300  shell
 dock-keys.sh                   test   300  shell
 dock-menu-gone.sh              test   300  shell
 dual-display.sh                test   900  shell,apps/wm,apps/settings

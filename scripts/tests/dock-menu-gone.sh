@@ -101,9 +101,9 @@ menu two; last; is "two programs of one name: the second one's Quit is for the s
 menu one; last; is "  and the first one's for the first" "$(cat $T/said)" "asked one"
 : > $T/said; tell front two; xdotool mousemove 72 10; sleep .5; xdotool click 1; sleep 1.5; [ -z "${SHOT:-}" ] || import -window root "$SHOT-bar.png"; last
 is "  and the menu bar's is for the one in front" "$(cat $T/said)" "asked two"
-tell open kept; menu kept; last 2
+tell open kept; menu kept; last 3
 is "New Window, for a program kept in the Dock: it's started" "$(ls $T/opened 2>&1 | sed 's|.*/||')" opened
-menu kept; tell shut kept; rm -f $T/opened; last 2
+menu kept; tell shut kept; rm -f $T/opened; last 3
 is "  also when its window has closed while the menu was open" "$(ls $T/opened 2>&1 | sed 's|.*/||')" opened
 there "the menu bar and Dock are still there"
 grep -a 'CRITICAL' $T/log | head -3
