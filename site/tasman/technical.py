@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The technical page's words, technical.md, as HTML for build.py. Standard library only.
 
-It knows the part of Markdown those words use, and does four things more:
+It knows the part of Markdown those words use, and does five things more:
 - every section and item has an id of its own, made from its heading, and a link to it;
 - the files and patches the words name are links into the repository. Its address is content.json's "project", the one
   place that has it, and the words can say {project} too. A name is linked only if the repository has that file;
 - a line that starts with **What it bought:**, **Checked with:** or **Where:** goes in the panel at the item's end;
+- a block that starts with ```layers is the drawing of the system's layers: a line each, "Layer | elsewhere | ours, changed or same |
+  here". {n:FOLDER} in it is the number of patches in that folder of the repository (or folders, with a space between), counted as the page is made;
 - a table of numbers gets a bar under each one, drawn as SVG (a width in the markup would be a style, which the site's
   own rules refuse). Nothing is worked out for the reader: the bars only show the numbers that are there.
 Nothing is folded away: what isn't measured, or waits for somebody to try it, is as easy to see as what a change bought.
@@ -67,7 +69,7 @@ class Technical:
                 i = j + 1
             elif x.startswith("```"):
                 j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith("```"))
-                out.append(("code", "\n".join(lines[i + 1:j])))
+                out.append(("layers" if x[3:].strip() == "layers" else "code", "\n".join(lines[i + 1:j])))
                 i = j + 1
             elif re.match(r"#{1,3} ", x):
                 level, words = x.split(" ", 1)
@@ -276,8 +278,25 @@ class Technical:
         return '<div class="table"><table class="%s c%d"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>%s' % (
             kind, len(head), "".join('<th scope="col">%s</th>' % self.inline(h) for h in head), "".join(out), note)
 
+    def layers(self, words):
+        def count(m):
+            n = sum(len(glob.glob(os.path.join(self.repo, d, "*.patch"))) for d in m.group(1).split(" "))
+            if not n:
+                raise SystemExit("technical.md: no patches in %s" % m.group(1))
+            return str(n)
+        who = {"ours": "Ours", "changed": "Changed by us", "same": "As it comes"}
+        rows = []
+        for line in words.split("\n"):
+            name, other, kind, here = [x.strip() for x in line.split("|")]
+            rows.append('<tr><th scope="row">%s</th><td>%s</td><td class="%s"><b>%s</b>%s</td></tr>' % (
+                self.inline(name), self.inline(other), kind, who[kind], self.inline(re.sub(r"\{n:([^}]+)\}", count, here))))
+        return ('<div class="stack"><table><thead><tr><th scope="col"><span class="vh">Layer</span></th><th scope="col">Many light Linux desktops</th>'
+                '<th scope="col">G4 Linux</th></tr></thead><tbody>%s</tbody></table></div>' % "\n".join(rows))
+
     def block(self, b, numbers=True):
         kind = b[0]
+        if kind == "layers":
+            return self.layers(b[1])
         if kind == "p":
             return "<p>%s</p>" % self.inline(b[1], numbers=numbers)
         if kind in ("ul", "ol"):

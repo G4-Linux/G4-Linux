@@ -13,6 +13,25 @@ It's for people who build or maintain software for 32-bit PowerPC: kernels, driv
 
 **Where each piece is.** *In Tasman* means in G4 Linux 27 Tasman. *On trial* means written, and waiting for somebody with that computer to try it. *Draft* means tried, and not finished.
 
+## What makes it different
+
+Most Linux desktops for old computers are put together from parts that were made for every computer. In G4 Linux everything you see is ours, made together for the G4, and most of what's under it is changed for the G4. From the top down:
+
+```layers
+Apps | From many projects, each with its own look | ours | {Apps}, made together in one style
+Menu bar, Dock and Launchpad | A panel from another project | ours | One program, with every app's menus at the top
+Windows and effects | A window manager, and perhaps a compositor from another project | ours | Both made for the G4's graphics chips
+Log-in and lock screen | From another project again | ours | The same look, from the first second
+Toolkit and drawing | As released | changed | GTK, cairo, pixman and Pango with {n:forge/portage/patches/x11-libs/gtk+:3 forge/portage/patches/x11-libs/cairo forge/portage/patches/x11-libs/pixman forge/portage/patches/x11-libs/pango} patches: less drawn, and more of it with AltiVec
+Web engine | As released, where it still runs on a G4 | changed | WebKit with {n:forge/portage/patches/net-libs/webkit-gtk} patches
+X server | X.Org | same | X.Org, too
+Graphics drivers and OpenGL | As released, mostly tried on other processors | changed | {n:forge/portage/patches/x11-drivers/xf86-video-nouveau forge/portage/patches/x11-drivers/xf86-video-ati forge/portage/patches/x11-drivers/xf86-video-r128 forge/portage/patches/x11-drivers/xf86-video-fbdev forge/portage/patches/media-libs/mesa forge/portage/patches/media-libs/mesa-amber} patches for GeForce, Radeon and Rage 128
+C library | One build for every PowerPC | changed | Built for the G4, copying memory with AltiVec
+Kernel | One build for many computers | changed | Linux with {n:kernel/patches/linux} patches, built only for the G4
+```
+
+The patches we carry aren't all our own: some are other people's work, and those are marked with their authors. All of them are in our repository, for anyone to use.
+
 ## What bought the most
 
 | What | Before | After | Where |

@@ -545,7 +545,7 @@ h1.page { font-size: 48px; line-height: 1.08; letter-spacing: -0.02em; }
 .give {
 	position: fixed; right: 24px; bottom: 24px; z-index: 40; display: flex; align-items: center;
 	padding: 11px 20px 11px 16px; border: 1px solid var(--line); border-radius: 980px;
-	background: #fff; color: var(--ink); font-size: 15px; line-height: 1.2; font-weight: 500;
+	background: #fff; color: #1d1d1f; font-size: 15px; line-height: 1.2; font-weight: 500;
 	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.10);
 }
 .give:hover { text-decoration: none; border-color: #1667b5; }
