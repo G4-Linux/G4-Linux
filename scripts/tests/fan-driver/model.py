@@ -116,6 +116,18 @@ def main():
             for t in range(50, 80):
                 open(f, "w").write(f"40 45\n" * 3 + f"{t} 45\n" * 60)
                 if run(exe, 1, "curve", f)[-1][2][-1] >= 253: print(f"{t} C", end=", after " if exe == old else "\n"); break
+        # and does it ever stand still where it ran on before? Every pair of temperatures round the limits, for 3.5 minutes each, coming from a hot Mac
+        # (in two steps: the one before 0105 doesn't start again if it's back at once where it was before it stopped)
+        warmer = []; stops = [[], []]; spots = [(a, b) for a in range(40, 61) for b in range(55, 81)]
+        for typ in (0, 1):
+            o, w = both(typ, [t for s in spots for t in [(53, 60)] * 2 + [(58, 75)] * 3 + [s] * 105])
+            for i, s in enumerate(spots):
+                x, y = (e[i * 110 + 109][2][-1] for e in (o, w)); assert o[i * 110 + 4][2][-1] and w[i * 110 + 4][2][-1], "it doesn't run while it's hot"
+                if not x: stops[0].append(s)
+                if not y: stops[1].append(s)
+                if x and not y: warmer.append((typ, *s))
+        print(f"  it stands still at {len(stops[1])} of {2 * len(spots)} pairs of temperatures, before at {len(stops[0])}; the warmest: sensor 1 {max(s[0] for s in stops[1])} C, before {max(s[0] for s in stops[0])}; sensor 2 {max(s[1] for s in stops[1])} C, before {max(s[1] for s in stops[0])}")
+        print("  FAIL, it stands still where it ran on before: " + str(warmer[:8]) if warmer else "  ok, nowhere does it stand still where it ran on before")
         print("\n3. The fan cools: a pretend PowerBook, ALL OF IT ASSUMED but the revolutions at 64, 91 and 145. 40 minutes, the last 30 counted"); print(HEAD); tot = [[], []]; hotter = 0; runs = 0
         for a in (0.3, 0.6, 1.0):
             for tau in (45, 120, 240):
