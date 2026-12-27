@@ -17,7 +17,7 @@ static void save(const char *name)
 
 int main(void)
 {
-	W = 1024; H = 768; bpp = 32;
+	W = AW = 1024; H = AH = 768; bpp = 32;
 	var.red = (struct fb_bitfield){16, 8, 0};
 	var.green = (struct fb_bitfield){8, 8, 0};
 	var.blue = (struct fb_bitfield){0, 8, 0};

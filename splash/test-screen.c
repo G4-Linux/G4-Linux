@@ -25,7 +25,7 @@
 /* ---- The screens: each new one replaces the last, whose descriptor and picture are dead then ---- */
 
 enum { SCREEN_FD = 1000, X_FD = 7000, TTY0_FD = 7001, OUR_FD = 7002 };
-static struct { int w, h, bpp, pitch, there, ox, oy, kept, mapped, drawn; unsigned char *mem; } s[256];
+static struct { int w, h, bpp, pitch, there, ox, oy, kept, mapped, drawn, aw, ah; unsigned char *mem; } s[256];
 static int kept;                        /* new screens are such as the driver keeps a copy of */
 static int n = -1, opened, open_now;    /* the newest; how often one was opened, and how many are open */
 static int on_display = -1;             /* the one the display shows: a driver's new one isn't there until it's asked for */
@@ -34,6 +34,7 @@ static int asked, refused;              /* how often it was asked for; the drive
 static uint32_t picture(int *spilt);
 
 static int ox, oy;                      /* where in a new screen's memory its first pixel is */
+static int aw, ah;                      /* and how large it is, if it's larger than the screen: for a second display */
 static void new_screen(int w, int h, int bits)
 {
 	n++;
@@ -41,9 +42,11 @@ static void new_screen(int w, int h, int bits)
 	s[n].w = w; s[n].h = h; s[n].bpp = bits; s[n].there = 1;
 	s[n].ox = ox;
 	s[n].oy = oy;
-	s[n].pitch = w * bits / 8 + 64;         /* (rows are longer than what's seen of them) */
-	s[n].mem = malloc((size_t)s[n].pitch * (oy + h));
-	memset(s[n].mem, 0x5a, (size_t)s[n].pitch * (oy + h));
+	s[n].aw = aw > w ? aw : w;
+	s[n].ah = ah > h ? ah : h;
+	s[n].pitch = s[n].aw * bits / 8 + 64;   /* (rows are longer than what's seen of them) */
+	s[n].mem = malloc((size_t)s[n].pitch * (oy + s[n].ah));
+	memset(s[n].mem, 0x5a, (size_t)s[n].pitch * (oy + s[n].ah));
 }
 
 /* ---- The consoles ---- */
@@ -106,6 +109,7 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 			memset(v, 0, sizeof *v);
 			v->xres = s[i].w; v->yres = s[i].h; v->bits_per_pixel = s[i].bpp;
 			v->xoffset = s[i].ox; v->yoffset = s[i].oy;
+			v->xres_virtual = s[i].aw; v->yres_virtual = s[i].oy + s[i].ah;
 			v->red = s[i].bpp == 32 ? (struct fb_bitfield){16, 8, 0} : (struct fb_bitfield){11, 5, 0};
 			v->green = s[i].bpp == 32 ? (struct fb_bitfield){8, 8, 0} : (struct fb_bitfield){5, 6, 0};
 			v->blue = s[i].bpp == 32 ? (struct fb_bitfield){0, 8, 0} : (struct fb_bitfield){0, 5, 0};
@@ -126,7 +130,7 @@ static int fake_ioctl(int fd, unsigned long what, ...)
 			memset(f, 0, sizeof *f);
 			f->visual = FB_VISUAL_TRUECOLOR;
 			f->line_length = s[i].pitch;
-			f->smem_len = s[i].pitch * (s[i].oy + s[i].h);
+			f->smem_len = s[i].pitch * (s[i].oy + s[i].ah);
 			snprintf(f->id, sizeof f->id, "%s", s[i].kept ? "nouveaudrmfb" : i % 2 ? "radeondrmfb" : "OFfb ATY,Rage12");
 		}
 		return 0;
@@ -211,14 +215,14 @@ static ssize_t fake_pwrite(int fd, const void *what, size_t len, off_t at)
 		}
 		len /= 2;
 	}
-	if (at < 0 || (size_t)at + len > (size_t)s[i].pitch * (s[i].oy + s[i].h))
+	if (at < 0 || (size_t)at + len > (size_t)s[i].pitch * (s[i].oy + s[i].ah))
 		abort();
 	memcpy(s[i].mem + at, what, len);
 	held += len;
 	if (held > held_most)
 		held_most = held;
-	if (s[i].drawn < s[i].h) {
-		if (len == (size_t)s[i].w * s[i].bpp / 8 && (size_t)at == (size_t)s[i].pitch * (s[i].oy + s[i].drawn) + (size_t)s[i].ox * s[i].bpp / 8)
+	if (s[i].drawn < s[i].ah) {
+		if (len == (size_t)s[i].aw * s[i].bpp / 8 && (size_t)at == (size_t)s[i].pitch * (s[i].oy + s[i].drawn) + (size_t)s[i].ox * s[i].bpp / 8)
 			s[i].drawn++;
 		else
 			undrawn++;
@@ -459,6 +463,29 @@ int main(int argc, char **argv)
 	p = picture(&spilt);
 	check("nothing drawn past its edge, 16 bits", !spilt);
 	check("the picture, words and all", p == from_the_start(1440, 900, 16, 0.6, 130));
+
+	/* Two displays: the screen is as large as the smaller one, and the larger one shows all of the memory. (A driver of
+	 * the kernel's: with an odd number here, or one that keeps a copy.) */
+	words_at = 0;
+	aw = 1600; ah = 1024;
+	do
+		new_screen(1440, 900, 32);
+	while (!kept && !(n % 2));
+	check("two displays: the smaller one's size", keep_screen() == 2 && W == 1440 && H == 900 && AW == 1600 && AH == 1024);
+	draw_afresh(0.3);
+	int bare = 0, uneven = 0;
+	for (int y = 0; y < 1024; y++) {
+		uint32_t *row = (uint32_t *)(void *)(s[n].mem + (size_t)y * s[n].pitch);
+		for (int x = y < 900 ? 1440 : 0; x < 1600; x++) {
+			bare += row[x] == 0x5a5a5a5a;
+			uneven += row[x] != (y < 900 ? row[1599] : ((uint32_t *)(void *)(s[n].mem + 899u * s[n].pitch))[1599]);
+		}
+		bare += 1000 * (row[1600] != 0x5a5a5a5a);
+	}
+	check("...the rest of the larger one is dark, too, and nothing past its edge", !bare && !uneven);
+	p = picture(&spilt);
+	aw = ah = 0;
+	check("...and the picture is the one of a screen by itself", p == from_the_start(1440, 900, 32, 0.3, 0));
 
 	words_at = 0;
 	new_screen(1280, 1024, 32);

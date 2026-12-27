@@ -121,6 +121,7 @@ static struct fb_var_screeninfo var;
 static struct fb_fix_screeninfo fix;
 static unsigned char *fb;               /* the first pixel; NULL: there's no screen just now */
 static int W, H, bpp;
+static int AW, AH;                      /* all that a display shows of the memory: more than W by H with two of different sizes */
 static int screen = -1;                 /* FB_DEV */
 static void *mapped;
 static unsigned char *own;              /* a picture of our own that fb is, and show() writes; NULL: fb is the screen */
@@ -182,8 +183,18 @@ static const char *open_screen(void)
 		close_screen();
 		return "unsupported screen";
 	}
+	/* With two displays of different sizes the kernel's drivers give the smaller one's as the screen, in a memory that's as
+	 * large as both: what lies beside it is seen on the larger one, with whatever was in that memory before. */
+	size_t id = strnlen(fix.id, sizeof fix.id);
+	AW = W; AH = H;
+	if (id > 5 && !memcmp(fix.id + id - 5, "drmfb", 5) && !var.xoffset && !var.yoffset) {
+		if ((int)var.xres_virtual > W && (size_t)var.xres_virtual * (bpp / 8) <= fix.line_length)
+			AW = var.xres_virtual;
+		if ((int)var.yres_virtual > H && (size_t)var.yres_virtual * fix.line_length <= fix.smem_len)
+			AH = var.yres_virtual;
+	}
 	if (kept_in_memory())
-		fb = own = calloc(H, fix.line_length);
+		fb = own = calloc(AH, fix.line_length);
 	if (!own && !map_screen()) {
 		close_screen();
 		return "the framebuffer can't be mapped";
@@ -226,12 +237,12 @@ static void show(int x0, int y0, int x1, int y1)
 		return;
 	if (x0 < 0) x0 = 0;
 	if (y0 < 0) y0 = 0;
-	if (x1 > W) x1 = W;
-	if (y1 > H) y1 = H;
+	if (x1 > AW) x1 = AW;
+	if (y1 > AH) y1 = AH;
 	if (x0 >= x1 || y0 >= y1 || write_rows(x0, y0, x1, y1) || !map_screen())
 		return;
-	for (int y = 0; y < H; y++)
-		memcpy(fb + (size_t)y * fix.line_length, own + (size_t)y * fix.line_length, (size_t)W * (bpp / 8));
+	for (int y = 0; y < AH; y++)
+		memcpy(fb + (size_t)y * fix.line_length, own + (size_t)y * fix.line_length, (size_t)AW * (bpp / 8));
 	free(own);
 	own = NULL;
 }
@@ -418,9 +429,16 @@ static void draw_columns(int x0, int x1, double edge)
 }
 
 /* The dark gradient, the G4 in grey and the line of colour at the bottom edge: each pixel once, as it's
- * to be, so that nothing is seen to change where the same picture is there already (--still's). */
+ * to be, so that nothing is seen to change where the same picture is there already (--still's). What else a
+ * larger display shows goes on with the gradient. */
 static void draw_all(void)
 {
+	for (int y = 0; y < AH; y++) {
+		int r, g, b;
+		background(y < H ? y : H - 1, &r, &g, &b);
+		for (int x = y < H ? W : 0; x < AW; x++)
+			put(x, y, r, g, b);
+	}
 	for (int y = 0; y < H; y++) {
 		const unsigned char *c = y >= LY && y < LY + LH ? cover + (size_t)(y - LY) * LW : NULL;
 		int r, g, b;
@@ -436,7 +454,7 @@ static void draw_all(void)
 			}
 		}
 	}
-	show(0, 0, W, H);
+	show(0, 0, AW, AH);
 }
 
 /* All of it, as it is with SHOWN of the G4 full: on a screen that's new to us. */
