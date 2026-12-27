@@ -9,7 +9,7 @@
 #   g4-update            update to the newest release (asks first)
 #   g4-update --check    say whether there is a newer release (exit 0: there is;
 #                        1: up to date, or only a new install reaches it; 2: offline;
-#                        3: not signed)
+#                        3: not signed; 5: signed, but older than one this Mac has seen)
 #   g4-update --status   the same, as a [Status] key file for System Settings, with how
 #                        far a year's release has got (prepared, installing, on trial)
 #   g4-update --status --local   only the latter (no network)
@@ -115,7 +115,7 @@ describe() {
 	eval "$picked"
 	# Signed, but an older one than this Mac has seen before: put back by someone.
 	local seen; seen=$(cat "$MADE_FILE" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
-	[ "$U_MADE" -ge "$seen" ] || { say "The description of the newest release is older than one this Mac has seen: not using it." >&2; return 3; }
+	[ "$U_MADE" -ge "$seen" ] || { say "The description of the newest release is older than one this Mac has seen: not using it." >&2; return 5; }
 	[ "$(id -u)" != 0 ] || [ "$U_MADE" = "$seen" ] || { mkdir -p "${MADE_FILE%/*}" && echo "$U_MADE" > "$MADE_FILE"; }
 }
 
@@ -142,6 +142,7 @@ status() {
 				"$U_INSTALL_VERSION" "$(esc "$U_INSTALL_NAME")" "$U_INSTALL_URL" ;;
 			2) printf 'state=offline\n' ;;
 			3) printf 'state=unsigned\n' ;;
+			5) printf 'state=older\n' ;;
 			*) printf 'state=error\n' ;;
 		esac
 	fi
