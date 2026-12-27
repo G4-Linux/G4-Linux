@@ -353,10 +353,11 @@ Tools: overlay/.shchk/jsperf (not published).
 0278         ours: a film that jumps, is paused or changes its speed can't stop its page for good any more. The thread with the new picture
              and the main thread waited for each other when the main thread's "stop waiting" came just before the wait began. The sink's
              own mark is looked at once more, under the lock of the wait. Needs nothing. No switch.
-0280         ours: JavaScript's compiler takes a function when it does a share of the interpreter's work that fits its size
-             (WEBKIT_COMPILER_SHARE_KB, set by the Browser when it asks for the compiler), not once it has done a certain amount
-             of work at any time: machine code that has to come from memory again each time is no quicker on a G4 than the
-             interpreter.
+0280         ours: JavaScript's compiler takes a function when it goes on running often, with a share of the interpreter's work that
+             fits its size, for so long that compiling it has paid (WEBKIT_COMPILER_SHARE_KB and WEBKIT_COMPILER_TIMES), not once it
+             has done a certain amount of work at any time: machine code that has to come from memory again each time is slower on a
+             G4 than the interpreter. The compiler is off unless it's asked for. When it is, the Browser sets the first of the two
+             and not yet the second; then the function's size alone says how often in a row. Up to r443 twice was enough.
 0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
              full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
              (browser/kept.h goes by that after a crash).
