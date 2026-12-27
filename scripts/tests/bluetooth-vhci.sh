@@ -25,13 +25,16 @@ python3 - "$ROOT/live/initramfs/init" "$T/init" <<'PY'
 import sys
 s = open(sys.argv[1]).read(); line = 'exec switch_root /mnt/root "$init"'
 assert s.count(line) == 1
-add = ('echo "s0:12345:respawn:/sbin/agetty --autologin root -L 115200 ttyS0 vt100" >> /mnt/root/etc/inittab\n'
+add = ('cp() { /busybox-whole cp "$@"; }; tar() { /busybox-whole tar "$@"; }\n'
+       'echo "s0:12345:respawn:/sbin/agetty --autologin root -L 115200 ttyS0 vt100" >> /mnt/root/etc/inittab\n'
        'cp -a /g4bt /mnt/root/g4bt && mkdir -p /mnt/root/g4bt/m && tar -C /mnt/root/g4bt/m -xf /g4bt/modules.tar && '
        'mount --bind /mnt/root/g4bt/m/lib/modules /mnt/root/lib/modules\n')
 open(sys.argv[2], "w").write(s.replace(line, add + line))
 PY
 chmod 755 "$T/init"
-mkdir -p "$T/x/g4bt" && cp "$T/init" "$T/x/init" && cp -a "$PAYLOAD"/. "$T/x/g4bt/"
+# (The disc's own busybox has only what its first program needs: cp and tar come from a whole one, which answers to no name that begins otherwise.)
+BB=${G4_BUSYBOX:-$HOME/work/buildroot-ppc/bin/busybox}; [ -x "$BB" ] || { echo "no static busybox: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 2; }
+mkdir -p "$T/x/g4bt" && cp "$T/init" "$T/x/init" && cp "$BB" "$T/x/busybox-whole" && cp -a "$PAYLOAD"/. "$T/x/g4bt/"
 (cd "$T/x" && find . | cpio -o -H newc 2>/dev/null | xz --check=crc32 -T0 > "$T/extra.xz")
 cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 
