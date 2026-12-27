@@ -2019,10 +2019,26 @@ static gboolean sandbox_works(void)
 		NULL, NULL, NULL, NULL, &status, NULL) && g_spawn_check_wait_status(status, NULL);
 }
 
-/* The same settings, to be given another User-Agent. */
+/* WebKit's settings, without "speculation rules": a page may name links there that are to be loaded ahead. The Browser doesn't,
+ * for memory, network and processor cost a G4 more than that brings; and up to its 2.52 series, WebKit went through every element of
+ * a page for such links after each change of a style, in pages without rules too: four times a letter typed into a forum's box. */
+static WebKitSettings *new_settings(void)
+{
+	WebKitSettings *s = webkit_settings_new();
+	WebKitFeatureList *all = webkit_settings_get_all_features();
+	for (gsize i = 0; i < webkit_feature_list_get_length(all); i++) {
+		WebKitFeature *f = webkit_feature_list_get(all, i);
+		if (!strcmp(webkit_feature_get_identifier(f), "SpeculationRulesPrefetch"))
+			webkit_settings_set_feature_enabled(s, f, FALSE);
+	}
+	webkit_feature_list_unref(all);
+	return s;
+}
+
+/* The same settings, to be given another User-Agent. (Features aren't properties: they come from new_settings.) */
 static WebKitSettings *copy_settings(WebKitSettings *from)
 {
-	WebKitSettings *to = webkit_settings_new();
+	WebKitSettings *to = new_settings();
 	guint n;
 	g_autofree GParamSpec **props = g_object_class_list_properties(G_OBJECT_GET_CLASS(from), &n);
 	for (guint i = 0; i < n; i++) {
@@ -2139,7 +2155,7 @@ static void setup(GApplication *app, gpointer data)
 	/* WebKit's cache model stays "web browser": for 1 to 1.5 GB of memory that's a 64 MB
 	 * memory cache (32 MB below 1 GB) and two pages kept for Back, and a disk cache of up
 	 * to 1 GB (less on a fuller disk). */
-	settings = webkit_settings_new();
+	settings = new_settings();
 	webkit_settings_set_hardware_acceleration_policy(settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
 	webkit_settings_set_enable_webgl(settings, FALSE);
 	webkit_settings_set_enable_smooth_scrolling(settings, FALSE);
