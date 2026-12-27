@@ -141,7 +141,7 @@ says what a given one has. Dual processors are marked "dual".
 | PowerMac4,2 | iMac G4 15-inch, 2002 | 700/800 MHz G4 | GeForce2 MX 32 MB (NV11) | 15" LCD 1024x768; mini-VGA (mirror) |
 | PowerMac4,5 | iMac G4 17-inch, 2002 | 800 MHz G4 | GeForce4 MX 32 MB (NV17) | 17" LCD 1440x900; mini-VGA |
 | PowerMac6,1 | iMac G4 17-inch 1 GHz, early 2003 | 1 GHz 7455 | GeForce4 MX 64 MB | 17" LCD 1440x900; mini-VGA |
-| PowerMac6,3 | iMac G4 USB 2.0, late 2003 (15" 1 GHz, 17"/20" 1.25 GHz) | 1/1.25 GHz G4 | GeForce FX 5200 Ultra 64 MB (NV34: the 12-inch PowerBook's family) | 15" 1024x768, 17" 1440x900, 20" 1680x1050 LCD; mini-VGA |
+| PowerMac6,3 | iMac G4 USB 2.0, late 2003 (15" 1 GHz, 17"/20" 1.25 GHz) | 1/1.25 GHz G4 (the 15": 7455) | 15": GeForce4 MX (NV18, PCI 10de:0189, seen in a report); 17" and 20": GeForce FX 5200 Ultra 64 MB (NV34: the 12-inch PowerBook's family) | 15" 1024x768, 17" 1440x900, 20" 1680x1050 LCD; mini-VGA |
 | PowerMac4,4 | eMac, 2002 (700/800 MHz) and 2003 (800 MHz/1 GHz, "ATI Graphics") | 700 MHz-1 GHz G4 | GeForce2 MX 32 MB (2002); Radeon 7500 32 MB (2003: the kernel's eMac table) | 17" CRT (built in, to 1280x960); VGA (mirror) |
 | PowerMac6,4 | eMac USB 2.0, 2004 (1.25 GHz) and 2005 (1.42 GHz) | 1.25/1.42 GHz G4 | Radeon 9200 32 MB (2004), Radeon 9600 64 MB (2005) | 17" CRT; VGA (mirror) |
 | PowerMac10,1/10,2 | Mac mini G4 | (section 1, above) | Radeon 9200 | DVI-I |
@@ -557,7 +557,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 | Chips (Macs) | Kernel driver | X driver | 3D | Effects by default |
 |---|---|---|---|---|
 | Rage 128, Rage 128 Pro, Mobility M3 (Titanium 3,2, Cube, Power Mac G4 PCI and 3,1-3,3, Xserve) | aty128fb with linux/0014 (offb before) | fbdev on /dev/fb0 | software only | never: 8-16 MB, no hardware GL |
-| GeForce2 MX, GeForce4 MX/Go, GeForce3, GeForce4 Ti: NV11, NV17, NV18, NV20, NV25, NV28 (iMac G4 4,2/4,5/6,1, the 2002 eMac, GeForce Power Macs, PowerBook 6,1 and 5,1) | nouveau (our 0005-0009 cover them; NV17+ use nv17_fence, NV11 nv10_fence's CPU polling) | nouveau (EXA, DRI2) | Mesa Amber nouveau_vieux, with forge/portage/to-test/media-libs/mesa-amber/0001 (big-endian colours: ABGR before it) | off until a tester confirms; textures and viewport capped at 2048, so a wide dual-head desktop can't composite |
+| GeForce2 MX, GeForce4 MX/Go, GeForce3, GeForce4 Ti: NV11, NV17, NV18, NV20, NV25, NV28 (iMac G4 4,2/4,5/6,1 and the 15-inch 6,3, the 2002 eMac, GeForce Power Macs, PowerBook 6,1 and 5,1) | nouveau (our 0005-0009 cover them; NV17+ use nv17_fence, NV11 nv10_fence's CPU polling) | nouveau (EXA, DRI2) | Mesa Amber nouveau_vieux, with forge/portage/to-test/media-libs/mesa-amber/0001 (big-endian colours: ABGR before it) | off until a tester confirms; textures and viewport capped at 2048, so a wide dual-head desktop can't composite |
 | GeForce FX 5200 Ultra, NV34 (iMac G4 6,3, Power Mac upgrades) | nouveau | nouveau, DRI3 | today's Mesa nv30 | on (gpu_proven's 10de:03xx), full at 64-128 MB |
 | Radeon 7000/7500/8500/9000/9200: r100, r200 (eMac 2003/2004, QuickSilver, the Mirrored Drive Doors' 9000 Pro, Titanium 3,3-3,5, mini, iBook) | radeon | radeon, DRI2 | Amber r100/r200 | off; on once a tester measures 30 fps at the built-in size; also capped at 2048 |
 | Radeon 9600/9800: RV350, R350 (upgrades, eMac 2005, the aluminium PowerBooks) | radeon | radeon (EXA), DRI3 | today's r300 | as for the RV350 laptops |
