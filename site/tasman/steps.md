@@ -23,6 +23,60 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 14
+
+- Fixed: **Browser:** Websites that keep you logged in for good still do after the Browser was closed. *Seen in an emulated Mac.*
+- New: **Browser:** A JavaScript compiler to try, in Settings. Pages that check your browser take a quarter less time, some others longer: it's off.
+- New: **Browser:** If a page crashes with the compiler, the Browser goes on without it by itself. *Seen in an emulated Mac.*
+- New: **Browser:** The scripts of websites it keeps ready may take up to 256 MB, or 4 GB if you choose so. *Seen in an emulated Mac.*
+- Faster: **Browser:** Scripts run about 4 % faster without the compiler.
+- Faster: **Browser:** Secure connections start in 36 ms instead of 41 with many websites.
+- Faster: **Browser:** Pictures that a page wants later aren't loaded at once any more. *Seen in an emulated Mac.*
+- Faster: **Browser:** A picture that a page announces in several sizes is loaded once, not twice. *Seen in an emulated Mac.*
+- Faster: **Browser:** A table with shared borders is laid out with far less work. *Seen in an emulated Mac.*
+- Faster: **Browser:** Rows added at the end of a table are painted together, once. *Seen in an emulated Mac.*
+- Faster: **Browser:** A font that a page names and that isn't here is looked for once, not in every size. *Seen in an emulated Mac.*
+- Fixed: **Browser:** Silent films go on when you scroll back to them. *Seen in an emulated Mac.*
+- Fixed: **Browser:** A film goes on after a gap in its data. *Seen in an emulated Mac.*
+- Fixed: **Browser:** A film or sound that a page has put together itself no longer ends the page. *Seen in an emulated Mac.*
+- Fixed: **Browser:** Pages that decode sound themselves no longer crash, and it isn't noise. *Seen in an emulated Mac.*
+- New: **Browser:** In Dark, websites are asked for their dark version, and the start page is dark as well. *Seen in an emulated Mac.*
+- Fixed: **Browser:** A link clicked in another program brings the Browser to the front. *Seen in an emulated Mac.*
+- Safer: **Browser:** Finished machine code can't be overwritten, and five weak places in the code for PowerPC are mended. *Seen in an emulated Mac.*
+- Faster: **Programs:** Browser, Mail, Notes, Calendar and Photos start about 1 ms sooner each.
+- Fixed: **App Store:** SuperTux, mGBA and FCEUX can be installed. *Seen in an emulated Mac.*
+- Fixed: **App Store:** NetHack opens, also from Launchpad and the Applications folder. *Seen in an emulated Mac.*
+- New: **App Store:** Geany, once installed, is in Applications and Launchpad. *Seen in an emulated Mac.*
+- Fixed: **App Store:** An installation begins with "Getting ready…", not with a package's name. *Seen in an emulated Mac.*
+- Faster: **Contacts:** With hundreds of people, the whole list is made again with a quarter of the work when you clear a search. *Seen in an emulated Mac.*
+- Faster: **Notes:** With hundreds of notes, the whole list is made again with a quarter of the work when you clear a search. *Seen in an emulated Mac.*
+- Fixed: **Contacts and Notes:** A click while the list is made again isn't lost. *Seen in an emulated Mac.*
+- Fixed: **Contacts:** A card that's in two address books: dragging it to a group takes the one you dragged. *Seen in an emulated Mac.*
+- Fixed: **Font Book:** Remove and Turn Off are done to the font they name, also when another one is just being added. *Seen in an emulated Mac.*
+- Fixed: **Activity Monitor:** Quit Process right after a search is for the process that was found. *Seen in an emulated Mac.*
+- Fixed: **Podcasts:** Play Later, Download and Played right after a search are for an episode that was found. *Seen in an emulated Mac.*
+- Fixed: **Music:** Remove from Playlist, Play Later and Song Info right after a search are for the song that was found. *Seen in an emulated Mac.*
+- Fixed: **Files:** The desktop answers clicks while a window of Files waits for an answer, such as Go to Folder. *Seen in an emulated Mac.*
+- Fixed: **Files:** A new extension for a name on the Desktop is asked about once, not twice. *Seen in an emulated Mac.*
+- New: **Files:** The startup disk is called G4 Linux. *Seen in an emulated Mac.*
+- Fixed: **Dock:** Quit in a program's menu never reaches a program that has taken its place. *Seen in an emulated Mac.*
+- New: **Software Update:** It says how large an update is before it begins. *Seen in an emulated Mac.*
+- Faster: **Software Update:** From the next update on, 0.25 MB of settings are fetched instead of 55 MB. *Seen in an emulated Mac.*
+- Fixed: **Software Update:** "Finishing…" once the last program is in, not that program's name for minutes more. *Seen in an emulated Mac.*
+- Fixed: **Menus:** A menu that gets more entries while it's open grows with them. *Seen in an emulated Mac.*
+- Fixed: **Launchpad:** Opened from the Dock, it's whole at once. *Seen in an emulated Mac.*
+- Fixed: **Programs:** One that's open already comes to the front when it's opened again. *Seen in an emulated Mac.*
+- Fixed: **Programs:** Words that can be copied aren't all selected as soon as a window opens. *Seen in an emulated Mac.*
+- Fixed: **Password question:** The menu bar names the program that asks. *Seen in an emulated Mac.*
+- New: **Start-up menu:** Safe graphics stays, if you installed with it, and with a GeForce 4 MX after a minute's use. *Seen in an emulated Mac.*
+- New: **System Information:** It shows the cache of processor cards whose firmware doesn't name its size. *Seen in an emulated Mac.*
+- New: **System Information:** It shows how many processors are in use. *Seen in an emulated Mac.*
+- Fixed: **Login window:** It offers no Sleep on a Mac that can't sleep. *Seen in an emulated Mac.*
+- Fixed: **Setup Assistant:** Without a Wi-Fi card, the page that says so comes once, not twice. *Seen in an emulated Mac.*
+- Faster: **Shutdown:** The compressed swap is left alone, whatever order the services stop in. *Seen in an emulated Mac.*
+- New: **Rage 128:** Its own driver, to try, draws films at large screen sizes too. *Seen in an emulated Mac.*
+- New: **Help:** A report says how large the disks are, what a GeForce's firmware knows, and which processor does what. *Seen in an emulated Mac.*
+
 ## Update 13
 
 - Fixed: **Calendar:** While a search's results are shown, Delete and Edit Event are for the highlighted result, not for an event hidden behind them.
