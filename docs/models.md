@@ -254,6 +254,13 @@ same with the steps on the screen, for a pointer that trembles; `scripts/tests/t
 then puts that recording through the driver as it is and with patch 0012. None of the four
 prints or writes anything that is typed.
 
+The first such minute (28 December 2026, one 12-inch of 2005, 05ac:030a) showed two things. The
+pointer trembles because sensors far from the finger count towards the position: 473 points in
+7.8 seconds under a finger that rested near a corner, none with patch 0012. And a finger that
+came down softly wasn't seen for 6.3 seconds: no sensor rose by the threshold from one sample
+to the next, and the driver starts its sums from nothing at each sample while it sees no
+finger. Patch 0012 doesn't change that.
+
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
 doesn't have: on every pre-2005 G4 the switch was greyed out, and tapping was whatever
