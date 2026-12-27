@@ -49,9 +49,9 @@ SAFE="$SAFE modprobe.blacklist=bochs"
 fail=0
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
 
-# (The disc's own busybox has only what its first program needs: what's added to that here has cp and the rest from a whole one, /bb.)
+# (The disc's own busybox has only what its first program needs: what's added to that here has cp and the rest from a whole one, /busybox-whole: it answers to no name that begins otherwise.)
 BB=${G4_BUSYBOX:-$HOME/work/buildroot-ppc/bin/busybox}; [ -x "$BB" ] || { echo "no static busybox: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 2; }
-cp "$BB" "$T/bb"
+cp "$BB" "$T/busybox-whole"
 
 # Runs beside the CD's own system, and says on the serial port how far it has come.
 cat > "$T/probe" <<'EOF'
@@ -79,7 +79,7 @@ python3 - "$ROOT/live/initramfs/init" "$T/init" <<'PY'
 import sys
 s = open(sys.argv[1]).read(); line = 'exec switch_root /mnt/root "$init"'
 assert s.count(line) == 1
-s = s.replace(line, '''cp() { /bb cp "$@"; }; sed() { /bb sed "$@"; }; chmod() { /bb chmod "$@"; }
+s = s.replace(line, '''cp() { /busybox-whole cp "$@"; }; sed() { /busybox-whole sed "$@"; }; chmod() { /busybox-whole chmod "$@"; }
 cp /probe /mnt/root/probe; sed "s#INIT#$init#" /start > /mnt/root/start; chmod 755 /mnt/root/probe /mnt/root/start
 [ ! -s /fbdev_drv.so ] || cp /fbdev_drv.so /mnt/root/usr/lib/xorg/modules/drivers/fbdev_drv.so
 [ ! -d /lib/modules ] || cp -a /lib/modules/. /mnt/root/usr/lib/modules/
@@ -126,7 +126,7 @@ one() {
 	LOG=$OUT/$step-serial.log; MON=$T/monitor; : > "$LOG"; rm -f "$MON" "$T/fbdev_drv.so"
 	[ -z "$drv" ] || cp "$drv" "$T/fbdev_drv.so"
 	[ "$step" = before ] || [ -z "${G4_MODULES:-}" ] || tar -xf "$G4_MODULES" -C "$T"
-	(cd "$T" && { ls init probe start bb fbdev_drv.so 2>/dev/null; [ ! -d lib ] || find lib; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > extra.xz)
+	(cd "$T" && { ls init probe start busybox-whole fbdev_drv.so 2>/dev/null; [ ! -d lib ] || find lib; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > extra.xz)
 	cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 	# shellcheck disable=SC2086
 	setsid nice -n 10 qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m "${G4_MEM:-1280}" $video \
@@ -165,7 +165,7 @@ one() {
 # Each start in a folder and a shell of its own, which stops its own machine whatever happens;
 # what it has to say comes out in one piece when it ends.
 run() {   # run STEP
-	T=$TOP/$1; mkdir "$T"; cp "$TOP"/{init,probe,start,bb} "$T/"; QEMU_PG=; pids=(); fail=0
+	T=$TOP/$1; mkdir "$T"; cp "$TOP"/{init,probe,start,busybox-whole} "$T/"; QEMU_PG=; pids=(); fail=0
 	trap 'group_stop "$QEMU_PG"' EXIT; trap 'exit 1' INT TERM
 	one "$1" > "$T/said" 2>&1; cat "$T/said"; exit "$fail"
 }
