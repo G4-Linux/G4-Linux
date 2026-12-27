@@ -363,6 +363,6 @@ mkdir -p "$(dirname "$REVISION_FILE")" && echo "$U_REVISION" > "$REVISION_FILE"
 now="$(shown)"
 say "" "G4 Linux is now $now."
 # A restart only if this update brought a kernel (not one an earlier run did, already started).
-newest="$(comm -13 <(printf '%s\n' "$before") <(kernels) | tail -n 1)"
+newest="$(kernels | grep -vxF -f <(printf '%s\n' "$before") | tail -n 1)"
 [ -n "$newest" ] && say "A new kernel ($newest) is installed: restart to start it."
 exit 0
