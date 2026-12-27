@@ -149,6 +149,7 @@ control-click.sh               hand   -    forge/portage/patches/x11-drivers/xf8
 control-click/press.py         part   -    control-click.sh
 dead-contexts.sh               hand   -    kernel/patches/to-test     # its program built for the G4, and a Mac or an emulated one, as root
 freetype/few.py                part   -    autohinter.sh
+gdk-pictures-altivec.sh        test   600  forge/portage/patches
 gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.conf
 gst-colours.sh                 test   600  forge/portage/patches
 layers-check.sh                part   -    compositor-layers.sh
