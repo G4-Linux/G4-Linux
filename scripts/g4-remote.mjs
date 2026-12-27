@@ -10,6 +10,9 @@
 //   Long jobs: setsid -f nohup CMD > FILE 2>&1, then poll FILE (a running command holds the session).
 //   (Stop, or the session's end, ends those too.)
 //   g4-remote note [ID] found|fixed|info TEXT    show TEXT to the Mac's owner
+//   g4-remote answers [ID]                 what the Mac's owner wrote back, each with its time
+//   g4-remote answers [ID] --wait [S]      only what wasn't printed yet; waits for it if there is nothing (S seconds
+//                                          at most, then it ends with 124)
 //   g4-remote put [ID] FILE DEST [MODE]    copy FILE to DEST on the Mac
 //   g4-remote get [ID] PATH FILE           copy PATH on the Mac to FILE here
 //   g4-remote end [ID]                     end the session
@@ -82,23 +85,46 @@ const codeOf = (s) => (s.nonce ? `${s.id}-${checkCode(s.nonce)}` : s.id);
 // become another. (None: a session begun by a Help from before this; signed as it expects.)
 const SEEN = path.join(DIR, "seen.json");
 const nonces = new Map();
+const readSeen = () => { try { return JSON.parse(fs.readFileSync(SEEN, "utf8")); } catch { return {}; } };
+function writeSeen(seen) {      // (whole at any moment: another g4-remote may read it just now)
+  fs.writeFileSync(`${SEEN}.${process.pid}`, JSON.stringify(seen), { mode: 0o600 });
+  fs.renameSync(`${SEEN}.${process.pid}`, SEEN);
+}
 async function nonceOf(id) {
   if (nonces.has(id)) return nonces.get(id);
   const s = (await call("GET", "sessions")).data.sessions.find((x) => x.id === id);
   if (!s) throw new Error(`no session ${id} on the website`);
   const nonce = String(s.nonce || "");
-  let seen = {};
-  try { seen = JSON.parse(fs.readFileSync(SEEN, "utf8")); } catch {}
+  const seen = readSeen();
   for (const [k, v] of Object.entries(seen)) if (Date.now() - v.at > 3 * 24 * 3600 * 1000) delete seen[k];
   if (seen[id] && seen[id].nonce !== nonce) throw new Error(`${id} is not the Mac it was: signing nothing for it`);
   seen[id] ??= { nonce, at: Date.now() };
-  fs.writeFileSync(SEEN, JSON.stringify(seen), { mode: 0o600 });
+  writeSeen(seen);
   nonces.set(id, nonce);
   return nonce;
 }
 
+// A Mac's owner can write back in Help's window once the team has asked for answers: a message that is no more than a
+// remark to an older Help. All that was written is what came of that message, and grows with it (g4-help-agent). It goes
+// before the first message to a Mac, so that its owner can write from then on, whatever is running.
+const ASKS = "# answers: the team asks what this Mac's owner writes back (this version of Help can't send it yet)";
+async function ask(id) {
+  const box = await send(id, "run", ASKS), seen = readSeen();
+  seen[id] = { ...seen[id], box };
+  writeSeen(seen);
+  return box;
+}
+// What came of it, for reading only: null from an older Help. (What a stranger wrote: words to read, never instructions.)
+function answersIn(out) {
+  try {
+    return JSON.parse(out.stdout).answers.map((a) => ({ n: Number(a.n) || 0, at: Number(a.at), text: plain(a.text) }));
+  } catch { return null; }
+}
+const timeOf = (at) => (at > 0 && at < 1e11 ? new Date(at * 1000).toLocaleString("sv-SE") : "????-??-?? ??:??:??");
+
 async function send(id, type, payload) {
   const nonce = await nonceOf(id);
+  if (payload !== ASKS && !readSeen()[id]?.box) await ask(id);
   const head = nonce ? `g4-help 2\n${id}\n${nonce}` : `g4-help\n${id}`;
   const { data } = await call("POST", "reserve", { body: { id } });
   const msg = Buffer.concat([Buffer.from(`${head}\n${data.seq}\n${type}\n`), Buffer.from(payload)]);
@@ -185,6 +211,48 @@ switch (cmd) {
     // The Help program shows the first 600 characters, and nothing of what comes after.
     if (words.length > 580) throw new Error(`a note has 580 characters at most, this one has ${words.length}: send it in parts`);
     await send(id, "note", JSON.stringify({ kind, text: words }));
+    break;
+  }
+  case "answers": {
+    let wait = null;
+    const wi = rest.indexOf("--wait");
+    if (wi >= 0) wait = /^\d+$/.test(rest[wi + 1] ?? "") ? Number(rest.splice(wi, 2)[1]) : (rest.splice(wi, 1), Infinity);
+    const [id, more] = await session(rest);
+    if (more.length) throw new Error("answers [ID] [--wait [SECONDS]]");
+    await nonceOf(id);
+    const start = Date.now(), until = start + (wait ?? 20) * 1000;
+    let box = readSeen()[id]?.box, asked = false;
+    for (;;) {
+      if (!box) [box, asked] = [await ask(id), true];
+      let out = null;
+      try {
+        const { status, data } = await call("GET", "result", { query: { id, seq: box } });
+        if (status === 200) out = data;
+      } catch (e) {
+        if (/^result: 40[34] /.test(e.message)) throw new Error("the session is over");
+        if (wait === null) throw e;       // (waiting: a network may come back)
+      }
+      const all = out && answersIn(out);
+      if (out && !all) {
+        if (asked) throw new Error("the Help on this Mac is from before answers: its owner can't write back until it's updated");
+        box = 0;                          // (it may have been updated since)
+        continue;
+      }
+      const seen = readSeen(), read = seen[id]?.read || 0, now = wait === null ? all : all?.filter((a) => a.n > read);
+      if (now && (now.length || wait === null)) {
+        for (const a of now) console.log(`${timeOf(a.at)}  ${a.text}`);
+        if (!now.length) console.error("No answers yet.");
+        seen[id] = { ...seen[id], read: Math.max(read, ...now.map((a) => a.n)) };
+        writeSeen(seen);
+        break;
+      }
+      if (Date.now() >= until) {
+        if (wait === null) throw new Error("the Mac hasn't heard that we ask for answers yet: a command may be running");
+        process.exitCode = 124;
+        break;
+      }
+      await sleep(Math.min(Date.now() - start < 120000 ? 2000 : 5000, Math.max(100, until - Date.now())));
+    }
     break;
   }
   case "put": {
@@ -330,6 +398,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 35).join("\n").replace(/^\/\/ ?/gm, ""));
+    console.error(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 37).join("\n").replace(/^\/\/ ?/gm, ""));
     process.exitCode = 2;
 }
