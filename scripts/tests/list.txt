@@ -264,6 +264,7 @@ control-click-settings.sh      test   300  apps/settings,shell/controlclick.h
 default-apps.py                quick  60   branding/desktop/mimeapps.list
 fake-notifications.py          part   -    calendar-alerts.sh
 guide.sh                       test   600  apps/guide
+help-answers.sh                hand   -    help,scripts/g4-remote.mjs,site/api/help # site/node_modules (npm install in site)
 help-app.sh                    test   600  help
 help-ideas.sh                  hand   -    site/lib/ideas.js          # site/node_modules (npm install in site)
 help-redirects.py              test   300  help
