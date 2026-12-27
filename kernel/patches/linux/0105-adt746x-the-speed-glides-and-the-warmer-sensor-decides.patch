@@ -7,7 +7,9 @@ On a 12-inch PowerBook the fan goes on and off and changes its pitch all the tim
   for as long as it stays so. On an ADT7460 the one that changed last wins, so the fans can go down to 64 though the
   processor should have 172: when the second sensor gets to its limit for the first time since the start,
   or comes back down to it from two degrees above, and the first one stays as it is. It lasts until that
-  one is two degrees warmer or cooler. (Both seen with a pretend chip, not on a Mac yet.)
+  one is two degrees warmer or cooler. (A PowerBook6,2, which has an ADT7460, did it: as the graphics chip got
+  warm the fan went from 253 to 118 with the processor at 58 degrees, and as it cooled again it was at 64 for ten
+  seconds with the processor at 56 and 57. The turns of an ADT7467 were seen with a pretend chip only.)
 - Two degrees more or less change the speed by 54 of 255 at once, about 1400 revolutions on a PowerBook6,2.
 - The fans stop two degrees under the limit. A quarter of their speed is often enough to get there, so they
   soon start again. What was set last isn't forgotten then: they come on at two or three
@@ -17,7 +19,7 @@ Now:
 - Each sensor has its own speed, and the faster one is set.
 - It goes up with each degree as before, by the same table: a quarter at the limit, full speed eight
   degrees over it. It comes down when it's three degrees cooler than what it was set for.
-- The fans stop when both sensors are six degrees under their limits.
+- The fans stop when both sensors are three degrees under their limits, never at a warmer temperature than before.
 - Every half second the speed takes a step towards where it should be: up by a quarter of the way, 4 of 255
   at least, down by a 32nd, 1 at least. There's no gliding where it got hot suddenly (three degrees' worth
   or more), nor to full speed.
@@ -26,16 +28,25 @@ At a temperature that stays no sensor gets less than before, and full speed come
 last limits, what happens with a byte that is no temperature, and setting the chip up after a sleep are
 as they were. The fans run for longer, mostly at their lowest speed.
 
+Kernel r8 had this with six degrees for the stop. On a PowerBook6,2 the fan then never stood still again: at its lowest speed
+it cools the processor to 47 or 48 degrees, not to 44. A Mac that falls silent at rest should go on doing so.
+
 Comes after 0104.
 
-Tested: the driver itself, before and after, with a pretend chip. scripts/tests/fan-driver/run.sh: 22 checks for each of the two
+Tested: the driver itself, before and after, with a pretend chip. scripts/tests/fan-driver/run.sh: 24 checks for each of the two
 chips, bad bytes and a sleep among them, all pass. model.py there: one sensor over its limit, the
 other cool, 6495 temperatures that stay, for both chips: slower than before in none. With both changing, in 2 of 4825:
 there the old speed was left over from the other sensor, which had cooled by several degrees within
-seconds. On the way up it's behind the old one for 8 seconds at most. In a pretend PowerBook (how it warms and cools is
-assumed) starts go from 2.0 to 0.6 in ten minutes, sudden changes from 18 to 0.2. With the temperatures of a
-PowerBook6,2 in use, 20 minutes, 49 to 58 degrees, sudden changes go from 11 to 1. The driver as it was gives
-the speeds measured there in 598 of 600 looks, if two of them had a wrong byte. The new one hasn't run on a Mac yet.
+seconds. On the way up it's behind the old one for 8 seconds at most. None of 1092 pairs of temperatures
+stops the fans that didn't before. In a pretend PowerBook (how it warms and cools is
+assumed) sudden changes go from 18 to 0.2 in ten minutes; starts don't get fewer, 2.3 where there were 2.0 (with six
+degrees 0.6). The driver as it was gives the speeds measured on a PowerBook6,2 in 598 of 600 looks, if two of
+them had a wrong byte.
+On that PowerBook, with six degrees (r8): 28 minutes of rest, work and cooling down, the same before and after. Sudden
+changes while the fan runs went from 15 to 1; before, it also stopped and started six times. With the processor at 58 degrees and the graphics
+chip at 73 to 79 the fan stayed at 253. Three programs read the chip all the time for a minute: 3414 looks, none
+wrong. In the half hour before, without them, 6 of 824 were, and once the fan went to full speed at 49 degrees. With three degrees it
+hasn't run on a Mac yet.
 
 --- a/drivers/macintosh/therm_adt746x.c
 +++ b/drivers/macintosh/therm_adt746x.c
@@ -58,7 +69,7 @@ the speeds measured there in 598 of 600 looks, if two of them had a wrong byte. 
 + * that runs.
 + */
 +#define HOLD         3
-+#define STOP_BELOW   6
++#define STOP_BELOW   3
 +#define SUDDEN       3		/* this many degrees' worth of speed: no gliding */
 +#define FULL         8		/* degrees over a limit: full speed, no gliding */
 +#define LOOK_MS      2000	/* from one look at the sensors to the next */

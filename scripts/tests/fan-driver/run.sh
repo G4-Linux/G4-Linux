@@ -33,6 +33,8 @@ int main(void)
 		reg[0x25] = 53; looks(9); is("3 degrees over its limit: 118, as before", fan() == 118);
 		reg[0x25] = 60; looks(2); is("10 degrees over: full speed, as before", fan() == 255);
 		reg[0x25] = 44; looks(60); is("6 degrees under it: it stands still again, within 2 minutes", fan() == 0);
+		mac(42, 45); reg[0x25] = 53; looks(9); reg[0x25] = 47; reg[0x27] = 67; looks(60); is("both 3 degrees under: it stands still, too", fan() == 0);
+		mac(42, 45); reg[0x25] = 53; looks(9); reg[0x25] = 40; reg[0x27] = 68; looks(60); is("one 2 degrees under, the other cool: it runs on", fan() == 64);
 		mac(42, 45); looks(2); wrong(0x25, 1, 0xff); looks(1); is("0xff once: the fan stands still", fan() == 0 && th->temps[1] == 42);
 		mac(42, 45); looks(2); wrong(0x27, 2, 0xff); looks(1); is("0xff twice in one look, the other sensor: still the last temperature", fan() == 0 && th->temps[2] == 45);
 		mac(42, 45); looks(2); wrong(0x25, 1, 0xff); is("0xff while somebody looks at it: 42 is shown", shows(1) == 42);
