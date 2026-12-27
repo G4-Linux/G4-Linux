@@ -1,9 +1,9 @@
 NAME="G4 Linux"
-PRETTY_NAME="G4 Linux 27 Tasman"
+PRETTY_NAME="G4 Linux 27.1 Tasman"
 ID=g4linux
 ID_LIKE=gentoo
 VERSION_ID="2027"
-VERSION="27"
+VERSION="27.1"
 VERSION_CODENAME=tasman
 ANSI_COLOR="1;35"
 LOGO=g4linux
