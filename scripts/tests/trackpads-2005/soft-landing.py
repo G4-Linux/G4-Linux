@@ -4,14 +4,14 @@
 
   soft-landing.py APPLETOUCH.C [RECORDING]     the bare Linux's driver; a minute recorded with trackpad-record.py --minute. Without it, rest noise is made up
 
-Our driver with patch 0012, and with the patch for this as well, side by side. THE LIMITS WERE WRITTEN BEFORE ANY CURE WAS WRITTEN (28 December 2026):
+Our driver without patch 0019 and with it, side by side. THE LIMITS WERE WRITTEN BEFORE ANY CURE WAS WRITTEN (28 December 2026):
 a finger is there from the first sample in which a sensor of each axis stands 5 above its rest until the last such one, and the driver must see it from
 0.15 s after the one until 0.15 s before the other, without a gap; no finger in any sample with the hands off; the way of a resting finger at most
-0.2 mm/s more than with 0012 alone; no finger from sensors that rise together at up to 5 counts a second, nor from each at a pace of its own, nor from
+0.2 mm/s more than the least so far (0.06 and 0.00, for the first real minute); no finger from sensors that rise together at up to 5 counts a second, nor from each at a pace of its own, nor from
 the pad's own noise in 30 minutes, nor from 1.5 times that noise in 10; a sensor that rose under a finger is let go of no later than before."""
 import glob, gzip, importlib.util, json, math, os, random, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); spec = importlib.util.spec_from_file_location("replay", HERE + "/replay.py"); P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
-CURE = os.environ.get("CURE") or (glob.glob(P.TREE + "/kernel/patches/*/*-appletouch-*soft*.patch") + [""])[0]
+CURE = os.environ.get("CURE") or (glob.glob(P.TREE + "/kernel/patches/*/0019-appletouch-*.patch") + [""])[0]
 RATE = 125; USE = list(range(16)) + list(range(26, 42)); PAD = 0x30A; MM = 104 / (15 * 64), 75 / (15 * 43); bad = 0
 
 
@@ -39,7 +39,7 @@ def finger(x, y, peak): return [0 if 16 <= k < 26 else peak * math.exp(-((k if k
 
 
 def main(source, recording=None):
-    rnd = random.Random(7); d = tempfile.TemporaryDirectory(); have = P.OURS + [P.QUIET]; old, new = P.build(source, have, d.name + "/old"), P.build(source, have + [CURE], d.name + "/new")
+    rnd = random.Random(7); d = tempfile.TemporaryDirectory(); have = P.OURS; old, new = P.build(source, have, d.name + "/old"), P.build(source, have + [CURE], d.name + "/new")
     if recording:
         raw = json.load(gzip.open(recording, "rt"))["raw"]; T = [r[0] for r in raw]; flat = P.R.unwrap([r[1] + r[2] for r in raw]); up = []; mid = lambda q: [sorted(c)[len(q) // 2] for c in zip(*q)]; base = mid(flat[:RATE]); half = RATE // 2
         for i, r in enumerate(flat):      # (rest is the middle of the last half second in which no sensor moved by more than 2 and no finger lay there: by the sensors alone, whatever a driver says. The first second is hands off)
@@ -57,8 +57,8 @@ def main(source, recording=None):
             ok("a finger from %.2f to %.2f s: seen after %.2f s (before: %.2f)%s" % (a, b, first - a, was - a, "" if not miss else ", NOT SEEN in %d samples" % len(miss)), not miss)
         ghost, was = ([r[0] for r in rows if r[4] and not any(a - .05 <= r[0] <= b + .05 for a, b in F)] for rows in (B, A)); ok("hands off, %.0f s: %d samples with a finger (before: %d)" % (sum(not any(a <= t <= b for a, b in F) for t in T) / RATE, len(ghost), len(was)), not ghost)
         ok("no finger taken for two: %d samples (before: %d)" % (sum(r[5] > 1 for r in B), sum(r[5] > 1 for r in A)), sum(r[5] > 1 for r in B) <= sum(r[5] > 1 for r in A))
-        for what, a, b in (("in the middle", 9, 17.8), ("near the corner", 19.6, 27.4)):
-            v = [P.spread([(r[0], r[1] * MM[0], r[2] * MM[1]) for r in rows if r[4] and a <= r[0] < b])[0] for rows in (A, B)]; ok("a resting finger %s goes %.2f mm/s (before: %.2f)" % (what, v[1], v[0]), v[1] <= v[0] + .2)
+        for what, a, b, least in (("in the middle", 9, 17.8, .06), ("near the corner", 19.6, 27.4, 0)):
+            v = [P.spread([(r[0], r[1] * MM[0], r[2] * MM[1]) for r in rows if r[4] and a <= r[0] < b])[0] for rows in (A, B)]; ok("a resting finger %s goes %.2f mm/s (before: %.2f)" % (what, v[1], v[0]), v[1] <= least + .2)
         quiet = [i for i, t in enumerate(T) if not any(a - .6 <= t <= b + .3 for a, b in F)]; pieces = []
         for i in quiet:
             if pieces and i == pieces[-1][-1] + 1: pieces[-1].append(i)

@@ -1,0 +1,180 @@
+appletouch: a steady pointer on the 2005 PowerBooks' trackpads
+
+The pads of the 2005 PowerBooks and iBook G4 (Fountain, Geyser 1 and 2) send each sensor's
+value, and the driver adds up its changes. Three things go wrong on them:
+
+ The pointer trembles. Since the smoothing of 2014 (739204bc9577, made on later MacBooks'
+ pads) every sensor counts towards the position, however little it reads, and these pads
+ drift with heat: a sensor far from the finger that reads a few counts pulls the position
+ towards it. Leave the sensors below the threshold out, as before 2014. A finger raises only
+ two or three sensors of an axis above it, though, and one that came and went at its full
+ value would move the position by 1 to 1.8 mm at once: near the threshold it counts half.
+
+ The pressure mustn't fall with that, or libinput takes a weak finger for none and the
+ pointer stops: every sensor still counts towards the pressure.
+
+ A finger that comes down softly isn't seen, however long it lies there. The driver cleared
+ its sums at every sample without a finger, so some sensor on each axis had to rise by the
+ threshold from one sample to the next, 8 ms later. Clear them on release, and then only at
+ every 16th sample (0.13 s). A pad that warms up is far slower than that.
+
+The MacBooks' pads (Geyser 3 and 4) are unchanged.
+
+Measured on one PowerBook G4 12-inch of 2005 (05ac:030a, Fountain): two minutes of the pad's
+own sensors, one with a firm finger and one with the lightest touch the pointer still
+followed, put through this driver with and without the change (scripts/tests/trackpads-2005/).
+Root mean square, in millimetres:
+
+                                              firm              light
+                                         before  with it   before  with it
+ finger at rest in the middle             0.48    0.09      1.69    0.11
+ finger at rest near a corner             1.53    0.00      1.43    0.10
+ slow line, off its own quarter second    0.50    0.16      0.78    0.26
+ slow circles, the same                   0.55    0.42      0.64    0.40
+
+No touch that the driver saw before is lost, the button is the same in every sample, and with
+the hands off there is no finger (43 s of the two minutes; 30 minutes made up from the pad's
+rest noise). A finger that lay there for 7.9 s is seen after 0.02 s, before after 6.32 s.
+Output for nine MacBook pads' ids, from made-up packets: the same.
+
+NOT READY FOR EVERYBODY. A limit written down beforehand was missed: through libinput the
+pointer stood still in more fifths of a second than before in two parts of those minutes (3
+against 1, 3 against 0), and was less even in one. A finger that takes over a second to come
+down still isn't seen; if all sensors rose by 20 counts a second there would be a finger where
+none is. Not tried yet: a pad that warms up, and Geyser 1 and 2 pads.
+As a module for our 7.3.9 it compiles without a warning (W=1), and in an emulated G4 it gives the
+replay's 5,356 reports, one by one.
+
+--- a/drivers/input/mouse/appletouch.c
++++ b/drivers/input/mouse/appletouch.c
+@@ -181,6 +181,13 @@ MODULE_DEVICE_TABLE(usb, atp_table);
+  */
+ #define ATP_ONE_AXIS_SAMPLES	20
+ 
++/*
++ * While there is no finger, the changes are added up over so many samples (about
++ * 0.13 s) before they start from nothing again.  A pad that warms up is far
++ * slower.
++ */
++#define ATP_IDLE_SAMPLES	16
++
+ /* Geyser initialization constants */
+ #define ATP_GEYSER_MODE_READ_REQUEST_ID		1
+ #define ATP_GEYSER_MODE_WRITE_REQUEST_ID	9
+@@ -222,6 +229,7 @@ struct atp {
+ 	signed char		xy_cur[ATP_XSENSORS + ATP_YSENSORS];
+ 	signed char		xy_old[ATP_XSENSORS + ATP_YSENSORS];
+ 	int			xy_acc[ATP_XSENSORS + ATP_YSENSORS];
++	bool			xy_used[ATP_XSENSORS + ATP_YSENSORS];
+ 	int			smooth[ATP_SMOOTHSIZE];
+ 	int			smooth_tmp[ATP_SMOOTHSIZE];
+ 	int			idlecount;	/* number of empty packets */
+@@ -343,6 +351,43 @@ static void atp_reinit(struct work_struct *work)
+ 			retval);
+ }
+ 
++/*
++ * What a sensor weighs in the position, scaled up to help avoid truncation
++ * errors.
++ *
++ * The pads of the 2005 PowerBooks and iBook (Fountain, Geyser 1 and 2) drift
++ * with heat, and a sensor far from the finger that reads a few counts pulls
++ * the position towards it: the pointer trembles.  So on these the sensors
++ * below the threshold are left out.  But a finger raises only two or three
++ * sensors of an axis above it, and if one came and went at its full value the
++ * pointer would jump by a millimetre or two.  So near the threshold a sensor
++ * counts half: on its way out until next to nothing is left of it, and on its
++ * way in from one below the threshold, if the sensor beside it is above.
++ */
++static int atp_weight(struct atp *dev, int i, int first, int last)
++{
++	int *acc = dev->xy_acc;
++	int v = acc[i];
++
++	if (dev->info->callback != atp_complete_geyser_1_2)
++		return v << ATP_SCALE;
++
++	if (v >= threshold) {
++		dev->xy_used[i] = true;
++		return v << ATP_SCALE;
++	}
++	if (v <= 1)
++		dev->xy_used[i] = false;
++
++	if (dev->xy_used[i] ||
++	    (v == threshold - 1 &&
++	     ((i > first && acc[i - 1] >= threshold) ||
++	      (i < last && acc[i + 1] >= threshold))))
++		return v << (ATP_SCALE - 1);
++
++	return 0;
++}
++
+ static int atp_calculate_abs(struct atp *dev, int offset, int nb_sensors,
+ 			     int fact, int *z, int *fingers)
+ {
+@@ -355,7 +400,7 @@ static int atp_calculate_abs(struct atp *dev, int offs
+ 	int *xy_sensors = dev->xy_acc + offset;
+ 
+ 	/* values to calculate mean */
+-	int pcum = 0, psum = 0;
++	int pcum = 0, psum = 0, total = 0;
+ 	int is_increasing = 0;
+ 
+ 	*fingers = 0;
+@@ -402,9 +447,11 @@ static int atp_calculate_abs(struct atp *dev, int offs
+ 	 */
+ 
+ 	memset(dev->smooth, 0, 4 * sizeof(dev->smooth[0]));
+-	/* Pull base values, scaled up to help avoid truncation errors. */
+-	for (i = 0; i < nb_sensors; i++)
+-		dev->smooth[i + 4] = xy_sensors[i] << ATP_SCALE;
++	for (i = 0; i < nb_sensors; i++) {
++		dev->smooth[i + 4] = atp_weight(dev, offset + i, offset,
++						offset + nb_sensors - 1);
++		total += xy_sensors[i];
++	}
+ 	memset(&dev->smooth[nb_sensors + 4], 0, 4 * sizeof(dev->smooth[0]));
+ 
+ 	for (pass = 0; pass < 4; pass++) {
+@@ -436,6 +483,13 @@ static int atp_calculate_abs(struct atp *dev, int offs
+ 
+ 	if (psum > 0) {
+ 		*z = psum >> ATP_SCALE;        /* Scale down pressure output. */
++		/*
++		 * The sensors left out of the position still count towards the
++		 * pressure, or a light finger's falls below what libinput takes
++		 * for a touch.
++		 */
++		if (dev->info->callback == atp_complete_geyser_1_2)
++			*z = total;
+ 		return pcum * fact / psum;
+ 	}
+ 
+@@ -651,6 +705,7 @@ static void atp_complete_geyser_1_2(struct urb *urb)
+ 		dev->y_old = y;
+ 
+ 	} else if (!x && !y) {
++		bool released = dev->fingers_old;
+ 
+ 		dev->x_old = dev->y_old = -1;
+ 		dev->fingers_old = 0;
+@@ -658,8 +713,16 @@ static void atp_complete_geyser_1_2(struct urb *urb)
+ 		input_report_abs(dev->input, ABS_PRESSURE, 0);
+ 		atp_report_fingers(dev->input, 0);
+ 
+-		/* reset the accumulator on release */
+-		memset(dev->xy_acc, 0, sizeof(dev->xy_acc));
++		/*
++		 * Reset the accumulator on release, and now and then after it.
++		 * Not at each sample: a finger that comes down softly raises no
++		 * sensor by the threshold from one to the next.
++		 */
++		if (released || ++dev->idlecount >= ATP_IDLE_SAMPLES) {
++			dev->idlecount = 0;
++			memset(dev->xy_acc, 0, sizeof(dev->xy_acc));
++			memset(dev->xy_used, 0, sizeof(dev->xy_used));
++		}
+ 	}
+ 
+ 	if (fingers != dev->fingers_old)

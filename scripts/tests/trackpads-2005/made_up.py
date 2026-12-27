@@ -5,7 +5,7 @@
   made_up.py FILE [calm|drift]     what trackpad-record.py --minute would have written, sensors only
 
 How strong a finger is and how sensors drift is ASSUMED, not measured: a finger covers two to three sensors, every sensor trembles by one,
-and with "drift" those far from the finger rise and fall by up to 4 of 255 now and then, as patch 0012 supposes."""
+and with "drift" those far from the finger rise and fall by up to 4 of 255 now and then, as patch 0019 supposes."""
 import gzip, json, math, os, random, sys
 
 STEPS = (("hands off", 0, 5), ("still, middle", 5, 15), ("still, corner", 15, 25), ("slow line", 25, 35), ("slow circles", 35, 45), ("clicks", 45, 55), ("hands off", 55, 65))

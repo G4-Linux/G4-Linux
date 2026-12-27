@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What the kernel's driver makes of a minute recorded with trackpad-record.py --minute, as it is and with patch 0012.
+"""What the kernel's driver makes of a minute recorded with trackpad-record.py --minute, as it is and with patch 0019.
 
   replay.py APPLETOUCH.C FILE      APPLETOUCH.C: the driver of the bare Linux; the patches are this tree's. Needs gcc or clang, and patch.
 
-The driver's own code runs, with patches 0015 and 0016 (as in our kernel), and with 0012 as well, at thresholds 5, 7 and 9.
-WHAT COUNTS WAS FIXED BEFORE ANY REAL RECORDING (28 December 2026). 0012 is better at a threshold if
+The driver's own code runs, with patches 0015 and 0016 (as in our kernel), and with 0019 as well, at thresholds 5, 7 and 9.
+WHAT COUNTS WAS FIXED BEFORE ANY REAL RECORDING (28 December 2026). The patch is better at a threshold if
  - with a finger that keeps still (both steps together) the position goes at least a third less way than the driver as it is, at 5, and
  - no touch of at least 0.1 s gets lost: none that the driver as it is sees while a hand is there, and none that the sensors show and it sees, too.
 The first two seconds of each step aren't counted: that is the hand changing over. Way is in millimetres, of a pad of 104 by 75."""
 import glob, gzip, importlib.util, json, math, os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); TREE = HERE + "/../../.."
 spec = importlib.util.spec_from_file_location("rec", TREE + "/scripts/trackpad-record.py"); R = importlib.util.module_from_spec(spec); spec.loader.exec_module(R)
-OURS = [glob.glob(TREE + "/kernel/patches/linux/%s-appletouch-*.patch" % n)[0] for n in ("0015", "0016")]; QUIET = glob.glob(TREE + "/kernel/patches/*/0012-appletouch-*.patch")[0]
+OURS = [glob.glob(TREE + "/kernel/patches/linux/%s-appletouch-*.patch" % n)[0] for n in ("0015", "0016")]; STEADY = glob.glob(TREE + "/kernel/patches/*/0019-appletouch-*.patch")[0]
 SKIP = 2.0
 
 
@@ -86,7 +86,7 @@ def judge(rec, drivers):
 def main(source, path):
     with gzip.open(path, "rt") as f: rec = json.load(f)
     with tempfile.TemporaryDirectory() as d:
-        a, b = build(source, OURS, d + "/a"), build(source, OURS + [QUIET], d + "/b"); out, seen, known = judge(rec, [("as it is, 5", a, 5), ("as it is, 7", a, 7), ("as it is, 9", a, 9), ("0012, 5", b, 5), ("0012, 7", b, 7), ("0012, 9", b, 9)])
+        a, b = build(source, OURS, d + "/a"), build(source, OURS + [STEADY], d + "/b"); out, seen, known = judge(rec, [("as it is, 5", a, 5), ("as it is, 7", a, 7), ("as it is, 9", a, 9), ("0019, 5", b, 5), ("0019, 7", b, 7), ("0019, 9", b, 9)])
     said = [d for d in rec["driver"] if d[4]]
     if said:                                              # (is this replay to be believed? The driver on that Mac said where it saw the finger, too)
         near = {}
@@ -95,7 +95,7 @@ def main(source, path):
         same = sum(any(abs(t - d[0]) < .1 for t in near.get((d[1], d[2]), ())) for d in said); print("the driver on that Mac gave %d positions; the replay gives %d of them exactly (%.0f%%)" % (len(said), same, 100 * same / len(said)))
     raw = rec["raw"]; print("%s, trackpad 05ac:%s, kernel %s: %d samples, %.0f a second; %d touches of 0.1 s or more by the sensors, %d by the driver as it is" % (rec["model"], rec["product"], rec["kernel"], len(raw), len(raw) / max(raw[-1][0] - raw[0][0], 1), seen, known))
     spans = R.fingers(raw)
-    for name in ("as it is, 5", "0012, 5"):                # (a finger that comes down softly: no sensor rises by the threshold from one sample to the next, and the sums start from nothing at each)
+    for name in ("as it is, 5", "0019, 5"):                # (a finger that comes down softly: no sensor rises by the threshold from one sample to the next, and the sums start from nothing at each)
         on = [q[4] for q in out[name]["rows"]]; blind = [q[0] for q, t in zip(raw, on) if not t and any(s <= q[0] <= e for s, e, _, _ in spans)]; parts = []
         for t in blind: parts[-1].__setitem__(1, t) if parts and t - parts[-1][1] < .05 else parts.append([t, t])
         print("%s: a finger by the sensors and none by the driver: %.1f s in all%s" % (name, len(blind) * .008, "".join("; %.1f to %.1f" % tuple(q) for q in parts if q[1] - q[0] >= .1)))

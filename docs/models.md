@@ -251,22 +251,28 @@ debug-events --verbose` says THUMB_STATE_JAILED for every finger it ignores this
 to 3, which the driver knows and doesn't pass on. With `--samples` it keeps the pad's own
 samples beside the driver's positions, and says which fingers got lost where. `--minute` is the
 same with the steps on the screen, for a pointer that trembles; `scripts/tests/trackpads-2005/replay.py`
-then puts that recording through the driver as it is and with patch 0012. None of the four
+then puts that recording through the driver as it is and with patch 0019. None of the four
 prints or writes anything that is typed.
 
 The first such minute (28 December 2026, one 12-inch of 2005, 05ac:030a) showed two things. The
 pointer trembles because sensors far from the finger count towards the position: 473 points in
-7.8 seconds under a finger that rested near a corner, none with patch 0012. And a finger that
-came down softly wasn't seen for 6.3 seconds: no sensor rose by the threshold from one sample
-to the next, and the driver starts its sums from nothing at each sample while it sees no
-finger. Patch 0012 doesn't change that; 0018 does, which starts them from nothing when a finger
-leaves and then only at every 16th sample. Such a finger is seen after 0.02 seconds, and the
-pad's own noise and a slow rise of all its sensors still make none
-(`scripts/tests/trackpads-2005/soft-landing.py`, its limits written down beforehand).
+7.8 seconds under a finger that rested near a corner. And a finger that came down softly wasn't
+seen for 6.3 seconds: no sensor rose by the threshold from one sample to the next, and the
+driver starts its sums from nothing at each sample while it sees no finger.
 
-Under a light finger the two aren't enough. A sensor that crosses the threshold moves the
-position by 1 to 1.8 mm at once, and 0012 lowers the pressure too: at half of a finger's strength
-from 47 to 36, where libinput stops the pointer. 0012 waits until both are mended.
+A second minute, with the lightest touch that the pointer still followed, showed that on that
+pad the lightest real touch is nearly as strong as a firm one (its strongest sensors read 14 and
+25, a firm finger's 15 and 25). A finger raises only two or three sensors of an axis above the
+threshold, and one of them crosses it about ten times a second: with the far sensors simply left
+out, each crossing moved the position by 1 to 1.8 mm at once.
+
+Patch 0019 (kernel/patches/to-test) sees to all of it: sensors below the threshold are left out,
+near it they count half, the pressure stays as it was, and the sums start from nothing when a
+finger leaves and then only at every 16th sample. The finger near the corner moves the pointer
+by nothing, the soft one is seen after 0.02 seconds, and the pad's own noise and a slow rise of
+all its sensors still make none (`scripts/tests/trackpads-2005/soft-landing.py`). It isn't
+shipped: in two parts of those minutes the pointer stood still more often than before, which
+missed a limit set beforehand.
 
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
@@ -319,7 +325,7 @@ The fix, in order, all in a Help session with that Mac's owner (who has the Help
    `echo 1 > /sys/module/appletouch/parameters/debug` logs invalid samples.
 2. **The threshold, live:** `echo 7 > /sys/module/appletouch/parameters/threshold`, then 9.
    This removes phantom fingers but, today, not the pull on the position.
-3. **The kernel patch to test** (kernel/patches/to-test/0012, patch 21): sensors below the
+3. **The kernel patch to test** (kernel/patches/to-test/0019, patch 21): sensors below the
    threshold left out of the position on the Geyser 1/2-handled pads (all the G4 ones;
    the MacBooks' Geyser 3/4 untouched). Compiled against 7.3.9 with G4 Linux's
    configuration, warnings on. Then step 2 again, cold and after half an hour's work.
@@ -707,7 +713,7 @@ working tree as it stood.
 | 10-mac-mini-dvi-boot-menu | Mac mini | Graphics menu entry for a dark DVI screen; CD and (mini only) installed | the same three entries (tested) | graphics-modes.sh 21/21 |
 | 11-mac-mini-dvi-kernel-tmds-pll | Mac mini 10,1, DVI Titaniums | kernel/patches/to-test/0011: Open Firmware's TMDS PLL kept | untouched (nouveau) | compiles (W=1) |
 | 20-usb-trackpads-2005-libinput | 5,6-5,9, 6,7, 6,8 | libinput quirks: their keyboard is built in, so typing pauses the pad | no device can match | libinput quirks validate |
-| 21-usb-trackpads-2005-kernel-noise-gate | 5,6-5,9, 6,7, 6,8 | kernel/patches/to-test/0012: quiet sensors out of the position | untouched (ADB) | compiles (W=1) |
+| 21-usb-trackpads-2005-kernel-noise-gate | 5,6-5,9, 6,7, 6,8 | kernel/patches/to-test/0019: quiet sensors out of the position, soft fingers seen | untouched (ADB) | compiles (W=1) |
 | 30-fans-aluminium-15-17 | 5,2-5,9 | g4-thermal: limit_adjust +5 at g4-power's start | the script exits at once | pretend-sysfs cases |
 | 40-radeon-family-from-pci-id | every Radeon before the 9500 | g4-graphics' fallback to the PCI id | runs only for radeon | graphics-detect.sh 14/14 (HEAD 12/14) |
 | 50-g4-report-model-facts | every Mac | g4-report --facts, and the section in every report | a longer report; nothing changed | VM and pretend device tree |

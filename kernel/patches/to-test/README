@@ -12,17 +12,6 @@ PLL value where radeonfb kept Open Firmware's. To test (Mac mini, digital screen
 session): first under Safe graphics run g4-report --facts and note TMDS_PLL_CNTL; then boot this
 kernel normally and look for "TMDS PLL: Open Firmware's setting" in dmesg and a picture.
 
-0012-appletouch-quiet-sensors-out-of-the-position.patch: the 2005 PowerBooks' and iBook's USB
-trackpads (appletouch) jitter (a tester's 12-inch 1.5 GHz, PowerBook6,8): since 2014 every
-sensor's noise counts towards the position. To test (Help session, that Mac): this kernel, then
-the pointer with a still finger and slow moves at threshold 5, 7 and 9 (writable at run time in
-/sys/module/appletouch/parameters/threshold), cold and warm.
-NOT TO BE SHIPPED AS IT IS, with 0018 or without: it takes the quiet sensors out of the pressure
-as well as out of the position, and a light finger then falls below libinput's limits (36 to
-touch, 30 to let go). Made-up strokes from one such pad's fingers, through our libinput: at half
-of a finger's strength the pointer stood still in 21 of 132 fifths of a second (6 without both
-patches), at 0.4 of it it never moved.
-
 0013-appledisplay-adc-studio-displays.patch: the brightness of Apple's ADC Studio
 Displays (15" 05ac:9215, 17" 05ac:9217) and the 20" Cinema Display's other id
 (05ac:921b) through appledisplay, as the later Cinema Displays already have it: a
@@ -56,12 +45,18 @@ thermometer" and "ADM1030 fan controller", cpu_temperature in
 /sys/devices/platform/temperature follows the work it does, and the fan is no louder than
 before. "fan at full speed" in dmesg on a healthy Mac means the patch is wrong there: send it.
 
-0018-appletouch-a-finger-that-comes-down-softly.patch: on top of 0012. The same trackpads don't
-see a finger at all that comes down softly (one lay there for 6.3 seconds): the driver cleared
-its sums at every sample without a finger. Now on release and at every 16th. Checked with a real
-pad's minute (scripts/tests/trackpads-2005/soft-landing.py). To test (the same Mac): lay a finger
-down as softly as you can and move it, ten times; and with the hands off for some minutes, also
-soon after switching on while the Mac warms up, the pointer must not move by itself.
+0019-appletouch-a-steady-pointer-on-the-2005-trackpads.patch: the 2005 PowerBooks' and iBook's
+USB trackpads (appletouch). The pointer trembles because sensors far from the finger count
+towards the position, and a finger that comes down softly isn't seen at all (one lay there for
+6.3 seconds). It takes the place of 0012 and 0018, which did the same in two steps but made the
+position jump by a millimetre or two when a sensor crossed the threshold, and took the weak
+sensors out of the pressure too. Checked with two real minutes of one such pad
+(scripts/tests/trackpads-2005/replay.py and soft-landing.py). NOT TO BE SHIPPED YET: through
+libinput the pointer stood still more often than before in two parts of those minutes, which
+missed a limit set beforehand; a new recording decides. To test (a 12-inch of 2005, PowerBook6,8):
+a still finger, slow moves, light ones; lay a finger down as softly as you can and move it, ten
+times; and with the hands off for some minutes, also soon after switching on while the Mac warms
+up, the pointer must not move by itself.
 
 0080 to 0083 are for speed. They apply to 7.3.9 with our other patches, together or one by
 one, and the compiler accepts the files they change, for one processor and for two. No kernel

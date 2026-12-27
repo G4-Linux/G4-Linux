@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as d:
         print("== " + w); print(out.getvalue())
 c, f = got["calm"], got["drift"]
 ok("the same driver is no better than itself", not c["as it is, 5"]["better"] and not c["as it is, 7"]["better"])
-ok("0012 at 5: a resting finger goes less way, nothing lost: better", c["0012, 5"]["better"] and c["0012, 5"]["lost"] == 0)
-ok("at 9 a very light touch is lost: not better, however still it is", c["0012, 9"]["lost"] == 1 and c["0012, 9"]["way"] < c["as it is, 5"]["way"] and not c["0012, 9"]["better"])
+ok("0019 at 5: a resting finger goes less way, nothing lost: better", c["0019, 5"]["better"] and c["0019, 5"]["lost"] == 0)
+ok("at 9 a very light touch is lost: not better, however still it is", c["0019, 9"]["lost"] == 1 and c["0019, 9"]["way"] < c["as it is, 5"]["way"] and not c["0019, 9"]["better"])
 ok("drift: the driver as it is still has a way to be compared with", f["as it is, 5"]["way"] is not None)
 print("%d failed" % bad); sys.exit(bad > 0)
