@@ -69,13 +69,14 @@
    "app-store": 277,
    "more": 2959,
    "tasman": 807,
-   "every": 1379,
+   "every": 1381,
    "small": 147,
    "update": 380,
    "download": 1322,
    "contribute": 545
   },
   "technical": {
+   "what-makes-it-different": 1199,
    "what-bought-the-most": 1981,
    "the-kernel": 6583,
    "all-1-25-gb-of-memory-mapped-directly": 644,
@@ -206,6 +207,7 @@
   }
  },
  "technical": {
+  "what-makes-it-different": 1182.3438,
   "what-bought-the-most": 2208.8125,
   "the-kernel": 4713.8906,
   "all-1-25-gb-of-memory-mapped-directly": 466.4688,

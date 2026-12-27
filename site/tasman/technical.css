@@ -268,3 +268,30 @@
 	.graph { break-inside: avoid; }
 	.facts, .state, .bar, .graph svg, .tech code, .tech pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ------------------------------------ the technical page: whose each layer is */
+
+.stack { margin: 32px 0 28px; }
+.stack table { width: 100%; border-collapse: separate; border-spacing: 0 6px; table-layout: fixed; font-size: 15px; line-height: 1.4; }
+.stack th, .stack td { padding: 12px 14px; text-align: left; vertical-align: top; }
+.stack thead th { padding-top: 0; padding-bottom: 4px; font-family: var(--display); font-weight: 600; font-size: 17px; color: var(--ink); }
+.stack thead th:first-child { width: 25%; }
+.stack tbody th { padding-left: 0; font-weight: 600; color: var(--ink); }
+.stack tbody td { background: var(--paper-2); color: var(--ink-2); border-radius: 10px; }
+.stack tbody td:last-child { border-left: 6px solid transparent; background-clip: padding-box; color: var(--ink); }
+.stack td b { display: block; font-size: 13px; }
+.stack tbody td.ours { background-color: #0066cc; color: #ffffff; }
+.stack tbody td.changed { background-color: #d9eaff; }
+.stack td.changed b { color: #004a99; }
+.stack td.same b { color: var(--ink-2); }
+@media screen and (prefers-color-scheme: dark) {
+	.stack tbody td.changed { background-color: #143456; }
+	.stack td.changed b { color: #8cc2ff; }
+}
+@media (max-width: 734px) {
+	.stack table, .stack tbody, .stack tr, .stack tbody th { display: block; }
+	.stack thead { display: none; }
+	.stack tr { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 16px; }
+	.stack tbody th { grid-column: 1 / -1; padding-bottom: 6px; }
+	.stack tbody td { font-size: 14px; }
+}
