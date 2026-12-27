@@ -77,7 +77,7 @@ root)
 	touch $R/etc/runlevels/default/chronyd
 	mkdir -p $R/etc/init.d $R/bin $R/var/lib && touch $R/etc/init.d/chronyd
 	# Stand-ins for the programs the helper runs: each notes how it was asked.
-	for p in g4-setup usermod rc-service rc-update; do
+	for p in g4-setup usermod rc-service rc-update g4-rage128; do
 		printf '#!/bin/sh\necho "%s $*" >> %s/ran\n' "$p" "$R" > $R/bin/$p; chmod 755 $R/bin/$p
 	done
 	# (rc-update's stand-in also adds and removes the runlevel's link, as the real one does.)

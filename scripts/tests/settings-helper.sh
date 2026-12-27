@@ -77,6 +77,20 @@ for wrong in "autologin on" "picture x" "timezone"; do
 	run date-time $wrong; [ $st != 0 ] && pass "date-time refuses '$wrong'" || fail "date-time took '$wrong'"
 done
 
+echo "== graphics chip"
+for v in on off; do
+	run graphics-chip $v; [ $st = 0 ] && [ "$(ran)" = "g4-rage128 choose $v" ] && pass "graphics-chip $v: g4-rage128 choose $v" || fail "graphics-chip $v: st=$st $msg $(ran)"
+done
+[ "$(asked)" = org.g4linux.settings.graphics-chip ] && pass "action org.g4linux.settings.graphics-chip" || fail "action: $(asked)"
+for v in keep back; do
+	run graphics-chip-answer $v; [ $st = 0 ] && [ "$(ran)" = "g4-rage128 answer $v" ] && pass "graphics-chip-answer $v: g4-rage128 answer $v" || fail "graphics-chip-answer $v: st=$st $msg $(ran)"
+done
+[ "$(asked)" = org.g4linux.settings.graphics-chip-answer ] && pass "action org.g4linux.settings.graphics-chip-answer" || fail "action: $(asked)"
+sudo rm -f $R/ran
+for wrong in "graphics-chip keep" "graphics-chip boot" "graphics-chip" "graphics-chip-answer on" "graphics-chip on yes"; do
+	run $wrong; [ $st != 0 ] && [ -z "$(ran)" ] && pass "refuses '$wrong'" || fail "took '$wrong'"
+done
+
 echo "== autologin"
 orig=$(grep -v '^autologin=' $R/etc/g4linux/login.conf)
 run autologin on

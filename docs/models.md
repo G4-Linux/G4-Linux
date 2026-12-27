@@ -494,7 +494,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   own, digital plugs and Safe graphics are left alone; `SIZE=` in /etc/g4linux/screen.conf
   chooses another. Seen on a Power Mac G4 (Gigabit Ethernet) with a 1920x1080 monitor. Tests: `scripts/tests/fb-size.py`, and `MONITOR=1920x1080
   scripts/tests/graphics-qemu-ati.sh rage128p` for X on an emulated card.
-- **X's own Rage 128 driver (xf86-video-r128): a trial, never chosen.** As released (6.13.0)
+- **X's own Rage 128 driver (xf86-video-r128): off until the Mac's owner turns it on.** As released (6.13.0)
   it can't start on any Mac: it reads outputs from a PC video BIOS, and with none it stops with
   a segmentation fault. Our patch (forge/portage/patches/x11-drivers/xf86-video-r128) leaves the
   screen, its panel and its backlight to aty128fb, and draws with the chip: moving a window,
@@ -507,22 +507,31 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   processor's. Pages a program draws off the screen: with X's default policy each went to the chip
   and back (850 kB read for a 500x500 one), so the trial sets MigrationHeuristic to "smart"
   (30 kB). And letters: the driver can't blend, and EXA then drew a text letter by letter with
-  all its checks, a quarter as fast as fbdev in QEMU. Our patch (forge/portage/patches/x11-base/xorg-server)
+  all its checks, a quarter as fast as fbdev in QEMU. Our patch (the package's files/exa-letters-at-once.patch)
   draws it at once, as fbdev does. In QEMU every pixel of 768 pages of letters of all kinds (smooth,
   for flat panels, plain; 24 and 16 bits; 1024x768 and the Titanium's 1152x768) is then the same as
-  fbdev's. The patch acts only with a driver that can't blend. It changes two functions of EXA and
-  adds one; the rest is the same instruction for instruction.
-  Drivers that can blend (radeon, nouveau) never reach those lines. Shown with the package itself on an
-  emulated G4 processor: a stand-in driver, set up as radeon's or as nouveau's and drawing by itself, wrote
-  down every call it got while 72 pages of letters and 20 test pictures were drawn. With 21.1.26 and with
-  21.1.26-r1 those are the same calls in the same order (160,908 as radeon, 167,995 as nouveau), and the
-  same pictures. The real drivers weren't run for this: that's for a real Mac.
+  fbdev's. Only X with this driver has it: the driver's package brings an EXA of its own
+  (/usr/lib/xorg/rage128/libexa.so), made from the X server's source and its installed headers, and
+  g4-rage128 names that folder in X's settings. Built with the same options, it's the same
+  instructions, all 17,752, as the one both owners' Macs have run in trials. Every other Mac's X server
+  stays as Gentoo made it. The patch changes two functions of EXA and adds one.
   On a real Mac: `sudo g4-rage128`, installed with the driver. `measure` tries both drivers on a
   screen of its own; `on` puts the desktop on r128 until the Mac restarts, going back by itself
   if X doesn't come up, stops answering, or nobody says to keep it. On another chip it does nothing.
   The chip's film picture (XVideo) can do 125 MHz. Above that the driver runs it at half the
   screen's clock, but no real chip has shown yet that it does so when the kernel has set the size. So
   there it's offered only to `g4-rage128 film`, which asks the chip first (Option "FilmAbove125MHz").
+
+  For its owner to choose, without Terminal: System Settings, Displays, Graphics Chip, "Let the graphics
+  chip move windows", only on a Mac with aty128fb. It begins with a restart. The guard is a mark on the disk
+  (/var/lib/g4linux/rage128), written before X starts, so it also works for a Mac that hangs or whose owner
+  holds the power button at a black screen. It goes once somebody is logged in, the screen has a picture, and
+  the Mac is still being used a minute later; then the desktop asks whether everything is drawn right, and only
+  "Keep" makes it stay. A start that finds the mark is on the usual driver: after a first try for good, after
+  "Keep" for that start, and for good after two in a row. X that stops or freezes before the mark is gone puts
+  the usual driver back at once. X's settings for it are in /run, so a start on which g4-graphics doesn't ask
+  for them (Safe graphics, for one) is on fbdev. Help's report has the driver X draws with, and that file.
+  Tests: `scripts/tests/rage128-choice.sh`.
 
   Where it has been seen on real Macs, as of 27 December 2026:
 

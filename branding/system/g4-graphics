@@ -248,4 +248,8 @@ if [ "${1:-}" = --show ]; then
 	exit 0
 fi
 mkdir -p "$(dirname "$OUT")"
-printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT"
+printf '%s\n' "$conf" > "$OUT.new" && mv "$OUT.new" "$OUT" || exit 1
+# A Rage 128's own driver, if the Mac's owner chose it in System Settings, Displays: its command writes settings for this
+# start alone, which X takes before these, and only if the last start with it went well. (Not reached by Safe graphics.)
+[ "$drv" = aty128fb ] && [ -x "${G4_RAGE:-/usr/bin/g4-rage128}" ] && "${G4_RAGE:-/usr/bin/g4-rage128}" boot > /dev/null 2>&1
+exit 0

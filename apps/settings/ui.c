@@ -302,6 +302,7 @@ GtkWidget *page_finish(GtkWidget *page)
 		GtkWidget *w = l->data, *h;
 		if (is_heading(w)) {
 			tab = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+			gtk_widget_show(tab);        /* (now: the pane opens at the first one that can be seen as it's added) */
 			gtk_stack_add_titled(GTK_STACK(stack), tab, gtk_label_get_text(GTK_LABEL(w)), gtk_label_get_text(GTK_LABEL(w)));
 			gtk_widget_destroy(w);
 		} else if ((h = holder_heading(w))) {
@@ -336,6 +337,9 @@ GtkWidget *page_finish(GtkWidget *page)
 	gtk_overlay_add_overlay(GTK_OVERLAY(over), tabs);
 	gtk_widget_set_margin_top(over, 14);
 	gtk_box_pack_start(GTK_BOX(page), over, FALSE, FALSE, 0);
+	/* (its buttons are shown and hidden with their pages alone: gtk_widget_show_all() would show the hidden ones' too) */
+	gtk_widget_show(tabs);
+	gtk_widget_set_no_show_all(tabs, TRUE);
 	return page;
 }
 
