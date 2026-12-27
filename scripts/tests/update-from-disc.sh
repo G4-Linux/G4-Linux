@@ -188,6 +188,8 @@ for p in sorted(a):
             continue                        # (left out of both; or of the disc, which has English only, and no packages' documentation)
         if f.endswith(".a") and os.path.isfile(x) and not os.path.lexists(y):
             blocks.append(f); continue      # (a library to compile others with, which the image leaves out: no program reads it when it runs)
+        if f.startswith("/var/log/") and os.path.basename(f).startswith(".keep") and os.path.isfile(x) and not os.path.getsize(x) and not os.path.lexists(y):
+            continue                        # (an empty file that only keeps a folder for logs: the image has no logs)
         if not os.path.lexists(x) or not os.path.lexists(y) or (os.path.isfile(x) and os.path.isfile(y) and sha(x) != sha(y)):
             wrong.append(f)
 if blocks: print("   NOTE: only for compiling, and not in the image:", *blocks)
