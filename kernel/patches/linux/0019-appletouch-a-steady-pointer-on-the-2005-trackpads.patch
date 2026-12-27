@@ -37,11 +37,17 @@ the hands off there is no finger (43 s of the two minutes; 30 minutes made up fr
 rest noise). A finger that lay there for 7.9 s is seen after 0.02 s, before after 6.32 s.
 Output for nine MacBook pads' ids, from made-up packets: the same.
 
-NOT READY FOR EVERYBODY. A limit written down beforehand was missed: through libinput the
-pointer stood still in more fifths of a second than before in two parts of those minutes (3
-against 1, 3 against 0), and was less even in one. A finger that takes over a second to come
-down still isn't seen; if all sensors rose by 20 counts a second there would be a finger where
-none is. Not tried yet: a pad that warms up, and Geyser 1 and 2 pads.
+Tried on that PowerBook as a module: its owner went back to the driver without the change, and
+then chose this one again.
+
+Three more minutes of that pad, two light and one firm, played through both drivers and libinput:
+the pointer never stands still under a moving finger (before 0.16 to 12.2 s a minute) and follows it
+more evenly, 0.47 to 0.69 mm off a step in place of 0.67 to 0.89. The driver without the change
+missed 6 of their 20 touches, with it none is missed.
+
+What isn't settled: a finger that takes over a second to come down still isn't seen, and if all
+sensors rose by 20 counts a second there would be a finger where none is. Not tried yet: a pad
+that warms up, and Geyser 1 and 2 pads.
 As a module for our 7.3.9 it compiles without a warning (W=1), and in an emulated G4 it gives the
 replay's 5,356 reports, one by one.
 

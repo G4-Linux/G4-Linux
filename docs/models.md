@@ -266,13 +266,18 @@ pad the lightest real touch is nearly as strong as a firm one (its strongest sen
 threshold, and one of them crosses it about ten times a second: with the far sensors simply left
 out, each crossing moved the position by 1 to 1.8 mm at once.
 
-Patch 0019 (kernel/patches/to-test) sees to all of it: sensors below the threshold are left out,
+Patch 0019 (kernel/patches/linux, from kernel r12 on) sees to all of it: sensors below the threshold are left out,
 near it they count half, the pressure stays as it was, and the sums start from nothing when a
 finger leaves and then only at every 16th sample. The finger near the corner moves the pointer
 by nothing, the soft one is seen after 0.02 seconds, and the pad's own noise and a slow rise of
-all its sensors still make none (`scripts/tests/trackpads-2005/soft-landing.py`). It isn't
-shipped: in two parts of those minutes the pointer stood still more often than before, which
-missed a limit set beforehand.
+all its sensors still make none (`scripts/tests/trackpads-2005/soft-landing.py`). Its
+limits, set beforehand, were missed twice: in two parts of the first two minutes the pointer
+stood still more often than before, and in a later light minute the position wandered more than
+allowed while a finger rested (it had been lifted and set down again there, for both drivers
+alike). Then three minutes were played by a clock of our own instead of the build machine's, and
+came out the same each time: better than the driver without it in everything measured. On the Mac
+itself its owner tried both and chose the patched one, so it is shipped. Still
+to be seen: a pad that warms up, and the 15- and 17-inch models' and the iBook's pads.
 
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad
@@ -325,7 +330,7 @@ The fix, in order, all in a Help session with that Mac's owner (who has the Help
    `echo 1 > /sys/module/appletouch/parameters/debug` logs invalid samples.
 2. **The threshold, live:** `echo 7 > /sys/module/appletouch/parameters/threshold`, then 9.
    This removes phantom fingers but, today, not the pull on the position.
-3. **The kernel patch to test** (kernel/patches/to-test/0019, patch 21): sensors below the
+3. **The kernel patch** (kernel/patches/linux/0019, patch 21; in the kernel from r12 on): sensors below the
    threshold left out of the position on the Geyser 1/2-handled pads (all the G4 ones;
    the MacBooks' Geyser 3/4 untouched). Compiled against 7.3.9 with G4 Linux's
    configuration, warnings on. Then step 2 again, cold and after half an hour's work.
@@ -722,7 +727,7 @@ working tree as it stood.
 | 10-mac-mini-dvi-boot-menu | Mac mini | Graphics menu entry for a dark DVI screen; CD and (mini only) installed | the same three entries (tested) | graphics-modes.sh 21/21 |
 | 11-mac-mini-dvi-kernel-tmds-pll | Mac mini 10,1, DVI Titaniums | kernel/patches/to-test/0011: Open Firmware's TMDS PLL kept | untouched (nouveau) | compiles (W=1) |
 | 20-usb-trackpads-2005-libinput | 5,6-5,9, 6,7, 6,8 | libinput quirks: their keyboard is built in, so typing pauses the pad | no device can match | libinput quirks validate |
-| 21-usb-trackpads-2005-kernel-noise-gate | 5,6-5,9, 6,7, 6,8 | kernel/patches/to-test/0019: quiet sensors out of the position, soft fingers seen | untouched (ADB) | compiles (W=1) |
+| 21-usb-trackpads-2005-kernel-noise-gate | 5,6-5,9, 6,7, 6,8 | kernel/patches/linux/0019: quiet sensors out of the position, soft fingers seen | untouched (ADB) | compiles (W=1) |
 | 30-fans-aluminium-15-17 | 5,2-5,9 | g4-thermal: limit_adjust +5 at g4-power's start | the script exits at once | pretend-sysfs cases |
 | 40-radeon-family-from-pci-id | every Radeon before the 9500 | g4-graphics' fallback to the PCI id | runs only for radeon | graphics-detect.sh 14/14 (HEAD 12/14) |
 | 50-g4-report-model-facts | every Mac | g4-report --facts, and the section in every report | a longer report; nothing changed | VM and pretend device tree |

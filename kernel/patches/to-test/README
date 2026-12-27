@@ -45,19 +45,6 @@ thermometer" and "ADM1030 fan controller", cpu_temperature in
 /sys/devices/platform/temperature follows the work it does, and the fan is no louder than
 before. "fan at full speed" in dmesg on a healthy Mac means the patch is wrong there: send it.
 
-0019-appletouch-a-steady-pointer-on-the-2005-trackpads.patch: the 2005 PowerBooks' and iBook's
-USB trackpads (appletouch). The pointer trembles because sensors far from the finger count
-towards the position, and a finger that comes down softly isn't seen at all (one lay there for
-6.3 seconds). It takes the place of 0012 and 0018, which did the same in two steps but made the
-position jump by a millimetre or two when a sensor crossed the threshold, and took the weak
-sensors out of the pressure too. Checked with two real minutes of one such pad
-(scripts/tests/trackpads-2005/replay.py and soft-landing.py). NOT TO BE SHIPPED YET: through
-libinput the pointer stood still more often than before in two parts of those minutes, which
-missed a limit set beforehand; a new recording decides. To test (a 12-inch of 2005, PowerBook6,8):
-a still finger, slow moves, light ones; lay a finger down as softly as you can and move it, ten
-times; and with the hands off for some minutes, also soon after switching on while the Mac warms
-up, the pointer must not move by itself.
-
 0080 to 0083 are for speed. They apply to 7.3.9 with our other patches, together or one by
 one, and the compiler accepts the files they change, for one processor and for two. No kernel
 with them has been built or started. 0081 to 0083 change nothing without a word on the kernel's
