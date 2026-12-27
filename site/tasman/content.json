@@ -1328,7 +1328,7 @@
    "swap": {
     " From the second model, October 2001, for now.": "",
     " With a Radeon or GeForce card, for now.": "",
-    "The desktop doesn't start on Rage 128 graphics yet: the first Titanium has them, and so do the Cube and the first Power Mac G4s, as they came.": "Rage 128 graphics (the first Titanium's and, as they came, the Cube's and the first Power Mac G4s') have a newly mended driver, which nobody has tried on a Mac yet."
+    "The desktop doesn't start on Rage 128 graphics yet: the first Titanium has them, and so do the Cube and the first Power Mac G4s, as they came.": "Rage 128 graphics (the first Titanium's and, as they came, the Cube's and the first Power Mac G4s') work now: the desktop has run on a Power Mac and on a Cube with them."
    }
   },
   "emac": {

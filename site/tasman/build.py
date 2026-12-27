@@ -207,6 +207,7 @@ class Site:
         if sorted(others) != sorted(x["id"] for g in c["more"]["groups"] for x in g["apps"]):
             sys.exit("build: the apps without a band of their own aren't the ones in more.groups")
         words = {"Apps": number(len(c["apps"])).capitalize(), "More": number(more).capitalize(), "project": c["project"]}
+        self.apps_said = str(len(c["apps"]))                      # (the technical page's: every app of ours)
 
         swaps = {a: b for k in self.on for a, b in known[k].get("swap", {}).items()}
         found = set()
@@ -832,7 +833,7 @@ class Site:
         technical.md, and technical.py makes them into a page."""
         c = self.c["technical"]
         with open(os.path.join(HERE, "technical.md"), encoding="utf-8") as f:
-            contents, title, opening, body = Technical(f.read(), self.c["project"], c["leads"]).html()
+            contents, title, opening, body = Technical(f.read().replace("{Apps}", self.apps_said), self.c["project"], c["leads"]).html()
         side = "".join('<li><a href="#%s">%s</a></li>' % (i, t) for i, t, _ in contents)
         index = "".join('<li><a href="#%s">%s</a>%s</li>' % (i, t, "<ul>%s</ul>" % "".join('<li><a href="#%s">%s</a></li>' % x for x in items) if items else "")
                         for i, t, items in contents)
@@ -846,7 +847,7 @@ class Site:
 %s
 </article>
 </main>
-""" % (side, title, opening, esc(c["contents"]), index, body.replace("</h2>\n", "</h2>\n<p class=\"key\">%s</p>\n" % inline(c["bars"]), 1)) + self.footer()
+""" % (side, title, opening, esc(c["contents"]), index, re.sub(r"(<section id=\"what-bought-the-most\".*?</h2>\n)", lambda m: m.group(1) + "<p class=\"key\">%s</p>\n" % inline(c["bars"]), body, count=1, flags=re.S)) + self.footer()
 
     def steps_words(self):
         with open(os.path.join(HERE, "steps.md"), encoding="utf-8") as f:

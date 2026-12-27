@@ -57,7 +57,7 @@
    "desktop": 948,
    "everything": 1523,
    "access": 830,
-   "speed": 1645,
+   "speed": 1647,
    "quicker": 819,
    "apps": 385,
    "app-browser": 438,
@@ -69,13 +69,14 @@
    "app-store": 277,
    "more": 2959,
    "tasman": 807,
-   "every": 1379,
+   "every": 1381,
    "small": 147,
    "update": 380,
    "download": 1322,
    "contribute": 545
   },
   "technical": {
+   "what-makes-it-different": 1199,
    "what-bought-the-most": 1981,
    "the-kernel": 6583,
    "all-1-25-gb-of-memory-mapped-directly": 644,
@@ -154,6 +155,7 @@
    "whose-work-this-stands-on": 422
   },
   "steps": {
+   "update-18": 291,
    "update-17": 575,
    "update-16": 992,
    "update-15": 1164,
@@ -206,6 +208,7 @@
   }
  },
  "technical": {
+  "what-makes-it-different": 1182.3438,
   "what-bought-the-most": 2208.8125,
   "the-kernel": 4713.8906,
   "all-1-25-gb-of-memory-mapped-directly": 466.4688,
@@ -284,6 +287,7 @@
   "whose-work-this-stands-on": 239.2188
  },
  "steps": {
+  "update-18": 256.6406,
   "update-17": 429.5781,
   "update-16": 686.8906,
   "update-15": 813.4531,
