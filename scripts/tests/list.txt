@@ -41,10 +41,12 @@ installer-alone.sh             test   600  installer/g4-install
 installer-consent.sh           test   600  installer/g4-install
 installer-disc.sh              test   300  installer/g4-install
 installer-disk-module.sh       quick  60   installer/g4-install
+installer-disk-in-use.sh       hand   -    installer/g4-install       # G4-INSTALL, as root; a loop device
 installer-free-space.sh        quick  60   installer/g4-install
 installer-keyboard.sh          quick  60   installer/g4-install,branding/system/g4-setup
 installer-large-text.sh        test   600  apps/setup
 installer-partition.sh         hand   -    installer/g4-install       # REPO, as root; needs hfsutils, which Debian 13 no longer has
+installer-started-here.sh      hand   -    installer/g4-install       # as root; a loop device
 kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
 major-clock.sh                 quick  20   installer/g4-major
 major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
