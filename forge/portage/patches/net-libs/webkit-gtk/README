@@ -366,6 +366,8 @@ Tools: overlay/.shchk/jsperf (not published).
              belongs to, usually one around the whole page: with 112 of them in a thread of a forum, a letter typed into a reply took
              354 ms of the page's time on a PowerBook G4, and 166 when their places were stated by hand. Exceptions are in the patch.
              No switch. scripts/tests/webkit-positioned-boxes.py. WebKit's main branch still does it the old way (27 December 2026).
+             3,150 of WebKit's own layout tests give the same text and the same picture with it and without; 13 of the first 1,188 don't
+             with a version that never lays such a box out.
 
 Styles, tested
 --------------
