@@ -20,6 +20,7 @@ eval "$partition"
 exec 3> /dev/null; LANG=C; export LC_ALL=C
 fail() { echo "refused"; exit 9; }; note() { echo "$*"; }
 partprobe() { :; }; udevadm() { :; }; sleep() { :; }; same_disk() { :; }; wipefs() { :; }
+started_on() { return 1; }; to_let_go() { :; }; known_as_mapped() { :; }; map_text() { :; }     # (the disk the Mac was started from: installer-started-here.sh)
 mib() { echo $(($(stat -c %s "$1") / 1048576)); }
 fw_line() { [ "$(mib "$1")" -gt "$FW_LINE" ]; }     # (which Macs have the limit: installer-disk-module.sh)
 sectors() { parted -sm d unit s print | sed 1,2d; }

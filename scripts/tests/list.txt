@@ -23,6 +23,8 @@ check-image.sh                 hand   -    forge/image.sh             # the imag
 check-sources.sh               hand   -    forge/image.sh             # the image as it was last made; check-image.sh runs it
 encrypted-disk.sh              hand   -    installer/g4-install,live/initramfs       # an emulated Mac, some minutes
 emu-install.sh                 hand   -    installer/g4-install       # a disc and hours: a whole installation in an emulated Mac
+emu-install/here.sh            part   -    emu-install.sh
+emu-install/disk.py            part   -    emu-install.sh
 emu-install/common.sh          part   -    emu-install.sh
 emu-install/hfs.sh             part   -    emu-install.sh
 emu-install/install.sh         part   -    emu-install.sh
@@ -39,12 +41,15 @@ image-names-test.py            quick  60   scripts/tests/image-names.py
 image-names.py                 part   -    check-image.sh,image-names-test.py
 installer-alone.sh             test   600  installer/g4-install
 installer-consent.sh           test   600  installer/g4-install
+installer-copy.sh              hand   -    installer/g4-install       # G4-INSTALL, as root
 installer-disc.sh              test   300  installer/g4-install
 installer-disk-module.sh       quick  60   installer/g4-install
+installer-disk-in-use.sh       hand   -    installer/g4-install       # G4-INSTALL, as root; a loop device
 installer-free-space.sh        quick  60   installer/g4-install
 installer-keyboard.sh          quick  60   installer/g4-install,branding/system/g4-setup
 installer-large-text.sh        test   600  apps/setup
 installer-partition.sh         hand   -    installer/g4-install       # REPO, as root; needs hfsutils, which Debian 13 no longer has
+installer-started-here.sh      hand   -    installer/g4-install       # as root; a loop device
 kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
 major-clock.sh                 quick  20   installer/g4-major
 major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
@@ -155,6 +160,7 @@ control-click.sh               hand   -    forge/portage/patches/x11-drivers/xf8
 control-click/press.py         part   -    control-click.sh
 dead-contexts.sh               hand   -    kernel/patches/to-test     # its program built for the G4, and a Mac or an emulated one, as root
 freetype/few.py                part   -    autohinter.sh
+gdk-pictures-altivec.sh        test   600  forge/portage/patches
 gnutls-start.sh                test   300  forge/portage/env/gnutls-replaceable.conf
 gst-colours.sh                 test   600  forge/portage/patches
 layers-check.sh                part   -    compositor-layers.sh
@@ -217,6 +223,7 @@ dual-display/shell_dualhead_live.py part  -  dual-display.sh
 dual-display/shell_popups.py        part  -  dual-display.sh
 film-screen.sh                 test   300  shell,apps/videos,apps/lock
 isolate.sh                     part   -    run-test.sh
+label-sizes.sh                 test   300  branding/desktop/theme
 launcher-pictures.sh           test   300  shell
 launchpad-dock.sh              test   300  shell
 lock-early.sh                  test   300  apps/lock
@@ -253,6 +260,7 @@ shell-still.sh                 test   300  shell
 shell-u27.sh                   look   -    shell
 sidebar-glass.sh               test   900  shell/g4-compositor.c,branding/desktop/theme
 sysinfo-processor.py           quick  60   shell/g4-sysinfo.c
+text-view.sh                   test   300  branding/desktop/theme
 theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: the program that makes the theme ready
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
 update-menu.sh                 test   300  shell

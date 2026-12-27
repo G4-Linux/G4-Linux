@@ -997,6 +997,17 @@ static void set_opacity(double o)
 	}
 }
 
+/* The GeForce 2 to 4 (NV10 to NV28; the same list is in g4-graphics): Mesa Amber's driver for them isn't made for a
+ * PowerPC's byte order, and stopped the film on a Power Mac's GeForce 4 MX before its first picture. */
+static gboolean old_geforce(unsigned long chip)
+{
+	switch (chip >> 4) {
+	case 0x10: return chip <= 0x103;
+	case 0x11: case 0x15: case 0x17: case 0x18: case 0x1a: case 0x1f: case 0x20: case 0x25: case 0x28: return TRUE;
+	default: return FALSE;
+	}
+}
+
 /* An OpenGL window over everything: no frame, the screen's own depth (opaque). */
 static gboolean gl_open(gboolean software_ok, gboolean still)
 {
@@ -1488,9 +1499,10 @@ int main(int argc, char **argv)
 	gboolean try_gl = want ? atoi(want) != 0 : g_file_test("/dev/dri/card0", G_FILE_TEST_EXISTS);
 	if (try_gl && !want) {
 		/* (The Radeons draw 3D through Mesa Amber; not yet proven fast enough for this.) */
-		g_autofree char *vendor = NULL;
+		g_autofree char *vendor = NULL, *chip = NULL;
 		g_file_get_contents("/sys/class/drm/card0/device/vendor", &vendor, NULL, NULL);
-		try_gl = vendor && g_str_has_prefix(vendor, "0x10de");
+		g_file_get_contents("/sys/class/drm/card0/device/device", &chip, NULL, NULL);
+		try_gl = vendor && g_str_has_prefix(vendor, "0x10de") && chip && !old_geforce(strtoul(chip, NULL, 16));
 	}
 	gboolean gl = try_gl && gl_open(want && atoi(want) != 0, still_out != NULL);
 

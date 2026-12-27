@@ -148,25 +148,41 @@ stop
 
 # A SCSI card's disk only, which the installed system couldn't start from: the same.
 : > "$FAKE_LOG"
-FAKE_SCENARIO=scsi setsid $B/g4-installer > $LOG 2>&1 < /dev/null &
+FAKE_SCENARIO=scsi setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
 page_is $LOG intro 10; sleep 2; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1; xdotool key Return; sleep 1
 check "A disk the installed system couldn't start from can't be chosen" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
 stop
 
+# Started from a copy of the disc on the Mac's own disk: its free space only.
+to_ready started-here
+import -window root "$T/started-here.png"
+xdotool key Return; sleep 1; xdotool key Return; page_is $LOG done 20; sleep .5; import -window root "$T/started-here-done.png"
+check "Started from the Mac's own disk: its free space is what's sent" grep -qx 'CONFIRM=free /dev/sda SER-sda:120034123776:1' "$FAKE_LOG"
+stop
+for s in started-full started-bare; do
+	: > "$FAKE_LOG"
+	FAKE_SCENARIO=$s setsid $B/g4-installer > $LOG 2>&1 < /dev/null & APP=$!
+	page_is $LOG language 10; sleep 2; xdotool key Return; page_is $LOG intro; sleep .3; xdotool key Return; page_is $LOG licence; xdotool key Return; page_is $LOG dest; sleep 1
+	import -window root "$T/$s.png"; xdotool key Return; sleep .5; xdotool key Down Down space; sleep .3; xdotool key Return; sleep 1
+	check "...and with no room on it ($s), it stays on Select a Destination" test "$(grep '^page: ' $LOG | tail -n 1)" = "page: dest"
+	stop
+done
+
 echo "== g4-install's copy, rsync stood in for (a scratch folder, nothing mounted)"
-copy_case() {   # copy_case EXIT ERROR-LINE...: copy_system with rsync failing so; its log -> $T/copy/log
+copy_case() {   # copy_case EXIT[,EXIT] ERROR-LINE...: copy_system with rsync failing so (the second EXIT: when it's run again); its log -> $T/copy/log
 	local code=$1; shift
 	rm -rf $T/copy && mkdir -p $T/copy/target/usr/bin $T/copy/target/usr/libexec/g4linux
 	touch $T/copy/target/usr/bin/ping $T/copy/target/usr/libexec/g4linux/g4-activity-altivec
 	printf '%s\n' "$@" > $T/copy/errors
 	(
-		eval "$(sed -n '/^FILE_CAPS=(/,/^)/p; /^set_capabilities() {/,/^}/p; /^rsync_attrs_only() {/,/^}/p; /^copy_system() {/,/^}/p' $REPO/installer/g4-install)"
+		eval "$(sed -n '/^FILE_CAPS=(/,/^)/p; /^set_capabilities() {/,/^}/p; /^rsync_attrs_only() {/,/^}/p; /^kernel_said() {/,/^}/p; /^copy_system() {/,/^}/p' $REPO/installer/g4-install)"
 		C=$T/copy ui=answers LIVE=$T/copy/live KERNEL_SKIP=() ROOTPART=/dev/g4-test
 		T=$C/target
 		exec 3>> $C/log
 		note() { echo "note: $*" >&3; }; fail() { echo "failed: $*" >&3; exit 1; }
-		progress() { :; }; mount() { :; }
-		rsync() { printf '  1,000  50%%  1.00MB/s  0:00:01\r  2,000  100%%  1.00MB/s  0:00:00\r'; cat "$C/errors" >&2; return "$code"; }
+		progress() { :; }; mount() { :; }; same_disk() { :; }
+		rsync() { printf '  1,000  50%%  1.00MB/s  0:00:01\r  2,000  100%%  1.00MB/s  0:00:00\r'; echo run >> $C/runs; local c=${code%,*}; [ "$(wc -l < $C/runs)" = 1 ] || c=${code#*,}; [ "$c" = 0 ] || cat "$C/errors" >&2; return "$c"; }
+		dmesg() { echo "SQUASHFS error: Failed to read block 0x1234: -5"; }
 		setcap() { echo "setcap $1 ${2#$C/target}" >&3; }
 		copy_system > /dev/null && echo copied >&3
 	)
@@ -182,14 +198,21 @@ check "...and sets the file capabilities again: cap_perfmon on Activity Monitor'
 	bash -c "grep -qx 'setcap cap_perfmon=ep /usr/libexec/g4linux/g4-activity-altivec' $T/copy/log && grep -qx 'setcap cap_net_raw=ep /usr/bin/ping' $T/copy/log"
 copy_case 23 "$XA" "$IO" "$SUM"
 check "An extended attribute and a read error (23): the copy fails" bash -c "grep -q '^failed: Copying the system failed' $T/copy/log && ! grep -qx copied $T/copy/log"
+check "...after one more try, and no third" test "$(wc -l < $T/copy/runs)" = 2
+check "...and the log has the memory and the kernel's last messages, each time" test "$(grep -c '^kernel: SQUASHFS error' $T/copy/log)$(grep -c '^note: memory: MemTotal' $T/copy/log)" = 22
+copy_case 23,0 "$IO" "$SUM"
+check "A read error the first time only: copied, and the log says that a second time was needed, and why" \
+	bash -c "grep -qx copied $T/copy/log && [ \$(wc -l < $T/copy/runs) = 2 ] && grep -q 'libwebkit2gtk.*Input/output' $T/copy/log && grep -q '^kernel: SQUASHFS' $T/copy/log && grep -q '^note: copied: the second time nothing was missing' $T/copy/log"
+copy_case 23,11 "$IO" "$SUM"
+check "A read error, then another failure (11): the copy fails" bash -c "grep -q '^failed: Copying the system failed' $T/copy/log && ! grep -qx copied $T/copy/log"
 copy_case 23 "${IO/lib\/libwebkit2gtk-4.1.so.0/include\/sys\/xattr.h}" "$SUM"
 check "...and so it does when only the unreadable file's name speaks of attributes (xattr.h)" bash -c "grep -q 'read errors mapping .*xattr.h' $T/copy/log && grep -q '^failed: Copying the system failed' $T/copy/log && ! grep -qx copied $T/copy/log"
 copy_case 23 "$SUM"
 check "rsync's 23 with no attribute errors named: fails" grep -q '^failed: Copying the system failed' $T/copy/log
 copy_case 11 'rsync error: error in file IO (code 11) at receiver.c(381) [receiver=3.2.7]'
-check "Any other rsync error (11): fails" grep -q '^failed: Copying the system failed' $T/copy/log
+check "Any other rsync error (11): fails, at once, with the kernel's last messages" bash -c "grep -q '^failed: Copying the system failed' $T/copy/log && [ \$(wc -l < $T/copy/runs) = 1 ] && grep -q '^kernel: SQUASHFS' $T/copy/log"
 copy_case 0
-check "A clean copy: copied, and the capabilities set as well" bash -c "grep -qx copied $T/copy/log && grep -q 'setcap cap_net_raw=ep' $T/copy/log"
+check "A clean copy: copied once, and the capabilities set as well" bash -c "grep -qx copied $T/copy/log && [ \$(wc -l < $T/copy/runs) = 1 ] && ! grep -q '^kernel: ' $T/copy/log && grep -q 'setcap cap_net_raw=ep' $T/copy/log"
 
 echo "== The Setup Assistant, before the login window (changing nothing)"
 G4_SETUP_DRY=1 G4_IWD_BUS=session setsid dbus-run-session -- bash -c "

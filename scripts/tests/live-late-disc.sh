@@ -4,9 +4,9 @@
 # Mac's CD drive takes 10 to 30 seconds to get going, and says "no disc" until then; and a Mac
 # that starts from a USB stick has an empty one. The emulator's has its disc at once.
 #   normal: the disc is in the Mac's drive: it's found at once, and no module is loaded for it
-#   late:   the drive is empty; FireWire's drivers are loaded (all there, and they fit the
-#           kernel: the emulator has no FireWire of its own), and then the disc goes in; the
-#           grey G4 is on the screen all that time
+#   late:   the drive is empty; FireWire's drivers are loaded where they're modules (all there,
+#           and they fit the kernel: the emulator has no FireWire of its own), and then the disc
+#           goes in; the grey G4 is on the screen all that time
 #   stick:  the Mac's drive is empty, and the disc's image is on a USB stick
 #   older:  another G4 Linux disc is there too: in the drive, with this one's image on a stick; on a stick,
 #           with this disc going into a drive half way through; and alone. This one's own system is started
@@ -16,14 +16,15 @@
 # The disc's system is a few lines that say they ran. (The late disc goes into a USB drive:
 # the emulator's own, once opened while it's empty, has the kernel turn its interrupt off,
 # "nobody cared", and works no more until the next start.)
-# Runs inside the forge VM, with the build root's static busybox (or BUSYBOX=FILE):
+# Runs inside the forge VM, with the disc's own busybox (or BUSYBOX=FILE):
 #   scripts/tests/live-late-disc.sh [normal|late|stick|older|rescue]     -> PASS or FAIL, log in out/logs/
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 LOG="${LOG:-$ROOT/out/logs/live-late-disc.log}"
-BB="${BUSYBOX:-$BR/bin/busybox}"
+BB="${STAND_IN:-$BR/bin/busybox}"      # (for the stand-in system on the disc; the disc's first program has its own. STAND_IN=FILE: where there's no build root)
+[ -x "$BB" ] || BB="$HOME/work/buildroot-ppc/bin/busybox"
 [ -x "$BB" ] || { echo "no static busybox: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 2; }
 T="$(mktemp -d /var/tmp/live-late-disc.XXXXXX)" || exit 2
 qpid=
@@ -40,7 +41,9 @@ INIT
 chmod 755 "$T/sys/sbin/init"
 mksquashfs "$T/sys" "$T/cd/g4linux/root.sfs" -noappend -all-root -quiet >/dev/null &&
   xorriso -as mkisofs -quiet -V G4LINUX -R -J -o "$T/disc.iso" "$T/cd" 2>/dev/null || exit 1
-SYSTEM="$T/cd/g4linux/root.sfs" BUSYBOX="$BB" OUT="$T/initramfs.xz" "$ROOT/forge/initramfs.sh" || exit 1
+# (With the disc's own busybox, which forge/initramfs.sh builds, or BUSYBOX=FILE; the disc's system above has the build root's.)
+SYSTEM="$T/cd/g4linux/root.sfs" BUSYBOX="${BUSYBOX:-}" OUT="$T/initramfs.xz" "$ROOT/forge/initramfs.sh" || exit 1
+firewire_modules="$(xz -dc "$T/initramfs.xz" | cpio -it --quiet | grep -c '^lib/firewire-core.ko$')"      # (0: the kernel has FireWire built in)
 if [ "${1:-older}" = older ]; then
   sed -i "s/the disc's system runs/the OLDER system runs/" "$T/sys/sbin/init"; mkdir -p "$T/older/g4linux"
   mksquashfs "$T/sys" "$T/older/g4linux/root.sfs" -noappend -all-root -quiet >/dev/null &&
@@ -93,7 +96,8 @@ if [ "${1:-late}" = late ]; then
   mac -drive "$cd" -device usb-storage,drive=cd
   says 300 "looking for the G4 Linux CD"; check $? "a USB drive with no disc yet: the first program runs"
   sleep 10; ! grep -q "Kernel panic" "$LOG" && ! grep -q "found it" "$LOG"; check $? "and goes on looking"
-  says 60 "looking on FireWire too"; check $? "on FireWire too, after a few seconds"
+  if [ "$firewire_modules" = 0 ]; then ! grep -q "FireWire" "$LOG"; check $? "FireWire is built into the kernel: nothing is loaded for it"
+  else says 60 "looking on FireWire too"; check $? "on FireWire too, after a few seconds"; fi
   ! grep -q "insmod:" "$LOG"; check $? "with nothing said against its drivers"
   python3 - "$T/monitor" "$T/screen.ppm" <<'PY'; check $? "and the G4 is on the screen, in grey"
 import os, socket, sys, time

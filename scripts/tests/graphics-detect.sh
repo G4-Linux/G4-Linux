@@ -125,5 +125,25 @@ gfx "g4linux.graphics=safe"; check "own file, GRUB's Safe graphics: ours is back
 printf 'Section "InputClass"\nEndSection\n' > "$own"; gfx ""
 check "another file with no Device: ours as usual" "$(grep -c 'Driver "radeon"' "$ours")" 1
 rm -f "$own"
+# A Radeon with little memory and a large screen: X draws at 16 bits, or it wouldn't fit beside the console's picture; everywhere else as before.
+little() {   # NAME DEVICE MEGABYTES CONSOLE-SIZE STRIDE CONNECTOR MODES: the depth written, or "as X does"
+	local s="$T/$1/sys"; machine "$1" radeon 0x1002 "$2"
+	mkdir -p "$s/class/graphics/fb0" "$s/class/drm/card0-$6" "$s/class/drm/card0-DVI-I-9"
+	echo "$4" > "$s/class/graphics/fb0/virtual_size"; echo "$5" > "$s/class/graphics/fb0/stride"
+	echo connected > "$s/class/drm/card0-$6/status"; printf '%s\n' $7 > "$s/class/drm/card0-$6/modes"
+	echo disconnected > "$s/class/drm/card0-DVI-I-9/status"; echo 2560x1600 > "$s/class/drm/card0-DVI-I-9/modes"
+	{ [ -z "$3" ] || echo "[drm] radeon: $3M of VRAM memory ready"; } > "$T/$1/dmesg"
+	G4_SYSFS="$s" G4_XORG_DIR="$T/$1/xorg" G4_ROOT="$T/root" G4_DMESG="cat $T/$1/dmesg" branding/system/g4-graphics
+	sed -n 's/^\tDefaultDepth //p' "$T/$1/xorg/10-g4-graphics.conf" | grep . || echo "as X does"
+}
+check "ti-m6, 16 MB, a 1920x1080 screen: 16 bits" "$(little ti-m6 0x4c59 16 1920,1080 7680 VGA-1 '1024x768 1920x1080 1920x1080i 1600x900')" 16
+check "ti-m6 the same, the kernel's line gone from its log" "$(little ti-m6-late 0x4c59 "" 1920,1080 7680 VGA-1 '1920x1080')" 16
+check "ti-m6 with its own panel alone: as before" "$(little ti-m6-panel 0x4c59 16 1152,768 4608 LVDS-1 1152x768)" "as X does"
+check "ti-m6 with a 1280x1024 screen: as before" "$(little ti-m6-1280 0x4c59 16 1280,1024 5120 VGA-1 '1280x1024 1024x768')" "as X does"
+check "ibook, 32 MB, a 1920x1080 screen: as before" "$(little ibook-32 0x5c63 32 1920,1080 7680 VGA-1 '1024x768 1920x1080')" "as X does"
+check "pb15, 64 MB, a 1920x1200 screen: as before" "$(little pb15-64 0x4e56 64 1920,1200 7680 DVI-I-1 1920x1200)" "as X does"
+mkdir -p "$T/ti-own/xorg"; printf 'Section "Screen"\n\tDefaultDepth 24\nEndSection\n' > "$T/ti-own/xorg/20-graphics.conf"
+check "ti-m6 with a Screen of the person's own: left alone" "$(little ti-own 0x4c59 16 1920,1080 7680 VGA-1 1920x1080)" "as X does"
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

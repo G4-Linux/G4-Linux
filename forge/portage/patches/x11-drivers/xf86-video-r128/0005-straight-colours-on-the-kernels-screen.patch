@@ -1,0 +1,62 @@
+Straight colours when the kernel has set the mode: the darkest shades came out in the console's sixteen colours.
+
+With UseFBDev none of the driver's CRTCs is ever active, and RandR doesn't write a colour table for one that isn't. So
+the first sixteen entries stayed as the kernel's console had left them, and in a dark picture (Doom, a film, a photo at
+night) near-black came out red, green or white. Found with the owner of a Cube, by reading the table (FBIOGETCMAP).
+
+Now X writes a straight ramp by way of the kernel as it starts and each time it comes back from a text console.
+
+--- a/src/r128_driver.c
++++ b/src/r128_driver.c
+@@ -1690,6 +1690,33 @@
+     return FALSE;
+ }
+ 
++/* With UseFBDev the kernel sets the mode, and none of this driver's CRTCs is ever
++ * active. RandR waits for one before it writes the colour table, so the kernel's
++ * console keeps its sixteen colours in the first entries, and the darkest shades
++ * of every picture come out in them. So a straight ramp goes there, by the kernel.
++ */
++static void R128FBDevLoadRamp(ScrnInfoPtr pScrn)
++{
++    LOCO colors[256];
++    int  indices[256];
++    int  depth = pScrn->depth;
++    int  n     = depth == 16 ? 64 : depth == 15 ? 32 : 256;
++    int  i;
++
++    if (depth < 15)
++        return;
++
++    for (i = 0; i < n; i++) {
++        int c = depth == 16 ? (i < 32 ? i : 31) * 255 / 31 : i * 255 / (n - 1);
++
++        indices[i]      = i;
++        colors[i].red   = c;
++        colors[i].green = i * 255 / (n - 1);
++        colors[i].blue  = c;
++    }
++    fbdevHWLoadPalette(pScrn, n, indices, colors, NULL);
++}
++
+ /* Load a palette. */
+ static void R128LoadPalette(ScrnInfoPtr pScrn, int numColors,
+ 			    int *indices, LOCO *colors, VisualPtr pVisual)
+@@ -2245,6 +2272,9 @@
+ #endif
+ 			     )) return FALSE;
+ 
++    if (info->FBDev)
++	R128FBDevLoadRamp(pScrn);
++
+     return TRUE;
+ }
+ 
+@@ -2920,6 +2950,7 @@
+     pScrn->vtSema = TRUE;
+     if (info->FBDev) {
+         if (!fbdevHWEnterVT(pScrn)) return FALSE;
++        R128FBDevLoadRamp(pScrn);
+         if (!xf86SetDesiredModes(pScrn)) return FALSE;
+     } else {
+         if (!xf86SetDesiredModes(pScrn)) return FALSE;

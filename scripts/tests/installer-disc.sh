@@ -12,6 +12,7 @@ check() { if eval "$2"; then echo "ok    $1"; pass=$((pass + 1)); else echo "FAI
 ui=answers; MAC=PowerBook; TITLE=test; LOG=$W/log; DISC=$W/cd/g4linux/root.sfs; DISK=/dev/none; exec 3>>"$LOG"
 eval "$(sed -n '/^say_line() /p; /^note() /p' "$INST")"
 for f in msg fail progress check_disc install_all; do eval "$(sed -n "/^$f() {/,/^}/p" "$INST")"; done
+same_disk() { :; }; to_let_go() { :; }
 type check_disc install_all > /dev/null || exit 2
 # What comes after the check only says that it was reached.
 for f in partition format choose_kernel copy_system configure bootloader finish; do eval "$f() { echo TOUCHED $f; }"; done
