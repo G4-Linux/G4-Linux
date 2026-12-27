@@ -6,7 +6,7 @@
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
   { id: "pointer-rests", state: "building", title: "A pointer that stays still under your finger",
-    detail: "Some PowerBooks and iBooks from 2005: the pointer wanders while a finger rests. The mend works on one owner's PowerBook. It needs a new kernel." },
+    detail: "Some PowerBooks and iBooks from 2005: the pointer wanders while a finger rests. A first mend helps on one PowerBook. Very light touches come next." },
   { id: "tabs-behind", state: "building", title: "Typing stays quick while another tab is busy",
     detail: "A tab you can't see gives way to the one in front. Being tried on a 12-inch PowerBook." },
   { id: "two-fingers", state: "building", title: "Scrolling with two fingers on older trackpads",
