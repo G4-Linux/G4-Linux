@@ -23,9 +23,9 @@ The Battle for Wesnoth | window 400 ; wait 30 ; key Return
 Freeciv | look gold and red, not blue, and after the start menu and the page before the game, a map with units ; window 240 ; wait 20 ; click 537 307 ; wait 60 ; click 590 456 ; wait 40 ; key shift+Return ; wait 20
 LGeneral | window 180 ; click 320 240 ; key Return
 OpenTyrian | window 180 ; key Return ; key Return ; key Down
-Pingus | look colours, and in the last picture a level with stone behind it, darkened: missing, or the game ended, is a G4's fault ; window 240 ; click 400 300 ; key Return ; open pingus /usr/share/pingus/levels/wip/stone10-grumbel.pingus ; window 240 ; key space
+Pingus | look colours, and in the last picture a level with stone behind it, darkened: missing, or the game ended, is a G4's fault ; window 240 ; click 400 300 ; key Return ; open pingus /usr/share/pingus/levels/wip/stone10-grumbel.pingus ; window 240 ; click 678 486 ; wait 30 ; key space
 NetHack | window 120 ; key y ; key space ; key space ; key space ; key n ; key l
-ScummVM | look colours of its window, and the games in it: Beneath a Steel Sky and the others ; window 240 ; key Tab ; click 500 200
+ScummVM | look colours of its window (its list is empty: the games are packages of their own) ; window 240 ; key Tab ; click 500 200
 DOSBox | look the last picture has three bands, red over green over blue ; window 180 ; type dir ; key Return ; open dosbox /home/live/colours.com ; window 180 ; wait 20 ; key a
 Chocolate Doom | window 120 ; key Return
 FCEUX | window 240 ; key alt+f

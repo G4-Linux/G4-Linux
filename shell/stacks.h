@@ -989,7 +989,7 @@ static const char *stack_sort_name(int v) { return v == SORT_NAME ? "name" : "ad
 static const char *stack_disp_name(int v) { return v == DISP_FAN ? "fan" : v == DISP_GRID ? "grid" : "auto"; }
 
 /* The Dock as it is now, written to ~/.config/g4linux/dock.conf: each kept item with
- * what its settings said, and the stacks with theirs. */
+ * what its settings said, or its launcher (keep.h), and the stacks with theirs. */
 static void dock_save(void)
 {
 	g_autoptr(GKeyFile) was = settings("dock.conf");
@@ -1010,7 +1010,16 @@ static void dock_save(void)
 			g_key_file_set_string(k, it->name, "Sort", stack_sort_name(s->sort));
 			g_key_file_set_string(k, it->name, "Display", stack_disp_name(s->display));
 			g_key_file_set_string(k, it->name, "View", s->as_folder ? "folder" : "stack");
+			continue;
 		}
+		if (it->icon_name)
+			g_key_file_set_string(k, it->name, "Icon", it->icon_name);
+		if (it->cmd)
+			g_key_file_set_string(k, it->name, "Exec", it->cmd);
+		if (it->match)
+			g_key_file_set_string_list(k, it->name, "Match", (const char *const *)it->match, g_strv_length(it->match));
+		if (it->launcher)
+			g_key_file_set_string(k, it->name, "Launcher", it->launcher);
 	}
 	g_key_file_set_comment(k, NULL, NULL,
 			       " G4 Linux's Dock, left to right, as you've arranged it (the system's own is in\n"
@@ -1058,11 +1067,7 @@ static void stack_add(const char *path, guint at)
 			return;                  /* it's there already */
 	}
 	g_autofree char *base = g_filename_display_basename(path);
-	g_autofree char *name = g_strdup(base);
-	for (int n = 2; item_named(name); n++) {
-		g_free(name);
-		name = g_strdup_printf("%s %d", base, n);
-	}
+	g_autofree char *name = dock_name(base, NULL);
 	Item *it = item_new(name, NULL, NULL, NULL, TRUE);
 	/* Kept as ~/... when it's under home, so it goes where home goes. */
 	const char *home = g_get_home_dir();
@@ -1186,31 +1191,38 @@ static void stack_menu(Item *it, GtkWidget *menu)
  *   a program     one that opens every one of them (its launcher's MimeType): dropped,
  *                 it opens them.
  * Others don't, and take nothing. A folder dragged between the folders on the right
- * stays in the Dock (a gap-marker shows where). What's dragged is asked for once, as the
+ * stays in the Dock (a gap-marker shows where), and so do launchers from the Applications
+ * folder dragged among the programs on the left (keep.h). What's dragged is asked for once, as the
  * drag first comes over the Dock, to know what it is. */
 
-static int drop_at = -1;             /* where a dragged folder would go, among the items; -1 none */
+static int drop_at = -1;             /* where a dragged folder or launcher would go, among the items; -1 none */
 enum { DROP_NONE, DROP_TRASH, DROP_FOLDER, DROP_APP, DROP_KEEP };
 
 static struct {
 	GdkDragContext *ctx;             /* the drag these are for */
 	char **uris, **types;            /* what's dragged; its content types */
-	gboolean asked, any_dir;
+	gboolean asked, any_dir, apps;   /* (apps: launchers of the Applications folder's, all of them) */
 	int x;                           /* the pointer at the last drag-motion (an answer's own x is 0) */
 } dg;
 
 static GHashTable *drop_apps;        /* program -> its launcher (GDesktopAppInfo), or none */
 static gint64 drop_apps_at;
 
-/* Where along the Dock a drop at bar position bx goes, if it's the right-hand end
- * (by the icons as they're drawn, magnified or not). */
+/* Where along the Dock a drop at bar position bx goes: a folder's, if it's the right-hand
+ * end, a launcher's, if it's left of that (by the icons as they're drawn, magnified or not). */
 static int drop_index(double bx)
 {
 	guint first = right_start(), n = items->len;
-	if (first >= n)
+	if (first >= n && !dg.apps)
 		return -1;
-	double x[n], size[n], l, r;
+	double x[n + 1], size[n + 1], l, r;
 	dock_geometry(x, size, &l, &r);
+	if (dg.apps) {
+		int at = (int)kept_end();        /* (over those only running: the last of the kept) */
+		while (at > 0 && bx < x[at - 1] + size[at - 1] / 2.0)
+			at--;
+		return first < n && bx >= x[first] ? -1 : at;
+	}
 	/* From the middle of the last icon before the rule, to the Trash (not on it: that's
 	 * for putting things in it). */
 	if (bx < x[first] - 9 - size[first] / 2.0)
@@ -1290,11 +1302,11 @@ static int drop_kind(int x, int *on)
 		gboolean middle = !between || (bx > xs[i] + size[i] * .15 && bx < xs[i] + size[i] * .85);
 		if (middle && it->stack)
 			return DROP_FOLDER;
-		if (middle && !it->stack && drop_app_takes(drop_app_for(it)))
+		if (middle && !it->stack && !dg.apps && drop_app_takes(drop_app_for(it)))
 			return DROP_APP;
 	}
 	*on = -1;
-	return dg.any_dir && drop_index(x - dock_bx) >= 0 ? DROP_KEEP : DROP_NONE;
+	return (dg.any_dir || dg.apps) && drop_index(x - dock_bx) >= 0 ? DROP_KEEP : DROP_NONE;
 }
 
 /* On the same disk as the folder (a move), or not (a copy)? */
@@ -1337,7 +1349,7 @@ static void drop_forget(void)
 {
 	g_clear_pointer(&dg.uris, g_strfreev);
 	g_clear_pointer(&dg.types, g_strfreev);
-	dg.asked = dg.any_dir = FALSE;
+	dg.asked = dg.any_dir = dg.apps = FALSE;
 	dg.ctx = NULL;
 }
 
@@ -1441,6 +1453,10 @@ static gboolean drop_do(GdkDragContext *c, int x, guint t)
 			if (path && g_file_test(path, G_FILE_TEST_IS_DIR)) {
 				stack_add(path, at++);
 				done = TRUE;
+			} else if (dg.apps && in_applications(path)) {
+				int next = app_drop(path, at);
+				done |= next >= 0;
+				at = MAX(at, next);
 			}
 		}
 	}
@@ -1472,6 +1488,7 @@ static void on_dock_drag_data(GtkWidget *w, GdkDragContext *c, int x, int y, Gtk
 		g_autofree char *name = g_path_get_basename(path ? path : dg.uris[i]);
 		gboolean dir = path && g_file_test(path, G_FILE_TEST_IS_DIR);
 		dg.any_dir |= dir;
+		dg.apps = (dg.apps || !i) && !dir && in_applications(path);
 		dg.types[i] = dir ? g_strdup("inode/directory") : g_content_type_guess(name, NULL, 0, NULL);
 	}
 	int dropping = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(c), "g4-dropping"));
@@ -1492,14 +1509,33 @@ static void stacks_accept_drops(void)
 	g_signal_connect(dock, "drag-data-received", G_CALLBACK(on_dock_drag_data), NULL);
 }
 
-/* Where a dropped folder would go: a bright gap-marker between the icons. */
+/* Where a dropped folder or launcher would go: a bright gap-marker between the icons. */
 static void stacks_draw_drop(cairo_t *cr, double *x, double *size)
 {
 	if (drop_at < 0)
 		return;
 	guint n = items->len;
-	double at = (guint)drop_at < n ? x[drop_at] - GAP / 2.0 - 1 : x[n - 1] + size[n - 1] + 1;
+	double at = dg.apps && drop_at ? x[drop_at - 1] + size[drop_at - 1] + GAP / 2.0       /* (this side of the rule) */
+		  : (guint)drop_at < n ? x[drop_at] - GAP / 2.0 - 1 : x[n - 1] + size[n - 1] + 1;
 	rounded(cr, at - 1.5, 6, 3, DOCK_H - 12, 1.5);
 	cairo_set_source_rgba(cr, 1, 1, 1, .9);
 	cairo_fill(cr);
+}
+
+/* One of Launchpad's programs dragged to X, Y (the main display's): is it over the Dock, where it can be kept? A
+ * gap-marker shows where. DROP: let go of there, it's kept. (LAUNCHER NULL: no such drag any more.) */
+static gboolean dock_takes(const char *launcher, double x, double y, gboolean drop)
+{
+	dg.apps = launcher && y >= SH - DOCK_H - DOCK_UP && x >= dock_bx && x < dock_bx + dock_w && in_applications(launcher);
+	int at = dg.apps ? drop_index(x - dock_bx) : -1;
+	gboolean takes = at >= 0 && (!drop || app_drop(launcher, at) >= 0);
+	if (drop) {
+		at = -1;
+		dg.apps = FALSE;
+	}
+	if (at != drop_at) {
+		drop_at = at;
+		gtk_widget_queue_draw(dock);
+	}
+	return takes;
 }

@@ -63,6 +63,8 @@ release-index-test.py          hand   -    forge/release-index.py     # the pack
 release-keys.sh                quick  60   branding/system/g4-setup
 release-packages-test.py       quick  60   forge/release.sh
 renamed-package.sh             quick  120  forge/portage/patches/sys-apps/portage
+portage-unpack.sh              test   300  forge/portage/patches/sys-apps/portage
+portage-unpack.py              part   -    portage-unpack.sh
 repo-cache.sh                  test   600  forge/repo-cache.py
 root-by-uuid-qemu.sh           hand   -    kernel/patches/linux       # an emulated Mac
 schemas-hook.sh                quick  60   branding/system/portage-bashrc
@@ -88,6 +90,10 @@ clib-start.sh                  look   -    forge
 disk-boot.sh                   look   -    forge/image.sh
 drive-doors-fan.sh             hand   -    kernel/patches/linux       # THERM_WINDTUNNEL.C: the driver's source, patched
 g4-thermal.sh                  quick  60   branding/system/g4-thermal
+fan-driver/log.sh              hand   -    kernel/patches/linux       # a real Mac: its temperatures and its fan's speed, only read
+fan-driver/model.py            look   -    kernel/patches/linux       # BEFORE.C AFTER.C [LOG]: the fan driver's source twice, and what log.sh wrote
+fan-driver/replay.py           look   -    kernel/patches/linux       # BEFORE.C AFTER.C LOG [QUIET]
+fan-driver/run.sh              hand   -    kernel/patches/linux       # THERM_ADT746X.C: the driver's source, patched
 gl/gpuclk.py                   look   -    kernel/patches/linux
 gl/ppmdiff.py                  part   -    gl/r200-look.sh
 gl/r200-look.sh                look   -    forge/portage/patches
@@ -192,6 +198,7 @@ compositor-wobbly.sh           test   300  shell/g4-compositor.c
 context-menus.sh               test   900  apps,shell
 desktop-closed.sh              test   300  shell
 dock-cut-out.sh                test   300  shell
+dock-keep.sh                   test   300  shell
 dock-keys.sh                   test   300  shell
 dock-menu-gone.sh              test   300  shell
 dual-display.sh                test   900  shell,apps/wm,apps/settings

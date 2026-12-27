@@ -338,6 +338,16 @@ System Settings' speed; nothing per model.
   moves all of its limits, the chip's with them, by N degrees. On unload it puts Open
   Firmware's limits back and returns the chip to its own automatic control.
 
+- **From r8 (linux/0104 and 0105) it goes on otherwise.** Only what can be a temperature counts (a byte over 127, or an
+  error, is asked for again; without one for three looks the fans run at full speed). Each sensor has its own speed by
+  the table above, and the faster one is set: before, two sensors over their limits could take turns every two seconds on an
+  ADT7467, and on an ADT7460 the one that changed last won, so that the fans could go down to 64 with the processor at 55°C,
+  until it was two degrees warmer (seen on a PowerBook6,2: 64 for ten seconds at 56 and 57°C). The
+  speed goes up with each degree, comes down 3 degrees later, and gets there in steps of half a second. The fans
+  stop 3 degrees under both limits (before: 2 for sensor1, 3 for sensor2; r8 had 6, and the fan of a PowerBook6,2, which rests at
+  47 or 48°C with it, never stood still again: so r10 has 3). At a temperature that stays no sensor gets
+  less than before. `scripts/tests/fan-driver` has the tests and a model; `log.sh` there reads a real Mac's curve.
+
 ### What Mac OS X did
 
 No Apple document gives the numbers, and a search found no Darwin source for the

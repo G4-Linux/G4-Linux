@@ -6,6 +6,7 @@
 #   bin/forge run scripts/tests/store-apps.sh [--jobs N] [--again] APP...     these, by their names in store.conf
 #   bin/forge run scripts/tests/store-apps.sh [--jobs N] [--again] --shown    those the App Store shows, but not G4 Linux's own (--untested: those it doesn't)
 # G4_MAC: the Mac's disk, as folders for overlayfs with the newest first (~/work/update-from-disc/states/u12-up:~/work/update-from-disc/system).
+# G4_REMOVE=1: at the end each app is removed again, and what stays behind is in its line.
 # G4_RESULTS: another folder than out/tests/store-apps. G4_SCREEN: the G4's Xvfb (g4-screen.sh makes it). G4_SLOW=2: twice the time for everything. G4_WEIGHT: each app's share of the processors (100: as much as one builder). What to do in each app is in store-apps.txt.
 #
 # out/tests/store-apps/results.txt gets a line as soon as an app is done; what has one there isn't done again without --again. pictures/ has a
@@ -42,12 +43,12 @@ P
 		own_group "app-$n" "${G4_WEIGHT:-100}"; D=$W/$n.$$; mkdir -p "$D"/{up,wk,m,out}; t=$(date +%s)
 		awk -F ' *[|] *' -v a="$a" '$1 == a { print; exit }' "$HERE/store-apps.txt" > "$D/steps"; cp "$HERE/store-apps.sh" "$D/run"; cp "$SCREEN" "$D/Xvfb"; python3 -I "$HERE/store-apps-files.py" "$D"      # (its own copy: this file may be changed during the night)
 		sudo -n nice -n 19 timeout -k 20 $((7200 * ${G4_SLOW:-1})) unshare --mount --pid --net --ipc --fork --kill-child --mount-proc --propagation private \
-			bash "$D/run" --inside "$D" "$MAC" "$R" "$p" "${o:--}" "${G4_SLOW:-1}" "$(id -u)" > "$D/out/log" 2>&1
+			bash "$D/run" --inside "$D" "$MAC" "$R" "$p" "${o:--}" "${G4_SLOW:-1}" "$(id -u)" "${G4_REMOVE:-}" > "$D/out/log" 2>&1
 		r=$(cat "$D/out/result" 2>/dev/null); [ -n "$r" ] || r="couldn't be tried|$(grep . "$D/out/log" | tail -n 1 | cut -c1-200)"
 		rm -f "$O/pictures/$n"-*.jpg; for f in "$D"/out/*.png; do [ -f "$f" ] && convert "$f" -resize 640x480 -quality 85 "$O/pictures/$n-$(basename "$f" .png).jpg"; done
-		for f in log install app server; do [ -f "$D/out/$f" ] && cp "$D/out/$f" "$O/said/$n.$f"; done
+		for f in log install app server remove; do [ -f "$D/out/$f" ] && cp "$D/out/$f" "$O/said/$n.$f"; done
 		( flock 9; [ ! -f "$O/results.txt" ] || awk -F ' [|] ' -v a="$a" '$1 != a' "$O/results.txt" > "$O/results.new"; touch "$O/results.new"
-			printf '%s | %s | %s | %s | %s min | %s\n' "$a" "${r%%|*}" "$(date '+%Y-%m-%d %H:%M')" "$(cat "$D/out/added" 2>/dev/null || echo 0) packages" $((($(date +%s) - t + 59) / 60)) "${r#*|}" | tee -a "$O/results.new"; mv "$O/results.new" "$O/results.txt" ) 9> "$O/lock"
+			printf '%s | %s | %s | %s | %s min | %s\n' "$a" "${r%%|*}" "$(date '+%Y-%m-%d %H:%M')" "$(cat "$D/out/added" 2>/dev/null || echo 0) packages$(sed 's/.*/, & MB/' "$D/out/size" 2>/dev/null)" $((($(date +%s) - t + 59) / 60)) "${r#*|}" | tee -a "$O/results.new"; mv "$O/results.new" "$O/results.txt" ) 9> "$O/lock"
 		sudo -n rm -rf --one-file-system "$D"
 	}
 	for a in "${names[@]}"; do
@@ -67,7 +68,7 @@ P
 fi
 
 # From here on as root, in a system of its own, for one app
-D=$2 MAC=$3 R=$4 PKG=$5 OPEN=$6 SLOW=$7 ME=$8; O=$D/out M=$D/m; SECONDS=0
+D=$2 MAC=$3 R=$4 PKG=$5 OPEN=$6 SLOW=$7 ME=$8 REMOVE=${9:-}; O=$D/out M=$D/m; SECONDS=0
 done_() { echo "$1|${2:-}${look:+ (look: $look)}" > "$O/result"; chown -R "$ME" "$O"; exit 0; }
 ip link set lo up; mount -t tmpfs tmpfs /tmp; mkdir -p /tmp/.X11-unix /tmp/srv/download; chmod 1777 /tmp/.X11-unix
 mount -t overlay overlay -o "lowerdir=$MAC,upperdir=$D/up,workdir=$D/wk" "$M" || exit 1
@@ -87,7 +88,8 @@ sed -i "s|^URI: .*|URI: http://127.0.0.1:18913/download|; s|^TIMESTAMP: .*|TIMES
 echo "$PKG, from $(basename "$L")"
 have() { (cd "$M/var/db/pkg" && ls -d */* | sort); }
 icons() { (cd "$M/Applications" 2>/dev/null && find . -name '*.desktop' | sed 's|^\./||' | sort); }
-have > /tmp/before; icons > /tmp/icons; root "g4 install --watched $PKG" < /dev/null > "$O/install" 2>&1; r=$?; have > /tmp/after; comm -13 /tmp/before /tmp/after > /tmp/new; wc -l < /tmp/new > "$O/added"; cat /tmp/new; comm -13 /tmp/icons <(icons) > /tmp/launchers; sed 's/^/in Applications: /' /tmp/launchers
+have > /tmp/before; icons > /tmp/icons; root "g4 install --watched $PKG" < /dev/null > "$O/install" 2>&1; r=$?; have > /tmp/after; comm -13 /tmp/before /tmp/after > /tmp/new; wc -l < /tmp/new > "$O/added"
+sed -n 's|.*"GET /download/\([^ ]*\.tar\) .*" 200 .*|/tmp/srv/download/\1|p' "$O/server" | sort -u | xargs -r stat -L -c %s | awk '{ n += $1 } END { printf "%d\n", n / 1e6 + .5 }' > "$O/size"; cat /tmp/new; comm -13 /tmp/icons <(icons) > /tmp/launchers; sed 's/^/in Applications: /' /tmp/launchers
 [ $r = 0 ] && grep -q "^$PKG-[0-9]" /tmp/after || done_ "doesn't install" "$(grep -E '!!!|\*\*\*|rror|ailed|There are no|No package' "$O/install" | head -n 1 | cut -c1-200) (ended with $r)"
 echo "installed after $SECONDS s"
 # (A game that keeps the scores of everybody runs with the group of that file. The emulator doesn't do that, so the person gets the group.)
@@ -107,12 +109,14 @@ STEPS=$(sed 's/^[^|]*| *//' "$D/steps"); n=0 look="" last="" moved="" own="" W0=
 shot() { n=$((n + 1)); import -window root "$O/$n.png"; }
 differ() { compare -metric AE -fuzz 3% "$O/$1.png" "$O/$2.png" null: 2>&1 | awk '{ printf "%d", $1 }'; }      # points of the screen
 trouble() { grep -a -i -E 'segmentation|illegal instruction|uncaught target signal|aborted|cannot open shared|error while loading|symbol lookup|traceback|terminate called' "$O/app" | tail -n 1 | cut -c1-160; }
+# Something in it: six colours, or fewer if none of them has nine tenths of the points (three bands of one colour each are a picture, too)
+drawn() { [ "${2:-0}" -ge 6 ] || { [ "${2:-0}" -ge 2 ] && convert "$1" -format %c histogram:info:- | awk '{ sub(/:.*/, ""); n += $1; if ($1 > m) m = $1 } END { exit !(m < n * .9) }'; }; }
 # Until there's a new window (with NAME in its title) and something in it: W0, and its number of colours, c
 await() {      # SECONDS [NAME]
 	local e=$((SECONDS + $1 * SLOW))
 	while :; do
 		W0=$(comm -13 /tmp/w0 <(wins) | while read -r x; do t=$(xdotool getwindowname "$x" 2>/dev/null); eval "$(xdotool getwindowgeometry --shell "$x" 2>/dev/null | grep -E '^(WIDTH|HEIGHT)=')"; [ "${WIDTH:-0}" -ge 100 ] && [ "${HEIGHT:-0}" -ge 60 ] && grep -qiE "${2:-.}" <<<"$t" && echo "$x"; done | tail -n 1)
-		if [ -n "$W0" ]; then import -window "$W0" /tmp/w.png 2>/dev/null && c=$(identify -format %k /tmp/w.png 2>/dev/null) && [ "${c:-0}" -ge 6 ] && return 0; fi
+		if [ -n "$W0" ]; then import -window "$W0" /tmp/w.png 2>/dev/null && c=$(identify -format %k /tmp/w.png 2>/dev/null) && drawn /tmp/w.png "$c" && return 0; fi
 		[ $SECONDS -lt $e ] || return 1; sleep 2
 	done
 }
@@ -151,4 +155,23 @@ while read -r l <&3; do
 	if await "${first:-120}" && sleep $((6 * SLOW)) && xdotool getwindowgeometry "$W0" > /dev/null 2>&1; then text="$text; $(basename "$l" .desktop) opens from Applications too"
 	else why=$(tac "$O/app" | sed '/^== from Applications/,$d' | grep -a -m 1 . | cut -c1-120); word="launcher fails" text="$text; from Applications $(basename "$l" .desktop) doesn't open: ${why:-no window, and it said nothing}"; fi; shot
 done 3< /tmp/launchers
+
+# Removed again, as the App Store does it: what it brought should be gone, and what was there before should not.
+if [ -n "$REMOVE" ]; then
+	for x in $(comm -13 /tmp/w0 <(wins)) $W0; do xdotool windowkill "$x" 2>/dev/null; done; sleep 5
+	root "g4 remove --watched $PKG" < /dev/null > "$O/remove" 2>&1; r=$?; have > /tmp/after; icons > /tmp/icons.after
+	left=$(comm -13 /tmp/before /tmp/after | paste -sd' ' -); lost=$(comm -23 /tmp/before /tmp/after | paste -sd' ' -); icon=$(comm -13 /tmp/icons /tmp/icons.after | paste -sd, -)
+	echo "removed (ended with $r); left: ${left:-nothing}; lost: ${lost:-nothing}; launchers left: ${icon:-none}"
+	if grep -q "^$PKG-[0-9]" /tmp/after; then word="can't be removed" text="$text; $(tail -n 1 "$O/remove" | cut -c1-160)"
+	else
+		text="$text; removed"
+		if [ -n "$left$icon" ]; then      # (the clean-up at the end of every update, by the same words: g4-update)
+			root "emerge --depclean --with-bdeps=n --ask=n --quiet --color=n" < /dev/null >> "$O/remove" 2>&1; have > /tmp/after; icons > /tmp/icons.after
+			text="$text; until the next update these stay: ${left:-no package}${icon:+ ($icon in Applications)}"
+			left=$(comm -13 /tmp/before /tmp/after | paste -sd' ' -); icon=$(comm -13 /tmp/icons /tmp/icons.after | paste -sd, -); text="$text; after its clean-up: ${left:-nothing}${icon:+ ($icon in Applications)}"
+			lost=$(comm -23 /tmp/before /tmp/after | paste -sd' ' -); echo "after the clean-up, left: ${left:-nothing}; lost: ${lost:-nothing}; launchers left: ${icon:-none}"
+		fi
+		text="$text${lost:+; GONE, though it was there before: $lost}"
+	fi
+fi
 done_ "$word" "$text"
