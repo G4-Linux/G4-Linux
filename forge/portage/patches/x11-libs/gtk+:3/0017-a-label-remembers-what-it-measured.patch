@@ -1,0 +1,309 @@
+G4 Linux: a label remembers what it measured (GTK 3.24.52)
+
+While a window is laid out, a label is asked for its size many times over: for its width, for its
+height at a width, by each container around it. Each time it laid out its text again at that width.
+Now it remembers its size at the last three widths, until its text, its font or anything else that
+its layout depends on changes. A program that has the label's own layout in hand may change it
+unseen: then nothing is remembered.
+
+Only what was measured at that width is remembered. When the label's own layout is wide enough, GTK
+takes that for an answer, whatever its width. With paragraphs in both directions or letter spacing
+the answer may be another one than a new label gives, so it's given but not kept.
+
+A label that neither wraps nor ends in an ellipsis is as high as it is without a width. One that had
+no size yet was laid out once more at its own width in whole pixels, and with letter spacing that
+could make two lines of one, too much room for it. It's measured without a width now, as it was
+already when it had a size.
+
+--- a/gtk/gtklabel.c
++++ b/gtk/gtklabel.c
+@@ -249,8 +249,28 @@
+  * the #GtkLabel::activate-link signal and the gtk_label_get_current_uri() function.
+  */
+ 
++/* What measuring gave at one width */
++typedef struct
++{
++  int            width;         /* in Pango units; -1: without a width; -2: nothing's here */
++  int            baseline;      /* in Pango units; G_MININT: not asked yet */
++  PangoRectangle logical;
++} GtkLabelMeasured;
++
++#define N_MEASURED 3
++
+ struct _GtkLabelPrivate
+ {
++  /* While a window is laid out the same is asked many times: for the width, for the
++   * height, and by each container above. The answers hold as long as the text, how it's
++   * set and the font (measured_serial) stay.
++   */
++  GtkLabelMeasured measured[N_MEASURED];
++  guint            measured_next;
++  guint            measured_serial;
++  int              measured_char;   /* get_char_pixels(), 0: not asked yet */
++  gboolean         layout_given;    /* a program has the layout and might have changed it */
++
+   GtkLabelSelectionInfo *select_info;
+   GtkWidget *mnemonic_widget;
+   GtkWindow *mnemonic_window;
+@@ -3312,8 +3332,56 @@
+ }
+ 
+ static void
++gtk_label_forget_measured (GtkLabel *label)
++{
++  GtkLabelPrivate *priv = label->priv;
++  int i;
++
++  for (i = 0; i < N_MEASURED; i++)
++    priv->measured[i].width = -2;
++
++  priv->measured_next = 0;
++  priv->measured_char = 0;
++}
++
++static const GtkLabelMeasured *
++gtk_label_find_measured (GtkLabel *label,
++                         int       width)
++{
++  GtkLabelPrivate *priv = label->priv;
++  guint serial;
++  int i;
++
++  serial = pango_context_get_serial (gtk_widget_get_pango_context (GTK_WIDGET (label)));
++
++  if (serial != priv->measured_serial || priv->layout_given || priv->angle != 0)
++    {
++      gtk_label_forget_measured (label);
++      priv->measured_serial = serial;
++      return NULL;
++    }
++
++  for (i = 0; i < N_MEASURED; i++)
++    if (priv->measured[i].width == width)
++      return &priv->measured[i];
++
++  return NULL;
++}
++
++/* Lets go of the layout; the text and how it's set are still the same */
++static void
++gtk_label_drop_layout (GtkLabel *label)
++{
++  g_clear_object (&label->priv->layout);
++  label->priv->layout_given = FALSE;
++}
++
++static void
+ gtk_label_clear_layout (GtkLabel *label)
+ {
++  gtk_label_forget_measured (label);
++  label->priv->layout_given = FALSE;
++
+   g_clear_object (&label->priv->layout);
+ }
+ 
+@@ -3388,6 +3456,49 @@
+   return copy;
+ }
+ 
++/* The label's size at a width, remembered or measured. *LAYOUT is the layout that's
++ * measured with, NULL at first; whoever calls lets go of it at the end.
++ */
++static GtkLabelMeasured
++gtk_label_measure_at (GtkLabel     *label,
++                      PangoLayout **layout,
++                      int           width,
++                      gboolean      need_baseline)
++{
++  GtkLabelPrivate *priv = label->priv;
++  const GtkLabelMeasured *known;
++  GtkLabelMeasured m;
++
++  known = gtk_label_find_measured (label, width);
++  if (known && (known->baseline != G_MININT || !need_baseline))
++    return *known;
++
++  *layout = gtk_label_get_measuring_layout (label, *layout, width);
++
++  m.width = width;
++  pango_layout_get_extents (*layout, NULL, &m.logical);
++  m.baseline = need_baseline ? pango_layout_get_baseline (*layout) : G_MININT;
++
++  /* The label's own layout, at another width than was asked for, does for an answer. But
++   * only what was measured at that width is remembered: the lines aren't always the same.
++   */
++  if (pango_layout_get_width (*layout) != width)
++    return m;
++
++  /* (finding it again forgets everything if the font has changed meanwhile) */
++  known = gtk_label_find_measured (label, width);
++  if (known)
++    {
++      priv->measured[known - priv->measured] = m;
++      return m;
++    }
++
++  priv->measured[priv->measured_next] = m;
++  priv->measured_next = (priv->measured_next + 1) % N_MEASURED;
++
++  return m;
++}
++
+ static void
+ gtk_label_update_layout_width (GtkLabel *label)
+ {
+@@ -3489,6 +3600,8 @@
+   PangoAttrList *attrs;
+   PangoAttrList *style_attrs;
+ 
++  gtk_label_forget_measured (label);
++
+   if (priv->layout == NULL)
+     return;
+ 
+@@ -3639,24 +3752,28 @@
+ 			 gint     *minimum_baseline,
+                          gint     *natural_baseline)
+ {
+-  PangoLayout *layout;
+-  gint text_height, baseline;
+-
+-  layout = gtk_label_get_measuring_layout (label, NULL, allocation * PANGO_SCALE);
++  GtkLabelPrivate *priv = label->priv;
++  PangoLayout *layout = NULL;
++  GtkLabelMeasured m;
+ 
+-  pango_layout_get_pixel_size (layout, NULL, &text_height);
++  /* Without wrapping and without an ellipsis it's as high as it is without a width. A label
++   * that has a size was measured so before too; one that hasn't was laid out once more.
++   */
++  m = gtk_label_measure_at (label, &layout,
++                            priv->wrap || priv->ellipsize ? allocation * PANGO_SCALE : -1,
++                            minimum_baseline || natural_baseline);
++  pango_extents_to_pixels (&m.logical, NULL);
+ 
+-  *minimum_size = text_height;
+-  *natural_size = text_height;
++  *minimum_size = m.logical.height;
++  *natural_size = m.logical.height;
+ 
+   if (minimum_baseline || natural_baseline)
+     {
+-      baseline = pango_layout_get_baseline (layout) / PANGO_SCALE;
+-      *minimum_baseline = baseline;
+-      *natural_baseline = baseline;
++      *minimum_baseline = m.baseline / PANGO_SCALE;
++      *natural_baseline = m.baseline / PANGO_SCALE;
+     }
+ 
+-  g_object_unref (layout);
++  g_clear_object (&layout);
+ }
+ 
+ static gint
+@@ -3684,7 +3801,7 @@
+                                      PangoRectangle *widest)
+ {
+   GtkLabelPrivate *priv = label->priv;
+-  PangoLayout *layout;
++  PangoLayout *layout = NULL;
+   gint char_pixels;
+ 
+   /* "width-chars" Hard-coded minimum width:
+@@ -3703,36 +3820,42 @@
+    *    width will default to the wrap guess that gtk_label_ensure_layout() does.
+    */
+ 
+-  /* Start off with the pixel extents of an as-wide-as-possible layout */
+-  layout = gtk_label_get_measuring_layout (label, NULL, -1);
+-
+   if (priv->width_chars > -1 || priv->max_width_chars > -1)
+-    char_pixels = get_char_pixels (GTK_WIDGET (label), layout);
++    {
++      gtk_label_find_measured (label, -1);      /* (forgets the width of a letter in another font) */
++      if (priv->measured_char == 0)
++        {
++          gtk_label_ensure_layout (label);
++          priv->measured_char = get_char_pixels (GTK_WIDGET (label), priv->layout);
++        }
++      char_pixels = priv->measured_char;
++    }
+   else
+     char_pixels = 0;
+-      
+-  pango_layout_get_extents (layout, NULL, widest);
+-  widest->width = MAX (widest->width, char_pixels * priv->width_chars);
+-  widest->x = widest->y = 0;
+ 
++  /* The smallest first: after the widest one the layout is mostly as the label will need it */
+   if (priv->ellipsize || priv->wrap)
+     {
+       /* a layout with width 0 will be as small as humanly possible */
+-      layout = gtk_label_get_measuring_layout (label,
+-                                               layout,
+-                                               priv->width_chars > -1 ? char_pixels * priv->width_chars
+-                                                                      : 0);
+-
+-      pango_layout_get_extents (layout, NULL, smallest);
++      *smallest = gtk_label_measure_at (label, &layout,
++                                        priv->width_chars > -1 ? char_pixels * priv->width_chars
++                                                               : 0,
++                                        FALSE).logical;
+       smallest->width = MAX (smallest->width, char_pixels * priv->width_chars);
+       smallest->x = smallest->y = 0;
++    }
++
++  /* The extents of an as-wide-as-possible layout */
++  *widest = gtk_label_measure_at (label, &layout, -1, FALSE).logical;
++  widest->width = MAX (widest->width, char_pixels * priv->width_chars);
++  widest->x = widest->y = 0;
+ 
++  if (priv->ellipsize || priv->wrap)
++    {
+       if (priv->max_width_chars > -1 && widest->width > char_pixels * priv->max_width_chars)
+         {
+-          layout = gtk_label_get_measuring_layout (label,
+-                                                   layout,
+-                                                   MAX (smallest->width, char_pixels * priv->max_width_chars));
+-          pango_layout_get_extents (layout, NULL, widest);
++          *widest = gtk_label_measure_at (label, &layout,
++                                          MAX (smallest->width, char_pixels * priv->max_width_chars), FALSE).logical;
+           widest->width = MAX (widest->width, char_pixels * priv->width_chars);
+           widest->x = widest->y = 0;
+         }
+@@ -3745,7 +3868,7 @@
+   if (widest->width < smallest->width)
+     *smallest = *widest;
+ 
+-  g_object_unref (layout);
++  g_clear_object (&layout);
+ }
+ 
+ static void
+@@ -3903,14 +4026,14 @@
+     {
+       gint size;
+ 
+-      if (priv->wrap)
+-        gtk_label_clear_layout (label);
+-
+       if (orientation == GTK_ORIENTATION_HORIZONTAL)
+         size = MAX (1, for_size) - 2 * ypad;
+       else
+         size = MAX (1, for_size) - 2 * xpad;
+ 
++      if (priv->wrap && !gtk_label_find_measured (label, size * PANGO_SCALE))
++        gtk_label_drop_layout (label);
++
+       get_size_for_allocation (label, size, minimum, natural, minimum_baseline, natural_baseline);
+ 
+       if (orientation == GTK_ORIENTATION_HORIZONTAL)
+@@ -6024,6 +6147,7 @@
+   priv = label->priv;
+ 
+   gtk_label_ensure_layout (label);
++  label->priv->layout_given = TRUE;
+ 
+   return priv->layout;
+ }
