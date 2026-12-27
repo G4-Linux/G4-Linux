@@ -13,6 +13,9 @@ LOG=$ROOT/out/logs/browser-serial.log; SHOTS=$ROOT/out/screens; T=$(mktemp -d); 
 qpid=; trap '[ -z "$qpid" ] || kill "$qpid" 2>/dev/null; rm -rf "$T"' EXIT
 say() { echo "== $* ($(date +%H:%M:%S))"; }
 
+# (The disc's own busybox has only what its first program needs: what's added to that here has cp and the rest from a whole one, /bb.)
+BB=${G4_BUSYBOX:-$HOME/work/buildroot-ppc/bin/busybox}; [ -x "$BB" ] || { echo "no static busybox: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 2; }
+
 # In the emulated Mac: every half minute the web processes, and all that's new in the
 # session's log and the kernel's, on the serial port.
 cat > "$T/watch" <<'IN'
@@ -32,12 +35,12 @@ import sys
 s = open(sys.argv[1]).read(); line = 'exec switch_root /mnt/root "$init"'
 assert s.count(line) == 1
 # (Without the Welcome window, which would lie over the page and take its keys.)
-add = 'mkdir -p /mnt/root/etc/skel/.config/g4linux; : > /mnt/root/etc/skel/.config/g4linux/live-welcomed; cp /g4-watch /mnt/root/usr/sbin/g4-watch; echo "w0:12345:respawn:/usr/sbin/g4-watch" >> /mnt/root/etc/inittab\n'
+add = 'cp() { /bb cp "$@"; }; mkdir -p /mnt/root/etc/skel/.config/g4linux; : > /mnt/root/etc/skel/.config/g4linux/live-welcomed; cp /g4-watch /mnt/root/usr/sbin/g4-watch; echo "w0:12345:respawn:/usr/sbin/g4-watch" >> /mnt/root/etc/inittab\n'
 open(sys.argv[2], "w").write(s.replace(line, add + line))
 PY
 [ -s "$T/init" ] || { echo "FAILED: the live start-up isn't as this test knows it"; exit 1; }
 mv "$T/watch" "$T/g4-watch"; chmod 755 "$T/init" "$T/g4-watch"
-(cd "$T" && printf 'init\ng4-watch\n' | cpio -o -H newc 2>/dev/null | xz --check=crc32 > extra.xz)
+(cd "$T" && cp "$BB" bb && printf 'init\ng4-watch\nbb\n' | cpio -o -H newc 2>/dev/null | xz --check=crc32 > extra.xz)
 cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 qemu-system-ppc -M mac99,via=pmu -cpu 7450 -m "${G4_QEMU_MEM:-1280}" -g 1024x768x32 \
 	-netdev user,id=n0 -device sungem,netdev=n0 -drive "file=$ISO,format=raw,if=ide,index=2,media=cdrom,readonly=on" \
