@@ -358,6 +358,9 @@ Tools: overlay/.shchk/jsperf (not published).
 0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
              full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
              (browser/kept.h goes by that after a crash).
+0283         WebKit's own (8 April 2026, bug 311672): a page isn't searched for links to load ahead after each change of its style, unless
+             one of its rules asks for it. The Browser has that feature off since update 16 (new_settings in g4-browser.c); this is for
+             Mail and for programs that use WebKit without that. No switch. scripts/tests/browser-links-ahead.py measures it.
 
 Styles, tested
 --------------
