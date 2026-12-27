@@ -88,6 +88,9 @@ clib-start.sh                  look   -    forge
 disk-boot.sh                   look   -    forge/image.sh
 drive-doors-fan.sh             hand   -    kernel/patches/linux       # THERM_WINDTUNNEL.C: the driver's source, patched
 g4-thermal.sh                  quick  60   branding/system/g4-thermal
+fan-driver/log.sh              hand   -    kernel/patches/linux       # a real Mac: its temperatures and its fan's speed, only read
+fan-driver/model.py            look   -    kernel/patches/linux       # BEFORE.C AFTER.C [LOG]: the fan driver's source twice, and what log.sh wrote
+fan-driver/replay.py           look   -    kernel/patches/linux       # BEFORE.C AFTER.C LOG [QUIET]
 fan-driver/run.sh              hand   -    kernel/patches/linux       # THERM_ADT746X.C: the driver's source, patched
 gl/gpuclk.py                   look   -    kernel/patches/linux
 gl/ppmdiff.py                  part   -    gl/r200-look.sh
