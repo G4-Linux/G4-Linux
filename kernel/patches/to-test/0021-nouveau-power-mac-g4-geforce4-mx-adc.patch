@@ -8,27 +8,84 @@ Open Firmware describes both plugs: Display-A is ADC, Display-B is VGA, on the I
 the iMac G4 with the same chip has them in that order, and its way to Open Firmware's EDID counts them so. VGA stays on
 the DAC where it works today, and gets the right bus: until now it read ADC's, and found no EDID.
 
-Found with the owner of a dual 1 GHz QuickSilver: a 22-inch Cinema Display (ADC) and a VGA screen.
-Tested: not yet. It needs that Mac, or another with this card.
+Whether the transmitter for ADC is in the chip or beside it, and on which output, isn't written down anywhere. Open
+Firmware knows, and sets it up when a screen is there as the Mac starts: so its routing (CR33 of both heads) is read
+before nouveau changes it, and one line in the log says what was found. nouveau.adc=1, 2 or 3 chooses by hand.
 
---- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 11:53:32.663677510 +1300
-+++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 11:53:32.675673132 +1300
-@@ -1763,6 +1763,20 @@
+Found with the owner of a dual 1 GHz QuickSilver: a 22-inch Cinema Display (ADC) and a VGA screen.
+Tested: not yet. It needs that Mac, or another with this card. Both screens at once may need more: the digital output's
+start turns off the DAC of the same letter.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:02:42.040188814 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:02:42.056304196 +1300
+@@ -1750,6 +1750,55 @@
+ 	return true;
+ }
+ 
++#ifdef __powerpc__
++/* 0: as Open Firmware left it, 1: on the chip, 2 and 3: beside it, on output A or B */
++static int nouveau_adc;
++module_param_named(adc, nouveau_adc, int, 0400);
++MODULE_PARM_DESC(adc, "Where a Power Mac G4's GeForce4 MX has its ADC transmitter (0: as Open Firmware left it)");
++
++/*
++ * Power Mac G4s with Apple's GeForce4 MX: ADC is Open Firmware's Display-A,
++ * VGA its Display-B, and there are no scripts for TMDS. Open Firmware lights
++ * a screen on ADC before Linux starts: how it routed the digital output says
++ * where the transmitter is.
++ */
++static void
++fabricate_dcb_powermac_nv17(struct drm_device *dev, struct dcb_table *dcb)
++{
++	struct nouveau_drm *drm = nouveau_drm(dev);
++	int head, how = nouveau_adc;
++	uint8_t lcd[2];
++	bool locked;
++
++	locked = NVLockVgaCrtcs(dev, false);
++	for (head = 0; head < 2; head++)
++		lcd[head] = NVReadVgaCrtc(dev, head, NV_CIO_CRE_LCD__INDEX);
++	NVLockVgaCrtcs(dev, locked);
++
++	for (head = 0; head < 2 && !how; head++) {
++		if ((lcd[head] & 0x3) != 0x3)
++			continue;
++		how = (lcd[head] & 0x10) ? 2 : (lcd[head] & 0x20) ? 3 : 1;
++	}
++	if (how < 1 || how > 3)
++		how = 3;
++
++	NV_INFO(drm, "ADC: routes %02x %02x, SEL_CLK %08x, FP control %08x %08x, test %08x %08x: transmitter %s\n",
++		lcd[0], lcd[1], NVReadRAMDAC(dev, 0, NV_PRAMDAC_SEL_CLK),
++		NVReadRAMDAC(dev, 0, NV_PRAMDAC_FP_TG_CONTROL),
++		NVReadRAMDAC(dev, 1, NV_PRAMDAC_FP_TG_CONTROL),
++		NVReadRAMDAC(dev, 0, NV_PRAMDAC_TEST_CONTROL),
++		NVReadRAMDAC(dev, 1, NV_PRAMDAC_TEST_CONTROL),
++		how == 1 ? "on the chip" : how == 2 ? "on output A" : "on output B");
++
++	fabricate_dcb_output(dcb, DCB_OUTPUT_TMDS, 0, 3,
++			     how == 3 ? DCB_OUTPUT_B : DCB_OUTPUT_A);
++	if (how == 1)
++		dcb->entry[dcb->entries - 1].location = DCB_LOC_ON_CHIP;
++	fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, 1, DCB_OUTPUT_B);
++}
++#endif
++
+ static void
+ fabricate_dcb_encoder_table(struct drm_device *dev, struct nvbios *bios)
+ {
+@@ -1763,6 +1812,16 @@
  		fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, all_heads, DCB_OUTPUT_C);
  		return;
  	}
 +
-+	/* Power Mac G4s with Apple's GeForce4 MX: ADC is Open Firmware's
-+	 * Display-A, VGA its Display-B, and there are no scripts for TMDS.
-+	 */
 +	if ((of_machine_is_compatible("PowerMac3,4") ||
 +	     of_machine_is_compatible("PowerMac3,5") ||
 +	     of_machine_is_compatible("PowerMac3,6")) &&
 +	    (nouveau_drm(dev)->client.device.info.chipset == 0x17 ||
 +	     nouveau_drm(dev)->client.device.info.chipset == 0x18) &&
 +	    pci_device_to_OF_node(to_pci_dev(dev->dev))) {
-+		fabricate_dcb_output(dcb, DCB_OUTPUT_TMDS, 0, all_heads, DCB_OUTPUT_B);
-+		fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, 1, DCB_OUTPUT_B);
++		fabricate_dcb_powermac_nv17(dev, dcb);
 +		return;
 +	}
  #endif
