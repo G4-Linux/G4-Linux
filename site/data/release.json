@@ -16,6 +16,15 @@
   {
    "kind": "update",
    "version": "2027",
+   "update": 17,
+   "name": "G4 Linux 27 Tasman: update 17",
+   "published": "2026-12-27T20:10:40Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u17",
+   "notes": "G4 Linux 27, update 17: typing stays quick while another tab is busy, and a faster way to draw for Macs with an ATI Rage 128.\n\n## The Browser\n\n- **A busy tab behind no longer slows down the one you're in.** On a 12-inch PowerBook at 1 GHz, a letter in our test page took 0.65 seconds to show up while a hidden tab was busy. Now it takes 0.12, the same as with no other tab.\n- A hidden tab that plays sound, or uses the camera or the microphone, keeps its full speed.\n- It begins the next time you log in.\n\n## Macs with an ATI Rage 128\n\nThese are the early Power Mac G4s, the Cube, the Xserve and the first Titanium PowerBook.\n\n- **The graphics chip can move your windows.** It's a new switch in System Settings, Displays: **Let the graphics chip move windows.** On a Power Mac with a large monitor, windows move about three times as fast, and so does scrolling.\n- **It's off at first,** because few Macs have run it so far. Turn it on, restart, and use the desktop for a minute. G4 Linux then asks whether everything is drawn right.\n- **If the screen stays black,** hold the power button until the Mac is off, and start it again. It goes back to the usual way by itself.\n- Sleep hasn't been tried with it yet on a PowerBook.\n\nThank you to the owner who tried it first. Please tell us in Help Improve G4 Linux how it goes on your Mac.\n\n## Software Update\n\n- It only says that a new kernel is installed when there is one. After update 16 it could say so by mistake. **It may do so once more after this update,** because the old Software Update is what installs it.\n- On a Mac with an empty clock battery, the clock jumps to today a while after the start. The next big release could have taken that for a fault and gone back. It doesn't any more.\n\n**How this update was tried:** The whole update ran on a 12-inch PowerBook and on four emulated Macs before it came out. The new switch itself has only been tried in an emulated Mac; the driver behind it runs on a real Power Mac. If something doesn't work, open Software Update, click **Advanced**, choose **Put Back the Previous System**, and please tell us with Help Improve G4 Linux.\n\nEvery single change is on [g4linux.com/steps](https://g4linux.com/steps).\n\n## Updating\n\nChoose **Software Update** in the G4 menu. Afterwards, **log out and in again once**: only then may the Browser slow a hidden tab down and speed it up again. You don't need to restart, unless you turn on the new switch.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks.\n"
+  },
+  {
+   "kind": "update",
+   "version": "2027",
    "update": 16,
    "name": "G4 Linux 27 Tasman: update 16",
    "published": "2026-12-27T14:20:08Z",
