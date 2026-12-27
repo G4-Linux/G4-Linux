@@ -39,6 +39,7 @@ image-names-test.py            quick  60   scripts/tests/image-names.py
 image-names.py                 part   -    check-image.sh,image-names-test.py
 installer-alone.sh             test   600  installer/g4-install
 installer-consent.sh           test   600  installer/g4-install
+installer-copy.sh              hand   -    installer/g4-install       # G4-INSTALL, as root
 installer-disc.sh              test   300  installer/g4-install
 installer-disk-module.sh       quick  60   installer/g4-install
 installer-disk-in-use.sh       hand   -    installer/g4-install       # G4-INSTALL, as root; a loop device
