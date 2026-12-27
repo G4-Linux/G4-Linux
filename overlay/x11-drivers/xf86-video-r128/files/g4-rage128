@@ -43,6 +43,9 @@ FB2=; [ -s "$HERE/fbdev_drv.so" ] && FB2=$HERE/fbdev_drv.so
 DEPTH=${G4_TRIAL_DEPTH:-24}
 FILM=                                    # set by the film step alone
 
+# Seconds since the Mac started. Not the clock: with an empty battery it starts in 1970 or 2001 and
+# jumps to today once the network is there, in the middle of a wait here.
+secs() { local s; read -r s _ < "${G4_UPTIME:-/proc/uptime}"; echo "${s%%.*}"; }
 say() { echo "$*"; [ -d $RUN ] && [ -w $RUN ] && echo "$(date +%T) $*" >> $LOG; return 0; }
 die() { echo "g4-rage128: $*" >&2; exit 1; }
 usage() { sed -n '3,21p' "$SELF" | sed 's/^# \{0,1\}//'; exit 1; }
@@ -297,8 +300,8 @@ watch() {
 	trap 'rm -f $LINK; say "the trial was stopped: the next X is on fbdev again"
 		env -u G4_HELP_SESSION setsid bash "$SELF" back > /dev/null 2>&1 < /dev/null & exit 0' TERM HUP INT
 	restart
-	end=$(( $(date +%s) + 90 ))
-	while [ "$(date +%s)" -lt $end ]; do
+	end=$(( $(secs) + 90 ))
+	while [ "$(secs)" -lt $end ]; do
 		sleep 2 & wait $!
 		on_r128 && asks && { ok=1; break; }
 		# (its log says it died: seen twice, no need to wait for the rest)
@@ -310,17 +313,17 @@ watch() {
 		rm -f $LINK; say "X didn't come up on r128: back to fbdev (its log: $RUN/Xorg.desktop.log)"; restart; exit 0
 	fi
 	say "the desktop is on r128"; since=0
-	end=$(( $(date +%s) + $1 * 60 ))
-	while [ "$(date +%s)" -lt $end ]; do
+	end=$(( $(secs) + $1 * 60 ))
+	while [ "$(secs)" -lt $end ]; do
 		sleep 3 & wait $!
 		# X gone or frozen (it's away for a moment as someone logs out): four looks in a row
 		if asks; then since=0; else since=$((since + 1)); fi
 		[ $since -ge 4 ] && { say "X stopped answering"; break; }
 		if [ -z "$told" ]; then
-			left=$(( (end - $(date +%s) + 59) / 60 )) n=s; [ $left = 1 ] && n=
+			left=$(( (end - $(secs) + 59) / 60 )) n=s; [ $left = 1 ] && n=
 			notice "You're trying the Rage 128 driver" "If all looks right, open Terminal and type: sudo g4-rage128 keep. If not, the usual driver is back in $left minute${n}, and you're logged out." &
 			wait $! && told=1
-		elif [ $told = 1 ] && [ $((end - $(date +%s))) -le 60 ] && [ "$1" -gt 1 ]; then
+		elif [ $told = 1 ] && [ $((end - $(secs))) -le 60 ] && [ "$1" -gt 1 ]; then
 			told=2; notice "The usual driver is back in a minute" "You'll be logged out. To stay with this one, open Terminal and type: sudo g4-rage128 keep" & wait $!
 		fi
 	done
@@ -422,8 +425,8 @@ guard() {
 	[ -e $RUN/booted ] || exit 0
 	rm -f $RUN/booted; echo $$ > $RUN/guard.pid
 	local end ok="" n=0 since=0 now t0="" who="" p colours idle x=""
-	end=$(($(date +%s) + COMES))
-	while [ "$(date +%s)" -lt $end ]; do
+	end=$(($(secs) + COMES))
+	while [ "$(secs)" -lt $end ]; do
 		sleep 2; [ -z "$(desktop_x)" ] || x=1
 		on_r128 && answers && { ok=1; break; }
 		grep -qE 'Fatal server error|Caught signal' /var/log/Xorg.0.log 2>/dev/null && on_r128 && n=$((n + 1))
@@ -439,8 +442,8 @@ guard() {
 		# X gone or frozen (it's away for a moment as someone logs out): six looks in a row
 		if answers; then since=0; else since=$((since + 1)); [ $since -lt 6 ] || { go_back x-stopped; exit 0; }; continue; fi
 		p=$(pgrep -o -x g4-shell); [ -n "$p" ] || { t0=; continue; }
-		[ "$p" = "$who" ] && [ -n "$t0" ] || { who=$p t0=$(date +%s); }
-		now=$(date +%s); [ $((now - t0)) -ge "$USED" ] || continue
+		[ "$p" = "$who" ] && [ -n "$t0" ] || { who=$p t0=$(secs); }
+		now=$(secs); [ $((now - t0)) -ge "$USED" ] || continue
 		read -r colours idle <<< "$(seen)"; [ "${colours:-0}" -ge 8 ] && [ -n "$idle" ] || continue
 		[ $((now - idle)) -ge $((t0 + USED)) ] && break
 	done

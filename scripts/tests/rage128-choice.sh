@@ -61,6 +61,11 @@ run boot; ! chips && is mark=0; ok $? "...which g4-graphics, run by hand, doesn'
 fresh; run choose on; start; x_up; login; used; echo "64 99" > "$T/seen"; (sleep 3; echo frozen > "$T/x") & run guard; is choice=off && last x-stopped && ! chips && [ -s "$T/restarts" ]; ok $? "X freezes before the desktop was used: back at once"
 fresh; run choose on; start; run guard; is choice=try mark=0 starts=0 && [ ! -e "$T/restarts" ]; ok $? "a start without any X (no desktop on this Mac just now): nothing was tried"
 
+# (a Mac with an empty clock battery: it starts in 1970, and the clock jumps to today once the network is there)
+printf '#!/bin/bash\n[ "$1" = +%%s ] || exec /bin/date "$@"\nn=$(($(cat %s/jump) + 1)); echo $n > %s/jump; [ $n -gt 2 ] || { echo 3600; exit; }; exec /bin/date +%%s\n' "$T" "$T" > "$T/bin/date"; chmod 755 "$T/bin/date"
+fresh; run choose on; start; echo 0 > "$T/jump"; x_up; echo no > "$T/x"; login; used; (sleep 3; echo answers > "$T/x") & run guard; is choice=try mark=2 fine=1 && [ ! -e "$T/restarts" ]; ok $? "the clock jumps while the desktop comes up: it's given its time all the same"
+rm "$T/bin/date"
+
 fresh; run choose on; start; printf 'Section "Screen"\nEndSection\n' > "$E/xorg.conf.d/50-mine.conf"; before=$(cat "$ST"); ! start && [ "$(cat "$ST")" = "$before" ]; ok $? "the owner's own settings for X since: left alone, and nothing is counted"
 rm "$E/xorg.conf.d/50-mine.conf"; mv "$K/r128_drv.so" "$T/"; ! start; ok $? "the driver is gone: the usual one"; mv "$T/r128_drv.so" "$K/"
 fresh; run choose on; mount -t tmpfs -o ro tmpfs "$(dirname "$ST")" 2>/dev/null; ! start; ok $? "no choice to read: the usual driver"; umount "$(dirname "$ST")"
