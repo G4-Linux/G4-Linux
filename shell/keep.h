@@ -5,8 +5,8 @@
  * A program that runs and isn't kept has its icon after the rule, until it quits. In its
  * menu "Keep in Dock" takes it to the kept ones, just across the rule, and "Remove from
  * Dock" takes a kept one back: gone, or gone once it quits. A launcher dragged from the
- * Applications folder is kept where it's dropped (stacks.h has the dropping). Files,
- * Launchpad and the Trash always stay.
+ * Applications folder, or a program from Launchpad, is kept where it's dropped (stacks.h
+ * has the dropping). Files, Launchpad and the Trash always stay.
  *
  * dock_save (stacks.h) writes them to dock.conf: Icon=, Exec= (as Launchpad starts it),
  * Match= (what its windows are called) and Launcher=, the launcher all that came from. With

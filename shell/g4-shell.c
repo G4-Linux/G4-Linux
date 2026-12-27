@@ -1884,6 +1884,7 @@ static gboolean hop(gpointer u)
 }
 
 static void launchpad_hide(void);
+static gboolean launchpad_dragged(double x, double y, gboolean drop);
 
 static void launch(Item *it)
 {
@@ -2002,6 +2003,8 @@ static void dock_follow(double ex)
 static gboolean on_dock_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (launchpad_dragged(e->x_root - MX, e->y_root - MY, FALSE))
+		return TRUE;
 	if (kn_dock_item < 0)                   /* (the keyboard has the Dock, and the grab sends the pointer here from anywhere) */
 		dock_follow(e->x);
 	return FALSE;
@@ -2176,6 +2179,8 @@ static gboolean on_dock_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 static gboolean on_dock_release(GtkWidget *w, GdkEventButton *e, gpointer u)
 {
 	(void)w; (void)u;
+	if (launchpad_dragged(e->x_root - MX, e->y_root - MY, TRUE))
+		return TRUE;
 	int i = item_at(e->x), was = pressed;
 	pressed = -1;
 	gtk_widget_queue_draw(dock);

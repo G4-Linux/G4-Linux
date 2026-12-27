@@ -1521,3 +1521,21 @@ static void stacks_draw_drop(cairo_t *cr, double *x, double *size)
 	cairo_set_source_rgba(cr, 1, 1, 1, .9);
 	cairo_fill(cr);
 }
+
+/* One of Launchpad's programs dragged to X, Y (the main display's): is it over the Dock, where it can be kept? A
+ * gap-marker shows where. DROP: let go of there, it's kept. (LAUNCHER NULL: no such drag any more.) */
+static gboolean dock_takes(const char *launcher, double x, double y, gboolean drop)
+{
+	dg.apps = launcher && y >= SH - DOCK_H - DOCK_UP && x >= dock_bx && x < dock_bx + dock_w && in_applications(launcher);
+	int at = dg.apps ? drop_index(x - dock_bx) : -1;
+	gboolean takes = at >= 0 && (!drop || app_drop(launcher, at) >= 0);
+	if (drop) {
+		at = -1;
+		dg.apps = FALSE;
+	}
+	if (at != drop_at) {
+		drop_at = at;
+		gtk_widget_queue_draw(dock);
+	}
+	return takes;
+}

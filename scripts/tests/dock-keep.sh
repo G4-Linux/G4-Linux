@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Programs kept in the Dock, and taken out of it: "Keep in Dock" and "Remove from Dock" in an icon's menu, a launcher dropped from the
-# Applications folder, what's written of them in dock.conf, and the Dock after the next login: one icon for a program and its windows, the
-# folders and the Trash still there, no icon for a program that's been removed. In the build VM, on a screen, a bus and a home of its own:
+# Applications folder or a program from Launchpad, what's written of them in dock.conf, and the Dock after the next login: one icon for a
+# program and its windows, the folders and the Trash still there, no icon for a program that's been removed. In the build VM, on a screen,
+# a bus and a home of its own:
 #   scripts/tests/dock-keep.sh [FOLDER]      (its pictures go there; SHELL_SRC=FOLDER: another tree's shell; G4_BUILDROOT: the build root; DARK=1: in Dark)
 [ -n "${DOCK_KEEP_BUS:-}" ] || DOCK_KEEP_BUS=1 exec dbus-run-session -- bash "$0" "$@"
 cd "$(dirname "$0")/../.." || exit 2
@@ -155,6 +156,14 @@ is "  one that asks for a terminal has one, that it's known by" "$(conf "Top (li
 start; dock; is "all of them after the next login" "$names" "$now"
 tell open trywizards TryWizards; dock; is "a window whose launcher doesn't say what it's called: one icon all the same" "$names" "$now"; tell shut trywizards
 import -window root "$D/keep-many${DARK:+-dark}.png"
+# From Launchpad: out of the folder that's first in the grid, its first program, down to the Dock
+grid='[Launchpad]\nOrder=folder:1;Wizards.desktop;\n[Folder 1]\nName=Tools\nItems=Activity Monitor.desktop;List.desktop;\n'; printf "$grid" > $C/launchpad
+dock; xprop -root -f _G4_OPEN 8s -set _G4_OPEN launchpad; sleep 3; xdotool mousemove 100 96 click 1; sleep 1; xdotool mousemove 306 330 mousedown 1; x=$((${at[Browser]} + 24))
+for y in 345 480 600 700 742; do xdotool mousemove $x $y; sleep .2; done; sleep .5; import -window root "$D/keep-launchpad${DARK:+-dark}.png"; xdotool mouseup 1; sleep .8; now=${now/Browser;/Browser;Activity Monitor;}
+is "dragged from Launchpad to the Dock: kept there" "$(conf)" "${now%;}"; is "  and Launchpad is as it was" "$(cat $C/launchpad)" "$(printf "$grid")"
+# The one beside that folder let go of over the Trash: back in the grid (its order's written), not left at the pointer
+xdotool mousemove 237 96 mousedown 1; for y in 110 480 600 742; do xdotool mousemove 500 $y; sleep .2; done; xdotool mousemove "${at[Trash]:-10}" 742; sleep .3; xdotool mouseup 1; sleep .8; xdotool key Escape; sleep 1
+is "  one let go of over the Trash isn't kept, and is back in Launchpad" "$(conf) $(grep -c '^Order=.*Wizards' $C/launchpad) $(cmp -s $C/launchpad <(printf "$grid") && echo untouched || echo written)" "${now%;} 1 written"
 
 mv $A/Brackets.desktop $A/Renamed.desktop; rm $A/Calculator.desktop; start; dock; now=${now/Calculator;/}
 is "a program removed from this Mac has no icon at the next login, one whose launcher is called something else has" "$names" "$now"
