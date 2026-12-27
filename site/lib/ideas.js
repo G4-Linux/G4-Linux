@@ -5,10 +5,10 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
-  { id: "fan-burst", state: "building", title: "A fan that runs at full speed for a second or two",
-    detail: "A temperature that was read wrongly is left out, and the fan changes speed gently. Being tried on a PowerBook, for update 15." },
-  { id: "keep-in-dock", state: "building", title: "Keep any app in the Dock",
-    detail: "Right-click an open app in the Dock and choose Keep in Dock. For update 15." },
+  { id: "doom", state: "building", title: "Doom that starts at once",
+    detail: "The App Store's Chocolate Doom shows an empty window without game files. The next one comes with the free first episode." },
+  { id: "forum-typing", state: "building", title: "Faster typing in the message box of large forums",
+    detail: "On some forums each letter makes the Browser work out over a hundred hidden parts of the page again. The mend is being built." },
   { id: "two-fingers", state: "building", title: "Scrolling with two fingers on older trackpads",
     detail: "A 12-inch PowerBook of 2003 can tell one finger from two. Being tried. If it feels right, it's a switch in System Settings." },
   { id: "store-tried", state: "building", title: "Every program in the App Store installed and tried again",
@@ -37,6 +37,12 @@ export const IDEAS = [
     detail: "Found in a report from a PowerBook. Linux may be making a 30-second wait twice as long." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
     detail: "The Mac mini and other Radeon Macs." },
+  { id: "keep-in-dock", state: "done", title: "Keep any app in the Dock",
+    detail: "Right-click an open app and choose Keep in Dock, or drag it there from Launchpad. In G4 Linux 27, update 15." },
+  { id: "fan-burst", state: "done", title: "A fan that runs at full speed for a second or two",
+    detail: "A misread temperature is left out, and the fan changes speed in small steps. In G4 Linux 27, update 15." },
+  { id: "check-now", state: "done", title: "Check Now in Software Update, always in sight",
+    detail: "In G4 Linux 27, update 15." },
   { id: "js-compiler", state: "done", title: "A JavaScript compiler to try, in the Browser's Settings",
     detail: "Pages with long scripts get faster, some others a little slower, so it's off until you choose it. In G4 Linux 27, update 14." },
   { id: "stay-logged-in", state: "done", title: "Websites that keep you logged in still do once the Browser was closed",

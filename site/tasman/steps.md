@@ -23,6 +23,22 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 15
+
+- Fixed: **Fan:** It no longer jumps from one speed to another. In a test of hard work and rest on a 12-inch PowerBook, sudden changes went from 15 to 1.
+- Fixed: **Fan:** A temperature that was misread no longer runs it at full speed. In 3,387 readings on a 12-inch PowerBook, none was wrong.
+- Fixed: **Fan:** It gets faster as soon as the Mac gets warmer, and slower in small steps.
+- New: **Dock:** Right-click an open app and choose Keep in Dock, and it stays there.
+- New: **Dock:** Remove from Dock takes an app out again. It stays on the Mac.
+- New: **Dock:** Drag an app from the Applications folder to the place in the Dock where you want it. *Seen in an emulated Mac.*
+- New: **Launchpad:** Drag an app from Launchpad onto the Dock to keep it there.
+- Fixed: **Launchpad:** An app let go of over the Dock no longer sticks to the pointer.
+- Fixed: **Launchpad:** It opens every time you click it in the Dock. Up to 22 of 300 clicks did nothing. *Seen in an emulated Mac.*
+- Fixed: **Dock:** An app that was removed from the Mac no longer leaves its picture in the Dock. *Seen in an emulated Mac.*
+- New: **Software Update:** Check Now is on the page when the Mac is up to date, too.
+- Fixed: **Software Update:** An answer older than the last one is called that, not "not signed".
+- Faster: **Software Update:** 60,000 small files and links unpack in 84 seconds on a PowerBook. Before, half of them took nine minutes. It counts from the next update on.
+
 ## Update 14
 
 - Fixed: **Browser:** Websites that keep you logged in for good still do after the Browser was closed. *Seen in an emulated Mac.*
