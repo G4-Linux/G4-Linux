@@ -1,4 +1,4 @@
-appledisplay: Apple's ADC Studio Displays and the first 20" Cinema Display
+appledisplay: Apple's ADC Studio Displays, the 22" and the first 20" Cinema Display
 
 The brightness of Apple's USB-controlled displays is set through a HID
 feature report (report 0x10, a byte from 0 to 255), which appledisplay turns
@@ -8,13 +8,15 @@ Cinema Displays from 2002 on, but not the ADC Studio Displays that most
 desktop Power Mac G4s, Cubes and early iMac-era desktops were sold with: the
 Studio Display 15" (05ac:9215) and 17" (05ac:9217) LCDs, nor the 20" Cinema
 Display's other id (05ac:921b). Their brightness is the same report (the
-user-space tool acdcontrol has driven all three with it for years).
+user-space tool acdcontrol has driven all three with it for years). The 22"
+Cinema Display on ADC is 05ac:9216, as a Power Mac G4 with one has shown; no
+list has it.
 
 Add them to appledisplay's table and to hid-quirks' list of devices with a
 driver of their own, as the others are.
 
 Needs a tester: a G4 Power Mac with one of these displays on its ADC port
-(the display's USB comes through ADC). Look for 05ac:9215/9217/921b in lsusb,
+(the display's USB comes through ADC). Look for 05ac:9215/9216/9217/921b in lsusb,
 then: /sys/class/backlight/appledisplay0 appears, writing 0..255 to its
 brightness dims and brightens the display, and the display's own brightness
 buttons move actual_brightness.
@@ -22,11 +24,12 @@ buttons move actual_brightness.
 diff -ru a/drivers/hid/hid-quirks.c b/drivers/hid/hid-quirks.c
 --- a/drivers/hid/hid-quirks.c	2026-12-18 19:48:23
 +++ b/drivers/hid/hid-quirks.c	2026-12-18 19:48:23
-@@ -242,8 +242,11 @@
+@@ -242,8 +242,12 @@
   */
  static const struct hid_device_id hid_have_special_driver[] = {
  #if IS_ENABLED(CONFIG_USB_APPLEDISPLAY)
 +	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9215) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9216) },
 +	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9217) },
  	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9218) },
  	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9219) },
@@ -37,11 +40,12 @@ diff -ru a/drivers/hid/hid-quirks.c b/drivers/hid/hid-quirks.c
 diff -ru a/drivers/usb/misc/appledisplay.c b/drivers/usb/misc/appledisplay.c
 --- a/drivers/usb/misc/appledisplay.c	2026-12-18 19:48:23
 +++ b/drivers/usb/misc/appledisplay.c	2026-12-18 19:48:23
-@@ -44,8 +44,11 @@
+@@ -44,8 +44,12 @@
  
  /* table of devices that work with this driver */
  static const struct usb_device_id appledisplay_table[] = {
 +	{ APPLEDISPLAY_DEVICE(0x9215) },	/* Studio Display 15" (ADC) */
++	{ APPLEDISPLAY_DEVICE(0x9216) },	/* Cinema Display 22" (ADC) */
 +	{ APPLEDISPLAY_DEVICE(0x9217) },	/* Studio Display 17" (ADC) */
  	{ APPLEDISPLAY_DEVICE(0x9218) },
  	{ APPLEDISPLAY_DEVICE(0x9219) },
