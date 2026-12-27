@@ -259,7 +259,10 @@ pointer trembles because sensors far from the finger count towards the position:
 7.8 seconds under a finger that rested near a corner, none with patch 0012. And a finger that
 came down softly wasn't seen for 6.3 seconds: no sensor rose by the threshold from one sample
 to the next, and the driver starts its sums from nothing at each sample while it sees no
-finger. Patch 0012 doesn't change that.
+finger. Patch 0012 doesn't change that; 0018 does, which starts them from nothing when a finger
+leaves and then only at every 16th sample. Such a finger is seen after 0.02 seconds, and the
+pad's own noise and a slow rise of all its sensors still make none
+(`scripts/tests/trackpads-2005/soft-landing.py`, its limits written down beforehand).
 
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad

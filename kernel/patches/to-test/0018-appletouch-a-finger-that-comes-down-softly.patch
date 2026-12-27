@@ -1,0 +1,75 @@
+appletouch: see a finger that comes down softly on the 2005 PowerBook pads
+
+On top of 0012. The pads of the 2005 PowerBooks and iBook G4 (Fountain, Geyser 1 and 2) send
+each sensor's value, and the driver adds up its changes. "Reset the accumulator on release",
+says its comment, but it did so at every sample without a finger. So a finger was only seen if
+some sensor on each axis rose by the threshold (5 of 255) from one sample to the next, 8 ms
+later. One that comes down more softly was never seen, however long it lay there and wherever
+it went, until it happened to move fast enough.
+
+The reset is as old as the driver (2005), and no commit says why it's there. Sensors that sink
+are dealt with elsewhere ("prevent down drifting"), so what it keeps away is sensors that rise
+as the pad gets warm. That is slow. Reset on release, as before, and from then on only at every
+16th sample (0.13 s): a finger rises by the threshold within that time, a warming pad doesn't.
+The MacBooks' pads (Geyser 3 and 4) have their own handler, which is unchanged.
+
+Measured on a PowerBook G4 12-inch of 2005 (05ac:030a, Fountain), a minute of the pad's own
+sensors put through this driver (scripts/tests/trackpads-2005/soft-landing.py, with limits
+that were written down before the change was):
+
+ a finger that lay there for 7.9 s      seen after 0.02 s, before after 6.32 s
+ hands off, 21 s                        no finger, before and after
+ a resting finger, three touches,       as before
+   none taken for two
+ 30 minutes of the pad's rest noise,    no finger
+   10 minutes of 1.5 times that
+ all sensors rising together, up to     no finger (at 20 a second there is one; at rest
+   10 counts a second for a minute        this pad's stayed within 2 counts all along)
+
+Taps made up from that pad's noise and fingers, through libinput: at about half of a finger's
+strength 22 of 36 became a click (10 with 0012 alone, 15 without both), firm ones 36 of 36.
+
+A finger that takes longer than about a second to come down is still not seen. A palm that
+comes down softly is seen now, too. Geyser 1 and 2 pads weren't measured.
+
+--- a/drivers/input/mouse/appletouch.c
++++ b/drivers/input/mouse/appletouch.c
+@@ -181,6 +181,12 @@
+  */
+ #define ATP_ONE_AXIS_SAMPLES	20
+ 
++/*
++ * While there is no finger, the changes are added up over so many samples (about
++ * 0.13 s) before they start from nothing again. A pad that warms up is far slower.
++ */
++#define ATP_IDLE_SAMPLES	16
++
+ /* Geyser initialization constants */
+ #define ATP_GEYSER_MODE_READ_REQUEST_ID		1
+ #define ATP_GEYSER_MODE_WRITE_REQUEST_ID	9
+@@ -664,6 +670,7 @@
+ 		dev->y_old = y;
+ 
+ 	} else if (!x && !y) {
++		bool released = dev->fingers_old;
+ 
+ 		dev->x_old = dev->y_old = -1;
+ 		dev->fingers_old = 0;
+@@ -671,8 +678,15 @@
+ 		input_report_abs(dev->input, ABS_PRESSURE, 0);
+ 		atp_report_fingers(dev->input, 0);
+ 
+-		/* reset the accumulator on release */
+-		memset(dev->xy_acc, 0, sizeof(dev->xy_acc));
++		/*
++		 * Reset the accumulator on release, and now and then after it.
++		 * Not at each sample: a finger that comes down softly raises no
++		 * sensor by the threshold from one to the next.
++		 */
++		if (released || ++dev->idlecount >= ATP_IDLE_SAMPLES) {
++			dev->idlecount = 0;
++			memset(dev->xy_acc, 0, sizeof(dev->xy_acc));
++		}
+ 	}
+ 
+ 	if (fingers != dev->fingers_old)

@@ -51,6 +51,13 @@ thermometer" and "ADM1030 fan controller", cpu_temperature in
 /sys/devices/platform/temperature follows the work it does, and the fan is no louder than
 before. "fan at full speed" in dmesg on a healthy Mac means the patch is wrong there: send it.
 
+0018-appletouch-a-finger-that-comes-down-softly.patch: on top of 0012. The same trackpads don't
+see a finger at all that comes down softly (one lay there for 6.3 seconds): the driver cleared
+its sums at every sample without a finger. Now on release and at every 16th. Checked with a real
+pad's minute (scripts/tests/trackpads-2005/soft-landing.py). To test (the same Mac): lay a finger
+down as softly as you can and move it, ten times; and with the hands off for some minutes, also
+soon after switching on while the Mac warms up, the pointer must not move by itself.
+
 0080 to 0083 are for speed. They apply to 7.3.9 with our other patches, together or one by
 one, and the compiler accepts the files they change, for one processor and for two. No kernel
 with them has been built or started. 0081 to 0083 change nothing without a word on the kernel's

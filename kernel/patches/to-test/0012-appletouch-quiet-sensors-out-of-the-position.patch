@@ -37,7 +37,7 @@ either way. At a threshold of 7 or 9 real touches got lost: 5 stays.
 
 It doesn't help a finger that comes down so softly that no sensor rises by the threshold
 from one sample to the next: the sums are cleared at each sample while there is no finger,
-and it isn't seen at all, before or after.
+and it isn't seen at all, before or after. That is for 0018.
 
 Not yet used by hand on such a Mac.
 
