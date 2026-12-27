@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build the live CD's initramfs: a static busybox, live/initramfs/init, the start-up screen's
+# Build the live CD's initramfs: a static busybox of its own (live/initramfs/busybox.sh: only the commands that
+# init uses, and none for the network), live/initramfs/init, the start-up screen's
 # program (static too: it draws the G4 before there's a system) and the kernel's
 # HFS+ modules (for a disc macOS burned, which has no ISO 9660: the kernel has that built in)
 # and FireWire modules (for a CD drive or a disk on FireWire),
@@ -15,17 +16,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/forge/lib.sh"
 
-bb="${BUSYBOX:-$BR/bin/busybox}"
 out="${OUT:-$WORK/live/initramfs.xz}"
-file "$bb" 2>/dev/null | grep -q "statically linked" ||
-  { echo "no static busybox in the build root: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 1; }
-
-tmp="$(mktemp -d)"; trap 'sudo rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'sudo rm -rf "$tmp"; rm -f "$tmp.busybox"' EXIT
+bb="${BUSYBOX:-$tmp.busybox}"
+[ -n "${BUSYBOX:-}" ] || bash "$ROOT/live/initramfs/busybox.sh" "$bb"
+file "$bb" 2>/dev/null | grep -q "statically linked" || { echo "$bb isn't a static busybox" >&2; exit 1; }
 
 splash="${SPLASH:-}"
 if [ -z "$splash" ]; then
   # (Without the release's name, which only comes later: it needs no font.)
-  b="$(mktemp -d "$BR/var/tmp/g4-splash.XXXXXX")"; trap 'sudo rm -rf "$tmp" "$b"' EXIT
+  b="$(mktemp -d "$BR/var/tmp/g4-splash.XXXXXX")"; trap 'sudo rm -rf "$tmp" "$b"; rm -f "$tmp.busybox"' EXIT
   cp "$ROOT/splash/g4-splash.c" "$ROOT/splash/mark.h" "$b/"
   in_chroot "$BR" "cd ${b#"$BR"} && gcc -O2 -std=gnu99 -Wall -Wextra -DNO_WORDS -static -s -o g4-splash g4-splash.c -lm" ||
     { echo "the start-up screen's program couldn't be built for the initramfs" >&2; exit 1; }
