@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Doom
+GenericName=Shooter
+Comment=The first episode of Doom, and your own Doom games
+Exec=g4-doom %F
+Icon=g4-doom
+Terminal=false
+StartupNotify=true
+StartupWMClass=g4-doom
+Categories=Game;ActionGame;Shooter;
+Keywords=doom;fps;shooter;wad;crispy;chocolate;
+MimeType=application/x-doom-wad;
+Actions=choose;setup;
+
+[Desktop Action choose]
+Name=Choose a Game…
+Exec=g4-doom --choose
+
+[Desktop Action setup]
+Name=Keys and Joystick…
+Exec=crispy-doom-setup

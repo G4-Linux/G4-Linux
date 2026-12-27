@@ -21,6 +21,11 @@ unsigned is acted on:
   put    a file from the team, checked against the SHA-256 in the message
   get    a file the team asks for
 
+A run whose text starts with "# answers:" is no command: it asks for what this Mac's owner
+writes to the team in Help's window, from then on. All of it so far is what came of that
+message, and is sent again, with the new words, each time its owner writes. (To an older
+g4-help-agent it is an empty command, and nothing comes of it: so the team can tell.)
+
 A session ends when its owner presses Stop, when the team ends it, or after the hours its owner
 chose for it (start HOURS, 1 to 48; without them hours=N in /etc/g4linux/help.conf, or four);
 until then it carries on if the Mac restarts. What the owner is shown (its state, the
@@ -37,6 +42,12 @@ SESSION = os.path.join(DIR, "session")       # the id, secret and progress: root
 # (key=value), the team's notes (kind TAB text) and the log (what ran, and how it went).
 STATE, NOTES, LOG = (os.path.join(DIR, f) for f in ("state", "notes", "log"))
 HOURS = 4                                    # unless help.conf says hours=N (1 to 48)
+# Help's window puts what its owner writes here: a socket, there only while the team can read it, and
+# only for the one who started the session.
+REPLY = os.path.join(DIR, "reply")
+ASKS = "# answers:"                          # (g4-remote's first words, when it asks for answers)
+WORDS = 580                                  # the most characters in one, as in a note from the team
+KEPT = 200000                                # bytes of them, as JSON: the website cuts off a result's start at 256 K
 CONF = os.environ.get("G4_HELP_CONF", "/etc/g4linux/help.conf")
 # Portage's record of a package has this name until all of it is on the disk (and the old one
 # gone). Ended there, the Mac could be left with half of the C library, and not start again.
@@ -97,6 +108,12 @@ def plain(text):
     whatever would hide or turn round some of it (control and direction characters) as a mark."""
     text = str(text).replace("\t", " ").replace("\n", " \u21b5 ")
     return "".join(c if c.isprintable() else "\ufffd" for c in text)
+
+
+def words(data):
+    """What its owner wrote, as one line of text and nothing else."""
+    text = " ".join(data.decode("utf-8", "replace").split())
+    return "".join(c for c in text if c.isprintable())[:WORDS].strip()
 
 
 def append(path, *fields):
@@ -296,16 +313,90 @@ def signed(sid, msg, nonce=None):
 
 class Agent:
     def __init__(self, s):
-        self.s = s                      # id, secret, expires, after, done
+        self.s = s                      # id, secret, expires, after, done, uid, boxes, answers, said
         self.ending = False             # the owner pressed Stop
         self.leaving = False            # the system is going down: carry on after
         self.proc = None
+        self.door = None                # the socket at REPLY
+        self.unsent = bool(s.get("boxes"))      # (after a restart: once more, in case)
+        self.again = 0.0                # when to try to send them again
 
     def save(self):
         write(SESSION, json.dumps(self.s), 0o600)
 
     def call(self, method, path, **kw):
         return request(method, path, secret=self.s["secret"], **kw)
+
+    def open_box(self, seq):
+        """The team asks for answers, with message seq: they go out as what came of it."""
+        self.s["boxes"] = (self.s.get("boxes", []) + [seq])[-4:]    # (more than one of the team may ask)
+        self.save()
+        self.unsent, self.again = True, 0.0
+        self.listen()
+        self.deliver()
+
+    def listen(self):
+        if self.door or not self.s.get("boxes"):
+            return
+        door = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
+        try:
+            if os.path.lexists(REPLY):
+                os.remove(REPLY)
+            before = os.umask(0o177)            # (root's alone, until it's given to its owner)
+            try:
+                door.bind(REPLY)
+            finally:
+                os.umask(before)
+            if self.s.get("uid") is None:       # (a session begun by a Help from before this, or by root)
+                os.chmod(REPLY, 0o666)
+            else:
+                os.chown(REPLY, self.s["uid"], -1)
+        except OSError as e:
+            say(f"no place for its owner's answers: {e}")
+            door.close()
+            return
+        self.door = door
+
+    def shut(self):
+        if self.door:
+            self.door.close()
+        self.door = None
+        if os.path.lexists(REPLY):
+            os.remove(REPLY)
+
+    def hear(self):
+        """What this Mac's owner wrote in Help's window, if anything: put among the notes and sent
+        to the team. Words for people to read: nothing is ever done with them here."""
+        for _ in range(20 if self.door else 0):
+            try:
+                text = words(self.door.recv(8192))
+            except OSError:             # (nothing more)
+                break
+            if not text:
+                continue
+            said = self.s.setdefault("answers", [])
+            self.s["said"] = self.s.get("said", 0) + 1
+            said.append({"n": self.s["said"], "at": int(time.time()), "text": text})
+            while len(json.dumps(said)) > KEPT:
+                del said[0]
+            self.unsent, self.again = True, 0.0
+            try:
+                self.save()
+                append(NOTES, "you", text)
+            except OSError as e:        # (a full disk: the team gets them all the same)
+                say(f"its owner's answer couldn't be kept: {e}")
+        self.deliver()
+
+    def deliver(self):
+        if not self.unsent or time.monotonic() < self.again:
+            return
+        out = {"exit": 0, "stdout": json.dumps({"answers": self.s.get("answers", [])}), "stderr": "", "ms": 0}
+        try:
+            for seq in self.s["boxes"]:
+                self.call("POST", "/result", body={"id": self.s["id"], "seq": seq, **out})
+            self.unsent = False
+        except (urllib.error.URLError, OSError, ValueError, Gone):
+            self.again = time.monotonic() + 10      # (whether the session is over, a poll says)
 
     def run(self, command):
         # Three minutes at most, so one command stuck on a frozen screen can't hold the
@@ -350,15 +441,17 @@ class Agent:
 
     def heard(self, limit):
         """What the command wrote, once it has ended. Its time is up later if a package is
-        half on the disk just then."""
-        until = time.monotonic() + limit + PATIENCE
+        half on the disk just then. Its owner's answers go out meanwhile."""
+        end = time.monotonic() + limit
         while True:
-            try:
-                return self.proc.communicate(timeout=limit)
+            left = end - time.monotonic()
+            try:                            # (what it wrote meanwhile isn't lost)
+                return self.proc.communicate(timeout=0.5 if left <= 0 else min(1, left) if self.door else left)
             except subprocess.TimeoutExpired:
-                if time.monotonic() > until or not halfway(self.s["id"]):
+                late = time.monotonic() - end
+                if late >= 0 and (late > PATIENCE or not halfway(self.s["id"])):
                     raise
-            limit = 0.5                     # (what it wrote meanwhile isn't lost)
+            self.hear()
 
     def put(self, p):
         """A file from the team, in parts; written only if it matches the signed SHA-256."""
@@ -373,6 +466,7 @@ class Agent:
                     h.update(chunk)
                     size += len(chunk)
                     f.write(chunk)
+                    self.hear()
             if h.hexdigest() != p["sha256"]:
                 raise ValueError("the file that arrived is not the one the team signed")
             os.chmod(tmp, int(str(p.get("mode", "644")), 8))
@@ -394,6 +488,7 @@ class Agent:
                 h.update(chunk)
                 size += len(chunk)
                 self.call("POST", f"/file?id={self.s['id']}&name={p['name']}&part={i}", raw=chunk)
+                self.hear()
                 i += 1
                 if len(chunk) < PART:
                     break
@@ -408,6 +503,9 @@ class Agent:
             except ValueError:
                 note = {"kind": "info", "text": m["payload"]}
             append(NOTES, note.get("kind", "info"), str(note.get("text", ""))[:600])
+            return
+        if kind == "run" and m["payload"].startswith(ASKS):
+            self.open_box(seq)
             return
         try:
             if kind == "run":
@@ -438,6 +536,7 @@ class Agent:
         shown, shown_at = None, 0.0      # what the state file last said, and when
         gone = 0                         # "no such session", how often in a row
         state(status="connecting", error="", running="")
+        self.listen()
         try:
             while not (self.ending or self.leaving) and time.time() < self.s["expires"]:
                 try:
@@ -494,10 +593,12 @@ class Agent:
                     self.act(m)
                     if self.ending or self.leaving:
                         break
+                self.deliver()              # (what couldn't be sent before)
                 fast = time.time() - busy < 120 or 0 <= ago < 60
                 self.nap(2 if fast else 8)
         except Gone:
             pass
+        self.shut()
         if self.leaving:
             state(status="paused", running="")
             return
@@ -509,21 +610,33 @@ class Agent:
         self.finish()
 
     def finish(self):
+        self.shut()
         for f in (SESSION,):
             if os.path.exists(f):
                 os.remove(f)
+        # What its owner wrote goes with the session. (What the team wrote stays, to be read.)
+        try:
+            with open(NOTES) as f:
+                lines = f.readlines()
+            left = [x for x in lines if not x.startswith("you\t")]
+            if left != lines:
+                write(NOTES, "".join(left))
+        except (OSError, ValueError):
+            pass
         state(status="ended", running="", ended=int(time.time()))
 
     def nap(self, seconds):
-        # Asleep until the time is up or a signal comes (Stop, a shutdown): a signal
-        # writes to the wake-up pipe, which ends the wait at once. (It used to wake four
-        # times a second to look.)
+        # Asleep until the time is up, a signal comes (Stop, a shutdown) or its owner writes
+        # to the team: a signal writes to the wake-up pipe, which ends the wait at once. (It
+        # used to wake four times a second to look.)
         end = time.time() + seconds
         while not (self.ending or self.leaving):
             left = end - time.time()
             if left <= 0:
                 break
-            select.select([self.wake], [], [], left)
+            ready = select.select([self.wake] + ([self.door] if self.door else []), [], [], left)[0]
+            if self.door in ready:
+                self.hear()
             try:
                 os.read(self.wake, 64)
             except (BlockingIOError, InterruptedError):
@@ -683,7 +796,9 @@ def start():
         sys.exit(f"g4-help-agent: {why}")
     # The hours chosen (or help.conf's, or four) by this Mac's own clock, whatever the website says.
     expires = min(r["expires"] / 1000, time.time() + hours() * 3600)
-    s = {"id": r["id"], "secret": r["secret"], "nonce": nonce, "expires": expires, "after": 0, "done": []}
+    who = os.environ.get("PKEXEC_UID", os.environ.get("SUDO_UID", ""))      # (whose answers these will be)
+    s = {"id": r["id"], "secret": r["secret"], "nonce": nonce, "expires": expires, "after": 0, "done": [],
+         "uid": int(who) if who.isdecimal() else None}
     if r.get("nonce") != nonce:
         # A website from before this: the team couldn't sign for this Mac alone.
         try:

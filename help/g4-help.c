@@ -29,6 +29,8 @@
 #include <errno.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include "g4menu.h"
@@ -42,11 +44,12 @@
 
 static GtkWidget *win, *dot, *status_title, *status_detail, *running_label, *views, *switcher, *notes_page,
 	*notes_box, *log_page, *log_view, *start_button, *stop_button, *report_button, *report_result,
-	*pages, *idea_text, *idea_send, *idea_spin, *idea_result, *ideas_box;
+	*pages, *idea_text, *idea_send, *idea_spin, *idea_result, *ideas_box, *reply_box, *reply_says, *reply_text, *reply_send;
 static char *machine_name, *machine_detail, *machine_icon;
 static gboolean busy;           /* starting or stopping */
 static double dot_r = .6, dot_g = .6, dot_b = .6;
-static int notes_shown = -1, commands_shown = -1;
+static int notes_shown = -1, commands_shown = -1, lines_shown = -1;     /* (lines: the notes, and what its owner wrote) */
+static gboolean asked;          /* the last word is the team's */
 static const char *state_dir = STATE_DIR;
 
 /* A file the agent writes, in the state directory. */
@@ -156,7 +159,7 @@ static void set_dot(double r, double g, double b)
 static char *signature(void)
 {
 	GString *g = g_string_new(NULL);
-	const char *files[] = {"state", "notes", "log", "agent.pid"};
+	const char *files[] = {"state", "notes", "log", "agent.pid", "reply"};
 	for (guint i = 0; i < G_N_ELEMENTS(files); i++) {
 		g_autofree char *f = state_file(files[i]);
 		GStatBuf st;
@@ -198,19 +201,23 @@ static void text(GtkWidget *label, const char *t)
 		gtk_label_set_text(GTK_LABEL(label), t);
 }
 
-/* What the team found and fixed, newest last. */
+/* What the team found and fixed, and what its owner wrote back, newest last. */
 static void show_notes(gboolean *arrived)
 {
 	g_autofree char *text = NULL, *f = state_file("notes");
 	g_file_get_contents(f, &text, NULL, NULL);
 	g_auto(GStrv) lines = g_strsplit(text ? text : "", "\n", -1);
-	int n = 0;
+	int n = 0, all = 0;
+	asked = FALSE;
 	for (char **l = lines; *l; l++)
-		n += **l != 0;
-	if (n == notes_shown)
+		if (**l) {
+			asked = !g_str_has_prefix(*l, "you\t");
+			n += asked, all++;
+		}
+	if (all == lines_shown)
 		return;
 	*arrived = notes_shown >= 0 && n > notes_shown;
-	notes_shown = n;
+	notes_shown = n, lines_shown = all;
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(notes_box));
 	for (GList *k = kids; k; k = k->next)
 		gtk_widget_destroy(k->data);
@@ -225,10 +232,13 @@ static void show_notes(gboolean *arrived)
 			word = "Found", colour = "#b8730a";
 		else if (!strcmp(kind, "fixed"))
 			word = "Fixed", colour = "#2e8b3e";
+		else if (!strcmp(kind, "you"))
+			word = "You", colour = "#8a56ac";
 		GtkWidget *row = gtk_label_new(NULL);
 		markup(row, "<span foreground='%s' weight='bold'>%s</span>   %s", colour, word, what);
 		gtk_label_set_xalign(GTK_LABEL(row), 0);
 		gtk_label_set_line_wrap(GTK_LABEL(row), TRUE);
+		gtk_label_set_line_wrap_mode(GTK_LABEL(row), PANGO_WRAP_WORD_CHAR);     /* (a long address would widen the window) */
 		gtk_label_set_max_width_chars(GTK_LABEL(row), 62);
 		gtk_box_pack_start(GTK_BOX(notes_box), row, FALSE, FALSE, 0);
 	}
@@ -237,6 +247,71 @@ static void show_notes(gboolean *arrived)
 	gtk_container_child_set(GTK_CONTAINER(views), notes_page, "title", title, NULL);
 	if (*arrived)
 		gtk_stack_set_visible_child(GTK_STACK(views), notes_page);
+}
+
+/* The newest line in sight, whenever there is more than there was. */
+static void notes_to_end(GtkAdjustment *v, gpointer u)
+{
+	static double was;
+	(void)u;
+	double upper = gtk_adjustment_get_upper(v);
+	if (upper > was)
+		gtk_adjustment_set_value(v, upper - gtk_adjustment_get_page_size(v));
+	was = upper;
+}
+
+/* ---- Writing back to the team ----
+ * The agent has a socket in the state folder while the team can read what's written, and only the one who started
+ * the session may write to it. It puts the words among the notes, where the window finds them, and sends them on. */
+#define REPLY_MOST 580          /* characters: as many as in a note from the team */
+
+static gboolean can_reply(void)
+{
+	g_autofree char *f = state_file("reply");
+	return access(f, W_OK) == 0;
+}
+
+static gboolean has_words(const char *t)
+{
+	for (; *t; t = g_utf8_next_char(t))
+		if (g_unichar_isgraph(g_utf8_get_char(t)))
+			return TRUE;
+	return FALSE;
+}
+
+static void reply_say(void)
+{
+	text(reply_says, gtk_entry_get_text_length(GTK_ENTRY(reply_text)) >= REPLY_MOST
+			 ? "That's as much as fits in one message. Send it, then carry on in the next."
+			 : asked ? "The G4 Linux team has written to you. You can answer here:" : "You can write to the G4 Linux team here:");
+}
+
+static void on_reply_typed(GtkEditable *e, gpointer u)
+{
+	(void)e; (void)u;
+	gtk_widget_set_sensitive(reply_send, has_words(gtk_entry_get_text(GTK_ENTRY(reply_text))));
+	reply_say();
+}
+
+static void on_reply(GtkWidget *w, gpointer u)
+{
+	(void)w; (void)u;
+	const char *t = gtk_entry_get_text(GTK_ENTRY(reply_text));
+	g_autofree char *f = state_file("reply");
+	struct sockaddr_un to = {.sun_family = AF_UNIX};
+	if (!has_words(t))
+		return;
+	int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	gboolean sent = s >= 0 && g_strlcpy(to.sun_path, f, sizeof to.sun_path) < sizeof to.sun_path &&
+			sendto(s, t, strlen(t), 0, (struct sockaddr *)&to, sizeof to) >= 0;
+	if (s >= 0)
+		close(s);
+	if (sent) {
+		gtk_entry_set_text(GTK_ENTRY(reply_text), "");
+		gtk_stack_set_visible_child(GTK_STACK(views), notes_page);
+	} else
+		text(reply_says, "That wasn't sent. Please try again in a moment.");
+	gtk_widget_grab_focus(reply_text);
 }
 
 /* Every command the team ran, as it ran. The log only grows while a session lasts, so
@@ -543,9 +618,13 @@ static gboolean refresh(gpointer u)
 	gboolean arrived = FALSE;
 	show_notes(&arrived);
 	show_log();
-	gboolean any = notes_shown > 0 || commands_shown > 0;
+	gboolean any = lines_shown > 0 || commands_shown > 0;
 	gtk_widget_set_visible(switcher, any);
 	gtk_widget_set_visible(views, any);
+	reply_say();
+	gtk_widget_set_visible(reply_box, active && alive && can_reply());
+	if (!active && gtk_entry_get_text_length(GTK_ENTRY(reply_text)))
+		gtk_entry_set_text(GTK_ENTRY(reply_text), "");
 	if (arrived)              /* something found or fixed: show its owner */
 		gtk_window_present(GTK_WINDOW(win));
 	if (active && !tick_id)
@@ -642,7 +721,7 @@ static void on_start(GtkButton *b, gpointer u)
 	gtk_widget_destroy(d);
 	if (r != GTK_RESPONSE_ACCEPT)
 		return;
-	notes_shown = -1, commands_shown = -1;
+	notes_shown = -1, commands_shown = -1, lines_shown = -1;
 	g_autofree char *hours = g_strdup_printf("%d", HOURS[CLAMP(at, 0, (int)G_N_ELEMENTS(HOURS) - 1)]);
 	const char *argv[] = {"pkexec", AGENT, "start", hours, NULL};
 	as_root(argv);
@@ -1206,6 +1285,7 @@ static void on_page(GObject *o, GParamSpec *p, gpointer u)
 
 /* With larger text the window can need more height than the screen has between the menu bar and the Dock, and its
  * lowest button (Stop Session) was behind the Dock: what's in it scrolls then. */
+#define VIEWS_H 150             /* the notes, and Everything Run */
 static void fit_screen(GtkWidget *box)
 {
 	GdkDisplay *d = gdk_display_get_default();
@@ -1217,6 +1297,10 @@ static void fit_screen(GtkWidget *box)
 	int most = MAX(300, room.height - 32);          /* (its title bar) */
 	gtk_widget_show_all(box);                       /* (at its tallest, as in a session) */
 	gtk_widget_get_preferred_size(box, NULL, &all);
+	if (all.height > most) {                        /* (the notes give up a line or two first: on a 12-inch that's enough) */
+		gtk_widget_set_size_request(views, -1, MAX(100, VIEWS_H - (all.height - most)));
+		gtk_widget_get_preferred_size(box, NULL, &all);
+	}
 	if (all.height <= most)
 		return;
 	GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
@@ -1417,6 +1501,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(notes_page), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(notes_page), GTK_SHADOW_IN);
 	gtk_container_add(GTK_CONTAINER(notes_page), notes_box);
+	g_signal_connect(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(notes_page)), "changed", G_CALLBACK(notes_to_end), NULL);
 	gtk_stack_add_titled(GTK_STACK(views), notes_page, "found", "Found and Fixed");
 	log_view = gtk_text_view_new();
 	gtk_text_view_set_editable(GTK_TEXT_VIEW(log_view), FALSE);
@@ -1435,9 +1520,28 @@ static void activate(GtkApplication *app, gpointer u)
 	g_signal_connect(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(log_page)), "button-release-event",
 			 G_CALLBACK(on_log_scrolled), NULL);
 	g_signal_connect(log_view, "key-release-event", G_CALLBACK(on_log_scrolled), NULL);
-	gtk_widget_set_size_request(views, -1, 150);
+	gtk_widget_set_size_request(views, -1, VIEWS_H);
 	gtk_box_pack_start(GTK_BOX(s), switcher, FALSE, FALSE, 4);
 	gtk_box_pack_start(GTK_BOX(s), views, FALSE, FALSE, 0);
+
+	/* A line to the team, while they can read it. */
+	reply_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+	reply_says = gtk_label_new(NULL);
+	gtk_label_set_xalign(GTK_LABEL(reply_says), 0);
+	GtkWidget *reply_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	reply_text = gtk_entry_new();
+	gtk_entry_set_max_length(GTK_ENTRY(reply_text), REPLY_MOST);
+	gtk_label_set_mnemonic_widget(GTK_LABEL(reply_says), reply_text);       /* (what it's for, for a screen reader) */
+	reply_send = gtk_button_new_with_label("Send");
+	gtk_widget_set_sensitive(reply_send, FALSE);
+	g_signal_connect(reply_text, "changed", G_CALLBACK(on_reply_typed), NULL);
+	g_signal_connect(reply_text, "activate", G_CALLBACK(on_reply), NULL);
+	g_signal_connect(reply_send, "clicked", G_CALLBACK(on_reply), NULL);
+	gtk_box_pack_start(GTK_BOX(reply_row), reply_text, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(reply_row), reply_send, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(reply_box), reply_says, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(reply_box), reply_row, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(s), reply_box, FALSE, FALSE, 0);
 
 	GtkWidget *brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	start_button = gtk_button_new_with_mnemonic("_Start a Help Session…");

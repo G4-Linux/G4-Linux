@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Freedoom
+GenericName=Shooter
+Comment=A complete, free game for Doom's engine
+Exec=g4-doom --freedoom
+Icon=g4-freedoom
+Terminal=false
+StartupNotify=true
+StartupWMClass=g4-freedoom
+Categories=Game;ActionGame;Shooter;
+Keywords=doom;freedoom;fps;shooter;
+Actions=phase1;
+
+[Desktop Action phase1]
+Name=Phase 1: Four Episodes
+Exec=g4-doom --freedoom 1

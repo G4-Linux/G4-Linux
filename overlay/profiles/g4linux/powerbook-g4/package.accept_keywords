@@ -145,6 +145,10 @@ games-emulation/mgba ~ppc
 <games-arcade/supertux-9999 ~ppc
 <dev-games/physfs-9999 **
 <games-fps/freedoom-data-9999 ~ppc
+# Doom: the app, its engine and the shareware episode.
+games-fps/doom ~ppc
+games-fps/crispy-doom ~ppc
+games-fps/doom-data ~ppc
 <games-fps/freedoom-data-9999 **
 <games-util/deutex-9999 **
 <games-arcade/lbreakout2-9999 ~ppc

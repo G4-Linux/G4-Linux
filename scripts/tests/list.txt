@@ -264,6 +264,7 @@ control-click-settings.sh      test   300  apps/settings,shell/controlclick.h
 default-apps.py                quick  60   branding/desktop/mimeapps.list
 fake-notifications.py          part   -    calendar-alerts.sh
 guide.sh                       test   600  apps/guide
+help-answers.sh                hand   -    help,scripts/g4-remote.mjs,site/api/help # site/node_modules (npm install in site)
 help-app.sh                    test   600  help
 help-ideas.sh                  hand   -    site/lib/ideas.js          # site/node_modules (npm install in site)
 help-redirects.py              test   300  help
@@ -345,6 +346,7 @@ dav-etag.sh                    hand   -    apps/calendar,apps/contacts       # G
 dav-keep.sh                    hand   -    apps/calendar,apps/contacts       # G4-CALENDAR G4-CONTACTS: built ones
 dav-refuse.py                  part   -    dav-common.sh,contacts-undo-sync.sh
 delete-safe.sh                 test   300  apps/photos
+doom.sh                        quick  60   apps/doom,installer/migrate.d
 fontbook-list-held.sh          test   300  apps/fontbook
 fontbook-narrow.sh             test   300  apps/fontbook
 fuzz/binary-seeds.py           part   -    fuzz/run.sh,fuzz/seeds.sh,archive-mac.sh
@@ -455,12 +457,14 @@ store-pictures.sh              test   300  shell/g4-store.c
 browser-blocker.sh             test   600  browser
 browser-boot.sh                hand   -    browser                    # full-run.sh runs it: an emulated Mac
 browser-checks.py              hand   -    browser                    # the live preview (scripts/preview.sh start)
+browser-click-order.py         hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its first rounds say BAD, and rightly
 browser-compiler.py            test   600  browser
 browser-dark.py                test   600  browser,apps/settings
 browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
+browser-links-ahead.py         quick  60   browser
 browser-pages-first.sh         test   300  browser
 browser-reader-look.sh         quick  60   browser
 browser-reader.sh              test   600  browser
@@ -473,3 +477,4 @@ browser-standstill.py          test   900  browser
 browser-tabs-sleep.py          test   1800 browser
 browser_test.py                part   -    browser-checks.py,browser-drive.py
 webkit-be.sh                   test   900  browser,forge/portage/patches
+webkit-positioned-boxes.py     hand   -    browser,forge/portage/patches       # BROWSER=PATH with our engine; with another WebKit its last part, the time, says BAD, and rightly

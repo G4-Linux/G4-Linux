@@ -21,7 +21,10 @@
 # sooner. r441 is r440 without 0217 and with 0241 to 0252, 0254 to 0256, 0258, 0260 to 0266, 0268, 0270, 0274, 0276, 0278, 0280 and 0281:
 # less work for tables, styles, pictures and missing fonts, JavaScript's interpreter in ten more steps, a site's next page finds what the
 # one before has compiled, films and a page's own sound that broke off or ended the page, and the Baseline JIT's rules for what it compiles
-# (it's still off unless JSC_useBaselineJIT=true asks for it). What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
+# (it's still off unless JSC_useBaselineJIT=true asks for it). r442 is r441 with 0283 and 0284: typing into a forum's reply no longer lays out
+# every positioned box of the thread for each letter, and a page isn't searched for links to load ahead after each change. r443 is r442
+# with 0285: letters, clicks and drags reach a page that's behind with its work in the order in which they were done.
+# What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8
 PYTHON_REQ_USE="xml(+)"

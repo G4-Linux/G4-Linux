@@ -1,0 +1,165 @@
+A positioned box is laid out again only when that would move or resize it (G4 Linux).
+WebKit laid out every box with position:absolute or fixed and neither top nor bottom each time the block it belongs to was laid out, "rather
+than trying to detect all of these movement cases", as "such objects are rare". They aren't any more: words for screen readers only, marks
+to jump to and folded menus are such boxes. A thread of a forum has 112, all in blocks around the whole page, and each letter typed into a
+reply lays those out some 15 times: on a PowerBook G4 that was more than half of a letter's time, with the painting that followed. Boxes that
+state their top but neither left nor right, and have a margin, were laid out each time too: their place was compared without the margin.
+Now WebKit's own functions say where the box would go and how large it would be, from the place it has in the text as of just now, and it's
+laid out if that isn't where and how it is. Laid out each time, as before:
+- a box that has something of its own to lay out, and all of them when the block's own size has changed;
+- in pages, columns and line grids, where the contents may depend on the place;
+- one whose container is an inline box or a table's row, whose other size nobody tells us, and one that's tied to an anchor;
+- one that was moved already, or whose layer or one further out has another parent (an element around it has become half transparent, say): its
+  layout is what gets it painted again. For that, a layer now notes it when the place in the text changes (RenderLayer.h);
+- one that holds a fixed box or one of the top layer: that belongs to a container further out, and is looked at again after this layout.
+No switch. Test: scripts/tests/webkit-positioned-boxes.py. WebKit's main branch has the same lines as of 27 December 2026.
+
+--- a/Source/WebCore/rendering/RenderBlock.cpp
++++ b/Source/WebCore/rendering/RenderBlock.cpp
+@@ -791,6 +791,44 @@
+     return margin;
+ }
+ 
++// A box in here that belongs to a container further out, as a fixed one or one of the top layer does, may have its place from here. It's this box's layout
++// that puts it at the end of that container's list, where it's looked at once more.
++static bool holdsOutOfFlowBoxOfOuterContainer(const RenderBox& outOfFlowBox)
++{
++    auto* child = outOfFlowBox.firstChild();
++    if (!child || (!child->nextSibling() && is<RenderText>(*child)))
++        return false;
++
++    if (auto* viewportConstrainedObjects = outOfFlowBox.view().frameView().viewportConstrainedObjects()) {
++        for (auto& renderer : *viewportConstrainedObjects) {
++            if (renderer.isFixedPositioned() && &renderer != &outOfFlowBox && renderer.isDescendantOf(&outOfFlowBox))
++                return true;
++        }
++    }
++    for (auto& element : outOfFlowBox.document().topLayerElements()) {
++        if (CheckedPtr renderer = element->renderer(); renderer && renderer != &outOfFlowBox && renderer->isDescendantOf(&outOfFlowBox))
++            return true;
++    }
++    return false;
++}
++
++// For a box that has nothing to lay out itself: the place and the size its layout would give it, by the same functions, against those it has.
++static bool layoutWouldMoveOrResizeOutOfFlowBox(const RenderBox& outOfFlowBox)
++{
++    ASSERT(outOfFlowBox.isOutOfFlowPositioned());
++    ASSERT(!outOfFlowBox.needsLayout());
++
++    RenderBox::LogicalExtentComputedValues inlineValues;
++    outOfFlowBox.computeLogicalWidth(inlineValues);
++    if (inlineValues.position != outOfFlowBox.logicalLeft() || inlineValues.extent != outOfFlowBox.logicalWidth()
++        || inlineValues.margins.start != outOfFlowBox.marginStart() || inlineValues.margins.end != outOfFlowBox.marginEnd())
++        return true;
++
++    auto blockValues = outOfFlowBox.computeLogicalHeight(outOfFlowBox.logicalHeight(), outOfFlowBox.logicalTop());
++    return blockValues.position != outOfFlowBox.logicalTop() || blockValues.extent != outOfFlowBox.logicalHeight()
++        || blockValues.margins.before != outOfFlowBox.marginBefore() || blockValues.margins.after != outOfFlowBox.marginAfter();
++}
++
+ void RenderBlock::layoutOutOfFlowBox(RenderBox& outOfFlowBox, RelayoutChildren relayoutChildren, bool fixedPositionObjectsOnly)
+ {
+     ASSERT(outOfFlowBox.isOutOfFlowPositioned());
+@@ -813,21 +851,31 @@
+ 
+     auto& outOfFlowBoxStyle = outOfFlowBox.style();
+     // When a non-positioned block element moves, it may have positioned children that are implicitly positioned relative to the
+-    // non-positioned block.  Rather than trying to detect all of these movement cases, we just always lay out positioned
+-    // objects that are positioned implicitly like this.  Such objects are rare, and so in typical DHTML menu usage (where everything is
+-    // positioned explicitly) this should not incur a performance penalty.
++    // non-positioned block. Rather than trying to detect all of these movement cases, we work out where such a box would go now,
++    // and lay it out only when that isn't where it is.
++    auto* layoutState = view().frameView().layoutContext().layoutState();
+     auto needsLayout = [&] {
+         if (relayoutChildren == RelayoutChildren::Yes)
+             return true;
+         if (outOfFlowBox.parent() == this)
+             return false;
+-        if (outOfFlowBoxStyle.hasStaticBlockPosition(isHorizontalWritingMode()))
+-            return true;
+-        if (outOfFlowBoxStyle.hasStaticInlinePosition(isHorizontalWritingMode())) {
++        if (!outOfFlowBoxStyle.hasStaticBlockPosition(isHorizontalWritingMode())) {
+             // FIXME: We could just set the logical left on this out-of-flow box since the box itself does not really need layout (we are just moving an out-of-flow renderer here).
+-            return outOfFlowBox.logicalLeft() != PositionedLayoutConstraints { outOfFlowBox, LogicalBoxAxis::Inline }.computedInlineStaticDistance();
++            if (!outOfFlowBoxStyle.hasStaticInlinePosition(isHorizontalWritingMode()) || outOfFlowBox.logicalLeft() == PositionedLayoutConstraints { outOfFlowBox, LogicalBoxAxis::Inline }.computedInlineStaticDistance())
++                return false;
+         }
+-        return false;
++        // What's in the box may depend on where it is on a page, in a column or in a line grid.
++        if (!layoutState || layoutState->isPaginated() || layoutState->lineGrid() || outOfFlowBox.enclosingFragmentedFlow())
++            return true;
++        // We don't hear of another size of an inline box or a table's row, only of our own.
++        if (outOfFlowBox.container() != this)
++            return true;
++        // A box that was moved already, or whose layer has another parent, has to be painted again too; and its layout sees to that.
++        if (outOfFlowBox.needsLayout() || outOfFlowBox.layer()->hasMovedOrChangedParentSincePositionUpdate())
++            return true;
++        if (Style::AnchorPositionEvaluator::isAnchorPositioned(outOfFlowBoxStyle) || holdsOutOfFlowBoxOfOuterContainer(outOfFlowBox))
++            return true;
++        return layoutWouldMoveOrResizeOutOfFlowBox(outOfFlowBox);
+     };
+     if (needsLayout())
+         outOfFlowBox.setChildNeedsLayout(MarkOnlyThis);
+@@ -849,7 +897,6 @@
+     // If we are paginated or in a line grid, compute a vertical position for our object now.
+     // If it's wrong we'll lay out again.
+     LayoutUnit oldLogicalTop;
+-    auto* layoutState = view().frameView().layoutContext().layoutState();
+     bool needsBlockDirectionLocationSetBeforeLayout = outOfFlowBox.needsLayout() && layoutState && layoutState->needsBlockDirectionLocationSetBeforeLayout();
+     if (needsBlockDirectionLocationSetBeforeLayout) {
+         if (isHorizontalWritingMode() == outOfFlowBox.isHorizontalWritingMode())
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -968,6 +968,18 @@
+     return false;
+ }
+ 
++// Since the layers were last updated after a layout: another static position, another parent, or something of that kind further out.
++bool RenderLayer::hasMovedOrChangedParentSincePositionUpdate() const
++{
++    if (m_layerPositionDirtyBits.contains(LayerPositionUpdates::NeedsPositionUpdate))
++        return true;
++    for (auto* layer = parent(); layer; layer = layer->parent()) {
++        if (layer->m_layerPositionDirtyBits.contains(LayerPositionUpdates::AllDescendantsNeedPositionUpdate))
++            return true;
++    }
++    return false;
++}
++
+ void RenderLayer::setSelfAndChildrenNeedPositionUpdate()
+ {
+     setNeedsPositionUpdate();
+--- a/Source/WebCore/rendering/RenderLayer.h
++++ b/Source/WebCore/rendering/RenderLayer.h
+@@ -262,6 +262,7 @@
+     void setNeedsPositionUpdate();
+     void setSelfAndChildrenNeedPositionUpdate();
+     void setSelfAndDescendantsNeedPositionUpdate();
++    bool hasMovedOrChangedParentSincePositionUpdate() const;
+ 
+ private:
+     enum class LayerPositionUpdates {
+@@ -813,8 +814,20 @@
+     LayoutUnit staticInlinePosition() const { return m_offsetForPosition.width(); }
+     LayoutUnit staticBlockPosition() const { return m_offsetForPosition.height(); }
+    
+-    void setStaticInlinePosition(LayoutUnit position) { m_offsetForPosition.setWidth(position); }
+-    void setStaticBlockPosition(LayoutUnit position) { m_offsetForPosition.setHeight(position); }
++    void setStaticInlinePosition(LayoutUnit position)
++    {
++        if (position == m_offsetForPosition.width())
++            return;
++        m_offsetForPosition.setWidth(position);
++        setNeedsPositionUpdate();
++    }
++    void setStaticBlockPosition(LayoutUnit position)
++    {
++        if (position == m_offsetForPosition.height())
++            return;
++        m_offsetForPosition.setHeight(position);
++        setNeedsPositionUpdate();
++    }
+ 
+     inline bool isTransformed() const;
+     // Note that this transform has the transform-origin baked in.

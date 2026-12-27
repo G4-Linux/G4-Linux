@@ -27,7 +27,7 @@ Pingus | look colours, and in the last picture a level with stone behind it, dar
 NetHack | window 120 ; key y ; key space ; key space ; key space ; key n ; key l
 ScummVM | look colours of its window (its list is empty: the games are packages of their own) ; window 240 ; key Tab ; click 500 200
 DOSBox | look the last picture has three bands, red over green over blue ; window 180 ; type dir ; key Return ; open dosbox /home/live/colours.com ; window 180 ; wait 20 ; key a
-Chocolate Doom | window 120 ; key Return
+Doom | look the title picture's red letters and brown hills in their colours, then the menu with its skull, and the first level ; window 240 ; wait 10 ; key Return ; key Return ; key Return ; wait 10 ; key Up Up Up ; open g4-doom --choose ; window 120 ; key Return
 FCEUX | window 240 ; key alt+f
 mGBA | look the last picture has three bands, red over green over blue ; window 240 ; key alt+f ; open mgba-qt /home/live/colours.gba ; window 240 ; key alt+f
 Git | run cd /tmp && git init -q a && cd a && echo one > f && git add f && git -c user.name=t -c user.email=t@localhost commit -q -m first && git log --oneline ; says first$
@@ -77,7 +77,7 @@ VICE | look a red border at the end, round a blue screen ; window 300 ; wait 20 
 Fuse | window 180 ; key F1
 Atari800 | window 180 ; key F1
 Hatari | window 180 ; key F12
-Freedoom | window 180 ; key Return ; key Return ; key Return
+Freedoom | look colours, and the first level with a weapon at the bottom ; window 240 ; wait 10 ; key Return ; key Return ; key Return ; wait 10 ; key Up Up Up
 Quake | window 240 ; key Escape ; key Return
 Marathon | window 300 ; key Return
 Marathon 2: Durandal | window 300 ; key Return

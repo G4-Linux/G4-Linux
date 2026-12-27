@@ -55,6 +55,39 @@ printf "status=error\nerror=The address for G4 Linux's website is probably wrong
 shot wrong-address wrong "" mac
 shot session session
 shot session-log session log
+# Writing back to the team: a stand-in for the agent keeps what the window gives it, and puts it among the notes.
+r=$(state reply); cp "$d"/{agent.pid,state,notes,log} "$r"
+python3 - "$r" "$T/given" <<'P' & L=$!
+import os, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind(sys.argv[1] + "/reply")
+while True:
+    b = s.recv(8192)
+    open(sys.argv[2], "ab").write(b + b"\n"); open(sys.argv[1] + "/notes", "ab").write(b"you\t" + b + b"\n")
+P
+trap 'kill $X $L 2> /dev/null' EXIT
+env G4_HELP_MODEL=PowerBook6,2 G4_HELP_NO_UNIQUE=1 G4_HELP_STATE="$r" G4_HELP_PAGE=mac GTK_A11Y=none NO_AT_BRIDGE=1 dbus-run-session -- "$T/g4-help" > "$T/reply.log" 2>&1 & p=$!
+w=; for _ in $(seq 60); do w=$(xdotool search --onlyvisible --name '^Help Improve G4 Linux' 2> /dev/null | head -1); [ -n "$w" ] && break; sleep .5; done; sleep 1.5
+eval "$(xdotool getwindowgeometry --shell "$w")"      # (WIDTH and HEIGHT: the line to write in is above Stop Session)
+import -window root "$D/reply-asked.png"
+xdotool windowfocus --sync "$w" mousemove --window "$w" 150 $((HEIGHT - ${REPLY_UP:-90})) click 1; sleep .3
+given() { cat "$T/given" 2> /dev/null; }
+xdotool key Return type '   '; xdotool key Return; sleep .5
+ok "nothing, or only spaces, isn't sent" '[ -z "$(given)" ]'
+xdotool key ctrl+a type --delay 30 'Yes, "go on" $(date) & thanks'; import -window root "$D/reply-typed.png"; xdotool key Return; sleep 1.5
+ok "Return sends what was written, as it is ($(given))" '[ "$(given)" = "Yes, \"go on\" \$(date) & thanks" ]'
+import -window root "$D/reply-sent.png"
+xdotool key Return; sleep .5; ok "...once: the line is empty again" '[ "$(given | wc -l)" = 1 ]'
+printf 'fixed\tThe clock is right again.\n' >> "$r/notes"; sleep 1
+xdotool type --delay 1 "$(printf 'z%.0s' $(seq 600))"; sleep .5; import -window root "$D/reply-full.png"; xdotool key Tab space; sleep 1.5
+ok "Send sends too, and 580 characters are the most" '[ "$(given | tail -1)" = "$(printf "z%.0s" $(seq 580))" ]'
+import -window root "$D/reply.png"; was=$WIDTH; eval "$(xdotool getwindowgeometry --shell "$w")"
+ok "a long word doesn't widen the window" '[ $WIDTH = $was ]'
+kill $L; wait $L 2> /dev/null; xdotool mousemove --window "$w" 150 $((HEIGHT - ${REPLY_UP:-90})) click 1 type 'too late'; xdotool key Return; sleep .5; import -window root "$D/reply-failed.png"
+rm "$r/reply"; sleep 1; import -window root "$D/reply-gone.png"
+ok "with no team to read it there is no line to write in" '! cmp -s "$D/reply-failed.png" "$D/reply-gone.png"'
+ok "reply: it has no complaints of its own" '! grep -E "g4-help:.*(CRITICAL|WARNING)" "$T/reply.log"'
+xdotool windowclose "$w"; sleep .5; kill $p 2> /dev/null; wait $p 2> /dev/null
+
 # Start a Help Session: how long it may last is chosen there, and it's what the agent is started with.
 mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$@" >> "%s/asked"\n' "$T" > "$T/bin/pkexec"; chmod +x "$T/bin/pkexec"
 asks() {  # NAME CONF KEYS...: Start, KEYS in the question, Start Session
