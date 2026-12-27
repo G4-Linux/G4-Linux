@@ -5,6 +5,7 @@
   sudo python3 trackpad-record.py [SECONDS]                   counts for 60 seconds, writes no file
   sudo python3 trackpad-record.py --palm                      a resting palm and a finger, as counts per range
   sudo python3 trackpad-record.py --samples FILE [SECONDS]    also keeps the trackpad's samples, in FILE
+  sudo python3 trackpad-record.py --minute                    a minute of fingers, said step by step, for a pointer that trembles
   python3 trackpad-record.py --read FILE                      says again what FILE shows
 
 By itself it prints two counts for every minute and nothing else: THUMB_STATE_JAILED (touches ignored as a
@@ -17,6 +18,8 @@ strongest sensor and number of sensors covered: no order, no times, no strokes, 
 With --samples, three things side by side by the same clock: what the trackpad sends (every sensor, off the USB
 bus with usbmon), what the kernel's driver makes of it (position, pressure, touch), and libinput's counts. It then
 says where fingers were lost.
+
+--minute does the same as --samples, with the steps on the screen, and keeps it in a file in /var/tmp that only root can read.
 
 NOTHING THAT IS TYPED IS PRINTED OR WRITTEN, either way. The keyboard is part of the same USB device, and libinput
 has to hear it to know that somebody is typing: its packets are dropped by their endpoint, its events are dropped
@@ -187,7 +190,40 @@ def put(n, which, value):
     k = value // RANGES[which][1]; n[which][k] = n[which].get(k, 0) + 1
 
 
-def record(seconds, path):
+MINUTE = """This takes a minute. It finds out why the pointer trembles.
+
+It records where your finger is on the trackpad, and what the trackpad's own
+sensors say. It does NOT record what you type, only that something was typed,
+and nothing of what is on the screen. It's one file in /var/tmp that only an
+administrator of this Mac can read. The G4 Linux team reads it through your
+help session.
+
+You'll be told what to do, a step every ten seconds. Take a second or two to
+change over. Keep the pointer over this window all the time.
+"""
+STEPS = (("hands off", "Take your hands off the trackpad.", 5),
+         ("still, middle", "1 of 6. Lay ONE finger in the middle of the trackpad and keep it still.", 10),
+         ("still, corner", "2 of 6. Now near a corner of the trackpad. Keep it still.", 10),
+         ("slow line", "3 of 6. Draw one straight line across the trackpad, very slowly.", 10),
+         ("slow circles", "4 of 6. Slow circles.", 10),
+         ("clicks", "5 of 6. Keep the finger moving, and press the button five times.", 10),
+         ("hands off", "6 of 6. Take your hands off the trackpad.", 10))
+
+
+def minute():
+    print(MINUTE); pad = find()
+    for again in 0, 1:
+        try: os.close(Bus(pad).f); break
+        except PermissionError: sys.exit("This has to be run with sudo.")
+        except OSError as e:   # (built into G4 Linux's kernels; a module in others)
+            if again: sys.exit("This kernel doesn't let the trackpad's sensors be read (%s). Nothing was recorded." % e.strerror)
+            subprocess.run(["modprobe", "usbmon"], stderr=subprocess.DEVNULL); time.sleep(1)
+    input("Press Return to begin, or Control and C to leave: "); print("Getting ready ...", flush=True)
+    path = "/var/tmp/trackpad-minute-%s.json.gz" % time.strftime("%Y%m%d-%H%M%S"); rec = record(sum(s[2] for s in STEPS), path, STEPS)
+    print("\nThat's all, thank you!" if len(rec["raw"]) > 1000 else "\nThe trackpad sent hardly any samples (%d). Please tell us so." % len(rec["raw"]))
+
+
+def record(seconds, path, steps=()):
     pad = find()
     with open(pad["event"], "rb") as f: absinfo = {n: axis(f, a)[1:4] for n, a in (("x", 0), ("y", 1), ("pressure", 24))}
     rec = dict(version=1, seconds=seconds, product="%04x" % pad["product"], model=text("/proc/device-tree/model").strip("\0"), kernel=os.uname().release,
@@ -196,10 +232,15 @@ def record(seconds, path):
     try: bus = Bus(pad)
     except OSError as e: rec["no_usbmon"] = str(e)
     ev = Events(pad); start = time.time(); tail = b""; now = {}; typed = set(); shown = -1; packets = []
-    print("Recording for %d seconds. Use the trackpad as usual, also low on the pad and slowly." % seconds, flush=True)
+    ends = [sum(s[2] for s in steps[:i + 1]) for i in range(len(steps))]; rec["steps"] = [[s[0], e - s[2], e] for s, e in zip(steps, ends)]; told = -1, 0
+    if not steps: print("Recording for %d seconds. Use the trackpad as usual, also low on the pad and slowly." % seconds, flush=True)
     try:
         while time.time() < start + seconds:
-            select.select([x for x in (bus and bus.f, ev.f, li.stdout) if x is not None], [], [], .5); t = time.time() - start
+            select.select([x for x in (bus and bus.f, ev.f, li.stdout) if x is not None], [], [], .1 if steps else .5); t = time.time() - start
+            if steps and t < ends[-1]:
+                k = next(i for i, e in enumerate(ends) if t < e); left = int(ends[k] - t) + 1
+                if k != told[0]: print("\n\n%s\n   " % steps[k][1], end="")
+                if (k, left) != told: print(left, end=" ", flush=True); told = k, left
             for when, status, d in bus.read() if bus else ():
                 if not status and len(d) >= 64: packets.append((when, d))
                 else: rec["usb"].append([round(when - start, 3), status, len(d)])
@@ -214,14 +255,14 @@ def record(seconds, path):
                 elif THUMB.search(l): rec["libinput"].append([round(t, 2), "thumb"])
                 elif PALM.search(l): rec["libinput"].append([round(t, 2), "palm"])
                 elif b"pressure: begin touch" in l: rec["libinput"].append([round(t, 2), "begins"])
-            if int(t) // 10 != shown: shown = int(t) // 10; print("  %d s" % (shown * 10), flush=True)
+            if not steps and int(t) // 10 != shown: shown = int(t) // 10; print("  %d s" % (shown * 10), flush=True)
     except KeyboardInterrupt: rec["seconds"] = round(time.time() - start, 1)
     finally: ev.end(); li.terminate(); li.wait()
     rec["driver_lost"] = ev.lost; rec["typing"] = sorted(typed); rec["lost"] = bus.lost() if bus else 0
     rec["raw"] = [[round(when - start, 3), *v] for when, d in packets if (v := sensors(pad["product"], d))]
     whole = json.dumps(rec, separators=(",", ":")).encode()   # (in one piece: json.dump is many times slower)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f, gzip.open(f, "wb", 6) as z: z.write(whole)
-    print("Written to %s (%d KB)." % (path, os.path.getsize(path) // 1024 + 1))
+    print("%sWritten to %s (%d KB)." % ("\n\n" if steps else "", path, os.path.getsize(path) // 1024 + 1))
     return rec
 
 
@@ -281,5 +322,6 @@ if __name__ == "__main__":
         if os.path.lexists(a[1]): sys.exit("%s is there already." % a[1])
         report(record(float(a[2]) if len(a) == 3 else 60, a[1]))
     elif a == ["--palm"]: palm()
+    elif a == ["--minute"]: minute()
     elif len(a) < 2 and not a[:1] == ["--samples"]: count(float(a[0]) if a else 60)
     else: sys.exit(__doc__)
