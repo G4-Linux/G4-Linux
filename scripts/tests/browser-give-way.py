@@ -6,9 +6,9 @@
   BROWSER=PATH browser-give-way.py  with that one, on the X server and the message bus there are (for a G4's own Browser)
   HANDS=PROGRAM                     sends the key and the click, as in browser-click-order.py
 
-The front page types to itself, letters of about 100 ms of work each, as on a G4, and measures how long each takes, wall clock. The second tab computes without a pause, in its page and in
+The front page types to itself, letters of about 100 ms of work each, as on a G4 (it finds out first how many steps that is there; each step costs the same), and measures how long each takes, wall clock. The second tab computes without a pause, in its page and in
 a worker (not with WebKit 2.54 and later, which gives new threads the usual priority itself: giveway.h; there only the page's first thread is looked at). All on one processor. 1. The hidden page's threads have a lower priority, the front one's the usual. 2. Control+Tab changes that over. 3. Two tabs that share a process both have
-the usual one while either is in front. 4. The time of a letter with the busy tab is at most MOST (1.35) times the one without it; without giving way it's 1.6 times and more.
+the usual one while either is in front. 4. The time of a letter with the busy tab is at most MOST (1.35) times the one without it; without giving way it's about twice, and three times with the worker too.
 5. A hidden page that plays sound keeps the usual one until
 the sound has ended. (It's far too soft to hear.) 6. A Browser that couldn't raise a priority again (RLIMIT_NICE as it is without the package's limits.d file) lowers none."""
 import ctypes, http.server, os, resource, shutil, struct, subprocess, sys, tempfile, threading, time
@@ -20,8 +20,9 @@ if not os.environ.get("WAY_TEST"):   # the limit first, as a login with the pack
 T = tempfile.mkdtemp(prefix="way-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); said = {}; bad = 0
 FRONT = """<!DOCTYPE html><title>front</title><body><p id=p contenteditable>letters </p><div id=l></div><script>
 for (let i = 0; i < 400; i++) document.getElementById("l").append(Object.assign(document.createElement("span"), { textContent: "word" + i + " " }));
-let took = [], n = +location.search.slice(1); const p = document.getElementById("p"), work = k => { for (let i = 0; i < k; i++) { p.append("a"); p.offsetHeight; if (i % 50 == 49) p.textContent = ""; } };
-if (!n) { for (const long of [3000, 2000]) { const t = performance.now(); n = 0; while (performance.now() - t < long) { work(50); n += 50; } } n = Math.ceil(n / 20); fetch("/say?n=" + n); }
+let took = [], n = +location.search.slice(1); const p = document.getElementById("p"), work = k => { while (k-- > 0) { p.append("a"); p.firstChild.remove(); p.offsetHeight; } };   // (always 50 letters: each step costs the same)
+p.textContent = ""; for (let i = 0; i < 50; i++) p.append("a");
+if (!n) { for (const long of [3000, 2000]) { const t = performance.now(); let k = 0, now; do { work(20); k += 20; } while ((now = performance.now()) - t < long); n = Math.ceil(k * 100 / (now - t)); } fetch("/say?n=" + n); }
 setInterval(() => { const t = performance.now(); work(n); const c = new MessageChannel;
  c.port1.onmessage = () => { took.push(performance.now() - t); if (took.length == 15) { const s = took.sort((a, b) => a - b); fetch("/say?letter=" + s[7].toFixed(2)); took = []; } }; c.port2.postMessage(0); }, 200);
 </script>"""
@@ -94,11 +95,19 @@ class Hands:   # XTEST by itself, or the program that HANDS names: the one that 
 
 
 def by_hand(*lines):
+    global sent
     h = Hands()
     for l in lines:
+        if callable(l): l(); continue
         if l == "middle": x, y, w, k = map(int, h.do("window").split()); l = f"move {x + w // 2} {y + k // 2}"
-        h.do(l); time.sleep(.05)
+        time.sleep(.05); sent = time.time(); h.do(l)
     if h.p: h.p.stdin.close(); h.p.wait()
+
+
+def back():   # how long the page that comes to the front was still lowered after the last key
+    global raised
+    while low and os.getpriority(os.PRIO_PROCESS, low[0]) and time.time() - sent < 15: time.sleep(.005)
+    raised = (time.time() - sent) * 1000
 
 
 def start(*paths):
@@ -121,15 +130,16 @@ try:
     env = dict(os.environ, HOME=H, XDG_CONFIG_HOME=H + "/.config", XDG_CACHE_HOME=H + "/.cache", XDG_DATA_HOME=H + "/.local/share")
     start("front"); ok(until(lambda: said.get("letter")), "the page came"); alone = letter(); front = "front?%d" % said["n"][0]; end()
     start(front, second); ok(until(lambda: said.get("busy") and said.get("letter"), 90), "both tabs came")
-    ok(until(lambda: sorted(pages().values()) == [[0], [10]], 15), f"the page in front has the usual priority, every thread of the hidden one a lower one: {pages()}")
-    both = letter(); low = [q for q, n in pages().items() if n == [10]]; by_hand("down Control_L", "down Tab", "up Tab", "up Control_L")
-    ok(until(lambda: sorted(pages().values()) == [[0], [10]] and [q for q, n in pages().items() if n == [0]] == low, 15), f"Control+Tab changes that over: {pages()}"); end()
-    ok(alone and both < alone * MOST, f"a letter: {alone:.1f} ms alone, {both:.1f} ms with a busy tab behind ({both / max(alone, .01):.1f} times; {MOST} at most)")
+    ok(until(lambda: sorted(pages().values()) == [[0], [19]], 15), f"the page in front has the usual priority, every thread of the hidden one a lower one: {pages()}")
+    both = letter(); low = [q for q, n in pages().items() if n == [19]]; by_hand("down Control_L", "down Tab", back, "up Tab", "up Control_L")
+    print(f"   (the usual priority was there {raised:.0f} ms after Tab went down)")
+    ok(until(lambda: sorted(pages().values()) == [[0], [19]] and [q for q, n in pages().items() if n == [0]] == low, 15), f"Control+Tab changes that over: {pages()}"); end()
+    ok(60 < alone < 200, f"a letter by itself takes about as long as meant, 100 ms: {alone:.1f} ms"); ok(alone and both < alone * MOST, f"a letter: {alone:.1f} ms alone, {both:.1f} ms with a busy tab behind ({both / max(alone, .01):.1f} times; {MOST} at most)")
     start("opener"); until(lambda: said.get("opener")); time.sleep(1.5 * LONG); by_hand("middle", "press 1", "release 1"); shown = until(lambda: said.get("opened"), 20); time.sleep(2 * LONG)
     ok(shown and list(pages().values()) == [[0]], f"a tab and the one it opened share a process: it has the usual priority: {pages()}"); end()
     start("sound", "front"); until(lambda: said.get("sound") and said.get("letter"), 90); by_hand("middle", "press 1", "release 1"); plays = until(lambda: said.get("plays"), 20) and said["plays"][0]; time.sleep(1.5 * LONG)
     by_hand("down Control_L", "down Tab", "up Tab", "up Control_L"); time.sleep(4 * LONG); during = pages(); still = not said.get("ended"); ok(plays and still and sorted(during.values()) == [[0], [0]], f"a hidden page that plays sound isn't lowered: {during}")
-    until(lambda: said.get("ended"), 30); ok(until(lambda: sorted(pages().values()) == [[0], [10]], 15), f"it is once the sound has ended: {pages()}"); end()
+    until(lambda: said.get("ended"), 30); ok(until(lambda: sorted(pages().values()) == [[0], [19]], 15), f"it is once the sound has ended: {pages()}"); end()
     subprocess.run(["prlimit", f"--pid={os.getpid()}", "--nice=0:0"], check=True); start(front, second); until(lambda: said.get("busy") and said.get("letter"), 90); time.sleep(3 * LONG)
     ok(sorted(pages().values()) == [[0], [0]], f"without the right to raise it again, none is lowered: {pages()}"); without = letter(); end()
     print(f"   (a letter with a busy tab that doesn't give way: {without:.1f} ms)")
