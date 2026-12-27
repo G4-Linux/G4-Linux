@@ -22,10 +22,10 @@ grep -rlI "/usr/lib/portage/$v" "$W/site" "$W/bin" | xargs sed -i "s,/usr/lib/po
 grep -rlI "^#!.*$v" "$W/bin" | xargs sed -i "1s,^#!.*,#!/usr/bin/python3,"
 sed -i "s,/usr/share/portage,$W/share,g" "$W/site/portage/const.py"
 cp -a "$W/site" "$W/site-as-gentoo"
-P="$ROOT/forge/portage/patches/sys-apps/portage"
+P=$(ls "$ROOT"/forge/portage/patches/sys-apps/portage/*-binpkg-*.patch)
 if grep -q "it was offered as" "$W/site/_emerge/Binpkg.py"; then
-  echo "(the image's Portage has the patch already)"; (cd "$W/site-as-gentoo" && cat "$P"/*.patch | patch -R -p2 -s)
-else (cd "$W/site" && cat "$P"/*.patch | patch -p2 -s) || { echo "FAIL the patch doesn't apply to this Portage"; exit 1; }; fi
+  echo "(the image's Portage has the patch already)"; (cd "$W/site-as-gentoo" && patch -R -p2 -s < "$P")
+else (cd "$W/site" && patch -p2 -s < "$P") || { echo "FAIL the patch doesn't apply to this Portage"; exit 1; }; fi
 
 export GNUPGHOME=$W/gpg
 gpg --batch --quiet --passphrase '' --quick-generate-key test@example.invalid ed25519 sign never 2>/dev/null

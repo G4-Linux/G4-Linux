@@ -63,6 +63,8 @@ release-index-test.py          hand   -    forge/release-index.py     # the pack
 release-keys.sh                quick  60   branding/system/g4-setup
 release-packages-test.py       quick  60   forge/release.sh
 renamed-package.sh             quick  120  forge/portage/patches/sys-apps/portage
+portage-unpack.sh              test   300  forge/portage/patches/sys-apps/portage
+portage-unpack.py              part   -    portage-unpack.sh
 repo-cache.sh                  test   600  forge/repo-cache.py
 root-by-uuid-qemu.sh           hand   -    kernel/patches/linux       # an emulated Mac
 schemas-hook.sh                quick  60   branding/system/portage-bashrc
