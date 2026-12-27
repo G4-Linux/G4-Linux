@@ -6386,7 +6386,7 @@ int main(int argc, char **argv)
 		g_autofree char *value = wp ? g_canonicalize_filename(argv[2], NULL) : g_strdup(argv[2]);
 		XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, wp ? "_G4_WALLPAPER" : "_G4_OPEN", False), XA_STRING, 8,
 				PropModeReplace, (unsigned char *)value, strlen(value));
-		XFlush(d);
+		XSync(d, False);                 /* (not only sent: with this program gone at once, X lost some unread) */
 		return 0;
 	}
 	gtk_init(&argc, &argv);
