@@ -238,14 +238,21 @@ palm gave 300, a firm finger 283 to 300. What a real palm gives isn't known.
 libinput also has a quirk for pads like these (`ModelAppleTouchpadOneButton`, which it sets
 for two MacBooks). It is true of them too, and frees the fingers as well, but it switches
 the thumb detection off: a made-up thumb resting at the bottom then moved the pointer by 360
-points in 2.5 seconds. So G4 Linux doesn't set it. What decides on a real Mac: `libinput
+points in 2.5 seconds. Tried again on 28 December 2026 with libinput 1.31.3 and made-up pads of
+all seven kinds (`scripts/tests/trackpads-2005/run.sh show`): with the quirk the pointer stands
+still for 1 to 2 packets of 8 ms after a press instead of 5 (17 when the finger is slow), and the
+lowest strip isn't deaf. But a quick click, a finger that lands, presses and lifts within 0.13
+seconds, became two clicks on all seven, and a trembling thumb at the bottom moved the pointer of
+05ac:0214 by 118 points. So G4 Linux doesn't set it. What decides on a real Mac: `libinput
 debug-events --verbose` says THUMB_STATE_JAILED for every finger it ignores this way;
 `scripts/trackpad-record.py` counts them, and palms, for each minute, and nothing else. With
 `--palm`, after a typed yes, it counts how a resting palm and a finger look to the pad
 (pressure, height, sensors covered); a made-up palm covered 5 to 6 sensors by 4, a finger 2
 to 3, which the driver knows and doesn't pass on. With `--samples` it keeps the pad's own
-samples beside the driver's positions, and says which fingers got lost where. None of the
-three prints or writes anything that is typed.
+samples beside the driver's positions, and says which fingers got lost where. `--minute` is the
+same with the steps on the screen, for a pointer that trembles; `scripts/tests/trackpads-2005/replay.py`
+then puts that recording through the driver as it is and with patch 0012. None of the four
+prints or writes anything that is typed.
 
 **The ADB pads (patches 60 and 61; they change the 12-inch 6,2, as decided on 18
 December).** System Settings' "Tap to click" set libinput's property, which an ADB pad

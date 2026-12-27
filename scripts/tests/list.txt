@@ -132,6 +132,11 @@ safe-graphics-qemu.sh          hand   -    live/initramfs,shell       # a disc a
 small-memory.sh                quick  60   branding/desktop/g4-session,branding/system/zram-init.conf
 sound-models.sh                quick  60   branding/system/g4-sound.initd
 start-graphics.sh              quick  60   branding/system/g4-start-graphics
+trackpads-2005/made_up.py      part   -    trackpads-2005/minute-test.py,trackpads-2005/replay-test.py
+trackpads-2005/minute-test.py  quick  60   scripts/trackpad-record.py
+trackpads-2005/replay-test.py  hand   -    kernel/patches,scripts/trackpad-record.py       # APPLETOUCH.C: the driver of the bare Linux
+trackpads-2005/replay.py       hand   -    kernel/patches             # APPLETOUCH.C FILE: the bare Linux's driver, and a minute recorded on a real Mac
+trackpads-2005/run.sh          test   180  branding/desktop
 wifi-hwsim.sh                  hand   -    branding/system            # a disc and an emulated Mac
 
 # --- The libraries and Portage's packages
