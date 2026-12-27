@@ -26,6 +26,7 @@ typedef struct {
 	char name[32];          /* LVDS-1 */
 	char label[64];         /* "Built-in Display", or the screen's own name */
 	gboolean builtin;
+	gboolean apple;         /* its EDID says that Apple made it */
 	GArray *sizes;          /* distinct sizes it can show (int pairs), biggest first */
 	int pref_w, pref_h;     /* its preferred */
 } ScreenInfo;
@@ -39,7 +40,10 @@ static GtkWidget *bright_group, *bright_scale, *tint_combo, *tint_scale, *tint_h
 static GtkWidget *page_box, *hours_row;
 static cairo_surface_t *wall_thumb;
 static guint bright_timer, bright_poll;
-static char *backlight;                 /* its name in /sys/class/backlight */
+/* Names in /sys/class/backlight: this Mac's own, and that of a screen of Apple's which takes its brightness over USB (the
+ * kernel's appledisplay: those with ADC, and some later ones). Then the selected screen's, one of the two, and its highest level. */
+static char *own_light, *apple_light;
+static const char *backlight;
 static int bright_max;
 static gboolean filling;                /* setting the controls from X: not a person's choice */
 
@@ -60,9 +64,10 @@ static const char *connector_label(const char *name)
 	return NULL;
 }
 
-/* The screen's own name, from its EDID (a descriptor tagged 0xFC). */
-static gboolean edid_name(RROutput out, char *buf, size_t size)
+/* The screen's own name, from its EDID (a descriptor tagged 0xFC), and whether Apple made it ("APP", in five bits a letter). */
+static gboolean edid_name(RROutput out, char *buf, size_t size, gboolean *apple)
 {
+	*apple = FALSE;
 	Atom edid = XInternAtom(dpy, "EDID", True);
 	if (!edid)
 		return FALSE;
@@ -73,6 +78,7 @@ static gboolean edid_name(RROutput out, char *buf, size_t size)
 	gboolean found = FALSE;
 	if (XRRGetOutputProperty(dpy, out, edid, 0, 64, False, False, AnyPropertyType, &type, &format, &n, &left, &data) ==
 		    Success && data && format == 8 && n >= 128) {
+		*apple = data[8] == 0x06 && data[9] == 0x10;
 		for (int d = 54; d <= 108 && !found; d += 18) {
 			const unsigned char *p = data + d;
 			if (p[0] || p[1] || p[2] || p[3] != 0xfc)
@@ -142,9 +148,10 @@ static void read_screens(gboolean probe)
 		ScreenInfo *s = &screens[n_screens++];
 		g_strlcpy(s->name, o->name, sizeof s->name);
 		s->builtin = output_is_builtin(o->name);
+		s->apple = FALSE;
 		if (s->builtin)
 			g_strlcpy(s->label, _("Built-in Display"), sizeof s->label);
-		else if (!edid_name(res->outputs[i], s->label, sizeof s->label))
+		else if (!edid_name(res->outputs[i], s->label, sizeof s->label, &s->apple))
 			g_strlcpy(s->label, connector_label(o->name) ? connector_label(o->name) : o->name, sizeof s->label);
 		s->sizes = g_array_new(FALSE, FALSE, 2 * sizeof(int));
 		s->pref_w = s->pref_h = 0;
@@ -738,28 +745,46 @@ static int read_int(const char *path)
 	return g_file_get_contents(path, &s, NULL, NULL) ? atoi(s) : -1;
 }
 
-/* The backlight to use: firmware's, then the platform's, then the graphics driver's
+/* This Mac's own backlight: firmware's, then the platform's, then the graphics driver's
  * (as elogind and the kernel's own documentation put them). */
 static void find_backlight(void)
 {
 	g_autofree char *dir = sys_path("/sys/class/backlight");
 	g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
 	int best = 99;
+	backlight = NULL;
+	bright_max = 0;
+	g_clear_pointer(&own_light, g_free);
+	g_clear_pointer(&apple_light, g_free);
 	for (const char *n; d && (n = g_dir_read_name(d));) {
+		if (g_str_has_prefix(n, "appledisplay")) {
+			if (!apple_light)
+				apple_light = g_strdup(n);
+			continue;
+		}
 		g_autofree char *tf = g_build_filename(dir, n, "type", NULL), *type = NULL;
 		int rank = 2;
 		if (g_file_get_contents(tf, &type, NULL, NULL))
 			rank = g_str_has_prefix(type, "firmware") ? 0 : g_str_has_prefix(type, "platform") ? 1 : 2;
 		if (rank < best) {
 			best = rank;
-			g_free(backlight);
-			backlight = g_strdup(n);
+			g_free(own_light);
+			own_light = g_strdup(n);
 		}
 	}
-	if (backlight) {
-		g_autofree char *mf = backlight_file("max_brightness");
-		bright_max = read_int(mf);
-	}
+}
+
+/* The selected screen's light. Where no screen says that Apple made it, its light may be that of any that isn't built in. */
+static void choose_backlight(const ScreenInfo *s)
+{
+	gboolean named = FALSE;
+	for (int i = 0; i < n_screens; i++)
+		named |= screens[i].apple;
+	backlight = s->builtin ? own_light : s->apple && apple_light ? apple_light : n_screens == 1 && own_light ? own_light : named ? NULL : apple_light;
+	g_autofree char *mf = backlight ? backlight_file("max_brightness") : NULL;
+	bright_max = mf ? read_int(mf) : 0;
+	if (bright_max > 1)
+		gtk_range_set_range(GTK_RANGE(bright_scale), 1, bright_max);
 }
 
 static void on_helper_brightness(gboolean ok, const char *error, gpointer u)
@@ -794,6 +819,8 @@ static gboolean bright_apply(gpointer u)
 {
 	(void)u;
 	bright_timer = 0;
+	if (!backlight)
+		return G_SOURCE_REMOVE;
 	int v = (int)gtk_range_get_value(GTK_RANGE(bright_scale));
 	GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
 	if (bus && !session_path) {
@@ -956,8 +983,13 @@ static void fill(void)
 		if (res)
 			XRRFreeScreenResources(res);
 		gtk_widget_set_sensitive(rate_combo, gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(rate_combo)), NULL) > 1);
-		/* Brightness: the built-in screen's. */
-		gtk_widget_set_visible(bright_group, backlight && bright_max > 0 && (s->builtin || n_screens == 1));
+		/* Brightness: the built-in screen's, or Apple's own on a plug. A level on its way goes to the screen it was meant for. */
+		if (bright_timer) {
+			g_source_remove(bright_timer);
+			bright_apply(NULL);
+		}
+		choose_backlight(s);
+		gtk_widget_set_visible(bright_group, backlight && bright_max > 0);
 		if (backlight) {
 			g_autofree char *f = backlight_file("actual_brightness");
 			gtk_range_set_value(GTK_RANGE(bright_scale), MAX(read_int(f), 0));
@@ -1010,7 +1042,7 @@ void displays_shown(void)
 	find_backlight();
 	fill();
 	graphics_chip_shown();
-	if (backlight && !bright_poll)
+	if ((own_light || apple_light) && !bright_poll)
 		bright_poll = g_timeout_add_seconds(1, bright_follow, NULL);
 }
 
@@ -1069,7 +1101,7 @@ GtkWidget *displays_build(void)
 	bright_group = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_box_pack_start(GTK_BOX(page), bright_group, FALSE, FALSE, 0);
 	find_backlight();
-	g = group_new(bright_group, _("Built-in Display"));
+	g = group_new(bright_group, apple_light ? _("Brightness") : _("Built-in Display"));
 	group_row(g, _("Brightness"), slider_new(1, MAX(bright_max, 2), 1, NULL, NULL, &bright_scale));
 	g_signal_connect(bright_scale, "value-changed", G_CALLBACK(on_bright), NULL);
 
