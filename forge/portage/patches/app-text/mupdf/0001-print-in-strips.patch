@@ -1,0 +1,32 @@
+A page for a printer is drawn strip by strip
+
+"mutool draw -Fpwg" had to draw the whole page at once: 546 MB for an A4 page of 600 dots per inch in grey, more than many
+of these Macs have. Drawing in strips (-B) was refused for PWG raster, for a good reason: the writer took each strip to be
+as high as the page and read past its end. It takes the strip's own height now, as the one for black and white already did,
+and strips are allowed.
+
+Tested: a page with text and nested see-through layers, 4961 x 7016 dots, in grey, RGB and CMYK, whole and in strips of
+1024, 256 and 128 rows: every row and the header are the same. Memory for strips of 256: 33, 36 and 39 MB instead of 546,
+679 and 746.
+
+--- a/source/tools/mudraw.c
++++ b/source/tools/mudraw.c
+@@ -2466,6 +2466,7 @@
+ 				output_format != OUT_PCLM &&
+ 				output_format != OUT_PS &&
+ 				output_format != OUT_PSD &&
++				output_format != OUT_PWG &&
+ 				output_format != OUT_OCR_PDF)
+ 			{
+ 				fprintf(stderr, "Banded operation only possible with PxM, PCL, PCLM, PDFOCR, PS, PSD, and PNG outputs\n");
+--- a/source/fitz/output-pwg.c
++++ b/source/fitz/output-pwg.c
+@@ -350,7 +350,7 @@
+ 	pwg_band_writer *writer = (pwg_band_writer *)writer_;
+ 	fz_output *out = writer->super.out;
+ 	int w = writer->super.w;
+-	int h = writer->super.h;
++	int h = band_height;
+ 	const unsigned char *sp = samples;
+ 	int n = writer->super.n;
+ 	int ss = w * n;
