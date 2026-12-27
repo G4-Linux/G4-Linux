@@ -1009,6 +1009,7 @@ void displays_shown(void)
 	read_screens(FALSE);
 	find_backlight();
 	fill();
+	graphics_chip_shown();
 	if (backlight && !bright_poll)
 		bright_poll = g_timeout_add_seconds(1, bright_follow, NULL);
 }
@@ -1071,6 +1072,8 @@ GtkWidget *displays_build(void)
 	g = group_new(bright_group, _("Built-in Display"));
 	group_row(g, _("Brightness"), slider_new(1, MAX(bright_max, 2), 1, NULL, NULL, &bright_scale));
 	g_signal_connect(bright_scale, "value-changed", G_CALLBACK(on_bright), NULL);
+
+	graphics_chip_build(page);
 
 	/* Night tint */
 	g = group_new(page, _("Night Tint"));

@@ -36,7 +36,7 @@ DEFS += -DHAVE_KEYCHAIN -I$(KC_DIR)
 endif
 
 SHARED = apply.c kv.c appearance.c access.c
-APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-access.c pane-desktop.c pane-displays.c pane-sound.c pane-input.c \
+APP_SRC = main.c ui.c util.c passwd.c pane-general.c pane-access.c pane-desktop.c pane-displays.c graphics-chip.c pane-sound.c pane-input.c \
 	pane-energy.c pane-lock.c pane-users.c pane-wifi.c pane-bluetooth.c pane-datetime.c pane-update.c printers-module.c
 APP_OBJ = $(APP_SRC:.c=.o)
 SHARED_OBJ = $(SHARED:.c=.o)
@@ -79,7 +79,7 @@ g4-settings-helper: helper.c Makefile
 # the tests, never for installing.
 TEST_ROOT ?= /tmp/g4-settings-test/root
 test-helper: helper.c Makefile
-	$(CC) $(WARN) $(CFLAGS) -DROOT='"$(TEST_ROOT)"' -DFIRST_UID=500 -DG4_SETUP='"$(TEST_ROOT)/bin/g4-setup"' \
+	$(CC) $(WARN) $(CFLAGS) -DROOT='"$(TEST_ROOT)"' -DFIRST_UID=500 -DG4_SETUP='"$(TEST_ROOT)/bin/g4-setup"' -DG4_RAGE128='"$(TEST_ROOT)/bin/g4-rage128"' \
 		-DUSERMOD='"$(TEST_ROOT)/bin/usermod"' -DRC_SERVICE='"$(TEST_ROOT)/bin/rc-service"' \
 		-DRC_UPDATE='"$(TEST_ROOT)/bin/rc-update"' -DLPADMIN='"$(TEST_ROOT)/bin/lpadmin"' \
 		-DCUPSENABLE='"$(TEST_ROOT)/bin/cupsenable"' -DCUPSDISABLE='"$(TEST_ROOT)/bin/cupsdisable"' \

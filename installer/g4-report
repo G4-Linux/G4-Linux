@@ -145,6 +145,10 @@ model_facts() {
 		*) edid_facts "Open Firmware ${f#$DT/}" "$f" ;; esac
 	done
 	[ -r /etc/X11/xorg.conf.d/10-g4-graphics.conf ] && grep -E 'Driver|Option' /etc/X11/xorg.conf.d/10-g4-graphics.conf
+	# The driver X really draws with: a line of its own in X's log starts with its name.
+	printf 'X draws with: %s\n' "$(grep -oE '(RADEON|NOUVEAU|R128|FBDEV|modeset)\([0-9]\): ' /var/log/Xorg.0.log 2>/dev/null | head -n 1 | tr -d ': ')"
+	# (a Rage 128's own driver, if the owner chose it in Displays: how many starts, how many went well, and what came of the last)
+	[ -r /var/lib/g4linux/rage128 ] && printf "the Rage 128's own driver: %s\n" "$(tr '\n' ' ' < /var/lib/g4linux/rage128)"
 	[ -n "$gpu" ] && [ "$(cat "$gpu/vendor")" = 0x1002 ] && radeon_regs "$gpu"
 	geforce_table
 

@@ -83,6 +83,10 @@ void desktop_shown(void);
 GtkWidget *displays_build(void);
 void displays_shown(void);
 void displays_hidden(void);
+/* (Displays, on a Mac with a Rage 128: graphics-chip.c) */
+void graphics_chip_build(GtkWidget *page);
+void graphics_chip_shown(void);
+int graphics_chip_ask(void);
 GtkWidget *sound_build(void);
 void sound_shown(void);
 void sound_hidden(void);

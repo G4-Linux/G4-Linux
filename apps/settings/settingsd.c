@@ -794,6 +794,18 @@ static void login_wallpaper(void)
 		say("can't keep the wallpaper for the login window: %s", e->message);
 }
 
+/* The question after a first start with a Rage 128's own driver, by itself: /run's folder is there only on such a start. */
+#ifndef CHIP_RUN
+#define CHIP_RUN "/run/rage128-trial"
+#endif
+static void ask_about_chip(void)
+{
+	char *argv[] = {"g4-settings", "--graphics-chip", NULL};
+	g_autoptr(GError) e = NULL;
+	if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, &e))
+		say("can't ask about the graphics chip: %s", e->message);
+}
+
 int main(int argc, char **argv)
 {
 	gboolean once = argc > 1 && !strcmp(argv[1], "--once");
@@ -851,6 +863,13 @@ int main(int argc, char **argv)
 		gtk_wd = inotify_add_watch(ino, gtkconf, conf_mask);
 		g_autofree char *snd = g4_system_path("/dev/snd");
 		inotify_add_watch(ino, snd, IN_CREATE | IN_DELETE);
+	}
+	/* A Rage 128's own graphics driver at its first start (g4-rage128): the question whether all is drawn right. */
+	int chip_wd = -1;
+	if (ino >= 0 && !access(CHIP_RUN, F_OK)) {
+		chip_wd = inotify_add_watch(ino, CHIP_RUN, IN_CLOSE_WRITE);
+		if (!access(CHIP_RUN "/ask", F_OK))
+			ask_about_chip();
 	}
 	XSync(dpy, False);
 
@@ -970,6 +989,9 @@ int main(int argc, char **argv)
 							gtk_wd = inotify_add_watch(ino, gtkconf, conf_mask);
 						}
 						look_at = now_ms() + 50;
+					} else if (chip_wd >= 0 && ie->wd == chip_wd) {
+						if (!strcmp(name, "ask"))
+							ask_about_chip();
 					} else if (ie->wd == gtk_wd) {
 						if (!strcmp(name, "settings.ini"))
 							look_at = now_ms() + 50;

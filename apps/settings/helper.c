@@ -22,6 +22,9 @@
  *   keyboard LAYOUT            the login screen's and console's keyboard (g4-setup --keyboard)
  *   auto-update on|off         /etc/g4linux/update.conf's AUTO_UPDATE= (Software Update keeps the
  *                              Mac up to date by itself: /etc/cron.daily/g4-auto-update reads it)
+ *   graphics-chip on|off       a Rage 128's own graphics driver from the next start, or the usual one
+ *                              (g4-rage128 choose), and after its first start
+ *   graphics-chip-answer keep|back   the answer to "Is everything drawn right?" (g4-rage128 answer)
  *   wifi-password NAME         a Wi-Fi network's password as iwd keeps it, to standard output,
  *                              for Passwords' Show (an administrator's password asked each time)
  *   printer-add NAME URI MODEL a printer, through CUPS's lpadmin: MODEL "everywhere" (a driverless
@@ -79,6 +82,9 @@
 #ifndef G4_SETUP
 #define G4_SETUP "/usr/libexec/g4linux/g4-setup"
 #endif
+#ifndef G4_RAGE128
+#define G4_RAGE128 "/usr/bin/g4-rage128"
+#endif
 #ifndef USERMOD
 #define USERMOD "/usr/sbin/usermod"
 #endif
@@ -117,6 +123,7 @@ static __attribute__((noreturn)) void usage(void)
 	      "         autologin on|off | real-name NAME | picture < PNG | picture-remove |\n"
 	      "         login-wallpaper < PNG | login-wallpaper-remove |\n"
 	      "         brightness DEVICE LEVEL | keyboard LAYOUT | auto-update on|off |\n"
+	      "         graphics-chip on|off | graphics-chip-answer keep|back |\n"
 	      "         wifi-password NAME |\n"
 	      "         date-time timezone ZONE | date-time network-time on|off | date-time set-time SECONDS |\n"
 	      "         printer-add NAME URI MODEL | printer-remove NAME |\n"
@@ -881,7 +888,7 @@ int main(int argc, char **argv)
 	/* Each task's arguments, exactly. */
 	struct { const char *op; int args; } ops[] = {
 		{"timezone", 1}, {"network-time", 1}, {"set-time", 1}, {"autologin", 1}, {"real-name", 1},
-		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1},
+		{"picture", 0}, {"picture-remove", 0}, {"brightness", 2}, {"keyboard", 1}, {"auto-update", 1}, {"graphics-chip", 1}, {"graphics-chip-answer", 1},
 		{"login-wallpaper", 0}, {"login-wallpaper-remove", 0}, {"wifi-password", 1}, {"date-time", 2},
 		{"printer-add", 3}, {"printer-remove", 1}, {"printer-pause", 1}, {"printer-resume", 1}, {"paper-size", 1},
 	};
@@ -893,8 +900,14 @@ int main(int argc, char **argv)
 		usage();
 	const char *a = argc > 2 ? argv[2] : "";
 	bool on = !strcmp(a, "on");
-	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update")) && !on && strcmp(a, "off"))
+	if ((!strcmp(op, "network-time") || !strcmp(op, "autologin") || !strcmp(op, "auto-update") || !strcmp(op, "graphics-chip")) && !on && strcmp(a, "off"))
 		usage();
+	if (!strcmp(op, "graphics-chip") || !strcmp(op, "graphics-chip-answer")) {
+		bool choose = !op[13];
+		if (!choose && strcmp(a, "keep") && strcmp(a, "back"))
+			usage();
+		return run((const char *const[]){G4_RAGE128, choose ? "choose" : "answer", a, NULL}) ? 1 : 0;
+	}
 	if (!strcmp(op, "date-time")) {
 		/* The same three tasks, each argument checked exactly as when asked for on its own. */
 		const char *b = argv[3];

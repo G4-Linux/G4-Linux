@@ -33,6 +33,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/Xrender.h>
+#include <X11/extensions/sync.h>
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/Xvlib.h>
 #include <errno.h>
@@ -664,6 +665,39 @@ static int film(int s)
 	return 0;
 }
 
+/* How many colours are on the screen, as far as nine of its lines show (a black one has a single one), and for how many
+ * seconds nothing was typed, moved or clicked. */
+static int seen(void)
+{
+	unsigned long had[64]; int n = 0;
+	W = DisplayWidth(d, DefaultScreen(d)), H = DisplayHeight(d, DefaultScreen(d));
+	for (int l = 0; l < 9; l++) {
+		XImage *im = XGetImage(d, root, 0, l ? H * l / 9 : 10, W, 1, AllPlanes, ZPixmap);      /* (the first: the menu bar) */
+		if (!im)
+			return 2;
+		for (int x = 0; x < W && n < 64; x++) {
+			unsigned long c = XGetPixel(im, x, 0) & all; int i = 0;
+			while (i < n && had[i] != c)
+				i++;
+			if (i == n)
+				had[n++] = c;
+		}
+		XDestroyImage(im);
+	}
+	int ev, err, major, minor, nc = 0; XSyncValue v; long idle = -1;
+	if (XSyncQueryExtension(d, &ev, &err) && XSyncInitialize(d, &major, &minor)) {
+		XSyncSystemCounter *c = XSyncListSystemCounters(d, &nc);
+		for (int i = 0; i < nc; i++)
+			if (!strcmp(c[i].name, "IDLETIME") && XSyncQueryCounter(d, c[i].counter, &v))
+				idle = (long)(((double)XSyncValueHigh32(v) * 4294967296. + XSyncValueLow32(v)) / 1000);
+		XSyncFreeSystemCounterList(c);
+	}
+	if (idle < 0)
+		return 2;
+	printf("%d %ld\n", n, idle);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *what = argc > 1 ? argv[1] : "";
@@ -708,6 +742,8 @@ int main(int argc, char **argv)
 		XSync(d, False);
 		return 0;
 	}
-	fprintf(stderr, "chip check | bench [SECONDS [WORDS]] | text [SEED] | show SECONDS | film SECONDS | pointer X Y | alive | vram | clock\n");
+	if (!strcmp(what, "seen"))
+		return seen();
+	fprintf(stderr, "chip check | bench [SECONDS [WORDS]] | text [SEED] | show SECONDS | film SECONDS | pointer X Y | alive | seen | vram | clock\n");
 	return 2;
 }
