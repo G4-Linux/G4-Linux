@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<!-- The page of webkit-positioned-boxes.py. It asks nothing from outside, and says what it found to /say. -->
+<html lang="en"><head><meta charset="utf-8"><title>Positioned boxes</title><style>
+body { margin: 8px; font: 13px/1.3 "DejaVu Sans", sans-serif; background: #fff } .root { position: relative; width: 250px; border: 1px solid #888; margin-bottom: 6px }
+.x { position: absolute; background: #cfe3ffcc; border: 1px solid #36c; font-weight: normal } .root p { margin: 5px 0; background: #f3f3e6 } .root div { background: #0000000a } td { border: 1px solid #aaa }
+.wrapper { position: relative } .hidden-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap }
+</style></head><body><script>
+// Boxes with position:absolute or fixed that don't say how high up they are, and what may move them: after each change the page is measured, then laid out anew from nothing and measured again.
+'use strict';
+const BOXES = {   // (none states top and bottom)
+	plain: '', left: 'left:7px', right: 'right:5px', across: 'left:3px;right:4px', part: 'width:50%', partleft: 'left:10%', up: 'margin:-6px 0 0 9px', middle: 'left:0;right:0;width:40px;margin:0 auto', narrow: 'max-width:60px',
+	tall: 'height:50%', limits: 'min-height:20%;max-height:40%;overflow:hidden', padded: 'padding:5%;box-sizing:border-box;width:80px', rtl: 'direction:rtl', down: 'writing-mode:vertical-rl', downlr: 'writing-mode:vertical-lr;direction:rtl',
+	big: 'zoom:1.5', self: 'justify-self:end;align-self:center', table: 'display:table;border-spacing:2px', flex: 'display:flex;gap:3px', grid: 'display:grid;justify-items:end', turned: 'transform:rotate(3deg)', fixed: 'position:fixed', fixedleft: 'position:fixed;left:11px',
+	stated: 'top:9px', scrolls: 'overflow:auto;width:50px;height:30px',
+};
+const box = '<b class=x>box <i>of</i> some <u class=y>words</u></b>', say = n => 'several words of a text that goes on '.repeat(n);
+const q = (r, s) => r.querySelector(s), css = (r, s, t) => { q(r, s).style.cssText += ';' + t; };
+// name: [what's in the container, the changes, one after the other, the container's own style]
+const CASES = {
+	'text above grows': [`<p class=a>${say(1)}</p><div>${box}</div>`, [r => q(r, '.a').append(say(3)), r => q(r, '.a').textContent = 'a']],
+	'text in front of it, same line': [`<p><span class=a>few</span> ${box} and more</p>`, [r => q(r, '.a').append(say(1)), r => q(r, '.a').append(say(4)), r => q(r, '.a').textContent = '']],
+	'letters typed in front of it': [`<p class=a>word ${box}</p>`, [r => q(r, '.a').firstChild.insertData(0, 'abc '), r => q(r, '.a').firstChild.insertData(2, say(2)), r => q(r, '.a').firstChild.deleteData(0, 30)]],
+	'a line break in nested spans': [`<p>one <span>two <em class=a>three </em></span>${box}</p>`, [r => q(r, '.a').append(document.createElement('br'), 'x'), r => q(r, 'br').remove()]],
+	'a float beside it': [`<div class=f style="float:left;width:30px;height:40px"></div><p>text ${box} text</p>`, [r => css(r, '.f', 'width:90px'), r => css(r, '.f', 'height:5px'), r => css(r, '.f', 'float:right'), r => q(r, '.f').remove()]],
+	'clear': [`<div class=f style="float:left;width:30px;height:40px"></div><div class=c>${box}</div>`, [r => css(r, '.c', 'clear:both'), r => css(r, '.f', 'height:80px')]],
+	'a scrolling box between': [`<div class=s style="overflow:auto;height:50px"><p class=a>${say(2)}</p><div>${box}</div></div>`, [r => q(r, '.s').scrollTop = 15, r => q(r, '.a').append(say(2)), r => q(r, '.s').scrollTop = 40, r => css(r, '.s', 'height:120px')]],
+	'the container scrolls': [`<p class=a>${say(1)}</p><div>${box}</div>`, [r => q(r, '.a').append(say(8)), r => r.scrollTop = 30, r => q(r, '.a').textContent = 'a'], 'overflow:auto;height:90px'],
+	'container from top to bottom': [`<p class=a>${say(1)}</p><div>${box}</div>`, [r => q(r, '.a').append(say(2)), r => css(r, 'div', 'margin:4px 8px')], 'writing-mode:vertical-rl;height:160px'],
+	'container from top to bottom, left to right': [`<p class=a>${say(1)}</p><div>${box}</div>`, [r => q(r, '.a').append(say(2)), r => css(r, 'div', 'direction:rtl')], 'writing-mode:vertical-lr;height:160px'],
+	'a part from top to bottom': [`<p class=a>words</p><div class=v style="writing-mode:vertical-rl;height:90px"><span class=b>few</span>${box}</div>`, [r => q(r, '.a').append(say(3)), r => q(r, '.b').append(say(2)), r => css(r, '.v', 'writing-mode:vertical-lr'), r => css(r, '.v', 'height:120px')]],
+	'another writing direction': [`<p class=a>words</p><div class=v><span class=b>few</span>${box}</div>`, [r => css(r, '.v', 'writing-mode:vertical-rl;height:80px'), r => css(r, '.v', 'writing-mode:horizontal-tb'), r => r.style.writingMode = 'vertical-lr']],
+	'columns around it': [`<div class=m style="columns:2;column-gap:10px"><p class=a>${say(3)}</p><div>${box}</div><p>${say(1)}</p></div>`, [r => q(r, '.a').append(say(3)), r => css(r, '.m', 'columns:3'), r => css(r, '.m', 'columns:auto'), r => css(r, '.m', 'columns:2')]],
+	'the container has columns': [`<p class=a>${say(3)}</p><div>${box}</div><p>${say(1)}</p>`, [r => q(r, '.a').append(say(3)), r => r.style.columns = '3', r => r.style.columns = 'auto'], 'columns:2'],
+	'the container is in columns': [`<p class=a>${say(3)}</p><div class=c style="position:relative"><p class=b>${say(1)}</p><div>${box}</div></div>`, [r => q(r, '.a').append(say(3)), r => q(r, '.b').append(say(2))], 'columns:2;position:static'],
+	'a sticky part': [`<div class=s style="position:sticky;top:0"><p class=a>${say(1)}</p><div>${box}</div></div><p>${say(12)}</p>`, [r => r.scrollTop = 40, r => q(r, '.a').append(say(1)), r => r.scrollTop = 0], 'overflow:auto;height:100px'],
+	'fixed inside moved': [`<div class=h style="position:absolute;top:10px;left:20px"><p class=a>w</p><div>${box}</div></div>`, [r => css(r, '.h', 'top:33px'), r => css(r, '.h', 'left:3px'), r => q(r, '.a').append(' ', say(1)), r => css(r, '.h', 'top:auto')], 'height:120px'],
+	'a transform comes and goes': [`<p class=a>${say(1)}</p><div class=t>text<div>${box}</div></div>`, [r => css(r, '.t', 'transform:translate(5px,3px)'), r => q(r, '.a').append(say(2)), r => css(r, '.t', 'transform:scale(.8)'), r => css(r, '.t', 'transform:none'), r => css(r, '.t', 'will-change:transform'), r => css(r, '.t', 'will-change:auto')]],
+	'a layer between': [`<p class=a>${say(1)}</p><div class=t style="opacity:.6"><p class=b>text</p><div>${box}</div></div>`, [r => q(r, '.a').append(say(2)), r => { css(r, '.a', 'margin-bottom:0'); css(r, '.b', 'margin-top:20px'); }, r => css(r, '.t', 'margin:7px;opacity:1'), r => css(r, '.t', 'opacity:.4')]],
+	'other zoom': [`<p class=a>${say(1)}</p><div>${box}</div>`, [r => r.style.zoom = '1.3', r => css(r, 'div', 'zoom:.8'), r => q(r, '.a').append(say(1)), r => r.style.zoom = '1']],
+	'right to left': [`<p class=a>few <em>${box}</em> more</p>`, [r => css(r, '.a', 'direction:rtl'), r => q(r, '.a').prepend(say(2)), r => css(r, '.a', 'direction:ltr'), r => r.style.direction = 'rtl', r => q(r, '.a').prepend(say(1)), r => r.style.width = '190px']],
+	'stated, and not': [`<p class=a>${say(1)}</p><div>${box}</div>`, [r => css(r, '.x', 'top:4px'), r => q(r, '.a').append(say(2)), r => css(r, '.x', 'top:auto'), r => css(r, '.x', 'bottom:2px'), r => q(r, '.a').append(say(1)), r => css(r, '.x', 'bottom:auto')]],
+	'margins and borders': [`<p class=a>words</p><div class=c>${box}</div>`, [r => css(r, '.c', 'margin-top:25px'), r => css(r, '.c', 'margin-left:31px'), r => css(r, '.c', 'padding:6px'), r => css(r, '.c', 'border:3px solid'), r => r.style.borderWidth = '9px 2px 1px 7px', r => r.style.padding = '12px']],
+	'margins that collapse': [`<div class=o><div class=c>${box}</div></div><p>after</p>`, [r => css(r, '.c', 'margin-top:25px'), r => css(r, '.o', 'overflow:hidden'), r => css(r, '.o', 'margin-top:40px;overflow:visible')]],
+	'siblings come and go': [`<div class=o><p class=a>one</p><div class=c>${box}</div></div>`, [r => q(r, '.o').prepend(q(r, '.a').cloneNode(true)), r => css(r, '.a', 'display:none'), r => q(r, '.a').remove(), r => css(r, '.a', 'position:absolute')]],
+	'other width': [`<p class=a>${say(2)}</p><div>${box}</div>`, [r => r.style.width = '140px', r => r.style.width = '333px', r => r.style.width = 'fit-content']],
+	'other height': [`<div class=c style="height:20px">${box}</div>`, [r => css(r, '.c', 'height:70px'), r => r.style.height = '222px', r => r.style.height = 'auto'], 'height:150px'],
+	'a cell': [`<table><tr><td class=a>one<td class=c style="vertical-align:middle">two ${box}<tr><td>three<td><div class=d>${box}</div></table>`, [r => q(r, '.a').append(say(2)), r => css(r, '.c', 'vertical-align:bottom'), r => css(r, 'table', 'width:100%'), r => css(r, 'tr', 'position:relative'), r => q(r, '.a').append(say(2))]],
+	'in the middle of a flexbox': [`<p class=a>w</p><div class=c style="display:flex;justify-content:center;align-items:center;height:60px"><em>one</em>${box}</div>`, [r => q(r, '.a').append(say(3)), r => css(r, '.c', 'height:90px'), r => css(r, '.c', 'flex-direction:column'), r => css(r, '.c', 'justify-content:flex-end'), r => q(r, '.y').append(' more'), r => css(r, '.c', 'direction:rtl')]],
+	'in a flexbox\'s item': [`<div class=c style="display:flex"><p class=a>one</p><div class=d>two ${box}</div></div>`, [r => q(r, '.a').append(say(1)), r => css(r, '.c', 'flex-direction:row-reverse'), r => css(r, '.d', 'align-self:flex-end'), r => css(r, '.c', 'flex-direction:column'), r => css(r, '.d', 'order:-1')]],
+	'in a grid': [`<div class=c style="display:grid;grid:auto auto/1fr 2fr;gap:4px"><p class=a>one</p><div>two</div><div class=d>three</div>${box}</div>`, [r => q(r, '.a').append(say(2)), r => css(r, '.c', 'grid:auto/auto'), r => css(r, '.x', 'grid-area:2/2'), r => css(r, '.c', 'justify-items:end')]],
+	'in a grid\'s item, in the container': [`<p class=a>one</p><div class=d>two ${box}</div>`, [r => q(r, '.a').append(say(2)), r => r.style.gridTemplateColumns = '1fr 3fr', r => css(r, '.d', 'align-self:end'), r => css(r, '.d', 'grid-area:1/1')], 'display:grid;grid-template-columns:1fr 1fr'],
+	'an inline container': [`<p class=c><span class=a>words</span> <span class=r style="position:relative;padding:2px">few <em class=b>words</em> ${box}</span> end</p>`, [r => q(r, '.a').append(say(2)), r => q(r, '.b').append(say(2)), r => css(r, '.r', 'padding:9px;border:2px solid'), r => q(r, '.b').textContent = 'w', r => css(r, '.c', 'direction:rtl')]],
+	'an inline container with a block': [`<p class=a>w</p><span class=r style="position:relative">few <div class=b>block ${box}</div> more</span>`, [r => q(r, '.a').append(say(2)), r => q(r, '.b').prepend(say(2)), r => css(r, '.b', 'display:inline')]],
+	'one in another': [`<p class=a>w</p><div><b class=x style="padding:4px"><span class=b>w</span> ${box}</b></div>`, [r => q(r, '.a').append(say(2)), r => q(r, '.b').append(' ', 'long words '.repeat(3)), r => css(r, '.x', 'position:static'), r => q(r, '.a').textContent = '-', r => css(r, '.x', 'position:absolute')]],
+	'fixed in others that move': [`<p class=a>w</p><div>text <span class=b>w</span> <b class=x style="position:absolute;top:auto">one <span class=c>w</span> <b class=x>two ${box}</b></b> more</div>`, [r => q(r, '.b').append(' ', say(1)), r => q(r, '.a').append(say(2)), r => q(r, '.c').append(' few'), r => css(r, 'div', 'margin-left:20px'), r => q(r, '.b').textContent = '']],
+	'a layer comes over it': [`<p class=a>${say(1)}</p><div class=o><div class=t><p class=b>text</p>words ${box}</div></div>`, [r => css(r, '.t', 'opacity:.4'), r => css(r, '.o', 'opacity:.7'), r => css(r, '.t', 'opacity:1'), r => css(r, '.t', 'filter:grayscale(1)'), r => css(r, '.o', 'opacity:1;mix-blend-mode:multiply'), r => css(r, '.t', 'filter:none;overflow:hidden'), r => css(r, '.o', 'mix-blend-mode:normal;clip-path:inset(5px)')]],
+	'stated above, not at the side': [`<p class=a>${say(1)}</p><div class=d>few <span class=b>words</span> ${box}</div>`, [r => { for (const x of r.querySelectorAll('.x')) x.style.cssText += ';top:20px;margin:-3px 0 0 -2px'; }, r => q(r, '.b').append(say(1)), r => css(r, '.d', 'margin-left:15px'), r => css(r, '.d', 'opacity:.5'), r => q(r, '.b').textContent = 'w']],
+	'its own words': [`<p class=a>w</p><div>${box}</div>`, [r => q(r, '.y').append(' and more of them'), r => { q(r, '.a').append(say(2)); q(r, '.y').textContent = 'w'; }, r => css(r, '.x', 'font-size:22px'), r => css(r, '.x', 'display:none'), r => { q(r, '.a').append(say(1)); css(r, '.x', 'display:block'); }]],
+	'text settings': [`<p class=a>few words ${box} and more</p>`, [r => css(r, '.a', 'text-align:center'), r => css(r, '.a', 'line-height:33px'), r => css(r, '.a', 'text-indent:20px'), r => css(r, '.a', 'font-size:20px'), r => css(r, '.a', 'letter-spacing:3px'), r => css(r, '.a', 'text-align:right'), r => css(r, '.a', 'align-content:center;height:90px')]],
+	'a list': [`<ol><li class=a>one<li>two <div>${box}</div></ol>`, [r => q(r, '.a').append(say(2)), r => css(r, 'ol', 'list-style-position:inside'), r => css(r, 'ol', 'padding-left:60px')]],
+	'a button and a frame of fields': [`<fieldset><legend class=a>of</legend><button class=c><span>B ${box}</span></button> <span class=d>${box}</span></fieldset>`, [r => q(r, '.a').append(say(1)), r => css(r, '.c', 'padding:12px;position:relative'), r => css(r, 'fieldset', 'padding:20px')]],
+	'opened, folded, left out': [`<details class=c><summary>s</summary><p>${say(1)}</p><div>${box}</div></details><div class=d>${box}</div>`, [r => q(r, '.c').open = true, r => css(r, '.d', 'content-visibility:hidden'), r => css(r, '.d', 'content-visibility:visible'), r => q(r, '.c').open = false]],
+	'some lines only': [`<div class=c style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden"><span class=a>${say(3)}</span>${box}</div><div>${box}</div>`, [r => q(r, '.a').textContent = 'few', r => css(r, '.c', '-webkit-line-clamp:1'), r => q(r, '.a').append(say(3))]],
+	'fixed in one in another': [`<div class=d><p class=b>few</p><div class=p style="position:absolute"><p>one</p><div class=m style="position:absolute"><p>two</p>${box}</div></div></div>`, [r => q(r, '.b').append(say(2)), r => q(r, '.b').append(say(3)), r => q(r, '.b').textContent = 'a'], 'position:static'],
+	'other container': [`<p class=a>w</p><div class=c><p class=b>w</p><div>${box}</div></div>`, [r => css(r, '.c', 'position:relative'), r => q(r, '.b').append(say(2)), r => css(r, '.c', 'position:static'), r => q(r, '.a').append(say(2)), r => { css(r, '.c', 'position:relative;top:5px'); css(r, '.b', 'margin:0'); }]],
+};
+const num = v => String(Math.round(v * 64) / 64);
+function measured(root) {
+	const o = root.getBoundingClientRect(), t = [];
+	for (const e of [root, ...root.querySelectorAll('*')]) { const r = e.getBoundingClientRect(), n = e.className || e.tagName.toLowerCase(); t.push(n + ' ' + [r.x - o.x, r.y - o.y, r.width, r.height].map(num) + (e === root || e.className === 's' || e.className === 'x' ? ' of ' + e.scrollWidth + 'x' + e.scrollHeight : '')); }
+	return t;
+}
+function anew(root) { const kept = [root, ...root.querySelectorAll('*')].map(e => [e, e.scrollLeft, e.scrollTop]); root.style.display = 'none'; root.offsetHeight; root.style.display = ''; if (root.dataset.d) root.style.display = root.dataset.d; root.offsetHeight; for (const [e, x, y] of kept) { if (x) e.scrollLeft = x; if (y) e.scrollTop = y; } }
+function made(host, name, style) {
+	const [html, , own] = CASES[name], r = document.createElement('div'); r.className = 'root'; r.style.cssText = own || ''; r.dataset.d = r.style.display; r.innerHTML = html; for (const e of r.querySelectorAll('.x')) e.style.cssText += ';' + style; host.append(r); r.offsetHeight; return r;
+}
+
+
+const say_ = (k, v) => fetch('/say', { method: 'POST', body: JSON.stringify([k, v]) }), first = (a, b) => a.map((l, i) => l === b[i] ? '' : l + ' for ' + b[i]).find(Boolean);
+function places() { const bad = []; let all = 0;
+	for (const name of Object.keys(CASES)) for (const [kind, style] of Object.entries(BOXES)) { const root = made(document.body, name, style); CASES[name][1].forEach((change, k) => { change(root); const was = measured(root); anew(root); const now = measured(root); all++; if (was.join() !== now.join()) bad.push([name, kind, k + 1, first(was, now)]); }); root.remove(); }
+	return [all, bad]; }
+// Letters into a line of a page, and the page laid out after each: with no hidden labels, with many, and with many that say where they belong
+function letters(boxes, more) { const w = document.createElement('div'); w.className = 'wrapper'; w.innerHTML = '<p class=text>text</p>' + `<p><span>a <b class=hidden-label style="${more}">what a screen reader says</b></span></p>`.repeat(boxes); document.body.append(w); const t = w.querySelector('.text').firstChild; w.offsetHeight; const times = [];
+	for (let r = 0; r < 5; r++) { const at = performance.now(); for (let i = 0; i < 40; i++) { t.appendData(i % 9 ? 'a' : ' '); w.offsetWidth; t.parentNode.offsetTop; } times.push(performance.now() - at); t.data = 'text'; w.offsetHeight; }
+	w.remove(); return Math.min(...times) / 40; }
+addEventListener('load', () => setTimeout(async () => { try { await say_('places', places()); letters(20, ''); await say_('letters', [letters(0, ''), letters(400, ''), letters(400, 'top:0;left:0')]); } catch (e) { await say_('error', String(e)); } }, 1000));
+</script></body></html>

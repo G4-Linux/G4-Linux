@@ -1,0 +1,202 @@
+Letters, clicks and drags reach the page in the order in which they were done (G4 Linux).
+WebKit's window keeps keys and mouse events in two lines, and sends the next one of each when the page has answered the one before. On a page that's
+behind with its work, a click so overtook the letters that waited, and they were written where it had put the cursor. The other way round, letters
+overtook the second press of a double click, or the end of a drag that marks a word, and were written before the word was marked.
+Now a button pressed or released waits until the keys typed before it are on their way, a key until the presses and releases before it are, and
+what comes after either waits behind it, in a line of their own (heldInputEvents). The two old lines work as before, so all that relies on "the
+first one is on its way" stays true. Moves and the wheel wait for no key; only behind a press that waits do moves wait too.
+Nothing waits for ever: what's held stands behind an event that the page has yet to answer, and each answer lets go what may go. If the page's
+process ends, the held events go with the two lines; a composition that's cancelled takes its held keys with it, and a drag or a menu that
+begins takes the held mouse events, as it takes the queued ones.
+No switch. Test: scripts/tests/browser-click-order.py. WebKitGTK 2.54.5 and WebKit's main branch (28 December 2026) still have the fault.
+
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -3835,6 +3835,48 @@ void WebPageProxy::discardQueuedMouseEvents()
+ {
+     while (internals().mouseEventQueue.size() > 1)
+         internals().mouseEventQueue.removeLast();
++    if (!internals().mouseEventQueue.isEmpty()) {
++        internals().heldInputEvents.removeAllMatching([](const auto& event) {
++            return std::holds_alternative<NativeWebMouseEvent>(event);
++        });
++    }
++}
++
++// A page gets one key and one mouse event at a time, and the next one of each when it has answered. On a page that's behind with its work, a click so overtook the letters that waited, and they
++// were written where it had put the cursor; and letters overtook the second press of a double click, or the end of a drag. So a button pressed or released waits until the keys typed before it
++// are on their way, a key until the presses and releases before it are, and what comes after either waits behind it. Moves and the wheel wait for no key, but no move overtakes a press.
++static bool isMouseButtonEvent(const NativeWebMouseEvent& event)
++{
++    return event.type() == WebEventType::MouseDown || event.type() == WebEventType::MouseUp;
++}
++
++bool WebPageProxy::Internals::hasUnsentMouseButtonEvent() const
++{
++    bool isOnItsWay = true;
++    for (auto& event : mouseEventQueue) {
++        if (!std::exchange(isOnItsWay, false) && isMouseButtonEvent(event))
++            return true;
++    }
++    return false;
++}
++
++// Called whenever the page has answered. What stays in here waits for an event behind another one that's on its way, so there's always an answer to come.
++void WebPageProxy::releaseHeldInputEvents()
++{
++    auto& held = internals().heldInputEvents;
++    while (!held.isEmpty()) {
++        if (std::holds_alternative<NativeWebKeyboardEvent>(held.first())) {
++            if (internals().hasUnsentMouseButtonEvent())
++                return;
++            auto event = held.takeFirst();
++            enqueueKeyEvent(std::get<NativeWebKeyboardEvent>(event));
++        } else {
++            if (isMouseButtonEvent(std::get<NativeWebMouseEvent>(held.first())) && internals().hasUnsentKeyEvent())
++                return;
++            auto event = held.takeFirst();
++            enqueueMouseEvent(std::get<NativeWebMouseEvent>(event));
++        }
++    }
+ }
+ 
+ #if ENABLE(DRAG_SUPPORT)
+@@ -4103,6 +4145,16 @@ void WebPageProxy::handleMouseEvent(const NativeWebMouseEvent& event)
+     if (!m_mainFrame)
+         return;
+ 
++    if (isMouseButtonEvent(event) ? !internals().heldInputEvents.isEmpty() || internals().hasUnsentKeyEvent() : internals().hasHeldMouseEvent()) {
++        internals().heldInputEvents.append(event);
++        return;
++    }
++
++    enqueueMouseEvent(event);
++}
++
++void WebPageProxy::enqueueMouseEvent(const NativeWebMouseEvent& event)
++{
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+     WTFBeginSignpost(event.signpostIdentifier(), HandleMouseEvent, "id: %" PRIuPTR ", type: %s", event.signpostIdentifier(), toString(event.type()).characters());
+ #endif
+@@ -4544,15 +4596,23 @@ bool WebPageProxy::handleKeyboardEvent(const NativeWebKeyboardEvent& event)
+ 
+     LOG_WITH_STREAM(KeyHandling, stream << "WebPageProxy::handleKeyboardEvent: " << event.type());
+ 
++    if (!internals().heldInputEvents.isEmpty() || internals().hasUnsentMouseButtonEvent())
++        internals().heldInputEvents.append(event);
++    else
++        enqueueKeyEvent(event);
++
++    return true;
++}
++
++void WebPageProxy::enqueueKeyEvent(const NativeWebKeyboardEvent& event)
++{
+     internals().keyEventQueue.append(event);
+ 
+     // Otherwise, sent from DidReceiveEvent message handler.
+     if (internals().keyEventQueue.size() == 1) {
+-        LOG(KeyHandling, " UI process: sent keyEvent from handleKeyboardEvent");
++        LOG(KeyHandling, " UI process: sent keyEvent from enqueueKeyEvent");
+         sendKeyEvent(event);
+     }
+-
+-    return true;
+ }
+ 
+ const WebPreferencesStore& WebPageProxy::preferencesStore() const
+@@ -10788,12 +10848,12 @@ void WebPageProxy::flushDeferredIntersectionObservations()
+ 
+ bool WebPageProxy::isProcessingKeyboardEvents() const
+ {
+-    return !internals().keyEventQueue.isEmpty();
++    return !internals().keyEventQueue.isEmpty() || !internals().heldInputEvents.isEmpty();
+ }
+ 
+ bool WebPageProxy::isProcessingMouseEvents() const
+ {
+-    return !internals().mouseEventQueue.isEmpty();
++    return !internals().mouseEventQueue.isEmpty() || internals().hasHeldMouseEvent();
+ }
+ 
+ bool WebPageProxy::isProcessingWheelEvents() const
+@@ -11597,10 +11657,13 @@ void WebPageProxy::mouseEventHandlingCompleted(std::optional<WebEventType> event
+     }
+ #endif
+ 
+-    if (!internals().mouseEventQueue.isEmpty()) {
++    bool hasQueuedMouseEvent = !internals().mouseEventQueue.isEmpty();
++    if (hasQueuedMouseEvent) {
+         LOG(MouseHandling, " UIProcess: handling a queued mouse event from mouseEventHandlingCompleted");
+         processNextQueuedMouseEvent();
+-    } else {
++    }
++    releaseHeldInputEvents();
++    if (!hasQueuedMouseEvent && !isProcessingMouseEvents()) {
+         if (RefPtr automationSession = configuration().processPool().automationSession())
+             automationSession->mouseEventsFlushedForPage(*this);
+         didFinishProcessingAllPendingMouseEvents();
+@@ -11647,6 +11710,7 @@ void WebPageProxy::keyEventHandlingCompleted(std::optional<WebEventType> eventTy
+         LOG(KeyHandling, " UI process: sent keyEvent from keyEventHandlingCompleted");
+         sendKeyEvent(nextEvent);
+     }
++    releaseHeldInputEvents();
+ 
+     // The call to doneWithKeyEvent may close this WebPage.
+     // Protect against this being destroyed.
+@@ -11658,7 +11722,7 @@ void WebPageProxy::keyEventHandlingCompleted(std::optional<WebEventType> eventTy
+         m_uiClient->didNotHandleKeyEvent(this, event);
+ 
+     // Notify the session after -[NSApp sendEvent:] has a crack at turning the event into an action.
+-    if (!canProcessMoreKeyEvents) {
++    if (!canProcessMoreKeyEvents && internals().keyEventQueue.isEmpty()) {
+         if (RefPtr automationSession = configuration().processPool().automationSession())
+             automationSession->keyboardEventsFlushedForPage(*this);
+     }
+@@ -12412,6 +12476,7 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+     internals().mouseEventQueue.clear();
+     internals().coalescedMouseEvents.clear();
+     internals().keyEventQueue.clear();
++    internals().heldInputEvents.clear();
+     if (m_wheelEventCoalescer)
+         m_wheelEventCoalescer->clear();
+ 
+@@ -14409,6 +14474,9 @@ void WebPageProxy::cancelComposition(const String& compositionString)
+         });
+         internals().keyEventQueue.prepend(WTF::move(event));
+     }
++    internals().heldInputEvents.removeAllMatching([](const auto& event) {
++        return std::holds_alternative<NativeWebKeyboardEvent>(event) && std::get<NativeWebKeyboardEvent>(event).handledByInputMethod();
++    });
+     send(Messages::WebPage::CancelComposition(compositionString));
+ }
+ 
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -3229,6 +3229,10 @@ private:
+ 
+     void discardQueuedMouseEvents();
+ 
++    void enqueueMouseEvent(const NativeWebMouseEvent&);
++    void enqueueKeyEvent(const NativeWebKeyboardEvent&);
++    void releaseHeldInputEvents();
++
+     void mouseEventHandlingCompleted(std::optional<WebEventType>, bool handled, std::optional<WebCore::RemoteUserInputEventData>);
+     void keyEventHandlingCompleted(std::optional<WebEventType>, bool handled);
+ #if ENABLE(MAC_GESTURE_EVENTS)
+--- a/Source/WebKit/UIProcess/WebPageProxyInternals.h
++++ b/Source/WebKit/UIProcess/WebPageProxyInternals.h
+@@ -445,6 +445,13 @@ public:
+ 
+     EnhancedSecurityTracking enhancedSecurityTracker;
+ 
++    // Keys and mouse events that wait for one another, in the order in which they came. Whatever is in here came after all that's in keyEventQueue and mouseEventQueue.
++    Deque<Variant<NativeWebKeyboardEvent, NativeWebMouseEvent>> heldInputEvents;
++
++    bool hasUnsentKeyEvent() const { return keyEventQueue.size() > 1; } // (The first one is on its way.)
++    bool hasUnsentMouseButtonEvent() const;
++    bool hasHeldMouseEvent() const { return heldInputEvents.containsIf([](auto& event) { return std::holds_alternative<NativeWebMouseEvent>(event); }); }
++
+     explicit Internals(WebPageProxy&, std::optional<WebCore::SecurityOriginData>);
+ 
+     Ref<WebPageProxy> protectedPage() const;

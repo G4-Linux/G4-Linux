@@ -358,6 +358,20 @@ Tools: overlay/.shchk/jsperf (not published).
 0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
              full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
              (browser/kept.h goes by that after a crash).
+0283         WebKit's own (8 April 2026, bug 311672): a page isn't searched for links to load ahead after each change of its style, unless
+             one of its rules asks for it. The Browser has that feature off since update 16 (new_settings in g4-browser.c); this is for
+             Mail and for programs that use WebKit without that. No switch. scripts/tests/browser-links-ahead.py measures it.
+0284         ours: a positioned box that doesn't say where it belongs (no top and no bottom, or no left and no right) is laid out again
+             only if that would move or resize it, by WebKit's own functions. It was laid out with every layout of the block it
+             belongs to, usually one around the whole page: with 112 of them in a thread of a forum, a letter typed into a reply took
+             354 ms of the page's time on a PowerBook G4, and 166 when their places were stated by hand. Exceptions are in the patch.
+             No switch. scripts/tests/webkit-positioned-boxes.py. WebKit's main branch still does it the old way (27 December 2026).
+             3,150 of WebKit's own layout tests give the same text and the same picture with it and without; 13 of the first 1,188 don't
+             with a version that never lays such a box out.
+0285         ours: on a page that's behind with its work, letters, clicks and drags arrive in the order in which they were done. A click
+             overtook the letters that waited, and they were written at the click's place; letters overtook a double click or the end of
+             a drag. Only in the window's process (WebPageProxy). No switch. scripts/tests/browser-click-order.py. WebKitGTK 2.54.5 and
+             WebKit's main branch (28 December 2026) still have the fault.
 
 Styles, tested
 --------------

@@ -1,0 +1,97 @@
+A page isn't searched for links after each change of its style, unless a rule asks for it (from WebKit).
+From: Basuke Suzuki, 8 April 2026, reviewed by Chris Dumez: WebKit's change 5cf7b15948, "Skip full-page anchor scan for conservative-only
+speculation rules", https://bugs.webkit.org/show_bug.cgi?id=311672.
+A page can name links to be loaded ahead ("speculation rules"). 2.52 went through every element of the page for them each time styles had been
+worked out, in pages without such rules too: in a page of 5,000 elements, some three times the work of a small change.
+As WebKit has it, without the parts for its own tests, and in 2.52's way of writing: speculationRules() gives a Ref there.
+
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -4892,12 +4892,17 @@
+     RefPtr frame = this->frame();
+     ASSERT(frame);
+ 
+-    auto anchors = links();
+-    auto iterator = anchors->createIterator(this);
+-    for (RefPtr element = iterator.next(); element; element = iterator.next()) {
+-        if (RefPtr anchorElement = dynamicDowncast<HTMLAnchorElement>(element.get())) {
+-            if (auto prefetchRule = SpeculationRulesMatcher::hasMatchingRule(*this, *anchorElement))
+-                anchorElement->setShouldBePrefetched(prefetchRule->eagerness, WTF::move(prefetchRule->tags), WTF::move(prefetchRule->referrerPolicy));
++    // Only scan all anchors if there are rules requiring eager matching
++    // (Immediate/Eager/Moderate). Conservative rules are matched lazily
++    // on user interaction in HTMLAnchorElement::defaultEventHandler().
++    if (speculationRules()->hasNonConservativePrefetchRules()) {
++        auto anchors = links();
++        auto iterator = anchors->createIterator(this);
++        for (RefPtr element = iterator.next(); element; element = iterator.next()) {
++            if (RefPtr anchorElement = dynamicDowncast<HTMLAnchorElement>(element.get())) {
++                if (auto prefetchRule = SpeculationRulesMatcher::hasMatchingRule(*this, *anchorElement))
++                    anchorElement->setShouldBePrefetched(prefetchRule->eagerness, WTF::move(prefetchRule->tags), WTF::move(prefetchRule->referrerPolicy));
++            }
+         }
+     }
+     // Prefetch all the URL lists that need to be prefetched immediately
+--- a/Source/WebCore/html/HTMLAnchorElement.cpp
++++ b/Source/WebCore/html/HTMLAnchorElement.cpp
+@@ -165,6 +165,16 @@
+ {
+     if (m_prefetchEagerness == PrefetchEagerness::Conservative && (event.type() == eventNames().keydownEvent || event.type() == eventNames().mousedownEvent || event.type() == eventNames().pointerdownEvent))
+         protectedDocument()->prefetch(href(), m_speculationRulesTags, m_prefetchReferrerPolicy);
++    else if (m_prefetchEagerness == PrefetchEagerness::None
++        && document().settings().speculationRulesPrefetchEnabled()
++        && (event.type() == eventNames().keydownEvent || event.type() == eventNames().mousedownEvent || event.type() == eventNames().pointerdownEvent)) {
++        // Lazy matching for conservative rules: evaluate at interaction time
++        // instead of scanning all links on every style recalculation.
++        if (auto prefetchRule = SpeculationRulesMatcher::hasMatchingRule(protectedDocument(), *this)) {
++            if (prefetchRule->eagerness != SpeculationRules::Eagerness::Immediate)
++                protectedDocument()->prefetch(href(), prefetchRule->tags, prefetchRule->referrerPolicy);
++        }
++    }
+ 
+     if (isLink()) {
+         if (focused() && isEnterKeyKeydownEvent(event) && treatLinkAsLiveForEventType(NonMouseEvent)) {
+@@ -751,6 +761,13 @@
+ {
+     if (!document().settings().speculationRulesPrefetchEnabled())
+         return;
++    // For conservative-only rules, defer matching to interaction time.
++    if (!document().speculationRules()->hasNonConservativePrefetchRules()) {
++        m_prefetchEagerness = PrefetchEagerness::None;
++        m_speculationRulesTags.clear();
++        m_prefetchReferrerPolicy = std::nullopt;
++        return;
++    }
+     if (auto prefetchRule = SpeculationRulesMatcher::hasMatchingRule(protectedDocument(), *this))
+         setShouldBePrefetched(prefetchRule->eagerness, WTF::move(prefetchRule->tags), WTF::move(prefetchRule->referrerPolicy));
+     else {
+--- a/Source/WebCore/loader/SpeculationRules.cpp
++++ b/Source/WebCore/loader/SpeculationRules.cpp
+@@ -384,6 +384,17 @@
+     return true;
+ }
+ 
++bool SpeculationRules::hasNonConservativePrefetchRules() const
++{
++    for (auto [node, rules] : m_prefetchRulesByNode) {
++        for (const auto& rule : rules) {
++            if (rule.eagerness != Eagerness::Conservative)
++                return true;
++        }
++    }
++    return false;
++}
++
+ // https://html.spec.whatwg.org/C#unregister-speculation-rules
+ Vector<URL> SpeculationRules::unregisterSpeculationRules(Node& sourceNode)
+ {
+--- a/Source/WebCore/loader/SpeculationRules.h
++++ b/Source/WebCore/loader/SpeculationRules.h
+@@ -110,6 +110,8 @@
+ 
+     const WeakHashMap<Node, Vector<Rule>, WeakPtrImplWithEventTargetData>& prefetchRules() const { return m_prefetchRulesByNode; }
+ 
++    bool hasNonConservativePrefetchRules() const;
++
+ private:
+     SpeculationRules() = default;
+ 
