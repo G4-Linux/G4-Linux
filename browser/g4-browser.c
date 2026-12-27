@@ -13,9 +13,10 @@
  *   g4-browser [URL...]     open the URLs (or the start page) in tabs
  *
  * Keys (Ctrl, or the Command key): T new tab, W close tab, L address box, D bookmark,
- * R reload, Shift+R Reader, F find, +/-/0 zoom, Tab next tab, Q quit; Alt+Left/Right back
+ * R reload, Shift+R Reader, F find, +/-/0 zoom, Tab next tab, comma settings, Q quit; Alt+Left/Right back
  * and forward; Esc stops loading or closes the find bar.
  */
+#define _GNU_SOURCE   /* (dladdr, for compiler.h) */
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
@@ -70,6 +71,10 @@ static char *START_PAGE;   /* the person's own start page, or ours */
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus);
 static void update_chrome(Browser *b);
 static gboolean on_page_prints(WebKitWebView *v, WebKitPrintOperation *op, Browser *b);
+static char *settings_path(void);
+static gboolean jit_wanted(void);
+static void apply_jit(gboolean on);
+static void settings_show(void);
 
 static WebKitWebView *current_view(Browser *b)
 {
@@ -78,6 +83,8 @@ static WebKitWebView *current_view(Browser *b)
 }
 
 #include "tabsleep.h"
+#include "compiler.h"
+#include "kept.h"
 
 /* ---- Which process a tab has ----
  *
@@ -199,42 +206,6 @@ static char *to_uri(const char *text)
 		return g_strconcat(here ? "http://" : "https://", t, NULL);
 	g_autofree char *q = g_uri_escape_string(t, NULL, TRUE);
 	return g_strconcat(SEARCH, q, NULL);
-}
-
-/* ---- The scripts' bytecode cache (WebKit patch 0025) ---- */
-
-static void remove_tree(const char *path)
-{
-	if (!g_file_test(path, G_FILE_TEST_IS_DIR) || g_file_test(path, G_FILE_TEST_IS_SYMLINK)) {
-		g_unlink(path);
-		return;
-	}
-	GDir *d = g_dir_open(path, 0, NULL);
-	if (d) {
-		const char *name;
-		while ((name = g_dir_read_name(d))) {
-			g_autofree char *child = g_build_filename(path, name, NULL);
-			remove_tree(child);
-		}
-		g_dir_close(d);
-	}
-	g_rmdir(path);
-}
-
-/* Emptied when a page's process crashes, so a damaged file can't crash the same page twice.
- * The folder itself stays: the sandbox binds it. */
-static void empty_script_cache(void)
-{
-	const char *dir = g_getenv("WEBKIT_SCRIPT_CACHE_DIR");
-	GDir *d = dir ? g_dir_open(dir, 0, NULL) : NULL;
-	if (!d)
-		return;
-	const char *name;
-	while ((name = g_dir_read_name(d))) {
-		g_autofree char *child = g_build_filename(dir, name, NULL);
-		remove_tree(child);
-	}
-	g_dir_close(d);
 }
 
 /* ---- History and bookmarks: two small text files beside the browser's other data ---- */
@@ -578,6 +549,27 @@ static gboolean appearance_dark(void)
 	return prefer;
 }
 
+/* In Dark, websites that have a dark version are asked for it. WebKit goes by this setting of GTK's, or by a theme
+ * whose name ends in "-dark"; ours is G4-Appearance-1, light or dark. (g4-settingsd sets the word on the root window
+ * before GTK hears of the change.) Someone who chose another theme keeps theirs as it is.
+ *
+ * The setting is for WebKit alone: GTK would read its whole theme again, a few hundred milliseconds on a G4, and that's
+ * dark already. So GTK's own part of the change is left out. */
+static void follow_appearance(void)
+{
+	GtkSettings *s = gtk_settings_get_default();
+	g_autofree char *theme = NULL;
+	gboolean now = FALSE, dark = appearance_dark();
+	g_object_get(s, "gtk-theme-name", &theme, "gtk-application-prefer-dark-theme", &now, NULL);
+	if (now == dark || !theme || g_ascii_strncasecmp(theme, "G4", 2))
+		return;
+	GObjectClass *k = G_OBJECT_GET_CLASS(s);
+	void (*act)(GObject *, GParamSpec *) = k->notify;
+	k->notify = NULL;
+	g_object_set(s, "gtk-application-prefer-dark-theme", dark, NULL);
+	k->notify = act;
+}
+
 /* -- Whether to offer Reader: a quick look at each page's HTML, away from the window -- */
 
 typedef struct {
@@ -908,7 +900,7 @@ static void update_chrome(Browser *b)
 	gtk_entry_set_progress_fraction(b->address, loading && p < 1.0 ? p : 0.0);
 	const char *title = webkit_web_view_get_title(v);
 	if (!title || !*title)
-		title = "G4 Linux browser";
+		title = "Browser";
 	if (g_strcmp0(title, gtk_window_get_title(GTK_WINDOW(b->window))))
 		gtk_window_set_title(GTK_WINDOW(b->window), title);
 	gtk_widget_set_visible(b->watch, video_page(uri));
@@ -949,8 +941,10 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, Browser *b)
 		g_object_set_data_full(G_OBJECT(v), "wanted", g_strdup(uri), g_free);
 	if (ev != WEBKIT_LOAD_FINISHED)
 		apply_site(v, uri, ev != WEBKIT_LOAD_COMMITTED);
-	if (ev == WEBKIT_LOAD_STARTED)
+	if (ev == WEBKIT_LOAD_STARTED) {
 		g_object_set_data(G_OBJECT(v), "readable", NULL);
+		rest_of(v)->begun = g_get_monotonic_time() / G_USEC_PER_SEC;
+	}
 	if (ev == WEBKIT_LOAD_COMMITTED)
 		written_in(v, FALSE);
 	WebKitWebResource *page = ev == WEBKIT_LOAD_COMMITTED || ev == WEBKIT_LOAD_FINISHED ?
@@ -1086,6 +1080,46 @@ static gboolean on_load_failed(WebKitWebView *v, WebKitLoadEvent ev, char *uri, 
 	return TRUE;
 }
 
+/* What the person is told of it, once by a notice and after that in the settings. */
+#define CRASH_WORDS "A page stopped working and was opened again"
+static const char *compiler_told(gboolean stays_off)
+{
+	return stays_off ? "It's the second time in a week, so JavaScript is no longer turned into fast code until the next update of the Browser's engine." :
+	                   "In case turning JavaScript into fast code was the reason, that's off until you open the Browser again.";
+}
+
+/* A page's process crashed. With JavaScript's compiler on it may have been that: then the page is opened once more, without
+ * it (compiler.h), and TRUE is the answer. */
+static gboolean without_compiler(WebKitWebView *v, const char *uri)
+{
+	Rest *r = rest_of(v);
+	gint64 now = g_get_monotonic_time() / G_USEC_PER_SEC;
+	g_autofree char *path = settings_path();
+	if (r->plain) {
+		if (now - r->plain < 120 && compiler.rests) {   /* the same page again, without it: so that wasn't it */
+			compiler_cleared(path);
+			apply_jit(jit_wanted());
+			settings_show();
+		}
+		r->plain = 0;
+		return FALSE;
+	}
+	if (compiler.rests ? r->begun > compiler.crashed : !compiler.on)   /* (while it rests: only a page from before that can have had it) */
+		return FALSE;
+	gboolean off = compiler_crashed(path, g_get_real_time() / G_USEC_PER_SEC, now) == COMPILER_STAYS_OFF;
+	apply_jit(jit_wanted());
+	settings_show();
+	r->plain = now;
+	static gint64 told;
+	if (now - told > COMPILER_SAME) {
+		const char *argv[] = {"notify-send", "-i", "dialog-information", CRASH_WORDS, compiler_told(off), NULL};
+		g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+	}
+	told = now;
+	webkit_web_view_load_uri(v, uri);
+	return TRUE;
+}
+
 /* The page's own process died: say so, rather than leave a blank window. */
 static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, Browser *b)
 {
@@ -1096,9 +1130,11 @@ static void on_crashed(WebKitWebView *v, WebKitWebProcessTerminationReason why, 
 	/* (standstill.h ends the largest page when it's needed, or the kernel does, and WebKit calls that a crash) */
 	gboolean memory = standstill_ended() | g4_pages_out_of_memory() || why == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT;
 	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory)
-		empty_script_cache();
+		kept_crashed(g_getenv("WEBKIT_SCRIPT_CACHE_DIR"), rest_of(v)->begun, g_get_monotonic_time() / G_USEC_PER_SEC);
 	const char *now = webkit_web_view_get_uri(v), *wanted = g_object_get_data(G_OBJECT(v), "wanted");
 	g_autofree char *uri = g_strdup(now && *now ? now : wanted ? wanted : START_PAGE);
+	if (why == WEBKIT_WEB_PROCESS_CRASHED && !memory && without_compiler(v, uri))
+		return;
 	notice(v, uri, "This page stopped working", "#e4e6ea", "This page stopped working",
 	       memory ?
 	       "It needed more memory than this computer could spare." :
@@ -1393,10 +1429,11 @@ static void on_javascript(GtkCheckMenuItem *item, Browser *b)
 }
 
 /* ---- The fast JavaScript engine (JIT) ----
- * WebKit turns busy scripts' regular expressions into PowerPC code. Switched off, pages opened from
- * then on run every script in the interpreter: slower, but a way round any trouble with the JIT.
- * The choice is kept in settings.ini; /etc/g4linux/browser-no-jit (made from a Help session) turns
- * it off on the whole Mac. */
+ * WebKit turns busy scripts' regular expressions into PowerPC code, and with the compiler (below) the
+ * scripts' own functions too. Switched off, pages opened from then on run every script in the
+ * interpreter: slower, but a way round any trouble with the JIT. The choice is kept in settings.ini;
+ * /etc/g4linux/browser-no-jit (made from a Help session) turns it off on the whole Mac.
+ * The compiler has its own setting, and a way back when a page crashes with it: compiler.h. */
 static char *settings_path(void)
 {
 	return g_build_filename(g_get_user_config_dir(), "g4-browser", "settings.ini", NULL);
@@ -1441,6 +1478,8 @@ static void on_sleep(GtkCheckMenuItem *item, Browser *b)
 
 static void apply_jit(gboolean on)   /* for the web processes started from now on */
 {
+	g_autofree char *path = settings_path();
+	compiler_apply(path, on);
 	if (on) g_unsetenv("JSC_useJIT");
 	else g_setenv("JSC_useJIT", "false", TRUE);
 }
@@ -1451,7 +1490,13 @@ static void on_jit(GtkCheckMenuItem *item, Browser *b)
 	gboolean on = gtk_check_menu_item_get_active(item);
 	setting("engine", "jit", on);
 	apply_jit(on);
+	settings_show();
 }
+
+#define JIT_WORDS "Fast JavaScript engine (JIT)"
+#include "settings.h"
+
+static void on_settings(GtkMenuItem *i, Browser *b) { (void)i; open_settings(b); }
 
 /* The blocker off (or on again) for the site in front: every tab of it, and this page again. */
 static void on_blocking(GtkMenuItem *i, Browser *b)
@@ -1635,7 +1680,7 @@ static GtkWidget *build_menu(Browser *b)
 	g_signal_connect(js, "toggled", G_CALLBACK(on_javascript), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), js);
 	b->js_item = GTK_CHECK_MENU_ITEM(js);
-	GtkWidget *jit = gtk_check_menu_item_new_with_label("Fast JavaScript engine (JIT)");
+	GtkWidget *jit = gtk_check_menu_item_new_with_label(JIT_WORDS);
 	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(jit), jit_wanted());
 	gtk_widget_set_tooltip_text(jit, jit_forced_off ? "Turned off for this Mac (/etc/g4linux/browser-no-jit)" :
 		"Off: pages opened from now on run their scripts without it. Slower; try it if a page misbehaves");
@@ -1651,6 +1696,9 @@ static GtkWidget *build_menu(Browser *b)
 	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+	GtkWidget *choices = gtk_menu_item_new_with_label("Settings…");
+	g_signal_connect(choices, "activate", G_CALLBACK(on_settings), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), choices);
 	GtkWidget *about = gtk_menu_item_new_with_label("About the Web browser");
 	g_signal_connect(about, "activate", G_CALLBACK(on_about), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), about);
@@ -1702,6 +1750,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *ev, Browser *b)
 		case GDK_KEY_t: new_tab(b, NULL, NULL, TRUE); return TRUE;
 		case GDK_KEY_d: toggle_mark(b); return TRUE;
 		case GDK_KEY_p: print_page(b); return TRUE;
+		case GDK_KEY_comma: open_settings(b); return TRUE;
 		case GDK_KEY_w: if (v) webkit_web_view_try_close(v); return TRUE;
 		case GDK_KEY_l: gtk_widget_grab_focus(GTK_WIDGET(b->address)); return TRUE;
 		case GDK_KEY_r:
@@ -1999,6 +2048,9 @@ static gboolean on_standstill_asks(int fd, GIOCondition c, gpointer unused)
 static void setup(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
+	follow_appearance();
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(follow_appearance), NULL);
+	g_signal_connect(gtk_settings_get_default(), "notify::gtk-color-scheme", G_CALLBACK(follow_appearance), NULL);
 	g_autofree char *own = g_build_filename(g_get_user_config_dir(), "g4-browser", "start.html", NULL);
 	START_PAGE = g_file_test(own, G_FILE_TEST_EXISTS) ? g_filename_to_uri(own, NULL, NULL) : g_strdup(DEFAULT_START);
 
@@ -2023,14 +2075,16 @@ static void setup(GApplication *app, gpointer data)
 	webkit_memory_pressure_settings_set_strict_threshold(mem, 0.8);
 	webkit_memory_pressure_settings_set_conservative_threshold(mem, 0.6);
 
-	/* Big scripts' compiled bytecode is kept between visits (WebKit patch 0025): a script the
+	/* Big scripts' compiled bytecode is kept between visits (WebKit patch 0025, kept.h): a script the
 	 * browser has run before skips parsing, most of its start-up cost on a G4. A WebKit
 	 * without the patch ignores the variable. (The browser has no private browsing yet;
 	 * a private window, when it has one, would leave this unset.) */
-	g_autofree char *scripts_dir = g_build_filename(cache_dir, "scripts", NULL);
+	scripts_dir = g_build_filename(cache_dir, "scripts", NULL);
 	g_mkdir_with_parents(scripts_dir, 0700);
-	g_setenv("WEBKIT_SCRIPT_CACHE_DIR", scripts_dir, TRUE);
+	g_autofree char *choices = settings_path();
+	kept_apply(choices, scripts_dir);
 	jit_forced_off = g_file_test("/etc/g4linux/browser-no-jit", G_FILE_TEST_EXISTS);
+	compiler_engine((void *)webkit_web_view_new);
 	apply_jit(jit_wanted());
 	/* Engine r420 alone: its JPEG subsampling (WebKit patch 0022) decodes a JPEG again on every
 	 * repaint while it's on screen, so scrolling past photos stalls (1.5 s frames on a G4; off:
@@ -2077,7 +2131,8 @@ static void setup(GApplication *app, gpointer data)
 		webkit_web_context_get_security_manager(context), "g4-reader");
 	kept = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_bytes_unref);
 	g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
-	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }", -1, NULL);
+	gtk_css_provider_load_from_data(css, "entry.reading image.left { color: @theme_selected_bg_color; }"
+		".g4-settings .note { font-size: 9pt; opacity: .75; } .g4-settings scale { padding: 4px 12px 0 0; }", -1, NULL);
 	gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
 						  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 

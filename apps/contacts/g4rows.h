@@ -17,6 +17,11 @@
  *   g4_rows_forget(rows, item)  the item goes away before the list is made again
  *   g4_rows_stop(rows)          before the old rows go, and when the window does
  *   g4_rows_empty(rows)         how many are still empty (for the tests)
+ * and for clicks that come while the list is made again:
+ *   g4_click_watch(click, box, name, chosen)
+ *                               once. NAME says (to free) who or what a row is about; CHOSEN is told that name when it
+ *                               was clicked on, with the event if that was with the right button
+ *   g4_click_again(click)       before the old rows go
  *
  * Filling one takes about as long as is left between two pictures. So while the list goes by quicker than anybody
  * reads, nothing is filled, and scrolling is as smooth as if all rows were there: an empty one shows its title, drawn
@@ -224,6 +229,35 @@ static GtkWidget *g4_rows_new(GtkWidget *box)
 					   card ? "G4RowsCard" : "G4RowsRow", g4_rows_class, GSIZE_TO_POINTER(said));
 	}
 	return g_object_new(types[card], NULL);
+}
+
+/* A new row at the end, which isn't shown yet. If the list is on the screen and the row is shown already, GTK declares the styles
+ * of all the others invalid and works them out again, for each new one: some 200,000 for 700 rows. If all are there before the
+ * first is shown, it's 700. And a GtkContainer has each one counted among the others, to tell a screen reader: where none can ask
+ * (NO_AT_BRIDGE=1, as our desktop sets it) it goes straight into the list. Where one may, all is as GTK does it, one after the
+ * other. (It pays for rows as light as these. Where they're full when they're added, they are what takes the time.) */
+static void g4_rows_add(GtkWidget *box, GtkWidget *row)
+{
+	if (g_strcmp0(g_getenv("NO_AT_BRIDGE"), "1")) {
+		gtk_widget_show(row);
+		gtk_container_add(GTK_CONTAINER(box), row);
+	} else if (GTK_IS_FLOW_BOX(box)) {
+		gtk_flow_box_insert(GTK_FLOW_BOX(box), row, -1);
+	} else {
+		gtk_list_box_insert(GTK_LIST_BOX(box), row, -1);
+	}
+}
+
+/* Then all of them are shown, before anything is drawn. For each one GTK looks for the next that's shown already, so it goes from
+ * the end up; and some at a time, because the first of them gets a heading that's thrown away when the one before it is shown. */
+static void g4_rows_show(GtkWidget **rows, guint n)
+{
+	for (guint end = n; end; ) {
+		guint from = end - MIN(end, 32);
+		for (guint i = from; i < end; i++)
+			gtk_widget_show(rows[i]);
+		end = from;
+	}
 }
 
 /* ---- Filling those that are seen ---- */
@@ -606,9 +640,9 @@ G_GNUC_UNUSED static void g4_rows_start(G4Rows *r, GtkWidget *box, GPtrArray *it
 		g_object_set_data(G_OBJECT(rows[i]), "g4-place", GUINT_TO_POINTER(i + 1));
 		g_object_set_data(G_OBJECT(rows[i]), "g4-rows", r);
 		whose(rows[i], items->pdata[i]);
-		gtk_widget_show(rows[i]);
-		gtk_container_add(GTK_CONTAINER(box), rows[i]);
+		g4_rows_add(box, rows[i]);
 	}
+	g4_rows_show(rows, items->len);
 
 	/* The new rows have no place yet, nor has a window that isn't there: which ones are going to be in sight? */
 	int width, height;
@@ -639,4 +673,143 @@ G_GNUC_UNUSED static void g4_rows_start(G4Rows *r, GtkWidget *box, GPtrArray *it
 	r->was = at;
 	r->moved = 0;
 	g4_rows_look(r);
+}
+
+/* ---- A click while the list is made again ---- */
+
+/* That takes a G4 a while, and a click that comes meanwhile waits. Then the old rows have gone and the new ones have no
+ * place yet, so it was nobody's. But whoever clicked saw the old list: it belongs to the row that was under the mouse
+ * there, wherever that is now. The same if the button went down on an old row and comes up when it has gone. */
+typedef struct {
+	char *name;
+	int y, high;            /* in the window that the list is scrolled in */
+} G4ClickRow;
+
+typedef struct {
+	GtkWidget *box;         /* or NULL: it has gone with its window */
+	char *(*name)(GtkWidget *row);
+	void (*chosen)(const char *name, GdkEvent *menu);
+	GArray *seen;           /* the old rows in sight (G4ClickRow), until the new ones are on the screen; or NULL */
+	gboolean down;          /* a button is, */
+	double y;               /* and there it went down in the box, */
+	G4ClickRow meant;       /* on this one, which has gone (or its name is NULL) */
+} G4Click;
+
+static void g4_click_row_clear(gpointer row) { g_free(((G4ClickRow *)row)->name); }
+
+static void g4_click_forget(G4Click *c) { g_clear_pointer(&c->meant.name, g_free); }
+
+static int g4_click_at(G4Click *c, double x, double y)
+{
+	int at = -1;
+	gtk_widget_translate_coordinates(c->box, gtk_widget_get_parent(c->box), (int)x, (int)y, NULL, &at);
+	return at;
+}
+
+static void g4_click_down(GtkGestureMultiPress *g, int n, double x, double y, gpointer data)
+{
+	G4Click *c = data;
+	(void)n;
+	g4_click_forget(c);
+	c->down = TRUE;
+	c->y = y;
+	if (!c->seen)
+		return;
+	gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);      /* (nothing to find for the list itself) */
+	int at = g4_click_at(c, x, y);
+	for (guint i = 0; i < c->seen->len && !c->meant.name; i++) {
+		G4ClickRow *row = &g_array_index(c->seen, G4ClickRow, i);
+		if (at >= row->y && at < row->y + row->high)
+			c->meant = (G4ClickRow){ g_strdup(row->name), row->y, row->high };
+	}
+	if (gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)) != GDK_BUTTON_SECONDARY)
+		return;
+	g_autofree char *name = g_steal_pointer(&c->meant.name);
+	GdkEvent *e = gtk_get_current_event();
+	if (name && e)
+		c->chosen(name, e);
+	if (e)
+		gdk_event_free(e);
+}
+
+static void g4_click_up(GtkGestureMultiPress *g, int n, double x, double y, gpointer data)
+{
+	G4Click *c = data;
+	(void)n;
+	g_autofree char *name = g_steal_pointer(&c->meant.name);
+	int at = g4_click_at(c, x, y);
+	c->down = FALSE;
+	/* (as the list itself has it: whoever pulls the mouse off the row before letting go doesn't mean it) */
+	if (name && at >= c->meant.y && at < c->meant.y + c->meant.high && gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)) == GDK_BUTTON_PRIMARY)
+		c->chosen(name, NULL);
+}
+
+/* (it became a drag) */
+static void g4_click_not(GtkGesture *g, GdkEventSequence *s, gpointer data)
+{
+	G4Click *c = data;
+	(void)g; (void)s;
+	c->down = FALSE;
+	g4_click_forget(c);
+}
+
+/* The new rows are on the screen. */
+static gboolean g4_click_drawn(GtkWidget *box, cairo_t *cr, gpointer data)
+{
+	(void)box; (void)cr;
+	g_clear_pointer(&((G4Click *)data)->seen, g_array_unref);
+	return FALSE;
+}
+
+G_GNUC_UNUSED static void g4_click_watch(G4Click *c, GtkWidget *box, char *(*name)(GtkWidget *), void (*chosen)(const char *, GdkEvent *))
+{
+	g4_click_forget(c);
+	g_clear_pointer(&c->seen, g_array_unref);       /* (another window's) */
+	c->down = FALSE;
+	g_set_weak_pointer(&c->box, box);
+	c->name = name;
+	c->chosen = chosen;
+	GtkGesture *g = gtk_gesture_multi_press_new(box);
+	gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), 0);
+	gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), GTK_PHASE_CAPTURE);
+	g_signal_connect(g, "pressed", G_CALLBACK(g4_click_down), c);
+	g_signal_connect(g, "released", G_CALLBACK(g4_click_up), c);
+	g_signal_connect(g, "cancel", G_CALLBACK(g4_click_not), c);
+	g_object_set_data_full(G_OBJECT(box), "g4-click", g, g_object_unref);
+	g_signal_connect(box, "draw", G_CALLBACK(g4_click_drawn), c);
+}
+
+/* ROW as it's on the screen; without a name if it isn't. */
+static G4ClickRow g4_click_row(G4Click *c, GtkWidget *row)
+{
+	GtkWidget *view = gtk_widget_get_parent(c->box);
+	G4ClickRow one = { NULL, 0, gtk_widget_get_allocated_height(row) };
+	if (one.high > 1 && gtk_widget_get_mapped(row) && gtk_widget_translate_coordinates(row, view, 0, 0, NULL, &one.y) &&
+	    one.y + one.high > 0 && one.y < gtk_widget_get_allocated_height(view))
+		one.name = c->name(row);
+	return one;
+}
+
+static void g4_click_note(GtkWidget *row, gpointer data)
+{
+	G4Click *c = data;
+	G4ClickRow one = g4_click_row(c, row);
+	if (one.name)
+		g_array_append_val(c->seen, one);
+}
+
+G_GNUC_UNUSED static void g4_click_again(G4Click *c)
+{
+	if (c->box && c->down && !c->meant.name && !c->seen) {
+		GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(c->box), (int)c->y);
+		if (row)
+			c->meant = g4_click_row(c, GTK_WIDGET(row));
+	}
+	if (c->box && !gtk_widget_get_mapped(c->box))
+		g_clear_pointer(&c->seen, g_array_unref);       /* (nothing of it is to be seen: another page is in its place) */
+	else if (c->box && !c->seen) {          /* (else it's made again before it was on the screen: they see what they saw) */
+		c->seen = g_array_new(FALSE, FALSE, sizeof(G4ClickRow));
+		g_array_set_clear_func(c->seen, g4_click_row_clear);
+		gtk_container_foreach(GTK_CONTAINER(c->box), g4_click_note, c);
+	}
 }

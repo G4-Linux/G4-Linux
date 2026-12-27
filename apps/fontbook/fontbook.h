@@ -57,6 +57,10 @@ void fonts_install(char **paths, void (*done)(gpointer data), gpointer data, cha
 Family *fonts_preview_file(const char *path);  /* a file's fonts, not installed, to look at */
 gboolean fonts_file_installed(const char *path);
 void fonts_changed(void (*cb)(void));           /* told when the list changes */
+/* While a menu or a question is about a family, the list stays as it is (Family and Face are given back when it's read again): what
+ * has changed is read once the last of them is let go. */
+void fonts_hold(void);
+void fonts_let_go(void);
 GArray *face_chars(Face *f);                    /* gunichar: the characters it has */
 char *face_sfnt_name(Face *f, int id);          /* from the font's own name table (0 copyright, 9 designer...) */
 char *face_languages(Face *f);                  /* "English, French, German..." */

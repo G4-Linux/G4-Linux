@@ -47,9 +47,12 @@ mac own "ATY Rage128" 0x1002 0x5046; printf 'Section "Screen"\n\tIdentifier "Min
 printf '# The size this Mac'"'"'s monitor asks for, from what it says of itself (g4-fb-size).\nSection "Monitor"\n\tIdentifier "G4 monitor"\n\tModeline "1920x1080" 148.500 1920 2008 2056 2200 1080 1084 1089 1125 +hsync +vsync\nEndSection\nSection "Screen"\n\tIdentifier "G4 screen"\nEndSection\n' > "$T/sized"
 for f in 10-g4-graphics.conf 15-g4-screen.conf; do
 	mac "sized-${f%%-*}" "ATY Rage128" 0x1002 0x5046; cp "$T/sized" "$E/xorg.conf.d/$f"; trial check; ok $? "a larger monitor ($f): can try it"
-	(eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 RUN=$T/run conf r128) > "$T/out"
+	(eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 FILM= RUN=$T/run conf r128) > "$T/out"
 	[ "$(grep -c 'Modeline "1920x1080" 148.500' "$T/out")" = 1 ] && grep -q 'Modes "1920x1080"' "$T/out" && ! grep -q "G4 monitor" "$T/out"; ok $? "   and the trial's X takes its size"
 done
+# (Above 125 MHz the driver offers its film picture only if it's asked to: by the film step, not by a desktop or a measurement.)
+given() { (eval "$(sed -n '/^sized()/p;/^monitor()/,/^}/p;/^conf()/,/^}$/p' "$T/kit/g4-rage128")"; ETC=$E DEPTH=24 FILM=$1 RUN=$T/run conf r128) > "$T/out"; grep -c 'Option "FilmAbove125MHz" "on"' "$T/out"; }
+[ "$(given "") $(given 1)" = "0 1" ] && [ "$(sed -n '/^film()/,/^}/p' "$T/kit/g4-rage128" | grep -c 'FILM=1')" = 1 ] && [ "$(grep -cE 'FILM=.' "$T/kit/g4-rage128")" = 2 ] && grep -q '^FILM= ' "$T/kit/g4-rage128"; ok $? "only the film step asks for the chip's film picture on a large screen"
 mac mixed "ATY Rage128" 0x1002 0x5046; cp "$T/sized" "$E/xorg.conf.d/10-g4-graphics.conf"; printf 'Section "ServerLayout"\nEndSection\n' > "$E/xorg.conf"; trial on 5 yes; [ $? != 0 ] && grep -q "xorg.conf)" "$T/out" && left_alone; ok $? "the owner's own beside it: left alone"
 mac plain "ATY Rage128" 0x1002 0x5046; cp "$T/kit/r128_drv.so" "$T/good"; echo "the driver as released" > "$T/kit/r128_drv.so"; trial on 5 yes; [ $? != 0 ] && grep -q "Software Update" "$T/out" && left_alone; ok $? "a driver without our patch: not started"; cp "$T/good" "$T/kit/r128_drv.so"
 mac cube "ATY Rage128" 0x1002 0x5046
@@ -64,4 +67,11 @@ trial off; [ $? = 0 ] && grep -q "isn't on: nothing was changed" "$T/out" && lef
 ln -s /run/rage128-trial/desktop.conf "$E/xorg.conf.d/05-rage128-trial.conf"; trial keep; [ $? != 0 ] && [ ! -e /run/rage128-trial ]; ok $? "after a restart the link leads nowhere: it isn't on"
 d=$S/bus/pci/devices/0000:00:16.0; mkdir -p "$S/bus/pci/drivers/aty128fb"; ln -sfn "$S/bus/pci/drivers/aty128fb" "$d/driver"; G4_SYSFS=$S G4_XORG_DIR=$E/xorg.conf.d branding/system/g4-graphics > "$T/out" 2>&1; grep -q 'Driver "fbdev"' "$E/xorg.conf.d/10-g4-graphics.conf"; ok $? "g4-graphics: a Rage 128 is on fbdev, with that link there too"
 grep -rn r128 branding/system/g4-graphics > "$T/out"; [ ! -s "$T/out" ]; ok $? "g4-graphics never names r128"
+# The package takes a trial's archive (in /usr/local) away, and nothing else there.
+sed -n '/^pkg_postinst() {/,/^}/p' overlay/x11-drivers/xf86-video-r128/*.ebuild > "$T/post"
+installed() { EROOT=$T/root bash -ec 'xorg-3_pkg_postinst() { :; }; . "$1"; pkg_postinst' x "$T/post" > "$T/out" 2>&1; }
+L=$T/root/usr/local; mkdir -p "$L"/{bin,lib/rage128}; touch "$L"/lib/rage128/{g4-rage128,rage128-chip,r128_drv.so,libexa.so,fbdev_drv.so} "$L/bin/mine"; ln -s ../lib/rage128/g4-rage128 "$L/bin/g4-rage128"
+installed && [ "$(cd "$L" && find . | sort | tr '\n' ' ')" = ". ./bin ./bin/mine ./lib " ]; ok $? "installed over a trial's archive: that is taken away"
+installed && [ -e "$L/bin/mine" ]; ok $? "...and where there's none, nothing is done"
+mkdir "$L/lib/rage128"; touch "$L/lib/rage128/notes"; ln -s /home/me/g4-rage128 "$L/bin/g4-rage128"; installed && [ -e "$L/lib/rage128/notes" ] && [ -L "$L/bin/g4-rage128" ]; ok $? "...and somebody's own files stay"
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

@@ -11,13 +11,17 @@
 #   3. every file of those packages is the new system's, byte for byte;
 #   4. no settings file is left for the owner to look at (._cfg), beyond those of the owner's own;
 #   5. what the Mac's owner had changed (a port opened in the firewall) is as it was;
-#   6. asked again, it says there's nothing to do.
+#   6. asked again, it says there's nothing to do;
+#   7. the same update once more, as the next one will come: the Mac has the Gentoo part that goes with it, so it fetches only
+#      G4 Linux's part of the package settings (settings-....tar.xz), and has the same settings then as from the whole.
 # In the forge VM, after forge/image.sh --public and forge/release.sh VERSION --update N:
 #   scripts/tests/update-from-disc.sh VERSION N [ISO]      (out/release/VERSION/g4linux-VERSION.iso)
 #   PROCESSORS=2: as a Mac with two, which keeps the other kernel (its own port too, to run both at once)
 #   KEEP=NAME: a Mac that passed is kept as it is then, as NAME; STATE=NAME: the Mac is that one, not the
 #   disc's: as most Macs are that get the next update, and only what changed is installed (under an hour, not
 #   several). Before an update goes out, one run from the disc with its final files is still due.
+#   NAME=NAME: its folder is last-NAME, not last-up or last-smp: so that several of the same kind run at once, each with its PORT
+#   ALSO=FILE: more to look at on that Mac at the end, for this one update (read into this script: run, ok, bad, $T, $W)
 #   FOLDER=DIR AT=http://ADDRESS:PORT: only makes the server's folder, for a real Mac on the same
 #   network. Serve DIR there (python3 -m http.server --bind ADDRESS --directory DIR PORT), and on
 #   the Mac: G4_UPDATE_BASE=http://ADDRESS:PORT/releases g4-update
@@ -25,7 +29,7 @@ set -uo pipefail
 # What it mounts is seen by the test alone, and goes when it ends: the VM's services would keep a copy each.
 if [ -z "${FOLDER:-}" ] && [ -z "${OWN_VIEW:-}" ]; then
   exec sudo unshare --mount --propagation slave sudo -u "$(id -un)" env HOME="$HOME" PATH="$PATH" OWN_VIEW=1 \
-    G4_RELEASES="${G4_RELEASES:-}" PORT="${PORT:-}" LOG="${LOG:-}" PROCESSORS="${PROCESSORS:-1}" WORK="${WORK:-}" KEEP="${KEEP:-}" STATE="${STATE:-}" bash "${BASH_SOURCE[0]}" "$@"
+    G4_RELEASES="${G4_RELEASES:-}" PORT="${PORT:-}" LOG="${LOG:-}" PROCESSORS="${PROCESSORS:-1}" WORK="${WORK:-}" KEEP="${KEEP:-}" STATE="${STATE:-}" NAME="${NAME:-}" ALSO="${ALSO:-}" bash "${BASH_SOURCE[0]}" "$@"
 fi
 [ -n "${WORK:-}" ] || unset WORK
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -36,23 +40,25 @@ ISO="${3:-$RELEASES/$V/g4linux-$V.iso}"
 SEP="-u"; case "$V" in 2026.*) SEP="." ;; esac
 U="$V$SEP$N"; REL="$RELEASES/$U"
 case "${PROCESSORS:-1}" in 2) FLAVOUR=smp OTHER=sys-kernel/g4linux-kernel ;; *) FLAVOUR=up OTHER=sys-kernel/g4linux-kernel-smp ;; esac
-D="$WORK/update-from-disc"; W="$D/last-$FLAVOUR"; SRV="${FOLDER:-$W/server}"
+NAME="${NAME:-$FLAVOUR}"; D="$WORK/update-from-disc"; W="$D/last-$NAME"; SRV="${FOLDER:-$W/server}"
 PORT="${PORT:-809$((9 - ${PROCESSORS:-1}))}"; BASE="${AT:-http://127.0.0.1:$PORT}/releases"
 KEYHOME="$WORK/release-gnupg"; IMG="$WORK/image-root"
 LOG="${LOG:-$W/log.txt}"
-KEEP="${KEEP:-}"; STATE="${STATE:-}"; case "$KEEP$STATE" in *[!A-Za-z0-9.-]*) echo "KEEP and STATE: letters, digits, dots and dashes" >&2; exit 2 ;; esac
+KEEP="${KEEP:-}"; STATE="${STATE:-}"; case "$KEEP$STATE$NAME" in *[!A-Za-z0-9.-]*) echo "KEEP, STATE and NAME: letters, digits, dots and dashes" >&2; exit 2 ;; esac
+[ -z "${ALSO:-}" ] || [ -f "$ALSO" ] || { echo "no $ALSO" >&2; exit 2; }
 [ -z "$STATE" ] || [ -d "$D/states/$STATE/var/db/pkg" ] || { echo "no Mac is kept as $STATE: $(ls "$D/states" 2>/dev/null | paste -sd' ' -)" >&2; exit 2; }
 [ -z "$KEEP" ] || [ ! -e "$D/states/$KEEP" ] || { echo "a Mac is kept as $KEEP already: $D/states/$KEEP" >&2; exit 2; }
 pass=0; fail=0
 ok()  { echo "PASS $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL $*"; fail=$((fail + 1)); }
+since() { echo $(($(cut -d. -f1 /proc/uptime) - ${1:-0})); }      # seconds, by the clock that nobody sets
 [ -f "$REL/update.json.sig" ] || { echo "no $REL: bin/forge run forge/release.sh $V --update $N" >&2; exit 2; }
 [ -n "${FOLDER:-}" ] || [ -f "$ISO" ] || { echo "no $ISO" >&2; exit 2; }
 
 # ---- The server: this update and every release before it, laid out as GitHub's are ----
 mkdir -p "$W"
 if [ -n "${FOLDER:-}" ]; then [ ! -e "$FOLDER" ] || { echo "$FOLDER is there already" >&2; exit 2; }
-else rm -rf "$WORK/update-from-disc/last-$FLAVOUR/server"; fi
+else rm -rf "$WORK/update-from-disc/last-$NAME/server"; fi
 mkdir -p "$SRV/releases/latest/download" "$SRV/releases/download"
 python3 - "$RELEASES" "$REL" "$SRV/releases" "$BASE" <<'PY' || exit 2
 import hashlib, json, os, sys
@@ -82,7 +88,7 @@ for d in sorted(os.listdir(releases)):
     for where in ("packages-" + d, "v" + d):
         os.makedirs(os.path.join(srv, "download", where), exist_ok=True)
         for f in os.listdir(os.path.join(releases, d)):
-            if f.startswith("repos-"):
+            if f.startswith(("repos-", "settings-")):
                 os.symlink(os.path.join(releases, d, f), os.path.join(srv, "download", where, f))
 def walk(x):
     if isinstance(x, dict):
@@ -133,11 +139,11 @@ owners="$T/var/lib/nftables/rules-save"; echo "# the owner's own line" | sudo te
 
 # ---- 1. The update ----
 run "g4-update --check" > "$W/check.txt" 2>&1; sed 's/^/   /' "$W/check.txt" | tail -5
-s=$SECONDS; run "g4-update --yes" > "$LOG" 2>&1; rc=$?
+s=$(since); run "g4-update --yes" > "$LOG" 2>&1; rc=$?
 tail -3 "$LOG" | sed 's/^/   /'
 shown=${V#20}; case "$V" in 2026.*) shown=$V ;; esac
 # (The Mac's own g4-update does it, not the one in the update: 27's disc still says 2027 here.)
-if [ $rc = 0 ] && grep -qE "G4 Linux is now ($shown|$V)\." "$LOG"; then ok "g4-update did it in $((SECONDS - s)) s here, and says so"; else bad "g4-update ended with $rc (see $LOG)"; fi
+if [ $rc = 0 ] && grep -qE "G4 Linux is now ($shown|$V)\." "$LOG"; then ok "g4-update did it in $(since "$s") s here, and says so"; else bad "g4-update ended with $rc (see $LOG)"; fi
 
 # ---- 2. The packages ----
 # (A disc leaves some packages off that an installed Mac gets with its first update: they're named, not wrong.
@@ -195,5 +201,19 @@ sudo find "$T/etc" -name '._cfg*' | sort | comm -13 "$W/cfg-before.txt" - > "$W/
 [ "$(sudo md5sum "$owners")" = "$own" ] && ok "the owner's firewall is as it was" || bad "the owner's firewall was written over"
 run "g4-update --check" > "$W/again.txt" 2>&1; rc=$?; sed 's/^/   /' "$W/again.txt" | tail -2
 [ $rc = 1 ] && grep -qi "up to date" "$W/again.txt" && ok "asked again, there's nothing to do" || bad "asked again, it ended with $rc"      # (1: nothing newer)
+
+# ---- 7. The next update's way to the package settings ----
+if [ ! -f "$REL/settings-$U.tar.xz.sig" ]; then echo "   ($U has no settings by themselves: the short way isn't tried)"
+else
+  ids() { for r in gentoo g4linux; do sudo python3 -I "$ROOT/forge/repos-id.py" "$T/var/db/repos/$r"; done; }
+  was=$(ids); echo $((N - 1)) | sudo tee "$T/etc/g4linux/revision" > /dev/null; seen=$(wc -l < "$W/server.log")
+  sudo rm -rf --one-file-system "$T/var/db/repos/g4linux/g4linux"                     # (so it has to be brought)
+  s=$(since); run "g4-update --yes" > "$W/short.txt" 2>&1; rc=$?
+  asked=$(tail -n +$((seen + 1)) "$W/server.log" | grep -oE 'GET [^ ]*(repos|settings)-[^ ]*xz ' | sed 's|.*/||' | paste -sd' ' -)
+  [ $rc = 0 ] && [ "$(echo $asked)" = "settings-$U.tar.xz" ] && ok "the next update fetches G4 Linux's settings alone, in $(since "$s") s here" || bad "the next update ended with $rc and fetched ${asked:-nothing} (see $W/short.txt)"
+  [ "$(ids)" = "$was" ] && ok "...and the Mac has the settings it had from the whole" || bad "its settings aren't those of the whole archive"
+fi
+
+if [ -n "${ALSO:-}" ]; then . "$ALSO"; fi
 echo "== $pass passed, $fail failed"
 [ "$fail" = 0 ]

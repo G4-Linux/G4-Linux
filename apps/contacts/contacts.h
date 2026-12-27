@@ -119,10 +119,13 @@ void store_init(void);
 void store_load(void);
 void store_rescan(void);                /* books added or taken away, cards changed */
 void store_reload_book(Book *b);
+void store_shown(void);         /* the window shows what's in it now */
 Book *store_book_for_dir(const char *dir);
 Book *store_default_book(void);
 gboolean book_writable(Book *b);
 Contact *contact_find(const char *uid);
+char *contact_path(const Contact *c);
+Contact *contact_at(const char *path);    /* by its file, as contact_path() gives it */
 Contact *contact_new(Book *b, gboolean company);
 Contact *group_new(Book *b, const char *name);
 /* Write the card's fields back into its vCard, then to its file. */

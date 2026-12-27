@@ -33,6 +33,7 @@ typedef struct {
 	guint save_id;
 	Sort sort;
 	G4Rows rows, cards;     /* (filled when they're seen) */
+	G4Click clicks;         /* on a row while the list is made again */
 } Win;
 
 static Win w;
@@ -556,6 +557,7 @@ static void list_notes(gint64 select, gboolean stays)
 	stays = stays && w.note;
 	save_now();
 	w.filling = TRUE;
+	g4_click_again(&w.clicks);
 	g4_rows_stop(&w.rows);
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(w.notes));
 	for (GList *l = kids; l; l = l->next)
@@ -1558,18 +1560,9 @@ static void on_recover_item(GtkMenuItem *i, gpointer u)
 	cmd_recover(get_id(i));
 }
 
-static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
+static gboolean note_menu(gint64 id, GdkEvent *e)
 {
-	(void)u;
-	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
-	if (row)
-		w.clicked = TRUE;
-	if (e->type != GDK_BUTTON_PRESS || e->button != 3)
-		return FALSE;
-	if (!row)
-		return FALSE;
-	gtk_list_box_select_row(GTK_LIST_BOX(lb), row);
-	NoteInfo *n = store_note_info(get_id(row));
+	NoteInfo *n = store_note_info(id);
 	if (!n)
 		return TRUE;
 	GtkWidget *m = gtk_menu_new();
@@ -1598,8 +1591,46 @@ static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
 		item(m, _("Delete"), 0, 0, cmd_delete_note);
 	}
 	note_info_free(n);
-	popup(m, (GdkEvent *)e);
+	popup(m, e);
 	return TRUE;
+}
+
+static gboolean on_notes_press(GtkWidget *lb, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(lb), (int)e->y);
+	if (row)
+		w.clicked = TRUE;
+	if (!row || e->type != GDK_BUTTON_PRESS || e->button != 3)
+		return FALSE;
+	gtk_list_box_select_row(GTK_LIST_BOX(lb), row);
+	return note_menu(get_id(row), (GdkEvent *)e);
+}
+
+/* One was clicked on while the list was made again (g4rows.h). */
+static char *row_note(GtkWidget *row) { return g_strdup_printf("%" G_GINT64_FORMAT, get_id(row)); }
+
+static void on_note_clicked(const char *name, GdkEvent *menu)
+{
+	gint64 id = g_ascii_strtoll(name, NULL, 10);
+	GtkListBoxRow *row = row_of_note(id);
+	NoteInfo *n = row ? NULL : store_note_info(id);
+	if (row) {
+		w.clicked = TRUE;
+		gtk_list_box_select_row(GTK_LIST_BOX(w.notes), row);
+		gtk_widget_grab_focus(GTK_WIDGET(row));
+	} else if (n && searching()) {          /* (not among what's been found: shown all the same, as if it had been clicked just before) */
+		w.clicked = TRUE;
+		w.filling = TRUE;
+		gtk_list_box_unselect_all(GTK_LIST_BOX(w.notes));
+		w.filling = FALSE;
+		show_note(id);
+	} else {
+		menu = NULL;
+	}
+	note_info_free(n);
+	if (menu)
+		note_menu(id, menu);
 }
 
 static void on_rename_folder_item(GtkMenuItem *i, gpointer u) { (void)u; cmd_rename_folder(get_id(i)); }
@@ -1957,6 +1988,7 @@ static void build(void)
 	gtk_list_box_set_header_func(GTK_LIST_BOX(w.notes), notes_header, NULL, NULL);
 	g_signal_connect(w.notes, "row-selected", G_CALLBACK(on_note_selected), NULL);
 	g_signal_connect(w.notes, "button-press-event", G_CALLBACK(on_notes_press), NULL);
+	g4_click_watch(&w.clicks, w.notes, row_note, on_note_clicked);
 	GtkWidget *nsw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(nsw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(nsw), w.notes);
@@ -2068,7 +2100,7 @@ static gboolean on_test_back(GtkWidget *wd, GdkFrameClock *c, gpointer u)
 	static GtkWidget *row;
 	static double was;
 	GtkAllocation p;
-	if (w.rows.look || w.rows.id)
+	if (w.rows.look || w.rows.id || w.rows.later)      /* (whoever reads takes longer than that) */
 		return G_SOURCE_CONTINUE;
 	GtkAdjustment *a = gtk_list_box_get_adjustment(GTK_LIST_BOX(w.notes));
 	double at = gtk_adjustment_get_value(a), page = gtk_adjustment_get_page_size(a);

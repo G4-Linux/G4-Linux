@@ -3,7 +3,8 @@
 # Does GStreamer turn each kind of video into the right colour? An orange frame (C8 3C 14)
 # in each format, converted in the preview: PowerPC code under emulation. Run in the VM.
 cd "$(dirname "$0")/../.."
-M=~/work/preview/root
+. forge/lib.sh; M=$WORK/preview/root
+mountpoint -q "$M" || scripts/preview.sh mounts > /dev/null 2>&1 || { echo "the preview's system couldn't be mounted" >&2; exit 2; }
 sudo tee $M/tmp/gb.sh >/dev/null <<'IN'
 near() { local a=$((16#$1)) b=$((16#$2)); [ $((a > b ? a - b : b - a)) -le 8 ]; }
 for src in I420 YV12 NV12 Y42B Y444 YUY2 AYUV A420 RGBA BGRA xRGB; do
@@ -17,4 +18,7 @@ for src in I420 YV12 NV12 Y42B Y444 YUY2 AYUV A420 RGBA BGRA xRGB; do
   echo "$src ->$line"
 done
 IN
-scripts/preview.sh root "bash /tmp/gb.sh"; sudo rm -f $M/tmp/gb.sh
+said=$(scripts/preview.sh root "bash /tmp/gb.sh" 2>&1); sudo rm -f $M/tmp/gb.sh
+echo "$said"; right=$(grep -oE '[A-Za-z]+:ok' <<<"$said" | wc -l)
+echo "$right of 44 conversions right"      # (eleven formats, each into four)
+[ "$right" = 44 ] && ! grep -q WRONG <<<"$said"

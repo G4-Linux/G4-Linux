@@ -841,6 +841,10 @@ bootloader() {
 	# should /boot ever hold both (a disk moved from another Mac). Asked at each grub-mkconfig.
 	GRUB_TOP_LEVEL="/boot/vmlinux-$(/usr/libexec/g4linux/g4-kernel-flavour --newest 2>/dev/null || true)"
 	EOF
+	# Installed from Safe graphics: the new system starts that way too, until its owner chooses otherwise in GRUB's Graphics
+	# menu. (And a GeForce 4 MX that was started with its own driver goes on with it.)
+	[ ! -x "$T/usr/libexec/g4linux/g4-start-graphics" ] || chroot "$T" /usr/libexec/g4linux/g4-start-graphics installed >&3 2>&1 ||
+		note "(the way this Mac was started could not be kept: GRUB's Graphics menu has it)"
 	# The disk's name in the Mac's startup picker (hold Option at the chime):
 	# "G4 Linux 27" (os-release's VERSION, not 2027) rather than GRUB's distributor name and version.
 	local label=(--bootloader-id="G4 Linux" --product-version="$(. "$T/etc/os-release" && echo "${VERSION:-$VERSION_ID}")")

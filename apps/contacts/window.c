@@ -20,13 +20,14 @@ static GtkWidget *side, *people, *search, *count_label, *status_label, *status_s
 static Book *cur_book;                  /* NULL: every book */
 static Contact *cur_group;
 static Contact *cur_person;
+static G4Click clicks;                  /* on one of them, while the list is made again */
 static G4Rows rows;                     /* the people's: filled when they're seen (g4rows.h) */
 static gboolean filling, dark;
 static guint sync_timer;
 static SyncTarget target;
 
-enum { DRAG_UID = 1 };
-static const GtkTargetEntry drag_targets[] = {{(char *)"application/x-g4-contact", GTK_TARGET_SAME_APP, DRAG_UID}};
+enum { DRAG_CARD = 1 };
+static const GtkTargetEntry drag_targets[] = {{(char *)"application/x-g4-contact", GTK_TARGET_SAME_APP, DRAG_CARD}};
 
 gboolean window_is_dark(void)
 {
@@ -61,8 +62,9 @@ static void people_row_drag(GtkWidget *w, GdkDragContext *ctx, GtkSelectionData 
 {
 	(void)ctx; (void)info; (void)time; (void)u;
 	Contact *c = g_object_get_data(G_OBJECT(w), "contact");
-	if (c)
-		gtk_selection_data_set(sel, gtk_selection_data_get_target(sel), 8, (const guchar *)c->uid, (gint)strlen(c->uid));
+	g_autofree char *path = c ? contact_path(c) : NULL;
+	if (path)
+		gtk_selection_data_set(sel, gtk_selection_data_get_target(sel), 8, (const guchar *)path, (gint)strlen(path));
 }
 
 static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u);
@@ -154,6 +156,7 @@ void window_refresh(void)
 	if (!main_window)
 		return;
 	filling = TRUE;
+	g4_click_again(&clicks);
 	g4_rows_stop(&rows);
 	GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(main_window));
 	gboolean keys = focus && gtk_widget_is_ancestor(focus, people);
@@ -261,8 +264,20 @@ static int ask_about(GtkWidget *question, Contact **c)
 	return r;
 }
 
+/* (its row is nobody's until the list is made again) */
+static void row_forget(GtkWidget *row, gpointer c)
+{
+	if (row && g_object_get_data(G_OBJECT(row), "contact") == c)
+		g_object_set_data(G_OBJECT(row), "contact", NULL);
+}
+
 void window_forget(Contact *c, Book *b)
 {
+	guint i;
+	if (c && main_window && !rows.items)
+		gtk_container_foreach(GTK_CONTAINER(people), row_forget, c);
+	else if (c && main_window && g_ptr_array_find(rows.items, c, &i))
+		row_forget((GtkWidget *)gtk_list_box_get_row_at_index(GTK_LIST_BOX(people), (int)i), c);
 	if (c)
 		g4_rows_forget(&rows, c);
 	if (c && c == cur_person)
@@ -377,7 +392,7 @@ static void act_export(GtkMenuItem *i, gpointer u)
 static void act_add_to(GtkMenuItem *i, gpointer u)
 {
 	(void)u;
-	Contact *g = contact_find(g_object_get_data(G_OBJECT(i), "group"));
+	Contact *g = contact_at(g_object_get_data(G_OBJECT(i), "group"));
 	if (g && menu_contact) {
 		group_add(g, menu_contact);
 		window_sync(FALSE);
@@ -394,14 +409,12 @@ static void act_remove_from(GtkMenuItem *i, gpointer u)
 	}
 }
 
-static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
+static gboolean person_menu(GtkListBoxRow *row, GdkEvent *e)
 {
-	(void)u;
-	clicked = search_waits();
-	if (e->button != 3 || e->type != GDK_BUTTON_PRESS)
-		return FALSE;
-	Contact *c = g_object_get_data(G_OBJECT(w), "contact");
-	gtk_list_box_select_row(GTK_LIST_BOX(people), GTK_LIST_BOX_ROW(w));
+	Contact *c = g_object_get_data(G_OBJECT(row), "contact");
+	if (!c)         /* (row_forget) */
+		return TRUE;
+	gtk_list_box_select_row(GTK_LIST_BOX(people), row);
 	menu_contact = c;
 	GtkWidget *m = gtk_menu_new();
 	gboolean rw = book_writable(c->book);
@@ -416,7 +429,7 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 			Contact *g = groups->pdata[k];
 			GtkWidget *gi = gtk_check_menu_item_new_with_label(g->display);
 			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(gi), group_has(g, c));
-			g_object_set_data_full(G_OBJECT(gi), "group", g_strdup(g->uid), g_free);
+			g_object_set_data_full(G_OBJECT(gi), "group", contact_path(g), g_free);
 			if (!group_has(g, c))
 				g_signal_connect(gi, "activate", G_CALLBACK(act_add_to), NULL);
 			gtk_menu_shell_append(GTK_MENU_SHELL(sub), gi);
@@ -442,8 +455,38 @@ static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	}
 	gtk_widget_show_all(m);
 	gtk_menu_attach_to_widget(GTK_MENU(m), people, NULL);   /* (not to the row: finishing a card makes them all again) */
-	gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e);
+	gtk_menu_popup_at_pointer(GTK_MENU(m), e);
 	return TRUE;
+}
+
+static gboolean on_person_press(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)u;
+	clicked = search_waits();
+	return e->button == 3 && e->type == GDK_BUTTON_PRESS && person_menu(GTK_LIST_BOX_ROW(w), (GdkEvent *)e);
+}
+
+/* Somebody was clicked on while the list was made again (g4rows.h). */
+static char *row_file(GtkWidget *row)
+{
+	Contact *c = g_object_get_data(G_OBJECT(row), "contact");
+	return c ? contact_path(c) : g_strdup("");
+}
+
+static void on_person_clicked(const char *path, GdkEvent *menu)
+{
+	Contact *who = contact_at(path);
+	GtkListBoxRow *row;
+	for (int i = 0; who && (row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(people), i)); i++) {
+		if (g_object_get_data(G_OBJECT(row), "contact") != who)
+			continue;
+		clicked = search_waits();
+		gtk_list_box_select_row(GTK_LIST_BOX(people), row);
+		gtk_widget_grab_focus(GTK_WIDGET(row));
+		if (menu)
+			person_menu(row, menu);
+		return;
+	}
 }
 
 /* ---- The groups ---- */
@@ -506,8 +549,8 @@ static void group_drop(GtkWidget *w, GdkDragContext *ctx, int x, int y, GtkSelec
 	int len = gtk_selection_data_get_length(sel);
 	gboolean ok = FALSE;
 	if (g && data && len > 0) {
-		g_autofree char *uid = g_strndup((const char *)data, len);
-		Contact *c = contact_find(uid);
+		g_autofree char *path = g_strndup((const char *)data, len);
+		Contact *c = contact_at(path);
 		if (c && c->book == g->book && book_writable(g->book)) {
 			group_add(g, c);
 			ok = TRUE;
@@ -628,6 +671,9 @@ static GtkWidget *side_row(const char *text, Book *b, Contact *g, gboolean top)
 
 void window_reload_books(void)
 {
+	store_shown();
+	if (!main_window)
+		return;
 	filling = TRUE;
 	GList *kids = gtk_container_get_children(GTK_CONTAINER(side));
 	for (GList *k = kids; k; k = k->next)
@@ -1213,6 +1259,7 @@ void window_new(void)
 	people = gtk_list_box_new();
 	gtk_style_context_add_class(gtk_widget_get_style_context(people), "people");
 	g_signal_connect(people, "row-selected", G_CALLBACK(on_person), NULL);
+	g4_click_watch(&clicks, people, row_file, on_person_clicked);
 	GtkWidget *psw = gtk_scrolled_window_new(NULL, NULL);
 	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(psw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
 	gtk_container_add(GTK_CONTAINER(psw), people);

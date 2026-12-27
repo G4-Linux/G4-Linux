@@ -1,0 +1,445 @@
+In a table with shared borders the borders' widths are worked out once per layout, not a hundred times per cell (G4 Linux).
+With border-collapse: collapse the width of a cell's border comes from up to a dozen styles: its own, its neighbour's, those of rows,
+row groups, columns and the table. WebKit worked it out anew each time a layout asked, and a layout asks about 185 times per cell.
+Now a cell keeps the widths while its table is laid out, or its columns are measured. Styles and cells don't change meanwhile.
+Nothing is kept from one layout to the next: each has a number of its own, and a cell's widths count only for the number they were
+kept under. After a cell's own layout WebKit looks again for those of its borders that it had taken for empty, so their widths don't count
+any longer either. A new number is also taken when the table's grid is worked out again, when a border changes or a cell goes in the middle of
+a layout, and for the outer table after one in its cells had such a change. That's a safety net: styles and cells are brought up to date before
+a layout, and no script runs during one. Tables without shared borders, and painting, are as before.
+A cell takes 24 bytes more. A border of 1,024 pixels or more isn't kept.
+WEBKIT_DISABLE_KEPT_BORDER_WIDTHS=1 switches it off.
+
+--- a/Source/WebCore/rendering/RenderTable.cpp
++++ b/Source/WebCore/rendering/RenderTable.cpp
+@@ -459,6 +459,7 @@ void RenderTable::distributeExtraLogicalHeight(LayoutUnit extraLogicalHeight)
+ 
+ void RenderTable::simplifiedNormalFlowLayout()
+ {
++    RenderTableCell::KeepsBorderWidths keepsBorderWidths;
+     for (auto& caption : m_captions)
+         caption->layoutIfNeeded();
+     for (RenderTableSection* section = topSection(); section; section = sectionBelow(section)) {
+@@ -494,6 +495,7 @@ void RenderTable::layout()
+         return;
+ 
+     recalcSectionsIfNeeded();
++    RenderTableCell::KeepsBorderWidths keepsBorderWidths;
+     // FIXME: We should do this recalc lazily in borderStart/borderEnd so that we don't have to make sure
+     // to call this before we call borderStart/borderEnd to avoid getting a stale value.
+     recalcBordersInRowDirection();
+@@ -695,6 +697,8 @@ void RenderTable::invalidateCollapsedBordersAfterStyleChangeIfNeeded(const Rende
+ 
+ void RenderTable::invalidateCollapsedBorders(RenderTableCell* cellWithStyleChange)
+ {
++    RenderTableCell::KeepsBorderWidths::startAnew();
++
+     m_collapsedBordersValid = false;
+     m_collapsedBorders.clear();
+ 
+@@ -932,6 +936,7 @@ void RenderTable::paintMask(PaintInfo& paintInfo, const LayoutPoint& paintOffset
+ void RenderTable::computeIntrinsicLogicalWidths(LayoutUnit& minWidth, LayoutUnit& maxWidth, TableIntrinsics intrinsics) const
+ {
+     recalcSectionsIfNeeded();
++    RenderTableCell::KeepsBorderWidths keepsBorderWidths;
+     // FIXME: Do the recalc in borderStart/borderEnd and make those const_cast this call.
+     // Then m_borderStart/m_borderEnd will be transparent a cache and it removes the possibility
+     // of reading out stale values.
+@@ -1190,6 +1195,7 @@ RenderTableCol* RenderTable::slowColElement(unsigned col, bool* startEdge, bool*
+ void RenderTable::recalcSections() const
+ {
+     ASSERT(m_needsSectionRecalc);
++    RenderTableCell::KeepsBorderWidths::startAnew();
+ 
+     m_head.clear();
+     m_foot.clear();
+--- a/Source/WebCore/rendering/RenderTableCell.cpp
++++ b/Source/WebCore/rendering/RenderTableCell.cpp
+@@ -50,6 +50,7 @@
+ #include "StyleProperties.h"
+ #include "TransformState.h"
+ #include <ranges>
++#include <stdlib.h>
+ #include <wtf/SetForScope.h>
+ #include <wtf/StackStats.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -70,6 +71,9 @@ struct SameSizeAsRenderTableCell : public RenderBlockFlow {
+     LayoutUnit padding[2];
+     bool isComputingPreferredSize;
+     std::optional<LayoutUnit> orthogonalCellContentIntrinsicHeight;
++    std::array<uint16_t, 8> halves;
++    unsigned run;
++    uint8_t moreBitfields[2];
+ };
+ 
+ static_assert(sizeof(RenderTableCell) == sizeof(SameSizeAsRenderTableCell), "RenderTableCell should stay small");
+@@ -1169,8 +1173,122 @@ inline CollapsedBorderValue RenderTableCell::cachedCollapsedBottomBorder(const W
+     return writingMode.isInlineTopToBottom() ? section()->cachedCollapsedBorder(*this, CBSEnd) : section()->cachedCollapsedBorder(*this, CBSStart);
+ }
+ 
++// WEBKIT_DISABLE_KEPT_BORDER_WIDTHS=1: worked out each time, as it was.
++static bool keepsBorderWidths()
++{
++    static const bool keeps = !getenv("WEBKIT_DISABLE_KEPT_BORDER_WIDTHS");
++    return keeps;
++}
++
++unsigned RenderTableCell::KeepsBorderWidths::s_currentRun = 0;
++
++static unsigned nextRun()
++{
++    static unsigned lastRun = 0;
++    if (!++lastRun)
++        ++lastRun;
++    return lastRun;
++}
++
++RenderTableCell::KeepsBorderWidths::KeepsBorderWidths()
++{
++    if (!keepsBorderWidths())
++        return;
++    m_runBefore = s_currentRun;
++    m_run = nextRun();
++    s_currentRun = m_run;
++}
++
++RenderTableCell::KeepsBorderWidths::~KeepsBorderWidths()
++{
++    if (!m_run)
++        return;
++    // A table in another one's cell: the outer one goes on with what its cells have kept, unless something has changed.
++    if (!m_runBefore)
++        s_currentRun = 0;
++    else
++        s_currentRun = s_currentRun == m_run ? m_runBefore : nextRun();
++}
++
++void RenderTableCell::KeepsBorderWidths::startAnew()
++{
++    if (s_currentRun)
++        s_currentRun = nextRun();
++}
++
++void RenderTableCell::beginKeepingBorderWidths() const
++{
++    auto& kept = m_keptBorderWidths;
++    kept.run = KeepsBorderWidths::currentRun();
++    kept.sides = 0;
++    CheckedPtr table = this->table();
++    kept.areShared = table && table->collapseBorders();
++    if (!kept.areShared)
++        return;
++
++    // As in borderHalfLeft() and so on.
++    auto writingMode = tableWritingMode();
++    if (writingMode.isHorizontal()) {
++        kept.left = writingMode.isInlineLeftToRight() ? CBSStart : CBSEnd;
++        kept.right = writingMode.isInlineLeftToRight() ? CBSEnd : CBSStart;
++        kept.top = writingMode.isBlockTopToBottom() ? CBSBefore : CBSAfter;
++        kept.bottom = writingMode.isBlockTopToBottom() ? CBSAfter : CBSBefore;
++    } else {
++        kept.left = writingMode.isBlockLeftToRight() ? CBSBefore : CBSAfter;
++        kept.right = writingMode.isBlockLeftToRight() ? CBSAfter : CBSBefore;
++        kept.top = writingMode.isInlineTopToBottom() ? CBSStart : CBSEnd;
++        kept.bottom = writingMode.isInlineTopToBottom() ? CBSEnd : CBSStart;
++    }
++}
++
++LayoutUnit RenderTableCell::keepBorderHalf(unsigned side, bool outer) const
++{
++    CollapsedBorderValue border;
++    auto writingMode = tableWritingMode();
++    bool innerIsRoundedUp = false; // As in borderHalfStart() and so on.
++    switch (side) {
++    case CBSStart:
++        border = collapsedStartBorder(DoNotIncludeBorderColor);
++        innerIsRoundedUp = !writingMode.isInlineFlipped();
++        break;
++    case CBSEnd:
++        border = collapsedEndBorder(DoNotIncludeBorderColor);
++        innerIsRoundedUp = writingMode.isInlineFlipped();
++        break;
++    case CBSBefore:
++        border = collapsedBeforeBorder(DoNotIncludeBorderColor);
++        innerIsRoundedUp = !writingMode.isBlockFlipped();
++        break;
++    case CBSAfter:
++        border = collapsedAfterBorder(DoNotIncludeBorderColor);
++        innerIsRoundedUp = writingMode.isBlockFlipped();
++        break;
++    }
++    // Looking for its neighbours can work out the grid again, also after the old one was read. Such a width isn't kept.
++    bool isOfThisRun = m_keptBorderWidths.run == KeepsBorderWidths::currentRun();
++    if (!isOfThisRun)
++        beginKeepingBorderWidths();
++
++    auto half = [&](bool roundUp) -> LayoutUnit {
++        return border.exists() ? CollapsedBorderValue::adjustedCollapsedBorderWidth(border.width(), document().deviceScaleFactor(), roundUp) : 0_lu;
++    };
++    auto innerHalf = half(innerIsRoundedUp);
++    auto outerHalf = half(!innerIsRoundedUp);
++    // (1,024 pixels and more have no room: worked out each time.)
++    auto hasRoom = [](LayoutUnit width) { return width.rawValue() >= 0 && width.rawValue() <= std::numeric_limits<uint16_t>::max(); };
++    if (isOfThisRun && hasRoom(innerHalf) && hasRoom(outerHalf)) {
++        m_keptBorderWidths.halves[side] = innerHalf.rawValue();
++        m_keptBorderWidths.halves[side + 4] = outerHalf.rawValue();
++        m_keptBorderWidths.sides |= 1 << side;
++    }
++    return outer ? outerHalf : innerHalf;
++}
++
+ RectEdges<LayoutUnit> RenderTableCell::borderWidths() const
+ {
++    if (auto* kept = keptBorderWidths())
++        return { keptBorderHalf(kept->top, false), keptBorderHalf(kept->right, false), keptBorderHalf(kept->bottom, false), keptBorderHalf(kept->left, false) };
++
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderWidths();
+@@ -1188,6 +1306,8 @@ RectEdges<LayoutUnit> RenderTableCell::borderWidths() const
+ 
+ LayoutUnit RenderTableCell::borderLeft() const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->left, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderLeft();
+@@ -1196,6 +1316,8 @@ LayoutUnit RenderTableCell::borderLeft() const
+ 
+ LayoutUnit RenderTableCell::borderRight() const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->right, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderRight();
+@@ -1204,6 +1326,8 @@ LayoutUnit RenderTableCell::borderRight() const
+ 
+ LayoutUnit RenderTableCell::borderTop() const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->top, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderTop();
+@@ -1212,6 +1336,8 @@ LayoutUnit RenderTableCell::borderTop() const
+ 
+ LayoutUnit RenderTableCell::borderBottom() const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->bottom, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderBottom();
+@@ -1222,6 +1348,8 @@ LayoutUnit RenderTableCell::borderBottom() const
+ // work with different block flow values instead of being hard-coded to top-to-bottom.
+ LayoutUnit RenderTableCell::borderStart() const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSStart, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderStart();
+@@ -1230,6 +1358,8 @@ LayoutUnit RenderTableCell::borderStart() const
+ 
+ LayoutUnit RenderTableCell::borderEnd() const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSEnd, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderEnd();
+@@ -1238,6 +1368,8 @@ LayoutUnit RenderTableCell::borderEnd() const
+ 
+ LayoutUnit RenderTableCell::borderBefore() const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSBefore, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderBefore();
+@@ -1246,6 +1378,8 @@ LayoutUnit RenderTableCell::borderBefore() const
+ 
+ LayoutUnit RenderTableCell::borderAfter() const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSAfter, false);
+     RenderTable* table = this->table();
+     if (!table)
+         return RenderBlockFlow::borderAfter();
+@@ -1254,6 +1388,8 @@ LayoutUnit RenderTableCell::borderAfter() const
+ 
+ LayoutUnit RenderTableCell::borderHalfLeft(bool outer) const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->left, outer);
+     WritingMode writingMode = this->tableWritingMode();
+     if (writingMode.isHorizontal())
+         return writingMode.isInlineLeftToRight() ? borderHalfStart(outer) : borderHalfEnd(outer);
+@@ -1262,6 +1398,8 @@ LayoutUnit RenderTableCell::borderHalfLeft(bool outer) const
+ 
+ LayoutUnit RenderTableCell::borderHalfRight(bool outer) const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->right, outer);
+     WritingMode writingMode = this->tableWritingMode();
+     if (writingMode.isHorizontal())
+         return writingMode.isInlineLeftToRight() ? borderHalfEnd(outer) : borderHalfStart(outer);
+@@ -1270,6 +1408,8 @@ LayoutUnit RenderTableCell::borderHalfRight(bool outer) const
+ 
+ LayoutUnit RenderTableCell::borderHalfTop(bool outer) const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->top, outer);
+     WritingMode writingMode = this->tableWritingMode();
+     if (writingMode.isHorizontal())
+         return writingMode.isBlockTopToBottom() ? borderHalfBefore(outer) : borderHalfAfter(outer);
+@@ -1278,6 +1418,8 @@ LayoutUnit RenderTableCell::borderHalfTop(bool outer) const
+ 
+ LayoutUnit RenderTableCell::borderHalfBottom(bool outer) const
+ {
++    if (auto* kept = keptBorderWidths())
++        return keptBorderHalf(kept->bottom, outer);
+     WritingMode writingMode = this->tableWritingMode();
+     if (writingMode.isHorizontal())
+         return writingMode.isBlockTopToBottom() ? borderHalfAfter(outer) : borderHalfBefore(outer);
+@@ -1286,6 +1428,8 @@ LayoutUnit RenderTableCell::borderHalfBottom(bool outer) const
+ 
+ LayoutUnit RenderTableCell::borderHalfStart(bool outer) const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSStart, outer);
+     CollapsedBorderValue border = collapsedStartBorder(DoNotIncludeBorderColor);
+     if (border.exists())
+         return CollapsedBorderValue::adjustedCollapsedBorderWidth(border.width(), document().deviceScaleFactor(), !(tableWritingMode().isInlineFlipped() ^ outer));
+@@ -1294,6 +1438,8 @@ LayoutUnit RenderTableCell::borderHalfStart(bool outer) const
+     
+ LayoutUnit RenderTableCell::borderHalfEnd(bool outer) const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSEnd, outer);
+     CollapsedBorderValue border = collapsedEndBorder(DoNotIncludeBorderColor);
+     if (border.exists())
+         return CollapsedBorderValue::adjustedCollapsedBorderWidth(border.width(), document().deviceScaleFactor(), tableWritingMode().isInlineFlipped() ^ outer);
+@@ -1302,6 +1448,8 @@ LayoutUnit RenderTableCell::borderHalfEnd(bool outer) const
+ 
+ LayoutUnit RenderTableCell::borderHalfBefore(bool outer) const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSBefore, outer);
+     CollapsedBorderValue border = collapsedBeforeBorder(DoNotIncludeBorderColor);
+     if (border.exists())
+         return CollapsedBorderValue::adjustedCollapsedBorderWidth(border.width(), document().deviceScaleFactor(), !(tableWritingMode().isBlockFlipped() ^ outer));
+@@ -1310,6 +1458,8 @@ LayoutUnit RenderTableCell::borderHalfBefore(bool outer) const
+ 
+ LayoutUnit RenderTableCell::borderHalfAfter(bool outer) const
+ {
++    if (keptBorderWidths())
++        return keptBorderHalf(CBSAfter, outer);
+     CollapsedBorderValue border = collapsedAfterBorder(DoNotIncludeBorderColor);
+     if (border.exists())
+         return CollapsedBorderValue::adjustedCollapsedBorderWidth(border.width(), document().deviceScaleFactor(), tableWritingMode().isBlockFlipped() ^ outer);
+--- a/Source/WebCore/rendering/RenderTableCell.h
++++ b/Source/WebCore/rendering/RenderTableCell.h
+@@ -134,6 +134,27 @@ public:
+     void invalidateHasEmptyCollapsedBorders();
+     void setHasEmptyCollapsedBorder(CollapsedBorderSide, bool empty) const;
+ 
++    // In a table with shared borders ("border-collapse: collapse") the width of a cell's border comes from up to a dozen styles: the
++    // cell's own, its neighbour's, and those of rows, row groups, columns and the table. A layout asks for it more than a hundred times
++    // per cell. Neither the styles nor the cells change meanwhile, so a cell keeps the widths as long as one of these is there.
++    class KeepsBorderWidths {
++        WTF_MAKE_NONCOPYABLE(KeepsBorderWidths);
++    public:
++        KeepsBorderWidths();
++        ~KeepsBorderWidths();
++
++        // The table's grid or one of its borders isn't the same any more: what cells have kept until now doesn't count.
++        static void startAnew();
++
++        // Widths that were kept in another run than this one don't count. 0: none are kept.
++        static unsigned currentRun() { return s_currentRun; }
++
++    private:
++        static unsigned s_currentRun;
++        unsigned m_runBefore { 0 };
++        unsigned m_run { 0 };
++    };
++
+     inline bool isOrthogonal() const;
+ 
+     bool isComputingPreferredSize() const { return m_isComputingPreferredSize; }
+@@ -197,6 +218,23 @@ private:
+ 
+     CollapsedBorderValue emptyBorder() const;
+ 
++    struct KeptBorderWidths {
++        // By CollapsedBorderSide, as raw values of LayoutUnits: the cell's own halves of its borders, then the other halves.
++        std::array<uint16_t, 8> halves { };
++        unsigned run { 0 };
++        uint8_t sides : 4 { 0 }; // Those that are there.
++        bool areShared : 1 { false };
++        // Which CollapsedBorderSide each side of the cell is, in its table's writing mode.
++        uint8_t left : 2 { CBSStart };
++        uint8_t right : 2 { CBSEnd };
++        uint8_t top : 2 { CBSBefore };
++        uint8_t bottom : 2 { CBSAfter };
++    };
++    const KeptBorderWidths* keptBorderWidths() const;
++    void beginKeepingBorderWidths() const;
++    LayoutUnit keptBorderHalf(unsigned side, bool outer) const;
++    LayoutUnit keepBorderHalf(unsigned side, bool outer) const;
++
+     void updateColAndRowSpanFlags();
+ 
+     unsigned parseRowSpanFromDOM() const;
+@@ -220,8 +258,28 @@ private:
+     LayoutUnit m_intrinsicPaddingBefore { 0 };
+     LayoutUnit m_intrinsicPaddingAfter { 0 };
+     mutable std::optional<LayoutUnit> m_orthogonalCellContentIntrinsicHeight;
++    mutable KeptBorderWidths m_keptBorderWidths;
+ };
+ 
++// Null if nothing is kept now, or the table's borders aren't shared.
++inline const RenderTableCell::KeptBorderWidths* RenderTableCell::keptBorderWidths() const
++{
++    unsigned run = KeepsBorderWidths::currentRun();
++    if (!run)
++        return nullptr;
++    if (m_keptBorderWidths.run != run)
++        beginKeepingBorderWidths();
++    return m_keptBorderWidths.areShared ? &m_keptBorderWidths : nullptr;
++}
++
++// (Only after keptBorderWidths().)
++inline LayoutUnit RenderTableCell::keptBorderHalf(unsigned side, bool outer) const
++{
++    if (m_keptBorderWidths.sides & (1 << side)) [[likely]]
++        return LayoutUnit::fromRawValue(m_keptBorderWidths.halves[outer ? side + 4 : side]);
++    return keepBorderHalf(side, outer);
++}
++
+ inline RenderTableCell* RenderTableCell::nextCell() const
+ {
+     return downcast<RenderTableCell>(RenderBlockFlow::nextSibling());
+@@ -323,6 +381,9 @@ inline void RenderTableCell::setHasEmptyCollapsedBorder(CollapsedBorderSide side
+ 
+ inline void RenderTableCell::invalidateHasEmptyCollapsedBorders()
+ {
++    // A border that was taken for empty is looked for again, so the width kept for it doesn't count either.
++    m_keptBorderWidths.sides &= ~(m_hasEmptyCollapsedBeforeBorder << CBSBefore | m_hasEmptyCollapsedAfterBorder << CBSAfter
++        | m_hasEmptyCollapsedStartBorder << CBSStart | m_hasEmptyCollapsedEndBorder << CBSEnd);
+     m_hasEmptyCollapsedBeforeBorder = false;
+     m_hasEmptyCollapsedAfterBorder = false;
+     m_hasEmptyCollapsedStartBorder = false;
+--- a/Source/WebCore/rendering/RenderTableSection.cpp
++++ b/Source/WebCore/rendering/RenderTableSection.cpp
+@@ -1449,6 +1449,7 @@ void RenderTableSection::imageChanged(WrappedImagePtr, const IntRect*)
+ void RenderTableSection::recalcCells()
+ {
+     ASSERT(m_needsCellRecalc);
++    RenderTableCell::KeepsBorderWidths::startAnew();
+     // We reset the flag here to ensure that addCell() works. This is safe to do because we clear the grid
+     // and update its dimensions to be consistent with the table's column representation before we rebuild
+     // the grid using addCell().

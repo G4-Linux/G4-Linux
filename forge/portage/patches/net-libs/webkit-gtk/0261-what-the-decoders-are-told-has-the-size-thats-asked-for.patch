@@ -1,0 +1,103 @@
+A page that decodes sound itself no longer ends its process, and hears something (G4 Linux).
+Pages can decode single pieces of sound and film themselves (WebCodecs: AudioDecoder, VideoDecoder). WebKit describes them to GStreamer
+in a list of names, types and values. Some values were numbers of another size than their type says. A 64-bit processor doesn't mind; on
+a 32-bit one like ours all that follows in the list is then read from the wrong place. The places, each with the type it really has:
+  AudioDecoder           "rate" and "channels" are gint, and got uint64_t (AudioDecoder::Config). AAC and PCM ended the page's process,
+                         MP3, u-law and A-law gave a decoding error
+  VideoDecoder           "width" and "height" are gint, and got uint64_t (VideoDecoder::Config). VP8 played all the same, for it says
+                         its size itself
+  VP8 and VP9 encoder    "deadline" is gint64, and got an int. By reading alone: 27 has no such encoder
+MP3 needed one thing more: WebKit looked for a decoder of any of the three layers of MPEG sound, and on 27 the first one found, FFmpeg's
+for layer 1, can't read layer 3, which is what MP3 is. Now it asks for layer 3. (Other systems have a decoder that knows all three.)
+Goes together with 0263: without that one, a page that looks at the decoded sound still ends its process.
+All such calls in WebKit's 153 units that have any were written down by the cross compiler and compared with GLib's and GStreamer's own
+types: no other number has a wrong size.
+WebKit's newest source has the same lines (December 2026). Nothing changes on a 64-bit processor. No switch.
+
+--- a/Source/WebCore/platform/audio/gstreamer/AudioDecoderGStreamer.cpp
++++ b/Source/WebCore/platform/audio/gstreamer/AudioDecoderGStreamer.cpp
+@@ -155,14 +155,14 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
+ 
+     ASCIILiteral parser;
+     if (codecName.startsWith("mp4a"_s)) {
+-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 4, "channels", G_TYPE_INT, config.numberOfChannels, nullptr));
++        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 4, "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), nullptr));
+         auto codecData = wrapSpanData(config.description);
+         if (codecData)
+             gst_caps_set_simple(m_inputCaps.get(), "codec_data", GST_TYPE_BUFFER, codecData.get(), "stream-format", G_TYPE_STRING, "raw", nullptr);
+         else
+             gst_caps_set_simple(m_inputCaps.get(), "stream-format", G_TYPE_STRING, "adts", nullptr);
+     } else if (codecName == "mp3"_s) {
+-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 1, "layer", G_TYPE_INT, 3, "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels, "parsed", G_TYPE_BOOLEAN, TRUE, nullptr));
++        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/mpeg", "mpegversion", G_TYPE_INT, 1, "layer", G_TYPE_INT, 3, "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), "parsed", G_TYPE_BOOLEAN, TRUE, nullptr));
+     } else if (codecName == "opus"_s) {
+         int channelMappingFamily = config.numberOfChannels <= 2 ? 0 : 1;
+         m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-opus", "channel-mapping-family", G_TYPE_INT, channelMappingFamily, nullptr));
+@@ -170,9 +170,9 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
+         if (m_header)
+             parser = "opusparse"_s;
+     } else if (codecName == "alaw"_s)
+-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-alaw", "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels, nullptr));
++        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-alaw", "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), nullptr));
+     else if (codecName == "ulaw"_s)
+-        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-mulaw", "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels, nullptr));
++        m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-mulaw", "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels), nullptr));
+     else if (codecName == "flac"_s) {
+         m_header = wrapSpanData(config.description);
+         if (!m_header) {
+@@ -208,7 +208,7 @@ GStreamerInternalAudioDecoder::GStreamerInternalAudioDecoder(const String& codec
+             return;
+         }
+         m_inputCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, gst_audio_format_to_string(gstPcmFormat),
+-            "rate", G_TYPE_INT, config.sampleRate, "channels", G_TYPE_INT, config.numberOfChannels,
++            "rate", G_TYPE_INT, static_cast<int>(config.sampleRate), "channels", G_TYPE_INT, static_cast<int>(config.numberOfChannels),
+             "layout", G_TYPE_STRING, "interleaved", nullptr));
+     } else
+         return;
+--- a/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerRegistryScanner.cpp
+@@ -504,8 +504,11 @@ void GStreamerRegistryScanner::initializeDecoders(const GStreamerRegistryScanner
+         m_decoderMimeTypeSet.add("audio/mp1"_s);
+         m_decoderMimeTypeSet.add("audio/mp3"_s);
+         m_decoderMimeTypeSet.add("audio/x-mp3"_s);
+-        m_decoderCodecMap.add("audio/mp3"_s, result);
+-        m_decoderCodecMap.add("mp3"_s, result);
++        // What decodes one of the layers needn't know another, as FFmpeg's, and these names mean the third.
++        if (auto layer3 = factories.hasElementForMediaType(ElementFactories::Type::AudioDecoder, "audio/mpeg, mpegversion=(int)1, layer=(int)3"_s)) {
++            m_decoderCodecMap.add("audio/mp3"_s, layer3);
++            m_decoderCodecMap.add("mp3"_s, layer3);
++        }
+         m_decoderCodecMap.add("mp4a.6b"_s, result); // Audio ISO/IEC 11172-3 (MPEG-1 Part 3 Audio)
+         m_decoderCodecMap.add("mp4a.6B"_s, result); // Audio ISO/IEC 11172-3 (MPEG-1 Part 3 Audio)
+         // MPEG-2 Part 3 Audio just defines minor extensions of MP3 adding support for more channels and bitrates.
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoDecoderGStreamer.cpp
+@@ -209,7 +209,7 @@ GStreamerInternalVideoDecoder::GStreamerInternalVideoDecoder(const String& codec
+     }
+ 
+     if (config.width && config.height)
+-        gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, config.width, "height", G_TYPE_INT, config.height, nullptr);
++        gst_caps_set_simple(m_inputCaps.get(), "width", G_TYPE_INT, static_cast<int>(config.width), "height", G_TYPE_INT, static_cast<int>(config.height), nullptr);
+ 
+     GRefPtr<GstElement> harnessedElement;
+     if (!parser.isEmpty()) {
+--- a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
+@@ -769,7 +769,7 @@ static void webkit_video_encoder_class_init(WebKitVideoEncoderClass* klass)
+                 gst_preset_load_preset(GST_PRESET(encoder), "Profile Realtime");
+                 break;
+             case QUALITY_LATENCY_MODE:
+-                g_object_set(encoder, "threads", NUMBER_OF_THREADS, "cpu-used", NUMBER_OF_THREADS, "deadline", 0, "lag-in-frames", 25, nullptr);
++                g_object_set(encoder, "threads", NUMBER_OF_THREADS, "cpu-used", NUMBER_OF_THREADS, "deadline", static_cast<gint64>(0), "lag-in-frames", 25, nullptr);
+                 gst_util_set_object_arg(G_OBJECT(encoder), "end-usage", "cq");
+                 break;
+             };
+@@ -928,7 +928,7 @@ static void webkit_video_encoder_class_init(WebKitVideoEncoderClass* klass)
+                 break;
+             }
+             case QUALITY_LATENCY_MODE:
+-                g_object_set(encoder, "threads", NUMBER_OF_THREADS, "cpu-used", NUMBER_OF_THREADS, "deadline", 0, "lag-in-frames", 25, nullptr);
++                g_object_set(encoder, "threads", NUMBER_OF_THREADS, "cpu-used", NUMBER_OF_THREADS, "deadline", static_cast<gint64>(0), "lag-in-frames", 25, nullptr);
+                 gst_util_set_object_arg(G_OBJECT(encoder), "end-usage", "cq");
+                 break;
+             };

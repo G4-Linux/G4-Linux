@@ -56,9 +56,10 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), H).serve_foreve
 EOF
 
 cd "$ROOT/browser"
-gcc -O2 -std=gnu11 -Wall -DFILTERS="\"$T/filters\"" -o $T/g4-browser g4-browser.c \
-	$(pkg-config --cflags --libs webkit2gtk-4.1 gtk+-3.0 libsoup-3.0) || exit 1
+gcc -O2 -std=gnu11 -Wall -DFILTERS="\"$T/filters\"" -o $T/g4-browser g4-browser.c reader.c \
+	$(pkg-config --cflags --libs webkit2gtk-4.1 gtk+-3.0 libsoup-3.0 libxml-2.0) -lm || exit 1
 gcc -O2 -o $T/compile-blocklists compile-blocklists.c $(pkg-config --cflags --libs webkit2gtk-4.1) || exit 1
+g++ -std=c++20 -O2 -o $T/join-blocklists join-blocklists.cc || exit 1
 Xvfb $DISPLAY_NUM -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & xvfb=$!
 python3 $T/server.py $T/www $PORT > $T/server.log 2>&1 & server=$!
 sleep 2
@@ -66,6 +67,7 @@ sleep 2
 lists() {  # [stale]: compile the two lists into the read-only folder
 	chmod -R u+w $T/filters 2>/dev/null; rm -rf $T/filters
 	$T/compile-blocklists $T/filters $T/blocks.json $T/boxes.json > /dev/null || exit 1
+	$T/join-blocklists $T/filters/ContentRuleList-* > /dev/null || exit 1
 	printf 'blocks\nboxes\n' > $T/filters/lists; echo "# test" > $T/filters/SOURCES
 	# Another WebKit's version number: WebKit then refuses the file as it is.
 	[ "${1:-}" = stale ] && printf '\x14' | dd of=$T/filters/ContentRuleList-blocks bs=1 count=1 conv=notrunc 2>/dev/null

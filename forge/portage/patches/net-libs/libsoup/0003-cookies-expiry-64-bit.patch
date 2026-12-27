@@ -1,0 +1,177 @@
+cookies: Don't truncate expiry dates to 32 bits
+
+A cookie's expiry date was written to the database with %d, and read
+back into a gulong. Only 32 bits of a date after 2106 were left, for
+many of them one in the past: a cookie with "Expires=Sat, 20 Nov 2286
+17:46:39 GMT" was gone when the jar was opened again. The jar that
+writes text files did the same where long is 32 bits.
+
+Write and read 64 bits, as SoupHSTSEnforcerDB does now.
+
+Dates from 2038 to 2106 are negative numbers in the databases written
+until now, and reading them with strtoul() happened to put them right.
+That's done by hand now.
+
+--- a/libsoup/cookies/soup-cookie-jar-db.c
++++ b/libsoup/cookies/soup-cookie-jar-db.c
+@@ -135,7 +135,7 @@
+ 
+ #define QUERY_ALL "SELECT id, name, value, host, path, expiry, lastAccessed, isSecure, isHttpOnly, sameSite FROM moz_cookies;"
+ #define CREATE_TABLE "CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER)"
+-#define QUERY_INSERT "INSERT INTO moz_cookies VALUES(NULL, %Q, %Q, %Q, %Q, %d, NULL, %d, %d, %d);"
++#define QUERY_INSERT "INSERT INTO moz_cookies VALUES(NULL, %Q, %Q, %Q, %Q, %lld, NULL, %d, %d, %d);"
+ #define QUERY_DELETE "DELETE FROM moz_cookies WHERE name=%Q AND host=%Q;"
+ 
+ enum {
+@@ -159,7 +159,7 @@
+ 	SoupCookieJar *jar = SOUP_COOKIE_JAR (data);
+ 
+ 	char *name, *value, *host, *path;
+-	gulong expire_time;
++	gint64 expire_time;
+ 	time_t now;
+ 	int max_age;
+ 	gboolean http_only = FALSE, secure = FALSE;
+@@ -171,7 +171,13 @@
+ 	value = argv[COL_VALUE];
+ 	host = argv[COL_HOST];
+ 	path = argv[COL_PATH];
+-	expire_time = strtoul (argv[COL_EXPIRY], NULL, 10);
++	expire_time = g_ascii_strtoll (argv[COL_EXPIRY], NULL, 10);
++
++	/* Earlier versions wrote only 32 bits, as a signed number:
++	 * dates from 2038 to 2106 are negative in their databases.
++	 * (A date before 1970 is never written, it's in the past.) */
++	if (expire_time < 0 && expire_time >= G_MININT32)
++		expire_time += G_GINT64_CONSTANT (1) << 32;
+ 
+ 	if (now >= expire_time)
+ 		return 0;
+@@ -300,15 +306,15 @@
+ 	}
+ 
+ 	if (new_cookie && soup_cookie_get_expires (new_cookie)) {
+-		gulong expires;
+-		
+-		expires = (gulong)g_date_time_to_unix (soup_cookie_get_expires (new_cookie));
++		gint64 expires;
++
++		expires = g_date_time_to_unix (soup_cookie_get_expires (new_cookie));
+ 		query = sqlite3_mprintf (QUERY_INSERT, 
+ 					 soup_cookie_get_name (new_cookie),
+ 					 soup_cookie_get_value (new_cookie),
+ 					 soup_cookie_get_domain (new_cookie),
+ 					 soup_cookie_get_path (new_cookie),
+-					 expires,
++					 (long long)expires,
+ 					 soup_cookie_get_secure (new_cookie),
+ 					 soup_cookie_get_http_only (new_cookie),
+ 					 soup_cookie_get_same_site_policy (new_cookie));
+--- a/libsoup/cookies/soup-cookie-jar-text.c
++++ b/libsoup/cookies/soup-cookie-jar-text.c
+@@ -161,7 +161,7 @@
+ 	char **result;
+ 	SoupCookie *cookie = NULL;
+ 	gboolean http_only;
+-	gulong expire_time;
++	gint64 expire_time;
+ 	int max_age;
+ 	char *host, *path, *secure, *expires, *name, *value, *samesite = NULL;
+ 	gsize result_length;
+@@ -181,7 +181,7 @@
+ 
+ 	/* Check this first */
+ 	expires = result[4];
+-	expire_time = strtoul (expires, NULL, 10);
++	expire_time = g_ascii_strtoll (expires, NULL, 10);
+ 	if (now >= expire_time)
+ 		goto out;
+ 	max_age = (expire_time - now <= G_MAXINT ? expire_time - now : G_MAXINT);
+@@ -261,13 +261,13 @@
+ {
+ 	fseek (out, 0, SEEK_END);
+ 
+-	fprintf (out, "%s%s\t%s\t%s\t%s\t%lu\t%s\t%s\t%s\n",
++	fprintf (out, "%s%s\t%s\t%s\t%s\t%" G_GINT64_FORMAT "\t%s\t%s\t%s\n",
+ 		 soup_cookie_get_http_only (cookie) ? "#HttpOnly_" : "",
+ 		 soup_cookie_get_domain (cookie),
+ 		 *soup_cookie_get_domain (cookie) == '.' ? "TRUE" : "FALSE",
+ 		 soup_cookie_get_path (cookie),
+ 		 soup_cookie_get_secure (cookie) ? "TRUE" : "FALSE",
+-		 (gulong)g_date_time_to_unix (soup_cookie_get_expires (cookie)),
++		 g_date_time_to_unix (soup_cookie_get_expires (cookie)),
+ 		 soup_cookie_get_name (cookie),
+ 		 soup_cookie_get_value (cookie),
+ 		 same_site_policy_to_string (soup_cookie_get_same_site_policy (cookie)));
+--- a/tests/cookies-test.c
++++ b/tests/cookies-test.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "test-utils.h"
++#include <glib/gstdio.h>
+ 
+ static SoupServer *server;
+ static GUri *first_party_uri, *third_party_uri;
+@@ -502,6 +503,52 @@
+ }
+ 
+ static void
++do_cookies_far_expiry_test (gconstpointer data)
++{
++	GType type = GPOINTER_TO_SIZE (data);
++	const char *headers[] = {
++		"a=1; Max-Age=86400; Path=/",
++		"b=1; Expires=Sun, 01 Jan 2040 00:00:00 GMT; Path=/",
++		"c=1; Expires=Sun, 07 Feb 2106 06:28:16 GMT; Path=/",	/* 2^32 */
++		"d=1; Expires=Sat, 20 Nov 2286 17:46:39 GMT; Path=/",	/* 9999999999 */
++		"e=1; Expires=Fri, 31 Dec 9999 23:59:59 GMT; Path=/",
++		"f=1; Expires=Fri, 31 Dec 9999 23:59:59 -1000; Path=/",
++	};
++	char *dir = g_dir_make_tmp ("cookies-test-XXXXXX", NULL);
++	char *file = g_build_filename (dir, "jar", NULL);
++	GUri *uri = g_uri_parse ("https://www.example.org/", SOUP_HTTP_URI_FLAGS, NULL);
++	SoupCookieJar *jar;
++	GSList *cookies;
++
++	/* Cookies that expire after 2106 must still be there when
++	 * the jar is opened again. */
++	jar = g_object_new (type, "filename", file, NULL);
++	for (guint i = 0; i < G_N_ELEMENTS (headers); i++) {
++		SoupCookie *cookie = soup_cookie_parse (headers[i], uri);
++		g_assert_nonnull (cookie);
++		soup_cookie_jar_add_cookie (jar, cookie);
++	}
++	g_object_unref (jar);
++
++	jar = g_object_new (type, "filename", file, NULL);
++	cookies = soup_cookie_jar_all_cookies (jar);
++	g_assert_cmpuint (g_slist_length (cookies), ==, G_N_ELEMENTS (headers));
++	for (GSList *l = cookies; l; l = l->next) {
++		g_assert_nonnull (soup_cookie_get_expires (l->data));
++		if (strcmp (soup_cookie_get_name (l->data), "b") == 0)
++			g_assert_cmpint (g_date_time_get_year (soup_cookie_get_expires (l->data)), <=, 2040);
++	}
++	g_slist_free_full (cookies, (GDestroyNotify)soup_cookie_free);
++	g_object_unref (jar);
++
++	g_uri_unref (uri);
++	g_remove (file);
++	g_rmdir (dir);
++	g_free (file);
++	g_free (dir);
++}
++
++static void
+ do_cookies_equal_nullpath (void)
+ {
+ 	SoupCookie *cookie1, *cookie2;
+@@ -763,6 +810,8 @@
+ 	g_test_add_func ("/cookies/parsing/int32-overflow", do_cookies_parsing_int32_overflow);
+ 	g_test_add_func ("/cookies/parsing/invalid-timezone", do_cookies_parsing_invalid_timezone);
+ 	g_test_add_func ("/cookies/parsing/equal-nullpath", do_cookies_equal_nullpath);
++	g_test_add_data_func ("/cookies/far-expiry/db", GSIZE_TO_POINTER (SOUP_TYPE_COOKIE_JAR_DB), do_cookies_far_expiry_test);
++	g_test_add_data_func ("/cookies/far-expiry/text", GSIZE_TO_POINTER (SOUP_TYPE_COOKIE_JAR_TEXT), do_cookies_far_expiry_test);
+ 	g_test_add_func ("/cookies/parsing/control-characters", do_cookies_parsing_control_characters);
+         g_test_add_func ("/cookies/parsing/name-value-max-size", do_cookies_parsing_name_value_max_size);
+ 	g_test_add_func ("/cookies/get-cookies/empty-host", do_get_cookies_empty_host_test);

@@ -1,0 +1,69 @@
+A silent film that's scrolled out of sight goes on when it's in sight again (G4 Linux).
+Until now such a film stood still when it came back, until somebody clicked it or its page started it anew.
+WebKit's player holds a muted film back while nobody can see it, which saves much of a slow processor. When the film came back into sight,
+the player asked itself to go on while it still took the film for one out of sight. So it only wrote the wish down, then threw the note away.
+Now the player lets go, and the media element, which knows whether the page and the person still want the film to play, starts it: a film that
+was paused, or that ended, stays as it is. That holds for a pause while the film was out of sight too, if the page feeds the film itself (Media
+Source): it started by itself after the next jump. A film from an ordinary address can still do that, as often as before: its player never hears
+of such a pause, as it says that it's paused already. A film whose sound was switched on out of sight is let go as well; it stayed held for good,
+a click didn't help.
+WebKit's newest source has rewritten this part (bug 315755); the branch 2.52 has the fault still.
+Needs nothing. No switch.
+
+--- a/Source/WebCore/html/HTMLMediaElement.cpp
++++ b/Source/WebCore/html/HTMLMediaElement.cpp
+@@ -9630,13 +9630,20 @@ bool HTMLMediaElement::isVideoTooSmallForInlinePlayback()
+ 
+ void HTMLMediaElement::isVisibleInViewportChanged()
+ {
+-    if (RefPtr player = m_player)
++    if (RefPtr player = m_player) {
+         player->setVisibleInViewport(isVisibleInViewport());
++        // A pause while the player held the film back hasn't reached it: it said that it's paused already.
++        if (isVisibleInViewport() && (m_paused || m_pausedInternal) && !player->paused())
++            pausePlayer();
++    }
+ 
+     queueTaskKeepingObjectAlive(*this, TaskSource::MediaElement, [](auto& element) {
+         if (element.isContextStopped())
+             return;
+         element.mediaSession().isVisibleInViewportChanged();
++        // The player holds a silent film back while it's out of sight.
++        if (element.isVisibleInViewport())
++            element.updatePlayState();
+         element.updateShouldAutoplay();
+         element.schedulePlaybackControlsManagerUpdate();
+     });
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -4130,7 +4130,8 @@ void MediaPlayerPrivateGStreamer::setVisibleInViewport(bool isVisible)
+     RefPtr player = m_player.get();
+ 
+     GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", m_isMuted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", isVisible ? "" : "no longer ");
+-    if ((player && !player->isVideoPlayer()) || !m_isMuted)
++    // G4 Linux: a film that's held back is let go in any case, also when its sound was switched on meanwhile.
++    if ((player && !player->isVideoPlayer()) || (!m_isMuted && !isPausedByViewport()))
+         return;
+ 
+     if (!isVisible && !isPausedByViewport()) {
+@@ -4149,10 +4150,16 @@ void MediaPlayerPrivateGStreamer::setVisibleInViewport(bool isVisible)
+         GST_DEBUG_OBJECT(pipeline(), "Now pipeline is in %s state with %s pending", gst_element_state_get_name(currentState), gst_element_state_get_name(pendingState));
+         m_isPipelinePlaying = false;
+     } else if (isVisible && isPausedByViewport()) {
+-        GST_DEBUG_OBJECT(pipeline(), "Element in viewport again, resuming playback via state change to %s.",
+-            gst_element_state_get_name(m_stateToRestoreWhenVisible));
+-        changePipelineState(m_stateToRestoreWhenVisible);
+-        m_stateToRestoreWhenVisible = GST_STATE_VOID_PENDING;
++        GST_DEBUG_OBJECT(pipeline(), "Element in viewport again, it may go on.");
++        // HTMLMediaElement::isVisibleInViewportChanged() lets it play if its page still wants that. play() is turned away while a jump or a
++        // change of rate isn't through; updateStates() does it then. With Media Source, updateStates() would let it play whether the page
++        // wants that or not, as it goes by m_isPaused, and that says nothing of a pause while the film was held back.
++        auto stateToRestore = std::exchange(m_stateToRestoreWhenVisible, GST_STATE_VOID_PENDING);
++        if (isMediaSource()) {
++            if (m_playbackRatePausedState != PlaybackRatePausedState::RatePaused)
++                m_isPaused = true;
++        } else if (stateToRestore == GST_STATE_PLAYING && isPipelineWaitingPreroll())
++            m_playbackRatePausedState = PlaybackRatePausedState::ShouldMoveToPlaying;
+     }
+ }
+ 

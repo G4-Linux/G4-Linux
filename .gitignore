@@ -30,6 +30,7 @@ __pycache__/
 /splash/test-down
 /browser/g4-browser
 /browser/compile-blocklists
+/browser/join-blocklists
 /browser/filters/
 /browser/filters.tmp/
 

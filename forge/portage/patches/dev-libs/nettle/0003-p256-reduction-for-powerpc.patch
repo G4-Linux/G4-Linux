@@ -1,0 +1,158 @@
+G4 Linux: P-256's reduction in the G4's own instructions (nettle 3.10.2)
+
+A signature check or a key exchange with P-256 is some thousands of multiplications of 256-bit numbers,
+each brought back below the prime's size afterwards (ecc_secp256r1_redc). nettle has assembler of its
+own for that on x86-64 and ARM. On other processors it goes through three general GMP calls and more,
+each with a loop, for a number of 16 limbs; here it's 77 instructions without a loop.
+
+It's the method of nettle's own ARM version. The number that comes out is the same one that the
+C code gives, for every input, and the comment in the code says why it's right and how large each
+carry can get. No branch and no address depends on a number.
+
+Only for 32-bit PowerPC, compiled with GCC's extensions. -DNO_PPC32_REDC leaves it out.
+
+--- a/ecc-secp256r1.c
++++ b/ecc-secp256r1.c
+@@ -54,7 +54,141 @@
+ void
+ ecc_secp256r1_redc (const struct ecc_modulo *p, mp_limb_t *rp, mp_limb_t *xp);
+ #else /* !HAVE_NATIVE_ecc_secp256r1_redc */
+-# if ECC_REDC_SIZE > 0
++# if defined (__GNUC__) && defined (__powerpc__) && !defined (__powerpc64__) \
++  && GMP_NUMB_BITS == 32 && ECC_REDC_SIZE == 3 && !defined (NO_PPC32_REDC)
++/* As in arm/ecc-secp256r1-redc.asm. With B = 2^32,
++
++     p + 1 = B^8 - B^7 + B^6 + B^3 = B^6 (B^2 - B + 1) + B^3
++
++   so adding u p to a number whose k <= 3 lowest limbs are u makes those limbs
++   zero, and what it adds above them is u B^3 + u (B^2 - B + 1) B^6. Three
++   limbs go in the first step (x0, x1, x2), three in the second and two in the
++   third. The lowest limb of u (B^2 - B + 1) is u's own; the others are called
++   f below, for k = 3:
++
++          u2  u1  u0
++        -     u2  u1  u0
++        +         u2  u1  u0
++          ------------------
++          f3  f2  f1  f0  u0
++
++   Bounds, for every x < B^16. u < B^k, so u (B^2 - B + 1) < B^(k+2) - B^(k+1)
++   + B^k: f fits in k + 1 limbs, and there's room for the carry of the step
++   before too, which is added at f1 (the limb above that step's sum). While f is
++   made a carry may leave its top limb; it's made modulo B^(k+1), and its value
++   is below that, so nothing is lost. Each step adds two numbers of eight limbs,
++   so its carry is 0 or 1.
++
++   All in all q p is added, with q < B^8 the number that makes the low half
++   zero, and the result is r = (x + q p) / B^8 < B^8 + p. Its carry c is 0 or 1.
++   If c is 1, the other limbs are r - B^8 < p, and adding
++
++     B^8 - p = B^7 - B^6 - B^3 + 1 = <0, B-2, B-1, B-1, B-1, 0, 0, 1>
++
++   gives less than B^8: no second carry. So the result is below B^8 < 2 p, as
++   ecc_mod_func asks, and it's the very number that ecc_pp1_redc gives: that
++   adds the same q p, and takes p away if c is 1.
++
++   No branch and no address depends on a number. All of x is read before rp is
++   written, so they may overlap in any way. */
++static void
++ecc_secp256r1_redc (const struct ecc_modulo *p, mp_limb_t *rp, mp_limb_t *xp)
++{
++  mp_limb_t t0, t1, t2, t3, t4, t5, t6, t7, f0, f1, f2, f3;
++  (void) p;
++  __asm__ volatile (
++    "lwz	%[t0], 0(%[xp])\n\t"
++    "lwz	%[t1], 4(%[xp])\n\t"
++    "lwz	%[t2], 8(%[xp])\n\t"
++    "lwz	%[t3], 12(%[xp])\n\t"
++    /* <f3,f2,f1,f0> from u = <t2,t1,t0> = <x2,x1,x0> */
++    "addc	%[f1], %[t0], %[t2]\n\t"
++    "lwz	%[t4], 16(%[xp])\n\t"
++    "addze	%[f2], %[t1]\n\t"
++    "lwz	%[t5], 20(%[xp])\n\t"
++    "addze	%[f3], %[t2]\n\t"
++    "lwz	%[t6], 24(%[xp])\n\t"
++    "subfc	%[f0], %[t0], %[t1]\n\t"
++    "lwz	%[t7], 28(%[xp])\n\t"
++    "subfe	%[f1], %[t1], %[f1]\n\t"
++    "subfe	%[f2], %[t2], %[f2]\n\t"
++    "addme	%[f3], %[f3]\n\t"
++    /* limbs 3 to 10 */
++    "addc	%[t3], %[t3], %[t0]\n\t"
++    "adde	%[t4], %[t4], %[t1]\n\t"
++    "lwz	%[t1], 36(%[xp])\n\t"
++    "adde	%[t5], %[t5], %[t2]\n\t"
++    "lwz	%[t2], 40(%[xp])\n\t"
++    "adde	%[t6], %[t6], %[t0]\n\t"
++    "lwz	%[t0], 32(%[xp])\n\t"
++    "adde	%[t7], %[t7], %[f0]\n\t"
++    "adde	%[t0], %[t0], %[f1]\n\t"
++    "adde	%[t1], %[t1], %[f2]\n\t"
++    "adde	%[t2], %[t2], %[f3]\n\t"
++    /* the same from u = <t5,t4,t3> = <x5,x4,x3>, and the carry, limb 11 */
++    "adde	%[f1], %[t3], %[t5]\n\t"
++    "addze	%[f2], %[t4]\n\t"
++    "addze	%[f3], %[t5]\n\t"
++    "subfc	%[f0], %[t3], %[t4]\n\t"
++    "subfe	%[f1], %[t4], %[f1]\n\t"
++    "subfe	%[f2], %[t5], %[f2]\n\t"
++    "addme	%[f3], %[f3]\n\t"
++    /* limbs 6 to 13 */
++    "addc	%[t6], %[t6], %[t3]\n\t"
++    "adde	%[t7], %[t7], %[t4]\n\t"
++    "lwz	%[t4], 48(%[xp])\n\t"
++    "adde	%[t0], %[t0], %[t5]\n\t"
++    "lwz	%[t5], 52(%[xp])\n\t"
++    "adde	%[t1], %[t1], %[t3]\n\t"
++    "lwz	%[t3], 44(%[xp])\n\t"
++    "adde	%[t2], %[t2], %[f0]\n\t"
++    "adde	%[t3], %[t3], %[f1]\n\t"
++    "adde	%[t4], %[t4], %[f2]\n\t"
++    "adde	%[t5], %[t5], %[f3]\n\t"
++    /* <f2,f1,f0> from u = <t7,t6> = <x7,x6>, and the carry, limb 14 */
++    "addze	%[f1], %[t6]\n\t"
++    "addze	%[f2], %[t7]\n\t"
++    "subfc	%[f0], %[t6], %[t7]\n\t"
++    "subfe	%[f1], %[t7], %[f1]\n\t"
++    "addme	%[f2], %[f2]\n\t"
++    /* limbs 9 to 15; limb 8 is t0 */
++    "addc	%[t1], %[t1], %[t6]\n\t"
++    "adde	%[t2], %[t2], %[t7]\n\t"
++    "lwz	%[t7], 60(%[xp])\n\t"
++    "addze	%[t3], %[t3]\n\t"
++    "adde	%[t4], %[t4], %[t6]\n\t"
++    "lwz	%[t6], 56(%[xp])\n\t"
++    "adde	%[t5], %[t5], %[f0]\n\t"
++    "adde	%[t6], %[t6], %[f1]\n\t"
++    "adde	%[t7], %[t7], %[f2]\n\t"
++    /* f0 = -c, which leaves the carry c as it is */
++    "subfe	%[f0], %[f0], %[f0]\n\t"
++    "nor	%[f0], %[f0], %[f0]\n\t"
++    /* plus c <0, B-2, B-1, B-1, B-1, 0, 0, 1> */
++    "addze	%[t0], %[t0]\n\t"
++    "rlwinm	%[f1], %[f0], 0, 0, 30\n\t"
++    "addze	%[t1], %[t1]\n\t"
++    "stw	%[t0], 0(%[rp])\n\t"
++    "addze	%[t2], %[t2]\n\t"
++    "stw	%[t1], 4(%[rp])\n\t"
++    "adde	%[t3], %[t3], %[f0]\n\t"
++    "stw	%[t2], 8(%[rp])\n\t"
++    "adde	%[t4], %[t4], %[f0]\n\t"
++    "stw	%[t3], 12(%[rp])\n\t"
++    "adde	%[t5], %[t5], %[f0]\n\t"
++    "stw	%[t4], 16(%[rp])\n\t"
++    "adde	%[t6], %[t6], %[f1]\n\t"
++    "stw	%[t5], 20(%[rp])\n\t"
++    "addze	%[t7], %[t7]\n\t"
++    "stw	%[t6], 24(%[rp])\n\t"
++    "stw	%[t7], 28(%[rp])"
++    : [t0] "=&r" (t0), [t1] "=&r" (t1), [t2] "=&r" (t2), [t3] "=&r" (t3),
++      [t4] "=&r" (t4), [t5] "=&r" (t5), [t6] "=&r" (t6), [t7] "=&r" (t7),
++      [f0] "=&r" (f0), [f1] "=&r" (f1), [f2] "=&r" (f2), [f3] "=&r" (f3)
++    : [xp] "b" (xp), [rp] "b" (rp)
++    : "xer", "memory");
++}
++# elif ECC_REDC_SIZE > 0
+ #   define ecc_secp256r1_redc ecc_pp1_redc
+ # elif ECC_REDC_SIZE == 0
+ #   define ecc_secp256r1_redc NULL

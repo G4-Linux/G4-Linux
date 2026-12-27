@@ -68,7 +68,7 @@ static sqlite3 *db;
 static char *db_path;
 static volatile sig_atomic_t stop;
 
-static void say(const char *fmt, ...)
+G_GNUC_PRINTF(1, 2) static void say(const char *fmt, ...)
 {
 	va_list a;
 	va_start(a, fmt);

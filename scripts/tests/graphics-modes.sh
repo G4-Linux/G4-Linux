@@ -95,6 +95,24 @@ if [ -z "$LIB" ] || [ -z "$CHECK" ]; then echo "     (no GRUB tools here: skippe
 	pb=$(pkgdatadir="$T/lib" G4_BOOT="$T/boot" G4_DT="$T/dt-pb" GRUB_DEVICE=/dev/sda3 GRUB_DEVICE_BOOT=/dev/sda3 \
 		GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0" sh branding/system/41_g4linux)
 	[ "$pb" = "$out" ] && ok "the 12-inch PowerBook: the same three entries as before" || no "the 12-inch's submenu changed"
+	# A Mac installed from Safe graphics: the chip's own driver first, without Safe graphics' words; the usual entries stay.
+	menu() {   # the usual arguments' last words, whether it's a GeForce 4 MX (true, false)
+		pkgdatadir="$T/lib" G4_BOOT="$T/boot" G4_DT="$T/dt-pb" G4_START_GRAPHICS="$T/start-$2" GRUB_DEVICE=/dev/sda3 GRUB_DEVICE_BOOT=/dev/sda3 \
+			GRUB_CMDLINE_LINUX="g4linux.root=UUID" GRUB_CMDLINE_LINUX_DEFAULT="quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0$1" sh branding/system/41_g4linux > "$T/41-own.cfg"
+		"$CHECK" "$T/41-own.cfg" || echo "not GRUB script"
+		grep -A4 "menuentry .*own driver" "$T/41-own.cfg" | sed -n 's/^[[:space:]]*linux //p'
+	}
+	for v in true false; do printf '#!/bin/sh\n%s\n' $v > "$T/start-$v"; chmod +x "$T/start-$v"; done
+	k="/boot/vmlinux-7.3.9-g4linux root=/dev/sda3 ro g4linux.root=UUID quiet splash logo.nologo radeon.agpmode=-1 vt.global_cursor_default=0"
+	safe=" nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe"
+	[ "$(menu "$safe" false)" = "$k g4linux.graphics=own" ] && ok "installed from Safe graphics: an entry for the chip's own driver" || no "own driver: $(menu "$safe" false)"
+	[ "$(grep -c 'menuentry ' "$T/41-own.cfg")" = 4 ] && ok "...before the three others" || no "...$(grep -c 'menuentry ' "$T/41-own.cfg") entries"
+	[ "$(menu "" true)" = "$k nouveau.modeset=1 g4linux.graphics=own" ] && ok "a GeForce 4 MX: the entry asks for its driver" || no "GeForce 4 MX: $(menu "" true)"
+	[ "$(menu "$safe" true)" = "$k nouveau.modeset=1 g4linux.graphics=own" ] && ok "a GeForce 4 MX installed from Safe graphics: the same" || no "...both: $(menu "$safe" true)"
+	[ -z "$(menu " nouveau.modeset=1" true)" ] && ok "a GeForce 4 MX that keeps its driver: no such entry" || no "...kept: $(menu " nouveau.modeset=1" true)"
+	grep -q "nouveau.modeset=1 nouveau.modeset=0 .*g4linux.graphics=safe" "$T/41-own.cfg" && ok "...and Safe graphics there keeps it off (the last word counts)" || no "...Safe graphics with a kept driver"
+	[ -z "$(menu "" false)" ] && [ "$(cat "$T/41-own.cfg" | grep -c 'menuentry ')" = 3 ] && ok "any other Mac: no such entry" || no "another Mac has it"
+	grep -q 'nouveau.modeset=1 g4linux.graphics=own' live/cd/grub.cfg && ok "the CD's Graphics submenu: the GeForce 4 MX's own driver" || no "the CD has no such entry"
 	"$CHECK" live/cd/grub.cfg && ok "the CD's menu is GRUB script GRUB reads" || no "the CD's grub.cfg doesn't check"
 	[ "$(grep -c 'g4linux.graphics=' live/cd/grub.cfg)" -ge 4 ] && ok "the CD's Graphics submenu: safe (twice), nogl, noeffects" || no "the CD's entries"
 	[ "$(grep -c 'g4linux.graphics=safe' live/cd/grub.cfg)" = "$(grep -c 'nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe' live/cd/grub.cfg)" ] &&

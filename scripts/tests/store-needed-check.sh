@@ -10,11 +10,20 @@
 # And each package its packages declare, followed the same way, must be on the disc or have a
 # binary package: Portage on a Mac refuses to install the add-on otherwise. (Frozen-Bubble's
 # Perl modules were in the build root, but had no binary packages.)
+# And a Mac's Portage must take each: one that Gentoo hasn't marked as tested on PowerPC needs a
+# line in our own profile, overlay/profiles/g4linux/powerbook-g4/package.accept_keywords, which every
+# Mac has. (Qt's lines went with the last program on the disc that used it. SuperTux, mGBA and FCEUX
+# were on the shelves, with all their packages, and couldn't be installed on any Mac with 27.)
 # And each of those packages must be the one the release would take: for a package that is
 # installed in the build root, forge/release.sh takes that version's, so a newer one that was
 # only put among the binary packages would never reach the App Store. Nor would one that has
 # an ebuild in overlay/ but was never built. (goffice, which shows numbers right, XBoard,
 # which brings an opponent, and openMSX were like that.)
+# And the program that Open starts (open= in shell/store.conf) must be in what the app brings or
+# on the disc: looked up in the packages themselves, for every app in the list. (Freeciv's was
+# called freeciv-sdl there, and is freeciv-sdl2: it installed, and Open did nothing.) So must the
+# program of its entry in Launchpad: GLib leaves out an entry whose program is missing. An app
+# whose own entries are all like that fails; a single one is a NOTE.
 #   bin/forge run scripts/tests/store-needed-check.sh [CATEGORY/NAME...]
 #     (default: every package= in shell/store.conf with a binary package, but before= ones)
 #   bin/forge run scripts/tests/store-needed-check.sh --release
@@ -22,6 +31,8 @@
 #     all; what's wrong with a hidden one (untested=true) is said, but doesn't fail
 #   STORE_PKGDIR=DIR[:DIR...]  binary packages elsewhere than the build root's ($WORK/binpkgs);
 #                      several: the first one's build of a package wins
+#   G4_STORE_CONF=FILE another list than shell/store.conf
+#   G4_KEYWORDS=FILE   other keywords than our profile's
 #   G4_IMAGE_VDB=DIR   the disc's installed-package database ($WORK/image-root/var/db/pkg)
 #   G4_BUILDROOT_VDB=DIR  the build root's (its var/db/pkg); "none": not the release's choice
 #                      (packages that are only being tried, not in the build root yet)
@@ -31,8 +42,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 python3 - "${STORE_PKGDIR:-$WORK/binpkgs}" "${G4_IMAGE_VDB:-$WORK/image-root/var/db/pkg}" \
-	"${G4_BUILDROOT_VDB:-$BR/var/db/pkg}" "$ROOT/overlay" "$ROOT/shell/store.conf" "$@" <<'PY'
-import functools, os, re, sys
+	"${G4_BUILDROOT_VDB:-$BR/var/db/pkg}" "$ROOT/overlay" "${G4_STORE_CONF:-$ROOT/shell/store.conf}" "$@" <<'PY'
+import functools, os, re, shlex, subprocess, sys, tarfile
 
 pkgdir, vdb, brvdb, overlay, conf, atoms = *sys.argv[1:6], sys.argv[6:]
 release = atoms == ["--release"]
@@ -67,6 +78,10 @@ def dep_cps(dep):
         slot = slot.split("/")[0].rstrip("=*") or None
         out.add((a, slot))
     return out
+
+def needs(e):
+    """all that Portage brings along with a binary package (PDEPEND: after it, as Qt's translations with Qt)"""
+    return " ".join(e.get(k, "") for k in ("RDEPEND", "PDEPEND", "IDEPEND"))
 
 def dep_tree(dep):
     """a dependency string as a list of tokens, ("||", [...]) and ("&&", [...])"""
@@ -117,6 +132,52 @@ def vercmp(a, b):
             return 1 if x > y else -1
     x, y = (len(na), la, sa, ra), (len(nb), lb, sb, rb)
     return (x > y) - (x < y)
+
+# What a Mac's Portage takes: marked as tested on PowerPC ("ppc"), or allowed by our profile, which every Mac has.
+kwfile, allowed = os.environ.get("G4_KEYWORDS") or os.path.join(overlay, "profiles/g4linux/powerbook-g4/package.accept_keywords"), []
+for line in open(kwfile):
+    words = line.split("#")[0].split()
+    if words:
+        op, name = re.match(r"^([<>=~]*)([^:\[]+)", words[0]).groups()
+        cp = VER.sub("", name.rstrip("*")) if op else name
+        allowed.append((cp, op, name[len(cp) + 1:] if op else "", words[1:] or ["~ppc"]))
+def taken(e):
+    """whether a Mac's Portage would take this package, by its keywords"""
+    cp, marks = cp_of_cpv(e["CPV"]), e.get("KEYWORDS", "").split()
+    if "ppc" in marks:
+        return True
+    ver = e["CPV"][len(cp) + 1:]
+    fits = {"": lambda v: True, "=": lambda v: ver.startswith(v[:-1]) if v.endswith("*") else vercmp(ver, v) == 0,
+            "~": lambda v: vercmp(ver.split("-r")[0], v) == 0, "<": lambda v: vercmp(ver, v) < 0, "<=": lambda v: vercmp(ver, v) <= 0,
+            ">": lambda v: vercmp(ver, v) > 0, ">=": lambda v: vercmp(ver, v) >= 0}
+    return any("**" in ks or "~ppc" in ks and "~ppc" in marks for c, op, v, ks in allowed if c == cp and fits[op](v))
+def refused(e):
+    """the packages that come with this one, itself too, that a Mac's Portage wouldn't take: {package: who needs it}"""
+    out, seen = {}, set()
+    def package(cp, slot):
+        """what would be installed for it: nothing, if the disc has it (or if there is none: absent() says that)"""
+        return None if (cp in on_disc if slot is None else (cp, slot) in disc_slots) else pkgs.get(cp) if slot is None else slotted.get((cp, slot))
+    def at_once(tree):
+        return sum(len(t[1]) and at_once(t[1]) if not isinstance(t, str) else
+                   sum(1 for d in dep_cps(t) if (p := package(*d)) and not taken(p)) for t in tree)
+    def follow(e, who):
+        if not taken(e):
+            out.setdefault(e["CPV"], []).append(who)
+        if e["CPV"] not in seen:
+            seen.add(e["CPV"]); walk(dep_tree(needs(e)), cp_of_cpv(e["CPV"]))
+    def walk(tree, who):
+        for t in tree:
+            if isinstance(t, str):
+                for p in filter(None, (package(*d) for d in dep_cps(t))):
+                    follow(p, who)
+            elif t[0] == "&&":
+                walk(t[1], who)
+            else:   # one of them will do: the first that's there and taken
+                there = [[x] for x in t[1] if not absent([x])]
+                if there:
+                    walk(min(there, key=at_once), who)
+    follow(e, "the app itself")
+    return out
 
 # The binary packages: their newest build of each package, and of each of its slots; and all.
 pkgs, slotted, builds = {}, {}, {}
@@ -209,24 +270,116 @@ def older_taken(e):
         return f"an older build of {ver(took)} ({why}), not the newest"
     return f"{ver(took)} ({why}), not {ver(best)}"
 
-hidden, shown, none_at_all = set(), set(), []
-if not atoms:
-    app = {}
-    for line in open(conf).read().splitlines() + ["[end]"]:
-        m = re.match(r"^\[(.*)\]$", line)
-        if m:
-            pkg = app.get("package")
-            if app.get("name") not in (None, "Store") and pkg and not app.get("before"):
-                (hidden if app.get("untested", "").lower() == "true" else shown).add(pkg)
-                if pkg in pkgs:
-                    atoms.append(pkg)
-                elif release and pkg not in on_disc:
-                    none_at_all.append((app["name"], pkg))
-            app = {"name": m[1]}
-        elif "=" in line and not line.lstrip().startswith("#"):
+# Which programs and which entries for Launchpad a package has, out of the package itself.
+BINS = ("/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/games/bin", "/usr/games")
+disc = vdb.rstrip("/").removesuffix("/var/db/pkg")
+UNPACK = {".zst": ["zstd", "-dcq"], ".xz": ["xz", "-dc"], ".bz2": ["bzip2", "-dc"], ".gz": ["gzip", "-dc"]}
+@functools.cache
+def files_of(path):
+    """what a package (.gpkg.tar) installs: {path: a link's target, or whether it can be run}, and
+    its entries for Launchpad, {path: text}"""
+    files, entries = {}, {}
+    with tarfile.open(path) as whole:
+        inner = next(m for m in whole if os.path.basename(m.name).startswith("image.tar"))
+    with open(path, "rb") as f:
+        f.seek(inner.offset_data)
+        part = subprocess.Popen(["head", "-c", str(inner.size)], stdin=f, stdout=subprocess.PIPE)
+    out = subprocess.Popen(UNPACK.get(os.path.splitext(inner.name)[1], ["cat"]), stdin=part.stdout, stdout=subprocess.PIPE)
+    part.stdout.close()
+    with tarfile.open(fileobj=out.stdout, mode="r|") as image:
+        for m in image:
+            name = "/" + m.name.partition("/")[2]
+            if m.issym():
+                files[name] = os.path.normpath(os.path.join(os.path.dirname(name), m.linkname))
+            elif not m.isdir():
+                files[name] = bool(m.mode & 0o111)
+                if m.isfile() and re.match(r"/usr/(local/)?share/applications/.*\.desktop$", name):
+                    entries[name] = image.extractfile(m).read().decode("utf-8", "replace")
+    out.stdout.read()
+    if out.wait() or part.wait():
+        raise OSError(f"{path} can't be unpacked")
+    return files, entries
+def there(path, files, hops=8):
+    """whether a file is there to be run: brought by the app, or on the disc"""
+    got = files.get(path)
+    if got is None:
+        real = disc + path
+        if os.path.islink(real):
+            return hops > 0 and there(os.path.normpath(os.path.join(os.path.dirname(path), os.readlink(real))), files, hops - 1)
+        return os.path.isfile(real) and os.access(real, os.X_OK)
+    return got if isinstance(got, bool) else hops > 0 and there(got, files, hops - 1)
+def lacking(command, files):
+    """the programs a command line starts that aren't there: its first, and the one this starts"""
+    words, out = [w for w in shlex.split(command) if not re.match(r"%[a-zA-Z]$", w)], []
+    while words:
+        prog, words = words[0], words[1:]
+        if not any(there(p, files) for p in ([prog] if prog.startswith("/") else [f"{d}/{prog}" for d in BINS])):
+            out.append(prog)
+        name = os.path.basename(prog)
+        if name == "g4-terminal":       # (-x PROGRAM...)
+            words = words[words.index("-x") + 1:] if "-x" in words else []
+        elif name in ("env", "g4-play"):        # (their own options and settings first)
+            while words and (words[0].startswith("-") or name == "env" and "=" in words[0]):
+                words.pop(0)
+        else:
+            break
+    return out
+def keys_of(text):
+    """what an entry's [Desktop Entry] says"""
+    out, here = {}, False
+    for line in text.splitlines():
+        if line.startswith("["):
+            here = line.strip() == "[Desktop Entry]"
+        elif here and "=" in line and not line.startswith("#"):
             k, v = line.split("=", 1)
-            app[k.strip()] = v.strip()
-    atoms = sorted(set(atoms))
+            out.setdefault(k.strip(), v.strip())
+    return out
+def look(pkg, command, brought):
+    """an app's Open and its entries, with what installing it brings: what's wrong, and notes"""
+    files, entries, own, wrong, notes = {}, {}, {}, [], []
+    for e in brought.values():
+        at = next((p for d in pkgdir.split(":") if os.path.exists(p := os.path.join(d, e.get("PATH", "?")))), None)
+        if not at:
+            return [f"the package of {e['CPV']} isn't there ({e.get('PATH')})"], []
+        f, d = files_of(at)
+        files.update(f); entries.update(d)
+        if cp_of_cpv(e["CPV"]) == pkg:
+            own = d
+    for p in lacking(command, files):
+        wrong.append(f"Open starts {p}, which is neither in what it brings nor on the disc")
+    alive = dead = 0
+    for path, text in sorted(entries.items()):
+        k = keys_of(text)
+        if k.get("Type", "Application") != "Application" or k.get("Hidden", "").lower() == "true":
+            continue
+        no = lacking(k.get("Exec", ""), files) + lacking(k.get("TryExec", ""), files)
+        if no:
+            notes.append(f"Launchpad leaves out {os.path.basename(path)} (\"{k.get('Name', '')}\"): it starts {no[0]}, which isn't there")
+        if path in own and k.get("NoDisplay", "").lower() != "true":
+            alive, dead = alive + (not no), dead + bool(no)
+    if dead and not alive:
+        wrong.append("it would have no entry in Launchpad: none of its own starts a program that's there")
+    return wrong, notes
+
+hidden, shown, none_at_all, opens, some = set(), set(), [], [], set(atoms)
+app = {}
+for line in open(conf).read().splitlines() + ["[end]"]:
+    m = re.match(r"^\[(.*)\]$", line)
+    if m:
+        pkg = app.get("package")
+        if app.get("name") not in (None, "Store") and pkg and not app.get("before"):
+            (hidden if app.get("untested", "").lower() == "true" else shown).add(pkg)
+            if not some or pkg in some:
+                opens.append((app["name"], pkg, app.get("open", "")))
+            if pkg in pkgs and not some:
+                atoms.append(pkg)
+            elif release and pkg not in on_disc:
+                none_at_all.append((app["name"], pkg))
+        app = {"name": m[1]}
+    elif "=" in line and not line.lstrip().startswith("#"):
+        k, v = line.split("=", 1)
+        app[k.strip()] = v.strip()
+atoms = sorted(set(atoms))
 hidden -= shown     # (one package, two apps)
 def problem(who, text):
     """says it; 1 if it counts: not for the release, if every app it's about is hidden"""
@@ -234,7 +387,7 @@ def problem(who, text):
     print("FAIL  " + text if fails else "      (hidden) " + text)
     return int(fails)
 
-bad, asked = 0, {}
+bad, asked, brings = 0, {}, {}
 for name, pkg in none_at_all:
     bad += problem([pkg], f"[{name}] {pkg}: no package at all")
 for atom in atoms:
@@ -260,7 +413,8 @@ for atom in atoms:
             continue
         brought[e["CPV"]] = e
         asked.setdefault((cp_of_cpv(e["CPV"]), slot_of(e)), (e, []))[1].append(atom)
-        todo += list(dep_cps(e.get("RDEPEND", "")))
+        todo += list(dep_cps(needs(e)))
+    brings[atom] = brought
     have = set(disc_provides)
     for e in brought.values():
         have |= sonames(e.get("PROVIDES"))
@@ -270,16 +424,29 @@ for atom in atoms:
             missing.setdefault(so, []).append(cp_of_cpv(cpv))
     nopkg = {}
     for cpv, e in sorted(brought.items()):
-        for a in sorted(absent(dep_tree(e.get("RDEPEND", "")))):
+        for a in sorted(absent(dep_tree(needs(e)))):
             nopkg.setdefault(a, []).append(cp_of_cpv(cpv))
     for a, who in sorted(nopkg.items()):
         problem([atom], f"{atom}: {a}, which {', '.join(who)} depends on, has no binary package and isn't on the disc")
-    if missing or nopkg:
+    no = refused(pkgs[atom])
+    for cpv, who in sorted(no.items()):
+        problem([atom], f"{atom}: a Mac refuses {cpv}, for {', '.join(sorted(set(who)))}: Gentoo hasn't marked it as tested on PowerPC, and our profile's package.accept_keywords has no line for it")
+    if missing or nopkg or no:
         bad += int(not release or atom not in hidden)
         for so, who in sorted(missing.items()):
             problem([atom], f"{atom}: {so}, needed by {', '.join(who)}, is neither on the disc nor declared")
     else:
-        print(f"ok    {atom}: {len(brought)} packages, all they depend on, and every library they need, on the disc or with them")
+        print(f"ok    {atom}: {len(brought)} packages a Mac takes, all they depend on, and every library they need, on the disc or with them")
+dead = 0
+for name, pkg, command in opens:
+    if pkg not in brings and pkg not in on_disc:
+        continue        # (no package: said above, or not made yet)
+    wrong, notes = look(pkg, command, brings.get(pkg, {}))
+    for text in wrong:
+        dead += problem([pkg], f"[{name}] {pkg}: {text}")
+    for text in notes:
+        print(f"NOTE  [{name}] {pkg}: {text}")
+print(f"{len(opens)} apps in the list, {dead} that couldn't be opened")
 old = 0
 for (cp, slot), (e, who) in sorted(asked.items()) if brvdb != "none" else ():
     why = older_taken(e)
@@ -287,5 +454,5 @@ for (cp, slot), (e, who) in sorted(asked.items()) if brvdb != "none" else ():
         old += problem(who, f"{cp}: the release would take {why} (for {', '.join(who[:4])}{' and more' if len(who) > 4 else ''})")
 print(f"{len(atoms)} add-ons checked, {bad} with something missing; "
       + (f"{len(asked)} packages, {old} that the release would take an older one of" if brvdb != "none" else "not what the release would take"))
-sys.exit(1 if bad or old else 0)
+sys.exit(1 if bad or old or dead else 0)
 PY

@@ -1775,8 +1775,8 @@ msgstr "G4 Linux se ajusta para cada G4, modelo a modelo. Un informe sobre este 
 
 # unreviewed
 #: setup/assistant.c:2096
-msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, the drivers in use, and their error messages."
-msgstr "<b>Un informe contiene:</b> el modelo de este Mac, su procesador, los chips de gráficos, sonido y Wi-Fi, los controladores en uso y sus mensajes de error."
+msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, its disks, the drivers in use, and their error messages."
+msgstr "<b>Un informe contiene:</b> el modelo de este Mac, su procesador, los chips de gráficos, sonido y Wi-Fi, sus discos, los controladores en uso y sus mensajes de error."
 
 # unreviewed
 #: setup/assistant.c:2099

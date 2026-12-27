@@ -1438,6 +1438,8 @@ static void cut_dock(const cairo_region_t *shape)
 	g_free(rs);
 }
 
+static void launchpad_dock_changed(void);
+
 /* The Dock window is cut to the bar and the magnified icons above it. */
 static void shape_dock(void)
 {
@@ -1492,6 +1494,7 @@ static void shape_dock(void)
 	}
 	cairo_region_destroy(reg);
 	cairo_region_destroy(vis);
+	launchpad_dock_changed();
 }
 
 static void layout_dock(void)
@@ -4028,27 +4031,8 @@ static void on_force_quit(GtkMenuItem *m, gpointer u)
 	XFlush(dpy);
 }
 
-/* Whether this Mac can sleep: the kernel offers the PMU's own sleep ("deep"), as
- * g4-sleep and elogind (20-g4linux-sleep.conf) require, and Energy Saver doesn't say
- * SLEEP=no. Without "deep", sleep would be s2idle, which hangs a G4: Sleep is greyed. */
-static gboolean mac_can_sleep(void)
-{
-	g_autofree char *modes = NULL, *conf = NULL;
-	if (!g_file_get_contents("/sys/power/mem_sleep", &modes, NULL, NULL))
-		return FALSE;
-	g_auto(GStrv) w = g_strsplit_set(g_strstrip(modes), " []", -1);
-	gboolean deep = FALSE;
-	for (char **i = w; *i; i++)
-		if (!strcmp(*i, "deep"))
-			deep = TRUE;
-	if (deep && g_file_get_contents("/etc/g4linux/power.conf", &conf, NULL, NULL)) {
-		g_auto(GStrv) lines = g_strsplit(conf, "\n", -1);
-		for (char **l = lines; *l; l++)
-			if (!strcmp(g_strstrip(*l), "SLEEP=no"))
-				deep = FALSE;
-	}
-	return deep;
-}
+#include "cansleep.h"
+
 static void on_g4_menu(GtkWidget *menu, gpointer u)
 {
 	(void)u;

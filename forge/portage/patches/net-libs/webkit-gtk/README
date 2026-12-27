@@ -234,8 +234,6 @@ Tools: overlay/.shchk/jsperf (not published).
              A newspaper's front page, empty cache, no scripts, PowerBook G4 (7447A, 1 GHz), four loads each, the mean of the two
              in the middle: on the screen after 9.4 s, with 0215 alone 7.3 s, with 0216 alone 8.4 s, with both 5.6 s; the load
              event after 7.7, 8.1, 5.6 and 6.1 s. Other pages, and pages with scripts, haven't been measured.
-0217         ours: a style element whose whole text is replaced sends one load event, not two. The first was for the sheet without any
-             text, and it could come before the new sheet's imports had loaded.
 0218         ours: a web font restyles only the elements it is for, with their pseudo-elements and shadow trees. For every font file
              that came, WebKit worked out the styles of the whole page again. If the root element's font is concerned, it's still
              the whole page. WEBKIT_RESTYLE_ALL_FOR_A_FONT=1 turns it off.
@@ -277,6 +275,89 @@ Tools: overlay/.shchk/jsperf (not published).
              ebuild's files/first-libraries), and the library finds its own functions itself.
 0240         ours: pictures with the same colour profile share one conversion to sRGB, and those that are sRGB anyway aren't converted (JPEG and PNG).
              WEBKIT_CONVERT_EVERY_PICTURE=1 turns it off.
+0241         ours: rows added at the end of a table that has its layout are repainted together, once. Each new cell was repainted twice,
+             once at the table's first corner, where it never was.
+             WEBKIT_DISABLE_NEW_ROWS_REPAINTED_TOGETHER=1 turns it off.
+0242         WebKit d166513e8cf2 (bug 315466): pictures that a page marks as late (loading=lazy) aren't asked for early
+             when they stand in <picture>: the look ahead asked for their <source> before it had seen the <img>. A test page with 60
+             pictures, 30 of them late, sends 20 requests before its load event, not 50. No switch, as WebKit has it.
+0243         ours: machine code can be written only while it's being made or changed; at rest it's readable and executable.
+             G4_JIT_OFF=protect turns it off.
+0244         ours: with the Baseline JIT on (it's off unless asked for), functions are compiled only after the page's load event and first contents,
+             or after ten seconds. WEBKIT_COMPILER_WAITS_FOR_PAGE is that longest wait in seconds; 0 turns it off.
+0245         ours: five weak places of the PowerPC JIT that were found by reading and that no page can reach today.
+0246         ours: boxes that stand at the beginning of a block take over a change of its ::first-line. (WebKit's own fault, not in our patches.)
+0247         ours: a picture in <picture> is asked for early with its <img>'s crossorigin, referrerpolicy and fetchpriority. Without them it
+             was asked for again (with crossorigin), and fetchpriority=high did nothing. Test page: 9 requests, not 20. Also: an
+             attribute that stands twice in a tag counts as in the element, the first one; and a style sheet's <link> is asked for
+             with its referrerpolicy, which the early request ignored. Needs 0242. No switch.
+0248         WebKit eeeb01ce5ab8 (bug 320786): the look ahead reads imagesrcset on <link rel=preload as=image> and asks
+             for the size that fits. It asked for href as well, so two pictures were loaded for one. No switch, as WebKit has it.
+0249         ours: in a table with shared borders (border-collapse: collapse) a cell keeps its borders' widths while its table is laid
+             out. They were worked out from up to a dozen styles each time, about 185 times per cell. Nothing is kept from one layout to
+             the next. WEBKIT_DISABLE_KEPT_BORDER_WIDTHS=1 turns it off.
+0250         WebKit 80194fc1f8a9 (bug 331776): a transition that is running goes on when a script sets a colour on the element's parent.
+             Until now it was cancelled and the element stayed where it was, half transparent for example, until its style was worked
+             out in full for another reason. No switch, as WebKit has it. The second test in the patch is ours: WebKit's own passes
+             here without the change too.
+0251         WebKit 75c76714a5df (bug 323646): a style query in ::before or ::after of the container itself asks its new style, not the
+             one before. No switch, as WebKit has it.
+0252         ours: ten more steps in JavaScript's interpreter: one cache of looked-up properties for all places, the most frequent kinds of
+             access first, one write barrier for a put, a table for long jumps, no mark at a loop's head, and less work to find an
+             operation's own data. 0.959 of update 12's time over 33 programs on a PowerBook. WEBKIT_DISABLE_INTERPRETER_SHORTCUTS=1
+             turns off the table and the cache, WEBKIT_DISABLE_SHARED_LOOKUPS=1 only the cache.
+0254         ours: a nonce that the element ignores (an attribute twice in the tag, "<script" in a script's attribute) doesn't count for the
+             early request either. Files that the page's Content-Security-Policy doesn't allow were asked for, though never run. Needs
+             0247. No switch.
+0255         ours: the scripts that a page's process keeps in memory belong to the site of the page in the window. The memory had only
+             the script and the host it came from as its name, so a page could tell by timing that a script from a common address had
+             been run for another site before. 0178 did this for the store on disk. Not closed by it: frames in one page share; how
+             fast a common file is loaded still tells; compiled regular expressions are shared in a process. No switch.
+0256         ours: a script that came from the store on disk stays in memory for the site's next page, like one that was compiled there
+             (WEBKIT_READ_SCRIPTS_FOR_EVERY_PAGE=1: it's read again every time, as before). And with the Baseline JIT on, machine code
+             that a page has made is used again by the site's next page (JSC_useBaselineJITCodeSharing, which was for 64-bit only).
+             Without that every function that had ever been busy was compiled again on every page, at its first call. Code that no page
+             uses any more goes once the pool is three quarters full, and a refused function asks again later. Needs 0255.
+0258         ours: a family that there's no font of is looked for once, not in every size and weight. A to-do page with many sizes asks
+             fontconfig 37 times instead of 153, and its whole run from the start of its process has 7 % fewer pieces of code to go
+             through (counted in the emulated G4). Needs 0236; the same switch.
+0260         WebKit 1fe3c5000a84 (bug 328163): a film or sound from a blob: address no longer ends the page's process. A 64-bit
+             property got a 32-bit number, and a 32-bit processor read on past the end of the list. No switch, as WebKit has it.
+0261         ours: a page that decodes sound itself (WebCodecs) no longer ends its process, and gets sound. The numbers that describe it to
+             GStreamer had another size than their type says, and a 32-bit processor read on from the wrong place. MP3 gets a decoder
+             that can read it. Goes together with 0263. No switch.
+0262         ours: a page that draws a film's pictures itself (requestVideoFrameCallback) is told of them without a compositor too. The
+             number of pictures was only counted on the way to one. No switch.
+0263         ours: sound that a page decodes, or gives and takes as numbers, is in the right order of bytes: AudioDecoder's result,
+             AudioData's copyTo() and constructor, PCM both ways, and a page's own sound in a stream. Needs 0027. Goes together with
+             0261. No switch.
+0264         ours: a silent film that was scrolled out of sight goes on when it's in sight again. The player asked itself to go on while it
+             still took the film for one out of sight, and threw its own note away. Needs nothing. No switch. WebKit's newest source has
+             rewritten this part (bug 315755).
+0265         WebKit's own (3 December 2026, bug 334144): sound that a page makes itself (AudioData) has as many frames as the page says,
+             also when it hands over more bytes than they need. Copying such a piece failed, took the wrong channel, or a check stopped
+             the page's process. No switch, as WebKit has it.
+0266         WebKit's own (8 December 2026, bug 334156): sound that's taken apart into channels for a page is given back. A page that
+             decodes stereo sound for ten minutes and copies it out grew by 450 MB, now by about 30. No switch, as WebKit has it.
+0268         ours: the time that a page is told of a film's picture is right where the film's own time begins later than 0, as in most
+             MP4s with B-pictures. It was 0.08 s too late. Shows only with 0262. No switch.
+0270         WebKit's own (2 November 2026, bug 329629): a film that's sent somewhere else no longer keeps its note "waits for data" when
+             its data are there. Goes together with 0276. No switch, as WebKit has it.
+0274         ours: the end of a film without sound is its end, also when its last pictures were left out by a slow Mac or its header states
+             too much. The player read the message before the mark that proves it was set, and took it for an old one. Needs nothing.
+             No switch.
+0276         ours: a film that paused for data goes on when they're there. Its note about that pause was undone when a jump ended just then,
+             or gone when "enough data" was reported twice, and it stood still for good. Goes together with 0270. No switch.
+0278         ours: a film that jumps, is paused or changes its speed can't stop its page for good any more. The thread with the new picture
+             and the main thread waited for each other when the main thread's "stop waiting" came just before the wait began. The sink's
+             own mark is looked at once more, under the lock of the wait. Needs nothing. No switch.
+0280         ours: JavaScript's compiler takes a function when it does a share of the interpreter's work that fits its size
+             (WEBKIT_COMPILER_SHARE_KB, set by the Browser when it asks for the compiler), not once it has done a certain amount
+             of work at any time: machine code that has to come from memory again each time is no quicker on a G4 than the
+             interpreter.
+0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
+             full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
+             (browser/kept.h goes by that after a crash).
 
 Styles, tested
 --------------

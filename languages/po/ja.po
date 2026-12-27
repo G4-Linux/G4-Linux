@@ -1775,8 +1775,8 @@ msgstr "G4 LinuxはG4の機種ごとに調整されています。このMacの�
 
 # unreviewed
 #: setup/assistant.c:2096
-msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, the drivers in use, and their error messages."
-msgstr "<b>レポートに含まれるもの:</b> このMacの機種、プロセッサ、グラフィックス・サウンド・Wi-Fiのチップ、使用中のドライバとそのエラーメッセージ。"
+msgid "<b>A report has:</b> this Mac's model, its processor, graphics, sound and Wi-Fi chips, its disks, the drivers in use, and their error messages."
+msgstr "<b>レポートに含まれるもの:</b> このMacの機種、プロセッサ、グラフィックス・サウンド・Wi-Fiのチップ、ディスク、使用中のドライバとそのエラーメッセージ。"
 
 # unreviewed
 #: setup/assistant.c:2099

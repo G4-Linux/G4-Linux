@@ -2699,7 +2699,9 @@ char *disk_root_name(void)
 					} else
 						g_string_append_c(s, *c);
 				}
-				name = g_string_free(s, FALSE);
+				/* (the label the installer gives it stays; people see the name they know) */
+				name = strcmp(s->str, "g4linux") ? g_strdup(s->str) : g_strdup("G4 Linux");
+				g_string_free(s, TRUE);
 			}
 			free(t);
 			g_free(p);

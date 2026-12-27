@@ -16,6 +16,7 @@
 # Run in the VM: bin/forge run scripts/tests/appearance.sh build
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+. "$REPO/scripts/tests/wm-lib.sh"
 T=/tmp/g4ap
 BR=$HOME/work/buildroot-ppc
 OUT=$REPO/out/appearance
@@ -37,14 +38,11 @@ ours() { [ -f $T/xvfb.pid ] && kill -0 "$(cat $T/xvfb.pid)" 2>/dev/null; }
 case "${1:-}" in
 build)
 	rm -rf $T/settings && mkdir -p $T/settings && cp -a $REPO/apps/settings/. $T/settings/ && cd $T/settings || exit 1
-	make -j8 CFLAGS="-O1 -g" g4-settings g4-settingsd libg4-appearance.so > build.log 2>&1
+	make -j8 CFLAGS="-O1 -g" g4-settings g4-settingsd libg4-appearance.so > build.log 2>&1; r=$?
 	mkdir -p $T/gtkpath/modules && cp libg4-appearance.so $T/gtkpath/modules/
-	echo "settings: make exit=$? warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head -20
+	echo "settings: make exit=$r warnings=$(grep -c -E 'warning|error' build.log)"; grep -E 'warning|error' build.log | head -20
 	gcc -O1 -o $T/vmshot $REPO/scripts/tests/vmshot.c $(pkg-config --cflags --libs gtk+-3.0)
-	if [ ! -x $T/wm/g4-wm ]; then
-		mkdir -p $T/wm && cp -a $REPO/apps/wm/. $T/wm/ && (cd $T/wm && make -s CFLAGS="-O1" > build.log 2>&1)
-		[ -x $T/wm/g4-wm ] || cp /tmp/g4mt/wm/g4-wm $T/wm/ 2>/dev/null
-	fi
+	build_wm $T/wm || exit 1
 	ls -la $T/settings/g4-settings $T/settings/g4-settingsd $T/wm/g4-wm 2>&1 | awk '{print $5, $9}' ;;
 theme)
 	rm -rf $T/share/themes/G4 && cp -a $REPO/branding/desktop/theme $T/share/themes/G4 && echo "theme installed" ;;
@@ -61,8 +59,12 @@ screen)
 	if ! ours; then
 		setsid Xvfb $DPY -screen 0 ${G4AP_SIZE:-1024x768}x24 -nolisten tcp +extension RANDR > $T/xvfb.log 2>&1 < /dev/null &
 		echo $! > $T/xvfb.pid; sleep 2
+		ours || { echo "no screen: Xvfb $DPY ended ($T/xvfb.log)"; exit 1; }
 		dbus-daemon --session --fork --print-address=1 > $T/bus < /dev/null
 		export DBUS_SESSION_BUS_ADDRESS="$(cat $T/bus)"
+	fi
+	old_wm_out $T/wm
+	if ! xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then
 		setsid $T/wm/g4-wm > $T/wm.log 2>&1 < /dev/null &
 		sleep 1
 	fi

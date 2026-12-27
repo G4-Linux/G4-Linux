@@ -3,7 +3,9 @@
 # g4-report: everything needed to find a hardware or driver problem on this Mac,
 # in one text file: the model, the kernel's messages (and the last start-up's end:
 # what it said before a freeze), drivers, sound, graphics, Wi-Fi, services, and the
-# installer's log.
+# installer's log. With NVIDIA graphics also the chip's own table from the Mac's firmware
+# (which screens it can have and how they are turned on), and what its driver said the
+# last time it ran.
 #
 #   g4-report                 write the report, and say where it is
 #   g4-report --send URL      ...and send it there (a G4 Linux report receiver)
@@ -13,7 +15,8 @@
 #
 #   g4-report --facts         only this Mac's model facts (docs/models.md's matrix: chip,
 #                             screen, trackpad, fans, keyboard light, sound, Wi-Fi,
-#                             FireWire, sleep), on the screen; nothing is written
+#                             FireWire, disks, with two processors the interrupts, sleep),
+#                             on the screen; nothing is written
 #
 # Everything it does is read: nothing is loaded, set or started. (With i2c-dev loaded,
 # --facts also reads the fan chip's own settings, Apple's, over I2C.)
@@ -28,7 +31,7 @@ case "${1:-}" in
 	--send) send="${2:?--send needs a URL}" ;;
 	--web) web=yes; answers="${2:-}" ;;
 	--facts) facts_only=yes ;;
-	-h|--help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	"") ;;
 	*) echo "g4-report: unknown option $1 (try --help)" >&2; exit 2 ;;
 esac
@@ -60,12 +63,50 @@ kmsg() { dmesg 2>/dev/null | grep -E "$1" | head -n "${2:-20}"; }
 # the disk before it is there. Only the kernel's, elogind's, pbbuttonsd's and G4 Linux's
 # own lines, from the start-up before this one, its last 80.
 MESSAGES="${G4_MESSAGES:-/var/log/messages}"
+startup_logs() { local f; for f in "$MESSAGES.1" "$MESSAGES"; do [ -r "$f" ] && cat "$f"; done; }
 last_startup_end() {
-	local f
-	for f in "$MESSAGES.1" "$MESSAGES"; do [ -r "$f" ] && cat "$f"; done |
+	startup_logs |
 		grep -a -E ' kernel: | elogind(-daemon)?\[[0-9]+\]: | pbbuttonsd(\[[0-9]+\])?: | g4-[a-z0-9-]+(\[[0-9]+\])?: ' |
 		awk '/ kernel: (\[ *[0-9.]+\] )?Linux version / { prev = cur; cur = "" } { cur = cur $0 "\n" } END { printf "%s", prev }' |
 		tail -n 80
+}
+# What NVIDIA's driver (nouveau) said the last time it ran in an earlier start-up: a Mac whose
+# screen stays dark with it is started with Safe graphics for its report, where it isn't used.
+# Its own lines, with which driver has the text screen and what the kernel was started with.
+geforce_last_time() {
+	startup_logs | grep -a -E ' kernel: (\[ *[0-9.]+\] )?(Linux version |Kernel command line: |nouveau |\[drm\] .*nouveau|Console: switching |fb[0-9]+: )' |
+		awk '/ kernel: (\[ *[0-9.]+\] )?Linux version / { if (its) last = cur; cur = ""; its = 0 }
+			/ kernel: (\[ *[0-9.]+\] )?nouveau / { its = 1 } { cur = cur $0 "\n" } END { printf "%s", last }' |
+		head -n 120
+}
+# A GeForce's own table, as Open Firmware hands it to Linux's driver (NVDA,BMP): the outputs it
+# has, and how its screen is turned on. A screen's description can be in it (EDID): its serial
+# number is blanked. Packed, and in letters that tidy() has nothing to do with.
+geforce_table() {
+	find "$DT" -maxdepth 8 -name NVDA,BMP 2>/dev/null | while read -r f; do
+		printf "GeForce's table at %s: " "${f#$DT/}"
+		python3 - "$f" <<'PY'
+import sys, zlib
+b = bytearray(open(sys.argv[1], "rb").read(65536))
+mark, at, blanked = bytes.fromhex("00ffffffffffff00"), 0, 0
+while (at := b.find(mark, at)) >= 0:
+    e = b[at:at + 128]
+    if len(e) == 128:
+        right = sum(e) % 256 == 0
+        e[12:16] = bytes(4)
+        for o in range(54, 126, 18):
+            if e[o:o + 4] == b"\0\0\0\xff":
+                e[o + 5:o + 18] = b"\n" + b" " * 12
+        if right:       # (so that the driver's own reading of it still takes it)
+            e[127] = -sum(e[:127]) % 256
+        b[at:at + 128] = e
+        blanked += 1
+    at += len(mark)
+print(f"{len(b)} bytes, screens described in it: {blanked}; packed (zlib), in hex:")
+t = zlib.compress(b, 9).hex()
+print("\n".join(t[i:i + 120] for i in range(0, len(t), 120)))
+PY
+	done
 }
 model_facts() {
 	local model name d drv gpu="" f c n
@@ -105,6 +146,7 @@ model_facts() {
 	done
 	[ -r /etc/X11/xorg.conf.d/10-g4-graphics.conf ] && grep -E 'Driver|Option' /etc/X11/xorg.conf.d/10-g4-graphics.conf
 	[ -n "$gpu" ] && [ "$(cat "$gpu/vendor")" = 0x1002 ] && radeon_regs "$gpu"
+	geforce_table
 
 	echo "--- trackpad and keyboard"
 	awk 'BEGIN { RS = ""; FS = "\n" } /appletouch|ADB|Apple|[Tt]rackpad|[Kk]eyboard/ {
@@ -149,6 +191,28 @@ model_facts() {
 	echo "--- Wi-Fi, Bluetooth, Ethernet, FireWire"
 	lspci -nn 2>/dev/null | grep -iE 'network|wireless|ethernet|1394|firewire|bluetooth|usb'
 	kmsg 'b43|Broadcom 43|ssb:|bcma|sungem|firewire_ohci|ohci1394|Bluetooth' 16
+
+	echo "--- disks: how large, and how the kernel reads them"
+	for d in "${G4_BLOCK:-/sys/block}"/[hs]d*; do
+		n=$(cat "$d/size" 2>/dev/null); [ "${n:-0}" -gt 0 ] || continue   # (a card reader without a card)
+		printf 'disk %s: %s GB, scheduler %s' "${d##*/}" "$((n / 1953125))" "$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$d/queue/scheduler" 2>/dev/null)"
+		for f in rotational read_ahead_kb max_sectors_kb max_hw_sectors_kb; do printf ', %s %s' "$f" "$(cat "$d/queue/$f" 2>/dev/null)"; done
+		echo
+	done
+
+	# (only with two processors running: does the Mac's controller give an interrupt to one of them, or to both?)
+	n=${G4_PROC:-/proc}
+	if [ "$(head -n 1 "$n/interrupts" 2>/dev/null | grep -o 'CPU[0-9]' | wc -l)" -gt 1 ]; then
+		echo "--- two processors: which of them each interrupt went to"
+		echo "(the numbers: how often each processor was called for it. Below, the processors that Linux allows: 1, 2, or 3 for both."
+		echo "last_unhandled 0: every call found something to do. Not 0, at a disk or network that was busy and has a number in"
+		echo "both columns: the second processor may have been called for nothing.)"
+		cat "$n/interrupts"
+		for f in "$n"/irq/*/spurious; do
+			[ -r "$f" ] || continue
+			d=${f%/spurious}; printf 'interrupt %s: may go to %s, %s\n' "${d##*/}" "$(cat "$d/smp_affinity" 2>/dev/null)" "$(tr '\n' ' ' < "$f" | sed 's/ *$//')"
+		done
+	fi
 
 	echo "--- sleep and battery"
 	printf 'sleep states: %s; mem_sleep: %s\n' "$(cat /sys/power/state 2>/dev/null)" "$(cat /sys/power/mem_sleep 2>/dev/null)"
@@ -309,6 +373,12 @@ if [ -n "$facts_only" ]; then model_facts; exit 0; fi
 	for f in /sys/fs/pstore/*; do
 		[ -f "$f" ] && { printf -- '--- %s\n' "$f"; tail -n 60 "$f" | no_serials; }
 	done
+
+	geforce_last_time > "$work/geforce"
+	if [ -s "$work/geforce" ]; then
+		section "NVIDIA's driver, the last time it ran before this start-up"
+		no_serials < "$work/geforce"
+	fi
 
 	section "sound"
 	run cat /proc/asound/cards

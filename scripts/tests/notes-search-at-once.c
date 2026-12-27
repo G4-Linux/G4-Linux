@@ -145,6 +145,23 @@ static void click(const char *name, guint button)
 		gtk_widget_grab_focus(GTK_WIDGET(row));
 	}
 }
+
+/* The same with the X server's mouse: then a click waits there until the program comes to it, as on a slow Mac. */
+static void mouse(const char *does)
+{
+	g_autofree char *c = g_strdup_printf("xdotool %s", does);
+	check(g_spawn_command_line_sync(c, NULL, NULL, NULL, NULL), "xdotool", "not there");
+}
+static void point_at(const char *name)
+{
+	GtkWidget *row = GTK_WIDGET(row_of_note(id_of(name))), *win = GTK_WIDGET(w.win);
+	int x, y, ox, oy;
+	gtk_widget_translate_coordinates(row, win, gtk_widget_get_allocated_width(row) / 2, gtk_widget_get_allocated_height(row) / 2, &x, &y);
+	gdk_window_get_origin(gtk_widget_get_window(win), &ox, &oy);
+	g_autofree char *c = g_strdup_printf("mousemove %d %d", ox + x, oy + y);
+	mouse(c);
+	wait_ms(300);
+}
 static void choose(const char *label)
 {
 	check(right_click != NULL, "the right-click menu", "isn't there");
@@ -446,6 +463,75 @@ static gboolean run(gpointer u)
 		choose("Pin Note");
 		wait_ms(400);
 		is("Echo pinned");
+	}
+	/* A click that comes while the list is made again is meant for what was under the mouse in the old one. */
+	CASE("a click just as the search takes effect") {
+		point_at("Delta wharf");
+		gtk_entry_set_text(GTK_ENTRY(w.search), "wharf");
+		search_run();
+		mouse("click 1");
+		wait_ms(500);
+		shows("Delta wharf");
+		key(GDK_KEY_Delete, 0);
+		wait_ms(400);
+		is("Delta wharf deleted");
+	}
+	CASE("...on one that isn't found") {
+		point_at("Charlie");
+		gtk_entry_set_text(GTK_ENTRY(w.search), "wharf");
+		search_run();
+		mouse("click 1");
+		wait_ms(500);
+		shows("Charlie");
+		check(!gtk_list_box_get_selected_row(GTK_LIST_BOX(w.notes)), "it isn't in the list; chosen there is", "another");
+	}
+	CASE("...the button down before, and up after") {
+		point_at("Delta wharf");
+		mouse("mousedown 1");
+		wait_ms(50);
+		gtk_entry_set_text(GTK_ENTRY(w.search), "wharf");
+		search_run();
+		mouse("mouseup 1");
+		wait_ms(500);
+		shows("Delta wharf");
+	}
+	CASE("...the right-click menu") {
+		point_at("Charlie");
+		gtk_entry_set_text(GTK_ENTRY(w.search), "wharf");
+		search_run();
+		mouse("click 3");
+		wait_ms(500);
+		choose("Pin Note");
+		wait_ms(400);
+		is("Charlie pinned");
+	}
+	CASE("a click just as a note is pinned") {      /* (Echo goes to the top, and the others down) */
+		point_at("Delta wharf");
+		cmd_pin();
+		mouse("click 1");
+		wait_ms(500);
+		shows("Delta wharf"), is("Echo pinned");
+	}
+	CASE("a click just as a search that found nothing is cleared") {        /* (the list wasn't to be seen, so it's nobody's) */
+		point_at("Charlie");
+		gtk_entry_set_text(GTK_ENTRY(w.search), "nowhere");
+		search_run();
+		wait_ms(500);
+		check(!gtk_widget_get_mapped(w.notes), "with nothing found the list", "is still there");
+		gtk_entry_set_text(GTK_ENTRY(w.search), "");
+		search_run();
+		mouse("click 1");
+		wait_ms(500);
+		check(strcmp(shown(), "Charlie") != 0, "the note shown isn't to be the one that was there before the search; it's", shown());
+		is("");
+	}
+	CASE("a click just as another folder is chosen") {      /* (there's nothing of the old one in its list) */
+		point_at("Alpha");
+		w.folder = FOLDER_DELETED;
+		list_notes(0, FALSE);
+		mouse("click 1");
+		wait_ms(500);
+		shows("Foxtrot"), is("");
 	}
 	else
 		check(FALSE, "there's no such case", which);

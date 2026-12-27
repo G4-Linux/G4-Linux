@@ -72,7 +72,15 @@ disc's menu waits eight seconds and an installed Mac's three: press an arrow key
 - **Without effects** first: the desktop as usual, drawn more simply.
 - **Without 3D** next, if that doesn't help.
 - **Safe graphics** last: a plain desktop in fewer colours, on the screen just as the Mac's firmware set it.
+- **The graphics chip's own driver** is there on a Mac that G4 Linux was installed on from Safe graphics, and on some
+  with a GeForce 4 (below). Use the desktop for a minute and it stays.
 - **Mac mini: a DVI screen that stays dark** is for a Mac mini on DVI. A VGA screen works too.
+
+A Mac that G4 Linux is installed on from Safe graphics starts with Safe graphics afterwards, too.
+
+**GeForce 4 MX, 420 Go or 440 Go** (some Power Mac G4s, the PowerBook G4s of January 2003, some 17-inch iMac G4s of
+2003): on some of these Macs the screen stays dark with NVIDIA's driver. Choose **Safe graphics**; after you've used the
+desktop for a minute, the installed system goes on starting that way.
 
 If the desktop still doesn't come, **Install G4 Linux (text installer, no desktop)** in the disc's
 menu installs from the keyboard. It asks for your account and time zone as well, and can use
@@ -363,8 +371,9 @@ G4 Linux is tuned for each G4 Mac, model by model. **Help Improve G4 Linux**, in
 yours help:
 
 - **Send a Report**: a few quick checks (sound, the keys, Wi-Fi, the trackpad), then a report of the
-  Mac's hardware, drivers and error messages. Your files, passwords and network names aren't in it, and
-  neither are your name, your addresses on the network or your devices' serial numbers.
+  Mac's hardware, disks, drivers and error messages. Your files, passwords and network names aren't in
+  it, and neither are your name, your addresses on the network or your devices' serial numbers.
+  With two processors it also says how often each driver was called, and on which of them.
 - **A help session**: the G4 Linux team works on your Mac over the internet
   while you watch. The window shows whether they're connected, what they found
   and fixed, and every command they ran; a lifebuoy in the menu bar shows while

@@ -1232,7 +1232,7 @@ static void end_rename(Desktop *d, gboolean commit)
 				g_hash_table_insert(d->pending, g_strdup(final), p);
 				save_places(d);
 			}
-			ops_rename(GTK_WINDOW(d->win), file, final);
+			ops_rename_to(GTK_WINDOW(d->win), file, final);
 			g_free(final);
 		}
 		g_object_unref(file);
@@ -2336,6 +2336,11 @@ void desktop_start(void)
 	g_signal_connect(d->win, "focus-in-event", G_CALLBACK(on_focus), d);
 	g_signal_connect(d->win, "focus-out-event", G_CALLBACK(on_focus), d);
 	g_signal_connect(d->win, "delete-event", G_CALLBACK(gtk_true), NULL);   /* (it isn't closed) */
+	/* A dialogue that has to be answered first holds every window of its group, and without one that's every window of
+	 * Files: with Go to Folder open in a window that's in the Dock or on another desktop, a click here did nothing. */
+	GtkWindowGroup *own = gtk_window_group_new();
+	gtk_window_group_add_window(own, GTK_WINDOW(d->win));
+	g_object_unref(own);    /* (the window keeps it) */
 
 	d->fixed = gtk_fixed_new();
 	gtk_container_add(GTK_CONTAINER(d->win), d->fixed);

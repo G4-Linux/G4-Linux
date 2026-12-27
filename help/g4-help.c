@@ -181,7 +181,7 @@ static gboolean on_dot_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 	return TRUE;
 }
 
-static void markup(GtkWidget *label, const char *fmt, ...)
+G_GNUC_PRINTF(2, 3) static void markup(GtkWidget *label, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
@@ -735,7 +735,7 @@ static void show_check(void)
 	}
 	markup(rep.title, "<span size='15000' weight='600'>Anything else?</span>");
 	gtk_label_set_text(GTK_LABEL(rep.text), "Anything else that doesn't work as it should, in your own words "
-			   "(you can leave this empty). Then Send: the report holds this Mac's hardware, drivers and "
+			   "(you can leave this empty). Then Send: the report holds this Mac's hardware, disks, drivers and "
 			   "error messages, without your name, files, passwords, network names, addresses or serial numbers.");
 	gtk_widget_hide(rep.action);
 	gtk_widget_show(rep.other_scroll);
@@ -1370,7 +1370,7 @@ static void activate(GtkApplication *app, gpointer u)
 	gtk_stack_add_titled(GTK_STACK(pages), ideas_page(), "ideas", "Ideas");
 
 	GtkWidget *r = section(mac, "Send a Report");
-	gtk_box_pack_start(GTK_BOX(r), wrapped("A few quick checks, then a report of this Mac's hardware, drivers and "
+	gtk_box_pack_start(GTK_BOX(r), wrapped("A few quick checks, then a report of this Mac's hardware, disks, drivers and "
 		"error messages. It leaves out your name, files, passwords, network names, addresses and serial numbers."), FALSE, FALSE, 0);
 	GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 	report_result = gtk_label_new(NULL);

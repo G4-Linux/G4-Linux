@@ -72,3 +72,4 @@ check "Cancel: still mounted" "$(mounted)" '^1$'
 check "Continue: unmounted, then the blank begins" "$(mounted)" '^0$'
 "$S" user "kill \$(cat /tmp/xfburn.pid) 2>/dev/null; grep -i -E 'unmount|grab|erasable' /tmp/xfburn-b.log" 60 | tee "$L/ours.txt"
 echo "$ok ok, $bad failed"
+[ $bad = 0 ]

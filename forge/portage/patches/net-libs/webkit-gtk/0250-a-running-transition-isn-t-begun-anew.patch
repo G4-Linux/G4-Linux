@@ -1,0 +1,136 @@
+A running transition isn't stopped when an inherited colour changes (WebKit 80194fc1f8a9, bug 331776).
+When only inherited properties of a parent change, an element's style is copied and those are put in. The copy already has the effect of the element's own
+animations in it, so a transition that was running took its present value for its new end: it was cancelled and the element stayed where it was, half
+transparent for example, until its style was worked out in full for another reason. A script that sets a colour on the parent while a child fades did that.
+Elements with such effects have their style worked out in full now. As in WebKit; here the class is called RenderStyle.
+WebKit's own test passes here without the change too; the second one (ours) doesn't.
+
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -207,7 +207,7 @@ ResolvedStyle TreeResolver::styleForStyleable(const Styleable& styleable, Resolu
+     if (auto optionStyle = tryChoosePositionOption(styleable, resolutionContext))
+         return WTF::move(*optionStyle);
+ 
+-    if (resolutionType == ResolutionType::FastPathInherit) {
++    if (resolutionType == ResolutionType::FastPathInherit && !styleable.hasKeyframeEffects()) {
+         // If the only reason we are computing the style is that some parent inherited properties changed, we can just copy them.
+         auto style = RenderStyle::clonePtr(*existingStyle);
+         style->fastPathInheritFrom(parent().style);
+--- /dev/null
++++ b/LayoutTests/webanimations/css-transition-inherited-color-change-expected.txt
+@@ -0,0 +1,3 @@
++
++PASS An opacity transition is not restarted while its inherited color transitions.
++
+--- /dev/null
++++ b/LayoutTests/webanimations/css-transition-inherited-color-change.html
+@@ -0,0 +1,34 @@
++<!DOCTYPE html>
++<meta charset="utf-8">
++<title>Inherited color changes must not restart an opacity transition</title>
++<link rel="help" href="https://bugs.webkit.org/show_bug.cgi?id=331776">
++<style>
++#parent { color: black; transition: color 1s linear; }
++#parent.changed { color: red; }
++#child { opacity: 1; transition: opacity 1s linear; }
++#parent.changed #child { opacity: 0; }
++</style>
++<div id="parent"><div id="child">child</div></div>
++<script src="../resources/testharness.js"></script>
++<script src="../resources/testharnessreport.js"></script>
++<script>
++
++promise_test(async test => {
++    const parent = document.getElementById("parent");
++    const child = document.getElementById("child");
++    test.add_cleanup(() => parent.remove());
++    let transitionRuns = 0;
++    let transitionCancels = 0;
++    child.addEventListener("transitionrun", () => ++transitionRuns);
++    child.addEventListener("transitioncancel", () => ++transitionCancels);
++    const finished = new Promise(resolve => child.addEventListener("transitionend", resolve, { once: true }));
++
++    getComputedStyle(child).opacity;
++    parent.classList.add("changed");
++    await finished;
++
++    assert_equals(transitionRuns, 1, "The opacity transition starts once.");
++    assert_equals(transitionCancels, 0, "The opacity transition is not canceled.");
++}, "An opacity transition is not restarted while its inherited color transitions.");
++
++</script>
+--- /dev/null
++++ b/LayoutTests/webanimations/inherited-color-set-during-transition-expected.txt
+@@ -0,0 +1,7 @@
++child
++
++PASS A color set on the parent leaves a child's transitions alone.
++PASS They go on to their old end.
++PASS They arrive after eight changes of color.
++PASS None is cancelled or begun anew.
++
+--- /dev/null
++++ b/LayoutTests/webanimations/inherited-color-set-during-transition.html
+@@ -0,0 +1,62 @@
++<!DOCTYPE html>
++<meta charset="utf-8">
++<title>An inherited color that a script sets must not restart or stop a running transition</title>
++<link rel="help" href="https://bugs.webkit.org/show_bug.cgi?id=331776">
++<style>
++.child { opacity: 1; width: 100px; transition: opacity 2s linear, width 2s linear; }
++.changed .child { opacity: 0; width: 300px; }
++</style>
++<div id="parent" style="color: black"><div class="child">child</div></div>
++<script src="../resources/testharness.js"></script>
++<script src="../resources/testharnessreport.js"></script>
++<script>
++const parent = document.getElementById("parent"), child = parent.firstChild;
++let runs = 0, cancels = 0;
++child.addEventListener("transitionrun", () => ++runs);
++child.addEventListener("transitioncancel", () => ++cancels);
++function start() {
++    parent.className = ""; child.style.transition = "none"; getComputedStyle(child).opacity; child.style.transition = "";
++    getComputedStyle(child).opacity;
++    parent.className = "changed";
++    getComputedStyle(child).opacity;
++    const list = child.getAnimations();
++    for (const animation of list) { animation.pause(); animation.currentTime = 500; }
++    return list;
++}
++
++test(() => {
++    const list = start();
++    assert_equals(list.length, 2);
++    assert_approx_equals(+getComputedStyle(child).opacity, 0.75, 0.001, "a quarter of the way");
++    parent.style.color = "red";
++    assert_approx_equals(+getComputedStyle(child).opacity, 0.75, 0.001, "opacity after the color is set");
++    const now = child.getAnimations();
++    assert_equals(now.length, 2, "transitions after the color is set");
++    assert_true(now[0] === list[0] && now[1] === list[1], "they are the same ones");
++}, "A color set on the parent leaves a child's transitions alone.");
++
++test(() => {
++    const list = start();
++    getComputedStyle(child).opacity;
++    parent.style.color = "blue";
++    getComputedStyle(child).opacity;
++    for (const animation of child.getAnimations()) animation.currentTime = 1000;
++    assert_approx_equals(+getComputedStyle(child).opacity, 0.5, 0.001, "opacity");
++    assert_equals(getComputedStyle(child).width, "200px", "width");
++}, "They go on to their old end.");
++
++test(() => {
++    start(); runs = cancels = 0;
++    for (let i = 0; i < 8; i++) { parent.style.color = `rgb(${i * 20 + 1}, 0, 0)`; getComputedStyle(child).opacity; }
++    for (const animation of child.getAnimations()) animation.finish();
++    assert_equals(getComputedStyle(child).opacity, "0", "opacity"); assert_equals(getComputedStyle(child).width, "300px", "width");
++}, "They arrive after eight changes of color.");
++
++promise_test(async () => {
++    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
++    start(); await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
++    runs = cancels = 0; parent.style.color = "green"; getComputedStyle(child).opacity;
++    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
++    assert_equals(cancels, 0, "transitions cancelled"); assert_equals(runs, 0, "transitions begun");
++}, "None is cancelled or begun anew.");
++</script>

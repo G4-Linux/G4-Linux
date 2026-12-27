@@ -58,6 +58,8 @@ typedef struct {
 	gboolean ours, ours_next;   /* the Browser's own words are shown: that a page didn't come, or needed too much memory */
 	char *at;              /* its place, as JavaScript: "x, y" */
 	gboolean put_back;     /* woken: to its place, once it has loaded */
+	gint64 begun;          /* when it last began to load, seconds */
+	gint64 plain;          /* opened again without JavaScript's compiler after a crash: when (compiler.h) */
 } Rest;
 
 static gboolean tabs_may_sleep = TRUE;

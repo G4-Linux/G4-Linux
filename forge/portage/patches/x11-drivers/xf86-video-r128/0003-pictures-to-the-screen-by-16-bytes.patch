@@ -1,0 +1,166 @@
+Rage 128: a picture in main memory goes to the screen by 16 bytes at a time
+
+EXA keeps every picture in main memory with this driver, which can't blend (our patch to the X
+server). So each window's contents, once drawn, are copied to the screen by the processor. It
+doesn't cache the chip's memory: every store is a transfer of its own on the bus. On a
+PowerBook3,1 with a 7410 that is 37 MB/s by 4 bytes, 83 by 8 and 124 by 16.
+
+memcpy() uses vector registers from 2048 bytes a row on, which is a window 512 pixels wide; a
+menu or a button is narrower. The driver now has the function EXA asks for such copies
+(UploadToScreen), with vector registers from 64 bytes on.
+
+A 7450-class processor on a 60x bus, an upgrade card in an older Mac, traps at each vector store
+to memory that isn't cached. So as X starts, 4 KB go both ways, six times each in turn, to a page
+beyond the screen's, and the quickest turn of each decides: about a millisecond in all, reckoned
+from the PowerBook3,1's speeds. The log says which way was quicker. On a PowerMac3,3 with an
+upgrade card with two 7448s it was the 16 bytes, by more than two to one (530 ticks against 1168,
+and 534 against 1191 when it was tried again): that card doesn't trap there. One that does still
+hasn't been seen: how long the test takes on it, and that it then keeps the old way, is not known
+from a real Mac.
+
+--- a/src/r128_exa.c
++++ b/src/r128_exa.c
+@@ -32,6 +32,14 @@
+ #include "config.h"
+ #endif
+ 
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++#include <altivec.h>
++#include <sys/auxv.h>
++#include <asm/cputable.h>
++#undef bool		/* the server's */
++#undef pixel
++#endif
++
+ #include "r128.h"
+ #include "exa.h"
+ 
+@@ -308,6 +316,113 @@
+ 
+ #define R128DoneCopy R128Done
+ 
++/* A row of pixels from main memory to the chip's.  The processor doesn't cache
++ * the chip's memory, so every store is a transfer of its own on the bus, and
++ * the wider the better: on a PowerBook3,1 with a 7410, 37 MB/s by 4 bytes and
++ * 124 by 16.  memcpy() has vector registers from 2048 bytes on, since a
++ * program that uses them has them all saved at every switch; that is paid
++ * once for all the rows here.
++ *
++ * A 7450-class processor on a 60x bus (an upgrade card in an older Mac) traps
++ * at each of these stores: R128EXAInit() tries it, and wide says how it went.
++ */
++static Bool wide;
++
++static void
++R128CopyRow(CARD8 *dst, const CARD8 *src, int n)
++{
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++    int head = -(unsigned long)dst & 15;
++
++    if (wide && n >= 64) {
++	if (head) {
++	    memcpy(dst, src, head);
++	    dst += head, src += head, n -= head;
++	}
++	if (!((unsigned long)src & 15)) {
++	    for (; n >= 16; n -= 16, dst += 16, src += 16)
++		__asm__ __volatile__("dcbt %3,%1\n\tlvx 0,0,%1\n\tstvx 0,0,%2"
++				     : "=m" (*(CARD8 (*)[16]) dst)
++				     : "b" (src), "r" (dst), "b" (128), "m" (*(const CARD8 (*)[16]) src)
++				     : "v0");
++	} else {
++	    vector unsigned char perm = vec_lvsl(0, src), a = vec_ld(0, src);
++
++	    for (; n >= 16; n -= 16, dst += 16, src += 16) {
++		vector unsigned char b = vec_ld(15, src), v = vec_perm(a, b, perm);
++
++		__asm__ __volatile__("dcbt %3,%4\n\tstvx %1,0,%2"
++				     : "=m" (*(CARD8 (*)[16]) dst)
++				     : "v" (v), "r" (dst), "b" (128), "r" (src));
++		a = b;
++	    }
++	}
++	if (!n)
++	    return;
++    }
++#endif
++    memcpy(dst, src, n);
++}
++
++/* Both ways to copy, on a page beyond the screen's: the best of a few turns,
++ * as any of them may be interrupted.
++ */
++static void
++R128TryWide(ScreenPtr pScreen, R128InfoPtr info)
++{
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++    unsigned long long t, best[2] = { ~0ULL, ~0ULL };
++    CARD8 *page = info->ExaDriver->memoryBase + ((info->ExaDriver->offScreenBase + 4095) & ~4095UL);
++    CARD8 *mem;
++    int i, k;
++
++    wide = FALSE;
++    if (!(getauxval(AT_HWCAP) & PPC_FEATURE_HAS_ALTIVEC) ||
++	info->ExaDriver->offScreenBase + 8192 > info->ExaDriver->memorySize ||
++	!(mem = calloc(1, 4096 + 16)))
++	return;
++    for (i = 0; i < 12; i++) {
++	wide = i & 1;
++	t = __builtin_ppc_get_timebase();
++	for (k = 0; k < 4096; k += 1024)	/* (rows memcpy() has no vectors for) */
++	    R128CopyRow(page + k, mem + k, 1024);
++	t = __builtin_ppc_get_timebase() - t;
++	if (t < best[wide])
++	    best[wide] = t;
++    }
++    wide = best[1] < best[0];
++    free(mem);
++    xf86DrvMsg(xf86ScreenToScrn(pScreen)->scrnIndex, X_INFO,
++	       "Pictures go to the chip's memory by %d bytes at a time (4 KB: %llu against %llu ticks)\n",
++	       wide ? 16 : 4, best[wide], best[!wide]);
++#endif
++}
++
++/* EXA keeps every picture in main memory when the driver can't blend, so this
++ * is how each one gets to the screen.
++ */
++static Bool
++R128UploadToScreen(PixmapPtr pDst, int x, int y, int w, int h,
++		   char *src, int src_pitch)
++{
++    ScrnInfoPtr   pScrn     = xf86ScreenToScrn(pDst->drawable.pScreen);
++    R128InfoPtr   info      = R128PTR(pScrn);
++    int           cpp       = pDst->drawable.bitsPerPixel / 8;
++    int           dst_pitch = exaGetPixmapPitch(pDst);
++    CARD8         *dst      = info->ExaDriver->memoryBase + exaGetPixmapOffset(pDst)
++			      + y * dst_pitch + x * cpp;
++
++    if (pDst->drawable.bitsPerPixel < 8)
++	return FALSE;
++
++    R128WaitForIdle(pScrn);		/* what the chip still draws comes first */
++
++    for (; h > 0; h--, dst += dst_pitch, src += src_pitch)
++	R128CopyRow(dst, (const CARD8 *)src, w * cpp);
++
++    return TRUE;
++}
++
+ static void
+ R128Sync(ScreenPtr pScreen, int marker)
+ {
+@@ -466,6 +581,7 @@
+ 	 * file so I can't implement compositing without DRI.
+ 	 */
+ 
++	info->ExaDriver->UploadToScreen = R128UploadToScreen;
+ 	info->ExaDriver->WaitMarker = R128Sync;
+     }
+ 
+@@ -484,5 +600,6 @@
+     }
+ 
+     info->state_2d.composite_setup = FALSE;
++    R128TryWide(pScreen, info);
+     return TRUE;
+ }

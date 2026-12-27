@@ -28,7 +28,7 @@ archive() {   # archive SOURCE-PARENT SOURCE-DIR [MORE-DIRS...]
       --exclude="$dir/mkwords" --exclude="$dir/words.h" --exclude="$dir/test-colour" --exclude="$dir/test-quiet" --exclude="$dir/test-screen" \
       --exclude="$dir/down.h" --exclude="$dir/g4-splash-down" --exclude="$dir/test-down" \
       --exclude="$dir/g4-browser" --exclude="$dir/tools" \
-      --exclude="$dir/compile-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
+      --exclude="$dir/compile-blocklists" --exclude="$dir/join-blocklists" --exclude="$dir/filters" --exclude="$dir/filters.tmp" \
       -cf - "$dir" "$@" | gzip -9n
 }
 pack() {

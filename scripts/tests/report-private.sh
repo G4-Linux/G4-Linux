@@ -33,6 +33,17 @@ case "$1 $*" in *--no-legend*) echo "2 1000 janecitizen seat0" ;; list*) echo "2
 *) case "$*" in *Name*) echo Name=janecitizen ;; esac; echo Seat=seat0; echo State=active ;; esac
 X
 chmod +x "$T/bin/loginctl"; echo 'boot-device hd:3' | fake nvsetenv; echo '00:10.0 VGA [0300]: Radeon RV350 [1002:4e56]' | fake lspci
+cat > "$T/log/messages.1" <<'X'
+Dec 18 10:00:00 old-name kernel: Linux version 7.3.9-g4linux-r3
+Dec 18 10:00:01 old-name kernel: [    2.000000] nouveau 0000:00:10.0: the start two before
+Dec 19 10:00:00 old-name kernel: Linux version 7.3.9-g4linux-r3
+Dec 19 10:00:01 old-name kernel: [    0.000000] Kernel command line: root=/dev/sda3 ro g4linux.root=3f9b2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b quiet
+Dec 19 10:00:01 old-name kernel: [    2.000000] nouveau 0000:00:10.0: NVIDIA NV17 (017200a5)
+Dec 19 10:00:02 old-name kernel: [    2.100000] nouveau 0000:00:10.0: drm: No DCB data found in VBIOS
+Dec 19 10:00:02 old-name kernel: [    2.200000] usb 1-1: SerialNumber: 5B8207A1C3
+Dec 19 10:00:03 old-name kernel: [    2.300000] Console: switching to colour frame buffer device 128x48
+Dec 19 10:00:04 old-name g4-graphics[700]: nouveau for janecitizen
+X
 cat > "$T/log/messages" <<'X'
 Dec 20 10:00:00 old-name kernel: Linux version 7.3.9-g4linux-r3
 Dec 20 10:00:01 old-name elogind-daemon[900]: New session 2 of user janecitizen.
@@ -89,9 +100,13 @@ the graphics chip, its place and the time|radeon 0000:00:10\.0: VRAM: 64M at 16:
 that Wi-Fi is up, with addresses|wlan0 UP, addresses: 1 IPv4, 2 IPv6
 the iPod, as a kind|'s iPod
 the words before a freeze|the last words before a freeze
+NVIDIA's driver in the last start that had it|nouveau 0000:00:10\.0: drm: No DCB data found in VBIOS
+...with the text screen's driver|Console: switching to colour frame buffer device 128x48
+...and what the kernel was started with, without the disk's ID|command line: root=/dev/sda3 ro g4linux\.root=\(a disk's ID\) quiet
 the installation's choices|layout erase user \(left out\) host \(left out\) keyboard nz-mac
 the groups|^audio: 1$
 X
+check "NVIDIA's driver: only its last start, and only its lines" '[ "$(grep -A8 "^===== NVIDIA.s driver" $T/report | grep -c " kernel: ")" = 5 ] && ! grep -q "the start two before" $T/report'
 check "the report is for who asked for it alone, under a name no one can guess" '[ "$(stat -c %a $T/tmp/g4-report-*.txt)" = 600 ] && ls $T/tmp | grep -qE "^g4-report-[0-9]+-[0-9]+-[A-Za-z0-9]{6}\.txt$" && [ "$(ls $T/tmp | wc -l)" = 1 ]'
 # From the password window (pkexec), asked by account 12345.
 rm -f "$T/got"

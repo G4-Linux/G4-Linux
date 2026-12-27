@@ -13,6 +13,8 @@
 #   g4-update --status   the same, as a [Status] key file for System Settings, with how
 #                        far a year's release has got (prepared, installing, on trial)
 #   g4-update --status --local   only the latter (no network)
+#   g4-update --needs    what the update offered brings to this Mac: programs= (how many it
+#                        installs) and bytes= (what's still to be downloaded for it)
 #   g4-update --yes      update without asking
 #   g4-update --yes --auto       the daily automatic update: a year's release is not
 #                        prepared by itself, only offered
@@ -49,6 +51,8 @@ KEEP_LOCAL="--exclude g4linux/personal --exclude sys-firmware/b43-firmware"
 BINARY="--getbinpkgonly --binpkg-respect-user-patches=n"
 CACHE=/var/cache/g4linux/update
 MADE_FILE=/var/lib/g4linux/update-made     # when the newest update.json seen was made
+REPOS=/var/db/repos                        # the package settings: Gentoo's part (gentoo) and G4 Linux's (g4linux)
+NEW=$REPOS/.g4-update                      # new ones, until they're put in place: beside them, so that's a rename
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Software Update: %s\n' "$*" >&2; exit 1; }
@@ -147,13 +151,104 @@ status() {
 	return $code
 }
 
+# ---- The package settings ----
+# Gentoo's part is 133,000 files, 55 MB to fetch, and the same from one update to the next until G4 Linux takes in a newer
+# one. So a release has G4 Linux's part by itself as well (all of it, not what changed), and update.json names the Gentoo part
+# it goes with, by an ID made from its content (forge/repos-id.py). A Mac that has that one, as its file metadata/
+# g4linux-snapshot says, fetches the small archive. In any doubt, and if anything about it isn't right, it's the whole.
+
+# have_gentoo ID: this Mac's Gentoo part is that one, and nothing was put into it or taken out since (as by somebody's own
+# "emerge --sync", cut off before it came to that file): it still has as many folders no newer than that file as were counted.
+have_gentoo() {
+	local g=$REPOS/gentoo at=$REPOS/gentoo/metadata/g4linux-snapshot id="" n=""
+	[[ "${1:-}" =~ ^[0-9a-f]{128}$ ]] && [ -f "$at" ] || return 1
+	read -r id n < "$at" 2>/dev/null; [ "$id" = "$1" ] && [[ "$n" =~ ^[0-9]+$ ]] || return 1
+	[ "$(find "$g" -mindepth 1 -maxdepth 2 -path "$g/metadata" -prune -o -type d ! -newer "$at" -printf . 2>/dev/null | wc -c)" -eq "$n" ]
+}
+# unpack ARCHIVE: into $NEW, whole and on the disk, or nothing there at all. (Of a full disk tar says 100,000 times that it's
+# full; and with a clock that's behind, that each file is from the future.)
+unpack() {
+	local why
+	rm -rf "${NEW:?}"
+	why=$({ mkdir -p "$NEW" && tar --warning=no-timestamp -xJf "$1" -C "$NEW" && sync -f "$NEW"; } 2>&1 | { head -n 1; cat > /dev/null; }) && return 0
+	rm -rf "${NEW:?}"; [ -z "$why" ] || say "($why)"
+	return 1
+}
+# The small one: 1 if it can't be that one, for whatever reason.
+settings_own() {
+	local a="$CACHE/settings.tar.xz"
+	[ -n "$U_SETTINGS" ] && have_gentoo "$U_GENTOO" || return 1
+	rm -f "$a" "$a.sig"
+	if ! { fetch "$U_SETTINGS" "$a" && fetch "$U_SETTINGS.sig" "$a.sig"; } 2>/dev/null; then say "(G4 Linux's own by themselves couldn't be fetched: fetching all of them.)"; return 1; fi
+	signed "$a" || { say "(G4 Linux's own by themselves aren't signed with G4 Linux's key: fetching all of them.)"; return 1; }
+	unpack "$a" || { say "(G4 Linux's own by themselves couldn't be unpacked: fetching all of them.)"; return 1; }
+	[ "$(cat "$NEW/about" 2>/dev/null)" = "release=$U_VERSION revision=$U_REVISION gentoo=$U_GENTOO" ] && [ -f "$NEW/g4linux/profiles/repo_name" ] ||
+		{ rm -rf "${NEW:?}"; say "(G4 Linux's own by themselves aren't this release's: fetching all of them.)"; return 1; }
+	in_place g4linux
+}
+settings_whole() {
+	local a="$CACHE/repos.tar.xz" r
+	rm -f "$a" "$a.sig"
+	fetch "$U_REPOS" "$a" && fetch "$U_REPOS.sig" "$a.sig" || fail "could not fetch them."
+	signed "$a" || fail "they are not signed with G4 Linux's key."
+	unpack "$a" || fail "could not unpack them."
+	for r in gentoo g4linux; do [ -d "$NEW/$r" ] || { rm -rf "${NEW:?}"; fail "the settings have no $r repository."; }; done
+	in_place gentoo g4linux
+}
+# in_place NAME...: each new one takes the old one's place, in one step (mv --exchange): whenever that's cut off, there's a
+# whole one there. Where a file system can't do that, it's two, and settle puts right what was cut off between them. The old
+# ones stay as NAME.old until the update has ended.
+in_place() {
+	local r
+	for r in "$@"; do rm -rf "${REPOS:?}/$r.old"; done
+	for r in "$@"; do
+		if [ -d "$REPOS/$r" ] && ! mv -T --exchange "$NEW/$r" "$REPOS/$r" 2>/dev/null; then
+			mv -T "$REPOS/$r" "$REPOS/$r.old" || return 1
+		fi
+		[ -d "$REPOS/$r" ] || mv -T "$NEW/$r" "$REPOS/$r" || { settle; return 1; }
+	done
+	for r in "$@"; do [ ! -d "$NEW/$r" ] || mv -T "$NEW/$r" "$REPOS/$r.old"; done
+	rm -rf "${NEW:?}" "${CACHE:?}"/settings.tar.xz* "${CACHE:?}"/repos.tar.xz* "${CACHE:?}/repos"
+}
+settle() {
+	local r
+	for r in gentoo g4linux; do [ -d "$REPOS/$r" ] || [ ! -d "$REPOS/$r.old" ] || mv -T "$REPOS/$r.old" "$REPOS/$r"; done
+	rm -rf "${NEW:?}"
+}
+
+# brings INDEX: programs= (how many packages the update installs here) and bytes= (what it still has to download, with
+# the package settings: not said if their size isn't known). INDEX: the release's list of packages, checked.
+brings() {
+	local out settings
+	out=$(nice -n 10 python3 "$LIBEXEC/g4-update-needs" "$1") && [ -n "$out" ] || return 4
+	printf '%s\n' "$out" | sed -n '/^programs=/p'
+	settings=$U_REPOS_SIZE; [ -z "$U_SETTINGS" ] || ! have_gentoo "$U_GENTOO" || settings=$U_SETTINGS_SIZE
+	[ "$settings" -gt 0 ] && printf 'bytes=%s\n' "$(( $(printf '%s\n' "$out" | sed -n 's/^bytes=//p') + settings ))"
+	return 0
+}
+needs() {
+	local dir
+	describe || return $?
+	pending && [ "$U_OFFLINE" != 1 ] || return 1
+	dir="$CACHE/index"; [ "$(id -u)" = 0 ] || dir="${XDG_CACHE_HOME:-$HOME/.cache}/g4linux/update"
+	"$LIBEXEC/g4-index" fetch "$U_BINHOST" "$U_INDEX" "$dir" || return 2
+	brings "$dir/Packages"
+}
+# The same in words, for a terminal: "14 programs, 60 MB to download."
+brings_said() {
+	brings "$1" 2>/dev/null | awk -F= '$1 == "programs" { n = $2 } $1 == "bytes" { b = $2; known = 1 }
+		END { if (n > 0) printf "%d program%s%s.\n", n, n == 1 ? "" : "s",
+			!known ? "" : b == 0 ? ", downloaded already" : b < 1e6 ? sprintf(", %.0f KB to download", b / 1e3) : sprintf(", %.0f MB to download", b / 1e6) }'
+}
+
 yes=0 auto=0 local_only=0 action=update
 for a in "$@"; do
 	case "$a" in
-		-h|--help) sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h|--help) sed -n '3,/^[^#]/ { /^#/ s/^# \{0,1\}//p }' "$0"; exit 0 ;;
 		--check) action=check ;;
 		--status) action=status ;;
 		--local) local_only=1 ;;
+		--needs) action=needs ;;
 		--index) action=index ;;
 		-y|--yes) yes=1 ;;
 		--auto) auto=1 ;;
@@ -164,6 +259,7 @@ for a in "$@"; do
 done
 case "$action" in
 	status) status "$local_only"; exit $? ;;
+	needs) needs; exit $? ;;
 	check)
 		describe || exit $?
 		case "$(major_stage)" in
@@ -204,6 +300,7 @@ if major_busy; then
 	esac
 	exit 0
 fi
+settle
 describe || exit $?
 pending || { say "G4 Linux is up to date ($U_THIS_SHOWN)."; [ -n "$U_INSTALL_VERSION" ] && say "$U_INSTALL_NAME is available as a new install: $U_INSTALL_URL"; exit 0; }
 offer
@@ -220,26 +317,16 @@ if [ "$U_OFFLINE" = 1 ]; then
 	"$MAJOR" prepare
 	exit $?
 fi
-if [ "$yes" != 1 ]; then
-	read -r -p "Update now? [Y/n] " answer
-	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
-fi
-
 # 1. Its list of packages, checked, and the package settings it was built with, so its
 #    packages match. (Both here before anything is changed.)
 "$LIBEXEC/g4-index" fetch "$U_BINHOST" "$U_INDEX" "$CACHE/index" || fail "not updating."
+if [ "$yes" != 1 ]; then
+	brings_said "$CACHE/index/Packages"
+	read -r -p "Update now? [Y/n] " answer
+	case "$answer" in [nN]*) say "Not updating."; exit 0 ;; esac
+fi
 say "Fetching the package settings..."
-fetch "$U_REPOS" "$CACHE/repos.tar.xz" && fetch "$U_REPOS.sig" "$CACHE/repos.tar.xz.sig" || fail "could not fetch them."
-signed "$CACHE/repos.tar.xz" || fail "they are not signed with G4 Linux's key."
-rm -rf "$CACHE/repos" && mkdir -p "$CACHE/repos" && tar -xJf "$CACHE/repos.tar.xz" -C "$CACHE/repos" || fail "could not unpack them."
-for r in gentoo g4linux; do
-	[ -d "$CACHE/repos/$r" ] || fail "the settings have no $r repository."
-done
-for r in gentoo g4linux; do
-	rm -rf "/var/db/repos/$r.old"
-	[ -d "/var/db/repos/$r" ] && mv "/var/db/repos/$r" "/var/db/repos/$r.old"
-	mv "$CACHE/repos/$r" "/var/db/repos/$r"
-done
+settings_own || settings_whole || fail "could not put them in place."
 
 # 2. Where the packages are (the checked list), and that each must carry G4 Linux's
 #    signature. (Not Gentoo's own server: it has them for any PowerPC, under a key that is
@@ -263,7 +350,7 @@ emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --qui
 	fail "the update did not finish; run it again (what was done is kept)."
 emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
 emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
-rm -rf /var/db/repos/gentoo.old /var/db/repos/g4linux.old
+rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
 # The settings G4 Linux keeps in other packages' files, as this release has them. (And the
 # plain defaults other packages bring for G4 Linux's own files go: g4-setup's "settled".)
 /usr/libexec/g4linux/g4-setup --update >/dev/null || say "(could not reapply G4 Linux's settings: run sudo /usr/libexec/g4linux/g4-setup --update)"

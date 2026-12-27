@@ -240,7 +240,7 @@ static int boxes[NBOX][4], nbox;
 static int use_boxes = 1;       /* separate boxes (G4_BOXES=0: one, as before) */
 static int clip[4];             /* the box being drawn now (all of the screen: 0 0 sw sh) */
 
-static void say(const char *f, ...)
+__attribute__((format(printf, 1, 2))) static void say(const char *f, ...)
 {
 	if (!debug) return;
 	va_list a; va_start(a, f); fprintf(stderr, "g4-compositor: "); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a);
@@ -310,7 +310,7 @@ static unsigned long long system_ns(int io)
 	return (io ? v[4] : v[0] + v[1] + v[2] + v[5] + v[6] + v[7]) * (1000000000ull / sysconf(_SC_CLK_TCK));
 }
 
-static void trace(const char *f, ...)
+__attribute__((format(printf, 1, 2))) static void trace(const char *f, ...)
 {
 	if (!tracing) return;
 	struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);

@@ -1,0 +1,92 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# g4-start-graphics: with which graphics this Mac starts by itself, where that isn't the chip's own driver.
+#
+# Two kinds of Macs need it:
+#
+#   - One with Apple's GeForce 4 MX, 420 Go or 440 Go (NV17, NV18). Owners have a dark screen with NVIDIA's driver
+#     (nouveau), so a kernel with linux/0093 leaves these to Open Firmware's screen unless nouveau.modeset=1 is among
+#     its arguments. Not the 17-inch iMac G4 of 2002 (PowerMac4,5). docs/models.md, section 5, has the reasons.
+#   - One that G4 Linux was installed on from Safe graphics. It goes on starting that way.
+#
+# GRUB's Graphics menu has the other way for both: "The graphics chip's own driver" (41_g4linux). It's one start's, until
+# somebody has logged in with it and used the desktop for a minute. Then it stays, over updates too. A start that shows
+# nothing changes nothing. On a Mac with such a GeForce it's the same the other way round: Safe graphics stays, too, once
+# it was used (so that its owner needn't choose it at each start while the kernel is one without 0093).
+#
+# What stays is one line at the end of /etc/default/grub, which every GRUB menu is made from. An owner's own lines there
+# are left alone.
+#
+#   g4-start-graphics here        is it such a GeForce? (the exit status)
+#   g4-start-graphics installed   (as root, g4-install in the new system) as this start is, from now on
+#   g4-start-graphics used        (as root, beside the desktop: g4-graphics' service) keeps what this start says, once it's used
+#   g4-start-graphics update      (as root, g4-setup after an update) the same at once, if somebody's desktop is there: an
+#                                 owner whose GeForce has a picture with its own driver keeps it, though an older kernel
+#                                 started it unasked and the new one won't
+#
+# For tests: G4_SYSFS, G4_DT (the device tree), G4_CMDLINE, G4_DEFAULT_GRUB, G4_GRUB_CFG, G4_USED (seconds), G4_LOOK.
+set -u
+SYS="${G4_SYSFS:-/sys}"
+DT="${G4_DT:-/proc/device-tree}"
+CMDLINE="${G4_CMDLINE:-/proc/cmdline}"
+DEFAULTS="${G4_DEFAULT_GRUB:-/etc/default/grub}"
+MENU="${G4_GRUB_CFG:-/boot/grub/grub.cfg}"
+SAFE="nouveau.modeset=0 radeon.modeset=0 video=aty128fb:off g4linux.graphics=safe"
+OWN="nouveau.modeset=1"
+MARK="# g4-start-graphics"
+
+# The GeForce that the kernel leaves to Open Firmware: its folder in /sys. (The same test as the kernel's.)
+geforce() {
+	local d
+	tr '\0' '\n' 2>/dev/null < "$DT/compatible" | grep -qx 'PowerMac4,5' && return 1
+	for d in "$SYS"/bus/pci/devices/*; do
+		case "$(cat "$d/class" "$d/vendor" "$d/device" 2>/dev/null | tr '\n' ' ')" in
+			0x03*" 0x10de 0x017"?" "|0x03*" 0x10de 0x018"?" ") [ -e "$d/of_node/NVDA,BMP" ] && { echo "$d"; return 0; } ;;
+		esac
+	done
+	return 1
+}
+# g4linux.graphics= of this start (the last one counts), and whether the GeForce has its own driver in it.
+started() { tr ' ' '\n' 2>/dev/null < "$CMDLINE" | sed -n 's/^g4linux\.graphics=//p' | tail -n 1; }
+on_nouveau() { local d; d=$(geforce) && [ "$(basename "$(readlink "$d/driver" 2>/dev/null)")" = nouveau ]; }
+
+# Our line's words now, and in their place WORDS (none: no line). The file whole, and readable to a shell, or as it was.
+words() { sed -n "s/^GRUB_CMDLINE_LINUX_DEFAULT=\"\\\$GRUB_CMDLINE_LINUX_DEFAULT \\(.*\\)\" *$MARK\$/\\1/p" "$DEFAULTS" 2>/dev/null | tail -n 1; }
+keep() {
+	local new was
+	[ -f "$DEFAULTS" ] || return 1
+	[ "$(words)" != "$1" ] || return 0
+	was=$(cat "$DEFAULTS"; echo x)
+	new=$(mktemp "$DEFAULTS.XXXXXX") && cp -p "$DEFAULTS" "$new" && sed -i "/$MARK\$/d" "$new" &&
+		{ [ -z "$(tail -c 1 "$new")" ] || echo >> "$new"; } &&
+		{ [ -z "$1" ] || echo "GRUB_CMDLINE_LINUX_DEFAULT=\"\$GRUB_CMDLINE_LINUX_DEFAULT $1\"   $MARK" >> "$new"; } &&
+		sh -n "$new" 2>/dev/null && sync "$new" && mv "$new" "$DEFAULTS" || { [ -z "$new" ] || rm -f "$new"; return 1; }
+	# The menu beside the one there is, so that a Mac switched off in the middle still has one. Without a new one the
+	# line goes again, too, and the next start tries once more. (No menu yet: g4-install makes it.)
+	[ -f "$MENU" ] || return 0
+	grub-mkconfig -o "$MENU.graphics" > /dev/null 2>&1 && grep -q '^[[:space:]]*linux[[:space:]].* root=' "$MENU.graphics" &&
+		sync "$MENU.graphics" && mv "$MENU.graphics" "$MENU" || { rm -f "$MENU.graphics"; printf %s "${was%x}" > "$DEFAULTS"; return 1; }
+}
+
+# What this start says should stay, now that somebody uses its desktop.
+settle() {
+	case "$(started)" in
+		safe) if geforce > /dev/null; then keep "$SAFE"; fi ;;
+		nogl|noeffects) ;;                     # (one start's, as on every Mac)
+		*) if on_nouveau; then keep "$OWN"; elif [ "$(started)" = own ] && [ "$(words)" = "$SAFE" ]; then keep ""; fi ;;
+	esac
+}
+# Somebody's desktop has been there for a minute.
+in_use() { [ "$(ps -o etimes= -p "$(pgrep -o -x g4-shell || echo 0)" 2>/dev/null | tr -d ' ')" -ge "${G4_USED:-60}" ] 2>/dev/null; }
+
+case "${1:-}" in
+	here) geforce > /dev/null ;;
+	installed) case "$(started)" in safe) keep "$SAFE" ;; own) if geforce > /dev/null; then keep "$OWN"; fi ;; esac ;;
+	used)
+		# (Nothing to wait for on the other Macs.)
+		[ -f "$DEFAULTS" ] && { geforce > /dev/null || [ -n "$(words)" ]; } || exit 0
+		until in_use; do sleep "${G4_LOOK:-20}"; done
+		settle ;;
+	update) if in_use; then settle; fi ;;
+	*) sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

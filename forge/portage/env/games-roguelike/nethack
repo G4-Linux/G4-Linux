@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# NetHack is played in Terminal. Gentoo's launcher starts it without one, and it ends at once ("Can't get TERM"). So ours opens it
+# as the App Store does (shell/store.conf). Portage runs this by itself, for its path: /etc/portage/env/games-roguelike/nethack.
+post_src_install() {
+	local f=${ED}/usr/share/applications/nethack.desktop
+	grep -qx 'Exec=nethack' "${f}" || die "NetHack's launcher isn't as it was: look at forge/portage/env/games-roguelike/nethack"
+	sed -i -e 's/^Name=.*/Name=NetHack/' -e 's/^Exec=.*/Exec=g4-terminal --title=NetHack --geometry=80x26 -x nethack/' "${f}" || die
+}

@@ -74,15 +74,20 @@ setup)
 	echo "set up" ;;
 build)
 	mkdir -p $T/build $T/shell
+	# Nothing from an earlier build may stand in for a program that doesn't compile now.
+	rm -f $T/build/g4-dm $T/shell/g4-login $T/keychain/g4-keychaind $T/keychain/g4-keychain
 	cp "$REPO"/apps/dm/*.c "$REPO"/apps/dm/*.h "$REPO"/apps/dm/Makefile $T/build/
 	(cd $T/build && make -s clean && make -s CFLAGS="-O2 -g" 2>&1 | grep -E "warning|error")
-	cp "$REPO"/shell/g4-login.c "$REPO"/shell/glass.h $T/shell/
+	cp "$REPO"/shell/g4-login.c "$REPO"/shell/glass.h "$REPO"/shell/frost.h $T/shell/
 	sed -i "s|#define DATA \"/usr/share/g4linux\"|#define DATA \"$T/share/g4linux\"|" $T/shell/g4-login.c
 	(cd $T/shell && gcc -O2 -g -std=gnu11 -Wall -Wextra $(pkg-config --cflags gtk+-3.0 x11) -o g4-login g4-login.c \
 		$(pkg-config --libs gtk+-3.0 x11) -lm 2>&1 | grep -E "warning|error")
 	# the login keychain's service and command, for the keychain test (g4linux/keychain)
 	mkdir -p $T/keychain && cp -a "$REPO"/apps/keychain/. $T/keychain/
 	(cd $T/keychain && make -s clean && make -s CFLAGS="-O2 -g" 2>&1 | grep -E "warning|error")
+	for p in $T/build/g4-dm $T/shell/g4-login $T/keychain/g4-keychaind $T/keychain/g4-keychain; do
+		[ -x $p ] || { echo "not compiled: $p" >&2; exit 1; }
+	done
 	sudo install -m 755 $T/build/g4-dm $T/shell/g4-login "$REPO"/apps/dm/tests/session.sh "$REPO"/apps/dm/tests/power.sh \
 		"$REPO"/apps/dm/tests/bad-greeter.sh "$REPO"/apps/dm/tests/pam-daemon.sh "$REPO"/apps/dm/tests/slow-reset-x.py \
 		$T/keychain/g4-keychaind $T/keychain/g4-keychain $T/bin/

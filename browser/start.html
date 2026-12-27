@@ -1,23 +1,24 @@
 <!DOCTYPE html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Start</title>
+<title>Start Page</title>
 <style>
-  html { background: linear-gradient(#1a1d24, #090a0d) fixed; color: #e4e6ea;
-         font: 15px "DejaVu Sans", sans-serif; height: 100%; }
+  :root { color-scheme: light dark; --page: #f5f5f7; --words: #1d1d1f; --quiet: #6b6b70; --field: #fff; --edge: #c8c8cc; --button: #fff; --accent: #0071eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #1e1e20; --words: #e5e5e7; --quiet: #a4a4a9; --field: #2c2c2e; --edge: #48484a; --button: #323234; --accent: #0a74e0; }
+  }
+  html { background: var(--page); color: var(--words); font: 15px Inter, "DejaVu Sans", sans-serif; height: 100%; }
   body { max-width: 40em; margin: 0 auto; padding: 9vh 1em; text-align: center; }
   .g4 svg { display: block; width: 110px; margin: 0 auto; }
   form { margin: 2.2em 0; }
-  input { width: 70%; font: inherit; padding: .55em .8em; border-radius: 6px;
-          border: 1px solid #3a3f4b; background: #2b2f38; color: #fff; }
-  input:focus { outline: 2px solid #009ddc; }
+  input { width: 70%; font: inherit; padding: .55em .8em; border-radius: 6px; border: 1px solid var(--edge); background: var(--field); color: var(--words); }
+  input:focus { outline: 2px solid var(--accent); }
   ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .6em; }
-  a { display: block; padding: .5em .9em; border-radius: 6px; background: #2b2f38;
-      color: #e4e6ea; text-decoration: none; }
-  a:hover { background: #009ddc; color: #fff; }
+  a { display: block; padding: .5em .9em; border-radius: 6px; border: 1px solid var(--edge); background: var(--button); color: var(--words); text-decoration: none; }
+  a:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
   h1 { margin: 0; }
-  a.g4, a.g4:hover { display: inline-block; background: none; padding: 0; }
-  p.note { color: #8d939e; font-size: 12px; margin-top: 3em; }
+  a.g4, a.g4:hover { display: inline-block; background: none; border: 0; padding: 0; }
+  p.note { color: var(--quiet); font-size: 12px; margin-top: 3em; }
 </style>
 <h1><a class="g4" href="https://g4linux.com/" title="G4 Linux" aria-label="G4 Linux"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 24">
 
@@ -29,15 +30,14 @@
 </form>
 <ul>
   <li><a href="https://g4linux.com/">G4 Linux</a>
-  <li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo Lite</a>
+  <li><a href="https://lite.duckduckgo.com/lite/">DuckDuckGo</a>
   <li><a href="https://en.m.wikipedia.org/">Wikipedia</a>
-  <li><a href="https://lite.cnn.com/">CNN Lite</a>
-  <li><a href="https://text.npr.org/">NPR text</a>
+  <li><a href="https://lite.cnn.com/">CNN</a>
+  <li><a href="https://text.npr.org/">NPR</a>
   <li><a href="https://news.ycombinator.com/">Hacker News</a>
-  <li><a href="https://old.reddit.com/">Reddit (old)</a>
+  <li><a href="https://old.reddit.com/">Reddit</a>
   <li><a href="https://lobste.rs/">Lobsters</a>
-  <li><a href="https://forums.gentoo.org/">Gentoo forums</a>
+  <li><a href="https://forums.gentoo.org/">Gentoo Forums</a>
 </ul>
-<p class="note">Pages heavy with JavaScript are slow on a G4: the menu's JavaScript switch turns it off.
-Your own start page: ~/.config/g4-browser/start.html</p>
+<p class="note">Is a page slow? Many are quicker without JavaScript: switch it off in the menu at the right of the address.</p>
 </html>

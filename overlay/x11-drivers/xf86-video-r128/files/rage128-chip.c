@@ -8,6 +8,10 @@
  *   chip bench [SECONDS [WORDS]]  how many a second, SECONDS each (2): one line for each,
  *                        NAME TAB NUMBER TAB MILLISECONDS-EACH; only those with WORDS in
  *                        their name, if given
+ *   chip text [SEED]     pages of letters of every kind X has (smooth, for flat panels, plain),
+ *                        among fills and copies, on the screen and off it: one line for each,
+ *                        NAME TAB a number made of all its pixels. The processor draws letters
+ *                        with every driver, so two drivers' lines are the same if both are right
  *   chip show SECONDS    red, green, blue, white, grey and a ramp, filled by the chip in
  *                        the upper row and put by the processor in the lower: the rows
  *                        look the same if the chip and the processor agree on the colours
@@ -19,11 +23,18 @@
  *                        a part of it that isn't on the screen. What a moved window costs
  *                        on fbdev is this, times its size. Not while X is on r128: it keeps
  *                        pictures there
+ *   chip clock           (root) the clock of the screen, and of the chip's own film picture
+ *                        (XVideo), as the chip has them now. The film picture can do 125 MHz:
+ *                        above that it must run at a half or a quarter
+ *   chip film SECONDS    the colours of "show" again, the upper row as a film by XVideo with a
+ *                        bar that moves through it, the lower by the processor. Only if
+ *                        "clock" has said that it's right
  */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/Xrender.h>
 #include <X11/extensions/XShm.h>
+#include <X11/extensions/Xvlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -339,7 +350,127 @@ static void bench(void)
 		for (int y = 0; y < 30; y++)
 			XRenderCompositeString8(d, PictOpOver, pen, pb, a8, gs, 0, 0, 10, 16 + y * 16, line, 60);
 		XCopyArea(d, bp, w, gc, 0, 0, 500, 500, 60, 60));
+	/* What GTK does for every redraw: a picture made for it, filled, its boxes and shades blended
+	 * in, some text, copied to the window and thrown away. */
+	static const int size[2][2] = {{500, 400}, {200, 60}};
+	XRenderColor shade = {0x0800, 0x0800, 0x0800, 0x2000};
+	for (int i = 0; i < 2; i++) {
+		int ww = size[i][0], hh = size[i][1];
+		MEASURE(i ? "a 200x60 redraw as GTK does it" : "a 500x400 redraw as GTK does it", 1,
+			Pixmap np = XCreatePixmap(d, w, ww, hh, depth);
+			Picture pp = XRenderCreatePicture(d, np, f, 0, NULL);
+			XRenderFillRectangle(d, PictOpSrc, pp, &paper, 0, 0, ww, hh);
+			for (int k = 0; k < 10; k++)
+				XRenderFillRectangle(d, PictOpOver, pp, &shade, k * ww / 20, k * hh / 20, ww / 2, hh / 2);
+			for (int y = 16; y < hh; y += 32)
+				XRenderCompositeString8(d, PictOpOver, pen, pp, a8, gs, 0, 0, 10, y, line, ww / 10);
+			XCopyArea(d, np, w, gc, 0, 0, ww, hh, 60, 60);
+			XRenderFreePicture(d, pp);
+			XFreePixmap(d, np));
+	}
 	MEASURE("read 100x100 back", 1, XImage *g = XGetImage(d, w, 0, 0, 100, 100, AllPlanes, ZPixmap); XDestroyImage(g));
+}
+
+/* ---- text ---- */
+
+static void page(const char *what, Drawable from, int n)
+{
+	XImage *g = XGetImage(d, from, 0, 0, W, H, AllPlanes, ZPixmap);
+	uint32_t h = 2166136261u;
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++)
+			h = (h ^ (XGetPixel(g, x, y) & all)) * 16777619u;
+	printf("%s, page %d\t%08x\n", what, n, h);
+	fflush(stdout);
+	XDestroyImage(g);
+}
+
+static int upto(int n) { return (rnd() >> 8) % n; }
+
+/* 26 letters, of 1, 8 or 32 bits (red, green and blue each with its own edge), of many sizes */
+static GlyphSet letters(XRenderPictFormat *f, int bits, int big)
+{
+	GlyphSet gs = XRenderCreateGlyphSet(d, f);
+	for (Glyph i = 0; i < 26; i++) {
+		int ww = i == 25 ? 0 : 1 + upto(big), hh = i == 25 ? 0 : 1 + upto(big);       /* (a space) */
+		int line = ((ww * bits + 31) & ~31) / 8;
+		unsigned char *b = calloc(1, line * hh + 4);
+		for (int k = 0; k < line * hh; k++)
+			b[k] = rnd() >> 9;
+		XGlyphInfo gi = {.width = ww, .height = hh, .x = upto(5) - 2, .y = hh * 3 / 4, .xOff = 2 + big * 2 / 3, .yOff = 0};
+		XRenderAddGlyphs(d, gs, &i, &gi, 1, (char *)b, line * hh);
+		free(b);
+	}
+	return gs;
+}
+
+static void text(uint32_t from)
+{
+	W = 640, H = 480;
+	XRenderPictFormat *vf = XRenderFindVisualFormat(d, vis), *a1 = XRenderFindStandardFormat(d, PictStandardA1),
+		*a8 = XRenderFindStandardFormat(d, PictStandardA8), *argb = XRenderFindStandardFormat(d, PictStandardARGB32);
+	const struct { const char *name; XRenderPictFormat *f, *mask; int bits; } kind[] = {
+		{"smooth letters", a8, a8, 8}, {"smooth letters, one by one", a8, NULL, 8},
+		{"letters for flat panels", argb, argb, 32}, {"letters for flat panels, one by one", argb, NULL, 32},
+		{"plain letters", a1, a1, 1}, {"plain letters, one by one", a1, NULL, 1}};
+	w = window(20, 20, W, H, rgb(240, 240, 240));
+	Pixmap off = XCreatePixmap(d, root, W, H, depth), pp = XCreatePixmap(d, root, 37, 29, 32);
+	Picture pw = XRenderCreatePicture(d, w, vf, 0, NULL), po = XRenderCreatePicture(d, off, vf, 0, NULL);
+	XRenderPictureAttributes rep = {.repeat = RepeatNormal};
+	Picture paint = XRenderCreatePicture(d, pp, argb, CPRepeat, &rep);
+	XRenderColor c = {0xf000, 0xf000, 0xf000, 0xffff};
+	XRenderFillRectangle(d, PictOpSrc, po, &c, 0, 0, W, H);
+	XRenderFillRectangle(d, PictOpSrc, paint, &c, 0, 0, 37, 29);
+	for (int i = 0; i < 40; i++) {
+		XRenderColor q = {upto(0x8000), upto(0x8000), upto(0x8000), 0x8000 + upto(0x8000)};
+		XRenderFillRectangle(d, PictOpSrc, paint, &q, upto(37), upto(29), 1 + upto(20), 1 + upto(20));
+	}
+	XSync(d, False);
+	usleep(300000);
+	for (unsigned k = 0; k < sizeof kind / sizeof *kind; k++) {
+		seed = from + k;
+		GlyphSet gs[2] = {letters(kind[k].f, kind[k].bits, 12), letters(kind[k].f, kind[k].bits, 40)};
+		for (int n = 1; n <= 6; n++) {
+			for (int i = 0; i < 40; i++) {
+				int on = n % 2 ? 1 : upto(2);           /* (odd pages all on the screen) */
+				Drawable t = on ? w : off;
+				Picture pt = on ? pw : po;
+				int x = upto(W), y = upto(H), ww = 1 + upto(W / 2), hh = 1 + upto(H / 2);
+				XRenderColor q = {upto(0x10000), upto(0x10000), upto(0x10000), i % 3 ? 0xffff : 0x9000};
+				Picture ink = i % 5 ? XRenderCreateSolidFill(d, &q) : paint;
+				if (i % 7 == 6) {
+					XRectangle r[2] = {{x, y, ww, hh}, {upto(W), upto(H), 60, 200}};
+					XRenderSetPictureClipRectangles(d, pt, 0, 0, r, 2);
+				}
+				/* three lines at once, now and then a very long one, partly outside */
+				char s[3][700];
+				XGlyphElt8 e[3];
+				for (int j = 0; j < 3; j++) {
+					int len = i == 13 && j == 1 ? 700 : 1 + upto(50);
+					for (int m = 0; m < len; m++)
+						s[j][m] = upto(26);
+					e[j] = (XGlyphElt8){gs[!upto(4)], s[j], len, j ? -upto(300) : 0, j ? 14 + upto(20) : 0};
+				}
+				XRenderCompositeText8(d, i % 11 == 10 ? PictOpAdd : PictOpOver, ink, pt, kind[k].mask, upto(30), upto(30), x - 60, y, e, 3);
+				if (i % 7 == 6)
+					XRenderChangePicture(d, pt, CPClipMask, &(XRenderPictureAttributes){.clip_mask = None});
+				if (ink != paint)
+					XRenderFreePicture(d, ink);
+				/* and between them what the chip does */
+				XSetForeground(d, gc, rgb(upto(256), upto(256), upto(256)));
+				if (i % 4 == 1)
+					XFillRectangle(d, t, gc, upto(W), upto(H), 1 + upto(120), 1 + upto(60));
+				if (i % 4 == 2)
+					XCopyArea(d, t, t, gc, 0, 16, W, H - 16, 0, 0);
+				if (i % 4 == 3)
+					XCopyArea(d, upto(2) ? w : off, t, gc, 0, 0, ww, hh, x / 2, y / 2);
+			}
+			page(kind[k].name, w, n);
+			page("  the same off the screen", off, n);
+		}
+		XRenderFreeGlyphSet(d, gs[0]);
+		XRenderFreeGlyphSet(d, gs[1]);
+	}
 }
 
 /* ---- show ---- */
@@ -452,11 +583,94 @@ static int vram(void)
 	return 0;
 }
 
+/* ---- the film picture ---- */
+
+/* Register 8 of the clocks: bits 8 and 9 say by how much the screen's clock is divided for it. */
+static int clocks(void)
+{
+	struct fb_var_screeninfo v;
+	int fb = open("/dev/fb0", O_RDWR), r = open("/sys/class/graphics/fb0/device/resource2", O_RDWR);
+	if (fb < 0 || r < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &v) || !v.pixclock) {
+		perror("chip: the clocks");
+		return 2;
+	}
+	volatile uint8_t *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, r, 0);
+	if (m == MAP_FAILED) {
+		perror("chip: the chip's registers");
+		return 2;
+	}
+	uint8_t was = m[8];                                      /* which clock register is chosen */
+	m[8] = 8;                                                /* (without the bit for writing) */
+	__sync_synchronize();
+	uint32_t e = __builtin_bswap32(*(volatile uint32_t *)(m + 12));
+	__sync_synchronize();
+	m[8] = was;
+	static const int by[4] = {1, 2, 4, 0};
+	int n = by[e >> 8 & 3];
+	double mhz = 1e6 / v.pixclock, film = n ? mhz / n : 0;
+	printf("the screen: %ux%u, %.1f MHz; the film picture: a %s of it, %.1f MHz (register %08x): %s\n", v.xres, v.yres, mhz,
+	       n == 1 ? "whole" : n == 2 ? "half" : n == 4 ? "quarter" : "part nobody knows", film, e, n && film <= 125 ? "right" : "TOO FAST");
+	return !(n && film <= 125);
+}
+
+static int film(int s)
+{
+	static const int c[6][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}, {128, 128, 128}, {255, 160, 0}};
+	unsigned na = 0; XvAdaptorInfo *a = NULL; XvPortID port = 0;
+	if (XvQueryAdaptors(d, root, &na, &a) == Success)
+		for (unsigned i = 0; i < na && !port; i++)
+			for (unsigned k = 0; k < a[i].num_ports && !port; k++)
+				if (a[i].type & XvImageMask && XvGrabPort(d, a[i].base_id + k, CurrentTime) == Success)
+					port = a[i].base_id + k;
+	if (!port) {
+		printf("no film picture here\n");
+		return 2;
+	}
+	W = DisplayWidth(d, DefaultScreen(d)), H = DisplayHeight(d, DefaultScreen(d));
+	w = window(0, 0, W, H, rgb(30, 40, 60));
+	int n = W / 6, fw = 720, fh = 288;
+	XImage *im = image(n, H / 3);
+	for (int i = 0; i < 6; i++) {
+		for (int y = 0; y < H / 3; y++)
+			for (int x = 0; x < n; x++)
+				XPutPixel(im, x, y, rgb(c[i][0], c[i][1], c[i][2]));
+		XPutImage(d, w, gc, im, 0, 0, i * n, H / 2 + 10, n, H / 3);
+	}
+	XvImage *f = XvCreateImage(d, port, 0x32315659 /* YV12 */, NULL, fw, fh);     /* what Videos sends: one light, two colours */
+	if (!f || !(f->data = malloc(f->data_size)))
+		return 2;
+	uint8_t *Y = (uint8_t *)f->data + f->offsets[0], *V = (uint8_t *)f->data + f->offsets[1], *U = (uint8_t *)f->data + f->offsets[2];
+	double end = now() + s; int shown = 0;
+	while (now() < end) {
+		int bar = shown * 4 % (fw - 24);
+		for (int y = 0; y < fh; y++)
+			for (int x = 0; x < fw; x++) {
+				const int *p = c[x * 6 / fw]; int in = x >= bar && x < bar + 24;
+				Y[y * f->pitches[0] + x] = in ? 16 : 16.5 + .257 * p[0] + .504 * p[1] + .098 * p[2];
+				if (!(y & 1) && !(x & 1)) {
+					U[y / 2 * f->pitches[2] + x / 2] = in ? 128 : 128.5 - .148 * p[0] - .291 * p[1] + .439 * p[2];
+					V[y / 2 * f->pitches[1] + x / 2] = in ? 128 : 128.5 + .439 * p[0] - .368 * p[1] - .071 * p[2];
+				}
+			}
+		XvPutImage(d, port, w, gc, f, 0, 0, fw, fh, 0, H / 8, n * 6, H / 3);
+		XSync(d, False);
+		shown++;
+		usleep(20000);
+	}
+	XvStopVideo(d, port, w);
+	XvUngrabPort(d, port, CurrentTime);
+	XSync(d, False);
+	printf("%d pictures of a film shown in %d s\n", shown, s);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *what = argc > 1 ? argv[1] : "";
 	if (!strcmp(what, "vram"))
 		return vram();
+	if (!strcmp(what, "clock"))
+		return clocks();
 	if (!(d = XOpenDisplay(NULL))) {
 		fprintf(stderr, "chip: no X server on %s\n", XDisplayName(NULL));
 		return 2;
@@ -475,10 +689,16 @@ int main(int argc, char **argv)
 		bench();
 		return 0;
 	}
+	if (!strcmp(what, "text")) {
+		text(argc > 2 ? strtoul(argv[2], NULL, 0) : 1);
+		return 0;
+	}
 	if (!strcmp(what, "show")) {
 		show(argc > 2 ? atoi(argv[2]) : 5);
 		return 0;
 	}
+	if (!strcmp(what, "film"))
+		return film(argc > 2 ? atoi(argv[2]) : 20);
 	if (!strcmp(what, "pointer") && argc > 3) {
 		XWarpPointer(d, None, root, 0, 0, 0, 0, atoi(argv[2]), atoi(argv[3]));
 		XSync(d, False);
@@ -488,6 +708,6 @@ int main(int argc, char **argv)
 		XSync(d, False);
 		return 0;
 	}
-	fprintf(stderr, "chip check | bench [SECONDS [WORDS]] | show SECONDS | pointer X Y | alive | vram\n");
+	fprintf(stderr, "chip check | bench [SECONDS [WORDS]] | text [SEED] | show SECONDS | film SECONDS | pointer X Y | alive | vram | clock\n");
 	return 2;
 }

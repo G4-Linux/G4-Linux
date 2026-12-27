@@ -10,9 +10,12 @@
  * about 2 kB). This lays them over the theme, a step above it, so the theme's rules take them; GTK restyles
  * each window and nothing else is read. A program in another theme is left alone.
  *
- * It costs a program nothing until a switch: no timers, nothing watched but GTK's own settings. */
+ * It costs a program nothing until a switch: no timers, nothing watched but GTK's own settings.
+ *
+ * And because every GTK 3 program loads it, a few things all of them need are here too, each under its own heading. */
 #include <gtk/gtk.h>
 #include <gtk/gtk-a11y.h>
+#include <gdk/gdkx.h>
 #include <string.h>
 
 #define MARK "/* g4-appearance"
@@ -78,6 +81,32 @@ static void reach(gboolean on)
 	for (GList *l = tops; l; l = l->next)
 		reach_all(l->data, GINT_TO_POINTER(on));
 	g_list_free(tops);
+}
+
+/* ---- A program that's opened again ----
+ * A link in a note while the Browser is open behind it, "Open" in the App Store: the program that's already open is
+ * told of it, and asks for its window to come to the front. GTK asks with the time of the person's last click in that
+ * same program, so to the window manager it was an old window pushing itself forward, and it stayed behind; the link
+ * opened in a tab nobody saw. Somebody has just opened it, so now is the time that counts. (Nothing comes forward by
+ * this alone: only a program that asks. One that has no window yet is just starting, and is left as it is.) */
+static gboolean on_opened_again(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
+{
+	(void)h; (void)n; (void)u;
+	GObject *app = g_value_get_object(&v[0]);
+	GdkWindow *w = NULL;
+	for (GList *l = GTK_IS_APPLICATION(app) ? gtk_application_get_windows(GTK_APPLICATION(app)) : NULL; l && !w; l = l->next)
+		w = gtk_widget_get_window(l->data);
+	if (w && GDK_IS_X11_WINDOW(w))
+		gdk_x11_window_set_user_time(w, gdk_x11_get_server_time(w));
+	return TRUE;
+}
+
+static void opened_again(void)
+{
+	static const char *const ways[] = {"activate", "open", "command-line"};
+	g_type_class_ref(G_TYPE_APPLICATION);
+	for (guint i = 0; i < G_N_ELEMENTS(ways); i++)
+		g_signal_add_emission_hook(g_signal_lookup(ways[i], G_TYPE_APPLICATION), 0, on_opened_again, NULL, NULL);
 }
 
 /* ---- Names ----
@@ -254,6 +283,101 @@ static void on_text_size(GtkSettings *s, GParamSpec *ps, gpointer u)
 	g_list_free(tops);
 }
 
+/* ---- A menu that changes while it's open ----
+ * As soon as a menu has its place, GTK holds it to the size it has then (gtk_window_fixate_size). With more in it the last
+ * entries are behind an arrow or cut off: a program's menu whose parts are still coming over the bus, a list of what has
+ * been found so far. Here it's given the size it asks for by now, and the place it would have been opened at with that. It's
+ * seen to only when what it asks for has changed, so one that's as long as the screen keeps its arrows. While it's open its
+ * width only grows: one with a figure in it that changes every second would twitch. */
+static void (*menu_allocate)(GtkWidget *menu, GtkAllocation *a);
+static GQuark menu_size;
+
+typedef struct {
+	int wide, high;                 /* what it asked for last */
+	guint id;
+} MenuSize;
+
+static void menu_size_free(gpointer data)
+{
+	MenuSize *m = data;
+	if (m->id)
+		g_source_remove(m->id);
+	g_free(m);
+}
+
+static gboolean fit_menu(gpointer menu)
+{
+	GtkWidget *top = gtk_widget_get_toplevel(menu);
+	MenuSize *m = g_object_get_qdata(menu, menu_size);
+	m->id = 0;
+	if (!GTK_IS_WINDOW(top) || !gtk_widget_get_mapped(top))
+		return G_SOURCE_REMOVE;
+	GdkWindow *w = gtk_widget_get_window(top);
+	GdkRectangle screen;
+	gdk_monitor_get_workarea(gdk_display_get_monitor_at_window(gdk_window_get_display(w), w), &screen);
+	/* (one that a program places itself, as over the Dock, asks for no more than there's room for below where it is: with
+	 * each step up it may ask for more) */
+	for (int step = 0, wide = -1, high = -1; step < 20 && (wide != m->wide || high != m->high); step++) {
+		wide = m->wide;                 /* (what's asked for can change again as it's laid out: on_menu_allocate) */
+		high = m->high;
+		GtkAllocation a = {0, 0, MAX(wide, gdk_window_get_width(w)), MIN(high, screen.height)};
+		gdk_window_resize(w, a.width, a.height);
+		gtk_widget_size_allocate(top, &a);
+		gtk_menu_reposition(menu);
+		gtk_widget_queue_resize_no_redraw(menu);        /* (or GTK goes by what it has measured already) */
+		GtkRequisition wants;
+		gtk_widget_get_preferred_size(top, NULL, &wants);
+		m->wide = MAX(wants.width, m->wide);
+		m->high = wants.height;
+	}
+	/* (That it was laid out here may have asked for one more turn: all is done, and a menu whose size went back and forth
+	 * would never rest.) */
+	if (m->id) {
+		g_source_remove(m->id);
+		m->id = 0;
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static void on_menu_closed(GtkWidget *menu, gpointer u)
+{
+	g_signal_handlers_disconnect_by_func(menu, on_menu_closed, u);
+	g_object_set_qdata(G_OBJECT(menu), menu_size, NULL);
+}
+
+static void on_menu_allocate(GtkWidget *menu, GtkAllocation *a)
+{
+	menu_allocate(menu, a);
+	GtkWidget *top = gtk_widget_get_toplevel(menu);
+	if (!GTK_IS_WINDOW(top) || gtk_window_get_window_type(GTK_WINDOW(top)) != GTK_WINDOW_POPUP)
+		return;
+	GtkRequisition wants;
+	gtk_widget_get_preferred_size(top, NULL, &wants);
+	MenuSize *m = g_object_get_qdata(G_OBJECT(menu), menu_size);
+	if (!m) {
+		m = g_new0(MenuSize, 1);
+		g_object_set_qdata_full(G_OBJECT(menu), menu_size, m, menu_size_free);
+		g_signal_connect(menu, "hide", G_CALLBACK(on_menu_closed), NULL);
+	}
+	if (!gtk_widget_get_mapped(top)) {      /* (it's just opening: GTK sees to it) */
+		m->wide = wants.width;
+		m->high = wants.height;
+	} else if (wants.height != m->high || wants.width > m->wide) {
+		m->wide = MAX(wants.width, m->wide);
+		m->high = wants.height;
+		if (!m->id)     /* (not in the midst of being laid out) */
+			m->id = gdk_threads_add_idle_full(GDK_PRIORITY_EVENTS, fit_menu, menu, NULL);
+	}
+}
+
+static void menus_grow(void)
+{
+	GtkWidgetClass *k = g_type_class_ref(GTK_TYPE_MENU);
+	menu_size = g_quark_from_static_string("g4-menu-size");
+	menu_allocate = k->size_allocate;
+	k->size_allocate = on_menu_allocate;
+}
+
 G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv);
 G_MODULE_EXPORT const gchar *g_module_check_init(GModule *module);
 
@@ -269,9 +393,14 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv)
 	names_from_tooltips();
 	command_keys();
 	command_clicks();
+	opened_again();
+	menus_grow();
 	GtkSettings *s = gtk_settings_get_default();
 	if (!s)
 		return;
+	/* Words that can be copied (Software Update's release, Get Info) aren't all selected, in blue, as soon as a window
+	 * opens or Tab comes by. */
+	g_object_set(s, "gtk-label-select-on-focus", FALSE, NULL);
 	g_object_get(s, "gtk-color-scheme", &at_start, NULL);
 	if (g_getenv("G4_APPEARANCE_DEBUG"))
 		g_printerr("libg4-appearance: loaded, scheme at start %s\n", at_start && *at_start ? "set" : "none");

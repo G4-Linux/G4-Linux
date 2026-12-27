@@ -1,0 +1,170 @@
+Pictures in <picture> that a page marks for late loading aren't asked for before they're near (from WebKit).
+From: Ahmad Saleem, 25 May 2026, reviewed by Chris Dumez: WebKit's change d166513e8cf2, "<picture> <source> candidates are
+speculatively preloaded even when the inner <img> has loading="lazy"", https://bugs.webkit.org/show_bug.cgi?id=315466.
+While the parser waits for a script or a sheet, the rest of the page is looked through for what will be needed. In a <picture>
+the <source> comes first and was asked for at once; that the <img> after it says loading="lazy" was seen too late. Now the
+source waits for its <img>, and one without an <img> isn't asked for at all.
+On a test page with 60 pictures and a script at its top, 50 files were asked for before the load event, 30 of them for nothing yet;
+now it's the 20 that aren't late.
+0237 has the rest of a page looked through more often, so it needs this. As WebKit has it, but for the lines around it. WebKit's
+tests aren't in the patch.
+
+--- a/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
++++ b/Source/WebCore/html/parser/HTMLPreloadScanner.cpp
+@@ -119,7 +119,7 @@ public:
+     {
+     }
+ 
+-    void processAttributes(const HTMLToken::AttributeList& attributes, Vector<bool>& pictureState)
++    void processAttributes(const HTMLToken::AttributeList& attributes, Vector<PreloadScannerPictureState>& pictureState)
+     {
+         ASSERT(isMainThread());
+         if (m_tagId >= TagId::Unknown)
+@@ -131,11 +131,11 @@ public:
+             processAttribute(knownAttributeName, attribute.value.span(), pictureState);
+         }
+ 
+-        if (m_tagId == TagId::Source && !pictureState.isEmpty() && !pictureState.last() && m_mediaMatched && m_typeMatched && !m_srcSetAttribute.isEmpty()) {
++        if (m_tagId == TagId::Source && !pictureState.isEmpty() && !pictureState.last().sourceMatched && m_mediaMatched && m_typeMatched && !m_srcSetAttribute.isEmpty()) {
+             auto sourceSize = SizesAttributeParser(m_sizesAttribute, document).effectiveSize();
+             ImageCandidate imageCandidate = bestFitSourceForImageAttributes(m_deviceScaleFactor, AtomString { m_urlToLoad }, m_srcSetAttribute, sourceSize);
+             if (!imageCandidate.isEmpty()) {
+-                pictureState.last() = true;
++                pictureState.last().sourceMatched = true;
+                 setURLToLoadAllowingReplacement(imageCandidate.string.view);
+             }
+         }
+@@ -192,6 +192,11 @@ public:
+         return request;
+     }
+ 
++    bool isLazyloadingImage() const
++    {
++        return m_tagId == TagId::Img && HTMLImageElement::hasLazyLoadableAttributeValue(m_lazyloadAttribute);
++    }
++
+     static bool match(const AtomString& name, const QualifiedName& qName)
+     {
+         ASSERT(isMainThread());
+@@ -217,14 +222,22 @@ private:
+             m_crossOriginMode = attributeValue.trim(isASCIIWhitespace<char16_t>).toString();
+     }
+ 
+-    void processAttribute(const AtomString& attributeName, StringView attributeValue, const Vector<bool>& pictureState)
++    void processAttribute(const AtomString& attributeName, StringView attributeValue, const Vector<PreloadScannerPictureState>& pictureState)
+     {
+         bool inPicture = !pictureState.isEmpty();
+-        bool alreadyMatchedSource = inPicture && pictureState.last();
++        bool alreadyMatchedSource = inPicture && pictureState.last().sourceMatched;
+         Ref document = m_document.get();
+ 
+         switch (m_tagId) {
+         case TagId::Img:
++            // Even when a sibling <source> already matched, the <img>'s loading attribute
++            // still governs whether the matched source's preload should fire — read it first.
++            if (document->settings().lazyImageLoadingEnabled()) {
++                if (match(attributeName, loadingAttr) && m_lazyloadAttribute.isNull()) {
++                    m_lazyloadAttribute = attributeValue.toString();
++                    break;
++                }
++            }
+             if (inPicture && alreadyMatchedSource)
+                 break;
+             if (match(attributeName, srcsetAttr) && m_srcSetAttribute.isNull()) {
+@@ -243,12 +256,6 @@ private:
+                 m_referrerPolicy = parseReferrerPolicy(attributeValue, ReferrerPolicySource::ReferrerPolicyAttribute).value_or(ReferrerPolicy::EmptyString);
+                 break;
+             }
+-            if (document->settings().lazyImageLoadingEnabled()) {
+-                if (match(attributeName, loadingAttr) && m_lazyloadAttribute.isNull()) {
+-                    m_lazyloadAttribute = attributeValue.toString();
+-                    break;
+-                }
+-            }
+             processImageAndScriptAttribute(attributeName, attributeValue);
+             break;
+         case TagId::Source:
+@@ -488,8 +495,12 @@ void TokenPreloadScanner::scan(const HTMLToken& token, Vector<std::unique_ptr<Pr
+             if (m_inStyle)
+                 m_cssScanner.reset();
+             m_inStyle = false;
+-        } else if (tagId == TagId::Picture && !m_pictureSourceState.isEmpty())
++        } else if (tagId == TagId::Picture && !m_pictureSourceState.isEmpty()) {
++            // If the <picture> closes without an <img> the buffered <source>
++            // preload is orphaned and we drop it. A picture with no <img> has
++            // no rendering, so the speculative fetch is wasted.
+             m_pictureSourceState.removeLast();
++        }
+ 
+         return;
+     }
+@@ -525,13 +536,33 @@ void TokenPreloadScanner::scan(const HTMLToken& token, Vector<std::unique_ptr<Pr
+             return;
+         }
+         if (tagId == TagId::Picture) {
+-            m_pictureSourceState.append(false);
++            m_pictureSourceState.append({ });
+             return;
+         }
+ 
+         StartTagScanner scanner(document, tagId, m_deviceScaleFactor);
+         scanner.processAttributes(token.attributes(), m_pictureSourceState);
+-        if (auto request = scanner.createPreloadRequest(m_predictedBaseElementURL))
++        auto request = scanner.createPreloadRequest(m_predictedBaseElementURL);
++
++        // Inside a <picture>, defer matched-source preloads until the inner <img>
++        // is seen. If the <img> has loading=lazy we discard the buffered request;
++        // otherwise we flush it. This prevents speculatively fetching alternative
++        // <source> candidates (JXL/WebP/AVIF/srcset) for off-screen lazy images.
++        if (tagId == TagId::Source && !m_pictureSourceState.isEmpty()) {
++            if (request)
++                m_pictureSourceState.last().bufferedSourceRequest = WTF::move(request);
++            return;
++        }
++
++        if (tagId == TagId::Img && !m_pictureSourceState.isEmpty()) {
++            auto& pictureState = m_pictureSourceState.last();
++            if (scanner.isLazyloadingImage())
++                pictureState.bufferedSourceRequest.reset();
++            else if (auto buffered = WTF::move(pictureState.bufferedSourceRequest))
++                requests.append(WTF::move(buffered));
++        }
++
++        if (request)
+             requests.append(WTF::move(request));
+         return;
+     }
+--- a/Source/WebCore/html/parser/HTMLPreloadScanner.h
++++ b/Source/WebCore/html/parser/HTMLPreloadScanner.h
+@@ -29,10 +29,22 @@
+ #include "CSSPreloadScanner.h"
+ #include "HTMLTokenizer.h"
+ #include "SegmentedString.h"
++#include <memory>
+ #include <wtf/TZoneMalloc.h>
+ 
+ namespace WebCore {
+ 
++// Per-<picture> state used by the preload scanner. The matched <source>
++// candidate's preload is buffered here until we see the inner <img>: if the
++// <img> has loading=lazy we discard it, otherwise we flush it to the request
++// stream. This avoids speculatively fetching alternative-format <source>
++// candidates (e.g. JXL/WebP/AVIF) for images that are still far below the
++// viewport.
++struct PreloadScannerPictureState {
++    bool sourceMatched { false };
++    std::unique_ptr<PreloadRequest> bufferedSourceRequest;
++};
++
+ class TokenPreloadScanner {
+     WTF_MAKE_TZONE_ALLOCATED(TokenPreloadScanner);
+     WTF_MAKE_NONCOPYABLE(TokenPreloadScanner);
+@@ -79,7 +91,7 @@ private:
+     URL m_predictedBaseElementURL;
+     bool m_inStyle { false };
+     
+-    Vector<bool> m_pictureSourceState;
++    Vector<PreloadScannerPictureState> m_pictureSourceState;
+ 
+     unsigned m_templateCount { 0 };
+ };
