@@ -26,8 +26,8 @@ make -s -j"$(nproc)" ARCH=powerpc CROSS_COMPILE="$cross" EXTRA_CFLAGS="-idirafte
   EXTRA_LDFLAGS="--sysroot=$BR -static -B$BR/usr/lib/ -L$BR/usr/lib" busybox > "$d/log" 2>&1 ||
   { grep -E 'error|undefined|cannot' "$d/log" | head -n 5 >&2; echo "the disc's BusyBox couldn't be built" >&2; exit 1; }
 file busybox | grep -q "PowerPC.*statically linked" || { echo "that BusyBox isn't a static program for the G4" >&2; exit 1; }
-install -D -m 0755 busybox "$out"
-# (The C library copies memory with AltiVec, so the emulated processor has to be a G4.)
-n=$(QEMU_CPU=7447a "$(command -v qemu-ppc-static || command -v qemu-ppc)" "$out" --list | wc -l)
+# (Under its own name, which it goes by; and as a G4, as the C library copies memory with AltiVec.)
+n=$(QEMU_CPU=7447a "$(command -v qemu-ppc-static || command -v qemu-ppc)" ./busybox --list | wc -l)
 [ "$n" -ge 15 ] || { echo "the disc's BusyBox doesn't start: $n commands" >&2; exit 1; }
+install -D -m 0755 busybox "$out"
 log "BusyBox $version for the disc: $(stat -c %s "$out") bytes, $n commands"
