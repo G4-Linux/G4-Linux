@@ -94,11 +94,16 @@ def main(source, path):
             if q[4]: near.setdefault((q[1], q[2]), []).append(q[0])
         same = sum(any(abs(t - d[0]) < .1 for t in near.get((d[1], d[2]), ())) for d in said); print("the driver on that Mac gave %d positions; the replay gives %d of them exactly (%.0f%%)" % (len(said), same, 100 * same / len(said)))
     raw = rec["raw"]; print("%s, trackpad 05ac:%s, kernel %s: %d samples, %.0f a second; %d touches of 0.1 s or more by the sensors, %d by the driver as it is" % (rec["model"], rec["product"], rec["kernel"], len(raw), len(raw) / max(raw[-1][0] - raw[0][0], 1), seen, known))
+    spans = R.fingers(raw)
+    for name in ("as it is, 5", "0012, 5"):                # (a finger that comes down softly: no sensor rises by the threshold from one sample to the next, and the sums start from nothing at each)
+        on = [q[4] for q in out[name]["rows"]]; blind = [q[0] for q, t in zip(raw, on) if not t and any(s <= q[0] <= e for s, e, _, _ in spans)]; parts = []
+        for t in blind: parts[-1].__setitem__(1, t) if parts and t - parts[-1][1] < .05 else parts.append([t, t])
+        print("%s: a finger by the sensors and none by the driver: %.1f s in all%s" % (name, len(blind) * .008, "".join("; %.1f to %.1f" % tuple(q) for q in parts if q[1] - q[0] >= .1)))
     n = lambda v, f="%.2f": "-" if v is None else f % v
     print("%-12s %26s %26s %9s %6s %7s %8s %6s  %s" % ("", "still, middle: mm/s, off", "still, corner: mm/s, off", "line, off", "lost", "breaks", "as two", "ghost", "a third less way, none lost"))
     for name, v in out.items():
         print("%-12s %26s %26s %9s %6d %7d %8d %6d  %s" % (name, *("-" if s is None else "%.2f  %.3f" % s for s in v["still"]), n(v["line"], "%.3f"), v["lost"], v["breaks"], v["two"], v["ghost"], "" if name == "as it is, 5" else "YES" if v["better"] else "no"))
-    print("still: how much way the position goes though the finger rests, and how far it is from its middle. breaks: the driver lets go of a resting finger.\nas two: samples taken for two fingers. ghost: samples with a finger while the hands are off.")
+    print("lost: against the driver as it is, so not what that misses, too (above). still: how much way the position goes though the finger rests, and how far it is from its middle. breaks: the driver lets go of a resting finger.\nas two: samples taken for two fingers. ghost: samples with a finger while the hands are off.")
     return out
 
 
