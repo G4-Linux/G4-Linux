@@ -10,6 +10,9 @@ dev-libs/nettle | 3.10.2 | 24a670fc7964039e |  | nothing in it that ours lacks
 dev-libs/openssl | 4.1.1-r2 | b9b357d2238f54ff | bug:980397 | nothing in it that ours lacks; the bug is a leak in programs that turn on the check of OCSP answers, which OpenSSL doesn't by itself, and Mail doesn't; look again when one of G4 Linux's programs or packages does
 games-board/xboard | 4.9.1-r1 | 450755500ef677df |  | nothing in it that ours lacks
 games-emulation/openmsx | - | - | 20.0-r2 | 20.0 draws only with OpenGL 2.1, which many a G4's graphics card doesn't have
+games-fps/chocolate-doom | 3.1.1-r1 | d27127feafb946d0 |  | ours has no files: it only brings games-fps/doom to the Macs that had it
+games-fps/crispy-doom | 7.2 | 986553f6303eda08 |  | nothing in it that ours lacks
+games-fps/doom-data | 1.9 | 4b9869a203aa3c6e |  | nothing in it that ours lacks
 games-fps/freedoom-data | 0.13.0 | de6b600a125d4a0a |  | nothing in it that ours lacks
 games-puzzle/gnome-sudoku | - | - | 50.4 51.0.1 | from 45 on it needs GTK 4
 media-libs/freetype | 2.15.0 | 0041ac8ea326e110 |  | nothing in it that ours lacks

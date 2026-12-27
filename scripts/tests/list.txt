@@ -345,6 +345,7 @@ dav-etag.sh                    hand   -    apps/calendar,apps/contacts       # G
 dav-keep.sh                    hand   -    apps/calendar,apps/contacts       # G4-CALENDAR G4-CONTACTS: built ones
 dav-refuse.py                  part   -    dav-common.sh,contacts-undo-sync.sh
 delete-safe.sh                 test   300  apps/photos
+doom.sh                        quick  60   apps/doom,installer/migrate.d
 fontbook-list-held.sh          test   300  apps/fontbook
 fontbook-narrow.sh             test   300  apps/fontbook
 fuzz/binary-seeds.py           part   -    fuzz/run.sh,fuzz/seeds.sh,archive-mac.sh
