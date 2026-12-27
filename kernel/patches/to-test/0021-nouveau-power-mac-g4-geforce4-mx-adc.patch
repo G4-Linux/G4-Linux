@@ -6,19 +6,20 @@ takes over: Open Firmware and Safe graphics have a picture on it.
 
 Open Firmware describes both plugs: Display-A is ADC, Display-B is VGA, on the I2C buses 0 and 1. nouveau's own table for
 the iMac G4 with the same chip has them in that order, and its way to Open Firmware's EDID counts them so. VGA stays on
-the DAC where it works today, and gets the right bus: until now it read ADC's, and found no EDID.
+the DAC where it works today, and gets the right bus: until now it read ADC's, and found no EDID. Each plug has a
+connector number of its own, so both can have a screen.
 
 Whether the transmitter for ADC is in the chip or beside it, and on which output, isn't written down anywhere. Open
 Firmware knows, and sets it up when a screen is there as the Mac starts: so its routing (CR33 of both heads) is read
 before nouveau changes it, and one line in the log says what was found. nouveau.adc=1, 2 or 3 chooses by hand.
 
 Found with the owner of a dual 1 GHz QuickSilver: a 22-inch Cinema Display (ADC) and a VGA screen.
-Tested: not yet. It needs that Mac, or another with this card. Both screens at once may need more: the digital output's
-start turns off the DAC of the same letter.
+Tested there, before the plugs had two numbers: the routes were 13 and 00 (beside the chip, output A), the Cinema Display
+was found with its EDID, at 1600x1024, and the desktop came up on it.
 
---- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:02:42.040188814 +1300
-+++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:02:42.056304196 +1300
-@@ -1750,6 +1750,55 @@
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:18:12.320457131 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:18:12.332553415 +1300
+@@ -1750,6 +1750,57 @@
  	return true;
  }
  
@@ -68,13 +69,15 @@ start turns off the DAC of the same letter.
 +	if (how == 1)
 +		dcb->entry[dcb->entries - 1].location = DCB_LOC_ON_CHIP;
 +	fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, 1, DCB_OUTPUT_B);
++	/* Two plugs: with one number for both, only one screen would be used. */
++	dcb->entry[dcb->entries - 1].connector = 1;
 +}
 +#endif
 +
  static void
  fabricate_dcb_encoder_table(struct drm_device *dev, struct nvbios *bios)
  {
-@@ -1763,6 +1812,16 @@
+@@ -1763,6 +1814,16 @@
  		fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, all_heads, DCB_OUTPUT_C);
  		return;
  	}
