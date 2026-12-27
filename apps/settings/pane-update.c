@@ -234,7 +234,10 @@ static void read_status(const char *out, int code, gboolean all)
 		} else {
 			su.state = !g_strcmp0(state, "current") ? S_CURRENT : !g_strcmp0(state, "offline") ? S_OFFLINE
 				 : !g_strcmp0(state, "unsigned") ? S_UNSIGNED : S_ERROR;
-			su.says = g_strdup(su.state == S_ERROR ? _("Software Update couldn't read the newest release.") : "");
+			/* (Signed, but made before one this Mac has seen: a server that's behind, or somebody who puts an old one back.) */
+			su.says = g_strdup(su.state != S_ERROR ? "" : !g_strcmp0(state, "older")
+					   ? _("The answer was older than one this Mac has already had, so Software Update left it alone. Try again later.")
+					   : _("Software Update couldn't read the newest release."));
 		}
 	}
 	/* How far a year's release has got on this Mac comes first. */

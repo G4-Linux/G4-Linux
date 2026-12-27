@@ -88,8 +88,8 @@ out=$(mac g4-update --index 2>&1); rc=$?; check "a list that doesn't say where t
 printf '%s\n' "$(cat "$W/good")" "" > "$P"; publish "$J" "$P"; disc
 mac g4-update --index >/dev/null 2>&1; MADE=1000 publish "$J" "$P"
 out=$(mac g4-update --check 2>&1); rc=$?
-check "an older update.json than this Mac has seen is refused, though signed" '[ $rc = 3 ] && [[ "$out" == *"older than one"* ]]'
-out=$(person g4-update --check 2>&1); rc=$?; check "...for an ordinary user's look too" '[ $rc = 3 ]'
+check "an older update.json than this Mac has seen is refused, though signed" '[ $rc = 5 ] && [[ "$out" == *"older than one"* ]]'
+out=$(person g4-update --check 2>&1); rc=$?; check "...for an ordinary user's look too" '[ $rc = 5 ]'
 MADE=3000 publish "$J" "$P"; out=$(mac g4-update --check 2>&1); rc=$?
 check "a newer one is taken" '[ $rc = 1 ] && [[ "$out" == *"up to date"* ]]'
 
