@@ -23,6 +23,10 @@ The Dock is the row of pictures at the bottom of the screen. Click one to open t
 - **Documents** and **Downloads** open to show what's inside them.
 - The **Trash** keeps what you throw away until you empty it.
 
+To keep a program in the Dock, open it, right-click its picture there and choose **Keep in Dock**. You can also drag a program into the Dock from the Applications folder in Files, to the place you want it.
+
+To take a program out of the Dock, right-click it and choose **Remove from Dock**. The program stays on your Mac: Launchpad still has it. Files, Launchpad and the Trash are always in the Dock.
+
 To see what else you can do with something in the Dock, right-click it.
 
 ## Clicking and scrolling

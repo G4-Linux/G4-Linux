@@ -17,7 +17,8 @@
  *                             hotcorners
  *
  * G4 Linux 27 adds screenshots by the keys and screen recording (capture.h: Command-Shift-3,
- * 4 and 5), Search (search.h: Command-Space) and folders in the Dock (stacks.h).
+ * 4 and 5), Search (search.h: Command-Space), folders in the Dock (stacks.h) and
+ * programs kept in it (keep.h).
  *
  * Settings: ~/.config/g4linux/{wallpaper,dock.conf,menu.conf,screenshot}; the defaults
  * are in /usr/share/g4linux/shell.
@@ -464,6 +465,7 @@ typedef struct {
 	int x;                  /* its left edge in the Dock */
 	int hop;                /* frames left of its launch hop */
 	guint number;           /* its own, never given twice: what an open menu keeps of it (app_add) */
+	char *launcher;         /* the .desktop file it came from, if it did (keep.h) */
 	Stack *stack;           /* a folder's, on the Dock's right */
 } Item;
 
@@ -475,6 +477,8 @@ static void stacks_have_pictures(void);
 static void badge_draw(cairo_t *cr, Item *it, double x, double y, double size);
 static gboolean badge_box(Item *it, double x, double y, double size, cairo_rectangle_int_t *q);
 static guint right_start(void);
+static gboolean launcher_gone(const char *launcher, const char *cmd);
+static void item_unkeep(Item *it);
 
 static GtkWidget *dock;
 static cairo_surface_t *dock_glass;
@@ -695,7 +699,7 @@ static cairo_surface_t *icon_of_window(Window w)
 
 /* The launchers in /Applications, by the program each runs: the names and
  * icons to show for windows the Dock has no item of its own for. */
-typedef struct { char *name, *icon; } Known;
+typedef struct { char *name, *icon, *path; } Known;
 static GHashTable *known;
 
 static char *program_of(const char *exec)
@@ -715,6 +719,7 @@ static void known_free(Known *k)
 {
 	g_free(k->name);
 	g_free(k->icon);
+	g_free(k->path);
 	g_free(k);
 }
 
@@ -749,7 +754,6 @@ static void each_launcher(void (*fn)(const char *path, GKeyFile *k))
 
 static void learn(const char *path, GKeyFile *k)
 {
-	(void)path;
 	g_autofree char *exec = g_key_file_get_string(k, "Desktop Entry", "Exec", NULL);
 	char *prog = program_of(exec);
 	if (!prog || !strcmp(prog, "g4-terminal") || !strcmp(prog, "xfce4-terminal") || g_hash_table_contains(known, prog)) {
@@ -759,6 +763,7 @@ static void learn(const char *path, GKeyFile *k)
 	Known *it = g_new0(Known, 1);
 	it->name = g_key_file_get_locale_string(k, "Desktop Entry", "Name", NULL, NULL);
 	it->icon = g_key_file_get_string(k, "Desktop Entry", "Icon", NULL);
+	it->path = g_strdup(path);
 	g_hash_table_insert(known, prog, it);
 }
 
@@ -880,6 +885,7 @@ static Known *known_for(const char *name, const char *class)
 		k = g_new0(Known, 1);
 		k->name = g_strdup(g_app_info_get_name(G_APP_INFO(d)));
 		k->icon = g_desktop_app_info_get_string(d, "Icon");
+		k->path = g_app_info_get_commandline(G_APP_INFO(d)) ? g_strdup(g_desktop_app_info_get_filename(d)) : NULL;
 		g_hash_table_insert(known, g_steal_pointer(&key), k);
 	}
 	return k;
@@ -967,6 +973,7 @@ static void item_free(Item *it)
 	if (it->icon)
 		cairo_surface_destroy(it->icon);
 	g_free(it->icon_name);
+	g_free(it->launcher);
 	g_array_free(it->wins, TRUE);
 	stack_free(it->stack);
 	g_free(it);
@@ -1882,6 +1889,10 @@ static void launch(Item *it)
 {
 	if (!it->cmd)
 		return;
+	if (launcher_gone(it->launcher, it->cmd)) {
+		item_unkeep(it);                /* (removed from this Mac: its icon goes too, keep.h) */
+		return;
+	}
 	if (g_str_has_prefix(it->cmd, "g4-shell --open ")) {
 		run(it->cmd);                   /* one of g4-shell's own (Launchpad): no hop */
 		return;
@@ -2093,6 +2104,9 @@ static void on_activate_window(GtkMenuItem *m, gpointer w) { (void)m; activate(G
 static GtkWidget *app_add(GtkWidget *menu, const char *label, GCallback cb, Item *it);
 static void on_app_new(GtkMenuItem *m, gpointer u);
 static void on_app_quit(GtkMenuItem *m, gpointer u);
+static gboolean item_may_go(Item *it);
+static void on_item_keep(GtkMenuItem *m, gpointer u);
+static void on_item_remove(GtkMenuItem *m, gpointer u);
 static void on_empty_trash(GtkMenuItem *m, gpointer u) { (void)m; (void)u; run("gio trash --empty"); }
 
 /* Over the middle of a Dock icon (MIDDLE: the screen's, not the icon's item, which may go while the menu is open). */
@@ -2124,6 +2138,10 @@ static void item_menu(Item *it, GdkEventButton *e)
 		stack_menu(it, menu);
 	if (it->cmd)
 		app_add(menu, it->wins->len ? _("New Window") : _("Open"), G_CALLBACK(on_app_new), it);
+	if (item_may_go(it))
+		app_add(menu, _("Remove from Dock"), G_CALLBACK(on_item_remove), it);
+	else if (!it->pinned && (it->cmd || it->launcher))
+		app_add(menu, _("Keep in Dock"), G_CALLBACK(on_item_keep), it);
 	if (item_running(it))
 		app_add(menu, _("Quit"), G_CALLBACK(on_app_quit), it);
 	style_menu(menu);
@@ -5526,6 +5544,7 @@ static GtkWidget *panel(const char *role)
 #include "guidemenu.h"
 #include "search.h"
 #include "launchpad.h"
+#include "keep.h"
 #include "stacks.h"
 #include "badges.h"
 #include "keepawake.h"
@@ -5696,6 +5715,8 @@ static void update_windows(void)
 		if (!f->ordinary)
 			continue;
 		Item *it = item_for(v[i]);
+		if (!it)
+			it = item_by_launcher(v[i]);
 		if (!it) {
 			g_autofree char *name = g_strdup(f->name), *class = g_strdup(f->class);
 			if (!class)
@@ -5720,6 +5741,8 @@ static void update_windows(void)
 			class[0] = g_ascii_toupper(class[0]);
 			it = item_new(k && k->name ? k->name : class, NULL, match, pic, FALSE);
 			it->icon_name = g_strdup(from);
+			/* (g4-shell's own windows all have one class: none is kept, not Software Update's either) */
+			it->launcher = k && strcmp(f->class, "G4 Linux") ? g_strdup(k->path) : NULL;
 			/* Before the right-hand end: the folders and the Trash, always last. */
 			g_ptr_array_insert(items, (int)right_start(), it);
 		}
@@ -6190,6 +6213,9 @@ static void make_dock(void)
 		g_autofree char *icon = g_key_file_get_string(k, *g, "Icon", NULL);
 		g_autofree char *cmd = g_key_file_get_string(k, *g, "Exec", NULL);
 		g_autofree char *folder = g_key_file_get_string(k, *g, "Folder", NULL);
+		g_autofree char *launcher = g_key_file_get_string(k, *g, "Launcher", NULL);
+		if (launcher_gone(launcher, cmd))
+			continue;                    /* (its program was removed from this Mac: keep.h) */
 		cairo_surface_t *pic = icon && !folder ? icon_named(icon) : NULL;
 		if (!pic && !g_strcmp0(icon, "launchpad"))
 			pic = launchpad_icon();      /* (drawn here when the icon set hasn't one) */
@@ -6197,6 +6223,7 @@ static void make_dock(void)
 			pic = icon_named("program");
 		Item *it = item_new(*g, folder ? NULL : cmd, g_key_file_get_string_list(k, *g, "Match", NULL, NULL), pic, TRUE);
 		it->icon_name = g_strdup(icon);
+		it->launcher = g_steal_pointer(&launcher);
 		it->trash = !g_strcmp0(icon, "trash");
 		if (it->trash)
 			trash_shown = FALSE;         /* (this picture: update_trash has another only if it's full) */
