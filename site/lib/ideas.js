@@ -5,6 +5,12 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
+  { id: "fan-burst", state: "building", title: "A fan that runs at full speed for a second or two",
+    detail: "A temperature that was read wrongly is left out, and the fan changes speed gently. Being tried on a PowerBook, for update 15." },
+  { id: "keep-in-dock", state: "building", title: "Keep any app in the Dock",
+    detail: "Right-click an open app in the Dock and choose Keep in Dock. For update 15." },
+  { id: "two-fingers", state: "building", title: "Scrolling with two fingers on older trackpads",
+    detail: "A 12-inch PowerBook of 2003 can tell one finger from two. Being tried. If it feels right, it's a switch in System Settings." },
   { id: "store-tried", state: "building", title: "Every program in the App Store installed and tried again",
     detail: "SuperTux, mGBA and FCEUX couldn't be installed; update 14 mends that. A test opens every one now. Freeciv is next." },
   { id: "effects-radeon", state: "building", title: "Smooth effects on PowerBooks with a Radeon 9600 or 9700",
@@ -25,8 +31,6 @@ export const IDEAS = [
     detail: "For PowerBooks and iBooks that installed fine and then didn't start." },
   { id: "geforce-4", state: "looking", title: "A black screen with a GeForce 4 MX",
     detail: "Safe graphics in the start-up menu gives a picture, and update 14 keeps it. A kernel that does so by itself is next. No owner has tried it yet." },
-  { id: "fan-burst", state: "looking", title: "A fan that runs at full speed for a second or two",
-    detail: "When a reading of the temperature fails, it may be taken for a very hot Mac. The mend is being written." },
   { id: "web-fonts", state: "looking", title: "Pages that use web fonts",
     detail: "The Browser works out the whole page again for each font. Our first try saved too little on a news page." },
   { id: "late-disk", state: "looking", title: "A hard disk that takes a minute to answer at start-up",
