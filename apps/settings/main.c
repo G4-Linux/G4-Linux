@@ -1069,6 +1069,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
 		printf("usage: g4-settings [PANE]     open System Settings, at PANE\n"
 		       "       g4-settings --apply    apply the keyboard, trackpad, screens and sound settings now\n"
+		       "       g4-settings --graphics-chip   ask whether the graphics chip's own driver draws right, after its first start\n"
 		       "panes:");
 		for (guint i = 0; i < N_PANES; i++)
 			printf(" %s", panes[i].id);
@@ -1079,11 +1080,14 @@ int main(int argc, char **argv)
 		printf("System Settings %s (g4-settings), for G4 Linux\n", SETTINGS_VERSION);
 		return 0;
 	}
+	gboolean ask = argc > 1 && !strcmp(argv[1], "--graphics-chip");
 	/* WM_CLASS ("g4-settings", "System Settings"): the menu bar calls it System Settings. */
 	g_set_prgname("g4-settings");
 	g_set_application_name(_("System Settings"));
 	gdk_set_program_class("System Settings");
 	gdk_set_allowed_backends("x11");
+	if (ask)
+		return gtk_init_check(&argc, &argv) ? graphics_chip_ask() : 1;
 	GApplicationFlags flags = G_APPLICATION_HANDLES_COMMAND_LINE;
 	if (!have_session_bus() || g_getenv("G4_SETTINGS_NO_UNIQUE"))
 		flags |= G_APPLICATION_NON_UNIQUE;

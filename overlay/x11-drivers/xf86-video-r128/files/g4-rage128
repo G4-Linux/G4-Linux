@@ -19,6 +19,9 @@
 # Use it with sudo, in Terminal. Restarting the Mac always puts everything back: all of it is
 # in memory (/run), but for a link in xorg.conf.d, which then leads nowhere and is passed over.
 #
+# System Settings, Displays, has the same as a choice that stays ("Let the graphics chip move
+# windows"): see "The choice that stays" below.
+#
 # In a help session, with no terminal to ask on: "g4-rage128 on 5 yes", once the owner has
 # saved their work and said so; and measure with --timeout 600.
 # From a folder with r128_drv.so and rage128-chip beside it, it uses those, not the system's; and
@@ -31,13 +34,18 @@ SELF=$(readlink -f "$0") HERE=$(dirname "$(readlink -f "$0")")
 SYS=${G4_SYS:-/sys} ETC=${G4_ETC:-/etc/X11}
 RUN=/run/rage128-trial LOG=/run/rage128-trial/log
 LINK=$ETC/xorg.conf.d/05-rage128-trial.conf     # (before 10-g4-graphics.conf: X takes the first)
+STATE=${G4_STATE:-/var/lib/g4linux/rage128}     # the choice that stays, and how it went
 DRV=/usr/lib/xorg/modules/drivers/r128_drv.so CHIP=/usr/libexec/g4linux/rage128-chip
 [ -s "$HERE/r128_drv.so" ] && DRV=$HERE/r128_drv.so CHIP=$HERE/rage128-chip
-EXA=; [ -s "$HERE/libexa.so" ] && EXA=$HERE/libexa.so
+# (this driver's own EXA, never the X server's for other Macs: see the package)
+EXA=${G4_EXA:-/usr/lib/xorg/rage128/libexa.so}; [ -s "$HERE/libexa.so" ] && EXA=$HERE/libexa.so; [ -s "$EXA" ] || EXA=
 FB2=; [ -s "$HERE/fbdev_drv.so" ] && FB2=$HERE/fbdev_drv.so
 DEPTH=${G4_TRIAL_DEPTH:-24}
 FILM=                                    # set by the film step alone
 
+# Seconds since the Mac started. Not the clock: with an empty battery it starts in 1970 or 2001 and
+# jumps to today once the network is there, in the middle of a wait here.
+secs() { local s; read -r s _ < "${G4_UPTIME:-/proc/uptime}"; echo "${s%%.*}"; }
 say() { echo "$*"; [ -d $RUN ] && [ -w $RUN ] && echo "$(date +%T) $*" >> $LOG; return 0; }
 die() { echo "g4-rage128: $*" >&2; exit 1; }
 usage() { sed -n '3,21p' "$SELF" | sed 's/^# \{0,1\}//'; exit 1; }
@@ -292,8 +300,8 @@ watch() {
 	trap 'rm -f $LINK; say "the trial was stopped: the next X is on fbdev again"
 		env -u G4_HELP_SESSION setsid bash "$SELF" back > /dev/null 2>&1 < /dev/null & exit 0' TERM HUP INT
 	restart
-	end=$(( $(date +%s) + 90 ))
-	while [ "$(date +%s)" -lt $end ]; do
+	end=$(( $(secs) + 90 ))
+	while [ "$(secs)" -lt $end ]; do
 		sleep 2 & wait $!
 		on_r128 && asks && { ok=1; break; }
 		# (its log says it died: seen twice, no need to wait for the rest)
@@ -305,17 +313,17 @@ watch() {
 		rm -f $LINK; say "X didn't come up on r128: back to fbdev (its log: $RUN/Xorg.desktop.log)"; restart; exit 0
 	fi
 	say "the desktop is on r128"; since=0
-	end=$(( $(date +%s) + $1 * 60 ))
-	while [ "$(date +%s)" -lt $end ]; do
+	end=$(( $(secs) + $1 * 60 ))
+	while [ "$(secs)" -lt $end ]; do
 		sleep 3 & wait $!
 		# X gone or frozen (it's away for a moment as someone logs out): four looks in a row
 		if asks; then since=0; else since=$((since + 1)); fi
 		[ $since -ge 4 ] && { say "X stopped answering"; break; }
 		if [ -z "$told" ]; then
-			left=$(( (end - $(date +%s) + 59) / 60 )) n=s; [ $left = 1 ] && n=
+			left=$(( (end - $(secs) + 59) / 60 )) n=s; [ $left = 1 ] && n=
 			notice "You're trying the Rage 128 driver" "If all looks right, open Terminal and type: sudo g4-rage128 keep. If not, the usual driver is back in $left minute${n}, and you're logged out." &
 			wait $! && told=1
-		elif [ $told = 1 ] && [ $((end - $(date +%s))) -le 60 ] && [ "$1" -gt 1 ]; then
+		elif [ $told = 1 ] && [ $((end - $(secs))) -le 60 ] && [ "$1" -gt 1 ]; then
 			told=2; notice "The usual driver is back in a minute" "You'll be logged out. To stay with this one, open Terminal and type: sudo g4-rage128 keep" & wait $!
 		fi
 	done
@@ -323,8 +331,130 @@ watch() {
 	rm -f $LINK; say "back to fbdev"; restart
 }
 
+# ---- The choice that stays ----
+#
+# System Settings (its helper, as root) says "choose on", and the next start is on the chip's driver.
+# The guard for a desktop that doesn't come up is a mark on the disk, so that it works for a Mac that
+# hangs, or whose owner sees a black screen and holds the power button:
+#
+#   boot     g4-graphics asks before X starts. The mark is written first; then X's settings, in /run
+#            and with a link as for a trial, so that without this step a start is on the usual driver.
+#   guard    beside X from then on. X that stops as it starts, or no longer answers: back to the usual
+#            driver at once. Otherwise the mark goes once somebody is logged in, the screen has a
+#            picture, and the Mac is still being used a minute later. X being there isn't enough: a
+#            black screen has that too.
+#   answer   the desktop then asks whether everything is drawn right. Only "keep" makes it stay.
+#
+# A start that finds the mark of the one before is on the usual driver. For a first try that's the end
+# of it; a driver that was kept gets one more start, and after two in a row the choice is off.
+#
+# In $STATE: choice=try (from the next start, not kept yet), on or off; mark=1 (started, not seen to
+# work yet) or 2 (works, and nobody has said "keep"); misses= starts in a row that came to nothing;
+# starts= and fine= how many there were with it, and how many worked; last= what came of the last one
+# (a word for System Settings and Help's report), and when.
+
+USED=${G4_USED:-60} LOOK=${G4_LOOK:-5} COMES=${G4_COMES:-180}     # seconds
+load() {
+	local k v; choice=off mark=0 misses=0 starts=0 fine=0 last=
+	while IFS='=' read -r k v; do
+		case "$k=$v" in
+			choice=try|choice=on|choice=off) choice=$v ;;
+			mark=[012]) mark=$v ;;
+			misses=[0-9]) misses=$v ;;
+			starts=*|fine=*) case "$v" in ''|*[!0-9]*|??????????*) ;; *) eval "$k=$v" ;; esac ;;
+			last=*) last=$(printf '%s' "$v" | tr -cd 'a-z0-9 :-' | cut -c1-60) ;;
+		esac
+	done 2>/dev/null < "$STATE"
+}
+# Whole and on the disk, or as it was.
+save() {
+	mkdir -p "$(dirname "$STATE")" && printf 'choice=%s\nmark=%s\nmisses=%s\nstarts=%s\nfine=%s\nlast=%s\n' "$choice" "$mark" "$misses" "$starts" "$fine" "$last" > "$STATE.new" &&
+		sync "$STATE.new" && mv -f "$STATE.new" "$STATE" && sync "$(dirname "$STATE")"
+}
+came() { last="$1 $(date '+%Y-%m-%d %H:%M')"; }
+
+choose() {
+	root "choose $1"; load
+	if [ "$1" = off ]; then
+		[ $choice = off ] || { choice=off mark=0 misses=0; came asked; save || die "can't write $STATE"; }
+		echo "The usual driver, from the next start."; return
+	fi
+	can; [ $choice = off ] || { echo "It's chosen already."; return; }
+	choice=try mark=0 misses=0; came chosen; save || die "can't write $STATE"
+	echo "The graphics chip's own driver, from the next start."
+}
+answer() {
+	root "answer $1"; load
+	[ $choice = try ] && [ $mark = 2 ] || die "there is nothing to answer"
+	mark=0; if [ "$1" = keep ]; then choice=on misses=0; came kept; else choice=off; came refused; fi
+	save || die "can't write $STATE"; rm -f $RUN/ask
+}
+
+# A start that came to nothing: the usual driver from here on, or for this start.
+missed() {
+	mark=0 misses=$((misses + 1)); came "$1"
+	if [ $choice = try ] || [ $misses -ge 2 ]; then choice=off; fi
+	save; say "$1: the usual driver for this start; the choice is $choice"
+}
+boot() {
+	[ -s "$STATE" ] || exit 1
+	root boot; load; [ $choice != off ] || exit 1
+	mkdir -p $RUN && [ ! -e $RUN/asked ] || exit 1       # (once a start: g4-graphics can be run by hand, too)
+	: > $RUN/asked
+	# (Safe graphics, a second card, the owner's own settings for X: not this time, and nothing is counted)
+	(can) 2>> $LOG || exit 1
+	case $mark in
+		1) missed no-desktop; exit 1 ;;
+		2) mark=0 choice=off; came no-answer; save; say "nobody said to keep it: the usual driver"; exit 1 ;;
+	esac
+	mark=1 starts=$((starts + 1)); save || { say "can't write $STATE: the usual driver"; exit 1; }
+	ready; conf r128 > $RUN/desktop.conf && ln -sfn $RUN/desktop.conf $LINK || { rm -f $LINK; exit 1; }
+	: > $RUN/booted; say "this start is on the chip's driver"
+}
+# Back at once, without a restart: nobody's work is lost, as there's no desktop.
+go_back() {
+	cp /var/log/Xorg.0.log $RUN/Xorg.desktop.log 2>/dev/null
+	load; missed "$1"; rm -f $LINK; restart
+}
+# seen: how many colours the screen has, and for how many seconds nothing was typed or clicked.
+seen() {
+	local a; a=$(tr '\0' '\n' < "/proc/$(desktop_x)/cmdline" 2>/dev/null | grep -A1 '^-auth$' | tail -1)
+	XAUTHORITY=$a DISPLAY=:0 timeout -k 1 15 "$CHIP" seen 2>/dev/null
+}
+guard() {
+	[ -e $RUN/booted ] || exit 0
+	rm -f $RUN/booted; echo $$ > $RUN/guard.pid
+	local end ok="" n=0 since=0 now t0="" who="" p colours idle x=""
+	end=$(($(secs) + COMES))
+	while [ "$(secs)" -lt $end ]; do
+		sleep 2; [ -z "$(desktop_x)" ] || x=1
+		on_r128 && answers && { ok=1; break; }
+		grep -qE 'Fatal server error|Caught signal' /var/log/Xorg.0.log 2>/dev/null && on_r128 && n=$((n + 1))
+		[ $n -ge 2 ] && break
+	done
+	if [ -z "$ok" ]; then
+		# (no X at all, as on a Mac that starts without a desktop: nothing was tried)
+		if [ -z "$x" ] && [ $n = 0 ]; then load; mark=0 starts=$((starts > 0 ? starts - 1 : 0)); save; exit 0; fi
+		go_back no-x; exit 0
+	fi
+	while :; do
+		sleep "$LOOK"
+		# X gone or frozen (it's away for a moment as someone logs out): six looks in a row
+		if answers; then since=0; else since=$((since + 1)); [ $since -lt 6 ] || { go_back x-stopped; exit 0; }; continue; fi
+		p=$(pgrep -o -x g4-shell); [ -n "$p" ] || { t0=; continue; }
+		[ "$p" = "$who" ] && [ -n "$t0" ] || { who=$p t0=$(secs); }
+		now=$(secs); [ $((now - t0)) -ge "$USED" ] || continue
+		read -r colours idle <<< "$(seen)"; [ "${colours:-0}" -ge 8 ] && [ -n "$idle" ] || continue
+		[ $((now - idle)) -ge $((t0 + USED)) ] && break
+	done
+	load; [ $choice != off ] && [ $mark = 1 ] || exit 0
+	misses=0 fine=$((fine + 1)); came fine
+	if [ $choice = try ]; then mark=2; save; : > $RUN/ask; chmod 644 $RUN/ask; else mark=0; save; fi
+	say "the desktop is there and used"
+}
+
 off() {
-	root off
+	root off; load; [ $choice = off ] || choose off > /dev/null
 	[ -e $LINK ] || on_r128 || { echo "It isn't on: nothing was changed."; exit 0; }
 	# (without a terminal it goes back at once: this is the way out)
 	if [ "${1:-}" != yes ] && [ -t 0 ]; then
@@ -342,6 +472,10 @@ case "$what" in
 		min=5 yes=""
 		for a; do case "$a" in yes) yes=yes ;; [1-9]|[1-5][0-9]|60) min=$a ;; *) die "on [MINUTES, 1 to 60]" ;; esac; done
 		on $min $yes ;;
+	choose|answer)
+		case "$what ${1:-}" in "choose on"|"choose off") choose "$1" ;; "answer keep"|"answer back") answer "$1" ;; *) usage ;; esac ;;
+	boot) boot ;;                        # (g4-graphics, and its service, start these two)
+	guard) root; guard ;;
 	watch) root; watch "${1:-5}" ;;      # (on starts it, and it "back")
 	back) root; back ;;
 	keep) root keep; [ -e $LINK ] || die "it isn't on"; stop_watch; say "It stays on the new driver until the Mac restarts, or: sudo g4-rage128 off"
@@ -350,7 +484,9 @@ case "$what" in
 	status)
 		if ! on_r128; then echo "The desktop is on the usual driver (fbdev)."
 		elif [ -s $RUN/watch.pid ] && [ -e $LINK ]; then echo "The desktop is on the new driver (r128). It goes back by itself, unless: sudo g4-rage128 keep"
+		elif load; [ $choice != off ]; then echo "The desktop is on the new driver (r128), as chosen in System Settings, Displays."
 		else echo "The desktop is on the new driver (r128), until the Mac restarts or: sudo g4-rage128 off"; fi
+		[ ! -s "$STATE" ] || { load; echo "The choice in System Settings: $choice; $starts starts with it, $fine of them well; the last: ${last:-none}"; }
 		[ -s $LOG ] && tail -5 $LOG; exit 0 ;;
 	*) usage ;;
 esac

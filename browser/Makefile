@@ -20,10 +20,14 @@ endif
 # The blocker's lists (scripts/browser/make-blocklist.py makes them).
 LISTS := $(sort $(wildcard blocklist/g4-*.json))
 
-all: g4-browser filters
+all: g4-browser g4-page.so filters
 
-g4-browser: g4-browser.c reader.c reader.h g4pages.h standstill.h tabsleep.h compiler.h kept.h settings.h first-libraries
+g4-browser: g4-browser.c reader.c reader.h g4pages.h standstill.h tabsleep.h compiler.h kept.h settings.h giveway.h first-libraries
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(FIRST) g4-browser.c reader.c $(LDLIBS)
+
+# (goes into the pages' processes, which have these libraries already)
+g4-page.so: page-part.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -shared -fPIC -o $@ $< -Wl,--as-needed $(LDLIBS)
 
 compile-blocklists: compile-blocklists.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
@@ -41,8 +45,10 @@ filters: compile-blocklists join-blocklists $(LISTS) blocklist/SOURCES
 	cp blocklist/SOURCES filters.tmp/SOURCES
 	rm -rf filters && mv filters.tmp filters
 
-install: g4-browser filters
+install: g4-browser g4-page.so filters
 	install -Dm755 g4-browser $(DESTDIR)$(PREFIX)/bin/g4-browser
+	install -Dm755 g4-page.so $(DESTDIR)$(PREFIX)/lib/g4-browser/g4-page.so
+	install -Dm644 limits.conf $(DESTDIR)/etc/security/limits.d/g4-browser.conf
 	install -Dm755 g4-watch $(DESTDIR)$(PREFIX)/bin/g4-watch
 	install -Dm644 start.html $(DESTDIR)$(PREFIX)/share/g4-browser/start.html
 	install -d $(DESTDIR)$(PREFIX)/share/g4-browser/filters
@@ -51,6 +57,6 @@ install: g4-browser filters
 	install -Dm644 g4-browser.desktop $(DESTDIR)$(PREFIX)/share/applications/g4-browser.desktop
 
 clean:
-	rm -rf g4-browser compile-blocklists join-blocklists filters filters.tmp
+	rm -rf g4-browser g4-page.so compile-blocklists join-blocklists filters filters.tmp
 
 .PHONY: all install clean

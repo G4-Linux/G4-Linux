@@ -54,6 +54,11 @@ export FEATURES="${FEATURES:-} binpkg-request-signature"
 say() { printf '%s\n' "$@"; }   # (each argument a line)
 note() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; sync -f "$LOG" 2>/dev/null; }   # (on the disk at once: restarts follow)
 fail() { say "Software Update: $*" >&2; note "failed: $*"; exit 1; }
+# Many of these Macs have an empty clock battery: they start in 1970 or 2001, and the clock jumps to
+# today once the network is there. So a wait here goes by the seconds since the start, and a day
+# counts only once the clock has been set (it's later than when this was written).
+secs() { local s; read -r s _ < "${G4_UPTIME:-/proc/uptime}"; echo "${s%%.*}"; }
+CLOCK_SET=1798300000
 need_root() { [ "$(id -u)" = 0 ] || fail "this needs an administrator (sudo)."; }
 
 # ---- Where it is up to: $STATE/state, key=value lines, written whole and synced ----
@@ -496,10 +501,7 @@ boot() {
 			;;
 		confirmed)
 			# The previous system is kept for GRACE_DAYS, then its space comes back.
-			local at; at=$(get confirmed 0)
-			if [ -d "$SNAP" ] && [ $(( $(date +%s) - at )) -gt $(( GRACE_DAYS * 86400 )) ]; then
-				( forget_now quiet ) </dev/null >/dev/null 2>&1 &
-			fi ;;
+			( count_days ) </dev/null >/dev/null 2>&1 & ;;
 	esac
 	# Migrations that didn't finish last time (each says when it has).
 	[ -x /usr/libexec/g4linux/g4-migrate ] && /usr/libexec/g4linux/g4-migrate --system --quiet
@@ -768,6 +770,20 @@ desktop_up() {
 	return 1
 }
 
+# The previous system's days, counted once the clock has been set (it's waited for, an hour at most).
+# Confirmed before that, they begin now.
+count_days() {
+	local at now i=0
+	while now=$(date +%s); [ "$now" -lt $CLOCK_SET ]; do i=$((i + 1)); [ $i -le 60 ] || return 0; sleep 60; done
+	load; [ "$(stage)" = confirmed ] || return 0
+	at=$(get confirmed 0)
+	if [ "$at" -lt $CLOCK_SET ]; then
+		put confirmed="$now"
+	elif [ -d "$SNAP" ] && [ $(( now - at )) -gt $(( GRACE_DAYS * 86400 )) ]; then
+		forget_now quiet
+	fi
+}
+
 health() {
 	local want problems=()
 	want=$(get version)
@@ -795,12 +811,12 @@ health() {
 watch() {
 	load
 	[ "$(stage)" = trial ] || exit 0
-	local start; start=$(date +%s)
-	while [ $(( $(date +%s) - start )) -lt "$WATCH_SECONDS" ]; do
+	local start; start=$(secs)
+	while [ $(( $(secs) - start )) -lt "$WATCH_SECONDS" ]; do
 		sleep 10
 		load; [ "$(stage)" = trial ] || exit 0
 		if desktop_up; then
-			if health; then confirm; exit 0; fi
+			if health; then confirm; count_days; exit 0; fi
 			break
 		fi
 	done

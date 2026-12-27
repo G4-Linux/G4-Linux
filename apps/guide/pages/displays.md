@@ -22,6 +22,17 @@ When you unplug a screen, its windows come to the one that's left.
 
 Night Tint makes the colours warmer after dark. It can be always on, or on between the hours you choose.
 
+## Graphics Chip {#graphics-chip}
+
+This is only there on a Mac with an ATI Rage 128: the early Power Mac G4s, the Cube, the Xserve and the first Titanium PowerBook.
+
+**Let the graphics chip move windows** has the chip move windows and scroll by itself, which the processor does otherwise. It's off at first, because few Macs have run it so far.
+
+1. Save your work, turn it on, and restart.
+2. Use the desktop for a minute. G4 Linux then asks whether everything is drawn right. Click **Keep** or **Go Back**. Without an answer, the usual way is back with the next start.
+
+If the screen stays black, hold the power button until the Mac is off, and start it again. It's on the usual way then, by itself.
+
 ## When the screen turns off {#off}
 
 [Energy Saver settings](settings:energy) say how soon the screen turns off, and [Lock Screen settings](settings:lock) say when the password is asked for.

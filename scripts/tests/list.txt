@@ -46,6 +46,7 @@ installer-keyboard.sh          quick  60   installer/g4-install,branding/system/
 installer-large-text.sh        test   600  apps/setup
 installer-partition.sh         hand   -    installer/g4-install       # REPO, as root; needs hfsutils, which Debian 13 no longer has
 kernel-flavour.sh              quick  60   installer/g4-kernel-flavour,kernel/kernel.env
+major-clock.sh                 quick  20   installer/g4-major
 major-update-e2e.sh            hand   -    installer/g4-major,installer/g4-update,installer/g4-migrate       # hours, and what make-world.sh made
 major-update/boot-test.sh      hand   -    installer/g4-major         # an emulated Mac and hours, after major-update-e2e.sh
 major-update/make-world.sh     part   -    major-update-e2e.sh
@@ -127,6 +128,7 @@ ofw-probe.sh                   look   -    forge/iso.sh
 ofw-type.sh                    look   -    forge/iso.sh
 radeon-commands.sh             hand   -    forge/portage/patches      # OLD NEW: two builds of Mesa
 radeon-commands/compare.py     part   -    radeon-commands.sh,varargs.sh
+rage128-choice.sh              test   300  overlay/x11-drivers/xf86-video-r128,branding/system/g4-graphics,branding/system/g4-graphics.initd
 rage128-trial.sh               test   300  overlay/x11-drivers/xf86-video-r128,branding/system/g4-graphics
 safe-graphics-qemu.sh          hand   -    live/initramfs,shell       # a disc and an emulated Mac
 small-memory.sh                quick  60   branding/desktop/g4-session,branding/system/zram-init.conf
@@ -462,6 +464,7 @@ browser-compiler.py            test   600  browser
 browser-dark.py                test   600  browser,apps/settings
 browser-disc.sh                hand   -    browser                    # a disc and an emulated Mac
 browser-drive.py               hand   -    browser                    # the live preview (scripts/preview.sh start)
+browser-give-way.py            test   300  browser
 browser-keyboard.py            test   600  browser
 browser-lib.sh                 part   -    browser-sites.sh,browser_test.py
 browser-links-ahead.py         quick  60   browser

@@ -141,7 +141,7 @@ says what a given one has. Dual processors are marked "dual".
 | PowerMac4,2 | iMac G4 15-inch, 2002 | 700/800 MHz G4 | GeForce2 MX 32 MB (NV11) | 15" LCD 1024x768; mini-VGA (mirror) |
 | PowerMac4,5 | iMac G4 17-inch, 2002 | 800 MHz G4 | GeForce4 MX 32 MB (NV17) | 17" LCD 1440x900; mini-VGA |
 | PowerMac6,1 | iMac G4 17-inch 1 GHz, early 2003 | 1 GHz 7455 | GeForce4 MX 64 MB | 17" LCD 1440x900; mini-VGA |
-| PowerMac6,3 | iMac G4 USB 2.0, late 2003 (15" 1 GHz, 17"/20" 1.25 GHz) | 1/1.25 GHz G4 | GeForce FX 5200 Ultra 64 MB (NV34: the 12-inch PowerBook's family) | 15" 1024x768, 17" 1440x900, 20" 1680x1050 LCD; mini-VGA |
+| PowerMac6,3 | iMac G4 USB 2.0, late 2003 (15" 1 GHz, 17"/20" 1.25 GHz) | 1/1.25 GHz G4 (the 15": 7455) | 15": GeForce4 MX (NV18, PCI 10de:0189, seen in a report); 17" and 20": GeForce FX 5200 Ultra 64 MB (NV34: the 12-inch PowerBook's family) | 15" 1024x768, 17" 1440x900, 20" 1680x1050 LCD; mini-VGA |
 | PowerMac4,4 | eMac, 2002 (700/800 MHz) and 2003 (800 MHz/1 GHz, "ATI Graphics") | 700 MHz-1 GHz G4 | GeForce2 MX 32 MB (2002); Radeon 7500 32 MB (2003: the kernel's eMac table) | 17" CRT (built in, to 1280x960); VGA (mirror) |
 | PowerMac6,4 | eMac USB 2.0, 2004 (1.25 GHz) and 2005 (1.42 GHz) | 1.25/1.42 GHz G4 | Radeon 9200 32 MB (2004), Radeon 9600 64 MB (2005) | 17" CRT; VGA (mirror) |
 | PowerMac10,1/10,2 | Mac mini G4 | (section 1, above) | Radeon 9200 | DVI-I |
@@ -494,7 +494,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   own, digital plugs and Safe graphics are left alone; `SIZE=` in /etc/g4linux/screen.conf
   chooses another. Seen on a Power Mac G4 (Gigabit Ethernet) with a 1920x1080 monitor. Tests: `scripts/tests/fb-size.py`, and `MONITOR=1920x1080
   scripts/tests/graphics-qemu-ati.sh rage128p` for X on an emulated card.
-- **X's own Rage 128 driver (xf86-video-r128): a trial, never chosen.** As released (6.13.0)
+- **X's own Rage 128 driver (xf86-video-r128): off until the Mac's owner turns it on.** As released (6.13.0)
   it can't start on any Mac: it reads outputs from a PC video BIOS, and with none it stops with
   a segmentation fault. Our patch (forge/portage/patches/x11-drivers/xf86-video-r128) leaves the
   screen, its panel and its backlight to aty128fb, and draws with the chip: moving a window,
@@ -507,22 +507,31 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
   processor's. Pages a program draws off the screen: with X's default policy each went to the chip
   and back (850 kB read for a 500x500 one), so the trial sets MigrationHeuristic to "smart"
   (30 kB). And letters: the driver can't blend, and EXA then drew a text letter by letter with
-  all its checks, a quarter as fast as fbdev in QEMU. Our patch (forge/portage/patches/x11-base/xorg-server)
+  all its checks, a quarter as fast as fbdev in QEMU. Our patch (the package's files/exa-letters-at-once.patch)
   draws it at once, as fbdev does. In QEMU every pixel of 768 pages of letters of all kinds (smooth,
   for flat panels, plain; 24 and 16 bits; 1024x768 and the Titanium's 1152x768) is then the same as
-  fbdev's. The patch acts only with a driver that can't blend. It changes two functions of EXA and
-  adds one; the rest is the same instruction for instruction.
-  Drivers that can blend (radeon, nouveau) never reach those lines. Shown with the package itself on an
-  emulated G4 processor: a stand-in driver, set up as radeon's or as nouveau's and drawing by itself, wrote
-  down every call it got while 72 pages of letters and 20 test pictures were drawn. With 21.1.26 and with
-  21.1.26-r1 those are the same calls in the same order (160,908 as radeon, 167,995 as nouveau), and the
-  same pictures. The real drivers weren't run for this: that's for a real Mac.
+  fbdev's. Only X with this driver has it: the driver's package brings an EXA of its own
+  (/usr/lib/xorg/rage128/libexa.so), made from the X server's source and its installed headers, and
+  g4-rage128 names that folder in X's settings. Built with the same options, it's the same
+  instructions, all 17,752, as the one both owners' Macs have run in trials. Every other Mac's X server
+  stays as Gentoo made it. The patch changes two functions of EXA and adds one.
   On a real Mac: `sudo g4-rage128`, installed with the driver. `measure` tries both drivers on a
   screen of its own; `on` puts the desktop on r128 until the Mac restarts, going back by itself
   if X doesn't come up, stops answering, or nobody says to keep it. On another chip it does nothing.
   The chip's film picture (XVideo) can do 125 MHz. Above that the driver runs it at half the
   screen's clock, but no real chip has shown yet that it does so when the kernel has set the size. So
   there it's offered only to `g4-rage128 film`, which asks the chip first (Option "FilmAbove125MHz").
+
+  For its owner to choose, without Terminal: System Settings, Displays, Graphics Chip, "Let the graphics
+  chip move windows", only on a Mac with aty128fb. It begins with a restart. The guard is a mark on the disk
+  (/var/lib/g4linux/rage128), written before X starts, so it also works for a Mac that hangs or whose owner
+  holds the power button at a black screen. It goes once somebody is logged in, the screen has a picture, and
+  the Mac is still being used a minute later; then the desktop asks whether everything is drawn right, and only
+  "Keep" makes it stay. A start that finds the mark is on the usual driver: after a first try for good, after
+  "Keep" for that start, and for good after two in a row. X that stops or freezes before the mark is gone puts
+  the usual driver back at once. X's settings for it are in /run, so a start on which g4-graphics doesn't ask
+  for them (Safe graphics, for one) is on fbdev. Help's report has the driver X draws with, and that file.
+  Tests: `scripts/tests/rage128-choice.sh`.
 
   Where it has been seen on real Macs, as of 27 December 2026:
 
@@ -548,7 +557,7 @@ effects when 6 screens' worth fits in 85% of video memory, light ones at 5, none
 | Chips (Macs) | Kernel driver | X driver | 3D | Effects by default |
 |---|---|---|---|---|
 | Rage 128, Rage 128 Pro, Mobility M3 (Titanium 3,2, Cube, Power Mac G4 PCI and 3,1-3,3, Xserve) | aty128fb with linux/0014 (offb before) | fbdev on /dev/fb0 | software only | never: 8-16 MB, no hardware GL |
-| GeForce2 MX, GeForce4 MX/Go, GeForce3, GeForce4 Ti: NV11, NV17, NV18, NV20, NV25, NV28 (iMac G4 4,2/4,5/6,1, the 2002 eMac, GeForce Power Macs, PowerBook 6,1 and 5,1) | nouveau (our 0005-0009 cover them; NV17+ use nv17_fence, NV11 nv10_fence's CPU polling) | nouveau (EXA, DRI2) | Mesa Amber nouveau_vieux, with forge/portage/to-test/media-libs/mesa-amber/0001 (big-endian colours: ABGR before it) | off until a tester confirms; textures and viewport capped at 2048, so a wide dual-head desktop can't composite |
+| GeForce2 MX, GeForce4 MX/Go, GeForce3, GeForce4 Ti: NV11, NV17, NV18, NV20, NV25, NV28 (iMac G4 4,2/4,5/6,1 and the 15-inch 6,3, the 2002 eMac, GeForce Power Macs, PowerBook 6,1 and 5,1) | nouveau (our 0005-0009 cover them; NV17+ use nv17_fence, NV11 nv10_fence's CPU polling) | nouveau (EXA, DRI2) | Mesa Amber nouveau_vieux, with forge/portage/to-test/media-libs/mesa-amber/0001 (big-endian colours: ABGR before it) | off until a tester confirms; textures and viewport capped at 2048, so a wide dual-head desktop can't composite |
 | GeForce FX 5200 Ultra, NV34 (iMac G4 6,3, Power Mac upgrades) | nouveau | nouveau, DRI3 | today's Mesa nv30 | on (gpu_proven's 10de:03xx), full at 64-128 MB |
 | Radeon 7000/7500/8500/9000/9200: r100, r200 (eMac 2003/2004, QuickSilver, the Mirrored Drive Doors' 9000 Pro, Titanium 3,3-3,5, mini, iBook) | radeon | radeon, DRI2 | Amber r100/r200 | off; on once a tester measures 30 fps at the built-in size; also capped at 2048 |
 | Radeon 9600/9800: RV350, R350 (upgrades, eMac 2005, the aluminium PowerBooks) | radeon | radeon (EXA), DRI3 | today's r300 | as for the RV350 laptops |

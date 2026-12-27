@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" HERE="$ROOT/scripts/t
 if [ -z "${T:-}" ]; then
 	export T; T=$(mktemp -d "$HOME/work/control-click-settings.XXXXXX") || exit 1
 	trap 'rm -rf --one-file-system "${T:?}"' EXIT
-	mkdir -p "$T/apps" "$T/home" "$T/config/g4linux" "$T/run" "$T/data/applications" "$T/root"; chmod 700 "$T/run"
+	mkdir -p "$T/apps" "$T/home" "$T/config/g4linux" "$T/run" "$T/data/applications" "$T/root"; chmod 700 "$T/run"; touch "$T/config/g4linux/welcomed" "$T/config/g4linux/live-welcomed"      # (or the welcome comes to the front in the middle)
 	cp -r "$ROOT/shell" "$T/"; cp -r "$ROOT/apps/settings" "$ROOT/apps/wm" "$ROOT/apps/keychain" "$T/apps/"
 	{ make -s -j3 -C "$T/apps/settings" CFLAGS="-O1 -g" PRINTERS= g4-settings g4-settingsd && make -s -C "$T/apps/wm" CFLAGS=-O1 g4-wm && make -s -C "$T/shell" CFLAGS="-O1 -g" g4-shell &&
 		gcc -Wall -o "$T/prop" "$HERE/control-click/prop.c" -lX11 -lXi; } > "$T/build.log" 2>&1 || { echo "FAIL: it doesn't build"; tail -20 "$T/build.log"; exit 1; }
