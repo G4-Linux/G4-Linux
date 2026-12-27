@@ -47,6 +47,7 @@ typedef struct {
 	char *id;               /* which disk it is, whatever its name: sent back in CONFIRM */
 	gboolean too_big;       /* over 2 TB: an Apple partition map can't describe it */
 	gboolean no_start;      /* on a SCSI card or FireWire: the installed system couldn't start */
+	gboolean started_here;  /* G4 Linux was started from a partition of it: only its free space can be used */
 	/* An older Mac's firmware starts only from a disk's first 128 GB: on a bigger one, people's
 	 * files get their own partition when the disk is erased, or when its free space is used;
 	 * or the free space is past that, and can't be used. */
@@ -76,7 +77,7 @@ static gboolean use_free;       /* the free space beside Mac OS X, else the whol
 
 /* Pages' moving parts */
 static GtkWidget *intro_power, *dest_flow, *dest_info, *dest_free_radio, *dest_erase_radio, *dest_options, *dest_warn,
-	*dest_warn_label, *dest_free_note, *dest_wait, *dest_again, *macos_text, *ready_text, *ready_warn, *inst_bar, *inst_status,
+	*dest_warn_label, *dest_free_note, *dest_erase_note, *dest_wait, *dest_again, *macos_text, *ready_text, *ready_warn, *inst_bar, *inst_status,
 	*inst_remaining, *done_text, *fail_text;
 
 /* The install's progress */
@@ -136,6 +137,8 @@ static gboolean disk_big_enough(const Disk *d) { return d->bytes / 1048576 >= (g
 /* G4 Linux can go on it (g4-install says no too, before it touches anything). */
 static gboolean disk_fits(const Disk *d) { return disk_big_enough(d) && !d->too_big && !d->no_start; }
 static gboolean disk_has_free(const Disk *d) { return !strcmp(d->label, "mac") && d->free_mib >= need_mib; }
+/* …in one way or another: the disk G4 Linux was started from can't be erased. */
+static gboolean disk_usable(const Disk *d) { return disk_fits(d) && (!d->started_here || disk_has_free(d)); }
 static gboolean disk_blank(const Disk *d) { return !strcmp(d->label, "none") || !strcmp(d->label, "unknown") || !*d->label; }
 
 /* ---- Talking to g4-install ---- */
@@ -193,6 +196,11 @@ static void parse_probe(const char *out)
 			d->no_start = n >= 9 && !strcmp(f[8], "module");
 			d->macos = g_ptr_array_new_with_free_func((GDestroyNotify)macos_free);
 			g_ptr_array_add(disks, d);
+		} else if (n >= 3 && !strcmp(f[0], "medium")) {
+			for (guint i = 0; i < disks->len; i++) {
+				Disk *d = g_ptr_array_index(disks, i);
+				d->started_here |= !strcmp(d->dev, f[1]);
+			}
 		} else if (n >= 4 && !strcmp(f[0], "home")) {
 			for (guint i = 0; i < disks->len; i++) {
 				Disk *d = g_ptr_array_index(disks, i);
@@ -746,7 +754,7 @@ static void on_two_lines(GtkWidget *radio)
 
 static void dest_update(void)
 {
-	gboolean ok = chosen && disk_fits(chosen);
+	gboolean ok = chosen && disk_usable(chosen);
 	/* Continue is the disk's to allow only on Destination: the disks can come (the probe
 	 * end) while another page is up, slowly from a CD, and must leave its Continue be. */
 	if (page == P_DEST)
@@ -779,7 +787,7 @@ static void dest_update(void)
 	gtk_label_set_text(GTK_LABEL(dest_info), info);
 
 	/* The free space beside Mac OS X: offered when there's room, explained when there isn't. */
-	gboolean offer = !strcmp(chosen->label, "mac") && (m || has_free);
+	gboolean offer = !strcmp(chosen->label, "mac") && (m || has_free || chosen->started_here);
 	gtk_widget_set_visible(dest_options, offer && disk_fits(chosen));
 	if (offer) {
 		g_autofree char *lf = !has_free && m ? g_strdup_printf(_("Install beside %s"), m->name)
@@ -790,8 +798,10 @@ static void dest_update(void)
 		gtk_widget_set_sensitive(dest_free_radio, has_free);
 		gtk_widget_set_visible(dest_free_note, !has_free);
 		if (!has_free) {
-			/* (!has_free: offered for its Mac OS X, so there is one) */
-			g_autofree char *why = chosen->free_far ? g_strdup_printf(
+			/* (!has_free: offered for its Mac OS X, so there is one; or G4 Linux was started from it) */
+			g_autofree char *why = !m ? g_strdup_printf(
+				_("There isn't enough free space on this disk: G4 Linux needs at least %d GB in one piece."),
+				(need_mib + 1023) / 1024) : chosen->free_far ? g_strdup_printf(
 				/* TR: the first %s is the kind of Mac (iMac, Power Mac), the second Mac OS X's name */
 				_("The free space is past the disk's first 128 GB, which is all this %s's firmware can start from. "
 				"To keep %s, make the room nearer the start of the disk."),
@@ -802,13 +812,17 @@ static void dest_update(void)
 			gtk_label_set_text(GTK_LABEL(dest_free_note), why);
 			use_free = FALSE;
 		}
-		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(use_free ? dest_free_radio : dest_erase_radio), TRUE);
+		gtk_widget_set_sensitive(dest_erase_radio, !chosen->started_here);
+		gtk_widget_set_visible(dest_erase_note, chosen->started_here);
+		if (chosen->started_here)
+			use_free = has_free;
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(use_free || chosen->started_here ? dest_free_radio : dest_erase_radio), TRUE);
 	} else {
 		use_free = FALSE;
 	}
 
 	/* What erasing costs, in red, whenever it's what will happen. */
-	gboolean erase = !use_free && disk_fits(chosen);
+	gboolean erase = !use_free && !chosen->started_here && disk_fits(chosen);
 	gtk_widget_set_visible(dest_warn, erase && !disk_blank(chosen));
 	if (erase) {
 		g_autofree char *w = contents ? g_strdup_printf(_("Everything on “%s” will be erased, including %s."), name, contents)
@@ -856,6 +870,7 @@ static void fill_disks(void)
 		return;
 	}
 	GtkFlowBoxChild *first = NULL;
+	int best = 0;
 	/* As many to a line as there are disks (at most 4), from the left: a flow box asks for a
 	 * full line's width however few it holds, and the window would grow as the disks come. */
 	gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(dest_flow), MIN(disks->len, 4));
@@ -866,10 +881,11 @@ static void fill_disks(void)
 		gtk_flow_box_insert(GTK_FLOW_BOX(dest_flow), t, -1);
 		GtkFlowBoxChild *c = GTK_FLOW_BOX_CHILD(gtk_widget_get_parent(t));
 		gtk_widget_set_sensitive(GTK_WIDGET(c), disk_fits(d));
-		/* the Mac's own disk first: the first big enough, and not a USB stick if there's another */
-		if (disk_fits(d) && (!first || (!g_strcmp0(((Disk *)g_object_get_data(G_OBJECT(gtk_bin_get_child(GTK_BIN(first))), "disk"))->tran, "usb") &&
-						     g_strcmp0(d->tran, "usb"))))
-			first = c;
+		/* the Mac's own disk first: the first big enough, and not a USB stick if there's another;
+		 * and not one that can't be used, as G4 Linux was started from it and it's full */
+		int s = disk_fits(d) ? 1 + 2 * !!g_strcmp0(d->tran, "usb") + disk_usable(d) : 0;
+		if (s > best)
+			best = s, first = c;
 	}
 	gtk_widget_show_all(dest_flow);
 	if (first) {
@@ -924,7 +940,12 @@ static GtkWidget *build_dest(void)
 	gtk_box_pack_start(GTK_BOX(dest_options), dest_free_radio, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(dest_options), dest_free_note, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(dest_options), dest_erase_radio, FALSE, FALSE, 0);
+	/* TR: "it" is the disk */
+	dest_erase_note = sui_label(_("G4 Linux was started from this disk, so it can't be erased. To erase it, start from a CD or a USB stick."), "gs-note", 0, 66);
+	gtk_widget_set_margin_start(dest_erase_note, 26);
+	gtk_box_pack_start(GTK_BOX(dest_options), dest_erase_note, FALSE, FALSE, 0);
 	gtk_widget_set_no_show_all(dest_free_note, TRUE);
+	gtk_widget_set_no_show_all(dest_erase_note, TRUE);
 	gtk_widget_show(dest_free_radio);
 	gtk_widget_show(dest_erase_radio);
 	gtk_widget_set_no_show_all(dest_options, TRUE);
@@ -1158,7 +1179,8 @@ static void fill_done(void)
 	g_autofree char *c = g_strdup_printf(sui_machine_is_laptop()
 						     ? _("Hold the trackpad button as the %s restarts, and the CD comes out.")
 						     : _("Hold the mouse button as the %s restarts, and the CD comes out."), kind);
-	gtk_box_pack_start(GTK_BOX(done_text), sui_label(c, "gs-note", .5, 58), FALSE, FALSE, 4);
+	if (!chosen->started_here)      /* (there's no CD, then) */
+		gtk_box_pack_start(GTK_BOX(done_text), sui_label(c, "gs-note", .5, 58), FALSE, FALSE, 4);
 	gtk_widget_show_all(done_text);
 }
 
@@ -1263,7 +1285,7 @@ static void on_go(GtkButton *b, gpointer u)
 	case P_INTRO: show_page(P_LICENCE); break;
 	case P_LICENCE: show_page(P_DEST); break;
 	case P_DEST:
-		if (chosen && disk_fits(chosen))
+		if (chosen && disk_usable(chosen))
 			show_page(wants_macos_page() ? P_MACOS : P_READY);
 		break;
 	case P_MACOS: show_page(P_READY); break;

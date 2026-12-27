@@ -48,10 +48,9 @@ SIZE=120000; is "a 120 GB disk: one partition" "$(home_split /dev/sda 1 119999)"
 
 # Which disks it lists: a FireWire one can call itself "rbc"
 eval "$(sed -n '/^disks()/,/^}/p' installer/g4-install)"
-findmnt() { echo /dev/sda; }; udevadm() { :; }; disk_id() { echo "id-$1"; }; disk_model() { echo Model; }
+medium_disk() { echo /dev/sda; }; started_on() { return 1; }; udevadm() { :; }; disk_id() { echo "id-$1"; }; disk_model() { echo Model; }
 lsblk() {
 	case "$*" in
-	"-no PKNAME"*) ;;
 	"-dnpo NAME,TYPE,RO") printf '%s\n' "/dev/loop0 loop 1" "/dev/sda disk 0" "/dev/sdb rbc 0" "/dev/sdc disk 0" "/dev/sdd disk 1" "/dev/sr0 rom 0" "/dev/zram0 disk 0" ;;
 	*SIZE*) echo " 74.5G" ;;
 	esac
