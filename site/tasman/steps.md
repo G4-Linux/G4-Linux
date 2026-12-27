@@ -23,6 +23,11 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 18
+
+- Fixed: **Trackpads of 2005:** The pointer keeps still while a finger rests. In one 12-inch PowerBook's recordings it wanders 0.13 mm at most, before up to 1.6.
+- Fixed: **Trackpads of 2005:** A finger that comes down softly is noticed. One had lain there for eight seconds without the pointer following.
+
 ## Update 17
 
 - Faster: **Browser:** Typing stays quick while another tab is busy. A letter shows up after 0.12 seconds instead of 0.65 in our test on a 12-inch PowerBook.

@@ -5,8 +5,6 @@
 //   state   "looking" (being looked at), "building" (being built) or "done"
 //   title, detail   one line each, 90 and 160 characters at most
 export const IDEAS = [
-  { id: "pointer-rests", state: "building", title: "A pointer that stays still under your finger",
-    detail: "Some PowerBooks and iBooks from 2005: the pointer wanders while a finger rests. A first mend helps on one PowerBook. Very light touches come next." },
   { id: "two-fingers", state: "building", title: "Scrolling with two fingers on older trackpads",
     detail: "A 12-inch PowerBook of 2003 can tell one finger from two. Being tried. If it feels right, it's a switch in System Settings." },
   { id: "store-tried", state: "building", title: "Every program in the App Store installed and tried again",
@@ -35,6 +33,8 @@ export const IDEAS = [
     detail: "Found in a report from a PowerBook. Linux may be making a 30-second wait twice as long." },
   { id: "effects-32mb", state: "looking", title: "Smooth effects on large screens with 32 MB of graphics memory",
     detail: "The Mac mini and other Radeon Macs." },
+  { id: "pointer-rests", state: "done", title: "A pointer that keeps still on the trackpads of 2005",
+    detail: "Under a resting finger it wandered by up to 1.6 mm, now by 0.13 at most, and light touches count. In G4 Linux 27, update 18." },
   { id: "tabs-behind", state: "done", title: "Typing stays quick while another tab is busy",
     detail: "A letter shows up after 0.12 seconds instead of 0.65, on a 12-inch PowerBook. Log out and in once. In G4 Linux 27, update 17." },
   { id: "forum-typing", state: "done", title: "Typing keeps up in large forums",
