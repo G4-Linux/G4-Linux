@@ -435,12 +435,19 @@ chroot_umount "$IMG"; trap - EXIT
 # Where this release's ready-built packages are: g4 and the App Store use them from the
 # first start, before Software Update has run (which rewrites this for newer releases).
 ver=$(. "$IMG/etc/os-release"; echo "$VERSION_ID"); shown=$(. "$IMG/etc/os-release"; echo "${VERSION:-$VERSION_ID}")
+# (An image of a later update of that version, by the newest update with notes here: it has that update's packages, so a
+# Mac installed from it is at that update from the start, and isn't offered all of them again.)
+update=$(ls "$ROOT/release-notes" | sed -n "s/^$ver-u\([0-9][0-9]*\)\.md\$/\1/p" | sort -n | tail -n 1)
+if [ -n "$update" ]; then
+  sudo mkdir -p "$IMG/etc/g4linux"; echo "$update" | sudo tee "$IMG/etc/g4linux/revision" >/dev/null
+  log "A Mac installed from this image is at update $update of G4 Linux $shown"
+fi
 sudo mkdir -p "$IMG/etc/portage/binrepos.conf"
 sudo tee "$IMG/etc/portage/binrepos.conf/g4linux.conf" >/dev/null <<EOF
 # G4 Linux $shown's ready-built packages (Software Update rewrites this for newer releases).
 [g4linux]
 priority = 10
-sync-uri = https://github.com/G4-Linux/G4-Linux/releases/download/packages-$ver
+sync-uri = https://github.com/G4-Linux/G4-Linux/releases/download/packages-$ver${update:+-u$update}
 verify-signature = true
 EOF
 # Each package keeps the environment it was built in, for the day it's removed, and with it the project's
@@ -462,6 +469,8 @@ PY
 # start (seedrng's): every Mac would begin with the same ones.
 sudo rm -f "$IMG/etc/resolv.conf" "$IMG/etc/machine-id" "$IMG/var/lib/dbus/machine-id"
 sudo rm -rf "$IMG/var/lib/seedrng"
+# (What a package's build wrote at the top of the build root, by mistake.)
+sudo rm -f "$IMG/build.log"
 # Source tarballs: our own packages' (built for the image after the copy) land here.
 # Already compressed, they cost the disc every byte (51 MB on 2026.12.5's).
 sudo find "$IMG/var/cache/distfiles" -mindepth 1 -delete

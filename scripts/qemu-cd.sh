@@ -13,6 +13,7 @@
 #   --append ARGS    extra kernel arguments (with --direct)
 #   --disk FILE      also attach FILE as the hard disk (an 8 GB one is made if missing)
 #   --from-disk      boot the hard disk instead of the CD (after installing)
+#   --boot-path PATH the same, but from this Open Firmware path (another partition: 'hd:7,\\:tbxi')
 #   --minutes N      how long --check waits (default 12)
 #   --iso FILE       another CD image (default out/g4linux.iso)
 #   --mac-burned     the CD image is a disc as macOS can burn it (scripts/tests/macos-burn.py):
@@ -36,7 +37,7 @@ ISO="$ROOT/out/g4linux.iso"
 KERNEL="$ROOT/out/kernel/current/vmlinux"
 INITRD="$WORK/live/initramfs.xz"
 
-check=0; direct=0; burned=0; until_re=""; until_x=0; up=0; append=""; disk=""; from_disk=0; minutes=12; login_pw=""; after=30
+check=0; direct=0; burned=0; until_re=""; until_x=0; up=0; append=""; disk=""; from_disk=0; boot_path=""; minutes=12; login_pw=""; after=30
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
@@ -49,6 +50,7 @@ while [ $# -gt 0 ]; do
     --after) after="$2"; shift ;;
     --disk) disk="$2"; shift ;;
     --from-disk) from_disk=1 ;;
+    --boot-path) from_disk=1; boot_path="$2"; shift ;;
     --minutes) minutes="$2"; shift ;;
     --iso) case "$2" in /*) ISO="$2" ;; *) ISO="$ROOT/$2" ;; esac; shift ;;
     *) echo "unknown option $1 (see the top of $0)" >&2; exit 2 ;;
@@ -76,7 +78,8 @@ elif [ "$from_disk" = 1 ]; then
   # it to set, so it is given it here. (The blessed folder and BootX, for the
   # Option-key picker, are checked by scripts/tests/check-bootstrap.sh.)
   bootpart=$(parted -sm "$disk" print 2>/dev/null | awk -F: '$6 == "bootstrap" { print $1 }' | tail -n 1)
-  QEMU+=(-boot c -prom-env "boot-device=hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf")
+  [ -n "$boot_path" ] || boot_path="hd:${bootpart:-2},\\System\\Library\\CoreServices\\grub.elf"
+  QEMU+=(-boot c -prom-env "boot-device=$boot_path")
 else
   # (A disc macOS burned: its HFS+ volume is one OpenBIOS does read, so the blessed folder's
   # "tbxi" file, BootX, starts GRUB, as on a Mac.)

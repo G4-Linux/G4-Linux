@@ -9,12 +9,13 @@ W=$(mktemp -d /var/tmp/consent.XXXX); pass=0; failed=0
 off() { local l; for l in $(losetup -j "$1" -O NAME -n); do losetup -d "$l"; done; }
 loop() { losetup -P --show -f "$1" || { echo "installer-consent.sh: no loop device for $1" >&2; return 1; }; }   # ("|| exit 2" where it's used)
 trap 'for i in "${W:?}"/*.img; do off "$i"; done; [ -z "${N:-}" ] || loopctl 0x4C81; rm -r "${W:?}"' EXIT
-auto=0; ui=answers; MAC=PowerBook; TITLE=test; LOG=$W/log; exec 3>>"$LOG"
-eval "$(sed -n '/^NEED_MIB=/p; /^FW_LINE=/p; /^SYSTEM_MIB=/p; /^HOME_MIB=/p; /^has_home() /p; /^FAR=/p; /^declare -A A/p; /^ans() /p; /^say_line() /p; /^note() /p; /^starts() /p; /^mib() /p' "$INST")"
-for f in msg fail part_of disk_id same_disk part_disk disk_module disk_fit fw_line home_split choose_disk free_space choose_layout confirm new_part partition format; do
+auto=0; ui=answers; MAC=PowerBook; TITLE=test; LOG=$W/log DISC=$W/none/g4linux/root.sfs; exec 3>>"$LOG"
+eval "$(sed -n '/^NEED_MIB=/p; /^FW_LINE=/p; /^SYSTEM_MIB=/p; /^HOME_MIB=/p; /^has_home() /p; /^map_text() /p; /^FAR=/p; /^declare -A A/p; /^ans() /p; /^say_line() /p; /^note() /p; /^starts() /p; /^mib() /p' "$INST")"
+for f in medium medium_disk started_on map_of keep_medium known_as_mapped msg fail part_of disk_id same_disk part_disk disk_module disk_fit fw_line home_split choose_disk free_space choose_layout confirm new_part partition format; do
 	eval "$(sed -n "/^$f() {/,/^}/p" "$INST")"
 done
 type same_disk disk_fit > /dev/null || exit 2
+to_let_go() { :; }     # (installer-disk-in-use.sh's)
 disks() { printf '%s\t1G\ttest\t%s\n' "$DEV" "$(disk_id "$DEV")"; }              # (the real one leaves loop devices out)
 hformat() { dd if=/dev/zero of="${!#}" bs=1M count=1 status=none; }
 wipefs() { [ -z "${SWAP_AT_WIPE:-}" ] || swap; command wipefs "$@"; }

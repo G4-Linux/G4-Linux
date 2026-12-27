@@ -30,9 +30,18 @@ rescue() {
 
 # The G4, in grey, while the disc is looked for and its system starts: the start-up screen itself
 # (g4-splash there) can't come before that, and on a real drive the screen stayed black for so long
-# that nobody knew if the Mac was starting. It draws one picture and ends. Without "splash", or where
-# the screen has too few colours until its driver loads, nothing is drawn. (Never waited for.)
-[ ! -x /bin/g4-splash ] || g4-splash --still 2>/dev/null &
+# that nobody knew if the Mac was starting. It's a picture for each size of screen, as g4-splash draws
+# it (forge/initramfs.sh). Without "splash", where the screen has too few colours until its driver
+# loads, or on a screen of another size, nothing is drawn. (A Rage 128's own driver, aty128fb, takes
+# its colours through a table that isn't a straight line yet: they'd be wrong. Never waited for.)
+still() {
+	local name bits w h
+	grep -qw splash /proc/cmdline && cd /sys/class/graphics/fb0 || return
+	read -r name < name; read -r bits < bits_per_pixel; IFS=, read -r w h < virtual_size
+	case "$name:$bits" in OFfb*:16|OFfb*:32|*drmfb:16|*drmfb:32) ;; *) return ;; esac
+	[ ! -s "/still/${w}x$h.gz" ] || fbsplash -s "/still/${w}x$h.gz"
+}
+still 2>/dev/null &
 
 quiet=0
 grep -qw quiet /proc/cmdline && quiet=1
@@ -70,10 +79,11 @@ hfs_modules() {
 }
 
 # A CD drive or a disk on FireWire: the firmware starts from one, but the kernel's drivers
-# for it are modules. Loaded only when a few seconds have shown no disc anywhere else.
+# for it may be modules. Loaded only when a few seconds have shown no disc anywhere else.
 firewire_modules() {
 	[ -z "$firewire_loaded" ] || return 0
 	firewire_loaded=1
+	[ -e /lib/firewire-core.ko ] || return      # (built into this disc's kernel: such a disk is found like any other)
 	for m in crc-itu-t firewire-core firewire-ohci firewire-sbp2; do
 		insmod "/lib/$m.ko" || return
 	done

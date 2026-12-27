@@ -9,6 +9,8 @@
 #   small         an 8 GB disk only (too small: G4 Linux needs 8 GB and a little more)
 #   big           a 3 TB disk only (an Apple partition map can't describe it)
 #   olderbig      a 250 GB disk in a Mac whose firmware starts from the first 128 GB only
+#   started-here  G4 Linux was started from a copy of the disc on the Mac's only disk, beside Mac OS X and 29 GB free
+#   started-full  the same, with no free space (started-bare: and no Mac OS X on it either)
 #   scsi          a disk on a SCSI card only (the installed system couldn't start from it)
 #   fail          --answers stops with an error half way
 #   unreadable    --answers finds a spot on the disc that can't be read, before anything is changed
@@ -45,6 +47,10 @@ probe() {
 		macos-full)
 			echo "disk${T}/dev/sda${T}80026361856${T}Hitachi HTS541080G9AT00${T}mac${T}0${T}ata${T}SER-sda:80026361856:1${T}ok"
 			echo "macos${T}/dev/sda${T}/dev/sda3${T}macosx${T}Mac OS X 10.4.11 (Tiger)${T}Macintosh HD" ;;
+		started-here|started-full|started-bare)
+			echo "disk${T}/dev/sda${T}120034123776${T}ST9120821A${T}mac${T}$([ $scenario = started-here ] && echo 29286 || echo 131)${T}ata${T}SER-sda:120034123776:1${T}ok"
+			echo "medium${T}/dev/sda${T}/dev/sda7"
+			[ $scenario = started-bare ] || echo "macos${T}/dev/sda${T}/dev/sda3${T}macosx${T}Mac OS X 10.5.8 (Leopard)${T}Macintosh HD" ;;
 		blank)
 			echo "disk${T}/dev/sda${T}60011642880${T}FUJITSU MHV2060AH${T}none${T}0${T}ata${T}SER-sda:60011642880:1${T}ok"
 			echo "disk${T}/dev/sdb${T}4009754624${T}SanDisk Cruzer${T}msdos${T}0${T}usb${T}SER-sdb:4009754624:1${T}small" ;;
@@ -76,6 +82,7 @@ answers() {
 		echo "ERROR ${A[DISK]} isn't the disk you chose any more (was a disk unplugged, or plugged in?). Nothing was changed. Start the installer again."
 		exit 1
 	fi
+	case "$scenario ${A[LAYOUT]:-}" in started-*" erase") echo "ERROR G4 Linux was started from this disk, so it can't be erased."; exit 1 ;; esac
 	step() { echo "PROGRESS $1 $2"; sleep "$speed"; }
 	for p in 0 25 50 75; do
 		[ "$scenario" = unreadable ] && [ "$p" = 50 ] && { echo "ERROR Part of the disc can't be read, so nothing was changed. Burn it again at a low speed (4x), or start from a USB stick."; exit 1; }

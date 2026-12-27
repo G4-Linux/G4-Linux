@@ -40,7 +40,7 @@ seen() { # seen WHERE: once the window stays the same, nothing in it is out of r
 	echo "   FAILED: $1: $(grep '^out of reach' <<< "$b" | sed 's/out of reach Gtk[A-Za-z]* //' | tr '\n' ';') in $(grep -m1 '^window' <<< "$b" | sed 's/.*" //')"; bad=$((bad + 1)); }
 for z in ${TEXT:-130 150 200}; do
 	echo "Xft.dpi: $((96 * z / 100))" | xrdb -merge
-	for l in ${LANGS:-en de}; do for disks in macos-free macos-full fail; do
+	for l in ${LANGS:-en de}; do for disks in macos-free macos-full started-here fail; do
 		before=$bad; rm -f $W/reach; FAKE_SCENARIO=$disks LANGUAGE=$l GTK_MODULES=$W/reach.so G4_REACH_FILE=$W/reach $W/apps/setup/g4-installer > $W/log 2>&1 & P=$!
 		page language && seen "$z%, $l, $disks: the language" && for p in intro licence dest $([ $disks = macos-full ] || echo macos) ready; do
 			xdotool key Return; page $p || break; seen "$z%, $l, $disks: $p"; done
