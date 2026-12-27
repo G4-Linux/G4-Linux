@@ -1,11 +1,12 @@
-With the Baseline JIT on, no function is compiled until the page is there (G4 Linux).
+With the Baseline JIT on, compiling can wait until the page is there (G4 Linux).
 
-While a page loads, most functions run a few hundred times and never again: compiling them took longer than it gave back. Until the
-page's load event has ended and its first contents are drawn, functions stay in the interpreter; from then on they're compiled
-as before, counted anew. After ten seconds the wait ends in any case. A page that goes from one address to the next waits again.
-Regular expressions are compiled as before. Without the Baseline JIT, which is off unless it's asked for, nothing changes.
+WEBKIT_COMPILER_WAITS_FOR_PAGE is the longest wait in seconds: until the page's load event has ended and its first contents are drawn,
+functions stay in the interpreter then, and from there on they're counted, from nothing. A page that goes from one address to the next
+waits again. Regular expressions are compiled as before.
 
-WEBKIT_COMPILER_WAITS_FOR_PAGE is the longest wait in seconds; 0 turns it off.
+It doesn't wait unless it's asked to. When every function was compiled at its first threshold, most of what was compiled during a load
+never ran again. Since 0280 only what goes on running often is compiled: on the page with charts that's eight functions before its load
+event, and on a PowerBook its first contents come 7 % sooner for it (1.31 s, not 1.41 s).
 
 --- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
 +++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
@@ -22,15 +23,15 @@ WEBKIT_COMPILER_WAITS_FOR_PAGE is the longest wait in seconds; 0 turns it off.
  }
  
 +#if CPU(PPC)
-+// While a page loads, functions stay in the interpreter (G4 Linux): most of them run a few times then, and compiling takes the only processor away from the page. From its load event and
-+// its first contents on, calls and turns of loops are counted, from nothing. No page can hold it up for longer than this. WEBKIT_COMPILER_WAITS_FOR_PAGE: the seconds, 0 for not at all.
++// The compiler can wait for the page (G4 Linux): while one loads, functions stay in the interpreter then, and from its load event and its first contents on, calls and turns of loops are counted,
++// from nothing. It doesn't unless asked to: what runs often enough to be compiled is worth it during the load too. WEBKIT_COMPILER_WAITS_FOR_PAGE: for so many seconds at the most.
 +static std::atomic<uint32_t> s_compilerWaitsUntil { 0 }; // (seconds of the monotonic clock, one word: other threads read it too)
 +
 +static uint32_t longestWaitForAPage()
 +{
 +    static const uint32_t seconds = [] {
 +        const char* value = getenv("WEBKIT_COMPILER_WAITS_FOR_PAGE");
-+        return value ? static_cast<uint32_t>(std::clamp(atoi(value), 0, 60)) : 10u;
++        return value ? static_cast<uint32_t>(std::clamp(atoi(value), 0, 60)) : 0u;
 +    }();
 +    return seconds;
 +}
