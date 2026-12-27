@@ -1,0 +1,106 @@
+nouveau: a Power Mac G4's GeForce4 MX has its ADC screen, too
+
+Apple's card for the QuickSilver and the Mirrored Drive Doors (NV17) has a BMP image of version 5.20 without a table of
+outputs, and without scripts for TMDS. So nouveau makes up one output, VGA, and a flat screen on ADC goes dark as nouveau
+takes over: Open Firmware and Safe graphics have a picture on it.
+
+Open Firmware describes both plugs: Display-A is ADC, Display-B is VGA, on the I2C buses 0 and 1. nouveau's own table for
+the iMac G4 with the same chip has them in that order, and its way to Open Firmware's EDID counts them so. VGA stays on
+the DAC where it works today, and gets the right bus: until now it read ADC's, and found no EDID. Each plug has a
+connector number of its own, so both can have a screen.
+
+Whether the transmitter for ADC is in the chip or beside it, and on which output, isn't written down anywhere. Open
+Firmware knows, and sets it up when a screen is there as the Mac starts: so its routing (CR33 of both heads) is read
+before nouveau changes it, and one line in the log says what was found. nouveau.adc=1, 2 or 3 chooses by hand.
+
+The iMac G4s of 2003 with this chip (PowerMac6,1 and 6,3) are the same case: their own panel is Display-A. Their VGA plug
+is taken to be where the iMac G4 of 2002 has it in nouveau's own table.
+
+Found with the owner of a dual 1 GHz QuickSilver: a 22-inch Cinema Display (ADC) and a VGA screen.
+Tested there: the routes were 13 and 00 (beside the chip, output A). Both screens show the desktop at the same time, the
+Cinema Display at 1600x1024 and the VGA one at 1440x900, each found with its EDID.
+Not tested: the iMac G4s. Nobody with one has run it.
+
+--- a/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:21:35.604866950 +1300
++++ b/drivers/gpu/drm/nouveau/nouveau_bios.c	2026-12-28 12:21:35.616940869 +1300
+@@ -1750,6 +1750,57 @@
+ 	return true;
+ }
+ 
++#ifdef __powerpc__
++/* 0: as Open Firmware left it, 1: on the chip, 2 and 3: beside it, on output A or B */
++static int nouveau_adc;
++module_param_named(adc, nouveau_adc, int, 0400);
++MODULE_PARM_DESC(adc, "Where an Apple GeForce4 MX has its TMDS transmitter (0: as Open Firmware left it)");
++
++/*
++ * Power Mac G4s and iMac G4s with Apple's GeForce4 MX: ADC, or the iMac's own
++ * panel, is Open Firmware's Display-A, VGA its Display-B, and there are no
++ * scripts for TMDS. Open Firmware lights the flat screen before Linux starts:
++ * how it routed the digital output says where the transmitter is.
++ */
++static void
++fabricate_dcb_apple_nv17(struct drm_device *dev, struct dcb_table *dcb, int vga)
++{
++	struct nouveau_drm *drm = nouveau_drm(dev);
++	int head, how = nouveau_adc;
++	uint8_t lcd[2];
++	bool locked;
++
++	locked = NVLockVgaCrtcs(dev, false);
++	for (head = 0; head < 2; head++)
++		lcd[head] = NVReadVgaCrtc(dev, head, NV_CIO_CRE_LCD__INDEX);
++	NVLockVgaCrtcs(dev, locked);
++
++	for (head = 0; head < 2 && !how; head++) {
++		if ((lcd[head] & 0x3) != 0x3)
++			continue;
++		how = (lcd[head] & 0x10) ? 2 : (lcd[head] & 0x20) ? 3 : 1;
++	}
++	if (how < 1 || how > 3)
++		how = 3;
++
++	NV_INFO(drm, "TMDS: routes %02x %02x, SEL_CLK %08x, FP control %08x %08x, test %08x %08x: transmitter %s\n",
++		lcd[0], lcd[1], NVReadRAMDAC(dev, 0, NV_PRAMDAC_SEL_CLK),
++		NVReadRAMDAC(dev, 0, NV_PRAMDAC_FP_TG_CONTROL),
++		NVReadRAMDAC(dev, 1, NV_PRAMDAC_FP_TG_CONTROL),
++		NVReadRAMDAC(dev, 0, NV_PRAMDAC_TEST_CONTROL),
++		NVReadRAMDAC(dev, 1, NV_PRAMDAC_TEST_CONTROL),
++		how == 1 ? "on the chip" : how == 2 ? "on output A" : "on output B");
++
++	fabricate_dcb_output(dcb, DCB_OUTPUT_TMDS, 0, 3,
++			     how == 3 ? DCB_OUTPUT_B : DCB_OUTPUT_A);
++	if (how == 1)
++		dcb->entry[dcb->entries - 1].location = DCB_LOC_ON_CHIP;
++	fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, vga == DCB_OUTPUT_C ? 3 : 1, vga);
++	/* Two plugs: with one number for both, only one screen would be used. */
++	dcb->entry[dcb->entries - 1].connector = 1;
++}
++#endif
++
+ static void
+ fabricate_dcb_encoder_table(struct drm_device *dev, struct nvbios *bios)
+ {
+@@ -1763,6 +1814,22 @@
+ 		fabricate_dcb_output(dcb, DCB_OUTPUT_ANALOG, 1, all_heads, DCB_OUTPUT_C);
+ 		return;
+ 	}
++
++	if ((nouveau_drm(dev)->client.device.info.chipset == 0x17 ||
++	     nouveau_drm(dev)->client.device.info.chipset == 0x18) &&
++	    pci_device_to_OF_node(to_pci_dev(dev->dev))) {
++		if (of_machine_is_compatible("PowerMac3,4") ||
++		    of_machine_is_compatible("PowerMac3,5") ||
++		    of_machine_is_compatible("PowerMac3,6")) {
++			fabricate_dcb_apple_nv17(dev, dcb, DCB_OUTPUT_B);
++			return;
++		}
++		if (of_machine_is_compatible("PowerMac6,1") ||
++		    of_machine_is_compatible("PowerMac6,3")) {
++			fabricate_dcb_apple_nv17(dev, dcb, DCB_OUTPUT_C);
++			return;
++		}
++	}
+ #endif
+ 
+ 	/* Make up some sane defaults */
