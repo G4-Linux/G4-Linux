@@ -9,8 +9,9 @@
 The front page types to itself, letters of about 100 ms of work each, as on a G4, and measures how long each takes, wall clock. The second tab computes without a pause, in its page and in
 a worker (not with WebKit 2.54 and later, which gives new threads the usual priority itself: giveway.h; there only the page's first thread is looked at). All on one processor. 1. The hidden page's threads have a lower priority, the front one's the usual. 2. Control+Tab changes that over. 3. Two tabs that share a process both have
 the usual one while either is in front. 4. The time of a letter with the busy tab is at most MOST (1.35) times the one without it; without giving way it's 1.6 times and more.
-5. A Browser that couldn't raise a priority again (RLIMIT_NICE as it is without the package's limits.d file) lowers none."""
-import ctypes, http.server, json, os, resource, shutil, subprocess, sys, tempfile, threading, time
+5. A hidden page that plays sound keeps the usual one until
+the sound has ended. (It's far too soft to hear.) 6. A Browser that couldn't raise a priority again (RLIMIT_NICE as it is without the package's limits.d file) lowers none."""
+import ctypes, http.server, os, resource, shutil, struct, subprocess, sys, tempfile, threading, time
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")); B = os.environ.get("BROWSER"); MOST = float(os.environ.get("MOST", 1.35)); LONG = float(os.environ.get("LONG", 1))
 if not os.environ.get("WAY_TEST"):   # the limit first, as a login with the package's file would give it: only root may
     me = ["env", "WAY_TEST=1", sys.executable, *sys.argv]; me = me if B else ["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", *me]
@@ -29,6 +30,12 @@ if (location.search != "?alone") { const w = new Worker(URL.createObjectURL(new 
 </script>"""
 OPENER = """<!DOCTYPE html><title>opener</title><body style="margin:0"><button style="position:fixed;inset:0;width:100%;height:100%" onclick="window.open('/opened')">open</button><script>fetch("/say?opener=1")</script>"""
 
+SOUND = """<!DOCTYPE html><title>sound</title><body style="margin:0"><button style="position:fixed;inset:0;width:100%;height:100%">play</button><script>
+const a = new Audio("/wav"); a.onplaying = () => fetch("/say?plays=1"); a.onended = () => fetch("/say?ended=1"); a.onerror = () => fetch("/say?plays=0"); document.querySelector("button").onclick = () => a.play(); fetch("/say?sound=1")</script>"""
+
+
+def wav(): n = int(8000 * 12 * LONG); return b"RIFF" + struct.pack("<I4s4sIHHIIHH4sI", 36 + 2 * n, b"WAVE", b"fmt ", 16, 1, 1, 8000, 16000, 2, 16, b"data", 2 * n) + struct.pack("<2h", 1, -1) * (n // 2)
+
 
 class Pages(http.server.BaseHTTPRequestHandler):
     def log_message(s, *a): pass
@@ -36,8 +43,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
     def do_GET(s):
         path, _, q = s.path.partition("?")
         if path == "/say": k, v = q.split("="); said.setdefault(k, []).append(float(v))
-        d = {"/front": FRONT, "/busy": BUSY, "/opener": OPENER, "/opened": "<!DOCTYPE html><title>opened</title><script>fetch('/say?opened=1')</script>"}.get(path, "").encode()
-        s.send_response(200); s.send_header("Content-Type", "text/html"); s.send_header("Content-Length", str(len(d))); s.end_headers(); s.wfile.write(d)
+        d = {"/front": FRONT, "/busy": BUSY, "/opener": OPENER, "/sound": SOUND, "/opened": "<!DOCTYPE html><title>opened</title><script>fetch('/say?opened=1')</script>"}.get(path, "").encode() if path != "/wav" else wav()
+        s.send_response(200); s.send_header("Content-Type", "audio/wav" if path == "/wav" else "text/html"); s.send_header("Content-Length", str(len(d))); s.end_headers(); s.wfile.write(d)
 
 
 def ok(good, what):
@@ -120,6 +127,9 @@ try:
     ok(alone and both < alone * MOST, f"a letter: {alone:.1f} ms alone, {both:.1f} ms with a busy tab behind ({both / max(alone, .01):.1f} times; {MOST} at most)")
     start("opener"); until(lambda: said.get("opener")); time.sleep(1.5 * LONG); by_hand("middle", "press 1", "release 1"); shown = until(lambda: said.get("opened"), 20); time.sleep(2 * LONG)
     ok(shown and list(pages().values()) == [[0]], f"a tab and the one it opened share a process: it has the usual priority: {pages()}"); end()
+    start("sound", "front"); until(lambda: said.get("sound") and said.get("letter"), 90); by_hand("middle", "press 1", "release 1"); plays = until(lambda: said.get("plays"), 20) and said["plays"][0]; time.sleep(1.5 * LONG)
+    by_hand("down Control_L", "down Tab", "up Tab", "up Control_L"); time.sleep(4 * LONG); during = pages(); still = not said.get("ended"); ok(plays and still and sorted(during.values()) == [[0], [0]], f"a hidden page that plays sound isn't lowered: {during}")
+    until(lambda: said.get("ended"), 30); ok(until(lambda: sorted(pages().values()) == [[0], [10]], 15), f"it is once the sound has ended: {pages()}"); end()
     subprocess.run(["prlimit", f"--pid={os.getpid()}", "--nice=0:0"], check=True); start(front, second); until(lambda: said.get("busy") and said.get("letter"), 90); time.sleep(3 * LONG)
     ok(sorted(pages().values()) == [[0], [0]], f"without the right to raise it again, none is lowered: {pages()}"); without = letter(); end()
     print(f"   (a letter with a busy tab that doesn't give way: {without:.1f} ms)")
