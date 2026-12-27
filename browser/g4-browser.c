@@ -96,6 +96,9 @@ static GPtrArray *starting;     /* the tabs, in the order their processes were s
 static GArray *found;           /* struct { pid, number } of those no tab has yet */
 static GHashTable *seen_pages;  /* pid: number */
 typedef struct { int pid, number; } Found;
+#ifndef PAGE_PART
+#define PAGE_PART "/usr/lib/g4-browser"      /* the folder of g4-page.so (page-part.c) */
+#endif
 
 static void written_in(WebKitWebView *v, gboolean yes)
 {
@@ -181,9 +184,11 @@ static void page_ended(gpointer v, Rest *r, gboolean gone)
 		if (r->pid && atomic_load(&standstill.written) == r->pid)
 			standstill_written(0);
 		r->started = r->written = FALSE;
-		r->pid = 0;
+		r->pid = r->number = 0;
 	}
 }
+
+#include "giveway.h"
 
 /* ---- What the person typed: an address, or a search ---- */
 
@@ -974,6 +979,7 @@ static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Browser *b
 	if (before && GTK_WIDGET(before) != page && !gtk_widget_in_destruction(GTK_WIDGET(before)))
 		tab_left(before);
 	tab_shown(WEBKIT_WEB_VIEW(page));
+	give_way_soon();
 	if (!b->chrome_soon)
 		b->chrome_soon = g_idle_add(on_chrome_soon, b);
 }
@@ -1243,6 +1249,7 @@ static void on_view_gone(gpointer data, GObject *gone)
 	views = g_list_remove(views, gone);
 	page_ended(gone, NULL, TRUE);
 	tab_gone(gone);
+	give_way_soon();
 }
 
 static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *related, gboolean focus)
@@ -1265,6 +1272,7 @@ static WebKitWebView *new_tab(Browser *b, const char *uri, WebKitWebView *relate
 		rest_of(v)->shared = rest_of(related)->shared = TRUE;
 		rest_of(v)->pid = rest_of(related)->pid;
 	}
+	gives_way(v);
 	set_blocking(v, TRUE);
 	g_object_set_data(G_OBJECT(v), "browser", b);
 
@@ -2116,6 +2124,7 @@ static void setup(GApplication *app, gpointer data)
 	context = WEBKIT_WEB_CONTEXT(g_object_new(WEBKIT_TYPE_WEB_CONTEXT,
 		"website-data-manager", data_mgr, "memory-pressure-settings", mem, NULL));
 	webkit_memory_pressure_settings_free(mem);
+	webkit_web_context_set_web_extensions_directory(context, PAGE_PART);   /* (before any page's process: its sandbox lets it see this) */
 	if (sandbox_works()) {
 		webkit_web_context_set_sandbox_enabled(context, TRUE);
 		webkit_web_context_add_path_to_sandbox(context, scripts_dir, FALSE);   /* read-write */
