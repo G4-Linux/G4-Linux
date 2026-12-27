@@ -23,7 +23,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/forge/lib.sh"
 LOG="${LOG:-$ROOT/out/logs/live-late-disc.log}"
-BB="$BR/bin/busybox"      # (for the stand-in system on the disc; the disc's first program has its own)
+BB="${STAND_IN:-$BR/bin/busybox}"      # (for the stand-in system on the disc; the disc's first program has its own. STAND_IN=FILE: where there's no build root)
+[ -x "$BB" ] || BB="$HOME/work/buildroot-ppc/bin/busybox"
 [ -x "$BB" ] || { echo "no static busybox: bin/forge br emerge -1 sys-apps/busybox" >&2; exit 2; }
 T="$(mktemp -d /var/tmp/live-late-disc.XXXXXX)" || exit 2
 qpid=
