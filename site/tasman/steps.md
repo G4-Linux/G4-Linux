@@ -23,6 +23,14 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 17
+
+- Faster: **Browser:** Typing stays quick while another tab is busy. A letter shows up after 0.12 seconds instead of 0.65 in our test on a 12-inch PowerBook.
+- New: **Displays:** With an ATI Rage 128, a switch lets the graphics chip move windows. The driver scrolls 3 times as fast on a Power Mac. Off at first.
+- Safer: **Displays:** If that switch leaves the screen black, the next start goes back to the usual way by itself.
+- Fixed: **Software Update:** It said that a new kernel was installed when there was none.
+- Fixed: **Software Update:** With an empty clock battery, the next big release could have been taken for a failed one, and taken back.
+
 ## Update 16
 
 - Faster: **Browser:** Typing a reply in a long forum thread. In a copy of one on a 12-inch PowerBook, a letter shows up after 0.09 seconds instead of about a second.
