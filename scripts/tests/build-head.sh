@@ -24,6 +24,8 @@ dirs=$(find apps shell browser help splash radio mac-look scripts/perf installer
 	sed 's#/Makefile$##' | sort -u)
 
 echo "build-head: $sha ($(git -C "$REPO" log -1 --format=%s "$sha" | cut -c1-70)...), $(echo "$dirs" | wc -w) programs"
+# (the splash draws its words with Inter, where Gentoo puts it: the image's, if this system has it elsewhere)
+[ -e /usr/share/fonts/inter/Inter-Regular.ttf ] || [ ! -e ~/work/image-root/usr/share/fonts/inter/Inter-Regular.ttf ] || export FONT=~/work/image-root/usr/share/fonts/inter/Inter-Regular.ttf
 # (Words makes its list of words from the dictionaries as Gentoo has them: the image's, if this system lacks the British one)
 [ -e /usr/share/hunspell/en_GB.aff ] || [ ! -e ~/work/image-root/usr/share/hunspell/en_GB.aff ] || export DICT=~/work/image-root/usr/share/hunspell
 failed=0 skipped=0

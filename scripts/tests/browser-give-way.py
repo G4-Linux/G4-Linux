@@ -17,6 +17,7 @@ if not os.environ.get("WAY_TEST"):   # the limit first, as a login with the pack
     me = ["env", "WAY_TEST=1", sys.executable, *sys.argv]; me = me if B else ["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", *me]
     if resource.getrlimit(resource.RLIMIT_NICE)[1] in range(20) and subprocess.run([*([] if os.getuid() == 0 else ["sudo", "-n"]), "prlimit", f"--pid={os.getpid()}", "--nice=20:20"]).returncode: print("can't set the limit"); sys.exit(2)
     sys.exit(subprocess.run(me).returncode)
+os.setpriority(os.PRIO_PROCESS, 0, 0)      # (run.sh starts its tests at nice 19: with that every page would be lowered from the start)
 T = tempfile.mkdtemp(prefix="way-", dir=os.environ.get("TMPDIR", "/var/tmp")); H = T + "/home"; os.makedirs(H); said = {}; bad = 0
 FRONT = """<!DOCTYPE html><title>front</title><body><p id=p contenteditable>letters </p><div id=l></div><script>
 for (let i = 0; i < 400; i++) document.getElementById("l").append(Object.assign(document.createElement("span"), { textContent: "word" + i + " " }));

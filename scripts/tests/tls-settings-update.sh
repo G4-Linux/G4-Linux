@@ -17,7 +17,7 @@ plain() { sed '/^ssl_conf = g4linux_ssl$/d; /^# G4 Linux: programs that/,/^Ciphe
 mkdir "$T/from/apps"; plain "$IMG/etc/ssl/openssl.cnf" > "$T/from/apps/openssl.cnf"
 patch -s -p1 -d "$T/from" < "$(ls "$ROOT"/forge/portage/patches/dev-libs/openssl/*chacha*.patch)" || { echo "   FAILED: the patch doesn't fit"; exit 1; }
 cp "$ROOT/branding/system/gnutls.config" "$ROOT/branding/system/g4-setup" "$T/from/"
-for p in dev-libs/openssl g4linux/branding; do cp "$(ls -t "$BR/var/cache/binpkgs/$p"/*.gpkg.tar | head -1)" "$T/from/"; done
+for p in dev-libs/openssl g4linux/branding; do cp "$(ls -t "$WORK/binpkgs/$p"/*.gpkg.tar "$BR/var/cache/binpkgs/$p"/*.gpkg.tar 2>/dev/null | head -1)" "$T/from/" || { echo "no package of $p here"; exit 2; }; done
 cat > "$T/from/make.py" <<'P'
 # Each package again, with the new files in the place of the old.
 import glob, os, shutil, portage

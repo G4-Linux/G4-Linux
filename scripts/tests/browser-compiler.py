@@ -8,7 +8,7 @@ handler that waits for the fault to come again), and by the kernel for want of m
 """
 import os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 if not os.environ.get("COMPILER_TEST"): os.environ["COMPILER_TEST"] = "1"; os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 800x600x24", sys.executable, *sys.argv])
-src = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../browser")); T = tempfile.mkdtemp(prefix="compiler-"); bad = 0; browser = None
+src = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../browser")); T = tempfile.mkdtemp(prefix="compiler-"); bad = 0; left = False; browser = None
 INI = T + "/home/.config/g4-browser/settings.ini"; MODES = {"auto": "true 4 2000", "always": "true 0 500"}
 
 RULES = r"""#define _GNU_SOURCE
@@ -118,7 +118,7 @@ try:
         p = start(); ok(has(p) == want, "the Browser opened again: " + has(p)); p = crash(p); ok(has(p) == "off" and key("compiler-off") != "" and len(told()) == 1, "the second: off is noted, the person is told"); print("    " + " | ".join(told())); end()
         p = start(); ok(has(p) == "off", "opened again: " + has(p)); end(); s = open(INI).read(); open(INI, "w").write(re.sub("(?m)^compiler-off=.*", "compiler-off=1-2", s))
         p = start(); ok(has(p) == want and key("compiler") == mode, "another engine: as chosen again: " + has(p)); end()
-    if subprocess.run("sudo -n true && command -v systemd-run", shell=True, capture_output=True).returncode: print("NOT TESTED: want of memory (no sudo or no systemd-run)")
+    if subprocess.run("sudo -n true && command -v systemd-run && [ \"$(cat /proc/1/comm)\" = systemd ]", shell=True, capture_output=True).returncode: left = True; print("NOT TESTED: want of memory (no sudo, or no systemd here, as inside run.sh: start this test by itself for that)")
     else:
         print("-- ended by the kernel, in a group with 700 MB", flush=True); shutil.rmtree(T + "/home/.config"); os.makedirs(T + "/home/.config/g4-browser"); open(INI, "w").write("[engine]\ncompiler=auto\n"); kills = lambda: int(re.search(r"^oom_kill (\d+)", open("/proc/vmstat").read(), re.M)[1]); k = kills()
         p = start("hungry", ("sudo", "-n", "systemd-run", "--scope", "-q", "-p", "MemoryMax=700M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", f"--uid={os.getuid()}", f"--gid={os.getgid()}", "--")); ok(has(p) == MODES["auto"], "the page has the compiler: " + has(p)); q = new([p], 90)
@@ -127,4 +127,4 @@ finally:
     if browser and browser.poll() is None: end()
     if bad and os.path.exists(T + "/log"): print(open(T + "/log", errors="replace").read()[-1500:])
     shutil.rmtree(T, ignore_errors=True)
-print("%d faults" % bad); sys.exit(bad > 0)
+print("%d faults" % bad); sys.exit(1 if bad else 77 if left else 0)
