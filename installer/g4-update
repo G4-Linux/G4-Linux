@@ -108,7 +108,8 @@ describe() {
 	fetch "$BASE/latest/download/update.json" "$CACHE/update.json" &&
 		fetch "$BASE/latest/download/update.json.sig" "$CACHE/update.json.sig" ||
 		{ say "Could not reach G4 Linux's releases. Is this machine online?" >&2; return 2; }
-	signed "$CACHE/update.json" || { say "The newest release is not signed with G4 Linux's key: not using it." >&2; return 3; }
+	# (For a minute or two after an update has come out, GitHub gives its description to some with the signature of the one before.)
+	signed "$CACHE/update.json" || { say "The newest release's signature doesn't fit it, so it isn't used. If an update has only just come out, check again in a few minutes." >&2; return 3; }
 	local picked
 	picked="$(python3 "$LIBEXEC/g4-update-pick" "$CACHE/update.json" "$(current)" "$(revision)")" ||
 		{ say "Software Update couldn't read the newest release's description." >&2; return 4; }
