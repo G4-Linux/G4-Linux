@@ -262,7 +262,8 @@ def take(cpv, why):
     open(os.path.join(stage, "CHOSEN"), "a").write(f"{b['CPV']}\t{b.get('BUILD_TIME', '')}\t{b['PATH']}\n")
     taken += 1
     return True
-addons = ["media-plugins/gst-plugins-soup"] + [l.split("=", 1)[1].strip() for l in open(storeconf) if l.startswith("package=")]
+# (chocolate-doom has no files: it's what brings Doom, by an ordinary update, to the Macs that have Chocolate Doom.)
+addons = ["media-plugins/gst-plugins-soup", "games-fps/chocolate-doom"] + [l.split("=", 1)[1].strip() for l in open(storeconf) if l.startswith("package=")]
 seen, extra = set(), 0
 # What the disc's own packages ask for at the moment they're installed (IDEPEND: the C library's is locale-gen). The disc is made
 # without it, but a Mac needs it for a newer one of them: Portage would leave the old one there, and say that all went well.
