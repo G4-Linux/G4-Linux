@@ -4,7 +4,8 @@
  *
  * Each tab's page has a process of its own, and one that computes in the background took half of a G4's one processor from
  * the page somebody writes in. So its threads get a lower priority ("nice") while its tab isn't in front of a window: it
- * still has all the time that's to spare, and a tenth of it when the page in front is busy without a pause.
+ * still has all the time that's to spare. When the page in front never pauses, a page behind with one or two busy threads gets 1 to 3 %:
+ * Linux gives by weights, 1024 for the usual priority, 15 for nice 19 (110 for nice 10, which left it 18 %).
  *
  * Never lowered: a process that has any page in front, or one that plays sound, or hears or sees; and one whose tab isn't
  * known for sure (page-part.c says it). Nor is anything done if it couldn't be taken back: an ordinary program may always
@@ -12,7 +13,7 @@
  * The package's limits.d/g4-browser.conf allows people's accounts to go as far as the usual priority, from the next login on. */
 #include <sys/resource.h>
 
-#define GIVE_WAY 10
+#define GIVE_WAY 19
 
 static guint give_way_soon_id;
 
