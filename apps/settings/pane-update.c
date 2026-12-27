@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Software Update: G4 Linux's gear on the left, with the release this is;
  * on the right, whether the Mac is up to date ("Your Mac is up to date — G4 Linux
- * 2026.12.5", and when it last looked), or the update there is, its notes and Update Now;
+ * 2026.12.5", when it last looked, and Check Now), or the update there is, its notes and Update Now;
  * while it updates, how far it has got. Along the bottom, "Automatically keep my Mac up
  * to date", and Advanced… (check now, the log, the menu bar's own Software Update window).
  *
@@ -812,6 +812,7 @@ static void show_state(void)
 	case S_CURRENT:
 		title = g_strdup_printf(_("Your Mac is up to date — %s"), release);
 		detail = checked ? g_strdup_printf(_("Last checked: %s"), checked) : NULL;
+		button = _("Check Now");
 		break;
 	default:
 		title = g_strdup(release);
@@ -866,6 +867,12 @@ static void show_state(void)
 	gtk_widget_set_visible(su.button, button != NULL);
 	if (button)
 		gtk_button_set_label(GTK_BUTTON(su.button), button);
+	/* (Up to date, nothing is waiting to be pressed: a plain button.) */
+	GtkStyleContext *look = gtk_widget_get_style_context(su.button);
+	if (su.state == S_CURRENT)
+		gtk_style_context_remove_class(look, "suggested-action");
+	else
+		gtk_style_context_add_class(look, "suggested-action");
 	gtk_widget_set_visible(su.restart, su.state == S_DONE && su.restart_needed);
 	if (bar && su.fraction < 0 && !su.pulse)
 		su.pulse = g_timeout_add(150, on_pulse, NULL);
