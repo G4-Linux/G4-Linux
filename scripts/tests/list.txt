@@ -23,6 +23,8 @@ check-image.sh                 hand   -    forge/image.sh             # the imag
 check-sources.sh               hand   -    forge/image.sh             # the image as it was last made; check-image.sh runs it
 encrypted-disk.sh              hand   -    installer/g4-install,live/initramfs       # an emulated Mac, some minutes
 emu-install.sh                 hand   -    installer/g4-install       # a disc and hours: a whole installation in an emulated Mac
+emu-install/here.sh            part   -    emu-install.sh
+emu-install/disk.py            part   -    emu-install.sh
 emu-install/common.sh          part   -    emu-install.sh
 emu-install/hfs.sh             part   -    emu-install.sh
 emu-install/install.sh         part   -    emu-install.sh
