@@ -70,10 +70,11 @@ hfs_modules() {
 }
 
 # A CD drive or a disk on FireWire: the firmware starts from one, but the kernel's drivers
-# for it are modules. Loaded only when a few seconds have shown no disc anywhere else.
+# for it may be modules. Loaded only when a few seconds have shown no disc anywhere else.
 firewire_modules() {
 	[ -z "$firewire_loaded" ] || return 0
 	firewire_loaded=1
+	[ -e /lib/firewire-core.ko ] || return      # (built into this disc's kernel: such a disk is found like any other)
 	for m in crc-itu-t firewire-core firewire-ohci firewire-sbp2; do
 		insmod "/lib/$m.ko" || return
 	done

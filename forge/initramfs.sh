@@ -43,9 +43,12 @@ fi
 # (Of the kernel on the CD, from the same build. hfsplus needs nls_utf8 to mount anything,
 # FireWire's three need crc-itu-t.)
 krel="$(cat "$ROOT/out/kernel/current/release")"
+# (What the kernel has built in needs no module: FireWire is, from r7 on.)
 mkdir -p "$tmp/lib"
+builtin="$(tar -xOf "$ROOT/out/kernel/current/modules.tar" "lib/modules/$krel/modules.builtin")"
 for m in fs/nls/nls_utf8 fs/hfsplus/hfsplus lib/crc/crc-itu-t \
     drivers/firewire/firewire-core drivers/firewire/firewire-ohci drivers/firewire/firewire-sbp2; do
+  ! grep -qxF "kernel/$m.ko" <<<"$builtin" || continue
   tar -xOf "$ROOT/out/kernel/current/modules.tar" "lib/modules/$krel/kernel/$m.ko" > "$tmp/lib/${m##*/}.ko" ||
     { echo "the kernel $krel has no module $m" >&2; exit 1; }
 done
