@@ -16,13 +16,13 @@
 # It ends with 0 if all passed or left something out, 1 if any failed, 2 if any couldn't run, or if list.txt isn't complete.
 #
 # Each test has a system of its own (isolate.sh) and a session bus, and a ~/work of its own, in which there are the
-# VM's build root, image, sources and downloads, to be read only: nothing it does reaches those, or another builder. All of it is
+# VM's build root, image, compilers, sources and downloads, to be read only: nothing it does reaches those, or another builder. All of it is
 # deleted once it's done.
 # Each has a share of the processors of its own, too: the quick ones as much as one builder, the longer ones 30 % of that (G4_WEIGHT=N for another).
 # What it said stays in out/tests/NAME.log. Its time is list.txt's, for a machine with something to spare; G4_SLOW=3 for three times it.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$HERE/../.." && pwd); LIST=${G4_TEST_LIST:-$HERE/list.txt}
-GIVEN="buildroot-ppc image-root crossroot-amd64 downloads distfiles binpkgs src build"
+GIVEN="buildroot-ppc image-root crossroot-amd64 toolchains downloads distfiles binpkgs src build"
 if [ "${1:-}" = --inside ]; then      # FOLDER COMMAND...: in the test's own system, its session bus running
 	# A ~/work of its own, with the roots, sources and downloads of the VM's in it, which can only be read.
 	D=$2; shift 2
