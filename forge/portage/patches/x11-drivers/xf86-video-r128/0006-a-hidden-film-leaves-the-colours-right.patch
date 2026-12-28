@@ -1,0 +1,38 @@
+The colours of the whole screen stay right after a film's window was hidden, or found no room.
+
+For a film's picture the driver switches off the turning of bytes between the G4 and the chip, and on again after it.
+But it returned in between when nothing of the picture was to be seen, and when the chip's memory had no room for it (16 MB
+and a large screen). It stayed off then, and everything X drew afterwards had its four bytes in reverse: white came out
+yellow. Now it's off only while the picture is copied.
+
+Found by reading. Not seen on a Mac so far.
+
+--- a/src/r128_video.c
++++ b/src/r128_video.c
+@@ -906,10 +906,6 @@
+ #if X_BYTE_ORDER == X_BIG_ENDIAN
+    unsigned char *R128MMIO = info->MMIO;
+    uint32_t config_cntl = INREG(R128_CONFIG_CNTL);
+-
+-   /* We need to disable byte swapping, or the data gets mangled */
+-   OUTREG(R128_CONFIG_CNTL, config_cntl &
+-	  ~(APER_0_BIG_ENDIAN_16BPP_SWAP | APER_0_BIG_ENDIAN_32BPP_SWAP));
+ #endif
+ 
+    /*
+@@ -994,6 +990,15 @@
+    if(pPriv->doubleBuffer)
+ 	offset += pPriv->currentBuffer * new_size;
+ 
++#if X_BYTE_ORDER == X_BIG_ENDIAN
++   /* We need to disable byte swapping, or the data gets mangled. Only here,
++    * where nothing returns before it's restored below: a picture that isn't
++    * visible, or that finds no memory, left it off, and all that X drew
++    * afterwards had its bytes reversed. */
++   OUTREG(R128_CONFIG_CNTL, config_cntl &
++	  ~(APER_0_BIG_ENDIAN_16BPP_SWAP | APER_0_BIG_ENDIAN_32BPP_SWAP));
++#endif
++
+    switch(id) {
+     case FOURCC_YV12:
+     case FOURCC_I420:
