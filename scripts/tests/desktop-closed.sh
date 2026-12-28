@@ -3,7 +3,7 @@
 # Nobody can close the menu bar and the Dock: not with a close message (a pager's), and not by closing one of g4-shell's own
 # windows (About This Mac) twice while g4-shell is busy, which made g4-wm end its connection, and with it both. And if g4-shell
 # hangs for good, Force Quit has them, and they start again.
-#   desktop-closed.sh FOLDER      with g4-shell and g4-wm in FOLDER/bin (desktop-hours-native.sh build); in the forge VM
+#   desktop-closed.sh FOLDER      with g4-shell and g4-wm in FOLDER/bin (make g4-shell in shell, make in apps/wm); in the forge VM
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd); F=$(readlink -f "$1")
 [ -n "${G4_ISOLATED:-}" ] || exec "$REPO/scripts/tests/isolate.sh" "$0" "$F"

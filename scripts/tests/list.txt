@@ -123,7 +123,7 @@ kernel-switch/qemu.sh          hand   -    kernel/patches/linux       # what ker
 light-sensor.sh                test   300  branding/system/g4-setup
 live-boot-chain.sh             part   -    disk-boot.sh,grub-cd.sh,macos-disk.sh
 live-late-disc.sh              hand   -    live/initramfs             # an emulated Mac
-live-welcome.sh                test   300  shell,branding/desktop/g4-session
+live-welcome.sh                hand   -    shell,branding/desktop/g4-session      # the preview (scripts/preview.sh)
 macos-boot.sh                  quick  60   branding/system/g4-macos-boot,branding/system/42_macos
 macos-burn.py                  part   -    full-run.sh,grub-memory.sh
 macos-disk.sh                  part   -    macos-menu.sh
@@ -210,7 +210,7 @@ compositor-still.sh            test   300  shell/g4-compositor.c
 compositor-truth.sh            test   600  shell/g4-compositor.c
 compositor-wobbly.sh           test   300  shell/g4-compositor.c
 context-menus.sh               test   900  apps,shell
-desktop-closed.sh              test   300  shell
+desktop-closed.sh              hand   -    shell                    # FOLDER: with g4-shell and g4-wm built for this machine in FOLDER/bin
 dock-cut-out.sh                test   300  shell
 dock-keep.sh                   test   300  shell
 dock-keys.sh                   test   300  shell
