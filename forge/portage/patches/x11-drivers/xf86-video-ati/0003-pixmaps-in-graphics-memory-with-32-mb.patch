@@ -1,0 +1,29 @@
+Radeons with 32 MB: what programs draw lies in graphics memory
+
+With EXA, the driver keeps pixmaps in graphics memory only if there's more than 32 MB of
+it. It compares the part that the processor can reach, which on an iBook G4 with 32 MB
+is 28.75 MB. So on every Mac with 32 MB all pixmaps lay in the Mac's own memory and
+were drawn by the processor, and most copies to the screen first read the screen back.
+
+The limit is now 24 MB. Macs with 16 MB stay as they were; nobody has tried it there.
+Option "EXAPixmaps" in xorg.conf still decides either way.
+
+Tested on an iBook G4 (PowerBook6,7, Mobility Radeon 9550, 32 MB) with that option on:
+- a window dragged in circles: 80 to 84 pictures a second, 8 to 12 ms behind the pointer;
+  before, 45 to 48 and 38 to 41 ms
+- one notch of the wheel over 300 icons: 29 ms of X's time, before 39
+- the same speed with 42 MB of pixmaps held by another program. With all 42 MB drawn by
+  turns without a pause it falls to 15 pictures a second, and is back to 84 afterwards.
+- its owner sees the right colours and text
+
+--- a/src/radeon_kms.c
++++ b/src/radeon_kms.c
+@@ -2013,7 +2013,7 @@
+     if (!info->use_glamor) {
+ 	info->exa_pixmaps = xf86ReturnOptValBool(info->Options,
+ 						 OPTION_EXA_PIXMAPS,
+-						 (info->vram_size > (32 * 1024 * 1024) &&
++						 (info->vram_size >= (24 * 1024 * 1024) &&
+ 						 info->RenderAccel &&
+                                                  !info->is_fast_fb));
+ 	if (info->exa_pixmaps)
