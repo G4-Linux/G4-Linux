@@ -119,17 +119,19 @@ down() {
 trap down EXIT
 # (Unpacked once for each disc: 2.7 GB. The VM's kernel can't read it where it is: xz with PowerPC's filter.)
 which=$(stat -c '%s %Y' "$ISO")
+# (Another disc of the same version, 27.1, has a folder of its own: kept Macs lie over the first one's.)
+SYS="$D/system"; [ "$(basename "$ISO")" = "g4linux-$V.iso" ] || SYS="$D/system-$(basename "$ISO" .iso)"
 # (One at a time: two of these side by side use the same unpacked disc, and the first unpacks it.)
-exec 7> "$D/system.lock"; flock 7
-if [ ! -d "$D/system/etc" ] || [ "$(cat "$D/system.from" 2>/dev/null)" != "$which" ]; then
-  sudo rm -rf --one-file-system "$WORK/update-from-disc/system" "$WORK/update-from-disc/system.from"
+exec 7> "$SYS.lock"; flock 7
+if [ ! -d "$SYS/etc" ] || [ "$(cat "$SYS.from" 2>/dev/null)" != "$which" ]; then
+  sudo rm -rf --one-file-system "$SYS" "$SYS.from"
   sudo mount -o loop,ro "$ISO" "$R/disc" || exit 2
   sfs=$(find "$R/disc" -name '*.sfs' -o -name '*.squashfs' | head -1); [ -n "$sfs" ] || { echo "no system on $ISO" >&2; exit 2; }
-  sudo unsquashfs -no-progress -d "$D/system" "$sfs" > "$W/unpack.txt" 2>&1 || { tail -3 "$W/unpack.txt"; exit 2; }
-  echo "$which" > "$D/system.from"; sudo umount "$R/disc"
+  sudo unsquashfs -no-progress -d "$SYS" "$sfs" > "$W/unpack.txt" 2>&1 || { tail -3 "$W/unpack.txt"; exit 2; }
+  echo "$which" > "$SYS.from"; sudo umount "$R/disc"
 fi
 exec 7>&-
-sudo mount -t overlay overlay -o "lowerdir=${STATE:+$D/states/$STATE:}$D/system,upperdir=$R/changes,workdir=$R/scratch" "$T" || exit 2
+sudo mount -t overlay overlay -o "lowerdir=${STATE:+$D/states/$STATE:}$SYS,upperdir=$R/changes,workdir=$R/scratch" "$T" || exit 2
 chroot_mount "$T"
 run() { in_chroot "$T" "G4_UPDATE_BASE=$BASE G4_KERNEL_FLAVOUR=$FLAVOUR $*"; }
 packages() { (cd "$1/var/db/pkg" && ls -d */*-[0-9]* | while read -r p; do echo "$p $(cat "$p/BUILD_TIME" 2>/dev/null)"; done | sort); }
@@ -143,7 +145,7 @@ s=$(since); run "g4-update --yes" > "$LOG" 2>&1; rc=$?
 tail -3 "$LOG" | sed 's/^/   /'
 shown=${V#20}; case "$V" in 2026.*) shown=$V ;; esac
 # (The Mac's own g4-update does it, not the one in the update: 27's disc still says 2027 here.)
-if [ $rc = 0 ] && grep -qE "G4 Linux is now ($shown|$V)\." "$LOG"; then ok "g4-update did it in $(since "$s") s here, and says so"; else bad "g4-update ended with $rc (see $LOG)"; fi
+if [ $rc = 0 ] && grep -qE "G4 Linux is now ($shown(\.[0-9]+)?|$V)\." "$LOG"; then ok "g4-update did it in $(since "$s") s here, and says so"; else bad "g4-update ended with $rc (see $LOG)"; fi
 
 # ---- 2. The packages ----
 # (A disc leaves some packages off that an installed Mac gets with its first update: they're named, not wrong.
