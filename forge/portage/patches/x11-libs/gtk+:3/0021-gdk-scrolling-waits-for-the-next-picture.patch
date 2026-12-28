@@ -1,0 +1,276 @@
+G4 Linux: scrolling waits for the next picture, as the pointer does (GTK 3.24.52)
+
+GDK holds the pointer's movements until the next frame and hands on only the last of
+them. Smooth scrolling it hands on step by step. A trackpad sends a step every 8 ms; on
+a slow processor each is handled before any painting, so with two fingers moving nothing
+was painted until they rested. With 0001's copy it could be seen, too: each step moved the
+pixels, and the strip that came into view was copied up the window again and again, still
+unpainted: the same few rows repeated down the window, like a venetian blind.
+
+- Steps of smooth scrolling that wait in the queue for the same window, device and
+  modifier keys are added up, and wait for the frame's "flush events" as a movement of the
+  pointer does (GTK 4 does this). The end of a scroll (is_stop), wheel clicks without
+  smooth values and windows without event compression are handed on as before.
+- A step added up remembers when its first part was made, so the speed a scrolled window
+  goes on with when the fingers lift is worked out over the right time.
+- A window's pixels aren't copied a second time while the strip of the first copy is still
+  to be painted: the view is painted whole, as upstream does (keys held down, timers).
+
+diff -ruN a/gdk/gdk-private.c b/gdk/gdk-private.c
+--- a/gdk/gdk-private.c
++++ b/gdk/gdk-private.c
+@@ -26,6 +26,7 @@
+     gdk_window_titlebar_gesture,
+     gdk_window_is_impl_offscreen,
+     gdk_running_in_sandbox,
++    gdk_event_g4_scroll_start,
+   };
+ 
+   return &table;
+diff -ruN a/gdk/gdk-private.h b/gdk/gdk-private.h
+--- a/gdk/gdk-private.h
++++ b/gdk/gdk-private.h
+@@ -75,12 +75,15 @@
+   gboolean (* gdk_window_is_impl_offscreen) (GdkWindow *window);
+ 
+   gboolean (* gdk_running_in_sandbox) (void);
++
++  guint32 (* gdk_event_g4_scroll_start) (const GdkEvent *event);
+ } GdkPrivateVTable;
+ 
+ GDK_AVAILABLE_IN_ALL
+ GdkPrivateVTable *      gdk__private__  (void);
+ 
+ gboolean gdk_running_in_sandbox (void);
++guint32  gdk_event_g4_scroll_start (const GdkEvent *event);
+ gboolean gdk_should_use_portal (void);
+ 
+ #endif /* __GDK__PRIVATE_H__ */
+diff -ruN a/gdk/gdkevents.c b/gdk/gdkevents.c
+--- a/gdk/gdkevents.c
++++ b/gdk/gdkevents.c
+@@ -25,6 +25,7 @@
+ #include "config.h"
+ 
+ #include "gdkinternals.h"
++#include "gdk-private.h"
+ #include "gdkdisplayprivate.h"
+ #include "gdkdndprivate.h"
+ 
+@@ -80,6 +81,74 @@
+  * Functions for maintaining the event queue *
+  *********************************************/
+ 
++/* G4 Linux: smooth scrolling waits for the next frame, as the pointer's
++ * movements do.  A trackpad sends a step every 8 ms; handled one by one,
++ * they come before any painting, and on a slow processor nothing is
++ * painted until the fingers rest.  The steps that wait are added up.
++ */
++static gboolean
++g4_scroll_waits (const GdkEvent *event)
++{
++  return event->type == GDK_SCROLL &&
++         event->scroll.direction == GDK_SCROLL_SMOOTH &&
++         !event->scroll.is_stop;
++}
++
++/* When the first of the steps added up in @event was made (what a
++ * scrolled window's speed is worked out from), or its own time.
++ */
++guint32
++gdk_event_g4_scroll_start (const GdkEvent *event)
++{
++  if (gdk_event_is_allocated (event) && ((const GdkEventPrivate *) event)->g4_summed)
++    return ((const GdkEventPrivate *) event)->g4_scroll_start;
++
++  return gdk_event_get_time (event);
++}
++
++static void
++g4_compress_scrolling (GdkDisplay *display)
++{
++  GList *last = display->queued_tail, *l;
++  GdkEventPrivate *event, *before;
++  GdkFrameClock *clock;
++
++  if (last == NULL)
++    return;
++
++  event = last->data;
++  if ((event->flags & (GDK_EVENT_PENDING | GDK_EVENT_FLUSHED)) != 0 ||
++      !g4_scroll_waits (&event->event))
++    return;
++
++  while (event->event.scroll.window->event_compression && (l = last->prev) != NULL)
++    {
++      before = l->data;
++      if ((before->flags & (GDK_EVENT_PENDING | GDK_EVENT_FLUSHED)) != 0 ||
++          !g4_scroll_waits (&before->event) ||
++          before->event.scroll.window != event->event.scroll.window ||
++          before->event.scroll.device != event->event.scroll.device ||
++          before->source_device != event->source_device ||
++          before->event.scroll.state != event->event.scroll.state)
++        break;
++
++      event->event.scroll.delta_x += before->event.scroll.delta_x;
++      event->event.scroll.delta_y += before->event.scroll.delta_y;
++      event->g4_scroll_start = gdk_event_g4_scroll_start (&before->event);
++      event->g4_summed = TRUE;
++      display->queued_events = g_list_delete_link (display->queued_events, l);
++      gdk_event_free (&before->event);
++    }
++
++  /* (always asked for: an event before this one may be all that keeps it
++   * from being the only one, and nothing asks again once that has gone) */
++  clock = gdk_window_get_frame_clock (event->event.scroll.window);
++  if (clock != NULL)
++    gdk_frame_clock_request_phase (clock, GDK_FRAME_CLOCK_PHASE_FLUSH_EVENTS);
++  else
++    event->flags |= GDK_EVENT_FLUSHED;
++}
++
+ /**
+  * _gdk_event_queue_find_first:
+  * @display: a #GdkDisplay
+@@ -109,7 +178,8 @@
+           if (pending_motion)
+             return pending_motion;
+ 
+-          if (event->event.type == GDK_MOTION_NOTIFY && (event->flags & GDK_EVENT_FLUSHED) == 0)
++          if ((event->event.type == GDK_MOTION_NOTIFY || g4_scroll_waits (&event->event)) &&
++              (event->flags & GDK_EVENT_FLUSHED) == 0)
+             pending_motion = tmp_list;
+           else
+             return tmp_list;
+@@ -260,6 +330,8 @@
+   GdkDevice *pending_motion_device = NULL;
+   gboolean uncompressed_motion = FALSE;
+ 
++  g4_compress_scrolling (display);
++
+   /* If the last N events in the event queue are motion notify
+    * events for the same window, drop all but the last */
+ 
+@@ -668,6 +740,8 @@
+       new_private->device = private->device ? g_object_ref (private->device) : NULL;
+       new_private->source_device = private->source_device ? g_object_ref (private->source_device) : NULL;
+       new_private->seat = private->seat;
++      new_private->g4_scroll_start = private->g4_scroll_start;
++      new_private->g4_summed = private->g4_summed;
+       new_private->tool = private->tool;
+ 
+ #ifdef GDK_WINDOWING_WIN32
+diff -ruN a/gdk/gdkinternals.h b/gdk/gdkinternals.h
+--- a/gdk/gdkinternals.h
++++ b/gdk/gdkinternals.h
+@@ -197,6 +197,10 @@
+   gunichar2 *translation;
+   guint      translation_len;
+ #endif
++
++  /* G4 Linux: smooth scrolling added up (gdkevents.c) */
++  guint32    g4_scroll_start;
++  gboolean   g4_summed;
+ };
+ 
+ typedef struct _GdkWindowPaint GdkWindowPaint;
+@@ -394,6 +398,12 @@
+   GdkDrawingContext *drawing_context;
+ 
+   cairo_region_t *opaque_region;
++
++  /* G4 Linux: "scrolling by copying pixels" in gdkwindow.c: how often this
++   * native window was painted; how often its native window had been, plus
++   * one, when this window's pixels were last copied */
++  guint g4_paints;
++  guint g4_copied;
+ };
+ 
+ #define GDK_WINDOW_TYPE(d) ((((GdkWindow *)(d)))->window_type)
+diff -ruN a/gdk/gdkwindow.c b/gdk/gdkwindow.c
+--- a/gdk/gdkwindow.c
++++ b/gdk/gdkwindow.c
+@@ -4229,6 +4229,7 @@
+ {
+   GdkWindow *impl_window = window->impl_window;
+   cairo_region_t *obscured, *dest, *from, *moved;
++  gboolean waiting;
+ 
+   obscured = g4_obscured_region (window);
+ 
+@@ -4246,6 +4247,22 @@
+   if (dx == 0 && dy == 0)
+     return dest;
+ 
++  /* A second move before the first one's new strip is painted would copy
++   * that strip, with what it showed before, across the view: paint all */
++  if (window->g4_copied == impl_window->g4_paints + 1 && impl_window->update_area != NULL)
++    {
++      from = cairo_region_copy (dest);
++      cairo_region_translate (from, -dx, -dy);
++      cairo_region_intersect (from, impl_window->update_area);
++      waiting = !cairo_region_is_empty (from);
++      cairo_region_destroy (from);
++      if (waiting)
++        {
++          cairo_region_destroy (dest);
++          return NULL;
++        }
++    }
++
+   if (cairo_region_is_empty (dest) ||
+       !GDK_WINDOW_IMPL_GET_CLASS (impl_window->impl)->g4_copy_area (impl_window, dest, dx, dy))
+     {
+@@ -4253,6 +4270,8 @@
+       return NULL;
+     }
+ 
++  window->g4_copied = impl_window->g4_paints + 1;
++
+   /* A copy of pixels that were waiting to be painted waits too; pixels
+    * copied from painted ones are now painted */
+   if (impl_window->update_area != NULL)
+@@ -4304,6 +4323,7 @@
+ 
+       window->active_update_area = window->update_area;
+       window->update_area = NULL;
++      window->g4_paints++;
+ 
+       if (gdk_window_is_viewable (window))
+ 	{
+diff -ruN a/gtk/gtkscrolledwindow.c b/gtk/gtkscrolledwindow.c
+--- a/gtk/gtkscrolledwindow.c
++++ b/gtk/gtkscrolledwindow.c
+@@ -35,6 +35,7 @@
+ #include "gtkmain.h"
+ #include "gtkmarshalers.h"
+ #include "gtkprivate.h"
++#include "gdk/gdk-private.h"
+ #include "gtkscrollable.h"
+ #include "gtkscrollbar.h"
+ #include "gtkrangeprivate.h"
+@@ -217,6 +218,7 @@
+   gdouble dx;
+   gdouble dy;
+   guint32 evtime;
++  guint32 start;   /* G4 Linux: of the first of the steps GDK added up */
+ } ScrollHistoryElem;
+ 
+ struct _GtkScrolledWindowPrivate
+@@ -1354,6 +1356,7 @@
+       new_item.dy = event->delta_y;
+     }
+   new_item.evtime = event->time;
++  new_item.start = GDK_PRIVATE_CALL (gdk_event_g4_scroll_start) ((GdkEvent *) event);
+   g_array_append_val (priv->scroll_history, new_item);
+ }
+ 
+@@ -1393,7 +1396,7 @@
+       last = elem->evtime;
+ 
+       if (i == 0)
+-        first = elem->evtime;
++        first = elem->start;
+     }
+ 
+   if (last == first)
