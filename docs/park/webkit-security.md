@@ -9,7 +9,7 @@ code 2.52.6 actually has and the features this build compiles in.
 Markers for scripts/security/webkit-watch.py (it reports only what is newer than these, and any CVE id not
 in this file):
 - webkit-watch: webkitglib/2.52 b5e7f47b0c52ad8f96687d8662f6f26b943485b7
-- webkit-watch: webkitglib/2.54 0b03de91a5aa3969cd3cfb8adaaf864ae49c8989
+- webkit-watch: webkitglib/2.54 5bc83b47b348071004f7a448ad3b07b684ffebe4
 - webkit-watch: apple-notes-through 2026-12-21
 
 The watcher takes an advisory or a CVE as known as soon as its name stands anywhere in this file. So name one here
