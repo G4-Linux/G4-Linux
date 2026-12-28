@@ -709,8 +709,16 @@ static gboolean list_return(Rich *r)
 	GtkTextIter end = at;
 	if (!gtk_text_iter_ends_line(&end))
 		gtk_text_iter_forward_to_line_end(&end);
-	if (gtk_text_iter_get_line_offset(&end) == len) {
+	GtkTextIter from = line;
+	gtk_text_iter_set_line_offset(&from, len);
+	char *words = gtk_text_iter_get_slice(&from, &end);
+	gboolean empty = !*g_strchug(words);
+	g_free(words);
+	if (empty) {        /* (blanks alone are nothing: End stops in front of them, and they'd go along for ever) */
 		ParaFmt p;
+		gtk_text_buffer_delete(r->buf, &from, &end);
+		cursor(r, &line);
+		gtk_text_iter_set_line_offset(&line, 0);
 		fmt_at(&line, NULL, &p);
 		if (level_of(&p) > 1)
 			list_level(r, -1);

@@ -40,6 +40,8 @@ type_in "$W/b.rtf" @End @Return @Tab "white" @Return "rye" @Tab "bag" @Return @R
 is "Tab puts an item a level in, and Return comes out again, level by level" "$(list "$W/b.rtf" | sed '/^0 $/d')" "$(printf '1 *>Bread\n2 *>white\n2 *>rye>bag\n1 *>Milk\n0 Bye')"
 type_in "$W/n.rtf" @End @Return "Two" @Return "Three" @Return "Four" @Up @Up @Home @Right @Right @Tab
 is "a numbered item a level in: it starts at 1, and those after it follow on" "$(list "$W/n.rtf" | sed '/^0 $/d')" "$(printf '1 1.>One\n2 1.>Two\n1 2.>Three\n1 3.>Four')"
+printf '%s%s\\bullet\\tab Bread\\tab\\par}' "$head" "$item" > "$W/t.rtf"; type_in "$W/t.rtf" @End @Return @Return "Bye"
+is "a tab left at an item's end doesn't keep the list from ending" "$(list "$W/t.rtf" | sed '/^0 $/d')" "$(printf '1 *>Bread\n0 Bye')"
 cp "$W/n.rtf" "$W/n2.rtf"; type_in "$W/n2.rtf" @Down @End @shift+Tab
 is "opened again its levels are there, and Shift-Tab takes the item out from its end" "$(list "$W/n2.rtf" | sed '/^0 $/d')" "$(printf '1 1.>One\n1 2.>Two\n1 3.>Three\n1 4.>Four')"
 cp "$W/n2.rtf" "$W/n3.rtf"; type_in "$W/n3.rtf" @Down @Home @shift+Down @shift+End @Tab
