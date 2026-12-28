@@ -43,6 +43,7 @@ typedef struct {
 	char *path, *name;
 	gint64 opened_at;
 	gboolean first_shown, failed;
+	int shown;              /* how far down what's on the screen is scrolled */
 	char *message;
 	int npages;
 	double *pw, *ph;        /* each page's size, in points */
@@ -136,7 +137,9 @@ static double page_x(PWin *w, int i)
 	return (total - page_w(w, i)) / 2 - gtk_adjustment_get_value(w->hadj);
 }
 
-static double page_y(PWin *w, int i) { return w->top[i] - gtk_adjustment_get_value(w->vadj); }
+/* How far down it's scrolled, in whole pixels: what's on the screen can be moved then. */
+static int down(PWin *w) { return (int)lrint(gtk_adjustment_get_value(w->vadj)); }
+static double page_y(PWin *w, int i) { return w->top[i] - down(w); }
 
 /* The page at y pixels down the document (the one it's on, or the one just above). */
 static int page_at(PWin *w, double y)
@@ -392,8 +395,9 @@ static gboolean draw_view(GtkWidget *wd, cairo_t *cr, PWin *w)
 		g_object_unref(l);
 		return TRUE;
 	}
-	double vy = gtk_adjustment_get_value(w->vadj);
-	int first = page_at(w, vy), last = page_at(w, vy + vh);
+	GdkRectangle clip = {0, 0, vw, vh};      /* (scrolled, only the strip that comes into view) */
+	gdk_cairo_get_clip_rectangle(cr, &clip);
+	int vy = down(w), first = page_at(w, vy + clip.y), last = page_at(w, vy + clip.y + clip.height);
 	for (int i = first; i <= last && i < w->npages; i++) {
 		double x = floor(page_x(w, i)), y = floor(page_y(w, i)), pw = page_w(w, i), ph = page_h(w, i);
 		/* The paper, with a soft edge under it. */
@@ -595,7 +599,14 @@ static void show_spot(PWin *w, int page, double x, double y)
 static void on_vscroll(GtkAdjustment *a, PWin *w)
 {
 	(void)a;
-	gtk_widget_queue_draw(w->view);
+	int now = down(w), dy = w->shown - now;
+	GdkWindow *win = gtk_widget_get_window(w->view);
+	w->shown = now;
+	/* What stays is moved, and what comes is drawn; all of it when something lies over the pages. */
+	if (!win || !w->npages || w->saves || ABS(dy) >= gtk_widget_get_allocated_height(w->view))
+		gtk_widget_queue_draw(w->view);
+	else if (dy)
+		gdk_window_scroll(win, 0, dy);
 	queue_wants(w);     /* (which finds the page in view, and its thumbnail) */
 }
 
@@ -650,7 +661,7 @@ static gboolean to_page(PWin *w, double ex, double ey, int *page, double *x, dou
 {
 	if (!w->npages)
 		return FALSE;
-	int p = page_at(w, ey + gtk_adjustment_get_value(w->vadj));
+	int p = page_at(w, ey + down(w));
 	*page = p;
 	*x = (ex - page_x(w, p)) / w->scale;
 	*y = (ey - page_y(w, p)) / w->scale;
