@@ -34,14 +34,14 @@ Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times w
 - Fixed: **Displays:** The Radeon driver could swap the two halves of each pixel at 16 bits, which mixed up all colours.
 - Faster: **Doom:** Without 3D it shows 32 pictures a second instead of one every three seconds, on a 1 GHz PowerBook with its chip left out.
 - Fixed: **Doom:** Its colours are right on a Cube with a Rage 128. They were pink and yellow.
-- Faster: **Games:** On Macs without 3D, every game made with SDL shows its pictures directly, without a stand-in for 3D.
+- Faster: **Games:** Without a 3D chip, every game made with SDL shows its pictures directly, without a stand-in for 3D.
 - Fixed: **Printing:** A page for a laser printer is drawn in strips, in 33 MB of memory instead of up to 546.
 - Faster: **Notes:** A letter typed in a long paragraph is there after 55 ms, before 73.
 - Faster: **Text Editor:** The same, after 51 ms, before 66.
 - Faster: **Desktop:** Icons and pictures with transparency are made ready for the screen in a third to two thirds of the time.
-- New: **Kernel:** Macs with two processors have the same one as all others, for the first time since the launch.
+- New: **Kernel:** A Mac with two processors has the same one as all others, for the first time since the launch.
 - Fixed: **Start:** The start-up picture fills the larger of two screens.
-- Fixed: **Welcome:** The film at the first login starts on Macs with a GeForce 2 to 4.
+- Fixed: **Welcome:** The film at the first login starts on a Mac with a GeForce 2 to 4.
 - Fixed: **Software Update:** An update that is just coming out isn't called unsigned any more.
 
 ## Update 18
