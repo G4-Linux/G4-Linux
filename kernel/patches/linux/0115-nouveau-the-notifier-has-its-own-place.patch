@@ -1,0 +1,70 @@
+G4 Linux: nouveau: the chip's report of a finished copy goes where it belongs.
+
+At the end of every copy of a buffer (GeForce 1 to 7: moving one into or out of the graphics
+memory) the chip writes a notifier of 16 bytes: the time, then zeros. nouveau keeps a place for it
+in instance memory, but gives the chip that place's offset there as an address in VRAM, and
+instance memory is at VRAM's other end. So the 16 bytes went over whatever lay a little way into
+VRAM: once the console's picture has been moved out of there, that's a window's picture, a
+texture or a program for the chip.
+
+The notifier now has a page of its own in VRAM, as nv17_fence_create()'s semaphore has.
+
+Seen on a PowerBook6,2 (GeForce FX Go5200): four stray dots in a window's title bar after a program
+had used up the graphics memory.
+Before: in each of four runs, after two to seven rounds of filling the memory.
+With this: 16 rounds, and each picture of the screen the same as the first, dot for dot.
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -399,6 +399,7 @@
+ 	nouveau_channel_idle(drm->channel);
+ 	nvif_object_dtor(&drm->ntfy);
+ 	nvkm_gpuobj_del(&drm->notify);
++	nouveau_bo_unpin_del(&drm->notify_bo);
+ 	nouveau_channel_del(&drm->channel);
+ }
+ 
+@@ -465,7 +466,22 @@
+ 	 * any GPU where it's possible we'll end up using M2MF for BO moves.
+ 	 */
+ 	if (device->info.family < NV_DEVICE_INFO_V0_FERMI) {
+-		ret = nvkm_gpuobj_new(nvxx_device(drm), 32, 0, false, NULL, &drm->notify);
++		u64 start = 0;
++
++		/* The chip does write there, 16 bytes at the end of every copy. Before
++		 * NV50 an object's address counts from the start of instance memory,
++		 * not from that of VRAM: the notifier needs a place in VRAM itself.
++		 */
++		if (device->info.family < NV_DEVICE_INFO_V0_TESLA) {
++			ret = nouveau_bo_new_pin(&drm->client, NOUVEAU_GEM_DOMAIN_VRAM,
++						 PAGE_SIZE, &drm->notify_bo);
++			if (ret == 0)
++				start = (u64)drm->notify_bo->bo.resource->start << PAGE_SHIFT;
++		} else {
++			ret = nvkm_gpuobj_new(nvxx_device(drm), 32, 0, false, NULL, &drm->notify);
++			if (ret == 0)
++				start = drm->notify->addr;
++		}
+ 		if (ret) {
+ 			NV_ERROR(drm, "failed to allocate notifier, %d\n", ret);
+ 			nouveau_accel_gr_fini(drm);
+@@ -477,8 +493,8 @@
+ 				       &(struct nv_dma_v0) {
+ 						.target = NV_DMA_V0_TARGET_VRAM,
+ 						.access = NV_DMA_V0_ACCESS_RDWR,
+-						.start = drm->notify->addr,
+-						.limit = drm->notify->addr + 31
++						.start = start,
++						.limit = start + 31
+ 				       }, sizeof(struct nv_dma_v0),
+ 				       &drm->ntfy);
+ 		if (ret) {
+--- a/drivers/gpu/drm/nouveau/nouveau_drv.h
++++ b/drivers/gpu/drm/nouveau/nouveau_drv.h
+@@ -277,6 +277,7 @@
+ 	struct nouveau_channel *cechan;
+ 	struct nouveau_channel *channel;
+ 	struct nvkm_gpuobj *notify;
++	struct nouveau_bo *notify_bo;
+ 	struct nvif_object ntfy;
+ 
+ 	/* nv10-nv40 tiling regions */
