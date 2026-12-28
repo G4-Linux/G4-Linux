@@ -46,10 +46,19 @@ def history():
             continue
         out.append({"kind": "release" if m else "update",
                     "version": (m or u).group(1), "update": int(u.group(2)) if u else None,
-                    "name": r.get("name") or tag, "published": r["published_at"],
+                    "name": r.get("name") or tag, "published": disc_day(r) if m else r["published_at"],
                     "url": r.get("html_url"), "notes": r.get("body") or ""})
     out.sort(key=lambda x: x["published"], reverse=True)
     return out
+
+
+def disc_day(r):
+    """When a release's disc went up, if that was after the release itself: a new disc
+    (27.1) takes the old one's place in the same release, whose own date stays."""
+    days = [a.get("created_at") or a.get("createdAt") or "" for a in r.get("assets", [])
+            if a.get("name", "").lower().endswith(".iso")]
+    own = r.get("published_at") or r.get("publishedAt") or ""
+    return max(days + [own])
 
 
 def main():
@@ -74,7 +83,7 @@ def main():
         latest = {
             "tag": r.get("tagName"),
             "name": r.get("name") or r.get("tagName"),
-            "published": (r.get("publishedAt") or "")[:10],
+            "published": disc_day(r)[:10],
             "url": r.get("url"),
             "prerelease": bool(r.get("isPrerelease")),
             "iso": {"name": iso["name"], "size": iso.get("size", 0), "url": iso.get("url")} if iso else None,
