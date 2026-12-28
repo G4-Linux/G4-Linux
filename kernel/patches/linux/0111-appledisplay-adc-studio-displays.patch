@@ -12,32 +12,62 @@ user-space tool acdcontrol has driven all three with it for years). The 22"
 Cinema Display on ADC is 05ac:9216, as a Power Mac G4 with one has shown; no
 list has it.
 
-Add them to appledisplay's table and to hid-quirks' list of devices with a
-driver of their own, as the others are.
+Add them to appledisplay's table.
 
-Tested on a QuickSilver with the 22" Cinema Display, by giving the running
-driver its number: 255, 85 and 255 again, each read back from the display.
+hid-quirks has the others on its list of devices with a driver of their own.
+That list only keeps hid-generic away. appledisplay isn't one of HID's
+drivers but a USB driver, and usbhid, which is built into this kernel, takes
+the interface long before udev loads the module: on a QuickSilver with the
+22" Cinema Display appledisplay came up and found nothing left to drive. So
+all of them go on the list of what HID leaves alone altogether, and the
+display is free when its own driver comes.
+
+Tested on that QuickSilver by taking the display from usbhid by hand: 255, 85
+and 255 again, each read back from it. With this list it hasn't started yet.
 The Studio Displays and 05ac:921b haven't been tried by us.
 
 diff -ru a/drivers/hid/hid-quirks.c b/drivers/hid/hid-quirks.c
---- a/drivers/hid/hid-quirks.c	2026-12-18 19:48:23
-+++ b/drivers/hid/hid-quirks.c	2026-12-18 19:48:23
-@@ -242,8 +242,12 @@
+--- a/drivers/hid/hid-quirks.c	2026-12-18 13:04:05.080857606 +1300
++++ b/drivers/hid/hid-quirks.c	2026-12-18 13:04:05.105028878 +1300
+@@ -241,15 +241,6 @@
+  * used as a driver. See hid_scan_report().
   */
  static const struct hid_device_id hid_have_special_driver[] = {
- #if IS_ENABLED(CONFIG_USB_APPLEDISPLAY)
+-#if IS_ENABLED(CONFIG_USB_APPLEDISPLAY)
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9218) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9219) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921c) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921d) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9222) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9226) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9236) },
+-#endif
+ #if IS_ENABLED(CONFIG_HID_A4TECH)
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_A4TECH, USB_DEVICE_ID_A4TECH_WCP32PU) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_A4TECH, USB_DEVICE_ID_A4TECH_X5_005D) },
+@@ -820,6 +811,19 @@
+ 
+ /* a list of devices that shouldn't be handled by HID core at all */
+ static const struct hid_device_id hid_ignore_list[] = {
++#if IS_ENABLED(CONFIG_USB_APPLEDISPLAY)
 +	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9215) },
 +	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9216) },
 +	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9217) },
- 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9218) },
- 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9219) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9218) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9219) },
 +	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921b) },
- 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921c) },
- 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921d) },
- 	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9222) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921c) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921d) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9222) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9226) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9236) },
++#endif
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_ACECAD, USB_DEVICE_ID_ACECAD_FLAIR) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_ACECAD, USB_DEVICE_ID_ACECAD_302) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_ADS_TECH, USB_DEVICE_ID_ADS_TECH_RADIO_SI470X) },
 diff -ru a/drivers/usb/misc/appledisplay.c b/drivers/usb/misc/appledisplay.c
---- a/drivers/usb/misc/appledisplay.c	2026-12-18 19:48:23
-+++ b/drivers/usb/misc/appledisplay.c	2026-12-18 19:48:23
+--- a/drivers/usb/misc/appledisplay.c	2026-12-18 13:04:05.084886151 +1300
++++ b/drivers/usb/misc/appledisplay.c	2026-12-18 13:04:05.088914697 +1300
 @@ -44,8 +44,12 @@
  
  /* table of devices that work with this driver */
