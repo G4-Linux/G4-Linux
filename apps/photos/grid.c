@@ -34,6 +34,7 @@ typedef struct {
 	int count;             /* heads and cards: how many photos */
 	gint64 t;              /* heads and cards: the time it's for */
 	int import;            /* G_IMPORTS heads: index into imports */
+	gboolean bare;         /* tiles: drawn without its picture, which wasn't there yet */
 } Item;
 
 struct Grid {
@@ -47,7 +48,8 @@ struct Grid {
 	double zoom;
 	GArray *items;
 	int laid_w, content_h, head_h;
-	gboolean dirty;
+	int shown;             /* how far down what's on the screen is scrolled */
+	gboolean dirty, drawing;
 	GHashTable *sel;       /* Photo* */
 	int anchor, cursor;
 	GridCalls calls;
@@ -361,12 +363,18 @@ static void heart(cairo_t *cr, double x, double y, double s)
 	cairo_close_path(cr);
 }
 
+static TMode tile_mode(Grid *g)
+{
+	return g->style == G_FIT || g->style == G_IMPORTS || g->style == G_SOURCE ? T_FIT : T_CROP;
+}
+
 static void draw_tile(Grid *g, cairo_t *cr, Item *it, int top, const double fg[3], const double acc[3])
 {
 	Photo *p = P(g, it->photo);
 	gboolean fit = g->style == G_FIT || g->style == G_IMPORTS || g->style == G_SOURCE;
 	int y = it->y - top;
-	cairo_surface_t *s = thumbs_get(p, it->w, it->h, fit ? T_FIT : T_CROP, TRUE);
+	cairo_surface_t *s = thumbs_get(p, it->w, it->h, tile_mode(g), TRUE);
+	it->bare = !s;
 	double ix = it->x, iy = y, iw = it->w, ih = it->h;
 	if (s) {
 		int sw, sh;
@@ -514,8 +522,13 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 {
 	gint64 t0 = g_get_monotonic_time();
 	int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
+	g->drawing = TRUE;
 	if (g->dirty || g->laid_w != W)
 		relayout(g);
+	g->drawing = FALSE;
+	/* (Scrolled, only the strip that comes into view is asked for; a tile that came, only itself.) */
+	GdkRectangle clip = {0, 0, W, H};
+	gdk_cairo_get_clip_rectangle(cr, &clip);
 	double base[3], fg[3], acc[3];
 	rgb("theme_base_color", base);
 	rgb("theme_fg_color", fg);
@@ -523,7 +536,8 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 	cairo_set_source_rgb(cr, base[0], base[1], base[2]);
 	cairo_paint(cr);
 	int top = (int)gtk_adjustment_get_value(g->adj);
-	draw_header(g, cr, top, W, fg, acc);
+	if (clip.y < g->head_h - top)
+		draw_header(g, cr, top, W, fg, acc);
 	if (g->items->len) {
 		/* In view, then (asked for, not drawn) a screen above and below. */
 		for (guint i = first_at(g, top); i < g->items->len; i++) {
@@ -532,27 +546,33 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, Grid *g)
 				break;
 			if (it->y + it->h < top)
 				continue;
-			if (it->kind == I_TILE)
+			gboolean drawn = it->y - top < clip.y + clip.height && it->y + it->h - top > clip.y &&
+					 (it->kind != I_TILE || (it->x < clip.x + clip.width && it->x + it->w > clip.x));
+			if (!drawn) {
+				/* (Asked for all the same: what isn't, goes.) */
+				if (it->kind == I_TILE)
+					thumbs_get(P(g, it->photo), it->w, it->h, tile_mode(g), TRUE);
+			} else if (it->kind == I_TILE)
 				draw_tile(g, cr, it, top, fg, acc);
 			else if (it->kind == I_HEAD)
 				draw_head(g, cr, it, top, fg);
 			else
 				draw_card(g, cr, it, top, fg);
 		}
-		gboolean fit = g->style == G_FIT || g->style == G_IMPORTS || g->style == G_SOURCE;
+		TMode mode = tile_mode(g);
 		for (guint i = first_at(g, top + H); i < g->items->len; i++) {
 			Item *it = &g_array_index(g->items, Item, i);
 			if (it->y > top + 2 * H)
 				break;
 			if (it->kind == I_TILE && it->y > top + H)
-				thumbs_get(P(g, it->photo), it->w, it->h, fit ? T_FIT : T_CROP, FALSE);
+				thumbs_get(P(g, it->photo), it->w, it->h, mode, FALSE);
 		}
 		for (guint i = first_at(g, MAX(0, top - H)); i < g->items->len; i++) {
 			Item *it = &g_array_index(g->items, Item, i);
 			if (it->y + it->h >= top)
 				break;
 			if (it->kind == I_TILE)
-				thumbs_get(P(g, it->photo), it->w, it->h, fit ? T_FIT : T_CROP, FALSE);
+				thumbs_get(P(g, it->photo), it->w, it->h, mode, FALSE);
 		}
 	}
 	thumbs_frame();
@@ -810,7 +830,13 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, Grid *g)
 static void on_value(GtkAdjustment *a, Grid *g)
 {
 	(void)a;
-	gtk_widget_queue_draw(g->area);
+	int now = (int)gtk_adjustment_get_value(g->adj), dy = g->shown - now, h = gtk_widget_get_allocated_height(g->area);
+	GdkWindow *w = gtk_widget_get_window(g->area);
+	g->shown = now;
+	if (g->drawing || !w || g->dirty || g->laid_w != gtk_widget_get_allocated_width(g->area) || ABS(dy) >= h)
+		gtk_widget_queue_draw(g->area);
+	else if (dy)
+		gdk_window_scroll(w, 0, dy);       /* what stays is moved; what comes is drawn */
 }
 
 static void on_size(GtkWidget *w, GdkRectangle *r, Grid *g)
@@ -842,11 +868,24 @@ static void on_destroy(GtkWidget *w, Grid *g)
 
 static GSList *all_grids;
 
-/* Tiles came: every grid draws again (a frame: those in view are cheap). */
+/* Tiles came: every grid draws the places again that had none. */
 static void tiles_ready(void)
 {
-	for (GSList *l = all_grids; l; l = l->next)
-		gtk_widget_queue_draw(((Grid *)l->data)->area);
+	for (GSList *l = all_grids; l; l = l->next) {
+		Grid *g = l->data;
+		int top = (int)gtk_adjustment_get_value(g->adj), H = gtk_widget_get_allocated_height(g->area);
+		if (g->dirty) {
+			gtk_widget_queue_draw(g->area);
+			continue;
+		}
+		for (guint i = first_at(g, top); i < g->items->len; i++) {
+			Item *it = &g_array_index(g->items, Item, i);
+			if (it->y > top + H)
+				break;
+			if (it->kind == I_TILE && it->bare)
+				gtk_widget_queue_draw_area(g->area, it->x, it->y - top, it->w, it->h);
+		}
+	}
 }
 
 Grid *grid_new(void)
