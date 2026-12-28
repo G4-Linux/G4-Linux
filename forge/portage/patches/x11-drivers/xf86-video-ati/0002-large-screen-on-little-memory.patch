@@ -1,0 +1,62 @@
+A large screen on a Radeon with little memory: the right colours, and drawn by the chip
+
+A Titanium PowerBook (Radeon Mobility M6, 16 MB) with a 1920x1080 screen at 16 bits
+showed every colour wrong, though a screenshot of the same desktop was right. Read from
+the chip's memory, each pixel's two bytes lay the wrong way round. Two mistakes met:
+
+- drmmode_xf86crtc_resize() hands an unset variable to radeon_alloc_pixmap_bo(), which
+  writes to it only for a tiled buffer, and then sets it as the new front buffer's
+  flags. With RADEON_TILING_SURFACE among what happened to be there, the kernel gives
+  the buffer a surface that turns the bytes of every access by the processor. The driver
+  turns them as well: twice is not at all. (Reading back is turned twice, too, which is
+  why the screenshot was right.)
+
+- Whatever draws on the screen counts the whole front buffer against the limit for one
+  batch of commands, which was 9/10 of what the front buffer leaves free. On a card
+  where the front buffer is larger than what it leaves, no drawing ever fitted: all of
+  it went through the processor, slow, and by the way above. The front buffer is pinned
+  and there already, so the limit is now never below its size.
+
+diff -ru a/src/drmmode_display.c b/src/drmmode_display.c
+--- a/src/drmmode_display.c
++++ b/src/drmmode_display.c
+@@ -2413,7 +2413,7 @@
+ 	int	    i, pitch, old_width, old_height, old_pitch;
+ 	int usage = CREATE_PIXMAP_USAGE_BACKING_PIXMAP;
+ 	int cpp = info->pixel_bytes;
+-	uint32_t tiling_flags;
++	uint32_t tiling_flags = 0;
+ 	PixmapPtr ppix = screen->GetScreenPixmap(screen);
+ 	void *fb_shadow;
+ 
+diff -ru a/src/radeon_kms.c b/src/radeon_kms.c
+--- a/src/radeon_kms.c
++++ b/src/radeon_kms.c
+@@ -2858,6 +2858,7 @@
+     xf86CrtcConfigPtr   xf86_config = XF86_CRTC_CONFIG_PTR(pScrn);
+     RADEONInfoPtr info = RADEONPTR(pScrn);
+     uint64_t remain_size_bytes;
++    uint32_t front_size = RADEON_ALIGN(new_fb_size, RADEON_GPU_PAGE_SIZE);
+     int c;
+ 
+     for (c = 0; c < xf86_config->num_crtc; c++) {
+@@ -2867,10 +2868,18 @@
+ 	    new_fb_size += (64 * 4 * 64);
+     }
+ 
+-    remain_size_bytes = info->vram_size - new_fb_size;
++    remain_size_bytes = info->vram_size > new_fb_size ?
++	info->vram_size - new_fb_size : 0;
+     remain_size_bytes = (remain_size_bytes / 10) * 9;
+     if (remain_size_bytes > 0xffffffff)
+ 	remain_size_bytes = 0xffffffff;
++    /* Every operation that draws on the screen counts the whole front buffer
++     * against this limit, though it is pinned and needs no room any more. Where
++     * less than its size remains (16 MB cards with a large screen) none would
++     * ever go to the GPU.
++     */
++    if (remain_size_bytes < front_size)
++	remain_size_bytes = front_size;
+     radeon_cs_set_limit(info->cs, RADEON_GEM_DOMAIN_VRAM,
+ 			(uint32_t)remain_size_bytes);
+ 
