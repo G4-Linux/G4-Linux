@@ -1,0 +1,56 @@
+firewire: ohci: a Power Mac's silent PHY is an error only when the last try is over
+
+0024 switches a PHY that doesn't answer off and on, and asks it again. The first question's error
+and call trace still went to the screen, for a moment before the start picture, though the second
+one is answered and all is well (seen on a PowerBook6,2). While another try is left it's now a
+notice, for the log only.
+
+--- a/drivers/firewire/ohci.c
++++ b/drivers/firewire/ohci.c
+@@ -193,6 +193,7 @@
+ 	int node_id;
+ 	int generation;
+ 	int request_generation;	/* for timestamping incoming requests */
++	bool phy_again;		/* the PHY gets another try: it isn't an error yet */
+ 	unsigned quirks;
+ 	unsigned int pri_req_max;
+ 	u32 bus_time;
+@@ -444,6 +445,10 @@
+ 		if (i >= 3)
+ 			msleep(1);
+ 	}
++	if (ohci->phy_again) {
++		ohci_notice(ohci, "phy reg %d doesn't answer yet\n", addr);
++		return -EBUSY;
++	}
+ 	ohci_err(ohci, "failed to read phy reg %d\n", addr);
+ 	dump_stack();
+ 
+@@ -2270,6 +2275,11 @@
+ }
+ 
+ static bool pmac_ohci_again(struct pci_dev *dev);
++#ifdef CONFIG_PPC_PMAC
++#define pmac_ohci_retries(tries)	(machine_is(powermac) && (tries) > 1)
++#else
++#define pmac_ohci_retries(tries)	false
++#endif
+ 
+ static int ohci_enable(struct fw_card *card,
+ 		       const __be32 *config_rom, size_t length)
+@@ -2279,6 +2289,7 @@
+ 	int i, ret, tries = 3;
+ 
+ again:
++	ohci->phy_again = pmac_ohci_retries(tries);
+ 	ret = software_reset(ohci);
+ 	if (ret < 0) {
+ 		ohci_err(ohci, "failed to reset ohci card\n");
+@@ -2369,6 +2380,7 @@
+ 	/* The PHY gave no answer: on a Power Mac it's switched off and on, and asked again. */
+ 	if (ret == -EBUSY && --tries && pmac_ohci_again(to_pci_dev(card->device)))
+ 		goto again;
++	ohci->phy_again = false;
+ 	if (ret < 0)
+ 		return ret;
+ 
