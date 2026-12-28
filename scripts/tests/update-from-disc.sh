@@ -178,7 +178,7 @@ b = dict(l.rstrip("\n").split(" ", 1) for l in open(w + "/before.txt")); a = dic
 def sha(p):
     t = open(p, "rb").read()
     return hashlib.sha256(t.rstrip(b"\n") if p.endswith("/gdk-pixbuf-2.0/2.10.0/loaders.cache") else t).hexdigest()
-n = 0; wrong = []; blocks = []
+n = 0; wrong = []; blocks = []; forms = []
 for p in sorted(a):
     if a[p] == b.get(p) or not os.path.isdir(f"{img}/var/db/pkg/{p}"):
         continue
@@ -192,9 +192,13 @@ for p in sorted(a):
             blocks.append(f); continue      # (a library to compile others with, which the image leaves out: no program reads it when it runs)
         if f.startswith("/var/log/") and os.path.basename(f).startswith(".keep") and os.path.isfile(x) and not os.path.getsize(x) and not os.path.lexists(y):
             continue                        # (an empty file that only keeps a folder for logs: the image has no logs)
+        if f.startswith("/usr/share/cups/data/form_") and f.endswith(".pdf") and os.path.isfile(x) and not os.path.lexists(y):
+            # (forge/image.sh leaves the forms in other languages off the disc. The package brings them: whole, by its own sum.)
+            if hashlib.md5(open(x, "rb").read()).hexdigest() == l.split()[-2]: forms.append(f); continue
         if not os.path.lexists(x) or not os.path.lexists(y) or (os.path.isfile(x) and os.path.isfile(y) and sha(x) != sha(y)):
             wrong.append(f)
 if blocks: print("   NOTE: only for compiling, and not in the image:", *blocks)
+if forms: print("   NOTE: a form in another language, left off the disc:", *forms)
 print(f"   {n} files looked at; different: {len(wrong)}", *wrong[:20], sep="\n     " if wrong else "")
 sys.exit(bool(wrong) or not n)
 PY
