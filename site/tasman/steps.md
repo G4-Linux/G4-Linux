@@ -23,6 +23,27 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
 
+## Update 19
+
+- New: **GeForce 4 MX:** A flat screen on a Power Mac with an ADC plug has its picture, at full size. It used to stay dark.
+- New: **GeForce 4 MX:** A second screen on the VGA plug works beside it.
+- New: **Displays:** The brightness of the 22-inch Cinema Display is in System Settings, and that of the 15 and 17-inch Studio Displays.
+- Fixed: **Displays:** Two screens of different size stand side by side from the first start. They used to lie on top of each other.
+- Fixed: **Displays:** The Titanium PowerBook with 16 MB of graphics memory shows its desktop on a large screen. Before, there was only text.
+- Faster: **Displays:** The graphics chip draws that desktop. A memory limit in the driver would have left it all to the processor.
+- Fixed: **Displays:** The Radeon driver could swap the two halves of each pixel at 16 bits, which mixed up all colours.
+- Faster: **Doom:** Without 3D it shows 32 pictures a second instead of one every three seconds, on a 1 GHz PowerBook with its chip left out.
+- Fixed: **Doom:** Its colours are right on a Cube with a Rage 128. They were pink and yellow.
+- Faster: **Games:** On Macs without 3D, every game made with SDL shows its pictures directly, without a stand-in for 3D.
+- Fixed: **Printing:** A page for a laser printer is drawn in strips, in 33 MB of memory instead of up to 546.
+- Faster: **Notes:** A letter typed in a long paragraph is there after 55 ms, before 73.
+- Faster: **Text Editor:** The same, after 51 ms, before 66.
+- Faster: **Desktop:** Icons and pictures with transparency are made ready for the screen in a third to two thirds of the time.
+- New: **Kernel:** Macs with two processors have the same one as all others, for the first time since the launch.
+- Fixed: **Start:** The start-up picture fills the larger of two screens.
+- Fixed: **Welcome:** The film at the first login starts on Macs with a GeForce 2 to 4.
+- Fixed: **Software Update:** An update that is just coming out isn't called unsigned any more.
+
 ## Update 18
 
 - Fixed: **Trackpads of 2005:** The pointer keeps still while a finger rests. In one 12-inch PowerBook's recordings it wanders 0.13 mm at most, before up to 1.6.
