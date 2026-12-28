@@ -13,6 +13,9 @@
  * With Group By, the items come in sections, each under its title, each starting a
  * new row: a section's place is worked out once per layout, so drawing and hitting
  * cost no more than without.
+ *
+ * Scrolled, what stays in view is moved on the screen, and only the rows that come into
+ * view are drawn: on a 1 GHz G4 drawing them all was 70 ms for each notch of a wheel.
  */
 #include "files.h"
 #include <math.h>
@@ -21,6 +24,8 @@
 #define MARGIN 14
 #define HEAD_H 30       /* a section's title */
 #define SECT_GAP 8
+#define ROUND 8         /* so far above and below its cell an item may draw (a chosen name's rim) */
+#define ASIDE 48        /* and so far beside it (the dots of its tags) */
 #define CMD_MASK (GDK_CONTROL_MASK | GDK_MOD4_MASK | GDK_SUPER_MASK)
 
 typedef struct {
@@ -38,6 +43,8 @@ struct Grid {
 	GArray *sects;      /* Sect, in order */
 	gboolean dirty;
 	int icon, cw, ch, cols, width, height;
+	int shown;          /* how far down what's on the screen is scrolled */
+	gboolean drawing;
 	double cwf, total;
 	int cursor, anchor;
 	gboolean pressed, dragging, banding, defer, band_add;
@@ -49,6 +56,7 @@ struct Grid {
 	guint rename_timer, changed_id;
 	Entry *renaming;
 	PangoLayout *layout, *head_layout;
+	GHashTable *names;  /* Entry* -> its name laid out, of those drawn last */
 	gulong sig[5];
 	/* View Options: the grid's spacing, the names' size, under the icons or at their
 	 * right, and pictures' previews (or their kind's icon) */
@@ -64,6 +72,12 @@ static int line_h(Grid *g)
 static void grid_changed(Grid *g)
 {
 	win_selection_changed(g->w);
+}
+
+/* How far down it's scrolled, in whole pixels: what's on the screen can be moved then. */
+static int at(Grid *g)
+{
+	return (int)lrint(gtk_adjustment_get_value(g->adj));
 }
 
 static void ensure_rows(Grid *g)
@@ -170,7 +184,7 @@ static void cell_rect(Grid *g, int i, double *x, double *y)
 	Sect *sc = sect_of(g, i);
 	int k = i - sc->start;
 	*x = MARGIN + (k % g->cols) * g->cwf;
-	*y = sc->y0 + (k / g->cols) * g->ch - gtk_adjustment_get_value(g->adj);
+	*y = sc->y0 + (k / g->cols) * g->ch - at(g);
 }
 
 static void icon_rect(Grid *g, int i, GdkRectangle *r)
@@ -203,7 +217,7 @@ static void label_rect(Grid *g, int i, GdkRectangle *r)
 static int hit(Grid *g, double x, double y)
 {
 	ensure_rows(g);
-	double Y = y + gtk_adjustment_get_value(g->adj), cx = x - MARGIN;
+	double Y = y + at(g), cx = x - MARGIN;
 	if (cx < 0 || !g->cols)
 		return -1;
 	int col = (int)(cx / g->cwf);
@@ -270,13 +284,36 @@ static void scroll_to(Grid *g, int i)
 
 /* ---- Drawing ---- */
 
+/* Its name laid out. A row is drawn two or three times on its way into view, and shaping its names
+ * was most of that: they're kept for the few screens' worth drawn last. (An entry may have gone and
+ * another be in its place: the words are compared.) */
+static PangoLayout *name_layout(Grid *g, Entry *e, int width)
+{
+	int len = entry_label_len(e);          /* (an extension hidden, as Preferences says) */
+	if (len < 0)
+		len = strlen(e->name);
+	if (!g->names)
+		g->names = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
+	PangoLayout *l = g_hash_table_lookup(g->names, e);
+	if (l && pango_layout_get_width(l) == width) {
+		const char *was = pango_layout_get_text(l);
+		if (!strncmp(was, e->name, len) && !was[len])
+			return l;
+	}
+	if (g_hash_table_size(g->names) >= 160)
+		g_hash_table_remove_all(g->names);
+	l = pango_layout_copy(g->layout);
+	pango_layout_set_text(l, e->name, len);
+	pango_layout_set_width(l, width);
+	g_hash_table_replace(g->names, e, l);
+	return l;
+}
+
 static void draw_label(Grid *g, cairo_t *cr, Entry *e, int i, gboolean focus)
 {
 	GdkRectangle lr;
 	label_rect(g, i, &lr);
-	PangoLayout *l = g->layout;
-	pango_layout_set_text(l, e->name, entry_label_len(e));   /* (an extension hidden, as Preferences says) */
-	pango_layout_set_width(l, lr.width * PANGO_SCALE);
+	PangoLayout *l = name_layout(g, e, lr.width * PANGO_SCALE);
 	int lw, lh;
 	pango_layout_get_pixel_size(l, &lw, &lh);
 	if (g->label_right && lh < lr.height - 2)   /* one line at the right: on the icon's middle */
@@ -331,8 +368,12 @@ static void draw_alias_badge(cairo_t *cr, GdkRectangle *r)
 static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 {
 	ensure_rows(g);
+	g->drawing = TRUE;
 	if (g->width != gtk_widget_get_allocated_width(a) || g->height != gtk_widget_get_allocated_height(a))
 		relayout(g);
+	g->drawing = FALSE;
+	GdkRectangle clip = {0, 0, g->width, g->height};
+	gdk_cairo_get_clip_rectangle(cr, &clip);
 	set_rgb(cr, C_CONTENT, 1);
 	cairo_paint(cr);
 	if (!g->layout) {
@@ -348,15 +389,16 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 	}
 	GtkWidget *top = gtk_widget_get_toplevel(a);
 	gboolean focus = gtk_widget_has_focus(a) && GTK_IS_WINDOW(top) && gtk_window_is_active(GTK_WINDOW(top));
-	double v = gtk_adjustment_get_value(g->adj);
+	double v = at(g);
 	int H = g->height, n = g->rows->len, last = -1;
+	double from = v + clip.y - ROUND, to = v + clip.y + clip.height + ROUND;
 	for (guint k = 0; k < g->sects->len; k++) {
 		Sect *sc = &g_array_index(g->sects, Sect, k);
 		int srows = (sc->n + g->cols - 1) / g->cols;
 		double top = sc->y0 - (sc->title ? HEAD_H : 0), bot = sc->y0 + srows * g->ch;
 		if (bot < v || top > v + H)
 			continue;
-		if (sc->title) {
+		if (sc->title && top < to && sc->y0 > from) {
 			/* The section's title over a hairline. */
 			if (!g->head_layout) {
 				g->head_layout = gtk_widget_create_pango_layout(a, NULL);
@@ -374,13 +416,18 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 			cairo_fill(cr);
 		}
 		int r0 = MAX(0, (int)((v - sc->y0) / g->ch)), r1 = MIN(srows - 1, (int)((v + H - sc->y0) / g->ch));
-		for (int r = r0; r <= r1; r++)
+		if (r1 >= r0)
+			last = MAX(last, sc->start + MIN(sc->n, (r1 + 1) * g->cols) - 1);
+		for (int r = r0; r <= r1; r++) {
+			if (sc->y0 + (r + 1) * g->ch < from || sc->y0 + r * g->ch > to)
+				continue;               /* (not in what's to be drawn) */
 			for (int c = 0; c < g->cols; c++) {
 				int j = r * g->cols + c;
 				if (j >= sc->n)
 					break;
+				if (MARGIN + (c + 1) * g->cwf + ASIDE < clip.x || MARGIN + c * g->cwf - ASIDE > clip.x + clip.width)
+					continue;
 				int i = sc->start + j;
-				last = MAX(last, i);
 				Entry *e = g->rows->pdata[i];
 				GdkRectangle ir;
 				icon_rect(g, i, &ir);
@@ -411,6 +458,7 @@ static gboolean on_draw(GtkWidget *a, cairo_t *cr, Grid *g)
 				if (e != g->renaming)
 					draw_label(g, cr, e, i, focus);
 			}
+		}
 	}
 	/* Ask for the next screenful's pictures as well, so scrolling finds them ready. */
 	for (int i = last + 1; i < MIN(n, last + 1 + 2 * g->cols * MAX(1, H / g->ch)); i++) {
@@ -477,10 +525,18 @@ static void on_reordered(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, gpoin
 
 static void on_row_changed(GtkTreeModel *m, GtkTreePath *p, GtkTreeIter *it, Grid *g)
 {
-	(void)m;
-	(void)it;
-	if (gtk_tree_path_get_depth(p) == 1)
+	/* Its preview has come, mostly: its own cell is drawn again, with what may reach into the next ones. */
+	if (gtk_tree_path_get_depth(p) != 1)
+		return;
+	int i = gtk_tree_path_get_indices(p)[0];
+	if (g->dirty || !g->rows || g->width <= 0 || i >= (int)g->rows->len || g->rows->pdata[i] != row_entry(m, it)) {
 		gtk_widget_queue_draw(g->area);
+		return;
+	}
+	double x, y;
+	cell_rect(g, i, &x, &y);
+	if (y + g->ch > -ROUND && y < g->height + ROUND)
+		gtk_widget_queue_draw_area(g->area, (int)x - ASIDE, (int)y - ROUND, (int)g->cwf + 2 * ASIDE, g->ch + 2 * ROUND);
 }
 
 void grid_set_model(Grid *g, GtkTreeModel *m)
@@ -512,6 +568,7 @@ void grid_set_look(Grid *g, int spacing, int text_px, gboolean label_right, gboo
 	g->label_right = label_right;
 	g->previews = previews;
 	g_clear_object(&g->layout);       /* made again with the new size and alignment */
+	g_clear_pointer(&g->names, g_hash_table_destroy);
 	g->width = -1;                    /* laid out again at the next draw */
 	gtk_widget_queue_draw(g->area);
 }
@@ -714,7 +771,7 @@ static gboolean rename_later(gpointer p)
 static void band_update(Grid *g)
 {
 	double x0 = MIN(g->bx0, g->bx1), x1 = MAX(g->bx0, g->bx1), y0 = MIN(g->by0, g->by1), y1 = MAX(g->by0, g->by1);
-	double v = gtk_adjustment_get_value(g->adj);
+	double v = at(g);
 	for (guint i = 0; i < g->rows->len; i++) {
 		Entry *e = g->rows->pdata[i];
 		GdkRectangle ir, lr;
@@ -819,7 +876,7 @@ static gboolean on_press(GtkWidget *a, GdkEventButton *ev, Grid *g)
 					g_hash_table_add(g->band_base, g->rows->pdata[k]);
 		}
 		g->bx0 = g->bx1 = ev->x;
-		g->by0 = g->by1 = ev->y + gtk_adjustment_get_value(g->adj);
+		g->by0 = g->by1 = ev->y + at(g);
 	}
 	gtk_widget_queue_draw(a);
 	grid_changed(g);
@@ -837,7 +894,7 @@ static gboolean on_motion(GtkWidget *a, GdkEventMotion *ev, Grid *g)
 		else if (ev->y > g->height)
 			gtk_adjustment_set_value(g->adj, v + 12);
 		g->bx1 = CLAMP(ev->x, 0, g->width);
-		g->by1 = CLAMP(ev->y, 0, g->height) + gtk_adjustment_get_value(g->adj);
+		g->by1 = CLAMP(ev->y, 0, g->height) + at(g);
 		band_update(g);
 		return TRUE;
 	}
@@ -1068,7 +1125,14 @@ static void on_adj(GtkAdjustment *adj, Grid *g)
 	(void)adj;
 	if (g->entry)
 		rename_end(g, TRUE);
-	gtk_widget_queue_draw(g->area);
+	int now = at(g), dy = g->shown - now;
+	GdkWindow *win = gtk_widget_get_window(g->area);
+	g->shown = now;
+	if (g->drawing || !win || g->dirty || g->width != gtk_widget_get_allocated_width(g->area) ||
+	    g->height != gtk_widget_get_allocated_height(g->area) || ABS(dy) >= g->height)
+		gtk_widget_queue_draw(g->area);
+	else if (dy)
+		gdk_window_scroll(win, 0, dy);     /* what stays is moved; what comes is drawn */
 }
 
 static gboolean bar_later(gpointer g)
@@ -1147,6 +1211,7 @@ void grid_free(Grid *g)
 	if (g->sects)
 		g_array_unref(g->sects);
 	g_clear_object(&g->layout);
+	g_clear_pointer(&g->names, g_hash_table_destroy);
 	g_clear_object(&g->head_layout);
 	g_clear_pointer(&g->band_base, g_hash_table_destroy);
 	g_free(g);
