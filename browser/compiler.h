@@ -91,14 +91,19 @@ static void compiler_apply(const char *path, gboolean jit)
 	if (m == COMPILER_OFF) {
 		g_unsetenv("JSC_useBaselineJIT");
 		g_unsetenv("WEBKIT_COMPILER_SHARE_KB");
+		g_unsetenv("WEBKIT_COMPILER_TIMES");
 		g_unsetenv("JSC_thresholdForJITAfterWarmUp");
 		return;
 	}
 	g_setenv("JSC_useBaselineJIT", "true", TRUE);
-	/* Compiled is what gets through 2,000 steps twice while all functions together did only so many that this, times the size
-	 * of the function's bytecode, is 4 KB at most (WebKit patch 0280 says why); or always, after 500 steps. (A call counts 15
-	 * steps, a turn of a loop one.) */
+	/* Compiled is what gets through 2,000 steps again and again while all functions together did only so many that this, times the
+	 * size of the function's bytecode, is 4 KB at most, and that four times in a row, a large function more often (WebKit patch 0280
+	 * says why); or always, after 500 steps. (A call counts 15 steps, a turn of a loop one.) */
 	g_setenv("WEBKIT_COMPILER_SHARE_KB", m == COMPILER_ALWAYS ? "0" : "4", TRUE);
+	if (m == COMPILER_ALWAYS)
+		g_unsetenv("WEBKIT_COMPILER_TIMES");
+	else
+		g_setenv("WEBKIT_COMPILER_TIMES", "4", TRUE);
 	g_setenv("JSC_thresholdForJITAfterWarmUp", m == COMPILER_ALWAYS ? "500" : "2000", TRUE);
 }
 

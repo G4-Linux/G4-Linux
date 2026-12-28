@@ -9,7 +9,7 @@ handler that waits for the fault to come again), and by the kernel for want of m
 import os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 if not os.environ.get("COMPILER_TEST"): os.environ["COMPILER_TEST"] = "1"; os.execvp("xvfb-run", ["xvfb-run", "-a", "-s", "-screen 0 800x600x24", sys.executable, *sys.argv])
 src = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../browser")); T = tempfile.mkdtemp(prefix="compiler-"); bad = 0; left = False; browser = None
-INI = T + "/home/.config/g4-browser/settings.ini"; MODES = {"auto": "true 4 2000", "always": "true 0 500"}
+INI = T + "/home/.config/g4-browser/settings.ini"; MODES = {"auto": "true 4 4 2000", "always": "true 0 500"}
 
 RULES = r"""#define _GNU_SOURCE
 #include "one.h"
@@ -25,11 +25,11 @@ int main(int argc, char **argv)
 	is("an engine's name", strcmp(compiler_engine((void *)g_malloc), "unknown") != 0, 1);
 	if (!one) { start(); is("two processors", compiler.on, 0); put("compiler", "always"); start(); is("always, two processors", compiler.on, 0); g_setenv("G4_BROWSER_COMPILER", "always", 1); start(); is("asked for by hand", compiler.on, 1); goto end; }
 	start(); is("nothing chosen", compiler.on, COMPILER_DEFAULT != COMPILER_OFF);
-	put("compiler", "auto"); start(); is("chosen by hand: auto", env("WEBKIT_COMPILER_SHARE_KB", "4") && env("JSC_thresholdForJITAfterWarmUp", "2000") && env("JSC_useBaselineJIT", "true"), 1);
-	compiler_apply(path, FALSE); is("no machine code at all", compiler.on || g_getenv("JSC_useBaselineJIT") || g_getenv("WEBKIT_COMPILER_SHARE_KB") || g_getenv("JSC_thresholdForJITAfterWarmUp"), 0);
+	put("compiler", "auto"); start(); is("chosen by hand: auto", env("WEBKIT_COMPILER_SHARE_KB", "4") && env("WEBKIT_COMPILER_TIMES", "4") && env("JSC_thresholdForJITAfterWarmUp", "2000") && env("JSC_useBaselineJIT", "true"), 1);
+	compiler_apply(path, FALSE); is("no machine code at all", compiler.on || g_getenv("JSC_useBaselineJIT") || g_getenv("WEBKIT_COMPILER_SHARE_KB") || g_getenv("WEBKIT_COMPILER_TIMES") || g_getenv("JSC_thresholdForJITAfterWarmUp"), 0);
 	for (int i = 0; i < 2; i++) {
 		const char *mine = i ? "always" : "auto"; put("compiler", mine); put("compiler-off", NULL); put("compiler-crash", NULL);
-		start(); is(mine, compiler.on && env("WEBKIT_COMPILER_SHARE_KB", i ? "0" : "4"), 1);
+		start(); is(mine, compiler.on && env("WEBKIT_COMPILER_SHARE_KB", i ? "0" : "4") && env("WEBKIT_COMPILER_TIMES", i ? NULL : "4"), 1);
 		is("the first", compiler_crashed(path, t, t), COMPILER_RESTS); is("a tab of the same process", compiler_crashed(path, t + 3, t + 3), COMPILER_RESTS); is("and one while the clock is set back", compiler_crashed(path, t - day, t + 4), COMPILER_RESTS); compiler_apply(path, TRUE); is("it rests", compiler.on || g_getenv("JSC_useBaselineJIT"), 0);
 		start(); is("the Browser opened again", compiler.on, 1); is("the second", compiler_crashed(path, t + 3 * day, t + 3 * day), COMPILER_STAYS_OFF); is("a tab of the same process, the second", compiler_crashed(path, t + 3 * day + 5, t + 3 * day + 5), COMPILER_STAYS_OFF);
 		start(); is("opened again after the second", compiler.on, 0); { g_autofree char *c = key("compiler"); is("the choice stays", !strcmp(c, mine), 1); }
@@ -69,7 +69,7 @@ def new(old, seconds=60):     # the page's process that isn't one of these, once
 def has(p):
     try: e = dict(x.split("=", 1) for x in open(f"/proc/{p}/environ").read().split("\0") if "=" in x)
     except OSError: return "no process"
-    return " ".join(e.get(k, "") for k in ("JSC_useBaselineJIT", "WEBKIT_COMPILER_SHARE_KB", "JSC_thresholdForJITAfterWarmUp")).strip() or "off"
+    return " ".join(filter(None, (e.get(k) for k in ("JSC_useBaselineJIT", "WEBKIT_COMPILER_SHARE_KB", "WEBKIT_COMPILER_TIMES", "JSC_thresholdForJITAfterWarmUp")))) or "off"
 
 
 def says(what): return what in subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True).stdout
