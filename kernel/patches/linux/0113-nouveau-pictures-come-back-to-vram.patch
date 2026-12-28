@@ -1,0 +1,118 @@
+G4 Linux: nouveau: a picture moved out of the graphics memory can come back (nouveau.vram_first, on).
+
+When a GeForce's own memory is full, buffers used longest ago are moved to the Mac's memory.
+What may be in either place then stays there for good, also once the graphics memory is free
+again: nouveau_gem_set_domain() takes the place it's in as the place that's wanted. On G4
+Linux's desktop that's the pictures of the windows and of the desktop itself: the chip then
+reads each of them over the PCI bus for every picture of the screen.
+
+Now such a buffer goes back when a command list uses it and there's room without
+moving anything else out, one in a tenth of a second at most. No room: it stays, as before.
+It's what amdgpu does, and what 0071 does for the Radeons. Only for chips before the GeForce 8.
+
+It can be switched while the Mac runs: /sys/module/nouveau/parameters/vram_first.
+
+Measured on a PowerBook6,2 (GeForce FX Go5200, 32 MB), a window dragged about on the desktop:
+30.0 pictures a second and 566 steps of the pointer in 7.5 s after a start; after a program had
+filled the graphics memory with 48 MB of textures and ended, 28.0 and 26.2 with 211 and 208
+steps; the switch turned on, nothing else changed, 30.0 with 567.
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -108,6 +108,10 @@
+ int nouveau_modeset = -1;
+ module_param_named(modeset, nouveau_modeset, int, 0400);
+ 
++MODULE_PARM_DESC(vram_first, "Pictures moved out of VRAM come back when there's room (1 = enable (default), 0 = disable)");
++int nouveau_vram_first = 1;
++module_param_named(vram_first, nouveau_vram_first, int, 0644);
++
+ MODULE_PARM_DESC(atomic, "Expose atomic ioctl (default: disabled)");
+ static int nouveau_atomic = 0;
+ module_param_named(atomic, nouveau_atomic, int, 0400);
+--- a/drivers/gpu/drm/nouveau/nouveau_drv.h
++++ b/drivers/gpu/drm/nouveau/nouveau_drv.h
+@@ -254,6 +254,7 @@
+ 	struct {
+ 		u64 vram_available;
+ 		u64 gart_available;
++		unsigned long back_next; /* jiffies: see nouveau_gem_may_come_back() */
+ 	} gem;
+ 
+ 	/* synchronisation */
+@@ -368,6 +369,7 @@
+ #define NV_INFO_ONCE(drm,f,a...) NV_PRINTK_ONCE(info, &(drm)->client, f, ##a)
+ 
+ extern int nouveau_modeset;
++extern int nouveau_vram_first;
+ 
+ /*XXX: Don't use these in new code.
+  *
+--- a/drivers/gpu/drm/nouveau/nouveau_gem.c
++++ b/drivers/gpu/drm/nouveau/nouveau_gem.c
+@@ -377,6 +377,21 @@
+ 	return ret;
+ }
+ 
++/*
++ * A buffer that may be in either memory and is in GART, as it had to make room once: may it
++ * come back to VRAM now? Only if there's room without anything else having to go (GART is
++ * then the fallback, see nouveau_gem_set_domain()), and one buffer in a tenth of a second,
++ * so that nothing goes to and fro while a program fills VRAM.
++ */
++static bool
++nouveau_gem_may_come_back(struct nouveau_drm *drm, struct nouveau_bo *nvbo)
++{
++	return READ_ONCE(nouveau_vram_first) &&
++	       drm->client.device.info.family < NV_DEVICE_INFO_V0_TESLA &&
++	       !nvbo->bo.pin_count &&
++	       !time_before(jiffies, READ_ONCE(drm->gem.back_next));
++}
++
+ static int
+ nouveau_gem_set_domain(struct drm_gem_object *gem, uint32_t read_domains,
+ 		       uint32_t write_domains, uint32_t valid_domains)
+@@ -397,8 +412,15 @@
+ 		pref_domains |= NOUVEAU_GEM_DOMAIN_VRAM;
+ 
+ 	else if ((domains & NOUVEAU_GEM_DOMAIN_GART) &&
+-		 bo->resource->mem_type == TTM_PL_TT)
+-		pref_domains |= NOUVEAU_GEM_DOMAIN_GART;
++		 bo->resource->mem_type == TTM_PL_TT) {
++		if ((domains & NOUVEAU_GEM_DOMAIN_VRAM) &&
++		    nouveau_gem_may_come_back(nouveau_bdev(bo->bdev), nvbo)) {
++			pref_domains |= NOUVEAU_GEM_DOMAIN_VRAM;
++			valid_domains |= NOUVEAU_GEM_DOMAIN_GART;
++		} else {
++			pref_domains |= NOUVEAU_GEM_DOMAIN_GART;
++		}
++	}
+ 
+ 	else if (domains & NOUVEAU_GEM_DOMAIN_VRAM)
+ 		pref_domains |= NOUVEAU_GEM_DOMAIN_VRAM;
+@@ -585,6 +607,7 @@
+ 
+ 	list_for_each_entry(nvbo, list, entry) {
+ 		struct drm_nouveau_gem_pushbuf_bo *b = &pbbo[nvbo->pbbo_index];
++		bool in_gart = nvbo->bo.resource->mem_type == TTM_PL_TT;
+ 
+ 		ret = nouveau_gem_set_domain(&nvbo->bo.base, b->read_domains,
+ 					     b->write_domains,
+@@ -600,6 +623,8 @@
+ 				NV_PRINTK(err, cli, "fail ttm_validate\n");
+ 			return ret;
+ 		}
++		if (in_gart && nvbo->bo.resource->mem_type == TTM_PL_VRAM)
++			WRITE_ONCE(drm->gem.back_next, jiffies + HZ / 10);
+ 
+ 		ret = nouveau_fence_sync(nvbo, chan, !!b->write_domains, true);
+ 		if (unlikely(ret)) {
+--- a/drivers/gpu/drm/nouveau/nouveau_ttm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_ttm.c
+@@ -321,6 +321,7 @@
+ 
+ 	/* VRAM init */
+ 	drm->gem.vram_available = drm->client.device.info.ram_user;
++	drm->gem.back_next = jiffies;
+ 
+ 	arch_io_reserve_memtype_wc(device->func->resource_addr(device, NVKM_BAR1_FB),
+ 				   device->func->resource_size(device, NVKM_BAR1_FB));
