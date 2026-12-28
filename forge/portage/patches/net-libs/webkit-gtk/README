@@ -378,6 +378,8 @@ Tools: overlay/.shchk/jsperf (not published).
 0286         ours: an animation that repeats for ever and is in view has about a fifth of the time, at least ten pictures a
              second, by what the last pictures took. A small button that pulses took 65 % of a PowerBook. Off with
              WEBKIT_ENDLESS_ANIMATIONS_IN_FULL=1
+0287         ours: when a page scrolls, 0024's moving leaves out what the page draws again anyway: a bar at the top or a button in
+             the corner stands still; it used to move along and jump back some milliseconds later, at each step
 
 Styles, tested
 --------------

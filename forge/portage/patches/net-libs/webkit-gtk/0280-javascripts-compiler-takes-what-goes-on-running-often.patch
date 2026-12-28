@@ -10,7 +10,7 @@ thresholds that other functions reached since its last one, times the size of it
 WEBKIT_COMPILER_TIMES times in a row and once more for each 16 bytes of its bytecode. A threshold that was reached in a loop counts as 16 of
 those that were reached by calls, because it saves ten times as much and more. It's counted in work and not in time, so it's the same on a
 slow Mac and on a fast one. Without the variables, or with 0 KB, nothing changes. The Browser sets the first to 4, with a threshold of 2,000
-steps, when it asks for the compiler (JSC_useBaselineJIT=true), which stays off otherwise. It doesn't set the second yet: then a function has
+steps, when it asks for the compiler (JSC_useBaselineJIT=true), which stays off otherwise. It sets the second to 4. Without it a function has
 to do so once for each 16 bytes of its bytecode, and at least once.
 
 Some thousands of thresholds on a page end with "not now". So this is decided before anything else in the slow paths. The way there used to
