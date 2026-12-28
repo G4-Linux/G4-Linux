@@ -11,6 +11,7 @@
 #
 #   scripts/tests/graphics-qemu-ati.sh [rage128p|rv100|both] [ISO]   in the forge VM
 #   G4_KERNEL=vmlinux ...   another kernel (a test build); G4_LOGLEVEL=7 for all its lines
+#   DRIVERS=FOLDER ...      X's drivers (*_drv.so) in FOLDER in place of the disc's: those of an update that isn't on a disc
 #   MONITOR=1920x1080 ...   as if a monitor of that size had told the firmware of itself (g4-fb-size reads that from the device
 #                           tree, which the emulator's firmware leaves out): X has to come up in it, and does or the test fails
 #
@@ -67,6 +68,7 @@ add = ('cp() { /busybox-whole cp "$@"; }; chmod() { /busybox-whole chmod "$@"; }
        'cp /g4-graphics /mnt/root/usr/libexec/g4linux/g4-graphics && chmod 755 /mnt/root/usr/libexec/g4linux/g4-graphics\n'
        'cp /g4-fb-size /mnt/root/usr/libexec/g4linux/g4-fb-size && chmod 755 /mnt/root/usr/libexec/g4linux/g4-fb-size\n'
        '[ ! -d /fbroot ] || cp -a /fbroot /mnt/root/fbroot\n'
+       '[ ! -d /drivers ] || { cp /drivers/*_drv.so /mnt/root/usr/lib/xorg/modules/drivers/ && echo "X drivers of an update laid in"; }\n'
        'cp /probe /mnt/root/probe\n'
        'exec switch_root /mnt/root /probe\n')
 open(sys.argv[2], "w").write(s.replace(line, add + line))
@@ -78,7 +80,8 @@ BB=${G4_BUSYBOX:-$HOME/work/buildroot-ppc/bin/busybox}; [ -s "$BB" ] || { echo "
 cp "$BB" "$T/busybox-whole"
 if [ -n "${MONITOR:-}" ]; then mkdir -p "$T/fbroot/proc/device-tree/pci@f0000000/ATY,Rage128Ps@10"
 	python3 -I "$ROOT/scripts/tests/fb-size.py" --edid "$MONITOR" > "$T/fbroot/proc/device-tree/pci@f0000000/ATY,Rage128Ps@10/EDID" || exit 2; fi
-(cd "$T" && { printf '%s\n' init g4-graphics g4-fb-size probe busybox-whole; [ ! -d fbroot ] || find fbroot; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > "$T/extra.xz")
+[ -z "${DRIVERS:-}" ] || { mkdir "$T/drivers" && cp "$DRIVERS"/*_drv.so "$T/drivers/" || exit 2; }
+(cd "$T" && { printf '%s\n' init g4-graphics g4-fb-size probe busybox-whole; [ ! -d fbroot ] || find fbroot; [ ! -d drivers ] || find drivers; } | cpio -o -H newc 2>/dev/null | xz --check=crc32 > "$T/extra.xz")
 cat "$WORK/live/initramfs.xz" "$T/extra.xz" > "$T/initrd.xz"
 
 fail=0
@@ -95,6 +98,7 @@ one() {   # MODEL
 	QEMU_PG=$!
 	local n=0
 	while ! grep -q "== X-UP" "$log" 2>/dev/null && [ $n -lt 300 ]; do sleep 6; n=$((n + 1)); done
+	[ -z "${DRIVERS:-}" ] || grep -q "X drivers of an update laid in" "$log" || { echo "FAIL $model: the drivers in $DRIVERS weren't laid in"; fail=1; }
 	tr -d '\r' < "$log" | sed -n '/^== the chip/,/^== X-UP/p'
 	cp "$log" "$ROOT/out/logs/graphics-qemu-$model-serial.log"
 	[ -z "${MONITOR:-}" ] || { grep -q "the frame buffer now: ${MONITOR/x/,}," "$log" && echo "ok   X is on the monitor's own size, $MONITOR"; } || { echo "FAIL $model: X isn't on $MONITOR"; fail=1; }
