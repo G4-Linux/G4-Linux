@@ -1,0 +1,65 @@
+G4 Linux: a Mac without 3D shows SDL's pictures directly, not through OpenGL
+
+A program that draws its picture itself asks SDL to put it into the window.
+SDL then looks for a renderer that calls itself accelerated, and finds
+OpenGL, since Mesa always has one: where no graphics chip does the work the
+processor draws it, and it still counts as accelerated.  So every picture
+went through a software OpenGL.  Doom on a Cube with a Rage 128 took seconds
+to answer a key.  Programs that ask SDL for a renderer got the same.
+
+A chip whose 3D can be used has a kernel driver of the DRM kind, and then
+there is a /dev/dri.  Without one SDL now hands X11 the picture as it is, and
+its own renderer draws for those that ask for one.  SDL_FRAMEBUFFER_ACCELERATION
+and SDL_RENDER_DRIVER still decide where they are set.
+
+Doom's demo3 on a 1 GHz PowerBook G4, 1024x768: 49.6 pictures a second with
+the 3D chip; without it 0.3 as it was, 32.5 as it is now (the same way, chosen
+by SDL_FRAMEBUFFER_ACCELERATION=0; this patch itself has been compiled only).
+
+--- a/src/render/SDL_render.c
++++ b/src/render/SDL_render.c
+@@ -27,6 +27,10 @@
+ #include "SDL_timer.h"
+ #include "SDL_sysrender.h"
+ #include "software/SDL_render_sw_c.h"
++
++#if defined(__LINUX__)
++#include <sys/stat.h>
++#endif
+ #include "../video/SDL_pixels_c.h"
+ 
+ #if defined(__ANDROID__)
+@@ -1019,6 +1023,20 @@
+             }
+         }
+ 
++#if defined(__LINUX__) && SDL_VIDEO_RENDER_SW
++        /* No graphics chip that the kernel drives: OpenGL is there and says it's accelerated, but the processor draws it. SDL's own way is many times quicker. */
++        if (rc == -1 && !hint && SDL_GetCurrentVideoDriver() && SDL_strcmp(SDL_GetCurrentVideoDriver(), "x11") == 0) {
++            struct stat sb;
++            if ((stat("/dev/dri", &sb) != 0) && (stat("/dev/nvidia0", &sb) != 0)) {
++                rc = SW_RenderDriver.CreateRenderer(renderer, window, flags);
++                if (rc != 0) {
++                    SDL_zerop(renderer);
++                    renderer->magic = &renderer_magic;
++                }
++            }
++        }
++#endif
++
+         if (rc == -1) {
+             for (index = 0; index < n; ++index) {
+                 const SDL_RenderDriver *driver = render_drivers[index];
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -2691,6 +2691,10 @@
+             if ((stat("/proc/sys/fs/binfmt_misc/WSLInterop", &sb) == 0) || (stat("/run/WSL", &sb) == 0)) { /* if either of these exist, we're on WSL. */
+                 attempt_texture_framebuffer = SDL_FALSE;
+             }
++            /* No graphics chip that the kernel drives: OpenGL is there, but the processor draws it, many times slower than handing X11 the picture. */
++            if ((stat("/dev/dri", &sb) != 0) && (stat("/dev/nvidia0", &sb) != 0)) {
++                attempt_texture_framebuffer = SDL_FALSE;
++            }
+         }
+ #endif
+ #if defined(__WIN32__) || defined(__WINGDK__) /* GDI BitBlt() is way faster than Direct3D dynamic textures right now. (!!! FIXME: is this still true?) */
