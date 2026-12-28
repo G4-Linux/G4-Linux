@@ -930,8 +930,9 @@ static const char css[] =
 	/* The note's paper is drawn by the window: everything on it is clear. */
 	".sticky, .sticky scrolledwindow, .sticky textview, .sticky textview text, .sticky overlay {"
 	"  background-color: transparent; background-image: none; }\n"
-	/* Paper is light whatever the desktop's look: its words are dark. */
-	".sticky textview text { color: #1d1d1f; }\n"
+	/* Paper is light whatever the desktop's look: its words are dark, and so is the bar where
+	 * the next one goes (the theme's is light in the dark look, and couldn't be seen here). */
+	".sticky textview text { color: #1d1d1f; caret-color: #1d1d1f; }\n"
 	".sticky textview text selection { background-color: alpha(@theme_selected_bg_color, .35); color: #1d1d1f; }\n"
 	".sticky scrollbar, .sticky scrollbar.vertical { background-color: transparent; border: none; }\n"
 	".sticky scrollbar slider { background-color: rgba(0,0,0,.22); min-width: 5px; border-width: 2px; }\n"
