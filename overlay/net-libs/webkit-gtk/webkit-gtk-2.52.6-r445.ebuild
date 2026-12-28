@@ -23,7 +23,11 @@
 # one before has compiled, films and a page's own sound that broke off or ended the page, and the Baseline JIT's rules for what it compiles
 # (it's still off unless JSC_useBaselineJIT=true asks for it). r442 is r441 with 0283 and 0284: typing into a forum's reply no longer lays out
 # every positioned box of the thread for each letter, and a page isn't searched for links to load ahead after each change. r443 is r442
-# with 0285: letters, clicks and drags reach a page that's behind with its work in the order in which they were done.
+# with 0285: letters, clicks and drags reach a page that's behind with its work in the order in which they were done. r444 is built as
+# a whole again, in one folder (r431 to r443 were put together from r430's pieces and new ones). So 0203 and 0213 are in it, which r443 lacks. The
+# Baseline JIT, still off, takes what goes on running often (0280) and waits for a page only when it's asked to (0244).
+# r445 is r444 with 0286: an animation without an end that's in view is drawn less often when its pictures take long, so it no longer keeps the processor busy.
+# And with 0287: a bar or button that stays where it is while a page scrolls no longer moves along and jumps back.
 # What each patch is: forge/portage/patches/net-libs/webkit-gtk/README.
 
 EAPI=8

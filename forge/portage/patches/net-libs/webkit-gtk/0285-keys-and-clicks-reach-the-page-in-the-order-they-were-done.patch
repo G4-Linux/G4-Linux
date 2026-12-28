@@ -186,7 +186,16 @@ No switch. Test: scripts/tests/browser-click-order.py. WebKitGTK 2.54.5 and WebK
  #if ENABLE(MAC_GESTURE_EVENTS)
 --- a/Source/WebKit/UIProcess/WebPageProxyInternals.h
 +++ b/Source/WebKit/UIProcess/WebPageProxyInternals.h
-@@ -445,6 +445,13 @@ public:
+@@ -31,6 +31,8 @@
+ #include "GeolocationPermissionRequestManagerProxy.h"
+ #include "HiddenPageThrottlingAutoIncreasesCounter.h"
+ #include "LayerTreeContext.h"
++#include "NativeWebKeyboardEvent.h"
++#include "NativeWebMouseEvent.h"
+ #include "PageLoadState.h"
+ #include "ProcessThrottler.h"
+ #include "ScrollingAccelerationCurve.h"
+@@ -445,6 +447,13 @@ public:
  
      EnhancedSecurityTracking enhancedSecurityTracker;
  

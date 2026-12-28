@@ -202,6 +202,7 @@ Tools: overlay/.shchk/jsperf (not published).
 0202         ours: whether a caret may stand at an offset is looked up without walking all lines of a long text field
              before it. WEBKIT_DISABLE_FAST_TEXT_OFFSETS=1 turns it off.
 0203         ours: 0047's ring also for pages wider than the window, with a scrollbar at the bottom.
+             In no library so far, up to and with r443: its piece wasn't compiled again. It comes with the next engine.
 0204         ours: 0046's choice of pieces is on, and a piece looks 8 pixels around itself for letters that hang out of their
              boxes. Needs cairo-1.18.4-r2, which draws a cut line of text as the whole one is drawn. With both, what a step
              of a scroll leaves in the window is what painting the whole view would give, also with 0054.
@@ -223,6 +224,7 @@ Tools: overlay/.shchk/jsperf (not published).
              They were missing, or came without it, depending on what else had to be painted.
 0213         ours: the disk cache gives up its reads only when the disk has answered none of them for 8 s, no longer when none
              had begun for 1.5 s: a hard disk at rest needs some seconds to turn, and a page's files were all fetched again.
+             Was in r437; missing from the library since r439, up to and with r443, for the same reason as 0203. It comes back with the next engine.
 0214         ours: an underline keeps the outlines of the letters above it. For the gaps where a letter reaches into the line, every
              letter's path was copied and walked over each time a link was painted. The gaps are the same. A step of 102 pixels
              through a long article on a PowerBook G4 (7447A, 1 GHz): 44.8 ms a picture, 47.9 with r437; the page's process 21.0
@@ -283,8 +285,8 @@ Tools: overlay/.shchk/jsperf (not published).
              pictures, 30 of them late, sends 20 requests before its load event, not 50. No switch, as WebKit has it.
 0243         ours: machine code can be written only while it's being made or changed; at rest it's readable and executable.
              G4_JIT_OFF=protect turns it off.
-0244         ours: with the Baseline JIT on (it's off unless asked for), functions are compiled only after the page's load event and first contents,
-             or after ten seconds. WEBKIT_COMPILER_WAITS_FOR_PAGE is that longest wait in seconds; 0 turns it off.
+0244         ours: with the Baseline JIT on (it's off unless asked for), WEBKIT_COMPILER_WAITS_FOR_PAGE=10 lets no function be compiled until the
+             page's load event and first contents, or for so many seconds. Without it compiling doesn't wait: 0280 chooses what's worth it.
 0245         ours: five weak places of the PowerPC JIT that were found by reading and that no page can reach today.
 0246         ours: boxes that stand at the beginning of a block take over a change of its ::first-line. (WebKit's own fault, not in our patches.)
 0247         ours: a picture in <picture> is asked for early with its <img>'s crossorigin, referrerpolicy and fetchpriority. Without them it
@@ -351,10 +353,11 @@ Tools: overlay/.shchk/jsperf (not published).
 0278         ours: a film that jumps, is paused or changes its speed can't stop its page for good any more. The thread with the new picture
              and the main thread waited for each other when the main thread's "stop waiting" came just before the wait began. The sink's
              own mark is looked at once more, under the lock of the wait. Needs nothing. No switch.
-0280         ours: JavaScript's compiler takes a function when it does a share of the interpreter's work that fits its size
-             (WEBKIT_COMPILER_SHARE_KB, set by the Browser when it asks for the compiler), not once it has done a certain amount
-             of work at any time: machine code that has to come from memory again each time is no quicker on a G4 than the
-             interpreter.
+0280         ours: JavaScript's compiler takes a function when it goes on running often, with a share of the interpreter's work that
+             fits its size, for so long that compiling it has paid (WEBKIT_COMPILER_SHARE_KB and WEBKIT_COMPILER_TIMES), not once it
+             has done a certain amount of work at any time: machine code that has to come from memory again each time is slower on a
+             G4 than the interpreter. The compiler is off unless it's asked for. When it is, the Browser sets the first of the two
+             and not yet the second; then the function's size alone says how often in a row. Up to r443 twice was enough.
 0281         ours: the store of kept scripts can be some GB: how much it holds is counted in a file, so it's looked through when it's
              full and not by every page; it takes a quarter of the free disk at most; and a script's use is marked before it's read
              (browser/kept.h goes by that after a crash).
@@ -372,6 +375,11 @@ Tools: overlay/.shchk/jsperf (not published).
              overtook the letters that waited, and they were written at the click's place; letters overtook a double click or the end of
              a drag. Only in the window's process (WebPageProxy). No switch. scripts/tests/browser-click-order.py. WebKitGTK 2.54.5 and
              WebKit's main branch (28 December 2026) still have the fault.
+0286         ours: an animation that repeats for ever and is in view has about a fifth of the time, at least ten pictures a
+             second, by what the last pictures took. A small button that pulses took 65 % of a PowerBook. Off with
+             WEBKIT_ENDLESS_ANIMATIONS_IN_FULL=1
+0287         ours: when a page scrolls, 0024's moving leaves out what the page draws again anyway: a bar at the top or a button in
+             the corner stands still; it used to move along and jump back some milliseconds later, at each step
 
 Styles, tested
 --------------

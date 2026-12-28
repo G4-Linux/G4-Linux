@@ -1,0 +1,160 @@
+Scrolling leaves alone what the page draws again anyway (G4 Linux).
+0024 moves the view's pixels on the X server when a page scrolls, and then only what the page sent is
+drawn: the new strip, and a bar or button that stays where it is. But all of the view was moved, at
+once, and the drawing came with GDK's next frame, 5 to 11 ms later. For that long a bar at the top
+and a button in the corner had moved along with the page, and then they jumped back, at each step.
+Now nothing is copied to where the page's own rectangles will be drawn: those places keep what they
+show until then, and the bar and the button stand still. If there were more than 32 pieces to copy
+around, all is moved as before.
+WEBKIT_DISABLE_SCROLL_BLIT=1 turns the moving off, as before.
+
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+@@ -137,7 +137,7 @@
+ // GTK 3 on X11 (G4 Linux): move the view's pixels on screen by the scroll offset (an X CopyArea,
+ // on the graphics card with EXA; see ScrollBlitX11.h), so a scroll step uploads only what the page
+ // sent (the new strip, a fixed or sticky element) instead of the whole view.
+-bool DrawingAreaProxyCoordinatedGraphics::scrollViewOnScreen(const IntRect& scrollRect, const IntSize& scrollOffset)
++bool DrawingAreaProxyCoordinatedGraphics::scrollViewOnScreen(const IntRect& scrollRect, const IntSize& scrollOffset, const Vector<IntRect>& updateRects)
+ {
+ #if PLATFORM(GTK) && !USE(GTK4)
+     static const bool disabled = !!getenv("WEBKIT_DISABLE_SCROLL_BLIT");
+@@ -149,13 +149,23 @@
+         return false;
+ #if PLATFORM(X11)
+     // Covered parts are fine without a compositor too: the X server reports what it couldn't copy.
+-    return scrollWidgetPixelsX11(widget, scrollRect.x(), scrollRect.y(), scrollRect.width(), scrollRect.height(), scrollOffset.width(), scrollOffset.height());
++    // What the page sent is drawn in a moment, by GDK's next frame: until then those places keep what
++    // they show, so that a fixed bar or button doesn't move along and jump back.
++    cairo_region_t* repainted = cairo_region_create();
++    for (const auto& rect : updateRects) {
++        cairo_rectangle_int_t rectangle = { rect.x(), rect.y(), rect.width(), rect.height() };
++        cairo_region_union_rectangle(repainted, &rectangle);
++    }
++    bool scrolled = scrollWidgetPixelsX11(widget, scrollRect.x(), scrollRect.y(), scrollRect.width(), scrollRect.height(), scrollOffset.width(), scrollOffset.height(), repainted);
++    cairo_region_destroy(repainted);
++    return scrolled;
+ #else
+     return false;
+ #endif
+ #else
+     UNUSED_PARAM(scrollRect);
+     UNUSED_PARAM(scrollOffset);
++    UNUSED_PARAM(updateRects);
+     return false;
+ #endif
+ }
+@@ -183,7 +193,7 @@
+     if (updateInfo.scrollRect.isEmpty()) {
+         for (const auto& rect : updateInfo.updateRects)
+             damageRegion.unite(rect);
+-    } else if (scrollViewOnScreen(updateInfo.scrollRect, updateInfo.scrollOffset)) {
++    } else if (scrollViewOnScreen(updateInfo.scrollRect, updateInfo.scrollOffset, updateInfo.updateRects)) {
+         // The pixels on screen have moved with the page; only what the page sent is new.
+         for (const auto& rect : updateInfo.updateRects)
+             damageRegion.unite(rect);
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.h
+@@ -100,7 +100,7 @@
+ #if !PLATFORM(WPE)
+     bool forceUpdateIfNeeded();
+     void incorporateUpdate(UpdateInfo&&);
+-    bool scrollViewOnScreen(const WebCore::IntRect& scrollRect, const WebCore::IntSize& scrollOffset);
++    bool scrollViewOnScreen(const WebCore::IntRect& scrollRect, const WebCore::IntSize& scrollOffset, const Vector<WebCore::IntRect>& updateRects);
+     void discardBackingStoreSoon();
+     void discardBackingStore();
+ #endif
+--- a/Source/WebKit/UIProcess/gtk/ScrollBlitX11.cpp
++++ b/Source/WebKit/UIProcess/gtk/ScrollBlitX11.cpp
+@@ -34,6 +34,8 @@
+ 
+ namespace WebKit {
+ 
++static constexpr int maxPieces = 32;
++
+ static bool isWindowOrAncestorOf(GdkWindow* candidate, GdkWindow* window)
+ {
+     for (GdkWindow* ancestor = window; ancestor; ancestor = gdk_window_get_parent(ancestor)) {
+@@ -70,7 +72,7 @@
+     return false;
+ }
+ 
+-bool scrollWidgetPixelsX11(GtkWidget* widget, int x, int y, int width, int height, int dx, int dy)
++bool scrollWidgetPixelsX11(GtkWidget* widget, int x, int y, int width, int height, int dx, int dy, const cairo_region_t* repainted)
+ {
+     GdkDisplay* display = gtk_widget_get_display(widget);
+     GdkWindow* window = gtk_widget_get_window(widget);
+@@ -78,6 +80,7 @@
+         return false;
+ 
+     // The area in its GdkWindow, then in the nearest window with an X window of its own.
++    int widgetX = x, widgetY = y;
+     if (!gtk_widget_get_has_window(widget)) {
+         GtkAllocation allocation;
+         gtk_widget_get_allocation(widget, &allocation);
+@@ -106,6 +109,28 @@
+     if (otherWindowOverlaps(native, 0, 0, window, area, native == window))
+         return false;
+ 
++    // Where pixels land: not where the caller draws next. (Many small pieces cost more than they save.)
++    cairo_region_t* landing = cairo_region_create_rectangle(&destination);
++    if (repainted) {
++        cairo_region_t* later = cairo_region_copy(repainted);
++        cairo_region_translate(later, nativeX - widgetX, nativeY - widgetY);
++        cairo_region_subtract(landing, later);
++        cairo_region_destroy(later);
++    }
++    XRectangle clip[maxPieces];
++    int pieces = cairo_region_num_rectangles(landing);
++    if (pieces > maxPieces) {
++        clip[0] = { static_cast<short>(destination.x), static_cast<short>(destination.y), static_cast<unsigned short>(destination.width), static_cast<unsigned short>(destination.height) };
++        pieces = 1;
++    } else {
++        for (int i = 0; i < pieces; ++i) {
++            cairo_rectangle_int_t piece;
++            cairo_region_get_rectangle(landing, i, &piece);
++            clip[i] = { static_cast<short>(piece.x), static_cast<short>(piece.y), static_cast<unsigned short>(piece.width), static_cast<unsigned short>(piece.height) };
++        }
++    }
++    cairo_region_destroy(landing);
++
+     // Redraws GDK hasn't done yet are of pixels that are about to move: they move along.
+     cairo_region_t* pending = gdk_window_get_update_area(window);
+ 
+@@ -113,9 +138,12 @@
+     ::Window xWindow = GDK_WINDOW_XID(native);
+     XGCValues values;
+     values.graphics_exposures = True;
+-    GC gc = XCreateGC(xDisplay, xWindow, GCGraphicsExposures, &values);
+-    XCopyArea(xDisplay, xWindow, xWindow, gc, destination.x - dx, destination.y - dy, destination.width, destination.height, destination.x, destination.y);
+-    XFreeGC(xDisplay, gc);
++    if (pieces) {
++        GC gc = XCreateGC(xDisplay, xWindow, GCGraphicsExposures, &values);
++        XSetClipRectangles(xDisplay, gc, 0, 0, clip, pieces, YXBanded);
++        XCopyArea(xDisplay, xWindow, xWindow, gc, destination.x - dx, destination.y - dy, destination.width, destination.height, destination.x, destination.y);
++        XFreeGC(xDisplay, gc);
++    }
+ 
+     if (pending) {
+         cairo_rectangle_int_t inWindow = { x, y, width, height };
+--- a/Source/WebKit/UIProcess/gtk/ScrollBlitX11.h
++++ b/Source/WebKit/UIProcess/gtk/ScrollBlitX11.h
+@@ -27,6 +27,7 @@
+ #if PLATFORM(GTK) && !USE(GTK4) && PLATFORM(X11)
+ 
+ typedef struct _GtkWidget GtkWidget;
++typedef struct _cairo_region cairo_region_t;
+ 
+ namespace WebKit {
+ 
+@@ -38,7 +39,9 @@
+ // GDK turns into redraws. Returns false, having done nothing, when it can't help: not X11, an
+ // offscreen or scaled window, nothing left in view, or another window drawn over the area.
+ // x, y, width, height: the area in widget coordinates; dx, dy: how far its pixels move.
+-bool scrollWidgetPixelsX11(GtkWidget*, int x, int y, int width, int height, int dx, int dy);
++// repainted: what the caller redraws next in any case (widget coordinates). Nothing is copied there:
++// a bar that stays at the top would move along and jump back when it's redrawn some milliseconds later.
++bool scrollWidgetPixelsX11(GtkWidget*, int x, int y, int width, int height, int dx, int dy, const cairo_region_t* repainted);
+ 
+ } // namespace WebKit
+ 

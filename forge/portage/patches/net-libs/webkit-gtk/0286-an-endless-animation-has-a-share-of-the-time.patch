@@ -1,0 +1,140 @@
+An animation that repeats for ever and can be seen has a share of the time, not all of it (G4 Linux).
+0052 lets such an animation wait while nothing of it can be seen. One that is in view asked for sixty
+pictures a second as before; and however small the place is that has to be painted, each picture walks
+through the layers of the whole page. A forum's round button of 30 by 30 pixels in the corner, which
+swells by three pixels and shrinks again, kept 60 to 65 % of a PowerBook G4's processor busy for as
+long as the page was open, and its fan loud; without the button in view it was 0 %.
+Now what repeats for ever gets a rate by what the last eight pictures took: about a fifth of the time,
+at most the full rate and at least ten pictures a second. It uses what WebKit has for animations with
+a rate of their own (WebAnimation::frameRate()), so its clock, its events and what a script is told of
+its time are as before, and only the styles are worked out less often; the standards leave that to the
+browser. Where pictures are cheap nothing changes, and neither does what ends by itself, a transition,
+or what a script moves.
+WEBKIT_ENDLESS_ANIMATIONS_IN_FULL=1 turns it off.
+
+--- a/Source/WebCore/animation/AnimationTimelinesController.cpp
++++ b/Source/WebCore/animation/AnimationTimelinesController.cpp
+@@ -179,7 +179,7 @@
+             // be disregarded during this update. If it does not specify an explicit frame rate,
+             // this means this animation uses the default frame rate at which we typically schedule
+             // updates not accounting for the frame rate of animations.
+-            auto animationFrameRate = animation->frameRate();
++            auto animationFrameRate = frameRateOf(animation);
+             if (!animationFrameRate)
+                 animationFrameRate = defaultTimelineFrameRate;
+ 
+@@ -376,6 +376,64 @@
+     return box && box->hasNonVisibleOverflow() && box->style().overflowX() != Overflow::Visible && box->style().overflowY() != Overflow::Visible;
+ }
+ 
++// G4 Linux: effects that never end and can be seen.
++//
++// A small button in the corner that swells by three pixels, for ever, asked for sixty pictures a second; and however small the place is that's
++// painted, each of them walks through the layers of the whole page. That took more than half of a G4 for as long as the page was open.
++//
++// So what repeats for ever gets a rate of its own, by what the last pictures took: a fifth of the time, but at least ten a second. Where
++// pictures are cheap nothing changes. All that ends by itself, and what a script moves, goes on as before.
++// WEBKIT_ENDLESS_ANIMATIONS_IN_FULL=1 turns this off.
++static std::optional<FramesPerSecond> s_rateOfEndlessAnimations;
++
++void AnimationTimelinesController::pictureTook(Seconds duration)
++{
++    static const bool isOff = [] {
++        auto* value = getenv("WEBKIT_ENDLESS_ANIMATIONS_IN_FULL");
++        return value && !strcmp(value, "1");
++    }();
++    if (isOff)
++        return;
++
++    static constexpr size_t numberOfPictures = 8;
++    static std::array<Seconds, numberOfPictures> durations;
++    static size_t next;
++    durations[next++] = duration;
++    if (next < numberOfPictures)
++        return;
++    next = 0;
++
++    auto sorted = durations;
++    std::ranges::sort(sorted);
++    auto usual = sorted[numberOfPictures / 2];
++
++    static constexpr auto share = 200_ms;
++    static constexpr std::array<FramesPerSecond, 6> rates { 60, 30, 20, 15, 12, 10 };
++    auto rate = rates.back();
++    for (auto candidate : rates) {
++        // To go faster again there has to be some room, or it would change to and fro.
++        bool isFaster = s_rateOfEndlessAnimations && candidate > *s_rateOfEndlessAnimations;
++        if (usual * candidate <= (isFaster ? share * 0.75 : share)) {
++            rate = candidate;
++            break;
++        }
++    }
++    if (rate == rates.front())
++        s_rateOfEndlessAnimations = std::nullopt;
++    else
++        s_rateOfEndlessAnimations = rate;
++}
++
++std::optional<FramesPerSecond> AnimationTimelinesController::frameRateOf(const WebAnimation& animation) const
++{
++    if (auto frameRate = animation.frameRate())
++        return frameRate;
++    if (!s_rateOfEndlessAnimations)
++        return std::nullopt;
++    RefPtr effect = dynamicDowncast<KeyframeEffect>(animation.effect());
++    return effect && repeatsForEver(*effect) ? s_rateOfEndlessAnimations : std::nullopt;
++}
++
+ // The nearest box that cuts off whatever is outside of it, wherever the renderer is moved to.
+ static RenderElement* clippingBoxAround(const RenderElement& renderer)
+ {
+--- a/Source/WebCore/animation/AnimationTimelinesController.h
++++ b/Source/WebCore/animation/AnimationTimelinesController.h
+@@ -74,6 +74,10 @@
+     // For a script that asks about this element: what waits on it, or around it, is brought up to date first.
+     void applyEffectsWaitingToBeSeen(const Element&);
+ 
++    // G4 Linux: how often an animation is applied. All that repeat for ever have a share of the time together, by what the last pictures took.
++    std::optional<FramesPerSecond> frameRateOf(const WebAnimation&) const;
++    WEBCORE_EXPORT static void pictureTook(Seconds);
++
+     std::optional<Seconds> currentTime(UseCachedCurrentTime = UseCachedCurrentTime::Yes);
+     std::optional<FramesPerSecond> maximumAnimationFrameRate() const { return m_frameRateAligner.maximumFrameRate(); }
+     std::optional<Seconds> timeUntilNextTickForAnimationsWithFrameRate(FramesPerSecond) const;
+--- a/Source/WebCore/animation/DocumentTimeline.cpp
++++ b/Source/WebCore/animation/DocumentTimeline.cpp
+@@ -381,7 +381,8 @@
+         // model and the playback rate.
+         auto animationTimeToNextRequiredTick = animation->timeToNextTick();
+ 
+-        if (auto animationFrameRate = animation->frameRate()) {
++        CheckedPtr controller = this->controller();
++        if (auto animationFrameRate = controller ? controller->frameRateOf(animation) : animation->frameRate()) {
+             // Now let's get the time until any animation with this animation's frame rate would tick.
+             // If that time is longer than what we previously computed without accounting for the frame
+             // rate, we use this time instead since our animation wouldn't tick anyway since the
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -37,6 +37,7 @@
+ #include "WebPageInlines.h"
+ #include "WebPreferencesKeys.h"
+ #include "WebProcess.h"
++#include <WebCore/AnimationTimelinesController.h>
+ #include <WebCore/GraphicsContext.h>
+ #include <WebCore/LocalFrameInlines.h>
+ #include <WebCore/LocalFrameView.h>
+@@ -803,11 +804,14 @@
+ #endif
+ 
+     UpdateInfo updateInfo;
++    auto begin = MonotonicTime::now();
+     display(updateInfo);
+ 
+     if (updateInfo.updateRectBounds.isEmpty())
+         return;
+ 
++    AnimationTimelinesController::pictureTook(MonotonicTime::now() - begin);
++
+     if (m_layerTreeHost) {
+         // The call to update caused layout which turned on accelerated compositing.
+         // Don't send an Update message in this case.

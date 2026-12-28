@@ -1,0 +1,136 @@
+JavaScript's compiler takes what goes on running often (G4 Linux).
+
+WebKit compiles a function once it has done a certain amount of work, however long that took. On a G4 that makes ordinary pages slower.
+Machine code is some 18 times the size of its bytecode, and what comes back only now and then has left the second cache (512 KB) meanwhile:
+its lines come from memory again, and the interpreter, which is always in the cache, is quicker. Compiling itself costs two to four million
+cycles for even the smallest function, since the compiler has to come from memory too.
+
+With WEBKIT_COMPILER_SHARE_KB=N a function that reaches its threshold isn't compiled yet, only when it goes on doing so: each time, the
+thresholds that other functions reached since its last one, times the size of its bytecode, are at most N KB, and that
+WEBKIT_COMPILER_TIMES times in a row and once more for each 16 bytes of its bytecode. A threshold that was reached in a loop counts as 16 of
+those that were reached by calls, because it saves ten times as much and more. It's counted in work and not in time, so it's the same on a
+slow Mac and on a fast one. Without the variables, or with 0 KB, nothing changes. The Browser sets the first to 4, with a threshold of 2,000
+steps, when it asks for the compiler (JSC_useBaselineJIT=true), which stays off otherwise. It sets the second to 4. Without it a function has
+to do so once for each 16 bytes of its bytecode, and at least once.
+
+Some thousands of thresholds on a page end with "not now". So this is decided before anything else in the slow paths. The way there used to
+bring counts up to date that only WebKit's larger compiler reads, and asked how full the memory for machine code is, each time out of memory.
+
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -390,6 +390,79 @@
+         return true;
+     s_compilerWaitsUntil.compare_exchange_strong(until, 0, std::memory_order_relaxed);
+     return false;
++}
++#endif
++
++#if CPU(PPC)
++// Machine code pays on a G4 only where it runs again and again in a short time. It's some 18 times the size of its bytecode, and what comes back only now and then has left the second cache
++// (512 KB) meanwhile: its lines come from memory again, some 190 cycles each, and the interpreter, which is always there, is quicker then. Compiling costs two to four million cycles for even the
++// smallest function, since the compiler itself has to come from memory. So a function isn't compiled when it reaches its threshold, but when it goes on doing so: each time, the thresholds that
++// other functions reached since its last one, times the size of its bytecode, are at most so many KB (WEBKIT_COMPILER_SHARE_KB; 0: it's compiled at the first time), and that so often in a row
++// that it has been worth it: WEBKIT_COMPILER_TIMES times, and once more for each 16 bytes of its bytecode. One time without it, and it begins anew. A threshold that was reached in a loop counts
++// as 16: a turn of a loop is one step, a call is 15, but what a threshold's worth of loops saves in machine code is some half a million cycles, and of calls 40,000. It's counted in work and not
++// in time, so it's the same on a slow Mac and on a fast one. Compiled functions reach no threshold any more: it's all about what's left to the interpreter. (G4 Linux)
++enum class ReachedBy : uint8_t { Call, Loop };
++
++static uint32_t compilerSetting(const char* name, int largest)
++{
++    const char* value = getenv(name);
++    return value ? static_cast<uint32_t>(std::clamp(atoi(value), 0, largest)) : 0u;
++}
++
++static ALWAYS_INLINE bool runsOftenEnough(const UnlinkedCodeBlock* block, unsigned size, ReachedBy by, uint32_t share, uint32_t least)
++{
++    // Who reached the threshold when, and how often in a row it was soon enough. Two that share a place, or a new one where an old one lay, only wait for longer.
++    struct Mark {
++        std::atomic<uint32_t> block;
++        std::atomic<uint32_t> number;
++        std::atomic<uint32_t> times;
++    };
++    static std::array<Mark, 512> marks;
++    static thread_local uint32_t number;
++    uint32_t address = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(block));
++    ++number;
++    Mark& mark = marks[(address >> 4 ^ address >> 13) % marks.size()];
++    uint32_t others = number - mark.number.exchange(number, std::memory_order_relaxed) - 1;
++    if (mark.block.exchange(address, std::memory_order_relaxed) != address || static_cast<uint64_t>(others) * std::max(size, 64u) > share) {
++        mark.times.store(0, std::memory_order_relaxed);
++        return false;
++    }
++    uint32_t times = mark.times.load(std::memory_order_relaxed) + (by == ReachedBy::Loop ? 16 : 1);
++    mark.times.store(times, std::memory_order_relaxed);
++    return times >= least + size / 16;
++}
++
++// Most thresholds end here, and nothing is compiled: some thousands on a page. So what decides comes before everything else the slow paths do, and is as short as it can be: all of that has to
++// come from memory each time as well.
++static NEVER_INLINE bool staysInTheInterpreter(CodeBlock* codeBlock, ReachedBy by)
++{
++    struct Settings {
++        uint32_t share; // (bytes; 0: everything is compiled at its first threshold)
++        uint32_t least;
++        int32_t threshold;
++    };
++    static const Settings settings = [] {
++        uint32_t share = compilerSetting("WEBKIT_COMPILER_SHARE_KB", 1024 * 1024) * 1024u;
++        if (!Options::useBaselineJIT() || Options::thresholdForJITAfterWarmUp() < 100 || Options::returnEarlyFromInfiniteLoopsForFuzzing())
++            share = 0;
++        return Settings { share, compilerSetting("WEBKIT_COMPILER_TIMES", 1024 * 1024), Options::thresholdForJITAfterWarmUp() };
++    }();
++    if (!settings.share)
++        return false;
++    auto* unlinkedCodeBlock = codeBlock->unlinkedCodeBlock();
++    if (codeBlock->jitType() == JITType::BaselineJIT || unlinkedCodeBlock->m_unlinkedBaselineCode)
++        return false;
++    auto& counter = unlinkedCodeBlock->llintExecuteCounter();
++    int32_t missing = settings.threshold - static_cast<int32_t>(counter.m_totalCount) - counter.m_counter;
++    if (missing <= 0) {
++        if (!compilerWaitsForAPage() && runsOftenEnough(unlinkedCodeBlock, codeBlock->instructionsSize(), by, settings.share, settings.least))
++            return false;
++        missing = settings.threshold;
++    }
++    counter.m_activeThreshold = settings.threshold;
++    counter.m_totalCount = settings.threshold;
++    counter.m_counter = -missing;
++    return true;
+ }
+ #endif
+ 
+@@ -531,6 +604,11 @@
+ 
+ static UGPRPair entryOSR(CodeBlock* codeBlock, const char *name, EntryKind kind)
+ {
++#if CPU(PPC)
++    if (staysInTheInterpreter(codeBlock, ReachedBy::Call))
++        LLINT_RETURN_TWO(nullptr, nullptr);
++#endif
++
+     dataLogLnIf(Options::verboseOSR(),
+         *codeBlock, ": Entered ", name, " with executeCounter = ",
+         codeBlock->llintExecuteCounter());
+@@ -590,6 +668,11 @@
+ 
+ LLINT_SLOW_PATH_DECL(loop_osr)
+ {
++#if ENABLE(JIT) && CPU(PPC)
++    if (staysInTheInterpreter(callFrame->codeBlock(), ReachedBy::Loop))
++        LLINT_RETURN_TWO(nullptr, nullptr);
++#endif
++
+     LLINT_BEGIN_NO_SET_PC();
+     UNUSED_PARAM(throwScope);
+     UNUSED_PARAM(globalObject);
+@@ -636,6 +719,11 @@
+ 
+ LLINT_SLOW_PATH_DECL(replace)
+ {
++#if ENABLE(JIT) && CPU(PPC)
++    if (staysInTheInterpreter(callFrame->codeBlock(), ReachedBy::Call))
++        LLINT_END_IMPL();
++#endif
++
+     LLINT_BEGIN_NO_SET_PC();
+     UNUSED_PARAM(throwScope);
+     UNUSED_PARAM(globalObject);
