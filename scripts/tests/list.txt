@@ -438,6 +438,7 @@ search-at-once.sh              test   900  apps
 stickies-notes.sh              test   300  apps/stickies
 still-in-use.sh                test   1800 apps
 terminal-colours.sh            quick  60   apps/terminal
+text-lists.sh                  test   300  apps/text
 text-saving.sh                 test   300  apps/text
 today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
 today-checks.sh                test   600  apps/today

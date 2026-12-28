@@ -29,7 +29,8 @@
 #define BASE_SIZE 12.0          /* the document's own size, points */
 #define MARGIN_PX 10            /* the view's own margin either side (window.c's) */
 #define TAB_PT 36               /* the tab stops: every half inch */
-#define LIST_PT 36              /* a list's indent; its marker hangs half of it out */
+#define LIST_PT 36              /* a list's indent, and each level's under it; its marker hangs half of it out */
+#define LEVELS 8
 #define RULER_H 28
 #define MOST_PT 1584            /* the largest size and indents a file may ask for: 22 inches, as Word's page */
 #define DEEPEST 10000           /* groups inside groups, in a file: past these, the braces are only counted */
@@ -573,7 +574,126 @@ static void set_list(Rich *r, int kind)
 		gtk_widget_queue_draw(r->ruler);
 }
 
-/* Return in a list: the next item, or on an empty one, the end of the list. */
+/* A paragraph's place in lists, by its indent: 1 the outermost. */
+static int level_of(const ParaFmt *p)
+{
+	return CLAMP((int)lround(p->left / LIST_PT), 1, LEVELS);
+}
+
+/* The number an item of this level at line l takes: after the last one of its level, unless the
+ * list was left since. */
+static int next_number(Rich *r, int l, int level)
+{
+	while (--l >= 0) {
+		GtkTextIter a;
+		gtk_text_buffer_get_iter_at_line(r->buf, &a, l);
+		int num, kind = list_at(&a, NULL, &num);
+		ParaFmt p;
+		fmt_at(&a, NULL, &p);
+		if (!kind || level_of(&p) < level)
+			return 1;
+		if (level_of(&p) == level)
+			return kind == 3 ? num + 1 : 1;
+	}
+	return 1;
+}
+
+/* The item at line l, its marker len long, takes the number n. (The new one is put in behind the
+ * old, so that a cursor at the item's start stays after both.) */
+static void set_number(Rich *r, int l, int len, int n)
+{
+	GtkTextIter a, z;
+	char m[16];
+	marker(3, n, m, sizeof m);
+	gtk_text_buffer_get_iter_at_line_offset(r->buf, &a, l, len);
+	gtk_text_buffer_insert(r->buf, &a, m, -1);
+	gtk_text_buffer_get_iter_at_line(r->buf, &a, l);
+	gtk_text_buffer_get_iter_at_line_offset(r->buf, &z, l, len);
+	gtk_text_buffer_delete(r->buf, &a, &z);
+}
+
+/* From line l to the list's end: the numbers follow each other again. */
+static void number_on(Rich *r, int l)
+{
+	for (int lines = gtk_text_buffer_get_line_count(r->buf); l < lines; l++) {
+		GtkTextIter a;
+		gtk_text_buffer_get_iter_at_line(r->buf, &a, l);
+		int len, num, kind = list_at(&a, &len, &num);
+		if (!kind)
+			return;
+		ParaFmt p;
+		fmt_at(&a, NULL, &p);
+		int n = kind == 3 ? next_number(r, l, level_of(&p)) : 0;
+		if (kind == 3 && n != num)
+			set_number(r, l, len, n);
+	}
+}
+
+/* The chosen items one level in (by 1) or out (-1). FALSE if there are none, or none can. */
+static gboolean list_level(Rich *r, int by)
+{
+	GtkTextIter s, e;
+	if (gtk_text_buffer_get_selection_bounds(r->buf, &s, &e)) {
+		if (gtk_text_iter_starts_line(&e))
+			gtk_text_iter_backward_char(&e);
+	} else {
+		cursor(r, &s);
+		e = s;
+	}
+	int l0 = gtk_text_iter_get_line(&s), l1 = gtk_text_iter_get_line(&e);
+	gboolean any = FALSE, done = FALSE;
+	gtk_text_buffer_begin_user_action(r->buf);
+	for (int l = l0; l <= l1; l++) {
+		GtkTextIter a, z;
+		gtk_text_buffer_get_iter_at_line(r->buf, &a, l);
+		int len, kind = list_at(&a, &len, NULL);
+		if (!kind)
+			continue;
+		any = TRUE;
+		ParaFmt p;
+		fmt_at(&a, NULL, &p);
+		int was = level_of(&p), level = CLAMP(was + by, 1, LEVELS);
+		if (level == was)
+			continue;
+		done = TRUE;
+		p.left = LIST_PT * level;
+		p.first = -LIST_PT / 2;
+		z = a;
+		para_bounds(&a, &z);
+		apply_para(r, &a, &z, &p);
+		if (kind == 3)
+			set_number(r, l, len, next_number(r, l, level));
+	}
+	if (done)
+		number_on(r, l1 + 1);
+	gtk_text_buffer_end_user_action(r->buf);
+	if (done) {
+		notify(r);
+		bar_update(r);
+		if (r->ruler)
+			gtk_widget_queue_draw(r->ruler);
+	}
+	return any;
+}
+
+/* Tab at the start of an item (or with several lines chosen): a level in. Anywhere else in it
+ * it's a tab. Shift-Tab: a level out, from anywhere in it. */
+static gboolean list_tab(Rich *r, gboolean out)
+{
+	GtkTextIter s, e;
+	gboolean chosen = gtk_text_buffer_get_selection_bounds(r->buf, &s, &e);
+	if (out)
+		return list_level(r, -1);
+	if (chosen)
+		return gtk_text_iter_get_line(&s) != gtk_text_iter_get_line(&e) && list_level(r, 1);
+	cursor(r, &s);
+	GtkTextIter line = s;
+	gtk_text_iter_set_line_offset(&line, 0);
+	int len;
+	return list_at(&line, &len, NULL) && gtk_text_iter_get_line_offset(&s) <= len && list_level(r, 1);
+}
+
+/* Return in a list: the next item, or on an empty one, a level out, and at last the end of the list. */
 static gboolean list_return(Rich *r)
 {
 	GtkTextIter at, line;
@@ -589,7 +709,12 @@ static gboolean list_return(Rich *r)
 	if (!gtk_text_iter_ends_line(&end))
 		gtk_text_iter_forward_to_line_end(&end);
 	if (gtk_text_iter_get_line_offset(&end) == len) {
-		set_list(r, 0);
+		ParaFmt p;
+		fmt_at(&line, NULL, &p);
+		if (level_of(&p) > 1)
+			list_level(r, -1);
+		else
+			set_list(r, 0);
 		return TRUE;
 	}
 	char m[24];
@@ -597,6 +722,10 @@ static gboolean list_return(Rich *r)
 	marker(kind, num + 1, m + 1, sizeof m - 1);
 	gtk_text_buffer_begin_user_action(r->buf);
 	gtk_text_buffer_insert_interactive_at_cursor(r->buf, m, -1, TRUE);
+	if (kind == 3) {
+		cursor(r, &at);
+		number_on(r, gtk_text_iter_get_line(&at) + 1);
+	}
 	gtk_text_buffer_end_user_action(r->buf);
 	gtk_text_view_scroll_mark_onscreen(r->view, gtk_text_buffer_get_insert(r->buf));
 	return TRUE;
@@ -752,6 +881,9 @@ gboolean rich_key(Rich *r, GdkEventKey *e)
 	if ((e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter) &&
 	    !(e->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK)))
 		return list_return(r);
+	if ((e->keyval == GDK_KEY_Tab || e->keyval == GDK_KEY_ISO_Left_Tab) &&
+	    !(e->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK)))
+		return list_tab(r, e->keyval == GDK_KEY_ISO_Left_Tab || (e->state & GDK_SHIFT_MASK));
 	return FALSE;
 }
 
@@ -1932,7 +2064,7 @@ gboolean rich_is_rtf(const char *path, const char *head, gsize len)
 static void font_free(gpointer f) { g_free(f); }
 
 /* A Mac's (and Word's) lists: "\t•\t" at the start, hung by the paragraph's indents: ours
- * are "•\t", hung by LIST_PT. (After the formatting is on: the words keep theirs.) */
+ * are "•\t", hung by LIST_PT for each level. (After the formatting is on: the words keep theirs.) */
 static void tidy_lists(Rich *r)
 {
 	int lines = gtk_text_buffer_get_line_count(r->buf);
@@ -1953,7 +2085,7 @@ static void tidy_lists(Rich *r)
 		gtk_text_buffer_get_iter_at_line(r->buf, &a, l);
 		z = a;
 		para_bounds(&a, &z);
-		p.left = LIST_PT;
+		p.left = LIST_PT * level_of(&p);
 		p.first = -LIST_PT / 2;
 		if (!gtk_text_iter_equal(&a, &z))
 			apply_para(r, &a, &z, &p);
