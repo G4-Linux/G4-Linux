@@ -1,0 +1,45 @@
+G4 Linux: nouveau: commands aren't thrown away because the graphics memory is full just then.
+
+A command list needs its buffers in the graphics memory all at once. While another program's
+commands hold most of it, or when what's free lies in pieces, there's no room for a moment, and
+nouveau turned the whole list down: "fail ttm_validate", "validate: -12". The X server's list is
+then gone, and what it would have drawn is missing or stays as it was.
+
+Now it's tried again, up to three times: at once, as this list holds nothing any more, and then
+with everything moved out of the graphics memory that can leave it. Only then is it turned down.
+
+Seen on a PowerBook6,2 (GeForce FX Go5200, 32 MB) while a program used 28 MB of textures and more:
+X's lists were turned down nine times in 24 minutes. With this, 24 tries again in two such runs,
+and none turned down.
+--- a/drivers/gpu/drm/nouveau/nouveau_gem.c
++++ b/drivers/gpu/drm/nouveau/nouveau_gem.c
+@@ -793,6 +793,7 @@
+ 	struct nouveau_fence *fence = NULL;
+ 	int i, j, ret = 0;
+ 	bool do_reloc = false, sync = false;
++	int tries = 0;
+ 
+ 	if (unlikely(!abi16))
+ 		return -ENOMEM;
+@@ -860,6 +861,21 @@
+ revalidate:
+ 	ret = nouveau_gem_pushbuf_validate(chan, file_priv, bo,
+ 					   req->nr_buffers, &op, &do_reloc);
++	/*
++	 * No room in VRAM just now: another program's commands held all of it, or what
++	 * was free lay in pieces. Commands turned down here are gone, with the state that
++	 * the next ones count on, so it's tried again: at once, as nothing is held any
++	 * more, and then with VRAM emptied of all that can leave it. What was placed
++	 * before the room ran out has its new address noted already, and wouldn't be
++	 * seen to have moved: its relocations are due all the same.
++	 */
++	if (ret == -ENOMEM && tries++ < 3) {
++		do_reloc = true;
++		if (tries > 1)
++			ttm_resource_manager_evict_all(&drm->ttm.bdev,
++				ttm_manager_type(&drm->ttm.bdev, TTM_PL_VRAM));
++		goto revalidate;
++	}
+ 	if (ret) {
+ 		if (ret != -ERESTARTSYS)
+ 			NV_PRINTK(err, cli, "validate: %d\n", ret);
