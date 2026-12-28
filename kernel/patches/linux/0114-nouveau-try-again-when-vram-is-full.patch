@@ -5,15 +5,37 @@ commands hold most of it, or when what's free lies in pieces, there's no room fo
 nouveau turned the whole list down: "fail ttm_validate", "validate: -12". The X server's list is
 then gone, and what it would have drawn is missing or stays as it was.
 
-Now it's tried again, up to three times: at once, as this list holds nothing any more, and then
-with everything moved out of the graphics memory that can leave it. Only then is it turned down.
+Now it's tried again, up to five times: at once, as this list holds nothing any more, and then
+with what can leave the graphics memory moved out of it, for a quarter of a second at most each
+time. Only then is it turned down.
 
 Seen on a PowerBook6,2 (GeForce FX Go5200, 32 MB) while a program used 28 MB of textures and more:
-X's lists were turned down nine times in 24 minutes. With this, 24 tries again in two such runs,
-and none turned down.
+X's lists were turned down nine times in 23 minutes.
 --- a/drivers/gpu/drm/nouveau/nouveau_gem.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_gem.c
-@@ -793,6 +793,7 @@
+@@ -776,6 +776,21 @@
+ 	return ret;
+ }
+ 
++/*
++ * Move what can leave VRAM out of it, for a quarter of a second at most: another program
++ * may be filling it again all the while, and "until it's empty" would then have no end.
++ */
++static void
++nouveau_gem_make_room(struct nouveau_drm *drm)
++{
++	struct ttm_resource_manager *man = ttm_manager_type(&drm->ttm.bdev, TTM_PL_VRAM);
++	struct ttm_operation_ctx ctx = { .interruptible = true };
++	unsigned long end = jiffies + HZ / 4;
++
++	while (!ttm_bo_evict_first(&drm->ttm.bdev, man, &ctx) && time_before(jiffies, end))
++		cond_resched();
++}
++
+ int
+ nouveau_gem_ioctl_pushbuf(struct drm_device *dev, void *data,
+ 			  struct drm_file *file_priv)
+@@ -793,6 +808,7 @@
  	struct nouveau_fence *fence = NULL;
  	int i, j, ret = 0;
  	bool do_reloc = false, sync = false;
@@ -21,7 +43,7 @@ and none turned down.
  
  	if (unlikely(!abi16))
  		return -ENOMEM;
-@@ -860,6 +861,21 @@
+@@ -860,6 +876,20 @@
  revalidate:
  	ret = nouveau_gem_pushbuf_validate(chan, file_priv, bo,
  					   req->nr_buffers, &op, &do_reloc);
@@ -29,15 +51,14 @@ and none turned down.
 +	 * No room in VRAM just now: another program's commands held all of it, or what
 +	 * was free lay in pieces. Commands turned down here are gone, with the state that
 +	 * the next ones count on, so it's tried again: at once, as nothing is held any
-+	 * more, and then with VRAM emptied of all that can leave it. What was placed
-+	 * before the room ran out has its new address noted already, and wouldn't be
-+	 * seen to have moved: its relocations are due all the same.
++	 * more, and then with room made in VRAM. What was placed before the room ran out
++	 * has its new address noted already, and wouldn't be seen to have moved: its
++	 * relocations are due all the same.
 +	 */
-+	if (ret == -ENOMEM && tries++ < 3) {
++	if (ret == -ENOMEM && tries++ < 5) {
 +		do_reloc = true;
 +		if (tries > 1)
-+			ttm_resource_manager_evict_all(&drm->ttm.bdev,
-+				ttm_manager_type(&drm->ttm.bdev, TTM_PL_VRAM));
++			nouveau_gem_make_room(drm);
 +		goto revalidate;
 +	}
  	if (ret) {
