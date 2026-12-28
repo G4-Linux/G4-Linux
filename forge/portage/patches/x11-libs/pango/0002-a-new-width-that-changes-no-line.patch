@@ -1,0 +1,109 @@
+G4 Linux: a new width that changes no line leaves the lines as they are (Pango 1.58.2)
+
+A program measures a text without a width first and then gives the layout the width that came out.
+All of it was broken into lines and shaped again for that, to the same lines. Now they stay if none
+of them was wrapped or cut and each fits into the new width. Wherever that isn't certain (more than
+one run in a line that may wrap, letter spacing, justified or indented text, a height that's set, a
+line that somebody else holds), the lines are made again as before.
+
+--- a/pango/pango-layout.c
++++ b/pango/pango-layout.c
+@@ -352,6 +352,74 @@
+   return layout->context;
+ }
+ 
++/* Whether breaking the text into lines at @width would give the lines that
++ * the layout has already: none of them was wrapped or ellipsized, and each
++ * fits into the new width, too. Programs measure a text without a width first
++ * and then give it the width that they got, so this is the usual case.
++ *
++ * It says no wherever that isn't certain; then the lines are made again.
++ */
++static gboolean
++lines_are_the_same_at (PangoLayout *layout,
++                       int          width)
++{
++  gboolean never_wraps;
++  GSList *l, *r, *a;
++
++  if (!layout->lines || layout->is_wrapped || layout->is_ellipsized ||
++      layout->justify || layout->indent != 0 || layout->height >= 0)
++    return FALSE;
++
++  /* A line that may be cut goes on after a line separator; without a width
++   * it ends there.
++   */
++  if (layout->ellipsize != PANGO_ELLIPSIZE_NONE && (width < 0) != (layout->width < 0) &&
++      strstr (layout->text, "\342\200\250"))
++    return FALSE;
++
++  /* The first line of a paragraph is the one that's ellipsized: it's filled
++   * as if there was no width, and only cut if it's too long then.
++   */
++  never_wraps = layout->ellipsize != PANGO_ELLIPSIZE_NONE &&
++                (layout->height == -1 || layout->wrap == PANGO_WRAP_NONE);
++
++  for (l = layout->lines; l; l = l->next)
++    {
++      PangoLayoutLine *line = l->data;
++      PangoLayoutLinePrivate *private = (PangoLayoutLinePrivate *)line;
++      int line_width = 0;
++
++      /* Someone else has the line and may have changed it */
++      if (private->cache_status == LEAKED || g_atomic_int_get ((int *) &private->ref_count) != 1)
++        return FALSE;
++
++      /* Where a line can break between two runs, a hyphen counts, too */
++      if (!never_wraps && line->runs && line->runs->next)
++        return FALSE;
++
++      for (r = line->runs; r; r = r->next)
++        {
++          PangoLayoutRun *run = r->data;
++
++          /* Half of the letter spacing at the line's ends is taken off after the line is filled */
++          for (a = run->item->analysis.extra_attrs; a; a = a->next)
++            {
++              PangoAttribute *attr = a->data;
++
++              if (attr->klass->type == PANGO_ATTR_LETTER_SPACING)
++                return FALSE;
++            }
++
++          line_width += pango_glyph_string_get_width (run->glyphs);
++        }
++
++      if (width >= 0 && line_width > width)
++        return FALSE;
++    }
++
++  return TRUE;
++}
++
+ /**
+  * pango_layout_set_width:
+  * @layout: a `PangoLayout`.
+@@ -374,8 +442,22 @@
+ 
+   if (width != layout->width)
+     {
++      gboolean same_lines = lines_are_the_same_at (layout, width);
++
+       layout->width = width;
+-      layout_changed (layout);
++
++      if (same_lines)
++        {
++          /* Only where the lines begin may be another place now */
++          layout->serial++;
++          if (layout->serial == 0)
++            layout->serial++;
++
++          layout->logical_rect_cached = FALSE;
++          layout->ink_rect_cached = FALSE;
++        }
++      else
++        layout_changed (layout);
+     }
+ }
+ 

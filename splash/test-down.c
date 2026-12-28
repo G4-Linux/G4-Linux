@@ -95,7 +95,7 @@ int main(void)
 	static const int size[][2] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 768}, {1280, 800}, {1280, 854}, {1440, 900}, {1680, 1050}, {1920, 1200}};
 	for (unsigned i = 0; i < sizeof size / sizeof size[0]; i++) {
 		char what[64];
-		W = size[i][0]; H = size[i][1]; bpp = 32;
+		W = AW = size[i][0]; H = AH = size[i][1]; bpp = 32;
 		var.red = (struct fb_bitfield){16, 8, 0};
 		var.green = (struct fb_bitfield){8, 8, 0};
 		var.blue = (struct fb_bitfield){0, 8, 0};

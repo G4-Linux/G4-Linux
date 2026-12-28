@@ -343,6 +343,7 @@ static int play(const Wad *game, char *const *files, int n_files)
 	if (st != -1 && WIFSIGNALED(st) && WTERMSIG(st) != SIGTERM && WTERMSIG(st) != SIGKILL && WTERMSIG(st) != SIGINT && chip && time(NULL) - began < 20) {
 		Set s[] = {{"force_software_renderer", 1}, {"crispy_smoothscaling", 0}, {"crispy_vsync", 0}};
 		put(under("crispy-doom", "crispy-doom.cfg"), s, 3);
+		setenv("SDL_FRAMEBUFFER_ACCELERATION", "0", 1);      /* (or SDL shows the finished picture by the same driver) */
 		st = engine(a);
 	}
 	if (st == -1 || !WIFEXITED(st))

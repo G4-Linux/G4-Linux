@@ -6,7 +6,7 @@
 # makes another display the main one or the displays are swapped round. Xorg's dummy driver gives two real
 # RandR outputs (Xvfb takes no RandR monitors, and GTK no longer reads Xinerama). This tree's
 # g4-shell, g4-wm and System Settings are built for the VM, reading G4 Linux's data from the
-# build root. Then a display unplugged with windows on it, and plugged in again.
+# build root. Then a display unplugged with windows on it, and plugged in again; and two that nobody has arranged, at login.
 #   scripts/tests/dual-display.sh
 set -u
 cd "$(dirname "$0")/../.."
@@ -29,9 +29,11 @@ run() { # run PROGRAM ARGUMENT...
 	[ $rc = 0 ] && [ "$n" -gt 0 ] && ! grep -q "^FAIL" $T/said && return
 	fails=$((fails + 1)); echo "FAIL  $p ended with $rc after $n that were right"; grep -q "^FAIL" $T/said || tail -n 8 $T/said | sed 's/^/      /'
 }
+[ $# = 0 ] || { for p; do run "$p" $T/settings/g4-settingsd; done; echo "$fails failed"; [ $fails = 0 ]; exit; }      # (login_arrange.py alone)
 run shell_dualhead.py $T/g4-shell $T/wm/g4-wm
 run shell_dualhead_live.py $T/g4-shell $T/wm/g4-wm $T/settings/g4-settings
 run shell_popups.py $T/g4-shell $T/wm/g4-wm
 run display_unplug.py $T/settings/g4-settingsd $T/wm/g4-wm $T/unplug.so $T/g4-shell
-echo "4 programs, $fails failed"
+run login_arrange.py $T/settings/g4-settingsd
+echo "5 programs, $fails failed"
 [ $fails = 0 ]

@@ -1,0 +1,83 @@
+appledisplay: Apple's ADC Studio Displays, the 22" and the first 20" Cinema Display
+
+The brightness of Apple's USB-controlled displays is set through a HID
+feature report (report 0x10, a byte from 0 to 255), which appledisplay turns
+into a backlight device (/sys/class/backlight/appledisplay0); the display's
+own brightness buttons send interrupt reports it follows. Its table has the
+Cinema Displays from 2002 on, but not the ADC Studio Displays that most
+desktop Power Mac G4s, Cubes and early iMac-era desktops were sold with: the
+Studio Display 15" (05ac:9215) and 17" (05ac:9217) LCDs, nor the 20" Cinema
+Display's other id (05ac:921b). Their brightness is the same report (the
+user-space tool acdcontrol has driven all three with it for years). The 22"
+Cinema Display on ADC is 05ac:9216, as a Power Mac G4 with one has shown; no
+list has it.
+
+Add them to appledisplay's table.
+
+hid-quirks has the others on its list of devices with a driver of their own.
+That list only keeps hid-generic away. appledisplay isn't one of HID's
+drivers but a USB driver, and usbhid, which is built into this kernel, takes
+the interface long before udev loads the module: on a QuickSilver with the
+22" Cinema Display appledisplay came up and found nothing left to drive. So
+all of them go on the list of what HID leaves alone altogether, and the
+display is free when its own driver comes.
+
+Tested on that QuickSilver: by hand 255, 85 and 255 again, each read back from
+the display; with this list its brightness is there from the start.
+The Studio Displays and 05ac:921b haven't been tried by us.
+
+diff -ru a/drivers/hid/hid-quirks.c b/drivers/hid/hid-quirks.c
+--- a/drivers/hid/hid-quirks.c	2026-12-18 13:04:05.080857606 +1300
++++ b/drivers/hid/hid-quirks.c	2026-12-18 13:04:05.105028878 +1300
+@@ -241,15 +241,6 @@
+  * used as a driver. See hid_scan_report().
+  */
+ static const struct hid_device_id hid_have_special_driver[] = {
+-#if IS_ENABLED(CONFIG_USB_APPLEDISPLAY)
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9218) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9219) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921c) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921d) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9222) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9226) },
+-	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9236) },
+-#endif
+ #if IS_ENABLED(CONFIG_HID_A4TECH)
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_A4TECH, USB_DEVICE_ID_A4TECH_WCP32PU) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_A4TECH, USB_DEVICE_ID_A4TECH_X5_005D) },
+@@ -820,6 +811,19 @@
+ 
+ /* a list of devices that shouldn't be handled by HID core at all */
+ static const struct hid_device_id hid_ignore_list[] = {
++#if IS_ENABLED(CONFIG_USB_APPLEDISPLAY)
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9215) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9216) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9217) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9218) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9219) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921b) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921c) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x921d) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9222) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9226) },
++	{ HID_USB_DEVICE(USB_VENDOR_ID_APPLE, 0x9236) },
++#endif
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_ACECAD, USB_DEVICE_ID_ACECAD_FLAIR) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_ACECAD, USB_DEVICE_ID_ACECAD_302) },
+ 	{ HID_USB_DEVICE(USB_VENDOR_ID_ADS_TECH, USB_DEVICE_ID_ADS_TECH_RADIO_SI470X) },
+diff -ru a/drivers/usb/misc/appledisplay.c b/drivers/usb/misc/appledisplay.c
+--- a/drivers/usb/misc/appledisplay.c	2026-12-18 13:04:05.084886151 +1300
++++ b/drivers/usb/misc/appledisplay.c	2026-12-18 13:04:05.088914697 +1300
+@@ -44,8 +44,12 @@
+ 
+ /* table of devices that work with this driver */
+ static const struct usb_device_id appledisplay_table[] = {
++	{ APPLEDISPLAY_DEVICE(0x9215) },	/* Studio Display 15" (ADC) */
++	{ APPLEDISPLAY_DEVICE(0x9216) },	/* Cinema Display 22" (ADC) */
++	{ APPLEDISPLAY_DEVICE(0x9217) },	/* Studio Display 17" (ADC) */
+ 	{ APPLEDISPLAY_DEVICE(0x9218) },
+ 	{ APPLEDISPLAY_DEVICE(0x9219) },
++	{ APPLEDISPLAY_DEVICE(0x921b) },	/* Cinema Display 20" */
+ 	{ APPLEDISPLAY_DEVICE(0x921c) },
+ 	{ APPLEDISPLAY_DEVICE(0x921d) },
+ 	{ APPLEDISPLAY_DEVICE(0x9222) },

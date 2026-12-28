@@ -1,0 +1,16 @@
+Pages for a printer are drawn in strips of 256 rows
+
+MuPDF drew each page whole: some 550 MB for A4 at 600 dots per inch, more than a Mac with 512 or 640 MB has free, and the
+print stopped with "mupdftopwg filter function failed". Strips need MuPDF's own change for PWG raster, and a helper
+thread, which is how MuPDF draws them.
+
+--- a/cupsfilters/mupdftopwg.c
++++ b/cupsfilters/mupdftopwg.c
+@@ -545,5 +545,7 @@
+   cupsArrayAdd(mupdf_args, strdup("-L"));
++  cupsArrayAdd(mupdf_args, strdup("-T1"));
++  cupsArrayAdd(mupdf_args, strdup("-B256"));
+   cupsArrayAdd(mupdf_args, strdup("-o-"));
+   cupsArrayAdd(mupdf_args, strdup("-smtf"));
+ 
+   // mutool output parameters

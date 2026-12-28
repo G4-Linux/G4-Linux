@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # System Settings' Displays pane on two screens: X.Org's dummy driver (16 virtual outputs; DUMMY0 stands for the built-in
 # screen, DUMMY1 an external one), with g4-wm. Resolutions, keeping them or going back, arranging by dragging, mirroring, the
-# night tint's gamma, and the brightness through the helper.
-#   bin/forge run scripts/tests/settings-displays.sh [screens] [tint]      (both; about three minutes)
+# night tint's gamma, the brightness through the helper, and an external screen of Apple's with a brightness of its own.
+#   bin/forge run scripts/tests/settings-displays.sh [screens] [tint] [apple]      (all; about four minutes)
 #   scripts/tests/settings-displays.sh start      only the two screens, for another test in the same system
 # In a system of its own (isolate.sh), like settings-checks.sh; controls are found by their names (ui.py).
 set -u
@@ -167,10 +167,47 @@ tint() {
 	[ "$(gamma)" = 1.0:1.0:1.0 ] && [ "$(kept mode)" = off ] && pass "Off: gamma straight again, mode=off" || fail "off: $(gamma)"
 }
 
+# An external screen whose EDID says that Apple made it, and the kernel's appledisplay beside the laptop's own backlight.
+apple() {
+	$S stop > /dev/null; L=$R/sys/class/backlight
+	sudo mkdir -p $L/appledisplay0; for f in max_brightness=255 actual_brightness=200 brightness=200 type=raw; do echo "${f#*=}" | sudo tee $L/appledisplay0/${f%%=*} > /dev/null; done
+	echo 11 | sudo tee $L/nv_backlight/brightness > /dev/null
+	python3 - <<-'PY' || { fail "no EDID for DUMMY1"; return; }
+	import ctypes as c, sys
+	x, r = c.CDLL("libX11.so.6"), c.CDLL("libXrandr.so.2")
+	x.XOpenDisplay.restype = c.c_void_p; x.XDefaultRootWindow.restype = x.XInternAtom.restype = c.c_ulong
+	class Res(c.Structure): _fields_ = [("t", c.c_ulong), ("ct", c.c_ulong), ("ncrtc", c.c_int), ("crtcs", c.c_void_p), ("noutput", c.c_int), ("outputs", c.POINTER(c.c_ulong))]
+	class Out(c.Structure): _fields_ = [("t", c.c_ulong), ("crtc", c.c_ulong), ("name", c.c_char_p)]
+	r.XRRGetScreenResources.restype = c.POINTER(Res); r.XRRGetOutputInfo.restype = c.POINTER(Out)
+	d = c.c_void_p(x.XOpenDisplay(None)); res = r.XRRGetScreenResources(d, c.c_ulong(x.XDefaultRootWindow(d)))
+	e = bytearray(128); e[8:12] = b"\x06\x10\x16\x92"; e[54:72] = b"\0\0\0\xfc\0" + b"Cinema\n".ljust(13)
+	done = 0
+	for i in range(res[0].noutput):
+	    o = c.c_ulong(res[0].outputs[i])
+	    if r.XRRGetOutputInfo(d, res, o)[0].name == b"DUMMY1":
+	        r.XRRChangeOutputProperty(d, o, c.c_ulong(x.XInternAtom(d, b"EDID", 0)), c.c_ulong(19), 8, 0, bytes(e), 128); done = 1
+	x.XSync(d, 0); sys.exit(not done)
+	PY
+	has_tab() { python3 "$REPO/scripts/tests/ui.py" g4-settings tree 2>/dev/null | grep -q "radio button.*Brightness"; }
+	pick() { tab Arrangement; area; read mx my < <(middle $1); xdotool mousemove $mx $my click 1; sleep .8; }
+	at() { [ "$(sudo cat $L/$1/brightness)" -${3:-eq} "$2" ]; }
+	$S start displays > /dev/null; sleep 1
+	pick DUMMY1; tab Brightness; ui slide Brightness .5; xdotool key --delay 80 Home; xdotool key End
+	within 10 at appledisplay0 255 && at nv_backlight 11 && pass "Apple's external screen: its own light goes to 255, the laptop's stays at 11" || fail "external: $(sudo cat $L/*/brightness | tr '\n' ' ')"
+	shot apple-external
+	pick DUMMY0; tab Brightness; ui slide Brightness .5; xdotool key --delay 80 Home Right Right
+	within 10 at nv_backlight 3 && at appledisplay0 255 && pass "the built-in screen: its own goes to 3, Apple's stays at 255" || fail "built-in: $(sudo cat $L/*/brightness | tr '\n' ' ')"
+	# A desktop Mac: no light of its own.
+	$S stop > /dev/null; sudo mv $L/nv_backlight $R/nv_backlight.away; $S start displays > /dev/null; sleep 1
+	pick DUMMY1; has_tab && pass "a desktop Mac: a brightness for Apple's screen" || fail "a desktop Mac: no brightness for Apple's screen"
+	pick DUMMY0; ! has_tab && pass "and none for the other one" || fail "a brightness for a screen that has none"
+	$S stop > /dev/null; sudo mv $R/nv_backlight.away $L/nv_backlight; sudo rm $L/appledisplay0/*; sudo rmdir $L/appledisplay0
+}
+
 up
 [ "${1:-}" != start ] || exit 0
-for part in "${@:-screens tint}"; do
-	for p in $part; do case $p in screens | tint) $p ;; *) sed -n '3,8p' "$0"; exit 2 ;; esac; done
+for part in "${@:-screens tint apple}"; do
+	for p in $part; do case $p in screens | tint | apple) $p ;; *) sed -n '3,8p' "$0"; exit 2 ;; esac; done
 done
 $S stop > /dev/null
 echo "== $ok passed, $bad failed"

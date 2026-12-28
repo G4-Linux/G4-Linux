@@ -12,15 +12,6 @@ PLL value where radeonfb kept Open Firmware's. To test (Mac mini, digital screen
 session): first under Safe graphics run g4-report --facts and note TMDS_PLL_CNTL; then boot this
 kernel normally and look for "TMDS PLL: Open Firmware's setting" in dmesg and a picture.
 
-0013-appledisplay-adc-studio-displays.patch: the brightness of Apple's ADC Studio
-Displays (15" 05ac:9215, 17" 05ac:9217) and the 20" Cinema Display's other id
-(05ac:921b) through appledisplay, as the later Cinema Displays already have it: a
-/sys/class/backlight/appledisplay0 that System Settings' Displays pane uses, and the
-display's own brightness buttons followed. Compiled against 7.3.9 with G4 Linux's
-configuration (W=1, as modules). To test: a desktop G4 with one of these on its ADC
-port; lsusb shows the id; the backlight device appears; writing 0 to 255 to its
-brightness changes the display's; the display's buttons change actual_brightness.
-
 0014-radeon-mac-9600-card-in-every-power-mac.patch: Apple's Radeon 9600 AGP card (ADC
 and DVI) gets its own connector table (the G5 tower's) in a G4 Power Mac too, where it
 got the generic one and an ADC flat panel or a digital DVI screen stayed dark.

@@ -16,7 +16,8 @@
 #include <stdlib.h>
 
 /* The folder of this Mac's backlight, or NULL: a desktop Mac. The firmware's, then the
- * platform's, then the graphics driver's, as Settings picks. Looked for each time (the
+ * platform's, then the graphics driver's, as Settings picks; a screen of Apple's on USB (appledisplay)
+ * comes last: the keys are for a laptop's own. Looked for each time (the
  * graphics driver can come after the desktop), which is a folder's listing. */
 static char *brightness_dir(void)
 {
@@ -30,6 +31,8 @@ static char *brightness_dir(void)
 		int rank = 2;
 		if (g_file_get_contents(tf, &type, NULL, NULL))
 			rank = g_str_has_prefix(type, "firmware") ? 0 : g_str_has_prefix(type, "platform") ? 1 : 2;
+		if (g_str_has_prefix(n, "appledisplay"))
+			rank = 3;
 		if (rank < best) {
 			best = rank;
 			g_free(found);

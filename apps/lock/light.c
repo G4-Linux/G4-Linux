@@ -75,6 +75,8 @@ static bool find(char *out, size_t room)
 		if (f)
 			fclose(f);
 		int rank = !strncmp(type, "firmware", 8) ? 0 : !strncmp(type, "platform", 8) ? 1 : 2;
+		if (!strncmp(e->d_name, "appledisplay", 12))
+			rank = 3;       /* a screen of Apple's on USB: only where the Mac has no light of its own */
 		if (rank < best) {
 			best = rank;
 			snprintf(out, room, "%s", e->d_name);

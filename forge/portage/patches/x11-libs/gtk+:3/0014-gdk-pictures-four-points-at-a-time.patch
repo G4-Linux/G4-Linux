@@ -1,0 +1,76 @@
+G4 Linux: a picture is made ready for the screen four points at a time (GTK 3.24.52)
+
+Every picture a program shows, an icon or a photo, comes as red, green, blue and how opaque it is, and
+cairo wants the colours multiplied by that. GDK did it point by point, three multiplications each.
+AltiVec does four points at once, with the same rounding, so each point has the value it had before.
+Only pictures with transparency are concerned: the others just have their bytes put in another order,
+and are left as they were. A row may begin anywhere: up to three points before the first boundary of
+16 bytes, and up to three at the end, are done one by one.
+
+--- a/gdk/gdkcairo.c
++++ b/gdk/gdkcairo.c
+@@ -175,6 +175,47 @@
+     }
+ }
+ 
++#if defined (__ALTIVEC__) && G_BYTE_ORDER == G_BIG_ENDIAN
++#include <altivec.h>
++#undef bool
++#undef vector
++#undef pixel
++
++/* Four pixels at a time from R, G, B, A to premultiplied A, R, G, B, with
++ * just the same rounding as MULT below. Returns how many pixels are done;
++ * the rest, up to three, is left to the caller. q is on 16 bytes. */
++static int
++convert_rgba_altivec (const guchar *p,
++                      guchar       *q,
++                      int           width)
++{
++  const __vector unsigned char zero = vec_splat_u8 (0);
++  const __vector unsigned char alpha = { 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15 };
++  const __vector unsigned char argb = { 19, 0, 1, 2, 23, 4, 5, 6, 27, 8, 9, 10, 31, 12, 13, 14 };
++  const __vector unsigned short eight = vec_splat_u16 (8);
++  const __vector unsigned short half = vec_sl (vec_splat_u16 (1), vec_splat_u16 (7));
++  const __vector unsigned char shift = vec_lvsl (0, p);
++  int done;
++
++  for (done = 0; done + 4 <= width; done += 4, p += 16, q += 16)
++    {
++      __vector unsigned char c = vec_perm (vec_ld (0, p), vec_ld (15, p), shift);
++      __vector unsigned char a = vec_perm (c, c, alpha);
++      __vector unsigned short h, l;
++
++      h = vec_mladd ((__vector unsigned short) vec_mergeh (zero, c),
++                     (__vector unsigned short) vec_mergeh (zero, a), half);
++      l = vec_mladd ((__vector unsigned short) vec_mergel (zero, c),
++                     (__vector unsigned short) vec_mergel (zero, a), half);
++      h = vec_sr (vec_add (h, vec_sr (h, eight)), eight);
++      l = vec_sr (vec_add (l, vec_sr (l, eight)), eight);
++      vec_st (vec_perm (vec_pack (h, l), c, argb), 0, q);
++    }
++
++  return done;
++}
++#endif
++
+ static void
+ gdk_cairo_surface_paint_pixbuf (cairo_surface_t *surface,
+                                 const GdkPixbuf *pixbuf)
+@@ -241,6 +282,16 @@
+ 
+           while (p < end)
+             {
++#if defined (__ALTIVEC__) && G_BYTE_ORDER == G_BIG_ENDIAN
++              if (end - p >= 16 && ((gsize) q & 15) == 0)
++                {
++                  int done = convert_rgba_altivec (p, q, (end - p) / 4);
++
++                  p += 4 * done;
++                  q += 4 * done;
++                  continue;
++                }
++#endif
+ #if G_BYTE_ORDER == G_LITTLE_ENDIAN
+               MULT(q[0], p[2], p[3], t1);
+               MULT(q[1], p[1], p[3], t2);

@@ -240,6 +240,33 @@ if [ "$drv" = aty128fb ] && ! own Screen > /dev/null; then
 	size=$("${G4_FB_SIZE:-/usr/libexec/g4linux/g4-fb-size}" 2>/dev/null) && [ -n "$size" ] && conf="$conf
 $size"
 fi
+# A Radeon with 16 MB (the second Titanium's M6) and a large outer screen: the kernel's console has a picture of its own in the chip's
+# memory, and X's of 1920x1080 at 32 bits doesn't fit beside it: X stopped as it started, and there was no desktop. At 16 bits it's half
+# the size. Reckoned with the largest size of any screen that's plugged in, and a megabyte to spare for the pointer and the like.
+small() {
+	local total used most=0 c m w h
+	total=$(${G4_DMESG:-dmesg} 2>/dev/null | sed -n 's/.*radeon: \([0-9]*\)M of VRAM memory ready.*/\1/p' | tail -n 1)
+	[ -z "$total" ] && [ "${ids#*:}" = 0x4c59 ] && total=16     # (the line has left the kernel's log)
+	[ -n "$total" ] && [ "$total" -le 32 ] || return 1
+	used=$(($(cut -d, -f2 "$SYS/class/graphics/fb0/virtual_size" 2>/dev/null || echo 0) * $(cat "$SYS/class/graphics/fb0/stride" 2>/dev/null || echo 0)))
+	for c in "$SYS"/class/drm/card*-*; do
+		[ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+		while read -r m; do
+			w=${m%%x*}; h=${m#*x}; h=${h%%[!0-9]*}
+			case "$w$h" in ''|*[!0-9]*) continue ;; esac
+			[ $((w * h)) -gt "$most" ] && most=$((w * h))
+		done < "$c/modes"
+	done
+	[ $((most * 4)) -gt $((total * 1048576 - used - 1048576)) ]
+}
+if [ "$driver" = radeon ] && ! own Screen > /dev/null && small; then conf="$conf
+# (This chip's memory is too small for the largest screen here at 32 bits.)
+Section \"Screen\"
+	Identifier \"G4 screen\"
+	Device \"G4 graphics\"
+	DefaultDepth 16
+EndSection"
+fi
 # (g4linux.graphics=nogl: the driver's 2D, and no OpenGL.)
 [ "$mode" = nogl ] && conf="# g4linux.graphics=nogl: no OpenGL.
 $conf$noglx"
