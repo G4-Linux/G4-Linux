@@ -1,0 +1,118 @@
+drm/radeon: a Mac laptop's display light has no dark steps, and goes on at the first level
+
+Two faults in the light of the laptops with a Radeon (radeon_legacy_encoders.c):
+
+- Levels 1 to 255 went to the chip as they are, but the panels are dark long before 0. On an iBook
+  G4 (PowerBook6,7) the picture is still there at 47 and gone at 31: two of the keys' sixteen steps
+  were black while the desktop showed lit blocks. radeonfb had a curve for the same Macs that began
+  at 63. Level 1 is now the chip's 47; full stays 255.
+- Whether the panel goes off was decided by the level before the new one. So the first level after
+  a 0 left it dark, whatever it was. On panels that count downwards (PowerBook4,3, 6,3 and 6,5) the
+  chip's 0 is full brightness, and by the same code the first step down from it is taken for off.
+  Now the level that's asked for decides. (The second case is from reading the code.)
+
+The panel stays off until the first picture, as before.
+
+--- a/drivers/gpu/drm/radeon/radeon_legacy_encoders.c
++++ b/drivers/gpu/drm/radeon/radeon_legacy_encoders.c
+@@ -300,21 +300,24 @@
+ 	int dpms_mode = DRM_MODE_DPMS_ON;
+ 
+ 	if (radeon_encoder->enc_priv) {
++		struct backlight_device *bd;
++
+ 		if (rdev->is_atom_bios) {
+ 			struct radeon_encoder_atom_dig *lvds = radeon_encoder->enc_priv;
+-			if (lvds->backlight_level > 0)
+-				dpms_mode = lvds->dpms_mode;
+-			else
+-				dpms_mode = DRM_MODE_DPMS_OFF;
++			dpms_mode = lvds->dpms_mode;
+ 			lvds->backlight_level = level;
++			bd = lvds->bl_dev;
+ 		} else {
+ 			struct radeon_encoder_lvds *lvds = radeon_encoder->enc_priv;
+-			if (lvds->backlight_level > 0)
+-				dpms_mode = lvds->dpms_mode;
+-			else
+-				dpms_mode = DRM_MODE_DPMS_OFF;
++			dpms_mode = lvds->dpms_mode;
+ 			lvds->backlight_level = level;
++			bd = lvds->bl_dev;
+ 		}
++		/* The level that's asked for decides, not the one before it, and
++		 * not the chip's number: some panels count downwards.
++		 */
++		if (bd ? bd->props.brightness <= 0 : !level)
++			dpms_mode = DRM_MODE_DPMS_OFF;
+ 	}
+ 
+ 	radeon_legacy_lvds_update(&radeon_encoder->base, dpms_mode);
+@@ -333,6 +336,11 @@
+ 	else
+ 		level = bd->props.brightness;
+ 
++	if (pdata->lowest && level)
++		level = pdata->lowest +
++			DIV_ROUND_CLOSEST((level - 1) * (RADEON_MAX_BL_LEVEL - pdata->lowest),
++					  RADEON_MAX_BL_LEVEL - 1);
++
+ 	if (pdata->negative)
+ 		level = RADEON_MAX_BL_LEVEL - level;
+ 
+@@ -361,7 +369,18 @@
+ 	backlight_level = (RREG32(RADEON_LVDS_GEN_CNTL) >>
+ 			   RADEON_LVDS_BL_MOD_LEVEL_SHIFT) & 0xff;
+ 
+-	return pdata->negative ? RADEON_MAX_BL_LEVEL - backlight_level : backlight_level;
++	/* Two levels can share a number of the chip's: what was asked for counts. */
++	if (backlight_level == radeon_legacy_lvds_level(bd))
++		return bd->props.brightness;
++
++	if (pdata->negative)
++		backlight_level = RADEON_MAX_BL_LEVEL - backlight_level;
++	if (!pdata->lowest || !backlight_level)
++		return backlight_level;
++	if (backlight_level <= pdata->lowest)
++		return 1;
++	return 1 + DIV_ROUND_CLOSEST((backlight_level - pdata->lowest) * (RADEON_MAX_BL_LEVEL - 1),
++				     RADEON_MAX_BL_LEVEL - pdata->lowest);
+ }
+ 
+ static const struct backlight_ops radeon_backlight_ops = {
+@@ -413,6 +432,13 @@
+ 	}
+ 
+ 	pdata->encoder = radeon_encoder;
++	pdata->lowest = 0;
++#ifdef CONFIG_PMAC_BACKLIGHT
++	/* The panels are dark long before 0. An iBook's (PowerBook6,7) still shows a
++	 * picture at 47 and none at 31. radeonfb began at 63.
++	 */
++	pdata->lowest = 47;
++#endif
+ 
+ 	backlight_level = (RREG32(RADEON_LVDS_GEN_CNTL) >>
+ 			   RADEON_LVDS_BL_MOD_LEVEL_SHIFT) & 0xff;
+@@ -451,6 +477,11 @@
+ 
+ 	bd->props.brightness = radeon_legacy_backlight_get_brightness(bd);
+ 	bd->props.power = BACKLIGHT_POWER_ON;
++	/* The panel stays off until the first picture, as it always has here. */
++	if (rdev->is_atom_bios)
++		((struct radeon_encoder_atom_dig *)radeon_encoder->enc_priv)->dpms_mode = DRM_MODE_DPMS_OFF;
++	else
++		((struct radeon_encoder_lvds *)radeon_encoder->enc_priv)->dpms_mode = DRM_MODE_DPMS_OFF;
+ 	backlight_update_status(bd);
+ 
+ 	DRM_INFO("radeon legacy LVDS backlight initialized\n");
+--- a/drivers/gpu/drm/radeon/radeon_mode.h
++++ b/drivers/gpu/drm/radeon/radeon_mode.h
+@@ -283,6 +283,7 @@
+ struct radeon_backlight_privdata {
+ 	struct radeon_encoder *encoder;
+ 	uint8_t negative;
++	uint8_t lowest;		/* the chip's number for level 1, or 0 */
+ };
+ 
+ #define MAX_H_CODE_TIMING_LEN 32
