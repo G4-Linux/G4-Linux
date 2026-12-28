@@ -22,8 +22,8 @@ the interface long before udev loads the module: on a QuickSilver with the
 all of them go on the list of what HID leaves alone altogether, and the
 display is free when its own driver comes.
 
-Tested on that QuickSilver by taking the display from usbhid by hand: 255, 85
-and 255 again, each read back from it. With this list it hasn't started yet.
+Tested on that QuickSilver: by hand 255, 85 and 255 again, each read back from
+the display; with this list its brightness is there from the start.
 The Studio Displays and 05ac:921b haven't been tried by us.
 
 diff -ru a/drivers/hid/hid-quirks.c b/drivers/hid/hid-quirks.c
