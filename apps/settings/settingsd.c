@@ -143,6 +143,38 @@ static ScreenPlace *main_display(ScreenLayout *l)
 	return NULL;
 }
 
+/* Nobody has arranged these screens yet, and X puts every screen it finds in the same place. That's one picture on all of
+ * them if they share a size; if they don't, a smaller one shows only a corner of it, the menu bar's end cut off. So the
+ * others go to the right of the main one, side by side. (TRUE if any was moved.) */
+static gboolean side_by_side(ScreenLayout *l)
+{
+	ScreenPlace *main = main_display(l);
+	gboolean differ = FALSE;
+	for (int i = 0; i < l->n && !main; i++)
+		if (l->s[i].on && output_is_builtin(l->s[i].name))
+			main = &l->s[i];
+	for (int i = 0; i < l->n; i++) {
+		ScreenPlace *s = &l->s[i];
+		if (!s->on)
+			continue;
+		if (!main)
+			main = s;
+		if (s->x != main->x || s->y != main->y)
+			return FALSE;           /* (somewhere of its own: an xorg.conf's doing) */
+		differ |= s->w != main->w || s->h != main->h;
+	}
+	if (!differ)
+		return FALSE;
+	int right = main->x + main->w;
+	for (int i = 0; i < l->n; i++)
+		if (l->s[i].on && &l->s[i] != main) {
+			l->s[i].x = right;
+			right += l->s[i].w;
+		}
+	main->primary = TRUE;
+	return TRUE;
+}
+
 static void screens_changed(gboolean at_login)
 {
 	/* Asking each connector (a probe), not X's last answer: a VGA port with no hot-plug
@@ -192,6 +224,10 @@ static void screens_changed(gboolean at_login)
 			}
 		}
 		have = TRUE;
+	}
+	if (!have && at_login) {
+		want = now;
+		have = side_by_side(&want);
 	}
 	gboolean gone = unplugged_still_on(res);
 	XRRFreeScreenResources(res);
