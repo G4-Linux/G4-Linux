@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-28",
+ "checked": "2026-12-29",
  "latest": {
   "tag": "v2027",
   "name": "G4 Linux 27.1 Tasman",
@@ -13,6 +13,15 @@
   }
  },
  "history": [
+  {
+   "kind": "update",
+   "version": "2027",
+   "update": 20,
+   "name": "G4 Linux 27.1 Tasman: update 20",
+   "published": "2026-12-28T11:29:32Z",
+   "url": "https://github.com/G4-Linux/G4-Linux/releases/tag/packages-2027-u20",
+   "notes": "G4 Linux 27.1, update 20: windows that stay quick after a game, photos that zoom, and lists with levels in Text.\n\nMost of this comes from one owner's list, written after a day with a 15-inch PowerBook. Thank you!\n\n## Macs with an NVIDIA chip\n\n- **Windows stay quick after a game.** A game takes all of the graphics memory, and the windows have to make room. They never came back, so moving one was slower until the next restart. Now they do. On a 12-inch PowerBook from 2003 a dragged window goes from 26 to 28 pictures a second back to the 30 it had after starting.\n- **Nothing is left out while the graphics memory is full.** For a moment there could be no room for a window's drawing, and it was dropped. Now it's tried again.\n- **No more stray dots.** The chip noted the end of each copy in the wrong place, sometimes in the middle of a window's title. This one is for every NVIDIA chip older than a GeForce 8.\n- On Macs with a **Radeon** the first of these is built in too, but switched off, because we have no such Mac to try it on. If windows are slow after a game on yours, type this in Terminal, move a window, and please tell us whether it helped: `echo 1 | sudo tee /sys/module/radeon/parameters/vram_first`. It's gone again after a restart.\n\n## Photos\n\n- **An open photo zooms:** with Control and the wheel, or in the View menu. Drag it to look around. Actual Size and Zoom to Fit are there as well.\n\n## Text and Notes\n\n- **Lists have levels.** Tab moves an item in, Shift-Tab out, and the numbers follow.\n- **Lists survive copying,** from Notes to Text and from one document to another, with their levels, titles and bold words.\n\n## Also mended\n\n- Stickies: the bar where the next letter goes can be seen in the dark look.\n- A FireWire error that flashed up before the start picture on some PowerBooks. FireWire itself worked.\n\n## Known, and not in this update\n\n- In Text, a tab left at the end of an item keeps Return from ending the list. Take the tab away, and it ends. This is mended in the next update.\n- Chromium B.S.U. can freeze a PowerBook with a Radeon. We're looking for an owner who'd connect while it's tried.\n\n## The kernel\n\n- It's r14, for Macs with one processor, and it starts at the next restart.\n- Macs with two processors keep the one from update 19 until the new one has started on such a Mac. The changes above for NVIDIA chips reach them then.\n\n**How this was tried:** on our 12-inch PowerBook G4, updated through Software Update like yours. There the graphics memory was filled again and again while windows were dragged, a photo was zoomed, and a list went from Notes to Text and to another level. The update was also installed on emulated G4s: from both discs, from update 18, and with two processors.\n\nEvery single change is on [g4linux.com/steps](https://g4linux.com/steps).\n\n## Updating\n\nChoose **Software Update** in the G4 menu, and restart afterwards.\n\nG4 Linux is built on Gentoo Linux and thousands of open-source projects. It is not affiliated with Apple or the Gentoo Foundation. Mac, PowerBook, iBook and AltiVec are Apple's trademarks.\n"
+  },
   {
    "kind": "update",
    "version": "2027",

@@ -21,7 +21,21 @@ By hand, with every update:
 
 {steps} steps forward in {updates} updates since G4 Linux 27 came out on {since}, and {release} in the release itself. Everything an owner gets is here, however small.
 
-Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. All nine updates have since been installed on that PowerBook.
+Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 20 has since been installed on that PowerBook.
+
+## Update 20
+
+- Faster: **Desktop:** With an NVIDIA chip, windows are quick again after a game: 30 pictures a second while one is dragged, not 26 to 28.
+- Fixed: **Desktop:** Nothing is left undrawn when a game has filled the graphics memory of an NVIDIA chip. It's drawn a moment later.
+- Fixed: **Desktop:** No more stray dots in a window's title after a game, with an NVIDIA chip older than a GeForce 8.
+- New: **Photos:** An open photo zooms, with Control and the wheel or from the View menu.
+- New: **Photos:** Drag an enlarged photo to look around in it.
+- New: **Photos:** Actual Size and Zoom to Fit are in the View menu.
+- New: **Text:** Lists have levels: Tab moves an item in, Shift and Tab out again, and the numbers follow.
+- Fixed: **Text:** A list copied from Notes is still a list, with its levels, titles and bold words.
+- Fixed: **Text:** The same goes for copying from one document into another.
+- Fixed: **Stickies:** The bar where the next letter goes can be seen in the dark look.
+- Fixed: **Start:** No FireWire error flashes up before the start-up picture any more.
 
 ## Update 19
 
