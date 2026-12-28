@@ -331,6 +331,7 @@ static void notify(Rich *r)
 }
 
 static void bar_update(Rich *r);
+static void clipboard_rtf(Rich *r, gboolean on);
 
 /* A change to the characters: the selection's, or with nothing selected what's typed next. */
 typedef void (*CharEdit)(CharFmt *c, gconstpointer arg);
@@ -1584,6 +1585,7 @@ Rich *rich_new(GtkTextView *view, void (*changed)(gpointer), gpointer data)
 	g_signal_connect_after(r->buf, "delete-range", G_CALLBACK(on_delete_after), r);
 	g_signal_connect(r->buf, "apply-tag", G_CALLBACK(on_apply_tag), r);
 	g_signal_connect(r->buf, "mark-set", G_CALLBACK(on_mark_set), r);
+	clipboard_rtf(r, TRUE);
 	PangoTabArray *tabs = pango_tab_array_new(1, TRUE);
 	pango_tab_array_set_tab(tabs, 0, PANGO_TAB_LEFT, (int)lround(TAB_PT * r->ppp));
 	gtk_text_view_set_tabs(view, tabs);
@@ -1623,6 +1625,7 @@ void rich_free(Rich *r, gboolean plain)
 	if (!r)
 		return;
 	g_signal_handlers_disconnect_by_data(r->buf, r);
+	clipboard_rtf(r, FALSE);
 	if (r->list_id)
 		g_source_remove(r->list_id);
 	if (plain) {
@@ -2065,10 +2068,9 @@ static void font_free(gpointer f) { g_free(f); }
 
 /* A Mac's (and Word's) lists: "\t•\t" at the start, hung by the paragraph's indents: ours
  * are "•\t", hung by LIST_PT for each level. (After the formatting is on: the words keep theirs.) */
-static void tidy_lists(Rich *r)
+static void tidy_lists(Rich *r, int first, int last)
 {
-	int lines = gtk_text_buffer_get_line_count(r->buf);
-	for (int l = 0; l < lines; l++) {
+	for (int l = first; l <= last; l++) {
 		GtkTextIter lead, a, z;
 		gtk_text_buffer_get_iter_at_line(r->buf, &lead, l);
 		a = lead;
@@ -2094,66 +2096,132 @@ static void tidy_lists(Rich *r)
 
 gboolean rich_lost(Rich *r) { return r->lost; }
 
-gboolean rich_load(Rich *r, const char *data, gsize len, GError **error)
+static gboolean read_rtf(Rtf *t, const char *data, gsize len, GError **error)
 {
-	Rtf t;
-	memset(&t, 0, sizeof t);
-	t.text = g_string_new(NULL);
-	t.runs = g_array_new(FALSE, FALSE, sizeof(Run));
-	t.paras = g_array_new(FALSE, FALSE, sizeof(Para));
-	t.fonts = g_hash_table_new_full(NULL, NULL, NULL, font_free);
-	t.colours = g_ptr_array_new_with_free_func(g_free);
-	t.font_name = g_string_new(NULL);
-	t.deff = 0;
+	memset(t, 0, sizeof *t);
 	if (len < 5 || strncmp(data, "{\\rtf", 5)) {
 		g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, _("It isn't a rich text (RTF) document."));
-		g_string_free(t.text, TRUE);
-		g_array_free(t.runs, TRUE);
-		g_array_free(t.paras, TRUE);
-		g_hash_table_destroy(t.fonts);
-		g_ptr_array_free(t.colours, TRUE);
-		g_string_free(t.font_name, TRUE);
 		return FALSE;
 	}
+	t->text = g_string_new(NULL);
+	t->runs = g_array_new(FALSE, FALSE, sizeof(Run));
+	t->paras = g_array_new(FALSE, FALSE, sizeof(Para));
+	t->fonts = g_hash_table_new_full(NULL, NULL, NULL, font_free);
+	t->colours = g_ptr_array_new_with_free_func(g_free);
+	t->font_name = g_string_new(NULL);
+	t->deff = 0;
 	/* (the colour table's first entry, before its first ';', is the document's own: "") */
-	rtf_parse(&t, data, data + len);
-	r->lost = t.lost;
+	rtf_parse(t, data, data + len);
+	return TRUE;
+}
 
-	r->loading++;
-	gtk_text_buffer_set_text(r->buf, t.text->str, (int)t.text->len);
+static void rtf_done(Rtf *t)
+{
+	g_string_free(t->text, TRUE);
+	g_array_free(t->runs, TRUE);
+	g_array_free(t->paras, TRUE);
+	g_hash_table_destroy(t->fonts);
+	g_ptr_array_free(t->colours, TRUE);
+	g_string_free(t->font_name, TRUE);
+}
+
+/* The formatting of what was read, on its words: they start at character base. */
+static void format_rtf(Rich *r, Rtf *t, int base, gboolean paras)
+{
 	GtkTextIter a, b;
-	for (guint i = 0; i < t.runs->len; i++) {
-		Run *run = &g_array_index(t.runs, Run, i);
-		int end = i + 1 < t.runs->len ? g_array_index(t.runs, Run, i + 1).start : t.chars;
+	for (guint i = 0; i < t->runs->len; i++) {
+		Run *run = &g_array_index(t->runs, Run, i);
+		int end = i + 1 < t->runs->len ? g_array_index(t->runs, Run, i + 1).start : t->chars;
 		CharFmt *c = &run->c;
 		if (!c->family && !c->size && !c->b && !c->i && !c->u && !c->s && !*c->fg && !*c->bg)
 			continue;
-		gtk_text_buffer_get_iter_at_offset(r->buf, &a, run->start);
-		gtk_text_buffer_get_iter_at_offset(r->buf, &b, end);
+		gtk_text_buffer_get_iter_at_offset(r->buf, &a, base + run->start);
+		gtk_text_buffer_get_iter_at_offset(r->buf, &b, base + end);
 		apply_char(r, &a, &b, c);
 	}
-	for (guint i = 0; i < t.paras->len; i++) {
-		Para *p = &g_array_index(t.paras, Para, i);
+	for (guint i = 0; paras && i < t->paras->len; i++) {
+		Para *p = &g_array_index(t->paras, Para, i);
 		if (!p->p.align && p->p.spacing == 100 && !p->p.left && !p->p.first && !p->p.right)
 			continue;
-		gtk_text_buffer_get_iter_at_offset(r->buf, &a, p->start);
-		gtk_text_buffer_get_iter_at_offset(r->buf, &b, p->end);
+		gtk_text_buffer_get_iter_at_offset(r->buf, &a, base + p->start);
+		gtk_text_buffer_get_iter_at_offset(r->buf, &b, base + p->end);
 		apply_para(r, &a, &b, &p->p);
 	}
-	tidy_lists(r);
+}
+
+gboolean rich_load(Rich *r, const char *data, gsize len, GError **error)
+{
+	Rtf t;
+	if (!read_rtf(&t, data, len, error))
+		return FALSE;
+	r->lost = t.lost;
+	r->loading++;
+	gtk_text_buffer_set_text(r->buf, t.text->str, (int)t.text->len);
+	format_rtf(r, &t, 0, TRUE);
+	tidy_lists(r, 0, gtk_text_buffer_get_line_count(r->buf) - 1);
 	r->loading--;
 	r->tail = t.paras->len ? g_array_index(t.paras, Para, t.paras->len - 1).p : para_default;
-
-	g_string_free(t.text, TRUE);
-	g_array_free(t.runs, TRUE);
-	g_array_free(t.paras, TRUE);
-	g_hash_table_destroy(t.fonts);
-	g_ptr_array_free(t.colours, TRUE);
-	g_string_free(t.font_name, TRUE);
+	rtf_done(&t);
 	GtkTextIter start;
 	gtk_text_buffer_get_start_iter(r->buf, &start);
 	gtk_text_buffer_place_cursor(r->buf, &start);
 	bar_update(r);
+	return TRUE;
+}
+
+/* Paste what another document or program copied as RTF. Its paragraphs keep their own formatting where they come in whole:
+ * the first at the start of a line, and all after it. Words from inside one paragraph take on the paragraph they land in,
+ * and so does the start of a longer piece that lands inside one. */
+static gboolean paste_rtf(GtkTextBuffer *reg, GtkTextBuffer *buf, GtkTextIter *at, const guint8 *data, gsize len,
+			  gboolean create_tags, gpointer u, GError **error)
+{
+	(void)reg; (void)create_tags;
+	Rich *r = u;
+	Rtf t;
+	if (buf != r->buf || !read_rtf(&t, (const char *)data, len, error))
+		return FALSE;
+	int base = gtk_text_iter_get_offset(at), line = gtk_text_iter_get_line(at);
+	gboolean start = gtk_text_iter_starts_line(at), last = gtk_text_iter_is_end(at);
+	ParaFmt here = r->tail;
+	GtkTextIter a, b;
+	gtk_text_buffer_get_iter_at_line(buf, &a, line);
+	if (!in_tail(&a))
+		fmt_at(&a, NULL, &here);
+
+	r->loading++;
+	gtk_text_buffer_insert(buf, at, t.text->str, (int)t.text->len);
+	gtk_text_buffer_get_iter_at_offset(buf, &a, base);
+	gtk_text_buffer_get_iter_at_offset(buf, &b, base + t.chars);
+	set_kind(r, &a, &b, NULL, NULL);
+	int end = gtk_text_iter_get_line(&b);
+	gboolean own = start && (end > line || list_at(&a, NULL, NULL));
+	format_rtf(r, &t, base, own || end > line);
+	if (own)
+		tidy_lists(r, line, end);
+	else {
+		gtk_text_buffer_get_iter_at_line(buf, &a, line);
+		b = a;
+		para_bounds(&a, &b);
+		apply_para(r, &a, &b, &here);
+		if (end > line)
+			tidy_lists(r, line + 1, end);
+	}
+	/* the last paragraph runs on into what stood behind the cursor: one paragraph, one formatting */
+	gtk_text_buffer_get_iter_at_line(buf, &a, end);
+	if (end > line && !gtk_text_iter_ends_line(&a)) {
+		ParaFmt p;
+		fmt_at(&a, NULL, &p);
+		b = a;
+		para_bounds(&a, &b);
+		apply_para(r, &a, &b, &p);
+	}
+	r->loading--;
+	gtk_text_buffer_get_end_iter(buf, &b);
+	if (last && in_tail(&b))
+		r->tail = t.paras->len ? g_array_index(t.paras, Para, t.paras->len - 1).p : para_default;
+	rtf_done(&t);
+	bar_update(r);
+	notify(r);
 	return TRUE;
 }
 
@@ -2191,7 +2259,7 @@ static void put_rtf_text(GString *o, const char *s, const char *e)
 	}
 }
 
-char *rich_save(Rich *r, gsize *len)
+static char *write_rtf(GtkTextBuffer *buf, const GtkTextIter *from, const GtkTextIter *to, gsize *len)
 {
 	const char *desk = desktop_family();
 	GPtrArray *fonts = g_ptr_array_new(), *colours = g_ptr_array_new();
@@ -2204,15 +2272,18 @@ char *rich_save(Rich *r, gsize *len)
 	memset(&cur, 0, sizeof cur);
 	int cur_font = 0, cur_fg = 0, cur_bg = 0;
 	double cur_size = BASE_SIZE;
-	int lines = gtk_text_buffer_get_line_count(r->buf);
-	for (int l = 0; l < lines; l++) {
-		GtkTextIter ls, le;
-		gtk_text_buffer_get_iter_at_line(r->buf, &ls, l);
-		if (gtk_text_iter_is_end(&ls) && l > 0)
+	int first = gtk_text_iter_get_line(from), last = gtk_text_iter_get_line(to);
+	for (int l = first; l <= last; l++) {
+		GtkTextIter ls = *from, le;
+		if (l > first)
+			gtk_text_buffer_get_iter_at_line(buf, &ls, l);
+		if (gtk_text_iter_compare(&ls, to) >= 0 && l > first)
 			break;          /* the empty last paragraph: the \\ before it says it */
 		le = ls;
 		if (!gtk_text_iter_ends_line(&le))
 			gtk_text_iter_forward_to_line_end(&le);
+		if (gtk_text_iter_compare(&le, to) > 0)
+			le = *to;
 		ParaFmt p;
 		fmt_at(&ls, NULL, &p);
 		g_string_append(body, "\\pard");
@@ -2261,7 +2332,7 @@ char *rich_save(Rich *r, gsize *len)
 			put_rtf_text(body, text, text + strlen(text));
 			a = b;
 		}
-		if (!gtk_text_iter_is_end(&le))
+		if (gtk_text_iter_compare(&le, to) < 0)
 			g_string_append(body, "\\\n");
 	}
 
@@ -2291,4 +2362,33 @@ char *rich_save(Rich *r, gsize *len)
 	if (len)
 		*len = o->len;
 	return g_string_free(o, FALSE);
+}
+
+char *rich_save(Rich *r, gsize *len)
+{
+	GtkTextIter a, b;
+	gtk_text_buffer_get_bounds(r->buf, &a, &b);
+	return write_rtf(r->buf, &a, &b, len);
+}
+
+/* Copied words, for another document or program. */
+static guint8 *copy_rtf(GtkTextBuffer *reg, GtkTextBuffer *buf, const GtkTextIter *a, const GtkTextIter *b, gsize *len, gpointer u)
+{
+	(void)reg; (void)u;
+	return (guint8 *)write_rtf(buf, a, b, len);
+}
+
+/* Rich text goes over the clipboard, and with a drag, as RTF, under both of its names. */
+static void clipboard_rtf(Rich *r, gboolean on)
+{
+	static const char *const names[] = {"text/rtf", "application/rtf"};
+	for (guint i = 0; i < G_N_ELEMENTS(names); i++) {
+		if (on) {
+			gtk_text_buffer_register_serialize_format(r->buf, names[i], copy_rtf, r, NULL);
+			gtk_text_buffer_register_deserialize_format(r->buf, names[i], paste_rtf, r, NULL);
+		} else {
+			gtk_text_buffer_unregister_serialize_format(r->buf, gdk_atom_intern_static_string(names[i]));
+			gtk_text_buffer_unregister_deserialize_format(r->buf, gdk_atom_intern_static_string(names[i]));
+		}
+	}
 }

@@ -1648,6 +1648,8 @@ static void notes_view_class_init(NotesViewClass *k)
 	G_OBJECT_CLASS(k)->finalize = notes_view_finalize;
 }
 
+static guint8 *copy_rtf(GtkTextBuffer *reg, GtkTextBuffer *buf, const GtkTextIter *a, const GtkTextIter *b, gsize *len, gpointer u);
+
 static void notes_view_init(NotesView *v)
 {
 	GtkTextTagTable *tt = gtk_text_tag_table_new();
@@ -1688,6 +1690,8 @@ static void notes_view_init(NotesView *v)
 	v->inl[1] = gtk_text_buffer_create_tag(b, "i", "style", PANGO_STYLE_ITALIC, NULL);
 	v->inl[2] = gtk_text_buffer_create_tag(b, "u", "underline", PANGO_UNDERLINE_SINGLE, NULL);
 	v->inl[3] = gtk_text_buffer_create_tag(b, "s", "strikethrough", TRUE, NULL);
+	gtk_text_buffer_register_serialize_format(b, "text/rtf", copy_rtf, v, NULL);
+	gtk_text_buffer_register_serialize_format(b, "application/rtf", copy_rtf, v, NULL);
 
 	GtkTextIter s;
 	gtk_text_buffer_get_start_iter(b, &s);
@@ -1721,6 +1725,92 @@ static void notes_view_init(NotesView *v)
 	g_signal_connect(v, "drag-data-received", G_CALLBACK(on_drop), NULL);
 	gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(v)), "notes-editor");
 	v->tail = (Style){P_BODY, 0, FALSE};
+}
+
+/* ---- Copied words, for Text and other programs: as RTF, with the note's titles, lists and looks ---- */
+
+static void rtf_words(GString *g, const char *s)
+{
+	for (; *s; s = g_utf8_next_char(s)) {
+		gunichar c = g_utf8_get_char(s);
+		if (c == '\\' || c == '{' || c == '}')
+			g_string_append_printf(g, "\\%c", (int)c);
+		else if (c == '\t')
+			g_string_append(g, "\\tab ");
+		else if (c >= 0x20 && c < 0x7f)
+			g_string_append_c(g, (char)c);
+		else if (c == 0xfffc || c < 0x20)
+			;               /* a picture or a table */
+		else if (c < 0x10000)
+			g_string_append_printf(g, "\\u%d ", (int)(gint16)c);
+		else
+			g_string_append_printf(g, "\\u%d \\u%d ", (int)(gint16)(0xd800 + ((c - 0x10000) >> 10)),
+					       (int)(gint16)(0xdc00 + ((c - 0x10000) & 0x3ff)));
+	}
+}
+
+static guint8 *copy_rtf(GtkTextBuffer *reg, GtkTextBuffer *buf, const GtkTextIter *a, const GtkTextIter *b, gsize *len, gpointer u)
+{
+	(void)reg;
+	NotesView *v = u;
+	static const int half_points[P_COUNT] = {[P_BODY] = 24, [P_TITLE] = 48, [P_HEADING] = 36, [P_SUBHEADING] = 28, [P_MONO] = 22,
+						 [P_BULLET] = 24, [P_DASH] = 24, [P_NUMBER] = 24, [P_CHECK] = 24};
+	g_autofree char *font = NULL;
+	g_object_get(gtk_settings_get_default(), "gtk-font-name", &font, NULL);
+	PangoFontDescription *fd = pango_font_description_from_string(font ? font : "Sans");
+	const char *family = pango_font_description_get_family(fd);
+	GString *g = g_string_new("{\\rtf1\\ansi\\ansicpg1252\\uc0\\deff0\n{\\fonttbl\\f0\\fnil\\fcharset0 ");
+	rtf_words(g, family ? family : "Sans");
+	g_string_append(g, ";\\f1\\fmodern\\fcharset0 Monospace;}\n");
+	pango_font_description_free(fd);
+	int first = gtk_text_iter_get_line(a), last = gtk_text_iter_get_line(b), count[4] = {0};
+	for (int l = first; l <= last; l++) {
+		GtkTextIter it = *a, end;
+		if (l > first)
+			gtk_text_buffer_get_iter_at_line(buf, &it, l);
+		if (l > first && gtk_text_iter_compare(&it, b) >= 0)
+			break;
+		end = it;
+		if (!gtk_text_iter_ends_line(&end))
+			gtk_text_iter_forward_to_line_end(&end);
+		if (gtk_text_iter_compare(&end, b) > 0)
+			end = *b;
+		Style s = style_at(v, &it);
+		gboolean list = P_IS_LIST(s.p) && first < last;         /* (words out of one item: only the words) */
+		g_string_append(g, "\\pard");
+		if (list) {
+			g_string_append_printf(g, "\\tx%d\\li%d\\fi-360", 720 * (s.level + 1), 720 * (s.level + 1));
+			for (int k = s.level + 1; k < 4; k++)
+				count[k] = 0;
+			count[s.level] = s.p == P_NUMBER ? count[s.level] + 1 : 0;
+		} else
+			memset(count, 0, sizeof count);
+		g_string_append_printf(g, "\\f%d\\fs%d%s ", s.p == P_MONO, half_points[s.p],
+				       s.p == P_TITLE || s.p == P_HEADING || s.p == P_SUBHEADING ? "\\b" : "\\b0");
+		if (list && s.p == P_NUMBER)
+			g_string_append_printf(g, "%d.\\tab ", count[s.level]);
+		else if (list)
+			g_string_append_printf(g, "\\u%d \\tab ", s.p == P_BULLET ? 0x2022 : s.p == P_DASH ? 0x2013 : s.done ? 0x2611 : 0x2610);
+		while (gtk_text_iter_compare(&it, &end) < 0) {
+			GtkTextIter next = it;
+			if (!gtk_text_iter_forward_to_tag_toggle(&next, NULL) || gtk_text_iter_compare(&next, &end) > 0)
+				next = end;
+			int f = flags_at(v, &it);
+			g_autofree char *words = gtk_text_iter_get_slice(&it, &next);
+			g_string_append(g, "{");
+			if (f)
+				g_string_append_printf(g, "%s%s%s%s ", f & 1 ? "\\b" : "", f & 2 ? "\\i" : "", f & 4 ? "\\ul" : "",
+						       f & 8 ? "\\strike" : "");
+			rtf_words(g, words);
+			g_string_append(g, "}");
+			it = next;
+		}
+		if (gtk_text_iter_compare(&end, b) < 0)
+			g_string_append(g, "\\par\n");
+	}
+	g_string_append(g, "}\n");
+	*len = g->len;
+	return (guint8 *)g_string_free(g, FALSE);
 }
 
 GtkWidget *editor_new(void)
