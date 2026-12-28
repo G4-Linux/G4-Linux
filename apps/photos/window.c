@@ -341,6 +341,12 @@ static void update_toolbar(void)
 	gtk_widget_set_visible(zoom, TRUE);
 	gtk_widget_set_sensitive(zoom, zoomable);
 	gtk_widget_set_opacity(zoom, zoomable ? 1 : 0);
+	static const char *const one[] = {"actual-size", "zoom-to-fit"};
+	for (int i = 0; i < 2; i++) {
+		GAction *a = g_action_map_lookup_action(G_ACTION_MAP(app), one[i]);
+		if (a)
+			g_simple_action_set_enabled(G_SIMPLE_ACTION(a), viewer);
+	}
 	if (viewer) {
 		Photo *p = viewer_photo();
 		if (p) {
@@ -1601,6 +1607,17 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 		select_current();
 		return TRUE;
 	}
+	if (viewer && ctrl && (k == GDK_KEY_equal || k == GDK_KEY_plus || k == GDK_KEY_minus)) {
+		viewer_zoom(k == GDK_KEY_minus ? -1 : 1);
+		return TRUE;
+	}
+	if (viewer && ctrl && (k == GDK_KEY_0 || k == GDK_KEY_9)) {
+		if (k == GDK_KEY_0)
+			viewer_actual_size();
+		else
+			viewer_fit();
+		return TRUE;
+	}
 	if (ctrl && (k == GDK_KEY_equal || k == GDK_KEY_plus || k == GDK_KEY_minus)) {
 		gtk_range_set_value(GTK_RANGE(zoom), gtk_range_get_value(GTK_RANGE(zoom)) + (k == GDK_KEY_minus ? -0.1 : 0.1));
 		return TRUE;
@@ -1627,12 +1644,21 @@ static void a_new_album(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (v
 static void a_find(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; gtk_widget_grab_focus(search); }
 static void a_info(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; on_info(GTK_BUTTON(info_btn), NULL); }
 
+/* The open photo, or else how large the small ones are */
 static void a_zoom(GSimpleAction *a, GVariant *v, gpointer u)
 {
 	(void)a;
 	(void)u;
+	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "viewer")) {
+		viewer_zoom(g_variant_get_int32(v));
+		return;
+	}
 	gtk_range_set_value(GTK_RANGE(zoom), gtk_range_get_value(GTK_RANGE(zoom)) + g_variant_get_int32(v) * 0.1);
 }
+
+/* (these two only with a photo open: update_toolbar()) */
+static void a_actual(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; viewer_actual_size(); }
+static void a_fit(GSimpleAction *a, GVariant *v, gpointer u) { (void)a; (void)v; (void)u; viewer_fit(); }
 
 /* View > Years... All Photos: the Library's, as Command-1 to 4 */
 static void a_view(GSimpleAction *a, GVariant *v, gpointer u)
@@ -1670,6 +1696,7 @@ static const GActionEntry actions[] = {
 	{"quit", a_quit, NULL, NULL, NULL, {0}}, {"close", a_quit, NULL, NULL, NULL, {0}},
 	{"new-album", a_new_album, NULL, NULL, NULL, {0}}, {"find", a_find, NULL, NULL, NULL, {0}},
 	{"info", a_info, NULL, NULL, NULL, {0}}, {"zoom", a_zoom, "i", NULL, NULL, {0}},
+	{"actual-size", a_actual, NULL, NULL, NULL, {0}}, {"zoom-to-fit", a_fit, NULL, NULL, NULL, {0}},
 	{"view", NULL, "i", "0", a_view, {0}}, {"do", a_do, "s", NULL, NULL, {0}},
 };
 
@@ -1692,6 +1719,7 @@ static const G4Menu menu[] = {
 	{"View", NULL, NULL},
 	{"Years", "app.view(0)", "<Primary>1"}, {"Months", "app.view(1)", "<Primary>2"},
 	{"Days", "app.view(2)", "<Primary>3"}, {"All Photos", "app.view(3)", "<Primary>4"}, {"-", NULL, NULL},
+	{"Actual Size", "app.actual-size", "<Primary>0"}, {"Zoom to Fit", "app.zoom-to-fit", "<Primary>9"},
 	{"Zoom In", "app.zoom(1)", "<Primary>plus"}, {"Zoom Out", "app.zoom(-1)", "<Primary>minus"}, {"-", NULL, NULL},
 	{"Show Info", "app.info", "<Primary>i"},
 };

@@ -192,6 +192,9 @@ void viewer_show(GPtrArray *photos, guint index);
 Photo *viewer_photo(void);
 void viewer_step(int d);
 void viewer_reload(void);
+void viewer_zoom(int d);           /* 1 in, -1 out */
+void viewer_actual_size(void);
+void viewer_fit(void);
 void slideshow_start(GPtrArray *photos, guint from);
 
 /* ---- Import (import.c) ---- */

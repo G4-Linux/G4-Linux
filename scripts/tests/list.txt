@@ -406,7 +406,7 @@ notes-typing.sh                test   6000 apps/notes
 passwords-edit.sh              test   300  apps/passwords,apps/keychain
 passwords-search-at-once.sh    test   300  apps/passwords
 photos-album-menu.sh           test   300  apps/photos
-photos-app.sh                  part   -    photos-checks.sh,photos-perf.sh,photos-screens.sh
+photos-app.sh                  part   -    photos-checks.sh,photos-perf.sh,photos-screens.sh,photos-zoom.sh
 photos-ask-scan.sh             test   300  apps/photos
 photos-camera.sh               test   300  apps/photos
 photos-card.sh                 test   300  apps/photos
@@ -418,6 +418,7 @@ photos-perf.sh                 look   -    apps/photos
 photos-scan.sh                 test   300  apps/photos
 photos-screens.sh              look   -    apps/photos
 photos-search-at-once.sh       test   300  apps/photos
+photos-zoom.sh                 test   300  apps/photos
 pictures-marks.sh              hand   -    apps/pictures              # G4-PICTURES: one built with MuPDF
 pictures-safe.sh               hand   -    apps/pictures              # G4-PICTURES: one built with MuPDF
 pictures-signatures.sh         hand   -    apps/pictures              # G4-PICTURES: one built with MuPDF

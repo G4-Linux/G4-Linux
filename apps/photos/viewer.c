@@ -4,6 +4,9 @@
  * fraction of its size that's enough). The ones either side are read ahead, so the
  * arrow keys step without waiting.
  *
+ * Zoomed (View > Zoom In, Control and the wheel), it's dragged about or moved with the wheel. The
+ * photo is read again as large as that needs, and the copy there is stands in until it's ready.
+ *
  * The slideshow: the screen, black, a photo every three seconds, each fading into the
  * next.
  */
@@ -26,6 +29,11 @@ static guint at;
 static Sharp *cache[3];        /* this one, the next, the last */
 static GdkPixbuf *blurry;      /* the thumbnail, while the photo's being read */
 static const Photo *blurry_of;
+static double zoomed;          /* 0: fitted to the window; else screen pixels for each of the photo's */
+static double mid_x, mid_y;    /* zoomed: the photo's pixel in the window's middle */
+static Sharp *large;           /* zoomed past what's made for the window: the photo at that size, w across */
+static gboolean dragging;
+static double drag_x, drag_y;
 
 typedef struct {
 	char *path;
@@ -152,6 +160,203 @@ static void load(void)
 	gtk_widget_queue_draw(area);
 }
 
+/* ---- Zoomed ---- */
+
+#define ZOOM_MOST 8.0
+#define LARGE_MOST (8 << 20)   /* pixels: 32 MB in memory. Past that, this copy is drawn larger. */
+
+/* The photo's own size, turned upright. */
+static gboolean own_size(double *pw, double *ph)
+{
+	if (!list || at >= list->len)
+		return FALSE;
+	const Photo *p = list->pdata[at];
+	const Sharp *s = cache[0];
+	*pw = p->w > 0 ? p->w : s && s->s ? s->sw : 0;
+	*ph = p->h > 0 ? p->h : s && s->s ? s->sh : 0;
+	return *pw >= 1 && *ph >= 1;
+}
+
+static double fitted(double pw, double ph)
+{
+	return MIN(1, MIN(gtk_widget_get_allocated_width(area) / pw, gtk_widget_get_allocated_height(area) / ph));
+}
+
+static void large_done(GObject *o, GAsyncResult *r, gpointer u)
+{
+	(void)o; (void)u;
+	Want *w = g_task_get_task_data(G_TASK(r));
+	GdkPixbuf *pb = g_task_propagate_pointer(G_TASK(r), NULL);
+	if (pb && large && !large->s && large->w == w->w && !g_strcmp0(large->path, w->path) && large->mtime == w->mtime) {
+		large->sw = gdk_pixbuf_get_width(pb);
+		large->sh = gdk_pixbuf_get_height(pb);
+		large->s = surface_from_pixbuf_rgb(pb);
+		if (area)
+			gtk_widget_queue_draw(area);
+	}
+	if (pb)
+		g_object_unref(pb);
+}
+
+/* The photo as large as this zoom shows it (never larger than it is), unless that's at hand. */
+static void large_ask(double pw, double ph)
+{
+	double k = MIN(zoomed, 1);
+	if (pw * k * ph * k > LARGE_MOST)
+		k = sqrt(LARGE_MOST / (pw * ph));
+	int w = (int)ceil(pw * k), h = (int)ceil(ph * k);
+	const Photo *p = list->pdata[at];
+	if (cache[0] && cache[0]->s && cache[0]->sw >= w - 1)
+		return;
+	if (large && !g_strcmp0(large->path, p->path) && large->mtime == p->mtime && large->w >= w)
+		return;
+	sharp_free(large);
+	large = g_new0(Sharp, 1);
+	large->path = g_strdup(p->path);
+	large->mtime = p->mtime;
+	large->w = w;
+	large->h = h;
+	Want *wt = g_new0(Want, 1);
+	wt->path = g_strdup(p->path);
+	wt->mtime = p->mtime;
+	wt->orient = p->orient;
+	wt->w = w;
+	wt->h = h;
+	GTask *t = g_task_new(NULL, NULL, large_done, NULL);
+	g_task_set_task_data(t, wt, (GDestroyNotify)want_free);
+	g_task_run_in_thread(t, read_thread);
+	g_object_unref(t);
+}
+
+static void fit(void)
+{
+	zoomed = 0;
+	dragging = FALSE;
+	sharp_free(large);
+	large = NULL;
+	if (area) {
+		if (gtk_widget_get_window(area))
+			gdk_window_set_cursor(gtk_widget_get_window(area), NULL);
+		gtk_widget_queue_draw(area);
+	}
+}
+
+/* The photo's pixel in the middle, so that no more of the window than need be is empty. */
+static void keep_in(double pw, double ph)
+{
+	double rw = gtk_widget_get_allocated_width(area) / 2.0 / zoomed, rh = gtk_widget_get_allocated_height(area) / 2.0 / zoomed;
+	mid_x = pw <= 2 * rw ? pw / 2 : CLAMP(mid_x, rw, pw - rw);
+	mid_y = ph <= 2 * rh ? ph / 2 : CLAMP(mid_y, rh, ph - rh);
+}
+
+/* To this zoom, the point x,y of the window staying where it is. */
+static void zoom_to(double k, double x, double y)
+{
+	double pw, ph;
+	if (!area || !own_size(&pw, &ph))
+		return;
+	double f = fitted(pw, ph), was = zoomed > 0 ? zoomed : f;
+	if (zoomed <= 0) {
+		mid_x = pw / 2;
+		mid_y = ph / 2;
+	}
+	k = MIN(k, ZOOM_MOST);
+	if (k <= f * 1.001 && f < 1) {
+		fit();
+		return;
+	}
+	k = MAX(k, f);
+	x -= gtk_widget_get_allocated_width(area) / 2.0;
+	y -= gtk_widget_get_allocated_height(area) / 2.0;
+	mid_x += x / was - x / k;
+	mid_y += y / was - y / k;
+	zoomed = k;
+	keep_in(pw, ph);
+	large_ask(pw, ph);
+	gboolean moves = pw * k > gtk_widget_get_allocated_width(area) + 1 || ph * k > gtk_widget_get_allocated_height(area) + 1;
+	g_autoptr(GdkCursor) c = moves ? gdk_cursor_new_from_name(gtk_widget_get_display(area), "grab") : NULL;
+	if (gtk_widget_get_window(area))
+		gdk_window_set_cursor(gtk_widget_get_window(area), c);
+	gtk_widget_queue_draw(area);
+}
+
+static void zoom_by(int d, double x, double y)
+{
+	double pw, ph;
+	if (!area || !own_size(&pw, &ph))
+		return;
+	double was = zoomed > 0 ? zoomed : fitted(pw, ph), k = d > 0 ? was * 1.25 : was / 1.25;
+	if ((was < .999 && k > 1) || (was > 1.001 && k < 1))
+		k = 1;       /* (its own size is never stepped over) */
+	zoom_to(k, x, y);
+}
+
+void viewer_zoom(int d)
+{
+	if (area)
+		zoom_by(d, gtk_widget_get_allocated_width(area) / 2.0, gtk_widget_get_allocated_height(area) / 2.0);
+}
+
+void viewer_actual_size(void)
+{
+	if (area)
+		zoom_to(1, gtk_widget_get_allocated_width(area) / 2.0, gtk_widget_get_allocated_height(area) / 2.0);
+}
+
+void viewer_fit(void)
+{
+	fit();
+}
+
+static void move_by(double dx, double dy)
+{
+	double pw, ph;
+	if (zoomed <= 0 || !own_size(&pw, &ph))
+		return;
+	mid_x += dx / zoomed;
+	mid_y += dy / zoomed;
+	keep_in(pw, ph);
+	gtk_widget_queue_draw(area);
+}
+
+static gboolean draw_zoomed(cairo_t *cr, int W, int H)
+{
+	double pw, ph;
+	if (zoomed <= 0 || !own_size(&pw, &ph))
+		return FALSE;
+	keep_in(pw, ph);     /* (the window may have changed size) */
+	cairo_surface_t *s = NULL;
+	int sw = 0, sh = 0;
+	const Sharp *have[2] = {large, cache[0]};
+	for (int i = 0; i < 2 && !s; i++)
+		if (have[i] && have[i]->s) {
+			s = have[i]->s;
+			sw = have[i]->sw;
+			sh = have[i]->sh;
+		}
+	if (!s && !blurry)
+		return FALSE;
+	if (!s) {
+		sw = gdk_pixbuf_get_width(blurry);
+		sh = gdk_pixbuf_get_height(blurry);
+	}
+	double kx = pw * zoomed / sw, ky = ph * zoomed / sh;
+	gboolean plain = fabs(kx - 1) < .002 && fabs(ky - 1) < .002;    /* pixel for pixel */
+	cairo_save(cr);
+	cairo_translate(cr, floor(W / 2.0 - mid_x * zoomed + .5), floor(H / 2.0 - mid_y * zoomed + .5));
+	if (!plain)
+		cairo_scale(cr, kx, ky);
+	if (s)
+		cairo_set_source_surface(cr, s, 0, 0);
+	else
+		gdk_cairo_set_source_pixbuf(cr, blurry, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), plain ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BILINEAR);
+	cairo_rectangle(cr, 0, 0, sw, sh);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	return TRUE;
+}
+
 static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 {
 	(void)u;
@@ -167,6 +372,8 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 		load();
 		s = cache[0];
 	}
+	if (draw_zoomed(cr, W, H))
+		return TRUE;
 	if (s && s->s) {
 		cairo_set_source_surface(cr, s->s, (W - s->sw) / 2, (H - s->sh) / 2);
 		cairo_paint(cr);
@@ -194,6 +401,48 @@ static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u)
 	gtk_widget_grab_focus(w);
 	if (e->type == GDK_2BUTTON_PRESS && e->button == 1)
 		window_back_to_grid();
+	else if (e->button == 1 && zoomed > 0) {
+		dragging = TRUE;
+		drag_x = e->x;
+		drag_y = e->y;
+	}
+	return TRUE;
+}
+
+static gboolean on_release(GtkWidget *w, GdkEventButton *e, gpointer u)
+{
+	(void)w; (void)e; (void)u;
+	dragging = FALSE;
+	return TRUE;
+}
+
+static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer u)
+{
+	(void)w; (void)u;
+	if (!dragging)
+		return FALSE;
+	move_by(drag_x - e->x, drag_y - e->y);
+	drag_x = e->x;
+	drag_y = e->y;
+	return TRUE;
+}
+
+static gboolean on_scroll(GtkWidget *w, GdkEventScroll *e, gpointer u)
+{
+	(void)w; (void)u;
+	double dx = 0, dy = 0;
+	if (e->direction == GDK_SCROLL_SMOOTH)
+		gdk_event_get_scroll_deltas((GdkEvent *)e, &dx, &dy);
+	else if (e->direction == GDK_SCROLL_LEFT || e->direction == GDK_SCROLL_RIGHT)
+		dx = e->direction == GDK_SCROLL_LEFT ? -1 : 1;
+	else
+		dy = e->direction == GDK_SCROLL_UP ? -1 : 1;
+	if (e->state & GDK_CONTROL_MASK) {
+		if (dy != 0)
+			zoom_by(dy < 0 ? 1 : -1, e->x, e->y);
+	} else {
+		move_by(dx * 50, dy * 50);
+	}
 	return TRUE;
 }
 
@@ -201,8 +450,11 @@ GtkWidget *viewer_new(void)
 {
 	area = gtk_drawing_area_new();
 	gtk_widget_set_can_focus(area, TRUE);
-	gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK);
+	gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_BUTTON1_MOTION_MASK | GDK_SCROLL_MASK);
 	g_signal_connect(area, "draw", G_CALLBACK(on_draw), NULL);
+	g_signal_connect(area, "button-release-event", G_CALLBACK(on_release), NULL);
+	g_signal_connect(area, "motion-notify-event", G_CALLBACK(on_motion), NULL);
+	g_signal_connect(area, "scroll-event", G_CALLBACK(on_scroll), NULL);
 	g_signal_connect(area, "button-press-event", G_CALLBACK(on_press), NULL);
 	return area;
 }
@@ -215,6 +467,7 @@ void viewer_show(GPtrArray *photos, guint index)
 		list = photos ? g_ptr_array_ref(photos) : NULL;
 	}
 	at = index;
+	fit();
 	load();
 	if (area)
 		gtk_widget_grab_focus(area);
@@ -233,6 +486,7 @@ void viewer_step(int d)
 	if (n < 0 || n >= (int)list->len)
 		return;
 	at = (guint)n;
+	fit();
 	load();
 	window_set_viewer_buttons();
 }
@@ -246,6 +500,7 @@ void viewer_reload(void)
 	}
 	g_clear_object(&blurry);
 	blurry_of = NULL;
+	fit();
 	load();
 }
 
