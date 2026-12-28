@@ -17,6 +17,9 @@ the chip's memory, each pixel's two bytes lay the wrong way round. Two mistakes 
   it went through the processor, slow, and by the way above. The front buffer is pinned
   and there already, so the limit is now never below its size.
 
+Tested on that PowerBook: the bytes in the chip's memory are right, its owner sees the
+right colours, and windows move fast.
+
 diff -ru a/src/drmmode_display.c b/src/drmmode_display.c
 --- a/src/drmmode_display.c
 +++ b/src/drmmode_display.c
