@@ -685,10 +685,13 @@ static void gm_item_added(GtkMenuShell *m, GtkWidget *item, gint pos, gpointer u
  * its round corners where there's a compositor, and the corners cut where there isn't (as
  * style_menu does for the shell's own). Done as it's first shown, before it's made. Its
  * shortcuts in our order (gm_keys_mac), the items there now and those that come. */
+static void kn_menu_shown(GtkWidget *menu);     /* (keynav.h) */
 static gboolean gm_menu_shown(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
 {
 	(void)h; (void)n; (void)u;
 	GtkWidget *w = g_value_get_object(&v[0]);
+	if (GTK_IS_MENU(w))
+		kn_menu_shown(w);
 	if (!GTK_IS_MENU(w) || g_object_get_data(G_OBJECT(w), "g4-styled"))
 		return TRUE;
 	g_object_set_data(G_OBJECT(w), "g4-styled", GINT_TO_POINTER(1));

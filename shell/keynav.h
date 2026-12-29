@@ -5,7 +5,8 @@
  *
  *   Control-Option-M   (or Control-F2) the menu bar: Left and Right go along it (all of it, its extras too), Down or
  *                      Return opens, Escape goes back to the program. In an open menu Left and Right
- *                      open the next one, across the bar's several GtkMenuBars.
+ *                      open the next one, across the bar's several GtkMenuBars. (The pointer sliding along
+ *                      the bar with a menu open does too: kn_slid, at the end of the menu bar's part.)
  *   Control-Option-D   (or Control-F3) the Dock: Left and Right (Home, End, or a name's first letter) choose, Return
  *                      opens, Up or Down opens the icon's menu, Escape leaves.
  *
@@ -216,6 +217,85 @@ static void kn_watch_bars(GtkWidget *w, gpointer u)
 	} else if (GTK_IS_CONTAINER(w)) {
 		gtk_container_foreach(GTK_CONTAINER(w), kn_watch_bars, u);
 	}
+}
+
+/* The pointer sliding along the bar with a menu open, onto an item of another GtkMenuBar (from File to the program's
+ * name, or to Go): GTK opens the next one only within one GtkMenuBar, so here the open one closes and that one opens, as
+ * if it had been pressed. (Not the ones without a menu: the clock, Search.) */
+static GtkMenuShell *kn_open_bar(GtkWidget *w)
+{
+	GtkMenuShell *found = NULL;
+	if (GTK_IS_MENU_BAR(w)) {
+		GtkWidget *now = gtk_menu_shell_get_selected_item(GTK_MENU_SHELL(w));
+		GtkWidget *menu = now ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(now)) : NULL;
+		return menu && gtk_widget_get_visible(menu) ? GTK_MENU_SHELL(w) : NULL;
+	}
+	g_autoptr(GList) l = GTK_IS_CONTAINER(w) ? gtk_container_get_children(GTK_CONTAINER(w)) : NULL;
+	for (GList *k = l; k && !found; k = k->next)
+		found = kn_open_bar(k->data);
+	return found;
+}
+
+typedef struct { GtkWidget *item; GdkWindow *window; gboolean held; } Slid;
+
+static void kn_slid_free(gpointer p)
+{
+	Slid *s = p;
+	g_object_unref(s->item);
+	g_object_unref(s->window);
+	g_free(s);
+}
+
+static gboolean kn_slid_open(gpointer p)
+{
+	Slid *s = p;
+	kn.open_idle = 0;
+	if (gtk_widget_get_toplevel(s->item) != bar || gdk_window_is_destroyed(s->window) || kn_open_bar(bar))
+		return G_SOURCE_REMOVE;
+	for (int up = 0; up <= !s->held; up++) {        /* (the button still held down: its own release comes) */
+		GdkEvent *e = gdk_event_new(up ? GDK_BUTTON_RELEASE : GDK_BUTTON_PRESS);
+		e->button.window = g_object_ref(s->window);
+		e->button.button = 1;
+		e->button.time = gdk_x11_get_server_time(gtk_widget_get_window(bar));
+		gdk_event_set_device(e, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_display_get_default())));
+		gtk_main_do_event(e);
+		gdk_event_free(e);
+	}
+	return G_SOURCE_REMOVE;
+}
+
+static gulong kn_slide_hook;
+static gboolean kn_slid(GSignalInvocationHint *h, guint n, const GValue *v, gpointer u)
+{
+	(void)h; (void)n; (void)u;
+	GtkMenuShell *open = kn_open_bar(bar);
+	if (!open && !kn.open_idle) {
+		kn_slide_hook = 0;
+		return FALSE;                           /* (all closed: nothing listens until the next one opens) */
+	}
+	GdkEvent *e = g_value_get_boxed(&v[1]);
+	if (!open || kn.open_idle || !e || e->type != GDK_ENTER_NOTIFY || e->crossing.mode != GDK_CROSSING_NORMAL)
+		return TRUE;
+	GtkWidget *item = gtk_get_event_widget(e);
+	while (item && !GTK_IS_MENU_ITEM(item))
+		item = gtk_widget_get_parent(item);
+	GtkWidget *shell = item ? gtk_widget_get_parent(item) : NULL;
+	if (!GTK_IS_MENU_BAR(shell) || GTK_MENU_SHELL(shell) == open || gtk_widget_get_toplevel(item) != bar ||
+	    !gtk_widget_get_sensitive(item) || !gtk_menu_item_get_submenu(GTK_MENU_ITEM(item)))
+		return TRUE;
+	Slid *s = g_new0(Slid, 1);
+	*s = (Slid){g_object_ref(item), g_object_ref(e->crossing.window), (e->crossing.state & GDK_BUTTON1_MASK) != 0};
+	kn.open_idle = g_idle_add_full(G_PRIORITY_DEFAULT, kn_slid_open, s, kn_slid_free);
+	gtk_menu_shell_cancel(open);
+	return TRUE;
+}
+
+/* (globalmenu.h, as a menu is shown) one of the bar's: from now on the pointer is followed. */
+static void kn_menu_shown(GtkWidget *menu)
+{
+	GtkWidget *item = gtk_menu_get_attach_widget(GTK_MENU(menu));
+	if (!kn_slide_hook && GTK_IS_MENU_ITEM(item) && gtk_widget_get_toplevel(item) == bar && GTK_IS_MENU_BAR(gtk_widget_get_parent(item)))
+		kn_slide_hook = g_signal_add_emission_hook(g_signal_lookup("enter-notify-event", GTK_TYPE_WIDGET), 0, kn_slid, NULL, NULL);
 }
 
 static void menu_bar_keys(void)

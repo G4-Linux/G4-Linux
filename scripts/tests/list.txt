@@ -239,6 +239,7 @@ login-keys.sh                  test   300  shell
 login-pointer.sh               test   300  shell,apps/dm,branding/desktop
 login-small.sh                 test   300  apps/lock,apps/setup
 menu-changes.sh                test   300  apps/settings/appearance-module.c
+menu-slide.sh                  test   300  shell,apps/text
 mock-iwd.py                    part   -    wifi-not-woken.sh
 opened-again.sh                test   300  apps/settings,apps/wm
 own-procs.sh                   part   -    -
