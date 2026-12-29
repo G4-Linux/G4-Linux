@@ -3,8 +3,9 @@
 
 # ioquake3, the engine of the App Store's Quake III Arena (games-fps/quake3): SDL 2 and
 # OpenGL 1, with the game's own code compiled for the G4 (the code in the free version is too
-# old for this engine). Without voice chat, downloads from game servers and the renderer for
-# newer chips. From its development tree of 27 December 2026.
+# old for this engine). Its sound is mixed by the engine itself, as in the original. Without
+# voice chat, downloads from game servers and the renderer for newer chips. From its
+# development tree of 27 December 2026.
 
 EAPI=8
 
@@ -25,7 +26,6 @@ DEPEND="
 	media-libs/libogg
 	media-libs/libsdl2[joystick,opengl,sound,video]
 	media-libs/libvorbis
-	media-libs/openal
 	media-libs/opus
 	media-libs/opusfile
 	virtual/opengl
@@ -43,6 +43,7 @@ src_configure() {
 		-DUSE_VOIP=OFF
 		-DUSE_MUMBLE=OFF
 		-DUSE_HTTP=OFF
+		-DUSE_OPENAL=OFF
 		-DUSE_INTERNAL_LIBS=OFF
 		-DUSE_INTERNAL_SDL=OFF
 		-DUSE_INTERNAL_ZLIB=OFF

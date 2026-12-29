@@ -102,3 +102,6 @@ Tetravex | window 180 ; key ctrl+n ; click 200 200
 Hitori | window 180 ; click 150 150
 Aisleriot | window 240 ; key space
 Sudoku | window 240 ; click 300 200 ; key 5
+GParted | look a password window, or the disk drawn as a bar ; window 120
+Qalculate! | window 120 ; type 5ft to cm ; key Return
+Maelstrom | look a starfield and the menu in its window ; window 120 ; key p

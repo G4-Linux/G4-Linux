@@ -21,6 +21,9 @@ KEYWORDS="~ppc"
 RESTRICT="strip"
 
 QA_PREBUILT="*"
+# (Its own programs, for x86, aren't run: what they'd need isn't needed.)
+REQUIRES_EXCLUDE="*"
+PROVIDES_EXCLUDE="*"
 
 src_unpack() {
 	# (A shell script with the archive behind it, which begins at this byte.)

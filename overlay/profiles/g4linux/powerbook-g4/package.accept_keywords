@@ -274,8 +274,13 @@ net-misc/freerdp:3 ~ppc
 <games-rpg/drascula-9999 **
 <dev-libs/qqwing-9999 **
 <games-emulation/msx-games-9999 **
-# Qt. Nothing on the disc uses it, but three of the App Store's do: SuperTux (by way of OpenAL), mGBA (which
-# also needs qtmultimedia, above) and FCEUX (which needs qttools).
+# Qt. Nothing on the disc uses it, but two of the App Store's do: mGBA (which also needs qtmultimedia,
+# above) and FCEUX (which needs qttools).
 <dev-qt/qtbase-9999 ~ppc
 <dev-qt/qttranslations-9999 ~ppc
 <dev-qt/qttools-9999 ~ppc
+# More for the App Store.
+<games-action/maelstrom-9999 **
+<sys-block/gparted-9999 ~ppc
+<sci-calculators/qalculate-gtk-9999 ~ppc
+<sci-libs/libqalculate-9999 ~ppc

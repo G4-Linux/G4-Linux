@@ -149,3 +149,6 @@ x11-libs/wxGTK -sdl -opengl -spell -gstreamer
 games-fps/quake1-demodata symlink
 # Quake II draws with the graphics chip, or with the processor where there's no OpenGL.
 games-fps/yamagi-quake2 softrender
+# OpenAL without its own settings window, which is all it needs Qt for: SuperTux and the others
+# that use it are a smaller download.
+media-libs/openal -gui
