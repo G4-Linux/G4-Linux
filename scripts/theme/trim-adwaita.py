@@ -10,12 +10,14 @@ as Adwaita has them (so metrics and looks stay the same), and leaves out:
   - widgets and modes nothing on the desktop shows: on-screen-display overlays (.osd: all but the colour
     editor's pop-ups, which GTK's colour chooser shows), header bars' selection mode, in-app notifications,
     GNOME's content views, shortcut windows' keycaps, touch handles and magnifiers, volume buttons'
-    popups, GtkAssistant, needs-attention dots, development-build title bars;
+    popups, GtkAssistant, needs-attention dots, development-build title bars, the glow at a page's end;
   - every :backdrop rule but those of a client-side frame's shadow, a tree view's lines and plain
     buttons: Adwaita's dims a window behind others, and base.css said the focused look again for each one
     (a window behind changes little). base.css keeps the few that differ;
   - (given base.css) each declaration base.css sets again for the very same selectors, later: it can
     never take effect.
+And Adwaita's own blues are the accent colour here, by its names in colors-*.css and base.css: what base.css says
+nothing about (a ticked box under the pointer, say) follows the accent chosen too (scripts/tests/theme-accent.sh).
 
   trim-adwaita.py ADWAITA.css GTK_VERSION [base.css] > widgets.css
     as G4 Linux makes it: trim-adwaita.py gtk-contained.css 3.24.52 branding/desktop/theme/gtk-3.0/base.css
@@ -37,10 +39,32 @@ DROP = [  # (why, pattern matched against each selector of a rule)
     ("GtkAssistant", r"\bassistant\b"),
     ("needs-attention dots", r"\.needs-attention\b"),
     ("development builds", r"\.devel\b"),
+    ("the glow at a page's end", r"\bovershoot\b"),
     ("behind (:backdrop)", r":backdrop"),
 ]
 DROP_RE = [(why, re.compile(p)) for why, p in DROP]
 ASSETS = 'url("resource:///org/gtk/libgtk/theme/Adwaita/assets/'
+
+
+# Adwaita's blues, and what each is here: the accent, a shade of it, or the words on it, paler
+PALER = "alpha(@g4_on_accent, 0.7)"
+BLUES = {
+    "#3584e4": "@g4_accent",
+    "#1b6acb": "@g4_accent_border", "#15539e": "@g4_accent_border", "#185fb4": "@g4_accent_border",
+    "#629fea": "@g4_accent_hover", "#3987e5": "@g4_accent_hover", "#478fe6": "@g4_accent_hover", "#5d9de9": "@g4_accent_hover",
+    "#1961b9": "@g4_accent_active", "#2f80e3": "@g4_accent_active",
+    "#acccf4": PALER, "#9ac2f2": PALER, "#86b5ef": PALER, "#71a8eb": PALER, "#c2daf7": PALER, "#d1e1f5": PALER, "#a1bad8": PALER,
+    "rgba(27, 106, 203, 0.2)": "alpha(@g4_accent, 0.2)", "rgba(53, 132, 228, 0.8)": "alpha(@g4_accent, 0.8)",
+    "rgba(53, 132, 228, 0)": "transparent", "rgba(24, 95, 180, 0.5)": "alpha(@g4_accent_border, 0.5)",
+}
+
+
+def accented(text, sels=()):
+    """The text with the accent for Adwaita's blues; in a link's rule, a link's colour."""
+    link = any(":link" in s or ":visited" in s for s in sels) and not any(":selected" in s for s in sels)
+    for blue, ours in BLUES.items():
+        text = text.replace(blue, "@g4_link" if link and ours in ("@g4_accent", "@g4_accent_border") else ours)
+    return text
 
 
 def split_top(s, sep=","):
@@ -127,7 +151,7 @@ def trim(css):
     kept, stats, used_frames = [], {}, set()
     for it in items(css):
         if it[0] != "rule":
-            kept.append(it)
+            kept.append((it[0], accented(it[1])) if it[0] == "define" else it)
             continue
         sels, body = it[1], it[2]
         keep = []
@@ -144,7 +168,7 @@ def trim(css):
             continue
         for m in re.finditer(r"animation(?:-name)?:\s*([\w-]+)", body):
             used_frames.add(m.group(1))
-        kept.append(("rule", keep, body.replace('url("assets/', ASSETS)))
+        kept.append(("rule", keep, accented(body, keep).replace('url("assets/', ASSETS)))
     # @keyframes no kept rule names are left out too
     kept = [k for k in kept if k[0] != "keyframes" or k[1] in used_frames]
     return kept, stats

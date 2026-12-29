@@ -447,6 +447,7 @@ scroll-moves.sh                test   300  apps/files apps/photos apps/pictures
 notes-to-text.sh               test   300  apps/notes apps/text
 text-saving.sh                 test   300  apps/text
 today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
+theme-accent.sh               test   120  branding/desktop
 today-any-town.sh              test   300  apps/today
 today-checks.sh                test   600  apps/today
 today-data.py                  part   -    today-app.sh

@@ -59,7 +59,7 @@ flowbox flowboxchild:selected {
 row:selected:backdrop, list row:selected:backdrop, treeview.view:selected:backdrop, .view:selected:backdrop,
 iconview:selected:backdrop, flowbox flowboxchild:selected:backdrop {
 	background-color: @g4_unfocused_selection; color: @g4_text; }
-textview text selection, textview text selection:focus, entry selection, entry selection:focus, label selection,
+textview text selection, textview text selection:focus, .view text selection, .view text selection:focus, entry selection, entry selection:focus, label selection,
 spinbutton selection {
 	background-color: @g4_highlight; color: @g4_text; }
 iconview:selected, .view:selected { border-radius: 5px; }
@@ -98,14 +98,19 @@ button:disabled label { color: @g4_text_disabled; }
 button.suggested-action, button.default, dialog button.default, messagedialog button.suggested-action {
 	background-color: @g4_accent; background-image: none; border-color: @g4_accent_border; color: @g4_on_accent; }
 button.suggested-action label, button.default label { color: @g4_on_accent; }
-button.suggested-action:hover, button.default:hover { background-color: @g4_accent_hover; }
-button.suggested-action:active, button.default:active { background-color: @g4_accent_active; }
+/* (the accent under the pointer and pressed too: widgets.css has GTK's own blue there, as a picture over the colour) */
+button.suggested-action:hover, button.default:hover {
+	background-color: @g4_accent_hover; background-image: none; border-color: @g4_accent_border; color: @g4_on_accent; }
+button.suggested-action:active, button.default:active, button.suggested-action:checked, button.default:checked {
+	background-color: @g4_accent_active; background-image: none; border-color: @g4_accent_border; color: @g4_on_accent; }
+button.suggested-action.flat:not(:hover):not(:active):not(:checked):not(:disabled), button.suggested-action.flat:not(:hover):not(:active):not(:checked):not(:disabled) label { color: @g4_accent; }
 button.destructive-action { background-color: @g4_control; background-image: none; border-color: @g4_border; color: @g4_destructive; }
 /* (reached with Tab it's the default button too, whose words are white: here, on this one's own white, they couldn't be seen) */
 button.destructive-action.default:not(:hover):not(:active):not(:disabled):not(:backdrop) label { color: @g4_destructive; }
 dialog button.destructive-action.default:not(:hover):not(:active):not(:disabled):not(:backdrop) label { color: @g4_on_accent; }   /* (blue in these) */
 /* (a default button that can't be pressed yet looks like any disabled one, not like the default) */
-button.suggested-action:disabled, button.default:disabled, button.suggested-action:disabled:backdrop, button.default:disabled:backdrop {
+button.suggested-action:disabled, button.default:disabled, button.suggested-action:disabled:backdrop, button.default:disabled:backdrop,
+button.suggested-action:disabled:checked, button.suggested-action:disabled:active {
 	background-color: @g4_control_disabled; background-image: none; border-color: @g4_separator; color: @g4_text_disabled; }
 button.suggested-action:disabled label, button.default:disabled label { color: @g4_text_disabled; }
 button.image-button { padding: 3px 6px; }
