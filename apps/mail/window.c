@@ -3370,7 +3370,9 @@ static void on_destroy(GtkWidget *w, gpointer u)
 	main_window = NULL;
 }
 
-static void on_focus_change(GtkWidget *w, GdkEvent *e, gpointer u)
+/* (FALSE, always: GTK has to hear of it, too. Without that the lists don't know that they have the keyboard, and
+ * the arrow keys do nothing in them.) */
+static gboolean on_focus_change(GtkWidget *w, GdkEvent *e, gpointer u)
 {
 	(void)w;
 	(void)e;
@@ -3378,6 +3380,7 @@ static void on_focus_change(GtkWidget *w, GdkEvent *e, gpointer u)
 	/* selections are blue only in the column that has the keyboard */
 	gtk_widget_queue_draw(list_view);
 	gtk_widget_queue_draw(side_view);
+	return FALSE;
 }
 
 /* (and no set-up: signing in again would only put another account beside those) */
