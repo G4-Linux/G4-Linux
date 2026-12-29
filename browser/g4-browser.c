@@ -2032,16 +2032,22 @@ static gboolean sandbox_works(void)
 		NULL, NULL, NULL, NULL, &status, NULL) && g_spawn_check_wait_status(status, NULL);
 }
 
-/* WebKit's settings, without "speculation rules": a page may name links there that are to be loaded ahead. The Browser doesn't,
+/* WebKit's settings. Without "speculation rules": a page may name links there that are to be loaded ahead. The Browser doesn't,
  * for memory, network and processor cost a G4 more than that brings; and up to its 2.52 series, WebKit went through every element of
- * a page for such links after each change of a style, in pages without rules too: four times a letter typed into a forum's box. */
+ * a page for such links after each change of a style, in pages without rules too: four times a letter typed into a forum's box.
+ *
+ * And without service workers, a site's own script that stays in the background. After each page WebKit looks whether that script has
+ * changed, and with libsoup (up to its 2.52 series) it asks without the cookies that are for the site itself: the request doesn't say
+ * which site it is made for. A forum that starts a visit for whoever comes without one then gives the person a stranger's visit in place
+ * of their own, and refuses their next reaction or post. Sites work without service workers; on a G4 it is also one process fewer. */
 static WebKitSettings *new_settings(void)
 {
 	WebKitSettings *s = webkit_settings_new();
 	WebKitFeatureList *all = webkit_settings_get_all_features();
 	for (gsize i = 0; i < webkit_feature_list_get_length(all); i++) {
 		WebKitFeature *f = webkit_feature_list_get(all, i);
-		if (!strcmp(webkit_feature_get_identifier(f), "SpeculationRulesPrefetch"))
+		const char *id = webkit_feature_get_identifier(f);
+		if (!strcmp(id, "SpeculationRulesPrefetch") || !strcmp(id, "ServiceWorkers"))
 			webkit_settings_set_feature_enabled(s, f, FALSE);
 	}
 	webkit_feature_list_unref(all);
