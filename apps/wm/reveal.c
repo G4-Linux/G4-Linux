@@ -12,7 +12,11 @@
  * steering with the mouse, not reaching for the menu bar, so its edges bring nothing up
  * (XFixes says when the pointer's picture changes: over the full-screen window, a blank
  * one is a game's). And a button held down keeps a panel up only if it was pressed
- * there: one held since before (firing, in a game) doesn't. */
+ * there: one held since before (firing, in a game) doesn't.
+ *
+ * Nor for a pointer that was resting at the edge already when the window went full screen:
+ * nobody reached for anything. A game that starts so holds the pointer from then on, and
+ * the menu bar would lie over it for good. It has to leave the edge first. */
 #include "wm.h"
 
 #include <X11/extensions/Xfixes.h>
@@ -22,6 +26,8 @@
 
 static Window edge[2];          /* 0: the top edge, 1: the bottom */
 static bool shown[2];           /* the menu bar (0) or the Dock (1) brought over full screen */
+static bool up[2];              /* the edge is there */
+static bool resting[2];         /* the pointer was on it when it came: not till it has left */
 static Rect on;                 /* the screen the full-screen window is on */
 static double next_check;
 static unsigned held_at_reveal[2];  /* the buttons already down when the panel came up */
@@ -120,6 +126,7 @@ void reveal_update(void)
 		for (int i = 0; i < 2; i++) {
 			if (edge[i])
 				XUnmapWindow(dpy, edge[i]);
+			up[i] = resting[i] = false;
 			hide(i);
 		}
 		return;
@@ -127,7 +134,7 @@ void reveal_update(void)
 	on = monitor_of(f);
 	for (int i = 0; i < 2; i++) {
 		if (!edge[i]) {
-			XSetWindowAttributes a = {.override_redirect = True, .event_mask = EnterWindowMask};
+			XSetWindowAttributes a = {.override_redirect = True, .event_mask = EnterWindowMask | LeaveWindowMask};
 			edge[i] = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, 0, InputOnly, CopyFromParent,
 						CWOverrideRedirect | CWEventMask, &a);
 		}
@@ -135,10 +142,20 @@ void reveal_update(void)
 		XMoveResizeWindow(dpy, edge[i], on.x, i ? on.y + on.h - 1 : on.y, on.w, 1);
 		/* (Out of the way while its panel is shown: a click at the very top of the
 		 * screen is the menu bar's.) */
-		if (shown[i])
+		if (shown[i]) {
 			XUnmapWindow(dpy, edge[i]);
-		else
-			XMapRaised(dpy, edge[i]);
+			up[i] = false;
+			continue;
+		}
+		if (!up[i]) {
+			Window rw, cw;
+			int px, py, wx, wy;
+			unsigned mask;
+			resting[i] = XQueryPointer(dpy, root, &rw, &cw, &px, &py, &wx, &wy, &mask) &&
+				px >= on.x && px < on.x + on.w && py == (i ? on.y + on.h - 1 : on.y);
+			up[i] = true;
+		}
+		XMapRaised(dpy, edge[i]);
 	}
 }
 
@@ -173,12 +190,16 @@ static bool menu_open(int i, Rect panel)
 	return open;
 }
 
-/* The pointer reached an edge: that panel over the full-screen window. */
+/* The pointer reached an edge: that panel over the full-screen window. (Or left it.) */
 bool reveal_enter(XCrossingEvent *e)
 {
 	for (int i = 0; i < 2; i++)
 		if (edge[i] && e->window == edge[i]) {
-			if (!shown[i] && fullscreen_in_front() && !hid_cursor) {
+			if (e->type == LeaveNotify) {
+				resting[i] = false;
+				return true;
+			}
+			if (!shown[i] && fullscreen_in_front() && !hid_cursor && !resting[i]) {
 				shown[i] = true;
 				held_at_reveal[i] = e->state & (Button1Mask | Button2Mask | Button3Mask);
 				next_check = now_ms() + REVEAL_CHECK_MS;

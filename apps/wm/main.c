@@ -569,7 +569,7 @@ static void handle_event(XEvent *e)
 	case EnterNotify:
 	case LeaveNotify:
 		last_time = e->xcrossing.time;
-		if (e->type == EnterNotify && reveal_enter(&e->xcrossing))
+		if (reveal_enter(&e->xcrossing))
 			break;
 		handle_crossing(&e->xcrossing);
 		break;

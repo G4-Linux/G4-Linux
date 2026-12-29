@@ -2570,6 +2570,30 @@ def t_fullscreen_reveal(s):
     check(above(bar), 'not full screen: the menu bar above it as always')
 
 
+def t_fullscreen_resting(s):
+    """A window goes full screen while the pointer rests at the top edge, as when a game is started
+    from the menu bar's search: the menu bar stays under it, for nobody reached for it. Once the
+    pointer has been elsewhere, the edge brings it as always."""
+    bar = dock(s, 'Menu Bar', 0, 24, top=24, events=X.ButtonPressMask)
+    c = s.make('Game', 400, 300, cls='Game')
+    check(wait_for(lambda: s.active() == c), 'in front')
+    xdo('mousemove', 500, 0)
+    subprocess.run(['wmctrl', '-i', '-r', hex(c), '-b', 'add,fullscreen'])
+    check(wait_for(lambda: s.geom(c) == (0, 0, SW, SH)), 'full screen')
+    above = lambda w: s.stacking().index(w) > s.stacking().index(c)
+    time.sleep(0.8)
+    check(not above(bar), 'the pointer was at the top already: the menu bar stays under it')
+    xdo('mousemove', 520, 0)
+    time.sleep(0.4)
+    check(not above(bar), 'moved along the edge: still under it')
+    xdo('mousemove', 500, 400)
+    time.sleep(0.2)
+    xdo('mousemove', 500, 0)
+    check(wait_for(lambda: above(bar)), 'away and back to the top: the menu bar over it')
+    xdo('mousemove', 500, 400)
+    check(wait_for(lambda: not above(bar), 2), 'and under it again')
+
+
 def t_reused_ids(s):
     """A program destroying a window and at once making another that gets the same id (X
     lets ids be used again): the new window is managed, never taken for the old one (an
@@ -3751,7 +3775,7 @@ TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal
          t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_desktop_keys, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing, t_locked,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_corners, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
-         t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,
+         t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_fullscreen_resting, t_reused_ids, t_tile_real, t_tile_minimums,
          t_tile_seam, t_terminal_padding, t_snap_assist,
          t_switcher, t_switcher_icon, t_switcher_windows, t_force_quit, t_force_quit_menu, t_close_offer, t_undrawn_background,
          t_last_picture, t_grown_background, t_look, t_desktops_dynamic, t_desktops_parked, t_looks]
