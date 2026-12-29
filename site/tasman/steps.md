@@ -21,7 +21,7 @@ By hand, with every update:
 
 {steps} steps forward in {updates} updates since G4 Linux 27 came out on {since}, and {release} in the release itself. Everything an owner gets is here, however small.
 
-Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 21 has since been installed on that PowerBook.
+Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 22 has since been installed on that PowerBook.
 
 ## Update 22
 
