@@ -3,8 +3,9 @@
 
 # G4 Linux revision of Gentoo's mesa-26.2.7, unchanged but for this note: built with
 # G4 Linux's patches (forge/portage/patches/media-libs/mesa): nv30 vertex fetch on
-# big-endian without the CPU, and textures allowed in GART on 32 MB cards. The revision
-# is so Software Update installs the patched build over the plain one.
+# big-endian without the CPU, textures allowed in GART on 32 MB cards, and on the GeForce
+# FX 5200 tiled buffers and a clear that isn't done twice. The revision is so Software
+# Update installs the patched build over the plain one.
 
 EAPI=8
 

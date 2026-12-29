@@ -1,0 +1,83 @@
+drm/nouveau: switch NV34's tile regions on with the bit that this chip has
+
+A tile region lays a surface out in the card's memory in small blocks instead of whole lines, so that
+points above one another share a page of the memory. The chip fills and reads such a surface much
+faster. NV10 to NV1x switch a region on with bit 31 of its base; from NV20 on it's bit 0, and the
+status register's bit 31 says that the region is valid.
+
+nouveau gives NV34 (GeForce FX 5200) NV10's functions, since its memory is found in NV10's way. So a
+region was set up with bit 31, the chip took no notice (its status stayed 0x00000040), and every
+surface was linear. nv34.c keeps NV10's way of finding the memory and sets bit 0. There's no
+compression of the depth buffer on this chip.
+
+Measured on a 12-inch PowerBook G4 (GeForce FX Go5200, 32 MB), a screen of 1024x768 with its colour
+and depth in tile regions: plain points 547 million a second, 186 before; blended 318, 95 before; depth
+read and written 318, 95 before.
+
+What puts a program's own buffers into regions is Mesa's half: nv30 tiled buffers (0009).
+
+--- a/drivers/gpu/drm/nouveau/include/nvkm/subdev/fb.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/subdev/fb.h
+@@ -73,6 +73,7 @@
+ int nv20_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
+ int nv25_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
+ int nv30_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
++int nv34_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
+ int nv35_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
+ int nv36_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
+ int nv40_fb_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_fb **);
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -387,7 +387,7 @@
+ 	.bus      = { 0x00000001, nv31_bus_new },
+ 	.clk      = { 0x00000001, nv04_clk_new },
+ 	.devinit  = { 0x00000001, nv10_devinit_new },
+-	.fb       = { 0x00000001, nv10_fb_new },
++	.fb       = { 0x00000001, nv34_fb_new },
+ 	.gpio     = { 0x00000001, nv10_gpio_new },
+ 	.i2c      = { 0x00000001, nv04_i2c_new },
+ 	.imem     = { 0x00000001, nv04_instmem_new },
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/Kbuild
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/Kbuild
+@@ -6,6 +6,7 @@
+ nvkm-y += nvkm/subdev/fb/nv20.o
+ nvkm-y += nvkm/subdev/fb/nv25.o
+ nvkm-y += nvkm/subdev/fb/nv30.o
++nvkm-y += nvkm/subdev/fb/nv34.o
+ nvkm-y += nvkm/subdev/fb/nv35.o
+ nvkm-y += nvkm/subdev/fb/nv36.o
+ nvkm-y += nvkm/subdev/fb/nv40.o
+--- /dev/null
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/nv34.c
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: MIT
++#include "priv.h"
++#include "ram.h"
++
++/* NV34's memory is set up as NV10's is (nv10_ram_new), but its tile regions
++ * are those of NV20 and later: bit 0 switches one on. With NV10's bit 31 the
++ * status registers never say "valid", and every surface stays linear. There
++ * is no depth compression. */
++static void
++nv34_fb_tile_init(struct nvkm_fb *fb, int i, u32 addr, u32 size, u32 pitch,
++		  u32 flags, struct nvkm_fb_tile *tile)
++{
++	tile->addr  = 0x00000001 | addr;
++	tile->limit = max(1u, addr + size) - 1;
++	tile->pitch = pitch;
++}
++
++static const struct nvkm_fb_func
++nv34_fb = {
++	.tile.regions = 8,
++	.tile.init = nv34_fb_tile_init,
++	.tile.fini = nv10_fb_tile_fini,
++	.tile.prog = nv10_fb_tile_prog,
++	.ram_new = nv10_ram_new,
++};
++
++int
++nv34_fb_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst, struct nvkm_fb **pfb)
++{
++	return nvkm_fb_new_(&nv34_fb, device, type, inst, pfb);
++}

@@ -1,0 +1,82 @@
+nv30: what's drawn on lies in the chip's tile regions (GeForce FX 5200)
+
+Mesa asked the kernel for plain linear memory for everything it draws on: for this generation the
+kernel's "tile mode" (the pitch of a tile region) was left out when the library moved into Mesa. A
+tile region puts points above one another into the same page of the memory; the chip fills it about
+three times as fast.
+
+So a colour or depth buffer of half a megabyte or more gets a region's pitch, by the same rule as a
+buffer for the screen has it, and asks for a region. The chip has eight; a buffer that gets none is
+linear, as before, and right all the same: the memory controller does it all.
+
+Only on NV34, where it has been tried. It needs the kernel to switch the regions on with this chip's
+own bit (linux 0119); without that nothing changes.
+
+--- a/src/gallium/drivers/nouveau/nv30/nv30_miptree.c
++++ b/src/gallium/drivers/nouveau/nv30/nv30_miptree.c
+@@ -441,6 +441,16 @@
+    d = (pt->target == PIPE_TEXTURE_3D) ? pt->depth0 : 1;
+    blocksz = util_format_get_blocksize(pt->format);
+ 
++   /* What's drawn on (colour and depth) goes into one of the chip's eight tile
++    * regions, as X's screen does: the chip fills it about three times as fast.
++    * The memory controller does it all, a surface that gets no region is linear
++    * and still right. Only the big ones, so that they last, and only on NV34,
++    * where it has been tried. (G4 Linux) */
++   bool tiled = dev->chipset == 0x34 && pt->last_level == 0 &&
++                (pt->target == PIPE_TEXTURE_2D || pt->target == PIPE_TEXTURE_RECT) &&
++                (pt->bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL | PIPE_BIND_SCANOUT)) &&
++                (blocksz == 2 || blocksz == 4) && w * h * blocksz >= 512 * 1024;
++
+    if ((pt->target == PIPE_TEXTURE_RECT) ||
+        (pt->bind & PIPE_BIND_SCANOUT) ||
+        !util_is_power_of_two_or_zero(pt->width0) ||
+@@ -449,7 +459,7 @@
+        mt->ms_mode) {
+       mt->uniform_pitch = util_format_get_nblocksx(pt->format, w) * blocksz;
+       mt->uniform_pitch = align(mt->uniform_pitch, 64);
+-      if (pt->bind & PIPE_BIND_SCANOUT) {
++      if (tiled || (pt->bind & PIPE_BIND_SCANOUT)) {
+          struct nv30_screen *screen = nv30_screen(pscreen);
+          int pitch_align = MAX2(
+                screen->eng3d->oclass >= NV40_3D_CLASS ? 1024 : 256,
+@@ -502,7 +512,13 @@
+    if (!(pt->bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL | PIPE_BIND_SCANOUT |
+                      PIPE_BIND_SHARED | PIPE_BIND_DISPLAY_TARGET)))
+       dom |= NOUVEAU_BO_GART;
+-   ret = nouveau_bo_new(dev, dom, 256, size, NULL, &mt->base.bo);
++   union nouveau_bo_config config = {0};
++   if (tiled && mt->uniform_pitch) {
++      config.nv04.surf_flags = (blocksz == 4 ? 2 : 1) |
++                               (util_format_is_depth_or_stencil(pt->format) ? 4 : 0);
++      config.nv04.surf_pitch = mt->uniform_pitch;
++   }
++   ret = nouveau_bo_new(dev, dom, 256, size, &config, &mt->base.bo);
+    if (ret) {
+       FREE(mt);
+       return NULL;
+--- a/src/gallium/winsys/nouveau/drm/nouveau.c
++++ b/src/gallium/winsys/nouveau/drm/nouveau.c
+@@ -714,6 +714,9 @@
+          info->tile_flags = (config->nv50.memtype & 0x07f) << 8 |
+                             (config->nv50.memtype & 0x180) << 9;
+          info->tile_mode  = config->nv50.tile_mode >> 4;
++      } else {
++         info->tile_flags |= config->nv04.surf_flags & 7;
++         info->tile_mode   = config->nv04.surf_pitch;
+       }
+    }
+ 
+--- a/src/gallium/winsys/nouveau/drm/nouveau.h
++++ b/src/gallium/winsys/nouveau/drm/nouveau.h
+@@ -62,6 +62,10 @@
+ 
+ union nouveau_bo_config {
+    struct {
++      uint32_t surf_flags; /* 1: 16 bits a point, 2: 32 bits, 4: depth */
++      uint32_t surf_pitch; /* not 0: a tile region of this pitch, if one is free */
++   } nv04;
++   struct {
+       uint32_t memtype;
+       uint32_t tile_mode;
+    } nv50;

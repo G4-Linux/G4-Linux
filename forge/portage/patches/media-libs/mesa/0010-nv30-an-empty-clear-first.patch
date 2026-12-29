@@ -1,0 +1,33 @@
+nv30: an empty clear before the real one, not the whole clear twice
+
+On nv3x a clear now and then does nothing at all: the picture keeps what was in
+it. The driver has sent every clear twice for that ("XXX: wtf?"), and each time
+the chip filled the whole picture twice. A clear that names no buffer, sent just
+before the real one, does as well and costs no time.
+
+Measured on a PowerBook6,2 (GeForce FX Go5200, 1024x768, with tiled buffers):
+colour and depth of the whole screen in 3.3 ms, not 5.3. Without anything before
+it, 155 of 3,185 looks at random clears of nine pictures found the old picture;
+sent twice or after an empty one, none did.
+
+--- a/src/gallium/drivers/nouveau/nv30/nv30_clear.c
++++ b/src/gallium/drivers/nouveau/nv30/nv30_clear.c
+@@ -101,12 +101,13 @@
+       }
+    }
+ 
+-   /*XXX: wtf? fixes clears sometimes not clearing on nv3x... */
++   /* On nv3x a clear now and then does nothing. One before it that names no
++    * buffer is enough for the real one to work, and costs no time; the whole
++    * clear twice took the time twice.
++    */
+    if (nv30->screen->eng3d->oclass < NV40_3D_CLASS) {
+-      BEGIN_NV04(push, NV30_3D(CLEAR_DEPTH_VALUE), 3);
+-      PUSH_DATA (push, zeta);
+-      PUSH_DATA (push, colr);
+-      PUSH_DATA (push, mode);
++      BEGIN_NV04(push, NV30_3D(CLEAR_BUFFERS), 1);
++      PUSH_DATA (push, 0);
+    }
+ 
+    BEGIN_NV04(push, NV30_3D(CLEAR_DEPTH_VALUE), 3);
