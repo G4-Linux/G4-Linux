@@ -21,7 +21,24 @@ By hand, with every update:
 
 {steps} steps forward in {updates} updates since G4 Linux 27 came out on {since}, and {release} in the release itself. Everything an owner gets is here, however small.
 
-Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 20 has since been installed on that PowerBook.
+Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 21 has since been installed on that PowerBook.
+
+## Update 21
+
+- Faster: **Radeons with 32 MB:** A dragged window is drawn 82 times a second, not 46, and follows three times closer. Measured on an iBook G4.
+- Faster: **Browser:** What a page runs often becomes real G4 code. The page with the most JavaScript takes 24 % less time for its work.
+- Faster: **Browser:** A page with charts takes 7 to 8 % less time for its work, and one with a text editor 4 %.
+- Faster: **Browser:** An animation that never stops takes about 20 % of the processor, not 66 %, and the fan calms down.
+- Faster: **Files:** Scrolling the icons takes a third of the work: 23 thousandths of a second a notch, not 72.
+- Faster: **Photos:** Scrolling the grid takes a third of the work, and it stops a quarter of a second after the last notch, not 2.5.
+- Faster: **Pictures:** Scrolling a PDF takes a third of the work: 18 thousandths of a second a notch, not 53.
+- Faster: **App Store:** Two fingers scroll it with 17 to 19 new pictures a second, not 6, and the longest wait is about 0.4 seconds, not 1.6.
+- Faster: **All windows:** The soft glow at the end of a page is gone. The processor drew it, for up to 0.16 seconds each time.
+- Fixed: **All windows:** Scrolling with two fingers no longer shows the same few lines repeated down the window. Movements are added up for each picture.
+- Fixed: **Browser:** A bar or button that a page fixes to the window stands still while the page scrolls. It used to jump at every step.
+- Fixed: **Brightness keys:** On an iBook or PowerBook with a Radeon there's a picture at every step. The last two used to be black.
+- Fixed: **Brightness keys:** The first press brings the light back from black, with a Radeon. It used to take two.
+- Fixed: **Text:** Return ends a list also when a tab was left at the end of an item.
 
 ## Update 20
 

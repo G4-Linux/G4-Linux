@@ -57,7 +57,7 @@
    "desktop": 948,
    "everything": 1523,
    "access": 830,
-   "speed": 1661,
+   "speed": 1663,
    "quicker": 819,
    "apps": 385,
    "app-browser": 438,
@@ -155,6 +155,7 @@
    "whose-work-this-stands-on": 422
   },
   "steps": {
+   "update-21": 1405,
    "update-20": 874,
    "update-19": 1569,
    "update-18": 291,
@@ -289,6 +290,7 @@
   "whose-work-this-stands-on": 239.2188
  },
  "steps": {
+  "update-21": 971.5781,
   "update-20": 659.5156,
   "update-19": 1117.1406,
   "update-18": 256.6406,
