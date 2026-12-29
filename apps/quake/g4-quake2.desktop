@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Quake II
+GenericName=Shooter
+Comment=The first levels of Quake II, and your own full game
+Exec=g4-quake2
+Icon=g4-quake2
+Terminal=false
+StartupNotify=true
+StartupWMClass=g4-quake2
+Categories=Game;ActionGame;Shooter;
+Keywords=quake;quake2;yamagi;fps;shooter;
+Actions=free;add;
+
+[Desktop Action free]
+Name=Play the Free Version
+Exec=g4-quake2 --free
+
+[Desktop Action add]
+Name=Add the Full Game…
+Exec=g4-quake2 --add

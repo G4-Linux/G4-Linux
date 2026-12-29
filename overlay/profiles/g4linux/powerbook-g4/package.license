@@ -8,7 +8,8 @@ games-emulation/snes9x Snes9x
 
 # Free to share, not for sale (each package alone): the Marathon trilogy, which Bungie lets be
 # given away; the ScummVM freeware adventures, released by their makers for free distribution
-# (Revolution's terms name Linux distributions); id's shareware Quake episode.
+# (Revolution's terms name Linux distributions); id's free versions of Quake, Quake II and Quake
+# III Arena, each complete, with its agreement beside it.
 games-fps/alephone-marathon bungie-marathon
 games-fps/alephone-durandal bungie-marathon
 games-fps/alephone-infinity bungie-marathon
@@ -17,6 +18,8 @@ games-rpg/queen queen
 games-rpg/lure lure
 games-rpg/drascula drascula
 games-fps/quake1-demodata quake1-demodata
+games-fps/quake2-demodata quake2-demodata
+games-fps/quake3-demodata Q3AEULA-20000111
 
 # MSX Games: Mutants from the Deep is under CC BY-NC-ND 4.0 (free to share, not for sale; the
 # ROM exactly as published).

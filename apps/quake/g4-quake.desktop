@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Quake
+GenericName=Shooter
+Comment=The first episode of Quake, and your own full game
+Exec=g4-quake
+Icon=g4-quake
+Terminal=false
+StartupNotify=true
+StartupWMClass=g4-quake
+Categories=Game;ActionGame;Shooter;
+Keywords=quake;quakespasm;fps;shooter;
+Actions=free;add;
+
+[Desktop Action free]
+Name=Play the Free Version
+Exec=g4-quake --free
+
+[Desktop Action add]
+Name=Add the Full Game…
+Exec=g4-quake --add

@@ -240,6 +240,13 @@ net-misc/freerdp:3 ~ppc
 <app-emulation/fuse-9999 ~ppc
 <games-fps/quakespasm-9999 ~ppc
 <games-fps/quake1-demodata-9999 **
+<games-fps/yamagi-quake2-9999 **
+<games-fps/ioquake3-9999 ~ppc
+<games-fps/quake2-demodata-9999 ~ppc
+<games-fps/quake3-demodata-9999 ~ppc
+<games-fps/quake-9999 ~ppc
+<games-fps/quake2-9999 ~ppc
+<games-fps/quake3-9999 ~ppc
 <games-puzzle/enigma-9999 **
 <games-puzzle/hitori-9999 **
 <games-puzzle/fish-fillets-9999 **

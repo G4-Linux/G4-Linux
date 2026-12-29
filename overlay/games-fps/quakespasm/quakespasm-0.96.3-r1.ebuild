@@ -8,7 +8,7 @@
 
 EAPI=8
 
-inherit desktop toolchain-funcs
+inherit toolchain-funcs
 
 DESCRIPTION="The Quake engine, close to the original, with modern fixes"
 HOMEPAGE="https://quakespasm.sourceforge.net/"
@@ -43,7 +43,5 @@ src_install() {
 	# (Beside the shareware episode, where -basedir points: its console font and menus.)
 	insinto /usr/share/quake1
 	doins quakespasm.pak
-	newicon -s 512 ../Misc/QuakeSpasm_512.png quakespasm.png
-	make_desktop_entry "quakespasm -basedir /usr/share/quake1" "Quake" quakespasm "Game;ActionGame;"
 	dodoc ../Quakespasm.txt
 }

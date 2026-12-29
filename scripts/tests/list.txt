@@ -436,6 +436,7 @@ podcasts/net-server.py         part   -    podcasts.sh
 podcasts/podcast-server.py     part   -    podcasts.sh
 podcasts/podcasts-app.py       part   -    podcasts.sh
 preview-progressive.sh         test   600  apps/files,apps/photos
+quake.sh                       quick  60   apps/quake
 radio-app.sh                   look   -    shell
 reminders-search-at-once.sh    test   300  apps/reminders
 reminders-windows.sh           test   600  apps/reminders

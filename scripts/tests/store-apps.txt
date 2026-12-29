@@ -78,7 +78,9 @@ Fuse | window 180 ; key F1
 Atari800 | window 180 ; key F1
 Hatari | window 180 ; key F12
 Freedoom | look colours, and the first level with a weapon at the bottom ; window 240 ; wait 10 ; key Return ; key Return ; key Return ; wait 10 ; key Up Up Up
-Quake | window 240 ; key Escape ; key Return
+Quake | look brown stone walls and a weapon at the bottom, in their colours ; window 240 ; wait 10 ; key Escape ; key Return ; key Return
+Quake II | look a picture of a green and orange base, and the menu ; window 240 ; wait 10 ; key Escape ; key Return ; key Return
+Quake III Arena | look the red menu, then an arena ; window 240 ; wait 15 ; key Return ; key Return
 Marathon | window 300 ; key Return
 Marathon 2: Durandal | window 300 ; key Return
 Marathon Infinity | window 300 ; key Return

@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Quake III Arena
+GenericName=Shooter
+Comment=Four arenas of Quake III, and your own full game
+Exec=g4-quake3
+Icon=g4-quake3
+Terminal=false
+StartupNotify=true
+StartupWMClass=g4-quake3
+Categories=Game;ActionGame;Shooter;
+Keywords=quake;quake3;ioquake3;arena;fps;shooter;deathmatch;
+Actions=free;add;
+
+[Desktop Action free]
+Name=Play the Free Version
+Exec=g4-quake3 --free
+
+[Desktop Action add]
+Name=Add the Full Game…
+Exec=g4-quake3 --add

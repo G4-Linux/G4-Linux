@@ -147,3 +147,5 @@ x11-libs/wxGTK -sdl -opengl -spell -gstreamer
 
 # QuakeSpasm plays the shareware episode at once: its data as the default id1.
 games-fps/quake1-demodata symlink
+# Quake II draws with the graphics chip, or with the processor where there's no OpenGL.
+games-fps/yamagi-quake2 softrender

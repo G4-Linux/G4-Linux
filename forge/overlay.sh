@@ -89,6 +89,7 @@ pack g4linux/radio "g4-radio-@PV@.tar.gz" "$ROOT" radio
 pack g4linux/play "g4-play-@PV@.tar.gz" "$ROOT/apps" play
 pack g4linux/files "g4-files-@PV@.tar.gz" "$ROOT/apps" files
 pack games-fps/doom "g4-doom-@PV@.tar.gz" "$ROOT/apps" doom
+for q in quake quake2 quake3; do pack games-fps/$q "g4-$q-@PV@.tar.gz" "$ROOT/apps" quake; done
 pack g4linux/terminal "g4-terminal-@PV@.tar.gz" "$ROOT/apps" terminal
 pack g4linux/lathe "g4-lathe-@PV@.tar.gz" "$ROOT/apps" lathe
 pack g4linux/guide "g4-guide-@PV@.tar.gz" "$ROOT/apps" guide
