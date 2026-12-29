@@ -16,7 +16,7 @@
 
 static Display *dpy;
 static InputPrefs prefs;
-static GtkWidget *rate_scale, *delay_scale, *layout_combo, *login_button, *tap_switch, *speed_scale, *natural_switch;
+static GtkWidget *rate_scale, *delay_scale, *layout_combo, *login_button, *tap_switch, *speed_scale, *natural_switch, *natural_row, *natural_note;
 static GtkWidget *pad_note, *enter_note;
 static gboolean filling;
 static guint save_timer;
@@ -183,7 +183,9 @@ void input_shown(void)
 	gtk_widget_set_sensitive(control_switch, r.control_clicks > 0);
 	gtk_widget_set_sensitive(tap_switch, r.touchpads > 0 || r.adb_trackpad);
 	gtk_widget_set_sensitive(speed_scale, r.pointers > 0);
-	gtk_widget_set_sensitive(natural_switch, r.pointers > 0);
+	/* (not there at all where nothing scrolls: a PowerBook from before 2005 without a mouse) */
+	row_set_visible(natural_row, r.scrollers > 0);
+	gtk_widget_set_visible(natural_note, r.scrollers > 0);
 	g_autofree char *say = r.touchpads ? g_strdup_printf(_("Trackpad: %s."), r.touchpad_name)
 			       : r.adb_trackpad ? g_strdup_printf(_("Trackpad: built in.%s Tracking speed and scrolling apply to it "
 								  "and to any mouse."), r.adb_no_taps_typing ? _(" Taps are ignored while you type.") : "")
@@ -323,12 +325,14 @@ GtkWidget *input_build(void)
 	gtk_scale_add_mark(GTK_SCALE(speed_scale), 0, GTK_POS_BOTTOM, NULL);
 	g_signal_connect(speed_scale, "value-changed", G_CALLBACK(on_speed), NULL);
 	natural_switch = switch_new(FALSE, G_CALLBACK(on_switch), NULL);
-	GtkWidget *nr = group_row(g, _("Natural scrolling"), natural_switch);
-	(void)nr;
+	natural_row = group_row(g, _("Natural scrolling"), natural_switch);
 	control_switch = switch_new(TRUE, G_CALLBACK(on_switch), NULL);
 	group_row(g, _("Right-click by holding Control"), control_switch);
 	pad_note = row_note(page, "");
-	row_note(page, _("Natural scrolling: the page moves the way your fingers do, as on a touch screen."));
+	natural_note = row_note(page, _("Natural scrolling: the page moves the way your fingers do, as on a touch screen."));
+	gtk_widget_show_all(natural_row);
+	gtk_widget_set_no_show_all(natural_row, TRUE);      /* (input_shown says) */
+	gtk_widget_set_no_show_all(natural_note, TRUE);
 	row_note(page, _("Holding Control as you click is a right-click with a mouse too. In a list, Command-click adds to what's chosen. "
 			 "Emulators, remote screens and full-screen games get the click as it is."));
 	input_shown();

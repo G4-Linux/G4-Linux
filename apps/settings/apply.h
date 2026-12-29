@@ -76,6 +76,7 @@ char *current_xkb_layout(Display *dpy);     /* "nz", "gb(mac)": the rules' layou
 typedef struct {
 	int touchpads;          /* devices with libinput's tapping */
 	int pointers;           /* devices with libinput's acceleration */
+	int scrollers;          /* devices that scroll: a wheel, a ball or two fingers (libinput has natural scrolling on any mouse) */
 	int control_clicks;     /* devices whose driver can make Control and a click a right click */
 	char touchpad_name[64];
 	gboolean adb_trackpad;  /* a G4 laptop's ADB trackpad, whose tapping pbbuttonsd sets */

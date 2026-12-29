@@ -343,6 +343,31 @@ static void adb_trackpad_tap(gboolean tap)
 	adb_asked.at = 0;       /* ask again next time */
 }
 
+/* Does it scroll? A trackpad with tapping does (two fingers, or its edge); a mouse if the kernel says it has a wheel
+ * (REL_HWHEEL 6, REL_WHEEL 8). The built-in trackpads from before 2005 are mice without one. */
+static gboolean scrolls(Display *dpy, int dev, gboolean pad)
+{
+	if (pad)
+		return TRUE;
+	Atom node = XInternAtom(dpy, "Device Node", True), type;
+	int format;
+	unsigned long n = 0, left;
+	unsigned char *data = NULL;
+	gboolean yes = TRUE;       /* (not known: the switch stays) */
+	if (node && XIGetProperty(dpy, dev, node, 0, 64, False, AnyPropertyType, &type, &format, &n, &left, &data) == Success &&
+	    data && format == 8 && g_str_has_prefix((char *)data, "/dev/input/event")) {
+		g_autofree char *f = g_strdup_printf("/sys/class/input/%s/device/capabilities/rel", (char *)data + strlen("/dev/input/"));
+		g_autofree char *path = g4_system_path(f), *text = NULL;
+		if (g_file_get_contents(path, &text, NULL, NULL)) {
+			const char *last = strrchr(g_strchomp(text), ' ');       /* (words, the lowest last) */
+			yes = (g_ascii_strtoull(last ? last + 1 : text, NULL, 16) & (1u << 6 | 1u << 8)) != 0;
+		}
+	}
+	if (data)
+		XFree(data);
+	return yes;
+}
+
 void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report)
 {
 	PointerReport r = {0};
@@ -377,8 +402,12 @@ void apply_pointers(Display *dpy, const InputPrefs *p, PointerReport *report)
 			if (p->set & PREF_SPEED)
 				set_float(dpy, d->deviceid, a.accel, p->tracking_speed / 100.0f);
 		}
-		if (a.natural && has_prop(dpy, d->deviceid, a.natural) && (p->set & PREF_NATURAL))
-			set_u8(dpy, d->deviceid, a.natural, p->natural_scrolling);
+		if (a.natural && has_prop(dpy, d->deviceid, a.natural)) {
+			if (report)
+				r.scrollers += scrolls(dpy, d->deviceid, a.tap && has_prop(dpy, d->deviceid, a.tap));
+			if (p->set & PREF_NATURAL)
+				set_u8(dpy, d->deviceid, a.natural, p->natural_scrolling);
+		}
 		if (a.control && has_prop(dpy, d->deviceid, a.control)) {
 			r.control_clicks++;
 			if (p->set & PREF_CONTROL_CLICK)
