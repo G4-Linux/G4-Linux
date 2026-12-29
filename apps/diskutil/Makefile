@@ -24,7 +24,7 @@ OBJ = $(SRC:.c=.o)
 
 all: g4-diskutil g4-diskutil-helper
 
-$(OBJ): %.o: %.c diskutil.h ident.h Makefile
+$(OBJ): %.o: %.c diskutil.h ident.h g4temp.h Makefile
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(DEFS) $(PKG_CFLAGS) -c -o $@ $<
 
 g4-diskutil: $(OBJ)

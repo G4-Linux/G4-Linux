@@ -9,6 +9,7 @@
  * the disk G4 Linux is running from says so under its name, with a lock. */
 #include "diskutil.h"
 #include <math.h>
+#include "g4temp.h"
 #define G4MENU_OWN_KEYS   /* (on_key reads them: Command or Control) */
 #include "g4menu.h"
 #include <string.h>
@@ -1323,7 +1324,7 @@ void info_start(const Item *it)
 	info_row(g, &row, "Read-only:", it->read_only ? "Yes" : "No");
 	if (d->smart != SMART_NONE)
 		info_row(g, &row, "S.M.A.R.T. status:", smart_word(d));
-	g_autofree char *temp = d->smart_temp_mk ? g_strdup_printf("%.0f °C", d->smart_temp_mk / 1000.0 - 273.15) : NULL;
+	g_autofree char *temp = d->smart_temp_mk ? g_strdup_printf("%.0f %s", g4_temp(d->smart_temp_mk / 1000.0 - 273.15), g4_temp_unit()) : NULL;
 	g_autofree char *hours = d->smart_hours ? g_strdup_printf("%" G_GUINT64_FORMAT " hours", d->smart_hours) : NULL;
 	info_row(g, &row, "Temperature:", temp);
 	info_row(g, &row, "Powered on:", hours);

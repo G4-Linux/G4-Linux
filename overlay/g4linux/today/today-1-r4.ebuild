@@ -10,7 +10,8 @@ inherit toolchain-funcs
 DESCRIPTION="Today: the day's calendar, weather, reminders and notifications in a panel"
 SRC_URI="g4-${P}.tar.gz"
 S="${WORKDIR}/today"
-LICENSE="GPL-2+"
+# (the towns: GeoNames, CC BY 4.0)
+LICENSE="GPL-2+ CC-BY-4.0"
 SLOT="0"
 KEYWORDS="ppc"
 RESTRICT="fetch mirror"

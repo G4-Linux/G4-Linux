@@ -268,6 +268,13 @@ static void weather_came(void)
 	say_weather();
 }
 
+/* Another place or unit for the weather. */
+void panel_new_weather(void)
+{
+	weather_update(weather_came);
+	weather_came();
+}
+
 void panel_refresh(void)
 {
 	setting = TRUE;
@@ -328,6 +335,9 @@ static void on_place(GtkComboBox *c, gpointer u)
 {
 	(void)u;
 	const char *id = gtk_combo_box_get_active_id(c);
+	if (!g_strcmp0(id, "\001"))        /* (the town that's chosen already) */
+		return;
+	g_clear_pointer(&tset.town, town_free);
 	g_free(tset.weather_place);
 	tset.weather_place = id && *id ? g_strdup(id) : NULL;
 	weather_forget();
@@ -337,7 +347,7 @@ static void on_place(GtkComboBox *c, gpointer u)
 static void on_units(GtkToggleButton *b, gpointer u)
 {
 	(void)u;
-	tset.fahrenheit = gtk_toggle_button_get_active(b);
+	temp_choose(gtk_toggle_button_get_active(b));
 }
 
 static void on_city(GtkComboBox *c, gpointer u)
@@ -367,10 +377,12 @@ static GtkWidget *place_combo(const char *chosen, gboolean automatic)
 		g_autofree char *tz = local_tzid();
 		g_autofree char *a = g_strdup_printf("Where the clock is (%s)", place_for_zone(tz)->name);
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), "", a);
+		if (tset.town)
+			gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), "\001", tset.town->name);
 	}
 	for (int i = 0; i < n_places; i++)
 		gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(c), places[i].name, places[i].name);
-	gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), chosen ? chosen : "");
+	gtk_combo_box_set_active_id(GTK_COMBO_BOX(c), automatic && tset.town ? "\001" : chosen ? chosen : "");
 	gtk_combo_box_set_wrap_width(GTK_COMBO_BOX(c), 2);
 	g_signal_connect(c, "notify::popup-shown", G_CALLBACK(on_popup), NULL);
 	return c;
@@ -424,7 +436,7 @@ static void edit_fill(void)
 	GtkWidget *f_btn = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(c_btn), "°F");
 	gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(c_btn), FALSE);
 	gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(f_btn), FALSE);
-	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tset.fahrenheit ? f_btn : c_btn), TRUE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g4_fahrenheit() ? f_btn : c_btn), TRUE);
 	g_signal_connect(f_btn, "toggled", G_CALLBACK(on_units), NULL);
 	gtk_box_pack_start(GTK_BOX(units), c_btn, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(units), f_btn, FALSE, FALSE, 0);
@@ -674,6 +686,7 @@ void panel_hide(void)
 	if (!shown)
 		return;
 	shown = FALSE;
+	widgets_choosing(TRUE);
 	if (!g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(stack)), "edit"))
 		tset_save();
 	gdk_seat_ungrab(gdk_display_get_default_seat(gdk_display_get_default()));
@@ -716,7 +729,8 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u)
 {
 	(void)w; (void)u;
 	if (e->keyval == GDK_KEY_Escape) {
-		panel_hide();
+		if (!widgets_choosing(TRUE))      /* (first the choice of a place, then the panel) */
+			panel_hide();
 		return TRUE;
 	}
 	return FALSE;
@@ -762,6 +776,12 @@ static const char CSS[] =
 	".today-panel scrollbar slider { min-width: 6px; border: none; border-radius: 3px; background: alpha(#000000, .22); }"
 	".today-panel.dark scrollbar slider { background: alpha(#ffffff, .25); }"
 	".today-panel .event-title { font-size: 9.75pt; }"
+	".today-panel button.where, .today-panel button.town { padding: 0; min-height: 0; background: none; border: none; box-shadow: none; }"
+	".today-panel button.town { padding: 3px 6px; border-radius: 5px; }"
+	".today-panel button.town:hover, .today-panel button.town:focus { background: alpha(#000000, .07); }"
+	".today-panel.dark button.town:hover, .today-panel.dark button.town:focus { background: alpha(#ffffff, .10); }"
+	".today-panel button.where image { opacity: .5; }"
+	".today-panel button.where:hover image { opacity: 1; }"
 	".today-panel .big-temp { font-size: 22.5pt; font-weight: 300; }"
 	".today-panel label.dim, .today-panel label.dim-small { color: alpha(#1d1d1f, .58); font-size: 9pt; }"
 	".today-panel.dark label.dim, .today-panel.dark label.dim-small { color: alpha(#ececef, .6); }"

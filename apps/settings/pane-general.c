@@ -10,6 +10,7 @@
 #include <gdk/gdkx.h>
 #include <string.h>
 #include "g4tr.h"
+#include "g4temp.h"
 
 static GtkWidget *appear_btn[3], *accent_btn[N_ACCENTS], *accent_name, *hl_combo, *auto_note, *auto_row, *daemon_note, *tint_check;
 static GtkListStore *hl_store;
@@ -242,6 +243,21 @@ static void on_highlight(GtkComboBox *c, gpointer u)
 	save();
 }
 
+/* Celsius or Fahrenheit, for every program (g4temp.h). */
+static GtkWidget *temp_combo;
+
+static void on_temp(GtkComboBox *c, gpointer u)
+{
+	(void)u;
+	char file[4096];
+	if (filling || !g4_temp_file(file, sizeof file))
+		return;
+	KvFile *kv = kv_load(file, "# Temperatures in every program: unit=celsius or unit=fahrenheit (without it, as the region has them)");
+	kv_set(kv, "unit", gtk_combo_box_get_active(c) == 1 ? "fahrenheit" : "celsius");
+	kv_save(kv);
+	kv_free(kv);
+}
+
 void general_shown(void);
 
 GtkWidget *general_build(void)
@@ -322,6 +338,12 @@ GtkWidget *general_build(void)
 	gtk_cell_layout_add_attribute(GTK_CELL_LAYOUT(hl_combo), tr, "text", 1);
 	g_signal_connect(hl_combo, "changed", G_CALLBACK(on_highlight), NULL);
 	group_row(g, _("Highlight colour"), hl_combo);
+
+	temp_combo = gtk_combo_box_text_new();
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(temp_combo), _("Celsius (°C)"));
+	gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(temp_combo), _("Fahrenheit (°F)"));
+	g_signal_connect(temp_combo, "changed", G_CALLBACK(on_temp), NULL);
+	group_row(g, _("Temperatures"), temp_combo);
 	row_note(page, _("The accent colours buttons, selections, switches, sliders and folders; the highlight colours words you "
 		       "select. Programs change as soon as you choose."));
 	daemon_note = row_note(page, _("Programs follow these settings while g4-settingsd runs (it starts with the desktop)."));
@@ -340,6 +362,7 @@ void general_shown(void)
 	gtk_combo_box_set_active(GTK_COMBO_BOX(hl_combo), cur.highlight < 0 ? 0 : cur.highlight + 1);
 	if (tint_check)
 		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tint_check), cur.tint_apps);
+	gtk_combo_box_set_active(GTK_COMBO_BOX(temp_combo), g4_fahrenheit());
 	filling = FALSE;
 	refresh();
 }

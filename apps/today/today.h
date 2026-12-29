@@ -28,6 +28,7 @@
 #pragma once
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
+#include "g4temp.h"
 
 #define TODAY_APP_ID "org.g4linux.Today"
 #define TODAY_VERSION "1.0"
@@ -47,6 +48,18 @@ const Place *place_named(const char *name);
 const Place *place_for_zone(const char *tzid);  /* the zone's city, or Auckland */
 char *local_tzid(void);                         /* this Mac's zone: "Pacific/Auckland" */
 
+/* ---- Any town, for the weather: towns.c ---- */
+
+typedef struct {
+	char *name;             /* "Motueka" */
+	char *region;           /* "Tasman, New Zealand" */
+	char *tzid;
+	double lat, lon;
+} Town;
+
+GPtrArray *towns_like(const char *words, guint most);   /* Town*, freed with the array */
+void town_free(Town *t);
+
 /* ---- Settings: settings.c ---- */
 
 typedef enum { W_CALENDAR, W_REMINDERS, W_WEATHER, W_CLOCK, W_COUNT } WidgetKind;
@@ -54,13 +67,14 @@ typedef enum { W_CALENDAR, W_REMINDERS, W_WEATHER, W_CLOCK, W_COUNT } WidgetKind
 typedef struct {
 	WidgetKind order[W_COUNT];
 	gboolean shown[W_COUNT];
-	char *weather_place;    /* NULL: where the time zone says */
-	gboolean fahrenheit;
+	char *weather_place;    /* one of places.c's; NULL: where the time zone says */
+	Town *town;             /* or any town: it goes before the place */
 	char *clocks[4];        /* the World Clock's cities */
 } TodaySettings;
 
 extern TodaySettings tset;
 void tset_load(void);
+void temp_choose(gboolean fahrenheit);
 void tset_save(void);
 const char *widget_name(WidgetKind k);
 const char *widget_key(WidgetKind k);
@@ -112,6 +126,7 @@ const char *weather_words(const char *symbol);  /* "Partly cloudy" */
 const char *weather_icon(const char *symbol);   /* an icon name */
 char *temp_words(double c);                      /* "18°" in the units chosen */
 void weather_forget(void);                       /* the place changed */
+const char *weather_where(void);                 /* the place it's for, whether there's a forecast or not */
 
 /* ---- The panel: panel.c ---- */
 
@@ -125,6 +140,7 @@ void panel_tab(int notifications);
 void panel_refresh(void);               /* the day's things again */
 gboolean panel_dark(void);
 void panel_regrab(void);                /* after a popup of ours closes */
+void panel_new_weather(void);           /* another place or unit: asked for and said anew */
 extern gboolean keep_running;           /* --daemon: stay when closed */
 extern gint64 timing_from;              /* G4_TODAY_TIMING: when the asking began */
 
@@ -137,6 +153,7 @@ cairo_surface_t *glass_get(int x, int y, int w, int h);
 
 GtkWidget *widget_card(WidgetKind k);   /* a card, filled by widgets_update */
 void widgets_update(GPtrArray *events, GPtrArray *reminders);
+gboolean widgets_choosing(gboolean stop);       /* is a place for the weather being chosen? stop: no more */
 void widgets_tick(void);                /* the minute changed: clocks, the line for now */
 void widgets_reset(void);               /* the cards are about to be made again */
 GtkWidget *card_new(const char *icon, const char *title, GtkWidget **body);

@@ -25,7 +25,7 @@ GtkWidget *settings_window;
 /* Bands: 0, the personal settings; 1, the computer's. */
 static Pane panes[] = {
 	{"general", N_("General"), "preferences-desktop-appearance-symbolic", .50, .51, .56,
-	 N_("appearance light dark auto night accent colour color highlight theme"), FALSE, general_build, general_shown, NULL,
+	 N_("appearance light dark auto night accent colour color highlight theme temperature celsius fahrenheit"), FALSE, general_build, general_shown, NULL,
 	 NULL, NULL},
 	{"access", N_("Accessibility"), "preferences-desktop-accessibility-symbolic", .10, .45, .93,
 	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see"),
@@ -167,7 +167,8 @@ static const struct {
 } help[] = {
 	{"general", N_("Appearance makes every window Light or Dark; Auto is Light by day and Dark from sunset to sunrise.\n\n"
 		    "The accent colour is for buttons, selections, switches and sliders. The highlight colour is behind words you "
-		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop)."), NULL, "getting-started#yours"},
+		    "select.\n\nPrograms change as soon as you choose, while g4-settingsd runs (it starts with the desktop).\n\nTemperatures "
+		    "are in Celsius or Fahrenheit everywhere: in the menu bar, the Today panel, System Information and Disk Utility."), NULL, "getting-started#yours"},
 	{"access", N_("Seeing: larger text and a larger pointer, stronger colours, and less movement. Programs change as soon as "
 		   "you choose; what a program draws itself may keep its size.\n\nKeyboard: Tab reaches every button, with a "
 		   "clear ring around the one in use. Sticky keys let you press Command, then C, one after the other.\n\n"

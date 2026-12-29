@@ -440,12 +440,14 @@ scan.sh                        test   900  apps/scan
 search-at-once.sh              test   900  apps
 stickies-notes.sh              test   300  apps/stickies
 still-in-use.sh                test   1800 apps
+temperature-unit.sh            quick  60   languages/g4temp.h,shell,apps/today,apps/diskutil,apps/settings
 terminal-colours.sh            quick  60   apps/terminal
 text-lists.sh                  test   300  apps/text
 scroll-moves.sh                test   300  apps/files apps/photos apps/pictures
 notes-to-text.sh               test   300  apps/notes apps/text
 text-saving.sh                 test   300  apps/text
 today-app.sh                   part   -    today-checks.sh,today-screens.sh,today-shell.sh
+today-any-town.sh              test   300  apps/today
 today-checks.sh                test   600  apps/today
 today-data.py                  part   -    today-app.sh
 today-moved.sh                 hand   -    apps/today                 # apps/today built beside it (make -C apps/today)

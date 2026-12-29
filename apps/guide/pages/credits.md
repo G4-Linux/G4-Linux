@@ -30,6 +30,7 @@ Some websites leave out a certificate that shows who signed theirs. The ones tha
 ## Weather, music and podcasts
 
 - The forecast is from MET Norway.
+- The towns it can be for are from [GeoNames](https://www.geonames.org), under the [Creative Commons Attribution 4.0 licence](https://creativecommons.org/licenses/by/4.0/).
 - Album details are from MusicBrainz, and covers from the Cover Art Archive.
 - Podcasts are found with gpodder.net.
 

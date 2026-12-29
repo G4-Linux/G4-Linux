@@ -27,6 +27,7 @@
 #include <ifaddrs.h>
 #include <limits.h>
 #include <math.h>
+#include "g4temp.h"
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdarg.h>
@@ -2382,7 +2383,7 @@ static void gfx_refresh(void)
 		for (guint i = 0; i < s->len; i++) {
 			Sensor *x = &g_array_index(s, Sensor, i);
 			if (x->has_temp && x->temp > 0 && strstr(x->name, "GPU")) {
-				g_autofree char *t = g_strdup_printf("%.0f °C", x->temp);
+				g_autofree char *t = g_strdup_printf("%.0f %s", g4_temp(x->temp), g4_temp_unit());
 				set_text(gfx_temp, t);
 				break;
 			}
@@ -2717,7 +2718,7 @@ static gboolean temps_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			continue;
 		double lo = 20, hi = MAX(100, MAX(s->limit + 30, s->temp + 10));
 		text(w, cr, s->name, 0, y, 13, 600, C_TEXT, 0, W * .6);
-		g_autofree char *t = s->temp > 0 ? g_strdup_printf("%.0f °C", s->temp) : g_strdup("—");
+		g_autofree char *t = s->temp > 0 ? g_strdup_printf("%.0f %s", g4_temp(s->temp), g4_temp_unit()) : g_strdup("—");
 		text(w, cr, t, W, y - 2, 16, 600, C_TEXT, 1, 0);
 		double by = y + 24, bh = 12;
 		cairo_save(cr);
@@ -2741,7 +2742,7 @@ static gboolean temps_draw(GtkWidget *w, cairo_t *cr, gpointer u)
 			set_rgb(cr, C_TEXT, .8);
 			cairo_rectangle(cr, lx - 1, by - 4, 2, bh + 8);
 			cairo_fill(cr);
-			g_autofree char *l = g_strdup_printf("%s %.0f °C", s->fan ? "fan above" : "limit", s->limit);
+			g_autofree char *l = g_strdup_printf("%s %.0f %s", s->fan ? "fan above" : "limit", g4_temp(s->limit), g4_temp_unit());
 			text(w, cr, l, CLAMP(lx, 40, W - 40), by + bh + 5, 11, 400, C_GREY, .5, 0);
 		}
 		y += 68;
@@ -2811,7 +2812,7 @@ static void temp_build(GtkWidget *page)
 		long long spec = read_num(-1, THERM "/specified_fan_speed"), adj = read_num(LLONG_MIN, THERM "/limit_adjust");
 		g_autofree char *sp = spec >= 0 ? g_strdup_printf("Starts at %lld of 255, faster as it warms", spec) : NULL;
 		row_opt(g, "Fan Speed Setting", sp);
-		g_autofree char *aj = adj != LLONG_MIN ? g_strdup_printf("%+lld °C", adj) : NULL;
+		g_autofree char *aj = adj != LLONG_MIN ? g_strdup_printf("%+.0f %s", g4_temp_step(adj), g4_temp_unit()) : NULL;
 		row_opt(g, "Limit Adjustment", aj);
 		if (up) {
 			g_autofree char *ch = g_strdup_printf("Analog Devices %s", up);

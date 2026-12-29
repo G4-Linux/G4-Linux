@@ -42,6 +42,11 @@ static char *cache_file(const char *name)
 
 static const Place *where(void)
 {
+	static Place chosen;
+	if (tset.town) {
+		chosen = (Place){tset.town->name, tset.town->tzid, tset.town->lat, tset.town->lon};
+		return &chosen;
+	}
 	const Place *p = tset.weather_place ? place_named(tset.weather_place) : NULL;
 	if (!p) {
 		g_autofree char *tz = local_tzid();
@@ -49,6 +54,8 @@ static const Place *where(void)
 	}
 	return p;
 }
+
+const char *weather_where(void) { return where()->name; }
 
 /* ---- Words and pictures ---- */
 
@@ -108,8 +115,7 @@ const char *weather_icon(const char *symbol)
 
 char *temp_words(double c)
 {
-	double v = tset.fahrenheit ? c * 9 / 5 + 32 : c;
-	long r = lround(v);
+	long r = lround(g4_temp(c));
 	return g_strdup_printf("%ld°", r == 0 ? 0 : r);     /* (no "-0°") */
 }
 
@@ -378,8 +384,7 @@ void weather_update(void (*done)(void))
 	char lat[G_ASCII_DTOSTR_BUF_SIZE], lon[G_ASCII_DTOSTR_BUF_SIZE];
 	g_ascii_formatd(lat, sizeof lat, "%.4f", pl->lat);
 	g_ascii_formatd(lon, sizeof lon, "%.4f", pl->lon);
-	g_autofree char *url = test ? g_strdup(test)
-				    : g_strdup_printf("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=%s&lon=%s", lat, lon);
+	g_autofree char *url = g_strdup_printf("%s?lat=%s&lon=%s", test ? test : "https://api.met.no/weatherapi/locationforecast/2.0/compact", lat, lon);
 	SoupMessage *msg = soup_message_new("GET", url);
 	if (!msg) {
 		meta_free(&m);

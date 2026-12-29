@@ -650,7 +650,7 @@ static void sr_load_programs(void)
 /* System Settings' panes, as in apps/settings/main.c's table (scripts/tests/settings-panes.py: the two are the same). */
 static const struct { const char *id, *name, *icon; double r, g, b; const char *words; } sr_panes[] = {
 	{"general", N_("General"), "preferences-desktop-appearance-symbolic", .50, .51, .56,
-	 N_("appearance light dark auto night accent colour color highlight theme")},
+	 N_("appearance light dark auto night accent colour color highlight theme temperature celsius fahrenheit")},
 	{"access", N_("Accessibility"), "preferences-desktop-accessibility-symbolic", .10, .45, .93,
 	 N_("accessibility larger text size pointer cursor contrast motion animation sticky slow bounce mouse keys keyboard tab focus see")},
 	{"desktop", N_("Desktop & Dock"), "preferences-desktop-wallpaper-symbolic", .22, .62, .96,

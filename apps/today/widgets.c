@@ -389,6 +389,186 @@ static void fill_reminders(GtkWidget *body)
 
 /* ---- Weather ---- */
 
+/* ---- Choosing the weather's place, in its card ---- */
+
+static gboolean choosing;
+static GtkWidget *found_box;
+static guint look_id;
+
+gboolean widgets_choosing(gboolean stop)
+{
+	gboolean was = choosing;
+	if (stop && choosing) {
+		choosing = FALSE;
+		if (look_id)
+			g_source_remove(look_id);
+		look_id = 0;
+		found_box = NULL;
+		if (bodies[W_WEATHER])
+			g_object_set_data(G_OBJECT(bodies[W_WEATHER]), "filled", NULL);
+		widgets_update(NULL, NULL);
+	}
+	return was;
+}
+
+/* The place taken: a town, or (NULL) where the clock is. */
+static void take_town(Town *t)
+{
+	town_free(tset.town);
+	tset.town = t;
+	g_clear_pointer(&tset.weather_place, g_free);
+	tset_save();
+	weather_forget();
+	widgets_choosing(TRUE);
+	panel_new_weather();
+}
+
+static void on_town(GtkButton *b, gpointer u)
+{
+	(void)u;
+	const Town *t = g_object_get_data(G_OBJECT(b), "town");
+	Town *mine = NULL;
+	if (t) {
+		mine = g_new0(Town, 1);
+		*mine = (Town){g_strdup(t->name), g_strdup(t->region), g_strdup(t->tzid), t->lat, t->lon};
+	}
+	take_town(mine);
+}
+
+/* A line of the list: the town, and where that is. */
+static GtkWidget *town_row(Town *t, const char *name, const char *where)
+{
+	GtkWidget *b = gtk_button_new(), *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *w = label(where, "dim-small", 0);
+	gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "town");
+	gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(row), label(name, "event-title", 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(row), w, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(b), row);
+	if (t)
+		g_object_set_data_full(G_OBJECT(b), "town", t, (GDestroyNotify)town_free);
+	g_signal_connect(b, "clicked", G_CALLBACK(on_town), NULL);
+	return b;
+}
+
+static void list_towns(const char *words)
+{
+	if (!found_box)
+		return;
+	clear(found_box);
+	g_autofree char *q = g_strstrip(g_strdup(words));
+	if (!*q) {
+		g_autofree char *tz = local_tzid();
+		gtk_box_pack_start(GTK_BOX(found_box), town_row(NULL, place_for_zone(tz)->name, "Where this Mac's clock is"), FALSE, FALSE, 0);
+	} else {
+		g_autoptr(GPtrArray) a = towns_like(q, 6);
+		gboolean none = !a->len;
+		while (a->len) {
+			Town *t = g_ptr_array_steal_index(a, 0);
+			gtk_box_pack_start(GTK_BOX(found_box), town_row(t, t->name, t->region), FALSE, FALSE, 0);
+		}
+		if (none)
+			gtk_box_pack_start(GTK_BOX(found_box), label("No town of that name. Try the nearest larger one.", "dim", 0), FALSE, FALSE, 4);
+	}
+	gtk_widget_show_all(found_box);
+}
+
+/* (once the typing rests: a look through the list takes a slow Mac longer than a key does) */
+static gboolean look_now(gpointer entry)
+{
+	look_id = 0;
+	list_towns(gtk_entry_get_text(GTK_ENTRY(entry)));
+	return G_SOURCE_REMOVE;
+}
+
+static void on_typed(GtkEditable *e, gpointer u)
+{
+	(void)u;
+	if (look_id)
+		g_source_remove(look_id);
+	look_id = g_timeout_add(180, look_now, e);
+}
+
+/* Return takes the first. */
+static void on_return(GtkEntry *e, gpointer u)
+{
+	(void)u;
+	if (look_id) {
+		g_source_remove(look_id);
+		look_now(e);
+	}
+	g_autoptr(GList) rows = found_box ? gtk_container_get_children(GTK_CONTAINER(found_box)) : NULL;
+	if (rows && GTK_IS_BUTTON(rows->data))
+		gtk_button_clicked(rows->data);
+}
+
+static void on_unit(GtkToggleButton *b, gpointer u)
+{
+	(void)u;
+	temp_choose(gtk_toggle_button_get_active(b));
+}
+
+static void on_chosen(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	widgets_choosing(TRUE);
+	panel_new_weather();
+}
+
+static void fill_chooser(GtkWidget *body)
+{
+	clear(body);
+	GtkWidget *e = gtk_search_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(e), "Any town");
+	g_signal_connect(e, "changed", G_CALLBACK(on_typed), NULL);
+	g_signal_connect(e, "activate", G_CALLBACK(on_return), NULL);
+	gtk_box_pack_start(GTK_BOX(body), e, FALSE, FALSE, 0);
+	found_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(body), found_box, FALSE, FALSE, 0);
+	list_towns("");
+	GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *units = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	gtk_style_context_add_class(gtk_widget_get_style_context(units), "linked");
+	GtkWidget *c = gtk_radio_button_new_with_label(NULL, "°C"), *f = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(c), "°F");
+	gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(c), FALSE);
+	gtk_toggle_button_set_mode(GTK_TOGGLE_BUTTON(f), FALSE);
+	gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g4_fahrenheit() ? f : c), TRUE);
+	g_signal_connect(f, "toggled", G_CALLBACK(on_unit), NULL);
+	gtk_box_pack_start(GTK_BOX(units), c, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(units), f, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(foot), units, FALSE, FALSE, 0);
+	GtkWidget *done = gtk_button_new_with_label("Done");
+	g_signal_connect(done, "clicked", G_CALLBACK(on_chosen), NULL);
+	gtk_box_pack_end(GTK_BOX(foot), done, FALSE, FALSE, 0);
+	gtk_widget_set_margin_top(foot, 6);
+	gtk_box_pack_start(GTK_BOX(body), foot, FALSE, FALSE, 0);
+	gtk_widget_show_all(body);
+	gtk_widget_grab_focus(e);
+}
+
+static void on_where(GtkButton *b, gpointer u)
+{
+	(void)b; (void)u;
+	choosing = TRUE;
+	fill_chooser(bodies[W_WEATHER]);
+}
+
+/* The place's name, which opens the choice of another. */
+static GtkWidget *where_button(const char *place)
+{
+	GtkWidget *b = gtk_button_new(), *in = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3), *l = label(place, "event-title", 0);
+	GtkWidget *img = gtk_image_new_from_icon_name("pan-down-symbolic", GTK_ICON_SIZE_MENU);
+	gtk_image_set_pixel_size(GTK_IMAGE(img), 12);
+	gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+	gtk_box_pack_start(GTK_BOX(in), l, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(in), img, FALSE, FALSE, 0);
+	gtk_container_add(GTK_CONTAINER(b), in);
+	gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+	gtk_style_context_add_class(gtk_widget_get_style_context(b), "where");
+	gtk_widget_set_halign(b, GTK_ALIGN_START);
+	g_signal_connect(b, "clicked", G_CALLBACK(on_where), NULL);
+	return b;
+}
+
 static void fill_weather(GtkWidget *body)
 {
 	clear(body);
@@ -396,6 +576,7 @@ static void fill_weather(GtkWidget *body)
 	if (!w->have) {
 		gtk_box_pack_start(GTK_BOX(body), label(g_getenv("G4_TODAY_NO_NETWORK") ? "No forecast yet." :
 							"The forecast comes when there's a connection.", "dim", 0), FALSE, FALSE, 4);
+		gtk_box_pack_start(GTK_BOX(body), where_button(weather_where()), FALSE, FALSE, 0);
 		gtk_widget_show_all(body);
 		return;
 	}
@@ -407,7 +588,7 @@ static void fill_weather(GtkWidget *body)
 	gtk_box_pack_start(GTK_BOX(top), label(t, "big-temp", 0), FALSE, FALSE, 0);
 	GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_widget_set_valign(col, GTK_ALIGN_CENTER);
-	gtk_box_pack_start(GTK_BOX(col), label(w->place, "event-title", 0), FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(col), where_button(w->place), FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(col), label(weather_words(w->symbol), "dim", 0), FALSE, FALSE, 0);
 	g_autofree char *hi = temp_words(w->high), *lo = temp_words(w->low);
 	g_autofree char *hl = g_strdup_printf("H %s   L %s", hi, lo);
@@ -585,7 +766,7 @@ static char *rems_key(GPtrArray *a)
 static char *last_events_key, *last_rems_key;
 static gint64 last_weather;
 static char *last_weather_place;
-static gboolean last_units;
+static int last_units;
 
 void widgets_update(GPtrArray *ev, GPtrArray *rm)
 {
@@ -625,14 +806,14 @@ void widgets_update(GPtrArray *ev, GPtrArray *rm)
 		}
 	}
 	const Weather *w = weather_now();
-	if (bodies[W_WEATHER] && (w->fetched != last_weather || g_strcmp0(w->place, last_weather_place) ||
-				  last_units != tset.fahrenheit || !g_object_get_data(G_OBJECT(bodies[W_WEATHER]), "filled"))) {
+	if (bodies[W_WEATHER] && !choosing && (w->fetched != last_weather || g_strcmp0(w->place, last_weather_place) ||
+				  last_units != g4_fahrenheit() || !g_object_get_data(G_OBJECT(bodies[W_WEATHER]), "filled"))) {
 		fill_weather(bodies[W_WEATHER]);
 		g_object_set_data(G_OBJECT(bodies[W_WEATHER]), "filled", GINT_TO_POINTER(1));
 		last_weather = w->fetched;
 		g_free(last_weather_place);
 		last_weather_place = g_strdup(w->place);
-		last_units = tset.fahrenheit;
+		last_units = g4_fahrenheit();
 	}
 	if (bodies[W_CLOCK] && !clocks)
 		fill_clock(bodies[W_CLOCK]);

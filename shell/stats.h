@@ -1,5 +1,7 @@
 
-#include "g4tr.h"/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "g4tr.h"
+#include "g4temp.h"
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * stats.h: the menu bar's Activity, and Energy Saver (g4-shell).
  *
@@ -288,7 +290,7 @@ static gboolean draw_stats(GtkWidget *w, cairo_t *cr, gpointer u)
 	Stats *s = stats_now();
 	if (s && s->cpu_temp > 0) {
 		/* At the right-hand end, its figures all as wide: it doesn't move. */
-		g_autofree char *t = g_strdup_printf("%.0f°", s->cpu_temp);
+		g_autofree char *t = g_strdup_printf("%.0f°", g4_temp(s->cpu_temp));
 		PangoLayout *l = gtk_widget_create_pango_layout(w, t);
 		PangoAttrList *a = pango_attr_list_new();
 		pango_attr_list_insert(a, pango_attr_font_features_new("tnum 1"));
@@ -316,8 +318,8 @@ static void stats_fill(void)
 	g_autofree char *a = g_strdup_printf(_("%.0f MHz of %.0f · <b>%.0f%%</b> busy"), s->cpu_mhz, s->cpu_max_mhz > 0 ? s->cpu_max_mhz : s->cpu_mhz, s->load);
 	stats_label(0, a);
 	GString *t = g_string_new("");
-	if (s->cpu_temp > 0) g_string_append_printf(t, _("<span foreground='#e63333'>●</span> Processor <b>%.0f °C</b>"), s->cpu_temp);
-	if (s->gpu_temp > 0) g_string_append_printf(t, _("%s<span foreground='#f58c1a'>●</span> Graphics <b>%.0f °C</b>"), t->len ? "   " : "", s->gpu_temp);
+	if (s->cpu_temp > 0) g_string_append_printf(t, _("<span foreground='#e63333'>●</span> Processor <b>%.0f %s</b>"), g4_temp(s->cpu_temp), g4_temp_unit());
+	if (s->gpu_temp > 0) g_string_append_printf(t, _("%s<span foreground='#f58c1a'>●</span> Graphics <b>%.0f %s</b>"), t->len ? "   " : "", g4_temp(s->gpu_temp), g4_temp_unit());
 	if (s->fan_rpm > 0) g_string_append_printf(t, _("\nFan <b>%.0f rpm</b>"), s->fan_rpm);
 	else if (s->fan_rpm == 0) g_string_append(t, _("\nFan off"));
 	stats_label(1, t->len ? t->str : _("No temperature sensors found"));
@@ -407,13 +409,13 @@ static gboolean on_stats(GtkWidget *w, GdkEventButton *e, gpointer u)
 }
 
 /* The item as wide as what it shows: the bars, and the temperature where it's known
- * (its width for two figures, all figures as wide: it doesn't move). */
+ * (its width for two figures, three in Fahrenheit, all figures as wide: it doesn't move). */
 static void stats_size(void)
 {
 	Stats *s = stats_now();
 	int want = 21;
 	if (s && s->cpu_temp > 0) {
-		PangoLayout *l = gtk_widget_create_pango_layout(stats_area, "00°");
+		PangoLayout *l = gtk_widget_create_pango_layout(stats_area, g4_fahrenheit() ? "000°" : "00°");
 		PangoAttrList *a = pango_attr_list_new();
 		pango_attr_list_insert(a, pango_attr_font_features_new("tnum 1"));
 		pango_layout_set_attributes(l, a);
