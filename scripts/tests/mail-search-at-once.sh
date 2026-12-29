@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Mail: whatever is done at once after a search's last letter is done to what was found, never to the message chosen before; and a message that's
-# clicked after the last letter is the one meant (mail-search-at-once.c). Homes, a screen and letters of its own; no server is reached. In the VM:
+# clicked after the last letter is the one meant (mail-search-at-once.c). And the arrow keys, Home and End move through the list. Homes, a screen and letters of its own; no server is reached. In the VM:
 #   scripts/tests/mail-search-at-once.sh [CASE...]       APPS=FOLDER: another source tree's apps, with mail and keychain in it
 #   SANITIZE=1: with the address and undefined behaviour sanitizers
 set -u
