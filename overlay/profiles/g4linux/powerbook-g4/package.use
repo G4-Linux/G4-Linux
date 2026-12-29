@@ -152,3 +152,5 @@ games-fps/yamagi-quake2 softrender
 # OpenAL without its own settings window, which is all it needs Qt for: SuperTux and the others
 # that use it are a smaller download.
 media-libs/openal -gui
+# Pidgin for chat alone: with its video calls it would want a newer GStreamer than the system's.
+net-im/pidgin gnutls -gstreamer -spell -v4l

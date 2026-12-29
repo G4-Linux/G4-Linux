@@ -286,3 +286,4 @@ net-misc/freerdp:3 ~ppc
 <sci-calculators/qalculate-gtk-9999 ~ppc
 <sci-libs/libqalculate-9999 ~ppc
 <media-sound/hydrogen-9999 ~ppc
+<net-im/pidgin-9999 ~ppc

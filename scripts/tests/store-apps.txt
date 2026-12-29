@@ -106,3 +106,4 @@ GParted | look a password window, or the disk drawn as a bar ; window 120
 Qalculate! | window 120 ; type 5ft to cm ; key Return
 Maelstrom | look a starfield and the menu in its window ; window 120 ; key p
 Hydrogen | look a grid of drum steps and a mixer ; window 180 ; key space
+Pidgin | look a list of friends, or the question for an account ; window 120

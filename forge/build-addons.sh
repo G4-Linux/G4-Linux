@@ -18,7 +18,7 @@ L="$ROOT/out/logs/addons"; mkdir -p "$L"
 ATOMS=("$@")
 [ ${#ATOMS[@]} -gt 0 ] || ATOMS=(
 	app-office/abiword app-office/gnumeric mail-client/claws-mail app-editors/lite-xl
-	media-sound/audacity media-sound/hydrogen media-gfx/gimp net-irc/hexchat net-p2p/transmission
+	media-sound/audacity media-sound/hydrogen media-gfx/gimp net-irc/hexchat net-im/pidgin net-p2p/transmission
 	games-engines/scummvm games-emulation/dosbox-staging games-emulation/dosbox
 	games-board/aisleriot games-board/gnome-mines games-puzzle/gnome-sudoku
 	app-emulation/sheepshaver app-emulation/basiliskii app-emulation/basilisk2 app-emulation/minivmac
