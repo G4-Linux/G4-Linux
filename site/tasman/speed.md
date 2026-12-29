@@ -144,6 +144,10 @@ A test window with a list, icons and text. Since update 8 the screen's program u
 
 30 frames a second is as fast as the effects go: a steady pace that a GeForce FX can hold.
 
+### 3D
+
+On a GeForce FX Go5200. Since update 22 the chip keeps its pictures in small blocks, which it fills up to three times faster.
+
 ### Drawing in memory
 
 What the processor draws by itself, before it reaches the screen.
