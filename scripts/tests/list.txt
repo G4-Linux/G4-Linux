@@ -323,6 +323,7 @@ files-appledouble.sh           test   600  apps/files,apps/archive
 files-ask-changed.sh           test   300  apps/files
 files-copy.sh                  test   600  apps/files
 files-disk-name.sh             quick  60   apps/files/window.c
+files-eject.sh                 test   120  apps/files
 files-info.sh                  test   300  apps/files
 files-keep.sh                  test   600  apps/files
 files-launcher.sh              test   300  apps/files

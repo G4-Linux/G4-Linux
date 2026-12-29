@@ -49,6 +49,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <gio/gunixmounts.h>
 #include <glib/gstdio.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -3460,31 +3461,69 @@ void ops_delete_ask(GtkWindow *parent, GList *files, gboolean no_trash)
 	g_free(name);
 }
 
+typedef struct {
+	GtkWindow *parent;
+	char *path;
+	GDrive *drive;
+	gboolean disc;                  /* a CD or DVD: it has to come out as well */
+	gboolean eject;                 /* which was begun: once the disk is gone, g_mount_can_eject says no */
+} Eject;
+
+/* Told that it failed: is the disk still there? Its files are put away first, and what can fail after that is only the
+ * drive being asked to push it out, which a USB disk, a stick or a disk image has no way to do. Once it's no longer
+ * mounted it can be unplugged; a disc is gone when the drive is empty. */
+static gboolean eject_failed(const Eject *e)
+{
+	if (!e->path)
+		return TRUE;
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	GUnixMountEntry *still = g_unix_mount_at(e->path, NULL);
+	gboolean mounted = still != NULL;
+	if (still)
+		g_unix_mount_free(still);
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	return mounted || (e->disc && e->drive && g_drive_has_media(e->drive));
+}
+
 static void eject_done(GObject *src, GAsyncResult *res, gpointer p)
 {
-	GtkWindow *parent = p;
+	Eject *e = p;
 	GMount *m = G_MOUNT(src);
 	GError *err = NULL;
-	gboolean ok = g_mount_can_eject(m) ? g_mount_eject_with_operation_finish(m, res, &err) : g_mount_unmount_with_operation_finish(m, res, &err);
-	if (!ok && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED)) {
+	gboolean ok = e->eject ? g_mount_eject_with_operation_finish(m, res, &err) : g_mount_unmount_with_operation_finish(m, res, &err);
+	if (!ok && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED) && eject_failed(e)) {
 		char *name = g_mount_get_name(m);
 		char *msg = g_strdup_printf(_("The disk “%s” wasn’t ejected."), name);
-		show_error(parent, msg, err ? err->message : NULL);
+		show_error(e->parent, msg, err ? err->message : NULL);
 		g_free(msg);
 		g_free(name);
 	}
 	g_clear_error(&err);
-	if (parent)
-		g_object_unref(parent);
+	g_clear_object(&e->parent);
+	g_clear_object(&e->drive);
+	g_free(e->path);
+	g_free(e);
 }
 
 void ops_eject_mount(GtkWindow *parent, GMount *m)
 {
+	if (!g_mount_can_eject(m) && !g_mount_can_unmount(m))
+		return;
+	Eject *e = g_new0(Eject, 1);
+	e->parent = parent ? g_object_ref(parent) : NULL;
+	GFile *root = g_mount_get_root(m);
+	e->path = g_file_get_path(root);
+	g_object_unref(root);
+	e->drive = g_mount_get_drive(m);
+	char *dev = e->drive ? g_drive_get_identifier(e->drive, G_DRIVE_IDENTIFIER_KIND_UNIX_DEVICE) : NULL;
+	e->disc = dev && g_str_has_prefix(dev, "/dev/sr");
+	g_free(dev);
 	GMountOperation *op = gtk_mount_operation_new(parent);
-	if (g_mount_can_eject(m))
-		g_mount_eject_with_operation(m, G_MOUNT_UNMOUNT_NONE, op, NULL, eject_done, parent ? g_object_ref(parent) : NULL);
-	else if (g_mount_can_unmount(m))
-		g_mount_unmount_with_operation(m, G_MOUNT_UNMOUNT_NONE, op, NULL, eject_done, parent ? g_object_ref(parent) : NULL);
+	e->eject = g_mount_can_eject(m);
+	if (e->eject)
+		g_mount_eject_with_operation(m, G_MOUNT_UNMOUNT_NONE, op, NULL, eject_done, e);
+	else
+		g_mount_unmount_with_operation(m, G_MOUNT_UNMOUNT_NONE, op, NULL, eject_done, e);
 	g_object_unref(op);
 }
 
