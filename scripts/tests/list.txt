@@ -236,6 +236,7 @@ lock-menu.sh                   test   600  apps/lock,shell
 lock-over.sh                   test   300  apps/lock
 lock-words.sh                  test   300  apps/lock
 login-keys.sh                  test   300  shell
+login-pointer.sh               test   300  shell,apps/dm,branding/desktop
 login-small.sh                 test   300  apps/lock,apps/setup
 menu-changes.sh                test   300  apps/settings/appearance-module.c
 mock-iwd.py                    part   -    wifi-not-woken.sh

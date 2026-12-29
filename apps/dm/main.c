@@ -550,6 +550,8 @@ static bool greeter_start(void)
 	env_set(&env, &n, "PATH", "/usr/bin:/bin");
 	if (conf.cursor_theme[0])
 		env_set(&env, &n, "XCURSOR_THEME", conf.cursor_theme);
+	/* As large as the desktop's (settings.ini). Without it, X's cursor library goes by the screen's height: 16 on a 12-inch PowerBook. */
+	env_set(&env, &n, "XCURSOR_SIZE", "24");
 	/* No daemons for it: no session bus, no dconf, no GVfs, no accessibility bus. */
 	env_set(&env, &n, "DBUS_SESSION_BUS_ADDRESS", "disabled:");
 	env_set(&env, &n, "GSETTINGS_BACKEND", "memory");
