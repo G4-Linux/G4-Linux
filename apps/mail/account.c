@@ -655,6 +655,38 @@ static gboolean lookup_domain(Account *a, const char *domain, GString *log, gboo
 	return ok;
 }
 
+/* The usual names in DOMAIN, both or none. */
+static void guess_servers(Account *a, const char *domain)
+{
+	const char *in[] = {"imap", "mail"}, *out[] = {"smtp", "mail"};
+	g_clear_pointer(&a->imap_host, g_free);
+	g_clear_pointer(&a->smtp_host, g_free);
+	for (gsize i = 0; i < G_N_ELEMENTS(in) && !a->imap_host; i++) {
+		char *h = g_strdup_printf("%s.%s", in[i], domain);
+		if (answers_tls(h, 993)) {
+			a->imap_host = h;
+			a->imap_port = 993;
+			a->imap_sec = SEC_TLS;
+		} else {
+			g_free(h);
+		}
+	}
+	for (gsize i = 0; i < G_N_ELEMENTS(out) && a->imap_host && !a->smtp_host; i++) {
+		char *h = g_strdup_printf("%s.%s", out[i], domain);
+		if (answers_tls(h, 465)) {
+			a->smtp_host = h;
+			a->smtp_port = 465;
+			a->smtp_sec = SEC_TLS;
+		} else if (answers_tls(h, 587)) {
+			a->smtp_host = h;
+			a->smtp_port = 587;
+			a->smtp_sec = SEC_STARTTLS;
+		} else {
+			g_free(h);
+		}
+	}
+}
+
 gboolean autoconfig_find(Account *a, GString *log, GError **err)
 {
 	char *domain = domain_of(a->email);
@@ -669,6 +701,7 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 		return TRUE;
 	}
 	gboolean oauth = FALSE;
+	char *host_domain = NULL;       /* who keeps the domain's mail, if it's somebody else */
 	gboolean ok = lookup_domain(a, domain, log, &oauth);
 	if (!ok && !g_getenv("G4_MAIL_ISPDB")) {
 		/* where the domain's mail goes */
@@ -687,39 +720,21 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 					/* (Google's and Microsoft's own domains save sent mail; a hosted domain does too) */
 					ok = TRUE;
 				}
-			if (!ok && strcmp(mb, domain))
+			if (!ok && strcmp(mb, domain)) {
 				ok = lookup_domain(a, mb, log, &oauth);
+				host_domain = g_strdup(mb);
+			}
 			g_free(mb);
 			g_free(mx);
 		}
 	}
 	if (!ok && !oauth) {
-		/* a guess, which must answer TLS with a good certificate */
-		const char *in[] = {"imap", "mail"}, *out[] = {"smtp", "mail"};
-		for (gsize i = 0; i < G_N_ELEMENTS(in) && !a->imap_host; i++) {
-			char *h = g_strdup_printf("%s.%s", in[i], domain);
-			if (answers_tls(h, 993)) {
-				a->imap_host = h;
-				a->imap_port = 993;
-				a->imap_sec = SEC_TLS;
-			} else {
-				g_free(h);
-			}
-		}
-		for (gsize i = 0; i < G_N_ELEMENTS(out) && a->imap_host && !a->smtp_host; i++) {
-			char *h = g_strdup_printf("%s.%s", out[i], domain);
-			if (answers_tls(h, 465)) {
-				a->smtp_host = h;
-				a->smtp_port = 465;
-				a->smtp_sec = SEC_TLS;
-			} else if (answers_tls(h, 587)) {
-				a->smtp_host = h;
-				a->smtp_port = 587;
-				a->smtp_sec = SEC_STARTTLS;
-			} else {
-				g_free(h);
-			}
-		}
+		/* a guess, which must answer TLS with a good certificate: at the domain, then where its mail is kept
+		 * (an address at your own domain, whose mail a hosting company keeps: only its names have a certificate) */
+		const char *where[] = {domain, host_domain};
+		for (gsize i = 0; i < G_N_ELEMENTS(where) && !(a->imap_host && a->smtp_host); i++)
+			if (where[i])
+				guess_servers(a, where[i]);
 		ok = a->imap_host && a->smtp_host;
 		if (ok) {
 			g_free(a->imap_user);
@@ -734,6 +749,7 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 		g_set_error(err, MAIL_ERROR, MAIL_ERR_PROTO,
 			    oauth ? _("Your provider only lets mail programs sign in through its own web page (OAuth2), which Mail can’t do yet.")
 				  : _("Mail couldn’t find the settings for %s. Enter them below."), domain);
+	g_free(host_domain);
 	g_free(domain);
 	return ok;
 }

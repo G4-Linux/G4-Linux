@@ -390,6 +390,7 @@ mail-faults.py                 part   -    mail-faults.sh
 mail-faults.sh                 hand   -    apps/mail                  # MAIL_TEST SRV PORT USER: a built mail-test and a running mail-server.sh
 mail-gen.py                    part   -    mail-server.sh
 mail-invite.sh                 hand   -    apps/mail,apps/calendar    # BAR-TEST FOLDER: a built bar-test and g4-calendar, and a screen
+mail-own-domain.sh             quick  60   apps/mail/account.c
 mail-search-at-once.sh         test   600  apps/mail
 mail-server.sh                 part   -    mail-app.sh,mail-faults.sh,modern-productivity-screens.sh
 mail-submit.py                 part   -    mail-server.sh
