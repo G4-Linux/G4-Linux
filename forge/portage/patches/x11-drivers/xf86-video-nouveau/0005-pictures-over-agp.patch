@@ -1,0 +1,216 @@
+Pictures reach the card over AGP where the kernel offers it
+
+With the kernel's 0118 the card can fetch a picture over AGP instead of PCI, on Macs with UniNorth. This is the driver's half:
+- When X starts it asks the kernel for the rate, and for eight buffers of 256 KB to be shown in the aperture. They stay as long as X
+  does: each change to the bridge's table waits for the card.
+- A picture goes out in pieces through these buffers, one after the other, while the card fetches the one before. The processor and the
+  card work at the same time, instead of one after the other.
+- AGP doesn't look into the processor's caches. So what's written goes out to memory at once (AltiVec, dcbz and dcbst by the
+  line), and all of it before the card is told.
+Without such a kernel, or without AltiVec, everything goes as before.
+
+--- a/src/nouveau_exa.c
++++ b/src/nouveau_exa.c
+@@ -372,6 +372,126 @@
+ 	return ret;
+ }
+ 
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++#include <altivec.h>
++#undef bool
++#undef vector
++#undef pixel
++
++/* A line of a picture to a buffer that starts with a cache line. What was in the buffer isn't read first (dcbz), and what's
++ * written goes out to memory at once (dcbst), for AGP doesn't look into the caches. */
++static void
++nouveau_exa_copy_out(char *dst, const char *src, int n)
++{
++	int k = (uintptr_t)src & 15;
++
++	if (!k) {
++		for (; n >= 32; n -= 32, src += 32, dst += 32) {
++			__vector unsigned char a, b;
++
++			__asm__ __volatile__("dcbt 0,%0" : : "r"(src + 160));
++			__asm__ __volatile__("dcbz 0,%0" : : "r"(dst) : "memory");
++			a = vec_ld(0, (const unsigned char *)src);
++			b = vec_ld(16, (const unsigned char *)src);
++			vec_st(a, 0, (unsigned char *)dst);
++			vec_st(b, 16, (unsigned char *)dst);
++			__asm__ __volatile__("dcbst 0,%0" : : "r"(dst) : "memory");
++		}
++	} else if (n >= 32) {
++		__vector unsigned char shift = vec_lvsl(0, (const unsigned char *)src);
++		__vector unsigned char a = vec_ld(0, (const unsigned char *)src), b, c;
++
++		for (; n >= 32; n -= 32, src += 32, dst += 32) {
++			__asm__ __volatile__("dcbt 0,%0" : : "r"(src + 160));
++			__asm__ __volatile__("dcbz 0,%0" : : "r"(dst) : "memory");
++			b = vec_ld(15, (const unsigned char *)src);
++			c = vec_ld(31, (const unsigned char *)src);
++			vec_st(vec_perm(a, b, shift), 0, (unsigned char *)dst);
++			vec_st(vec_perm(b, c, shift), 16, (unsigned char *)dst);
++			__asm__ __volatile__("dcbst 0,%0" : : "r"(dst) : "memory");
++			a = c;
++		}
++	}
++	if (n) {
++		memcpy(dst, src, n);
++		__asm__ __volatile__("dcbst 0,%0" : : "r"(dst) : "memory");
++	}
++}
++
++#include <nouveau_drm.h>
++
++/* The kernel lets the card read a buffer over AGP when it's asked to, once. */
++static Bool
++nouveau_exa_agp_ask(NVPtr pNv, struct nouveau_bo *bo)
++{
++	struct drm_nouveau_getparam ask = { .param = 0x4735, .value = bo->handle };
++
++	return !drmCommandWriteRead(pNv->dev->fd, DRM_NOUVEAU_GETPARAM, &ask, sizeof(ask)) && ask.value;
++}
++
++/* Pictures over AGP: in pieces, so that the card fetches one while the next is copied. The buffers stay for as long as the
++ * server runs: each that comes or goes stops the card for a moment. */
++static Bool
++nouveau_exa_upload_agp(NVPtr pNv, PixmapPtr pdpix, int x, int y, int w, int h,
++		       const char *src, int src_pitch, int cpp, int *done)
++{
++	int pitch = (w * cpp + 31) & ~31, dst_pitch = exaGetPixmapPitch(pdpix), i;
++
++	for (*done = 0; *done < h;) {
++		struct nouveau_bo *bo = pNv->agp_ring[pNv->agp_piece];
++		int lines = h - *done, room;
++		char *dst;
++		Bool ok;
++
++		if (!bo || pNv->agp_used + pitch > NOUVEAU_AGP_PIECE) {
++			int next = bo ? (pNv->agp_piece + 1) % NOUVEAU_AGP_PIECES : pNv->agp_piece;
++
++			bo = pNv->agp_ring[next];
++			if (!bo) {
++				if (nouveau_bo_new(pNv->dev, NOUVEAU_BO_GART | NOUVEAU_BO_MAP, 0,
++						   NOUVEAU_AGP_PIECE, NULL, &bo))
++					return FALSE;
++				if (nouveau_bo_map(bo, NOUVEAU_BO_RDWR, pNv->client)) {
++					nouveau_bo_ref(NULL, &bo);
++					return FALSE;
++				}
++				if (!nouveau_exa_agp_ask(pNv, bo)) {
++					nouveau_bo_ref(NULL, &bo);
++					pNv->agp_up = 0;
++					return FALSE;
++				}
++				pNv->agp_ring[next] = bo;
++			} else if (nouveau_bo_wait(bo, NOUVEAU_BO_RDWR, pNv->client))
++				return FALSE;
++			pNv->agp_piece = next;
++			pNv->agp_used = 0;
++		}
++
++		room = (NOUVEAU_AGP_PIECE - pNv->agp_used) / pitch;
++		if (lines > room)
++			lines = room;
++		if (lines > 2047)
++			lines = 2047;
++		dst = (char *)bo->map + pNv->agp_used;
++		for (i = 0; i < lines; i++)
++			nouveau_exa_copy_out(dst + i * pitch, src + (*done + i) * src_pitch, w * cpp);
++		__asm__ __volatile__("sync" : : : "memory");
++
++		pNv->agp_from = TRUE;
++		ok = NVAccelM2MF(pNv, w, lines, cpp, pNv->agp_used, 0, bo, NOUVEAU_BO_GART, pitch, lines, 0, 0,
++				 nouveau_pixmap_bo(pdpix), NOUVEAU_BO_VRAM, dst_pitch, pdpix->drawable.height, x, y + *done);
++		pNv->agp_from = FALSE;
++		if (!ok)
++			return FALSE;
++		pNv->agp_used += lines * pitch;
++		*done += lines;
++		if (*done < h)
++			PUSH_KICK(pNv->pushbuf);
++	}
++	return TRUE;
++}
++#endif
++
+ static Bool
+ nouveau_exa_upload_to_screen(PixmapPtr pdpix, int x, int y, int w, int h,
+ 			     char *src, int src_pitch)
+@@ -409,6 +529,18 @@
+ 		}
+ 	}
+ 
++#if defined(__powerpc__) && defined(__ALTIVEC__)
++	if (pNv->agp_up) {
++		int done;
++
++		if (nouveau_exa_upload_agp(pNv, pdpix, x, y, w, h, src, src_pitch, cpp, &done))
++			return TRUE;
++		src += done * src_pitch;
++		y += done;
++		h -= done;
++	}
++#endif
++
+ 	while (h) {
+ 		const int lines = (h > 2047) ? 2047 : h;
+ 		struct nouveau_bo *tmp;
+--- a/src/nv04_exa.c
++++ b/src/nv04_exa.c
+@@ -411,7 +411,8 @@
+ 			return FALSE;
+ 
+ 		BEGIN_NV04(push, NV03_M2MF(DMA_BUFFER_IN), 2);
+-		PUSH_RELOC(push, src, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
++		PUSH_RELOC(push, src, 0, NOUVEAU_BO_OR, fifo->vram,
++			   pNv->agp_from ? fifo->gart + 0x10 : fifo->gart);
+ 		PUSH_RELOC(push, dst, 0, NOUVEAU_BO_OR, fifo->vram, fifo->gart);
+ 		BEGIN_NV04(push, NV03_M2MF(OFFSET_IN), 8);
+ 		PUSH_RELOC(push, src, src_off, NOUVEAU_BO_LOW, 0, 0);
+--- a/src/nv_accel_common.c
++++ b/src/nv_accel_common.c
+@@ -613,6 +613,8 @@
+ 	nouveau_object_del(&pNv->NvCOPY);
+ 
+ 	nouveau_bo_ref(NULL, &pNv->scratch);
++	for (int i = 0; i < NOUVEAU_AGP_PIECES; i++)
++		nouveau_bo_ref(NULL, &pNv->agp_ring[i]);
+ 
+ 	nouveau_bufctx_del(&pNv->bufctx);
+ 	nouveau_pushbuf_del(&pNv->pushbuf);
+@@ -652,6 +654,18 @@
+ 		return FALSE;
+ 	}
+ 
++	/* On Macs whose kernel has it, pictures come over AGP, through an object that the card can only
++	 * read (its handle is the GART's + 0x10). Everything else keeps to PCI. (G4 Linux) */
++	pNv->agp_up = 0;
++	if (pNv->Architecture < NV_TESLA) {
++		uint64_t rate = 0;
++
++		if (!nouveau_getparam(pNv->dev, 0x4734, &rate) && rate)
++			pNv->agp_up = rate;
++		if (pNv->agp_up)
++			xf86DrvMsg(pScrn->scrnIndex, X_INFO, "Pictures go to the card over AGP, at %dx\n", pNv->agp_up);
++	}
++
+ 	ret = nouveau_pushbuf_new(pNv->client, pNv->channel, 4, 32 * 1024,
+ 				  true, &pNv->pushbuf);
+ 	if (ret) {
+--- a/src/nv_type.h
++++ b/src/nv_type.h
+@@ -104,6 +104,12 @@
+ 	CARD32 transfer_offset;
+ 	OsTimerPtr transfer_timer;
+ 	Bool transfer_timed;
++	int agp_up;		/* the kernel's AGP road for pictures: the rate, or 0 */
++#define NOUVEAU_AGP_PIECES 8
++#define NOUVEAU_AGP_PIECE (256 * 1024)
++	struct nouveau_bo *agp_ring[NOUVEAU_AGP_PIECES]; /* pictures on their way over AGP, one piece after the other */
++	int agp_piece, agp_used;
++	Bool agp_from;		/* what's copied next is written out of the caches: it may come over AGP */
+ 
+ 	struct nouveau_object *channel;
+ 	struct nouveau_pushbuf *pushbuf;

@@ -1,0 +1,450 @@
+drm/nouveau: pictures reach the chip over AGP on Macs with UniNorth
+
+nouveau leaves AGP off on every PowerPC (nouveau_ttm.c, nvkm/subdev/pci/agp.h), and its reason
+stands: what the chip writes through UniNorth's aperture isn't translated. The aperture lies at bus
+address 0, where main memory is, so such a write lands in somebody's memory. Without AGP the chip
+fetches a page's picture over plain PCI: 1000x640 points take 32 ms on a 12-inch PowerBook G4.
+
+But the way out works, and pictures on their way to the chip are only read. So everything stays on
+PCI as it was, and there's one thing more:
+
+- The aperture shows the same pages at the same places as the PCI window, for the buffers a program
+  asks for: the X server's few transfer buffers.
+- Each channel gets a DMA object for it that the chip can only read through. A copy that names it as
+  its source comes over AGP. The way back, and all writes, go over PCI.
+- UniNorth forgets all its translations when a page comes or goes, and a fetch under way then never
+  ends: the chip stands still for good. So the chip finishes what it does first, and begins nothing
+  until the change is made. With one processor nobody can send it the rest of what it waits for
+  while we wait for it: so the looks are short, with room between them.
+- Side-band addresses and fast writes stay off; with side-band addresses the chip hung at 4x.
+
+On by itself only where it has been tried: PowerBook6,2 (12-inch, late 2003, GeForce FX Go5200), at
+4x. nouveau.agp_up=0 turns it off, 1, 2 or 4 is the rate on another Mac with UniNorth.
+/sys/module/nouveau/parameters/agp_up_changes, agp_up_tries and agp_up_longest say how often the table
+changed, how often the chip needed a second look, and the longest wait in microseconds.
+
+The X server's half: xf86-video-nouveau's 0005.
+
+--- a/drivers/gpu/drm/nouveau/Kbuild
++++ b/drivers/gpu/drm/nouveau/Kbuild
+@@ -44,6 +44,7 @@
+ nouveau-y += nouveau_prime.o
+ nouveau-y += nouveau_sgdma.o
+ nouveau-y += nouveau_ttm.o
++nouveau-y += nouveau_agpup.o
+ nouveau-y += nouveau_vmm.o
+ nouveau-y += nouveau_exec.o
+ nouveau-y += nouveau_sched.o
+--- a/drivers/gpu/drm/nouveau/nouveau_abi16.c
++++ b/drivers/gpu/drm/nouveau/nouveau_abi16.c
+@@ -33,6 +33,7 @@
+ #include "nouveau_dma.h"
+ #include "nouveau_exec.h"
+ #include "nouveau_gem.h"
++#include "nouveau_mem.h"
+ #include "nouveau_chan.h"
+ #include "nouveau_abi16.h"
+ #include "nouveau_vmm.h"
+@@ -322,6 +323,18 @@
+ 		getparam->value = (u64)ttm_resource_manager_usage(vram_mgr);
+ 		break;
+ 	}
++	case 0x4735: { /* value: a buffer of the program's, in the GART: may the card read it over AGP? the rate, 0 for no */
++		struct drm_gem_object *gem = drm_gem_object_lookup(file_priv, getparam->value);
++
++		if (!gem)
++			return -ENOENT;
++		getparam->value = nouveau_agpup_ask(nouveau_gem_object(gem)) ? 0 : drm->agp_up.rate;
++		drm_gem_object_put(gem);
++		break;
++	}
++	case 0x4734: /* G4 Linux: pictures to the card over AGP: the rate, 0 for no. agp_up's handle is gart's + 0x10 */
++		getparam->value = drm->agp_up.bridge ? drm->agp_up.rate : 0;
++		break;
+ 	case NOUVEAU_GETPARAM_HAS_VMA_TILEMODE:
+ 		getparam->value = 1;
+ 		break;
+--- a/drivers/gpu/drm/nouveau/nouveau_agpup.c
++++ b/drivers/gpu/drm/nouveau/nouveau_agpup.c
+@@ -0,0 +1,232 @@
++// SPDX-License-Identifier: MIT
++/*
++ * Pictures reach the chip over AGP on Macs with UniNorth.
++ *
++ * nouveau leaves AGP off on every PowerPC: what the card writes through UniNorth's aperture isn't translated. The aperture lies at bus address 0,
++ * where main memory is, so such a write lands in somebody's memory. Reading works, and pictures on their way to the card are only read. So the
++ * PCI window stays as it is, for everything, and the aperture shows the same pages at the same places. The card gets one more DMA object, for
++ * the aperture, that it may only read through. A copy that names it as its source comes over AGP; all others, and all writes, go over PCI.
++ *
++ * AGP doesn't look into the processor's caches: who wrote a picture has to write them out before the copy (dcbst, or clean_dcache_range here).
++ */
++#include <linux/agp_backend.h>
++#include <linux/delay.h>
++#include <linux/ktime.h>
++#include <linux/of.h>
++#include <linux/pci.h>
++#include <drm/ttm/ttm_tt.h>
++#include <engine/fifo.h>
++#include "nouveau_drv.h"
++#include "nouveau_bo.h"
++#include "nouveau_mem.h"
++#include "nouveau_ttm.h"
++
++/*
++ * The bridge forgets its translations whenever a page comes or goes. A picture that the card is fetching at that moment never arrives, and the
++ * card waits for it for ever. So nothing is being fetched then: the card finishes what it does, and starts nothing new until it's over.
++ */
++/* How often, how often it took more than one try, and the longest time in microseconds (/sys/module/nouveau/parameters) */
++static ulong agp_up_changes, agp_up_tries, agp_up_longest;
++module_param(agp_up_changes, ulong, 0444);
++module_param(agp_up_tries, ulong, 0444);
++module_param(agp_up_longest, ulong, 0444);
++
++static bool
++nouveau_agpup_rests(struct nvkm_device *device, int us)
++{
++	while (nvkm_rd32(device, 0x400700)) {
++		if (us-- <= 0)
++			return false;
++		udelay(1);
++	}
++	return true;
++}
++
++/*
++ * The card can't come to rest while it waits for the rest of something that a program hasn't sent yet, and with one processor nobody sends it
++ * while we wait here. So: a short look, and if it's still at work, everything goes on for a moment and the next look is longer.
++ */
++static bool
++nouveau_agpup_still(struct nouveau_drm *drm, unsigned long *flags)
++{
++	struct nvkm_device *device = nvxx_device(drm);
++	ktime_t start = ktime_get();
++	bool rests;
++	ulong us;
++	int i;
++
++	agp_up_changes++;
++	for (i = 0; ; i++) {
++		nvkm_fifo_pause(device->fifo, flags);
++		rests = nouveau_agpup_rests(device, 250 << min(i, 5));
++		if (rests || i == 40)
++			break;
++		nvkm_fifo_start(device->fifo, flags);
++		agp_up_tries++;
++		usleep_range(50, 200);
++	}
++	us = ktime_us_delta(ktime_get(), start);
++	if (us > agp_up_longest)
++		agp_up_longest = us;
++	if (!rests)
++		NV_INFO(drm, "AGP: the card didn't come to rest, status %08x\n", nvkm_rd32(device, 0x400700));
++	return rests;
++}
++
++static void
++nouveau_agpup_go_on(struct nouveau_drm *drm, unsigned long *flags)
++{
++	nvkm_fifo_start(nvxx_device(drm)->fifo, flags);
++}
++
++static int nouveau_agp_up = -1;
++MODULE_PARM_DESC(agp_up, "Pictures to the card over AGP, on Macs (-1 = where it's been tried (default), 0 = off, 1, 2, 4 = the rate)");
++module_param_named(agp_up, nouveau_agp_up, int, 0444);
++
++static int
++nouveau_agpup_rate(struct nouveau_drm *drm)
++{
++	if (nouveau_agp_up >= 0)
++		return nouveau_agp_up;
++	/* The 12-inch PowerBook G4 of late 2003 with its GeForce FX Go5200. Others when somebody has tried theirs. */
++	if (of_machine_is_compatible("PowerBook6,2") && nvxx_device(drm)->chipset == 0x34)
++		return 4;
++	return 0;
++}
++
++void
++nouveau_agpup_init(struct nouveau_drm *drm)
++{
++	struct pci_dev *pdev = dev_is_pci(drm->dev->dev) ? to_pci_dev(drm->dev->dev) : NULL;
++	struct agp_bridge_data *bridge;
++	struct agp_kern_info info;
++	int cap, hcap, rate = nouveau_agpup_rate(drm);
++	u32 mode, card = 0, host = 0;
++
++	if (!rate || !pdev || drm->agp.bridge || drm->client.device.info.family >= NV_DEVICE_INFO_V0_TESLA)
++		return;
++	cap = pci_find_capability(pdev, PCI_CAP_ID_AGP);
++	if (!cap || (rate != 1 && rate != 2 && rate != 4))
++		return;
++	bridge = agp_backend_acquire(pdev);
++	if (!bridge)
++		return;
++	agp_copy_info(bridge, &info);
++	hcap = pci_find_capability(info.device, PCI_CAP_ID_AGP);
++	if (!hcap || (u64)info.aper_size << 20 < drm->client.vmm.vmm.limit)
++		goto off;
++	pci_read_config_dword(pdev, cap + PCI_AGP_STATUS, &card);
++	pci_read_config_dword(info.device, hcap + PCI_AGP_STATUS, &host);
++	if (!(card & host & rate))
++		goto off;
++
++	/* no side-band addresses (the card stood still at once), no fast writes (untried) */
++	mode = info.mode & ~(0x7 | PCI_AGP_COMMAND_SBA | PCI_AGP_COMMAND_FW);
++	agp_enable(bridge, mode | rate);
++	pci_read_config_dword(pdev, cap + PCI_AGP_COMMAND, &card);
++	pci_read_config_dword(info.device, hcap + PCI_AGP_COMMAND, &host);
++	if ((card & 0x317) != (PCI_AGP_COMMAND_AGP | rate) || (host & 0x317) != (PCI_AGP_COMMAND_AGP | rate)) {
++		NV_INFO(drm, "AGP: asked for %dx, the card has %08x, the bridge %08x: off\n", rate, card, host);
++		pci_write_config_dword(pdev, cap + PCI_AGP_COMMAND, 0);
++		pci_write_config_dword(info.device, hcap + PCI_AGP_COMMAND, 0);
++		goto off;
++	}
++	drm->agp_up.base = info.aper_base;
++	drm->agp_up.host = info.device;
++	drm->agp_up.rate = rate;
++	drm->agp_up.bridge = bridge;
++	NV_INFO(drm, "AGP: pictures come at %dx, the card only reads there\n", rate);
++	return;
++off:
++	agp_backend_release(bridge);
++}
++
++void
++nouveau_agpup_fini(struct nouveau_drm *drm)
++{
++	struct pci_dev *pdev;
++
++	if (!drm->agp_up.bridge)
++		return;
++	pdev = to_pci_dev(drm->dev->dev);
++	pci_write_config_dword(pdev, pci_find_capability(pdev, PCI_CAP_ID_AGP) + PCI_AGP_COMMAND, 0);
++	pdev = drm->agp_up.host;
++	pci_write_config_dword(pdev, pci_find_capability(pdev, PCI_CAP_ID_AGP) + PCI_AGP_COMMAND, 0);
++	agp_backend_release(drm->agp_up.bridge);
++	drm->agp_up.bridge = NULL;
++}
++
++/* The pages at mem's place in the PCI window, at the same place in the aperture. */
++int
++nouveau_agpup_map(struct nouveau_mem *mem, struct ttm_tt *tt)
++{
++	struct nouveau_drm *drm = mem->drm;
++	struct agp_memory *a;
++	unsigned long flags;
++	int ret, i;
++
++	if (!drm->agp_up.bridge || mem->agp || tt->sg || !tt->pages)
++		return 0;
++	a = agp_allocate_memory(drm->agp_up.bridge, tt->num_pages, AGP_USER_MEMORY);
++	if (!a)
++		return -ENOMEM;
++	a->page_count = 0;
++	for (i = 0; i < tt->num_pages; i++) {
++		if (!tt->pages[i] || PageHighMem(tt->pages[i])) {
++			agp_free_memory(a);
++			return -EINVAL;
++		}
++		a->pages[a->page_count++] = tt->pages[i];
++	}
++	a->is_flushed = 1;
++	a->type = AGP_USER_MEMORY;
++	ret = nouveau_agpup_still(drm, &flags) ? agp_bind_memory(a, mem->base.start) : -EBUSY;
++	nouveau_agpup_go_on(drm, &flags);
++	if (ret) {
++		agp_free_memory(a);
++		return ret;
++	}
++	mem->agp = a;
++	return 0;
++}
++
++void
++nouveau_agpup_unmap(struct nouveau_mem *mem)
++{
++	unsigned long flags;
++
++	if (!mem->agp)
++		return;
++	nouveau_agpup_still(mem->drm, &flags);
++	agp_unbind_memory(mem->agp);
++	nouveau_agpup_go_on(mem->drm, &flags);
++	agp_free_memory(mem->agp);
++	mem->agp = NULL;
++}
++
++/*
++ * Each change to the bridge's table waits until the card has nothing to do, up to half a second if it's kept busy. So a buffer only gets in if a
++ * program asks for it, because it keeps it and sends all its pictures through it: the X server's few, when it starts.
++ */
++int
++nouveau_agpup_ask(struct nouveau_bo *nvbo)
++{
++	struct nouveau_drm *drm = nouveau_bdev(nvbo->bo.bdev);
++	struct ttm_resource *reg;
++	int ret;
++
++	if (!drm->agp_up.bridge)
++		return -ENODEV;
++	ret = ttm_bo_reserve(&nvbo->bo, true, false, NULL);
++	if (ret)
++		return ret;
++	reg = nvbo->bo.resource;
++	ret = -EINVAL;
++	if (reg && reg->mem_type == TTM_PL_TT && nvbo->bo.ttm)
++		ret = nouveau_agpup_map(nouveau_mem(reg), nvbo->bo.ttm);
++	if (!ret)
++		ret = nouveau_mem(reg)->agp ? 0 : -EINVAL;
++	nvbo->agp_up = !ret;	/* nouveau_bo_move() keeps it so */
++	ttm_bo_unreserve(&nvbo->bo);
++	return ret;
++}
+--- a/drivers/gpu/drm/nouveau/nouveau_bo.c
++++ b/drivers/gpu/drm/nouveau/nouveau_bo.c
+@@ -1169,6 +1169,8 @@
+ 
+ 	if (new_reg->mem_type == TTM_PL_TT) {
+ 		ret = nouveau_ttm_tt_bind(bo->bdev, bo->ttm, new_reg);
++		if (!ret && nvbo->agp_up)
++			ret = nouveau_agpup_map(nouveau_mem(new_reg), bo->ttm);
+ 		if (ret)
+ 			return ret;
+ 	}
+--- a/drivers/gpu/drm/nouveau/nouveau_bo.h
++++ b/drivers/gpu/drm/nouveau/nouveau_bo.h
+@@ -46,6 +46,7 @@
+ 	unsigned mode;
+ 
+ 	struct nouveau_drm_tile *tile;
++	bool agp_up; /* the card reads it over AGP: nouveau_agpup.c */
+ };
+ 
+ static inline struct nouveau_bo *
+--- a/drivers/gpu/drm/nouveau/nouveau_chan.c
++++ b/drivers/gpu/drm/nouveau/nouveau_chan.c
+@@ -34,6 +34,7 @@
+ #include "nouveau_fence.h"
+ #include "nouveau_abi16.h"
+ #include "nouveau_vmm.h"
++#include "nouveau_mem.h"
+ #include "nouveau_svm.h"
+ 
+ MODULE_PARM_DESC(vram_pushbuf, "Create DMA push buffers in VRAM");
+@@ -106,6 +107,7 @@
+ 
+ 		nvif_object_dtor(&chan->blit);
+ 		nvif_object_dtor(&chan->nvsw);
++		nvif_object_dtor(&chan->agp_up);
+ 		nvif_object_dtor(&chan->gart);
+ 		nvif_object_dtor(&chan->vram);
+ 		nvif_object_dtor(&chan->user);
+@@ -435,6 +437,18 @@
+ 				       &chan->gart);
+ 		if (ret)
+ 			return ret;
++
++		if (drm->agp_up.bridge) {
++			args.target = NV_DMA_V0_TARGET_AGP;
++			args.access = NV_DMA_V0_ACCESS_RD;
++			args.start = drm->agp_up.base;
++			args.limit = drm->agp_up.base + chan->vmm->vmm.limit - 1;
++			ret = nvif_object_ctor(&chan->user, "abi16ChanAgpUp", NOUVEAU_AGPUP_HANDLE(gart),
++					       NV_DMA_IN_MEMORY, &args, sizeof(args),
++					       &chan->agp_up);
++			if (ret)
++				return ret;
++		}
+ 	}
+ 
+ 	/* initialise dma tracking parameters */
+--- a/drivers/gpu/drm/nouveau/nouveau_chan.h
++++ b/drivers/gpu/drm/nouveau/nouveau_chan.h
+@@ -22,6 +22,7 @@
+ 
+ 	struct nvif_object vram;
+ 	struct nvif_object gart;
++	struct nvif_object agp_up;
+ 	struct nvif_object nvsw;
+ 
+ 	struct {
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -61,6 +61,7 @@
+ #include "nouveau_drv.h"
+ #include "nouveau_dma.h"
+ #include "nouveau_ttm.h"
++#include "nouveau_mem.h"
+ #include "nouveau_gem.h"
+ #include "nouveau_vga.h"
+ #include "nouveau_led.h"
+@@ -654,6 +655,7 @@
+ 	nouveau_display_destroy(dev);
+ 
+ 	nouveau_accel_fini(drm);
++	nouveau_agpup_fini(drm);
+ 	nouveau_bios_takedown(dev);
+ 
+ 	nouveau_ttm_fini(drm);
+@@ -718,6 +720,7 @@
+ 	if (ret)
+ 		goto fail_bios;
+ 
++	nouveau_agpup_init(drm);
+ 	nouveau_accel_init(drm);
+ 
+ 	ret = nouveau_display_create(dev);
+@@ -756,6 +759,7 @@
+ 	nouveau_display_destroy(dev);
+ fail_dispctor:
+ 	nouveau_accel_fini(drm);
++	nouveau_agpup_fini(drm);
+ 	nouveau_bios_takedown(dev);
+ fail_bios:
+ 	nouveau_ttm_fini(drm);
+--- a/drivers/gpu/drm/nouveau/nouveau_drv.h
++++ b/drivers/gpu/drm/nouveau/nouveau_drv.h
+@@ -233,6 +233,14 @@
+ 		bool cma;
+ 	} agp;
+ 
++	/* pictures to the card over AGP, everything else over PCI: nouveau_agpup.c */
++	struct {
++		struct agp_bridge_data *bridge;
++		struct pci_dev *host;
++		u32 base;
++		int rate;
++	} agp_up;
++
+ 	/* TTM interface support */
+ 	struct {
+ 		struct ttm_device bdev;
+--- a/drivers/gpu/drm/nouveau/nouveau_mem.c
++++ b/drivers/gpu/drm/nouveau/nouveau_mem.c
+@@ -78,6 +78,7 @@
+ void
+ nouveau_mem_fini(struct nouveau_mem *mem)
+ {
++	nouveau_agpup_unmap(mem);
+ 	nvif_vmm_put(&mem->drm->client.vmm.vmm, &mem->vma[1]);
+ 	nvif_vmm_put(&mem->drm->client.vmm.vmm, &mem->vma[0]);
+ 	mutex_lock(&mem->drm->client_mutex);
+--- a/drivers/gpu/drm/nouveau/nouveau_mem.h
++++ b/drivers/gpu/drm/nouveau/nouveau_mem.h
+@@ -13,8 +13,17 @@
+ 	u8 comp;
+ 	struct nvif_mem mem;
+ 	struct nvif_vma vma[2];
++	struct agp_memory *agp; /* nouveau_agpup.c */
+ };
+ 
++void nouveau_agpup_init(struct nouveau_drm *);
++void nouveau_agpup_fini(struct nouveau_drm *);
++struct nouveau_bo;
++int nouveau_agpup_ask(struct nouveau_bo *);
++int nouveau_agpup_map(struct nouveau_mem *, struct ttm_tt *);
++void nouveau_agpup_unmap(struct nouveau_mem *);
++#define NOUVEAU_AGPUP_HANDLE(gart) ((gart) + 0x10)
++
+ static inline struct nouveau_mem *
+ nouveau_mem(struct ttm_resource *reg)
+ {
