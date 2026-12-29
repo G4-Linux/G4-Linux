@@ -4516,11 +4516,14 @@ static void on_window_menu(GtkWidget *menu, gpointer u)
 	gtk_widget_set_sensitive(menu_add(menu, _("Minimise"), G_CALLBACK(on_minimise_active), NULL), any);
 	gtk_widget_set_sensitive(menu_add(menu, _("Zoom"), G_CALLBACK(on_zoom_active), NULL), any);
 	gtk_widget_set_sensitive(menu_add(menu, _("Close"), G_CALLBACK(on_close_active), NULL), any);
-	menu_line(menu);
 	unsigned long n, *v = prop(root, "_NET_CLIENT_LIST", &n);
+	gboolean listed = FALSE;
 	for (unsigned long i = 0; v && i < n; i++) {
 		if (!ordinary(v[i]))
 			continue;
+		if (!listed)
+			menu_line(menu);
+		listed = TRUE;
 		g_autofree char *t = window_title(v[i]);
 		GtkWidget *m = gtk_check_menu_item_new_with_label(t);
 		gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(m), v[i] == a);

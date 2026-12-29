@@ -11,6 +11,23 @@ cp -r "${SHELL_FROM:-$OWN_ROOT/shell}" "$T/shell"; sed -i "s|^#define DATA \"/us
 grep -E 'keynav.h.*warning' "$T/make.log"; own_screen; export G4_SHELL_TEST=1
 "$T/shell/g4-shell" > "$T/log" 2>&1 < /dev/null & own_started $!; SH=$!
 for i in $(seq 100); do xdotool search --name '^menubar$' > /dev/null 2>&1 && break; sleep .2; done; sleep 2
+cat > "$T/lines.py" <<'P'
+# the dividing lines in the menu that's open, by their rows (from its top): rows of one colour that isn't the menu's own
+from Xlib import display, X
+d = display.Display(); r = d.screen().root
+for c in r.query_tree().children:
+    a = c.get_attributes(); g = c.get_geometry()
+    if a.map_state == X.IsViewable and a.override_redirect and g.width > 60 and g.height > 100 and g.y < 60 and (c.get_wm_name() or '') not in ('menubar', 'dock'):
+        p = r.get_image(g.x + 24, g.y, g.width - 48, g.height, X.ZPixmap, 0xffffffff).data; w = (g.width - 48) * 4
+        rows = [p[y * w:y * w + w] for y in range(g.height)]; plain = [q[:3] if q == q[:4] * (len(q) // 4) else None for q in rows]; own = max(set(filter(None, plain)), key=plain.count)
+        print(' '.join(str(y) for y in range(6, g.height - 6) if plain[y] and plain[y] != own)); break
+P
+# no window open yet: the Window menu has its three items, a line and the desktops
+for x in $(seq 60 10 260); do xdotool mousemove $x 11 click 1; sleep .5; L=$(python3 "$T/lines.py"); [ -z "${SHOTS:-}" ] || own_shot "$SHOTS/line-$x.png"; xdotool key Escape; sleep .2; case " $SEEN " in *" [$L] "*) ;; *) SEEN="$SEEN [$L]" ;; esac; done
+echo "   lines in the menus without a window: $SEEN"
+ok "no two dividing lines with nothing between them" "$(python3 -c "
+import re, sys
+print(sum(b - a < 18 for m in re.findall(r'\[([^]]*)\]', sys.argv[1]) for r in [list(map(int, m.split()))] for a, b in zip(r, r[1:])))" "$SEEN")" 0
 "$T/apps/text/g4-text" > /dev/null 2>&1 < /dev/null & own_started $!; sleep 4
 cat > "$T/menus.py" <<'P'
 # the shell's menus that are open: the place of each one's left edge, from the left
