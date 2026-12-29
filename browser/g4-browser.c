@@ -1367,6 +1367,8 @@ static void on_clear_history(GtkMenuItem *i, Browser *b)
 	g_unlink(path);
 }
 
+#include "sitedata.h"
+
 /* The menu as it opens: the bookmarks as they are now, and whether this page is one. */
 static void on_menu_show(GtkWidget *menu, Browser *b)
 {
@@ -1703,6 +1705,9 @@ static GtkWidget *build_menu(Browser *b)
 	GtkWidget *clear = gtk_menu_item_new_with_label("Clear history");
 	g_signal_connect(clear, "activate", G_CALLBACK(on_clear_history), b);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), clear);
+	GtkWidget *forget = gtk_menu_item_new_with_label("Clear cookies and website data…");
+	g_signal_connect(forget, "activate", G_CALLBACK(on_clear_site_data), b);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), forget);
 	gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
 	GtkWidget *choices = gtk_menu_item_new_with_label("Settings…");
 	g_signal_connect(choices, "activate", G_CALLBACK(on_settings), b);
