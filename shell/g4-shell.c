@@ -2235,6 +2235,7 @@ static gboolean bar_dark;
 static double battery = -1, volume = -1;
 static gboolean charging, muted;
 static int wifi = -1;         /* -1 no card, 0 not connected, 1-3 bars */
+#define WIFI_STRENGTH(cdbm) ((cdbm) > -6000 ? 3 : (cdbm) > -7200 ? 2 : 1)      /* (iwd counts in hundredths of a dBm) */
 static Window last_active;    /* the window that was in front */
 
 static GtkWidget *menu_add(GtkWidget *menu, const char *label, GCallback cb, gpointer data)
@@ -3261,6 +3262,8 @@ static void on_wifi_settings(GtkMenuItem *m, gpointer u)
 	gtk_window_present(GTK_WINDOW(ws_win));
 }
 
+static gboolean draw_net_strength(GtkWidget *w, cairo_t *cr, gpointer strength);
+
 /* The Wi-Fi menu: "Get Wi-Fi Firmware" while the AirPort has none, then the
  * networks in reach, strongest first. */
 static void on_wifi_menu(GtkWidget *menu, gpointer u)
@@ -3290,14 +3293,25 @@ static void on_wifi_menu(GtkWidget *menu, gpointer u)
 		for (guint i = 0; i < nets->len && i < 14; i++) {
 			Net *n = nets->pdata[i];
 			g_autofree char *esc = g_markup_escape_text(n->name, -1);
-			/* -60 dBm and up is a strong signal; iwd counts in hundredths. */
-			const char *bars = n->signal >= -6000 ? "▂▄▆█" : n->signal >= -7000 ? "▂▄▆" : n->signal >= -8000 ? "▂▄" : "▂";
 			g_autofree char *open = g_strdup_printf(" <span alpha='55%%'>%s</span>", C_("network", "(open)"));
-			g_autofree char *markup = g_strdup_printf("%s%s%s   <span alpha='45%%' font_family='JetBrains Mono' size='small'>%s</span>",
-								  n->connected ? "✓ " : "", esc,
-								  !strcmp(n->type, "open") ? open : "", bars);
-			GtkWidget *item = menu_add(menu, "", n->connected ? NULL : G_CALLBACK(on_join), NULL);
-			gtk_label_set_markup(GTK_LABEL(gtk_bin_get_child(GTK_BIN(item))), markup);
+			g_autofree char *markup = g_strconcat(esc, !strcmp(n->type, "open") ? open : "", NULL);
+			/* As in the other menus: the tick before the names, and at the right how strong each is, as the menu
+			 * bar draws it (WIFI_STRENGTH). */
+			GtkWidget *item = gtk_check_menu_item_new(), *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24), *l = gtk_label_new(NULL),
+				  *fan = gtk_drawing_area_new();
+			gtk_label_set_markup(GTK_LABEL(l), markup);
+			gtk_label_set_xalign(GTK_LABEL(l), 0);
+			gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+			gtk_label_set_max_width_chars(GTK_LABEL(l), 40);
+			gtk_widget_set_size_request(fan, 16, 12);
+			g_signal_connect(fan, "draw", G_CALLBACK(draw_net_strength), GINT_TO_POINTER(WIFI_STRENGTH(n->signal)));
+			gtk_box_pack_start(GTK_BOX(row), l, TRUE, TRUE, 0);
+			gtk_box_pack_end(GTK_BOX(row), fan, FALSE, FALSE, 0);
+			gtk_container_add(GTK_CONTAINER(item), row);
+			gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), n->connected);        /* (before it does anything) */
+			if (!n->connected)
+				g_signal_connect(item, "activate", G_CALLBACK(on_join), NULL);
+			gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 			g_object_set_data_full(G_OBJECT(item), "path", g_strdup(n->path), g_free);
 			g_object_set_data_full(G_OBJECT(item), "name", g_strdup(n->name), g_free);
 		}
@@ -4587,7 +4601,7 @@ static void read_wifi(void)
 		Net *n = nets->pdata[i];
 		if (n->connected) {
 			double level = n->signal / 100.0;      /* iwd counts in hundredths of a dBm */
-			wifi = level > -60 ? 3 : level > -72 ? 2 : 1;
+			wifi = WIFI_STRENGTH(level * 100);
 			break;
 		}
 	}
@@ -4928,14 +4942,14 @@ static gboolean draw_battery(GtkWidget *w, cairo_t *cr, gpointer u)
 	}
 	return TRUE;
 }
-static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
+/* 20 across, 14 high (a quarter circle, its point at the bottom); of the three parts, as many full as it's strong. */
+static void draw_fan(GtkWidget *w, cairo_t *cr, int strength, double scale)
 {
-	(void)u;
-	/* 20 across, 14 high (a quarter circle, its point at the bottom). */
-	double x = gtk_widget_get_allocated_width(w) / 2., y = gtk_widget_get_allocated_height(w) / 2. + 7;
+	double x = gtk_widget_get_allocated_width(w) / 2. / scale, y = gtk_widget_get_allocated_height(w) / 2. / scale + 7;
+	cairo_scale(cr, scale, scale);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 	for (int i = 3; i >= 1; i--) {
-		ink(w, cr, wifi >= i ? 1 : .28);
+		ink(w, cr, strength >= i ? 1 : .28);
 		if (i == 1) {
 			cairo_move_to(cr, x, y);
 			cairo_arc(cr, x, y, 4.6, -G_PI * .75, -G_PI * .25);
@@ -4947,6 +4961,16 @@ static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
 			cairo_stroke(cr);
 		}
 	}
+}
+static gboolean draw_wifi(GtkWidget *w, cairo_t *cr, gpointer u)
+{
+	(void)u;
+	draw_fan(w, cr, wifi, 1);
+	return TRUE;
+}
+static gboolean draw_net_strength(GtkWidget *w, cairo_t *cr, gpointer strength)     /* (a network's, in the Wi-Fi menu) */
+{
+	draw_fan(w, cr, GPOINTER_TO_INT(strength), .8);
 	return TRUE;
 }
 static gboolean draw_sound(GtkWidget *w, cairo_t *cr, gpointer u)

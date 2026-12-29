@@ -268,6 +268,7 @@ theme-ready.sh                 hand   -    branding/desktop/theme     # TOOL=: t
 ui.py                          part   -    control-click-settings.sh,files-launcher.sh,files-server.sh,settings-checks.sh,settings-displays.sh
 update-menu.sh                 test   300  shell
 volume-keys.sh                 test   300  shell
+wifi-menu.sh                   test   300  shell
 wifi-not-woken.sh              hand   -    shell                      # G4-SHELL: a built one
 wm-lib.sh                      part   -    appearance.sh,modern-apps.sh,modern-productivity.sh
 zoom.sh                        test   300  apps/settings
