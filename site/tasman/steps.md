@@ -23,6 +23,29 @@ By hand, with every update:
 
 Each line is one thing: **faster**, **new**, **fixed** or **safer**. The times were measured on a 12-inch PowerBook G4 at 1 GHz, before and after. Where nothing was measured, there's no figure. *Seen in an emulated Mac* means that it hadn't been tried on a real one when the update came out. Some other lines had only been tried on the computer that G4 Linux is built on by then. Everything up to update 21 has since been installed on that PowerBook.
 
+## Update 22
+
+- Faster: **12-inch PowerBook G4 at 1 GHz:** Pictures reach the graphics chip over AGP: a page's picture takes 13 thousandths of a second, not 30 to 32.
+- Faster: **GeForce FX 5200:** 3D keeps its pictures in blocks the chip fills up to three times faster. Quake III goes from 19 to 31 pictures a second.
+- Faster: **GeForce FX 5200:** The screen is cleared for the next 3D picture in 3 thousandths of a second, not 17.
+- New: **Weather:** Any of 160,000 towns, by a few letters. The list is on the computer, so nobody learns what is typed.
+- New: **Temperatures:** Celsius or Fahrenheit for the whole system, by country, or as chosen in System Settings.
+- New: **Desktops:** Control-Command with the arrows changes the desktop, or the keys chosen in System Settings. Control with the arrows goes from word to word again.
+- New: **Menu bar:** A menu opens as the pointer slides to its name, all along the bar.
+- New: **Browser:** Cookies and website data can be cleared, for one website or for all.
+- New: **App Store:** Quake, Quake II and Quake III Arena, each with its free version ready to play and a place for the full game.
+- New: **App Store:** 40 more apps that build for the G4, for owners to try first.
+- Faster: **App Store:** SuperTux is about 23 MB less to download.
+- Fixed: **Mail:** Messages show from servers that refuse a part of what Mail asked for. Tried with make-believe servers.
+- Fixed: **Mail:** An address at one's own domain finds its servers when a hosting company looks after it.
+- Fixed: **Files:** A disk that was ejected is no longer said not to be.
+- Fixed: **Desktop:** The accent colour is used everywhere. Some buttons turned blue under the pointer.
+- Fixed: **Login:** The pointer is as large as on the desktop.
+- Fixed: **Menu bar:** It no longer lies over a game that starts while the pointer rests at the top.
+- Fixed: **Menu bar:** The Window menu has one dividing line, not two, when no window is open.
+- Fixed: **Wi-Fi menu:** The names stand in one line, with each network's strength at the right.
+- Fixed: **System Settings:** Natural scrolling is only offered when there's something to scroll with.
+
 ## Update 21
 
 - Faster: **Radeons with 32 MB:** A dragged window is drawn 82 times a second, not 46, and follows three times closer. Measured on an iBook G4.
