@@ -378,6 +378,8 @@ lists-refilled.sh              test   1800 apps/contacts,apps/notes
 mac-look-downloads.sh          hand   -    overlay/g4linux            # root and the internet
 mail-app-password.sh           test   600  apps/mail
 mail-app.sh                    look   -    apps/mail
+mail-choosy-server.py          part   -    mail-choosy.sh
+mail-choosy.sh                 test   600  apps/mail
 mail-fake-browser.py           part   -    mail-app-password.sh
 mail-fake-provider.py          part   -    mail-app-password.sh
 mail-faults.py                 part   -    mail-faults.sh

@@ -693,6 +693,40 @@ static int t_imap(int argc, char **argv)
 	return 0;
 }
 
+/* heads HOST PORT USER [SET]: all that a list shows of these messages, one line each (see scripts/tests/mail-choosy.sh) */
+static int t_heads(int argc, char **argv)
+{
+	if (argc < 5)
+		return 2;
+	int left = 3;   /* a server may hang up; Mail comes back */
+	GPtrArray *hs = g_ptr_array_new_with_free_func((GDestroyNotify)imap_header_free);
+	while (left--) {
+		GError *e = NULL;
+		ImapSelected sel;
+		Imap *im = imap_connect(argv[2], atoi(argv[3]), TRUE, argv[4], g_getenv("G4_MAIL_TEST_PASSWORD"), FALSE, &e);
+		gboolean ok = im && imap_select(im, "INBOX", FALSE, &sel, &e) &&
+			      imap_fetch_headers(im, argc > 5 ? argv[5] : "1:*", TRUE, hs, &e);
+		if (im)
+			imap_close(im);
+		if (ok)
+			break;
+		printf("no: %s (%s)\n", e->message, e->code == MAIL_ERR_PROTO ? "refused" : "connection");
+		if (e->code == MAIL_ERR_PROTO)
+			left = 0;
+		g_error_free(e);
+	}
+#define S(x) ((x) ? (x) : "-")
+	for (guint i = 0; i < hs->len; i++) {
+		ImapHeader *h = hs->pdata[i];
+		printf("%u|%d|%" G_GINT64_FORMAT "|%" G_GINT64_FORMAT "|%s|%s|%s|%s|%s|%s|%s|%s|%s||%d|%s|%s|%s|%d\n", h->uid, h->flags, h->size,
+		       h->date, S(h->subject), S(h->from_name), S(h->from_addr), S(h->reply_to), S(h->to_list), S(h->cc_list),
+		       S(h->in_reply_to), S(h->msgid), S(h->refs), h->attach, S(h->text_section), S(h->text_encoding),
+		       S(h->text_charset), h->text_html);
+	}
+	g_ptr_array_free(hs, TRUE);
+	return 0;
+}
+
 static int t_smtp(int argc, char **argv)
 {
 	if (argc < 8)
@@ -2410,6 +2444,8 @@ int main(int argc, char **argv)
 		r = fails ? 1 : 0;
 	} else if (!strcmp(what, "mailboxes")) {
 		r = t_mailboxes();
+	} else if (!strcmp(what, "heads")) {
+		return t_heads(argc, argv);
 	} else if (!strcmp(what, "imap")) {
 		r = t_imap(argc, argv);
 	} else if (!strcmp(what, "smtp")) {

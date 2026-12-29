@@ -1207,6 +1207,88 @@ static Node *item(Node *data, const char *name, gboolean prefix)
 	return NULL;
 }
 
+/* What's asked for about each message in a list. Some servers refuse a part of it ("BAD Command syntax error"), though
+ * they say they speak IMAP4rev1; they're asked for less then, down to the plain header, which Mail reads by itself. */
+static const char *const HEADS[] = {
+	"ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (REFERENCES)]",        /* and the server's own previews */
+	"ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (REFERENCES)]",
+	"ENVELOPE BODY.PEEK[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-TRANSFER-ENCODING)]",
+	"BODY.PEEK[HEADER]",
+};
+
+/* What a server was found to give is remembered until Mail ends: a connection doesn't last long, and a server may close
+ * it after a few commands it doesn't like. */
+static GMutex heads_lock;
+static GHashTable *heads_of;   /* "host:port" -> which of HEADS */
+
+static guint heads_known(Imap *im, guint found)
+{
+	char *k = g_strdup_printf("%s:%d", im->host, im->port);
+	g_mutex_lock(&heads_lock);
+	if (!heads_of)
+		heads_of = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	guint known = GPOINTER_TO_UINT(g_hash_table_lookup(heads_of, k));
+	if (found > known)
+		g_hash_table_insert(heads_of, g_strdup(k), GUINT_TO_POINTER(known = found));
+	g_mutex_unlock(&heads_lock);
+	g_free(k);
+	return known;
+}
+
+/* The first of an address list in a header, and the list as it's shown */
+static char *header_addrs(const char *head, gsize len, const char *name, char **first_name, char **first_addr)
+{
+	char *raw = mime_header_decoded(head, len, name);
+	GPtrArray *a = raw ? addr_parse(raw) : NULL;
+	char *r = NULL;
+	if (a && a->len) {
+		Addr *f = a->pdata[0];
+		if (first_addr)
+			*first_addr = g_strdup(f->addr);
+		if (first_name)
+			*first_name = g_strdup(f->name);
+		r = addr_list_format(a);
+	}
+	if (a)
+		addr_list_free(a);
+	g_free(raw);
+	return r;
+}
+
+static char *header_squashed(const char *head, gsize len, const char *name)
+{
+	char *raw = mime_header(head, len, name), *r = raw ? str_squash(raw) : NULL;
+	g_free(raw);
+	return r;
+}
+
+/* Without BODYSTRUCTURE: what the header says of the message's parts. A message of text only has its text in part 1; one
+ * with parts of several kinds has something attached. */
+static void structure_from_header(ImapHeader *h, const char *head, gsize len)
+{
+	char *type = mime_header(head, len, "Content-Type");
+	if (type && !g_ascii_strncasecmp(g_strstrip(type), "multipart/", 10)) {
+		h->attach = !g_ascii_strncasecmp(type + 10, "mixed", 5);
+		g_free(type);
+		return;
+	}
+	g_free(type);
+	char *all = g_strdup_printf("%.*s\r\n\r\n", (int)MIN(len, 65536), head);
+	GBytes *raw = g_bytes_new_take(all, strlen(all));
+	Message *m = mime_parse(raw);
+	const Part *p = m ? m->root : NULL;
+	if (p && !g_strcmp0(p->type, "text") && !mime_is_attachment(p)) {
+		h->text_section = g_strdup("1");
+		h->text_encoding = g_strdup(p->encoding ? p->encoding : "7bit");
+		h->text_charset = g_strdup(mime_param(p, "charset"));
+		h->text_html = !g_strcmp0(p->subtype, "html");
+	} else if (p)
+		h->attach = TRUE;
+	if (m)
+		mime_free(m);
+	g_bytes_unref(raw);
+}
+
 static void on_headers(Imap *im, const char *kind, guint32 n, Node *data, gpointer user)
 {
 	(void)im;
@@ -1215,35 +1297,51 @@ static void on_headers(Imap *im, const char *kind, guint32 n, Node *data, gpoint
 		return;
 	GPtrArray *out = user;
 	Node *u = item(data, "UID", FALSE);
-	Node *env = item(data, "ENVELOPE", FALSE);
-	if (!u || !env)
+	Node *env = item(data, "ENVELOPE", FALSE), *head = item(data, "BODY[HEADER]", FALSE);
+	if (!u || (!env && !(head && str(head))))
 		return;
 	ImapHeader *h = g_new0(ImapHeader, 1);
 	h->uid = (guint32)num(u);
 	h->flags = flags_from_node(item(data, "FLAGS", FALSE));
 	h->size = (gint64)num(item(data, "RFC822.SIZE", FALSE));
 	h->date = parse_internaldate(str(item(data, "INTERNALDATE", FALSE)));
-	if (!h->date)
-		h->date = parse_rfc5322_date(str(kid(env, 0)));
-	h->subject = str(kid(env, 1)) ? rfc2047_decode(str(kid(env, 1))) : g_strdup("");
-	char *fn = NULL, *fa = NULL;
-	char *from = env_addrs(kid(env, 2), &fn, &fa);
-	g_free(from);
-	h->from_name = fn;
-	h->from_addr = fa;
-	h->reply_to = env_addrs(kid(env, 4), NULL, NULL);
-	h->to_list = env_addrs(kid(env, 5), NULL, NULL);
-	h->cc_list = env_addrs(kid(env, 6), NULL, NULL);
-	h->in_reply_to = str(kid(env, 8)) ? str_squash(str(kid(env, 8))) : NULL;
-	h->msgid = str(kid(env, 9)) ? str_squash(str(kid(env, 9))) : NULL;
-	Node *refs = item(data, "BODY[HEADER.FIELDS", TRUE);
-	if (refs && str(refs)) {
-		char *r = mime_header(str(refs), refs->len, "References");
-		if (r) {
-			h->refs = str_squash(r);
-			g_free(r);
+	if (env) {
+		if (!h->date)
+			h->date = parse_rfc5322_date(str(kid(env, 0)));
+		h->subject = str(kid(env, 1)) ? rfc2047_decode(str(kid(env, 1))) : g_strdup("");
+		char *fn = NULL, *fa = NULL;
+		char *from = env_addrs(kid(env, 2), &fn, &fa);
+		g_free(from);
+		h->from_name = fn;
+		h->from_addr = fa;
+		h->reply_to = env_addrs(kid(env, 4), NULL, NULL);
+		h->to_list = env_addrs(kid(env, 5), NULL, NULL);
+		h->cc_list = env_addrs(kid(env, 6), NULL, NULL);
+		h->in_reply_to = str(kid(env, 8)) ? str_squash(str(kid(env, 8))) : NULL;
+		h->msgid = str(kid(env, 9)) ? str_squash(str(kid(env, 9))) : NULL;
+	} else {
+		const char *t = str(head);
+		gsize len = head->len;
+		if (!h->date) {
+			char *d = mime_header(t, len, "Date");
+			h->date = parse_rfc5322_date(d);
+			g_free(d);
 		}
+		h->subject = mime_header_decoded(t, len, "Subject");
+		if (!h->subject)
+			h->subject = g_strdup("");
+		g_free(header_addrs(t, len, "From", &h->from_name, &h->from_addr));
+		h->reply_to = header_addrs(t, len, "Reply-To", NULL, NULL);
+		if (!h->reply_to)
+			h->reply_to = header_addrs(t, len, "From", NULL, NULL);   /* as an ENVELOPE has it */
+		h->to_list = header_addrs(t, len, "To", NULL, NULL);
+		h->cc_list = header_addrs(t, len, "Cc", NULL, NULL);
+		h->in_reply_to = header_squashed(t, len, "In-Reply-To");
+		h->msgid = header_squashed(t, len, "Message-ID");
 	}
+	Node *refs = head ? head : item(data, "BODY[HEADER.FIELDS", TRUE);
+	if (refs && str(refs))
+		h->refs = header_squashed(str(refs), refs->len, "References");
 	Node *pv = item(data, "PREVIEW", FALSE);
 	if (!pv)
 		pv = item(data, "SNIPPET", FALSE);
@@ -1254,14 +1352,68 @@ static void on_headers(Imap *im, const char *kind, guint32 n, Node *data, gpoint
 		h->preview = make_preview(t, 220);
 		g_free(t);
 	}
-	Structure st = {0};
-	walk_structure(item(data, "BODYSTRUCTURE", FALSE), "", 0, &st);
-	h->attach = st.attach;
-	h->text_section = st.section;
-	h->text_encoding = st.encoding;
-	h->text_charset = st.charset;
-	h->text_html = st.html;
+	Node *bs = item(data, "BODYSTRUCTURE", FALSE);
+	if (bs) {
+		Structure st = {0};
+		walk_structure(bs, "", 0, &st);
+		h->attach = st.attach;
+		h->text_section = st.section;
+		h->text_encoding = st.encoding;
+		h->text_charset = st.charset;
+		h->text_html = st.html;
+	} else if (refs && str(refs)) {
+		char *type = mime_header(str(refs), refs->len, "Content-Type");
+		if (type || head)
+			structure_from_header(h, str(refs), refs->len);
+		g_free(type);
+	}
 	g_ptr_array_add(out, h);
+}
+
+static gboolean fetch_heads(Imap *im, const char *uidset, guint items, const char *pv, GPtrArray *out, GError **err)
+{
+	guint had = out->len;
+	char *what = g_strconcat(HEADS[items], items ? "" : pv, NULL);
+	gboolean ok = cmd(im, on_headers, out, err, "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE %s)", uidset, what);
+	g_free(what);
+	if (!ok)
+		g_ptr_array_set_size(out, had);   /* what came before the refusal comes again */
+	return ok;
+}
+
+/* The connection is fine, the server said NO or BAD */
+static gboolean refused(const GError *e)
+{
+	return e && e->domain == MAIL_ERROR && e->code == MAIL_ERR_PROTO;
+}
+
+/* A list of messages, in halves: what's refused in the end is one message, and the others are shown without it. */
+static gboolean fetch_heads_in_halves(Imap *im, const guint32 *uids, guint n, guint items, const char *pv, GPtrArray *out,
+				      GError **err)
+{
+	GError *e = NULL;
+	char *set = uidset_from_array(uids, n);
+	gboolean ok = fetch_heads(im, set, items, pv, out, &e);
+	/* one message may have something the server itself can't take apart */
+	for (guint i = items + 1; !ok && n == 1 && refused(e) && i < G_N_ELEMENTS(HEADS); i++) {
+		g_clear_error(&e);
+		ok = fetch_heads(im, set, i, pv, out, &e);
+	}
+	g_free(set);
+	if (ok)
+		return TRUE;
+	if (!refused(e)) {
+		g_propagate_error(err, e);
+		return FALSE;
+	}
+	if (n == 1) {
+		dbg("message %u left out: %s", uids[0], e->message);
+		g_error_free(e);
+		return TRUE;
+	}
+	g_error_free(e);
+	return fetch_heads_in_halves(im, uids, n / 2, items, pv, out, err) &&
+	       fetch_heads_in_halves(im, uids + n / 2, n - n / 2, items, pv, out, err);
 }
 
 gboolean imap_fetch_headers(Imap *im, const char *uidset, gboolean want_preview, GPtrArray *out, GError **err)
@@ -1275,9 +1427,48 @@ gboolean imap_fetch_headers(Imap *im, const char *uidset, gboolean want_preview,
 		else if (imap_has(im, "SNIPPET=FUZZY"))
 			pv = " SNIPPET (FUZZY)";
 	}
-	return cmd(im, on_headers, out, err,
-		   "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (REFERENCES)]%s)",
-		   uidset, pv);
+	guint items = MAX(heads_known(im, 0), *pv ? 0 : 1);
+	GError *first = NULL, *e = NULL;
+	if (fetch_heads(im, uidset, items, pv, out, &first))
+		return TRUE;
+	if (!refused(first)) {
+		g_propagate_error(err, first);
+		return FALSE;
+	}
+
+	/* Refused. One of these messages, alone, tells how much this server gives at once: the newest, or the oldest or the
+	 * one in the middle if the newest is a message the server can't take apart itself. */
+	GArray *uids = g_array_new(FALSE, FALSE, sizeof(guint32));
+	char *among = g_strdup_printf("UID %s", uidset);
+	gboolean ok = imap_uid_search(im, among, uids, &e), some = FALSE;
+	g_free(among);
+	const guint n = uids->len, tries[] = {n - 1, 0, n / 2};
+	for (guint t = 0; ok && !some && n && t < MIN(n, G_N_ELEMENTS(tries)); t++) {
+		char *one = g_strdup_printf("%u", g_array_index(uids, guint32, tries[t]));
+		for (guint i = items; ok && !some && i < G_N_ELEMENTS(HEADS); i++) {
+			guint had = out->len;
+			some = fetch_heads(im, one, i, pv, out, &e);
+			g_ptr_array_set_size(out, had);   /* it comes again with the others */
+			if (some && i > items) {
+				dbg("%s refused “%s” (%s): from now on it’s “%s”", im->host, HEADS[items], first->message, HEADS[i]);
+				items = heads_known(im, i);
+			} else if (!some) {
+				ok = refused(e);
+				if (ok)
+					g_clear_error(&e);
+				else if (i > items)   /* it hung up on being asked again: next time it isn't asked that */
+					heads_known(im, i);
+			}
+		}
+		g_free(one);
+	}
+	if (ok && n)
+		ok = some && fetch_heads_in_halves(im, (guint32 *)uids->data, n, items, pv, out, &e);
+	if (!ok)   /* (the server's first words, if it gives nothing at all) */
+		g_propagate_error(err, e ? e : g_steal_pointer(&first));
+	g_clear_error(&first);
+	g_array_unref(uids);
+	return ok;
 }
 
 typedef struct {
