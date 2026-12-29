@@ -512,7 +512,10 @@ static void lp_make_small(void)
 }
 
 /* The background at full size, kept on the X server until the wallpaper changes: made
- * by the warm-up, so opening only copies it. */
+ * by the warm-up, so opening only copies it. Enlarged here, in memory, then sent once:
+ * nouveau's X driver doesn't enlarge a picture with padded edges on the GeForce4 MX, so
+ * the X server did it on the processor. At 1600x1024 that took about 7 seconds, and the
+ * desktop stood still meanwhile. */
 static void lp_make_back(void)
 {
 	lp_make_small();
@@ -522,14 +525,21 @@ static void lp_make_back(void)
 	if (!like)
 		return;
 	g_clear_pointer(&lp.back, cairo_surface_destroy);
-	lp.back = gdk_window_create_similar_surface(like, CAIRO_CONTENT_COLOR, SW, SH);
-	cairo_t *cr = cairo_create(lp.back);
+	cairo_surface_t *full = cairo_image_surface_create(CAIRO_FORMAT_RGB24, SW, SH);
+	cairo_t *cr = cairo_create(full);
 	cairo_scale(cr, (double)SW / cairo_image_surface_get_width(lp.small), (double)SH / cairo_image_surface_get_height(lp.small));
 	cairo_set_source_surface(cr, lp.small, 0, 0);
 	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
 	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
 	cairo_paint(cr);
 	cairo_destroy(cr);
+	lp.back = gdk_window_create_similar_surface(like, CAIRO_CONTENT_COLOR, SW, SH);
+	cr = cairo_create(lp.back);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_surface(cr, full, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(full);
 	lp.back_of = lp.small;
 }
 
