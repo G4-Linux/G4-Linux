@@ -28,7 +28,7 @@ xdotool windowactivate "$W"; sleep .4; n=$(seen); k super+shift+g; ok "Go to Fol
 ok "with Go to Folder open" "$(menu)" yes
 n=$(seen); xdotool mousemove $((X + WIDTH - 200)) $((Y + HEIGHT - 20)) click 3; sleep .8; ok "its own window still waits for the answer" "$(($(seen) - n))" 0
 xdotool windowminimize "$W"; sleep .8; ok "with that window in the Dock" "$(menu)" yes
-k ctrl+Right; ok "on another desktop" "$(menu)" yes; k ctrl+Left
+k ctrl+super+Right; ok "on another desktop" "$(menu)" yes; k ctrl+super+Left
 xdotool windowactivate "$W"; sleep .5; k Escape; xdotool mousemove 1200 800 click 1; sleep .5
 n=$(seen); k super+shift+g; m=$(seen); ok "the desktop's own Go to Folder does hold it" "$((m > n)) $(menu)" "1 no"
 kill -0 $FILES 2>/dev/null; ok "Files is still there" $? 0

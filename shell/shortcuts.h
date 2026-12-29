@@ -16,6 +16,7 @@
  *   application-windows=F10 Control+Down
  *   show-desktop=F11
  *   cube-by-hand=Control+Option+drag   (the cube turned by hand, over any window: g4-compositor)
+ *   desktops=Control+Command+arrows    (the desktop on the left or right: g4-wm)
  *
  * Each is keys with spaces between them, each key its modifiers (Control, Option, Command,
  * Shift) and an X key name joined by "+" (Option+Command+l), or "none"; cube-by-hand's is
@@ -38,7 +39,7 @@
  *     brightness and mute, as above, and never reach us as F2 and F3).
  *
  * Asked to read them again (g4-shell --open shortcuts), g4-shell takes its keys again and
- * sets _G4_SHORTCUTS on the root window (the file's time), for g4-compositor to do the same.
+ * sets _G4_SHORTCUTS on the root window (the file's time), for g4-compositor and g4-wm to do the same.
  */
 
 #define SC_MOST 4

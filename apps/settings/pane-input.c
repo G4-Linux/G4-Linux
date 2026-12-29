@@ -220,6 +220,9 @@ static const ScChoice sc_dock[] = {{N_("Control-Option-D and Control-F3"), "Cont
 /* (A drag, not a key: g4-compositor's, with the left button held over any window.) */
 static const ScChoice sc_cube[] = {{N_("Control-Option-Drag"), "Control+Option+drag"}, {N_("None"), "none"}, {NULL, NULL}};
 
+/* (The left and right arrows, held with these: g4-wm's.) */
+static const ScChoice sc_desktops[] = {{N_("Control-Command-Left and Right Arrow"), "Control+Command+arrows"}, {N_("Control-Left and Right Arrow"), "Control+arrows"}, {N_("None"), "none"}, {NULL, NULL}};
+
 /* A lit keyboard (F8-F10 its light): PowerBook5,1-5,9. */
 static gboolean keyboard_light(void)
 {
@@ -302,6 +305,7 @@ GtkWidget *input_build(void)
 	shortcut_row(g, _("All Windows"), "mission-control", lit ? sc_mission_lit : sc_mission);
 	shortcut_row(g, _("Application windows"), "application-windows", lit ? sc_app_lit : sc_app);
 	shortcut_row(g, _("Show Desktop"), "show-desktop", sc_desktop);
+	shortcut_row(g, _("Next desktop, left or right"), "desktops", sc_desktops);
 	shortcut_row(g, _("Look Up in Dictionary"), "look-up", sc_look_up);
 	shortcut_row(g, _("Menu bar by keyboard"), "menu-bar", sc_menu_bar);
 	shortcut_row(g, _("Dock by keyboard"), "dock", sc_dock);

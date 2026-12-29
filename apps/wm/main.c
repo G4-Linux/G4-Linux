@@ -546,6 +546,8 @@ static void handle_event(XEvent *e)
 			look_changed();     /* (Light or Dark, or the accent, chosen in Settings) */
 		if (e->xproperty.window == root && e->xproperty.atom == A(G4_LOCK_STATE))
 			lock_state_read();
+		if (e->xproperty.window == root && e->xproperty.atom == A(G4_SHORTCUTS))
+			keys_grab();        /* (the workspaces' keys, chosen in Settings) */
 		if (e->xproperty.window == root || e->xproperty.window == wmwin)
 			break;
 		if ((c = find_client(e->xproperty.window)))

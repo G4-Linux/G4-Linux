@@ -719,7 +719,7 @@ def t_show_desktop(s):
 
 
 def t_desktops(s):
-    """Workspaces: by message (the compositor's and the menu bar's), Control-arrows (round
+    """Workspaces: by message (the compositor's and the menu bar's), Control-Command-arrows (round
     from 4 to 1), windows sent to one, and Control-Option-Shift-arrows taking one along."""
     a = s.make('On One', 300, 200)
     b = s.make('To Two', 300, 200)
@@ -735,16 +735,16 @@ def t_desktops(s):
     check(s.wm_state(a) == 1, 'hidden ones still Normal')
     check(s.viewable(sticky), 'a window on all desktops stays')
     check(wait_for(lambda: s.active() == b), 'its window has the focus')
-    xdo('key', 'ctrl+Right')
-    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [2]), 'Control-Right: 3')
-    xdo('key', 'ctrl+Right')
-    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [3]), 'Control-Right: 4')
-    xdo('key', 'ctrl+Right')
-    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [0]), 'Control-Right from 4: 1')
+    xdo('key', 'ctrl+super+Right')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [2]), 'Control-Command-Right: 3')
+    xdo('key', 'ctrl+super+Right')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [3]), 'Control-Command-Right: 4')
+    xdo('key', 'ctrl+super+Right')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [0]), 'Control-Command-Right from 4: 1')
     check(wait_for(lambda: s.viewable(a) and not s.viewable(b)), 'desktop 1 again')
-    xdo('key', 'ctrl+Left')
-    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [3]), 'Control-Left from 1: 4')
-    xdo('key', 'ctrl+Right')
+    xdo('key', 'ctrl+super+Left')
+    check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [3]), 'Control-Command-Left from 1: 4')
+    xdo('key', 'ctrl+super+Right')
     check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [0]), 'back to 1')
     s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
     check(wait_for(lambda: s.active() == a), 'focused')
@@ -769,6 +769,47 @@ def t_desktops(s):
     s.message(a, '_NET_ACTIVE_WINDOW', 2, 0)
     check(wait_for(lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP') == [1] and s.active() == a),
           'the Dock activating a window on desktop 2 goes there')
+
+
+def t_desktop_keys(s):
+    """The workspaces' keys are System Settings' (~/.config/g4linux/shortcuts, read again at _G4_SHORTCUTS): each choice
+    works, the others' keys are every program's again, and one that makes no sense changes nothing."""
+    conf = os.path.join(s.env['HOME'], '.config/g4linux/shortcuts')
+    check(s.env['HOME'].startswith(T), 'a home of its own')
+    os.makedirs(os.path.dirname(conf), exist_ok=True)
+    now = lambda: s.prop(s.root, '_NET_CURRENT_DESKTOP')[0]
+
+    def moves(key):                       # (there and back)
+        s.message(0, '_NET_CURRENT_DESKTOP', 0, 0)
+        check(wait_for(lambda: now() == 0), 'on the first')
+        xdo('key', key + '+Right')
+        went = wait_for(lambda: now() == 1, 0.6)
+        xdo('key', key + '+Left')
+        return bool(went and wait_for(lambda: now() == 0))
+
+    def choose(line):
+        with open(conf, 'w') as f:
+            f.write('# made here\nlaunchpad=F8\n%s\n' % line)
+        s.root.change_property(s.atom('_G4_SHORTCUTS'), Xatom.STRING, 8, line.encode())
+        s.d.sync()
+        time.sleep(0.2)
+
+    def works():
+        return [k for k in ('ctrl', 'ctrl+super', 'ctrl+alt', 'shift', 'super') if moves(k)]
+    try:
+        check(works() == ['ctrl+super'], 'unless chosen: Control-Command, and nothing else')
+        for line, want in (('desktops=Control+arrows', ['ctrl']), ('desktops=none', []), ('desktops=Control+Option+arrows', ['ctrl+alt']),
+                           ('desktops=Control+Command+arrows', ['ctrl+super']), ('desktops=Shift+arrows', []), ('desktops=arrows', []),
+                           ('desktops=Hyper+arrows', ['ctrl+super']), ('desktops=', []), ('mission-control=F9', ['ctrl+super'])):
+            choose(line)
+            got = works()
+            check(got == want, '%s: %r' % (line, got))
+        # The other shortcuts are as they were.
+        s.make('One', 300, 200)
+        xdo('key', 'ctrl+alt+shift+Right')
+        check(wait_for(lambda: now() == 1), 'taking a window along still does')
+    finally:
+        os.unlink(conf)
 
 
 def t_workarea_quiet(s):
@@ -3692,9 +3733,9 @@ def t_desktops_dynamic(s):
     set_count(s, 0)
     check(wait_for(lambda: desk_props(s)['n'] == 1), 'at least 1')
     check(all(s.prop(s.win(w), '_NET_WM_DESKTOP') == [0] for w in (a, b, c, f, g, h)), 'every window on the one left')
-    xdo('key', 'ctrl+Right')
+    xdo('key', 'ctrl+super+Right')
     time.sleep(0.3)
-    check(desk_props(s)['cur'] == 0, 'Control-Right: nowhere else to go')
+    check(desk_props(s)['cur'] == 0, 'Control-Command-Right: nowhere else to go')
     # Kept across a restart.
     set_count(s, 3)
     check(wait_for(lambda: desk_props(s)['n'] == 3), 'three')
@@ -3707,7 +3748,7 @@ def t_desktops_dynamic(s):
 
 
 TESTS = [t_startup, t_xterm, t_gtk, t_chooser, t_csd, t_tk, t_transient, t_modal, t_override, t_selfresize,
-         t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing, t_locked,
+         t_hints, t_fullscreen, t_minimise, t_show_desktop, t_desktops, t_desktop_keys, t_struts, t_workarea_quiet, t_crash, t_stress, t_close, t_focus_stealing, t_locked,
          t_restart, t_replace, t_exit, t_move, t_keys, t_shaped, t_frame_extents, t_argb, t_corners, t_zenity, t_adopt,
          t_moveresize, t_sync, t_click_focus, t_close_focus, t_layers, t_take_focus, t_screen_resize, t_screen_restore, t_screen_restore_parked, t_fullscreen_game, t_monitors, t_mpv, t_wmaker, t_titles, t_rest, t_log, t_snap_drag, t_drag_said, t_snap_unsnap, t_snap_keys, t_snap_split,
          t_snap_hints, t_snap_restart, t_fullscreen_reveal, t_reused_ids, t_tile_real, t_tile_minimums,

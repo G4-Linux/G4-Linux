@@ -6,7 +6,8 @@
  *   Command-Control-F  zoom      Command-Tab, Command-Shift-Tab  the switcher (switcher.c)
  *   Command-`  the program's next window (with Shift: the one before)
  *   Command-Option-Escape  Force Quit Applications (forcequit.c)
- *   Control-Left, Control-Right  the workspace before or after (round from 4 to 1)
+ *   Control-Command-Left, -Right  the workspace before or after (round from 4 to 1): or as
+ *     System Settings > Keyboard > Shortcuts has it (desktop_keys_read)
  *   Control-Option-Shift-Left, -Right  the window to that workspace, and along
  *
  * Snapping (snap.c):
@@ -22,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <X11/keysym.h>
 #include <X11/extensions/sync.h>
@@ -29,15 +31,15 @@
 enum { K_MIN, K_CLOSE, K_HIDE, K_ZOOM, K_NEXT, K_PREV, K_DESK_L, K_DESK_R, K_MOVE_L, K_MOVE_R, K_APP_NEXT, K_APP_PREV,
        K_FORCE_QUIT, K_SNAP };       /* (K_SNAP + a SNAP_ target or action: the snapping keys) */
 
-static const struct { unsigned mods; KeySym sym; int action; } keys[] = {
+static struct { unsigned mods; KeySym sym; int action; } keys[] = {
 	{Mod4Mask, XK_m, K_MIN},
 	{Mod4Mask, XK_w, K_CLOSE},
 	{Mod4Mask, XK_h, K_HIDE},
 	{Mod4Mask | ControlMask, XK_f, K_ZOOM},
 	{Mod4Mask, XK_Tab, K_NEXT},
 	{Mod4Mask | ShiftMask, XK_Tab, K_PREV},
-	{ControlMask, XK_Left, K_DESK_L},
-	{ControlMask, XK_Right, K_DESK_R},
+	{Mod4Mask | ControlMask, XK_Left, K_DESK_L},
+	{Mod4Mask | ControlMask, XK_Right, K_DESK_R},
 	{ControlMask | Mod1Mask | ShiftMask, XK_Left, K_MOVE_L},
 	{ControlMask | Mod1Mask | ShiftMask, XK_Right, K_MOVE_R},
 	{Mod4Mask, XK_grave, K_APP_NEXT},
@@ -81,14 +83,59 @@ static void read_modifiers(void)
 	XFreeModifiermap(m);
 }
 
+/* What's held with the left and right arrows to change workspace, from ~/.config/g4linux/shortcuts (its format:
+ * g4-shell's shortcuts.h): "desktops=Control+Command+arrows", which it is without the line, "Control+arrows" or
+ * "none". (Control with the arrows alone is how a text goes a word back or on.) */
+static unsigned desk_mods = Mod4Mask | ControlMask;
+
+static void desktop_keys_read(void)
+{
+	static const struct { const char *name; unsigned mod; } names[] =
+		{{"Control", ControlMask}, {"Option", Mod1Mask}, {"Command", Mod4Mask}, {"Shift", ShiftMask}};
+	const char *home = getenv("HOME");
+	char path[512], line[256];
+	desk_mods = Mod4Mask | ControlMask;
+	snprintf(path, sizeof path, "%s/.config/g4linux/shortcuts", home ? home : "");
+	FILE *f = fopen(path, "r");
+	while (f && fgets(line, sizeof line, f)) {
+		if (strncmp(line, "desktops=", 9))
+			continue;
+		unsigned mods = 0;
+		bool arrows = false, good = true;
+		for (char *p = strtok(line + 9, "+ \t\r\n"); p; p = strtok(NULL, "+ \t\r\n")) {
+			unsigned m = 0;
+			for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
+				if (!strcasecmp(p, names[i].name))
+					m = names[i].mod;
+			if (!strcasecmp(p, "arrows"))
+				arrows = true;
+			else if (!strcasecmp(p, "none"))
+				mods = 0;
+			else if (m)
+				mods |= m;
+			else
+				good = false;
+		}
+		/* (the arrows alone, or with Shift, are every program's: never those) */
+		if (good)
+			desk_mods = arrows && (mods & ~ShiftMask) ? mods : 0;
+	}
+	if (f)
+		fclose(f);
+	for (unsigned i = 0; i < NKEYS; i++)
+		if (keys[i].action == K_DESK_L || keys[i].action == K_DESK_R)
+			keys[i].mods = desk_mods;
+}
+
 void keys_grab(void)
 {
 	read_modifiers();
+	desktop_keys_read();
 	XUngrabKey(dpy, AnyKey, AnyModifier, root);
 	unsigned locks[4] = {0, LockMask, numlock_mask, numlock_mask | LockMask};
 	for (unsigned i = 0; i < NKEYS; i++) {
 		KeyCode code = XKeysymToKeycode(dpy, keys[i].sym);
-		if (!code)
+		if (!code || !keys[i].mods)
 			continue;
 		for (int l = 0; l < 4; l++) {
 			if (l >= 2 && !numlock_mask)
@@ -274,7 +321,7 @@ void handle_key(XKeyEvent *e)
 		return;
 	}
 	for (unsigned i = 0; i < NKEYS; i++) {
-		if (keys[i].sym != sym || keys[i].mods != mods)
+		if (keys[i].sym != sym || keys[i].mods != mods || !mods)
 			continue;
 		Client *c = active;
 		unsigned long next = (cur_desktop + 1) % ndesktops, prev = (cur_desktop + ndesktops - 1) % ndesktops;
@@ -786,7 +833,7 @@ static void drag_key(XKeyEvent *e)
 		/* (During a drag by the pointer, the workspaces still change by key, and the
 		 * window goes along.) */
 		unsigned mods = e->state & MODS;
-		if (mods == ControlMask && (sym == XK_Left || sym == XK_Right))
+		if (desk_mods && mods == desk_mods && (sym == XK_Left || sym == XK_Right))
 			switch_desktop((cur_desktop + (sym == XK_Left ? ndesktops - 1 : 1)) % ndesktops, e->time);
 		return;
 	}

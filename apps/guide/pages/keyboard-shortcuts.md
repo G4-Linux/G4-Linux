@@ -58,7 +58,7 @@ If you press nothing for 30 seconds, the keyboard goes back to your program.
 
 | To do this | Press |
 |---|---|
-| Go to the desktop on the left or right | {Control-Left Arrow} or {Control-Right Arrow} |
+| Go to the desktop on the left or right | {Control-Command-Left Arrow} or {Control-Command-Right Arrow} |
 | Take the window with you | {Control-Option-Shift-Left Arrow} or {Control-Option-Shift-Right Arrow} |
 | See every window | {Control-Up Arrow}, or {F9} |
 | See the program's windows | {Control-Down Arrow}, or {F10} |
