@@ -1263,6 +1263,8 @@ static void rsync_args(Strs *a, const Job *j, const Source *s, const char *dir, 
 		strs_add(a, "%s", s->from);
 	} else {
 		strs_add(a, "-R");
+		/* (an update that was cut off as its files changed places is for this Mac as it is at this moment, not for the one it's brought back to) */
+		strs_add(a, "--exclude=/var/lib/g4linux/image*");
 		for (size_t i = 0; i < SYSTEM_PATHS; i++) {
 			struct stat st;
 			char *p = xasprintf("%s%s", P(""), system_paths[i]);

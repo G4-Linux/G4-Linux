@@ -89,6 +89,7 @@ update-from-disc.sh            hand   -    forge/release.sh,installer/g4-update 
 update-image.sh                hand   -    forge/update-image.py,installer/g4-update-image,installer/g4-update       # RELEASE REVISION FROM: a release, a Mac kept by update-from-disc.sh, and hours
 update-image-break.py          part   -    update-image.sh,update-image-time.sh
 update-image-compare.py        part   -    update-image.sh
+update-image-small.py          test   1200 installer/g4-update-image,installer/g4-update,installer/g4
 update-image-time.sh           look   -    installer/g4-update-image       # on a real Mac, as root: how long an image takes there
 update-image-view.sh           part   -    update-image.sh
 update-pick-test.py            quick  60   installer/g4-update-pick,forge/update-meta.py

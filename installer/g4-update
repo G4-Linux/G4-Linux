@@ -253,18 +253,31 @@ brings_said() {
 half_way() {
 	[ -d /var/lib/g4linux/image ] || return 0
 	# (What it says goes to the file that's named, if one is. Not by a redirection of all of this: "fail" ends the program, and would wait for ever.)
-	if [ -n "${1:-}" ]; then "$LIBEXEC/g4-update-image" waits >> "$1"; else "$LIBEXEC/g4-update-image" waits; fi
+	if [ -n "${1:-}" ]; then "$LIBEXEC/g4-update-image" waits >> "$1" 2>&1; else "$LIBEXEC/g4-update-image" waits 2>> "$LOG"; fi
 	case $? in
 		0) fail "restart the Mac to finish the update." ;;
-		5) fail "there isn't enough room on the disk to finish the update. Make some room, and try again." ;;
+		3) fail "something else is being installed. Try again once that's through." ;;
+		5) fail "the update that was cut off can't be finished now. Restart the Mac, and try again." ;;
+		6) fail "there isn't enough room on the disk to finish the update. Make some room, and try again." ;;
 	esac
 	return 0
 }
 AGAIN=/var/lib/g4linux/image-packages     # (of an image that couldn't be finished: its packages)
 image() {
 	local at="${G4_UPDATE_IMAGE:-}" tool="$LIBEXEC/g4-update-image" dir="$CACHE/image" name sum why code=1
+	# (A big file: given up only when next to nothing has come for two minutes, not after a time, and taken up again where it stopped.)
+	whole() {
+		local n
+		for n in 1 2 3 4 5; do
+			curl -fsSL -C - --connect-timeout 60 --speed-limit 500 --speed-time 120 -o "$2" "$1" && return 0
+			[ $? != 33 ] || rm -f "$2"      # (this server can't begin in the middle)
+			[ -s "$2" ] || [ "$n" -lt 3 ] || return 1
+			sleep "$n"
+		done
+		return 1
+	}
 	name="image-$U_VERSION-u$U_REVISION-from-u$(revision)-$("$LIBEXEC/g4-kernel-flavour")"
-	sum=$(printf '%s\n' $U_IMAGES | awk -F= -v n="$name" '$1 == n { print $2 }')
+	sum=$(printf '%s\n' ${U_IMAGES:-} | awk -F= -v n="$name" '$1 == n { print $2 }')
 	[ -n "$at$sum" ] && [ "$at" != 0 ] && [ -x "$tool" ] && [ ! -e "$AGAIN" ] || return 1
 	case "$at" in ""|1) at=$U_BINHOST ;; /*) at="file://$at" ;; esac
 	rm -rf "${dir:?}"; mkdir -p "$dir" || return 1
@@ -272,7 +285,7 @@ image() {
 		{ signed "$dir/$name.list" || { why="its list isn't signed with G4 Linux's key"; false; }; } &&
 		{ [ -z "$sum" ] || [ "$(sha512sum < "$dir/$name.list")" = "$sum  -" ] || { why="its list isn't the one that update.json names"; false; }; } &&
 		why=$(G4_EMERGE="$BINARY $KEEP_LOCAL" "$tool" fits "$dir/$name.list" "$CACHE/index/Packages" 2>&1) && export G4_ASKED="$why" &&
-		say "Downloading the update..." && why=$(fetch "$at/$name.data" "$dir/$name.data" 2>&1) &&
+		say "Downloading the update..." && why=$(whole "$at/$name.data" "$dir/$name.data" 2>&1) &&
 		say "Installing it..." && { why=$("$tool" apply "$dir/$name.list" "$dir/$name.data" "$CACHE/index/Packages" 2>&1); code=$?; }
 	rm -rf "${dir:?}"
 	[ -z "$why" ] || printf '(%s: %s)\n' "$name" "$why" >> "$LOG"
@@ -396,7 +409,8 @@ if ! image; then
 	again=; [ ! -e "$AGAIN" ] || again=$("$LIBEXEC/g4-update-image" again "$CACHE/index/Packages")
 	emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world ||
 		fail "the update did not finish; run it again (what was done is kept)."
-	[ -z "$again" ] || emerge --oneshot $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n $again || fail "the update did not finish; run it again (what was done is kept)."
+	# (Of these every file was in its place before its entry was, as far as anybody can tell. So one that can't be installed again holds nothing up.)
+	[ -z "$again" ] || emerge --oneshot --keep-going $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n $again || say "(Not all that was looked at once more could be installed again: the reasons are above.)"
 	rm -f "$AGAIN"
 	emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
 	emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1

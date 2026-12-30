@@ -71,6 +71,7 @@ if at < 0:
     os.fchmod = counted
 if os.environ.get("BARE"):
     image.make_list = image.like_portage = lambda *a: None
+    image.new_kernel = lambda j: True
     image.after = lambda revision: image.replace("/etc/g4linux/revision", f"{revision}\n")
 if what == "noroom":
     image.room = lambda *a: None
@@ -86,7 +87,7 @@ if what == "times":
         setattr(where, name, g)
     for where, name, words in ((image, "read_list", "the list is read"), (image.Plan, "packages", "whether the packages fit"), (image.Plan, "files", "whether the files do"),
                                (image.Plan, "gone", "and those that go"), (image, "stage", "unpacked and written"), (image, "flush", "all on the disk"),
-                               (image, "write_journal", "the journal"), (image, "make_list", "made again:"), (image, "like_portage", "settings' descriptions, theme, /Applications"),
+                               (image, "write_journal", "the journal"), (image, "new_kernel", "the new kernel's modules, GRUB's menu"), (image, "old_kernels", "the old kernels"), (image, "make_list", "made again:"), (image, "like_portage", "settings' descriptions, theme, /Applications"),
                                (image, "go_on", "everything from the first file that changes place")):
         timed(where, name, words)
 try:
