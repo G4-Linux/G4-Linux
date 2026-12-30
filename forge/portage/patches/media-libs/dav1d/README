@@ -6,3 +6,8 @@ Checked with dav1d's checkasm against the C code before shipping.
 Checked 2026-12-14: dav1d's checkasm (built with -Dtrim_dsp=false), all 658
 AltiVec tests passed (emulated 7447A); AV1 360p decodes 1.21x faster on a
 12-inch PowerBook G4, every frame identical to unpatched dav1d 1.5.4.
+
+0007 is our own, for dav1d 1.5.4 and GCC 16: vectors that were just loaded stay
+in registers instead of going through the stack (964 places, now 116). Checked
+2026-12-31: four AV1 films, every frame identical to dav1d's C code (emulated
+7447A); on a 1 GHz PowerBook G4 1.3 % faster at 360p and 1.4 % at 480p.
