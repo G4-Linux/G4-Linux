@@ -408,6 +408,12 @@ Tools: overlay/.shchk/jsperf (not published).
              after 5 seconds without use. No switch. scripts/tests/browser-blurred-picture.py.
 0296         ours: a film's picture that's drawn into a canvas has its memory as long as it's there. Before, it was given back
              too early, and a page could end when a film changed its size. No switch. scripts/tests/browser-film-changes-size.py.
+0298         ours: a text that comes in pieces, as an answer that's shown while it's written, is given to the page as often as the page
+             can take it: gathered for eight times as long as the last piece took, 250 ms at most, all of it and in its order. The
+             first piece, a quick page's and those a page asks for one by one go at once. fetch() read as a stream, and EventSource.
+             On a 1 GHz G4 a text of 8 s takes 2.3 s of the processor, not 5.2. Off with WEBKIT_STREAM_PIECES_AT_ONCE=1
+             And after a break within a message EventSource no longer puts its first half before the next one (WebKitGTK 2.54.5
+             still does). scripts/tests/browser-streams.py
 
 Styles, tested
 --------------
