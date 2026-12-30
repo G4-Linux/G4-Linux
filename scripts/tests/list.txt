@@ -303,6 +303,7 @@ help-pointer.sh                quick  120  help
 help-redirects.py              test   300  help
 help-remote.sh                 hand   -    site/api/help              # site/node_modules, root and the internet
 help-sessions.sh               hand   -    site/api/help              # site/node_modules (npm install in site)
+help-work.sh                   test   300  help
 keyboards-typed.py             test   600  apps/settings,apps/setup,branding/system/g4-setup
 keyboards.py                   quick  60   apps/settings,apps/setup,branding/system/g4-setup
 printers-ask-scan.sh           test   300  apps/settings

@@ -5,7 +5,7 @@
 #   scripts/tests/help-pointer.sh [HELP]       HELP: the folder with g4-help.c (default: this tree's)
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd); H=${1:-$S/help}; mkdir -p "$HOME/work"; T=$(mktemp -d "$HOME/work/help-pointer.XXXXXX") || exit 2; f=0 X= A= G=
-trap '[ -z "$G" ] || kill -CONT "$G" 2> /dev/null; kill $G $A $X 2> /dev/null; rm -rf "${T:?}" 2> /dev/null' EXIT
+trap '[ -z "$G" ] || { kill -CONT "$G"; kill "$G"; sleep 1; } 2> /dev/null; kill $A $X 2> /dev/null; rm -rf "${T:?}" 2> /dev/null' EXIT
 ok() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; f=$((f + 1)); fi; }
 # What X shows of the pointer: "hidden", or a number for its picture.
 cat > "$T/shown.c" <<'C'
