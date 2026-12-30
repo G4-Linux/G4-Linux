@@ -1376,6 +1376,27 @@ gboolean store_op_done(sqlite3 *db, gint64 id)
 	return store_commit(db) && was;
 }
 
+/* Taken back, or refused: it's forgotten, and the messages of it that were out of sight are seen again, in one step. FALSE: it
+ * couldn't be written, and all is as it was. */
+gboolean store_op_undo(sqlite3 *db, gint64 id, gint64 folder, const GArray *uids)
+{
+	if (!store_begin(db))
+		return FALSE;
+	op_exec(db, "DELETE FROM ops WHERE id=?", id);
+	sqlite3_stmt *s = prep(db, "UPDATE msgs SET flags=flags&~1024 WHERE folder=? AND uid=?");
+	for (guint i = 0; uids && i < uids->len; i++) {
+		sqlite3_reset(s);
+		sqlite3_bind_int64(s, 1, folder);
+		sqlite3_bind_int64(s, 2, g_array_index(uids, guint32, i));
+		run(s);
+	}
+	sqlite3_finalize(s);
+	if (!store_commit(db))
+		return FALSE;
+	store_folder_recount(db, folder);
+	return TRUE;
+}
+
 /* A draft is on the server: what's left to do is to take its earlier savings away (all but UID). */
 gboolean store_op_tidy(sqlite3 *db, gint64 id, gint64 folder, guint32 uid)
 {

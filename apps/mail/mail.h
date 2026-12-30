@@ -547,6 +547,7 @@ int store_only_here(sqlite3 *db, const char *acct);        /* messages to send, 
 int store_ops_waiting(sqlite3 *db, const char *acct, gboolean send);     /* acct NULL: every account's */
 gboolean store_op_tidy(sqlite3 *db, gint64 id, gint64 folder, guint32 uid);
 gboolean store_op_done(sqlite3 *db, gint64 id);
+gboolean store_op_undo(sqlite3 *db, gint64 id, gint64 folder, const GArray *uids);
 void store_op_error(sqlite3 *db, gint64 id, const char *error);
 void store_ops_retry(sqlite3 *db, const char *acct);
 gboolean store_op_busy(sqlite3 *db, gint64 id, gboolean busy);

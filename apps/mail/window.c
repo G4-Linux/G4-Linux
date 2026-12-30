@@ -995,9 +995,7 @@ static void step_undo(Step *s)
 			store_folder_recount(ui_db, t->folder);
 		} else if (store_op_busy(ui_db, t->op, TRUE)) {
 			/* the server hasn't been told yet: it never is */
-			if (store_op_done(ui_db, t->op))
-				store_set_gone(ui_db, t->folder, (guint32 *)t->uids->data, t->uids->len, FALSE);
-			else
+			if (!store_op_undo(ui_db, t->op, t->folder, t->uids))
 				store_op_busy(ui_db, t->op, FALSE);
 		} else {
 			gint64 in = t->dest ? t->dest : store_folder_role(ui_db, a->id, t->role);

@@ -979,9 +979,7 @@ static gboolean do_op(Worker *w, sqlite3 *db)
 			status(w, MAIL_ERR_PROTO, o->role == ROLE_DRAFTS ? _("%s wouldn’t keep the draft: %s") : _("%s wouldn’t keep the sent message: %s"),
 			       w->a->imap_host, say);
 		} else {
-			store_op_done(db, o->id);
-			if (o->kind == OP_MOVE || o->kind == OP_DELETE)
-				store_set_gone(db, o->folder, (guint32 *)o->uids->data, o->uids->len, FALSE);
+			store_op_undo(db, o->id, o->folder, o->kind == OP_MOVE || o->kind == OP_DELETE ? o->uids : NULL);
 			status(w, MAIL_ERR_PROTO, _("%s couldn’t change the messages: %s"), w->a->imap_host, say);
 			push_sync(w, o->folder, TRUE);
 			changed(w, o->folder, NULL);
@@ -1412,9 +1410,7 @@ static gboolean here_op(Worker *w, sqlite3 *db, PopBox *b)
 	} else {
 		w->my_op = 0;
 		if (!ok) {
-			store_op_done(db, o->id);
-			if (o->kind == OP_MOVE || o->kind == OP_DELETE)
-				store_set_gone(db, o->folder, (guint32 *)o->uids->data, o->uids->len, FALSE);
+			more = store_op_undo(db, o->id, o->folder, o->kind == OP_MOVE || o->kind == OP_DELETE ? o->uids : NULL);
 			status(w, MAIL_ERR_PROTO, _("Mail couldn’t change the messages: %s"), e->message);
 		}
 		for (guint i = 0; i < folders->len; i++)
@@ -1818,8 +1814,9 @@ void sync_discard_uid(Account *a, gint64 folder, guint32 uid)
 {
 	GArray *u = g_array_new(FALSE, FALSE, sizeof(guint32));
 	g_array_append_val(u, uid);
-	store_set_gone(ui_db, folder, &uid, 1, TRUE);
-	sync_delete(a, folder, u, TRUE);
+	/* (out of sight only once it's written down why) */
+	if (sync_delete(a, folder, u, TRUE))
+		store_set_gone(ui_db, folder, &uid, 1, TRUE);
 	g_array_unref(u);
 }
 
@@ -1837,10 +1834,9 @@ void sync_discard_draft(Account *a, const char *key, gint64 folder, guint32 uid)
 		if (!have)
 			g_array_append_val(uids, uid);
 	}
-	if (drafts)
-		store_set_gone(ui_db, drafts, (guint32 *)uids->data, uids->len, TRUE);
 	Op o = {.kind = OP_DISCARD, .folder = drafts, .uids = uids, .key = (char *)key};
-	add_op(a, &o, 0, 0);
+	if (add_op(a, &o, 0, 0) && drafts)
+		store_set_gone(ui_db, drafts, (guint32 *)uids->data, uids->len, TRUE);
 	g_array_unref(uids);
 }
 
