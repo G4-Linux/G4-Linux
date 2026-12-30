@@ -34,6 +34,20 @@ Two results of the same Mac are never quite the same. Benchmark says **faster** 
 
 To be sure of a small difference, measure more than once.
 
+## The road to the graphics chip {#road}
+
+Click **Show** beside **The road to the graphics chip** to see how pictures get from memory to the screen, and how fast the processor, the memory and the graphics chip run.
+
+Click **Start** to measure it. This takes about 20 seconds, with three bars:
+
+- **To the chip:** a picture goes from memory to the graphics chip. The higher this is, the smoother films and web pages can be.
+- **Back to memory:** the same picture is read back, as for a screenshot.
+- **Within the chip:** the chip moves the picture in its own memory, as for scrolling.
+
+The line in a bar is the most that road can carry. No road is ever quite that fast.
+
+It only measures while its window is in front. With Safe graphics there's nothing to measure, because the processor draws everything. These figures aren't part of a result, and aren't sent.
+
 ## Sending a result to G4 Linux {#send}
 
 After each test, Benchmark asks whether you'd like to send the result to us. Results from many Macs show how fast each kind of G4 is, and whether our updates help.

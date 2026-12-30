@@ -354,6 +354,7 @@ print-to-file.sh               test   600  apps
 activity-many.sh               test   300  apps/activity
 apps-smoke.sh                  hand   -    apps                       # the live preview (scripts/preview.sh start), and an hour; the only one that opens each program as the G4's own
 benchmark-app.sh               look   -    apps/benchmark
+benchmark-road.sh              test   600  apps/benchmark,shell/g4road.h,shell/g4-sysinfo.c
 benchmark-send.sh              test   300  apps/benchmark,site/api/help/benchmarks.js
 books-menu-reread.sh           test   300  apps/books
 calculator-regions.sh          quick  60   apps/calculator

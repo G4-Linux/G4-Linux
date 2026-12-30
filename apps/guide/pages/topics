@@ -94,7 +94,7 @@ Apps=g4-backups
 [benchmark]
 Title=Benchmark
 Section=This Mac
-Words=speed fast slow performance test measure compare altivec score
+Words=speed fast slow performance test measure compare altivec score agp pci bandwidth clock mhz graphics
 Apps=g4-benchmark
 
 [updates]

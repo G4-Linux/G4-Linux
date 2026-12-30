@@ -27,6 +27,7 @@ gint64 result_time(const struct json *j);
 char *result_mac(const struct json *j);				/* "PowerBook G4 (12-inch, Late 2003), 1 GHz" */
 char *result_when(const struct json *j);			/* "Full test, 23 December 2026, 14:15" */
 GtkWidget *result_page(const struct json *j, gboolean every);
+char *clock_words(double mhz);				/* "749 MHz", "1.5 GHz" */
 GtkWidget *compare_page(const struct json *c, const struct json *before, const struct json *after, gboolean every);
 
 /* app.c: a word with OK */
@@ -37,4 +38,15 @@ void send_ask(GtkWindow *over, const char *bench, const char *file, void (*chang
 gboolean send_busy(void);					/* there's a question, or one is being sent */
 gboolean send_ready(void);					/* (tests) */
 void send_test(const char *what);
+
+/* road.c: the road to the graphics chip, and road-run.c, which measures it (g4-benchmark --road). CHANGED is called when it begins or ends to measure. */
+GtkWidget *road_new(GtkWidget *back, void (*changed)(void));
+void road_shown(gboolean on);				/* its page comes and goes: with it goes whatever is measured */
+void road_front(void);					/* its window is in front now, or no longer */
+void road_start(void);
+void road_stop(void);
+gboolean road_can(void);
+gboolean road_busy(void);
+int road_samples(void);					/* (tests) */
+int road_run(void);
 #endif

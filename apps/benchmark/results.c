@@ -76,7 +76,7 @@ static char *model_name(const char *id)
 	return g_strdup(id);
 }
 
-static char *clock_words(double mhz)
+char *clock_words(double mhz)
 {
 	double v;
 	int digits;

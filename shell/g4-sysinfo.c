@@ -29,6 +29,7 @@
 #include <math.h>
 #include "g4temp.h"
 #include "g4battery.h"
+#include "g4road.h"
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdarg.h>
@@ -1013,7 +1014,6 @@ typedef struct {
 	char *sys, *slot, *name, *chip, *vendor, *driver, *model, *rom;
 	unsigned vid, did, rev;
 	guint64 vram;
-	gboolean agp;
 } Gpu;
 static Gpu gpu;
 
@@ -1072,28 +1072,10 @@ static void read_gpu(void)
 	char *of = realpath(of_link, NULL);
 	if (of) {
 		g_autofree char *mp = g_build_filename(of, "model", NULL), *rp = g_build_filename(of, "rom-revision", NULL);
-		g_autofree char *parent = g_path_get_dirname(of), *cp = g_build_filename(parent, "compatible", NULL);
 		gpu.model = read_str(mp);
 		gpu.rom = read_str(rp);
 		gpu.vram = find_vram(of, 0);
-		g_autofree char *pm = g_build_filename(parent, "model", NULL);
-		g_autoptr(GPtrArray) compat = dt_strings(cp, 0);
-		g_ptr_array_add(compat, read_str(pm));
-		for (guint i = 0; i < compat->len; i++)
-			gpu.agp |= compat->pdata[i] && strcasestr(compat->pdata[i], "agp") != NULL;
 		free(of);
-	}
-	/* Or its host bridge says so: "UniNorth 2 AGP" */
-	g_autofree char *dom = g_strndup(gpu.slot, strcspn(gpu.slot, ":"));
-	for (guint i = 0; devs && i < devs->len && !gpu.agp; i++) {
-		const char *slot = devs->pdata[i];
-		if (strncmp(slot, dom, strlen(dom)) || slot[strlen(dom)] != ':')
-			continue;
-		g_autofree char *sys = g_build_filename("/sys/bus/pci/devices", slot, NULL);
-		if ((read_num(0, "%s/class", sys) >> 8) == 0x0600) {
-			g_autofree char *bn = pci_name(sys, FALSE, NULL);
-			gpu.agp = strstr(bn, "AGP") != NULL;
-		}
 	}
 	/* "GeForce FX Go5200 32MB" */
 	if (!gpu.vram && gpu.model && g_str_has_suffix(gpu.model, "MB")) {
@@ -2508,6 +2490,43 @@ static void display_rows(GtkWidget *g, const char *type, const char *type_full, 
 		gfx_bright = row(g, "Brightness", NULL);
 }
 
+/* "1,066 MB/s" (cut, not rounded, as these figures are known) */
+static char *carried(double mbs)
+{
+	int v = (int)mbs;
+	return v < 1000 ? g_strdup_printf("%d MB/s", v) : g_strdup_printf("%d,%03d MB/s", v / 1000, v % 1000);
+}
+
+/* The road from memory to the chip (g4road.h; Benchmark draws and measures it), and a Radeon's clocks as its firmware set them */
+static void road_rows(GtkWidget *g, const struct g4_road *r, gboolean clocks)
+{
+	g_autofree char *up = carried(r->up_most), *back = carried(r->back_most), *bus = NULL, *most = NULL;
+	switch (r->kind) {
+	case G4_ROAD_AGP_UP:
+		bus = r->rate ? g_strdup_printf("AGP %dx to the chip, back as PCI at %d MHz", r->rate, (int)r->pci_mhz) : g_strdup_printf("AGP to the chip, back as PCI at %d MHz", (int)r->pci_mhz);
+		most = r->rate ? g_strdup_printf("%s to the chip, %s back", up, back) : g_strdup_printf("%s back", back);
+		break;
+	case G4_ROAD_AGP:
+		bus = g_strdup_printf("AGP %dx, as its driver was told", r->rate);
+		break;
+	case G4_ROAD_AGP_AS_PCI:
+		bus = g_strdup_printf("AGP, used as PCI at %d MHz", (int)r->pci_mhz);
+		break;
+	default:
+		bus = r->pci_mhz > 0 ? g_strdup_printf("PCI at %d MHz", (int)r->pci_mhz) : g_strdup("PCI");
+	}
+	row(g, "Bus", bus);
+	if (!most && r->back_most > 0)
+		most = g_strdup_printf("%s each way", back);
+	row_opt(g, "Carries at Most", most);
+	if (!clocks)
+		return;
+	g_autofree char *c = r->core_set > 0 ? g_strdup_printf("%.0f MHz, set by the firmware", r->core_set) : NULL;
+	g_autofree char *m = r->vram_set > 0 ? g_strdup_printf("%.0f MHz, set by the firmware", r->vram_set) : NULL;
+	row_opt(g, "Core Clock", c);
+	row_opt(g, "Memory Clock", m);
+}
+
 static gboolean has_gpu(void)
 {
 	read_gpu();
@@ -2540,7 +2559,9 @@ static void gfx_build(GtkWidget *page)
 		g_autofree char *did = g_strdup_printf("0x%04x, revision 0x%02x", gpu.did, gpu.rev);
 		row(g, "Vendor", vid);
 		row(g, "Device ID", did);
-		row(g, "Bus", gpu.agp ? "AGP" : "PCI");
+		struct g4_road road;
+		g4_road_read(&road, "");
+		road_rows(g, &road, core == NULL);
 		row_opt(g, "Video Memory", vram);
 		row_opt(g, "ROM Revision", gpu.rom);
 		row_opt(g, "Driver", gpu.driver);

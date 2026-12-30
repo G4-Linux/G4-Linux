@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # g4-bench: how fast is this Mac, and did a change make it faster? The C library and nothing else.
-# g4-benchmark: its window (GTK 3), which lets g4-bench do the measuring.
+# g4-benchmark: its window (GTK 3), which lets g4-bench do the measuring. (The road to the graphics chip it measures itself, in a process of its own.)
 #   make && make DESTDIR=... install; make check
 
 PREFIX ?= /usr
@@ -26,12 +26,12 @@ OBJ = $(SRC:.c=.o)
 # g4-bench-x, the same with the tests that need a display. It's a program of its own, so that g4-bench needs none.
 XOBJ = main.o engine-x.o work.o clock.o stats.o noise.o json.o machine.o private.o report.o altivec.o disk.o x.o gl.o
 
-APP = app.c send.c results.c names.c reference.c json.c
+APP = app.c send.c road.c road-run.c results.c names.c reference.c json.c
 
 all: g4-bench g4-benchmark
 
-g4-benchmark: $(APP) app.h json.h g4menu.h g4tr.h Makefile
-	$(CC) -std=gnu11 -Wall -Wextra -D_FILE_OFFSET_BITS=64 $(CFLAGS) $(CPPFLAGS) $(shell $(PKG_CONFIG) --cflags gtk+-3.0 x11) $(LDFLAGS) -o $@ $(APP) $(shell $(PKG_CONFIG) --libs gtk+-3.0 x11) -lm
+g4-benchmark: $(APP) app.h json.h g4menu.h g4road.h g4tr.h Makefile
+	$(CC) -std=gnu11 -Wall -Wextra -D_FILE_OFFSET_BITS=64 $(CFLAGS) $(CPPFLAGS) $(shell $(PKG_CONFIG) --cflags gtk+-3.0 x11 xext xcomposite) $(LDFLAGS) -o $@ $(APP) $(shell $(PKG_CONFIG) --libs gtk+-3.0 x11 xext xcomposite) -lm
 
 g4-bench: $(OBJ)
 	$(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(OBJ) -lm
