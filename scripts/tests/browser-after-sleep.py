@@ -166,7 +166,9 @@ try:
 finally:
     awake_for_good.set(); awake.set()
     if browser and browser.poll() is None: browser.kill()
-    for p in pages(): os.kill(p, signal.SIGKILL)
+    for p in pages():
+        try: os.kill(p, signal.SIGKILL)
+        except ProcessLookupError: pass      # (it has ended by itself meanwhile)
     if (bad or sys.exc_info()[0] not in (None, SystemExit)) and os.path.exists(T + "/log"): print(open(T + "/log", errors="replace").read()[-1500:])
     shutil.rmtree(T, ignore_errors=True)
 print("%d looked at, %d bad" % (looked, bad)); sys.exit(bad > 0)
