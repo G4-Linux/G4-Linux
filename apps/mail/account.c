@@ -86,6 +86,8 @@ const Provider providers[] = {
 	{"onenz", N_("One NZ"), "vodafone.co.nz vodafone.net.nz clear.net.nz paradise.net.nz ihug.co.nz es.co.nz quik.co.nz wave.co.nz",
 	 NULL, NULL, 0, 0, SEC_TLS, SEC_TLS, FALSE,
 	 N_("One NZ (Vodafone) no longer runs its own mail: Mail looks up where your address is kept now."), FALSE, NULL},
+	{"livemail", N_("Fasthosts (Livemail)"), "livemail.co.uk", "mail.livemail.co.uk", "smtp.livemail.co.uk", 993, 465, SEC_TLS, SEC_TLS, FALSE,
+	 N_("Use your whole email address and its password, not those of your Fasthosts account."), FALSE, NULL},
 	{NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, FALSE, NULL, FALSE, NULL},
 };
 
@@ -713,6 +715,7 @@ gboolean autoconfig_find(Account *a, GString *log, GError **err)
 			static const struct { const char *mx, *id; } KNOWN[] = {
 				{"google.com", "gmail"}, {"googlemail.com", "gmail"}, {"outlook.com", "outlook"},
 				{"messagingengine.com", "fastmail"}, {"icloud.com", "icloud"}, {"yahoodns.net", "yahoo"},
+				{"livemail.co.uk", "livemail"},   /* (Fasthosts: mailserver.livemail.co.uk) */
 			};
 			for (gsize i = 0; i < G_N_ELEMENTS(KNOWN) && !ok; i++)
 				if (!strcmp(mb, KNOWN[i].mx)) {

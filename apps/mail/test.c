@@ -556,6 +556,17 @@ static void t_app_password_units(void)
 	account_free(a);
 	CHECK(provider_for_email("someone@googlemail.com") && provider_for_email("someone@googlemail.com")->app_password,
 	      "googlemail.com is Google's, app password up front");
+	/* An address at Fasthosts itself; one at a domain of one's own is mail-own-domain.sh's. */
+	a = account_new();
+	a->email = g_strdup("someone@livemail.co.uk");
+	account_use_provider(a, provider_for_email(a->email));
+	SAME(a->imap_host, "mail.livemail.co.uk");
+	SAME(a->smtp_host, "smtp.livemail.co.uk");
+	SAME(a->imap_user, "someone@livemail.co.uk");
+	SAME(a->smtp_user, "someone@livemail.co.uk");
+	CHECK(a->imap_port == 993 && a->imap_sec == SEC_TLS && a->smtp_port == 465 && a->smtp_sec == SEC_TLS, "Fasthosts: TLS on 993 and 465");
+	CHECK(!app_password_for(a), "Fasthosts takes the address's own password");
+	account_free(a);
 }
 
 /* ---- Signing in with Google and Microsoft: the parts that need no server ---- */

@@ -10,7 +10,7 @@ enum { MAIL_ERR_PROTO = 1 };
 #define MAIL_ERROR g_quark_from_static_string("mail")
 typedef struct { const char *id, *imap_host; } Provider;
 typedef struct { char *email, *provider, *imap_host, *smtp_host, *imap_user, *smtp_user; int imap_port, smtp_port, imap_sec, smtp_sec; } Account;
-static Provider kept[] = {{"gmail", "imap.gmail.com"}, {"outlook", "x"}, {"fastmail", "x"}, {"icloud", "x"}, {"yahoo", "x"}, {NULL, NULL}};
+static Provider kept[] = {{"gmail", "imap.gmail.com"}, {"outlook", "x"}, {"fastmail", "x"}, {"icloud", "x"}, {"yahoo", "x"}, {"livemail", "mail.livemail.co.uk"}, {NULL, NULL}};
 static const Provider *provider_by_id(const char *id) { for (Provider *p = kept; p->id; p++) if (!strcmp(p->id, id)) return p; return NULL; }
 static const Provider *provider_for_email(const char *e) { (void)e; return NULL; }
 static void use_provider(Account *a, const Provider *p) { a->provider = g_strdup(p->id); a->imap_host = g_strdup(p->imap_host); a->smtp_host = g_strdup("smtp"); }
@@ -45,5 +45,6 @@ int main(void)
 	look("a filter in front that has no mailboxes", "in.filter.com", "", "nothing");
 	look("no mail at all", NULL, "", "nothing");
 	look("kept by Google", "aspmx.l.google.com", "", "imap.gmail.com:0 smtp:0 as -");
+	look("kept by Fasthosts", "mailserver.livemail.co.uk", "", "mail.livemail.co.uk:0 smtp:0 as -");
 	return bad != 0;
 }

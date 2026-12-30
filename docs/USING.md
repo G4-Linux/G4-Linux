@@ -274,8 +274,8 @@ and other tools for programmers, and games.
 ## Mail and calendar accounts
 
 In Mail, choose **Add Account** from the File menu. In Calendar and Contacts, choose **Accounts** from
-the program's own menu. Mail knows iCloud, Gmail, Yahoo, Fastmail, Xtra and One NZ, and takes any other
-provider that has IMAP and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
+the program's own menu. Mail knows iCloud, Gmail, Yahoo, Fastmail, Xtra, One NZ and Fasthosts, and takes
+any other provider that has IMAP and SMTP. Calendar and Contacts know iCloud and Fastmail, and take any CalDAV or
 CardDAV server. (We've tried those two with a server of our own, not yet with a real iCloud or Fastmail
 account.)
 
