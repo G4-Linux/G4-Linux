@@ -29,6 +29,7 @@ typedef struct {
 	gboolean as_gallery;    /* the notes as cards (View > as Gallery) */
 	gboolean opened;        /* ...and one of them open across the window */
 	char *listed;           /* the words that the list was made with */
+	int day;                /* ...and on which day: "Yesterday" is another one tomorrow */
 	gboolean clicked;       /* a note was chosen in the list since the last letter in the search field */
 	guint save_id;
 	Sort sort;
@@ -142,6 +143,12 @@ static char *short_date(gint64 t)
 	if (days < 7)
 		return g_date_time_format(d, "%A");
 	return g_date_time_format(d, "%x");
+}
+
+static int this_day(void)
+{
+	g_autoptr(GDateTime) n = g_date_time_new_now_local();
+	return n ? g_date_time_get_year(n) * 366 + g_date_time_get_day_of_year(n) : 0;
 }
 
 static char *long_date(gint64 t)
@@ -566,6 +573,7 @@ static void list_notes(gint64 select, gboolean stays)
 	const char *q = gtk_entry_get_text(GTK_ENTRY(w.search));
 	g_free(w.listed);
 	w.listed = g_strdup(q);
+	w.day = this_day();
 	gboolean all;
 	GPtrArray *notes = store_notes(w.folder, q, w.sort, &all);
 	gtk_label_set_text(GTK_LABEL(w.list_empty), !all ? _("These notes can’t be read.") : searching() ? _("No Results") : _("No Notes"));
@@ -2461,6 +2469,8 @@ void notes_startup(void)
 	gtk_window_set_default_icon_name("g4-notes");
 	GError *e = NULL;
 	if (!store_open(&e)) {
+		if (notes_waiting())
+			exit(1);        /* (nobody is there to be told: said when Notes is opened) */
 		GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_OK,
 						      _("Notes can’t open its notes."));
 		gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", e ? e->message : "");
@@ -2484,6 +2494,7 @@ void notes_startup(void)
 	fill_notes(set_note ? set_note : 0);
 	if (w.as_gallery)
 		set_view(TRUE, FALSE);
+	store_changed();                /* (from here on) */
 	const char *test = g_getenv("G4_NOTES_TEST");
 	if (test && *test) {
 		test_steps = g_strsplit(test, ",", -1);
@@ -2505,6 +2516,18 @@ void notes_activate(void)
 			set_view(TRUE, FALSE);
 	}
 	gtk_window_present(w.win);
+}
+
+/* Started ahead of time, its window was drawn hours ago perhaps: the list again if the day is another one by now, or
+ * the notes are. */
+void notes_fresh(void)
+{
+	gboolean changed = store_changed();
+	if (!w.win || (!changed && w.day == this_day()))
+		return;
+	if (changed)
+		fill_folders();
+	fill_notes(w.note);
 }
 
 void notes_shutdown(void)

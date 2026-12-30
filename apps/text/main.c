@@ -23,7 +23,8 @@ static void on_startup(GApplication *app, gpointer data)
 static void on_activate(GApplication *app, gpointer data)
 {
 	(void)app; (void)data;
-	text_new_window();
+	if (!linger_came() || !text_present())  /* (the window drawn ahead of time is the new one) */
+		text_new_window();
 }
 
 static void on_open(GApplication *app, GFile **files, gint n, const char *hint, gpointer data)
@@ -77,6 +78,7 @@ int main(int argc, char **argv)
 		"doesn't exist yet is made when saved); with none, a new document."));
 	g_signal_connect(text_app, "handle-local-options", G_CALLBACK(on_local_options), NULL);
 	linger_install(text_app, text_quit);    /* open for five minutes after the last window (linger.h) */
+	linger_can_wait(text_app, NULL);        /* or started ahead of time: an empty document doesn't grow old */
 	g_signal_connect(text_app, "startup", G_CALLBACK(on_startup), NULL);
 	g_signal_connect(text_app, "activate", G_CALLBACK(on_activate), NULL);
 	g_signal_connect(text_app, "open", G_CALLBACK(on_open), NULL);
