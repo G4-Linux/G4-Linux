@@ -405,6 +405,15 @@ static char *progress_of(const char *line, double *frac)
 		*frac = .08;
 		return g_strdup(_("Working out what has changed…"));
 	}
+	/* All of it as one image, where the release has one for this Mac (g4-update-image). */
+	if (g_str_has_prefix(l, "Downloading the update")) {
+		*frac = .1;
+		return g_strdup(_("Downloading the update…"));
+	}
+	if (g_str_has_prefix(l, "Installing it")) {
+		*frac = .6;
+		return g_strdup(_("Installing…"));
+	}
 	gboolean emerging = sscanf(l, ">>> Emerging binary (%d of %d) %255s", &n, &of, what) == 3;
 	if (emerging || sscanf(l, ">>> Installing (%d of %d) %255s", &n, &of, what) == 3) {
 		if (of > 0)
