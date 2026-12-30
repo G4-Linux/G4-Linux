@@ -136,6 +136,8 @@ remote g4linux/wifi-firmware https://sources.openwrt.org/broadcom-wl-5.100.138.t
 # Dictionary's words: WordNet 3.1, and CMU's pronunciations (at a commit, so it stays the same).
 remote g4linux/dictionary-data https://wordnetcode.princeton.edu/wn3.1.dict.tar.gz
 remote g4linux/dictionary-data https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict cmudict-74790861.dict
+# Windows shares for Files: GVfs's own source, of which only the parts for them are packed.
+remote g4linux/files-smb https://download.gnome.org/sources/gvfs/1.60/gvfs-1.60.3.tar.xz
 # The kernels, as packages, from the last kernel builds: a tarball of each, and an
 # ebuild for its version (copied from the newest one) if there is none yet. Two
 # flavours: out/kernel/current is sys-kernel/g4linux-kernel (one processor),

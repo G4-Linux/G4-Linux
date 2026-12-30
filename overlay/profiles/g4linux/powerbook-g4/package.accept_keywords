@@ -293,3 +293,10 @@ net-misc/freerdp:3 ~ppc
 <dev-qt/qt5compat-9999 ~ppc
 <media-libs/libpagemaker-9999 ~ppc
 <media-libs/libvisio-9999 ~ppc
+# Windows Sharing (g4linux/files-smb): Samba, as a client.
+<net-fs/samba-9999 ~ppc
+<net-fs/cifs-utils-9999 ~ppc
+<sys-libs/liburing-9999 ~ppc
+<sys-libs/talloc-9999 ~ppc
+<sys-libs/tdb-9999 ~ppc
+<sys-libs/tevent-9999 ~ppc
