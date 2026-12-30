@@ -70,6 +70,7 @@ package-updates.sh             quick  60   overlay/g4linux
 release-index-test.py          hand   -    forge/release-index.py     # the packages of 2026.12.0 beside it
 release-keys.sh                quick  60   branding/system/g4-setup
 release-packages-test.py       quick  60   forge/release.sh
+release-programs-test.py      quick  5    forge/release-index.py site/build.py shell/store.conf
 renamed-package.sh             quick  120  forge/portage/patches/sys-apps/portage
 portage-unpack.sh              test   300  forge/portage/patches/sys-apps/portage
 portage-unpack.py              part   -    portage-unpack.sh
@@ -520,6 +521,7 @@ store-app.sh                   look   -    shell/g4-store.c
 store-conf-check.sh            quick  60   shell/store.conf
 store-list-renewed.sh          test   300  shell/g4-store.c
 store-logic.sh                 quick  60   shell/g4-store.c,installer/g4
+store-more.sh                 test   60   shell/g4-store.c
 store-needed-check.sh          test   600  shell/store.conf,forge/release.sh
 store-open-names-test.py       quick  60   shell/store.conf,forge/release.sh
 store-open.sh                  quick  60   shell/g4-store.c
