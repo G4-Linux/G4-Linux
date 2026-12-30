@@ -408,6 +408,7 @@ mail-windows.sh                test   900  apps/mail
 modern-apps.sh                 look   -    apps
 modern-productivity-screens.sh look   -    apps
 modern-productivity.sh         look   -    apps
+mpv-settings.sh                quick  120  branding/desktop/mpv.conf
 music-cd.sh                    test   300  apps/music
 music-eject.sh                 quick  60   apps/music
 music-info-reread.sh           test   300  apps/music
