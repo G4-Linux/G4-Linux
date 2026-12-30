@@ -13,6 +13,7 @@
 # A test ends with 0 only if everything was as it should be, 77 if it left something out, 2 if it couldn't be run.
 
 # --- Update, installation, release
+after-packages.sh              test   900  installer/g4-after-packages,branding/system/portage-bashrc,installer/g4-update,installer/g4-update-boot.initd
 applications-sync.sh           test   180  branding/system/g4-applications-sync
 boot-device-disks.sh           test   600  installer/g4-install
 bluetooth-vhci-payload.sh      part   -    bluetooth-vhci.sh

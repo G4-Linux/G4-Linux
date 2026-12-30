@@ -291,8 +291,11 @@ LOG=/var/log/g4-update.log
 printf '\n== %s\n' "$(date '+%F %T')" >> "$LOG"
 exec > >(tee -p -a "$LOG") 2>&1
 TEE=$!
+# What each package has done after it is put off to the end of the update (step 4), whatever that end is: this does it then, or what an
+# earlier update that was cut off left undone.
+after_packages() { [ ! -x "$LIBEXEC/g4-after-packages" ] || "$LIBEXEC/g4-after-packages"; }
 # Everything said reaches the window before it hears that the update has ended.
-trap 'exec >&- 2>&-; wait "$TEE" 2>/dev/null' EXIT
+trap 'after_packages; exec >&- 2>&-; wait "$TEE" 2>/dev/null' EXIT
 
 if major_busy; then
 	case "$(major_stage)" in
@@ -348,10 +351,12 @@ before="$(kernels)"
 # 4. Everything up to date: ready-built packages only.
 say "Updating (this downloads only what changed)..."
 [ -d /etc/portage/g4linux-gnupg ] || fail "this machine has no keyring for G4 Linux's signatures (/etc/portage/g4linux-gnupg)."
+[ ! -x "$LIBEXEC/g4-after-packages" ] || "$LIBEXEC/g4-after-packages" put-off $$
 emerge --update --deep --newuse --with-bdeps=n $BINARY $KEEP_LOCAL --ask=n --quiet-build=y --color=n @world ||
 	fail "the update did not finish; run it again (what was done is kept)."
 emerge --depclean --with-bdeps=n --ask=n --quiet --color=n >/dev/null 2>&1
 emerge $BINARY $KEEP_LOCAL --ask=n --quiet --color=n @preserved-rebuild >/dev/null 2>&1
+after_packages
 rm -rf "${REPOS:?}/gentoo.old" "${REPOS:?}/g4linux.old"
 # The settings G4 Linux keeps in other packages' files, as this release has them. (And the
 # plain defaults other packages bring for G4 Linux's own files go: g4-setup's "settled".)
